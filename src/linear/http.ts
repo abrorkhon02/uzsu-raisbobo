@@ -20,6 +20,7 @@ export const LINEAR_ENDPOINT = 'https://api.linear.app/graphql';
 const REQUEST_TIMEOUT_MS = 15_000;
 const DEFAULT_RETRY_AFTER_SECONDS = 2;
 const MAX_RETRY_AFTER_SECONDS = 30;
+const PAGE_SIZE = 100;
 
 export interface HttpLinearOptions {
   apiKey: string;
@@ -111,16 +112,31 @@ export class HttpLinearClient implements LinearClient {
     if (query.teamId) filter.team = { id: { eq: query.teamId } };
     if (query.openOnly) filter.state = { type: { nin: CLOSED_STATE_TYPES } };
     if (query.dueOnOrBefore) filter.dueDate = { lte: query.dueOnOrBefore };
-    const data = await this.request<{ issues?: { nodes?: unknown[] } }>(
-      `query Issues($first: Int!, $filter: IssueFilter) {
-         issues(first: $first, filter: $filter, orderBy: updatedAt) { nodes { ${ISSUE_FIELDS} } }
-       }`,
-      { first: query.first, filter },
-    );
-    return (data.issues?.nodes ?? []).flatMap((node) => {
-      const issue = parseIssue(node);
-      return issue ? [issue] : [];
-    });
+    // Linear orders only by createdAt or updatedAt, so a caller that sorts
+    // by due date gets every match, page by page, up to its limit.
+    const issues: LinearIssue[] = [];
+    let after: string | null = null;
+    while (issues.length < query.limit) {
+      const data: { issues?: { nodes?: unknown[]; pageInfo?: { hasNextPage?: boolean; endCursor?: string | null } } } =
+        await this.request(
+          `query Issues($first: Int!, $after: String, $filter: IssueFilter) {
+             issues(first: $first, after: $after, filter: $filter, orderBy: updatedAt) {
+               nodes { ${ISSUE_FIELDS} }
+               pageInfo { hasNextPage endCursor }
+             }
+           }`,
+          { first: Math.min(PAGE_SIZE, query.limit - issues.length), after, filter },
+        );
+      for (const node of data.issues?.nodes ?? []) {
+        const issue = parseIssue(node);
+        if (issue) issues.push(issue);
+      }
+      const info = data.issues?.pageInfo;
+      if (!info?.hasNextPage || !info.endCursor) return issues;
+      after = info.endCursor;
+    }
+    this.logger.warn({ event: 'linear_issue_list_capped', limit: query.limit }, 'issue list capped');
+    return issues;
   }
 
   async listTeams(): Promise<LinearTeam[]> {

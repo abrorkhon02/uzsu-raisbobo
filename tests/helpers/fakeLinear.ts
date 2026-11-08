@@ -79,6 +79,8 @@ export class FakeLinear implements LinearClient {
   readonly reads: string[] = [];
   /** The next call of any method rejects with this error. */
   failNext: LinearError | null = null;
+  /** While set, every mutation waits for this promise before it answers, like a slow Linear. */
+  gate: Promise<void> | null = null;
   readonly issues: LinearIssue[] = [
     issue(12, TEAMS[0]!, 'Book the hall for the winter meetup', 'ops-todo', USERS[0]!, '2026-11-20', 'Ask the university first.'),
     issue(13, TEAMS[0]!, 'Order tea for the meetup', 'ops-progress', USERS[1]!, '2026-11-10'),
@@ -122,7 +124,7 @@ export class FakeLinear implements LinearClient {
       .filter((i) => (query.teamId ? i.team.id === query.teamId : true))
       .filter((i) => (query.openOnly ? !CLOSED_STATE_TYPES.includes(i.state.type) : true))
       .filter((i) => (query.dueOnOrBefore ? i.dueDate !== null && i.dueDate <= query.dueOnOrBefore : true))
-      .slice(0, query.first)
+      .slice(0, query.limit)
       .map((i) => ({ ...i, description: null }));
     return Promise.resolve(result);
   }
@@ -139,24 +141,25 @@ export class FakeLinear implements LinearClient {
     return Promise.resolve([...(STATES[teamId] ?? [])]);
   }
 
-  updateIssue(issueId: string, update: IssueUpdate): Promise<void> {
+  async updateIssue(issueId: string, update: IssueUpdate): Promise<void> {
     this.mutations.push({ method: 'updateIssue', args: [issueId, update] });
     this.check();
-    return Promise.resolve();
+    await this.gate;
   }
 
-  addComment(issueId: string, body: string): Promise<void> {
+  async addComment(issueId: string, body: string): Promise<void> {
     this.mutations.push({ method: 'addComment', args: [issueId, body] });
     this.check();
-    return Promise.resolve();
+    await this.gate;
   }
 
-  createIssue(input: NewIssue): Promise<CreatedIssue> {
+  async createIssue(input: NewIssue): Promise<CreatedIssue> {
     this.mutations.push({ method: 'createIssue', args: [input] });
     this.check();
+    await this.gate;
     const team = TEAMS.find((t) => t.id === input.teamId)!;
     this.nextNumber += 1;
     const identifier = `${team.key}-${this.nextNumber}`;
-    return Promise.resolve({ identifier, url: `https://linear.app/example/issue/${identifier}` });
+    return { identifier, url: `https://linear.app/example/issue/${identifier}` };
   }
 }

@@ -69,7 +69,7 @@ Set in `.env`:
 - `DATABASE_URL`: `postgresql://raisbobo:<generated password>@127.0.0.1:5432/raisbobo?schema=public`
 - `GROUP_CHAT_ID`: the chat id of the Superheroes group (section 5).
 - `MONTHLY_BUDGET_USD`: optional, default `32` (about 30 EUR).
-- `MODEL_DEFAULT`, `MODEL_STRONG`: optional, defaults `claude-haiku-5-5` and `claude-sonnet-5-5`.
+- `MODEL_DEFAULT`, `MODEL_STRONG`: optional, defaults `claude-haiku-5-5` and `claude-sonnet-5-5`. Only ids of the price table in `src/model/cost.ts` are accepted; another id stops the start, because its cost could not be counted.
 - `LOG_LEVEL`: `info`.
 
 Never set `DEBUG=grammy*` in this environment: grammY's debug output prints update payloads, which contain identities and message text.
@@ -162,13 +162,16 @@ Events worth knowing:
 | `answered` | A question was answered by the model; carries the model id and the number of tool rounds. |
 | `action_proposed` | A write tool posted a confirmation card; carries the kind. |
 | `action_done`, `action_failed` | The asker pressed Do it and Linear accepted or refused the change. |
-| `rate_limited` | Someone passed 30 model requests in an hour and got the fixed line. |
+| `rate_limited` | Someone passed 30 model calls in an hour (each call of a tool loop counts) and got the fixed line. |
 | `budget_reached` | The month's stored cost reached `MONTHLY_BUDGET_USD`; no model calls until the month turns. |
 | `tool_rounds_capped` | The model kept calling tools past 6 rounds; the asker got the fixed line. |
 | `model_refused`, `model_cut_off` | The model refused, or ran out of output tokens or context. |
 | `model_call_failed` | The Messages API failed; the line carries the error class and status. 429 and 5xx get a friendly retry line. |
 | `membership_check_failed` | `getChatMember` failed; the person was treated as not allowed (fail closed). |
 | `card_post_failed`, `card_edit_failed` | A confirmation card could not be posted (the action was dropped) or edited. |
+| `pending_finish_failed`, `payload_clear_failed` | After a Linear change the outcome or the payload clearing could not be stored. The card still shows the outcome; the row is deleted 48 hours after it was created. |
+| `press_answer_failed` | A button press could not be answered (for example an old query); the change it started still runs. |
+| `linear_issue_list_capped` | An issue list reached the 500-issue scan limit; the soonest-due issues among those 500 were shown. |
 | `tool_failed` | A tool could not reach Linear; the model got an error result. |
 | `usage_record_failed` | A usage row could not be stored; the budget guard undercounts until it recovers. |
 | `left_unknown_chat` | The bot was added to another group or channel and left it. |
@@ -182,7 +185,7 @@ A few seconds after the restart, still as `raisbobo` in `~/app`:
 npm run smoke
 ```
 
-It reads `.env` as the bot does, prints one `PASS` or `FAIL` line per check and exits non-zero when any check fails. It sends, edits and deletes no Telegram message and writes nothing to the database or to Linear. The Anthropic check is one real call with `max_tokens` 16 (a fraction of a cent, not counted in the budget). Tokens, keys and the database URL never appear in its output, errors included.
+It reads `.env` as the bot does, prints one `PASS` or `FAIL` line per check, plus `INFO` lines that never fail, and exits non-zero when any check fails. It sends, edits and deletes no Telegram message and writes nothing to the database or to Linear. The Anthropic check is one real call with the bot's own system prompt and tools, `max_tokens` 256 and effort `low` (a fraction of a cent, not counted in the budget). Tokens, keys and the database URL never appear in its output, errors included.
 
 | Check | Passes when |
 |---|---|
@@ -193,7 +196,8 @@ It reads `.env` as the bot does, prints one `PASS` or `FAIL` line per check and 
 | `database reachable` | `SELECT 1` answers |
 | `database migrations` | every directory of `prisma/migrations` is finished in `_prisma_migrations` |
 | `linear viewer` | Linear accepts the API key |
-| `anthropic call` | one minimal Messages API call with `MODEL_DEFAULT` succeeds |
+| `anthropic call` | one small Messages API call with `MODEL_DEFAULT` succeeds |
+| `anthropic prompt cache` (INFO) | prints the cache write and read tokens of that call; a second run within five minutes should show a cache read when the prompt is long enough to cache |
 
 A `FAIL` on the migrations line means `npx prisma migrate deploy` has not run for this release.
 

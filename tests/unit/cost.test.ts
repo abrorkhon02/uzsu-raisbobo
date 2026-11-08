@@ -38,13 +38,13 @@ describe('cost', () => {
   });
 
   it('has the rates of the price table in nano-USD per token', () => {
-    expect(PRICES.haiku).toEqual({ input: 100, output: 500, cacheRead: 10, cacheWrite: 125 });
-    expect(PRICES.sonnet).toEqual({ input: 2000, output: 10_000, cacheRead: 200, cacheWrite: 2500 });
+    expect(PRICES['claude-haiku-5-5']).toEqual({ input: 100, output: 500, cacheRead: 10, cacheWrite: 125 });
+    expect(PRICES['claude-sonnet-5-5']).toEqual({ input: 2000, output: 10_000, cacheRead: 200, cacheWrite: 2500 });
   });
 
-  it('prices an unknown model family at the dearest rate', () => {
-    expect(priceFor('claude-opus-5-5')).toBe(PRICES.sonnet);
-    expect(priceFor('claude-haiku-6')).toBe(PRICES.haiku);
+  it('prices an id outside the table at the dearest rate', () => {
+    expect(priceFor('claude-opus-5-5')).toBe(PRICES['claude-sonnet-5-5']);
+    expect(priceFor('claude-haiku-6')).toBe(PRICES['claude-sonnet-5-5']);
   });
 
   it('costs nothing for no tokens', () => {

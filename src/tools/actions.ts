@@ -1,14 +1,15 @@
 import { z } from 'zod';
 import { cardFooter, commentPrefix } from '../copy';
 import type { LinearClient } from '../linear/types';
-import { truncate } from '../text';
+import { singleLine, textBlock, truncate } from '../text';
 
 // A pending action holds the validated input of a write tool together with
 // the Linear ids it resolved to. The card text is built here from that
 // payload alone, never from model text, and execution reads only the ids.
 
+/** An existing issue's title only identifies it on a card, so it may be shortened. */
 const MAX_TITLE_ON_CARD = 120;
-const MAX_DESCRIPTION_ON_CARD = 1500;
+const MAX_NAME_ON_CARD = 80;
 
 const issueRef = {
   issueId: z.string().min(1),
@@ -56,44 +57,77 @@ export function commentBody(askerName: string, text: string): string {
   return `${commentPrefix(askerName)}\n\n${text}`;
 }
 
-function issueLabel(identifier: string, title: string): string {
-  return `${identifier} "${truncate(title.replace(/\s+/g, ' ').trim(), MAX_TITLE_ON_CARD)}"`;
+/** A name or title from Linear or the config, as one card row may show it. */
+function shown(text: string, max: number = MAX_NAME_ON_CARD): string {
+  return truncate(singleLine(text), max);
 }
 
-/** The exact change, in plain words. */
-export function describeChange(payload: ActionPayload): string {
+function issueLabel(identifier: string, title: string): string {
+  return `${shown(identifier, 32)} "${shown(title, MAX_TITLE_ON_CARD)}"`;
+}
+
+/** A card: rows built by code, and the person's own text, which is always shown last. */
+interface CardParts {
+  rows: string[];
+  block: { label: string; text: string } | null;
+}
+
+function cardParts(payload: ActionPayload): CardParts {
   switch (payload.kind) {
     case 'set_due_date':
-      return payload.dueDate === null
-        ? `Remove the due date of ${issueLabel(payload.identifier, payload.title)}.`
-        : `Set the due date of ${issueLabel(payload.identifier, payload.title)} to ${payload.dueDate}.`;
+      return {
+        rows: [
+          payload.dueDate === null
+            ? `Remove the due date of ${issueLabel(payload.identifier, payload.title)}.`
+            : `Set the due date of ${issueLabel(payload.identifier, payload.title)} to ${payload.dueDate}.`,
+        ],
+        block: null,
+      };
     case 'set_state':
-      return `Move ${issueLabel(payload.identifier, payload.title)} to "${payload.stateName}".`;
+      return { rows: [`Move ${issueLabel(payload.identifier, payload.title)} to "${shown(payload.stateName)}".`], block: null };
     case 'assign':
-      return payload.assigneeName === null
-        ? `Remove the assignee of ${issueLabel(payload.identifier, payload.title)}.`
-        : `Assign ${issueLabel(payload.identifier, payload.title)} to ${payload.assigneeName}.`;
+      return {
+        rows: [
+          payload.assigneeName === null
+            ? `Remove the assignee of ${issueLabel(payload.identifier, payload.title)}.`
+            : `Assign ${issueLabel(payload.identifier, payload.title)} to ${shown(payload.assigneeName)}.`,
+        ],
+        block: null,
+      };
     case 'add_comment':
-      return `Comment on ${issueLabel(payload.identifier, payload.title)}:\n\n${payload.body}`;
-    case 'create_issue': {
-      const rows = [`Create an issue in ${payload.teamName}:`, `Title: ${payload.title}`];
-      rows.push(`Assignee: ${payload.assigneeName ?? 'nobody'}`);
-      rows.push(`Due date: ${payload.dueDate ?? 'none'}`);
-      if (payload.description) {
-        const shown = truncate(payload.description, MAX_DESCRIPTION_ON_CARD);
-        rows.push(`Description:\n${shown}`);
-      }
-      return rows.join('\n');
-    }
+      return { rows: [`Comment on ${issueLabel(payload.identifier, payload.title)}.`], block: { label: 'Text:', text: payload.body } };
+    case 'create_issue':
+      return {
+        rows: [
+          `Create an issue in ${shown(payload.teamName)}.`,
+          `Title: ${singleLine(payload.title)}`,
+          `Assignee: ${payload.assigneeName === null ? 'nobody' : shown(payload.assigneeName)}`,
+          `Due date: ${payload.dueDate ?? 'none'}`,
+        ],
+        block: payload.description ? { label: 'Description:', text: payload.description } : null,
+      };
   }
 }
 
 export type CardState = keyof typeof cardFooter;
 
-/** The whole card text for a state. `extra` is a link to a created issue. */
+/**
+ * The whole card text for a state. The rows and the status are built by
+ * code and come first; the comment or description follows under its own
+ * label, whole, so nothing in it can pose as a row above it. `extra` is a
+ * link to a created issue.
+ */
 export function cardText(payload: ActionPayload, state: CardState, extra?: string): string {
-  const footer = extra ? `${cardFooter[state]} ${extra}` : cardFooter[state];
-  return `Change proposed for ${payload.askerName}:\n\n${describeChange(payload)}\n\n${footer}`;
+  const { rows, block } = cardParts(payload);
+  const status = extra ? `${cardFooter[state]} ${extra}` : cardFooter[state];
+  const parts = [`Change proposed for ${shown(payload.askerName)}:`, '', ...rows, '', status];
+  if (block) parts.push('', block.label, textBlock(block.text));
+  return parts.join('\n');
+}
+
+/** The change in a few words, for the conversation history. */
+export function changeSummary(payload: ActionPayload): string {
+  return payload.kind === 'create_issue' ? `create_issue in ${shown(payload.teamName)}` : `${payload.kind} ${shown(payload.identifier, 32)}`;
 }
 
 export interface ExecutionResult {

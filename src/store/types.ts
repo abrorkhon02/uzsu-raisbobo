@@ -53,14 +53,13 @@ export interface Store {
   getPending(id: string): Promise<PendingAction | null>;
   /** pending -> running when not expired at `now`; true when this call won the claim. */
   claimPending(id: string, now: Date): Promise<boolean>;
-  /**
-   * running -> done | failed. Every final state clears the payload, since it
-   * can hold comment or issue text.
-   */
+  /** running -> done | failed. The payload is cleared by `clearPayload`, in its own step. */
   finishPending(id: string, outcome: 'done' | 'failed', now: Date): Promise<void>;
-  /** pending -> cancelled when not expired at `now`; true when this call changed it. */
+  /** Drops the payload of an action, since it can hold comment or issue text. */
+  clearPayload(id: string): Promise<void>;
+  /** pending -> cancelled when not expired at `now`, clearing the payload; true when this call changed it. */
   cancelPending(id: string, now: Date): Promise<boolean>;
-  /** pending -> expired when expired at `now`; true when this call changed it. */
+  /** pending -> expired when expired at `now`, clearing the payload; true when this call changed it. */
   expirePending(id: string, now: Date): Promise<boolean>;
   /** Pending actions whose time ran out at `now`. */
   duePendingExpiries(now: Date): Promise<PendingAction[]>;

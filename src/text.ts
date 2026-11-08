@@ -40,3 +40,28 @@ export function truncate(text: string, max: number): string {
   if (isHighSurrogate(text.charCodeAt(cut - 1))) cut -= 1;
   return `${text.slice(0, cut)}…`;
 }
+
+/** Control (Cc) and format (Cf) characters, bidi overrides and zero-width characters included. */
+const CONTROL_OR_FORMAT = /[\p{Cc}\p{Cf}]/gu;
+/** The same, except the line feed. */
+const CONTROL_OR_FORMAT_BUT_NEWLINE = /(?!\n)[\p{Cc}\p{Cf}]/gu;
+
+/**
+ * Text for one line of a card: control and format characters removed and
+ * every run of whitespace, line breaks included, collapsed to one space.
+ */
+export function singleLine(text: string): string {
+  return text.replace(/\s+/g, ' ').replace(CONTROL_OR_FORMAT, '').replace(/ {2,}/g, ' ').trim();
+}
+
+/**
+ * Multi-line text such as a comment: line breaks kept as "\n", tabs turned
+ * into spaces, every other control and format character removed.
+ */
+export function textBlock(text: string): string {
+  return text
+    .replace(/\r\n?|[\u2028\u2029\u0085]/g, '\n')
+    .replace(/\t/g, ' ')
+    .replace(CONTROL_OR_FORMAT_BUT_NEWLINE, '')
+    .trim();
+}

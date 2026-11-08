@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { ConfigError } from '../../src/config';
-import { checkGroupMember, formatResult, missingVariables, redact, runSmoke, type SmokeDeps, type SmokeServices } from '../../src/smoke';
+import { systemBlocks } from '../../src/model/prompt';
+import { TOOLS } from '../../src/tools/definitions';
+import { checkGroupMember, formatResult, missingVariables, redact, runSmoke, smokeRequest, type SmokeDeps, type SmokeServices } from '../../src/smoke';
 
 const ENV = {
   BOT_TOKEN: '123456:TEST-TOKEN-NOT-A-REAL-TELEGRAM-TOKEN',
@@ -21,7 +23,7 @@ function deps(over: Partial<SmokeDeps> & { services?: Partial<SmokeServices> } =
     ping: () => Promise.resolve(),
     readApplied: () => Promise.resolve([{ name: '20261108120000_init', ...finished }]),
     linearViewer: () => Promise.resolve({ name: 'RaisBobo' }),
-    anthropicPing: () => Promise.resolve({ model: 'claude-haiku-5-5' }),
+    anthropicPing: () => Promise.resolve({ model: 'claude-haiku-5-5', cacheWriteTokens: 1800, cacheReadTokens: 0 }),
     ...over.services,
   };
   return {
@@ -45,6 +47,7 @@ describe('runSmoke', () => {
       'PASS database migrations: 1 applied, none pending',
       'PASS linear viewer: the API key works',
       'PASS anthropic call: answered by claude-haiku-5-5',
+      'INFO anthropic prompt cache: cache write 1800 tokens, cache read 0 tokens',
     ]);
   });
 
@@ -116,5 +119,24 @@ describe('helpers', () => {
 
   it('checkGroupMember accepts members, administrators and the owner', () => {
     expect(['member', 'administrator', 'creator', 'kicked'].map((status) => checkGroupMember({ status }).ok)).toEqual([true, true, true, false]);
+  });
+});
+
+describe('the anthropic check', () => {
+  it('prints no cache line when the call failed, and the cache line never counts as a failure', async () => {
+    const failed = await runSmoke(deps({ services: { anthropicPing: () => Promise.reject(new Error('overloaded')) } }));
+    expect(lines(failed).some((l) => l.includes('prompt cache'))).toBe(false);
+
+    const healthy = await runSmoke(deps());
+    const cacheLine = healthy.find((r) => r.name === 'anthropic prompt cache')!;
+    expect(cacheLine).toMatchObject({ ok: true, info: true });
+  });
+
+  it('sends the bot\'s own system blocks and tools with 256 tokens at low effort', () => {
+    const request = smokeRequest('claude-haiku-5-5', null);
+    expect(request).toMatchObject({ model: 'claude-haiku-5-5', max_tokens: 256, output_config: { effort: 'low' } });
+    expect(request.system).toEqual(systemBlocks(null));
+    expect(request.tools).toEqual(TOOLS);
+    expect(request).not.toHaveProperty('thinking');
   });
 });

@@ -62,6 +62,12 @@ export interface PressInput {
   id: string;
 }
 
+/** The toast for a press, and the work that follows once the press is answered. */
+export interface PressResult {
+  toast?: string;
+  after?: () => Promise<void>;
+}
+
 export interface ActionServiceOptions {
   store: Store;
   linear: LinearClient;
@@ -115,33 +121,43 @@ export class ActionService {
     }
   }
 
-  /** Handles a press on a card; returns the toast to show, if any. */
-  async press(input: PressInput): Promise<string | undefined> {
+  /**
+   * Decides a press on a card: the checks and the state change happen here,
+   * so the toast can be shown at once. The slow part (the Linear call and
+   * the card edit) comes back as `after`, for the caller to run once the
+   * press is answered.
+   */
+  async press(input: PressInput): Promise<PressResult> {
     const { store, access, clock } = this.options;
     const row = await store.getPending(input.id);
-    if (!row || row.chatId !== input.chatId || row.cardMessageId !== input.messageId) return toast.stale;
+    if (!row || row.chatId !== input.chatId || row.cardMessageId !== input.messageId) return { toast: toast.stale };
     const payload = parsePayload(row.payload);
     if (row.telegramUserId !== input.fromId) {
-      await this.log(input.fromId, row, payload, 'refused');
-      return toast.notYours;
+      // Only people on the list leave a trace; a stranger's press writes nothing.
+      if (access.isListed(input.fromId)) await this.log(input.fromId, row, payload, 'refused');
+      return { toast: toast.notYours };
     }
     // The asker must still be allowed; otherwise the press is answered silently.
-    if (!(await access.allowedPerson(input.fromId))) return undefined;
-    if (row.state !== 'pending') return row.state === 'expired' ? toast.expired : toast.handled;
-    if (!payload) return toast.stale;
+    if (!(await access.allowedPerson(input.fromId))) return {};
+    if (row.state !== 'pending') return { toast: row.state === 'expired' ? toast.expired : toast.handled };
+    if (!payload) return { toast: toast.stale };
 
     const now = clock();
     if (input.choice === 'no') {
       if (!(await store.cancelPending(row.id, now))) return this.notPending(row.id, payload);
-      await this.editCard(row, payload, 'cancelled');
-      await this.log(row.telegramUserId, row, payload, 'cancelled');
-      return undefined;
+      return {
+        after: async () => {
+          await this.editCard(row, payload, 'cancelled');
+          await this.log(row.telegramUserId, row, payload, 'cancelled');
+        },
+      };
     }
     if (!(await store.claimPending(row.id, now))) return this.notPending(row.id, payload);
-    return this.run(row, payload);
+    return { after: () => this.run(row, payload) };
   }
 
-  private async run(row: PendingAction, payload: ActionPayload): Promise<string | undefined> {
+  /** Runs a claimed action. The card always shows the outcome, even when the store fails afterwards. */
+  private async run(row: PendingAction, payload: ActionPayload): Promise<void> {
     const { store, linear, clock, logger } = this.options;
     let outcome: 'done' | 'failed' = 'done';
     let url: string | undefined;
@@ -154,27 +170,39 @@ export class ActionService {
       outcome = 'failed';
       logError(logger, error, 'action_failed');
     }
-    await store.finishPending(row.id, outcome, clock());
-    await this.editCard(row, payload, outcome, url);
+    try {
+      await store.finishPending(row.id, outcome, clock());
+    } catch (error) {
+      logError(logger, error, 'pending_finish_failed');
+    } finally {
+      await this.editCard(row, payload, outcome, url);
+    }
+    try {
+      await store.clearPayload(row.id);
+    } catch (error) {
+      logError(logger, error, 'payload_clear_failed');
+    }
     await this.log(row.telegramUserId, row, payload, outcome, identifier);
     logger.info({ event: `action_${outcome}`, kind: payload.kind }, `action ${outcome}`);
-    return undefined;
   }
 
   /** The claim failed: the card expired, or the action was already handled. */
-  private async notPending(id: string, payload: ActionPayload): Promise<string> {
+  private async notPending(id: string, payload: ActionPayload): Promise<PressResult> {
     const { store, clock } = this.options;
     const row = await store.getPending(id);
-    if (!row) return toast.stale;
+    if (!row) return { toast: toast.stale };
     const now = clock();
     if (row.state === 'pending' && row.expiresAt <= now) {
-      if (await store.expirePending(row.id, now)) {
-        await this.editCard(row, payload, 'expired');
-        await this.log(row.telegramUserId, row, payload, 'expired');
-      }
-      return toast.expired;
+      if (!(await store.expirePending(row.id, now))) return { toast: toast.expired };
+      return {
+        toast: toast.expired,
+        after: async () => {
+          await this.editCard(row, payload, 'expired');
+          await this.log(row.telegramUserId, row, payload, 'expired');
+        },
+      };
     }
-    return row.state === 'expired' ? toast.expired : toast.handled;
+    return { toast: row.state === 'expired' ? toast.expired : toast.handled };
   }
 
   /** Expires unanswered cards and deletes old rows. Run by the minute timer. */

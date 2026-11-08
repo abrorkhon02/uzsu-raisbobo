@@ -41,7 +41,11 @@ export class MemoryStore implements Store {
   }
 
   async finishPending(id: string, outcome: 'done' | 'failed', now: Date): Promise<void> {
-    await this.transition(id, (r) => r.state === 'running', { state: outcome, resolvedAt: now, payload: {} });
+    await this.transition(id, (r) => r.state === 'running', { state: outcome, resolvedAt: now });
+  }
+
+  async clearPayload(id: string): Promise<void> {
+    await this.transition(id, () => true, { payload: {} });
   }
 
   cancelPending(id: string, now: Date): Promise<boolean> {

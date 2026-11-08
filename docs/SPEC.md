@@ -119,7 +119,8 @@ Write tools (never run by the model; they create a pending action):
 - `assign` (identifier, person name from `people.json` or `nobody`)
 - `add_comment` (identifier, text up to 2000 characters)
 - `create_issue` (team, title up to 200 characters, optional description up to
-  4000, optional assignee, optional due date)
+  2500 (shown whole on the card, which stays under Telegram's 4096 limit),
+  optional assignee, optional due date)
 
 A write tool validates the target (issue exists, person known, team known,
 state resolvable), stores a pending action and returns
@@ -167,7 +168,8 @@ ids, message text or tool payloads, and never the API keys.
 ## Operations
 
 `npm run smoke` checks env, Telegram `getMe`, group membership, database and
-migrations, Linear viewer, and one minimal Anthropic call (`max_tokens` 16).
+migrations, Linear viewer, and one small Anthropic call (`max_tokens` 256,
+effort `low`) whose prompt-cache token counts are printed as an info line.
 PM2 runs exactly one instance (long polling). Deploy follows the sibling bots:
 `git archive`, rsync with excludes, `npm ci`, build, `prisma migrate deploy`,
 PM2 restart, smoke. Documented in `docs/DEPLOY.md`.

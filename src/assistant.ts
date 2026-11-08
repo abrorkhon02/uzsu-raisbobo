@@ -61,7 +61,7 @@ export class Conversations {
   }
 }
 
-/** Model requests per user over a rolling hour, in memory. */
+/** Model calls per user over a rolling hour, in memory. Each call of a tool loop counts. */
 export class RateLimiter {
   private readonly byUser = new Map<number, number[]>();
 
@@ -128,12 +128,7 @@ export class Assistant {
     const { clock, pick, logger } = this.options;
     const fixed = (name: Parameters<typeof line>[0]): string => line(name, pick);
     if (question.text.length > MAX_MESSAGE_CHARS) return fixed('tooLong');
-    if (await this.overBudget()) return fixed('budgetReached');
     const userId = question.context.asker.telegramId;
-    if (!this.limiter.take(userId, clock().getTime())) {
-      logger.info({ event: 'rate_limited' }, 'rate limited');
-      return fixed('rateLimited');
-    }
 
     const choice = this.chooseModel(question.text, question.deep);
     const history = this.conversations.history(question.key, clock().getTime());
@@ -148,9 +143,25 @@ export class Assistant {
       },
     ];
 
+    // Cards posted while answering are noted in the stored answer, so a
+    // later "yes" in text is not taken as a request for a second card.
+    const proposals: string[] = [];
+    const finish = (reply: string, fromModel: boolean): string => {
+      if (fromModel || proposals.length > 0) {
+        const notes = proposals.map((p) => `[card proposed: ${p}]`);
+        this.conversations.remember(question.key, question.text, [reply, ...notes].join('\n'), clock().getTime());
+      }
+      return reply;
+    };
+
     let rounds = 0;
     for (;;) {
-      if (rounds > 0 && (await this.overBudget())) return fixed('budgetReached');
+      if (await this.overBudget()) return finish(fixed('budgetReached'), false);
+      // Every model call counts against the hourly limit, tool rounds included.
+      if (!this.limiter.take(userId, clock().getTime())) {
+        logger.info({ event: 'rate_limited' }, 'rate limited');
+        return finish(fixed('rateLimited'), false);
+      }
       await question.typing();
       let response: Anthropic.Message;
       try {
@@ -164,30 +175,30 @@ export class Assistant {
         });
       } catch (error) {
         logError(logger, error, 'model_call_failed');
-        return fixed(isBusyError(error) ? 'busy' : 'failed');
+        return finish(fixed(isBusyError(error) ? 'busy' : 'failed'), false);
       }
       await this.recordUsage(userId, choice.model, response.usage);
 
       switch (response.stop_reason) {
         case 'refusal':
           logger.info({ event: 'model_refused' }, 'model refused');
-          return fixed('refusal');
+          return finish(fixed('refusal'), false);
         case 'max_tokens':
         case 'model_context_window_exceeded':
           logger.info({ event: 'model_cut_off', reason: response.stop_reason }, 'model cut off');
-          return fixed('cutOff');
+          return finish(fixed('cutOff'), false);
         case 'pause_turn':
-          if (rounds >= MAX_TOOL_ROUNDS) return this.tooManySteps(fixed);
+          if (rounds >= MAX_TOOL_ROUNDS) return finish(this.tooManySteps(fixed), false);
           rounds += 1;
           messages.push({ role: 'assistant', content: response.content });
           continue;
         case 'tool_use': {
           const calls = response.content.filter((block): block is Anthropic.ToolUseBlock => block.type === 'tool_use');
           if (calls.length > 0) {
-            if (rounds >= MAX_TOOL_ROUNDS) return this.tooManySteps(fixed);
+            if (rounds >= MAX_TOOL_ROUNDS) return finish(this.tooManySteps(fixed), false);
             rounds += 1;
             messages.push({ role: 'assistant', content: response.content });
-            messages.push({ role: 'user', content: await this.runTools(calls, question.context) });
+            messages.push({ role: 'user', content: await this.runTools(calls, question.context, proposals) });
             continue;
           }
           break;
@@ -201,10 +212,9 @@ export class Assistant {
         .map((block) => block.text)
         .join('\n')
         .trim();
-      if (text.length === 0) return fixed('noAnswer');
-      this.conversations.remember(question.key, question.text, text, clock().getTime());
+      if (text.length === 0) return finish(fixed('noAnswer'), false);
       logger.info({ event: 'answered', model: choice.model, rounds }, 'answered');
-      return text;
+      return finish(text, true);
     }
   }
 
@@ -213,10 +223,15 @@ export class Assistant {
     return fixed('tooManySteps');
   }
 
-  private async runTools(calls: Anthropic.ToolUseBlock[], context: ToolContext): Promise<Anthropic.ToolResultBlockParam[]> {
+  private async runTools(
+    calls: Anthropic.ToolUseBlock[],
+    context: ToolContext,
+    proposals: string[],
+  ): Promise<Anthropic.ToolResultBlockParam[]> {
     const results: Anthropic.ToolResultBlockParam[] = [];
     for (const call of calls) {
       const outcome = await this.options.tools.run(call.name, call.input, context);
+      if (outcome.proposed) proposals.push(outcome.proposed);
       this.options.logger.debug({ event: 'tool_call', tool: call.name, isError: outcome.isError }, 'tool call');
       results.push({
         type: 'tool_result',

@@ -59,6 +59,25 @@ export async function truncateAll(prisma: PrismaClient): Promise<void> {
   await prisma.$executeRawUnsafe('TRUNCATE TABLE "pending_actions", "action_log", "usage_records"');
 }
 
+/**
+ * Wraps a store so a test can make its next call of one method fail, as a
+ * database outage would. Every other call goes to the store unchanged.
+ */
+function failableStore(store: Store): { store: Store; failNext: (method: keyof Store) => void } {
+  const failing = new Set<string>();
+  const wrapped = new Proxy(store, {
+    get(target, property, receiver) {
+      const value: unknown = Reflect.get(target, property, receiver);
+      if (typeof value !== 'function') return value;
+      return (...args: unknown[]): unknown => {
+        if (failing.delete(String(property))) return Promise.reject(new Error('store unavailable'));
+        return (value as (...a: unknown[]) => unknown).apply(target, args);
+      };
+    },
+  });
+  return { store: wrapped, failNext: (method) => failing.add(method) };
+}
+
 async function makeStore(): Promise<Store> {
   if (!usingPrisma()) return new MemoryStore();
   const prisma = testPrisma();
@@ -77,6 +96,10 @@ export interface Harness {
   now: { value: Date };
   /** Delivers one update and waits until every answer it started has finished. */
   send(update: Update): Promise<void>;
+  /** Delivers one update and returns as soon as the update loop is done with it. */
+  deliver(update: Update): Promise<void>;
+  /** The next call of this store method fails. */
+  failStore(method: keyof Store): void;
   /** Moves the clock forward and runs one sweep, as the minute timer does. */
   advance(ms: number): Promise<void>;
   /** Presses a button of a card. */
@@ -102,7 +125,8 @@ export async function createHarness(options: HarnessOptions = {}): Promise<Harne
     },
   });
   const logger = createLogger('trace', sink);
-  const store = await makeStore();
+  const failable = failableStore(await makeStore());
+  const store = failable.store;
   const now = { value: options.now ?? START_TIME };
   const tg = new TelegramStub();
   tg.setStatus(GROUP_ID, TG.amina.id, 'member');
@@ -130,13 +154,16 @@ export async function createHarness(options: HarnessOptions = {}): Promise<Harne
   // bot.handleUpdate rethrows middleware errors; the polling loop of
   // bot.start() hands them to the installed error handler instead. The
   // harness does the same, so tests exercise the production handler.
-  const send = async (update: Update): Promise<void> => {
+  const deliver = async (update: Update): Promise<void> => {
     try {
       await app.bot.handleUpdate(update);
     } catch (error) {
       if (error instanceof BotError) await app.bot.errorHandler(error as BotError<BotContext>);
       else throw error;
     }
+  };
+  const send = async (update: Update): Promise<void> => {
+    await deliver(update);
     await app.idle();
     expect(tg.payloadErrors).toEqual([]);
   };
@@ -159,5 +186,5 @@ export async function createHarness(options: HarnessOptions = {}): Promise<Harne
       outcome: r.outcome,
     }));
   };
-  return { app, tg, model, linear, store, logs, logger, now, send, advance, press, actionLog };
+  return { app, tg, model, linear, store, logs, logger, now, send, deliver, failStore: failable.failNext, advance, press, actionLog };
 }

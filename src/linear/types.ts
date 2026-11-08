@@ -54,8 +54,8 @@ export interface IssueQuery {
   openOnly: boolean;
   /** Only issues with a due date on or before this date. */
   dueOnOrBefore?: IsoDate;
-  /** Most issues returned. */
-  first: number;
+  /** Most issues returned; the client pages through Linear until it has these or there are no more. */
+  limit: number;
 }
 
 /** Fields an issue update may change; a field left out stays as it is. */
@@ -92,7 +92,7 @@ export interface LinearClient {
   findUserByEmail(email: string): Promise<LinearUser | null>;
   /** One issue by UUID or identifier ("OPS-12"), with its description; null when it does not exist. */
   getIssue(idOrIdentifier: string): Promise<LinearIssue | null>;
-  /** Issues matching the query, without descriptions. */
+  /** Issues matching the query, without descriptions, in Linear's order (most recently updated first). */
   listIssues(query: IssueQuery): Promise<LinearIssue[]>;
   listTeams(): Promise<LinearTeam[]>;
   /** The workflow states of one team. */

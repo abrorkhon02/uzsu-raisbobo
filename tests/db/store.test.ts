@@ -87,7 +87,7 @@ describe('PrismaStore pending actions', () => {
     expect(await store.duePendingExpiries(new Date(a.expiresAt.getTime() - 1))).toEqual([]);
   });
 
-  it('finishes only a running action, and clears the payload', async () => {
+  it('finishes only a running action; the payload is cleared in its own step', async () => {
     const a = action();
     await store.createPending(a);
     await store.finishPending(a.id, 'done', T0);
@@ -96,8 +96,11 @@ describe('PrismaStore pending actions', () => {
     await store.claimPending(a.id, T0);
     await store.finishPending(a.id, 'failed', T0);
 
-    expect(await store.getPending(a.id)).toMatchObject({ state: 'failed', resolvedAt: T0, payload: {} });
+    expect(await store.getPending(a.id)).toMatchObject({ state: 'failed', resolvedAt: T0, payload: a.payload });
     expect(await store.claimPending(a.id, T0)).toBe(false);
+
+    await store.clearPayload(a.id);
+    expect(await store.getPending(a.id)).toMatchObject({ state: 'failed', payload: {} });
   });
 
   it('cancels once, clearing the payload', async () => {

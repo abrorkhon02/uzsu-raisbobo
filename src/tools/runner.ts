@@ -4,7 +4,7 @@ import { logError, type Logger } from '../logger';
 import type { People, Person } from '../people';
 import type { ActionService, Placement } from '../services/actions';
 import { truncate } from '../text';
-import { commentBody, type ActionPayload } from './actions';
+import { changeSummary, commentBody, type ActionPayload } from './actions';
 import {
   inputSchemas,
   isToolName,
@@ -20,6 +20,8 @@ import {
 export interface ToolOutcome {
   content: string;
   isError: boolean;
+  /** Set when a write tool posted a confirmation card: the change in a few words. */
+  proposed?: string;
 }
 
 /** The person asking and where their answer goes. */
@@ -28,8 +30,12 @@ export interface ToolContext {
   placement: Placement;
 }
 
-/** Issues fetched before sorting by due date and cutting to the listed maximum. */
-const FETCH_ISSUES = 50;
+/**
+ * Most matching issues read before sorting by due date and cutting to the
+ * listed maximum. Linear cannot sort by due date, so every match up to this
+ * cap is read, page by page.
+ */
+export const MAX_SCANNED_ISSUES = 500;
 
 class ToolInputError extends Error {
   override readonly name = 'ToolInputError';
@@ -90,7 +96,7 @@ export class ToolRunner {
   }
 
   private async listIssues(input: ToolInput<'list_issues'>, context: ToolContext) {
-    const query: Parameters<LinearClient['listIssues']>[0] = { openOnly: input.state === 'open', first: FETCH_ISSUES };
+    const query: Parameters<LinearClient['listIssues']>[0] = { openOnly: input.state === 'open', limit: MAX_SCANNED_ISSUES };
     if (input.assignee !== undefined) {
       const wanted = input.assignee.toLowerCase();
       if (wanted === 'unassigned') query.unassigned = true;
@@ -122,7 +128,7 @@ export class ToolRunner {
     const payload = await this.buildPayload(name, input, context.asker);
     const posted = await this.options.actions.propose(payload, context.asker.telegramId, context.placement);
     if (!posted) return fail('The confirmation card could not be posted, so nothing will change. Tell the person to try again.');
-    return ok({ status: 'awaiting_confirmation' });
+    return { ...ok({ status: 'awaiting_confirmation' }), proposed: changeSummary(payload) };
   }
 
   private async buildPayload(name: ToolName, input: unknown, asker: Person): Promise<ActionPayload> {

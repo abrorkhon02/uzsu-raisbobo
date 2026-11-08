@@ -1,9 +1,10 @@
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
+import { lines } from '../../src/copy';
 import { LinearError } from '../../src/linear/types';
 import { SYSTEM_PROMPT } from '../../src/model/prompt';
 import { TOOLS } from '../../src/tools/definitions';
 import { createHarness, GROUP_ID, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
-import { text, tool, tools } from '../helpers/fakeModel';
+import { message, text, tool, tools } from '../helpers/fakeModel';
 import { BOT_MENTION, groupText, privateText } from '../helpers/telegram';
 
 let h: Harness;
@@ -80,6 +81,20 @@ describe('read tools', () => {
     expect(issues).toHaveLength(25);
     expect(issues[0]).toMatchObject({ identifier: 'IT-101', due_date: '2026-12-01' });
     expect(Object.keys(issues[0]!).sort()).toEqual(['assignee', 'due_date', 'identifier', 'state', 'team', 'title', 'url']);
+  });
+
+  it('list_issues never drops the soonest-due issue behind many recently updated ones', async () => {
+    const template = h.linear.issues[3]!;
+    for (let i = 0; i < 60; i += 1) {
+      h.linear.issues.unshift({ ...template, id: `late-${i}`, identifier: `IT-${200 + i}`, dueDate: '2027-06-30' });
+    }
+    h.linear.issues.push({ ...template, id: 'soon', identifier: 'IT-999', dueDate: '2026-11-09' });
+    h.model.script(tool('list_issues', { team: 'IT' }), text('Plenty.'));
+
+    await h.send(privateText(TG.amina, 'what is due soonest in IT?'));
+
+    const issues = (resultJson(1) as { issues: { identifier: string }[] }).issues;
+    expect(issues[0]!.identifier).toBe('IT-999');
   });
 
   it('get_issue returns the issue with its description cut to 1500 characters', async () => {
@@ -206,6 +221,32 @@ describe('requests to the model', () => {
     h.now.value = new Date(h.now.value.getTime() + 31 * 60 * 1000);
     await h.send(privateText(TG.amina, 'still there?'));
     expect(h.model.requests[3]!.messages).toHaveLength(1);
+  });
+
+  it('note a proposed card in the stored answer, so a "yes" in text does not make a second card', async () => {
+    h.model.script(tool('set_due_date', { identifier: 'OPS-12', due_date: '2026-11-30' }), text('Card is up, press Do it.'), text('Press the button on the card.'));
+
+    await h.send(privateText(TG.amina, 'move OPS-12 to the 30th'));
+    await h.send(privateText(TG.amina, 'yes'));
+
+    expect(h.model.requests[2]!.messages.slice(0, 2)).toEqual([
+      { role: 'user', content: 'move OPS-12 to the 30th' },
+      { role: 'assistant', content: 'Card is up, press Do it.\n[card proposed: set_due_date OPS-12]' },
+    ]);
+    expect(SYSTEM_PROMPT).toContain('The person confirms a change only with the "Do it" button on its card, never by replying in text');
+    expect(h.tg.cardsIn(TG.amina.id)).toHaveLength(1);
+  });
+
+  it('note a proposed card even when the question ends with a fixed line', async () => {
+    h.model.script(tool('set_due_date', { identifier: 'OPS-12', due_date: '2026-11-30' }), message([], 'refusal'), text('ok'));
+
+    await h.send(privateText(TG.amina, 'move OPS-12'));
+    await h.send(privateText(TG.amina, 'and?'));
+
+    expect(h.model.requests[2]!.messages[1]).toEqual({
+      role: 'assistant',
+      content: `${lines.refusal[0]}\n[card proposed: set_due_date OPS-12]`,
+    });
   });
 
   it('keep at most 12 turns of history', async () => {

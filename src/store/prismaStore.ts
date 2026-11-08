@@ -63,8 +63,12 @@ export class PrismaStore implements Store {
   async finishPending(id: string, outcome: 'done' | 'failed', now: Date): Promise<void> {
     await this.prisma.pendingAction.updateMany({
       where: { id, state: 'running' },
-      data: { state: outcome, resolvedAt: now, payload: CLEARED },
+      data: { state: outcome, resolvedAt: now },
     });
+  }
+
+  async clearPayload(id: string): Promise<void> {
+    await this.prisma.pendingAction.updateMany({ where: { id }, data: { payload: CLEARED } });
   }
 
   async cancelPending(id: string, now: Date): Promise<boolean> {

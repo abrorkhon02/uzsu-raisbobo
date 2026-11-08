@@ -77,11 +77,12 @@ describe('HttpLinearClient', () => {
   it('builds the issue filter from the query', async () => {
     const { linear, sent } = client([json({ data: { issues: { nodes: [ISSUE] } } }), json({ data: { issues: { nodes: [] } } })]);
 
-    await linear.listIssues({ assigneeId: 'u1', teamId: 't1', openOnly: true, dueOnOrBefore: '2026-11-15', first: 50 });
-    await linear.listIssues({ unassigned: true, openOnly: false, first: 10 });
+    await linear.listIssues({ assigneeId: 'u1', teamId: 't1', openOnly: true, dueOnOrBefore: '2026-11-15', limit: 50 });
+    await linear.listIssues({ unassigned: true, openOnly: false, limit: 10 });
 
     expect(sent[0]!.variables).toEqual({
       first: 50,
+      after: null,
       filter: {
         assignee: { id: { eq: 'u1' } },
         team: { id: { eq: 't1' } },
@@ -89,7 +90,35 @@ describe('HttpLinearClient', () => {
         dueDate: { lte: '2026-11-15' },
       },
     });
-    expect(sent[1]!.variables).toEqual({ first: 10, filter: { assignee: { null: true } } });
+    expect(sent[1]!.variables).toEqual({ first: 10, after: null, filter: { assignee: { null: true } } });
+  });
+
+  it('pages through the matches with the cursor until there are no more, up to the limit', async () => {
+    const page = (identifiers: string[], next: string | null) =>
+      json({
+        data: {
+          issues: {
+            nodes: identifiers.map((identifier) => ({ ...ISSUE, id: identifier, identifier })),
+            pageInfo: { hasNextPage: next !== null, endCursor: next },
+          },
+        },
+      });
+    const { linear, sent } = client([page(['OPS-1', 'OPS-2'], 'c1'), page(['OPS-3'], null)]);
+
+    const issues = await linear.listIssues({ openOnly: true, limit: 500 });
+
+    expect(issues.map((i) => i.identifier)).toEqual(['OPS-1', 'OPS-2', 'OPS-3']);
+    expect(sent.map((s) => [s.variables.first, s.variables.after])).toEqual([
+      [100, null],
+      [100, 'c1'],
+    ]);
+    expect(sent[0]!.query).toContain('pageInfo { hasNextPage endCursor }');
+    expect(sent[0]!.query).toContain('orderBy: updatedAt');
+
+    const capped = client([page(['OPS-1', 'OPS-2'], 'c1'), page(['OPS-3'], 'c2')]);
+    expect((await capped.linear.listIssues({ openOnly: true, limit: 3 })).map((i) => i.identifier)).toEqual(['OPS-1', 'OPS-2', 'OPS-3']);
+    expect(capped.sent.map((s) => s.variables.first)).toEqual([3, 1]);
+    expect(capped.logs.join('')).toContain('linear_issue_list_capped');
   });
 
   it('sends only the fields of an update, with null to clear', async () => {

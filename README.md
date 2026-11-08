@@ -8,7 +8,7 @@ The UzSU Germany assistant in Telegram. It answers questions and manages Linear 
 - **Group.** It answers only a mention of the bot or a reply to one of its messages, in the same forum topic, as a reply. Forwards, channel posts, edits, bots and inline-bot messages are ignored.
 - **Answers.** Claude through the Messages API with a manual tool loop (at most 6 tool rounds). `claude-haiku-5-5` at low effort by default; `claude-sonnet-5-5` at medium effort for messages over 800 characters or starting with `/deep`. Plain text only, split at Telegram's 4096-character limit.
 - **Linear.** Read tools (`list_issues`, `get_issue`, `list_teams`, `list_people`) run at once. Write tools (`set_due_date`, `set_state`, `assign`, `add_comment`, `create_issue`) only post a confirmation card whose text is built by code from the validated input. The change runs once, when the asker presses Do it within 10 minutes.
-- **Limits.** 30 model requests per person per rolling hour, a monthly budget per Berlin calendar month (`MONTHLY_BUDGET_USD`, default 32), messages up to 4000 characters. Every response's token usage and cost is stored.
+- **Limits.** 30 model calls per person per rolling hour (each call of a tool loop counts), a monthly budget per Berlin calendar month (`MONTHLY_BUDGET_USD`, default 32), messages up to 4000 characters. Every response's token usage and cost is stored.
 - **Privacy.** Conversations live in memory only (12 turns, dropped after 30 minutes of silence). The database holds pending actions, an action log and token usage, never message content. Logs carry event names and counts only.
 
 ## Development

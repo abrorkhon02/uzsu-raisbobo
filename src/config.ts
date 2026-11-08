@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { PRICED_MODELS } from './model/cost';
 
 // Environment configuration, validated at boot. A failed validation stops
 // the process before the bot connects to anything.
@@ -10,7 +11,8 @@ export const STRONG_MODEL = 'claude-sonnet-5-5';
 /** About 30 EUR. */
 export const DEFAULT_MONTHLY_BUDGET_USD = 32;
 
-const modelId = z.string().regex(/^claude-[a-z0-9-]{3,60}$/, 'must be a Claude model id such as claude-haiku-5-5');
+/** A model id must have a price, or the budget guard could not count its cost. */
+const modelId = z.enum(PRICED_MODELS, { error: `must be a model id from the price table (${PRICED_MODELS.join(', ')})` });
 
 export const envSchema = z.object({
   BOT_TOKEN: z

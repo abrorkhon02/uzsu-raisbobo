@@ -102,8 +102,8 @@ export function createApp(options: AppOptions): App {
     monthlyBudgetUsd: options.monthlyBudgetUsd ?? DEFAULT_MONTHLY_BUDGET_USD,
   });
 
-  // Answers run outside the update loop, so one slow answer does not hold
-  // up other people's messages and button presses.
+  // Answers and Linear changes run outside the update loop, so one slow
+  // call does not hold up other people's messages and button presses.
   const running = new Set<Promise<void>>();
   const background = (work: () => Promise<void>): void => {
     const task = work()
@@ -115,9 +115,10 @@ export function createApp(options: AppOptions): App {
     while (running.size > 0) await Promise.all([...running]);
   };
 
+  const lock = new KeyedLock();
   bot.use(groupGuard(logger, options.groupChatId));
-  bot.use(callbackComposer(actions, logger));
-  bot.use(messageComposer({ access, assistant, lock: new KeyedLock(), logger, pick, background }));
+  bot.use(callbackComposer({ actions, logger, lock, background }));
+  bot.use(messageComposer({ access, assistant, lock, logger, pick, background }));
 
   let sweeping: Promise<unknown> = Promise.resolve();
   const sweep = (): Promise<void> => {

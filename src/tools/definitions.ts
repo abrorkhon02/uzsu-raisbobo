@@ -1,6 +1,7 @@
 import type Anthropic from '@anthropic-ai/sdk';
 import { z } from 'zod';
 import { isIsoDate } from '../clock';
+import { singleLine, textBlock } from '../text';
 
 // The tools offered to the model: JSON Schemas for the API, and zod schemas
 // that validate every input before anything runs. The list and its order
@@ -10,7 +11,11 @@ export const MAX_LISTED_ISSUES = 25;
 export const MAX_DESCRIPTION_CHARS = 1500;
 export const MAX_COMMENT_CHARS = 2000;
 export const MAX_TITLE_CHARS = 200;
-export const MAX_NEW_DESCRIPTION_CHARS = 4000;
+/**
+ * Longest description of a new issue. The card shows it whole, and with the
+ * longest title, names and footer the card stays under Telegram's 4096 characters.
+ */
+export const MAX_NEW_DESCRIPTION_CHARS = 2500;
 export const MAX_DUE_WITHIN_DAYS = 60;
 
 export const STATE_CHOICES = ['todo', 'in_progress', 'in_review', 'done', 'canceled'] as const;
@@ -28,6 +33,22 @@ const isoDate = z
   .refine(isIsoDate, 'date must be a real calendar date written YYYY-MM-DD');
 
 const personName = z.string({ error: 'person must be a string' }).trim().min(1, 'person must not be empty').max(64, 'person is too long');
+
+/** A one-line text: control and format characters removed, whitespace collapsed, then length-checked. */
+function lineText(field: string, max: number) {
+  return z
+    .string({ error: `${field} must be a string` })
+    .transform(singleLine)
+    .pipe(z.string().min(1, `${field} must not be empty`).max(max, `${field} must be at most ${max} characters`));
+}
+
+/** A multi-line text: line breaks kept, other control and format characters removed, then length-checked. */
+function blockText(field: string, max: number) {
+  return z
+    .string({ error: `${field} must be a string` })
+    .transform(textBlock)
+    .pipe(z.string().min(1, `${field} must not be empty`).max(max, `${field} must be at most ${max} characters`));
+}
 
 export const inputSchemas = {
   list_issues: z.object({
@@ -50,25 +71,14 @@ export const inputSchemas = {
     state: z.enum(STATE_CHOICES, { error: `state must be one of ${STATE_CHOICES.join(', ')}` }),
   }),
   assign: z.object({ identifier, person: personName }),
-  add_comment: z.object({
-    identifier,
-    text: z
-      .string({ error: 'text must be a string' })
-      .trim()
-      .min(1, 'text must not be empty')
-      .max(MAX_COMMENT_CHARS, `text must be at most ${MAX_COMMENT_CHARS} characters`),
-  }),
+  add_comment: z.object({ identifier, text: blockText('text', MAX_COMMENT_CHARS) }),
   create_issue: z.object({
     team: z.string({ error: 'team must be a string' }).trim().min(1, 'team must not be empty').max(64),
-    title: z
-      .string({ error: 'title must be a string' })
-      .trim()
-      .min(1, 'title must not be empty')
-      .max(MAX_TITLE_CHARS, `title must be at most ${MAX_TITLE_CHARS} characters`),
+    title: lineText('title', MAX_TITLE_CHARS),
     description: z
-      .string()
-      .trim()
-      .max(MAX_NEW_DESCRIPTION_CHARS, `description must be at most ${MAX_NEW_DESCRIPTION_CHARS} characters`)
+      .string({ error: 'description must be a string' })
+      .transform(textBlock)
+      .pipe(z.string().max(MAX_NEW_DESCRIPTION_CHARS, `description must be at most ${MAX_NEW_DESCRIPTION_CHARS} characters`))
       .optional(),
     assignee: personName.optional(),
     due_date: isoDate.optional(),

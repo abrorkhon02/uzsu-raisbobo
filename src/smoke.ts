@@ -1,11 +1,14 @@
 import { readdirSync } from 'node:fs';
 import { resolve } from 'node:path';
+import type Anthropic from '@anthropic-ai/sdk';
 import { PrismaClient } from '@prisma/client';
 import { Api } from 'grammy';
 import { ConfigError, parseEnv, type Env } from './config';
 import { HttpLinearClient } from './linear/http';
 import { createLogger } from './logger';
 import { anthropicModelClient } from './model/client';
+import { systemBlocks } from './model/prompt';
+import { TOOLS } from './tools/definitions';
 import { loadKnowledge, loadPeople } from './people';
 
 // Check to run on the server after a deploy and restart:
@@ -13,9 +16,10 @@ import { loadKnowledge, loadPeople } from './people';
 //   npm run smoke
 //
 // It reads from Telegram (getMe, getChatMember), from the database (SELECT
-// only) and from Linear (viewer), and makes one minimal Anthropic call
-// (max_tokens 16, a fraction of a cent). It prints one PASS or FAIL line per
-// check and exits non-zero when any check fails. It never sends, edits or
+// only) and from Linear (viewer), and makes one small Anthropic call with
+// the bot's own system prompt and tools (max_tokens 256, low effort, a
+// fraction of a cent). It prints one PASS or FAIL line per check, plus INFO
+// lines that never fail, and exits non-zero when any check fails. It never sends, edits or
 // deletes a Telegram message, writes nothing to the database or Linear, and
 // never prints a token, key or the database URL, errors included.
 
@@ -23,6 +27,8 @@ export interface CheckResult {
   name: string;
   ok: boolean;
   detail: string;
+  /** A line for information only; it never counts as a check. */
+  info?: boolean;
 }
 
 export interface AppliedMigration {
@@ -50,7 +56,14 @@ export interface SmokeServices {
   /** The Linear user behind the API key. */
   linearViewer: () => Promise<{ name: string }>;
   /** One minimal Messages API call; resolves with the model that answered. */
-  anthropicPing: () => Promise<{ model: string }>;
+  anthropicPing: () => Promise<AnthropicPing>;
+}
+
+export interface AnthropicPing {
+  model: string;
+  /** Prompt-cache tokens written and read by the call. */
+  cacheWriteTokens: number;
+  cacheReadTokens: number;
 }
 
 export interface SmokeDeps {
@@ -64,6 +77,7 @@ export interface SmokeDeps {
 }
 
 const REDACTED = '[redacted]';
+const SMOKE_MAX_TOKENS = 256;
 const MAX_DETAIL = 200;
 const REQUIRED_VARIABLES = ['BOT_TOKEN', 'ANTHROPIC_API_KEY', 'LINEAR_API_KEY', 'DATABASE_URL', 'GROUP_CHAT_ID'] as const;
 /** The variables whose values are secrets and never printed. */
@@ -123,7 +137,8 @@ function safeDecode(value: string): string {
 }
 
 export function formatResult(result: CheckResult): string {
-  return `${result.ok ? 'PASS' : 'FAIL'} ${result.name}: ${result.detail}`;
+  const label = result.info ? 'INFO' : result.ok ? 'PASS' : 'FAIL';
+  return `${label} ${result.name}: ${result.detail}`;
 }
 
 /** Names of the required variables that are missing or empty. */
@@ -166,6 +181,22 @@ export function checkGroupMember(member: BotMember): CheckResult {
   const name = 'group membership';
   if (['creator', 'administrator', 'member'].includes(member.status)) return { name, ok: true, detail: `the bot is "${member.status}" in the group` };
   return { name, ok: false, detail: `the bot is "${member.status}" in the group` };
+}
+
+/**
+ * The smoke call: the bot's own system blocks and tools, so the cache line
+ * shows whether the production prefix is cached, and room for adaptive
+ * thinking at low effort, so the call cannot fail on a cut-off.
+ */
+export function smokeRequest(model: string, knowledge: string | null): Anthropic.MessageCreateParamsNonStreaming {
+  return {
+    model,
+    max_tokens: SMOKE_MAX_TOKENS,
+    output_config: { effort: 'low' },
+    system: systemBlocks(knowledge),
+    tools: TOOLS,
+    messages: [{ role: 'user', content: 'Reply with OK.' }],
+  };
 }
 
 /** Runs one check; any thrown error becomes a FAIL line with a redacted message. */
@@ -258,14 +289,25 @@ export async function runSmoke(deps: SmokeDeps): Promise<CheckResult[]> {
         })
       : skipped('linear viewer'),
   );
+  const answered: { ping?: AnthropicPing } = {};
   results.push(
     services
       ? await guard('anthropic call', secrets, async () => {
-          const answer = await services.anthropicPing();
-          return { name: 'anthropic call', ok: true, detail: `answered by ${answer.model}` };
+          const ping = await services.anthropicPing();
+          answered.ping = ping;
+          return { name: 'anthropic call', ok: true, detail: `answered by ${ping.model}` };
         })
       : skipped('anthropic call'),
   );
+  if (answered.ping) {
+    const { cacheWriteTokens, cacheReadTokens } = answered.ping;
+    results.push({
+      name: 'anthropic prompt cache',
+      ok: true,
+      info: true,
+      detail: `cache write ${cacheWriteTokens} tokens, cache read ${cacheReadTokens} tokens`,
+    });
+  }
   return results;
 }
 
@@ -292,13 +334,12 @@ async function main(): Promise<void> {
         },
         linearViewer: () => new HttpLinearClient({ apiKey: env.LINEAR_API_KEY, logger: createLogger('silent') }).viewer(),
         anthropicPing: async () => {
-          const message = await anthropicModelClient(env.ANTHROPIC_API_KEY).createMessage({
-            model: env.MODEL_DEFAULT,
-            max_tokens: 16,
-            output_config: { effort: 'low' },
-            messages: [{ role: 'user', content: 'Reply with OK.' }],
-          });
-          return { model: message.model };
+          const message = await anthropicModelClient(env.ANTHROPIC_API_KEY).createMessage(smokeRequest(env.MODEL_DEFAULT, loadKnowledge()));
+          return {
+            model: message.model,
+            cacheWriteTokens: message.usage.cache_creation_input_tokens ?? 0,
+            cacheReadTokens: message.usage.cache_read_input_tokens ?? 0,
+          };
         },
       }),
       migrationsOnDisk: () => listMigrationDirs(resolve(process.cwd(), 'prisma/migrations')),
@@ -308,8 +349,9 @@ async function main(): Promise<void> {
     await prisma.$disconnect().catch(() => undefined);
   }
   for (const result of results) process.stdout.write(`${formatResult(result)}\n`);
-  const failed = results.filter((r) => !r.ok).length;
-  process.stdout.write(failed === 0 ? `All ${results.length} checks passed.\n` : `${failed} of ${results.length} checks failed.\n`);
+  const checks = results.filter((r) => !r.info);
+  const failed = checks.filter((r) => !r.ok).length;
+  process.stdout.write(failed === 0 ? `All ${checks.length} checks passed.\n` : `${failed} of ${checks.length} checks failed.\n`);
   if (failed > 0) process.exitCode = 1;
 }
 

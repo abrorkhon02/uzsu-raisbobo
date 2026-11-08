@@ -94,10 +94,8 @@ describe('a write tool', () => {
     expect(h.tg.toasts).toEqual([toast.notYours, toast.notYours]);
     expect(h.linear.mutations).toEqual([]);
     expect(h.tg.message(GROUP_ID, card.messageId).buttons).toHaveLength(2);
-    expect((await h.actionLog()).map((e) => [e.telegramUserId, e.outcome])).toEqual([
-      [TG.bek.id, 'refused'],
-      [TG.stranger.id, 'refused'],
-    ]);
+    // Bek is on the list, so his press is logged; the stranger's press writes nothing.
+    expect((await h.actionLog()).map((e) => [e.telegramUserId, e.outcome])).toEqual([[TG.bek.id, 'refused']]);
 
     await h.press(TG.amina, card, 'Do it');
     expect(h.linear.mutations).toHaveLength(1);
@@ -221,7 +219,7 @@ describe('each write tool', () => {
   it('add_comment writes the comment with the RaisBobo prefix, and the card shows it in full', async () => {
     const card = await confirm('add_comment', { identifier: 'OPS-12', text: 'The hall is booked for 12 December.' });
     const body = 'RaisBobo, for Amina:\n\nThe hall is booked for 12 December.';
-    expect(card).toContain(body);
+    expect(card).toBe(`Change proposed for Amina:\n\nComment on OPS-12 "Book the hall for the winter meetup".\n\nExpires in 10 minutes.\n\nText:\n${body}`);
     expect(h.linear.mutations).toEqual([{ method: 'addComment', args: ['issue-OPS-12', body] }]);
   });
 
@@ -233,7 +231,9 @@ describe('each write tool', () => {
       assignee: 'Bek',
       due_date: '2026-12-15',
     });
-    expect(card).toContain('Create an issue in Operations:\nTitle: Plan the spring trip\nAssignee: Bek\nDue date: 2026-12-15\nDescription:\nBudget first.');
+    expect(card).toBe(
+      'Change proposed for Amina:\n\nCreate an issue in Operations.\nTitle: Plan the spring trip\nAssignee: Bek\nDue date: 2026-12-15\n\nExpires in 10 minutes.\n\nDescription:\nBudget first.',
+    );
     expect(h.linear.mutations).toEqual([
       {
         method: 'createIssue',
@@ -241,7 +241,7 @@ describe('each write tool', () => {
       },
     ]);
     const shown = h.tg.cardsIn(TG.amina.id).at(-1)!;
-    expect(shown.text.endsWith('Done. https://linear.app/example/issue/OPS-101')).toBe(true);
+    expect(shown.text).toContain('\n\nDone. https://linear.app/example/issue/OPS-101\n\nDescription:\nBudget first.');
     expect((await h.actionLog()).at(-1)).toMatchObject({ kind: 'create_issue', linearIdentifier: 'OPS-101', outcome: 'done' });
   });
 });

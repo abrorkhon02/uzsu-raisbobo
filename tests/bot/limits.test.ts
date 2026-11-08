@@ -106,6 +106,18 @@ describe('rate limit', () => {
     expect(h.model.requests).toHaveLength(31);
   });
 
+  it('counts every model call of a tool loop, and stops the loop mid-way at the limit', async () => {
+    h.model.repeat(text('ok'));
+    for (let i = 0; i < 29; i += 1) await h.send(privateText(TG.amina, `question ${i}`));
+    h.model.script(tool('list_teams', {}), text('never sent'));
+
+    await h.send(privateText(TG.amina, 'teams?'));
+
+    // The tool call was the 30th model call; the follow-up would be the 31st.
+    expect(h.model.requests).toHaveLength(30);
+    expect(h.tg.lastTextTo(TG.amina.id)).toBe(lines.rateLimited[0]);
+  });
+
   it('frees up as the hour rolls on', async () => {
     h.model.repeat(text('ok'));
     for (let i = 0; i < 30; i += 1) await h.send(privateText(TG.amina, `question ${i}`));
@@ -194,6 +206,19 @@ describe('limits and stop reasons', () => {
 
     expect(h.tg.textsTo(TG.amina.id)).toEqual([lines.cutOff[0]]);
     expect(h.tg.cardsIn(TG.amina.id)).toEqual([]);
+  });
+
+  it('sends a thinking block back unchanged with the tool result', async () => {
+    const thinking: Anthropic.ThinkingBlock = { type: 'thinking', thinking: 'The teams tool answers this.', signature: 'sig-abc123' };
+    const call = tool('list_teams', {});
+    h.model.script(message([thinking, ...call.content], 'tool_use'), text('Two teams.'));
+
+    await h.send(privateText(TG.amina, 'teams?'));
+
+    const assistantTurn = h.model.requests[1]!.messages.at(-2)!;
+    expect(assistantTurn.role).toBe('assistant');
+    expect(assistantTurn.content).toEqual([thinking, ...call.content]);
+    expect(h.tg.textsTo(TG.amina.id)).toEqual(['Two teams.']);
   });
 
   it('sends a paused turn back and continues', async () => {

@@ -22,18 +22,26 @@ function price(inputUsdPerMillion: number, outputUsdPerMillion: number): Price {
   };
 }
 
-export const PRICES: Readonly<Record<'haiku' | 'sonnet', Price>> = {
-  haiku: price(0.1, 0.5),
-  sonnet: price(2.0, 10.0),
+/** The model ids the bot may use: exactly the ids of the price table. */
+export const PRICED_MODELS = ['claude-haiku-5-5', 'claude-sonnet-5-5'] as const;
+export type PricedModel = (typeof PRICED_MODELS)[number];
+
+export const PRICES: Readonly<Record<PricedModel, Price>> = {
+  'claude-haiku-5-5': price(0.1, 0.5),
+  'claude-sonnet-5-5': price(2.0, 10.0),
 };
 
+function isPricedModel(model: string): model is PricedModel {
+  return (PRICED_MODELS as readonly string[]).includes(model);
+}
+
 /**
- * The price of a model id by family. An id of an unknown family is priced
- * as Sonnet, the dearest model in the table, so the budget guard errs on the
- * safe side.
+ * The price of a model id. The configuration accepts only ids of the table;
+ * any other id would be priced as the dearest model, so the budget guard
+ * errs on the safe side.
  */
 export function priceFor(model: string): Price {
-  return model.startsWith('claude-haiku') ? PRICES.haiku : PRICES.sonnet;
+  return isPricedModel(model) ? PRICES[model] : PRICES['claude-sonnet-5-5'];
 }
 
 export interface TokenCounts {

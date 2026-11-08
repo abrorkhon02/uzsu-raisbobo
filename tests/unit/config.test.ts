@@ -26,8 +26,22 @@ describe('parseEnv', () => {
   });
 
   it('reads the optional values', () => {
-    const env = parseEnv({ ...VALID, MONTHLY_BUDGET_USD: '12.5', MODEL_DEFAULT: 'claude-haiku-6', MODEL_STRONG: 'claude-sonnet-6', LOG_LEVEL: 'debug' });
-    expect(env).toMatchObject({ MONTHLY_BUDGET_USD: 12.5, MODEL_DEFAULT: 'claude-haiku-6', MODEL_STRONG: 'claude-sonnet-6', LOG_LEVEL: 'debug' });
+    const env = parseEnv({ ...VALID, MONTHLY_BUDGET_USD: '12.5', MODEL_DEFAULT: 'claude-sonnet-5-5', MODEL_STRONG: 'claude-sonnet-5-5', LOG_LEVEL: 'debug' });
+    expect(env).toMatchObject({ MONTHLY_BUDGET_USD: 12.5, MODEL_DEFAULT: 'claude-sonnet-5-5', MODEL_STRONG: 'claude-sonnet-5-5', LOG_LEVEL: 'debug' });
+  });
+
+  it('accepts only model ids of the price table, naming the rule and not the value', () => {
+    for (const variable of ['MODEL_DEFAULT', 'MODEL_STRONG']) {
+      let message = '';
+      try {
+        parseEnv({ ...VALID, [variable]: 'claude-opus-unpriced-9' });
+      } catch (error) {
+        expect(error).toBeInstanceOf(ConfigError);
+        message = (error as Error).message;
+      }
+      expect(message).toBe(`invalid environment: ${variable}: must be a model id from the price table (claude-haiku-5-5, claude-sonnet-5-5)`);
+      expect(message).not.toContain('claude-opus-unpriced-9');
+    }
   });
 
   it('names the rule and never the value', () => {
