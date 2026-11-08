@@ -57,7 +57,7 @@ describe('runSmoke', () => {
     expect(results[0]).toEqual({
       name: 'environment',
       ok: false,
-      detail: 'ConfigError: invalid environment: DEBUG: must not enable the prisma, grammy or * debug namespaces; they print message content outside the logger',
+      detail: 'ConfigError: invalid environment: DEBUG: must be unset; the debug output of Prisma and grammY prints message content outside the logger',
     });
     expect(results.slice(1).every((r) => !r.ok && r.detail.startsWith('skipped'))).toBe(true);
   });

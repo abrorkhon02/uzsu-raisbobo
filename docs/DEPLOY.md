@@ -72,7 +72,7 @@ Set in `.env`:
 - `MODEL_DEFAULT`, `MODEL_STRONG`: optional, defaults `claude-haiku-5-5` and `claude-sonnet-5-5`. Only ids of the price table in `src/model/cost.ts` are accepted; another id stops the start, because its cost could not be counted.
 - `LOG_LEVEL`: `info`.
 
-Never set `DEBUG=grammy*` in this environment: grammY's debug output prints update payloads, which contain identities and message text.
+Leave `DEBUG` unset: the bot refuses to start when it is set, because the debug output of grammY and Prisma prints update payloads and query arguments, which contain identities and message text.
 
 ### People and fact sheet
 
@@ -155,7 +155,7 @@ At startup, before polling begins, every action still marked running is left ove
 
 Every minute, and once at startup, the bot expires confirmation cards nobody answered within 10 minutes, interrupts actions that have been running for more than 5 minutes in the same way (an action whose Linear call has already started is never interrupted; a run makes no Linear call when its row was interrupted meanwhile or its claim is already 5 minutes old, and interrupts the row itself in the second case), deletes actions that resolved more than 24 hours ago, and forgets conversations idle for more than 30 minutes (this happens first, so a database failure in the sweep cannot keep them). A card whose asker is no longer allowed expires or is interrupted without an edit.
 
-Logs: `pm2 logs uzsu-raisbobo`. The Anthropic SDK's own logging is switched off in code, so `ANTHROPIC_LOG` has no effect. The bot and the smoke check refuse to start when `DEBUG` turns on any `prisma` or `grammy` namespace or `*`, because those print message content to stderr outside the logger. Log lines carry event names, counts, and error classes, codes and HTTP statuses only: no names, Telegram ids, usernames, chat ids, message text, tool payloads or keys. Install `pm2-logrotate` if it is not already active on the host.
+Logs: `pm2 logs uzsu-raisbobo`. The Anthropic SDK's own logging is switched off in code, so `ANTHROPIC_LOG` has no effect. The bot and the smoke check refuse to start when `DEBUG` is set at all, because the debug output of Prisma and grammY prints message content to stderr outside the logger. Log lines carry event names, counts, and error classes, codes and HTTP statuses only: no names, Telegram ids, usernames, chat ids, message text, tool payloads or keys. Install `pm2-logrotate` if it is not already active on the host.
 
 Events worth knowing:
 
