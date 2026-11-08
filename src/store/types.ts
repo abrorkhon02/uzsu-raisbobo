@@ -1,0 +1,76 @@
+import type { TokenCounts } from '../model/cost';
+
+export type PendingKind = 'set_due_date' | 'set_state' | 'assign' | 'add_comment' | 'create_issue';
+
+/** pending -> running -> done | failed; pending -> cancelled | expired. */
+export type PendingState = 'pending' | 'running' | 'done' | 'failed' | 'cancelled' | 'expired';
+
+export type ActionOutcome = 'done' | 'failed' | 'cancelled' | 'expired' | 'refused';
+
+export interface PendingAction {
+  id: string;
+  telegramUserId: number;
+  chatId: number;
+  /** Set once the confirmation card is posted. */
+  cardMessageId: number | null;
+  kind: PendingKind;
+  /** The validated input with resolved Linear ids; see src/tools/actions.ts. */
+  payload: unknown;
+  createdAt: Date;
+  expiresAt: Date;
+  state: PendingState;
+  /** When the action reached a final state. */
+  resolvedAt: Date | null;
+}
+
+export type NewPendingAction = Omit<PendingAction, 'cardMessageId' | 'state' | 'resolvedAt'>;
+
+export interface ActionLogEntry {
+  at: Date;
+  telegramUserId: number;
+  kind: PendingKind;
+  linearIdentifier: string | null;
+  outcome: ActionOutcome;
+}
+
+export interface UsageEntry extends TokenCounts {
+  at: Date;
+  telegramUserId: number;
+  model: string;
+  costMicroUsd: number;
+}
+
+/**
+ * Persistence of the bot. Every state change of a pending action is a
+ * conditional update, so a double press or a second process runs an action
+ * at most once.
+ */
+export interface Store {
+  createPending(action: NewPendingAction): Promise<void>;
+  setCardMessage(id: string, messageId: number): Promise<void>;
+  /** Removes an action whose card could not be posted. */
+  deletePending(id: string): Promise<void>;
+  getPending(id: string): Promise<PendingAction | null>;
+  /** pending -> running when not expired at `now`; true when this call won the claim. */
+  claimPending(id: string, now: Date): Promise<boolean>;
+  /**
+   * running -> done | failed. Every final state clears the payload, since it
+   * can hold comment or issue text.
+   */
+  finishPending(id: string, outcome: 'done' | 'failed', now: Date): Promise<void>;
+  /** pending -> cancelled when not expired at `now`; true when this call changed it. */
+  cancelPending(id: string, now: Date): Promise<boolean>;
+  /** pending -> expired when expired at `now`; true when this call changed it. */
+  expirePending(id: string, now: Date): Promise<boolean>;
+  /** Pending actions whose time ran out at `now`. */
+  duePendingExpiries(now: Date): Promise<PendingAction[]>;
+  /**
+   * Deletes actions resolved on or before `resolvedBefore`, and any action
+   * created on or before `createdBefore` whatever its state. Returns the count.
+   */
+  purgePending(resolvedBefore: Date, createdBefore: Date): Promise<number>;
+  logAction(entry: ActionLogEntry): Promise<void>;
+  recordUsage(entry: UsageEntry): Promise<void>;
+  /** Sum of `costMicroUsd` of the usage recorded at or after `since`. */
+  costSince(since: Date): Promise<number>;
+}

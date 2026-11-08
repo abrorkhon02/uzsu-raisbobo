@@ -1,0 +1,13 @@
+[
+  {
+    "name": "Example Person",
+    "telegramId": 100000001,
+    "telegramUsername": "example_person",
+    "linearEmail": "example.person@example.org"
+  },
+  {
+    "name": "Second Person",
+    "telegramId": 100000002,
+    "linearEmail": "second.person@example.org"
+  }
+]

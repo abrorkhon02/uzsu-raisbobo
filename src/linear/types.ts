@@ -1,0 +1,114 @@
+import type { IsoDate } from '../clock';
+
+/** Workflow state types in Linear that mean the work is over. */
+export const CLOSED_STATE_TYPES: readonly string[] = ['completed', 'canceled'];
+
+export interface LinearUser {
+  id: string;
+  name: string;
+  email: string;
+}
+
+export interface LinearState {
+  id: string;
+  name: string;
+  /** Linear's state type: triage, backlog, unstarted, started, completed or canceled. */
+  type: string;
+  /** Order of the state on the team's board. */
+  position: number;
+}
+
+export interface LinearTeam {
+  id: string;
+  /** The prefix of the team's identifiers, for example "OPS". */
+  key: string;
+  name: string;
+}
+
+export interface LinearIssue {
+  /** Linear's UUID of the issue. */
+  id: string;
+  /** The readable key, for example "OPS-12". */
+  identifier: string;
+  title: string;
+  url: string;
+  /** Null when the issue has no deadline. */
+  dueDate: IsoDate | null;
+  team: LinearTeam;
+  state: LinearState;
+  /** Null when nobody is assigned. */
+  assigneeId: string | null;
+  assigneeName: string | null;
+  assigneeEmail: string | null;
+  /** Markdown description; null when there is none. Only `getIssue` loads it. */
+  description: string | null;
+}
+
+/** Filters of an issue list. Every field left out means "any". */
+export interface IssueQuery {
+  assigneeId?: string;
+  /** Only issues without an assignee. */
+  unassigned?: boolean;
+  teamId?: string;
+  /** Leave out completed and canceled issues. */
+  openOnly: boolean;
+  /** Only issues with a due date on or before this date. */
+  dueOnOrBefore?: IsoDate;
+  /** Most issues returned. */
+  first: number;
+}
+
+/** Fields an issue update may change; a field left out stays as it is. */
+export interface IssueUpdate {
+  /** Null clears the due date. */
+  dueDate?: IsoDate | null;
+  stateId?: string;
+  /** Null removes the assignee. */
+  assigneeId?: string | null;
+}
+
+export interface NewIssue {
+  teamId: string;
+  title: string;
+  description?: string;
+  assigneeId?: string;
+  dueDate?: IsoDate;
+}
+
+export interface CreatedIssue {
+  identifier: string;
+  url: string;
+}
+
+/**
+ * Everything the bot needs from Linear. The HTTP implementation lives in
+ * ./http.ts; tests use a fake. Every method rejects with a LinearError when
+ * the call fails.
+ */
+export interface LinearClient {
+  /** The user behind the API key. */
+  viewer(): Promise<LinearUser>;
+  /** The active user with this email, or null when there is none. */
+  findUserByEmail(email: string): Promise<LinearUser | null>;
+  /** One issue by UUID or identifier ("OPS-12"), with its description; null when it does not exist. */
+  getIssue(idOrIdentifier: string): Promise<LinearIssue | null>;
+  /** Issues matching the query, without descriptions. */
+  listIssues(query: IssueQuery): Promise<LinearIssue[]>;
+  listTeams(): Promise<LinearTeam[]>;
+  /** The workflow states of one team. */
+  listTeamStates(teamId: string): Promise<LinearState[]>;
+  updateIssue(issueId: string, update: IssueUpdate): Promise<void>;
+  addComment(issueId: string, body: string): Promise<void>;
+  createIssue(issue: NewIssue): Promise<CreatedIssue>;
+}
+
+/** A failed Linear call. The message never carries the API key. */
+export class LinearError extends Error {
+  override readonly name = 'LinearError';
+  constructor(
+    message: string,
+    readonly code: string,
+  ) {
+    super(message);
+  }
+}

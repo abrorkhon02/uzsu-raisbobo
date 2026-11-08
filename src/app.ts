@@ -1,0 +1,136 @@
+import { Bot, type BotConfig, type Transformer } from 'grammy';
+import type { UserFromGetMe } from 'grammy/types';
+import { Access } from './access';
+import { Assistant } from './assistant';
+import { callbackComposer } from './bot/callbacks';
+import type { BotContext } from './bot/context';
+import { groupGuard } from './bot/groupGuard';
+import { messageComposer } from './bot/messages';
+import { MAX_RETRY_ATTEMPTS, MAX_RETRY_DELAY_SECONDS, rateLimitRetry } from './bot/rateLimitRetry';
+import { systemClock, type Clock } from './clock';
+import { DEFAULT_MODEL, DEFAULT_MONTHLY_BUDGET_USD, STRONG_MODEL } from './config';
+import { KeyedLock } from './keyedLock';
+import type { LinearClient } from './linear/types';
+import { logError, type Logger } from './logger';
+import type { ModelClient } from './model/client';
+import { systemBlocks } from './model/prompt';
+import type { People } from './people';
+import { ActionService } from './services/actions';
+import type { Store } from './store/types';
+import { randomPick, realSleep, type Pick, type Sleep } from './text';
+import { ToolRunner } from './tools/runner';
+
+/** The only update types the bot asks Telegram for. */
+export const ALLOWED_UPDATES = ['message', 'callback_query', 'my_chat_member'] as const;
+
+export interface AppOptions {
+  token: string;
+  store: Store;
+  logger: Logger;
+  groupChatId: number;
+  people: People;
+  /** Contents of config/knowledge.md, or null. */
+  knowledge: string | null;
+  model: ModelClient;
+  linear: LinearClient;
+  defaultModel?: string;
+  strongModel?: string;
+  monthlyBudgetUsd?: number;
+  clock?: Clock;
+  /** Set in tests so the bot never calls getMe. */
+  botInfo?: UserFromGetMe;
+  /** Delay function for Telegram 429 waits; tests pass one that does not wait. */
+  sleep?: Sleep;
+  /** Innermost API transformer. Tests pass the offline Telegram stub here. */
+  transport?: Transformer;
+  /** Chooses among text variants; tests pass a fixed choice. Default: random. */
+  pick?: Pick;
+  /** Ids of pending actions; default: random UUIDs. */
+  newId?: () => string;
+}
+
+export interface App {
+  bot: Bot<BotContext>;
+  actions: ActionService;
+  /** One sweep: expire unanswered cards, delete old actions. */
+  sweep: () => Promise<void>;
+  /** Resolves when every answer in progress has finished. */
+  idle: () => Promise<void>;
+  /** Stops polling Telegram, then waits for answers and the sweep in progress. */
+  shutdown: () => Promise<void>;
+}
+
+export function createApp(options: AppOptions): App {
+  const clock = options.clock ?? systemClock;
+  const pick = options.pick ?? randomPick;
+  const logger = options.logger;
+  const config: BotConfig<BotContext> = options.botInfo ? { botInfo: options.botInfo } : {};
+  const bot = new Bot<BotContext>(options.token, config);
+  if (options.transport) bot.api.config.use(options.transport);
+  bot.api.config.use(
+    rateLimitRetry({
+      maxRetryAttempts: MAX_RETRY_ATTEMPTS,
+      maxDelaySeconds: MAX_RETRY_DELAY_SECONDS,
+      sleep: options.sleep ?? realSleep,
+    }),
+  );
+
+  // Errors are logged by class and code only; the update is never logged.
+  bot.catch((error) => logError(logger, error.error, 'update_failed'));
+
+  const access = new Access({ api: bot.api, people: options.people, groupChatId: options.groupChatId, clock, logger });
+  const actions = new ActionService({
+    store: options.store,
+    linear: options.linear,
+    api: bot.api,
+    access,
+    clock,
+    logger,
+    ...(options.newId ? { newId: options.newId } : {}),
+  });
+  const tools = new ToolRunner({ linear: options.linear, people: options.people, actions, clock, logger });
+  const assistant = new Assistant({
+    model: options.model,
+    tools,
+    store: options.store,
+    clock,
+    logger,
+    pick,
+    system: systemBlocks(options.knowledge),
+    defaultModel: options.defaultModel ?? DEFAULT_MODEL,
+    strongModel: options.strongModel ?? STRONG_MODEL,
+    monthlyBudgetUsd: options.monthlyBudgetUsd ?? DEFAULT_MONTHLY_BUDGET_USD,
+  });
+
+  // Answers run outside the update loop, so one slow answer does not hold
+  // up other people's messages and button presses.
+  const running = new Set<Promise<void>>();
+  const background = (work: () => Promise<void>): void => {
+    const task = work()
+      .catch((error: unknown) => logError(logger, error, 'answer_failed'))
+      .finally(() => running.delete(task));
+    running.add(task);
+  };
+  const idle = async (): Promise<void> => {
+    while (running.size > 0) await Promise.all([...running]);
+  };
+
+  bot.use(groupGuard(logger, options.groupChatId));
+  bot.use(callbackComposer(actions, logger));
+  bot.use(messageComposer({ access, assistant, lock: new KeyedLock(), logger, pick, background }));
+
+  let sweeping: Promise<unknown> = Promise.resolve();
+  const sweep = (): Promise<void> => {
+    const result = sweeping.then(() => actions.sweep());
+    sweeping = result.catch(() => undefined);
+    return result;
+  };
+
+  const shutdown = async (): Promise<void> => {
+    await bot.stop().catch((error: unknown) => logError(logger, error, 'bot_stop_failed'));
+    await idle();
+    await sweeping;
+  };
+
+  return { bot, actions, sweep, idle, shutdown };
+}

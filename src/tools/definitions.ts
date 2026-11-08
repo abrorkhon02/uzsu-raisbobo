@@ -1,0 +1,189 @@
+import type Anthropic from '@anthropic-ai/sdk';
+import { z } from 'zod';
+import { isIsoDate } from '../clock';
+
+// The tools offered to the model: JSON Schemas for the API, and zod schemas
+// that validate every input before anything runs. The list and its order
+// never change at runtime, so the tool block of the prompt stays cacheable.
+
+export const MAX_LISTED_ISSUES = 25;
+export const MAX_DESCRIPTION_CHARS = 1500;
+export const MAX_COMMENT_CHARS = 2000;
+export const MAX_TITLE_CHARS = 200;
+export const MAX_NEW_DESCRIPTION_CHARS = 4000;
+export const MAX_DUE_WITHIN_DAYS = 60;
+
+export const STATE_CHOICES = ['todo', 'in_progress', 'in_review', 'done', 'canceled'] as const;
+export type StateChoice = (typeof STATE_CHOICES)[number];
+
+const identifier = z
+  .string({ error: 'identifier must be a string' })
+  .trim()
+  .regex(/^[A-Za-z][A-Za-z0-9]{0,9}-\d{1,7}$/, 'identifier must look like ABC-123')
+  .transform((value) => value.toUpperCase());
+
+const isoDate = z
+  .string({ error: 'date must be a string' })
+  .trim()
+  .refine(isIsoDate, 'date must be a real calendar date written YYYY-MM-DD');
+
+const personName = z.string({ error: 'person must be a string' }).trim().min(1, 'person must not be empty').max(64, 'person is too long');
+
+export const inputSchemas = {
+  list_issues: z.object({
+    assignee: personName.optional(),
+    team: z.string().trim().min(1).max(64).optional(),
+    state: z.enum(['open', 'all'], { error: 'state must be "open" or "all"' }).default('open'),
+    due_within_days: z
+      .number({ error: 'due_within_days must be a number' })
+      .int('due_within_days must be a whole number')
+      .min(0, `due_within_days must be between 0 and ${MAX_DUE_WITHIN_DAYS}`)
+      .max(MAX_DUE_WITHIN_DAYS, `due_within_days must be between 0 and ${MAX_DUE_WITHIN_DAYS}`)
+      .optional(),
+  }),
+  get_issue: z.object({ identifier }),
+  list_teams: z.object({}),
+  list_people: z.object({}),
+  set_due_date: z.object({ identifier, due_date: isoDate.nullable() }),
+  set_state: z.object({
+    identifier,
+    state: z.enum(STATE_CHOICES, { error: `state must be one of ${STATE_CHOICES.join(', ')}` }),
+  }),
+  assign: z.object({ identifier, person: personName }),
+  add_comment: z.object({
+    identifier,
+    text: z
+      .string({ error: 'text must be a string' })
+      .trim()
+      .min(1, 'text must not be empty')
+      .max(MAX_COMMENT_CHARS, `text must be at most ${MAX_COMMENT_CHARS} characters`),
+  }),
+  create_issue: z.object({
+    team: z.string({ error: 'team must be a string' }).trim().min(1, 'team must not be empty').max(64),
+    title: z
+      .string({ error: 'title must be a string' })
+      .trim()
+      .min(1, 'title must not be empty')
+      .max(MAX_TITLE_CHARS, `title must be at most ${MAX_TITLE_CHARS} characters`),
+    description: z
+      .string()
+      .trim()
+      .max(MAX_NEW_DESCRIPTION_CHARS, `description must be at most ${MAX_NEW_DESCRIPTION_CHARS} characters`)
+      .optional(),
+    assignee: personName.optional(),
+    due_date: isoDate.optional(),
+  }),
+} as const;
+
+export type ToolName = keyof typeof inputSchemas;
+export type ToolInput<N extends ToolName> = z.infer<(typeof inputSchemas)[N]>;
+
+export const WRITE_TOOLS: ReadonlySet<ToolName> = new Set(['set_due_date', 'set_state', 'assign', 'add_comment', 'create_issue']);
+
+export function isToolName(name: string): name is ToolName {
+  return Object.prototype.hasOwnProperty.call(inputSchemas, name);
+}
+
+const identifierProperty = { type: 'string', description: 'Issue identifier such as OPS-12.' } as const;
+
+const CONFIRM_NOTE =
+  'Nothing changes yet: the bot posts a confirmation card and the change happens only when the person who asked presses "Do it" on it.';
+
+export const TOOLS: Anthropic.Tool[] = [
+  {
+    name: 'list_issues',
+    description: `List Linear issues, at most ${MAX_LISTED_ISSUES}. Call this when the person asks about tasks, deadlines or who works on what.`,
+    input_schema: {
+      type: 'object',
+      properties: {
+        assignee: {
+          type: 'string',
+          description: '"me" for the person asking, a person name from list_people, or "unassigned". Leave out for anyone.',
+        },
+        team: { type: 'string', description: 'Team key or name from list_teams. Leave out for all teams.' },
+        state: { type: 'string', enum: ['open', 'all'], description: '"open" (default) leaves out done and canceled issues.' },
+        due_within_days: {
+          type: 'integer',
+          minimum: 0,
+          maximum: MAX_DUE_WITHIN_DAYS,
+          description: 'Only issues due within this many days from today, overdue ones included.',
+        },
+      },
+    },
+  },
+  {
+    name: 'get_issue',
+    description: `One Linear issue with its description (cut to ${MAX_DESCRIPTION_CHARS} characters). Call this when the person names an issue.`,
+    input_schema: { type: 'object', properties: { identifier: identifierProperty }, required: ['identifier'] },
+  },
+  {
+    name: 'list_teams',
+    description: 'Key and name of every Linear team.',
+    input_schema: { type: 'object', properties: {} },
+  },
+  {
+    name: 'list_people',
+    description: 'Names of the UzSU people the bot knows. Use these names for assignee and person fields.',
+    input_schema: { type: 'object', properties: {} },
+  },
+  {
+    name: 'set_due_date',
+    description: `Propose a new due date for an issue, or clearing it. ${CONFIRM_NOTE}`,
+    input_schema: {
+      type: 'object',
+      properties: {
+        identifier: identifierProperty,
+        due_date: { type: ['string', 'null'], description: 'YYYY-MM-DD, or null to clear the due date.' },
+      },
+      required: ['identifier', 'due_date'],
+    },
+  },
+  {
+    name: 'set_state',
+    description: `Propose moving an issue to another workflow state. ${CONFIRM_NOTE}`,
+    input_schema: {
+      type: 'object',
+      properties: { identifier: identifierProperty, state: { type: 'string', enum: [...STATE_CHOICES] } },
+      required: ['identifier', 'state'],
+    },
+  },
+  {
+    name: 'assign',
+    description: `Propose assigning an issue to a person, or removing the assignee. ${CONFIRM_NOTE}`,
+    input_schema: {
+      type: 'object',
+      properties: {
+        identifier: identifierProperty,
+        person: { type: 'string', description: 'A person name from list_people, or "nobody" to remove the assignee.' },
+      },
+      required: ['identifier', 'person'],
+    },
+  },
+  {
+    name: 'add_comment',
+    description: `Propose a comment on an issue, written for the person asking. ${CONFIRM_NOTE}`,
+    input_schema: {
+      type: 'object',
+      properties: {
+        identifier: identifierProperty,
+        text: { type: 'string', maxLength: MAX_COMMENT_CHARS, description: 'The comment text.' },
+      },
+      required: ['identifier', 'text'],
+    },
+  },
+  {
+    name: 'create_issue',
+    description: `Propose a new Linear issue. ${CONFIRM_NOTE}`,
+    input_schema: {
+      type: 'object',
+      properties: {
+        team: { type: 'string', description: 'Team key or name from list_teams.' },
+        title: { type: 'string', maxLength: MAX_TITLE_CHARS },
+        description: { type: 'string', maxLength: MAX_NEW_DESCRIPTION_CHARS },
+        assignee: { type: 'string', description: 'A person name from list_people. Leave out for nobody.' },
+        due_date: { type: 'string', description: 'YYYY-MM-DD.' },
+      },
+      required: ['team', 'title'],
+    },
+  },
+];

@@ -1,0 +1,120 @@
+import { describe, expect, it } from 'vitest';
+import { ConfigError } from '../../src/config';
+import { checkGroupMember, formatResult, missingVariables, redact, runSmoke, type SmokeDeps, type SmokeServices } from '../../src/smoke';
+
+const ENV = {
+  BOT_TOKEN: '123456:TEST-TOKEN-NOT-A-REAL-TELEGRAM-TOKEN',
+  ANTHROPIC_API_KEY: 'sk-ant-test-key-not-real-000000',
+  LINEAR_API_KEY: 'lin_api_test_key_not_real_00000',
+  DATABASE_URL: 'postgresql://raisbobo:s3cretpw@127.0.0.1:5432/raisbobo?schema=public',
+  GROUP_CHAT_ID: '-1001234567890',
+};
+
+const finished = { finishedAt: new Date(), rolledBackAt: null };
+
+function deps(over: Partial<SmokeDeps> & { services?: Partial<SmokeServices> } = {}): SmokeDeps {
+  const services: SmokeServices = {
+    telegram: {
+      getMe: () => Promise.resolve({ id: 4242, username: 'raisbobo_test_bot' }),
+      getChatMember: () => Promise.resolve({ status: 'member' }),
+    },
+    ping: () => Promise.resolve(),
+    readApplied: () => Promise.resolve([{ name: '20261108120000_init', ...finished }]),
+    linearViewer: () => Promise.resolve({ name: 'RaisBobo' }),
+    anthropicPing: () => Promise.resolve({ model: 'claude-haiku-5-5' }),
+    ...over.services,
+  };
+  return {
+    env: over.env ?? ENV,
+    build: () => services,
+    migrationsOnDisk: over.migrationsOnDisk ?? (() => ['20261108120000_init']),
+    loadConfigFiles: over.loadConfigFiles ?? (() => ({ people: 3, knowledge: false })),
+  };
+}
+
+const lines = (results: Awaited<ReturnType<typeof runSmoke>>) => results.map(formatResult);
+
+describe('runSmoke', () => {
+  it('passes every check on a healthy setup', async () => {
+    expect(lines(await runSmoke(deps()))).toEqual([
+      'PASS environment: all required variables are set and well-formed',
+      'PASS config files: 3 people listed, knowledge file absent',
+      'PASS telegram getMe: @raisbobo_test_bot',
+      'PASS group membership: the bot is "member" in the group',
+      'PASS database reachable: answered',
+      'PASS database migrations: 1 applied, none pending',
+      'PASS linear viewer: the API key works',
+      'PASS anthropic call: answered by claude-haiku-5-5',
+    ]);
+  });
+
+  it('names the missing variables and skips the checks that need them', async () => {
+    const results = await runSmoke(deps({ env: { BOT_TOKEN: ENV.BOT_TOKEN } }));
+
+    expect(results[0]).toEqual({
+      name: 'environment',
+      ok: false,
+      detail: 'missing: ANTHROPIC_API_KEY, LINEAR_API_KEY, DATABASE_URL, GROUP_CHAT_ID',
+    });
+    expect(results.slice(1).every((r) => !r.ok && r.detail.startsWith('skipped'))).toBe(true);
+  });
+
+  it('fails when the bot is not in the group, people.json is broken, or Linear and Anthropic refuse', async () => {
+    const results = await runSmoke(
+      deps({
+        services: {
+          telegram: { getMe: () => Promise.resolve({ id: 1 }), getChatMember: () => Promise.resolve({ status: 'left' }) },
+          linearViewer: () => Promise.reject(new Error('Linear answered HTTP 401')),
+          anthropicPing: () => Promise.reject(new Error('401 invalid x-api-key')),
+        },
+        loadConfigFiles: () => {
+          throw new ConfigError('config/people.json: is missing');
+        },
+      }),
+    );
+
+    expect(lines(results)).toEqual(
+      expect.arrayContaining([
+        'FAIL config files: ConfigError: config/people.json: is missing',
+        'FAIL group membership: the bot is "left" in the group',
+        'FAIL linear viewer: Error: Linear answered HTTP 401',
+        'FAIL anthropic call: Error: 401 invalid x-api-key',
+      ]),
+    );
+  });
+
+  it('never prints a token, an API key, the database URL or its password, even in an error', async () => {
+    const results = await runSmoke(
+      deps({
+        services: {
+          telegram: {
+            getMe: () => Promise.reject(new Error(`request to https://api.telegram.org/bot${ENV.BOT_TOKEN}/getMe failed`)),
+            getChatMember: () => Promise.resolve({ status: 'member' }),
+          },
+          ping: () => Promise.reject(new Error(`cannot reach ${ENV.DATABASE_URL}`)),
+          linearViewer: () => Promise.reject(new Error(`bad key ${ENV.LINEAR_API_KEY}`)),
+          anthropicPing: () => Promise.reject(new Error(`bad key ${ENV.ANTHROPIC_API_KEY}`)),
+        },
+      }),
+    );
+
+    const output = lines(results).join('\n');
+    for (const secret of [ENV.BOT_TOKEN, 'TEST-TOKEN-NOT-A-REAL', 's3cretpw', 'postgresql://', ENV.ANTHROPIC_API_KEY, ENV.LINEAR_API_KEY]) {
+      expect(output).not.toContain(secret);
+    }
+  });
+});
+
+describe('helpers', () => {
+  it('missingVariables treats blank values as missing', () => {
+    expect(missingVariables({ ...ENV, LINEAR_API_KEY: ' ' })).toEqual(['LINEAR_API_KEY']);
+  });
+
+  it('redact removes key-shaped text', () => {
+    expect(redact('x sk-ant-abc123 lin_api_def456 y', [])).toBe('x [redacted] [redacted] y');
+  });
+
+  it('checkGroupMember accepts members, administrators and the owner', () => {
+    expect(['member', 'administrator', 'creator', 'kicked'].map((status) => checkGroupMember({ status }).ok)).toEqual([true, true, true, false]);
+  });
+});

@@ -1,0 +1,163 @@
+import { Writable } from 'node:stream';
+import { PrismaClient } from '@prisma/client';
+import { BotError } from 'grammy';
+import type { Update } from 'grammy/types';
+import { expect } from 'vitest';
+import { createApp, type App } from '../../src/app';
+import type { BotContext } from '../../src/bot/context';
+import { createLogger, type Logger } from '../../src/logger';
+import { People } from '../../src/people';
+import { PrismaStore } from '../../src/store/prismaStore';
+import type { ActionLogEntry, Store } from '../../src/store/types';
+import type { Pick } from '../../src/text';
+import { FakeLinear } from './fakeLinear';
+import { MemoryStore } from './memoryStore';
+import { ScriptedModel } from './fakeModel';
+import { BOT_INFO, TelegramStub, TEST_TOKEN, callback, user, type ShownMessage } from './telegram';
+
+/** Sunday 8 November 2026, 13:00 in Berlin (CET, UTC+1). */
+export const START_TIME = new Date('2026-11-08T12:00:00.000Z');
+
+export const HOUR = 60 * 60 * 1000;
+export const MINUTE = 60 * 1000;
+
+/** The Superheroes group of the tests. */
+export const GROUP_ID = -1001000000777;
+
+/** The Telegram accounts of the tests. */
+export const TG = {
+  amina: user(7001, 'Amina', 'aminak'),
+  bek: user(7002, 'Bek', 'bekzod_n'),
+  /** Listed in people.json but no longer in the group. */
+  dilnoza: user(7003, 'Dilnoza', 'dilnoza_s'),
+  /** In the group but not in people.json. */
+  member: user(8001, 'Member', 'plain_member'),
+  stranger: user(9999, 'Stranger', 'some_stranger'),
+};
+
+export const PEOPLE = new People([
+  { name: 'Amina', telegramId: TG.amina.id, telegramUsername: 'aminak', linearEmail: 'amina@uzsu.example' },
+  { name: 'Bek', telegramId: TG.bek.id, linearEmail: 'bek@uzsu.example' },
+  { name: 'Dilnoza', telegramId: TG.dilnoza.id, linearEmail: 'dilnoza@uzsu.example' },
+]);
+
+let sharedPrisma: PrismaClient | null = null;
+
+export function usingPrisma(): boolean {
+  return process.env.TEST_STORE === 'prisma';
+}
+
+export function testPrisma(): PrismaClient {
+  const url = process.env.TEST_DATABASE_URL;
+  if (!url) throw new Error('TEST_DATABASE_URL is required for database tests');
+  sharedPrisma ??= new PrismaClient({ datasourceUrl: url, log: [] });
+  return sharedPrisma;
+}
+
+/** Empties every table. Only ever pointed at the throwaway test database. */
+export async function truncateAll(prisma: PrismaClient): Promise<void> {
+  await prisma.$executeRawUnsafe('TRUNCATE TABLE "pending_actions", "action_log", "usage_records"');
+}
+
+async function makeStore(): Promise<Store> {
+  if (!usingPrisma()) return new MemoryStore();
+  const prisma = testPrisma();
+  await truncateAll(prisma);
+  return new PrismaStore(prisma);
+}
+
+export interface Harness {
+  app: App;
+  tg: TelegramStub;
+  model: ScriptedModel;
+  linear: FakeLinear;
+  store: Store;
+  logs: string[];
+  logger: Logger;
+  now: { value: Date };
+  /** Delivers one update and waits until every answer it started has finished. */
+  send(update: Update): Promise<void>;
+  /** Moves the clock forward and runs one sweep, as the minute timer does. */
+  advance(ms: number): Promise<void>;
+  /** Presses a button of a card. */
+  press(who: (typeof TG)[keyof typeof TG], card: ShownMessage, label: string): Promise<void>;
+  /** The action log as the store holds it. */
+  actionLog(): Promise<Omit<ActionLogEntry, 'at'>[]>;
+}
+
+export interface HarnessOptions {
+  now?: Date;
+  monthlyBudgetUsd?: number;
+  knowledge?: string | null;
+  pick?: Pick;
+}
+
+/** A bot on the offline Telegram stub, the scripted model and the fake Linear. */
+export async function createHarness(options: HarnessOptions = {}): Promise<Harness> {
+  const logs: string[] = [];
+  const sink = new Writable({
+    write(chunk: Buffer | string, _encoding, callback) {
+      logs.push(chunk.toString());
+      callback();
+    },
+  });
+  const logger = createLogger('trace', sink);
+  const store = await makeStore();
+  const now = { value: options.now ?? START_TIME };
+  const tg = new TelegramStub();
+  tg.setStatus(GROUP_ID, TG.amina.id, 'member');
+  tg.setStatus(GROUP_ID, TG.bek.id, 'administrator');
+  tg.setStatus(GROUP_ID, TG.dilnoza.id, 'left');
+  tg.setStatus(GROUP_ID, TG.member.id, 'member');
+  const model = new ScriptedModel();
+  const linear = new FakeLinear();
+  const app = createApp({
+    token: TEST_TOKEN,
+    store,
+    logger,
+    groupChatId: GROUP_ID,
+    people: PEOPLE,
+    knowledge: options.knowledge ?? null,
+    model,
+    linear,
+    monthlyBudgetUsd: options.monthlyBudgetUsd ?? 32,
+    clock: () => now.value,
+    botInfo: BOT_INFO,
+    sleep: () => Promise.resolve(),
+    transport: tg.transformer,
+    pick: options.pick ?? ((variants) => variants[0]!),
+  });
+  // bot.handleUpdate rethrows middleware errors; the polling loop of
+  // bot.start() hands them to the installed error handler instead. The
+  // harness does the same, so tests exercise the production handler.
+  const send = async (update: Update): Promise<void> => {
+    try {
+      await app.bot.handleUpdate(update);
+    } catch (error) {
+      if (error instanceof BotError) await app.bot.errorHandler(error as BotError<BotContext>);
+      else throw error;
+    }
+    await app.idle();
+    expect(tg.payloadErrors).toEqual([]);
+  };
+  const advance = async (ms: number): Promise<void> => {
+    now.value = new Date(now.value.getTime() + ms);
+    await app.sweep();
+  };
+  const press = async (who: (typeof TG)[keyof typeof TG], card: ShownMessage, label: string): Promise<void> => {
+    const data = card.buttons.find((b) => b.text === label)?.data;
+    if (data === undefined) throw new Error(`the card has no button "${label}"`);
+    await send(callback(who, card.chatId, data, card.messageId));
+  };
+  const actionLog = async (): Promise<Omit<ActionLogEntry, 'at'>[]> => {
+    if (store instanceof MemoryStore) return store.actionLog.map(({ at: _at, ...rest }) => rest);
+    const rows = await testPrisma().actionLog.findMany({ orderBy: { id: 'asc' } });
+    return rows.map((r) => ({
+      telegramUserId: Number(r.telegramUserId),
+      kind: r.kind as ActionLogEntry['kind'],
+      linearIdentifier: r.linearIdentifier,
+      outcome: r.outcome,
+    }));
+  };
+  return { app, tg, model, linear, store, logs, logger, now, send, advance, press, actionLog };
+}

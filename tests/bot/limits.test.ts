@@ -1,0 +1,228 @@
+import Anthropic from '@anthropic-ai/sdk';
+import { afterAll, beforeEach, describe, expect, it } from 'vitest';
+import { lines } from '../../src/copy';
+import { berlinMonthStart } from '../../src/clock';
+import { createHarness, HOUR, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
+import { message, text, tool } from '../helpers/fakeModel';
+import { MemoryStore } from '../helpers/memoryStore';
+import { privateText } from '../helpers/telegram';
+
+let h: Harness;
+beforeEach(async () => {
+  h = await createHarness();
+});
+afterAll(async () => {
+  if (usingPrisma()) await testPrisma().$disconnect();
+});
+
+const usage = (at: Date, costMicroUsd: number) => ({
+  at,
+  telegramUserId: TG.bek.id,
+  model: 'claude-haiku-5-5',
+  inputTokens: 0,
+  outputTokens: 0,
+  cacheWriteTokens: 0,
+  cacheReadTokens: 0,
+  costMicroUsd,
+});
+
+describe('monthly budget', () => {
+  it('once the stored cost of the month reaches the budget, there is no model call and the fixed line', async () => {
+    h = await createHarness({ monthlyBudgetUsd: 1 });
+    await h.store.recordUsage(usage(new Date('2026-11-02T10:00:00Z'), 600_000));
+    await h.store.recordUsage(usage(new Date('2026-11-05T10:00:00Z'), 400_000));
+
+    await h.send(privateText(TG.amina, 'one more question'));
+
+    expect(h.model.requests).toHaveLength(0);
+    expect(h.tg.textsTo(TG.amina.id)).toEqual([lines.budgetReached[0]]);
+    expect(h.tg.callsOf('sendChatAction')).toHaveLength(0);
+  });
+
+  it('counts only the current Berlin calendar month', async () => {
+    h = await createHarness({ monthlyBudgetUsd: 1 });
+    // 31 October 23:30 UTC is already 1 November 00:30 in Berlin.
+    await h.store.recordUsage(usage(new Date('2026-10-31T22:59:59Z'), 2_000_000));
+    await h.store.recordUsage(usage(new Date('2026-10-31T23:30:00Z'), 999_999));
+    expect(berlinMonthStart(h.now.value).toISOString()).toBe('2026-10-31T23:00:00.000Z');
+    h.model.script(text('Still within budget.'));
+
+    await h.send(privateText(TG.amina, 'question'));
+
+    expect(h.tg.textsTo(TG.amina.id)).toEqual(['Still within budget.']);
+  });
+
+  it('stops a tool loop that crosses the budget before the next model call', async () => {
+    h = await createHarness({ monthlyBudgetUsd: 1 });
+    // 10 million input tokens on Haiku: 1 USD.
+    h.model.script(message(tool('list_teams', {}).content, 'tool_use', { input_tokens: 10_000_000 }), text('never sent'));
+
+    await h.send(privateText(TG.amina, 'teams?'));
+
+    expect(h.model.requests).toHaveLength(1);
+    expect(h.tg.textsTo(TG.amina.id)).toEqual([lines.budgetReached[0]]);
+  });
+});
+
+describe('usage records', () => {
+  it('stores the four token counts, the model and the computed cost of every response', async () => {
+    h.model.script(
+      message(tool('list_teams', {}).content, 'tool_use', {
+        input_tokens: 1200,
+        output_tokens: 300,
+        cache_creation_input_tokens: 2000,
+        cache_read_input_tokens: 0,
+      }),
+      text('Two teams.', { input_tokens: 150, output_tokens: 40, cache_creation_input_tokens: 0, cache_read_input_tokens: 2000 }),
+    );
+
+    await h.send(privateText(TG.amina, 'teams?'));
+
+    // Haiku 5.5: 0.10 USD in, 0.50 out per million; cache write 0.125, read 0.01.
+    // First: 1200*0.10 + 300*0.50 + 2000*0.125 = 120 + 150 + 250 = 520 micro-USD.
+    // Second: 150*0.10 + 40*0.50 + 2000*0.01 = 15 + 20 + 20 = 55 micro-USD.
+    expect(await h.store.costSince(new Date(0))).toBe(575);
+    if (h.store instanceof MemoryStore) {
+      expect(h.store.usage.map(({ at: _at, ...rest }) => rest)).toEqual([
+        { telegramUserId: TG.amina.id, model: 'claude-haiku-5-5', inputTokens: 1200, outputTokens: 300, cacheWriteTokens: 2000, cacheReadTokens: 0, costMicroUsd: 520 },
+        { telegramUserId: TG.amina.id, model: 'claude-haiku-5-5', inputTokens: 150, outputTokens: 40, cacheWriteTokens: 0, cacheReadTokens: 2000, costMicroUsd: 55 },
+      ]);
+    }
+  });
+});
+
+describe('rate limit', () => {
+  it('the 31st request in an hour gets the fixed line without a model call', async () => {
+    h.model.repeat(text('ok'));
+    for (let i = 0; i < 30; i += 1) await h.send(privateText(TG.amina, `question ${i}`));
+    expect(h.model.requests).toHaveLength(30);
+
+    await h.send(privateText(TG.amina, 'question 31'));
+
+    expect(h.model.requests).toHaveLength(30);
+    expect(h.tg.lastTextTo(TG.amina.id)).toBe(lines.rateLimited[0]);
+
+    await h.send(privateText(TG.bek, 'my first'));
+    expect(h.model.requests).toHaveLength(31);
+  });
+
+  it('frees up as the hour rolls on', async () => {
+    h.model.repeat(text('ok'));
+    for (let i = 0; i < 30; i += 1) await h.send(privateText(TG.amina, `question ${i}`));
+
+    h.now.value = new Date(h.now.value.getTime() + HOUR);
+    await h.send(privateText(TG.amina, 'later'));
+
+    expect(h.model.requests).toHaveLength(31);
+    expect(h.tg.lastTextTo(TG.amina.id)).toBe('ok');
+  });
+});
+
+describe('model choice', () => {
+  it('uses the default model with low effort for ordinary messages up to 800 characters', async () => {
+    h.model.repeat(text('ok'));
+
+    await h.send(privateText(TG.amina, 'short question'));
+    await h.send(privateText(TG.amina, 'q'.repeat(800)));
+
+    for (const request of h.model.requests) {
+      expect(request.model).toBe('claude-haiku-5-5');
+      expect(request.output_config).toEqual({ effort: 'low' });
+    }
+  });
+
+  it('uses the strong model with medium effort for a message of 801 characters', async () => {
+    h.model.script(text('ok'));
+
+    await h.send(privateText(TG.amina, 'q'.repeat(801)));
+
+    expect(h.model.requests[0]!.model).toBe('claude-sonnet-5-5');
+    expect(h.model.requests[0]!.output_config).toEqual({ effort: 'medium' });
+  });
+
+  it('uses the strong model for /deep, without the command in the question', async () => {
+    h.model.script(text('ok'));
+
+    await h.send(privateText(TG.amina, '/deep how should we plan next semester?'));
+
+    const request = h.model.requests[0]!;
+    expect(request.model).toBe('claude-sonnet-5-5');
+    expect(request.output_config).toEqual({ effort: 'medium' });
+    expect((request.messages[0]!.content as { text: string }[])[1]!.text).toBe('how should we plan next semester?');
+  });
+
+  it('prices a Sonnet response at Sonnet rates', async () => {
+    h.model.script(text('ok', { input_tokens: 1000, output_tokens: 100 }));
+
+    await h.send(privateText(TG.amina, '/deep think'));
+
+    // 1000*2.00 + 100*10.00 = 3000 micro-USD.
+    expect(await h.store.costSince(new Date(0))).toBe(3000);
+  });
+});
+
+describe('limits and stop reasons', () => {
+  it('refuses a message over 4000 characters with a fixed line and no model call', async () => {
+    await h.send(privateText(TG.amina, 'z'.repeat(4001)));
+
+    expect(h.model.requests).toHaveLength(0);
+    expect(h.tg.textsTo(TG.amina.id)).toEqual([lines.tooLong[0]]);
+  });
+
+  it('stops a model that keeps calling tools after 6 rounds, with the fixed line', async () => {
+    h.model.repeat(tool('list_teams', {}));
+
+    await h.send(privateText(TG.amina, 'loop forever'));
+
+    expect(h.model.requests).toHaveLength(7);
+    expect(h.linear.reads.filter((r) => r === 'listTeams')).toHaveLength(6);
+    expect(h.tg.textsTo(TG.amina.id)).toEqual([lines.tooManySteps[0]]);
+  });
+
+  it('answers a refusal with a fixed line', async () => {
+    h.model.script(message([], 'refusal'));
+
+    await h.send(privateText(TG.amina, 'something'));
+
+    expect(h.tg.textsTo(TG.amina.id)).toEqual([lines.refusal[0]]);
+  });
+
+  it('does not run tools from a response cut off at max_tokens', async () => {
+    h.model.script(message(tool('set_due_date', { identifier: 'OPS-12', due_date: '2026-11-3' }).content, 'max_tokens'));
+
+    await h.send(privateText(TG.amina, 'move it'));
+
+    expect(h.tg.textsTo(TG.amina.id)).toEqual([lines.cutOff[0]]);
+    expect(h.tg.cardsIn(TG.amina.id)).toEqual([]);
+  });
+
+  it('sends a paused turn back and continues', async () => {
+    h.model.script(message([{ type: 'text', text: 'thinking...', citations: null }], 'pause_turn'), text('Resumed answer.'));
+
+    await h.send(privateText(TG.amina, 'long one'));
+
+    expect(h.model.requests).toHaveLength(2);
+    expect(h.model.requests[1]!.messages.at(-1)).toMatchObject({ role: 'assistant' });
+    expect(h.tg.textsTo(TG.amina.id)).toEqual(['Resumed answer.']);
+  });
+
+  const headers = new Headers();
+  it.each([
+    ['429', new Anthropic.RateLimitError(429, { type: 'error' }, 'rate limited', headers), lines.busy[0]],
+    ['529', new Anthropic.InternalServerError(529, { type: 'error' }, 'overloaded', headers), lines.busy[0]],
+    ['503', new Anthropic.InternalServerError(503, { type: 'error' }, 'unavailable', headers), lines.busy[0]],
+    ['a connection failure', new Anthropic.APIConnectionError({ message: 'socket hang up' }), lines.busy[0]],
+    ['400', new Anthropic.BadRequestError(400, { type: 'error' }, 'bad request', headers), lines.failed[0]],
+  ])('answers an API error (%s) with a fixed line and logs class and status only', async (_label, error, expected) => {
+    h.model.script(error);
+
+    await h.send(privateText(TG.amina, 'hello'));
+
+    expect(h.tg.textsTo(TG.amina.id)).toEqual([expected]);
+    const logged = h.logs.map((l) => JSON.parse(l) as Record<string, unknown>).find((l) => l.msg === 'model_call_failed');
+    expect(logged).toBeDefined();
+    const err = logged!.err as Record<string, unknown>;
+    expect(Object.keys(err).sort()).toEqual(error.status === undefined ? ['name'] : ['name', 'status']);
+    expect(err.name).toBe(error.constructor.name);
+  });
+});

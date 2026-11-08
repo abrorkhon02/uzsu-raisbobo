@@ -1,0 +1,251 @@
+# Deploying RaisBobo
+
+RaisBobo runs on the UzSU Hetzner server (SSH alias `verifier-hetzner`) under its own Linux user, its own PM2 process and its own PostgreSQL database and role. It shares nothing with the Verify app or the other bots, and the Deadline Goose keeps running unchanged. It uses Telegram long polling, so it needs no domain, nginx or inbound port.
+
+Placeholders used below:
+
+- `<tag>`: the release tag, for example `v0.1.0`.
+- `<host>`: the SSH destination of the server (`verifier-hetzner`).
+
+Secrets (the bot token, the Anthropic and Linear keys, the database password) exist only in the server-side `.env`. They are never committed, never pasted into chat or tickets, and never passed on a command line.
+
+## 1. One-time host setup
+
+### Linux user
+
+```sh
+sudo adduser --disabled-password --gecos "" raisbobo
+sudo -u raisbobo mkdir -p /home/raisbobo/app/config
+```
+
+Node 20 and PM2 must be on the user's `PATH`:
+
+```sh
+sudo -u raisbobo -i sh -c 'node -v && pm2 -v'
+```
+
+If PM2 is not installed for this user, install it for the user only (`npm install -g pm2` with a user-level npm prefix), not as root.
+
+### Database and role
+
+Generate the password on the server (hex, so it needs no URL encoding) and keep it only in the `.env` file.
+
+```sh
+openssl rand -hex 32          # copy the output into the statements below
+sudo -u postgres psql
+```
+
+```sql
+CREATE ROLE raisbobo LOGIN PASSWORD '<generated password>';
+CREATE DATABASE raisbobo OWNER raisbobo;
+REVOKE ALL ON DATABASE raisbobo FROM PUBLIC;
+\q
+```
+
+The role owns its database and nothing else. The database holds no message content: pending actions (deleted 24 hours after they resolve), the action log and token usage.
+
+### Anthropic workspace
+
+Use a dedicated Anthropic Console workspace for RaisBobo with a monthly spend limit slightly above `MONTHLY_BUDGET_USD`. The bot stops calling the model once its own stored cost for the Berlin calendar month reaches the budget; the workspace limit is the hard backstop behind it. Create the API key in that workspace.
+
+### Linear user
+
+Create a dedicated Linear user for RaisBobo (for example `raisbobo@<domain>`), with access to the teams it should manage, and create a personal API key for it. Every change made through RaisBobo appears in Linear as this user, and every comment starts with `RaisBobo, for <Name>:`.
+
+### Environment file
+
+```sh
+sudo -u raisbobo -i
+cd ~/app
+cp .env.example .env          # after the first release is unpacked (step 2)
+chmod 600 .env
+```
+
+Set in `.env`:
+
+- `BOT_TOKEN`: the token from BotFather (section 5).
+- `ANTHROPIC_API_KEY`: the key of the RaisBobo workspace.
+- `LINEAR_API_KEY`: the key of the RaisBobo Linear user.
+- `DATABASE_URL`: `postgresql://raisbobo:<generated password>@127.0.0.1:5432/raisbobo?schema=public`
+- `GROUP_CHAT_ID`: the chat id of the Superheroes group (section 5).
+- `MONTHLY_BUDGET_USD`: optional, default `32` (about 30 EUR).
+- `MODEL_DEFAULT`, `MODEL_STRONG`: optional, defaults `claude-haiku-5-5` and `claude-sonnet-5-5`.
+- `LOG_LEVEL`: `info`.
+
+Never set `DEBUG=grammy*` in this environment: grammY's debug output prints update payloads, which contain identities and message text.
+
+### People and fact sheet
+
+`config/people.json` lists who may talk to RaisBobo; `config/knowledge.md` is an optional short UzSU fact sheet appended to the system prompt. Both are server-only: they are gitignored, excluded from the release `rsync`, and edited in place on the server. The committed `config/people.example.json` and `config/knowledge.example.md` show the format.
+
+```sh
+sudo -u raisbobo -i
+cd ~/app
+cp config/people.example.json config/people.json
+chmod 600 config/people.json
+# edit: one entry per person, with name, telegramId (number), optional telegramUsername, linearEmail
+```
+
+A person is allowed only while they are also a member of the Superheroes group. Restart the bot after editing either file (`pm2 restart uzsu-raisbobo`); a broken `people.json` stops the start with a message that names the rule, never a value.
+
+## 2. Release
+
+On the workstation, from the repository, for a tagged commit:
+
+```sh
+git fetch --tags
+rm -rf /tmp/raisbobo-release && mkdir /tmp/raisbobo-release
+git archive <tag> | tar -x -C /tmp/raisbobo-release
+git rev-parse <tag>^{commit} > /tmp/raisbobo-release/.release-commit
+rsync -rlptv --delete \
+  --exclude .env \
+  --exclude node_modules \
+  --exclude dist \
+  --exclude config/people.json \
+  --exclude config/knowledge.md \
+  /tmp/raisbobo-release/ <host>:/home/raisbobo/app
+```
+
+Notes on the `rsync` call:
+
+- `--delete` removes files that left the repository. The excludes protect the server-only `.env`, `config/people.json`, `config/knowledge.md` and the build output. Write each exclude without a trailing slash.
+- rsync from macOS keeps the local uid. Fix ownership afterwards:
+
+```sh
+ssh <host> 'sudo chown -R raisbobo:raisbobo /home/raisbobo/app'
+```
+
+On the server, as `raisbobo`:
+
+```sh
+sudo -u raisbobo -i
+cd ~/app
+export CHECKPOINT_DISABLE=1   # no Prisma update check
+npm ci                        # also runs prisma generate
+npm run build
+npx prisma migrate deploy     # applies prisma/migrations; never migrate dev here
+```
+
+`npm ci` keeps the dev dependencies, because the build needs TypeScript and `migrate deploy` needs the Prisma CLI.
+
+Migrations are additive after the first deployment: the init migration (`20261108120000_init`, tables `pending_actions`, `action_log` and `usage_records`) is never edited once applied, and each later schema change is its own folder under `prisma/migrations`.
+
+## 3. Start and update with PM2
+
+First start:
+
+```sh
+cd ~/app
+pm2 start ecosystem.config.cjs
+pm2 save
+pm2 startup                   # prints one sudo command; run it once
+```
+
+Later releases, after step 2:
+
+```sh
+pm2 restart uzsu-raisbobo
+```
+
+Run exactly one instance. Two processes polling the same token conflict, and the conversation history and rate limits live in the memory of one process. A restart forgets every conversation; pending actions survive in the database.
+
+The bot asks Telegram for `message`, `callback_query` and `my_chat_member` updates only (`allowed_updates` is passed on every start). Edited messages, channel posts, inline queries and business messages are never delivered, so they are never answered.
+
+Every minute, and once at startup, the bot expires confirmation cards nobody answered within 10 minutes and deletes actions that resolved more than 24 hours ago.
+
+Logs: `pm2 logs uzsu-raisbobo`. Log lines carry event names, counts, and error classes, codes and HTTP statuses only: no names, Telegram ids, usernames, chat ids, message text, tool payloads or keys. Install `pm2-logrotate` if it is not already active on the host.
+
+Events worth knowing:
+
+| Event | Meaning |
+|---|---|
+| `answered` | A question was answered by the model; carries the model id and the number of tool rounds. |
+| `action_proposed` | A write tool posted a confirmation card; carries the kind. |
+| `action_done`, `action_failed` | The asker pressed Do it and Linear accepted or refused the change. |
+| `rate_limited` | Someone passed 30 model requests in an hour and got the fixed line. |
+| `budget_reached` | The month's stored cost reached `MONTHLY_BUDGET_USD`; no model calls until the month turns. |
+| `tool_rounds_capped` | The model kept calling tools past 6 rounds; the asker got the fixed line. |
+| `model_refused`, `model_cut_off` | The model refused, or ran out of output tokens or context. |
+| `model_call_failed` | The Messages API failed; the line carries the error class and status. 429 and 5xx get a friendly retry line. |
+| `membership_check_failed` | `getChatMember` failed; the person was treated as not allowed (fail closed). |
+| `card_post_failed`, `card_edit_failed` | A confirmation card could not be posted (the action was dropped) or edited. |
+| `tool_failed` | A tool could not reach Linear; the model got an error result. |
+| `usage_record_failed` | A usage row could not be stored; the budget guard undercounts until it recovers. |
+| `left_unknown_chat` | The bot was added to another group or channel and left it. |
+| `sweep` | One sweep expired cards or deleted old actions; carries the counts. |
+
+### Smoke check
+
+A few seconds after the restart, still as `raisbobo` in `~/app`:
+
+```sh
+npm run smoke
+```
+
+It reads `.env` as the bot does, prints one `PASS` or `FAIL` line per check and exits non-zero when any check fails. It sends, edits and deletes no Telegram message and writes nothing to the database or to Linear. The Anthropic check is one real call with `max_tokens` 16 (a fraction of a cent, not counted in the budget). Tokens, keys and the database URL never appear in its output, errors included.
+
+| Check | Passes when |
+|---|---|
+| `environment` | every required variable is set and well-formed; a failure names the variables, never values |
+| `config files` | `config/people.json` is present and valid, and `config/knowledge.md`, when present, is within its size limit |
+| `telegram getMe` | Telegram accepts the token |
+| `group membership` | the bot is in `GROUP_CHAT_ID` (as a member, an administrator or the owner; it should be an administrator, see section 5) |
+| `database reachable` | `SELECT 1` answers |
+| `database migrations` | every directory of `prisma/migrations` is finished in `_prisma_migrations` |
+| `linear viewer` | Linear accepts the API key |
+| `anthropic call` | one minimal Messages API call with `MODEL_DEFAULT` succeeds |
+
+A `FAIL` on the migrations line means `npx prisma migrate deploy` has not run for this release.
+
+## 4. Backups
+
+The database holds no conversation content and nothing that cannot be rebuilt: the usage rows feed the monthly budget, the action log is an audit trail. A daily `pg_dump --dbname=raisbobo` into a mode-600 file, with the same rotation as the sibling bots, is enough. Losing the usage rows of the current month only resets the budget guard; the Anthropic workspace limit still holds.
+
+## 5. Telegram setup
+
+### Bot in BotFather
+
+1. `/newbot`: name `RaisBobo`, a username of your choice; copy the token into `.env`.
+2. Groups: `/setjoingroups` stays enabled, because the bot has to be added to the Superheroes group. It leaves every other group or channel it is added to, without posting.
+3. Privacy: leave `/setprivacy` on `Enabled`. As a group administrator the bot receives every group message anyway (Telegram turns privacy mode off for administrators), and it ignores, in code, every group message that does not mention it or reply to it. Nothing of an ignored message is stored or logged.
+4. Optional, `/setcommands`:
+
+```
+start - What RaisBobo does
+deep - Ask with more thinking (slower)
+```
+
+### Group
+
+1. Add the bot to the Superheroes group and make it an administrator with every right turned off. Telegram guarantees `getChatMember` answers about other people only to administrators, and the access check asks it about every asker.
+2. Find the group's chat id (a negative number, `-100` followed by the number in a `https://t.me/c/<number>/...` link) and set it as `GROUP_CHAT_ID`.
+3. Check with a real message from an allowlisted person: a mention of the bot in a topic is answered in that topic as a reply; a message without a mention gets nothing; a press of Do it by another person shows a short toast and changes nothing.
+
+### Rollback
+
+`pm2 stop uzsu-raisbobo`. Nothing else depends on the bot; the database can stay, and a later start continues where it stopped. Unanswered cards expire at the next sweep after the start.
+
+## 6. Operating notes
+
+All statements run as the `raisbobo` role against the `raisbobo` database.
+
+**Spend this month** (Europe/Berlin calendar month, in USD):
+
+```sql
+SELECT model, count(*) AS responses, sum(cost_micro_usd) / 1e6 AS usd
+FROM usage_records
+WHERE at >= date_trunc('month', now() AT TIME ZONE 'Europe/Berlin') AT TIME ZONE 'Europe/Berlin'
+GROUP BY model;
+```
+
+**Recent outcomes of confirmation cards:**
+
+```sql
+SELECT at, kind, linear_identifier, outcome FROM action_log ORDER BY at DESC LIMIT 20;
+```
+
+**Raise the budget for the rest of the month.** Set `MONTHLY_BUDGET_USD` in `.env`, raise the Anthropic workspace limit to match, and `pm2 restart uzsu-raisbobo`.
+
+**Add or remove a person.** Edit `config/people.json` and restart. Removing someone from the Superheroes group also cuts them off within a minute, without an edit.
+
+**Rotate a key or the token.** Replace the value in `.env`, `pm2 restart uzsu-raisbobo`, run `npm run smoke`.

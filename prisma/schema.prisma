@@ -1,0 +1,84 @@
+// Data model of RaisBobo. No message content is stored anywhere.
+//
+// - PendingAction: a Linear change the model proposed, waiting for the
+//   asker's "Do it" on its confirmation card. The payload holds the
+//   validated input until the action resolves; the row is deleted 24 hours
+//   after it resolves or expires.
+// - ActionLog: one row per outcome of a pending action, without payload.
+// - UsageRecord: token counts and computed cost of every Messages API
+//   response, for the monthly budget guard.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum PendingState {
+  pending
+  running
+  done
+  failed
+  cancelled
+  expired
+
+  @@map("pending_state")
+}
+
+enum ActionOutcome {
+  done
+  failed
+  cancelled
+  expired
+  refused
+
+  @@map("action_outcome")
+}
+
+model PendingAction {
+  id             String       @id @db.Uuid
+  telegramUserId BigInt       @map("telegram_user_id")
+  chatId         BigInt       @map("chat_id")
+  cardMessageId  Int?         @map("card_message_id")
+  kind           String       @db.VarChar(32)
+  payload        Json
+  createdAt      DateTime     @map("created_at") @db.Timestamptz(3)
+  expiresAt      DateTime     @map("expires_at") @db.Timestamptz(3)
+  state          PendingState
+  resolvedAt     DateTime?    @map("resolved_at") @db.Timestamptz(3)
+
+  @@index([state, expiresAt])
+  @@index([resolvedAt])
+  @@index([createdAt])
+  @@map("pending_actions")
+}
+
+model ActionLog {
+  id               BigInt        @id @default(autoincrement())
+  at               DateTime      @db.Timestamptz(3)
+  telegramUserId   BigInt        @map("telegram_user_id")
+  kind             String        @db.VarChar(32)
+  linearIdentifier String?       @map("linear_identifier") @db.VarChar(32)
+  outcome          ActionOutcome
+
+  @@index([at])
+  @@map("action_log")
+}
+
+model UsageRecord {
+  id               BigInt   @id @default(autoincrement())
+  at               DateTime @db.Timestamptz(3)
+  telegramUserId   BigInt   @map("telegram_user_id")
+  model            String   @db.VarChar(64)
+  inputTokens      Int      @map("input_tokens")
+  outputTokens     Int      @map("output_tokens")
+  cacheWriteTokens Int      @map("cache_write_tokens")
+  cacheReadTokens  Int      @map("cache_read_tokens")
+  costMicroUsd     BigInt   @map("cost_micro_usd")
+
+  @@index([at])
+  @@map("usage_records")
+}

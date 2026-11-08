@@ -1,0 +1,241 @@
+import { addDays, berlinDate, type Clock } from '../clock';
+import type { LinearClient, LinearIssue, LinearState, LinearTeam, LinearUser } from '../linear/types';
+import { logError, type Logger } from '../logger';
+import type { People, Person } from '../people';
+import type { ActionService, Placement } from '../services/actions';
+import { truncate } from '../text';
+import { commentBody, type ActionPayload } from './actions';
+import {
+  inputSchemas,
+  isToolName,
+  MAX_DESCRIPTION_CHARS,
+  MAX_LISTED_ISSUES,
+  WRITE_TOOLS,
+  type StateChoice,
+  type ToolInput,
+  type ToolName,
+} from './definitions';
+
+/** What a tool call returns to the model: JSON text, flagged when it is an error. */
+export interface ToolOutcome {
+  content: string;
+  isError: boolean;
+}
+
+/** The person asking and where their answer goes. */
+export interface ToolContext {
+  asker: Person;
+  placement: Placement;
+}
+
+/** Issues fetched before sorting by due date and cutting to the listed maximum. */
+const FETCH_ISSUES = 50;
+
+class ToolInputError extends Error {
+  override readonly name = 'ToolInputError';
+}
+
+const ok = (value: unknown): ToolOutcome => ({ content: JSON.stringify(value), isError: false });
+const fail = (message: string): ToolOutcome => ({ content: JSON.stringify({ error: message }), isError: true });
+
+export interface ToolRunnerOptions {
+  linear: LinearClient;
+  people: People;
+  actions: ActionService;
+  clock: Clock;
+  logger: Logger;
+}
+
+/**
+ * Runs the model's tool calls for the person asking. Every input is
+ * validated first; invalid input and failures come back as error results,
+ * never as exceptions. Read tools run at once. Write tools validate their
+ * target, then only propose a pending action with a confirmation card.
+ */
+export class ToolRunner {
+  constructor(private readonly options: ToolRunnerOptions) {}
+
+  async run(name: string, input: unknown, context: ToolContext): Promise<ToolOutcome> {
+    if (!isToolName(name)) return fail(`unknown tool ${JSON.stringify(name).slice(0, 80)}`);
+    const parsed = inputSchemas[name].safeParse(input ?? {});
+    if (!parsed.success) return fail(`invalid input: ${parsed.error.issues.map((i) => i.message).join('; ')}`);
+    try {
+      if (WRITE_TOOLS.has(name)) return await this.propose(name, parsed.data, context);
+      return ok(await this.read(name, parsed.data, context));
+    } catch (error) {
+      if (error instanceof ToolInputError) return fail(error.message);
+      logError(this.options.logger, error, 'tool_failed');
+      return fail('The tool failed, probably because Linear could not be reached. Tell the person to try again later.');
+    }
+  }
+
+  private async read(name: ToolName, input: unknown, context: ToolContext): Promise<unknown> {
+    switch (name) {
+      case 'list_issues':
+        return this.listIssues(input as ToolInput<'list_issues'>, context);
+      case 'get_issue': {
+        const issue = await this.findIssue((input as ToolInput<'get_issue'>).identifier);
+        return {
+          ...this.issueFields(issue),
+          description: issue.description === null ? null : truncate(issue.description, MAX_DESCRIPTION_CHARS),
+        };
+      }
+      case 'list_teams':
+        return { teams: (await this.options.linear.listTeams()).map((t) => ({ key: t.key, name: t.name })) };
+      case 'list_people':
+        return { people: this.options.people.all.map((p) => p.name) };
+      default:
+        throw new ToolInputError('not a read tool');
+    }
+  }
+
+  private async listIssues(input: ToolInput<'list_issues'>, context: ToolContext) {
+    const query: Parameters<LinearClient['listIssues']>[0] = { openOnly: input.state === 'open', first: FETCH_ISSUES };
+    if (input.assignee !== undefined) {
+      const wanted = input.assignee.toLowerCase();
+      if (wanted === 'unassigned') query.unassigned = true;
+      else query.assigneeId = (await this.linearUser(wanted === 'me' ? context.asker : this.person(input.assignee))).id;
+    }
+    if (input.team !== undefined) query.teamId = (await this.findTeam(input.team)).id;
+    if (input.due_within_days !== undefined) {
+      query.dueOnOrBefore = addDays(berlinDate(this.options.clock()), input.due_within_days);
+    }
+    const issues = await this.options.linear.listIssues(query);
+    issues.sort((a, b) => (a.dueDate ?? '9999-12-31').localeCompare(b.dueDate ?? '9999-12-31') || a.identifier.localeCompare(b.identifier));
+    return { issues: issues.slice(0, MAX_LISTED_ISSUES).map((issue) => this.issueFields(issue)) };
+  }
+
+  private issueFields(issue: LinearIssue) {
+    const known = issue.assigneeEmail ? this.options.people.byEmail(issue.assigneeEmail) : undefined;
+    return {
+      identifier: issue.identifier,
+      title: issue.title,
+      team: issue.team.name,
+      state: issue.state.name,
+      assignee: known?.name ?? issue.assigneeName,
+      due_date: issue.dueDate,
+      url: issue.url,
+    };
+  }
+
+  private async propose(name: ToolName, input: unknown, context: ToolContext): Promise<ToolOutcome> {
+    const payload = await this.buildPayload(name, input, context.asker);
+    const posted = await this.options.actions.propose(payload, context.asker.telegramId, context.placement);
+    if (!posted) return fail('The confirmation card could not be posted, so nothing will change. Tell the person to try again.');
+    return ok({ status: 'awaiting_confirmation' });
+  }
+
+  private async buildPayload(name: ToolName, input: unknown, asker: Person): Promise<ActionPayload> {
+    const askerName = asker.name;
+    switch (name) {
+      case 'set_due_date': {
+        const { identifier, due_date } = input as ToolInput<'set_due_date'>;
+        const issue = await this.findIssue(identifier);
+        return { kind: 'set_due_date', askerName, ...this.ref(issue), dueDate: due_date };
+      }
+      case 'set_state': {
+        const { identifier, state } = input as ToolInput<'set_state'>;
+        const issue = await this.findIssue(identifier);
+        const target = resolveState(await this.options.linear.listTeamStates(issue.team.id), state);
+        if (!target) throw new ToolInputError(`team ${issue.team.name} has no workflow state for "${state}"`);
+        return { kind: 'set_state', askerName, ...this.ref(issue), stateId: target.id, stateName: target.name };
+      }
+      case 'assign': {
+        const { identifier, person } = input as ToolInput<'assign'>;
+        const issue = await this.findIssue(identifier);
+        if (person.toLowerCase() === 'nobody') {
+          return { kind: 'assign', askerName, ...this.ref(issue), assigneeId: null, assigneeName: null };
+        }
+        const known = this.person(person);
+        const user = await this.linearUser(known);
+        return { kind: 'assign', askerName, ...this.ref(issue), assigneeId: user.id, assigneeName: known.name };
+      }
+      case 'add_comment': {
+        const { identifier, text } = input as ToolInput<'add_comment'>;
+        const issue = await this.findIssue(identifier);
+        return { kind: 'add_comment', askerName, ...this.ref(issue), body: commentBody(askerName, text) };
+      }
+      case 'create_issue': {
+        const value = input as ToolInput<'create_issue'>;
+        const team = await this.findTeam(value.team);
+        let assigneeId: string | null = null;
+        let assigneeName: string | null = null;
+        if (value.assignee !== undefined) {
+          const known = this.person(value.assignee);
+          assigneeId = (await this.linearUser(known)).id;
+          assigneeName = known.name;
+        }
+        return {
+          kind: 'create_issue',
+          askerName,
+          teamId: team.id,
+          teamName: team.name,
+          title: value.title,
+          description: value.description && value.description.length > 0 ? value.description : null,
+          assigneeId,
+          assigneeName,
+          dueDate: value.due_date ?? null,
+        };
+      }
+      default:
+        throw new ToolInputError('not a write tool');
+    }
+  }
+
+  private ref(issue: LinearIssue) {
+    return { issueId: issue.id, identifier: issue.identifier, title: issue.title };
+  }
+
+  private async findIssue(identifier: string): Promise<LinearIssue> {
+    const issue = await this.options.linear.getIssue(identifier);
+    if (!issue) throw new ToolInputError(`no issue ${identifier} in Linear`);
+    return issue;
+  }
+
+  private async findTeam(keyOrName: string): Promise<LinearTeam> {
+    const wanted = keyOrName.trim().toLowerCase();
+    const teams = await this.options.linear.listTeams();
+    const team = teams.find((t) => t.key.toLowerCase() === wanted) ?? teams.find((t) => t.name.toLowerCase() === wanted);
+    if (!team) throw new ToolInputError(`no team "${truncate(keyOrName, 64)}"; call list_teams for the names`);
+    return team;
+  }
+
+  private person(name: string): Person {
+    const person = this.options.people.byPersonName(name);
+    if (!person) throw new ToolInputError(`no person "${truncate(name, 64)}"; call list_people for the names`);
+    return person;
+  }
+
+  private async linearUser(person: Person): Promise<LinearUser> {
+    const user = await this.options.linear.findUserByEmail(person.linearEmail);
+    if (!user) throw new ToolInputError(`${person.name} has no active Linear account`);
+    return user;
+  }
+}
+
+/** The team's workflow state for a choice, by type and the usual names; null when there is none. */
+export function resolveState(states: readonly LinearState[], choice: StateChoice): LinearState | null {
+  const ordered = [...states].sort((a, b) => a.position - b.position);
+  const ofType = (type: string) => ordered.filter((s) => s.type === type);
+  const named = (list: LinearState[], pattern: RegExp) => list.find((s) => pattern.test(s.name));
+  switch (choice) {
+    case 'todo': {
+      const list = ofType('unstarted');
+      return named(list, /^to ?do$/i) ?? list[0] ?? null;
+    }
+    case 'in_progress': {
+      const list = ofType('started');
+      return named(list, /^in progress$/i) ?? list.find((s) => !/review/i.test(s.name)) ?? null;
+    }
+    case 'in_review':
+      return named(ofType('started'), /review/i) ?? null;
+    case 'done': {
+      const list = ofType('completed');
+      return named(list, /^done$/i) ?? list[0] ?? null;
+    }
+    case 'canceled': {
+      const list = ofType('canceled');
+      return named(list, /^cancel+ed$/i) ?? list[0] ?? null;
+    }
+  }
+}

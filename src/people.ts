@@ -1,0 +1,100 @@
+import { existsSync, readFileSync } from 'node:fs';
+import { z } from 'zod';
+import { ConfigError, describeIssues } from './config';
+
+// The people allowed to talk to the bot, from config/people.json, and the
+// optional fact sheet from config/knowledge.md. Both files are server-only.
+
+export const PEOPLE_PATH = 'config/people.json';
+export const KNOWLEDGE_PATH = 'config/knowledge.md';
+/** Longest fact sheet accepted, so the system prompt stays small. */
+export const MAX_KNOWLEDGE_CHARS = 20_000;
+
+export interface Person {
+  name: string;
+  telegramId: number;
+  telegramUsername?: string;
+  linearEmail: string;
+}
+
+const personSchema = z.object({
+  name: z.string().trim().min(1, 'name is required').max(64, 'name is longer than 64 characters'),
+  telegramId: z.number({ error: 'telegramId must be a number' }).int('telegramId must be a whole number').positive('telegramId must be positive'),
+  telegramUsername: z
+    .string()
+    .regex(/^@?[A-Za-z0-9_]{4,32}$/, 'telegramUsername must be a Telegram username')
+    .optional(),
+  linearEmail: z.email('linearEmail must be an email address'),
+});
+
+const peopleSchema = z
+  .array(personSchema, { error: 'must be a JSON array of people' })
+  .min(1, 'must list at least one person')
+  .superRefine((people, ctx) => {
+    const ids = new Set<number>();
+    const names = new Set<string>();
+    people.forEach((person, index) => {
+      if (ids.has(person.telegramId)) ctx.addIssue({ code: 'custom', path: [index, 'telegramId'], message: 'is listed twice' });
+      ids.add(person.telegramId);
+      const key = normalizeName(person.name);
+      if (names.has(key)) ctx.addIssue({ code: 'custom', path: [index, 'name'], message: 'is listed twice' });
+      names.add(key);
+    });
+  });
+
+export function normalizeName(name: string): string {
+  return name.trim().replace(/\s+/g, ' ').toLowerCase();
+}
+
+/** Lookup over the allowlist. */
+export class People {
+  private readonly byId = new Map<number, Person>();
+  private readonly byName = new Map<string, Person>();
+
+  constructor(readonly all: readonly Person[]) {
+    for (const person of all) {
+      this.byId.set(person.telegramId, person);
+      this.byName.set(normalizeName(person.name), person);
+    }
+  }
+
+  byTelegramId(id: number): Person | undefined {
+    return this.byId.get(id);
+  }
+
+  byPersonName(name: string): Person | undefined {
+    return this.byName.get(normalizeName(name));
+  }
+
+  byEmail(email: string): Person | undefined {
+    const wanted = email.toLowerCase();
+    return this.all.find((p) => p.linearEmail.toLowerCase() === wanted);
+  }
+}
+
+/** Parses the contents of people.json; errors name the rule, never a value. */
+export function parsePeople(json: string): People {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(json);
+  } catch {
+    throw new ConfigError(`${PEOPLE_PATH}: is not valid JSON`);
+  }
+  const result = peopleSchema.safeParse(raw);
+  if (!result.success) throw new ConfigError(`${PEOPLE_PATH}: ${describeIssues(result.error)}`);
+  return new People(result.data.map((p) => ({ ...p, name: p.name.trim().replace(/\s+/g, ' ') })));
+}
+
+export function loadPeople(path = PEOPLE_PATH): People {
+  if (!existsSync(path)) throw new ConfigError(`${PEOPLE_PATH}: is missing`);
+  return parsePeople(readFileSync(path, 'utf8'));
+}
+
+/** The fact sheet, or null when the file does not exist or is empty. */
+export function loadKnowledge(path = KNOWLEDGE_PATH): string | null {
+  if (!existsSync(path)) return null;
+  const text = readFileSync(path, 'utf8').trim();
+  if (text.length === 0) return null;
+  if (text.length > MAX_KNOWLEDGE_CHARS) throw new ConfigError(`${KNOWLEDGE_PATH}: is longer than ${MAX_KNOWLEDGE_CHARS} characters`);
+  return text;
+}

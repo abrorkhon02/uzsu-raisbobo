@@ -1,0 +1,140 @@
+import { afterAll, beforeEach, describe, expect, it } from 'vitest';
+import { lines } from '../../src/copy';
+import { createHarness, GROUP_ID, MINUTE, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
+import { text } from '../helpers/fakeModel';
+import { botMembership, BOT_MENTION, groupText, privateText } from '../helpers/telegram';
+
+let h: Harness;
+beforeEach(async () => {
+  h = await createHarness();
+});
+afterAll(async () => {
+  if (usingPrisma()) await testPrisma().$disconnect();
+});
+
+const OTHER_GROUP = -1002000000001;
+const CHANNEL = -1002000000002;
+
+describe('strangers in a private chat', () => {
+  it('get no Telegram call at all: no message, no typing, no membership check', async () => {
+    await h.send(privateText(TG.stranger, 'hello, who are you?'));
+
+    expect(h.tg.calls).toEqual([]);
+    expect(h.model.requests).toHaveLength(0);
+  });
+
+  it('get nothing for /start either', async () => {
+    await h.send(privateText(TG.stranger, '/start'));
+
+    expect(h.tg.calls).toEqual([]);
+    expect(h.model.requests).toHaveLength(0);
+  });
+
+  it('get nothing when they are in the group but not on the list', async () => {
+    await h.send(privateText(TG.member, 'hello'));
+
+    expect(h.tg.calls).toEqual([]);
+  });
+});
+
+describe('allowlisted people', () => {
+  it('get an answer in private chat after the membership check', async () => {
+    h.model.script(text('Salom, Amina.'));
+
+    await h.send(privateText(TG.amina, 'salom'));
+
+    const methods = h.tg.calls.map((c) => c.method);
+    expect(methods).toEqual(['getChatMember', 'sendChatAction', 'sendMessage']);
+    expect(h.tg.calls[0]!.payload).toMatchObject({ chat_id: GROUP_ID, user_id: TG.amina.id });
+    expect(h.tg.textsTo(TG.amina.id)).toEqual(['Salom, Amina.']);
+  });
+
+  it('get the fixed start line for /start, without a model call', async () => {
+    await h.send(privateText(TG.amina, '/start'));
+
+    expect(h.tg.textsTo(TG.amina.id)).toEqual([lines.start[0]]);
+    expect(h.model.requests).toHaveLength(0);
+  });
+
+  it('get silence after they left the Superheroes group', async () => {
+    await h.send(privateText(TG.dilnoza, 'are you there?'));
+
+    expect(h.tg.calls.map((c) => c.method)).toEqual(['getChatMember']);
+    expect(h.tg.visibleCalls()).toEqual([]);
+    expect(h.model.requests).toHaveLength(0);
+  });
+
+  it('are allowed while restricted but still a member, and refused once restricted out', async () => {
+    h.tg.setStatus(GROUP_ID, TG.amina.id, 'restricted-in');
+    h.model.script(text('Here.'));
+    await h.send(privateText(TG.amina, 'hi'));
+    expect(h.tg.textsTo(TG.amina.id)).toEqual(['Here.']);
+
+    h.tg.setStatus(GROUP_ID, TG.bek.id, 'restricted-out');
+    await h.send(privateText(TG.bek, 'hi'));
+    expect(h.tg.textsTo(TG.bek.id)).toEqual([]);
+  });
+
+  it('get silence when the membership check fails with a network error, and an answer once it passes again', async () => {
+    h.tg.throwNext('getChatMember');
+    await h.send(privateText(TG.amina, 'first try'));
+    expect(h.tg.visibleCalls()).toEqual([]);
+    expect(h.model.requests).toHaveLength(0);
+    expect(h.logs.join('')).toContain('membership_check_failed');
+
+    h.model.script(text('Second time lucky.'));
+    await h.send(privateText(TG.amina, 'second try'));
+    expect(h.tg.textsTo(TG.amina.id)).toEqual(['Second time lucky.']);
+  });
+
+  it('get silence when the membership check is refused with 400, and an answer once it passes again', async () => {
+    h.tg.failNext('getChatMember', 400, 'Bad Request: user not found');
+    await h.send(privateText(TG.amina, 'first try'));
+    expect(h.tg.visibleCalls()).toEqual([]);
+
+    h.model.script(text('Now I see you.'));
+    await h.send(privateText(TG.amina, 'second try'));
+    expect(h.tg.textsTo(TG.amina.id)).toEqual(['Now I see you.']);
+    expect(h.tg.callsOf('getChatMember')).toHaveLength(1);
+  });
+
+  it('have their membership cached for a minute, then checked again', async () => {
+    h.model.repeat(text('ok'));
+    await h.send(privateText(TG.amina, 'one'));
+    await h.send(privateText(TG.amina, 'two'));
+    expect(h.tg.calls.filter((c) => c.method === 'getChatMember')).toHaveLength(1);
+
+    h.tg.setStatus(GROUP_ID, TG.amina.id, 'left');
+    h.now.value = new Date(h.now.value.getTime() + MINUTE + 1);
+    await h.send(privateText(TG.amina, 'three'));
+    expect(h.tg.calls.filter((c) => c.method === 'getChatMember')).toHaveLength(2);
+    expect(h.tg.textsTo(TG.amina.id)).toEqual(['ok', 'ok']);
+  });
+});
+
+describe('other chats', () => {
+  it('are left at once when the bot is added to another group, without posting', async () => {
+    await h.send(botMembership({ id: OTHER_GROUP, type: 'supergroup' }, 'member', TG.amina));
+
+    expect(h.tg.calls.map((c) => [c.method, c.payload.chat_id])).toEqual([['leaveChat', OTHER_GROUP]]);
+  });
+
+  it('are left when the bot is added to a channel, without posting', async () => {
+    await h.send(botMembership({ id: CHANNEL, type: 'channel' }, 'administrator', TG.amina));
+
+    expect(h.tg.calls.map((c) => [c.method, c.payload.chat_id])).toEqual([['leaveChat', CHANNEL]]);
+  });
+
+  it('are left on any message there, even a mention by an allowlisted person', async () => {
+    await h.send(groupText(TG.amina, OTHER_GROUP, `${BOT_MENTION} hello`));
+
+    expect(h.tg.calls.map((c) => c.method)).toEqual(['leaveChat']);
+    expect(h.model.requests).toHaveLength(0);
+  });
+
+  it('are not touched again when the bot was removed from them', async () => {
+    await h.send(botMembership({ id: OTHER_GROUP, type: 'supergroup' }, 'kicked', TG.amina));
+
+    expect(h.tg.calls).toEqual([]);
+  });
+});

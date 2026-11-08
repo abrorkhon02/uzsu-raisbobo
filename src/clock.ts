@@ -1,0 +1,84 @@
+// Calendar helpers. Budget months and "today" are Europe/Berlin calendar
+// days. Linear due dates are timeless YYYY-MM-DD dates, so day arithmetic
+// runs on UTC midnights and never meets a daylight-saving change.
+
+export const TIME_ZONE = 'Europe/Berlin';
+
+export type Clock = () => Date;
+export const systemClock: Clock = () => new Date();
+
+/** A calendar date, YYYY-MM-DD. */
+export type IsoDate = string;
+
+const dateFormatter = new Intl.DateTimeFormat('en-CA', {
+  timeZone: TIME_ZONE,
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+});
+
+const partsFormatter = new Intl.DateTimeFormat('en-GB', {
+  timeZone: TIME_ZONE,
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  second: '2-digit',
+  hourCycle: 'h23',
+});
+
+/** Berlin calendar date of an instant. */
+export function berlinDate(instant: Date): IsoDate {
+  return dateFormatter.format(instant);
+}
+
+interface WallClock {
+  year: number;
+  month: number;
+  day: number;
+  hour: number;
+  minute: number;
+  second: number;
+}
+
+function berlinParts(instant: Date): WallClock {
+  const parts = partsFormatter.formatToParts(instant);
+  const get = (type: Intl.DateTimeFormatPartTypes): number => Number(parts.find((p) => p.type === type)?.value ?? '0');
+  return { year: get('year'), month: get('month'), day: get('day'), hour: get('hour'), minute: get('minute'), second: get('second') };
+}
+
+/** Offset of Berlin wall-clock time from UTC at an instant, in ms. */
+function berlinOffsetMs(instant: Date): number {
+  const p = berlinParts(instant);
+  const wall = Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second);
+  return wall - Math.floor(instant.getTime() / 1000) * 1000;
+}
+
+/**
+ * The instant the current Berlin calendar month began. Daylight-saving
+ * changes happen on the last Sunday of March and October, never on the 1st,
+ * so the offset at the UTC midnight of the 1st is the offset at Berlin midnight.
+ */
+export function berlinMonthStart(instant: Date): Date {
+  const p = berlinParts(instant);
+  const utcMidnight = Date.UTC(p.year, p.month - 1, 1);
+  return new Date(utcMidnight - berlinOffsetMs(new Date(utcMidnight)));
+}
+
+const ISO_DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
+
+/** True for a well-formed, real calendar date. */
+export function isIsoDate(value: string): boolean {
+  const match = ISO_DATE.exec(value);
+  if (!match) return false;
+  const [y, m, d] = [Number(match[1]), Number(match[2]), Number(match[3])];
+  const back = new Date(Date.UTC(y, m - 1, d));
+  return back.getUTCFullYear() === y && back.getUTCMonth() === m - 1 && back.getUTCDate() === d;
+}
+
+/** The date `days` after a date. */
+export function addDays(date: IsoDate, days: number): IsoDate {
+  const [y, m, d] = date.split('-').map(Number) as [number, number, number];
+  return new Date(Date.UTC(y, m - 1, d + days)).toISOString().slice(0, 10);
+}

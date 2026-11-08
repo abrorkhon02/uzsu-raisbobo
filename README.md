@@ -1,0 +1,40 @@
+# RaisBobo
+
+The UzSU Germany assistant in Telegram. It answers questions and manages Linear for allowlisted UzSU executives, in the Superheroes group and in private chat. The contract is `docs/SPEC.md`; deployment is `docs/DEPLOY.md`.
+
+## What it does
+
+- **Access.** A person is answered only when their Telegram id is in `config/people.json` and they are a member of the Superheroes group right now (checked live, cached for a minute, fail closed). Everyone else gets silence: no reply, no typing indicator. In any other group or channel the bot leaves at once without posting.
+- **Group.** It answers only a mention of the bot or a reply to one of its messages, in the same forum topic, as a reply. Forwards, channel posts, edits, bots and inline-bot messages are ignored.
+- **Answers.** Claude through the Messages API with a manual tool loop (at most 6 tool rounds). `claude-haiku-5-5` at low effort by default; `claude-sonnet-5-5` at medium effort for messages over 800 characters or starting with `/deep`. Plain text only, split at Telegram's 4096-character limit.
+- **Linear.** Read tools (`list_issues`, `get_issue`, `list_teams`, `list_people`) run at once. Write tools (`set_due_date`, `set_state`, `assign`, `add_comment`, `create_issue`) only post a confirmation card whose text is built by code from the validated input. The change runs once, when the asker presses Do it within 10 minutes.
+- **Limits.** 30 model requests per person per rolling hour, a monthly budget per Berlin calendar month (`MONTHLY_BUDGET_USD`, default 32), messages up to 4000 characters. Every response's token usage and cost is stored.
+- **Privacy.** Conversations live in memory only (12 turns, dropped after 30 minutes of silence). The database holds pending actions, an action log and token usage, never message content. Logs carry event names and counts only.
+
+## Development
+
+```sh
+npm ci
+npm run typecheck
+npm run lint
+npm test                      # unit and bot tests; no network, scripted model, fake Linear
+TEST_DATABASE_URL=postgresql://<user>@127.0.0.1:<port>/<db>?schema=public npm run test:db
+npm run build
+```
+
+`npm run test:db` applies the migrations to the database named by `TEST_DATABASE_URL`, which must be on this machine, truncates its tables, runs the store tests and runs the bot suites a second time against the Prisma store.
+
+## Layout
+
+| Path | Contents |
+|---|---|
+| `src/app.ts` | Wiring: Telegram bot, access, assistant, tools, confirmation cards |
+| `src/assistant.ts` | Budget and rate checks, model choice, the tool loop, conversation memory |
+| `src/tools/` | Tool definitions and validation, the tool runner, action payloads and card text |
+| `src/services/actions.ts` | Confirmation cards: propose, press, expire |
+| `src/bot/` | Group guard, message and button handlers |
+| `src/linear/` | Linear GraphQL client |
+| `src/model/` | Messages API client, system prompt, price table |
+| `src/store/` | Store interface and the Prisma implementation |
+| `src/copy.ts` | Every fixed line the bot says |
+| `src/smoke.ts` | Post-deploy check (`npm run smoke`) |
