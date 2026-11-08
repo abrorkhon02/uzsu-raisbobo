@@ -71,8 +71,9 @@ export class PrismaStore implements Store {
 
   async runningClaimedBefore(cutoff: Date): Promise<PendingAction[]> {
     const rows = await this.prisma.pendingAction.findMany({
-      where: { state: 'running', claimedAt: { lte: cutoff } },
-      orderBy: { claimedAt: 'asc' },
+      // A null claim time is a row claimed before the claim time was stored.
+      where: { state: 'running', OR: [{ claimedAt: null }, { claimedAt: { lte: cutoff } }] },
+      orderBy: { claimedAt: { sort: 'asc', nulls: 'first' } },
       take: 100,
     });
     return rows.map(toPending);

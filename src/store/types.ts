@@ -62,7 +62,7 @@ export interface Store {
   finishPending(id: string, outcome: 'done' | 'failed' | 'cancelled', now: Date): Promise<void>;
   /** running -> interrupted, clearing the payload; true when this call changed it. */
   interruptPending(id: string, now: Date): Promise<boolean>;
-  /** Running actions claimed at or before `cutoff`. */
+  /** Running actions claimed at or before `cutoff`, or with no stored claim time. */
   runningClaimedBefore(cutoff: Date): Promise<PendingAction[]>;
   /** Drops the payload of an action, since it can hold comment or issue text. */
   clearPayload(id: string): Promise<void>;

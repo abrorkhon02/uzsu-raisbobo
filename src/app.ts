@@ -128,9 +128,10 @@ export function createApp(options: AppOptions): App {
   let sweeping: Promise<unknown> = Promise.resolve();
   const sweep = (): Promise<void> => {
     const result = sweeping.then(async () => {
-      await actions.sweep();
+      // Memory is freed first, so a store outage cannot keep idle conversations alive.
       const evicted = assistant.evictIdle();
       if (evicted > 0) logger.info({ event: 'conversations_evicted', count: evicted }, 'idle conversations dropped');
+      await actions.sweep();
     });
     sweeping = result.catch(() => undefined);
     return result;

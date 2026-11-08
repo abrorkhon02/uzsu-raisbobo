@@ -63,8 +63,17 @@ export async function truncateAll(prisma: PrismaClient): Promise<void> {
  * Wraps a store so a test can make its next call of one method fail, as a
  * database outage would. Every other call goes to the store unchanged.
  */
-function failableStore(store: Store): { store: Store; failNext: (method: keyof Store, times?: number) => void; calls: string[] } {
+export type StoreHook = (call: number) => void | Promise<void>;
+
+function failableStore(store: Store): {
+  store: Store;
+  failNext: (method: keyof Store, times?: number) => void;
+  onStore: (method: keyof Store, hook: StoreHook | null) => void;
+  calls: string[];
+} {
   const failing = new Map<string, number>();
+  const hooks = new Map<string, StoreHook>();
+  const counts = new Map<string, number>();
   const calls: string[] = [];
   const wrapped = new Proxy(store, {
     get(target, property, receiver) {
@@ -73,16 +82,27 @@ function failableStore(store: Store): { store: Store; failNext: (method: keyof S
       return (...args: unknown[]): unknown => {
         const name = String(property);
         calls.push(name);
-        const left = failing.get(name) ?? 0;
-        if (left > 0) {
-          failing.set(name, left - 1);
-          return Promise.reject(new Error('store unavailable'));
-        }
-        return (value as (...a: unknown[]) => unknown).apply(target, args);
+        const call = (counts.get(name) ?? 0) + 1;
+        counts.set(name, call);
+        const proceed = (): unknown => {
+          const left = failing.get(name) ?? 0;
+          if (left > 0) {
+            failing.set(name, left - 1);
+            return Promise.reject(new Error('store unavailable'));
+          }
+          return (value as (...a: unknown[]) => unknown).apply(target, args);
+        };
+        const hook = hooks.get(name);
+        return hook ? Promise.resolve().then(() => hook(call)).then(proceed) : proceed();
       };
     },
   });
-  return { store: wrapped, failNext: (method, times = 1) => failing.set(method, (failing.get(method) ?? 0) + times), calls };
+  return {
+    store: wrapped,
+    failNext: (method, times = 1) => failing.set(method, (failing.get(method) ?? 0) + times),
+    onStore: (method, hook) => (hook ? hooks.set(method, hook) : hooks.delete(method)),
+    calls,
+  };
 }
 
 async function makeStore(): Promise<Store> {
@@ -107,6 +127,13 @@ export interface Harness {
   deliver(update: Update): Promise<void>;
   /** The next `times` calls of this store method fail (default 1). */
   failStore(method: keyof Store, times?: number): void;
+  /**
+   * Runs `hook` before every call of this store method, with the call's
+   * 1-based number; it may wait or throw (the call then fails). Null removes it.
+   */
+  onStore(method: keyof Store, hook: StoreHook | null): void;
+  /** The store without the test wrapper, for changing rows behind the bot's back. */
+  rawStore: Store;
   /** Names of every store method called, in order. */
   storeCalls: string[];
   /** The person loses access: out of the group, and the membership cache has run out. */
@@ -136,7 +163,8 @@ export async function createHarness(options: HarnessOptions = {}): Promise<Harne
     },
   });
   const logger = createLogger('trace', sink);
-  const failable = failableStore(await makeStore());
+  const rawStore = await makeStore();
+  const failable = failableStore(rawStore);
   const store = failable.store;
   const now = { value: options.now ?? START_TIME };
   const tg = new TelegramStub();
@@ -213,6 +241,8 @@ export async function createHarness(options: HarnessOptions = {}): Promise<Harne
     send,
     deliver,
     failStore: failable.failNext,
+    onStore: failable.onStore,
+    rawStore,
     storeCalls: failable.calls,
     revoke,
     advance,

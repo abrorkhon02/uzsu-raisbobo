@@ -19,9 +19,10 @@ export interface CallbackHandlerOptions {
  * Presses on confirmation cards. A presser who is not allowed (allowlist and
  * group membership) gets an empty answer and nothing else: no lookup, no
  * toast, no audit row. Only the asker's press counts; other allowed people
- * get a short toast. Every press is answered first, so the button stops
- * spinning; the Linear change and the card edit then run outside the update
- * loop, one at a time per action.
+ * get a short toast. The Linear change and the card edit start at once,
+ * outside the update loop and one at a time per action, without waiting for
+ * the press to be answered: a stalled answer must not hold a claimed action
+ * until recovery takes it for stranded.
  */
 export function callbackComposer(options: CallbackHandlerOptions): Composer<BotContext> {
   const composer = new Composer<BotContext>();
@@ -47,15 +48,11 @@ export function callbackComposer(options: CallbackHandlerOptions): Composer<BotC
         result = {};
       }
     }
-    try {
-      await ctx.answerCallbackQuery(result.toast === undefined ? {} : { text: result.toast });
-    } catch (error) {
-      logError(options.logger, error, 'press_answer_failed');
-    } finally {
-      // The state change is already stored, so its follow-up runs even when the answer failed.
-      const after = result.after;
-      if (after && parsed) options.background(() => options.lock.run(`action:${parsed.id}`, after));
-    }
+    const after = result.after;
+    if (after && parsed) options.background(() => options.lock.run(`action:${parsed.id}`, after));
+    await ctx
+      .answerCallbackQuery(result.toast === undefined ? {} : { text: result.toast })
+      .catch((error: unknown) => logError(options.logger, error, 'press_answer_failed'));
   });
   composer.on('callback_query', async (ctx) => {
     await ctx.answerCallbackQuery({ text: toast.stale });

@@ -53,7 +53,7 @@ export class MemoryStore implements Store {
 
   runningClaimedBefore(cutoff: Date): Promise<PendingAction[]> {
     const rows = [...this.pending.values()]
-      .filter((r) => r.state === 'running' && r.claimedAt !== null && r.claimedAt <= cutoff)
+      .filter((r) => r.state === 'running' && (r.claimedAt === null || r.claimedAt <= cutoff))
       .map((r) => ({ ...r, payload: structuredClone(r.payload) }));
     return Promise.resolve(rows);
   }

@@ -2,6 +2,7 @@ import Anthropic from '@anthropic-ai/sdk';
 import type { Access } from './access';
 import { berlinDate, berlinMonthStart, type Clock } from './clock';
 import { line } from './copy';
+import { KeyedLock } from './keyedLock';
 import { logError, type Logger } from './logger';
 import type { ModelClient } from './model/client';
 import { costMicroUsd, tokenCounts } from './model/cost';
@@ -129,6 +130,8 @@ export class Assistant {
   private readonly budgetMicroUsd: number;
   /** Usage the store did not take yet; no model call is made until it is written. */
   private readonly unrecorded: UsageEntry[] = [];
+  /** Answers run concurrently; one flush at a time keeps every entry written exactly once. */
+  private readonly flushLock = new KeyedLock();
 
   constructor(private readonly options: AssistantOptions) {
     this.budgetMicroUsd = Math.round(options.monthlyBudgetUsd * 1_000_000);
@@ -296,18 +299,23 @@ export class Assistant {
     return this.flushUnrecorded();
   }
 
-  /** Writes the usage kept in memory, oldest first; true when nothing is left unwritten. */
-  private async flushUnrecorded(): Promise<boolean> {
-    while (this.unrecorded.length > 0) {
-      try {
-        await this.options.store.recordUsage(this.unrecorded[0]!);
-      } catch (error) {
-        logError(this.options.logger, error, 'usage_record_failed');
-        return false;
+  /**
+   * Writes the usage kept in memory, oldest first; true when nothing is left
+   * unwritten. An entry leaves memory only after its own insert succeeded.
+   */
+  private flushUnrecorded(): Promise<boolean> {
+    return this.flushLock.run('usage', async () => {
+      for (let entry = this.unrecorded[0]; entry; entry = this.unrecorded[0]) {
+        try {
+          await this.options.store.recordUsage(entry);
+        } catch (error) {
+          logError(this.options.logger, error, 'usage_record_failed');
+          return false;
+        }
+        this.unrecorded.splice(this.unrecorded.indexOf(entry), 1);
       }
-      this.unrecorded.shift();
-    }
-    return true;
+      return true;
+    });
   }
 }
 

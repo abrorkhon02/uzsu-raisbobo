@@ -269,6 +269,16 @@ describe('requests to the model', () => {
     expect(h.model.requests.at(-1)!.messages).toHaveLength(1);
   });
 
+  it('are dropped by the sweep even when the store fails in the same sweep', async () => {
+    h.model.script(text('ok'));
+    await h.send(privateText(TG.amina, 'hello'));
+    h.failStore('duePendingExpiries');
+
+    await expect(h.advance(31 * MINUTE)).rejects.toThrow('store unavailable');
+
+    expect(h.app.conversationCount()).toBe(0);
+  });
+
   it('keep at most 12 turns of history', async () => {
     h.model.repeat(text('ok'));
     for (let i = 0; i < 8; i += 1) await h.send(privateText(TG.amina, `message ${i}`));

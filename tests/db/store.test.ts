@@ -117,6 +117,17 @@ describe('PrismaStore pending actions', () => {
     expect(await store.runningClaimedBefore(new Date(T0.getTime() - 1))).toEqual([]);
   });
 
+  it('lists a running action with no claim time, as rows from before the claim time was stored', async () => {
+    const a = action();
+    await store.createPending(a);
+    await prisma.pendingAction.update({ where: { id: a.id }, data: { state: 'running' } });
+
+    expect(await store.getPending(a.id)).toMatchObject({ state: 'running', claimedAt: null });
+    expect((await store.runningClaimedBefore(new Date(0))).map((r) => r.id)).toEqual([a.id]);
+    expect(await store.interruptPending(a.id, T0)).toBe(true);
+    expect(await store.runningClaimedBefore(T0)).toEqual([]);
+  });
+
   it('interrupts only a running action, once, clearing the payload', async () => {
     const a = action();
     await store.createPending(a);

@@ -74,9 +74,8 @@ describe('access is checked again at every step of an answer', () => {
   it('a claimed action whose asker lost access before the run calls no Linear, ends cancelled with the payload cleared, and leaves the card alone', async () => {
     const card = await proposeDueDate();
     const id = parseCallbackData(card.buttons[0]!.data!)!.id;
-    h.tg.onCall = (method) => {
-      if (method === 'answerCallbackQuery') h.revoke(TG.amina);
-    };
+    // Access is lost right as the action is claimed, before its run starts.
+    h.onStore('claimPending', () => h.revoke(TG.amina));
     const editsBefore = h.tg.calls.filter((c) => c.method === 'editMessageText').length;
 
     await h.press(TG.amina, card, 'Do it');

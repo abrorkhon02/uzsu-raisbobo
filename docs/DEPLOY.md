@@ -151,11 +151,11 @@ Run exactly one instance. Two processes polling the same token conflict, and the
 
 The bot asks Telegram for `message`, `callback_query` and `my_chat_member` updates only (`allowed_updates` is passed on every start). Edited messages, channel posts, inline queries and business messages are never delivered, so they are never answered.
 
-At startup, before polling begins, every action still marked running is left over from a stopped process: it is marked `interrupted`, its payload is cleared, and its card shows "Interrupted, nothing confirmed. Check Linear before asking again." The Linear change may or may not have happened, so the asker checks Linear before asking again.
+At startup, before polling begins, every action still marked running is left over from a stopped process (rows with no claim time, from before the second migration, included): it is marked `interrupted`, its payload is cleared, and its card shows "Interrupted, nothing confirmed. Check Linear before asking again." The Linear change may or may not have happened, so the asker checks Linear before asking again.
 
-Every minute, and once at startup, the bot expires confirmation cards nobody answered within 10 minutes, interrupts actions that have been running for more than 5 minutes in the same way, deletes actions that resolved more than 24 hours ago, and forgets conversations idle for more than 30 minutes. A card whose asker is no longer allowed expires or is interrupted without an edit.
+Every minute, and once at startup, the bot expires confirmation cards nobody answered within 10 minutes, interrupts actions that have been running for more than 5 minutes in the same way (an action this process is still running is never interrupted, and a run whose row was interrupted meanwhile makes no Linear call), deletes actions that resolved more than 24 hours ago, and forgets conversations idle for more than 30 minutes (this happens first, so a database failure in the sweep cannot keep them). A card whose asker is no longer allowed expires or is interrupted without an edit.
 
-Logs: `pm2 logs uzsu-raisbobo`. Log lines carry event names, counts, and error classes, codes and HTTP statuses only: no names, Telegram ids, usernames, chat ids, message text, tool payloads or keys. Install `pm2-logrotate` if it is not already active on the host.
+Logs: `pm2 logs uzsu-raisbobo`. The Anthropic SDK's own logging is switched off in code, so `ANTHROPIC_LOG` has no effect. Log lines carry event names, counts, and error classes, codes and HTTP statuses only: no names, Telegram ids, usernames, chat ids, message text, tool payloads or keys. Install `pm2-logrotate` if it is not already active on the host.
 
 Events worth knowing:
 
@@ -175,7 +175,8 @@ Events worth knowing:
 | `access_lost` | The asker lost access while a question was being answered; the answer stopped with no further model call, typing or reply. |
 | `action_dropped_access_lost` | The asker pressed Do it but lost access before the change ran; no Linear call, the action is `cancelled` and the card is left as it was. |
 | `actions_interrupted` | At startup, actions left running by a stopped process were marked `interrupted`; carries the count. |
-| `press_answer_failed` | A button press could not be answered (for example an old query); the change it started still runs. |
+| `press_answer_failed` | A button press could not be answered (for example an old query); the change it started runs anyway, without waiting for the answer. |
+| `action_dropped_not_running`, `pending_read_failed` | Right before the Linear call the action was no longer running (recovery interrupted it) or could not be read; no Linear call, no card edit. |
 | `linear_issue_list_capped` | An issue list reached the 500-issue scan limit; the soonest-due issues among those 500 were shown. |
 | `tool_failed` | A tool could not reach Linear; the model got an error result. |
 | `usage_record_failed` | A usage row could not be stored. The answer stops with the fixed failure line, and every later question gets that line without a model call until the held rows are written, oldest first. |

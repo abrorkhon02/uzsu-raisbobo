@@ -12,8 +12,22 @@ export interface ModelClient {
 const MAX_RETRIES = 2;
 const TIMEOUT_MS = 90_000;
 
-export function anthropicModelClient(apiKey: string): ModelClient {
-  const client = new Anthropic({ apiKey, maxRetries: MAX_RETRIES, timeout: TIMEOUT_MS });
+const SILENT = { error: () => undefined, warn: () => undefined, info: () => undefined, debug: () => undefined };
+
+/**
+ * The SDK's own logging is off and its logger is silent, whatever
+ * ANTHROPIC_LOG says: at debug level it would print request and response
+ * bodies to the console, past the privacy rules of the bot's logger.
+ */
+export function anthropicModelClient(apiKey: string, overrides: { fetch?: typeof fetch } = {}): ModelClient {
+  const client = new Anthropic({
+    apiKey,
+    maxRetries: MAX_RETRIES,
+    timeout: TIMEOUT_MS,
+    logLevel: 'off',
+    logger: SILENT,
+    ...(overrides.fetch ? { fetch: overrides.fetch } : {}),
+  });
   return {
     createMessage: (params) => client.messages.create(params),
   };

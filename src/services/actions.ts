@@ -87,6 +87,8 @@ export interface ActionServiceOptions {
  */
 export class ActionService {
   private readonly newId: () => string;
+  /** Actions claimed by this process whose run has not ended; recovery leaves them alone. */
+  private readonly inFlight = new Set<string>();
 
   constructor(private readonly options: ActionServiceOptions) {
     this.newId = options.newId ?? randomUUID;
@@ -159,14 +161,25 @@ export class ActionService {
       };
     }
     if (!(await store.claimPending(row.id, now))) return this.notPending(row.id, payload);
-    return { after: () => this.run(row, payload) };
+    this.inFlight.add(row.id);
+    return {
+      after: async () => {
+        try {
+          await this.run(row, payload);
+        } finally {
+          this.inFlight.delete(row.id);
+        }
+      },
+    };
   }
 
   /**
    * Runs a claimed action. The asker is checked once more first: one who
    * lost access meanwhile gets nothing run and nothing shown, and the action
-   * ends as cancelled. Otherwise the card always shows the outcome, even
-   * when the store fails afterwards.
+   * ends as cancelled. Right before the Linear call the row is read again,
+   * and nothing runs unless it is still running with its payload: recovery
+   * may have interrupted it. Otherwise the card always shows the outcome,
+   * even when the store fails afterwards.
    */
   private async run(row: PendingAction, payload: ActionPayload): Promise<void> {
     const { store, linear, clock, logger, access } = this.options;
@@ -175,6 +188,10 @@ export class ActionService {
       await this.quietly('payload_clear_failed', () => store.clearPayload(row.id));
       await this.log(row.telegramUserId, row, payload, 'cancelled');
       logger.info({ event: 'action_dropped_access_lost', kind: payload.kind }, 'action dropped, access lost');
+      return;
+    }
+    if (!(await this.stillRunning(row.id))) {
+      logger.info({ event: 'action_dropped_not_running', kind: payload.kind }, 'action dropped, no longer running');
       return;
     }
     let outcome: 'done' | 'failed' = 'done';
@@ -198,6 +215,17 @@ export class ActionService {
     await this.quietly('payload_clear_failed', () => store.clearPayload(row.id));
     await this.log(row.telegramUserId, row, payload, outcome, identifier);
     logger.info({ event: `action_${outcome}`, kind: payload.kind }, `action ${outcome}`);
+  }
+
+  /** True when the stored row is still running with a payload; false when it cannot be read. */
+  private async stillRunning(id: string): Promise<boolean> {
+    try {
+      const current = await this.options.store.getPending(id);
+      return current?.state === 'running' && parsePayload(current.payload) !== null;
+    } catch (error) {
+      logError(this.options.logger, error, 'pending_read_failed');
+      return false;
+    }
   }
 
   /** The claim failed: the card expired, or the action was already handled. */
@@ -244,14 +272,16 @@ export class ActionService {
   }
 
   /**
-   * Ends every action still running that was claimed at or before `cutoff`:
-   * its process stopped before the outcome was stored. At startup the cutoff
-   * is now, since nothing can be running yet. Returns the count.
+   * Ends every action still running that was claimed at or before `cutoff`,
+   * or has no claim time: its process stopped before the outcome was
+   * stored. Actions this process is still running are skipped. At startup
+   * the cutoff is now, since nothing can be running yet. Returns the count.
    */
   async interruptStranded(cutoff: Date): Promise<number> {
     const { store, clock } = this.options;
     let count = 0;
     for (const row of await store.runningClaimedBefore(cutoff)) {
+      if (this.inFlight.has(row.id)) continue;
       if (!(await store.interruptPending(row.id, clock()))) continue;
       count += 1;
       // A cleared payload means the run got as far as editing the card with its real outcome.

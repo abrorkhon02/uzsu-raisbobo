@@ -84,11 +84,18 @@ export class TelegramStub {
     this.statuses.set(`${chatId}:${userId}`, status);
   }
 
-  /** Called at the start of every call, before it is answered; tests use it to change the world mid-flow. */
-  onCall: ((method: string) => void) | null = null;
+  /**
+   * Called at the start of every call, before it is answered; tests use it to
+   * change the world mid-flow. A returned promise holds the call until it settles.
+   */
+  onCall: ((method: string) => void | Promise<void>) | null = null;
 
   readonly transformer: Transformer = (_prev, method, payload) => {
-    this.onCall?.(method);
+    const held = this.onCall?.(method);
+    return held ? held.then(() => this.answer(method, payload)) : this.answer(method, payload);
+  };
+
+  private answer(method: string, payload: unknown): Promise<never> {
     const plain = JSON.parse(JSON.stringify(payload ?? {})) as Record<string, unknown>;
     const call: ApiCall = { method, payload: plain, failed: false };
     this.calls.push(call);
@@ -118,7 +125,7 @@ export class TelegramStub {
     if (method === 'sendMessage') call.messageId = (result as { message_id: number }).message_id;
     this.track(method, plain, call.messageId);
     return Promise.resolve({ ok: true, result } as never);
-  };
+  }
 
   private track(method: string, payload: Record<string, unknown>, sentId?: number): void {
     if (method !== 'sendMessage' && method !== 'editMessageText') return;

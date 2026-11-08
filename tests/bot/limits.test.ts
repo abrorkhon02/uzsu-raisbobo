@@ -115,6 +115,45 @@ describe('usage that could not be stored', () => {
     if (h.store instanceof MemoryStore) expect(h.store.usage.map((u) => u.telegramUserId)).toEqual([TG.amina.id, TG.bek.id]);
   });
 
+  it('writes each usage row of overlapping answers exactly once, and keeps a failed one until it is written', async () => {
+    let arrived = 0;
+    let releaseBoth: () => void = () => undefined;
+    const both = new Promise<void>((resolve) => {
+      releaseBoth = resolve;
+    });
+    const held = (answer: string, input: number) => async () => {
+      arrived += 1;
+      if (arrived === 2) releaseBoth();
+      await both;
+      return text(answer, tokens(input));
+    };
+    h.model.script(held('for amina', 1000), held('for bek', 2000), text('never sent', tokens(3000)), text('fourth', tokens(4000)));
+    h.onStore('recordUsage', async (call) => {
+      // The first insert is slow, so the second answer reaches its flush meanwhile.
+      if (call === 1) await new Promise((resolve) => setTimeout(resolve, 20));
+      if (call === 3) throw new Error('store unavailable');
+    });
+
+    await h.deliver(privateText(TG.amina, 'a'));
+    await h.deliver(privateText(TG.bek, 'b'));
+    await h.app.idle();
+    expect(h.tg.textsTo(TG.amina.id)).toEqual(['for amina']);
+    expect(h.tg.textsTo(TG.bek.id)).toEqual(['for bek']);
+    expect(await h.store.costSince(new Date(0))).toBe(300);
+
+    // The third insert fails: the answer stops and the row is held.
+    await h.send(privateText(TG.amina, 'c'));
+    expect(h.tg.textsTo(TG.amina.id)).toEqual(['for amina', lines.failed[0]]);
+    expect(await h.store.costSince(new Date(0))).toBe(300);
+
+    // The held row is written first, then the new call's row.
+    await h.send(privateText(TG.bek, 'd'));
+    expect(h.tg.textsTo(TG.bek.id)).toEqual(['for bek', 'fourth']);
+    // 100 + 200 + 300 + 400 micro-USD, each once.
+    expect(await h.store.costSince(new Date(0))).toBe(1000);
+    if (h.store instanceof MemoryStore) expect(h.store.usage.map((u) => u.costMicroUsd).sort((x, y) => x - y)).toEqual([100, 200, 300, 400]);
+  });
+
   it('stops a tool loop after the call whose usage could not be stored', async () => {
     h.failStore('recordUsage');
     h.model.script(tool('list_teams', {}), text('never sent'));

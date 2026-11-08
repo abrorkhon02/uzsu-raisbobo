@@ -2,7 +2,8 @@ import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { parseCallbackData } from '../../src/services/actions';
 import { createHarness, MINUTE, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
 import { text, tool } from '../helpers/fakeModel';
-import { privateText } from '../helpers/telegram';
+import type { MemoryStore } from '../helpers/memoryStore';
+import { callback, privateText } from '../helpers/telegram';
 
 let h: Harness;
 beforeEach(async () => {
@@ -77,5 +78,91 @@ describe('an action left running by a stopped process', () => {
     expect(h.linear.mutations).toEqual([]);
     expect(await h.store.getPending(id)).toMatchObject({ state: 'interrupted' });
     expect(h.tg.message(TG.amina.id, card.messageId).text).toBe(shown);
+  });
+});
+
+describe('an action this process is still running', () => {
+  it('runs at once, without waiting for a press answer that stalls past 5 minutes', async () => {
+    const { card, id, body } = await proposeDueDate();
+    let releaseAnswer: () => void = () => undefined;
+    let answerReached: () => void = () => undefined;
+    const reached = new Promise<void>((resolve) => {
+      answerReached = resolve;
+    });
+    h.tg.onCall = (method) => {
+      if (method !== 'answerCallbackQuery') return;
+      answerReached();
+      return new Promise<void>((resolve) => {
+        releaseAnswer = resolve;
+      });
+    };
+
+    const delivering = h.deliver(callback(TG.amina, card.chatId, card.buttons[0]!.data!, card.messageId));
+    await reached;
+    await h.app.idle();
+    expect(h.linear.mutations).toHaveLength(1);
+
+    await h.advance(5 * MINUTE);
+    releaseAnswer();
+    await delivering;
+    await h.app.idle();
+
+    expect(h.linear.mutations).toHaveLength(1);
+    expect(await h.store.getPending(id)).toMatchObject({ state: 'done', payload: {} });
+    expect(h.tg.message(TG.amina.id, card.messageId).text).toBe(`${body}Done.`);
+    expect((await h.actionLog()).map((e) => e.outcome)).toEqual(['done']);
+  });
+
+  it('is not taken for stranded while Linear takes longer than 5 minutes', async () => {
+    const { card, id, body } = await proposeDueDate();
+    let releaseLinear: () => void = () => undefined;
+    h.linear.gate = new Promise<void>((resolve) => {
+      releaseLinear = resolve;
+    });
+
+    await h.deliver(callback(TG.amina, card.chatId, card.buttons[0]!.data!, card.messageId));
+    await h.advance(5 * MINUTE);
+    expect(await h.store.getPending(id)).toMatchObject({ state: 'running' });
+    releaseLinear();
+    await h.app.idle();
+
+    expect(await h.store.getPending(id)).toMatchObject({ state: 'done', payload: {} });
+    expect(h.tg.message(TG.amina.id, card.messageId).text).toBe(`${body}Done.`);
+    expect((await h.actionLog()).map((e) => e.outcome)).toEqual(['done']);
+  });
+
+  it('calls no Linear and leaves the card alone when the row stopped running before the call', async () => {
+    const { card, id } = await proposeDueDate();
+    const shown = h.tg.message(TG.amina.id, card.messageId);
+    // Another process interrupts the row between the claim and the Linear call.
+    h.onStore('getPending', async () => {
+      const row = await h.rawStore.getPending(id);
+      if (row?.state === 'running') await h.rawStore.interruptPending(id, h.now.value);
+    });
+
+    await h.press(TG.amina, card, 'Do it');
+
+    expect(h.linear.mutations).toEqual([]);
+    expect(await h.store.getPending(id)).toMatchObject({ state: 'interrupted', payload: {} });
+    expect(h.tg.message(TG.amina.id, card.messageId)).toEqual(shown);
+    expect(await h.actionLog()).toEqual([]);
+  });
+});
+
+describe('a running row from before the claim time was stored', () => {
+  it('counts as stranded: recovery interrupts it', async () => {
+    const { card, id, body } = await proposeDueDate();
+    if (usingPrisma()) {
+      await testPrisma().pendingAction.update({ where: { id }, data: { state: 'running', claimedAt: null } });
+    } else {
+      const row = (h.rawStore as MemoryStore).pending.get(id)!;
+      row.state = 'running';
+      row.claimedAt = null;
+    }
+
+    await h.app.recover();
+
+    expect(await h.store.getPending(id)).toMatchObject({ state: 'interrupted', payload: {} });
+    expect(h.tg.message(TG.amina.id, card.messageId)).toMatchObject({ text: `${body}${INTERRUPTED}`, buttons: [] });
   });
 });
