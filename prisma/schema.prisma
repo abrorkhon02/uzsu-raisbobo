@@ -3,7 +3,8 @@
 // - PendingAction: a Linear change the model proposed, waiting for the
 //   asker's "Do it" on its confirmation card. The payload holds the
 //   validated input until the action resolves; the row is deleted 24 hours
-//   after it resolves or expires.
+//   after it resolves or expires. A row left running by a stopped process
+//   becomes interrupted at the next start or sweep.
 // - ActionLog: one row per outcome of a pending action, without payload.
 // - UsageRecord: token counts and computed cost of every Messages API
 //   response, for the monthly budget guard.
@@ -24,6 +25,7 @@ enum PendingState {
   failed
   cancelled
   expired
+  interrupted
 
   @@map("pending_state")
 }
@@ -34,6 +36,7 @@ enum ActionOutcome {
   cancelled
   expired
   refused
+  interrupted
 
   @@map("action_outcome")
 }
@@ -48,9 +51,11 @@ model PendingAction {
   createdAt      DateTime     @map("created_at") @db.Timestamptz(3)
   expiresAt      DateTime     @map("expires_at") @db.Timestamptz(3)
   state          PendingState
+  claimedAt      DateTime?    @map("claimed_at") @db.Timestamptz(3)
   resolvedAt     DateTime?    @map("resolved_at") @db.Timestamptz(3)
 
   @@index([state, expiresAt])
+  @@index([state, claimedAt])
   @@index([resolvedAt])
   @@index([createdAt])
   @@map("pending_actions")

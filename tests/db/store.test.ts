@@ -38,7 +38,7 @@ describe('PrismaStore pending actions', () => {
     await store.createPending(a);
     await store.setCardMessage(a.id, 5001);
 
-    expect(await store.getPending(a.id)).toEqual({ ...a, cardMessageId: 5001, state: 'pending', resolvedAt: null });
+    expect(await store.getPending(a.id)).toEqual({ ...a, cardMessageId: 5001, state: 'pending', resolvedAt: null, claimedAt: null });
     expect(await store.getPending(randomUUID())).toBeNull();
   });
 
@@ -101,6 +101,43 @@ describe('PrismaStore pending actions', () => {
 
     await store.clearPayload(a.id);
     expect(await store.getPending(a.id)).toMatchObject({ state: 'failed', payload: {} });
+  });
+
+  it('stamps the claim time and lists running actions claimed at or before a cutoff', async () => {
+    const early = action();
+    const late = action();
+    const waiting = action();
+    for (const a of [early, late, waiting]) await store.createPending(a);
+    await store.claimPending(early.id, T0);
+    await store.claimPending(late.id, new Date(T0.getTime() + MINUTE));
+
+    expect(await store.getPending(early.id)).toMatchObject({ state: 'running', claimedAt: T0 });
+    expect((await store.runningClaimedBefore(T0)).map((r) => r.id)).toEqual([early.id]);
+    expect((await store.runningClaimedBefore(new Date(T0.getTime() + MINUTE))).map((r) => r.id).sort()).toEqual([early.id, late.id].sort());
+    expect(await store.runningClaimedBefore(new Date(T0.getTime() - 1))).toEqual([]);
+  });
+
+  it('interrupts only a running action, once, clearing the payload', async () => {
+    const a = action();
+    await store.createPending(a);
+    expect(await store.interruptPending(a.id, T0)).toBe(false);
+    expect((await store.getPending(a.id))?.state).toBe('pending');
+
+    await store.claimPending(a.id, T0);
+    const later = new Date(T0.getTime() + 5 * MINUTE);
+    expect(await store.interruptPending(a.id, later)).toBe(true);
+    expect(await store.interruptPending(a.id, later)).toBe(false);
+
+    expect(await store.getPending(a.id)).toMatchObject({ state: 'interrupted', resolvedAt: later, payload: {} });
+    expect(await store.runningClaimedBefore(later)).toEqual([]);
+    await store.finishPending(a.id, 'done', later);
+    expect((await store.getPending(a.id))?.state).toBe('interrupted');
+  });
+
+  it('writes an interrupted outcome to the action log', async () => {
+    await store.logAction({ at: T0, telegramUserId: BIG_USER, kind: 'add_comment', linearIdentifier: 'OPS-12', outcome: 'interrupted' });
+
+    expect((await prisma.actionLog.findMany()).map((r) => r.outcome)).toEqual(['interrupted']);
   });
 
   it('cancels once, clearing the payload', async () => {

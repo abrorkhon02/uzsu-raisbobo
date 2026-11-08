@@ -3,7 +3,7 @@ import { lines } from '../../src/copy';
 import { LinearError } from '../../src/linear/types';
 import { SYSTEM_PROMPT } from '../../src/model/prompt';
 import { TOOLS } from '../../src/tools/definitions';
-import { createHarness, GROUP_ID, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
+import { createHarness, GROUP_ID, MINUTE, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
 import { message, text, tool, tools } from '../helpers/fakeModel';
 import { BOT_MENTION, groupText, privateText } from '../helpers/telegram';
 
@@ -247,6 +247,26 @@ describe('requests to the model', () => {
       role: 'assistant',
       content: `${lines.refusal[0]}\n[card proposed: set_due_date OPS-12]`,
     });
+  });
+
+  it('are dropped by the minute sweep after 30 idle minutes, without a new message', async () => {
+    h.model.repeat(text('ok'));
+    await h.send(privateText(TG.amina, 'hello'));
+    await h.send(privateText(TG.bek, 'hello'));
+    expect(h.app.conversationCount()).toBe(2);
+
+    await h.advance(20 * MINUTE);
+    await h.send(privateText(TG.bek, 'still here'));
+    await h.advance(10 * MINUTE);
+    expect(h.app.conversationCount()).toBe(2);
+
+    await h.advance(1);
+    expect(h.app.conversationCount()).toBe(1);
+
+    await h.advance(20 * MINUTE);
+    expect(h.app.conversationCount()).toBe(0);
+    await h.send(privateText(TG.amina, 'back'));
+    expect(h.model.requests.at(-1)!.messages).toHaveLength(1);
   });
 
   it('keep at most 12 turns of history', async () => {

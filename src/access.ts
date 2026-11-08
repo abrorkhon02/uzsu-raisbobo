@@ -32,11 +32,6 @@ export class Access {
 
   constructor(private readonly options: AccessOptions) {}
 
-  /** True when the Telegram user id is listed in people.json, whatever their membership. */
-  isListed(userId: number): boolean {
-    return this.options.people.byTelegramId(userId) !== undefined;
-  }
-
   /** The person behind a Telegram user id when they are allowed, otherwise null. */
   async allowedPerson(userId: number): Promise<Person | null> {
     const person = this.options.people.byTelegramId(userId);

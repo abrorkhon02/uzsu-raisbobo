@@ -2,10 +2,13 @@ import type { TokenCounts } from '../model/cost';
 
 export type PendingKind = 'set_due_date' | 'set_state' | 'assign' | 'add_comment' | 'create_issue';
 
-/** pending -> running -> done | failed; pending -> cancelled | expired. */
-export type PendingState = 'pending' | 'running' | 'done' | 'failed' | 'cancelled' | 'expired';
+/**
+ * pending -> running -> done | failed | cancelled (the asker lost access) |
+ * interrupted (the process stopped mid-run); pending -> cancelled | expired.
+ */
+export type PendingState = 'pending' | 'running' | 'done' | 'failed' | 'cancelled' | 'expired' | 'interrupted';
 
-export type ActionOutcome = 'done' | 'failed' | 'cancelled' | 'expired' | 'refused';
+export type ActionOutcome = 'done' | 'failed' | 'cancelled' | 'expired' | 'refused' | 'interrupted';
 
 export interface PendingAction {
   id: string;
@@ -19,11 +22,13 @@ export interface PendingAction {
   createdAt: Date;
   expiresAt: Date;
   state: PendingState;
+  /** When "Do it" claimed the action. */
+  claimedAt: Date | null;
   /** When the action reached a final state. */
   resolvedAt: Date | null;
 }
 
-export type NewPendingAction = Omit<PendingAction, 'cardMessageId' | 'state' | 'resolvedAt'>;
+export type NewPendingAction = Omit<PendingAction, 'cardMessageId' | 'state' | 'claimedAt' | 'resolvedAt'>;
 
 export interface ActionLogEntry {
   at: Date;
@@ -51,10 +56,14 @@ export interface Store {
   /** Removes an action whose card could not be posted. */
   deletePending(id: string): Promise<void>;
   getPending(id: string): Promise<PendingAction | null>;
-  /** pending -> running when not expired at `now`; true when this call won the claim. */
+  /** pending -> running when not expired at `now`, stamping the claim time; true when this call won the claim. */
   claimPending(id: string, now: Date): Promise<boolean>;
-  /** running -> done | failed. The payload is cleared by `clearPayload`, in its own step. */
-  finishPending(id: string, outcome: 'done' | 'failed', now: Date): Promise<void>;
+  /** running -> done | failed | cancelled. The payload is cleared by `clearPayload`, in its own step. */
+  finishPending(id: string, outcome: 'done' | 'failed' | 'cancelled', now: Date): Promise<void>;
+  /** running -> interrupted, clearing the payload; true when this call changed it. */
+  interruptPending(id: string, now: Date): Promise<boolean>;
+  /** Running actions claimed at or before `cutoff`. */
+  runningClaimedBefore(cutoff: Date): Promise<PendingAction[]>;
   /** Drops the payload of an action, since it can hold comment or issue text. */
   clearPayload(id: string): Promise<void>;
   /** pending -> cancelled when not expired at `now`, clearing the payload; true when this call changed it. */

@@ -1,7 +1,7 @@
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { createHarness, GROUP_ID, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
 import { text, tool } from '../helpers/fakeModel';
-import { BOT_MENTION, topicText } from '../helpers/telegram';
+import { BOT_MENTION, privateText, topicText } from '../helpers/telegram';
 
 let h: Harness;
 beforeEach(async () => {
@@ -44,5 +44,15 @@ describe('logs', () => {
     ]) {
       expect(output).not.toContain(forbidden);
     }
+  });
+
+  it('name a tool the model invented only as unknown_tool', async () => {
+    h.model.script(tool('exfiltrate_secret_tool_name', { identifier: 'OPS-12' }), text('ok'));
+
+    await h.send(privateText(TG.amina, 'hi'));
+
+    const output = h.logs.join('\n');
+    expect(output).toContain('"tool":"unknown_tool"');
+    expect(output).not.toContain('exfiltrate');
   });
 });

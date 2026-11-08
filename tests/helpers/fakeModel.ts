@@ -5,7 +5,10 @@ import type { ModelClient } from '../../src/model/client';
 // order; a step may be a function of the request. Every request is kept,
 // copied, so tests can read what the bot sent.
 
-export type Step = Anthropic.Message | Error | ((params: Anthropic.MessageCreateParamsNonStreaming) => Anthropic.Message);
+export type Step =
+  | Anthropic.Message
+  | Error
+  | ((params: Anthropic.MessageCreateParamsNonStreaming) => Anthropic.Message | Promise<Anthropic.Message>);
 
 export const USAGE: Anthropic.Usage = {
   input_tokens: 1000,

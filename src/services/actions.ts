@@ -5,7 +5,7 @@ import type { Clock } from '../clock';
 import { CANCEL_BUTTON, DO_IT_BUTTON, toast } from '../copy';
 import type { LinearClient } from '../linear/types';
 import { logError, type Logger } from '../logger';
-import type { PendingAction, Store } from '../store/types';
+import type { ActionOutcome, PendingAction, Store } from '../store/types';
 import {
   cardText,
   executeAction,
@@ -19,7 +19,9 @@ import {
 export const PENDING_TTL_MS = 10 * 60 * 1000;
 /** Resolved actions, and their payload, are deleted this long after they resolve. */
 export const RESOLVED_RETENTION_MS = 24 * 60 * 60 * 1000;
-/** Any action older than this is deleted, whatever its state (for example one stuck in running). */
+/** An action running this long was left behind by a stopped process. */
+export const STRANDED_AFTER_MS = 5 * 60 * 1000;
+/** Any action older than this is deleted, whatever its state. */
 export const MAX_ACTION_AGE_MS = 48 * 60 * 60 * 1000;
 
 const CALLBACK_PATTERN = /^act:(do|no):([0-9a-f-]{36})$/;
@@ -90,9 +92,13 @@ export class ActionService {
     this.newId = options.newId ?? randomUUID;
   }
 
-  /** Stores the action and posts its card. False when the card could not be posted (nothing is kept then). */
+  /**
+   * Stores the action and posts its card. False when the asker is no longer
+   * allowed or the card could not be posted; nothing is kept then.
+   */
   async propose(payload: ActionPayload, telegramUserId: number, placement: Placement): Promise<boolean> {
-    const { store, api, clock, logger } = this.options;
+    const { store, api, clock, logger, access } = this.options;
+    if (!(await access.allowedPerson(telegramUserId))) return false;
     const now = clock();
     const id = this.newId();
     await store.createPending({
@@ -128,20 +134,20 @@ export class ActionService {
    * press is answered.
    */
   async press(input: PressInput): Promise<PressResult> {
-    const { store, access, clock } = this.options;
+    const { store, access } = this.options;
+    // Nobody outside the allowlist and the group learns anything, and leaves no trace.
+    if (!(await access.allowedPerson(input.fromId))) return {};
     const row = await store.getPending(input.id);
     if (!row || row.chatId !== input.chatId || row.cardMessageId !== input.messageId) return { toast: toast.stale };
     const payload = parsePayload(row.payload);
     if (row.telegramUserId !== input.fromId) {
-      // Only people on the list leave a trace; a stranger's press writes nothing.
-      if (access.isListed(input.fromId)) await this.log(input.fromId, row, payload, 'refused');
+      await this.log(input.fromId, row, payload, 'refused');
       return { toast: toast.notYours };
     }
-    // The asker must still be allowed; otherwise the press is answered silently.
-    if (!(await access.allowedPerson(input.fromId))) return {};
     if (row.state !== 'pending') return { toast: row.state === 'expired' ? toast.expired : toast.handled };
     if (!payload) return { toast: toast.stale };
 
+    const { clock } = this.options;
     const now = clock();
     if (input.choice === 'no') {
       if (!(await store.cancelPending(row.id, now))) return this.notPending(row.id, payload);
@@ -156,9 +162,21 @@ export class ActionService {
     return { after: () => this.run(row, payload) };
   }
 
-  /** Runs a claimed action. The card always shows the outcome, even when the store fails afterwards. */
+  /**
+   * Runs a claimed action. The asker is checked once more first: one who
+   * lost access meanwhile gets nothing run and nothing shown, and the action
+   * ends as cancelled. Otherwise the card always shows the outcome, even
+   * when the store fails afterwards.
+   */
   private async run(row: PendingAction, payload: ActionPayload): Promise<void> {
-    const { store, linear, clock, logger } = this.options;
+    const { store, linear, clock, logger, access } = this.options;
+    if (!(await access.allowedPerson(row.telegramUserId))) {
+      await this.quietly('pending_finish_failed', () => store.finishPending(row.id, 'cancelled', clock()));
+      await this.quietly('payload_clear_failed', () => store.clearPayload(row.id));
+      await this.log(row.telegramUserId, row, payload, 'cancelled');
+      logger.info({ event: 'action_dropped_access_lost', kind: payload.kind }, 'action dropped, access lost');
+      return;
+    }
     let outcome: 'done' | 'failed' = 'done';
     let url: string | undefined;
     let identifier = payloadIdentifier(payload);
@@ -177,11 +195,7 @@ export class ActionService {
     } finally {
       await this.editCard(row, payload, outcome, url);
     }
-    try {
-      await store.clearPayload(row.id);
-    } catch (error) {
-      logError(logger, error, 'payload_clear_failed');
-    }
+    await this.quietly('payload_clear_failed', () => store.clearPayload(row.id));
     await this.log(row.telegramUserId, row, payload, outcome, identifier);
     logger.info({ event: `action_${outcome}`, kind: payload.kind }, `action ${outcome}`);
   }
@@ -205,7 +219,11 @@ export class ActionService {
     return { toast: row.state === 'expired' ? toast.expired : toast.handled };
   }
 
-  /** Expires unanswered cards and deletes old rows. Run by the minute timer. */
+  /**
+   * Expires unanswered cards, ends actions stranded in running, and deletes
+   * old rows. Run by the minute timer. A card is edited only while its owner
+   * is still allowed; otherwise the change happens silently.
+   */
   async sweep(): Promise<void> {
     const { store, clock, logger } = this.options;
     const now = clock();
@@ -214,16 +232,46 @@ export class ActionService {
       if (!(await store.expirePending(row.id, now))) continue;
       expired += 1;
       const payload = parsePayload(row.payload);
-      if (payload) {
-        await this.editCard(row, payload, 'expired');
-        await this.log(row.telegramUserId, row, payload, 'expired');
-      }
+      if (payload && (await this.ownerAllowed(row))) await this.editCard(row, payload, 'expired');
+      await this.log(row.telegramUserId, row, payload, 'expired');
     }
+    const interrupted = await this.interruptStranded(new Date(now.getTime() - STRANDED_AFTER_MS));
     const purged = await store.purgePending(
       new Date(now.getTime() - RESOLVED_RETENTION_MS),
       new Date(now.getTime() - MAX_ACTION_AGE_MS),
     );
-    if (expired > 0 || purged > 0) logger.info({ event: 'sweep', expired, purged }, 'sweep');
+    if (expired > 0 || interrupted > 0 || purged > 0) logger.info({ event: 'sweep', expired, interrupted, purged }, 'sweep');
+  }
+
+  /**
+   * Ends every action still running that was claimed at or before `cutoff`:
+   * its process stopped before the outcome was stored. At startup the cutoff
+   * is now, since nothing can be running yet. Returns the count.
+   */
+  async interruptStranded(cutoff: Date): Promise<number> {
+    const { store, clock } = this.options;
+    let count = 0;
+    for (const row of await store.runningClaimedBefore(cutoff)) {
+      if (!(await store.interruptPending(row.id, clock()))) continue;
+      count += 1;
+      // A cleared payload means the run got as far as editing the card with its real outcome.
+      const payload = parsePayload(row.payload);
+      if (payload && (await this.ownerAllowed(row))) await this.editCard(row, payload, 'interrupted');
+      await this.log(row.telegramUserId, row, payload, 'interrupted');
+    }
+    return count;
+  }
+
+  private async ownerAllowed(row: PendingAction): Promise<boolean> {
+    return (await this.options.access.allowedPerson(row.telegramUserId)) !== null;
+  }
+
+  private async quietly(event: string, work: () => Promise<unknown>): Promise<void> {
+    try {
+      await work();
+    } catch (error) {
+      logError(this.options.logger, error, event);
+    }
   }
 
   private async editCard(row: PendingAction, payload: ActionPayload, state: CardState, extra?: string): Promise<void> {
@@ -241,7 +289,7 @@ export class ActionService {
     telegramUserId: number,
     row: PendingAction,
     payload: ActionPayload | null,
-    outcome: 'done' | 'failed' | 'cancelled' | 'expired' | 'refused',
+    outcome: ActionOutcome,
     identifier: string | null = payload ? payloadIdentifier(payload) : null,
   ): Promise<void> {
     try {

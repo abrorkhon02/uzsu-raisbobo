@@ -91,6 +91,42 @@ describe('usage records', () => {
   });
 });
 
+describe('usage that could not be stored', () => {
+  const tokens = (input: number) => ({ input_tokens: input, output_tokens: 0, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 });
+
+  it('stops the answer, refuses model calls until a write succeeds, then stores the held usage first', async () => {
+    h.failStore('recordUsage', 2);
+    h.model.script(text('never sent', tokens(1000)), text('third answer', tokens(2000)));
+
+    await h.send(privateText(TG.amina, 'first'));
+    expect(h.model.requests).toHaveLength(1);
+    expect(h.tg.textsTo(TG.amina.id)).toEqual([lines.failed[0]]);
+
+    // The held record still cannot be written: no model call.
+    await h.send(privateText(TG.amina, 'second'));
+    expect(h.model.requests).toHaveLength(1);
+    expect(h.tg.textsTo(TG.amina.id)).toEqual([lines.failed[0], lines.failed[0]]);
+
+    await h.send(privateText(TG.bek, 'third'));
+    expect(h.model.requests).toHaveLength(2);
+    expect(h.tg.textsTo(TG.bek.id)).toEqual(['third answer']);
+    // 1000*0.10 + 2000*0.10 micro-USD: both calls are stored.
+    expect(await h.store.costSince(new Date(0))).toBe(300);
+    if (h.store instanceof MemoryStore) expect(h.store.usage.map((u) => u.telegramUserId)).toEqual([TG.amina.id, TG.bek.id]);
+  });
+
+  it('stops a tool loop after the call whose usage could not be stored', async () => {
+    h.failStore('recordUsage');
+    h.model.script(tool('list_teams', {}), text('never sent'));
+
+    await h.send(privateText(TG.amina, 'teams?'));
+
+    expect(h.model.requests).toHaveLength(1);
+    expect(h.linear.reads).toEqual([]);
+    expect(h.tg.textsTo(TG.amina.id)).toEqual([lines.failed[0]]);
+  });
+});
+
 describe('rate limit', () => {
   it('the 31st request in an hour gets the fixed line without a model call', async () => {
     h.model.repeat(text('ok'));

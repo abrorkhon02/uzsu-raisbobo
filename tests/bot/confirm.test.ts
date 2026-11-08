@@ -91,7 +91,8 @@ describe('a write tool', () => {
     await h.press(TG.bek, card, 'Do it');
     await h.press(TG.stranger, card, 'Cancel');
 
-    expect(h.tg.toasts).toEqual([toast.notYours, toast.notYours]);
+    // Bek is allowed and gets the toast; the stranger gets an empty answer.
+    expect(h.tg.toasts).toEqual([toast.notYours, undefined]);
     expect(h.linear.mutations).toEqual([]);
     expect(h.tg.message(GROUP_ID, card.messageId).buttons).toHaveLength(2);
     // Bek is on the list, so his press is logged; the stranger's press writes nothing.

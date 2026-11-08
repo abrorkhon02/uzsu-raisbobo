@@ -17,6 +17,7 @@ function toPending(row: PendingRow): PendingAction {
     createdAt: row.createdAt,
     expiresAt: row.expiresAt,
     state: row.state,
+    claimedAt: row.claimedAt,
     resolvedAt: row.resolvedAt,
   };
 }
@@ -55,12 +56,29 @@ export class PrismaStore implements Store {
   async claimPending(id: string, now: Date): Promise<boolean> {
     const result = await this.prisma.pendingAction.updateMany({
       where: { id, state: 'pending', expiresAt: { gt: now } },
-      data: { state: 'running' },
+      data: { state: 'running', claimedAt: now },
     });
     return result.count === 1;
   }
 
-  async finishPending(id: string, outcome: 'done' | 'failed', now: Date): Promise<void> {
+  async interruptPending(id: string, now: Date): Promise<boolean> {
+    const result = await this.prisma.pendingAction.updateMany({
+      where: { id, state: 'running' },
+      data: { state: 'interrupted', resolvedAt: now, payload: CLEARED },
+    });
+    return result.count === 1;
+  }
+
+  async runningClaimedBefore(cutoff: Date): Promise<PendingAction[]> {
+    const rows = await this.prisma.pendingAction.findMany({
+      where: { state: 'running', claimedAt: { lte: cutoff } },
+      orderBy: { claimedAt: 'asc' },
+      take: 100,
+    });
+    return rows.map(toPending);
+  }
+
+  async finishPending(id: string, outcome: 'done' | 'failed' | 'cancelled', now: Date): Promise<void> {
     await this.prisma.pendingAction.updateMany({
       where: { id, state: 'running' },
       data: { state: outcome, resolvedAt: now },

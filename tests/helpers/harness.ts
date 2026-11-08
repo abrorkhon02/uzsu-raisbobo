@@ -63,19 +63,26 @@ export async function truncateAll(prisma: PrismaClient): Promise<void> {
  * Wraps a store so a test can make its next call of one method fail, as a
  * database outage would. Every other call goes to the store unchanged.
  */
-function failableStore(store: Store): { store: Store; failNext: (method: keyof Store) => void } {
-  const failing = new Set<string>();
+function failableStore(store: Store): { store: Store; failNext: (method: keyof Store, times?: number) => void; calls: string[] } {
+  const failing = new Map<string, number>();
+  const calls: string[] = [];
   const wrapped = new Proxy(store, {
     get(target, property, receiver) {
       const value: unknown = Reflect.get(target, property, receiver);
       if (typeof value !== 'function') return value;
       return (...args: unknown[]): unknown => {
-        if (failing.delete(String(property))) return Promise.reject(new Error('store unavailable'));
+        const name = String(property);
+        calls.push(name);
+        const left = failing.get(name) ?? 0;
+        if (left > 0) {
+          failing.set(name, left - 1);
+          return Promise.reject(new Error('store unavailable'));
+        }
         return (value as (...a: unknown[]) => unknown).apply(target, args);
       };
     },
   });
-  return { store: wrapped, failNext: (method) => failing.add(method) };
+  return { store: wrapped, failNext: (method, times = 1) => failing.set(method, (failing.get(method) ?? 0) + times), calls };
 }
 
 async function makeStore(): Promise<Store> {
@@ -98,8 +105,12 @@ export interface Harness {
   send(update: Update): Promise<void>;
   /** Delivers one update and returns as soon as the update loop is done with it. */
   deliver(update: Update): Promise<void>;
-  /** The next call of this store method fails. */
-  failStore(method: keyof Store): void;
+  /** The next `times` calls of this store method fail (default 1). */
+  failStore(method: keyof Store, times?: number): void;
+  /** Names of every store method called, in order. */
+  storeCalls: string[];
+  /** The person loses access: out of the group, and the membership cache has run out. */
+  revoke(who: (typeof TG)[keyof typeof TG]): void;
   /** Moves the clock forward and runs one sweep, as the minute timer does. */
   advance(ms: number): Promise<void>;
   /** Presses a button of a card. */
@@ -186,5 +197,26 @@ export async function createHarness(options: HarnessOptions = {}): Promise<Harne
       outcome: r.outcome,
     }));
   };
-  return { app, tg, model, linear, store, logs, logger, now, send, deliver, failStore: failable.failNext, advance, press, actionLog };
+  const revoke = (who: (typeof TG)[keyof typeof TG]): void => {
+    tg.setStatus(GROUP_ID, who.id, 'left');
+    now.value = new Date(now.value.getTime() + MINUTE + 1);
+  };
+  return {
+    app,
+    tg,
+    model,
+    linear,
+    store,
+    logs,
+    logger,
+    now,
+    send,
+    deliver,
+    failStore: failable.failNext,
+    storeCalls: failable.calls,
+    revoke,
+    advance,
+    press,
+    actionLog,
+  };
 }

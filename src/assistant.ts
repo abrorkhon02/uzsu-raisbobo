@@ -1,13 +1,14 @@
 import Anthropic from '@anthropic-ai/sdk';
+import type { Access } from './access';
 import { berlinDate, berlinMonthStart, type Clock } from './clock';
 import { line } from './copy';
 import { logError, type Logger } from './logger';
 import type { ModelClient } from './model/client';
 import { costMicroUsd, tokenCounts } from './model/cost';
 import { preamble } from './model/prompt';
-import type { Store } from './store/types';
+import type { Store, UsageEntry } from './store/types';
 import type { Pick } from './text';
-import { TOOLS } from './tools/definitions';
+import { isToolName, TOOLS } from './tools/definitions';
 import type { ToolContext, ToolRunner } from './tools/runner';
 
 export const MAX_TOOL_ROUNDS = 6;
@@ -55,9 +56,22 @@ export class Conversations {
     const turns = [...this.history(key, now), { role: 'user', content: question }, { role: 'assistant', content: answer }] as Anthropic.MessageParam[];
     while (turns.length > HISTORY_TURNS || (turns.length > 0 && turns[0]!.role !== 'user')) turns.shift();
     this.byKey.set(key, { turns, lastAt: now });
-    for (const [other, conversation] of this.byKey) {
-      if (now - conversation.lastAt > HISTORY_IDLE_MS) this.byKey.delete(other);
+  }
+
+  /** Drops every conversation silent for longer than the idle limit. Run by the minute sweep. */
+  evictIdle(now: number): number {
+    let evicted = 0;
+    for (const [key, conversation] of this.byKey) {
+      if (now - conversation.lastAt > HISTORY_IDLE_MS) {
+        this.byKey.delete(key);
+        evicted += 1;
+      }
     }
+    return evicted;
+  }
+
+  get size(): number {
+    return this.byKey.size;
   }
 }
 
@@ -81,6 +95,7 @@ export class RateLimiter {
 }
 
 export interface AssistantOptions {
+  access: Access;
   model: ModelClient;
   tools: ToolRunner;
   store: Store;
@@ -112,9 +127,21 @@ export class Assistant {
   private readonly conversations = new Conversations();
   private readonly limiter = new RateLimiter();
   private readonly budgetMicroUsd: number;
+  /** Usage the store did not take yet; no model call is made until it is written. */
+  private readonly unrecorded: UsageEntry[] = [];
 
   constructor(private readonly options: AssistantOptions) {
     this.budgetMicroUsd = Math.round(options.monthlyBudgetUsd * 1_000_000);
+  }
+
+  /** Drops idle conversations; returns how many. */
+  evictIdle(): number {
+    return this.conversations.evictIdle(this.options.clock().getTime());
+  }
+
+  /** Conversations held in memory. */
+  get conversationCount(): number {
+    return this.conversations.size;
   }
 
   chooseModel(text: string, deep: boolean): ModelChoice {
@@ -123,8 +150,11 @@ export class Assistant {
       : { model: this.options.defaultModel, effort: 'low', maxTokens: MAX_TOKENS.default };
   }
 
-  /** The text to send back: the model's answer or one fixed line. */
-  async answer(question: Question): Promise<string> {
+  /**
+   * The text to send back: the model's answer or one fixed line. Null when
+   * the asker lost access while the answer was being made: nothing is sent then.
+   */
+  async answer(question: Question): Promise<string | null> {
     const { clock, pick, logger } = this.options;
     const fixed = (name: Parameters<typeof line>[0]): string => line(name, pick);
     if (question.text.length > MAX_MESSAGE_CHARS) return fixed('tooLong');
@@ -156,6 +186,12 @@ export class Assistant {
 
     let rounds = 0;
     for (;;) {
+      if (!(await this.options.access.allowedPerson(userId))) {
+        logger.info({ event: 'access_lost' }, 'access lost while answering');
+        return null;
+      }
+      // Usage that could not be stored blocks further calls until it is written.
+      if (!(await this.flushUnrecorded())) return finish(fixed('failed'), false);
       if (await this.overBudget()) return finish(fixed('budgetReached'), false);
       // Every model call counts against the hourly limit, tool rounds included.
       if (!this.limiter.take(userId, clock().getTime())) {
@@ -177,7 +213,7 @@ export class Assistant {
         logError(logger, error, 'model_call_failed');
         return finish(fixed(isBusyError(error) ? 'busy' : 'failed'), false);
       }
-      await this.recordUsage(userId, choice.model, response.usage);
+      if (!(await this.recordUsage(userId, choice.model, response.usage))) return finish(fixed('failed'), false);
 
       switch (response.stop_reason) {
         case 'refusal':
@@ -232,7 +268,9 @@ export class Assistant {
     for (const call of calls) {
       const outcome = await this.options.tools.run(call.name, call.input, context);
       if (outcome.proposed) proposals.push(outcome.proposed);
-      this.options.logger.debug({ event: 'tool_call', tool: call.name, isError: outcome.isError }, 'tool call');
+      // A tool name is model output; only names of real tools reach the log.
+      const tool = isToolName(call.name) ? call.name : 'unknown_tool';
+      this.options.logger.debug({ event: 'tool_call', tool, isError: outcome.isError }, 'tool call');
       results.push({
         type: 'tool_result',
         tool_use_id: call.id,
@@ -244,25 +282,32 @@ export class Assistant {
   }
 
   private async overBudget(): Promise<boolean> {
-    const spent = await this.options.store.costSince(berlinMonthStart(this.options.clock()));
+    const stored = await this.options.store.costSince(berlinMonthStart(this.options.clock()));
+    const spent = stored + this.unrecorded.reduce((sum, entry) => sum + entry.costMicroUsd, 0);
     if (spent < this.budgetMicroUsd) return false;
     this.options.logger.warn({ event: 'budget_reached' }, 'monthly budget reached');
     return true;
   }
 
-  private async recordUsage(telegramUserId: number, model: string, usage: Anthropic.Usage): Promise<void> {
+  /** Stores the usage of one response; false when the store refused it (it is kept in memory then). */
+  private async recordUsage(telegramUserId: number, model: string, usage: Anthropic.Usage): Promise<boolean> {
     const counts = tokenCounts(usage);
-    try {
-      await this.options.store.recordUsage({
-        at: this.options.clock(),
-        telegramUserId,
-        model,
-        ...counts,
-        costMicroUsd: costMicroUsd(model, counts),
-      });
-    } catch (error) {
-      logError(this.options.logger, error, 'usage_record_failed');
+    this.unrecorded.push({ at: this.options.clock(), telegramUserId, model, ...counts, costMicroUsd: costMicroUsd(model, counts) });
+    return this.flushUnrecorded();
+  }
+
+  /** Writes the usage kept in memory, oldest first; true when nothing is left unwritten. */
+  private async flushUnrecorded(): Promise<boolean> {
+    while (this.unrecorded.length > 0) {
+      try {
+        await this.options.store.recordUsage(this.unrecorded[0]!);
+      } catch (error) {
+        logError(this.options.logger, error, 'usage_record_failed');
+        return false;
+      }
+      this.unrecorded.shift();
     }
+    return true;
   }
 }
 

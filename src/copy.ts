@@ -76,6 +76,7 @@ export const cardFooter = {
   failed: 'Failed: Linear did not confirm the change. Check the issue in Linear before trying again.',
   cancelled: 'Cancelled. Nothing was changed.',
   expired: 'Expired. Nothing was changed.',
+  interrupted: 'Interrupted, nothing confirmed. Check Linear before asking again.',
 } as const;
 
 /** One fixed line, picked among its variants. */

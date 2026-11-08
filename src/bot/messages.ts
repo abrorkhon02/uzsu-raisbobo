@@ -107,10 +107,16 @@ async function handle(
   text: string,
   isPrivate: boolean,
 ): Promise<void> {
+  // The person is checked again after waiting for the lock and before every
+  // message, so access lost meanwhile ends the answer silently.
+  const allowed = async (): Promise<boolean> => (await options.access.allowedPerson(person.telegramId)) !== null;
+  if (!(await allowed())) return;
   const { command, rest } = splitCommand(text);
-  const send = async (reply: string): Promise<void> => {
+  const send = async (reply: string | null): Promise<void> => {
+    if (reply === null) return;
     const parts = splitMessage(reply);
     for (const [index, part] of parts.entries()) {
+      if (!(await allowed())) return;
       await ctx.api.sendMessage(placement.chatId, part, {
         ...placementOptions(index === 0 ? placement : { ...placement, replyTo: undefined }),
         link_preview_options: { is_disabled: true },

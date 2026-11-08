@@ -84,7 +84,11 @@ export class TelegramStub {
     this.statuses.set(`${chatId}:${userId}`, status);
   }
 
+  /** Called at the start of every call, before it is answered; tests use it to change the world mid-flow. */
+  onCall: ((method: string) => void) | null = null;
+
   readonly transformer: Transformer = (_prev, method, payload) => {
+    this.onCall?.(method);
     const plain = JSON.parse(JSON.stringify(payload ?? {})) as Record<string, unknown>;
     const call: ApiCall = { method, payload: plain, failed: false };
     this.calls.push(call);

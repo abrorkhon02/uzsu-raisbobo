@@ -59,6 +59,8 @@ async function main(): Promise<void> {
   process.once('SIGTERM', () => shutdown('SIGTERM'));
 
   await prisma.$connect();
+  // Nothing runs yet, so every action still marked running was cut off by the last stop.
+  await app.recover();
   await app.bot.init();
   app.sweep().catch((error: unknown) => logError(logger, error, 'startup_sweep_failed'));
   logger.info({ event: 'people_loaded', count: people.all.length, knowledge: knowledge !== null }, 'config files loaded');

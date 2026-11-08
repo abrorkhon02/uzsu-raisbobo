@@ -128,7 +128,7 @@ npx prisma migrate deploy     # applies prisma/migrations; never migrate dev her
 
 `npm ci` keeps the dev dependencies, because the build needs TypeScript and `migrate deploy` needs the Prisma CLI.
 
-Migrations are additive after the first deployment: the init migration (`20261108120000_init`, tables `pending_actions`, `action_log` and `usage_records`) is never edited once applied, and each later schema change is its own folder under `prisma/migrations`.
+Migrations are additive after the first deployment: the init migration (`20261108120000_init`, tables `pending_actions`, `action_log` and `usage_records`) is never edited once applied, and each later schema change is its own folder under `prisma/migrations`. The second migration, `20261108130000_interrupted_actions`, adds the `interrupted` state and outcome and the `claimed_at` column of `pending_actions`.
 
 ## 3. Start and update with PM2
 
@@ -151,7 +151,9 @@ Run exactly one instance. Two processes polling the same token conflict, and the
 
 The bot asks Telegram for `message`, `callback_query` and `my_chat_member` updates only (`allowed_updates` is passed on every start). Edited messages, channel posts, inline queries and business messages are never delivered, so they are never answered.
 
-Every minute, and once at startup, the bot expires confirmation cards nobody answered within 10 minutes and deletes actions that resolved more than 24 hours ago.
+At startup, before polling begins, every action still marked running is left over from a stopped process: it is marked `interrupted`, its payload is cleared, and its card shows "Interrupted, nothing confirmed. Check Linear before asking again." The Linear change may or may not have happened, so the asker checks Linear before asking again.
+
+Every minute, and once at startup, the bot expires confirmation cards nobody answered within 10 minutes, interrupts actions that have been running for more than 5 minutes in the same way, deletes actions that resolved more than 24 hours ago, and forgets conversations idle for more than 30 minutes. A card whose asker is no longer allowed expires or is interrupted without an edit.
 
 Logs: `pm2 logs uzsu-raisbobo`. Log lines carry event names, counts, and error classes, codes and HTTP statuses only: no names, Telegram ids, usernames, chat ids, message text, tool payloads or keys. Install `pm2-logrotate` if it is not already active on the host.
 
@@ -169,13 +171,18 @@ Events worth knowing:
 | `model_call_failed` | The Messages API failed; the line carries the error class and status. 429 and 5xx get a friendly retry line. |
 | `membership_check_failed` | `getChatMember` failed; the person was treated as not allowed (fail closed). |
 | `card_post_failed`, `card_edit_failed` | A confirmation card could not be posted (the action was dropped) or edited. |
-| `pending_finish_failed`, `payload_clear_failed` | After a Linear change the outcome or the payload clearing could not be stored. The card still shows the outcome; the row is deleted 48 hours after it was created. |
+| `pending_finish_failed`, `payload_clear_failed` | After a Linear change the outcome or the payload clearing could not be stored. The card still shows the outcome; a row left running is marked `interrupted` by the sweep after 5 minutes and deleted 48 hours after it was created. |
+| `access_lost` | The asker lost access while a question was being answered; the answer stopped with no further model call, typing or reply. |
+| `action_dropped_access_lost` | The asker pressed Do it but lost access before the change ran; no Linear call, the action is `cancelled` and the card is left as it was. |
+| `actions_interrupted` | At startup, actions left running by a stopped process were marked `interrupted`; carries the count. |
 | `press_answer_failed` | A button press could not be answered (for example an old query); the change it started still runs. |
 | `linear_issue_list_capped` | An issue list reached the 500-issue scan limit; the soonest-due issues among those 500 were shown. |
 | `tool_failed` | A tool could not reach Linear; the model got an error result. |
-| `usage_record_failed` | A usage row could not be stored; the budget guard undercounts until it recovers. |
+| `usage_record_failed` | A usage row could not be stored. The answer stops with the fixed failure line, and every later question gets that line without a model call until the held rows are written, oldest first. |
 | `left_unknown_chat` | The bot was added to another group or channel and left it. |
-| `sweep` | One sweep expired cards or deleted old actions; carries the counts. |
+| `sweep` | One sweep expired cards, interrupted stranded actions or deleted old actions; carries the `expired`, `interrupted` and `purged` counts. |
+| `conversations_evicted` | The sweep forgot conversations idle for more than 30 minutes; carries the count. |
+| `tool_call` (debug) | One tool call; carries the tool name, or `unknown_tool` for a name that is not one of the bot's tools. |
 
 ### Smoke check
 
@@ -223,7 +230,7 @@ deep - Ask with more thinking (slower)
 
 1. Add the bot to the Superheroes group and make it an administrator with every right turned off. Telegram guarantees `getChatMember` answers about other people only to administrators, and the access check asks it about every asker.
 2. Find the group's chat id (a negative number, `-100` followed by the number in a `https://t.me/c/<number>/...` link) and set it as `GROUP_CHAT_ID`.
-3. Check with a real message from an allowlisted person: a mention of the bot in a topic is answered in that topic as a reply; a message without a mention gets nothing; a press of Do it by another person shows a short toast and changes nothing.
+3. Check with a real message from an allowlisted person: a mention of the bot in a topic is answered in that topic as a reply; a message without a mention gets nothing; a press of Do it by another allowed person shows a short toast and changes nothing; a press by anyone else gets no toast and leaves no trace.
 
 ### Rollback
 

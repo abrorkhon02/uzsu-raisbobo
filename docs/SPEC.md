@@ -39,8 +39,8 @@ Access is decided in code, before any model call, on every update.
   `@<bot username>` or replies to one of its messages, and only when the
   sender is allowed. Everything else in the group is ignored. Answers go to the
   same forum topic (`message_thread_id`) as a reply to the asking message.
-- Inline buttons act only for the person who asked; anyone else gets a short
-  toast and nothing happens.
+- Inline buttons act only for the person who asked; other allowed people get a
+  short toast; anyone else gets nothing. Nothing happens in either case.
 - Forwarded messages, messages from channels, from bots and via inline bots are
   ignored.
 
@@ -69,8 +69,10 @@ Access is decided in code, before any model call, on every update.
 - At most 6 tool rounds per user message; past that, one fixed line.
 - Every API response's `usage` (input, output, cache write, cache read tokens)
   is stored with the model id and a computed cost from a price table in code
-  (USD per million tokens: Haiku 5.5 0.10 in / 0.50 out; Sonnet 5.5 2.00 /
-  10.00; cache reads 0.1x input, cache writes 1.25x input).
+  (USD per million tokens: Haiku 5.5 0.10 in / 0.50 out, and 0.50 / 2.50 for
+  a request above 100,000 input tokens counting uncached, cache read and
+  cache write tokens together; Sonnet 5.5 2.00 / 10.00; cache reads 0.1x
+  input, cache writes 1.25x input, at the tier of the request).
 - Monthly budget guard: `MONTHLY_BUDGET_USD` (default 32, about 30 EUR). Once the
   stored cost for the current calendar month (Europe/Berlin) reaches it, no
   model call is made until the month turns; askers get one fixed line. The
@@ -129,7 +131,10 @@ confirmation card in the chat: a plain summary of the exact change, built by
 code from the validated input (not model text), with buttons "Do it" and
 "Cancel". Only the asker's press counts. A pending action runs at most once,
 expires after 10 minutes, and the card is edited to the outcome (done, failed,
-cancelled, expired). Comments RaisBobo writes start with "RaisBobo, for
+cancelled, expired, interrupted). An action still running at startup, or
+running for more than 5 minutes, is `interrupted`: its payload is cleared and
+the card reads "Interrupted, nothing confirmed. Check Linear before asking
+again." Comments RaisBobo writes start with "RaisBobo, for
 <Name>:". Changes appear in Linear as the dedicated RaisBobo Linear user
 (`LINEAR_API_KEY`).
 
@@ -148,9 +153,9 @@ cancelled, expired). Comments RaisBobo writes start with "RaisBobo, for
 Prisma models (no message content anywhere):
 
 - `PendingAction`: id, telegram user id, chat id, card message id, kind,
-  validated payload JSON, created at, expires at, state.
+  validated payload JSON, created at, expires at, claimed at, state.
 - `ActionLog`: at, telegram user id, kind, Linear identifier, outcome
-  (`done`, `failed`, `cancelled`, `expired`, `refused`).
+  (`done`, `failed`, `cancelled`, `expired`, `interrupted`, `refused`).
 - `UsageRecord`: at, telegram user id, model, the four token counts, cost in
   micro-USD.
 

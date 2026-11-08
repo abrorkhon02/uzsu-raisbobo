@@ -3,7 +3,9 @@ import type Anthropic from '@anthropic-ai/sdk';
 // Prices in nano-USD per token, which equals USD per thousand million
 // tokens, so every rate stays a whole number. Source: USD per million tokens
 // as set in docs/SPEC.md. Cache reads cost 0.1x the input rate, cache
-// writes 1.25x.
+// writes 1.25x. A request whose input (uncached, cache read and cache write
+// together) is above a model's long-input threshold is priced at the long
+// tier on every category.
 
 export interface Price {
   input: number;
@@ -35,13 +37,26 @@ function isPricedModel(model: string): model is PricedModel {
   return (PRICED_MODELS as readonly string[]).includes(model);
 }
 
+export interface LongInputTier {
+  /** The tier applies when a request's total input tokens are above this. */
+  above: number;
+  price: Price;
+}
+
+/** Haiku 5.5 costs 5x on every category above 100,000 input tokens per request. */
+export const LONG_INPUT_TIERS: Readonly<Partial<Record<PricedModel, LongInputTier>>> = {
+  'claude-haiku-5-5': { above: 100_000, price: price(0.5, 2.5) },
+};
+
 /**
- * The price of a model id. The configuration accepts only ids of the table;
- * any other id would be priced as the dearest model, so the budget guard
- * errs on the safe side.
+ * The price of a model id for a request with this many input tokens in all.
+ * The configuration accepts only ids of the table; any other id would be
+ * priced as the dearest model, so the budget guard errs on the safe side.
  */
-export function priceFor(model: string): Price {
-  return isPricedModel(model) ? PRICES[model] : PRICES['claude-sonnet-5-5'];
+export function priceFor(model: string, totalInputTokens = 0): Price {
+  if (!isPricedModel(model)) return PRICES['claude-sonnet-5-5'];
+  const tier = LONG_INPUT_TIERS[model];
+  return tier && totalInputTokens > tier.above ? tier.price : PRICES[model];
 }
 
 export interface TokenCounts {
@@ -60,9 +75,14 @@ export function tokenCounts(usage: Anthropic.Usage): TokenCounts {
   };
 }
 
+/** Input tokens of a request in all: uncached, cache read and cache write. */
+export function totalInputTokens(counts: TokenCounts): number {
+  return counts.inputTokens + counts.cacheReadTokens + counts.cacheWriteTokens;
+}
+
 /** Cost of one response in micro-USD, rounded up to the next whole micro-USD. */
 export function costMicroUsd(model: string, counts: TokenCounts): number {
-  const p = priceFor(model);
+  const p = priceFor(model, totalInputTokens(counts));
   const nano =
     counts.inputTokens * p.input +
     counts.outputTokens * p.output +

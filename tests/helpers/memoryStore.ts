@@ -8,7 +8,14 @@ export class MemoryStore implements Store {
 
   createPending(action: NewPendingAction): Promise<void> {
     if (this.pending.has(action.id)) return Promise.reject(new Error('duplicate id'));
-    this.pending.set(action.id, { ...action, payload: structuredClone(action.payload), cardMessageId: null, state: 'pending', resolvedAt: null });
+    this.pending.set(action.id, {
+      ...action,
+      payload: structuredClone(action.payload),
+      cardMessageId: null,
+      state: 'pending',
+      claimedAt: null,
+      resolvedAt: null,
+    });
     return Promise.resolve();
   }
 
@@ -37,10 +44,21 @@ export class MemoryStore implements Store {
   }
 
   claimPending(id: string, now: Date): Promise<boolean> {
-    return this.transition(id, (r) => r.state === 'pending' && r.expiresAt > now, { state: 'running' });
+    return this.transition(id, (r) => r.state === 'pending' && r.expiresAt > now, { state: 'running', claimedAt: now });
   }
 
-  async finishPending(id: string, outcome: 'done' | 'failed', now: Date): Promise<void> {
+  interruptPending(id: string, now: Date): Promise<boolean> {
+    return this.transition(id, (r) => r.state === 'running', { state: 'interrupted', resolvedAt: now, payload: {} });
+  }
+
+  runningClaimedBefore(cutoff: Date): Promise<PendingAction[]> {
+    const rows = [...this.pending.values()]
+      .filter((r) => r.state === 'running' && r.claimedAt !== null && r.claimedAt <= cutoff)
+      .map((r) => ({ ...r, payload: structuredClone(r.payload) }));
+    return Promise.resolve(rows);
+  }
+
+  async finishPending(id: string, outcome: 'done' | 'failed' | 'cancelled', now: Date): Promise<void> {
     await this.transition(id, (r) => r.state === 'running', { state: outcome, resolvedAt: now });
   }
 

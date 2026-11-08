@@ -1,6 +1,6 @@
 import type Anthropic from '@anthropic-ai/sdk';
 import { describe, expect, it } from 'vitest';
-import { costMicroUsd, priceFor, PRICES, tokenCounts } from '../../src/model/cost';
+import { costMicroUsd, priceFor, PRICES, tokenCounts, totalInputTokens } from '../../src/model/cost';
 
 const usage: Anthropic.Usage = {
   input_tokens: 12_345,
@@ -45,6 +45,36 @@ describe('cost', () => {
   it('prices an id outside the table at the dearest rate', () => {
     expect(priceFor('claude-opus-5-5')).toBe(PRICES['claude-sonnet-5-5']);
     expect(priceFor('claude-haiku-6')).toBe(PRICES['claude-sonnet-5-5']);
+  });
+
+  describe('Haiku 5.5 above 100,000 input tokens in one request', () => {
+    // Uncached, cache read and cache write tokens count together toward the boundary.
+    const atBoundary = { inputTokens: 50_000, cacheReadTokens: 30_000, cacheWriteTokens: 20_000, outputTokens: 1_000 };
+    const overBoundary = { ...atBoundary, cacheReadTokens: 30_001 };
+
+    it('counts every input category toward the boundary', () => {
+      expect(totalInputTokens(atBoundary)).toBe(100_000);
+      expect(totalInputTokens(overBoundary)).toBe(100_001);
+    });
+
+    it('keeps the base rates at exactly 100,000', () => {
+      // 50000*0.10 + 1000*0.50 + 30000*0.01 + 20000*0.125 = 5000 + 500 + 300 + 2500.
+      expect(costMicroUsd('claude-haiku-5-5', atBoundary)).toBe(8300);
+      expect(priceFor('claude-haiku-5-5', 100_000)).toBe(PRICES['claude-haiku-5-5']);
+    });
+
+    it('costs 5x on every category at 100,001, cache read and write included', () => {
+      // 50000*0.50 + 1000*2.50 + 30001*0.05 + 20000*0.625 = 25000 + 2500 + 1500.05 + 12500, rounded up.
+      expect(costMicroUsd('claude-haiku-5-5', overBoundary)).toBe(41_501);
+      expect(priceFor('claude-haiku-5-5', 100_001)).toEqual({ input: 500, output: 2500, cacheRead: 50, cacheWrite: 625 });
+    });
+
+    it('leaves Sonnet 5.5 at its one rate on both sides', () => {
+      // 50000*2 + 1000*10 + 30000*0.2 + 20000*2.5 = 166000; one more cache read token adds 0.2.
+      expect(costMicroUsd('claude-sonnet-5-5', atBoundary)).toBe(166_000);
+      expect(costMicroUsd('claude-sonnet-5-5', overBoundary)).toBe(166_001);
+      expect(priceFor('claude-sonnet-5-5', 1_000_000)).toBe(PRICES['claude-sonnet-5-5']);
+    });
   });
 
   it('costs nothing for no tokens', () => {

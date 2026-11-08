@@ -1,11 +1,13 @@
 import { Composer } from 'grammy';
 import { toast } from '../copy';
+import type { Access } from '../access';
 import type { KeyedLock } from '../keyedLock';
 import { logError, type Logger } from '../logger';
 import { parseCallbackData, type ActionService, type PressResult } from '../services/actions';
 import type { BotContext } from './context';
 
 export interface CallbackHandlerOptions {
+  access: Access;
   actions: ActionService;
   logger: Logger;
   lock: KeyedLock;
@@ -14,13 +16,19 @@ export interface CallbackHandlerOptions {
 }
 
 /**
- * Presses on confirmation cards. Only the asker's press counts; anyone else
- * gets a short toast. Every press is answered first, so the button stops
+ * Presses on confirmation cards. A presser who is not allowed (allowlist and
+ * group membership) gets an empty answer and nothing else: no lookup, no
+ * toast, no audit row. Only the asker's press counts; other allowed people
+ * get a short toast. Every press is answered first, so the button stops
  * spinning; the Linear change and the card edit then run outside the update
  * loop, one at a time per action.
  */
 export function callbackComposer(options: CallbackHandlerOptions): Composer<BotContext> {
   const composer = new Composer<BotContext>();
+  composer.on('callback_query', async (ctx, next) => {
+    if (await options.access.allowedPerson(ctx.from.id)) return next();
+    await ctx.answerCallbackQuery().catch((error: unknown) => logError(options.logger, error, 'press_answer_failed'));
+  });
   composer.on('callback_query:data', async (ctx) => {
     const parsed = parseCallbackData(ctx.callbackQuery.data);
     const message = ctx.callbackQuery.message;

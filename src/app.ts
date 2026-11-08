@@ -52,8 +52,12 @@ export interface AppOptions {
 export interface App {
   bot: Bot<BotContext>;
   actions: ActionService;
-  /** One sweep: expire unanswered cards, delete old actions. */
+  /** At startup: ends actions a stopped process left running. Run before polling starts. */
+  recover: () => Promise<void>;
+  /** One sweep: expire unanswered cards, end stranded actions, delete old actions, drop idle conversations. */
   sweep: () => Promise<void>;
+  /** Conversations held in memory. */
+  conversationCount: () => number;
   /** Resolves when every answer in progress has finished. */
   idle: () => Promise<void>;
   /** Stops polling Telegram, then waits for answers and the sweep in progress. */
@@ -90,6 +94,7 @@ export function createApp(options: AppOptions): App {
   });
   const tools = new ToolRunner({ linear: options.linear, people: options.people, actions, clock, logger });
   const assistant = new Assistant({
+    access,
     model: options.model,
     tools,
     store: options.store,
@@ -117,12 +122,16 @@ export function createApp(options: AppOptions): App {
 
   const lock = new KeyedLock();
   bot.use(groupGuard(logger, options.groupChatId));
-  bot.use(callbackComposer({ actions, logger, lock, background }));
+  bot.use(callbackComposer({ access, actions, logger, lock, background }));
   bot.use(messageComposer({ access, assistant, lock, logger, pick, background }));
 
   let sweeping: Promise<unknown> = Promise.resolve();
   const sweep = (): Promise<void> => {
-    const result = sweeping.then(() => actions.sweep());
+    const result = sweeping.then(async () => {
+      await actions.sweep();
+      const evicted = assistant.evictIdle();
+      if (evicted > 0) logger.info({ event: 'conversations_evicted', count: evicted }, 'idle conversations dropped');
+    });
     sweeping = result.catch(() => undefined);
     return result;
   };
@@ -133,5 +142,10 @@ export function createApp(options: AppOptions): App {
     await sweeping;
   };
 
-  return { bot, actions, sweep, idle, shutdown };
+  const recover = async (): Promise<void> => {
+    const interrupted = await actions.interruptStranded(clock());
+    if (interrupted > 0) logger.info({ event: 'actions_interrupted', count: interrupted }, 'stranded actions interrupted');
+  };
+
+  return { bot, actions, recover, sweep, conversationCount: () => assistant.conversationCount, idle, shutdown };
 }
