@@ -113,7 +113,59 @@ describe('an action this process is still running', () => {
     expect((await h.actionLog()).map((e) => e.outcome)).toEqual(['done']);
   });
 
-  it('is not taken for stranded while Linear takes longer than 5 minutes', async () => {
+  /** Holds the run's last read of its row, right before the Linear call, until the returned release is called. */
+  function holdBeforeDispatch(id: string) {
+    let release: () => void = () => undefined;
+    let reached: () => void = () => undefined;
+    const atCheck = new Promise<void>((resolve) => {
+      reached = resolve;
+    });
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    h.onStore('getPending', async () => {
+      if ((await h.rawStore.getPending(id))?.state !== 'running') return;
+      reached();
+      await held;
+    });
+    return { atCheck, release: () => release() };
+  }
+
+  it('never starts the Linear call of a claim that grew older than 5 minutes before dispatch', async () => {
+    const { card, id, body } = await proposeDueDate();
+    const gate = holdBeforeDispatch(id);
+
+    await h.deliver(callback(TG.amina, card.chatId, card.buttons[0]!.data!, card.messageId));
+    await gate.atCheck;
+    // The clock moves on without a sweep; the run's own check has to catch it.
+    h.now.value = new Date(h.now.value.getTime() + 11 * MINUTE);
+    gate.release();
+    await h.app.idle();
+
+    expect(h.linear.mutations).toEqual([]);
+    expect(await h.store.getPending(id)).toMatchObject({ state: 'interrupted', payload: {} });
+    expect(h.tg.message(TG.amina.id, card.messageId)).toMatchObject({ text: `${body}${INTERRUPTED}`, buttons: [] });
+    expect((await h.actionLog()).map((e) => e.outcome)).toEqual(['interrupted']);
+  });
+
+  it('lets the sweep interrupt a claim that is held before dispatch, and its run then calls no Linear', async () => {
+    const { card, id, body } = await proposeDueDate();
+    const gate = holdBeforeDispatch(id);
+
+    await h.deliver(callback(TG.amina, card.chatId, card.buttons[0]!.data!, card.messageId));
+    await gate.atCheck;
+    h.onStore('getPending', null);
+    await h.advance(5 * MINUTE);
+    expect(await h.store.getPending(id)).toMatchObject({ state: 'interrupted' });
+    gate.release();
+    await h.app.idle();
+
+    expect(h.linear.mutations).toEqual([]);
+    expect(h.tg.message(TG.amina.id, card.messageId)).toMatchObject({ text: `${body}${INTERRUPTED}`, buttons: [] });
+    expect((await h.actionLog()).map((e) => e.outcome)).toEqual(['interrupted']);
+  });
+
+  it('is not taken for stranded while its dispatched Linear call takes longer than 5 minutes', async () => {
     const { card, id, body } = await proposeDueDate();
     let releaseLinear: () => void = () => undefined;
     h.linear.gate = new Promise<void>((resolve) => {
@@ -121,6 +173,7 @@ describe('an action this process is still running', () => {
     });
 
     await h.deliver(callback(TG.amina, card.chatId, card.buttons[0]!.data!, card.messageId));
+    await expect.poll(() => h.linear.mutations.length).toBe(1);
     await h.advance(5 * MINUTE);
     expect(await h.store.getPending(id)).toMatchObject({ state: 'running' });
     releaseLinear();

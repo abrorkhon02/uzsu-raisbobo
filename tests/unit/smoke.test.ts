@@ -51,6 +51,17 @@ describe('runSmoke', () => {
     ]);
   });
 
+  it('fails the environment check when DEBUG turns on the Prisma or grammY namespaces', async () => {
+    const results = await runSmoke(deps({ env: { ...ENV, DEBUG: 'prisma:client' } }));
+
+    expect(results[0]).toEqual({
+      name: 'environment',
+      ok: false,
+      detail: 'ConfigError: invalid environment: DEBUG: must not enable the prisma, grammy or * debug namespaces; they print message content outside the logger',
+    });
+    expect(results.slice(1).every((r) => !r.ok && r.detail.startsWith('skipped'))).toBe(true);
+  });
+
   it('names the missing variables and skips the checks that need them', async () => {
     const results = await runSmoke(deps({ env: { BOT_TOKEN: ENV.BOT_TOKEN } }));
 

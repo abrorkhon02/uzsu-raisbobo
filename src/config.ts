@@ -11,6 +11,33 @@ export const STRONG_MODEL = 'claude-sonnet-5-5';
 /** About 30 EUR. */
 export const DEFAULT_MONTHLY_BUDGET_USD = 32;
 
+/**
+ * Namespaces of the `debug` package that print query arguments and update
+ * payloads to stderr, past the privacy rules of the bot's logger.
+ */
+const LEAKING_DEBUG_NAMESPACES = ['prisma:client', 'prisma:engine', 'prisma:client:libraryEngine', 'grammy:bot', 'grammy:core', 'grammy:error'];
+
+function debugPattern(token: string): RegExp {
+  const escaped = token.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*');
+  return new RegExp(`^${escaped}$`, 'i');
+}
+
+/**
+ * True when a DEBUG value turns on any Prisma or grammY namespace, or every
+ * namespace. Exclusions (`-name`) are not trusted to switch them off again.
+ */
+export function debugEnablesLeakingNamespaces(value: string): boolean {
+  return value
+    .split(/[\s,]+/)
+    .filter((token) => token !== '' && !token.startsWith('-'))
+    .some((token) => {
+      const lower = token.toLowerCase();
+      if (lower.startsWith('prisma') || lower.startsWith('grammy')) return true;
+      const pattern = debugPattern(token);
+      return LEAKING_DEBUG_NAMESPACES.some((namespace) => pattern.test(namespace));
+    });
+}
+
 /** A model id must have a price, or the budget guard could not count its cost. */
 const modelId = z.enum(PRICED_MODELS, { error: `must be a model id from the price table (${PRICED_MODELS.join(', ')})` });
 
@@ -39,6 +66,12 @@ export const envSchema = z.object({
   MODEL_DEFAULT: modelId.default(DEFAULT_MODEL),
   MODEL_STRONG: modelId.default(STRONG_MODEL),
   LOG_LEVEL: z.enum(LOG_LEVELS).default('info'),
+  DEBUG: z
+    .string()
+    .optional()
+    .refine((value) => value === undefined || !debugEnablesLeakingNamespaces(value), {
+      message: 'must not enable the prisma, grammy or * debug namespaces; they print message content outside the logger',
+    }),
 });
 
 export type Env = z.infer<typeof envSchema>;

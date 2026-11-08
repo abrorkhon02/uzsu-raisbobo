@@ -87,8 +87,8 @@ export interface ActionServiceOptions {
  */
 export class ActionService {
   private readonly newId: () => string;
-  /** Actions claimed by this process whose run has not ended; recovery leaves them alone. */
-  private readonly inFlight = new Set<string>();
+  /** Actions whose Linear call this process has started and not finished; recovery leaves them alone. */
+  private readonly dispatched = new Set<string>();
 
   constructor(private readonly options: ActionServiceOptions) {
     this.newId = options.newId ?? randomUUID;
@@ -161,25 +161,17 @@ export class ActionService {
       };
     }
     if (!(await store.claimPending(row.id, now))) return this.notPending(row.id, payload);
-    this.inFlight.add(row.id);
-    return {
-      after: async () => {
-        try {
-          await this.run(row, payload);
-        } finally {
-          this.inFlight.delete(row.id);
-        }
-      },
-    };
+    return { after: () => this.run(row, payload) };
   }
 
   /**
    * Runs a claimed action. The asker is checked once more first: one who
    * lost access meanwhile gets nothing run and nothing shown, and the action
    * ends as cancelled. Right before the Linear call the row is read again,
-   * and nothing runs unless it is still running with its payload: recovery
-   * may have interrupted it. Otherwise the card always shows the outcome,
-   * even when the store fails afterwards.
+   * and nothing runs unless it is still running with its payload (recovery
+   * may have interrupted it) and its claim is younger than the recovery
+   * threshold; an older claim is interrupted here instead. Otherwise the card
+   * always shows the outcome, even when the store fails afterwards.
    */
   private async run(row: PendingAction, payload: ActionPayload): Promise<void> {
     const { store, linear, clock, logger, access } = this.options;
@@ -190,41 +182,54 @@ export class ActionService {
       logger.info({ event: 'action_dropped_access_lost', kind: payload.kind }, 'action dropped, access lost');
       return;
     }
-    if (!(await this.stillRunning(row.id))) {
+    const current = await this.currentRun(row.id);
+    if (!current) {
       logger.info({ event: 'action_dropped_not_running', kind: payload.kind }, 'action dropped, no longer running');
+      return;
+    }
+    // Recovery takes a claim this old for stranded, so its Linear call must never start.
+    if (current.claimedAt === null || clock().getTime() - current.claimedAt.getTime() >= STRANDED_AFTER_MS) {
+      if (await this.interrupt(current, clock())) {
+        logger.info({ event: 'action_interrupted_before_dispatch', kind: payload.kind }, 'claim too old, action interrupted');
+      }
       return;
     }
     let outcome: 'done' | 'failed' = 'done';
     let url: string | undefined;
     let identifier = payloadIdentifier(payload);
+    this.dispatched.add(row.id);
     try {
-      const result = await executeAction(linear, payload);
-      identifier = result.identifier;
-      url = result.url;
-    } catch (error) {
-      outcome = 'failed';
-      logError(logger, error, 'action_failed');
-    }
-    try {
-      await store.finishPending(row.id, outcome, clock());
-    } catch (error) {
-      logError(logger, error, 'pending_finish_failed');
+      try {
+        const result = await executeAction(linear, payload);
+        identifier = result.identifier;
+        url = result.url;
+      } catch (error) {
+        outcome = 'failed';
+        logError(logger, error, 'action_failed');
+      }
+      try {
+        await store.finishPending(row.id, outcome, clock());
+      } catch (error) {
+        logError(logger, error, 'pending_finish_failed');
+      } finally {
+        await this.editCard(row, payload, outcome, url);
+      }
+      await this.quietly('payload_clear_failed', () => store.clearPayload(row.id));
     } finally {
-      await this.editCard(row, payload, outcome, url);
+      this.dispatched.delete(row.id);
     }
-    await this.quietly('payload_clear_failed', () => store.clearPayload(row.id));
     await this.log(row.telegramUserId, row, payload, outcome, identifier);
     logger.info({ event: `action_${outcome}`, kind: payload.kind }, `action ${outcome}`);
   }
 
-  /** True when the stored row is still running with a payload; false when it cannot be read. */
-  private async stillRunning(id: string): Promise<boolean> {
+  /** The stored row while it is still running with a payload; null otherwise or when it cannot be read. */
+  private async currentRun(id: string): Promise<PendingAction | null> {
     try {
       const current = await this.options.store.getPending(id);
-      return current?.state === 'running' && parsePayload(current.payload) !== null;
+      return current?.state === 'running' && parsePayload(current.payload) !== null ? current : null;
     } catch (error) {
       logError(this.options.logger, error, 'pending_read_failed');
-      return false;
+      return null;
     }
   }
 
@@ -274,22 +279,28 @@ export class ActionService {
   /**
    * Ends every action still running that was claimed at or before `cutoff`,
    * or has no claim time: its process stopped before the outcome was
-   * stored. Actions this process is still running are skipped. At startup
-   * the cutoff is now, since nothing can be running yet. Returns the count.
+   * stored. Actions whose Linear call this process has started are skipped;
+   * one claimed here but not yet dispatched is interrupted like any other,
+   * and its run then makes no Linear call. At startup the cutoff is now,
+   * since nothing can be running yet. Returns the count.
    */
   async interruptStranded(cutoff: Date): Promise<number> {
-    const { store, clock } = this.options;
     let count = 0;
-    for (const row of await store.runningClaimedBefore(cutoff)) {
-      if (this.inFlight.has(row.id)) continue;
-      if (!(await store.interruptPending(row.id, clock()))) continue;
-      count += 1;
-      // A cleared payload means the run got as far as editing the card with its real outcome.
-      const payload = parsePayload(row.payload);
-      if (payload && (await this.ownerAllowed(row))) await this.editCard(row, payload, 'interrupted');
-      await this.log(row.telegramUserId, row, payload, 'interrupted');
+    for (const row of await this.options.store.runningClaimedBefore(cutoff)) {
+      if (this.dispatched.has(row.id)) continue;
+      if (await this.interrupt(row, this.options.clock())) count += 1;
     }
     return count;
+  }
+
+  /** running -> interrupted, with the card edit and the audit row; false when the row was no longer running. */
+  private async interrupt(row: PendingAction, now: Date): Promise<boolean> {
+    if (!(await this.options.store.interruptPending(row.id, now))) return false;
+    // A cleared payload means the run got as far as editing the card with its real outcome.
+    const payload = parsePayload(row.payload);
+    if (payload && (await this.ownerAllowed(row))) await this.editCard(row, payload, 'interrupted');
+    await this.log(row.telegramUserId, row, payload, 'interrupted');
+    return true;
   }
 
   private async ownerAllowed(row: PendingAction): Promise<boolean> {

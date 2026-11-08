@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ConfigError, parseEnv } from '../../src/config';
+import { ConfigError, debugEnablesLeakingNamespaces, parseEnv } from '../../src/config';
 
 const VALID = {
   BOT_TOKEN: '123456:TEST-TOKEN-NOT-A-REAL-TELEGRAM-TOKEN',
@@ -62,5 +62,29 @@ describe('parseEnv', () => {
 
   it('requires every key', () => {
     expect(() => parseEnv({})).toThrow(/BOT_TOKEN: is required.*ANTHROPIC_API_KEY: is required.*LINEAR_API_KEY: is required/);
+  });
+});
+
+describe('DEBUG', () => {
+  it('refuses to start when it turns on Prisma, grammY or every namespace, naming the rule and not the value', () => {
+    for (const value of ['prisma:client', '*', 'grammy*', 'prisma*', 'grammy:bot', 'express,prisma:engine', 'other *', 'p*', '*:client', '*,-prisma*,-grammy*', 'PRISMA:CLIENT']) {
+      let message = '';
+      try {
+        parseEnv({ ...VALID, DEBUG: value });
+      } catch (error) {
+        expect(error).toBeInstanceOf(ConfigError);
+        message = (error as Error).message;
+      }
+      expect(message, value).toBe('invalid environment: DEBUG: must not enable the prisma, grammy or * debug namespaces; they print message content outside the logger');
+    }
+  });
+
+  it('allows other namespaces, exclusions only, and no DEBUG at all', () => {
+    for (const value of ['express:*', 'vite', '-prisma*', 'myapp:worker,-grammy*']) {
+      expect(debugEnablesLeakingNamespaces(value), value).toBe(false);
+      expect(() => parseEnv({ ...VALID, DEBUG: value })).not.toThrow();
+    }
+    expect(() => parseEnv(VALID)).not.toThrow();
+    expect(() => parseEnv({ ...VALID, DEBUG: ' ' })).not.toThrow();
   });
 });
