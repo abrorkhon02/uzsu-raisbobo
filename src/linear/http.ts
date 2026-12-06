@@ -43,6 +43,7 @@ const ISSUE_FIELDS = `
   title
   url
   dueDate
+  updatedAt
   team { id key name }
   state { id name type position }
   assignee { id name email }
@@ -338,6 +339,7 @@ function parseIssue(value: unknown): LinearIssue | null {
     title,
     url,
     dueDate,
+    updatedAt: str(node.updatedAt) ?? '',
     team,
     state,
     assigneeId: str(assignee?.id),

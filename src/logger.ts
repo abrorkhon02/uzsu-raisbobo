@@ -27,6 +27,7 @@ export const REDACT_PATHS = [
   'BOT_TOKEN',
   'ANTHROPIC_API_KEY',
   'LINEAR_API_KEY',
+  'GITHUB_TOKEN',
   'apiKey',
   'input',
   'content',

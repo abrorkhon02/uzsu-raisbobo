@@ -34,6 +34,8 @@ export interface LinearIssue {
   url: string;
   /** Null when the issue has no deadline. */
   dueDate: IsoDate | null;
+  /** ISO instant of the last change to the issue. */
+  updatedAt: string;
   team: LinearTeam;
   state: LinearState;
   /** Null when nobody is assigned. */

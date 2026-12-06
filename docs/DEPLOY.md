@@ -71,6 +71,11 @@ Set in `.env`:
 - `MONTHLY_BUDGET_USD`: optional, default `32` (about 30 EUR).
 - `MODEL_DEFAULT`, `MODEL_STRONG`: optional, defaults `claude-haiku-5-5` and `claude-sonnet-5-5`. Only ids of the price table in `src/model/cost.ts` are accepted; another id stops the start, because its cost could not be counted.
 - `LOG_LEVEL`: `info`.
+- `BRIEF_TELEGRAM_ID`: the Telegram user id that receives the morning brief and may ask for it with `/brief`. Optional; unset turns the brief off.
+- `BRIEF_HOUR`: optional, the Berlin hour (0 to 23) at or after which the brief goes out; default `8`.
+- `GITHUB_TOKEN` and `GITHUB_REPOS`: optional and both or neither. The token is a personal access token with read access; `GITHUB_REPOS` is a comma-separated `owner/repo` list, at most 20.
+- `HEALTH_URLS`: optional, comma-separated `https://` endpoints, at most 10.
+- `HEALTH_FILES`: optional, comma-separated `<absolute path>@<max age in hours>` entries, at most 10 (for example `/var/backups/uzsu-postgres@26`).
 
 Leave `DEBUG` unset: the bot refuses to start when it is set, because the debug output of grammY and Prisma prints update payloads and query arguments, which contain identities and message text.
 
@@ -128,7 +133,7 @@ npx prisma migrate deploy     # applies prisma/migrations; never migrate dev her
 
 `npm ci` keeps the dev dependencies, because the build needs TypeScript and `migrate deploy` needs the Prisma CLI.
 
-Migrations are additive after the first deployment: the init migration (`20261108120000_init`, tables `pending_actions`, `action_log` and `usage_records`) is never edited once applied, and each later schema change is its own folder under `prisma/migrations`. The second migration, `20261108130000_interrupted_actions`, adds the `interrupted` state and outcome and the `claimed_at` column of `pending_actions`.
+Migrations are additive after the first deployment: the init migration (`20261108120000_init`, tables `pending_actions`, `action_log` and `usage_records`) is never edited once applied, and each later schema change is its own folder under `prisma/migrations`. The second migration, `20261108130000_interrupted_actions`, adds the `interrupted` state and outcome and the `claimed_at` column of `pending_actions`. The third, `20261206120000_brief_runs`, adds the `brief_runs` table that keeps the morning brief to one message a day.
 
 ## 3. Start and update with PM2
 
@@ -184,6 +189,8 @@ Events worth knowing:
 | `left_unknown_chat` | The bot was added to another group or channel and left it. |
 | `sweep` | One sweep expired cards, interrupted stranded actions or deleted old actions; carries the `expired`, `interrupted` and `purged` counts. |
 | `conversations_evicted` | The sweep forgot conversations idle for more than 30 minutes; carries the count. |
+| `brief_sent` | The morning brief (scheduled or `/brief`) went out; carries the overdue, due-today, stuck, pull-request, failing-CI and down-health counts. |
+| `brief_failed` | Building or sending the brief failed; carries the error class. The claim is released, so the next tick retries. |
 | `tool_call` (debug) | One tool call; carries the tool name, or `unknown_tool` for a name that is not one of the bot's tools. |
 
 ### Smoke check
@@ -205,6 +212,7 @@ It reads `.env` as the bot does, prints one `PASS` or `FAIL` line per check, plu
 | `database reachable` | `SELECT 1` answers |
 | `database migrations` | every directory of `prisma/migrations` is finished in `_prisma_migrations` |
 | `linear viewer` | Linear accepts the API key |
+| `github access` | only when `GITHUB_TOKEN` and `GITHUB_REPOS` are set: the token reads the first configured repository |
 | `anthropic call` | one small Messages API call with `MODEL_DEFAULT` succeeds |
 | `anthropic prompt cache` (INFO) | prints the cache write and read tokens of that call; a second run within five minutes should show a cache read when the prompt is long enough to cache |
 

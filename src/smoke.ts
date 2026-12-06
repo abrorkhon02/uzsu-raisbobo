@@ -11,6 +11,7 @@ import {
   parseEnv,
   type Env,
 } from './config';
+import { HttpGitHubClient } from './github/http';
 import { HttpLinearClient } from './linear/http';
 import { createLogger } from './logger';
 import { anthropicModelClient } from './model/client';
@@ -64,6 +65,8 @@ export interface SmokeServices {
   linearViewers: { label: string; viewer: () => Promise<{ name: string }> }[];
   /** One minimal Messages API call; resolves with the model that answered. */
   anthropicPing: () => Promise<AnthropicPing>;
+  /** Reads the first configured repository; present only when GitHub is configured. */
+  githubPing?: () => Promise<void>;
 }
 
 export interface AnthropicPing {
@@ -88,7 +91,7 @@ const SMOKE_MAX_TOKENS = 256;
 const MAX_DETAIL = 200;
 const REQUIRED_VARIABLES = ['BOT_TOKEN', 'ANTHROPIC_API_KEY', 'DATABASE_URL', 'GROUP_CHAT_ID'] as const;
 /** The fixed variables whose values are secrets and never printed; every Linear key is added in secretsFrom. */
-const SECRET_VARIABLES = ['BOT_TOKEN', 'ANTHROPIC_API_KEY', 'DATABASE_URL'] as const;
+const SECRET_VARIABLES = ['BOT_TOKEN', 'ANTHROPIC_API_KEY', 'DATABASE_URL', 'GITHUB_TOKEN'] as const;
 
 /**
  * Removes the given secrets, and anything shaped like a bot API URL, a bot
@@ -309,6 +312,17 @@ export async function runSmoke(deps: SmokeDeps): Promise<CheckResult[]> {
     if (labels.length === 0) results.push(skipped('linear viewer'));
     for (const label of labels) results.push(skipped(`linear viewer ${label}`));
   }
+  const githubRepos = env?.GITHUB_REPOS ?? [];
+  const githubPing = services?.githubPing;
+  if (githubPing && githubRepos.length > 0) {
+    const name = 'github access';
+    results.push(
+      await guard(name, secrets, async () => {
+        await githubPing();
+        return { name, ok: true, detail: `${githubRepos.length} repositories configured` };
+      }),
+    );
+  }
   const answered: { ping?: AnthropicPing } = {};
   results.push(
     services
@@ -343,28 +357,39 @@ async function main(): Promise<void> {
   try {
     results = await runSmoke({
       env: process.env,
-      build: (env) => ({
-        telegram: new Api(env.BOT_TOKEN),
-        ping: async () => {
-          await prisma.$queryRaw`SELECT 1`;
-        },
-        readApplied: async () => {
-          const rows = await prisma.$queryRaw<MigrationRow[]>`SELECT migration_name, finished_at, rolled_back_at FROM _prisma_migrations`;
-          return rows.map((row) => ({ name: row.migration_name, finishedAt: row.finished_at, rolledBackAt: row.rolled_back_at }));
-        },
-        linearViewers: env.linearWorkspaces.map(({ label, apiKey }) => {
-          const client = new HttpLinearClient({ apiKey, logger: createLogger('silent') });
-          return { label, viewer: () => client.viewer() };
-        }),
-        anthropicPing: async () => {
-          const message = await anthropicModelClient(env.ANTHROPIC_API_KEY).createMessage(smokeRequest(env.MODEL_DEFAULT, loadKnowledge()));
-          return {
-            model: message.model,
-            cacheWriteTokens: message.usage.cache_creation_input_tokens ?? 0,
-            cacheReadTokens: message.usage.cache_read_input_tokens ?? 0,
-          };
-        },
-      }),
+      build: (env) => {
+        const githubToken = env.GITHUB_TOKEN;
+        const githubRepo = env.GITHUB_REPOS?.[0];
+        return {
+          telegram: new Api(env.BOT_TOKEN),
+          ping: async () => {
+            await prisma.$queryRaw`SELECT 1`;
+          },
+          readApplied: async () => {
+            const rows = await prisma.$queryRaw<MigrationRow[]>`SELECT migration_name, finished_at, rolled_back_at FROM _prisma_migrations`;
+            return rows.map((row) => ({ name: row.migration_name, finishedAt: row.finished_at, rolledBackAt: row.rolled_back_at }));
+          },
+          linearViewers: env.linearWorkspaces.map(({ label, apiKey }) => {
+            const client = new HttpLinearClient({ apiKey, logger: createLogger('silent') });
+            return { label, viewer: () => client.viewer() };
+          }),
+          anthropicPing: async () => {
+            const message = await anthropicModelClient(env.ANTHROPIC_API_KEY).createMessage(smokeRequest(env.MODEL_DEFAULT, loadKnowledge()));
+            return {
+              model: message.model,
+              cacheWriteTokens: message.usage.cache_creation_input_tokens ?? 0,
+              cacheReadTokens: message.usage.cache_read_input_tokens ?? 0,
+            };
+          },
+          ...(githubToken !== undefined && githubRepo !== undefined
+            ? {
+                githubPing: async () => {
+                  await new HttpGitHubClient({ token: githubToken }).defaultBranch(githubRepo);
+                },
+              }
+            : {}),
+        };
+      },
       migrationsOnDisk: () => listMigrationDirs(resolve(process.cwd(), 'prisma/migrations')),
       loadConfigFiles: () => ({ people: loadPeople().all.length, knowledge: loadKnowledge() !== null }),
     });

@@ -20,6 +20,26 @@ const LINEAR_KEY_RULE = 'must be a Linear API key without spaces';
 const LINEAR_LABEL_PATTERN = /^[A-Z0-9_]{1,20}$/;
 const LINEAR_KEY_PATTERN = /^\S{20,}$/;
 
+const BRIEF_ID_RULE = 'must be a positive whole number';
+const BRIEF_HOUR_RULE = 'must be a whole number from 0 to 23';
+const GITHUB_TOKEN_RULE = 'must be a GitHub token without spaces';
+const REPO_RULE = 'must be an owner/repo entry';
+const REPO_LIST_RULE = 'must list at most 20 owner/repo entries';
+const GITHUB_PAIR_RULE = 'GITHUB_TOKEN and GITHUB_REPOS must be set together or both left unset';
+const HEALTH_URL_RULE = 'must be an https:// URL without spaces';
+const HEALTH_URL_LIST_RULE = 'must list at most 10 https:// URLs';
+const HEALTH_FILE_RULE = 'must be an absolute path, then @, then the max age in whole hours';
+const HEALTH_FILE_LIST_RULE = 'must list at most 10 entries';
+
+/** A comma-separated variable as a trimmed, non-empty list. */
+function csvList(value: unknown): unknown {
+  if (typeof value !== 'string') return value;
+  return value
+    .split(',')
+    .map((part) => part.trim())
+    .filter((part) => part.length > 0);
+}
+
 /** One configured Linear workspace: its label and the API key that reaches it. */
 export interface LinearWorkspace {
   label: string;
@@ -122,7 +142,55 @@ export const envSchema = z.object({
     .refine((value) => value === undefined || value.trim() === '', {
       message: 'must be unset; the debug output of Prisma and grammY prints message content outside the logger',
     }),
+  /** The person who gets the morning brief; unset turns the brief off. */
+  BRIEF_TELEGRAM_ID: z
+    .string()
+    .regex(/^[1-9]\d*$/, BRIEF_ID_RULE)
+    .transform(Number)
+    .optional(),
+  /** Berlin hour at or after which the daily brief is sent. */
+  BRIEF_HOUR: z
+    .string()
+    .regex(/^([01]?\d|2[0-3])$/, BRIEF_HOUR_RULE)
+    .transform(Number)
+    .optional()
+    .default(8),
+  GITHUB_TOKEN: z.string().regex(/^\S{20,}$/, GITHUB_TOKEN_RULE).optional(),
+  /** Repositories read by the brief, each as owner/repo. */
+  GITHUB_REPOS: z
+    .preprocess(
+      csvList,
+      z.array(z.string().regex(/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/, REPO_RULE)).min(1, REPO_RULE).max(20, REPO_LIST_RULE),
+    )
+    .optional(),
+  /** Endpoints checked by the brief's health section. */
+  HEALTH_URLS: z
+    .preprocess(csvList, z.array(z.string().regex(/^https:\/\/\S+$/, HEALTH_URL_RULE)).max(10, HEALTH_URL_LIST_RULE))
+    .optional()
+    .default([]),
+  /** Backup files or directories checked by the brief, each as `<absolute path>@<max age in hours>`. */
+  HEALTH_FILES: z
+    .preprocess(
+      csvList,
+      z
+        .array(z.string().regex(/^\/[^\s@]+@[1-9]\d*$/, HEALTH_FILE_RULE))
+        .max(10, HEALTH_FILE_LIST_RULE)
+        .transform((entries) =>
+          entries.map((entry) => {
+            const at = entry.lastIndexOf('@');
+            return { path: entry.slice(0, at), maxHours: Number(entry.slice(at + 1)) };
+          }),
+        ),
+    )
+    .optional()
+    .default([]),
 });
+
+/** One file or directory the brief checks for freshness. */
+export interface HealthFile {
+  path: string;
+  maxHours: number;
+}
 
 export type Env = z.infer<typeof envSchema> & {
   /** Every configured Linear workspace, sorted by label. At least one. */
@@ -152,5 +220,10 @@ export function parseEnv(source: Record<string, string | undefined>): Env {
     throw new ConfigError(`invalid environment: ${[...issues, describeIssues(result.error)].join('; ')}`);
   }
   if (issues.length > 0) throw new ConfigError(`invalid environment: ${issues.join('; ')}`);
+  // GitHub is either fully configured or absent; one variable alone would
+  // leave a section that could never answer.
+  if ((result.data.GITHUB_TOKEN === undefined) !== (result.data.GITHUB_REPOS === undefined)) {
+    throw new ConfigError(`invalid environment: ${GITHUB_PAIR_RULE}`);
+  }
   return { ...result.data, linearWorkspaces: workspaces };
 }

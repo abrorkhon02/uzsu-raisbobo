@@ -61,6 +61,29 @@ export const lines = {
     'I have nothing useful to say to that. Try asking differently.',
     'Grandpa is speechless, which is rare. Try asking differently.',
   ],
+  briefGreeting: [
+    "Morning. RaisBobo walked the boards so you don't have to. Sit, read, breathe.",
+    'Good morning. The lists are in, and none of it is my fault. Mostly.',
+    'Your morning brief, straight from grandpa. Strong tea recommended.',
+    'I read the boards at dawn so you could sleep. You are welcome.',
+  ],
+} as const;
+
+/** Fixed headings and one-line states of the morning brief. */
+export const briefText = {
+  headings: {
+    linear: 'LINEAR',
+    overdue: '⚠️ Overdue',
+    dueToday: '📅 Due today',
+    stuck: '🧊 Stuck over 7 days',
+    github: 'GITHUB',
+    health: 'HEALTH',
+  },
+  empty: 'nothing',
+  linearFailed: 'Linear: could not be read',
+  githubNotConfigured: 'GitHub: not configured',
+  githubFailed: (repo: string): string => `${repo}: could not be read`,
+  healthFailed: 'Health: could not be read',
 } as const;
 
 export const toast = {

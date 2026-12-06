@@ -133,6 +133,140 @@ describe('linear workspaces', () => {
   });
 });
 
+describe('morning brief configuration', () => {
+  it('fills the defaults when nothing is set', () => {
+    const env = parseEnv(VALID);
+    expect(env.BRIEF_TELEGRAM_ID).toBeUndefined();
+    expect(env.BRIEF_HOUR).toBe(8);
+    expect(env.GITHUB_TOKEN).toBeUndefined();
+    expect(env.GITHUB_REPOS).toBeUndefined();
+    expect(env.HEALTH_URLS).toEqual([]);
+    expect(env.HEALTH_FILES).toEqual([]);
+  });
+
+  it('reads the brief id and hour', () => {
+    const env = parseEnv({ ...VALID, BRIEF_TELEGRAM_ID: '7001', BRIEF_HOUR: '0' });
+    expect(env.BRIEF_TELEGRAM_ID).toBe(7001);
+    expect(env.BRIEF_HOUR).toBe(0);
+    expect(parseEnv({ ...VALID, BRIEF_HOUR: '23' }).BRIEF_HOUR).toBe(23);
+  });
+
+  it('rejects a malformed brief id, naming the rule and not the value', () => {
+    for (const value of ['0', '-5', 'abc']) {
+      let message = '';
+      try {
+        parseEnv({ ...VALID, BRIEF_TELEGRAM_ID: value });
+      } catch (error) {
+        expect(error).toBeInstanceOf(ConfigError);
+        message = (error as Error).message;
+      }
+      expect(message).toBe('invalid environment: BRIEF_TELEGRAM_ID: must be a positive whole number');
+      expect(message).not.toContain(value);
+    }
+  });
+
+  it('rejects a malformed hour, naming the rule and not the value', () => {
+    for (const value of ['24', '-1', 'abc']) {
+      let message = '';
+      try {
+        parseEnv({ ...VALID, BRIEF_HOUR: value });
+      } catch (error) {
+        expect(error).toBeInstanceOf(ConfigError);
+        message = (error as Error).message;
+      }
+      expect(message).toBe('invalid environment: BRIEF_HOUR: must be a whole number from 0 to 23');
+      expect(message).not.toContain(value);
+    }
+  });
+
+  it('reads GitHub repositories only when both variables are set', () => {
+    const env = parseEnv({
+      ...VALID,
+      GITHUB_TOKEN: 'ghp_not_a_real_token_000000',
+      GITHUB_REPOS: 'owner/one, owner/two',
+    });
+    expect(env.GITHUB_TOKEN).toBe('ghp_not_a_real_token_000000');
+    expect(env.GITHUB_REPOS).toEqual(['owner/one', 'owner/two']);
+  });
+
+  it('rejects a GitHub token without repositories and repositories without a token', () => {
+    expect(() => parseEnv({ ...VALID, GITHUB_TOKEN: 'a'.repeat(30) })).toThrow(
+      'invalid environment: GITHUB_TOKEN and GITHUB_REPOS must be set together or both left unset',
+    );
+    expect(() => parseEnv({ ...VALID, GITHUB_REPOS: 'owner/repo' })).toThrow(
+      'invalid environment: GITHUB_TOKEN and GITHUB_REPOS must be set together or both left unset',
+    );
+  });
+
+  it('rejects a malformed repository and more than 20, never echoing a value', () => {
+    let message = '';
+    try {
+      parseEnv({ ...VALID, GITHUB_TOKEN: 'a'.repeat(30), GITHUB_REPOS: 'not a repo' });
+    } catch (error) {
+      expect(error).toBeInstanceOf(ConfigError);
+      message = (error as Error).message;
+    }
+    expect(message).toContain('GITHUB_REPOS');
+    expect(message).toContain('must be an owner/repo entry');
+    expect(message).not.toContain('not a repo');
+
+    const many = Array.from({ length: 21 }, (_, index) => `owner/repo-${index}`).join(',');
+    expect(() => parseEnv({ ...VALID, GITHUB_TOKEN: 'a'.repeat(30), GITHUB_REPOS: many })).toThrow(
+      'must list at most 20 owner/repo entries',
+    );
+  });
+
+  it('rejects a GitHub token with spaces, never echoing it', () => {
+    const token = 'ghp has spaces inside it';
+    let message = '';
+    try {
+      parseEnv({ ...VALID, GITHUB_TOKEN: token, GITHUB_REPOS: 'owner/repo' });
+    } catch (error) {
+      expect(error).toBeInstanceOf(ConfigError);
+      message = (error as Error).message;
+    }
+    expect(message).toContain('GITHUB_TOKEN');
+    expect(message).toContain('must be a GitHub token without spaces');
+    expect(message).not.toContain(token);
+  });
+
+  it('reads health URLs and files', () => {
+    const env = parseEnv({
+      ...VALID,
+      HEALTH_URLS: 'https://verify.example/health, https://db.example',
+      HEALTH_FILES: '/var/backups/uzsu-postgres@26, /srv/db@2',
+    });
+    expect(env.HEALTH_URLS).toEqual(['https://verify.example/health', 'https://db.example']);
+    expect(env.HEALTH_FILES).toEqual([
+      { path: '/var/backups/uzsu-postgres', maxHours: 26 },
+      { path: '/srv/db', maxHours: 2 },
+    ]);
+  });
+
+  it('rejects non-https URLs, relative files and over-long lists, never echoing a value', () => {
+    const badUrl = 'http://plain.example';
+    let message = '';
+    try {
+      parseEnv({ ...VALID, HEALTH_URLS: badUrl });
+    } catch (error) {
+      expect(error).toBeInstanceOf(ConfigError);
+      message = (error as Error).message;
+    }
+    expect(message).toContain('HEALTH_URLS');
+    expect(message).toContain('must be an https:// URL without spaces');
+    expect(message).not.toContain(badUrl);
+
+    const badFile = 'backups@26';
+    expect(() => parseEnv({ ...VALID, HEALTH_FILES: badFile })).toThrow('must be an absolute path, then @, then the max age in whole hours');
+
+    const manyUrls = Array.from({ length: 11 }, (_, index) => `https://host-${index}.example`).join(',');
+    expect(() => parseEnv({ ...VALID, HEALTH_URLS: manyUrls })).toThrow('must list at most 10 https:// URLs');
+
+    const manyFiles = Array.from({ length: 11 }, (_, index) => `/srv/file-${index}@2`).join(',');
+    expect(() => parseEnv({ ...VALID, HEALTH_FILES: manyFiles })).toThrow('must list at most 10 entries');
+  });
+});
+
 describe('DEBUG', () => {
   it('refuses to start whenever it is set, naming the rule and not the value', () => {
     for (const value of ['prisma:client', '*', 'client', ':client', 'grammy*', 'express:*', 'vite', '*,-prisma*,-grammy*']) {

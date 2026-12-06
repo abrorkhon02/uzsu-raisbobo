@@ -81,4 +81,11 @@ export interface Store {
   recordUsage(entry: UsageEntry): Promise<void>;
   /** Sum of `costMicroUsd` of the usage recorded at or after `since`. */
   costSince(since: Date): Promise<number>;
+  /**
+   * Claims today's brief by inserting its Berlin date; false when the date
+   * was already claimed (another tick, or a second process).
+   */
+  claimBriefRun(date: string, at: Date): Promise<boolean>;
+  /** Drops a brief claim after a failed send, so a later tick retries. */
+  releaseBriefRun(date: string): Promise<void>;
 }

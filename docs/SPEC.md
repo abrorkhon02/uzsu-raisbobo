@@ -163,11 +163,51 @@ Prisma models (no message content anywhere):
   (`done`, `failed`, `cancelled`, `expired`, `interrupted`, `refused`).
 - `UsageRecord`: at, telegram user id, model, the four token counts, cost in
   micro-USD.
+- `BriefRun`: Berlin date (primary key) and the instant the morning brief was
+  claimed, so it goes out at most once a day.
 
 Pending action payloads hold a comment or issue text until the action resolves
 and are deleted 24 hours after it resolves or expires. Logs carry event names,
 counts and error class/status only: no names, Telegram ids, usernames, chat
 ids, message text or tool payloads, and never the API keys.
+
+## Morning brief
+
+Once a day, at 08:00 Europe/Berlin (`BRIEF_HOUR`), RaisBobo sends one
+plain-text message to `BRIEF_TELEGRAM_ID`. The text is built by code from live
+data; no model call is made, so the brief costs nothing and no data can steer
+its wording. The owner can also ask for it at any time with `/brief` in private
+chat.
+
+Linear (all configured workspaces): one `listIssues({ openOnly: true, limit:
+250 })`. Overdue issues have a `dueDate` before today (Berlin), due-today
+issues have today's date, and stuck issues are in a `started` state with an
+`updatedAt` more than 7 days old. Teams are sorted by name; overdue and stuck
+lines are oldest first. A line carries the identifier, the title cut to 60
+characters, the assignee's first name (or "nobody"), and, for overdue issues,
+the days late. A team shows at most 8 lines per section; the rest becomes
+"+N more".
+
+GitHub (`GITHUB_TOKEN` and `GITHUB_REPOS`, both or neither): per repository the
+open pull requests, the draft count, the age of the oldest, and the conclusion
+of the latest run on the default branch. A repository whose calls fail shows
+"owner/repo: could not be read" and the rest still renders.
+
+Health (`HEALTH_URLS`, `HEALTH_FILES`): each URL is fetched and healthy on a
+200 to 299 status; each file or directory is healthy when younger than its
+maximum age, a directory measured by its newest direct entry. A missing path
+says "missing".
+
+A section that fails as a whole renders one fixed line ("Linear: could not be
+read") and the message is still sent. Empty sections say "nothing", and GitHub
+without configuration says "GitHub: not configured". The message is plain text,
+split at 4096 characters. Logs carry `brief_sent` with counts, or `brief_failed`
+with the error class.
+
+The job ticks every 5 minutes: at or after `BRIEF_HOUR`, if today's Berlin date
+is not yet claimed in `BriefRun`, it claims the date, builds and sends. A failed
+send releases the claim so a later tick retries; a restart after the hour fills
+a brief that was missed. There is no make-up for earlier days.
 
 ## Configuration (env, validated with zod at startup)
 
@@ -175,8 +215,11 @@ ids, message text or tool payloads, and never the API keys.
 which counts as label `MAIN`, or `LINEAR_API_KEY_<LABEL>` with LABEL 1 to 20
 characters of `A-Z`, `0-9` and `_`; `LINEAR_API_KEY` and
 `LINEAR_API_KEY_MAIN` cannot both be set), `DATABASE_URL`, `GROUP_CHAT_ID`,
-optional `MONTHLY_BUDGET_USD`, `MODEL_DEFAULT`, `MODEL_STRONG`, `LOG_LEVEL`.
-Config errors name the rule, never the value.
+optional `MONTHLY_BUDGET_USD`, `MODEL_DEFAULT`, `MODEL_STRONG`, `LOG_LEVEL`,
+`BRIEF_TELEGRAM_ID`, `BRIEF_HOUR` (default 8), `GITHUB_TOKEN` and `GITHUB_REPOS`
+(both or neither, at most 20 repositories), `HEALTH_URLS` (at most 10 https
+URLs), `HEALTH_FILES` (at most 10 `<absolute path>@<max age in hours>`
+entries). Config errors name the rule, never the value.
 
 ## Operations
 

@@ -1,0 +1,52 @@
+import { systemClock, type Clock } from '../clock';
+import type { GitHubClient } from '../github/types';
+import type { HealthChecker } from '../health/checks';
+import type { LinearClient } from '../linear/types';
+import type { Pick } from '../text';
+import { readGitHub, readHealth, readLinear } from './collect';
+import { formatBrief } from './format';
+import type { BriefCounts, BriefData, BriefProvider, BriefResult } from './types';
+
+export interface BriefBuilderOptions {
+  linear: LinearClient;
+  /** Null when GitHub is not configured. */
+  github: GitHubClient | null;
+  repos: readonly string[];
+  health: HealthChecker;
+  clock?: Clock;
+  pick: Pick;
+}
+
+/**
+ * Builds the brief from live data: Linear through the workspace client,
+ * GitHub and health. Every section fails on its own, so one unreachable
+ * service never stops the message.
+ */
+export function createBriefBuilder(options: BriefBuilderOptions): BriefProvider {
+  const clock = options.clock ?? systemClock;
+  return {
+    async build(): Promise<BriefResult> {
+      const now = clock();
+      const [linear, github, health] = await Promise.all([
+        readLinear(options.linear, now),
+        readGitHub(options.github, options.repos, now),
+        readHealth(options.health, now),
+      ]);
+      const data: BriefData = { linear, github, health };
+      return { text: formatBrief(data, now, options.pick), counts: countBrief(data) };
+    },
+  };
+}
+
+/** The numbers the log line carries; no names, ids or titles. */
+function countBrief(data: BriefData): BriefCounts {
+  const repos = data.github.repos.filter((repo) => repo.ok);
+  return {
+    overdue: data.linear?.overdueCount ?? 0,
+    dueToday: data.linear?.dueTodayCount ?? 0,
+    stuck: data.linear?.stuckCount ?? 0,
+    pulls: repos.reduce((sum, repo) => sum + repo.open, 0),
+    failingCi: repos.filter((repo) => repo.ciFailing).length,
+    healthDown: (data.health ?? []).filter((entry) => !entry.ok).length,
+  };
+}

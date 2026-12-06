@@ -153,4 +153,24 @@ export class PrismaStore implements Store {
     const result = await this.prisma.usageRecord.aggregate({ where: { at: { gte: since } }, _sum: { costMicroUsd: true } });
     return Number(result._sum.costMicroUsd ?? 0n);
   }
+
+  async claimBriefRun(date: string, at: Date): Promise<boolean> {
+    try {
+      await this.prisma.briefRun.create({ data: { date, sentAt: at } });
+      return true;
+    } catch (error) {
+      // The primary key makes the insert the claim: a second writer loses.
+      if (isUniqueConflict(error)) return false;
+      throw error;
+    }
+  }
+
+  async releaseBriefRun(date: string): Promise<void> {
+    await this.prisma.briefRun.deleteMany({ where: { date } });
+  }
+}
+
+/** Prisma's code for a violated unique constraint. */
+function isUniqueConflict(error: unknown): boolean {
+  return typeof error === 'object' && error !== null && (error as { code?: unknown }).code === 'P2002';
 }

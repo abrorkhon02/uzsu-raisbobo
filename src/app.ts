@@ -2,6 +2,7 @@ import { Bot, type BotConfig, type Transformer } from 'grammy';
 import type { UserFromGetMe } from 'grammy/types';
 import { Access } from './access';
 import { Assistant } from './assistant';
+import type { BriefProvider } from './brief/types';
 import { callbackComposer } from './bot/callbacks';
 import type { BotContext } from './bot/context';
 import { groupGuard } from './bot/groupGuard';
@@ -47,6 +48,10 @@ export interface AppOptions {
   pick?: Pick;
   /** Ids of pending actions; default: random UUIDs. */
   newId?: () => string;
+  /** Builds the morning brief on demand; the /brief command uses it. */
+  brief?: BriefProvider;
+  /** The Telegram id allowed to ask for the brief with /brief. */
+  briefTelegramId?: number;
 }
 
 export interface App {
@@ -123,7 +128,18 @@ export function createApp(options: AppOptions): App {
   const lock = new KeyedLock();
   bot.use(groupGuard(logger, options.groupChatId));
   bot.use(callbackComposer({ access, actions, logger, lock, background }));
-  bot.use(messageComposer({ access, assistant, lock, logger, pick, background }));
+  bot.use(
+    messageComposer({
+      access,
+      assistant,
+      lock,
+      logger,
+      pick,
+      background,
+      ...(options.brief ? { brief: options.brief } : {}),
+      ...(options.briefTelegramId !== undefined ? { briefTelegramId: options.briefTelegramId } : {}),
+    }),
+  );
 
   let sweeping: Promise<unknown> = Promise.resolve();
   const sweep = (): Promise<void> => {

@@ -4,6 +4,7 @@ import { BotError } from 'grammy';
 import type { Update } from 'grammy/types';
 import { expect } from 'vitest';
 import { createApp, type App } from '../../src/app';
+import type { BriefProvider } from '../../src/brief/types';
 import type { BotContext } from '../../src/bot/context';
 import { createLogger, type Logger } from '../../src/logger';
 import { People } from '../../src/people';
@@ -56,7 +57,7 @@ export function testPrisma(): PrismaClient {
 
 /** Empties every table. Only ever pointed at the throwaway test database. */
 export async function truncateAll(prisma: PrismaClient): Promise<void> {
-  await prisma.$executeRawUnsafe('TRUNCATE TABLE "pending_actions", "action_log", "usage_records"');
+  await prisma.$executeRawUnsafe('TRUNCATE TABLE "pending_actions", "action_log", "usage_records", "brief_runs"');
 }
 
 /**
@@ -151,6 +152,8 @@ export interface HarnessOptions {
   monthlyBudgetUsd?: number;
   knowledge?: string | null;
   pick?: Pick;
+  brief?: BriefProvider;
+  briefTelegramId?: number;
 }
 
 /** A bot on the offline Telegram stub, the scripted model and the fake Linear. */
@@ -189,6 +192,8 @@ export async function createHarness(options: HarnessOptions = {}): Promise<Harne
     sleep: () => Promise.resolve(),
     transport: tg.transformer,
     pick: options.pick ?? ((variants) => variants[0]!),
+    ...(options.brief ? { brief: options.brief } : {}),
+    ...(options.briefTelegramId !== undefined ? { briefTelegramId: options.briefTelegramId } : {}),
   });
   // bot.handleUpdate rethrows middleware errors; the polling loop of
   // bot.start() hands them to the installed error handler instead. The

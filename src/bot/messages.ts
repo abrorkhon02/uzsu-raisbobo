@@ -2,6 +2,7 @@ import { Composer } from 'grammy';
 import type { Message, MessageEntity, UserFromGetMe } from 'grammy/types';
 import type { Access } from '../access';
 import type { Assistant } from '../assistant';
+import type { BriefProvider } from '../brief/types';
 import { line } from '../copy';
 import { logError, type Logger } from '../logger';
 import type { Person } from '../people';
@@ -18,6 +19,10 @@ export interface MessageHandlerOptions {
   pick: Pick;
   /** Starts work that outlives the update; the app tracks it for tests and shutdown. */
   background: (work: () => Promise<void>) => void;
+  /** Builds the morning brief on demand. */
+  brief?: BriefProvider;
+  /** The Telegram id allowed to ask for the brief with /brief. */
+  briefTelegramId?: number;
 }
 
 /** The text of a message meant for the bot, with the bot's own mention removed; null when it is not meant for the bot. */
@@ -125,6 +130,21 @@ async function handle(
   };
 
   if (command === 'start' && isPrivate) return send(line('start', options.pick));
+  if (command === 'brief') {
+    // With the brief off there is no owner, so /brief says nothing at all.
+    if (options.briefTelegramId === undefined) return;
+    if (isPrivate && person.telegramId === options.briefTelegramId && options.brief) {
+      try {
+        const result = await options.brief.build();
+        await send(result.text);
+        options.logger.info({ event: 'brief_sent', ...result.counts }, 'morning brief sent');
+      } catch (error) {
+        logError(options.logger, error, 'brief_failed');
+      }
+      return;
+    }
+    // Anyone else, and the group, falls through to the ordinary answer.
+  }
   const deep = command === 'deep';
   const question = deep ? rest : text;
   if (question.length === 0) return send(line('emptyMention', options.pick));

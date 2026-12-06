@@ -106,4 +106,17 @@ export class MemoryStore implements Store {
   costSince(since: Date): Promise<number> {
     return Promise.resolve(this.usage.filter((u) => u.at >= since).reduce((sum, u) => sum + u.costMicroUsd, 0));
   }
+
+  readonly briefRuns = new Map<string, Date>();
+
+  claimBriefRun(date: string, at: Date): Promise<boolean> {
+    if (this.briefRuns.has(date)) return Promise.resolve(false);
+    this.briefRuns.set(date, at);
+    return Promise.resolve(true);
+  }
+
+  releaseBriefRun(date: string): Promise<void> {
+    this.briefRuns.delete(date);
+    return Promise.resolve();
+  }
 }

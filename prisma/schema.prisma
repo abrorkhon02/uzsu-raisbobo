@@ -8,6 +8,8 @@
 // - ActionLog: one row per outcome of a pending action, without payload.
 // - UsageRecord: token counts and computed cost of every Messages API
 //   response, for the monthly budget guard.
+// - BriefRun: one row per Berlin date the morning brief was claimed, so the
+//   job sends at most one message a day across restarts and processes.
 
 generator client {
   provider = "prisma-client-js"
@@ -71,6 +73,13 @@ model ActionLog {
 
   @@index([at])
   @@map("action_log")
+}
+
+model BriefRun {
+  date   String   @id @db.VarChar(10)
+  sentAt DateTime @map("sent_at") @db.Timestamptz(3)
+
+  @@map("brief_runs")
 }
 
 model UsageRecord {

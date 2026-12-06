@@ -64,6 +64,7 @@ function issue(
     title,
     url: `https://linear.app/example/issue/${team.key}-${n}`,
     dueDate,
+    updatedAt: '2026-11-01T10:00:00.000Z',
     team,
     state,
     assigneeId: assignee?.id ?? null,
