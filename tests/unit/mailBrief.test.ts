@@ -58,7 +58,10 @@ describe('reading the mail counts', () => {
   /** The real access rule, with people allowed unless the test refuses them. */
   const access = (mailboxes: readonly Mailbox[], allowed: readonly number[] = [7001, 7002]): MailAccess =>
     new MailAccess({
-      access: { allowedPerson: (id) => Promise.resolve(allowed.includes(id) ? person(id) : null) },
+      access: {
+        allowedPerson: (id) => Promise.resolve(allowed.includes(id) ? person(id) : null),
+        status: (id) => Promise.resolve(allowed.includes(id) ? 'allowed' : 'denied'),
+      },
       mailboxes,
     });
 

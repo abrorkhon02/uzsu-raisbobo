@@ -174,6 +174,7 @@ export class ToolRunner {
       identifier: issue.identifier,
       title: issue.title,
       team: issue.team.name,
+      workspace: workspaceOf(issue.id),
       state: issue.state.name,
       assignee: known?.name ?? issue.assigneeName,
       due_date: issue.dueDate,
@@ -210,8 +211,7 @@ export class ToolRunner {
           return { kind: 'assign', askerName, ...this.ref(issue), assigneeId: null, assigneeName: null };
         }
         const known = this.person(person);
-        await this.requireUserInWorkspace(known, issue.team.id);
-        const user = await this.linearUser(known);
+        const user = await this.requireUserInWorkspace(known, issue.team.id);
         return { kind: 'assign', askerName, ...this.ref(issue), assigneeId: user.id, assigneeName: known.name };
       }
       case 'add_comment': {
@@ -226,8 +226,8 @@ export class ToolRunner {
         let assigneeName: string | null = null;
         if (value.assignee !== undefined) {
           const known = this.person(value.assignee);
-          await this.requireUserInWorkspace(known, choice.team.id);
-          assigneeId = (await this.linearUser(known)).id;
+          const user = await this.requireUserInWorkspace(known, choice.team.id);
+          assigneeId = user.id;
           assigneeName = known.name;
         }
         return {
@@ -316,26 +316,28 @@ export class ToolRunner {
   }
 
   /**
-   * One team by KEY, name, or WORKSPACE:KEY. When more than one configured
-   * workspace has the key, the caller must qualify it; the model gets the
-   * qualified choices instead of a silent pick in the wrong workspace.
+   * One team by KEY, name, or WORKSPACE:KEY. Only a prefix that names a
+   * configured workspace qualifies; any other string is the whole key or
+   * name. An exact key match wins over name matches, and ambiguity is judged
+   * among the matches that remain.
    */
   private async findTeam(keyOrName: string): Promise<{ team: LinearTeam; workspace: string | null; workspaceCount: number }> {
     const wanted = keyOrName.trim().toLowerCase();
     const teams = await this.options.linear.listTeams();
     const workspaces = new Set(teams.map((team) => workspaceOf(team.id)).filter((label): label is string => label !== null));
     const qualified = /^([^:]+):(.+)$/.exec(wanted);
-    const matches = teams.filter((team) => {
-      const workspace = workspaceOf(team.id);
-      if (qualified) {
-        return (
-          workspace !== null &&
-          workspace.toLowerCase() === qualified[1]!.toLowerCase() &&
-          team.key.toLowerCase() === qualified[2]!.toLowerCase()
-        );
-      }
-      return team.key.toLowerCase() === wanted || team.name.toLowerCase() === wanted;
-    });
+    const labels = new Set([...workspaces].map((label) => label.toLowerCase()));
+    const prefix = qualified !== null && labels.has(qualified[1]!) ? qualified[1]! : null;
+    if (prefix !== null) {
+      const matches = teams.filter(
+        (team) => (workspaceOf(team.id) ?? '').toLowerCase() === prefix && team.key.toLowerCase() === qualified![2]!,
+      );
+      if (matches.length === 0) throw new ToolInputError(`no team "${truncate(keyOrName, 64)}"; call list_teams for the keys`);
+      const team = matches[0]!;
+      return { team, workspace: workspaceOf(team.id), workspaceCount: workspaces.size };
+    }
+    const byKey = teams.filter((team) => team.key.toLowerCase() === wanted);
+    const matches = byKey.length > 0 ? byKey : teams.filter((team) => team.name.toLowerCase() === wanted);
     if (matches.length === 0) throw new ToolInputError(`no team "${truncate(keyOrName, 64)}"; call list_teams for the keys`);
     if (matches.length > 1) {
       const choices = matches.map((team) => (workspaceOf(team.id) ?? '?') + ':' + team.key);
@@ -345,10 +347,15 @@ export class ToolRunner {
     return { team, workspace: workspaceOf(team.id), workspaceCount: workspaces.size };
   }
 
-  /** A proposed assignee must be an active Linear user in the target workspace. */
-  private async requireUserInWorkspace(person: Person, teamId: string): Promise<void> {
+  /**
+   * A proposed assignee must be an active Linear user in the target
+   * workspace; the resolved user is the one the action stores, so no second
+   * lookup across every workspace is made.
+   */
+  private async requireUserInWorkspace(person: Person, teamId: string): Promise<LinearUser> {
     const user = await this.options.linear.findUserInWorkspace(person.linearEmail, teamId);
     if (user === null) throw new ToolInputError(`${person.name} is not in that Linear workspace`);
+    return user;
   }
 
   private person(name: string): Person {
@@ -374,7 +381,7 @@ function workspaceOf(id: string): string | null {
 function workspaceProblem(error: LinearError): string | null {
   switch (error.code) {
     case 'ambiguous_team_key':
-      return 'That team key is in more than one Linear workspace. Use WORKSPACE:KEY, for example IT:OPS, as list_teams shows.';
+      return 'That team key or issue identifier is in more than one Linear workspace. Use WORKSPACE:KEY (for example IT:OPS) for a team, or WORKSPACE:IDENT (for example IT:OPS-12) for an issue.';
     case 'user_not_in_workspace':
       return 'That person is not in the Linear workspace that owns that issue or team.';
     case 'unknown_workspace':

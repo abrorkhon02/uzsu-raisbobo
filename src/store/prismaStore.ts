@@ -157,7 +157,7 @@ export class PrismaStore implements Store {
 
   async claimJobRun(key: string, at: Date): Promise<boolean> {
     try {
-      await this.prisma.jobRun.create({ data: { key, claimedAt: at } });
+      await this.prisma.jobRun.create({ data: { key, status: 'running', claimedAt: at } });
       return true;
     } catch (error) {
       // The primary key makes the insert the claim: a second writer loses.
@@ -166,17 +166,30 @@ export class PrismaStore implements Store {
     }
   }
 
+  async retryJobRun(key: string, at: Date): Promise<boolean> {
+    const result = await this.prisma.jobRun.updateMany({
+      where: { key, status: 'failed' },
+      data: { status: 'running', claimedAt: at },
+    });
+    return result.count === 1;
+  }
+
   async finishJobRun(key: string, at: Date): Promise<void> {
-    await this.prisma.jobRun.updateMany({ where: { key }, data: { finishedAt: at } });
+    await this.prisma.jobRun.updateMany({
+      where: { key, status: 'running' },
+      data: { status: 'finished', finishedAt: at },
+    });
   }
 
-  async releaseJobRun(key: string): Promise<void> {
-    // A finished run is the once-per-run guarantee and stays.
-    await this.prisma.jobRun.deleteMany({ where: { key, finishedAt: null } });
+  async failJobRun(key: string): Promise<void> {
+    await this.prisma.jobRun.updateMany({
+      where: { key, status: 'running' },
+      data: { status: 'failed' },
+    });
   }
 
-  async releaseUnfinishedJobRuns(): Promise<number> {
-    const result = await this.prisma.jobRun.deleteMany({ where: { finishedAt: null } });
+  async releaseInterruptedJobRuns(): Promise<number> {
+    const result = await this.prisma.jobRun.deleteMany({ where: { status: 'running' } });
     return result.count;
   }
 

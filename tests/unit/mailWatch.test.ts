@@ -50,6 +50,8 @@ function setup(options: {
   monthlyBudgetUsd?: number;
   /** Telegram ids the live access check refuses (left Superheroes). */
   refused?: number[];
+  /** Telegram ids whose membership lookup fails (Superheroes unreachable). */
+  unknown?: number[];
 }) {
   const store = new MemoryStore();
   const model = new ScriptedModel();
@@ -67,11 +69,14 @@ function setup(options: {
   const now = { value: options.now };
   const mailboxes = options.mailboxes ?? [IT, HR];
   const refused = new Set(options.refused ?? []);
+  const unknown = new Set(options.unknown ?? []);
   const access = new MailAccess({
     mailboxes,
     access: {
       allowedPerson: (id: number) =>
         Promise.resolve(refused.has(id) ? null : { name: `Person ${id}`, telegramId: id, linearEmail: `p${id}@example.org` }),
+      status: (id: number) =>
+        Promise.resolve(refused.has(id) ? 'denied' : unknown.has(id) ? 'unknown' : 'allowed'),
     },
   });
   const watch: MailWatchOptions = {
@@ -240,7 +245,29 @@ describe('the mail watch', () => {
     expect(sent.map((entry) => entry.chatId)).toEqual([7001, GROUP]);
   });
 
-  it('keeps a failed slot claim open, so a later tick in the same hour retries it', async () => {
+  it('never resends a delivered summary when recording the finished run fails', async () => {
+    const clients = new Map<string, MailClient>([['IT', itClient()]]);
+    const { watch, store, model, sent, now } = setup({ now: MORNING, clients, mailboxes: [IT] });
+    model.repeat(text('Amina booked the hall.'));
+    const finish = store.finishJobRun.bind(store);
+    let failFinish = true;
+    store.finishJobRun = (key: string, at: Date) => {
+      if (failFinish) {
+        failFinish = false;
+        return Promise.reject(new Error('db down'));
+      }
+      return finish(key, at);
+    };
+
+    await runMailWatchTick(watch);
+    expect(sent).toHaveLength(2); // the reader and IT's topic
+    now.value = new Date(MORNING.getTime() + 5 * 60 * 1000);
+    await runMailWatchTick(watch);
+    expect(sent).toHaveLength(2);
+    expect(model.requests).toHaveLength(1);
+  });
+
+  it('marks a failed slot claimed as failed, so a later tick in the same hour retries it', async () => {
     let calls = 0;
     const client = itClient({
       listSince: () => {
@@ -253,15 +280,46 @@ describe('the mail watch', () => {
     watch.mailboxes = [IT];
 
     await runMailWatchTick(watch);
-    expect(store.jobRuns.get('mail:2026-11-08@07:IT')?.finishedAt).toBeNull();
+    expect(store.jobRuns.get('mail:2026-11-08@07:IT')?.status).toBe('failed');
     expect(await store.getMailCursor('IT')).toBeNull();
 
     await runMailWatchTick(watch);
-    expect(store.jobRuns.get('mail:2026-11-08@07:IT')?.finishedAt).not.toBeNull();
+    expect(store.jobRuns.get('mail:2026-11-08@07:IT')?.status).toBe('finished');
     expect(calls).toBe(2);
   });
 
-  it('retries a failed mailbox only inside its slot hour, and reads both mailboxes again in the evening', async () => {
+  it('never skips a reader whose membership lookup failed: the mailbox fails and retries, no fetch and no cursor move', async () => {
+    const client = itClient();
+    let lookups = 0;
+    const { watch, store, sent, model } = setup({ now: MORNING, clients: new Map([['IT', client]]) });
+    watch.mailboxes = [IT];
+    model.script(text('Amina booked the hall.'));
+    const realReaderStatus = watch.access.readerStatus.bind(watch.access);
+    watch.access = {
+      mailboxesFor: watch.access.mailboxesFor.bind(watch.access),
+      readerStatus: async (id: number) => {
+        lookups += 1;
+        // The first lookup fails, the retry in the same hour succeeds.
+        return lookups === 1 ? 'unknown' : realReaderStatus(id);
+      },
+    };
+
+    await runMailWatchTick(watch);
+
+    expect(client.listSinceCalls).toEqual([]);
+    expect(client.fetchTextsCalls).toEqual([]);
+    expect(await store.getMailCursor('IT')).toBeNull();
+    expect(sent).toEqual([]);
+    expect(store.jobRuns.get('mail:2026-11-08@07:IT')?.status).toBe('failed');
+
+    await runMailWatchTick(watch);
+
+    expect(client.listSinceCalls).toHaveLength(1);
+    expect(await store.getMailCursor('IT')).toEqual({ uidValidity: 5n, lastUid: 10n });
+    expect(store.jobRuns.get('mail:2026-11-08@07:IT')?.status).toBe('finished');
+  });
+
+  it('retries a failed mailbox only inside its slot hour, through a restart, and reads both mailboxes again in the evening', async () => {
     let itCalls = 0;
     const it = itClient({
       listSince: () => {
@@ -276,19 +334,27 @@ describe('the mail watch', () => {
     const { watch, store, model, now } = setup({ now: MORNING, clients });
     model.repeat(text('Amina booked the hall.'));
 
-    // 07:00: the IT claim stays open for a retry, the HR claim is finished.
+    // 07:00: the IT claim becomes failed for a retry, the HR claim is finished.
     now.value = new Date('2026-11-08T06:00:00.000Z');
     expect(await runMailWatchTick(watch)).toBe(true);
-    expect(store.jobRuns.get('mail:2026-11-08@07:IT')?.finishedAt).toBeNull();
-    expect(store.jobRuns.get('mail:2026-11-08@07:HR')?.finishedAt).not.toBeNull();
+    expect(store.jobRuns.get('mail:2026-11-08@07:IT')?.status).toBe('failed');
+    expect(store.jobRuns.get('mail:2026-11-08@07:HR')?.status).toBe('finished');
     now.value = new Date('2026-11-08T06:05:00.000Z');
     expect(await runMailWatchTick(watch)).toBe(true);
     expect(itCalls).toBe(2);
-    expect(store.jobRuns.has('mail:2026-11-08@07:IT')).toBe(true);
+    expect(store.jobRuns.get('mail:2026-11-08@07:IT')?.status).toBe('finished');
 
     // The healthy mailbox read once in the morning; an 08:00 tick retries nothing.
     expect(hr.listSinceCalls).toHaveLength(1);
     now.value = new Date('2026-11-08T07:00:00.000Z');
+    expect(await runMailWatchTick(watch)).toBe(false);
+    expect(itCalls).toBe(2);
+    expect(hr.listSinceCalls).toHaveLength(1);
+
+    // A restart at 08:10 deletes only interrupted running rows, so the 07
+    // slot still does not rerun.
+    await store.releaseInterruptedJobRuns();
+    now.value = new Date('2026-11-08T07:10:00.000Z');
     expect(await runMailWatchTick(watch)).toBe(false);
     expect(itCalls).toBe(2);
     expect(hr.listSinceCalls).toHaveLength(1);
@@ -298,6 +364,28 @@ describe('the mail watch', () => {
     expect(await runMailWatchTick(watch)).toBe(true);
     expect(itCalls).toBe(3);
     expect(hr.listSinceCalls).toHaveLength(2);
+  });
+
+  it('does not rerun a failed slot after its hour, even after a restart', async () => {
+    let itCalls = 0;
+    const it = itClient({
+      listSince: () => {
+        itCalls += 1;
+        return Promise.reject(new Error('mailbox down'));
+      },
+    });
+    const { watch, store, now } = setup({ now: MORNING, clients: new Map([['IT', it]]) });
+    watch.mailboxes = [IT];
+
+    now.value = new Date('2026-11-08T06:00:00.000Z');
+    await runMailWatchTick(watch);
+    expect(store.jobRuns.get('mail:2026-11-08@07:IT')?.status).toBe('failed');
+
+    now.value = new Date('2026-11-08T07:10:00.000Z');
+    await store.releaseInterruptedJobRuns();
+    expect(await runMailWatchTick(watch)).toBe(false);
+    expect(itCalls).toBe(1);
+    expect(store.jobRuns.get('mail:2026-11-08@07:IT')?.status).toBe('failed');
   });
 
   it('skips a mailbox whose only reader left Superheroes: no body, no model, cursor moves', async () => {

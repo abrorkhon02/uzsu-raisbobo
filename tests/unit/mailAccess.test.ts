@@ -11,11 +11,14 @@ const PRIVATE = { id: 7001, type: 'private' };
 const GROUP = { id: -1001000000777, type: 'supergroup' };
 
 /** The bot's access check, stubbed: only the listed people are allowed right now. */
-const access = (allowed: number[]) => ({
+const access = (allowed: number[], unknown: number[] = []) => ({
   allowedPerson: (id: number): Promise<Person | null> => Promise.resolve(allowed.includes(id) ? { ...AMINA, telegramId: id } : null),
+  status: (id: number): Promise<'allowed' | 'denied' | 'unknown'> =>
+    Promise.resolve(unknown.includes(id) ? 'unknown' : allowed.includes(id) ? 'allowed' : 'denied'),
 });
 
-const rule = (allowed: number[], mailboxes = [IT, HR]) => new MailAccess({ access: access(allowed), mailboxes });
+const rule = (allowed: number[], mailboxes = [IT, HR], unknown: number[] = []) =>
+  new MailAccess({ access: access(allowed, unknown), mailboxes });
 
 describe('the mail access rule', () => {
   it('allows a reader in the private chat with that reader', async () => {
@@ -45,5 +48,21 @@ describe('the mail access rule', () => {
 
   it('returns nothing when no mailbox is configured', async () => {
     expect(await new MailAccess({ access: access([7001]), mailboxes: [] }).mailboxesFor(7001, PRIVATE)).toEqual([]);
+  });
+
+  it('fails closed for the interactive paths when the membership lookup is unknown', async () => {
+    expect(await rule([], [IT], [7001]).mailboxesFor(7001, PRIVATE)).toEqual([]);
+  });
+});
+
+describe('the reader status of the watch', () => {
+  it('tells a failed membership lookup apart from a refusal', async () => {
+    expect(await rule([7001]).readerStatus(7001)).toBe('allowed');
+    expect(await rule([]).readerStatus(7001)).toBe('denied');
+    expect(await rule([], [IT], [7001]).readerStatus(7001)).toBe('unknown');
+  });
+
+  it('is denied for someone no mailbox lists as a reader, without a membership lookup', async () => {
+    expect(await rule([], [IT]).readerStatus(7002)).toBe('denied');
   });
 });

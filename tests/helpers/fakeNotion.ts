@@ -13,10 +13,20 @@ export class FakeNotion implements NotionClient {
   readonly reads: string[] = [];
   /** When set, listing fails with it. */
   listError: Error | null = null;
+  /** Ids whose root-children probe rejects with this exact error. */
+  readonly probeErrors = new Map<string, Error>();
+  /** Every root-children probe, in order. */
+  readonly probes: string[] = [];
 
   listPages(): Promise<NotionPageSummary[]> {
     if (this.listError) return Promise.reject(this.listError);
     return Promise.resolve(this.pages.map((page) => ({ ...page })));
+  }
+
+  probePage(id: string): Promise<void> {
+    this.probes.push(id);
+    const mapped = this.probeErrors.get(id);
+    return mapped ? Promise.reject(mapped) : Promise.resolve();
   }
 
   pageText(id: string): Promise<string> {

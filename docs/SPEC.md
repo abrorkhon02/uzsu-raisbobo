@@ -149,15 +149,21 @@ again." Comments RaisBobo writes start with "RaisBobo, for
 
 RaisBobo can serve several Linear workspaces, one API key each. Issue, team
 and state ids are merged behind one client with the workspace label as a
-prefix; assignees are matched by email across workspaces, and an identifier
-works only when exactly one configured workspace owns its team key. A team
-key shared by two workspaces is refused with both qualified choices
-(`IT:OPS` or `OPS:OPS`), never resolved to the first match. An unscoped issue
-list interleaves the workspaces round-robin before cutting to the limit, so a
-large workspace cannot crowd the others out. A proposed assignee must be an
-active user of the target workspace before the confirmation card is posted;
-a team, user or id error from the composite client comes back as a specific
-`is_error` result rather than a generic failure.
+prefix; assignees are matched by email across workspaces. A bare team key or
+identifier works only when exactly one configured workspace owns it; the model
+can always qualify one as `WORKSPACE:KEY` (`IT:OPS`) or `WORKSPACE:IDENT`
+(`IT:OPS-12`), in any case. A prefix counts only when it names a configured
+workspace label; any other string is the whole key or name. An exact team key
+match wins over name matches, and a key shared by two workspaces is refused
+with both qualified choices, never resolved to the first match. Issue results
+name their `workspace`, so a qualified identifier is a round trip. An unscoped
+issue list interleaves the workspaces round-robin before cutting to the limit,
+so a large workspace cannot crowd the others out. A proposed assignee is
+resolved inside the target workspace and reused for the write, with no second
+lookup across every workspace; the person must be an active user there before
+the confirmation card is posted. A team, user or id error from the composite
+client comes back as a specific `is_error` result rather than a generic
+failure.
 
 ## Prompt injection
 
@@ -185,14 +191,16 @@ Prisma models (no message content anywhere):
 - `KnowledgePage`: Notion page id (primary key), title, url, rendered text,
   Notion's last edit time and the last read time. The source of the search
   index.
-- `JobRun`: a claim key (primary key), the instant it was claimed and the
-  instant it finished (`null` while running). One table for every scheduled
-  job; the key names the job: `brief:<date>`, `knowledge:<date>`, or
-  `mail:<date>@<HH>:<LABEL>`. Inserting the key is the claim, so two
-  processes cannot run the same unit. A finished row stays as a tombstone; a
-  failed run leaves its row unfinished, and the job releases only unfinished
-  rows. At startup every unfinished row is cleared before timers start, so a
-  crash never blocks the next run.
+- `JobRun`: a claim key (primary key), a status (`running`, `failed` or
+  `finished`), the instant it was claimed and the instant it finished (`null`
+  until then). One table for every scheduled job; the key names the job:
+  `brief:<date>`, `knowledge:<date>`, or `mail:<date>@<HH>:<LABEL>`. A key is
+  absent, `running`, `failed` or `finished`, and only four transitions exist:
+  an insert makes it `running`; one conditional update moves `failed` back to
+  `running` (the same-day retry, true for exactly one caller); one update moves
+  `running` to `finished`; one moves `running` to `failed`. Nothing else moves
+  a row. At startup every `running` row is deleted before timers start, so a
+  crash never blocks the next run, while `failed` and `finished` rows stay.
 - `MailCursor`: mailbox label (primary key), IMAP `UIDVALIDITY` and the last uid
   read, so the next watch run continues where the last one stopped.
 
@@ -241,11 +249,14 @@ without configuration says "GitHub: not configured". The message is plain text,
 split at 4096 characters. Logs carry `brief_sent` with counts, or `brief_failed`
 with the error class.
 
-The job ticks every 5 minutes: at or after `BRIEF_HOUR`, if `JobRun` has no
-`brief:<date>` claim for today's Berlin date, it claims the date, builds and
-sends. A failed send releases the unfinished claim so a later tick retries; a
-restart after the hour fills a brief that was missed. There is no make-up for
-earlier days.
+The job ticks every 5 minutes, the first tick at startup: at or after
+`BRIEF_HOUR`, an absent `brief:<date>` claim for today's Berlin date is
+inserted as `running`, then the brief is built and sent. A failure before or
+during the send marks the claim `failed`, so a later tick the same day retries
+it; a restart after the hour fills a brief that was missed. Once the send has
+returned, a failing write of the `finished` status only logs
+`brief_finish_failed` and leaves the claim `running`, so no tick can send the
+brief twice. There is no make-up for earlier days.
 
 ## Notion knowledge
 
@@ -258,19 +269,25 @@ Optional `NOTION_TOKEN` (unset turns everything below off). The sync runs
 from the bot, never on request: it lists every page the integration can see
 (`POST /search`, pages only, paged), reads the blocks of a page whose
 `last_edited_time` differs from the stored `editedAt`, and deletes rows of
-pages Notion no longer returns. One page failing to read keeps its old row and
-the sync continues; a page answered with 403 or 404 is withdrawn access, so
-its row is deleted. A listing that comes back empty while the table still has
-rows is treated as a broken listing, not a mass deletion: the rows stay, the
-run logs `knowledge_sync_empty` and counts as failed, so the claim is released
-and a later tick retries.
+pages Notion no longer returns. One page failing to read for another reason
+keeps its old row and the sync continues. A 403 or 404 on a page's own first
+level is withdrawn access, so its row is deleted; the same answer on a nested
+block only skips that block and keeps the page. If every page read in one run
+was refused, nothing is deleted and the run fails with
+`knowledge_sync_all_refused`, so one mistaken answer cannot empty the table. A
+listing that comes back empty while the table still has rows probes one stored
+page's own first level: a 403 or 404 there proves access is gone, deletes every
+row and finishes the run, while any other answer keeps the rows, logs
+`knowledge_sync_empty` and fails the run.
 `NOTION_SYNC_HOUR` (0 to 23, default 3) is the Berlin hour at or after which
-the daily run starts: a job ticks every 10 minutes and claims today's Berlin
-date as `knowledge:<date>` in `JobRun`, released on failure, so a restart
-never repeats a finished sync. A start with an empty pages table runs one
-sync at once, whatever the hour, in the background after the bot starts
-answering. Logs carry `knowledge_sync` with the listed, read, unchanged,
-deleted and failed counts only, never a title or page text.
+the daily run starts: a job ticks every 10 minutes, the first tick at startup,
+and claims today's Berlin date as `knowledge:<date>` in `JobRun`. A failure
+marks the claim `failed`, so a later tick the same day retries it; the search
+index is reloaded from the table before the run is marked `finished`, so a
+deleted page is gone from search at once. A start with an empty pages table
+runs one sync at once, whatever the hour, in the background before polling
+begins. Logs carry `knowledge_sync` with the listed, read, unchanged, deleted
+and failed counts only, never a title or page text.
 
 Blocks render to plain text: paragraph, heading 1 to 3, bulleted and numbered
 list items, to_do (`[ ]` or `[x]`), toggle, quote, callout and code take their
@@ -346,10 +363,14 @@ the mailbox label and the error class only.
 sets the runs. A job ticks every 5 minutes and claims each mailbox of each slot
 with its own key, `mail:<date>@<HH>:<LABEL>`, in `JobRun`, so a healthy mailbox
 runs once per slot and one failing mailbox never blocks the others. A failed
-mailbox leaves its claim unfinished: a later tick inside the same Berlin hour
-releases and retries it, and after that hour it is not retried. A slot whose
-hour has passed and whose mailbox was never claimed runs at once, so a late
-restart fills it. `MailCursor` keeps `uidValidity` and the last uid per label:
+mailbox marks its claim `failed`: a later tick inside the same Berlin hour
+retries it with one conditional update, and after that hour the failed row
+stays and blocks the slot, so a failed slot is never caught up. A slot whose
+hour has passed and whose mailbox was never claimed is claimed once, so a late
+restart fills it. A reader whose membership lookup failed rather than being
+refused fails the whole mailbox attempt before any fetch and before the cursor
+moves, and the same hour retries it; the interactive mail tools keep failing
+closed on the same lookup. `MailCursor` keeps `uidValidity` and the last uid per label:
 the first run reads the last 24 hours, and a changed `uidValidity` resets to
 the last 24 hours too. At most 100 messages are read per mailbox per run.
 

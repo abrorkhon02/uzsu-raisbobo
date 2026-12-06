@@ -30,6 +30,12 @@ export interface NotionClient {
   listPages(): Promise<NotionPageSummary[]>;
   /** The page's blocks rendered to plain text, cut to 40,000 characters. */
   pageText(id: string): Promise<string>;
+  /**
+   * Reads only the page's own first level of children, to tell a refused
+   * page (403 or 404) from an empty listing. Throws a NotionError when the
+   * probe is refused or cannot be read.
+   */
+  probePage(id: string): Promise<void>;
 }
 
 /**

@@ -33,7 +33,10 @@ export type StateChoice = (typeof STATE_CHOICES)[number];
 const identifier = z
   .string({ error: 'identifier must be a string' })
   .trim()
-  .regex(/^[A-Za-z][A-Za-z0-9]{0,9}-\d{1,7}$/, 'identifier must look like ABC-123')
+  .regex(
+    /^(?:[A-Za-z][A-Za-z0-9]{0,9}:)?[A-Za-z][A-Za-z0-9]{0,9}-\d{1,7}$/,
+    'identifier must look like ABC-123 or WORKSPACE:ABC-123',
+  )
   .transform((value) => value.toUpperCase());
 
 const isoDate = z
@@ -143,7 +146,10 @@ export function isToolName(name: string): name is ToolName {
   return Object.prototype.hasOwnProperty.call(inputSchemas, name);
 }
 
-const identifierProperty = { type: 'string', description: 'Issue identifier such as OPS-12.' } as const;
+const identifierProperty = {
+  type: 'string',
+  description: 'Issue identifier such as OPS-12, or WORKSPACE:IDENT such as IT:OPS-12 when two workspaces share the team key.',
+} as const;
 
 const CONFIRM_NOTE =
   'Nothing changes yet: the bot posts a confirmation card and the change happens only when the person who asked presses "Do it" on it.';
@@ -159,7 +165,10 @@ export const TOOLS: Anthropic.Tool[] = [
           type: 'string',
           description: '"me" for the person asking, a person name from list_people, or "unassigned". Leave out for anyone.',
         },
-        team: { type: 'string', description: 'Team key or name from list_teams. Leave out for all teams.' },
+        team: {
+          type: 'string',
+          description: 'Team key or name from list_teams, or WORKSPACE:KEY such as IT:OPS. Leave out for all teams.',
+        },
         state: { type: 'string', enum: ['open', 'all'], description: '"open" (default) leaves out done and canceled issues.' },
         due_within_days: {
           type: 'integer',
@@ -172,7 +181,7 @@ export const TOOLS: Anthropic.Tool[] = [
   },
   {
     name: 'get_issue',
-    description: `One Linear issue with its description (cut to ${MAX_DESCRIPTION_CHARS} characters). Call this when the person names an issue.`,
+    description: `One Linear issue by identifier such as OPS-12, or WORKSPACE:IDENT such as IT:OPS-12, with its description (cut to ${MAX_DESCRIPTION_CHARS} characters). Call this when the person names an issue.`,
     input_schema: { type: 'object', properties: { identifier: identifierProperty }, required: ['identifier'] },
   },
   {
@@ -236,7 +245,7 @@ export const TOOLS: Anthropic.Tool[] = [
     input_schema: {
       type: 'object',
       properties: {
-        team: { type: 'string', description: 'Team key or name from list_teams.' },
+        team: { type: 'string', description: 'Team key or name from list_teams, or WORKSPACE:KEY such as IT:OPS.' },
         title: { type: 'string', maxLength: MAX_TITLE_CHARS },
         description: { type: 'string', maxLength: MAX_NEW_DESCRIPTION_CHARS },
         assignee: { type: 'string', description: 'A person name from list_people. Leave out for nobody.' },

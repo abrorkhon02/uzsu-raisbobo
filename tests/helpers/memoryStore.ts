@@ -108,30 +108,42 @@ export class MemoryStore implements Store {
     return Promise.resolve(this.usage.filter((u) => u.at >= since).reduce((sum, u) => sum + u.costMicroUsd, 0));
   }
 
-  /** Every job claim by key, with its finish time; null until finished. */
-  readonly jobRuns = new Map<string, { claimedAt: Date; finishedAt: Date | null }>();
+  /** Every job run by key, with its state; finishedAt is set only when finished. */
+  readonly jobRuns = new Map<string, { status: 'running' | 'failed' | 'finished'; claimedAt: Date; finishedAt: Date | null }>();
 
   claimJobRun(key: string, at: Date): Promise<boolean> {
     if (this.jobRuns.has(key)) return Promise.resolve(false);
-    this.jobRuns.set(key, { claimedAt: at, finishedAt: null });
+    this.jobRuns.set(key, { status: 'running', claimedAt: at, finishedAt: null });
+    return Promise.resolve(true);
+  }
+
+  retryJobRun(key: string, at: Date): Promise<boolean> {
+    const row = this.jobRuns.get(key);
+    if (row?.status !== 'failed') return Promise.resolve(false);
+    row.status = 'running';
+    row.claimedAt = at;
     return Promise.resolve(true);
   }
 
   finishJobRun(key: string, at: Date): Promise<void> {
     const row = this.jobRuns.get(key);
-    if (row) row.finishedAt = at;
+    if (row?.status === 'running') {
+      row.status = 'finished';
+      row.finishedAt = at;
+    }
     return Promise.resolve();
   }
 
-  releaseJobRun(key: string): Promise<void> {
-    if (this.jobRuns.get(key)?.finishedAt === null) this.jobRuns.delete(key);
+  failJobRun(key: string): Promise<void> {
+    const row = this.jobRuns.get(key);
+    if (row?.status === 'running') row.status = 'failed';
     return Promise.resolve();
   }
 
-  releaseUnfinishedJobRuns(): Promise<number> {
+  releaseInterruptedJobRuns(): Promise<number> {
     let count = 0;
     for (const [key, row] of this.jobRuns) {
-      if (row.finishedAt === null) {
+      if (row.status === 'running') {
         this.jobRuns.delete(key);
         count += 1;
       }

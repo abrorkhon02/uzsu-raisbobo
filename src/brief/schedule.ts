@@ -22,30 +22,43 @@ export interface BriefTickOptions {
 }
 
 /**
- * One tick of the daily job. Sends at most once per Berlin date: the claim is
- * the guarantee, and it is released when sending fails so a later tick can
- * try again. Returns true when a message went out.
+ * One tick of the daily job. Sends at most once per Berlin date: the row is
+ * the guarantee. An absent key is claimed, a `failed` key of the same day is
+ * retried with one conditional update, and a `running` or `finished` key is
+ * left alone. A failure before or during the send moves the claim to
+ * `failed`; once the send has returned, a failing finish is only logged and
+ * the claim stays `running`, so the next tick never sends twice. Returns
+ * true when a message went out.
  */
 export async function runBriefTick(options: BriefTickOptions): Promise<boolean> {
   const now = options.clock();
   if (berlinHour(now) < options.hour) return false;
   const date = berlinDate(now);
   const key = briefJobKey(date);
-  let claimed = false;
   try {
-    claimed = await options.store.claimJobRun(key, now);
-    if (!claimed) return false;
+    if (!(await options.store.claimJobRun(key, now)) && !(await options.store.retryJobRun(key, now))) return false;
+  } catch (error) {
+    logError(options.logger, error, 'brief_failed');
+    return false;
+  }
+  let sent = false;
+  try {
     const result = await options.build();
     await options.send(result.text);
+    sent = true;
     await options.store.finishJobRun(key, now);
     options.logger.info({ event: 'brief_sent', ...result.counts }, 'morning brief sent');
     return true;
   } catch (error) {
-    if (claimed) {
-      await options.store
-        .releaseJobRun(key)
-        .catch((releaseError: unknown) => logError(options.logger, releaseError, 'brief_failed'));
+    if (sent) {
+      // The send happened; only recording it failed. The claim stays
+      // running, so no tick repeats the brief until startup recovery.
+      logError(options.logger, error, 'brief_finish_failed');
+      return true;
     }
+    await options.store
+      .failJobRun(key)
+      .catch((failError: unknown) => logError(options.logger, failError, 'brief_failed'));
     logError(options.logger, error, 'brief_failed');
     return false;
   }

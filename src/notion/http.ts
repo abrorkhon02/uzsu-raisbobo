@@ -74,18 +74,35 @@ export class HttpNotionClient implements NotionClient {
     return blocksToText(await this.children(id, 0));
   }
 
+  async probePage(id: string): Promise<void> {
+    await this.listChildren(id);
+  }
+
   /** The blocks below `blockId`, whose own depth is `depth`, with children up to the limit. */
   private async children(blockId: string, depth: number): Promise<NotionBlockNode[]> {
     const nodes: NotionBlockNode[] = [];
+    // A refusal on the page's own first level is a refused page. Deeper it
+    // is only a block this integration cannot read: skip its children and
+    // keep the rest of the page.
     for (const block of await this.listChildren(blockId)) {
       // A child page is synced as its own page, and a child database's
       // children are not blocks of this page; expanding either duplicates
       // text or fails the whole page. The child page still renders its title.
       const expandable = block.type !== 'child_page' && block.type !== 'child_database';
       const expand = expandable && block.has_children === true && depth < MAX_BLOCK_DEPTH;
-      nodes.push({ block, children: expand ? await this.children(block.id, depth + 1) : [] });
+      nodes.push({ block, children: expand ? await this.childBlocks(block.id, depth + 1) : [] });
     }
     return nodes;
+  }
+
+  /** One nested level, skipped when Notion refuses it with 403 or 404. */
+  private async childBlocks(blockId: string, depth: number): Promise<NotionBlockNode[]> {
+    try {
+      return await this.children(blockId, depth);
+    } catch (error) {
+      if (error instanceof NotionError && (error.status === 403 || error.status === 404)) return [];
+      throw error;
+    }
   }
 
   private async listChildren(blockId: string): Promise<NotionBlock[]> {

@@ -228,6 +228,45 @@ describe('WorkspaceLinearClient', () => {
     expect(issue?.id).toBe('OPS:new-uuid-1');
   });
 
+  it('qualifies an identifier with a workspace label in any case, choosing the owner of a shared key', async () => {
+    const aTeam: LinearTeam = { id: 'a-ops', key: 'OPS', name: 'A Operations' };
+    const bTeam: LinearTeam = { id: 'b-ops', key: 'OPS', name: 'B Operations' };
+    const a = new FakeLinear({
+      teams: [aTeam],
+      states: { 'a-ops': OPS_STATES },
+      users: [],
+      issues: [anIssue(aTeam, OPS_STATES[0]!, 1, null)],
+    });
+    const b = new FakeLinear({
+      teams: [bTeam],
+      states: { 'b-ops': OPS_STATES },
+      users: [],
+      issues: [anIssue(bTeam, OPS_STATES[0]!, 2, null)],
+    });
+    const linear = new WorkspaceLinearClient([
+      { label: 'A', client: a },
+      { label: 'B', client: b },
+    ]);
+
+    const issue = await linear.getIssue('b:OPS-2');
+
+    expect(issue?.id).toBe('B:ops-uuid-2');
+    expect(b.reads).toContain('getIssue');
+    expect(a.reads).not.toContain('getIssue');
+  });
+
+  it('returns the workspace user id from findUserInWorkspace, ready to pass back as an assignee', async () => {
+    const { it, linear } = setup();
+
+    const user = await linear.findUserInWorkspace('AMINA@uzsu.example', 'IT:it-team');
+
+    expect(user).toEqual({ id: 'IT:it-amina', name: 'Amina', email: 'Amina@UzSU.example' });
+    expect(it.reads).toContain('findUserByEmail');
+
+    await linear.updateIssue('IT:it-uuid-7', { assigneeId: user!.id });
+    expect(it.mutations).toEqual([{ method: 'updateIssue', args: ['it-uuid-7', { assigneeId: 'it-amina' }] }]);
+  });
+
   it('rejects an id without a known workspace prefix', async () => {
     const { linear } = setup();
 
@@ -235,7 +274,9 @@ describe('WorkspaceLinearClient', () => {
       name: 'LinearError',
       code: 'unknown_workspace',
     });
-    await expect(linear.getIssue('NOPE:it-uuid-7')).rejects.toMatchObject({ code: 'unknown_workspace' });
+    // A prefix that names no configured workspace is not a qualification, so
+    // the whole string is an identifier and matches no issue.
+    expect(await linear.getIssue('NOPE:it-uuid-7')).toBeNull();
     await expect(linear.listTeamStates('MISSING:it-team')).rejects.toMatchObject({ code: 'unknown_workspace' });
     await expect(linear.addComment('IT:', 'hi')).rejects.toMatchObject({ code: 'unknown_workspace' });
   });

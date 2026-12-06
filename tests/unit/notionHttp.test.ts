@@ -143,6 +143,48 @@ describe('HttpNotionClient', () => {
     expect(sent.some((s) => s.url.includes('/blocks/b2/children') || s.url.includes('/blocks/b3/children'))).toBe(false);
   });
 
+  it('skips a nested block refused with 403 or 404 and keeps the rest of the page', async () => {
+    const { notion, sent } = client([
+      json({
+        results: [
+          textBlock('b1', 'paragraph', { rich_text: [{ plain_text: 'Before' }] }),
+          textBlock('b2', 'toggle', { rich_text: [{ plain_text: 'Locked' }] }, true),
+          textBlock('b3', 'paragraph', { rich_text: [{ plain_text: 'After' }] }),
+        ],
+        has_more: false,
+      }),
+      json({ object: 'error', code: 'object_not_found', message: 'gone' }, 404),
+    ]);
+
+    expect(await notion.pageText('page-1')).toBe('Before\nLocked\nAfter');
+    expect(sent.map((s) => s.url)).toContain('https://api.notion.com/v1/blocks/b2/children?page_size=100');
+  });
+
+  it('fails the page when its own first level is refused with 403 or 404', async () => {
+    const { notion } = client([json({ object: 'error', code: 'object_not_found', message: 'gone' }, 403)]);
+
+    const error = (await notion.pageText('page-1').catch((e: unknown) => e)) as NotionError;
+
+    expect(error).toBeInstanceOf(NotionError);
+    expect(error.status).toBe(403);
+  });
+
+  it('probes only the page\'s own first level', async () => {
+    const { notion, sent } = client([
+      json({ results: [textBlock('b1', 'toggle', { rich_text: [] }, true)], has_more: false }),
+    ]);
+
+    await notion.probePage('page-1');
+
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.url).toBe('https://api.notion.com/v1/blocks/page-1/children?page_size=100');
+
+    const refused = client([json({ object: 'error', code: 'object_not_found', message: 'gone' }, 404)]);
+    const error = (await refused.notion.probePage('page-1').catch((e: unknown) => e)) as NotionError;
+    expect(error).toBeInstanceOf(NotionError);
+    expect(error.status).toBe(404);
+  });
+
   it('waits out one 429 and fails on a second', async () => {
     const { notion, sleeps } = client([
       new Response('', { status: 429, headers: { 'retry-after': '2' } }),

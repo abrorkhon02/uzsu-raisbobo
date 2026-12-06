@@ -161,9 +161,9 @@ async function main(): Promise<void> {
           index: knowledgeIndex,
         });
   await prisma.$connect();
-  // No job can still be running in this process, so every claim the last
-  // process left unfinished belongs to a crash and is cleared for a retry.
-  await store.releaseUnfinishedJobRuns();
+  // No job can still be running in this process, so every `running` claim
+  // belongs to a crash and is deleted; `failed` and `finished` stay.
+  await store.releaseInterruptedJobRuns();
   if (notion !== null) {
     // The index comes from the table. An empty table is filled by one sync in
     // the background, which reloads the index itself, so a slow first sync
@@ -179,10 +179,21 @@ async function main(): Promise<void> {
 
   // Timers start only after the startup work above, so no tick races recovery.
   const stopSweep = scheduleEvery(logger, 'sweep', SWEEP_MS, () => app.sweep());
-  const stopBrief = briefTelegramId === undefined ? (): void => {} : scheduleEvery(logger, 'brief', BRIEF_INTERVAL_MS, briefTick);
-  const stopMail = mailboxes === null ? (): void => {} : scheduleEvery(logger, 'mail_watch', MAIL_WATCH_INTERVAL_MS, mailTick);
+  // Each job's first tick runs now, under the same in-flight flag as the
+  // interval ticks, so a restart still fills a missed brief or slot and a
+  // slow run makes the next interval tick a no-op.
+  const stopBrief =
+    briefTelegramId === undefined
+      ? (): void => {}
+      : scheduleEvery(logger, 'brief', BRIEF_INTERVAL_MS, briefTick, { runNow: true });
+  const stopMail =
+    mailboxes === null
+      ? (): void => {}
+      : scheduleEvery(logger, 'mail_watch', MAIL_WATCH_INTERVAL_MS, mailTick, { runNow: true });
   const stopKnowledge =
-    notion === null ? (): void => {} : scheduleEvery(logger, 'knowledge_sync', KNOWLEDGE_SYNC_INTERVAL_MS, knowledgeTick);
+    notion === null
+      ? (): void => {}
+      : scheduleEvery(logger, 'knowledge_sync', KNOWLEDGE_SYNC_INTERVAL_MS, knowledgeTick, { runNow: true });
 
   let stopping = false;
   const shutdown = (signal: string) => {
@@ -203,12 +214,6 @@ async function main(): Promise<void> {
   process.once('SIGINT', () => shutdown('SIGINT'));
   process.once('SIGTERM', () => shutdown('SIGTERM'));
 
-  // Catch-up after a restart: if today's brief was never claimed and the hour
-  // has passed, it goes out now.
-  if (briefTelegramId !== undefined) void briefTick().catch((error: unknown) => logError(logger, error, 'brief_failed'));
-  if (mailboxes !== null && mailAccess !== null) {
-    void mailTick().catch((error: unknown) => logError(logger, error, 'mail_watch_failed'));
-  }
   app.sweep().catch((error: unknown) => logError(logger, error, 'startup_sweep_failed'));
   logger.info(
     {

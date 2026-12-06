@@ -96,22 +96,25 @@ export interface Store {
   /** Sum of `costMicroUsd` of the usage recorded at or after `since`. */
   costSince(since: Date): Promise<number>;
   /**
-   * Claims a job run by inserting its key; false when the key was already
-   * claimed (another tick, or a second process).
+   * Absent -> running: inserts the key. False when any row already exists
+   * (another tick, a second process, a failed run, or a finished one).
    */
   claimJobRun(key: string, at: Date): Promise<boolean>;
-  /** Marks a claimed job run as finished, so it is no longer cut off. */
+  /**
+   * Failed -> running: one conditional update, so exactly one of several
+   * callers wins. False when the key is absent, running or finished.
+   */
+  retryJobRun(key: string, at: Date): Promise<boolean>;
+  /** Running -> finished: the once-per-run guarantee, kept until the row is purged. */
   finishJobRun(key: string, at: Date): Promise<void>;
+  /** Running -> failed: a later tick of the same slot or day may retry it. */
+  failJobRun(key: string): Promise<void>;
   /**
-   * Drops an unfinished claim, so a later tick retries. A finished run is
-   * kept: its key is the once-per-run guarantee.
+   * Deletes every `running` row, and only those. At startup nothing is
+   * running, so such a row was cut off by the last stop; `failed` and
+   * `finished` rows are state and stay. Returns the count.
    */
-  releaseJobRun(key: string): Promise<void>;
-  /**
-   * Deletes every unfinished claim. At startup nothing is running, so an
-   * unfinished claim was cut off by the last stop. Returns the count.
-   */
-  releaseUnfinishedJobRuns(): Promise<number>;
+  releaseInterruptedJobRuns(): Promise<number>;
   /** Every synced knowledge page, for the search index. */
   listKnowledgePages(): Promise<KnowledgePage[]>;
   /** Inserts or replaces one page and its text. */

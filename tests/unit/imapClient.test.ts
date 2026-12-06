@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { ImapMailClient } from '../../src/mail/client';
+import { ImapMailClient, MAIL_BODY_CHUNK_SIZE } from '../../src/mail/client';
 
 // The IMAP client is exercised against a scripted imapflow module: no socket
 // is opened, and every connect, lock, fetch and search is recorded.
@@ -30,7 +30,10 @@ const mock = vi.hoisted(() => {
     mailbox: { uidValidity: 5n, uidNext: 101 },
     search: (_criteria: unknown): number[] => [],
     fetch: (_range: unknown): MockMessage[] => [],
+    hang: (_range: unknown): boolean => false,
     fetchOne: (_range: unknown): MockMessage | null => null,
+    /** When set, fetchOne rejects with it after beforeFetchOne ran. */
+    fetchOneError: null as Error | null,
     beforeFetchOne: null as ((client: Emitter) => Promise<void>) | null,
     reset(): void {
       state.connectCalls = 0;
@@ -44,7 +47,9 @@ const mock = vi.hoisted(() => {
       state.mailbox = { uidValidity: 5n, uidNext: 101 };
       state.search = () => [];
       state.fetch = () => [];
+      state.hang = () => false;
       state.fetchOne = () => null;
+      state.fetchOneError = null;
       state.beforeFetchOne = null;
     },
   };
@@ -74,6 +79,8 @@ vi.mock('imapflow', async () => {
 
     async *fetch(range: unknown, query: unknown, options?: unknown): AsyncGenerator<MockMessage> {
       mock.fetchCalls.push({ range, query, options });
+      // A hung chunk never yields and never settles, as a slow server does.
+      if (mock.hang(range)) await new Promise<void>(() => {});
       for (const message of mock.fetch(range)) {
         await Promise.resolve();
         yield message;
@@ -90,6 +97,7 @@ vi.mock('imapflow', async () => {
       mock.errorListeners = this.listenerCount('error');
       const result = mock.fetchOne(range);
       if (mock.beforeFetchOne) await mock.beforeFetchOne(this);
+      if (mock.fetchOneError) throw mock.fetchOneError;
       return result;
     }
 
@@ -192,5 +200,61 @@ describe('the IMAP client', () => {
     expect(texts.get(1)?.text).toBe('Message 1');
     expect(texts.get(2)?.text).toBe('Message 2');
     expect(texts.get(3)?.text).toBe('Message 3');
+  });
+
+  it('gives every chunk of twenty uids its own deadline and keeps the other chunks', async () => {
+    vi.useFakeTimers();
+    try {
+      const uids = Array.from({ length: 45 }, (_, index) => index + 1);
+      mock.mailbox = { uidValidity: 5n, uidNext: 46 };
+      mock.fetch = (range) => (Array.isArray(range) ? range.map(source) : []);
+      // The middle chunk hangs past its deadline.
+      mock.hang = (range) => Array.isArray(range) && range[0] === MAIL_BODY_CHUNK_SIZE + 1;
+
+      const pending = client().fetchTexts(uids);
+      // The hung chunk is given its full deadline; every timer that follows
+      // (the third chunk's and the logout's) resolves at once.
+      await vi.runAllTimersAsync();
+      const texts = await pending;
+
+      expect(mock.connectCalls).toBe(1);
+      expect(mock.fetchCalls.map((call) => call.range)).toEqual([
+        uids.slice(0, 20),
+        uids.slice(20, 40),
+        uids.slice(40, 45),
+      ]);
+      expect(texts.get(1)?.text).toBe('Message 1');
+      expect(texts.get(20)?.text).toBe('Message 20');
+      expect(texts.get(21)).toBeNull();
+      expect(texts.get(40)).toBeNull();
+      expect(texts.get(41)?.text).toBe('Message 41');
+      expect(texts.get(45)?.text).toBe('Message 45');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('does not leave an unhandled rejection when the error event wins the race', async () => {
+    const socket = Object.assign(new Error('socket reset'), { name: 'SocketError' });
+    mock.fetchOneError = new Error('late failure');
+    mock.beforeFetchOne = async (emitter) => {
+      emitter.emit('error', socket);
+      // The abandoned read rejects after the guard already won.
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    };
+    const unhandled: unknown[] = [];
+    const listener = (error: unknown): void => {
+      unhandled.push(error);
+    };
+    process.on('unhandledRejection', listener);
+    try {
+      const error = await client().fetchText(1).catch((caught: unknown) => caught);
+
+      expect(error).toMatchObject({ name: 'MailError', label: 'IT', errorClass: 'SocketError' });
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off('unhandledRejection', listener);
+    }
   });
 });

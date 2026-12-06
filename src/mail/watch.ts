@@ -34,7 +34,7 @@ export interface MailWatchOptions {
   groupChatId: number;
   clientFor: (mailbox: Mailbox) => MailClient;
   /** The one mail access rule; a reader gets a summary only while it lets them read this mailbox. */
-  access: Pick<MailAccess, 'mailboxesFor'>;
+  access: Pick<MailAccess, 'mailboxesFor' | 'readerStatus'>;
   send: (chatId: number, threadId: number | undefined, text: string) => Promise<void>;
   /** The Berlin hours the watch runs at; defaults to 7 and 18. */
   hours?: readonly number[];
@@ -52,10 +52,12 @@ export function mailJobKey(date: string, hour: number, label: string): string {
 
 /**
  * One tick of the scheduled job. Each mailbox of each slot whose hour has
- * arrived runs once: its own claim is the guarantee. A mailbox that fails
- * leaves its claim unfinished, so a later tick of the same hour retries it;
- * once the hour has passed an unfinished claim is not retried. A slot whose
- * hour has passed and whose mailbox was never claimed is filled at once.
+ * arrived runs once: its own row is the guarantee. An absent key is claimed;
+ * inside the slot's own hour a `failed` key is retried; a `running` or
+ * `finished` key is never touched. Once the hour has passed, a `failed` key
+ * blocks the slot: there is no catch-up of a failed run. An absent key whose
+ * hour has passed is still claimed once, which is the catch-up after a
+ * restart.
  */
 export async function runMailWatchTick(options: MailWatchOptions): Promise<boolean> {
   const now = options.clock();
@@ -65,21 +67,31 @@ export async function runMailWatchTick(options: MailWatchOptions): Promise<boole
   let ran = false;
   for (const slotHour of hours) {
     if (slotHour > hour) continue;
-    // A failure in this same hour may be retried; releaseJobRun keeps a
-    // finished (successful) claim, so a retry never repeats a summary.
+    // A failure in this same hour may be retried; after the hour a failed
+    // row stays and blocks the slot.
     const retryable = slotHour === hour;
     for (const mailbox of options.mailboxes) {
       const key = mailJobKey(date, slotHour, mailbox.label);
       try {
-        if (retryable) await options.store.releaseJobRun(key);
-        if (!(await options.store.claimJobRun(key, now))) continue;
+        const claimed = (await options.store.claimJobRun(key, now)) || (retryable && (await options.store.retryJobRun(key, now)));
+        if (!claimed) continue;
         ran = true;
+        let done = false;
         try {
           await watchMailbox(options, mailbox, now);
+          done = true;
           await options.store.finishJobRun(key, now);
         } catch (error) {
-          // The claim stays unfinished: the same hour releases and retries
-          // it, a later slot leaves it alone.
+          if (done) {
+            // The summary already went out: the claim stays running, so no
+            // tick repeats it; startup recovery clears it.
+            logError(options.logger, error, 'mail_watch_finish_failed');
+            continue;
+          }
+          // failed, so the same hour retries it and a later slot leaves it.
+          await options.store
+            .failJobRun(key)
+            .catch((failError: unknown) => logError(options.logger, failError, 'mail_watch_failed'));
           options.logger.error(
             { event: 'mail_watch_mailbox_failed', label: mailbox.label, err: errorSummary(error) },
             'mailbox watch failed',
@@ -94,6 +106,14 @@ export async function runMailWatchTick(options: MailWatchOptions): Promise<boole
 }
 
 async function watchMailbox(options: MailWatchOptions, mailbox: Mailbox, now: Date): Promise<void> {
+  // A membership lookup that failed is not a refusal: fail this mailbox for
+  // this attempt, before any fetch and any cursor move, so the same hour
+  // retries it rather than skipping a reader who may still be allowed.
+  for (const reader of mailbox.readers) {
+    if ((await options.access.readerStatus(reader)) === 'unknown') {
+      throw new Error('mail_reader_access_unknown');
+    }
+  }
   // Who may receive this run decides whether a body is read at all. A
   // private-by-default mailbox with no reader left and no group topic is
   // skipped: envelopes only, the cursor moves, no mail text and no model call.

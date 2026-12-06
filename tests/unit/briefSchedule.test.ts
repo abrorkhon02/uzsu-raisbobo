@@ -1,3 +1,4 @@
+import { Writable } from 'node:stream';
 import { describe, expect, it } from 'vitest';
 import { runBriefTick } from '../../src/brief/schedule';
 import type { BriefResult } from '../../src/brief/types';
@@ -59,16 +60,60 @@ describe('the daily brief job', () => {
     expect(sent).toHaveLength(1);
   });
 
-  it('releases the claim when sending fails, and retries on the next tick', async () => {
+  it('marks the claim failed when sending fails, and retries on the next tick', async () => {
     const { store, state, sent, tick } = setup(new Date('2026-11-08T07:00:00.000Z'));
 
     state.failNextSend = true;
     expect(await tick()).toBe(false);
     expect(sent).toEqual([]);
-    expect(store.jobRuns.has('brief:2026-11-08')).toBe(false);
+    expect(store.jobRuns.get('brief:2026-11-08')?.status).toBe('failed');
 
     expect(await tick()).toBe(true);
     expect(sent).toEqual(['brief']);
+    expect(store.jobRuns.get('brief:2026-11-08')?.status).toBe('finished');
+  });
+
+  it('never sends twice when the send succeeds and recording it throws', async () => {
+    const store = new MemoryStore();
+    const sent: string[] = [];
+    const finish = store.finishJobRun.bind(store);
+    let finishFails = true;
+    store.finishJobRun = async (key: string, at: Date): Promise<void> => {
+      if (finishFails) throw new Error('database down');
+      await finish(key, at);
+    };
+    const logs: string[] = [];
+    const logger = createLogger(
+      'trace',
+      new Writable({
+        write(chunk: Buffer, _encoding: BufferEncoding, callback: (error?: Error | null) => void) {
+          logs.push(chunk.toString());
+          callback();
+        },
+      }),
+    );
+    const tickAt = async (now: Date): Promise<boolean> =>
+      runBriefTick({
+        store,
+        clock: () => now,
+        logger,
+        hour: 8,
+        build: () => Promise.resolve(RESULT),
+        send: (text) => {
+          sent.push(text);
+          return Promise.resolve();
+        },
+      });
+
+    expect(await tickAt(new Date('2026-11-08T07:00:00.000Z'))).toBe(true);
+    expect(sent).toEqual(['brief']);
+    expect(store.jobRuns.get('brief:2026-11-08')?.status).toBe('running');
+    expect(logs.join('')).toContain('brief_finish_failed');
+
+    finishFails = false;
+    expect(await tickAt(new Date('2026-11-08T07:05:00.000Z'))).toBe(false);
+    expect(sent).toEqual(['brief']);
+    expect(store.jobRuns.get('brief:2026-11-08')?.status).toBe('running');
   });
 
   it('sends again on a new Berlin day', async () => {

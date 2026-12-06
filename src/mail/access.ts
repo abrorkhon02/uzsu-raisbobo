@@ -1,4 +1,4 @@
-import type { Access } from '../access';
+import type { Access, AccessStatus } from '../access';
 import type { Mailbox } from './config';
 
 // The one rule every mail path uses: a person reaches a mailbox only in the
@@ -14,7 +14,7 @@ export interface MailChat {
 
 export interface MailAccessOptions {
   /** The bot's access check: people.json plus live Superheroes membership. */
-  access: Pick<Access, 'allowedPerson'>;
+  access: Pick<Access, 'allowedPerson' | 'status'>;
   mailboxes: readonly Mailbox[];
 }
 
@@ -28,5 +28,15 @@ export class MailAccess {
     if (candidates.length === 0) return [];
     const person = await this.options.access.allowedPerson(askerId);
     return person === null ? [] : candidates;
+  }
+
+  /**
+   * Whether a reader may read at all right now. `unknown` is a failed
+   * membership lookup: the interactive paths fail closed, while the watch
+   * must tell it apart from `denied` and retry later instead of skipping.
+   */
+  async readerStatus(askerId: number): Promise<AccessStatus> {
+    if (!this.options.mailboxes.some((mailbox) => mailbox.readers.includes(askerId))) return 'denied';
+    return this.options.access.status(askerId);
   }
 }

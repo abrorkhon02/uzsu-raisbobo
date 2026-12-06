@@ -47,7 +47,8 @@ interface TeamEntry {
  */
 export class WorkspaceLinearClient implements LinearClient {
   private readonly workspaces: WorkspaceEntry[];
-  private readonly byLabel = new Map<string, WorkspaceEntry>();
+  /** Case-insensitive label lookup: a WORKSPACE: prefix may be typed in any case. */
+  private readonly byLabelLower = new Map<string, WorkspaceEntry>();
   private readonly now: () => number;
   private readonly assigneeCache = new Map<string, { at: number; user: LinearUser | null }>();
   private teamIndex: { at: number; entries: TeamEntry[] } | null = null;
@@ -57,10 +58,12 @@ export class WorkspaceLinearClient implements LinearClient {
     const sorted = [...workspaces].sort((a, b) => (a.label < b.label ? -1 : a.label > b.label ? 1 : 0));
     for (const workspace of sorted) {
       if (workspace.label.length === 0) throw new Error('a Linear workspace label is required');
-      if (this.byLabel.has(workspace.label)) {
+      // A prefix is recognised case-insensitively, so labels differing only
+      // by case would be ambiguous.
+      if (this.byLabelLower.has(workspace.label.toLowerCase())) {
         throw new Error(`duplicate Linear workspace label ${workspace.label}`);
       }
-      this.byLabel.set(workspace.label, workspace);
+      this.byLabelLower.set(workspace.label.toLowerCase(), workspace);
     }
     this.workspaces = sorted;
     this.now = options.now ?? Date.now;
@@ -82,12 +85,18 @@ export class WorkspaceLinearClient implements LinearClient {
 
   async findUserInWorkspace(email: string, teamId: string): Promise<LinearUser | null> {
     const target = this.decode(teamId);
-    return this.resolveEmail(target.workspace, email);
+    const user = await this.resolveEmail(target.workspace, email);
+    // Prefixed, so the caller can pass it straight back as an assignee id;
+    // the write then checks it belongs to the same workspace.
+    return user === null ? null : { ...user, id: prefixId(target.workspace.label, user.id) };
   }
 
   async getIssue(idOrIdentifier: string): Promise<LinearIssue | null> {
-    const direct = this.directId(idOrIdentifier);
-    if (direct) {
+    // WORKSPACE:IDENT qualifies only when the part before the colon names a
+    // configured workspace; anything else is a whole identifier.
+    const at = idOrIdentifier.indexOf(':');
+    if (at > 0 && this.byLabelLower.has(idOrIdentifier.slice(0, at).toLowerCase())) {
+      const direct = this.decode(idOrIdentifier);
       const issue = await direct.workspace.client.getIssue(direct.rawId);
       return issue ? prefixIssue(direct.workspace.label, issue) : null;
     }
@@ -98,7 +107,10 @@ export class WorkspaceLinearClient implements LinearClient {
     if (matches.length === 0) matches = teamMatches(await this.teamEntries(true), key);
     if (matches.length === 0) return null;
     if (matches.length > 1) {
-      throw new LinearError(`team key ${key} exists in more than one workspace`, 'ambiguous_team_key');
+      throw new LinearError(
+        `team key ${key} exists in more than one workspace; use WORKSPACE:IDENT, for example IT:${key}-12`,
+        'ambiguous_team_key',
+      );
     }
     const workspace = matches[0]!.workspace;
     const issue = await workspace.client.getIssue(idOrIdentifier);
@@ -188,18 +200,11 @@ export class WorkspaceLinearClient implements LinearClient {
     return target.workspace.client.createIssue(scoped);
   }
 
-  /** The workspace behind a prefixed id, or null when the id is not prefixed. */
-  private directId(id: string): Decoded | null {
-    const at = id.indexOf(':');
-    if (at <= 0) return null;
-    return this.decode(id);
-  }
-
   /** Splits a prefixed id and rejects a prefix that names no configured workspace. */
   private decode(id: string): Decoded {
     const at = id.indexOf(':');
     if (at <= 0) throw unknownWorkspace(id);
-    const workspace = this.byLabel.get(id.slice(0, at));
+    const workspace = this.byLabelLower.get(id.slice(0, at).toLowerCase());
     const rawId = id.slice(at + 1);
     if (!workspace || rawId.length === 0) throw unknownWorkspace(id);
     return { workspace, rawId };

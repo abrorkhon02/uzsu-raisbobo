@@ -20,6 +20,8 @@ import {
 
 /** Every operation, from connect to the last fetch, is given this long. */
 export const MAIL_OPERATION_TIMEOUT_MS = 20_000;
+/** Bodies are fetched this many uids at a time, each chunk with its own deadline. */
+export const MAIL_BODY_CHUNK_SIZE = 20;
 /** Most bytes of a message that are parsed; a huge attachment is cut, never read whole. */
 const MAX_SOURCE_BYTES = 256 * 1024;
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -192,24 +194,33 @@ export class ImapMailClient implements MailClient {
     const texts = new Map<number, MailText | null>(wanted.map((uid) => [uid, null]));
     if (wanted.length === 0) return Promise.resolve(texts);
     return this.read(async (client) => {
-      const messages = client.fetch(
-        wanted,
-        { uid: true, envelope: true, source: { maxLength: MAX_SOURCE_BYTES } },
-        { uid: true },
-      );
-      await within(
-        (async (): Promise<void> => {
-          for await (const message of messages) {
-            if (!message.source) continue;
-            try {
-              texts.set(message.uid, await mailToText(message.source));
-            } catch {
-              // One unparsable message stays null, as its own read would.
-              texts.set(message.uid, null);
-            }
-          }
-        })(),
-      );
+      // Chunks share the one connection. A chunk that fails or times out
+      // leaves its uids null and the remaining chunks still run, so one slow
+      // message never costs the whole run.
+      for (let start = 0; start < wanted.length; start += MAIL_BODY_CHUNK_SIZE) {
+        const chunk = wanted.slice(start, start + MAIL_BODY_CHUNK_SIZE);
+        try {
+          await within(
+            (async (): Promise<void> => {
+              for await (const message of client.fetch(
+                chunk,
+                { uid: true, envelope: true, source: { maxLength: MAX_SOURCE_BYTES } },
+                { uid: true },
+              )) {
+                if (!message.source) continue;
+                try {
+                  texts.set(message.uid, await mailToText(message.source));
+                } catch {
+                  // One unparsable message stays null, as its own read would.
+                  texts.set(message.uid, null);
+                }
+              }
+            })(),
+          );
+        } catch {
+          // The chunk is unreadable; its uids stay null, as unreadable.
+        }
+      }
       return texts;
     });
   }
@@ -260,17 +271,19 @@ export class ImapMailClient implements MailClient {
     const guard = this.guard();
     const client = this.connect(guard.onError);
     const state: { lock: { release: () => void } | null } = { lock: null };
+    const workPromise = (async (): Promise<T> => {
+      await within(client.connect());
+      state.lock = await within(client.getMailboxLock(MAILBOX_INBOX, { readOnly: true }));
+      const box = client.mailbox;
+      if (!box) throw new Error('MailboxNotSelected');
+      return await work(client, box);
+    })();
+    // When the guard failure wins the race, this work is abandoned but can
+    // still reject later (a reset socket after the first error event). The
+    // no-op catch keeps that rejection from surfacing as an unhandled one.
+    workPromise.catch(() => undefined);
     try {
-      return await Promise.race([
-        (async (): Promise<T> => {
-          await within(client.connect());
-          state.lock = await within(client.getMailboxLock(MAILBOX_INBOX, { readOnly: true }));
-          const box = client.mailbox;
-          if (!box) throw new Error('MailboxNotSelected');
-          return await work(client, box);
-        })(),
-        guard.failure,
-      ]);
+      return await Promise.race([workPromise, guard.failure]);
     } catch (error) {
       throw this.wrap(guard.error() ?? error);
     } finally {

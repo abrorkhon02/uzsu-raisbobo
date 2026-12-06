@@ -191,31 +191,48 @@ describe('PrismaStore pending actions', () => {
 });
 
 describe('PrismaStore job runs, mail cursors and knowledge pages', () => {
-  it('claims a job once; a finished claim blocks every later claim', async () => {
+  it('claims a job once; a running or finished claim blocks every later claim', async () => {
     expect(await store.claimJobRun('brief:2026-11-08', T0)).toBe(true);
     expect(await store.claimJobRun('brief:2026-11-08', T0)).toBe(false);
     await store.finishJobRun('brief:2026-11-08', new Date(T0.getTime() + MINUTE));
     expect(await store.claimJobRun('brief:2026-11-08', T0)).toBe(false);
   });
 
-  it('releases an unfinished claim so it can be claimed again, but never a finished one', async () => {
-    await store.claimJobRun('mail:2026-11-08@07:IT', T0);
-    await store.releaseJobRun('mail:2026-11-08@07:IT');
-    expect(await store.claimJobRun('mail:2026-11-08@07:IT', T0)).toBe(true);
+  it('retries only a failed run, once, and never an absent, running or finished one', async () => {
+    expect(await store.retryJobRun('brief:absent', T0)).toBe(false);
 
-    await store.claimJobRun('knowledge:2026-11-08', T0);
-    await store.finishJobRun('knowledge:2026-11-08', T0);
-    await store.releaseJobRun('knowledge:2026-11-08');
-    expect(await store.claimJobRun('knowledge:2026-11-08', T0)).toBe(false);
+    await store.claimJobRun('brief:running', T0);
+    expect(await store.retryJobRun('brief:running', T0)).toBe(false);
+
+    await store.claimJobRun('brief:finished', T0);
+    await store.finishJobRun('brief:finished', T0);
+    expect(await store.retryJobRun('brief:finished', T0)).toBe(false);
+
+    await store.claimJobRun('brief:failed', T0);
+    await store.failJobRun('brief:failed');
+    expect(await store.retryJobRun('brief:failed', new Date(T0.getTime() + MINUTE))).toBe(true);
+    expect(await store.retryJobRun('brief:failed', T0)).toBe(false);
   });
 
-  it('clears every unfinished claim at startup and keeps the finished ones', async () => {
+  it('lets exactly one of many simultaneous retries of a failed run win', async () => {
+    await store.claimJobRun('mail:2026-11-08@07:IT', T0);
+    await store.failJobRun('mail:2026-11-08@07:IT');
+
+    const results = await Promise.all(Array.from({ length: 8 }, () => store.retryJobRun('mail:2026-11-08@07:IT', T0)));
+
+    expect(results.filter(Boolean)).toHaveLength(1);
+  });
+
+  it('deletes only the running rows at startup and keeps failed and finished ones', async () => {
     await store.claimJobRun('brief:2026-11-08', T0);
+    await store.claimJobRun('mail:2026-11-08@07:IT', T0);
+    await store.failJobRun('mail:2026-11-08@07:IT');
     await store.claimJobRun('knowledge:2026-11-08', T0);
     await store.finishJobRun('knowledge:2026-11-08', T0);
 
-    expect(await store.releaseUnfinishedJobRuns()).toBe(1);
+    expect(await store.releaseInterruptedJobRuns()).toBe(1);
     expect(await store.claimJobRun('brief:2026-11-08', T0)).toBe(true);
+    expect(await store.retryJobRun('mail:2026-11-08@07:IT', T0)).toBe(true);
     expect(await store.claimJobRun('knowledge:2026-11-08', T0)).toBe(false);
   });
 

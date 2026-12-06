@@ -94,20 +94,38 @@ describe('syncKnowledge', () => {
     expect(p2.editedAt.toISOString()).toBe('2026-11-02T10:00:00.000Z');
   });
 
-  it('deletes the row of a page whose read returns 403 or 404', async () => {
+  it('deletes the row of a page whose read returns 403 or 404 while other pages read fine', async () => {
     const { store, notion, options } = setup();
     notion.pages = [notionPage('p1', '2026-11-01T10:00:00.000Z'), notionPage('p2', '2026-11-01T10:00:00.000Z')];
-    notion.texts.set('p1', 'p1 text');
+    notion.texts.set('p1', 'old p1');
     notion.texts.set('p2', 'p2 text');
     await syncKnowledge(options);
 
-    // A newer edit time makes p2 due for a read; Notion says it is gone.
-    notion.pages = [notionPage('p1', '2026-11-01T10:00:00.000Z'), notionPage('p2', '2026-11-03T10:00:00.000Z')];
+    // Newer edit times make both due; Notion says p2 is gone.
+    notion.pages = [notionPage('p1', '2026-11-03T10:00:00.000Z'), notionPage('p2', '2026-11-03T10:00:00.000Z')];
+    notion.texts.set('p1', 'new p1');
     notion.readErrors.set('p2', new NotionError('page not found', 404));
     const counts = await syncKnowledge(options);
 
-    expect(counts).toMatchObject({ read: 0, deleted: 1, failed: 0 });
+    expect(counts).toMatchObject({ read: 1, deleted: 1, failed: 0 });
     expect((await store.listKnowledgePages()).map((page) => page.id)).toEqual(['p1']);
+  });
+
+  it('deletes nothing and throws when every page read in a run was refused', async () => {
+    const { store, notion, logs, options } = setup();
+    notion.pages = [notionPage('p1', '2026-11-01T10:00:00.000Z'), notionPage('p2', '2026-11-01T10:00:00.000Z')];
+    notion.texts.set('p1', 'old p1');
+    notion.texts.set('p2', 'old p2');
+    await syncKnowledge(options);
+
+    notion.pages = [notionPage('p1', '2026-11-03T10:00:00.000Z'), notionPage('p2', '2026-11-03T10:00:00.000Z')];
+    notion.readErrors.set('p1', new NotionError('gone', 403));
+    notion.readErrors.set('p2', new NotionError('gone', 404));
+
+    await expect(syncKnowledge(options)).rejects.toThrow('knowledge_sync_all_refused');
+
+    expect((await store.listKnowledgePages()).map((page) => page.id).sort()).toEqual(['p1', 'p2']);
+    expect(logs.join('')).toContain('"event":"knowledge_sync_all_refused"');
   });
 
   it('rebuilds the index from the table after a run', async () => {
@@ -145,7 +163,7 @@ describe('the daily knowledge sync job', () => {
     expect(await runKnowledgeTick({ ...options, hour: 3 })).toBe(true);
   });
 
-  it('keeps the rows and fails the run when the listing comes back empty', async () => {
+  it('keeps the rows and fails the run when the listing is empty and the probe still works', async () => {
     const { store, notion, logs, options } = setup();
     notion.pages = [notionPage('p1', '2026-11-01T10:00:00.000Z')];
     await syncKnowledge(options);
@@ -153,20 +171,54 @@ describe('the daily knowledge sync job', () => {
     notion.pages = [];
     expect(await runKnowledgeTick({ ...options, hour: 3 })).toBe(false);
     expect((await store.listKnowledgePages()).map((page) => page.id)).toEqual(['p1']);
-    expect(store.jobRuns.has('knowledge:2026-11-08')).toBe(false);
+    expect(notion.probes).toEqual(['p1']);
+    expect(store.jobRuns.get('knowledge:2026-11-08')?.status).toBe('failed');
     expect(logs.join('')).toContain('"event":"knowledge_sync_empty"');
   });
 
-  it('releases the claim when listing fails, so the next tick retries', async () => {
+  it('deletes every row and finishes the run when the empty listing comes with a refused probe', async () => {
+    const { store, notion, index, options, state } = setup();
+    notion.pages = [notionPage('p1', '2026-11-01T10:00:00.000Z'), notionPage('p2', '2026-11-01T10:00:00.000Z')];
+    await runKnowledgeTick({ ...options, hour: 3 });
+    expect(index.size).toBe(2);
+
+    notion.pages = [];
+    notion.probeErrors.set('p1', new NotionError('access gone', 403));
+    state.now = NEXT_DAY;
+    expect(await runKnowledgeTick({ ...options, hour: 3 })).toBe(true);
+
+    expect(await store.listKnowledgePages()).toEqual([]);
+    expect(index.size).toBe(0);
+    expect(store.jobRuns.get('knowledge:2026-11-09')?.status).toBe('finished');
+  });
+
+  it('fails the claim when listing fails, so the next tick retries it', async () => {
     const { store, notion, options } = setup();
     notion.listError = new Error('notion down');
 
     expect(await runKnowledgeTick({ ...options, hour: 3 })).toBe(false);
-    expect(store.jobRuns.has('knowledge:2026-11-08')).toBe(false);
+    expect(store.jobRuns.get('knowledge:2026-11-08')?.status).toBe('failed');
 
     notion.listError = null;
     notion.pages = [notionPage('p1', '2026-11-01T10:00:00.000Z')];
     expect(await runKnowledgeTick({ ...options, hour: 3 })).toBe(true);
+    expect(store.jobRuns.get('knowledge:2026-11-08')?.status).toBe('finished');
+  });
+
+  it('drops a deleted page from the search index before the run finishes', async () => {
+    const { notion, index, options, state } = setup();
+    notion.pages = [notionPage('p1', '2026-11-01T10:00:00.000Z', 'Budget'), notionPage('p2', '2026-11-01T10:00:00.000Z', 'Parking')];
+    notion.texts.set('p1', 'The budget is approved.');
+    notion.texts.set('p2', 'Parking permits are at the desk.');
+    await runKnowledgeTick({ ...options, hour: 3 });
+    expect(index.search('parking').map((hit) => hit.id)).toEqual(['p2']);
+
+    notion.pages = [notionPage('p1', '2026-11-01T10:00:00.000Z', 'Budget')];
+    state.now = NEXT_DAY;
+    expect(await runKnowledgeTick({ ...options, hour: 3 })).toBe(true);
+
+    expect(index.search('parking')).toEqual([]);
+    expect(index.search('budget').map((hit) => hit.id)).toEqual(['p1']);
   });
 });
 
