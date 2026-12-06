@@ -197,8 +197,13 @@ export class ImapMailClient implements MailClient {
       // Chunks share the one connection. A chunk that fails or times out
       // leaves its uids null and the remaining chunks still run, so one slow
       // message never costs the whole run.
+      // A chunk publishes its bodies only when it completes. The first chunk
+      // that fails or times out ends the batch: the connection may still be
+      // busy with the abandoned FETCH, so the remaining uids stay null
+      // (unreadable) instead of each waiting out its own deadline.
       for (let start = 0; start < wanted.length; start += MAIL_BODY_CHUNK_SIZE) {
         const chunk = wanted.slice(start, start + MAIL_BODY_CHUNK_SIZE);
+        const found = new Map<number, MailText | null>();
         try {
           await within(
             (async (): Promise<void> => {
@@ -209,17 +214,18 @@ export class ImapMailClient implements MailClient {
               )) {
                 if (!message.source) continue;
                 try {
-                  texts.set(message.uid, await mailToText(message.source));
+                  found.set(message.uid, await mailToText(message.source));
                 } catch {
                   // One unparsable message stays null, as its own read would.
-                  texts.set(message.uid, null);
+                  found.set(message.uid, null);
                 }
               }
             })(),
           );
         } catch {
-          // The chunk is unreadable; its uids stay null, as unreadable.
+          break;
         }
+        for (const [uid, text] of found) texts.set(uid, text);
       }
       return texts;
     });

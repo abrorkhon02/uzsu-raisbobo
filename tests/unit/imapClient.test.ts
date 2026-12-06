@@ -202,7 +202,7 @@ describe('the IMAP client', () => {
     expect(texts.get(3)?.text).toBe('Message 3');
   });
 
-  it('gives every chunk of twenty uids its own deadline and keeps the other chunks', async () => {
+  it('stops at the first chunk that times out and keeps the chunks read before it', async () => {
     vi.useFakeTimers();
     try {
       const uids = Array.from({ length: 45 }, (_, index) => index + 1);
@@ -212,8 +212,7 @@ describe('the IMAP client', () => {
       mock.hang = (range) => Array.isArray(range) && range[0] === MAIL_BODY_CHUNK_SIZE + 1;
 
       const pending = client().fetchTexts(uids);
-      // The hung chunk is given its full deadline; every timer that follows
-      // (the third chunk's and the logout's) resolves at once.
+      // The hung chunk is given its full deadline; the batch ends there.
       await vi.runAllTimersAsync();
       const texts = await pending;
 
@@ -221,14 +220,13 @@ describe('the IMAP client', () => {
       expect(mock.fetchCalls.map((call) => call.range)).toEqual([
         uids.slice(0, 20),
         uids.slice(20, 40),
-        uids.slice(40, 45),
       ]);
       expect(texts.get(1)?.text).toBe('Message 1');
       expect(texts.get(20)?.text).toBe('Message 20');
       expect(texts.get(21)).toBeNull();
       expect(texts.get(40)).toBeNull();
-      expect(texts.get(41)?.text).toBe('Message 41');
-      expect(texts.get(45)?.text).toBe('Message 45');
+      expect(texts.get(41) ?? null).toBeNull();
+      expect(texts.get(45) ?? null).toBeNull();
     } finally {
       vi.useRealTimers();
     }

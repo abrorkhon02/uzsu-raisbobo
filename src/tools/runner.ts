@@ -325,9 +325,11 @@ export class ToolRunner {
     const wanted = keyOrName.trim().toLowerCase();
     const teams = await this.options.linear.listTeams();
     const workspaces = new Set(teams.map((team) => workspaceOf(team.id)).filter((label): label is string => label !== null));
-    const qualified = /^([^:]+):(.+)$/.exec(wanted);
-    const labels = new Set([...workspaces].map((label) => label.toLowerCase()));
-    const prefix = qualified !== null && labels.has(qualified[1]!) ? qualified[1]! : null;
+    // WORKSPACE:KEY by shape (a label, a colon, a key), so a workspace that
+    // shows no teams still scopes the lookup instead of falling through to a
+    // name in another workspace. Team names with a colon have other shapes.
+    const qualified = /^([a-z0-9_]{1,20}):([a-z][a-z0-9]{0,9})$/.exec(wanted);
+    const prefix = qualified !== null ? qualified[1]! : null;
     if (prefix !== null) {
       const matches = teams.filter(
         (team) => (workspaceOf(team.id) ?? '').toLowerCase() === prefix && team.key.toLowerCase() === qualified![2]!,

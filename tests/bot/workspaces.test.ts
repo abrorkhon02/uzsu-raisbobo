@@ -96,6 +96,27 @@ describe('two Linear workspaces', () => {
     expect(ops.mutations).toEqual([]);
   });
 
+  it('scopes WORKSPACE:KEY to that workspace even when it shows no teams, and accepts underscore labels', async () => {
+    const empty = workspace('eu', 'OPS', 'Operations', { issues: [] });
+    empty.teams.length = 0;
+    const ops = workspace('ops', 'OPS', 'IT:OPS', { issues: [issue('ops', 'OPS', 12)] });
+    const linear = new WorkspaceLinearClient([{ label: 'EU_OPS', client: empty }, { label: 'OPS', client: ops }]);
+    const h = await createHarness({ linearClient: linear });
+    h.model.script(
+      tool('list_issues', { team: 'EU_OPS:OPS' }),
+      tool('get_issue', { identifier: 'EU_OPS:OPS-12' }),
+      text('Nothing there.'),
+    );
+
+    await h.send(privateText(TG.amina, 'what is open in EU_OPS:OPS'));
+
+    const [listed] = h.model.toolResults(1);
+    expect(listed!.is_error).toBe(true);
+    expect(errorOf(listed!)).toMatch(/no team "EU_OPS:OPS"/);
+    const [got] = h.model.toolResults(2);
+    expect(errorOf(got!)).toBe('no issue EU_OPS:OPS-12 in Linear');
+  });
+
   it('refuses an ambiguous issue identifier and tells the model to qualify it', async () => {
     const { linear } = sharedKey();
     const h = await createHarness({ linearClient: linear });

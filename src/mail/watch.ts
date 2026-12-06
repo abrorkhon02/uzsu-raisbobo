@@ -239,11 +239,14 @@ async function deliver(options: MailWatchOptions, mailbox: Mailbox, text: string
       }
     }
   };
-  for (const reader of mailbox.readers) {
-    // A private chat's id is the person's id; a reader who no longer passes
-    // the access rule (left Superheroes, removed from people.json) is skipped.
-    const allowed = await options.access.mailboxesFor(reader, { id: reader, type: 'private' });
-    if (!allowed.some((candidate) => candidate.label === mailbox.label)) {
+  // Every reader is checked again before anything is sent. A lookup that
+  // could not be answered fails the attempt before any delivery, so the
+  // cursor stays and the same hour retries; a reader who no longer passes the
+  // rule (left Superheroes, removed from people.json) is skipped.
+  const statuses = await Promise.all(mailbox.readers.map((reader) => options.access.readerStatus(reader)));
+  if (statuses.includes('unknown')) throw new Error('mail_reader_access_unknown');
+  for (const [index, reader] of mailbox.readers.entries()) {
+    if (statuses[index] !== 'allowed') {
       delivery.undelivered += 1;
       continue;
     }

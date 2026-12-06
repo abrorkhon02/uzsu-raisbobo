@@ -360,7 +360,8 @@ the mailbox label and the error class only.
 ### Twice-a-day summary
 
 `MAIL_WATCH_HOURS` (comma-separated Berlin hours, default `7,18`, at most four)
-sets the runs. A job ticks every 5 minutes and claims each mailbox of each slot
+sets the runs. A job ticks every 5 minutes, the first tick at startup under the
+same in-flight guard as the interval ticks, and claims each mailbox of each slot
 with its own key, `mail:<date>@<HH>:<LABEL>`, in `JobRun`, so a healthy mailbox
 runs once per slot and one failing mailbox never blocks the others. A failed
 mailbox marks its claim `failed`: a later tick inside the same Berlin hour
@@ -373,6 +374,11 @@ moves, and the same hour retries it; the interactive mail tools keep failing
 closed on the same lookup. `MailCursor` keeps `uidValidity` and the last uid per label:
 the first run reads the last 24 hours, and a changed `uidValidity` resets to
 the last 24 hours too. At most 100 messages are read per mailbox per run.
+Bodies are read on one connection in chunks of 20, each chunk with its own
+20 second deadline; the first chunk that fails or stalls ends the read, and
+its messages and every later one count as unreadable in the summary. Readers
+are checked again just before delivery: a refused reader is skipped, and a
+failed lookup fails the attempt before anything is sent.
 
 Destinations are resolved before any body is read: the access rule runs for
 each reader in that reader's private chat, and a non-confidential mailbox with

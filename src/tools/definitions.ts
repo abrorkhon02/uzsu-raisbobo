@@ -34,7 +34,7 @@ const identifier = z
   .string({ error: 'identifier must be a string' })
   .trim()
   .regex(
-    /^(?:[A-Za-z][A-Za-z0-9]{0,9}:)?[A-Za-z][A-Za-z0-9]{0,9}-\d{1,7}$/,
+    /^(?:[A-Za-z0-9_]{1,20}:)?[A-Za-z][A-Za-z0-9]{0,9}-\d{1,7}$/,
     'identifier must look like ABC-123 or WORKSPACE:ABC-123',
   )
   .transform((value) => value.toUpperCase());
