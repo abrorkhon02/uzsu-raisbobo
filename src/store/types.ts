@@ -1,3 +1,4 @@
+import type { MailCursor } from '../mail/types';
 import type { TokenCounts } from '../model/cost';
 
 export type PendingKind = 'set_due_date' | 'set_state' | 'assign' | 'add_comment' | 'create_issue';
@@ -113,4 +114,12 @@ export interface Store {
   finishKnowledgeSync(date: string, at: Date): Promise<void>;
   /** Drops a knowledge sync claim after a failure, so a later tick retries. */
   releaseKnowledgeSync(date: string): Promise<void>;
+  /** The stored read position of a mailbox; null when the watch never ran on it. */
+  getMailCursor(label: string): Promise<MailCursor | null>;
+  /** Stores the read position after a successful mailbox run. */
+  setMailCursor(label: string, cursor: MailCursor): Promise<void>;
+  /** Claims one mail watch slot (`YYYY-MM-DD@HH`); false when it was already claimed. */
+  claimMailWatchRun(slot: string): Promise<boolean>;
+  /** Drops a mail watch slot claim after a failed run, so a later tick retries. */
+  releaseMailWatchRun(slot: string): Promise<void>;
 }

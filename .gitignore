@@ -7,3 +7,4 @@ coverage/
 *.log
 config/people.json
 config/knowledge.md
+config/mailboxes.json

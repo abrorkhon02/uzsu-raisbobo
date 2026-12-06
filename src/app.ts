@@ -14,6 +14,9 @@ import { KeyedLock } from './keyedLock';
 import type { KnowledgeIndex } from './knowledge/index';
 import type { LinearClient } from './linear/types';
 import { logError, type Logger } from './logger';
+import { MailAccess } from './mail/access';
+import type { Mailbox } from './mail/config';
+import type { MailClient } from './mail/types';
 import type { ModelClient } from './model/client';
 import { systemBlocks } from './model/prompt';
 import type { People } from './people';
@@ -58,6 +61,10 @@ export interface AppOptions {
   brief?: BriefProvider;
   /** The Telegram id allowed to ask for the brief with /brief. */
   briefTelegramId?: number;
+  /** The validated mailbox map; absent when mail is off. */
+  mailboxes?: readonly Mailbox[];
+  /** Builds the read-only client of one mailbox; present with mailboxes. */
+  mailClientFor?: (mailbox: Mailbox) => MailClient;
 }
 
 export interface App {
@@ -73,6 +80,8 @@ export interface App {
   idle: () => Promise<void>;
   /** Stops polling Telegram, then waits for answers and the sweep in progress. */
   shutdown: () => Promise<void>;
+  /** The mail access rule; null when mail is not configured. */
+  mailAccess: MailAccess | null;
 }
 
 export function createApp(options: AppOptions): App {
@@ -103,6 +112,9 @@ export function createApp(options: AppOptions): App {
     logger,
     ...(options.newId ? { newId: options.newId } : {}),
   });
+  const mailboxes = options.mailboxes ?? [];
+  const mailClientFor = options.mailClientFor;
+  const mail = mailboxes.length > 0 && mailClientFor ? { access: new MailAccess({ access, mailboxes }), mailboxes, clientFor: mailClientFor } : null;
   const tools = new ToolRunner({
     linear: options.linear,
     people: options.people,
@@ -110,6 +122,7 @@ export function createApp(options: AppOptions): App {
     clock,
     logger,
     ...(options.knowledgeIndex ? { knowledge: options.knowledgeIndex } : {}),
+    ...(mail ? { mail: { access: mail.access, clientFor: mail.clientFor } } : {}),
   });
   const notion = options.notion === true;
   const assistant = new Assistant({
@@ -120,8 +133,9 @@ export function createApp(options: AppOptions): App {
     clock,
     logger,
     pick,
-    system: systemBlocks(options.knowledge, notion),
+    system: systemBlocks(options.knowledge, notion, mail !== null),
     toolDefinitions: toolList(notion),
+    ...(mail ? { mail: mail.access } : {}),
     defaultModel: options.defaultModel ?? DEFAULT_MODEL,
     strongModel: options.strongModel ?? STRONG_MODEL,
     monthlyBudgetUsd: options.monthlyBudgetUsd ?? DEFAULT_MONTHLY_BUDGET_USD,
@@ -179,5 +193,5 @@ export function createApp(options: AppOptions): App {
     if (interrupted > 0) logger.info({ event: 'actions_interrupted', count: interrupted }, 'stranded actions interrupted');
   };
 
-  return { bot, actions, recover, sweep, conversationCount: () => assistant.conversationCount, idle, shutdown };
+  return { bot, actions, recover, sweep, conversationCount: () => assistant.conversationCount, idle, shutdown, mailAccess: mail?.access ?? null };
 }

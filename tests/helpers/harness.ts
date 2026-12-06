@@ -8,6 +8,8 @@ import type { BriefProvider } from '../../src/brief/types';
 import type { BotContext } from '../../src/bot/context';
 import type { KnowledgeIndex } from '../../src/knowledge/index';
 import { createLogger, type Logger } from '../../src/logger';
+import type { Mailbox } from '../../src/mail/config';
+import type { MailClient } from '../../src/mail/types';
 import { People } from '../../src/people';
 import { PrismaStore } from '../../src/store/prismaStore';
 import type { ActionLogEntry, Store } from '../../src/store/types';
@@ -59,7 +61,7 @@ export function testPrisma(): PrismaClient {
 /** Empties every table. Only ever pointed at the throwaway test database. */
 export async function truncateAll(prisma: PrismaClient): Promise<void> {
   await prisma.$executeRawUnsafe(
-    'TRUNCATE TABLE "pending_actions", "action_log", "usage_records", "brief_runs", "knowledge_pages", "knowledge_syncs"',
+    'TRUNCATE TABLE "pending_actions", "action_log", "usage_records", "brief_runs", "knowledge_pages", "knowledge_syncs", "mail_cursors", "mail_watch_runs"',
   );
 }
 
@@ -160,6 +162,9 @@ export interface HarnessOptions {
   pick?: Pick;
   brief?: BriefProvider;
   briefTelegramId?: number;
+  /** The validated mailbox map and its fake clients; both absent when mail is off. */
+  mailboxes?: readonly Mailbox[];
+  mailClientFor?: (mailbox: Mailbox) => MailClient;
 }
 
 /** A bot on the offline Telegram stub, the scripted model and the fake Linear. */
@@ -202,6 +207,8 @@ export async function createHarness(options: HarnessOptions = {}): Promise<Harne
     pick: options.pick ?? ((variants) => variants[0]!),
     ...(options.brief ? { brief: options.brief } : {}),
     ...(options.briefTelegramId !== undefined ? { briefTelegramId: options.briefTelegramId } : {}),
+    ...(options.mailboxes ? { mailboxes: options.mailboxes } : {}),
+    ...(options.mailClientFor ? { mailClientFor: options.mailClientFor } : {}),
   });
   // bot.handleUpdate rethrows middleware errors; the polling loop of
   // bot.start() hands them to the installed error handler instead. The

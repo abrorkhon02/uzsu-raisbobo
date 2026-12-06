@@ -1,0 +1,94 @@
+import { describe, expect, it } from 'vitest';
+import { loadMailboxes, parseMailboxes, mailboxPassword } from '../../src/mail/config';
+import { People } from '../../src/people';
+
+const PEOPLE = new People([
+  { name: 'Amina', telegramId: 7001, linearEmail: 'amina@uzsu.example' },
+  { name: 'Bek', telegramId: 7002, linearEmail: 'bek@uzsu.example' },
+]);
+
+const ENV = { MAIL_PASSWORD_IT: 'correct horse battery staple' };
+
+function entry(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    label: 'IT',
+    address: 'it@studentsunion.uz',
+    imap: { host: 'mail.example.org', port: 993, user: 'it@studentsunion.uz', passwordEnv: 'MAIL_PASSWORD_IT' },
+    readers: [7001],
+    confidential: false,
+    groupTopicId: 12,
+    ...overrides,
+  };
+}
+
+const parse = (entries: unknown[], env: Record<string, string | undefined> = ENV) =>
+  parseMailboxes(JSON.stringify(entries), { people: PEOPLE, env });
+
+describe('the mailbox map', () => {
+  it('parses a mailbox and fills the defaults', () => {
+    const [mailbox] = parse([entry({ confidential: undefined, groupTopicId: undefined })]);
+    expect(mailbox).toEqual({
+      label: 'IT',
+      address: 'it@studentsunion.uz',
+      imap: { host: 'mail.example.org', port: 993, user: 'it@studentsunion.uz', passwordEnv: 'MAIL_PASSWORD_IT' },
+      readers: [7001],
+      confidential: false,
+    });
+  });
+
+  it('keeps the group topic of a non-confidential mailbox', () => {
+    const [mailbox] = parse([entry()]);
+    expect(mailbox).toMatchObject({ label: 'IT', confidential: false, groupTopicId: 12 });
+  });
+
+  it('rejects a confidential mailbox with a group topic, naming the label and the rule only', () => {
+    expect(() => parse([entry({ confidential: true })])).toThrow(/mailbox IT: groupTopicId is not allowed on a confidential mailbox/);
+    expect(() => parse([entry({ confidential: true })])).not.toThrow(/studentsunion/);
+  });
+
+  it('rejects a reader who is not in people.json, without naming the id', () => {
+    expect(() => parse([entry({ readers: [9999] })])).toThrow(/mailbox IT\.readers: every reader must be a person in people\.json/);
+    expect(() => parse([entry({ readers: [9999] })])).not.toThrow(/9999/);
+  });
+
+  it('rejects a password variable that is not set, without printing any value', () => {
+    const error = (() => {
+      try {
+        parse([entry()], {});
+      } catch (caught) {
+        return caught as Error;
+      }
+      throw new Error('the map was accepted');
+    })();
+    expect(error.message).toContain('mailbox IT.imap.passwordEnv: must name a MAIL_PASSWORD_<LABEL> variable that is set');
+    expect(error.message).not.toContain('correct horse');
+  });
+
+  it('rejects a passwordEnv that is not a MAIL_PASSWORD_ name', () => {
+    expect(() => parse([entry({ imap: { host: 'mail.example.org', port: 993, user: 'it', passwordEnv: 'IMAP_PASS' } })])).toThrow(
+      /passwordEnv: must name a MAIL_PASSWORD_<LABEL> variable that is set/,
+    );
+  });
+
+  it('rejects a label outside A-Z, 0-9 and _', () => {
+    expect(() => parse([entry({ label: 'it' })])).toThrow(/label: label must be 1 to 20 characters of A-Z, 0-9 and _/);
+  });
+
+  it('rejects one label twice', () => {
+    expect(() => parse([entry(), entry({ readers: [7002] })])).toThrow(/mailbox IT: is listed twice/);
+  });
+
+  it('rejects a mailbox with no readers', () => {
+    expect(() => parse([entry({ readers: [] })])).toThrow(/readers: must list at least one Telegram id/);
+  });
+
+  it('turns mail off when the file is missing', () => {
+    expect(loadMailboxes('config/does-not-exist.json', { people: PEOPLE, env: ENV })).toBeNull();
+  });
+
+  it('reads the password only when a connection is made', () => {
+    const [mailbox] = parse([entry()]);
+    expect(mailboxPassword(mailbox!, ENV)).toBe('correct horse battery staple');
+    expect(() => mailboxPassword(mailbox!, {})).toThrow(/mailbox IT\.imap\.passwordEnv/);
+  });
+});

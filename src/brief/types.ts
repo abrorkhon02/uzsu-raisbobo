@@ -46,12 +46,25 @@ export interface BriefGitHubSection {
   repos: BriefRepo[];
 }
 
+/** One mailbox of the MAIL section: counts only, never a subject or sender. */
+export interface BriefMailboxLine {
+  label: string;
+  /** Null when the mailbox could not be read. */
+  unread: { unread: number; waiting: number } | null;
+}
+
+export interface BriefMailSection {
+  mailboxes: BriefMailboxLine[];
+}
+
 export interface BriefData {
   /** Null when the whole Linear read failed. */
   linear: BriefLinearSection | null;
   github: BriefGitHubSection;
   /** Null when the whole health read failed. */
   health: HealthLine[] | null;
+  /** Absent or null when mail is off, or when no mailbox names the recipient. */
+  mail?: BriefMailSection | null;
 }
 
 /** Numbers only: these go into the log line, never names or ids. */

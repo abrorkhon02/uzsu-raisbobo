@@ -73,6 +73,7 @@ export const lines = {
 export const briefText = {
   headings: {
     linear: 'LINEAR',
+    mail: 'MAIL',
     overdue: '⚠️ Overdue',
     dueToday: '📅 Due today',
     stuck: '🧊 Stuck over 7 days',
@@ -84,6 +85,7 @@ export const briefText = {
   githubNotConfigured: 'GitHub: not configured',
   githubFailed: (repo: string): string => `${repo}: could not be read`,
   healthFailed: 'Health: could not be read',
+  mailFailed: (label: string): string => `${label}: could not be read`,
 } as const;
 
 export const toast = {

@@ -98,7 +98,8 @@ export function messageComposer(options: MessageHandlerOptions): Composer<BotCon
       ...(isPrivate ? {} : { replyTo: message.message_id }),
     };
     const key = `${placement.chatId}:${placement.threadId ?? 0}:${person.telegramId}`;
-    options.background(() => options.lock.run(key, () => handle(ctx, options, person, placement, key, text, isPrivate)));
+    const chat = { id: message.chat.id, type: message.chat.type };
+    options.background(() => options.lock.run(key, () => handle(ctx, options, person, placement, key, text, isPrivate, chat)));
   });
   return composer;
 }
@@ -111,6 +112,7 @@ async function handle(
   key: string,
   text: string,
   isPrivate: boolean,
+  chat: { id: number; type: string },
 ): Promise<void> {
   // The person is checked again after waiting for the lock and before every
   // message, so access lost meanwhile ends the answer silently.
@@ -153,7 +155,7 @@ async function handle(
     key,
     text: question,
     deep,
-    context: { asker: person, placement },
+    context: { asker: person, placement, chat },
     typing: async () => {
       await ctx.api
         .sendChatAction(placement.chatId, 'typing', placement.threadId === undefined ? {} : { message_thread_id: placement.threadId })

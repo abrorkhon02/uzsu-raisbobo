@@ -1,4 +1,5 @@
 import type { Prisma, PrismaClient } from '@prisma/client';
+import type { MailCursor } from '../mail/types';
 import type { ActionLogEntry, KnowledgePage, NewPendingAction, PendingAction, PendingKind, Store, UsageEntry } from './types';
 
 type PendingRow = Prisma.PendingActionGetPayload<object>;
@@ -213,6 +214,33 @@ export class PrismaStore implements Store {
 
   async releaseKnowledgeSync(date: string): Promise<void> {
     await this.prisma.knowledgeSync.deleteMany({ where: { date } });
+  }
+
+  async getMailCursor(label: string): Promise<MailCursor | null> {
+    const row = await this.prisma.mailCursor.findUnique({ where: { label } });
+    return row === null ? null : { uidValidity: row.uidValidity, lastUid: row.lastUid };
+  }
+
+  async setMailCursor(label: string, cursor: MailCursor): Promise<void> {
+    await this.prisma.mailCursor.upsert({
+      where: { label },
+      create: { label, uidValidity: cursor.uidValidity, lastUid: cursor.lastUid },
+      update: { uidValidity: cursor.uidValidity, lastUid: cursor.lastUid },
+    });
+  }
+
+  async claimMailWatchRun(slot: string): Promise<boolean> {
+    try {
+      await this.prisma.mailWatchRun.create({ data: { slot } });
+      return true;
+    } catch (error) {
+      if (isUniqueConflict(error)) return false;
+      throw error;
+    }
+  }
+
+  async releaseMailWatchRun(slot: string): Promise<void> {
+    await this.prisma.mailWatchRun.deleteMany({ where: { slot } });
   }
 }
 

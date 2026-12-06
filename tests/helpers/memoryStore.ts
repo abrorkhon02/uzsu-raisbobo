@@ -1,3 +1,4 @@
+import type { MailCursor } from '../../src/mail/types';
 import type { ActionLogEntry, KnowledgePage, NewPendingAction, PendingAction, Store, UsageEntry } from '../../src/store/types';
 
 /** In-memory Store with the same rules as the database. */
@@ -151,6 +152,30 @@ export class MemoryStore implements Store {
 
   releaseKnowledgeSync(date: string): Promise<void> {
     this.knowledgeSyncs.delete(date);
+    return Promise.resolve();
+  }
+
+  readonly mailCursors = new Map<string, MailCursor>();
+  readonly mailWatchRuns = new Set<string>();
+
+  getMailCursor(label: string): Promise<MailCursor | null> {
+    const cursor = this.mailCursors.get(label);
+    return Promise.resolve(cursor ? { ...cursor } : null);
+  }
+
+  setMailCursor(label: string, cursor: MailCursor): Promise<void> {
+    this.mailCursors.set(label, { ...cursor });
+    return Promise.resolve();
+  }
+
+  claimMailWatchRun(slot: string): Promise<boolean> {
+    if (this.mailWatchRuns.has(slot)) return Promise.resolve(false);
+    this.mailWatchRuns.add(slot);
+    return Promise.resolve(true);
+  }
+
+  releaseMailWatchRun(slot: string): Promise<void> {
+    this.mailWatchRuns.delete(slot);
     return Promise.resolve();
   }
 }

@@ -5,6 +5,7 @@ import type { LinearClient } from '../linear/types';
 import type { Pick } from '../text';
 import { readGitHub, readHealth, readLinear } from './collect';
 import { formatBrief } from './format';
+import { readMail, type BriefMailOptions } from './mail';
 import type { BriefCounts, BriefData, BriefProvider, BriefResult } from './types';
 
 export interface BriefBuilderOptions {
@@ -15,6 +16,8 @@ export interface BriefBuilderOptions {
   health: HealthChecker;
   clock?: Clock;
   pick: Pick;
+  /** The MAIL section; absent when mail is off or no mailbox names the recipient. */
+  mail?: BriefMailOptions;
 }
 
 /**
@@ -27,12 +30,13 @@ export function createBriefBuilder(options: BriefBuilderOptions): BriefProvider 
   return {
     async build(): Promise<BriefResult> {
       const now = clock();
-      const [linear, github, health] = await Promise.all([
+      const [linear, github, health, mail] = await Promise.all([
         readLinear(options.linear, now),
         readGitHub(options.github, options.repos, now),
         readHealth(options.health, now),
+        options.mail ? readMail(options.mail) : Promise.resolve(null),
       ]);
-      const data: BriefData = { linear, github, health };
+      const data: BriefData = { linear, github, health, mail };
       return { text: formatBrief(data, now, options.pick), counts: countBrief(data) };
     },
   };

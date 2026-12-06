@@ -1,0 +1,258 @@
+import { Writable } from 'node:stream';
+import { describe, expect, it } from 'vitest';
+import { cursorApplies } from '../../src/mail/client';
+import type { MailClient, MailEnvelope, MailText } from '../../src/mail/types';
+import { MailAccess } from '../../src/mail/access';
+import { runMailWatchTick, type MailWatchOptions } from '../../src/mail/watch';
+import { createLogger } from '../../src/logger';
+import { MemoryStore } from '../helpers/memoryStore';
+import { ScriptedModel, text } from '../helpers/fakeModel';
+import { aMailbox, FakeMailClient } from '../helpers/fakeMail';
+
+/** 07:10 and 18:10 in Berlin (CET, UTC+1). */
+const MORNING = new Date('2026-11-08T06:10:00.000Z');
+const EVENING = new Date('2026-11-08T17:10:00.000Z');
+const GROUP = -1001000000777;
+
+const IT = aMailbox({ label: 'IT', readers: [7001], groupTopicId: 12 });
+const HR = aMailbox({ label: 'HR', readers: [7002], confidential: true });
+
+const ENVELOPE: MailEnvelope = {
+  uid: 10,
+  fromName: 'Amina',
+  fromAddress: 'amina@example.org',
+  subject: 'Hall booking',
+  date: new Date('2026-11-08T08:00:00.000Z'),
+  arrivedAt: new Date('2026-11-08T08:00:00.000Z'),
+  seen: false,
+  messageId: '<one@example.org>',
+};
+
+const MAIL: MailText = {
+  from: 'Amina <amina@example.org>',
+  to: 'it@studentsunion.uz',
+  subject: 'Hall booking',
+  date: ENVELOPE.date,
+  text: 'The hall is booked for Friday. Please confirm.',
+  attachments: [],
+};
+
+interface Sent {
+  chatId: number;
+  threadId?: number;
+  text: string;
+}
+
+function setup(options: {
+  now: Date;
+  clients: Map<string, MailClient>;
+  mailboxes?: typeof IT[];
+  monthlyBudgetUsd?: number;
+  /** Telegram ids the live access check refuses (left Superheroes). */
+  refused?: number[];
+}) {
+  const store = new MemoryStore();
+  const model = new ScriptedModel();
+  const sent: Sent[] = [];
+  const logs: string[] = [];
+  const logger = createLogger(
+    'trace',
+    new Writable({
+      write(chunk: Buffer, _encoding: BufferEncoding, callback: (error?: Error | null) => void) {
+        logs.push(chunk.toString());
+        callback();
+      },
+    }),
+  );
+  const now = { value: options.now };
+  const mailboxes = options.mailboxes ?? [IT, HR];
+  const refused = new Set(options.refused ?? []);
+  const access = new MailAccess({
+    mailboxes,
+    access: {
+      allowedPerson: (id: number) =>
+        Promise.resolve(refused.has(id) ? null : { name: `Person ${id}`, telegramId: id, linearEmail: `p${id}@example.org` }),
+    },
+  });
+  const watch: MailWatchOptions = {
+    mailboxes,
+    access,
+    store,
+    model,
+    defaultModel: 'claude-haiku-5-5',
+    monthlyBudgetUsd: options.monthlyBudgetUsd ?? 32,
+    clock: () => now.value,
+    logger,
+    groupChatId: GROUP,
+    clientFor: (mailbox) => options.clients.get(mailbox.label)!,
+    send: (chatId, threadId, value) => {
+      sent.push({ chatId, ...(threadId === undefined ? {} : { threadId }), text: value });
+      return Promise.resolve();
+    },
+  };
+  return { watch, store, model, sent, logs, now };
+}
+
+function itClient(overrides: ConstructorParameters<typeof FakeMailClient>[0] = {}): FakeMailClient {
+  return new FakeMailClient({
+    listSince: () => Promise.resolve({ uidValidity: 5n, lastUid: 10n, messages: [ENVELOPE] }),
+    fetchText: (uid) => Promise.resolve(uid === 10 ? MAIL : null),
+    ...overrides,
+  });
+}
+
+function hrClient(overrides: ConstructorParameters<typeof FakeMailClient>[0] = {}): FakeMailClient {
+  return new FakeMailClient({
+    listSince: () => Promise.resolve({ uidValidity: 3n, lastUid: 4n, messages: [{ ...ENVELOPE, uid: 4 }] }),
+    fetchText: () => Promise.resolve(MAIL),
+    ...overrides,
+  });
+}
+
+describe('the mail watch', () => {
+  it('runs each of the two slots once a day', async () => {
+    const clients = new Map<string, MailClient>([['IT', itClient()], ['HR', hrClient()]]);
+    const { watch, store, model, sent, now } = setup({ now: MORNING, clients });
+    model.script(
+      text('Amina booked the hall (needs a reply)'),
+      text('Amina booked the hall (needs a reply)'),
+      text('Amina booked the hall (needs a reply)'),
+      text('Amina booked the hall (needs a reply)'),
+    );
+
+    expect(await runMailWatchTick(watch)).toBe(true);
+    expect(await runMailWatchTick(watch)).toBe(false);
+    expect(sent).toHaveLength(3); // two readers, plus IT's topic
+    expect(model.requests).toHaveLength(2);
+    now.value = EVENING;
+    expect(await runMailWatchTick(watch)).toBe(true);
+    expect(await runMailWatchTick(watch)).toBe(false);
+    expect(sent).toHaveLength(6);
+    expect(model.requests).toHaveLength(4);
+    expect([...store.mailWatchRuns].sort()).toEqual(['2026-11-08@07', '2026-11-08@18']);
+  });
+
+  it('advances the cursor after a successful run and reads from it next time', async () => {
+    const client = itClient();
+    const { watch, store, model } = setup({ now: MORNING, clients: new Map([['IT', client]]) });
+    watch.mailboxes = [IT];
+    model.script(text('Amina booked the hall.'), text('Amina booked the hall again.'));
+
+    await runMailWatchTick(watch);
+    expect(await store.getMailCursor('IT')).toEqual({ uidValidity: 5n, lastUid: 10n });
+
+    await runMailWatchTick(watch);
+    expect(client.listSinceCalls).toHaveLength(1);
+    watch.clock = () => new Date('2026-11-09T06:10:00.000Z');
+    await runMailWatchTick(watch);
+    expect(client.listSinceCalls[1]).toEqual({ kind: 'cursor', uidValidity: 5n, lastUid: 10n });
+  });
+
+  it('drops an old uid position when UIDVALIDITY changed', async () => {
+    const client = itClient({ listSince: () => Promise.resolve({ uidValidity: 9n, lastUid: 2n, messages: [] }) });
+    const { watch, store } = setup({ now: MORNING, clients: new Map([['IT', client]]) });
+    watch.mailboxes = [IT];
+    await store.setMailCursor('IT', { uidValidity: 5n, lastUid: 40n });
+
+    await runMailWatchTick(watch);
+
+    expect(cursorApplies({ kind: 'cursor', uidValidity: 5n, lastUid: 40n }, 9n)).toBe(false);
+    expect(await store.getMailCursor('IT')).toEqual({ uidValidity: 9n, lastUid: 2n });
+  });
+
+  it('posts a non-confidential summary to the readers and to its topic, and a confidential one only to its readers', async () => {
+    const clients = new Map<string, MailClient>([['IT', itClient()], ['HR', hrClient()]]);
+    const { watch, model, sent } = setup({ now: MORNING, clients });
+    model.script(text('Amina booked the hall.'), text('A contract needs a signature.'));
+
+    await runMailWatchTick(watch);
+
+    const it = sent.filter((entry) => entry.text.startsWith('Mail IT:'));
+    const hr = sent.filter((entry) => entry.text.startsWith('Mail HR:'));
+    expect(it.map((entry) => [entry.chatId, entry.threadId])).toEqual([
+      [7001, undefined],
+      [GROUP, 12],
+    ]);
+    expect(hr.map((entry) => [entry.chatId, entry.threadId])).toEqual([[7002, undefined]]);
+    expect(sent.filter((entry) => entry.chatId === GROUP).map((entry) => entry.text)).toEqual([
+      'Mail IT: 1 new\nAmina booked the hall.',
+    ]);
+  });
+
+  it('replaces the summary with the fixed line when the month budget is spent', async () => {
+    const { watch, model, sent, store } = setup({ now: MORNING, clients: new Map([['IT', itClient()]]), monthlyBudgetUsd: 0 });
+    watch.mailboxes = [IT];
+
+    await runMailWatchTick(watch);
+
+    expect(model.requests).toEqual([]);
+    expect(store.usage).toEqual([]);
+    expect(sent.map((entry) => entry.text)).toEqual([
+      'Mail IT: 1 new\n1 new messages, summary skipped (budget)',
+      'Mail IT: 1 new\n1 new messages, summary skipped (budget)',
+    ]);
+  });
+
+  it('sends no summary to a reader the live access check refuses, and still posts to the topic', async () => {
+    const clients = new Map<string, MailClient>([['IT', itClient()]]);
+    const { watch, model, sent } = setup({ now: MORNING, clients, mailboxes: [IT], refused: [7001] });
+    model.script(text('Amina booked the hall.'));
+
+    await runMailWatchTick(watch);
+
+    expect(sent.map((entry) => [entry.chatId, entry.threadId])).toEqual([[GROUP, 12]]);
+  });
+
+  it('records the summary call as a system call and logs counts and the label only', async () => {
+    const { watch, model, store, logs } = setup({ now: MORNING, clients: new Map([['IT', itClient()]]) });
+    watch.mailboxes = [IT];
+    model.script(text('Amina booked the hall.'));
+
+    await runMailWatchTick(watch);
+
+    expect(store.usage).toHaveLength(1);
+    expect(store.usage[0]).toMatchObject({ telegramUserId: 0, model: 'claude-haiku-5-5' });
+    const joined = logs.join('');
+    expect(joined).toContain('"event":"mail_watch"');
+    expect(joined).toContain('"label":"IT"');
+    expect(joined).not.toContain('Hall booking');
+    expect(joined).not.toContain('The hall is booked');
+  });
+
+  it('keeps a reader who never started the bot out of the count without stopping the others', async () => {
+    const clients = new Map<string, MailClient>([['IT', itClient()]]);
+    const { watch, model, sent } = setup({ now: MORNING, clients });
+    watch.mailboxes = [{ ...IT, readers: [7001, 7002] }];
+    watch.send = (chatId, threadId, value) => {
+      if (chatId === 7002) return Promise.reject(Object.assign(new Error('forbidden'), { error_code: 403 }));
+      sent.push({ chatId, ...(threadId === undefined ? {} : { threadId }), text: value });
+      return Promise.resolve();
+    };
+    model.script(text('Amina booked the hall.'));
+
+    await runMailWatchTick(watch);
+
+    expect(sent.map((entry) => entry.chatId)).toEqual([7001, GROUP]);
+  });
+
+  it('releases the slot claim after a failed mailbox, so a later tick retries', async () => {
+    let calls = 0;
+    const client = itClient({
+      listSince: () => {
+        calls += 1;
+        if (calls === 1) return Promise.reject(new Error('mailbox down'));
+        return Promise.resolve({ uidValidity: 5n, lastUid: 10n, messages: [] });
+      },
+    });
+    const { watch, store } = setup({ now: MORNING, clients: new Map([['IT', client]]) });
+    watch.mailboxes = [IT];
+
+    await runMailWatchTick(watch);
+    expect(store.mailWatchRuns.size).toBe(0);
+    expect(await store.getMailCursor('IT')).toBeNull();
+
+    await runMailWatchTick(watch);
+    expect(store.mailWatchRuns.size).toBe(1);
+    expect(calls).toBe(2);
+  });
+});

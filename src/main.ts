@@ -10,6 +10,10 @@ import { KnowledgeIndex } from './knowledge/index';
 import { HttpLinearClient } from './linear/http';
 import { WorkspaceLinearClient } from './linear/workspaces';
 import { createLogger, logError } from './logger';
+import { ImapMailClient } from './mail/client';
+import { loadMailboxes, mailboxPassword, MAILBOXES_PATH, type Mailbox } from './mail/config';
+import type { MailClient } from './mail/types';
+import { MAIL_WATCH_INTERVAL_MS, runMailWatchTick } from './mail/watch';
 import { anthropicModelClient } from './model/client';
 import { HttpNotionClient } from './notion/http';
 import { KNOWLEDGE_SYNC_INTERVAL_MS, runKnowledgeStartup, runKnowledgeTick } from './notion/sync';
@@ -25,6 +29,8 @@ async function main(): Promise<void> {
   const env = parseEnv(process.env);
   const people = loadPeople();
   const knowledge = loadKnowledge();
+  // A missing mailboxes file turns mail off; a malformed one stops the start.
+  const mailboxes = loadMailboxes(MAILBOXES_PATH, { people, env: process.env });
   const logger = createLogger(env.LOG_LEVEL);
 
   // No query or parameter logging. Errors surface as exceptions and are
@@ -41,13 +47,26 @@ async function main(): Promise<void> {
     ? new HttpGitHubClient({ token: env.GITHUB_TOKEN })
     : null;
   const notion = env.NOTION_TOKEN === undefined ? null : new HttpNotionClient({ token: env.NOTION_TOKEN });
+  const model = anthropicModelClient(env.ANTHROPIC_API_KEY);
   const knowledgeIndex = new KnowledgeIndex();
+  const mailClientFor = (mailbox: Mailbox): MailClient =>
+    new ImapMailClient({
+      label: mailbox.label,
+      host: mailbox.imap.host,
+      port: mailbox.imap.port,
+      user: mailbox.imap.user,
+      pass: mailboxPassword(mailbox, process.env),
+    });
+  const briefTelegramId = env.BRIEF_TELEGRAM_ID;
   const brief = createBriefBuilder({
     linear,
     github,
     repos: env.GITHUB_REPOS ?? [],
     health: createHealthChecker({ urls: env.HEALTH_URLS, files: env.HEALTH_FILES }),
     pick: randomPick,
+    ...(mailboxes !== null && briefTelegramId !== undefined
+      ? { mail: { mailboxes, recipientId: briefTelegramId, clientFor: mailClientFor } }
+      : {}),
   });
   const app = createApp({
     token: env.BOT_TOKEN,
@@ -58,13 +77,14 @@ async function main(): Promise<void> {
     knowledge,
     notion: notion !== null,
     ...(notion !== null ? { knowledgeIndex } : {}),
-    model: anthropicModelClient(env.ANTHROPIC_API_KEY),
+    model,
     linear,
     defaultModel: env.MODEL_DEFAULT,
     strongModel: env.MODEL_STRONG,
     monthlyBudgetUsd: env.MONTHLY_BUDGET_USD,
     brief,
     ...(env.BRIEF_TELEGRAM_ID === undefined ? {} : { briefTelegramId: env.BRIEF_TELEGRAM_ID }),
+    ...(mailboxes !== null ? { mailboxes, mailClientFor } : {}),
   });
 
   process.on('unhandledRejection', (error) => logError(logger, error, 'unhandled_rejection'));
@@ -75,7 +95,6 @@ async function main(): Promise<void> {
 
   const stopSweep = scheduleEvery(logger, 'sweep', SWEEP_MS, () => app.sweep());
 
-  const briefTelegramId = env.BRIEF_TELEGRAM_ID;
   const sendBrief = async (text: string): Promise<void> => {
     if (briefTelegramId === undefined) return;
     for (const part of splitMessage(text)) {
@@ -94,6 +113,36 @@ async function main(): Promise<void> {
   // The BriefRun row is the once-a-day guarantee, so a tick at startup only
   // fills a missed brief and never repeats one.
   const stopBrief = briefTelegramId === undefined ? (): void => {} : scheduleEvery(logger, 'brief', BRIEF_INTERVAL_MS, briefTick);
+
+  // The mail watch reads only when a mailbox map exists. Each slot is claimed
+  // in the database, so two processes still send one summary per slot.
+  const sendMail = async (chatId: number, threadId: number | undefined, text: string): Promise<void> => {
+    for (const part of splitMessage(text)) {
+      await app.bot.api.sendMessage(chatId, part, {
+        ...(threadId === undefined ? {} : { message_thread_id: threadId }),
+        link_preview_options: { is_disabled: true },
+      });
+    }
+  };
+  const mailAccess = app.mailAccess;
+  const mailTick = (): Promise<boolean> =>
+    mailboxes === null || mailAccess === null
+      ? Promise.resolve(false)
+      : runMailWatchTick({
+          mailboxes,
+          store,
+          model,
+          defaultModel: env.MODEL_DEFAULT,
+          monthlyBudgetUsd: env.MONTHLY_BUDGET_USD,
+          clock: systemClock,
+          logger,
+          groupChatId: env.GROUP_CHAT_ID,
+          clientFor: mailClientFor,
+          access: mailAccess,
+          send: sendMail,
+          hours: env.MAIL_WATCH_HOURS,
+        });
+  const stopMail = mailboxes === null ? (): void => {} : scheduleEvery(logger, 'mail_watch', MAIL_WATCH_INTERVAL_MS, mailTick);
 
   // The knowledge sync runs at most once per Berlin date, claimed in the
   // database; the startup run only fills an empty table.
@@ -119,6 +168,7 @@ async function main(): Promise<void> {
     stopSweep();
     stopBrief();
     stopKnowledge();
+    stopMail();
     void app
       .shutdown()
       .catch((error: unknown) => logError(logger, error, 'shutdown_failed'))
@@ -145,9 +195,16 @@ async function main(): Promise<void> {
   // Catch-up after a restart: if today's brief was never claimed and the hour
   // has passed, it goes out now.
   if (briefTelegramId !== undefined) void briefTick();
+  if (mailboxes !== null) void mailTick();
   app.sweep().catch((error: unknown) => logError(logger, error, 'startup_sweep_failed'));
   logger.info(
-    { event: 'people_loaded', count: people.all.length, knowledge: knowledge !== null, notion: notion !== null },
+    {
+      event: 'people_loaded',
+      count: people.all.length,
+      knowledge: knowledge !== null,
+      notion: notion !== null,
+      mailboxes: mailboxes?.length ?? 0,
+    },
     'config files loaded',
   );
   await app.bot.start({

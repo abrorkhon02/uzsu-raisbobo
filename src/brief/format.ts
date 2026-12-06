@@ -2,7 +2,7 @@ import { TIME_ZONE } from '../clock';
 import { briefText, line } from '../copy';
 import type { HealthLine } from '../health/checks';
 import type { Pick } from '../text';
-import type { BriefData, BriefLinearSection, BriefTeamGroup } from './types';
+import type { BriefData, BriefLinearSection, BriefMailSection, BriefTeamGroup } from './types';
 
 const dateParts = new Intl.DateTimeFormat('en-GB', {
   timeZone: TIME_ZONE,
@@ -22,6 +22,11 @@ export function formatBrief(data: BriefData, now: Date, pick: Pick): string {
   } else {
     pushLinear(out, data.linear);
   }
+  if (data.mail) {
+    out.push('');
+    out.push(briefText.headings.mail);
+    pushMail(out, data.mail);
+  }
   out.push('');
   out.push(briefText.headings.github);
   pushGitHub(out, data.github.configured, data.github.repos);
@@ -38,6 +43,21 @@ function pushLinear(out: string[], section: BriefLinearSection): void {
   pushGroups(out, section.dueToday);
   out.push(`${briefText.headings.stuck} (${section.stuckCount})`);
   pushGroups(out, section.stuck);
+}
+
+/** Counts only: a mailbox that cannot be read says so without stopping the rest. */
+function pushMail(out: string[], section: BriefMailSection): void {
+  if (section.mailboxes.length === 0) {
+    out.push(briefText.empty);
+    return;
+  }
+  for (const line of section.mailboxes) {
+    if (line.unread === null) {
+      out.push(briefText.mailFailed(line.label));
+      continue;
+    }
+    out.push(`${line.label}: ${line.unread.unread} unread, ${line.unread.waiting} waiting over 2 days`);
+  }
 }
 
 function pushGroups(out: string[], groups: readonly BriefTeamGroup[]): void {

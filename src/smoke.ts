@@ -14,6 +14,8 @@ import {
 import { HttpGitHubClient } from './github/http';
 import { HttpLinearClient } from './linear/http';
 import { createLogger } from './logger';
+import { ImapMailClient } from './mail/client';
+import { loadMailboxes, mailboxPassword, MAILBOXES_PATH, type Mailbox } from './mail/config';
 import { anthropicModelClient } from './model/client';
 import { systemBlocks } from './model/prompt';
 import { HttpNotionClient } from './notion/http';
@@ -70,6 +72,8 @@ export interface SmokeServices {
   githubPing?: () => Promise<void>;
   /** Counts the pages shared with the integration; present only when Notion is configured. */
   notionPing?: () => Promise<{ pages: number }>;
+  /** One read-only login per configured mailbox; present only when mail is configured. */
+  mailLogins?: { label: string; verify: () => Promise<void> }[];
 }
 
 export interface AnthropicPing {
@@ -85,11 +89,13 @@ export interface SmokeDeps {
   build: (env: Env) => SmokeServices;
   /** Names of the migration directories of this release. */
   migrationsOnDisk: () => string[];
-  /** Loads config/people.json and config/knowledge.md; throws a ConfigError on a problem. */
-  loadConfigFiles: () => { people: number; knowledge: boolean };
+  /** Loads config/people.json, config/knowledge.md and the mailbox map; throws a ConfigError on a problem. */
+  loadConfigFiles: () => { people: number; knowledge: boolean; mailboxes?: number | null };
 }
 
 const REDACTED = '[redacted]';
+/** Prefix of every mailbox password variable; the values are secrets. */
+const MAIL_PASSWORD_PREFIX = 'MAIL_PASSWORD_';
 const SMOKE_MAX_TOKENS = 256;
 const MAX_DETAIL = 200;
 const REQUIRED_VARIABLES = ['BOT_TOKEN', 'ANTHROPIC_API_KEY', 'DATABASE_URL', 'GROUP_CHAT_ID'] as const;
@@ -128,9 +134,10 @@ export function secretsFrom(env: Record<string, string | undefined>): string[] {
     const value = env[name];
     if (value) secrets.push(value);
   }
-  // Every workspace key is a secret, whatever its label looks like.
+  // Every workspace key and every mailbox password is a secret, whatever its label looks like.
   for (const [name, value] of Object.entries(env)) {
     if (value && (name === LEGACY_LINEAR_API_KEY || name.startsWith(LINEAR_API_KEY_PREFIX))) secrets.push(value);
+    if (value && name.startsWith(MAIL_PASSWORD_PREFIX)) secrets.push(value);
   }
   if (env.DATABASE_URL) {
     try {
@@ -205,13 +212,18 @@ export function checkGroupMember(member: BotMember): CheckResult {
  * shows whether the production prefix is cached, and room for adaptive
  * thinking at low effort, so the call cannot fail on a cut-off.
  */
-export function smokeRequest(model: string, knowledge: string | null, notion = false): Anthropic.MessageCreateParamsNonStreaming {
+export function smokeRequest(
+  model: string,
+  knowledge: string | null,
+  notion = false,
+  mail: readonly string[] = [],
+): Anthropic.MessageCreateParamsNonStreaming {
   return {
     model,
     max_tokens: SMOKE_MAX_TOKENS,
     output_config: { effort: 'low' },
-    system: systemBlocks(knowledge, notion),
-    tools: toolList(notion),
+    system: systemBlocks(knowledge, notion, mail.length > 0),
+    tools: toolList(notion, mail),
     messages: [{ role: 'user', content: 'Reply with OK.' }],
   };
 }
@@ -246,10 +258,11 @@ export async function runSmoke(deps: SmokeDeps): Promise<CheckResult[]> {
   if (env) {
     try {
       const files = deps.loadConfigFiles();
+      const mail = 'mailboxes' in files ? `, mailboxes ${files.mailboxes === null ? 'off' : `${files.mailboxes ?? 0} configured`}` : '';
       results.push({
         name: 'config files',
         ok: true,
-        detail: `${files.people} people listed, knowledge file ${files.knowledge ? 'present' : 'absent'}`,
+        detail: `${files.people} people listed, knowledge file ${files.knowledge ? 'present' : 'absent'}${mail}`,
       });
     } catch (error) {
       results.push({ name: 'config files', ok: false, detail: describeError(error, secrets) });
@@ -336,6 +349,15 @@ export async function runSmoke(deps: SmokeDeps): Promise<CheckResult[]> {
       }),
     );
   }
+  for (const entry of services?.mailLogins ?? []) {
+    const name = `mail login ${entry.label}`;
+    results.push(
+      await guard(name, secrets, async () => {
+        await entry.verify();
+        return { name, ok: true, detail: 'read-only login works' };
+      }),
+    );
+  }
   const answered: { ping?: AnthropicPing } = {};
   results.push(
     services
@@ -374,6 +396,14 @@ async function main(): Promise<void> {
         const githubToken = env.GITHUB_TOKEN;
         const githubRepo = env.GITHUB_REPOS?.[0];
         const notionToken = env.NOTION_TOKEN;
+        // An invalid map is reported by the config files check; the login
+        // checks are simply absent here.
+        let mailboxMap: Mailbox[] = [];
+        try {
+          mailboxMap = loadMailboxes(MAILBOXES_PATH, { people: loadPeople(), env: process.env }) ?? [];
+        } catch {
+          mailboxMap = [];
+        }
         return {
           telegram: new Api(env.BOT_TOKEN),
           ping: async () => {
@@ -389,7 +419,12 @@ async function main(): Promise<void> {
           }),
           anthropicPing: async () => {
             const message = await anthropicModelClient(env.ANTHROPIC_API_KEY).createMessage(
-              smokeRequest(env.MODEL_DEFAULT, loadKnowledge(), env.NOTION_TOKEN !== undefined),
+              smokeRequest(
+                env.MODEL_DEFAULT,
+                loadKnowledge(),
+                env.NOTION_TOKEN !== undefined,
+                mailboxMap.map((mailbox) => mailbox.label),
+              ),
             );
             return {
               model: message.model,
@@ -409,10 +444,29 @@ async function main(): Promise<void> {
                 notionPing: async () => ({ pages: (await new HttpNotionClient({ token: notionToken }).listPages()).length }),
               }
             : {}),
+          ...(mailboxMap.length > 0
+            ? {
+                mailLogins: mailboxMap.map((mailbox) => ({
+                  label: mailbox.label,
+                  verify: () =>
+                    new ImapMailClient({
+                      label: mailbox.label,
+                      host: mailbox.imap.host,
+                      port: mailbox.imap.port,
+                      user: mailbox.imap.user,
+                      pass: mailboxPassword(mailbox, process.env),
+                    }).verify(),
+                })),
+              }
+            : {}),
         };
       },
       migrationsOnDisk: () => listMigrationDirs(resolve(process.cwd(), 'prisma/migrations')),
-      loadConfigFiles: () => ({ people: loadPeople().all.length, knowledge: loadKnowledge() !== null }),
+      loadConfigFiles: () => {
+        const people = loadPeople();
+        const mailboxes = loadMailboxes(MAILBOXES_PATH, { people, env: process.env });
+        return { people: people.all.length, knowledge: loadKnowledge() !== null, mailboxes: mailboxes?.length ?? null };
+      },
     });
   } finally {
     await prisma.$disconnect().catch(() => undefined);

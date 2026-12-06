@@ -20,6 +20,12 @@ export const MAX_DUE_WITHIN_DAYS = 60;
 export const MIN_SEARCH_QUERY_CHARS = 2;
 export const MAX_SEARCH_QUERY_CHARS = 200;
 export const MAX_KNOWLEDGE_ID_CHARS = 64;
+export const MAX_MAILBOX_LABEL_CHARS = 20;
+export const MIN_MAIL_QUERY_CHARS = 2;
+export const MAX_MAIL_QUERY_CHARS = 200;
+export const MIN_MAIL_DAYS = 1;
+export const MAX_MAIL_DAYS = 90;
+export const DEFAULT_MAIL_DAYS = 30;
 
 export const STATE_CHOICES = ['todo', 'in_progress', 'in_review', 'done', 'canceled'] as const;
 export type StateChoice = (typeof STATE_CHOICES)[number];
@@ -81,6 +87,32 @@ export const inputSchemas = {
       .trim()
       .min(1, 'id must not be empty')
       .max(MAX_KNOWLEDGE_ID_CHARS, `id must be at most ${MAX_KNOWLEDGE_ID_CHARS} characters`),
+  }),
+  search_mail: z.object({
+    mailbox: z
+      .string({ error: 'mailbox must be a string' })
+      .trim()
+      .min(1, 'mailbox must not be empty')
+      .max(MAX_MAILBOX_LABEL_CHARS, `mailbox must be at most ${MAX_MAILBOX_LABEL_CHARS} characters`),
+    query: z
+      .string({ error: 'query must be a string' })
+      .trim()
+      .min(MIN_MAIL_QUERY_CHARS, `query must be at least ${MIN_MAIL_QUERY_CHARS} characters`)
+      .max(MAX_MAIL_QUERY_CHARS, `query must be at most ${MAX_MAIL_QUERY_CHARS} characters`),
+    days: z
+      .number({ error: 'days must be a number' })
+      .int('days must be a whole number')
+      .min(MIN_MAIL_DAYS, `days must be between ${MIN_MAIL_DAYS} and ${MAX_MAIL_DAYS}`)
+      .max(MAX_MAIL_DAYS, `days must be between ${MIN_MAIL_DAYS} and ${MAX_MAIL_DAYS}`)
+      .default(DEFAULT_MAIL_DAYS),
+  }),
+  get_mail: z.object({
+    mailbox: z
+      .string({ error: 'mailbox must be a string' })
+      .trim()
+      .min(1, 'mailbox must not be empty')
+      .max(MAX_MAILBOX_LABEL_CHARS, `mailbox must be at most ${MAX_MAILBOX_LABEL_CHARS} characters`),
+    uid: z.number({ error: 'uid must be a number' }).int('uid must be a whole number').positive('uid must be a positive whole number'),
   }),
   set_due_date: z.object({ identifier, due_date: isoDate.nullable() }),
   set_state: z.object({
@@ -252,11 +284,65 @@ export const KNOWLEDGE_TOOLS: Anthropic.Tool[] = [
   },
 ];
 
+/** Most results one mail search returns. */
+export const MAX_MAIL_RESULTS = 10;
+/** Longest piece of mail text one get_mail result carries. */
+export const MAX_MAIL_BODY_CHARS = 4000;
+
+/**
+ * The two read tools over mail. They exist only for a person allowed at
+ * least one mailbox in a private chat, and the mailbox field lists exactly
+ * the labels that person may read in this chat.
+ */
+export function mailTools(labels: readonly string[]): Anthropic.Tool[] {
+  if (labels.length === 0) return [];
+  return [
+    {
+      name: 'search_mail',
+      description: `Search the mail of one mailbox by words in the subject, sender or body. Returns up to ${MAX_MAIL_RESULTS} messages with uid, sender, subject, date and a short text excerpt. Use a uid with get_mail to read one message.`,
+      input_schema: {
+        type: 'object',
+        properties: {
+          mailbox: { type: 'string', enum: [...labels], description: 'The mailbox label to search.' },
+          query: {
+            type: 'string',
+            minLength: MIN_MAIL_QUERY_CHARS,
+            maxLength: MAX_MAIL_QUERY_CHARS,
+            description: 'Words to search for, in the language of the mail.',
+          },
+          days: {
+            type: 'integer',
+            minimum: MIN_MAIL_DAYS,
+            maximum: MAX_MAIL_DAYS,
+            description: `How many days back to search (default ${DEFAULT_MAIL_DAYS}).`,
+          },
+        },
+        required: ['mailbox', 'query'],
+      },
+    },
+    {
+      name: 'get_mail',
+      description: `One message by uid, from a search_mail result: sender, recipients, subject, date, text cut to ${MAX_MAIL_BODY_CHARS} characters and attachment file names. Call this when a search excerpt is not enough to answer.`,
+      input_schema: {
+        type: 'object',
+        properties: {
+          mailbox: { type: 'string', enum: [...labels], description: 'The mailbox label the message is in.' },
+          uid: { type: 'integer', minimum: 1, description: 'The uid of a message returned by search_mail.' },
+        },
+        required: ['mailbox', 'uid'],
+      },
+    },
+  ];
+}
+
 /**
  * The tools offered in one configuration: the base list, with the knowledge
- * tools only when Notion is configured. The same configuration always gets
- * the same list, in the same order, so the tool block stays cacheable.
+ * tools only when Notion is configured, and the mail tools only for the
+ * mailbox labels the asker may read in this chat. The same configuration
+ * always gets the same list, in the same order, so the tool block stays
+ * cacheable.
  */
-export function toolList(knowledge: boolean): Anthropic.Tool[] {
-  return knowledge ? [...TOOLS, ...KNOWLEDGE_TOOLS] : [...TOOLS];
+export function toolList(knowledge: boolean, mail: readonly string[] = []): Anthropic.Tool[] {
+  const base = knowledge ? [...TOOLS, ...KNOWLEDGE_TOOLS] : [...TOOLS];
+  return mail.length === 0 ? base : [...base, ...mailTools(mail)];
 }

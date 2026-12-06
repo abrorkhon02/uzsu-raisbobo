@@ -2,6 +2,10 @@ import { addDays, berlinDate, type Clock } from '../clock';
 import type { KnowledgeIndex } from '../knowledge/index';
 import type { LinearClient, LinearIssue, LinearState, LinearTeam, LinearUser } from '../linear/types';
 import { logError, type Logger } from '../logger';
+import type { MailAccess, MailChat } from '../mail/access';
+import { MailError } from '../mail/client';
+import type { Mailbox } from '../mail/config';
+import type { MailClient } from '../mail/types';
 import type { People, Person } from '../people';
 import type { ActionService, Placement } from '../services/actions';
 import { truncate } from '../text';
@@ -11,6 +15,9 @@ import {
   isToolName,
   MAX_DESCRIPTION_CHARS,
   MAX_LISTED_ISSUES,
+  MAX_MAILBOX_LABEL_CHARS,
+  MAX_MAIL_BODY_CHARS,
+  MAX_MAIL_RESULTS,
   WRITE_TOOLS,
   type StateChoice,
   type ToolInput,
@@ -29,6 +36,8 @@ export interface ToolOutcome {
 export interface ToolContext {
   asker: Person;
   placement: Placement;
+  /** The chat the question came from; mail tools work only in the private chat of the asker. */
+  chat: MailChat;
 }
 
 /**
@@ -47,6 +56,12 @@ class ToolInputError extends Error {
 const ok = (value: unknown): ToolOutcome => ({ content: JSON.stringify(value), isError: false });
 const fail = (message: string): ToolOutcome => ({ content: JSON.stringify({ error: message }), isError: true });
 
+/** The access rule and the read-only client factory of the mail tools. */
+export interface MailToolOptions {
+  access: MailAccess;
+  clientFor: (mailbox: Mailbox) => MailClient;
+}
+
 export interface ToolRunnerOptions {
   linear: LinearClient;
   people: People;
@@ -55,6 +70,8 @@ export interface ToolRunnerOptions {
   logger: Logger;
   /** The synced Notion pages; absent when Notion is not configured. */
   knowledge?: KnowledgeIndex;
+  /** Mail tools; absent when no mailbox is configured. */
+  mail?: MailToolOptions;
 }
 
 /**
@@ -75,6 +92,7 @@ export class ToolRunner {
       return ok(await this.read(name, parsed.data, context));
     } catch (error) {
       if (error instanceof ToolInputError) return fail(error.message);
+      if (error instanceof MailError) return fail(`The mailbox "${error.label}" could not be read (${error.errorClass}).`);
       logError(this.options.logger, error, 'tool_failed');
       return fail('The tool failed, probably because Linear could not be reached. Tell the person to try again later.');
     }
@@ -110,6 +128,10 @@ export class ToolRunner {
           truncated: page.text.length > MAX_KNOWLEDGE_TEXT_CHARS,
         };
       }
+      case 'search_mail':
+        return this.searchMail(input as ToolInput<'search_mail'>, context);
+      case 'get_mail':
+        return this.getMail(input as ToolInput<'get_mail'>, context);
       default:
         throw new ToolInputError('not a read tool');
     }
@@ -212,6 +234,57 @@ export class ToolRunner {
     return { issueId: issue.id, identifier: issue.identifier, title: issue.title };
   }
 
+  /**
+   * The client of one mailbox, after the access rule runs again for this
+   * call: the label must be one the asker may read in this chat right now.
+   */
+  private async mailboxFor(label: string, context: ToolContext): Promise<MailClient> {
+    const mail = this.options.mail;
+    if (!mail) throw new ToolInputError('mail is not configured');
+    const allowed = await mail.access.mailboxesFor(context.asker.telegramId, context.chat);
+    const mailbox = allowed.find((candidate) => candidate.label === label);
+    if (!mailbox) {
+      const labels = allowed.map((candidate) => candidate.label).join(', ');
+      throw new ToolInputError(
+        labels.length === 0
+          ? 'no mailbox can be read in this chat'
+          : `mailbox "${truncate(label, MAX_MAILBOX_LABEL_CHARS)}" is not available; use one of ${labels}`,
+      );
+    }
+    return mail.clientFor(mailbox);
+  }
+
+  private async searchMail(input: ToolInput<'search_mail'>, context: ToolContext) {
+    const client = await this.mailboxFor(input.mailbox, context);
+    const hits = await client.search(input.query, input.days, MAX_MAIL_RESULTS);
+    return {
+      mailbox: input.mailbox,
+      results: hits.slice(0, MAX_MAIL_RESULTS).map((hit) => ({
+        uid: hit.uid,
+        from: fromLabel(hit.fromName, hit.fromAddress),
+        subject: hit.subject,
+        date: hit.date.toISOString(),
+        snippet: hit.snippet,
+      })),
+    };
+  }
+
+  private async getMail(input: ToolInput<'get_mail'>, context: ToolContext) {
+    const client = await this.mailboxFor(input.mailbox, context);
+    const mail = await client.fetchText(input.uid);
+    if (!mail) throw new ToolInputError(`no message with uid ${input.uid} in ${input.mailbox}`);
+    return {
+      mailbox: input.mailbox,
+      uid: input.uid,
+      from: mail.from,
+      to: mail.to,
+      subject: mail.subject,
+      date: mail.date === null ? null : mail.date.toISOString(),
+      text: truncate(mail.text, MAX_MAIL_BODY_CHARS),
+      attachments: mail.attachments.map((attachment) => ({ filename: attachment.filename, size: attachment.size })),
+    };
+  }
+
   private knowledge(): KnowledgeIndex {
     const index = this.options.knowledge;
     if (!index) throw new ToolInputError('the knowledge base is not configured');
@@ -243,6 +316,12 @@ export class ToolRunner {
     if (!user) throw new ToolInputError(`${person.name} has no active Linear account`);
     return user;
   }
+}
+
+/** A sender as one line: name, address, or both. */
+function fromLabel(name: string | null, address: string | null): string {
+  if (name !== null && address !== null) return `${name} <${address}>`;
+  return name ?? address ?? '';
 }
 
 /** The team's workflow state for a choice, by type and the usual names; null when there is none. */

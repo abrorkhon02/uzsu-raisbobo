@@ -16,6 +16,11 @@
 // - KnowledgeSync: one row per Berlin date the knowledge sync was claimed,
 //   so it runs at most once a day across restarts and processes. The row is
 //   released after a failed run.
+// - MailCursor: the read position of one mailbox: its UIDVALIDITY and the
+//   last UID already summarised. Holds no mail content.
+// - MailWatchRun: one row per claimed mail watch slot (`YYYY-MM-DD@HH`), so
+//   each of the day's two runs happens once across restarts and processes.
+//   The row is released after a failed run.
 
 generator client {
   provider = "prisma-client-js"
@@ -104,6 +109,20 @@ model KnowledgeSync {
   finishedAt DateTime? @map("finished_at") @db.Timestamptz(3)
 
   @@map("knowledge_syncs")
+}
+
+model MailCursor {
+  label       String @id @db.VarChar(20)
+  uidValidity BigInt @map("uid_validity")
+  lastUid     BigInt @map("last_uid")
+
+  @@map("mail_cursors")
+}
+
+model MailWatchRun {
+  slot String @id @db.VarChar(16)
+
+  @@map("mail_watch_runs")
 }
 
 model UsageRecord {
