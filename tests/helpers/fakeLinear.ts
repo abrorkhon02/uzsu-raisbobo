@@ -73,6 +73,23 @@ function issue(
   };
 }
 
+function defaultIssues(): LinearIssue[] {
+  return [
+    issue(12, TEAMS[0]!, 'Book the hall for the winter meetup', 'ops-todo', USERS[0]!, '2026-11-20', 'Ask the university first.'),
+    issue(13, TEAMS[0]!, 'Order tea for the meetup', 'ops-progress', USERS[1]!, '2026-11-10'),
+    issue(14, TEAMS[0]!, 'Archive old photos', 'ops-done', USERS[0]!, null),
+    issue(7, TEAMS[1]!, 'Renew the domain', 'it-todo', null, '2026-12-01'),
+  ];
+}
+
+/** What a fake workspace holds; every field defaults to the module fixtures. */
+export interface FakeLinearOptions {
+  teams?: LinearTeam[];
+  states?: Record<string, LinearState[]>;
+  users?: LinearUser[];
+  issues?: LinearIssue[];
+}
+
 export class FakeLinear implements LinearClient {
   readonly mutations: Mutation[] = [];
   /** Names of every read call, in order. */
@@ -81,13 +98,18 @@ export class FakeLinear implements LinearClient {
   failNext: LinearError | null = null;
   /** While set, every mutation waits for this promise before it answers, like a slow Linear. */
   gate: Promise<void> | null = null;
-  readonly issues: LinearIssue[] = [
-    issue(12, TEAMS[0]!, 'Book the hall for the winter meetup', 'ops-todo', USERS[0]!, '2026-11-20', 'Ask the university first.'),
-    issue(13, TEAMS[0]!, 'Order tea for the meetup', 'ops-progress', USERS[1]!, '2026-11-10'),
-    issue(14, TEAMS[0]!, 'Archive old photos', 'ops-done', USERS[0]!, null),
-    issue(7, TEAMS[1]!, 'Renew the domain', 'it-todo', null, '2026-12-01'),
-  ];
+  readonly teams: LinearTeam[];
+  readonly states: Record<string, LinearState[]>;
+  readonly users: LinearUser[];
+  readonly issues: LinearIssue[];
   private nextNumber = 100;
+
+  constructor(options: FakeLinearOptions = {}) {
+    this.teams = options.teams ?? [...TEAMS];
+    this.states = options.states ?? STATES;
+    this.users = options.users ?? [...USERS];
+    this.issues = options.issues ?? defaultIssues();
+  }
 
   private check(): void {
     const error = this.failNext;
@@ -105,7 +127,7 @@ export class FakeLinear implements LinearClient {
   findUserByEmail(email: string): Promise<LinearUser | null> {
     this.reads.push('findUserByEmail');
     this.check();
-    return Promise.resolve(USERS.find((u) => u.email.toLowerCase() === email.toLowerCase()) ?? null);
+    return Promise.resolve(this.users.find((u) => u.email.toLowerCase() === email.toLowerCase()) ?? null);
   }
 
   getIssue(idOrIdentifier: string): Promise<LinearIssue | null> {
@@ -132,13 +154,13 @@ export class FakeLinear implements LinearClient {
   listTeams(): Promise<LinearTeam[]> {
     this.reads.push('listTeams');
     this.check();
-    return Promise.resolve([...TEAMS]);
+    return Promise.resolve([...this.teams]);
   }
 
   listTeamStates(teamId: string): Promise<LinearState[]> {
     this.reads.push('listTeamStates');
     this.check();
-    return Promise.resolve([...(STATES[teamId] ?? [])]);
+    return Promise.resolve([...(this.states[teamId] ?? [])]);
   }
 
   async updateIssue(issueId: string, update: IssueUpdate): Promise<void> {
@@ -157,7 +179,7 @@ export class FakeLinear implements LinearClient {
     this.mutations.push({ method: 'createIssue', args: [input] });
     this.check();
     await this.gate;
-    const team = TEAMS.find((t) => t.id === input.teamId)!;
+    const team = this.teams.find((t) => t.id === input.teamId)!;
     this.nextNumber += 1;
     const identifier = `${team.key}-${this.nextNumber}`;
     return { identifier, url: `https://linear.app/example/issue/${identifier}` };

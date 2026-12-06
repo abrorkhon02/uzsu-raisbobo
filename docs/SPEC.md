@@ -138,6 +138,11 @@ again." Comments RaisBobo writes start with "RaisBobo, for
 <Name>:". Changes appear in Linear as the dedicated RaisBobo Linear user
 (`LINEAR_API_KEY`).
 
+RaisBobo can serve several Linear workspaces, one API key each. Issue, team
+and state ids are merged behind one client with the workspace label as a
+prefix; assignees are matched by email across workspaces, and an identifier
+works only when exactly one configured workspace owns its team key.
+
 ## Prompt injection
 
 - Linear titles, descriptions and comments and member messages are data. The
@@ -166,9 +171,12 @@ ids, message text or tool payloads, and never the API keys.
 
 ## Configuration (env, validated with zod at startup)
 
-`BOT_TOKEN`, `ANTHROPIC_API_KEY`, `LINEAR_API_KEY`, `DATABASE_URL`,
-`GROUP_CHAT_ID`, optional `MONTHLY_BUDGET_USD`, `MODEL_DEFAULT`, `MODEL_STRONG`,
-`LOG_LEVEL`. Config errors name the rule, never the value.
+`BOT_TOKEN`, `ANTHROPIC_API_KEY`, at least one Linear key (`LINEAR_API_KEY`,
+which counts as label `MAIN`, or `LINEAR_API_KEY_<LABEL>` with LABEL 1 to 20
+characters of `A-Z`, `0-9` and `_`; `LINEAR_API_KEY` and
+`LINEAR_API_KEY_MAIN` cannot both be set), `DATABASE_URL`, `GROUP_CHAT_ID`,
+optional `MONTHLY_BUDGET_USD`, `MODEL_DEFAULT`, `MODEL_STRONG`, `LOG_LEVEL`.
+Config errors name the rule, never the value.
 
 ## Operations
 

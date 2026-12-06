@@ -1,0 +1,279 @@
+import {
+  LinearError,
+  type CreatedIssue,
+  type IssueQuery,
+  type IssueUpdate,
+  type LinearClient,
+  type LinearIssue,
+  type LinearState,
+  type LinearTeam,
+  type LinearUser,
+  type NewIssue,
+} from './types';
+
+/** One workspace and the client that reaches it. */
+export interface WorkspaceEntry {
+  label: string;
+  client: LinearClient;
+}
+
+/** The user ids of the composite are email addresses, resolved per workspace. */
+const EMAIL_PREFIX = 'email:';
+/** How long a team list and an email lookup stay valid. */
+const CACHE_TTL_MS = 10 * 60 * 1000;
+
+export interface WorkspaceLinearOptions {
+  /** Defaults to Date.now; tests pass a clock to reach the cache expiry. */
+  now?: () => number;
+}
+
+interface Decoded {
+  workspace: WorkspaceEntry;
+  rawId: string;
+}
+
+interface TeamEntry {
+  workspace: WorkspaceEntry;
+  team: LinearTeam;
+}
+
+/**
+ * One LinearClient over several Linear workspaces. Every issue, team and
+ * state id carries its workspace label as a prefix, so a caller (and the
+ * model) sees one merged Linear and every call goes to the workspace that
+ * owns the id. Users are matched by email across workspaces: their composite
+ * id is `email:<address>`, resolved to the real user id of the target
+ * workspace only when a write or an issue list needs it.
+ */
+export class WorkspaceLinearClient implements LinearClient {
+  private readonly workspaces: WorkspaceEntry[];
+  private readonly byLabel = new Map<string, WorkspaceEntry>();
+  private readonly now: () => number;
+  private readonly assigneeCache = new Map<string, { at: number; user: LinearUser | null }>();
+  private teamIndex: { at: number; entries: TeamEntry[] } | null = null;
+
+  constructor(workspaces: readonly WorkspaceEntry[], options: WorkspaceLinearOptions = {}) {
+    if (workspaces.length === 0) throw new Error('at least one Linear workspace is required');
+    const sorted = [...workspaces].sort((a, b) => (a.label < b.label ? -1 : a.label > b.label ? 1 : 0));
+    for (const workspace of sorted) {
+      if (workspace.label.length === 0) throw new Error('a Linear workspace label is required');
+      if (this.byLabel.has(workspace.label)) {
+        throw new Error(`duplicate Linear workspace label ${workspace.label}`);
+      }
+      this.byLabel.set(workspace.label, workspace);
+    }
+    this.workspaces = sorted;
+    this.now = options.now ?? Date.now;
+  }
+
+  async viewer(): Promise<LinearUser> {
+    const user = await this.workspaces[0]!.client.viewer();
+    return { ...user, id: emailId(user.email) };
+  }
+
+  async findUserByEmail(email: string): Promise<LinearUser | null> {
+    // Every workspace in parallel; a failure rejects the whole call, so a
+    // partial answer is never mistaken for a complete one.
+    const found = await Promise.all(this.workspaces.map((workspace) => workspace.client.findUserByEmail(email)));
+    const user = found.find((candidate): candidate is LinearUser => candidate !== null);
+    if (!user) return null;
+    return { id: emailId(email), name: user.name, email: user.email };
+  }
+
+  async getIssue(idOrIdentifier: string): Promise<LinearIssue | null> {
+    const direct = this.directId(idOrIdentifier);
+    if (direct) {
+      const issue = await direct.workspace.client.getIssue(direct.rawId);
+      return issue ? prefixIssue(direct.workspace.label, issue) : null;
+    }
+    const parsed = /^([A-Za-z0-9]+)-\d+$/.exec(idOrIdentifier);
+    if (!parsed) return null;
+    const key = parsed[1]!.toUpperCase();
+    let matches = teamMatches(await this.teamEntries(false), key);
+    if (matches.length === 0) matches = teamMatches(await this.teamEntries(true), key);
+    if (matches.length === 0) return null;
+    if (matches.length > 1) {
+      throw new LinearError(`team key ${key} exists in more than one workspace`, 'ambiguous_team_key');
+    }
+    const workspace = matches[0]!.workspace;
+    const issue = await workspace.client.getIssue(idOrIdentifier);
+    return issue ? prefixIssue(workspace.label, issue) : null;
+  }
+
+  async listIssues(query: IssueQuery): Promise<LinearIssue[]> {
+    if (query.teamId !== undefined) {
+      const target = this.decode(query.teamId);
+      const single: IssueQuery = { ...query, teamId: target.rawId };
+      if (query.assigneeId !== undefined) {
+        const resolved = await this.resolveAssignee(target.workspace, query.assigneeId);
+        if (resolved === null) return [];
+        single.assigneeId = resolved;
+      }
+      const issues = await target.workspace.client.listIssues(single);
+      return issues.map((issue) => prefixIssue(target.workspace.label, issue));
+    }
+    // Every workspace in parallel, concatenated in label order and cut once.
+    const lists = await Promise.all(
+      this.workspaces.map(async (workspace) => {
+        const scoped: IssueQuery = { ...query };
+        if (query.assigneeId !== undefined) {
+          const resolved = await this.resolveAssignee(workspace, query.assigneeId);
+          if (resolved === null) return [];
+          scoped.assigneeId = resolved;
+        }
+        const issues = await workspace.client.listIssues(scoped);
+        return issues.map((issue) => prefixIssue(workspace.label, issue));
+      }),
+    );
+    return lists.flat().slice(0, query.limit);
+  }
+
+  async listTeams(): Promise<LinearTeam[]> {
+    const lists = await Promise.all(
+      this.workspaces.map(async (workspace) => ({
+        workspace,
+        teams: await workspace.client.listTeams(),
+      })),
+    );
+    return lists.flatMap(({ workspace, teams }) =>
+      teams.map((team) => ({ ...team, id: prefixId(workspace.label, team.id) })),
+    );
+  }
+
+  async listTeamStates(teamId: string): Promise<LinearState[]> {
+    const target = this.decode(teamId);
+    const states = await target.workspace.client.listTeamStates(target.rawId);
+    return states.map((state) => ({ ...state, id: prefixId(target.workspace.label, state.id) }));
+  }
+
+  async updateIssue(issueId: string, update: IssueUpdate): Promise<void> {
+    const target = this.decode(issueId);
+    const scoped: IssueUpdate = { ...update };
+    if (update.stateId !== undefined) scoped.stateId = this.stateIn(target.workspace, update.stateId);
+    if (update.assigneeId !== undefined && update.assigneeId !== null) {
+      const resolved = await this.resolveAssignee(target.workspace, update.assigneeId);
+      if (resolved === null) throw userNotInWorkspace(target.workspace);
+      scoped.assigneeId = resolved;
+    }
+    await target.workspace.client.updateIssue(target.rawId, scoped);
+  }
+
+  async addComment(issueId: string, body: string): Promise<void> {
+    const target = this.decode(issueId);
+    await target.workspace.client.addComment(target.rawId, body);
+  }
+
+  async createIssue(issue: NewIssue): Promise<CreatedIssue> {
+    const target = this.decode(issue.teamId);
+    const scoped: NewIssue = { ...issue, teamId: target.rawId };
+    if (issue.assigneeId !== undefined) {
+      const resolved = await this.resolveAssignee(target.workspace, issue.assigneeId);
+      if (resolved === null) throw userNotInWorkspace(target.workspace);
+      scoped.assigneeId = resolved;
+    }
+    return target.workspace.client.createIssue(scoped);
+  }
+
+  /** The workspace behind a prefixed id, or null when the id is not prefixed. */
+  private directId(id: string): Decoded | null {
+    const at = id.indexOf(':');
+    if (at <= 0) return null;
+    return this.decode(id);
+  }
+
+  /** Splits a prefixed id and rejects a prefix that names no configured workspace. */
+  private decode(id: string): Decoded {
+    const at = id.indexOf(':');
+    if (at <= 0) throw unknownWorkspace(id);
+    const workspace = this.byLabel.get(id.slice(0, at));
+    const rawId = id.slice(at + 1);
+    if (!workspace || rawId.length === 0) throw unknownWorkspace(id);
+    return { workspace, rawId };
+  }
+
+  /** A state id must belong to the workspace the issue lives in. */
+  private stateIn(workspace: WorkspaceEntry, stateId: string): string {
+    const state = this.decode(stateId);
+    if (state.workspace.label !== workspace.label) {
+      throw new LinearError(`the state does not belong to workspace ${workspace.label}`, 'workspace_mismatch');
+    }
+    return state.rawId;
+  }
+
+  /** The team list, cached for ten minutes unless a refresh is forced. */
+  private async teamEntries(force: boolean): Promise<TeamEntry[]> {
+    const cached = this.teamIndex;
+    if (!force && cached && this.now() - cached.at < CACHE_TTL_MS) return cached.entries;
+    const lists = await Promise.all(
+      this.workspaces.map(async (workspace) => ({
+        workspace,
+        teams: await workspace.client.listTeams(),
+      })),
+    );
+    const entries = lists.flatMap(({ workspace, teams }) => teams.map((team) => ({ workspace, team })));
+    this.teamIndex = { at: this.now(), entries };
+    return entries;
+  }
+
+  /**
+   * Resolves a composite assignee id inside one workspace: an email to that
+   * workspace's user id (cached for ten minutes), or a prefixed user id when
+   * it belongs to the same workspace. Null means the workspace cannot use it.
+   */
+  private async resolveAssignee(workspace: WorkspaceEntry, assigneeId: string): Promise<string | null> {
+    if (assigneeId.startsWith(EMAIL_PREFIX)) {
+      const email = assigneeId.slice(EMAIL_PREFIX.length);
+      const user = await this.resolveEmail(workspace, email);
+      return user ? user.id : null;
+    }
+    const decoded = this.decode(assigneeId);
+    if (decoded.workspace.label !== workspace.label) return null;
+    return decoded.rawId;
+  }
+
+  private async resolveEmail(workspace: WorkspaceEntry, email: string): Promise<LinearUser | null> {
+    const key = `${workspace.label}\u0000${email.toLowerCase()}`;
+    const cached = this.assigneeCache.get(key);
+    if (cached && this.now() - cached.at < CACHE_TTL_MS) return cached.user;
+    const user = await workspace.client.findUserByEmail(email);
+    this.assigneeCache.set(key, { at: this.now(), user });
+    return user;
+  }
+}
+
+function prefixId(label: string, id: string): string {
+  return `${label}:${id}`;
+}
+
+function emailId(email: string): string {
+  return `${EMAIL_PREFIX}${email.toLowerCase()}`;
+}
+
+/** The composite view of one issue: every id named with its workspace. */
+function prefixIssue(label: string, issue: LinearIssue): LinearIssue {
+  const assigneeId = issue.assigneeEmail
+    ? emailId(issue.assigneeEmail)
+    : issue.assigneeId
+      ? prefixId(label, issue.assigneeId)
+      : null;
+  return {
+    ...issue,
+    id: prefixId(label, issue.id),
+    team: { ...issue.team, id: prefixId(label, issue.team.id) },
+    state: { ...issue.state, id: prefixId(label, issue.state.id) },
+    assigneeId,
+  };
+}
+
+function teamMatches(entries: TeamEntry[], key: string): TeamEntry[] {
+  return entries.filter((entry) => entry.team.key.toUpperCase() === key);
+}
+
+function unknownWorkspace(id: string): LinearError {
+  const shown = id.length > 80 ? `${id.slice(0, 80)}...` : id;
+  return new LinearError(`no workspace prefix in id ${JSON.stringify(shown)}`, 'unknown_workspace');
+}
+
+function userNotInWorkspace(workspace: WorkspaceEntry): LinearError {
+  return new LinearError(`the user is not in workspace ${workspace.label}`, 'user_not_in_workspace');
+}

@@ -2,6 +2,7 @@ import { PrismaClient } from '@prisma/client';
 import { ALLOWED_UPDATES, createApp } from './app';
 import { ConfigError, parseEnv } from './config';
 import { HttpLinearClient } from './linear/http';
+import { WorkspaceLinearClient } from './linear/workspaces';
 import { createLogger, logError } from './logger';
 import { anthropicModelClient } from './model/client';
 import { loadKnowledge, loadPeople } from './people';
@@ -28,7 +29,12 @@ async function main(): Promise<void> {
     people,
     knowledge,
     model: anthropicModelClient(env.ANTHROPIC_API_KEY),
-    linear: new HttpLinearClient({ apiKey: env.LINEAR_API_KEY, logger }),
+    linear: new WorkspaceLinearClient(
+      env.linearWorkspaces.map((workspace) => ({
+        label: workspace.label,
+        client: new HttpLinearClient({ apiKey: workspace.apiKey, logger }),
+      })),
+    ),
     defaultModel: env.MODEL_DEFAULT,
     strongModel: env.MODEL_STRONG,
     monthlyBudgetUsd: env.MONTHLY_BUDGET_USD,

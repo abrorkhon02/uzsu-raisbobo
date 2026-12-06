@@ -3,7 +3,14 @@ import { resolve } from 'node:path';
 import type Anthropic from '@anthropic-ai/sdk';
 import { PrismaClient } from '@prisma/client';
 import { Api } from 'grammy';
-import { ConfigError, parseEnv, type Env } from './config';
+import {
+  ConfigError,
+  LEGACY_LINEAR_API_KEY,
+  LINEAR_API_KEY_PREFIX,
+  linearWorkspaceLabels,
+  parseEnv,
+  type Env,
+} from './config';
 import { HttpLinearClient } from './linear/http';
 import { createLogger } from './logger';
 import { anthropicModelClient } from './model/client';
@@ -53,8 +60,8 @@ export interface SmokeServices {
   ping: () => Promise<void>;
   /** Reads the rows of `_prisma_migrations`; throws when the table is missing. */
   readApplied: () => Promise<AppliedMigration[]>;
-  /** The Linear user behind the API key. */
-  linearViewer: () => Promise<{ name: string }>;
+  /** The Linear user behind each workspace key, named by workspace label. */
+  linearViewers: { label: string; viewer: () => Promise<{ name: string }> }[];
   /** One minimal Messages API call; resolves with the model that answered. */
   anthropicPing: () => Promise<AnthropicPing>;
 }
@@ -79,9 +86,9 @@ export interface SmokeDeps {
 const REDACTED = '[redacted]';
 const SMOKE_MAX_TOKENS = 256;
 const MAX_DETAIL = 200;
-const REQUIRED_VARIABLES = ['BOT_TOKEN', 'ANTHROPIC_API_KEY', 'LINEAR_API_KEY', 'DATABASE_URL', 'GROUP_CHAT_ID'] as const;
-/** The variables whose values are secrets and never printed. */
-const SECRET_VARIABLES = ['BOT_TOKEN', 'ANTHROPIC_API_KEY', 'LINEAR_API_KEY', 'DATABASE_URL'] as const;
+const REQUIRED_VARIABLES = ['BOT_TOKEN', 'ANTHROPIC_API_KEY', 'DATABASE_URL', 'GROUP_CHAT_ID'] as const;
+/** The fixed variables whose values are secrets and never printed; every Linear key is added in secretsFrom. */
+const SECRET_VARIABLES = ['BOT_TOKEN', 'ANTHROPIC_API_KEY', 'DATABASE_URL'] as const;
 
 /**
  * Removes the given secrets, and anything shaped like a bot API URL, a bot
@@ -114,6 +121,10 @@ export function secretsFrom(env: Record<string, string | undefined>): string[] {
   for (const name of SECRET_VARIABLES) {
     const value = env[name];
     if (value) secrets.push(value);
+  }
+  // Every workspace key is a secret, whatever its label looks like.
+  for (const [name, value] of Object.entries(env)) {
+    if (value && (name === LEGACY_LINEAR_API_KEY || name.startsWith(LINEAR_API_KEY_PREFIX))) secrets.push(value);
   }
   if (env.DATABASE_URL) {
     try {
@@ -281,14 +292,23 @@ export async function runSmoke(deps: SmokeDeps): Promise<CheckResult[]> {
         })
       : skipped('database migrations'),
   );
-  results.push(
-    services
-      ? await guard('linear viewer', secrets, async () => {
-          await services.linearViewer();
-          return { name: 'linear viewer', ok: true, detail: 'the API key works' };
-        })
-      : skipped('linear viewer'),
-  );
+  if (services) {
+    for (const entry of services.linearViewers) {
+      const name = `linear viewer ${entry.label}`;
+      results.push(
+        await guard(name, secrets, async () => {
+          await entry.viewer();
+          return { name, ok: true, detail: 'the API key works' };
+        }),
+      );
+    }
+  } else {
+    // The environment did not validate, so the labels come from the raw
+    // names alone; the check still names each workspace it would have tried.
+    const labels = linearWorkspaceLabels(deps.env);
+    if (labels.length === 0) results.push(skipped('linear viewer'));
+    for (const label of labels) results.push(skipped(`linear viewer ${label}`));
+  }
   const answered: { ping?: AnthropicPing } = {};
   results.push(
     services
@@ -332,7 +352,10 @@ async function main(): Promise<void> {
           const rows = await prisma.$queryRaw<MigrationRow[]>`SELECT migration_name, finished_at, rolled_back_at FROM _prisma_migrations`;
           return rows.map((row) => ({ name: row.migration_name, finishedAt: row.finished_at, rolledBackAt: row.rolled_back_at }));
         },
-        linearViewer: () => new HttpLinearClient({ apiKey: env.LINEAR_API_KEY, logger: createLogger('silent') }).viewer(),
+        linearViewers: env.linearWorkspaces.map(({ label, apiKey }) => {
+          const client = new HttpLinearClient({ apiKey, logger: createLogger('silent') });
+          return { label, viewer: () => client.viewer() };
+        }),
         anthropicPing: async () => {
           const message = await anthropicModelClient(env.ANTHROPIC_API_KEY).createMessage(smokeRequest(env.MODEL_DEFAULT, loadKnowledge()));
           return {

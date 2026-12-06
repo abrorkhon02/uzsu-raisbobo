@@ -61,7 +61,75 @@ describe('parseEnv', () => {
   });
 
   it('requires every key', () => {
-    expect(() => parseEnv({})).toThrow(/BOT_TOKEN: is required.*ANTHROPIC_API_KEY: is required.*LINEAR_API_KEY: is required/);
+    expect(() => parseEnv({})).toThrow(
+      /LINEAR_API_KEY: at least one Linear API key is required.*BOT_TOKEN: is required.*ANTHROPIC_API_KEY: is required/,
+    );
+  });
+});
+
+describe('linear workspaces', () => {
+  it('reads the legacy key as label MAIN', () => {
+    expect(parseEnv(VALID).linearWorkspaces).toEqual([{ label: 'MAIN', apiKey: VALID.LINEAR_API_KEY }]);
+  });
+
+  it('reads labelled keys and sorts them by label', () => {
+    const env = parseEnv({
+      ...VALID,
+      LINEAR_API_KEY: '',
+      LINEAR_API_KEY_OPS: 'ops-linear-key-000000000000',
+      LINEAR_API_KEY_IT: 'it-linear-key-0000000000000',
+    });
+    expect(env.linearWorkspaces).toEqual([
+      { label: 'IT', apiKey: 'it-linear-key-0000000000000' },
+      { label: 'OPS', apiKey: 'ops-linear-key-000000000000' },
+    ]);
+  });
+
+  it('rejects the legacy key and LINEAR_API_KEY_MAIN together, never echoing a value', () => {
+    const mainKey = 'main-linear-key-000000000000';
+    let message = '';
+    try {
+      parseEnv({ ...VALID, LINEAR_API_KEY_MAIN: mainKey });
+    } catch (error) {
+      expect(error).toBeInstanceOf(ConfigError);
+      message = (error as Error).message;
+    }
+    expect(message).toContain('LINEAR_API_KEY: cannot be set together with LINEAR_API_KEY_MAIN');
+    expect(message).not.toContain(mainKey);
+  });
+
+  it('requires at least one Linear key', () => {
+    expect(() => parseEnv({ ...VALID, LINEAR_API_KEY: '' })).toThrow(
+      /invalid environment: LINEAR_API_KEY: at least one Linear API key is required/,
+    );
+  });
+
+  it('rejects a label outside 1 to 20 characters of A-Z, 0-9 and _, never echoing a value', () => {
+    const key = 'lin_api_secret_value_123456789';
+    let message = '';
+    try {
+      parseEnv({ ...VALID, LINEAR_API_KEY: '', LINEAR_API_KEY_bad_label_: key });
+    } catch (error) {
+      expect(error).toBeInstanceOf(ConfigError);
+      message = (error as Error).message;
+    }
+    expect(message).toContain(
+      'LINEAR_API_KEY_bad_label_: label must be 1 to 20 characters of A-Z, 0-9 and _',
+    );
+    expect(message).not.toContain(key);
+  });
+
+  it('names the variable and rule for a malformed key, never the value', () => {
+    const key = 'has spaces and is long enough 1234567890';
+    let message = '';
+    try {
+      parseEnv({ ...VALID, LINEAR_API_KEY: '', LINEAR_API_KEY_IT: key });
+    } catch (error) {
+      expect(error).toBeInstanceOf(ConfigError);
+      message = (error as Error).message;
+    }
+    expect(message).toContain('LINEAR_API_KEY_IT: must be a Linear API key without spaces');
+    expect(message).not.toContain(key);
   });
 });
 

@@ -50,7 +50,7 @@ Use a dedicated Anthropic Console workspace for RaisBobo with a monthly spend li
 
 ### Linear user
 
-Create a dedicated Linear user for RaisBobo (for example `raisbobo@<domain>`), with access to the teams it should manage, and create a personal API key for it. Every change made through RaisBobo appears in Linear as this user, and every comment starts with `RaisBobo, for <Name>:`.
+Create a dedicated Linear user for RaisBobo (for example `raisbobo@<domain>`), with access to the teams it should manage, and create a personal API key for it. Every change made through RaisBobo appears in Linear as this user, and every comment starts with `RaisBobo, for <Name>:`. With more than one Linear workspace, create the user and its key once per workspace: RaisBobo matches people across workspaces by email, so the same person needs the same email in each.
 
 ### Environment file
 
@@ -65,7 +65,7 @@ Set in `.env`:
 
 - `BOT_TOKEN`: the token from BotFather (section 5).
 - `ANTHROPIC_API_KEY`: the key of the RaisBobo workspace.
-- `LINEAR_API_KEY`: the key of the RaisBobo Linear user.
+- `LINEAR_API_KEY`: the key of the RaisBobo Linear user in a single workspace (label `MAIN`), or `LINEAR_API_KEY_<LABEL>` per workspace, with LABEL 1 to 20 characters of `A-Z`, `0-9` and `_`. At least one key is required; `LINEAR_API_KEY` and `LINEAR_API_KEY_MAIN` together stop the start.
 - `DATABASE_URL`: `postgresql://raisbobo:<generated password>@127.0.0.1:5432/raisbobo?schema=public`
 - `GROUP_CHAT_ID`: the chat id of the Superheroes group (section 5).
 - `MONTHLY_BUDGET_USD`: optional, default `32` (about 30 EUR).
