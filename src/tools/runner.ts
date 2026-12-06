@@ -317,7 +317,7 @@ export class ToolRunner {
 
   /**
    * One team by KEY, name, or WORKSPACE:KEY. Only a prefix that names a
-   * configured workspace qualifies; any other string is the whole key or
+   * configured workspace qualifies, even one that lists no teams; any other string is the whole key or
    * name. An exact key match wins over name matches, and ambiguity is judged
    * among the matches that remain.
    */
@@ -325,14 +325,18 @@ export class ToolRunner {
     const wanted = keyOrName.trim().toLowerCase();
     const teams = await this.options.linear.listTeams();
     const workspaces = new Set(teams.map((team) => workspaceOf(team.id)).filter((label): label is string => label !== null));
-    // WORKSPACE:KEY by shape (a label, a colon, a key), so a workspace that
-    // shows no teams still scopes the lookup instead of falling through to a
-    // name in another workspace. Team names with a colon have other shapes.
-    const qualified = /^([a-z0-9_]{1,20}):([a-z][a-z0-9]{0,9})$/.exec(wanted);
-    const prefix = qualified !== null ? qualified[1]! : null;
+    // A prefix qualifies only when it is a configured workspace label, so a
+    // workspace that shows no teams still scopes the lookup, and a team name
+    // with a colon in it still resolves by name.
+    const configured = new Set(
+      (this.options.linear.workspaceLabels?.() ?? [...workspaces]).map((label) => label.toLowerCase()),
+    );
+    const colon = wanted.indexOf(':');
+    const prefix = colon > 0 && configured.has(wanted.slice(0, colon)) ? wanted.slice(0, colon) : null;
     if (prefix !== null) {
+      const key = wanted.slice(colon + 1);
       const matches = teams.filter(
-        (team) => (workspaceOf(team.id) ?? '').toLowerCase() === prefix && team.key.toLowerCase() === qualified![2]!,
+        (team) => (workspaceOf(team.id) ?? '').toLowerCase() === prefix && team.key.toLowerCase() === key,
       );
       if (matches.length === 0) throw new ToolInputError(`no team "${truncate(keyOrName, 64)}"; call list_teams for the keys`);
       const team = matches[0]!;

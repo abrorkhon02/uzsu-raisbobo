@@ -191,16 +191,15 @@ export class ImapMailClient implements MailClient {
 
   fetchTexts(uids: readonly number[]): Promise<Map<number, MailText | null>> {
     const wanted = [...new Set(uids)];
-    const texts = new Map<number, MailText | null>(wanted.map((uid) => [uid, null]));
+    const texts = new Map<number, MailText | null>();
     if (wanted.length === 0) return Promise.resolve(texts);
     return this.read(async (client) => {
-      // Chunks share the one connection. A chunk that fails or times out
-      // leaves its uids null and the remaining chunks still run, so one slow
-      // message never costs the whole run.
-      // A chunk publishes its bodies only when it completes. The first chunk
-      // that fails or times out ends the batch: the connection may still be
-      // busy with the abandoned FETCH, so the remaining uids stay null
-      // (unreadable) instead of each waiting out its own deadline.
+      // Chunks share the one connection, and a chunk publishes only when it
+      // completes: each of its uids maps to the text, or to null when the
+      // message could not be parsed or was not returned. The first chunk that
+      // fails or times out ends the batch (the connection may still be busy
+      // with the abandoned FETCH), so its uids and every later one stay
+      // absent from the map: not read yet, rather than unreadable.
       for (let start = 0; start < wanted.length; start += MAIL_BODY_CHUNK_SIZE) {
         const chunk = wanted.slice(start, start + MAIL_BODY_CHUNK_SIZE);
         const found = new Map<number, MailText | null>();
@@ -225,7 +224,7 @@ export class ImapMailClient implements MailClient {
         } catch {
           break;
         }
-        for (const [uid, text] of found) texts.set(uid, text);
+        for (const uid of chunk) texts.set(uid, found.get(uid) ?? null);
       }
       return texts;
     });

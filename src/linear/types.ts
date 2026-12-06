@@ -103,6 +103,8 @@ export interface LinearClient {
   /** Issues matching the query, without descriptions, in Linear's order (most recently updated first). */
   listIssues(query: IssueQuery): Promise<LinearIssue[]>;
   listTeams(): Promise<LinearTeam[]>;
+  /** The configured workspace labels; only a composite client has them. */
+  workspaceLabels?(): readonly string[];
   /** The workflow states of one team. */
   listTeamStates(teamId: string): Promise<LinearState[]>;
   updateIssue(issueId: string, update: IssueUpdate): Promise<void>;

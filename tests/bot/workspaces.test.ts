@@ -96,7 +96,7 @@ describe('two Linear workspaces', () => {
     expect(ops.mutations).toEqual([]);
   });
 
-  it('scopes WORKSPACE:KEY to that workspace even when it shows no teams, and accepts underscore labels', async () => {
+  it('scopes WORKSPACE:KEY to a configured workspace even when it shows no teams, accepts underscore labels, and resolves a colon team name by name', async () => {
     const empty = workspace('eu', 'OPS', 'Operations', { issues: [] });
     empty.teams.length = 0;
     const ops = workspace('ops', 'OPS', 'IT:OPS', { issues: [issue('ops', 'OPS', 12)] });
@@ -105,6 +105,7 @@ describe('two Linear workspaces', () => {
     h.model.script(
       tool('list_issues', { team: 'EU_OPS:OPS' }),
       tool('get_issue', { identifier: 'EU_OPS:OPS-12' }),
+      tool('list_issues', { team: 'IT:OPS' }),
       text('Nothing there.'),
     );
 
@@ -115,6 +116,10 @@ describe('two Linear workspaces', () => {
     expect(errorOf(listed!)).toMatch(/no team "EU_OPS:OPS"/);
     const [got] = h.model.toolResults(2);
     expect(errorOf(got!)).toBe('no issue EU_OPS:OPS-12 in Linear');
+    // IT is not a configured label here, so "IT:OPS" is the team's name.
+    const [byName] = h.model.toolResults(3);
+    expect(byName!.is_error).toBeFalsy();
+    expect(JSON.stringify(byName!.content)).toContain('OPS-12');
   });
 
   it('refuses an ambiguous issue identifier and tells the model to qualify it', async () => {

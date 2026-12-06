@@ -69,6 +69,10 @@ export class WorkspaceLinearClient implements LinearClient {
     this.now = options.now ?? Date.now;
   }
 
+  workspaceLabels(): readonly string[] {
+    return this.workspaces.map((workspace) => workspace.label);
+  }
+
   async viewer(): Promise<LinearUser> {
     const user = await this.workspaces[0]!.client.viewer();
     return { ...user, id: emailId(user.email) };

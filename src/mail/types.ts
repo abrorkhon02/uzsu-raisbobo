@@ -94,8 +94,10 @@ export interface MailClient {
   /** One parsed message, or null when the mailbox has no such uid. */
   fetchText(uid: number): Promise<MailText | null>;
   /**
-   * Several parsed messages in one read; a uid the mailbox does not have maps
-   * to null. Used by the watch, so one run opens one connection.
+   * Several parsed messages in one read. A uid whose chunk was read maps to
+   * its text, or to null when it could not be parsed or the mailbox no longer
+   * has it; a uid the read never reached is absent. Used by the watch, so one
+   * run opens one connection.
    */
   fetchTexts(uids: readonly number[]): Promise<Map<number, MailText | null>>;
   /** Unread counts by IMAP SEARCH UNSEEN; counts only, no body is fetched. */

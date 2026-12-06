@@ -375,10 +375,13 @@ closed on the same lookup. `MailCursor` keeps `uidValidity` and the last uid per
 the first run reads the last 24 hours, and a changed `uidValidity` resets to
 the last 24 hours too. At most 100 messages are read per mailbox per run.
 Bodies are read on one connection in chunks of 20, each chunk with its own
-20 second deadline; the first chunk that fails or stalls ends the read, and
-its messages and every later one count as unreadable in the summary. Readers
-are checked again just before delivery: a refused reader is skipped, and a
-failed lookup fails the attempt before anything is sent.
+20 second deadline. The first chunk that fails or stalls ends the read: the
+summary covers only the messages before it and the cursor stops at the last of
+them, so the rest are read in the next slot; when the very first chunk fails,
+the attempt fails and the same hour retries. Readers are checked again before
+delivery, where a failed lookup fails the attempt with nothing sent, and once
+more right before each reader's own send, where anything but allowed skips
+that reader.
 
 Destinations are resolved before any body is read: the access rule runs for
 each reader in that reader's private chat, and a non-confidential mailbox with

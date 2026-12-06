@@ -202,7 +202,7 @@ describe('the IMAP client', () => {
     expect(texts.get(3)?.text).toBe('Message 3');
   });
 
-  it('stops at the first chunk that times out and keeps the chunks read before it', async () => {
+  it('stops at the first chunk that times out, keeps the chunks read before it and leaves the rest absent', async () => {
     vi.useFakeTimers();
     try {
       const uids = Array.from({ length: 45 }, (_, index) => index + 1);
@@ -223,10 +223,9 @@ describe('the IMAP client', () => {
       ]);
       expect(texts.get(1)?.text).toBe('Message 1');
       expect(texts.get(20)?.text).toBe('Message 20');
-      expect(texts.get(21)).toBeNull();
-      expect(texts.get(40)).toBeNull();
-      expect(texts.get(41) ?? null).toBeNull();
-      expect(texts.get(45) ?? null).toBeNull();
+      expect([...texts.keys()]).toHaveLength(20);
+      expect(texts.has(21)).toBe(false);
+      expect(texts.has(45)).toBe(false);
     } finally {
       vi.useRealTimers();
     }

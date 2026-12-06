@@ -6,7 +6,7 @@ import type { Store } from '../store/types';
 import type { Mailbox } from './config';
 import type { MailAccess } from './access';
 import { budgetSummary, summariseMail, summaryItems, summaryMessage } from './summarise';
-import { MAX_WATCH_MESSAGES, type MailClient, type MailText } from './types';
+import { MAX_WATCH_MESSAGES, type MailClient, type MailEnvelope, type MailText } from './types';
 
 // The twice-a-day mail watch: read what arrived since the stored cursor,
 // summarise it with one model call, send the summary to the readers (and to
@@ -139,28 +139,42 @@ async function watchMailbox(options: MailWatchOptions, mailbox: Mailbox, now: Da
     return;
   }
 
+  // Only the run of messages whose bodies were attempted is summarised, and
+  // the cursor stops at its last uid, so a read that broke off leaves the
+  // rest for the next slot instead of skipping it. A read that broke off at
+  // the first chunk fails the attempt, so the same hour retries it.
+  const ordered = [...result.messages].sort((a, b) => a.uid - b.uid);
+  const fetched = await client.fetchTexts(ordered.map((envelope) => envelope.uid));
+  const attempted: MailEnvelope[] = [];
+  for (const envelope of ordered) {
+    if (!fetched.has(envelope.uid)) break;
+    attempted.push(envelope);
+  }
+  if (attempted.length === 0) throw new Error('mail_body_read_failed');
   const texts: MailText[] = [];
   let unreadable = 0;
-  const fetched = await client.fetchTexts(result.messages.map((envelope) => envelope.uid));
-  for (const envelope of result.messages) {
+  for (const envelope of attempted) {
     const text = fetched.get(envelope.uid) ?? null;
     if (text === null) unreadable += 1;
     else texts.push(text);
   }
+  const readTo =
+    attempted.length === ordered.length ? cursor : { uidValidity: result.uidValidity, lastUid: BigInt(attempted.at(-1)!.uid) };
 
   const message = summaryMessage(
     mailbox.label,
-    result.messages.length,
-    await summaryFor(options, now, result.messages.length, texts),
+    attempted.length,
+    await summaryFor(options, now, attempted.length, texts),
   );
 
   const delivery = await deliver(options, mailbox, message);
-  await options.store.setMailCursor(mailbox.label, cursor);
+  await options.store.setMailCursor(mailbox.label, readTo);
   options.logger.info(
     {
       event: 'mail_watch',
       label: mailbox.label,
-      messages: result.messages.length,
+      messages: attempted.length,
+      deferred: ordered.length - attempted.length,
       delivered: delivery.delivered,
       undelivered: delivery.undelivered,
       failed: delivery.failed,
@@ -239,14 +253,16 @@ async function deliver(options: MailWatchOptions, mailbox: Mailbox, text: string
       }
     }
   };
-  // Every reader is checked again before anything is sent. A lookup that
-  // could not be answered fails the attempt before any delivery, so the
-  // cursor stays and the same hour retries; a reader who no longer passes the
-  // rule (left Superheroes, removed from people.json) is skipped.
+  // Every reader is checked before anything is sent: a lookup that could not
+  // be answered fails the attempt with nothing sent, so the cursor stays and
+  // the same hour retries. Each reader is checked once more right before
+  // their own send, since earlier sends can wait out rate limits; from then
+  // on anything but `allowed` skips that reader, because failing the attempt
+  // would resend to the readers already served.
   const statuses = await Promise.all(mailbox.readers.map((reader) => options.access.readerStatus(reader)));
   if (statuses.includes('unknown')) throw new Error('mail_reader_access_unknown');
-  for (const [index, reader] of mailbox.readers.entries()) {
-    if (statuses[index] !== 'allowed') {
+  for (const reader of mailbox.readers) {
+    if ((await options.access.readerStatus(reader)) !== 'allowed') {
       delivery.undelivered += 1;
       continue;
     }

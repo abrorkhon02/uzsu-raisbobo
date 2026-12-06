@@ -350,6 +350,71 @@ describe('the mail watch', () => {
     expect(store.jobRuns.get('mail:2026-11-08@07:IT')?.status).toBe('finished');
   });
 
+  it('summarises only the messages read before a body read broke off, and leaves the rest for the next slot', async () => {
+    const envelopes = [10, 11, 12].map((uid) => ({ ...ENVELOPE, uid }));
+    const client = itClient({
+      listSince: (since) =>
+        Promise.resolve(
+          since.kind === 'cursor'
+            ? { uidValidity: 5n, lastUid: 12n, messages: envelopes.filter((envelope) => BigInt(envelope.uid) > since.lastUid) }
+            : { uidValidity: 5n, lastUid: 12n, messages: envelopes },
+        ),
+      // The read breaks off after uid 10: 11 and 12 were never reached.
+      fetchTexts: (uids) => Promise.resolve(new Map(uids[0] === 10 ? [[10, MAIL]] : uids.map((uid) => [uid, MAIL]))),
+    });
+    const { watch, store, sent, model, now } = setup({ now: MORNING, clients: new Map([['IT', client]]) });
+    watch.mailboxes = [IT];
+    model.repeat(text('Amina booked the hall.'));
+
+    await runMailWatchTick(watch);
+
+    expect(await store.getMailCursor('IT')).toEqual({ uidValidity: 5n, lastUid: 10n });
+    expect(sent.length).toBeGreaterThan(0);
+    expect(store.jobRuns.get('mail:2026-11-08@07:IT')?.status).toBe('finished');
+
+    now.value = new Date('2026-11-08T17:00:00Z');
+    await runMailWatchTick(watch);
+
+    expect(client.fetchTextsCalls.at(-1)).toEqual([11, 12]);
+    expect(await store.getMailCursor('IT')).toEqual({ uidValidity: 5n, lastUid: 12n });
+  });
+
+  it('fails the attempt with nothing sent when the body read breaks off at the first chunk', async () => {
+    const client = itClient({ fetchTexts: () => Promise.resolve(new Map()) });
+    const { watch, store, sent, model } = setup({ now: MORNING, clients: new Map([['IT', client]]) });
+    watch.mailboxes = [IT];
+    model.repeat(text('Amina booked the hall.'));
+
+    await runMailWatchTick(watch);
+
+    expect(sent).toEqual([]);
+    expect(await store.getMailCursor('IT')).toBeNull();
+    expect(store.jobRuns.get('mail:2026-11-08@07:IT')?.status).toBe('failed');
+  });
+
+  it('checks each reader again right before their own send and skips one who left meanwhile', async () => {
+    const pair = aMailbox({ label: 'IT', readers: [7001, 7003], confidential: true });
+    const client = itClient();
+    const { watch, sent, model } = setup({ now: MORNING, clients: new Map([['IT', client]]), mailboxes: [pair] });
+    model.repeat(text('Amina booked the hall.'));
+    let left = false;
+    const realReaderStatus = watch.access.readerStatus.bind(watch.access);
+    watch.access = {
+      mailboxesFor: watch.access.mailboxesFor.bind(watch.access),
+      readerStatus: async (id: number) => (left && id === 7003 ? 'denied' : realReaderStatus(id)),
+    };
+    const realSend = watch.send;
+    watch.send = async (chatId, threadId, value) => {
+      await realSend(chatId, threadId, value);
+      // Reader 7003 leaves Superheroes while the first summary goes out.
+      if (chatId === 7001) left = true;
+    };
+
+    await runMailWatchTick(watch);
+
+    expect(sent.map((entry) => entry.chatId)).toEqual([7001]);
+  });
+
   it('retries a failed mailbox only inside its slot hour, through a restart, and reads both mailboxes again in the evening', async () => {
     let itCalls = 0;
     const it = itClient({
