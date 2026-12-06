@@ -316,23 +316,26 @@ export class ToolRunner {
   }
 
   /**
-   * One team by KEY, name, or WORKSPACE:KEY. Only a prefix that names a
-   * configured workspace qualifies, even one that lists no teams; any other string is the whole key or
-   * name. An exact key match wins over name matches, and ambiguity is judged
+   * One team by KEY, name, or WORKSPACE:KEY. Only a configured workspace
+   * label followed by a key-shaped rest qualifies, even for a workspace that
+   * lists no teams; any other string is the whole key or name. An exact key match wins over name matches, and ambiguity is judged
    * among the matches that remain.
    */
   private async findTeam(keyOrName: string): Promise<{ team: LinearTeam; workspace: string | null; workspaceCount: number }> {
     const wanted = keyOrName.trim().toLowerCase();
     const teams = await this.options.linear.listTeams();
     const workspaces = new Set(teams.map((team) => workspaceOf(team.id)).filter((label): label is string => label !== null));
-    // A prefix qualifies only when it is a configured workspace label, so a
-    // workspace that shows no teams still scopes the lookup, and a team name
-    // with a colon in it still resolves by name.
+    // A prefix qualifies only when it is a configured workspace label and the
+    // rest is shaped like a team key, so a workspace that shows no teams still
+    // scopes the lookup, and a team name with a colon still resolves by name.
     const configured = new Set(
       (this.options.linear.workspaceLabels?.() ?? [...workspaces]).map((label) => label.toLowerCase()),
     );
     const colon = wanted.indexOf(':');
-    const prefix = colon > 0 && configured.has(wanted.slice(0, colon)) ? wanted.slice(0, colon) : null;
+    const prefix =
+      colon > 0 && configured.has(wanted.slice(0, colon)) && /^[a-z][a-z0-9]{0,9}$/.test(wanted.slice(colon + 1))
+        ? wanted.slice(0, colon)
+        : null;
     if (prefix !== null) {
       const key = wanted.slice(colon + 1);
       const matches = teams.filter(

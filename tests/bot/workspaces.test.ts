@@ -99,13 +99,13 @@ describe('two Linear workspaces', () => {
   it('scopes WORKSPACE:KEY to a configured workspace even when it shows no teams, accepts underscore labels, and resolves a colon team name by name', async () => {
     const empty = workspace('eu', 'OPS', 'Operations', { issues: [] });
     empty.teams.length = 0;
-    const ops = workspace('ops', 'OPS', 'IT:OPS', { issues: [issue('ops', 'OPS', 12)] });
+    const ops = workspace('ops', 'OPS', 'EU_OPS: Ops', { issues: [issue('ops', 'OPS', 12)] });
     const linear = new WorkspaceLinearClient([{ label: 'EU_OPS', client: empty }, { label: 'OPS', client: ops }]);
     const h = await createHarness({ linearClient: linear });
     h.model.script(
       tool('list_issues', { team: 'EU_OPS:OPS' }),
       tool('get_issue', { identifier: 'EU_OPS:OPS-12' }),
-      tool('list_issues', { team: 'IT:OPS' }),
+      tool('list_issues', { team: 'EU_OPS: Ops' }),
       text('Nothing there.'),
     );
 
@@ -116,7 +116,7 @@ describe('two Linear workspaces', () => {
     expect(errorOf(listed!)).toMatch(/no team "EU_OPS:OPS"/);
     const [got] = h.model.toolResults(2);
     expect(errorOf(got!)).toBe('no issue EU_OPS:OPS-12 in Linear');
-    // IT is not a configured label here, so "IT:OPS" is the team's name.
+    // A configured prefix followed by something that is not a key is a name.
     const [byName] = h.model.toolResults(3);
     expect(byName!.is_error).toBeFalsy();
     expect(JSON.stringify(byName!.content)).toContain('OPS-12');
