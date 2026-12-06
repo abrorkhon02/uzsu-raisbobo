@@ -1,0 +1,42 @@
+import type { NotionClient, NotionPageSummary } from '../../src/notion/types';
+import type { KnowledgePage } from '../../src/store/types';
+
+/** An in-memory Notion: the pages it lists and the text it returns by id. */
+export class FakeNotion implements NotionClient {
+  pages: NotionPageSummary[] = [];
+  readonly texts = new Map<string, string>();
+  /** Ids whose read this fake refuses, as a revoked page access would. */
+  readonly failReads = new Set<string>();
+  /** Every page read, in order. */
+  readonly reads: string[] = [];
+  /** When set, listing fails with it. */
+  listError: Error | null = null;
+
+  listPages(): Promise<NotionPageSummary[]> {
+    if (this.listError) return Promise.reject(this.listError);
+    return Promise.resolve(this.pages.map((page) => ({ ...page })));
+  }
+
+  pageText(id: string): Promise<string> {
+    this.reads.push(id);
+    if (this.failReads.has(id)) return Promise.reject(new Error('the page could not be read'));
+    return Promise.resolve(this.texts.get(id) ?? '');
+  }
+}
+
+/** A page summary as the search endpoint returns it. */
+export function notionPage(id: string, editedAt: string, title = `Page ${id}`): NotionPageSummary {
+  return { id, url: `https://www.notion.so/${id}`, title, lastEditedTime: new Date(editedAt) };
+}
+
+/** A stored page, ready for a KnowledgeIndex. */
+export function knowledgePage(overrides: Partial<KnowledgePage> & { id: string }): KnowledgePage {
+  return {
+    title: `Page ${overrides.id}`,
+    url: `https://www.notion.so/${overrides.id}`,
+    text: '',
+    editedAt: new Date('2026-11-01T10:00:00.000Z'),
+    syncedAt: new Date('2026-11-02T02:00:00.000Z'),
+    ...overrides,
+  };
+}

@@ -11,6 +11,7 @@ import { MAX_RETRY_ATTEMPTS, MAX_RETRY_DELAY_SECONDS, rateLimitRetry } from './b
 import { systemClock, type Clock } from './clock';
 import { DEFAULT_MODEL, DEFAULT_MONTHLY_BUDGET_USD, STRONG_MODEL } from './config';
 import { KeyedLock } from './keyedLock';
+import type { KnowledgeIndex } from './knowledge/index';
 import type { LinearClient } from './linear/types';
 import { logError, type Logger } from './logger';
 import type { ModelClient } from './model/client';
@@ -19,6 +20,7 @@ import type { People } from './people';
 import { ActionService } from './services/actions';
 import type { Store } from './store/types';
 import { randomPick, realSleep, type Pick, type Sleep } from './text';
+import { toolList } from './tools/definitions';
 import { ToolRunner } from './tools/runner';
 
 /** The only update types the bot asks Telegram for. */
@@ -32,6 +34,10 @@ export interface AppOptions {
   people: People;
   /** Contents of config/knowledge.md, or null. */
   knowledge: string | null;
+  /** True when the Notion knowledge base is configured: adds its prompt paragraph and tools. */
+  notion?: boolean;
+  /** The synced Notion pages; present only when Notion is configured. */
+  knowledgeIndex?: KnowledgeIndex;
   model: ModelClient;
   linear: LinearClient;
   defaultModel?: string;
@@ -97,7 +103,15 @@ export function createApp(options: AppOptions): App {
     logger,
     ...(options.newId ? { newId: options.newId } : {}),
   });
-  const tools = new ToolRunner({ linear: options.linear, people: options.people, actions, clock, logger });
+  const tools = new ToolRunner({
+    linear: options.linear,
+    people: options.people,
+    actions,
+    clock,
+    logger,
+    ...(options.knowledgeIndex ? { knowledge: options.knowledgeIndex } : {}),
+  });
+  const notion = options.notion === true;
   const assistant = new Assistant({
     access,
     model: options.model,
@@ -106,7 +120,8 @@ export function createApp(options: AppOptions): App {
     clock,
     logger,
     pick,
-    system: systemBlocks(options.knowledge),
+    system: systemBlocks(options.knowledge, notion),
+    toolDefinitions: toolList(notion),
     defaultModel: options.defaultModel ?? DEFAULT_MODEL,
     strongModel: options.strongModel ?? STRONG_MODEL,
     monthlyBudgetUsd: options.monthlyBudgetUsd ?? DEFAULT_MONTHLY_BUDGET_USD,

@@ -1,4 +1,4 @@
-import type { ActionLogEntry, NewPendingAction, PendingAction, Store, UsageEntry } from '../../src/store/types';
+import type { ActionLogEntry, KnowledgePage, NewPendingAction, PendingAction, Store, UsageEntry } from '../../src/store/types';
 
 /** In-memory Store with the same rules as the database. */
 export class MemoryStore implements Store {
@@ -117,6 +117,40 @@ export class MemoryStore implements Store {
 
   releaseBriefRun(date: string): Promise<void> {
     this.briefRuns.delete(date);
+    return Promise.resolve();
+  }
+
+  readonly knowledgePages = new Map<string, KnowledgePage>();
+  /** The Berlin date of each claimed sync, with its finish time; null until finished. */
+  readonly knowledgeSyncs = new Map<string, Date | null>();
+
+  listKnowledgePages(): Promise<KnowledgePage[]> {
+    return Promise.resolve([...this.knowledgePages.values()].map((page) => ({ ...page })));
+  }
+
+  upsertKnowledgePage(page: KnowledgePage): Promise<void> {
+    this.knowledgePages.set(page.id, { ...page });
+    return Promise.resolve();
+  }
+
+  deleteKnowledgePages(ids: readonly string[]): Promise<void> {
+    for (const id of ids) this.knowledgePages.delete(id);
+    return Promise.resolve();
+  }
+
+  claimKnowledgeSync(date: string): Promise<boolean> {
+    if (this.knowledgeSyncs.has(date)) return Promise.resolve(false);
+    this.knowledgeSyncs.set(date, null);
+    return Promise.resolve(true);
+  }
+
+  finishKnowledgeSync(date: string, at: Date): Promise<void> {
+    if (this.knowledgeSyncs.has(date)) this.knowledgeSyncs.set(date, at);
+    return Promise.resolve();
+  }
+
+  releaseKnowledgeSync(date: string): Promise<void> {
+    this.knowledgeSyncs.delete(date);
     return Promise.resolve();
   }
 }

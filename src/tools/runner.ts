@@ -1,4 +1,5 @@
 import { addDays, berlinDate, type Clock } from '../clock';
+import type { KnowledgeIndex } from '../knowledge/index';
 import type { LinearClient, LinearIssue, LinearState, LinearTeam, LinearUser } from '../linear/types';
 import { logError, type Logger } from '../logger';
 import type { People, Person } from '../people';
@@ -36,6 +37,8 @@ export interface ToolContext {
  * cap is read, page by page.
  */
 export const MAX_SCANNED_ISSUES = 500;
+/** Longest page text one tool result carries. */
+export const MAX_KNOWLEDGE_TEXT_CHARS = 6000;
 
 class ToolInputError extends Error {
   override readonly name = 'ToolInputError';
@@ -50,6 +53,8 @@ export interface ToolRunnerOptions {
   actions: ActionService;
   clock: Clock;
   logger: Logger;
+  /** The synced Notion pages; absent when Notion is not configured. */
+  knowledge?: KnowledgeIndex;
 }
 
 /**
@@ -90,6 +95,21 @@ export class ToolRunner {
         return { teams: (await this.options.linear.listTeams()).map((t) => ({ key: t.key, name: t.name })) };
       case 'list_people':
         return { people: this.options.people.all.map((p) => p.name) };
+      case 'search_knowledge': {
+        const index = this.knowledge();
+        return { results: index.search((input as ToolInput<'search_knowledge'>).query) };
+      }
+      case 'get_knowledge_page': {
+        const index = this.knowledge();
+        const page = index.page((input as ToolInput<'get_knowledge_page'>).id);
+        if (!page) throw new ToolInputError('no knowledge page with that id; call search_knowledge to find pages');
+        return {
+          title: page.title,
+          url: page.url,
+          text: page.text.slice(0, MAX_KNOWLEDGE_TEXT_CHARS),
+          truncated: page.text.length > MAX_KNOWLEDGE_TEXT_CHARS,
+        };
+      }
       default:
         throw new ToolInputError('not a read tool');
     }
@@ -190,6 +210,12 @@ export class ToolRunner {
 
   private ref(issue: LinearIssue) {
     return { issueId: issue.id, identifier: issue.identifier, title: issue.title };
+  }
+
+  private knowledge(): KnowledgeIndex {
+    const index = this.options.knowledge;
+    if (!index) throw new ToolInputError('the knowledge base is not configured');
+    return index;
   }
 
   private async findIssue(identifier: string): Promise<LinearIssue> {

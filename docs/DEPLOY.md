@@ -52,6 +52,16 @@ Use a dedicated Anthropic Console workspace for RaisBobo with a monthly spend li
 
 Create a dedicated Linear user for RaisBobo (for example `raisbobo@<domain>`), with access to the teams it should manage, and create a personal API key for it. Every change made through RaisBobo appears in Linear as this user, and every comment starts with `RaisBobo, for <Name>:`. With more than one Linear workspace, create the user and its key once per workspace: RaisBobo matches people across workspaces by email, so the same person needs the same email in each.
 
+### Notion integration
+
+Create an internal integration at `https://www.notion.so/my-integrations` with
+read content only and no access to comments or users. In Notion open the UzSU
+Germany page, use the page menu under "Connections" and add the integration: it
+then reads that page and every page below it, and nothing else. Copy the
+integration token into `NOTION_TOKEN`. The bot only reads (search and block
+contents); it never writes to Notion. To rotate the token, replace the value,
+`pm2 restart uzsu-raisbobo` and run the smoke check.
+
 ### Environment file
 
 ```sh
@@ -73,6 +83,8 @@ Set in `.env`:
 - `LOG_LEVEL`: `info`.
 - `BRIEF_TELEGRAM_ID`: the Telegram user id that receives the morning brief and may ask for it with `/brief`. Optional; unset turns the brief off.
 - `BRIEF_HOUR`: optional, the Berlin hour (0 to 23) at or after which the brief goes out; default `8`.
+- `NOTION_TOKEN`: optional, the token of the read-only Notion integration (section "Notion integration"). Unset turns the nightly sync and the two knowledge tools off.
+- `NOTION_SYNC_HOUR`: optional, the Berlin hour (0 to 23) at or after which the daily knowledge sync runs; default `3`.
 - `GITHUB_TOKEN` and `GITHUB_REPOS`: optional and both or neither. The token is a personal access token with read access; `GITHUB_REPOS` is a comma-separated `owner/repo` list, at most 20.
 - `HEALTH_URLS`: optional, comma-separated `https://` endpoints, at most 10.
 - `HEALTH_FILES`: optional, comma-separated `<absolute path>@<max age in hours>` entries, at most 10 (for example `/var/backups/uzsu-postgres@26`).
@@ -133,7 +145,7 @@ npx prisma migrate deploy     # applies prisma/migrations; never migrate dev her
 
 `npm ci` keeps the dev dependencies, because the build needs TypeScript and `migrate deploy` needs the Prisma CLI.
 
-Migrations are additive after the first deployment: the init migration (`20261108120000_init`, tables `pending_actions`, `action_log` and `usage_records`) is never edited once applied, and each later schema change is its own folder under `prisma/migrations`. The second migration, `20261108130000_interrupted_actions`, adds the `interrupted` state and outcome and the `claimed_at` column of `pending_actions`. The third, `20261206120000_brief_runs`, adds the `brief_runs` table that keeps the morning brief to one message a day.
+Migrations are additive after the first deployment: the init migration (`20261108120000_init`, tables `pending_actions`, `action_log` and `usage_records`) is never edited once applied, and each later schema change is its own folder under `prisma/migrations`. The second migration, `20261108130000_interrupted_actions`, adds the `interrupted` state and outcome and the `claimed_at` column of `pending_actions`. The third, `20261206120000_brief_runs`, adds the `brief_runs` table that keeps the morning brief to one message a day. The fourth, `20261206130000_knowledge_pages`, adds `knowledge_pages` (the synced Notion pages behind the search index) and `knowledge_syncs` (the once-a-day claim).
 
 ## 3. Start and update with PM2
 
@@ -157,6 +169,8 @@ Run exactly one instance. Two processes polling the same token conflict, and the
 The bot asks Telegram for `message`, `callback_query` and `my_chat_member` updates only (`allowed_updates` is passed on every start). Edited messages, channel posts, inline queries and business messages are never delivered, so they are never answered.
 
 At startup, before polling begins, every action still marked running is left over from a stopped process (rows with no claim time, from before the second migration, included): it is marked `interrupted`, its payload is cleared, and its card shows "Interrupted, nothing confirmed. Check Linear before asking again." The Linear change may or may not have happened, so the asker checks Linear before asking again.
+
+When `NOTION_TOKEN` is set, the search index is loaded from `knowledge_pages` first, and a start with an empty table runs one Notion sync before polling begins. After that the sync job ticks every 10 minutes and runs at most once per Berlin day, at or after `NOTION_SYNC_HOUR`. The pages table and the index hold Notion text; the log lines carry counts only.
 
 Every minute, and once at startup, the bot expires confirmation cards nobody answered within 10 minutes, interrupts actions that have been running for more than 5 minutes in the same way (an action whose Linear call has already started is never interrupted; a run makes no Linear call when its row was interrupted meanwhile or its claim is already 5 minutes old, and interrupts the row itself in the second case), deletes actions that resolved more than 24 hours ago, and forgets conversations idle for more than 30 minutes (this happens first, so a database failure in the sweep cannot keep them). A card whose asker is no longer allowed expires or is interrupted without an edit.
 
@@ -191,6 +205,8 @@ Events worth knowing:
 | `conversations_evicted` | The sweep forgot conversations idle for more than 30 minutes; carries the count. |
 | `brief_sent` | The morning brief (scheduled or `/brief`) went out; carries the overdue, due-today, stuck, pull-request, failing-CI and down-health counts. |
 | `brief_failed` | Building or sending the brief failed; carries the error class. The claim is released, so the next tick retries. |
+| `knowledge_sync` | The daily Notion sync finished; carries the listed, read, unchanged, deleted and failed counts. Never a title or page text. |
+| `knowledge_sync_failed` | Listing the Notion pages failed, or the sync claim could not be stored or released; carries the error class. The claim is released, so the next tick retries. |
 | `tool_call` (debug) | One tool call; carries the tool name, or `unknown_tool` for a name that is not one of the bot's tools. |
 
 ### Smoke check
@@ -201,7 +217,7 @@ A few seconds after the restart, still as `raisbobo` in `~/app`:
 npm run smoke
 ```
 
-It reads `.env` as the bot does, prints one `PASS` or `FAIL` line per check, plus `INFO` lines that never fail, and exits non-zero when any check fails. It sends, edits and deletes no Telegram message and writes nothing to the database or to Linear. The Anthropic check is one real call with the bot's own system prompt and tools, `max_tokens` 256 and effort `low` (a fraction of a cent, not counted in the budget). Tokens, keys and the database URL never appear in its output, errors included.
+It reads `.env` as the bot does, prints one `PASS` or `FAIL` line per check, plus `INFO` lines that never fail, and exits non-zero when any check fails. It sends, edits and deletes no Telegram message and writes nothing to the database, to Linear or to Notion. The Anthropic check is one real call with the bot's own system prompt and tools, `max_tokens` 256 and effort `low` (a fraction of a cent, not counted in the budget). Tokens, keys and the database URL never appear in its output, errors included.
 
 | Check | Passes when |
 |---|---|
@@ -213,6 +229,7 @@ It reads `.env` as the bot does, prints one `PASS` or `FAIL` line per check, plu
 | `database migrations` | every directory of `prisma/migrations` is finished in `_prisma_migrations` |
 | `linear viewer` | Linear accepts the API key |
 | `github access` | only when `GITHUB_TOKEN` and `GITHUB_REPOS` are set: the token reads the first configured repository |
+| `notion access` | only when `NOTION_TOKEN` is set: the token lists the pages shared with the integration |
 | `anthropic call` | one small Messages API call with `MODEL_DEFAULT` succeeds |
 | `anthropic prompt cache` (INFO) | prints the cache write and read tokens of that call; a second run within five minutes should show a cache read when the prompt is long enough to cache |
 

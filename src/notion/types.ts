@@ -1,0 +1,50 @@
+// Read-only Notion access behind one interface, so the sync and the smoke
+// check can run against a fake client in tests.
+
+/** One page as the search endpoint returns it. */
+export interface NotionPageSummary {
+  id: string;
+  url: string;
+  /** Text of the page's title property; empty when the page has none. */
+  title: string;
+  lastEditedTime: Date;
+}
+
+/** A raw block as the API returns it: `type` names the payload key. */
+export interface NotionBlock {
+  id: string;
+  type: string;
+  has_children?: boolean;
+  [key: string]: unknown;
+}
+
+/** A block with the children read below it, up to the depth limit. */
+export interface NotionBlockNode {
+  block: NotionBlock;
+  children: NotionBlockNode[];
+}
+
+/** Read-only Notion client. The HTTP implementation is HttpNotionClient. */
+export interface NotionClient {
+  /** Every page shared with the integration, paged through the search endpoint. */
+  listPages(): Promise<NotionPageSummary[]>;
+  /** The page's blocks rendered to plain text, cut to 40,000 characters. */
+  pageText(id: string): Promise<string>;
+}
+
+/**
+ * A Notion failure. The message is a fixed sentence; status and code are the
+ * HTTP status and Notion's error code. Neither the token nor page text is
+ * ever part of it.
+ */
+export class NotionError extends Error {
+  override readonly name = 'NotionError';
+
+  constructor(
+    message: string,
+    readonly status?: number,
+    readonly code?: string,
+  ) {
+    super(message);
+  }
+}

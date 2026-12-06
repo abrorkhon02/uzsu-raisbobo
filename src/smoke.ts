@@ -16,7 +16,8 @@ import { HttpLinearClient } from './linear/http';
 import { createLogger } from './logger';
 import { anthropicModelClient } from './model/client';
 import { systemBlocks } from './model/prompt';
-import { TOOLS } from './tools/definitions';
+import { HttpNotionClient } from './notion/http';
+import { toolList } from './tools/definitions';
 import { loadKnowledge, loadPeople } from './people';
 
 // Check to run on the server after a deploy and restart:
@@ -67,6 +68,8 @@ export interface SmokeServices {
   anthropicPing: () => Promise<AnthropicPing>;
   /** Reads the first configured repository; present only when GitHub is configured. */
   githubPing?: () => Promise<void>;
+  /** Counts the pages shared with the integration; present only when Notion is configured. */
+  notionPing?: () => Promise<{ pages: number }>;
 }
 
 export interface AnthropicPing {
@@ -91,7 +94,7 @@ const SMOKE_MAX_TOKENS = 256;
 const MAX_DETAIL = 200;
 const REQUIRED_VARIABLES = ['BOT_TOKEN', 'ANTHROPIC_API_KEY', 'DATABASE_URL', 'GROUP_CHAT_ID'] as const;
 /** The fixed variables whose values are secrets and never printed; every Linear key is added in secretsFrom. */
-const SECRET_VARIABLES = ['BOT_TOKEN', 'ANTHROPIC_API_KEY', 'DATABASE_URL', 'GITHUB_TOKEN'] as const;
+const SECRET_VARIABLES = ['BOT_TOKEN', 'ANTHROPIC_API_KEY', 'DATABASE_URL', 'GITHUB_TOKEN', 'NOTION_TOKEN'] as const;
 
 /**
  * Removes the given secrets, and anything shaped like a bot API URL, a bot
@@ -202,13 +205,13 @@ export function checkGroupMember(member: BotMember): CheckResult {
  * shows whether the production prefix is cached, and room for adaptive
  * thinking at low effort, so the call cannot fail on a cut-off.
  */
-export function smokeRequest(model: string, knowledge: string | null): Anthropic.MessageCreateParamsNonStreaming {
+export function smokeRequest(model: string, knowledge: string | null, notion = false): Anthropic.MessageCreateParamsNonStreaming {
   return {
     model,
     max_tokens: SMOKE_MAX_TOKENS,
     output_config: { effort: 'low' },
-    system: systemBlocks(knowledge),
-    tools: TOOLS,
+    system: systemBlocks(knowledge, notion),
+    tools: toolList(notion),
     messages: [{ role: 'user', content: 'Reply with OK.' }],
   };
 }
@@ -323,6 +326,16 @@ export async function runSmoke(deps: SmokeDeps): Promise<CheckResult[]> {
       }),
     );
   }
+  const notionPing = services?.notionPing;
+  if (notionPing) {
+    const name = 'notion access';
+    results.push(
+      await guard(name, secrets, async () => {
+        const { pages } = await notionPing();
+        return { name, ok: true, detail: `${pages} pages visible` };
+      }),
+    );
+  }
   const answered: { ping?: AnthropicPing } = {};
   results.push(
     services
@@ -360,6 +373,7 @@ async function main(): Promise<void> {
       build: (env) => {
         const githubToken = env.GITHUB_TOKEN;
         const githubRepo = env.GITHUB_REPOS?.[0];
+        const notionToken = env.NOTION_TOKEN;
         return {
           telegram: new Api(env.BOT_TOKEN),
           ping: async () => {
@@ -374,7 +388,9 @@ async function main(): Promise<void> {
             return { label, viewer: () => client.viewer() };
           }),
           anthropicPing: async () => {
-            const message = await anthropicModelClient(env.ANTHROPIC_API_KEY).createMessage(smokeRequest(env.MODEL_DEFAULT, loadKnowledge()));
+            const message = await anthropicModelClient(env.ANTHROPIC_API_KEY).createMessage(
+              smokeRequest(env.MODEL_DEFAULT, loadKnowledge(), env.NOTION_TOKEN !== undefined),
+            );
             return {
               model: message.model,
               cacheWriteTokens: message.usage.cache_creation_input_tokens ?? 0,
@@ -386,6 +402,11 @@ async function main(): Promise<void> {
                 githubPing: async () => {
                   await new HttpGitHubClient({ token: githubToken }).defaultBranch(githubRepo);
                 },
+              }
+            : {}),
+          ...(notionToken !== undefined
+            ? {
+                notionPing: async () => ({ pages: (await new HttpNotionClient({ token: notionToken }).listPages()).length }),
               }
             : {}),
         };

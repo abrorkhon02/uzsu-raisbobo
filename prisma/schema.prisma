@@ -10,6 +10,12 @@
 //   response, for the monthly budget guard.
 // - BriefRun: one row per Berlin date the morning brief was claimed, so the
 //   job sends at most one message a day across restarts and processes.
+// - KnowledgePage: one row per Notion page shared with the read-only
+//   integration, holding its rendered text for the search index. Rebuilt by
+//   the nightly sync; pages Notion no longer returns are deleted.
+// - KnowledgeSync: one row per Berlin date the knowledge sync was claimed,
+//   so it runs at most once a day across restarts and processes. The row is
+//   released after a failed run.
 
 generator client {
   provider = "prisma-client-js"
@@ -80,6 +86,24 @@ model BriefRun {
   sentAt DateTime @map("sent_at") @db.Timestamptz(3)
 
   @@map("brief_runs")
+}
+
+model KnowledgePage {
+  id       String   @id
+  title    String
+  url      String
+  text     String
+  editedAt DateTime @map("edited_at") @db.Timestamptz(3)
+  syncedAt DateTime @map("synced_at") @db.Timestamptz(3)
+
+  @@map("knowledge_pages")
+}
+
+model KnowledgeSync {
+  date       String    @id @db.VarChar(10)
+  finishedAt DateTime? @map("finished_at") @db.Timestamptz(3)
+
+  @@map("knowledge_syncs")
 }
 
 model UsageRecord {

@@ -22,6 +22,8 @@ const LINEAR_KEY_PATTERN = /^\S{20,}$/;
 
 const BRIEF_ID_RULE = 'must be a positive whole number';
 const BRIEF_HOUR_RULE = 'must be a whole number from 0 to 23';
+const NOTION_TOKEN_RULE = 'must be a Notion token without spaces';
+const NOTION_HOUR_RULE = 'must be a whole number from 0 to 23';
 const GITHUB_TOKEN_RULE = 'must be a GitHub token without spaces';
 const REPO_RULE = 'must be an owner/repo entry';
 const REPO_LIST_RULE = 'must list at most 20 owner/repo entries';
@@ -155,6 +157,15 @@ export const envSchema = z.object({
     .transform(Number)
     .optional()
     .default(8),
+  /** Read-only Notion integration token; unset turns the sync and the knowledge tools off. */
+  NOTION_TOKEN: z.string().regex(/^\S{20,}$/, NOTION_TOKEN_RULE).optional(),
+  /** Berlin hour at or after which the daily knowledge sync runs. */
+  NOTION_SYNC_HOUR: z
+    .string()
+    .regex(/^([01]?\d|2[0-3])$/, NOTION_HOUR_RULE)
+    .transform(Number)
+    .optional()
+    .default(3),
   GITHUB_TOKEN: z.string().regex(/^\S{20,}$/, GITHUB_TOKEN_RULE).optional(),
   /** Repositories read by the brief, each as owner/repo. */
   GITHUB_REPOS: z

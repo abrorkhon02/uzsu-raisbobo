@@ -45,6 +45,19 @@ export interface UsageEntry extends TokenCounts {
   costMicroUsd: number;
 }
 
+/** One synced Notion page, the source of the knowledge search index. */
+export interface KnowledgePage {
+  /** Notion page id. */
+  id: string;
+  title: string;
+  url: string;
+  text: string;
+  /** The page's last edit time in Notion. */
+  editedAt: Date;
+  /** When this row was last read. */
+  syncedAt: Date;
+}
+
 /**
  * Persistence of the bot. Every state change of a pending action is a
  * conditional update, so a double press or a second process runs an action
@@ -88,4 +101,16 @@ export interface Store {
   claimBriefRun(date: string, at: Date): Promise<boolean>;
   /** Drops a brief claim after a failed send, so a later tick retries. */
   releaseBriefRun(date: string): Promise<void>;
+  /** Every synced knowledge page, for the search index. */
+  listKnowledgePages(): Promise<KnowledgePage[]>;
+  /** Inserts or replaces one page and its text. */
+  upsertKnowledgePage(page: KnowledgePage): Promise<void>;
+  /** Deletes pages Notion no longer returns. */
+  deleteKnowledgePages(ids: readonly string[]): Promise<void>;
+  /** Claims today's knowledge sync by inserting its Berlin date; false when it was already claimed. */
+  claimKnowledgeSync(date: string): Promise<boolean>;
+  /** Marks today's claimed sync as finished. */
+  finishKnowledgeSync(date: string, at: Date): Promise<void>;
+  /** Drops a knowledge sync claim after a failure, so a later tick retries. */
+  releaseKnowledgeSync(date: string): Promise<void>;
 }

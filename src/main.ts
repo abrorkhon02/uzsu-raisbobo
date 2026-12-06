@@ -6,10 +6,13 @@ import { systemClock } from './clock';
 import { ConfigError, parseEnv } from './config';
 import { HttpGitHubClient } from './github/http';
 import { createHealthChecker } from './health/checks';
+import { KnowledgeIndex } from './knowledge/index';
 import { HttpLinearClient } from './linear/http';
 import { WorkspaceLinearClient } from './linear/workspaces';
 import { createLogger, logError } from './logger';
 import { anthropicModelClient } from './model/client';
+import { HttpNotionClient } from './notion/http';
+import { KNOWLEDGE_SYNC_INTERVAL_MS, runKnowledgeStartup, runKnowledgeTick } from './notion/sync';
 import { loadKnowledge, loadPeople } from './people';
 import { scheduleEvery } from './scheduler';
 import { PrismaStore } from './store/prismaStore';
@@ -37,6 +40,8 @@ async function main(): Promise<void> {
   const github = env.GITHUB_TOKEN !== undefined && env.GITHUB_REPOS !== undefined
     ? new HttpGitHubClient({ token: env.GITHUB_TOKEN })
     : null;
+  const notion = env.NOTION_TOKEN === undefined ? null : new HttpNotionClient({ token: env.NOTION_TOKEN });
+  const knowledgeIndex = new KnowledgeIndex();
   const brief = createBriefBuilder({
     linear,
     github,
@@ -51,6 +56,8 @@ async function main(): Promise<void> {
     groupChatId: env.GROUP_CHAT_ID,
     people,
     knowledge,
+    notion: notion !== null,
+    ...(notion !== null ? { knowledgeIndex } : {}),
     model: anthropicModelClient(env.ANTHROPIC_API_KEY),
     linear,
     defaultModel: env.MODEL_DEFAULT,
@@ -88,6 +95,22 @@ async function main(): Promise<void> {
   // fills a missed brief and never repeats one.
   const stopBrief = briefTelegramId === undefined ? (): void => {} : scheduleEvery(logger, 'brief', BRIEF_INTERVAL_MS, briefTick);
 
+  // The knowledge sync runs at most once per Berlin date, claimed in the
+  // database; the startup run only fills an empty table.
+  const knowledgeTick = (): Promise<boolean> =>
+    notion === null
+      ? Promise.resolve(false)
+      : runKnowledgeTick({
+          store,
+          notion,
+          clock: systemClock,
+          logger,
+          hour: env.NOTION_SYNC_HOUR,
+          index: knowledgeIndex,
+        });
+  const stopKnowledge =
+    notion === null ? (): void => {} : scheduleEvery(logger, 'knowledge_sync', KNOWLEDGE_SYNC_INTERVAL_MS, knowledgeTick);
+
   let stopping = false;
   const shutdown = (signal: string) => {
     if (stopping) return;
@@ -95,6 +118,7 @@ async function main(): Promise<void> {
     logger.info({ signal }, 'shutting down');
     stopSweep();
     stopBrief();
+    stopKnowledge();
     void app
       .shutdown()
       .catch((error: unknown) => logError(logger, error, 'shutdown_failed'))
@@ -106,6 +130,15 @@ async function main(): Promise<void> {
   process.once('SIGTERM', () => shutdown('SIGTERM'));
 
   await prisma.$connect();
+  if (notion !== null) {
+    // The index comes from the table. An empty table is filled by one sync in
+    // the background, which reloads the index itself, so a slow first sync
+    // never delays the bot.
+    knowledgeIndex.load(await store.listKnowledgePages());
+    runKnowledgeStartup({ store, notion, clock: systemClock, logger, index: knowledgeIndex }).catch((error: unknown) =>
+      logError(logger, error, 'knowledge_startup_failed'),
+    );
+  }
   // Nothing runs yet, so every action still marked running was cut off by the last stop.
   await app.recover();
   await app.bot.init();
@@ -113,7 +146,10 @@ async function main(): Promise<void> {
   // has passed, it goes out now.
   if (briefTelegramId !== undefined) void briefTick();
   app.sweep().catch((error: unknown) => logError(logger, error, 'startup_sweep_failed'));
-  logger.info({ event: 'people_loaded', count: people.all.length, knowledge: knowledge !== null }, 'config files loaded');
+  logger.info(
+    { event: 'people_loaded', count: people.all.length, knowledge: knowledge !== null, notion: notion !== null },
+    'config files loaded',
+  );
   await app.bot.start({
     // message: questions; callback_query: card buttons; my_chat_member: the
     // bot learns it was added to another chat, and leaves.

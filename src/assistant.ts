@@ -104,6 +104,8 @@ export interface AssistantOptions {
   logger: Logger;
   pick: Pick;
   system: Anthropic.TextBlockParam[];
+  /** The tools offered in this configuration; defaults to TOOLS. */
+  toolDefinitions?: Anthropic.Tool[];
   defaultModel: string;
   strongModel: string;
   monthlyBudgetUsd: number;
@@ -208,7 +210,7 @@ export class Assistant {
           model: choice.model,
           max_tokens: choice.maxTokens,
           system: this.options.system,
-          tools: TOOLS,
+          tools: this.options.toolDefinitions ?? TOOLS,
           messages,
           output_config: { effort: choice.effort },
         });

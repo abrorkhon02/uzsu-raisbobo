@@ -1,5 +1,5 @@
 import type { Prisma, PrismaClient } from '@prisma/client';
-import type { ActionLogEntry, NewPendingAction, PendingAction, PendingKind, Store, UsageEntry } from './types';
+import type { ActionLogEntry, KnowledgePage, NewPendingAction, PendingAction, PendingKind, Store, UsageEntry } from './types';
 
 type PendingRow = Prisma.PendingActionGetPayload<object>;
 
@@ -167,6 +167,52 @@ export class PrismaStore implements Store {
 
   async releaseBriefRun(date: string): Promise<void> {
     await this.prisma.briefRun.deleteMany({ where: { date } });
+  }
+
+  async listKnowledgePages(): Promise<KnowledgePage[]> {
+    const rows = await this.prisma.knowledgePage.findMany();
+    return rows.map((row) => ({
+      id: row.id,
+      title: row.title,
+      url: row.url,
+      text: row.text,
+      editedAt: row.editedAt,
+      syncedAt: row.syncedAt,
+    }));
+  }
+
+  async upsertKnowledgePage(page: KnowledgePage): Promise<void> {
+    const data = {
+      title: page.title,
+      url: page.url,
+      text: page.text,
+      editedAt: page.editedAt,
+      syncedAt: page.syncedAt,
+    };
+    await this.prisma.knowledgePage.upsert({ where: { id: page.id }, create: { id: page.id, ...data }, update: data });
+  }
+
+  async deleteKnowledgePages(ids: readonly string[]): Promise<void> {
+    if (ids.length === 0) return;
+    await this.prisma.knowledgePage.deleteMany({ where: { id: { in: [...ids] } } });
+  }
+
+  async claimKnowledgeSync(date: string): Promise<boolean> {
+    try {
+      await this.prisma.knowledgeSync.create({ data: { date } });
+      return true;
+    } catch (error) {
+      if (isUniqueConflict(error)) return false;
+      throw error;
+    }
+  }
+
+  async finishKnowledgeSync(date: string, at: Date): Promise<void> {
+    await this.prisma.knowledgeSync.updateMany({ where: { date }, data: { finishedAt: at } });
+  }
+
+  async releaseKnowledgeSync(date: string): Promise<void> {
+    await this.prisma.knowledgeSync.deleteMany({ where: { date } });
   }
 }
 

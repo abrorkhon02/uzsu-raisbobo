@@ -28,6 +28,7 @@ export const REDACT_PATHS = [
   'ANTHROPIC_API_KEY',
   'LINEAR_API_KEY',
   'GITHUB_TOKEN',
+  'NOTION_TOKEN',
   'apiKey',
   'input',
   'content',

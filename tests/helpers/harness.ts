@@ -6,6 +6,7 @@ import { expect } from 'vitest';
 import { createApp, type App } from '../../src/app';
 import type { BriefProvider } from '../../src/brief/types';
 import type { BotContext } from '../../src/bot/context';
+import type { KnowledgeIndex } from '../../src/knowledge/index';
 import { createLogger, type Logger } from '../../src/logger';
 import { People } from '../../src/people';
 import { PrismaStore } from '../../src/store/prismaStore';
@@ -57,7 +58,9 @@ export function testPrisma(): PrismaClient {
 
 /** Empties every table. Only ever pointed at the throwaway test database. */
 export async function truncateAll(prisma: PrismaClient): Promise<void> {
-  await prisma.$executeRawUnsafe('TRUNCATE TABLE "pending_actions", "action_log", "usage_records", "brief_runs"');
+  await prisma.$executeRawUnsafe(
+    'TRUNCATE TABLE "pending_actions", "action_log", "usage_records", "brief_runs", "knowledge_pages", "knowledge_syncs"',
+  );
 }
 
 /**
@@ -151,6 +154,9 @@ export interface HarnessOptions {
   now?: Date;
   monthlyBudgetUsd?: number;
   knowledge?: string | null;
+  /** Turns on the Notion knowledge tools and their prompt paragraph. */
+  notion?: boolean;
+  knowledgeIndex?: KnowledgeIndex;
   pick?: Pick;
   brief?: BriefProvider;
   briefTelegramId?: number;
@@ -184,6 +190,8 @@ export async function createHarness(options: HarnessOptions = {}): Promise<Harne
     groupChatId: GROUP_ID,
     people: PEOPLE,
     knowledge: options.knowledge ?? null,
+    notion: options.notion ?? false,
+    ...(options.knowledgeIndex ? { knowledgeIndex: options.knowledgeIndex } : {}),
     model,
     linear,
     monthlyBudgetUsd: options.monthlyBudgetUsd ?? 32,

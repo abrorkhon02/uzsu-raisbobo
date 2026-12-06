@@ -17,6 +17,9 @@ export const MAX_TITLE_CHARS = 200;
  */
 export const MAX_NEW_DESCRIPTION_CHARS = 2500;
 export const MAX_DUE_WITHIN_DAYS = 60;
+export const MIN_SEARCH_QUERY_CHARS = 2;
+export const MAX_SEARCH_QUERY_CHARS = 200;
+export const MAX_KNOWLEDGE_ID_CHARS = 64;
 
 export const STATE_CHOICES = ['todo', 'in_progress', 'in_review', 'done', 'canceled'] as const;
 export type StateChoice = (typeof STATE_CHOICES)[number];
@@ -65,6 +68,20 @@ export const inputSchemas = {
   get_issue: z.object({ identifier }),
   list_teams: z.object({}),
   list_people: z.object({}),
+  search_knowledge: z.object({
+    query: z
+      .string({ error: 'query must be a string' })
+      .trim()
+      .min(MIN_SEARCH_QUERY_CHARS, `query must be at least ${MIN_SEARCH_QUERY_CHARS} characters`)
+      .max(MAX_SEARCH_QUERY_CHARS, `query must be at most ${MAX_SEARCH_QUERY_CHARS} characters`),
+  }),
+  get_knowledge_page: z.object({
+    id: z
+      .string({ error: 'id must be a string' })
+      .trim()
+      .min(1, 'id must not be empty')
+      .max(MAX_KNOWLEDGE_ID_CHARS, `id must be at most ${MAX_KNOWLEDGE_ID_CHARS} characters`),
+  }),
   set_due_date: z.object({ identifier, due_date: isoDate.nullable() }),
   set_state: z.object({
     identifier,
@@ -197,3 +214,49 @@ export const TOOLS: Anthropic.Tool[] = [
     },
   },
 ];
+
+/** The two read tools over the synced Notion pages; offered only when Notion is configured. */
+export const KNOWLEDGE_TOOLS: Anthropic.Tool[] = [
+  {
+    name: 'search_knowledge',
+    description:
+      'Search the UzSU Germany Notion pages for how UzSU works, who handles what, and official processes. Returns up to 5 pages with the page link and an excerpt. Call this before answering a question about UzSU.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        query: {
+          type: 'string',
+          minLength: MIN_SEARCH_QUERY_CHARS,
+          maxLength: MAX_SEARCH_QUERY_CHARS,
+          description: 'Words to search for, in the language of the question.',
+        },
+      },
+      required: ['query'],
+    },
+  },
+  {
+    name: 'get_knowledge_page',
+    description:
+      'One stored UzSU Notion page by id, with its link and text cut to 6000 characters. Call this when a search result is not enough to answer.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        id: {
+          type: 'string',
+          maxLength: MAX_KNOWLEDGE_ID_CHARS,
+          description: 'The id of a page returned by search_knowledge.',
+        },
+      },
+      required: ['id'],
+    },
+  },
+];
+
+/**
+ * The tools offered in one configuration: the base list, with the knowledge
+ * tools only when Notion is configured. The same configuration always gets
+ * the same list, in the same order, so the tool block stays cacheable.
+ */
+export function toolList(knowledge: boolean): Anthropic.Tool[] {
+  return knowledge ? [...TOOLS, ...KNOWLEDGE_TOOLS] : [...TOOLS];
+}

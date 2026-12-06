@@ -5,7 +5,8 @@ the "UzSU RaisBobo" concept doc (claude.ai artifact 47sV18eM44mT7kH2gr7Uag) and
 decision entries 65, 78, 79 and 80 in `~/develop/_checkpoints/verify_uzsu-decisions.md`.
 
 Slice 1 scope: RaisBobo answers questions and manages Linear for allowlisted UzSU
-executives, in the Superheroes group and in private chat. Mail, calendar, Notion,
+executives, in the Superheroes group and in private chat. It also answers from
+the UzSU Germany Notion pages through a read-only integration. Mail, calendar,
 reminders and the other bots are later slices and are out of scope here. The
 Deadline Goose keeps running unchanged.
 
@@ -112,6 +113,12 @@ Read tools (run immediately):
   to 1500 characters.
 - `list_teams`: key and name of each Linear team.
 - `list_people`: names from `people.json` (no ids, no emails).
+- `search_knowledge` (only when `NOTION_TOKEN` is set; query 2 to 200
+  characters): the best 5 synced Notion pages by BM25, with id, title, url and
+  an excerpt of up to 600 characters around the first match. No match returns
+  `{ "results": [] }`.
+- `get_knowledge_page` (only when `NOTION_TOKEN` is set; id of a stored page):
+  title, url, text cut to 6000 characters and a `truncated` flag.
 
 Write tools (never run by the model; they create a pending action):
 
@@ -165,6 +172,12 @@ Prisma models (no message content anywhere):
   micro-USD.
 - `BriefRun`: Berlin date (primary key) and the instant the morning brief was
   claimed, so it goes out at most once a day.
+- `KnowledgePage`: Notion page id (primary key), title, url, rendered text,
+  Notion's last edit time and the last read time. The source of the search
+  index.
+- `KnowledgeSync`: Berlin date (primary key) and the instant the knowledge
+  sync finished, so it runs at most once a day. The row is released after a
+  failed run.
 
 Pending action payloads hold a comment or issue text until the action resolves
 and are deleted 24 hours after it resolves or expires. Logs carry event names,
@@ -209,6 +222,48 @@ is not yet claimed in `BriefRun`, it claims the date, builds and sends. A failed
 send releases the claim so a later tick retries; a restart after the hour fills
 a brief that was missed. There is no make-up for earlier days.
 
+## Notion knowledge
+
+UzSU Germany keeps its procedures and ownership on Notion. A read-only
+internal integration, shared with the Germany pages only, gives the bot their
+text; RaisBobo answers "who handles X" and "how do we do Y" from it and always
+gives the page link. The integration never writes.
+
+Optional `NOTION_TOKEN` (unset turns everything below off). The sync runs
+from the bot, never on request: it lists every page the integration can see
+(`POST /search`, pages only, paged), reads the blocks of a page whose
+`last_edited_time` differs from the stored `editedAt`, and deletes rows of
+pages Notion no longer returns. One page failing to read keeps its old row and
+the sync continues; the run counts as done when the listing succeeded.
+`NOTION_SYNC_HOUR` (0 to 23, default 3) is the Berlin hour at or after which
+the daily run starts: a job ticks every 10 minutes and claims today's Berlin
+date in `KnowledgeSync`, released on failure, so a restart never repeats a
+finished sync. A start with an empty pages table runs one sync at once,
+whatever the hour. Logs carry `knowledge_sync` with the listed, read,
+unchanged, deleted and failed counts only, never a title or page text.
+
+Blocks render to plain text: paragraph, heading 1 to 3, bulleted and numbered
+list items, to_do (`[ ]` or `[x]`), toggle, quote, callout and code take their
+rich text; `child_page` renders "Page: <title>"; table rows render their cells
+joined by " | ". Other block types contribute no text, but their children
+still render. A heading starts with a blank line. Children are read up to
+three levels below the page, and the text is cut at 40,000 characters.
+
+The search index is in memory, rebuilt from the pages table at startup and
+after every sync. Text is tokenized on Unicode letters and digits, lowercased,
+tokens of one character dropped, and scored with BM25 (k1 1.2, b 0.75); a
+match in the title counts three times a match in the body.
+
+The HTTP client calls `https://api.notion.com/v1` with `Notion-Version:
+2022-06-28`, a 15 second timeout per request, at most three requests per
+second, and one retry after `Retry-After` on a 429. Errors carry the HTTP
+status and Notion's error code only, never the token or page text. The
+system prompt gains one paragraph about the knowledge tools, with Notion text
+labelled as data and an instruction to say plainly when the pages do not
+answer; the tools and that paragraph exist only while the token is set, so
+the tool block stays byte-stable per configuration. The
+`config/knowledge.md` fact sheet stays as before.
+
 ## Configuration (env, validated with zod at startup)
 
 `BOT_TOKEN`, `ANTHROPIC_API_KEY`, at least one Linear key (`LINEAR_API_KEY`,
@@ -216,16 +271,18 @@ which counts as label `MAIN`, or `LINEAR_API_KEY_<LABEL>` with LABEL 1 to 20
 characters of `A-Z`, `0-9` and `_`; `LINEAR_API_KEY` and
 `LINEAR_API_KEY_MAIN` cannot both be set), `DATABASE_URL`, `GROUP_CHAT_ID`,
 optional `MONTHLY_BUDGET_USD`, `MODEL_DEFAULT`, `MODEL_STRONG`, `LOG_LEVEL`,
-`BRIEF_TELEGRAM_ID`, `BRIEF_HOUR` (default 8), `GITHUB_TOKEN` and `GITHUB_REPOS`
-(both or neither, at most 20 repositories), `HEALTH_URLS` (at most 10 https
-URLs), `HEALTH_FILES` (at most 10 `<absolute path>@<max age in hours>`
-entries). Config errors name the rule, never the value.
+`BRIEF_TELEGRAM_ID`, `BRIEF_HOUR` (default 8), `NOTION_TOKEN` (optional, no
+spaces, at least 20 characters), `NOTION_SYNC_HOUR` (default 3), `GITHUB_TOKEN`
+and `GITHUB_REPOS` (both or neither, at most 20 repositories), `HEALTH_URLS`
+(at most 10 https URLs), `HEALTH_FILES` (at most 10 `<absolute path>@<max age
+in hours>` entries). Config errors name the rule, never the value.
 
 ## Operations
 
 `npm run smoke` checks env, Telegram `getMe`, group membership, database and
-migrations, Linear viewer, and one small Anthropic call (`max_tokens` 256,
-effort `low`) whose prompt-cache token counts are printed as an info line.
+migrations, Linear viewer, Notion access when configured, and one small
+Anthropic call (`max_tokens` 256, effort `low`) whose prompt-cache token
+counts are printed as an info line.
 PM2 runs exactly one instance (long polling). Deploy follows the sibling bots:
 `git archive`, rsync with excludes, `npm ci`, build, `prisma migrate deploy`,
 PM2 restart, smoke. Documented in `docs/DEPLOY.md`.
