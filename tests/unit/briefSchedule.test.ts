@@ -52,7 +52,7 @@ describe('the daily brief job', () => {
 
     expect(await tick()).toBe(true);
     expect(sent).toEqual(['brief']);
-    expect(store.briefRuns.has('2026-11-08')).toBe(true);
+    expect(store.jobRuns.has('brief:2026-11-08')).toBe(true);
 
     state.now = new Date('2026-11-08T15:00:00.000Z');
     expect(await tick()).toBe(false);
@@ -65,7 +65,7 @@ describe('the daily brief job', () => {
     state.failNextSend = true;
     expect(await tick()).toBe(false);
     expect(sent).toEqual([]);
-    expect(store.briefRuns.has('2026-11-08')).toBe(false);
+    expect(store.jobRuns.has('brief:2026-11-08')).toBe(false);
 
     expect(await tick()).toBe(true);
     expect(sent).toEqual(['brief']);

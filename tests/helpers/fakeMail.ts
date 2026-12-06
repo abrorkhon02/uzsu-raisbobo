@@ -15,6 +15,7 @@ export interface FakeMailOptions {
   listSince?: (since: MailSince, limit: number) => Promise<MailListResult>;
   search?: (query: string, sinceDays: number, limit: number) => Promise<MailSearchHit[]>;
   fetchText?: (uid: number) => Promise<MailText | null>;
+  fetchTexts?: (uids: readonly number[]) => Promise<Map<number, MailText | null>>;
   unreadSummary?: (sinceDays: number, waitingHours: number) => Promise<MailUnread>;
   verify?: () => Promise<void>;
 }
@@ -23,6 +24,7 @@ export class FakeMailClient implements MailClient {
   readonly listSinceCalls: MailSince[] = [];
   readonly searches: { query: string; sinceDays: number; limit: number }[] = [];
   readonly fetchCalls: number[] = [];
+  readonly fetchTextsCalls: number[][] = [];
   readonly unreadCalls: { sinceDays: number; waitingHours: number }[] = [];
   verifyCalls = 0;
 
@@ -41,6 +43,14 @@ export class FakeMailClient implements MailClient {
   fetchText(uid: number): Promise<MailText | null> {
     this.fetchCalls.push(uid);
     return this.options.fetchText?.(uid) ?? Promise.resolve(null);
+  }
+
+  async fetchTexts(uids: readonly number[]): Promise<Map<number, MailText | null>> {
+    this.fetchTextsCalls.push([...uids]);
+    if (this.options.fetchTexts) return this.options.fetchTexts(uids);
+    // Without a batch script, answer per uid from the single-message script.
+    const entries = await Promise.all(uids.map(async (uid) => [uid, await this.fetchText(uid)] as const));
+    return new Map(entries);
   }
 
   unreadSummary(sinceDays: number, waitingHours: number): Promise<MailUnread> {

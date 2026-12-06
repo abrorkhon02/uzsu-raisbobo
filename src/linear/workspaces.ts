@@ -80,6 +80,11 @@ export class WorkspaceLinearClient implements LinearClient {
     return { id: emailId(email), name: user.name, email: user.email };
   }
 
+  async findUserInWorkspace(email: string, teamId: string): Promise<LinearUser | null> {
+    const target = this.decode(teamId);
+    return this.resolveEmail(target.workspace, email);
+  }
+
   async getIssue(idOrIdentifier: string): Promise<LinearIssue | null> {
     const direct = this.directId(idOrIdentifier);
     if (direct) {
@@ -112,7 +117,8 @@ export class WorkspaceLinearClient implements LinearClient {
       const issues = await target.workspace.client.listIssues(single);
       return issues.map((issue) => prefixIssue(target.workspace.label, issue));
     }
-    // Every workspace in parallel, concatenated in label order and cut once.
+    // Every workspace in parallel, then interleaved round-robin in label
+    // order: one large workspace cannot crowd the others out of the limit.
     const lists = await Promise.all(
       this.workspaces.map(async (workspace) => {
         const scoped: IssueQuery = { ...query };
@@ -125,7 +131,15 @@ export class WorkspaceLinearClient implements LinearClient {
         return issues.map((issue) => prefixIssue(workspace.label, issue));
       }),
     );
-    return lists.flat().slice(0, query.limit);
+    const merged: LinearIssue[] = [];
+    const longest = Math.max(0, ...lists.map((list) => list.length));
+    for (let index = 0; index < longest; index += 1) {
+      for (const list of lists) {
+        const issue = list[index];
+        if (issue !== undefined) merged.push(issue);
+      }
+    }
+    return merged.slice(0, query.limit);
   }
 
   async listTeams(): Promise<LinearTeam[]> {

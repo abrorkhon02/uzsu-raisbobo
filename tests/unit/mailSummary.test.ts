@@ -54,6 +54,16 @@ describe('the mail summary request', () => {
     expect(model.requests[0]!.output_config).toEqual({ effort: 'low' });
   });
 
+  it('strips a direction override from the model output', async () => {
+    const rlo = String.fromCharCode(0x202e);
+    const model = new ScriptedModel().script(text(`Amina booked${rlo} the hall.`));
+
+    const result = await summariseMail(model, 'claude-haiku-5-5', summaryItems([MAIL]));
+
+    expect(result.text).toBe('Amina booked the hall.');
+    expect(result.text).not.toContain(rlo);
+  });
+
   it('writes the fixed budget line and the delivered message', () => {
     expect(budgetSummary(3)).toBe('3 new messages, summary skipped (budget)');
     expect(summaryMessage('IT', 2, 'One line.')).toBe('Mail IT: 2 new\nOne line.');

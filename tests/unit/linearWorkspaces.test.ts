@@ -165,13 +165,13 @@ describe('WorkspaceLinearClient', () => {
     expect(ops.reads).not.toContain('listIssues');
   });
 
-  it('merges the workspaces in label order and cuts once to the limit', async () => {
+  it('interleaves the workspaces in label order and cuts once to the limit', async () => {
     const { linear } = setup();
 
     expect((await linear.listIssues({ openOnly: true, limit: 3 })).map((issue) => issue.identifier)).toEqual([
       'IT-7',
-      'IT-8',
       'OPS-12',
+      'IT-8',
     ]);
     expect((await linear.listIssues({ openOnly: true, limit: 1 })).map((issue) => issue.id)).toEqual([
       'IT:it-uuid-7',

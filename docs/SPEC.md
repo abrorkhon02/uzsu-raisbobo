@@ -107,12 +107,13 @@ into the loop. Tool results are JSON with only the fields listed here.
 Read tools (run immediately):
 
 - `list_issues`: filters `assignee` (`me`, a person name from `people.json`, or
-  `unassigned`), `team` (team key or name), `state` (`open` default, or `all`),
-  `due_within_days` (0 to 60). Returns at most 25 issues: identifier, title,
-  team, state, assignee name, due date, url.
+  `unassigned`), `team` (team key, team name, or `WORKSPACE:KEY`), `state`
+  (`open` default, or `all`), `due_within_days` (0 to 60). Returns at most 25
+  issues: identifier, title, team, state, assignee name, due date, url.
 - `get_issue`: by identifier (`ABC-123`). Same fields plus the description cut
   to 1500 characters.
-- `list_teams`: key and name of each Linear team.
+- `list_teams`: key and name of each Linear team, with the workspace label the
+  composite client gives its ids.
 - `list_people`: names from `people.json` (no ids, no emails).
 - `search_knowledge` (only when `NOTION_TOKEN` is set; query 2 to 200
   characters): the best 5 synced Notion pages by BM25, with id, title, url and
@@ -149,7 +150,14 @@ again." Comments RaisBobo writes start with "RaisBobo, for
 RaisBobo can serve several Linear workspaces, one API key each. Issue, team
 and state ids are merged behind one client with the workspace label as a
 prefix; assignees are matched by email across workspaces, and an identifier
-works only when exactly one configured workspace owns its team key.
+works only when exactly one configured workspace owns its team key. A team
+key shared by two workspaces is refused with both qualified choices
+(`IT:OPS` or `OPS:OPS`), never resolved to the first match. An unscoped issue
+list interleaves the workspaces round-robin before cutting to the limit, so a
+large workspace cannot crowd the others out. A proposed assignee must be an
+active user of the target workspace before the confirmation card is posted;
+a team, user or id error from the composite client comes back as a specific
+`is_error` result rather than a generic failure.
 
 ## Prompt injection
 
@@ -174,22 +182,23 @@ Prisma models (no message content anywhere):
   (`done`, `failed`, `cancelled`, `expired`, `interrupted`, `refused`).
 - `UsageRecord`: at, telegram user id, model, the four token counts, cost in
   micro-USD.
-- `BriefRun`: Berlin date (primary key) and the instant the morning brief was
-  claimed, so it goes out at most once a day.
 - `KnowledgePage`: Notion page id (primary key), title, url, rendered text,
   Notion's last edit time and the last read time. The source of the search
   index.
-- `KnowledgeSync`: Berlin date (primary key) and the instant the knowledge
-  sync finished, so it runs at most once a day. The row is released after a
-  failed run.
+- `JobRun`: a claim key (primary key), the instant it was claimed and the
+  instant it finished (`null` while running). One table for every scheduled
+  job; the key names the job: `brief:<date>`, `knowledge:<date>`, or
+  `mail:<date>@<HH>:<LABEL>`. Inserting the key is the claim, so two
+  processes cannot run the same unit. A finished row stays as a tombstone; a
+  failed run leaves its row unfinished, and the job releases only unfinished
+  rows. At startup every unfinished row is cleared before timers start, so a
+  crash never blocks the next run.
 - `MailCursor`: mailbox label (primary key), IMAP `UIDVALIDITY` and the last uid
   read, so the next watch run continues where the last one stopped.
-- `MailWatchRun`: one day-slot (`YYYY-MM-DD@HH`, primary key) claimed by the
-  mail watch, so each slot runs once. The row is released after a failed run.
 
 Pending action payloads hold a comment or issue text until the action resolves
 and are deleted 24 hours after it resolves or expires. No mail content is ever
-stored: the mail tables hold only a read position and a slot claim, and mail
+stored: the mail tables hold only a read position and a job claim, and mail
 log lines carry counts and labels only. Logs carry event names,
 counts and error class/status only: no names, Telegram ids, usernames, chat
 ids, message text or tool payloads, and never the API keys.
@@ -232,10 +241,11 @@ without configuration says "GitHub: not configured". The message is plain text,
 split at 4096 characters. Logs carry `brief_sent` with counts, or `brief_failed`
 with the error class.
 
-The job ticks every 5 minutes: at or after `BRIEF_HOUR`, if today's Berlin date
-is not yet claimed in `BriefRun`, it claims the date, builds and sends. A failed
-send releases the claim so a later tick retries; a restart after the hour fills
-a brief that was missed. There is no make-up for earlier days.
+The job ticks every 5 minutes: at or after `BRIEF_HOUR`, if `JobRun` has no
+`brief:<date>` claim for today's Berlin date, it claims the date, builds and
+sends. A failed send releases the unfinished claim so a later tick retries; a
+restart after the hour fills a brief that was missed. There is no make-up for
+earlier days.
 
 ## Notion knowledge
 
@@ -249,19 +259,26 @@ from the bot, never on request: it lists every page the integration can see
 (`POST /search`, pages only, paged), reads the blocks of a page whose
 `last_edited_time` differs from the stored `editedAt`, and deletes rows of
 pages Notion no longer returns. One page failing to read keeps its old row and
-the sync continues; the run counts as done when the listing succeeded.
+the sync continues; a page answered with 403 or 404 is withdrawn access, so
+its row is deleted. A listing that comes back empty while the table still has
+rows is treated as a broken listing, not a mass deletion: the rows stay, the
+run logs `knowledge_sync_empty` and counts as failed, so the claim is released
+and a later tick retries.
 `NOTION_SYNC_HOUR` (0 to 23, default 3) is the Berlin hour at or after which
 the daily run starts: a job ticks every 10 minutes and claims today's Berlin
-date in `KnowledgeSync`, released on failure, so a restart never repeats a
-finished sync. A start with an empty pages table runs one sync at once,
-whatever the hour. Logs carry `knowledge_sync` with the listed, read,
-unchanged, deleted and failed counts only, never a title or page text.
+date as `knowledge:<date>` in `JobRun`, released on failure, so a restart
+never repeats a finished sync. A start with an empty pages table runs one
+sync at once, whatever the hour, in the background after the bot starts
+answering. Logs carry `knowledge_sync` with the listed, read, unchanged,
+deleted and failed counts only, never a title or page text.
 
 Blocks render to plain text: paragraph, heading 1 to 3, bulleted and numbered
 list items, to_do (`[ ]` or `[x]`), toggle, quote, callout and code take their
 rich text; `child_page` renders "Page: <title>"; table rows render their cells
 joined by " | ". Other block types contribute no text, but their children
-still render. A heading starts with a blank line. Children are read up to
+still render. A `child_page` is synced as its own page and a
+`child_database`'s rows are not blocks of this page, so neither is expanded
+as a child. A heading starts with a blank line. Children are read up to
 three levels below the page, and the text is cut at 40,000 characters.
 
 The search index is in memory, rebuilt from the pages table at startup and
@@ -288,8 +305,11 @@ the rule, never a value. Each entry carries the label (1 to 20 characters of
 `A-Z`, `0-9` and `_`, unique), the address, the IMAP host, port (default 993),
 user and the name of the environment variable holding the password
 (`MAIL_PASSWORD_<LABEL>`, which must be set), the readers (Telegram ids, each a
-person in `people.json`), `confidential` (default false) and, only on a
-non-confidential mailbox, `groupTopicId`. IMAP always uses TLS (`secure: true`).
+person in `people.json`, none twice), `confidential` (default true: a mailbox
+is private unless the file says otherwise) and, only on a mailbox explicitly
+marked `"confidential": false`, `groupTopicId` greater than 1 (topic 1 is the
+group's General topic). The IMAP host and user may not contain whitespace.
+IMAP always uses TLS (`secure: true`).
 
 Access is one rule, `mailboxesFor(askerId, chat)`, used by every mail path: a
 mailbox is returned only when the chat is the private chat with that person,
@@ -323,12 +343,21 @@ the mailbox label and the error class only.
 ### Twice-a-day summary
 
 `MAIL_WATCH_HOURS` (comma-separated Berlin hours, default `7,18`, at most four)
-sets the runs. A job ticks every 5 minutes and claims the day-slot
-`YYYY-MM-DD@HH` in `MailWatchRun`, so each slot runs once; a run with a failed
-mailbox releases its claim for a later tick of the same hour. `MailCursor` keeps
-`uidValidity` and the last uid per label: the first run reads the last 24 hours,
-and a changed `uidValidity` resets to the last 24 hours too. At most 100
-messages are read per run.
+sets the runs. A job ticks every 5 minutes and claims each mailbox of each slot
+with its own key, `mail:<date>@<HH>:<LABEL>`, in `JobRun`, so a healthy mailbox
+runs once per slot and one failing mailbox never blocks the others. A failed
+mailbox leaves its claim unfinished: a later tick inside the same Berlin hour
+releases and retries it, and after that hour it is not retried. A slot whose
+hour has passed and whose mailbox was never claimed runs at once, so a late
+restart fills it. `MailCursor` keeps `uidValidity` and the last uid per label:
+the first run reads the last 24 hours, and a changed `uidValidity` resets to
+the last 24 hours too. At most 100 messages are read per mailbox per run.
+
+Destinations are resolved before any body is read: the access rule runs for
+each reader in that reader's private chat, and a non-confidential mailbox with
+a topic adds the group topic. With no eligible destination the run still lists
+the envelopes and moves the cursor, but fetches no body, makes no model call
+and logs `mail_watch_skipped` with the label and the count.
 
 When a mailbox has new mail, one model call (`MODEL_DEFAULT`, effort `low`, no
 tools) receives each message's from, subject, date and text cut to 1500
@@ -347,8 +376,9 @@ only, never a subject or a piece of mail text.
 
 ### BRIEF section
 
-The Morning brief carries a MAIL section only for the mailboxes whose `readers`
-include `BRIEF_TELEGRAM_ID`: per mailbox, the unread count of the last 7 days
+The Morning brief carries a MAIL section only for the mailboxes the one access
+rule returns for `BRIEF_TELEGRAM_ID` in their private chat: per mailbox, the
+unread count of the last 7 days
 and the unread count older than 48 hours, rendered as `IT: 3 unread, 1 waiting
 over 2 days`. Counts only. A mailbox that cannot be read shows `HR: could not be
 read` and does not stop the rest. When mail is off, or no mailbox names the

@@ -7,6 +7,8 @@ export class FakeNotion implements NotionClient {
   readonly texts = new Map<string, string>();
   /** Ids whose read this fake refuses, as a revoked page access would. */
   readonly failReads = new Set<string>();
+  /** Ids whose read rejects with this exact error, for a 403 or 404 answer. */
+  readonly readErrors = new Map<string, Error>();
   /** Every page read, in order. */
   readonly reads: string[] = [];
   /** When set, listing fails with it. */
@@ -19,6 +21,8 @@ export class FakeNotion implements NotionClient {
 
   pageText(id: string): Promise<string> {
     this.reads.push(id);
+    const mapped = this.readErrors.get(id);
+    if (mapped) return Promise.reject(mapped);
     if (this.failReads.has(id)) return Promise.reject(new Error('the page could not be read'));
     return Promise.resolve(this.texts.get(id) ?? '');
   }

@@ -67,6 +67,23 @@ describe('MIME to text', () => {
     expect(mail.text).not.toContain('<b>');
   });
 
+  it('strips a direction override from the body', async () => {
+    const rlo = String.fromCharCode(0x202e);
+    const message = [
+      'From: Bek <bek@example.org>',
+      'To: it@studentsunion.uz',
+      'Subject: Direction',
+      'MIME-Version: 1.0',
+      'Content-Type: text/plain; charset=utf-8',
+      '',
+      `Booked${rlo} Friday.`,
+    ].join('\r\n');
+
+    const mail = await mailToText(Buffer.from(message, 'utf8'));
+
+    expect(mail.text).toBe('Booked Friday.');
+  });
+
   it('cuts very long text at the reading limit', async () => {
     const long = [
       'From: Bek <bek@example.org>',

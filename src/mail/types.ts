@@ -93,6 +93,11 @@ export interface MailClient {
   search(query: string, sinceDays: number, limit: number): Promise<MailSearchHit[]>;
   /** One parsed message, or null when the mailbox has no such uid. */
   fetchText(uid: number): Promise<MailText | null>;
+  /**
+   * Several parsed messages in one read; a uid the mailbox does not have maps
+   * to null. Used by the watch, so one run opens one connection.
+   */
+  fetchTexts(uids: readonly number[]): Promise<Map<number, MailText | null>>;
   /** Unread counts by IMAP SEARCH UNSEEN; counts only, no body is fetched. */
   unreadSummary(sinceDays: number, waitingHours: number): Promise<MailUnread>;
   /** Opens and closes one connection: the smoke check's login test. */

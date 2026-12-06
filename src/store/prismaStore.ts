@@ -155,9 +155,9 @@ export class PrismaStore implements Store {
     return Number(result._sum.costMicroUsd ?? 0n);
   }
 
-  async claimBriefRun(date: string, at: Date): Promise<boolean> {
+  async claimJobRun(key: string, at: Date): Promise<boolean> {
     try {
-      await this.prisma.briefRun.create({ data: { date, sentAt: at } });
+      await this.prisma.jobRun.create({ data: { key, claimedAt: at } });
       return true;
     } catch (error) {
       // The primary key makes the insert the claim: a second writer loses.
@@ -166,8 +166,18 @@ export class PrismaStore implements Store {
     }
   }
 
-  async releaseBriefRun(date: string): Promise<void> {
-    await this.prisma.briefRun.deleteMany({ where: { date } });
+  async finishJobRun(key: string, at: Date): Promise<void> {
+    await this.prisma.jobRun.updateMany({ where: { key }, data: { finishedAt: at } });
+  }
+
+  async releaseJobRun(key: string): Promise<void> {
+    // A finished run is the once-per-run guarantee and stays.
+    await this.prisma.jobRun.deleteMany({ where: { key, finishedAt: null } });
+  }
+
+  async releaseUnfinishedJobRuns(): Promise<number> {
+    const result = await this.prisma.jobRun.deleteMany({ where: { finishedAt: null } });
+    return result.count;
   }
 
   async listKnowledgePages(): Promise<KnowledgePage[]> {
@@ -198,24 +208,6 @@ export class PrismaStore implements Store {
     await this.prisma.knowledgePage.deleteMany({ where: { id: { in: [...ids] } } });
   }
 
-  async claimKnowledgeSync(date: string): Promise<boolean> {
-    try {
-      await this.prisma.knowledgeSync.create({ data: { date } });
-      return true;
-    } catch (error) {
-      if (isUniqueConflict(error)) return false;
-      throw error;
-    }
-  }
-
-  async finishKnowledgeSync(date: string, at: Date): Promise<void> {
-    await this.prisma.knowledgeSync.updateMany({ where: { date }, data: { finishedAt: at } });
-  }
-
-  async releaseKnowledgeSync(date: string): Promise<void> {
-    await this.prisma.knowledgeSync.deleteMany({ where: { date } });
-  }
-
   async getMailCursor(label: string): Promise<MailCursor | null> {
     const row = await this.prisma.mailCursor.findUnique({ where: { label } });
     return row === null ? null : { uidValidity: row.uidValidity, lastUid: row.lastUid };
@@ -229,19 +221,6 @@ export class PrismaStore implements Store {
     });
   }
 
-  async claimMailWatchRun(slot: string): Promise<boolean> {
-    try {
-      await this.prisma.mailWatchRun.create({ data: { slot } });
-      return true;
-    } catch (error) {
-      if (isUniqueConflict(error)) return false;
-      throw error;
-    }
-  }
-
-  async releaseMailWatchRun(slot: string): Promise<void> {
-    await this.prisma.mailWatchRun.deleteMany({ where: { slot } });
-  }
 }
 
 /** Prisma's code for a violated unique constraint. */

@@ -88,11 +88,12 @@ export class ImapMailClient implements MailClient {
   constructor(private readonly options: ImapMailClientOptions) {}
 
   async verify(): Promise<void> {
-    const client = this.connect();
+    const guard = this.guard();
+    const client = this.connect(guard.onError);
     try {
-      await within(client.connect());
+      await Promise.race([within(client.connect()), guard.failure]);
     } catch (error) {
-      throw this.wrap(error);
+      throw this.wrap(guard.error() ?? error);
     } finally {
       await this.close(client);
     }
@@ -186,8 +187,35 @@ export class ImapMailClient implements MailClient {
     });
   }
 
-  private connect(): ImapFlow {
-    return new ImapFlow({
+  fetchTexts(uids: readonly number[]): Promise<Map<number, MailText | null>> {
+    const wanted = [...new Set(uids)];
+    const texts = new Map<number, MailText | null>(wanted.map((uid) => [uid, null]));
+    if (wanted.length === 0) return Promise.resolve(texts);
+    return this.read(async (client) => {
+      const messages = client.fetch(
+        wanted,
+        { uid: true, envelope: true, source: { maxLength: MAX_SOURCE_BYTES } },
+        { uid: true },
+      );
+      await within(
+        (async (): Promise<void> => {
+          for await (const message of messages) {
+            if (!message.source) continue;
+            try {
+              texts.set(message.uid, await mailToText(message.source));
+            } catch {
+              // One unparsable message stays null, as its own read would.
+              texts.set(message.uid, null);
+            }
+          }
+        })(),
+      );
+      return texts;
+    });
+  }
+
+  private connect(onError: (error: unknown) => void): ImapFlow {
+    const client = new ImapFlow({
       host: this.options.host,
       port: this.options.port,
       secure: true,
@@ -197,22 +225,56 @@ export class ImapMailClient implements MailClient {
       greetingTimeout: MAIL_OPERATION_TIMEOUT_MS,
       socketTimeout: MAIL_OPERATION_TIMEOUT_MS,
     });
+    // imapflow emits 'error' for a socket timeout or reset after connect()
+    // has settled. With no listener, a Node EventEmitter throws, and the
+    // process handler would exit the bot. The guard turns it into the
+    // operation's own failure instead.
+    client.on('error', onError);
+    return client;
+  }
+
+  /**
+   * A promise that rejects with the first 'error' event, so an operation
+   * fails at once instead of waiting for its timeout. The rejection is
+   * consumed here, so an event after the work finished is never unhandled.
+   */
+  private guard(): { onError: (error: unknown) => void; failure: Promise<never>; error: () => unknown } {
+    let recorded: unknown = null;
+    let reject: (error: unknown) => void = () => {};
+    const failure = new Promise<never>((_resolve, fail) => {
+      reject = fail;
+    });
+    failure.catch(() => undefined);
+    return {
+      onError: (error: unknown) => {
+        recorded = error;
+        reject(error);
+      },
+      failure,
+      error: () => recorded,
+    };
   }
 
   /** One connection, one read-only lock, every operation of the batch. */
   private async read<T>(work: (client: ImapFlow, box: MailboxObject) => Promise<T>): Promise<T> {
-    const client = this.connect();
-    let lock: { release: () => void } | null = null;
+    const guard = this.guard();
+    const client = this.connect(guard.onError);
+    const state: { lock: { release: () => void } | null } = { lock: null };
     try {
-      await within(client.connect());
-      lock = await within(client.getMailboxLock(MAILBOX_INBOX, { readOnly: true }));
-      const box = client.mailbox;
-      if (!box) throw new Error('MailboxNotSelected');
-      return await work(client, box);
+      return await Promise.race([
+        (async (): Promise<T> => {
+          await within(client.connect());
+          state.lock = await within(client.getMailboxLock(MAILBOX_INBOX, { readOnly: true }));
+          const box = client.mailbox;
+          if (!box) throw new Error('MailboxNotSelected');
+          return await work(client, box);
+        })(),
+        guard.failure,
+      ]);
     } catch (error) {
-      throw this.wrap(error);
+      throw this.wrap(guard.error() ?? error);
     } finally {
-      lock?.release();
+      state.lock?.release();
       await this.close(client);
     }
   }

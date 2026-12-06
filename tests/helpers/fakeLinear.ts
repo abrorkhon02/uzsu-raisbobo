@@ -131,6 +131,13 @@ export class FakeLinear implements LinearClient {
     return Promise.resolve(this.users.find((u) => u.email.toLowerCase() === email.toLowerCase()) ?? null);
   }
 
+  /** A fake workspace is one workspace, so every team id belongs to it. */
+  findUserInWorkspace(email: string): Promise<LinearUser | null> {
+    this.reads.push('findUserInWorkspace');
+    this.check();
+    return Promise.resolve(this.users.find((u) => u.email.toLowerCase() === email.toLowerCase()) ?? null);
+  }
+
   getIssue(idOrIdentifier: string): Promise<LinearIssue | null> {
     this.reads.push('getIssue');
     this.check();

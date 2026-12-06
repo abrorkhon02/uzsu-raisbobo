@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { KnowledgeIndex } from '../../src/knowledge/index';
 import { createLogger } from '../../src/logger';
 import { runKnowledgeStartup, runKnowledgeTick, syncKnowledge } from '../../src/notion/sync';
+import { NotionError } from '../../src/notion/types';
 import { FakeNotion, notionPage } from '../helpers/fakeNotion';
 import { MemoryStore } from '../helpers/memoryStore';
 
@@ -93,6 +94,22 @@ describe('syncKnowledge', () => {
     expect(p2.editedAt.toISOString()).toBe('2026-11-02T10:00:00.000Z');
   });
 
+  it('deletes the row of a page whose read returns 403 or 404', async () => {
+    const { store, notion, options } = setup();
+    notion.pages = [notionPage('p1', '2026-11-01T10:00:00.000Z'), notionPage('p2', '2026-11-01T10:00:00.000Z')];
+    notion.texts.set('p1', 'p1 text');
+    notion.texts.set('p2', 'p2 text');
+    await syncKnowledge(options);
+
+    // A newer edit time makes p2 due for a read; Notion says it is gone.
+    notion.pages = [notionPage('p1', '2026-11-01T10:00:00.000Z'), notionPage('p2', '2026-11-03T10:00:00.000Z')];
+    notion.readErrors.set('p2', new NotionError('page not found', 404));
+    const counts = await syncKnowledge(options);
+
+    expect(counts).toMatchObject({ read: 0, deleted: 1, failed: 0 });
+    expect((await store.listKnowledgePages()).map((page) => page.id)).toEqual(['p1']);
+  });
+
   it('rebuilds the index from the table after a run', async () => {
     const { notion, index, options } = setup();
     notion.pages = [notionPage('p1', '2026-11-01T10:00:00.000Z', 'Budget')];
@@ -119,7 +136,7 @@ describe('the daily knowledge sync job', () => {
     notion.pages = [notionPage('p1', '2026-11-01T10:00:00.000Z')];
 
     expect(await runKnowledgeTick({ ...options, hour: 3 })).toBe(true);
-    expect(store.knowledgeSyncs.get('2026-11-08')).not.toBeNull();
+    expect(store.jobRuns.get('knowledge:2026-11-08')).toBeDefined();
 
     state.now = new Date('2026-11-08T15:00:00.000Z');
     expect(await runKnowledgeTick({ ...options, hour: 3 })).toBe(false);
@@ -128,12 +145,24 @@ describe('the daily knowledge sync job', () => {
     expect(await runKnowledgeTick({ ...options, hour: 3 })).toBe(true);
   });
 
+  it('keeps the rows and fails the run when the listing comes back empty', async () => {
+    const { store, notion, logs, options } = setup();
+    notion.pages = [notionPage('p1', '2026-11-01T10:00:00.000Z')];
+    await syncKnowledge(options);
+
+    notion.pages = [];
+    expect(await runKnowledgeTick({ ...options, hour: 3 })).toBe(false);
+    expect((await store.listKnowledgePages()).map((page) => page.id)).toEqual(['p1']);
+    expect(store.jobRuns.has('knowledge:2026-11-08')).toBe(false);
+    expect(logs.join('')).toContain('"event":"knowledge_sync_empty"');
+  });
+
   it('releases the claim when listing fails, so the next tick retries', async () => {
     const { store, notion, options } = setup();
     notion.listError = new Error('notion down');
 
     expect(await runKnowledgeTick({ ...options, hour: 3 })).toBe(false);
-    expect(store.knowledgeSyncs.has('2026-11-08')).toBe(false);
+    expect(store.jobRuns.has('knowledge:2026-11-08')).toBe(false);
 
     notion.listError = null;
     notion.pages = [notionPage('p1', '2026-11-01T10:00:00.000Z')];

@@ -1,6 +1,6 @@
 import { addDays, berlinDate, type Clock } from '../clock';
 import type { KnowledgeIndex } from '../knowledge/index';
-import type { LinearClient, LinearIssue, LinearState, LinearTeam, LinearUser } from '../linear/types';
+import { LinearError, type LinearClient, type LinearIssue, type LinearState, type LinearTeam, type LinearUser } from '../linear/types';
 import { logError, type Logger } from '../logger';
 import type { MailAccess, MailChat } from '../mail/access';
 import { MailError } from '../mail/client';
@@ -92,7 +92,17 @@ export class ToolRunner {
       return ok(await this.read(name, parsed.data, context));
     } catch (error) {
       if (error instanceof ToolInputError) return fail(error.message);
-      if (error instanceof MailError) return fail(`The mailbox "${error.label}" could not be read (${error.errorClass}).`);
+      if (error instanceof MailError) {
+        this.options.logger.error(
+          { event: 'mail_tool_failed', label: error.label, err: { name: error.errorClass } },
+          'mail tool failed',
+        );
+        return fail(`The mailbox "${error.label}" could not be read (${error.errorClass}).`);
+      }
+      if (error instanceof LinearError) {
+        const specific = workspaceProblem(error);
+        if (specific !== null) return fail(specific);
+      }
       logError(this.options.logger, error, 'tool_failed');
       return fail('The tool failed, probably because Linear could not be reached. Tell the person to try again later.');
     }
@@ -110,7 +120,12 @@ export class ToolRunner {
         };
       }
       case 'list_teams':
-        return { teams: (await this.options.linear.listTeams()).map((t) => ({ key: t.key, name: t.name })) };
+        return {
+          teams: (await this.options.linear.listTeams()).map((t) => {
+            const workspace = workspaceOf(t.id);
+            return { key: t.key, name: t.name, ...(workspace === null ? {} : { workspace }) };
+          }),
+        };
       case 'list_people':
         return { people: this.options.people.all.map((p) => p.name) };
       case 'search_knowledge': {
@@ -144,7 +159,7 @@ export class ToolRunner {
       if (wanted === 'unassigned') query.unassigned = true;
       else query.assigneeId = (await this.linearUser(wanted === 'me' ? context.asker : this.person(input.assignee))).id;
     }
-    if (input.team !== undefined) query.teamId = (await this.findTeam(input.team)).id;
+    if (input.team !== undefined) query.teamId = (await this.findTeam(input.team)).team.id;
     if (input.due_within_days !== undefined) {
       query.dueOnOrBefore = addDays(berlinDate(this.options.clock()), input.due_within_days);
     }
@@ -195,6 +210,7 @@ export class ToolRunner {
           return { kind: 'assign', askerName, ...this.ref(issue), assigneeId: null, assigneeName: null };
         }
         const known = this.person(person);
+        await this.requireUserInWorkspace(known, issue.team.id);
         const user = await this.linearUser(known);
         return { kind: 'assign', askerName, ...this.ref(issue), assigneeId: user.id, assigneeName: known.name };
       }
@@ -205,19 +221,21 @@ export class ToolRunner {
       }
       case 'create_issue': {
         const value = input as ToolInput<'create_issue'>;
-        const team = await this.findTeam(value.team);
+        const choice = await this.findTeam(value.team);
         let assigneeId: string | null = null;
         let assigneeName: string | null = null;
         if (value.assignee !== undefined) {
           const known = this.person(value.assignee);
+          await this.requireUserInWorkspace(known, choice.team.id);
           assigneeId = (await this.linearUser(known)).id;
           assigneeName = known.name;
         }
         return {
           kind: 'create_issue',
           askerName,
-          teamId: team.id,
-          teamName: team.name,
+          teamId: choice.team.id,
+          teamName: choice.team.name,
+          teamWorkspace: choice.workspaceCount > 1 ? choice.workspace : null,
           title: value.title,
           description: value.description && value.description.length > 0 ? value.description : null,
           assigneeId,
@@ -297,12 +315,40 @@ export class ToolRunner {
     return issue;
   }
 
-  private async findTeam(keyOrName: string): Promise<LinearTeam> {
+  /**
+   * One team by KEY, name, or WORKSPACE:KEY. When more than one configured
+   * workspace has the key, the caller must qualify it; the model gets the
+   * qualified choices instead of a silent pick in the wrong workspace.
+   */
+  private async findTeam(keyOrName: string): Promise<{ team: LinearTeam; workspace: string | null; workspaceCount: number }> {
     const wanted = keyOrName.trim().toLowerCase();
     const teams = await this.options.linear.listTeams();
-    const team = teams.find((t) => t.key.toLowerCase() === wanted) ?? teams.find((t) => t.name.toLowerCase() === wanted);
-    if (!team) throw new ToolInputError(`no team "${truncate(keyOrName, 64)}"; call list_teams for the names`);
-    return team;
+    const workspaces = new Set(teams.map((team) => workspaceOf(team.id)).filter((label): label is string => label !== null));
+    const qualified = /^([^:]+):(.+)$/.exec(wanted);
+    const matches = teams.filter((team) => {
+      const workspace = workspaceOf(team.id);
+      if (qualified) {
+        return (
+          workspace !== null &&
+          workspace.toLowerCase() === qualified[1]!.toLowerCase() &&
+          team.key.toLowerCase() === qualified[2]!.toLowerCase()
+        );
+      }
+      return team.key.toLowerCase() === wanted || team.name.toLowerCase() === wanted;
+    });
+    if (matches.length === 0) throw new ToolInputError(`no team "${truncate(keyOrName, 64)}"; call list_teams for the keys`);
+    if (matches.length > 1) {
+      const choices = matches.map((team) => (workspaceOf(team.id) ?? '?') + ':' + team.key);
+      throw new ToolInputError(`team "${truncate(keyOrName, 64)}" is in more than one workspace; use ${choices.join(' or ')}`);
+    }
+    const team = matches[0]!;
+    return { team, workspace: workspaceOf(team.id), workspaceCount: workspaces.size };
+  }
+
+  /** A proposed assignee must be an active Linear user in the target workspace. */
+  private async requireUserInWorkspace(person: Person, teamId: string): Promise<void> {
+    const user = await this.options.linear.findUserInWorkspace(person.linearEmail, teamId);
+    if (user === null) throw new ToolInputError(`${person.name} is not in that Linear workspace`);
   }
 
   private person(name: string): Person {
@@ -315,6 +361,26 @@ export class ToolRunner {
     const user = await this.options.linear.findUserByEmail(person.linearEmail);
     if (!user) throw new ToolInputError(`${person.name} has no active Linear account`);
     return user;
+  }
+}
+
+/** The workspace label of a composite id, or null when the id is not prefixed. */
+function workspaceOf(id: string): string | null {
+  const at = id.indexOf(':');
+  return at > 0 ? id.slice(0, at) : null;
+}
+
+/** The specific answer for a multi-workspace Linear error; null for everything else. */
+function workspaceProblem(error: LinearError): string | null {
+  switch (error.code) {
+    case 'ambiguous_team_key':
+      return 'That team key is in more than one Linear workspace. Use WORKSPACE:KEY, for example IT:OPS, as list_teams shows.';
+    case 'user_not_in_workspace':
+      return 'That person is not in the Linear workspace that owns that issue or team.';
+    case 'unknown_workspace':
+      return 'That id names no configured Linear workspace. Use the ids from list_teams and list_issues.';
+    default:
+      return null;
   }
 }
 

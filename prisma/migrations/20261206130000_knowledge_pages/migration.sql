@@ -9,11 +9,3 @@ CREATE TABLE "knowledge_pages" (
 
     CONSTRAINT "knowledge_pages_pkey" PRIMARY KEY ("id")
 );
-
--- CreateTable
-CREATE TABLE "knowledge_syncs" (
-    "date" VARCHAR(10) NOT NULL,
-    "finished_at" TIMESTAMPTZ(3),
-
-    CONSTRAINT "knowledge_syncs_pkey" PRIMARY KEY ("date")
-);

@@ -10,6 +10,7 @@ import { KnowledgeIndex } from './knowledge/index';
 import { HttpLinearClient } from './linear/http';
 import { WorkspaceLinearClient } from './linear/workspaces';
 import { createLogger, logError } from './logger';
+import type { MailAccess, MailChat } from './mail/access';
 import { ImapMailClient } from './mail/client';
 import { loadMailboxes, mailboxPassword, MAILBOXES_PATH, type Mailbox } from './mail/config';
 import type { MailClient } from './mail/types';
@@ -58,6 +59,13 @@ async function main(): Promise<void> {
       pass: mailboxPassword(mailbox, process.env),
     });
   const briefTelegramId = env.BRIEF_TELEGRAM_ID;
+  // The app owns the one mail access rule. The brief is built after the app
+  // exists, so it reads the same rule through this reference.
+  let mailAccess: MailAccess | null = null;
+  const mailAccessRef: Pick<MailAccess, 'mailboxesFor'> = {
+    mailboxesFor: (askerId: number, chat: MailChat) =>
+      mailAccess === null ? Promise.resolve([]) : mailAccess.mailboxesFor(askerId, chat),
+  };
   const brief = createBriefBuilder({
     linear,
     github,
@@ -65,7 +73,7 @@ async function main(): Promise<void> {
     health: createHealthChecker({ urls: env.HEALTH_URLS, files: env.HEALTH_FILES }),
     pick: randomPick,
     ...(mailboxes !== null && briefTelegramId !== undefined
-      ? { mail: { mailboxes, recipientId: briefTelegramId, clientFor: mailClientFor } }
+      ? { mail: { recipientId: briefTelegramId, access: mailAccessRef, clientFor: mailClientFor } }
       : {}),
   });
   const app = createApp({
@@ -86,14 +94,13 @@ async function main(): Promise<void> {
     ...(env.BRIEF_TELEGRAM_ID === undefined ? {} : { briefTelegramId: env.BRIEF_TELEGRAM_ID }),
     ...(mailboxes !== null ? { mailboxes, mailClientFor } : {}),
   });
+  mailAccess = app.mailAccess;
 
   process.on('unhandledRejection', (error) => logError(logger, error, 'unhandled_rejection'));
   process.on('uncaughtException', (error) => {
     logError(logger, error, 'uncaught_exception');
     process.exit(1);
   });
-
-  const stopSweep = scheduleEvery(logger, 'sweep', SWEEP_MS, () => app.sweep());
 
   const sendBrief = async (text: string): Promise<void> => {
     if (briefTelegramId === undefined) return;
@@ -110,9 +117,8 @@ async function main(): Promise<void> {
       build: () => brief.build(),
       send: sendBrief,
     });
-  // The BriefRun row is the once-a-day guarantee, so a tick at startup only
-  // fills a missed brief and never repeats one.
-  const stopBrief = briefTelegramId === undefined ? (): void => {} : scheduleEvery(logger, 'brief', BRIEF_INTERVAL_MS, briefTick);
+  // The brief's JobRun row is the once-a-day guarantee, so a tick at startup
+  // only fills a missed brief and never repeats one.
 
   // The mail watch reads only when a mailbox map exists. Each slot is claimed
   // in the database, so two processes still send one summary per slot.
@@ -124,7 +130,6 @@ async function main(): Promise<void> {
       });
     }
   };
-  const mailAccess = app.mailAccess;
   const mailTick = (): Promise<boolean> =>
     mailboxes === null || mailAccess === null
       ? Promise.resolve(false)
@@ -142,8 +147,6 @@ async function main(): Promise<void> {
           send: sendMail,
           hours: env.MAIL_WATCH_HOURS,
         });
-  const stopMail = mailboxes === null ? (): void => {} : scheduleEvery(logger, 'mail_watch', MAIL_WATCH_INTERVAL_MS, mailTick);
-
   // The knowledge sync runs at most once per Berlin date, claimed in the
   // database; the startup run only fills an empty table.
   const knowledgeTick = (): Promise<boolean> =>
@@ -157,6 +160,27 @@ async function main(): Promise<void> {
           hour: env.NOTION_SYNC_HOUR,
           index: knowledgeIndex,
         });
+  await prisma.$connect();
+  // No job can still be running in this process, so every claim the last
+  // process left unfinished belongs to a crash and is cleared for a retry.
+  await store.releaseUnfinishedJobRuns();
+  if (notion !== null) {
+    // The index comes from the table. An empty table is filled by one sync in
+    // the background, which reloads the index itself, so a slow first sync
+    // never delays the bot.
+    knowledgeIndex.load(await store.listKnowledgePages());
+    runKnowledgeStartup({ store, notion, clock: systemClock, logger, index: knowledgeIndex }).catch((error: unknown) =>
+      logError(logger, error, 'knowledge_startup_failed'),
+    );
+  }
+  // Nothing runs yet, so every action still marked running was cut off by the last stop.
+  await app.recover();
+  await app.bot.init();
+
+  // Timers start only after the startup work above, so no tick races recovery.
+  const stopSweep = scheduleEvery(logger, 'sweep', SWEEP_MS, () => app.sweep());
+  const stopBrief = briefTelegramId === undefined ? (): void => {} : scheduleEvery(logger, 'brief', BRIEF_INTERVAL_MS, briefTick);
+  const stopMail = mailboxes === null ? (): void => {} : scheduleEvery(logger, 'mail_watch', MAIL_WATCH_INTERVAL_MS, mailTick);
   const stopKnowledge =
     notion === null ? (): void => {} : scheduleEvery(logger, 'knowledge_sync', KNOWLEDGE_SYNC_INTERVAL_MS, knowledgeTick);
 
@@ -179,23 +203,12 @@ async function main(): Promise<void> {
   process.once('SIGINT', () => shutdown('SIGINT'));
   process.once('SIGTERM', () => shutdown('SIGTERM'));
 
-  await prisma.$connect();
-  if (notion !== null) {
-    // The index comes from the table. An empty table is filled by one sync in
-    // the background, which reloads the index itself, so a slow first sync
-    // never delays the bot.
-    knowledgeIndex.load(await store.listKnowledgePages());
-    runKnowledgeStartup({ store, notion, clock: systemClock, logger, index: knowledgeIndex }).catch((error: unknown) =>
-      logError(logger, error, 'knowledge_startup_failed'),
-    );
-  }
-  // Nothing runs yet, so every action still marked running was cut off by the last stop.
-  await app.recover();
-  await app.bot.init();
   // Catch-up after a restart: if today's brief was never claimed and the hour
   // has passed, it goes out now.
-  if (briefTelegramId !== undefined) void briefTick();
-  if (mailboxes !== null) void mailTick();
+  if (briefTelegramId !== undefined) void briefTick().catch((error: unknown) => logError(logger, error, 'brief_failed'));
+  if (mailboxes !== null && mailAccess !== null) {
+    void mailTick().catch((error: unknown) => logError(logger, error, 'mail_watch_failed'));
+  }
   app.sweep().catch((error: unknown) => logError(logger, error, 'startup_sweep_failed'));
   logger.info(
     {

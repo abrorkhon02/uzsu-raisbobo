@@ -6,10 +6,3 @@ CREATE TABLE "mail_cursors" (
 
     CONSTRAINT "mail_cursors_pkey" PRIMARY KEY ("label")
 );
-
--- CreateTable
-CREATE TABLE "mail_watch_runs" (
-    "slot" VARCHAR(16) NOT NULL,
-
-    CONSTRAINT "mail_watch_runs_pkey" PRIMARY KEY ("slot")
-);

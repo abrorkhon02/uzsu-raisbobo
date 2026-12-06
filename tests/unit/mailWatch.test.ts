@@ -129,7 +129,12 @@ describe('the mail watch', () => {
     expect(await runMailWatchTick(watch)).toBe(false);
     expect(sent).toHaveLength(6);
     expect(model.requests).toHaveLength(4);
-    expect([...store.mailWatchRuns].sort()).toEqual(['2026-11-08@07', '2026-11-08@18']);
+    expect([...store.jobRuns.keys()].sort()).toEqual([
+      'mail:2026-11-08@07:HR',
+      'mail:2026-11-08@07:IT',
+      'mail:2026-11-08@18:HR',
+      'mail:2026-11-08@18:IT',
+    ]);
   });
 
   it('advances the cursor after a successful run and reads from it next time', async () => {
@@ -235,7 +240,7 @@ describe('the mail watch', () => {
     expect(sent.map((entry) => entry.chatId)).toEqual([7001, GROUP]);
   });
 
-  it('releases the slot claim after a failed mailbox, so a later tick retries', async () => {
+  it('keeps a failed slot claim open, so a later tick in the same hour retries it', async () => {
     let calls = 0;
     const client = itClient({
       listSince: () => {
@@ -248,11 +253,70 @@ describe('the mail watch', () => {
     watch.mailboxes = [IT];
 
     await runMailWatchTick(watch);
-    expect(store.mailWatchRuns.size).toBe(0);
+    expect(store.jobRuns.get('mail:2026-11-08@07:IT')?.finishedAt).toBeNull();
     expect(await store.getMailCursor('IT')).toBeNull();
 
     await runMailWatchTick(watch);
-    expect(store.mailWatchRuns.size).toBe(1);
+    expect(store.jobRuns.get('mail:2026-11-08@07:IT')?.finishedAt).not.toBeNull();
     expect(calls).toBe(2);
+  });
+
+  it('retries a failed mailbox only inside its slot hour, and reads both mailboxes again in the evening', async () => {
+    let itCalls = 0;
+    const it = itClient({
+      listSince: () => {
+        itCalls += 1;
+        // The 07:00 run fails, the 07:05 run succeeds.
+        if (itCalls === 1) return Promise.reject(new Error('mailbox down'));
+        return Promise.resolve({ uidValidity: 5n, lastUid: 10n, messages: itCalls === 2 ? [ENVELOPE] : [] });
+      },
+    });
+    const hr = hrClient();
+    const clients = new Map<string, MailClient>([['IT', it], ['HR', hr]]);
+    const { watch, store, model, now } = setup({ now: MORNING, clients });
+    model.repeat(text('Amina booked the hall.'));
+
+    // 07:00: the IT claim stays open for a retry, the HR claim is finished.
+    now.value = new Date('2026-11-08T06:00:00.000Z');
+    expect(await runMailWatchTick(watch)).toBe(true);
+    expect(store.jobRuns.get('mail:2026-11-08@07:IT')?.finishedAt).toBeNull();
+    expect(store.jobRuns.get('mail:2026-11-08@07:HR')?.finishedAt).not.toBeNull();
+    now.value = new Date('2026-11-08T06:05:00.000Z');
+    expect(await runMailWatchTick(watch)).toBe(true);
+    expect(itCalls).toBe(2);
+    expect(store.jobRuns.has('mail:2026-11-08@07:IT')).toBe(true);
+
+    // The healthy mailbox read once in the morning; an 08:00 tick retries nothing.
+    expect(hr.listSinceCalls).toHaveLength(1);
+    now.value = new Date('2026-11-08T07:00:00.000Z');
+    expect(await runMailWatchTick(watch)).toBe(false);
+    expect(itCalls).toBe(2);
+    expect(hr.listSinceCalls).toHaveLength(1);
+
+    // 18:00 reads both mailboxes again.
+    now.value = EVENING;
+    expect(await runMailWatchTick(watch)).toBe(true);
+    expect(itCalls).toBe(3);
+    expect(hr.listSinceCalls).toHaveLength(2);
+  });
+
+  it('skips a mailbox whose only reader left Superheroes: no body, no model, cursor moves', async () => {
+    const client = itClient();
+    const privateBox = aMailbox({ label: 'IT', readers: [7001], confidential: true });
+    const { watch, store, model, logs } = setup({
+      now: MORNING,
+      clients: new Map([['IT', client]]),
+      mailboxes: [privateBox],
+      refused: [7001],
+    });
+    watch.mailboxes = [privateBox];
+
+    expect(await runMailWatchTick(watch)).toBe(true);
+
+    expect(client.fetchTextsCalls).toEqual([]);
+    expect(model.requests).toEqual([]);
+    expect(await store.getMailCursor('IT')).toEqual({ uidValidity: 5n, lastUid: 10n });
+    expect(logs.join('')).toContain('"event":"mail_watch_skipped"');
+    expect(logs.join('')).toContain('"label":"IT"');
   });
 });

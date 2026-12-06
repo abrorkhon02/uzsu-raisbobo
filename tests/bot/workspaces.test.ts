@@ -1,0 +1,139 @@
+import { afterAll, describe, expect, it } from 'vitest';
+import type { LinearIssue, LinearState, LinearTeam, LinearUser } from '../../src/linear/types';
+import { WorkspaceLinearClient } from '../../src/linear/workspaces';
+import { createHarness, testPrisma, TG, usingPrisma } from '../helpers/harness';
+import { text, tool } from '../helpers/fakeModel';
+import { privateText } from '../helpers/telegram';
+import { FakeLinear } from '../helpers/fakeLinear';
+
+// Two Linear workspaces behind the composite client. The team ids and issue
+// ids are unprefixed inside a fake; the composite adds the workspace label.
+
+const AMINA: LinearUser = { id: 'amina', name: 'Amina', email: 'amina@uzsu.example' };
+const BEK: LinearUser = { id: 'bek', name: 'Bek', email: 'bek@uzsu.example' };
+
+interface WorkspaceOptions {
+  users?: LinearUser[];
+  issues?: LinearIssue[];
+}
+
+function workspace(prefix: string, teamKey: string, teamName: string, options: WorkspaceOptions = {}): FakeLinear {
+  const team: LinearTeam = { id: `${prefix}-team`, key: teamKey, name: teamName };
+  const states: LinearState[] = [
+    { id: `${prefix}-todo`, name: 'Todo', type: 'unstarted', position: 1 },
+    { id: `${prefix}-done`, name: 'Done', type: 'completed', position: 2 },
+  ];
+  return new FakeLinear({
+    teams: [team],
+    states: { [team.id]: states },
+    users: options.users ?? [AMINA],
+    issues: options.issues ?? [],
+  });
+}
+
+function issue(prefix: string, teamKey: string, n: number): LinearIssue {
+  const team: LinearTeam = { id: `${prefix}-team`, key: teamKey, name: `${prefix} team` };
+  const state: LinearState = { id: `${prefix}-todo`, name: 'Todo', type: 'unstarted', position: 1 };
+  return {
+    id: `${prefix}-issue-${n}`,
+    identifier: `${teamKey}-${n}`,
+    title: `${teamKey} issue ${n}`,
+    url: `https://linear.app/example/issue/${teamKey}-${n}`,
+    dueDate: null,
+    updatedAt: '2026-11-01T10:00:00.000Z',
+    team,
+    state,
+    assigneeId: null,
+    assigneeName: null,
+    assigneeEmail: null,
+    description: null,
+  };
+}
+
+/** Two workspaces whose teams share the key OPS. */
+function sharedKey() {
+  const it = workspace('it', 'OPS', 'Operations', { issues: [issue('it', 'OPS', 12)] });
+  const ops = workspace('ops', 'OPS', 'Operations', { issues: [issue('ops', 'OPS', 12)] });
+  return { it, ops, linear: new WorkspaceLinearClient([{ label: 'IT', client: it }, { label: 'OPS', client: ops }]) };
+}
+
+function errorOf(result: { content?: unknown }): string {
+  return (JSON.parse(result.content as string) as { error: string }).error;
+}
+
+afterAll(async () => {
+  if (usingPrisma()) await testPrisma().$disconnect();
+});
+
+describe('two Linear workspaces', () => {
+  it('list_teams names the workspace of each team', async () => {
+    const { linear } = sharedKey();
+    const h = await createHarness({ linearClient: linear });
+    h.model.script(tool('list_teams'), text('Two OPS teams.'));
+
+    await h.send(privateText(TG.amina, 'teams?'));
+
+    const result: unknown = JSON.parse(h.model.toolResults(1)[0]!.content as string);
+    expect(result).toEqual({
+      teams: [
+        { key: 'OPS', name: 'Operations', workspace: 'IT' },
+        { key: 'OPS', name: 'Operations', workspace: 'OPS' },
+      ],
+    });
+  });
+
+  it('refuses an unqualified team key that exists in both workspaces, naming both choices', async () => {
+    const { it, ops, linear } = sharedKey();
+    const h = await createHarness({ linearClient: linear });
+    h.model.script(tool('create_issue', { team: 'OPS', title: 'Buy tea' }), text('Which workspace?'));
+
+    await h.send(privateText(TG.amina, 'make an issue in OPS'));
+
+    const result = h.model.toolResults(1)[0]!;
+    expect(result.is_error).toBe(true);
+    expect(errorOf(result)).toMatch(/IT:OPS or OPS:OPS/);
+    expect(it.mutations).toEqual([]);
+    expect(ops.mutations).toEqual([]);
+  });
+
+  it('refuses an ambiguous issue identifier with the same choices', async () => {
+    const { linear } = sharedKey();
+    const h = await createHarness({ linearClient: linear });
+    h.model.script(tool('get_issue', { identifier: 'OPS-12' }), text('Which workspace?'));
+
+    await h.send(privateText(TG.amina, 'what is OPS-12?'));
+
+    const result = h.model.toolResults(1)[0]!;
+    expect(result.is_error).toBe(true);
+    expect(errorOf(result)).toMatch(/more than one Linear workspace/);
+  });
+
+  it('posts a confirmation card that names the workspace when the team is qualified', async () => {
+    const { linear } = sharedKey();
+    const h = await createHarness({ linearClient: linear });
+    h.model.script(tool('create_issue', { team: 'IT:OPS', title: 'Buy tea' }), text('Proposed.'));
+
+    await h.send(privateText(TG.amina, 'make an issue in IT:OPS'));
+
+    const sent = h.tg.textsTo(TG.amina.id);
+    expect(sent[0]).toContain('Create an issue in IT: Operations.');
+    expect(sent.at(-1)).toBe('Proposed.');
+  });
+
+  it('refuses an assignee who is not in the target workspace before posting a card', async () => {
+    const it = workspace('it', 'IT', 'Germany IT', { users: [AMINA, BEK] });
+    const hr = workspace('hr', 'HR', 'People Ops', { users: [AMINA], issues: [issue('hr', 'HR', 1)] });
+    const linear = new WorkspaceLinearClient([{ label: 'IT', client: it }, { label: 'HR', client: hr }]);
+    const h = await createHarness({ linearClient: linear });
+    h.model.script(tool('assign', { identifier: 'HR-1', person: 'Bek' }), text('Bek is not there.'));
+
+    await h.send(privateText(TG.amina, 'assign HR-1 to Bek'));
+
+    const result = h.model.toolResults(1)[0]!;
+    expect(result.is_error).toBe(true);
+    expect(errorOf(result)).toMatch(/Bek is not in that Linear workspace/);
+    expect(it.mutations).toEqual([]);
+    expect(hr.mutations).toEqual([]);
+    expect(h.tg.textsTo(TG.amina.id)).toEqual(['Bek is not there.']);
+  });
+});

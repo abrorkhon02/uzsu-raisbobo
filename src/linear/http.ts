@@ -91,6 +91,11 @@ export class HttpLinearClient implements LinearClient {
     return null;
   }
 
+  /** This client reaches one workspace, so every team id belongs to it. */
+  findUserInWorkspace(email: string, _teamId: string): Promise<LinearUser | null> {
+    return this.findUserByEmail(email);
+  }
+
   async getIssue(idOrIdentifier: string): Promise<LinearIssue | null> {
     try {
       const data = await this.request<{ issue?: unknown }>(

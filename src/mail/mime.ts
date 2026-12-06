@@ -1,5 +1,5 @@
 import { simpleParser, type AddressObject, type ParsedMail } from 'mailparser';
-import { singleLine, truncate } from '../text';
+import { singleLine, textBlock, truncate } from '../text';
 import { MAX_MAIL_TEXT_CHARS, type MailAttachment, type MailText } from './types';
 
 // One MIME message to the text the bot reads. mailparser already turns an
@@ -34,7 +34,7 @@ export async function mailToText(source: Buffer): Promise<MailText> {
     to: addressText(parsed.to),
     subject: singleLine(parsed.subject ?? ''),
     date: parsed.date instanceof Date && Number.isFinite(parsed.date.getTime()) ? parsed.date : null,
-    text: truncate((parsed.text ?? '').replace(/\r\n?/g, '\n').trim(), MAX_MAIL_TEXT_CHARS),
+    text: truncate(textBlock(parsed.text ?? ''), MAX_MAIL_TEXT_CHARS),
     attachments: attachmentsOf(parsed),
   };
 }

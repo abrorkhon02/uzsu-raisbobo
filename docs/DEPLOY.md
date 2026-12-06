@@ -125,12 +125,12 @@ Each entry names:
 - `address`: the mailbox address.
 - `imap`: `host`, `port` (usually 993), `user` (usually the full address) and `passwordEnv`, the name of the `.env` variable holding the password (`MAIL_PASSWORD_<LABEL>`). The connection always uses TLS.
 - `readers`: Telegram ids of the people who may read this mailbox; each must also be in `config/people.json`.
-- `confidential`: `true` keeps the mailbox out of the Superheroes group entirely; default `false`.
-- `groupTopicId`: optional forum topic of the Superheroes group that also receives the summary of a non-confidential mailbox. Not allowed on a confidential mailbox.
+- `confidential`: `true` keeps the mailbox out of the Superheroes group entirely; default `true`, so a mailbox is private unless the file says otherwise.
+- `groupTopicId`: optional forum topic (greater than 1; topic 1 is General) of the Superheroes group that also receives the summary of a mailbox marked `"confidential": false`. Not allowed on a confidential mailbox.
 
 Set each password in `.env` under the name its `passwordEnv` gives, for example `MAIL_PASSWORD_IT`. Use the mailbox's own IMAP credentials; the bot opens `INBOX` read-only and has no code path that stores, flags, moves, copies, deletes or appends a message. Restart the bot after editing either file (`pm2 restart uzsu-raisbobo`). A malformed map, a reader missing from `people.json` or an unset password variable stops the start with the mailbox label and the rule, never a value.
 
-With mail configured, the bot reads each mailbox twice a day (`MAIL_WATCH_HOURS`, default 07:00 and 18:00 Berlin), summarises new mail privately to the readers, posts a non-confidential mailbox's summary to its group topic, and adds a MAIL section to the morning brief for the mailboxes that name `BRIEF_TELEGRAM_ID`. First run after a new mailbox is added reads the last 24 hours.
+With mail configured, the bot reads each mailbox twice a day (`MAIL_WATCH_HOURS`, default 07:00 and 18:00 Berlin), summarises new mail privately to the readers, posts a non-confidential mailbox's summary to its group topic, and adds a MAIL section to the morning brief for the mailboxes the access rule returns for `BRIEF_TELEGRAM_ID`. A mailbox with no eligible reader and no group topic is skipped: envelopes are listed and the cursor moves, but no body is fetched and no model call is made. First run after a new mailbox is added reads the last 24 hours.
 
 ## 2. Release
 
@@ -173,7 +173,7 @@ npx prisma migrate deploy     # applies prisma/migrations; never migrate dev her
 
 `npm ci` keeps the dev dependencies, because the build needs TypeScript and `migrate deploy` needs the Prisma CLI.
 
-Migrations are additive after the first deployment: the init migration (`20261108120000_init`, tables `pending_actions`, `action_log` and `usage_records`) is never edited once applied, and each later schema change is its own folder under `prisma/migrations`. The second migration, `20261108130000_interrupted_actions`, adds the `interrupted` state and outcome and the `claimed_at` column of `pending_actions`. The third, `20261206120000_brief_runs`, adds the `brief_runs` table that keeps the morning brief to one message a day. The fourth, `20261206130000_knowledge_pages`, adds `knowledge_pages` (the synced Notion pages behind the search index) and `knowledge_syncs` (the once-a-day claim). The fifth, `20261206140000_mail`, adds `mail_cursors` (the last read position per mailbox) and `mail_watch_runs` (the twice-a-day slot claim). Neither mail table holds a message.
+Migrations are additive after the first deployment: the init migration (`20261108120000_init`, tables `pending_actions`, `action_log` and `usage_records`) is never edited once applied, and each later schema change is its own folder under `prisma/migrations`. The second migration, `20261108130000_interrupted_actions`, adds the `interrupted` state and outcome and the `claimed_at` column of `pending_actions`. The third, `20261206120000_job_runs`, adds `job_runs`, the one claim table every scheduled job uses (`brief:<date>`, `knowledge:<date>`, `mail:<date>@<HH>:<LABEL>`). The fourth, `20261206130000_knowledge_pages`, adds `knowledge_pages`, the synced Notion pages behind the search index. The fifth, `20261206140000_mail`, adds `mail_cursors`, the last read position per mailbox. No table holds a message.
 
 ## 3. Start and update with PM2
 
@@ -196,11 +196,11 @@ Run exactly one instance. Two processes polling the same token conflict, and the
 
 The bot asks Telegram for `message`, `callback_query` and `my_chat_member` updates only (`allowed_updates` is passed on every start). Edited messages, channel posts, inline queries and business messages are never delivered, so they are never answered.
 
-At startup, before polling begins, every action still marked running is left over from a stopped process (rows with no claim time, from before the second migration, included): it is marked `interrupted`, its payload is cleared, and its card shows "Interrupted, nothing confirmed. Check Linear before asking again." The Linear change may or may not have happened, so the asker checks Linear before asking again.
+At startup, before polling begins, every action still marked running is left over from a stopped process (rows with no claim time, from before the second migration, included): it is marked `interrupted`, its payload is cleared, and its card shows "Interrupted, nothing confirmed. Check Linear before asking again." The Linear change may or may not have happened, so the asker checks Linear before asking again. Every unfinished `job_runs` row is deleted at the same point, so a claim cut off by the stop never blocks the next run. The scheduled timers start only after the database is connected, the recovery above is done and the bot is initialised.
 
-When `NOTION_TOKEN` is set, the search index is loaded from `knowledge_pages` first, and a start with an empty table runs one Notion sync before polling begins. After that the sync job ticks every 10 minutes and runs at most once per Berlin day, at or after `NOTION_SYNC_HOUR`. The pages table and the index hold Notion text; the log lines carry counts only.
+When `NOTION_TOKEN` is set, the search index is loaded from `knowledge_pages` first, and a start with an empty table starts one Notion sync in the background, after polling begins, so a slow first sync never delays the bot. After that the sync job ticks every 10 minutes and runs at most once per Berlin day, at or after `NOTION_SYNC_HOUR`. The pages table and the index hold Notion text; the log lines carry counts only.
 
-When `config/mailboxes.json` exists, the mail watch ticks every 5 minutes. Each run slot (`YYYY-MM-DD@HH`, one per hour in `MAIL_WATCH_HOURS`) is claimed in `mail_watch_runs`, so a slot runs once; a failed run releases it for a later tick of the same hour. A start after a slot's hour with that slot unclaimed runs it at once, so a late restart can send two slots' summaries in one go. A new mailbox's first run reads the last 24 hours; a changed IMAP `UIDVALIDITY` resets the position to the last 24 hours the same way. Mail is opened read-only and nothing of a message is stored.
+When `config/mailboxes.json` exists, the mail watch ticks every 5 minutes. Each mailbox of each run slot (`YYYY-MM-DD@HH`, one per hour in `MAIL_WATCH_HOURS`) has its own claim in `job_runs` (`mail:<date>@<HH>:<LABEL>`), so a healthy mailbox runs once per slot and a failing one never blocks the others. A failed mailbox leaves its claim unfinished: a later tick inside the same Berlin hour releases and retries it, and after that hour it is not retried. A start after a slot's hour with that mailbox unclaimed runs it at once, so a late restart can send two slots' summaries in one go. A new mailbox's first run reads the last 24 hours; a changed IMAP `UIDVALIDITY` resets the position to the last 24 hours the same way. Mail is opened read-only and nothing of a message is stored.
 
 Every minute, and once at startup, the bot expires confirmation cards nobody answered within 10 minutes, interrupts actions that have been running for more than 5 minutes in the same way (an action whose Linear call has already started is never interrupted; a run makes no Linear call when its row was interrupted meanwhile or its claim is already 5 minutes old, and interrupts the row itself in the second case), deletes actions that resolved more than 24 hours ago, and forgets conversations idle for more than 30 minutes (this happens first, so a database failure in the sweep cannot keep them). A card whose asker is no longer allowed expires or is interrupted without an edit.
 
@@ -236,11 +236,13 @@ Events worth knowing:
 | `brief_sent` | The morning brief (scheduled or `/brief`) went out; carries the overdue, due-today, stuck, pull-request, failing-CI and down-health counts. |
 | `brief_failed` | Building or sending the brief failed; carries the error class. The claim is released, so the next tick retries. |
 | `knowledge_sync` | The daily Notion sync finished; carries the listed, read, unchanged, deleted and failed counts. Never a title or page text. |
-| `knowledge_sync_failed` | Listing the Notion pages failed, or the sync claim could not be stored or released; carries the error class. The claim is released, so the next tick retries. |
+| `knowledge_sync_empty` | The Notion listing came back empty while the pages table still had rows; carries the row count. The rows are kept and the run fails, so the next tick retries. |
+| `knowledge_sync_failed` | Listing the Notion pages failed, the listing was empty, or the sync claim could not be stored or released; carries the error class. The claim is released, so the next tick retries. |
 | `mail_watch` | One mailbox's summary went out; carries the label, the message count, the delivered, undelivered (403) and failed counts, and the unreadable-message count. Never a subject or a piece of mail text. |
-| `mail_watch_mailbox_failed` | Reading one mailbox failed; carries the label and the error class. The other mailboxes still run, and the slot is released so a later tick retries. |
+| `mail_watch_skipped` | A mailbox had no eligible destination (no reader passes the access rule and no group topic); carries the label and the message count. The cursor moves and no body is read. |
+| `mail_watch_mailbox_failed` | Reading one mailbox failed; carries the label and the error class. The other mailboxes still run; the claim stays unfinished, so a later tick in the same Berlin hour retries it. |
 | `mail_watch_delivery_failed` | Sending one summary failed for a reason other than a 403; carries the label and the error class. The summary is not retried. |
-| `mail_watch_failed`, `mail_watch_release_failed` | The slot run failed, or its claim could not be released; carries the error class. A failed slot is retried on a later tick of the same hour when its claim was released. |
+| `mail_watch_failed` | A mail watch tick failed outside one mailbox's run; carries the error class. |
 | `tool_call` (debug) | One tool call; carries the tool name, or `unknown_tool` for a name that is not one of the bot's tools. |
 
 ### Smoke check
@@ -272,7 +274,7 @@ A `FAIL` on the migrations line means `npx prisma migrate deploy` has not run fo
 
 ## 4. Backups
 
-The database holds no conversation content, no mail content and nothing that cannot be rebuilt: the usage rows feed the monthly budget, the action log is an audit trail. A daily `pg_dump --dbname=raisbobo` into a mode-600 file, with the same rotation as the sibling bots, is enough. Losing the usage rows of the current month only resets the budget guard; the Anthropic workspace limit still holds. Losing `mail_cursors` only makes the next mail run read the last 24 hours again, and a slot already sent stays claimed in `mail_watch_runs`.
+The database holds no conversation content, no mail content and nothing that cannot be rebuilt: the usage rows feed the monthly budget, the action log is an audit trail. A daily `pg_dump --dbname=raisbobo` into a mode-600 file, with the same rotation as the sibling bots, is enough. Losing the usage rows of the current month only resets the budget guard; the Anthropic workspace limit still holds. Losing `mail_cursors` only makes the next mail run read the last 24 hours again, and a slot already sent stays claimed in `job_runs`.
 
 ## 5. Telegram setup
 
@@ -323,4 +325,4 @@ SELECT at, kind, linear_identifier, outcome FROM action_log ORDER BY at DESC LIM
 
 **Rotate a key, the token or a mailbox password.** Replace the value in `.env`, `pm2 restart uzsu-raisbobo`, run `npm run smoke`.
 
-**Add, remove or change a mailbox.** Edit `config/mailboxes.json` and the matching `MAIL_PASSWORD_<LABEL>` in `.env`, then restart. A new mailbox starts from the last 24 hours. Removing a mailbox leaves its old cursor and slot rows behind; they are never read again and can be deleted from `mail_cursors` by label.
+**Add, remove or change a mailbox.** Edit `config/mailboxes.json` and the matching `MAIL_PASSWORD_<LABEL>` in `.env`, then restart. A new mailbox starts from the last 24 hours. Removing a mailbox leaves its old cursor and claim rows behind; they are never read again and can be deleted from `mail_cursors` and `job_runs` by label.

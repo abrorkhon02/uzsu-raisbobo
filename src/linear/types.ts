@@ -92,6 +92,12 @@ export interface LinearClient {
   viewer(): Promise<LinearUser>;
   /** The active user with this email, or null when there is none. */
   findUserByEmail(email: string): Promise<LinearUser | null>;
+  /**
+   * The active user with this email in the workspace that owns `teamId`, or
+   * null when that workspace has no such user. A composite client resolves
+   * the team id to its workspace first; a single-workspace client is its own.
+   */
+  findUserInWorkspace(email: string, teamId: string): Promise<LinearUser | null>;
   /** One issue by UUID or identifier ("OPS-12"), with its description; null when it does not exist. */
   getIssue(idOrIdentifier: string): Promise<LinearIssue | null>;
   /** Issues matching the query, without descriptions, in Linear's order (most recently updated first). */

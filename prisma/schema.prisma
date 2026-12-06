@@ -8,19 +8,16 @@
 // - ActionLog: one row per outcome of a pending action, without payload.
 // - UsageRecord: token counts and computed cost of every Messages API
 //   response, for the monthly budget guard.
-// - BriefRun: one row per Berlin date the morning brief was claimed, so the
-//   job sends at most one message a day across restarts and processes.
+// - JobRun: one row per claimed scheduled run, keyed by its run
+//   (`brief:<date>`, `knowledge:<date>`, `mail:<date>@<HH>:<label>`), so a
+//   run happens at most once across restarts and processes. A failed run is
+//   left unfinished and released by the next tick; at startup every
+//   unfinished row is released, since nothing can have been running.
 // - KnowledgePage: one row per Notion page shared with the read-only
 //   integration, holding its rendered text for the search index. Rebuilt by
 //   the nightly sync; pages Notion no longer returns are deleted.
-// - KnowledgeSync: one row per Berlin date the knowledge sync was claimed,
-//   so it runs at most once a day across restarts and processes. The row is
-//   released after a failed run.
 // - MailCursor: the read position of one mailbox: its UIDVALIDITY and the
 //   last UID already summarised. Holds no mail content.
-// - MailWatchRun: one row per claimed mail watch slot (`YYYY-MM-DD@HH`), so
-//   each of the day's two runs happens once across restarts and processes.
-//   The row is released after a failed run.
 
 generator client {
   provider = "prisma-client-js"
@@ -86,11 +83,12 @@ model ActionLog {
   @@map("action_log")
 }
 
-model BriefRun {
-  date   String   @id @db.VarChar(10)
-  sentAt DateTime @map("sent_at") @db.Timestamptz(3)
+model JobRun {
+  key        String    @id
+  claimedAt  DateTime  @map("claimed_at") @db.Timestamptz(3)
+  finishedAt DateTime? @map("finished_at") @db.Timestamptz(3)
 
-  @@map("brief_runs")
+  @@map("job_runs")
 }
 
 model KnowledgePage {
@@ -104,25 +102,12 @@ model KnowledgePage {
   @@map("knowledge_pages")
 }
 
-model KnowledgeSync {
-  date       String    @id @db.VarChar(10)
-  finishedAt DateTime? @map("finished_at") @db.Timestamptz(3)
-
-  @@map("knowledge_syncs")
-}
-
 model MailCursor {
   label       String @id @db.VarChar(20)
   uidValidity BigInt @map("uid_validity")
   lastUid     BigInt @map("last_uid")
 
   @@map("mail_cursors")
-}
-
-model MailWatchRun {
-  slot String @id @db.VarChar(16)
-
-  @@map("mail_watch_runs")
 }
 
 model UsageRecord {

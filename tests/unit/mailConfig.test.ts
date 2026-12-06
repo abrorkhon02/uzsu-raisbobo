@@ -32,7 +32,8 @@ describe('the mailbox map', () => {
       address: 'it@studentsunion.uz',
       imap: { host: 'mail.example.org', port: 993, user: 'it@studentsunion.uz', passwordEnv: 'MAIL_PASSWORD_IT' },
       readers: [7001],
-      confidential: false,
+      // Private unless the file says otherwise.
+      confidential: true,
     });
   });
 
@@ -41,9 +42,32 @@ describe('the mailbox map', () => {
     expect(mailbox).toMatchObject({ label: 'IT', confidential: false, groupTopicId: 12 });
   });
 
+  it('rejects a mailbox that is private by default with a group topic', () => {
+    expect(() => parse([entry({ confidential: undefined })])).toThrow(
+      /mailbox IT: groupTopicId is not allowed on a confidential mailbox/,
+    );
+  });
+
+  it('rejects the General topic as a group topic', () => {
+    expect(() => parse([entry({ groupTopicId: 1 })])).toThrow(/must be greater than 1: topic 1 is the General topic/);
+  });
+
   it('rejects a confidential mailbox with a group topic, naming the label and the rule only', () => {
     expect(() => parse([entry({ confidential: true })])).toThrow(/mailbox IT: groupTopicId is not allowed on a confidential mailbox/);
     expect(() => parse([entry({ confidential: true })])).not.toThrow(/studentsunion/);
+  });
+
+  it('rejects a duplicate reader in one mailbox', () => {
+    expect(() => parse([entry({ readers: [7001, 7001] })])).toThrow(/mailbox IT\.readers: must not list the same person twice/);
+  });
+
+  it('rejects whitespace in the IMAP host or user', () => {
+    expect(() => parse([entry({ imap: { host: 'mail example.org', port: 993, user: 'it@studentsunion.uz', passwordEnv: 'MAIL_PASSWORD_IT' } })])).toThrow(
+      /host must be a host name without spaces/,
+    );
+    expect(() => parse([entry({ imap: { host: 'mail.example.org', port: 993, user: 'it @studentsunion.uz', passwordEnv: 'MAIL_PASSWORD_IT' } })])).toThrow(
+      /user must be a login name without spaces/,
+    );
   });
 
   it('rejects a reader who is not in people.json, without naming the id', () => {

@@ -190,6 +190,60 @@ describe('PrismaStore pending actions', () => {
   });
 });
 
+describe('PrismaStore job runs, mail cursors and knowledge pages', () => {
+  it('claims a job once; a finished claim blocks every later claim', async () => {
+    expect(await store.claimJobRun('brief:2026-11-08', T0)).toBe(true);
+    expect(await store.claimJobRun('brief:2026-11-08', T0)).toBe(false);
+    await store.finishJobRun('brief:2026-11-08', new Date(T0.getTime() + MINUTE));
+    expect(await store.claimJobRun('brief:2026-11-08', T0)).toBe(false);
+  });
+
+  it('releases an unfinished claim so it can be claimed again, but never a finished one', async () => {
+    await store.claimJobRun('mail:2026-11-08@07:IT', T0);
+    await store.releaseJobRun('mail:2026-11-08@07:IT');
+    expect(await store.claimJobRun('mail:2026-11-08@07:IT', T0)).toBe(true);
+
+    await store.claimJobRun('knowledge:2026-11-08', T0);
+    await store.finishJobRun('knowledge:2026-11-08', T0);
+    await store.releaseJobRun('knowledge:2026-11-08');
+    expect(await store.claimJobRun('knowledge:2026-11-08', T0)).toBe(false);
+  });
+
+  it('clears every unfinished claim at startup and keeps the finished ones', async () => {
+    await store.claimJobRun('brief:2026-11-08', T0);
+    await store.claimJobRun('knowledge:2026-11-08', T0);
+    await store.finishJobRun('knowledge:2026-11-08', T0);
+
+    expect(await store.releaseUnfinishedJobRuns()).toBe(1);
+    expect(await store.claimJobRun('brief:2026-11-08', T0)).toBe(true);
+    expect(await store.claimJobRun('knowledge:2026-11-08', T0)).toBe(false);
+  });
+
+  it('round-trips a mail cursor with a bigint UIDVALIDITY', async () => {
+    const cursor = { uidValidity: 9_007_199_254_740_993n, lastUid: 12_345n };
+    await store.setMailCursor('IT', cursor);
+
+    expect(await store.getMailCursor('IT')).toEqual(cursor);
+    expect(await store.getMailCursor('HR')).toBeNull();
+  });
+
+  it('round-trips a knowledge page', async () => {
+    const page = {
+      id: 'p1',
+      title: 'Budget',
+      url: 'https://www.notion.so/p1',
+      text: 'The budget is approved.',
+      editedAt: T0,
+      syncedAt: T0,
+    };
+    await store.upsertKnowledgePage(page);
+
+    expect(await store.listKnowledgePages()).toEqual([page]);
+    await store.deleteKnowledgePages(['p1']);
+    expect(await store.listKnowledgePages()).toEqual([]);
+  });
+});
+
 describe('PrismaStore usage and action log', () => {
   it('sums the cost of the usage recorded at or after a moment', async () => {
     const base = { telegramUserId: BIG_USER, model: 'claude-haiku-5-5', inputTokens: 10, outputTokens: 2, cacheWriteTokens: 3, cacheReadTokens: 4 };

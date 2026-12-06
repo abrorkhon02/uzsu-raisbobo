@@ -1,4 +1,4 @@
-import { berlinDate, berlinMonthStart, TIME_ZONE, type Clock } from '../clock';
+import { berlinDate, berlinHour, berlinMonthStart, type Clock } from '../clock';
 import { errorSummary, logError, type Logger } from '../logger';
 import type { ModelClient } from '../model/client';
 import { costMicroUsd, tokenCounts } from '../model/cost';
@@ -11,8 +11,9 @@ import { MAX_WATCH_MESSAGES, type MailClient, type MailText } from './types';
 // The twice-a-day mail watch: read what arrived since the stored cursor,
 // summarise it with one model call, send the summary to the readers (and to
 // the Superheroes topic of a non-confidential mailbox), then move the cursor.
-// Only the cursor and the slot claim are stored; the log line carries counts
-// and the mailbox label, never a subject or a piece of mail text.
+// Only the cursor and the per-mailbox run claim are stored; the log line
+// carries counts and the mailbox label, never a subject or a piece of mail
+// text.
 
 /** How often the job checks whether a slot is due. */
 export const MAIL_WATCH_INTERVAL_MS = 5 * 60 * 1000;
@@ -20,13 +21,6 @@ export const MAIL_WATCH_INTERVAL_MS = 5 * 60 * 1000;
 export const DEFAULT_MAIL_WATCH_HOURS: readonly number[] = [7, 18];
 
 const DAY_MS = 24 * 60 * 60 * 1000;
-
-const hourFormat = new Intl.DateTimeFormat('en-GB', { timeZone: TIME_ZONE, hour: '2-digit', hourCycle: 'h23' });
-
-/** The Berlin wall-clock hour of an instant, 0 to 23. */
-function berlinHour(instant: Date): number {
-  return Number(hourFormat.format(instant));
-}
 
 export interface MailWatchOptions {
   mailboxes: readonly Mailbox[];
@@ -51,10 +45,17 @@ export function mailWatchSlot(date: string, hour: number): string {
   return `${date}@${String(hour).padStart(2, '0')}`;
 }
 
+/** The claim key of one mailbox in one slot. */
+export function mailJobKey(date: string, hour: number, label: string): string {
+  return `mail:${mailWatchSlot(date, hour)}:${label}`;
+}
+
 /**
- * One tick of the scheduled job. Every slot whose hour has arrived and whose
- * day-slot is not yet claimed runs once. A run with a failed mailbox releases
- * its claim, so a later tick of the same hour tries again.
+ * One tick of the scheduled job. Each mailbox of each slot whose hour has
+ * arrived runs once: its own claim is the guarantee. A mailbox that fails
+ * leaves its claim unfinished, so a later tick of the same hour retries it;
+ * once the hour has passed an unfinished claim is not retried. A slot whose
+ * hour has passed and whose mailbox was never claimed is filled at once.
  */
 export async function runMailWatchTick(options: MailWatchOptions): Promise<boolean> {
   const now = options.clock();
@@ -64,44 +65,39 @@ export async function runMailWatchTick(options: MailWatchOptions): Promise<boole
   let ran = false;
   for (const slotHour of hours) {
     if (slotHour > hour) continue;
-    const slot = mailWatchSlot(date, slotHour);
-    let claimed = false;
-    try {
-      claimed = await options.store.claimMailWatchRun(slot);
-      if (!claimed) continue;
-      ran = true;
-      const failed = await runMailboxes(options, now);
-      if (failed > 0) await options.store.releaseMailWatchRun(slot);
-    } catch (error) {
-      if (claimed) {
-        await options.store
-          .releaseMailWatchRun(slot)
-          .catch((releaseError: unknown) => logError(options.logger, releaseError, 'mail_watch_release_failed'));
+    // A failure in this same hour may be retried; releaseJobRun keeps a
+    // finished (successful) claim, so a retry never repeats a summary.
+    const retryable = slotHour === hour;
+    for (const mailbox of options.mailboxes) {
+      const key = mailJobKey(date, slotHour, mailbox.label);
+      try {
+        if (retryable) await options.store.releaseJobRun(key);
+        if (!(await options.store.claimJobRun(key, now))) continue;
+        ran = true;
+        try {
+          await watchMailbox(options, mailbox, now);
+          await options.store.finishJobRun(key, now);
+        } catch (error) {
+          // The claim stays unfinished: the same hour releases and retries
+          // it, a later slot leaves it alone.
+          options.logger.error(
+            { event: 'mail_watch_mailbox_failed', label: mailbox.label, err: errorSummary(error) },
+            'mailbox watch failed',
+          );
+        }
+      } catch (error) {
+        logError(options.logger, error, 'mail_watch_failed');
       }
-      logError(options.logger, error, 'mail_watch_failed');
     }
   }
   return ran;
 }
 
-/** Every mailbox in turn; a failure in one does not stop the others. Returns the failed count. */
-async function runMailboxes(options: MailWatchOptions, now: Date): Promise<number> {
-  let failed = 0;
-  for (const mailbox of options.mailboxes) {
-    try {
-      await watchMailbox(options, mailbox, now);
-    } catch (error) {
-      failed += 1;
-      options.logger.error(
-        { event: 'mail_watch_mailbox_failed', label: mailbox.label, err: errorSummary(error) },
-        'mailbox watch failed',
-      );
-    }
-  }
-  return failed;
-}
-
 async function watchMailbox(options: MailWatchOptions, mailbox: Mailbox, now: Date): Promise<void> {
+  // Who may receive this run decides whether a body is read at all. A
+  // private-by-default mailbox with no reader left and no group topic is
+  // skipped: envelopes only, the cursor moves, no mail text and no model call.
+  const destinations = await eligibleDestinations(options, mailbox);
   const client = options.clientFor(mailbox);
   const stored = await options.store.getMailCursor(mailbox.label);
   const since =
@@ -114,17 +110,22 @@ async function watchMailbox(options: MailWatchOptions, mailbox: Mailbox, now: Da
     await options.store.setMailCursor(mailbox.label, cursor);
     return;
   }
+  if (destinations.readers.length === 0 && !destinations.topic) {
+    await options.store.setMailCursor(mailbox.label, cursor);
+    options.logger.info(
+      { event: 'mail_watch_skipped', label: mailbox.label, messages: result.messages.length },
+      'mail watch skipped: no eligible destination',
+    );
+    return;
+  }
 
   const texts: MailText[] = [];
   let unreadable = 0;
+  const fetched = await client.fetchTexts(result.messages.map((envelope) => envelope.uid));
   for (const envelope of result.messages) {
-    try {
-      const text = await client.fetchText(envelope.uid);
-      if (text === null) unreadable += 1;
-      else texts.push(text);
-    } catch {
-      unreadable += 1;
-    }
+    const text = fetched.get(envelope.uid) ?? null;
+    if (text === null) unreadable += 1;
+    else texts.push(text);
   }
 
   const message = summaryMessage(
@@ -147,6 +148,24 @@ async function watchMailbox(options: MailWatchOptions, mailbox: Mailbox, now: Da
     },
     'mail watch sent',
   );
+}
+
+interface Destinations {
+  /** Readers allowed by the access rule right now. */
+  readers: number[];
+  /** True when a non-confidential mailbox posts to its group topic. */
+  topic: boolean;
+}
+
+/** The destinations of one run, resolved before a body is read. */
+async function eligibleDestinations(options: MailWatchOptions, mailbox: Mailbox): Promise<Destinations> {
+  const readers: number[] = [];
+  for (const reader of mailbox.readers) {
+    const allowed = await options.access.mailboxesFor(reader, { id: reader, type: 'private' });
+    if (allowed.some((candidate) => candidate.label === mailbox.label)) readers.push(reader);
+  }
+  const topic = !mailbox.confidential && mailbox.groupTopicId !== undefined && mailbox.groupTopicId > 1;
+  return { readers, topic };
 }
 
 async function summaryFor(
@@ -178,9 +197,10 @@ interface Delivery {
 
 /**
  * The summary to each reader in a private chat, and, for a non-confidential
- * mailbox with a topic, to the Superheroes group. A reader who never started
- * the bot (403) is only counted; any other failure is logged by label only
- * and never repeats the summary.
+ * mailbox with a topic, to the Superheroes group. The access rule runs again
+ * per reader: one who left the group meanwhile is only counted. A reader who
+ * never started the bot (403) is only counted; any other failure is logged by
+ * label only and never repeats the summary.
  */
 async function deliver(options: MailWatchOptions, mailbox: Mailbox, text: string): Promise<Delivery> {
   const delivery: Delivery = { delivered: 0, undelivered: 0, failed: 0 };
@@ -209,7 +229,9 @@ async function deliver(options: MailWatchOptions, mailbox: Mailbox, text: string
     }
     await send(reader, undefined);
   }
-  if (!mailbox.confidential && mailbox.groupTopicId !== undefined) await send(options.groupChatId, mailbox.groupTopicId);
+  if (!mailbox.confidential && mailbox.groupTopicId !== undefined && mailbox.groupTopicId > 1) {
+    await send(options.groupChatId, mailbox.groupTopicId);
+  }
   return delivery;
 }
 

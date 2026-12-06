@@ -96,30 +96,30 @@ export interface Store {
   /** Sum of `costMicroUsd` of the usage recorded at or after `since`. */
   costSince(since: Date): Promise<number>;
   /**
-   * Claims today's brief by inserting its Berlin date; false when the date
-   * was already claimed (another tick, or a second process).
+   * Claims a job run by inserting its key; false when the key was already
+   * claimed (another tick, or a second process).
    */
-  claimBriefRun(date: string, at: Date): Promise<boolean>;
-  /** Drops a brief claim after a failed send, so a later tick retries. */
-  releaseBriefRun(date: string): Promise<void>;
+  claimJobRun(key: string, at: Date): Promise<boolean>;
+  /** Marks a claimed job run as finished, so it is no longer cut off. */
+  finishJobRun(key: string, at: Date): Promise<void>;
+  /**
+   * Drops an unfinished claim, so a later tick retries. A finished run is
+   * kept: its key is the once-per-run guarantee.
+   */
+  releaseJobRun(key: string): Promise<void>;
+  /**
+   * Deletes every unfinished claim. At startup nothing is running, so an
+   * unfinished claim was cut off by the last stop. Returns the count.
+   */
+  releaseUnfinishedJobRuns(): Promise<number>;
   /** Every synced knowledge page, for the search index. */
   listKnowledgePages(): Promise<KnowledgePage[]>;
   /** Inserts or replaces one page and its text. */
   upsertKnowledgePage(page: KnowledgePage): Promise<void>;
   /** Deletes pages Notion no longer returns. */
   deleteKnowledgePages(ids: readonly string[]): Promise<void>;
-  /** Claims today's knowledge sync by inserting its Berlin date; false when it was already claimed. */
-  claimKnowledgeSync(date: string): Promise<boolean>;
-  /** Marks today's claimed sync as finished. */
-  finishKnowledgeSync(date: string, at: Date): Promise<void>;
-  /** Drops a knowledge sync claim after a failure, so a later tick retries. */
-  releaseKnowledgeSync(date: string): Promise<void>;
   /** The stored read position of a mailbox; null when the watch never ran on it. */
   getMailCursor(label: string): Promise<MailCursor | null>;
   /** Stores the read position after a successful mailbox run. */
   setMailCursor(label: string, cursor: MailCursor): Promise<void>;
-  /** Claims one mail watch slot (`YYYY-MM-DD@HH`); false when it was already claimed. */
-  claimMailWatchRun(slot: string): Promise<boolean>;
-  /** Drops a mail watch slot claim after a failed run, so a later tick retries. */
-  releaseMailWatchRun(slot: string): Promise<void>;
 }

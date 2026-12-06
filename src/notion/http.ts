@@ -78,7 +78,11 @@ export class HttpNotionClient implements NotionClient {
   private async children(blockId: string, depth: number): Promise<NotionBlockNode[]> {
     const nodes: NotionBlockNode[] = [];
     for (const block of await this.listChildren(blockId)) {
-      const expand = block.has_children === true && depth < MAX_BLOCK_DEPTH;
+      // A child page is synced as its own page, and a child database's
+      // children are not blocks of this page; expanding either duplicates
+      // text or fails the whole page. The child page still renders its title.
+      const expandable = block.type !== 'child_page' && block.type !== 'child_database';
+      const expand = expandable && block.has_children === true && depth < MAX_BLOCK_DEPTH;
       nodes.push({ block, children: expand ? await this.children(block.id, depth + 1) : [] });
     }
     return nodes;

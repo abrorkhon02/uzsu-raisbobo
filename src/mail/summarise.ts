@@ -1,6 +1,6 @@
 import type Anthropic from '@anthropic-ai/sdk';
 import type { ModelClient } from '../model/client';
-import { truncate } from '../text';
+import { textBlock, truncate } from '../text';
 import { MAX_SUMMARY_CHARS, MAX_SUMMARY_MESSAGE_CHARS, type MailText } from './types';
 
 // The twice-a-day summary. One model call per mailbox with new mail, no
@@ -61,12 +61,11 @@ export async function summariseMail(
   items: readonly SummaryItem[],
 ): Promise<SummaryResult> {
   const response = await model.createMessage(summaryRequest(modelId, items));
-  const text = response.content
+  const raw = response.content
     .filter((block): block is Anthropic.TextBlock => block.type === 'text')
     .map((block) => block.text)
-    .join('\n')
-    .trim();
-  return { text: truncate(text, MAX_SUMMARY_CHARS), usage: response.usage };
+    .join('\n');
+  return { text: truncate(textBlock(raw), MAX_SUMMARY_CHARS), usage: response.usage };
 }
 
 /** The fixed line sent instead of a summary when the month's budget is spent. */

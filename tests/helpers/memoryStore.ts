@@ -108,22 +108,38 @@ export class MemoryStore implements Store {
     return Promise.resolve(this.usage.filter((u) => u.at >= since).reduce((sum, u) => sum + u.costMicroUsd, 0));
   }
 
-  readonly briefRuns = new Map<string, Date>();
+  /** Every job claim by key, with its finish time; null until finished. */
+  readonly jobRuns = new Map<string, { claimedAt: Date; finishedAt: Date | null }>();
 
-  claimBriefRun(date: string, at: Date): Promise<boolean> {
-    if (this.briefRuns.has(date)) return Promise.resolve(false);
-    this.briefRuns.set(date, at);
+  claimJobRun(key: string, at: Date): Promise<boolean> {
+    if (this.jobRuns.has(key)) return Promise.resolve(false);
+    this.jobRuns.set(key, { claimedAt: at, finishedAt: null });
     return Promise.resolve(true);
   }
 
-  releaseBriefRun(date: string): Promise<void> {
-    this.briefRuns.delete(date);
+  finishJobRun(key: string, at: Date): Promise<void> {
+    const row = this.jobRuns.get(key);
+    if (row) row.finishedAt = at;
     return Promise.resolve();
   }
 
+  releaseJobRun(key: string): Promise<void> {
+    if (this.jobRuns.get(key)?.finishedAt === null) this.jobRuns.delete(key);
+    return Promise.resolve();
+  }
+
+  releaseUnfinishedJobRuns(): Promise<number> {
+    let count = 0;
+    for (const [key, row] of this.jobRuns) {
+      if (row.finishedAt === null) {
+        this.jobRuns.delete(key);
+        count += 1;
+      }
+    }
+    return Promise.resolve(count);
+  }
+
   readonly knowledgePages = new Map<string, KnowledgePage>();
-  /** The Berlin date of each claimed sync, with its finish time; null until finished. */
-  readonly knowledgeSyncs = new Map<string, Date | null>();
 
   listKnowledgePages(): Promise<KnowledgePage[]> {
     return Promise.resolve([...this.knowledgePages.values()].map((page) => ({ ...page })));
@@ -139,24 +155,7 @@ export class MemoryStore implements Store {
     return Promise.resolve();
   }
 
-  claimKnowledgeSync(date: string): Promise<boolean> {
-    if (this.knowledgeSyncs.has(date)) return Promise.resolve(false);
-    this.knowledgeSyncs.set(date, null);
-    return Promise.resolve(true);
-  }
-
-  finishKnowledgeSync(date: string, at: Date): Promise<void> {
-    if (this.knowledgeSyncs.has(date)) this.knowledgeSyncs.set(date, at);
-    return Promise.resolve();
-  }
-
-  releaseKnowledgeSync(date: string): Promise<void> {
-    this.knowledgeSyncs.delete(date);
-    return Promise.resolve();
-  }
-
   readonly mailCursors = new Map<string, MailCursor>();
-  readonly mailWatchRuns = new Set<string>();
 
   getMailCursor(label: string): Promise<MailCursor | null> {
     const cursor = this.mailCursors.get(label);
@@ -168,14 +167,4 @@ export class MemoryStore implements Store {
     return Promise.resolve();
   }
 
-  claimMailWatchRun(slot: string): Promise<boolean> {
-    if (this.mailWatchRuns.has(slot)) return Promise.resolve(false);
-    this.mailWatchRuns.add(slot);
-    return Promise.resolve(true);
-  }
-
-  releaseMailWatchRun(slot: string): Promise<void> {
-    this.mailWatchRuns.delete(slot);
-    return Promise.resolve();
-  }
 }

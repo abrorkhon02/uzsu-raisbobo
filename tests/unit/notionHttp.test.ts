@@ -122,6 +122,27 @@ describe('HttpNotionClient', () => {
     expect(sent.some((s) => s.url.includes('/blocks/d/children'))).toBe(false);
   });
 
+  it('does not expand a child page or a child database', async () => {
+    const { notion, sent } = client([
+      json({
+        results: [
+          textBlock('b1', 'paragraph', { rich_text: [{ plain_text: 'Intro' }] }),
+          textBlock('b2', 'child_page', { title: 'Budget' }, true),
+          textBlock('b3', 'child_database', { title: 'Tasks' }, true),
+        ],
+        has_more: false,
+        next_cursor: null,
+      }),
+    ]);
+
+    const text = await notion.pageText('page-1');
+
+    // The child page still names its title; neither block's children are read.
+    expect(text).toBe('Intro\nPage: Budget');
+    expect(sent).toHaveLength(1);
+    expect(sent.some((s) => s.url.includes('/blocks/b2/children') || s.url.includes('/blocks/b3/children'))).toBe(false);
+  });
+
   it('waits out one 429 and fails on a second', async () => {
     const { notion, sleeps } = client([
       new Response('', { status: 429, headers: { 'retry-after': '2' } }),
