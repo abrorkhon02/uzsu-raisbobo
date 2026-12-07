@@ -31,7 +31,7 @@ describe('the IMAP client is read-only', () => {
 });
 
 it('the whole mail module avoids every write call', () => {
-  for (const file of ['src/mail/client.ts', 'src/mail/mime.ts', 'src/mail/watch.ts', 'src/mail/summarise.ts']) {
+  for (const file of ['src/mail/client.ts', 'src/mail/mime.ts', 'src/mail/watch.ts', 'src/mail/summarise.ts', 'src/mail/cursor.ts']) {
     const source = readFileSync(resolve(process.cwd(), file), 'utf8');
     for (const call of FORBIDDEN) expect(source, `${file} mentions ${call}`).not.toContain(call);
   }

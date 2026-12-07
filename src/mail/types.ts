@@ -62,6 +62,14 @@ export interface MailCursor {
   lastUid: bigint;
 }
 
+/** What one body read ended with. A uid absent from the result was not reached. */
+export type MailBody = MailText | 'unreadable' | 'failed';
+
+/** The stored read position of a mailbox and how many runs in a row stalled at it. */
+export interface MailWatchState extends MailCursor {
+  stalledRuns: number;
+}
+
 /** Where a list starts: a date (the last 24 hours on a first run) or a stored cursor. */
 export type MailSince = { kind: 'date'; date: Date } | ({ kind: 'cursor' } & MailCursor);
 
@@ -94,12 +102,13 @@ export interface MailClient {
   /** One parsed message, or null when the mailbox has no such uid. */
   fetchText(uid: number): Promise<MailText | null>;
   /**
-   * Several parsed messages in one read. A uid whose chunk was read maps to
-   * its text, or to null when it could not be parsed or the mailbox no longer
-   * has it; a uid the read never reached is absent. Used by the watch, so one
-   * run opens one connection.
+   * Several messages, read in chunks, each read on its own connection. Never
+   * throws. A uid maps to its text, to 'unreadable' (unparsable, or the
+   * mailbox no longer has it) or to 'failed' (its own reads failed on an
+   * opened mailbox). A uid the read never reached is absent: the map holds a
+   * prefix of the request order only.
    */
-  fetchTexts(uids: readonly number[]): Promise<Map<number, MailText | null>>;
+  fetchTexts(uids: readonly number[]): Promise<Map<number, MailBody>>;
   /** Unread counts by IMAP SEARCH UNSEEN; counts only, no body is fetched. */
   unreadSummary(sinceDays: number, waitingHours: number): Promise<MailUnread>;
   /** Opens and closes one connection: the smoke check's login test. */

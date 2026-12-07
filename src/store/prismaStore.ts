@@ -1,5 +1,5 @@
 import type { Prisma, PrismaClient } from '@prisma/client';
-import type { MailCursor } from '../mail/types';
+import type { MailWatchState } from '../mail/types';
 import type { ActionLogEntry, KnowledgePage, NewPendingAction, PendingAction, PendingKind, Store, UsageEntry } from './types';
 
 type PendingRow = Prisma.PendingActionGetPayload<object>;
@@ -221,16 +221,17 @@ export class PrismaStore implements Store {
     await this.prisma.knowledgePage.deleteMany({ where: { id: { in: [...ids] } } });
   }
 
-  async getMailCursor(label: string): Promise<MailCursor | null> {
+  async getMailCursor(label: string): Promise<MailWatchState | null> {
     const row = await this.prisma.mailCursor.findUnique({ where: { label } });
-    return row === null ? null : { uidValidity: row.uidValidity, lastUid: row.lastUid };
+    return row === null ? null : { uidValidity: row.uidValidity, lastUid: row.lastUid, stalledRuns: row.stalledRuns };
   }
 
-  async setMailCursor(label: string, cursor: MailCursor): Promise<void> {
+  async setMailCursor(label: string, state: MailWatchState): Promise<void> {
+    const data = { uidValidity: state.uidValidity, lastUid: state.lastUid, stalledRuns: state.stalledRuns };
     await this.prisma.mailCursor.upsert({
       where: { label },
-      create: { label, uidValidity: cursor.uidValidity, lastUid: cursor.lastUid },
-      update: { uidValidity: cursor.uidValidity, lastUid: cursor.lastUid },
+      create: { label, ...data },
+      update: data,
     });
   }
 

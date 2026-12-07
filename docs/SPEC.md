@@ -201,8 +201,9 @@ Prisma models (no message content anywhere):
   `running` to `finished`; one moves `running` to `failed`. Nothing else moves
   a row. At startup every `running` row is deleted before timers start, so a
   crash never blocks the next run, while `failed` and `finished` rows stay.
-- `MailCursor`: mailbox label (primary key), IMAP `UIDVALIDITY` and the last uid
-  read, so the next watch run continues where the last one stopped.
+- `MailCursor`: mailbox label (primary key), IMAP `UIDVALIDITY`, the last uid
+  read and a stall counter (0 to 2), so the next watch run continues where the
+  last one stopped.
 
 Pending action payloads hold a comment or issue text until the action resolves
 and are deleted 24 hours after it resolves or expires. No mail content is ever
@@ -371,14 +372,47 @@ hour has passed and whose mailbox was never claimed is claimed once, so a late
 restart fills it. A reader whose membership lookup failed rather than being
 refused fails the whole mailbox attempt before any fetch and before the cursor
 moves, and the same hour retries it; the interactive mail tools keep failing
-closed on the same lookup. `MailCursor` keeps `uidValidity` and the last uid per label:
-the first run reads the last 24 hours, and a changed `uidValidity` resets to
-the last 24 hours too. At most 100 messages are read per mailbox per run.
-Bodies are read on one connection in chunks of 20, each chunk with its own
-20 second deadline. The first chunk that fails or stalls ends the read: the
-summary covers only the messages before it and the cursor stops at the last of
-them, so the rest are read in the next slot; when the very first chunk fails,
-the attempt fails and the same hour retries. Readers are checked again before
+closed on the same lookup. `MailCursor` keeps `uidValidity`, the last uid and
+`stalledRuns` per label: the first run reads the last 24 hours, and a changed
+`uidValidity` resets to the last 24 hours too, ignoring the stored uid and
+counter. At most 100 messages are read per mailbox per run.
+
+One message that cannot be read never stalls a mailbox. These rules hold:
+
+- One function, `decideMailRun` in `src/mail/cursor.ts`, decides the cursor.
+  Every cursor write stores its result unchanged.
+- The cursor passes a listed message only when its body was classified: read,
+  unreadable, or failed and passed under the evidence rule below, or when no
+  destination was eligible. A message with no outcome is never passed, and the
+  passed messages are always a uid-ordered prefix of the listing.
+- A failed read (the chunk and both single reads of the message failed on an
+  opened mailbox) is passed only when a later message of the same run was read,
+  or when the two previous runs already stalled at the same position.
+- A run that lists mail and gets an outcome for the first message either
+  advances or counts one stall. A stall keeps the position and increments
+  `stalledRuns`; at 2 the next run advances. A message therefore stays at the
+  front for at most three runs, and every advance resets the counter to 0.
+- A failure to list, an unknown reader lookup, or a first message with no
+  outcome writes nothing: the attempt fails and the same hour retries it.
+- Bodies are read in chunks of 20, each read on its own connection with one
+  FETCH and one 20 second deadline. A chunk that fails is read again message by
+  message, each message twice at most. A failed connection is closed at once,
+  never reused and never logged out. No read starts after 6 failed reads or
+  after 120 seconds in one batch, and a mailbox that cannot be opened ends the
+  batch with the progress made so far.
+- A message deleted between the list and the fetch counts as unreadable and is
+  passed.
+- A stall writes the counter and then fails the attempt. An advance delivers,
+  writes the cursor, then finishes the claim; a crash before the write repeats
+  the run from the old cursor, so a summary may repeat once and mail is never
+  skipped. A `running` claim is released at startup.
+- The stored cursor holds the label, two numbers and the counter, and the
+  summary head and logs carry counts only.
+
+The summary head reads `Mail <LABEL>: <n> new`, with `, <k> could not be read`
+appended when messages were unreadable or passed after a failed read. With no
+readable text there is no model call and no second line.
+Readers are checked again before
 delivery, where a failed lookup fails the attempt with nothing sent, and once
 more right before each reader's own send, where anything but allowed skips
 that reader.

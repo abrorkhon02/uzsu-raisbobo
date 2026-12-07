@@ -4,6 +4,7 @@ import { mailToText } from './mime';
 import {
   MAILBOX_INBOX,
   MAX_SEARCH_SNIPPET_CHARS,
+  type MailBody,
   type MailClient,
   type MailEnvelope,
   type MailListResult,
@@ -20,8 +21,14 @@ import {
 
 /** Every operation, from connect to the last fetch, is given this long. */
 export const MAIL_OPERATION_TIMEOUT_MS = 20_000;
-/** Bodies are fetched this many uids at a time, each chunk with its own deadline. */
+/** Bodies are fetched this many uids at a time, each chunk on its own connection with its own deadline. */
 export const MAIL_BODY_CHUNK_SIZE = 20;
+/** Reads of one message, after its chunk failed, before it counts as failed. */
+export const MAIL_BODY_SINGLE_ATTEMPTS = 2;
+/** No body read starts once this many reads have failed in one batch. */
+export const MAIL_BODY_MAX_FAILED_READS = 6;
+/** No body read starts once a batch has run this long. */
+export const MAIL_BODY_BUDGET_MS = 120_000;
 /** Most bytes of a message that are parsed; a huge attachment is cut, never read whole. */
 const MAX_SOURCE_BYTES = 256 * 1024;
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -189,45 +196,79 @@ export class ImapMailClient implements MailClient {
     });
   }
 
-  fetchTexts(uids: readonly number[]): Promise<Map<number, MailText | null>> {
+  async fetchTexts(uids: readonly number[]): Promise<Map<number, MailBody>> {
     const wanted = [...new Set(uids)];
-    const texts = new Map<number, MailText | null>();
-    if (wanted.length === 0) return Promise.resolve(texts);
-    return this.read(async (client) => {
-      // Chunks share the one connection, and a chunk publishes only when it
-      // completes: each of its uids maps to the text, or to null when the
-      // message could not be parsed or was not returned. The first chunk that
-      // fails or times out ends the batch (the connection may still be busy
-      // with the abandoned FETCH), so its uids and every later one stay
-      // absent from the map: not read yet, rather than unreadable.
-      for (let start = 0; start < wanted.length; start += MAIL_BODY_CHUNK_SIZE) {
-        const chunk = wanted.slice(start, start + MAIL_BODY_CHUNK_SIZE);
-        const found = new Map<number, MailText | null>();
-        try {
-          await within(
-            (async (): Promise<void> => {
-              for await (const message of client.fetch(
-                chunk,
-                { uid: true, envelope: true, source: { maxLength: MAX_SOURCE_BYTES } },
-                { uid: true },
-              )) {
-                if (!message.source) continue;
-                try {
-                  found.set(message.uid, await mailToText(message.source));
-                } catch {
-                  // One unparsable message stays null, as its own read would.
-                  found.set(message.uid, null);
-                }
-              }
-            })(),
-          );
-        } catch {
-          break;
-        }
-        for (const uid of chunk) texts.set(uid, found.get(uid) ?? null);
+    const bodies = new Map<number, MailBody>();
+    const startedAt = Date.now();
+    let failures = 0;
+    const exhausted = (): boolean =>
+      failures >= MAIL_BODY_MAX_FAILED_READS || Date.now() - startedAt >= MAIL_BODY_BUDGET_MS;
+    for (let start = 0; start < wanted.length; start += MAIL_BODY_CHUNK_SIZE) {
+      const chunk = wanted.slice(start, start + MAIL_BODY_CHUNK_SIZE);
+      if (exhausted()) return bodies;
+      const whole = await this.readBodies(chunk);
+      if (whole === 'unopened') return bodies;
+      if (whole !== 'failed') {
+        for (const uid of chunk) bodies.set(uid, whole.get(uid) ?? 'unreadable');
+        continue;
       }
-      return texts;
-    });
+      failures += 1;
+      // The chunk failed: its messages are read one by one, each on its own
+      // connection, so one message that cannot be read costs only itself.
+      for (const uid of chunk) {
+        let body: MailBody = 'failed';
+        for (let attempt = 0; attempt < MAIL_BODY_SINGLE_ATTEMPTS; attempt += 1) {
+          if (exhausted()) return bodies;
+          const one = await this.readBodies([uid]);
+          if (one === 'unopened') return bodies;
+          if (one !== 'failed') {
+            body = one.get(uid) ?? 'unreadable';
+            break;
+          }
+          failures += 1;
+        }
+        bodies.set(uid, body);
+      }
+    }
+    return bodies;
+  }
+
+  /**
+   * One read of the given uids: one connection, one FETCH, one deadline. Every
+   * requested uid maps to its text, or to 'unreadable' when it could not be
+   * parsed or the server returned nothing for it. 'failed' means the mailbox
+   * was open and the read still failed; 'unopened' means it never opened.
+   */
+  private async readBodies(
+    uids: readonly number[],
+  ): Promise<Map<number, MailText | 'unreadable'> | 'failed' | 'unopened'> {
+    let opened = false;
+    try {
+      return await this.read(async (client) => {
+        opened = true;
+        const found = new Map<number, MailText | 'unreadable'>();
+        await within(
+          (async (): Promise<void> => {
+            for await (const message of client.fetch(
+              [...uids],
+              { uid: true, envelope: true, source: { maxLength: MAX_SOURCE_BYTES } },
+              { uid: true },
+            )) {
+              if (!message.source) continue;
+              try {
+                found.set(message.uid, await mailToText(message.source));
+              } catch {
+                found.set(message.uid, 'unreadable');
+              }
+            }
+          })(),
+        );
+        for (const uid of uids) if (!found.has(uid)) found.set(uid, 'unreadable');
+        return found;
+      });
+    } catch {
+      return opened ? 'failed' : 'unopened';
+    }
   }
 
   private connect(onError: (error: unknown) => void): ImapFlow {
@@ -275,7 +316,7 @@ export class ImapMailClient implements MailClient {
   private async read<T>(work: (client: ImapFlow, box: MailboxObject) => Promise<T>): Promise<T> {
     const guard = this.guard();
     const client = this.connect(guard.onError);
-    const state: { lock: { release: () => void } | null } = { lock: null };
+    const state: { lock: { release: () => void } | null; failed: boolean } = { lock: null, failed: false };
     const workPromise = (async (): Promise<T> => {
       await within(client.connect());
       state.lock = await within(client.getMailboxLock(MAILBOX_INBOX, { readOnly: true }));
@@ -290,10 +331,22 @@ export class ImapMailClient implements MailClient {
     try {
       return await Promise.race([workPromise, guard.failure]);
     } catch (error) {
+      state.failed = true;
       throw this.wrap(guard.error() ?? error);
     } finally {
       state.lock?.release();
-      await this.close(client);
+      // A failed read may leave a FETCH in flight: LOGOUT would wait behind
+      // it, so the connection is closed at once and never reused.
+      if (state.failed) this.drop(client);
+      else await this.close(client);
+    }
+  }
+
+  private drop(client: ImapFlow): void {
+    try {
+      client.close();
+    } catch {
+      // Already closed.
     }
   }
 

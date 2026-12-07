@@ -1,4 +1,4 @@
-import type { MailCursor } from '../mail/types';
+import type { MailWatchState } from '../mail/types';
 import type { TokenCounts } from '../model/cost';
 
 export type PendingKind = 'set_due_date' | 'set_state' | 'assign' | 'add_comment' | 'create_issue';
@@ -122,7 +122,7 @@ export interface Store {
   /** Deletes pages Notion no longer returns. */
   deleteKnowledgePages(ids: readonly string[]): Promise<void>;
   /** The stored read position of a mailbox; null when the watch never ran on it. */
-  getMailCursor(label: string): Promise<MailCursor | null>;
-  /** Stores the read position after a successful mailbox run. */
-  setMailCursor(label: string, cursor: MailCursor): Promise<void>;
+  getMailCursor(label: string): Promise<MailWatchState | null>;
+  /** Stores the read position and stall count after a mailbox run. */
+  setMailCursor(label: string, state: MailWatchState): Promise<void>;
 }

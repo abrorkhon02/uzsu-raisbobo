@@ -18,7 +18,8 @@
 //   integration, holding its rendered text for the search index. Rebuilt by
 //   the nightly sync; pages Notion no longer returns are deleted.
 // - MailCursor: the read position of one mailbox: its UIDVALIDITY and the
-//   last UID already summarised. Holds no mail content.
+//   last UID already summarised, and how many runs in a row stalled there.
+//   Holds no mail content.
 
 generator client {
   provider = "prisma-client-js"
@@ -108,6 +109,7 @@ model MailCursor {
   label       String @id @db.VarChar(20)
   uidValidity BigInt @map("uid_validity")
   lastUid     BigInt @map("last_uid")
+  stalledRuns Int    @default(0) @map("stalled_runs")
 
   @@map("mail_cursors")
 }

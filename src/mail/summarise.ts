@@ -73,7 +73,8 @@ export function budgetSummary(count: number): string {
   return `${count} new messages, summary skipped (budget)`;
 }
 
-/** The message one mailbox's readers receive. */
-export function summaryMessage(label: string, count: number, summary: string): string {
-  return `Mail ${label}: ${count} new\n${summary}`;
+/** The message one mailbox's readers receive; `unread` counts messages whose body could not be read. */
+export function summaryMessage(label: string, count: number, unread: number, summary: string | null): string {
+  const head = `Mail ${label}: ${count} new${unread > 0 ? `, ${unread} could not be read` : ''}`;
+  return summary === null ? head : `${head}\n${summary}`;
 }

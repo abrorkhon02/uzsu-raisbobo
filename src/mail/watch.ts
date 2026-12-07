@@ -6,7 +6,8 @@ import type { Store } from '../store/types';
 import type { Mailbox } from './config';
 import type { MailAccess } from './access';
 import { budgetSummary, summariseMail, summaryItems, summaryMessage } from './summarise';
-import { MAX_WATCH_MESSAGES, type MailClient, type MailEnvelope, type MailText } from './types';
+import { decideMailRun } from './cursor';
+import { MAX_WATCH_MESSAGES, type MailBody, type MailClient, type MailText } from './types';
 
 // The twice-a-day mail watch: read what arrived since the stored cursor,
 // summarise it with one model call, send the summary to the readers (and to
@@ -124,64 +125,60 @@ async function watchMailbox(options: MailWatchOptions, mailbox: Mailbox, now: Da
     stored === null
       ? ({ kind: 'date', date: new Date(now.getTime() - DAY_MS) } as const)
       : ({ kind: 'cursor', uidValidity: stored.uidValidity, lastUid: stored.lastUid } as const);
-  const result = await client.listSince(since, MAX_WATCH_MESSAGES);
-  const cursor = { uidValidity: result.uidValidity, lastUid: result.lastUid };
-  if (result.messages.length === 0) {
-    await options.store.setMailCursor(mailbox.label, cursor);
-    return;
-  }
-  if (destinations.readers.length === 0 && !destinations.topic) {
-    await options.store.setMailCursor(mailbox.label, cursor);
-    options.logger.info(
-      { event: 'mail_watch_skipped', label: mailbox.label, messages: result.messages.length },
-      'mail watch skipped: no eligible destination',
+  const listing = await client.listSince(since, MAX_WATCH_MESSAGES);
+
+  const wanted = destinations.readers.length > 0 || destinations.topic;
+  const uids = listing.messages.map((message) => message.uid).sort((a, b) => a - b);
+  const bodies = !wanted ? null : uids.length === 0 ? new Map<number, MailBody>() : await client.fetchTexts(uids);
+  const plan = decideMailRun(stored, listing, bodies);
+  if (plan.outcome === 'unread') throw new Error('mail_body_read_failed');
+  if (plan.outcome === 'stall') {
+    await options.store.setMailCursor(mailbox.label, plan.next);
+    options.logger.warn(
+      { event: 'mail_watch_stalled', label: mailbox.label, listed: uids.length, stalledRuns: plan.next.stalledRuns },
+      'mail watch stalled',
     );
+    throw new Error('mail_body_read_stalled');
+  }
+
+  let delivery: Delivery | null = null;
+  let summarised = 0;
+  if (plan.covered.length > 0 && bodies !== null) {
+    const summary = plan.texts.length === 0 ? null : await summaryFor(options, now, plan.covered.length, plan.texts);
+    summarised = plan.texts.length;
+    delivery = await deliver(
+      options,
+      mailbox,
+      summaryMessage(mailbox.label, plan.covered.length, plan.unreadable + plan.skipped, summary),
+    );
+  }
+  await options.store.setMailCursor(mailbox.label, plan.next);
+  if (bodies === null) {
+    if (plan.covered.length > 0) {
+      options.logger.info(
+        { event: 'mail_watch_skipped', label: mailbox.label, covered: plan.covered.length },
+        'mail watch skipped: no eligible destination',
+      );
+    }
     return;
   }
-
-  // Only the run of messages whose bodies were attempted is summarised, and
-  // the cursor stops at its last uid, so a read that broke off leaves the
-  // rest for the next slot instead of skipping it. A read that broke off at
-  // the first chunk fails the attempt, so the same hour retries it.
-  const ordered = [...result.messages].sort((a, b) => a.uid - b.uid);
-  const fetched = await client.fetchTexts(ordered.map((envelope) => envelope.uid));
-  const attempted: MailEnvelope[] = [];
-  for (const envelope of ordered) {
-    if (!fetched.has(envelope.uid)) break;
-    attempted.push(envelope);
+  if (delivery !== null) {
+    options.logger.info(
+      {
+        event: 'mail_watch',
+        label: mailbox.label,
+        covered: plan.covered.length,
+        summarised,
+        unreadable: plan.unreadable,
+        skipped: plan.skipped,
+        deferred: plan.deferred,
+        delivered: delivery.delivered,
+        undelivered: delivery.undelivered,
+        failed: delivery.failed,
+      },
+      'mail watch sent',
+    );
   }
-  if (attempted.length === 0) throw new Error('mail_body_read_failed');
-  const texts: MailText[] = [];
-  let unreadable = 0;
-  for (const envelope of attempted) {
-    const text = fetched.get(envelope.uid) ?? null;
-    if (text === null) unreadable += 1;
-    else texts.push(text);
-  }
-  const readTo =
-    attempted.length === ordered.length ? cursor : { uidValidity: result.uidValidity, lastUid: BigInt(attempted.at(-1)!.uid) };
-
-  const message = summaryMessage(
-    mailbox.label,
-    attempted.length,
-    await summaryFor(options, now, attempted.length, texts),
-  );
-
-  const delivery = await deliver(options, mailbox, message);
-  await options.store.setMailCursor(mailbox.label, readTo);
-  options.logger.info(
-    {
-      event: 'mail_watch',
-      label: mailbox.label,
-      messages: attempted.length,
-      deferred: ordered.length - attempted.length,
-      delivered: delivery.delivered,
-      undelivered: delivery.undelivered,
-      failed: delivery.failed,
-      unreadable,
-    },
-    'mail watch sent',
-  );
 }
 
 interface Destinations {
@@ -208,7 +205,6 @@ async function summaryFor(
   count: number,
   texts: readonly MailText[],
 ): Promise<string> {
-  if (texts.length === 0) return `${count} new messages, summary failed`;
   const budget = Math.round(options.monthlyBudgetUsd * 1_000_000);
   if ((await options.store.costSince(berlinMonthStart(now))) >= budget) return budgetSummary(count);
   const result = await summariseMail(options.model, options.defaultModel, summaryItems(texts));

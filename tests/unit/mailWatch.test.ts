@@ -1,7 +1,7 @@
 import { Writable } from 'node:stream';
 import { describe, expect, it } from 'vitest';
 import { cursorApplies } from '../../src/mail/client';
-import type { MailClient, MailEnvelope, MailText } from '../../src/mail/types';
+import type { MailBody, MailClient, MailEnvelope, MailText } from '../../src/mail/types';
 import { MailAccess } from '../../src/mail/access';
 import { runMailWatchTick, type MailWatchOptions } from '../../src/mail/watch';
 import { createLogger } from '../../src/logger';
@@ -149,7 +149,7 @@ describe('the mail watch', () => {
     model.script(text('Amina booked the hall.'), text('Amina booked the hall again.'));
 
     await runMailWatchTick(watch);
-    expect(await store.getMailCursor('IT')).toEqual({ uidValidity: 5n, lastUid: 10n });
+    expect(await store.getMailCursor('IT')).toEqual({ uidValidity: 5n, lastUid: 10n, stalledRuns: 0 });
 
     await runMailWatchTick(watch);
     expect(client.listSinceCalls).toHaveLength(1);
@@ -162,12 +162,12 @@ describe('the mail watch', () => {
     const client = itClient({ listSince: () => Promise.resolve({ uidValidity: 9n, lastUid: 2n, messages: [] }) });
     const { watch, store } = setup({ now: MORNING, clients: new Map([['IT', client]]) });
     watch.mailboxes = [IT];
-    await store.setMailCursor('IT', { uidValidity: 5n, lastUid: 40n });
+    await store.setMailCursor('IT', { uidValidity: 5n, lastUid: 40n, stalledRuns: 0 });
 
     await runMailWatchTick(watch);
 
     expect(cursorApplies({ kind: 'cursor', uidValidity: 5n, lastUid: 40n }, 9n)).toBe(false);
-    expect(await store.getMailCursor('IT')).toEqual({ uidValidity: 9n, lastUid: 2n });
+    expect(await store.getMailCursor('IT')).toEqual({ uidValidity: 9n, lastUid: 2n, stalledRuns: 0 });
   });
 
   it('posts a non-confidential summary to the readers and to its topic, and a confidential one only to its readers', async () => {
@@ -315,7 +315,7 @@ describe('the mail watch', () => {
     await runMailWatchTick(watch);
 
     expect(client.listSinceCalls).toHaveLength(1);
-    expect(await store.getMailCursor('IT')).toEqual({ uidValidity: 5n, lastUid: 10n });
+    expect(await store.getMailCursor('IT')).toEqual({ uidValidity: 5n, lastUid: 10n, stalledRuns: 0 });
     expect(store.jobRuns.get('mail:2026-11-08@07:IT')?.status).toBe('finished');
   });
 
@@ -346,7 +346,7 @@ describe('the mail watch', () => {
     await runMailWatchTick(watch);
 
     expect(sent.length).toBeGreaterThan(0);
-    expect(await store.getMailCursor('IT')).toEqual({ uidValidity: 5n, lastUid: 10n });
+    expect(await store.getMailCursor('IT')).toEqual({ uidValidity: 5n, lastUid: 10n, stalledRuns: 0 });
     expect(store.jobRuns.get('mail:2026-11-08@07:IT')?.status).toBe('finished');
   });
 
@@ -368,7 +368,7 @@ describe('the mail watch', () => {
 
     await runMailWatchTick(watch);
 
-    expect(await store.getMailCursor('IT')).toEqual({ uidValidity: 5n, lastUid: 10n });
+    expect(await store.getMailCursor('IT')).toEqual({ uidValidity: 5n, lastUid: 10n, stalledRuns: 0 });
     expect(sent.length).toBeGreaterThan(0);
     expect(store.jobRuns.get('mail:2026-11-08@07:IT')?.status).toBe('finished');
 
@@ -376,7 +376,7 @@ describe('the mail watch', () => {
     await runMailWatchTick(watch);
 
     expect(client.fetchTextsCalls.at(-1)).toEqual([11, 12]);
-    expect(await store.getMailCursor('IT')).toEqual({ uidValidity: 5n, lastUid: 12n });
+    expect(await store.getMailCursor('IT')).toEqual({ uidValidity: 5n, lastUid: 12n, stalledRuns: 0 });
   });
 
   it('fails the attempt with nothing sent when the body read breaks off at the first chunk', async () => {
@@ -499,8 +499,180 @@ describe('the mail watch', () => {
 
     expect(client.fetchTextsCalls).toEqual([]);
     expect(model.requests).toEqual([]);
-    expect(await store.getMailCursor('IT')).toEqual({ uidValidity: 5n, lastUid: 10n });
+    expect(await store.getMailCursor('IT')).toEqual({ uidValidity: 5n, lastUid: 10n, stalledRuns: 0 });
     expect(logs.join('')).toContain('"event":"mail_watch_skipped"');
     expect(logs.join('')).toContain('"label":"IT"');
+  });
+  describe('a message whose body read fails', () => {
+    const only = () => {
+      const client = itClient({ fetchTexts: () => Promise.resolve(new Map<number, MailBody>([[10, 'failed']])) });
+      const ctx = setup({ now: MORNING, clients: new Map([['IT', client]]) });
+      ctx.watch.mailboxes = [IT];
+      return Object.assign(ctx, { client });
+    };
+
+    it('passes a message whose body read always fails and summarises the mail behind it in the same run (K2)', async () => {
+      const client = itClient({
+        listSince: () => Promise.resolve({ uidValidity: 5n, lastUid: 12n, messages: [10, 11, 12].map((uid) => ({ ...ENVELOPE, uid })) }),
+        fetchTexts: () =>
+          Promise.resolve(new Map<number, MailBody>([[10, 'failed'], [11, MAIL], [12, MAIL]])),
+      });
+      const { watch, store, model, sent, logs } = setup({ now: MORNING, clients: new Map([['IT', client]]) });
+      watch.mailboxes = [IT];
+      model.script(text('Two bookings.'));
+
+      await runMailWatchTick(watch);
+
+      expect(sent.map((entry) => entry.text)).toEqual([
+        'Mail IT: 3 new, 1 could not be read\nTwo bookings.',
+        'Mail IT: 3 new, 1 could not be read\nTwo bookings.',
+      ]);
+      expect(await store.getMailCursor('IT')).toEqual({ uidValidity: 5n, lastUid: 12n, stalledRuns: 0 });
+      expect(store.jobRuns.get('mail:2026-11-08@07:IT')?.status).toBe('finished');
+      expect(model.requests).toHaveLength(1);
+      expect(logs.join('')).toContain('"skipped":1');
+      expect(logs.join('')).toContain('"covered":3');
+    });
+
+    it('a message that blocks the front fails two attempts and is passed on the third (K2)', async () => {
+      const { watch, store, model, sent, logs, now, client } = only();
+
+      await runMailWatchTick(watch);
+      expect(sent).toEqual([]);
+      expect(await store.getMailCursor('IT')).toEqual({ uidValidity: 5n, lastUid: 9n, stalledRuns: 1 });
+      expect(store.jobRuns.get('mail:2026-11-08@07:IT')?.status).toBe('failed');
+      expect(logs.join('')).toContain('"event":"mail_watch_stalled"');
+      expect(logs.join('')).toContain('"stalledRuns":1');
+      expect(logs.join('')).not.toContain('Hall booking');
+
+      now.value = new Date('2026-11-08T06:15:00.000Z');
+      await runMailWatchTick(watch);
+      expect(await store.getMailCursor('IT')).toEqual({ uidValidity: 5n, lastUid: 9n, stalledRuns: 2 });
+      expect(client.listSinceCalls[1]).toEqual({ kind: 'cursor', uidValidity: 5n, lastUid: 9n });
+
+      now.value = new Date('2026-11-08T06:20:00.000Z');
+      await runMailWatchTick(watch);
+      expect(sent.map((entry) => [entry.chatId, entry.threadId])).toEqual([
+        [7001, undefined],
+        [GROUP, 12],
+      ]);
+      expect(sent.map((entry) => entry.text)).toEqual([
+        'Mail IT: 1 new, 1 could not be read',
+        'Mail IT: 1 new, 1 could not be read',
+      ]);
+      expect(await store.getMailCursor('IT')).toEqual({ uidValidity: 5n, lastUid: 10n, stalledRuns: 0 });
+      expect(store.jobRuns.get('mail:2026-11-08@07:IT')?.status).toBe('finished');
+      expect(model.requests).toEqual([]);
+    });
+
+    it('the stall count survives the slot', async () => {
+      const { watch, store, sent, now } = only();
+
+      await runMailWatchTick(watch);
+      expect(await store.getMailCursor('IT')).toEqual({ uidValidity: 5n, lastUid: 9n, stalledRuns: 1 });
+      now.value = new Date('2026-11-08T17:10:00.000Z');
+      await runMailWatchTick(watch);
+      expect(await store.getMailCursor('IT')).toEqual({ uidValidity: 5n, lastUid: 9n, stalledRuns: 2 });
+      now.value = new Date('2026-11-08T17:15:00.000Z');
+      await runMailWatchTick(watch);
+      expect(await store.getMailCursor('IT')).toEqual({ uidValidity: 5n, lastUid: 10n, stalledRuns: 0 });
+      expect(store.jobRuns.get('mail:2026-11-08@07:IT')?.status).toBe('failed');
+      expect(store.jobRuns.get('mail:2026-11-08@18:IT')?.status).toBe('finished');
+      expect(sent).toHaveLength(2);
+    });
+
+    it('a read that never reached the first message is not a stall', async () => {
+      let calls = 0;
+      const client = itClient({
+        fetchTexts: () => {
+          calls += 1;
+          return Promise.resolve(calls <= 2 ? new Map<number, MailBody>() : new Map<number, MailBody>([[10, 'failed']]));
+        },
+      });
+      const { watch, store, sent, now } = setup({ now: MORNING, clients: new Map([['IT', client]]) });
+      watch.mailboxes = [IT];
+
+      await runMailWatchTick(watch);
+      now.value = new Date('2026-11-08T06:15:00.000Z');
+      await runMailWatchTick(watch);
+      expect(await store.getMailCursor('IT')).toBeNull();
+      expect(store.jobRuns.get('mail:2026-11-08@07:IT')?.status).toBe('failed');
+
+      now.value = new Date('2026-11-08T06:20:00.000Z');
+      await runMailWatchTick(watch);
+      expect(await store.getMailCursor('IT')).toEqual({ uidValidity: 5n, lastUid: 9n, stalledRuns: 1 });
+      expect(sent).toEqual([]);
+    });
+
+    it('an advance clears the stall count', async () => {
+      const client = itClient();
+      const { watch, store, model, sent } = setup({ now: MORNING, clients: new Map([['IT', client]]) });
+      watch.mailboxes = [IT];
+      await store.setMailCursor('IT', { uidValidity: 5n, lastUid: 9n, stalledRuns: 2 });
+      model.script(text('Amina booked the hall.'));
+
+      await runMailWatchTick(watch);
+
+      expect(await store.getMailCursor('IT')).toEqual({ uidValidity: 5n, lastUid: 10n, stalledRuns: 0 });
+      expect(sent[0]!.text).toBe('Mail IT: 1 new\nAmina booked the hall.');
+    });
+
+    it('counts a message deleted between list and fetch', async () => {
+      const client = itClient({
+        listSince: () => Promise.resolve({ uidValidity: 5n, lastUid: 11n, messages: [10, 11].map((uid) => ({ ...ENVELOPE, uid })) }),
+        fetchTexts: () => Promise.resolve(new Map<number, MailBody>([[10, 'unreadable'], [11, MAIL]])),
+      });
+      const { watch, store, model, sent, logs } = setup({ now: MORNING, clients: new Map([['IT', client]]) });
+      watch.mailboxes = [IT];
+      model.script(text('One booking.'));
+
+      await runMailWatchTick(watch);
+
+      expect(sent[0]!.text).toBe('Mail IT: 2 new, 1 could not be read\nOne booking.');
+      expect(await store.getMailCursor('IT')).toEqual({ uidValidity: 5n, lastUid: 11n, stalledRuns: 0 });
+      expect(logs.join('')).toContain('"unreadable":1');
+    });
+
+    it('a failed cursor write after delivery repeats the summary and skips nothing', async () => {
+      const client = itClient();
+      const { watch, store, model, sent, now } = setup({ now: MORNING, clients: new Map([['IT', client]]) });
+      watch.mailboxes = [IT];
+      model.repeat(text('Amina booked the hall.'));
+      const write = store.setMailCursor.bind(store);
+      let failWrite = true;
+      store.setMailCursor = (label, state) => {
+        if (failWrite) {
+          failWrite = false;
+          return Promise.reject(new Error('db down'));
+        }
+        return write(label, state);
+      };
+
+      await runMailWatchTick(watch);
+      expect(sent).toHaveLength(2);
+      expect(await store.getMailCursor('IT')).toBeNull();
+      expect(store.jobRuns.get('mail:2026-11-08@07:IT')?.status).toBe('failed');
+
+      now.value = new Date('2026-11-08T06:15:00.000Z');
+      await runMailWatchTick(watch);
+      expect(sent).toHaveLength(4);
+      expect(await store.getMailCursor('IT')).toEqual({ uidValidity: 5n, lastUid: 10n, stalledRuns: 0 });
+      expect(store.jobRuns.get('mail:2026-11-08@07:IT')?.status).toBe('finished');
+    });
+
+    it('a run cut off by a restart runs again from the stored cursor', async () => {
+      const client = itClient();
+      const { watch, store, model, sent } = setup({ now: MORNING, clients: new Map([['IT', client]]) });
+      watch.mailboxes = [IT];
+      model.repeat(text('Amina booked the hall.'));
+      await store.claimJobRun('mail:2026-11-08@07:IT', MORNING);
+
+      expect(await runMailWatchTick(watch)).toBe(false);
+      await store.releaseInterruptedJobRuns();
+      expect(await runMailWatchTick(watch)).toBe(true);
+
+      expect(await store.getMailCursor('IT')).toEqual({ uidValidity: 5n, lastUid: 10n, stalledRuns: 0 });
+      expect(sent).toHaveLength(2);
+    });
   });
 });

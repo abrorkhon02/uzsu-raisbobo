@@ -66,6 +66,8 @@ describe('the mail summary request', () => {
 
   it('writes the fixed budget line and the delivered message', () => {
     expect(budgetSummary(3)).toBe('3 new messages, summary skipped (budget)');
-    expect(summaryMessage('IT', 2, 'One line.')).toBe('Mail IT: 2 new\nOne line.');
+    expect(summaryMessage('IT', 2, 0, 'One line.')).toBe('Mail IT: 2 new\nOne line.');
+    expect(summaryMessage('IT', 3, 1, 'Two bookings.')).toBe('Mail IT: 3 new, 1 could not be read\nTwo bookings.');
+    expect(summaryMessage('IT', 1, 1, null)).toBe('Mail IT: 1 new, 1 could not be read');
   });
 });
