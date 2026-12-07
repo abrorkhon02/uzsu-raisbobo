@@ -1,0 +1,188 @@
+import {
+  LinearError,
+  type CreatedIssue,
+  type IssueQuery,
+  type IssueUpdate,
+  type LinearClient,
+  type LinearIssue,
+  type LinearState,
+  type LinearTeam,
+  type LinearUser,
+  type NewIssue,
+} from '../../src/linear/types';
+
+// In-memory Linear workspace for the reminder tests. It is wrapped in a
+// WorkspaceLinearClient by the harness, like production. Reads return every
+// issue of the user (or of the workspace) whatever its state, so the bot's
+// own filtering is what the tests exercise. Writes change the stored issue.
+
+export const STATES = {
+  todo: { id: 'st-todo', name: 'Todo', type: 'unstarted', position: 1 },
+  progress: { id: 'st-progress', name: 'In Progress', type: 'started', position: 2 },
+  review: { id: 'st-review', name: 'In Review', type: 'started', position: 3 },
+  done: { id: 'st-done', name: 'Done', type: 'completed', position: 4 },
+  canceled: { id: 'st-canceled', name: 'Canceled', type: 'canceled', position: 5 },
+} satisfies Record<string, LinearState>;
+
+export const TEAMS = {
+  ops: { id: 'team-ops', key: 'OPS', name: 'Operations' },
+  /** A team whose workflow has no "In Review" state. */
+  design: { id: 'team-design', key: 'DES', name: 'Design' },
+} satisfies Record<string, LinearTeam>;
+
+/** The Linear users of the tests, by id: the name and email an issue shows for its assignee. */
+export const LINEAR_USERS: Record<string, { name: string; email: string }> = {
+  'lu-amina': { name: 'Amina Karimova', email: 'amina.karimova@example.org' },
+  'lu-bek': { name: 'Bekzod Nurov', email: 'bekzod@example.org' },
+  'lu-dilnoza': { name: 'Dilnoza Saidova', email: 'dilnoza@example.org' },
+  'lu-outsider': { name: 'Olga Outsider', email: 'olga@example.org' },
+};
+
+export interface IssueSpec {
+  id: string;
+  identifier?: string;
+  title?: string;
+  dueDate?: string | null;
+  team?: LinearTeam;
+  state?: LinearState;
+  assigneeId?: string | null;
+  url?: string;
+  /** A task deleted in Linear: Linear keeps it, with its old state and assignee, trashed and archived. */
+  trashed?: boolean;
+  archivedAt?: string | null;
+}
+
+export function makeIssue(spec: IssueSpec): LinearIssue {
+  const assigneeId = spec.assigneeId === undefined ? null : spec.assigneeId;
+  return {
+    id: spec.id,
+    identifier: spec.identifier ?? `OPS-${spec.id.replace(/\D/g, '') || '1'}`,
+    title: spec.title ?? `Task ${spec.id}`,
+    url: spec.url ?? `https://linear.app/example/issue/${spec.identifier ?? spec.id}`,
+    dueDate: spec.dueDate === undefined ? null : spec.dueDate,
+    updatedAt: '2026-10-01T10:00:00.000Z',
+    team: spec.team ?? TEAMS.ops,
+    state: spec.state ?? STATES.progress,
+    assigneeId,
+    assigneeName: assigneeId ? (LINEAR_USERS[assigneeId]?.name ?? 'Someone') : null,
+    assigneeEmail: assigneeId ? (LINEAR_USERS[assigneeId]?.email ?? null) : null,
+    description: null,
+    trashed: spec.trashed ?? false,
+    archivedAt: spec.archivedAt ?? null,
+  };
+}
+
+/**
+ * The names the tests use for the reads: the issues of one person
+ * (`listAssignedOpenIssues`) and the board query (`listOpenIssues`) are both
+ * `listIssues` calls of the client, told apart by their state-type filter.
+ */
+export type FakeMethod =
+  | 'viewer'
+  | 'findUserByEmail'
+  | 'listAssignedOpenIssues'
+  | 'listOpenIssues'
+  | 'getIssue'
+  | 'listTeams'
+  | 'listTeamStates'
+  | 'updateIssue'
+  | 'addComment';
+
+export class FakeLinear implements LinearClient {
+  readonly users: LinearUser[] = [];
+  readonly issues = new Map<string, LinearIssue>();
+  readonly teamStates = new Map<string, LinearState[]>([
+    [TEAMS.ops.id, [STATES.todo, STATES.progress, STATES.review, STATES.done, STATES.canceled]],
+    [TEAMS.design.id, [STATES.todo, STATES.progress, STATES.done, STATES.canceled]],
+  ]);
+  /** Every call, by method name. */
+  readonly calls: { method: FakeMethod; args: unknown[] }[] = [];
+  /** Changes made through the bot: state moves and comments. */
+  readonly writes: { kind: 'state' | 'comment'; issueId: string; value: string }[] = [];
+  private readonly failures: FakeMethod[] = [];
+
+  addUser(user: LinearUser): void {
+    this.users.push(user);
+  }
+
+  setIssue(issue: LinearIssue): void {
+    this.issues.set(issue.id, issue);
+  }
+
+  /** The next call of `method` rejects with a LinearError. */
+  failNext(method: FakeMethod, times = 1): void {
+    for (let i = 0; i < times; i += 1) this.failures.push(method);
+  }
+
+  callsOf(method: FakeMethod): unknown[][] {
+    return this.calls.filter((c) => c.method === method).map((c) => c.args);
+  }
+
+  private enter(method: FakeMethod, args: unknown[]): void {
+    this.calls.push({ method, args });
+    const index = this.failures.indexOf(method);
+    if (index >= 0) {
+      this.failures.splice(index, 1);
+      throw new LinearError('fake failure', 'NETWORK');
+    }
+  }
+
+  viewer(): Promise<LinearUser> {
+    this.enter('viewer', []);
+    return Promise.resolve(this.users[0] ?? { id: 'viewer', name: 'Viewer', email: 'viewer@example.org' });
+  }
+
+  findUserByEmail(email: string): Promise<LinearUser | null> {
+    this.enter('findUserByEmail', [email]);
+    return Promise.resolve(this.users.find((u) => u.email.toLowerCase() === email.toLowerCase()) ?? null);
+  }
+
+  findUserInWorkspace(email: string): Promise<LinearUser | null> {
+    return this.findUserByEmail(email);
+  }
+
+  getIssue(issueId: string): Promise<LinearIssue | null> {
+    this.enter('getIssue', [issueId]);
+    const issue = this.issues.get(issueId);
+    return Promise.resolve(issue ? { ...issue } : null);
+  }
+
+  listIssues(query: IssueQuery): Promise<LinearIssue[]> {
+    if (query.stateTypes) {
+      this.enter('listOpenIssues', []);
+      return Promise.resolve([...this.issues.values()].map((i) => ({ ...i })));
+    }
+    this.enter('listAssignedOpenIssues', [query.assigneeId]);
+    return Promise.resolve([...this.issues.values()].filter((i) => i.assigneeId === query.assigneeId).map((i) => ({ ...i })));
+  }
+
+  listTeams(): Promise<LinearTeam[]> {
+    this.enter('listTeams', []);
+    return Promise.resolve([TEAMS.ops, TEAMS.design]);
+  }
+
+  listTeamStates(teamId: string): Promise<LinearState[]> {
+    this.enter('listTeamStates', [teamId]);
+    return Promise.resolve([...(this.teamStates.get(teamId) ?? [])]);
+  }
+
+  updateIssue(issueId: string, update: IssueUpdate): Promise<void> {
+    this.enter('updateIssue', [issueId, update]);
+    const issue = this.issues.get(issueId);
+    const state = [...this.teamStates.values()].flat().find((s) => s.id === update.stateId);
+    if (!issue || !state) throw new LinearError('unknown issue or state', 'REJECTED');
+    this.issues.set(issueId, { ...issue, state });
+    this.writes.push({ kind: 'state', issueId, value: state.name });
+    return Promise.resolve();
+  }
+
+  addComment(issueId: string, body: string): Promise<void> {
+    this.enter('addComment', [issueId, body]);
+    this.writes.push({ kind: 'comment', issueId, value: body });
+    return Promise.resolve();
+  }
+
+  createIssue(_input: NewIssue): Promise<CreatedIssue> {
+    return Promise.reject(new LinearError('not used by the reminder features', 'UNSUPPORTED'));
+  }
+}

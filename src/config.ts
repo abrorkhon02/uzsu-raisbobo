@@ -21,6 +21,7 @@ const LINEAR_LABEL_PATTERN = /^[A-Z0-9_]{1,20}$/;
 const LINEAR_KEY_PATTERN = /^\S{20,}$/;
 
 const BRIEF_ID_RULE = 'must be a positive whole number';
+const REMINDER_HOUR_RULE = 'must be a whole number from 0 to 23';
 const BRIEF_HOUR_RULE = 'must be a whole number from 0 to 23';
 const NOTION_TOKEN_RULE = 'must be a Notion token without spaces';
 const NOTION_HOUR_RULE = 'must be a whole number from 0 to 23';
@@ -182,6 +183,15 @@ export const envSchema = z.object({
     )
     .optional()
     .default([7, 18]),
+  /** The Linear state the Done button moves a task to (and the board's "In review"), matched by name ignoring case. */
+  DONE_STATE_NAME: z.string().trim().min(1, 'must not be empty').max(64, 'must be at most 64 characters').default('In Review'),
+  /** Berlin hour at or after which the daily reminder run goes out. */
+  REMINDER_HOUR: z
+    .string()
+    .regex(/^([01]?\d|2[0-3])$/, REMINDER_HOUR_RULE)
+    .transform(Number)
+    .optional()
+    .default(9),
   /** Read-only connection to the Verify database; unset turns application alerts off. */
   VERIFY_DATABASE_URL: z.string().regex(/^postgres(ql)?:\/\/\S+$/, VERIFY_DATABASE_URL_RULE).optional(),
   /** Base URL of the Verify web app, for the link in an application alert. */

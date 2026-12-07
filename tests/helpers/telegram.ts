@@ -37,21 +37,68 @@ export interface ApiCall {
 export interface ShownButton {
   text: string;
   data?: string;
+  url?: string;
 }
 
 /** A message as the chat shows it now: last text and current inline buttons. */
 export interface ShownMessage {
   chatId: number;
   messageId: number;
+  /** The text as the reader sees it: for an HTML message, tags removed and entities decoded. */
   text: string;
+  /** The HTML as sent; set for messages in HTML parse mode. */
+  html?: string;
   buttons: ShownButton[];
+  /** The topic the message is in, for a group message. */
+  threadId?: number;
 }
 
 function inlineButtons(markup: unknown): ShownButton[] {
-  const rows = (markup as { inline_keyboard?: { text: string; callback_data?: string }[][] } | undefined)?.inline_keyboard;
+  const rows = (markup as { inline_keyboard?: { text: string; callback_data?: string; url?: string }[][] } | undefined)?.inline_keyboard;
   return rows
-    ? rows.flat().map((b) => ({ text: b.text, ...(b.callback_data === undefined ? {} : { data: b.callback_data }) }))
+    ? rows.flat().map((b) => ({
+        text: b.text,
+        ...(b.callback_data === undefined ? {} : { data: b.callback_data }),
+        ...(b.url === undefined ? {} : { url: b.url }),
+      }))
     : [];
+}
+
+/** Tags the bot may use in HTML parse mode. */
+const ALLOWED_TAG = /^<(\/?)(b|i|code)>$|^<a href="(?:https:\/\/[^"<>]+|tg:\/\/user\?id=\d+)">$|^<\/a>$/;
+
+/**
+ * Checks text as Telegram's HTML parser would for the subset the bot uses:
+ * only b, i, code, https links and tg://user mentions, balanced, and no bare
+ * "<", ">" or "&". Returns a description of the first problem, or null.
+ */
+export function htmlProblem(text: string): string | null {
+  const stack: string[] = [];
+  const tokens = text.match(/<[^>]*>|&[^;\s]*;?|[<>]/g) ?? [];
+  for (const token of tokens) {
+    if (token.startsWith('&')) {
+      if (!/^&(amp|lt|gt|quot);$/.test(token)) return `bad entity ${token}`;
+      continue;
+    }
+    if (token === '<' || token === '>') return 'bare angle bracket';
+    const match = ALLOWED_TAG.exec(token);
+    if (!match) return `tag not allowed ${token}`;
+    const name = token.startsWith('<a') || token === '</a>' ? 'a' : match[2]!;
+    const closing = token.startsWith('</');
+    if (!closing) stack.push(name);
+    else if (stack.pop() !== name) return `unbalanced ${token}`;
+  }
+  return stack.length > 0 ? 'unclosed tag' : null;
+}
+
+/** Text as the reader sees it: tags removed and entities decoded. */
+export function plainText(html: string): string {
+  return html
+    .replace(/<[^>]*>/g, '')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&amp;/g, '&');
 }
 
 export type MemberStatus = 'creator' | 'administrator' | 'member' | 'left' | 'kicked' | 'restricted-in' | 'restricted-out';
@@ -66,12 +113,32 @@ export class TelegramStub {
   readonly payloadErrors: string[] = [];
   /** Membership statuses by "<chatId>:<userId>", as getChatMember answers them. */
   private readonly statuses = new Map<string, MemberStatus>();
-  private readonly failures: { method: string; code: number; description: string }[] = [];
+  private readonly failures: { method: string; code: number; description: string; chatId?: number; retryAfter?: number }[] = [];
   private readonly throws: string[] = [];
+  /** Messages deleted by someone else; editing one fails like in Telegram. */
+  private readonly gone = new Set<string>();
+  /** Edits that changed nothing, which Telegram refuses; tests of the reminder features expect this to stay empty. */
+  readonly notModified: string[] = [];
+  /** Command menus by scope (the type, or chat:<id> for a chat), as setMyCommands wrote them. */
+  readonly commands: Record<string, { command: string; description: string }[]> = {};
+  /** True for the reminder features, which send HTML parse mode; the other features send plain text, so parse_mode stays an error. */
+  allowHtml = false;
 
-  /** The next call of `method` fails with a Bot API error. */
-  failNext(method: string, code: number, description: string): void {
-    this.failures.push({ method, code, description });
+  /** The next call of `method` (to `chatId`, when given) fails with a Bot API error. */
+  failNext(method: string, code: number, description: string, chatId?: number): void {
+    this.failures.push({ method, code, description, ...(chatId === undefined ? {} : { chatId }) });
+  }
+
+  /** The next `times` calls of `method` are refused by flood control: 429 with `retry_after` seconds. */
+  rateLimitNext(method: string, retryAfter: number, times = 1): void {
+    for (let i = 0; i < times; i += 1) {
+      this.failures.push({ method, code: 429, description: `Too Many Requests: retry after ${retryAfter}`, retryAfter });
+    }
+  }
+
+  /** The message no longer exists in the chat (deleted by someone); editing it fails like in Telegram. */
+  markGone(chatId: number, messageId: number): void {
+    this.gone.add(`${chatId}:${messageId}`);
   }
 
   /** The next call of `method` fails before any answer, like a network error. */
@@ -105,21 +172,54 @@ export class TelegramStub {
       call.failed = true;
       return Promise.reject(new Error('network down'));
     }
-    if (plain.parse_mode !== undefined) this.payloadErrors.push(`${method}: parse_mode ${JSON.stringify(plain.parse_mode)}`);
+    if (plain.parse_mode !== undefined && !(this.allowHtml && plain.parse_mode === 'HTML')) {
+      this.payloadErrors.push(`${method}: parse_mode ${JSON.stringify(plain.parse_mode)}`);
+    }
+    const rows = (plain.reply_markup as { inline_keyboard?: unknown[][] } | undefined)?.inline_keyboard;
+    if (rows?.some((row) => row.length === 0)) this.payloadErrors.push(`${method}: empty keyboard row`);
     for (const button of inlineButtons(plain.reply_markup)) {
       if (button.data !== undefined && Buffer.byteLength(button.data) > 64) this.payloadErrors.push(`callback data too long: ${button.data}`);
     }
     if ((method === 'sendMessage' || method === 'editMessageText') && typeof plain.text === 'string') {
-      if (plain.text.length > TELEGRAM_MAX_TEXT) {
+      const problem = plain.parse_mode === 'HTML' ? htmlProblem(plain.text) : null;
+      if (problem) {
+        this.payloadErrors.push(`${method}: ${problem} in: ${plain.text.slice(0, 200)}`);
+        call.failed = true;
+        return Promise.resolve({ ok: false, error_code: 400, description: `Bad Request: can't parse entities: ${problem}` } as never);
+      }
+      const visible = plain.parse_mode === 'HTML' ? plainText(plain.text) : plain.text;
+      if (visible.length > TELEGRAM_MAX_TEXT) {
         call.failed = true;
         return Promise.resolve({ ok: false, error_code: 400, description: 'Bad Request: message is too long' } as never);
       }
     }
-    const failureIndex = this.failures.findIndex((f) => f.method === method);
+    if (method === 'editMessageText' || method === 'editMessageReplyMarkup') {
+      const key = `${plain.chat_id as number}:${plain.message_id as number}`;
+      if (this.gone.has(key)) {
+        call.failed = true;
+        return Promise.resolve({ ok: false, error_code: 400, description: 'Bad Request: message to edit not found' } as never);
+      }
+      const existing = this.shown.get(key);
+      const same =
+        existing !== undefined &&
+        JSON.stringify(existing.buttons) === JSON.stringify(inlineButtons(plain.reply_markup)) &&
+        (method === 'editMessageReplyMarkup' || (existing.html ?? existing.text) === plain.text);
+      if (same && this.allowHtml) {
+        this.notModified.push(key);
+        call.failed = true;
+        return Promise.resolve({ ok: false, error_code: 400, description: 'Bad Request: message is not modified' } as never);
+      }
+    }
+    const failureIndex = this.failures.findIndex((f) => f.method === method && (f.chatId === undefined || f.chatId === plain.chat_id));
     if (failureIndex >= 0) {
       call.failed = true;
       const [failure] = this.failures.splice(failureIndex, 1);
-      return Promise.resolve({ ok: false, error_code: failure!.code, description: failure!.description } as never);
+      return Promise.resolve({
+        ok: false,
+        error_code: failure!.code,
+        description: failure!.description,
+        ...(failure!.retryAfter === undefined ? {} : { parameters: { retry_after: failure!.retryAfter } }),
+      } as never);
     }
     const result = this.result(method, plain);
     if (method === 'sendMessage') call.messageId = (result as { message_id: number }).message_id;
@@ -128,14 +228,25 @@ export class TelegramStub {
   }
 
   private track(method: string, payload: Record<string, unknown>, sentId?: number): void {
+    if (method === 'editMessageReplyMarkup') {
+      const key = `${payload.chat_id as number}:${payload.message_id as number}`;
+      const existing = this.shown.get(key);
+      if (existing) this.shown.set(key, { ...existing, buttons: inlineButtons(payload.reply_markup) });
+      return;
+    }
     if (method !== 'sendMessage' && method !== 'editMessageText') return;
     const chatId = payload.chat_id as number;
     const messageId = (sentId ?? payload.message_id) as number;
+    const existing = this.shown.get(`${chatId}:${messageId}`);
+    const html = payload.parse_mode === 'HTML';
+    const threadId = existing?.threadId ?? (typeof payload.message_thread_id === 'number' ? payload.message_thread_id : undefined);
     this.shown.set(`${chatId}:${messageId}`, {
       chatId,
       messageId,
-      text: String(payload.text),
+      text: html ? plainText(String(payload.text)) : String(payload.text),
+      ...(html ? { html: String(payload.text) } : {}),
       buttons: inlineButtons(payload.reply_markup),
+      ...(threadId === undefined ? {} : { threadId }),
     });
   }
 
@@ -156,9 +267,45 @@ export class TelegramStub {
         }
         return { status, user };
       }
+      case 'getMyCommands':
+        return this.commands[scopeKey(payload.scope)] ?? [];
+      case 'setMyCommands':
+        this.commands[scopeKey(payload.scope)] = payload.commands as { command: string; description: string }[];
+        return true;
       default:
         return true;
     }
+  }
+
+  /** Messages delivered to one topic of a group chat. */
+  messagesIn(chatId: number, topicId: number): ApiCall[] {
+    return this.messagesTo(chatId).filter((c) => c.payload.message_thread_id === topicId);
+  }
+
+  /** Texts posted in one topic as the reader sees them, department boards (which start with the clipboard icon) left out. */
+  textsIn(chatId: number, topicId: number): string[] {
+    return this.messagesIn(chatId, topicId)
+      .map((c) => (c.payload.parse_mode === 'HTML' ? plainText(String(c.payload.text)) : String(c.payload.text)))
+      .filter((t) => !t.startsWith('📋'));
+  }
+
+  /** The newest message the bot posted in a topic, as the chat shows it now. */
+  latestIn(chatId: number, topicId: number): ShownMessage {
+    const sent = this.messagesIn(chatId, topicId).at(-1);
+    if (!sent?.messageId) throw new Error(`nothing posted in topic ${topicId}`);
+    return this.message(chatId, sent.messageId);
+  }
+
+  /** The newest message the bot sent to a chat, as the chat shows it now. */
+  latestShown(chatId: number): ShownMessage {
+    const sent = this.messagesTo(chatId).at(-1);
+    if (!sent?.messageId) throw new Error(`nothing sent to chat ${chatId}`);
+    return this.message(chatId, sent.messageId);
+  }
+
+  /** Answers to button presses, in order, with whether each was shown as an alert. */
+  get answers(): { text: string | undefined; alert: boolean }[] {
+    return this.callsOf('answerCallbackQuery').map((c) => ({ text: c.payload.text as string | undefined, alert: c.payload.show_alert === true }));
   }
 
   /** Calls of one method, failed attempts excluded. */
@@ -206,6 +353,12 @@ export class TelegramStub {
   reset(): void {
     this.calls.length = 0;
   }
+}
+
+function scopeKey(scope: unknown): string {
+  const s = scope as { type?: string; chat_id?: number } | undefined;
+  if (!s?.type) return 'default';
+  return s.type === 'chat' ? `chat:${s.chat_id}` : s.type;
 }
 
 let updateId = 1;
@@ -296,7 +449,7 @@ export function inlineQuery(from: User, query: string): Update {
 }
 
 /** A button press on a message the bot sent. */
-export function callback(from: User, chatId: number, data: string, onMessage: number): Update {
+export function callback(from: User, chatId: number, data: string, onMessage: number, threadId?: number): Update {
   const chat = chatId < 0 ? groupChat(chatId) : { id: chatId, type: 'private', first_name: from.first_name };
   return {
     update_id: updateId++,
@@ -305,7 +458,14 @@ export function callback(from: User, chatId: number, data: string, onMessage: nu
       from,
       chat_instance: `ci${chatId}`,
       data,
-      message: { message_id: onMessage, date: 0, chat, from: BOT_INFO, text: 'card' },
+      message: {
+        message_id: onMessage,
+        date: 0,
+        chat,
+        from: BOT_INFO,
+        text: 'card',
+        ...(threadId ? { message_thread_id: threadId, is_topic_message: true } : {}),
+      },
     },
   } as Update;
 }

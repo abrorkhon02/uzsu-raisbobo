@@ -1,5 +1,6 @@
 import type { Prisma, PrismaClient } from '@prisma/client';
 import type { MailWatchState } from '../mail/types';
+import { PrismaReminderStore } from '../reminders/prismaReminderStore';
 import type { ActionLogEntry, ApplicationCursor, KnowledgePage, NewPendingAction, PendingAction, PendingKind, Store, UsageEntry } from './types';
 
 type PendingRow = Prisma.PendingActionGetPayload<object>;
@@ -23,8 +24,10 @@ function toPending(row: PendingRow): PendingAction {
   };
 }
 
-export class PrismaStore implements Store {
-  constructor(private readonly prisma: PrismaClient) {}
+export class PrismaStore extends PrismaReminderStore implements Store {
+  constructor(prisma: PrismaClient) {
+    super(prisma);
+  }
 
   async createPending(action: NewPendingAction): Promise<void> {
     await this.prisma.pendingAction.create({

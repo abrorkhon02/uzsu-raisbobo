@@ -23,9 +23,14 @@ import { HttpNotionClient } from './notion/http';
 import { KNOWLEDGE_SYNC_INTERVAL_MS, runKnowledgeStartup, runKnowledgeTick } from './notion/sync';
 import { loadKnowledge, loadPeople } from './people';
 import { scheduleEvery } from './scheduler';
+import { loadDepartments } from './reminders/departments';
 import { PrismaStore } from './store/prismaStore';
 import { randomPick, splitMessage } from './text';
 
+/** How often the daily reminder run checks whether it is due. */
+const REMINDER_TICK_MS = 60 * 1000;
+/** How often the boards, new-task notices, honk sweep and ping cleanup run. */
+const REMINDER_POLL_MS = 5 * 60 * 1000;
 /** How often unanswered cards are expired and old actions deleted. */
 const SWEEP_MS = 60 * 1000;
 
@@ -38,6 +43,8 @@ async function main(): Promise<void> {
   const logger = createLogger(env.LOG_LEVEL);
   // A missing routes file turns application alerts off; a malformed one stops the start.
   const applicationRoutes = loadApplicationRoutes({ people });
+  // A missing departments file turns the reminders, notices and boards off; a malformed one, or one for another group, stops the start.
+  const departments = loadDepartments(env.GROUP_CHAT_ID);
 
   // No query or parameter logging. Errors surface as exceptions and are
   // logged by class and code.
@@ -98,6 +105,9 @@ async function main(): Promise<void> {
     brief,
     ...(env.BRIEF_TELEGRAM_ID === undefined ? {} : { briefTelegramId: env.BRIEF_TELEGRAM_ID }),
     ...(mailboxes !== null ? { mailboxes, mailClientFor } : {}),
+    ...(departments !== null
+      ? { reminders: { departments, doneStateName: env.DONE_STATE_NAME, reminderHour: env.REMINDER_HOUR } }
+      : {}),
   });
   mailAccess = app.mailAccess;
 
@@ -204,6 +214,8 @@ async function main(): Promise<void> {
   // Nothing runs yet, so every action still marked running was cut off by the last stop.
   await app.recover();
   await app.bot.init();
+  // The command menus; a failure is logged and never stops the start.
+  await app.reminders?.syncProfile();
 
   // Timers start only after the startup work above, so no tick races recovery.
   const stopSweep = scheduleEvery(logger, 'sweep', SWEEP_MS, () => app.sweep());
@@ -227,6 +239,17 @@ async function main(): Promise<void> {
     applicationReader === null
       ? (): void => {}
       : scheduleEvery(logger, 'application_alerts', APPLICATION_ALERT_INTERVAL_MS, applicationTick, { runNow: true });
+  // The daily reminder run ticks every minute (its first tick is the catch-up after a restart); the day's
+  // job-run row guards it. Boards, new-task notices, the honk sweep and the ping cleanup run every five minutes.
+  const stopReminders =
+    app.reminders === null
+      ? (): void => {}
+      : scheduleEvery(logger, 'reminders', REMINDER_TICK_MS, () => app.reminders!.service.runIfDue(), { runNow: true });
+  const stopPoll =
+    app.reminders === null
+      ? (): void => {}
+      : scheduleEvery(logger, 'reminder_poll', REMINDER_POLL_MS, () => app.reminders!.poll(), { runNow: true });
+  if (app.reminders === null) logger.info({ event: 'reminders_off' }, 'reminders off: no config/departments.json');
   if (alertsOff !== null) logger.info({ event: 'application_alerts_off', reason: alertsOff }, 'application alerts off');
   else logger.info({ event: 'application_alerts_on', routes: applicationRoutes?.length ?? 0 }, 'application alerts on');
 
@@ -240,6 +263,8 @@ async function main(): Promise<void> {
     stopKnowledge();
     stopMail();
     stopApplications();
+    stopReminders();
+    stopPoll();
     void app
       .shutdown()
       .catch((error: unknown) => logError(logger, error, 'shutdown_failed'))

@@ -268,7 +268,7 @@ function prefixId(label: string, id: string): string {
   return `${label}:${id}`;
 }
 
-function emailId(email: string): string {
+export function emailId(email: string): string {
   return `${EMAIL_PREFIX}${email.toLowerCase()}`;
 }
 

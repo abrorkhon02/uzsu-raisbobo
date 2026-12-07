@@ -20,6 +20,13 @@
 // - MailCursor: the read position of one mailbox: its UIDVALIDITY and the
 //   last UID already summarised, and how many runs in a row stalled there.
 //   Holds no mail content.
+// - ReminderPerson ... DepartmentBoard: the state of the Deadline Goose
+//   takeover (reminders, new-task notices, boards, honks, pings; see
+//   src/reminders/). A ReminderPerson row stands for one person of
+//   config/people.json, keyed by Linear email, and holds only the pause and
+//   seeding markers. Reminder, honk and ping rows hold Linear titles and
+//   links, no message text. The once-per-day guard of the reminder run is a
+//   JobRun row `reminders:<date>`.
 // - ApplicationCursor: the read position of the Verify application table: the
 //   creation time and id of the last application already handled. Holds no
 //   application content.
@@ -138,4 +145,165 @@ model UsageRecord {
 
   @@index([at])
   @@map("usage_records")
+}
+
+enum ReminderKind {
+  BEFORE
+  DUE
+  OVERDUE
+  SNOOZE
+}
+
+enum HonkKind {
+  BEFORE
+  DUE
+  OVERDUE
+  SNOOZE
+  NEW_TASK
+}
+
+enum HonkState {
+  live
+  handled
+  gone
+}
+
+enum MuteReason {
+  STOPPED
+  DONE
+}
+
+model ReminderPerson {
+  id          String    @id @db.Uuid
+  email       String    @unique @db.VarChar(254)
+  // Set once the person's existing issues were recorded as seen, silently.
+  seededAt    DateTime? @map("seeded_at") @db.Timestamptz(3)
+  // Set by /pause: no reminders and no new-task messages until this instant.
+  pausedUntil DateTime? @map("paused_until") @db.Timestamptz(3)
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  reminders SentReminder[]
+  mutes     IssueMute[]
+  seen      SeenIssue[]
+  snoozes   Snooze[]
+
+  @@map("reminder_people")
+}
+
+model SentReminder {
+  id         String       @id @db.Uuid
+  issueId    String       @map("issue_id") @db.VarChar(128)
+  kind       ReminderKind
+  // The due date the reminder was for; for SNOOZE the Berlin date on which it was sent.
+  dueDate    DateTime     @map("due_date") @db.Date
+  personId   String       @map("person_id") @db.Uuid
+  identifier String       @db.VarChar(32)
+  title      String       @db.VarChar(512)
+  url        String       @db.VarChar(1024)
+  teamName   String       @map("team_name") @db.VarChar(128)
+  chatId     BigInt?      @map("chat_id")
+  claimedAt  DateTime     @default(now()) @map("claimed_at") @db.Timestamptz(3)
+  sentAt     DateTime?    @map("sent_at") @db.Timestamptz(3)
+  messageId  Int?         @map("message_id")
+
+  person ReminderPerson @relation(fields: [personId], references: [id], onDelete: Cascade)
+
+  @@unique([personId, issueId, kind, dueDate], map: "sent_reminders_person_issue_kind_due_key")
+  @@index([personId, issueId])
+  @@index([chatId, messageId])
+  @@map("sent_reminders")
+}
+
+model IssueMute {
+  id        String     @id @db.Uuid
+  personId  String     @map("person_id") @db.Uuid
+  issueId   String     @map("issue_id") @db.VarChar(128)
+  reason    MuteReason
+  // The due date the task had when a DONE mute was set; null when it had none.
+  dueDate   DateTime?  @map("due_date") @db.Date
+  createdAt DateTime   @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  person ReminderPerson @relation(fields: [personId], references: [id], onDelete: Cascade)
+
+  @@unique([personId, issueId], map: "issue_mutes_person_issue_key")
+  @@map("issue_mutes")
+}
+
+model SeenIssue {
+  personId    String   @map("person_id") @db.Uuid
+  issueId     String   @map("issue_id") @db.VarChar(128)
+  firstSeenAt DateTime @default(now()) @map("first_seen_at") @db.Timestamptz(3)
+  identifier  String?  @db.VarChar(32)
+  title       String?  @db.VarChar(512)
+  url         String?  @db.VarChar(1024)
+  teamName    String?  @map("team_name") @db.VarChar(128)
+  // Where the announcement was posted, for the buttons under it.
+  chatId      BigInt?  @map("chat_id")
+  messageId   Int?     @map("message_id")
+
+  person ReminderPerson @relation(fields: [personId], references: [id], onDelete: Cascade)
+
+  @@id([personId, issueId])
+  @@index([chatId, messageId])
+  @@map("seen_issues")
+}
+
+model Snooze {
+  personId  String   @map("person_id") @db.Uuid
+  issueId   String   @map("issue_id") @db.VarChar(128)
+  // The Berlin date on which the reminder is sent, at the reminder hour.
+  sendOn    DateTime @map("send_on") @db.Date
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  person ReminderPerson @relation(fields: [personId], references: [id], onDelete: Cascade)
+
+  @@id([personId, issueId])
+  @@map("snoozes")
+}
+
+model Honk {
+  chatId      BigInt    @map("chat_id")
+  messageId   Int       @map("message_id")
+  personId    String    @map("person_id") @db.Uuid
+  issueId     String    @map("issue_id") @db.VarChar(128)
+  kind        HonkKind
+  identifier  String    @db.VarChar(32)
+  title       String    @db.VarChar(512)
+  url         String    @db.VarChar(1024)
+  postedAt    DateTime  @map("posted_at") @db.Timestamptz(3)
+  state       HonkState @default(live)
+  // For a handled honk: when it is removed.
+  removeAfter DateTime? @map("remove_after") @db.Timestamptz(3)
+
+  @@id([chatId, messageId])
+  @@index([personId, issueId, state])
+  @@index([state, removeAfter])
+  @@map("honks")
+}
+
+model Ping {
+  // The group message the ping belongs to.
+  groupChatId    BigInt   @map("group_chat_id")
+  groupMessageId Int      @map("group_message_id")
+  // The private message itself.
+  chatId         BigInt   @map("chat_id")
+  messageId      Int      @map("message_id")
+  sentAt         DateTime @map("sent_at") @db.Timestamptz(3)
+
+  @@id([groupChatId, groupMessageId])
+  @@index([sentAt])
+  @@map("pings")
+}
+
+model DepartmentBoard {
+  departmentKey String   @id @map("department_key") @db.VarChar(32)
+  chatId        BigInt   @map("chat_id")
+  topicId       Int      @map("topic_id")
+  messageId     Int      @map("message_id")
+  contentHash   String   @map("content_hash") @db.VarChar(64)
+  // False until pinning succeeded; every poll retries while false.
+  pinned        Boolean  @default(false)
+  updatedAt     DateTime @default(now()) @map("updated_at") @db.Timestamptz(3)
+
+  @@map("department_boards")
 }

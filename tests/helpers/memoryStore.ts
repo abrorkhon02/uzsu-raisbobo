@@ -1,8 +1,9 @@
+import { MemoryReminderStore } from './memoryReminderStore';
 import type { MailWatchState } from '../../src/mail/types';
 import type { ActionLogEntry, ApplicationCursor, KnowledgePage, NewPendingAction, PendingAction, Store, UsageEntry } from '../../src/store/types';
 
 /** In-memory Store with the same rules as the database. */
-export class MemoryStore implements Store {
+export class MemoryStore extends MemoryReminderStore implements Store {
   readonly pending = new Map<string, PendingAction>();
   readonly actionLog: ActionLogEntry[] = [];
   readonly usage: UsageEntry[] = [];

@@ -1,5 +1,6 @@
 import type { MailWatchState } from '../mail/types';
 import type { TokenCounts } from '../model/cost';
+import type { ReminderStore } from '../reminders/storeTypes';
 
 /** The last Verify application already handled by the alert job. */
 export interface ApplicationCursor {
@@ -70,7 +71,7 @@ export interface KnowledgePage {
  * conditional update, so a double press or a second process runs an action
  * at most once.
  */
-export interface Store {
+export interface Store extends ReminderStore {
   createPending(action: NewPendingAction): Promise<void>;
   setCardMessage(id: string, messageId: number): Promise<void>;
   /** Removes an action whose card could not be posted. */

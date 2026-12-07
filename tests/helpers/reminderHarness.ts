@@ -1,0 +1,203 @@
+import { Writable } from 'node:stream';
+import { BotError } from 'grammy';
+import type { Update } from 'grammy/types';
+import { expect } from 'vitest';
+import { createApp, type App } from '../../src/app';
+import type { BotContext } from '../../src/bot/context';
+import { WorkspaceLinearClient } from '../../src/linear/workspaces';
+import { createLogger, type Logger } from '../../src/logger';
+import { parsePeople } from '../../src/people';
+import { parseDepartments } from '../../src/reminders/departments';
+import { PrismaStore } from '../../src/store/prismaStore';
+import type { Store } from '../../src/store/types';
+import { testPrisma, truncateAll, usingPrisma } from './harness';
+import { MemoryStore } from './memoryStore';
+import { FakeLinear, makeIssue, STATES, TEAMS } from './reminderLinear';
+import { ScriptedModel } from './fakeModel';
+import { BOT_INFO, callback, TelegramStub, TEST_TOKEN, type ShownMessage, user } from './telegram';
+
+export { makeIssue, STATES, TEAMS, testPrisma, usingPrisma };
+
+/** Wednesday 28 October 2026, 09:00 in Berlin (CET, UTC+1: daylight saving ended on 25 October). */
+export const NINE_BERLIN = new Date('2026-10-28T08:00:00.000Z');
+
+/** The Telegram accounts of the tests. */
+export const TG = {
+  amina: user(7001, 'Amina', 'aminak'),
+  bek: user(7002, 'Bek', 'bekzod_n'),
+  dilnoza: user(7003, 'Dilnoza', 'dilnoza_s'),
+  stranger: user(7999, 'Stranger', 'some_stranger'),
+  noUsername: user(7998, 'Hidden'),
+};
+
+export const LINEAR_IDS = { amina: 'lu-amina', bek: 'lu-bek', dilnoza: 'lu-dilnoza' };
+
+/** The label of the one Linear workspace of the tests; the composite client prefixes every id with it. */
+export const WORKSPACE = 'MAIN';
+/** The id the bot (and the buttons) use for an issue the fake knows as `id`. */
+export const qid = (id: string): string => `${WORKSPACE}:${id}`;
+
+export const PEOPLE_CONFIG = [
+  { name: 'Amina Karimova', telegramId: TG.amina.id, telegramUsername: 'AminaK', linearEmail: 'Amina.Karimova@example.org' },
+  { name: 'Bekzod Nurov', telegramId: TG.bek.id, telegramUsername: 'bekzod_n', linearEmail: 'bekzod@example.org' },
+  { name: 'Dilnoza Saidova', telegramId: TG.dilnoza.id, telegramUsername: 'dilnoza_s', linearEmail: 'dilnoza@example.org' },
+];
+
+/** The Superheroes group of the tests: the Operations topic holds Amina and Bek, Finance holds Dilnoza. */
+export const GROUP = { chatId: -1001000000300, opsTopic: 11, financeTopic: 12 };
+
+export const DEPARTMENTS_CONFIG = {
+  chatId: GROUP.chatId,
+  departments: [
+    {
+      key: 'ops',
+      name: 'Operations',
+      emoji: '🛠',
+      topicId: GROUP.opsTopic,
+      members: ['amina.karimova@example.org', 'bekzod@example.org'],
+    },
+    { key: 'finance', name: 'Finance', emoji: '💶', topicId: GROUP.financeTopic, members: ['dilnoza@example.org'] },
+  ],
+};
+
+async function makeStore(): Promise<Store> {
+  if (!usingPrisma()) return new MemoryStore();
+  const prisma = testPrisma();
+  await truncateAll(prisma);
+  return new PrismaStore(prisma);
+}
+
+/** What the reminder tests call on the app, gathered under the names they use. */
+export interface ReminderApp {
+  bot: App['bot'];
+  reminders: NonNullable<App['reminders']>['service'];
+  boards: NonNullable<App['reminders']>['boards'];
+  newTasks: NonNullable<App['reminders']>['newTasks'];
+  pings: NonNullable<App['reminders']>['pings'];
+  honks: NonNullable<App['reminders']>['honks'];
+  poll: () => Promise<void>;
+  syncCommands: () => Promise<boolean>;
+  syncProfile: () => Promise<void>;
+  shutdown: () => Promise<void>;
+}
+
+export interface Harness {
+  app: ReminderApp;
+  /** The whole RaisBobo app, for tests of how the features sit beside the question path. */
+  full: App;
+  tg: TelegramStub;
+  store: Store;
+  linear: FakeLinear;
+  logs: string[];
+  logger: Logger;
+  now: { value: Date };
+  /** Every 429 wait the app asked for, in ms (tests never actually wait). */
+  sleeps: number[];
+  send(update: Update): Promise<void>;
+}
+
+export interface HarnessOptions {
+  /** Reuse a store as it is, as after a restart; otherwise a fresh, empty one. */
+  store?: Store;
+  /** Reuse the Linear fake of an earlier harness. */
+  linear?: FakeLinear;
+  now?: Date;
+  doneStateName?: string;
+  reminderHour?: number;
+  people?: unknown;
+  /** The department group; DEPARTMENTS_CONFIG when left out. */
+  departments?: unknown;
+  /** Extra Linear workspaces, by label, next to MAIN. */
+  workspaces?: Record<string, FakeLinear>;
+}
+
+/** The Linear workspace of the tests: three users, with the emails of PEOPLE_CONFIG. */
+export function seedLinear(linear: FakeLinear): FakeLinear {
+  linear.addUser({ id: LINEAR_IDS.amina, name: 'Amina Karimova', email: 'amina.karimova@example.org' });
+  linear.addUser({ id: LINEAR_IDS.bek, name: 'Bekzod Nurov', email: 'bekzod@example.org' });
+  linear.addUser({ id: LINEAR_IDS.dilnoza, name: 'Dilnoza Saidova', email: 'dilnoza@example.org' });
+  return linear;
+}
+
+/** RaisBobo on the offline Telegram stub and the fake Linear, with the reminder features on. */
+export async function createHarness(options: HarnessOptions = {}): Promise<Harness> {
+  const logs: string[] = [];
+  const sink = new Writable({
+    write(chunk: Buffer | string, _encoding, callback) {
+      logs.push(chunk.toString());
+      callback();
+    },
+  });
+  const logger = createLogger('trace', sink);
+  const store = options.store ?? (await makeStore());
+  const linear = options.linear ?? seedLinear(new FakeLinear());
+  const now = { value: options.now ?? NINE_BERLIN };
+  const tg = new TelegramStub();
+  tg.allowHtml = true;
+  const sleeps: number[] = [];
+  const departments = parseDepartments(options.departments ?? DEPARTMENTS_CONFIG);
+  const client = new WorkspaceLinearClient(
+    [
+      { label: WORKSPACE, client: linear },
+      ...Object.entries(options.workspaces ?? {}).map(([label, fake]) => ({ label, client: fake })),
+    ],
+    { now: () => now.value.getTime() },
+  );
+  const full = createApp({
+    token: TEST_TOKEN,
+    store,
+    logger,
+    groupChatId: departments.chatId,
+    people: parsePeople(JSON.stringify(options.people ?? PEOPLE_CONFIG)),
+    knowledge: null,
+    model: new ScriptedModel(),
+    linear: client,
+    clock: () => now.value,
+    botInfo: BOT_INFO,
+    sleep: (ms) => {
+      sleeps.push(ms);
+      return Promise.resolve();
+    },
+    transport: tg.transformer,
+    pick: (variants) => variants[0]!,
+    reminders: {
+      departments,
+      doneStateName: options.doneStateName ?? 'In Review',
+      reminderHour: options.reminderHour ?? 9,
+    },
+  });
+  const reminders = full.reminders!;
+  const app: ReminderApp = {
+    bot: full.bot,
+    reminders: reminders.service,
+    boards: reminders.boards,
+    newTasks: reminders.newTasks,
+    pings: reminders.pings,
+    honks: reminders.honks,
+    poll: reminders.poll,
+    syncCommands: reminders.syncCommands,
+    syncProfile: reminders.syncProfile,
+    shutdown: full.shutdown,
+  };
+  // bot.handleUpdate rethrows middleware errors; the polling loop of
+  // bot.start() hands them to the installed error handler instead. The
+  // harness does the same, so tests exercise the production handler.
+  const send = async (update: Update): Promise<void> => {
+    try {
+      await full.bot.handleUpdate(update);
+    } catch (error) {
+      if (error instanceof BotError) await full.bot.errorHandler(error as BotError<BotContext>);
+      else throw error;
+    }
+    await full.idle();
+    // Every message the bot sent must parse as Telegram HTML, carry a
+    // well-formed keyboard and keep callback data within 64 bytes.
+    expect(tg.payloadErrors).toEqual([]);
+  };
+  return { app, full, tg, store, linear, logs, logger, now, sleeps, send };
+}
+
+/** Presses the button with the given callback data on a message, wherever the message is shown (private chat or group). */
+export async function press(h: Harness, who: (typeof TG)[keyof typeof TG], message: ShownMessage, data: string): Promise<void> {
+  await h.send(callback(who, message.chatId, data, message.messageId, message.threadId));
+}
