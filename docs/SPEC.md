@@ -7,9 +7,10 @@ decision entries 65, 78, 79 and 80 in `~/develop/_checkpoints/verify_uzsu-decisi
 Slice 1 scope: RaisBobo answers questions and manages Linear for allowlisted UzSU
 executives, in the Superheroes group and in private chat. It also answers from
 the UzSU Germany Notion pages through a read-only integration, and reads the
-UzSU mailboxes an operator names, strictly read-only. Calendar, reminders and
-the other bots are later slices and are out of scope here. The Deadline Goose
-keeps running unchanged.
+UzSU mailboxes an operator names, strictly read-only. It also takes over the
+Deadline Goose: deadline reminders, new-task notices and department boards
+(see "Reminders, notices and boards"). Calendar and the other bots are later
+slices and are out of scope here.
 
 ## Stack
 
@@ -484,6 +485,147 @@ with a reason code (`no_database_url` or `no_routes_file`), or
 - Logs carry counts and the reference of a failed send; never a name or other
   applicant field. The model is never called.
 
+## Reminders, notices and boards (the Deadline Goose takeover)
+
+RaisBobo replaces the Deadline Goose. The behaviour is the Goose's, ported one
+to one; only the speaker changed: the Goose's honk is a psst. `🪿 HONK.` became
+`👴 PSST.`, `🪿 Honk.` became `👴 Psst.` and `Nothing open. 🪿` became
+`Nothing open. 👴`. All other wording is the Goose's. The features are off
+unless `config/departments.json` exists. Startup logs `reminders_off` when it
+does not. Everything below uses Telegram HTML parse mode with link previews
+off, every interpolated value escaped. RaisBobo's own answers stay plain text.
+
+### People and departments
+
+- A person is an entry of `config/people.json`. The Telegram id comes from the
+  file, so nobody presses Start first, and a button press is matched by
+  Telegram id only. The mention is a `tg://user?id=` link with the first name.
+- `config/departments.json` has `chatId` (it must equal `GROUP_CHAT_ID`) and
+  departments `{ key, name, emoji, topicId, members }`. `members` are Linear
+  emails. A member is in one department only. A person with no department is
+  skipped and counted.
+- Stored per person, keyed by lower-case Linear email: the pause, the seeding
+  marker, reminder claims, mutes, snoozes, seen issues. No Telegram id and no
+  Linear user id is stored.
+- Linear is read as the union of all configured workspaces, matched by the
+  person's Linear email. If any workspace fails, that person's read fails and
+  nothing is sent for them, so a partial answer is never taken for a complete one.
+
+### Daily reminder run
+
+- The run ticks every minute (first tick at startup, which is the catch-up) and
+  runs once per Berlin day at or after `REMINDER_HOUR` (default 9). The day's
+  `job_runs` row `reminders:<date>` is the guard: claimed once, retried only
+  after a failed run, finished for good. A run with failures is not retried for
+  10 minutes. Missed days are not back-filled.
+- Eligible tasks: assigned to the person, with a due date, not completed,
+  canceled, trashed or archived, not in the `DONE_STATE_NAME` state (default
+  `In Review`, by name, ignoring case) and not muted. Kinds: `BEFORE` (3 days
+  ahead), `DUE` (today), `OVERDUE` (yesterday, sent once). Days are Berlin
+  calendar days.
+- One message per task in the topic of the person's department, silent, with a
+  mention, the task link, the team and the due date, and four buttons. The
+  dedup key is person, issue, kind and due date. The claim is written before
+  sending and released when the send fails. A 403 releases the claim and is not
+  a failure.
+- A paused person is skipped, and a snooze that falls into a pause is deleted.
+
+### Buttons
+
+Only the person the task is assigned to may press. Anyone else gets
+`Only {first name} can do this.` and nothing changes. The buttons are
+`✅ Done`, `👍 Got it`, `💤 Tomorrow` and `🔕 Stop for this task`, with callback
+data `d:`, `g:`, `z:`, `m:` and the composite issue id (workspace label, colon,
+Linear id). Each press edits the message to one line and removes the keyboard.
+
+- Done moves the issue to the state named `DONE_STATE_NAME` of the issue's own
+  team in the issue's own workspace, adds the comment
+  `Marked done from Telegram by {name}.`, mutes the task as `DONE` with its due
+  date at the press, and edits the message. A team without such a state gets an
+  alert and nothing changes. A Linear failure changes nothing and keeps the
+  buttons. A failed comment is only logged. Two presses write once.
+- Got it tells the group and changes nothing else.
+- Tomorrow schedules one `SNOOZE` reminder for the next Berlin day. It is
+  dropped when the task is closed, in the done state, muted, reassigned, or
+  already has its regular reminder that day.
+- Stop mutes the task for good (`STOPPED`).
+- A `DONE` mute ends when the task is open again (not closed, not in the done
+  state) with a different due date, including gaining or losing a date. A
+  `STOPPED` mute is never touched.
+
+### New-task notices
+
+Every 5 minutes, per person: the first poll records the person's current tasks
+silently (seeding, also for a person added later). While paused nothing is
+announced and nothing is forgotten. Tasks that left the person are forgotten,
+so a returning task is new again. Tasks already in the done state or closed are
+marked seen silently. Between 22:00 and 08:00 Berlin the notices are held and
+go out at the first poll after 08:00. Sending is claim-then-send, a 403 is not
+retried, any other failure releases the claim. The message has the same four
+buttons.
+
+### Boards
+
+One message per department in its topic, sent and pinned silently. Sections in
+order: `🛠 In progress` (state type `started`, review excluded), `👀 In review`
+(the `DONE_STATE_NAME` state, by name) and `📝 To do` (state type `unstarted`).
+Empty sections are left out. Lines are capped at 12, 10, 8, 6, 4, 3, 2, 1 per
+section until the visible text is at most 4000 characters, with
+`and N more in Linear`. Titles are cut to 42 characters. The assignee is the
+first word of the people-file name, else of the Linear name, else the email
+local part, never an email. The board is edited only when the SHA-256 of its
+body without the `Updated HH:MM` footer changes, re-posted when deleted or
+stored for another topic, and a failed pin is retried at every poll ("already
+pinned" counts as pinned). The query is one read per poll over all workspaces:
+state type `unstarted` or `started`, trashed and archived excluded. Tasks with
+no assignee, or with an assignee in no department, are counted and ignored.
+
+### Honks and pings
+
+- Every reminder, snooze and notice in a topic is a row. A press marks it
+  handled and removes it 24 hours later. A newer message about the same person
+  and task deletes the older live one at once. At each poll a live message
+  whose task left the person's open work (closed, in the done state, trashed,
+  archived, reassigned) is removed after a check of the issue itself, and
+  nothing is removed while Linear cannot be read.
+- A delete that Telegram refuses (4xx) cuts the message instead: a handled one
+  loses its buttons, a closed one becomes `✅ {link} · closed in Linear`, a
+  replaced one `↪️ {link} · see the newer reminder`. A transient error keeps the
+  row and retries at the next poll. Gone rows are purged after 7 days.
+- Each group post is followed by a private ping with sound:
+  `👴 Psst. You have a {reminder|new task} in {Department}: {link}` with the
+  button `Open in group`. A person who never opened the private chat is refused
+  by Telegram (403); that is logged by code only and never affects the group
+  post. The ping is deleted when the message is handled, replaced or closed, and
+  at the end of its Berlin day (cleanup at startup and every 5 minutes). A ping
+  older than 48 hours is only dropped from the table. No ping goes with pause,
+  resume or board posts.
+
+### Commands
+
+- In the Superheroes group, in any topic: `/pause`, `/resume`, `/tasks`,
+  `/board` and `/help`, also as `/cmd@botname`. They act on the sender only. A
+  person not in `people.json` is ignored without an answer. The command message
+  is deleted at once, and a failed delete is ignored. Answers are silent, in the
+  topic of the command, and removed by an in-memory timer: 20 seconds for
+  confirmations, the `/board` hint and usage errors, 60 seconds for `/tasks`
+  and `/help`. A restart in that window leaves the message behind.
+- `/pause [Nd]` pauses reminders, snoozes and new-task messages for 1 to 14
+  days (default 7) and ends at the reminder hour of the end date. It posts
+  `⏸ {mention} paused reminders until {date}.` in the person's department topic,
+  removed after 20 seconds. `/resume` ends the pause (`▶️ {mention}'s reminders
+  are back.`). The expiry is announced once, by the daily run or the poll.
+- `/board` refreshes the board of the topic it is sent in and answers nothing
+  there. Elsewhere it answers `Use /board in a department topic.`
+- In private: `/tasks` (open tasks, soonest first, at most 15), `/pause`,
+  `/resume` and `/help`. A person not in `people.json` gets
+  `This bot is for UzSU Germany executives only.` for these four commands. Every
+  other message, and `/start`, stays with RaisBobo's question path.
+- Command menus are synced at startup where they differ. The private menu is
+  `tasks, help, pause, resume, start, deep` (RaisBobo's own `/start` and `/deep`
+  are kept), the group menu `pause, resume, tasks, board, help`. The Goose's
+  profile-text sync is not ported.
+
 ## Configuration (env, validated with zod at startup)
 
 `BOT_TOKEN`, `ANTHROPIC_API_KEY`, at least one Linear key (`LINEAR_API_KEY`,
@@ -496,7 +638,8 @@ spaces, at least 20 characters), `NOTION_SYNC_HOUR` (default 3),
 `MAIL_WATCH_HOURS` (at most four Berlin hours, default `7,18`), `GITHUB_TOKEN`
 and `GITHUB_REPOS` (both or neither, at most 20 repositories), `HEALTH_URLS`
 (at most 10 https URLs), `HEALTH_FILES` (at most 10 `<absolute path>@<max age
-in hours>` entries). When `config/mailboxes.json` exists, every
+in hours>` entries), `DONE_STATE_NAME` (default `In Review`, 1 to 64
+characters) and `REMINDER_HOUR` (default 9). When `config/mailboxes.json` exists, every
 `MAIL_PASSWORD_<LABEL>` variable it names must also be set. Config errors name
 the rule, never the value.
 

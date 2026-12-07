@@ -1,6 +1,6 @@
 # Deploying RaisBobo
 
-RaisBobo runs on the UzSU Hetzner server (SSH alias `verifier-hetzner`) under its own Linux user, its own PM2 process and its own PostgreSQL database and role. It shares nothing with the Verify app or the other bots, and the Deadline Goose keeps running unchanged. It uses Telegram long polling, so it needs no domain, nginx or inbound port.
+RaisBobo runs on the UzSU Hetzner server (SSH alias `verifier-hetzner`) under its own Linux user, its own PM2 process and its own PostgreSQL database and role. It shares nothing with the Verify app or the other bots. It replaces the Deadline Goose; stop the Goose before starting RaisBobo's reminders (see "Reminders, notices and boards"). It uses Telegram long polling, so it needs no domain, nginx or inbound port.
 
 Placeholders used below:
 
@@ -107,6 +107,36 @@ chmod 600 config/people.json
 
 A person is allowed only while they are also a member of the Superheroes group. Restart the bot after editing either file (`pm2 restart uzsu-raisbobo`); a broken `people.json` stops the start with a message that names the rule, never a value.
 
+### Reminders, notices and boards (the Deadline Goose takeover)
+
+RaisBobo takes over the Deadline Goose: the daily deadline reminders, the new-task notices and the department boards. They are off until `config/departments.json` exists. The file is server-only: gitignored, excluded from the release `rsync`, and edited in place. The committed `config/departments.example.json` shows the format.
+
+```sh
+sudo -u raisbobo -i
+cd ~/app
+cp config/departments.example.json config/departments.json
+chmod 600 config/departments.json
+# edit: chatId, then one entry per department
+```
+
+- `chatId` must equal `GROUP_CHAT_ID`. RaisBobo stays in the Superheroes group only, and the department topics are in it. A different id stops the start.
+- Each department has `key` (2 to 32 lower-case characters, unique), `name`, `emoji`, `topicId` (the forum topic, unique) and `members`, the Linear emails of its people. A member may be in one department only, and should also be in `config/people.json`: reminders go only to people listed there, and a press is matched by the Telegram id in that file.
+- Optional variables in `.env`: `DONE_STATE_NAME` (default `In Review`: the Linear state that the Done button moves a task to, matched by name ignoring case, and the board's "In review" section) and `REMINDER_HOUR` (Berlin hour of the daily run, default 9).
+- Linear is read as the union of every configured workspace, by each person's Linear email. Each Linear key must belong to a user with edit-issue and comment rights in every team that gets reminders. Done uses the state of the issue's own team, so every team needs a state named like `DONE_STATE_NAME`, otherwise the press answers with an alert and changes nothing.
+- Rights of the bot in the Superheroes group: administrator with **pin messages** and **delete messages** (the pin of the boards, the deletion of handled, replaced and closed messages, the removal of commands and of short answers). Without the pin right every board poll retries the pin and logs it; without the delete right Telegram refuses and the messages are cut to one line instead.
+- People who want the private ping with sound press Start in a private chat with the bot once. Without it Telegram refuses the ping (403); the group post is unaffected.
+
+**Cutover, in this order, never both at once.**
+
+1. `pm2 stop uzsu-task-reminder-bot` as `taskreminderbot` (the Goose), and confirm with `pm2 list` that it is stopped. Two bots on two tokens would both post, so the Goose must be off before the reminders of RaisBobo are on.
+2. Copy `config/departments.json` to RaisBobo, with `chatId` set to `GROUP_CHAT_ID`, and make RaisBobo an administrator of the group with the two rights above.
+3. Release RaisBobo (section 2). `npx prisma migrate deploy` creates the tables of this takeover in the RaisBobo database.
+4. Start or restart RaisBobo (section 3). Its first poll records every person's current tasks silently (seeding), so nobody gets a flood of "new task" notices, and posts and pins the boards. Today's reminder run starts at once if the reminder hour has passed.
+5. Check one board, one reminder and one button press with the people concerned. The Goose's old boards and messages stay in the topics; delete them by hand once.
+6. Keep the Goose's data (`uzsu_task_reminder`); it is never read by RaisBobo. Do not restart the Goose.
+
+Rollback: `pm2 stop uzsu-raisbobo`, then start the Goose again. RaisBobo's reminder tables can stay.
+
 ### Mailboxes
 
 Mail is read-only and off until `config/mailboxes.json` exists. The file is server-only: gitignored, excluded from the release `rsync`, and edited in place. The committed `config/mailboxes.example.json` shows the format.
@@ -181,12 +211,13 @@ rsync -rlptv --delete \
   --exclude config/knowledge.md \
   --exclude config/mailboxes.json \
   --exclude config/application-routes.json \
+  --exclude config/departments.json \
   /tmp/raisbobo-release/ <host>:/home/raisbobo/app
 ```
 
 Notes on the `rsync` call:
 
-- `--delete` removes files that left the repository. The excludes protect the server-only `.env`, `config/people.json`, `config/knowledge.md`, `config/mailboxes.json`, `config/application-routes.json` and the build output. Write each exclude without a trailing slash.
+- `--delete` removes files that left the repository. The excludes protect the server-only `.env`, `config/people.json`, `config/knowledge.md`, `config/mailboxes.json`, `config/application-routes.json`, `config/departments.json` and the build output. Write each exclude without a trailing slash.
 - rsync from macOS keeps the local uid. Fix ownership afterwards:
 
 ```sh
@@ -206,7 +237,7 @@ npx prisma migrate deploy     # applies prisma/migrations; never migrate dev her
 
 `npm ci` keeps the dev dependencies, because the build needs TypeScript and `migrate deploy` needs the Prisma CLI.
 
-Migrations are additive after the first deployment: the init migration (`20261108120000_init`, tables `pending_actions`, `action_log` and `usage_records`) is never edited once applied, and each later schema change is its own folder under `prisma/migrations`. The second migration, `20261108130000_interrupted_actions`, adds the `interrupted` state and outcome and the `claimed_at` column of `pending_actions`. The third, `20261206120000_job_runs`, adds `job_runs`, the one claim table every scheduled job uses (`brief:<date>`, `knowledge:<date>`, `mail:<date>@<HH>:<LABEL>`). The fourth, `20261206130000_knowledge_pages`, adds `knowledge_pages`, the synced Notion pages behind the search index. The fifth, `20261206140000_mail`, adds `mail_cursors`, the last read position per mailbox. No table holds a message.
+Migrations are additive after the first deployment: the init migration (`20261108120000_init`, tables `pending_actions`, `action_log` and `usage_records`) is never edited once applied, and each later schema change is its own folder under `prisma/migrations`. The second migration, `20261108130000_interrupted_actions`, adds the `interrupted` state and outcome and the `claimed_at` column of `pending_actions`. The third, `20261206120000_job_runs`, adds `job_runs`, the one claim table every scheduled job uses (`brief:<date>`, `knowledge:<date>`, `mail:<date>@<HH>:<LABEL>`). The fourth, `20261206130000_knowledge_pages`, adds `knowledge_pages`, the synced Notion pages behind the search index. The fifth, `20261206140000_mail`, adds `mail_cursors`, the last read position per mailbox. No table holds a message. The Goose takeover is `20261207140000_goose_takeover`: `reminder_people`, `sent_reminders`, `issue_mutes`, `seen_issues`, `snoozes`, `honks`, `pings` and `department_boards`. They hold Linear titles and links and Telegram message ids, never message text; the once-per-day run guard is the `job_runs` key `reminders:<date>`.
 
 ## 3. Start and update with PM2
 
@@ -323,7 +354,13 @@ The database holds no conversation content, no mail content and nothing that can
 ```
 start - What RaisBobo does
 deep - Ask with more thinking (slower)
+tasks - Your open Linear tasks, soonest deadline first
+help - What this bot does
+pause - Pause reminders for a few days
+resume - Switch reminders back on
 ```
+
+With `config/departments.json` in place the bot writes the private and the group command menus itself at every start, where they differ; this step is then only needed for the profile.
 
 ### Group
 
