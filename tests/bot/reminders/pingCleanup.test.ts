@@ -6,6 +6,7 @@ import {
   LINEAR_IDS,
   makeIssue,
   press,
+  qid,
   STATES,
   testPrisma,
   TG,
@@ -51,10 +52,10 @@ async function pingRow(group: ShownMessage) {
 
 describe('the ping goes when the assignee handles the group message', () => {
   it.each([
-    ['Done', 'd:i1'],
-    ['Got it', 'g:i1'],
-    ['Tomorrow', 'z:i1'],
-    ['Stop for this task', 'm:i1'],
+    ['Done', `d:${qid('i1')}`],
+    ['Got it', `g:${qid('i1')}`],
+    ['Tomorrow', `z:${qid('i1')}`],
+    ['Stop for this task', `m:${qid('i1')}`],
   ])('%s', async (_name, data) => {
     const { group, pingId } = await reminded();
 
@@ -68,8 +69,8 @@ describe('the ping goes when the assignee handles the group message', () => {
 
   it('but not when someone else presses: the ping stays', async () => {
     const { group, pingId } = await reminded();
-    await press(h, TG.bek, group, 'd:i1');
-    await press(h, TG.bek, group, 'z:i1');
+    await press(h, TG.bek, group, `d:${qid('i1')}`);
+    await press(h, TG.bek, group, `z:${qid('i1')}`);
     expect(pingDeletes()).toEqual([]);
     expect(await pingRow(group)).toMatchObject({ messageId: pingId });
   });
@@ -78,7 +79,7 @@ describe('the ping goes when the assignee handles the group message', () => {
     const { group } = await reminded();
     h.tg.failNext('deleteMessage', 400, 'Bad Request: message to delete not found', TG.amina.id);
 
-    await press(h, TG.amina, group, 'd:i1');
+    await press(h, TG.amina, group, `d:${qid('i1')}`);
 
     expect(h.linear.writes.map((w) => w.kind)).toEqual(['state', 'comment']);
     expect(h.tg.message(group.chatId, group.messageId).text).toContain('Done');
@@ -90,7 +91,7 @@ describe('the ping goes when the assignee handles the group message', () => {
   it('on an older message whose ping is already gone: nothing to delete, the action still works', async () => {
     const { group } = await reminded();
     await pingRow(group); // takes the row, as an earlier cleanup would have
-    await press(h, TG.amina, group, 'g:i1');
+    await press(h, TG.amina, group, `g:${qid('i1')}`);
     expect(pingDeletes()).toEqual([]);
     expect(h.tg.message(group.chatId, group.messageId).text).toContain('saw it');
   });

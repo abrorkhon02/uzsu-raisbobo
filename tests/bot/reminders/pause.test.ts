@@ -7,6 +7,7 @@ import {
   makeIssue,
   personOf,
   press,
+  qid,
   testPrisma,
   TG,
   usingPrisma,
@@ -244,7 +245,7 @@ describe('what the group hears', () => {
     await h.app.poll();
     await h.app.reminders.run();
     const reminder = h.tg.latestIn(GROUP.chatId, GROUP.opsTopic);
-    await press(h, TG.amina, reminder, 'z:new1');
+    await press(h, TG.amina, reminder, `z:${qid('new1')}`);
     await h.send(privateText(TG.amina, '/pause'));
     await h.send(privateText(TG.amina, '/resume'));
     h.now.value = new Date(h.now.value.getTime() + 24 * 60 * 60 * 1000);

@@ -12,8 +12,10 @@ import {
   TG,
   usingPrisma,
   type Harness,
+  groupText,
 } from '../../helpers/reminderHarness';
-import { groupText, plainText, privateText } from '../../helpers/telegram';
+import { plainText, privateText } from '../../helpers/telegram';
+
 
 // Wednesday 28 October 2026, 09:00 in Berlin.
 const BOT = 'raisbobo_test_bot';

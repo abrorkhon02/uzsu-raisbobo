@@ -11,8 +11,10 @@ import {
   TG,
   usingPrisma,
   type Harness,
+  groupText,
 } from '../../helpers/reminderHarness';
-import { botMembership, groupText, plainText } from '../../helpers/telegram';
+import { botMembership, plainText } from '../../helpers/telegram';
+
 
 const todo = STATES.todo;
 const progress = STATES.progress;
@@ -362,7 +364,7 @@ describe('what a board contains', () => {
     put({ id: 'ok', identifier: 'OPS-1', title: 'Counted', state: todo });
     put({ id: 'done', identifier: 'OPS-2', title: 'Finished', state: STATES.done });
     put({ id: 'canceled', identifier: 'OPS-3', title: 'Dropped', state: STATES.canceled });
-    put({ id: 'backlog', identifier: 'OPS-4', title: 'Parked', state: { id: 'st-b', name: 'Backlog', type: 'backlog' } });
+    put({ id: 'backlog', identifier: 'OPS-4', title: 'Parked', state: { id: 'st-b', name: 'Backlog', type: 'backlog', position: 9 } });
     put({ id: 'outsider', identifier: 'OPS-5', title: 'Not ours', state: todo }, 'lu-outsider');
     h.linear.setIssue(makeIssue({ id: 'nobody', identifier: 'OPS-6', title: 'Unowned', state: todo, assigneeId: null }));
 
@@ -389,7 +391,7 @@ describe('what a board contains', () => {
 
   it('matches the done state by name ignoring case, and uses the configured name', async () => {
     const custom = await createHarness({ departments: DEPARTMENTS_CONFIG, doneStateName: 'ready for qa' });
-    custom.linear.setIssue(makeIssue({ id: 'q', identifier: 'OPS-1', title: 'QA', assigneeId: LINEAR_IDS.amina, state: { id: 's', name: 'Ready for QA', type: 'started' } }));
+    custom.linear.setIssue(makeIssue({ id: 'q', identifier: 'OPS-1', title: 'QA', assigneeId: LINEAR_IDS.amina, state: { id: 's', name: 'Ready for QA', type: 'started', position: 9 } }));
     custom.linear.setIssue(makeIssue({ id: 'r', identifier: 'OPS-2', title: 'Review', assigneeId: LINEAR_IDS.amina, state: review }));
     await custom.app.poll();
     const text = plainText(String(custom.tg.callsOf('sendMessage')[0]!.payload.text));

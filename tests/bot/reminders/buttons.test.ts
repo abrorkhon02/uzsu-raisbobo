@@ -6,6 +6,7 @@ import {
   makeIssue,
   personOf,
   press,
+  qid,
   STATES,
   testPrisma,
   TG,
@@ -54,7 +55,7 @@ describe('Got it', () => {
   it('shrinks the message to one line without buttons, changes nothing in Linear, and keeps the mute list empty', async () => {
     const message = await reminded();
 
-    await press(h, TG.amina, message, 'g:i1');
+    await press(h, TG.amina, message, `g:${qid('i1')}`);
 
     const shown = h.tg.message(message.chatId, message.messageId);
     expect(shown.text).toBe('👍 Amina saw it: OPS-1 Book the hall · Sat 31 Oct');
@@ -68,7 +69,7 @@ describe('Got it', () => {
 
   it('leaves the next scheduled reminder in place', async () => {
     const message = await reminded();
-    await press(h, TG.amina, message, 'g:i1');
+    await press(h, TG.amina, message, `g:${qid('i1')}`);
     h.tg.reset();
 
     h.now.value = new Date('2026-10-31T08:00:00.000Z'); // the due date, 09:00
@@ -80,7 +81,7 @@ describe('Got it', () => {
   it('shows no date when Linear does not answer, and no deadline for a task without one', async () => {
     const message = await reminded();
     h.linear.failNext('getIssue');
-    await press(h, TG.amina, message, 'g:i1');
+    await press(h, TG.amina, message, `g:${qid('i1')}`);
     expect(h.tg.message(message.chatId, message.messageId).text).toBe('👍 Amina saw it: OPS-1 Book the hall');
 
     assign({ id: 'new1', identifier: 'OPS-2', title: 'Open-ended' });
@@ -88,13 +89,13 @@ describe('Got it', () => {
     assign({ id: 'new2', identifier: 'OPS-3', title: 'Also open-ended' });
     await h.app.poll();
     const notice = h.tg.latestIn(GROUP.chatId, GROUP.opsTopic);
-    await press(h, TG.amina, notice, 'g:new2');
+    await press(h, TG.amina, notice, `g:${qid('new2')}`);
     expect(h.tg.message(notice.chatId, notice.messageId).text).toBe('👍 Amina saw it: OPS-3 Also open-ended · no deadline');
   });
 
   it('is refused to anyone but the assignee, and the message stays as it was', async () => {
     const message = await reminded();
-    await press(h, TG.bek, message, 'g:i1');
+    await press(h, TG.bek, message, `g:${qid('i1')}`);
     expect(h.tg.answers.at(-1)).toEqual({ text: 'Only Amina can do this.', alert: false });
     expect(h.tg.callsOf('editMessageText')).toEqual([]);
     expect(h.tg.message(message.chatId, message.messageId).buttons).toHaveLength(4);
@@ -105,7 +106,7 @@ describe('Tomorrow', () => {
   it('shrinks the message to one line without buttons and schedules one reminder for the next Berlin day', async () => {
     const message = await reminded();
 
-    await press(h, TG.amina, message, 'z:i1');
+    await press(h, TG.amina, message, `z:${qid('i1')}`);
 
     const shown = h.tg.message(message.chatId, message.messageId);
     expect(shown.text).toBe('💤 Amina snoozed OPS-1 Book the hall until tomorrow');
@@ -116,7 +117,7 @@ describe('Tomorrow', () => {
 
   it('sends exactly one message the next day, with the usual body, and none the day after', async () => {
     const message = await reminded();
-    await press(h, TG.amina, message, 'z:i1');
+    await press(h, TG.amina, message, `z:${qid('i1')}`);
     h.tg.reset();
 
     nextDay();
@@ -137,7 +138,7 @@ describe('Tomorrow', () => {
 
   it('is not repeated when the day\'s run is repeated after a failure', async () => {
     const message = await reminded();
-    await press(h, TG.amina, message, 'z:i1');
+    await press(h, TG.amina, message, `z:${qid('i1')}`);
     h.tg.reset();
     nextDay();
     h.tg.failNext('sendMessage', 500, 'Internal Server Error');
@@ -155,7 +156,7 @@ describe('Tomorrow', () => {
     assign({ id: 'new1', identifier: 'OPS-9', title: 'Order the banners', dueDate: '2026-10-29' });
     await h.app.poll();
     const notice = h.tg.latestIn(GROUP.chatId, GROUP.opsTopic);
-    await press(h, TG.amina, notice, 'z:new1');
+    await press(h, TG.amina, notice, `z:${qid('new1')}`);
     expect(await snoozes()).toEqual(['new1@2026-10-29']);
     h.tg.reset();
 
@@ -168,7 +169,7 @@ describe('Tomorrow', () => {
 
   it('sends nothing when the task is done by then', async () => {
     const message = await reminded();
-    await press(h, TG.amina, message, 'z:i1');
+    await press(h, TG.amina, message, `z:${qid('i1')}`);
     assign({ id: 'i1', identifier: 'OPS-1', title: 'Book the hall', dueDate: '2026-10-31', state: STATES.done });
     h.tg.reset();
     nextDay();
@@ -186,7 +187,7 @@ describe('Tomorrow', () => {
       );
       await harness.app.reminders.run();
       const message = harness.tg.latestIn(GROUP.chatId, GROUP.opsTopic);
-      await press(harness, TG.amina, message, 'z:i1');
+      await press(harness, TG.amina, message, `z:${qid('i1')}`);
       const amina = (await personOf(harness, TG.amina));
       const base = { id: 'i1', identifier: 'OPS-1', title: 'Book the hall', dueDate: '2026-10-31' };
       if (change === 'review') harness.linear.setIssue(makeIssue({ ...base, assigneeId: LINEAR_IDS.amina, state: STATES.review }));
@@ -206,11 +207,11 @@ describe('Tomorrow', () => {
 
   it('a second press on another reminder of the same task replaces the first snooze', async () => {
     const message = await reminded();
-    await press(h, TG.amina, message, 'z:i1');
+    await press(h, TG.amina, message, `z:${qid('i1')}`);
     nextDay();
     await h.app.reminders.run();
     const again = h.tg.latestIn(GROUP.chatId, GROUP.opsTopic);
-    await press(h, TG.amina, again, 'z:i1');
+    await press(h, TG.amina, again, `z:${qid('i1')}`);
     expect(await snoozes()).toEqual(['i1@2026-10-30']);
     h.tg.reset();
     nextDay();
@@ -221,7 +222,7 @@ describe('Tomorrow', () => {
 
   it('is refused to anyone but the assignee, and schedules nothing', async () => {
     const message = await reminded();
-    await press(h, TG.bek, message, 'z:i1');
+    await press(h, TG.bek, message, `z:${qid('i1')}`);
     expect(h.tg.answers.at(-1)).toEqual({ text: 'Only Amina can do this.', alert: false });
     expect(await snoozes()).toEqual([]);
     expect(h.tg.callsOf('editMessageText')).toEqual([]);
@@ -231,8 +232,8 @@ describe('Tomorrow', () => {
 describe('Done and Stop for this task in the new layout', () => {
   it('are refused to anyone but the assignee', async () => {
     const message = await reminded();
-    await press(h, TG.bek, message, 'd:i1');
-    await press(h, TG.bek, message, 'm:i1');
+    await press(h, TG.bek, message, `d:${qid('i1')}`);
+    await press(h, TG.bek, message, `m:${qid('i1')}`);
     expect(h.tg.answers.map((a) => a.text)).toEqual(['Only Amina can do this.', 'Only Amina can do this.']);
     expect(h.linear.writes).toEqual([]);
     expect(h.tg.callsOf('editMessageText')).toEqual([]);
@@ -240,7 +241,7 @@ describe('Done and Stop for this task in the new layout', () => {
 
   it('Done still moves the task, comments and edits the message', async () => {
     const message = await reminded();
-    await press(h, TG.amina, message, 'd:i1');
+    await press(h, TG.amina, message, `d:${qid('i1')}`);
     expect(h.linear.writes.map((w) => w.kind)).toEqual(['state', 'comment']);
     expect(h.tg.message(message.chatId, message.messageId).buttons).toEqual([]);
   });

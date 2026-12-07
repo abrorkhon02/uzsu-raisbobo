@@ -8,6 +8,7 @@ import {
   makeIssue,
   personOf,
   press,
+  qid,
   STATES,
   testPrisma,
   TG,
@@ -89,10 +90,10 @@ describe('every honk is recorded', () => {
 
 describe('handled: removed 24 hours after the button', () => {
   it.each([
-    ['Done', 'd:i1'],
-    ['Got it', 'g:i1'],
-    ['Tomorrow', 'z:i1'],
-    ['Stop for this task', 'm:i1'],
+    ['Done', `d:${qid('i1')}`],
+    ['Got it', `g:${qid('i1')}`],
+    ['Tomorrow', `z:${qid('i1')}`],
+    ['Stop for this task', `m:${qid('i1')}`],
   ])('%s', async (_name, data) => {
     issue();
     const message = await remind();
@@ -117,14 +118,14 @@ describe('handled: removed 24 hours after the button', () => {
   it('a press by someone else changes nothing', async () => {
     issue();
     const message = await remind();
-    await press(h, TG.bek, message, 'g:i1');
+    await press(h, TG.bek, message, `g:${qid('i1')}`);
     expect(await stateOf(message)).toBe('live');
   });
 
   it('keeps its timer even when the task closes in the meantime', async () => {
     issue();
     const message = await remind();
-    await press(h, TG.amina, message, 'g:i1');
+    await press(h, TG.amina, message, `g:${qid('i1')}`);
     issue({ state: STATES.done });
     at(new Date(NINE.getTime() + 2 * 60 * 60 * 1000).toISOString());
     await h.app.honks.sweep();
@@ -182,7 +183,7 @@ describe('replaced: only the newest honk stays', () => {
     issue({ dueDate: '2026-10-29' });
     at('2026-10-26T08:00:00.000Z');
     const before = await remind();
-    await press(h, TG.amina, before, 'g:i1');
+    await press(h, TG.amina, before, `g:${qid('i1')}`);
     at('2026-10-29T08:00:00.000Z');
     await remind();
     expect(groupDeletes()).toEqual([]);
@@ -290,7 +291,7 @@ describe('when Telegram refuses to delete', () => {
   it('a handled honk keeps its one-line form', async () => {
     issue();
     const message = await remind();
-    await press(h, TG.amina, message, 'g:i1');
+    await press(h, TG.amina, message, `g:${qid('i1')}`);
     const oneLine = h.tg.message(message.chatId, message.messageId).html;
     h.tg.failNext('deleteMessage', 400, REFUSED, GROUP.chatId);
     h.tg.callsOf('editMessageText').length = 0;
@@ -391,7 +392,7 @@ describe('a rate limit is not a final answer', () => {
   it('a handled honk stays handled, and is deleted at the next sweep', async () => {
     issue();
     const message = await remind();
-    await press(h, TG.amina, message, 'g:i1');
+    await press(h, TG.amina, message, `g:${qid('i1')}`);
     at(new Date(NINE.getTime() + HANDLED_LIFETIME_MS).toISOString());
     h.tg.rateLimitNext('deleteMessage', 60);
 
@@ -519,7 +520,7 @@ describe('a handled honk that Telegram will not delete', () => {
     const message = await remind();
     // The edit that cuts the message down fails during the press, so the buttons stay.
     h.tg.failNext('editMessageText', 500, 'Internal Server Error', GROUP.chatId);
-    await press(h, TG.amina, message, 'g:i1');
+    await press(h, TG.amina, message, `g:${qid('i1')}`);
     expect(h.tg.message(message.chatId, message.messageId).buttons).not.toEqual([]);
     at(new Date(NINE.getTime() + HANDLED_LIFETIME_MS).toISOString());
     h.tg.failNext('deleteMessage', 400, REFUSED, GROUP.chatId);
@@ -535,7 +536,7 @@ describe('a handled honk that Telegram will not delete', () => {
     issue();
     const message = await remind();
     h.tg.failNext('editMessageText', 500, 'Internal Server Error', GROUP.chatId);
-    await press(h, TG.amina, message, 'g:i1');
+    await press(h, TG.amina, message, `g:${qid('i1')}`);
     at(new Date(NINE.getTime() + HANDLED_LIFETIME_MS).toISOString());
     h.tg.failNext('deleteMessage', 400, REFUSED, GROUP.chatId);
     h.tg.failNext('editMessageReplyMarkup', 500, 'Internal Server Error', GROUP.chatId);
@@ -553,7 +554,7 @@ describe('a handled honk that Telegram will not delete', () => {
   it('is gone when the message cannot be found any more', async () => {
     issue();
     const message = await remind();
-    await press(h, TG.amina, message, 'g:i1');
+    await press(h, TG.amina, message, `g:${qid('i1')}`);
     at(new Date(NINE.getTime() + HANDLED_LIFETIME_MS).toISOString());
     h.tg.failNext('deleteMessage', 400, REFUSED, GROUP.chatId);
     h.tg.markGone(message.chatId, message.messageId);
@@ -567,7 +568,7 @@ describe('after a restart', () => {
   it('a handled honk is removed when its time has come, by a new process on the same database', async () => {
     issue();
     const message = await remind();
-    await press(h, TG.amina, message, 'm:i1');
+    await press(h, TG.amina, message, `m:${qid('i1')}`);
 
     const restarted = await createHarness({ store: h.store, linear: h.linear, now: new Date(NINE.getTime() + HANDLED_LIFETIME_MS + 1000) });
     await restarted.app.poll();

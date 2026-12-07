@@ -15,7 +15,8 @@ import { testPrisma, truncateAll, usingPrisma } from './harness';
 import { MemoryStore } from './memoryStore';
 import { FakeLinear, makeIssue, STATES, TEAMS } from './reminderLinear';
 import { ScriptedModel } from './fakeModel';
-import { BOT_INFO, callback, TelegramStub, TEST_TOKEN, type ShownMessage, user } from './telegram';
+import { BOT_INFO, callback, groupText as plainGroupText, TelegramStub, TEST_TOKEN, type ShownMessage, user } from './telegram';
+import type { User } from 'grammy/types';
 
 export { makeIssue, STATES, TEAMS, testPrisma, usingPrisma };
 
@@ -214,4 +215,14 @@ export async function personOf(h: { store: Store }, who: { id: number }): Promis
 export async function jobStatus(h: { store: Store }, key: string): Promise<string | null> {
   if (h.store instanceof MemoryStore) return h.store.jobRuns.get(key)?.status ?? null;
   return (await testPrisma().jobRun.findUnique({ where: { key } }))?.status ?? null;
+}
+
+/** A text in the Superheroes group, in a topic when `threadId` is given. */
+export function groupText(from: User, chatId: number, text: string, threadId?: number): Update {
+  return plainGroupText(from, chatId, text, threadId ? { message_thread_id: threadId, is_topic_message: true } : {});
+}
+
+/** A button press in a private chat, on the bot message `onMessage`. */
+export function privateCallback(from: User, data: string, onMessage: number): Update {
+  return callback(from, from.id, data, onMessage);
 }

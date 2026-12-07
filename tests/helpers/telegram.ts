@@ -324,7 +324,7 @@ export class TelegramStub {
   }
 
   textsTo(chatId: number): string[] {
-    return this.messagesTo(chatId).map((c) => String(c.payload.text));
+    return this.messagesTo(chatId).map((c) => (c.payload.parse_mode === 'HTML' ? plainText(String(c.payload.text)) : String(c.payload.text)));
   }
 
   lastTextTo(chatId: number): string {

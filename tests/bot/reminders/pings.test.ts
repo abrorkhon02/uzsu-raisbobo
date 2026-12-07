@@ -7,6 +7,7 @@ import {
   makeIssue,
   personOf,
   press,
+  qid,
   testPrisma,
   TG,
   usingPrisma,
@@ -181,7 +182,7 @@ describe('the private ping after a snoozed reminder', () => {
     assign({ id: 'i1', identifier: 'OPS-1', title: 'Book the hall', dueDate: '2026-10-31' });
     await h.app.reminders.run();
     const message = h.tg.latestIn(GROUP.chatId, GROUP.opsTopic);
-    await press(h, TG.amina, message, 'z:i1');
+    await press(h, TG.amina, message, `z:${qid('i1')}`);
     h.tg.reset();
     h.now.value = new Date(h.now.value.getTime() + 24 * 60 * 60 * 1000);
 
