@@ -143,3 +143,36 @@ describe('boards and honks over two workspaces', () => {
     expect(h.tg.callsOf('deleteMessage').filter((c) => c.payload.chat_id === GROUP.chatId).map((c) => c.payload.message_id)).toEqual([message.messageId]);
   });
 });
+
+describe('new-task notices over two workspaces', () => {
+  it('forget nothing of a workspace that answers empty for one poll, so its backlog is not announced again', async () => {
+    inMain('1');
+    inDesign('1');
+    inDesign('2');
+    await h.app.poll();
+    h.tg.reset();
+    const kept = [...design.issues.values()];
+    design.issues.clear();
+
+    await h.app.poll();
+    for (const issue of kept) design.issues.set(issue.id, issue);
+    await h.app.poll();
+
+    expect(h.tg.callsOf('sendMessage')).toEqual([]);
+  });
+
+  it('still forgets a task that left a workspace which answered with other tasks', async () => {
+    inMain('1');
+    inDesign('1');
+    inDesign('2');
+    await h.app.poll();
+    h.tg.reset();
+    design.issues.delete('2');
+    await h.app.poll();
+    inDesign('2');
+
+    await h.app.poll();
+
+    expect(ops().filter((t) => t.includes('DES-2'))).toHaveLength(1);
+  });
+});

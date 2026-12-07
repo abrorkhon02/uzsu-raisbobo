@@ -34,6 +34,9 @@ interface Target {
   isPrivate: boolean;
 }
 
+/** The buttons of reminders and notices; a press of any other button is not this composer's to answer. */
+const REMINDER_BUTTON = new RegExp(`^(?:${[DONE_PREFIX, GOT_IT_PREFIX, SNOOZE_PREFIX, STOP_PREFIX].join('|')})`);
+
 /**
  * The buttons under a reminder or a new-task message: Done, Got it,
  * Tomorrow and Stop for this task. They sit in the department group (the
@@ -46,8 +49,8 @@ export function actionsComposer(options: ActionOptions): Composer<BotContext> {
   // Two presses of Done on one issue must not both write to Linear.
   const lock = new KeyedLock();
 
-  // Every press is answered, so the button never spins: when a handler throws (a store failure, for example) and has not answered, a generic toast does.
-  composer.on('callback_query', async (ctx, next) => {
+  // Every press of a reminder button is answered, so the button never spins: when a handler throws (a store failure, for example) and has not answered, a generic toast does.
+  composer.callbackQuery(REMINDER_BUTTON, async (ctx, next) => {
     try {
       await next();
     } catch (error) {

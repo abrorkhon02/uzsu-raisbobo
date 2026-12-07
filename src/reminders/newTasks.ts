@@ -52,6 +52,12 @@ export interface NewTaskSummary {
   failures: number;
 }
 
+/** The workspace label of a composite issue id (`LABEL:id`); empty for an id without one. */
+function workspaceOf(issueId: string): string {
+  const at = issueId.indexOf(':');
+  return at > 0 ? issueId.slice(0, at) : '';
+}
+
 /**
  * Announces an issue newly assigned to a person of config/people.json, in
  * the topic of their department, mentioning them. A person's first poll only
@@ -124,8 +130,11 @@ export class NewTaskService {
 
     const seen = await store.seenIssueIds(person.id);
     // An issue that left the person (reassigned, closed) is forgotten, so coming back counts as new.
-    // An empty answer for a person with seen rows is not trusted (user deactivated, removed from a workspace, key lost team access): nothing is forgotten, or every task would be announced again when the list returns.
-    if (mine.length > 0 || seen.size === 0) await store.pruneSeen(person.id, mine.map((issue) => issue.id));
+    // A workspace that answered with nothing for this person is not trusted (user deactivated, removed from the workspace, key lost team access): its seen rows are kept, or its whole backlog would be announced again when its list returns. Only ids of workspaces that returned at least one issue are pruned.
+    const answering = new Set(mine.map((issue) => workspaceOf(issue.id)));
+    const keep = new Set(mine.map((issue) => issue.id));
+    for (const id of seen) if (!answering.has(workspaceOf(id))) keep.add(id);
+    await store.pruneSeen(person.id, [...keep]);
     for (const issue of mine) {
       if (seen.has(issue.id)) continue;
       if (!isOpen(issue, doneStateName)) {

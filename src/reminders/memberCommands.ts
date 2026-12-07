@@ -22,7 +22,7 @@ export interface MemberCommandOptions {
   clock: Clock;
   doneStateName: string;
   reminderHour: number;
-  /** Where the pause and resume posts go; without it nothing is posted. */
+  /** Where the pause and resume posts go. */
   departments: DepartmentsConfig;
 }
 

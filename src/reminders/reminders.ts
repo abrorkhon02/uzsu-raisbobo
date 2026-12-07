@@ -71,7 +71,7 @@ export interface ReminderServiceOptions {
   clock: Clock;
   doneStateName: string;
   reminderHour: number;
-  /** Where reminders go; without it nothing can be posted and every person is left out. */
+  /** Where reminders go. */
   departments: DepartmentsConfig;
   /** Keeps track of the messages posted, so that old ones are removed. */
   honks: HonkService;
