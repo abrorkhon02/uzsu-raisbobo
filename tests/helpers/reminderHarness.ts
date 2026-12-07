@@ -7,6 +7,7 @@ import type { BotContext } from '../../src/bot/context';
 import { WorkspaceLinearClient } from '../../src/linear/workspaces';
 import { createLogger, type Logger } from '../../src/logger';
 import { parsePeople } from '../../src/people';
+import type { PersonRecord } from '../../src/reminders/types';
 import { parseDepartments } from '../../src/reminders/departments';
 import { PrismaStore } from '../../src/store/prismaStore';
 import type { Store } from '../../src/store/types';
@@ -200,4 +201,17 @@ export async function createHarness(options: HarnessOptions = {}): Promise<Harne
 /** Presses the button with the given callback data on a message, wherever the message is shown (private chat or group). */
 export async function press(h: Harness, who: (typeof TG)[keyof typeof TG], message: ShownMessage, data: string): Promise<void> {
   await h.send(callback(who, message.chatId, data, message.messageId, message.threadId));
+}
+
+/** The stored state of a person of PEOPLE_CONFIG, found by their Telegram account. */
+export async function personOf(h: { store: Store }, who: { id: number }): Promise<PersonRecord> {
+  const entry = PEOPLE_CONFIG.find((p) => p.telegramId === who.id);
+  if (!entry) throw new Error('not a person of PEOPLE_CONFIG');
+  return h.store.ensurePerson(entry.linearEmail);
+}
+
+/** The status of a job-run row (`running`, `failed` or `finished`); null when there is none. */
+export async function jobStatus(h: { store: Store }, key: string): Promise<string | null> {
+  if (h.store instanceof MemoryStore) return h.store.jobRuns.get(key)?.status ?? null;
+  return (await testPrisma().jobRun.findUnique({ where: { key } }))?.status ?? null;
 }
