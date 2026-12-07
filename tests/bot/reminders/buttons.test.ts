@@ -111,7 +111,7 @@ describe('Tomorrow', () => {
     const shown = h.tg.message(message.chatId, message.messageId);
     expect(shown.text).toBe('💤 Amina snoozed OPS-1 Book the hall until tomorrow');
     expect(shown.buttons).toEqual([]);
-    expect(await snoozes()).toEqual(['i1@2026-10-29']);
+    expect(await snoozes()).toEqual([`${qid('i1')}@2026-10-29`]);
     expect(h.linear.writes).toEqual([]);
   });
 
@@ -143,7 +143,7 @@ describe('Tomorrow', () => {
     nextDay();
     h.tg.failNext('sendMessage', 500, 'Internal Server Error');
     expect((await h.app.reminders.run()).failures).toBe(1);
-    expect(await snoozes()).toEqual(['i1@2026-10-29']);
+    expect(await snoozes()).toEqual([`${qid('i1')}@2026-10-29`]);
     await h.app.reminders.run();
     await h.app.reminders.run();
     expect(ops()).toHaveLength(1);
@@ -157,7 +157,7 @@ describe('Tomorrow', () => {
     await h.app.poll();
     const notice = h.tg.latestIn(GROUP.chatId, GROUP.opsTopic);
     await press(h, TG.amina, notice, `z:${qid('new1')}`);
-    expect(await snoozes()).toEqual(['new1@2026-10-29']);
+    expect(await snoozes()).toEqual([`${qid('new1')}@2026-10-29`]);
     h.tg.reset();
 
     nextDay();
@@ -181,7 +181,6 @@ describe('Tomorrow', () => {
   it('sends nothing when the task is in the done state, closed, muted or reassigned by then', async () => {
     for (const change of ['review', 'canceled', 'muted', 'reassigned'] as const) {
       const harness = await createHarness();
-      await link(harness, TG.amina);
       harness.linear.setIssue(
         makeIssue({ id: 'i1', identifier: 'OPS-1', title: 'Book the hall', dueDate: '2026-10-31', assigneeId: LINEAR_IDS.amina }),
       );
@@ -192,7 +191,7 @@ describe('Tomorrow', () => {
       const base = { id: 'i1', identifier: 'OPS-1', title: 'Book the hall', dueDate: '2026-10-31' };
       if (change === 'review') harness.linear.setIssue(makeIssue({ ...base, assigneeId: LINEAR_IDS.amina, state: STATES.review }));
       if (change === 'canceled') harness.linear.setIssue(makeIssue({ ...base, assigneeId: LINEAR_IDS.amina, state: STATES.canceled }));
-      if (change === 'muted') await harness.store.muteIssue(amina.id, 'i1', 'STOPPED');
+      if (change === 'muted') await harness.store.muteIssue(amina.id, qid('i1'), 'STOPPED');
       if (change === 'reassigned') harness.linear.setIssue(makeIssue({ ...base, assigneeId: LINEAR_IDS.bek }));
       harness.tg.reset();
       harness.now.value = new Date(harness.now.value.getTime() + 24 * 60 * 60 * 1000);
@@ -212,7 +211,7 @@ describe('Tomorrow', () => {
     await h.app.reminders.run();
     const again = h.tg.latestIn(GROUP.chatId, GROUP.opsTopic);
     await press(h, TG.amina, again, `z:${qid('i1')}`);
-    expect(await snoozes()).toEqual(['i1@2026-10-30']);
+    expect(await snoozes()).toEqual([`${qid('i1')}@2026-10-30`]);
     h.tg.reset();
     nextDay();
     await h.app.reminders.run();
