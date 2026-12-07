@@ -24,6 +24,20 @@ npm run build
 
 `npm run test:db` applies the migrations to the database named by `TEST_DATABASE_URL`, which must be on this machine, truncates its tables, runs the store tests and runs the bot suites a second time against the Prisma store.
 
+## Run in Docker
+
+The image holds the compiled bot and the Prisma CLI, and runs `node dist/main.js` as the non-root `node` user. It needs no `.env` file inside; configuration comes from an env file passed at runtime (keys as in `.env.example`). It exposes no port: the bot uses Telegram long polling and only makes outbound connections.
+
+```sh
+docker build -t uzsu-raisbobo:$(git rev-parse --short HEAD) .
+docker run --rm --env-file /path/to/raisbobo.env uzsu-raisbobo:<tag> npx prisma migrate deploy
+docker run -d --name raisbobo --env-file /path/to/raisbobo.env uzsu-raisbobo:<tag>
+```
+
+Mount `config/people.json` and, optionally, `config/knowledge.md` (server-only, never baked into the image) read-only into `/app/config/`.
+
+Run exactly one container per bot token. In Compose, the migration is the one-off `docker compose run --rm <service> npx prisma migrate deploy`; it is never part of the start command.
+
 ## Layout
 
 | Path | Contents |
