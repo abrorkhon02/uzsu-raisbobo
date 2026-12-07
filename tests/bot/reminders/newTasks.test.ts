@@ -52,7 +52,7 @@ function mentioning(mention: string): string[] {
 }
 
 describe('the first poll', () => {
-  it('records everyone\'s existing tasks without a single message, whether or not they pressed /start', async () => {
+  it('records everyone\'s existing tasks without a single message', async () => {
     assign({ id: 'old1', identifier: 'OPS-1', dueDate: '2026-11-03' });
     assign({ id: 'old2', identifier: 'OPS-2' }, LINEAR_IDS.bek);
 
@@ -64,12 +64,11 @@ describe('the first poll', () => {
     expect(await h.store.seenIssueIds(amina.id)).toEqual(new Set([qid('old1')]));
     expect(await h.store.seenIssueIds(bek.id)).toEqual(new Set([qid('old2')]));
     expect(amina.seededAt).not.toBeNull();
-    expect(bek.telegramId).toBeNull();
   });
 
   it('seeds a person added to people.json later on that person\'s own first poll', async () => {
     const small = await createHarness({
-      people: [{ name: 'Amina Karimova', telegramUsername: 'AminaK', linearEmail: 'Amina.Karimova@example.org' }],
+      people: [{ name: 'Amina Karimova', telegramId: TG.amina.id, telegramUsername: 'AminaK', linearEmail: 'Amina.Karimova@example.org' }],
     });
     small.linear.setIssue(makeIssue({ id: 'a0', identifier: 'OPS-1', assigneeId: LINEAR_IDS.amina }));
     await small.app.poll();
@@ -102,7 +101,7 @@ describe('a new assignment', () => {
 
     await h.app.poll();
 
-    expect(ops()).toEqual(['👴 Psst. New task for you:\n@AminaK\nOPS-9 Order the banners\nTeam: Operations\nDue: Tue 3 Nov']);
+    expect(ops()).toEqual(['👴 Psst. New task for you:\nAmina\nOPS-9 Order the banners\nTeam: Operations\nDue: Tue 3 Nov']);
     const post = h.tg.messagesIn(GROUP.chatId, GROUP.opsTopic).find((c) => !String(c.payload.text).startsWith('<b>📋'))!;
     expect(post.payload.disable_notification).toBe(true);
     const message = h.tg.message(GROUP.chatId, post.messageId!);
@@ -137,7 +136,7 @@ describe('a new assignment', () => {
     await h.app.poll();
     // Dilnoza had no tasks when seeded, so hers is new.
     expect(h.tg.textsIn(GROUP.chatId, GROUP.financeTopic)).toEqual([
-      '👴 Psst. New task for you:\n@dilnoza_s\nFIN-1 Close the books\nTeam: Operations\nNo deadline',
+      '👴 Psst. New task for you:\nDilnoza\nFIN-1 Close the books\nTeam: Operations\nNo deadline',
     ]);
     expect(ops()).toEqual([]);
   });
@@ -149,16 +148,16 @@ describe('a new assignment', () => {
     expect(ops()[0]!.split('\n').at(-1)).toBe('No deadline');
   });
 
-  it('writes to the group, and privately only the ping of a person who has a Telegram id', async () => {
+  it('writes to the group, and privately only the ping of each assignee', async () => {
     await seeded();
     assign({ id: 'new1', identifier: 'OPS-9' });
     assign({ id: 'new2', identifier: 'OPS-10' }, LINEAR_IDS.bek);
     h.tg.reset();
     await h.app.newTasks.run();
     const sends = h.tg.calls.filter((c) => c.method === 'sendMessage');
-    // Amina is linked: her group notice and her ping. Bek never pressed Start: his group notice only.
+    // Each assignee gets their group notice and, privately, only the ping that goes with it.
     expect(sends.filter((c) => c.payload.chat_id === GROUP.chatId)).toHaveLength(2);
-    expect(sends.filter((c) => (c.payload.chat_id as number) > 0).map((c) => c.payload.chat_id)).toEqual([TG.amina.id]);
+    expect(sends.filter((c) => (c.payload.chat_id as number) > 0).map((c) => c.payload.chat_id)).toEqual([TG.amina.id, TG.bek.id]);
   });
 
   it('sends nothing for the same task at the next poll, nor after a restart', async () => {
@@ -176,18 +175,18 @@ describe('a new assignment', () => {
     await seeded();
     assign({ id: 'new1', identifier: 'OPS-9', title: 'Order the banners' });
     await h.app.poll();
-    expect(mentioning('@AminaK')).toHaveLength(1);
+    expect(mentioning('Amina')).toHaveLength(1);
 
     assign({ id: 'new1', identifier: 'OPS-9', title: 'Order the banners' }, LINEAR_IDS.bek);
     await h.app.poll();
-    expect(mentioning('@bekzod_n')).toHaveLength(1);
-    expect(mentioning('@bekzod_n')[0]).toContain('OPS-9 Order the banners');
-    expect(mentioning('@AminaK')).toHaveLength(1);
+    expect(mentioning('Bekzod')).toHaveLength(1);
+    expect(mentioning('Bekzod')[0]).toContain('OPS-9 Order the banners');
+    expect(mentioning('Amina')).toHaveLength(1);
 
     assign({ id: 'new1', identifier: 'OPS-9', title: 'Order the banners' });
     await h.app.poll();
-    expect(mentioning('@AminaK')).toHaveLength(2);
-    expect(mentioning('@bekzod_n')).toHaveLength(1);
+    expect(mentioning('Amina')).toHaveLength(2);
+    expect(mentioning('Bekzod')).toHaveLength(1);
   });
 
   it('does not announce a task that is already in the done state or finished', async () => {
@@ -244,8 +243,8 @@ describe('a new assignment', () => {
     assign({ id: 'b1', identifier: 'OPS-2' }, LINEAR_IDS.bek);
     h.linear.failNext('listAssignedOpenIssues');
     expect(await h.app.newTasks.run()).toMatchObject({ failures: 1, announced: 1 });
-    expect(mentioning('@AminaK')).toEqual([]);
-    expect(mentioning('@bekzod_n')).toHaveLength(1);
+    expect(mentioning('Amina')).toEqual([]);
+    expect(mentioning('Bekzod')).toHaveLength(1);
   });
 });
 
@@ -359,7 +358,7 @@ describe('the buttons of a new-task notice', () => {
     expect(h.tg.callsOf('editMessageText')).toEqual([]);
   });
 
-  it('work for an assignee who never pressed /start, by username, and link them', async () => {
+  it('work for an assignee matched by Telegram id, whatever their username is', async () => {
     await seeded();
     assign({ id: 'new2', identifier: 'OPS-10', title: 'Print flyers' }, LINEAR_IDS.bek);
     await h.app.newTasks.run();
@@ -369,7 +368,6 @@ describe('the buttons of a new-task notice', () => {
     await press(h, user(TG.bek.id, 'Bek', 'Bekzod_N'), message, `m:${qid('new2')}`);
 
     expect(h.tg.message(message.chatId, message.messageId).text).toContain('Reminders are off');
-    expect((await h.store.findPersonByEmail('bekzod@example.org'))!.telegramId).toBe(TG.bek.id);
   });
 
   it('keep a stopped task out of the daily reminders as well', async () => {

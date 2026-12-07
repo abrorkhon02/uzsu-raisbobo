@@ -1,5 +1,5 @@
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
-import { createHarness, GROUP, LINEAR_IDS, link, makeIssue, testPrisma, TG, usingPrisma, type Harness } from '../../helpers/reminderHarness';
+import { createHarness, GROUP, LINEAR_IDS, makeIssue, testPrisma, TG, usingPrisma, type Harness } from '../../helpers/reminderHarness';
 
 let h: Harness;
 beforeEach(async () => {
@@ -13,21 +13,18 @@ afterAll(async () => {
 const settle = (ms = 20) => new Promise((resolve) => setTimeout(resolve, ms));
 
 describe('startup', () => {
-  it('goes on when the command menu cannot be synced, and still sets the descriptions', async () => {
+  it('goes on when the command menu cannot be synced', async () => {
     h.tg.failNext('getMyCommands', 500, 'Internal Server Error');
 
     await expect(h.app.syncProfile()).resolves.toBeUndefined();
 
     expect(h.logs.join('')).toContain('command_sync_failed');
-    expect(h.tg.callsOf('setMyShortDescription')).toHaveLength(1);
   });
 
-  it('goes on when the descriptions cannot be synced, and still sets the commands', async () => {
-    h.tg.failNext('getMyShortDescription', 500, 'Internal Server Error');
-
-    await expect(h.app.syncProfile()).resolves.toBeUndefined();
-
-    expect(h.logs.join('')).toContain('description_sync_failed');
+  it('does not write the profile texts: RaisBobo\'s profile is set separately', async () => {
+    await h.app.syncProfile();
+    expect(h.tg.callsOf('setMyShortDescription')).toEqual([]);
+    expect(h.tg.callsOf('setMyDescription')).toEqual([]);
     expect(h.tg.callsOf('setMyCommands').length).toBeGreaterThan(0);
   });
 });
@@ -44,10 +41,10 @@ describe('shutdown', () => {
   it('waits for a reminder run that is in progress', async () => {
     h.linear.setIssue(makeIssue({ id: 'i1', identifier: 'OPS-1', title: 'Book the hall', dueDate: '2026-10-28', assigneeId: LINEAR_IDS.amina }));
     const { wait, open } = gate();
-    const original = h.linear.listAssignedOpenIssues.bind(h.linear);
-    h.linear.listAssignedOpenIssues = async (userId: string) => {
+    const original = h.linear.listIssues.bind(h.linear);
+    h.linear.listIssues = async (query) => {
       await wait;
-      return original(userId);
+      return original(query);
     };
     const run = h.app.reminders.run();
     await settle();
@@ -69,10 +66,10 @@ describe('shutdown', () => {
 
   it('waits for a poll that is in progress', async () => {
     const { wait, open } = gate();
-    const original = h.linear.listOpenIssues.bind(h.linear);
-    h.linear.listOpenIssues = async () => {
+    const original = h.linear.listIssues.bind(h.linear);
+    h.linear.listIssues = async (query) => {
       await wait;
-      return original();
+      return original(query);
     };
     const poll = h.app.poll();
     await settle();
@@ -97,7 +94,7 @@ describe('shutdown', () => {
 
   it('still waits for the chains when stopping the bot fails', async () => {
     const { wait, open } = gate();
-    h.linear.listOpenIssues = async () => {
+    h.linear.listIssues = async () => {
       await wait;
       return [];
     };

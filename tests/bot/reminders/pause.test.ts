@@ -261,11 +261,11 @@ describe('what the group hears', () => {
     }
   });
 
-  it('mentions an unlinked person by username, silently', async () => {
+  it('mentions the person by Telegram id with their first name, silently', async () => {
     assign({ id: 'a1', identifier: 'OPS-1', title: 'Due today', dueDate: TODAY });
     await h.app.reminders.run();
     const post = h.tg.messagesIn(GROUP.chatId, GROUP.opsTopic)[0]!;
     expect(post.payload.disable_notification).toBe(true);
-    expect(String(post.payload.text)).toContain('@AminaK');
+    expect(String(post.payload.text)).toContain(`<a href="tg://user?id=${TG.amina.id}">Amina</a>`);
   });
 });

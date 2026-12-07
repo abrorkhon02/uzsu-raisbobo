@@ -1,11 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { PeopleDirectory } from '../../../src/config';
+import { People } from '../../../src/people';
 import { assigneeLabel } from '../../../src/reminders/issues';
 import { cutTitle } from '../../../src/reminders/html';
 
-const people = new PeopleDirectory([
-  { name: 'Timur Alimov', telegramUsername: 'timur', linearEmail: 'Timur.A@example.org' },
-]);
+const people = new People([{ name: 'Timur Alimov', telegramId: 7101, telegramUsername: 'timur', linearEmail: 'Timur.A@example.org' }]);
 
 describe('assigneeLabel', () => {
   it('uses the first word of the name in people.json, matching the email ignoring case', () => {

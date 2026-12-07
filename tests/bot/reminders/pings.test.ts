@@ -90,8 +90,9 @@ describe('the private ping after a group reminder', () => {
     expect(dms()).toHaveLength(1);
   });
 
-  it('is skipped for a person who never pressed Start: the group post goes out, a count is logged, no id is', async () => {
+  it('is refused for a person who never pressed Start (403): the group post goes out, a count is logged, no id is', async () => {
     assign({ id: 'b1', identifier: 'OPS-2', title: 'Bek task', dueDate: TODAY }, LINEAR_IDS.bek);
+    h.tg.failNext('sendMessage', 403, "Forbidden: bot can't initiate conversation with a user", TG.bek.id);
 
     const summary = await h.app.reminders.run();
 
@@ -157,7 +158,7 @@ describe('the private ping after a new-task notice', () => {
     ]);
   });
 
-  it('is skipped without a Telegram id, and a 403 on it leaves the announcement recorded', async () => {
+  it('is refused for a person who never pressed Start, and a 403 on it leaves the announcement recorded', async () => {
     assign({ id: 'old', identifier: 'OPS-1', title: 'Existing' });
     assign({ id: 'oldb', identifier: 'OPS-2', title: 'Existing Bek' }, LINEAR_IDS.bek);
     await h.app.poll();
@@ -169,8 +170,8 @@ describe('the private ping after a new-task notice', () => {
     const summary = await h.app.newTasks.run();
     const again = await h.app.newTasks.run();
 
-    expect(summary).toMatchObject({ announced: 2, pinged: 0, failures: 0 });
-    expect(summary.noPing).toBeGreaterThanOrEqual(1);
+    // Amina's ping is refused (403); Bek's goes out.
+    expect(summary).toMatchObject({ announced: 2, pinged: 1, noPing: 1, failures: 0 });
     expect(again.announced).toBe(0);
     expect(h.tg.textsIn(GROUP.chatId, GROUP.opsTopic)).toHaveLength(2);
     expect(h.tg.calls.filter((c) => c.method === 'sendMessage' && c.payload.chat_id === TG.amina.id)).toHaveLength(1);
@@ -230,14 +231,6 @@ describe('no ping', () => {
 });
 
 describe('the texts', () => {
-  it('/start says that reminders are posted in the topic and that the bot pings privately', async () => {
-    const fresh = await createHarness();
-    await fresh.send(privateText(TG.amina, '/start'));
-    const welcome = fresh.tg.lastTextTo(TG.amina.id);
-    expect(welcome).toContain("posted in your department's topic of the group");
-    expect(welcome).toContain('the bot also pings you here, privately, and only you are notified');
-  });
-
   it('/help mentions the ping', async () => {
     await h.send(privateText(TG.amina, '/help'));
     expect(h.tg.lastTextTo(TG.amina.id)).toContain('sends them a private message with a button that opens the group message');

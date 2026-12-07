@@ -453,7 +453,7 @@ describe('what a board contains', () => {
     }
     await h.app.poll();
     const post = posts().find((c) => c.payload.message_thread_id === GROUP.opsTopic)!;
-    const html = h.tg.message(GROUP.chatId, post.messageId!).html;
+    const html = h.tg.message(GROUP.chatId, post.messageId!).html!;
     expect(visibleLength(html)).toBeLessThanOrEqual(4096);
     expect(html).toContain('📋 <b>OPERATIONS</b> · 40 open');
     expect(html).toMatch(/and \d+ more in Linear/);
@@ -476,14 +476,6 @@ describe('the department group', () => {
     await h.send(groupText(TG.amina, GROUP.chatId, '/tasksplease', GROUP.opsTopic));
     expect(h.tg.calls).toEqual([]);
     expect(h.linear.callsOf('listAssignedOpenIssues')).toEqual([]);
-  });
-
-  it('leaves a group when no departments are configured', async () => {
-    const plain = await createHarness({ departments: null });
-    await plain.send(botMembership({ id: GROUP.chatId, type: 'supergroup' }, 'member', TG.amina));
-    expect(plain.tg.callsOf('leaveChat')).toHaveLength(1);
-    await plain.app.poll();
-    expect(plain.tg.callsOf('sendMessage').filter((c) => c.payload.chat_id === GROUP.chatId)).toEqual([]);
   });
 });
 

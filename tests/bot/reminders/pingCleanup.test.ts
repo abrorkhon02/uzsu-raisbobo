@@ -192,8 +192,9 @@ describe('the ping goes with its group message when that is removed', () => {
 });
 
 describe('no row', () => {
-  it('is kept for a person without a Telegram id, whose group post goes out without a ping', async () => {
+  it('is kept for a person who never pressed Start (403), whose group post goes out without a ping', async () => {
     h.linear.setIssue(makeIssue({ id: 'b1', identifier: 'OPS-2', title: 'Bek task', dueDate: TODAY, assigneeId: LINEAR_IDS.bek }));
+    h.tg.failNext('sendMessage', 403, "Forbidden: bot can't initiate conversation with a user", TG.bek.id);
     await h.app.reminders.run();
     const group = h.tg.latestIn(GROUP.chatId, GROUP.opsTopic);
     expect(await pingRow(group)).toBeNull();

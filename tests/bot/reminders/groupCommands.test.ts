@@ -120,10 +120,11 @@ describe('/pause in the group', () => {
     expect(await pausedUntil('amina.karimova@example.org')).toBeNull();
   });
 
-  it('links an executive who never pressed /start, by username', async () => {
-    expect(await personOf(h, TG.amina)).toBeNull();
+  it('works for a person of people.json without any /start, matched by Telegram id', async () => {
+    expect(await h.store.findPersonByEmail('amina.karimova@example.org')).toBeNull();
     await say(TG.amina, '/pause', GROUP.opsTopic);
-    expect((await personOf(h, TG.amina))?.email).toBe('amina.karimova@example.org');
+    expect((await h.store.findPersonByEmail('amina.karimova@example.org'))?.email).toBe('amina.karimova@example.org');
+    expect(await pausedUntil('amina.karimova@example.org')).not.toBeNull();
   });
 });
 

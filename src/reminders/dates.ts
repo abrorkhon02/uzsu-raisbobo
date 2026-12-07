@@ -1,4 +1,4 @@
-import { addDays, berlinDate, isIsoDate, TIME_ZONE, type IsoDate } from '../clock';
+import { addDays, berlinDate, TIME_ZONE, type IsoDate } from '../clock';
 import type { ReminderKind } from './types';
 
 // Reminder days are Europe/Berlin calendar days. A Linear due date is a
@@ -6,7 +6,7 @@ import type { ReminderKind } from './types';
 // never meets a daylight-saving change, and a 23 or 25 hour day counts as
 // one day. The shared calendar helpers live in ../clock.
 
-export { addDays, berlinDate, isIsoDate };
+export { addDays, berlinDate };
 
 const timeFormatter = new Intl.DateTimeFormat('en-GB', {
   timeZone: TIME_ZONE,
@@ -41,6 +41,17 @@ function utcMidnight(date: IsoDate): number {
     throw new RangeError('not a real calendar date');
   }
   return time;
+}
+
+/** True for a well-formed, real calendar date. */
+export function isIsoDate(value: unknown): value is IsoDate {
+  if (typeof value !== 'string') return false;
+  try {
+    utcMidnight(value);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 const DAY_MS = 24 * 60 * 60 * 1000;
