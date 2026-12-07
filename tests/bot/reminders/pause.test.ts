@@ -47,7 +47,7 @@ async function pausedUntil(): Promise<Date | null> {
 }
 
 describe('/pause', () => {
-  it('pauses for seven days, links the person on use, confirms with the end date and announces in the topic', async () => {
+  it('pauses for seven days, confirms with the end date and announces in the topic', async () => {
     const reply = await say(TG.amina, '/pause');
 
     expect(reply).toBe(

@@ -49,7 +49,7 @@ describe('groupMessageUrl', () => {
 });
 
 describe('the private ping after a group reminder', () => {
-  it('goes to a linked person with sound, names the department, links the task and opens the group message', async () => {
+  it('goes to the person with sound, names the department, links the task and opens the group message', async () => {
     assign({ id: 'i1', identifier: 'OPS-1', title: 'Book the hall', dueDate: TODAY, url: 'https://linear.app/example/issue/OPS-1' });
 
     const summary = await h.app.reminders.run();
