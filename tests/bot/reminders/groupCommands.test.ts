@@ -6,7 +6,6 @@ import {
   GROUP,
   LINEAR_IDS,
   makeIssue,
-  personOf,
   STATES,
   testPrisma,
   TG,

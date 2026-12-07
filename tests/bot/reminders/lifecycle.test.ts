@@ -1,5 +1,5 @@
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
-import { createHarness, GROUP, LINEAR_IDS, makeIssue, testPrisma, TG, usingPrisma, type Harness } from '../../helpers/reminderHarness';
+import { createHarness, GROUP, LINEAR_IDS, makeIssue, testPrisma, usingPrisma, type Harness } from '../../helpers/reminderHarness';
 
 let h: Harness;
 beforeEach(async () => {

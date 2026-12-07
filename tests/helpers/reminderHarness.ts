@@ -91,6 +91,8 @@ export interface Harness {
   /** The whole RaisBobo app, for tests of how the features sit beside the question path. */
   full: App;
   tg: TelegramStub;
+  /** The scripted model behind RaisBobo's own question path. */
+  model: ScriptedModel;
   store: Store;
   linear: FakeLinear;
   logs: string[];
@@ -149,6 +151,9 @@ export async function createHarness(options: HarnessOptions = {}): Promise<Harne
     ],
     { now: () => now.value.getTime() },
   );
+  const model = new ScriptedModel();
+  tg.setStatus(departments.chatId, TG.amina.id, 'member');
+  tg.setStatus(departments.chatId, TG.bek.id, 'administrator');
   const full = createApp({
     token: TEST_TOKEN,
     store,
@@ -156,7 +161,7 @@ export async function createHarness(options: HarnessOptions = {}): Promise<Harne
     groupChatId: departments.chatId,
     people: parsePeople(JSON.stringify(options.people ?? PEOPLE_CONFIG)),
     knowledge: null,
-    model: new ScriptedModel(),
+    model,
     linear: client,
     clock: () => now.value,
     botInfo: BOT_INFO,
@@ -200,7 +205,7 @@ export async function createHarness(options: HarnessOptions = {}): Promise<Harne
     // well-formed keyboard and keep callback data within 64 bytes.
     expect(tg.payloadErrors).toEqual([]);
   };
-  return { app, full, tg, store, linear, logs, logger, now, sleeps, send };
+  return { app, full, tg, model, store, linear, logs, logger, now, sleeps, send };
 }
 
 /** Presses the button with the given callback data on a message, wherever the message is shown (private chat or group). */

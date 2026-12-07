@@ -64,7 +64,7 @@ export class NewTaskService {
   constructor(private readonly options: NewTaskServiceOptions) {}
 
   async run(): Promise<NewTaskSummary> {
-    const { store, linear, people, logger, clock, departments } = this.options;
+    const { store, people, logger, clock, departments } = this.options;
     const now = clock();
     const quiet = isQuietHour(now);
     const summary: NewTaskSummary = { people: 0, noDepartment: 0, paused: 0, pinged: 0, noPing: 0, seeded: 0, announced: 0, held: 0, failures: 0 };
