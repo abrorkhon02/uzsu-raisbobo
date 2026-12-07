@@ -1,6 +1,6 @@
 # Deploying RaisBobo
 
-RaisBobo runs on the UzSU Hetzner server (SSH alias `verifier-hetzner`) under its own Linux user, its own PM2 process and its own PostgreSQL database and role. It shares nothing with the Verify app or the other bots, and the Deadline Goose keeps running unchanged. It uses Telegram long polling, so it needs no domain, nginx or inbound port.
+RaisBobo runs on the UzSU Hetzner server (SSH alias `verifier-hetzner`) under its own Linux user, its own PM2 process and its own PostgreSQL database and role. It shares nothing with the Verify app or the other bots, and, until its own takeover stage is deployed, the Deadline Goose keeps running unchanged. It uses Telegram long polling, so it needs no domain, nginx or inbound port.
 
 Placeholders used below:
 
@@ -316,7 +316,7 @@ The database holds no conversation content, no mail content and nothing that can
 ### Bot in BotFather
 
 1. `/newbot`: name `RaisBobo`, a username of your choice; copy the token into `.env`.
-2. Groups: `/setjoingroups` stays enabled, because the bot has to be added to the Superheroes group. It leaves every other group or channel it is added to, without posting.
+2. Groups: `/setjoingroups` stays enabled, because the bot has to be added to the Superheroes group. It leaves every other group or channel it is added to, without posting (with the member chat door on, a group first gets the one-line wrong-door message).
 3. Privacy: leave `/setprivacy` on `Enabled`. As a group administrator the bot receives every group message anyway (Telegram turns privacy mode off for administrators), and it ignores, in code, every group message that does not mention it or reply to it. Nothing of an ignored message is stored or logged.
 4. Optional, `/setcommands`:
 
@@ -330,6 +330,33 @@ deep - Ask with more thinking (slower)
 1. Add the bot to the Superheroes group and make it an administrator with every right turned off. Telegram guarantees `getChatMember` answers about other people only to administrators, and the access check asks it about every asker.
 2. Find the group's chat id (a negative number, `-100` followed by the number in a `https://t.me/c/<number>/...` link) and set it as `GROUP_CHAT_ID`.
 3. Check with a real message from an allowlisted person: a mention of the bot in a topic is answered in that topic as a reply; a message without a mention gets nothing; a press of Do it by another allowed person shows a short toast and changes nothing; a press by anyone else gets no toast and leaves no trace.
+
+### Member chat door (replaces Do'ppi Doorman)
+
+RaisBobo greets new members of the UzSU Germany member chat, takes their Done button, sends the optional reminder and tidies up, as Do'ppi Doorman did. It is off until `MEMBER_GROUP_CHAT_ID` is set.
+
+Environment variables (all in the server-side `.env`, see `.env.example`):
+
+- `MEMBER_GROUP_CHAT_ID`: the member chat id, a negative number other than `GROUP_CHAT_ID`. Unset means the door is off and nothing else changes.
+- `LINK_FORM`, `LINK_NOTION`, `LINK_INFOCOM_TEAM`, `LINK_OPERATIONS_TEAM`, `LINK_INFOCOM_CONTENT`, `LINK_IT_TEAM`: required when the door is on; each an `https://` URL without spaces, quotes or angle brackets. Copy the values from the Doorman's `.env`.
+- `REMINDER_HOURS`: 0 to 720, default 0. Production value: 48 (decision 73).
+- `WACHTER_USER_ID`: optional, the old Wachter bot's Telegram user id; its departure gets a farewell line.
+- `OBSERVER_USER_IDS`: optional, comma-separated Telegram user ids the door ignores completely.
+
+There are no config files for the door.
+
+Required rights in the member chat: add RaisBobo as an administrator with only "Delete messages" turned on. Telegram sends `chat_member` updates (joins and leaves) only to an administrator, and the bot deletes welcomes, reminders, thanks lines and goodbyes. RaisBobo does not need to pin in the member chat. While the door is on, RaisBobo also asks Telegram for `chat_member` updates; the Superheroes group needs no extra right for it.
+
+Behaviour to expect: in the member chat RaisBobo does only the door work and answers no question. In a group that is neither chat it posts one "wrong door" line and leaves; a channel gets nothing. `/pending` works in a private chat for current administrators of the member chat; `/start` stays RaisBobo's own.
+
+Cutover order (never both bots at once):
+
+1. Stop the Doorman: `pm2 stop uzsu-welcome-bot` as the `welcomebot` user, then `pm2 delete uzsu-welcome-bot` once RaisBobo works. Both bots in the member chat would greet every member twice. Remove the Doorman from the member chat as well, so it cannot start again.
+2. Add RaisBobo to the member chat as an administrator (Delete messages only). RaisBobo posts its arrival line once.
+3. Set `MEMBER_GROUP_CHAT_ID`, the six links, `REMINDER_HOURS=48` and the optional ids in `.env`, deploy the release (`prisma migrate deploy` creates `members` and `scheduled_deletions`), and restart `uzsu-raisbobo`.
+4. Check with a real join: one welcome, the Done button edits it to a thanks line, `/pending` lists the person before Done.
+
+Members the Doorman greeted before the cutover are not in RaisBobo's table. Their old buttons answer "This button is out of date." and they do not appear in `/pending`. If wanted, copy the Doorman's `members` and `scheduled_deletions` tables into the RaisBobo database before step 3 (same column names).
 
 ### Rollback
 

@@ -7,9 +7,10 @@ decision entries 65, 78, 79 and 80 in `~/develop/_checkpoints/verify_uzsu-decisi
 Slice 1 scope: RaisBobo answers questions and manages Linear for allowlisted UzSU
 executives, in the Superheroes group and in private chat. It also answers from
 the UzSU Germany Notion pages through a read-only integration, and reads the
-UzSU mailboxes an operator names, strictly read-only. Calendar, reminders and
-the other bots are later slices and are out of scope here. The Deadline Goose
-keeps running unchanged.
+UzSU mailboxes an operator names, strictly read-only. Calendar and reminders
+are later slices and are out of scope here. The Deadline Goose is taken over in
+its own stage. RaisBobo also takes over the door of the member chat from
+Do'ppi Doorman (see "Door").
 
 ## Stack
 
@@ -484,6 +485,222 @@ with a reason code (`no_database_url` or `no_routes_file`), or
 - Logs carry counts and the reference of a failed send; never a name or other
   applicant field. The model is never called.
 
+## Door: the member chat (takes over Do'ppi Doorman)
+
+RaisBobo minds the door of the UzSU Germany member chat and replaces Do'ppi Doorman, which has retired.
+The texts, rules and tests of the Doorman are kept; the lines that named the doorman as the speaker are
+now RaisBobo's. Decision 150(a) is the basis.
+
+### Scope and switch
+
+- The door is off unless `MEMBER_GROUP_CHAT_ID` is set (a negative chat id other than `GROUP_CHAT_ID`).
+  Off means nothing changes: no `chat_member` updates are requested, no member table is read and groups
+  other than the Superheroes group are still left silently.
+- On, RaisBobo is an administrator of the member chat with the right to delete messages. The group guard
+  keeps two chats: the Superheroes group (everything RaisBobo does there) and the member chat. In the
+  member chat RaisBobo does only the door work: no question answering, no Linear, no mail, no brief, and
+  no reply to anything else. Every other group, supergroup or channel is left.
+- Door people are not executives. The Superheroes membership rule in `src/access.ts` stays the one rule
+  for Q&A; the door acts on any new member of the member chat and does not read `people.json`.
+- Door messages and edits use HTML parse mode with link previews off. Every value from Telegram is
+  HTML-escaped. Welcome, reminder, welcome back, goodbye, arrival and farewell notify normally.
+- Settings: the six `LINK_*` variables (required when the door is on), `REMINDER_HOURS` (0 to 720,
+  default 0; production 48), `WACHTER_USER_ID`, `OBSERVER_USER_IDS`. Config errors name the rule, never
+  the value.
+- Store: `members` (user id, first name, username, join time, welcome message id, reminder due, claim and
+  message id, done and left times) and `scheduled_deletions` (message id, due time). The existing minute
+  sweep sends due reminders, then deletes due messages. A restart loses nothing.
+
+### A person joins
+
+- Join detection uses `chat_member` updates (needs admin). The `new_chat_members` service message is a
+  fallback. Both go through one handler, serialised and deduplicated per user, so a join is greeted once.
+  A person counts as inside when a member, administrator, owner, or restricted but still a member, so a
+  join request approval counts. Bots and observers are ignored.
+- First join, or a rejoin before Done: the welcome below with the person mentioned (`@username`, otherwise
+  a `tg://user?id=` link with the first name) and one button `✅ Tayyor / Done`. A previous welcome and
+  reminder are deleted first. The row records the join and, when `REMINDER_HOURS` is above 0, the due time.
+- Rejoin after Done: one welcome-back line, deleted after 10 minutes. No full welcome.
+
+### The Done button
+
+- Only the person the welcome is for may press it. Anyone else, administrators included, gets an alert
+  popup and nothing changes.
+- A button with no row, for a person who left, or on a message that is neither the welcome nor the
+  reminder, answers `This button is out of date.` An unknown button anywhere in the member chat gets the
+  same answer.
+- On the right press the pressed message is edited to one thanks line with no buttons, `done_at` is
+  recorded and the line is scheduled for deletion 48 hours after the press. The other message (welcome or
+  reminder) is deleted at once, so the chat shows one thanks line. Nothing new is posted. A second press
+  answers with a toast and retries the thanks edit, which heals a failed first edit.
+
+### Reminder
+
+- With `REMINDER_HOURS` above 0, a member who has not pressed Done after that many hours gets one
+  reminder, a reply to the welcome with the same button. At most one per join, counted from the latest
+  welcome. A claim row in the database makes two sweeps send one. A transient failure (429, 5xx, no answer)
+  releases the claim for the next sweep; a 4xx refusal is given up.
+
+### A person leaves
+
+- Before Done: the welcome and the reminder are deleted and `left_at` is recorded.
+- After Done and voluntary (the actor of the update is the person): one goodbye line with the first name as
+  escaped plain text, never a mention, deleted after 10 minutes. Removal or a ban by someone else gives no
+  goodbye. A thanks line keeps its own 48 hour schedule. A failed send is logged and ignored.
+- Wachter: when `WACHTER_USER_ID` leaves or is removed by anyone, one farewell line is posted and never
+  deleted. A second signal within 60 seconds is ignored.
+
+### RaisBobo arrives, other chats
+
+- When RaisBobo is added to the member chat (old status `left` or `kicked`, new status `member` or
+  `administrator`) the arrival line is posted once. A promotion posts nothing.
+- When RaisBobo is added to any other group or supergroup it posts the wrong-door line and leaves, even
+  when the line cannot be sent. A channel gets no message. Any other update from an unknown chat makes it
+  leave silently. Neither the Superheroes group nor the member chat is ever left.
+
+### Observers
+
+- `OBSERVER_USER_IDS`: no welcome, row, reminder, goodbye, deletion or `/pending` entry. A row from before
+  is left untouched. The Done button still answers its owner.
+
+### Admin command
+
+- `/pending` in a private chat, from a current administrator or owner of the member chat (checked live with
+  `getChatMember` each time; a failed check refuses): the members who have not pressed Done, oldest first,
+  as `{n}. {mention} · {DD.MM.YYYY}` (Europe/Berlin) under `Not done yet: {count}`, cut at 3500 characters
+  with `and {count} more`. `/start` and `/help` stay RaisBobo's own. Commands do nothing in the member chat.
+
+## Texts of the door
+
+Where a message has several variants, RaisBobo picks one at random each time; the choice is injectable
+(`pick` in the app options), so tests are deterministic and default to variant 1 of every family.
+
+Welcome, HTML. `{opening}` and `{closing}` are picked independently from the lists below; `{mention}` is the newcomer's mention. The six `{LINK_...}` placeholders are the values of the environment variables of the same name (see Scope and switch); the links never appear in the source:
+
+```
+{opening}
+
+🇺🇿
+
+Dastlabki 24 soat ichida 4 ta qisqa qadamni bajaring:
+
+1️⃣ <b>Anketa</b>: jamoamiz ro'yxati uchun <a href="{LINK_FORM}">Google-formani</a> to'ldiring
+
+2️⃣ <a href="{LINK_NOTION}">Notion</a>ni <b>saqlab qo'ying</b>: tashkiliy ma'lumotlar uchun
+
+3️⃣ <b>O'z jamoangiz chatiga qo'shiling:</b>
+• <a href="{LINK_INFOCOM_TEAM}">InfoCom Team</a> → ijtimoiy tarmoqlar boshqaruvi va Content Creation
+• <a href="{LINK_OPERATIONS_TEAM}">Operations Team</a> → tadbirlarni tashkil etish jamoasi
+• <a href="{LINK_INFOCOM_CONTENT}">InfoCom Content</a> → media-kontent guruhi
+• <a href="{LINK_IT_TEAM}">Germany IT Team</a> → UzSU IT jamoasi
+
+4️⃣ <b>UzSU'ni ijtimoiy tarmoqlarda kuzatib boring:</b>
+<a href="https://www.linkedin.com/company/uzbekistan%E2%80%99s-students-union-in-germany/">LinkedIn</a> | <a href="https://www.instagram.com/uzsu.germany">Instagram</a> | <a href="https://t.me/uzbek_su">Telegram Channel</a> | <a href="http://linktr.ee/uzsugermany">Linktree</a>
+
+Savollar? 👉 @asiimovA
+
+🇬🇧
+
+Please complete 4 short steps within your first 24 hours:
+
+1️⃣ <b>Form</b>: complete the <a href="{LINK_FORM}">Google Form</a> for our internal list
+
+2️⃣ <b>Bookmark our</b> <a href="{LINK_NOTION}">Notion</a>: for organizational details
+
+3️⃣ <b>Join your team chat:</b>
+• <a href="{LINK_INFOCOM_TEAM}">InfoCom Team</a> → social media management and Content Creation
+• <a href="{LINK_OPERATIONS_TEAM}">Operations Team</a> → event organization team
+• <a href="{LINK_INFOCOM_CONTENT}">InfoCom Content</a> → media content group
+• <a href="{LINK_IT_TEAM}">Germany IT Team</a> → UzSU IT Team
+
+4️⃣ <b>Follow UzSU on social media:</b>
+<a href="https://www.linkedin.com/company/uzbekistan%E2%80%99s-students-union-in-germany/">LinkedIn</a> | <a href="https://www.instagram.com/uzsu.germany">Instagram</a> | <a href="https://t.me/uzbek_su">Telegram Channel</a> | <a href="http://linktr.ee/uzsugermany">Linktree</a>
+
+Questions? 👉 @asiimovA
+
+{closing}
+```
+
+Welcome opening lines:
+
+1. `🕶 {mention}, you made it past the rope. Welcome to UzSU Germany 🇺🇿🤝🇩🇪`
+2. `🕶 {mention}, name's on the list, do'ppi's on the head. Welcome to UzSU Germany 🇺🇿🤝🇩🇪`
+3. `🚪 {mention}, the door opened. Don't let it go to your head. Welcome to UzSU Germany 🇺🇿🤝🇩🇪`
+4. `🍵 {mention}, fresh face, fresh tea. Welcome to UzSU Germany 🇺🇿🤝🇩🇪`
+
+Welcome closing lines:
+
+1. `Done all 4? Press <b>Done</b> below. I'll be standing right here. Obviously.`
+2. `All 4 done? Press <b>Done</b>. I'll know if you're lying. I won't, but still.`
+3. `Finished? Press <b>Done</b> below. The button doesn't bite. I might.`
+4. `Done with all 4? Press <b>Done</b>. I've got nowhere else to be.`
+
+Thanks line after Done (posted once, on the pressed message):
+
+1. `✅ {mention}, you're on the list. Welcome in. Tea's on the left. 🍵`
+2. `✅ {mention}, checked, stamped, approved. Don't make me regret it.`
+3. `✅ {mention}, you're officially in. I'll stop staring now. Mostly.`
+4. `✅ {mention}, all 4 steps? Look at you. Welcome in.`
+
+Welcome back:
+
+1. `👋 {mention}, back already? Don't worry, I remember your face.`
+2. `👋 {mention}, couldn't stay away, huh. Your spot was still warm.`
+3. `👋 {mention}, look who's back. I never took you off the list. Emotionally.`
+4. `👋 {mention}, welcome back. Same door, same RaisBobo, same tea.`
+
+Reminder:
+
+1. `📋 {mention}, you're on the list, but there's no tick next to your name. Even my do'ppi is confused. 4 steps, Done button below.`
+2. `⏰ {mention}, two days at the door. The tea has gone cold twice. 4 steps, then Done.`
+3. `🕶 {mention}, I've been holding this door for 48 hours. My arm is tired. 4 steps, Done below.`
+4. `📋 {mention}, the list has your name and a very sad empty box. 4 steps, Done fixes it.`
+
+Goodbye (`{name}` is the escaped first name, plain text, no mention):
+
+1. `🚪 {name} has left the building. The tea is still warm. We'll pretend we're fine.`
+2. `🕯 {name} walked out. I held the door, as always. Nobody holds the door for me.`
+3. `📋 {name} is off the list. I crossed it out slowly, for dramatic effect.`
+4. `🥀 {name} left UzSU Germany. The do'ppi stays on, but my heart is off duty for five minutes.`
+
+Popup, someone else presses (alert):
+
+1. `Nice try. This button has someone else's name on it.`
+2. `Not your button. I'm watching.`
+3. `This one's reserved. Get your own welcome.`
+4. `Hands off. That's somebody else's door.`
+
+Popup, already done:
+
+1. `You're already in. The door doesn't open wider.`
+2. `Already done. Pressing harder won't make it more done.`
+3. `You're in. Relax.`
+4. `Still in. Still welcome. Still not opening twice.`
+
+Popup, out-of-date button (one line): `This button is out of date.`
+
+`/pending`, not an administrator:
+
+1. `Staff only. Nice do'ppi though.`
+2. `That list is for admins. You're not on that list.`
+3. `Staff only. I don't make the rules. I just enforce them, smugly.`
+
+`/pending`, nobody pending:
+
+1. `Nobody's waiting at the door. Suspiciously quiet.`
+2. `Everyone's done. I'm almost disappointed.`
+3. `Zero pending. Even the tea is bored.`
+
+`/pending` header: `Not done yet: {count}`; overflow line: `and {count} more`.
+
+Arrival, posted once in the member group when RaisBobo is added: `👴 Evening. RaisBobo now minds the door and Do'ppi Doorman has retired. Carry on, I'm watching.`
+
+Wachter farewell: `🚪 Wachter just left the building. Didn't greet anyone on the way out either. Consistent to the end.`
+
+Wrong door, posted in any other group RaisBobo is added to, right before it leaves: `🚪 Wrong door. I only work one club. Bye.`
+
+Link previews are off for every message.
+
 ## Configuration (env, validated with zod at startup)
 
 `BOT_TOKEN`, `ANTHROPIC_API_KEY`, at least one Linear key (`LINEAR_API_KEY`,
@@ -496,7 +713,10 @@ spaces, at least 20 characters), `NOTION_SYNC_HOUR` (default 3),
 `MAIL_WATCH_HOURS` (at most four Berlin hours, default `7,18`), `GITHUB_TOKEN`
 and `GITHUB_REPOS` (both or neither, at most 20 repositories), `HEALTH_URLS`
 (at most 10 https URLs), `HEALTH_FILES` (at most 10 `<absolute path>@<max age
-in hours>` entries). When `config/mailboxes.json` exists, every
+in hours>` entries). Door: `MEMBER_GROUP_CHAT_ID` (unset turns the door off),
+`LINK_FORM`, `LINK_NOTION`, `LINK_INFOCOM_TEAM`, `LINK_OPERATIONS_TEAM`,
+`LINK_INFOCOM_CONTENT`, `LINK_IT_TEAM` (https URLs, required with the door),
+`REMINDER_HOURS` (0 to 720, default 0), `WACHTER_USER_ID`, `OBSERVER_USER_IDS`. When `config/mailboxes.json` exists, every
 `MAIL_PASSWORD_<LABEL>` variable it names must also be set. Config errors name
 the rule, never the value.
 

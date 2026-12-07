@@ -1,0 +1,174 @@
+import { afterAll, beforeEach, describe, expect, it } from 'vitest';
+import { createHarness, GROUP_ID, HOUR, join, memberOf, MINUTE, press, START_TIME, testPrisma, TG, usingPrisma, type Harness } from '../helpers/doorHarness';
+import { specThanks } from '../helpers/doorSpec';
+import { groupCallback } from '../helpers/telegram';
+
+let h: Harness;
+beforeEach(async () => {
+  h = await createHarness();
+});
+afterAll(async () => {
+  if (usingPrisma()) await testPrisma().$disconnect();
+});
+
+describe('the Done button', () => {
+  it('edits the welcome in place to the thanks line, without buttons, and posts nothing new', async () => {
+    const welcome = await join(h, TG.amina);
+    const sentBefore = h.tg.callsOf('sendMessage').length;
+
+    await h.send(groupCallback(TG.amina, GROUP_ID, 'done:7001', welcome.messageId));
+
+    const edit = h.tg.callsOf('editMessageText').at(-1)!;
+    expect(edit.payload.chat_id).toBe(GROUP_ID);
+    expect(edit.payload.message_id).toBe(welcome.messageId);
+    expect(edit.payload.parse_mode).toBe('HTML');
+    expect(edit.payload.link_preview_options).toEqual({ is_disabled: true });
+    const now = h.tg.message(GROUP_ID, welcome.messageId);
+    expect(now.html).toBe(specThanks('@aminak'));
+    expect(now.buttons).toEqual([]);
+    expect(h.tg.callsOf('sendMessage')).toHaveLength(sentBefore);
+    expect(h.tg.answers).toEqual([{ text: undefined, alert: false }]);
+  });
+
+  it('records done_at', async () => {
+    const welcome = await join(h, TG.amina);
+    h.now.value = new Date(START_TIME.getTime() + 5 * MINUTE);
+
+    await press(h, TG.amina, welcome);
+
+    expect((await memberOf(h, TG.amina)).doneAt).toEqual(new Date(START_TIME.getTime() + 5 * MINUTE));
+  });
+
+  it('thanks a person with no username by a tg://user mention', async () => {
+    const welcome = await join(h, TG.hidden);
+
+    await press(h, TG.hidden, welcome);
+
+    expect(h.tg.message(GROUP_ID, welcome.messageId).html).toBe(specThanks('<a href="tg://user?id=7998">Hidden</a>'));
+  });
+
+  it('refuses anyone else with an alert and changes nothing', async () => {
+    const welcome = await join(h, TG.amina);
+    h.tg.reset();
+
+    await press(h, TG.bek, welcome);
+
+    expect(h.tg.answers).toEqual([
+      { text: "Nice try. This button has someone else's name on it.", alert: true },
+    ]);
+    expect(h.tg.callsOf('editMessageText')).toHaveLength(0);
+    expect(h.tg.message(GROUP_ID, welcome.messageId).buttons).toHaveLength(1);
+    expect((await memberOf(h, TG.amina)).doneAt).toBeNull();
+  });
+
+  it('refuses the group administrator too', async () => {
+    const welcome = await join(h, TG.amina);
+
+    await press(h, TG.admin, welcome);
+
+    expect(h.tg.answers.at(-1)?.alert).toBe(true);
+    expect((await memberOf(h, TG.amina)).doneAt).toBeNull();
+  });
+
+  it('answers a second press with a short toast and changes nothing', async () => {
+    const welcome = await join(h, TG.amina);
+    await press(h, TG.amina, welcome);
+    const doneAt = (await memberOf(h, TG.amina)).doneAt;
+    h.tg.reset();
+
+    await h.send(groupCallback(TG.amina, GROUP_ID, 'done:7001', welcome.messageId));
+
+    expect(h.tg.answers).toEqual([{ text: "You're already in. The door doesn't open wider.", alert: false }]);
+    expect(h.tg.callsOf('editMessageText')).toHaveLength(0);
+    expect(h.tg.callsOf('sendMessage')).toHaveLength(0);
+    expect((await memberOf(h, TG.amina)).doneAt).toEqual(doneAt);
+  });
+
+  it('counts two presses at the same moment as one Done', async () => {
+    const welcome = await join(h, TG.amina);
+
+    await Promise.all([press(h, TG.amina, welcome), press(h, TG.amina, welcome)]);
+
+    expect(h.tg.callsOf('editMessageText')).toHaveLength(1);
+    expect(h.tg.answers.map((a) => a.text)).toEqual([undefined, "You're already in. The door doesn't open wider."]);
+  });
+
+  it('answers a button that belongs to nobody the bot knows with an out-of-date toast', async () => {
+    await h.send(groupCallback(TG.amina, GROUP_ID, 'done:7001', 4321));
+
+    expect(h.tg.answers).toEqual([{ text: 'This button is out of date.', alert: false }]);
+    expect(h.tg.callsOf('editMessageText')).toHaveLength(0);
+  });
+
+  it('shows the thanks line at the next press when the first edit failed', async () => {
+    const welcome = await join(h, TG.amina);
+    h.tg.failNext('editMessageText', 500, 'Internal Server Error');
+    await press(h, TG.amina, welcome);
+    expect(h.tg.message(GROUP_ID, welcome.messageId).buttons).not.toEqual([]);
+
+    await press(h, TG.amina, welcome);
+
+    const now = h.tg.message(GROUP_ID, welcome.messageId);
+    expect(now.html).toBe(specThanks('@aminak'));
+    expect(now.buttons).toEqual([]);
+  });
+
+  it('still counts as done when the welcome can no longer be edited', async () => {
+    const welcome = await join(h, TG.amina);
+    h.tg.markGone(GROUP_ID, welcome.messageId);
+
+    await press(h, TG.amina, welcome);
+
+    expect((await memberOf(h, TG.amina)).doneAt).not.toBeNull();
+    expect(h.logs.join('')).toContain('thanks_edit_failed');
+  });
+});
+
+describe('the thanks line', () => {
+  it('is deleted 48 hours after the Done press, and not before', async () => {
+    const welcome = await join(h, TG.amina);
+    await press(h, TG.amina, welcome);
+
+    await h.advance(48 * HOUR - MINUTE);
+    expect(h.tg.isDeleted(GROUP_ID, welcome.messageId)).toBe(false);
+
+    await h.advance(MINUTE);
+    expect(h.tg.isDeleted(GROUP_ID, welcome.messageId)).toBe(true);
+  });
+
+  it('counts the 48 hours from the press, not from the join', async () => {
+    const welcome = await join(h, TG.amina);
+    await h.advance(10 * HOUR);
+    await press(h, TG.amina, welcome);
+
+    await h.advance(47 * HOUR);
+    expect(h.tg.isDeleted(GROUP_ID, welcome.messageId)).toBe(false);
+
+    await h.advance(HOUR);
+    expect(h.tg.isDeleted(GROUP_ID, welcome.messageId)).toBe(true);
+  });
+
+  it('is logged and ignored when it cannot be deleted, and not tried again', async () => {
+    const welcome = await join(h, TG.amina);
+    await press(h, TG.amina, welcome);
+    h.tg.failNext('deleteMessage', 400, "Bad Request: message can't be deleted");
+
+    await h.advance(48 * HOUR);
+    await h.advance(HOUR);
+
+    expect(h.logs.join('')).toContain('delete_failed');
+    expect(h.tg.calls.filter((c) => c.method === 'deleteMessage')).toHaveLength(1);
+    expect(await h.store.dueDeletions(new Date('2100-01-01'))).toEqual([]);
+  });
+
+  it('is deleted after a restart, because the due time is stored', async () => {
+    const welcome = await join(h, TG.amina);
+    await press(h, TG.amina, welcome);
+
+    const restarted = await createHarness({ store: h.store, clock: h.now });
+    await restarted.advance(48 * HOUR);
+
+    const deleted = restarted.tg.callsOf('deleteMessage').map((c) => c.payload.message_id);
+    expect(deleted).toEqual([welcome.messageId]);
+  });
+});
