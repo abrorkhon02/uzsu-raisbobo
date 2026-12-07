@@ -82,6 +82,8 @@ export interface App {
   shutdown: () => Promise<void>;
   /** The mail access rule; null when mail is not configured. */
   mailAccess: MailAccess | null;
+  /** The access rule: people.json plus live Superheroes membership. */
+  access: Access;
 }
 
 export function createApp(options: AppOptions): App {
@@ -193,5 +195,5 @@ export function createApp(options: AppOptions): App {
     if (interrupted > 0) logger.info({ event: 'actions_interrupted', count: interrupted }, 'stranded actions interrupted');
   };
 
-  return { bot, actions, recover, sweep, conversationCount: () => assistant.conversationCount, idle, shutdown, mailAccess: mail?.access ?? null };
+  return { bot, actions, recover, sweep, conversationCount: () => assistant.conversationCount, idle, shutdown, mailAccess: mail?.access ?? null, access };
 }

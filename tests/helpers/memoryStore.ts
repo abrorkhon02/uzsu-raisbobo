@@ -1,5 +1,5 @@
 import type { MailWatchState } from '../../src/mail/types';
-import type { ActionLogEntry, KnowledgePage, NewPendingAction, PendingAction, Store, UsageEntry } from '../../src/store/types';
+import type { ActionLogEntry, ApplicationCursor, KnowledgePage, NewPendingAction, PendingAction, Store, UsageEntry } from '../../src/store/types';
 
 /** In-memory Store with the same rules as the database. */
 export class MemoryStore implements Store {
@@ -179,4 +179,14 @@ export class MemoryStore implements Store {
     return Promise.resolve();
   }
 
+  applicationCursor: ApplicationCursor | null = null;
+
+  getApplicationCursor(): Promise<ApplicationCursor | null> {
+    return Promise.resolve(this.applicationCursor ? { ...this.applicationCursor } : null);
+  }
+
+  setApplicationCursor(cursor: ApplicationCursor): Promise<void> {
+    this.applicationCursor = { ...cursor };
+    return Promise.resolve();
+  }
 }

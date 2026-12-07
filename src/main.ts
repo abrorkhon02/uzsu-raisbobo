@@ -15,6 +15,9 @@ import { ImapMailClient } from './mail/client';
 import { loadMailboxes, mailboxPassword, MAILBOXES_PATH, type Mailbox } from './mail/config';
 import type { MailClient } from './mail/types';
 import { MAIL_WATCH_INTERVAL_MS, runMailWatchTick } from './mail/watch';
+import { APPLICATION_ALERT_INTERVAL_MS, runApplicationAlertsTick } from './applications/alerts';
+import { PrismaApplicationReader } from './applications/reader';
+import { loadApplicationRoutes } from './applications/routes';
 import { anthropicModelClient } from './model/client';
 import { HttpNotionClient } from './notion/http';
 import { KNOWLEDGE_SYNC_INTERVAL_MS, runKnowledgeStartup, runKnowledgeTick } from './notion/sync';
@@ -33,6 +36,8 @@ async function main(): Promise<void> {
   // A missing mailboxes file turns mail off; a malformed one stops the start.
   const mailboxes = loadMailboxes(MAILBOXES_PATH, { people, env: process.env });
   const logger = createLogger(env.LOG_LEVEL);
+  // A missing routes file turns application alerts off; a malformed one stops the start.
+  const applicationRoutes = loadApplicationRoutes({ people });
 
   // No query or parameter logging. Errors surface as exceptions and are
   // logged by class and code.
@@ -149,6 +154,29 @@ async function main(): Promise<void> {
         });
   // The knowledge sync runs at most once per Berlin date, claimed in the
   // database; the startup run only fills an empty table.
+  // Application alerts need both the Verify read connection and the routes file.
+  const alertsOff =
+    env.VERIFY_DATABASE_URL === undefined ? 'no_database_url' : applicationRoutes === null ? 'no_routes_file' : null;
+  const applicationReader =
+    alertsOff === null && env.VERIFY_DATABASE_URL !== undefined ? PrismaApplicationReader.connect(env.VERIFY_DATABASE_URL) : null;
+  const sendAlert = async (chatId: number, text: string): Promise<void> => {
+    for (const part of splitMessage(text)) {
+      await app.bot.api.sendMessage(chatId, part, { link_preview_options: { is_disabled: true } });
+    }
+  };
+  const applicationTick = (): Promise<void> =>
+    applicationReader === null || applicationRoutes === null
+      ? Promise.resolve()
+      : runApplicationAlertsTick({
+          reader: applicationReader,
+          store,
+          routes: applicationRoutes,
+          access: app.access,
+          send: sendAlert,
+          clock: systemClock,
+          logger,
+          ...(env.VERIFY_ADMIN_BASE_URL === undefined ? {} : { adminBaseUrl: env.VERIFY_ADMIN_BASE_URL }),
+        });
   const knowledgeTick = (): Promise<boolean> =>
     notion === null
       ? Promise.resolve(false)
@@ -195,6 +223,13 @@ async function main(): Promise<void> {
       ? (): void => {}
       : scheduleEvery(logger, 'knowledge_sync', KNOWLEDGE_SYNC_INTERVAL_MS, knowledgeTick, { runNow: true });
 
+  const stopApplications =
+    applicationReader === null
+      ? (): void => {}
+      : scheduleEvery(logger, 'application_alerts', APPLICATION_ALERT_INTERVAL_MS, applicationTick, { runNow: true });
+  if (alertsOff !== null) logger.info({ event: 'application_alerts_off', reason: alertsOff }, 'application alerts off');
+  else logger.info({ event: 'application_alerts_on', routes: applicationRoutes?.length ?? 0 }, 'application alerts on');
+
   let stopping = false;
   const shutdown = (signal: string) => {
     if (stopping) return;
@@ -204,11 +239,12 @@ async function main(): Promise<void> {
     stopBrief();
     stopKnowledge();
     stopMail();
+    stopApplications();
     void app
       .shutdown()
       .catch((error: unknown) => logError(logger, error, 'shutdown_failed'))
       .finally(() => {
-        void prisma.$disconnect().finally(() => process.exit(0));
+        void Promise.all([prisma.$disconnect(), applicationReader?.disconnect()]).finally(() => process.exit(0));
       });
   };
   process.once('SIGINT', () => shutdown('SIGINT'));

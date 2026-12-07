@@ -132,6 +132,38 @@ Set each password in `.env` under the name its `passwordEnv` gives, for example 
 
 With mail configured, the bot reads each mailbox twice a day (`MAIL_WATCH_HOURS`, default 07:00 and 18:00 Berlin), summarises new mail privately to the readers, posts a non-confidential mailbox's summary to its group topic, and adds a MAIL section to the morning brief for the mailboxes the access rule returns for `BRIEF_TELEGRAM_ID`. A mailbox with no eligible reader and no group topic is skipped: envelopes are listed and the cursor moves, but no body is fetched and no model call is made. First run after a new mailbox is added reads the last 24 hours.
 
+### Application alerts
+
+Alerts about new team applications are off until both `VERIFY_DATABASE_URL` and `config/application-routes.json` exist. The file is server-only: gitignored, excluded from the release `rsync`, and edited in place. The committed `config/application-routes.example.json` shows the format.
+
+```sh
+sudo -u raisbobo -i
+cd ~/app
+cp config/application-routes.example.json config/application-routes.json
+chmod 600 config/application-routes.json
+# edit: one entry per branch and team
+```
+
+Each entry names `branch` (`germany` or `uk`), `team` (`leadership`, `operations`, `infocom`, `finance_cooperation` or `it`) and `telegramIds`, the people who are alerted. Each id must be in `config/people.json`, and a branch and team may appear once. A branch and team with no entry gets no alert.
+
+The bot reads the Verify database through a read-only role limited to the columns it uses. On the Verify database host, as a superuser:
+
+```sql
+CREATE ROLE raisbobo_reader LOGIN PASSWORD '<set on server>';
+GRANT CONNECT ON DATABASE <verify db> TO raisbobo_reader;
+GRANT USAGE ON SCHEMA public TO raisbobo_reader;
+GRANT SELECT (id, reference, branch, team, position, city, "fullName", "hoursPerWeek", "createdAt") ON "ApplicationSubmission" TO raisbobo_reader;
+```
+
+The role has no access to the contact, motivation, portfolio or CV columns. Then set, in `.env`:
+
+```sh
+VERIFY_DATABASE_URL=postgresql://raisbobo_reader:<password>@127.0.0.1:5432/<verify db>?schema=public
+VERIFY_ADMIN_BASE_URL=https://verify.studentsunion.uz
+```
+
+`VERIFY_ADMIN_BASE_URL` is optional; with it, each alert ends with `<base>/applications`, the admin applications list, where the reference can be searched. Restart the bot (`pm2 restart uzsu-raisbobo`). The first run records the newest existing application and sends nothing; only applications created afterwards alert. A malformed routes file or a recipient missing from `people.json` stops the start with the entry index and the rule, never a value.
+
 ## 2. Release
 
 On the workstation, from the repository, for a tagged commit:
@@ -148,12 +180,13 @@ rsync -rlptv --delete \
   --exclude config/people.json \
   --exclude config/knowledge.md \
   --exclude config/mailboxes.json \
+  --exclude config/application-routes.json \
   /tmp/raisbobo-release/ <host>:/home/raisbobo/app
 ```
 
 Notes on the `rsync` call:
 
-- `--delete` removes files that left the repository. The excludes protect the server-only `.env`, `config/people.json`, `config/knowledge.md`, `config/mailboxes.json` and the build output. Write each exclude without a trailing slash.
+- `--delete` removes files that left the repository. The excludes protect the server-only `.env`, `config/people.json`, `config/knowledge.md`, `config/mailboxes.json`, `config/application-routes.json` and the build output. Write each exclude without a trailing slash.
 - rsync from macOS keeps the local uid. Fix ownership afterwards:
 
 ```sh

@@ -1,0 +1,5 @@
+[
+  { "branch": "germany", "team": "it", "telegramIds": [100000001] },
+  { "branch": "germany", "team": "operations", "telegramIds": [100000001, 100000002] },
+  { "branch": "uk", "team": "infocom", "telegramIds": [100000002] }
+]

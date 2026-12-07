@@ -1,6 +1,12 @@
 import type { MailWatchState } from '../mail/types';
 import type { TokenCounts } from '../model/cost';
 
+/** The last Verify application already handled by the alert job. */
+export interface ApplicationCursor {
+  lastCreatedAt: Date;
+  lastId: string;
+}
+
 export type PendingKind = 'set_due_date' | 'set_state' | 'assign' | 'add_comment' | 'create_issue';
 
 /**
@@ -125,4 +131,7 @@ export interface Store {
   getMailCursor(label: string): Promise<MailWatchState | null>;
   /** Stores the read position and stall count after a mailbox run. */
   setMailCursor(label: string, state: MailWatchState): Promise<void>;
+  /** The read position of the application alerts; null before the first run. */
+  getApplicationCursor(): Promise<ApplicationCursor | null>;
+  setApplicationCursor(cursor: ApplicationCursor): Promise<void>;
 }

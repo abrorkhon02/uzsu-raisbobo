@@ -8,3 +8,4 @@ coverage/
 config/people.json
 config/knowledge.md
 config/mailboxes.json
+config/application-routes.json

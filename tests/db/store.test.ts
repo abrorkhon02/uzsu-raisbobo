@@ -246,6 +246,17 @@ describe('PrismaStore job runs, mail cursors and knowledge pages', () => {
     expect(await store.getMailCursor('HR')).toBeNull();
   });
 
+  it('round-trips the application cursor and replaces it on update', async () => {
+    expect(await store.getApplicationCursor()).toBeNull();
+    const first = { lastCreatedAt: new Date('2026-12-07T09:01:02.345Z'), lastId: '0b9d4a0e-0000-4000-8000-000000000001' };
+    await store.setApplicationCursor(first);
+    expect(await store.getApplicationCursor()).toEqual(first);
+
+    const second = { lastCreatedAt: new Date('2026-12-07T09:05:00.000Z'), lastId: '0b9d4a0e-0000-4000-8000-000000000002' };
+    await store.setApplicationCursor(second);
+    expect(await store.getApplicationCursor()).toEqual(second);
+  });
+
   it('round-trips a knowledge page', async () => {
     const page = {
       id: 'p1',

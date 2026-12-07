@@ -1,6 +1,6 @@
 import type { Prisma, PrismaClient } from '@prisma/client';
 import type { MailWatchState } from '../mail/types';
-import type { ActionLogEntry, KnowledgePage, NewPendingAction, PendingAction, PendingKind, Store, UsageEntry } from './types';
+import type { ActionLogEntry, ApplicationCursor, KnowledgePage, NewPendingAction, PendingAction, PendingKind, Store, UsageEntry } from './types';
 
 type PendingRow = Prisma.PendingActionGetPayload<object>;
 
@@ -235,7 +235,21 @@ export class PrismaStore implements Store {
     });
   }
 
+  async getApplicationCursor(): Promise<ApplicationCursor | null> {
+    const row = await this.prisma.applicationCursor.findUnique({ where: { key: APPLICATION_CURSOR_KEY } });
+    return row === null ? null : { lastCreatedAt: row.lastCreatedAt, lastId: row.lastId };
+  }
+
+  async setApplicationCursor(cursor: ApplicationCursor): Promise<void> {
+    await this.prisma.applicationCursor.upsert({
+      where: { key: APPLICATION_CURSOR_KEY },
+      create: { key: APPLICATION_CURSOR_KEY, ...cursor },
+      update: { ...cursor },
+    });
+  }
 }
+
+const APPLICATION_CURSOR_KEY = 'verify_applications';
 
 /** Prisma's code for a violated unique constraint. */
 function isUniqueConflict(error: unknown): boolean {

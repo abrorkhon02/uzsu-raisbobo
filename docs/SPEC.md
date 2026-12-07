@@ -448,6 +448,42 @@ over 2 days`. Counts only. A mailbox that cannot be read shows `HR: could not be
 read` and does not stop the rest. When mail is off, or no mailbox names the
 recipient, the section is absent.
 
+## Application alerts
+
+A new team application in the Verify database alerts the routed team lead in
+a private chat. Off unless `VERIFY_DATABASE_URL` is set and
+`config/application-routes.json` exists; startup logs `application_alerts_off`
+with a reason code (`no_database_url` or `no_routes_file`), or
+`application_alerts_on` with the route count.
+
+- Routes: `[{ "branch", "team", "telegramIds" }]`, server-only and gitignored.
+  Branch and team keys come from the Verify taxonomy
+  (`src/applications/taxonomy.ts`, copied from
+  `libs/shared/applications.taxonomy.ts` of the Verify repository); each
+  telegramId must be a person in `people.json`; branch plus team is unique.
+  A branch and team without a route gets no alert.
+- Read: a second Prisma client on `VERIFY_DATABASE_URL`, `$queryRaw`-style
+  statements that select `id`, `reference`, `branch`, `team`, `position`,
+  `city`, `fullName`, `hoursPerWeek` and `createdAt`, nothing else. The role
+  holds a column-level grant for exactly these columns.
+- Job: every 5 minutes (`scheduleEvery`, first tick at startup). The cursor
+  `(createdAt, id)` is stored in `application_cursors`. The first run records
+  the newest existing application and sends nothing. Each tick reads at most 50
+  rows after the cursor, oldest first.
+- Per application, each routed recipient goes through the one access rule
+  (`Access.status`: `people.json` plus live Superheroes membership). `allowed`
+  receives the message in the private chat, `denied` is skipped, and `unknown`
+  stops the tick before that application with the cursor unmoved, so the next
+  tick retries it. A 403 (the person never started the bot) is counted and not
+  retried. The cursor moves to the application after its sends.
+- Message, plain text: `New application: <position>, <team>, <branch>`, then
+  `<fullName>, <city>, <hours> h/week` (the stored value `3-5 hours` loses its
+  trailing `hours`), `Ref <reference>`, and `<VERIFY_ADMIN_BASE_URL>/applications`
+  when that variable is set. Fields pass through `singleLine`, the whole text
+  through `textBlock`. Nothing else of the application is read.
+- Logs carry counts and the reference of a failed send; never a name or other
+  applicant field. The model is never called.
+
 ## Configuration (env, validated with zod at startup)
 
 `BOT_TOKEN`, `ANTHROPIC_API_KEY`, at least one Linear key (`LINEAR_API_KEY`,

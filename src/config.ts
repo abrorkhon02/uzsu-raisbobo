@@ -26,6 +26,8 @@ const NOTION_TOKEN_RULE = 'must be a Notion token without spaces';
 const NOTION_HOUR_RULE = 'must be a whole number from 0 to 23';
 const MAIL_HOUR_RULE = 'must be a whole number from 0 to 23';
 const MAIL_HOUR_LIST_RULE = 'must list at most 4 whole hours from 0 to 23';
+const VERIFY_DATABASE_URL_RULE = 'must be a postgresql:// URL without spaces';
+const VERIFY_ADMIN_URL_RULE = 'must be an http:// or https:// URL without spaces';
 const GITHUB_TOKEN_RULE = 'must be a GitHub token without spaces';
 const REPO_RULE = 'must be an owner/repo entry';
 const REPO_LIST_RULE = 'must list at most 20 owner/repo entries';
@@ -180,6 +182,10 @@ export const envSchema = z.object({
     )
     .optional()
     .default([7, 18]),
+  /** Read-only connection to the Verify database; unset turns application alerts off. */
+  VERIFY_DATABASE_URL: z.string().regex(/^postgres(ql)?:\/\/\S+$/, VERIFY_DATABASE_URL_RULE).optional(),
+  /** Base URL of the Verify web app, for the link in an application alert. */
+  VERIFY_ADMIN_BASE_URL: z.string().regex(/^https?:\/\/\S+$/, VERIFY_ADMIN_URL_RULE).optional(),
   GITHUB_TOKEN: z.string().regex(/^\S{20,}$/, GITHUB_TOKEN_RULE).optional(),
   /** Repositories read by the brief, each as owner/repo. */
   GITHUB_REPOS: z

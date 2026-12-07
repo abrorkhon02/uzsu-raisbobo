@@ -20,6 +20,9 @@
 // - MailCursor: the read position of one mailbox: its UIDVALIDITY and the
 //   last UID already summarised, and how many runs in a row stalled there.
 //   Holds no mail content.
+// - ApplicationCursor: the read position of the Verify application table: the
+//   creation time and id of the last application already handled. Holds no
+//   application content.
 
 generator client {
   provider = "prisma-client-js"
@@ -112,6 +115,14 @@ model MailCursor {
   stalledRuns Int    @default(0) @map("stalled_runs")
 
   @@map("mail_cursors")
+}
+
+model ApplicationCursor {
+  key           String   @id @db.VarChar(32)
+  lastCreatedAt DateTime @map("last_created_at") @db.Timestamptz(3)
+  lastId        String   @map("last_id") @db.VarChar(64)
+
+  @@map("application_cursors")
 }
 
 model UsageRecord {
