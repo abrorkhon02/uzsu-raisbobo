@@ -20,7 +20,7 @@ import type { MailClient } from './mail/types';
 import type { ModelClient } from './model/client';
 import { systemBlocks } from './model/prompt';
 import type { People } from './people';
-import { createReminders, DEFAULT_DONE_STATE_NAME, DEFAULT_REMINDER_HOUR, type Reminders, type RemindersOptions } from './reminders/app';
+import { createReminders, type Reminders, type RemindersOptions } from './reminders/app';
 import { ActionService } from './services/actions';
 import type { Store } from './store/types';
 import { randomPick, realSleep, type Pick, type Sleep } from './text';
@@ -67,7 +67,7 @@ export interface AppOptions {
   /** Builds the read-only client of one mailbox; present with mailboxes. */
   mailClientFor?: (mailbox: Mailbox) => MailClient;
   /** The Goose takeover (reminders, notices, boards); absent when config/departments.json is. */
-  reminders?: { departments: RemindersOptions['departments']; doneStateName?: string; reminderHour?: number };
+  reminders?: RemindersOptions;
 }
 
 export interface App {
@@ -170,8 +170,8 @@ export function createApp(options: AppOptions): App {
         clock,
         api: bot.api,
         departments: options.reminders.departments,
-        doneStateName: options.reminders.doneStateName ?? DEFAULT_DONE_STATE_NAME,
-        reminderHour: options.reminders.reminderHour ?? DEFAULT_REMINDER_HOUR,
+        doneStateName: options.reminders.doneStateName,
+        reminderHour: options.reminders.reminderHour,
       })
     : null;
 

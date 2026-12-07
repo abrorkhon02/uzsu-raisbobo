@@ -7,10 +7,8 @@ import {
   berlinMinutesOfDay,
   daysBetween,
   formatDueDate,
-  isIsoDate,
   berlinTime,
   isQuietHour,
-  isRunDue,
   reminderKindFor,
 } from '../../../src/reminders/dates';
 
@@ -46,14 +44,6 @@ describe('calendar arithmetic', () => {
     expect(addDays('2026-10-31', 1)).toBe('2026-11-01');
     expect(addDays('2026-03-01', -1)).toBe('2026-02-28');
     expect(addDays('2028-03-01', -1)).toBe('2028-02-29');
-  });
-
-  it('recognises only real calendar dates', () => {
-    expect(isIsoDate('2026-10-28')).toBe(true);
-    expect(isIsoDate('2026-02-30')).toBe(false);
-    expect(isIsoDate('2026-13-01')).toBe(false);
-    expect(isIsoDate('28.10.2026')).toBe(false);
-    expect(isIsoDate(20261028)).toBe(false);
   });
 });
 
@@ -141,34 +131,6 @@ describe('formatDueDate', () => {
     expect(formatDueDate('2026-10-28')).toBe('Wed 28 Oct');
     expect(formatDueDate('2026-03-01')).toBe('Sun 1 Mar');
     expect(formatDueDate('2028-02-29')).toBe('Tue 29 Feb');
-  });
-});
-
-describe('isRunDue', () => {
-  const winter = (hhmm: string) => new Date(`2026-11-10T${hhmm}:00Z`); // CET: 08:00Z is 09:00 in Berlin
-
-  it('is not due before the reminder hour in Berlin', () => {
-    expect(isRunDue(winter('07:59'), 9, null)).toBe(false);
-  });
-
-  it('is due from the reminder hour on when no run has completed', () => {
-    expect(isRunDue(winter('08:00'), 9, null)).toBe(true);
-    expect(isRunDue(winter('17:30'), 9, '2026-11-09')).toBe(true);
-  });
-
-  it('is not due again once today has completed', () => {
-    expect(isRunDue(winter('08:00'), 9, '2026-11-10')).toBe(false);
-    expect(isRunDue(winter('21:00'), 9, '2026-11-10')).toBe(false);
-  });
-
-  it('follows summer time: 09:00 in Berlin is 07:00 UTC', () => {
-    expect(isRunDue(new Date('2026-07-15T06:59:00Z'), 9, null)).toBe(false);
-    expect(isRunDue(new Date('2026-07-15T07:00:00Z'), 9, null)).toBe(true);
-  });
-
-  it('uses the configured hour', () => {
-    expect(isRunDue(winter('08:59'), 10, null)).toBe(false);
-    expect(isRunDue(winter('09:00'), 10, null)).toBe(true);
   });
 });
 

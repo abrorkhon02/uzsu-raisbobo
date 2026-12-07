@@ -14,7 +14,8 @@ import { isOpen, listAssigned, snapshotOf } from './issues';
 import { reminderKeyboard } from './keyboards';
 import { endExpiredPause, isPaused, mentionOf } from './pauses';
 import { pingPrivately } from './pings';
-import { loadRoster, type RosterMember } from './roster';
+import type { Member } from './members';
+import { loadRoster } from './roster';
 
 export interface NewTaskServiceOptions {
   store: Store;
@@ -24,8 +25,8 @@ export interface NewTaskServiceOptions {
   logger: Logger;
   clock: Clock;
   doneStateName: string;
-  /** Where announcements go; without it nothing is posted and nobody is seeded. */
-  departments: DepartmentsConfig | null;
+  /** Where announcements go. */
+  departments: DepartmentsConfig;
   /** Keeps track of the messages posted, so that old ones are removed. */
   honks: HonkService;
 }
@@ -73,8 +74,8 @@ export class NewTaskService {
     const roster = await loadRoster({ store, people, logger });
     summary.failures += roster.failures;
     for (const member of roster.members) {
-      const department = departments ? departmentOf(departments, member.entry.linearEmail) : undefined;
-      if (!department || !departments) {
+      const department = departmentOf(departments, member.entry.linearEmail);
+      if (!department) {
         summary.noDepartment += 1;
         continue;
       }
@@ -92,7 +93,7 @@ export class NewTaskService {
   }
 
   private async pollPerson(
-    member: RosterMember,
+    member: Member,
     department: DepartmentEntry,
     chatId: number,
     quiet: boolean,
@@ -123,7 +124,8 @@ export class NewTaskService {
 
     const seen = await store.seenIssueIds(person.id);
     // An issue that left the person (reassigned, closed) is forgotten, so coming back counts as new.
-    await store.pruneSeen(person.id, mine.map((issue) => issue.id));
+    // An empty answer for a person with seen rows is not trusted (user deactivated, removed from a workspace, key lost team access): nothing is forgotten, or every task would be announced again when the list returns.
+    if (mine.length > 0 || seen.size === 0) await store.pruneSeen(person.id, mine.map((issue) => issue.id));
     for (const issue of mine) {
       if (seen.has(issue.id)) continue;
       if (!isOpen(issue, doneStateName)) {
@@ -140,7 +142,7 @@ export class NewTaskService {
   }
 
   private async announce(
-    member: RosterMember,
+    member: Member,
     department: DepartmentEntry,
     chatId: number,
     issue: LinearIssue,

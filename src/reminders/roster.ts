@@ -1,16 +1,10 @@
 import { logError, type Logger } from '../logger';
-import type { People, Person } from '../people';
+import type { People } from '../people';
 import type { Store } from '../store/types';
-import type { PersonRecord } from './types';
-
-/** A person of config/people.json with their stored reminder state. */
-export interface RosterMember {
-  person: PersonRecord;
-  entry: Person;
-}
+import { memberOf, type Member } from './members';
 
 export interface Roster {
-  members: RosterMember[];
+  members: Member[];
   /** Entries whose stored state could not be read; tried again at the next run. */
   failures: number;
 }
@@ -24,7 +18,7 @@ export async function loadRoster(deps: { store: Store; people: People; logger: L
   const roster: Roster = { members: [], failures: 0 };
   for (const entry of deps.people.all) {
     try {
-      roster.members.push({ person: await deps.store.ensurePerson(entry.linearEmail), entry });
+      roster.members.push(await memberOf(deps.store, entry));
     } catch (error) {
       logError(deps.logger, error, 'roster_person_failed');
       roster.failures += 1;

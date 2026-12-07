@@ -14,7 +14,7 @@ import { HTML_OPTIONS } from './html';
 import { firstName, isOpen, isRemoved, snapshotOf } from './issues';
 import { DONE_PREFIX, GOT_IT_PREFIX, SNOOZE_PREFIX, STOP_PREFIX } from './keyboards';
 import { dismissPing } from './pings';
-import type { Member } from './members';
+import { memberByEmail, memberOf, type Member } from './members';
 import type { IssueSnapshot } from './types';
 
 export interface ActionOptions {
@@ -25,7 +25,7 @@ export interface ActionOptions {
   doneStateName: string;
   clock: Clock;
   /** The department group, where reminders are posted. */
-  departments: DepartmentsConfig | null;
+  departments: DepartmentsConfig;
 }
 
 interface Target {
@@ -46,21 +46,25 @@ export function actionsComposer(options: ActionOptions): Composer<BotContext> {
   // Two presses of Done on one issue must not both write to Linear.
   const lock = new KeyedLock();
 
+  // Every press is answered, so the button never spins: when a handler throws (a store failure, for example) and has not answered, a generic toast does.
+  composer.on('callback_query', async (ctx, next) => {
+    try {
+      await next();
+    } catch (error) {
+      logError(logger, error, 'reminder_press_failed');
+      await ctx.answerCallbackQuery({ text: copy.toast.failed }).catch(() => undefined);
+    }
+  });
+
   /** Reminders live in the department group and in private chats; a press anywhere else is stale. */
   async function target(ctx: BotContext): Promise<Target | null> {
     const message = ctx.callbackQuery?.message;
     const isPrivate = message?.chat.type === 'private';
-    if (!message || !(isPrivate || message.chat.id === departments?.chatId)) {
+    if (!message || !(isPrivate || message.chat.id === departments.chatId)) {
       await ctx.answerCallbackQuery({ text: copy.toast.stale });
       return null;
     }
     return { chatId: message.chat.id, messageId: message.message_id, isPrivate };
-  }
-
-  /** The stored state and the people-file entry of the person with this Linear email, or null when the file does not list them. */
-  async function memberByEmail(email: string): Promise<Member | null> {
-    const entry = people.byEmail(email);
-    return entry ? { person: await store.ensurePerson(entry.linearEmail), entry } : null;
   }
 
   /**
@@ -112,7 +116,7 @@ export function actionsComposer(options: ActionOptions): Composer<BotContext> {
       await ctx.answerCallbackQuery({ text: copy.toast.issueGone });
       return;
     }
-    const owner = issue.assigneeEmail ? await memberByEmail(issue.assigneeEmail) : null;
+    const owner = issue.assigneeEmail ? await memberByEmail(store, people, issue.assigneeEmail) : null;
     if (!(await allowOwner(ctx, owner, issue.assigneeName))) return;
     if (!owner) return;
 
@@ -171,10 +175,10 @@ export function actionsComposer(options: ActionOptions): Composer<BotContext> {
     let owner: Member | null = null;
     if (where.isPrivate) {
       const entry = people.byTelegramId(where.chatId);
-      owner = entry ? { person: await store.ensurePerson(entry.linearEmail), entry } : null;
+      owner = entry ? await memberOf(store, entry) : null;
     } else {
       const record = await store.findMessageOwner(where.chatId, where.messageId);
-      owner = record ? await memberByEmail(record.email) : null;
+      owner = record ? await memberByEmail(store, people, record.email) : null;
     }
     if (!owner) {
       await ctx.answerCallbackQuery({ text: copy.toast.stale });

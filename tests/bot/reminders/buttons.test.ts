@@ -1,4 +1,4 @@
-import { afterAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   createHarness,
   GROUP,
@@ -243,5 +243,19 @@ describe('Done and Stop for this task in the new layout', () => {
     await press(h, TG.amina, message, `d:${qid('i1')}`);
     expect(h.linear.writes.map((w) => w.kind)).toEqual(['state', 'comment']);
     expect(h.tg.message(message.chatId, message.messageId).buttons).toEqual([]);
+  });
+});
+
+describe('a press while the store fails', () => {
+  it.each(['d', 'g', 'z', 'm'])('is still answered for the %s button', async (code) => {
+    const message = await reminded();
+    vi.spyOn(h.store, 'ensurePerson').mockRejectedValue(new Error('database down'));
+    vi.spyOn(h.store, 'findMessageOwner').mockRejectedValue(new Error('database down'));
+
+    await press(h, TG.amina, message, `${code}:${qid('i1')}`);
+
+    expect(h.tg.callsOf('answerCallbackQuery')).toHaveLength(1);
+    expect(h.tg.answers[0]!.text).toBe('Something went wrong. Nothing was changed. Please try again later.');
+    expect(h.linear.writes).toEqual([]);
   });
 });

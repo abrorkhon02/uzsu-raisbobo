@@ -211,6 +211,7 @@ export const toast = {
   only: (firstName: string): string => truncate(`Only ${firstName} can do this.`, TOAST_MAX),
   issueGone: 'This task could not be found in Linear. Nothing was changed.',
   linearFailed: 'Linear did not answer. Nothing was changed. Please try again later.',
+  failed: 'Something went wrong. Nothing was changed. Please try again later.',
   stopped: 'Reminders are off for this task.',
   acknowledged: 'Noted.',
   snoozed: 'You will be reminded tomorrow.',

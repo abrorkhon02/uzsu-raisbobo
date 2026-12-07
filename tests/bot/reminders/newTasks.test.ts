@@ -94,10 +94,15 @@ describe('the first poll', () => {
     // Her Linear account appears together with a task she already has: it is recorded silently, not announced.
     h.linear.addUser({ id: LINEAR_IDS.dilnoza, name: 'Dilnoza Saidova', email: 'dilnoza@example.org' });
     h.linear.setIssue(makeIssue({ id: 'd1', identifier: 'FIN-1', assigneeId: LINEAR_IDS.dilnoza }));
-    h.now.value = new Date(h.now.value.getTime() + 11 * 60 * 1000);
+    h.now.value = new Date(h.now.value.getTime() + 5 * 60 * 1000);
     await h.app.newTasks.run();
     expect(h.tg.textsIn(GROUP.chatId, GROUP.financeTopic)).toEqual([]);
     expect((await h.store.findPersonByEmail('dilnoza@example.org'))!.seededAt).not.toBeNull();
+
+    // One poll interval later her task is still known as seen, not announced as new.
+    h.now.value = new Date(h.now.value.getTime() + 5 * 60 * 1000);
+    await h.app.newTasks.run();
+    expect(h.tg.textsIn(GROUP.chatId, GROUP.financeTopic)).toEqual([]);
   });
 
   it('announces the first task of a person who had none when seeded', async () => {
@@ -202,6 +207,20 @@ describe('a new assignment', () => {
     await h.app.poll();
     expect(mentioning('Amina')).toHaveLength(2);
     expect(mentioning('Bekzod')).toHaveLength(1);
+  });
+
+  it('keeps what was seen through an empty but successful answer, so the tasks are not announced again when they return', async () => {
+    await seeded();
+    const kept = [...h.linear.issues.values()];
+    h.linear.issues.clear();
+    await h.app.poll();
+    expect(h.tg.callsOf('sendMessage')).toEqual([]);
+    const amina = (await h.store.findPersonByEmail('amina.karimova@example.org'))!;
+    expect((await h.store.seenIssueIds(amina.id)).size).toBe(2);
+
+    for (const issue of kept) h.linear.issues.set(issue.id, issue);
+    await h.app.poll();
+    expect(h.tg.callsOf('sendMessage')).toEqual([]);
   });
 
   it('does not announce a task that is already in the done state or finished', async () => {

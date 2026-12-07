@@ -132,7 +132,16 @@ chmod 600 config/departments.json
 2. Copy `config/departments.json` to RaisBobo, with `chatId` set to `GROUP_CHAT_ID`, and make RaisBobo an administrator of the group with the two rights above.
 3. Release RaisBobo (section 2). `npx prisma migrate deploy` creates the tables of this takeover in the RaisBobo database.
 4. Start or restart RaisBobo (section 3). Its first poll records every person's current tasks silently (seeding), so nobody gets a flood of "new task" notices, and posts and pins the boards. Today's reminder run starts at once if the reminder hour has passed.
-   The Goose's state is not imported: its sent reminders, mutes and snoozes stay in its own database. RaisBobo therefore sends today's reminders again if the Goose's run had gone out before the cutover, and a task that someone had stopped or marked done in the Goose is reminded again under RaisBobo. Cut over right after the Goose's daily run (or set `REMINDER_HOUR` to a later hour for the first day) and tell the people concerned.
+   The Goose's state is not imported: its sent reminders, mutes and snoozes stay in its own database. A task that someone had stopped or marked done in the Goose is reminded again under RaisBobo, and tell the people concerned. RaisBobo's startup catch-up sends the day's reminders when the reminder hour has passed and no finished run exists for that Berlin date, so a cutover after the Goose's daily run would send that day's reminders a second time. Avoid this in one of two ways:
+   - Stop the Goose, then cut over before the reminder hour (`REMINDER_HOUR`, default 9, Berlin time), so RaisBobo sends the day's reminders and the Goose never does.
+   - If cutting over after the reminder hour, insert a finished run row for today's Berlin date before the first start of RaisBobo (replace the date, format `YYYY-MM-DD`; the key is `reminders:` plus that date):
+
+     ```sql
+     INSERT INTO job_runs (key, status, claimed_at, finished_at)
+     VALUES ('reminders:2026-12-08', 'finished', now(), now());
+     ```
+
+     RaisBobo then waits for the next day's run.
 5. Check one board, one reminder and one button press with the people concerned. The Goose's old boards and messages stay in the topics; delete them by hand once.
 6. Keep the Goose's data (`uzsu_task_reminder`); it is never read by RaisBobo. Do not restart the Goose.
 

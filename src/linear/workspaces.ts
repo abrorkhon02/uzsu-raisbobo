@@ -50,7 +50,7 @@ export class WorkspaceLinearClient implements LinearClient {
   /** Case-insensitive label lookup: a WORKSPACE: prefix may be typed in any case. */
   private readonly byLabelLower = new Map<string, WorkspaceEntry>();
   private readonly now: () => number;
-  private readonly assigneeCache = new Map<string, { at: number; user: LinearUser | null }>();
+  private readonly assigneeCache = new Map<string, { at: number; user: LinearUser }>();
   private teamIndex: { at: number; entries: TeamEntry[] } | null = null;
 
   constructor(workspaces: readonly WorkspaceEntry[], options: WorkspaceLinearOptions = {}) {
@@ -259,7 +259,8 @@ export class WorkspaceLinearClient implements LinearClient {
     const cached = this.assigneeCache.get(key);
     if (cached && this.now() - cached.at < CACHE_TTL_MS) return cached.user;
     const user = await workspace.client.findUserByEmail(email);
-    this.assigneeCache.set(key, { at: this.now(), user });
+    // Only found users are cached: a user Linear does not know yet must be looked up again at the next call.
+    if (user !== null) this.assigneeCache.set(key, { at: this.now(), user });
     return user;
   }
 }

@@ -15,7 +15,8 @@ import { isOpen, listAssigned, snapshotOf } from './issues';
 import { reminderKeyboard } from './keyboards';
 import { endExpiredPause, isPaused, mentionOf } from './pauses';
 import { pingPrivately } from './pings';
-import { loadRoster, type RosterMember } from './roster';
+import type { Member } from './members';
+import { loadRoster } from './roster';
 import type { ReminderKind } from './types';
 
 /** After a run with failures, the next attempt waits at least this long. */
@@ -71,7 +72,7 @@ export interface ReminderServiceOptions {
   doneStateName: string;
   reminderHour: number;
   /** Where reminders go; without it nothing can be posted and every person is left out. */
-  departments: DepartmentsConfig | null;
+  departments: DepartmentsConfig;
   /** Keeps track of the messages posted, so that old ones are removed. */
   honks: HonkService;
 }
@@ -151,8 +152,8 @@ export class ReminderService {
     const roster = await loadRoster({ store, people, logger });
     summary.failures += roster.failures;
     for (const member of roster.members) {
-      const department = departments ? departmentOf(departments, member.entry.linearEmail) : undefined;
-      if (!department || !departments) {
+      const department = departmentOf(departments, member.entry.linearEmail);
+      if (!department) {
         summary.noDepartment += 1;
         continue;
       }
@@ -176,7 +177,7 @@ export class ReminderService {
   }
 
   private async remindPerson(
-    member: RosterMember,
+    member: Member,
     department: DepartmentEntry,
     chatId: number,
     today: string,
@@ -231,7 +232,7 @@ export class ReminderService {
   }
 
   private async remind(
-    member: RosterMember,
+    member: Member,
     department: DepartmentEntry,
     chatId: number,
     issue: LinearIssue,

@@ -13,7 +13,7 @@ export const NOTICE_LIFETIME_MS = 20 * 1000;
 export interface PauseDeps {
   store: Store;
   api: Pick<Api, 'sendMessage' | 'deleteMessage'>;
-  departments: DepartmentsConfig | null;
+  departments: DepartmentsConfig;
   logger: Logger;
 }
 
@@ -35,8 +35,8 @@ export function mentionOf(entry: Person): string {
  * stands. Returns the topic the line went to, or null when there is none.
  */
 export async function postInTopic(deps: PauseDeps, entry: Person, text: string): Promise<number | null> {
-  const department = deps.departments ? departmentOf(deps.departments, entry.linearEmail) : undefined;
-  if (!deps.departments || !department) return null;
+  const department = departmentOf(deps.departments, entry.linearEmail);
+  if (!department) return null;
   const chatId = deps.departments.chatId;
   try {
     const sent = await deps.api.sendMessage(chatId, text, { ...HTML_OPTIONS, message_thread_id: department.topicId, disable_notification: true });

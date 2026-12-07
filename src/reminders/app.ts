@@ -18,11 +18,6 @@ import { privateComposer } from './private';
 import { syncCommands } from './profile';
 import { ReminderService } from './reminders';
 
-/** The default Berlin hour of the daily reminder run. */
-export const DEFAULT_REMINDER_HOUR = 9;
-/** The default name of the state the Done button moves a task to. */
-export const DEFAULT_DONE_STATE_NAME = 'In Review';
-
 export interface RemindersOptions {
   /** The department topics of the Superheroes group (config/departments.json). */
   departments: DepartmentsConfig;

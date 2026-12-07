@@ -23,7 +23,7 @@ export interface MemberCommandOptions {
   doneStateName: string;
   reminderHour: number;
   /** Where the pause and resume posts go; without it nothing is posted. */
-  departments: DepartmentsConfig | null;
+  departments: DepartmentsConfig;
 }
 
 /** The answer to /pause or /resume, and the topic the lasting ⏸ or ▶️ line went to (null when none was posted). */

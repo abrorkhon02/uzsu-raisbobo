@@ -43,17 +43,6 @@ function utcMidnight(date: IsoDate): number {
   return time;
 }
 
-/** True for a well-formed, real calendar date. */
-export function isIsoDate(value: unknown): value is IsoDate {
-  if (typeof value !== 'string') return false;
-  try {
-    utcMidnight(value);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 /** Whole calendar days from `from` to `to`; negative when `to` is earlier. */
@@ -103,16 +92,6 @@ export function berlinInstant(date: IsoDate, hour: number): Date {
 export function formatDayMonth(date: IsoDate): string {
   const time = new Date(utcMidnight(date));
   return `${time.getUTCDate()} ${MONTHS[time.getUTCMonth()]}`;
-}
-
-/**
- * Whether the daily run is owed at `now`: the reminder hour of the Berlin
- * day has begun and no run has completed on that Berlin day yet. The same
- * test serves the regular start and the catch-up after a restart.
- */
-export function isRunDue(now: Date, reminderHour: number, lastCompleted: IsoDate | null): boolean {
-  if (berlinMinutesOfDay(now) < reminderHour * 60) return false;
-  return lastCompleted === null || lastCompleted < berlinDate(now);
 }
 
 /** New-task messages are held from 22:00 until 08:00 Berlin time. */

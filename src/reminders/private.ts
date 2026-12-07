@@ -20,7 +20,7 @@ export interface PrivateOptions {
   doneStateName: string;
   reminderHour: number;
   /** Where the pause and resume posts go; without it nothing is posted. */
-  departments: DepartmentsConfig | null;
+  departments: DepartmentsConfig;
 }
 
 /**

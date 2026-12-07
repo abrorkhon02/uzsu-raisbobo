@@ -101,7 +101,7 @@ export class HttpLinearClient implements LinearClient {
   async getIssue(idOrIdentifier: string): Promise<LinearIssue | null> {
     try {
       const data = await this.request<{ issue?: unknown }>(
-        `query Issue($id: String!) { issue(id: $id) { ${ISSUE_FIELDS} description trashed archivedAt } }`,
+        `query Issue($id: String!) { issue(id: $id) { ${ISSUE_FIELDS} description } }`,
         { id: idOrIdentifier },
       );
       const node = asObject(data.issue);
