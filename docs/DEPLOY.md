@@ -132,6 +132,7 @@ chmod 600 config/departments.json
 2. Copy `config/departments.json` to RaisBobo, with `chatId` set to `GROUP_CHAT_ID`, and make RaisBobo an administrator of the group with the two rights above.
 3. Release RaisBobo (section 2). `npx prisma migrate deploy` creates the tables of this takeover in the RaisBobo database.
 4. Start or restart RaisBobo (section 3). Its first poll records every person's current tasks silently (seeding), so nobody gets a flood of "new task" notices, and posts and pins the boards. Today's reminder run starts at once if the reminder hour has passed.
+   The Goose's state is not imported: its sent reminders, mutes and snoozes stay in its own database. RaisBobo therefore sends today's reminders again if the Goose's run had gone out before the cutover, and a task that someone had stopped or marked done in the Goose is reminded again under RaisBobo. Cut over right after the Goose's daily run (or set `REMINDER_HOUR` to a later hour for the first day) and tell the people concerned.
 5. Check one board, one reminder and one button press with the people concerned. The Goose's old boards and messages stay in the topics; delete them by hand once.
 6. Keep the Goose's data (`uzsu_task_reminder`); it is never read by RaisBobo. Do not restart the Goose.
 
@@ -340,7 +341,7 @@ A `FAIL` on the migrations line means `npx prisma migrate deploy` has not run fo
 
 ## 4. Backups
 
-The database holds no conversation content, no mail content and nothing that cannot be rebuilt: the usage rows feed the monthly budget, the action log is an audit trail. A daily `pg_dump --dbname=raisbobo` into a mode-600 file, with the same rotation as the sibling bots, is enough. Losing the usage rows of the current month only resets the budget guard; the Anthropic workspace limit still holds. Losing `mail_cursors` only makes the next mail run read the last 24 hours again, and a slot already sent stays claimed in `job_runs`.
+The database holds no conversation content, no mail content and nothing that cannot be rebuilt: the usage rows feed the monthly budget, the action log is an audit trail. A daily `pg_dump --dbname=raisbobo` into a mode-600 file, with the same rotation as the sibling bots, is enough. Losing the usage rows of the current month only resets the budget guard; the Anthropic workspace limit still holds. Losing `mail_cursors` only makes the next mail run read the last 24 hours again, and a slot already sent stays claimed in `job_runs`. The reminder tables are state too: losing `sent_reminders` or `issue_mutes` makes reminders that already went out, and tasks people stopped or finished, come back.
 
 ## 5. Telegram setup
 

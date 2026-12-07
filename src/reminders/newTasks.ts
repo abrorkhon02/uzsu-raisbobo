@@ -43,6 +43,8 @@ export interface NewTaskSummary {
   noPing: number;
   /** People whose existing issues were recorded silently. */
   seeded: number;
+  /** People Linear does not know yet, left unseeded until their account exists. */
+  unresolved: number;
   announced: number;
   /** New tasks kept for later because of the quiet hours. */
   held: number;
@@ -67,7 +69,7 @@ export class NewTaskService {
     const { store, people, logger, clock, departments } = this.options;
     const now = clock();
     const quiet = isQuietHour(now);
-    const summary: NewTaskSummary = { people: 0, noDepartment: 0, paused: 0, pinged: 0, noPing: 0, seeded: 0, announced: 0, held: 0, failures: 0 };
+    const summary: NewTaskSummary = { people: 0, noDepartment: 0, paused: 0, pinged: 0, noPing: 0, seeded: 0, unresolved: 0, announced: 0, held: 0, failures: 0 };
     const roster = await loadRoster({ store, people, logger });
     summary.failures += roster.failures;
     for (const member of roster.members) {
@@ -102,6 +104,12 @@ export class NewTaskService {
     const mine = await listAssigned(linear, person.email);
 
     if (!person.seededAt) {
+      // A person Linear does not know has no tasks to record yet. Seeding them now would announce
+      // every task they already have as new on the day their account appears, so wait for it.
+      if ((await linear.findUserByEmail(person.email)) === null) {
+        summary.unresolved += 1;
+        return;
+      }
       await store.seedSeen(person.id, mine.map((issue) => issue.id), clock());
       summary.seeded += 1;
       return;

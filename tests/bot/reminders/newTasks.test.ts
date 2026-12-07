@@ -85,6 +85,21 @@ describe('the first poll', () => {
     expect(texts[0]).toContain('OPS-3 Fresh for Amina');
   });
 
+  it('waits for a person whom Linear does not know yet, so their existing tasks are not announced as new later', async () => {
+    h.linear.users.splice(h.linear.users.findIndex((u) => u.id === LINEAR_IDS.dilnoza), 1);
+    expect(await h.app.newTasks.run()).toMatchObject({ unresolved: 1, failures: 0 });
+    const dilnoza = (await h.store.findPersonByEmail('dilnoza@example.org'))!;
+    expect(dilnoza.seededAt).toBeNull();
+
+    // Her Linear account appears together with a task she already has: it is recorded silently, not announced.
+    h.linear.addUser({ id: LINEAR_IDS.dilnoza, name: 'Dilnoza Saidova', email: 'dilnoza@example.org' });
+    h.linear.setIssue(makeIssue({ id: 'd1', identifier: 'FIN-1', assigneeId: LINEAR_IDS.dilnoza }));
+    h.now.value = new Date(h.now.value.getTime() + 11 * 60 * 1000);
+    await h.app.newTasks.run();
+    expect(h.tg.textsIn(GROUP.chatId, GROUP.financeTopic)).toEqual([]);
+    expect((await h.store.findPersonByEmail('dilnoza@example.org'))!.seededAt).not.toBeNull();
+  });
+
   it('announces the first task of a person who had none when seeded', async () => {
     await h.app.poll();
     h.tg.reset();
