@@ -141,6 +141,11 @@ export class TelegramStub {
     this.gone.add(`${chatId}:${messageId}`);
   }
 
+  /** The next sent message gets an id above `id`; a second stub on a shared store (a restart) uses another range, so ids never collide. */
+  startMessageIdsAt(id: number): void {
+    this.nextMessageId = id;
+  }
+
   /** The next call of `method` fails before any answer, like a network error. */
   throwNext(method: string): void {
     this.throws.push(method);

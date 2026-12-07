@@ -78,7 +78,7 @@ describe('every honk is recorded', () => {
     expect(row).toMatchObject({
       chatId: GROUP.chatId,
       messageId: reminder.messageId,
-      issueId: 'i1',
+      issueId: qid('i1'),
       kind: 'DUE',
       identifier: 'OPS-1',
       title: 'Book the hall',
@@ -157,19 +157,19 @@ describe('replaced: only the newest honk stays', () => {
     issue({ dueDate: '2026-10-28' });
     await h.app.newTasks.run();
     const notice = h.tg.latestIn(GROUP.chatId, GROUP.opsTopic);
-    expect((await h.store.listAllLiveHonks()).find((honk) => honk.issueId === 'i1')?.kind).toBe('NEW_TASK');
+    expect((await h.store.listAllLiveHonks()).find((honk) => honk.issueId === qid('i1'))?.kind).toBe('NEW_TASK');
 
     const reminder = await remind();
 
     expect(groupDeletes()).toContain(notice.messageId);
-    expect((await h.store.listAllLiveHonks()).filter((honk) => honk.issueId === 'i1').map((honk) => honk.messageId)).toEqual([reminder.messageId]);
+    expect((await h.store.listAllLiveHonks()).filter((honk) => honk.issueId === qid('i1')).map((honk) => honk.messageId)).toEqual([reminder.messageId]);
   });
 
   it('a snoozed reminder replaces the live reminder before it', async () => {
     issue({ dueDate: '2026-10-31' });
     const before = await remind(); // the BEFORE reminder, still unhandled
     const amina = (await personOf(h, TG.amina));
-    await h.store.scheduleSnooze(amina.id, 'i1', '2026-10-29');
+    await h.store.scheduleSnooze(amina.id, qid('i1'), '2026-10-29');
     at('2026-10-29T08:00:00.000Z');
 
     const snoozed = await remind();
@@ -245,8 +245,8 @@ describe('closed in Linear: removed at the next poll', () => {
     issue();
     const message = await remind();
     // The list lacks the issue (for example a truncated page), the issue itself is still open and Amina's.
-    const original = h.linear.listAssignedOpenIssues.bind(h.linear);
-    h.linear.listAssignedOpenIssues = async (userId: string) => (await original(userId)).filter((i) => i.id !== 'i1');
+    const original = h.linear.listIssues.bind(h.linear);
+    h.linear.listIssues = async (query) => (await original(query)).filter((i) => i.id !== 'i1');
     await h.app.honks.sweep();
     expect(groupDeletes()).toEqual([]);
     expect(await stateOf(message)).toBe('live');
@@ -438,7 +438,7 @@ describe('at most one live honk for a person and a task', () => {
       chatId: GROUP.chatId,
       messageId: 5555,
       personId: await aminaId(),
-      issueId: 'i1',
+      issueId: qid('i1'),
       kind: 'DUE',
       identifier: 'OPS-1',
       title: 'Book the hall',
@@ -460,11 +460,11 @@ describe('at most one live honk for a person and a task', () => {
     issue({ id: 'i3', identifier: 'OPS-3', assigneeId: LINEAR_IDS.bek });
     const amina = await aminaId();
     const bek = (await personOf(h, TG.bek)).id;
-    await h.store.recordHonk({ ...base, messageId: 301, personId: amina, issueId: 'i1', postedAt: new Date('2026-10-27T08:00:00.000Z') });
-    await h.store.recordHonk({ ...base, messageId: 303, personId: amina, issueId: 'i1', postedAt: new Date('2026-10-29T08:00:00.000Z') });
-    await h.store.recordHonk({ ...base, messageId: 302, personId: amina, issueId: 'i1', postedAt: new Date('2026-10-28T08:00:00.000Z') });
-    await h.store.recordHonk({ ...base, messageId: 304, personId: amina, issueId: 'i2', postedAt: new Date('2026-10-27T08:00:00.000Z') });
-    await h.store.recordHonk({ ...base, messageId: 305, personId: bek, issueId: 'i3', postedAt: new Date('2026-10-27T08:00:00.000Z') });
+    await h.store.recordHonk({ ...base, messageId: 301, personId: amina, issueId: qid('i1'), postedAt: new Date('2026-10-27T08:00:00.000Z') });
+    await h.store.recordHonk({ ...base, messageId: 303, personId: amina, issueId: qid('i1'), postedAt: new Date('2026-10-29T08:00:00.000Z') });
+    await h.store.recordHonk({ ...base, messageId: 302, personId: amina, issueId: qid('i1'), postedAt: new Date('2026-10-28T08:00:00.000Z') });
+    await h.store.recordHonk({ ...base, messageId: 304, personId: amina, issueId: qid('i2'), postedAt: new Date('2026-10-27T08:00:00.000Z') });
+    await h.store.recordHonk({ ...base, messageId: 305, personId: bek, issueId: qid('i3'), postedAt: new Date('2026-10-27T08:00:00.000Z') });
 
     await h.app.honks.sweep();
 
@@ -476,7 +476,7 @@ describe('at most one live honk for a person and a task', () => {
     const base = {
       chatId: GROUP.chatId,
       personId: await aminaId(),
-      issueId: 'i1',
+      issueId: qid('i1'),
       kind: 'DUE' as const,
       identifier: 'OPS-1',
       title: 'Book the hall',
@@ -496,7 +496,7 @@ describe('at most one live honk for a person and a task', () => {
     const base = {
       chatId: GROUP.chatId,
       personId: await aminaId(),
-      issueId: 'i1',
+      issueId: qid('i1'),
       kind: 'DUE' as const,
       identifier: 'OPS-1',
       title: 'Book the hall',

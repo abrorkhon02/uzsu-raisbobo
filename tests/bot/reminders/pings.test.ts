@@ -119,7 +119,7 @@ describe('the private ping after a group reminder', () => {
     // One attempt only; nothing retried.
     expect(h.tg.calls.filter((c) => c.method === 'sendMessage' && c.payload.chat_id === TG.amina.id)).toHaveLength(1);
     const amina = (await personOf(h, TG.amina));
-    expect((await h.store.findLatestReminder(amina.id, 'i1'))?.sentAt).not.toBeNull();
+    expect((await h.store.findLatestReminder(amina.id, qid('i1')))?.sentAt).not.toBeNull();
   });
 
   it('that fails for another reason does not release the claim or fail the run either', async () => {

@@ -111,7 +111,7 @@ describe('while paused', () => {
     assign({ id: 'a1', identifier: 'OPS-1', title: 'Amina task', dueDate: TODAY });
     assign({ id: 'b1', identifier: 'OPS-2', title: 'Bek task', dueDate: TODAY }, LINEAR_IDS.bek);
     const amina = (await h.store.findPersonByEmail('amina.karimova@example.org'))!;
-    await h.store.scheduleSnooze(amina.id, 'a1', TODAY);
+    await h.store.scheduleSnooze(amina.id, qid('a1'), TODAY);
 
     const summary = await h.app.reminders.run();
 

@@ -62,6 +62,9 @@ export const DEPARTMENTS_CONFIG = {
   ],
 };
 
+/** Stubs made so far; each one numbers its messages from its own range. */
+let stubs = 0;
+
 async function makeStore(): Promise<Store> {
   if (!usingPrisma()) return new MemoryStore();
   const prisma = testPrisma();
@@ -136,6 +139,7 @@ export async function createHarness(options: HarnessOptions = {}): Promise<Harne
   const now = { value: options.now ?? NINE_BERLIN };
   const tg = new TelegramStub();
   tg.allowHtml = true;
+  tg.startMessageIdsAt(5000 + 1000 * (stubs += 1));
   const sleeps: number[] = [];
   const departments = parseDepartments(options.departments ?? DEPARTMENTS_CONFIG);
   const client = new WorkspaceLinearClient(
