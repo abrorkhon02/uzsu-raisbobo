@@ -333,7 +333,7 @@ deep - Ask with more thinking (slower)
 
 ### Member chat door (replaces Do'ppi Doorman)
 
-RaisBobo greets new members of the UzSU Germany member chat, takes their Done button, sends the optional reminder and tidies up, as Do'ppi Doorman did. It is off until `MEMBER_GROUP_CHAT_ID` is set.
+RaisBobo greets new members of the UzSU Germany member chat, takes their Done button, sends the 48 hour reminder and tidies up, as Do'ppi Doorman did. It is off until `MEMBER_GROUP_CHAT_ID` is set.
 
 Environment variables (all in the server-side `.env`, see `.env.example`):
 
@@ -354,13 +354,16 @@ Cutover order (never both bots at once). Do the environment first: while `MEMBER
 1. Deploy the release (`prisma migrate deploy` creates `members` and `scheduled_deletions`). Do not restart yet.
 2. Copy the Doorman's `members` and `scheduled_deletions` tables into the RaisBobo database (same column names; for example `pg_dump --data-only --table=members --table=scheduled_deletions` from the Doorman's database, restored into `raisbobo`). This is the default step, not optional: without it, scheduled deletions never run and the buttons the Doorman posted answer "This button is out of date." and the people behind them are missing from `/pending`. Rows the Doorman writes after the copy and before step 4 are not carried over, so do the copy shortly before the restart.
 3. Set `MEMBER_GROUP_CHAT_ID`, the six links, `REMINDER_HOURS=48` (or leave it unset) and the optional ids in `.env`, then restart `uzsu-raisbobo`.
-4. Stop and remove the Doorman: `pm2 stop uzsu-welcome-bot` as the `welcomebot` user, then `pm2 delete uzsu-welcome-bot`, and remove it from the member chat so it cannot start again. Both bots in the member chat would greet every member twice.
+4. Stop the Doorman: `pm2 stop uzsu-welcome-bot` as the `welcomebot` user. Do not delete it yet, so it stays available for rollback. Both bots in the member chat would greet every member twice.
 5. Add RaisBobo to the member chat as an administrator with only "Delete messages" turned on. RaisBobo posts its arrival line once.
 6. Check with a real join: one welcome, the Done button edits it to a thanks line, `/pending` lists the person before Done.
+7. Only after the real-join check in step 6 passes: `pm2 delete uzsu-welcome-bot` and remove the Doorman from the member chat so it cannot start again.
 
 ### Rollback
 
 `pm2 stop uzsu-raisbobo`. Nothing else depends on the bot; the database can stay, and a later start continues where it stopped. Unanswered cards expire at the next sweep after the start.
+
+If the member chat door was cut over, also restart the Doorman (`pm2 start uzsu-welcome-bot` as the `welcomebot` user) and, if it was already deleted or removed, re-add it to the member chat and start it from its own directory. Never run both bots in the member chat at once.
 
 ## 6. Operating notes
 

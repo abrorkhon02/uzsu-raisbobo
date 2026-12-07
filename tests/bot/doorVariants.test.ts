@@ -42,9 +42,9 @@ describe('text rotation through the injected picker', () => {
 
   it('shows the thanks pick once, on the pressed reminder, with the welcome gone', async () => {
     let next = 0;
-    const h = await createHarness({ reminderHours: 24, pick: (variants) => variants[next++ % variants.length]! });
+    const h = await createHarness({ reminderHours: 48, pick: (variants) => variants[next++ % variants.length]! });
     const welcome = await join(h, TG.amina);
-    await h.advance(24 * HOUR);
+    await h.advance(48 * HOUR);
     const reminder = h.tg.latestShown(GROUP_ID);
     next = 1; // a single pick yields variant 2; a second pick would yield variant 3
 
@@ -67,10 +67,10 @@ describe('text rotation through the injected picker', () => {
   });
 
   it('uses variant 4 of the reminder', async () => {
-    const h = await createHarness({ reminderHours: 24, pick: nth(4) });
+    const h = await createHarness({ reminderHours: 48, pick: nth(4) });
     await join(h, TG.amina);
 
-    await h.advance(24 * HOUR);
+    await h.advance(48 * HOUR);
 
     expect(h.tg.latestShown(GROUP_ID).html).toBe('📋 @aminak, the list has your name and a very sad empty box. 4 steps, Done fixes it.');
   });

@@ -521,8 +521,10 @@ now RaisBobo's. Decision 150(a) is the basis.
   join request approval counts. Bots and observers are ignored.
 - First join, or a rejoin before Done: the welcome below with the person mentioned (`@username`, otherwise
   a `tg://user?id=` link with the first name) and one button `✅ Tayyor / Done`. A previous welcome and
-  reminder are deleted first. The row records the join and, when `REMINDER_HOURS` is above 0, the due time.
-- Rejoin after Done: one welcome-back line, deleted after 10 minutes. No full welcome.
+  reminder are deleted first. The row records the join and the reminder due time, 48 hours after the welcome.
+- Rejoin after Done: one welcome-back line, deleted after 10 minutes. No full welcome. If saving the rejoin
+  fails, the line is deleted again, so a retry never produces a second welcome back. A member who returns
+  after more than 90 days has no row any more (it is purged), so they get the full welcome.
 
 ### The Done button
 
@@ -538,7 +540,7 @@ now RaisBobo's. Decision 150(a) is the basis.
 
 ### Reminder
 
-- A member who has not pressed Done after that many hours gets one
+- A member who has not pressed Done 48 hours after the welcome gets one
   reminder, a reply to the welcome with the same button. At most one per join, counted from the latest
   welcome. A claim row in the database makes two sweeps send one. A transient failure (429, 5xx, no answer)
   releases the claim for the next sweep; a 4xx refusal is given up.

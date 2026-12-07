@@ -86,9 +86,9 @@ describe('a restart', () => {
 
 describe('every message', () => {
   it('is sent in HTML parse mode with link previews off', async () => {
-    const h = await createHarness({ reminderHours: 1 });
+    const h = await createHarness({ reminderHours: 48 });
     const welcome = await join(h, TG.amina);
-    await h.advance(HOUR);
+    await h.advance(48 * HOUR);
     await press(h, TG.amina, welcome);
     await leave(h, TG.amina);
     await h.send(chatMemberUpdate(GROUP_ID, TG.amina, 'left', 'member'));
@@ -106,10 +106,10 @@ describe('every message', () => {
 
 describe('logs', () => {
   it('carry event names and counts, and no names, ids or usernames', async () => {
-    const h = await createHarness({ reminderHours: 1 });
+    const h = await createHarness({ reminderHours: 48 });
     const person = user(5_123_456_789, 'Zaynabkhon', 'zaynab_unique');
     const welcome = await join(h, person);
-    await h.advance(HOUR);
+    await h.advance(48 * HOUR);
     await press(h, person, welcome);
     await h.advance(48 * HOUR);
     await leave(h, person);
@@ -117,7 +117,7 @@ describe('logs', () => {
     await h.send(privateText(TG.admin, '/pending'));
     h.tg.failNext('deleteMessage', 400, 'Bad Request: message to delete not found');
     await leave(h, person);
-    await h.advance(HOUR);
+    await h.advance(48 * HOUR);
 
     const logs = h.logs.join('');
     for (const event of ['member_joined', 'member_done', 'member_left', 'member_rejoined', 'sweep']) {

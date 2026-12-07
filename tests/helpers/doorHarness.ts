@@ -32,7 +32,7 @@ export interface DoorHarnessOptions {
   /** Reuse a store as it is, as after a restart; otherwise a fresh, empty one. */
   store?: Store;
   now?: Date;
-  /** Default 0: no reminder. */
+  /** Default 48, the value the reminder text promises. */
   reminderHours?: number;
   /** Reuse the clock of an earlier harness. */
   clock?: { value: Date };
@@ -53,7 +53,7 @@ export async function createHarness(options: DoorHarnessOptions = {}): Promise<H
     ...(options.pick ? { pick: options.pick } : {}),
     door: {
       memberChatId: MEMBER_GROUP_ID,
-      reminderHours: options.reminderHours ?? 0,
+      reminderHours: options.reminderHours ?? 48,
       links: TEST_LINKS,
       ...(options.wachterUserId === undefined ? {} : { wachterUserId: options.wachterUserId }),
       ...(options.observerUserIds === undefined ? {} : { observerUserIds: options.observerUserIds }),

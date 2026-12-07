@@ -45,6 +45,7 @@ describe('a welcome whose row cannot be saved', () => {
     const first = h.tg.callsOf('sendMessage');
     expect(first).toHaveLength(1);
     expect(h.tg.callsOf('deleteMessage')).toHaveLength(1);
+    expect(h.tg.isDeleted(GROUP_ID, first[0]!.messageId!)).toBe(true);
     expect(await h.store.findMember(TG.amina.id)).toBeNull();
 
     await h.send(newMembersMessage(GROUP_ID, [TG.amina]));

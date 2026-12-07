@@ -51,9 +51,9 @@ describe('a person leaves before Done', () => {
   });
 
   it('has the reminder deleted too', async () => {
-    const reminding = await createHarness({ reminderHours: 1 });
+    const reminding = await createHarness({ reminderHours: 48 });
     const welcome = await join(reminding, TG.amina);
-    await reminding.advance(HOUR);
+    await reminding.advance(48 * HOUR);
     const reminder = reminding.tg.latestShown(GROUP_ID);
 
     await leave(reminding, TG.amina);
@@ -115,6 +115,26 @@ describe('a person rejoins', () => {
     const member = await memberOf(h, TG.amina);
     expect(member.leftAt).toBeNull();
     expect(member.doneAt).not.toBeNull();
+  });
+
+  it('who had pressed Done and whose rejoin cannot be saved has the welcome-back line deleted, and the retry sends one', async () => {
+    const welcome = await join(h, TG.amina);
+    await press(h, TG.amina, welcome);
+    await leave(h, TG.amina);
+    const sentBefore = h.tg.callsOf('sendMessage').length;
+    h.failStore('saveMemberRejoin');
+
+    await h.send(chatMemberUpdate(GROUP_ID, TG.amina, 'left', 'member'));
+    const failedLine = h.tg.callsOf('sendMessage')[sentBefore]!.messageId!;
+    expect(h.tg.isDeleted(GROUP_ID, failedLine)).toBe(true);
+    expect((await memberOf(h, TG.amina)).leftAt).not.toBeNull();
+
+    await h.send(newMembersMessage(GROUP_ID, [TG.amina]));
+
+    const retryLine = h.tg.callsOf('sendMessage')[sentBefore + 1]!.messageId!;
+    expect(h.tg.isDeleted(GROUP_ID, retryLine)).toBe(false);
+    expect(h.tg.callsOf('sendMessage')).toHaveLength(sentBefore + 2);
+    expect((await memberOf(h, TG.amina)).leftAt).toBeNull();
   });
 
   it('who had pressed Done has the welcome-back line deleted after 10 minutes', async () => {
@@ -199,9 +219,9 @@ describe('a person rejoins', () => {
   });
 
   it('who had not pressed Done has the old reminder deleted as well', async () => {
-    const reminding = await createHarness({ reminderHours: 1 });
+    const reminding = await createHarness({ reminderHours: 48 });
     await join(reminding, TG.amina);
-    await reminding.advance(HOUR);
+    await reminding.advance(48 * HOUR);
     const reminder = reminding.tg.latestShown(GROUP_ID);
     reminding.tg.failNext('deleteMessage', 400, "Bad Request: message can't be deleted");
     reminding.tg.failNext('deleteMessage', 400, "Bad Request: message can't be deleted");

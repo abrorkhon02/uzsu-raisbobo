@@ -37,7 +37,6 @@ const HEALTH_URL_LIST_RULE = 'must list at most 10 https:// URLs';
 const HEALTH_FILE_RULE = 'must be an absolute path, then @, then the max age in whole hours';
 const HEALTH_FILE_LIST_RULE = 'must list at most 10 entries';
 
-/** Longest door reminder delay accepted: 30 days. */
 /** The door reminder text says 48 hours, so no other delay is accepted. */
 export const REMINDER_HOURS_VALUE = 48;
 const MEMBER_GROUP_RULE = 'must be a group chat id (a negative number such as -1001234567890)';

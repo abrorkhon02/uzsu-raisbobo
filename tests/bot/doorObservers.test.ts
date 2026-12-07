@@ -18,7 +18,7 @@ describe('an observer', () => {
   });
 
   it('gets nothing on rejoin and no reminder however long they stay', async () => {
-    const h = await createHarness({ observerUserIds: [TG.amina.id], reminderHours: 1 });
+    const h = await createHarness({ observerUserIds: [TG.amina.id], reminderHours: 48 });
 
     await h.send(chatMemberUpdate(GROUP_ID, TG.amina, 'left', 'member'));
     await h.send(chatMemberUpdate(GROUP_ID, TG.amina, 'member', 'left'));
@@ -41,7 +41,7 @@ describe('an observer', () => {
   });
 
   it('with a row from before gets no reminder, no leave handling and no /pending entry', async () => {
-    const before = await createHarness({ reminderHours: 24 });
+    const before = await createHarness({ reminderHours: 48 });
     const welcome = await join(before, TG.amina);
     const done = await join(before, TG.bek);
     await press(before, TG.bek, done);
@@ -50,10 +50,10 @@ describe('an observer', () => {
     const h = await createHarness({
       store: before.store,
       clock: before.now,
-      reminderHours: 24,
+      reminderHours: 48,
       observerUserIds: [TG.amina.id, TG.bek.id],
     });
-    await h.advance(25 * HOUR);
+    await h.advance(49 * HOUR);
     await leave(h, TG.amina);
     await leave(h, TG.bek);
     await h.send(privateText(TG.admin, '/pending'));
@@ -63,16 +63,17 @@ describe('an observer', () => {
     expect(h.tg.callsOf('sendMessage').find((c) => c.payload.chat_id === GROUP_ID)!.payload.reply_parameters).not.toMatchObject({
       message_id: welcome.messageId,
     });
-    expect(h.tg.callsOf('deleteMessage')).toHaveLength(0);
+    // Only Bek's thanks line, due 48 hours after his Done, is deleted; leaving removes nothing of Amina's.
+    expect(h.tg.callsOf('deleteMessage').map((c) => c.payload.message_id)).toEqual([done.messageId]);
     expect((await before.store.findMember(TG.amina.id))!.leftAt).toBeNull();
     expect(h.tg.lastTextTo(TG.admin.id)).toBe(['Not done yet: 1', '1. @dilnoza_s · 28.10.2026'].join('\n'));
   });
 
   it('does not change what other members get', async () => {
-    const h = await createHarness({ observerUserIds: [TG.amina.id], reminderHours: 24 });
+    const h = await createHarness({ observerUserIds: [TG.amina.id], reminderHours: 48 });
 
     const welcome = await join(h, TG.bek);
-    await h.advance(24 * HOUR);
+    await h.advance(48 * HOUR);
     expect(h.tg.messagesTo(GROUP_ID)).toHaveLength(2);
     await press(h, TG.bek, welcome);
     h.tg.reset();

@@ -95,8 +95,14 @@ export class DoorService {
 
       if (existing?.doneAt) {
         const sent = await sendHtml(this.api, groupChatId, this.options.pick(copy.welcomeBack)(copy.mention(person)));
+        try {
+          await this.store.saveMemberRejoin(user.id, user.first_name, username);
+        } catch (error) {
+          // Unsaved, the next join signal would send a second welcome back: take this line back.
+          await this.deleteMessage(sent.message_id);
+          throw error;
+        }
         await this.store.scheduleDeletion(sent.message_id, new Date(now.getTime() + WELCOME_BACK_LIFETIME_MS));
-        await this.store.saveMemberRejoin(user.id, user.first_name, username);
         logger.info({ event: 'member_rejoined' }, 'member rejoined');
         return;
       }
@@ -114,7 +120,7 @@ export class DoorService {
           ...person,
           joinedAt: now,
           welcomeMessageId: sent.message_id,
-          reminderDueAt: reminderHours > 0 ? new Date(now.getTime() + reminderHours * HOUR_MS) : null,
+          reminderDueAt: new Date(now.getTime() + reminderHours * HOUR_MS),
         });
       } catch (error) {
         // No row means no button handling and a duplicate on the next join signal: take the orphan back.
