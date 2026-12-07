@@ -31,7 +31,7 @@ describe('the door settings of parseEnv', () => {
   it('reads the member chat, the links and the defaults when the door is on', () => {
     expect(parseEnv(GOOD_ENV).door).toEqual({
       memberGroupChatId: -1009876543210,
-      reminderHours: 0,
+      reminderHours: 48,
       links: {
         form: LINKS.LINK_FORM,
         notion: LINKS.LINK_NOTION,
@@ -103,15 +103,18 @@ describe('the door settings of parseEnv', () => {
     },
   );
 
-  it('reads REMINDER_HOURS, defaults it to 0 and treats it as unset when empty', () => {
-    expect(parseEnv(GOOD_ENV).door?.reminderHours).toBe(0);
+  it('reads REMINDER_HOURS, defaults it to 48 and treats it as unset when empty', () => {
+    expect(parseEnv(GOOD_ENV).door?.reminderHours).toBe(48);
     expect(parseEnv({ ...GOOD_ENV, REMINDER_HOURS: '48' }).door?.reminderHours).toBe(48);
-    expect(parseEnv({ ...GOOD_ENV, REMINDER_HOURS: '720' }).REMINDER_HOURS).toBe(720);
-    expect(parseEnv({ ...GOOD_ENV, REMINDER_HOURS: '' }).REMINDER_HOURS).toBe(0);
+    expect(parseEnv({ ...GOOD_ENV, REMINDER_HOURS: '' }).REMINDER_HOURS).toBe(48);
   });
 
-  it.each(['-1', '1.5', 'a day', '721'])('rejects the reminder delay %s', (value) => {
+  it.each(['-1', '0', '1.5', 'a day', '1', '24', '720', '721'])('rejects the reminder delay %s', (value) => {
     expect(() => parseEnv({ ...GOOD_ENV, REMINDER_HOURS: value })).toThrow(/REMINDER_HOURS/);
+  });
+
+  it('explains that the reminder text is written for 48 hours', () => {
+    expect(() => parseEnv({ ...GOOD_ENV, REMINDER_HOURS: '24' })).toThrow(/REMINDER_HOURS.*48/);
   });
 
   it('never echoes a door value in its error', () => {

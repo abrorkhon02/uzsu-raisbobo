@@ -38,7 +38,8 @@ const HEALTH_FILE_RULE = 'must be an absolute path, then @, then the max age in 
 const HEALTH_FILE_LIST_RULE = 'must list at most 10 entries';
 
 /** Longest door reminder delay accepted: 30 days. */
-export const MAX_REMINDER_HOURS = 720;
+/** The door reminder text says 48 hours, so no other delay is accepted. */
+export const REMINDER_HOURS_VALUE = 48;
 const MEMBER_GROUP_RULE = 'must be a group chat id (a negative number such as -1001234567890)';
 const MEMBER_GROUP_SAME_RULE = 'must not be the same chat as GROUP_CHAT_ID';
 const LINK_RULE = 'must be an https:// URL without spaces, quotes or angle brackets';
@@ -202,13 +203,13 @@ export const envSchema = z.object({
     .default([7, 18]),
   /** The UzSU Germany member chat the door work happens in; unset turns the door features off. */
   MEMBER_GROUP_CHAT_ID: z.string().regex(/^-\d{5,}$/, MEMBER_GROUP_RULE).transform(Number).optional(),
-  /** Hours until the door reminder; 0 means none. */
+  /** Hours until the door reminder. The reminder text says 48 hours, so only 48 is accepted; unset means 48. */
   REMINDER_HOURS: z.coerce
-    .number({ error: 'must be a number' })
-    .int('must be a whole number')
-    .min(0, `must be between 0 and ${MAX_REMINDER_HOURS}`)
-    .max(MAX_REMINDER_HOURS, `must be between 0 and ${MAX_REMINDER_HOURS}`)
-    .default(0),
+    .number({ error: 'must be 48 (the reminder text is written for 48 hours); leave it unset to use 48' })
+    .refine((hours) => hours === REMINDER_HOURS_VALUE, {
+      message: 'must be 48 (the reminder text is written for 48 hours); leave it unset to use 48',
+    })
+    .default(REMINDER_HOURS_VALUE),
   /** The old Wachter bot; its departure from the member chat gets a farewell line. */
   WACHTER_USER_ID: z
     .string()

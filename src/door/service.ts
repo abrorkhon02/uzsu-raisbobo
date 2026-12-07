@@ -16,6 +16,8 @@ export const WELCOME_BACK_LIFETIME_MS = 10 * 60 * 1000;
 export const GOODBYE_LIFETIME_MS = 10 * 60 * 1000;
 /** A second departure signal for Wachter within this time counts as the same event. */
 export const FAREWELL_DEDUPE_MS = 60 * 1000;
+/** Rows of members who left are kept this long, then purged by the sweep. */
+export const MEMBER_RETENTION_MS = 90 * 24 * 60 * 60 * 1000;
 const HOUR_MS = 60 * 60 * 1000;
 
 export const DONE_PREFIX = 'done:';
@@ -107,12 +109,18 @@ export class DoorService {
         reply_markup: doneKeyboard(user.id),
       });
       const { reminderHours } = this.options;
-      await this.store.saveMemberJoin({
-        ...person,
-        joinedAt: now,
-        welcomeMessageId: sent.message_id,
-        reminderDueAt: reminderHours > 0 ? new Date(now.getTime() + reminderHours * HOUR_MS) : null,
-      });
+      try {
+        await this.store.saveMemberJoin({
+          ...person,
+          joinedAt: now,
+          welcomeMessageId: sent.message_id,
+          reminderDueAt: reminderHours > 0 ? new Date(now.getTime() + reminderHours * HOUR_MS) : null,
+        });
+      } catch (error) {
+        // No row means no button handling and a duplicate on the next join signal: take the orphan back.
+        await this.deleteMessage(sent.message_id);
+        throw error;
+      }
       logger.info({ event: existing ? 'member_rejoined_full' : 'member_joined' }, 'member joined');
     });
   }
@@ -233,10 +241,14 @@ export class DoorService {
     }
 
     for (const due of await this.store.dueDeletions(clock())) {
-      if (await this.deleteMessage(due.messageId)) counts.deleted += 1;
+      const outcome = await this.tryDelete(due.messageId);
+      if (outcome === 'ok') counts.deleted += 1;
       else counts.failures += 1;
-      await this.store.removeDeletion(due.messageId);
+      // A transient failure keeps the row, so the next sweep tries again.
+      if (outcome !== 'transient') await this.store.removeDeletion(due.messageId);
     }
+
+    await this.store.purgeLeftMembers(new Date(clock().getTime() - MEMBER_RETENTION_MS));
 
     if (counts.reminders > 0 || counts.deleted > 0 || counts.failures > 0) logger.info({ event: 'sweep', ...counts }, 'sweep');
     return counts;
@@ -244,13 +256,18 @@ export class DoorService {
 
   /** Deletes a message of the group. A failure is logged and ignored; returns whether it worked. */
   private async deleteMessage(messageId: number | null): Promise<boolean> {
-    if (messageId === null) return true;
+    return (await this.tryDelete(messageId)) === 'ok';
+  }
+
+  /** Deletes a message and says whether it worked, failed for good or may work later. */
+  private async tryDelete(messageId: number | null): Promise<'ok' | 'permanent' | 'transient'> {
+    if (messageId === null) return 'ok';
     try {
       await this.api.deleteMessage(this.options.groupChatId, messageId);
-      return true;
+      return 'ok';
     } catch (error) {
       logError(this.options.logger, error, 'delete_failed');
-      return false;
+      return isTransient(error) ? 'transient' : 'permanent';
     }
   }
 }

@@ -276,6 +276,17 @@ export class MemoryStore implements Store {
     return Promise.resolve(pending.map((m) => ({ ...m })));
   }
 
+  purgeLeftMembers(before: Date): Promise<number> {
+    let purged = 0;
+    for (const [userId, member] of this.members) {
+      if (member.leftAt !== null && member.leftAt < before) {
+        this.members.delete(userId);
+        purged += 1;
+      }
+    }
+    return Promise.resolve(purged);
+  }
+
   scheduleDeletion(messageId: number, at: Date): Promise<void> {
     this.deletions.set(messageId, at);
     return Promise.resolve();

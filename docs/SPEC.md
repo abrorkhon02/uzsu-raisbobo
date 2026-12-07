@@ -504,12 +504,14 @@ now RaisBobo's. Decision 150(a) is the basis.
   for Q&A; the door acts on any new member of the member chat and does not read `people.json`.
 - Door messages and edits use HTML parse mode with link previews off. Every value from Telegram is
   HTML-escaped. Welcome, reminder, welcome back, goodbye, arrival and farewell notify normally.
-- Settings: the six `LINK_*` variables (required when the door is on), `REMINDER_HOURS` (0 to 720,
-  default 0; production 48), `WACHTER_USER_ID`, `OBSERVER_USER_IDS`. Config errors name the rule, never
+- Settings: the six `LINK_*` variables (required when the door is on), `REMINDER_HOURS` (only 48, which is
+  also the default, because the reminder text says 48 hours), `WACHTER_USER_ID`, `OBSERVER_USER_IDS`. Config errors name the rule, never
   the value.
 - Store: `members` (user id, first name, username, join time, welcome message id, reminder due, claim and
   message id, done and left times) and `scheduled_deletions` (message id, due time). The existing minute
-  sweep sends due reminders, then deletes due messages. A restart loses nothing.
+  sweep sends due reminders, then deletes due messages, then purges the rows of members who left more than 90 days ago. A deletion that
+  fails with a transient error (429, 5xx, no answer) stays scheduled for the next sweep; a permanent
+  error removes it. If saving a welcome's row fails, the just-sent welcome is deleted. A restart loses nothing.
 
 ### A person joins
 
@@ -536,7 +538,7 @@ now RaisBobo's. Decision 150(a) is the basis.
 
 ### Reminder
 
-- With `REMINDER_HOURS` above 0, a member who has not pressed Done after that many hours gets one
+- A member who has not pressed Done after that many hours gets one
   reminder, a reply to the welcome with the same button. At most one per join, counted from the latest
   welcome. A claim row in the database makes two sweeps send one. A transient failure (429, 5xx, no answer)
   releases the claim for the next sweep; a 4xx refusal is given up.
@@ -716,7 +718,7 @@ and `GITHUB_REPOS` (both or neither, at most 20 repositories), `HEALTH_URLS`
 in hours>` entries). Door: `MEMBER_GROUP_CHAT_ID` (unset turns the door off),
 `LINK_FORM`, `LINK_NOTION`, `LINK_INFOCOM_TEAM`, `LINK_OPERATIONS_TEAM`,
 `LINK_INFOCOM_CONTENT`, `LINK_IT_TEAM` (https URLs, required with the door),
-`REMINDER_HOURS` (0 to 720, default 0), `WACHTER_USER_ID`, `OBSERVER_USER_IDS`. When `config/mailboxes.json` exists, every
+`REMINDER_HOURS` (48 only, default 48), `WACHTER_USER_ID`, `OBSERVER_USER_IDS`. When `config/mailboxes.json` exists, every
 `MAIL_PASSWORD_<LABEL>` variable it names must also be set. Config errors name
 the rule, never the value.
 

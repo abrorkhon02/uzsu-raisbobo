@@ -347,6 +347,11 @@ export class PrismaStore implements Store {
     return rows.map(toMember);
   }
 
+  async purgeLeftMembers(before: Date): Promise<number> {
+    const result = await this.prisma.member.deleteMany({ where: { leftAt: { lt: before } } });
+    return result.count;
+  }
+
   async scheduleDeletion(messageId: number, at: Date): Promise<void> {
     await this.prisma.scheduledDeletion.upsert({
       where: { messageId },

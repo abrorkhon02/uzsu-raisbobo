@@ -181,6 +181,8 @@ export interface Store {
   setMemberReminderMessage(userId: number, messageId: number): Promise<void>;
   /** Members present who have not pressed Done, oldest join first. */
   listPendingMembers(): Promise<MemberRecord[]>;
+  /** Deletes the rows of members whose left_at is before `before`. Returns how many went. */
+  purgeLeftMembers(before: Date): Promise<number>;
   scheduleDeletion(messageId: number, at: Date): Promise<void>;
   dueDeletions(now: Date): Promise<DueDeletion[]>;
   removeDeletion(messageId: number): Promise<void>;

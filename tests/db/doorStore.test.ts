@@ -148,6 +148,22 @@ describe('reminders', () => {
   });
 });
 
+describe('purgeLeftMembers', () => {
+  it('deletes only rows whose left_at is before the cutoff', async () => {
+    await store.saveMemberJoin(join(1));
+    await store.saveMemberJoin(join(2));
+    await store.saveMemberJoin(join(3));
+    await store.markMemberLeft(1, later(1000));
+    await store.markMemberLeft(2, later(9000));
+
+    expect(await store.purgeLeftMembers(later(5000))).toBe(1);
+
+    expect(await store.findMember(1)).toBeNull();
+    expect(await store.findMember(2)).not.toBeNull();
+    expect(await store.findMember(3)).not.toBeNull();
+  });
+});
+
 describe('scheduled deletions', () => {
   it('are due at their time, oldest first, and removed once handled', async () => {
     await store.scheduleDeletion(11, later(3000));

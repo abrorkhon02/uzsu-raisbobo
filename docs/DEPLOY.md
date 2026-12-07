@@ -309,7 +309,7 @@ A `FAIL` on the migrations line means `npx prisma migrate deploy` has not run fo
 
 ## 4. Backups
 
-The database holds no conversation content, no mail content and nothing that cannot be rebuilt: the usage rows feed the monthly budget, the action log is an audit trail. A daily `pg_dump --dbname=raisbobo` into a mode-600 file, with the same rotation as the sibling bots, is enough. Losing the usage rows of the current month only resets the budget guard; the Anthropic workspace limit still holds. Losing `mail_cursors` only makes the next mail run read the last 24 hours again, and a slot already sent stays claimed in `job_runs`.
+The database holds no conversation content and no mail content. It does hold state that cannot be rebuilt from Telegram or Linear: the usage rows feed the monthly budget, the action log is an audit trail, and with the member chat door on, `members` (who got a welcome, who pressed Done, pending reminders) and `scheduled_deletions` (messages the sweep still has to delete). Rows of members who left are purged after 90 days. Restoring an old dump brings back old Done states and deletions, so restore the newest one. A daily `pg_dump --dbname=raisbobo` into a mode-600 file, with the same rotation as the sibling bots, is enough. Losing the usage rows of the current month only resets the budget guard; the Anthropic workspace limit still holds. Losing `mail_cursors` only makes the next mail run read the last 24 hours again, and a slot already sent stays claimed in `job_runs`.
 
 ## 5. Telegram setup
 
@@ -339,7 +339,7 @@ Environment variables (all in the server-side `.env`, see `.env.example`):
 
 - `MEMBER_GROUP_CHAT_ID`: the member chat id, a negative number other than `GROUP_CHAT_ID`. Unset means the door is off and nothing else changes.
 - `LINK_FORM`, `LINK_NOTION`, `LINK_INFOCOM_TEAM`, `LINK_OPERATIONS_TEAM`, `LINK_INFOCOM_CONTENT`, `LINK_IT_TEAM`: required when the door is on; each an `https://` URL without spaces, quotes or angle brackets. Copy the values from the Doorman's `.env`.
-- `REMINDER_HOURS`: 0 to 720, default 0. Production value: 48 (decision 73).
+- `REMINDER_HOURS`: only 48 is accepted, and unset means 48, because the reminder text says two days and 48 hours. Any other value stops the start with a config error.
 - `WACHTER_USER_ID`: optional, the old Wachter bot's Telegram user id; its departure gets a farewell line.
 - `OBSERVER_USER_IDS`: optional, comma-separated Telegram user ids the door ignores completely.
 
@@ -349,14 +349,14 @@ Required rights in the member chat: add RaisBobo as an administrator with only "
 
 Behaviour to expect: in the member chat RaisBobo does only the door work and answers no question. In a group that is neither chat it posts one "wrong door" line and leaves; a channel gets nothing. `/pending` works in a private chat for current administrators of the member chat; `/start` stays RaisBobo's own.
 
-Cutover order (never both bots at once):
+Cutover order (never both bots at once). Do the environment first: while `MEMBER_GROUP_CHAT_ID` is unset, RaisBobo treats the member chat as an unknown group and leaves it silently.
 
-1. Stop the Doorman: `pm2 stop uzsu-welcome-bot` as the `welcomebot` user, then `pm2 delete uzsu-welcome-bot` once RaisBobo works. Both bots in the member chat would greet every member twice. Remove the Doorman from the member chat as well, so it cannot start again.
-2. Add RaisBobo to the member chat as an administrator (Delete messages only). RaisBobo posts its arrival line once.
-3. Set `MEMBER_GROUP_CHAT_ID`, the six links, `REMINDER_HOURS=48` and the optional ids in `.env`, deploy the release (`prisma migrate deploy` creates `members` and `scheduled_deletions`), and restart `uzsu-raisbobo`.
-4. Check with a real join: one welcome, the Done button edits it to a thanks line, `/pending` lists the person before Done.
-
-Members the Doorman greeted before the cutover are not in RaisBobo's table. Their old buttons answer "This button is out of date." and they do not appear in `/pending`. If wanted, copy the Doorman's `members` and `scheduled_deletions` tables into the RaisBobo database before step 3 (same column names).
+1. Deploy the release (`prisma migrate deploy` creates `members` and `scheduled_deletions`). Do not restart yet.
+2. Copy the Doorman's `members` and `scheduled_deletions` tables into the RaisBobo database (same column names; for example `pg_dump --data-only --table=members --table=scheduled_deletions` from the Doorman's database, restored into `raisbobo`). This is the default step, not optional: without it, scheduled deletions never run and the buttons the Doorman posted answer "This button is out of date." and the people behind them are missing from `/pending`. Rows the Doorman writes after the copy and before step 4 are not carried over, so do the copy shortly before the restart.
+3. Set `MEMBER_GROUP_CHAT_ID`, the six links, `REMINDER_HOURS=48` (or leave it unset) and the optional ids in `.env`, then restart `uzsu-raisbobo`.
+4. Stop and remove the Doorman: `pm2 stop uzsu-welcome-bot` as the `welcomebot` user, then `pm2 delete uzsu-welcome-bot`, and remove it from the member chat so it cannot start again. Both bots in the member chat would greet every member twice.
+5. Add RaisBobo to the member chat as an administrator with only "Delete messages" turned on. RaisBobo posts its arrival line once.
+6. Check with a real join: one welcome, the Done button edits it to a thanks line, `/pending` lists the person before Done.
 
 ### Rollback
 
