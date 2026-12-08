@@ -1,0 +1,27 @@
+[
+  {
+    "label": "IT",
+    "address": "it@example.org",
+    "imap": {
+      "host": "mail.example.org",
+      "port": 993,
+      "user": "it@example.org",
+      "passwordEnv": "MAIL_PASSWORD_IT"
+    },
+    "readers": [100000001],
+    "confidential": false,
+    "groupTopicId": 2
+  },
+  {
+    "label": "HR",
+    "address": "hr@example.org",
+    "imap": {
+      "host": "mail.example.org",
+      "port": 993,
+      "user": "hr@example.org",
+      "passwordEnv": "MAIL_PASSWORD_HR"
+    },
+    "readers": [100000002],
+    "confidential": true
+  }
+]

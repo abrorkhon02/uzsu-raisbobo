@@ -2,7 +2,17 @@ import { describe, expect, it } from 'vitest';
 import { ConfigError } from '../../src/config';
 import { systemBlocks } from '../../src/model/prompt';
 import { TOOLS } from '../../src/tools/definitions';
-import { checkGroupMember, formatResult, missingVariables, redact, runSmoke, smokeRequest, type SmokeDeps, type SmokeServices } from '../../src/smoke';
+import {
+  checkGroupMember,
+  formatResult,
+  missingVariables,
+  redact,
+  runSmoke,
+  secretsFrom,
+  smokeRequest,
+  type SmokeDeps,
+  type SmokeServices,
+} from '../../src/smoke';
 
 const ENV = {
   BOT_TOKEN: '123456:TEST-TOKEN-NOT-A-REAL-TELEGRAM-TOKEN',
@@ -22,7 +32,7 @@ function deps(over: Partial<SmokeDeps> & { services?: Partial<SmokeServices> } =
     },
     ping: () => Promise.resolve(),
     readApplied: () => Promise.resolve([{ name: '20261108120000_init', ...finished }]),
-    linearViewer: () => Promise.resolve({ name: 'RaisBobo' }),
+    linearViewers: [{ label: 'MAIN', viewer: () => Promise.resolve({ name: 'RaisBobo' }) }],
     anthropicPing: () => Promise.resolve({ model: 'claude-haiku-5-5', cacheWriteTokens: 1800, cacheReadTokens: 0 }),
     ...over.services,
   };
@@ -45,10 +55,37 @@ describe('runSmoke', () => {
       'PASS group membership: the bot is "member" in the group',
       'PASS database reachable: answered',
       'PASS database migrations: 1 applied, none pending',
-      'PASS linear viewer: the API key works',
+      'PASS linear viewer MAIN: the API key works',
       'PASS anthropic call: answered by claude-haiku-5-5',
       'INFO anthropic prompt cache: cache write 1800 tokens, cache read 0 tokens',
     ]);
+  });
+
+  it('checks every configured workspace and names it by label', async () => {
+    const env = {
+      ...ENV,
+      LINEAR_API_KEY: '',
+      LINEAR_API_KEY_IT: 'lin_api_it_workspace_000000',
+      LINEAR_API_KEY_OPS: 'lin_api_ops_workspace_00000',
+    };
+    const results = await runSmoke(
+      deps({
+        env,
+        services: {
+          linearViewers: [
+            { label: 'IT', viewer: () => Promise.resolve({ name: 'IT Bot' }) },
+            { label: 'OPS', viewer: () => Promise.resolve({ name: 'Ops Bot' }) },
+          ],
+        },
+      }),
+    );
+
+    expect(lines(results)).toEqual(
+      expect.arrayContaining([
+        'PASS linear viewer IT: the API key works',
+        'PASS linear viewer OPS: the API key works',
+      ]),
+    );
   });
 
   it('fails the environment check when DEBUG turns on the Prisma or grammY namespaces', async () => {
@@ -68,7 +105,7 @@ describe('runSmoke', () => {
     expect(results[0]).toEqual({
       name: 'environment',
       ok: false,
-      detail: 'missing: ANTHROPIC_API_KEY, LINEAR_API_KEY, DATABASE_URL, GROUP_CHAT_ID',
+      detail: 'missing: ANTHROPIC_API_KEY, DATABASE_URL, GROUP_CHAT_ID',
     });
     expect(results.slice(1).every((r) => !r.ok && r.detail.startsWith('skipped'))).toBe(true);
   });
@@ -78,7 +115,7 @@ describe('runSmoke', () => {
       deps({
         services: {
           telegram: { getMe: () => Promise.resolve({ id: 1 }), getChatMember: () => Promise.resolve({ status: 'left' }) },
-          linearViewer: () => Promise.reject(new Error('Linear answered HTTP 401')),
+          linearViewers: [{ label: 'MAIN', viewer: () => Promise.reject(new Error('Linear answered HTTP 401')) }],
           anthropicPing: () => Promise.reject(new Error('401 invalid x-api-key')),
         },
         loadConfigFiles: () => {
@@ -91,7 +128,7 @@ describe('runSmoke', () => {
       expect.arrayContaining([
         'FAIL config files: ConfigError: config/people.json: is missing',
         'FAIL group membership: the bot is "left" in the group',
-        'FAIL linear viewer: Error: Linear answered HTTP 401',
+        'FAIL linear viewer MAIN: Error: Linear answered HTTP 401',
         'FAIL anthropic call: Error: 401 invalid x-api-key',
       ]),
     );
@@ -106,7 +143,7 @@ describe('runSmoke', () => {
             getChatMember: () => Promise.resolve({ status: 'member' }),
           },
           ping: () => Promise.reject(new Error(`cannot reach ${ENV.DATABASE_URL}`)),
-          linearViewer: () => Promise.reject(new Error(`bad key ${ENV.LINEAR_API_KEY}`)),
+          linearViewers: [{ label: 'MAIN', viewer: () => Promise.reject(new Error(`bad key ${ENV.LINEAR_API_KEY}`)) }],
           anthropicPing: () => Promise.reject(new Error(`bad key ${ENV.ANTHROPIC_API_KEY}`)),
         },
       }),
@@ -121,11 +158,23 @@ describe('runSmoke', () => {
 
 describe('helpers', () => {
   it('missingVariables treats blank values as missing', () => {
-    expect(missingVariables({ ...ENV, LINEAR_API_KEY: ' ' })).toEqual(['LINEAR_API_KEY']);
+    expect(missingVariables({ ...ENV, ANTHROPIC_API_KEY: ' ' })).toEqual(['ANTHROPIC_API_KEY']);
   });
 
   it('redact removes key-shaped text', () => {
     expect(redact('x sk-ant-abc123 lin_api_def456 y', [])).toBe('x [redacted] [redacted] y');
+  });
+
+  it('treats every workspace key as a secret', () => {
+    const env = {
+      ...ENV,
+      LINEAR_API_KEY: '',
+      LINEAR_API_KEY_IT: 'lin_api_it_secret_000000000',
+      LINEAR_API_KEY_OPS: 'lin_api_ops_secret_00000000',
+    };
+    const output = redact(`${env.LINEAR_API_KEY_IT} and ${env.LINEAR_API_KEY_OPS}`, secretsFrom(env));
+    expect(output).not.toContain('lin_api_it_secret');
+    expect(output).not.toContain('lin_api_ops_secret');
   });
 
   it('checkGroupMember accepts members, administrators and the owner', () => {

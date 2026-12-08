@@ -4,12 +4,13 @@ import { berlinDate, berlinMonthStart, type Clock } from './clock';
 import { line } from './copy';
 import { KeyedLock } from './keyedLock';
 import { logError, type Logger } from './logger';
+import type { MailAccess } from './mail/access';
 import type { ModelClient } from './model/client';
 import { costMicroUsd, tokenCounts } from './model/cost';
 import { preamble } from './model/prompt';
 import type { Store, UsageEntry } from './store/types';
 import type { Pick } from './text';
-import { isToolName, TOOLS } from './tools/definitions';
+import { isToolName, mailTools, TOOLS } from './tools/definitions';
 import type { ToolContext, ToolRunner } from './tools/runner';
 
 export const MAX_TOOL_ROUNDS = 6;
@@ -104,6 +105,10 @@ export interface AssistantOptions {
   logger: Logger;
   pick: Pick;
   system: Anthropic.TextBlockParam[];
+  /** The base tools offered in this configuration; defaults to TOOLS. */
+  toolDefinitions?: Anthropic.Tool[];
+  /** Present when mail is configured: adds the mail tools for the labels allowed in this chat. */
+  mail?: MailAccess;
   defaultModel: string;
   strongModel: string;
   monthlyBudgetUsd: number;
@@ -164,6 +169,13 @@ export class Assistant {
     const userId = question.context.asker.telegramId;
 
     const choice = this.chooseModel(question.text, question.deep);
+    // The tool list is chosen per asker and chat: the mail tools exist only
+    // when the access rule returns a mailbox here, which is never a group.
+    const mailboxes = this.options.mail ? await this.options.mail.mailboxesFor(userId, question.context.chat) : [];
+    const tools =
+      mailboxes.length === 0
+        ? (this.options.toolDefinitions ?? TOOLS)
+        : [...(this.options.toolDefinitions ?? TOOLS), ...mailTools(mailboxes.map((mailbox) => mailbox.label))];
     const history = this.conversations.history(question.key, clock().getTime());
     const messages: Anthropic.MessageParam[] = [
       ...history,
@@ -208,7 +220,7 @@ export class Assistant {
           model: choice.model,
           max_tokens: choice.maxTokens,
           system: this.options.system,
-          tools: TOOLS,
+          tools,
           messages,
           output_config: { effort: choice.effort },
         });

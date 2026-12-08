@@ -1,5 +1,6 @@
 import type { Prisma, PrismaClient } from '@prisma/client';
-import type { ActionLogEntry, NewPendingAction, PendingAction, PendingKind, Store, UsageEntry } from './types';
+import type { MailWatchState } from '../mail/types';
+import type { ActionLogEntry, KnowledgePage, NewPendingAction, PendingAction, PendingKind, Store, UsageEntry } from './types';
 
 type PendingRow = Prisma.PendingActionGetPayload<object>;
 
@@ -153,4 +154,90 @@ export class PrismaStore implements Store {
     const result = await this.prisma.usageRecord.aggregate({ where: { at: { gte: since } }, _sum: { costMicroUsd: true } });
     return Number(result._sum.costMicroUsd ?? 0n);
   }
+
+  async claimJobRun(key: string, at: Date): Promise<boolean> {
+    try {
+      await this.prisma.jobRun.create({ data: { key, status: 'running', claimedAt: at } });
+      return true;
+    } catch (error) {
+      // The primary key makes the insert the claim: a second writer loses.
+      if (isUniqueConflict(error)) return false;
+      throw error;
+    }
+  }
+
+  async retryJobRun(key: string, at: Date): Promise<boolean> {
+    const result = await this.prisma.jobRun.updateMany({
+      where: { key, status: 'failed' },
+      data: { status: 'running', claimedAt: at },
+    });
+    return result.count === 1;
+  }
+
+  async finishJobRun(key: string, at: Date): Promise<void> {
+    await this.prisma.jobRun.updateMany({
+      where: { key, status: 'running' },
+      data: { status: 'finished', finishedAt: at },
+    });
+  }
+
+  async failJobRun(key: string): Promise<void> {
+    await this.prisma.jobRun.updateMany({
+      where: { key, status: 'running' },
+      data: { status: 'failed' },
+    });
+  }
+
+  async releaseInterruptedJobRuns(): Promise<number> {
+    const result = await this.prisma.jobRun.deleteMany({ where: { status: 'running' } });
+    return result.count;
+  }
+
+  async listKnowledgePages(): Promise<KnowledgePage[]> {
+    const rows = await this.prisma.knowledgePage.findMany();
+    return rows.map((row) => ({
+      id: row.id,
+      title: row.title,
+      url: row.url,
+      text: row.text,
+      editedAt: row.editedAt,
+      syncedAt: row.syncedAt,
+    }));
+  }
+
+  async upsertKnowledgePage(page: KnowledgePage): Promise<void> {
+    const data = {
+      title: page.title,
+      url: page.url,
+      text: page.text,
+      editedAt: page.editedAt,
+      syncedAt: page.syncedAt,
+    };
+    await this.prisma.knowledgePage.upsert({ where: { id: page.id }, create: { id: page.id, ...data }, update: data });
+  }
+
+  async deleteKnowledgePages(ids: readonly string[]): Promise<void> {
+    if (ids.length === 0) return;
+    await this.prisma.knowledgePage.deleteMany({ where: { id: { in: [...ids] } } });
+  }
+
+  async getMailCursor(label: string): Promise<MailWatchState | null> {
+    const row = await this.prisma.mailCursor.findUnique({ where: { label } });
+    return row === null ? null : { uidValidity: row.uidValidity, lastUid: row.lastUid, stalledRuns: row.stalledRuns };
+  }
+
+  async setMailCursor(label: string, state: MailWatchState): Promise<void> {
+    const data = { uidValidity: state.uidValidity, lastUid: state.lastUid, stalledRuns: state.stalledRuns };
+    await this.prisma.mailCursor.upsert({
+      where: { label },
+      create: { label, ...data },
+      update: data,
+    });
+  }
+
+}
+
+/** Prisma's code for a violated unique constraint. */
+function isUniqueConflict(error: unknown): boolean {
+  return typeof error === 'object' && error !== null && (error as { code?: unknown }).code === 'P2002';
 }

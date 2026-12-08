@@ -7,7 +7,7 @@ Placeholders used below:
 - `<tag>`: the release tag, for example `v0.1.0`.
 - `<host>`: the SSH destination of the server (`verifier-hetzner`).
 
-Secrets (the bot token, the Anthropic and Linear keys, the database password) exist only in the server-side `.env`. They are never committed, never pasted into chat or tickets, and never passed on a command line.
+Secrets (the bot token, the Anthropic and Linear keys, the database password, the mailbox passwords) exist only in the server-side `.env`. They are never committed, never pasted into chat or tickets, and never passed on a command line.
 
 ## 1. One-time host setup
 
@@ -50,7 +50,17 @@ Use a dedicated Anthropic Console workspace for RaisBobo with a monthly spend li
 
 ### Linear user
 
-Create a dedicated Linear user for RaisBobo (for example `raisbobo@<domain>`), with access to the teams it should manage, and create a personal API key for it. Every change made through RaisBobo appears in Linear as this user, and every comment starts with `RaisBobo, for <Name>:`.
+Create a dedicated Linear user for RaisBobo (for example `raisbobo@<domain>`), with access to the teams it should manage, and create a personal API key for it. Every change made through RaisBobo appears in Linear as this user, and every comment starts with `RaisBobo, for <Name>:`. With more than one Linear workspace, create the user and its key once per workspace: RaisBobo matches people across workspaces by email, so the same person needs the same email in each.
+
+### Notion integration
+
+Create an internal integration at `https://www.notion.so/my-integrations` with
+read content only and no access to comments or users. In Notion open the UzSU
+Germany page, use the page menu under "Connections" and add the integration: it
+then reads that page and every page below it, and nothing else. Copy the
+integration token into `NOTION_TOKEN`. The bot only reads (search and block
+contents); it never writes to Notion. To rotate the token, replace the value,
+`pm2 restart uzsu-raisbobo` and run the smoke check.
 
 ### Environment file
 
@@ -65,12 +75,21 @@ Set in `.env`:
 
 - `BOT_TOKEN`: the token from BotFather (section 5).
 - `ANTHROPIC_API_KEY`: the key of the RaisBobo workspace.
-- `LINEAR_API_KEY`: the key of the RaisBobo Linear user.
+- `LINEAR_API_KEY`: the key of the RaisBobo Linear user in a single workspace (label `MAIN`), or `LINEAR_API_KEY_<LABEL>` per workspace, with LABEL 1 to 20 characters of `A-Z`, `0-9` and `_`. At least one key is required; `LINEAR_API_KEY` and `LINEAR_API_KEY_MAIN` together stop the start.
 - `DATABASE_URL`: `postgresql://raisbobo:<generated password>@127.0.0.1:5432/raisbobo?schema=public`
 - `GROUP_CHAT_ID`: the chat id of the Superheroes group (section 5).
 - `MONTHLY_BUDGET_USD`: optional, default `32` (about 30 EUR).
 - `MODEL_DEFAULT`, `MODEL_STRONG`: optional, defaults `claude-haiku-5-5` and `claude-sonnet-5-5`. Only ids of the price table in `src/model/cost.ts` are accepted; another id stops the start, because its cost could not be counted.
 - `LOG_LEVEL`: `info`.
+- `BRIEF_TELEGRAM_ID`: the Telegram user id that receives the morning brief and may ask for it with `/brief`. Optional; unset turns the brief off.
+- `BRIEF_HOUR`: optional, the Berlin hour (0 to 23) at or after which the brief goes out; default `8`.
+- `NOTION_TOKEN`: optional, the token of the read-only Notion integration (section "Notion integration"). Unset turns the nightly sync and the two knowledge tools off.
+- `NOTION_SYNC_HOUR`: optional, the Berlin hour (0 to 23) at or after which the daily knowledge sync runs; default `3`.
+- `MAIL_PASSWORD_<LABEL>`: one per mailbox, named by that mailbox's `passwordEnv` field in `config/mailboxes.json` (section "Mailboxes"). Required whenever the mailbox map exists; never commit a value.
+- `MAIL_WATCH_HOURS`: optional, comma-separated Berlin hours (0 to 23) at which the mail summary runs, at most four; default `7,18`.
+- `GITHUB_TOKEN` and `GITHUB_REPOS`: optional and both or neither. The token is a personal access token with read access; `GITHUB_REPOS` is a comma-separated `owner/repo` list, at most 20.
+- `HEALTH_URLS`: optional, comma-separated `https://` endpoints, at most 10.
+- `HEALTH_FILES`: optional, comma-separated `<absolute path>@<max age in hours>` entries, at most 10 (for example `/var/backups/uzsu-postgres@26`).
 
 Leave `DEBUG` unset: the bot refuses to start when it is set, because the debug output of grammY and Prisma prints update payloads and query arguments, which contain identities and message text.
 
@@ -88,6 +107,31 @@ chmod 600 config/people.json
 
 A person is allowed only while they are also a member of the Superheroes group. Restart the bot after editing either file (`pm2 restart uzsu-raisbobo`); a broken `people.json` stops the start with a message that names the rule, never a value.
 
+### Mailboxes
+
+Mail is read-only and off until `config/mailboxes.json` exists. The file is server-only: gitignored, excluded from the release `rsync`, and edited in place. The committed `config/mailboxes.example.json` shows the format.
+
+```sh
+sudo -u raisbobo -i
+cd ~/app
+cp config/mailboxes.example.json config/mailboxes.json
+chmod 600 config/mailboxes.json
+# edit: one entry per mailbox
+```
+
+Each entry names:
+
+- `label`: 1 to 20 characters of `A-Z`, `0-9` and `_`, unique across the file.
+- `address`: the mailbox address.
+- `imap`: `host`, `port` (usually 993), `user` (usually the full address) and `passwordEnv`, the name of the `.env` variable holding the password (`MAIL_PASSWORD_<LABEL>`). The connection always uses TLS.
+- `readers`: Telegram ids of the people who may read this mailbox; each must also be in `config/people.json`.
+- `confidential`: `true` keeps the mailbox out of the Superheroes group entirely; default `true`, so a mailbox is private unless the file says otherwise.
+- `groupTopicId`: optional forum topic (greater than 1; topic 1 is General) of the Superheroes group that also receives the summary of a mailbox marked `"confidential": false`. Not allowed on a confidential mailbox.
+
+Set each password in `.env` under the name its `passwordEnv` gives, for example `MAIL_PASSWORD_IT`. Use the mailbox's own IMAP credentials; the bot opens `INBOX` read-only and has no code path that stores, flags, moves, copies, deletes or appends a message. Restart the bot after editing either file (`pm2 restart uzsu-raisbobo`). A malformed map, a reader missing from `people.json` or an unset password variable stops the start with the mailbox label and the rule, never a value.
+
+With mail configured, the bot reads each mailbox twice a day (`MAIL_WATCH_HOURS`, default 07:00 and 18:00 Berlin), summarises new mail privately to the readers, posts a non-confidential mailbox's summary to its group topic, and adds a MAIL section to the morning brief for the mailboxes the access rule returns for `BRIEF_TELEGRAM_ID`. A mailbox with no eligible reader and no group topic is skipped: envelopes are listed and the cursor moves, but no body is fetched and no model call is made. First run after a new mailbox is added reads the last 24 hours.
+
 ## 2. Release
 
 On the workstation, from the repository, for a tagged commit:
@@ -103,12 +147,13 @@ rsync -rlptv --delete \
   --exclude dist \
   --exclude config/people.json \
   --exclude config/knowledge.md \
+  --exclude config/mailboxes.json \
   /tmp/raisbobo-release/ <host>:/home/raisbobo/app
 ```
 
 Notes on the `rsync` call:
 
-- `--delete` removes files that left the repository. The excludes protect the server-only `.env`, `config/people.json`, `config/knowledge.md` and the build output. Write each exclude without a trailing slash.
+- `--delete` removes files that left the repository. The excludes protect the server-only `.env`, `config/people.json`, `config/knowledge.md`, `config/mailboxes.json` and the build output. Write each exclude without a trailing slash.
 - rsync from macOS keeps the local uid. Fix ownership afterwards:
 
 ```sh
@@ -128,7 +173,7 @@ npx prisma migrate deploy     # applies prisma/migrations; never migrate dev her
 
 `npm ci` keeps the dev dependencies, because the build needs TypeScript and `migrate deploy` needs the Prisma CLI.
 
-Migrations are additive after the first deployment: the init migration (`20261108120000_init`, tables `pending_actions`, `action_log` and `usage_records`) is never edited once applied, and each later schema change is its own folder under `prisma/migrations`. The second migration, `20261108130000_interrupted_actions`, adds the `interrupted` state and outcome and the `claimed_at` column of `pending_actions`.
+Migrations are additive after the first deployment: the init migration (`20261108120000_init`, tables `pending_actions`, `action_log` and `usage_records`) is never edited once applied, and each later schema change is its own folder under `prisma/migrations`. The second migration, `20261108130000_interrupted_actions`, adds the `interrupted` state and outcome and the `claimed_at` column of `pending_actions`. The third, `20261206120000_job_runs`, adds `job_runs`, the one claim table every scheduled job uses (`brief:<date>`, `knowledge:<date>`, `mail:<date>@<HH>:<LABEL>`). The fourth, `20261206130000_knowledge_pages`, adds `knowledge_pages`, the synced Notion pages behind the search index. The fifth, `20261206140000_mail`, adds `mail_cursors`, the last read position per mailbox. No table holds a message.
 
 ## 3. Start and update with PM2
 
@@ -151,7 +196,11 @@ Run exactly one instance. Two processes polling the same token conflict, and the
 
 The bot asks Telegram for `message`, `callback_query` and `my_chat_member` updates only (`allowed_updates` is passed on every start). Edited messages, channel posts, inline queries and business messages are never delivered, so they are never answered.
 
-At startup, before polling begins, every action still marked running is left over from a stopped process (rows with no claim time, from before the second migration, included): it is marked `interrupted`, its payload is cleared, and its card shows "Interrupted, nothing confirmed. Check Linear before asking again." The Linear change may or may not have happened, so the asker checks Linear before asking again.
+At startup, before polling begins, every action still marked running is left over from a stopped process (rows with no claim time, from before the second migration, included): it is marked `interrupted`, its payload is cleared, and its card shows "Interrupted, nothing confirmed. Check Linear before asking again." The Linear change may or may not have happened, so the asker checks Linear before asking again. Every `job_runs` row still `running` is deleted at the same point, so a claim cut off by the stop never blocks the next run; `failed` and `finished` rows stay: a failed mail slot is retried only inside its own Berlin hour, a failed brief or Notion sync only on the same day, and a finished run never runs again. The scheduled timers start only after the database is connected, the recovery above is done and the bot is initialised; each job's startup tick runs under the same in-flight guard as its interval ticks, so a slow startup run turns the next interval tick into a no-op.
+
+When `NOTION_TOKEN` is set, the search index is loaded from `knowledge_pages` first, and a start with an empty table starts one Notion sync in the background, before polling begins, so a slow first sync never delays the bot. After that the sync job ticks every 10 minutes and runs at most once per Berlin day, at or after `NOTION_SYNC_HOUR`. The pages table and the index hold Notion text; the log lines carry counts only.
+
+When `config/mailboxes.json` exists, the mail watch ticks every 5 minutes. Each mailbox of each run slot (`YYYY-MM-DD@HH`, one per hour in `MAIL_WATCH_HOURS`) has its own claim in `job_runs` (`mail:<date>@<HH>:<LABEL>`), so a healthy mailbox runs once per slot and a failing one never blocks the others. A failed mailbox moves its claim to `failed`: a later tick inside the same Berlin hour retries it with one conditional update, and after that hour the `failed` row stays and blocks the slot. A start after a slot's hour whose mailbox was never claimed runs it once, so a late restart can send two slots' summaries in one go. A reader whose membership lookup failed rather than being refused fails that mailbox attempt, with no fetch and no cursor move, so the same hour retries it. A new mailbox's first run reads the last 24 hours; a changed IMAP `UIDVALIDITY` resets the position to the last 24 hours the same way. Mail is opened read-only and nothing of a message is stored.
 
 Every minute, and once at startup, the bot expires confirmation cards nobody answered within 10 minutes, interrupts actions that have been running for more than 5 minutes in the same way (an action whose Linear call has already started is never interrupted; a run makes no Linear call when its row was interrupted meanwhile or its claim is already 5 minutes old, and interrupts the row itself in the second case), deletes actions that resolved more than 24 hours ago, and forgets conversations idle for more than 30 minutes (this happens first, so a database failure in the sweep cannot keep them). A card whose asker is no longer allowed expires or is interrupted without an edit.
 
@@ -184,6 +233,18 @@ Events worth knowing:
 | `left_unknown_chat` | The bot was added to another group or channel and left it. |
 | `sweep` | One sweep expired cards, interrupted stranded actions or deleted old actions; carries the `expired`, `interrupted` and `purged` counts. |
 | `conversations_evicted` | The sweep forgot conversations idle for more than 30 minutes; carries the count. |
+| `brief_sent` | The morning brief (scheduled or `/brief`) went out; carries the overdue, due-today, stuck, pull-request, failing-CI and down-health counts. |
+| `brief_failed` | Building or sending the brief failed; carries the error class. The claim is marked `failed`, so a later tick the same day retries. |
+| `brief_finish_failed` | The brief went out but recording it failed; carries the error class. The claim stays `running`, so no tick repeats the brief. |
+| `knowledge_sync` | The daily Notion sync finished; carries the listed, read, unchanged, deleted and failed counts. Never a title or page text. |
+| `knowledge_sync_empty` | The Notion listing came back empty while the pages table still had rows and the probe of one stored page did not prove access is gone; carries the row count. The rows are kept and the run fails, so a later tick retries. |
+| `knowledge_sync_all_refused` | Every page read in one run was refused with 403 or 404; carries the page count. Nothing is deleted and the run fails, so one mistaken answer cannot empty the table. |
+| `knowledge_sync_failed` | Listing the Notion pages failed, the run was empty or all refused, or the sync claim could not be stored or marked failed; carries the error class. The claim is marked `failed`, so a later tick the same day retries. |
+| `mail_watch` | One mailbox's summary went out; carries the label, the message count, the delivered, undelivered (403) and failed counts, and the unreadable-message count. Never a subject or a piece of mail text. |
+| `mail_watch_skipped` | A mailbox had no eligible destination (no reader passes the access rule and no group topic); carries the label and the message count. The cursor moves and no body is read. |
+| `mail_watch_mailbox_failed` | Reading one mailbox failed; carries the label and the error class. The other mailboxes still run; the claim is marked `failed`, so a later tick in the same Berlin hour retries it and one after the hour leaves it. |
+| `mail_watch_delivery_failed` | Sending one summary failed for a reason other than a 403; carries the label and the error class. The summary is not retried. |
+| `mail_watch_failed` | A mail watch tick failed outside one mailbox's run; carries the error class. |
 | `tool_call` (debug) | One tool call; carries the tool name, or `unknown_tool` for a name that is not one of the bot's tools. |
 
 ### Smoke check
@@ -194,17 +255,20 @@ A few seconds after the restart, still as `raisbobo` in `~/app`:
 npm run smoke
 ```
 
-It reads `.env` as the bot does, prints one `PASS` or `FAIL` line per check, plus `INFO` lines that never fail, and exits non-zero when any check fails. It sends, edits and deletes no Telegram message and writes nothing to the database or to Linear. The Anthropic check is one real call with the bot's own system prompt and tools, `max_tokens` 256 and effort `low` (a fraction of a cent, not counted in the budget). Tokens, keys and the database URL never appear in its output, errors included.
+It reads `.env` as the bot does, prints one `PASS` or `FAIL` line per check, plus `INFO` lines that never fail, and exits non-zero when any check fails. It sends, edits and deletes no Telegram message, opens each mailbox read-only without fetching a message, and writes nothing to the database, to Linear, to Notion or to a mailbox. The Anthropic check is one real call with the bot's own system prompt and tools, `max_tokens` 256 and effort `low` (a fraction of a cent, not counted in the budget). Tokens, keys and the database URL never appear in its output, errors included.
 
 | Check | Passes when |
 |---|---|
 | `environment` | every required variable is set and well-formed; a failure names the variables, never values |
-| `config files` | `config/people.json` is present and valid, and `config/knowledge.md`, when present, is within its size limit |
+| `config files` | `config/people.json` is present and valid, `config/knowledge.md`, when present, is within its size limit, and `config/mailboxes.json`, when present, is valid; the detail line says `mailboxes off` or `mailboxes N configured` |
 | `telegram getMe` | Telegram accepts the token |
 | `group membership` | the bot is in `GROUP_CHAT_ID` (as a member, an administrator or the owner; it should be an administrator, see section 5) |
 | `database reachable` | `SELECT 1` answers |
 | `database migrations` | every directory of `prisma/migrations` is finished in `_prisma_migrations` |
 | `linear viewer` | Linear accepts the API key |
+| `github access` | only when `GITHUB_TOKEN` and `GITHUB_REPOS` are set: the token reads the first configured repository |
+| `notion access` | only when `NOTION_TOKEN` is set: the token lists the pages shared with the integration |
+| `mail login <LABEL>` | only when mail is configured, one per mailbox: a read-only IMAP login with that mailbox's credentials succeeds; no message is fetched and nothing is changed |
 | `anthropic call` | one small Messages API call with `MODEL_DEFAULT` succeeds |
 | `anthropic prompt cache` (INFO) | prints the cache write and read tokens of that call; a second run within five minutes should show a cache read when the prompt is long enough to cache |
 
@@ -212,7 +276,7 @@ A `FAIL` on the migrations line means `npx prisma migrate deploy` has not run fo
 
 ## 4. Backups
 
-The database holds no conversation content and nothing that cannot be rebuilt: the usage rows feed the monthly budget, the action log is an audit trail. A daily `pg_dump --dbname=raisbobo` into a mode-600 file, with the same rotation as the sibling bots, is enough. Losing the usage rows of the current month only resets the budget guard; the Anthropic workspace limit still holds.
+The database holds no conversation content, no mail content and nothing that cannot be rebuilt: the usage rows feed the monthly budget, the action log is an audit trail. A daily `pg_dump --dbname=raisbobo` into a mode-600 file, with the same rotation as the sibling bots, is enough. Losing the usage rows of the current month only resets the budget guard; the Anthropic workspace limit still holds. Losing `mail_cursors` only makes the next mail run read the last 24 hours again, and a slot already sent stays claimed in `job_runs`.
 
 ## 5. Telegram setup
 
@@ -261,4 +325,6 @@ SELECT at, kind, linear_identifier, outcome FROM action_log ORDER BY at DESC LIM
 
 **Add or remove a person.** Edit `config/people.json` and restart. Removing someone from the Superheroes group also cuts them off within a minute, without an edit.
 
-**Rotate a key or the token.** Replace the value in `.env`, `pm2 restart uzsu-raisbobo`, run `npm run smoke`.
+**Rotate a key, the token or a mailbox password.** Replace the value in `.env`, `pm2 restart uzsu-raisbobo`, run `npm run smoke`.
+
+**Add, remove or change a mailbox.** Edit `config/mailboxes.json` and the matching `MAIL_PASSWORD_<LABEL>` in `.env`, then restart. A new mailbox starts from the last 24 hours. Removing a mailbox leaves its old cursor and claim rows behind; they are never read again and can be deleted from `mail_cursors` and `job_runs` by label.

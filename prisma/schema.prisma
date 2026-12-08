@@ -8,6 +8,18 @@
 // - ActionLog: one row per outcome of a pending action, without payload.
 // - UsageRecord: token counts and computed cost of every Messages API
 //   response, for the monthly budget guard.
+// - JobRun: one row per scheduled run, keyed by its run (`brief:<date>`,
+//   `knowledge:<date>`, `mail:<date>@<HH>:<label>`), with the status
+//   `running`, `failed` or `finished`. Inserting the key claims a run that
+//   never existed; `failed` to `running` is the only retry transition;
+//   `running` and `finished` rows never move again except that a `running`
+//   row is deleted at startup, since nothing can still be running then.
+// - KnowledgePage: one row per Notion page shared with the read-only
+//   integration, holding its rendered text for the search index. Rebuilt by
+//   the nightly sync; pages Notion no longer returns are deleted.
+// - MailCursor: the read position of one mailbox: its UIDVALIDITY and the
+//   last UID already summarised, and how many runs in a row stalled there.
+//   Holds no mail content.
 
 generator client {
   provider = "prisma-client-js"
@@ -71,6 +83,35 @@ model ActionLog {
 
   @@index([at])
   @@map("action_log")
+}
+
+model JobRun {
+  key        String    @id
+  status     String    @db.VarChar(16)
+  claimedAt  DateTime  @map("claimed_at") @db.Timestamptz(3)
+  finishedAt DateTime? @map("finished_at") @db.Timestamptz(3)
+
+  @@map("job_runs")
+}
+
+model KnowledgePage {
+  id       String   @id
+  title    String
+  url      String
+  text     String
+  editedAt DateTime @map("edited_at") @db.Timestamptz(3)
+  syncedAt DateTime @map("synced_at") @db.Timestamptz(3)
+
+  @@map("knowledge_pages")
+}
+
+model MailCursor {
+  label       String @id @db.VarChar(20)
+  uidValidity BigInt @map("uid_validity")
+  lastUid     BigInt @map("last_uid")
+  stalledRuns Int    @default(0) @map("stalled_runs")
+
+  @@map("mail_cursors")
 }
 
 model UsageRecord {

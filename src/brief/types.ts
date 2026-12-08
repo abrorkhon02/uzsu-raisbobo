@@ -1,0 +1,88 @@
+import type { HealthLine } from '../health/checks';
+
+/** One issue line inside a team group. */
+export interface BriefIssueLine {
+  identifier: string;
+  /** Cut to 60 characters. */
+  title: string;
+  /** First name, or "nobody". */
+  assignee: string;
+  /** Days past the due date; only overdue lines carry it. */
+  daysLate?: number;
+}
+
+/** The lines of one team in one section, plus the overflow count. */
+export interface BriefTeamGroup {
+  team: string;
+  lines: BriefIssueLine[];
+  /** Lines past the 8-line cap. */
+  more: number;
+}
+
+export interface BriefLinearSection {
+  overdue: BriefTeamGroup[];
+  overdueCount: number;
+  dueToday: BriefTeamGroup[];
+  dueTodayCount: number;
+  stuck: BriefTeamGroup[];
+  stuckCount: number;
+}
+
+/** One repository of the GitHub section. */
+export interface BriefRepo {
+  repo: string;
+  /** False when a GitHub call failed; the line then says so. */
+  ok: boolean;
+  open: number;
+  drafts: number;
+  /** Age of the oldest open pull request, in whole days; null when there is none. */
+  oldestDays: number | null;
+  branch: string | null;
+  ciFailing: boolean;
+}
+
+export interface BriefGitHubSection {
+  configured: boolean;
+  repos: BriefRepo[];
+}
+
+/** One mailbox of the MAIL section: counts only, never a subject or sender. */
+export interface BriefMailboxLine {
+  label: string;
+  /** Null when the mailbox could not be read. */
+  unread: { unread: number; waiting: number } | null;
+}
+
+export interface BriefMailSection {
+  mailboxes: BriefMailboxLine[];
+}
+
+export interface BriefData {
+  /** Null when the whole Linear read failed. */
+  linear: BriefLinearSection | null;
+  github: BriefGitHubSection;
+  /** Null when the whole health read failed. */
+  health: HealthLine[] | null;
+  /** Absent or null when mail is off, or when no mailbox names the recipient. */
+  mail?: BriefMailSection | null;
+}
+
+/** Numbers only: these go into the log line, never names or ids. */
+export interface BriefCounts {
+  overdue: number;
+  dueToday: number;
+  stuck: number;
+  pulls: number;
+  failingCi: number;
+  healthDown: number;
+}
+
+export interface BriefResult {
+  text: string;
+  counts: BriefCounts;
+}
+
+/** Builds the brief text on demand. */
+export interface BriefProvider {
+  build(): Promise<BriefResult>;
+}

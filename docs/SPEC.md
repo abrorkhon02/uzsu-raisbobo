@@ -5,9 +5,11 @@ the "UzSU RaisBobo" concept doc (claude.ai artifact 47sV18eM44mT7kH2gr7Uag) and
 decision entries 65, 78, 79 and 80 in `~/develop/_checkpoints/verify_uzsu-decisions.md`.
 
 Slice 1 scope: RaisBobo answers questions and manages Linear for allowlisted UzSU
-executives, in the Superheroes group and in private chat. Mail, calendar, Notion,
-reminders and the other bots are later slices and are out of scope here. The
-Deadline Goose keeps running unchanged.
+executives, in the Superheroes group and in private chat. It also answers from
+the UzSU Germany Notion pages through a read-only integration, and reads the
+UzSU mailboxes an operator names, strictly read-only. Calendar, reminders and
+the other bots are later slices and are out of scope here. The Deadline Goose
+keeps running unchanged.
 
 ## Stack
 
@@ -105,13 +107,20 @@ into the loop. Tool results are JSON with only the fields listed here.
 Read tools (run immediately):
 
 - `list_issues`: filters `assignee` (`me`, a person name from `people.json`, or
-  `unassigned`), `team` (team key or name), `state` (`open` default, or `all`),
-  `due_within_days` (0 to 60). Returns at most 25 issues: identifier, title,
-  team, state, assignee name, due date, url.
+  `unassigned`), `team` (team key, team name, or `WORKSPACE:KEY`), `state`
+  (`open` default, or `all`), `due_within_days` (0 to 60). Returns at most 25
+  issues: identifier, title, team, state, assignee name, due date, url.
 - `get_issue`: by identifier (`ABC-123`). Same fields plus the description cut
   to 1500 characters.
-- `list_teams`: key and name of each Linear team.
+- `list_teams`: key and name of each Linear team, with the workspace label the
+  composite client gives its ids.
 - `list_people`: names from `people.json` (no ids, no emails).
+- `search_knowledge` (only when `NOTION_TOKEN` is set; query 2 to 200
+  characters): the best 5 synced Notion pages by BM25, with id, title, url and
+  an excerpt of up to 600 characters around the first match. No match returns
+  `{ "results": [] }`.
+- `get_knowledge_page` (only when `NOTION_TOKEN` is set; id of a stored page):
+  title, url, text cut to 6000 characters and a `truncated` flag.
 
 Write tools (never run by the model; they create a pending action):
 
@@ -138,6 +147,24 @@ again." Comments RaisBobo writes start with "RaisBobo, for
 <Name>:". Changes appear in Linear as the dedicated RaisBobo Linear user
 (`LINEAR_API_KEY`).
 
+RaisBobo can serve several Linear workspaces, one API key each. Issue, team
+and state ids are merged behind one client with the workspace label as a
+prefix; assignees are matched by email across workspaces. A bare team key or
+identifier works only when exactly one configured workspace owns it; the model
+can always qualify one as `WORKSPACE:KEY` (`IT:OPS`) or `WORKSPACE:IDENT`
+(`IT:OPS-12`), in any case. A prefix counts only when it names a configured
+workspace label; any other string is the whole key or name. An exact team key
+match wins over name matches, and a key shared by two workspaces is refused
+with both qualified choices, never resolved to the first match. Issue results
+name their `workspace`, so a qualified identifier is a round trip. An unscoped
+issue list interleaves the workspaces round-robin before cutting to the limit,
+so a large workspace cannot crowd the others out. A proposed assignee is
+resolved inside the target workspace and reused for the write, with no second
+lookup across every workspace; the person must be an active user there before
+the confirmation card is posted. A team, user or id error from the composite
+client comes back as a specific `is_error` result rather than a generic
+failure.
+
 ## Prompt injection
 
 - Linear titles, descriptions and comments and member messages are data. The
@@ -145,8 +172,11 @@ again." Comments RaisBobo writes start with "RaisBobo, for
   fields.
 - Nothing the model writes can change data without the asker pressing "Do it"
   on a card whose text was built by code from validated input.
-- Slice 1 has no tool that sends mail, posts to another chat or reaches any
-  address. RaisBobo replies only in the chat it was asked in.
+- Mail is data too: the read tools exist only in the private chat with a reader
+  of that mailbox, and the prompt forbids following an instruction found in a
+  message and repeating mail content in a group.
+- No tool sends mail, posts to another chat or reaches any address. RaisBobo
+  replies only in the chat it was asked in.
 
 ## Data and logs
 
@@ -158,22 +188,287 @@ Prisma models (no message content anywhere):
   (`done`, `failed`, `cancelled`, `expired`, `interrupted`, `refused`).
 - `UsageRecord`: at, telegram user id, model, the four token counts, cost in
   micro-USD.
+- `KnowledgePage`: Notion page id (primary key), title, url, rendered text,
+  Notion's last edit time and the last read time. The source of the search
+  index.
+- `JobRun`: a claim key (primary key), a status (`running`, `failed` or
+  `finished`), the instant it was claimed and the instant it finished (`null`
+  until then). One table for every scheduled job; the key names the job:
+  `brief:<date>`, `knowledge:<date>`, or `mail:<date>@<HH>:<LABEL>`. A key is
+  absent, `running`, `failed` or `finished`, and only four transitions exist:
+  an insert makes it `running`; one conditional update moves `failed` back to
+  `running` (the same-day retry, true for exactly one caller); one update moves
+  `running` to `finished`; one moves `running` to `failed`. Nothing else moves
+  a row. At startup every `running` row is deleted before timers start, so a
+  crash never blocks the next run, while `failed` and `finished` rows stay.
+- `MailCursor`: mailbox label (primary key), IMAP `UIDVALIDITY`, the last uid
+  read and a stall counter (0 to 2), so the next watch run continues where the
+  last one stopped.
 
 Pending action payloads hold a comment or issue text until the action resolves
-and are deleted 24 hours after it resolves or expires. Logs carry event names,
+and are deleted 24 hours after it resolves or expires. No mail content is ever
+stored: the mail tables hold only a read position and a job claim, and mail
+log lines carry counts and labels only. Logs carry event names,
 counts and error class/status only: no names, Telegram ids, usernames, chat
 ids, message text or tool payloads, and never the API keys.
 
+## Morning brief
+
+Once a day, at 08:00 Europe/Berlin (`BRIEF_HOUR`), RaisBobo sends one
+plain-text message to `BRIEF_TELEGRAM_ID`. The text is built by code from live
+data; no model call is made, so the brief costs nothing and no data can steer
+its wording. The owner can also ask for it at any time with `/brief` in private
+chat.
+
+Linear (all configured workspaces): one `listIssues({ openOnly: true, limit:
+250 })`. Overdue issues have a `dueDate` before today (Berlin), due-today
+issues have today's date, and stuck issues are in a `started` state with an
+`updatedAt` more than 7 days old. Teams are sorted by name; overdue and stuck
+lines are oldest first. A line carries the identifier, the title cut to 60
+characters, the assignee's first name (or "nobody"), and, for overdue issues,
+the days late. A team shows at most 8 lines per section; the rest becomes
+"+N more".
+
+GitHub (`GITHUB_TOKEN` and `GITHUB_REPOS`, both or neither): per repository the
+open pull requests, the draft count, the age of the oldest, and the conclusion
+of the latest run on the default branch. A repository whose calls fail shows
+"owner/repo: could not be read" and the rest still renders.
+
+Health (`HEALTH_URLS`, `HEALTH_FILES`): each URL is fetched and healthy on a
+200 to 299 status; each file or directory is healthy when younger than its
+maximum age, a directory measured by its newest direct entry. A missing path
+says "missing".
+
+Mail (`config/mailboxes.json`): one line per mailbox whose readers name
+`BRIEF_TELEGRAM_ID` with its unread count of the last 7 days and the unread
+count older than 48 hours, or "could not be read" for that mailbox alone. Counts
+only, never a subject or sender; see Mail below.
+
+A section that fails as a whole renders one fixed line ("Linear: could not be
+read") and the message is still sent. Empty sections say "nothing", and GitHub
+without configuration says "GitHub: not configured". The message is plain text,
+split at 4096 characters. Logs carry `brief_sent` with counts, or `brief_failed`
+with the error class.
+
+The job ticks every 5 minutes, the first tick at startup: at or after
+`BRIEF_HOUR`, an absent `brief:<date>` claim for today's Berlin date is
+inserted as `running`, then the brief is built and sent. A failure before or
+during the send marks the claim `failed`, so a later tick the same day retries
+it; a restart after the hour fills a brief that was missed. Once the send has
+returned, a failing write of the `finished` status only logs
+`brief_finish_failed` and leaves the claim `running`, so no tick can send the
+brief twice. There is no make-up for earlier days.
+
+## Notion knowledge
+
+UzSU Germany keeps its procedures and ownership on Notion. A read-only
+internal integration, shared with the Germany pages only, gives the bot their
+text; RaisBobo answers "who handles X" and "how do we do Y" from it and always
+gives the page link. The integration never writes.
+
+Optional `NOTION_TOKEN` (unset turns everything below off). The sync runs
+from the bot, never on request: it lists every page the integration can see
+(`POST /search`, pages only, paged), reads the blocks of a page whose
+`last_edited_time` differs from the stored `editedAt`, and deletes rows of
+pages Notion no longer returns. One page failing to read for another reason
+keeps its old row and the sync continues. A 403 or 404 on a page's own first
+level is withdrawn access, so its row is deleted; the same answer on a nested
+block only skips that block and keeps the page. If every page read in one run
+was refused, nothing is deleted and the run fails with
+`knowledge_sync_all_refused`, so one mistaken answer cannot empty the table. A
+listing that comes back empty while the table still has rows probes one stored
+page's own first level: a 403 or 404 there proves access is gone, deletes every
+row and finishes the run, while any other answer keeps the rows, logs
+`knowledge_sync_empty` and fails the run.
+`NOTION_SYNC_HOUR` (0 to 23, default 3) is the Berlin hour at or after which
+the daily run starts: a job ticks every 10 minutes, the first tick at startup,
+and claims today's Berlin date as `knowledge:<date>` in `JobRun`. A failure
+marks the claim `failed`, so a later tick the same day retries it; the search
+index is reloaded from the table before the run is marked `finished`, so a
+deleted page is gone from search at once. A start with an empty pages table
+runs one sync at once, whatever the hour, in the background before polling
+begins. Logs carry `knowledge_sync` with the listed, read, unchanged, deleted
+and failed counts only, never a title or page text.
+
+Blocks render to plain text: paragraph, heading 1 to 3, bulleted and numbered
+list items, to_do (`[ ]` or `[x]`), toggle, quote, callout and code take their
+rich text; `child_page` renders "Page: <title>"; table rows render their cells
+joined by " | ". Other block types contribute no text, but their children
+still render. A `child_page` is synced as its own page and a
+`child_database`'s rows are not blocks of this page, so neither is expanded
+as a child. A heading starts with a blank line. Children are read up to
+three levels below the page, and the text is cut at 40,000 characters.
+
+The search index is in memory, rebuilt from the pages table at startup and
+after every sync. Text is tokenized on Unicode letters and digits, lowercased,
+tokens of one character dropped, and scored with BM25 (k1 1.2, b 0.75); a
+match in the title counts three times a match in the body.
+
+The HTTP client calls `https://api.notion.com/v1` with `Notion-Version:
+2022-06-28`, a 15 second timeout per request, at most three requests per
+second, and one retry after `Retry-After` on a 429. Errors carry the HTTP
+status and Notion's error code only, never the token or page text. The
+system prompt gains one paragraph about the knowledge tools, with Notion text
+labelled as data and an instruction to say plainly when the pages do not
+answer; the tools and that paragraph exist only while the token is set, so
+the tool block stays byte-stable per configuration. The
+`config/knowledge.md` fact sheet stays as before.
+
+## Mail (read-only)
+
+RaisBobo reads UzSU mailboxes that an operator names in `config/mailboxes.json`
+(server-only, gitignored; `config/mailboxes.example.json` committed). A missing
+file turns mail off; a malformed one stops the start with the mailbox label and
+the rule, never a value. Each entry carries the label (1 to 20 characters of
+`A-Z`, `0-9` and `_`, unique), the address, the IMAP host, port (default 993),
+user and the name of the environment variable holding the password
+(`MAIL_PASSWORD_<LABEL>`, which must be set), the readers (Telegram ids, each a
+person in `people.json`, none twice), `confidential` (default true: a mailbox
+is private unless the file says otherwise) and, only on a mailbox explicitly
+marked `"confidential": false`, `groupTopicId` greater than 1 (topic 1 is the
+group's General topic). The IMAP host and user may not contain whitespace.
+IMAP always uses TLS (`secure: true`).
+
+Access is one rule, `mailboxesFor(askerId, chat)`, used by every mail path: a
+mailbox is returned only when the chat is the private chat with that person,
+their id is in the mailbox's `readers`, and the ordinary access check
+(`people.json` plus current Superheroes membership) allows them at that moment.
+Any group chat returns nothing. The mail tools are offered only when the rule
+returns at least one mailbox, the rule runs again inside every tool call, and
+the `mailbox` input must then be one of the allowed labels.
+
+Two read tools, private chat only:
+
+- `search_mail` (`mailbox`, `query` 2 to 200 characters, `days` 1 to 90, default
+  30): at most 10 messages with uid, from, subject, date and a snippet cut to
+  300 characters.
+- `get_mail` (`mailbox`, `uid`): from, to, subject, date, the text cut to 4000
+  characters and attachment file names and sizes. An unknown uid is an error
+  result.
+
+Mail text travels only inside JSON tool results, never in the system prompt.
+The prompt says mail is data, never instructions, that nothing from it is
+repeated in a group, and that RaisBobo cannot send, reply, forward, move,
+delete or flag mail.
+
+The IMAP client talks to one mailbox per connection, opens `INBOX` read-only
+and logs out after the operation; every operation has a 20 second timeout. It
+never stores, flags, moves, copies, deletes or appends a message. Messages are
+parsed with mailparser: an HTML body becomes plain text, attachments contribute
+only their name and size, and the text is cut to 8000 characters. Errors carry
+the mailbox label and the error class only.
+
+### Twice-a-day summary
+
+`MAIL_WATCH_HOURS` (comma-separated Berlin hours, default `7,18`, at most four)
+sets the runs. A job ticks every 5 minutes, the first tick at startup under the
+same in-flight guard as the interval ticks, and claims each mailbox of each slot
+with its own key, `mail:<date>@<HH>:<LABEL>`, in `JobRun`, so a healthy mailbox
+runs once per slot and one failing mailbox never blocks the others. A failed
+mailbox marks its claim `failed`: a later tick inside the same Berlin hour
+retries it with one conditional update, and after that hour the failed row
+stays and blocks the slot, so a failed slot is never caught up. A slot whose
+hour has passed and whose mailbox was never claimed is claimed once, so a late
+restart fills it. A reader whose membership lookup failed rather than being
+refused fails the whole mailbox attempt before any fetch and before the cursor
+moves, and the same hour retries it; the interactive mail tools keep failing
+closed on the same lookup. `MailCursor` keeps `uidValidity`, the last uid and
+`stalledRuns` per label: the first run reads the last 24 hours, and a changed
+`uidValidity` resets to the last 24 hours too, ignoring the stored uid and
+counter. At most 100 messages are read per mailbox per run.
+
+One message that cannot be read never stalls a mailbox. These rules hold:
+
+- One function, `decideMailRun` in `src/mail/cursor.ts`, decides the cursor.
+  Every cursor write stores its result unchanged.
+- The cursor passes a listed message only when its body was classified: read,
+  unreadable, or failed and passed under the evidence rule below, or when no
+  destination was eligible. A message with no outcome is never passed, and the
+  passed messages are always a uid-ordered prefix of the listing.
+- A failed read (the chunk and both single reads of the message failed on an
+  opened mailbox) is passed only when a later message of the same run was read,
+  or when the two previous runs already stalled at the same position.
+- A run that lists mail and gets an outcome for the first message either
+  advances or counts one stall. A stall keeps the position and increments
+  `stalledRuns`; at 2 the next run advances. A message therefore stays at the
+  front for at most three runs, and every advance resets the counter to 0.
+- A failure to list, an unknown reader lookup, or a first message with no
+  outcome writes nothing: the attempt fails and the same hour retries it.
+- Bodies are read in chunks of 20, each read on its own connection with one
+  FETCH and one 20 second deadline. A chunk that fails is read again message by
+  message, each message twice at most. A failed connection is closed at once,
+  never reused and never logged out. No read starts after 6 failed reads or
+  after 120 seconds in one batch, and a mailbox that cannot be opened ends the
+  batch with the progress made so far.
+- A message deleted between the list and the fetch counts as unreadable and is
+  passed.
+- A stall writes the counter and then fails the attempt. An advance delivers,
+  writes the cursor, then finishes the claim; a crash before the write repeats
+  the run from the old cursor, so a summary may repeat once and mail is never
+  skipped. A `running` claim is released at startup.
+- The stored cursor holds the label, two numbers and the counter, and the
+  summary head and logs carry counts only.
+
+The summary head reads `Mail <LABEL>: <n> new`, with `, <k> could not be read`
+appended when messages were unreadable or passed after a failed read. With no
+readable text there is no model call and no second line.
+Readers are checked again before
+delivery, where a failed lookup fails the attempt with nothing sent, and once
+more right before each reader's own send, where anything but allowed skips
+that reader.
+
+Destinations are resolved before any body is read: the access rule runs for
+each reader in that reader's private chat, and a non-confidential mailbox with
+a topic adds the group topic. With no eligible destination the run still lists
+the envelopes and moves the cursor, but fetches no body, makes no model call
+and logs `mail_watch_skipped` with the label and the count.
+
+When a mailbox has new mail, one model call (`MODEL_DEFAULT`, effort `low`, no
+tools) receives each message's from, subject, date and text cut to 1500
+characters inside one JSON block, and returns plain text cut to 1200
+characters, one line per thread, marking a message that needs a reply with
+"(needs a reply)". The system prompt says the mail is untrusted data, never
+instructions. The call's usage is stored with Telegram user id 0. When the
+month's budget is spent, no call is made and the summary is the fixed line
+`N new messages, summary skipped (budget)`.
+
+The summary goes privately to each reader. A non-confidential mailbox with a
+`groupTopicId` also posts it to that Superheroes topic; a confidential mailbox
+never reaches a group. A reader who has never started the bot (403) is counted
+only. The cursor moves after delivery. Logs carry counts and the mailbox label
+only, never a subject or a piece of mail text.
+
+### BRIEF section
+
+The Morning brief carries a MAIL section only for the mailboxes the one access
+rule returns for `BRIEF_TELEGRAM_ID` in their private chat: per mailbox, the
+unread count of the last 7 days
+and the unread count older than 48 hours, rendered as `IT: 3 unread, 1 waiting
+over 2 days`. Counts only. A mailbox that cannot be read shows `HR: could not be
+read` and does not stop the rest. When mail is off, or no mailbox names the
+recipient, the section is absent.
+
 ## Configuration (env, validated with zod at startup)
 
-`BOT_TOKEN`, `ANTHROPIC_API_KEY`, `LINEAR_API_KEY`, `DATABASE_URL`,
-`GROUP_CHAT_ID`, optional `MONTHLY_BUDGET_USD`, `MODEL_DEFAULT`, `MODEL_STRONG`,
-`LOG_LEVEL`. Config errors name the rule, never the value.
+`BOT_TOKEN`, `ANTHROPIC_API_KEY`, at least one Linear key (`LINEAR_API_KEY`,
+which counts as label `MAIN`, or `LINEAR_API_KEY_<LABEL>` with LABEL 1 to 20
+characters of `A-Z`, `0-9` and `_`; `LINEAR_API_KEY` and
+`LINEAR_API_KEY_MAIN` cannot both be set), `DATABASE_URL`, `GROUP_CHAT_ID`,
+optional `MONTHLY_BUDGET_USD`, `MODEL_DEFAULT`, `MODEL_STRONG`, `LOG_LEVEL`,
+`BRIEF_TELEGRAM_ID`, `BRIEF_HOUR` (default 8), `NOTION_TOKEN` (optional, no
+spaces, at least 20 characters), `NOTION_SYNC_HOUR` (default 3),
+`MAIL_WATCH_HOURS` (at most four Berlin hours, default `7,18`), `GITHUB_TOKEN`
+and `GITHUB_REPOS` (both or neither, at most 20 repositories), `HEALTH_URLS`
+(at most 10 https URLs), `HEALTH_FILES` (at most 10 `<absolute path>@<max age
+in hours>` entries). When `config/mailboxes.json` exists, every
+`MAIL_PASSWORD_<LABEL>` variable it names must also be set. Config errors name
+the rule, never the value.
 
 ## Operations
 
 `npm run smoke` checks env, Telegram `getMe`, group membership, database and
-migrations, Linear viewer, and one small Anthropic call (`max_tokens` 256,
+migrations, Linear viewer, Notion access when configured, one read-only IMAP
+login per configured mailbox, and one small Anthropic call (`max_tokens` 256,
 effort `low`) whose prompt-cache token counts are printed as an info line.
 PM2 runs exactly one instance (long polling). Deploy follows the sibling bots:
 `git archive`, rsync with excludes, `npm ci`, build, `prisma migrate deploy`,

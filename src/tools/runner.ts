@@ -1,6 +1,11 @@
 import { addDays, berlinDate, type Clock } from '../clock';
-import type { LinearClient, LinearIssue, LinearState, LinearTeam, LinearUser } from '../linear/types';
+import type { KnowledgeIndex } from '../knowledge/index';
+import { LinearError, type LinearClient, type LinearIssue, type LinearState, type LinearTeam, type LinearUser } from '../linear/types';
 import { logError, type Logger } from '../logger';
+import type { MailAccess, MailChat } from '../mail/access';
+import { MailError } from '../mail/client';
+import type { Mailbox } from '../mail/config';
+import type { MailClient } from '../mail/types';
 import type { People, Person } from '../people';
 import type { ActionService, Placement } from '../services/actions';
 import { truncate } from '../text';
@@ -10,6 +15,9 @@ import {
   isToolName,
   MAX_DESCRIPTION_CHARS,
   MAX_LISTED_ISSUES,
+  MAX_MAILBOX_LABEL_CHARS,
+  MAX_MAIL_BODY_CHARS,
+  MAX_MAIL_RESULTS,
   WRITE_TOOLS,
   type StateChoice,
   type ToolInput,
@@ -28,6 +36,8 @@ export interface ToolOutcome {
 export interface ToolContext {
   asker: Person;
   placement: Placement;
+  /** The chat the question came from; mail tools work only in the private chat of the asker. */
+  chat: MailChat;
 }
 
 /**
@@ -36,6 +46,8 @@ export interface ToolContext {
  * cap is read, page by page.
  */
 export const MAX_SCANNED_ISSUES = 500;
+/** Longest page text one tool result carries. */
+export const MAX_KNOWLEDGE_TEXT_CHARS = 6000;
 
 class ToolInputError extends Error {
   override readonly name = 'ToolInputError';
@@ -44,12 +56,22 @@ class ToolInputError extends Error {
 const ok = (value: unknown): ToolOutcome => ({ content: JSON.stringify(value), isError: false });
 const fail = (message: string): ToolOutcome => ({ content: JSON.stringify({ error: message }), isError: true });
 
+/** The access rule and the read-only client factory of the mail tools. */
+export interface MailToolOptions {
+  access: MailAccess;
+  clientFor: (mailbox: Mailbox) => MailClient;
+}
+
 export interface ToolRunnerOptions {
   linear: LinearClient;
   people: People;
   actions: ActionService;
   clock: Clock;
   logger: Logger;
+  /** The synced Notion pages; absent when Notion is not configured. */
+  knowledge?: KnowledgeIndex;
+  /** Mail tools; absent when no mailbox is configured. */
+  mail?: MailToolOptions;
 }
 
 /**
@@ -70,6 +92,17 @@ export class ToolRunner {
       return ok(await this.read(name, parsed.data, context));
     } catch (error) {
       if (error instanceof ToolInputError) return fail(error.message);
+      if (error instanceof MailError) {
+        this.options.logger.error(
+          { event: 'mail_tool_failed', label: error.label, err: { name: error.errorClass } },
+          'mail tool failed',
+        );
+        return fail(`The mailbox "${error.label}" could not be read (${error.errorClass}).`);
+      }
+      if (error instanceof LinearError) {
+        const specific = workspaceProblem(error);
+        if (specific !== null) return fail(specific);
+      }
       logError(this.options.logger, error, 'tool_failed');
       return fail('The tool failed, probably because Linear could not be reached. Tell the person to try again later.');
     }
@@ -87,9 +120,33 @@ export class ToolRunner {
         };
       }
       case 'list_teams':
-        return { teams: (await this.options.linear.listTeams()).map((t) => ({ key: t.key, name: t.name })) };
+        return {
+          teams: (await this.options.linear.listTeams()).map((t) => {
+            const workspace = workspaceOf(t.id);
+            return { key: t.key, name: t.name, ...(workspace === null ? {} : { workspace }) };
+          }),
+        };
       case 'list_people':
         return { people: this.options.people.all.map((p) => p.name) };
+      case 'search_knowledge': {
+        const index = this.knowledge();
+        return { results: index.search((input as ToolInput<'search_knowledge'>).query) };
+      }
+      case 'get_knowledge_page': {
+        const index = this.knowledge();
+        const page = index.page((input as ToolInput<'get_knowledge_page'>).id);
+        if (!page) throw new ToolInputError('no knowledge page with that id; call search_knowledge to find pages');
+        return {
+          title: page.title,
+          url: page.url,
+          text: page.text.slice(0, MAX_KNOWLEDGE_TEXT_CHARS),
+          truncated: page.text.length > MAX_KNOWLEDGE_TEXT_CHARS,
+        };
+      }
+      case 'search_mail':
+        return this.searchMail(input as ToolInput<'search_mail'>, context);
+      case 'get_mail':
+        return this.getMail(input as ToolInput<'get_mail'>, context);
       default:
         throw new ToolInputError('not a read tool');
     }
@@ -102,7 +159,7 @@ export class ToolRunner {
       if (wanted === 'unassigned') query.unassigned = true;
       else query.assigneeId = (await this.linearUser(wanted === 'me' ? context.asker : this.person(input.assignee))).id;
     }
-    if (input.team !== undefined) query.teamId = (await this.findTeam(input.team)).id;
+    if (input.team !== undefined) query.teamId = (await this.findTeam(input.team)).team.id;
     if (input.due_within_days !== undefined) {
       query.dueOnOrBefore = addDays(berlinDate(this.options.clock()), input.due_within_days);
     }
@@ -117,6 +174,7 @@ export class ToolRunner {
       identifier: issue.identifier,
       title: issue.title,
       team: issue.team.name,
+      workspace: workspaceOf(issue.id),
       state: issue.state.name,
       assignee: known?.name ?? issue.assigneeName,
       due_date: issue.dueDate,
@@ -153,7 +211,7 @@ export class ToolRunner {
           return { kind: 'assign', askerName, ...this.ref(issue), assigneeId: null, assigneeName: null };
         }
         const known = this.person(person);
-        const user = await this.linearUser(known);
+        const user = await this.requireUserInWorkspace(known, issue.team.id);
         return { kind: 'assign', askerName, ...this.ref(issue), assigneeId: user.id, assigneeName: known.name };
       }
       case 'add_comment': {
@@ -163,19 +221,21 @@ export class ToolRunner {
       }
       case 'create_issue': {
         const value = input as ToolInput<'create_issue'>;
-        const team = await this.findTeam(value.team);
+        const choice = await this.findTeam(value.team);
         let assigneeId: string | null = null;
         let assigneeName: string | null = null;
         if (value.assignee !== undefined) {
           const known = this.person(value.assignee);
-          assigneeId = (await this.linearUser(known)).id;
+          const user = await this.requireUserInWorkspace(known, choice.team.id);
+          assigneeId = user.id;
           assigneeName = known.name;
         }
         return {
           kind: 'create_issue',
           askerName,
-          teamId: team.id,
-          teamName: team.name,
+          teamId: choice.team.id,
+          teamName: choice.team.name,
+          teamWorkspace: choice.workspaceCount > 1 ? choice.workspace : null,
           title: value.title,
           description: value.description && value.description.length > 0 ? value.description : null,
           assigneeId,
@@ -192,18 +252,119 @@ export class ToolRunner {
     return { issueId: issue.id, identifier: issue.identifier, title: issue.title };
   }
 
+  /**
+   * The client of one mailbox, after the access rule runs again for this
+   * call: the label must be one the asker may read in this chat right now.
+   */
+  private async mailboxFor(label: string, context: ToolContext): Promise<MailClient> {
+    const mail = this.options.mail;
+    if (!mail) throw new ToolInputError('mail is not configured');
+    const allowed = await mail.access.mailboxesFor(context.asker.telegramId, context.chat);
+    const mailbox = allowed.find((candidate) => candidate.label === label);
+    if (!mailbox) {
+      const labels = allowed.map((candidate) => candidate.label).join(', ');
+      throw new ToolInputError(
+        labels.length === 0
+          ? 'no mailbox can be read in this chat'
+          : `mailbox "${truncate(label, MAX_MAILBOX_LABEL_CHARS)}" is not available; use one of ${labels}`,
+      );
+    }
+    return mail.clientFor(mailbox);
+  }
+
+  private async searchMail(input: ToolInput<'search_mail'>, context: ToolContext) {
+    const client = await this.mailboxFor(input.mailbox, context);
+    const hits = await client.search(input.query, input.days, MAX_MAIL_RESULTS);
+    return {
+      mailbox: input.mailbox,
+      results: hits.slice(0, MAX_MAIL_RESULTS).map((hit) => ({
+        uid: hit.uid,
+        from: fromLabel(hit.fromName, hit.fromAddress),
+        subject: hit.subject,
+        date: hit.date.toISOString(),
+        snippet: hit.snippet,
+      })),
+    };
+  }
+
+  private async getMail(input: ToolInput<'get_mail'>, context: ToolContext) {
+    const client = await this.mailboxFor(input.mailbox, context);
+    const mail = await client.fetchText(input.uid);
+    if (!mail) throw new ToolInputError(`no message with uid ${input.uid} in ${input.mailbox}`);
+    return {
+      mailbox: input.mailbox,
+      uid: input.uid,
+      from: mail.from,
+      to: mail.to,
+      subject: mail.subject,
+      date: mail.date === null ? null : mail.date.toISOString(),
+      text: truncate(mail.text, MAX_MAIL_BODY_CHARS),
+      attachments: mail.attachments.map((attachment) => ({ filename: attachment.filename, size: attachment.size })),
+    };
+  }
+
+  private knowledge(): KnowledgeIndex {
+    const index = this.options.knowledge;
+    if (!index) throw new ToolInputError('the knowledge base is not configured');
+    return index;
+  }
+
   private async findIssue(identifier: string): Promise<LinearIssue> {
     const issue = await this.options.linear.getIssue(identifier);
     if (!issue) throw new ToolInputError(`no issue ${identifier} in Linear`);
     return issue;
   }
 
-  private async findTeam(keyOrName: string): Promise<LinearTeam> {
+  /**
+   * One team by KEY, name, or WORKSPACE:KEY. Only a configured workspace
+   * label followed by a key-shaped rest qualifies, even for a workspace that
+   * lists no teams; any other string is the whole key or name. An exact key match wins over name matches, and ambiguity is judged
+   * among the matches that remain.
+   */
+  private async findTeam(keyOrName: string): Promise<{ team: LinearTeam; workspace: string | null; workspaceCount: number }> {
     const wanted = keyOrName.trim().toLowerCase();
     const teams = await this.options.linear.listTeams();
-    const team = teams.find((t) => t.key.toLowerCase() === wanted) ?? teams.find((t) => t.name.toLowerCase() === wanted);
-    if (!team) throw new ToolInputError(`no team "${truncate(keyOrName, 64)}"; call list_teams for the names`);
-    return team;
+    const workspaces = new Set(teams.map((team) => workspaceOf(team.id)).filter((label): label is string => label !== null));
+    // A prefix qualifies only when it is a configured workspace label and the
+    // rest is shaped like a team key, so a workspace that shows no teams still
+    // scopes the lookup, and a team name with a colon still resolves by name.
+    const configured = new Set(
+      (this.options.linear.workspaceLabels?.() ?? [...workspaces]).map((label) => label.toLowerCase()),
+    );
+    const colon = wanted.indexOf(':');
+    const prefix =
+      colon > 0 && configured.has(wanted.slice(0, colon)) && /^[a-z][a-z0-9]{0,9}$/.test(wanted.slice(colon + 1))
+        ? wanted.slice(0, colon)
+        : null;
+    if (prefix !== null) {
+      const key = wanted.slice(colon + 1);
+      const matches = teams.filter(
+        (team) => (workspaceOf(team.id) ?? '').toLowerCase() === prefix && team.key.toLowerCase() === key,
+      );
+      if (matches.length === 0) throw new ToolInputError(`no team "${truncate(keyOrName, 64)}"; call list_teams for the keys`);
+      const team = matches[0]!;
+      return { team, workspace: workspaceOf(team.id), workspaceCount: workspaces.size };
+    }
+    const byKey = teams.filter((team) => team.key.toLowerCase() === wanted);
+    const matches = byKey.length > 0 ? byKey : teams.filter((team) => team.name.toLowerCase() === wanted);
+    if (matches.length === 0) throw new ToolInputError(`no team "${truncate(keyOrName, 64)}"; call list_teams for the keys`);
+    if (matches.length > 1) {
+      const choices = matches.map((team) => (workspaceOf(team.id) ?? '?') + ':' + team.key);
+      throw new ToolInputError(`team "${truncate(keyOrName, 64)}" is in more than one workspace; use ${choices.join(' or ')}`);
+    }
+    const team = matches[0]!;
+    return { team, workspace: workspaceOf(team.id), workspaceCount: workspaces.size };
+  }
+
+  /**
+   * A proposed assignee must be an active Linear user in the target
+   * workspace; the resolved user is the one the action stores, so no second
+   * lookup across every workspace is made.
+   */
+  private async requireUserInWorkspace(person: Person, teamId: string): Promise<LinearUser> {
+    const user = await this.options.linear.findUserInWorkspace(person.linearEmail, teamId);
+    if (user === null) throw new ToolInputError(`${person.name} is not in that Linear workspace`);
+    return user;
   }
 
   private person(name: string): Person {
@@ -217,6 +378,32 @@ export class ToolRunner {
     if (!user) throw new ToolInputError(`${person.name} has no active Linear account`);
     return user;
   }
+}
+
+/** The workspace label of a composite id, or null when the id is not prefixed. */
+function workspaceOf(id: string): string | null {
+  const at = id.indexOf(':');
+  return at > 0 ? id.slice(0, at) : null;
+}
+
+/** The specific answer for a multi-workspace Linear error; null for everything else. */
+function workspaceProblem(error: LinearError): string | null {
+  switch (error.code) {
+    case 'ambiguous_team_key':
+      return 'That team key or issue identifier is in more than one Linear workspace. Use WORKSPACE:KEY (for example IT:OPS) for a team, or WORKSPACE:IDENT (for example IT:OPS-12) for an issue.';
+    case 'user_not_in_workspace':
+      return 'That person is not in the Linear workspace that owns that issue or team.';
+    case 'unknown_workspace':
+      return 'That id names no configured Linear workspace. Use the ids from list_teams and list_issues.';
+    default:
+      return null;
+  }
+}
+
+/** A sender as one line: name, address, or both. */
+function fromLabel(name: string | null, address: string | null): string {
+  if (name !== null && address !== null) return `${name} <${address}>`;
+  return name ?? address ?? '';
 }
 
 /** The team's workflow state for a choice, by type and the usual names; null when there is none. */

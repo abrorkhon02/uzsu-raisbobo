@@ -17,6 +17,17 @@ const dateFormatter = new Intl.DateTimeFormat('en-CA', {
   day: '2-digit',
 });
 
+const hourFormatter = new Intl.DateTimeFormat('en-GB', {
+  timeZone: TIME_ZONE,
+  hour: '2-digit',
+  hourCycle: 'h23',
+});
+
+/** The Berlin wall-clock hour of an instant, 0 to 23. */
+export function berlinHour(instant: Date): number {
+  return Number(hourFormatter.format(instant));
+}
+
 const partsFormatter = new Intl.DateTimeFormat('en-GB', {
   timeZone: TIME_ZONE,
   year: 'numeric',

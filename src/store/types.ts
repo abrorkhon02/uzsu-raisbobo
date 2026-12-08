@@ -1,3 +1,4 @@
+import type { MailWatchState } from '../mail/types';
 import type { TokenCounts } from '../model/cost';
 
 export type PendingKind = 'set_due_date' | 'set_state' | 'assign' | 'add_comment' | 'create_issue';
@@ -45,6 +46,19 @@ export interface UsageEntry extends TokenCounts {
   costMicroUsd: number;
 }
 
+/** One synced Notion page, the source of the knowledge search index. */
+export interface KnowledgePage {
+  /** Notion page id. */
+  id: string;
+  title: string;
+  url: string;
+  text: string;
+  /** The page's last edit time in Notion. */
+  editedAt: Date;
+  /** When this row was last read. */
+  syncedAt: Date;
+}
+
 /**
  * Persistence of the bot. Every state change of a pending action is a
  * conditional update, so a double press or a second process runs an action
@@ -81,4 +95,34 @@ export interface Store {
   recordUsage(entry: UsageEntry): Promise<void>;
   /** Sum of `costMicroUsd` of the usage recorded at or after `since`. */
   costSince(since: Date): Promise<number>;
+  /**
+   * Absent -> running: inserts the key. False when any row already exists
+   * (another tick, a second process, a failed run, or a finished one).
+   */
+  claimJobRun(key: string, at: Date): Promise<boolean>;
+  /**
+   * Failed -> running: one conditional update, so exactly one of several
+   * callers wins. False when the key is absent, running or finished.
+   */
+  retryJobRun(key: string, at: Date): Promise<boolean>;
+  /** Running -> finished: the once-per-run guarantee, kept until the row is purged. */
+  finishJobRun(key: string, at: Date): Promise<void>;
+  /** Running -> failed: a later tick of the same slot or day may retry it. */
+  failJobRun(key: string): Promise<void>;
+  /**
+   * Deletes every `running` row, and only those. At startup nothing is
+   * running, so such a row was cut off by the last stop; `failed` and
+   * `finished` rows are state and stay. Returns the count.
+   */
+  releaseInterruptedJobRuns(): Promise<number>;
+  /** Every synced knowledge page, for the search index. */
+  listKnowledgePages(): Promise<KnowledgePage[]>;
+  /** Inserts or replaces one page and its text. */
+  upsertKnowledgePage(page: KnowledgePage): Promise<void>;
+  /** Deletes pages Notion no longer returns. */
+  deleteKnowledgePages(ids: readonly string[]): Promise<void>;
+  /** The stored read position of a mailbox; null when the watch never ran on it. */
+  getMailCursor(label: string): Promise<MailWatchState | null>;
+  /** Stores the read position and stall count after a mailbox run. */
+  setMailCursor(label: string, state: MailWatchState): Promise<void>;
 }

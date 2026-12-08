@@ -190,6 +190,79 @@ describe('PrismaStore pending actions', () => {
   });
 });
 
+describe('PrismaStore job runs, mail cursors and knowledge pages', () => {
+  it('claims a job once; a running or finished claim blocks every later claim', async () => {
+    expect(await store.claimJobRun('brief:2026-11-08', T0)).toBe(true);
+    expect(await store.claimJobRun('brief:2026-11-08', T0)).toBe(false);
+    await store.finishJobRun('brief:2026-11-08', new Date(T0.getTime() + MINUTE));
+    expect(await store.claimJobRun('brief:2026-11-08', T0)).toBe(false);
+  });
+
+  it('retries only a failed run, once, and never an absent, running or finished one', async () => {
+    expect(await store.retryJobRun('brief:absent', T0)).toBe(false);
+
+    await store.claimJobRun('brief:running', T0);
+    expect(await store.retryJobRun('brief:running', T0)).toBe(false);
+
+    await store.claimJobRun('brief:finished', T0);
+    await store.finishJobRun('brief:finished', T0);
+    expect(await store.retryJobRun('brief:finished', T0)).toBe(false);
+
+    await store.claimJobRun('brief:failed', T0);
+    await store.failJobRun('brief:failed');
+    expect(await store.retryJobRun('brief:failed', new Date(T0.getTime() + MINUTE))).toBe(true);
+    expect(await store.retryJobRun('brief:failed', T0)).toBe(false);
+  });
+
+  it('lets exactly one of many simultaneous retries of a failed run win', async () => {
+    await store.claimJobRun('mail:2026-11-08@07:IT', T0);
+    await store.failJobRun('mail:2026-11-08@07:IT');
+
+    const results = await Promise.all(Array.from({ length: 8 }, () => store.retryJobRun('mail:2026-11-08@07:IT', T0)));
+
+    expect(results.filter(Boolean)).toHaveLength(1);
+  });
+
+  it('deletes only the running rows at startup and keeps failed and finished ones', async () => {
+    await store.claimJobRun('brief:2026-11-08', T0);
+    await store.claimJobRun('mail:2026-11-08@07:IT', T0);
+    await store.failJobRun('mail:2026-11-08@07:IT');
+    await store.claimJobRun('knowledge:2026-11-08', T0);
+    await store.finishJobRun('knowledge:2026-11-08', T0);
+
+    expect(await store.releaseInterruptedJobRuns()).toBe(1);
+    expect(await store.claimJobRun('brief:2026-11-08', T0)).toBe(true);
+    expect(await store.retryJobRun('mail:2026-11-08@07:IT', T0)).toBe(true);
+    expect(await store.claimJobRun('knowledge:2026-11-08', T0)).toBe(false);
+  });
+
+  it('round-trips a mail cursor with a bigint UIDVALIDITY', async () => {
+    const cursor = { uidValidity: 9_007_199_254_740_993n, lastUid: 12_345n, stalledRuns: 2 };
+    await store.setMailCursor('IT', cursor);
+
+    expect(await store.getMailCursor('IT')).toEqual(cursor);
+    await store.setMailCursor('IT', { ...cursor, stalledRuns: 0 });
+    expect(await store.getMailCursor('IT')).toEqual({ ...cursor, stalledRuns: 0 });
+    expect(await store.getMailCursor('HR')).toBeNull();
+  });
+
+  it('round-trips a knowledge page', async () => {
+    const page = {
+      id: 'p1',
+      title: 'Budget',
+      url: 'https://www.notion.so/p1',
+      text: 'The budget is approved.',
+      editedAt: T0,
+      syncedAt: T0,
+    };
+    await store.upsertKnowledgePage(page);
+
+    expect(await store.listKnowledgePages()).toEqual([page]);
+    await store.deleteKnowledgePages(['p1']);
+    expect(await store.listKnowledgePages()).toEqual([]);
+  });
+});
+
 describe('PrismaStore usage and action log', () => {
   it('sums the cost of the usage recorded at or after a moment', async () => {
     const base = { telegramUserId: BIG_USER, model: 'claude-haiku-5-5', inputTokens: 10, outputTokens: 2, cacheWriteTokens: 3, cacheReadTokens: 4 };

@@ -34,6 +34,7 @@ describe('read tools', () => {
           identifier: 'OPS-12',
           title: 'Book the hall for the winter meetup',
           team: 'Operations',
+          workspace: null,
           state: 'Todo',
           assignee: 'Amina',
           due_date: '2026-11-20',
@@ -80,7 +81,7 @@ describe('read tools', () => {
     const issues = (resultJson(1) as { issues: { identifier: string; due_date: string }[] }).issues;
     expect(issues).toHaveLength(25);
     expect(issues[0]).toMatchObject({ identifier: 'IT-101', due_date: '2026-12-01' });
-    expect(Object.keys(issues[0]!).sort()).toEqual(['assignee', 'due_date', 'identifier', 'state', 'team', 'title', 'url']);
+    expect(Object.keys(issues[0]!).sort()).toEqual(['assignee', 'due_date', 'identifier', 'state', 'team', 'title', 'url', 'workspace']);
   });
 
   it('list_issues never drops the soonest-due issue behind many recently updated ones', async () => {
@@ -126,6 +127,21 @@ describe('read tools', () => {
     expect(h.model.toolResults(1)[0]!.is_error).toBe(true);
     expect(h.tg.textsTo(TG.amina.id)).toEqual(['Linear is napping.']);
   });
+
+  it.each([
+    ['ambiguous_team_key', /in more than one Linear workspace/],
+    ['user_not_in_workspace', /not in the Linear workspace/],
+    ['unknown_workspace', /names no configured Linear workspace/],
+  ] as const)('turns a %s Linear error into a specific is_error result', async (code, message) => {
+    h.linear.failNext = new LinearError('failed', code);
+    h.model.script(tool('get_issue', { identifier: 'OPS-12' }), text('I need the workspace.'));
+
+    await h.send(privateText(TG.amina, 'what is OPS-12?'));
+
+    const result = h.model.toolResults(1)[0]!;
+    expect(result.is_error).toBe(true);
+    expect((JSON.parse(result.content as string) as { error: string }).error).toMatch(message);
+  });
 });
 
 describe('invalid tool input', () => {
@@ -135,7 +151,7 @@ describe('invalid tool input', () => {
     ['a bad date', 'set_due_date', { identifier: 'OPS-12', due_date: '2026-02-30' }, /real calendar date/],
     ['a date in the wrong format', 'create_issue', { team: 'OPS', title: 'x', due_date: '30.11.2026' }, /YYYY-MM-DD/],
     ['an unknown person', 'assign', { identifier: 'OPS-12', person: 'Mystery Guest' }, /no person "Mystery Guest"/],
-    ['a person without a Linear account', 'assign', { identifier: 'OPS-12', person: 'Dilnoza' }, /no active Linear account/],
+    ['a person without a Linear account', 'assign', { identifier: 'OPS-12', person: 'Dilnoza' }, /is not in that Linear workspace/],
     ['an unknown team', 'create_issue', { team: 'Space', title: 'Rocket' }, /no team "Space"/],
     ['a state outside the list', 'set_state', { identifier: 'OPS-12', state: 'blocked' }, /state must be one of/],
     ['a state the team does not have', 'set_state', { identifier: 'IT-7', state: 'in_review' }, /no workflow state for "in_review"/],

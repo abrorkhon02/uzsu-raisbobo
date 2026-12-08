@@ -2,6 +2,7 @@ import { Composer } from 'grammy';
 import type { Message, MessageEntity, UserFromGetMe } from 'grammy/types';
 import type { Access } from '../access';
 import type { Assistant } from '../assistant';
+import type { BriefProvider } from '../brief/types';
 import { line } from '../copy';
 import { logError, type Logger } from '../logger';
 import type { Person } from '../people';
@@ -18,6 +19,10 @@ export interface MessageHandlerOptions {
   pick: Pick;
   /** Starts work that outlives the update; the app tracks it for tests and shutdown. */
   background: (work: () => Promise<void>) => void;
+  /** Builds the morning brief on demand. */
+  brief?: BriefProvider;
+  /** The Telegram id allowed to ask for the brief with /brief. */
+  briefTelegramId?: number;
 }
 
 /** The text of a message meant for the bot, with the bot's own mention removed; null when it is not meant for the bot. */
@@ -93,7 +98,8 @@ export function messageComposer(options: MessageHandlerOptions): Composer<BotCon
       ...(isPrivate ? {} : { replyTo: message.message_id }),
     };
     const key = `${placement.chatId}:${placement.threadId ?? 0}:${person.telegramId}`;
-    options.background(() => options.lock.run(key, () => handle(ctx, options, person, placement, key, text, isPrivate)));
+    const chat = { id: message.chat.id, type: message.chat.type };
+    options.background(() => options.lock.run(key, () => handle(ctx, options, person, placement, key, text, isPrivate, chat)));
   });
   return composer;
 }
@@ -106,6 +112,7 @@ async function handle(
   key: string,
   text: string,
   isPrivate: boolean,
+  chat: { id: number; type: string },
 ): Promise<void> {
   // The person is checked again after waiting for the lock and before every
   // message, so access lost meanwhile ends the answer silently.
@@ -125,6 +132,21 @@ async function handle(
   };
 
   if (command === 'start' && isPrivate) return send(line('start', options.pick));
+  if (command === 'brief') {
+    // With the brief off there is no owner, so /brief says nothing at all.
+    if (options.briefTelegramId === undefined) return;
+    if (isPrivate && person.telegramId === options.briefTelegramId && options.brief) {
+      try {
+        const result = await options.brief.build();
+        await send(result.text);
+        options.logger.info({ event: 'brief_sent', ...result.counts }, 'morning brief sent');
+      } catch (error) {
+        logError(options.logger, error, 'brief_failed');
+      }
+      return;
+    }
+    // Anyone else, and the group, falls through to the ordinary answer.
+  }
   const deep = command === 'deep';
   const question = deep ? rest : text;
   if (question.length === 0) return send(line('emptyMention', options.pick));
@@ -133,7 +155,7 @@ async function handle(
     key,
     text: question,
     deep,
-    context: { asker: person, placement },
+    context: { asker: person, placement, chat },
     typing: async () => {
       await ctx.api
         .sendChatAction(placement.chatId, 'typing', placement.threadId === undefined ? {} : { message_thread_id: placement.threadId })
