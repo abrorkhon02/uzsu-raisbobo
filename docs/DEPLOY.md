@@ -350,14 +350,14 @@ A `FAIL` on the migrations line means `npx prisma migrate deploy` has not run fo
 
 ## 4. Backups
 
-The database holds no conversation content, no mail content and nothing that cannot be rebuilt: the usage rows feed the monthly budget, the action log is an audit trail. A daily `pg_dump --dbname=raisbobo` into a mode-600 file, with the same rotation as the sibling bots, is enough. Losing the usage rows of the current month only resets the budget guard; the Anthropic workspace limit still holds. Losing `mail_cursors` only makes the next mail run read the last 24 hours again, and a slot already sent stays claimed in `job_runs`. The reminder tables are state too: losing `sent_reminders` or `issue_mutes` makes reminders that already went out, and tasks people stopped or finished, come back.
+The database holds no conversation content and no mail content. It does hold state that cannot be rebuilt from Telegram or Linear: the usage rows feed the monthly budget, the action log is an audit trail, the reminder tables hold the reminder, mute and snooze state, and with the member chat door on, `members` (who got a welcome, who pressed Done, pending reminders) and `scheduled_deletions` (messages the sweep still has to delete). Rows of members who left are purged after 90 days. Restoring an old dump brings back old Done states and deletions, so restore the newest one. A daily `pg_dump --dbname=raisbobo` into a mode-600 file, with the same rotation as the sibling bots, is enough. Losing the usage rows of the current month only resets the budget guard; the Anthropic workspace limit still holds. Losing `mail_cursors` only makes the next mail run read the last 24 hours again, and a slot already sent stays claimed in `job_runs`. Losing `sent_reminders` or `issue_mutes` makes reminders that already went out, and tasks people stopped or finished, come back.
 
 ## 5. Telegram setup
 
 ### Bot in BotFather
 
 1. `/newbot`: name `RaisBobo`, a username of your choice; copy the token into `.env`.
-2. Groups: `/setjoingroups` stays enabled, because the bot has to be added to the Superheroes group. It leaves every other group or channel it is added to, without posting.
+2. Groups: `/setjoingroups` stays enabled, because the bot has to be added to the Superheroes group. It leaves every other group or channel it is added to, without posting (with the member chat door on, a group first gets the one-line wrong-door message).
 3. Privacy: leave `/setprivacy` on `Enabled`. As a group administrator the bot receives every group message anyway (Telegram turns privacy mode off for administrators), and it ignores, in code, every group message that does not mention it or reply to it. Nothing of an ignored message is stored or logged.
 4. Optional, `/setcommands`:
 
@@ -378,9 +378,39 @@ With `config/departments.json` in place the bot writes the private and the group
 2. Find the group's chat id (a negative number, `-100` followed by the number in a `https://t.me/c/<number>/...` link) and set it as `GROUP_CHAT_ID`.
 3. Check with a real message from an allowlisted person: a mention of the bot in a topic is answered in that topic as a reply; a message without a mention gets nothing; a press of Do it by another allowed person shows a short toast and changes nothing; a press by anyone else gets no toast and leaves no trace.
 
+### Member chat door (replaces Do'ppi Doorman)
+
+RaisBobo greets new members of the UzSU Germany member chat, takes their Done button, sends the 48 hour reminder and tidies up, as Do'ppi Doorman did. It is off until `MEMBER_GROUP_CHAT_ID` is set.
+
+Environment variables (all in the server-side `.env`, see `.env.example`):
+
+- `MEMBER_GROUP_CHAT_ID`: the member chat id, a negative number other than `GROUP_CHAT_ID`. Unset means the door is off and nothing else changes.
+- `LINK_FORM`, `LINK_NOTION`, `LINK_INFOCOM_TEAM`, `LINK_OPERATIONS_TEAM`, `LINK_INFOCOM_CONTENT`, `LINK_IT_TEAM`: required when the door is on; each an `https://` URL without spaces, quotes or angle brackets. Copy the values from the Doorman's `.env`.
+- `REMINDER_HOURS`: only 48 is accepted, and unset means 48, because the reminder text says two days and 48 hours. Any other value stops the start with a config error.
+- `WACHTER_USER_ID`: optional, the old Wachter bot's Telegram user id; its departure gets a farewell line.
+- `OBSERVER_USER_IDS`: optional, comma-separated Telegram user ids the door ignores completely.
+
+There are no config files for the door.
+
+Required rights in the member chat: add RaisBobo as an administrator with only "Delete messages" turned on. Telegram sends `chat_member` updates (joins and leaves) only to an administrator, and the bot deletes welcomes, reminders, thanks lines and goodbyes. RaisBobo does not need to pin in the member chat. While the door is on, RaisBobo also asks Telegram for `chat_member` updates; the Superheroes group needs no extra right for it.
+
+Behaviour to expect: in the member chat RaisBobo does only the door work and answers no question. In a group that is neither chat it posts one "wrong door" line and leaves; a channel gets nothing. `/pending` works in a private chat for current administrators of the member chat; `/start` stays RaisBobo's own.
+
+Cutover order (never both bots at once). Do the environment first: while `MEMBER_GROUP_CHAT_ID` is unset, RaisBobo treats the member chat as an unknown group and leaves it silently.
+
+1. Deploy the release (`prisma migrate deploy` creates `members` and `scheduled_deletions`). Do not restart yet.
+2. Copy the Doorman's `members` and `scheduled_deletions` tables into the RaisBobo database (same column names; for example `pg_dump --data-only --table=members --table=scheduled_deletions` from the Doorman's database, restored into `raisbobo`). This is the default step, not optional: without it, scheduled deletions never run and the buttons the Doorman posted answer "This button is out of date." and the people behind them are missing from `/pending`. Rows the Doorman writes after the copy and before step 4 are not carried over, so do the copy shortly before the restart.
+3. Set `MEMBER_GROUP_CHAT_ID`, the six links, `REMINDER_HOURS=48` (or leave it unset) and the optional ids in `.env`, then restart `uzsu-raisbobo`.
+4. Stop the Doorman: `pm2 stop uzsu-welcome-bot` as the `welcomebot` user. Do not delete it yet, so it stays available for rollback. Both bots in the member chat would greet every member twice.
+5. Add RaisBobo to the member chat as an administrator with only "Delete messages" turned on. RaisBobo posts its arrival line once.
+6. Check with a real join: one welcome, the Done button edits it to a thanks line, `/pending` lists the person before Done.
+7. Only after the real-join check in step 6 passes: `pm2 delete uzsu-welcome-bot` and remove the Doorman from the member chat so it cannot start again.
+
 ### Rollback
 
 `pm2 stop uzsu-raisbobo`. Nothing else depends on the bot; the database can stay, and a later start continues where it stopped. Unanswered cards expire at the next sweep after the start.
+
+If the member chat door was cut over, also restart the Doorman (`pm2 start uzsu-welcome-bot` as the `welcomebot` user) and, if it was already deleted or removed, re-add it to the member chat and start it from its own directory. Never run both bots in the member chat at once.
 
 ## 6. Operating notes
 

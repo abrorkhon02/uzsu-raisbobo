@@ -453,7 +453,7 @@ describe('what a board contains', () => {
     }
     await h.app.poll();
     const post = posts().find((c) => c.payload.message_thread_id === GROUP.opsTopic)!;
-    const html = h.tg.message(GROUP.chatId, post.messageId!).html!;
+    const html = h.tg.message(GROUP.chatId, post.messageId!).html;
     expect(visibleLength(html)).toBeLessThanOrEqual(4096);
     expect(html).toContain('📋 <b>OPERATIONS</b> · 40 open');
     expect(html).toMatch(/and \d+ more in Linear/);

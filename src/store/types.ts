@@ -66,6 +66,34 @@ export interface KnowledgePage {
   syncedAt: Date;
 }
 
+/** A member of the member chat the door greeted. */
+export interface MemberRecord {
+  userId: number;
+  firstName: string;
+  username: string | null;
+  joinedAt: Date;
+  welcomeMessageId: number;
+  reminderDueAt: Date | null;
+  reminderClaimedAt: Date | null;
+  reminderMessageId: number | null;
+  doneAt: Date | null;
+  leftAt: Date | null;
+}
+
+export interface NewMemberJoin {
+  userId: number;
+  firstName: string;
+  username: string | null;
+  joinedAt: Date;
+  welcomeMessageId: number;
+  reminderDueAt: Date | null;
+}
+
+export interface DueDeletion {
+  messageId: number;
+  deleteAt: Date;
+}
+
 /**
  * Persistence of the bot. Every state change of a pending action is a
  * conditional update, so a double press or a second process runs an action
@@ -135,4 +163,28 @@ export interface Store extends ReminderStore {
   /** The read position of the application alerts; null before the first run. */
   getApplicationCursor(): Promise<ApplicationCursor | null>;
   setApplicationCursor(cursor: ApplicationCursor): Promise<void>;
+  /** The door's row of a member; null when none. */
+  findMember(userId: number): Promise<MemberRecord | null>;
+  /** A first join or a join that gets the full welcome again: resets done, left and the reminder. */
+  saveMemberJoin(join: NewMemberJoin): Promise<void>;
+  /** A rejoin of someone who had pressed Done: clears left_at and refreshes the name. */
+  saveMemberRejoin(userId: number, firstName: string, username: string | null): Promise<void>;
+  /** Sets left_at when it is empty. Returns whether the row changed. */
+  markMemberLeft(userId: number, at: Date): Promise<boolean>;
+  /** Sets done_at when the member is present and has not pressed Done. Returns whether it was set. */
+  markMemberDone(userId: number, at: Date): Promise<boolean>;
+  /** Members present, not done, whose reminder is due and not yet claimed. */
+  dueMemberReminders(now: Date): Promise<MemberRecord[]>;
+  /** Claims the reminder of a member who is still present and not done. Returns whether this call got it. */
+  claimMemberReminder(userId: number, at: Date): Promise<boolean>;
+  /** Gives up a claim, only while no reminder message is stored. */
+  releaseMemberReminder(userId: number): Promise<void>;
+  setMemberReminderMessage(userId: number, messageId: number): Promise<void>;
+  /** Members present who have not pressed Done, oldest join first. */
+  listPendingMembers(): Promise<MemberRecord[]>;
+  /** Deletes the rows of members whose left_at is before `before`. Returns how many went. */
+  purgeLeftMembers(before: Date): Promise<number>;
+  scheduleDeletion(messageId: number, at: Date): Promise<void>;
+  dueDeletions(now: Date): Promise<DueDeletion[]>;
+  removeDeletion(messageId: number): Promise<void>;
 }

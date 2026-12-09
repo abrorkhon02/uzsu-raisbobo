@@ -162,7 +162,7 @@ describe('which tasks are reminded', () => {
     h.linear.setIssue(makeIssue({ id: 'b1', identifier: 'OPS-9', dueDate: DUE_TODAY, assigneeId: LINEAR_IDS.bek }));
     await h.app.reminders.run();
     expect(texts()).toEqual(['👴 PSST. Due today\nBekzod\nOPS-9 Task b1\nTeam: Operations\nDue: Wed 28 Oct']);
-    const html = h.tg.latestIn(GROUP.chatId, GROUP.opsTopic).html!;
+    const html = h.tg.latestIn(GROUP.chatId, GROUP.opsTopic).html;
     expect(html.split('\n')[1]).toBe(`<a href="tg://user?id=${TG.bek.id}">Bekzod</a>`);
     // The stored state of the person holds an email and markers, never a Telegram id or a Linear user id.
     expect(await h.store.findPersonByEmail('bekzod@example.org')).toMatchObject({ email: 'bekzod@example.org', pausedUntil: null });
@@ -231,7 +231,7 @@ describe('where reminders are posted', () => {
   it('mentions by Telegram id, so the mention survives a username change and never uses the username', async () => {
     assign({ id: 'i1', dueDate: DUE_TODAY });
     await h.app.reminders.run();
-    const html = h.tg.latestIn(GROUP.chatId, GROUP.opsTopic).html!;
+    const html = h.tg.latestIn(GROUP.chatId, GROUP.opsTopic).html;
     expect(html).toContain(`tg://user?id=${TG.amina.id}`);
     expect(html).not.toContain('aminak');
   });

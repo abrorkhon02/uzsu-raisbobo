@@ -1,7 +1,19 @@
 import type { Prisma, PrismaClient } from '@prisma/client';
 import type { MailWatchState } from '../mail/types';
 import { PrismaReminderStore } from '../reminders/prismaReminderStore';
-import type { ActionLogEntry, ApplicationCursor, KnowledgePage, NewPendingAction, PendingAction, PendingKind, Store, UsageEntry } from './types';
+import type {
+  ActionLogEntry,
+  ApplicationCursor,
+  DueDeletion,
+  KnowledgePage,
+  MemberRecord,
+  NewMemberJoin,
+  NewPendingAction,
+  PendingAction,
+  PendingKind,
+  Store,
+  UsageEntry,
+} from './types';
 
 type PendingRow = Prisma.PendingActionGetPayload<object>;
 
@@ -23,6 +35,26 @@ function toPending(row: PendingRow): PendingAction {
     resolvedAt: row.resolvedAt,
   };
 }
+
+type MemberRow = Prisma.MemberGetPayload<object>;
+
+function toMember(row: MemberRow): MemberRecord {
+  return {
+    userId: Number(row.userId),
+    firstName: row.firstName,
+    username: row.username,
+    joinedAt: row.joinedAt,
+    welcomeMessageId: row.welcomeMessageId,
+    reminderDueAt: row.reminderDueAt,
+    reminderClaimedAt: row.reminderClaimedAt,
+    reminderMessageId: row.reminderMessageId,
+    doneAt: row.doneAt,
+    leftAt: row.leftAt,
+  };
+}
+
+/** Rows of a member who is in the member chat and has not pressed Done. */
+const PENDING_MEMBER: Prisma.MemberWhereInput = { doneAt: null, leftAt: null };
 
 export class PrismaStore extends PrismaReminderStore implements Store {
   constructor(prisma: PrismaClient) {
@@ -249,6 +281,95 @@ export class PrismaStore extends PrismaReminderStore implements Store {
       create: { key: APPLICATION_CURSOR_KEY, ...cursor },
       update: { ...cursor },
     });
+  }
+
+  async findMember(userId: number): Promise<MemberRecord | null> {
+    const row = await this.prisma.member.findUnique({ where: { userId: BigInt(userId) } });
+    return row ? toMember(row) : null;
+  }
+
+  async saveMemberJoin(join: NewMemberJoin): Promise<void> {
+    const data = {
+      firstName: join.firstName,
+      username: join.username,
+      joinedAt: join.joinedAt,
+      welcomeMessageId: join.welcomeMessageId,
+      reminderDueAt: join.reminderDueAt,
+      reminderClaimedAt: null,
+      reminderMessageId: null,
+      doneAt: null,
+      leftAt: null,
+    };
+    await this.prisma.member.upsert({
+      where: { userId: BigInt(join.userId) },
+      create: { userId: BigInt(join.userId), ...data },
+      update: data,
+    });
+  }
+
+  async saveMemberRejoin(userId: number, firstName: string, username: string | null): Promise<void> {
+    await this.prisma.member.update({ where: { userId: BigInt(userId) }, data: { firstName, username, leftAt: null } });
+  }
+
+  async markMemberLeft(userId: number, at: Date): Promise<boolean> {
+    const result = await this.prisma.member.updateMany({ where: { userId: BigInt(userId), leftAt: null }, data: { leftAt: at } });
+    return result.count === 1;
+  }
+
+  async markMemberDone(userId: number, at: Date): Promise<boolean> {
+    const result = await this.prisma.member.updateMany({ where: { userId: BigInt(userId), ...PENDING_MEMBER }, data: { doneAt: at } });
+    return result.count === 1;
+  }
+
+  async dueMemberReminders(now: Date): Promise<MemberRecord[]> {
+    const rows = await this.prisma.member.findMany({
+      where: { ...PENDING_MEMBER, reminderClaimedAt: null, reminderDueAt: { lte: now } },
+      orderBy: { reminderDueAt: 'asc' },
+    });
+    return rows.map(toMember);
+  }
+
+  async claimMemberReminder(userId: number, at: Date): Promise<boolean> {
+    const result = await this.prisma.member.updateMany({
+      where: { userId: BigInt(userId), ...PENDING_MEMBER, reminderClaimedAt: null, reminderDueAt: { not: null } },
+      data: { reminderClaimedAt: at },
+    });
+    return result.count === 1;
+  }
+
+  async releaseMemberReminder(userId: number): Promise<void> {
+    await this.prisma.member.updateMany({ where: { userId: BigInt(userId), reminderMessageId: null }, data: { reminderClaimedAt: null } });
+  }
+
+  async setMemberReminderMessage(userId: number, messageId: number): Promise<void> {
+    await this.prisma.member.update({ where: { userId: BigInt(userId) }, data: { reminderMessageId: messageId } });
+  }
+
+  async listPendingMembers(): Promise<MemberRecord[]> {
+    const rows = await this.prisma.member.findMany({ where: PENDING_MEMBER, orderBy: [{ joinedAt: 'asc' }, { userId: 'asc' }] });
+    return rows.map(toMember);
+  }
+
+  async purgeLeftMembers(before: Date): Promise<number> {
+    const result = await this.prisma.member.deleteMany({ where: { leftAt: { lt: before } } });
+    return result.count;
+  }
+
+  async scheduleDeletion(messageId: number, at: Date): Promise<void> {
+    await this.prisma.scheduledDeletion.upsert({
+      where: { messageId },
+      create: { messageId, deleteAt: at },
+      update: { deleteAt: at },
+    });
+  }
+
+  async dueDeletions(now: Date): Promise<DueDeletion[]> {
+    const rows = await this.prisma.scheduledDeletion.findMany({ where: { deleteAt: { lte: now } }, orderBy: { deleteAt: 'asc' } });
+    return rows.map((row) => ({ messageId: row.messageId, deleteAt: row.deleteAt }));
+  }
+
+  async removeDeletion(messageId: number): Promise<void> {
+    await this.prisma.scheduledDeletion.deleteMany({ where: { messageId } });
   }
 }
 

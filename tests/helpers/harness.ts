@@ -3,7 +3,7 @@ import { PrismaClient } from '@prisma/client';
 import { BotError } from 'grammy';
 import type { Update } from 'grammy/types';
 import { expect } from 'vitest';
-import { createApp, type App } from '../../src/app';
+import { createApp, type App, type DoorOptions } from '../../src/app';
 import type { BriefProvider } from '../../src/brief/types';
 import type { BotContext } from '../../src/bot/context';
 import type { KnowledgeIndex } from '../../src/knowledge/index';
@@ -29,6 +29,9 @@ export const MINUTE = 60 * 1000;
 /** The Superheroes group of the tests. */
 export const GROUP_ID = -1001000000777;
 
+/** The member chat of the door tests. */
+export const MEMBER_GROUP_ID = -1001000000300;
+
 /** The Telegram accounts of the tests. */
 export const TG = {
   amina: user(7001, 'Amina', 'aminak'),
@@ -38,6 +41,12 @@ export const TG = {
   /** In the group but not in people.json. */
   member: user(8001, 'Member', 'plain_member'),
   stranger: user(9999, 'Stranger', 'some_stranger'),
+  /** Door tests: no username, mentioned by a tg://user link. */
+  hidden: user(7998, 'Hidden'),
+  /** Door tests: a user id above 32 bits, as Telegram issues them. */
+  bigId: user(5_123_456_789, 'Big', 'big_id_user'),
+  /** Door tests: an administrator of the member chat. */
+  admin: user(9001, 'Admin', 'group_admin'),
 };
 
 export const PEOPLE = new People([
@@ -63,7 +72,7 @@ export function testPrisma(): PrismaClient {
 export async function truncateAll(prisma: PrismaClient): Promise<void> {
   await prisma.$executeRawUnsafe(
     'TRUNCATE TABLE "pending_actions", "action_log", "usage_records", "job_runs", "knowledge_pages", "mail_cursors", "application_cursors", ' +
-      '"reminder_people", "sent_reminders", "issue_mutes", "seen_issues", "snoozes", "honks", "pings", "department_boards"',
+      '"reminder_people", "sent_reminders", "issue_mutes", "seen_issues", "snoozes", "honks", "pings", "department_boards", "members", "scheduled_deletions"',
   );
 }
 
@@ -144,6 +153,8 @@ export interface Harness {
   rawStore: Store;
   /** Names of every store method called, in order. */
   storeCalls: string[];
+  /** Every 429 wait the app asked for, in ms (tests never actually wait). */
+  sleeps: number[];
   /** The person loses access: out of the group, and the membership cache has run out. */
   revoke(who: (typeof TG)[keyof typeof TG]): void;
   /** Moves the clock forward and runs one sweep, as the minute timer does. */
@@ -169,6 +180,12 @@ export interface HarnessOptions {
   mailClientFor?: (mailbox: Mailbox) => MailClient;
   /** A client other than the default single-workspace fake, for multi-workspace tests. */
   linearClient?: LinearClient;
+  /** Reuse a store as it is, as after a restart; otherwise a fresh, empty one. */
+  store?: Store;
+  /** Reuse the clock of an earlier harness. */
+  clock?: { value: Date };
+  /** Turns the door features of the member chat on. */
+  door?: DoorOptions;
 }
 
 /** A bot on the offline Telegram stub, the scripted model and the fake Linear. */
@@ -181,15 +198,17 @@ export async function createHarness(options: HarnessOptions = {}): Promise<Harne
     },
   });
   const logger = createLogger('trace', sink);
-  const rawStore = await makeStore();
+  const rawStore = options.store ?? (await makeStore());
   const failable = failableStore(rawStore);
   const store = failable.store;
-  const now = { value: options.now ?? START_TIME };
+  const now = options.clock ?? { value: options.now ?? START_TIME };
   const tg = new TelegramStub();
   tg.setStatus(GROUP_ID, TG.amina.id, 'member');
   tg.setStatus(GROUP_ID, TG.bek.id, 'administrator');
   tg.setStatus(GROUP_ID, TG.dilnoza.id, 'left');
   tg.setStatus(GROUP_ID, TG.member.id, 'member');
+  if (options.door) tg.setStatus(options.door.memberChatId, TG.admin.id, 'administrator');
+  const sleeps: number[] = [];
   const model = new ScriptedModel();
   const linear = new FakeLinear();
   const linearClient = options.linearClient ?? linear;
@@ -207,13 +226,17 @@ export async function createHarness(options: HarnessOptions = {}): Promise<Harne
     monthlyBudgetUsd: options.monthlyBudgetUsd ?? 32,
     clock: () => now.value,
     botInfo: BOT_INFO,
-    sleep: () => Promise.resolve(),
+    sleep: (ms) => {
+      sleeps.push(ms);
+      return Promise.resolve();
+    },
     transport: tg.transformer,
     pick: options.pick ?? ((variants) => variants[0]!),
     ...(options.brief ? { brief: options.brief } : {}),
     ...(options.briefTelegramId !== undefined ? { briefTelegramId: options.briefTelegramId } : {}),
     ...(options.mailboxes ? { mailboxes: options.mailboxes } : {}),
     ...(options.mailClientFor ? { mailClientFor: options.mailClientFor } : {}),
+    ...(options.door ? { door: options.door } : {}),
   });
   // bot.handleUpdate rethrows middleware errors; the polling loop of
   // bot.start() hands them to the installed error handler instead. The
@@ -230,6 +253,9 @@ export async function createHarness(options: HarnessOptions = {}): Promise<Harne
     await deliver(update);
     await app.idle();
     expect(tg.payloadErrors).toEqual([]);
+    // Every door message must parse as Telegram HTML and carry a well-formed keyboard.
+    expect(tg.htmlErrors).toEqual([]);
+    expect(tg.markupErrors).toEqual([]);
   };
   const advance = async (ms: number): Promise<void> => {
     now.value = new Date(now.value.getTime() + ms);
@@ -269,6 +295,7 @@ export async function createHarness(options: HarnessOptions = {}): Promise<Harne
     onStore: failable.onStore,
     rawStore,
     storeCalls: failable.calls,
+    sleeps,
     revoke,
     advance,
     press,

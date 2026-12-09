@@ -1,12 +1,25 @@
 import { MemoryReminderStore } from './memoryReminderStore';
 import type { MailWatchState } from '../../src/mail/types';
-import type { ActionLogEntry, ApplicationCursor, KnowledgePage, NewPendingAction, PendingAction, Store, UsageEntry } from '../../src/store/types';
+import type {
+  ActionLogEntry,
+  ApplicationCursor,
+  DueDeletion,
+  KnowledgePage,
+  MemberRecord,
+  NewMemberJoin,
+  NewPendingAction,
+  PendingAction,
+  Store,
+  UsageEntry,
+} from '../../src/store/types';
 
 /** In-memory Store with the same rules as the database. */
 export class MemoryStore extends MemoryReminderStore implements Store {
   readonly pending = new Map<string, PendingAction>();
   readonly actionLog: ActionLogEntry[] = [];
   readonly usage: UsageEntry[] = [];
+  readonly members = new Map<number, MemberRecord>();
+  readonly deletions = new Map<number, Date>();
 
   createPending(action: NewPendingAction): Promise<void> {
     if (this.pending.has(action.id)) return Promise.reject(new Error('duplicate id'));
@@ -188,6 +201,108 @@ export class MemoryStore extends MemoryReminderStore implements Store {
 
   setApplicationCursor(cursor: ApplicationCursor): Promise<void> {
     this.applicationCursor = { ...cursor };
+    return Promise.resolve();
+  }
+
+  findMember(userId: number): Promise<MemberRecord | null> {
+    const member = this.members.get(userId);
+    return Promise.resolve(member ? { ...member } : null);
+  }
+
+  saveMemberJoin(join: NewMemberJoin): Promise<void> {
+    this.members.set(join.userId, {
+      ...join,
+      reminderClaimedAt: null,
+      reminderMessageId: null,
+      doneAt: null,
+      leftAt: null,
+    });
+    return Promise.resolve();
+  }
+
+  saveMemberRejoin(userId: number, firstName: string, username: string | null): Promise<void> {
+    const member = this.members.get(userId);
+    if (!member) return Promise.reject(new Error('unknown member'));
+    Object.assign(member, { firstName, username, leftAt: null });
+    return Promise.resolve();
+  }
+
+  markMemberLeft(userId: number, at: Date): Promise<boolean> {
+    const member = this.members.get(userId);
+    if (!member || member.leftAt !== null) return Promise.resolve(false);
+    member.leftAt = at;
+    return Promise.resolve(true);
+  }
+
+  markMemberDone(userId: number, at: Date): Promise<boolean> {
+    const member = this.members.get(userId);
+    if (!member || member.doneAt !== null || member.leftAt !== null) return Promise.resolve(false);
+    member.doneAt = at;
+    return Promise.resolve(true);
+  }
+
+  dueMemberReminders(now: Date): Promise<MemberRecord[]> {
+    const due = [...this.members.values()]
+      .filter((m) => m.doneAt === null && m.leftAt === null && m.reminderClaimedAt === null && m.reminderDueAt !== null && m.reminderDueAt <= now)
+      .sort((a, b) => a.reminderDueAt!.getTime() - b.reminderDueAt!.getTime());
+    return Promise.resolve(due.map((m) => ({ ...m })));
+  }
+
+  claimMemberReminder(userId: number, at: Date): Promise<boolean> {
+    const member = this.members.get(userId);
+    if (!member || member.doneAt !== null || member.leftAt !== null || member.reminderClaimedAt !== null || member.reminderDueAt === null) {
+      return Promise.resolve(false);
+    }
+    member.reminderClaimedAt = at;
+    return Promise.resolve(true);
+  }
+
+  releaseMemberReminder(userId: number): Promise<void> {
+    const member = this.members.get(userId);
+    if (member && member.reminderMessageId === null) member.reminderClaimedAt = null;
+    return Promise.resolve();
+  }
+
+  setMemberReminderMessage(userId: number, messageId: number): Promise<void> {
+    const member = this.members.get(userId);
+    if (!member) return Promise.reject(new Error('unknown member'));
+    member.reminderMessageId = messageId;
+    return Promise.resolve();
+  }
+
+  listPendingMembers(): Promise<MemberRecord[]> {
+    const pending = [...this.members.values()]
+      .filter((m) => m.doneAt === null && m.leftAt === null)
+      .sort((a, b) => a.joinedAt.getTime() - b.joinedAt.getTime() || a.userId - b.userId);
+    return Promise.resolve(pending.map((m) => ({ ...m })));
+  }
+
+  purgeLeftMembers(before: Date): Promise<number> {
+    let purged = 0;
+    for (const [userId, member] of this.members) {
+      if (member.leftAt !== null && member.leftAt < before) {
+        this.members.delete(userId);
+        purged += 1;
+      }
+    }
+    return Promise.resolve(purged);
+  }
+
+  scheduleDeletion(messageId: number, at: Date): Promise<void> {
+    this.deletions.set(messageId, at);
+    return Promise.resolve();
+  }
+
+  dueDeletions(now: Date): Promise<DueDeletion[]> {
+    const due = [...this.deletions.entries()]
+      .filter(([, at]) => at <= now)
+      .sort((a, b) => a[1].getTime() - b[1].getTime())
+      .map(([messageId, deleteAt]) => ({ messageId, deleteAt }));
+    return Promise.resolve(due);
+  }
+
+  removeDeletion(messageId: number): Promise<void> {
+    this.deletions.delete(messageId);
     return Promise.resolve();
   }
 }

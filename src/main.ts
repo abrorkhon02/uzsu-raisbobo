@@ -1,5 +1,5 @@
 import { PrismaClient } from '@prisma/client';
-import { ALLOWED_UPDATES, createApp } from './app';
+import { allowedUpdates, createApp } from './app';
 import { createBriefBuilder } from './brief/build';
 import { BRIEF_INTERVAL_MS, runBriefTick } from './brief/schedule';
 import { systemClock } from './clock';
@@ -108,6 +108,17 @@ async function main(): Promise<void> {
     ...(departments !== null
       ? { reminders: { departments, doneStateName: env.DONE_STATE_NAME, reminderHour: env.REMINDER_HOUR } }
       : {}),
+    ...(env.door === null
+      ? {}
+      : {
+          door: {
+            memberChatId: env.door.memberGroupChatId,
+            reminderHours: env.door.reminderHours,
+            links: env.door.links,
+            ...(env.door.wachterUserId === undefined ? {} : { wachterUserId: env.door.wachterUserId }),
+            observerUserIds: env.door.observerUserIds,
+          },
+        }),
   });
   mailAccess = app.mailAccess;
 
@@ -288,8 +299,9 @@ async function main(): Promise<void> {
   );
   await app.bot.start({
     // message: questions; callback_query: card buttons; my_chat_member: the
-    // bot learns it was added to another chat, and leaves.
-    allowed_updates: [...ALLOWED_UPDATES],
+    // bot learns it was added to another chat, and leaves; chat_member (door
+    // only): joins and leaves of the member chat, which needs administrator rights.
+    allowed_updates: [...allowedUpdates(env.door !== null)],
     onStart: () => logger.info('bot started'),
   });
 }

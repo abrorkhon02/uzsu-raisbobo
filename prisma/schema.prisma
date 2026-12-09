@@ -307,3 +307,29 @@ model DepartmentBoard {
 
   @@map("department_boards")
 }
+
+/** A member of the UzSU Germany member chat greeted by the door. */
+model Member {
+  userId            BigInt    @id @map("user_id")
+  firstName         String    @map("first_name") @db.VarChar(256)
+  username          String?   @db.VarChar(64)
+  joinedAt          DateTime  @map("joined_at") @db.Timestamptz(3)
+  welcomeMessageId  Int       @map("welcome_message_id")
+  reminderDueAt     DateTime? @map("reminder_due_at") @db.Timestamptz(3)
+  reminderClaimedAt DateTime? @map("reminder_claimed_at") @db.Timestamptz(3)
+  reminderMessageId Int?      @map("reminder_message_id")
+  doneAt            DateTime? @map("done_at") @db.Timestamptz(3)
+  leftAt            DateTime? @map("left_at") @db.Timestamptz(3)
+
+  @@index([reminderDueAt])
+  @@map("members")
+}
+
+/** Messages of the member chat the minute sweep deletes when due. */
+model ScheduledDeletion {
+  messageId Int      @id @map("message_id")
+  deleteAt  DateTime @map("delete_at") @db.Timestamptz(3)
+
+  @@index([deleteAt])
+  @@map("scheduled_deletions")
+}
