@@ -2,7 +2,7 @@ import { Writable } from 'node:stream';
 import { BotError } from 'grammy';
 import type { Update } from 'grammy/types';
 import { expect } from 'vitest';
-import { createApp, type App } from '../../src/app';
+import { createApp, type App, type DoorOptions } from '../../src/app';
 import type { BotContext } from '../../src/bot/context';
 import { WorkspaceLinearClient } from '../../src/linear/workspaces';
 import { createLogger, type Logger } from '../../src/logger';
@@ -114,6 +114,8 @@ export interface HarnessOptions {
   people?: unknown;
   /** The department group; DEPARTMENTS_CONFIG when left out. */
   departments?: unknown;
+  /** Turns the door of a member chat on next to the reminder features. */
+  door?: DoorOptions;
   /** Extra Linear workspaces, by label, next to MAIN. */
   workspaces?: Record<string, FakeLinear>;
 }
@@ -154,6 +156,7 @@ export async function createHarness(options: HarnessOptions = {}): Promise<Harne
   const model = new ScriptedModel();
   tg.setStatus(departments.chatId, TG.amina.id, 'member');
   tg.setStatus(departments.chatId, TG.bek.id, 'administrator');
+  if (options.door) tg.setStatus(options.door.memberChatId, TG.bek.id, 'administrator');
   const full = createApp({
     token: TEST_TOKEN,
     store,
@@ -176,6 +179,7 @@ export async function createHarness(options: HarnessOptions = {}): Promise<Harne
       doneStateName: options.doneStateName ?? 'In Review',
       reminderHour: options.reminderHour ?? 9,
     },
+    ...(options.door ? { door: options.door } : {}),
   });
   const reminders = full.reminders!;
   const app: ReminderApp = {

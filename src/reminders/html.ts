@@ -2,12 +2,9 @@
 // Linear or user-supplied value goes through escapeHtml (directly or through
 // link) before it is sent.
 
-export type { Sleep } from '../text';
+import { escapeHtml } from '../text';
 
-/** Escapes text for Telegram's HTML parse mode. */
-export function escapeHtml(text: string): string {
-  return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-}
+export { escapeHtml, HTML_OPTIONS, visibleLength } from '../text';
 
 export const bold = (html: string): string => `<b>${html}</b>`;
 
@@ -64,13 +61,3 @@ export function link(url: string, label: string): string {
   const safe = safeUrl(url);
   return safe ? `<a href="${escapeHtml(safe)}">${escapeHtml(label)}</a>` : escapeHtml(label);
 }
-
-/** Length of an HTML message as Telegram counts it: tags removed and entities decoded. */
-export function visibleLength(html: string): number {
-  return html
-    .replace(/<[^>]*>/g, '')
-    .replace(/&(?:amp|lt|gt|quot);/g, '_').length;
-}
-
-/** Send options for a message in HTML parse mode with link previews off. */
-export const HTML_OPTIONS = { parse_mode: 'HTML', link_preview_options: { is_disabled: true } } as const;

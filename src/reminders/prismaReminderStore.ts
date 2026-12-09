@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { Prisma, type PrismaClient } from '@prisma/client';
+import type { Prisma, PrismaClient } from '@prisma/client';
+import { isUniqueViolation } from '../store/uniqueViolation';
 import type { ReminderStore } from './storeTypes';
 import type {
   BoardRecord,
@@ -64,10 +65,6 @@ function toPing(row: Prisma.PingGetPayload<object>): PingRecord {
     messageId: row.messageId,
     sentAt: row.sentAt,
   };
-}
-
-function isUniqueViolation(error: unknown): boolean {
-  return error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002';
 }
 
 /**

@@ -26,11 +26,11 @@ export const BOT_MENTION = `@${BOT_INFO.username}`;
 export const TEST_TOKEN = '123456:TEST-TOKEN-NOT-A-REAL-TELEGRAM-TOKEN';
 
 /** Tags the door may use in HTML parse mode. */
-const ALLOWED_TAG = /^<(\/?)(b|i|code)>$|^<a href="(?:https?:\/\/[^"<>]+|tg:\/\/user\?id=\d+)">$|^<\/a>$/;
+const ALLOWED_TAG = /^<(\/?)(b|i|code)>$|^<a href="(?:https:\/\/[^"<>]+|tg:\/\/user\?id=\d+)">$|^<\/a>$/;
 
 /**
  * Checks text as Telegram's HTML parser would for the subset the door uses:
- * only b, i, code, http(s) links and tg://user mentions, balanced, and no bare "<", ">" or "&".
+ * only b, i, code, https links and tg://user mentions, balanced, and no bare "<", ">" or "&".
  * Returns a description of the first problem, or null.
  */
 export function htmlProblem(text: string): string | null {
@@ -111,10 +111,6 @@ export class TelegramStub {
   readonly shown = new Map<string, ShownMessage>();
   /** Problems with sent payloads; tests expect this to stay empty. */
   readonly payloadErrors: string[] = [];
-  /** Texts rejected by the HTML check; tests expect this to stay empty. */
-  readonly htmlErrors: string[] = [];
-  /** Inline keyboards with an empty row; tests expect this to stay empty. */
-  readonly markupErrors: string[] = [];
   /** Edits that changed nothing, which Telegram refuses; tests expect this to stay empty. */
   readonly notModified: string[] = [];
   /** Messages deleted by someone else; editing or deleting one fails like in Telegram. */
@@ -196,18 +192,15 @@ export class TelegramStub {
       call.failed = true;
       return Promise.reject(new Error('network down'));
     }
-    // The door and the reminder features send HTML; every HTML message turns link previews off.
-    if (plain.parse_mode !== undefined && plain.parse_mode !== 'HTML') {
+    // HTML parse mode is only for the door and the reminder features (allowHtml); every HTML message turns link previews off.
+    if (plain.parse_mode !== undefined && !(this.allowHtml && plain.parse_mode === 'HTML')) {
       this.payloadErrors.push(`${method}: parse_mode ${JSON.stringify(plain.parse_mode)}`);
     }
     if (plain.parse_mode === 'HTML' && (plain.link_preview_options as { is_disabled?: boolean } | undefined)?.is_disabled !== true) {
       this.payloadErrors.push(`${method}: HTML without link previews off`);
     }
     const rows = (plain.reply_markup as { inline_keyboard?: unknown[][] } | undefined)?.inline_keyboard;
-    if (rows?.some((row) => row.length === 0)) {
-      this.payloadErrors.push(`${method}: empty keyboard row`);
-      this.markupErrors.push(`${method}: empty keyboard row`);
-    }
+    if (rows?.some((row) => row.length === 0)) this.payloadErrors.push(`${method}: empty keyboard row`);
     for (const button of inlineButtons(plain.reply_markup)) {
       if (button.data !== undefined && Buffer.byteLength(button.data) > 64) this.payloadErrors.push(`callback data too long: ${button.data}`);
     }
@@ -216,7 +209,6 @@ export class TelegramStub {
       const problem = plain.parse_mode === 'HTML' ? htmlProblem(text) : null;
       if (problem) {
         this.payloadErrors.push(`${method}: ${problem} in: ${text.slice(0, 200)}`);
-        this.htmlErrors.push(`${problem} in: ${text.slice(0, 200)}`);
         return this.fail(call, 400, `Bad Request: can't parse entities: ${problem}`);
       }
       const visible = plain.parse_mode === 'HTML' ? plainText(text) : text;

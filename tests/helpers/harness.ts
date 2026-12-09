@@ -207,6 +207,7 @@ export async function createHarness(options: HarnessOptions = {}): Promise<Harne
   tg.setStatus(GROUP_ID, TG.bek.id, 'administrator');
   tg.setStatus(GROUP_ID, TG.dilnoza.id, 'left');
   tg.setStatus(GROUP_ID, TG.member.id, 'member');
+  if (options.door) tg.allowHtml = true;
   if (options.door) tg.setStatus(options.door.memberChatId, TG.admin.id, 'administrator');
   const sleeps: number[] = [];
   const model = new ScriptedModel();
@@ -253,9 +254,6 @@ export async function createHarness(options: HarnessOptions = {}): Promise<Harne
     await deliver(update);
     await app.idle();
     expect(tg.payloadErrors).toEqual([]);
-    // Every door message must parse as Telegram HTML and carry a well-formed keyboard.
-    expect(tg.htmlErrors).toEqual([]);
-    expect(tg.markupErrors).toEqual([]);
   };
   const advance = async (ms: number): Promise<void> => {
     now.value = new Date(now.value.getTime() + ms);

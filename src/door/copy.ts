@@ -68,7 +68,7 @@ Dastlabki 24 soat ichida 4 ta qisqa qadamni bajaring:
 • <a href="${href.itTeam}">Germany IT Team</a> → UzSU IT jamoasi
 
 4️⃣ <b>UzSU'ni ijtimoiy tarmoqlarda kuzatib boring:</b>
-<a href="https://www.linkedin.com/company/uzbekistan%E2%80%99s-students-union-in-germany/">LinkedIn</a> | <a href="https://www.instagram.com/uzsu.germany">Instagram</a> | <a href="https://t.me/uzbek_su">Telegram Channel</a> | <a href="http://linktr.ee/uzsugermany">Linktree</a>
+<a href="https://www.linkedin.com/company/uzbekistan%E2%80%99s-students-union-in-germany/">LinkedIn</a> | <a href="https://www.instagram.com/uzsu.germany">Instagram</a> | <a href="https://t.me/uzbek_su">Telegram Channel</a> | <a href="https://linktr.ee/uzsugermany">Linktree</a>
 
 Savollar? 👉 @asiimovA
 
@@ -87,7 +87,7 @@ Please complete 4 short steps within your first 24 hours:
 • <a href="${href.itTeam}">Germany IT Team</a> → UzSU IT Team
 
 4️⃣ <b>Follow UzSU on social media:</b>
-<a href="https://www.linkedin.com/company/uzbekistan%E2%80%99s-students-union-in-germany/">LinkedIn</a> | <a href="https://www.instagram.com/uzsu.germany">Instagram</a> | <a href="https://t.me/uzbek_su">Telegram Channel</a> | <a href="http://linktr.ee/uzsugermany">Linktree</a>
+<a href="https://www.linkedin.com/company/uzbekistan%E2%80%99s-students-union-in-germany/">LinkedIn</a> | <a href="https://www.instagram.com/uzsu.germany">Instagram</a> | <a href="https://t.me/uzbek_su">Telegram Channel</a> | <a href="https://linktr.ee/uzsugermany">Linktree</a>
 
 Questions? 👉 @asiimovA
 

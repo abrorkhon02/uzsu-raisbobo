@@ -1,7 +1,7 @@
 import type { Api } from 'grammy';
+import { HTML_OPTIONS } from '../text';
 
-/** Options of every door message and edit: HTML parse mode, link previews off. */
-export const HTML_OPTIONS = { parse_mode: 'HTML', link_preview_options: { is_disabled: true } } as const;
+export { HTML_OPTIONS };
 
 type SendExtra = NonNullable<Parameters<Api['sendMessage']>[2]>;
 type EditExtra = NonNullable<Parameters<Api['editMessageText']>[3]>;

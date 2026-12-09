@@ -1,6 +1,7 @@
 import type { Prisma, PrismaClient } from '@prisma/client';
 import type { MailWatchState } from '../mail/types';
 import { PrismaReminderStore } from '../reminders/prismaReminderStore';
+import { isUniqueViolation } from './uniqueViolation';
 import type {
   ActionLogEntry,
   ApplicationCursor,
@@ -196,7 +197,7 @@ export class PrismaStore extends PrismaReminderStore implements Store {
       return true;
     } catch (error) {
       // The primary key makes the insert the claim: a second writer loses.
-      if (isUniqueConflict(error)) return false;
+      if (isUniqueViolation(error)) return false;
       throw error;
     }
   }
@@ -375,7 +376,3 @@ export class PrismaStore extends PrismaReminderStore implements Store {
 
 const APPLICATION_CURSOR_KEY = 'verify_applications';
 
-/** Prisma's code for a violated unique constraint. */
-function isUniqueConflict(error: unknown): boolean {
-  return typeof error === 'object' && error !== null && (error as { code?: unknown }).code === 'P2002';
-}
