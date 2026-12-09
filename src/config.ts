@@ -37,6 +37,24 @@ const HEALTH_URL_LIST_RULE = 'must list at most 10 https:// URLs';
 const HEALTH_FILE_RULE = 'must be an absolute path, then @, then the max age in whole hours';
 const HEALTH_FILE_LIST_RULE = 'must list at most 10 entries';
 
+/** The door reminder text says 48 hours, so no other delay is accepted. */
+export const REMINDER_HOURS_VALUE = 48;
+const MEMBER_GROUP_RULE = 'must be a group chat id (a negative number such as -1001234567890)';
+const MEMBER_GROUP_SAME_RULE = 'must not be the same chat as GROUP_CHAT_ID';
+const LINK_RULE = 'must be an https:// URL without spaces, quotes or angle brackets';
+const LINK_REQUIRED_RULE = 'is required when MEMBER_GROUP_CHAT_ID is set';
+const DOOR_LINKS = [
+  'LINK_FORM',
+  'LINK_NOTION',
+  'LINK_INFOCOM_TEAM',
+  'LINK_OPERATIONS_TEAM',
+  'LINK_INFOCOM_CONTENT',
+  'LINK_IT_TEAM',
+] as const;
+
+/** An https:// URL that is safe inside an HTML attribute value. */
+const httpsLink = z.string().regex(/^https:\/\/[^\s"<>]+$/, LINK_RULE).optional();
+
 /** A comma-separated variable as a trimmed, non-empty list. */
 function csvList(value: unknown): unknown {
   if (typeof value !== 'string') return value;
@@ -182,6 +200,39 @@ export const envSchema = z.object({
     )
     .optional()
     .default([7, 18]),
+  /** The UzSU Germany member chat the door work happens in; unset turns the door features off. */
+  MEMBER_GROUP_CHAT_ID: z.string().regex(/^-\d{5,}$/, MEMBER_GROUP_RULE).transform(Number).optional(),
+  /** Hours until the door reminder. The reminder text says 48 hours, so only 48 is accepted; unset means 48. */
+  REMINDER_HOURS: z.coerce
+    .number({ error: 'must be 48 (the reminder text is written for 48 hours); leave it unset to use 48' })
+    .refine((hours) => hours === REMINDER_HOURS_VALUE, {
+      message: 'must be 48 (the reminder text is written for 48 hours); leave it unset to use 48',
+    })
+    .default(REMINDER_HOURS_VALUE),
+  /** The old Wachter bot; its departure from the member chat gets a farewell line. */
+  WACHTER_USER_ID: z
+    .string()
+    .regex(/^\d{1,15}$/, 'must be a numeric Telegram user id')
+    .transform(Number)
+    .optional(),
+  /** Accounts the door ignores completely. */
+  OBSERVER_USER_IDS: z
+    .string()
+    .transform((value, ctx): readonly number[] => {
+      const items = value.split(',').map((item) => item.trim());
+      if (!items.every((item) => /^\d{1,15}$/.test(item))) {
+        ctx.issues.push({ code: 'custom', message: 'must be comma-separated numeric Telegram user ids', input: value });
+        return z.NEVER;
+      }
+      return items.map(Number);
+    })
+    .optional(),
+  LINK_FORM: httpsLink,
+  LINK_NOTION: httpsLink,
+  LINK_INFOCOM_TEAM: httpsLink,
+  LINK_OPERATIONS_TEAM: httpsLink,
+  LINK_INFOCOM_CONTENT: httpsLink,
+  LINK_IT_TEAM: httpsLink,
   /** Read-only connection to the Verify database; unset turns application alerts off. */
   VERIFY_DATABASE_URL: z.string().regex(/^postgres(ql)?:\/\/\S+$/, VERIFY_DATABASE_URL_RULE).optional(),
   /** Base URL of the Verify web app, for the link in an application alert. */
@@ -223,9 +274,30 @@ export interface HealthFile {
   maxHours: number;
 }
 
+/** The links the member-chat welcome points to. */
+export interface DoorLinks {
+  form: string;
+  notion: string;
+  infocomTeam: string;
+  operationsTeam: string;
+  infocomContent: string;
+  itTeam: string;
+}
+
+/** The door settings; present only when MEMBER_GROUP_CHAT_ID is set. */
+export interface DoorEnv {
+  memberGroupChatId: number;
+  reminderHours: number;
+  links: DoorLinks;
+  wachterUserId?: number;
+  observerUserIds: readonly number[];
+}
+
 export type Env = z.infer<typeof envSchema> & {
   /** Every configured Linear workspace, sorted by label. At least one. */
   linearWorkspaces: LinearWorkspace[];
+  /** The door settings, or null when the door features are off. */
+  door: DoorEnv | null;
 };
 
 export class ConfigError extends Error {
@@ -237,6 +309,30 @@ export function describeIssues(error: z.ZodError): string {
   return error.issues
     .map((issue) => `${issue.path.join('.') || '(root)'}: ${issue.message}`)
     .join('; ');
+}
+
+/** The door settings, or null when no member group is set. Names rules only, never values. */
+function readDoor(data: z.infer<typeof envSchema>): DoorEnv | null {
+  const chat = data.MEMBER_GROUP_CHAT_ID;
+  if (chat === undefined) return null;
+  const problems: string[] = [];
+  if (chat === data.GROUP_CHAT_ID) problems.push(`MEMBER_GROUP_CHAT_ID: ${MEMBER_GROUP_SAME_RULE}`);
+  for (const name of DOOR_LINKS) if (data[name] === undefined) problems.push(`${name}: ${LINK_REQUIRED_RULE}`);
+  if (problems.length > 0) throw new ConfigError(`invalid environment: ${problems.join('; ')}`);
+  return {
+    memberGroupChatId: chat,
+    reminderHours: data.REMINDER_HOURS,
+    links: {
+      form: data.LINK_FORM!,
+      notion: data.LINK_NOTION!,
+      infocomTeam: data.LINK_INFOCOM_TEAM!,
+      operationsTeam: data.LINK_OPERATIONS_TEAM!,
+      infocomContent: data.LINK_INFOCOM_CONTENT!,
+      itTeam: data.LINK_IT_TEAM!,
+    },
+    ...(data.WACHTER_USER_ID === undefined ? {} : { wachterUserId: data.WACHTER_USER_ID }),
+    observerUserIds: data.OBSERVER_USER_IDS ?? [],
+  };
 }
 
 export function parseEnv(source: Record<string, string | undefined>): Env {
@@ -256,5 +352,5 @@ export function parseEnv(source: Record<string, string | undefined>): Env {
   if ((result.data.GITHUB_TOKEN === undefined) !== (result.data.GITHUB_REPOS === undefined)) {
     throw new ConfigError(`invalid environment: ${GITHUB_PAIR_RULE}`);
   }
-  return { ...result.data, linearWorkspaces: workspaces };
+  return { ...result.data, linearWorkspaces: workspaces, door: readDoor(result.data) };
 }
