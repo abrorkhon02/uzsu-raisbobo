@@ -125,27 +125,55 @@ describe('the Done button', () => {
 });
 
 describe('the thanks line', () => {
-  it('is deleted 48 hours after the Done press, and not before', async () => {
+  it('is deleted 47 hours after the welcome was sent, inside the 48 hour deletion window, and not before', async () => {
     const welcome = await join(h, TG.amina);
     await press(h, TG.amina, welcome);
 
-    await h.advance(48 * HOUR - MINUTE);
+    await h.advance(47 * HOUR - MINUTE);
     expect(h.tg.isDeleted(GROUP_ID, welcome.messageId)).toBe(false);
 
     await h.advance(MINUTE);
     expect(h.tg.isDeleted(GROUP_ID, welcome.messageId)).toBe(true);
   });
 
-  it('counts the 48 hours from the press, not from the join', async () => {
+  it('after a Done 46 hours after the join is edited, then deleted before the window closes', async () => {
     const welcome = await join(h, TG.amina);
-    await h.advance(10 * HOUR);
+    await h.advance(46 * HOUR);
     await press(h, TG.amina, welcome);
+    expect(h.tg.message(GROUP_ID, welcome.messageId).html).toBe(specThanks('@aminak'));
 
-    await h.advance(47 * HOUR);
+    await h.advance(HOUR - MINUTE);
     expect(h.tg.isDeleted(GROUP_ID, welcome.messageId)).toBe(false);
 
-    await h.advance(HOUR);
+    await h.advance(MINUTE);
     expect(h.tg.isDeleted(GROUP_ID, welcome.messageId)).toBe(true);
+  });
+
+  it('after a Done 50 hours after the join is removed at once, without a thanks edit', async () => {
+    const welcome = await join(h, TG.amina);
+    await h.advance(50 * HOUR);
+    h.tg.reset();
+
+    await press(h, TG.amina, welcome);
+
+    expect(h.tg.isDeleted(GROUP_ID, welcome.messageId)).toBe(true);
+    expect(h.tg.callsOf('editMessageText')).toEqual([]);
+    expect(await h.store.dueDeletions(new Date('2100-01-01'))).toEqual([]);
+    expect((await memberOf(h, TG.amina)).doneAt).not.toBeNull();
+  });
+
+  it('counts the window of a reminder from the moment it was sent', async () => {
+    await join(h, TG.amina);
+    await h.advance(48 * HOUR);
+    const reminder = h.tg.latestShown(GROUP_ID);
+    await h.advance(20 * HOUR);
+    await press(h, TG.amina, reminder);
+
+    await h.advance(27 * HOUR - MINUTE);
+    expect(h.tg.isDeleted(GROUP_ID, reminder.messageId)).toBe(false);
+
+    await h.advance(MINUTE);
+    expect(h.tg.isDeleted(GROUP_ID, reminder.messageId)).toBe(true);
   });
 
   it('is logged and ignored when it cannot be deleted, and not tried again', async () => {

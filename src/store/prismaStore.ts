@@ -330,9 +330,9 @@ export class PrismaStore extends PrismaReminderStore implements Store {
     return rows.map(toMember);
   }
 
-  async claimMemberReminder(userId: number, at: Date): Promise<boolean> {
+  async claimMemberReminder(userId: number, joinedAt: Date, at: Date): Promise<boolean> {
     const result = await this.prisma.member.updateMany({
-      where: { userId: BigInt(userId), ...PENDING_MEMBER, reminderClaimedAt: null, reminderDueAt: { not: null } },
+      where: { userId: BigInt(userId), ...PENDING_MEMBER, joinedAt, reminderClaimedAt: null, reminderDueAt: { lte: at } },
       data: { reminderClaimedAt: at },
     });
     return result.count === 1;

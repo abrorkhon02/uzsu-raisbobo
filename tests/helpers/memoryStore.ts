@@ -248,9 +248,17 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     return Promise.resolve(due.map((m) => ({ ...m })));
   }
 
-  claimMemberReminder(userId: number, at: Date): Promise<boolean> {
+  claimMemberReminder(userId: number, joinedAt: Date, at: Date): Promise<boolean> {
     const member = this.members.get(userId);
-    if (!member || member.doneAt !== null || member.leftAt !== null || member.reminderClaimedAt !== null || member.reminderDueAt === null) {
+    if (
+      !member ||
+      member.doneAt !== null ||
+      member.leftAt !== null ||
+      member.reminderClaimedAt !== null ||
+      member.joinedAt.getTime() !== joinedAt.getTime() ||
+      member.reminderDueAt === null ||
+      member.reminderDueAt > at
+    ) {
       return Promise.resolve(false);
     }
     member.reminderClaimedAt = at;

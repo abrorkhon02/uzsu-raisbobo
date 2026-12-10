@@ -87,9 +87,9 @@ describe('a restart', () => {
 describe('every message', () => {
   it('is sent in HTML parse mode with link previews off', async () => {
     const h = await createHarness({ reminderHours: 48 });
-    const welcome = await join(h, TG.amina);
+    await join(h, TG.amina);
     await h.advance(48 * HOUR);
-    await press(h, TG.amina, welcome);
+    await press(h, TG.amina, h.tg.latestShown(GROUP_ID));
     await leave(h, TG.amina);
     await h.send(chatMemberUpdate(GROUP_ID, TG.amina, 'left', 'member'));
     await h.send(privateText(TG.admin, '/pending'));

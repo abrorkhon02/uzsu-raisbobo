@@ -154,9 +154,9 @@ describe('Done after a reminder', () => {
   });
 
   it('turns the welcome into the one thanks line and deletes the reminder when pressed on the welcome', async () => {
-    const h = await createHarness({ reminderHours: 48 });
+    const h = await createHarness({ reminderHours: 24 });
     const welcome = await join(h, TG.amina);
-    await h.advance(48 * HOUR);
+    await h.advance(24 * HOUR);
     const reminder = h.tg.latestShown(GROUP_ID);
 
     await press(h, TG.amina, welcome);
@@ -165,7 +165,7 @@ describe('Done after a reminder', () => {
     expect(h.tg.isDeleted(GROUP_ID, reminder.messageId)).toBe(true);
   });
 
-  it('deletes the thanks line 48 hours later', async () => {
+  it('deletes the thanks line 47 hours after the reminder was sent', async () => {
     const h = await createHarness({ reminderHours: 48 });
     await join(h, TG.amina);
     await h.advance(48 * HOUR);
@@ -173,7 +173,7 @@ describe('Done after a reminder', () => {
     await press(h, TG.amina, reminder);
     expect(h.tg.isDeleted(GROUP_ID, reminder.messageId)).toBe(false);
 
-    await h.advance(48 * HOUR);
+    await h.advance(47 * HOUR);
 
     expect(h.tg.isDeleted(GROUP_ID, reminder.messageId)).toBe(true);
   });

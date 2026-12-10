@@ -19,6 +19,8 @@ export const FAREWELL_DEDUPE_MS = 60 * 1000;
 /** Rows of members who left are kept this long, then purged by the sweep. */
 export const MEMBER_RETENTION_MS = 90 * 24 * 60 * 60 * 1000;
 const HOUR_MS = 60 * 60 * 1000;
+/** Telegram lets a bot delete a group message for 48 hours after it was sent; cleanup stays one hour inside that. */
+const DELETION_WINDOW_MS = 47 * HOUR_MS;
 
 export const DONE_PREFIX = 'done:';
 
@@ -205,16 +207,25 @@ export class DoorService {
       const now = this.options.clock();
       if (!(await this.store.markMemberDone(userId, now))) return 'already_done';
 
-      // One thanks line, on the message that was pressed. The other one (welcome or reminder) goes at once,
-      // so the chat never shows the same thanks twice.
-      try {
-        await editHtml(this.api, this.options.groupChatId, messageId, this.options.pick(copy.thanks)(copy.mention(member)), {
-          reply_markup: noButtons,
-        });
-      } catch (error) {
-        logError(this.options.logger, error, 'thanks_edit_failed');
+      // The thanks line is an edit of a message sent at joinedAt (welcome) or reminderClaimedAt (reminder), so its
+      // deletion has to land inside Telegram's window counted from that send.
+      const sentAt = (messageId === member.welcomeMessageId ? member.joinedAt : member.reminderClaimedAt) ?? now;
+      const deleteAt = Math.min(now.getTime() + THANKS_LIFETIME_MS, sentAt.getTime() + DELETION_WINDOW_MS);
+      if (deleteAt <= now.getTime()) {
+        // Too old to be edited and removed later: it goes now, so no thanks line outlives the window.
+        await this.deleteMessage(messageId);
+      } else {
+        // One thanks line, on the message that was pressed. The other one (welcome or reminder) goes at once,
+        // so the chat never shows the same thanks twice.
+        try {
+          await editHtml(this.api, this.options.groupChatId, messageId, this.options.pick(copy.thanks)(copy.mention(member)), {
+            reply_markup: noButtons,
+          });
+        } catch (error) {
+          logError(this.options.logger, error, 'thanks_edit_failed');
+        }
+        await this.store.scheduleDeletion(messageId, new Date(deleteAt));
       }
-      await this.store.scheduleDeletion(messageId, new Date(now.getTime() + THANKS_LIFETIME_MS));
       const other = messageId === member.welcomeMessageId ? member.reminderMessageId : member.welcomeMessageId;
       await this.deleteMessage(other);
       this.options.logger.info({ event: 'member_done' }, 'member done');
@@ -230,7 +241,7 @@ export class DoorService {
     for (const due of await this.store.dueMemberReminders(clock())) {
       if (this.isObserver(due.userId)) continue;
       await this.lock.run(String(due.userId), async () => {
-        if (!(await this.store.claimMemberReminder(due.userId, clock()))) return;
+        if (!(await this.store.claimMemberReminder(due.userId, due.joinedAt, clock()))) return;
         try {
           const sent = await sendHtml(this.api, this.options.groupChatId, this.options.pick(copy.reminder)(copy.mention(due)), {
             reply_parameters: { message_id: due.welcomeMessageId, allow_sending_without_reply: true },

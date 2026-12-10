@@ -225,8 +225,8 @@ async function main(): Promise<void> {
   // Nothing runs yet, so every action still marked running was cut off by the last stop.
   await app.recover();
   await app.bot.init();
-  // The command menus; a failure is logged and never stops the start.
-  await app.reminders?.syncProfile();
+  // The command menus run in the background: a hung Telegram request must not hold back polling or the timers.
+  app.reminders?.syncProfile().catch((error: unknown) => logError(logger, error, 'command_sync_failed'));
 
   // Timers start only after the startup work above, so no tick races recovery.
   const stopSweep = scheduleEvery(logger, 'sweep', SWEEP_MS, () => app.sweep());

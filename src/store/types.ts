@@ -175,8 +175,12 @@ export interface Store extends ReminderStore {
   markMemberDone(userId: number, at: Date): Promise<boolean>;
   /** Members present, not done, whose reminder is due and not yet claimed. */
   dueMemberReminders(now: Date): Promise<MemberRecord[]>;
-  /** Claims the reminder of a member who is still present and not done. Returns whether this call got it. */
-  claimMemberReminder(userId: number, at: Date): Promise<boolean>;
+  /**
+   * Claims the reminder of a member who is still present and not done, for the row that joined at `joinedAt`
+   * and whose reminder is due at `at`. A row replaced by a rejoin has another joinedAt and is not claimed.
+   * Returns whether this call got it.
+   */
+  claimMemberReminder(userId: number, joinedAt: Date, at: Date): Promise<boolean>;
   /** Gives up a claim, only while no reminder message is stored. */
   releaseMemberReminder(userId: number): Promise<void>;
   setMemberReminderMessage(userId: number, messageId: number): Promise<void>;

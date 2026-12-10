@@ -47,7 +47,7 @@ describe('members', () => {
 
   it('resets done, left and the reminder when a person gets the full welcome again', async () => {
     await store.saveMemberJoin(join(7, { reminderDueAt: later(1000) }));
-    await store.claimMemberReminder(7, later(2000));
+    await store.claimMemberReminder(7, T0, later(2000));
     await store.setMemberReminderMessage(7, 1005);
     await store.markMemberDone(7, later(3000));
     await store.markMemberLeft(7, later(4000));
@@ -125,14 +125,14 @@ describe('reminders', () => {
   it('are claimed by one caller only, and can be released until a message is stored', async () => {
     await store.saveMemberJoin(join(1, { reminderDueAt: later(1000) }));
 
-    const claims = await Promise.all([store.claimMemberReminder(1, later(2000)), store.claimMemberReminder(1, later(2000))]);
+    const claims = await Promise.all([store.claimMemberReminder(1, T0, later(2000)), store.claimMemberReminder(1, T0, later(2000))]);
     expect(claims.filter(Boolean)).toHaveLength(1);
     expect(await store.dueMemberReminders(later(9000))).toEqual([]);
 
     await store.releaseMemberReminder(1);
     expect(await store.dueMemberReminders(later(9000))).toHaveLength(1);
 
-    await store.claimMemberReminder(1, later(3000));
+    await store.claimMemberReminder(1, T0, later(3000));
     await store.setMemberReminderMessage(1, 1002);
     await store.releaseMemberReminder(1);
     expect((await store.findMember(1))?.reminderClaimedAt).toEqual(later(3000));
@@ -143,8 +143,23 @@ describe('reminders', () => {
     await store.saveMemberJoin(join(2, { reminderDueAt: later(1000) }));
     await store.markMemberDone(2, later(500));
 
-    expect(await store.claimMemberReminder(1, later(2000))).toBe(false);
-    expect(await store.claimMemberReminder(2, later(2000))).toBe(false);
+    expect(await store.claimMemberReminder(1, T0, later(2000))).toBe(false);
+    expect(await store.claimMemberReminder(2, T0, later(2000))).toBe(false);
+  });
+
+  it('are not claimed by a sweep that read the row before a leave and rejoin', async () => {
+    await store.saveMemberJoin(join(1, { reminderDueAt: later(1000) }));
+    await store.markMemberLeft(1, later(500));
+    await store.saveMemberJoin(join(1, { joinedAt: later(900), welcomeMessageId: 1010, reminderDueAt: later(1000) }));
+
+    expect(await store.claimMemberReminder(1, T0, later(2000))).toBe(false);
+    expect(await store.claimMemberReminder(1, later(900), later(2000))).toBe(true);
+  });
+
+  it('are not claimed before they are due', async () => {
+    await store.saveMemberJoin(join(1, { reminderDueAt: later(1000) }));
+
+    expect(await store.claimMemberReminder(1, T0, later(999))).toBe(false);
   });
 });
 
