@@ -149,17 +149,60 @@ describe('the thanks line', () => {
     expect(h.tg.isDeleted(GROUP_ID, welcome.messageId)).toBe(true);
   });
 
-  it('after a Done 50 hours after the join is removed at once, without a thanks edit', async () => {
-    const welcome = await join(h, TG.amina);
-    await h.advance(50 * HOUR);
-    h.tg.reset();
+  it('after a Done 50 hours after the join is never edited into a thanks line, and its button is gone', async () => {
+    const late = await createHarness({ reminderHours: 100 });
+    const welcome = await join(late, TG.amina);
+    await late.advance(50 * HOUR);
+    late.tg.reset();
 
-    await press(h, TG.amina, welcome);
+    await press(late, TG.amina, welcome);
 
-    expect(h.tg.isDeleted(GROUP_ID, welcome.messageId)).toBe(true);
-    expect(h.tg.callsOf('editMessageText')).toEqual([]);
-    expect(await h.store.dueDeletions(new Date('2100-01-01'))).toEqual([]);
-    expect((await memberOf(h, TG.amina)).doneAt).not.toBeNull();
+    expect(late.tg.callsOf('editMessageText')).toEqual([]);
+    expect(late.tg.calls.filter((c) => c.method === 'deleteMessage' && c.failed)).toHaveLength(1);
+    expect(late.tg.isDeleted(GROUP_ID, welcome.messageId)).toBe(false);
+    expect(late.tg.message(GROUP_ID, welcome.messageId).buttons).toEqual([]);
+    expect(await late.store.dueDeletions(new Date('2100-01-01'))).toEqual([]);
+    expect((await memberOf(late, TG.amina)).doneAt).not.toBeNull();
+  });
+
+  it('after a repeat press on the other message adds no second thanks line and clears its button', async () => {
+    const both = await createHarness({ reminderHours: 24 });
+    const welcome = await join(both, TG.amina);
+    await both.advance(24 * HOUR);
+    const reminder = both.tg.latestShown(GROUP_ID);
+    both.tg.failNext('deleteMessage', 500, 'Internal Server Error');
+    both.tg.failNext('editMessageReplyMarkup', 500, 'Internal Server Error');
+    await press(both, TG.amina, welcome);
+    expect(both.tg.message(GROUP_ID, reminder.messageId).buttons).toHaveLength(1);
+    both.tg.failNext('deleteMessage', 500, 'Internal Server Error');
+    both.tg.reset();
+
+    await press(both, TG.amina, reminder);
+
+    expect(both.tg.callsOf('editMessageText')).toEqual([]);
+    expect(both.tg.message(GROUP_ID, reminder.messageId).buttons).toEqual([]);
+    expect(both.tg.message(GROUP_ID, reminder.messageId).html).not.toBe(specThanks('@aminak'));
+    expect(both.tg.message(GROUP_ID, welcome.messageId).html).toBe(specThanks('@aminak'));
+  });
+
+  it('with the default 48 hour reminder never leaves a button past the deletion window, and shows one thanks line', async () => {
+    const def = await createHarness();
+    const welcome = await join(def, TG.amina);
+    await def.advance(48 * HOUR + MINUTE);
+    const reminder = def.tg.latestShown(GROUP_ID);
+    expect(reminder.messageId).not.toBe(welcome.messageId);
+    expect(def.tg.message(GROUP_ID, welcome.messageId).buttons).toEqual([]);
+    expect(reminder.buttons).toHaveLength(1);
+
+    await def.advance(HOUR);
+    await press(def, TG.amina, reminder);
+
+    expect(def.tg.message(GROUP_ID, reminder.messageId).html).toBe(specThanks('@aminak'));
+    expect(def.tg.message(GROUP_ID, reminder.messageId).buttons).toEqual([]);
+    expect(def.tg.message(GROUP_ID, welcome.messageId).buttons).toEqual([]);
+
+    await def.advance(47 * HOUR);
+    expect(def.tg.isDeleted(GROUP_ID, reminder.messageId)).toBe(true);
   });
 
   it('counts the window of a reminder from the moment it was sent', async () => {

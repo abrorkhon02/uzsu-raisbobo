@@ -3,7 +3,7 @@ import type { User } from 'grammy/types';
 import type { Clock } from '../clock';
 import { KeyedLock } from '../keyedLock';
 import { logError, type Logger } from '../logger';
-import type { Store } from '../store/types';
+import type { MemberRecord, Store } from '../store/types';
 import { escapeHtml, type Pick } from '../text';
 import * as copy from './copy';
 import { editHtml, sendHtml } from './html';
@@ -110,8 +110,8 @@ export class DoorService {
       }
 
       if (existing) {
-        await this.deleteMessage(existing.welcomeMessageId);
-        await this.deleteMessage(existing.reminderMessageId);
+        await this.retire(existing.welcomeMessageId);
+        await this.retire(existing.reminderMessageId);
       }
       const sent = await sendHtml(this.api, groupChatId, copy.welcome(copy.mention(person), this.options.pick, this.options.links), {
         reply_markup: doneKeyboard(user.id),
@@ -145,8 +145,8 @@ export class DoorService {
       if (!member || member.leftAt !== null) return;
       if (!(await this.store.markMemberLeft(user.id, this.options.clock()))) return;
       if (member.doneAt === null) {
-        await this.deleteMessage(member.welcomeMessageId);
-        await this.deleteMessage(member.reminderMessageId);
+        await this.retire(member.welcomeMessageId);
+        await this.retire(member.reminderMessageId);
       }
       this.options.logger.info({ event: 'member_left' }, 'member left');
       if (member.doneAt !== null && voluntary) await this.sayGoodbye(user.first_name);
@@ -192,31 +192,17 @@ export class DoorService {
       const member = await this.store.findMember(userId);
       if (!member || member.leftAt !== null || messageId === undefined) return 'stale';
       if (messageId !== member.welcomeMessageId && messageId !== member.reminderMessageId) return 'stale';
-      if (member.doneAt !== null) {
-        // A button still showing means the thanks edit failed earlier: try it again.
-        await editHtml(this.api, this.options.groupChatId, messageId, this.options.pick(copy.thanks)(copy.mention(member)), {
-          reply_markup: noButtons,
-        })
-          .catch((error: unknown) => {
-            if (!(error instanceof GrammyError && /message is not modified/i.test(error.description))) {
-              logError(this.options.logger, error, 'thanks_edit_failed');
-            }
-          });
-        return 'already_done';
-      }
+      if (member.doneAt !== null) return this.repeatPress(member, messageId);
       const now = this.options.clock();
       if (!(await this.store.markMemberDone(userId, now))) return 'already_done';
 
-      // The thanks line is an edit of a message sent at joinedAt (welcome) or reminderClaimedAt (reminder), so its
-      // deletion has to land inside Telegram's window counted from that send.
-      const sentAt = (messageId === member.welcomeMessageId ? member.joinedAt : member.reminderClaimedAt) ?? now;
-      const deleteAt = Math.min(now.getTime() + THANKS_LIFETIME_MS, sentAt.getTime() + DELETION_WINDOW_MS);
-      if (deleteAt <= now.getTime()) {
-        // Too old to be edited and removed later: it goes now, so no thanks line outlives the window.
-        await this.deleteMessage(messageId);
+      // The one thanks line goes on the pressed message, and only while that message can still be deleted
+      // later: a message sent at sentAt is deletable until sentAt + 48h, and the cleanup stays inside 47h.
+      // Past that point the message is never edited into a thanks line; it is retired instead.
+      const deadline = this.deletionDeadline(member, messageId, now);
+      if (deadline <= now.getTime()) {
+        await this.retire(messageId);
       } else {
-        // One thanks line, on the message that was pressed. The other one (welcome or reminder) goes at once,
-        // so the chat never shows the same thanks twice.
         try {
           await editHtml(this.api, this.options.groupChatId, messageId, this.options.pick(copy.thanks)(copy.mention(member)), {
             reply_markup: noButtons,
@@ -224,13 +210,40 @@ export class DoorService {
         } catch (error) {
           logError(this.options.logger, error, 'thanks_edit_failed');
         }
-        await this.store.scheduleDeletion(messageId, new Date(deleteAt));
+        await this.store.scheduleDeletion(messageId, new Date(Math.min(now.getTime() + THANKS_LIFETIME_MS, deadline)));
       }
-      const other = messageId === member.welcomeMessageId ? member.reminderMessageId : member.welcomeMessageId;
-      await this.deleteMessage(other);
+      // The other message (welcome or reminder) goes at once, so the chat never shows two thanks lines.
+      await this.retire(messageId === member.welcomeMessageId ? member.reminderMessageId : member.welcomeMessageId);
       this.options.logger.info({ event: 'member_done' }, 'member done');
       return 'done';
     });
+  }
+
+  /** The last moment a message of `member` can be deleted, counted from when it was sent. */
+  private deletionDeadline(member: MemberRecord, messageId: number, now: Date): number {
+    const sentAt = (messageId === member.welcomeMessageId ? member.joinedAt : member.reminderClaimedAt) ?? now;
+    return sentAt.getTime() + DELETION_WINDOW_MS;
+  }
+
+  /**
+   * A press after Done. The message the first press turned into the thanks line is the one with a stored
+   * deletion; pressing it again retries the thanks edit. Any other message never gets a thanks line: it is
+   * retired (deleted, or at least stripped of its button).
+   */
+  private async repeatPress(member: MemberRecord, messageId: number): Promise<PressResult> {
+    const scheduled = (await this.store.dueDeletions(new Date('9999-12-31T00:00:00.000Z'))).some((d) => d.messageId === messageId);
+    if (!scheduled) {
+      await this.retire(messageId);
+      return 'already_done';
+    }
+    await editHtml(this.api, this.options.groupChatId, messageId, this.options.pick(copy.thanks)(copy.mention(member)), {
+      reply_markup: noButtons,
+    }).catch((error: unknown) => {
+      if (!(error instanceof GrammyError && /message is not modified/i.test(error.description))) {
+        logError(this.options.logger, error, 'thanks_edit_failed');
+      }
+    });
+    return 'already_done';
   }
 
   /** Sends the due reminders and deletes the messages whose time has come. */
@@ -248,6 +261,8 @@ export class DoorService {
             reply_markup: doneKeyboard(due.userId),
           });
           await this.store.setMemberReminderMessage(due.userId, sent.message_id);
+          // A welcome too old to be deleted gives its button to the reminder, so no stale button outlives the window.
+          if (clock().getTime() >= due.joinedAt.getTime() + DELETION_WINDOW_MS) await this.clearKeyboard(due.welcomeMessageId);
           counts.reminders += 1;
         } catch (error) {
           counts.failures += 1;
@@ -274,6 +289,22 @@ export class DoorService {
   /** Deletes a message of the group. A failure is logged and ignored; returns whether it worked. */
   private async deleteMessage(messageId: number | null): Promise<boolean> {
     return (await this.tryDelete(messageId)) === 'ok';
+  }
+
+  /** Deletes a message; when that fails, its inline keyboard is cleared, which Telegram allows at any age. */
+  private async retire(messageId: number | null): Promise<void> {
+    if ((await this.tryDelete(messageId)) !== 'ok') await this.clearKeyboard(messageId);
+  }
+
+  private async clearKeyboard(messageId: number | null): Promise<void> {
+    if (messageId === null) return;
+    try {
+      await this.api.editMessageReplyMarkup(this.options.groupChatId, messageId, { reply_markup: noButtons });
+    } catch (error) {
+      if (!(error instanceof GrammyError && /message is not modified|message to edit not found/i.test(error.description))) {
+        logError(this.options.logger, error, 'keyboard_clear_failed');
+      }
+    }
   }
 
   /** Deletes a message and says whether it worked, failed for good or may work later. */

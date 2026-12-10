@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, it } from 'vitest';
-import { createHarness, GROUP_ID, HOUR, join, leave, press, testPrisma, TG, usingPrisma } from '../helpers/doorHarness';
+import { createHarness, GROUP_ID, HOUR, join, leave, MINUTE, press, testPrisma, TG, usingPrisma } from '../helpers/doorHarness';
 import { chatMemberUpdate, newMembersMessage } from '../helpers/telegram';
 
 afterAll(async () => {
@@ -15,11 +15,11 @@ describe('a scheduled deletion that fails', () => {
     await press(h, TG.amina, welcome);
     h.tg.failNext('deleteMessage', 500, 'Internal Server Error');
 
-    await h.advance(48 * HOUR);
+    await h.advance(47 * HOUR);
     expect(h.tg.isDeleted(GROUP_ID, welcome.messageId)).toBe(false);
     expect(await h.store.dueDeletions(new Date('2100-01-01'))).toHaveLength(1);
 
-    await h.advance(HOUR);
+    await h.advance(30 * MINUTE);
     expect(h.tg.isDeleted(GROUP_ID, welcome.messageId)).toBe(true);
     expect(await h.store.dueDeletions(new Date('2100-01-01'))).toEqual([]);
   });

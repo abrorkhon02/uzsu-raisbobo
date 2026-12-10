@@ -675,10 +675,20 @@ now RaisBobo's. Decision 150(a) is the basis.
 - A button with no row, for a person who left, or on a message that is neither the welcome nor the
   reminder, answers `This button is out of date.` An unknown button anywhere in the member chat gets the
   same answer.
-- On the right press the pressed message is edited to one thanks line with no buttons, `done_at` is
-  recorded and the line is scheduled for deletion 48 hours after the press. The other message (welcome or
-  reminder) is deleted at once, so the chat shows one thanks line. Nothing new is posted. A second press
-  answers with a toast and retries the thanks edit, which heals a failed first edit.
+- On the right press, `done_at` is recorded and the pressed message is edited to one thanks line with no
+  buttons, scheduled for deletion 48 hours after the press but never later than 47 hours after that message
+  was originally sent (the welcome at the join, the reminder when it was claimed): Telegram refuses to
+  delete a bot message older than 48 hours. A message already past the 47 hour mark is never edited into a
+  thanks line; it is deleted if Telegram still allows it, and its button is cleared either way (clearing a
+  keyboard has no age limit). The other message (welcome or reminder) is deleted at once, or has its button
+  cleared when the delete fails, so the chat shows at most one thanks line. Nothing new is posted.
+- A repeat press answers with a toast. On the message the first press turned into the thanks line it retries
+  the thanks edit, which heals a failed first edit. On any other message it never creates a thanks line: the
+  message is deleted, or its button cleared.
+- A reminder sent after the welcome is more than 47 hours old (the default, 48 hours) takes over the button:
+  the welcome's keyboard is cleared when the reminder is sent.
+- The same rule applies when a person leaves or rejoins before Done: the welcome and the reminder are
+  deleted, and their buttons are cleared when the delete fails.
 
 ### Reminder
 
@@ -692,7 +702,7 @@ now RaisBobo's. Decision 150(a) is the basis.
 - Before Done: the welcome and the reminder are deleted and `left_at` is recorded.
 - After Done and voluntary (the actor of the update is the person): one goodbye line with the first name as
   escaped plain text, never a mention, deleted after 10 minutes. Removal or a ban by someone else gives no
-  goodbye. A thanks line keeps its own 48 hour schedule. A failed send is logged and ignored.
+  goodbye. A thanks line keeps its own deletion schedule. A failed send is logged and ignored.
 - Wachter: when `WACHTER_USER_ID` leaves or is removed by anyone, one farewell line is posted and never
   deleted. A second signal within 60 seconds is ignored.
 

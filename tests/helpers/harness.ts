@@ -203,6 +203,7 @@ export async function createHarness(options: HarnessOptions = {}): Promise<Harne
   const store = failable.store;
   const now = options.clock ?? { value: options.now ?? START_TIME };
   const tg = new TelegramStub();
+  tg.clock = () => now.value;
   tg.setStatus(GROUP_ID, TG.amina.id, 'member');
   tg.setStatus(GROUP_ID, TG.bek.id, 'administrator');
   tg.setStatus(GROUP_ID, TG.dilnoza.id, 'left');

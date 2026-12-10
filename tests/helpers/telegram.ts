@@ -103,6 +103,9 @@ function inlineButtons(markup: unknown): ShownButton[] {
 
 export type MemberStatus = 'creator' | 'administrator' | 'member' | 'left' | 'kicked' | 'restricted-in' | 'restricted-out';
 
+/** How long after sending a bot may still delete a group message. */
+const TELEGRAM_DELETE_WINDOW_MS = 48 * 60 * 60 * 1000;
+
 export class TelegramStub {
   /** Every call, in order. */
   readonly calls: ApiCall[] = [];
@@ -116,6 +119,9 @@ export class TelegramStub {
   /** Messages deleted by someone else; editing or deleting one fails like in Telegram. */
   private readonly gone = new Set<string>();
   private readonly deleted = new Set<string>();
+  /** The test clock; when set, a message can only be deleted within 48 hours of when it was sent, as in Telegram. */
+  clock: (() => Date) | null = null;
+  private readonly sentAt = new Map<string, number>();
   /** Membership statuses by "<chatId>:<userId>", as getChatMember answers them. */
   private readonly statuses = new Map<string, MemberStatus>();
   private readonly failures: { method: string; code: number; description: string; chatId?: number; retryAfter?: number }[] = [];
@@ -230,6 +236,10 @@ export class TelegramStub {
     if (method === 'deleteMessage') {
       const key = `${plain.chat_id as number}:${plain.message_id as number}`;
       if (this.isGone(key)) return this.fail(call, 400, 'Bad Request: message to delete not found');
+      const sent = this.sentAt.get(key);
+      if (this.clock !== null && sent !== undefined && this.clock().getTime() - sent > TELEGRAM_DELETE_WINDOW_MS) {
+        return this.fail(call, 400, "Bad Request: message can't be deleted");
+      }
     }
     const failureIndex = this.failures.findIndex((f) => f.method === method && (f.chatId === undefined || f.chatId === plain.chat_id));
     if (failureIndex >= 0) {
@@ -243,7 +253,10 @@ export class TelegramStub {
       } as never);
     }
     const result = this.result(method, plain);
-    if (method === 'sendMessage') call.messageId = (result as { message_id: number }).message_id;
+    if (method === 'sendMessage') {
+      call.messageId = (result as { message_id: number }).message_id;
+      if (this.clock !== null) this.sentAt.set(`${plain.chat_id as number}:${call.messageId}`, this.clock().getTime());
+    }
     this.track(method, plain, call.messageId);
     return Promise.resolve({ ok: true, result } as never);
   }
