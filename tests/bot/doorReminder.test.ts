@@ -1,6 +1,6 @@
 import { afterAll, describe, expect, it } from 'vitest';
-import { createHarness, GROUP_ID, HOUR, join, leave, memberOf, MINUTE, press, testPrisma, TG, usingPrisma } from '../helpers/doorHarness';
-import { specReminder, specThanks } from '../helpers/doorSpec';
+import { createHarness, GROUP_ID, HOUR, join, leave, memberOf, MINUTE, press, restart, testPrisma, TG, usingPrisma } from '../helpers/doorHarness';
+import { specReminder, specThanks, specTombstone } from '../helpers/doorSpec';
 
 afterAll(async () => {
   if (usingPrisma()) await testPrisma().$disconnect();
@@ -80,7 +80,7 @@ describe('the reminder', () => {
     const first = await createHarness({ reminderHours: 48 });
     const welcome = await join(first, TG.amina);
 
-    const restarted = await createHarness({ store: first.store, clock: first.now, reminderHours: 48 });
+    const restarted = await restart(first, { reminderHours: 48 });
     await restarted.advance(49 * HOUR);
 
     expect(restarted.tg.messagesTo(GROUP_ID)).toHaveLength(1);
@@ -139,7 +139,7 @@ describe('the reminder', () => {
 });
 
 describe('Done after a reminder', () => {
-  it('turns the reminder into the one thanks line and deletes the welcome when pressed on the reminder', async () => {
+  it('turns the reminder into the one thanks line and turns the welcome into the tombstone when pressed on the reminder', async () => {
     const h = await createHarness({ reminderHours: 48 });
     const welcome = await join(h, TG.amina);
     await h.advance(48 * HOUR);
@@ -150,7 +150,8 @@ describe('Done after a reminder', () => {
     const now = h.tg.message(GROUP_ID, reminder.messageId);
     expect(now.html).toBe(specThanks('@aminak'));
     expect(now.buttons).toEqual([]);
-    expect(h.tg.isDeleted(GROUP_ID, welcome.messageId)).toBe(true);
+    expect(h.tg.message(GROUP_ID, welcome.messageId).html).toBe(specTombstone);
+    expect(h.tg.message(GROUP_ID, welcome.messageId).buttons).toEqual([]);
   });
 
   it('turns the welcome into the one thanks line and deletes the reminder when pressed on the welcome', async () => {

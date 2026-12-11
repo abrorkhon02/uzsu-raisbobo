@@ -65,3 +65,4 @@ export const specThanks = (mention: string, n = 1): string => fill(variant('Than
 export const specWelcomeBack = (mention: string, n = 1): string => fill(variant('Welcome back:', n), mention);
 export const specReminder = (mention: string, n = 1): string => fill(variant('Reminder:', n), mention);
 export const specGoodbye = (name: string, n = 1): string => variant('Goodbye', n).replaceAll('{name}', name);
+export const specTombstone = variant('Tombstone', 1);

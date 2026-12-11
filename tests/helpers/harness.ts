@@ -18,7 +18,7 @@ import type { Pick } from '../../src/text';
 import { FakeLinear } from './fakeLinear';
 import { MemoryStore } from './memoryStore';
 import { ScriptedModel } from './fakeModel';
-import { BOT_INFO, TelegramStub, TEST_TOKEN, callback, user, type ShownMessage } from './telegram';
+import { BOT_INFO, TelegramStub, type TelegramWorld, TEST_TOKEN, callback, user, type ShownMessage } from './telegram';
 
 /** Sunday 8 November 2026, 13:00 in Berlin (CET, UTC+1). */
 export const START_TIME = new Date('2026-11-08T12:00:00.000Z');
@@ -184,6 +184,8 @@ export interface HarnessOptions {
   store?: Store;
   /** Reuse the clock of an earlier harness. */
   clock?: { value: Date };
+  /** Reuse the chat of an earlier harness, as after a restart. */
+  world?: TelegramWorld;
   /** Turns the door features of the member chat on. */
   door?: DoorOptions;
 }
@@ -202,7 +204,7 @@ export async function createHarness(options: HarnessOptions = {}): Promise<Harne
   const failable = failableStore(rawStore);
   const store = failable.store;
   const now = options.clock ?? { value: options.now ?? START_TIME };
-  const tg = new TelegramStub();
+  const tg = new TelegramStub(options.world);
   tg.clock = () => now.value;
   tg.setStatus(GROUP_ID, TG.amina.id, 'member');
   tg.setStatus(GROUP_ID, TG.bek.id, 'administrator');

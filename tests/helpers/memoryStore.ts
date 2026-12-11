@@ -19,7 +19,7 @@ export class MemoryStore extends MemoryReminderStore implements Store {
   readonly actionLog: ActionLogEntry[] = [];
   readonly usage: UsageEntry[] = [];
   readonly members = new Map<number, MemberRecord>();
-  readonly deletions = new Map<number, Date>();
+  readonly deletions = new Map<number, DueDeletion>();
 
   createPending(action: NewPendingAction): Promise<void> {
     if (this.pending.has(action.id)) return Promise.reject(new Error('duplicate id'));
@@ -220,24 +220,27 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     return Promise.resolve();
   }
 
-  saveMemberRejoin(userId: number, firstName: string, username: string | null): Promise<void> {
+  saveMemberRejoin(userId: number, firstName: string, username: string | null, removal: DueDeletion): Promise<void> {
     const member = this.members.get(userId);
     if (!member) return Promise.reject(new Error('unknown member'));
     Object.assign(member, { firstName, username, leftAt: null });
+    this.deletions.set(removal.messageId, { ...removal });
     return Promise.resolve();
   }
 
-  markMemberLeft(userId: number, at: Date): Promise<boolean> {
+  markMemberLeft(userId: number, at: Date, removals: readonly DueDeletion[]): Promise<boolean> {
     const member = this.members.get(userId);
     if (!member || member.leftAt !== null) return Promise.resolve(false);
     member.leftAt = at;
+    for (const removal of removals) this.deletions.set(removal.messageId, { ...removal });
     return Promise.resolve(true);
   }
 
-  markMemberDone(userId: number, at: Date): Promise<boolean> {
+  markMemberDone(userId: number, at: Date, removals: readonly DueDeletion[]): Promise<boolean> {
     const member = this.members.get(userId);
     if (!member || member.doneAt !== null || member.leftAt !== null) return Promise.resolve(false);
     member.doneAt = at;
+    for (const removal of removals) this.deletions.set(removal.messageId, { ...removal });
     return Promise.resolve(true);
   }
 
@@ -286,9 +289,10 @@ export class MemoryStore extends MemoryReminderStore implements Store {
   }
 
   purgeLeftMembers(before: Date): Promise<number> {
+    const owners = new Set([...this.deletions.values()].map((d) => d.userId));
     let purged = 0;
     for (const [userId, member] of this.members) {
-      if (member.leftAt !== null && member.leftAt < before) {
+      if (member.leftAt !== null && member.leftAt < before && !owners.has(userId)) {
         this.members.delete(userId);
         purged += 1;
       }
@@ -296,16 +300,21 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     return Promise.resolve(purged);
   }
 
-  scheduleDeletion(messageId: number, at: Date): Promise<void> {
-    this.deletions.set(messageId, at);
+  scheduleDeletion(deletion: DueDeletion): Promise<void> {
+    this.deletions.set(deletion.messageId, { ...deletion });
     return Promise.resolve();
   }
 
+  findDeletion(messageId: number): Promise<DueDeletion | null> {
+    const row = this.deletions.get(messageId);
+    return Promise.resolve(row ? { ...row } : null);
+  }
+
   dueDeletions(now: Date): Promise<DueDeletion[]> {
-    const due = [...this.deletions.entries()]
-      .filter(([, at]) => at <= now)
-      .sort((a, b) => a[1].getTime() - b[1].getTime())
-      .map(([messageId, deleteAt]) => ({ messageId, deleteAt }));
+    const due = [...this.deletions.values()]
+      .filter((d) => d.deleteAt <= now)
+      .sort((a, b) => a.deleteAt.getTime() - b.deleteAt.getTime())
+      .map((d) => ({ ...d }));
     return Promise.resolve(due);
   }
 

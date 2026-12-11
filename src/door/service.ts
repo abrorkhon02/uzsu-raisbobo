@@ -3,13 +3,11 @@ import type { User } from 'grammy/types';
 import type { Clock } from '../clock';
 import { KeyedLock } from '../keyedLock';
 import { logError, type Logger } from '../logger';
-import type { MemberRecord, Store } from '../store/types';
+import type { DueDeletion, MemberRecord, Store } from '../store/types';
 import { escapeHtml, type Pick } from '../text';
 import * as copy from './copy';
 import { editHtml, sendHtml } from './html';
 
-/** The thanks line is deleted this long after the Done press. */
-export const THANKS_LIFETIME_MS = 48 * 60 * 60 * 1000;
 /** The welcome-back line is deleted this long after it was posted. */
 export const WELCOME_BACK_LIFETIME_MS = 10 * 60 * 1000;
 /** The goodbye line is deleted this long after it was posted. */
@@ -19,8 +17,10 @@ export const FAREWELL_DEDUPE_MS = 60 * 1000;
 /** Rows of members who left are kept this long, then purged by the sweep. */
 export const MEMBER_RETENTION_MS = 90 * 24 * 60 * 60 * 1000;
 const HOUR_MS = 60 * 60 * 1000;
-/** Telegram lets a bot delete a group message for 48 hours after it was sent; cleanup stays one hour inside that. */
+/** Telegram lets a bot delete a group message for 48 hours after it was sent; the thanks line is removed one hour inside that. */
 const DELETION_WINDOW_MS = 47 * HOUR_MS;
+/** A refusal that is neither transient nor final is tried again this long later. */
+const BLOCKED_RETRY_MS = 24 * HOUR_MS;
 
 export const DONE_PREFIX = 'done:';
 
@@ -48,8 +48,17 @@ export type PressResult = 'done' | 'already_done' | 'not_new_member' | 'stale';
 export interface SweepCounts {
   reminders: number;
   deleted: number;
+  tombstoned: number;
   failures: number;
 }
+
+/** How one attempt to remove a message ended. */
+type Fate = 'gone' | 'tombstone' | 'uneditable' | 'retry' | 'later';
+
+const NOT_FOUND = /message to (delete|edit) not found/i;
+const NOT_MODIFIED = /message is not modified/i;
+const NOT_EDITABLE = /message can't be edited/i;
+const describe = (error: unknown): string => (error instanceof GrammyError ? error.description : '');
 
 const doneKeyboard = (userId: number) => new InlineKeyboard().text(copy.DONE_BUTTON, `${DONE_PREFIX}${userId}`);
 const noButtons = { inline_keyboard: [] };
@@ -98,21 +107,21 @@ export class DoorService {
       if (existing?.doneAt) {
         const sent = await sendHtml(this.api, groupChatId, this.options.pick(copy.welcomeBack)(copy.mention(person)));
         try {
-          await this.store.saveMemberRejoin(user.id, user.first_name, username);
+          await this.store.saveMemberRejoin(user.id, user.first_name, username, {
+            messageId: sent.message_id,
+            userId: user.id,
+            thanks: false,
+            deleteAt: new Date(now.getTime() + WELCOME_BACK_LIFETIME_MS),
+          });
         } catch (error) {
           // Unsaved, the next join signal would send a second welcome back: take this line back.
-          await this.deleteMessage(sent.message_id);
+          await this.takeBack(sent.message_id, user.id);
           throw error;
         }
-        await this.store.scheduleDeletion(sent.message_id, new Date(now.getTime() + WELCOME_BACK_LIFETIME_MS));
         logger.info({ event: 'member_rejoined' }, 'member rejoined');
         return;
       }
 
-      if (existing) {
-        await this.retire(existing.welcomeMessageId);
-        await this.retire(existing.reminderMessageId);
-      }
       const sent = await sendHtml(this.api, groupChatId, copy.welcome(copy.mention(person), this.options.pick, this.options.links), {
         reply_markup: doneKeyboard(user.id),
       });
@@ -126,7 +135,7 @@ export class DoorService {
         });
       } catch (error) {
         // No row means no button handling and a duplicate on the next join signal: take the orphan back.
-        await this.deleteMessage(sent.message_id);
+        await this.takeBack(sent.message_id, user.id);
         throw error;
       }
       logger.info({ event: existing ? 'member_rejoined_full' : 'member_joined' }, 'member joined');
@@ -134,8 +143,9 @@ export class DoorService {
   }
 
   /**
-   * A person left the group or was removed. Before Done, their welcome and reminder are deleted.
-   * After Done, a member who left on their own (`voluntary`) gets one goodbye line.
+   * A person left the group or was removed. Before Done, their welcome and reminder are handed to the cleanup
+   * in the same write that records the leave. After Done, a member who left on their own (`voluntary`) gets
+   * one goodbye line.
    */
   leave(user: User, voluntary: boolean): Promise<void> {
     if (user.is_bot) return this.farewellToWachter(user);
@@ -143,13 +153,17 @@ export class DoorService {
     return this.lock.run(String(user.id), async () => {
       const member = await this.store.findMember(user.id);
       if (!member || member.leftAt !== null) return;
-      if (!(await this.store.markMemberLeft(user.id, this.options.clock()))) return;
-      if (member.doneAt === null) {
-        await this.retire(member.welcomeMessageId);
-        await this.retire(member.reminderMessageId);
-      }
+      const now = this.options.clock();
+      const removals =
+        member.doneAt === null
+          ? [member.welcomeMessageId, member.reminderMessageId]
+              .filter((id): id is number => id !== null)
+              .map((messageId) => ({ messageId, userId: user.id, thanks: false, deleteAt: now }))
+          : [];
+      if (!(await this.store.markMemberLeft(user.id, now, removals))) return;
+      for (const removal of removals) await this.settleLocked(removal);
       this.options.logger.info({ event: 'member_left' }, 'member left');
-      if (member.doneAt !== null && voluntary) await this.sayGoodbye(user.first_name);
+      if (member.doneAt !== null && voluntary) await this.sayGoodbye(user.id, user.first_name);
     });
   }
 
@@ -174,14 +188,26 @@ export class DoorService {
     });
   }
 
-  /** One goodbye with the first name as plain text, deleted after ten minutes. A failure is logged and ignored. */
-  private async sayGoodbye(firstName: string): Promise<void> {
+  /** One goodbye with the first name as plain text, removed after ten minutes. A failure is logged and ignored. */
+  private async sayGoodbye(userId: number, firstName: string): Promise<void> {
+    let sent;
     try {
       const text = this.options.pick(copy.goodbye)(escapeHtml(firstName));
-      const sent = await sendHtml(this.api, this.options.groupChatId, text);
-      await this.store.scheduleDeletion(sent.message_id, new Date(this.options.clock().getTime() + GOODBYE_LIFETIME_MS));
+      sent = await sendHtml(this.api, this.options.groupChatId, text);
     } catch (error) {
       logError(this.options.logger, error, 'goodbye_failed');
+      return;
+    }
+    try {
+      await this.store.scheduleDeletion({
+        messageId: sent.message_id,
+        userId,
+        thanks: false,
+        deleteAt: new Date(this.options.clock().getTime() + GOODBYE_LIFETIME_MS),
+      });
+    } catch (error) {
+      logError(this.options.logger, error, 'goodbye_failed');
+      await this.takeBack(sent.message_id, userId);
     }
   }
 
@@ -194,128 +220,167 @@ export class DoorService {
       if (messageId !== member.welcomeMessageId && messageId !== member.reminderMessageId) return 'stale';
       if (member.doneAt !== null) return this.repeatPress(member, messageId);
       const now = this.options.clock();
-      if (!(await this.store.markMemberDone(userId, now))) return 'already_done';
 
-      // The one thanks line goes on the pressed message, and only while that message can still be deleted
-      // later: a message sent at sentAt is deletable until sentAt + 48h, and the cleanup stays inside 47h.
-      // Past that point the message is never edited into a thanks line; it is retired instead.
-      const deadline = this.deletionDeadline(member, messageId, now);
-      if (deadline <= now.getTime()) {
-        await this.retire(messageId);
-      } else {
-        try {
-          await editHtml(this.api, this.options.groupChatId, messageId, this.options.pick(copy.thanks)(copy.mention(member)), {
-            reply_markup: noButtons,
-          });
-        } catch (error) {
-          logError(this.options.logger, error, 'thanks_edit_failed');
-        }
-        await this.store.scheduleDeletion(messageId, new Date(Math.min(now.getTime() + THANKS_LIFETIME_MS, deadline)));
+      // The thanks line goes on the pressed message only while it is young enough to be deleted later;
+      // an older message is removed at once. Both messages are handed to the cleanup in the Done write.
+      const sentAt = (messageId === member.welcomeMessageId ? member.joinedAt : (member.reminderClaimedAt ?? member.joinedAt)).getTime();
+      const thank = now.getTime() < sentAt + DELETION_WINDOW_MS;
+      const otherId = messageId === member.welcomeMessageId ? member.reminderMessageId : member.welcomeMessageId;
+      const removals: DueDeletion[] = [
+        { messageId, userId, thanks: thank, deleteAt: new Date(thank ? sentAt + DELETION_WINDOW_MS : now.getTime()) },
+      ];
+      if (otherId !== null) removals.push({ messageId: otherId, userId, thanks: false, deleteAt: now });
+      if (!(await this.store.markMemberDone(userId, now, removals))) return 'already_done';
+
+      if (thank) await this.thank(member, messageId, false);
+      for (const removal of removals) {
+        if (removal.deleteAt.getTime() <= now.getTime()) await this.settleLocked(removal);
       }
-      // The other message (welcome or reminder) goes at once, so the chat never shows two thanks lines.
-      await this.retire(messageId === member.welcomeMessageId ? member.reminderMessageId : member.welcomeMessageId);
       this.options.logger.info({ event: 'member_done' }, 'member done');
       return 'done';
     });
   }
 
-  /** The last moment a message of `member` can be deleted, counted from when it was sent. */
-  private deletionDeadline(member: MemberRecord, messageId: number, now: Date): number {
-    const sentAt = (messageId === member.welcomeMessageId ? member.joinedAt : member.reminderClaimedAt) ?? now;
-    return sentAt.getTime() + DELETION_WINDOW_MS;
+  /** Edits a message into the thanks line. A failure is logged; the ledger row stays and a repeat press retries. */
+  private async thank(member: MemberRecord, messageId: number, quietWhenUnchanged: boolean): Promise<void> {
+    try {
+      await editHtml(this.api, this.options.groupChatId, messageId, this.options.pick(copy.thanks)(copy.mention(member)), {
+        reply_markup: noButtons,
+      });
+    } catch (error) {
+      if (quietWhenUnchanged && NOT_MODIFIED.test(describe(error))) return;
+      logError(this.options.logger, error, 'thanks_edit_failed');
+    }
   }
 
   /**
-   * A press after Done. The message the first press turned into the thanks line is the one with a stored
-   * deletion; pressing it again retries the thanks edit. Any other message never gets a thanks line: it is
-   * retired (deleted, or at least stripped of its button).
+   * A press after Done. The message with a thanks row not yet due gets its thanks edit retried; any other
+   * message is removed now. A message with no row is already settled.
    */
   private async repeatPress(member: MemberRecord, messageId: number): Promise<PressResult> {
-    const scheduled = (await this.store.dueDeletions(new Date('9999-12-31T00:00:00.000Z'))).some((d) => d.messageId === messageId);
-    if (!scheduled) {
-      await this.retire(messageId);
-      return 'already_done';
-    }
-    await editHtml(this.api, this.options.groupChatId, messageId, this.options.pick(copy.thanks)(copy.mention(member)), {
-      reply_markup: noButtons,
-    }).catch((error: unknown) => {
-      if (!(error instanceof GrammyError && /message is not modified/i.test(error.description))) {
-        logError(this.options.logger, error, 'thanks_edit_failed');
-      }
-    });
+    const row = await this.store.findDeletion(messageId);
+    if (row === null) return 'already_done';
+    if (row.thanks && this.options.clock().getTime() < row.deleteAt.getTime()) await this.thank(member, messageId, true);
+    else await this.settleLocked(row);
     return 'already_done';
   }
 
-  /** Sends the due reminders and deletes the messages whose time has come. */
+  /** Works off the cleanup ledger, sends the due reminders and purges old members. */
   async sweep(): Promise<SweepCounts> {
-    const counts: SweepCounts = { reminders: 0, deleted: 0, failures: 0 };
+    const counts: SweepCounts = { reminders: 0, deleted: 0, tombstoned: 0, failures: 0 };
     const { clock, logger } = this.options;
+
+    for (const row of await this.store.dueDeletions(clock())) {
+      try {
+        await this.settle(row, counts);
+      } catch (error) {
+        counts.failures += 1;
+        logError(logger, error, 'cleanup_failed');
+      }
+    }
 
     for (const due of await this.store.dueMemberReminders(clock())) {
       if (this.isObserver(due.userId)) continue;
       await this.lock.run(String(due.userId), async () => {
         if (!(await this.store.claimMemberReminder(due.userId, due.joinedAt, clock()))) return;
+        let sent;
         try {
-          const sent = await sendHtml(this.api, this.options.groupChatId, this.options.pick(copy.reminder)(copy.mention(due)), {
+          sent = await sendHtml(this.api, this.options.groupChatId, this.options.pick(copy.reminder)(copy.mention(due)), {
             reply_parameters: { message_id: due.welcomeMessageId, allow_sending_without_reply: true },
             reply_markup: doneKeyboard(due.userId),
           });
-          await this.store.setMemberReminderMessage(due.userId, sent.message_id);
-          // A welcome too old to be deleted gives its button to the reminder, so no stale button outlives the window.
-          if (clock().getTime() >= due.joinedAt.getTime() + DELETION_WINDOW_MS) await this.clearKeyboard(due.welcomeMessageId);
-          counts.reminders += 1;
         } catch (error) {
           counts.failures += 1;
           logError(logger, error, 'reminder_failed');
           if (isTransient(error)) await this.store.releaseMemberReminder(due.userId);
+          return;
+        }
+        try {
+          await this.store.setMemberReminderMessage(due.userId, sent.message_id);
+          counts.reminders += 1;
+        } catch (error) {
+          counts.failures += 1;
+          logError(logger, error, 'reminder_failed');
+          await this.takeBack(sent.message_id, due.userId);
+          try {
+            await this.store.releaseMemberReminder(due.userId);
+          } catch (releaseError) {
+            logError(logger, releaseError, 'reminder_release_failed');
+          }
         }
       });
     }
 
-    for (const due of await this.store.dueDeletions(clock())) {
-      const outcome = await this.tryDelete(due.messageId);
-      if (outcome === 'ok') counts.deleted += 1;
-      else counts.failures += 1;
-      // A transient failure keeps the row, so the next sweep tries again.
-      if (outcome !== 'transient') await this.store.removeDeletion(due.messageId);
-    }
-
     await this.store.purgeLeftMembers(new Date(clock().getTime() - MEMBER_RETENTION_MS));
 
-    if (counts.reminders > 0 || counts.deleted > 0 || counts.failures > 0) logger.info({ event: 'sweep', ...counts }, 'sweep');
+    if (counts.reminders > 0 || counts.deleted > 0 || counts.tombstoned > 0 || counts.failures > 0) {
+      logger.info({ event: 'sweep', ...counts }, 'sweep');
+    }
     return counts;
   }
 
-  /** Deletes a message of the group. A failure is logged and ignored; returns whether it worked. */
-  private async deleteMessage(messageId: number | null): Promise<boolean> {
-    return (await this.tryDelete(messageId)) === 'ok';
+  private lockKey(row: DueDeletion): string {
+    return row.userId === null ? `message:${row.messageId}` : String(row.userId);
   }
 
-  /** Deletes a message; when that fails, its inline keyboard is cleared, which Telegram allows at any age. */
-  private async retire(messageId: number | null): Promise<void> {
-    if ((await this.tryDelete(messageId)) !== 'ok') await this.clearKeyboard(messageId);
+  /** Sweep entry. Reads the row again inside the lock: a press or a leave may have settled it. */
+  private settle(row: DueDeletion, counts?: SweepCounts): Promise<void> {
+    return this.lock.run(this.lockKey(row), async () => {
+      const current = await this.store.findDeletion(row.messageId);
+      if (current === null || current.deleteAt.getTime() > this.options.clock().getTime()) return;
+      await this.settleLocked(current, counts);
+    });
   }
 
-  private async clearKeyboard(messageId: number | null): Promise<void> {
-    if (messageId === null) return;
+  /** The only code that removes a ledger row. The caller holds the member's lock. */
+  private async settleLocked(row: DueDeletion, counts?: SweepCounts): Promise<void> {
+    const fate = await this.attempt(row.messageId);
+    if (counts) {
+      if (fate === 'gone') counts.deleted += 1;
+      else if (fate === 'tombstone') counts.tombstoned += 1;
+      else counts.failures += 1;
+    }
+    if (fate === 'retry') return;
+    if (fate === 'later') {
+      await this.store.scheduleDeletion({ ...row, deleteAt: new Date(this.options.clock().getTime() + BLOCKED_RETRY_MS) });
+      return;
+    }
+    if (fate === 'uneditable') this.options.logger.error({ event: 'door_cleanup_abandoned' }, 'door cleanup abandoned');
+    await this.store.removeDeletion(row.messageId);
+  }
+
+  /** The only Telegram cleanup code: delete, and when Telegram refuses for good, edit to the tombstone (no age limit). */
+  private async attempt(messageId: number): Promise<Fate> {
+    const { groupChatId, logger } = this.options;
     try {
-      await this.api.editMessageReplyMarkup(this.options.groupChatId, messageId, { reply_markup: noButtons });
+      await this.api.deleteMessage(groupChatId, messageId);
+      return 'gone';
     } catch (error) {
-      if (!(error instanceof GrammyError && /message is not modified|message to edit not found/i.test(error.description))) {
-        logError(this.options.logger, error, 'keyboard_clear_failed');
-      }
+      if (NOT_FOUND.test(describe(error))) return 'gone';
+      logError(logger, error, 'delete_failed');
+      if (isTransient(error)) return 'retry';
+    }
+    try {
+      await editHtml(this.api, groupChatId, messageId, copy.tombstone, { reply_markup: noButtons });
+      return 'tombstone';
+    } catch (error) {
+      const text = describe(error);
+      if (NOT_MODIFIED.test(text)) return 'tombstone';
+      if (NOT_FOUND.test(text)) return 'gone';
+      logError(logger, error, 'tombstone_failed');
+      if (isTransient(error)) return 'retry';
+      return NOT_EDITABLE.test(text) ? 'uneditable' : 'later';
     }
   }
 
-  /** Deletes a message and says whether it worked, failed for good or may work later. */
-  private async tryDelete(messageId: number | null): Promise<'ok' | 'permanent' | 'transient'> {
-    if (messageId === null) return 'ok';
+  /** A message was sent but its row could not be written: remove it, or hand it to the ledger. */
+  private async takeBack(messageId: number, userId: number): Promise<void> {
+    const fate = await this.attempt(messageId);
+    if (fate === 'gone' || fate === 'tombstone' || fate === 'uneditable') return;
     try {
-      await this.api.deleteMessage(this.options.groupChatId, messageId);
-      return 'ok';
+      await this.store.scheduleDeletion({ messageId, userId, thanks: false, deleteAt: this.options.clock() });
     } catch (error) {
-      logError(this.options.logger, error, 'delete_failed');
-      return isTransient(error) ? 'transient' : 'permanent';
+      logError(this.options.logger, error, 'door_message_untracked');
     }
   }
 }

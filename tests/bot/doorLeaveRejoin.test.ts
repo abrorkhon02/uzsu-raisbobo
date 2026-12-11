@@ -1,6 +1,6 @@
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
-import { createHarness, GROUP_ID, HOUR, join, leave, memberOf, MINUTE, press, testPrisma, TG, usingPrisma, type Harness } from '../helpers/doorHarness';
-import { specThanks, specWelcome, specWelcomeBack } from '../helpers/doorSpec';
+import { createHarness, GROUP_ID, HOUR, join, leave, memberOf, MINUTE, press, restart, testPrisma, TG, usingPrisma, type Harness } from '../helpers/doorHarness';
+import { specThanks, specTombstone, specWelcome, specWelcomeBack } from '../helpers/doorSpec';
 import { chatMemberUpdate, groupCallback, leftMemberMessage, newMembersMessage } from '../helpers/telegram';
 
 let h: Harness;
@@ -58,7 +58,8 @@ describe('a person leaves before Done', () => {
 
     await leave(reminding, TG.amina);
 
-    expect(reminding.tg.isDeleted(GROUP_ID, welcome.messageId)).toBe(true);
+    expect(reminding.tg.message(GROUP_ID, welcome.messageId).html).toBe(specTombstone);
+    expect(reminding.tg.message(GROUP_ID, welcome.messageId).buttons).toEqual([]);
     expect(reminding.tg.isDeleted(GROUP_ID, reminder.messageId)).toBe(true);
   });
 
@@ -91,7 +92,8 @@ describe('a person leaves after Done', () => {
     expect(h.tg.message(GROUP_ID, welcome.messageId).html).toBe(specThanks('@aminak'));
     expect((await memberOf(h, TG.amina)).leftAt).not.toBeNull();
 
-    await h.advance(48 * HOUR);
+    h = await restart(h);
+    await h.advance(47 * HOUR);
     expect(h.tg.isDeleted(GROUP_ID, welcome.messageId)).toBe(true);
   });
 });
@@ -173,7 +175,7 @@ describe('a person rejoins', () => {
     expect(h.tg.latestShown(GROUP_ID).html).toBe(specWelcomeBack('@amina_new'));
   });
 
-  it('who had not pressed Done gets the full welcome again, after the old welcome is deleted', async () => {
+  it('who had not pressed Done gets the full welcome again, the old welcome having been settled at the leave', async () => {
     const first = await join(h, TG.amina);
     h.tg.failNext('deleteMessage', 400, "Bad Request: message can't be deleted");
     await leave(h, TG.amina);
@@ -182,8 +184,8 @@ describe('a person rejoins', () => {
     await h.send(chatMemberUpdate(GROUP_ID, TG.amina, 'left', 'member'));
 
     const methods = h.tg.calls.filter((c) => c.method === 'deleteMessage' || c.method === 'sendMessage').map((c) => c.method);
-    expect(methods).toEqual(['deleteMessage', 'sendMessage']);
-    expect(h.tg.isDeleted(GROUP_ID, first.messageId)).toBe(true);
+    expect(methods).toEqual(['sendMessage']);
+    expect(h.tg.message(GROUP_ID, first.messageId).html).toBe(specTombstone);
     const again = h.tg.latestShown(GROUP_ID);
     expect(again.messageId).not.toBe(first.messageId);
     expect(again.html).toBe(specWelcome('@aminak'));
@@ -218,7 +220,7 @@ describe('a person rejoins', () => {
     expect(h.tg.message(GROUP_ID, again.messageId).html).toBe(specThanks('@aminak'));
   });
 
-  it('who had not pressed Done has the old reminder deleted as well', async () => {
+  it('who had not pressed Done has the old reminder settled at the leave as well', async () => {
     const reminding = await createHarness({ reminderHours: 48 });
     await join(reminding, TG.amina);
     await reminding.advance(48 * HOUR);
@@ -229,7 +231,7 @@ describe('a person rejoins', () => {
 
     await reminding.send(chatMemberUpdate(GROUP_ID, TG.amina, 'left', 'member'));
 
-    expect(reminding.tg.isDeleted(GROUP_ID, reminder.messageId)).toBe(true);
+    expect(reminding.tg.message(GROUP_ID, reminder.messageId).html).toBe(specTombstone);
     expect(reminding.tg.latestShown(GROUP_ID).html).toBe(specWelcome('@aminak'));
   });
 });

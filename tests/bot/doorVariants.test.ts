@@ -1,5 +1,6 @@
 import { afterAll, describe, expect, it } from 'vitest';
 import { createHarness, GROUP_ID, HOUR, join, leave, press, testPrisma, TG, usingPrisma } from '../helpers/doorHarness';
+import { specTombstone } from '../helpers/doorSpec';
 import { groupText, privateText } from '../helpers/telegram';
 
 afterAll(async () => {
@@ -40,7 +41,7 @@ describe('text rotation through the injected picker', () => {
     expect(lines.at(-1)).toBe(closing);
   });
 
-  it('shows the thanks pick once, on the pressed reminder, with the welcome gone', async () => {
+  it('shows the thanks pick once, on the pressed reminder, with the welcome a tombstone', async () => {
     let next = 0;
     const h = await createHarness({ reminderHours: 48, pick: (variants) => variants[next++ % variants.length]! });
     const welcome = await join(h, TG.amina);
@@ -52,7 +53,7 @@ describe('text rotation through the injected picker', () => {
 
     const expected = "✅ @aminak, checked, stamped, approved. Don't make me regret it.";
     expect(h.tg.message(GROUP_ID, reminder.messageId).html).toBe(expected);
-    expect(h.tg.isDeleted(GROUP_ID, welcome.messageId)).toBe(true);
+    expect(h.tg.message(GROUP_ID, welcome.messageId).html).toBe(specTombstone);
   });
 
   it('uses variant 3 of the welcome back', async () => {

@@ -325,11 +325,14 @@ model Member {
   @@map("members")
 }
 
-/** Messages of the member chat the minute sweep deletes when due. */
+/** The door's cleanup ledger: every message of the member chat that must be removed, worked off by the minute sweep. */
 model ScheduledDeletion {
   messageId Int      @id @map("message_id")
   deleteAt  DateTime @map("delete_at") @db.Timestamptz(3)
+  userId    BigInt?  @map("user_id")
+  thanks    Boolean  @default(false)
 
   @@index([deleteAt])
+  @@index([userId])
   @@map("scheduled_deletions")
 }

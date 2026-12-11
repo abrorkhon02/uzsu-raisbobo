@@ -21,7 +21,7 @@ describe('claiming a member reminder', () => {
   it('refuses a claim with the joinedAt of a row replaced by a leave and rejoin', async () => {
     const store = new MemoryStore();
     await store.saveMemberJoin(join());
-    await store.markMemberLeft(1, later(500));
+    await store.markMemberLeft(1, later(500), []);
     await store.saveMemberJoin(join({ joinedAt: later(900), welcomeMessageId: 1010 }));
 
     expect(await store.claimMemberReminder(1, T0, later(2000))).toBe(false);

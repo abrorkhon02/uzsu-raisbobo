@@ -103,6 +103,9 @@ export const thanks: readonly Variant[] = [
   (mention) => `✅ ${mention}, all 4 steps? Look at you. Welcome in.`,
 ];
 
+/** What a door message becomes when it can no longer be deleted. Fixed text: no user data, no mention. */
+export const tombstone = '🚪 All sorted here. Nothing left to press.';
+
 export const welcomeBack: readonly Variant[] = [
   (mention) => `👋 ${mention}, back already? Don't worry, I remember your face.`,
   (mention) => `👋 ${mention}, couldn't stay away, huh. Your spot was still warm.`,

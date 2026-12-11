@@ -106,22 +106,39 @@ export type MemberStatus = 'creator' | 'administrator' | 'member' | 'left' | 'ki
 /** How long after sending a bot may still delete a group message. */
 const TELEGRAM_DELETE_WINDOW_MS = 48 * 60 * 60 * 1000;
 
+/** The chat as Telegram keeps it. A restarted bot gets a new stub on the same world, so messages survive the restart. */
+export class TelegramWorld {
+  /** Messages by "<chatId>:<messageId>", as the chat currently shows them. */
+  readonly shown = new Map<string, ShownMessage>();
+  /** Messages deleted by someone else; editing or deleting one fails like in Telegram. */
+  readonly gone = new Set<string>();
+  readonly deleted = new Set<string>();
+  readonly sentAt = new Map<string, number>();
+  nextMessageId = 5000;
+}
+
 export class TelegramStub {
   /** Every call, in order. */
   readonly calls: ApiCall[] = [];
-  private nextMessageId = 5000;
   /** Messages by "<chatId>:<messageId>", as the chat currently shows them. */
-  readonly shown = new Map<string, ShownMessage>();
+  readonly shown: Map<string, ShownMessage>;
+  private readonly gone: Set<string>;
+  private readonly deleted: Set<string>;
+  private readonly sentAt: Map<string, number>;
+
+  constructor(readonly world: TelegramWorld = new TelegramWorld()) {
+    this.shown = world.shown;
+    this.gone = world.gone;
+    this.deleted = world.deleted;
+    this.sentAt = world.sentAt;
+  }
+
   /** Problems with sent payloads; tests expect this to stay empty. */
   readonly payloadErrors: string[] = [];
   /** Edits that changed nothing, which Telegram refuses; tests expect this to stay empty. */
   readonly notModified: string[] = [];
-  /** Messages deleted by someone else; editing or deleting one fails like in Telegram. */
-  private readonly gone = new Set<string>();
-  private readonly deleted = new Set<string>();
   /** The test clock; when set, a message can only be deleted within 48 hours of when it was sent, as in Telegram. */
   clock: (() => Date) | null = null;
-  private readonly sentAt = new Map<string, number>();
   /** Membership statuses by "<chatId>:<userId>", as getChatMember answers them. */
   private readonly statuses = new Map<string, MemberStatus>();
   private readonly failures: { method: string; code: number; description: string; chatId?: number; retryAfter?: number }[] = [];
@@ -150,7 +167,12 @@ export class TelegramStub {
 
   /** The next sent message gets an id above `id`; a second stub on a shared store (a restart) uses another range, so ids never collide. */
   startMessageIdsAt(id: number): void {
-    this.nextMessageId = id;
+    this.world.nextMessageId = id;
+  }
+
+  /** Messages the chat shows now: sent, not deleted, not removed by someone else. */
+  visible(chatId: number): ShownMessage[] {
+    return [...this.shown.entries()].filter(([key]) => !this.isGone(key) && key.startsWith(`${chatId}:`)).map(([, message]) => message);
   }
 
   /** Whether the bot deleted this message successfully. */
@@ -237,7 +259,7 @@ export class TelegramStub {
       const key = `${plain.chat_id as number}:${plain.message_id as number}`;
       if (this.isGone(key)) return this.fail(call, 400, 'Bad Request: message to delete not found');
       const sent = this.sentAt.get(key);
-      if (this.clock !== null && sent !== undefined && this.clock().getTime() - sent > TELEGRAM_DELETE_WINDOW_MS) {
+      if (this.clock !== null && sent !== undefined && this.clock().getTime() - sent >= TELEGRAM_DELETE_WINDOW_MS) {
         return this.fail(call, 400, "Bad Request: message can't be deleted");
       }
     }
@@ -293,8 +315,8 @@ export class TelegramStub {
     const chat = { id: chatId, type: chatId < 0 ? 'supergroup' : 'private' };
     switch (method) {
       case 'sendMessage':
-        this.nextMessageId += 1;
-        return { message_id: this.nextMessageId, date: 0, chat, from: BOT_INFO, text: payload.text };
+        this.world.nextMessageId += 1;
+        return { message_id: this.world.nextMessageId, date: 0, chat, from: BOT_INFO, text: payload.text };
       case 'editMessageText':
         return { message_id: payload.message_id, date: 0, chat, from: BOT_INFO, text: payload.text };
       case 'getChatMember': {

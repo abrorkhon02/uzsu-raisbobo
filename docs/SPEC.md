@@ -649,11 +649,11 @@ now RaisBobo's. Decision 150(a) is the basis.
 - Settings: the six `LINK_*` variables (required when the door is on), `REMINDER_HOURS` (only 48, which is
   also the default, because the reminder text says 48 hours), `WACHTER_USER_ID`, `OBSERVER_USER_IDS`. Config errors name the rule, never
   the value.
-- Store: `members` (user id, first name, username, join time, welcome message id, reminder due, claim and
-  message id, done and left times) and `scheduled_deletions` (message id, due time). The existing minute
-  sweep sends due reminders, then deletes due messages, then purges the rows of members who left more than 90 days ago. A deletion that
-  fails with a transient error (429, 5xx, no answer) stays scheduled for the next sweep; a permanent
-  error removes it. If saving a welcome's row fails, the just-sent welcome is deleted. A restart loses nothing.
+- Store: `members` (user id, first name, username, join time, welcome message id, reminder due, claim
+  and message id, done and left times) and `scheduled_deletions`, the cleanup ledger (message id, due
+  time, owner, whether it is the thanks line). The minute sweep works the ledger off first, then sends
+  due reminders, then purges the rows of members who left more than 90 days ago and have nothing left
+  in the ledger.
 
 ### A person joins
 
@@ -663,10 +663,11 @@ now RaisBobo's. Decision 150(a) is the basis.
   join request approval counts. Bots and observers are ignored.
 - First join, or a rejoin before Done: the welcome below with the person mentioned (`@username`, otherwise
   a `tg://user?id=` link with the first name) and one button `✅ Tayyor / Done`. A previous welcome and
-  reminder are deleted first. The row records the join and the reminder due time, 48 hours after the welcome.
-- Rejoin after Done: one welcome-back line, deleted after 10 minutes. No full welcome. If saving the rejoin
-  fails, the line is deleted again, so a retry never produces a second welcome back. A member who returns
-  after more than 90 days has no row any more (it is purged), so they get the full welcome.
+  reminder were handed to the cleanup when the person left. The row records the join and the reminder due time, 48 hours after the welcome.
+- Rejoin after Done: one welcome-back line, removed after 10 minutes. No full welcome. The line and its
+  removal after 10 minutes are stored in one write; if that write fails the line is taken back at once,
+  so a retry never produces a second welcome back. A member who returns after more than 90 days has no
+  row any more (it is purged), so they get the full welcome.
 
 ### The Done button
 
@@ -675,36 +676,49 @@ now RaisBobo's. Decision 150(a) is the basis.
 - A button with no row, for a person who left, or on a message that is neither the welcome nor the
   reminder, answers `This button is out of date.` An unknown button anywhere in the member chat gets the
   same answer.
-- On the right press, `done_at` is recorded and the pressed message is edited to one thanks line with no
-  buttons, scheduled for deletion 48 hours after the press but never later than 47 hours after that message
-  was originally sent (the welcome at the join, the reminder when it was claimed): Telegram refuses to
-  delete a bot message older than 48 hours. A message already past the 47 hour mark is never edited into a
-  thanks line; it is deleted if Telegram still allows it, and its button is cleared either way (clearing a
-  keyboard has no age limit). The other message (welcome or reminder) is deleted at once, or has its button
-  cleared when the delete fails, so the chat shows at most one thanks line. Nothing new is posted.
-- A repeat press answers with a toast. On the message the first press turned into the thanks line it retries
-  the thanks edit, which heals a failed first edit. On any other message it never creates a thanks line: the
-  message is deleted, or its button cleared.
-- A reminder sent after the welcome is more than 47 hours old (the default, 48 hours) takes over the button:
-  the welcome's keyboard is cleared when the reminder is sent.
-- The same rule applies when a person leaves or rejoins before Done: the welcome and the reminder are
-  deleted, and their buttons are cleared when the delete fails.
+- On the right press, `done_at` and the cleanup of both messages are stored in one write, before any
+  edit. A pressed message younger than 47 hours (counted from its send: the welcome at the join, the
+  reminder at its claim) is edited to one thanks line with no buttons and is removed 47 hours after
+  that send. An older pressed message gets no thanks line and is removed at once. The other message
+  (welcome or reminder) is removed at once. Nothing new is posted.
+- A repeat press answers with a toast. On the thanks message, before its removal time, it retries the
+  thanks edit, which heals a failed first edit. On any other message, or after that time, the message
+  is removed. A person never has two thanks lines, also not after a purge and a rejoin.
+- The welcome and the reminder keep their buttons while the person has not pressed Done, at any age.
 
 ### Reminder
 
 - A member who has not pressed Done 48 hours after the welcome gets one
   reminder, a reply to the welcome with the same button. At most one per join, counted from the latest
   welcome. A claim row in the database makes two sweeps send one. A transient failure (429, 5xx, no answer)
-  releases the claim for the next sweep; a 4xx refusal is given up.
+  releases the claim for the next sweep; a 4xx refusal is given up. If the reminder's id cannot be stored it is taken back and sent again at the next sweep.
 
 ### A person leaves
 
-- Before Done: the welcome and the reminder are deleted and `left_at` is recorded.
+- Before Done: `left_at` and the cleanup of the welcome and the reminder are stored in one write, then
+  both are removed.
 - After Done and voluntary (the actor of the update is the person): one goodbye line with the first name as
-  escaped plain text, never a mention, deleted after 10 minutes. Removal or a ban by someone else gives no
+  escaped plain text, never a mention, removed after 10 minutes. Removal or a ban by someone else gives no
   goodbye. A thanks line keeps its own deletion schedule. A failed send is logged and ignored.
 - Wachter: when `WACHTER_USER_ID` leaves or is removed by anyone, one farewell line is posted and never
   deleted. A second signal within 60 seconds is ignored.
+
+### Cleanup
+
+- "Removed" always means the same thing. RaisBobo deletes the message. Telegram refuses to delete a
+  group message 48 hours after it was sent; such a message is edited to one fixed line with no mention
+  and no buttons instead (see the texts), which Telegram allows at any age. Every door message
+  therefore ends deleted or as that line; none keeps a button, a mention or a thanks text.
+- Every removal is a row in `scheduled_deletions`. A row goes only when Telegram confirms the delete,
+  the edit, or that the message no longer exists. A transient failure (429, 5xx, no answer) is tried
+  again at the next sweep, any other refusal 24 hours later. A message RaisBobo cannot edit because
+  another bot posted it is logged and dropped.
+- A restart or an outage of any length loses no stored removal: the first sweep after the start works
+  off everything that came due, by delete inside the 48 hours and by the edit after them.
+- Limits. A message is unknown to the bot when the process stops between sending it and storing its
+  id, or when the database and Telegram both fail in the same moment; the second case is logged as
+  `door_message_untracked`. Telegram keeps undelivered updates for 24 hours, so a join, a leave or a
+  press during a longer outage is not seen.
 
 ### RaisBobo arrives, other chats
 
@@ -797,6 +811,10 @@ Thanks line after Done (posted once, on the pressed message):
 2. `✅ {mention}, checked, stamped, approved. Don't make me regret it.`
 3. `✅ {mention}, you're officially in. I'll stop staring now. Mostly.`
 4. `✅ {mention}, all 4 steps? Look at you. Welcome in.`
+
+Tombstone (what a door message becomes when it can no longer be deleted; fixed, no mention):
+
+1. `🚪 All sorted here. Nothing left to press.`
 
 Welcome back:
 

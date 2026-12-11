@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, it } from 'vitest';
-import { createHarness, GROUP_ID, HOUR, join, leave, memberOf, press, testPrisma, TG, usingPrisma } from '../helpers/doorHarness';
+import { createHarness, GROUP_ID, HOUR, join, leave, memberOf, press, restart, testPrisma, TG, usingPrisma } from '../helpers/doorHarness';
 import { chatMemberUpdate, groupCallback, newMembersMessage, privateText, user } from '../helpers/telegram';
 
 afterAll(async () => {
@@ -58,15 +58,15 @@ describe('a failed welcome', () => {
 });
 
 describe('a restart', () => {
-  it('loses nothing: the Done button, the leave and the rejoin work on the stored rows', async () => {
+  it('keeps the stored rows working: the Done button, the leave and the rejoin', async () => {
     const first = await createHarness();
     const welcome = await join(first, TG.amina);
 
-    const second = await createHarness({ store: first.store, clock: first.now });
+    const second = await restart(first);
     await press(second, TG.amina, welcome);
     expect(second.tg.callsOf('editMessageText')).toHaveLength(1);
 
-    const third = await createHarness({ store: first.store, clock: first.now });
+    const third = await restart(first);
     await leave(third, TG.amina);
     await third.send(chatMemberUpdate(GROUP_ID, TG.amina, 'left', 'member'));
     expect(third.tg.messagesTo(GROUP_ID)).toHaveLength(2); // the goodbye and the welcome back
@@ -77,7 +77,7 @@ describe('a restart', () => {
     const first = await createHarness();
     await join(first, TG.amina);
 
-    const second = await createHarness({ store: first.store, clock: first.now });
+    const second = await restart(first);
     await second.send(newMembersMessage(GROUP_ID, [TG.amina]));
 
     expect(second.tg.messagesTo(GROUP_ID)).toHaveLength(0);
