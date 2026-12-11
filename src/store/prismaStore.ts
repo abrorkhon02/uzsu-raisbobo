@@ -1,5 +1,7 @@
 import type { Prisma, PrismaClient } from '@prisma/client';
 import type { MailWatchState } from '../mail/types';
+import { PrismaReminderStore } from '../reminders/prismaReminderStore';
+import { isUniqueViolation } from './uniqueViolation';
 import type {
   ActionLogEntry,
   ApplicationCursor,
@@ -53,10 +55,32 @@ function toMember(row: MemberRow): MemberRecord {
 }
 
 /** Rows of a member who is in the member chat and has not pressed Done. */
+type DeletionRow = Prisma.ScheduledDeletionGetPayload<object>;
+
+function toDeletion(row: DeletionRow): DueDeletion {
+  return { messageId: row.messageId, deleteAt: row.deleteAt, userId: row.userId === null ? null : Number(row.userId), thanksUntil: row.thanksUntil };
+}
+
+/** Inserts or replaces a ledger row; works on the client and inside a transaction. */
+function upsertDeletion(db: Pick<Prisma.TransactionClient, 'scheduledDeletion'>, deletion: DueDeletion) {
+  const data = {
+    deleteAt: deletion.deleteAt,
+    userId: deletion.userId === null ? null : BigInt(deletion.userId),
+    thanksUntil: deletion.thanksUntil,
+  };
+  return db.scheduledDeletion.upsert({
+    where: { messageId: deletion.messageId },
+    create: { messageId: deletion.messageId, ...data },
+    update: data,
+  });
+}
+
 const PENDING_MEMBER: Prisma.MemberWhereInput = { doneAt: null, leftAt: null };
 
-export class PrismaStore implements Store {
-  constructor(private readonly prisma: PrismaClient) {}
+export class PrismaStore extends PrismaReminderStore implements Store {
+  constructor(prisma: PrismaClient) {
+    super(prisma);
+  }
 
   async createPending(action: NewPendingAction): Promise<void> {
     await this.prisma.pendingAction.create({
@@ -193,7 +217,7 @@ export class PrismaStore implements Store {
       return true;
     } catch (error) {
       // The primary key makes the insert the claim: a second writer loses.
-      if (isUniqueConflict(error)) return false;
+      if (isUniqueViolation(error)) return false;
       throw error;
     }
   }
@@ -304,18 +328,29 @@ export class PrismaStore implements Store {
     });
   }
 
-  async saveMemberRejoin(userId: number, firstName: string, username: string | null): Promise<void> {
-    await this.prisma.member.update({ where: { userId: BigInt(userId) }, data: { firstName, username, leftAt: null } });
+  async saveMemberRejoin(userId: number, firstName: string, username: string | null, removal: DueDeletion): Promise<void> {
+    await this.prisma.$transaction(async (tx) => {
+      await tx.member.update({ where: { userId: BigInt(userId) }, data: { firstName, username, leftAt: null } });
+      await upsertDeletion(tx, removal);
+    });
   }
 
-  async markMemberLeft(userId: number, at: Date): Promise<boolean> {
-    const result = await this.prisma.member.updateMany({ where: { userId: BigInt(userId), leftAt: null }, data: { leftAt: at } });
-    return result.count === 1;
+  async markMemberLeft(userId: number, at: Date, removals: readonly DueDeletion[]): Promise<boolean> {
+    return this.prisma.$transaction(async (tx) => {
+      const result = await tx.member.updateMany({ where: { userId: BigInt(userId), leftAt: null }, data: { leftAt: at } });
+      if (result.count !== 1) return false;
+      for (const removal of removals) await upsertDeletion(tx, removal);
+      return true;
+    });
   }
 
-  async markMemberDone(userId: number, at: Date): Promise<boolean> {
-    const result = await this.prisma.member.updateMany({ where: { userId: BigInt(userId), ...PENDING_MEMBER }, data: { doneAt: at } });
-    return result.count === 1;
+  async markMemberDone(userId: number, at: Date, removals: readonly DueDeletion[]): Promise<boolean> {
+    return this.prisma.$transaction(async (tx) => {
+      const result = await tx.member.updateMany({ where: { userId: BigInt(userId), ...PENDING_MEMBER }, data: { doneAt: at } });
+      if (result.count !== 1) return false;
+      for (const removal of removals) await upsertDeletion(tx, removal);
+      return true;
+    });
   }
 
   async dueMemberReminders(now: Date): Promise<MemberRecord[]> {
@@ -326,9 +361,9 @@ export class PrismaStore implements Store {
     return rows.map(toMember);
   }
 
-  async claimMemberReminder(userId: number, at: Date): Promise<boolean> {
+  async claimMemberReminder(userId: number, joinedAt: Date, at: Date): Promise<boolean> {
     const result = await this.prisma.member.updateMany({
-      where: { userId: BigInt(userId), ...PENDING_MEMBER, reminderClaimedAt: null, reminderDueAt: { not: null } },
+      where: { userId: BigInt(userId), ...PENDING_MEMBER, joinedAt, reminderClaimedAt: null, reminderDueAt: { lte: at } },
       data: { reminderClaimedAt: at },
     });
     return result.count === 1;
@@ -348,21 +383,21 @@ export class PrismaStore implements Store {
   }
 
   async purgeLeftMembers(before: Date): Promise<number> {
-    const result = await this.prisma.member.deleteMany({ where: { leftAt: { lt: before } } });
-    return result.count;
+    return this.prisma.$executeRaw`DELETE FROM "members" m WHERE m."left_at" < ${before} AND NOT EXISTS (SELECT 1 FROM "scheduled_deletions" d WHERE d."user_id" = m."user_id")`;
   }
 
-  async scheduleDeletion(messageId: number, at: Date): Promise<void> {
-    await this.prisma.scheduledDeletion.upsert({
-      where: { messageId },
-      create: { messageId, deleteAt: at },
-      update: { deleteAt: at },
-    });
+  async scheduleDeletion(deletion: DueDeletion): Promise<void> {
+    await upsertDeletion(this.prisma, deletion);
+  }
+
+  async findDeletion(messageId: number): Promise<DueDeletion | null> {
+    const row = await this.prisma.scheduledDeletion.findUnique({ where: { messageId } });
+    return row ? toDeletion(row) : null;
   }
 
   async dueDeletions(now: Date): Promise<DueDeletion[]> {
     const rows = await this.prisma.scheduledDeletion.findMany({ where: { deleteAt: { lte: now } }, orderBy: { deleteAt: 'asc' } });
-    return rows.map((row) => ({ messageId: row.messageId, deleteAt: row.deleteAt }));
+    return rows.map(toDeletion);
   }
 
   async removeDeletion(messageId: number): Promise<void> {
@@ -372,7 +407,3 @@ export class PrismaStore implements Store {
 
 const APPLICATION_CURSOR_KEY = 'verify_applications';
 
-/** Prisma's code for a violated unique constraint. */
-function isUniqueConflict(error: unknown): boolean {
-  return typeof error === 'object' && error !== null && (error as { code?: unknown }).code === 'P2002';
-}

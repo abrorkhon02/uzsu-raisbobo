@@ -1,6 +1,6 @@
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
-import { createHarness, GROUP_ID, HOUR, join, memberOf, MINUTE, press, START_TIME, testPrisma, TG, usingPrisma, type Harness } from '../helpers/doorHarness';
-import { specThanks } from '../helpers/doorSpec';
+import { createHarness, GROUP_ID, HOUR, join, memberOf, MINUTE, press, restart, START_TIME, testPrisma, TG, usingPrisma, type Harness } from '../helpers/doorHarness';
+import { specThanks, specTombstone } from '../helpers/doorSpec';
 import { groupCallback } from '../helpers/telegram';
 
 let h: Harness;
@@ -125,30 +125,101 @@ describe('the Done button', () => {
 });
 
 describe('the thanks line', () => {
-  it('is deleted 48 hours after the Done press, and not before', async () => {
+  it('is deleted 47 hours after the welcome was sent, inside the 48 hour deletion window, and not before', async () => {
     const welcome = await join(h, TG.amina);
     await press(h, TG.amina, welcome);
 
-    await h.advance(48 * HOUR - MINUTE);
+    await h.advance(47 * HOUR - MINUTE);
     expect(h.tg.isDeleted(GROUP_ID, welcome.messageId)).toBe(false);
 
     await h.advance(MINUTE);
     expect(h.tg.isDeleted(GROUP_ID, welcome.messageId)).toBe(true);
   });
 
-  it('counts the 48 hours from the press, not from the join', async () => {
+  it('after a Done 46 hours after the join is edited, then deleted before the window closes', async () => {
     const welcome = await join(h, TG.amina);
-    await h.advance(10 * HOUR);
+    await h.advance(46 * HOUR);
     await press(h, TG.amina, welcome);
+    expect(h.tg.message(GROUP_ID, welcome.messageId).html).toBe(specThanks('@aminak'));
 
-    await h.advance(47 * HOUR);
+    await h.advance(HOUR - MINUTE);
     expect(h.tg.isDeleted(GROUP_ID, welcome.messageId)).toBe(false);
 
-    await h.advance(HOUR);
+    await h.advance(MINUTE);
     expect(h.tg.isDeleted(GROUP_ID, welcome.messageId)).toBe(true);
   });
 
-  it('is logged and ignored when it cannot be deleted, and not tried again', async () => {
+  it('after a Done 50 hours after the join is never edited into a thanks line, and becomes the tombstone', async () => {
+    const late = await createHarness({ reminderHours: 100 });
+    const welcome = await join(late, TG.amina);
+    await late.advance(50 * HOUR);
+    late.tg.reset();
+
+    await press(late, TG.amina, welcome);
+
+    expect(late.tg.calls.filter((c) => c.method === 'deleteMessage' && c.failed)).toHaveLength(1);
+    expect(late.tg.isDeleted(GROUP_ID, welcome.messageId)).toBe(false);
+    expect(late.tg.message(GROUP_ID, welcome.messageId).html).toBe(specTombstone);
+    expect(late.tg.message(GROUP_ID, welcome.messageId).buttons).toEqual([]);
+    expect(late.tg.callsOf('editMessageText').every((c) => c.payload.text === specTombstone)).toBe(true);
+    expect(await late.store.dueDeletions(new Date('2100-01-01'))).toEqual([]);
+    expect((await memberOf(late, TG.amina)).doneAt).not.toBeNull();
+  });
+
+  it('after a repeat press on the other message adds no second thanks line and removes it', async () => {
+    const both = await createHarness({ reminderHours: 24 });
+    const welcome = await join(both, TG.amina);
+    await both.advance(24 * HOUR);
+    const reminder = both.tg.latestShown(GROUP_ID);
+    both.tg.failNext('deleteMessage', 500, 'Internal Server Error');
+    await press(both, TG.amina, welcome);
+    expect(both.tg.message(GROUP_ID, reminder.messageId).buttons).toHaveLength(1);
+    both.tg.reset();
+
+    await press(both, TG.amina, reminder);
+
+    expect(both.tg.callsOf('editMessageText')).toEqual([]);
+    expect(both.tg.isDeleted(GROUP_ID, reminder.messageId)).toBe(true);
+    expect(both.tg.message(GROUP_ID, reminder.messageId).html).not.toBe(specThanks('@aminak'));
+    expect(both.tg.message(GROUP_ID, welcome.messageId).html).toBe(specThanks('@aminak'));
+  });
+
+  it('with the default 48 hour reminder keeps both buttons live, then shows one thanks line and the tombstone', async () => {
+    const def = await createHarness();
+    const welcome = await join(def, TG.amina);
+    await def.advance(48 * HOUR + MINUTE);
+    const reminder = def.tg.latestShown(GROUP_ID);
+    expect(reminder.messageId).not.toBe(welcome.messageId);
+    expect(def.tg.message(GROUP_ID, welcome.messageId).buttons).toHaveLength(1);
+    expect(reminder.buttons).toHaveLength(1);
+
+    await def.advance(HOUR);
+    await press(def, TG.amina, reminder);
+
+    expect(def.tg.message(GROUP_ID, reminder.messageId).html).toBe(specThanks('@aminak'));
+    expect(def.tg.message(GROUP_ID, reminder.messageId).buttons).toEqual([]);
+    expect(def.tg.message(GROUP_ID, welcome.messageId).html).toBe(specTombstone);
+    expect(def.tg.message(GROUP_ID, welcome.messageId).buttons).toEqual([]);
+
+    await def.advance(46 * HOUR);
+    expect(def.tg.isDeleted(GROUP_ID, reminder.messageId)).toBe(true);
+  });
+
+  it('counts the window of a reminder from the moment it was sent', async () => {
+    await join(h, TG.amina);
+    await h.advance(48 * HOUR);
+    const reminder = h.tg.latestShown(GROUP_ID);
+    await h.advance(20 * HOUR);
+    await press(h, TG.amina, reminder);
+
+    await h.advance(27 * HOUR - MINUTE);
+    expect(h.tg.isDeleted(GROUP_ID, reminder.messageId)).toBe(false);
+
+    await h.advance(MINUTE);
+    expect(h.tg.isDeleted(GROUP_ID, reminder.messageId)).toBe(true);
+  });
+
+  it('is logged and replaced by the tombstone when it cannot be deleted, and not tried again', async () => {
     const welcome = await join(h, TG.amina);
     await press(h, TG.amina, welcome);
     h.tg.failNext('deleteMessage', 400, "Bad Request: message can't be deleted");
@@ -158,6 +229,7 @@ describe('the thanks line', () => {
 
     expect(h.logs.join('')).toContain('delete_failed');
     expect(h.tg.calls.filter((c) => c.method === 'deleteMessage')).toHaveLength(1);
+    expect(h.tg.message(GROUP_ID, welcome.messageId).html).toBe(specTombstone);
     expect(await h.store.dueDeletions(new Date('2100-01-01'))).toEqual([]);
   });
 
@@ -165,8 +237,8 @@ describe('the thanks line', () => {
     const welcome = await join(h, TG.amina);
     await press(h, TG.amina, welcome);
 
-    const restarted = await createHarness({ store: h.store, clock: h.now });
-    await restarted.advance(48 * HOUR);
+    const restarted = await restart(h);
+    await restarted.advance(47 * HOUR);
 
     const deleted = restarted.tg.callsOf('deleteMessage').map((c) => c.payload.message_id);
     expect(deleted).toEqual([welcome.messageId]);

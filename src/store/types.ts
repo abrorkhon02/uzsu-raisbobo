@@ -1,5 +1,6 @@
 import type { MailWatchState } from '../mail/types';
 import type { TokenCounts } from '../model/cost';
+import type { ReminderStore } from '../reminders/storeTypes';
 
 /** The last Verify application already handled by the alert job. */
 export interface ApplicationCursor {
@@ -88,9 +89,13 @@ export interface NewMemberJoin {
   reminderDueAt: Date | null;
 }
 
+/** One row of the door's cleanup ledger. `userId` is null on rows copied from the Doorman. */
 export interface DueDeletion {
   messageId: number;
   deleteAt: Date;
+  userId: number | null;
+  /** Set on a message that may still become the thanks line: no thanks edit is sent at or after it. Never moved. */
+  thanksUntil: Date | null;
 }
 
 /**
@@ -98,7 +103,7 @@ export interface DueDeletion {
  * conditional update, so a double press or a second process runs an action
  * at most once.
  */
-export interface Store {
+export interface Store extends ReminderStore {
   createPending(action: NewPendingAction): Promise<void>;
   setCardMessage(id: string, messageId: number): Promise<void>;
   /** Removes an action whose card could not be posted. */
@@ -166,24 +171,30 @@ export interface Store {
   findMember(userId: number): Promise<MemberRecord | null>;
   /** A first join or a join that gets the full welcome again: resets done, left and the reminder. */
   saveMemberJoin(join: NewMemberJoin): Promise<void>;
-  /** A rejoin of someone who had pressed Done: clears left_at and refreshes the name. */
-  saveMemberRejoin(userId: number, firstName: string, username: string | null): Promise<void>;
-  /** Sets left_at when it is empty. Returns whether the row changed. */
-  markMemberLeft(userId: number, at: Date): Promise<boolean>;
-  /** Sets done_at when the member is present and has not pressed Done. Returns whether it was set. */
-  markMemberDone(userId: number, at: Date): Promise<boolean>;
+  /** A rejoin of someone who had pressed Done: clears left_at, refreshes the name and writes `removal`, in one transaction. */
+  saveMemberRejoin(userId: number, firstName: string, username: string | null, removal: DueDeletion): Promise<void>;
+  /** Sets left_at when it is empty and writes `removals` in the same transaction. Returns whether the row changed. */
+  markMemberLeft(userId: number, at: Date, removals: readonly DueDeletion[]): Promise<boolean>;
+  /** Sets done_at when the member is present and has not pressed Done and writes `removals` in the same transaction. Returns whether it was set. */
+  markMemberDone(userId: number, at: Date, removals: readonly DueDeletion[]): Promise<boolean>;
   /** Members present, not done, whose reminder is due and not yet claimed. */
   dueMemberReminders(now: Date): Promise<MemberRecord[]>;
-  /** Claims the reminder of a member who is still present and not done. Returns whether this call got it. */
-  claimMemberReminder(userId: number, at: Date): Promise<boolean>;
+  /**
+   * Claims the reminder of a member who is still present and not done, for the row that joined at `joinedAt`
+   * and whose reminder is due at `at`. A row replaced by a rejoin has another joinedAt and is not claimed.
+   * Returns whether this call got it.
+   */
+  claimMemberReminder(userId: number, joinedAt: Date, at: Date): Promise<boolean>;
   /** Gives up a claim, only while no reminder message is stored. */
   releaseMemberReminder(userId: number): Promise<void>;
   setMemberReminderMessage(userId: number, messageId: number): Promise<void>;
   /** Members present who have not pressed Done, oldest join first. */
   listPendingMembers(): Promise<MemberRecord[]>;
-  /** Deletes the rows of members whose left_at is before `before`. Returns how many went. */
+  /** Deletes the rows of members whose left_at is before `before` and who have no ledger row. Returns how many went. */
   purgeLeftMembers(before: Date): Promise<number>;
-  scheduleDeletion(messageId: number, at: Date): Promise<void>;
+  /** Inserts or replaces a ledger row, keyed on the message id. */
+  scheduleDeletion(deletion: DueDeletion): Promise<void>;
+  findDeletion(messageId: number): Promise<DueDeletion | null>;
   dueDeletions(now: Date): Promise<DueDeletion[]>;
   removeDeletion(messageId: number): Promise<void>;
 }

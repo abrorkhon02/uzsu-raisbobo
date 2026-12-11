@@ -1,5 +1,6 @@
 import { afterAll, describe, expect, it } from 'vitest';
-import { createHarness, GROUP_ID, HOUR, join, leave, press, testPrisma, TG, usingPrisma } from '../helpers/doorHarness';
+import { createHarness, GROUP_ID, HOUR, join, leave, MINUTE, press, testPrisma, TG, usingPrisma } from '../helpers/doorHarness';
+import { specTombstone } from '../helpers/doorSpec';
 import { chatMemberUpdate, newMembersMessage } from '../helpers/telegram';
 
 afterAll(async () => {
@@ -15,16 +16,16 @@ describe('a scheduled deletion that fails', () => {
     await press(h, TG.amina, welcome);
     h.tg.failNext('deleteMessage', 500, 'Internal Server Error');
 
-    await h.advance(48 * HOUR);
+    await h.advance(47 * HOUR);
     expect(h.tg.isDeleted(GROUP_ID, welcome.messageId)).toBe(false);
     expect(await h.store.dueDeletions(new Date('2100-01-01'))).toHaveLength(1);
 
-    await h.advance(HOUR);
+    await h.advance(30 * MINUTE);
     expect(h.tg.isDeleted(GROUP_ID, welcome.messageId)).toBe(true);
     expect(await h.store.dueDeletions(new Date('2100-01-01'))).toEqual([]);
   });
 
-  it('is removed after a permanent error', async () => {
+  it('is replaced by the tombstone after a permanent error', async () => {
     const h = await createHarness();
     const welcome = await join(h, TG.amina);
     await press(h, TG.amina, welcome);
@@ -32,6 +33,8 @@ describe('a scheduled deletion that fails', () => {
 
     await h.advance(48 * HOUR);
 
+    expect(h.tg.calls.filter((c) => c.method === 'deleteMessage')).toHaveLength(1);
+    expect(h.tg.message(GROUP_ID, welcome.messageId).html).toBe(specTombstone);
     expect(await h.store.dueDeletions(new Date('2100-01-01'))).toEqual([]);
   });
 });

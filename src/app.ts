@@ -24,6 +24,7 @@ import type { MailClient } from './mail/types';
 import type { ModelClient } from './model/client';
 import { systemBlocks } from './model/prompt';
 import type { People } from './people';
+import { createReminders, type Reminders, type RemindersOptions } from './reminders/app';
 import { ActionService } from './services/actions';
 import type { Store } from './store/types';
 import { randomPick, realSleep, type Pick, type Sleep } from './text';
@@ -86,6 +87,8 @@ export interface AppOptions {
   mailboxes?: readonly Mailbox[];
   /** Builds the read-only client of one mailbox; present with mailboxes. */
   mailClientFor?: (mailbox: Mailbox) => MailClient;
+  /** The Goose takeover (reminders, notices, boards); absent when config/departments.json is. */
+  reminders?: RemindersOptions;
   /** The door of the member chat; absent when the door features are off. */
   door?: DoorOptions;
 }
@@ -107,6 +110,8 @@ export interface App {
   mailAccess: MailAccess | null;
   /** The access rule: people.json plus live Superheroes membership. */
   access: Access;
+  /** The reminder features; null when they are off. */
+  reminders: Reminders | null;
   /** The door of the member chat; null when the door features are off. */
   door: DoorService | null;
 }
@@ -181,6 +186,20 @@ export function createApp(options: AppOptions): App {
     while (running.size > 0) await Promise.all([...running]);
   };
 
+  const reminders = options.reminders
+    ? createReminders({
+        store: options.store,
+        linear: options.linear,
+        people: options.people,
+        logger,
+        clock,
+        api: bot.api,
+        departments: options.reminders.departments,
+        doneStateName: options.reminders.doneStateName,
+        reminderHour: options.reminders.reminderHour,
+      })
+    : null;
+
   const lock = new KeyedLock();
   const doorOptions = options.door;
   const doorService = doorOptions
@@ -201,6 +220,8 @@ export function createApp(options: AppOptions): App {
   if (doorOptions && doorService) {
     bot.use(doorComposer({ service: doorService, store: options.store, logger, memberChatId: doorOptions.memberChatId, pick }));
   }
+  // Reminder buttons and commands come before RaisBobo's own handlers; the door handles the member chat first.
+  if (reminders) bot.use(reminders.composer);
   bot.use(callbackComposer({ access, actions, logger, lock, background }));
   bot.use(
     messageComposer({
@@ -233,6 +254,7 @@ export function createApp(options: AppOptions): App {
     await bot.stop().catch((error: unknown) => logError(logger, error, 'bot_stop_failed'));
     await idle();
     await sweeping;
+    await reminders?.idle();
   };
 
   const recover = async (): Promise<void> => {
@@ -240,5 +262,5 @@ export function createApp(options: AppOptions): App {
     if (interrupted > 0) logger.info({ event: 'actions_interrupted', count: interrupted }, 'stranded actions interrupted');
   };
 
-  return { bot, actions, recover, sweep, conversationCount: () => assistant.conversationCount, idle, shutdown, mailAccess: mail?.access ?? null, access, door: doorService };
+  return { bot, actions, recover, sweep, conversationCount: () => assistant.conversationCount, idle, shutdown, mailAccess: mail?.access ?? null, access, reminders, door: doorService };
 }

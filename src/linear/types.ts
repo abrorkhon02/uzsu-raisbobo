@@ -44,6 +44,10 @@ export interface LinearIssue {
   assigneeEmail: string | null;
   /** Markdown description; null when there is none. Only `getIssue` loads it. */
   description: string | null;
+  /** Linear keeps a deleted issue, with its old state and assignee, in the trash. Absent means false. */
+  trashed?: boolean;
+  /** When the issue was archived (a deleted issue is archived too). Absent or null means it was not. */
+  archivedAt?: string | null;
 }
 
 /** Filters of an issue list. Every field left out means "any". */
@@ -54,6 +58,8 @@ export interface IssueQuery {
   teamId?: string;
   /** Leave out completed and canceled issues. */
   openOnly: boolean;
+  /** Only issues whose state type is one of these; replaces `openOnly` when set (for example the board query). */
+  stateTypes?: readonly string[];
   /** Only issues with a due date on or before this date. */
   dueOnOrBefore?: IsoDate;
   /** Most issues returned; the client pages through Linear until it has these or there are no more. */
