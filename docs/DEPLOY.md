@@ -404,7 +404,11 @@ Cutover order (never both bots at once). Do the environment first: while `MEMBER
 4. Set `MEMBER_GROUP_CHAT_ID` first, then the six links, `REMINDER_HOURS=48` (or leave it unset) and the optional ids in `.env`. Do not start yet.
 5. Give RaisBobo access before it starts: add it to the member chat as an administrator with only "Delete messages" turned on. Confirm it: `getChatMember` for the bot in the member chat must show status `administrator` with `can_delete_messages` true. Started without it, the first sweep is refused on every copied row and pushes still-deletable messages out by 24 hours, past Telegram's 48 hour deletion window.
 6. Copy the Doorman's `members` and `scheduled_deletions` tables into the RaisBobo database (same column names; for example `pg_dump --data-only --table=members --table=scheduled_deletions` from the Doorman's database, restored into `raisbobo`). This is the default step, not optional: without it, scheduled deletions never run and the buttons the Doorman posted answer "This button is out of date." and the people behind them are missing from `/pending`. The copied rows are ownerless (no `user_id`, no thanks cutoff). RaisBobo cannot edit messages the Doorman posted; it deletes those younger than 48 hours when they come due and drops the rest from the ledger. Any Doorman message RaisBobo cannot delete or edit stays in the chat as residue. Empty `scheduled_deletions` before pointing `MEMBER_GROUP_CHAT_ID` at another chat: ledger rows carry no chat id.
-7. Reconcile the copy before the start (one time, reviewed by a person). Copied members who have left (`left_at` set) or pressed Done (`done_at` set) may have Doorman welcome or reminder ids with no `scheduled_deletions` row; nothing would ever remove those messages. Run the dry-run first and read every row:
+7. Reconcile the copy before the start (one time, reviewed by a person). Two groups need it.
+
+   Group A: copied members who have left (`left_at` set) or pressed Done (`done_at` set) may have Doorman welcome or reminder ids with no `scheduled_deletions` row; nothing would ever remove those messages. Group B: copied pending members (`left_at` and `done_at` both NULL). Telegram delivers a press on a button the Doorman posted to the Doorman, and it stops in step 2, so those buttons are dead. Group B gets a RaisBobo reminder with a working Done button instead. Their Doorman welcome stays in the chat: a pending welcome is not cleaned up until the member presses Done or leaves, and its button no longer works. The Doorman reminder, when there is one, is queued for deletion.
+
+   Run the dry-runs first and read every row. Group A:
 
    ```sql
    SELECT m.user_id, ids.message_id, ids.kind
@@ -415,10 +419,20 @@ Cutover order (never both bots at once). Do the environment first: while `MEMBER
      AND NOT EXISTS (SELECT 1 FROM scheduled_deletions d WHERE d.message_id = ids.message_id);
    ```
 
-   When the list is right, insert ownerless rows due now, inside a transaction, and check the count before the commit:
+   Group B:
+
+   ```sql
+   SELECT user_id, reminder_message_id, reminder_claimed_at, reminder_due_at
+   FROM members
+   WHERE left_at IS NULL AND done_at IS NULL;
+   ```
+
+   Note the number of distinct `message_id` values in the Group A list and the number of rows of Group B that have a `reminder_message_id`. When both lists are right, run the statements inside a transaction that stays open (the block ends without a commit):
 
    ```sql
    BEGIN;
+
+   -- Group A: ownerless ledger rows due now
    INSERT INTO scheduled_deletions (message_id, delete_at, user_id, thanks_until)
    SELECT ids.message_id, now(), NULL, NULL
    FROM members m
@@ -426,13 +440,35 @@ Cutover order (never both bots at once). Do the environment first: while `MEMBER
    WHERE (m.left_at IS NOT NULL OR m.done_at IS NOT NULL)
      AND ids.message_id IS NOT NULL
    ON CONFLICT (message_id) DO NOTHING;
-   -- the reported row count must equal the dry-run list
+
+   -- Group B, part 1: queue the Doorman reminder (must run before the reset)
+   INSERT INTO scheduled_deletions (message_id, delete_at, user_id, thanks_until)
+   SELECT reminder_message_id, now(), NULL, NULL
+   FROM members
+   WHERE left_at IS NULL AND done_at IS NULL AND reminder_message_id IS NOT NULL
+   ON CONFLICT (message_id) DO NOTHING;
+
+   -- Group B, part 2: make the first sweep send RaisBobo's own reminder
+   UPDATE members
+   SET reminder_message_id = NULL, reminder_claimed_at = NULL, reminder_due_at = now()
+   WHERE left_at IS NULL AND done_at IS NULL;
+   ```
+
+   Compare the reported counts with the lists: the two `INSERT` counts together must equal the distinct ids of the Group A list plus the Group B ids that were not already queued, and the `UPDATE` count must equal the number of Group B rows. If anything differs, run `ROLLBACK;` and review again. If the counts match, run:
+
+   ```sql
    COMMIT;
    ```
 
-   The first sweep then deletes each such message inside Telegram's 48 hour window, or logs it as abandoned and drops the row. Doorman messages RaisBobo cannot delete or edit stay in the chat as residue.
+   or, to discard everything:
+
+   ```sql
+   ROLLBACK;
+   ```
+
+   The first sweep then deletes each queued message inside Telegram's 48 hour window, or logs it as abandoned and drops the row, and sends each Group B member a RaisBobo reminder with a working Done button. Doorman messages RaisBobo cannot delete or edit stay in the chat as residue.
 8. Start the release: `pm2 start uzsu-raisbobo` (or restart it with `--update-env`). RaisBobo posts its arrival line once when it starts with the access from step 5.
-9. Check with a real join: one welcome, the Done button edits it to a thanks line, `/pending` lists the person before Done.
+9. Check with a real join: one welcome, the Done button edits it to a thanks line, `/pending` lists the person before Done. Check a second case: an imported pending member receives a RaisBobo reminder on the first sweep, and its Done button works (thanks line, then the member leaves `/pending`).
 10. Only after the real-join check in step 9 passes: `pm2 delete uzsu-welcome-bot` and remove the Doorman from the member chat so it cannot start again.
 
 ### Rollback

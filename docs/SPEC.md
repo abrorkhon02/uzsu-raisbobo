@@ -725,8 +725,9 @@ now RaisBobo's. Decision 150(a) is the basis.
   press is seen after an outage of any length only while its update is younger than 24 hours when the
   bot is back; older updates are lost.
 - Known limit: a thanks edit retried after a Telegram rate limit can land up to about 90 seconds after
-  the thanks cutoff. The message is still deleted at the next sweep, because its deletion time equals the
-  cutoff, an hour inside Telegram's 48 hour window.
+  the thanks cutoff. The row is due at the cutoff, an hour inside Telegram's 48 hour window, and the next
+  sweep attempts the cleanup; on a failure the documented retry behaviour applies (a transient failure keeps
+  the row queued, a refusal defers it by 24 hours).
 - Known limit: a copied Doorman welcome paired with a RaisBobo reminder is tracked with the member's id,
   and is retried daily if Telegram refuses both delete and edit.
 - Residue, stated honestly. (1) A message sent just before the process stops or the write fails is not in
