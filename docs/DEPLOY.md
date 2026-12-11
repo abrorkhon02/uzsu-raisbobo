@@ -427,7 +427,22 @@ Cutover order (never both bots at once). Do the environment first: while `MEMBER
    WHERE left_at IS NULL AND done_at IS NULL;
    ```
 
-   Note the number of distinct `message_id` values in the Group A list and the number of rows of Group B that have a `reminder_message_id`. When both lists are right, run the statements inside a transaction that stays open (the block ends without a commit):
+   Then count the ids the two inserts should add, the distinct union of both groups without ids already queued, and the Group B rows:
+
+   ```sql
+   SELECT
+     (SELECT count(DISTINCT c.message_id) FROM (
+        SELECT ids.message_id FROM members m
+        CROSS JOIN LATERAL (VALUES (m.welcome_message_id), (m.reminder_message_id)) AS ids(message_id)
+        WHERE (m.left_at IS NOT NULL OR m.done_at IS NOT NULL) AND ids.message_id IS NOT NULL
+        UNION
+        SELECT reminder_message_id FROM members
+        WHERE left_at IS NULL AND done_at IS NULL AND reminder_message_id IS NOT NULL
+      ) c WHERE NOT EXISTS (SELECT 1 FROM scheduled_deletions d WHERE d.message_id = c.message_id)) AS expected_inserts,
+     (SELECT count(*) FROM members WHERE left_at IS NULL AND done_at IS NULL) AS expected_updates;
+   ```
+
+   When the lists are right, run the statements inside a transaction that stays open (the block ends without a commit):
 
    ```sql
    BEGIN;
@@ -454,7 +469,7 @@ Cutover order (never both bots at once). Do the environment first: while `MEMBER
    WHERE left_at IS NULL AND done_at IS NULL;
    ```
 
-   Compare the reported counts with the lists: the two `INSERT` counts together must equal the distinct ids of the Group A list plus the Group B ids that were not already queued, and the `UPDATE` count must equal the number of Group B rows. If anything differs, run `ROLLBACK;` and review again. If the counts match, run:
+   Compare the reported counts: the two `INSERT` counts together must equal `expected_inserts`, and the `UPDATE` count must equal `expected_updates`. If anything differs, run `ROLLBACK;` and review again. If the counts match, run:
 
    ```sql
    COMMIT;
@@ -469,7 +484,7 @@ Cutover order (never both bots at once). Do the environment first: while `MEMBER
    The first sweep then deletes each queued message inside Telegram's 48 hour window, or logs it as abandoned and drops the row, and sends each Group B member a RaisBobo reminder with a working Done button. Doorman messages RaisBobo cannot delete or edit stay in the chat as residue.
 8. Start the release: `pm2 start uzsu-raisbobo` (or restart it with `--update-env`). RaisBobo posts its arrival line once when it starts with the access from step 5.
 9. Check with a real join: one welcome, the Done button edits it to a thanks line, `/pending` lists the person before Done. Check a second case: an imported pending member receives a RaisBobo reminder on the first sweep, and its Done button works (thanks line, then the member leaves `/pending`).
-10. Only after the real-join check in step 9 passes: `pm2 delete uzsu-welcome-bot` and remove the Doorman from the member chat so it cannot start again.
+10. Only after both checks in step 9 pass, the imported case on a pending member whose Doorman reminder had already been sent: `pm2 delete uzsu-welcome-bot` and remove the Doorman from the member chat so it cannot start again.
 
 ### Rollback
 
