@@ -666,7 +666,7 @@ now RaisBobo's. Decision 150(a) is the basis.
   reminder were handed to the cleanup when the person left. The row records the join and the reminder due time, 48 hours after the welcome.
 - Rejoin after Done: one welcome-back line, removed after 10 minutes. No full welcome. The line and its
   removal after 10 minutes are stored in one write; if that write fails the line is taken back at once.
-  When the take-back fails too, the line stays queued for the cleanup, and the next join signal can send a
+  When the take-back fails too, the line stays queued for the cleanup when the ledger write succeeds, and the next join signal can send a
   second welcome back. When a purge removed the person's row meanwhile, the line is taken back and the
   person gets the full welcome. A member who returns after more than 90 days has no
   row any more (it is purged), so they get the full welcome.
@@ -722,7 +722,13 @@ now RaisBobo's. Decision 150(a) is the basis.
 - Limits. A message is unknown to the bot when the process stops between sending it and storing its
   id, or when the database and Telegram both fail in the same moment; the second case is logged as
   `door_message_untracked`. Telegram keeps undelivered updates for 24 hours, so a join, a leave or a
-  press during a longer outage is not seen.
+  press is seen after an outage of any length only while its update is younger than 24 hours when the
+  bot is back; older updates are lost.
+- Known limit: a thanks edit retried after a Telegram rate limit can land up to about 90 seconds after
+  the thanks cutoff. The message is still deleted at the next sweep, because its deletion time equals the
+  cutoff, an hour inside Telegram's 48 hour window.
+- Known limit: a copied Doorman welcome paired with a RaisBobo reminder is tracked with the member's id,
+  and is retried daily if Telegram refuses both delete and edit.
 - Residue, stated honestly. (1) A message sent just before the process stops or the write fails is not in
   the ledger and stays. (2) Messages the Doorman posted have no owner; those RaisBobo cannot delete or edit
   stay as they are, with their buttons or text. (3) Updates older than 24 hours at an outage are lost, so
