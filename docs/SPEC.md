@@ -651,7 +651,7 @@ now RaisBobo's. Decision 150(a) is the basis.
   the value.
 - Store: `members` (user id, first name, username, join time, welcome message id, reminder due, claim
   and message id, done and left times) and `scheduled_deletions`, the cleanup ledger (message id, due
-  time, owner, whether it is the thanks line). The minute sweep works the ledger off first, then sends
+  time, owner, and for a possible thanks line the time after which no thanks edit is sent; backoff never moves it). The minute sweep works the ledger off first, then sends
   due reminders, then purges the rows of members who left more than 90 days ago and have nothing left
   in the ledger.
 
@@ -665,8 +665,10 @@ now RaisBobo's. Decision 150(a) is the basis.
   a `tg://user?id=` link with the first name) and one button `✅ Tayyor / Done`. A previous welcome and
   reminder were handed to the cleanup when the person left. The row records the join and the reminder due time, 48 hours after the welcome.
 - Rejoin after Done: one welcome-back line, removed after 10 minutes. No full welcome. The line and its
-  removal after 10 minutes are stored in one write; if that write fails the line is taken back at once,
-  so a retry never produces a second welcome back. A member who returns after more than 90 days has no
+  removal after 10 minutes are stored in one write; if that write fails the line is taken back at once.
+  When the take-back fails too, the line stays queued for the cleanup, and the next join signal can send a
+  second welcome back. When a purge removed the person's row meanwhile, the line is taken back and the
+  person gets the full welcome. A member who returns after more than 90 days has no
   row any more (it is purged), so they get the full welcome.
 
 ### The Done button
@@ -682,8 +684,9 @@ now RaisBobo's. Decision 150(a) is the basis.
   that send. An older pressed message gets no thanks line and is removed at once. The other message
   (welcome or reminder) is removed at once. Nothing new is posted.
 - A repeat press answers with a toast. On the thanks message, before its removal time, it retries the
-  thanks edit, which heals a failed first edit. On any other message, or after that time, the message
-  is removed. A person never has two thanks lines, also not after a purge and a rejoin.
+  thanks edit, which heals a failed first edit. The thanks cutoff is stored with the row, checked before
+  every thanks edit, and not moved by the 24 hour backoff of a refused cleanup. On any other message, or
+  at and after the cutoff, the message is removed. A person never has two thanks lines, also not after a purge and a rejoin.
 - The welcome and the reminder keep their buttons while the person has not pressed Done, at any age.
 
 ### Reminder
@@ -707,18 +710,24 @@ now RaisBobo's. Decision 150(a) is the basis.
 
 - "Removed" always means the same thing. RaisBobo deletes the message. Telegram refuses to delete a
   group message 48 hours after it was sent; such a message is edited to one fixed line with no mention
-  and no buttons instead (see the texts), which Telegram allows at any age. Every door message
-  therefore ends deleted or as that line; none keeps a button, a mention or a thanks text.
+  and no buttons instead (see the texts), which Telegram allows at any age. Every door message RaisBobo
+  sent and tracks therefore ends deleted or as that line; the residue below is the exception.
 - Every removal is a row in `scheduled_deletions`. A row goes only when Telegram confirms the delete,
   the edit, or that the message no longer exists. A transient failure (429, 5xx, no answer) is tried
-  again at the next sweep, any other refusal 24 hours later. A message RaisBobo cannot edit because
-  another bot posted it is logged and dropped.
+  again at the next sweep, any other refusal 24 hours later, logged. Only a row with no owner (copied from
+  the Doorman, posted by another bot) that Telegram says cannot be edited is logged as abandoned and
+  dropped; a row with an owner is always kept and tried again.
 - A restart or an outage of any length loses no stored removal: the first sweep after the start works
   off everything that came due, by delete inside the 48 hours and by the edit after them.
 - Limits. A message is unknown to the bot when the process stops between sending it and storing its
   id, or when the database and Telegram both fail in the same moment; the second case is logged as
   `door_message_untracked`. Telegram keeps undelivered updates for 24 hours, so a join, a leave or a
   press during a longer outage is not seen.
+- Residue, stated honestly. (1) A message sent just before the process stops or the write fails is not in
+  the ledger and stays. (2) Messages the Doorman posted have no owner; those RaisBobo cannot delete or edit
+  stay as they are, with their buttons or text. (3) Updates older than 24 hours at an outage are lost, so
+  the joins, leaves and presses in them get no welcome, cleanup or thanks. (4) A welcome back that could
+  not be taken back may appear twice.
 
 ### RaisBobo arrives, other chats
 

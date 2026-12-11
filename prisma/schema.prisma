@@ -308,7 +308,9 @@ model DepartmentBoard {
   @@map("department_boards")
 }
 
-/** A member of the UzSU Germany member chat greeted by the door. */
+/**
+ * A member of the UzSU Germany member chat greeted by the door.
+ */
 model Member {
   userId            BigInt    @id @map("user_id")
   firstName         String    @map("first_name") @db.VarChar(256)
@@ -325,12 +327,14 @@ model Member {
   @@map("members")
 }
 
-/** The door's cleanup ledger: every message of the member chat that must be removed, worked off by the minute sweep. */
+/**
+ * The door's cleanup ledger: every message of the member chat that must be removed, worked off by the minute sweep.
+ */
 model ScheduledDeletion {
-  messageId Int      @id @map("message_id")
-  deleteAt  DateTime @map("delete_at") @db.Timestamptz(3)
-  userId    BigInt?  @map("user_id")
-  thanks    Boolean  @default(false)
+  messageId   Int       @id @map("message_id")
+  deleteAt    DateTime  @map("delete_at") @db.Timestamptz(3)
+  userId      BigInt?   @map("user_id")
+  thanksUntil DateTime? @map("thanks_until") @db.Timestamptz(3)
 
   @@index([deleteAt])
   @@index([userId])

@@ -82,7 +82,7 @@ describe('with the door on', () => {
     await leave(h, TG.amina);
     expect(h.tg.isDeleted(MEMBER_GROUP_ID, welcome.messageId)).toBe(true);
     const bye = await join(h, TG.bek);
-    await h.store.scheduleDeletion({ messageId: bye.messageId, userId: null, thanks: false, deleteAt: new Date(h.now.value.getTime() + MINUTE) });
+    await h.store.scheduleDeletion({ messageId: bye.messageId, userId: null, thanksUntil: null, deleteAt: new Date(h.now.value.getTime() + MINUTE) });
     h.failStore('duePendingExpiries');
 
     await expect(h.advance(2 * MINUTE)).rejects.toThrow('store unavailable');

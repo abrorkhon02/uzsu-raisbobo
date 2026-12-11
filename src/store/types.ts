@@ -94,7 +94,8 @@ export interface DueDeletion {
   messageId: number;
   deleteAt: Date;
   userId: number | null;
-  thanks: boolean;
+  /** Set on a message that may still become the thanks line: no thanks edit is sent at or after it. Never moved. */
+  thanksUntil: Date | null;
 }
 
 /**

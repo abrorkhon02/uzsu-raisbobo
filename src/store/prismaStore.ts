@@ -58,7 +58,7 @@ function toMember(row: MemberRow): MemberRecord {
 type DeletionRow = Prisma.ScheduledDeletionGetPayload<object>;
 
 function toDeletion(row: DeletionRow): DueDeletion {
-  return { messageId: row.messageId, deleteAt: row.deleteAt, userId: row.userId === null ? null : Number(row.userId), thanks: row.thanks };
+  return { messageId: row.messageId, deleteAt: row.deleteAt, userId: row.userId === null ? null : Number(row.userId), thanksUntil: row.thanksUntil };
 }
 
 /** Inserts or replaces a ledger row; works on the client and inside a transaction. */
@@ -66,7 +66,7 @@ function upsertDeletion(db: Pick<Prisma.TransactionClient, 'scheduledDeletion'>,
   const data = {
     deleteAt: deletion.deleteAt,
     userId: deletion.userId === null ? null : BigInt(deletion.userId),
-    thanks: deletion.thanks,
+    thanksUntil: deletion.thanksUntil,
   };
   return db.scheduledDeletion.upsert({
     where: { messageId: deletion.messageId },

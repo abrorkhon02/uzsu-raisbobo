@@ -90,7 +90,7 @@ describe('members', () => {
     await store.markMemberDone(7, later(1000), []);
     await store.markMemberLeft(7, later(2000), []);
 
-    await store.saveMemberRejoin(7, 'Amina K', null, { messageId: 55, userId: 7, thanks: false, deleteAt: later(3000) });
+    await store.saveMemberRejoin(7, 'Amina K', null, { messageId: 55, userId: 7, thanksUntil: null, deleteAt: later(3000) });
 
     expect(await store.findMember(7)).toMatchObject({ firstName: 'Amina K', username: null, leftAt: null, doneAt: later(1000) });
   });
@@ -179,7 +179,7 @@ describe('purgeLeftMembers', () => {
   });
 });
 
-const row = (messageId: number, deleteAt: Date, userId: number | null = null, thanks = false) => ({ messageId, deleteAt, userId, thanks });
+const row = (messageId: number, deleteAt: Date, userId: number | null = null, thanksUntil: Date | null = null) => ({ messageId, deleteAt, userId, thanksUntil });
 
 describe('the cleanup ledger', () => {
   it('is due at its time, oldest first, and removed once handled', async () => {
@@ -194,25 +194,25 @@ describe('the cleanup ledger', () => {
     expect((await store.dueDeletions(later(3000))).map((d) => d.messageId)).toEqual([11]);
   });
 
-  it('reschedules a message that is scheduled again, keeping owner and thanks', async () => {
-    await store.scheduleDeletion(row(11, later(1000), 5_123_456_789, true));
-    await store.scheduleDeletion(row(11, later(9000), 5_123_456_789, true));
+  it('reschedules a message that is scheduled again, keeping owner and thanks cutoff', async () => {
+    await store.scheduleDeletion(row(11, later(1000), 5_123_456_789, later(500)));
+    await store.scheduleDeletion(row(11, later(9000), 5_123_456_789, later(500)));
 
     expect(await store.dueDeletions(later(2000))).toEqual([]);
-    expect(await store.dueDeletions(later(9000))).toEqual([row(11, later(9000), 5_123_456_789, true)]);
+    expect(await store.dueDeletions(later(9000))).toEqual([row(11, later(9000), 5_123_456_789, later(500))]);
   });
 
-  it('round-trips the owner above 32 bits and the thanks flag through findDeletion', async () => {
-    await store.scheduleDeletion(row(21, later(1000), 5_123_456_789, true));
+  it('round-trips the owner above 32 bits and the thanks cutoff through findDeletion', async () => {
+    await store.scheduleDeletion(row(21, later(1000), 5_123_456_789, later(500)));
 
-    expect(await store.findDeletion(21)).toEqual(row(21, later(1000), 5_123_456_789, true));
+    expect(await store.findDeletion(21)).toEqual(row(21, later(1000), 5_123_456_789, later(500)));
     expect(await store.findDeletion(22)).toBeNull();
   });
 
-  it('reads a row with only message_id and delete_at, the Doorman shape, as no owner and no thanks', async () => {
+  it('reads a row with only message_id and delete_at, the Doorman shape, as no owner and no thanks cutoff', async () => {
     await prisma.$executeRaw`INSERT INTO "scheduled_deletions" ("message_id", "delete_at") VALUES (31, ${later(1000)})`;
 
-    expect(await store.findDeletion(31)).toEqual(row(31, later(1000), null, false));
+    expect(await store.findDeletion(31)).toEqual(row(31, later(1000), null, null));
   });
 });
 
@@ -220,9 +220,9 @@ describe('the writes that hand messages to the ledger', () => {
   it('markMemberDone writes its removals with done_at', async () => {
     await store.saveMemberJoin(join(7));
 
-    expect(await store.markMemberDone(7, later(1000), [row(1001, later(5000), 7, true), row(1002, later(1000), 7)])).toBe(true);
+    expect(await store.markMemberDone(7, later(1000), [row(1001, later(5000), 7, later(500)), row(1002, later(1000), 7)])).toBe(true);
 
-    expect(await store.findDeletion(1001)).toEqual(row(1001, later(5000), 7, true));
+    expect(await store.findDeletion(1001)).toEqual(row(1001, later(5000), 7, later(500)));
     expect(await store.findDeletion(1002)).toEqual(row(1002, later(1000), 7));
   });
 
@@ -232,7 +232,7 @@ describe('the writes that hand messages to the ledger', () => {
     await store.markMemberLeft(8, later(500), []);
     await store.markMemberDone(7, later(600), []);
 
-    expect(await store.markMemberDone(7, later(1000), [row(1001, later(5000), 7, true)])).toBe(false);
+    expect(await store.markMemberDone(7, later(1000), [row(1001, later(5000), 7, later(500))])).toBe(false);
     expect(await store.markMemberDone(8, later(1000), [row(1002, later(5000), 8)])).toBe(false);
     expect(await store.markMemberDone(99, later(1000), [row(1003, later(5000), 99)])).toBe(false);
 

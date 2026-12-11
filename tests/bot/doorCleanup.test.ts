@@ -26,6 +26,7 @@ afterAll(async () => {
 const DAY = 24 * HOUR;
 const FOREVER = new Date('9999-12-31T00:00:00.000Z');
 const CANT_DELETE = "Bad Request: message can't be deleted";
+const CANT_EDIT = "Bad Request: message can't be edited";
 
 /** I1 as an assertion, plus no payload problem on any call. */
 async function expectClean(h: Harness): Promise<void> {
@@ -64,7 +65,7 @@ describe('the hand-over from open to due (I2)', () => {
 
     await leave(h, TG.amina);
 
-    expect(await h.store.findDeletion(welcome.messageId)).toMatchObject({ userId: TG.amina.id, thanks: false });
+    expect(await h.store.findDeletion(welcome.messageId)).toMatchObject({ userId: TG.amina.id, thanksUntil: null });
     await h.advance(MINUTE);
     expect(h.tg.isDeleted(GROUP_ID, welcome.messageId)).toBe(true);
     expect(await ledger(h)).toEqual([]);
@@ -181,18 +182,38 @@ describe('the exits of the ledger (I3)', () => {
     await expectClean(h);
   });
 
-  it('10: a message that cannot be deleted or edited is dropped and logged as abandoned', async () => {
+  it('10: a copied message with no owner that cannot be deleted or edited is dropped and logged as abandoned', async () => {
     const h = await createHarness();
     const welcome = await join(h, TG.amina);
+    await h.store.scheduleDeletion({ messageId: welcome.messageId, userId: null, thanksUntil: null, deleteAt: h.now.value });
     h.tg.failNext('deleteMessage', 400, CANT_DELETE);
-    h.tg.failNext('editMessageText', 400, "Bad Request: message can't be edited");
+    h.tg.failNext('editMessageText', 400, CANT_EDIT);
 
-    await leave(h, TG.amina);
+    await h.advance(MINUTE);
 
     expect(await ledger(h)).toEqual([]);
     expect(h.logs.join('')).toContain('door_cleanup_abandoned');
-    expect(await doorLeaks(h)).toEqual([`${welcome.messageId}: ${welcome.text}`]);
     expect(h.tg.payloadErrors).toEqual([]);
+  });
+
+  it('10b: an own message that cannot be deleted or edited stays in the ledger and is tried again in 24 hours', async () => {
+    const h = await createHarness();
+    const welcome = await join(h, TG.amina);
+    h.tg.failNext('deleteMessage', 400, CANT_DELETE);
+    h.tg.failNext('editMessageText', 400, CANT_EDIT);
+    const leftAt = h.now.value.getTime();
+
+    await leave(h, TG.amina);
+
+    expect((await h.store.findDeletion(welcome.messageId))?.deleteAt.getTime()).toBe(leftAt + DAY);
+    expect(h.logs.join('')).not.toContain('door_cleanup_abandoned');
+    expect(h.logs.join('')).toContain('tombstone_failed');
+
+    await h.advance(DAY);
+
+    expect(await ledger(h)).toEqual([]);
+    expect(h.tg.isDeleted(GROUP_ID, welcome.messageId)).toBe(true);
+    await expectClean(h);
   });
 
   it('11: a 403 on both calls keeps the row for 24 hours, then settles it', async () => {
@@ -399,7 +420,7 @@ describe('one thanks line (I5)', () => {
     const welcome = await join(h, TG.amina);
     await press(h, TG.amina, welcome);
     await leave(h, TG.amina);
-    await h.store.scheduleDeletion({ messageId: 9999, userId: TG.amina.id, thanks: false, deleteAt: new Date(h.now.value.getTime() + 400 * DAY) });
+    await h.store.scheduleDeletion({ messageId: 9999, userId: TG.amina.id, thanksUntil: null, deleteAt: new Date(h.now.value.getTime() + 400 * DAY) });
 
     await h.advance(91 * DAY);
     expect(await h.store.findMember(TG.amina.id)).not.toBeNull();
@@ -438,6 +459,88 @@ describe('one thanks line (I5)', () => {
     const thanks = h.tg.visible(GROUP_ID).filter((m) => m.html === specThanks('@aminak'));
     expect(thanks.map((m) => m.messageId)).toEqual([fresh.messageId]);
     expect(h.tg.message(GROUP_ID, original.messageId).html).toBe(specTombstone);
+    await expectClean(h);
+  });
+});
+
+describe('the thanks cutoff is not the retry time (I5)', () => {
+  it('24: backoff at hour 49 and a repeat press never produce a thanks line', async () => {
+    const h = await createHarness();
+    const welcome = await join(h, TG.amina);
+    const joinedAt = h.now.value.getTime();
+    h.tg.failNext('editMessageText', 500, 'Internal Server Error');
+    await press(h, TG.amina, welcome);
+    h.tg.failNext('deleteMessage', 400, CANT_DELETE);
+    h.tg.failNext('editMessageText', 400, 'Bad Request: something nobody has seen');
+
+    await h.advance(49 * HOUR);
+
+    const row = await h.store.findDeletion(welcome.messageId);
+    expect(row?.deleteAt.getTime()).toBe(joinedAt + 49 * HOUR + DAY);
+    expect(row?.thanksUntil?.getTime()).toBe(joinedAt + 47 * HOUR);
+    await press(h, TG.amina, welcome);
+
+    expect(h.tg.message(GROUP_ID, welcome.messageId).html).toBe(specTombstone);
+    expect(h.tg.visible(GROUP_ID).filter((m) => m.html === specThanks('@aminak'))).toEqual([]);
+    expect(await ledger(h)).toEqual([]);
+    await expectClean(h);
+  });
+
+  it('25: a clock that passes the cutoff between the Done write and the edit sends no thanks', async () => {
+    const h = await createHarness();
+    const welcome = await join(h, TG.amina);
+    const cutoff = h.now.value.getTime() + 47 * HOUR;
+    h.now.value = new Date(cutoff - 1000);
+    h.onStore('markMemberDone', () => {
+      h.now.value = new Date(cutoff);
+    });
+
+    await press(h, TG.amina, welcome);
+
+    expect(h.tg.callsOf('editMessageText')).toEqual([]);
+    expect(h.tg.isDeleted(GROUP_ID, welcome.messageId)).toBe(true);
+    expect(await ledger(h)).toEqual([]);
+    await expectClean(h);
+  });
+});
+
+describe('a welcome back that cannot be saved (I1)', () => {
+  it('26: a failed save, a failed delete and a failed ledger write still end in the tombstone', async () => {
+    const h = await createHarness();
+    const welcome = await join(h, TG.amina);
+    await press(h, TG.amina, welcome);
+    await leave(h, TG.amina);
+    h.failStore('saveMemberRejoin');
+    h.failStore('scheduleDeletion');
+    h.tg.failNext('deleteMessage', 500, 'Internal Server Error');
+
+    await rejoin(h);
+
+    const line = sentIds(h).at(-1)!;
+    expect(h.tg.message(GROUP_ID, line).html).toBe(specTombstone);
+    expect(h.tg.message(GROUP_ID, line).buttons).toEqual([]);
+    expect(h.logs.join('')).not.toContain('door_message_untracked');
+    await expectClean(h);
+  });
+
+  it('27: a purge between the read and the rejoin write gives the person the full welcome', async () => {
+    const h = await createHarness();
+    const welcome = await join(h, TG.amina);
+    await press(h, TG.amina, welcome);
+    await leave(h, TG.amina);
+    await h.advance(89 * DAY);
+    h.onStore('saveMemberRejoin', async () => {
+      await h.rawStore.purgeLeftMembers(FOREVER);
+    });
+
+    await rejoin(h);
+
+    const lines = h.tg.visible(GROUP_ID).filter((m) => m.html === specWelcomeBack('@aminak'));
+    expect(lines).toEqual([]);
+    const fresh = h.tg.latestShown(GROUP_ID);
+    expect(fresh.html).toBe(specWelcome('@aminak'));
+    expect(fresh.buttons).toHaveLength(1);
+    expect((await memberOf(h, TG.amina)).doneAt).toBeNull();
     await expectClean(h);
   });
 });
