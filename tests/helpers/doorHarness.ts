@@ -13,8 +13,9 @@ import {
 } from './harness';
 import type { Pick } from '../../src/text';
 import type { Store } from '../../src/store/types';
-import { TEST_LINKS } from './doorSpec';
-import { chatMemberUpdate, groupCallback, type ShownMessage } from './telegram';
+import * as copy from '../../src/door/copy';
+import { TEST_LINKS, specTombstone } from './doorSpec';
+import { chatMemberUpdate, groupCallback, type ShownMessage, type TelegramWorld } from './telegram';
 
 // The Doorman's test harness, on top of the RaisBobo harness: a bot with the
 // door switched on for the member chat. The ported tests keep the Doorman's
@@ -36,6 +37,8 @@ export interface DoorHarnessOptions {
   reminderHours?: number;
   /** Reuse the clock of an earlier harness. */
   clock?: { value: Date };
+  /** Reuse the chat of an earlier harness, as after a restart. */
+  world?: TelegramWorld;
   /** Chooses among text variants; default is the first variant of every family. */
   pick?: Pick;
   /** Telegram user id of the old Wachter bot; default: unset. */
@@ -51,6 +54,7 @@ export async function createHarness(options: DoorHarnessOptions = {}): Promise<H
     ...(options.store ? { store: options.store } : {}),
     ...(options.clock ? { clock: options.clock } : {}),
     ...(options.pick ? { pick: options.pick } : {}),
+    ...(options.world ? { world: options.world } : {}),
     door: {
       memberChatId: MEMBER_GROUP_ID,
       reminderHours: options.reminderHours ?? 48,
@@ -87,4 +91,34 @@ export async function memberOf(h: Harness, who: User) {
   const member = await h.store.findMember(who.id);
   if (!member) throw new Error('no member row');
   return member;
+}
+
+/** A restart: a new bot on the same store, clock and chat. */
+export function restart(h: Harness, options: DoorHarnessOptions = {}): Promise<Harness> {
+  return createHarness({ ...options, store: h.rawStore, clock: h.now, world: h.tg.world });
+}
+
+/** The bot is down for `ms`: time passes with no sweep, then it starts again. */
+export function downtime(h: Harness, ms: number, options: DoorHarnessOptions = {}): Promise<Harness> {
+  h.now.value = new Date(h.now.value.getTime() + ms);
+  return restart(h, options);
+}
+
+/**
+ * Invariant I1 as an assertion: the visible messages of the member chat that nothing accounts for. A message is
+ * accounted for when it is open (a pending member's welcome or reminder), due (a ledger row), the tombstone, or
+ * a permanent line of the door.
+ */
+export async function doorLeaks(h: Harness): Promise<string[]> {
+  const open = new Set<number>();
+  for (const member of await h.store.listPendingMembers()) {
+    open.add(member.welcomeMessageId);
+    if (member.reminderMessageId !== null) open.add(member.reminderMessageId);
+  }
+  const due = new Set((await h.store.dueDeletions(new Date('9999-12-31T00:00:00.000Z'))).map((d) => d.messageId));
+  const permanent = new Set<string>([specTombstone, copy.arrival, copy.wachterFarewell, copy.wrongDoor]);
+  return h.tg
+    .visible(GROUP_ID)
+    .filter((m) => !open.has(m.messageId) && !due.has(m.messageId) && !permanent.has(m.html))
+    .map((m) => `${m.messageId}: ${m.text}`);
 }

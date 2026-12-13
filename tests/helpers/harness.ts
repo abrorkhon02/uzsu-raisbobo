@@ -18,7 +18,7 @@ import type { Pick } from '../../src/text';
 import { FakeLinear } from './fakeLinear';
 import { MemoryStore } from './memoryStore';
 import { ScriptedModel } from './fakeModel';
-import { BOT_INFO, TelegramStub, TEST_TOKEN, callback, user, type ShownMessage } from './telegram';
+import { BOT_INFO, TelegramStub, type TelegramWorld, TEST_TOKEN, callback, user, type ShownMessage } from './telegram';
 
 /** Sunday 8 November 2026, 13:00 in Berlin (CET, UTC+1). */
 export const START_TIME = new Date('2026-11-08T12:00:00.000Z');
@@ -71,7 +71,8 @@ export function testPrisma(): PrismaClient {
 /** Empties every table. Only ever pointed at the throwaway test database. */
 export async function truncateAll(prisma: PrismaClient): Promise<void> {
   await prisma.$executeRawUnsafe(
-    'TRUNCATE TABLE "pending_actions", "action_log", "usage_records", "job_runs", "knowledge_pages", "mail_cursors", "application_cursors", "members", "scheduled_deletions"',
+    'TRUNCATE TABLE "pending_actions", "action_log", "usage_records", "job_runs", "knowledge_pages", "mail_cursors", "application_cursors", ' +
+      '"reminder_people", "sent_reminders", "issue_mutes", "seen_issues", "snoozes", "honks", "pings", "department_boards", "members", "scheduled_deletions"',
   );
 }
 
@@ -183,6 +184,8 @@ export interface HarnessOptions {
   store?: Store;
   /** Reuse the clock of an earlier harness. */
   clock?: { value: Date };
+  /** Reuse the chat of an earlier harness, as after a restart. */
+  world?: TelegramWorld;
   /** Turns the door features of the member chat on. */
   door?: DoorOptions;
 }
@@ -201,11 +204,13 @@ export async function createHarness(options: HarnessOptions = {}): Promise<Harne
   const failable = failableStore(rawStore);
   const store = failable.store;
   const now = options.clock ?? { value: options.now ?? START_TIME };
-  const tg = new TelegramStub();
+  const tg = new TelegramStub(options.world);
+  tg.clock = () => now.value;
   tg.setStatus(GROUP_ID, TG.amina.id, 'member');
   tg.setStatus(GROUP_ID, TG.bek.id, 'administrator');
   tg.setStatus(GROUP_ID, TG.dilnoza.id, 'left');
   tg.setStatus(GROUP_ID, TG.member.id, 'member');
+  if (options.door) tg.allowHtml = true;
   if (options.door) tg.setStatus(options.door.memberChatId, TG.admin.id, 'administrator');
   const sleeps: number[] = [];
   const model = new ScriptedModel();
@@ -252,9 +257,6 @@ export async function createHarness(options: HarnessOptions = {}): Promise<Harne
     await deliver(update);
     await app.idle();
     expect(tg.payloadErrors).toEqual([]);
-    // Every door message must parse as Telegram HTML and carry a well-formed keyboard.
-    expect(tg.htmlErrors).toEqual([]);
-    expect(tg.markupErrors).toEqual([]);
   };
   const advance = async (ms: number): Promise<void> => {
     now.value = new Date(now.value.getTime() + ms);

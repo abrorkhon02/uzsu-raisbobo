@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, it } from 'vitest';
-import { createHarness, GROUP_ID, HOUR, join, leave, press, testPrisma, TG, usingPrisma } from '../helpers/doorHarness';
+import { createHarness, GROUP_ID, HOUR, join, leave, press, restart, testPrisma, TG, usingPrisma } from '../helpers/doorHarness';
 import { chatMemberUpdate, leftMemberMessage, privateText } from '../helpers/telegram';
 
 afterAll(async () => {
@@ -47,13 +47,12 @@ describe('an observer', () => {
     await press(before, TG.bek, done);
     await join(before, TG.dilnoza);
 
-    const h = await createHarness({
-      store: before.store,
-      clock: before.now,
+    const h = await restart(before, {
       reminderHours: 48,
       observerUserIds: [TG.amina.id, TG.bek.id],
     });
-    await h.advance(49 * HOUR);
+    await h.advance(47 * HOUR);
+    await h.advance(2 * HOUR);
     await leave(h, TG.amina);
     await leave(h, TG.bek);
     await h.send(privateText(TG.admin, '/pending'));
@@ -63,7 +62,7 @@ describe('an observer', () => {
     expect(h.tg.callsOf('sendMessage').find((c) => c.payload.chat_id === GROUP_ID)!.payload.reply_parameters).not.toMatchObject({
       message_id: welcome.messageId,
     });
-    // Only Bek's thanks line, due 48 hours after his Done, is deleted; leaving removes nothing of Amina's.
+    // Only Bek's thanks line, due 47 hours after his Done, is deleted; leaving removes nothing of Amina's.
     expect(h.tg.callsOf('deleteMessage').map((c) => c.payload.message_id)).toEqual([done.messageId]);
     expect((await before.store.findMember(TG.amina.id))!.leftAt).toBeNull();
     expect(h.tg.lastTextTo(TG.admin.id)).toBe(['Not done yet: 1', '1. @dilnoza_s · 28.10.2026'].join('\n'));
