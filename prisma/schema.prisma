@@ -109,7 +109,7 @@ model MailCursor {
   label       String @id @db.VarChar(20)
   uidValidity BigInt @map("uid_validity")
   lastUid     BigInt @map("last_uid")
-  stalledRuns Int    @default(0) @map("stalled_runs")
+  failedUids  Json   @default("{}") @map("failed_uids")
 
   @@map("mail_cursors")
 }

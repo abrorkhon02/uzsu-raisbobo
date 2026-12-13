@@ -4,6 +4,7 @@ import { mailToText } from './mime';
 import {
   MAILBOX_INBOX,
   MAX_SEARCH_SNIPPET_CHARS,
+  type MailBodies,
   type MailBody,
   type MailClient,
   type MailEnvelope,
@@ -196,7 +197,7 @@ export class ImapMailClient implements MailClient {
     });
   }
 
-  async fetchTexts(uids: readonly number[]): Promise<Map<number, MailBody>> {
+  async fetchTexts(uids: readonly number[], uidValidity: bigint): Promise<MailBodies> {
     const wanted = [...new Set(uids)];
     const bodies = new Map<number, MailBody>();
     const startedAt = Date.now();
@@ -206,7 +207,8 @@ export class ImapMailClient implements MailClient {
     for (let start = 0; start < wanted.length; start += MAIL_BODY_CHUNK_SIZE) {
       const chunk = wanted.slice(start, start + MAIL_BODY_CHUNK_SIZE);
       if (exhausted()) return bodies;
-      const whole = await this.readBodies(chunk);
+      const whole = await this.readBodies(chunk, uidValidity);
+      if (whole === 'reset') return 'reset';
       if (whole === 'unopened') return bodies;
       if (whole !== 'failed') {
         for (const uid of chunk) bodies.set(uid, whole.get(uid) ?? 'unreadable');
@@ -219,7 +221,8 @@ export class ImapMailClient implements MailClient {
         let body: MailBody = 'failed';
         for (let attempt = 0; attempt < MAIL_BODY_SINGLE_ATTEMPTS; attempt += 1) {
           if (exhausted()) return bodies;
-          const one = await this.readBodies([uid]);
+          const one = await this.readBodies([uid], uidValidity);
+          if (one === 'reset') return 'reset';
           if (one === 'unopened') return bodies;
           if (one !== 'failed') {
             body = one.get(uid) ?? 'unreadable';
@@ -237,15 +240,18 @@ export class ImapMailClient implements MailClient {
    * One read of the given uids: one connection, one FETCH, one deadline. Every
    * requested uid maps to its text, or to 'unreadable' when it could not be
    * parsed or the server returned nothing for it. 'failed' means the mailbox
-   * was open and the read still failed; 'unopened' means it never opened.
+   * was open and the read still failed; 'unopened' means it never opened;
+   * 'reset' means the mailbox reports another UIDVALIDITY than the listing.
    */
   private async readBodies(
     uids: readonly number[],
-  ): Promise<Map<number, MailText | 'unreadable'> | 'failed' | 'unopened'> {
+    uidValidity: bigint,
+  ): Promise<Map<number, MailText | 'unreadable'> | 'failed' | 'unopened' | 'reset'> {
     let opened = false;
     try {
-      return await this.read(async (client) => {
+      return await this.read(async (client, box) => {
         opened = true;
+        if (box.uidValidity !== uidValidity) return 'reset' as const;
         const found = new Map<number, MailText | 'unreadable'>();
         await within(
           (async (): Promise<void> => {

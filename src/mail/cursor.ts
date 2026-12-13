@@ -3,7 +3,7 @@ import type { MailBody, MailEnvelope, MailListResult, MailText, MailWatchState }
 // The one rule that moves a mailbox cursor. Pure: no I/O, no clock. Every
 // cursor write of the watch stores `next` of this decision unchanged.
 
-/** Runs in a row that may stall at one position; the next run passes the unread message. */
+/** Separate runs a uid's own read must have failed before the cursor may pass it. */
 export const MAIL_STALL_LIMIT = 2;
 
 export type MailRunPlan =
@@ -25,10 +25,12 @@ export type MailRunPlan =
  * `bodies` is null when no body was wanted (no eligible destination): every
  * listed message is passed. Otherwise the covered messages are a uid-ordered
  * prefix of the listing: a message with no outcome is never passed. A
- * `'failed'` message is passed only when a later message was read as a text in
- * the same run, or when the previous runs already stalled at this position
- * `MAIL_STALL_LIMIT` times. A run whose first message failed and cannot be
- * passed is a stall: the position stays and the counter grows.
+ * `'failed'` message is passed only when its own read has failed in at least
+ * `MAIL_STALL_LIMIT` earlier runs and this run read some message as a text.
+ * A failure counts for a uid only in a run where a later message was read as
+ * a text: a run in which no body could be read is an outage and counts
+ * against nobody. A run whose first message failed and cannot be passed is a
+ * stall: the position stays.
  */
 export function decideMailRun(
   stored: MailWatchState | null,
@@ -37,32 +39,44 @@ export function decideMailRun(
 ): MailRunPlan {
   const ordered = [...listing.messages].sort((a, b) => a.uid - b.uid);
   const same = stored !== null && stored.uidValidity === listing.uidValidity;
-  const stalls = same ? stored.stalledRuns : 0;
-  const end: MailWatchState = { uidValidity: listing.uidValidity, lastUid: listing.lastUid, stalledRuns: 0 };
+  const prior: Record<string, number> = same ? stored.failedUids : {};
+  const end: MailWatchState = { uidValidity: listing.uidValidity, lastUid: listing.lastUid, failedUids: {} };
 
   if (bodies === null) {
     return { outcome: 'advance', next: end, covered: ordered, texts: [], unreadable: 0, skipped: 0, deferred: 0 };
   }
 
-  const force = stalls >= MAIL_STALL_LIMIT;
   let lastText = -1;
   ordered.forEach((envelope, index) => {
     const body = bodies.get(envelope.uid);
     if (body !== undefined && body !== 'failed' && body !== 'unreadable') lastText = index;
   });
+  const anyText = lastText >= 0;
 
   const covered: MailEnvelope[] = [];
   const texts: MailText[] = [];
   let unreadable = 0;
   let skipped = 0;
-  for (const [index, envelope] of ordered.entries()) {
+  for (const envelope of ordered) {
     const body = bodies.get(envelope.uid);
     if (body === undefined) break;
-    if (body === 'failed' && !force && index > lastText) break;
+    if (body === 'failed' && !(anyText && (prior[String(envelope.uid)] ?? 0) >= MAIL_STALL_LIMIT)) break;
     covered.push(envelope);
     if (body === 'failed') skipped += 1;
     else if (body === 'unreadable') unreadable += 1;
     else texts.push(body);
+  }
+
+  // The counts that stay: for each uid not passed, its earlier count, plus
+  // one when its own read failed in this run before a read text.
+  const failedUids: Record<string, number> = {};
+  for (const [index, envelope] of ordered.entries()) {
+    if (index < covered.length) continue;
+    const key = String(envelope.uid);
+    const body = bodies.get(envelope.uid);
+    const before = prior[key] ?? 0;
+    if (body === 'failed' && index < lastText) failedUids[key] = before + 1;
+    else if ((body === undefined || body === 'failed') && before > 0) failedUids[key] = before;
   }
 
   if (covered.length === ordered.length) {
@@ -72,7 +86,7 @@ export function decideMailRun(
     const last = covered[covered.length - 1]!;
     return {
       outcome: 'advance',
-      next: { uidValidity: listing.uidValidity, lastUid: BigInt(last.uid), stalledRuns: 0 },
+      next: { uidValidity: listing.uidValidity, lastUid: BigInt(last.uid), failedUids },
       covered,
       texts,
       unreadable,
@@ -85,7 +99,7 @@ export function decideMailRun(
     const base = same
       ? { uidValidity: stored.uidValidity, lastUid: stored.lastUid }
       : { uidValidity: listing.uidValidity, lastUid: BigInt(first.uid - 1) };
-    return { outcome: 'stall', next: { ...base, stalledRuns: stalls + 1 } };
+    return { outcome: 'stall', next: { ...base, failedUids } };
   }
   return { outcome: 'unread' };
 }

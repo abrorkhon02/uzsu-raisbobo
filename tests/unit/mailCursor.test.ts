@@ -22,7 +22,11 @@ const T: MailText = {
 };
 
 const E = (uid: number): MailEnvelope => ({ ...ENVELOPE, uid });
-const S = (lastUid: bigint, stalledRuns: number): MailWatchState => ({ uidValidity: 5n, lastUid, stalledRuns });
+const S = (lastUid: bigint, failedUids: Record<string, number> = {}): MailWatchState => ({
+  uidValidity: 5n,
+  lastUid,
+  failedUids,
+});
 const L = (lastUid: bigint, uids: number[]): MailListResult => ({ uidValidity: 5n, lastUid, messages: uids.map(E) });
 const B = (entries: [number, MailBody][]): Map<number, MailBody> => new Map(entries);
 const uidsOf = (envelopes: MailEnvelope[]): number[] => envelopes.map((envelope) => envelope.uid);
@@ -34,80 +38,100 @@ function advance(plan: ReturnType<typeof decideMailRun>) {
 
 describe('decideMailRun', () => {
   it('advances to the listing cursor when every body was read', () => {
-    const plan = advance(decideMailRun(S(9n, 0), L(12n, [10, 11, 12]), B([[10, T], [11, T], [12, T]])));
+    const plan = advance(decideMailRun(S(9n), L(12n, [10, 11, 12]), B([[10, T], [11, T], [12, T]])));
     expect(uidsOf(plan.covered)).toEqual([10, 11, 12]);
     expect(plan.texts).toHaveLength(3);
-    expect(plan.next).toEqual(S(12n, 0));
+    expect(plan.next).toEqual(S(12n));
   });
 
-  it('advances over an empty listing and clears the count', () => {
-    const plan = advance(decideMailRun(S(10n, 2), L(10n, []), B([])));
+  it('advances over an empty listing and clears the counts', () => {
+    const plan = advance(decideMailRun(S(10n, { '10': 2 }), L(10n, []), B([])));
     expect(plan.covered).toEqual([]);
-    expect(plan.next).toEqual(S(10n, 0));
+    expect(plan.next).toEqual(S(10n));
   });
 
   it('passes everything when no body was wanted', () => {
-    const plan = advance(decideMailRun(S(9n, 0), L(12n, [10, 11, 12]), null));
+    const plan = advance(decideMailRun(S(9n), L(12n, [10, 11, 12]), null));
     expect(uidsOf(plan.covered)).toEqual([10, 11, 12]);
     expect(plan.texts).toHaveLength(0);
-    expect(plan.next).toEqual(S(12n, 0));
+    expect(plan.next).toEqual(S(12n));
   });
 
   it('stops before the first unreached uid', () => {
-    const plan = advance(decideMailRun(S(9n, 0), L(12n, [10, 11, 12]), B([[10, T]])));
+    const plan = advance(decideMailRun(S(9n), L(12n, [10, 11, 12]), B([[10, T]])));
     expect(uidsOf(plan.covered)).toEqual([10]);
     expect(plan.deferred).toBe(2);
-    expect(plan.next).toEqual(S(10n, 0));
+    expect(plan.next).toEqual(S(10n));
   });
 
-  it('passes a failed read when a later message was read', () => {
-    const plan = advance(decideMailRun(S(9n, 0), L(12n, [10, 11, 12]), B([[10, 'failed'], [11, T], [12, T]])));
-    expect(uidsOf(plan.covered)).toEqual([10, 11, 12]);
-    expect(plan.texts).toHaveLength(2);
-    expect(plan.skipped).toBe(1);
-    expect(plan.next).toEqual(S(12n, 0));
+  it('never passes a uid that fails for the first time, even with a later text', () => {
+    const plan = decideMailRun(S(9n), L(12n, [10, 11, 12]), B([[10, 'failed'], [11, T], [12, T]]));
+    expect(plan).toEqual({ outcome: 'stall', next: S(9n, { '10': 1 }) });
   });
 
-  it('does not pass a failed read with nothing read after it', () => {
-    const plan = advance(decideMailRun(S(9n, 0), L(12n, [10, 11, 12]), B([[10, T], [11, 'failed']])));
+  it('delivers the readable prefix and holds the cursor at a first-time failure', () => {
+    const plan = advance(decideMailRun(S(9n), L(12n, [10, 11, 12]), B([[10, T], [11, 'failed'], [12, T]])));
     expect(uidsOf(plan.covered)).toEqual([10]);
     expect(plan.skipped).toBe(0);
     expect(plan.deferred).toBe(2);
-    expect(plan.next).toEqual(S(10n, 0));
+    expect(plan.next).toEqual(S(10n, { '11': 1 }));
   });
 
-  it('counts a stall when the first message failed', () => {
-    expect(decideMailRun(S(9n, 0), L(11n, [10, 11]), B([[10, 'failed'], [11, 'failed']]))).toEqual({
+  it('does not count a failure with no text read after it', () => {
+    const plan = advance(decideMailRun(S(9n), L(12n, [10, 11, 12]), B([[10, T], [11, 'failed']])));
+    expect(uidsOf(plan.covered)).toEqual([10]);
+    expect(plan.deferred).toBe(2);
+    expect(plan.next).toEqual(S(10n));
+  });
+
+  it('treats a run where every body failed as an outage: no count, no advance', () => {
+    expect(decideMailRun(S(9n), L(11n, [10, 11]), B([[10, 'failed'], [11, 'failed']]))).toEqual({
       outcome: 'stall',
-      next: S(9n, 1),
+      next: S(9n),
+    });
+    expect(decideMailRun(S(9n, { '10': 5 }), L(11n, [10, 11]), B([[10, 'failed'], [11, 'failed']]))).toEqual({
+      outcome: 'stall',
+      next: S(9n, { '10': 5 }),
     });
   });
 
-  it('counts the second stall', () => {
-    expect(decideMailRun(S(9n, 1), L(11n, [10, 11]), B([[10, 'failed'], [11, 'failed']]))).toEqual({
+  it('counts the second failure of the same uid', () => {
+    expect(decideMailRun(S(9n, { '10': 1 }), L(11n, [10, 11]), B([[10, 'failed'], [11, T]]))).toEqual({
       outcome: 'stall',
-      next: S(9n, 2),
+      next: S(9n, { '10': 2 }),
     });
   });
 
-  it('passes failed reads on the third run', () => {
-    const plan = advance(decideMailRun(S(9n, 2), L(11n, [10, 11]), B([[10, 'failed'], [11, 'failed']])));
-    expect(uidsOf(plan.covered)).toEqual([10, 11]);
-    expect(plan.texts).toHaveLength(0);
-    expect(plan.skipped).toBe(2);
-    expect(plan.next).toEqual(S(11n, 0));
+  it('passes a uid whose own read failed in the limit of earlier runs, and the newer mail', () => {
+    const plan = advance(decideMailRun(S(9n, { '10': 2 }), L(12n, [10, 11, 12]), B([[10, 'failed'], [11, T], [12, T]])));
+    expect(uidsOf(plan.covered)).toEqual([10, 11, 12]);
+    expect(plan.texts).toHaveLength(2);
+    expect(plan.skipped).toBe(1);
+    expect(plan.next).toEqual(S(12n));
   });
 
-  it('passes only what was reached on the third run', () => {
-    const plan = advance(decideMailRun(S(9n, 2), L(11n, [10, 11]), B([[10, 'failed']])));
+  it('does not pass a long-failing uid in an outage run', () => {
+    const plan = decideMailRun(S(9n, { '10': 2 }), L(11n, [10, 11]), B([[10, 'failed'], [11, 'failed']]));
+    expect(plan.outcome).toBe('stall');
+  });
+
+  it('does not pass a first-time failure behind a long-failing one', () => {
+    const plan = advance(
+      decideMailRun(S(9n, { '10': 2 }), L(13n, [10, 11, 12, 13]), B([[10, 'failed'], [11, 'failed'], [12, T], [13, T]])),
+    );
     expect(uidsOf(plan.covered)).toEqual([10]);
     expect(plan.skipped).toBe(1);
-    expect(plan.deferred).toBe(1);
-    expect(plan.next).toEqual(S(10n, 0));
+    expect(plan.deferred).toBe(3);
+    expect(plan.next).toEqual(S(10n, { '11': 1 }));
+  });
+
+  it('keeps the count of a uid the read did not reach', () => {
+    const plan = advance(decideMailRun(S(9n, { '11': 1 }), L(12n, [10, 11, 12]), B([[10, T]])));
+    expect(plan.next).toEqual(S(10n, { '11': 1 }));
   });
 
   it('changes nothing when the first message was not reached', () => {
-    for (const stored of [S(9n, 1), S(9n, 2), null]) {
+    for (const stored of [S(9n), S(9n, { '10': 2 }), null]) {
       expect(decideMailRun(stored, L(10n, [10]), B([]))).toEqual({ outcome: 'unread' });
     }
   });
@@ -116,62 +140,51 @@ describe('decideMailRun', () => {
     const listing: MailListResult = { uidValidity: 7n, lastUid: 30n, messages: [E(21), E(22)] };
     expect(decideMailRun(null, listing, B([[21, 'failed']]))).toEqual({
       outcome: 'stall',
-      next: { uidValidity: 7n, lastUid: 20n, stalledRuns: 1 },
+      next: { uidValidity: 7n, lastUid: 20n, failedUids: {} },
     });
   });
 
-  it('starts over on a changed UIDVALIDITY', () => {
-    const stored = { uidValidity: 5n, lastUid: 40n, stalledRuns: 2 };
+  it('starts over, with no counts, on a changed UIDVALIDITY', () => {
+    const stored = { uidValidity: 5n, lastUid: 40n, failedUids: { '2': 2 } };
     const listing: MailListResult = { uidValidity: 9n, lastUid: 3n, messages: [E(2), E(3)] };
-    expect(decideMailRun(stored, listing, B([[2, 'failed']]))).toEqual({
+    expect(decideMailRun(stored, listing, B([[2, 'failed'], [3, T]]))).toEqual({
       outcome: 'stall',
-      next: { uidValidity: 9n, lastUid: 1n, stalledRuns: 1 },
+      next: { uidValidity: 9n, lastUid: 1n, failedUids: { '2': 1 } },
     });
   });
 
   it("takes the new mailbox's cursor on a changed UIDVALIDITY", () => {
-    const stored = { uidValidity: 5n, lastUid: 40n, stalledRuns: 2 };
+    const stored = { uidValidity: 5n, lastUid: 40n, failedUids: { '2': 2 } };
     const listing: MailListResult = { uidValidity: 9n, lastUid: 3n, messages: [E(2), E(3)] };
     const plan = advance(decideMailRun(stored, listing, B([[2, T], [3, T]])));
-    expect(plan.next).toEqual({ uidValidity: 9n, lastUid: 3n, stalledRuns: 0 });
+    expect(plan.next).toEqual({ uidValidity: 9n, lastUid: 3n, failedUids: {} });
   });
 
   it('counts an unreadable message and passes it', () => {
-    const plan = advance(decideMailRun(S(9n, 0), L(11n, [10, 11]), B([[10, 'unreadable'], [11, T]])));
+    const plan = advance(decideMailRun(S(9n), L(11n, [10, 11]), B([[10, 'unreadable'], [11, T]])));
     expect(uidsOf(plan.covered)).toEqual([10, 11]);
     expect(plan.texts).toHaveLength(1);
     expect(plan.unreadable).toBe(1);
-    expect(plan.next).toEqual(S(11n, 0));
+    expect(plan.next).toEqual(S(11n));
   });
 
   it('an unreadable message is no witness', () => {
-    expect(decideMailRun(S(9n, 0), L(11n, [10, 11]), B([[10, 'failed'], [11, 'unreadable']]))).toEqual({
+    expect(decideMailRun(S(9n), L(11n, [10, 11]), B([[10, 'failed'], [11, 'unreadable']]))).toEqual({
       outcome: 'stall',
-      next: S(9n, 1),
+      next: S(9n),
     });
   });
 
   it('orders by uid', () => {
     const listing: MailListResult = { uidValidity: 5n, lastUid: 12n, messages: [E(12), E(10), E(11)] };
-    const plan = advance(decideMailRun(S(9n, 0), listing, B([[10, T], [11, T]])));
+    const plan = advance(decideMailRun(S(9n), listing, B([[10, T], [11, T]])));
     expect(uidsOf(plan.covered)).toEqual([10, 11]);
     expect(plan.deferred).toBe(1);
-    expect(plan.next).toEqual(S(11n, 0));
+    expect(plan.next).toEqual(S(11n));
   });
 
   it('uses the listing cursor, not the last uid, when all is covered', () => {
-    const plan = advance(decideMailRun(S(9n, 0), L(15n, [10]), B([[10, T]])));
-    expect(plan.next).toEqual(S(15n, 0));
-  });
-
-  it('passes a failed read only up to the last text', () => {
-    const plan = advance(
-      decideMailRun(S(9n, 0), L(14n, [10, 11, 12, 13, 14]), B([[10, T], [11, 'failed'], [12, T], [13, 'failed']])),
-    );
-    expect(uidsOf(plan.covered)).toEqual([10, 11, 12]);
-    expect(plan.texts).toHaveLength(2);
-    expect(plan.skipped).toBe(1);
-    expect(plan.deferred).toBe(2);
-    expect(plan.next).toEqual(S(12n, 0));
+    const plan = advance(decideMailRun(S(9n), L(15n, [10]), B([[10, T]])));
+    expect(plan.next).toEqual(S(15n));
   });
 });

@@ -129,13 +129,23 @@ async function watchMailbox(options: MailWatchOptions, mailbox: Mailbox, now: Da
 
   const wanted = destinations.readers.length > 0 || destinations.topic;
   const uids = listing.messages.map((message) => message.uid).sort((a, b) => a - b);
-  const bodies = !wanted ? null : uids.length === 0 ? new Map<number, MailBody>() : await client.fetchTexts(uids);
+  const fetched = !wanted ? null : uids.length === 0 ? new Map<number, MailBody>() : await client.fetchTexts(uids, listing.uidValidity);
+  if (fetched === 'reset') {
+    // The mailbox was renumbered between the listing and a body read: the
+    // whole batch is void, nothing is delivered and the cursor stays.
+    options.logger.warn(
+      { event: 'mail_watch_uidvalidity_reset', label: mailbox.label, listed: uids.length },
+      'mail uidvalidity changed during the read',
+    );
+    throw new Error('mail_uidvalidity_changed');
+  }
+  const bodies = fetched;
   const plan = decideMailRun(stored, listing, bodies);
   if (plan.outcome === 'unread') throw new Error('mail_body_read_failed');
   if (plan.outcome === 'stall') {
     await options.store.setMailCursor(mailbox.label, plan.next);
     options.logger.warn(
-      { event: 'mail_watch_stalled', label: mailbox.label, listed: uids.length, stalledRuns: plan.next.stalledRuns },
+      { event: 'mail_watch_stalled', label: mailbox.label, listed: uids.length, failing: Object.keys(plan.next.failedUids).length },
       'mail watch stalled',
     );
     throw new Error('mail_body_read_stalled');
