@@ -129,7 +129,7 @@ async function watchMailbox(options: MailWatchOptions, mailbox: Mailbox, now: Da
 
   const wanted = destinations.readers.length > 0 || destinations.topic;
   const uids = listing.messages.map((message) => message.uid).sort((a, b) => a - b);
-  const fetched = !wanted ? null : uids.length === 0 ? new Map<number, MailBody>() : await client.fetchTexts(uids, listing.uidValidity);
+  const fetched = !wanted ? null : uids.length === 0 ? new Map<number, MailBody>() : await client.fetchTexts(uids, listing.uidValidity, stored !== null && stored.uidValidity === listing.uidValidity ? stored.failedUids : {});
   if (fetched === 'reset') {
     // The mailbox was renumbered between the listing and a body read: the
     // whole batch is void, nothing is delivered and the cursor stays.

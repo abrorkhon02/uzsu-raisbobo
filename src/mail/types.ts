@@ -113,11 +113,17 @@ export interface MailClient {
    * Several messages, read in chunks, each read on its own connection. Never
    * throws. A uid maps to its text, to 'unreadable' (unparsable, or the
    * mailbox no longer has it) or to 'failed' (its own reads failed on an
-   * opened mailbox). A uid the read never reached is absent: the map holds a
-   * prefix of the request order only. When a connection reports a UIDVALIDITY
+   * opened mailbox). A uid the read never reached is absent. The newest uid is
+   * read first, then uids without a stored failure, then those in `failedUids`
+   * (uid as text to failure count), so the map is not a prefix of the request
+   * order. When a connection reports a UIDVALIDITY
    * other than `uidValidity`, the whole batch is void and the result is 'reset'.
    */
-  fetchTexts(uids: readonly number[], uidValidity: bigint): Promise<MailBodies>;
+  fetchTexts(
+    uids: readonly number[],
+    uidValidity: bigint,
+    failedUids?: Readonly<Record<string, number>>,
+  ): Promise<MailBodies>;
   /** Unread counts by IMAP SEARCH UNSEEN; counts only, no body is fetched. */
   unreadSummary(sinceDays: number, waitingHours: number): Promise<MailUnread>;
   /** Opens and closes one connection: the smoke check's login test. */

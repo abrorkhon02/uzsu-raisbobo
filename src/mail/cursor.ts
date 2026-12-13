@@ -19,6 +19,22 @@ export type MailRunPlan =
   | { outcome: 'stall'; next: MailWatchState }
   | { outcome: 'unread' };
 
+/*
+ * Invariants of the cursor rule, held together with the read order of
+ * `ImapMailClient.fetchTexts` (newest uid probed first, uids with a stored
+ * failure read last). Each one has a test (tests/unit/mailBodyOrder.test.ts).
+ *
+ * I1: a message is passed without a text only after its own read failed in at
+ *     least MAIL_STALL_LIMIT earlier qualifying runs.
+ * I2: a run is evidence against a uid only if some later uid in that run was
+ *     read as text.
+ * I3: if any listed uid after the failing ones is readable, every run produces
+ *     that evidence within the budget, however many consecutive uids fail
+ *     (the probe reads the newest uid first).
+ * I4: a run with no text read (outage) changes no count and no cursor.
+ * I5: the reads per run stay bounded by the failed-read budget plus at most
+ *     one extra probe read.
+ */
 /**
  * Decides what one run does with the cursor.
  *

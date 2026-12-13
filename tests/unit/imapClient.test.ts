@@ -238,15 +238,15 @@ describe('the IMAP client', () => {
     expect(mock.fetchCalls).toHaveLength(0);
   });
 
-  it('reads 45 uids as three chunks, one connection each', async () => {
+  it('probes the newest uid, then reads the rest as chunks, one connection each', async () => {
     mock.mailbox = { uidValidity: 5n, uidNext: 50 };
     mock.fetch = (range) => (Array.isArray(range) ? range.map(source) : []);
 
     const bodies = await texts(U);
 
-    expect(ranges()).toEqual([U.slice(0, 20), U.slice(20, 40), U.slice(40)]);
-    expect(mock.connectCalls).toBe(3);
-    expect(mock.logoutCalls).toBe(3);
+    expect(ranges()).toEqual([[45], U.slice(0, 20), U.slice(20, 40), U.slice(40, 44)]);
+    expect(mock.connectCalls).toBe(4);
+    expect(mock.logoutCalls).toBe(4);
     expect(mock.closeCalls).toBe(0);
     expect(bodies.size).toBe(45);
     expect(textOf(bodies, 1)).toBe('Message 1');
@@ -262,15 +262,15 @@ describe('the IMAP client', () => {
 
       const bodies = await texts(U, true);
 
-      const expected: number[][] = [U.slice(0, 20), U.slice(20, 40)];
+      const expected: number[][] = [[45], U.slice(0, 20), U.slice(20, 40)];
       for (let uid = 21; uid <= 40; uid += 1) expected.push([uid]);
       expected.splice(expected.findIndex((r) => r[0] === 25 && r.length === 1), 0, [25]);
-      expected.push(U.slice(40));
+      expected.push(U.slice(40, 44));
       expect(ranges()).toEqual(expected);
-      expect(ranges()).toHaveLength(24);
-      expect(mock.connectCalls).toBe(24);
+      expect(ranges()).toHaveLength(25);
+      expect(mock.connectCalls).toBe(25);
       expect(mock.closeCalls).toBe(3);
-      expect(mock.logoutCalls).toBe(21);
+      expect(mock.logoutCalls).toBe(22);
       expect(bodies.size).toBe(45);
       expect(bodies.get(25)).toBe('failed');
       expect(textOf(bodies, 24)).toBe('Message 24');
@@ -287,11 +287,11 @@ describe('the IMAP client', () => {
       const uids = U.slice(0, 20);
       mock.mailbox = { uidValidity: 5n, uidNext: 50 };
       mock.fetch = (range) => (Array.isArray(range) ? range.map(source) : []);
-      mock.hang = (range) => Array.isArray(range) && range.length === 20;
+      mock.hang = (range) => Array.isArray(range) && range.length > 1;
 
       const bodies = await texts(uids, true);
 
-      expect(ranges()).toEqual([uids, ...uids.map((uid) => [uid])]);
+      expect(ranges()).toEqual([[20], uids.slice(0, 19), ...uids.slice(0, 19).map((uid) => [uid])]);
       expect(ranges()).toHaveLength(21);
       expect(bodies.size).toBe(20);
       expect([...bodies.values()].filter((body) => body === 'failed')).toEqual([]);
@@ -301,22 +301,16 @@ describe('the IMAP client', () => {
     }
   });
 
-  it('stops after six failed reads', async () => {
-    vi.useFakeTimers();
-    try {
-      mock.mailbox = { uidValidity: 5n, uidNext: 50 };
-      mock.hang = () => true;
+  it('stops after six failed reads, the probe not counted', async () => {
+    mock.mailbox = { uidValidity: 5n, uidNext: 50 };
+    mock.fetchError = () => new Error('NO');
 
-      const bodies = await texts(U, true);
+    const bodies = await texts(U);
 
-      expect(ranges()).toEqual([U.slice(0, 20), [1], [1], [2], [2], [3]]);
-      expect(Object.fromEntries(bodies)).toEqual({ 1: 'failed', 2: 'failed' });
-      expect(bodies.has(3)).toBe(false);
-      expect(mock.closeCalls).toBe(6);
-      expect(mock.logoutCalls).toBe(0);
-    } finally {
-      vi.useRealTimers();
-    }
+    expect(ranges()).toEqual([[45], U.slice(0, 20), [1], [1], [2], [2], [3]]);
+    expect(Object.fromEntries(bodies)).toEqual({ 1: 'failed', 2: 'failed' });
+    expect(bodies.has(3)).toBe(false);
+    expect(bodies.has(45)).toBe(false);
   });
 
   it('starts no read after the time budget', async () => {
@@ -324,13 +318,13 @@ describe('the IMAP client', () => {
     try {
       mock.mailbox = { uidValidity: 5n, uidNext: 50 };
       mock.fetch = (range) => (Array.isArray(range) ? range.map(source) : []);
-      mock.hang = (range) => Array.isArray(range) && range.length === 20;
+      mock.hang = (range) => Array.isArray(range) && range.length > 1;
       mock.delay = (range) => (Array.isArray(range) && range.length === 1 ? 15_000 : 0);
 
       const bodies = await texts(U.slice(0, 20), true);
 
       expect(ranges()).toHaveLength(8);
-      expect([...bodies.keys()]).toEqual([1, 2, 3, 4, 5, 6, 7]);
+      expect([...bodies.keys()]).toEqual([20, 1, 2, 3, 4, 5, 6]);
       expect([...bodies.values()].every((body) => typeof body === 'object')).toBe(true);
       expect(bodies.has(8)).toBe(false);
     } finally {
@@ -341,12 +335,12 @@ describe('the IMAP client', () => {
   it('returns what it has when the mailbox cannot be opened again', async () => {
     mock.mailbox = { uidValidity: 5n, uidNext: 50 };
     mock.fetch = (range) => (Array.isArray(range) ? range.map(source) : []);
-    mock.connectError = (call) => (call === 2 ? new Error('login refused') : null);
+    mock.connectError = (call) => (call === 3 ? new Error('login refused') : null);
 
     const bodies = await texts(U);
 
-    expect([...bodies.keys()]).toEqual(U.slice(0, 20));
-    expect(ranges()).toHaveLength(1);
+    expect([...bodies.keys()]).toEqual([45, ...U.slice(0, 20)]);
+    expect(ranges()).toHaveLength(2);
   });
 
   it('returns an empty map when the first connection fails', async () => {
@@ -364,7 +358,7 @@ describe('the IMAP client', () => {
     const bodies = await texts([1, 2, 3]);
 
     expect(bodies.get(2)).toBe('unreadable');
-    expect(ranges()).toHaveLength(1);
+    expect(ranges()).toEqual([[3], [1, 2]]);
     expect(mock.closeCalls).toBe(0);
   });
 
@@ -375,7 +369,7 @@ describe('the IMAP client', () => {
 
     const bodies = await texts([1, 2, 3]);
 
-    expect(ranges()).toEqual([[1, 2, 3], [1], [2], [2], [3]]);
+    expect(ranges()).toEqual([[3], [1, 2], [1], [2], [2]]);
     expect(bodies.get(2)).toBe('failed');
     expect(textOf(bodies, 1)).toBe('Message 1');
     expect(textOf(bodies, 3)).toBe('Message 3');
