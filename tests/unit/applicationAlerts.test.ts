@@ -106,13 +106,13 @@ describe('application alerts', () => {
     await t.run();
 
     expect(t.sent).toEqual([]);
-    expect(t.store.applicationCursor).toEqual({ lastCreatedAt: row(2).createdAt, lastId: row(2).id });
+    expect(t.store.applicationCursor).toEqual({ lastCreatedAt: row(2).createdAt, lastId: row(2).id, baselineDone: true });
   });
 
   it('starts the cursor at the clock when the table is empty, so a later row is alerted', async () => {
     const t = setup();
     await t.run();
-    expect(t.store.applicationCursor).toEqual({ lastCreatedAt: NOW, lastId: '' });
+    expect(t.store.applicationCursor).toEqual({ lastCreatedAt: NOW, lastId: '', baselineDone: true });
     t.reader.rows = [row(1, { createdAt: new Date('2026-12-07T10:01:00.000Z') })];
     await t.run();
     expect(t.sent.map((s) => s.chatId)).toEqual([LEAD]);
@@ -136,7 +136,7 @@ describe('application alerts', () => {
         text: 'New application: IT Executive, IT, UzSU Germany\nApplicant 3, Hamburg, 5+ h/week\nRef APP-0003\nhttps://verify.example.org/applications',
       },
     ]);
-    expect(t.store.applicationCursor).toEqual({ lastCreatedAt: row(3).createdAt, lastId: row(3).id });
+    expect(t.store.applicationCursor).toEqual({ lastCreatedAt: row(3).createdAt, lastId: row(3).id, baselineDone: true });
   });
 
   it('omits the link line when no admin base URL is set', () => {
@@ -366,7 +366,7 @@ describe('application alerts', () => {
   it('treats the first tick after a cursor-only upgrade as a baseline and alerts only later rows', async () => {
     const t = setup();
     t.reader.rows = [row(1), row(2), row(3)];
-    t.store.applicationCursor = { lastCreatedAt: row(3).createdAt, lastId: row(3).id };
+    t.store.applicationCursor = { lastCreatedAt: row(3).createdAt, lastId: row(3).id, baselineDone: false };
     const fresh = row(4, { createdAt: new Date(row(3).createdAt.getTime() + MINUTE) });
     t.reader.rows.push(fresh);
     await t.run();
@@ -380,6 +380,47 @@ describe('application alerts', () => {
     ]);
     await t.run();
     expect(t.sent).toHaveLength(1);
+    expect(t.store.applicationCursor?.baselineDone).toBe(true);
+
+    // A row stamped inside the lookback window that commits after the baseline is delivered, not baselined.
+    const late = row(5, { createdAt: new Date(row(3).createdAt.getTime() - 30 * 1000) });
+    t.reader.rows.push(late);
+    await t.run();
+    expect(t.sent.map((s) => s.text.split('\n')[2])).toEqual(['Ref APP-0004', 'Ref APP-0005']);
+    await t.run();
+    expect(t.sent).toHaveLength(2);
+  });
+
+  it('delivers a row stamped before the first cursor that commits after an empty first start', async () => {
+    const t = setup();
+    await t.run();
+    expect(t.store.applicationCursor).toEqual({ lastCreatedAt: NOW, lastId: '', baselineDone: true });
+    const late = row(5, { createdAt: new Date(NOW.getTime() - 1000) });
+    t.reader.rows = [late];
+    await t.run();
+    await t.run();
+
+    expect(t.sent.map((s) => s.text.split('\n')[2])).toEqual(['Ref APP-0005']);
+    expect(t.store.deliveries.map((d) => [d.applicationId, d.status, d.lastErrorCode])).toEqual([[late.id, 'sent', null]]);
+  });
+
+  it('keeps delivering new rows once routes appear after several ticks without any', async () => {
+    const t = setup();
+    t.routeLeads.current = [];
+    t.reader.rows = [row(1)];
+    await t.run();
+    t.reader.rows.push(row(2));
+    await t.run();
+    t.reader.rows.push(row(3));
+    await t.run();
+    expect(t.sent).toEqual([]);
+
+    t.routeLeads.current = [LEAD];
+    t.reader.rows.push(row(4));
+    await t.run();
+    // The rows of the lookback window that were unrouted until now are still owed, then the new one.
+    expect(t.sent.map((s) => s.text.split('\n')[2])).toEqual(['Ref APP-0001', 'Ref APP-0002', 'Ref APP-0003', 'Ref APP-0004']);
+    expect(t.store.deliveries.every((d) => d.lastErrorCode !== 'baseline')).toBe(true);
   });
 
   it('alerts a row that appears after the newest one during the first-run scan', async () => {
@@ -400,7 +441,7 @@ describe('application alerts', () => {
       [racer.id, 'sent'],
     ]);
     expect(t.store.deliveries.map((d) => d.lastErrorCode)).toEqual(['baseline', 'baseline', null]);
-    expect(t.store.applicationCursor).toEqual({ lastCreatedAt: racer.createdAt, lastId: racer.id });
+    expect(t.store.applicationCursor).toEqual({ lastCreatedAt: racer.createdAt, lastId: racer.id, baselineDone: true });
   });
 
   it('reaches new rows even when the lookback window holds more rows than the page cap', async () => {

@@ -1,5 +1,7 @@
 -- Additive. One row per application and recipient: the delivery state of an application alert, so a failed
 -- or interrupted send is retried and a read of the same application twice never sends twice.
+ALTER TABLE "application_cursors" ADD COLUMN "baseline_done" BOOLEAN NOT NULL DEFAULT false;
+
 CREATE TABLE "application_alert_deliveries" (
     "id" SERIAL NOT NULL,
     "application_id" VARCHAR(64) NOT NULL,

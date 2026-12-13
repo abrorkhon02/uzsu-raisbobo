@@ -6,6 +6,8 @@ import type { ReminderStore } from '../reminders/storeTypes';
 export interface ApplicationCursor {
   lastCreatedAt: Date;
   lastId: string;
+  /** True once the applications at or before the cursor were recorded as already sent, exactly once. */
+  baselineDone: boolean;
 }
 
 export type ApplicationDeliveryStatus = 'pending' | 'sent' | 'denied' | 'forbidden' | 'failed_permanent';
@@ -190,8 +192,6 @@ export interface Store extends ReminderStore {
    * `baseline` writes the rows as already sent (applications that existed before the alerts started).
    * Returns how many rows were new.
    */
-  /** Whether any delivery row exists; false before the first alert version ran or after a cursor-only upgrade. */
-  hasApplicationDeliveries(): Promise<boolean>;
   enqueueApplicationDeliveries(items: readonly NewApplicationDelivery[], baseline: boolean, now: Date): Promise<number>;
   /**
    * Atomically takes up to `limit` pending rows whose next attempt is due, counts the attempt and pushes

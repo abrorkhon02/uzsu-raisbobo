@@ -248,11 +248,11 @@ describe('PrismaStore job runs, mail cursors and knowledge pages', () => {
 
   it('round-trips the application cursor and replaces it on update', async () => {
     expect(await store.getApplicationCursor()).toBeNull();
-    const first = { lastCreatedAt: new Date('2026-12-07T09:01:02.345Z'), lastId: '0b9d4a0e-0000-4000-8000-000000000001' };
+    const first = { lastCreatedAt: new Date('2026-12-07T09:01:02.345Z'), lastId: '0b9d4a0e-0000-4000-8000-000000000001', baselineDone: true };
     await store.setApplicationCursor(first);
     expect(await store.getApplicationCursor()).toEqual(first);
 
-    const second = { lastCreatedAt: new Date('2026-12-07T09:05:00.000Z'), lastId: '0b9d4a0e-0000-4000-8000-000000000002' };
+    const second = { lastCreatedAt: new Date('2026-12-07T09:05:00.000Z'), lastId: '0b9d4a0e-0000-4000-8000-000000000002', baselineDone: false };
     await store.setApplicationCursor(second);
     expect(await store.getApplicationCursor()).toEqual(second);
   });
@@ -323,12 +323,6 @@ describe('PrismaStore job runs, mail cursors and knowledge pages', () => {
       expect(stored.map((r) => [r.status, r.lastErrorCode, r.attempts])).toEqual([['pending', null, 2]]);
       await store.settleApplicationDelivery(current!.id, current!.leaseToken, 'sent', null, T0);
       expect((await prisma.applicationAlertDelivery.findMany()).map((r) => r.status)).toEqual(['sent']);
-    });
-
-    it('tells whether any delivery row exists', async () => {
-      expect(await store.hasApplicationDeliveries()).toBe(false);
-      await store.enqueueApplicationDeliveries([item('a', 1)], true, T0);
-      expect(await store.hasApplicationDeliveries()).toBe(true);
     });
   });
 

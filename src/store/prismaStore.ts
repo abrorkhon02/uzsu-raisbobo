@@ -297,7 +297,7 @@ export class PrismaStore extends PrismaReminderStore implements Store {
 
   async getApplicationCursor(): Promise<ApplicationCursor | null> {
     const row = await this.prisma.applicationCursor.findUnique({ where: { key: APPLICATION_CURSOR_KEY } });
-    return row === null ? null : { lastCreatedAt: row.lastCreatedAt, lastId: row.lastId };
+    return row === null ? null : { lastCreatedAt: row.lastCreatedAt, lastId: row.lastId, baselineDone: row.baselineDone };
   }
 
   async setApplicationCursor(cursor: ApplicationCursor): Promise<void> {
@@ -306,10 +306,6 @@ export class PrismaStore extends PrismaReminderStore implements Store {
       create: { key: APPLICATION_CURSOR_KEY, ...cursor },
       update: { ...cursor },
     });
-  }
-
-  async hasApplicationDeliveries(): Promise<boolean> {
-    return (await this.prisma.applicationAlertDelivery.findFirst({ select: { id: true } })) !== null;
   }
 
   async enqueueApplicationDeliveries(items: readonly NewApplicationDelivery[], baseline: boolean, now: Date): Promise<number> {

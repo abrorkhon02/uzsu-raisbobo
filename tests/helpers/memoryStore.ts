@@ -219,10 +219,6 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     leaseToken: string | null;
   }[] = [];
 
-  hasApplicationDeliveries(): Promise<boolean> {
-    return Promise.resolve(this.deliveries.length > 0);
-  }
-
   enqueueApplicationDeliveries(items: readonly NewApplicationDelivery[], baseline: boolean, now: Date): Promise<number> {
     let added = 0;
     for (const item of items) {

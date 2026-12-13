@@ -131,6 +131,7 @@ model ApplicationCursor {
   key           String   @id @db.VarChar(32)
   lastCreatedAt DateTime @map("last_created_at") @db.Timestamptz(3)
   lastId        String   @map("last_id") @db.VarChar(64)
+  baselineDone  Boolean  @default(false) @map("baseline_done")
 
   @@map("application_cursors")
 }

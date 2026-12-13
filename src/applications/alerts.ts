@@ -42,7 +42,6 @@ export interface ApplicationAlertOptions {
     Store,
     | 'getApplicationCursor'
     | 'setApplicationCursor'
-    | 'hasApplicationDeliveries'
     | 'enqueueApplicationDeliveries'
     | 'claimApplicationDeliveries'
     | 'settleApplicationDelivery'
@@ -159,8 +158,8 @@ function isAfter(row: ApplicationRow, cursor: ApplicationCursor): boolean {
 
 /**
  * One tick. The first run records the newest existing application as the cursor; the same holds for the
- * first tick after an upgrade from a version without the delivery table (a cursor and no delivery row):
- * the applications at or before the cursor are recorded as already sent, only later ones are alerted.
+ * first tick after an upgrade from a version without the delivery table (a cursor whose baselineDone is
+ * false): the applications at or before the cursor are recorded as already sent, only later ones are alerted.
  * Every tick then reads new applications into delivery rows, moves the cursor, and delivers whatever is due.
  */
 export async function runApplicationAlertsTick(options: ApplicationAlertOptions): Promise<void> {
@@ -172,23 +171,23 @@ export async function runApplicationAlertsTick(options: ApplicationAlertOptions)
   if (cursor === null) {
     const newest = await reader.newest();
     if (newest === null) {
-      await store.setApplicationCursor({ lastCreatedAt: options.clock(), lastId: '' });
+      await store.setApplicationCursor({ lastCreatedAt: options.clock(), lastId: '', baselineDone: true });
       logger.info({ event: 'application_alerts_started', existing: false }, 'application alerts started');
       return;
     }
-    cursor = { lastCreatedAt: newest.createdAt, lastId: newest.id };
+    cursor = { lastCreatedAt: newest.createdAt, lastId: newest.id, baselineDone: false };
     first = true;
     baseline = true;
   } else {
-    baseline = !(await store.hasApplicationDeliveries());
+    baseline = !cursor.baselineDone;
   }
 
   const { fresh, window } = await readRows(reader, cursor);
   await enqueue(options, window, baseline, counts, false);
   await enqueue(options, fresh, false, counts, true);
   const newest = fresh.at(-1);
-  if (newest !== undefined) await store.setApplicationCursor({ lastCreatedAt: newest.createdAt, lastId: newest.id });
-  else if (first) await store.setApplicationCursor(cursor);
+  if (newest !== undefined) await store.setApplicationCursor({ lastCreatedAt: newest.createdAt, lastId: newest.id, baselineDone: true });
+  else if (baseline) await store.setApplicationCursor({ ...cursor, baselineDone: true });
   if (first) logger.info({ event: 'application_alerts_started', existing: true }, 'application alerts started');
   await deliver(options, counts);
   if (counts.queued > 0 || counts.unrouted > 0 || counts.sent + counts.denied + counts.forbidden + counts.retried + counts.gaveUp > 0) {
