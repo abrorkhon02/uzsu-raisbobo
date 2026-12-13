@@ -282,8 +282,8 @@ describe('PrismaStore job runs, mail cursors and knowledge pages', () => {
       await store.enqueueApplicationDeliveries([item('a', BIG_USER), item('b', 2), item('c', 3)], false, T0);
       const claimed = await store.claimApplicationDeliveries(T0, 2, 10 * MINUTE);
       expect(claimed).toEqual([
-        { id: expect.any(Number) as number, applicationId: 'a', recipient: BIG_USER, attempts: 1 },
-        { id: expect.any(Number) as number, applicationId: 'b', recipient: 2, attempts: 1 },
+        { id: expect.any(Number) as number, applicationId: 'a', recipient: BIG_USER, attempts: 1, leaseToken: expect.any(String) as string },
+        { id: expect.any(Number) as number, applicationId: 'b', recipient: 2, attempts: 1, leaseToken: expect.any(String) as string },
       ]);
       expect((await store.claimApplicationDeliveries(T0, 10, 10 * MINUTE)).map((d) => d.applicationId)).toEqual(['c']);
       expect(await store.claimApplicationDeliveries(new Date(T0.getTime() + 5 * MINUTE), 10, 10 * MINUTE)).toEqual([]);
@@ -303,13 +303,32 @@ describe('PrismaStore job runs, mail cursors and knowledge pages', () => {
       await store.enqueueApplicationDeliveries([item('a', 1), item('b', 2)], false, T0);
       const [first, second] = await store.claimApplicationDeliveries(T0, 10, 10 * MINUTE);
       const retryAt = new Date(T0.getTime() + MINUTE);
-      await store.retryApplicationDelivery(first!.id, retryAt, 'tg_502', T0);
-      await store.settleApplicationDelivery(second!.id, 'forbidden', 'tg_403', T0);
-      await store.settleApplicationDelivery(second!.id, 'sent', null, T0);
+      await store.retryApplicationDelivery(first!.id, first!.leaseToken, retryAt, 'tg_502', T0);
+      await store.settleApplicationDelivery(second!.id, second!.leaseToken, 'forbidden', 'tg_403', T0);
+      await store.settleApplicationDelivery(second!.id, second!.leaseToken, 'sent', null, T0);
       expect(await store.claimApplicationDeliveries(new Date(T0.getTime() + 30 * 1000), 10, MINUTE)).toEqual([]);
       expect((await store.claimApplicationDeliveries(retryAt, 10, MINUTE)).map((d) => d.applicationId)).toEqual(['a']);
       const stored = await prisma.applicationAlertDelivery.findMany({ orderBy: { id: 'asc' } });
       expect(stored.map((r) => [r.status, r.lastErrorCode])).toEqual([['pending', 'tg_502'], ['forbidden', 'tg_403']]);
+    });
+
+    it('ignores a settle or retry from a stale claim after the row was claimed again', async () => {
+      await store.enqueueApplicationDeliveries([item('a', 1)], false, T0);
+      const [stale] = await store.claimApplicationDeliveries(T0, 10, MINUTE);
+      const [current] = await store.claimApplicationDeliveries(new Date(T0.getTime() + 2 * MINUTE), 10, MINUTE);
+      expect(current!.leaseToken).not.toBe(stale!.leaseToken);
+      await store.settleApplicationDelivery(stale!.id, stale!.leaseToken, 'sent', null, T0);
+      await store.retryApplicationDelivery(stale!.id, stale!.leaseToken, T0, 'tg_502', T0);
+      const stored = await prisma.applicationAlertDelivery.findMany();
+      expect(stored.map((r) => [r.status, r.lastErrorCode, r.attempts])).toEqual([['pending', null, 2]]);
+      await store.settleApplicationDelivery(current!.id, current!.leaseToken, 'sent', null, T0);
+      expect((await prisma.applicationAlertDelivery.findMany()).map((r) => r.status)).toEqual(['sent']);
+    });
+
+    it('tells whether any delivery row exists', async () => {
+      expect(await store.hasApplicationDeliveries()).toBe(false);
+      await store.enqueueApplicationDeliveries([item('a', 1)], true, T0);
+      expect(await store.hasApplicationDeliveries()).toBe(true);
     });
   });
 

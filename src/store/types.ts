@@ -17,6 +17,8 @@ export interface ApplicationDelivery {
   recipient: number;
   /** Attempts including the claim that returned this row. */
   attempts: number;
+  /** Proves the claim: settle and retry change the row only while this token is the current one. */
+  leaseToken: string;
 }
 
 export interface NewApplicationDelivery {
@@ -188,16 +190,19 @@ export interface Store extends ReminderStore {
    * `baseline` writes the rows as already sent (applications that existed before the alerts started).
    * Returns how many rows were new.
    */
+  /** Whether any delivery row exists; false before the first alert version ran or after a cursor-only upgrade. */
+  hasApplicationDeliveries(): Promise<boolean>;
   enqueueApplicationDeliveries(items: readonly NewApplicationDelivery[], baseline: boolean, now: Date): Promise<number>;
   /**
    * Atomically takes up to `limit` pending rows whose next attempt is due, counts the attempt and pushes
    * their next attempt `leaseMs` ahead, so an overlapping tick or a crashed one cannot send them twice at once.
+   * The claim writes a fresh random lease token into the rows and returns it.
    */
   claimApplicationDeliveries(now: Date, limit: number, leaseMs: number): Promise<ApplicationDelivery[]>;
-  /** Ends a claimed row; only a row still pending is changed. */
-  settleApplicationDelivery(id: number, status: Exclude<ApplicationDeliveryStatus, 'pending'>, errorCode: string | null, now: Date): Promise<void>;
-  /** Keeps a claimed row pending for a later attempt. */
-  retryApplicationDelivery(id: number, nextAttemptAt: Date, errorCode: string, now: Date): Promise<void>;
+  /** Ends a claimed row; only a row still pending whose lease token matches is changed. */
+  settleApplicationDelivery(id: number, leaseToken: string, status: Exclude<ApplicationDeliveryStatus, 'pending'>, errorCode: string | null, now: Date): Promise<void>;
+  /** Keeps a claimed row pending for a later attempt; only when the lease token still matches. */
+  retryApplicationDelivery(id: number, leaseToken: string, nextAttemptAt: Date, errorCode: string, now: Date): Promise<void>;
   /** The door's row of a member; null when none. */
   findMember(userId: number): Promise<MemberRecord | null>;
   /** A first join or a join that gets the full welcome again: resets done, left and the reminder. */

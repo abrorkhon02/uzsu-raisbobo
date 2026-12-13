@@ -470,22 +470,29 @@ with a reason code (`no_database_url` or `no_routes_file`), or
   holds a column-level grant for exactly these columns.
 - Job: every 5 minutes (`scheduleEvery`, first tick at startup). The cursor
   `(createdAt, id)` is stored in `application_cursors`. The first run records
-  the newest existing application and sends nothing; the applications of the
-  lookback window that already exist are recorded as already sent. Each tick
-  reads the applications created in the 10 minutes before the cursor and
-  after, in pages of 50 oldest first, so a row that commits late is still
-  found, and writes one `application_alert_deliveries` row per application and
+  the newest existing application; the applications at or before it (the
+  lookback window) are recorded as already sent, and a row that appears after
+  it during that scan is alerted. The same baseline applies to the first tick
+  after an upgrade from the cursor-only version (a cursor and no delivery
+  row). Each tick reads the applications after the cursor first, then the
+  10 minutes before it, in pages of 50 oldest first with a cap of 20 pages per
+  part, so a full lookback window never hides new rows and a row that commits
+  late is still found, and writes one `application_alert_deliveries` row per application and
   routed recipient (unique on the pair, so a re-read never sends twice). The
   table holds no applicant data; the text comes from a fresh read of the
   application.
 - Delivery: due `pending` rows are claimed atomically (`FOR UPDATE SKIP
   LOCKED`; the claim counts the attempt and holds the row for 10 minutes), so
-  overlapping ticks cannot double-send. Each recipient goes through the one
+  overlapping ticks cannot double-send. The claim writes a random lease token;
+  settle and retry change a row only while their token is current, and a claim
+  past its 10-minute lease sends nothing. Before sending, the recipient is
+  checked against the current route; a lead no longer routed ends as `denied`
+  with code `unrouted`. Each recipient goes through the one
   access rule (`Access.status`: `people.json` plus live Superheroes
   membership). `allowed` receives the message in the private chat and the row
   becomes `sent`; `denied` and a 403 (the person never started the bot) end as
   `denied` and `forbidden`. `unknown` and any other send error keep the row
-  `pending` with exponential backoff (1 minute doubling, capped at 1 hour) and
+  `pending` with exponential backoff (1 minute doubling, capped at 1 hour, counted from the end of the attempt) and
   block no other delivery; after 12 attempts the row becomes
   `failed_permanent` and is logged. A send whose outcome is unknown is retried:
   one duplicate alert is preferred over a lost one.

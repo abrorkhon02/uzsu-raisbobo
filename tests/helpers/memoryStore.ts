@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { MemoryReminderStore } from './memoryReminderStore';
 import type { MailWatchState } from '../../src/mail/types';
 import type {
@@ -215,7 +216,12 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     attempts: number;
     nextAttemptAt: Date;
     lastErrorCode: string | null;
+    leaseToken: string | null;
   }[] = [];
+
+  hasApplicationDeliveries(): Promise<boolean> {
+    return Promise.resolve(this.deliveries.length > 0);
+  }
 
   enqueueApplicationDeliveries(items: readonly NewApplicationDelivery[], baseline: boolean, now: Date): Promise<number> {
     let added = 0;
@@ -229,6 +235,7 @@ export class MemoryStore extends MemoryReminderStore implements Store {
         attempts: 0,
         nextAttemptAt: now,
         lastErrorCode: baseline ? 'baseline' : null,
+        leaseToken: null,
       });
       added += 1;
     }
@@ -240,17 +247,19 @@ export class MemoryStore extends MemoryReminderStore implements Store {
       .filter((d) => d.status === 'pending' && d.nextAttemptAt <= now)
       .sort((a, b) => a.nextAttemptAt.getTime() - b.nextAttemptAt.getTime() || a.id - b.id)
       .slice(0, limit);
+    const leaseToken = randomUUID();
     for (const d of due) {
+      d.leaseToken = leaseToken;
       d.attempts += 1;
       d.nextAttemptAt = new Date(now.getTime() + leaseMs);
     }
     return Promise.resolve(
-      due.sort((a, b) => a.id - b.id).map((d) => ({ id: d.id, applicationId: d.applicationId, recipient: d.recipient, attempts: d.attempts })),
+      due.sort((a, b) => a.id - b.id).map((d) => ({ id: d.id, applicationId: d.applicationId, recipient: d.recipient, attempts: d.attempts, leaseToken })),
     );
   }
 
-  settleApplicationDelivery(id: number, status: Exclude<ApplicationDeliveryStatus, 'pending'>, errorCode: string | null): Promise<void> {
-    const d = this.deliveries.find((x) => x.id === id && x.status === 'pending');
+  settleApplicationDelivery(id: number, leaseToken: string, status: Exclude<ApplicationDeliveryStatus, 'pending'>, errorCode: string | null, _now?: Date): Promise<void> {
+    const d = this.deliveries.find((x) => x.id === id && x.status === 'pending' && x.leaseToken === leaseToken);
     if (d) {
       d.status = status;
       d.lastErrorCode = errorCode;
@@ -258,8 +267,8 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     return Promise.resolve();
   }
 
-  retryApplicationDelivery(id: number, nextAttemptAt: Date, errorCode: string): Promise<void> {
-    const d = this.deliveries.find((x) => x.id === id && x.status === 'pending');
+  retryApplicationDelivery(id: number, leaseToken: string, nextAttemptAt: Date, errorCode: string, _now?: Date): Promise<void> {
+    const d = this.deliveries.find((x) => x.id === id && x.status === 'pending' && x.leaseToken === leaseToken);
     if (d) {
       d.nextAttemptAt = nextAttemptAt;
       d.lastErrorCode = errorCode;

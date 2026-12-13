@@ -143,6 +143,7 @@ model ApplicationAlertDelivery {
   attempts      Int      @default(0)
   nextAttemptAt DateTime @map("next_attempt_at") @db.Timestamptz(3)
   lastErrorCode String?  @map("last_error_code") @db.VarChar(64)
+  leaseToken    String?  @map("lease_token") @db.VarChar(36)
   createdAt     DateTime @map("created_at") @db.Timestamptz(3)
   updatedAt     DateTime @map("updated_at") @db.Timestamptz(3)
 

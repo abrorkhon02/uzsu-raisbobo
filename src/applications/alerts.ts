@@ -3,7 +3,7 @@ import type { Clock } from '../clock';
 import type { Logger } from '../logger';
 import type { ApplicationCursor, ApplicationDelivery, Store } from '../store/types';
 import { singleLine, textBlock } from '../text';
-import type { ApplicationReader, ApplicationRow } from './reader';
+import type { ApplicationPosition, ApplicationReader, ApplicationRow } from './reader';
 import { recipientsFor, type ApplicationRoute } from './routes';
 import { branchLabel, teamLabel } from './taxonomy';
 
@@ -42,6 +42,7 @@ export interface ApplicationAlertOptions {
     Store,
     | 'getApplicationCursor'
     | 'setApplicationCursor'
+    | 'hasApplicationDeliveries'
     | 'enqueueApplicationDeliveries'
     | 'claimApplicationDeliveries'
     | 'settleApplicationDelivery'
@@ -123,21 +124,31 @@ function backoffMs(attempts: number): number {
   return Math.min(BACKOFF_CAP_MS, BACKOFF_BASE_MS * 2 ** Math.max(0, attempts - 1));
 }
 
-/**
- * Reads every application from the lookback window before the cursor, page
- * by page, oldest first. A page ends the read when it is not full.
- */
-async function readWindow(reader: ApplicationReader, cursor: ApplicationCursor): Promise<ApplicationRow[]> {
+/** Reads pages oldest first from a position; stops at a short page or the page cap. */
+async function readPages(reader: ApplicationReader, from: ApplicationPosition, until?: (row: ApplicationRow) => boolean): Promise<ApplicationRow[]> {
   const rows: ApplicationRow[] = [];
-  let position = { createdAt: new Date(cursor.lastCreatedAt.getTime() - APPLICATION_LOOKBACK_MS), id: '' };
+  let position = from;
   for (let page = 0; page < APPLICATION_MAX_PAGES; page += 1) {
     const batch = await reader.after(position, APPLICATION_BATCH);
-    rows.push(...batch);
+    for (const row of batch) {
+      if (until?.(row)) return rows;
+      rows.push(row);
+    }
     const last = batch.at(-1);
     if (last === undefined || batch.length < APPLICATION_BATCH) break;
     position = { createdAt: last.createdAt, id: last.id };
   }
   return rows;
+}
+
+/**
+ * The applications after the cursor come first, so a long lookback window can never use up the page cap
+ * before the new rows are reached; then the lookback window (rows at or before the cursor), oldest first.
+ */
+async function readRows(reader: ApplicationReader, cursor: ApplicationCursor): Promise<{ fresh: ApplicationRow[]; window: ApplicationRow[] }> {
+  const fresh = await readPages(reader, { createdAt: cursor.lastCreatedAt, id: cursor.lastId });
+  const window = await readPages(reader, { createdAt: new Date(cursor.lastCreatedAt.getTime() - APPLICATION_LOOKBACK_MS), id: '' }, (row) => isAfter(row, cursor));
+  return { fresh, window };
 }
 
 function isAfter(row: ApplicationRow, cursor: ApplicationCursor): boolean {
@@ -147,51 +158,54 @@ function isAfter(row: ApplicationRow, cursor: ApplicationCursor): boolean {
 }
 
 /**
- * One tick. The first run only records the newest existing application, and
- * marks the existing applications of the lookback window as already handled.
- * After that the tick reads new applications into delivery rows, moves the
- * cursor, and delivers whatever is due.
+ * One tick. The first run records the newest existing application as the cursor; the same holds for the
+ * first tick after an upgrade from a version without the delivery table (a cursor and no delivery row):
+ * the applications at or before the cursor are recorded as already sent, only later ones are alerted.
+ * Every tick then reads new applications into delivery rows, moves the cursor, and delivers whatever is due.
  */
 export async function runApplicationAlertsTick(options: ApplicationAlertOptions): Promise<void> {
   const { reader, store, logger } = options;
   const counts: Counts = { rows: 0, queued: 0, unrouted: 0, sent: 0, denied: 0, forbidden: 0, retried: 0, gaveUp: 0 };
-  const cursor = await store.getApplicationCursor();
+  let cursor = await store.getApplicationCursor();
+  let first = false;
+  let baseline: boolean;
   if (cursor === null) {
     const newest = await reader.newest();
-    const start = newest === null ? { lastCreatedAt: options.clock(), lastId: '' } : { lastCreatedAt: newest.createdAt, lastId: newest.id };
-    if (newest !== null) await enqueue(options, await readWindow(reader, start), true, counts, null);
-    await store.setApplicationCursor(start);
-    logger.info({ event: 'application_alerts_started', existing: newest !== null }, 'application alerts started');
-    return;
+    if (newest === null) {
+      await store.setApplicationCursor({ lastCreatedAt: options.clock(), lastId: '' });
+      logger.info({ event: 'application_alerts_started', existing: false }, 'application alerts started');
+      return;
+    }
+    cursor = { lastCreatedAt: newest.createdAt, lastId: newest.id };
+    first = true;
+    baseline = true;
+  } else {
+    baseline = !(await store.hasApplicationDeliveries());
   }
 
-  const rows = await readWindow(reader, cursor);
-  await enqueue(options, rows, false, counts, cursor);
-  const newest = rows.filter((row) => isAfter(row, cursor)).at(-1);
+  const { fresh, window } = await readRows(reader, cursor);
+  await enqueue(options, window, baseline, counts, false);
+  await enqueue(options, fresh, false, counts, true);
+  const newest = fresh.at(-1);
   if (newest !== undefined) await store.setApplicationCursor({ lastCreatedAt: newest.createdAt, lastId: newest.id });
+  else if (first) await store.setApplicationCursor(cursor);
+  if (first) logger.info({ event: 'application_alerts_started', existing: true }, 'application alerts started');
   await deliver(options, counts);
   if (counts.queued > 0 || counts.unrouted > 0 || counts.sent + counts.denied + counts.forbidden + counts.retried + counts.gaveUp > 0) {
     logger.info({ event: 'application_alerts', ...counts }, 'application alerts handled');
   }
 }
 
-async function enqueue(
-  options: ApplicationAlertOptions,
-  rows: readonly ApplicationRow[],
-  baseline: boolean,
-  counts: Counts,
-  cursor: ApplicationCursor | null,
-): Promise<void> {
+/** Records the deliveries of the rows; `fresh` rows are the ones after the cursor and are counted. */
+async function enqueue(options: ApplicationAlertOptions, rows: readonly ApplicationRow[], baseline: boolean, counts: Counts, fresh: boolean): Promise<void> {
   const items = rows.flatMap((row) => {
     const recipients = recipientsFor(options.routes, row.branch, row.team);
-    if (recipients.length === 0 && cursor !== null && isAfter(row, cursor)) counts.unrouted += 1;
+    if (recipients.length === 0 && fresh) counts.unrouted += 1;
     return recipients.map((recipient) => ({ applicationId: row.id, recipient }));
   });
   const queued = await options.store.enqueueApplicationDeliveries(items, baseline, options.clock());
-  if (!baseline) {
-    counts.queued += queued;
-    counts.rows += cursor === null ? 0 : rows.filter((row) => isAfter(row, cursor)).length;
-  }
+  if (!baseline) counts.queued += queued;
+  if (fresh) counts.rows += rows.length;
 }
 
 /** Claims due deliveries in rounds until none is due, and sends each one. */
@@ -208,21 +222,26 @@ async function deliver(options: ApplicationAlertOptions, counts: Counts): Promis
   };
 
   for (;;) {
-    const claimed = await store.claimApplicationDeliveries(options.clock(), DELIVERY_BATCH, DELIVERY_LEASE_MS);
+    const claimedAt = options.clock();
+    const claimed = await store.claimApplicationDeliveries(claimedAt, DELIVERY_BATCH, DELIVERY_LEASE_MS);
     if (claimed.length === 0) return;
     const applications = new Map((await reader.byIds([...new Set(claimed.map((d) => d.applicationId))])).map((row) => [row.id, row]));
     for (const delivery of claimed) {
-      const now = options.clock();
       const row = applications.get(delivery.applicationId);
       if (row === undefined) {
-        await store.settleApplicationDelivery(delivery.id, 'failed_permanent', 'application_gone', now);
+        await store.settleApplicationDelivery(delivery.id, delivery.leaseToken, 'failed_permanent', 'application_gone', options.clock());
         counts.gaveUp += 1;
         logger.error({ event: 'application_alert_gave_up', applicationId: delivery.applicationId, code: 'application_gone' }, 'application alert given up');
         continue;
       }
+      if (!recipientsFor(options.routes, row.branch, row.team).includes(delivery.recipient)) {
+        await store.settleApplicationDelivery(delivery.id, delivery.leaseToken, 'denied', 'unrouted', options.clock());
+        counts.denied += 1;
+        continue;
+      }
       const status = await statusOf(delivery.recipient);
       if (status === 'denied') {
-        await store.settleApplicationDelivery(delivery.id, 'denied', null, now);
+        await store.settleApplicationDelivery(delivery.id, delivery.leaseToken, 'denied', null, options.clock());
         counts.denied += 1;
         continue;
       }
@@ -230,11 +249,13 @@ async function deliver(options: ApplicationAlertOptions, counts: Counts): Promis
       let waitMs = 0;
       if (status === 'unknown') errorCode = 'access_unknown';
       else {
+        // A claim older than its lease may have been taken over by another tick: leave the row to that claim.
+        if (options.clock().getTime() >= claimedAt.getTime() + DELIVERY_LEASE_MS) continue;
         try {
           await options.send(delivery.recipient, applicationAlertText(row, options.adminBaseUrl));
         } catch (error) {
           if (isForbidden(error)) {
-            await store.settleApplicationDelivery(delivery.id, 'forbidden', 'tg_403', now);
+            await store.settleApplicationDelivery(delivery.id, delivery.leaseToken, 'forbidden', 'tg_403', options.clock());
             counts.forbidden += 1;
             continue;
           }
@@ -243,25 +264,27 @@ async function deliver(options: ApplicationAlertOptions, counts: Counts): Promis
           // the claim lease expires and the alert goes out once more.
           errorCode = errorCodeOf(error);
           waitMs = retryAfterMs(error);
-          await retryOrGiveUp(delivery, row, errorCode, waitMs, now);
+          await retryOrGiveUp(delivery, row, errorCode, waitMs);
           continue;
         }
-        await store.settleApplicationDelivery(delivery.id, 'sent', null, now);
+        await store.settleApplicationDelivery(delivery.id, delivery.leaseToken, 'sent', null, options.clock());
         counts.sent += 1;
         continue;
       }
-      await retryOrGiveUp(delivery, row, errorCode, waitMs, now);
+      await retryOrGiveUp(delivery, row, errorCode, waitMs);
     }
   }
 
-  async function retryOrGiveUp(delivery: ApplicationDelivery, row: ApplicationRow, errorCode: string, waitMs: number, now: Date): Promise<void> {
+  async function retryOrGiveUp(delivery: ApplicationDelivery, row: ApplicationRow, errorCode: string, waitMs: number): Promise<void> {
+    // The clock is read after the send attempt, so the backoff counts from when the attempt ended.
+    const now = options.clock();
     if (delivery.attempts >= DELIVERY_MAX_ATTEMPTS) {
-      await store.settleApplicationDelivery(delivery.id, 'failed_permanent', errorCode, now);
+      await store.settleApplicationDelivery(delivery.id, delivery.leaseToken, 'failed_permanent', errorCode, now);
       counts.gaveUp += 1;
       logger.error({ event: 'application_alert_gave_up', reference: row.reference, code: errorCode, attempts: delivery.attempts }, 'application alert given up');
       return;
     }
-    await store.retryApplicationDelivery(delivery.id, new Date(now.getTime() + Math.max(backoffMs(delivery.attempts), waitMs)), errorCode, now);
+    await store.retryApplicationDelivery(delivery.id, delivery.leaseToken, new Date(now.getTime() + Math.max(backoffMs(delivery.attempts), waitMs)), errorCode, now);
     counts.retried += 1;
     logger.warn({ event: 'application_alert_retry', reference: row.reference, code: errorCode, attempts: delivery.attempts }, 'application alert will be retried');
   }

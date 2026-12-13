@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import type { Prisma, PrismaClient } from '@prisma/client';
 import type { MailWatchState } from '../mail/types';
 import { PrismaReminderStore } from '../reminders/prismaReminderStore';
@@ -307,6 +308,10 @@ export class PrismaStore extends PrismaReminderStore implements Store {
     });
   }
 
+  async hasApplicationDeliveries(): Promise<boolean> {
+    return (await this.prisma.applicationAlertDelivery.findFirst({ select: { id: true } })) !== null;
+  }
+
   async enqueueApplicationDeliveries(items: readonly NewApplicationDelivery[], baseline: boolean, now: Date): Promise<number> {
     if (items.length === 0) return 0;
     const result = await this.prisma.applicationAlertDelivery.createMany({
@@ -326,6 +331,7 @@ export class PrismaStore extends PrismaReminderStore implements Store {
 
   async claimApplicationDeliveries(now: Date, limit: number, leaseMs: number): Promise<ApplicationDelivery[]> {
     const leaseUntil = new Date(now.getTime() + leaseMs);
+    const leaseToken = randomUUID();
     const rows = await this.prisma.$queryRaw<{ id: number; application_id: string; recipient: bigint; attempts: number }[]>`
       WITH picked AS MATERIALIZED (
         SELECT s."id" FROM "application_alert_deliveries" s
@@ -334,30 +340,31 @@ export class PrismaStore extends PrismaReminderStore implements Store {
         LIMIT ${limit}
         FOR UPDATE SKIP LOCKED)
       UPDATE "application_alert_deliveries" d
-      SET "attempts" = d."attempts" + 1, "next_attempt_at" = ${leaseUntil}, "updated_at" = ${now}
+      SET "attempts" = d."attempts" + 1, "next_attempt_at" = ${leaseUntil}, "lease_token" = ${leaseToken}, "updated_at" = ${now}
       FROM picked
       WHERE d."id" = picked."id" AND d."status" = 'pending'
       RETURNING d."id", d."application_id", d."recipient", d."attempts"`;
     return rows
-      .map((r) => ({ id: r.id, applicationId: r.application_id, recipient: Number(r.recipient), attempts: r.attempts }))
+      .map((r) => ({ id: r.id, applicationId: r.application_id, recipient: Number(r.recipient), attempts: r.attempts, leaseToken }))
       .sort((a, b) => a.id - b.id);
   }
 
   async settleApplicationDelivery(
     id: number,
+    leaseToken: string,
     status: Exclude<ApplicationDeliveryStatus, 'pending'>,
     errorCode: string | null,
     now: Date,
   ): Promise<void> {
     await this.prisma.applicationAlertDelivery.updateMany({
-      where: { id, status: 'pending' },
+      where: { id, leaseToken, status: 'pending' },
       data: { status, lastErrorCode: errorCode, updatedAt: now },
     });
   }
 
-  async retryApplicationDelivery(id: number, nextAttemptAt: Date, errorCode: string, now: Date): Promise<void> {
+  async retryApplicationDelivery(id: number, leaseToken: string, nextAttemptAt: Date, errorCode: string, now: Date): Promise<void> {
     await this.prisma.applicationAlertDelivery.updateMany({
-      where: { id, status: 'pending' },
+      where: { id, leaseToken, status: 'pending' },
       data: { nextAttemptAt, lastErrorCode: errorCode, updatedAt: now },
     });
   }

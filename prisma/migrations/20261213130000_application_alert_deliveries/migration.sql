@@ -8,6 +8,7 @@ CREATE TABLE "application_alert_deliveries" (
     "attempts" INTEGER NOT NULL DEFAULT 0,
     "next_attempt_at" TIMESTAMPTZ(3) NOT NULL,
     "last_error_code" VARCHAR(64),
+    "lease_token" VARCHAR(36),
     "created_at" TIMESTAMPTZ(3) NOT NULL,
     "updated_at" TIMESTAMPTZ(3) NOT NULL,
 

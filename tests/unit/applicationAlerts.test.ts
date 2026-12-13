@@ -1,7 +1,7 @@
 import { Writable } from 'node:stream';
 import { describe, expect, it } from 'vitest';
 import type { AccessStatus } from '../../src/access';
-import { APPLICATION_LOOKBACK_MS, DELIVERY_MAX_ATTEMPTS, applicationAlertText, runApplicationAlertsTick } from '../../src/applications/alerts';
+import { APPLICATION_BATCH, APPLICATION_LOOKBACK_MS, APPLICATION_MAX_PAGES, DELIVERY_MAX_ATTEMPTS, applicationAlertText, runApplicationAlertsTick } from '../../src/applications/alerts';
 import { AFTER_SQL, BY_IDS_SQL, NEWEST_SQL, type ApplicationPosition, type ApplicationReader, type ApplicationRow } from '../../src/applications/reader';
 import { createLogger } from '../../src/logger';
 import { MemoryStore } from '../helpers/memoryStore';
@@ -49,6 +49,8 @@ class FakeReader implements ApplicationReader {
 }
 
 function setup(options: { statuses?: Record<number, AccessStatus>; leads?: number[]; adminBaseUrl?: string } = {}) {
+  const hooks: { beforeAccess?: () => void; duringSend?: () => void } = {};
+  const routeLeads = { current: options.leads ?? [LEAD] };
   const store = new MemoryStore();
   const reader = new FakeReader();
   const sent: { chatId: number; text: string }[] = [];
@@ -70,9 +72,15 @@ function setup(options: { statuses?: Record<number, AccessStatus>; leads?: numbe
     runApplicationAlertsTick({
       reader,
       store,
-      routes: [{ branch: 'germany', team: 'it', telegramIds: options.leads ?? [LEAD] }],
-      access: { status: (id: number) => Promise.resolve(statuses[id] ?? 'allowed') },
+      routes: [{ branch: 'germany', team: 'it', telegramIds: routeLeads.current }],
+      access: {
+        status: (id: number) => {
+          hooks.beforeAccess?.();
+          return Promise.resolve(statuses[id] ?? 'allowed');
+        },
+      },
       send: (chatId, text) => {
+        hooks.duringSend?.();
         if (failures.has(chatId)) return Promise.reject(failures.get(chatId) ?? new Error('failure'));
         sent.push({ chatId, text });
         return Promise.resolve();
@@ -85,7 +93,7 @@ function setup(options: { statuses?: Record<number, AccessStatus>; leads?: numbe
   const advance = (ms: number) => {
     clock.now = new Date(clock.now.getTime() + ms);
   };
-  return { store, reader, sent, logs, run, statuses, failures, forbid, advance, clock };
+  return { store, reader, sent, logs, run, statuses, failures, forbid, advance, clock, hooks, routeLeads };
 }
 
 const LATER = new Date('2026-12-07T10:05:00.000Z');
@@ -335,6 +343,119 @@ describe('application alerts', () => {
       expect(logged).not.toContain('Applicant 1');
       expect(logged).not.toContain('Berlin');
     }
+  });
+
+  it('settles a delivery as unrouted when the lead was removed from the route before the send', async () => {
+    const t = setup({ leads: [LEAD, LEAD_B] });
+    await t.run();
+    t.reader.rows = [row(1, { createdAt: LATER })];
+    t.failures.set(LEAD, new Error('down'));
+    await t.run();
+    t.failures.clear();
+    t.routeLeads.current = [LEAD_B];
+    t.advance(2 * MINUTE);
+    await t.run();
+
+    expect(t.sent.map((s) => s.chatId)).toEqual([LEAD_B]);
+    expect(t.store.deliveries.map((d) => [d.recipient, d.status, d.lastErrorCode])).toEqual([
+      [LEAD, 'denied', 'unrouted'],
+      [LEAD_B, 'sent', null],
+    ]);
+  });
+
+  it('treats the first tick after a cursor-only upgrade as a baseline and alerts only later rows', async () => {
+    const t = setup();
+    t.reader.rows = [row(1), row(2), row(3)];
+    t.store.applicationCursor = { lastCreatedAt: row(3).createdAt, lastId: row(3).id };
+    const fresh = row(4, { createdAt: new Date(row(3).createdAt.getTime() + MINUTE) });
+    t.reader.rows.push(fresh);
+    await t.run();
+
+    expect(t.sent.map((s) => s.text.split('\n')[2])).toEqual(['Ref APP-0004']);
+    expect(t.store.deliveries.map((d) => [d.applicationId, d.status, d.lastErrorCode])).toEqual([
+      [row(1).id, 'sent', 'baseline'],
+      [row(2).id, 'sent', 'baseline'],
+      [row(3).id, 'sent', 'baseline'],
+      [fresh.id, 'sent', null],
+    ]);
+    await t.run();
+    expect(t.sent).toHaveLength(1);
+  });
+
+  it('alerts a row that appears after the newest one during the first-run scan', async () => {
+    const t = setup();
+    t.reader.rows = [row(1), row(2)];
+    const racer = row(3, { createdAt: new Date(row(2).createdAt.getTime() + MINUTE) });
+    t.reader.newest = () => {
+      const newest = t.reader.rows.at(-1) ?? null;
+      if (t.reader.rows.length === 2) t.reader.rows.push(racer);
+      return Promise.resolve(newest);
+    };
+    await t.run();
+
+    expect(t.sent.map((s) => s.text.split('\n')[2])).toEqual(['Ref APP-0003']);
+    expect(t.store.deliveries.map((d) => [d.applicationId, d.status])).toEqual([
+      [row(1).id, 'sent'],
+      [row(2).id, 'sent'],
+      [racer.id, 'sent'],
+    ]);
+    expect(t.store.deliveries.map((d) => d.lastErrorCode)).toEqual(['baseline', 'baseline', null]);
+    expect(t.store.applicationCursor).toEqual({ lastCreatedAt: racer.createdAt, lastId: racer.id });
+  });
+
+  it('reaches new rows even when the lookback window holds more rows than the page cap', async () => {
+    const t = setup();
+    const base = row(1).createdAt.getTime();
+    const many = APPLICATION_MAX_PAGES * APPLICATION_BATCH + 100;
+    const old = Array.from({ length: many }, (_, i) => row(1, { id: `old-${String(i).padStart(5, '0')}`, createdAt: new Date(base - (many - i) * 10) }));
+    t.reader.rows = [...old, row(1)];
+    await t.run();
+    expect(t.sent).toEqual([]);
+    const fresh = row(2, { createdAt: new Date(base + MINUTE) });
+    t.reader.rows.push(fresh);
+    await t.run();
+
+    expect(t.sent.map((s) => s.text.split('\n')[2])).toEqual(['Ref APP-0002']);
+    expect(t.store.applicationCursor?.lastId).toBe(fresh.id);
+  });
+
+  it('ignores a stale settle from an expired claim that a newer claim replaced', async () => {
+    const t = setup();
+    await t.store.enqueueApplicationDeliveries([{ applicationId: 'a', recipient: LEAD }], false, NOW);
+    const [stale] = await t.store.claimApplicationDeliveries(NOW, 10, 10 * MINUTE);
+    const [current] = await t.store.claimApplicationDeliveries(new Date(NOW.getTime() + 11 * MINUTE), 10, 10 * MINUTE);
+    await t.store.settleApplicationDelivery(stale!.id, stale!.leaseToken, 'sent', null, NOW);
+    await t.store.retryApplicationDelivery(stale!.id, stale!.leaseToken, NOW, 'tg_502', NOW);
+    expect(t.store.deliveries[0]).toMatchObject({ status: 'pending', lastErrorCode: null, leaseToken: current!.leaseToken });
+    await t.store.settleApplicationDelivery(current!.id, current!.leaseToken, 'sent', null, NOW);
+    expect(t.store.deliveries[0]?.status).toBe('sent');
+  });
+
+  it('does not send on a claim whose lease expired before the send, and claims the row again', async () => {
+    const t = setup();
+    await t.run();
+    t.reader.rows = [row(1, { createdAt: LATER })];
+    t.hooks.beforeAccess = () => {
+      t.hooks.beforeAccess = undefined;
+      t.advance(11 * MINUTE);
+    };
+    await t.run();
+
+    // The first claim was skipped without a send; the second claim sent once.
+    expect(t.sent).toHaveLength(1);
+    expect(t.store.deliveries[0]).toMatchObject({ status: 'sent', attempts: 2 });
+  });
+
+  it('measures the backoff from the clock after the send attempt', async () => {
+    const t = setup();
+    await t.run();
+    t.reader.rows = [row(1, { createdAt: LATER })];
+    t.failures.set(LEAD, Object.assign(new Error('boom'), { error_code: 502 }));
+    t.hooks.duringSend = () => t.advance(30 * 1000);
+    const start = t.clock.now.getTime();
+    await t.run();
+
+    expect(t.store.deliveries[0]!.nextAttemptAt.getTime()).toBe(start + 30 * 1000 + MINUTE);
   });
 
   it('selects only the allowed columns', () => {
