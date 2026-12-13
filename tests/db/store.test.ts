@@ -257,6 +257,62 @@ describe('PrismaStore job runs, mail cursors and knowledge pages', () => {
     expect(await store.getApplicationCursor()).toEqual(second);
   });
 
+  describe('application alert deliveries', () => {
+    const item = (applicationId: string, recipient: number) => ({ applicationId, recipient });
+    const rows = () =>
+      prisma.applicationAlertDelivery.findMany({ orderBy: { id: 'asc' } }).then((all) => all.map((r) => [r.applicationId, Number(r.recipient), r.status, r.attempts]));
+
+    it('keeps one row per application and recipient', async () => {
+      expect(await store.enqueueApplicationDeliveries([item('a', BIG_USER), item('a', 2)], false, T0)).toBe(2);
+      expect(await store.enqueueApplicationDeliveries([item('a', BIG_USER), item('b', BIG_USER)], false, T0)).toBe(1);
+      expect(await rows()).toEqual([
+        ['a', BIG_USER, 'pending', 0],
+        ['a', 2, 'pending', 0],
+        ['b', BIG_USER, 'pending', 0],
+      ]);
+    });
+
+    it('writes baseline rows as already sent so they are never claimed', async () => {
+      await store.enqueueApplicationDeliveries([item('a', 1)], true, T0);
+      expect(await store.claimApplicationDeliveries(new Date(T0.getTime() + MINUTE), 10, MINUTE)).toEqual([]);
+      expect(await rows()).toEqual([['a', 1, 'sent', 0]]);
+    });
+
+    it('claims due rows once, counts the attempt and holds them for the lease', async () => {
+      await store.enqueueApplicationDeliveries([item('a', BIG_USER), item('b', 2), item('c', 3)], false, T0);
+      const claimed = await store.claimApplicationDeliveries(T0, 2, 10 * MINUTE);
+      expect(claimed).toEqual([
+        { id: expect.any(Number) as number, applicationId: 'a', recipient: BIG_USER, attempts: 1 },
+        { id: expect.any(Number) as number, applicationId: 'b', recipient: 2, attempts: 1 },
+      ]);
+      expect((await store.claimApplicationDeliveries(T0, 10, 10 * MINUTE)).map((d) => d.applicationId)).toEqual(['c']);
+      expect(await store.claimApplicationDeliveries(new Date(T0.getTime() + 5 * MINUTE), 10, 10 * MINUTE)).toEqual([]);
+      const again = await store.claimApplicationDeliveries(new Date(T0.getTime() + 11 * MINUTE), 10, 10 * MINUTE);
+      expect(again.map((d) => [d.applicationId, d.attempts])).toEqual([['a', 2], ['b', 2], ['c', 2]]);
+    });
+
+    it('never hands one row to two concurrent claims', async () => {
+      await store.enqueueApplicationDeliveries(Array.from({ length: 30 }, (_, i) => item(`app-${i}`, 1)), false, T0);
+      const claims = await Promise.all(Array.from({ length: 5 }, () => store.claimApplicationDeliveries(T0, 30, 10 * MINUTE)));
+      const ids = claims.flat().map((d) => d.id);
+      expect(ids).toHaveLength(30);
+      expect(new Set(ids).size).toBe(30);
+    });
+
+    it('settles and reschedules only a pending row', async () => {
+      await store.enqueueApplicationDeliveries([item('a', 1), item('b', 2)], false, T0);
+      const [first, second] = await store.claimApplicationDeliveries(T0, 10, 10 * MINUTE);
+      const retryAt = new Date(T0.getTime() + MINUTE);
+      await store.retryApplicationDelivery(first!.id, retryAt, 'tg_502', T0);
+      await store.settleApplicationDelivery(second!.id, 'forbidden', 'tg_403', T0);
+      await store.settleApplicationDelivery(second!.id, 'sent', null, T0);
+      expect(await store.claimApplicationDeliveries(new Date(T0.getTime() + 30 * 1000), 10, MINUTE)).toEqual([]);
+      expect((await store.claimApplicationDeliveries(retryAt, 10, MINUTE)).map((d) => d.applicationId)).toEqual(['a']);
+      const stored = await prisma.applicationAlertDelivery.findMany({ orderBy: { id: 'asc' } });
+      expect(stored.map((r) => [r.status, r.lastErrorCode])).toEqual([['pending', 'tg_502'], ['forbidden', 'tg_403']]);
+    });
+  });
+
   it('round-trips a knowledge page', async () => {
     const page = {
       id: 'p1',

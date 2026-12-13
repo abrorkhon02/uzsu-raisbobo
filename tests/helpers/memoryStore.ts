@@ -3,9 +3,12 @@ import type { MailWatchState } from '../../src/mail/types';
 import type {
   ActionLogEntry,
   ApplicationCursor,
+  ApplicationDelivery,
+  ApplicationDeliveryStatus,
   DueDeletion,
   KnowledgePage,
   MemberRecord,
+  NewApplicationDelivery,
   NewMemberJoin,
   NewPendingAction,
   PendingAction,
@@ -201,6 +204,66 @@ export class MemoryStore extends MemoryReminderStore implements Store {
 
   setApplicationCursor(cursor: ApplicationCursor): Promise<void> {
     this.applicationCursor = { ...cursor };
+    return Promise.resolve();
+  }
+
+  readonly deliveries: {
+    id: number;
+    applicationId: string;
+    recipient: number;
+    status: ApplicationDeliveryStatus;
+    attempts: number;
+    nextAttemptAt: Date;
+    lastErrorCode: string | null;
+  }[] = [];
+
+  enqueueApplicationDeliveries(items: readonly NewApplicationDelivery[], baseline: boolean, now: Date): Promise<number> {
+    let added = 0;
+    for (const item of items) {
+      if (this.deliveries.some((d) => d.applicationId === item.applicationId && d.recipient === item.recipient)) continue;
+      this.deliveries.push({
+        id: this.deliveries.length + 1,
+        applicationId: item.applicationId,
+        recipient: item.recipient,
+        status: baseline ? 'sent' : 'pending',
+        attempts: 0,
+        nextAttemptAt: now,
+        lastErrorCode: baseline ? 'baseline' : null,
+      });
+      added += 1;
+    }
+    return Promise.resolve(added);
+  }
+
+  claimApplicationDeliveries(now: Date, limit: number, leaseMs: number): Promise<ApplicationDelivery[]> {
+    const due = this.deliveries
+      .filter((d) => d.status === 'pending' && d.nextAttemptAt <= now)
+      .sort((a, b) => a.nextAttemptAt.getTime() - b.nextAttemptAt.getTime() || a.id - b.id)
+      .slice(0, limit);
+    for (const d of due) {
+      d.attempts += 1;
+      d.nextAttemptAt = new Date(now.getTime() + leaseMs);
+    }
+    return Promise.resolve(
+      due.sort((a, b) => a.id - b.id).map((d) => ({ id: d.id, applicationId: d.applicationId, recipient: d.recipient, attempts: d.attempts })),
+    );
+  }
+
+  settleApplicationDelivery(id: number, status: Exclude<ApplicationDeliveryStatus, 'pending'>, errorCode: string | null): Promise<void> {
+    const d = this.deliveries.find((x) => x.id === id && x.status === 'pending');
+    if (d) {
+      d.status = status;
+      d.lastErrorCode = errorCode;
+    }
+    return Promise.resolve();
+  }
+
+  retryApplicationDelivery(id: number, nextAttemptAt: Date, errorCode: string): Promise<void> {
+    const d = this.deliveries.find((x) => x.id === id && x.status === 'pending');
+    if (d) {
+      d.nextAttemptAt = nextAttemptAt;
+      d.lastErrorCode = errorCode;
+    }
     return Promise.resolve();
   }
 

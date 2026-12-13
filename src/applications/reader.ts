@@ -27,6 +27,8 @@ export interface ApplicationReader {
   newest(): Promise<ApplicationRow | null>;
   /** Applications after the position, oldest first, at most `limit`. */
   after(position: ApplicationPosition, limit: number): Promise<ApplicationRow[]>;
+  /** The applications with these ids; an id that no longer exists is simply absent. */
+  byIds(ids: readonly string[]): Promise<ApplicationRow[]>;
 }
 
 const COLUMNS = 'id, reference, branch, team, position, city, "fullName", "hoursPerWeek", "createdAt"';
@@ -35,6 +37,8 @@ export const NEWEST_SQL = `SELECT ${COLUMNS} FROM "ApplicationSubmission" ORDER 
 export const AFTER_SQL =
   `SELECT ${COLUMNS} FROM "ApplicationSubmission" ` +
   `WHERE ("createdAt", id) > (($1::timestamptz AT TIME ZONE 'UTC'), $2) ORDER BY "createdAt" ASC, id ASC LIMIT $3`;
+
+export const BY_IDS_SQL = `SELECT ${COLUMNS} FROM "ApplicationSubmission" WHERE id::text = ANY($1::text[])`;
 
 type Query = <T>(query: string, ...values: unknown[]) => Promise<T>;
 
@@ -59,6 +63,11 @@ export class PrismaApplicationReader implements ApplicationReader {
 
   async after(position: ApplicationPosition, limit: number): Promise<ApplicationRow[]> {
     return this.query<ApplicationRow[]>(AFTER_SQL, position.createdAt, position.id, limit);
+  }
+
+  async byIds(ids: readonly string[]): Promise<ApplicationRow[]> {
+    if (ids.length === 0) return [];
+    return this.query<ApplicationRow[]>(BY_IDS_SQL, [...ids]);
   }
 
   disconnect(): Promise<void> {

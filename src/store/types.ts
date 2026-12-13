@@ -8,6 +8,22 @@ export interface ApplicationCursor {
   lastId: string;
 }
 
+export type ApplicationDeliveryStatus = 'pending' | 'sent' | 'denied' | 'forbidden' | 'failed_permanent';
+
+/** One alert owed to one recipient for one application, claimed for a send. */
+export interface ApplicationDelivery {
+  id: number;
+  applicationId: string;
+  recipient: number;
+  /** Attempts including the claim that returned this row. */
+  attempts: number;
+}
+
+export interface NewApplicationDelivery {
+  applicationId: string;
+  recipient: number;
+}
+
 export type PendingKind = 'set_due_date' | 'set_state' | 'assign' | 'add_comment' | 'create_issue';
 
 /**
@@ -167,6 +183,21 @@ export interface Store extends ReminderStore {
   /** The read position of the application alerts; null before the first run. */
   getApplicationCursor(): Promise<ApplicationCursor | null>;
   setApplicationCursor(cursor: ApplicationCursor): Promise<void>;
+  /**
+   * Records the alerts owed, one row per application and recipient, and ignores a pair that already has a row.
+   * `baseline` writes the rows as already sent (applications that existed before the alerts started).
+   * Returns how many rows were new.
+   */
+  enqueueApplicationDeliveries(items: readonly NewApplicationDelivery[], baseline: boolean, now: Date): Promise<number>;
+  /**
+   * Atomically takes up to `limit` pending rows whose next attempt is due, counts the attempt and pushes
+   * their next attempt `leaseMs` ahead, so an overlapping tick or a crashed one cannot send them twice at once.
+   */
+  claimApplicationDeliveries(now: Date, limit: number, leaseMs: number): Promise<ApplicationDelivery[]>;
+  /** Ends a claimed row; only a row still pending is changed. */
+  settleApplicationDelivery(id: number, status: Exclude<ApplicationDeliveryStatus, 'pending'>, errorCode: string | null, now: Date): Promise<void>;
+  /** Keeps a claimed row pending for a later attempt. */
+  retryApplicationDelivery(id: number, nextAttemptAt: Date, errorCode: string, now: Date): Promise<void>;
   /** The door's row of a member; null when none. */
   findMember(userId: number): Promise<MemberRecord | null>;
   /** A first join or a join that gets the full welcome again: resets done, left and the reminder. */

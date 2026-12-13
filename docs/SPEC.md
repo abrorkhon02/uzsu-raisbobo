@@ -470,21 +470,32 @@ with a reason code (`no_database_url` or `no_routes_file`), or
   holds a column-level grant for exactly these columns.
 - Job: every 5 minutes (`scheduleEvery`, first tick at startup). The cursor
   `(createdAt, id)` is stored in `application_cursors`. The first run records
-  the newest existing application and sends nothing. Each tick reads at most 50
-  rows after the cursor, oldest first.
-- Per application, each routed recipient goes through the one access rule
-  (`Access.status`: `people.json` plus live Superheroes membership). `allowed`
-  receives the message in the private chat, `denied` is skipped, and `unknown`
-  stops the tick before that application with the cursor unmoved, so the next
-  tick retries it. A 403 (the person never started the bot) is counted and not
-  retried. The cursor moves to the application after its sends.
+  the newest existing application and sends nothing; the applications of the
+  lookback window that already exist are recorded as already sent. Each tick
+  reads the applications created in the 10 minutes before the cursor and
+  after, in pages of 50 oldest first, so a row that commits late is still
+  found, and writes one `application_alert_deliveries` row per application and
+  routed recipient (unique on the pair, so a re-read never sends twice). The
+  table holds no applicant data; the text comes from a fresh read of the
+  application.
+- Delivery: due `pending` rows are claimed atomically (`FOR UPDATE SKIP
+  LOCKED`; the claim counts the attempt and holds the row for 10 minutes), so
+  overlapping ticks cannot double-send. Each recipient goes through the one
+  access rule (`Access.status`: `people.json` plus live Superheroes
+  membership). `allowed` receives the message in the private chat and the row
+  becomes `sent`; `denied` and a 403 (the person never started the bot) end as
+  `denied` and `forbidden`. `unknown` and any other send error keep the row
+  `pending` with exponential backoff (1 minute doubling, capped at 1 hour) and
+  block no other delivery; after 12 attempts the row becomes
+  `failed_permanent` and is logged. A send whose outcome is unknown is retried:
+  one duplicate alert is preferred over a lost one.
 - Message, plain text: `New application: <position>, <team>, <branch>`, then
   `<fullName>, <city>, <hours> h/week` (the stored value `3-5 hours` loses its
   trailing `hours`), `Ref <reference>`, and `<VERIFY_ADMIN_BASE_URL>/applications`
   when that variable is set. Fields pass through `singleLine`, the whole text
   through `textBlock`. Nothing else of the application is read.
-- Logs carry counts and the reference of a failed send; never a name or other
-  applicant field. The model is never called.
+- Logs carry counts, the reference and an error code of a failed send; never a
+  name or other applicant field. The model is never called.
 
 ## Reminders, notices and boards (the Deadline Goose takeover)
 

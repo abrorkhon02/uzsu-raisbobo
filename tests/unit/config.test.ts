@@ -179,6 +179,28 @@ describe('morning brief configuration', () => {
     }
   });
 
+  it('accepts a plain https admin URL and rejects every other form, never echoing the value', () => {
+    expect(parseEnv({ ...VALID, VERIFY_ADMIN_BASE_URL: 'https://verify.example.org/admin' }).VERIFY_ADMIN_BASE_URL).toBe('https://verify.example.org/admin');
+    for (const bad of [
+      'http://verify.example.org',
+      'https://user:secret@verify.example.org',
+      'https://verify.example.org/?token=secret',
+      'https://verify.example.org/#secret',
+      'https://verify.example.org?',
+      'https://verify.example.org/a b',
+      'ftp://verify.example.org',
+      'not a url',
+    ]) {
+      let message = '';
+      try {
+        parseEnv({ ...VALID, VERIFY_ADMIN_BASE_URL: bad });
+      } catch (error) {
+        message = (error as Error).message;
+      }
+      expect(message).toBe('invalid environment: VERIFY_ADMIN_BASE_URL: must be an https:// URL without credentials, query or fragment');
+    }
+  });
+
   it('reads GitHub repositories only when both variables are set', () => {
     const env = parseEnv({
       ...VALID,

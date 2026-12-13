@@ -55,4 +55,11 @@ describe('PrismaApplicationReader on the real column types', () => {
     expect(limited.map((r) => r.id)).toEqual(['a', 'b']);
     expect(await reader.after({ createdAt: new Date('2026-12-07T09:02:00.000Z'), id: 'c' }, 50)).toEqual([]);
   });
+
+  it('reads applications by id with only the selected columns, leaving out unknown ids', async () => {
+    const found = await reader.byIds(['c', 'a', 'missing']);
+    expect(found.map((r) => r.id).sort()).toEqual(['a', 'c']);
+    expect(Object.keys(found[0]!).sort()).toEqual(['branch', 'city', 'createdAt', 'fullName', 'hoursPerWeek', 'id', 'position', 'reference', 'team']);
+    expect(await reader.byIds([])).toEqual([]);
+  });
 });

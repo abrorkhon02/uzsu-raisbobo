@@ -202,7 +202,7 @@ VERIFY_DATABASE_URL=postgresql://raisbobo_reader:<password>@127.0.0.1:5432/<veri
 VERIFY_ADMIN_BASE_URL=https://verify.studentsunion.uz
 ```
 
-`VERIFY_ADMIN_BASE_URL` is optional; with it, each alert ends with `<base>/applications`, the admin applications list, where the reference can be searched. Restart the bot (`pm2 restart uzsu-raisbobo`). The first run records the newest existing application and sends nothing; only applications created afterwards alert. A malformed routes file or a recipient missing from `people.json` stops the start with the entry index and the rule, never a value.
+`VERIFY_ADMIN_BASE_URL` is optional and must be an https URL without credentials, query or fragment; with it, each alert ends with `<base>/applications`, the admin applications list, where the reference can be searched. Delivery state lives in the bot's own table `application_alert_deliveries` (created by `prisma migrate deploy`): a failed send is retried with backoff for about 8 hours, then logged as `application_alert_gave_up` and left as `failed_permanent`. Restart the bot (`pm2 restart uzsu-raisbobo`). The first run records the newest existing application and sends nothing; only applications created afterwards alert. A malformed routes file or a recipient missing from `people.json` stops the start with the entry index and the rule, never a value.
 
 ## 2. Release
 
