@@ -318,7 +318,7 @@ export class PrismaStore extends PrismaReminderStore implements Store {
         });
       }
       return true;
-    });
+    }, { maxWait: START_MAX_WAIT_MS, timeout: START_TIMEOUT_MS });
   }
 
   async recordApplicationScan(items: readonly NewApplicationDelivery[], advanceTo: ApplicationCursorPosition | null, now: Date): Promise<number> {
@@ -366,14 +366,14 @@ export class PrismaStore extends PrismaReminderStore implements Store {
   ): Promise<void> {
     await this.prisma.applicationAlertDelivery.updateMany({
       where: { id, leaseToken, status: 'pending' },
-      data: { status, lastErrorCode: errorCode, updatedAt: now },
+      data: { status, lastErrorCode: storedErrorCode(errorCode), updatedAt: now },
     });
   }
 
   async retryApplicationDelivery(id: number, leaseToken: string, nextAttemptAt: Date, errorCode: string, now: Date): Promise<void> {
     await this.prisma.applicationAlertDelivery.updateMany({
       where: { id, leaseToken, status: 'pending' },
-      data: { nextAttemptAt, lastErrorCode: errorCode, updatedAt: now },
+      data: { nextAttemptAt, lastErrorCode: storedErrorCode(errorCode), updatedAt: now },
     });
   }
 
@@ -481,6 +481,14 @@ export class PrismaStore extends PrismaReminderStore implements Store {
 const APPLICATION_CURSOR_KEY = 'verify_applications';
 /** Rows per insert statement, below the bind-parameter limit. */
 const BASELINE_CHUNK = 1000;
+/** The start writes up to 20000 applications times their recipients in one transaction; the default 5 s would roll it back on every retry. */
+const START_TIMEOUT_MS = 120_000;
+const START_MAX_WAIT_MS = 10_000;
+
+/** 'baseline' marks the suppression rows of the start; a send failure never stores it. */
+function storedErrorCode(code: string | null): string | null {
+  return code === 'baseline' ? 'send_error' : code;
+}
 
 function deliveryRow(item: NewApplicationDelivery, now: Date, status: 'pending' | 'sent', lastErrorCode: string | null) {
   return {

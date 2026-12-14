@@ -477,17 +477,17 @@ with a reason code (`no_database_url` or `no_routes_file`), or
   `baseline`); it commits at most once, compare and set on the cursor row, and
   alerts begin with applications that commit after that read. A baseline read of
   more than `APPLICATION_BASELINE_LIMIT` rows (optional env, whole number 1 to
-  100000, default 1000) writes and sends nothing and logs
+  20000, default 1000) writes and sends nothing and logs
   `application_alert_baseline_too_large` on every tick; the operator raises the
   limit and restarts, and the start goes through the same transaction. There is
   no manual start. Each tick reads the applications after the cursor first, then the
   10 minutes before it, in pages of 50 oldest first with a cap of 20 pages per
-  part, so a full lookback window never hides new rows and a row that commits
-  late is still found, and records one `application_alert_deliveries` row per application and
+  part, so a full lookback window never hides new rows, and records one `application_alert_deliveries` row per application and
   routed recipient that has none yet (unique on the pair, so a re-read never sends twice; a
   recipient routed later is alerted once for applications still in the scan range; the page cap
   is accepted: with more than 1000 older rows in the window while fresher rows advance the cursor, a
-  routed-later pair can be excluded and is never alerted). The cursor
+  routed-later pair can be excluded and is never alerted, and a late-committing (backdated)
+  application can be delayed or hidden the same way when more than the cap of earlier rows sit in the lookback window). The cursor
   moves in the same transaction as that tick's rows. The
   table holds no applicant data; the text comes from a fresh read of the
   application.

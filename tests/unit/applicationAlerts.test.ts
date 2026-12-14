@@ -641,6 +641,16 @@ describe('application alerts', () => {
     expect(t.logs.join('')).not.toContain('"code":"baseline"');
   });
 
+  it('keeps the reserved baseline code out of the store when a retry or settle carries it', async () => {
+    const t = setup();
+    await t.store.beginApplicationAlerts({ lastCreatedAt: NOW, lastId: '' }, [], NOW);
+    await t.store.recordApplicationScan([{ applicationId: 'a', recipient: 1 }, { applicationId: 'b', recipient: 1 }], null, NOW);
+    const [a, b] = await t.store.claimApplicationDeliveries(NOW, 10, MINUTE);
+    await t.store.retryApplicationDelivery(a!.id, a!.leaseToken, NOW, 'baseline', NOW);
+    await t.store.settleApplicationDelivery(b!.id, b!.leaseToken, 'failed_permanent', 'baseline', NOW);
+    expect(t.store.deliveries.map((d) => d.lastErrorCode)).toEqual(['send_error', 'send_error']);
+  });
+
   it('lets exactly one of two starts with the same epoch win', async () => {
     const t = setup();
     const epoch = { lastCreatedAt: row(2).createdAt, lastId: row(2).id };

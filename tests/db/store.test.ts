@@ -32,6 +32,19 @@ function action(over: Partial<NewPendingAction> = {}): NewPendingAction {
   };
 }
 
+describe('PrismaStore application alert error codes', () => {
+  it('never stores the reserved baseline code from a retry or a settle', async () => {
+    const e = { lastCreatedAt: new Date('2026-12-07T09:01:02.345Z'), lastId: 'e' };
+    await store.beginApplicationAlerts(e, [], T0);
+    await store.recordApplicationScan([{ applicationId: 'a', recipient: 1 }, { applicationId: 'b', recipient: 1 }], null, T0);
+    const [a, b] = await store.claimApplicationDeliveries(T0, 10, MINUTE);
+    await store.retryApplicationDelivery(a!.id, a!.leaseToken, T0, 'baseline', T0);
+    await store.settleApplicationDelivery(b!.id, b!.leaseToken, 'failed_permanent', 'baseline', T0);
+    const all = await prisma.applicationAlertDelivery.findMany({ orderBy: { id: 'asc' } });
+    expect(all.map((r) => r.lastErrorCode)).toEqual(['send_error', 'send_error']);
+  });
+});
+
 describe('PrismaStore pending actions', () => {
   it('round-trips a pending action with large ids and its JSON payload', async () => {
     const a = action();
@@ -267,6 +280,13 @@ describe('PrismaStore job runs, mail cursors and knowledge pages', () => {
       expect(await store.getApplicationCursor()).toEqual({ ...E1, baselineDone: true });
       expect(await rows()).toEqual([['a', 1, 'sent', 0]]);
     });
+
+    it('starts with 20000 applications times 3 recipients in one call', async () => {
+      const big = Array.from({ length: 20000 }, (_, i) => [1, 2, 3].map((r) => item(`app-${i}`, r))).flat();
+      expect(await store.beginApplicationAlerts(E1, big, T0)).toBe(true);
+      expect(await prisma.applicationAlertDelivery.count()).toBe(60000);
+      expect(await store.getApplicationCursor()).toEqual({ ...E1, baselineDone: true });
+    }, 180_000);
 
     it('writes no cursor when a suppression row fails', async () => {
       await expect(store.beginApplicationAlerts(E1, [item('a', 1), bad], T0)).rejects.toThrow();

@@ -283,7 +283,7 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     const d = this.deliveries.find((x) => x.id === id && x.status === 'pending' && x.leaseToken === leaseToken);
     if (d) {
       d.status = status;
-      d.lastErrorCode = errorCode;
+      d.lastErrorCode = errorCode === 'baseline' ? 'send_error' : errorCode;
     }
     return Promise.resolve();
   }
@@ -292,7 +292,7 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     const d = this.deliveries.find((x) => x.id === id && x.status === 'pending' && x.leaseToken === leaseToken);
     if (d) {
       d.nextAttemptAt = nextAttemptAt;
-      d.lastErrorCode = errorCode;
+      d.lastErrorCode = errorCode === 'baseline' ? 'send_error' : errorCode;
     }
     return Promise.resolve();
   }
