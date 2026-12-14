@@ -481,7 +481,7 @@ export class PrismaStore extends PrismaReminderStore implements Store {
 const APPLICATION_CURSOR_KEY = 'verify_applications';
 /** Rows per insert statement, below the bind-parameter limit. */
 const BASELINE_CHUNK = 1000;
-/** The start writes up to 20000 applications times their recipients in one transaction; the default 5 s would roll it back on every retry. */
+/** The start writes up to 100000 applications times their recipients in one transaction (60000 rows took about 1.4 s locally); the default 5 s would roll a large one back on every retry. */
 const START_TIMEOUT_MS = 120_000;
 const START_MAX_WAIT_MS = 10_000;
 

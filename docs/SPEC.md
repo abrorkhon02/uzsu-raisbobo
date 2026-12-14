@@ -477,7 +477,7 @@ with a reason code (`no_database_url` or `no_routes_file`), or
   `baseline`); it commits at most once, compare and set on the cursor row, and
   alerts begin with applications that commit after that read. A baseline read of
   more than `APPLICATION_BASELINE_LIMIT` rows (optional env, whole number 1 to
-  20000, default 1000) writes and sends nothing and logs
+  100000, default 1000) writes and sends nothing and logs
   `application_alert_baseline_too_large` on every tick; the operator raises the
   limit and restarts, and the start goes through the same transaction. There is
   no manual start. Each tick reads the applications after the cursor first, then the
