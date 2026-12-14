@@ -404,8 +404,9 @@ after any delivery. These rules hold:
   and the cursor passes it (while fewer than 50 uids are owed), and at least one
   owed uid is read, in round-robin order after `owedAfter`. With fewer than 50
   failing uids outstanding every readable uid is delivered once; a summary
-  already accepted by Telegram can be sent again when the cursor write after it
-  fails (same-hour retry).
+  already accepted by Telegram can be sent again whenever the cursor is not
+  durably stored after it, whether the write fails or the process stops before
+  or during the write; the next run repeats it.
 - A run reads at most 100 uids. Owed uids are read first, one connection each;
   fresh uids follow in chunks of 20, a failed chunk read message by message,
   once each. Each stage stops after 6 failed reads or 120 seconds, and a
@@ -413,6 +414,9 @@ after any delivery. These rules hold:
   runs with its own budgets, and an unopened mailbox in the fresh stage ends
   the batch with the progress made so far. The stage timer is monotonic.
   At most 50 uids are owed; beyond that the cursor holds until one is settled.
+  Accepted limit: when the connection for an owed read is refused but fresh mail
+  is read in the same run, the slot finishes and the owed message waits for the
+  next slot.
 - For one `UIDVALIDITY` the cursor never decreases and every owed uid is at or
   below it. A changed `UIDVALIDITY` drops the owed state, and a batch whose
   connection reports another `UIDVALIDITY` is void and writes nothing.

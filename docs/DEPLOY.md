@@ -168,10 +168,13 @@ cd ~/app
 export CHECKPOINT_DISABLE=1   # no Prisma update check
 npm ci                        # also runs prisma generate
 npm run build
+pm2 stop uzsu-raisbobo        # only when the release applies a migration; skip on first install
 npx prisma migrate deploy     # applies prisma/migrations; never migrate dev here
 ```
 
 `npm ci` keeps the dev dependencies, because the build needs TypeScript and `migrate deploy` needs the Prisma CLI.
+
+An upgrade that applies a migration stops the running bot before `npx prisma migrate deploy` and starts it again after the migration succeeded (`pm2 restart uzsu-raisbobo`), because a running older build can write rows back that the migration just reset.
 
 Migrations are additive after the first deployment: the init migration (`20261108120000_init`, tables `pending_actions`, `action_log` and `usage_records`) is never edited once applied, and each later schema change is its own folder under `prisma/migrations`. The second migration, `20261108130000_interrupted_actions`, adds the `interrupted` state and outcome and the `claimed_at` column of `pending_actions`. The third, `20261206120000_job_runs`, adds `job_runs`, the one claim table every scheduled job uses (`brief:<date>`, `knowledge:<date>`, `mail:<date>@<HH>:<LABEL>`). The fourth, `20261206130000_knowledge_pages`, adds `knowledge_pages`, the synced Notion pages behind the search index. The fifth, `20261206140000_mail`, adds `mail_cursors`, the last read position per mailbox. The sixth, `20261213120000_mail_failed_uids`, replaces its stall counter with `failed_uids`, the per-uid count of failed body reads. The seventh, `20261214120000_mail_owed_after`, adds `owed_after`, where the owed round-robin resumes, and resets every cursor's `failed_uids` and `owed_after` (counts written by the earlier rule have another meaning) while keeping the read position. No table holds a message.
 
@@ -186,7 +189,7 @@ pm2 save
 pm2 startup                   # prints one sudo command; run it once
 ```
 
-Later releases, after step 2:
+Later releases, after step 2 (a release that applied a migration stopped the bot before it, so this starts it again once the migration succeeded):
 
 ```sh
 pm2 restart uzsu-raisbobo

@@ -56,8 +56,9 @@ export interface MailRunPlan {
  *    gets an outcome and the cursor passes it (while fewer than MAIL_MAX_OWED
  *    uids are owed), and at least one owed uid is read, in round-robin order. With fewer than MAIL_MAX_OWED failing uids
  *    outstanding every readable uid is delivered once, except that a summary
- *    already accepted by Telegram can be sent again when the cursor write
- *    after it fails (same-hour retry).
+ *    already accepted by Telegram can be sent again whenever the cursor is
+ *    not durably stored after it, whether the write fails or the process
+ *    stops before or during the write; the next run repeats it.
  * I6 (bounds): one run reads at most MAX_WATCH_MESSAGES uids, bounded failed
  *    reads per stage and a bounded time per stage (ImapMailClient.fetchTexts);
  *    `failedUids` never holds more than MAIL_MAX_OWED keys.
