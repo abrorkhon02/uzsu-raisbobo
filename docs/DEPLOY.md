@@ -251,7 +251,22 @@ npx prisma migrate deploy     # applies prisma/migrations; never migrate dev her
 
 An upgrade that applies a migration stops the running bot before `npx prisma migrate deploy` and starts it again after the migration succeeded (`pm2 restart uzsu-raisbobo`), because a running older build can write rows back that the migration just reset.
 
-Migrations are additive after the first deployment: the init migration (`20261108120000_init`, tables `pending_actions`, `action_log` and `usage_records`) is never edited once applied, and each later schema change is its own folder under `prisma/migrations`. The second migration, `20261108130000_interrupted_actions`, adds the `interrupted` state and outcome and the `claimed_at` column of `pending_actions`. The third, `20261206120000_job_runs`, adds `job_runs`, the one claim table every scheduled job uses (`brief:<date>`, `knowledge:<date>`, `mail:<date>@<HH>:<LABEL>`). The fourth, `20261206130000_knowledge_pages`, adds `knowledge_pages`, the synced Notion pages behind the search index. The fifth, `20261206140000_mail`, adds `mail_cursors`, the last read position per mailbox. The sixth, `20261213120000_mail_failed_uids`, replaces its stall counter with `failed_uids`, the per-uid count of failed body reads. The seventh, `20261214120000_mail_owed_after`, adds `owed_after`, where the owed round-robin resumes, and resets every cursor's `failed_uids` and `owed_after` (counts written by the earlier rule have another meaning) while keeping the read position. No table holds a message. The Goose takeover is `20261207140000_goose_takeover`: `reminder_people`, `sent_reminders`, `issue_mutes`, `seen_issues`, `snoozes`, `honks`, `pings` and `department_boards`. They hold Linear titles and links and Telegram message ids, never message text; the once-per-day run guard is the `job_runs` key `reminders:<date>`. The door takeover is `20261207150000_doorman_takeover` (`members` and `scheduled_deletions`), and `20261211120000_door_cleanup_ledger` adds the owner (`user_id`) and the thanks cutoff (`thanks_until`) to `scheduled_deletions`, which makes it the cleanup ledger of the door.
+Every schema change is its own folder under `prisma/migrations`, and a migration file is never edited once applied. Prisma applies them in folder order:
+
+- `20261108120000_init`: `pending_actions`, `action_log` and `usage_records`.
+- `20261108130000_interrupted_actions`: the `interrupted` state and outcome and the `claimed_at` column of `pending_actions`.
+- `20261206120000_job_runs`: `job_runs`, the one claim table every scheduled job uses (`brief:<date>`, `knowledge:<date>`, `mail:<date>@<HH>:<LABEL>`, `reminders:<date>`).
+- `20261206130000_knowledge_pages`: `knowledge_pages`, the synced Notion pages behind the search index.
+- `20261206140000_mail`: `mail_cursors`, the last read position per mailbox.
+- `20261207120000_application_cursor`: `application_cursors`, the position of the application scan.
+- `20261207140000_goose_takeover`: `reminder_people`, `sent_reminders`, `issue_mutes`, `seen_issues`, `snoozes`, `honks`, `pings` and `department_boards`. They hold Linear titles and links and Telegram message ids, never message text.
+- `20261207150000_doorman_takeover`: `members` and `scheduled_deletions`.
+- `20261211120000_door_cleanup_ledger`: the owner (`user_id`) and the thanks cutoff (`thanks_until`) on `scheduled_deletions`, which makes it the cleanup ledger of the door.
+- `20261213120000_mail_failed_uids`: drops the `stalled_runs` counter of `mail_cursors` and adds `failed_uids`, the per-uid count of failed body reads. This is the one migration that removes a column.
+- `20261213130000_application_alert_deliveries`: `application_alert_deliveries`, one row per application and recipient, and `baseline_done` on `application_cursors`.
+- `20261214120000_mail_owed_after`: `owed_after`, where the owed round-robin resumes; it resets every cursor's `failed_uids` and `owed_after` (counts written by the earlier rule have another meaning) while keeping the read position.
+
+No table holds a message.
 
 ## 3. Start and update with PM2
 
