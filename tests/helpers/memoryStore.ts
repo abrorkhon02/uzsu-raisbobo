@@ -4,6 +4,7 @@ import type { MailWatchState } from '../../src/mail/types';
 import type {
   ActionLogEntry,
   ApplicationCursor,
+  ApplicationCursorPosition,
   ApplicationDelivery,
   ApplicationDeliveryStatus,
   DueDeletion,
@@ -203,9 +204,33 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     return Promise.resolve(this.applicationCursor ? { ...this.applicationCursor } : null);
   }
 
-  setApplicationCursor(cursor: ApplicationCursor): Promise<void> {
-    this.applicationCursor = { ...cursor };
-    return Promise.resolve();
+  private failures = new Set<string>();
+
+  /** The next call of the method rejects once with 'db down', before changing anything. */
+  failNext(method: 'beginApplicationAlerts' | 'recordApplicationScan'): void {
+    this.failures.add(method);
+  }
+
+  private tripped(method: string): boolean {
+    return this.failures.delete(method);
+  }
+
+  beginApplicationAlerts(epoch: ApplicationCursorPosition, suppressed: readonly NewApplicationDelivery[], now: Date): Promise<boolean> {
+    if (this.tripped('beginApplicationAlerts')) return Promise.reject(new Error('db down'));
+    const current = this.applicationCursor;
+    if (current !== null && (current.baselineDone || current.lastCreatedAt.getTime() !== epoch.lastCreatedAt.getTime() || current.lastId !== epoch.lastId)) {
+      return Promise.resolve(false);
+    }
+    this.applicationCursor = { lastCreatedAt: epoch.lastCreatedAt, lastId: epoch.lastId, baselineDone: true };
+    this.addDeliveries(suppressed, now, 'sent', 'baseline');
+    return Promise.resolve(true);
+  }
+
+  recordApplicationScan(items: readonly NewApplicationDelivery[], advanceTo: ApplicationCursorPosition | null, now: Date): Promise<number> {
+    if (this.tripped('recordApplicationScan')) return Promise.reject(new Error('db down'));
+    if (this.applicationCursor?.baselineDone !== true) return Promise.reject(new Error('application alerts not started'));
+    if (advanceTo !== null) this.applicationCursor = { lastCreatedAt: advanceTo.lastCreatedAt, lastId: advanceTo.lastId, baselineDone: true };
+    return Promise.resolve(this.addDeliveries(items, now, 'pending', null));
   }
 
   readonly deliveries: {
@@ -219,7 +244,7 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     leaseToken: string | null;
   }[] = [];
 
-  enqueueApplicationDeliveries(items: readonly NewApplicationDelivery[], baseline: boolean, now: Date): Promise<number> {
+  private addDeliveries(items: readonly NewApplicationDelivery[], now: Date, status: ApplicationDeliveryStatus, lastErrorCode: string | null): number {
     let added = 0;
     for (const item of items) {
       if (this.deliveries.some((d) => d.applicationId === item.applicationId && d.recipient === item.recipient)) continue;
@@ -227,15 +252,15 @@ export class MemoryStore extends MemoryReminderStore implements Store {
         id: this.deliveries.length + 1,
         applicationId: item.applicationId,
         recipient: item.recipient,
-        status: baseline ? 'sent' : 'pending',
+        status,
         attempts: 0,
         nextAttemptAt: now,
-        lastErrorCode: baseline ? 'baseline' : null,
+        lastErrorCode,
         leaseToken: null,
       });
       added += 1;
     }
-    return Promise.resolve(added);
+    return added;
   }
 
   claimApplicationDeliveries(now: Date, limit: number, leaseMs: number): Promise<ApplicationDelivery[]> {

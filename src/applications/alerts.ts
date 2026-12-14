@@ -1,7 +1,7 @@
 import type { AccessStatus } from '../access';
 import type { Clock } from '../clock';
 import type { Logger } from '../logger';
-import type { ApplicationCursor, ApplicationDelivery, Store } from '../store/types';
+import type { ApplicationCursor, ApplicationCursorPosition, ApplicationDelivery, Store } from '../store/types';
 import { singleLine, textBlock } from '../text';
 import type { ApplicationPosition, ApplicationReader, ApplicationRow } from './reader';
 import { recipientsFor, type ApplicationRoute } from './routes';
@@ -15,7 +15,8 @@ import { branchLabel, teamLabel } from './taxonomy';
 // and recipient; a pair that has a row is never recorded twice. Delivering:
 // due delivery rows are claimed atomically, sent and marked, so a failed or
 // interrupted send is retried later and one slow recipient blocks nobody.
-// The delivery table holds no applicant data; the text is built from a fresh
+// The start is one read and one transaction that sets the cursor and records
+// the suppression rows together; nothing else writes either. The delivery table holds no applicant data; the text is built from a fresh
 // read of the application. Logs carry counts, the reference and error codes
 // only; the model is never called.
 
@@ -27,6 +28,8 @@ export const APPLICATION_BATCH = 50;
 export const APPLICATION_MAX_PAGES = 20;
 /** A row that commits later than this after its creation time can be missed. */
 export const APPLICATION_LOOKBACK_MS = 10 * 60 * 1000;
+/** The most applications one baseline read may return; a larger one is refused. */
+export const APPLICATION_BASELINE_LIMIT = APPLICATION_BATCH * APPLICATION_MAX_PAGES;
 /** The deliveries claimed per round. */
 export const DELIVERY_BATCH = 100;
 /** A claim holds its rows this long; a crashed tick's rows come back after it. */
@@ -41,8 +44,8 @@ export interface ApplicationAlertOptions {
   store: Pick<
     Store,
     | 'getApplicationCursor'
-    | 'setApplicationCursor'
-    | 'enqueueApplicationDeliveries'
+    | 'beginApplicationAlerts'
+    | 'recordApplicationScan'
     | 'claimApplicationDeliveries'
     | 'settleApplicationDelivery'
     | 'retryApplicationDelivery'
@@ -140,71 +143,88 @@ async function readPages(reader: ApplicationReader, from: ApplicationPosition, u
   return rows;
 }
 
+const windowStart = (position: ApplicationCursorPosition): ApplicationPosition => ({
+  createdAt: new Date(position.lastCreatedAt.getTime() - APPLICATION_LOOKBACK_MS),
+  id: '',
+});
+
 /**
  * The applications after the cursor come first, so a long lookback window can never use up the page cap
  * before the new rows are reached; then the lookback window (rows at or before the cursor), oldest first.
  */
-async function readRows(reader: ApplicationReader, cursor: ApplicationCursor): Promise<{ fresh: ApplicationRow[]; window: ApplicationRow[] }> {
+async function readRows(reader: ApplicationReader, cursor: ApplicationCursorPosition): Promise<{ fresh: ApplicationRow[]; window: ApplicationRow[] }> {
   const fresh = await readPages(reader, { createdAt: cursor.lastCreatedAt, id: cursor.lastId });
-  const window = await readPages(reader, { createdAt: new Date(cursor.lastCreatedAt.getTime() - APPLICATION_LOOKBACK_MS), id: '' }, (row) => isAfter(row, cursor));
+  const window = await readPages(reader, windowStart(cursor), (row) => isAfter(row, cursor));
   return { fresh, window };
 }
 
-function isAfter(row: ApplicationRow, cursor: ApplicationCursor): boolean {
+function isAfter(row: ApplicationRow, cursor: ApplicationCursorPosition): boolean {
   const t = row.createdAt.getTime();
   const c = cursor.lastCreatedAt.getTime();
   return t > c || (t === c && row.id > cursor.lastId);
 }
 
 /**
- * One tick. The first run records the newest existing application as the cursor; the same holds for the
- * first tick after an upgrade from a version without the delivery table (a cursor whose baselineDone is
- * false): the applications at or before the cursor are recorded as already sent, only later ones are alerted.
- * Every tick then reads new applications into delivery rows, moves the cursor, and delivers whatever is due.
+ * One tick. The decision "baseline or scan" comes from the stored cursor row alone. Without a finished
+ * baseline the tick starts the alerts (one read, one transaction); a refused or lost start ends the tick and
+ * the next one reads the state again. Then the tick scans, records and delivers.
  */
 export async function runApplicationAlertsTick(options: ApplicationAlertOptions): Promise<void> {
-  const { reader, store, logger } = options;
+  const { store, logger } = options;
   const counts: Counts = { rows: 0, queued: 0, unrouted: 0, sent: 0, denied: 0, forbidden: 0, retried: 0, gaveUp: 0 };
-  let cursor = await store.getApplicationCursor();
-  let first = false;
-  let baseline: boolean;
-  if (cursor === null) {
-    const newest = await reader.newest();
-    if (newest === null) {
-      await store.setApplicationCursor({ lastCreatedAt: options.clock(), lastId: '', baselineDone: true });
-      logger.info({ event: 'application_alerts_started', existing: false }, 'application alerts started');
-      return;
-    }
-    cursor = { lastCreatedAt: newest.createdAt, lastId: newest.id, baselineDone: false };
-    first = true;
-    baseline = true;
-  } else {
-    baseline = !cursor.baselineDone;
-  }
-
-  const { fresh, window } = await readRows(reader, cursor);
-  await enqueue(options, window, baseline, counts, false);
-  await enqueue(options, fresh, false, counts, true);
-  const newest = fresh.at(-1);
-  if (newest !== undefined) await store.setApplicationCursor({ lastCreatedAt: newest.createdAt, lastId: newest.id, baselineDone: true });
-  else if (baseline) await store.setApplicationCursor({ ...cursor, baselineDone: true });
-  if (first) logger.info({ event: 'application_alerts_started', existing: true }, 'application alerts started');
+  const stored = await store.getApplicationCursor();
+  const cursor = stored?.baselineDone === true ? stored : await startAlerts(options, stored);
+  if (cursor === null) return;
+  await scan(options, cursor, counts);
   await deliver(options, counts);
   if (counts.queued > 0 || counts.unrouted > 0 || counts.sent + counts.denied + counts.forbidden + counts.retried + counts.gaveUp > 0) {
     logger.info({ event: 'application_alerts', ...counts }, 'application alerts handled');
   }
 }
 
-/** Records the deliveries of the rows; `fresh` rows are the ones after the cursor and are counted. */
-async function enqueue(options: ApplicationAlertOptions, rows: readonly ApplicationRow[], baseline: boolean, counts: Counts, fresh: boolean): Promise<void> {
-  const items = rows.flatMap((row) => {
-    const recipients = recipientsFor(options.routes, row.branch, row.team);
-    if (recipients.length === 0 && fresh) counts.unrouted += 1;
-    return recipients.map((recipient) => ({ applicationId: row.id, recipient }));
-  });
-  const queued = await options.store.enqueueApplicationDeliveries(items, baseline, options.clock());
-  if (!baseline) counts.queued += queued;
-  if (fresh) counts.rows += rows.length;
+/**
+ * The one baseline. Reads once (the newest application with its lookback window on a first run, or the window
+ * of the stored cursor on an upgrade), suppresses the routed pairs at or before the epoch and commits them with
+ * the cursor. Null when refused (too many rows) or when another tick committed first.
+ */
+async function startAlerts(options: ApplicationAlertOptions, stored: ApplicationCursor | null): Promise<ApplicationCursorPosition | null> {
+  const { reader, store, logger } = options;
+  const read =
+    stored === null
+      ? await reader.newestWindow(APPLICATION_LOOKBACK_MS, APPLICATION_BASELINE_LIMIT + 1)
+      : await reader.after(windowStart(stored), APPLICATION_BASELINE_LIMIT + 1);
+  if (read.length > APPLICATION_BASELINE_LIMIT) {
+    logger.error({ event: 'application_alert_baseline_too_large', limit: APPLICATION_BASELINE_LIMIT }, 'application alert baseline refused: too many applications');
+    return null;
+  }
+  const last = read.at(-1);
+  const epoch: ApplicationCursorPosition =
+    stored !== null
+      ? { lastCreatedAt: stored.lastCreatedAt, lastId: stored.lastId }
+      : last !== undefined
+        ? { lastCreatedAt: last.createdAt, lastId: last.id }
+        : { lastCreatedAt: options.clock(), lastId: '' };
+  const suppressed = read
+    .filter((row) => !isAfter(row, epoch))
+    .flatMap((row) => recipientsFor(options.routes, row.branch, row.team).map((recipient) => ({ applicationId: row.id, recipient })));
+  if (!(await store.beginApplicationAlerts(epoch, suppressed, options.clock()))) return null;
+  logger.info({ event: 'application_alerts_started', existing: stored !== null || last !== undefined, suppressed: suppressed.length }, 'application alerts started');
+  return epoch;
+}
+
+/** Reads the scan range and records its pairs and the cursor move in one write. */
+async function scan(options: ApplicationAlertOptions, cursor: ApplicationCursorPosition, counts: Counts): Promise<void> {
+  const { fresh, window } = await readRows(options.reader, cursor);
+  const pairsOf = (rows: readonly ApplicationRow[], countUnrouted: boolean) =>
+    rows.flatMap((row) => {
+      const recipients = recipientsFor(options.routes, row.branch, row.team);
+      if (recipients.length === 0 && countUnrouted) counts.unrouted += 1;
+      return recipients.map((recipient) => ({ applicationId: row.id, recipient }));
+    });
+  const items = [...pairsOf(window, false), ...pairsOf(fresh, true)];
+  const newest = fresh.at(-1);
+  counts.rows += fresh.length;
+  counts.queued += await options.store.recordApplicationScan(items, newest === undefined ? null : { lastCreatedAt: newest.createdAt, lastId: newest.id }, options.clock());
 }
 
 /** Claims due deliveries in rounds until none is due, and sends each one. */

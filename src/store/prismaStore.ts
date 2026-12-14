@@ -6,6 +6,7 @@ import { isUniqueViolation } from './uniqueViolation';
 import type {
   ActionLogEntry,
   ApplicationCursor,
+  ApplicationCursorPosition,
   ApplicationDelivery,
   ApplicationDeliveryStatus,
   DueDeletion,
@@ -300,29 +301,40 @@ export class PrismaStore extends PrismaReminderStore implements Store {
     return row === null ? null : { lastCreatedAt: row.lastCreatedAt, lastId: row.lastId, baselineDone: row.baselineDone };
   }
 
-  async setApplicationCursor(cursor: ApplicationCursor): Promise<void> {
-    await this.prisma.applicationCursor.upsert({
-      where: { key: APPLICATION_CURSOR_KEY },
-      create: { key: APPLICATION_CURSOR_KEY, ...cursor },
-      update: { ...cursor },
+  async beginApplicationAlerts(epoch: ApplicationCursorPosition, suppressed: readonly NewApplicationDelivery[], now: Date): Promise<boolean> {
+    return this.prisma.$transaction(async (tx) => {
+      const claimed = await tx.$executeRaw`
+        INSERT INTO "application_cursors" ("key", "last_created_at", "last_id", "baseline_done")
+        VALUES (${APPLICATION_CURSOR_KEY}, ${epoch.lastCreatedAt}, ${epoch.lastId}, true)
+        ON CONFLICT ("key") DO UPDATE SET "baseline_done" = true
+        WHERE "application_cursors"."baseline_done" = false
+          AND "application_cursors"."last_created_at" = EXCLUDED."last_created_at"
+          AND "application_cursors"."last_id" = EXCLUDED."last_id"`;
+      if (claimed !== 1) return false;
+      for (let i = 0; i < suppressed.length; i += BASELINE_CHUNK) {
+        await tx.applicationAlertDelivery.createMany({
+          data: suppressed.slice(i, i + BASELINE_CHUNK).map((item) => deliveryRow(item, now, 'sent', 'baseline')),
+          skipDuplicates: true,
+        });
+      }
+      return true;
     });
   }
 
-  async enqueueApplicationDeliveries(items: readonly NewApplicationDelivery[], baseline: boolean, now: Date): Promise<number> {
-    if (items.length === 0) return 0;
-    const result = await this.prisma.applicationAlertDelivery.createMany({
-      data: items.map((item) => ({
-        applicationId: item.applicationId,
-        recipient: BigInt(item.recipient),
-        status: baseline ? 'sent' : 'pending',
-        lastErrorCode: baseline ? 'baseline' : null,
-        nextAttemptAt: now,
-        createdAt: now,
-        updatedAt: now,
-      })),
-      skipDuplicates: true,
+  async recordApplicationScan(items: readonly NewApplicationDelivery[], advanceTo: ApplicationCursorPosition | null, now: Date): Promise<number> {
+    return this.prisma.$transaction(async (tx) => {
+      const state = await tx.applicationCursor.findUnique({ where: { key: APPLICATION_CURSOR_KEY } });
+      if (state?.baselineDone !== true) throw new Error('application alerts not started');
+      if (advanceTo !== null) {
+        await tx.applicationCursor.update({ where: { key: APPLICATION_CURSOR_KEY }, data: { lastCreatedAt: advanceTo.lastCreatedAt, lastId: advanceTo.lastId } });
+      }
+      if (items.length === 0) return 0;
+      const result = await tx.applicationAlertDelivery.createMany({
+        data: items.map((item) => deliveryRow(item, now, 'pending', null)),
+        skipDuplicates: true,
+      });
+      return result.count;
     });
-    return result.count;
   }
 
   async claimApplicationDeliveries(now: Date, limit: number, leaseMs: number): Promise<ApplicationDelivery[]> {
@@ -467,4 +479,18 @@ export class PrismaStore extends PrismaReminderStore implements Store {
 }
 
 const APPLICATION_CURSOR_KEY = 'verify_applications';
+/** Rows per insert statement, below the bind-parameter limit. */
+const BASELINE_CHUNK = 1000;
+
+function deliveryRow(item: NewApplicationDelivery, now: Date, status: 'pending' | 'sent', lastErrorCode: string | null) {
+  return {
+    applicationId: item.applicationId,
+    recipient: BigInt(item.recipient),
+    status,
+    lastErrorCode,
+    nextAttemptAt: now,
+    createdAt: now,
+    updatedAt: now,
+  };
+}
 

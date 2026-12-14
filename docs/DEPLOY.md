@@ -202,7 +202,14 @@ VERIFY_DATABASE_URL=postgresql://raisbobo_reader:<password>@127.0.0.1:5432/<veri
 VERIFY_ADMIN_BASE_URL=https://verify.studentsunion.uz
 ```
 
-`VERIFY_ADMIN_BASE_URL` is optional and must be an https URL without credentials, query or fragment; with it, each alert ends with `<base>/applications`, the admin applications list, where the reference can be searched. Delivery state lives in the bot's own table `application_alert_deliveries` (created by `prisma migrate deploy`): a failed send is retried with backoff for about 8 hours, then logged as `application_alert_gave_up` and left as `failed_permanent`. Restart the bot (`pm2 restart uzsu-raisbobo`). The first run records the newest existing application and sends nothing; only applications created afterwards alert. A malformed routes file or a recipient missing from `people.json` stops the start with the entry index and the rule, never a value.
+`VERIFY_ADMIN_BASE_URL` is optional and must be an https URL without credentials, query or fragment; with it, each alert ends with `<base>/applications`, the admin applications list, where the reference can be searched. Delivery state lives in the bot's own table `application_alert_deliveries` (created by `prisma migrate deploy`): a failed send is retried with backoff for about 8 hours, then logged as `application_alert_gave_up` and left as `failed_permanent`. Restart the bot (`pm2 restart uzsu-raisbobo`). The start is one read of the Verify database plus one transaction in the bot's database that stores the cursor and records the applications read (the newest one and those up to 10 minutes before it, for routed recipients) as already sent; alerts begin with applications that commit after that read. A failed start leaves nothing behind and is retried on the next tick. Afterwards each tick alerts every routed recipient that has no delivery row yet for an application in the scan range (the applications after the cursor and those up to 10 minutes before it), so a recipient routed later is alerted once for applications still in that range, and never for older ones. A start that would suppress more than 1000 applications is refused: nothing is written or sent and `application_alert_baseline_too_large` is logged on every tick. To start the alerts by hand from now on, run in the bot's database:
+
+```sql
+INSERT INTO application_cursors ("key", last_created_at, last_id, baseline_done)
+VALUES ('verify_applications', now(), '', true)
+ON CONFLICT ("key") DO UPDATE SET last_created_at = now(), last_id = '', baseline_done = true;
+```
+ A malformed routes file or a recipient missing from `people.json` stops the start with the entry index and the rule, never a value.
 
 ## 2. Release
 

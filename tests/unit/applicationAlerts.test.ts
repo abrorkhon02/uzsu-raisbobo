@@ -1,8 +1,8 @@
 import { Writable } from 'node:stream';
 import { describe, expect, it } from 'vitest';
 import type { AccessStatus } from '../../src/access';
-import { APPLICATION_BATCH, APPLICATION_LOOKBACK_MS, APPLICATION_MAX_PAGES, DELIVERY_MAX_ATTEMPTS, applicationAlertText, runApplicationAlertsTick } from '../../src/applications/alerts';
-import { AFTER_SQL, BY_IDS_SQL, NEWEST_SQL, type ApplicationPosition, type ApplicationReader, type ApplicationRow } from '../../src/applications/reader';
+import { APPLICATION_BASELINE_LIMIT, APPLICATION_BATCH, APPLICATION_LOOKBACK_MS, APPLICATION_MAX_PAGES, DELIVERY_MAX_ATTEMPTS, applicationAlertText, runApplicationAlertsTick } from '../../src/applications/alerts';
+import { AFTER_SQL, BY_IDS_SQL, NEWEST_WINDOW_SQL, type ApplicationPosition, type ApplicationReader, type ApplicationRow } from '../../src/applications/reader';
 import { createLogger } from '../../src/logger';
 import { MemoryStore } from '../helpers/memoryStore';
 
@@ -26,16 +26,26 @@ function row(n: number, over: Partial<ApplicationRow> = {}): ApplicationRow {
   };
 }
 
+const byPosition = (a: ApplicationRow, b: ApplicationRow) => a.createdAt.getTime() - b.createdAt.getTime() || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+
 class FakeReader implements ApplicationReader {
   rows: ApplicationRow[] = [];
   afterCalls: ApplicationPosition[] = [];
+  /** Runs after the baseline read result is computed and before it is returned. */
+  afterBaselineRead?: () => void;
 
   byIds(ids: readonly string[]): Promise<ApplicationRow[]> {
     return Promise.resolve(this.rows.filter((r) => ids.includes(r.id)));
   }
 
-  newest(): Promise<ApplicationRow | null> {
-    return Promise.resolve(this.rows.at(-1) ?? null);
+  newestWindow(lookbackMs: number, limit: number): Promise<ApplicationRow[]> {
+    const newest = Math.max(...this.rows.map((r) => r.createdAt.getTime()));
+    const result = this.rows
+      .filter((r) => r.createdAt.getTime() >= newest - lookbackMs)
+      .sort(byPosition)
+      .slice(0, limit);
+    this.afterBaselineRead?.();
+    return Promise.resolve(result);
   }
 
   after(position: ApplicationPosition, limit: number): Promise<ApplicationRow[]> {
@@ -43,6 +53,7 @@ class FakeReader implements ApplicationReader {
     return Promise.resolve(
       this.rows
         .filter((r) => r.createdAt > position.createdAt || (r.createdAt.getTime() === position.createdAt.getTime() && r.id > position.id))
+        .sort(byPosition)
         .slice(0, limit),
     );
   }
@@ -96,17 +107,27 @@ function setup(options: { statuses?: Record<number, AccessStatus>; leads?: numbe
   return { store, reader, sent, logs, run, statuses, failures, forbid, advance, clock, hooks, routeLeads };
 }
 
+const refs = (t: { sent: { text: string }[] }) => t.sent.map((x) => x.text.split('\n')[2]);
+const codes = (t: { store: MemoryStore }) => t.store.deliveries.map((d) => [d.applicationId, d.status, d.lastErrorCode]);
+const cursorOf = (r: ApplicationRow) => ({ lastCreatedAt: r.createdAt, lastId: r.id, baselineDone: true });
+const upgrade = (t: { store: MemoryStore }, r: ApplicationRow) => {
+  t.store.applicationCursor = { lastCreatedAt: r.createdAt, lastId: r.id, baselineDone: false };
+};
 const LATER = new Date('2026-12-07T10:05:00.000Z');
 
 describe('application alerts', () => {
-  it('sends nothing on the first run and records the newest application', async () => {
+  it('suppresses what the baseline read returned and records the newest as the cursor', async () => {
     const t = setup();
     t.reader.rows = [row(1), row(2)];
     await t.run();
     await t.run();
 
     expect(t.sent).toEqual([]);
-    expect(t.store.applicationCursor).toEqual({ lastCreatedAt: row(2).createdAt, lastId: row(2).id, baselineDone: true });
+    expect(codes(t)).toEqual([
+      [row(1).id, 'sent', 'baseline'],
+      [row(2).id, 'sent', 'baseline'],
+    ]);
+    expect(t.store.applicationCursor).toEqual(cursorOf(row(2)));
   });
 
   it('starts the cursor at the clock when the table is empty, so a later row is alerted', async () => {
@@ -423,46 +444,188 @@ describe('application alerts', () => {
     expect(t.store.deliveries.every((d) => d.lastErrorCode !== 'baseline')).toBe(true);
   });
 
-  it('alerts a row that appears after the newest one during the first-run scan', async () => {
+  it('alerts an application that commits after the baseline read, stamped after the newest', async () => {
     const t = setup();
     t.reader.rows = [row(1), row(2)];
     const racer = row(3, { createdAt: new Date(row(2).createdAt.getTime() + MINUTE) });
-    t.reader.newest = () => {
-      const newest = t.reader.rows.at(-1) ?? null;
-      if (t.reader.rows.length === 2) t.reader.rows.push(racer);
-      return Promise.resolve(newest);
+    t.reader.afterBaselineRead = () => {
+      t.reader.afterBaselineRead = undefined;
+      t.reader.rows.push(racer);
     };
     await t.run();
 
-    expect(t.sent.map((s) => s.text.split('\n')[2])).toEqual(['Ref APP-0003']);
-    expect(t.store.deliveries.map((d) => [d.applicationId, d.status])).toEqual([
-      [row(1).id, 'sent'],
-      [row(2).id, 'sent'],
-      [racer.id, 'sent'],
-    ]);
+    expect(refs(t)).toEqual(['Ref APP-0003']);
     expect(t.store.deliveries.map((d) => d.lastErrorCode)).toEqual(['baseline', 'baseline', null]);
-    expect(t.store.applicationCursor).toEqual({ lastCreatedAt: racer.createdAt, lastId: racer.id, baselineDone: true });
+    expect(t.store.applicationCursor).toEqual(cursorOf(racer));
+  });
+
+  it('alerts an application that commits after the baseline read, stamped before the newest', async () => {
+    const t = setup();
+    t.reader.rows = [row(1), row(2)];
+    const racer = row(3, { createdAt: new Date(row(2).createdAt.getTime() - 30 * 1000) });
+    t.reader.afterBaselineRead = () => {
+      t.reader.afterBaselineRead = undefined;
+      t.reader.rows.push(racer);
+    };
+    await t.run();
+    await t.run();
+
+    expect(refs(t)).toEqual(['Ref APP-0003']);
+    expect(t.store.applicationCursor).toEqual(cursorOf(row(2)));
+  });
+
+  it('suppresses a row exactly the lookback before the newest and leaves an older one alone', async () => {
+    const t = setup();
+    const r2 = row(2);
+    const edge = row(1, { createdAt: new Date(r2.createdAt.getTime() - APPLICATION_LOOKBACK_MS) });
+    const older = row(3, { createdAt: new Date(r2.createdAt.getTime() - APPLICATION_LOOKBACK_MS - 1) });
+    t.reader.rows = [older, edge, r2];
+    await t.run();
+    await t.run();
+
+    expect(t.sent).toEqual([]);
+    expect(codes(t)).toEqual([
+      [edge.id, 'sent', 'baseline'],
+      [r2.id, 'sent', 'baseline'],
+    ]);
+  });
+
+  it('a baseline whose write fails leaves nothing behind', async () => {
+    const t = setup();
+    t.reader.rows = [row(1), row(2), row(3)];
+    upgrade(t, row(3));
+    t.store.failNext('beginApplicationAlerts');
+    await expect(t.run()).rejects.toThrow('db down');
+    expect(codes(t)).toEqual([]);
+    expect(t.store.applicationCursor?.baselineDone).toBe(false);
+    expect(t.sent).toEqual([]);
+
+    await t.run();
+    expect(codes(t)).toEqual([
+      [row(1).id, 'sent', 'baseline'],
+      [row(2).id, 'sent', 'baseline'],
+      [row(3).id, 'sent', 'baseline'],
+    ]);
+    expect(t.store.applicationCursor?.baselineDone).toBe(true);
+    expect(t.sent).toEqual([]);
+  });
+
+  it('never baselines again once the baseline committed, even when the next write fails', async () => {
+    const t = setup();
+    const r4 = row(4, { createdAt: new Date(row(3).createdAt.getTime() + MINUTE) });
+    t.reader.rows = [row(1), row(2), row(3), r4];
+    upgrade(t, row(3));
+    t.store.failNext('recordApplicationScan');
+    await expect(t.run()).rejects.toThrow('db down');
+    expect(codes(t)).toEqual([
+      [row(1).id, 'sent', 'baseline'],
+      [row(2).id, 'sent', 'baseline'],
+      [row(3).id, 'sent', 'baseline'],
+    ]);
+    expect(t.store.applicationCursor).toEqual(cursorOf(row(3)));
+    expect(t.sent).toEqual([]);
+
+    const late = row(5, { createdAt: new Date(row(3).createdAt.getTime() - 30 * 1000) });
+    t.reader.rows.push(late);
+    await t.run();
+    expect(refs(t).sort()).toEqual(['Ref APP-0004', 'Ref APP-0005']);
+    expect(codes(t).filter((c) => c[2] !== 'baseline').sort()).toEqual([
+      [r4.id, 'sent', null],
+      [late.id, 'sent', null],
+    ]);
+    await t.run();
+    expect(t.sent).toHaveLength(2);
+  });
+
+  it('refuses a baseline larger than the limit', async () => {
+    const base = row(1).createdAt.getTime();
+    const many = (n: number) =>
+      Array.from({ length: n }, (_, i) => row(1, { id: `old-${String(i).padStart(5, '0')}`, createdAt: new Date(base - (n - 1 - i) * 10) }));
+
+    const a = setup();
+    a.reader.rows = many(APPLICATION_BASELINE_LIMIT + 1);
+    const last = a.reader.rows.at(-1)!;
+    upgrade(a, last);
+    await a.run();
+    expect(a.sent).toEqual([]);
+    expect(codes(a)).toEqual([]);
+    expect(a.store.applicationCursor?.baselineDone).toBe(false);
+    expect(a.logs.join('')).toContain('application_alert_baseline_too_large');
+
+    const b = setup();
+    b.reader.rows = many(APPLICATION_BASELINE_LIMIT + 1);
+    await b.run();
+    expect(b.store.applicationCursor).toBeNull();
+    expect(codes(b)).toEqual([]);
+
+    const c = setup();
+    c.reader.rows = many(APPLICATION_BASELINE_LIMIT);
+    await c.run();
+    await c.run();
+    expect(codes(c)).toHaveLength(APPLICATION_BASELINE_LIMIT);
+    expect(codes(c).every((x) => x[1] === 'sent' && x[2] === 'baseline')).toBe(true);
+    expect(c.sent).toEqual([]);
+  });
+
+  it('owes a recipient routed later the applications still in the scan range, and nothing outside it', async () => {
+    const a = setup({ leads: [] });
+    a.reader.rows = [row(1)];
+    await a.run();
+    a.routeLeads.current = [LEAD];
+    await a.run();
+    await a.run();
+    expect(refs(a)).toEqual(['Ref APP-0001']);
+
+    const b = setup({ leads: [] });
+    b.reader.rows = [row(1)];
+    await b.run();
+    const r2 = row(2, { createdAt: new Date(row(1).createdAt.getTime() + APPLICATION_LOOKBACK_MS + MINUTE) });
+    b.reader.rows.push(r2);
+    await b.run();
+    b.routeLeads.current = [LEAD];
+    await b.run();
+    await b.run();
+    expect(refs(b)).toEqual(['Ref APP-0002']);
+
+    const c = setup({ leads: [LEAD] });
+    c.reader.rows = [row(1)];
+    await c.run();
+    c.routeLeads.current = [LEAD, LEAD_B];
+    await c.run();
+    await c.run();
+    expect(c.sent).toHaveLength(1);
+    expect(c.sent[0]!.chatId).toBe(LEAD_B);
+    expect(refs(c)).toEqual(['Ref APP-0001']);
+  });
+
+  it('two overlapping first ticks baseline once', async () => {
+    const t = setup();
+    t.reader.rows = [row(1)];
+    await Promise.all([t.run(), t.run()]);
+    expect(codes(t)).toEqual([[row(1).id, 'sent', 'baseline']]);
+    expect(t.sent).toEqual([]);
   });
 
   it('reaches new rows even when the lookback window holds more rows than the page cap', async () => {
     const t = setup();
     const base = row(1).createdAt.getTime();
     const many = APPLICATION_MAX_PAGES * APPLICATION_BATCH + 100;
-    const old = Array.from({ length: many }, (_, i) => row(1, { id: `old-${String(i).padStart(5, '0')}`, createdAt: new Date(base - (many - i) * 10) }));
-    t.reader.rows = [...old, row(1)];
-    await t.run();
-    expect(t.sent).toEqual([]);
+    const old = Array.from({ length: many }, (_, i) =>
+      row(1, { id: `old-${String(i).padStart(5, '0')}`, team: 'finance_cooperation', createdAt: new Date(base - 11_000 + (i * 10_000) / many) }),
+    );
     const fresh = row(2, { createdAt: new Date(base + MINUTE) });
-    t.reader.rows.push(fresh);
+    t.reader.rows = [...old, row(1), fresh];
+    t.store.applicationCursor = cursorOf(row(1));
     await t.run();
 
-    expect(t.sent.map((s) => s.text.split('\n')[2])).toEqual(['Ref APP-0002']);
-    expect(t.store.applicationCursor?.lastId).toBe(fresh.id);
+    expect(refs(t)).toEqual(['Ref APP-0002']);
+    expect(t.store.applicationCursor).toEqual(cursorOf(fresh));
   });
 
   it('ignores a stale settle from an expired claim that a newer claim replaced', async () => {
     const t = setup();
-    await t.store.enqueueApplicationDeliveries([{ applicationId: 'a', recipient: LEAD }], false, NOW);
+    await t.store.beginApplicationAlerts({ lastCreatedAt: NOW, lastId: '' }, [], NOW);
+    await t.store.recordApplicationScan([{ applicationId: 'a', recipient: LEAD }], null, NOW);
     const [stale] = await t.store.claimApplicationDeliveries(NOW, 10, 10 * MINUTE);
     const [current] = await t.store.claimApplicationDeliveries(new Date(NOW.getTime() + 11 * MINUTE), 10, 10 * MINUTE);
     await t.store.settleApplicationDelivery(stale!.id, stale!.leaseToken, 'sent', null, NOW);
@@ -500,7 +663,7 @@ describe('application alerts', () => {
   });
 
   it('selects only the allowed columns', () => {
-    for (const sql of [NEWEST_SQL, AFTER_SQL, BY_IDS_SQL]) {
+    for (const sql of [NEWEST_WINDOW_SQL, AFTER_SQL, BY_IDS_SQL]) {
       expect(sql.startsWith('SELECT id, reference, branch, team, position, city, "fullName", "hoursPerWeek", "createdAt" FROM "ApplicationSubmission"')).toBe(true);
       for (const forbidden of ['email', 'telegramOrPhone', 'whyJoin', 'experience', 'cv', 'portfolio', 'instagram', 'anythingElse', '*']) {
         expect(sql.toLowerCase()).not.toContain(forbidden.toLowerCase());

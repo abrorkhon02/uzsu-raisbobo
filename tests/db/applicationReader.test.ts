@@ -34,18 +34,12 @@ afterAll(async () => {
 });
 
 describe('PrismaApplicationReader on the real column types', () => {
-  it('returns the newest row with only the selected columns', async () => {
-    expect(await reader.newest()).toEqual({
-      id: 'c',
-      reference: 'APP-3',
-      branch: 'germany',
-      team: 'it',
-      position: 'IT Executive',
-      city: 'Berlin',
-      fullName: 'Applicant APP-3',
-      hoursPerWeek: '3–5 hours',
-      createdAt: new Date('2026-12-07T09:02:00.000Z'),
-    });
+  it('reads the newest application and the lookback before it', async () => {
+    expect((await reader.newestWindow(59_877, 50)).map((r) => r.id)).toEqual(['a', 'b', 'c']);
+    expect((await reader.newestWindow(59_876, 50)).map((r) => r.id)).toEqual(['c']);
+    expect((await reader.newestWindow(600_000, 2)).map((r) => r.id)).toEqual(['a', 'b']);
+    const [first] = await reader.newestWindow(600_000, 50);
+    expect(Object.keys(first!).sort()).toEqual(['branch', 'city', 'createdAt', 'fullName', 'hoursPerWeek', 'id', 'position', 'reference', 'team']);
   });
 
   it('pages after a position by (createdAt, id), breaking time ties by id', async () => {
@@ -61,5 +55,10 @@ describe('PrismaApplicationReader on the real column types', () => {
     expect(found.map((r) => r.id).sort()).toEqual(['a', 'c']);
     expect(Object.keys(found[0]!).sort()).toEqual(['branch', 'city', 'createdAt', 'fullName', 'hoursPerWeek', 'id', 'position', 'reference', 'team']);
     expect(await reader.byIds([])).toEqual([]);
+  });
+
+  it('returns nothing on an empty table', async () => {
+    await prisma.$executeRawUnsafe('DELETE FROM "ApplicationSubmission"');
+    expect(await reader.newestWindow(600_000, 50)).toEqual([]);
   });
 });

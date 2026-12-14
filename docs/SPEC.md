@@ -469,16 +469,22 @@ with a reason code (`no_database_url` or `no_routes_file`), or
   `city`, `fullName`, `hoursPerWeek` and `createdAt`, nothing else. The role
   holds a column-level grant for exactly these columns.
 - Job: every 5 minutes (`scheduleEvery`, first tick at startup). The cursor
-  `(createdAt, id)` is stored in `application_cursors`. The first run records
-  the newest existing application; the applications at or before it (the
-  lookback window) are recorded as already sent, and a row that appears after
-  it during that scan is alerted. The same baseline applies to the first tick
-  after an upgrade from the cursor-only version (a cursor and no delivery
-  row). Each tick reads the applications after the cursor first, then the
+  `(createdAt, id)` is stored in `application_cursors`. The start is one
+  read of the Verify table (the newest application and those up to 10 minutes
+  before it, or the cursor's window on an upgrade from the cursor-only version)
+  and one transaction that stores the cursor with `baseline_done` and writes the
+  suppression rows (routed pairs at or before the cursor, status `sent`, code
+  `baseline`); it commits at most once, compare and set on the cursor row, and
+  alerts begin with applications that commit after that read. A baseline read of
+  more than 1000 rows writes and sends nothing and logs
+  `application_alert_baseline_too_large`; the operator starts alerts by hand
+  (`docs/DEPLOY.md`). Each tick reads the applications after the cursor first, then the
   10 minutes before it, in pages of 50 oldest first with a cap of 20 pages per
   part, so a full lookback window never hides new rows and a row that commits
-  late is still found, and writes one `application_alert_deliveries` row per application and
-  routed recipient (unique on the pair, so a re-read never sends twice). The
+  late is still found, and records one `application_alert_deliveries` row per application and
+  routed recipient that has none yet (unique on the pair, so a re-read never sends twice; a
+  recipient routed later is alerted once for applications still in the scan range). The cursor
+  moves in the same transaction as that tick's rows. The
   table holds no applicant data; the text comes from a fresh read of the
   application.
 - Delivery: due `pending` rows are claimed atomically (`FOR UPDATE SKIP

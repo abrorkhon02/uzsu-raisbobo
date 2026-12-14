@@ -23,8 +23,8 @@ export interface ApplicationPosition {
 }
 
 export interface ApplicationReader {
-  /** The newest application, or null when the table is empty. */
-  newest(): Promise<ApplicationRow | null>;
+  /** The newest application and those created up to `lookbackMs` before it, oldest first; [] on an empty table. */
+  newestWindow(lookbackMs: number, limit: number): Promise<ApplicationRow[]>;
   /** Applications after the position, oldest first, at most `limit`. */
   after(position: ApplicationPosition, limit: number): Promise<ApplicationRow[]>;
   /** The applications with these ids; an id that no longer exists is simply absent. */
@@ -33,7 +33,10 @@ export interface ApplicationReader {
 
 const COLUMNS = 'id, reference, branch, team, position, city, "fullName", "hoursPerWeek", "createdAt"';
 
-export const NEWEST_SQL = `SELECT ${COLUMNS} FROM "ApplicationSubmission" ORDER BY "createdAt" DESC, id DESC LIMIT 1`;
+export const NEWEST_WINDOW_SQL =
+  `SELECT ${COLUMNS} FROM "ApplicationSubmission" ` +
+  `WHERE "createdAt" >= (SELECT max("createdAt") FROM "ApplicationSubmission") - make_interval(secs => ($1::bigint)::double precision / 1000) ` +
+  `ORDER BY "createdAt" ASC, id ASC LIMIT $2`;
 export const AFTER_SQL =
   `SELECT ${COLUMNS} FROM "ApplicationSubmission" ` +
   `WHERE ("createdAt", id) > (($1::timestamptz AT TIME ZONE 'UTC'), $2) ORDER BY "createdAt" ASC, id ASC LIMIT $3`;
@@ -56,9 +59,8 @@ export class PrismaApplicationReader implements ApplicationReader {
     return new PrismaApplicationReader(new PrismaClient({ datasourceUrl: url, log: [], errorFormat: 'minimal' }));
   }
 
-  async newest(): Promise<ApplicationRow | null> {
-    const rows = await this.query<ApplicationRow[]>(NEWEST_SQL);
-    return rows[0] ?? null;
+  async newestWindow(lookbackMs: number, limit: number): Promise<ApplicationRow[]> {
+    return this.query<ApplicationRow[]>(NEWEST_WINDOW_SQL, lookbackMs, limit);
   }
 
   async after(position: ApplicationPosition, limit: number): Promise<ApplicationRow[]> {

@@ -10,6 +10,8 @@ export interface ApplicationCursor {
   baselineDone: boolean;
 }
 
+export type ApplicationCursorPosition = Pick<ApplicationCursor, 'lastCreatedAt' | 'lastId'>;
+
 export type ApplicationDeliveryStatus = 'pending' | 'sent' | 'denied' | 'forbidden' | 'failed_permanent';
 
 /** One alert owed to one recipient for one application, claimed for a send. */
@@ -186,13 +188,17 @@ export interface Store extends ReminderStore {
   setMailCursor(label: string, state: MailWatchState): Promise<void>;
   /** The read position of the application alerts; null before the first run. */
   getApplicationCursor(): Promise<ApplicationCursor | null>;
-  setApplicationCursor(cursor: ApplicationCursor): Promise<void>;
   /**
-   * Records the alerts owed, one row per application and recipient, and ignores a pair that already has a row.
-   * `baseline` writes the rows as already sent (applications that existed before the alerts started).
-   * Returns how many rows were new.
+   * The one baseline: in one transaction, sets the cursor at `epoch` with baselineDone true and records the
+   * suppression rows as already sent. False, and nothing written, when the baseline was already done or the
+   * stored position differs from `epoch`.
    */
-  enqueueApplicationDeliveries(items: readonly NewApplicationDelivery[], baseline: boolean, now: Date): Promise<number>;
+  beginApplicationAlerts(epoch: ApplicationCursorPosition, suppressed: readonly NewApplicationDelivery[], now: Date): Promise<boolean>;
+  /**
+   * One scan: the cursor move (when given) and the pending rows in one transaction; a pair that already has a row
+   * is ignored. Throws unless the baseline is done. Returns the new row count.
+   */
+  recordApplicationScan(items: readonly NewApplicationDelivery[], advanceTo: ApplicationCursorPosition | null, now: Date): Promise<number>;
   /**
    * Atomically takes up to `limit` pending rows whose next attempt is due, counts the attempt and pushes
    * their next attempt `leaseMs` ahead, so an overlapping tick or a crashed one cannot send them twice at once.

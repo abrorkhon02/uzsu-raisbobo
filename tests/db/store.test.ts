@@ -246,25 +246,84 @@ describe('PrismaStore job runs, mail cursors and knowledge pages', () => {
     expect(await store.getMailCursor('HR')).toBeNull();
   });
 
-  it('round-trips the application cursor and replaces it on update', async () => {
-    expect(await store.getApplicationCursor()).toBeNull();
-    const first = { lastCreatedAt: new Date('2026-12-07T09:01:02.345Z'), lastId: '0b9d4a0e-0000-4000-8000-000000000001', baselineDone: true };
-    await store.setApplicationCursor(first);
-    expect(await store.getApplicationCursor()).toEqual(first);
+  describe('application alert start', () => {
+    const E1 = { lastCreatedAt: new Date('2026-12-07T09:01:02.345Z'), lastId: '0b9d4a0e-0000-4000-8000-000000000001' };
+    const E2 = { lastCreatedAt: new Date('2026-12-07T09:05:00.000Z'), lastId: '0b9d4a0e-0000-4000-8000-000000000002' };
+    const E3 = { lastCreatedAt: new Date('2026-12-07T09:09:00.000Z'), lastId: '0b9d4a0e-0000-4000-8000-000000000003' };
+    const item = (applicationId: string, recipient: number) => ({ applicationId, recipient });
+    const bad = item('x'.repeat(65), 1);
+    const rows = () =>
+      prisma.applicationAlertDelivery.findMany({ orderBy: { id: 'asc' } }).then((all) => all.map((r) => [r.applicationId, Number(r.recipient), r.status, r.attempts]));
 
-    const second = { lastCreatedAt: new Date('2026-12-07T09:05:00.000Z'), lastId: '0b9d4a0e-0000-4000-8000-000000000002', baselineDone: false };
-    await store.setApplicationCursor(second);
-    expect(await store.getApplicationCursor()).toEqual(second);
+    it('begins the alerts once', async () => {
+      expect(await store.getApplicationCursor()).toBeNull();
+      expect(await store.beginApplicationAlerts(E1, [item('a', 1)], T0)).toBe(true);
+      expect(await store.getApplicationCursor()).toEqual({ ...E1, baselineDone: true });
+      expect(await rows()).toEqual([['a', 1, 'sent', 0]]);
+      expect((await prisma.applicationAlertDelivery.findMany()).map((r) => r.lastErrorCode)).toEqual(['baseline']);
+      expect(await store.claimApplicationDeliveries(new Date(T0.getTime() + MINUTE), 10, MINUTE)).toEqual([]);
+
+      expect(await store.beginApplicationAlerts(E2, [item('b', 1)], T0)).toBe(false);
+      expect(await store.getApplicationCursor()).toEqual({ ...E1, baselineDone: true });
+      expect(await rows()).toEqual([['a', 1, 'sent', 0]]);
+    });
+
+    it('writes no cursor when a suppression row fails', async () => {
+      await expect(store.beginApplicationAlerts(E1, [item('a', 1), bad], T0)).rejects.toThrow();
+      expect(await store.getApplicationCursor()).toBeNull();
+      expect(await rows()).toEqual([]);
+    });
+
+    it('flips an upgraded cursor only at its own position', async () => {
+      await prisma.applicationCursor.create({ data: { key: 'verify_applications', lastCreatedAt: E1.lastCreatedAt, lastId: E1.lastId } });
+      expect(await store.beginApplicationAlerts(E2, [item('a', 1)], T0)).toBe(false);
+      expect(await store.getApplicationCursor()).toEqual({ ...E1, baselineDone: false });
+      expect(await rows()).toEqual([]);
+
+      await expect(store.beginApplicationAlerts(E1, [item('a', 1), bad], T0)).rejects.toThrow();
+      expect(await store.getApplicationCursor()).toEqual({ ...E1, baselineDone: false });
+      expect(await rows()).toEqual([]);
+
+      expect(await store.beginApplicationAlerts(E1, [item('a', 1)], T0)).toBe(true);
+      expect(await store.getApplicationCursor()).toEqual({ ...E1, baselineDone: true });
+      expect(await rows()).toEqual([['a', 1, 'sent', 0]]);
+    });
+
+    it('records no scan before the baseline', async () => {
+      await expect(store.recordApplicationScan([item('a', 1)], E1, T0)).rejects.toThrow('application alerts not started');
+      expect(await store.getApplicationCursor()).toBeNull();
+      expect(await rows()).toEqual([]);
+
+      await prisma.applicationCursor.create({ data: { key: 'verify_applications', lastCreatedAt: E1.lastCreatedAt, lastId: E1.lastId } });
+      await expect(store.recordApplicationScan([item('a', 1)], E2, T0)).rejects.toThrow('application alerts not started');
+      expect(await store.getApplicationCursor()).toEqual({ ...E1, baselineDone: false });
+      expect(await rows()).toEqual([]);
+    });
+
+    it('moves the cursor and records the pairs together', async () => {
+      await store.beginApplicationAlerts(E1, [], T0);
+      expect(await store.recordApplicationScan([item('a', 1), item('a', 2)], E2, T0)).toBe(2);
+      expect(await store.getApplicationCursor()).toEqual({ ...E2, baselineDone: true });
+      expect(await store.recordApplicationScan([item('a', 1), item('b', 1)], null, T0)).toBe(1);
+      expect(await store.getApplicationCursor()).toEqual({ ...E2, baselineDone: true });
+      await expect(store.recordApplicationScan([item('c', 1), bad], E3, T0)).rejects.toThrow();
+      expect(await store.getApplicationCursor()).toEqual({ ...E2, baselineDone: true });
+      expect((await rows()).filter((r) => r[0] === 'c')).toEqual([]);
+    });
   });
 
   describe('application alert deliveries', () => {
     const item = (applicationId: string, recipient: number) => ({ applicationId, recipient });
     const rows = () =>
       prisma.applicationAlertDelivery.findMany({ orderBy: { id: 'asc' } }).then((all) => all.map((r) => [r.applicationId, Number(r.recipient), r.status, r.attempts]));
+    const seed = async (items: { applicationId: string; recipient: number }[]) => {
+      await store.beginApplicationAlerts({ lastCreatedAt: T0, lastId: '' }, [], T0);
+      return store.recordApplicationScan(items, null, T0);
+    };
 
     it('keeps one row per application and recipient', async () => {
-      expect(await store.enqueueApplicationDeliveries([item('a', BIG_USER), item('a', 2)], false, T0)).toBe(2);
-      expect(await store.enqueueApplicationDeliveries([item('a', BIG_USER), item('b', BIG_USER)], false, T0)).toBe(1);
+      expect(await seed([item('a', BIG_USER), item('a', 2)])).toBe(2);
+      expect(await store.recordApplicationScan([item('a', BIG_USER), item('b', BIG_USER)], null, T0)).toBe(1);
       expect(await rows()).toEqual([
         ['a', BIG_USER, 'pending', 0],
         ['a', 2, 'pending', 0],
@@ -272,14 +331,8 @@ describe('PrismaStore job runs, mail cursors and knowledge pages', () => {
       ]);
     });
 
-    it('writes baseline rows as already sent so they are never claimed', async () => {
-      await store.enqueueApplicationDeliveries([item('a', 1)], true, T0);
-      expect(await store.claimApplicationDeliveries(new Date(T0.getTime() + MINUTE), 10, MINUTE)).toEqual([]);
-      expect(await rows()).toEqual([['a', 1, 'sent', 0]]);
-    });
-
     it('claims due rows once, counts the attempt and holds them for the lease', async () => {
-      await store.enqueueApplicationDeliveries([item('a', BIG_USER), item('b', 2), item('c', 3)], false, T0);
+      await seed([item('a', BIG_USER), item('b', 2), item('c', 3)]);
       const claimed = await store.claimApplicationDeliveries(T0, 2, 10 * MINUTE);
       expect(claimed).toEqual([
         { id: expect.any(Number) as number, applicationId: 'a', recipient: BIG_USER, attempts: 1, leaseToken: expect.any(String) as string },
@@ -292,7 +345,7 @@ describe('PrismaStore job runs, mail cursors and knowledge pages', () => {
     });
 
     it('never hands one row to two concurrent claims', async () => {
-      await store.enqueueApplicationDeliveries(Array.from({ length: 30 }, (_, i) => item(`app-${i}`, 1)), false, T0);
+      await seed(Array.from({ length: 30 }, (_, i) => item(`app-${i}`, 1)));
       const claims = await Promise.all(Array.from({ length: 5 }, () => store.claimApplicationDeliveries(T0, 30, 10 * MINUTE)));
       const ids = claims.flat().map((d) => d.id);
       expect(ids).toHaveLength(30);
@@ -300,7 +353,7 @@ describe('PrismaStore job runs, mail cursors and knowledge pages', () => {
     });
 
     it('settles and reschedules only a pending row', async () => {
-      await store.enqueueApplicationDeliveries([item('a', 1), item('b', 2)], false, T0);
+      await seed([item('a', 1), item('b', 2)]);
       const [first, second] = await store.claimApplicationDeliveries(T0, 10, 10 * MINUTE);
       const retryAt = new Date(T0.getTime() + MINUTE);
       await store.retryApplicationDelivery(first!.id, first!.leaseToken, retryAt, 'tg_502', T0);
@@ -313,7 +366,7 @@ describe('PrismaStore job runs, mail cursors and knowledge pages', () => {
     });
 
     it('ignores a settle or retry from a stale claim after the row was claimed again', async () => {
-      await store.enqueueApplicationDeliveries([item('a', 1)], false, T0);
+      await seed([item('a', 1)]);
       const [stale] = await store.claimApplicationDeliveries(T0, 10, MINUTE);
       const [current] = await store.claimApplicationDeliveries(new Date(T0.getTime() + 2 * MINUTE), 10, MINUTE);
       expect(current!.leaseToken).not.toBe(stale!.leaseToken);
