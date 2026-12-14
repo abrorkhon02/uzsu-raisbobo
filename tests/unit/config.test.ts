@@ -201,6 +201,26 @@ describe('morning brief configuration', () => {
     }
   });
 
+  it('defaults APPLICATION_BASELINE_LIMIT to 1000 and accepts whole numbers from 1 to 100000', () => {
+    expect(parseEnv(VALID).APPLICATION_BASELINE_LIMIT).toBe(1000);
+    expect(parseEnv({ ...VALID, APPLICATION_BASELINE_LIMIT: '' }).APPLICATION_BASELINE_LIMIT).toBe(1000);
+    expect(parseEnv({ ...VALID, APPLICATION_BASELINE_LIMIT: '1' }).APPLICATION_BASELINE_LIMIT).toBe(1);
+    expect(parseEnv({ ...VALID, APPLICATION_BASELINE_LIMIT: '2500' }).APPLICATION_BASELINE_LIMIT).toBe(2500);
+    expect(parseEnv({ ...VALID, APPLICATION_BASELINE_LIMIT: '100000' }).APPLICATION_BASELINE_LIMIT).toBe(100000);
+  });
+
+  it('rejects an invalid APPLICATION_BASELINE_LIMIT naming the variable, not the value', () => {
+    for (const bad of ['0', '-5', '100001', '1.5', '1e3', 'many', '1000000']) {
+      let message = '';
+      try {
+        parseEnv({ ...VALID, APPLICATION_BASELINE_LIMIT: bad });
+      } catch (error) {
+        message = (error as Error).message;
+      }
+      expect(message).toBe('invalid environment: APPLICATION_BASELINE_LIMIT: must be a whole number from 1 to 100000');
+    }
+  });
+
   it('reads GitHub repositories only when both variables are set', () => {
     const env = parseEnv({
       ...VALID,

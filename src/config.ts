@@ -28,6 +28,7 @@ const NOTION_HOUR_RULE = 'must be a whole number from 0 to 23';
 const MAIL_HOUR_RULE = 'must be a whole number from 0 to 23';
 const MAIL_HOUR_LIST_RULE = 'must list at most 4 whole hours from 0 to 23';
 const VERIFY_DATABASE_URL_RULE = 'must be a postgresql:// URL without spaces';
+const BASELINE_LIMIT_RULE = 'must be a whole number from 1 to 100000';
 const VERIFY_ADMIN_URL_RULE = 'must be an https:// URL without credentials, query or fragment';
 /** An https URL with no userinfo, query or fragment. Parsed, so look-alike forms are judged as the URL parser reads them. */
 function isPlainHttpsUrl(value: string): boolean {
@@ -257,6 +258,14 @@ export const envSchema = z.object({
   VERIFY_DATABASE_URL: z.string().regex(/^postgres(ql)?:\/\/\S+$/, VERIFY_DATABASE_URL_RULE).optional(),
   /** Base URL of the Verify web app, for the link in an application alert. */
   VERIFY_ADMIN_BASE_URL: z.string().refine(isPlainHttpsUrl, VERIFY_ADMIN_URL_RULE).optional(),
+  /** The most applications the alert start may suppress; a larger read is refused until this is raised. */
+  APPLICATION_BASELINE_LIMIT: z
+    .string()
+    .regex(/^[1-9]\d{0,5}$/, BASELINE_LIMIT_RULE)
+    .transform(Number)
+    .refine((value) => value <= 100_000, BASELINE_LIMIT_RULE)
+    .optional()
+    .default(1000),
   GITHUB_TOKEN: z.string().regex(/^\S{20,}$/, GITHUB_TOKEN_RULE).optional(),
   /** Repositories read by the brief, each as owner/repo. */
   GITHUB_REPOS: z

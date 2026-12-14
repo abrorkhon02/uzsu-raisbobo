@@ -274,6 +274,24 @@ describe('PrismaStore job runs, mail cursors and knowledge pages', () => {
       expect(await rows()).toEqual([]);
     });
 
+    it('lets exactly one of two concurrent starts with the same epoch win', async () => {
+      const results = await Promise.all([
+        store.beginApplicationAlerts(E1, [item('a', 1), item('a', 2)], T0),
+        store.beginApplicationAlerts(E1, [item('b', 1), item('b', 2)], T0),
+      ]);
+      expect(results.filter(Boolean)).toHaveLength(1);
+      const winner = results[0] ? 'a' : 'b';
+      expect(await rows()).toEqual([[winner, 1, 'sent', 0], [winner, 2, 'sent', 0]]);
+      expect(await store.getApplicationCursor()).toEqual({ ...E1, baselineDone: true });
+    });
+
+    it('rolls back the marker and the first chunk when a row of the second chunk fails', async () => {
+      const first = Array.from({ length: 1000 }, (_, i) => item(`ok-${i}`, 1));
+      await expect(store.beginApplicationAlerts(E1, [...first, bad], T0)).rejects.toThrow();
+      expect(await store.getApplicationCursor()).toBeNull();
+      expect(await rows()).toEqual([]);
+    });
+
     it('flips an upgraded cursor only at its own position', async () => {
       await prisma.applicationCursor.create({ data: { key: 'verify_applications', lastCreatedAt: E1.lastCreatedAt, lastId: E1.lastId } });
       expect(await store.beginApplicationAlerts(E2, [item('a', 1)], T0)).toBe(false);

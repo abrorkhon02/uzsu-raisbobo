@@ -28,7 +28,7 @@ export const APPLICATION_BATCH = 50;
 export const APPLICATION_MAX_PAGES = 20;
 /** A row that commits later than this after its creation time can be missed. */
 export const APPLICATION_LOOKBACK_MS = 10 * 60 * 1000;
-/** The most applications one baseline read may return; a larger one is refused. */
+/** The default for the most applications one baseline read may return (env APPLICATION_BASELINE_LIMIT); a larger one is refused. */
 export const APPLICATION_BASELINE_LIMIT = APPLICATION_BATCH * APPLICATION_MAX_PAGES;
 /** The deliveries claimed per round. */
 export const DELIVERY_BATCH = 100;
@@ -59,6 +59,8 @@ export interface ApplicationAlertOptions {
   logger: Logger;
   /** Base URL of the Verify web app; the admin link is left out when unset. */
   adminBaseUrl?: string;
+  /** The most applications the start may suppress; a larger read is refused. Defaults to APPLICATION_BASELINE_LIMIT. */
+  baselineLimit?: number;
 }
 
 interface Counts {
@@ -112,7 +114,8 @@ function errorCodeOf(error: unknown): string {
   const record = error as { error_code?: unknown; status?: unknown; code?: unknown };
   const raw = record.error_code ?? record.status ?? record.code;
   if (typeof raw === 'number') return `tg_${raw}`;
-  if (typeof raw === 'string' && /^[A-Za-z0-9_.-]{1,32}$/.test(raw)) return raw;
+  // 'baseline' marks the suppression rows of the start and is never a send failure code.
+  if (typeof raw === 'string' && raw !== 'baseline' && /^[A-Za-z0-9_.-]{1,32}$/.test(raw)) return raw;
   return 'send_error';
 }
 
@@ -189,12 +192,13 @@ export async function runApplicationAlertsTick(options: ApplicationAlertOptions)
  */
 async function startAlerts(options: ApplicationAlertOptions, stored: ApplicationCursor | null): Promise<ApplicationCursorPosition | null> {
   const { reader, store, logger } = options;
+  const limit = options.baselineLimit ?? APPLICATION_BASELINE_LIMIT;
   const read =
     stored === null
-      ? await reader.newestWindow(APPLICATION_LOOKBACK_MS, APPLICATION_BASELINE_LIMIT + 1)
-      : await reader.after(windowStart(stored), APPLICATION_BASELINE_LIMIT + 1);
-  if (read.length > APPLICATION_BASELINE_LIMIT) {
-    logger.error({ event: 'application_alert_baseline_too_large', limit: APPLICATION_BASELINE_LIMIT }, 'application alert baseline refused: too many applications');
+      ? await reader.newestWindow(APPLICATION_LOOKBACK_MS, limit + 1)
+      : await reader.after(windowStart(stored), limit + 1);
+  if (read.length > limit) {
+    logger.error({ event: 'application_alert_baseline_too_large', limit }, 'application alert baseline refused: too many applications');
     return null;
   }
   const last = read.at(-1);

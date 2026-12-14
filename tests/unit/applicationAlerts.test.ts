@@ -59,7 +59,7 @@ class FakeReader implements ApplicationReader {
   }
 }
 
-function setup(options: { statuses?: Record<number, AccessStatus>; leads?: number[]; adminBaseUrl?: string } = {}) {
+function setup(options: { statuses?: Record<number, AccessStatus>; leads?: number[]; adminBaseUrl?: string; baselineLimit?: number } = {}) {
   const hooks: { beforeAccess?: () => void; duringSend?: () => void } = {};
   const routeLeads = { current: options.leads ?? [LEAD] };
   const store = new MemoryStore();
@@ -99,6 +99,7 @@ function setup(options: { statuses?: Record<number, AccessStatus>; leads?: numbe
       clock: () => clock.now,
       logger,
       ...(options.adminBaseUrl === undefined ? {} : { adminBaseUrl: options.adminBaseUrl }),
+      ...(options.baselineLimit === undefined ? {} : { baselineLimit: options.baselineLimit }),
     });
   const forbid = (id: number) => failures.set(id, Object.assign(new Error('Forbidden: bot was blocked'), { error_code: 403 }));
   const advance = (ms: number) => {
@@ -565,6 +566,90 @@ describe('application alerts', () => {
     expect(codes(c)).toHaveLength(APPLICATION_BASELINE_LIMIT);
     expect(codes(c).every((x) => x[1] === 'sent' && x[2] === 'baseline')).toBe(true);
     expect(c.sent).toEqual([]);
+  });
+
+  describe('baseline limit', () => {
+    const base = row(1).createdAt.getTime();
+    const many = (n: number) =>
+      Array.from({ length: n }, (_, i) => row(1, { id: `old-${String(i).padStart(5, '0')}`, createdAt: new Date(base - (n - 1 - i) * 10) }));
+
+    it('starts with 1000 rows and refuses 1001, leaving cursor and ledger unchanged on consecutive ticks', async () => {
+      const ok = setup();
+      ok.reader.rows = many(1000);
+      await ok.run();
+      expect(ok.store.deliveries).toHaveLength(1000);
+      expect(ok.store.applicationCursor?.baselineDone).toBe(true);
+
+      const t = setup();
+      t.reader.rows = many(1001);
+      await t.run();
+      await t.run();
+      expect(t.store.applicationCursor).toBeNull();
+      expect(t.store.deliveries).toHaveLength(0);
+      expect(t.sent).toEqual([]);
+      expect(t.logs.join('').match(/application_alert_baseline_too_large/g)).toHaveLength(2);
+      expect(t.logs.join('')).toContain('"limit":1000');
+
+      t.reader.rows = many(1001).slice(1);
+      await t.run();
+      expect(t.store.applicationCursor?.baselineDone).toBe(true);
+      expect(t.store.deliveries).toHaveLength(1000);
+      expect(t.store.deliveries.every((d) => d.status === 'sent' && d.lastErrorCode === 'baseline')).toBe(true);
+      expect(t.sent).toEqual([]);
+    });
+
+    it('refuses an upgraded cursor twice without change, then starts at 1000', async () => {
+      const t = setup();
+      t.reader.rows = many(1001);
+      upgrade(t, t.reader.rows.at(-1)!);
+      const before = { ...t.store.applicationCursor! };
+      await t.run();
+      await t.run();
+      expect(t.store.applicationCursor).toEqual(before);
+      expect(t.store.applicationCursor?.baselineDone).toBe(false);
+      expect(t.store.deliveries).toHaveLength(0);
+      t.reader.rows = t.reader.rows.slice(1);
+      await t.run();
+      expect(t.store.applicationCursor?.baselineDone).toBe(true);
+      expect(t.store.deliveries).toHaveLength(1000);
+    });
+
+    it('starts 1001 rows when the limit is 1001 and refuses 1002', async () => {
+      const t = setup({ baselineLimit: 1001 });
+      t.reader.rows = many(1001);
+      await t.run();
+      expect(t.store.applicationCursor?.baselineDone).toBe(true);
+      expect(t.store.deliveries).toHaveLength(1001);
+
+      const u = setup({ baselineLimit: 1001 });
+      u.reader.rows = many(1002);
+      await u.run();
+      expect(u.store.applicationCursor).toBeNull();
+      expect(u.store.deliveries).toHaveLength(0);
+      expect(u.logs.join('')).toContain('"limit":1001');
+    });
+  });
+
+  it('never stores the reserved baseline code for a send failure', async () => {
+    const t = setup();
+    await t.run();
+    t.reader.rows = [row(1, { createdAt: LATER })];
+    t.failures.set(LEAD, Object.assign(new Error('boom'), { code: 'baseline' }));
+    await t.run();
+    expect(t.sent).toEqual([]);
+    expect(codes(t)).toEqual([[row(1).id, 'pending', 'send_error']]);
+    expect(t.logs.join('')).not.toContain('"code":"baseline"');
+  });
+
+  it('lets exactly one of two starts with the same epoch win', async () => {
+    const t = setup();
+    const epoch = { lastCreatedAt: row(2).createdAt, lastId: row(2).id };
+    const results = await Promise.all([
+      t.store.beginApplicationAlerts(epoch, [{ applicationId: 'a', recipient: 1 }], NOW),
+      t.store.beginApplicationAlerts(epoch, [{ applicationId: 'b', recipient: 2 }], NOW),
+    ]);
+    expect(results).toEqual([true, false]);
+    expect(t.store.deliveries.map((d) => [d.applicationId, d.recipient])).toEqual([['a', 1]]);
   });
 
   it('owes a recipient routed later the applications still in the scan range, and nothing outside it', async () => {

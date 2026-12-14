@@ -196,6 +196,7 @@ async function main(): Promise<void> {
           send: sendAlert,
           clock: systemClock,
           logger,
+          baselineLimit: env.APPLICATION_BASELINE_LIMIT,
           ...(env.VERIFY_ADMIN_BASE_URL === undefined ? {} : { adminBaseUrl: env.VERIFY_ADMIN_BASE_URL }),
         });
   const knowledgeTick = (): Promise<boolean> =>
