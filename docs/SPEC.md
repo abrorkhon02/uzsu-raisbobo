@@ -406,7 +406,7 @@ after any delivery. These rules hold:
   failing uids outstanding every readable uid is delivered once; a summary
   already accepted by Telegram can be sent again whenever the cursor is not
   durably stored after it, whether the write fails or the process stops before
-  or during the write; the next run repeats it.
+  or during the write; a retry in the same hour or the next slot repeats it.
 - A run reads at most 100 uids. Owed uids are read first, one connection each;
   fresh uids follow in chunks of 20, a failed chunk read message by message,
   once each. Each stage stops after 6 failed reads or 120 seconds, and a
