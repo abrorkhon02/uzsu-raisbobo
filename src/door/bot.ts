@@ -1,0 +1,146 @@
+import { Composer, type Api } from 'grammy';
+import type { ChatMember } from 'grammy/types';
+import type { BotContext } from '../bot/context';
+import { logError, type Logger } from '../logger';
+import type { Store } from '../store/types';
+import { visibleLength, type Pick } from '../text';
+import * as copy from './copy';
+import { HTML_OPTIONS, sendHtml } from './html';
+import { DONE_PREFIX, type DoorService } from './service';
+
+export interface DoorBotOptions {
+  service: DoorService;
+  store: Store;
+  logger: Logger;
+  /** The member chat: the only group where the door works. */
+  memberChatId: number;
+  pick: Pick;
+}
+
+/** Keeps the /pending answer well below Telegram's 4096 characters. */
+const PENDING_BUDGET = 3500;
+
+const joinDate = new Intl.DateTimeFormat('de-DE', {
+  timeZone: 'Europe/Berlin',
+  day: '2-digit',
+  month: '2-digit',
+  year: 'numeric',
+});
+
+/** Whether the person is in the group: a member, an administrator, the owner, or restricted but still inside. */
+function isInside(member: ChatMember): boolean {
+  if (member.status === 'restricted') return member.is_member;
+  return member.status === 'creator' || member.status === 'administrator' || member.status === 'member';
+}
+
+/** Whether the person currently owns or administers the member chat, asked of Telegram each time. */
+async function isGroupAdmin(api: Api, logger: Logger, chatId: number, userId: number): Promise<boolean> {
+  try {
+    const member = await api.getChatMember(chatId, userId);
+    return member.status === 'creator' || member.status === 'administrator';
+  } catch (error) {
+    logError(logger, error, 'admin_check_failed');
+    return false;
+  }
+}
+
+/**
+ * The door work of the member chat. Everything that happens in that chat is
+ * handled here and goes no further: RaisBobo answers no question there. The
+ * `chat_member` update is the main source of joins and leaves (it also covers
+ * people approved through a join request); the service messages are the
+ * fallback, and repeats are absorbed by the service. Outside the member chat
+ * only the private /pending command is handled; every other update goes on.
+ */
+export function doorComposer(options: DoorBotOptions): Composer<BotContext> {
+  const { service, store, logger, memberChatId, pick } = options;
+  const composer = new Composer<BotContext>();
+
+  // The Done button. A press on a message RaisBobo can no longer read has no chat and is stale.
+  composer.callbackQuery(new RegExp(`^${DONE_PREFIX}(\\d{1,15})$`), async (ctx, next) => {
+    if (ctx.chat !== undefined && ctx.chat.id !== memberChatId) return next();
+    const userId = Number(ctx.match[1]);
+    const result = await service.press(ctx.from.id, userId, ctx.callbackQuery.message?.message_id);
+    switch (result) {
+      case 'done':
+        await ctx.answerCallbackQuery();
+        break;
+      case 'not_new_member':
+        await ctx.answerCallbackQuery({ text: pick(copy.toast.notNewMember), show_alert: true });
+        break;
+      case 'already_done':
+        await ctx.answerCallbackQuery({ text: pick(copy.toast.alreadyDone) });
+        break;
+      case 'stale':
+        await ctx.answerCallbackQuery({ text: copy.toast.stale });
+        break;
+    }
+  });
+
+  composer.chatType('private').command('pending', async (ctx) => {
+    if (!(await isGroupAdmin(ctx.api, logger, memberChatId, ctx.from.id))) {
+      await ctx.reply(pick(copy.pending.notAdmin), HTML_OPTIONS);
+      return;
+    }
+    const members = (await store.listPendingMembers()).filter((member) => !service.isObserver(member.userId));
+    if (members.length === 0) {
+      await ctx.reply(pick(copy.pending.none), HTML_OPTIONS);
+      return;
+    }
+    const lines: string[] = [];
+    let used = visibleLength(copy.pending.header(members.length));
+    for (const member of members) {
+      const line = `${lines.length + 1}. ${copy.mention(member)} · ${joinDate.format(member.joinedAt)}`;
+      if (used + visibleLength(line) > PENDING_BUDGET) break;
+      used += visibleLength(line) + 1;
+      lines.push(line);
+    }
+    const hidden = members.length - lines.length;
+    await ctx.reply(
+      [copy.pending.header(members.length), ...lines, ...(hidden > 0 ? [copy.pending.more(hidden)] : [])].join('\n'),
+      HTML_OPTIONS,
+    );
+  });
+
+  const inMemberChat = new Composer<BotContext>();
+
+  // RaisBobo itself was added to the member chat: one arrival post. A
+  // promotion from member to administrator is not an arrival.
+  inMemberChat.on('my_chat_member', async (ctx) => {
+    const { old_chat_member: before, new_chat_member: after } = ctx.myChatMember;
+    const wasOut = before.status === 'left' || before.status === 'kicked';
+    const isIn = after.status === 'member' || after.status === 'administrator';
+    if (!wasOut || !isIn) return;
+    try {
+      await sendHtml(ctx.api, memberChatId, copy.arrival);
+    } catch (error) {
+      logError(logger, error, 'arrival_failed');
+    }
+  });
+
+  inMemberChat.on('chat_member', async (ctx) => {
+    const { old_chat_member: before, new_chat_member: after } = ctx.chatMember;
+    if (!isInside(before) && isInside(after)) await service.join(after.user);
+    // Voluntary only when the person is the one who made the change.
+    else if (isInside(before) && !isInside(after)) await service.leave(after.user, ctx.chatMember.from.id === after.user.id);
+  });
+
+  inMemberChat.on('message:new_chat_members', async (ctx) => {
+    for (const user of ctx.message.new_chat_members) await service.join(user);
+  });
+
+  inMemberChat.on('message:left_chat_member', async (ctx) => {
+    await service.leave(ctx.message.left_chat_member, ctx.message.from?.id === ctx.message.left_chat_member.id);
+  });
+
+  // Any other button press in the member chat, for example one on a very old message.
+  inMemberChat.on('callback_query', async (ctx) => {
+    await ctx.answerCallbackQuery({ text: copy.toast.stale });
+  });
+
+  // Anything else said in the member chat is not RaisBobo's business.
+  inMemberChat.use(() => Promise.resolve());
+
+  composer.filter((ctx) => ctx.chat?.id === memberChatId, inMemberChat);
+  return composer;
+}

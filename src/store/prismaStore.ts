@@ -1,6 +1,25 @@
+import { randomUUID } from 'node:crypto';
 import type { Prisma, PrismaClient } from '@prisma/client';
 import type { MailWatchState } from '../mail/types';
-import type { ActionLogEntry, KnowledgePage, NewPendingAction, PendingAction, PendingKind, Store, UsageEntry } from './types';
+import { PrismaReminderStore } from '../reminders/prismaReminderStore';
+import { isUniqueViolation } from './uniqueViolation';
+import type {
+  ActionLogEntry,
+  ApplicationCursor,
+  ApplicationCursorPosition,
+  ApplicationDelivery,
+  ApplicationDeliveryStatus,
+  DueDeletion,
+  KnowledgePage,
+  MemberRecord,
+  NewApplicationDelivery,
+  NewMemberJoin,
+  NewPendingAction,
+  PendingAction,
+  PendingKind,
+  Store,
+  UsageEntry,
+} from './types';
 
 type PendingRow = Prisma.PendingActionGetPayload<object>;
 
@@ -23,8 +42,50 @@ function toPending(row: PendingRow): PendingAction {
   };
 }
 
-export class PrismaStore implements Store {
-  constructor(private readonly prisma: PrismaClient) {}
+type MemberRow = Prisma.MemberGetPayload<object>;
+
+function toMember(row: MemberRow): MemberRecord {
+  return {
+    userId: Number(row.userId),
+    firstName: row.firstName,
+    username: row.username,
+    joinedAt: row.joinedAt,
+    welcomeMessageId: row.welcomeMessageId,
+    reminderDueAt: row.reminderDueAt,
+    reminderClaimedAt: row.reminderClaimedAt,
+    reminderMessageId: row.reminderMessageId,
+    doneAt: row.doneAt,
+    leftAt: row.leftAt,
+  };
+}
+
+/** Rows of a member who is in the member chat and has not pressed Done. */
+type DeletionRow = Prisma.ScheduledDeletionGetPayload<object>;
+
+function toDeletion(row: DeletionRow): DueDeletion {
+  return { messageId: row.messageId, deleteAt: row.deleteAt, userId: row.userId === null ? null : Number(row.userId), thanksUntil: row.thanksUntil };
+}
+
+/** Inserts or replaces a ledger row; works on the client and inside a transaction. */
+function upsertDeletion(db: Pick<Prisma.TransactionClient, 'scheduledDeletion'>, deletion: DueDeletion) {
+  const data = {
+    deleteAt: deletion.deleteAt,
+    userId: deletion.userId === null ? null : BigInt(deletion.userId),
+    thanksUntil: deletion.thanksUntil,
+  };
+  return db.scheduledDeletion.upsert({
+    where: { messageId: deletion.messageId },
+    create: { messageId: deletion.messageId, ...data },
+    update: data,
+  });
+}
+
+const PENDING_MEMBER: Prisma.MemberWhereInput = { doneAt: null, leftAt: null };
+
+export class PrismaStore extends PrismaReminderStore implements Store {
+  constructor(prisma: PrismaClient) {
+    super(prisma);
+  }
 
   async createPending(action: NewPendingAction): Promise<void> {
     await this.prisma.pendingAction.create({
@@ -161,7 +222,7 @@ export class PrismaStore implements Store {
       return true;
     } catch (error) {
       // The primary key makes the insert the claim: a second writer loses.
-      if (isUniqueConflict(error)) return false;
+      if (isUniqueViolation(error)) return false;
       throw error;
     }
   }
@@ -244,9 +305,209 @@ export class PrismaStore implements Store {
     });
   }
 
+  async getApplicationCursor(): Promise<ApplicationCursor | null> {
+    const row = await this.prisma.applicationCursor.findUnique({ where: { key: APPLICATION_CURSOR_KEY } });
+    return row === null ? null : { lastCreatedAt: row.lastCreatedAt, lastId: row.lastId, baselineDone: row.baselineDone };
+  }
+
+  async beginApplicationAlerts(epoch: ApplicationCursorPosition, suppressed: readonly NewApplicationDelivery[], now: Date): Promise<boolean> {
+    return this.prisma.$transaction(async (tx) => {
+      const claimed = await tx.$executeRaw`
+        INSERT INTO "application_cursors" ("key", "last_created_at", "last_id", "baseline_done")
+        VALUES (${APPLICATION_CURSOR_KEY}, ${epoch.lastCreatedAt}, ${epoch.lastId}, true)
+        ON CONFLICT ("key") DO UPDATE SET "baseline_done" = true
+        WHERE "application_cursors"."baseline_done" = false
+          AND "application_cursors"."last_created_at" = EXCLUDED."last_created_at"
+          AND "application_cursors"."last_id" = EXCLUDED."last_id"`;
+      if (claimed !== 1) return false;
+      for (let i = 0; i < suppressed.length; i += BASELINE_CHUNK) {
+        await tx.applicationAlertDelivery.createMany({
+          data: suppressed.slice(i, i + BASELINE_CHUNK).map((item) => deliveryRow(item, now, 'sent', 'baseline')),
+          skipDuplicates: true,
+        });
+      }
+      return true;
+    }, { maxWait: START_MAX_WAIT_MS, timeout: START_TIMEOUT_MS });
+  }
+
+  async recordApplicationScan(items: readonly NewApplicationDelivery[], advanceTo: ApplicationCursorPosition | null, now: Date): Promise<number> {
+    return this.prisma.$transaction(async (tx) => {
+      const state = await tx.applicationCursor.findUnique({ where: { key: APPLICATION_CURSOR_KEY } });
+      if (state?.baselineDone !== true) throw new Error('application alerts not started');
+      if (advanceTo !== null) {
+        await tx.applicationCursor.update({ where: { key: APPLICATION_CURSOR_KEY }, data: { lastCreatedAt: advanceTo.lastCreatedAt, lastId: advanceTo.lastId } });
+      }
+      if (items.length === 0) return 0;
+      const result = await tx.applicationAlertDelivery.createMany({
+        data: items.map((item) => deliveryRow(item, now, 'pending', null)),
+        skipDuplicates: true,
+      });
+      return result.count;
+    });
+  }
+
+  async claimApplicationDeliveries(now: Date, limit: number, leaseMs: number): Promise<ApplicationDelivery[]> {
+    const leaseUntil = new Date(now.getTime() + leaseMs);
+    const leaseToken = randomUUID();
+    const rows = await this.prisma.$queryRaw<{ id: number; application_id: string; recipient: bigint; attempts: number }[]>`
+      WITH picked AS MATERIALIZED (
+        SELECT s."id" FROM "application_alert_deliveries" s
+        WHERE s."status" = 'pending' AND s."next_attempt_at" <= ${now}
+        ORDER BY s."next_attempt_at", s."id"
+        LIMIT ${limit}
+        FOR UPDATE SKIP LOCKED)
+      UPDATE "application_alert_deliveries" d
+      SET "attempts" = d."attempts" + 1, "next_attempt_at" = ${leaseUntil}, "lease_token" = ${leaseToken}, "updated_at" = ${now}
+      FROM picked
+      WHERE d."id" = picked."id" AND d."status" = 'pending'
+      RETURNING d."id", d."application_id", d."recipient", d."attempts"`;
+    return rows
+      .map((r) => ({ id: r.id, applicationId: r.application_id, recipient: Number(r.recipient), attempts: r.attempts, leaseToken }))
+      .sort((a, b) => a.id - b.id);
+  }
+
+  async settleApplicationDelivery(
+    id: number,
+    leaseToken: string,
+    status: Exclude<ApplicationDeliveryStatus, 'pending'>,
+    errorCode: string | null,
+    now: Date,
+  ): Promise<void> {
+    await this.prisma.applicationAlertDelivery.updateMany({
+      where: { id, leaseToken, status: 'pending' },
+      data: { status, lastErrorCode: storedErrorCode(errorCode), updatedAt: now },
+    });
+  }
+
+  async retryApplicationDelivery(id: number, leaseToken: string, nextAttemptAt: Date, errorCode: string, now: Date): Promise<void> {
+    await this.prisma.applicationAlertDelivery.updateMany({
+      where: { id, leaseToken, status: 'pending' },
+      data: { nextAttemptAt, lastErrorCode: storedErrorCode(errorCode), updatedAt: now },
+    });
+  }
+
+  async findMember(userId: number): Promise<MemberRecord | null> {
+    const row = await this.prisma.member.findUnique({ where: { userId: BigInt(userId) } });
+    return row ? toMember(row) : null;
+  }
+
+  async saveMemberJoin(join: NewMemberJoin): Promise<void> {
+    const data = {
+      firstName: join.firstName,
+      username: join.username,
+      joinedAt: join.joinedAt,
+      welcomeMessageId: join.welcomeMessageId,
+      reminderDueAt: join.reminderDueAt,
+      reminderClaimedAt: null,
+      reminderMessageId: null,
+      doneAt: null,
+      leftAt: null,
+    };
+    await this.prisma.member.upsert({
+      where: { userId: BigInt(join.userId) },
+      create: { userId: BigInt(join.userId), ...data },
+      update: data,
+    });
+  }
+
+  async saveMemberRejoin(userId: number, firstName: string, username: string | null, removal: DueDeletion): Promise<void> {
+    await this.prisma.$transaction(async (tx) => {
+      await tx.member.update({ where: { userId: BigInt(userId) }, data: { firstName, username, leftAt: null } });
+      await upsertDeletion(tx, removal);
+    });
+  }
+
+  async markMemberLeft(userId: number, at: Date, removals: readonly DueDeletion[]): Promise<boolean> {
+    return this.prisma.$transaction(async (tx) => {
+      const result = await tx.member.updateMany({ where: { userId: BigInt(userId), leftAt: null }, data: { leftAt: at } });
+      if (result.count !== 1) return false;
+      for (const removal of removals) await upsertDeletion(tx, removal);
+      return true;
+    });
+  }
+
+  async markMemberDone(userId: number, at: Date, removals: readonly DueDeletion[]): Promise<boolean> {
+    return this.prisma.$transaction(async (tx) => {
+      const result = await tx.member.updateMany({ where: { userId: BigInt(userId), ...PENDING_MEMBER }, data: { doneAt: at } });
+      if (result.count !== 1) return false;
+      for (const removal of removals) await upsertDeletion(tx, removal);
+      return true;
+    });
+  }
+
+  async dueMemberReminders(now: Date): Promise<MemberRecord[]> {
+    const rows = await this.prisma.member.findMany({
+      where: { ...PENDING_MEMBER, reminderClaimedAt: null, reminderDueAt: { lte: now } },
+      orderBy: { reminderDueAt: 'asc' },
+    });
+    return rows.map(toMember);
+  }
+
+  async claimMemberReminder(userId: number, joinedAt: Date, at: Date): Promise<boolean> {
+    const result = await this.prisma.member.updateMany({
+      where: { userId: BigInt(userId), ...PENDING_MEMBER, joinedAt, reminderClaimedAt: null, reminderDueAt: { lte: at } },
+      data: { reminderClaimedAt: at },
+    });
+    return result.count === 1;
+  }
+
+  async releaseMemberReminder(userId: number): Promise<void> {
+    await this.prisma.member.updateMany({ where: { userId: BigInt(userId), reminderMessageId: null }, data: { reminderClaimedAt: null } });
+  }
+
+  async setMemberReminderMessage(userId: number, messageId: number): Promise<void> {
+    await this.prisma.member.update({ where: { userId: BigInt(userId) }, data: { reminderMessageId: messageId } });
+  }
+
+  async listPendingMembers(): Promise<MemberRecord[]> {
+    const rows = await this.prisma.member.findMany({ where: PENDING_MEMBER, orderBy: [{ joinedAt: 'asc' }, { userId: 'asc' }] });
+    return rows.map(toMember);
+  }
+
+  async purgeLeftMembers(before: Date): Promise<number> {
+    return this.prisma.$executeRaw`DELETE FROM "members" m WHERE m."left_at" < ${before} AND NOT EXISTS (SELECT 1 FROM "scheduled_deletions" d WHERE d."user_id" = m."user_id")`;
+  }
+
+  async scheduleDeletion(deletion: DueDeletion): Promise<void> {
+    await upsertDeletion(this.prisma, deletion);
+  }
+
+  async findDeletion(messageId: number): Promise<DueDeletion | null> {
+    const row = await this.prisma.scheduledDeletion.findUnique({ where: { messageId } });
+    return row ? toDeletion(row) : null;
+  }
+
+  async dueDeletions(now: Date): Promise<DueDeletion[]> {
+    const rows = await this.prisma.scheduledDeletion.findMany({ where: { deleteAt: { lte: now } }, orderBy: { deleteAt: 'asc' } });
+    return rows.map(toDeletion);
+  }
+
+  async removeDeletion(messageId: number): Promise<void> {
+    await this.prisma.scheduledDeletion.deleteMany({ where: { messageId } });
+  }
 }
 
-/** Prisma's code for a violated unique constraint. */
-function isUniqueConflict(error: unknown): boolean {
-  return typeof error === 'object' && error !== null && (error as { code?: unknown }).code === 'P2002';
+const APPLICATION_CURSOR_KEY = 'verify_applications';
+/** Rows per insert statement, below the bind-parameter limit. */
+const BASELINE_CHUNK = 1000;
+/** The start writes up to 100000 applications times their recipients in one transaction (60000 rows took about 1.4 s locally); the default 5 s would roll a large one back on every retry. */
+const START_TIMEOUT_MS = 120_000;
+const START_MAX_WAIT_MS = 10_000;
+
+/** 'baseline' marks the suppression rows of the start; a send failure never stores it. */
+function storedErrorCode(code: string | null): string | null {
+  return code === 'baseline' ? 'send_error' : code;
 }
+
+function deliveryRow(item: NewApplicationDelivery, now: Date, status: 'pending' | 'sent', lastErrorCode: string | null) {
+  return {
+    applicationId: item.applicationId,
+    recipient: BigInt(item.recipient),
+    status,
+    lastErrorCode,
+    nextAttemptAt: now,
+    createdAt: now,
+    updatedAt: now,
+  };
+}
+

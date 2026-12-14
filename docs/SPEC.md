@@ -7,9 +7,11 @@ decision entries 65, 78, 79 and 80 in `~/develop/_checkpoints/verify_uzsu-decisi
 Slice 1 scope: RaisBobo answers questions and manages Linear for allowlisted UzSU
 executives, in the Superheroes group and in private chat. It also answers from
 the UzSU Germany Notion pages through a read-only integration, and reads the
-UzSU mailboxes an operator names, strictly read-only. Calendar, reminders and
-the other bots are later slices and are out of scope here. The Deadline Goose
-keeps running unchanged.
+UzSU mailboxes an operator names, strictly read-only. It also takes over the
+Deadline Goose: deadline reminders, new-task notices and department boards
+(see "Reminders, notices and boards"), and the door of the member chat from
+Do'ppi Doorman (see "Door"). Calendar and the other bots are later slices and
+are out of scope here.
 
 ## Stack
 
@@ -469,6 +471,475 @@ over 2 days`. Counts only. A mailbox that cannot be read shows `HR: could not be
 read` and does not stop the rest. When mail is off, or no mailbox names the
 recipient, the section is absent.
 
+## Application alerts
+
+A new team application in the Verify database alerts the routed team lead in
+a private chat. Off unless `VERIFY_DATABASE_URL` is set and
+`config/application-routes.json` exists; startup logs `application_alerts_off`
+with a reason code (`no_database_url` or `no_routes_file`), or
+`application_alerts_on` with the route count.
+
+- Routes: `[{ "branch", "team", "telegramIds" }]`, server-only and gitignored.
+  Branch and team keys come from the Verify taxonomy
+  (`src/applications/taxonomy.ts`, copied from
+  `libs/shared/applications.taxonomy.ts` of the Verify repository); each
+  telegramId must be a person in `people.json`; branch plus team is unique.
+  A branch and team without a route gets no alert.
+- Read: a second Prisma client on `VERIFY_DATABASE_URL`, `$queryRaw`-style
+  statements that select `id`, `reference`, `branch`, `team`, `position`,
+  `city`, `fullName`, `hoursPerWeek` and `createdAt`, nothing else. The role
+  holds a column-level grant for exactly these columns.
+- Job: every 5 minutes (`scheduleEvery`, first tick at startup). The cursor
+  `(createdAt, id)` is stored in `application_cursors`. The start is one
+  read of the Verify table (the newest application and those up to 10 minutes
+  before it, or the cursor's window on an upgrade from the cursor-only version)
+  and one transaction that stores the cursor with `baseline_done` and writes the
+  suppression rows (routed pairs at or before the cursor, status `sent`, code
+  `baseline`); it commits at most once, compare and set on the cursor row, and
+  alerts begin with applications that commit after that read. A baseline read of
+  more than `APPLICATION_BASELINE_LIMIT` rows (optional env, whole number 1 to
+  100000, default 1000) writes and sends nothing and logs
+  `application_alert_baseline_too_large` on every tick; the operator raises the
+  limit and restarts, and the start goes through the same transaction. There is
+  no manual start. Each tick reads the applications after the cursor first, then the
+  10 minutes before it, in pages of 50 oldest first with a cap of 20 pages per
+  part, so a full lookback window never hides new rows, and records one `application_alert_deliveries` row per application and
+  routed recipient that has none yet (unique on the pair, so a re-read never sends twice; a
+  recipient routed later is alerted once for applications still in the scan range; the page cap
+  is accepted: with more than 1000 older rows in the window while fresher rows advance the cursor, a
+  routed-later pair can be excluded and is never alerted, and a late-committing (backdated)
+  application can be delayed or hidden the same way when more than the cap of earlier rows sit in the lookback window). The cursor
+  moves in the same transaction as that tick's rows. The
+  table holds no applicant data; the text comes from a fresh read of the
+  application.
+- Delivery: due `pending` rows are claimed atomically (`FOR UPDATE SKIP
+  LOCKED`; the claim counts the attempt and holds the row for 10 minutes), so
+  overlapping ticks cannot double-send. The claim writes a random lease token;
+  settle and retry change a row only while their token is current, and a claim
+  past its 10-minute lease sends nothing. Before sending, the recipient is
+  checked against the current route; a lead no longer routed ends as `denied`
+  with code `unrouted`. Each recipient goes through the one
+  access rule (`Access.status`: `people.json` plus live Superheroes
+  membership). `allowed` receives the message in the private chat and the row
+  becomes `sent`; `denied` and a 403 (the person never started the bot) end as
+  `denied` and `forbidden`. `unknown` and any other send error keep the row
+  `pending` with exponential backoff (1 minute doubling, capped at 1 hour, counted from the end of the attempt) and
+  block no other delivery; after 12 attempts the row becomes
+  `failed_permanent` and is logged. A send whose outcome is unknown is retried:
+  one duplicate alert is preferred over a lost one.
+- Message, plain text: `New application: <position>, <team>, <branch>`, then
+  `<fullName>, <city>, <hours> h/week` (the stored value `3-5 hours` loses its
+  trailing `hours`), `Ref <reference>`, and `<VERIFY_ADMIN_BASE_URL>/applications`
+  when that variable is set. Fields pass through `singleLine`, the whole text
+  through `textBlock`. Nothing else of the application is read.
+- Logs carry counts, the reference and an error code of a failed send; never a
+  name or other applicant field. The model is never called.
+
+## Reminders, notices and boards (the Deadline Goose takeover)
+
+RaisBobo replaces the Deadline Goose. The behaviour is the Goose's, ported one
+to one; only the speaker changed: the Goose's honk is a psst. `🪿 HONK.` became
+`👴 PSST.`, `🪿 Honk.` became `👴 Psst.` and `Nothing open. 🪿` became
+`Nothing open. 👴`. All other wording is the Goose's. The features are off
+unless `config/departments.json` exists. Startup logs `reminders_off` when it
+does not. Everything below uses Telegram HTML parse mode with link previews
+off, every interpolated value escaped. RaisBobo's own answers stay plain text.
+
+### People and departments
+
+- A person is an entry of `config/people.json`. The Telegram id comes from the
+  file, so nobody presses Start first, and a button press is matched by
+  Telegram id only. The mention is a `tg://user?id=` link with the first name.
+- `config/departments.json` has `chatId` (it must equal `GROUP_CHAT_ID`) and
+  departments `{ key, name, emoji, topicId, members }`. `members` are Linear
+  emails. A member is in one department only. A person with no department is
+  skipped and counted.
+- Stored per person, keyed by lower-case Linear email: the pause, the seeding
+  marker, reminder claims, mutes, snoozes, seen issues. No Telegram id and no
+  Linear user id is stored.
+- Linear is read as the union of all configured workspaces, matched by the
+  person's Linear email. If any workspace fails, that person's read fails and
+  nothing is sent for them, so a partial answer is never taken for a complete one.
+
+### Daily reminder run
+
+- The run ticks every minute (first tick at startup, which is the catch-up) and
+  runs once per Berlin day at or after `REMINDER_HOUR` (default 9). The day's
+  `job_runs` row `reminders:<date>` is the guard: claimed once, retried only
+  after a failed run, finished for good. A run with failures is not retried for
+  10 minutes. Missed days are not back-filled.
+- Eligible tasks: assigned to the person, with a due date, not completed,
+  canceled, trashed or archived, not in the `DONE_STATE_NAME` state (default
+  `In Review`, by name, ignoring case) and not muted. Kinds: `BEFORE` (3 days
+  ahead), `DUE` (today), `OVERDUE` (yesterday, sent once). Days are Berlin
+  calendar days.
+- One message per task in the topic of the person's department, silent, with a
+  mention, the task link, the team and the due date, and four buttons. The
+  dedup key is person, issue, kind and due date. The claim is written before
+  sending and released when the send fails. A 403 releases the claim and is not
+  a failure.
+- A paused person is skipped, and a snooze that falls into a pause is deleted.
+
+### Buttons
+
+Only the person the task is assigned to may press. Anyone else gets
+`Only {first name} can do this.` and nothing changes. The buttons are
+`✅ Done`, `👍 Got it`, `💤 Tomorrow` and `🔕 Stop for this task`, with callback
+data `d:`, `g:`, `z:`, `m:` and the composite issue id (workspace label, colon,
+Linear id). Each press edits the message to one line and removes the keyboard.
+
+- Done moves the issue to the state named `DONE_STATE_NAME` of the issue's own
+  team in the issue's own workspace, adds the comment
+  `Marked done from Telegram by {name}.`, mutes the task as `DONE` with its due
+  date at the press, and edits the message. A team without such a state gets an
+  alert and nothing changes. A Linear failure changes nothing and keeps the
+  buttons. A failed comment is only logged. Two presses write once.
+- Got it tells the group and changes nothing else.
+- Tomorrow schedules one `SNOOZE` reminder for the next Berlin day. It is
+  dropped when the task is closed, in the done state, muted, reassigned, or
+  already has its regular reminder that day.
+- Stop mutes the task for good (`STOPPED`).
+- A `DONE` mute ends when the task is open again (not closed, not in the done
+  state) with a different due date, including gaining or losing a date. A
+  `STOPPED` mute is never touched.
+
+### New-task notices
+
+Every 5 minutes, per person: the first poll records the person's current tasks
+silently (seeding, also for a person added later). While paused nothing is
+announced and nothing is forgotten. Tasks that left the person are forgotten,
+so a returning task is new again. Tasks already in the done state or closed are
+marked seen silently. Between 22:00 and 08:00 Berlin the notices are held and
+go out at the first poll after 08:00. Sending is claim-then-send, a 403 is not
+retried, any other failure releases the claim. The message has the same four
+buttons.
+
+### Boards
+
+One message per department in its topic, sent and pinned silently. Sections in
+order: `🛠 In progress` (state type `started`, review excluded), `👀 In review`
+(the `DONE_STATE_NAME` state, by name) and `📝 To do` (state type `unstarted`).
+Empty sections are left out. Lines are capped at 12, 10, 8, 6, 4, 3, 2, 1 per
+section until the visible text is at most 4000 characters, with
+`and N more in Linear`. Titles are cut to 42 characters. The assignee is the
+first word of the people-file name, else of the Linear name, else the email
+local part, never an email. The board is edited only when the SHA-256 of its
+body without the `Updated HH:MM` footer changes, re-posted when deleted or
+stored for another topic, and a failed pin is retried at every poll ("already
+pinned" counts as pinned). The query is one read per poll over all workspaces:
+state type `unstarted` or `started`, trashed and archived excluded. Tasks with
+no assignee, or with an assignee in no department, are counted and ignored.
+
+### Honks and pings
+
+- Every reminder, snooze and notice in a topic is a row. A press marks it
+  handled and removes it 24 hours later. A newer message about the same person
+  and task deletes the older live one at once. At each poll a live message
+  whose task left the person's open work (closed, in the done state, trashed,
+  archived, reassigned) is removed after a check of the issue itself, and
+  nothing is removed while Linear cannot be read.
+- A delete that Telegram refuses (4xx) cuts the message instead: a handled one
+  loses its buttons, a closed one becomes `✅ {link} · closed in Linear`, a
+  replaced one `↪️ {link} · see the newer reminder`. A transient error keeps the
+  row and retries at the next poll. Gone rows are purged after 7 days.
+- Each group post is followed by a private ping with sound:
+  `👴 Psst. You have a {reminder|new task} in {Department}: {link}` with the
+  button `Open in group`. A person who never opened the private chat is refused
+  by Telegram (403); that is logged by code only and never affects the group
+  post. The ping is deleted when the message is handled, replaced or closed, and
+  at the end of its Berlin day (cleanup at startup and every 5 minutes). A ping
+  older than 48 hours is only dropped from the table. No ping goes with pause,
+  resume or board posts.
+
+### Commands
+
+- In the Superheroes group, in any topic: `/pause`, `/resume`, `/tasks`,
+  `/board` and `/help`, also as `/cmd@botname`. They act on the sender only. A
+  person not in `people.json` is ignored without an answer. The command message
+  is deleted at once, and a failed delete is ignored. Answers are silent, in the
+  topic of the command, and removed by an in-memory timer: 20 seconds for
+  confirmations, the `/board` hint and usage errors, 60 seconds for `/tasks`
+  and `/help`. A restart in that window leaves the message behind.
+- `/pause [Nd]` pauses reminders, snoozes and new-task messages for 1 to 14
+  days (default 7) and ends at the reminder hour of the end date. It posts
+  `⏸ {mention} paused reminders until {date}.` in the person's department topic,
+  removed after 20 seconds. `/resume` ends the pause (`▶️ {mention}'s reminders
+  are back.`). The expiry is announced once, by the daily run or the poll.
+- `/board` refreshes the board of the topic it is sent in and answers nothing
+  there. Elsewhere it answers `Use /board in a department topic.`
+- In private: `/tasks` (open tasks, soonest first, at most 15), `/pause`,
+  `/resume` and `/help`. A person not in `people.json` gets
+  `This bot is for UzSU Germany executives only.` for these four commands. Every
+  other message, and `/start`, stays with RaisBobo's question path.
+- Command menus are synced at startup where they differ. The private menu is
+  `tasks, help, pause, resume, start, deep` (RaisBobo's own `/start` and `/deep`
+  are kept), the group menu `pause, resume, tasks, board, help`. The Goose's
+  profile-text sync is not ported.
+
+## Door: the member chat (takes over Do'ppi Doorman)
+
+RaisBobo minds the door of the UzSU Germany member chat and replaces Do'ppi Doorman, which has retired.
+The texts, rules and tests of the Doorman are kept; the lines that named the doorman as the speaker are
+now RaisBobo's. Decision 150(a) is the basis.
+
+### Scope and switch
+
+- The door is off unless `MEMBER_GROUP_CHAT_ID` is set (a negative chat id other than `GROUP_CHAT_ID`).
+  Off means nothing changes: no `chat_member` updates are requested, no member table is read and groups
+  other than the Superheroes group are still left silently.
+- On, RaisBobo is an administrator of the member chat with the right to delete messages. The group guard
+  keeps two chats: the Superheroes group (everything RaisBobo does there) and the member chat. In the
+  member chat RaisBobo does only the door work: no question answering, no Linear, no mail, no brief, and
+  no reply to anything else. Every other group, supergroup or channel is left.
+- Door people are not executives. The Superheroes membership rule in `src/access.ts` stays the one rule
+  for Q&A; the door acts on any new member of the member chat and does not read `people.json`.
+- Door messages and edits use HTML parse mode with link previews off. Every value from Telegram is
+  HTML-escaped. Welcome, reminder, welcome back, goodbye, arrival and farewell notify normally.
+- Settings: the six `LINK_*` variables (required when the door is on), `REMINDER_HOURS` (only 48, which is
+  also the default, because the reminder text says 48 hours), `WACHTER_USER_ID`, `OBSERVER_USER_IDS`. Config errors name the rule, never
+  the value.
+- Store: `members` (user id, first name, username, join time, welcome message id, reminder due, claim
+  and message id, done and left times) and `scheduled_deletions`, the cleanup ledger (message id, due
+  time, owner, and for a possible thanks line the time after which no thanks edit is sent; backoff never moves it). The minute sweep works the ledger off first, then sends
+  due reminders, then purges the rows of members who left more than 90 days ago and have nothing left
+  in the ledger.
+
+### A person joins
+
+- Join detection uses `chat_member` updates (needs admin). The `new_chat_members` service message is a
+  fallback. Both go through one handler, serialised and deduplicated per user, so a join is greeted once.
+  A person counts as inside when a member, administrator, owner, or restricted but still a member, so a
+  join request approval counts. Bots and observers are ignored.
+- First join, or a rejoin before Done: the welcome below with the person mentioned (`@username`, otherwise
+  a `tg://user?id=` link with the first name) and one button `✅ Tayyor / Done`. A previous welcome and
+  reminder were handed to the cleanup when the person left. The row records the join and the reminder due time, 48 hours after the welcome.
+- Rejoin after Done: one welcome-back line, removed after 10 minutes. No full welcome. The line and its
+  removal after 10 minutes are stored in one write; if that write fails the line is taken back at once.
+  When the take-back fails too, the line stays queued for the cleanup when the ledger write succeeds, and the next join signal can send a
+  second welcome back. When a purge removed the person's row meanwhile, the line is taken back and the
+  person gets the full welcome. A member who returns after more than 90 days has no
+  row any more (it is purged), so they get the full welcome.
+
+### The Done button
+
+- Only the person the welcome is for may press it. Anyone else, administrators included, gets an alert
+  popup and nothing changes.
+- A button with no row, for a person who left, or on a message that is neither the welcome nor the
+  reminder, answers `This button is out of date.` An unknown button anywhere in the member chat gets the
+  same answer.
+- On the right press, `done_at` and the cleanup of both messages are stored in one write, before any
+  edit. A pressed message younger than 47 hours (counted from its send: the welcome at the join, the
+  reminder at its claim) is edited to one thanks line with no buttons and is removed 47 hours after
+  that send. An older pressed message gets no thanks line and is removed at once. The other message
+  (welcome or reminder) is removed at once. Nothing new is posted.
+- A repeat press answers with a toast. On the thanks message, before its removal time, it retries the
+  thanks edit, which heals a failed first edit. The thanks cutoff is stored with the row, checked before
+  every thanks edit, and not moved by the 24 hour backoff of a refused cleanup. On any other message, or
+  at and after the cutoff, the message is removed. A person never has two thanks lines, also not after a purge and a rejoin.
+- The welcome and the reminder keep their buttons while the person has not pressed Done, at any age.
+
+### Reminder
+
+- A member who has not pressed Done 48 hours after the welcome gets one
+  reminder, a reply to the welcome with the same button. At most one per join, counted from the latest
+  welcome. A claim row in the database makes two sweeps send one. A transient failure (429, 5xx, no answer)
+  releases the claim for the next sweep; a 4xx refusal is given up. If the reminder's id cannot be stored it is taken back and sent again at the next sweep.
+
+### A person leaves
+
+- Before Done: `left_at` and the cleanup of the welcome and the reminder are stored in one write, then
+  both are removed.
+- After Done and voluntary (the actor of the update is the person): one goodbye line with the first name as
+  escaped plain text, never a mention, removed after 10 minutes. Removal or a ban by someone else gives no
+  goodbye. A thanks line keeps its own deletion schedule. A failed send is logged and ignored.
+- Wachter: when `WACHTER_USER_ID` leaves or is removed by anyone, one farewell line is posted and never
+  deleted. A second signal within 60 seconds is ignored.
+
+### Cleanup
+
+- "Removed" always means the same thing. RaisBobo deletes the message. Telegram refuses to delete a
+  group message 48 hours after it was sent; such a message is edited to one fixed line with no mention
+  and no buttons instead (see the texts), which Telegram allows at any age. Every door message RaisBobo
+  sent and tracks therefore ends deleted or as that line; the residue below is the exception.
+- Every removal is a row in `scheduled_deletions`. A row goes only when Telegram confirms the delete,
+  the edit, or that the message no longer exists. A transient failure (429, 5xx, no answer) is tried
+  again at the next sweep, any other refusal 24 hours later, logged. Only a row with no owner (copied from
+  the Doorman, posted by another bot) that Telegram says cannot be edited is logged as abandoned and
+  dropped; a row with an owner is always kept and tried again.
+- A restart or an outage of any length loses no stored removal: the first sweep after the start works
+  off everything that came due, by delete inside the 48 hours and by the edit after them.
+- Limits. A message is unknown to the bot when the process stops between sending it and storing its
+  id, or when the database and Telegram both fail in the same moment; the second case is logged as
+  `door_message_untracked`. Telegram keeps undelivered updates for 24 hours, so a join, a leave or a
+  press is seen after an outage of any length only while its update is younger than 24 hours when the
+  bot is back; older updates are lost.
+- Known limit: a thanks edit retried after a Telegram rate limit can land up to about 90 seconds after
+  the thanks cutoff. The row is due at the cutoff, an hour inside Telegram's 48 hour window, and the next
+  sweep attempts the cleanup; on a failure the documented retry behaviour applies (a transient failure keeps
+  the row queued, a refusal defers it by 24 hours).
+- Known limit: a copied Doorman welcome paired with a RaisBobo reminder is tracked with the member's id,
+  and is retried daily if Telegram refuses both delete and edit.
+- Residue, stated honestly. (1) A message sent just before the process stops or the write fails is not in
+  the ledger and stays. (2) Messages the Doorman posted have no owner; those RaisBobo cannot delete or edit
+  stay as they are, with their buttons or text. (3) Updates older than 24 hours at an outage are lost, so
+  the joins, leaves and presses in them get no welcome, cleanup or thanks. (4) A welcome back that could
+  not be taken back may appear twice.
+
+### RaisBobo arrives, other chats
+
+- When RaisBobo is added to the member chat (old status `left` or `kicked`, new status `member` or
+  `administrator`) the arrival line is posted once. A promotion posts nothing.
+- When RaisBobo is added to any other group or supergroup it posts the wrong-door line and leaves, even
+  when the line cannot be sent. A channel gets no message. Any other update from an unknown chat makes it
+  leave silently. Neither the Superheroes group nor the member chat is ever left.
+
+### Observers
+
+- `OBSERVER_USER_IDS`: no welcome, row, reminder, goodbye, deletion or `/pending` entry. A row from before
+  is left untouched. The Done button still answers its owner.
+
+### Admin command
+
+- `/pending` in a private chat, from a current administrator or owner of the member chat (checked live with
+  `getChatMember` each time; a failed check refuses): the members who have not pressed Done, oldest first,
+  as `{n}. {mention} · {DD.MM.YYYY}` (Europe/Berlin) under `Not done yet: {count}`, cut at 3500 characters
+  with `and {count} more`. `/start` and `/help` stay RaisBobo's own. Commands do nothing in the member chat.
+
+## Texts of the door
+
+Where a message has several variants, RaisBobo picks one at random each time; the choice is injectable
+(`pick` in the app options), so tests are deterministic and default to variant 1 of every family.
+
+Welcome, HTML. `{opening}` and `{closing}` are picked independently from the lists below; `{mention}` is the newcomer's mention. The six `{LINK_...}` placeholders are the values of the environment variables of the same name (see Scope and switch); the links never appear in the source:
+
+```
+{opening}
+
+🇺🇿
+
+Dastlabki 24 soat ichida 4 ta qisqa qadamni bajaring:
+
+1️⃣ <b>Anketa</b>: jamoamiz ro'yxati uchun <a href="{LINK_FORM}">Google-formani</a> to'ldiring
+
+2️⃣ <a href="{LINK_NOTION}">Notion</a>ni <b>saqlab qo'ying</b>: tashkiliy ma'lumotlar uchun
+
+3️⃣ <b>O'z jamoangiz chatiga qo'shiling:</b>
+• <a href="{LINK_INFOCOM_TEAM}">InfoCom Team</a> → ijtimoiy tarmoqlar boshqaruvi va Content Creation
+• <a href="{LINK_OPERATIONS_TEAM}">Operations Team</a> → tadbirlarni tashkil etish jamoasi
+• <a href="{LINK_INFOCOM_CONTENT}">InfoCom Content</a> → media-kontent guruhi
+• <a href="{LINK_IT_TEAM}">Germany IT Team</a> → UzSU IT jamoasi
+
+4️⃣ <b>UzSU'ni ijtimoiy tarmoqlarda kuzatib boring:</b>
+<a href="https://www.linkedin.com/company/uzbekistan%E2%80%99s-students-union-in-germany/">LinkedIn</a> | <a href="https://www.instagram.com/uzsu.germany">Instagram</a> | <a href="https://t.me/uzbek_su">Telegram Channel</a> | <a href="https://linktr.ee/uzsugermany">Linktree</a>
+
+Savollar? 👉 @asiimovA
+
+🇬🇧
+
+Please complete 4 short steps within your first 24 hours:
+
+1️⃣ <b>Form</b>: complete the <a href="{LINK_FORM}">Google Form</a> for our internal list
+
+2️⃣ <b>Bookmark our</b> <a href="{LINK_NOTION}">Notion</a>: for organizational details
+
+3️⃣ <b>Join your team chat:</b>
+• <a href="{LINK_INFOCOM_TEAM}">InfoCom Team</a> → social media management and Content Creation
+• <a href="{LINK_OPERATIONS_TEAM}">Operations Team</a> → event organization team
+• <a href="{LINK_INFOCOM_CONTENT}">InfoCom Content</a> → media content group
+• <a href="{LINK_IT_TEAM}">Germany IT Team</a> → UzSU IT Team
+
+4️⃣ <b>Follow UzSU on social media:</b>
+<a href="https://www.linkedin.com/company/uzbekistan%E2%80%99s-students-union-in-germany/">LinkedIn</a> | <a href="https://www.instagram.com/uzsu.germany">Instagram</a> | <a href="https://t.me/uzbek_su">Telegram Channel</a> | <a href="https://linktr.ee/uzsugermany">Linktree</a>
+
+Questions? 👉 @asiimovA
+
+{closing}
+```
+
+Welcome opening lines:
+
+1. `🕶 {mention}, you made it past the rope. Welcome to UzSU Germany 🇺🇿🤝🇩🇪`
+2. `🕶 {mention}, name's on the list, do'ppi's on the head. Welcome to UzSU Germany 🇺🇿🤝🇩🇪`
+3. `🚪 {mention}, the door opened. Don't let it go to your head. Welcome to UzSU Germany 🇺🇿🤝🇩🇪`
+4. `🍵 {mention}, fresh face, fresh tea. Welcome to UzSU Germany 🇺🇿🤝🇩🇪`
+
+Welcome closing lines:
+
+1. `Done all 4? Press <b>Done</b> below. I'll be standing right here. Obviously.`
+2. `All 4 done? Press <b>Done</b>. I'll know if you're lying. I won't, but still.`
+3. `Finished? Press <b>Done</b> below. The button doesn't bite. I might.`
+4. `Done with all 4? Press <b>Done</b>. I've got nowhere else to be.`
+
+Thanks line after Done (posted once, on the pressed message):
+
+1. `✅ {mention}, you're on the list. Welcome in. Tea's on the left. 🍵`
+2. `✅ {mention}, checked, stamped, approved. Don't make me regret it.`
+3. `✅ {mention}, you're officially in. I'll stop staring now. Mostly.`
+4. `✅ {mention}, all 4 steps? Look at you. Welcome in.`
+
+Tombstone (what a door message becomes when it can no longer be deleted; fixed, no mention):
+
+1. `🚪 All sorted here. Nothing left to press.`
+
+Welcome back:
+
+1. `👋 {mention}, back already? Don't worry, I remember your face.`
+2. `👋 {mention}, couldn't stay away, huh. Your spot was still warm.`
+3. `👋 {mention}, look who's back. I never took you off the list. Emotionally.`
+4. `👋 {mention}, welcome back. Same door, same RaisBobo, same tea.`
+
+Reminder:
+
+1. `📋 {mention}, you're on the list, but there's no tick next to your name. Even my do'ppi is confused. 4 steps, Done button below.`
+2. `⏰ {mention}, two days at the door. The tea has gone cold twice. 4 steps, then Done.`
+3. `🕶 {mention}, I've been holding this door for 48 hours. My arm is tired. 4 steps, Done below.`
+4. `📋 {mention}, the list has your name and a very sad empty box. 4 steps, Done fixes it.`
+
+Goodbye (`{name}` is the escaped first name, plain text, no mention):
+
+1. `🚪 {name} has left the building. The tea is still warm. We'll pretend we're fine.`
+2. `🕯 {name} walked out. I held the door, as always. Nobody holds the door for me.`
+3. `📋 {name} is off the list. I crossed it out slowly, for dramatic effect.`
+4. `🥀 {name} left UzSU Germany. The do'ppi stays on, but my heart is off duty for five minutes.`
+
+Popup, someone else presses (alert):
+
+1. `Nice try. This button has someone else's name on it.`
+2. `Not your button. I'm watching.`
+3. `This one's reserved. Get your own welcome.`
+4. `Hands off. That's somebody else's door.`
+
+Popup, already done:
+
+1. `You're already in. The door doesn't open wider.`
+2. `Already done. Pressing harder won't make it more done.`
+3. `You're in. Relax.`
+4. `Still in. Still welcome. Still not opening twice.`
+
+Popup, out-of-date button (one line): `This button is out of date.`
+
+`/pending`, not an administrator:
+
+1. `Staff only. Nice do'ppi though.`
+2. `That list is for admins. You're not on that list.`
+3. `Staff only. I don't make the rules. I just enforce them, smugly.`
+
+`/pending`, nobody pending:
+
+1. `Nobody's waiting at the door. Suspiciously quiet.`
+2. `Everyone's done. I'm almost disappointed.`
+3. `Zero pending. Even the tea is bored.`
+
+`/pending` header: `Not done yet: {count}`; overflow line: `and {count} more`.
+
+Arrival, posted once in the member group when RaisBobo is added: `👴 Evening. RaisBobo now minds the door and Do'ppi Doorman has retired. Carry on, I'm watching.`
+
+Wachter farewell: `🚪 Wachter just left the building. Didn't greet anyone on the way out either. Consistent to the end.`
+
+Wrong door, posted in any other group RaisBobo is added to, right before it leaves: `🚪 Wrong door. I only work one club. Bye.`
+
+Link previews are off for every message.
+
 ## Configuration (env, validated with zod at startup)
 
 `BOT_TOKEN`, `ANTHROPIC_API_KEY`, at least one Linear key (`LINEAR_API_KEY`,
@@ -481,7 +952,11 @@ spaces, at least 20 characters), `NOTION_SYNC_HOUR` (default 3),
 `MAIL_WATCH_HOURS` (at most four Berlin hours, default `7,18`), `GITHUB_TOKEN`
 and `GITHUB_REPOS` (both or neither, at most 20 repositories), `HEALTH_URLS`
 (at most 10 https URLs), `HEALTH_FILES` (at most 10 `<absolute path>@<max age
-in hours>` entries). When `config/mailboxes.json` exists, every
+in hours>` entries), `DONE_STATE_NAME` (default `In Review`, 1 to 64
+characters) and `REMINDER_HOUR` (default 9). Door: `MEMBER_GROUP_CHAT_ID` (unset turns the door off),
+`LINK_FORM`, `LINK_NOTION`, `LINK_INFOCOM_TEAM`, `LINK_OPERATIONS_TEAM`,
+`LINK_INFOCOM_CONTENT`, `LINK_IT_TEAM` (https URLs, required with the door),
+`REMINDER_HOURS` (48 only, default 48), `WACHTER_USER_ID`, `OBSERVER_USER_IDS`. When `config/mailboxes.json` exists, every
 `MAIL_PASSWORD_<LABEL>` variable it names must also be set. Config errors name
 the rule, never the value.
 

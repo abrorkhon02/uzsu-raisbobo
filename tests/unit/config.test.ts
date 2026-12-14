@@ -179,6 +179,48 @@ describe('morning brief configuration', () => {
     }
   });
 
+  it('accepts a plain https admin URL and rejects every other form, never echoing the value', () => {
+    expect(parseEnv({ ...VALID, VERIFY_ADMIN_BASE_URL: 'https://verify.example.org/admin' }).VERIFY_ADMIN_BASE_URL).toBe('https://verify.example.org/admin');
+    for (const bad of [
+      'http://verify.example.org',
+      'https://user:secret@verify.example.org',
+      'https://verify.example.org/?token=secret',
+      'https://verify.example.org/#secret',
+      'https://verify.example.org?',
+      'https://verify.example.org/a b',
+      'ftp://verify.example.org',
+      'not a url',
+    ]) {
+      let message = '';
+      try {
+        parseEnv({ ...VALID, VERIFY_ADMIN_BASE_URL: bad });
+      } catch (error) {
+        message = (error as Error).message;
+      }
+      expect(message).toBe('invalid environment: VERIFY_ADMIN_BASE_URL: must be an https:// URL without credentials, query or fragment');
+    }
+  });
+
+  it('defaults APPLICATION_BASELINE_LIMIT to 1000 and accepts whole numbers from 1 to 100000', () => {
+    expect(parseEnv(VALID).APPLICATION_BASELINE_LIMIT).toBe(1000);
+    expect(parseEnv({ ...VALID, APPLICATION_BASELINE_LIMIT: '' }).APPLICATION_BASELINE_LIMIT).toBe(1000);
+    expect(parseEnv({ ...VALID, APPLICATION_BASELINE_LIMIT: '1' }).APPLICATION_BASELINE_LIMIT).toBe(1);
+    expect(parseEnv({ ...VALID, APPLICATION_BASELINE_LIMIT: '2500' }).APPLICATION_BASELINE_LIMIT).toBe(2500);
+    expect(parseEnv({ ...VALID, APPLICATION_BASELINE_LIMIT: '100000' }).APPLICATION_BASELINE_LIMIT).toBe(100000);
+  });
+
+  it('rejects an invalid APPLICATION_BASELINE_LIMIT naming the variable, not the value', () => {
+    for (const bad of ['0', '-5', '100001', '1.5', '1e3', 'many', '1000000']) {
+      let message = '';
+      try {
+        parseEnv({ ...VALID, APPLICATION_BASELINE_LIMIT: bad });
+      } catch (error) {
+        message = (error as Error).message;
+      }
+      expect(message).toBe('invalid environment: APPLICATION_BASELINE_LIMIT: must be a whole number from 1 to 100000');
+    }
+  });
+
   it('reads GitHub repositories only when both variables are set', () => {
     const env = parseEnv({
       ...VALID,

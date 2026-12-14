@@ -4,6 +4,10 @@ import { Access } from './access';
 import { Assistant } from './assistant';
 import type { BriefProvider } from './brief/types';
 import { callbackComposer } from './bot/callbacks';
+import { doorComposer } from './door/bot';
+import { wrongDoor } from './door/copy';
+import { DoorService } from './door/service';
+import type { DoorLinks } from './config';
 import type { BotContext } from './bot/context';
 import { groupGuard } from './bot/groupGuard';
 import { messageComposer } from './bot/messages';
@@ -20,14 +24,32 @@ import type { MailClient } from './mail/types';
 import type { ModelClient } from './model/client';
 import { systemBlocks } from './model/prompt';
 import type { People } from './people';
+import { createReminders, type Reminders, type RemindersOptions } from './reminders/app';
 import { ActionService } from './services/actions';
 import type { Store } from './store/types';
 import { randomPick, realSleep, type Pick, type Sleep } from './text';
 import { toolList } from './tools/definitions';
 import { ToolRunner } from './tools/runner';
 
-/** The only update types the bot asks Telegram for. */
+/** The update types the bot asks Telegram for. */
 export const ALLOWED_UPDATES = ['message', 'callback_query', 'my_chat_member'] as const;
+
+/** With the door on, joins and leaves of the member chat arrive as `chat_member` updates too. */
+export function allowedUpdates(doorOn: boolean): readonly (typeof ALLOWED_UPDATES[number] | 'chat_member')[] {
+  return doorOn ? [...ALLOWED_UPDATES, 'chat_member'] : [...ALLOWED_UPDATES];
+}
+
+/** The door of the member chat; absent means the door features are off. */
+export interface DoorOptions {
+  memberChatId: number;
+  /** Hours until the reminder; 0 means none. */
+  reminderHours: number;
+  links: DoorLinks;
+  /** The old Wachter bot; its departure gets a farewell line. */
+  wachterUserId?: number;
+  /** Accounts the door ignores completely. */
+  observerUserIds?: readonly number[];
+}
 
 export interface AppOptions {
   token: string;
@@ -65,6 +87,10 @@ export interface AppOptions {
   mailboxes?: readonly Mailbox[];
   /** Builds the read-only client of one mailbox; present with mailboxes. */
   mailClientFor?: (mailbox: Mailbox) => MailClient;
+  /** The Goose takeover (reminders, notices, boards); absent when config/departments.json is. */
+  reminders?: RemindersOptions;
+  /** The door of the member chat; absent when the door features are off. */
+  door?: DoorOptions;
 }
 
 export interface App {
@@ -82,6 +108,12 @@ export interface App {
   shutdown: () => Promise<void>;
   /** The mail access rule; null when mail is not configured. */
   mailAccess: MailAccess | null;
+  /** The access rule: people.json plus live Superheroes membership. */
+  access: Access;
+  /** The reminder features; null when they are off. */
+  reminders: Reminders | null;
+  /** The door of the member chat; null when the door features are off. */
+  door: DoorService | null;
 }
 
 export function createApp(options: AppOptions): App {
@@ -154,8 +186,42 @@ export function createApp(options: AppOptions): App {
     while (running.size > 0) await Promise.all([...running]);
   };
 
+  const reminders = options.reminders
+    ? createReminders({
+        store: options.store,
+        linear: options.linear,
+        people: options.people,
+        logger,
+        clock,
+        api: bot.api,
+        departments: options.reminders.departments,
+        doneStateName: options.reminders.doneStateName,
+        reminderHour: options.reminders.reminderHour,
+      })
+    : null;
+
   const lock = new KeyedLock();
-  bot.use(groupGuard(logger, options.groupChatId));
+  const doorOptions = options.door;
+  const doorService = doorOptions
+    ? new DoorService({
+        store: options.store,
+        api: bot.api,
+        logger,
+        clock,
+        groupChatId: doorOptions.memberChatId,
+        reminderHours: doorOptions.reminderHours,
+        pick,
+        links: doorOptions.links,
+        ...(doorOptions.wachterUserId === undefined ? {} : { wachterUserId: doorOptions.wachterUserId }),
+        ...(doorOptions.observerUserIds === undefined ? {} : { observerUserIds: doorOptions.observerUserIds }),
+      })
+    : null;
+  bot.use(groupGuard(logger, options.groupChatId, doorOptions ? { memberChatId: doorOptions.memberChatId, wrongDoor } : undefined));
+  if (doorOptions && doorService) {
+    bot.use(doorComposer({ service: doorService, store: options.store, logger, memberChatId: doorOptions.memberChatId, pick }));
+  }
+  // Reminder buttons and commands come before RaisBobo's own handlers; the door handles the member chat first.
+  if (reminders) bot.use(reminders.composer);
   bot.use(callbackComposer({ access, actions, logger, lock, background }));
   bot.use(
     messageComposer({
@@ -176,7 +242,9 @@ export function createApp(options: AppOptions): App {
       // Memory is freed first, so a store outage cannot keep idle conversations alive.
       const evicted = assistant.evictIdle();
       if (evicted > 0) logger.info({ event: 'conversations_evicted', count: evicted }, 'idle conversations dropped');
-      await actions.sweep();
+      // The door sweep and the action sweep are independent: one failing does not skip the other.
+      const outcomes = await Promise.allSettled([actions.sweep(), doorService?.sweep()]);
+      for (const outcome of outcomes) if (outcome.status === 'rejected') throw outcome.reason;
     });
     sweeping = result.catch(() => undefined);
     return result;
@@ -186,6 +254,7 @@ export function createApp(options: AppOptions): App {
     await bot.stop().catch((error: unknown) => logError(logger, error, 'bot_stop_failed'));
     await idle();
     await sweeping;
+    await reminders?.idle();
   };
 
   const recover = async (): Promise<void> => {
@@ -193,5 +262,5 @@ export function createApp(options: AppOptions): App {
     if (interrupted > 0) logger.info({ event: 'actions_interrupted', count: interrupted }, 'stranded actions interrupted');
   };
 
-  return { bot, actions, recover, sweep, conversationCount: () => assistant.conversationCount, idle, shutdown, mailAccess: mail?.access ?? null };
+  return { bot, actions, recover, sweep, conversationCount: () => assistant.conversationCount, idle, shutdown, mailAccess: mail?.access ?? null, access, reminders, door: doorService };
 }

@@ -1,11 +1,30 @@
+import { randomUUID } from 'node:crypto';
+import { MemoryReminderStore } from './memoryReminderStore';
 import type { MailWatchState } from '../../src/mail/types';
-import type { ActionLogEntry, KnowledgePage, NewPendingAction, PendingAction, Store, UsageEntry } from '../../src/store/types';
+import type {
+  ActionLogEntry,
+  ApplicationCursor,
+  ApplicationCursorPosition,
+  ApplicationDelivery,
+  ApplicationDeliveryStatus,
+  DueDeletion,
+  KnowledgePage,
+  MemberRecord,
+  NewApplicationDelivery,
+  NewMemberJoin,
+  NewPendingAction,
+  PendingAction,
+  Store,
+  UsageEntry,
+} from '../../src/store/types';
 
 /** In-memory Store with the same rules as the database. */
-export class MemoryStore implements Store {
+export class MemoryStore extends MemoryReminderStore implements Store {
   readonly pending = new Map<string, PendingAction>();
   readonly actionLog: ActionLogEntry[] = [];
   readonly usage: UsageEntry[] = [];
+  readonly members = new Map<number, MemberRecord>();
+  readonly deletions = new Map<number, DueDeletion>();
 
   createPending(action: NewPendingAction): Promise<void> {
     if (this.pending.has(action.id)) return Promise.reject(new Error('duplicate id'));
@@ -179,4 +198,221 @@ export class MemoryStore implements Store {
     return Promise.resolve();
   }
 
+  applicationCursor: ApplicationCursor | null = null;
+
+  getApplicationCursor(): Promise<ApplicationCursor | null> {
+    return Promise.resolve(this.applicationCursor ? { ...this.applicationCursor } : null);
+  }
+
+  private failures = new Set<string>();
+
+  /** The next call of the method rejects once with 'db down', before changing anything. */
+  failNext(method: 'beginApplicationAlerts' | 'recordApplicationScan'): void {
+    this.failures.add(method);
+  }
+
+  private tripped(method: string): boolean {
+    return this.failures.delete(method);
+  }
+
+  beginApplicationAlerts(epoch: ApplicationCursorPosition, suppressed: readonly NewApplicationDelivery[], now: Date): Promise<boolean> {
+    if (this.tripped('beginApplicationAlerts')) return Promise.reject(new Error('db down'));
+    const current = this.applicationCursor;
+    if (current !== null && (current.baselineDone || current.lastCreatedAt.getTime() !== epoch.lastCreatedAt.getTime() || current.lastId !== epoch.lastId)) {
+      return Promise.resolve(false);
+    }
+    this.applicationCursor = { lastCreatedAt: epoch.lastCreatedAt, lastId: epoch.lastId, baselineDone: true };
+    this.addDeliveries(suppressed, now, 'sent', 'baseline');
+    return Promise.resolve(true);
+  }
+
+  recordApplicationScan(items: readonly NewApplicationDelivery[], advanceTo: ApplicationCursorPosition | null, now: Date): Promise<number> {
+    if (this.tripped('recordApplicationScan')) return Promise.reject(new Error('db down'));
+    if (this.applicationCursor?.baselineDone !== true) return Promise.reject(new Error('application alerts not started'));
+    if (advanceTo !== null) this.applicationCursor = { lastCreatedAt: advanceTo.lastCreatedAt, lastId: advanceTo.lastId, baselineDone: true };
+    return Promise.resolve(this.addDeliveries(items, now, 'pending', null));
+  }
+
+  readonly deliveries: {
+    id: number;
+    applicationId: string;
+    recipient: number;
+    status: ApplicationDeliveryStatus;
+    attempts: number;
+    nextAttemptAt: Date;
+    lastErrorCode: string | null;
+    leaseToken: string | null;
+  }[] = [];
+
+  private addDeliveries(items: readonly NewApplicationDelivery[], now: Date, status: ApplicationDeliveryStatus, lastErrorCode: string | null): number {
+    let added = 0;
+    for (const item of items) {
+      if (this.deliveries.some((d) => d.applicationId === item.applicationId && d.recipient === item.recipient)) continue;
+      this.deliveries.push({
+        id: this.deliveries.length + 1,
+        applicationId: item.applicationId,
+        recipient: item.recipient,
+        status,
+        attempts: 0,
+        nextAttemptAt: now,
+        lastErrorCode,
+        leaseToken: null,
+      });
+      added += 1;
+    }
+    return added;
+  }
+
+  claimApplicationDeliveries(now: Date, limit: number, leaseMs: number): Promise<ApplicationDelivery[]> {
+    const due = this.deliveries
+      .filter((d) => d.status === 'pending' && d.nextAttemptAt <= now)
+      .sort((a, b) => a.nextAttemptAt.getTime() - b.nextAttemptAt.getTime() || a.id - b.id)
+      .slice(0, limit);
+    const leaseToken = randomUUID();
+    for (const d of due) {
+      d.leaseToken = leaseToken;
+      d.attempts += 1;
+      d.nextAttemptAt = new Date(now.getTime() + leaseMs);
+    }
+    return Promise.resolve(
+      due.sort((a, b) => a.id - b.id).map((d) => ({ id: d.id, applicationId: d.applicationId, recipient: d.recipient, attempts: d.attempts, leaseToken })),
+    );
+  }
+
+  settleApplicationDelivery(id: number, leaseToken: string, status: Exclude<ApplicationDeliveryStatus, 'pending'>, errorCode: string | null, _now?: Date): Promise<void> {
+    const d = this.deliveries.find((x) => x.id === id && x.status === 'pending' && x.leaseToken === leaseToken);
+    if (d) {
+      d.status = status;
+      d.lastErrorCode = errorCode === 'baseline' ? 'send_error' : errorCode;
+    }
+    return Promise.resolve();
+  }
+
+  retryApplicationDelivery(id: number, leaseToken: string, nextAttemptAt: Date, errorCode: string, _now?: Date): Promise<void> {
+    const d = this.deliveries.find((x) => x.id === id && x.status === 'pending' && x.leaseToken === leaseToken);
+    if (d) {
+      d.nextAttemptAt = nextAttemptAt;
+      d.lastErrorCode = errorCode === 'baseline' ? 'send_error' : errorCode;
+    }
+    return Promise.resolve();
+  }
+
+  findMember(userId: number): Promise<MemberRecord | null> {
+    const member = this.members.get(userId);
+    return Promise.resolve(member ? { ...member } : null);
+  }
+
+  saveMemberJoin(join: NewMemberJoin): Promise<void> {
+    this.members.set(join.userId, {
+      ...join,
+      reminderClaimedAt: null,
+      reminderMessageId: null,
+      doneAt: null,
+      leftAt: null,
+    });
+    return Promise.resolve();
+  }
+
+  saveMemberRejoin(userId: number, firstName: string, username: string | null, removal: DueDeletion): Promise<void> {
+    const member = this.members.get(userId);
+    if (!member) return Promise.reject(new Error('unknown member'));
+    Object.assign(member, { firstName, username, leftAt: null });
+    this.deletions.set(removal.messageId, { ...removal });
+    return Promise.resolve();
+  }
+
+  markMemberLeft(userId: number, at: Date, removals: readonly DueDeletion[]): Promise<boolean> {
+    const member = this.members.get(userId);
+    if (!member || member.leftAt !== null) return Promise.resolve(false);
+    member.leftAt = at;
+    for (const removal of removals) this.deletions.set(removal.messageId, { ...removal });
+    return Promise.resolve(true);
+  }
+
+  markMemberDone(userId: number, at: Date, removals: readonly DueDeletion[]): Promise<boolean> {
+    const member = this.members.get(userId);
+    if (!member || member.doneAt !== null || member.leftAt !== null) return Promise.resolve(false);
+    member.doneAt = at;
+    for (const removal of removals) this.deletions.set(removal.messageId, { ...removal });
+    return Promise.resolve(true);
+  }
+
+  dueMemberReminders(now: Date): Promise<MemberRecord[]> {
+    const due = [...this.members.values()]
+      .filter((m) => m.doneAt === null && m.leftAt === null && m.reminderClaimedAt === null && m.reminderDueAt !== null && m.reminderDueAt <= now)
+      .sort((a, b) => a.reminderDueAt!.getTime() - b.reminderDueAt!.getTime());
+    return Promise.resolve(due.map((m) => ({ ...m })));
+  }
+
+  claimMemberReminder(userId: number, joinedAt: Date, at: Date): Promise<boolean> {
+    const member = this.members.get(userId);
+    if (
+      !member ||
+      member.doneAt !== null ||
+      member.leftAt !== null ||
+      member.reminderClaimedAt !== null ||
+      member.joinedAt.getTime() !== joinedAt.getTime() ||
+      member.reminderDueAt === null ||
+      member.reminderDueAt > at
+    ) {
+      return Promise.resolve(false);
+    }
+    member.reminderClaimedAt = at;
+    return Promise.resolve(true);
+  }
+
+  releaseMemberReminder(userId: number): Promise<void> {
+    const member = this.members.get(userId);
+    if (member && member.reminderMessageId === null) member.reminderClaimedAt = null;
+    return Promise.resolve();
+  }
+
+  setMemberReminderMessage(userId: number, messageId: number): Promise<void> {
+    const member = this.members.get(userId);
+    if (!member) return Promise.reject(new Error('unknown member'));
+    member.reminderMessageId = messageId;
+    return Promise.resolve();
+  }
+
+  listPendingMembers(): Promise<MemberRecord[]> {
+    const pending = [...this.members.values()]
+      .filter((m) => m.doneAt === null && m.leftAt === null)
+      .sort((a, b) => a.joinedAt.getTime() - b.joinedAt.getTime() || a.userId - b.userId);
+    return Promise.resolve(pending.map((m) => ({ ...m })));
+  }
+
+  purgeLeftMembers(before: Date): Promise<number> {
+    const owners = new Set([...this.deletions.values()].map((d) => d.userId));
+    let purged = 0;
+    for (const [userId, member] of this.members) {
+      if (member.leftAt !== null && member.leftAt < before && !owners.has(userId)) {
+        this.members.delete(userId);
+        purged += 1;
+      }
+    }
+    return Promise.resolve(purged);
+  }
+
+  scheduleDeletion(deletion: DueDeletion): Promise<void> {
+    this.deletions.set(deletion.messageId, { ...deletion });
+    return Promise.resolve();
+  }
+
+  findDeletion(messageId: number): Promise<DueDeletion | null> {
+    const row = this.deletions.get(messageId);
+    return Promise.resolve(row ? { ...row } : null);
+  }
+
+  dueDeletions(now: Date): Promise<DueDeletion[]> {
+    const due = [...this.deletions.values()]
+      .filter((d) => d.deleteAt <= now)
+      .sort((a, b) => a.deleteAt.getTime() - b.deleteAt.getTime())
+      .map((d) => ({ ...d }));
+    return Promise.resolve(due);
+  }
+
+  removeDeletion(messageId: number): Promise<void> {
+    this.deletions.delete(messageId);
+    return Promise.resolve();
+  }
 }

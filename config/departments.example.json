@@ -1,0 +1,19 @@
+{
+  "chatId": -1001234567890,
+  "departments": [
+    {
+      "key": "operations",
+      "name": "Operations",
+      "emoji": "🛠",
+      "topicId": 11,
+      "members": ["amina@example.org", "bek@example.org"]
+    },
+    {
+      "key": "infocom",
+      "name": "InfoCom",
+      "emoji": "📣",
+      "topicId": 12,
+      "members": ["dilnoza@example.org"]
+    }
+  ]
+}

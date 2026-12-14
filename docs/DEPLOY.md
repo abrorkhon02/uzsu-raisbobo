@@ -1,6 +1,6 @@
 # Deploying RaisBobo
 
-RaisBobo runs on the UzSU Hetzner server (SSH alias `verifier-hetzner`) under its own Linux user, its own PM2 process and its own PostgreSQL database and role. It shares nothing with the Verify app or the other bots, and the Deadline Goose keeps running unchanged. It uses Telegram long polling, so it needs no domain, nginx or inbound port.
+RaisBobo runs on the UzSU Hetzner server (SSH alias `verifier-hetzner`) under its own Linux user, its own PM2 process and its own PostgreSQL database and role. It shares nothing with the Verify app or the other bots. It replaces the Deadline Goose; stop the Goose before starting RaisBobo's reminders (see "Reminders, notices and boards"). It uses Telegram long polling, so it needs no domain, nginx or inbound port.
 
 Placeholders used below:
 
@@ -107,6 +107,46 @@ chmod 600 config/people.json
 
 A person is allowed only while they are also a member of the Superheroes group. Restart the bot after editing either file (`pm2 restart uzsu-raisbobo`); a broken `people.json` stops the start with a message that names the rule, never a value.
 
+### Reminders, notices and boards (the Deadline Goose takeover)
+
+RaisBobo takes over the Deadline Goose: the daily deadline reminders, the new-task notices and the department boards. They are off until `config/departments.json` exists. The file is server-only: gitignored, excluded from the release `rsync`, and edited in place. The committed `config/departments.example.json` shows the format.
+
+```sh
+sudo -u raisbobo -i
+cd ~/app
+cp config/departments.example.json config/departments.json
+chmod 600 config/departments.json
+# edit: chatId, then one entry per department
+```
+
+- `chatId` must equal `GROUP_CHAT_ID`. RaisBobo stays in the Superheroes group only, and the department topics are in it. A different id stops the start.
+- Each department has `key` (2 to 32 lower-case characters, unique), `name`, `emoji`, `topicId` (the forum topic, unique) and `members`, the Linear emails of its people. A member may be in one department only, and should also be in `config/people.json`: reminders go only to people listed there, and a press is matched by the Telegram id in that file.
+- Optional variables in `.env`: `DONE_STATE_NAME` (default `In Review`: the Linear state that the Done button moves a task to, matched by name ignoring case, and the board's "In review" section) and `REMINDER_HOUR` (Berlin hour of the daily run, default 9).
+- Linear is read as the union of every configured workspace, by each person's Linear email. Each Linear key must belong to a user with edit-issue and comment rights in every team that gets reminders. Done uses the state of the issue's own team, so every team needs a state named like `DONE_STATE_NAME`, otherwise the press answers with an alert and changes nothing.
+- Rights of the bot in the Superheroes group: administrator with **pin messages** and **delete messages** (the pin of the boards, the deletion of handled, replaced and closed messages, the removal of commands and of short answers). Without the pin right every board poll retries the pin and logs it; without the delete right Telegram refuses and the messages are cut to one line instead.
+- People who want the private ping with sound press Start in a private chat with the bot once. Without it Telegram refuses the ping (403); the group post is unaffected.
+
+**Cutover, in this order, never both at once.**
+
+1. `pm2 stop uzsu-task-reminder-bot` as `taskreminderbot` (the Goose), and confirm with `pm2 list` that it is stopped. Two bots on two tokens would both post, so the Goose must be off before the reminders of RaisBobo are on.
+2. Copy `config/departments.json` to RaisBobo, with `chatId` set to `GROUP_CHAT_ID`, and make RaisBobo an administrator of the group with the two rights above.
+3. Release RaisBobo (section 2). `npx prisma migrate deploy` creates the tables of this takeover in the RaisBobo database.
+4. Start or restart RaisBobo (section 3). Its first poll records every person's current tasks silently (seeding), so nobody gets a flood of "new task" notices, and posts and pins the boards. Today's reminder run starts at once if the reminder hour has passed.
+   The Goose's state is not imported: its sent reminders, mutes and snoozes stay in its own database. A task that someone had stopped or marked done in the Goose is reminded again under RaisBobo, and tell the people concerned. RaisBobo's startup catch-up sends the day's reminders when the reminder hour has passed and no finished run exists for that Berlin date, so a cutover after the Goose's daily run would send that day's reminders a second time. Avoid this in one of two ways:
+   - Stop the Goose, then cut over before the reminder hour (`REMINDER_HOUR`, default 9, Berlin time), so RaisBobo sends the day's reminders and the Goose never does.
+   - If cutting over after the reminder hour, insert a finished run row for today's Berlin date before the first start of RaisBobo (replace the date, format `YYYY-MM-DD`; the key is `reminders:` plus that date):
+
+     ```sql
+     INSERT INTO job_runs (key, status, claimed_at, finished_at)
+     VALUES ('reminders:2026-12-08', 'finished', now(), now());
+     ```
+
+     RaisBobo then waits for the next day's run.
+5. Check one board, one reminder and one button press with the people concerned. The Goose's old boards and messages stay in the topics; delete them by hand once.
+6. Keep the Goose's data (`uzsu_task_reminder`); it is never read by RaisBobo. Do not restart the Goose.
+
+Rollback: `pm2 stop uzsu-raisbobo`, then start the Goose again. RaisBobo's reminder tables can stay.
+
 ### Mailboxes
 
 Mail is read-only and off until `config/mailboxes.json` exists. The file is server-only: gitignored, excluded from the release `rsync`, and edited in place. The committed `config/mailboxes.example.json` shows the format.
@@ -132,6 +172,39 @@ Set each password in `.env` under the name its `passwordEnv` gives, for example 
 
 With mail configured, the bot reads each mailbox twice a day (`MAIL_WATCH_HOURS`, default 07:00 and 18:00 Berlin), summarises new mail privately to the readers, posts a non-confidential mailbox's summary to its group topic, and adds a MAIL section to the morning brief for the mailboxes the access rule returns for `BRIEF_TELEGRAM_ID`. A mailbox with no eligible reader and no group topic is skipped: envelopes are listed and the cursor moves, but no body is fetched and no model call is made. First run after a new mailbox is added reads the last 24 hours.
 
+### Application alerts
+
+Alerts about new team applications are off until both `VERIFY_DATABASE_URL` and `config/application-routes.json` exist. The file is server-only: gitignored, excluded from the release `rsync`, and edited in place. The committed `config/application-routes.example.json` shows the format.
+
+```sh
+sudo -u raisbobo -i
+cd ~/app
+cp config/application-routes.example.json config/application-routes.json
+chmod 600 config/application-routes.json
+# edit: one entry per branch and team
+```
+
+Each entry names `branch` (`germany` or `uk`), `team` (`leadership`, `operations`, `infocom`, `finance_cooperation` or `it`) and `telegramIds`, the people who are alerted. Each id must be in `config/people.json`, and a branch and team may appear once. A branch and team with no entry gets no alert.
+
+The bot reads the Verify database through a read-only role limited to the columns it uses. On the Verify database host, as a superuser:
+
+```sql
+CREATE ROLE raisbobo_reader LOGIN PASSWORD '<set on server>';
+GRANT CONNECT ON DATABASE <verify db> TO raisbobo_reader;
+GRANT USAGE ON SCHEMA public TO raisbobo_reader;
+GRANT SELECT (id, reference, branch, team, position, city, "fullName", "hoursPerWeek", "createdAt") ON "ApplicationSubmission" TO raisbobo_reader;
+```
+
+The role has no access to the contact, motivation, portfolio or CV columns. Then set, in `.env`:
+
+```sh
+VERIFY_DATABASE_URL=postgresql://raisbobo_reader:<password>@127.0.0.1:5432/<verify db>?schema=public
+VERIFY_ADMIN_BASE_URL=https://verify.studentsunion.uz
+APPLICATION_BASELINE_LIMIT=1000
+```
+
+`VERIFY_ADMIN_BASE_URL` is optional and must be an https URL without credentials, query or fragment; with it, each alert ends with `<base>/applications`, the admin applications list, where the reference can be searched. Delivery state lives in the bot's own table `application_alert_deliveries` (created by `prisma migrate deploy`): a failed send is retried with backoff for about 8 hours, then logged as `application_alert_gave_up` and left as `failed_permanent`. Restart the bot (`pm2 restart uzsu-raisbobo`). The start is one read of the Verify database plus one transaction in the bot's database that stores the cursor and records the applications read (the newest one and those up to 10 minutes before it, for routed recipients) as already sent; alerts begin with applications that commit after that read. A failed start leaves nothing behind and is retried on the next tick. Afterwards each tick alerts every routed recipient that has no delivery row yet for an application in the scan range (the applications after the cursor and those up to 10 minutes before it), so a recipient routed later is alerted once for applications still in that range, and never for older ones. A start that would suppress more than `APPLICATION_BASELINE_LIMIT` applications (optional, a whole number from 1 to 100000, default 1000) is refused: nothing is written or sent and `application_alert_baseline_too_large` is logged on every tick. Raise `APPLICATION_BASELINE_LIMIT` above the number of applications in the Verify table window and restart; the start then goes through the same single transaction. There is no manual SQL start: it would skip the suppression rows and replay old alerts. The scan after the start reads at most 1000 older rows of the lookback window per tick, so a recipient routed later can be missed for a pair when more than 1000 older applications sit in the window while fresher ones advance the cursor; the same cap can delay or hide a late-committing (backdated) application when more than 1000 earlier rows sit in the lookback window. A malformed routes file or a recipient missing from `people.json` stops the start with the entry index and the rule, never a value.
+
 ## 2. Release
 
 On the workstation, from the repository, for a tagged commit:
@@ -148,12 +221,14 @@ rsync -rlptv --delete \
   --exclude config/people.json \
   --exclude config/knowledge.md \
   --exclude config/mailboxes.json \
+  --exclude config/application-routes.json \
+  --exclude config/departments.json \
   /tmp/raisbobo-release/ <host>:/home/raisbobo/app
 ```
 
 Notes on the `rsync` call:
 
-- `--delete` removes files that left the repository. The excludes protect the server-only `.env`, `config/people.json`, `config/knowledge.md`, `config/mailboxes.json` and the build output. Write each exclude without a trailing slash.
+- `--delete` removes files that left the repository. The excludes protect the server-only `.env`, `config/people.json`, `config/knowledge.md`, `config/mailboxes.json`, `config/application-routes.json`, `config/departments.json` and the build output. Write each exclude without a trailing slash.
 - rsync from macOS keeps the local uid. Fix ownership afterwards:
 
 ```sh
@@ -176,7 +251,22 @@ npx prisma migrate deploy     # applies prisma/migrations; never migrate dev her
 
 An upgrade that applies a migration stops the running bot before `npx prisma migrate deploy` and starts it again after the migration succeeded (`pm2 restart uzsu-raisbobo`), because a running older build can write rows back that the migration just reset.
 
-Migrations are additive after the first deployment: the init migration (`20261108120000_init`, tables `pending_actions`, `action_log` and `usage_records`) is never edited once applied, and each later schema change is its own folder under `prisma/migrations`. The second migration, `20261108130000_interrupted_actions`, adds the `interrupted` state and outcome and the `claimed_at` column of `pending_actions`. The third, `20261206120000_job_runs`, adds `job_runs`, the one claim table every scheduled job uses (`brief:<date>`, `knowledge:<date>`, `mail:<date>@<HH>:<LABEL>`). The fourth, `20261206130000_knowledge_pages`, adds `knowledge_pages`, the synced Notion pages behind the search index. The fifth, `20261206140000_mail`, adds `mail_cursors`, the last read position per mailbox. The sixth, `20261213120000_mail_failed_uids`, replaces its stall counter with `failed_uids`, the per-uid count of failed body reads. The seventh, `20261214120000_mail_owed_after`, adds `owed_after`, where the owed round-robin resumes, and resets every cursor's `failed_uids` and `owed_after` (counts written by the earlier rule have another meaning) while keeping the read position. No table holds a message.
+Every schema change is its own folder under `prisma/migrations`, and a migration file is never edited once applied. Prisma applies them in folder order:
+
+- `20261108120000_init`: `pending_actions`, `action_log` and `usage_records`.
+- `20261108130000_interrupted_actions`: the `interrupted` state and outcome and the `claimed_at` column of `pending_actions`.
+- `20261206120000_job_runs`: `job_runs`, the one claim table every scheduled job uses (`brief:<date>`, `knowledge:<date>`, `mail:<date>@<HH>:<LABEL>`, `reminders:<date>`).
+- `20261206130000_knowledge_pages`: `knowledge_pages`, the synced Notion pages behind the search index.
+- `20261206140000_mail`: `mail_cursors`, the last read position per mailbox.
+- `20261207120000_application_cursor`: `application_cursors`, the position of the application scan.
+- `20261207140000_goose_takeover`: `reminder_people`, `sent_reminders`, `issue_mutes`, `seen_issues`, `snoozes`, `honks`, `pings` and `department_boards`. They hold Linear titles and links and Telegram message ids, never message text.
+- `20261207150000_doorman_takeover`: `members` and `scheduled_deletions`.
+- `20261211120000_door_cleanup_ledger`: the owner (`user_id`) and the thanks cutoff (`thanks_until`) on `scheduled_deletions`, which makes it the cleanup ledger of the door.
+- `20261213120000_mail_failed_uids`: drops the `stalled_runs` counter of `mail_cursors` and adds `failed_uids`, the per-uid count of failed body reads. This is the one migration that removes a column.
+- `20261213130000_application_alert_deliveries`: `application_alert_deliveries`, one row per application and recipient, and `baseline_done` on `application_cursors`.
+- `20261214120000_mail_owed_after`: `owed_after`, where the owed round-robin resumes; it resets every cursor's `failed_uids` and `owed_after` (counts written by the earlier rule have another meaning) while keeping the read position.
+
+No table holds a message.
 
 ## 3. Start and update with PM2
 
@@ -280,21 +370,27 @@ A `FAIL` on the migrations line means `npx prisma migrate deploy` has not run fo
 
 ## 4. Backups
 
-The database holds no conversation content, no mail content and nothing that cannot be rebuilt: the usage rows feed the monthly budget, the action log is an audit trail. A daily `pg_dump --dbname=raisbobo` into a mode-600 file, with the same rotation as the sibling bots, is enough. Losing the usage rows of the current month only resets the budget guard; the Anthropic workspace limit still holds. Losing `mail_cursors` only makes the next mail run read the last 24 hours again, and a slot already sent stays claimed in `job_runs`.
+The database holds no conversation content and no mail content. It does hold state that cannot be rebuilt from Telegram or Linear: the usage rows feed the monthly budget, the action log is an audit trail, the reminder tables hold the reminder, mute and snooze state, and with the member chat door on, `members` (who got a welcome, who pressed Done, pending reminders) and `scheduled_deletions` (messages the sweep still has to delete). Rows of members who left are purged after 90 days. Restoring an old dump brings back old Done states and deletions, so restore the newest one. A daily `pg_dump --dbname=raisbobo` into a mode-600 file, with the same rotation as the sibling bots, is enough. Losing the usage rows of the current month only resets the budget guard; the Anthropic workspace limit still holds. Losing `mail_cursors` only makes the next mail run read the last 24 hours again, and a slot already sent stays claimed in `job_runs`. Losing `sent_reminders` or `issue_mutes` makes reminders that already went out, and tasks people stopped or finished, come back.
 
 ## 5. Telegram setup
 
 ### Bot in BotFather
 
 1. `/newbot`: name `RaisBobo`, a username of your choice; copy the token into `.env`.
-2. Groups: `/setjoingroups` stays enabled, because the bot has to be added to the Superheroes group. It leaves every other group or channel it is added to, without posting.
+2. Groups: `/setjoingroups` stays enabled, because the bot has to be added to the Superheroes group. It leaves every other group or channel it is added to, without posting (with the member chat door on, a group first gets the one-line wrong-door message).
 3. Privacy: leave `/setprivacy` on `Enabled`. As a group administrator the bot receives every group message anyway (Telegram turns privacy mode off for administrators), and it ignores, in code, every group message that does not mention it or reply to it. Nothing of an ignored message is stored or logged.
 4. Optional, `/setcommands`:
 
 ```
 start - What RaisBobo does
 deep - Ask with more thinking (slower)
+tasks - Your open Linear tasks, soonest deadline first
+help - What this bot does
+pause - Pause reminders for a few days
+resume - Switch reminders back on
 ```
+
+With `config/departments.json` in place the bot writes the private and the group command menus itself at every start, where they differ; this step is then only needed for the profile.
 
 ### Group
 
@@ -302,9 +398,119 @@ deep - Ask with more thinking (slower)
 2. Find the group's chat id (a negative number, `-100` followed by the number in a `https://t.me/c/<number>/...` link) and set it as `GROUP_CHAT_ID`.
 3. Check with a real message from an allowlisted person: a mention of the bot in a topic is answered in that topic as a reply; a message without a mention gets nothing; a press of Do it by another allowed person shows a short toast and changes nothing; a press by anyone else gets no toast and leaves no trace.
 
+### Member chat door (replaces Do'ppi Doorman)
+
+RaisBobo greets new members of the UzSU Germany member chat, takes their Done button, sends the 48 hour reminder and tidies up, as Do'ppi Doorman did. It is off until `MEMBER_GROUP_CHAT_ID` is set.
+
+Environment variables (all in the server-side `.env`, see `.env.example`):
+
+- `MEMBER_GROUP_CHAT_ID`: the member chat id, a negative number other than `GROUP_CHAT_ID`. Unset means the door is off and nothing else changes.
+- `LINK_FORM`, `LINK_NOTION`, `LINK_INFOCOM_TEAM`, `LINK_OPERATIONS_TEAM`, `LINK_INFOCOM_CONTENT`, `LINK_IT_TEAM`: required when the door is on; each an `https://` URL without spaces, quotes or angle brackets. Copy the values from the Doorman's `.env`.
+- `REMINDER_HOURS`: only 48 is accepted, and unset means 48, because the reminder text says two days and 48 hours. Any other value stops the start with a config error.
+- `WACHTER_USER_ID`: optional, the old Wachter bot's Telegram user id; its departure gets a farewell line.
+- `OBSERVER_USER_IDS`: optional, comma-separated Telegram user ids the door ignores completely.
+
+There are no config files for the door.
+
+Required rights in the member chat: add RaisBobo as an administrator with only "Delete messages" turned on. Telegram sends `chat_member` updates (joins and leaves) only to an administrator, and the bot deletes welcomes, reminders, thanks lines and goodbyes. RaisBobo does not need to pin in the member chat. While the door is on, RaisBobo also asks Telegram for `chat_member` updates; the Superheroes group needs no extra right for it.
+
+Behaviour to expect: in the member chat RaisBobo does only the door work and answers no question. In a group that is neither chat it posts one "wrong door" line and leaves; a channel gets nothing. `/pending` works in a private chat for current administrators of the member chat; `/start` stays RaisBobo's own.
+
+Cutover order (never both bots at once). Do the environment first: while `MEMBER_GROUP_CHAT_ID` is unset, RaisBobo treats the member chat as an unknown group and leaves it silently.
+
+1. Deploy the release (`prisma migrate deploy` creates `members` and `scheduled_deletions`, and `20261211120000_door_cleanup_ledger` adds the ledger columns). Do not restart yet.
+2. Stop the Doorman first: `pm2 stop uzsu-welcome-bot` as the `welcomebot` user. Do not delete it yet, so it stays available for rollback. Both bots in the member chat would greet every member twice, and rows it writes after the copy are lost.
+3. Stop the old RaisBobo process too: `pm2 stop uzsu-raisbobo` as the `raisbobo` user. A running process without `MEMBER_GROUP_CHAT_ID` would take the add event for an unknown chat and leave the member chat at once.
+4. Set `MEMBER_GROUP_CHAT_ID` first, then the six links, `REMINDER_HOURS=48` (or leave it unset) and the optional ids in `.env`. Do not start yet.
+5. Give RaisBobo access before it starts: add it to the member chat as an administrator with only "Delete messages" turned on. Confirm it: `getChatMember` for the bot in the member chat must show status `administrator` with `can_delete_messages` true. Started without it, the first sweep is refused on every copied row and pushes still-deletable messages out by 24 hours, past Telegram's 48 hour deletion window.
+6. Copy the Doorman's `members` and `scheduled_deletions` tables into the RaisBobo database (same column names; for example `pg_dump --data-only --table=members --table=scheduled_deletions` from the Doorman's database, restored into `raisbobo`). This is the default step, not optional: without it, scheduled deletions never run and the buttons the Doorman posted answer "This button is out of date." and the people behind them are missing from `/pending`. The copied rows are ownerless (no `user_id`, no thanks cutoff). RaisBobo cannot edit messages the Doorman posted; it deletes those younger than 48 hours when they come due and drops the rest from the ledger. Any Doorman message RaisBobo cannot delete or edit stays in the chat as residue. Empty `scheduled_deletions` before pointing `MEMBER_GROUP_CHAT_ID` at another chat: ledger rows carry no chat id.
+7. Reconcile the copy before the start (one time, reviewed by a person). Two groups need it.
+
+   Group A: copied members who have left (`left_at` set) or pressed Done (`done_at` set) may have Doorman welcome or reminder ids with no `scheduled_deletions` row; nothing would ever remove those messages. Group B: copied pending members (`left_at` and `done_at` both NULL). Telegram delivers a press on a button the Doorman posted to the Doorman, and it stops in step 2, so those buttons are dead. Group B gets a RaisBobo reminder with a working Done button instead. Their Doorman welcome stays in the chat: a pending welcome is not cleaned up until the member presses Done or leaves, and its button no longer works. The Doorman reminder, when there is one, is queued for deletion.
+
+   Run the dry-runs first and read every row. Group A:
+
+   ```sql
+   SELECT m.user_id, ids.message_id, ids.kind
+   FROM members m
+   CROSS JOIN LATERAL (VALUES (m.welcome_message_id, 'welcome'), (m.reminder_message_id, 'reminder')) AS ids(message_id, kind)
+   WHERE (m.left_at IS NOT NULL OR m.done_at IS NOT NULL)
+     AND ids.message_id IS NOT NULL
+     AND NOT EXISTS (SELECT 1 FROM scheduled_deletions d WHERE d.message_id = ids.message_id);
+   ```
+
+   Group B:
+
+   ```sql
+   SELECT user_id, reminder_message_id, reminder_claimed_at, reminder_due_at
+   FROM members
+   WHERE left_at IS NULL AND done_at IS NULL;
+   ```
+
+   Then count the ids the two inserts should add, the distinct union of both groups without ids already queued, and the Group B rows:
+
+   ```sql
+   SELECT
+     (SELECT count(DISTINCT c.message_id) FROM (
+        SELECT ids.message_id FROM members m
+        CROSS JOIN LATERAL (VALUES (m.welcome_message_id), (m.reminder_message_id)) AS ids(message_id)
+        WHERE (m.left_at IS NOT NULL OR m.done_at IS NOT NULL) AND ids.message_id IS NOT NULL
+        UNION
+        SELECT reminder_message_id FROM members
+        WHERE left_at IS NULL AND done_at IS NULL AND reminder_message_id IS NOT NULL
+      ) c WHERE NOT EXISTS (SELECT 1 FROM scheduled_deletions d WHERE d.message_id = c.message_id)) AS expected_inserts,
+     (SELECT count(*) FROM members WHERE left_at IS NULL AND done_at IS NULL) AS expected_updates;
+   ```
+
+   When the lists are right, run the statements inside a transaction that stays open (the block ends without a commit):
+
+   ```sql
+   BEGIN;
+
+   -- Group A: ownerless ledger rows due now
+   INSERT INTO scheduled_deletions (message_id, delete_at, user_id, thanks_until)
+   SELECT ids.message_id, now(), NULL, NULL
+   FROM members m
+   CROSS JOIN LATERAL (VALUES (m.welcome_message_id), (m.reminder_message_id)) AS ids(message_id)
+   WHERE (m.left_at IS NOT NULL OR m.done_at IS NOT NULL)
+     AND ids.message_id IS NOT NULL
+   ON CONFLICT (message_id) DO NOTHING;
+
+   -- Group B, part 1: queue the Doorman reminder (must run before the reset)
+   INSERT INTO scheduled_deletions (message_id, delete_at, user_id, thanks_until)
+   SELECT reminder_message_id, now(), NULL, NULL
+   FROM members
+   WHERE left_at IS NULL AND done_at IS NULL AND reminder_message_id IS NOT NULL
+   ON CONFLICT (message_id) DO NOTHING;
+
+   -- Group B, part 2: make the first sweep send RaisBobo's own reminder
+   UPDATE members
+   SET reminder_message_id = NULL, reminder_claimed_at = NULL, reminder_due_at = now()
+   WHERE left_at IS NULL AND done_at IS NULL;
+   ```
+
+   Compare the reported counts: the two `INSERT` counts together must equal `expected_inserts`, and the `UPDATE` count must equal `expected_updates`. If anything differs, run `ROLLBACK;` and review again. If the counts match, run:
+
+   ```sql
+   COMMIT;
+   ```
+
+   or, to discard everything:
+
+   ```sql
+   ROLLBACK;
+   ```
+
+   The first sweep then deletes each queued message inside Telegram's 48 hour window, or logs it as abandoned and drops the row, and sends each Group B member a RaisBobo reminder with a working Done button. Doorman messages RaisBobo cannot delete or edit stay in the chat as residue.
+8. Start the release: `pm2 start uzsu-raisbobo` (or restart it with `--update-env`). RaisBobo posts its arrival line once when it starts with the access from step 5.
+9. Check with a real join: one welcome, the Done button edits it to a thanks line, `/pending` lists the person before Done. Check a second case: an imported pending member receives a RaisBobo reminder on the first sweep, and its Done button works (thanks line, then the member leaves `/pending`).
+10. Only after both checks in step 9 pass, the imported case on a pending member whose Doorman reminder had already been sent: `pm2 delete uzsu-welcome-bot` and remove the Doorman from the member chat so it cannot start again.
+
 ### Rollback
 
 `pm2 stop uzsu-raisbobo`. Nothing else depends on the bot; the database can stay, and a later start continues where it stopped. Unanswered cards expire at the next sweep after the start.
+
+If the member chat door was cut over, also restart the Doorman (`pm2 start uzsu-welcome-bot` as the `welcomebot` user) and, if it was already deleted or removed, re-add it to the member chat and start it from its own directory. Never run both bots in the member chat at once.
 
 ## 6. Operating notes
 

@@ -34,6 +34,19 @@ function action(over: Partial<NewPendingAction> = {}): NewPendingAction {
   };
 }
 
+describe('PrismaStore application alert error codes', () => {
+  it('never stores the reserved baseline code from a retry or a settle', async () => {
+    const e = { lastCreatedAt: new Date('2026-12-07T09:01:02.345Z'), lastId: 'e' };
+    await store.beginApplicationAlerts(e, [], T0);
+    await store.recordApplicationScan([{ applicationId: 'a', recipient: 1 }, { applicationId: 'b', recipient: 1 }], null, T0);
+    const [a, b] = await store.claimApplicationDeliveries(T0, 10, MINUTE);
+    await store.retryApplicationDelivery(a!.id, a!.leaseToken, T0, 'baseline', T0);
+    await store.settleApplicationDelivery(b!.id, b!.leaseToken, 'failed_permanent', 'baseline', T0);
+    const all = await prisma.applicationAlertDelivery.findMany({ orderBy: { id: 'asc' } });
+    expect(all.map((r) => r.lastErrorCode)).toEqual(['send_error', 'send_error']);
+  });
+});
+
 describe('PrismaStore pending actions', () => {
   it('round-trips a pending action with large ids and its JSON payload', async () => {
     const a = action();
@@ -246,6 +259,164 @@ describe('PrismaStore job runs, mail cursors and knowledge pages', () => {
     await store.setMailCursor('IT', { ...cursor, failedUids: {}, owedAfter: 0n });
     expect(await store.getMailCursor('IT')).toEqual({ ...cursor, failedUids: {}, owedAfter: 0n });
     expect(await store.getMailCursor('HR')).toBeNull();
+  });
+
+  describe('application alert start', () => {
+    const E1 = { lastCreatedAt: new Date('2026-12-07T09:01:02.345Z'), lastId: '0b9d4a0e-0000-4000-8000-000000000001' };
+    const E2 = { lastCreatedAt: new Date('2026-12-07T09:05:00.000Z'), lastId: '0b9d4a0e-0000-4000-8000-000000000002' };
+    const E3 = { lastCreatedAt: new Date('2026-12-07T09:09:00.000Z'), lastId: '0b9d4a0e-0000-4000-8000-000000000003' };
+    const item = (applicationId: string, recipient: number) => ({ applicationId, recipient });
+    const bad = item('x'.repeat(65), 1);
+    const rows = () =>
+      prisma.applicationAlertDelivery.findMany({ orderBy: { id: 'asc' } }).then((all) => all.map((r) => [r.applicationId, Number(r.recipient), r.status, r.attempts]));
+
+    it('begins the alerts once', async () => {
+      expect(await store.getApplicationCursor()).toBeNull();
+      expect(await store.beginApplicationAlerts(E1, [item('a', 1)], T0)).toBe(true);
+      expect(await store.getApplicationCursor()).toEqual({ ...E1, baselineDone: true });
+      expect(await rows()).toEqual([['a', 1, 'sent', 0]]);
+      expect((await prisma.applicationAlertDelivery.findMany()).map((r) => r.lastErrorCode)).toEqual(['baseline']);
+      expect(await store.claimApplicationDeliveries(new Date(T0.getTime() + MINUTE), 10, MINUTE)).toEqual([]);
+
+      expect(await store.beginApplicationAlerts(E2, [item('b', 1)], T0)).toBe(false);
+      expect(await store.getApplicationCursor()).toEqual({ ...E1, baselineDone: true });
+      expect(await rows()).toEqual([['a', 1, 'sent', 0]]);
+    });
+
+    it('starts with 20000 applications times 3 recipients in one call', async () => {
+      const big = Array.from({ length: 20000 }, (_, i) => [1, 2, 3].map((r) => item(`app-${i}`, r))).flat();
+      expect(await store.beginApplicationAlerts(E1, big, T0)).toBe(true);
+      expect(await prisma.applicationAlertDelivery.count()).toBe(60000);
+      expect(await store.getApplicationCursor()).toEqual({ ...E1, baselineDone: true });
+    }, 180_000);
+
+    it('writes no cursor when a suppression row fails', async () => {
+      await expect(store.beginApplicationAlerts(E1, [item('a', 1), bad], T0)).rejects.toThrow();
+      expect(await store.getApplicationCursor()).toBeNull();
+      expect(await rows()).toEqual([]);
+    });
+
+    it('lets exactly one of two concurrent starts with the same epoch win', async () => {
+      const results = await Promise.all([
+        store.beginApplicationAlerts(E1, [item('a', 1), item('a', 2)], T0),
+        store.beginApplicationAlerts(E1, [item('b', 1), item('b', 2)], T0),
+      ]);
+      expect(results.filter(Boolean)).toHaveLength(1);
+      const winner = results[0] ? 'a' : 'b';
+      expect(await rows()).toEqual([[winner, 1, 'sent', 0], [winner, 2, 'sent', 0]]);
+      expect(await store.getApplicationCursor()).toEqual({ ...E1, baselineDone: true });
+    });
+
+    it('rolls back the marker and the first chunk when a row of the second chunk fails', async () => {
+      const first = Array.from({ length: 1000 }, (_, i) => item(`ok-${i}`, 1));
+      await expect(store.beginApplicationAlerts(E1, [...first, bad], T0)).rejects.toThrow();
+      expect(await store.getApplicationCursor()).toBeNull();
+      expect(await rows()).toEqual([]);
+    });
+
+    it('flips an upgraded cursor only at its own position', async () => {
+      await prisma.applicationCursor.create({ data: { key: 'verify_applications', lastCreatedAt: E1.lastCreatedAt, lastId: E1.lastId } });
+      expect(await store.beginApplicationAlerts(E2, [item('a', 1)], T0)).toBe(false);
+      expect(await store.getApplicationCursor()).toEqual({ ...E1, baselineDone: false });
+      expect(await rows()).toEqual([]);
+
+      await expect(store.beginApplicationAlerts(E1, [item('a', 1), bad], T0)).rejects.toThrow();
+      expect(await store.getApplicationCursor()).toEqual({ ...E1, baselineDone: false });
+      expect(await rows()).toEqual([]);
+
+      expect(await store.beginApplicationAlerts(E1, [item('a', 1)], T0)).toBe(true);
+      expect(await store.getApplicationCursor()).toEqual({ ...E1, baselineDone: true });
+      expect(await rows()).toEqual([['a', 1, 'sent', 0]]);
+    });
+
+    it('records no scan before the baseline', async () => {
+      await expect(store.recordApplicationScan([item('a', 1)], E1, T0)).rejects.toThrow('application alerts not started');
+      expect(await store.getApplicationCursor()).toBeNull();
+      expect(await rows()).toEqual([]);
+
+      await prisma.applicationCursor.create({ data: { key: 'verify_applications', lastCreatedAt: E1.lastCreatedAt, lastId: E1.lastId } });
+      await expect(store.recordApplicationScan([item('a', 1)], E2, T0)).rejects.toThrow('application alerts not started');
+      expect(await store.getApplicationCursor()).toEqual({ ...E1, baselineDone: false });
+      expect(await rows()).toEqual([]);
+    });
+
+    it('moves the cursor and records the pairs together', async () => {
+      await store.beginApplicationAlerts(E1, [], T0);
+      expect(await store.recordApplicationScan([item('a', 1), item('a', 2)], E2, T0)).toBe(2);
+      expect(await store.getApplicationCursor()).toEqual({ ...E2, baselineDone: true });
+      expect(await store.recordApplicationScan([item('a', 1), item('b', 1)], null, T0)).toBe(1);
+      expect(await store.getApplicationCursor()).toEqual({ ...E2, baselineDone: true });
+      await expect(store.recordApplicationScan([item('c', 1), bad], E3, T0)).rejects.toThrow();
+      expect(await store.getApplicationCursor()).toEqual({ ...E2, baselineDone: true });
+      expect((await rows()).filter((r) => r[0] === 'c')).toEqual([]);
+    });
+  });
+
+  describe('application alert deliveries', () => {
+    const item = (applicationId: string, recipient: number) => ({ applicationId, recipient });
+    const rows = () =>
+      prisma.applicationAlertDelivery.findMany({ orderBy: { id: 'asc' } }).then((all) => all.map((r) => [r.applicationId, Number(r.recipient), r.status, r.attempts]));
+    const seed = async (items: { applicationId: string; recipient: number }[]) => {
+      await store.beginApplicationAlerts({ lastCreatedAt: T0, lastId: '' }, [], T0);
+      return store.recordApplicationScan(items, null, T0);
+    };
+
+    it('keeps one row per application and recipient', async () => {
+      expect(await seed([item('a', BIG_USER), item('a', 2)])).toBe(2);
+      expect(await store.recordApplicationScan([item('a', BIG_USER), item('b', BIG_USER)], null, T0)).toBe(1);
+      expect(await rows()).toEqual([
+        ['a', BIG_USER, 'pending', 0],
+        ['a', 2, 'pending', 0],
+        ['b', BIG_USER, 'pending', 0],
+      ]);
+    });
+
+    it('claims due rows once, counts the attempt and holds them for the lease', async () => {
+      await seed([item('a', BIG_USER), item('b', 2), item('c', 3)]);
+      const claimed = await store.claimApplicationDeliveries(T0, 2, 10 * MINUTE);
+      expect(claimed).toEqual([
+        { id: expect.any(Number) as number, applicationId: 'a', recipient: BIG_USER, attempts: 1, leaseToken: expect.any(String) as string },
+        { id: expect.any(Number) as number, applicationId: 'b', recipient: 2, attempts: 1, leaseToken: expect.any(String) as string },
+      ]);
+      expect((await store.claimApplicationDeliveries(T0, 10, 10 * MINUTE)).map((d) => d.applicationId)).toEqual(['c']);
+      expect(await store.claimApplicationDeliveries(new Date(T0.getTime() + 5 * MINUTE), 10, 10 * MINUTE)).toEqual([]);
+      const again = await store.claimApplicationDeliveries(new Date(T0.getTime() + 11 * MINUTE), 10, 10 * MINUTE);
+      expect(again.map((d) => [d.applicationId, d.attempts])).toEqual([['a', 2], ['b', 2], ['c', 2]]);
+    });
+
+    it('never hands one row to two concurrent claims', async () => {
+      await seed(Array.from({ length: 30 }, (_, i) => item(`app-${i}`, 1)));
+      const claims = await Promise.all(Array.from({ length: 5 }, () => store.claimApplicationDeliveries(T0, 30, 10 * MINUTE)));
+      const ids = claims.flat().map((d) => d.id);
+      expect(ids).toHaveLength(30);
+      expect(new Set(ids).size).toBe(30);
+    });
+
+    it('settles and reschedules only a pending row', async () => {
+      await seed([item('a', 1), item('b', 2)]);
+      const [first, second] = await store.claimApplicationDeliveries(T0, 10, 10 * MINUTE);
+      const retryAt = new Date(T0.getTime() + MINUTE);
+      await store.retryApplicationDelivery(first!.id, first!.leaseToken, retryAt, 'tg_502', T0);
+      await store.settleApplicationDelivery(second!.id, second!.leaseToken, 'forbidden', 'tg_403', T0);
+      await store.settleApplicationDelivery(second!.id, second!.leaseToken, 'sent', null, T0);
+      expect(await store.claimApplicationDeliveries(new Date(T0.getTime() + 30 * 1000), 10, MINUTE)).toEqual([]);
+      expect((await store.claimApplicationDeliveries(retryAt, 10, MINUTE)).map((d) => d.applicationId)).toEqual(['a']);
+      const stored = await prisma.applicationAlertDelivery.findMany({ orderBy: { id: 'asc' } });
+      expect(stored.map((r) => [r.status, r.lastErrorCode])).toEqual([['pending', 'tg_502'], ['forbidden', 'tg_403']]);
+    });
+
+    it('ignores a settle or retry from a stale claim after the row was claimed again', async () => {
+      await seed([item('a', 1)]);
+      const [stale] = await store.claimApplicationDeliveries(T0, 10, MINUTE);
+      const [current] = await store.claimApplicationDeliveries(new Date(T0.getTime() + 2 * MINUTE), 10, MINUTE);
+      expect(current!.leaseToken).not.toBe(stale!.leaseToken);
+      await store.settleApplicationDelivery(stale!.id, stale!.leaseToken, 'sent', null, T0);
+      await store.retryApplicationDelivery(stale!.id, stale!.leaseToken, T0, 'tg_502', T0);
+      const stored = await prisma.applicationAlertDelivery.findMany();
+      expect(stored.map((r) => [r.status, r.lastErrorCode, r.attempts])).toEqual([['pending', null, 2]]);
+      await store.settleApplicationDelivery(current!.id, current!.leaseToken, 'sent', null, T0);
+      expect((await prisma.applicationAlertDelivery.findMany()).map((r) => r.status)).toEqual(['sent']);
+    });
   });
 
   it('the owed_after migration empties legacy counts and keeps the read position', async () => {

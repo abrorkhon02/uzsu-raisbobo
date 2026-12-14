@@ -47,6 +47,8 @@ const ISSUE_FIELDS = `
   team { id key name }
   state { id name type position }
   assignee { id name email }
+  trashed
+  archivedAt
 `;
 
 /**
@@ -99,7 +101,7 @@ export class HttpLinearClient implements LinearClient {
   async getIssue(idOrIdentifier: string): Promise<LinearIssue | null> {
     try {
       const data = await this.request<{ issue?: unknown }>(
-        `query Issue($id: String!) { issue(id: $id) { ${ISSUE_FIELDS} description trashed archivedAt } }`,
+        `query Issue($id: String!) { issue(id: $id) { ${ISSUE_FIELDS} description } }`,
         { id: idOrIdentifier },
       );
       const node = asObject(data.issue);
@@ -116,7 +118,8 @@ export class HttpLinearClient implements LinearClient {
     if (query.assigneeId) filter.assignee = { id: { eq: query.assigneeId } };
     else if (query.unassigned) filter.assignee = { null: true };
     if (query.teamId) filter.team = { id: { eq: query.teamId } };
-    if (query.openOnly) filter.state = { type: { nin: CLOSED_STATE_TYPES } };
+    if (query.stateTypes) filter.state = { type: { in: [...query.stateTypes] } };
+    else if (query.openOnly) filter.state = { type: { nin: CLOSED_STATE_TYPES } };
     if (query.dueOnOrBefore) filter.dueDate = { lte: query.dueOnOrBefore };
     // Linear orders only by createdAt or updatedAt, so a caller that sorts
     // by due date gets every match, page by page, up to its limit.
@@ -351,5 +354,7 @@ function parseIssue(value: unknown): LinearIssue | null {
     assigneeName: str(assignee?.name),
     assigneeEmail: str(assignee?.email),
     description: typeof node.description === 'string' ? node.description : null,
+    ...(node.trashed === true ? { trashed: true } : {}),
+    ...(str(node.archivedAt) ? { archivedAt: str(node.archivedAt) } : {}),
   };
 }
