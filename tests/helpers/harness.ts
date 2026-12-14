@@ -4,8 +4,13 @@ import { BotError } from 'grammy';
 import type { Update } from 'grammy/types';
 import { expect } from 'vitest';
 import { createApp, type App } from '../../src/app';
+import type { BriefProvider } from '../../src/brief/types';
 import type { BotContext } from '../../src/bot/context';
+import type { KnowledgeIndex } from '../../src/knowledge/index';
+import type { LinearClient } from '../../src/linear/types';
 import { createLogger, type Logger } from '../../src/logger';
+import type { Mailbox } from '../../src/mail/config';
+import type { MailClient } from '../../src/mail/types';
 import { People } from '../../src/people';
 import { PrismaStore } from '../../src/store/prismaStore';
 import type { ActionLogEntry, Store } from '../../src/store/types';
@@ -56,7 +61,9 @@ export function testPrisma(): PrismaClient {
 
 /** Empties every table. Only ever pointed at the throwaway test database. */
 export async function truncateAll(prisma: PrismaClient): Promise<void> {
-  await prisma.$executeRawUnsafe('TRUNCATE TABLE "pending_actions", "action_log", "usage_records"');
+  await prisma.$executeRawUnsafe(
+    'TRUNCATE TABLE "pending_actions", "action_log", "usage_records", "job_runs", "knowledge_pages", "mail_cursors"',
+  );
 }
 
 /**
@@ -150,7 +157,17 @@ export interface HarnessOptions {
   now?: Date;
   monthlyBudgetUsd?: number;
   knowledge?: string | null;
+  /** Turns on the Notion knowledge tools and their prompt paragraph. */
+  notion?: boolean;
+  knowledgeIndex?: KnowledgeIndex;
   pick?: Pick;
+  brief?: BriefProvider;
+  briefTelegramId?: number;
+  /** The validated mailbox map and its fake clients; both absent when mail is off. */
+  mailboxes?: readonly Mailbox[];
+  mailClientFor?: (mailbox: Mailbox) => MailClient;
+  /** A client other than the default single-workspace fake, for multi-workspace tests. */
+  linearClient?: LinearClient;
 }
 
 /** A bot on the offline Telegram stub, the scripted model and the fake Linear. */
@@ -174,6 +191,7 @@ export async function createHarness(options: HarnessOptions = {}): Promise<Harne
   tg.setStatus(GROUP_ID, TG.member.id, 'member');
   const model = new ScriptedModel();
   const linear = new FakeLinear();
+  const linearClient = options.linearClient ?? linear;
   const app = createApp({
     token: TEST_TOKEN,
     store,
@@ -181,14 +199,20 @@ export async function createHarness(options: HarnessOptions = {}): Promise<Harne
     groupChatId: GROUP_ID,
     people: PEOPLE,
     knowledge: options.knowledge ?? null,
+    notion: options.notion ?? false,
+    ...(options.knowledgeIndex ? { knowledgeIndex: options.knowledgeIndex } : {}),
     model,
-    linear,
+    linear: linearClient,
     monthlyBudgetUsd: options.monthlyBudgetUsd ?? 32,
     clock: () => now.value,
     botInfo: BOT_INFO,
     sleep: () => Promise.resolve(),
     transport: tg.transformer,
     pick: options.pick ?? ((variants) => variants[0]!),
+    ...(options.brief ? { brief: options.brief } : {}),
+    ...(options.briefTelegramId !== undefined ? { briefTelegramId: options.briefTelegramId } : {}),
+    ...(options.mailboxes ? { mailboxes: options.mailboxes } : {}),
+    ...(options.mailClientFor ? { mailClientFor: options.mailClientFor } : {}),
   });
   // bot.handleUpdate rethrows middleware errors; the polling loop of
   // bot.start() hands them to the installed error handler instead. The

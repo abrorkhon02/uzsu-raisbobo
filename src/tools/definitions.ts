@@ -17,6 +17,15 @@ export const MAX_TITLE_CHARS = 200;
  */
 export const MAX_NEW_DESCRIPTION_CHARS = 2500;
 export const MAX_DUE_WITHIN_DAYS = 60;
+export const MIN_SEARCH_QUERY_CHARS = 2;
+export const MAX_SEARCH_QUERY_CHARS = 200;
+export const MAX_KNOWLEDGE_ID_CHARS = 64;
+export const MAX_MAILBOX_LABEL_CHARS = 20;
+export const MIN_MAIL_QUERY_CHARS = 2;
+export const MAX_MAIL_QUERY_CHARS = 200;
+export const MIN_MAIL_DAYS = 1;
+export const MAX_MAIL_DAYS = 90;
+export const DEFAULT_MAIL_DAYS = 30;
 
 export const STATE_CHOICES = ['todo', 'in_progress', 'in_review', 'done', 'canceled'] as const;
 export type StateChoice = (typeof STATE_CHOICES)[number];
@@ -24,7 +33,10 @@ export type StateChoice = (typeof STATE_CHOICES)[number];
 const identifier = z
   .string({ error: 'identifier must be a string' })
   .trim()
-  .regex(/^[A-Za-z][A-Za-z0-9]{0,9}-\d{1,7}$/, 'identifier must look like ABC-123')
+  .regex(
+    /^(?:[A-Za-z0-9_]{1,20}:)?[A-Za-z][A-Za-z0-9]{0,9}-\d{1,7}$/,
+    'identifier must look like ABC-123 or WORKSPACE:ABC-123',
+  )
   .transform((value) => value.toUpperCase());
 
 const isoDate = z
@@ -65,6 +77,46 @@ export const inputSchemas = {
   get_issue: z.object({ identifier }),
   list_teams: z.object({}),
   list_people: z.object({}),
+  search_knowledge: z.object({
+    query: z
+      .string({ error: 'query must be a string' })
+      .trim()
+      .min(MIN_SEARCH_QUERY_CHARS, `query must be at least ${MIN_SEARCH_QUERY_CHARS} characters`)
+      .max(MAX_SEARCH_QUERY_CHARS, `query must be at most ${MAX_SEARCH_QUERY_CHARS} characters`),
+  }),
+  get_knowledge_page: z.object({
+    id: z
+      .string({ error: 'id must be a string' })
+      .trim()
+      .min(1, 'id must not be empty')
+      .max(MAX_KNOWLEDGE_ID_CHARS, `id must be at most ${MAX_KNOWLEDGE_ID_CHARS} characters`),
+  }),
+  search_mail: z.object({
+    mailbox: z
+      .string({ error: 'mailbox must be a string' })
+      .trim()
+      .min(1, 'mailbox must not be empty')
+      .max(MAX_MAILBOX_LABEL_CHARS, `mailbox must be at most ${MAX_MAILBOX_LABEL_CHARS} characters`),
+    query: z
+      .string({ error: 'query must be a string' })
+      .trim()
+      .min(MIN_MAIL_QUERY_CHARS, `query must be at least ${MIN_MAIL_QUERY_CHARS} characters`)
+      .max(MAX_MAIL_QUERY_CHARS, `query must be at most ${MAX_MAIL_QUERY_CHARS} characters`),
+    days: z
+      .number({ error: 'days must be a number' })
+      .int('days must be a whole number')
+      .min(MIN_MAIL_DAYS, `days must be between ${MIN_MAIL_DAYS} and ${MAX_MAIL_DAYS}`)
+      .max(MAX_MAIL_DAYS, `days must be between ${MIN_MAIL_DAYS} and ${MAX_MAIL_DAYS}`)
+      .default(DEFAULT_MAIL_DAYS),
+  }),
+  get_mail: z.object({
+    mailbox: z
+      .string({ error: 'mailbox must be a string' })
+      .trim()
+      .min(1, 'mailbox must not be empty')
+      .max(MAX_MAILBOX_LABEL_CHARS, `mailbox must be at most ${MAX_MAILBOX_LABEL_CHARS} characters`),
+    uid: z.number({ error: 'uid must be a number' }).int('uid must be a whole number').positive('uid must be a positive whole number'),
+  }),
   set_due_date: z.object({ identifier, due_date: isoDate.nullable() }),
   set_state: z.object({
     identifier,
@@ -94,7 +146,10 @@ export function isToolName(name: string): name is ToolName {
   return Object.prototype.hasOwnProperty.call(inputSchemas, name);
 }
 
-const identifierProperty = { type: 'string', description: 'Issue identifier such as OPS-12.' } as const;
+const identifierProperty = {
+  type: 'string',
+  description: 'Issue identifier such as OPS-12, or WORKSPACE:IDENT such as IT:OPS-12 when two workspaces share the team key.',
+} as const;
 
 const CONFIRM_NOTE =
   'Nothing changes yet: the bot posts a confirmation card and the change happens only when the person who asked presses "Do it" on it.';
@@ -110,7 +165,10 @@ export const TOOLS: Anthropic.Tool[] = [
           type: 'string',
           description: '"me" for the person asking, a person name from list_people, or "unassigned". Leave out for anyone.',
         },
-        team: { type: 'string', description: 'Team key or name from list_teams. Leave out for all teams.' },
+        team: {
+          type: 'string',
+          description: 'Team key or name from list_teams, or WORKSPACE:KEY such as IT:OPS. Leave out for all teams.',
+        },
         state: { type: 'string', enum: ['open', 'all'], description: '"open" (default) leaves out done and canceled issues.' },
         due_within_days: {
           type: 'integer',
@@ -123,7 +181,7 @@ export const TOOLS: Anthropic.Tool[] = [
   },
   {
     name: 'get_issue',
-    description: `One Linear issue with its description (cut to ${MAX_DESCRIPTION_CHARS} characters). Call this when the person names an issue.`,
+    description: `One Linear issue by identifier such as OPS-12, or WORKSPACE:IDENT such as IT:OPS-12, with its description (cut to ${MAX_DESCRIPTION_CHARS} characters). Call this when the person names an issue.`,
     input_schema: { type: 'object', properties: { identifier: identifierProperty }, required: ['identifier'] },
   },
   {
@@ -187,7 +245,7 @@ export const TOOLS: Anthropic.Tool[] = [
     input_schema: {
       type: 'object',
       properties: {
-        team: { type: 'string', description: 'Team key or name from list_teams.' },
+        team: { type: 'string', description: 'Team key or name from list_teams, or WORKSPACE:KEY such as IT:OPS.' },
         title: { type: 'string', maxLength: MAX_TITLE_CHARS },
         description: { type: 'string', maxLength: MAX_NEW_DESCRIPTION_CHARS },
         assignee: { type: 'string', description: 'A person name from list_people. Leave out for nobody.' },
@@ -197,3 +255,103 @@ export const TOOLS: Anthropic.Tool[] = [
     },
   },
 ];
+
+/** The two read tools over the synced Notion pages; offered only when Notion is configured. */
+export const KNOWLEDGE_TOOLS: Anthropic.Tool[] = [
+  {
+    name: 'search_knowledge',
+    description:
+      'Search the UzSU Germany Notion pages for how UzSU works, who handles what, and official processes. Returns up to 5 pages with the page link and an excerpt. Call this before answering a question about UzSU.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        query: {
+          type: 'string',
+          minLength: MIN_SEARCH_QUERY_CHARS,
+          maxLength: MAX_SEARCH_QUERY_CHARS,
+          description: 'Words to search for, in the language of the question.',
+        },
+      },
+      required: ['query'],
+    },
+  },
+  {
+    name: 'get_knowledge_page',
+    description:
+      'One stored UzSU Notion page by id, with its link and text cut to 6000 characters. Call this when a search result is not enough to answer.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        id: {
+          type: 'string',
+          maxLength: MAX_KNOWLEDGE_ID_CHARS,
+          description: 'The id of a page returned by search_knowledge.',
+        },
+      },
+      required: ['id'],
+    },
+  },
+];
+
+/** Most results one mail search returns. */
+export const MAX_MAIL_RESULTS = 10;
+/** Longest piece of mail text one get_mail result carries. */
+export const MAX_MAIL_BODY_CHARS = 4000;
+
+/**
+ * The two read tools over mail. They exist only for a person allowed at
+ * least one mailbox in a private chat, and the mailbox field lists exactly
+ * the labels that person may read in this chat.
+ */
+export function mailTools(labels: readonly string[]): Anthropic.Tool[] {
+  if (labels.length === 0) return [];
+  return [
+    {
+      name: 'search_mail',
+      description: `Search the mail of one mailbox by words in the subject, sender or body. Returns up to ${MAX_MAIL_RESULTS} messages with uid, sender, subject, date and a short text excerpt. Use a uid with get_mail to read one message.`,
+      input_schema: {
+        type: 'object',
+        properties: {
+          mailbox: { type: 'string', enum: [...labels], description: 'The mailbox label to search.' },
+          query: {
+            type: 'string',
+            minLength: MIN_MAIL_QUERY_CHARS,
+            maxLength: MAX_MAIL_QUERY_CHARS,
+            description: 'Words to search for, in the language of the mail.',
+          },
+          days: {
+            type: 'integer',
+            minimum: MIN_MAIL_DAYS,
+            maximum: MAX_MAIL_DAYS,
+            description: `How many days back to search (default ${DEFAULT_MAIL_DAYS}).`,
+          },
+        },
+        required: ['mailbox', 'query'],
+      },
+    },
+    {
+      name: 'get_mail',
+      description: `One message by uid, from a search_mail result: sender, recipients, subject, date, text cut to ${MAX_MAIL_BODY_CHARS} characters and attachment file names. Call this when a search excerpt is not enough to answer.`,
+      input_schema: {
+        type: 'object',
+        properties: {
+          mailbox: { type: 'string', enum: [...labels], description: 'The mailbox label the message is in.' },
+          uid: { type: 'integer', minimum: 1, description: 'The uid of a message returned by search_mail.' },
+        },
+        required: ['mailbox', 'uid'],
+      },
+    },
+  ];
+}
+
+/**
+ * The tools offered in one configuration: the base list, with the knowledge
+ * tools only when Notion is configured, and the mail tools only for the
+ * mailbox labels the asker may read in this chat. The same configuration
+ * always gets the same list, in the same order, so the tool block stays
+ * cacheable.
+ */
+export function toolList(knowledge: boolean, mail: readonly string[] = []): Anthropic.Tool[] {
+  const base = knowledge ? [...TOOLS, ...KNOWLEDGE_TOOLS] : [...TOOLS];
+  return mail.length === 0 ? base : [...base, ...mailTools(mail)];
+}

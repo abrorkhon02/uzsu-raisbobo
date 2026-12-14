@@ -1,4 +1,5 @@
-import type { ActionLogEntry, NewPendingAction, PendingAction, Store, UsageEntry } from '../../src/store/types';
+import type { MailWatchState } from '../../src/mail/types';
+import type { ActionLogEntry, KnowledgePage, NewPendingAction, PendingAction, Store, UsageEntry } from '../../src/store/types';
 
 /** In-memory Store with the same rules as the database. */
 export class MemoryStore implements Store {
@@ -106,4 +107,76 @@ export class MemoryStore implements Store {
   costSince(since: Date): Promise<number> {
     return Promise.resolve(this.usage.filter((u) => u.at >= since).reduce((sum, u) => sum + u.costMicroUsd, 0));
   }
+
+  /** Every job run by key, with its state; finishedAt is set only when finished. */
+  readonly jobRuns = new Map<string, { status: 'running' | 'failed' | 'finished'; claimedAt: Date; finishedAt: Date | null }>();
+
+  claimJobRun(key: string, at: Date): Promise<boolean> {
+    if (this.jobRuns.has(key)) return Promise.resolve(false);
+    this.jobRuns.set(key, { status: 'running', claimedAt: at, finishedAt: null });
+    return Promise.resolve(true);
+  }
+
+  retryJobRun(key: string, at: Date): Promise<boolean> {
+    const row = this.jobRuns.get(key);
+    if (row?.status !== 'failed') return Promise.resolve(false);
+    row.status = 'running';
+    row.claimedAt = at;
+    return Promise.resolve(true);
+  }
+
+  finishJobRun(key: string, at: Date): Promise<void> {
+    const row = this.jobRuns.get(key);
+    if (row?.status === 'running') {
+      row.status = 'finished';
+      row.finishedAt = at;
+    }
+    return Promise.resolve();
+  }
+
+  failJobRun(key: string): Promise<void> {
+    const row = this.jobRuns.get(key);
+    if (row?.status === 'running') row.status = 'failed';
+    return Promise.resolve();
+  }
+
+  releaseInterruptedJobRuns(): Promise<number> {
+    let count = 0;
+    for (const [key, row] of this.jobRuns) {
+      if (row.status === 'running') {
+        this.jobRuns.delete(key);
+        count += 1;
+      }
+    }
+    return Promise.resolve(count);
+  }
+
+  readonly knowledgePages = new Map<string, KnowledgePage>();
+
+  listKnowledgePages(): Promise<KnowledgePage[]> {
+    return Promise.resolve([...this.knowledgePages.values()].map((page) => ({ ...page })));
+  }
+
+  upsertKnowledgePage(page: KnowledgePage): Promise<void> {
+    this.knowledgePages.set(page.id, { ...page });
+    return Promise.resolve();
+  }
+
+  deleteKnowledgePages(ids: readonly string[]): Promise<void> {
+    for (const id of ids) this.knowledgePages.delete(id);
+    return Promise.resolve();
+  }
+
+  readonly mailCursors = new Map<string, MailWatchState>();
+
+  getMailCursor(label: string): Promise<MailWatchState | null> {
+    const cursor = this.mailCursors.get(label);
+    return Promise.resolve(cursor ? { ...cursor } : null);
+  }
+
+  setMailCursor(label: string, state: MailWatchState): Promise<void> {
+    this.mailCursors.set(label, { ...state });
+    return Promise.resolve();
+  }
+
 }

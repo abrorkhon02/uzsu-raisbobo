@@ -1,4 +1,6 @@
 import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { PrismaStore } from '../../src/store/prismaStore';
 import type { NewPendingAction } from '../../src/store/types';
@@ -187,6 +189,105 @@ describe('PrismaStore pending actions', () => {
     await store.deletePending(a.id);
 
     expect(await store.getPending(a.id)).toBeNull();
+  });
+});
+
+describe('PrismaStore job runs, mail cursors and knowledge pages', () => {
+  it('claims a job once; a running or finished claim blocks every later claim', async () => {
+    expect(await store.claimJobRun('brief:2026-11-08', T0)).toBe(true);
+    expect(await store.claimJobRun('brief:2026-11-08', T0)).toBe(false);
+    await store.finishJobRun('brief:2026-11-08', new Date(T0.getTime() + MINUTE));
+    expect(await store.claimJobRun('brief:2026-11-08', T0)).toBe(false);
+  });
+
+  it('retries only a failed run, once, and never an absent, running or finished one', async () => {
+    expect(await store.retryJobRun('brief:absent', T0)).toBe(false);
+
+    await store.claimJobRun('brief:running', T0);
+    expect(await store.retryJobRun('brief:running', T0)).toBe(false);
+
+    await store.claimJobRun('brief:finished', T0);
+    await store.finishJobRun('brief:finished', T0);
+    expect(await store.retryJobRun('brief:finished', T0)).toBe(false);
+
+    await store.claimJobRun('brief:failed', T0);
+    await store.failJobRun('brief:failed');
+    expect(await store.retryJobRun('brief:failed', new Date(T0.getTime() + MINUTE))).toBe(true);
+    expect(await store.retryJobRun('brief:failed', T0)).toBe(false);
+  });
+
+  it('lets exactly one of many simultaneous retries of a failed run win', async () => {
+    await store.claimJobRun('mail:2026-11-08@07:IT', T0);
+    await store.failJobRun('mail:2026-11-08@07:IT');
+
+    const results = await Promise.all(Array.from({ length: 8 }, () => store.retryJobRun('mail:2026-11-08@07:IT', T0)));
+
+    expect(results.filter(Boolean)).toHaveLength(1);
+  });
+
+  it('deletes only the running rows at startup and keeps failed and finished ones', async () => {
+    await store.claimJobRun('brief:2026-11-08', T0);
+    await store.claimJobRun('mail:2026-11-08@07:IT', T0);
+    await store.failJobRun('mail:2026-11-08@07:IT');
+    await store.claimJobRun('knowledge:2026-11-08', T0);
+    await store.finishJobRun('knowledge:2026-11-08', T0);
+
+    expect(await store.releaseInterruptedJobRuns()).toBe(1);
+    expect(await store.claimJobRun('brief:2026-11-08', T0)).toBe(true);
+    expect(await store.retryJobRun('mail:2026-11-08@07:IT', T0)).toBe(true);
+    expect(await store.claimJobRun('knowledge:2026-11-08', T0)).toBe(false);
+  });
+
+  it('round-trips a mail cursor with a bigint UIDVALIDITY', async () => {
+    const cursor = { uidValidity: 9_007_199_254_740_993n, lastUid: 12_345n, failedUids: { "1": 2 }, owedAfter: 7n };
+    await store.setMailCursor('IT', cursor);
+
+    expect(await store.getMailCursor('IT')).toEqual(cursor);
+    await store.setMailCursor('IT', { ...cursor, failedUids: {}, owedAfter: 0n });
+    expect(await store.getMailCursor('IT')).toEqual({ ...cursor, failedUids: {}, owedAfter: 0n });
+    expect(await store.getMailCursor('HR')).toBeNull();
+  });
+
+  it('the owed_after migration empties legacy counts and keeps the read position', async () => {
+    const legacy = Object.fromEntries(Array.from({ length: 60 }, (_, index) => [String(index + 100), 2]));
+    legacy['10'] = 2;
+    await prisma.$executeRaw`INSERT INTO "mail_cursors" ("label", "uid_validity", "last_uid", "failed_uids", "owed_after")
+      VALUES ('IT', 9007199254740993, 12345, ${JSON.stringify(legacy)}::jsonb, 77)`;
+    expect(Object.keys((await store.getMailCursor('IT'))!.failedUids)).toHaveLength(61);
+
+    const sql = readFileSync(join(__dirname, '../../prisma/migrations/20261214120000_mail_owed_after/migration.sql'), 'utf8');
+    const update = sql
+      .split('\n')
+      .filter((line) => !line.trimStart().startsWith('--'))
+      .join('\n')
+      .split(';')
+      .map((statement) => statement.trim())
+      .find((statement) => statement.startsWith('UPDATE'));
+    expect(update).toBeDefined();
+    await prisma.$executeRawUnsafe(update!);
+
+    expect(await store.getMailCursor('IT')).toEqual({
+      uidValidity: 9_007_199_254_740_993n,
+      lastUid: 12_345n,
+      failedUids: {},
+      owedAfter: 0n,
+    });
+  });
+
+  it('round-trips a knowledge page', async () => {
+    const page = {
+      id: 'p1',
+      title: 'Budget',
+      url: 'https://www.notion.so/p1',
+      text: 'The budget is approved.',
+      editedAt: T0,
+      syncedAt: T0,
+    };
+    await store.upsertKnowledgePage(page);
+
+    expect(await store.listKnowledgePages()).toEqual([page]);
+    await store.deleteKnowledgePages(['p1']);
+    expect(await store.listKnowledgePages()).toEqual([]);
   });
 });
 

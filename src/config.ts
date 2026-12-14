@@ -11,6 +11,110 @@ export const STRONG_MODEL = 'claude-sonnet-5-5';
 /** About 30 EUR. */
 export const DEFAULT_MONTHLY_BUDGET_USD = 32;
 
+/** The single-workspace key of older deployments; it counts as label MAIN. */
+export const LEGACY_LINEAR_API_KEY = 'LINEAR_API_KEY';
+/** Prefix of the per-workspace keys: LINEAR_API_KEY_<LABEL>. */
+export const LINEAR_API_KEY_PREFIX = 'LINEAR_API_KEY_';
+const LINEAR_LABEL_RULE = 'label must be 1 to 20 characters of A-Z, 0-9 and _';
+const LINEAR_KEY_RULE = 'must be a Linear API key without spaces';
+const LINEAR_LABEL_PATTERN = /^[A-Z0-9_]{1,20}$/;
+const LINEAR_KEY_PATTERN = /^\S{20,}$/;
+
+const BRIEF_ID_RULE = 'must be a positive whole number';
+const BRIEF_HOUR_RULE = 'must be a whole number from 0 to 23';
+const NOTION_TOKEN_RULE = 'must be a Notion token without spaces';
+const NOTION_HOUR_RULE = 'must be a whole number from 0 to 23';
+const MAIL_HOUR_RULE = 'must be a whole number from 0 to 23';
+const MAIL_HOUR_LIST_RULE = 'must list at most 4 whole hours from 0 to 23';
+const GITHUB_TOKEN_RULE = 'must be a GitHub token without spaces';
+const REPO_RULE = 'must be an owner/repo entry';
+const REPO_LIST_RULE = 'must list at most 20 owner/repo entries';
+const GITHUB_PAIR_RULE = 'GITHUB_TOKEN and GITHUB_REPOS must be set together or both left unset';
+const HEALTH_URL_RULE = 'must be an https:// URL without spaces';
+const HEALTH_URL_LIST_RULE = 'must list at most 10 https:// URLs';
+const HEALTH_FILE_RULE = 'must be an absolute path, then @, then the max age in whole hours';
+const HEALTH_FILE_LIST_RULE = 'must list at most 10 entries';
+
+/** A comma-separated variable as a trimmed, non-empty list. */
+function csvList(value: unknown): unknown {
+  if (typeof value !== 'string') return value;
+  return value
+    .split(',')
+    .map((part) => part.trim())
+    .filter((part) => part.length > 0);
+}
+
+/** One configured Linear workspace: its label and the API key that reaches it. */
+export interface LinearWorkspace {
+  label: string;
+  apiKey: string;
+}
+
+function declared(source: Record<string, string | undefined>, name: string): string | undefined {
+  const value = source[name];
+  return value === undefined || value.trim() === '' ? undefined : value;
+}
+
+/**
+ * Labels of every workspace key in the environment, valid or not, sorted.
+ * The smoke check uses it to name a skipped workspace check; it never reads a
+ * value.
+ */
+export function linearWorkspaceLabels(source: Record<string, string | undefined>): string[] {
+  const labels = new Set<string>();
+  if (declared(source, LEGACY_LINEAR_API_KEY) !== undefined) labels.add('MAIN');
+  for (const name of Object.keys(source)) {
+    if (!name.startsWith(LINEAR_API_KEY_PREFIX)) continue;
+    const label = name.slice(LINEAR_API_KEY_PREFIX.length);
+    if (declared(source, name) !== undefined && LINEAR_LABEL_PATTERN.test(label)) labels.add(label);
+  }
+  return [...labels].sort();
+}
+
+/**
+ * Reads the Linear keys and reports every problem as `<variable>: <rule>`,
+ * never the value. The legacy key and LINEAR_API_KEY_MAIN are the same
+ * workspace and cannot both be set.
+ */
+export function readLinearWorkspaces(source: Record<string, string | undefined>): {
+  workspaces: LinearWorkspace[];
+  issues: string[];
+} {
+  const issues: string[] = [];
+  const workspaces: LinearWorkspace[] = [];
+  const legacy = declared(source, LEGACY_LINEAR_API_KEY);
+  const mainName = `${LINEAR_API_KEY_PREFIX}MAIN`;
+  const namedMain = declared(source, mainName);
+  if (legacy !== undefined && namedMain !== undefined) {
+    issues.push(`${LEGACY_LINEAR_API_KEY}: cannot be set together with ${mainName}`);
+  }
+  if (legacy !== undefined) {
+    if (!LINEAR_KEY_PATTERN.test(legacy)) issues.push(`${LEGACY_LINEAR_API_KEY}: ${LINEAR_KEY_RULE}`);
+    workspaces.push({ label: 'MAIN', apiKey: legacy });
+  }
+  for (const name of Object.keys(source).sort()) {
+    if (!name.startsWith(LINEAR_API_KEY_PREFIX)) continue;
+    const value = declared(source, name);
+    if (value === undefined) continue;
+    const label = name.slice(LINEAR_API_KEY_PREFIX.length);
+    if (!LINEAR_LABEL_PATTERN.test(label)) {
+      issues.push(`${name}: ${LINEAR_LABEL_RULE}`);
+      continue;
+    }
+    if (!LINEAR_KEY_PATTERN.test(value)) issues.push(`${name}: ${LINEAR_KEY_RULE}`);
+    // The conflict above already covers this duplicate of the legacy key.
+    if (legacy !== undefined && label === 'MAIN') continue;
+    workspaces.push({ label, apiKey: value });
+  }
+  if (workspaces.length === 0 && issues.length === 0) {
+    issues.push(
+      `${LEGACY_LINEAR_API_KEY}: at least one Linear API key is required (${LEGACY_LINEAR_API_KEY} or ${LINEAR_API_KEY_PREFIX}<LABEL>)`,
+    );
+  }
+  workspaces.sort((a, b) => (a.label < b.label ? -1 : a.label > b.label ? 1 : 0));
+  return { workspaces, issues };
+}
+
 /** A model id must have a price, or the budget guard could not count its cost. */
 const modelId = z.enum(PRICED_MODELS, { error: `must be a model id from the price table (${PRICED_MODELS.join(', ')})` });
 
@@ -21,9 +125,6 @@ export const envSchema = z.object({
   ANTHROPIC_API_KEY: z
     .string({ error: 'is required' })
     .regex(/^\S{20,}$/, 'must be an Anthropic API key without spaces'),
-  LINEAR_API_KEY: z
-    .string({ error: 'is required' })
-    .regex(/^\S{20,}$/, 'must be a Linear API key without spaces'),
   DATABASE_URL: z
     .string({ error: 'is required' })
     .regex(/^postgres(ql)?:\/\//, 'must be a postgresql:// URL'),
@@ -45,9 +146,81 @@ export const envSchema = z.object({
     .refine((value) => value === undefined || value.trim() === '', {
       message: 'must be unset; the debug output of Prisma and grammY prints message content outside the logger',
     }),
+  /** The person who gets the morning brief; unset turns the brief off. */
+  BRIEF_TELEGRAM_ID: z
+    .string()
+    .regex(/^[1-9]\d*$/, BRIEF_ID_RULE)
+    .transform(Number)
+    .optional(),
+  /** Berlin hour at or after which the daily brief is sent. */
+  BRIEF_HOUR: z
+    .string()
+    .regex(/^([01]?\d|2[0-3])$/, BRIEF_HOUR_RULE)
+    .transform(Number)
+    .optional()
+    .default(8),
+  /** Read-only Notion integration token; unset turns the sync and the knowledge tools off. */
+  NOTION_TOKEN: z.string().regex(/^\S{20,}$/, NOTION_TOKEN_RULE).optional(),
+  /** Berlin hour at or after which the daily knowledge sync runs. */
+  NOTION_SYNC_HOUR: z
+    .string()
+    .regex(/^([01]?\d|2[0-3])$/, NOTION_HOUR_RULE)
+    .transform(Number)
+    .optional()
+    .default(3),
+  /** Berlin hours at which the mail watch runs, each slot once a day. Default 7 and 18. */
+  MAIL_WATCH_HOURS: z
+    .preprocess(
+      csvList,
+      z
+        .array(z.string().regex(/^([01]?\d|2[0-3])$/, MAIL_HOUR_RULE))
+        .min(1, MAIL_HOUR_RULE)
+        .max(4, MAIL_HOUR_LIST_RULE)
+        .transform((hours) => hours.map(Number)),
+    )
+    .optional()
+    .default([7, 18]),
+  GITHUB_TOKEN: z.string().regex(/^\S{20,}$/, GITHUB_TOKEN_RULE).optional(),
+  /** Repositories read by the brief, each as owner/repo. */
+  GITHUB_REPOS: z
+    .preprocess(
+      csvList,
+      z.array(z.string().regex(/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/, REPO_RULE)).min(1, REPO_RULE).max(20, REPO_LIST_RULE),
+    )
+    .optional(),
+  /** Endpoints checked by the brief's health section. */
+  HEALTH_URLS: z
+    .preprocess(csvList, z.array(z.string().regex(/^https:\/\/\S+$/, HEALTH_URL_RULE)).max(10, HEALTH_URL_LIST_RULE))
+    .optional()
+    .default([]),
+  /** Backup files or directories checked by the brief, each as `<absolute path>@<max age in hours>`. */
+  HEALTH_FILES: z
+    .preprocess(
+      csvList,
+      z
+        .array(z.string().regex(/^\/[^\s@]+@[1-9]\d*$/, HEALTH_FILE_RULE))
+        .max(10, HEALTH_FILE_LIST_RULE)
+        .transform((entries) =>
+          entries.map((entry) => {
+            const at = entry.lastIndexOf('@');
+            return { path: entry.slice(0, at), maxHours: Number(entry.slice(at + 1)) };
+          }),
+        ),
+    )
+    .optional()
+    .default([]),
 });
 
-export type Env = z.infer<typeof envSchema>;
+/** One file or directory the brief checks for freshness. */
+export interface HealthFile {
+  path: string;
+  maxHours: number;
+}
+
+export type Env = z.infer<typeof envSchema> & {
+  /** Every configured Linear workspace, sorted by label. At least one. */
+  linearWorkspaces: LinearWorkspace[];
+};
 
 export class ConfigError extends Error {
   override readonly name = 'ConfigError';
@@ -66,7 +239,16 @@ export function parseEnv(source: Record<string, string | undefined>): Env {
   for (const [key, value] of Object.entries(source)) {
     cleaned[key] = value === undefined || value.trim() === '' ? undefined : value;
   }
+  const { workspaces, issues } = readLinearWorkspaces(cleaned);
   const result = envSchema.safeParse(cleaned);
-  if (!result.success) throw new ConfigError(`invalid environment: ${describeIssues(result.error)}`);
-  return result.data;
+  if (!result.success) {
+    throw new ConfigError(`invalid environment: ${[...issues, describeIssues(result.error)].join('; ')}`);
+  }
+  if (issues.length > 0) throw new ConfigError(`invalid environment: ${issues.join('; ')}`);
+  // GitHub is either fully configured or absent; one variable alone would
+  // leave a section that could never answer.
+  if ((result.data.GITHUB_TOKEN === undefined) !== (result.data.GITHUB_REPOS === undefined)) {
+    throw new ConfigError(`invalid environment: ${GITHUB_PAIR_RULE}`);
+  }
+  return { ...result.data, linearWorkspaces: workspaces };
 }

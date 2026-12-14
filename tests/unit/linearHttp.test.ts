@@ -43,6 +43,7 @@ const ISSUE = {
   title: 'Book the hall',
   url: 'https://linear.app/x/issue/OPS-12',
   dueDate: '2026-11-20',
+  updatedAt: '2026-11-18T10:00:00.000Z',
   team: { id: 't1', key: 'OPS', name: 'Operations' },
   state: { id: 's1', name: 'Todo', type: 'unstarted', position: 1 },
   assignee: null,

@@ -2,6 +2,7 @@ import { Bot, type BotConfig, type Transformer } from 'grammy';
 import type { UserFromGetMe } from 'grammy/types';
 import { Access } from './access';
 import { Assistant } from './assistant';
+import type { BriefProvider } from './brief/types';
 import { callbackComposer } from './bot/callbacks';
 import type { BotContext } from './bot/context';
 import { groupGuard } from './bot/groupGuard';
@@ -10,14 +11,19 @@ import { MAX_RETRY_ATTEMPTS, MAX_RETRY_DELAY_SECONDS, rateLimitRetry } from './b
 import { systemClock, type Clock } from './clock';
 import { DEFAULT_MODEL, DEFAULT_MONTHLY_BUDGET_USD, STRONG_MODEL } from './config';
 import { KeyedLock } from './keyedLock';
+import type { KnowledgeIndex } from './knowledge/index';
 import type { LinearClient } from './linear/types';
 import { logError, type Logger } from './logger';
+import { MailAccess } from './mail/access';
+import type { Mailbox } from './mail/config';
+import type { MailClient } from './mail/types';
 import type { ModelClient } from './model/client';
 import { systemBlocks } from './model/prompt';
 import type { People } from './people';
 import { ActionService } from './services/actions';
 import type { Store } from './store/types';
 import { randomPick, realSleep, type Pick, type Sleep } from './text';
+import { toolList } from './tools/definitions';
 import { ToolRunner } from './tools/runner';
 
 /** The only update types the bot asks Telegram for. */
@@ -31,6 +37,10 @@ export interface AppOptions {
   people: People;
   /** Contents of config/knowledge.md, or null. */
   knowledge: string | null;
+  /** True when the Notion knowledge base is configured: adds its prompt paragraph and tools. */
+  notion?: boolean;
+  /** The synced Notion pages; present only when Notion is configured. */
+  knowledgeIndex?: KnowledgeIndex;
   model: ModelClient;
   linear: LinearClient;
   defaultModel?: string;
@@ -47,6 +57,14 @@ export interface AppOptions {
   pick?: Pick;
   /** Ids of pending actions; default: random UUIDs. */
   newId?: () => string;
+  /** Builds the morning brief on demand; the /brief command uses it. */
+  brief?: BriefProvider;
+  /** The Telegram id allowed to ask for the brief with /brief. */
+  briefTelegramId?: number;
+  /** The validated mailbox map; absent when mail is off. */
+  mailboxes?: readonly Mailbox[];
+  /** Builds the read-only client of one mailbox; present with mailboxes. */
+  mailClientFor?: (mailbox: Mailbox) => MailClient;
 }
 
 export interface App {
@@ -62,6 +80,8 @@ export interface App {
   idle: () => Promise<void>;
   /** Stops polling Telegram, then waits for answers and the sweep in progress. */
   shutdown: () => Promise<void>;
+  /** The mail access rule; null when mail is not configured. */
+  mailAccess: MailAccess | null;
 }
 
 export function createApp(options: AppOptions): App {
@@ -92,7 +112,19 @@ export function createApp(options: AppOptions): App {
     logger,
     ...(options.newId ? { newId: options.newId } : {}),
   });
-  const tools = new ToolRunner({ linear: options.linear, people: options.people, actions, clock, logger });
+  const mailboxes = options.mailboxes ?? [];
+  const mailClientFor = options.mailClientFor;
+  const mail = mailboxes.length > 0 && mailClientFor ? { access: new MailAccess({ access, mailboxes }), mailboxes, clientFor: mailClientFor } : null;
+  const tools = new ToolRunner({
+    linear: options.linear,
+    people: options.people,
+    actions,
+    clock,
+    logger,
+    ...(options.knowledgeIndex ? { knowledge: options.knowledgeIndex } : {}),
+    ...(mail ? { mail: { access: mail.access, clientFor: mail.clientFor } } : {}),
+  });
+  const notion = options.notion === true;
   const assistant = new Assistant({
     access,
     model: options.model,
@@ -101,7 +133,9 @@ export function createApp(options: AppOptions): App {
     clock,
     logger,
     pick,
-    system: systemBlocks(options.knowledge),
+    system: systemBlocks(options.knowledge, notion, mail !== null),
+    toolDefinitions: toolList(notion),
+    ...(mail ? { mail: mail.access } : {}),
     defaultModel: options.defaultModel ?? DEFAULT_MODEL,
     strongModel: options.strongModel ?? STRONG_MODEL,
     monthlyBudgetUsd: options.monthlyBudgetUsd ?? DEFAULT_MONTHLY_BUDGET_USD,
@@ -123,7 +157,18 @@ export function createApp(options: AppOptions): App {
   const lock = new KeyedLock();
   bot.use(groupGuard(logger, options.groupChatId));
   bot.use(callbackComposer({ access, actions, logger, lock, background }));
-  bot.use(messageComposer({ access, assistant, lock, logger, pick, background }));
+  bot.use(
+    messageComposer({
+      access,
+      assistant,
+      lock,
+      logger,
+      pick,
+      background,
+      ...(options.brief ? { brief: options.brief } : {}),
+      ...(options.briefTelegramId !== undefined ? { briefTelegramId: options.briefTelegramId } : {}),
+    }),
+  );
 
   let sweeping: Promise<unknown> = Promise.resolve();
   const sweep = (): Promise<void> => {
@@ -148,5 +193,5 @@ export function createApp(options: AppOptions): App {
     if (interrupted > 0) logger.info({ event: 'actions_interrupted', count: interrupted }, 'stranded actions interrupted');
   };
 
-  return { bot, actions, recover, sweep, conversationCount: () => assistant.conversationCount, idle, shutdown };
+  return { bot, actions, recover, sweep, conversationCount: () => assistant.conversationCount, idle, shutdown, mailAccess: mail?.access ?? null };
 }

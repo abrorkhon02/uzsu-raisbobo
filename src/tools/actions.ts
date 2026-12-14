@@ -33,6 +33,8 @@ export const payloadSchema = z.discriminatedUnion('kind', [
     askerName: z.string(),
     teamId: z.string().min(1),
     teamName: z.string(),
+    /** The workspace label, shown on the card only when several are configured. */
+    teamWorkspace: z.string().nullable().optional(),
     title: z.string().min(1),
     description: z.string().nullable(),
     assigneeId: z.string().nullable(),
@@ -99,7 +101,7 @@ function cardParts(payload: ActionPayload): CardParts {
     case 'create_issue':
       return {
         rows: [
-          `Create an issue in ${shown(payload.teamName)}.`,
+          `Create an issue in ${payload.teamWorkspace ? `${shown(payload.teamWorkspace, 32)}: ` : ''}${shown(payload.teamName)}.`,
           `Title: ${singleLine(payload.title)}`,
           `Assignee: ${payload.assigneeName === null ? 'nobody' : shown(payload.assigneeName)}`,
           `Due date: ${payload.dueDate ?? 'none'}`,

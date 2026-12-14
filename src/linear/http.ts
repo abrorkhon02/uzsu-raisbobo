@@ -43,6 +43,7 @@ const ISSUE_FIELDS = `
   title
   url
   dueDate
+  updatedAt
   team { id key name }
   state { id name type position }
   assignee { id name email }
@@ -88,6 +89,11 @@ export class HttpLinearClient implements LinearClient {
       if (user && user.email.toLowerCase() === wanted && (node as { active?: unknown }).active !== false) return user;
     }
     return null;
+  }
+
+  /** This client reaches one workspace, so every team id belongs to it. */
+  findUserInWorkspace(email: string, _teamId: string): Promise<LinearUser | null> {
+    return this.findUserByEmail(email);
   }
 
   async getIssue(idOrIdentifier: string): Promise<LinearIssue | null> {
@@ -338,6 +344,7 @@ function parseIssue(value: unknown): LinearIssue | null {
     title,
     url,
     dueDate,
+    updatedAt: str(node.updatedAt) ?? '',
     team,
     state,
     assigneeId: str(assignee?.id),
