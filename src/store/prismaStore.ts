@@ -284,11 +284,20 @@ export class PrismaStore extends PrismaReminderStore implements Store {
 
   async getMailCursor(label: string): Promise<MailWatchState | null> {
     const row = await this.prisma.mailCursor.findUnique({ where: { label } });
-    return row === null ? null : { uidValidity: row.uidValidity, lastUid: row.lastUid, stalledRuns: row.stalledRuns };
+    return row === null
+      ? null
+      : {
+          uidValidity: row.uidValidity,
+          lastUid: row.lastUid,
+          failedUids: row.failedUids as Record<string, number>,
+          owedAfter: row.owedAfter,
+        };
   }
 
   async setMailCursor(label: string, state: MailWatchState): Promise<void> {
-    const data = { uidValidity: state.uidValidity, lastUid: state.lastUid, stalledRuns: state.stalledRuns };
+    const data = { uidValidity: state.uidValidity, lastUid: state.lastUid, failedUids: state.failedUids,
+      owedAfter: state.owedAfter,
+    };
     await this.prisma.mailCursor.upsert({
       where: { label },
       create: { label, ...data },

@@ -1,8 +1,9 @@
 import type { Mailbox } from '../../src/mail/config';
 import type {
-  MailBody,
+  MailBodies,
   MailClient,
   MailListResult,
+  MailReadPlan,
   MailSearchHit,
   MailSince,
   MailText,
@@ -16,7 +17,7 @@ export interface FakeMailOptions {
   listSince?: (since: MailSince, limit: number) => Promise<MailListResult>;
   search?: (query: string, sinceDays: number, limit: number) => Promise<MailSearchHit[]>;
   fetchText?: (uid: number) => Promise<MailText | null>;
-  fetchTexts?: (uids: readonly number[]) => Promise<Map<number, MailBody>>;
+  fetchTexts?: (plan: MailReadPlan, uidValidity: bigint) => Promise<MailBodies>;
   unreadSummary?: (sinceDays: number, waitingHours: number) => Promise<MailUnread>;
   verify?: () => Promise<void>;
 }
@@ -26,6 +27,7 @@ export class FakeMailClient implements MailClient {
   readonly searches: { query: string; sinceDays: number; limit: number }[] = [];
   readonly fetchCalls: number[] = [];
   readonly fetchTextsCalls: number[][] = [];
+  readonly fetchTextsValidities: bigint[] = [];
   readonly unreadCalls: { sinceDays: number; waitingHours: number }[] = [];
   verifyCalls = 0;
 
@@ -46,9 +48,11 @@ export class FakeMailClient implements MailClient {
     return this.options.fetchText?.(uid) ?? Promise.resolve(null);
   }
 
-  async fetchTexts(uids: readonly number[]): Promise<Map<number, MailBody>> {
-    this.fetchTextsCalls.push([...uids]);
-    if (this.options.fetchTexts) return this.options.fetchTexts(uids);
+  async fetchTexts(plan: MailReadPlan, uidValidity: bigint): Promise<MailBodies> {
+    const uids = [...plan.owed, ...plan.fresh];
+    this.fetchTextsCalls.push(uids);
+    this.fetchTextsValidities.push(uidValidity);
+    if (this.options.fetchTexts) return this.options.fetchTexts(plan, uidValidity);
     // Without a batch script, answer per uid from the single-message script.
     const entries = await Promise.all(uids.map(async (uid) => [uid, (await this.fetchText(uid)) ?? ('unreadable' as const)] as const));
     return new Map(entries);

@@ -6,8 +6,8 @@ import type { Store } from '../store/types';
 import type { Mailbox } from './config';
 import type { MailAccess } from './access';
 import { budgetSummary, summariseMail, summaryItems, summaryMessage } from './summarise';
-import { decideMailRun } from './cursor';
-import { MAX_WATCH_MESSAGES, type MailBody, type MailClient, type MailText } from './types';
+import { decideMailRun, planMailReads } from './cursor';
+import { MAX_WATCH_MESSAGES, type MailBodies, type MailBody, type MailClient, type MailText } from './types';
 
 // The twice-a-day mail watch: read what arrived since the stored cursor,
 // summarise it with one model call, send the summary to the readers (and to
@@ -128,22 +128,26 @@ async function watchMailbox(options: MailWatchOptions, mailbox: Mailbox, now: Da
   const listing = await client.listSince(since, MAX_WATCH_MESSAGES);
 
   const wanted = destinations.readers.length > 0 || destinations.topic;
-  const uids = listing.messages.map((message) => message.uid).sort((a, b) => a - b);
-  const bodies = !wanted ? null : uids.length === 0 ? new Map<number, MailBody>() : await client.fetchTexts(uids);
-  const plan = decideMailRun(stored, listing, bodies);
-  if (plan.outcome === 'unread') throw new Error('mail_body_read_failed');
-  if (plan.outcome === 'stall') {
-    await options.store.setMailCursor(mailbox.label, plan.next);
+  const reads = planMailReads(stored, listing);
+  const fetched: MailBodies | null = !wanted
+    ? null
+    : reads.owed.length + reads.fresh.length === 0
+      ? new Map<number, MailBody>()
+      : await client.fetchTexts(reads, listing.uidValidity);
+  if (fetched === 'reset') {
+    // The mailbox was renumbered between the listing and a body read: the
+    // whole batch is void, nothing is delivered and the cursor stays.
     options.logger.warn(
-      { event: 'mail_watch_stalled', label: mailbox.label, listed: uids.length, stalledRuns: plan.next.stalledRuns },
-      'mail watch stalled',
+      { event: 'mail_watch_uidvalidity_reset', label: mailbox.label, listed: listing.messages.length },
+      'mail uidvalidity changed during the read',
     );
-    throw new Error('mail_body_read_stalled');
+    throw new Error('mail_uidvalidity_changed');
   }
+  const plan = decideMailRun(stored, listing, fetched);
 
   let delivery: Delivery | null = null;
   let summarised = 0;
-  if (plan.covered.length > 0 && bodies !== null) {
+  if (fetched !== null && plan.covered.length > 0) {
     const summary = plan.texts.length === 0 ? null : await summaryFor(options, now, plan.covered.length, plan.texts);
     summarised = plan.texts.length;
     delivery = await deliver(
@@ -152,8 +156,9 @@ async function watchMailbox(options: MailWatchOptions, mailbox: Mailbox, now: Da
       summaryMessage(mailbox.label, plan.covered.length, plan.unreadable + plan.skipped, summary),
     );
   }
+  // The one cursor write of the run.
   await options.store.setMailCursor(mailbox.label, plan.next);
-  if (bodies === null) {
+  if (fetched === null) {
     if (plan.covered.length > 0) {
       options.logger.info(
         { event: 'mail_watch_skipped', label: mailbox.label, covered: plan.covered.length },
@@ -162,6 +167,7 @@ async function watchMailbox(options: MailWatchOptions, mailbox: Mailbox, now: Da
     }
     return;
   }
+  const owed = Object.keys(plan.next.failedUids).length;
   if (delivery !== null) {
     options.logger.info(
       {
@@ -172,12 +178,20 @@ async function watchMailbox(options: MailWatchOptions, mailbox: Mailbox, now: Da
         unreadable: plan.unreadable,
         skipped: plan.skipped,
         deferred: plan.deferred,
+        owed,
         delivered: delivery.delivered,
         undelivered: delivery.undelivered,
         failed: delivery.failed,
       },
       'mail watch sent',
     );
+  }
+  if (plan.retry) {
+    options.logger.warn(
+      { event: 'mail_watch_stalled', label: mailbox.label, listed: listing.messages.length, owed, blocked: plan.blocked },
+      'mail watch read no text',
+    );
+    throw new Error('mail_body_read_failed');
   }
 }
 

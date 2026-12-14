@@ -4,7 +4,9 @@ import { mailToText } from './mime';
 import {
   MAILBOX_INBOX,
   MAX_SEARCH_SNIPPET_CHARS,
+  type MailBodies,
   type MailBody,
+  type MailReadPlan,
   type MailClient,
   type MailEnvelope,
   type MailListResult,
@@ -23,11 +25,9 @@ import {
 export const MAIL_OPERATION_TIMEOUT_MS = 20_000;
 /** Bodies are fetched this many uids at a time, each chunk on its own connection with its own deadline. */
 export const MAIL_BODY_CHUNK_SIZE = 20;
-/** Reads of one message, after its chunk failed, before it counts as failed. */
-export const MAIL_BODY_SINGLE_ATTEMPTS = 2;
-/** No body read starts once this many reads have failed in one batch. */
+/** No body read starts once this many reads have failed in one stage of a batch. */
 export const MAIL_BODY_MAX_FAILED_READS = 6;
-/** No body read starts once a batch has run this long. */
+/** No body read starts once a stage of a batch has run this long. */
 export const MAIL_BODY_BUDGET_MS = 120_000;
 /** Most bytes of a message that are parsed; a huge attachment is cut, never read whole. */
 const MAX_SOURCE_BYTES = 256 * 1024;
@@ -196,38 +196,72 @@ export class ImapMailClient implements MailClient {
     });
   }
 
-  async fetchTexts(uids: readonly number[]): Promise<Map<number, MailBody>> {
-    const wanted = [...new Set(uids)];
+  /**
+   * Executes a read plan in the given order, under the budgets of each stage.
+   * The order, the choice of uids and what a result means belong to
+   * `planMailReads` and `decideMailRun`; nothing is reordered, probed or
+   * repeated here.
+   *  1. Owed uids, one read each, each on its own connection. A mailbox that
+   *     cannot be opened ends this stage only; the fresh stage still runs.
+   *  2. Fresh uids in chunks; a failed chunk is read message by message, once
+   *     each. A failed chunk charges the stage budget and no uid.
+   * Each stage stops after MAIL_BODY_MAX_FAILED_READS failed reads or once it
+   * has run MAIL_BODY_BUDGET_MS (a monotonic clock, so a wall-clock step does
+   * not move it). A uid is 'failed' only through its own read. A mailbox that
+   * cannot be opened during the fresh stage ends the batch; 'reset' ends it
+   * at any point.
+   */
+  async fetchTexts(plan: MailReadPlan, uidValidity: bigint): Promise<MailBodies> {
     const bodies = new Map<number, MailBody>();
-    const startedAt = Date.now();
     let failures = 0;
+    let stageStart = performance.now();
     const exhausted = (): boolean =>
-      failures >= MAIL_BODY_MAX_FAILED_READS || Date.now() - startedAt >= MAIL_BODY_BUDGET_MS;
-    for (let start = 0; start < wanted.length; start += MAIL_BODY_CHUNK_SIZE) {
-      const chunk = wanted.slice(start, start + MAIL_BODY_CHUNK_SIZE);
+      failures >= MAIL_BODY_MAX_FAILED_READS || performance.now() - stageStart >= MAIL_BODY_BUDGET_MS;
+
+    // One read of one uid, never repeated. 'stop' ends the stage it ran in.
+    const ownRead = async (uid: number): Promise<'reset' | 'stop' | null> => {
+      const one = await this.readBodies([uid], uidValidity);
+      if (one === 'reset') return 'reset';
+      if (one === 'unopened') return 'stop';
+      if (one === 'failed') {
+        failures += 1;
+        bodies.set(uid, 'failed');
+      } else {
+        bodies.set(uid, one.get(uid) ?? 'unreadable');
+      }
+      return null;
+    };
+
+    for (const uid of plan.owed) {
+      if (exhausted()) break;
+      const ended = await ownRead(uid);
+      if (ended === 'reset') return 'reset';
+      if (ended === 'stop') break;
+    }
+
+    failures = 0;
+    stageStart = performance.now();
+    for (let start = 0; start < plan.fresh.length; start += MAIL_BODY_CHUNK_SIZE) {
+      const chunk = plan.fresh.slice(start, start + MAIL_BODY_CHUNK_SIZE);
       if (exhausted()) return bodies;
-      const whole = await this.readBodies(chunk);
+      const whole = await this.readBodies(chunk, uidValidity);
+      if (whole === 'reset') return 'reset';
       if (whole === 'unopened') return bodies;
       if (whole !== 'failed') {
         for (const uid of chunk) bodies.set(uid, whole.get(uid) ?? 'unreadable');
         continue;
       }
       failures += 1;
-      // The chunk failed: its messages are read one by one, each on its own
-      // connection, so one message that cannot be read costs only itself.
+      if (chunk.length === 1) {
+        // That read was the uid's own read.
+        bodies.set(chunk[0]!, 'failed');
+        continue;
+      }
       for (const uid of chunk) {
-        let body: MailBody = 'failed';
-        for (let attempt = 0; attempt < MAIL_BODY_SINGLE_ATTEMPTS; attempt += 1) {
-          if (exhausted()) return bodies;
-          const one = await this.readBodies([uid]);
-          if (one === 'unopened') return bodies;
-          if (one !== 'failed') {
-            body = one.get(uid) ?? 'unreadable';
-            break;
-          }
-          failures += 1;
-        }
-        bodies.set(uid, body);
+        if (exhausted()) return bodies;
+        const ended = await ownRead(uid);
+        if (ended === 'reset') return 'reset';
+        if (ended === 'stop') return bodies;
       }
     }
     return bodies;
@@ -237,15 +271,18 @@ export class ImapMailClient implements MailClient {
    * One read of the given uids: one connection, one FETCH, one deadline. Every
    * requested uid maps to its text, or to 'unreadable' when it could not be
    * parsed or the server returned nothing for it. 'failed' means the mailbox
-   * was open and the read still failed; 'unopened' means it never opened.
+   * was open and the read still failed; 'unopened' means it never opened;
+   * 'reset' means the mailbox reports another UIDVALIDITY than the listing.
    */
   private async readBodies(
     uids: readonly number[],
-  ): Promise<Map<number, MailText | 'unreadable'> | 'failed' | 'unopened'> {
+    uidValidity: bigint,
+  ): Promise<Map<number, MailText | 'unreadable'> | 'failed' | 'unopened' | 'reset'> {
     let opened = false;
     try {
-      return await this.read(async (client) => {
+      return await this.read(async (client, box) => {
         opened = true;
+        if (box.uidValidity !== uidValidity) return 'reset' as const;
         const found = new Map<number, MailText | 'unreadable'>();
         await within(
           (async (): Promise<void> => {

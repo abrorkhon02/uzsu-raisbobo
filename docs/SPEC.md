@@ -204,8 +204,9 @@ Prisma models (no message content anywhere):
   a row. At startup every `running` row is deleted before timers start, so a
   crash never blocks the next run, while `failed` and `finished` rows stay.
 - `MailCursor`: mailbox label (primary key), IMAP `UIDVALIDITY`, the last uid
-  read and a stall counter (0 to 2), so the next watch run continues where the
-  last one stopped.
+  passed, `failedUids` (owed uids with their counts of witnessed failures) and
+  `owedAfter` (where the owed round-robin resumes), so the next watch run
+  continues where the last one stopped.
 
 Pending action payloads hold a comment or issue text until the action resolves
 and are deleted 24 hours after it resolves or expires. No mail content is ever
@@ -374,42 +375,61 @@ hour has passed and whose mailbox was never claimed is claimed once, so a late
 restart fills it. A reader whose membership lookup failed rather than being
 refused fails the whole mailbox attempt before any fetch and before the cursor
 moves, and the same hour retries it; the interactive mail tools keep failing
-closed on the same lookup. `MailCursor` keeps `uidValidity`, the last uid and
-`stalledRuns` per label: the first run reads the last 24 hours, and a changed
-`uidValidity` resets to the last 24 hours too, ignoring the stored uid and
-counter. At most 100 messages are read per mailbox per run.
+closed on the same lookup. `MailCursor` keeps `uidValidity`, the last uid passed,
+`failedUids` and `owedAfter` per label: the first run reads the last 24 hours,
+and a changed `uidValidity` resets to the last 24 hours too, ignoring the
+stored uid and the owed state. At most 100 messages are read per mailbox per run.
 
-One message that cannot be read never stalls a mailbox. These rules hold:
+One message that cannot be read never stalls a mailbox. Two pure functions in
+`src/mail/cursor.ts` own the rule: `planMailReads` (which uids, in which order)
+and `decideMailRun` (what the outcomes mean, the one next state). The IMAP
+client only executes the plan; the watch stores `next` unchanged, once per run,
+after any delivery. These rules hold:
 
-- One function, `decideMailRun` in `src/mail/cursor.ts`, decides the cursor.
-  Every cursor write stores its result unchanged.
-- The cursor passes a listed message only when its body was classified: read,
-  unreadable, or failed and passed under the evidence rule below, or when no
-  destination was eligible. A message with no outcome is never passed, and the
-  passed messages are always a uid-ordered prefix of the listing.
-- A failed read (the chunk and both single reads of the message failed on an
-  opened mailbox) is passed only when a later message of the same run was read,
-  or when the two previous runs already stalled at the same position.
-- A run that lists mail and gets an outcome for the first message either
-  advances or counts one stall. A stall keeps the position and increments
-  `stalledRuns`; at 2 the next run advances. A message therefore stays at the
-  front for at most three runs, and every advance resets the counter to 0.
-- A failure to list, an unknown reader lookup, or a first message with no
-  outcome writes nothing: the attempt fails and the same hour retries it.
-- Bodies are read in chunks of 20, each read on its own connection with one
-  FETCH and one 20 second deadline. A chunk that fails is read again message by
-  message, each message twice at most. A failed connection is closed at once,
-  never reused and never logged out. No read starts after 6 failed reads or
-  after 120 seconds in one batch, and a mailbox that cannot be opened ends the
-  batch with the progress made so far.
+- Settled means delivered as text, counted unreadable, or given up. Owed means
+  a key of `failedUids`: a uid at or below the cursor that is still to be read.
+  A witnessed failure is a uid whose own single read failed in a run in which a
+  text was read later in read order.
+- A uid is given up only in a run where its own read is witnessed, and only
+  when its stored count is already 2, so its own read has failed in three
+  separate witnessed runs.
+- A count grows only by a witnessed failure, by exactly 1 per run. An
+  unreadable message is never a witness.
+- After a run every uid that was listed or owed is exactly one of: settled in
+  this run, owed, or above the cursor. A uid with no outcome keeps its place.
+- A run that reads no text grows no count, gives up nothing and delivers no
+  text; it may only move uids whose own read failed from above the cursor into
+  the owed set with count 0. It fails its claim while mail is unread or owed
+  without a counted failure, and the same hour retries it. A failure to list or
+  an unknown reader lookup writes nothing and fails the attempt the same way.
+- In every run where the mailbox opens, the lowest unread uid gets an outcome
+  and the cursor passes it (while fewer than 50 uids are owed), and at least one
+  owed uid is read, in round-robin order after `owedAfter`. With fewer than 50
+  failing uids outstanding every readable uid is delivered once; a summary
+  already accepted by Telegram can be sent again whenever the cursor is not
+  durably stored after it, whether the write fails or the process stops before
+  or during the write; a retry in the same hour or the next slot repeats it.
+- A run reads at most 100 uids. Owed uids are read first, one connection each;
+  fresh uids follow in chunks of 20, a failed chunk read message by message,
+  once each. Each stage stops after 6 failed reads or 120 seconds, and a
+  mailbox that cannot be opened ends the owed stage only; the fresh stage then
+  runs with its own budgets, and an unopened mailbox in the fresh stage ends
+  the batch with the progress made so far. The stage timer is monotonic.
+  At most 50 uids are owed; beyond that the cursor holds until one is settled.
+  Accepted limit: when the connection for an owed read is refused but fresh mail
+  is read in the same run, the slot finishes and the owed message waits for the
+  next slot.
+- For one `UIDVALIDITY` the cursor never decreases and every owed uid is at or
+  below it. A changed `UIDVALIDITY` drops the owed state, and a batch whose
+  connection reports another `UIDVALIDITY` is void and writes nothing.
 - A message deleted between the list and the fetch counts as unreadable and is
   passed.
-- A stall writes the counter and then fails the attempt. An advance delivers,
-  writes the cursor, then finishes the claim; a crash before the write repeats
-  the run from the old cursor, so a summary may repeat once and mail is never
-  skipped. A `running` claim is released at startup.
-- The stored cursor holds the label, two numbers and the counter, and the
-  summary head and logs carry counts only.
+- An advance delivers, writes the cursor, then finishes the claim; a crash
+  before the write repeats the run from the old cursor, so a summary may
+  repeat once and mail is never skipped. A `running` claim is released at
+  startup.
+- The stored cursor holds the label, two numbers, the owed counts and the
+  round-robin pointer, and the summary head and logs carry counts only.
 
 The summary head reads `Mail <LABEL>: <n> new`, with `, <k> could not be read`
 appended when messages were unreadable or passed after a failed read. With no
@@ -422,8 +442,9 @@ that reader.
 Destinations are resolved before any body is read: the access rule runs for
 each reader in that reader's private chat, and a non-confidential mailbox with
 a topic adds the group topic. With no eligible destination the run still lists
-the envelopes and moves the cursor, but fetches no body, makes no model call
-and logs `mail_watch_skipped` with the label and the count.
+the envelopes and moves the cursor past them, keeping the owed uids (same
+`UIDVALIDITY`) for the next run that has a destination, but fetches no body,
+makes no model call and logs `mail_watch_skipped` with the label and the count.
 
 When a mailbox has new mail, one model call (`MODEL_DEFAULT`, effort `low`, no
 tools) receives each message's from, subject, date and text cut to 1500

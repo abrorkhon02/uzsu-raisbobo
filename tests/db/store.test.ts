@@ -1,4 +1,6 @@
 import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { PrismaStore } from '../../src/store/prismaStore';
 import type { NewPendingAction } from '../../src/store/types';
@@ -250,12 +252,12 @@ describe('PrismaStore job runs, mail cursors and knowledge pages', () => {
   });
 
   it('round-trips a mail cursor with a bigint UIDVALIDITY', async () => {
-    const cursor = { uidValidity: 9_007_199_254_740_993n, lastUid: 12_345n, stalledRuns: 2 };
+    const cursor = { uidValidity: 9_007_199_254_740_993n, lastUid: 12_345n, failedUids: { "1": 2 }, owedAfter: 7n };
     await store.setMailCursor('IT', cursor);
 
     expect(await store.getMailCursor('IT')).toEqual(cursor);
-    await store.setMailCursor('IT', { ...cursor, stalledRuns: 0 });
-    expect(await store.getMailCursor('IT')).toEqual({ ...cursor, stalledRuns: 0 });
+    await store.setMailCursor('IT', { ...cursor, failedUids: {}, owedAfter: 0n });
+    expect(await store.getMailCursor('IT')).toEqual({ ...cursor, failedUids: {}, owedAfter: 0n });
     expect(await store.getMailCursor('HR')).toBeNull();
   });
 
@@ -414,6 +416,32 @@ describe('PrismaStore job runs, mail cursors and knowledge pages', () => {
       expect(stored.map((r) => [r.status, r.lastErrorCode, r.attempts])).toEqual([['pending', null, 2]]);
       await store.settleApplicationDelivery(current!.id, current!.leaseToken, 'sent', null, T0);
       expect((await prisma.applicationAlertDelivery.findMany()).map((r) => r.status)).toEqual(['sent']);
+    });
+  });
+
+  it('the owed_after migration empties legacy counts and keeps the read position', async () => {
+    const legacy = Object.fromEntries(Array.from({ length: 60 }, (_, index) => [String(index + 100), 2]));
+    legacy['10'] = 2;
+    await prisma.$executeRaw`INSERT INTO "mail_cursors" ("label", "uid_validity", "last_uid", "failed_uids", "owed_after")
+      VALUES ('IT', 9007199254740993, 12345, ${JSON.stringify(legacy)}::jsonb, 77)`;
+    expect(Object.keys((await store.getMailCursor('IT'))!.failedUids)).toHaveLength(61);
+
+    const sql = readFileSync(join(__dirname, '../../prisma/migrations/20261214120000_mail_owed_after/migration.sql'), 'utf8');
+    const update = sql
+      .split('\n')
+      .filter((line) => !line.trimStart().startsWith('--'))
+      .join('\n')
+      .split(';')
+      .map((statement) => statement.trim())
+      .find((statement) => statement.startsWith('UPDATE'));
+    expect(update).toBeDefined();
+    await prisma.$executeRawUnsafe(update!);
+
+    expect(await store.getMailCursor('IT')).toEqual({
+      uidValidity: 9_007_199_254_740_993n,
+      lastUid: 12_345n,
+      failedUids: {},
+      owedAfter: 0n,
     });
   });
 
