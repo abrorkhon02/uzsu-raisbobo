@@ -403,11 +403,15 @@ after any delivery. These rules hold:
 - In every run where the mailbox opens, the lowest unread uid gets an outcome
   and the cursor passes it (while fewer than 50 uids are owed), and at least one
   owed uid is read, in round-robin order after `owedAfter`. With fewer than 50
-  failing uids outstanding every readable uid is delivered exactly once.
+  failing uids outstanding every readable uid is delivered once; a summary
+  already accepted by Telegram can be sent again when the cursor write after it
+  fails (same-hour retry).
 - A run reads at most 100 uids. Owed uids are read first, one connection each;
   fresh uids follow in chunks of 20, a failed chunk read message by message,
   once each. Each stage stops after 6 failed reads or 120 seconds, and a
-  mailbox that cannot be opened ends the batch with the progress made so far.
+  mailbox that cannot be opened ends the owed stage only; the fresh stage then
+  runs with its own budgets, and an unopened mailbox in the fresh stage ends
+  the batch with the progress made so far. The stage timer is monotonic.
   At most 50 uids are owed; beyond that the cursor holds until one is settled.
 - For one `UIDVALIDITY` the cursor never decreases and every owed uid is at or
   below it. A changed `UIDVALIDITY` drops the owed state, and a batch whose
@@ -432,8 +436,9 @@ that reader.
 Destinations are resolved before any body is read: the access rule runs for
 each reader in that reader's private chat, and a non-confidential mailbox with
 a topic adds the group topic. With no eligible destination the run still lists
-the envelopes and moves the cursor, but fetches no body, makes no model call
-and logs `mail_watch_skipped` with the label and the count.
+the envelopes and moves the cursor past them, keeping the owed uids (same
+`UIDVALIDITY`) for the next run that has a destination, but fetches no body,
+makes no model call and logs `mail_watch_skipped` with the label and the count.
 
 When a mailbox has new mail, one model call (`MODEL_DEFAULT`, effort `low`, no
 tools) receives each message's from, subject, date and text cut to 1500

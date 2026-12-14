@@ -1,5 +1,5 @@
 import { Writable } from 'node:stream';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { cursorApplies } from '../../src/mail/client';
 import type { MailBody, MailClient, MailEnvelope, MailText } from '../../src/mail/types';
 import { MailAccess } from '../../src/mail/access';
@@ -625,11 +625,13 @@ describe('the mail watch', () => {
       const { watch, store, model, sent, logs } = setup({ now: MORNING, clients: new Map([['IT', client]]) });
       watch.mailboxes = [IT];
       await store.setMailCursor('IT', { uidValidity: 5n, lastUid: 9n, failedUids: { '10': 1 }, owedAfter: 0n });
+      const writes = vi.spyOn(store, 'setMailCursor');
 
       await runMailWatchTick(watch);
 
       expect(client.fetchTextsValidities).toEqual([5n]);
-      expect(sent).toEqual([]);
+      expect(sent).toHaveLength(0);
+      expect(writes).toHaveBeenCalledTimes(0);
       expect(model.requests).toEqual([]);
       expect(await store.getMailCursor('IT')).toEqual({ uidValidity: 5n, lastUid: 9n, failedUids: { '10': 1 }, owedAfter: 0n });
       expect(store.jobRuns.get('mail:2026-11-08@07:IT')?.status).toBe('failed');

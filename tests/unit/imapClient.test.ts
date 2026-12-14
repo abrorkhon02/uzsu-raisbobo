@@ -331,15 +331,73 @@ describe('the IMAP client', () => {
     }
   });
 
-  it('returns what it has when the mailbox cannot be opened again', async () => {
+  it('a refused connection in the owed stage ends that stage only, and fresh mail is still read', async () => {
+    mock.mailbox = { uidValidity: 5n, uidNext: 50 };
+    mock.fetch = (range) => (Array.isArray(range) ? range.map(source) : []);
+    mock.fetchError = (range) => (Array.isArray(range) && range[0] === 8 ? new Error('NO') : null);
+    mock.connectError = (call) => (call === 2 ? new Error('login refused') : null);
+
+    const bodies = await texts(plan([8, 9], [10]));
+
+    expect(ranges()).toEqual([[8], [10]]);
+    expect(bodies.get(8)).toBe('failed');
+    expect(bodies.has(9)).toBe(false);
+    expect(textOf(bodies, 10)).toBe('Message 10');
+  });
+
+  it('a refused connection in the fresh stage ends the batch', async () => {
     mock.mailbox = { uidValidity: 5n, uidNext: 50 };
     mock.fetch = (range) => (Array.isArray(range) ? range.map(source) : []);
     mock.connectError = (call) => (call === 2 ? new Error('login refused') : null);
 
-    const bodies = await texts(plan([1, 2], [3]));
+    const bodies = await texts(plan([], U));
 
-    expect([...bodies.keys()]).toEqual([1]);
-    expect(ranges()).toHaveLength(1);
+    expect(ranges()).toEqual([U.slice(0, 20)]);
+    expect([...bodies.keys()]).toEqual(U.slice(0, 20));
+  });
+
+  it('returns a reset and no bodies when a later connection sees another UIDVALIDITY', async () => {
+    mock.mailbox = { uidValidity: 5n, uidNext: 50 };
+    mock.fetch = (range) => (Array.isArray(range) ? range.map(source) : []);
+    const original = Object.getOwnPropertyDescriptor(mock, 'mailbox');
+    let opened = 0;
+    Object.defineProperty(mock, 'mailbox', {
+      configurable: true,
+      get: () => {
+        opened += 1;
+        return { uidValidity: opened <= 1 ? 5n : 6n, uidNext: 50 };
+      },
+      set: () => undefined,
+    });
+    try {
+      const result = await client().fetchTexts(plan([3, 4], []), 5n);
+
+      expect(result).toBe('reset');
+      expect(ranges()).toEqual([[3]]);
+    } finally {
+      if (original) Object.defineProperty(mock, 'mailbox', original);
+    }
+  });
+
+  it('a wall-clock step backwards does not extend a stage past its budget', async () => {
+    vi.useFakeTimers();
+    try {
+      mock.mailbox = { uidValidity: 5n, uidNext: 50 };
+      mock.fetch = (range) => (Array.isArray(range) ? range.map(source) : []);
+      mock.delay = () => 15_000;
+
+      const pending = client().fetchTexts(plan([1, 2, 3, 4, 5, 6, 7, 8, 9, 10], []), 5n);
+      // After the first read the wall clock jumps back a day.
+      await vi.advanceTimersByTimeAsync(45_000);
+      vi.setSystemTime(new Date(Date.now() - 24 * 60 * 60 * 1000));
+      const bodies = await settle(pending);
+      if (bodies === 'reset') throw new Error('unexpected reset');
+
+      // 15 s per read: reads 1 to 8 start before 120 s, read 9 would start at 120 s.
+      expect([...bodies.keys()]).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('returns an empty map when the first connection fails', async () => {

@@ -201,20 +201,24 @@ export class ImapMailClient implements MailClient {
    * The order, the choice of uids and what a result means belong to
    * `planMailReads` and `decideMailRun`; nothing is reordered, probed or
    * repeated here.
-   *  1. Owed uids, one read each, each on its own connection.
+   *  1. Owed uids, one read each, each on its own connection. A mailbox that
+   *     cannot be opened ends this stage only; the fresh stage still runs.
    *  2. Fresh uids in chunks; a failed chunk is read message by message, once
    *     each. A failed chunk charges the stage budget and no uid.
    * Each stage stops after MAIL_BODY_MAX_FAILED_READS failed reads or once it
-   * has run MAIL_BODY_BUDGET_MS. A uid is 'failed' only through its own read.
+   * has run MAIL_BODY_BUDGET_MS (a monotonic clock, so a wall-clock step does
+   * not move it). A uid is 'failed' only through its own read. A mailbox that
+   * cannot be opened during the fresh stage ends the batch; 'reset' ends it
+   * at any point.
    */
   async fetchTexts(plan: MailReadPlan, uidValidity: bigint): Promise<MailBodies> {
     const bodies = new Map<number, MailBody>();
     let failures = 0;
-    let stageStart = Date.now();
+    let stageStart = performance.now();
     const exhausted = (): boolean =>
-      failures >= MAIL_BODY_MAX_FAILED_READS || Date.now() - stageStart >= MAIL_BODY_BUDGET_MS;
+      failures >= MAIL_BODY_MAX_FAILED_READS || performance.now() - stageStart >= MAIL_BODY_BUDGET_MS;
 
-    // One read of one uid, never repeated. 'stop' ends the whole batch.
+    // One read of one uid, never repeated. 'stop' ends the stage it ran in.
     const ownRead = async (uid: number): Promise<'reset' | 'stop' | null> => {
       const one = await this.readBodies([uid], uidValidity);
       if (one === 'reset') return 'reset';
@@ -232,11 +236,11 @@ export class ImapMailClient implements MailClient {
       if (exhausted()) break;
       const ended = await ownRead(uid);
       if (ended === 'reset') return 'reset';
-      if (ended === 'stop') return bodies;
+      if (ended === 'stop') break;
     }
 
     failures = 0;
-    stageStart = Date.now();
+    stageStart = performance.now();
     for (let start = 0; start < plan.fresh.length; start += MAIL_BODY_CHUNK_SIZE) {
       const chunk = plan.fresh.slice(start, start + MAIL_BODY_CHUNK_SIZE);
       if (exhausted()) return bodies;

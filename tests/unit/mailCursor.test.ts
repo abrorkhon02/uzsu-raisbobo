@@ -49,12 +49,30 @@ describe('decideMailRun', () => {
     expect(plan.next).toEqual(S(10n, { '4': 2 }));
   });
 
-  it('passes everything when no body was wanted, and clears the owed state', () => {
+  it('passes everything when no body was wanted, and keeps the owed state', () => {
     const plan = decideMailRun(S(9n, { '4': 2 }, 4n), L(12n, [10, 11, 12]), null);
     expect(plan.covered).toEqual([10, 11, 12]);
     expect(plan.texts).toHaveLength(0);
-    expect(plan.next).toEqual(S(12n));
+    expect(plan.next).toEqual(S(12n, { '4': 2 }, 4n));
     expect(plan.retry).toBe(false);
+  });
+
+  it('with no destination and an empty listing, an owed uid stays owed and is read on the next run that has one', () => {
+    const skipped = decideMailRun(S(9n, { '8': 1 }, 0n), L(9n, []), null);
+    expect(skipped.next).toEqual({ uidValidity: 5n, lastUid: 9n, failedUids: { '8': 1 }, owedAfter: 0n });
+
+    const reads = planMailReads(skipped.next, L(9n, []));
+    expect(reads).toEqual({ owed: [8], fresh: [] });
+    const later = decideMailRun(skipped.next, L(9n, []), B([[8, T]]));
+    expect(later.covered).toEqual([8]);
+    expect(later.texts).toHaveLength(1);
+    expect(later.next).toEqual({ uidValidity: 5n, lastUid: 9n, failedUids: {}, owedAfter: 8n });
+  });
+
+  it('with no destination, a changed UIDVALIDITY still drops the owed state', () => {
+    const stored: MailWatchState = { uidValidity: 5n, lastUid: 40n, failedUids: { '2': 2 }, owedAfter: 2n };
+    const listing: MailListResult = { uidValidity: 9n, lastUid: 3n, messages: [E(2), E(3)] };
+    expect(decideMailRun(stored, listing, null).next).toEqual({ uidValidity: 9n, lastUid: 3n, failedUids: {}, owedAfter: 0n });
   });
 
   it('starts over, with no owed state, on a changed UIDVALIDITY', () => {
@@ -244,5 +262,21 @@ describe('decideMailRun, random runs', () => {
         }
       }
     }
+  });
+});
+
+describe('a refused connection in the owed stage', () => {
+  it('still delivers fresh mail in the same run and the cursor passes it', () => {
+    const stored = S(9n, { '8': 0, '9': 0 });
+    const listing = L(10n, [10]);
+    const bodies = B([[8, 'failed'], [10, T]]);
+
+    expect(planMailReads(stored, listing)).toEqual({ owed: [8, 9], fresh: [10] });
+    const plan = decideMailRun(stored, listing, bodies);
+
+    expect(plan.covered).toEqual([10]);
+    expect(plan.texts).toHaveLength(1);
+    expect(plan.next).toEqual({ uidValidity: 5n, lastUid: 10n, failedUids: { '8': 1, '9': 0 }, owedAfter: 8n });
+    expect(plan.retry).toBe(false);
   });
 });

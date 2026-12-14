@@ -54,7 +54,10 @@ export interface MailRunPlan {
  *    the cursor into `failedUids` with count 0.
  * I5 (progress): in every run where the mailbox opens, the lowest unread uid
  *    gets an outcome and the cursor passes it (while fewer than MAIL_MAX_OWED
- *    uids are owed), and at least one owed uid is read, in round-robin order.
+ *    uids are owed), and at least one owed uid is read, in round-robin order. With fewer than MAIL_MAX_OWED failing uids
+ *    outstanding every readable uid is delivered once, except that a summary
+ *    already accepted by Telegram can be sent again when the cursor write
+ *    after it fails (same-hour retry).
  * I6 (bounds): one run reads at most MAX_WATCH_MESSAGES uids, bounded failed
  *    reads per stage and a bounded time per stage (ImapMailClient.fetchTexts);
  *    `failedUids` never holds more than MAIL_MAX_OWED keys.
@@ -89,7 +92,7 @@ export function planMailReads(stored: MailWatchState | null, listing: MailListRe
 /**
  * Decides what one run does with the cursor. `bodies` is null when no body
  * was wanted (no eligible destination): every listed message is passed and
- * nothing is owed.
+ * the stored debt is kept (a changed UIDVALIDITY drops it).
  */
 export function decideMailRun(
   stored: MailWatchState | null,
@@ -101,8 +104,16 @@ export function decideMailRun(
   const listed = listedUids(listing);
 
   if (bodies === null) {
+    // Debt is kept (same UIDVALIDITY only): the owed uids are read on the next
+    // run that has a destination.
+    const lastUid = same && stored.lastUid > listing.lastUid ? stored.lastUid : listing.lastUid;
     return {
-      next: { uidValidity: listing.uidValidity, lastUid: listing.lastUid, failedUids: {}, owedAfter: 0n },
+      next: {
+        uidValidity: listing.uidValidity,
+        lastUid,
+        failedUids: same ? { ...stored.failedUids } : {},
+        owedAfter: same ? stored.owedAfter : 0n,
+      },
       covered: listed,
       texts: [],
       unreadable: 0,
