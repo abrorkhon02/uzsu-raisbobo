@@ -123,6 +123,6 @@ export interface Store {
   deleteKnowledgePages(ids: readonly string[]): Promise<void>;
   /** The stored read position of a mailbox; null when the watch never ran on it. */
   getMailCursor(label: string): Promise<MailWatchState | null>;
-  /** Stores the read position and stall count after a mailbox run. */
+  /** Stores the read position, the owed uids with their counts and the owed round-robin pointer after a mailbox run. */
   setMailCursor(label: string, state: MailWatchState): Promise<void>;
 }

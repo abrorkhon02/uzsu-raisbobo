@@ -66,13 +66,21 @@ export interface MailCursor {
 export type MailBody = MailText | 'unreadable' | 'failed';
 
 /**
- * The stored read position of a mailbox. `failedUids` maps a uid (as text) of
- * the stored UIDVALIDITY to the number of separate runs in which its own body
- * read failed while a later message was read; it is dropped with the cursor
- * when the UIDVALIDITY changes.
+ * The stored read position of a mailbox. `failedUids` maps an owed uid (as
+ * text) at or below `lastUid` of the stored UIDVALIDITY to the number of
+ * separate runs in which its own body read failed while a text was read later
+ * in the same run (0 allowed). `owedAfter` is the owed uid read last; the owed
+ * round-robin resumes above it. Both are dropped when the UIDVALIDITY changes.
  */
 export interface MailWatchState extends MailCursor {
   failedUids: Record<string, number>;
+  owedAfter: bigint;
+}
+
+/** The uids one run reads: owed ones first (one by one), then fresh ones (in chunks). */
+export interface MailReadPlan {
+  owed: readonly number[];
+  fresh: readonly number[];
 }
 
 /** The result of a batch body read: the bodies, or 'reset' when the mailbox's UIDVALIDITY changed. */
@@ -110,20 +118,15 @@ export interface MailClient {
   /** One parsed message, or null when the mailbox has no such uid. */
   fetchText(uid: number): Promise<MailText | null>;
   /**
-   * Several messages, read in chunks, each read on its own connection. Never
-   * throws. A uid maps to its text, to 'unreadable' (unparsable, or the
-   * mailbox no longer has it) or to 'failed' (its own reads failed on an
-   * opened mailbox). A uid the read never reached is absent. The newest uid is
-   * read first, then uids without a stored failure, then those in `failedUids`
-   * (uid as text to failure count), so the map is not a prefix of the request
-   * order. When a connection reports a UIDVALIDITY
-   * other than `uidValidity`, the whole batch is void and the result is 'reset'.
+   * The messages of a read plan. Owed uids are read first, one by one, each on
+   * its own connection; then fresh uids in chunks, a failed chunk read message
+   * by message. Never throws. A uid maps to its text, to 'unreadable'
+   * (unparsable, or the mailbox no longer has it) or to 'failed' (its own read
+   * failed on an opened mailbox). A uid the read did not reach is absent. When
+   * a connection reports a UIDVALIDITY other than `uidValidity`, the whole
+   * batch is void and the result is 'reset'.
    */
-  fetchTexts(
-    uids: readonly number[],
-    uidValidity: bigint,
-    failedUids?: Readonly<Record<string, number>>,
-  ): Promise<MailBodies>;
+  fetchTexts(plan: MailReadPlan, uidValidity: bigint): Promise<MailBodies>;
   /** Unread counts by IMAP SEARCH UNSEEN; counts only, no body is fetched. */
   unreadSummary(sinceDays: number, waitingHours: number): Promise<MailUnread>;
   /** Opens and closes one connection: the smoke check's login test. */

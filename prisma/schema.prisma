@@ -110,6 +110,7 @@ model MailCursor {
   uidValidity BigInt @map("uid_validity")
   lastUid     BigInt @map("last_uid")
   failedUids  Json   @default("{}") @map("failed_uids")
+  owedAfter   BigInt @default(0) @map("owed_after")
 
   @@map("mail_cursors")
 }

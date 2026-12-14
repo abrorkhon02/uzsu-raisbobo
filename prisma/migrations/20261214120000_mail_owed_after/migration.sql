@@ -1,0 +1,1 @@
+ALTER TABLE "mail_cursors" ADD COLUMN "owed_after" BIGINT NOT NULL DEFAULT 0;

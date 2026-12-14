@@ -237,12 +237,12 @@ describe('PrismaStore job runs, mail cursors and knowledge pages', () => {
   });
 
   it('round-trips a mail cursor with a bigint UIDVALIDITY', async () => {
-    const cursor = { uidValidity: 9_007_199_254_740_993n, lastUid: 12_345n, failedUids: { "1": 2 } };
+    const cursor = { uidValidity: 9_007_199_254_740_993n, lastUid: 12_345n, failedUids: { "1": 2 }, owedAfter: 7n };
     await store.setMailCursor('IT', cursor);
 
     expect(await store.getMailCursor('IT')).toEqual(cursor);
-    await store.setMailCursor('IT', { ...cursor, failedUids: {} });
-    expect(await store.getMailCursor('IT')).toEqual({ ...cursor, failedUids: {} });
+    await store.setMailCursor('IT', { ...cursor, failedUids: {}, owedAfter: 0n });
+    expect(await store.getMailCursor('IT')).toEqual({ ...cursor, failedUids: {}, owedAfter: 0n });
     expect(await store.getMailCursor('HR')).toBeNull();
   });
 

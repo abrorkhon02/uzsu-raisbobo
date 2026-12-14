@@ -6,6 +6,7 @@ import {
   MAX_SEARCH_SNIPPET_CHARS,
   type MailBodies,
   type MailBody,
+  type MailReadPlan,
   type MailClient,
   type MailEnvelope,
   type MailListResult,
@@ -24,11 +25,9 @@ import {
 export const MAIL_OPERATION_TIMEOUT_MS = 20_000;
 /** Bodies are fetched this many uids at a time, each chunk on its own connection with its own deadline. */
 export const MAIL_BODY_CHUNK_SIZE = 20;
-/** Reads of one message, after its chunk failed, before it counts as failed. */
-export const MAIL_BODY_SINGLE_ATTEMPTS = 2;
-/** No body read starts once this many reads have failed in one batch. */
+/** No body read starts once this many reads have failed in one stage of a batch. */
 export const MAIL_BODY_MAX_FAILED_READS = 6;
-/** No body read starts once a batch has run this long. */
+/** No body read starts once a stage of a batch has run this long. */
 export const MAIL_BODY_BUDGET_MS = 120_000;
 /** Most bytes of a message that are parsed; a huge attachment is cut, never read whole. */
 const MAX_SOURCE_BYTES = 256 * 1024;
@@ -198,98 +197,68 @@ export class ImapMailClient implements MailClient {
   }
 
   /**
-   * Reads the bodies of `uids` in a fixed order, so the failed-read budget is
-   * spent where it yields evidence:
-   *  1. the newest uid alone, once (the probe): a readable probe is a text
-   *     after every earlier uid, so every earlier failure counts however many
-   *     uids fail in a row. A failed probe is not recorded and is not charged
-   *     to the budget; that uid is read again in its normal place.
-   *  2. uids with no stored failure, in uid order, in chunks, each failed
-   *     chunk read message by message.
-   *  3. uids with a stored failure count (`failedUids`), one read each. They
-   *     go after stage 2, so mail not known to fail is not starved, except
-   *     when the lowest unread uid is itself known to fail: the cursor can
-   *     only pass that one, so its stage goes first and the head of the
-   *     batch is counted in every run.
-   * The result is keyed by uid and is not a prefix of the request order.
+   * Executes a read plan in the given order, under the budgets of each stage.
+   * The order, the choice of uids and what a result means belong to
+   * `planMailReads` and `decideMailRun`; nothing is reordered, probed or
+   * repeated here.
+   *  1. Owed uids, one read each, each on its own connection.
+   *  2. Fresh uids in chunks; a failed chunk is read message by message, once
+   *     each. A failed chunk charges the stage budget and no uid.
+   * Each stage stops after MAIL_BODY_MAX_FAILED_READS failed reads or once it
+   * has run MAIL_BODY_BUDGET_MS. A uid is 'failed' only through its own read.
    */
-  async fetchTexts(
-    uids: readonly number[],
-    uidValidity: bigint,
-    failedUids: Readonly<Record<string, number>> = {},
-  ): Promise<MailBodies> {
-    const wanted = [...new Set(uids)].sort((a, b) => a - b);
+  async fetchTexts(plan: MailReadPlan, uidValidity: bigint): Promise<MailBodies> {
     const bodies = new Map<number, MailBody>();
-    const startedAt = Date.now();
     let failures = 0;
+    let stageStart = Date.now();
     const exhausted = (): boolean =>
-      failures >= MAIL_BODY_MAX_FAILED_READS || Date.now() - startedAt >= MAIL_BODY_BUDGET_MS;
+      failures >= MAIL_BODY_MAX_FAILED_READS || Date.now() - stageStart >= MAIL_BODY_BUDGET_MS;
 
-    if (wanted.length > 1) {
-      const newest = wanted[wanted.length - 1]!;
-      const probe = await this.readBodies([newest], uidValidity);
-      if (probe === 'reset') return 'reset';
-      if (probe === 'unopened') return bodies;
-      if (probe !== 'failed') bodies.set(newest, probe.get(newest) ?? 'unreadable');
-    }
-    const pending = wanted.filter((uid) => !bodies.has(uid));
-    const known = (uid: number): boolean => (failedUids[String(uid)] ?? 0) > 0;
-    const fresh = pending.filter((uid) => !known(uid));
-    const repeat = pending.filter(known);
-
-    // One message on its own connection: its text, 'unreadable', or 'failed'
-    // after `attempts` failed reads. 'stop' ends the batch with what it has.
-    const single = async (uid: number, attempts: number): Promise<MailBody | 'reset' | 'stop'> => {
-      for (let attempt = 0; attempt < attempts; attempt += 1) {
-        if (exhausted()) return 'stop';
-        const one = await this.readBodies([uid], uidValidity);
-        if (one === 'reset') return 'reset';
-        if (one === 'unopened') return 'stop';
-        if (one !== 'failed') return one.get(uid) ?? 'unreadable';
+    // One read of one uid, never repeated. 'stop' ends the whole batch.
+    const ownRead = async (uid: number): Promise<'reset' | 'stop' | null> => {
+      const one = await this.readBodies([uid], uidValidity);
+      if (one === 'reset') return 'reset';
+      if (one === 'unopened') return 'stop';
+      if (one === 'failed') {
         failures += 1;
-      }
-      return 'failed';
-    };
-
-    const readFresh = async (): Promise<'reset' | 'stop' | null> => {
-      for (let start = 0; start < fresh.length; start += MAIL_BODY_CHUNK_SIZE) {
-        const chunk = fresh.slice(start, start + MAIL_BODY_CHUNK_SIZE);
-        if (exhausted()) return 'stop';
-        const whole = await this.readBodies(chunk, uidValidity);
-        if (whole === 'reset') return 'reset';
-        if (whole === 'unopened') return 'stop';
-        if (whole !== 'failed') {
-          for (const uid of chunk) bodies.set(uid, whole.get(uid) ?? 'unreadable');
-          continue;
-        }
-        failures += 1;
-        // The chunk failed: its messages are read one by one, each on its own
-        // connection, so one message that cannot be read costs only itself.
-        for (const uid of chunk) {
-          const body = await single(uid, MAIL_BODY_SINGLE_ATTEMPTS);
-          if (body === 'reset' || body === 'stop') return body;
-          bodies.set(uid, body);
-        }
-      }
-      return null;
-    };
-    const readRepeat = async (): Promise<'reset' | 'stop' | null> => {
-      for (const uid of repeat) {
-        const body = await single(uid, 1);
-        if (body === 'reset' || body === 'stop') return body;
-        bodies.set(uid, body);
+        bodies.set(uid, 'failed');
+      } else {
+        bodies.set(uid, one.get(uid) ?? 'unreadable');
       }
       return null;
     };
 
-    // The lowest unread uid decides which group goes first: the cursor can
-    // only pass it once its own read has failed enough times, so it is read
-    // before anything that is further along.
-    const headKnown = pending.length > 0 && known(pending[0]!);
-    for (const stage of headKnown ? [readRepeat, readFresh] : [readFresh, readRepeat]) {
-      const ended = await stage();
+    for (const uid of plan.owed) {
+      if (exhausted()) break;
+      const ended = await ownRead(uid);
       if (ended === 'reset') return 'reset';
       if (ended === 'stop') return bodies;
+    }
+
+    failures = 0;
+    stageStart = Date.now();
+    for (let start = 0; start < plan.fresh.length; start += MAIL_BODY_CHUNK_SIZE) {
+      const chunk = plan.fresh.slice(start, start + MAIL_BODY_CHUNK_SIZE);
+      if (exhausted()) return bodies;
+      const whole = await this.readBodies(chunk, uidValidity);
+      if (whole === 'reset') return 'reset';
+      if (whole === 'unopened') return bodies;
+      if (whole !== 'failed') {
+        for (const uid of chunk) bodies.set(uid, whole.get(uid) ?? 'unreadable');
+        continue;
+      }
+      failures += 1;
+      if (chunk.length === 1) {
+        // That read was the uid's own read.
+        bodies.set(chunk[0]!, 'failed');
+        continue;
+      }
+      for (const uid of chunk) {
+        if (exhausted()) return bodies;
+        const ended = await ownRead(uid);
+        if (ended === 'reset') return 'reset';
+        if (ended === 'stop') return bodies;
+      }
     }
     return bodies;
   }
