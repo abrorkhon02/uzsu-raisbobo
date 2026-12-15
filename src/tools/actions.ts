@@ -1,7 +1,9 @@
 import { z } from 'zod';
-import { cardFooter, commentPrefix } from '../copy';
+import { cardStatus, commentPrefix } from '../copy';
 import type { LinearClient } from '../linear/types';
-import { singleLine, textBlock, truncate } from '../text';
+import { formatDayMonth } from '../reminders/dates';
+import { safeUrl } from '../reminders/html';
+import { escapeHtml, singleLine, textBlock, truncate } from '../text';
 
 // A pending action holds the validated input of a write tool together with
 // the Linear ids it resolved to. The card text is built here from that
@@ -15,6 +17,8 @@ const issueRef = {
   issueId: z.string().min(1),
   identifier: z.string().min(1),
   title: z.string(),
+  /** The issue page; absent on a card stored before links were shown. */
+  url: z.string().optional(),
 };
 
 export const payloadSchema = z.discriminatedUnion('kind', [
@@ -64,67 +68,98 @@ function shown(text: string, max: number = MAX_NAME_ON_CARD): string {
   return truncate(singleLine(text), max);
 }
 
-function issueLabel(identifier: string, title: string): string {
-  return `${shown(identifier, 32)} "${shown(title, MAX_TITLE_ON_CARD)}"`;
+/** A date as "18 Dec"; the text itself when it is not a calendar date. */
+function dayLabel(date: string): string {
+  try {
+    return formatDayMonth(date);
+  } catch {
+    return singleLine(date);
+  }
 }
 
-/** A card: rows built by code, and the person's own text, which is always shown last. */
+/** The title of an existing issue as a link when its page is known, with its identifier in code. */
+function issueLine(ref: { identifier: string; title: string; url?: string | undefined }): string {
+  const title = escapeHtml(shown(ref.title, MAX_TITLE_ON_CARD));
+  const url = ref.url === undefined ? null : safeUrl(ref.url);
+  const label = url === null ? title : `<a href="${escapeHtml(url)}">${title}</a>`;
+  return `${label} <code>${escapeHtml(shown(ref.identifier, 32))}</code>`;
+}
+
+/** A card: the change in a line, the issue it is about, and the person's own text, which is always shown last. */
 interface CardParts {
-  rows: string[];
-  block: { label: string; text: string } | null;
+  header: string;
+  /** The issue line, escaped HTML. */
+  issue: string;
+  /** Extra one-line facts under a new issue's title, escaped HTML. */
+  detail: string | null;
+  block: string | null;
+}
+
+function quote(text: string): string {
+  return `<blockquote>${escapeHtml(textBlock(text))}</blockquote>`;
 }
 
 function cardParts(payload: ActionPayload): CardParts {
   switch (payload.kind) {
     case 'set_due_date':
       return {
-        rows: [
-          payload.dueDate === null
-            ? `Remove the due date of ${issueLabel(payload.identifier, payload.title)}.`
-            : `Set the due date of ${issueLabel(payload.identifier, payload.title)} to ${payload.dueDate}.`,
-        ],
+        header: payload.dueDate === null ? 'Remove due date' : `Move due date to ${dayLabel(payload.dueDate)}`,
+        issue: issueLine(payload),
+        detail: null,
         block: null,
       };
     case 'set_state':
-      return { rows: [`Move ${issueLabel(payload.identifier, payload.title)} to "${shown(payload.stateName)}".`], block: null };
+      return { header: `Move to ${shown(payload.stateName)}`, issue: issueLine(payload), detail: null, block: null };
     case 'assign':
       return {
-        rows: [
-          payload.assigneeName === null
-            ? `Remove the assignee of ${issueLabel(payload.identifier, payload.title)}.`
-            : `Assign ${issueLabel(payload.identifier, payload.title)} to ${shown(payload.assigneeName)}.`,
-        ],
+        header: payload.assigneeName === null ? 'Remove assignee' : `Assign to ${shown(payload.assigneeName)}`,
+        issue: issueLine(payload),
+        detail: null,
         block: null,
       };
-    case 'add_comment':
-      return { rows: [`Comment on ${issueLabel(payload.identifier, payload.title)}.`], block: { label: 'Text:', text: payload.body } };
-    case 'create_issue':
+    case 'add_comment': {
+      const prefix = `${commentPrefix(payload.askerName)}\n\n`;
       return {
-        rows: [
-          `Create an issue in ${payload.teamWorkspace ? `${shown(payload.teamWorkspace, 32)}: ` : ''}${shown(payload.teamName)}.`,
-          `Title: ${singleLine(payload.title)}`,
-          `Assignee: ${payload.assigneeName === null ? 'nobody' : shown(payload.assigneeName)}`,
-          `Due date: ${payload.dueDate ?? 'none'}`,
-        ],
-        block: payload.description ? { label: 'Description:', text: payload.description } : null,
+        header: 'Comment',
+        issue: issueLine(payload),
+        detail: null,
+        block: quote(payload.body.startsWith(prefix) ? payload.body.slice(prefix.length) : payload.body),
       };
+    }
+    case 'create_issue': {
+      const facts = [payload.assigneeName === null ? null : shown(payload.assigneeName), payload.dueDate === null ? null : `due ${dayLabel(payload.dueDate)}`].filter(
+        (fact): fact is string => fact !== null,
+      );
+      return {
+        header: `Create issue in ${payload.teamWorkspace ? `${shown(payload.teamWorkspace, 32)}: ` : ''}${shown(payload.teamName)}`,
+        issue: escapeHtml(singleLine(payload.title)),
+        detail: facts.length === 0 ? null : escapeHtml(facts.join(' · ')),
+        block: payload.description ? quote(payload.description) : null,
+      };
+    }
   }
 }
 
-export type CardState = keyof typeof cardFooter;
+export type CardState = Exclude<keyof typeof cardStatus, 'created'>;
+
+/** The page and key of an issue a card created. */
+export interface CreatedIssue {
+  url: string;
+  identifier: string;
+}
 
 /**
- * The whole card text for a state. The rows and the status are built by
- * code and come first; the comment or description follows under its own
- * label, whole, so nothing in it can pose as a row above it. `extra` is a
- * link to a created issue.
+ * The whole card as Telegram HTML for a state: the change as a bold header,
+ * the issue, the person's own text in a quote, and the status when the card
+ * has ended. Every value is escaped; `created` turns a new issue's title into
+ * a link to its page.
  */
-export function cardText(payload: ActionPayload, state: CardState, extra?: string): string {
-  const { rows, block } = cardParts(payload);
-  const status = extra ? `${cardFooter[state]} ${extra}` : cardFooter[state];
-  const parts = [`Change proposed for ${shown(payload.askerName)}:`, '', ...rows, '', status];
-  if (block) parts.push('', block.label, textBlock(block.text));
-  return parts.join('\n');
+export function cardText(payload: ActionPayload, state: CardState, created?: CreatedIssue): string {
+  const parts = cardParts(payload);
+  const issue = payload.kind === 'create_issue' && created ? issueLine({ identifier: created.identifier, title: payload.title, url: created.url }) : parts.issue;
+  const status = state === 'done' && payload.kind === 'create_issue' ? cardStatus.created : cardStatus[state];
+  const body = [issue, ...(parts.detail === null ? [] : [parts.detail]), ...(parts.block === null ? [] : [parts.block])].join('\n');
+  return [`<b>${escapeHtml(parts.header)}</b>`, body, ...(status === null ? [] : [status])].join('\n\n');
 }
 
 /** The change in a few words, for the conversation history. */

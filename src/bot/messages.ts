@@ -3,10 +3,11 @@ import type { Message, MessageEntity, UserFromGetMe } from 'grammy/types';
 import type { Access } from '../access';
 import { accessSummary } from '../accessRegister';
 import type { Assistant, Reply } from '../assistant';
+import { sendBrief } from '../brief/send';
 import type { BriefProvider } from '../brief/types';
 import { berlinDate, type Clock } from '../clock';
-import { line } from '../copy';
-import { deliverAnswer } from '../format/deliver';
+import { assistantHelp, line } from '../copy';
+import { deliverAnswer, sendHtmlPart } from '../format/deliver';
 import type { DetailsStore } from '../format/detailsStore';
 import { logError, type Logger } from '../logger';
 import type { People, Person } from '../people';
@@ -173,6 +174,15 @@ function sender(turn: Turn, allowed: () => Promise<boolean>): (reply: string | n
   };
 }
 
+/** Sends one message written in the bot's own HTML (a start line, the access summary), checking access first. */
+function htmlSender(turn: Turn, allowed: () => Promise<boolean>): (html: string) => Promise<void> {
+  const { ctx, placement, options } = turn;
+  return async (html) => {
+    if (!(await allowed())) return;
+    await sendHtmlPart(ctx.api, options.logger, placement.chatId, html, placementOptions(placement));
+  };
+}
+
 /** Sends a model answer as formatted HTML with its Details button, or a fixed line as plain text; null sends nothing. */
 function replySender(turn: Turn, allowed: () => Promise<boolean>, tier: 'exec' | 'member', askerId: number): (reply: Reply | null) => Promise<void> {
   const send = sender(turn, allowed);
@@ -210,7 +220,7 @@ function typing(turn: Turn): () => Promise<void> {
 }
 
 async function handle(turn: Turn, person: Person): Promise<void> {
-  const { options, placement, key, text, isPrivate, chat } = turn;
+  const { ctx, options, placement, key, text, isPrivate, chat } = turn;
   // The person is checked again after waiting for the lock and before every
   // message, so access lost meanwhile ends the answer silently.
   const allowed = async (): Promise<boolean> => (await options.access.allowedPerson(person.telegramId)) !== null;
@@ -218,9 +228,11 @@ async function handle(turn: Turn, person: Person): Promise<void> {
   const { command, rest } = splitCommand(text);
   const send = sender(turn, allowed);
 
-  if (command === 'start' && isPrivate) return send(line('start', options.pick));
+  const sendHtml = htmlSender(turn, allowed);
+  if (command === 'start' && isPrivate) return sendHtml(line('start', options.pick));
+  if (command === 'help' && isPrivate) return sendHtml(assistantHelp(options.briefRecipients.includes(person.telegramId)));
   if (command === 'access' && isPrivate && person.telegramId === options.access.register.owner) {
-    return send(accessSummary(options.access.register, options.people, await membersToday(options)));
+    return sendHtml(accessSummary(options.access.register, options.people, await membersToday(options)));
   }
   if (command === 'brief') {
     // With the brief off there is no recipient, so /brief says nothing at all.
@@ -228,7 +240,9 @@ async function handle(turn: Turn, person: Person): Promise<void> {
     if (isPrivate && options.briefRecipients.includes(person.telegramId) && options.brief) {
       try {
         const result = await options.brief.build(person.telegramId);
-        await send(result.text);
+        if (await allowed()) {
+          await sendBrief({ api: ctx.api, logger: options.logger, details: options.details, now: () => options.clock().getTime() }, placement.chatId, result.message);
+        }
         options.logger.info({ event: 'brief_sent', ...result.counts }, 'morning brief sent');
       } catch (error) {
         logError(options.logger, error, 'brief_failed');
@@ -263,7 +277,7 @@ async function handleMember(turn: Turn, askerId: number): Promise<void> {
   const { command, rest } = splitCommand(text);
   const send = sender(turn, allowed);
 
-  if (command === 'start' && isPrivate) return send(line('memberStart', options.pick));
+  if (command === 'start' && isPrivate) return htmlSender(turn, allowed)(line('memberStart', options.pick));
   const question = command === 'deep' ? rest : text;
   if (question.length === 0) return send(line('emptyMention', options.pick));
 

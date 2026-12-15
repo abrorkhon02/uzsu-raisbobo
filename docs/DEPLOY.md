@@ -446,7 +446,7 @@ pause - Pause reminders for a few days
 resume - Switch reminders back on
 ```
 
-With `config/departments.json` in place the bot writes the private and the group command menus itself at every start, where they differ; this step is then only needed for the profile.
+With `config/departments.json` in place the bot writes the group menu itself at every start, where they differ, and the private menus (every exec: `start, deep, brief` for brief recipients, `tasks, help`; members: `start`) whether or not that file exists; this step is then only needed for the profile.
 
 ### Group
 

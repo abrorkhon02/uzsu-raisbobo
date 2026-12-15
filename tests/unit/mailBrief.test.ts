@@ -23,7 +23,7 @@ function data(mail?: BriefMailSection | null): BriefData {
 
 describe('the MAIL section of the brief', () => {
   it('shows unread counts and the over-two-days line per mailbox', () => {
-    const text = formatBrief(
+    const { summary: text } = formatBrief(
       data({
         mailboxes: [
           { label: 'IT', unread: { unread: 3, waiting: 1 } },
@@ -34,16 +34,16 @@ describe('the MAIL section of the brief', () => {
       pick,
     );
 
-    expect(text).toContain('MAIL\nIT: 3 unread, 1 waiting over 2 days\nHR: could not be read');
+    expect(text).toContain('<b>Mail</b>\nIT: 3 unread · 1 waiting over 2 days\nHR: could not be read');
   });
 
-  it('says "nothing" when the recipient has no mailbox with mail', () => {
-    expect(formatBrief(data({ mailboxes: [] }), NOW, pick)).toContain('MAIL\nnothing');
+  it('says all quiet when the recipient has no mailbox with mail', () => {
+    expect(formatBrief(data({ mailboxes: [] }), NOW, pick).summary).toContain('<b>Mail</b> · all quiet');
   });
 
   it('leaves the section out when mail is off or not addressed to the recipient', () => {
-    expect(formatBrief(data(), NOW, pick)).not.toContain('MAIL');
-    expect(formatBrief(data(null), NOW, pick)).not.toContain('MAIL');
+    expect(formatBrief(data(), NOW, pick).summary).not.toContain('Mail');
+    expect(formatBrief(data(null), NOW, pick).summary).not.toContain('Mail');
   });
 });
 

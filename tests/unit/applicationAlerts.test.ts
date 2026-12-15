@@ -1,7 +1,7 @@
 import { Writable } from 'node:stream';
 import { describe, expect, it } from 'vitest';
 import type { AccessStatus } from '../../src/access';
-import { APPLICATION_BASELINE_LIMIT, APPLICATION_BATCH, APPLICATION_LOOKBACK_MS, APPLICATION_MAX_PAGES, DELIVERY_MAX_ATTEMPTS, applicationAlertText, runApplicationAlertsTick } from '../../src/applications/alerts';
+import { APPLICATION_BASELINE_LIMIT, APPLICATION_BATCH, APPLICATION_LOOKBACK_MS, APPLICATION_MAX_PAGES, DELIVERY_MAX_ATTEMPTS, applicationAlert, runApplicationAlertsTick } from '../../src/applications/alerts';
 import { AFTER_SQL, BY_IDS_SQL, NEWEST_WINDOW_SQL, type ApplicationPosition, type ApplicationReader, type ApplicationRow } from '../../src/applications/reader';
 import { createLogger } from '../../src/logger';
 import { MemoryStore } from '../helpers/memoryStore';
@@ -60,13 +60,13 @@ class FakeReader implements ApplicationReader {
 }
 
 function setup(options: { statuses?: Record<number, AccessStatus>; leads?: number[]; adminBaseUrl?: string; baselineLimit?: number; copy?: boolean } = {}) {
-  const copies: { chatId: number; topicId: number | undefined; text: string }[] = [];
+  const copies: { chatId: number; topicId: number | undefined; text: string; button?: { label: string; url: string } }[] = [];
   const copyFailure: { error: Error | null } = { error: null };
   const hooks: { beforeAccess?: () => void; duringSend?: () => void } = {};
   const routeLeads = { current: options.leads ?? [LEAD] };
   const store = new MemoryStore();
   const reader = new FakeReader();
-  const sent: { chatId: number; text: string }[] = [];
+  const sent: { chatId: number; text: string; button?: { label: string; url: string } }[] = [];
   const logs: string[] = [];
   const statuses: Record<number, AccessStatus> = { ...options.statuses };
   /** A recipient mapped here fails its next sends with the error. */
@@ -92,10 +92,10 @@ function setup(options: { statuses?: Record<number, AccessStatus>; leads?: numbe
           return Promise.resolve(statuses[id] ?? 'allowed');
         },
       },
-      send: (chatId, text) => {
+      send: (chatId, text, button) => {
         hooks.duringSend?.();
         if (failures.has(chatId)) return Promise.reject(failures.get(chatId) ?? new Error('failure'));
-        sent.push({ chatId, text });
+        sent.push({ chatId, text, ...(button ? { button } : {}) });
         return Promise.resolve();
       },
       clock: () => clock.now,
@@ -107,9 +107,9 @@ function setup(options: { statuses?: Record<number, AccessStatus>; leads?: numbe
             copy: {
               chatId: -1001000000888,
               topicId: 5,
-              send: (chatId: number, topicId: number | undefined, text: string) => {
+              send: (chatId: number, topicId: number | undefined, text: string, button?: { label: string; url: string }) => {
                 if (copyFailure.error) return Promise.reject(copyFailure.error);
-                copies.push({ chatId, topicId, text });
+                copies.push({ chatId, topicId, text, ...(button ? { button } : {}) });
                 return Promise.resolve();
               },
             },
@@ -123,7 +123,12 @@ function setup(options: { statuses?: Record<number, AccessStatus>; leads?: numbe
   return { copies, copyFailure, store, reader, sent, logs, run, statuses, failures, forbid, advance, clock, hooks, routeLeads };
 }
 
-const refs = (t: { sent: { text: string }[] }) => t.sent.map((x) => x.text.split('\n')[2]);
+/** The text of the alert of a row, as sent. */
+const alertText = (row: ApplicationRow, base?: string): string => applicationAlert(row, base).text;
+
+/** The applicant a message is about: the first field of its detail line. */
+const who = (message: { text: string }): string | undefined => message.text.split('\n')[1]?.split(' · ')[0];
+const refs = (t: { sent: { text: string }[] }) => t.sent.map(who);
 const codes = (t: { store: MemoryStore }) => t.store.deliveries.map((d) => [d.applicationId, d.status, d.lastErrorCode]);
 const cursorOf = (r: ApplicationRow) => ({ lastCreatedAt: r.createdAt, lastId: r.id, baselineDone: true });
 const upgrade = (t: { store: MemoryStore }, r: ApplicationRow) => {
@@ -163,30 +168,36 @@ describe('application alerts', () => {
     await t.run();
     await t.run();
 
+    const button = { label: 'Open in admin', url: 'https://verify.example.org/applications' };
     expect(t.sent).toEqual([
-      {
-        chatId: LEAD,
-        text: 'New application: IT Executive, IT, UzSU Germany\nApplicant 2, Berlin, 3–5 h/week\nRef APP-0002\nhttps://verify.example.org/applications',
-      },
-      {
-        chatId: LEAD,
-        text: 'New application: IT Executive, IT, UzSU Germany\nApplicant 3, Hamburg, 5+ h/week\nRef APP-0003\nhttps://verify.example.org/applications',
-      },
+      { chatId: LEAD, text: '<b>New application</b> · IT Executive\nApplicant 2 · Berlin · 3–5 h/week', button },
+      { chatId: LEAD, text: '<b>New application</b> · IT Executive\nApplicant 3 · Hamburg · 5+ h/week', button },
     ]);
     expect(t.store.applicationCursor).toEqual({ lastCreatedAt: row(3).createdAt, lastId: row(3).id, baselineDone: true });
   });
 
-  it('omits the link line when no admin base URL is set', () => {
-    expect(applicationAlertText(row(1))).toBe('New application: IT Executive, IT, UzSU Germany\nApplicant 1, Berlin, 3–5 h/week\nRef APP-0001');
+  it('has no button when no admin base URL is set', () => {
+    expect(applicationAlert(row(1))).toEqual({ text: '<b>New application</b> · IT Executive\nApplicant 1 · Berlin · 3–5 h/week' });
   });
 
-  it('builds the link with a URL parser and keeps a base path', () => {
-    expect(applicationAlertText(row(1), 'https://verify.example.org/admin//').split('\n').at(-1)).toBe('https://verify.example.org/admin/applications');
+  it('builds the button link with a URL parser and keeps a base path', () => {
+    expect(applicationAlert(row(1), 'https://verify.example.org/admin//').button).toEqual({ label: 'Open in admin', url: 'https://verify.example.org/admin/applications' });
+  });
+
+  it('gives no button for a base that is not https', () => {
+    expect(applicationAlert(row(1), 'http://verify.example.org').button).toBeUndefined();
   });
 
   it('strips line breaks and control characters from applicant fields', () => {
-    const text = applicationAlertText(row(1, { fullName: 'Eve\nRef FAKE‮', city: 'Ber\tlin' }));
-    expect(text.split('\n')).toEqual(['New application: IT Executive, IT, UzSU Germany', 'Eve Ref FAKE, Ber lin, 3–5 h/week', 'Ref APP-0001']);
+    const text = alertText(row(1, { fullName: 'Eve\nRef FAKE‮', city: 'Ber\tlin' }));
+    expect(text.split('\n')).toEqual(['<b>New application</b> · IT Executive', 'Eve Ref FAKE · Ber lin · 3–5 h/week']);
+  });
+
+  it('escapes applicant and position text, so a name with markup stays text', () => {
+    const text = alertText(row(1, { fullName: 'Eve <a href="https://x.test">Smith</a> & Co', position: '<b>Lead</b>' }));
+    expect(text).toBe(
+      '<b>New application</b> · &lt;b&gt;Lead&lt;/b&gt;\nEve &lt;a href=&quot;https://x.test&quot;&gt;Smith&lt;/a&gt; &amp; Co · Berlin · 3–5 h/week',
+    );
   });
 
   it('sends nothing for a team without a route and moves the cursor', async () => {
@@ -278,16 +289,16 @@ describe('application alerts', () => {
     t.reader.rows = [row(1, { createdAt: LATER }), row(2, { createdAt: new Date('2026-12-07T10:06:00.000Z') })];
     await t.run();
 
-    expect(t.sent.map((s) => [s.chatId, s.text.split('\n')[2]])).toEqual([
-      [LEAD_B, 'Ref APP-0001'],
-      [LEAD_B, 'Ref APP-0002'],
+    expect(t.sent.map((s) => [s.chatId, who(s)])).toEqual([
+      [LEAD_B, 'Applicant 1'],
+      [LEAD_B, 'Applicant 2'],
     ]);
     expect(t.store.applicationCursor?.lastId).toBe(row(2).id);
 
     t.statuses[LEAD] = 'allowed';
     t.advance(2 * MINUTE);
     await t.run();
-    expect(t.sent.filter((s) => s.chatId === LEAD).map((s) => s.text.split('\n')[2])).toEqual(['Ref APP-0001', 'Ref APP-0002']);
+    expect(t.sent.filter((s) => s.chatId === LEAD).map((s) => who(s))).toEqual(['Applicant 1', 'Applicant 2']);
     expect(t.sent.filter((s) => s.chatId === LEAD_B)).toHaveLength(2);
   });
 
@@ -331,7 +342,7 @@ describe('application alerts', () => {
     await t.run();
     await t.run();
 
-    expect(t.sent.map((s) => s.text.split('\n')[2]).sort()).toEqual(['Ref APP-0002', 'Ref APP-0003']);
+    expect(t.sent.map((s) => who(s)).sort()).toEqual(['Applicant 2', 'Applicant 3']);
     expect(t.store.applicationCursor?.lastId).toBe(fresh.id);
   });
 
@@ -342,7 +353,7 @@ describe('application alerts', () => {
     t.reader.rows.push(row(3, { createdAt: new Date(row(2).createdAt.getTime() + MINUTE) }));
     await t.run();
 
-    expect(t.sent.map((s) => s.text.split('\n')[2])).toEqual(['Ref APP-0003']);
+    expect(t.sent.map((s) => who(s))).toEqual(['Applicant 3']);
     expect(APPLICATION_LOOKBACK_MS).toBeGreaterThan(MINUTE);
   });
 
@@ -408,7 +419,7 @@ describe('application alerts', () => {
     t.reader.rows.push(fresh);
     await t.run();
 
-    expect(t.sent.map((s) => s.text.split('\n')[2])).toEqual(['Ref APP-0004']);
+    expect(t.sent.map((s) => who(s))).toEqual(['Applicant 4']);
     expect(t.store.deliveries.map((d) => [d.applicationId, d.status, d.lastErrorCode])).toEqual([
       [row(1).id, 'sent', 'baseline'],
       [row(2).id, 'sent', 'baseline'],
@@ -423,7 +434,7 @@ describe('application alerts', () => {
     const late = row(5, { createdAt: new Date(row(3).createdAt.getTime() - 30 * 1000) });
     t.reader.rows.push(late);
     await t.run();
-    expect(t.sent.map((s) => s.text.split('\n')[2])).toEqual(['Ref APP-0004', 'Ref APP-0005']);
+    expect(t.sent.map((s) => who(s))).toEqual(['Applicant 4', 'Applicant 5']);
     await t.run();
     expect(t.sent).toHaveLength(2);
   });
@@ -437,7 +448,7 @@ describe('application alerts', () => {
     await t.run();
     await t.run();
 
-    expect(t.sent.map((s) => s.text.split('\n')[2])).toEqual(['Ref APP-0005']);
+    expect(t.sent.map((s) => who(s))).toEqual(['Applicant 5']);
     expect(t.store.deliveries.map((d) => [d.applicationId, d.status, d.lastErrorCode])).toEqual([[late.id, 'sent', null]]);
   });
 
@@ -456,7 +467,7 @@ describe('application alerts', () => {
     t.reader.rows.push(row(4));
     await t.run();
     // The rows of the lookback window that were unrouted until now are still owed, then the new one.
-    expect(t.sent.map((s) => s.text.split('\n')[2])).toEqual(['Ref APP-0001', 'Ref APP-0002', 'Ref APP-0003', 'Ref APP-0004']);
+    expect(t.sent.map((s) => who(s))).toEqual(['Applicant 1', 'Applicant 2', 'Applicant 3', 'Applicant 4']);
     expect(t.store.deliveries.every((d) => d.lastErrorCode !== 'baseline')).toBe(true);
   });
 
@@ -470,7 +481,7 @@ describe('application alerts', () => {
     };
     await t.run();
 
-    expect(refs(t)).toEqual(['Ref APP-0003']);
+    expect(refs(t)).toEqual(['Applicant 3']);
     expect(t.store.deliveries.map((d) => d.lastErrorCode)).toEqual(['baseline', 'baseline', null]);
     expect(t.store.applicationCursor).toEqual(cursorOf(racer));
   });
@@ -486,7 +497,7 @@ describe('application alerts', () => {
     await t.run();
     await t.run();
 
-    expect(refs(t)).toEqual(['Ref APP-0003']);
+    expect(refs(t)).toEqual(['Applicant 3']);
     expect(t.store.applicationCursor).toEqual(cursorOf(row(2)));
   });
 
@@ -544,7 +555,7 @@ describe('application alerts', () => {
     const late = row(5, { createdAt: new Date(row(3).createdAt.getTime() - 30 * 1000) });
     t.reader.rows.push(late);
     await t.run();
-    expect(refs(t).sort()).toEqual(['Ref APP-0004', 'Ref APP-0005']);
+    expect(refs(t).sort()).toEqual(['Applicant 4', 'Applicant 5']);
     expect(codes(t).filter((c) => c[2] !== 'baseline').sort()).toEqual([
       [r4.id, 'sent', null],
       [late.id, 'sent', null],
@@ -684,7 +695,7 @@ describe('application alerts', () => {
     a.routeLeads.current = [LEAD];
     await a.run();
     await a.run();
-    expect(refs(a)).toEqual(['Ref APP-0001']);
+    expect(refs(a)).toEqual(['Applicant 1']);
 
     const b = setup({ leads: [] });
     b.reader.rows = [row(1)];
@@ -695,7 +706,7 @@ describe('application alerts', () => {
     b.routeLeads.current = [LEAD];
     await b.run();
     await b.run();
-    expect(refs(b)).toEqual(['Ref APP-0002']);
+    expect(refs(b)).toEqual(['Applicant 2']);
 
     const c = setup({ leads: [LEAD] });
     c.reader.rows = [row(1)];
@@ -705,7 +716,7 @@ describe('application alerts', () => {
     await c.run();
     expect(c.sent).toHaveLength(1);
     expect(c.sent[0]!.chatId).toBe(LEAD_B);
-    expect(refs(c)).toEqual(['Ref APP-0001']);
+    expect(refs(c)).toEqual(['Applicant 1']);
   });
 
   it('two overlapping first ticks baseline once', async () => {
@@ -728,7 +739,7 @@ describe('application alerts', () => {
     t.store.applicationCursor = cursorOf(row(1));
     await t.run();
 
-    expect(refs(t)).toEqual(['Ref APP-0002']);
+    expect(refs(t)).toEqual(['Applicant 2']);
     expect(t.store.applicationCursor).toEqual(cursorOf(fresh));
   });
 
@@ -792,8 +803,8 @@ describe('application alert copies', () => {
     await t.run();
 
     expect(t.copies).toEqual([
-      { chatId: -1001000000888, topicId: 5, text: applicationAlertText(row(2), 'https://verify.example.org/') },
-      { chatId: -1001000000888, topicId: 5, text: applicationAlertText(row(3), 'https://verify.example.org/') },
+      { chatId: -1001000000888, topicId: 5, text: alertText(row(2)), button: { label: 'Open in admin', url: 'https://verify.example.org/applications' } },
+      { chatId: -1001000000888, topicId: 5, text: alertText(row(3)), button: { label: 'Open in admin', url: 'https://verify.example.org/applications' } },
     ]);
     expect(t.sent.map((s) => s.chatId)).toEqual([LEAD, LEAD]);
   });
@@ -818,7 +829,7 @@ describe('application alert copies', () => {
     await t.run();
     await t.run();
 
-    expect(t.copies).toEqual([{ chatId: -1001000000888, topicId: 5, text: applicationAlertText(late, undefined) }]);
+    expect(t.copies).toEqual([{ chatId: -1001000000888, topicId: 5, text: alertText(late, undefined) }]);
     expect(t.sent.map((s) => s.chatId).sort()).toEqual([LEAD, LEAD_B]);
   });
 
@@ -836,7 +847,7 @@ describe('application alert copies', () => {
 
     expect(t.store.deliveries.filter((d) => d.applicationId === row(2).id).map((d) => d.recipient).sort()).toEqual([LEAD, LEAD_B]);
     expect(t.copies).toHaveLength(1);
-    expect(t.copies[0]!.text).toBe(applicationAlertText(row(2), undefined));
+    expect(t.copies[0]!.text).toBe(alertText(row(2), undefined));
   });
 
   it('copies one application once when two ticks overlap', async () => {
@@ -847,7 +858,7 @@ describe('application alert copies', () => {
     await Promise.all([t.run(), t.run()]);
     await t.run();
 
-    expect(t.copies).toEqual([{ chatId: -1001000000888, topicId: 5, text: applicationAlertText(row(2), undefined) }]);
+    expect(t.copies).toEqual([{ chatId: -1001000000888, topicId: 5, text: alertText(row(2), undefined) }]);
   });
 
   it('logs a failing copy and still sends the lead alert', async () => {

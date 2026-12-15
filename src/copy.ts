@@ -1,32 +1,31 @@
 import type { Pick } from './text';
 
-// Every fixed word the bot says, in one place. All of it is sent as plain
-// text (no parse mode). A line with several variants is an array; the
-// caller picks one through the injected `Pick`. Jokes land on situations
-// and on RaisBobo himself, never on a person.
+// Every fixed word the bot says, in one place. The start lines, the card
+// states and the brief are Telegram HTML (written here, so nothing in them
+// comes from outside); every other fixed line is plain text. A line with
+// several variants is an array; the caller picks one through the injected
+// `Pick`. Jokes land on situations and on RaisBobo himself, never on a person.
 
 export const BOT_NAME = 'RaisBobo';
 
-export const DO_IT_BUTTON = 'Do it';
+export const DO_IT_BUTTON = '✅ Do it';
 export const CANCEL_BUTTON = 'Cancel';
 export const DETAILS_BUTTON = 'Details';
 export const MORE_BUTTON = 'More';
+export const OPEN_IN_ADMIN = 'Open in admin';
 
 /** First line of every comment the bot writes in Linear. */
 export const commentPrefix = (name: string): string => `RaisBobo, for ${name}:`;
 
 export const lines = {
   start: [
-    "Assalomu alaykum. RaisBobo here: ask me about UzSU or your Linear tasks, here or with @ in the Superheroes group. Changes only happen after you press Do it. I'm old, not reckless.",
-    "Assalomu alaykum. I'm RaisBobo: questions about UzSU and Linear go here. I propose changes, you press Do it. Grandpa rules.",
+    '<b>Assalomu alaykum.</b> Ask me about UzSU or your Linear tasks. I propose, you press <b>Do it</b>.',
   ],
   memberStart: [
-    'Assalomu alaykum. RaisBobo here, the grandpa of UzSU. Ask me about UzSU, here or with @ in the group. Short questions get short answers.',
-    "Assalomu alaykum. I'm RaisBobo: questions about UzSU come to me. Keep them short, grandpa's tea is getting cold.",
+    "<b>Assalomu alaykum.</b> I'm the grandpa of UzSU. Ask me about UzSU, short questions get short answers.",
   ],
   memberCapped: [
-    "That's all my questions for you today. Grandpa needs his rest; come back tomorrow.",
-    'Enough wisdom for one day. My answers are rationed, like grandma rations the sweets. Tomorrow, inshallah.',
+    "🍵 That's all your questions for today. Tomorrow, inshallah.",
   ],
   emptyMention: [
     'You called? Grandpa is listening. Ask me something.',
@@ -38,38 +37,29 @@ export const lines = {
     'Too long for one sitting, even for me. Under 4000 characters, please.',
   ],
   rateLimited: [
-    "That's 30 questions this hour. Grandpa needs his tea. Try again a bit later.",
-    'Thirty questions in an hour. Even wisdom has opening hours. Come back a bit later.',
-    'My hourly quota of wisdom is used up. Back soon, after a nap.',
+    '⏳ 30 questions this hour. Grandpa needs his tea, back soon.',
   ],
   memberBudgetReached: [
-    "Grandpa's tea money for the members is spent this month. Come back next month, I'll be here.",
-    'My answers for the group are used up until the month turns. Come back next month, inshallah.',
+    "💤 This month's budget is spent. Back when the month turns.",
   ],
   budgetReached: [
-    "This month's thinking budget is spent. I'm back when the month turns. Thrift is a virtue.",
-    'The monthly budget is used up, so grandpa is resting until next month. Ask a human in the meantime.',
+    "💤 This month's budget is spent. Back when the month turns.",
   ],
   budgetHeld: [
-    'Grandpa is busy with other questions. Try again in a moment.',
-    'Too many questions at once, even for me. Try again in a moment.',
+    '🫖 Too many questions at once. Try again in a minute.',
   ],
   busy: [
-    'The thinking machine is busy right now. Try again in a minute.',
-    'Too many people want my wisdom at once. Try again in a minute.',
-    'My brain is overloaded right now, which happens to the best of us. Try again shortly.',
+    '🫖 Too many questions at once. Try again in a minute.',
   ],
   failed: [
-    'Something went wrong on my side. Try again, and if it keeps happening, tell the IT team.',
-    'That did not work, and it is my fault, not yours. Try again in a bit.',
+    '⚠️ That did not work, and it is my fault. Try again in a bit.',
   ],
   refusal: [
     "That one I won't answer. Ask me something else.",
     'Grandpa passes on that one. Ask me something else.',
   ],
   cutOff: [
-    'My answer ran longer than I am allowed. Ask a narrower question.',
-    'I started rambling and ran out of room. Try a narrower question.',
+    '✂️ I ran out of room. Ask a narrower question.',
   ],
   tooManySteps: [
     'I went around in circles on that one. Try asking it more simply.',
@@ -83,27 +73,24 @@ export const lines = {
     "Morning. RaisBobo walked the boards so you don't have to. Sit, read, breathe.",
     'Good morning. The lists are in, and none of it is my fault. Mostly.',
     'Your morning brief, straight from grandpa. Strong tea recommended.',
-    'I read the boards at dawn so you could sleep. You are welcome.',
+    'I read the boards at dawn so you could sleep.',
   ],
 } as const;
 
-/** Fixed headings and one-line states of the morning brief. */
+/** Fixed headings and one-line states of the morning brief (Telegram HTML). */
 export const briefText = {
   headings: {
-    linear: 'LINEAR',
-    mail: 'MAIL',
+    linear: 'Linear',
+    mail: 'Mail',
+    github: 'GitHub',
+    health: 'Health',
     overdue: '⚠️ Overdue',
     dueToday: '📅 Due today',
-    stuck: '🧊 Stuck over 7 days',
-    github: 'GITHUB',
-    health: 'HEALTH',
+    stuck: '🧊 Stuck',
   },
-  empty: 'nothing',
-  linearFailed: 'Linear: could not be read',
-  githubNotConfigured: 'GitHub: not configured',
-  githubFailed: (repo: string): string => `${repo}: could not be read`,
-  healthFailed: 'Health: could not be read',
-  mailFailed: (label: string): string => `${label}: could not be read`,
+  quiet: 'all quiet',
+  unreadable: 'could not be read',
+  openLinear: 'Open Linear',
 } as const;
 
 export const toast = {
@@ -115,14 +102,29 @@ export const toast = {
   detailsExpired: 'These details expired, ask again.',
 } as const;
 
-export const cardFooter = {
-  pending: 'Expires in 10 minutes.',
-  done: 'Done.',
-  failed: 'Failed: Linear did not confirm the change. Check the issue in Linear before trying again.',
-  cancelled: 'Cancelled. Nothing was changed.',
-  expired: 'Expired. Nothing was changed.',
-  interrupted: 'Interrupted, nothing confirmed. Check Linear before asking again.',
+/** The status line of a card that has ended; a card still waiting has none. */
+export const cardStatus = {
+  pending: null,
+  done: '✅ Done',
+  created: '✅ Created',
+  failed: '⚠️ Linear did not confirm. Check the issue before retrying.',
+  cancelled: '✖️ Cancelled',
+  expired: '⏳ Expired',
+  interrupted: '⚠️ Interrupted, nothing confirmed. Check Linear before asking again.',
 } as const;
+
+/** The private /help of an exec: what the assistant does and its commands (Telegram HTML). */
+export function assistantHelp(withBrief: boolean): string {
+  return [
+    '<b>What I can do</b>',
+    'Ask me about UzSU or your Linear tasks, here or with @ in a group. I propose, you press <b>Do it</b>.',
+    '',
+    '/deep: think harder, slower',
+    ...(withBrief ? ['/brief: the morning brief now'] : []),
+    '/tasks: your open tasks',
+    '/help: this message',
+  ].join('\n');
+}
 
 /** One fixed line, picked among its variants. */
 export function line(name: keyof typeof lines, pick: Pick): string {

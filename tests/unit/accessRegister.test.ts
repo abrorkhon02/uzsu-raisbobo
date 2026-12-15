@@ -269,13 +269,24 @@ describe('mail with the register (invariant 5)', () => {
 describe('the /access summary', () => {
   it('names groups, people and limits, never a Telegram id', () => {
     const summary = accessSummary(parse(VALID), PEOPLE, 3);
-    expect(summary).toContain('DE exec: superheroes');
-    expect(summary).toContain('UK exec: uk-exec');
-    expect(summary).toContain('DE members: de-members');
-    expect(summary).toContain('Exec: Amina, Bek');
-    expect(summary).toContain('IT: Amina');
-    expect(summary).toContain('Alert copies: superheroes, topic 5');
-    expect(summary).toContain('Members today: 3');
+    expect(summary).toBe(
+      [
+        '<b>Access</b> · on',
+        '',
+        '<b>Groups</b>',
+        '🇩🇪 exec: <code>superheroes</code>',
+        '🇩🇪 members: <code>de-members</code>',
+        '🇬🇧 exec: <code>uk-exec</code>',
+        '',
+        '<b>People</b>',
+        'Exec · Amina, Bek',
+        'Brief · Amina',
+        'Mail · IT: Amina',
+        '',
+        '<b>Members</b> · 20 a day · 3 today',
+        '<b>Alert copies</b> · <code>superheroes</code> · topic 5',
+      ].join('\n'),
+    );
     expect(summary).not.toMatch(/700\d/);
   });
 });

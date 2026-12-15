@@ -197,15 +197,15 @@ describe('the mail watch', () => {
 
     await runMailWatchTick(watch);
 
-    const it = sent.filter((entry) => entry.text.startsWith('Mail IT:'));
-    const hr = sent.filter((entry) => entry.text.startsWith('Mail HR:'));
+    const it = sent.filter((entry) => entry.text.startsWith('<b>IT inbox</b>'));
+    const hr = sent.filter((entry) => entry.text.startsWith('<b>HR inbox</b>'));
     expect(it.map((entry) => [entry.chatId, entry.threadId])).toEqual([
       [7001, undefined],
       [GROUP, 12],
     ]);
     expect(hr.map((entry) => [entry.chatId, entry.threadId])).toEqual([[7002, undefined]]);
     expect(sent.filter((entry) => entry.chatId === GROUP).map((entry) => entry.text)).toEqual([
-      'Mail IT: 1 new\nAmina booked the hall.',
+      '<b>IT inbox</b> · 1 new\n\nAmina booked the hall.',
     ]);
   });
 
@@ -218,8 +218,8 @@ describe('the mail watch', () => {
     expect(model.requests).toEqual([]);
     expect(store.usage).toEqual([]);
     expect(sent.map((entry) => entry.text)).toEqual([
-      'Mail IT: 1 new\n1 new messages, summary skipped (budget)',
-      'Mail IT: 1 new\n1 new messages, summary skipped (budget)',
+      '<b>IT inbox</b> · 1 new\n\nSummary skipped, the budget is spent.',
+      '<b>IT inbox</b> · 1 new\n\nSummary skipped, the budget is spent.',
     ]);
   });
 
@@ -241,7 +241,7 @@ describe('the mail watch', () => {
     await runMailWatchTick(watch);
 
     expect(model.requests).toEqual([]);
-    expect(sent.some((entry) => entry.text.includes('summary skipped (budget)'))).toBe(true);
+    expect(sent.some((entry) => entry.text.includes('Summary skipped, the budget is spent.'))).toBe(true);
   });
 
   it('leaves the batch for a later run, unsent and with the cursor in place, while calls in flight hold the rest of the exec pool', async () => {
@@ -266,7 +266,7 @@ describe('the mail watch', () => {
     await runMailWatchTick(watch);
 
     expect(model.requests).toHaveLength(1);
-    expect(sent.map((entry) => entry.text)).toEqual(['Mail IT: 1 new\nAmina booked the hall.', 'Mail IT: 1 new\nAmina booked the hall.']);
+    expect(sent.map((entry) => entry.text)).toEqual(['<b>IT inbox</b> · 1 new\n\nAmina booked the hall.', '<b>IT inbox</b> · 1 new\n\nAmina booked the hall.']);
     expect(await store.getMailCursor('IT')).toEqual({ uidValidity: 5n, lastUid: 10n, failedUids: {}, owedAfter: 0n });
   });
 
@@ -294,7 +294,7 @@ describe('the mail watch', () => {
     await runMailWatchTick(watch);
 
     expect(model.requests).toHaveLength(2);
-    expect(sent.filter((entry) => entry.chatId === 7002).map((entry) => entry.text)).toEqual(['Mail HR: 1 new\nA contract needs a signature.']);
+    expect(sent.filter((entry) => entry.chatId === 7002).map((entry) => entry.text)).toEqual(['<b>HR inbox</b> · 1 new\n\nA contract needs a signature.']);
     expect(await store.getMailCursor('HR')).toEqual({ uidValidity: 3n, lastUid: 4n, failedUids: {}, owedAfter: 0n });
     expect(store.jobRuns.get('mail:2026-11-08@07:HR')?.status).toBe('finished');
   });
@@ -668,8 +668,8 @@ describe('the mail watch', () => {
 
       await runMailWatchTick(watch);
       expect(sent.map((entry) => entry.text)).toEqual([
-        'Mail IT: 2 new\nBookings.',
-        'Mail IT: 2 new\nBookings.',
+        '<b>IT inbox</b> · 2 new\n\nBookings.',
+        '<b>IT inbox</b> · 2 new\n\nBookings.',
       ]);
       expect(await store.getMailCursor('IT')).toEqual({ uidValidity: 5n, lastUid: 12n, failedUids: { '10': 1 }, owedAfter: 0n });
       expect(store.jobRuns.get('mail:2026-11-08@07:IT')?.status).toBe('finished');
@@ -685,7 +685,7 @@ describe('the mail watch', () => {
       slot = 2;
       now.value = SLOT_TIMES[2]!;
       await runMailWatchTick(watch);
-      expect(sent.at(-1)!.text).toBe('Mail IT: 2 new, 1 could not be read\nBookings.');
+      expect(sent.at(-1)!.text).toBe('<b>IT inbox</b> · 2 new · 1 could not be read\n\nBookings.');
       expect(await store.getMailCursor('IT')).toEqual({ uidValidity: 5n, lastUid: 14n, failedUids: {}, owedAfter: 10n });
       expect(logs.join('')).toContain('"skipped":1');
       expect(logs.join('')).not.toContain('Hall booking');
@@ -727,8 +727,8 @@ describe('the mail watch', () => {
 
       expect(client.fetchTextsCalls.at(-1)).toEqual([10, 11, 12]);
       expect(sent.map((entry) => entry.text)).toEqual([
-        'Mail IT: 3 new\nThree bookings.',
-        'Mail IT: 3 new\nThree bookings.',
+        '<b>IT inbox</b> · 3 new\n\nThree bookings.',
+        '<b>IT inbox</b> · 3 new\n\nThree bookings.',
       ]);
       expect(model.requests).toHaveLength(1);
       expect(await store.getMailCursor('IT')).toEqual({ uidValidity: 5n, lastUid: 12n, failedUids: {}, owedAfter: 12n });
@@ -784,7 +784,7 @@ describe('the mail watch', () => {
 
       await runMailWatchTick(watch);
 
-      expect(sent[0]!.text).toBe('Mail IT: 2 new, 1 could not be read\nOne booking.');
+      expect(sent[0]!.text).toBe('<b>IT inbox</b> · 2 new · 1 could not be read\n\nOne booking.');
       expect(await store.getMailCursor('IT')).toEqual({ uidValidity: 5n, lastUid: 11n, failedUids: {}, owedAfter: 0n });
       expect(logs.join('')).toContain('"unreadable":1');
     });

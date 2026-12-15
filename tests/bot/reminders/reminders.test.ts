@@ -64,9 +64,9 @@ describe('which day sends which reminder', () => {
 
     expect(summary).toMatchObject({ date: '2026-10-28', people: 3, sent: 3, duplicates: 0, failures: 0 });
     const byId = (id: string) => texts().find((t) => t.includes(id))!;
-    expect(byId('OPS-1')).toBe('👴 Psst. Due in 3 days\nAmina\nOPS-1 Book the hall\nTeam: Operations\nDue: Sat 31 Oct');
-    expect(byId('OPS-2')).toBe('👴 PSST. Due today\nAmina\nOPS-2 Pay the invoice\nTeam: Operations\nDue: Wed 28 Oct');
-    expect(byId('OPS-3')).toBe('👴 Psst. Was this one finished?\nAmina\nOPS-3 Send the report\nTeam: Operations\nDue: Tue 27 Oct\n\nIf not, maybe move the deadline in Linear.');
+    expect(byId('OPS-1')).toBe('👴 Psst. Due in 3 days\nAmina\nOPS-1 Book the hall\nTeam: Operations · Due: 31 Oct');
+    expect(byId('OPS-2')).toBe('👴 Psst. Due today\nAmina\nOPS-2 Pay the invoice\nTeam: Operations · Due: 28 Oct');
+    expect(byId('OPS-3')).toBe('👴 Psst. Was this one finished?\nAmina\nOPS-3 Send the report\nTeam: Operations · Due: 27 Oct\n\nIf not, maybe move the deadline in Linear.');
   });
 
   it.each([
@@ -98,7 +98,7 @@ describe('which day sends which reminder', () => {
     h.now.value = new Date('2026-10-30T08:00:00Z');
     expect(await h.app.reminders.run()).toMatchObject({ sent: 1 });
     expect(texts()[0]).toContain('Due in 3 days');
-    expect(texts()[0]).toContain('Due: Mon 2 Nov');
+    expect(texts()[0]).toContain('Due: 2 Nov');
   });
 });
 
@@ -161,7 +161,7 @@ describe('which tasks are reminded', () => {
   it('reminds every person of people.json, mentioning them by Telegram id with their first name', async () => {
     h.linear.setIssue(makeIssue({ id: 'b1', identifier: 'OPS-9', dueDate: DUE_TODAY, assigneeId: LINEAR_IDS.bek }));
     await h.app.reminders.run();
-    expect(texts()).toEqual(['👴 PSST. Due today\nBekzod\nOPS-9 Task b1\nTeam: Operations\nDue: Wed 28 Oct']);
+    expect(texts()).toEqual(['👴 Psst. Due today\nBekzod\nOPS-9 Task b1\nTeam: Operations · Due: 28 Oct']);
     const html = h.tg.latestIn(GROUP.chatId, GROUP.opsTopic).html;
     expect(html.split('\n')[1]).toBe(`<a href="tg://user?id=${TG.bek.id}">Bekzod</a>`);
     // The stored state of the person holds an email and markers, never a Telegram id or a Linear user id.
@@ -309,7 +309,7 @@ describe('no reminder is sent twice', () => {
     await h.app.reminders.run(); // OVERDUE
     advanceDays(1);
     await h.app.reminders.run(); // nothing more
-    expect(texts().map((t) => t.split('\n')[0])).toEqual(['👴 PSST. Due today', '👴 Psst. Was this one finished?']);
+    expect(texts().map((t) => t.split('\n')[0])).toEqual(['👴 Psst. Due today', '👴 Psst. Was this one finished?']);
   });
 
   it('treats a changed due date as a new task: its reminders follow the new date', async () => {
@@ -323,7 +323,7 @@ describe('no reminder is sent twice', () => {
     await h.app.reminders.run();
     expect(texts()).toHaveLength(2);
     expect(texts()[1]).toContain('Due in 3 days');
-    expect(texts()[1]).toContain('Due: Sun 1 Nov');
+    expect(texts()[1]).toContain('Due: 1 Nov');
 
     // The old date no longer produces reminders, and the new one is not repeated.
     advanceDays(2);

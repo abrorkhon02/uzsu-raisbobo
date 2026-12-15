@@ -7,7 +7,7 @@ import { BOT_MENTION, groupText, privateText } from '../helpers/telegram';
 const BRIEF: BriefProvider = {
   build: () =>
     Promise.resolve({
-      text: 'MORNING BRIEF',
+      message: { summary: '<b>MORNING BRIEF</b>', details: null, linearUrl: null },
       counts: { overdue: 0, dueToday: 0, stuck: 0, pulls: 0, failingCi: 0, healthDown: 0 },
     }),
 };
@@ -23,6 +23,7 @@ describe('/brief', () => {
     await h.send(privateText(TG.amina, '/brief'));
 
     expect(h.tg.textsTo(TG.amina.id)).toEqual(['MORNING BRIEF']);
+    expect(h.tg.messagesTo(TG.amina.id).map((c) => c.payload.parse_mode)).toEqual(['HTML']);
     expect(h.model.requests).toHaveLength(0);
   });
 

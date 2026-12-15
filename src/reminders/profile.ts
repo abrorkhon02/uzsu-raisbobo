@@ -1,9 +1,9 @@
 import type { Api } from 'grammy';
-import { commands, groupCommands } from './copy';
+import { groupCommands } from './copy';
 
-type Menu = readonly { command: string; description: string }[];
+export type Menu = readonly { command: string; description: string }[];
 
-async function syncMenu(
+export async function syncMenu(
   api: Pick<Api, 'getMyCommands' | 'setMyCommands'>,
   scope: { type: 'all_private_chats' } | { type: 'chat'; chat_id: number },
   wanted: Menu,
@@ -18,15 +18,10 @@ async function syncMenu(
 }
 
 /**
- * Sets the command menu of every private chat, and of the Superheroes group
- * when the departments are configured, where it differs from copy.ts. Returns true when one was written.
+ * Sets the command menu of the Superheroes group where it differs from
+ * copy.ts. The private menus belong to commandMenu.ts. Returns true when one
+ * was written.
  */
-export async function syncCommands(
-  api: Pick<Api, 'getMyCommands' | 'setMyCommands'>,
-  groupChatId?: number,
-): Promise<boolean> {
-  const privateWritten = await syncMenu(api, { type: 'all_private_chats' }, commands);
-  const groupWritten =
-    groupChatId === undefined ? false : await syncMenu(api, { type: 'chat', chat_id: groupChatId }, groupCommands);
-  return privateWritten || groupWritten;
+export async function syncCommands(api: Pick<Api, 'getMyCommands' | 'setMyCommands'>, groupChatId?: number): Promise<boolean> {
+  return groupChatId === undefined ? false : syncMenu(api, { type: 'chat', chat_id: groupChatId }, groupCommands);
 }

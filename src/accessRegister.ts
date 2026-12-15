@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { z } from 'zod';
 import { ConfigError, describeIssues } from './config';
 import type { People } from './people';
+import { escapeHtml } from './text';
 
 // The access register, from config/access.json: the one owner of who RaisBobo
 // works for. The file is server-only and gitignored. A missing file keeps the
@@ -250,36 +251,38 @@ export function fallbackRegister(options: FallbackRegisterOptions): AccessRegist
   };
 }
 
+const FLAG = { DE: '🇩🇪', UK: '🇬🇧' } as const;
+
 /**
- * The plain-text summary /access shows the owner: groups by country and
- * kind, exec names, brief recipients, mail readers per label, the alert copy
- * target, the member limits and how many members used RaisBobo today. Names
- * and keys only; no message content and no tokens.
+ * The summary /access shows the owner, as Telegram HTML: groups by country
+ * and kind, exec names, brief recipients, mail readers per label, the member
+ * limits and how many members used RaisBobo today, and the alert copy target.
+ * Names and keys only; no message content and no tokens. Every name and key
+ * is escaped.
  */
 export function accessSummary(register: AccessRegister, people: People, membersToday: number | null): string {
-  const name = (id: number): string => people.byTelegramId(id)?.name ?? 'unknown';
+  const name = (id: number): string => escapeHtml(people.byTelegramId(id)?.name ?? 'unknown');
   const names = (ids: readonly number[]): string => (ids.length === 0 ? 'none' : ids.map(name).join(', '));
-  const lines: string[] = [`Access register: ${register.on ? 'on' : 'off (people.json and Superheroes only)'}`, '', 'Groups'];
+  const groups: string[] = [];
   for (const country of ['DE', 'UK'] as const) {
     for (const kind of ['exec', 'members'] as const) {
-      const keys = register.groups.filter((group) => group.country === country && group.kind === kind).map((group) => group.key);
-      if (keys.length > 0) lines.push(`${country} ${kind}: ${keys.join(', ')}`);
+      const keys = register.groups.filter((group) => group.country === country && group.kind === kind).map((group) => `<code>${escapeHtml(group.key)}</code>`);
+      if (keys.length > 0) groups.push(`${FLAG[country]} ${kind}: ${keys.join(', ')}`);
     }
   }
-  lines.push('', `Exec: ${names(register.exec)}`, `Brief: ${names(register.brief)}`, '', 'Mail readers');
-  if (register.mail.size === 0) lines.push('none');
-  for (const [label, readers] of [...register.mail.entries()].sort(([a], [b]) => a.localeCompare(b))) {
-    lines.push(`${label}: ${names(readers)}`);
-  }
+  const mail = [...register.mail.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([label, readers]) => `Mail · ${escapeHtml(label)}: ${names(readers)}`);
   const alerts = register.alerts;
-  lines.push('', `Alert copies: ${alerts ? `${alerts.chatKey}${alerts.topicId === undefined ? '' : `, topic ${alerts.topicId}`}` : 'none'}`);
-  if (register.members === null) {
-    lines.push('Members: off');
-  } else {
-    lines.push(
-      `Members: ${register.members.dailyRequests} requests a day, answers up to ${register.members.maxAnswerTokens} tokens`,
-      `Members today: ${membersToday === null ? 'unknown' : membersToday}`,
-    );
-  }
-  return lines.join('\n');
+  const members =
+    register.members === null
+      ? '<b>Members</b> · off'
+      : `<b>Members</b> · ${register.members.dailyRequests} a day · ${membersToday === null ? 'today unknown' : `${membersToday} today`}`;
+  return [
+    `<b>Access</b> · ${register.on ? 'on' : 'off (people.json and Superheroes only)'}`,
+    ['<b>Groups</b>', ...groups].join('\n'),
+    ['<b>People</b>', `Exec · ${names(register.exec)}`, `Brief · ${names(register.brief)}`, ...(mail.length === 0 ? ['Mail · none'] : mail)].join('\n'),
+    [
+      members,
+      `<b>Alert copies</b> · ${alerts ? `<code>${escapeHtml(alerts.chatKey)}</code>${alerts.topicId === undefined ? '' : ` · topic ${alerts.topicId}`}` : 'none'}`,
+    ].join('\n'),
+  ].join('\n\n');
 }

@@ -2,7 +2,7 @@ import type { AccessStatus } from '../access';
 import { berlinDate, berlinHour, type Clock } from '../clock';
 import { logError, type Logger } from '../logger';
 import type { Store } from '../store/types';
-import type { BriefResult } from './types';
+import type { BriefMessage, BriefResult } from './types';
 
 /** How often the job checks whether the brief is due. */
 export const BRIEF_INTERVAL_MS = 5 * 60 * 1000;
@@ -26,7 +26,7 @@ export interface BriefTickOptions {
   /** The register's brief recipients. */
   recipients: readonly number[];
   build: (recipientId: number) => Promise<BriefResult>;
-  send: (recipientId: number, text: string) => Promise<void>;
+  send: (recipientId: number, message: BriefMessage) => Promise<void>;
   /**
    * The exec rule, checked after each claim and again just before the send,
    * since building the brief takes long enough for a removal to land in
@@ -102,7 +102,7 @@ async function sendOne(options: BriefTickOptions, key: string, recipientId: numb
     if (await withheld(options, key, recipientId, false)) return false;
     const result = await options.build(recipientId);
     if (await withheld(options, key, recipientId, true)) return false;
-    await options.send(recipientId, result.text);
+    await options.send(recipientId, result.message);
     sent = true;
     await options.store.finishJobRun(key, now);
     options.logger.info({ event: 'brief_sent', ...result.counts }, 'morning brief sent');

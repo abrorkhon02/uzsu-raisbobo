@@ -9,6 +9,8 @@ export interface BriefIssueLine {
   assignee: string;
   /** Days past the due date; only overdue lines carry it. */
   daysLate?: number;
+  /** The issue page in Linear. */
+  url: string;
 }
 
 /** The lines of one team in one section, plus the overflow count. */
@@ -26,6 +28,8 @@ export interface BriefLinearSection {
   dueTodayCount: number;
   stuck: BriefTeamGroup[];
   stuckCount: number;
+  /** The workspace page in Linear; null when no issue was read. */
+  url: string | null;
 }
 
 /** One repository of the GitHub section. */
@@ -77,8 +81,15 @@ export interface BriefCounts {
   healthDown: number;
 }
 
+/** The brief as Telegram HTML: the summary, the details when there is anything to list, and the button that opens Linear. */
+export interface BriefMessage {
+  summary: string;
+  details: string | null;
+  linearUrl: string | null;
+}
+
 export interface BriefResult {
-  text: string;
+  message: BriefMessage;
   counts: BriefCounts;
 }
 

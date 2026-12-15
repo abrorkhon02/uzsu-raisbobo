@@ -9,7 +9,7 @@ import { splitHtml } from './split';
 
 type SendApi = Pick<Api, 'sendMessage'>;
 
-function rejectedHtml(error: unknown): boolean {
+export function rejectedHtml(error: unknown): boolean {
   return error instanceof GrammyError && error.error_code === 400 && /can't parse entities/i.test(error.description);
 }
 
@@ -33,6 +33,28 @@ export async function sendHtmlPart(
     logger.warn({ event: 'answer_html_rejected' }, 'telegram rejected the answer markup, sent as plain text');
     const sent = await api.sendMessage(chatId, plain, { ...options, link_preview_options: { is_disabled: true } });
     return sent.message_id;
+  }
+}
+
+/**
+ * Edits a message to HTML; when Telegram refuses the markup, the same edit goes
+ * out once as plain text and `answer_html_rejected` is logged. The keyboard is
+ * dropped, as with any edit that names none.
+ */
+export async function editHtmlMessage(
+  api: Pick<Api, 'editMessageText'>,
+  logger: Logger,
+  chatId: number,
+  messageId: number,
+  html: string,
+  plain: string = htmlToPlain(html),
+): Promise<void> {
+  try {
+    await api.editMessageText(chatId, messageId, html, { parse_mode: 'HTML', link_preview_options: { is_disabled: true } });
+  } catch (error) {
+    if (!rejectedHtml(error)) throw error;
+    logger.warn({ event: 'answer_html_rejected' }, 'telegram rejected the answer markup, sent as plain text');
+    await api.editMessageText(chatId, messageId, plain, { link_preview_options: { is_disabled: true } });
   }
 }
 

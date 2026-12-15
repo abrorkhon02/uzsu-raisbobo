@@ -82,7 +82,7 @@ describe('the ping goes when the assignee handles the group message', () => {
     await press(h, TG.amina, group, `d:${qid('i1')}`);
 
     expect(h.linear.writes.map((w) => w.kind)).toEqual(['state', 'comment']);
-    expect(h.tg.message(group.chatId, group.messageId).text).toContain('Done');
+    expect(h.tg.message(group.chatId, group.messageId).text).toContain('done by Amina');
     expect(h.tg.answers.at(-1)!.text).toBe('Marked as done in Linear.');
     expect(h.logs.join('')).toContain('ping_delete_failed');
     expect(await pingRow(group)).toBeNull();

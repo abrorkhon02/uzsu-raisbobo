@@ -127,7 +127,7 @@ describe('/start and /help', () => {
   it('/start stays RaisBobo\'s own greeting and gets no door line', async () => {
     await h.send(privateText(TG.amina, '/start'));
 
-    expect(h.tg.textsTo(TG.amina.id)).toEqual([start]);
+    expect(h.tg.messagesTo(TG.amina.id).map((c) => c.payload.text)).toEqual([start]);
     expect(start).not.toContain('Doorman');
   });
 

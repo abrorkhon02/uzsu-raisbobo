@@ -78,7 +78,7 @@ describe('access is checked again at every step of an answer', () => {
     h.onStore('claimPending', () => h.revoke(TG.amina));
     const editsBefore = h.tg.calls.filter((c) => c.method === 'editMessageText').length;
 
-    await h.press(TG.amina, card, 'Do it');
+    await h.press(TG.amina, card, '✅ Do it');
 
     expect(h.linear.mutations).toEqual([]);
     expect(await h.store.getPending(id)).toMatchObject({ state: 'cancelled', payload: {} });
@@ -105,7 +105,7 @@ describe('a press by someone who is not allowed', () => {
     h.tg.reset();
     h.storeCalls.length = 0;
 
-    await h.press(TG.stranger, card, 'Do it');
+    await h.press(TG.stranger, card, '✅ Do it');
     await h.send(callback(TG.stranger, card.chatId, 'garbage', card.messageId));
 
     expect(h.tg.calls.map((c) => [c.method, c.payload.text])).toEqual([
@@ -131,7 +131,7 @@ describe('a press by someone who is not allowed', () => {
   it('differs from an allowed non-asker, who gets the toast and an audit row', async () => {
     const card = await proposeDueDate();
 
-    await h.press(TG.bek, card, 'Do it');
+    await h.press(TG.bek, card, '✅ Do it');
 
     expect(h.tg.toasts).toEqual([toast.notYours]);
     expect(await h.actionLog()).toEqual([{ telegramUserId: TG.bek.id, kind: 'set_due_date', linearIdentifier: 'OPS-12', outcome: 'refused' }]);

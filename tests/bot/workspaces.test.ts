@@ -162,7 +162,7 @@ describe('two Linear workspaces', () => {
 
     await h.send(privateText(TG.amina, 'assign HR-1 to Bek'));
     const card = h.tg.cardsIn(TG.amina.id)[0]!;
-    await h.press(TG.amina, card, 'Do it');
+    await h.press(TG.amina, card, '✅ Do it');
 
     expect(hr.mutations).toEqual([{ method: 'updateIssue', args: ['hr-issue-1', { assigneeId: 'bek' }] }]);
     expect(it.mutations).toEqual([]);
@@ -179,7 +179,7 @@ describe('two Linear workspaces', () => {
     await h.send(privateText(TG.amina, 'make an issue in IT:OPS'));
 
     const sent = h.tg.textsTo(TG.amina.id);
-    expect(sent[0]).toContain('Create an issue in IT: Operations.');
+    expect(sent[0]).toContain('Create issue in IT: Operations');
     expect(sent.at(-1)).toBe('Proposed.');
   });
 

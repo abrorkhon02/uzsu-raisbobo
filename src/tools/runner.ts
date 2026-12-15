@@ -284,7 +284,7 @@ export class ToolRunner {
   }
 
   private ref(issue: LinearIssue) {
-    return { issueId: issue.id, identifier: issue.identifier, title: issue.title };
+    return { issueId: issue.id, identifier: issue.identifier, title: issue.title, url: issue.url };
   }
 
   /**

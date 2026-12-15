@@ -52,7 +52,7 @@ describe('allowlisted people', () => {
   it('get the fixed start line for /start, without a model call', async () => {
     await h.send(privateText(TG.amina, '/start'));
 
-    expect(h.tg.textsTo(TG.amina.id)).toEqual([lines.start[0]]);
+    expect(h.tg.messagesTo(TG.amina.id).map((c) => [c.payload.text, c.payload.parse_mode])).toEqual([[lines.start[0], 'HTML']]);
     expect(h.model.requests).toHaveLength(0);
   });
 

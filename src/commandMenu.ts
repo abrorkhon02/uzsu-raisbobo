@@ -1,0 +1,44 @@
+import type { Api } from 'grammy';
+import { logError, type Logger } from './logger';
+import { syncMenu, type Menu } from './reminders/profile';
+
+/** The menu of a private chat with a member: /start only. */
+export const memberMenu: Menu = [{ command: 'start', description: 'Meet RaisBobo' }];
+
+/** The menu of a private chat with an exec; /brief is listed for the brief recipients only. */
+export function execMenu(withBrief: boolean): Menu {
+  return [
+    { command: 'start', description: 'Meet RaisBobo' },
+    { command: 'deep', description: 'Think harder, slower' },
+    ...(withBrief ? [{ command: 'brief', description: 'Morning brief now' }] : []),
+    { command: 'tasks', description: 'Your open tasks' },
+    { command: 'help', description: 'What I can do' },
+  ];
+}
+
+/**
+ * Sets the private command menus: every private chat gets the member menu,
+ * and each exec's own chat (its id is the person's id) gets the exec menu.
+ * An exec who never opened the chat has none to set; that is logged and does
+ * not stop the rest. Returns true when any menu was written.
+ */
+export async function syncPrivateMenus(
+  api: Pick<Api, 'getMyCommands' | 'setMyCommands'>,
+  logger: Logger,
+  people: { exec: readonly number[]; brief: readonly number[] },
+): Promise<boolean> {
+  let written = false;
+  try {
+    written = await syncMenu(api, { type: 'all_private_chats' }, memberMenu);
+  } catch (error) {
+    logError(logger, error, 'command_menu_failed');
+  }
+  for (const id of people.exec) {
+    try {
+      if (await syncMenu(api, { type: 'chat', chat_id: id }, execMenu(people.brief.includes(id)))) written = true;
+    } catch (error) {
+      logError(logger, error, 'command_menu_failed');
+    }
+  }
+  return written;
+}

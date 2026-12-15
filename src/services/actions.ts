@@ -3,6 +3,7 @@ import { InlineKeyboard, type Api } from 'grammy';
 import type { Access } from '../access';
 import type { Clock } from '../clock';
 import { CANCEL_BUTTON, DO_IT_BUTTON, toast } from '../copy';
+import { editHtmlMessage, sendHtmlPart } from '../format/deliver';
 import type { LinearClient } from '../linear/types';
 import { logError, type Logger } from '../logger';
 import type { ActionOutcome, PendingAction, Store } from '../store/types';
@@ -13,6 +14,7 @@ import {
   payloadIdentifier,
   type ActionPayload,
   type CardState,
+  type CreatedIssue,
 } from '../tools/actions';
 
 /** A pending action can be confirmed for this long. */
@@ -114,12 +116,11 @@ export class ActionService {
     });
     const keyboard = new InlineKeyboard().text(DO_IT_BUTTON, callbackData('do', id)).text(CANCEL_BUTTON, callbackData('no', id));
     try {
-      const sent = await api.sendMessage(placement.chatId, cardText(payload, 'pending'), {
+      const messageId = await sendHtmlPart(api, logger, placement.chatId, cardText(payload, 'pending'), {
         ...placementOptions(placement),
         reply_markup: keyboard,
-        link_preview_options: { is_disabled: true },
       });
-      await store.setCardMessage(id, sent.message_id);
+      await store.setCardMessage(id, messageId);
       logger.info({ event: 'action_proposed', kind: payload.kind }, 'action proposed');
       return true;
     } catch (error) {
@@ -196,14 +197,14 @@ export class ActionService {
       return;
     }
     let outcome: 'done' | 'failed' = 'done';
-    let url: string | undefined;
+    let created: CreatedIssue | undefined;
     let identifier = payloadIdentifier(payload);
     this.dispatched.add(row.id);
     try {
       try {
         const result = await executeAction(linear, payload);
         identifier = result.identifier;
-        url = result.url;
+        if (result.url !== undefined && result.identifier !== null) created = { url: result.url, identifier: result.identifier };
       } catch (error) {
         outcome = 'failed';
         logError(logger, error, 'action_failed');
@@ -213,7 +214,7 @@ export class ActionService {
       } catch (error) {
         logError(logger, error, 'pending_finish_failed');
       } finally {
-        await this.editCard(row, payload, outcome, url);
+        await this.editCard(row, payload, outcome, created);
       }
       await this.quietly('payload_clear_failed', () => store.clearPayload(row.id));
     } finally {
@@ -316,12 +317,10 @@ export class ActionService {
     }
   }
 
-  private async editCard(row: PendingAction, payload: ActionPayload, state: CardState, extra?: string): Promise<void> {
+  private async editCard(row: PendingAction, payload: ActionPayload, state: CardState, created?: CreatedIssue): Promise<void> {
     if (row.cardMessageId === null) return;
     try {
-      await this.options.api.editMessageText(row.chatId, row.cardMessageId, cardText(payload, state, extra), {
-        link_preview_options: { is_disabled: true },
-      });
+      await editHtmlMessage(this.options.api, this.options.logger, row.chatId, row.cardMessageId, cardText(payload, state, created));
     } catch (error) {
       logError(this.options.logger, error, 'card_edit_failed');
     }

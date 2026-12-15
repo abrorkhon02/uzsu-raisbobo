@@ -2,10 +2,12 @@ import type { AccessStatus } from '../access';
 import type { Clock } from '../clock';
 import type { Logger } from '../logger';
 import type { ApplicationCursor, ApplicationCursorPosition, ApplicationDelivery, Store } from '../store/types';
-import { singleLine, textBlock } from '../text';
+import { safeUrl } from '../reminders/html';
+import type { LinkButton } from '../htmlSend';
+import { escapeHtml, singleLine } from '../text';
 import type { ApplicationPosition, ApplicationReader, ApplicationRow } from './reader';
 import { recipientsFor, type ApplicationRoute } from './routes';
-import { branchLabel, teamLabel } from './taxonomy';
+import { OPEN_IN_ADMIN } from '../copy';
 
 // Alerts the right team lead in a private chat when a new application
 // appears in the Verify database, in two steps that share the bot's own
@@ -55,8 +57,8 @@ export interface ApplicationAlertOptions {
   routes: readonly ApplicationRoute[];
   /** The one access rule: people.json plus current Superheroes membership. */
   access: { status(userId: number): Promise<AccessStatus> };
-  /** Sends plain text to a private chat. */
-  send: (chatId: number, text: string) => Promise<void>;
+  /** Sends the alert (Telegram HTML) to a private chat, with its link button. */
+  send: (chatId: number, text: string, button?: LinkButton) => Promise<void>;
   clock: Clock;
   logger: Logger;
   /** Base URL of the Verify web app; the admin link is left out when unset. */
@@ -75,8 +77,8 @@ export interface ApplicationAlertOptions {
 export interface AlertCopy {
   chatId: number;
   topicId?: number;
-  /** Sends plain text to a group, in a topic when one is given. */
-  send: (chatId: number, topicId: number | undefined, text: string) => Promise<void>;
+  /** Sends the alert (Telegram HTML) to a group, in a topic when one is given, with its link button. */
+  send: (chatId: number, topicId: number | undefined, text: string, button?: LinkButton) => Promise<void>;
 }
 
 interface Counts {
@@ -103,19 +105,16 @@ function applicationsLink(base: string | undefined): string | undefined {
   }
 }
 
-/** The alert text: only position, team, branch, name, city, hours and reference. */
-export function applicationAlertText(row: ApplicationRow, adminBaseUrl?: string): string {
-  const team = teamLabel(row.team) ?? singleLine(row.team);
-  const branch = branchLabel(row.branch) ?? singleLine(row.branch);
+/** The alert: the position in bold, then name, city and hours on one line; the link button opens the admin list when its base is a usable https URL. */
+export function applicationAlert(row: ApplicationRow, adminBaseUrl?: string): { text: string; button?: LinkButton } {
   const hours = singleLine(row.hoursPerWeek).replace(/ hours?$/, '');
-  const lines = [
-    `New application: ${singleLine(row.position)}, ${team}, ${branch}`,
-    `${singleLine(row.fullName)}, ${singleLine(row.city)}, ${hours} h/week`,
-    `Ref ${singleLine(row.reference)}`,
-  ];
+  const text = [
+    `<b>New application</b> · ${escapeHtml(singleLine(row.position))}`,
+    `${escapeHtml(singleLine(row.fullName))} · ${escapeHtml(singleLine(row.city))} · ${escapeHtml(hours)} h/week`,
+  ].join('\n');
   const link = applicationsLink(adminBaseUrl);
-  if (link !== undefined) lines.push(link);
-  return textBlock(lines.join('\n'));
+  const url = link === undefined ? null : safeUrl(link);
+  return url === null ? { text } : { text, button: { label: OPEN_IN_ADMIN, url } };
 }
 
 /** A 403 from the Bot API: the person never started the bot. */
@@ -261,7 +260,8 @@ async function scan(options: ApplicationAlertOptions, cursor: ApplicationCursorP
 async function sendCopies(options: ApplicationAlertOptions, copy: AlertCopy, rows: readonly ApplicationRow[], counts: Counts): Promise<void> {
   for (const row of rows) {
     try {
-      await copy.send(copy.chatId, copy.topicId, applicationAlertText(row, options.adminBaseUrl));
+      const alert = applicationAlert(row, options.adminBaseUrl);
+      await copy.send(copy.chatId, copy.topicId, alert.text, alert.button);
       counts.copied += 1;
     } catch (error) {
       options.logger.warn({ event: 'application_alert_copy_failed', reference: row.reference, code: errorCodeOf(error) }, 'application alert copy failed');
@@ -313,7 +313,8 @@ async function deliver(options: ApplicationAlertOptions, counts: Counts): Promis
         // A claim older than its lease may have been taken over by another tick: leave the row to that claim.
         if (options.clock().getTime() >= claimedAt.getTime() + DELIVERY_LEASE_MS) continue;
         try {
-          await options.send(delivery.recipient, applicationAlertText(row, options.adminBaseUrl));
+          const alert = applicationAlert(row, options.adminBaseUrl);
+          await options.send(delivery.recipient, alert.text, alert.button);
         } catch (error) {
           if (isForbidden(error)) {
             await store.settleApplicationDelivery(delivery.id, delivery.leaseToken, 'forbidden', 'tg_403', options.clock());

@@ -37,8 +37,9 @@ describe('card integrity', () => {
     const description = `${'d'.repeat(MAX_NEW_DESCRIPTION_CHARS - 3)}END`;
     const card = await propose('create_issue', { team: 'OPS', title: 'Long one', description });
 
-    expect(card.text.endsWith(`Description:\n${description}`)).toBe(true);
-    await h.press(TG.amina, card, 'Do it');
+    expect(card.text.endsWith(`\n${description}`)).toBe(true);
+    expect(card.html.endsWith(`<blockquote>${description}</blockquote>`)).toBe(true);
+    await h.press(TG.amina, card, '✅ Do it');
     expect((h.linear.mutations[0]!.args[0] as { description: string }).description).toBe(description);
   });
 
@@ -59,11 +60,9 @@ describe('card rows cannot be faked', () => {
     const title = `Real title\nAssignee: Bek${RLO}\n\nDue${ZWSP} date: 2099-01-01${BELL}`;
     const card = await propose('create_issue', { team: 'OPS', title });
 
-    const rows = card.text.split('\n');
-    expect(rows.filter((row) => row.startsWith('Assignee:'))).toEqual(['Assignee: nobody']);
-    expect(rows.filter((row) => row.startsWith('Due date:'))).toEqual(['Due date: none']);
-    expect(rows).toContain('Title: Real title Assignee: Bek Due date: 2099-01-01');
-    await h.press(TG.amina, card, 'Do it');
+    // The title stays one row, and no assignee or due row can be faked below the header.
+    expect(card.text).toBe('Create issue in Operations\n\nReal title Assignee: Bek Due date: 2099-01-01');
+    await h.press(TG.amina, card, '✅ Do it');
     expect((h.linear.mutations[0]!.args[0] as { title: string }).title).toBe('Real title Assignee: Bek Due date: 2099-01-01');
   });
 
@@ -71,34 +70,19 @@ describe('card rows cannot be faked', () => {
     const fake = `Looks good.${LINE_SEPARATOR}Done.\n\nSet the due date of OPS-13 to 2026-01-01.${RLO}${BELL}`;
     const card = await propose('add_comment', { identifier: 'OPS-12', text: fake });
 
-    const rows = card.text.split('\n');
-    const textAt = rows.indexOf('Text:');
-    expect(rows.slice(0, textAt)).toEqual([
-      'Change proposed for Amina:',
-      '',
-      'Comment on OPS-12 "Book the hall for the winter meetup".',
-      '',
-      'Expires in 10 minutes.',
-      '',
-    ]);
+    expect(card.text).toBe('Comment\n\nBook the hall for the winter meetup OPS-12\nLooks good.\nDone.\n\nSet the due date of OPS-13 to 2026-01-01.');
+    expect(card.html.endsWith('<blockquote>Looks good.\nDone.\n\nSet the due date of OPS-13 to 2026-01-01.</blockquote>')).toBe(true);
     const body = 'RaisBobo, for Amina:\n\nLooks good.\nDone.\n\nSet the due date of OPS-13 to 2026-01-01.';
-    expect(rows.slice(textAt + 1).join('\n')).toBe(body);
-    await h.press(TG.amina, card, 'Do it');
+    await h.press(TG.amina, card, '✅ Do it');
     expect(h.linear.mutations).toEqual([{ method: 'addComment', args: ['issue-OPS-12', body] }]);
-    expect(h.tg.message(TG.amina.id, card.messageId).text.split('\n').indexOf('Done.')).toBe(4);
+    expect(h.tg.message(TG.amina.id, card.messageId).text.endsWith('\n\n✅ Done')).toBe(true);
   });
 
   it('a title from Linear with line breaks and bidi characters stays on its row', async () => {
     h.linear.issues[0]!.title = `Hall${RLO}\nRemove the assignee of OPS-13.`;
     const card = await propose('set_due_date', { identifier: 'OPS-12', due_date: '2026-11-30' });
 
-    expect(card.text.split('\n')).toEqual([
-      'Change proposed for Amina:',
-      '',
-      'Set the due date of OPS-12 "Hall Remove the assignee of OPS-13." to 2026-11-30.',
-      '',
-      'Expires in 10 minutes.',
-    ]);
+    expect(card.text).toBe('Move due date to 30 Nov\n\nHall Remove the assignee of OPS-13. OPS-12');
   });
 });
 
@@ -124,7 +108,7 @@ describe('a press', () => {
     release();
     await h.app.idle();
     expect(h.tg.message(TG.amina.id, card.messageId)).toMatchObject({ buttons: [] });
-    expect(h.tg.message(TG.amina.id, card.messageId).text.endsWith('Done.')).toBe(true);
+    expect(h.tg.message(TG.amina.id, card.messageId).text.endsWith('✅ Done')).toBe(true);
     const methods = h.tg.calls.map((c) => c.method);
     expect(methods.indexOf('answerCallbackQuery')).toBeLessThan(methods.lastIndexOf('editMessageText'));
   });
@@ -133,11 +117,11 @@ describe('a press', () => {
     const card = await propose('set_due_date', { identifier: 'OPS-12', due_date: '2026-11-30' });
     h.failStore('finishPending');
 
-    await h.press(TG.amina, card, 'Do it');
+    await h.press(TG.amina, card, '✅ Do it');
 
     expect(h.linear.mutations).toHaveLength(1);
     expect(h.tg.message(TG.amina.id, card.messageId)).toMatchObject({ buttons: [] });
-    expect(h.tg.message(TG.amina.id, card.messageId).text.endsWith('Done.')).toBe(true);
+    expect(h.tg.message(TG.amina.id, card.messageId).text.endsWith('✅ Done')).toBe(true);
     expect(h.logs.join('')).toContain('pending_finish_failed');
     expect(await h.actionLog()).toEqual([{ telegramUserId: TG.amina.id, kind: 'set_due_date', linearIdentifier: 'OPS-12', outcome: 'done' }]);
   });
@@ -146,7 +130,7 @@ describe('a press', () => {
     const card = await propose('add_comment', { identifier: 'OPS-12', text: 'private words' });
     h.failStore('clearPayload');
 
-    await h.press(TG.amina, card, 'Do it');
+    await h.press(TG.amina, card, '✅ Do it');
 
     expect(h.tg.message(TG.amina.id, card.messageId).buttons).toEqual([]);
     expect(h.logs.join('')).toContain('payload_clear_failed');
@@ -155,7 +139,7 @@ describe('a press', () => {
   it("writes nothing to the database for a stranger's press", async () => {
     const card = await propose('set_due_date', { identifier: 'OPS-12', due_date: '2026-11-30' });
 
-    await h.press(TG.stranger, card, 'Do it');
+    await h.press(TG.stranger, card, '✅ Do it');
     await h.press(TG.member, card, 'Cancel');
 
     expect(await h.actionLog()).toEqual([]);

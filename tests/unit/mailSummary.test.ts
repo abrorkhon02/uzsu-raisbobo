@@ -65,9 +65,15 @@ describe('the mail summary request', () => {
   });
 
   it('writes the fixed budget line and the delivered message', () => {
-    expect(budgetSummary(3)).toBe('3 new messages, summary skipped (budget)');
-    expect(summaryMessage('IT', 2, 0, 'One line.')).toBe('Mail IT: 2 new\nOne line.');
-    expect(summaryMessage('IT', 3, 1, 'Two bookings.')).toBe('Mail IT: 3 new, 1 could not be read\nTwo bookings.');
-    expect(summaryMessage('IT', 1, 1, null)).toBe('Mail IT: 1 new, 1 could not be read');
+    expect(budgetSummary()).toBe('Summary skipped, the budget is spent.');
+    expect(summaryMessage('IT', 2, 0, 'One line.')).toBe('<b>IT inbox</b> · 2 new\n\nOne line.');
+    expect(summaryMessage('IT', 3, 1, 'Two bookings.')).toBe('<b>IT inbox</b> · 3 new · 1 could not be read\n\nTwo bookings.');
+    expect(summaryMessage('IT', 1, 1, null)).toBe('<b>IT inbox</b> · 1 new · 1 could not be read');
+  });
+
+  it('puts the model lines through the Markdown converter and escapes the label', () => {
+    expect(summaryMessage('R&D <x>', 2, 0, '↩️ Stadt Bonn · Room <b>booking</b> & more\nDAAD · **Webinar**')).toBe(
+      '<b>R&amp;D &lt;x&gt; inbox</b> · 2 new\n\n↩️ Stadt Bonn · Room &lt;b&gt;booking&lt;/b&gt; &amp; more\nDAAD · <b>Webinar</b>',
+    );
   });
 });
