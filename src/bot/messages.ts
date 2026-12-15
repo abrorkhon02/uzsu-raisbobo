@@ -10,6 +10,7 @@ import { assistantHelp, line } from '../copy';
 import { deliverAnswer, sendHtmlPart } from '../format/deliver';
 import { splitHtml } from '../format/split';
 import { logError, type Logger } from '../logger';
+import type { ChatMemory } from '../memory/chatMemory';
 import type { People, Person } from '../people';
 import { placementOptions, type Placement } from '../services/actions';
 import type { Store } from '../store/types';
@@ -38,6 +39,8 @@ export interface MessageHandlerOptions {
   clock: Clock;
   /** Records every answer sent in a group, so the door can tell a reply to an answer from a reply to its own messages. */
   answers?: GroupAnswers;
+  /** Stores every answer the bot sends, so the asker's short-term window can be read back from it. */
+  memory: ChatMemory;
   /** Whether members may still read a Notion page; absent without the knowledge base. */
   memberVisible?: (pageId: string) => boolean;
 }
@@ -154,8 +157,10 @@ export function messageComposer(options: MessageHandlerOptions): Composer<BotCon
     };
     const key = `${placement.chatId}:${placement.threadId ?? 0}:${message.from.id}`;
     const chat = { id: message.chat.id, type: message.chat.type };
-    const turn: Turn = { ctx, options, placement, key, text, isPrivate, chat, replyContext: replyContext(message, ctx.me), facts: turnFacts(message) };
-    if (tier.kind === 'exec' && (isPrivate || group?.kind === 'exec')) {
+    const execChat = isPrivate || group?.kind === 'exec';
+    const asker = { id: message.from.id, tier: tier.kind === 'exec' && execChat ? ('exec' as const) : ('member' as const) };
+    const turn: Turn = { ctx, options, placement, key, text, isPrivate, chat, asker, replyContext: replyContext(message, ctx.me), facts: turnFacts(message) };
+    if (tier.kind === 'exec' && execChat) {
       const person = tier.person;
       options.background(() => options.lock.run(key, () => handle(turn, person)));
     } else {
@@ -175,6 +180,8 @@ interface Turn {
   text: string;
   isPrivate: boolean;
   chat: { id: number; type: string };
+  /** Who asked and in which tier: the key space the answer is stored under. */
+  asker: { id: number; tier: 'exec' | 'member' };
   replyContext: string | null;
   facts: TurnFacts;
 }
@@ -195,6 +202,23 @@ export function turnFacts(message: Message): TurnFacts {
   };
 }
 
+/** Stores a sent answer with the exchange it belongs to, in the background so a slow database never holds the reply. */
+function recordAnswer(turn: Turn, messageId: number, text: string): void {
+  const { options, placement, asker, facts } = turn;
+  options.background(() =>
+    options.memory.recordAnswer({
+      chatId: placement.chatId,
+      threadId: placement.threadId ?? null,
+      messageId,
+      chatTitle: facts.chatTitle,
+      text,
+      replyTo: facts.messageId,
+      askerId: asker.id,
+      tier: asker.tier,
+    }),
+  );
+}
+
 /** Sends a reply in parts, checking access again before every part; null sends nothing. */
 function sender(turn: Turn, allowed: () => Promise<boolean>): (reply: string | null) => Promise<void> {
   const { ctx, placement } = turn;
@@ -208,6 +232,7 @@ function sender(turn: Turn, allowed: () => Promise<boolean>): (reply: string | n
         link_preview_options: { is_disabled: true },
       });
       if (!turn.isPrivate) turn.options.answers?.add(placement.chatId, sent.message_id);
+      recordAnswer(turn, sent.message_id, part);
     }
   };
 }
@@ -239,8 +264,9 @@ function replySender(turn: Turn, allowed: () => Promise<boolean>, tier: 'exec' |
         allowed,
         tier,
         ...(options.memberVisible ? { memberVisible: options.memberVisible } : {}),
-        sent: (messageId) => {
+        sent: (messageId, shown) => {
           if (!turn.isPrivate) options.answers?.add(placement.chatId, messageId);
+          recordAnswer(turn, messageId, shown);
         },
       },
       reply.text,
@@ -259,7 +285,7 @@ function typing(turn: Turn): () => Promise<void> {
 }
 
 async function handle(turn: Turn, person: Person): Promise<void> {
-  const { ctx, options, placement, key, text, isPrivate, chat } = turn;
+  const { ctx, options, placement, text, isPrivate, chat } = turn;
   // The person is checked again after waiting for the lock and before every
   // message, so access lost meanwhile ends the answer silently.
   const allowed = async (): Promise<boolean> => (await options.access.allowedPerson(person.telegramId)) !== null;
@@ -295,7 +321,6 @@ async function handle(turn: Turn, person: Person): Promise<void> {
   if (question.length === 0) return send(line('emptyMention', options.pick));
 
   const answer = await options.assistant.answer({
-    key,
     text: question,
     deep,
     ...(turn.replyContext === null ? {} : { replyContext: turn.replyContext }),
@@ -311,7 +336,7 @@ async function handle(turn: Turn, person: Person): Promise<void> {
  * ordinary question. The tier is checked again before every message.
  */
 async function handleMember(turn: Turn, askerId: number): Promise<void> {
-  const { options, placement, key, text, isPrivate, chat } = turn;
+  const { options, placement, text, isPrivate, chat } = turn;
   const allowed = async (): Promise<boolean> => (await options.access.tier(askerId)).kind !== 'none';
   if (!(await allowed())) return;
   const { command, rest } = splitCommand(text);
@@ -322,7 +347,6 @@ async function handleMember(turn: Turn, askerId: number): Promise<void> {
   if (question.length === 0) return send(line('emptyMention', options.pick));
 
   const answer = await options.assistant.answerMember({
-    key,
     text: question,
     ...(turn.replyContext === null ? {} : { replyContext: turn.replyContext }),
     context: { tier: 'member', askerId, placement, chat, turn: turn.facts },

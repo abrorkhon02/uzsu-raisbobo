@@ -269,8 +269,15 @@ export async function createHarness(options: HarnessOptions = {}): Promise<Harne
       else throw error;
     }
   };
+  // Updates built without a date carry the test clock's time, as a real message carries the time it was sent.
+  const dated = (update: Update): Update => {
+    const seconds = Math.floor(now.value.getTime() / 1000);
+    if (update.message?.date === 0) return { ...update, message: { ...update.message, date: seconds } };
+    if (update.edited_message?.date === 0) return { ...update, edited_message: { ...update.edited_message, date: seconds } };
+    return update;
+  };
   const send = async (update: Update): Promise<void> => {
-    await deliver(update);
+    await deliver(dated(update));
     await app.idle();
     expect(tg.payloadErrors).toEqual([]);
   };

@@ -10,7 +10,7 @@ import type { ChatMemory, RecalledMessage } from '../memory/chatMemory';
 import type { People, Person } from '../people';
 import type { ActionService, Placement } from '../services/actions';
 import { truncate } from '../text';
-import { changeSummary, commentBody, factSource, type ActionPayload } from './actions';
+import { commentBody, factSource, type ActionPayload } from './actions';
 import {
   inputSchemas,
   isToolName,
@@ -31,8 +31,6 @@ import {
 export interface ToolOutcome {
   content: string;
   isError: boolean;
-  /** Set when a write tool posted a confirmation card: the change in a few words. */
-  proposed?: string;
 }
 
 /** An executive asking, and where their answer goes. */
@@ -306,7 +304,10 @@ export class ToolRunner {
       // The `to` day is included up to its last millisecond, Berlin time.
       ...(input.to === undefined ? {} : { to: new Date(berlinDayStart(addDays(input.to, 1)).getTime() - 1) }),
     });
-    return { notice: RECALL_NOTICE, messages: found.map(recalledFields) };
+    // The question being answered is stored too and would only echo itself.
+    const current = context.turn;
+    const others = current === undefined ? found : found.filter((message) => message.chatId !== context.chat.id || message.messageId !== current.messageId);
+    return { notice: RECALL_NOTICE, messages: others.map(recalledFields) };
   }
 
   /** Forgets the message named by ref, else the one replied to. Missing and refused give one answer. */
@@ -360,9 +361,14 @@ export class ToolRunner {
 
   /** Posts the confirmation card of a payload; nothing changes until the asker presses. */
   private async post(payload: ActionPayload, context: ExecToolContext): Promise<ToolOutcome> {
-    const posted = await this.options.actions.propose(payload, context.asker.telegramId, context.placement);
+    const posted = await this.options.actions.propose(
+      payload,
+      context.asker.telegramId,
+      context.placement,
+      context.turn ? { messageId: context.turn.messageId, chatTitle: context.turn.chatTitle } : undefined,
+    );
     if (!posted) return fail('The confirmation card could not be posted, so nothing will change. Tell the person to try again.');
-    return { ...ok({ status: 'awaiting_confirmation' }), proposed: changeSummary(payload) };
+    return ok({ status: 'awaiting_confirmation' });
   }
 
   private async buildPayload(name: ToolName, input: unknown, asker: Person): Promise<ActionPayload> {

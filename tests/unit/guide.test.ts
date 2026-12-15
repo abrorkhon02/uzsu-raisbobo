@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { MAX_DETAILS_CHARS } from '../../src/format/answer';
 import { guideText, introDetails, offeredToolNames } from '../../src/model/guide';
 import { MEMBER_PROMPT, SYSTEM_PROMPT, memberPreamble, memberSystemBlocks, modelJoke, preamble, systemBlocks } from '../../src/model/prompt';
 
@@ -52,7 +53,9 @@ describe('the RaisBobo guide', () => {
     expect(offeredToolNames('member', FULL)).not.toContain('save_to_knowledge');
     const text = guideText('member', FULL);
     expect(text.split('\n').filter((line) => line.startsWith('- ') && line.includes('Example:'))).toEqual(MEMBER_ABILITIES);
-    expect(text).toContain('- Limits: no access to Linear, mail or the brief, I change nothing, and I answer only in the chat I was asked in.');
+    expect(text).toContain('- Limits: no access to Linear, mail or the brief, the only change I can make is to forget a message of yours, and I answer only in the chat I was asked in.');
+    expect(text).not.toContain('I change nothing');
+    expect(text).toContain('- The chats I am in are kept for 90 days, then deleted.');
     expect(text).not.toContain('Do it');
     expect(text).not.toContain('Save a decision or fact');
   });
@@ -76,13 +79,15 @@ describe('the RaisBobo guide', () => {
     const text = guideText('exec', FULL);
     expect(text).toContain('press "Do it" on it');
     expect(text).toContain('The pages I read for an answer are shown under it as sources.');
+    expect(text).toContain('- The chats I am in are kept for 90 days, then deleted.');
     expect(text).toContain('- Limits: I cannot send email, post to other chats or reach any address, and I answer only in the chat I was asked in.');
   });
 
   it('keeps the member guide well inside the member details cap, so it is never cut', () => {
     const body = guideText('member', FULL);
     const guide = body.slice(body.indexOf('What I can do for you:'));
-    expect(guide.length).toBeLessThanOrEqual(900);
+    expect(guide.length).toBeLessThanOrEqual(1050);
+    expect(introDetails('member', { notion: true }).length).toBeLessThanOrEqual(MAX_DETAILS_CHARS.member);
   });
 
   it('is part of the system prompts of both tiers', () => {

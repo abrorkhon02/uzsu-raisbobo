@@ -18,6 +18,17 @@ export const RECALL_LIMIT = 20;
 export const RECALL_TEXT_MAX = 500;
 /** The most saved facts one knowledge search returns. */
 export const SAVED_FACT_LIMIT = 5;
+/** How far back the short-term window reaches. */
+export const WINDOW_DAYS = 7;
+export const WINDOW_MS = WINDOW_DAYS * 24 * 60 * 60 * 1000;
+/** The most characters of exchanges the window hands the model: about 25k tokens at 4 characters a token. */
+export const WINDOW_MAX_CHARS = 100_000;
+/** The most of the bot's rows one window read fetches. */
+const WINDOW_ROWS = 500;
+/** Marks a confirmation card among the bot's lines of an exchange. */
+export const CARD_PREFIX = '[card] ';
+/** The sender name stored with the bot's own rows. */
+export const BOT_NAME = 'RaisBobo';
 /** Search terms beyond this many are ignored. */
 const MAX_TERMS = 12;
 
@@ -64,6 +75,36 @@ export function mayForget(facts: ForgetFacts): boolean {
   if (message.senderId !== null && message.senderId === askerId) return true;
   if (message.chatId > 0) return message.chatId === askerId && facts.execInChat;
   return facts.chatKind === 'exec' && facts.execInChat && facts.memberOfChat;
+}
+
+/** Where the short-term window is read: one asker's exchanges in one chat and thread, in one tier's key space. */
+export interface WindowKey {
+  chatId: number;
+  threadId: number | null;
+  askerId: number;
+  tier: 'exec' | 'member';
+  /** The message being answered right now; its own exchange is left out. */
+  messageId: number;
+}
+
+/** One exchange of the window: the asker's message and everything the bot sent in reply. */
+export interface WindowExchange {
+  question: string;
+  answer: string;
+}
+
+/** One thing the bot sent to answer an asker: where it went, its plain text and the question it answers. */
+export interface AnswerRow {
+  chatId: number;
+  threadId: number | null;
+  messageId: number;
+  chatTitle: string | null;
+  text: string;
+  /** The id of the asker's message it answers. */
+  replyTo: number;
+  askerId: number;
+  tier: 'exec' | 'member';
+  card?: boolean;
 }
 
 export type ForgetResult = 'forgotten' | 'not_found';
@@ -114,6 +155,21 @@ export class ChatMemory {
     }
   }
 
+  /** Stores one of the bot's own answers, tied to the exchange it belongs to. Never throws. */
+  async recordAnswer(row: AnswerRow): Promise<void> {
+    await this.record({
+      chatId: row.chatId,
+      threadId: row.threadId,
+      messageId: row.messageId,
+      senderId: null,
+      senderName: BOT_NAME,
+      chatTitle: row.chatTitle,
+      date: this.options.clock(),
+      text: row.text,
+      answer: { replyTo: row.replyTo, askerId: row.askerId, tier: row.tier, card: row.card ?? false },
+    });
+  }
+
   /** Updates the stored text after an edit; never stores a message that is not stored. Never throws. */
   async recordEdit(chatId: number, messageId: number, text: string): Promise<void> {
     try {
@@ -122,6 +178,48 @@ export class ChatMemory {
     } catch (error) {
       logError(this.options.logger, error, 'memory_record_failed');
     }
+  }
+
+  /**
+   * The asker's exchanges with the bot in this chat and thread over the last WINDOW_DAYS days, oldest first, read
+   * from the stored messages: the asker's message and the bot's replies to it (card lines marked). The newest
+   * exchanges are kept while the total stays within WINDOW_MAX_CHARS. A chat in `memory.exclude` has no window.
+   * A failed read is logged and gives an empty window, so an answer never waits on it.
+   */
+  async window(key: WindowKey): Promise<WindowExchange[]> {
+    const { store, clock, logger } = this.options;
+    if (this.excluded.has(key.chatId)) return [];
+    let rows;
+    try {
+      rows = await store.chatWindow({
+        chatId: key.chatId,
+        threadId: key.threadId,
+        askerId: key.askerId,
+        tier: key.tier,
+        since: new Date(clock().getTime() - WINDOW_MS),
+        excludeMessageId: key.messageId,
+        limit: WINDOW_ROWS,
+      });
+    } catch (error) {
+      logError(logger, error, 'memory_window_failed');
+      return [];
+    }
+    const exchanges = new Map<number, { question: string; lines: { id: number; text: string }[] }>();
+    for (const row of rows) {
+      const exchange = exchanges.get(row.questionId) ?? { question: row.question, lines: [] };
+      exchange.lines.push({ id: row.answerId, text: row.card ? `${CARD_PREFIX}${row.answer}` : row.answer });
+      exchanges.set(row.questionId, exchange);
+    }
+    const newestFirst = [...exchanges.entries()].sort((a, b) => b[0] - a[0]);
+    const kept: WindowExchange[] = [];
+    let size = 0;
+    for (const [, exchange] of newestFirst) {
+      const answer = exchange.lines.sort((a, b) => a.id - b.id).map((line) => line.text).join('\n');
+      size += exchange.question.length + answer.length;
+      if (size > WINDOW_MAX_CHARS) break;
+      kept.unshift({ question: exchange.question, answer });
+    }
+    return kept;
   }
 
   /**

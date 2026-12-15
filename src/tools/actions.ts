@@ -233,16 +233,6 @@ function saveCardStatus(visibility: 'exec' | 'members' | undefined, state: CardS
   return cardStatus[state];
 }
 
-/** The change in a few words, for the conversation history. */
-export function changeSummary(payload: ActionPayload): string {
-  if (payload.kind === 'update_issue') {
-    const fields = [payload.stateId !== undefined ? 'state' : null, payload.dueDate !== undefined ? 'due_date' : null, payload.assigneeId !== undefined ? 'assignee' : null];
-    return `update_issue ${shown(payload.identifier, 32)} (${fields.filter((f) => f !== null).join(', ')})`;
-  }
-  if (payload.kind === 'save_fact') return payload.visibility === undefined ? 'save_fact' : `save_fact for ${payload.visibility === 'members' ? 'members' : 'leadership'}`;
-  return payload.kind === 'create_issue' ? `create_issue in ${shown(payload.teamName)}` : `${payload.kind} ${shown(payload.identifier, 32)}`;
-}
-
 export interface ExecutionResult {
   identifier: string | null;
   /** Link to a created issue. */

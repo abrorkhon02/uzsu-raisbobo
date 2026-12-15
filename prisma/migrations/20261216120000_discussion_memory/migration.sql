@@ -1,5 +1,7 @@
 -- Additive. Discussion memory: every chat message RaisBobo receives, and its own answers, kept word for word
 -- for 90 days (the daily memory-purge job deletes older rows), and the facts execs save from conversations.
+-- The bot's own rows also carry the exchange they belong to (reply_to, asker_id, tier, card), which the short-term
+-- window reads back: the last days of one person's exchanges with the bot in one chat and thread.
 -- The search columns are generated from the text with the 'simple' configuration, since the chats mix Uzbek,
 -- Russian and English and no stemmer fits all three.
 CREATE TABLE "chat_messages" (
@@ -11,13 +13,19 @@ CREATE TABLE "chat_messages" (
     "chat_title" VARCHAR(256),
     "sent_at" TIMESTAMPTZ(3) NOT NULL,
     "text" TEXT NOT NULL,
+    "reply_to" INTEGER,
+    "asker_id" BIGINT,
+    "tier" VARCHAR(8),
+    "card" BOOLEAN NOT NULL DEFAULT false,
     "search" tsvector GENERATED ALWAYS AS (to_tsvector('simple'::regconfig, "text")) STORED,
 
-    CONSTRAINT "chat_messages_pkey" PRIMARY KEY ("chat_id","message_id")
+    CONSTRAINT "chat_messages_pkey" PRIMARY KEY ("chat_id","message_id"),
+    CONSTRAINT "chat_messages_tier_check" CHECK ("tier" IN ('exec', 'member'))
 );
 
 CREATE INDEX "chat_messages_sent_at_idx" ON "chat_messages"("sent_at");
 CREATE INDEX "chat_messages_chat_id_sent_at_idx" ON "chat_messages"("chat_id", "sent_at");
+CREATE INDEX "chat_messages_chat_id_asker_id_sent_at_idx" ON "chat_messages"("chat_id", "asker_id", "sent_at");
 CREATE INDEX "chat_messages_search_idx" ON "chat_messages" USING GIN ("search");
 
 CREATE TABLE "saved_facts" (

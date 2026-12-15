@@ -135,13 +135,18 @@ describe('summary and expandable details', () => {
     expect(plain).not.toContain('<blockquote');
   });
 
-  it('keeps the full answer in the history for follow-up questions', async () => {
+  it('keeps the answer as people saw it in the history for follow-up questions', async () => {
     const h = await harness();
     h.model.script(text(WITH_DETAILS), text('Yes.'));
     await h.send(privateText(TG.amina, 'who is on the team?'));
     await h.send(privateText(TG.amina, 'and the budget?'));
     const history = h.model.requests[1]!.messages;
-    expect(history[1]).toEqual({ role: 'assistant', content: WITH_DETAILS });
+    expect(history[0]).toEqual({ role: 'user', content: 'who is on the team?' });
+    const answer = history[1]!.content as string;
+    expect(history[1]!.role).toBe('assistant');
+    expect(answer).toContain('4 people, 2 things open: catering and the poster.');
+    expect(answer).toContain('Note 23');
+    expect(answer).not.toMatch(/<\/?(b|blockquote)/);
   });
 
   it('keeps fixed lines as plain text without a button', async () => {

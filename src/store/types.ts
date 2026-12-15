@@ -170,6 +170,40 @@ export interface ChatMessageRecord {
   chatTitle: string | null;
   date: Date;
   text: string;
+  /** Only on the bot's own answers, and only when written: which exchange the row belongs to. Reads leave it out. */
+  answer?: ChatAnswerOf;
+}
+
+/** The exchange one of the bot's own rows belongs to: the question it answered and who asked it. */
+export interface ChatAnswerOf {
+  /** The id of the asker's message the bot answered, in the same chat. */
+  replyTo: number;
+  askerId: number;
+  /** The key space of the exchange: an exec's conversation and a member's are kept apart. */
+  tier: 'exec' | 'member';
+  /** A confirmation card, not an answer text. */
+  card: boolean;
+}
+
+/** One exchange row the short-term window reads: one of the bot's rows with the question it answered. */
+export interface ChatWindowRow {
+  questionId: number;
+  question: string;
+  answerId: number;
+  answer: string;
+  card: boolean;
+}
+
+/** The exchanges of one asker in one chat and thread since a date, newest bot rows first, up to `limit` rows. */
+export interface ChatWindowQuery {
+  chatId: number;
+  threadId: number | null;
+  askerId: number;
+  tier: 'exec' | 'member';
+  since: Date;
+  /** The message being answered right now; its own exchange is left out. */
+  excludeMessageId: number | null;
+  limit: number;
 }
 
 /** How several search terms combine: every term, or any of them. */
@@ -365,6 +399,12 @@ export interface Store extends ReminderStore {
   deleteChatMessage(chatId: number, messageId: number): Promise<boolean>;
   /** Messages of the query's chats dated within its range whose text matches its terms, newest first. */
   searchChatMessages(query: ChatMessageQuery): Promise<ChatMessageRecord[]>;
+  /**
+   * The bot's rows answering the asker's questions in the chat and thread, newest first, each with the question's
+   * text. A row whose question is gone (forgotten, purged, not the asker's) is left out, so forgetting a question
+   * drops its whole exchange.
+   */
+  chatWindow(query: ChatWindowQuery): Promise<ChatWindowRow[]>;
   /** Deletes every message dated before `before`; returns the count. */
   purgeChatMessages(before: Date): Promise<number>;
   saveFact(fact: NewSavedFact): Promise<SavedFact>;

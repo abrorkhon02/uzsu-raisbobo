@@ -114,7 +114,8 @@ describe('messages that are never answered', () => {
     );
     await h.send(privateText(TG.amina, 'forwarded', { forward_origin: { type: 'user', sender_user: TG.bek, date: 0 } }));
 
-    expect(h.tg.calls).toEqual([]);
+    // Storing the private message looks up the sender's membership; nothing is sent.
+    expect(h.tg.visibleCalls()).toEqual([]);
   });
 
   it('an edited message', async () => {

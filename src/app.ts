@@ -14,6 +14,7 @@ import type { BotContext } from './bot/context';
 import { groupGuard } from './bot/groupGuard';
 import { introComposer } from './bot/intro';
 import { messageComposer } from './bot/messages';
+import { recorder } from './bot/recorder';
 import { MAX_RETRY_ATTEMPTS, MAX_RETRY_DELAY_SECONDS, rateLimitRetry } from './bot/rateLimitRetry';
 import { addDays, berlinDate, systemClock, type Clock } from './clock';
 import { DEFAULT_MEMBER_MONTHLY_BUDGET_USD, DEFAULT_MODEL, DEFAULT_MONTHLY_BUDGET_USD, STRONG_MODEL } from './config';
@@ -37,7 +38,7 @@ import { memberToolList, toolList } from './tools/definitions';
 import { ToolRunner } from './tools/runner';
 
 /** The update types the bot asks Telegram for. */
-export const ALLOWED_UPDATES = ['message', 'callback_query', 'my_chat_member'] as const;
+export const ALLOWED_UPDATES = ['message', 'edited_message', 'callback_query', 'my_chat_member'] as const;
 
 /** With the door on, joins and leaves of the member chat arrive as `chat_member` updates too. */
 export function allowedUpdates(doorOn: boolean): readonly (typeof ALLOWED_UPDATES[number] | 'chat_member')[] {
@@ -115,10 +116,8 @@ export interface App {
   actions: ActionService;
   /** At startup: ends actions a stopped process left running. Run before polling starts. */
   recover: () => Promise<void>;
-  /** One sweep: expire unanswered cards, end stranded actions, delete old actions, drop idle conversations and old member usage. */
+  /** One sweep: expire unanswered cards, end stranded actions, delete old actions and old member usage. */
   sweep: () => Promise<void>;
-  /** Conversations held in memory. */
-  conversationCount: () => number;
   /** Resolves when every answer in progress has finished. */
   idle: () => Promise<void>;
   /** Stops polling Telegram, then waits for answers and the sweep in progress. */
@@ -129,6 +128,8 @@ export interface App {
   spend: SpendLedger;
   /** The access rule: the register's tiers plus live group membership. */
   access: Access;
+  /** The stored chat messages; main.ts schedules the daily purge on it. */
+  memory: ChatMemory;
   /** The reminder features; null when they are off. */
   reminders: Reminders | null;
   /** The door of the member chat; null when the door features are off. */
@@ -169,7 +170,6 @@ export function createApp(options: AppOptions): App {
     logger,
     ...(options.door === undefined ? {} : { doorChatId: options.door.memberChatId }),
   });
-  let noteCard: (key: string, line: string) => void = () => undefined;
   const actions = new ActionService({
     store: options.store,
     linear: options.linear,
@@ -178,7 +178,6 @@ export function createApp(options: AppOptions): App {
     clock,
     logger,
     memory,
-    onCardEnded: (key, line) => noteCard(key, line),
     ...(options.newId ? { newId: options.newId } : {}),
   });
   const mailboxes = options.mailboxes ?? [];
@@ -209,6 +208,7 @@ export function createApp(options: AppOptions): App {
     model: options.model,
     tools,
     store: options.store,
+    memory,
     clock,
     ...(options.random ? { random: options.random } : {}),
     logger,
@@ -224,7 +224,6 @@ export function createApp(options: AppOptions): App {
     memberTools: memberToolList(notion),
     labelSources: options.knowledgeIndex?.multiWorkspace === true,
   });
-  noteCard = (key, line) => assistant.noteCard(key, line);
 
   // Answers and Linear changes run outside the update loop, so one slow
   // call does not hold up other people's messages and button presses.
@@ -275,6 +274,8 @@ export function createApp(options: AppOptions): App {
   bot.use(groupGuard(logger, register.groups.map((group) => group.chatId), doorOptions ? { memberChatId: doorOptions.memberChatId, wrongDoor } : undefined));
   // When the member chat is also a registered members group, addressed text there reaches member Q&A.
   const memberQuestions = doorOptions !== undefined && register.on && register.groups.find((group) => group.chatId === doorOptions.memberChatId)?.kind === 'members';
+  // Before every handler that answers or swallows an update: the door drops edits in the member chat, so storing comes first.
+  bot.use(recorder({ memory, background }));
   bot.use(introComposer({ access, logger, guide: { notion }, answers, memberQuestions, ...(doorOptions ? { memberChatId: doorOptions.memberChatId } : {}) }));
   // Buttons of answers sent before details became a quote are stale for everyone, ahead of the door and the exec gate.
   bot.use(oldDetailsComposer(logger));
@@ -299,6 +300,7 @@ export function createApp(options: AppOptions): App {
       store: options.store,
       clock,
       answers,
+      memory,
       ...(memberVisible ? { memberVisible } : {}),
     }),
   );
@@ -306,9 +308,6 @@ export function createApp(options: AppOptions): App {
   let sweeping: Promise<unknown> = Promise.resolve();
   const sweep = (): Promise<void> => {
     const result = sweeping.then(async () => {
-      // Memory is freed first, so a store outage cannot keep idle conversations alive.
-      const evicted = assistant.evictIdle();
-      if (evicted > 0) logger.info({ event: 'conversations_evicted', count: evicted }, 'idle conversations dropped');
       access.evictExpired();
       // The action, door and member-usage sweeps are independent: one failing does not skip the others.
       // Member usage keeps today and yesterday; older days are deleted.
@@ -335,5 +334,5 @@ export function createApp(options: AppOptions): App {
     if (interrupted > 0) logger.info({ event: 'actions_interrupted', count: interrupted }, 'stranded actions interrupted');
   };
 
-  return { bot, actions, recover, sweep, conversationCount: () => assistant.conversationCount, idle, shutdown, mailAccess: mail?.access ?? null, spend, access, reminders, door: doorService };
+  return { bot, actions, recover, sweep, idle, shutdown, mailAccess: mail?.access ?? null, spend, access, memory, reminders, door: doorService };
 }

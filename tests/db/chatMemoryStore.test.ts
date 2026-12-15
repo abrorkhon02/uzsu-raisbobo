@@ -1,6 +1,6 @@
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { PrismaStore } from '../../src/store/prismaStore';
-import type { ChatMessageQuery, ChatMessageRecord, NewSavedFact, SavedFactQuery } from '../../src/store/types';
+import type { ChatAnswerOf, ChatMessageQuery, ChatMessageRecord, ChatWindowQuery, NewSavedFact, SavedFactQuery } from '../../src/store/types';
 import { testPrisma, truncateAll } from '../helpers/harness';
 
 const prisma = testPrisma();
@@ -256,5 +256,97 @@ describe('saved facts', () => {
   it('rejects a visibility the migration check does not allow', async () => {
     await expect(store.saveFact(fact('bad', { visibility: 'public' as unknown as 'exec' }))).rejects.toThrow(/saved_facts_visibility_check/);
     expect(await store.searchSavedFacts(factQuery())).toEqual([]);
+  });
+});
+
+describe('chatWindow', () => {
+  const ASKER = 7001;
+  const BOT = { senderId: null, senderName: 'RaisBobo' };
+  const answered = (replyTo: number, over: Partial<ChatAnswerOf> = {}): ChatAnswerOf => ({ replyTo, askerId: ASKER, tier: 'exec', card: false, ...over });
+  const window = (over: Partial<ChatWindowQuery> = {}) =>
+    store.chatWindow({ chatId: CHAT, threadId: null, askerId: ASKER, tier: 'exec', since: at(-10_000), excludeMessageId: null, limit: 50, ...over });
+  const question = (id: number, text: string, over: Partial<ChatMessageRecord> = {}) => store.recordChatMessage(msg(id, text, { senderId: ASKER, ...over }));
+  const reply = (id: number, text: string, replyTo: number, over: Partial<ChatMessageRecord> = {}, answer: Partial<ChatAnswerOf> = {}) =>
+    store.recordChatMessage(msg(id, text, { ...BOT, answer: answered(replyTo, answer), ...over }));
+
+  it('returns the bot rows with the question they answer, newest first', async () => {
+    await question(1, 'first question');
+    await reply(2, 'first answer', 1);
+    await question(3, 'second question');
+    await reply(4, 'second answer', 3);
+
+    expect(await window()).toEqual([
+      { questionId: 3, question: 'second question', answerId: 4, answer: 'second answer', card: false },
+      { questionId: 1, question: 'first question', answerId: 2, answer: 'first answer', card: false },
+    ]);
+  });
+
+  it('keeps the exchange columns out of every read path', async () => {
+    await question(1, 'q');
+    await reply(2, 'a', 1);
+
+    expect(await store.getChatMessage(CHAT, 2)).toEqual(msg(2, 'a', BOT));
+    expect((await store.searchChatMessages(query({ terms: ['a'] }))).map((row) => row.answer)).toEqual([undefined]);
+  });
+
+  it('leaves out a row whose question is gone, not the asker or older than the window', async () => {
+    await reply(2, 'answer to a forgotten question', 1);
+    await question(3, 'someone else asks', { senderId: 9 });
+    await reply(4, 'answer to someone else', 3);
+    await question(5, 'too old', { date: at(-500) });
+    await reply(6, 'answer to the old question', 5);
+    await question(7, 'fine');
+    await reply(8, 'fine answer', 7);
+
+    expect((await window({ since: at(-100) })).map((row) => row.answerId)).toEqual([8]);
+  });
+
+  it('matches the chat, the thread (null included), the asker and the tier', async () => {
+    await question(1, 'plain', { threadId: null });
+    await reply(2, 'plain answer', 1, { threadId: null });
+    await question(3, 'topic', { threadId: 7 });
+    await reply(4, 'topic answer', 3, { threadId: 7 });
+    await question(5, 'as member');
+    await reply(6, 'member answer', 5, {}, { tier: 'member' });
+    await store.recordChatMessage(msg(1, 'other chat question', { chatId: OTHER_CHAT, senderId: ASKER }));
+    await store.recordChatMessage(msg(2, 'other chat answer', { chatId: OTHER_CHAT, ...BOT, answer: answered(1) }));
+
+    expect((await window()).map((row) => row.answerId)).toEqual([2]);
+    expect((await window({ threadId: 7 })).map((row) => row.answerId)).toEqual([4]);
+    expect((await window({ tier: 'member' })).map((row) => row.answerId)).toEqual([6]);
+    expect(await window({ askerId: 12345 })).toEqual([]);
+    expect((await window({ chatId: OTHER_CHAT })).map((row) => row.answerId)).toEqual([2]);
+  });
+
+  it('leaves out the exchange of the excluded message and obeys the row limit, newest rows first', async () => {
+    for (const id of [1, 3, 5]) {
+      await question(id, `q${id}`);
+      await reply(id + 1, `a${id}`, id);
+    }
+
+    expect((await window({ excludeMessageId: 5 })).map((row) => row.questionId)).toEqual([3, 1]);
+    expect((await window({ limit: 2 })).map((row) => row.questionId)).toEqual([5, 3]);
+    expect(await window({ limit: 0 })).toEqual([]);
+  });
+
+  it('marks card rows, and shows a card at its edited text', async () => {
+    await question(1, 'move it');
+    await reply(2, 'Move due date', 1, {}, { card: true });
+    await store.editChatMessage(CHAT, 2, 'Move due date\n\nDone');
+
+    expect(await window()).toEqual([{ questionId: 1, question: 'move it', answerId: 2, answer: 'Move due date\n\nDone', card: true }]);
+  });
+
+  it('drops the exchange when the question is deleted', async () => {
+    await question(1, 'q');
+    await reply(2, 'a', 1);
+    await store.deleteChatMessage(CHAT, 1);
+
+    expect(await window()).toEqual([]);
+  });
+
+  it('rejects a tier the migration check does not allow', async () => {
+    await question(1, 'q');
+    await expect(reply(2, 'a', 1, {}, { tier: 'owner' as unknown as 'exec' })).rejects.toThrow(/chat_messages_tier_check/);
   });
 });

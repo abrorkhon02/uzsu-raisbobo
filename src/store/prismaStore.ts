@@ -11,6 +11,8 @@ import type {
   ApplicationDeliveryStatus,
   ApplicationScanResult,
   ChatMessageQuery,
+  ChatWindowQuery,
+  ChatWindowRow,
   ChatMessageRecord,
   DueDeletion,
   JobRunStatus,
@@ -551,9 +553,12 @@ export class PrismaStore extends PrismaReminderStore implements Store {
 
   async recordChatMessage(message: ChatMessageRecord): Promise<boolean> {
     const written = await this.prisma.$executeRaw`
-      INSERT INTO "chat_messages" ("chat_id", "message_id", "thread_id", "sender_id", "sender_name", "chat_title", "sent_at", "text")
+      INSERT INTO "chat_messages" ("chat_id", "message_id", "thread_id", "sender_id", "sender_name", "chat_title", "sent_at", "text",
+        "reply_to", "asker_id", "tier", "card")
       VALUES (${BigInt(message.chatId)}, ${message.messageId}, ${message.threadId}, ${message.senderId === null ? null : BigInt(message.senderId)},
-        ${message.senderName}, ${message.chatTitle}, ${message.date}, ${message.text})
+        ${message.senderName}, ${message.chatTitle}, ${message.date}, ${message.text},
+        ${message.answer?.replyTo ?? null}, ${message.answer ? BigInt(message.answer.askerId) : null}, ${message.answer?.tier ?? null},
+        ${message.answer?.card ?? false})
       ON CONFLICT ("chat_id", "message_id") DO NOTHING`;
     return written > 0;
   }
@@ -588,6 +593,21 @@ export class PrismaStore extends PrismaReminderStore implements Store {
     return rows.map(toChatMessage);
   }
 
+  async chatWindow(query: ChatWindowQuery): Promise<ChatWindowRow[]> {
+    if (query.limit <= 0) return [];
+    const rows = await this.prisma.$queryRaw<ChatWindowSqlRow[]>`
+      SELECT q."message_id" AS "question_id", q."text" AS "question", a."message_id" AS "answer_id", a."text" AS "answer", a."card" AS "card"
+      FROM "chat_messages" a
+      JOIN "chat_messages" q ON q."chat_id" = a."chat_id" AND q."message_id" = a."reply_to"
+      WHERE a."chat_id" = ${BigInt(query.chatId)} AND a."asker_id" = ${BigInt(query.askerId)} AND a."tier" = ${query.tier}
+        AND a."thread_id" IS NOT DISTINCT FROM ${query.threadId} AND a."sent_at" >= ${query.since}
+        AND (${query.excludeMessageId}::integer IS NULL OR a."reply_to" <> ${query.excludeMessageId}::integer)
+        AND q."sender_id" = ${BigInt(query.askerId)} AND q."sent_at" >= ${query.since}
+      ORDER BY a."sent_at" DESC, a."message_id" DESC
+      LIMIT ${query.limit}`;
+    return rows.map((row) => ({ questionId: row.question_id, question: row.question, answerId: row.answer_id, answer: row.answer, card: row.card }));
+  }
+
   purgeChatMessages(before: Date): Promise<number> {
     return this.prisma.$executeRaw`DELETE FROM "chat_messages" WHERE "sent_at" < ${before}`;
   }
@@ -612,6 +632,14 @@ export class PrismaStore extends PrismaReminderStore implements Store {
       LIMIT ${query.limit}`;
     return rows.map(toSavedFact);
   }
+}
+
+interface ChatWindowSqlRow {
+  question_id: number;
+  question: string;
+  answer_id: number;
+  answer: string;
+  card: boolean;
 }
 
 interface ChatMessageRow {

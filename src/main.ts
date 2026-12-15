@@ -36,6 +36,8 @@ const REMINDER_TICK_MS = 60 * 1000;
 const REMINDER_POLL_MS = 5 * 60 * 1000;
 /** How often unanswered cards are expired and old actions deleted. */
 const SWEEP_MS = 60 * 1000;
+/** How often the memory purge checks whether today's run is still to do; its job-run row lets one tick a day run it. */
+const MEMORY_PURGE_TICK_MS = 60 * 60 * 1000;
 
 async function main(): Promise<void> {
   const env = parseEnv(process.env);
@@ -222,6 +224,7 @@ async function main(): Promise<void> {
 
   // Timers start only after the startup work above, so no tick races recovery.
   const stopSweep = scheduleEvery(logger, 'sweep', SWEEP_MS, () => app.sweep());
+  const stopMemoryPurge = scheduleEvery(logger, 'memory_purge', MEMORY_PURGE_TICK_MS, () => app.memory.purge(), { runNow: true });
   // Each job's first tick runs now, under the same in-flight flag as the
   // interval ticks, so a restart still fills a missed brief or slot and a
   // slow run makes the next interval tick a no-op.
@@ -270,6 +273,7 @@ async function main(): Promise<void> {
     stopping = true;
     logger.info({ signal }, 'shutting down');
     stopSweep();
+    stopMemoryPurge();
     stopBrief();
     stopKnowledge();
     stopMail();

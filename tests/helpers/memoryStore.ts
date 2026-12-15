@@ -10,7 +10,10 @@ import type {
   ApplicationDeliveryStatus,
   ApplicationScanResult,
   ChatMessageQuery,
+  ChatAnswerOf,
   ChatMessageRecord,
+  ChatWindowQuery,
+  ChatWindowRow,
   DueDeletion,
   JobRunStatus,
   KnowledgePage,
@@ -472,12 +475,16 @@ export class MemoryStore extends MemoryReminderStore implements Store {
 
   /** Stored chat messages by "<chatId>:<messageId>". */
   readonly chatMessages = new Map<string, ChatMessageRecord>();
+  /** The exchange columns of the bot's own rows, by the same key; reads of a row leave them out. */
+  readonly chatAnswers = new Map<string, ChatAnswerOf>();
   readonly savedFacts: SavedFact[] = [];
 
   recordChatMessage(message: ChatMessageRecord): Promise<boolean> {
     const key = `${message.chatId}:${message.messageId}`;
     if (this.chatMessages.has(key)) return Promise.resolve(false);
-    this.chatMessages.set(key, { ...message });
+    const { answer, ...row } = message;
+    this.chatMessages.set(key, { ...row });
+    if (answer) this.chatAnswers.set(key, { ...answer });
     return Promise.resolve(true);
   }
 
@@ -494,7 +501,29 @@ export class MemoryStore extends MemoryReminderStore implements Store {
   }
 
   deleteChatMessage(chatId: number, messageId: number): Promise<boolean> {
+    this.chatAnswers.delete(`${chatId}:${messageId}`);
     return Promise.resolve(this.chatMessages.delete(`${chatId}:${messageId}`));
+  }
+
+  chatWindow(query: ChatWindowQuery): Promise<ChatWindowRow[]> {
+    const rows: { sentAt: number; row: ChatWindowRow }[] = [];
+    for (const [key, answer] of this.chatAnswers) {
+      const bot = this.chatMessages.get(key);
+      if (!bot || bot.chatId !== query.chatId || answer.askerId !== query.askerId || answer.tier !== query.tier) continue;
+      if (bot.threadId !== query.threadId || bot.date < query.since || answer.replyTo === query.excludeMessageId) continue;
+      const question = this.chatMessages.get(`${query.chatId}:${answer.replyTo}`);
+      if (!question || question.senderId !== query.askerId || question.date < query.since) continue;
+      rows.push({
+        sentAt: bot.date.getTime(),
+        row: { questionId: question.messageId, question: question.text, answerId: bot.messageId, answer: bot.text, card: answer.card },
+      });
+    }
+    return Promise.resolve(
+      rows
+        .sort((a, b) => b.sentAt - a.sentAt || b.row.answerId - a.row.answerId)
+        .slice(0, Math.max(0, query.limit))
+        .map((entry) => entry.row),
+    );
   }
 
   searchChatMessages(query: ChatMessageQuery): Promise<ChatMessageRecord[]> {
@@ -513,6 +542,7 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     for (const [key, message] of this.chatMessages) {
       if (message.date < before) {
         this.chatMessages.delete(key);
+        this.chatAnswers.delete(key);
         purged += 1;
       }
     }
