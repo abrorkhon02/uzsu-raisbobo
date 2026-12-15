@@ -301,6 +301,32 @@ describe('chatWindow', () => {
     expect((await window({ since: at(-100) })).map((row) => row.answerId)).toEqual([8]);
   });
 
+  it('applies the since bound to the answer as well as to the question', async () => {
+    await question(1, 'recent question', { date: at(-50) });
+    await reply(2, 'answer dated before the window', 1, { date: at(-500) });
+    await question(3, 'another recent question', { date: at(-40) });
+    await reply(4, 'answer inside the window', 3, { date: at(-30) });
+
+    expect((await window({ since: at(-100) })).map((row) => row.answerId)).toEqual([4]);
+  });
+
+  it('never joins the answer to a question of another sender with the same message id', async () => {
+    await question(1, 'asked by someone else', { senderId: 9 });
+    await reply(2, 'answer to the asker', 1);
+    await store.recordChatMessage(msg(1, 'same id in another chat', { chatId: OTHER_CHAT, senderId: ASKER }));
+
+    expect(await window()).toEqual([]);
+  });
+
+  it('orders rows with the same time by answer id, newest first', async () => {
+    await question(1, 'q1', { date: at(1) });
+    await question(3, 'q3', { date: at(1) });
+    await reply(2, 'a1', 1, { date: at(5) });
+    await reply(4, 'a3', 3, { date: at(5) });
+
+    expect((await window()).map((row) => row.answerId)).toEqual([4, 2]);
+  });
+
   it('matches the chat, the thread (null included), the asker and the tier', async () => {
     await question(1, 'plain', { threadId: null });
     await reply(2, 'plain answer', 1, { threadId: null });

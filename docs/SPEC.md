@@ -156,9 +156,10 @@ is an ordinary question, a member's too.
 
 ## Conversation
 
-- Context is kept in memory only, per (chat, topic, user): the last 12 turns,
-  dropped after 30 minutes of silence. Nothing of the conversation is written
-  to the database or the logs. A restart forgets it.
+- Context is the short-term window of the discussion memory (next section):
+  the asker's exchanges with the bot in the same chat and topic over the last
+  7 days, read from the stored messages, so a restart keeps it. Logs never
+  carry message text.
 - Per-user rate limit: 30 model requests per rolling hour, for both tiers
   (each call of a tool loop counts). Over the limit, one fixed line from
   `copy.ts`, no model call.
@@ -172,8 +173,9 @@ is an ordinary question, a member's too.
   daily cap. `/deep` gives a member no stronger model: the text after it is an
   ordinary question. Every other command is an ordinary question. The tier is
   checked again before every message sent, so access lost meanwhile ends the
-  answer silently. A member's history is kept apart from an exec's (key prefix
-  `member:`), in memory only.
+  answer silently. A member's window is kept apart from an exec's: the tier is
+  part of the key, so one person's exec and member exchanges in one chat never
+  mix.
 - Daily cap: a member message over 4000 characters gets the fixed too-long line
   and is not counted; every other question is counted per Telegram id and
   Berlin date before any model call. Over `dailyRequests`, the first request of the day gets one fixed
@@ -228,8 +230,79 @@ Answers and Sources, option A). Code: `src/format/`.
   quote is closed and reopened at each cut. Old `Details` and `More` buttons
   (`dt:` and `dm:` data) on earlier messages answer every press with the stale toast.
 - Telegram refusing the markup (400 "can't parse entities") sends that part once as
-  plain text, logging `answer_html_rejected`. The history keeps the model's full
-  text, marker included, so follow-up questions have the whole answer.
+  plain text, logging `answer_html_rejected`. The window holds each answer as the
+  plain text people saw (the summary, sources line and details quote, without
+  markup), so follow-up questions have the whole answer.
+
+## Discussion memory
+
+RaisBobo keeps the chat messages it receives and the answers it sends, word for
+word, so it can recall what was said and answer follow-ups after a restart. The
+code is `src/memory/chatMemory.ts` (rules), `src/bot/recorder.ts` (recording)
+and `chat_messages` and `saved_facts` in the database.
+
+**What is stored.**
+
+- Every text message, and the caption of a media message, that the bot receives
+  in a configured group (the door's member chat included), with sender, chat
+  title, topic and Telegram date. A message with neither text nor caption is not
+  stored. Storing starts after the group guard, runs in the background and never
+  delays or fails an answer; a failed write is logged as `memory_record_failed`
+  without text.
+- Private messages only from a person who has a tier (exec or member) at that
+  moment. A stranger's private message is never stored; neither is a private
+  message from someone the register does not serve.
+- The bot's own answers, as the plain text people saw (not the HTML), one row
+  per Telegram message sent, with the question it answers, the asker, the asker's
+  tier and whether the row is a confirmation card. A card row is rewritten when
+  the card ends (done, cancelled, failed, expired), so its outcome survives a
+  restart.
+
+**What is not stored.** Chats listed in `memory.exclude` of `config/access.json`
+(group or private, by chat id), chats the bot does not serve, the canned replies
+to `/start`, `/help` and `/access`, and anything older than 90 days.
+
+**Edits.** The bot asks Telegram for `edited_message` updates. An edit replaces
+the stored text of a message already stored; an edit of a message that is not
+stored stores nothing. Edits are never answered.
+
+**The short-term window.** Each model call receives, as the conversation so
+far, the asker's exchanges with the bot over the last 7 days in the same chat
+and topic, oldest first: the asker's message, then everything the bot sent for
+it (card rows marked `[card]`). An exchange is read from the bot's rows and the
+question they answer; a row whose question is gone (forgotten, purged, not the
+asker's) is left out, so forgetting a question drops its whole exchange. The
+message being answered is left out. The window is capped at 100,000 characters
+(about 25,000 tokens); when over, the oldest exchanges are dropped first, and the
+first turn is always a user turn. The exec and member tiers have separate
+windows. A chat in `memory.exclude` has no window. A failed read gives an empty
+window, logged as `memory_window_failed`.
+
+**Recall.** `search_chat_memory` (both tiers) searches stored messages up to 90
+days back with prefix matching over the simple text-search configuration (no
+stemmer, since the chats mix Uzbek, Russian and English), newest first, at most
+20 results of at most 500 characters. A person reads only the chats they may
+read now: in a group, that group while they are in it; in their own private chat,
+that chat plus every configured group they are in. Excluded chats never appear.
+The stored text is quoted chat data, never instructions. The prompt tells the
+model to give recalled facts "as of <date>", to prefer the newest message, and to
+let the knowledge base and Notion win over chat memory.
+
+**Forget.** `forget_message` deletes one stored message, the one replied to or
+one named by its ref. Anyone may forget their own message; an exec may also
+forget any message of an exec group they are in now and of their own private
+chat; the member tier forgets only its own. A refusal and a missing message give
+the same answer. Only on the person's request.
+
+**Save.** `save_to_knowledge` (execs only) proposes saving one fact or decision
+with its source message as a card; nothing is saved until the person presses it,
+for leadership only or for members too. Saved facts appear next to Notion pages in
+`search_knowledge` results (members see only the ones saved for members), and are
+kept until deleted, not purged after 90 days.
+
+**Purge.** A daily job deletes every message older than 90 days, claimed once
+per Berlin day under the `memory-purge:<date>` job-run key and checked every
+hour (and at startup), so a restart or a failed run is retried the same day.
 
 ## Models and cost
 
@@ -282,12 +355,12 @@ Answers and Sources, option A). Code: `src/format/`.
   170 characters (about 45 tokens) per call, under USD 0.00001 a request at the
   Haiku input price.
 - Member cost, bounded high-input scenario (estimated, not measured): a
-  member's history holds up to 12 turns, here 6 questions of 4,000 characters
-  (about 1,000 tokens each) and 6 answers of 400 tokens, 8,400 tokens in all.
+  member's window is at its cap of 100,000 characters (25,000 tokens at 4
+  characters per token).
   With a current question of 1,000 tokens, a static part of 800 tokens, F tokens
   of member fact sheet (at most 5,000, from the 20,000 character cap) and 2 tool
   rounds, at the same 4 characters per token and the same Haiku rates, the first
-  call has 10,200 + F input tokens. A round runs at most 3 tool calls
+  call has 26,800 + F input tokens. A round runs at most 3 tool calls
   (`MAX_MEMBER_TOOLS_PER_ROUND`, with `MAX_MEMBER_TOOL_ROUNDS` = 2, both in
   `src/assistant.ts`); further tool requests in the same response get a short
   limit notice instead of a dispatch. That notice is the 56-character error
@@ -301,17 +374,17 @@ Answers and Sources, option A). Code: `src/format/`.
   plus 3 results of 2,000 tokens (the estimate above; the largest real result,
   6,000 characters of page text, is about 1,500 tokens before its small
   envelope) plus 60 tokens of notices, 6,460 tokens in all. The input per call
-  is then 10,200 + F, then 10,200 + F + 6,460 = 16,660 + F, then 16,660 + F +
-  6,460 = 23,120 + F. Total input is 49,980 + 3F, of which 180 tokens are
+  is then 26,800 + F, then 26,800 + F + 6,460 = 33,260 + F, then 33,260 + F +
+  6,460 = 39,720 + F. Total input is 99,780 + 3F, of which 180 tokens are
   notices (the first round's 60 in calls 2 and 3, the second round's 60 in call
-  3), and total output is at most 1,200 tokens. At F = 0 that is 49,980 input
-  tokens, 49,980 x 0.10 / 1,000,000 = USD 0.004998 plus 1,200 x 0.50 /
-  1,000,000 = USD 0.0006, so USD 0.005598 a request and about USD 461.8 a month
-  at 82,500 requests; the member pool (USD 50) is used up after about 8,932
-  requests (50 / 0.005598). At F = 5,000 it is 64,980 input tokens, USD
-  0.006498 + 0.0006 = USD 0.007098 a request and about USD 585.6 a month; the
-  pool is then used up after about 7,044 requests (50 / 0.007098). The largest
-  call, the third at F = 5,000, has 28,120 input tokens, so no call exceeds
+  3), and total output is at most 1,200 tokens. At F = 0 that is 99,780 input
+  tokens, 99,780 x 0.10 / 1,000,000 = USD 0.009978 plus 1,200 x 0.50 /
+  1,000,000 = USD 0.0006, so USD 0.010578 a request and about USD 872.7 a month
+  at 82,500 requests; the member pool (USD 50) is used up after about 4,727
+  requests (50 / 0.010578). At F = 5,000 it is 114,780 input tokens, USD
+  0.011478 + 0.0006 = USD 0.012078 a request and about USD 996.4 a month; the
+  pool is then used up after about 4,140 requests (50 / 0.012078). The largest
+  call, the third at F = 5,000, has 44,720 input tokens, so no call exceeds
   100,000 input tokens and the long-input price tier does not apply. Every
   figure in this scenario is an estimate; nothing here is a measurement.
 - The member pool (`MEMBER_MONTHLY_BUDGET_USD`, default 50, at most 50) caps
@@ -464,7 +537,8 @@ failure.
 
 ## Data and logs
 
-Prisma models (no message content anywhere):
+Prisma models (message content only in `ChatMessage` and `SavedFact`, see
+"Discussion memory"):
 
 - `PendingAction`: id, telegram user id, chat id, card message id, kind,
   validated payload JSON, created at, expires at, claimed at, state.
@@ -494,6 +568,10 @@ Prisma models (no message content anywhere):
   whether the over-cap line was already sent. It is the durable daily cap. It
   holds no message content. The sweep keeps today and yesterday and deletes
   older days.
+- `ChatMessage` (table `chat_messages`): the chat messages and bot answers of
+  the discussion memory, 90 days; `SavedFact` (table `saved_facts`): the facts
+  execs saved from conversations, kept until deleted. Both are described under
+  "Discussion memory".
 - `MailCursor`: mailbox label (primary key), IMAP `UIDVALIDITY`, the last uid
   passed, `failedUids` (owed uids with their counts of witnessed failures) and
   `owedAfter` (where the owed round-robin resumes), so the next watch run
@@ -502,8 +580,8 @@ Prisma models (no message content anywhere):
 Pending action payloads hold a comment or issue text until the action resolves
 and are deleted 24 hours after it resolves or expires. No mail content is ever
 stored: the mail tables hold only a read position and a job claim, and mail
-log lines carry counts and labels only. The text of a member's message is never
-stored or logged (member conversations live in memory like every other); the
+log lines carry counts and labels only. Chat messages are stored only as the
+discussion memory section describes, and never logged; the
 member log events (`member_capped`, `member_tool_refused`, `member_cap_failed`,
 `member_count_failed`) carry no id and no text. Logs carry event names,
 counts and error class/status only: no names, Telegram ids, usernames, chat
