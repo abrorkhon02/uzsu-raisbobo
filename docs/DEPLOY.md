@@ -132,7 +132,7 @@ Fields:
 
 An invalid file stops the start with one message that names every field and rule that failed, never a value. Startup logs `access_register_on` (or `access_register_off` when the file is absent, which keeps the behaviour from before the register: `people.json` plus the Superheroes group, the member tier off).
 
-Telegram setup for the register: the bot must be an administrator in every configured group, because the membership checks (`getChatMember`) run against each of them and Telegram guarantees `getChatMember` answers about other people only to administrators. It has real rights only in the Superheroes group (pin and delete messages, see the group section); in every other configured group, the group of the alert copy topic included, turn every right off. After adding the bot to a members group, send a test message from a known member and from a stranger and confirm the member is answered and the stranger is not. A lookup that fails denies, so an unanswerable group shows up as silence for its members. A group that is not listed makes the bot leave.
+Telegram setup for the register: the bot must be an administrator in every configured group, because the membership checks (`getChatMember`) run against each of them and Telegram guarantees `getChatMember` answers about other people only to administrators. It has real rights only in the Superheroes group (pin and delete messages, see the group section); in every other configured group, the group of the alert copy topic included, turn every right off. The one exception is the members chat shared with the door (see the door section), where only "Delete messages" stays on. After adding the bot to a members group, send a test message from a known member and from a stranger and confirm the member is answered and the stranger is not. A lookup that fails denies, so an unanswerable group shows up as silence for its members. A group that is not listed makes the bot leave.
 
 Upgrade from `people.json` plus `BRIEF_TELEGRAM_ID` plus mailbox readers:
 
@@ -142,8 +142,9 @@ Upgrade from `people.json` plus `BRIEF_TELEGRAM_ID` plus mailbox readers:
 4. Application alert team leads in `config/application-routes.json` must all be execs in the register.
 5. Optional: write `config/knowledge.members.md`, the fact sheet of the member tier (at most 20,000 characters; the exec sheet `config/knowledge.md` is never shown to members). Without it members are answered from the Notion pages published to the web only.
 6. Set the Anthropic workspace spend limit to USD 80 or lower, the backstop behind the two pools.
-7. Deploy the release (section 2). Run `npx prisma migrate deploy` before the start: migration `20261215140000_knowledge_page_public` adds the `public` column to `knowledge_pages`. Members see no Notion pages until the first sync after the migration has read the published flag; the next daily sync (from `NOTION_SYNC_HOUR`) reads it.
-8. Restart, check the log for `access_register_on`, run `/access` as the owner in private chat and run the smoke check.
+7. Check the limits before the start: `MONTHLY_BUDGET_USD` at most 50, `MEMBER_MONTHLY_BUDGET_USD` at most 30, and in the register `dailyRequests` 1 to 20 and `maxAnswerTokens` 100 to 400. A value above its maximum stops the start.
+8. Deploy the release (section 2). Run `npx prisma migrate deploy` before the start: migration `20261215140000_knowledge_page_public` adds `public_url`, a nullable link, to `knowledge_pages`. Members see nothing until the next sync reads it; the next daily sync (from `NOTION_SYNC_HOUR`) does.
+9. Restart, check the log for `access_register_on`, run `/access` as the owner in private chat and run the smoke check.
 
 To go back, delete `config/access.json`, restore `BRIEF_TELEGRAM_ID` and the mailbox `readers`, and restart.
 
@@ -164,6 +165,7 @@ chmod 600 config/departments.json
 - Optional variables in `.env`: `DONE_STATE_NAME` (default `In Review`: the Linear state that the Done button moves a task to, matched by name ignoring case, and the board's "In review" section) and `REMINDER_HOUR` (Berlin hour of the daily run, default 9).
 - Linear is read as the union of every configured workspace, by each person's Linear email. Each Linear key must belong to a user with edit-issue and comment rights in every team that gets reminders. Done uses the state of the issue's own team, so every team needs a state named like `DONE_STATE_NAME`, otherwise the press answers with an alert and changes nothing.
 - Rights of the bot in the Superheroes group: administrator with **pin messages** and **delete messages** (the pin of the boards, the deletion of handled, replaced and closed messages, the removal of commands and of short answers). Without the pin right every board poll retries the pin and logs it; without the delete right Telegram refuses and the messages are cut to one line instead.
+- With the access register, reminders and new-task notices run only for people who are execs in the reminders group; anyone else is skipped.
 - People who want the private ping with sound press Start in a private chat with the bot once. Without it Telegram refuses the ping (403); the group post is unaffected.
 
 **Cutover, in this order, never both at once.**
@@ -309,7 +311,7 @@ Every schema change is its own folder under `prisma/migrations`, and a migration
 - `20261214120000_mail_owed_after`: `owed_after`, where the owed round-robin resumes; it resets every cursor's `failed_uids` and `owed_after` (counts written by the earlier rule have another meaning) while keeping the read position.
 - `20261215120000_member_daily_usage`: `member_daily_usage`, one row per member Telegram id and Berlin date with the requests counted and whether the over-cap line was sent. Additive; it holds no message content.
 - `20261215130000_usage_pool`: `pool` on `usage_records` (`exec` or `member`, default `exec`) and an index on `(pool, at)`. Additive; existing rows count as `exec`.
-- `20261215140000_knowledge_page_public`: `public` on `knowledge_pages` (default false). Additive; members read only pages with the flag, and existing rows stay hidden from them until the next sync reads it.
+- `20261215140000_knowledge_page_public`: `public_url` on `knowledge_pages` (nullable link, NULL when the page is not published). Additive; members read only pages that have a link and get that link, and existing rows stay hidden from them until the next sync reads it.
 
 No table holds a message.
 
@@ -375,13 +377,14 @@ Events worth knowing:
 | `brief_sent` | The morning brief (scheduled or `/brief`) went out; carries the overdue, due-today, stuck, pull-request, failing-CI and down-health counts. |
 | `brief_failed` | Building or sending the brief failed; carries the error class. The claim is marked `failed`, so a later tick the same day retries. |
 | `brief_finish_failed` | The brief went out but recording it failed; carries the error class. The claim stays `running`, so no tick repeats the brief. |
-| `knowledge_sync` | The daily Notion sync finished; carries the listed, read, unchanged, deleted and failed counts. Never a title or page text. |
+| `knowledge_sync` | The daily Notion sync finished; carries the listed, read, unchanged, published, deleted and failed counts. Never a title or page text. |
 | `knowledge_sync_empty` | The Notion listing came back empty while the pages table still had rows and the probe of one stored page did not prove access is gone; carries the row count. The rows are kept and the run fails, so a later tick retries. |
 | `knowledge_sync_all_refused` | Every page read in one run was refused with 403 or 404; carries the page count. Nothing is deleted and the run fails, so one mistaken answer cannot empty the table. |
 | `knowledge_sync_failed` | Listing the Notion pages failed, the run was empty or all refused, or the sync claim could not be stored or marked failed; carries the error class. The claim is marked `failed`, so a later tick the same day retries. |
 | `mail_watch` | One mailbox's summary went out; carries the label, the message count, the delivered, undelivered (403) and failed counts, and the unreadable-message count. Never a subject or a piece of mail text. |
 | `mail_watch_stalled`, `mail_watch_uidvalidity_reset` | A run read no text and left mail unread or owed without a counted failure (carries the label, the listed and owed counts and whether the owed limit holds the cursor), or the mailbox was renumbered between the listing and a body read and the batch was discarded. |
 | `mail_watch_skipped` | A mailbox had no eligible destination (no reader passes the access rule and no group topic); carries the label and the message count. The cursor moves and no body is read. |
+| `mail_watch_budget_held` | A batch was held only by other calls in flight on the spend pool: it is deferred, with no notice sent and the cursor unmoved; carries the label and the covered count. The mailbox run is marked failed, so a later tick in the same Berlin hour retries it. |
 | `mail_watch_mailbox_failed` | Reading one mailbox failed; carries the label and the error class. The other mailboxes still run; the claim is marked `failed`, so a later tick in the same Berlin hour retries it and one after the hour leaves it. |
 | `mail_watch_delivery_failed` | Sending one summary failed for a reason other than a 403; carries the label and the error class. The summary is not retried. |
 | `mail_watch_failed` | A mail watch tick failed outside one mailbox's run; carries the error class. |
@@ -441,7 +444,7 @@ With `config/departments.json` in place the bot writes the private and the group
 
 ### Group
 
-1. Add the bot to the Superheroes group and make it an administrator with the rights of the reminder boards (pin messages and delete messages, see the reminders section). Telegram guarantees `getChatMember` answers about other people only to administrators, and the access check asks it about every asker. In every other group of the register the bot is an administrator with every right turned off.
+1. Add the bot to the Superheroes group and make it an administrator with the rights of the reminder boards (pin messages and delete messages, see the reminders section). Telegram guarantees `getChatMember` answers about other people only to administrators, and the access check asks it about every asker. In every other group of the register the bot is an administrator with every right turned off, except the members chat shared with the door, where only "Delete messages" is on (see the door section).
 2. Find the group's chat id (a negative number, `-100` followed by the number in a `https://t.me/c/<number>/...` link) and set it as `GROUP_CHAT_ID`.
 3. Check with a real message from an allowlisted person: a mention of the bot in a topic is answered in that topic as a reply; a message without a mention gets nothing; a press of Do it by another allowed person shows a short toast and changes nothing; a press by anyone else gets no toast and leaves no trace.
 
@@ -459,9 +462,9 @@ Environment variables (all in the server-side `.env`, see `.env.example`):
 
 There are no config files for the door.
 
-Required rights in the member chat: add RaisBobo as an administrator with only "Delete messages" turned on. Telegram sends `chat_member` updates (joins and leaves) only to an administrator, and the bot deletes welcomes, reminders, thanks lines and goodbyes. RaisBobo does not need to pin in the member chat. While the door is on, RaisBobo also asks Telegram for `chat_member` updates; the Superheroes group needs no extra right for it.
+Required rights in the member chat: add RaisBobo as an administrator with only "Delete messages" turned on. Telegram sends `chat_member` updates (joins and leaves) only to an administrator, and the bot deletes welcomes, reminders, thanks lines and goodbyes. This holds even when the chat is a `members` group of the register: only "Delete messages" stays on. RaisBobo does not need to pin in the member chat. While the door is on, RaisBobo also asks Telegram for `chat_member` updates; the Superheroes group needs no extra right for it.
 
-Behaviour to expect: in the member chat RaisBobo does the door work. When the register lists that chat as a `members` group, addressed text there (a mention or a reply to RaisBobo) is answered by the member tier; otherwise it takes no questions there. In a group that is neither chat it posts one "wrong door" line and leaves; a channel gets nothing. `/pending` works in a private chat for current administrators of the member chat; `/start` stays RaisBobo's own.
+Behaviour to expect: in the member chat RaisBobo does the door work. When the register lists that chat as a `members` group, addressed text there (a mention, or a reply to RaisBobo's own answer) is answered by the member tier; a reply to a door message is not a question, and the ids of RaisBobo's answers are kept in memory, so after a restart only a mention works for older answers; otherwise it takes no questions there. In a group that is neither chat it posts one "wrong door" line and leaves; a channel gets nothing. `/pending` works in a private chat for current administrators of the member chat; `/start` stays RaisBobo's own.
 
 Cutover order (never both bots at once). Do the environment first: while `MEMBER_GROUP_CHAT_ID` is unset, RaisBobo treats the member chat as an unknown group and leaves it silently.
 

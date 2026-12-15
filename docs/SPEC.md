@@ -228,25 +228,23 @@ is an ordinary question, a member's too.
   With a current question of 1,000 tokens, a static part of 800 tokens, F tokens
   of member fact sheet (at most 5,000, from the 20,000 character cap) and 2 tool
   rounds, at the same 4 characters per token and the same Haiku rates, the first
-  call has 10,200 + F input tokens. A round can return several tool results:
-  `MAX_MEMBER_TOOL_ROUNDS` (2, in `src/assistant.ts`) caps the rounds, not the
-  tool calls inside one, so the bound on a round is the 400 `max_tokens` of the
-  response that requests them. At about 25 tokens for the smallest tool request,
-  that response holds at most 16 requests, and the round then adds up to 400
-  tokens of requests plus 16 results of 2,000 tokens (the estimate above; the
-  largest real result, 6,000 characters of page text, is about 1,500 tokens
-  before its small envelope), 32,400 tokens in all. The input per call is then
-  10,200 + F, then 10,200 + F + 32,400 = 42,600 + F, then 42,600 + F + 32,400 =
-  75,000 + F. Total input is 127,800 + 3F and total output is at most 1,200
-  tokens. At F = 0 that is 127,800 input tokens, 0.01278 + 0.00060 = USD 0.01338
-  a request and about USD 441.5 a month at 33,000 requests; the member pool is
-  used up after about 2,242 requests. At F = 5,000 it is 142,800 input tokens,
-  USD 0.01488 a request and about USD 491.0 a month; the pool is then used up
-  after about 2,016 requests. The largest call, the third at F = 5,000, has
-  80,000 input tokens, so no call exceeds 100,000 input tokens and the
-  long-input price tier does not apply. The single tool result of 2,000 tokens
-  per round, the typical scenario's assumption, gives the lower figures of 36,900
-  + 3F input tokens, USD 141.6 a month at F = 0 and USD 191.1 at F = 5,000.
+  call has 10,200 + F input tokens. A round runs at most 3 tool calls
+  (`MAX_MEMBER_TOOLS_PER_ROUND`, with `MAX_MEMBER_TOOL_ROUNDS` = 2, both in
+  `src/assistant.ts`); further tool requests in the same response get a short
+  limit notice instead of a dispatch. A round then adds at most 400 tokens of
+  requests (the `max_tokens` of the requesting response) plus 3 results of
+  2,000 tokens (the estimate above; the largest real result, 6,000 characters of
+  page text, is about 1,500 tokens before its small envelope), 6,400 tokens in
+  all. The input per call is then 10,200 + F, then 10,200 + F + 6,400 =
+  16,600 + F, then 16,600 + F + 6,400 = 23,000 + F. Total input is 49,800 + 3F
+  and total output is at most 1,200 tokens. At F = 0 that is 49,800 input
+  tokens, 0.00498 + 0.00060 = USD 0.00558 a request and about USD 184.1 a month
+  at 33,000 requests; the member pool is used up after about 5,376 requests. At
+  F = 5,000 it is 64,800 input tokens, 0.00648 + 0.00060 = USD 0.00708 a request
+  and about USD 233.6 a month; the pool is then used up after about 4,237
+  requests. The largest call, the third at F = 5,000, has 28,000 input tokens,
+  so no call exceeds 100,000 input tokens and the long-input price tier does
+  not apply.
   Nothing here is a measurement.
 - The member pool (`MEMBER_MONTHLY_BUDGET_USD`, default 30, at most 30) caps
   member spend at USD 30 whatever the load, so under these scenarios the pool,
@@ -852,6 +850,8 @@ off, every interpolated value escaped. RaisBobo's own answers stay plain text.
   `job_runs` row `reminders:<date>` is the guard: claimed once, retried only
   after a failed run, finished for good. A run with failures is not retried for
   10 minutes. Missed days are not back-filled.
+- With the access register, the run skips every person who fails the exec rule in
+  the reminders chat: no Linear read, no stored state, counted as `withheld`.
 - Eligible tasks: assigned to the person, with a due date, not completed,
   canceled, trashed or archived, not in the `DONE_STATE_NAME` state (default
   `In Review`, by name, ignoring case) and not muted. Kinds: `BEFORE` (3 days
@@ -894,7 +894,7 @@ silently (seeding, also for a person added later). While paused nothing is
 announced and nothing is forgotten. Tasks that left the person are forgotten,
 so a returning task is new again. Tasks already in the done state or closed are
 marked seen silently. Between 22:00 and 08:00 Berlin the notices are held and
-go out at the first poll after 08:00. Sending is claim-then-send, a 403 is not
+go out at the first poll after 08:00. With the access register, a person who fails the exec rule in the reminders chat is skipped and counted as `withheld`. Sending is claim-then-send, a 403 is not
 retried, any other failure releases the claim. The message has the same four
 buttons.
 

@@ -18,6 +18,9 @@ import type { ExecToolContext, MemberToolContext, ToolContext, ToolRunner } from
 export const MAX_TOOL_ROUNDS = 6;
 /** Tool rounds of one member answer: at most three model calls per counted request. */
 export const MAX_MEMBER_TOOL_ROUNDS = 2;
+/** Tool calls dispatched per round of a member answer; further calls of the same response get a limit notice. */
+export const MAX_MEMBER_TOOLS_PER_ROUND = 3;
+export const TOOL_LIMIT_NOTICE = 'Tool limit reached for this round; the call was not run.';
 export const RATE_LIMIT_PER_HOUR = 30;
 export const MAX_MESSAGE_CHARS = 4000;
 /** A message longer than this goes to the strong model. */
@@ -161,6 +164,8 @@ interface Turn {
   /** Offered tools; an empty list sends none. */
   tools: Anthropic.Tool[];
   maxRounds: number;
+  /** Tool calls run per round; the rest of a response's calls are answered without dispatch. */
+  maxCallsPerRound?: number;
   context: ToolContext;
   /** The access rule of this tier, checked again before every model call and every tool dispatch. */
   stillServed: () => Promise<boolean>;
@@ -262,6 +267,7 @@ export class Assistant {
       system: memberSystem,
       tools: this.options.memberTools ?? [],
       maxRounds: MAX_MEMBER_TOOL_ROUNDS,
+      maxCallsPerRound: MAX_MEMBER_TOOLS_PER_ROUND,
       context: question.context,
       stillServed: async () => (await this.options.access.tier(userId)).kind !== 'none',
       typing: question.typing,
@@ -397,7 +403,11 @@ export class Assistant {
     proposals: string[],
   ): Promise<Anthropic.ToolResultBlockParam[] | null> {
     const results: Anthropic.ToolResultBlockParam[] = [];
-    for (const call of calls) {
+    for (const [index, call] of calls.entries()) {
+      if (turn.maxCallsPerRound !== undefined && index >= turn.maxCallsPerRound) {
+        results.push({ type: 'tool_result', tool_use_id: call.id, content: TOOL_LIMIT_NOTICE, is_error: true });
+        continue;
+      }
       if (!(await turn.stillServed())) return null;
       const outcome = await this.options.tools.run(call.name, call.input, turn.context);
       if (outcome.proposed) proposals.push(outcome.proposed);

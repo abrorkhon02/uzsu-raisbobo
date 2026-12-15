@@ -1,5 +1,6 @@
 import { afterAll, describe, expect, it } from 'vitest';
 import type { AccessRegister } from '../../src/accessRegister';
+import { TOOL_LIMIT_NOTICE } from '../../src/assistant';
 import { line } from '../../src/copy';
 import { KnowledgeIndex } from '../../src/knowledge/index';
 import { MEMBER_TOOL_REFUSAL } from '../../src/tools/runner';
@@ -63,6 +64,26 @@ describe('member tool boundary (invariant 2)', () => {
     expect(client.searches).toEqual([]);
     expect(client.fetchCalls).toEqual([]);
     expect(h.tg.textsTo(TG.member.id)).toEqual(['Nothing I can use.']);
+  });
+
+  it('runs at most three tool calls of one response and answers the rest with a limit notice', async () => {
+    const h = await memberHarness();
+    h.model.script(
+      tools(
+        { name: 'list_issues', input: {} },
+        { name: 'list_issues', input: {} },
+        { name: 'list_issues', input: {} },
+        { name: 'list_issues', input: {} },
+        { name: 'list_issues', input: {} },
+      ),
+      text('Done.'),
+    );
+
+    await h.send(privateText(TG.member, 'check five things'));
+
+    const results = h.model.toolResults(1);
+    expect(results.map((result) => result.content)).toEqual([REFUSED, REFUSED, REFUSED, TOOL_LIMIT_NOTICE, TOOL_LIMIT_NOTICE]);
+    expect(h.tg.textsTo(TG.member.id)).toEqual(['Done.']);
   });
 
   it('sends the default model, max_tokens 400 and no tools while Notion is off', async () => {

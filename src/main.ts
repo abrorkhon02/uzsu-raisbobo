@@ -35,7 +35,7 @@ const SWEEP_MS = 60 * 1000;
 
 async function main(): Promise<void> {
   const env = parseEnv(process.env);
-  const { people, knowledge, memberKnowledge, accessRegister, register, mailboxes, applicationRoutes } = loadRuntimeConfig(env, process.env);
+  const { people, knowledge, memberKnowledge, register, mailboxes, applicationRoutes } = loadRuntimeConfig(env, process.env);
   const logger = createLogger(env.LOG_LEVEL);
   // A missing routes file turns application alerts off; a malformed one stops the start
   // (checked in loadRuntimeConfig, where every team lead must be an exec with the register).
