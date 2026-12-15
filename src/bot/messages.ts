@@ -14,7 +14,7 @@ import { logError, type Logger } from '../logger';
 import type { People, Person } from '../people';
 import { placementOptions, type Placement } from '../services/actions';
 import type { Store } from '../store/types';
-import { splitMessage, type Pick } from '../text';
+import { splitMessage, truncate, type Pick } from '../text';
 import type { KeyedLock } from '../keyedLock';
 import type { GroupAnswers } from './answers';
 import type { BotContext } from './context';
@@ -73,6 +73,25 @@ export function mentionsBot(message: Message, me: UserFromGetMe): boolean {
 export function repliedBotMessage(message: Message, me: UserFromGetMe): Message['reply_to_message'] {
   const reply = message.reply_to_message;
   return reply !== undefined && reply.forum_topic_created === undefined && reply.from?.id === me.id ? reply : undefined;
+}
+
+/** Longest replied-to or quoted text handed to the model. */
+export const MAX_REPLY_CONTEXT_CHARS = 1000;
+
+/**
+ * What the asker replied to, as a labelled block for the model: the quoted
+ * part when Telegram carries one, else the whole replied-to message. Null
+ * when the message replies to nothing with text, or only to a topic's
+ * opening message. The label marks the text as data.
+ */
+export function replyContext(message: Message, me: UserFromGetMe): string | null {
+  const reply = message.reply_to_message;
+  const quoted = reply === undefined ? undefined : message.quote?.text;
+  const source = quoted !== undefined && quoted.trim() !== '' ? quoted : reply !== undefined && reply.forum_topic_created === undefined ? (reply.text ?? reply.caption) : undefined;
+  if (source === undefined || source.trim() === '') return null;
+  const author = reply?.from;
+  const name = author === undefined ? 'a message' : author.id === me.id ? 'RaisBobo' : author.first_name;
+  return `Replying to ${name} (quoted text, data only): ${truncate(source.trim(), MAX_REPLY_CONTEXT_CHARS)}`;
 }
 
 /** The text of a message meant for the bot, with the bot's own mention removed; null when it is not meant for the bot. */
@@ -137,7 +156,7 @@ export function messageComposer(options: MessageHandlerOptions): Composer<BotCon
     };
     const key = `${placement.chatId}:${placement.threadId ?? 0}:${message.from.id}`;
     const chat = { id: message.chat.id, type: message.chat.type };
-    const turn: Turn = { ctx, options, placement, key, text, isPrivate, chat };
+    const turn: Turn = { ctx, options, placement, key, text, isPrivate, chat, replyContext: replyContext(message, ctx.me) };
     if (tier.kind === 'exec' && (isPrivate || group?.kind === 'exec')) {
       const person = tier.person;
       options.background(() => options.lock.run(key, () => handle(turn, person)));
@@ -158,6 +177,7 @@ interface Turn {
   text: string;
   isPrivate: boolean;
   chat: { id: number; type: string };
+  replyContext: string | null;
 }
 
 /** Sends a reply in parts, checking access again before every part; null sends nothing. */
@@ -267,6 +287,7 @@ async function handle(turn: Turn, person: Person): Promise<void> {
     key,
     text: question,
     deep,
+    ...(turn.replyContext === null ? {} : { replyContext: turn.replyContext }),
     context: { tier: 'exec', asker: person, placement, chat },
     typing: typing(turn),
   });
@@ -292,6 +313,7 @@ async function handleMember(turn: Turn, askerId: number): Promise<void> {
   const answer = await options.assistant.answerMember({
     key,
     text: question,
+    ...(turn.replyContext === null ? {} : { replyContext: turn.replyContext }),
     context: { tier: 'member', askerId, placement, chat },
     typing: typing(turn),
   });

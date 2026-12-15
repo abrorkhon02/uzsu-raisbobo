@@ -161,6 +161,7 @@ export function createApp(options: AppOptions): App {
       mailboxes: options.mailboxes ?? null,
     });
   const access = new Access({ api: bot.api, people: options.people, register, clock, logger });
+  let noteCard: (key: string, line: string) => void = () => undefined;
   const actions = new ActionService({
     store: options.store,
     linear: options.linear,
@@ -168,6 +169,7 @@ export function createApp(options: AppOptions): App {
     access,
     clock,
     logger,
+    onCardEnded: (key, line) => noteCard(key, line),
     ...(options.newId ? { newId: options.newId } : {}),
   });
   const mailboxes = options.mailboxes ?? [];
@@ -211,6 +213,7 @@ export function createApp(options: AppOptions): App {
     memberTools: memberToolList(notion),
     labelSources: options.knowledgeIndex?.multiWorkspace === true,
   });
+  noteCard = (key, line) => assistant.noteCard(key, line);
 
   // Answers and Linear changes run outside the update loop, so one slow
   // call does not hold up other people's messages and button presses.
