@@ -78,6 +78,12 @@ export class HttpNotionClient implements NotionClient {
     await this.listChildren(id);
   }
 
+  async workspaceName(): Promise<string> {
+    const answer = await this.request('/users/me', { method: 'GET' });
+    const bot = asRecord(answer.bot);
+    return typeof bot?.workspace_name === 'string' ? bot.workspace_name : '';
+  }
+
   /** The blocks below `blockId`, whose own depth is `depth`, with children up to the limit. */
   private async children(blockId: string, depth: number): Promise<NotionBlockNode[]> {
     const nodes: NotionBlockNode[] = [];

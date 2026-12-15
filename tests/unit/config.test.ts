@@ -380,3 +380,52 @@ describe('Notion knowledge', () => {
     expect(env.NOTION_SYNC_HOUR).toBe(3);
   });
 });
+
+describe('Notion workspaces', () => {
+  const de = 'ntn_not_a_real_germany_token_00';
+  const uk = 'ntn_not_a_real_uk_token_0000000';
+
+  it('has none without a token, so every Notion feature stays off', () => {
+    expect(parseEnv(VALID).notionWorkspaces).toEqual([]);
+  });
+
+  it('reads the Germany token alone', () => {
+    expect(parseEnv({ ...VALID, NOTION_TOKEN_DE: de }).notionWorkspaces).toEqual([{ workspace: 'DE', token: de }]);
+  });
+
+  it('reads the UK token alone', () => {
+    expect(parseEnv({ ...VALID, NOTION_TOKEN_UK: uk }).notionWorkspaces).toEqual([{ workspace: 'UK', token: uk }]);
+  });
+
+  it('reads both, Germany first', () => {
+    expect(parseEnv({ ...VALID, NOTION_TOKEN_UK: uk, NOTION_TOKEN_DE: de }).notionWorkspaces).toEqual([
+      { workspace: 'DE', token: de },
+      { workspace: 'UK', token: uk },
+    ]);
+  });
+
+  it('reads the legacy NOTION_TOKEN as Germany, and keeps UK next to it', () => {
+    expect(parseEnv({ ...VALID, NOTION_TOKEN: de }).notionWorkspaces).toEqual([{ workspace: 'DE', token: de }]);
+    expect(parseEnv({ ...VALID, NOTION_TOKEN: de, NOTION_TOKEN_UK: uk }).notionWorkspaces.map((entry) => entry.workspace)).toEqual(['DE', 'UK']);
+  });
+
+  it('refuses the legacy token together with NOTION_TOKEN_DE, naming both variables and no value', () => {
+    let message = '';
+    try {
+      parseEnv({ ...VALID, NOTION_TOKEN: de, NOTION_TOKEN_DE: uk });
+    } catch (error) {
+      expect(error).toBeInstanceOf(ConfigError);
+      message = (error as Error).message;
+    }
+    expect(message).toContain('NOTION_TOKEN');
+    expect(message).toContain('NOTION_TOKEN_DE');
+    expect(message).not.toContain(de);
+    expect(message).not.toContain(uk);
+  });
+
+  it('names the rule and never the value of a bad UK token', () => {
+    const bad = 'not a token with spaces';
+    expect(() => parseEnv({ ...VALID, NOTION_TOKEN_UK: bad })).toThrow(/NOTION_TOKEN_UK: must be a Notion token without spaces/);
+    expect(() => parseEnv({ ...VALID, NOTION_TOKEN_UK: bad })).not.toThrow(bad);
+  });
+});

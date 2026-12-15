@@ -269,7 +269,7 @@ export const KNOWLEDGE_TOOLS: Anthropic.Tool[] = [
   {
     name: 'search_knowledge',
     description:
-      'Search the UzSU Germany Notion pages for how UzSU works, who handles what, and official processes. Returns up to 5 pages with the page link and an excerpt. Call this before answering a question about UzSU.',
+      'Search the UzSU Notion pages of UzSU Germany and UzSU UK for how UzSU works, who handles what, and official processes. Returns up to 5 pages with the workspace (DE or UK), the page link and an excerpt. Call this before answering a question about UzSU.',
     input_schema: {
       type: 'object',
       properties: {
@@ -286,7 +286,7 @@ export const KNOWLEDGE_TOOLS: Anthropic.Tool[] = [
   {
     name: 'get_knowledge_page',
     description:
-      'One stored UzSU Notion page by id, with its link and text cut to 6000 characters. Call this when a search result is not enough to answer.',
+      'One stored UzSU Notion page by id, with its workspace (DE or UK), its link and text cut to 6000 characters. Call this when a search result is not enough to answer.',
     input_schema: {
       type: 'object',
       properties: {

@@ -113,7 +113,7 @@ describe('member knowledge: published pages only', () => {
   const indexed = (): KnowledgeIndex => {
     const built = new KnowledgeIndex();
     built.load(PAGES);
-    built.applyListing(PAGES.map((page) => ({ id: page.id, publicUrl: page.publicUrl })));
+    built.applyListing('DE', PAGES.map((page) => ({ id: page.id, publicUrl: page.publicUrl })));
     return built;
   };
   const lastResults = (h: Harness) => h.model.toolResults(h.model.requests.length - 1).map((block) => ({ content: JSON.parse(block.content as string) as unknown, isError: block.is_error === true }));
@@ -123,7 +123,7 @@ describe('member knowledge: published pages only', () => {
     h.model.script(tool('search_knowledge', { query: 'hall' }), text('One page.'));
     await h.send(privateText(TG.member, 'what about the hall?'));
     expect(lastResults(h)).toEqual([
-      { content: { results: [{ id: 'page-open', title: 'Hall booking', url: 'https://uzsu.notion.site/page-open', excerpt: PAGES[0]!.text }] }, isError: false },
+      { content: { results: [{ id: 'page-open', workspace: 'DE', title: 'Hall booking', url: 'https://uzsu.notion.site/page-open', excerpt: PAGES[0]!.text }] }, isError: false },
     ]);
 
     h.model.script(tool('search_knowledge', { query: 'hall' }), text('Two pages.'));
@@ -149,7 +149,7 @@ describe('member knowledge: published pages only', () => {
     const [closed, missing, open] = lastResults(h);
     expect(closed).toEqual({ content: { error: 'no knowledge page with that id; call search_knowledge to find pages' }, isError: true });
     expect(closed).toEqual(missing);
-    expect(open).toEqual({ content: { title: 'Hall booking', url: 'https://uzsu.notion.site/page-open', text: PAGES[0]!.text, truncated: false }, isError: false });
+    expect(open).toEqual({ content: { workspace: 'DE', title: 'Hall booking', url: 'https://uzsu.notion.site/page-open', text: PAGES[0]!.text, truncated: false }, isError: false });
 
     h.model.script(
       tools({ name: 'get_knowledge_page', input: { id: 'page-closed' } }, { name: 'get_knowledge_page', input: { id: 'page-open' } }),
@@ -157,8 +157,8 @@ describe('member knowledge: published pages only', () => {
     );
     await h.send(privateText(TG.amina, 'the budget page'));
     expect(lastResults(h)).toEqual([
-      { content: { title: 'Hall budget', url: 'https://www.notion.so/page-closed', text: PAGES[1]!.text, truncated: false }, isError: false },
-      { content: { title: 'Hall booking', url: 'https://www.notion.so/page-open', text: PAGES[0]!.text, truncated: false }, isError: false },
+      { content: { workspace: 'DE', title: 'Hall budget', url: 'https://www.notion.so/page-closed', text: PAGES[1]!.text, truncated: false }, isError: false },
+      { content: { workspace: 'DE', title: 'Hall booking', url: 'https://www.notion.so/page-open', text: PAGES[0]!.text, truncated: false }, isError: false },
     ]);
   });
 
@@ -192,7 +192,7 @@ describe('member knowledge: published pages only', () => {
   it('hides a page from a member, by search and by id, while the listing carries a link the stored row does not', async () => {
     const built = new KnowledgeIndex();
     built.load(PAGES);
-    built.applyListing([
+    built.applyListing('DE', [
       { id: 'page-open', publicUrl: 'https://uzsu.notion.site/page-open-moved' },
       { id: 'page-closed', publicUrl: null },
     ]);
@@ -204,10 +204,10 @@ describe('member knowledge: published pages only', () => {
     built.load([{ ...PAGES[0]!, publicUrl: 'https://uzsu.notion.site/page-open-moved' }, PAGES[1]!]);
     const { search, reads } = await memberReads(h);
     expect(search).toEqual([
-      { content: { results: [{ id: 'page-open', title: 'Hall booking', url: 'https://uzsu.notion.site/page-open-moved', excerpt: PAGES[0]!.text }] }, isError: false },
+      { content: { results: [{ id: 'page-open', workspace: 'DE', title: 'Hall booking', url: 'https://uzsu.notion.site/page-open-moved', excerpt: PAGES[0]!.text }] }, isError: false },
     ]);
     expect(reads).toEqual([
-      { content: { title: 'Hall booking', url: 'https://uzsu.notion.site/page-open-moved', text: PAGES[0]!.text, truncated: false }, isError: false },
+      { content: { workspace: 'DE', title: 'Hall booking', url: 'https://uzsu.notion.site/page-open-moved', text: PAGES[0]!.text, truncated: false }, isError: false },
       NOT_FOUND,
     ]);
   });

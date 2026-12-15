@@ -5,7 +5,7 @@ import { createLogger } from '../../src/logger';
 import { KNOWLEDGE_SYNC_INTERVAL_MS, runKnowledgeTick, syncKnowledge } from '../../src/notion/sync';
 import { NotionError, type NotionPageSummary } from '../../src/notion/types';
 import { scheduleEvery } from '../../src/scheduler';
-import type { KnowledgePage } from '../../src/store/types';
+import type { KnowledgePage, KnowledgeWorkspace } from '../../src/store/types';
 import { FakeNotion, knowledgePage, notionPage, publicLink } from '../helpers/fakeNotion';
 import { MemoryStore } from '../helpers/memoryStore';
 
@@ -29,7 +29,7 @@ function setup(now = AT_HOUR) {
   const notion = new FakeNotion();
   const state = { now };
   const index = new KnowledgeIndex();
-  const options = { store, notion, clock: () => state.now, logger, index };
+  const options = { workspace: 'DE' as const, store, notion, clock: () => state.now, logger, index };
   return { store, notion, state, index, logs, options };
 }
 
@@ -294,7 +294,7 @@ describe('V2 and V4: a page is member-visible only while its stored link equals 
     expect(await storedLinks(store)).toEqual([['p1', publicLink('p1')]]);
     expect(index.page('p1', 'public')).toBeNull();
     expect(index.search('budget', 'public')).toEqual([]);
-    expect(store.jobRuns.get('knowledge:2026-11-09')?.status).toBe('failed');
+    expect(store.jobRuns.get('knowledge:DE:2026-11-09')?.status).toBe('failed');
 
     writes.fail = false;
     state.now = new Date('2026-11-09T03:00:00.000Z');
@@ -357,8 +357,10 @@ describe('V2 and V4: a page is member-visible only while its stored link equals 
       ['p2', publicLink('p2')],
       ['p3', publicLink('p3')],
     ]);
-    expect(index.search('budget', 'public').map((hit) => hit.id)).toEqual(['p2']);
+    // The refused pages (p1, p2) are forgotten before the run throws; p3 is left out of the listing.
+    expect(index.search('budget', 'public').map((hit) => hit.id)).toEqual([]);
     expect(index.page('p1', 'public')).toBeNull();
+    expect(index.page('p2', 'public')).toBeNull();
     expect(index.page('p3', 'public')).toBeNull();
     expect(index.page('p1', 'all')?.text).toBe('The budget is approved.');
     expect(index.page('p3', 'all')?.text).toBe('The budget memo.');
@@ -385,7 +387,7 @@ describe('V2 and V4: a page is member-visible only while its stored link equals 
 
     expect(await runKnowledgeTick({ ...options, hour: 3 })).toBe(false);
 
-    expect(store.jobRuns.get('knowledge:2026-11-09')?.status).toBe('failed');
+    expect(store.jobRuns.get('knowledge:DE:2026-11-09')?.status).toBe('failed');
     expect((await MemoryStore.prototype.listKnowledgePages.call(store)).find((page) => page.id === 'p1')).toMatchObject({
       text: 'The budget is approved.',
       publicUrl: publicLink('p1'),
@@ -397,7 +399,7 @@ describe('V2 and V4: a page is member-visible only while its stored link equals 
     state.now = new Date('2026-11-09T03:00:00.000Z');
     expect(await runKnowledgeTick({ ...options, hour: 3 })).toBe(true);
 
-    expect(store.jobRuns.get('knowledge:2026-11-09')?.status).toBe('finished');
+    expect(store.jobRuns.get('knowledge:DE:2026-11-09')?.status).toBe('finished');
     expect(index.page('p1', 'public')).toMatchObject({ text: 'The budget is revised.', publicUrl: LINK_B });
   });
 
@@ -521,7 +523,7 @@ describe('V5: the stored links converge on the listing', () => {
       writes.fail && page.id === 'p1' && page.publicUrl === null ? Promise.reject(new Error('write failed')) : MemoryStore.prototype.upsertKnowledgePage.call(store, page);
     notion.pages = [notionPage('p1', '2026-11-01T10:00:00.000Z', 'Budget', false)];
     expect(await runKnowledgeTick({ ...options, hour: 3 })).toBe(false);
-    expect(store.jobRuns.get('knowledge:2026-11-09')?.status).toBe('failed');
+    expect(store.jobRuns.get('knowledge:DE:2026-11-09')?.status).toBe('failed');
     expect(await storedLinks(store)).toEqual([['p1', publicLink('p1')]]);
 
     index.load(await store.listKnowledgePages());
@@ -531,7 +533,7 @@ describe('V5: the stored links converge on the listing', () => {
     writes.fail = false;
     state.now = new Date('2026-11-09T03:00:00.000Z');
     expect(await runKnowledgeTick({ ...options, hour: 3 })).toBe(true);
-    expect(store.jobRuns.get('knowledge:2026-11-09')?.status).toBe('finished');
+    expect(store.jobRuns.get('knowledge:DE:2026-11-09')?.status).toBe('finished');
     expect(await storedLinks(store)).toEqual([['p1', null]]);
     expect(index.page('p1', 'public')).toBeNull();
 
@@ -590,7 +592,7 @@ describe('the daily knowledge sync job', () => {
 
     expect(notion.reads).toEqual([]);
     expect(listings.count).toBe(0);
-    expect(store.jobRuns.has('knowledge:2026-11-09')).toBe(false);
+    expect(store.jobRuns.has('knowledge:DE:2026-11-09')).toBe(false);
   });
 
   it('claims one run per Berlin date', async () => {
@@ -598,7 +600,7 @@ describe('the daily knowledge sync job', () => {
     notion.pages = [notionPage('p1', '2026-11-01T10:00:00.000Z')];
 
     expect(await runKnowledgeTick({ ...options, hour: 3 })).toBe(true);
-    expect(store.jobRuns.get('knowledge:2026-11-08')).toBeDefined();
+    expect(store.jobRuns.get('knowledge:DE:2026-11-08')).toBeDefined();
 
     state.now = new Date('2026-11-08T15:00:00.000Z');
     expect(await runKnowledgeTick({ ...options, hour: 3 })).toBe(false);
@@ -616,7 +618,7 @@ describe('the daily knowledge sync job', () => {
     expect(await runKnowledgeTick({ ...options, hour: 3 })).toBe(false);
     expect((await store.listKnowledgePages()).map((page) => page.id)).toEqual(['p1']);
     expect(notion.probes).toEqual(['p1']);
-    expect(store.jobRuns.get('knowledge:2026-11-08')?.status).toBe('failed');
+    expect(store.jobRuns.get('knowledge:DE:2026-11-08')?.status).toBe('failed');
     expect(logs.join('')).toContain('"event":"knowledge_sync_empty"');
   });
 
@@ -633,7 +635,7 @@ describe('the daily knowledge sync job', () => {
 
     expect(await store.listKnowledgePages()).toEqual([]);
     expect(index.size).toBe(0);
-    expect(store.jobRuns.get('knowledge:2026-11-09')?.status).toBe('finished');
+    expect(store.jobRuns.get('knowledge:DE:2026-11-09')?.status).toBe('finished');
   });
 
   it('fails the claim when listing fails, so the next tick retries it', async () => {
@@ -641,12 +643,12 @@ describe('the daily knowledge sync job', () => {
     notion.listError = new Error('notion down');
 
     expect(await runKnowledgeTick({ ...options, hour: 3 })).toBe(false);
-    expect(store.jobRuns.get('knowledge:2026-11-08')?.status).toBe('failed');
+    expect(store.jobRuns.get('knowledge:DE:2026-11-08')?.status).toBe('failed');
 
     notion.listError = null;
     notion.pages = [notionPage('p1', '2026-11-01T10:00:00.000Z')];
     expect(await runKnowledgeTick({ ...options, hour: 3 })).toBe(true);
-    expect(store.jobRuns.get('knowledge:2026-11-08')?.status).toBe('finished');
+    expect(store.jobRuns.get('knowledge:DE:2026-11-08')?.status).toBe('finished');
   });
 
   it('drops a deleted page from the search index before the run finishes', async () => {
@@ -675,9 +677,9 @@ async function restartedOverThree() {
     writes.push(`upsert ${page.id}`);
     return MemoryStore.prototype.upsertKnowledgePage.call(store, page);
   };
-  store.deleteKnowledgePages = (ids: readonly string[]) => {
+  store.deleteKnowledgePages = (workspace: KnowledgeWorkspace, ids: readonly string[]) => {
     writes.push(`delete ${ids.join(',')}`);
-    return MemoryStore.prototype.deleteKnowledgePages.call(store, ids);
+    return MemoryStore.prototype.deleteKnowledgePages.call(store, workspace, ids);
   };
   store.claimJobRun = (key: string, at: Date) => {
     writes.push(`claim ${key}`);
@@ -708,7 +710,7 @@ describe('the first ticks after a restart, while no listing is applied', () => {
     expect(await runKnowledgeTick({ ...options, hour: 3 })).toBe(true);
 
     expect(notion.reads).toEqual(['p1']);
-    expect(store.jobRuns.get('knowledge:2026-11-08')?.status).toBe('finished');
+    expect(store.jobRuns.get('knowledge:DE:2026-11-08')?.status).toBe('finished');
     expect(index.search('budget', 'public').map((hit) => hit.id)).toEqual(['p1']);
 
     const listings = countListings(notion);
@@ -724,13 +726,13 @@ describe('the first ticks after a restart, while no listing is applied', () => {
     notion.listError = new Error('notion down');
 
     expect(await runKnowledgeTick({ ...options, hour: 3 })).toBe(false);
-    expect(store.jobRuns.get('knowledge:2026-11-08')?.status).toBe('failed');
-    expect(index.hasListing()).toBe(false);
+    expect(store.jobRuns.get('knowledge:DE:2026-11-08')?.status).toBe('failed');
+    expect(index.hasListing('DE')).toBe(false);
 
     notion.listError = null;
     notion.pages = [notionPage('p1', '2026-11-01T10:00:00.000Z', 'Budget', true)];
     expect(await runKnowledgeTick({ ...options, hour: 3 })).toBe(true);
-    expect(store.jobRuns.get('knowledge:2026-11-08')?.status).toBe('finished');
+    expect(store.jobRuns.get('knowledge:DE:2026-11-08')?.status).toBe('finished');
     expect(index.search('budget', 'public').map((hit) => hit.id)).toEqual(['p1']);
   });
 
@@ -749,8 +751,8 @@ describe('the first ticks after a restart, while no listing is applied', () => {
     expect(notion.reads).toEqual([]);
     expect(notion.probes).toEqual([]);
     expect(writes).toEqual([]);
-    expect(store.jobRuns.has('knowledge:2026-11-09')).toBe(false);
-    expect(logs.join('')).toContain('"event":"knowledge_startup_listing","listed":2,"applied":true');
+    expect(store.jobRuns.has('knowledge:DE:2026-11-09')).toBe(false);
+    expect(logs.join('')).toContain('"event":"knowledge_startup_listing","workspace":"DE","listed":2,"applied":true');
   });
 
   it('lists nothing on a tick once a listing is applied', async () => {
@@ -770,12 +772,12 @@ describe('the first ticks after a restart, while no listing is applied', () => {
     notion.pages = [];
 
     expect(await runKnowledgeTick({ ...startup, hour: 4 })).toBe(false);
-    expect(restarted.hasListing()).toBe(false);
+    expect(restarted.hasListing('DE')).toBe(false);
     expect(restarted.search('budget', 'public')).toEqual([]);
     expect(restarted.search('budget', 'all')).toHaveLength(3);
     expect(notion.probes).toEqual([]);
     expect(writes).toEqual([]);
-    expect(logs.join('')).toContain('"event":"knowledge_startup_listing","listed":0,"applied":false');
+    expect(logs.join('')).toContain('"event":"knowledge_startup_listing","workspace":"DE","listed":0,"applied":false');
 
     notion.pages = [notionPage('p3', '2026-11-01T10:00:00.000Z', 'Budget memo', true)];
     expect(await runKnowledgeTick({ ...startup, hour: 4 })).toBe(false);
@@ -790,11 +792,11 @@ describe('the first ticks after a restart, while no listing is applied', () => {
     expect(await runKnowledgeTick({ ...startup, hour: 4 })).toBe(false);
 
     expect(logs.join('')).toContain('knowledge_startup_listing_failed');
-    expect(restarted.hasListing()).toBe(false);
+    expect(restarted.hasListing('DE')).toBe(false);
     expect(restarted.search('budget', 'public')).toEqual([]);
     expect(restarted.search('budget', 'all')).toHaveLength(3);
     expect(writes).toEqual([]);
-    expect(store.jobRuns.has('knowledge:2026-11-09')).toBe(false);
+    expect(store.jobRuns.has('knowledge:DE:2026-11-09')).toBe(false);
   });
 
   it('logs a failed table read and goes on as over a filled table: one listing, no claim before the hour', async () => {
@@ -809,7 +811,7 @@ describe('the first ticks after a restart, while no listing is applied', () => {
     expect(restarted.search('budget', 'public').map((hit) => hit.id)).toEqual(['p1']);
     expect(notion.reads).toEqual([]);
     expect(writes).toEqual([]);
-    expect(store.jobRuns.has('knowledge:2026-11-09')).toBe(false);
+    expect(store.jobRuns.has('knowledge:DE:2026-11-09')).toBe(false);
   });
 });
 

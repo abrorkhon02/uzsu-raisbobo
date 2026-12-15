@@ -15,12 +15,18 @@ export class FakeNotion implements NotionClient {
   listError: Error | null = null;
   /** Ids whose root-children probe rejects with this exact error. */
   readonly probeErrors = new Map<string, Error>();
+  /** The workspace name the bot identity endpoint reports. */
+  workspace = 'Workspace';
   /** Every root-children probe, in order. */
   readonly probes: string[] = [];
 
   listPages(): Promise<NotionPageSummary[]> {
     if (this.listError) return Promise.reject(this.listError);
     return Promise.resolve(this.pages.map((page) => ({ ...page })));
+  }
+
+  workspaceName(): Promise<string> {
+    return Promise.resolve(this.workspace);
   }
 
   probePage(id: string): Promise<void> {
@@ -57,6 +63,7 @@ export function notionPage(id: string, editedAt: string, title = `Page ${id}`, p
 /** A stored page, ready for a KnowledgeIndex. */
 export function knowledgePage(overrides: Partial<KnowledgePage> & { id: string }): KnowledgePage {
   return {
+    workspace: 'DE',
     title: `Page ${overrides.id}`,
     url: `https://www.notion.so/${overrides.id}`,
     text: '',

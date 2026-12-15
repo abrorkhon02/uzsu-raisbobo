@@ -1,7 +1,7 @@
 import { berlinDate, berlinHour, type Clock } from '../clock';
 import { logError, type Logger } from '../logger';
 import type { KnowledgeIndex } from '../knowledge/index';
-import type { KnowledgePage, Store } from '../store/types';
+import type { KnowledgePage, KnowledgeWorkspace, Store } from '../store/types';
 import { NotionError, type NotionClient } from './types';
 
 // Nightly read-only sync of the UzSU Notion pages into the bot's database.
@@ -11,9 +11,13 @@ import { NotionError, type NotionClient } from './types';
 /** How often the job checks whether today's sync is due. */
 export const KNOWLEDGE_SYNC_INTERVAL_MS = 10 * 60 * 1000;
 
-/** The claim key of one Berlin day's knowledge sync. */
-export function knowledgeJobKey(date: string): string {
-  return `knowledge:${date}`;
+/**
+ * The claim key of one Berlin day's knowledge sync of one workspace. Each
+ * workspace has its own key, so a failed UK run is retried without running
+ * the Germany sync again, and neither claim blocks the other.
+ */
+export function knowledgeJobKey(date: string, workspace: KnowledgeWorkspace): string {
+  return `knowledge:${workspace}:${date}`;
 }
 
 /** Numbers only: these go into the log line, never titles or text. */
@@ -28,6 +32,11 @@ export interface KnowledgeSyncCounts {
 }
 
 export interface KnowledgeSyncOptions {
+  /**
+   * The workspace this run syncs. Its listing, deletions and refused-page
+   * cleanup touch only the rows and the index listing of this workspace.
+   */
+  workspace: KnowledgeWorkspace;
   store: Store;
   notion: NotionClient;
   clock: Clock;
@@ -40,6 +49,12 @@ export interface KnowledgeSyncOptions {
    * the table after every run, failed runs included.
    */
   index: Pick<KnowledgeIndex, 'load' | 'applyListing' | 'applyFirstListing' | 'forget' | 'hasListing'>;
+}
+
+/** One workspace's client, as the tick takes it. */
+export interface KnowledgeSource {
+  workspace: KnowledgeWorkspace;
+  notion: NotionClient;
 }
 
 export interface KnowledgeTickOptions extends KnowledgeSyncOptions {
@@ -67,9 +82,10 @@ export interface KnowledgeTickOptions extends KnowledgeSyncOptions {
  * is retried.
  */
 export async function syncKnowledge(options: KnowledgeSyncOptions): Promise<KnowledgeSyncCounts> {
+  const { workspace } = options;
   const listed = await options.notion.listPages();
-  if (listed.length > 0) options.index.applyListing(listed);
-  const existing = new Map((await options.store.listKnowledgePages()).map((page) => [page.id, page]));
+  if (listed.length > 0) options.index.applyListing(workspace, listed);
+  const existing = await storedPages(options);
   if (listed.length === 0) return emptyListing(options, existing);
   const counts: KnowledgeSyncCounts = { listed: listed.length, read: 0, unchanged: 0, published: 0, deleted: 0, failed: 0 };
   const syncedAt = options.clock();
@@ -78,6 +94,7 @@ export async function syncKnowledge(options: KnowledgeSyncOptions): Promise<Know
   let attempted = 0;
   let linkWriteFailed = false;
   let pageWriteFailed = false;
+  let conflicts = 0;
   for (const page of listed) {
     seen.add(page.id);
     const stored = existing.get(page.id);
@@ -109,8 +126,9 @@ export async function syncKnowledge(options: KnowledgeSyncOptions): Promise<Know
       continue;
     }
     try {
-      await options.store.upsertKnowledgePage({
+      const written = await options.store.upsertKnowledgePage({
         id: page.id,
+        workspace,
         title: page.title,
         url: page.url,
         text,
@@ -118,7 +136,15 @@ export async function syncKnowledge(options: KnowledgeSyncOptions): Promise<Know
         syncedAt,
         publicUrl: page.publicUrl,
       });
-      counts.read += 1;
+      if (written) {
+        counts.read += 1;
+      } else {
+        // The id belongs to a stored row of the other workspace: it stays as it
+        // is, and the run fails so the claim is retried once that row is gone.
+        counts.failed += 1;
+        conflicts += 1;
+        pageWriteFailed = true;
+      }
     } catch (error) {
       // The old row stays; the listing keeps a relinked page hidden until the
       // stored row carries the listed link, and the run fails so it is retried.
@@ -129,8 +155,13 @@ export async function syncKnowledge(options: KnowledgeSyncOptions): Promise<Know
   }
   // One refused read could be a revoked page, but every read refused in one
   // run is far more likely a broken integration: delete nothing and fail.
+  if (conflicts > 0) {
+    options.logger.warn({ event: 'knowledge_sync_workspace_conflict', workspace, pages: conflicts }, 'pages belong to the other workspace');
+  }
   if (attempted > 0 && refused.length === attempted) {
-    options.logger.info({ event: 'knowledge_sync_all_refused', pages: refused.length }, 'every page read was refused');
+    // The refused pages stop being member-visible although no row is deleted.
+    options.index.forget(workspace, refused);
+    options.logger.info({ event: 'knowledge_sync_all_refused', workspace, pages: refused.length }, 'every page read was refused');
     throw new Error('knowledge_sync_all_refused');
   }
   try {
@@ -138,13 +169,13 @@ export async function syncKnowledge(options: KnowledgeSyncOptions): Promise<Know
       // Notion refuses these pages: the integration no longer sees them. The
       // index forgets them first, so neither a failed delete nor a failed
       // reload after it leaves them member-visible.
-      options.index.forget(refused);
-      await options.store.deleteKnowledgePages(refused);
+      options.index.forget(workspace, refused);
+      await options.store.deleteKnowledgePages(workspace, refused);
       counts.deleted += refused.length;
     }
     // The listing applied above already hides these pages from members.
     const removed = [...existing.keys()].filter((id) => !seen.has(id));
-    if (removed.length > 0) await options.store.deleteKnowledgePages(removed);
+    if (removed.length > 0) await options.store.deleteKnowledgePages(workspace, removed);
     counts.deleted += removed.length;
   } catch (error) {
     // A failed delete fails the run; after a failed page write the run still
@@ -153,11 +184,17 @@ export async function syncKnowledge(options: KnowledgeSyncOptions): Promise<Know
     logError(options.logger, error, 'knowledge_sync_delete_failed');
     throw new Error('knowledge_sync_page_write_failed');
   }
-  options.logger.info({ event: 'knowledge_sync', ...counts }, 'knowledge synced');
+  options.logger.info({ event: 'knowledge_sync', workspace, ...counts }, 'knowledge synced');
   // The index already follows the listing; a failed run retries the write.
   if (pageWriteFailed) throw new Error('knowledge_sync_page_write_failed');
   if (linkWriteFailed) throw new Error('knowledge_sync_link_write_failed');
   return counts;
+}
+
+/** The stored rows of this run's workspace only, by id. */
+async function storedPages(options: KnowledgeSyncOptions): Promise<Map<string, KnowledgePage>> {
+  const rows = await options.store.listKnowledgePages();
+  return new Map(rows.filter((page) => page.workspace === options.workspace).map((page) => [page.id, page]));
 }
 
 /**
@@ -171,7 +208,10 @@ async function writePublicUrl(
   counts: KnowledgeSyncCounts,
 ): Promise<boolean> {
   try {
-    await options.store.upsertKnowledgePage({ ...stored, publicUrl });
+    if (!(await options.store.upsertKnowledgePage({ ...stored, publicUrl }))) {
+      counts.failed += 1;
+      return false;
+    }
   } catch (error) {
     counts.failed += 1;
     logError(options.logger, error, 'knowledge_publish_write_failed');
@@ -196,25 +236,25 @@ async function emptyListing(
   const counts: KnowledgeSyncCounts = { listed: 0, read: 0, unchanged: 0, published: 0, deleted: 0, failed: 0 };
   const probeId = existing.keys().next().value;
   if (probeId === undefined) {
-    options.index.applyListing([]);
-    options.logger.info({ event: 'knowledge_sync', ...counts }, 'knowledge synced');
+    options.index.applyListing(options.workspace, []);
+    options.logger.info({ event: 'knowledge_sync', workspace: options.workspace, ...counts }, 'knowledge synced');
     return counts;
   }
   try {
     await options.notion.probePage(probeId);
   } catch (error) {
     if (isAccessWithdrawn(error)) {
-      options.index.applyListing([]);
+      options.index.applyListing(options.workspace, []);
       const ids = [...existing.keys()];
-      await options.store.deleteKnowledgePages(ids);
+      await options.store.deleteKnowledgePages(options.workspace, ids);
       counts.deleted = ids.length;
-      options.logger.info({ event: 'knowledge_sync', ...counts }, 'knowledge synced');
+      options.logger.info({ event: 'knowledge_sync', workspace: options.workspace, ...counts }, 'knowledge synced');
       return counts;
     }
   }
   // Access is not proven gone: keep every row and the previous listing, and
   // fail, so a later tick retries.
-  options.logger.info({ event: 'knowledge_sync_empty', pages: existing.size }, 'knowledge listing was empty');
+  options.logger.info({ event: 'knowledge_sync_empty', workspace: options.workspace, pages: existing.size }, 'knowledge listing was empty');
   throw new Error('knowledge_sync_empty');
 }
 
@@ -238,7 +278,7 @@ function isAccessWithdrawn(error: unknown): boolean {
  */
 export async function runKnowledgeTick(options: KnowledgeTickOptions): Promise<boolean> {
   const now = options.clock();
-  if (!options.index.hasListing()) {
+  if (!options.index.hasListing(options.workspace)) {
     if (await pagesTableEmpty(options)) return runClaimed(options, now);
     await applyFirstListing(options);
   }
@@ -246,10 +286,30 @@ export async function runKnowledgeTick(options: KnowledgeTickOptions): Promise<b
   return runClaimed(options, now);
 }
 
-/** Whether the pages table is empty. A failed read is logged and counts as a filled table. */
+/**
+ * One tick of every configured workspace, one after the other. A workspace
+ * whose tick fails is logged and does not stop the next one, and each tick
+ * touches only its own workspace's rows. Returns true when any sync ran.
+ */
+export async function runKnowledgeTicks(
+  options: Omit<KnowledgeTickOptions, 'workspace' | 'notion'>,
+  sources: readonly KnowledgeSource[],
+): Promise<boolean> {
+  let ran = false;
+  for (const source of sources) {
+    try {
+      if (await runKnowledgeTick({ ...options, ...source })) ran = true;
+    } catch (error) {
+      logError(options.logger, error, 'knowledge_sync_failed');
+    }
+  }
+  return ran;
+}
+
+/** Whether this workspace has no stored page. A failed read is logged and counts as a filled table. */
 async function pagesTableEmpty(options: KnowledgeSyncOptions): Promise<boolean> {
   try {
-    return (await options.store.listKnowledgePages()).length === 0;
+    return (await storedPages(options)).size === 0;
   } catch (error) {
     logError(options.logger, error, 'knowledge_startup_failed');
     return false;
@@ -266,8 +326,8 @@ async function pagesTableEmpty(options: KnowledgeSyncOptions): Promise<boolean> 
 async function applyFirstListing(options: KnowledgeSyncOptions): Promise<void> {
   try {
     const listed = await options.notion.listPages();
-    const applied = listed.length > 0 && options.index.applyFirstListing(listed);
-    options.logger.info({ event: 'knowledge_startup_listing', listed: listed.length, applied }, 'knowledge startup listing');
+    const applied = listed.length > 0 && options.index.applyFirstListing(options.workspace, listed);
+    options.logger.info({ event: 'knowledge_startup_listing', workspace: options.workspace, listed: listed.length, applied }, 'knowledge startup listing');
   } catch (error) {
     logError(options.logger, error, 'knowledge_startup_listing_failed');
   }
@@ -275,7 +335,7 @@ async function applyFirstListing(options: KnowledgeSyncOptions): Promise<void> {
 
 async function runClaimed(options: KnowledgeSyncOptions, now: Date): Promise<boolean> {
   const date = berlinDate(now);
-  const key = knowledgeJobKey(date);
+  const key = knowledgeJobKey(date, options.workspace);
   try {
     // An absent key is claimed; a failed run of the same day is retried; a
     // running or finished one is left alone.

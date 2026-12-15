@@ -209,6 +209,7 @@ export function createApp(options: AppOptions): App {
     members: register.members,
     memberSystem: memberSystemBlocks(options.memberKnowledge ?? null, notion),
     memberTools: memberToolList(notion),
+    labelSources: options.knowledgeIndex?.multiWorkspace === true,
   });
 
   // Answers and Linear changes run outside the update loop, so one slow

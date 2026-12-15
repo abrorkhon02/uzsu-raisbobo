@@ -69,7 +69,7 @@ describe('KnowledgeIndex', () => {
       knowledgePage({ id: 'unstored', title: 'Budget draft', text: 'budget' }),
     ]);
 
-    built.applyListing([
+    built.applyListing('DE', [
       { id: 'same', publicUrl: 'https://uzsu.notion.site/same' },
       { id: 'moved', publicUrl: 'https://uzsu.notion.site/moved-new' },
       { id: 'unpublished', publicUrl: null },
@@ -84,16 +84,16 @@ describe('KnowledgeIndex', () => {
   it('replaces the whole listing with each new one, and keeps it through a reload of the rows', () => {
     const page = knowledgePage({ id: 'p1', title: 'Budget', text: 'budget', publicUrl: 'https://uzsu.notion.site/p1' });
     const built = index([page]);
-    built.applyListing([{ id: 'p1', publicUrl: 'https://uzsu.notion.site/p1' }]);
+    built.applyListing('DE', [{ id: 'p1', publicUrl: 'https://uzsu.notion.site/p1' }]);
     expect(built.page('p1', 'public')).toEqual(page);
 
-    built.applyListing([]);
+    built.applyListing('DE', []);
     expect(built.page('p1', 'public')).toBeNull();
 
     built.load([page]);
     expect(built.page('p1', 'public')).toBeNull();
 
-    built.applyListing([{ id: 'p1', publicUrl: 'https://uzsu.notion.site/p1' }]);
+    built.applyListing('DE', [{ id: 'p1', publicUrl: 'https://uzsu.notion.site/p1' }]);
     expect(built.page('p1', 'public')).toEqual(page);
   });
 
@@ -106,12 +106,12 @@ describe('KnowledgeIndex', () => {
       { id: 'p2', publicUrl: 'https://uzsu.notion.site/p2' },
     ];
 
-    expect(built.applyFirstListing([both[0]!])).toBe(true);
-    expect(built.applyFirstListing(both)).toBe(false);
+    expect(built.applyFirstListing('DE', [both[0]!])).toBe(true);
+    expect(built.applyFirstListing('DE', both)).toBe(false);
     expect(built.search('budget', 'public').map((hit) => hit.id)).toEqual(['p1']);
 
-    built.applyListing(both);
-    built.forget(['p1']);
+    built.applyListing('DE', both);
+    built.forget('DE', ['p1']);
     built.load([p1, p2]);
     expect(built.page('p1', 'public')).toBeNull();
     expect(built.page('p1', 'all')).toEqual(p1);
@@ -120,12 +120,12 @@ describe('KnowledgeIndex', () => {
 
   it('reports whether a listing was applied, an empty one included, and a load does not count as one', () => {
     const built = index([knowledgePage({ id: 'p1', publicUrl: 'https://uzsu.notion.site/p1' })]);
-    expect(built.hasListing()).toBe(false);
+    expect(built.hasListing('DE')).toBe(false);
 
     built.load([]);
-    expect(built.hasListing()).toBe(false);
+    expect(built.hasListing('DE')).toBe(false);
 
-    built.applyListing([]);
-    expect(built.hasListing()).toBe(true);
+    built.applyListing('DE', []);
+    expect(built.hasListing('DE')).toBe(true);
   });
 });

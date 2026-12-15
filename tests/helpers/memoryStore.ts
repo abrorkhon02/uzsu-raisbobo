@@ -11,6 +11,7 @@ import type {
   DueDeletion,
   JobRunStatus,
   KnowledgePage,
+  KnowledgeWorkspace,
   MemberRecord,
   MemberRequestOutcome,
   NewApplicationDelivery,
@@ -217,13 +218,15 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     return Promise.resolve([...this.knowledgePages.values()].map((page) => ({ ...page })));
   }
 
-  upsertKnowledgePage(page: KnowledgePage): Promise<void> {
+  upsertKnowledgePage(page: KnowledgePage): Promise<boolean> {
+    const current = this.knowledgePages.get(page.id);
+    if (current !== undefined && current.workspace !== page.workspace) return Promise.resolve(false);
     this.knowledgePages.set(page.id, { ...page });
-    return Promise.resolve();
+    return Promise.resolve(true);
   }
 
-  deleteKnowledgePages(ids: readonly string[]): Promise<void> {
-    for (const id of ids) this.knowledgePages.delete(id);
+  deleteKnowledgePages(workspace: KnowledgeWorkspace, ids: readonly string[]): Promise<void> {
+    for (const id of ids) if (this.knowledgePages.get(id)?.workspace === workspace) this.knowledgePages.delete(id);
     return Promise.resolve();
   }
 

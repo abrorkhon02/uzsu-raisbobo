@@ -21,7 +21,7 @@ const PAGES = [
 function index(): KnowledgeIndex {
   const built = new KnowledgeIndex();
   built.load(PAGES);
-  built.applyListing(PAGES.map((page) => ({ id: page.id, publicUrl: page.publicUrl })));
+  built.applyListing('DE', PAGES.map((page) => ({ id: page.id, publicUrl: page.publicUrl })));
   return built;
 }
 

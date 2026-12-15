@@ -22,7 +22,7 @@ import { APPLICATION_ALERT_INTERVAL_MS, runApplicationAlertsTick } from './appli
 import { PrismaApplicationReader } from './applications/reader';
 import { anthropicModelClient } from './model/client';
 import { HttpNotionClient } from './notion/http';
-import { KNOWLEDGE_SYNC_INTERVAL_MS, runKnowledgeTick } from './notion/sync';
+import { KNOWLEDGE_SYNC_INTERVAL_MS, runKnowledgeTicks } from './notion/sync';
 import { loadRuntimeConfig } from './runtimeConfig';
 import { scheduleEvery } from './scheduler';
 import { loadDepartments } from './reminders/departments';
@@ -59,9 +59,11 @@ async function main(): Promise<void> {
   const github = env.GITHUB_TOKEN !== undefined && env.GITHUB_REPOS !== undefined
     ? new HttpGitHubClient({ token: env.GITHUB_TOKEN })
     : null;
-  const notion = env.NOTION_TOKEN === undefined ? null : new HttpNotionClient({ token: env.NOTION_TOKEN });
+  // One client per configured Notion workspace, DE first; empty keeps every Notion feature off.
+  const notionSources = env.notionWorkspaces.map(({ workspace, token }) => ({ workspace, notion: new HttpNotionClient({ token }) }));
+  const notion = notionSources.length > 0;
   const model = anthropicModelClient(env.ANTHROPIC_API_KEY);
-  const knowledgeIndex = new KnowledgeIndex();
+  const knowledgeIndex = new KnowledgeIndex(notionSources.map((source) => source.workspace));
   const mailClientFor = (mailbox: Mailbox): MailClient =>
     new ImapMailClient({
       label: mailbox.label,
@@ -94,8 +96,8 @@ async function main(): Promise<void> {
     people,
     knowledge,
     memberKnowledge,
-    notion: notion !== null,
-    ...(notion !== null ? { knowledgeIndex } : {}),
+    notion,
+    ...(notion ? { knowledgeIndex } : {}),
     model,
     linear,
     defaultModel: env.MODEL_DEFAULT,
@@ -196,22 +198,17 @@ async function main(): Promise<void> {
           ...(env.VERIFY_ADMIN_BASE_URL === undefined ? {} : { adminBaseUrl: env.VERIFY_ADMIN_BASE_URL }),
           ...(alertCopy === null ? {} : { copy: alertCopy }),
         });
+  // The workspaces run one after the other inside this one tick, each with
+  // its own claim key, so one failing workspace never blocks the other.
   const knowledgeTick = (): Promise<boolean> =>
-    notion === null
-      ? Promise.resolve(false)
-      : runKnowledgeTick({
-          store,
-          notion,
-          clock: systemClock,
-          logger,
-          hour: env.NOTION_SYNC_HOUR,
-          index: knowledgeIndex,
-        });
+    notion
+      ? runKnowledgeTicks({ store, clock: systemClock, logger, hour: env.NOTION_SYNC_HOUR, index: knowledgeIndex }, notionSources)
+      : Promise.resolve(false);
   await prisma.$connect();
   // No job can still be running in this process, so every `running` claim
   // belongs to a crash and is deleted; `failed` and `finished` stay.
   await store.releaseInterruptedJobRuns();
-  if (notion !== null) {
+  if (notion) {
     // The index comes from the table; members see no page until the first
     // knowledge tick applies a listing (its own or its sync's).
     knowledgeIndex.load(await store.listKnowledgePages());
@@ -237,7 +234,7 @@ async function main(): Promise<void> {
       ? (): void => {}
       : scheduleEvery(logger, 'mail_watch', MAIL_WATCH_INTERVAL_MS, mailTick, { runNow: true });
   const stopKnowledge =
-    notion === null
+    !notion
       ? (): void => {}
       : scheduleEvery(logger, 'knowledge_sync', KNOWLEDGE_SYNC_INTERVAL_MS, knowledgeTick, { runNow: true });
 
@@ -295,7 +292,8 @@ async function main(): Promise<void> {
       event: 'people_loaded',
       count: people.all.length,
       knowledge: knowledge !== null,
-      notion: notion !== null,
+      notion,
+      notionWorkspaces: notionSources.map((source) => source.workspace),
       mailboxes: mailboxes?.length ?? 0,
     },
     'config files loaded',

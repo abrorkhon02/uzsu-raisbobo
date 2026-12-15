@@ -211,6 +211,14 @@ describe('HttpNotionClient', () => {
     expect(error.status).toBe(404);
   });
 
+  it('reads the workspace name from the bot identity endpoint', async () => {
+    const { notion, sent } = client([json({ object: 'user', type: 'bot', bot: { workspace_name: 'UzSU UK' } })]);
+    expect(await notion.workspaceName()).toBe('UzSU UK');
+    expect(sent[0]!.url).toBe('https://api.notion.com/v1/users/me');
+    expect(sent[0]!.method).toBe('GET');
+    expect(await client([json({ object: 'user', type: 'bot', bot: {} })]).notion.workspaceName()).toBe('');
+  });
+
   it('waits out one 429 and fails on a second', async () => {
     const { notion, sleeps } = client([
       new Response('', { status: 429, headers: { 'retry-after': '2' } }),

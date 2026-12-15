@@ -13,6 +13,7 @@ import type {
   DueDeletion,
   JobRunStatus,
   KnowledgePage,
+  KnowledgeWorkspace,
   MemberRecord,
   MemberRequestOutcome,
   NewApplicationDelivery,
@@ -295,6 +296,7 @@ export class PrismaStore extends PrismaReminderStore implements Store {
     const rows = await this.prisma.knowledgePage.findMany();
     return rows.map((row) => ({
       id: row.id,
+      workspace: row.workspace === 'UK' ? 'UK' : 'DE',
       title: row.title,
       url: row.url,
       text: row.text,
@@ -304,21 +306,22 @@ export class PrismaStore extends PrismaReminderStore implements Store {
     }));
   }
 
-  async upsertKnowledgePage(page: KnowledgePage): Promise<void> {
-    const data = {
-      title: page.title,
-      url: page.url,
-      text: page.text,
-      editedAt: page.editedAt,
-      syncedAt: page.syncedAt,
-      publicUrl: page.publicUrl,
-    };
-    await this.prisma.knowledgePage.upsert({ where: { id: page.id }, create: { id: page.id, ...data }, update: data });
+  async upsertKnowledgePage(page: KnowledgePage): Promise<boolean> {
+    // One statement: the update applies only to a row of the same workspace,
+    // so a row of the other workspace is left as it is and no row is written.
+    const written = await this.prisma.$executeRaw`
+      INSERT INTO "knowledge_pages" ("id", "workspace", "title", "url", "text", "edited_at", "synced_at", "public_url")
+      VALUES (${page.id}, ${page.workspace}, ${page.title}, ${page.url}, ${page.text}, ${page.editedAt}, ${page.syncedAt}, ${page.publicUrl})
+      ON CONFLICT ("id") DO UPDATE SET
+        "title" = EXCLUDED."title", "url" = EXCLUDED."url", "text" = EXCLUDED."text",
+        "edited_at" = EXCLUDED."edited_at", "synced_at" = EXCLUDED."synced_at", "public_url" = EXCLUDED."public_url"
+      WHERE "knowledge_pages"."workspace" = EXCLUDED."workspace"`;
+    return written > 0;
   }
 
-  async deleteKnowledgePages(ids: readonly string[]): Promise<void> {
+  async deleteKnowledgePages(workspace: KnowledgeWorkspace, ids: readonly string[]): Promise<void> {
     if (ids.length === 0) return;
-    await this.prisma.knowledgePage.deleteMany({ where: { id: { in: [...ids] } } });
+    await this.prisma.knowledgePage.deleteMany({ where: { workspace, id: { in: [...ids] } } });
   }
 
   async getMailCursor(label: string): Promise<MailWatchState | null> {
