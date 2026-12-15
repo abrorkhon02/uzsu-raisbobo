@@ -54,3 +54,12 @@ describe('prompt wording: context line and reactions', () => {
     }
   });
 });
+
+describe('prompt wording: rule precedence', () => {
+  it('states one precedence for banter, opinions and general answers in both prompts', () => {
+    for (const prompt of [SYSTEM_PROMPT, MEMBER_PROMPT]) {
+      expect(prompt).toContain('a question that asks for a view or advice follows the Opinions rule, even when it also asks how something works, and the general facts then go inside the real answer');
+    }
+    expect(SYSTEM_PROMPT).toContain('Off-topic and banter (football that is not about UzSU teams or events,');
+  });
+});
