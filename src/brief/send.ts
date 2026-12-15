@@ -32,14 +32,20 @@ export async function sendBrief(options: BriefSendOptions, chatId: number, messa
   const keyboard = new InlineKeyboard();
   if (perCountry) for (const entry of links) keyboard.url(entry.label, entry.url);
   else if (url !== null) keyboard.url(briefText.openLinear, url);
+  let delivered = false;
   for (const [index, part] of parts.entries()) {
     const last = index === parts.length - 1;
     if (index > 0 && options.allowed && !(await options.allowed())) return;
     try {
-      await sendHtmlPart(options.api, options.logger, chatId, part, last && hasLink ? { reply_markup: keyboard } : {});
+      await sendHtmlPart(options.api, options.logger, chatId, part, last && hasLink ? { reply_markup: keyboard } : {}, undefined, {
+        onSent: () => {
+          delivered = true;
+        },
+        ...(options.allowed ? { allowed: options.allowed } : {}),
+      });
     } catch (error) {
-      // The first part is out; throwing now would make the next tick send the whole brief again.
-      if (index === 0) throw error;
+      // Once anything is out, throwing would make the next tick send the whole brief again.
+      if (!delivered) throw error;
       logError(options.logger, error, 'brief_part_failed');
       return;
     }

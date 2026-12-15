@@ -159,6 +159,33 @@ describe('a long brief', () => {
     expect(h.logs.some((entry) => entry.includes('brief_part_failed'))).toBe(true);
   });
 
+  it('is not sent again by the next tick when the first part went out as plain text and its next chunk failed', async () => {
+    const h = await createHarness();
+    const linked = Array.from({ length: 150 }, (_, i) => `<a href="https://linear.app/uzsu/issue/DEOP-${1000 + i}">DEOP-${1000 + i}</a> Catering quote`).join('\n');
+    const message: BriefMessage = { summary: linked, details: null, linearUrl: null };
+    h.tg.failNext('sendMessage', 400, "Bad Request: can't parse entities: bad");
+    let calls = 0;
+    h.tg.onCall = (method) => {
+      if (method === 'sendMessage' && (calls += 1) === 3) h.tg.failNext('sendMessage', 500, 'Internal Server Error');
+    };
+    const tick = (): Promise<boolean> =>
+      runBriefTick({
+        store: h.store,
+        clock: () => h.now.value,
+        logger: h.logger,
+        hour: 0,
+        recipients: [TG.amina.id],
+        build: () => Promise.resolve({ message, counts: COUNTS }),
+        send: (recipientId, sent) => sendBrief({ api: h.app.bot.api, logger: h.logger }, recipientId, sent),
+      });
+
+    expect(await tick()).toBe(true);
+    expect(h.tg.messagesTo(TG.amina.id)).toHaveLength(1);
+    expect(await tick()).toBe(false);
+    expect(h.tg.messagesTo(TG.amina.id)).toHaveLength(1);
+    expect(h.logs.some((entry) => entry.includes('brief_part_failed'))).toBe(true);
+  });
+
   it('stops /brief between parts once access is gone', async () => {
     const h = await createHarness();
     let calls = 0;

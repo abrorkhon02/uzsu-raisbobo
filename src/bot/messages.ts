@@ -201,7 +201,7 @@ function htmlSender(turn: Turn, allowed: () => Promise<boolean>): (html: string)
     // Split to Telegram's limit, with access checked again before every part.
     for (const [index, part] of splitHtml(html).entries()) {
       if (!(await allowed())) return;
-      await sendHtmlPart(ctx.api, options.logger, placement.chatId, part, placementOptions(index === 0 ? placement : { ...placement, replyTo: undefined }));
+      await sendHtmlPart(ctx.api, options.logger, placement.chatId, part, placementOptions(index === 0 ? placement : { ...placement, replyTo: undefined }), undefined, { allowed });
     }
   };
 }
