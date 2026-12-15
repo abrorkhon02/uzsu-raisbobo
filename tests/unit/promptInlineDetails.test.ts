@@ -18,3 +18,9 @@ describe('Linear issue links in the exec prompt', () => {
     expect(MEMBER_PROMPT).toContain('Do not paste page links: the pages you read are shown under your summary.');
   });
 });
+
+describe('exec prompt keeps tasks out of unrelated answers', () => {
+  it('mentions tasks only when asked', () => {
+    expect(SYSTEM_PROMPT).toContain('Bring up tasks, deadlines or the backlog only when the person asks about them');
+  });
+});
