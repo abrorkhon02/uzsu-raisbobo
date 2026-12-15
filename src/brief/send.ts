@@ -30,7 +30,7 @@ export async function sendBrief(options: BriefSendOptions, chatId: number, messa
     const safe = safeUrl(entry.url);
     return safe === null ? [] : [{ label: entry.label, url: safe }];
   });
-  const perCountry = links.length > 1;
+  const perCountry = links.length > 0;
   const hasLink = perCountry || url !== null;
   const keyboard = new InlineKeyboard();
   if (id !== null) keyboard.text(DETAILS_BUTTON, detailsData(id));

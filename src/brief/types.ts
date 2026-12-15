@@ -18,8 +18,7 @@ export type BriefCountry = 'DE' | 'UK';
 
 /** The lines of one team in one section, plus the overflow count. */
 export interface BriefTeamGroup {
-  team: string;
-  /** Null when the workspace label names no country. */
+  /** Set only when the brief splits by country; null otherwise. */
   country: BriefCountry | null;
   lines: BriefIssueLine[];
   /** Lines past the 8-line cap. */

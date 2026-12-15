@@ -78,8 +78,7 @@ describe('the issue classification', () => {
       NOW,
     );
 
-    expect(section.overdue.map((group) => group.team)).toEqual(['Germany IT', 'Operations']);
-    expect(section.overdue[1]!.lines.map((line) => line.identifier)).toEqual(['OPS-8', 'OPS-9']);
+    expect(section.overdue.map((group) => group.lines.map((line) => line.identifier))).toEqual([['IT-7'], ['OPS-8', 'OPS-9']]);
   });
 
   it('caps a team at eight lines and counts the rest', () => {
@@ -275,18 +274,67 @@ describe('the brief text', () => {
     ]);
   });
 
-  it('keeps one Linear line when only one country has issues or a workspace names no country', () => {
-    const de = inWorkspace('DE_OPS', anIssue(1, OPS, 'Late', opsState('ops-todo'), 'Odil R.', '2026-11-05', '2026-11-06T10:00:00.000Z'));
-    const main = inWorkspace('MAIN', anIssue(2, UK, 'Idle', opsState('ops-progress'), 'Amina K.', null, '2026-10-20T10:00:00.000Z'));
+  it('keeps one Linear line and no country headings when any workspace names no country', () => {
+    const team = (key: string, name: string): LinearTeam => ({ id: `${key}:t`, key, name });
+    const de = inWorkspace('DE_OPS', anIssue(1, team('DEOP', 'Alpha'), 'Late', opsState('ops-todo'), 'Odil R.', '2026-11-05', '2026-11-06T10:00:00.000Z'));
+    const uk = inWorkspace('UK_OPS', anIssue(3, team('UKOP', 'Beta'), 'Idle', opsState('ops-progress'), 'Amina K.', null, '2026-10-20T10:00:00.000Z'));
+    const main = inWorkspace('MAIN', anIssue(2, team('MAIN', 'Gamma'), 'Stale', opsState('ops-progress'), 'Bek N.', null, '2026-10-21T10:00:00.000Z'));
+
+    const message = formatBrief({ linear: collectLinear([de, uk, main], TODAY, NOW), github: NO_GITHUB, health: [] }, NOW, pick);
+
+    expect(message.summary).toBe([GREETING, '', '<b>Linear</b> ⚠️ 1 overdue · 2 stuck', '', 'Health: all quiet'].join('\n'));
+    expect(message.details).toBe(
+      [
+        '<i>Overdue</i>',
+        `• ${issueLink('DEOP-1')} Late · Odil · 3 d`,
+        '<i>Stuck</i>',
+        `• ${issueLink('UKOP-3')} Idle · Amina`,
+        `• ${issueLink('MAIN-2')} Stale · Bek`,
+      ].join('\n'),
+    );
+    expect(message.linearLinks).toBeUndefined();
+
+    const onlyDe = formatBrief({ linear: collectLinear([de], TODAY, NOW), github: NO_GITHUB, health: [] }, NOW, pick);
+    expect(onlyDe.summary).toContain('<b>Linear</b> ⚠️ 1 overdue');
+    expect(onlyDe.details).toBe(['<i>Overdue</i>', `• ${issueLink('DEOP-1')} Late · Odil · 3 d`].join('\n'));
+  });
+
+  it('keeps same-named teams of different workspaces apart, each with its own cap and country', () => {
+    const deEvents: LinearTeam = { id: 'DE_OPS:events', key: 'DEEV', name: 'Events' };
+    const ukEvents: LinearTeam = { id: 'UK_OPS:events', key: 'UKEV', name: 'Events' };
+    const issues = [
+      ...Array.from({ length: 10 }, (_, index) =>
+        inWorkspace('DE_OPS', anIssue(index + 1, deEvents, `Task ${index + 1}`, opsState('ops-todo'), 'Odil R.', '2026-11-05', '2026-11-06T10:00:00.000Z')),
+      ),
+      inWorkspace('UK_OPS', anIssue(1, ukEvents, 'Society forms', opsState('ops-todo'), 'Oyatullo K.', '2026-11-06', '2026-11-06T10:00:00.000Z')),
+    ];
+
+    const { details, summary } = formatBrief({ linear: collectLinear(issues, TODAY, NOW), github: NO_GITHUB, health: [] }, NOW, pick);
+
+    expect(summary).toContain('<b>Linear DE</b> ⚠️ 10 overdue\n<b>Linear UK</b> ⚠️ 1 overdue');
+    expect(details).toBe(
+      [
+        '<b>Germany</b>',
+        '<i>Overdue</i>',
+        ...[1, 10, 2, 3, 4, 5, 6, 7].map((n) => `• ${issueLink(`DEEV-${n}`)} Task ${n} · Odil · 3 d`),
+        '+2 more',
+        '',
+        '<b>UK</b>',
+        '<i>Overdue</i>',
+        `• ${issueLink('UKEV-1')} Society forms · Oyatullo · 2 d`,
+      ].join('\n'),
+    );
+  });
+
+  it('takes the first valid https workspace page of each country, skipping issues whose link is not usable', () => {
+    const bad = inWorkspace('DE_OPS', { ...anIssue(1, OPS, 'Late', opsState('ops-todo'), 'Odil R.', '2026-11-01', '2026-11-06T10:00:00.000Z'), url: 'http://linear.app/de/issue/OPS-1' });
+    const good = inWorkspace('DE_OPS', { ...anIssue(2, OPS, 'Later', opsState('ops-todo'), 'Odil R.', '2026-11-02', '2026-11-06T10:00:00.000Z'), url: 'https://linear.app/de-ws/issue/OPS-2' });
     const uk = inWorkspace('UK_OPS', anIssue(3, UK, 'Idle', opsState('ops-progress'), 'Amina K.', null, '2026-10-20T10:00:00.000Z'));
 
-    for (const issues of [[de], [de, main], [de, main, uk]]) {
-      const message = formatBrief({ linear: collectLinear(issues, TODAY, NOW), github: NO_GITHUB, health: [] }, NOW, pick);
-      expect(message.summary).toContain('<b>Linear</b> ');
-      expect(message.summary).not.toContain('Linear DE');
-      expect(message.details).not.toContain('Germany');
-      expect(message.linearLinks).toBeUndefined();
-    }
+    const section = collectLinear([bad, good, uk], TODAY, NOW);
+
+    expect(section.countries.map((entry) => entry.url)).toEqual(['https://linear.app/de-ws', 'https://linear.app/example']);
+    expect(section.url).toBe('https://linear.app/de-ws');
   });
 
   it('names a quiet country in the closing line when the other one has something to say', () => {

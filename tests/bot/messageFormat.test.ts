@@ -80,12 +80,22 @@ describe('the brief message', () => {
     const rows = (h.tg.messagesTo(TG.amina.id)[0]!.payload.reply_markup as { inline_keyboard: { text: string }[][] }).inline_keyboard;
     expect(rows.map((row) => row.map((button) => button.text))).toEqual([['Details'], ['Linear DE', 'Linear UK']]);
 
-    const unsafe = await createHarness({
+    const rowsOf = (shown: ReturnType<typeof h.tg.messagesTo>): string[][] =>
+      (shown[0]!.payload.reply_markup as { inline_keyboard: { text: string }[][] }).inline_keyboard.map((row) => row.map((button) => button.text));
+
+    const missingDe = await createHarness({
       brief: providerOf({ ...both, linearLinks: [{ label: 'Linear DE', url: 'http://linear.app/uzsu-de' }, { label: 'Linear UK', url: 'https://linear.app/uzsu-uk' }] }),
       briefTelegramId: TG.amina.id,
     });
-    await unsafe.send(privateText(TG.amina, '/brief'));
-    expect(buttons(unsafe.tg.latestShown(TG.amina.id))).toEqual(['Details', 'Open Linear']);
+    await missingDe.send(privateText(TG.amina, '/brief'));
+    expect(rowsOf(missingDe.tg.messagesTo(TG.amina.id))).toEqual([['Details'], ['Linear UK']]);
+
+    const none = await createHarness({
+      brief: providerOf({ ...both, linearLinks: [{ label: 'Linear DE', url: 'http://linear.app/uzsu-de' }, { label: 'Linear UK', url: 'ftp://linear.app/uzsu-uk' }] }),
+      briefTelegramId: TG.amina.id,
+    });
+    await none.send(privateText(TG.amina, '/brief'));
+    expect(rowsOf(none.tg.messagesTo(TG.amina.id))).toEqual([['Details', 'Open Linear']]);
   });
 
   it('never makes a button of a link that is not https', async () => {
