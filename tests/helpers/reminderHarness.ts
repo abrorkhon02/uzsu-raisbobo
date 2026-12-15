@@ -2,6 +2,7 @@ import { Writable } from 'node:stream';
 import { BotError } from 'grammy';
 import type { Update } from 'grammy/types';
 import { expect } from 'vitest';
+import type { AccessRegister } from '../../src/accessRegister';
 import { createApp, type App, type DoorOptions } from '../../src/app';
 import type { BotContext } from '../../src/bot/context';
 import { WorkspaceLinearClient } from '../../src/linear/workspaces';
@@ -118,6 +119,8 @@ export interface HarnessOptions {
   door?: DoorOptions;
   /** Extra Linear workspaces, by label, next to MAIN. */
   workspaces?: Record<string, FakeLinear>;
+  /** The access register; absent means the fallback without config/access.json. */
+  register?: AccessRegister;
 }
 
 /** The Linear workspace of the tests: three users, with the emails of PEOPLE_CONFIG. */
@@ -180,6 +183,7 @@ export async function createHarness(options: HarnessOptions = {}): Promise<Harne
       reminderHour: options.reminderHour ?? 9,
     },
     ...(options.door ? { door: options.door } : {}),
+    ...(options.register ? { register: options.register } : {}),
   });
   const reminders = full.reminders!;
   const app: ReminderApp = {
