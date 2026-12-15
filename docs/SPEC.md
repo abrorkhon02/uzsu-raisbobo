@@ -47,7 +47,7 @@ the single owner of:
 - `alerts`: `{ chatKey, topicId }`, the exec group (by key) and optional
   topic (greater than 1) that gets a copy of each new application alert.
 - `owner`: the Telegram id that may run `/access`; must be an exec.
-- `members`: `{ dailyRequests, maxAnswerTokens }`, defaults 50 (1 to 50) and
+- `members`: `{ dailyRequests, maxAnswerTokens }`, defaults 100 (1 to 100) and
   600 (100 to 600).
 
 Startup validates the file with zod like the other config files. An invalid
@@ -177,13 +177,13 @@ is an ordinary question, a member's too.
 - Daily cap: a member message over 4000 characters gets the fixed too-long line
   and is not counted; every other question is counted per Telegram id and
   Berlin date before any model call. Over `dailyRequests`, the first request of the day gets one fixed
-  sarcastic line from `copy.ts` with no model call, and every later one that day
+  sarcastic line from `copy.ts` with the configured limit in it and no model call, and every later one that day
   gets silence until the Berlin date turns. If the store cannot count, the
   answer is silence: an outage never opens the cap. The count is durable (see
   Data and logs), so a restart does not reset it. An answer cut off at
   `max_tokens` still counts as one request of the day.
 - Fixed lines (refusals, caps, cut-off, failures) are one line each with a leading
-  emoji (`⏳` rate limit, `🍵` member cap, `💤` budget, `🫖` busy or held, `⚠️` failure,
+  emoji (`⏳` rate limit, `🍵` member cap, `🧾` member spend pool used up (the taxes line), `💤` budget, `🫖` busy or held, `⚠️` failure,
   `✂️` cut off), split at Telegram's 4096 character limit.
 - Every message below the answer format (card, brief, mail summary, application alert,
   `/start`, `/help`, `/access`, reminders) is HTML. Outside values pass through
@@ -248,8 +248,8 @@ Answers and Sources, option A). Code: `src/format/`.
   (default 600, at most 600). At most 2 tool rounds, so up to 3 model calls for
   one counted request. The member fact sheet is `config/knowledge.members.md`; it is read only
   with the access register (the member tier needs it), so without the register
-  an invalid or oversized sheet does not stop the start. A daily cap per Telegram id (`dailyRequests`, default 50) is taken
-  before the first call. The member system prompt (`MEMBER_PROMPT`) tells
+  an invalid or oversized sheet does not stop the start. A daily cap per Telegram id (`dailyRequests`, default 100, 1 to 100) is taken
+  before the first call. The daily cap is a fairness limit; the USD 50 monthly pool stays the spend ceiling. The member system prompt (`MEMBER_PROMPT`) tells
   RaisBobo to answer briefly on UzSU (facts only from the fact sheet and
   knowledge pages), life in Germany and the UK, student life and subjects,
   events and event planning, and Linear guidance; to answer anything else in one
@@ -1145,7 +1145,7 @@ now RaisBobo's. Decision 150(a) is the basis.
 - Door people are not executives. The tier rule in `src/access.ts` stays the one rule
   for Q&A; the door acts on any new member of the member chat and does not read `people.json`.
 - Door messages and edits use HTML parse mode with link previews off. Every value from Telegram is
-  HTML-escaped. Welcome, reminder, welcome back, goodbye, arrival and farewell notify normally.
+  HTML-escaped. Welcome, reminder, welcome back, goodbye, introduction and farewell notify normally.
 - Settings: the six `LINK_*` variables (required when the door is on), `REMINDER_HOURS` (only 48, which is
   also the default, because the reminder text says 48 hours), `WACHTER_USER_ID`, `OBSERVER_USER_IDS`. Config errors name the rule, never
   the value.
@@ -1239,7 +1239,13 @@ now RaisBobo's. Decision 150(a) is the basis.
 ### RaisBobo arrives, other chats
 
 - When RaisBobo is added to the member chat (old status `left` or `kicked`, new status `member` or
-  `administrator`) the arrival line is posted once. A promotion posts nothing.
+  `administrator`) the introduction replaces the old arrival line and is posted once. A promotion posts nothing.
+  A group or supergroup of the access register gets the exec or the member introduction by its kind. The
+  member chat always gets the member introduction, with the `HOW_TO_ASK` line and the abilities quote
+  when it answers questions (it is a registered members group), and only
+  `👴 Assalomu alaykum. I'm RaisBobo, the grandpa of UzSU. I mind the door here, and I'm watching.`
+  when the door is its only job. The introduction is recorded as an answer, so a reply to it is a question.
+  The exec lead names Notion only when Notion is configured; mail abilities are never listed.
 - When RaisBobo is added to any other group or supergroup it posts the wrong-door line and leaves, even
   when the line cannot be sent. A channel gets no message. Any other update from an unknown chat makes it
   leave silently. Neither a group of the access register nor the member chat is ever left.
@@ -1383,7 +1389,7 @@ Popup, out-of-date button (one line): `This button is out of date.`
 
 `/pending` header: `Not done yet: {count}`; overflow line: `and {count} more`.
 
-Arrival, posted once in the member group when RaisBobo is added: `👴 Evening. RaisBobo now minds the door and Do'ppi Doorman has retired. Carry on, I'm watching.`
+Introduction, posted once in the member group when RaisBobo is added: the member introduction, or `👴 Assalomu alaykum. I'm RaisBobo, the grandpa of UzSU. I mind the door here, and I'm watching.` when the chat answers no questions. It replaces the old arrival line.
 
 Wachter farewell: `🚪 Wachter just left the building. Didn't greet anyone on the way out either. Consistent to the end.`
 

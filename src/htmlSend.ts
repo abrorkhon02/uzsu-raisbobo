@@ -21,6 +21,7 @@ export async function sendHtmlText(
   threadId: number | undefined,
   html: string,
   button?: LinkButton,
+  onSent?: (messageId: number) => void,
 ): Promise<void> {
   const parts = splitHtml(html);
   for (const [index, part] of parts.entries()) {
@@ -28,6 +29,6 @@ export async function sendHtmlText(
     await sendHtmlPart(api, logger, chatId, part, {
       ...(threadId === undefined ? {} : { message_thread_id: threadId }),
       ...(last && button ? { reply_markup: new InlineKeyboard().url(button.label, button.url) } : {}),
-    });
+    }, undefined, onSent === undefined ? {} : { onSent });
   }
 }

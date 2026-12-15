@@ -95,7 +95,7 @@ describe('other chats', () => {
     await h.send(chatMemberUpdate(GROUP_ID, TG.amina, 'left', 'member'));
 
     expect(leftChats()).toEqual([]);
-    expect(h.tg.messagesTo(GROUP_ID)).toHaveLength(2); // the arrival post and the welcome
-    expect(h.tg.textsTo(GROUP_ID)[0]).toContain('Evening.');
+    expect(h.tg.messagesTo(GROUP_ID)).toHaveLength(2); // the introduction and the welcome
+    expect(h.tg.textsTo(GROUP_ID)[0]).toContain("I'm RaisBobo, the grandpa of UzSU");
   });
 });

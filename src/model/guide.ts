@@ -1,3 +1,4 @@
+import { escapeText } from '../format/html';
 import { memberToolList, toolList, type ToolName } from '../tools/definitions';
 
 // The guide RaisBobo gives when asked to introduce himself, what he can do or
@@ -60,13 +61,11 @@ const MEMBER_BASE: GuideLine[] = [
 
 const render = (lines: readonly GuideLine[]): string => lines.map((line) => `- ${line.ability}. Example: "${line.example}"`).join('\n');
 
-const HOW_EXEC = `How it works:
-- Changes are never made by me alone: a request to change Linear posts a card, and the change happens only when you press "Do it" on it. Replying "yes" in text does not count.
+const HOW_EXEC = `- Changes are never made by me alone: a request to change Linear posts a card, and the change happens only when you press "Do it" on it. Replying "yes" in text does not count.
 - The pages I read for an answer are shown under it as sources.
 - Limits: I cannot send email, post to other chats or reach any address, and I answer only in the chat I was asked in.`;
 
-const HOW_MEMBER = `How it works:
-- The pages I read are shown under the answer as sources.
+const HOW_MEMBER = `- The pages I read are shown under the answer as sources.
 - Limits: no access to Linear, mail or the brief, I change nothing, and I answer only in the chat I was asked in.`;
 
 /** The guide text for the system prompt of a tier. */
@@ -74,5 +73,18 @@ export function guideText(tier: 'exec' | 'member', config: GuideConfig): string 
   const abilities = tier === 'exec' ? [EXEC_BASE, ...guideLines('exec', config)] : [...MEMBER_BASE, ...guideLines('member', config)];
   const mailRule = tier === 'exec' && config.mail.length > 0 ? ' The mail abilities are for a private chat only: asked in a group, leave them out and say mail stays in private chats.' : '';
   const lead = `Guide to yourself: when someone asks you to introduce yourself, what you can do or how you work, answer with this full guide in Grandpa's voice: a one-line summary, then the line ---details--- and below it the guide, every ability with its example request and the "How it works" part, never shortened.${mailRule} The abilities and limits are exact; only the wording around them is yours. Offer nothing that is not in the guide.`;
-  return `${lead}\n\nWhat I can do for you:\n${render(abilities)}\n\n${tier === 'exec' ? HOW_EXEC : HOW_MEMBER}`;
+  return `${lead}\n\nWhat I can do for you:\n${render(abilities)}\n\nHow it works:\n${tier === 'exec' ? HOW_EXEC : HOW_MEMBER}`;
+}
+
+/**
+ * The abilities and "How it works" part of a tier as Telegram HTML, the same
+ * source as the prompt guide. The mail abilities are for a private chat only,
+ * so a group introduction never lists them.
+ */
+export function introDetails(tier: 'exec' | 'member', config: Pick<GuideConfig, 'notion'>): string {
+  const groupConfig: GuideConfig = { notion: config.notion, mail: [] };
+  const abilities = tier === 'exec' ? [EXEC_BASE, ...guideLines('exec', groupConfig)] : [...MEMBER_BASE, ...guideLines('member', groupConfig)];
+  const list = abilities.map((line) => `• ${escapeText(line.ability)}. Example: "${escapeText(line.example)}"`).join('\n');
+  const how = (tier === 'exec' ? HOW_EXEC : HOW_MEMBER).replace(/^- /gm, '• ');
+  return `<b>What I can do</b>\n${list}\n\n<b>How it works</b>\n${escapeText(how)}`;
 }

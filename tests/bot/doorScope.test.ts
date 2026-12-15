@@ -123,6 +123,19 @@ describe('with the door on and the member chat a registered members group', () =
     expect((await memberOf(h, TG.hidden)).doneAt).not.toBeNull();
   });
 
+  it('answers a reply to the introduction in the member chat', async () => {
+    const h = await createDoor({ register });
+    h.tg.setStatus(MEMBER_GROUP_ID, TG.member.id, 'member');
+    h.model.script(text('intro reply answer'));
+
+    await h.send(botMembership({ id: MEMBER_GROUP_ID, type: 'supergroup' }, 'member', TG.admin));
+    const introduction = h.tg.latestShown(MEMBER_GROUP_ID);
+    await h.send(replyToBot(TG.member, MEMBER_GROUP_ID, introduction.messageId, 'who is bringing the tea?'));
+
+    expect(h.model.requests).toHaveLength(1);
+    expect(h.tg.textsTo(MEMBER_GROUP_ID).at(-1)).toBe('intro reply answer');
+  });
+
   it('takes a reply to the welcome, the welcome back or a reminder as talk with the newcomer, not a question', async () => {
     const h = await createDoor({ register, reminderHours: 24 });
     h.tg.setStatus(MEMBER_GROUP_ID, TG.member.id, 'member');

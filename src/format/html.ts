@@ -7,7 +7,7 @@
  */
 
 /** Escapes text for Telegram HTML; quotes only matter inside an attribute. */
-function escapeText(text: string): string {
+export function escapeText(text: string): string {
   return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 
