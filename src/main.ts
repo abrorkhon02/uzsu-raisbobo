@@ -19,7 +19,7 @@ import { APPLICATION_ALERT_INTERVAL_MS, runApplicationAlertsTick } from './appli
 import { PrismaApplicationReader } from './applications/reader';
 import { anthropicModelClient } from './model/client';
 import { HttpNotionClient } from './notion/http';
-import { KNOWLEDGE_SYNC_INTERVAL_MS, runKnowledgeStartup, runKnowledgeTick } from './notion/sync';
+import { KNOWLEDGE_SYNC_INTERVAL_MS, runKnowledgeTick } from './notion/sync';
 import { loadRuntimeConfig } from './runtimeConfig';
 import { scheduleEvery } from './scheduler';
 import { loadDepartments } from './reminders/departments';
@@ -171,8 +171,10 @@ async function main(): Promise<void> {
           hours: env.MAIL_WATCH_HOURS,
         });
   // The knowledge sync runs at most once per Berlin date, claimed in the
-  // database. The startup run syncs an empty table and only lists a filled
-  // one; while no listing is applied, every tick takes one listing first.
+  // database. Every Notion listing and every sync runs inside this tick, so
+  // the scheduler's in-flight flag keeps them from overlapping. While no
+  // listing is applied, a tick syncs an empty table at once and lists a
+  // filled one, whatever the hour.
   // Application alerts need both the Verify read connection and the routes file.
   const alertsOff =
     env.VERIFY_DATABASE_URL === undefined ? 'no_database_url' : applicationRoutes === null ? 'no_routes_file' : null;
@@ -219,16 +221,9 @@ async function main(): Promise<void> {
   // belongs to a crash and is deleted; `failed` and `finished` stay.
   await store.releaseInterruptedJobRuns();
   if (notion !== null) {
-    // The index comes from the table. An empty table is filled by one sync in
-    // the background, which reloads the index itself, so a slow first sync
-    // never delays the bot. Over a filled table one Notion listing in the
-    // background makes the published pages member-visible again; until the
-    // first listing is applied (this one, a tick's retry or a sync), members
-    // see none.
+    // The index comes from the table; members see no page until the first
+    // knowledge tick applies a listing (its own or its sync's).
     knowledgeIndex.load(await store.listKnowledgePages());
-    runKnowledgeStartup({ store, notion, clock: systemClock, logger, index: knowledgeIndex }).catch((error: unknown) =>
-      logError(logger, error, 'knowledge_startup_failed'),
-    );
   }
   // Nothing runs yet, so every action still marked running was cut off by the last stop.
   await app.recover();

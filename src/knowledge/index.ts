@@ -133,9 +133,9 @@ export class KnowledgeIndex {
   }
 
   /**
-   * Applies this listing only while no listing was applied yet, so a startup
-   * listing that returns after a sync's newer one never replaces it. Returns
-   * whether it was applied.
+   * Applies this listing only while no listing was applied yet, so a
+   * recovery listing never replaces one a sync applied. Returns whether it
+   * was applied.
    */
   applyFirstListing(listed: readonly ListedPublication[]): boolean {
     if (this.listingApplied) return false;

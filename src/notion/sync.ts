@@ -133,18 +133,26 @@ export async function syncKnowledge(options: KnowledgeSyncOptions): Promise<Know
     options.logger.info({ event: 'knowledge_sync_all_refused', pages: refused.length }, 'every page read was refused');
     throw new Error('knowledge_sync_all_refused');
   }
-  if (refused.length > 0) {
-    // Notion refuses these pages: the integration no longer sees them. The
-    // index forgets them first, so neither a failed delete nor a failed
-    // reload after it leaves them member-visible.
-    options.index.forget(refused);
-    await options.store.deleteKnowledgePages(refused);
-    counts.deleted += refused.length;
+  try {
+    if (refused.length > 0) {
+      // Notion refuses these pages: the integration no longer sees them. The
+      // index forgets them first, so neither a failed delete nor a failed
+      // reload after it leaves them member-visible.
+      options.index.forget(refused);
+      await options.store.deleteKnowledgePages(refused);
+      counts.deleted += refused.length;
+    }
+    // The listing applied above already hides these pages from members.
+    const removed = [...existing.keys()].filter((id) => !seen.has(id));
+    if (removed.length > 0) await options.store.deleteKnowledgePages(removed);
+    counts.deleted += removed.length;
+  } catch (error) {
+    // A failed delete fails the run; after a failed page write the run still
+    // fails with the page write, and the delete error is logged.
+    if (!pageWriteFailed) throw error;
+    logError(options.logger, error, 'knowledge_sync_delete_failed');
+    throw new Error('knowledge_sync_page_write_failed');
   }
-  // The listing applied above already hides these pages from members.
-  const removed = [...existing.keys()].filter((id) => !seen.has(id));
-  if (removed.length > 0) await options.store.deleteKnowledgePages(removed);
-  counts.deleted += removed.length;
   options.logger.info({ event: 'knowledge_sync', ...counts }, 'knowledge synced');
   // The index already follows the listing; a failed run retries the write.
   if (pageWriteFailed) throw new Error('knowledge_sync_page_write_failed');
@@ -216,41 +224,44 @@ function isAccessWithdrawn(error: unknown): boolean {
 }
 
 /**
- * One tick of the daily job. While the index has no listing (after a restart,
- * until the startup listing, a tick's listing or a sync's is applied), every
- * tick first takes one listing, whatever the hour, so members do not wait for
- * the daily run when the startup listing failed or came back empty. The
- * sync runs at most once per Berlin date: the claim is the guarantee, and it is
- * released when the sync fails so a later tick can try again. Returns true
- * when a sync ran.
+ * One tick of the daily job, and the only caller of Notion: the scheduler's
+ * in-flight flag runs one tick at a time, so no two listings or syncs overlap.
+ * While the index has no listing (after a restart, until a listing is
+ * applied), the tick first looks at the pages table, whatever the hour: an
+ * empty table gets the claimed sync at once, a filled one one listing
+ * (applyFirstListing below), so members do not wait for the daily run. A
+ * failed table read is logged (`knowledge_startup_failed`) and the tick goes
+ * on as over a filled table. Then the sync runs at or after the Berlin hour,
+ * at most once per Berlin date: the claim is the guarantee, and it is released
+ * when the sync fails so a later tick can try again. Returns true when a sync
+ * ran.
  */
 export async function runKnowledgeTick(options: KnowledgeTickOptions): Promise<boolean> {
   const now = options.clock();
-  if (!options.index.hasListing()) await applyFirstListing(options);
+  if (!options.index.hasListing()) {
+    if (await pagesTableEmpty(options)) return runClaimed(options, now);
+    await applyFirstListing(options);
+  }
   if (berlinHour(now) < options.hour) return false;
   return runClaimed(options, now);
 }
 
-/**
- * The startup work. An empty pages table gets one sync. Over a non-empty table
- * one Notion listing is taken (applyFirstListing below), so members see the
- * published pages again without waiting for the next daily run. Returns true
- * when a sync ran.
- */
-export async function runKnowledgeStartup(options: KnowledgeSyncOptions): Promise<boolean> {
-  const existing = await options.store.listKnowledgePages();
-  if (existing.length === 0) return runClaimed(options, options.clock());
-  await applyFirstListing(options);
-  return false;
+/** Whether the pages table is empty. A failed read is logged and counts as a filled table. */
+async function pagesTableEmpty(options: KnowledgeSyncOptions): Promise<boolean> {
+  try {
+    return (await options.store.listKnowledgePages()).length === 0;
+  } catch (error) {
+    logError(options.logger, error, 'knowledge_startup_failed');
+    return false;
+  }
 }
 
 /**
  * Takes one Notion listing with no database read or write and no claim, and
- * applies it only while no listing was applied yet, so it never replaces a
- * newer one a sync applied meanwhile. An empty listing is ignored, and a
- * failed one is logged (`knowledge_startup_listing_failed`); either way
- * nothing becomes member-visible and the next tick tries again. The log line
- * carries the count and whether the listing was applied.
+ * applies it only while no listing was applied yet. An empty listing is
+ * ignored, and a failed one is logged (`knowledge_startup_listing_failed`);
+ * either way nothing becomes member-visible and the next tick tries again.
+ * The log line carries the count and whether the listing was applied.
  */
 async function applyFirstListing(options: KnowledgeSyncOptions): Promise<void> {
   try {

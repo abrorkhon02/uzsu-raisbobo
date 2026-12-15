@@ -537,12 +537,17 @@ the daily run starts: a job ticks every 10 minutes, the first tick at startup,
 and claims today's Berlin date as `knowledge:<date>` in `JobRun`. A failure
 marks the claim `failed`, so a later tick the same day retries it; the search
 index is reloaded from the table before the run is marked `finished`, so a
-deleted page is gone from search at once. A start with an empty pages table
-runs one sync at once, whatever the hour, in the background before polling
-begins; a start with a filled table takes one Notion listing in the background
-instead (section "Members read only the Notion pages published to the web"
-below). Logs carry `knowledge_sync` with the listed, read, unchanged, published,
-deleted and failed counts only, never a title or page text.
+deleted page is gone from search at once. Every Notion listing and every sync
+runs inside this tick, and the scheduler runs one tick at a time, so no two
+listings or syncs overlap. While no listing is applied (after a restart, until
+the first one is), a tick reads the pages table first, whatever the hour: an
+empty table gets the claimed sync at once, a filled one one Notion listing
+(section "Members read only the Notion pages published to the web" below). A
+failed table read is logged as `knowledge_startup_failed` and the tick goes on
+as over a filled table. Logs carry `knowledge_sync` with the listed, read,
+unchanged, published, deleted and failed counts only, never a title or page
+text; it is a count summary written before the run's last checks, so it can
+precede a failed run.
 
 Blocks render to plain text: paragraph, heading 1 to 3, bulleted and numbered
 list items, to_do (`[ ]` or `[x]`), toggle, quote, callout and code take their
@@ -603,15 +608,18 @@ whose row write fails keeps its old row, which the listing keeps hidden from
 members while its stored link differs from the listed one; the write is logged
 (`knowledge_page_write_failed`) and counted as failed, and it fails the day's
 sync with the error `knowledge_sync_page_write_failed` (logged as
-`knowledge_sync_failed`), so it is retried. The listing is held in memory only:
+`knowledge_sync_failed`), so it is retried. A failed delete fails the run as
+well; when a page write failed before it, the run still fails with
+`knowledge_sync_page_write_failed` and the delete error is logged as
+`knowledge_sync_delete_failed`. The listing is held in memory only:
 after a restart nothing is member-visible until the first accepted listing. That
-is the startup listing (one Notion listing taken in the background when the
-table has rows, with no database write and no claim), the same listing retried
-on every 10-minute tick, whatever the hour, while no listing is applied, or the
-first successful listing of a sync. An empty startup or tick listing is
-ignored and a failed one is logged as `knowledge_startup_listing_failed`; the
-next tick tries again. A startup or tick listing that returns after a sync
-applied a newer one is dropped. Accepted risk: when both reloads after a run
+is the tick listing (one Notion listing a knowledge tick takes, whatever the
+hour, while no listing is applied and the table has rows, with no database
+write and no claim), retried on every 10-minute tick until one is applied, or
+the first successful listing of a sync. An empty tick listing is ignored and a
+failed one is logged as `knowledge_startup_listing_failed`; the next tick tries
+again. Listings and syncs run only inside the knowledge tick, one tick at a
+time, so an older listing never lands after a newer one. Accepted risk: when both reloads after a run
 fail (the one before the run is marked finished and the best-effort one after a
 failure), the index can keep an older row; a later listing whose link matches
 that older row's link shows members the older text of a page Notion lists as
