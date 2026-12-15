@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { ConfigError } from '../../src/config';
-import { loadKnowledge, loadPeople, parsePeople } from '../../src/people';
+import { loadKnowledge, loadMemberKnowledge, loadPeople, parsePeople } from '../../src/people';
 
 const AMINA = { name: 'Amina', telegramId: 7001, telegramUsername: 'aminak', linearEmail: 'amina@uzsu.example' };
 
@@ -39,6 +39,16 @@ describe('people.json', () => {
     expect(loadKnowledge(join(dir, 'knowledge.md'))).toBeNull();
     writeFileSync(join(dir, 'knowledge.md'), '# UzSU\nFounded in Berlin.\n');
     expect(loadKnowledge(join(dir, 'knowledge.md'))).toBe('# UzSU\nFounded in Berlin.');
+  });
+
+  it('reads the member fact sheet from its own file, optional and separate from the exec one', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'raisbobo-'));
+    expect(loadMemberKnowledge(join(dir, 'knowledge.members.md'))).toBeNull();
+    writeFileSync(join(dir, 'knowledge.md'), 'Exec only.');
+    expect(loadMemberKnowledge(join(dir, 'knowledge.members.md'))).toBeNull();
+    writeFileSync(join(dir, 'knowledge.members.md'), '  Public facts.\n');
+    expect(loadMemberKnowledge(join(dir, 'knowledge.members.md'))).toBe('Public facts.');
+    expect(loadKnowledge(join(dir, 'knowledge.md'))).toBe('Exec only.');
   });
 
   it('accepts the committed example', () => {

@@ -364,6 +364,28 @@ describe('PrismaStore job runs, mail cursors and knowledge pages', () => {
       expect(await store.getApplicationCursor()).toEqual({ ...E2, baselineDone: true });
       expect((await rows()).filter((r) => r[0] === 'c')).toEqual([]);
     });
+
+    it('reports an application as first delivered only while it has no row for any recipient', async () => {
+      await store.beginApplicationAlerts(E1, [], T0);
+      expect(await store.recordApplicationScan([item('a', 1)], null, T0)).toEqual({ added: 1, firstDelivered: ['a'] });
+      expect(await store.recordApplicationScan([item('a', 2)], null, T0)).toEqual({ added: 1, firstDelivered: [] });
+      expect(await store.recordApplicationScan([item('a', 1), item('a', 2), item('a', 3)], null, T0)).toEqual({ added: 1, firstDelivered: [] });
+    });
+
+    it('reports an application first exactly once when scans overlap with different recipients', async () => {
+      for (let round = 0; round < 20; round += 1) {
+        await truncateAll(prisma);
+        await store.beginApplicationAlerts(E1, [], T0);
+        const id = `app-${round}`;
+        const results = await Promise.all([
+          store.recordApplicationScan([item(id, 1)], null, T0),
+          store.recordApplicationScan([item(id, 2)], null, T0),
+          store.recordApplicationScan([item(id, 3)], null, T0),
+        ]);
+        expect(results.flatMap((r) => r.firstDelivered), `round ${round}`).toEqual([id]);
+        expect(results.reduce((sum, r) => sum + r.added, 0), `round ${round}`).toBe(3);
+      }
+    });
   });
 
   describe('application alert deliveries', () => {

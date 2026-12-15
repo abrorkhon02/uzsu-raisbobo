@@ -809,6 +809,47 @@ describe('application alert copies', () => {
     expect(t.sent).toEqual([]);
   });
 
+  it('copies an application first found in the lookback window once', async () => {
+    const t = setup({ copy: true, leads: [LEAD, LEAD_B] });
+    t.reader.rows = [row(1)];
+    await t.run();
+    const late = row(2, { createdAt: new Date(row(1).createdAt.getTime() - MINUTE) });
+    t.reader.rows = [row(1), late];
+    await t.run();
+    await t.run();
+
+    expect(t.copies).toEqual([{ chatId: -1001000000888, topicId: 5, text: applicationAlertText(late, undefined) }]);
+    expect(t.sent.map((s) => s.chatId).sort()).toEqual([LEAD, LEAD_B]);
+  });
+
+  it('copies nothing for an application delivered in an earlier scan, even when a lead is added to its route', async () => {
+    const t = setup({ copy: true });
+    t.reader.rows = [row(1)];
+    await t.run();
+    t.reader.rows.push(row(2));
+    await t.run();
+    expect(t.copies).toHaveLength(1);
+
+    t.routeLeads.current = [LEAD, LEAD_B];
+    await t.run();
+    await t.run();
+
+    expect(t.store.deliveries.filter((d) => d.applicationId === row(2).id).map((d) => d.recipient).sort()).toEqual([LEAD, LEAD_B]);
+    expect(t.copies).toHaveLength(1);
+    expect(t.copies[0]!.text).toBe(applicationAlertText(row(2), undefined));
+  });
+
+  it('copies one application once when two ticks overlap', async () => {
+    const t = setup({ copy: true, leads: [LEAD, LEAD_B] });
+    t.reader.rows = [row(1)];
+    await t.run();
+    t.reader.rows.push(row(2));
+    await Promise.all([t.run(), t.run()]);
+    await t.run();
+
+    expect(t.copies).toEqual([{ chatId: -1001000000888, topicId: 5, text: applicationAlertText(row(2), undefined) }]);
+  });
+
   it('logs a failing copy and still sends the lead alert', async () => {
     const t = setup({ copy: true });
     t.reader.rows = [row(1)];
