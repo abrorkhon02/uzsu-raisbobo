@@ -1,5 +1,6 @@
 import { Writable } from 'node:stream';
 import { describe, expect, it } from 'vitest';
+import type { AccessStatus } from '../../src/access';
 import { runBriefTick } from '../../src/brief/schedule';
 import type { BriefResult } from '../../src/brief/types';
 import { createLogger } from '../../src/logger';
@@ -125,5 +126,85 @@ describe('the daily brief job', () => {
     state.now = new Date('2026-11-09T07:00:01.000Z');
     expect(await tick()).toBe(true);
     expect(sent).toEqual(['brief', 'brief']);
+  });
+  it('sends only to recipients the exec rule allows, and asks again on the next tick', async () => {
+    const store = new MemoryStore();
+    const sent: number[] = [];
+    const statuses = new Map<number, AccessStatus>([
+      [7001, 'allowed'],
+      [7002, 'denied'],
+      [7003, 'unknown'],
+    ]);
+    const asked: number[] = [];
+    const tick = (): Promise<boolean> =>
+      runBriefTick({
+        store,
+        clock: () => new Date('2026-11-08T07:00:00.000Z'),
+        logger,
+        hour: 8,
+        recipients: [7001, 7002, 7003],
+        build: () => Promise.resolve(RESULT),
+        send: (recipientId) => {
+          sent.push(recipientId);
+          return Promise.resolve();
+        },
+        allowed: (recipientId) => {
+          asked.push(recipientId);
+          return Promise.resolve(statuses.get(recipientId) ?? 'denied');
+        },
+      });
+
+    expect(await tick()).toBe(true);
+    expect(sent).toEqual([7001]);
+    expect(store.jobRuns.get('brief:2026-11-08:7001')?.status).toBe('finished');
+    expect(store.jobRuns.get('brief:2026-11-08:7002')?.status).toBe('failed');
+    expect(store.jobRuns.get('brief:2026-11-08:7003')?.status).toBe('failed');
+
+    statuses.set(7003, 'allowed');
+    asked.length = 0;
+    expect(await tick()).toBe(true);
+    expect(asked).toEqual([7002, 7003]);
+    expect(sent).toEqual([7001, 7003]);
+    expect(store.jobRuns.get('brief:2026-11-08:7002')?.status).toBe('failed');
+  });
+
+  it('sends nobody a brief on a day whose legacy single-claim brief already finished', async () => {
+    const { store, state, sent, tick } = setup(new Date('2026-11-08T07:00:00.000Z'));
+    store.jobRuns.set('brief:2026-11-08', { status: 'finished', claimedAt: state.now, finishedAt: state.now });
+
+    expect(await tick()).toBe(false);
+    expect(sent).toEqual([]);
+    expect(state.builds).toBe(0);
+    expect(store.jobRuns.has('brief:2026-11-08:7001')).toBe(false);
+
+    state.now = new Date('2026-11-09T07:00:00.000Z');
+    expect(await tick()).toBe(true);
+    expect(sent).toEqual(['brief']);
+  });
+
+  it('sends normally when the legacy brief of the day did not finish', async () => {
+    const { store, state, sent, tick } = setup(new Date('2026-11-08T07:00:00.000Z'));
+    store.jobRuns.set('brief:2026-11-08', { status: 'failed', claimedAt: state.now, finishedAt: null });
+
+    expect(await tick()).toBe(true);
+    expect(sent).toEqual(['brief']);
+  });
+
+  it('sends nothing and claims nothing when the legacy row cannot be read, then retries', async () => {
+    const { store, sent, tick } = setup(new Date('2026-11-08T07:00:00.000Z'));
+    const read = store.jobRunStatus.bind(store);
+    let readFails = true;
+    store.jobRunStatus = async (key: string) => {
+      if (readFails) throw new Error('database down');
+      return read(key);
+    };
+
+    expect(await tick()).toBe(false);
+    expect(sent).toEqual([]);
+    expect(store.jobRuns.size).toBe(0);
+
+    readFails = false;
+    expect(await tick()).toBe(true);
+    expect(sent).toEqual(['brief']);
   });
 });

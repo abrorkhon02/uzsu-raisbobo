@@ -15,7 +15,7 @@ import { isOpen, listAssigned, snapshotOf } from './issues';
 import { reminderKeyboard } from './keyboards';
 import { endExpiredPause, isPaused, mentionOf } from './pauses';
 import { pingPrivately } from './pings';
-import type { Member } from './members';
+import type { ExecGate, Member } from './members';
 import { loadRoster } from './roster';
 import type { ReminderKind } from './types';
 
@@ -53,7 +53,7 @@ export interface RunSummary {
   paused: number;
   /** Private pings sent after a group post. */
   pinged: number;
-  /** Group posts whose private ping was refused or failed, for example because the person never pressed Start. */
+  /** Group posts whose private ping was refused, failed or withheld by the access register, for example because the person never pressed Start. */
   noPing: number;
   sent: number;
   /** Eligible reminders that were already sent or claimed. */
@@ -75,6 +75,8 @@ export interface ReminderServiceOptions {
   departments: DepartmentsConfig;
   /** Keeps track of the messages posted, so that old ones are removed. */
   honks: HonkService;
+  /** With the access register: the private ping goes only to an exec right now. */
+  execGate?: ExecGate;
 }
 
 /**
@@ -295,13 +297,13 @@ export class ReminderService {
     });
     // Group messages are silent; the person is pinged privately. Whatever happens to the ping, the reminder stands.
     const ping = await pingPrivately(
-      { api, logger, store, now: this.options.clock() },
+      { api, logger, store, now: this.options.clock(), ...(this.options.execGate ? { execGate: this.options.execGate } : {}) },
       entry,
       { kind: 'reminder', departmentName: department.name, issue: snapshot },
       { chatId, topicId: department.topicId, messageId },
     );
     if (ping === 'sent') summary.pinged += 1;
-    if (ping === 'failed') summary.noPing += 1;
+    if (ping !== 'sent') summary.noPing += 1;
     return 'sent';
   }
 }

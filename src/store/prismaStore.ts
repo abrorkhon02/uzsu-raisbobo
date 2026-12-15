@@ -10,6 +10,7 @@ import type {
   ApplicationDelivery,
   ApplicationDeliveryStatus,
   DueDeletion,
+  JobRunStatus,
   KnowledgePage,
   MemberRecord,
   MemberRequestOutcome,
@@ -275,6 +276,13 @@ export class PrismaStore extends PrismaReminderStore implements Store {
       where: { key, status: 'running' },
       data: { status: 'failed' },
     });
+  }
+
+  async jobRunStatus(key: string): Promise<JobRunStatus | null> {
+    const row = await this.prisma.jobRun.findUnique({ where: { key }, select: { status: true } });
+    if (row === null) return null;
+    if (row.status === 'running' || row.status === 'failed' || row.status === 'finished') return row.status;
+    throw new Error(`job run ${key} has an unknown status`);
   }
 
   async releaseInterruptedJobRuns(): Promise<number> {

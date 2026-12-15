@@ -86,6 +86,9 @@ export interface UsageEntry extends TokenCounts {
  */
 export type MemberRequestOutcome = 'counted' | 'capped' | 'silent';
 
+/** The life of one JobRun claim. */
+export type JobRunStatus = 'running' | 'failed' | 'finished';
+
 /** One synced Notion page, the source of the knowledge search index. */
 export interface KnowledgePage {
   /** Notion page id. */
@@ -193,6 +196,8 @@ export interface Store extends ReminderStore {
   finishJobRun(key: string, at: Date): Promise<void>;
   /** Running -> failed: a later tick of the same slot or day may retry it. */
   failJobRun(key: string): Promise<void>;
+  /** The status of the key's row, or null when there is none. */
+  jobRunStatus(key: string): Promise<JobRunStatus | null>;
   /**
    * Deletes every `running` row, and only those. At startup nothing is
    * running, so such a row was cut off by the last stop; `failed` and

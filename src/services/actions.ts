@@ -100,7 +100,7 @@ export class ActionService {
    */
   async propose(payload: ActionPayload, telegramUserId: number, placement: Placement): Promise<boolean> {
     const { store, api, clock, logger, access } = this.options;
-    if (!(await access.allowedPerson(telegramUserId))) return false;
+    if (!(await access.execIn(telegramUserId, placement.chatId))) return false;
     const now = clock();
     const id = this.newId();
     await store.createPending({
@@ -137,8 +137,8 @@ export class ActionService {
    */
   async press(input: PressInput): Promise<PressResult> {
     const { store, access } = this.options;
-    // Nobody outside the allowlist and the group learns anything, and leaves no trace.
-    if (!(await access.allowedPerson(input.fromId))) return {};
+    // Nobody who is not an exec in the card's chat learns anything, and leaves no trace.
+    if (!(await access.execIn(input.fromId, input.chatId))) return {};
     const row = await store.getPending(input.id);
     if (!row || row.chatId !== input.chatId || row.cardMessageId !== input.messageId) return { toast: toast.stale };
     const payload = parsePayload(row.payload);
@@ -165,8 +165,9 @@ export class ActionService {
   }
 
   /**
-   * Runs a claimed action. The asker is checked once more first: one who
-   * lost access meanwhile gets nothing run and nothing shown, and the action
+   * Runs a claimed action. The asker is checked once more first, as an exec
+   * in the card's chat: one who lost access meanwhile, or whose chat is no
+   * longer an exec chat, gets nothing run and nothing shown, and the action
    * ends as cancelled. Right before the Linear call the row is read again,
    * and nothing runs unless it is still running with its payload (recovery
    * may have interrupted it) and its claim is younger than the recovery
@@ -175,7 +176,7 @@ export class ActionService {
    */
   private async run(row: PendingAction, payload: ActionPayload): Promise<void> {
     const { store, linear, clock, logger, access } = this.options;
-    if (!(await access.allowedPerson(row.telegramUserId))) {
+    if (!(await access.execIn(row.telegramUserId, row.chatId))) {
       await this.quietly('pending_finish_failed', () => store.finishPending(row.id, 'cancelled', clock()));
       await this.quietly('payload_clear_failed', () => store.clearPayload(row.id));
       await this.log(row.telegramUserId, row, payload, 'cancelled');
@@ -304,7 +305,7 @@ export class ActionService {
   }
 
   private async ownerAllowed(row: PendingAction): Promise<boolean> {
-    return (await this.options.access.allowedPerson(row.telegramUserId)) !== null;
+    return (await this.options.access.execIn(row.telegramUserId, row.chatId)) !== null;
   }
 
   private async quietly(event: string, work: () => Promise<unknown>): Promise<void> {

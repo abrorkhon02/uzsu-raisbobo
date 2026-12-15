@@ -68,6 +68,16 @@ export class Access {
     return (await this.membershipStatus(this.execGroups, userId)) === 'allowed' ? person : null;
   }
 
+  /**
+   * The exec rule in one chat: a private chat (positive id) or a configured
+   * group of kind `exec`, and the user an exec right now. A members group, or
+   * a chat the register does not know, never allows. A failed lookup denies.
+   */
+  async execIn(userId: number, chatId: number): Promise<Person | null> {
+    if (chatId <= 0 && this.group(chatId)?.kind !== 'exec') return null;
+    return this.allowedPerson(userId);
+  }
+
   /** The same exec rule, with a failed lookup told apart from a refusal. */
   async status(userId: number): Promise<AccessStatus> {
     if (!this.execPerson(userId)) return 'denied';

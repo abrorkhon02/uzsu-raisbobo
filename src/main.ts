@@ -162,6 +162,8 @@ async function main(): Promise<void> {
       recipients: briefRecipients,
       build: (recipientId) => brief.build(recipientId),
       send: sendBrief,
+      // Brief recipients read in a private chat, so the exec rule applies as is.
+      ...(register.on ? { allowed: (recipientId: number) => app.access.status(recipientId) } : {}),
     });
   // Each recipient's JobRun row is the once-a-day guarantee, so a tick at startup
   // only fills a missed brief and never repeats one.

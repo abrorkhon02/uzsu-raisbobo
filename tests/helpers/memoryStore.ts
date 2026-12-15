@@ -8,6 +8,7 @@ import type {
   ApplicationDelivery,
   ApplicationDeliveryStatus,
   DueDeletion,
+  JobRunStatus,
   KnowledgePage,
   MemberRecord,
   MemberRequestOutcome,
@@ -163,7 +164,7 @@ export class MemoryStore extends MemoryReminderStore implements Store {
   }
 
   /** Every job run by key, with its state; finishedAt is set only when finished. */
-  readonly jobRuns = new Map<string, { status: 'running' | 'failed' | 'finished'; claimedAt: Date; finishedAt: Date | null }>();
+  readonly jobRuns = new Map<string, { status: JobRunStatus; claimedAt: Date; finishedAt: Date | null }>();
 
   claimJobRun(key: string, at: Date): Promise<boolean> {
     if (this.jobRuns.has(key)) return Promise.resolve(false);
@@ -192,6 +193,10 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     const row = this.jobRuns.get(key);
     if (row?.status === 'running') row.status = 'failed';
     return Promise.resolve();
+  }
+
+  jobRunStatus(key: string): Promise<JobRunStatus | null> {
+    return Promise.resolve(this.jobRuns.get(key)?.status ?? null);
   }
 
   releaseInterruptedJobRuns(): Promise<number> {

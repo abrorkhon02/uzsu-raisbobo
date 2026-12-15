@@ -16,8 +16,8 @@ export interface CallbackHandlerOptions {
 }
 
 /**
- * Presses on confirmation cards. A presser who is not allowed (allowlist and
- * group membership) gets an empty answer and nothing else: no lookup, no
+ * Presses on confirmation cards. A presser who is not an exec in the card's
+ * chat (a private chat or an exec group) gets an empty answer and nothing else: no lookup, no
  * toast, no audit row. Only the asker's press counts; other allowed people
  * get a short toast. The Linear change and the card edit start at once,
  * outside the update loop and one at a time per action, without waiting for
@@ -27,7 +27,10 @@ export interface CallbackHandlerOptions {
 export function callbackComposer(options: CallbackHandlerOptions): Composer<BotContext> {
   const composer = new Composer<BotContext>();
   composer.on('callback_query', async (ctx, next) => {
-    if (await options.access.allowedPerson(ctx.from.id)) return next();
+    // A press on a message the bot can no longer read has no chat; it is stale whoever presses.
+    const chatId = ctx.callbackQuery.message?.chat.id;
+    const allowed = chatId === undefined ? await options.access.allowedPerson(ctx.from.id) : await options.access.execIn(ctx.from.id, chatId);
+    if (allowed) return next();
     await ctx.answerCallbackQuery().catch((error: unknown) => logError(options.logger, error, 'press_answer_failed'));
   });
   composer.on('callback_query:data', async (ctx) => {

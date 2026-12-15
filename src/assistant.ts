@@ -163,7 +163,7 @@ interface Turn {
   tools: Anthropic.Tool[];
   maxRounds: number;
   context: ToolContext;
-  /** The access rule of this tier, checked again before every model call. */
+  /** The access rule of this tier, checked again before every model call and every tool dispatch. */
   stillServed: () => Promise<boolean>;
   typing: () => Promise<void>;
 }
@@ -354,8 +354,13 @@ export class Assistant {
           if (calls.length > 0) {
             if (rounds >= turn.maxRounds) return finish(this.tooManySteps(turn.maxRounds), false);
             rounds += 1;
+            const results = await this.runTools(calls, turn, proposals);
+            if (results === null) {
+              logger.info({ event: 'access_lost' }, 'access lost while answering');
+              return null;
+            }
             messages.push({ role: 'assistant', content: response.content });
-            messages.push({ role: 'user', content: await this.runTools(calls, turn.context, proposals) });
+            messages.push({ role: 'user', content: results });
             continue;
           }
           break;
@@ -380,14 +385,21 @@ export class Assistant {
     return this.fixed('tooManySteps');
   }
 
+  /**
+   * Runs one round of tool calls. The turn's access rule is checked again
+   * right before each dispatch, so access lost during a model call or an
+   * earlier tool never reaches Linear, mail or the knowledge base; null then,
+   * and nothing more runs.
+   */
   private async runTools(
     calls: Anthropic.ToolUseBlock[],
-    context: ToolContext,
+    turn: Turn,
     proposals: string[],
-  ): Promise<Anthropic.ToolResultBlockParam[]> {
+  ): Promise<Anthropic.ToolResultBlockParam[] | null> {
     const results: Anthropic.ToolResultBlockParam[] = [];
     for (const call of calls) {
-      const outcome = await this.options.tools.run(call.name, call.input, context);
+      if (!(await turn.stillServed())) return null;
+      const outcome = await this.options.tools.run(call.name, call.input, turn.context);
       if (outcome.proposed) proposals.push(outcome.proposed);
       // A tool name is model output; only names of real tools reach the log.
       const tool = isToolName(call.name) ? call.name : 'unknown_tool';

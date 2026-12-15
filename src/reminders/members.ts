@@ -3,6 +3,13 @@ import type { People, Person } from '../people';
 import type { Store } from '../store/types';
 import type { PersonRecord } from './types';
 
+/**
+ * The exec rule of the access register in one chat: true only for an exec
+ * in a private chat or an exec group, false on a failed lookup. Present only
+ * while config/access.json exists; without it the people.json rules stand.
+ */
+export type ExecGate = (userId: number, chatId: number) => Promise<boolean>;
+
 /** A person of config/people.json with their stored reminder state. */
 export interface Member {
   person: PersonRecord;

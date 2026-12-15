@@ -12,6 +12,7 @@ import type { DepartmentsConfig } from './departments';
 import { groupCommands } from './groupCommands';
 import { HonkService } from './honks';
 import { createMemberCommands } from './memberCommands';
+import type { ExecGate } from './members';
 import { NewTaskService } from './newTasks';
 import { PingCleanup } from './pings';
 import { privateComposer } from './private';
@@ -32,6 +33,12 @@ export interface RemindersDeps extends RemindersOptions {
   logger: Logger;
   clock: Clock;
   api: Api;
+  /**
+   * The exec rule of the access register; present only with config/access.json.
+   * It then gates the commands, the buttons and the private pings; the group
+   * posts stay as they are.
+   */
+  execGate?: ExecGate;
 }
 
 /** The Goose takeover: reminder run, new-task notices, boards, honks, pings, buttons and commands. */
@@ -56,20 +63,21 @@ export interface Reminders {
 }
 
 export function createReminders(deps: RemindersDeps): Reminders {
-  const { store, linear, people, logger, clock, api, departments, doneStateName, reminderHour } = deps;
+  const { store, linear, people, logger, clock, api, departments, doneStateName, reminderHour, execGate } = deps;
   const shared = { store, linear, people, logger, doneStateName };
+  const gate = execGate ? { execGate } : {};
 
   const boards = new BoardService({ store, linear, api, config: departments, people, doneStateName, logger, clock });
   const members = createMemberCommands({ ...shared, clock, reminderHour, departments });
 
   const composer = new Composer<BotContext>();
-  composer.use(actionsComposer({ ...shared, clock, departments }));
-  composer.use(groupCommands({ config: departments, boards, members, logger }));
-  composer.use(privateComposer({ ...shared, clock, reminderHour, departments }));
+  composer.use(actionsComposer({ ...shared, clock, departments, ...gate }));
+  composer.use(groupCommands({ config: departments, boards, members, logger, ...gate }));
+  composer.use(privateComposer({ ...shared, clock, reminderHour, departments, ...gate }));
 
   const honks = new HonkService({ store, linear, api, logger, clock, doneStateName });
-  const service = new ReminderService({ ...shared, honks, api, clock, reminderHour, departments });
-  const newTasks = new NewTaskService({ ...shared, honks, api, clock, departments });
+  const service = new ReminderService({ ...shared, honks, api, clock, reminderHour, departments, ...gate });
+  const newTasks = new NewTaskService({ ...shared, honks, api, clock, departments, ...gate });
   const pings = new PingCleanup({ store, api, logger, clock });
 
   let polling: Promise<unknown> = Promise.resolve();

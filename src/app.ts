@@ -218,6 +218,8 @@ export function createApp(options: AppOptions): App {
         departments: options.reminders.departments,
         doneStateName: options.reminders.doneStateName,
         reminderHour: options.reminders.reminderHour,
+        // Without config/access.json the reminders keep their people.json rules.
+        ...(register.on ? { execGate: async (userId: number, chatId: number) => (await access.execIn(userId, chatId)) !== null } : {}),
       })
     : null;
 
@@ -239,7 +241,9 @@ export function createApp(options: AppOptions): App {
     : null;
   bot.use(groupGuard(logger, register.groups.map((group) => group.chatId), doorOptions ? { memberChatId: doorOptions.memberChatId, wrongDoor } : undefined));
   if (doorOptions && doorService) {
-    bot.use(doorComposer({ service: doorService, store: options.store, logger, memberChatId: doorOptions.memberChatId, pick }));
+    // When the member chat is also a registered members group, addressed text there reaches member Q&A.
+    const memberQuestions = register.on && register.groups.find((group) => group.chatId === doorOptions.memberChatId)?.kind === 'members';
+    bot.use(doorComposer({ service: doorService, store: options.store, logger, memberChatId: doorOptions.memberChatId, pick, memberQuestions }));
   }
   // Reminder buttons and commands come before RaisBobo's own handlers; the door handles the member chat first.
   if (reminders) bot.use(reminders.composer);

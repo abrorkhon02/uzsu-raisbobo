@@ -230,6 +230,19 @@ describe('PrismaStore job runs, mail cursors and knowledge pages', () => {
     expect(await store.retryJobRun('brief:failed', T0)).toBe(false);
   });
 
+  it('reads the status of a job run row, and null for an absent key', async () => {
+    expect(await store.jobRunStatus('brief:2026-11-08')).toBeNull();
+
+    await store.claimJobRun('brief:2026-11-08', T0);
+    expect(await store.jobRunStatus('brief:2026-11-08')).toBe('running');
+    await store.failJobRun('brief:2026-11-08');
+    expect(await store.jobRunStatus('brief:2026-11-08')).toBe('failed');
+    await store.retryJobRun('brief:2026-11-08', T0);
+    await store.finishJobRun('brief:2026-11-08', T0);
+    expect(await store.jobRunStatus('brief:2026-11-08')).toBe('finished');
+    expect(await store.jobRunStatus('brief:2026-11-08:7001')).toBeNull();
+  });
+
   it('lets exactly one of many simultaneous retries of a failed run win', async () => {
     await store.claimJobRun('mail:2026-11-08@07:IT', T0);
     await store.failJobRun('mail:2026-11-08@07:IT');

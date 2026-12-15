@@ -1,3 +1,4 @@
+import type { AccessStatus } from '../access';
 import { berlinDate, berlinHour, type Clock } from '../clock';
 import { logError, type Logger } from '../logger';
 import type { Store } from '../store/types';
@@ -11,6 +12,11 @@ export function briefJobKey(date: string, recipientId: number): string {
   return `brief:${date}:${recipientId}`;
 }
 
+/** The claim key of one Berlin day's brief before briefs were per recipient. */
+export function legacyBriefJobKey(date: string): string {
+  return `brief:${date}`;
+}
+
 export interface BriefTickOptions {
   store: Store;
   clock: Clock;
@@ -21,17 +27,31 @@ export interface BriefTickOptions {
   recipients: readonly number[];
   build: (recipientId: number) => Promise<BriefResult>;
   send: (recipientId: number, text: string) => Promise<void>;
+  /**
+   * The exec rule, checked after each claim. Anything other than `allowed`
+   * fails the claim, so the next tick asks again. Absent without the register.
+   */
+  allowed?: (recipientId: number) => Promise<AccessStatus>;
 }
 
 /**
  * One tick of the daily job: each recipient gets at most one brief per
  * Berlin date, under a claim of their own, so one failing recipient never
- * stops or repeats another's. Returns true when any message went out.
+ * stops or repeats another's. A finished legacy `brief:<date>` row means
+ * that day's brief already went out under the single-claim job, so nobody
+ * gets another; a failed read of it sends nothing and the next tick asks
+ * again. Returns true when any message went out.
  */
 export async function runBriefTick(options: BriefTickOptions): Promise<boolean> {
   const now = options.clock();
   if (berlinHour(now) < options.hour) return false;
   const date = berlinDate(now);
+  try {
+    if ((await options.store.jobRunStatus(legacyBriefJobKey(date))) === 'finished') return false;
+  } catch (error) {
+    logError(options.logger, error, 'brief_failed');
+    return false;
+  }
   let any = false;
   for (const recipientId of options.recipients) {
     if (await sendOne(options, briefJobKey(date, recipientId), recipientId, now)) any = true;
@@ -42,8 +62,9 @@ export async function runBriefTick(options: BriefTickOptions): Promise<boolean> 
 /**
  * One recipient's brief. The row is the guarantee: an absent key is claimed,
  * a `failed` key of the same day is retried with one conditional update, and
- * a `running` or `finished` key is left alone. A failure before or during the
- * send moves the claim to `failed`; once the send has returned, a failing
+ * a `running` or `finished` key is left alone. A recipient the exec rule does
+ * not allow, or a failure before or during the send, moves the claim to
+ * `failed`; once the send has returned, a failing
  * finish is only logged and the claim stays `running`, so the next tick never
  * sends twice.
  */
@@ -56,6 +77,14 @@ async function sendOne(options: BriefTickOptions, key: string, recipientId: numb
   }
   let sent = false;
   try {
+    if (options.allowed !== undefined) {
+      const status = await options.allowed(recipientId);
+      if (status !== 'allowed') {
+        await options.store.failJobRun(key);
+        options.logger.info({ event: 'brief_withheld', status }, 'morning brief withheld: recipient not allowed');
+        return false;
+      }
+    }
     const result = await options.build(recipientId);
     await options.send(recipientId, result.text);
     sent = true;

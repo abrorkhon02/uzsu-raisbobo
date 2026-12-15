@@ -5,6 +5,7 @@ import type { Store } from '../store/types';
 import { berlinDate, berlinInstant } from './dates';
 import { button, pingText } from './copy';
 import { HTML_OPTIONS } from './html';
+import type { ExecGate } from './members';
 import type { IssueSnapshot } from './types';
 
 export interface PingDeps {
@@ -13,6 +14,8 @@ export interface PingDeps {
   store: Store;
   /** The instant of the ping, kept so that it can be deleted at the end of its day. */
   now: Date;
+  /** With the access register, only an exec right now is pinged. */
+  execGate?: ExecGate;
 }
 
 /**
@@ -26,7 +29,8 @@ export function groupMessageUrl(chatId: number, topicId: number, messageId: numb
   return `https://t.me/c/${id.slice(4)}/${topicId}/${messageId}`;
 }
 
-export type PingOutcome = 'sent' | 'failed';
+/** `withheld`: the access register says the person is not an exec right now (or could not say), so no ping went out. */
+export type PingOutcome = 'sent' | 'failed' | 'withheld';
 
 /**
  * Pings the person privately, with sound, about a message just posted
@@ -43,6 +47,7 @@ export async function pingPrivately(
   about: { kind: 'reminder' | 'new task'; departmentName: string; issue: IssueSnapshot },
   where: { chatId: number; topicId: number; messageId: number },
 ): Promise<PingOutcome> {
+  if (deps.execGate && !(await deps.execGate(entry.telegramId, entry.telegramId).catch(() => false))) return 'withheld';
   try {
     const url = groupMessageUrl(where.chatId, where.topicId, where.messageId);
     const sent = await deps.api.sendMessage(entry.telegramId, pingText(about.kind, about.departmentName, about.issue), {

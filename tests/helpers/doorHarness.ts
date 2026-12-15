@@ -11,6 +11,7 @@ import {
   type Harness as BaseHarness,
   type HarnessOptions as BaseOptions,
 } from './harness';
+import type { AccessRegister } from '../../src/accessRegister';
 import type { Pick } from '../../src/text';
 import type { Store } from '../../src/store/types';
 import * as copy from '../../src/door/copy';
@@ -45,6 +46,8 @@ export interface DoorHarnessOptions {
   wachterUserId?: number;
   /** Telegram user ids the door ignores completely; default: none. */
   observerUserIds?: readonly number[];
+  /** The access register; default: none, the fallback. */
+  register?: AccessRegister;
 }
 
 /** A bot on the offline Telegram stub with the door on for the member chat. */
@@ -55,6 +58,7 @@ export async function createHarness(options: DoorHarnessOptions = {}): Promise<H
     ...(options.clock ? { clock: options.clock } : {}),
     ...(options.pick ? { pick: options.pick } : {}),
     ...(options.world ? { world: options.world } : {}),
+    ...(options.register ? { register: options.register } : {}),
     door: {
       memberChatId: MEMBER_GROUP_ID,
       reminderHours: options.reminderHours ?? 48,
