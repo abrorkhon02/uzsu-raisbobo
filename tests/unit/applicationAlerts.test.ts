@@ -59,7 +59,9 @@ class FakeReader implements ApplicationReader {
   }
 }
 
-function setup(options: { statuses?: Record<number, AccessStatus>; leads?: number[]; adminBaseUrl?: string; baselineLimit?: number } = {}) {
+function setup(options: { statuses?: Record<number, AccessStatus>; leads?: number[]; adminBaseUrl?: string; baselineLimit?: number; copy?: boolean } = {}) {
+  const copies: { chatId: number; topicId: number | undefined; text: string }[] = [];
+  const copyFailure: { error: Error | null } = { error: null };
   const hooks: { beforeAccess?: () => void; duringSend?: () => void } = {};
   const routeLeads = { current: options.leads ?? [LEAD] };
   const store = new MemoryStore();
@@ -100,12 +102,25 @@ function setup(options: { statuses?: Record<number, AccessStatus>; leads?: numbe
       logger,
       ...(options.adminBaseUrl === undefined ? {} : { adminBaseUrl: options.adminBaseUrl }),
       ...(options.baselineLimit === undefined ? {} : { baselineLimit: options.baselineLimit }),
+      ...(options.copy
+        ? {
+            copy: {
+              chatId: -1001000000888,
+              topicId: 5,
+              send: (chatId: number, topicId: number | undefined, text: string) => {
+                if (copyFailure.error) return Promise.reject(copyFailure.error);
+                copies.push({ chatId, topicId, text });
+                return Promise.resolve();
+              },
+            },
+          }
+        : {}),
     });
   const forbid = (id: number) => failures.set(id, Object.assign(new Error('Forbidden: bot was blocked'), { error_code: 403 }));
   const advance = (ms: number) => {
     clock.now = new Date(clock.now.getTime() + ms);
   };
-  return { store, reader, sent, logs, run, statuses, failures, forbid, advance, clock, hooks, routeLeads };
+  return { copies, copyFailure, store, reader, sent, logs, run, statuses, failures, forbid, advance, clock, hooks, routeLeads };
 }
 
 const refs = (t: { sent: { text: string }[] }) => t.sent.map((x) => x.text.split('\n')[2]);
@@ -764,5 +779,48 @@ describe('application alerts', () => {
         expect(sql.toLowerCase()).not.toContain(forbidden.toLowerCase());
       }
     }
+  });
+});
+
+describe('application alert copies', () => {
+  it('copies each new routed application once, with the lead alert text', async () => {
+    const t = setup({ copy: true, adminBaseUrl: 'https://verify.example.org/' });
+    t.reader.rows = [row(1)];
+    await t.run();
+    t.reader.rows.push(row(2), row(3));
+    await t.run();
+    await t.run();
+
+    expect(t.copies).toEqual([
+      { chatId: -1001000000888, topicId: 5, text: applicationAlertText(row(2), 'https://verify.example.org/') },
+      { chatId: -1001000000888, topicId: 5, text: applicationAlertText(row(3), 'https://verify.example.org/') },
+    ]);
+    expect(t.sent.map((s) => s.chatId)).toEqual([LEAD, LEAD]);
+  });
+
+  it('does not copy the baseline or an unrouted application', async () => {
+    const t = setup({ copy: true });
+    t.reader.rows = [row(1)];
+    await t.run();
+    t.reader.rows.push(row(2, { team: 'finance_cooperation' }));
+    await t.run();
+
+    expect(t.copies).toEqual([]);
+    expect(t.sent).toEqual([]);
+  });
+
+  it('logs a failing copy and still sends the lead alert', async () => {
+    const t = setup({ copy: true });
+    t.reader.rows = [row(1)];
+    await t.run();
+    t.copyFailure.error = new Error('copy broke');
+    t.reader.rows.push(row(2));
+    await t.run();
+    t.copyFailure.error = null;
+    await t.run();
+
+    expect(t.sent.map((s) => s.chatId)).toEqual([LEAD]);
+    expect(t.copies).toEqual([]);
+    expect(t.logs.join('')).toContain('application_alert_copy_failed');
   });
 });

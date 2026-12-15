@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
+import { PrismaClient } from '@prisma/client';
 import { PrismaStore } from '../../src/store/prismaStore';
 import type { NewPendingAction } from '../../src/store/types';
 import { testPrisma, truncateAll } from '../helpers/harness';
@@ -481,5 +482,43 @@ describe('PrismaStore usage and action log', () => {
     const rows = await prisma.actionLog.findMany();
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({ telegramUserId: BigInt(BIG_USER), kind: 'create_issue', linearIdentifier: null, outcome: 'refused' });
+  });
+});
+
+describe('PrismaStore member daily cap', () => {
+  const DAY = '2026-11-08';
+
+  it('counts up to the cap, then reports capped once and silent after', async () => {
+    for (let i = 0; i < 3; i += 1) expect(await store.takeMemberRequest(8001, DAY, 3)).toBe('counted');
+    expect(await store.takeMemberRequest(8001, DAY, 3)).toBe('capped');
+    expect(await store.takeMemberRequest(8001, DAY, 3)).toBe('silent');
+    expect(await store.takeMemberRequest(8001, DAY, 3)).toBe('silent');
+  });
+
+  it('stays capped for a second client on the same database, as after a restart', async () => {
+    for (let i = 0; i < 3; i += 1) await store.takeMemberRequest(8001, DAY, 3);
+    const other = new PrismaClient({ datasourceUrl: process.env.TEST_DATABASE_URL, log: [] });
+    try {
+      const second = new PrismaStore(other);
+      expect(await second.takeMemberRequest(8001, DAY, 3)).toBe('capped');
+      expect(await store.takeMemberRequest(8001, DAY, 3)).toBe('silent');
+      expect(await second.takeMemberRequest(8001, DAY, 3)).toBe('silent');
+    } finally {
+      await other.$disconnect();
+    }
+  });
+
+  it('counts again on a different Berlin day and per user', async () => {
+    for (let i = 0; i < 3; i += 1) await store.takeMemberRequest(8001, DAY, 3);
+    expect(await store.takeMemberRequest(8001, DAY, 3)).toBe('capped');
+    expect(await store.takeMemberRequest(8001, '2026-11-09', 3)).toBe('counted');
+    expect(await store.takeMemberRequest(8002, DAY, 3)).toBe('counted');
+  });
+
+  it('lets exactly one of many simultaneous over-cap requests send the notice', async () => {
+    for (let i = 0; i < 3; i += 1) await store.takeMemberRequest(8001, DAY, 3);
+    const outcomes = await Promise.all(Array.from({ length: 10 }, () => store.takeMemberRequest(8001, DAY, 3)));
+    expect(outcomes.filter((o) => o === 'capped')).toHaveLength(1);
+    expect(outcomes.filter((o) => o === 'silent')).toHaveLength(9);
   });
 });

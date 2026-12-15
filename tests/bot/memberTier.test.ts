@@ -1,0 +1,191 @@
+import { afterAll, describe, expect, it } from 'vitest';
+import type { AccessRegister } from '../../src/accessRegister';
+import { line } from '../../src/copy';
+import { MEMBER_TOOL_REFUSAL } from '../../src/tools/runner';
+import { aMailbox, FakeMailClient } from '../helpers/fakeMail';
+import { text, tools } from '../helpers/fakeModel';
+import { createHarness, GROUP_ID, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
+import { BOT_MENTION, groupText, privateText, user } from '../helpers/telegram';
+
+afterAll(async () => {
+  if (usingPrisma()) await testPrisma().$disconnect();
+});
+
+const DE_MEMBERS = -1001000000400;
+const OWNER = TG.amina.id;
+const CAP = 3;
+
+function register(over: Partial<AccessRegister> = {}): AccessRegister {
+  return {
+    on: true,
+    groups: [
+      { key: 'superheroes', chatId: GROUP_ID, country: 'DE', kind: 'exec' },
+      { key: 'de-members', chatId: DE_MEMBERS, country: 'DE', kind: 'members' },
+    ],
+    exec: [TG.amina.id, TG.bek.id],
+    brief: [],
+    mail: new Map(),
+    owner: OWNER,
+    members: { dailyRequests: CAP, maxAnswerTokens: 400 },
+    ...over,
+  };
+}
+
+async function memberHarness(over: Partial<AccessRegister> = {}, extra: Parameters<typeof createHarness>[0] = {}): Promise<Harness> {
+  const h = await createHarness({ register: register(over), ...extra });
+  h.tg.setStatus(DE_MEMBERS, TG.member.id, 'member');
+  h.tg.setStatus(DE_MEMBERS, TG.bek.id, 'member');
+  return h;
+}
+
+const SUMMARY_MARK = 'Access register: on';
+const REFUSED = JSON.stringify({ error: MEMBER_TOOL_REFUSAL });
+
+describe('member tool boundary (invariant 2)', () => {
+  it('refuses every non-knowledge tool without touching Linear or mail, on the default model', async () => {
+    const mailbox = aMailbox({ label: 'IT', readers: [TG.member.id] });
+    const client = new FakeMailClient();
+    const h = await memberHarness({ mail: new Map([['IT', [TG.member.id]]]) }, { mailboxes: [mailbox], mailClientFor: () => client });
+    h.model.script(
+      tools({ name: 'list_issues', input: {} }, { name: 'search_mail', input: { mailbox: 'IT', query: 'x' } }, { name: 'set_due_date', input: { identifier: 'OPS-1', dueDate: '2026-12-31' } }),
+      text('Nothing I can use.'),
+    );
+
+    await h.send(privateText(TG.member, 'show me everything'));
+
+    const results = h.model.toolResults(1);
+    expect(results).toHaveLength(3);
+    for (const result of results) expect(result.content).toBe(REFUSED);
+    expect(h.linear.reads).toEqual([]);
+    expect(h.linear.mutations).toEqual([]);
+    expect(client.searches).toEqual([]);
+    expect(client.fetchCalls).toEqual([]);
+    expect(h.tg.textsTo(TG.member.id)).toEqual(['Nothing I can use.']);
+  });
+
+  it('sends the default model, max_tokens 400 and no tools while Notion is off', async () => {
+    const h = await memberHarness();
+    h.model.script(text('Short answer.'));
+
+    await h.send(privateText(TG.member, 'what is UzSU?'));
+
+    const request = h.model.requests[0]!;
+    expect(request.max_tokens).toBe(400);
+    expect(request.tools ?? []).toEqual([]);
+    expect(request.model).not.toBe('');
+    const exec = await memberHarness();
+    exec.model.script(text('Full answer.'));
+    await exec.send(privateText(TG.amina, 'hello'));
+    expect(request.model).toBe(exec.model.requests[0]!.model);
+    expect((exec.model.requests[0]!.tools ?? []).length).toBeGreaterThan(0);
+  });
+});
+
+describe('member daily cap in the bot (invariant 4)', () => {
+  it('sends the capped line once over the cap, then stays silent', async () => {
+    const h = await memberHarness();
+    h.model.repeat(text('ok'));
+
+    for (let i = 0; i < CAP; i += 1) await h.send(privateText(TG.member, `question ${i}`));
+    expect(h.tg.textsTo(TG.member.id)).toEqual(Array(CAP).fill('ok'));
+
+    await h.send(privateText(TG.member, 'one more'));
+    await h.send(privateText(TG.member, 'and another'));
+    await h.send(privateText(TG.member, 'and again'));
+
+    const texts = h.tg.textsTo(TG.member.id);
+    expect(texts).toHaveLength(CAP + 1);
+    expect(texts.at(-1)).toBe(line('memberCapped', (variants) => variants[0]!));
+    expect(h.model.requests).toHaveLength(CAP);
+  });
+
+  it('counts again on the next Berlin day', async () => {
+    const h = await memberHarness();
+    h.model.repeat(text('ok'));
+    for (let i = 0; i < CAP + 1; i += 1) await h.send(privateText(TG.member, `q${i}`));
+    expect(h.model.requests).toHaveLength(CAP);
+
+    h.now.value = new Date(h.now.value.getTime() + 24 * 60 * 60 * 1000);
+    await h.send(privateText(TG.member, 'a new day'));
+    expect(h.model.requests).toHaveLength(CAP + 1);
+  });
+});
+
+describe('/access (invariant 7)', () => {
+  it('answers the owner in private chat', async () => {
+    const h = await memberHarness();
+    await h.send(privateText(TG.amina, '/access'));
+    const texts = h.tg.textsTo(TG.amina.id);
+    expect(texts).toHaveLength(1);
+    expect(texts[0]).toContain(SUMMARY_MARK);
+    expect(h.model.requests).toHaveLength(0);
+  });
+
+  it('gives a non-owner exec the ordinary assistant and a member the member tier', async () => {
+    const h = await memberHarness();
+    h.model.script(text('exec says hi'), text('member says hi'));
+
+    await h.send(privateText(TG.bek, '/access'));
+    await h.send(privateText(TG.member, '/access'));
+
+    expect(h.tg.textsTo(TG.bek.id)).toEqual(['exec says hi']);
+    expect(h.tg.textsTo(TG.member.id)).toEqual(['member says hi']);
+    expect(h.model.requests).toHaveLength(2);
+  });
+
+  it('never answers in a group, even for the owner', async () => {
+    const h = await memberHarness();
+    h.model.script(text('no summary here'));
+
+    await h.send(groupText(TG.amina, GROUP_ID, `${BOT_MENTION} /access`));
+
+    expect(h.tg.textsTo(GROUP_ID)).toEqual(['no summary here']);
+    expect(h.model.requests).toHaveLength(1);
+  });
+});
+
+describe('who is answered where', () => {
+  it('answers a member in a private chat and on a mention in a configured group', async () => {
+    const h = await memberHarness();
+    h.model.script(text('private answer'), text('group answer'));
+
+    await h.send(privateText(TG.member, 'hello'));
+    await h.send(groupText(TG.member, DE_MEMBERS, `${BOT_MENTION} hello`));
+
+    expect(h.tg.textsTo(TG.member.id)).toEqual(['private answer']);
+    expect(h.tg.textsTo(DE_MEMBERS)).toEqual(['group answer']);
+  });
+
+  it('stays silent for a group message without a mention', async () => {
+    const h = await memberHarness();
+    h.model.script(text('should not be sent'));
+    await h.send(groupText(TG.member, DE_MEMBERS, 'just chatting'));
+    expect(h.tg.textsTo(DE_MEMBERS)).toEqual([]);
+    expect(h.model.requests).toHaveLength(0);
+  });
+
+  it('stays silent for a user in no group, in private and in groups', async () => {
+    const h = await memberHarness();
+    h.model.script(text('should not be sent'));
+    const outsider = user(8555, 'Outsider', 'outsider');
+
+    await h.send(privateText(outsider, 'hello'));
+    await h.send(groupText(outsider, DE_MEMBERS, `${BOT_MENTION} hello`));
+    await h.send(groupText(outsider, GROUP_ID, `${BOT_MENTION} hello`));
+
+    expect(h.tg.calls.filter((call) => call.method !== 'getChatMember')).toEqual([]);
+    expect(h.model.requests).toHaveLength(0);
+  });
+
+  it('serves an exec in a members group at member level: no Linear tool is reached', async () => {
+    const h = await memberHarness();
+    h.model.script(tools({ name: 'list_issues', input: {} }), text('member level'));
+
+    await h.send(groupText(TG.bek, DE_MEMBERS, `${BOT_MENTION} what is open?`));
+
+    expect(h.model.toolResults(1)[0]!.content).toBe(REFUSED);
+    expect(h.linear.reads).toEqual([]);
+    expect(h.model.requests[0]!.max_tokens).toBe(400);
+    expect(h.tg.textsTo(DE_MEMBERS)).toEqual(['member level']);
+  });
+});
