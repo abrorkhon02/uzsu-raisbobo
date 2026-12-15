@@ -121,6 +121,7 @@ async function main(): Promise<void> {
     defaultModel: env.MODEL_DEFAULT,
     strongModel: env.MODEL_STRONG,
     monthlyBudgetUsd: env.MONTHLY_BUDGET_USD,
+    memberMonthlyBudgetUsd: env.MEMBER_MONTHLY_BUDGET_USD,
     brief,
     register,
     ...(mailboxes !== null ? { mailboxes, mailClientFor } : {}),

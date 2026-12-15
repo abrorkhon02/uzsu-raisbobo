@@ -68,8 +68,12 @@ export interface ActionLogEntry {
   outcome: ActionOutcome;
 }
 
+/** The two monthly spend pools: member answers draw from `member`, every other model call from `exec`. */
+export type SpendPool = 'exec' | 'member';
+
 export interface UsageEntry extends TokenCounts {
   at: Date;
+  pool: SpendPool;
   telegramUserId: number;
   model: string;
   costMicroUsd: number;
@@ -161,8 +165,8 @@ export interface Store extends ReminderStore {
   purgePending(resolvedBefore: Date, createdBefore: Date): Promise<number>;
   logAction(entry: ActionLogEntry): Promise<void>;
   recordUsage(entry: UsageEntry): Promise<void>;
-  /** Sum of `costMicroUsd` of the usage recorded at or after `since`. */
-  costSince(since: Date): Promise<number>;
+  /** Sum of `costMicroUsd` of the usage of one pool recorded at or after `since`. */
+  costSince(since: Date, pool: SpendPool): Promise<number>;
   /**
    * Counts one member request for this Telegram id and Berlin date when it
    * stays within `limit`. Over the limit, the first call of the day returns

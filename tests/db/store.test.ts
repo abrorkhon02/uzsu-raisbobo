@@ -465,15 +465,26 @@ describe('PrismaStore job runs, mail cursors and knowledge pages', () => {
 
 describe('PrismaStore usage and action log', () => {
   it('sums the cost of the usage recorded at or after a moment', async () => {
-    const base = { telegramUserId: BIG_USER, model: 'claude-haiku-5-5', inputTokens: 10, outputTokens: 2, cacheWriteTokens: 3, cacheReadTokens: 4 };
+    const base = { pool: 'exec' as const, telegramUserId: BIG_USER, model: 'claude-haiku-5-5', inputTokens: 10, outputTokens: 2, cacheWriteTokens: 3, cacheReadTokens: 4 };
     await store.recordUsage({ ...base, at: new Date('2026-10-31T22:59:59.999Z'), costMicroUsd: 1_000_000 });
     await store.recordUsage({ ...base, at: new Date('2026-10-31T23:00:00.000Z'), costMicroUsd: 2_500_000_000 });
     await store.recordUsage({ ...base, at: T0, costMicroUsd: 7 });
 
-    expect(await store.costSince(new Date('2026-10-31T23:00:00.000Z'))).toBe(2_500_000_007);
-    expect(await store.costSince(new Date('2027-01-01T00:00:00.000Z'))).toBe(0);
+    expect(await store.costSince(new Date('2026-10-31T23:00:00.000Z'), 'exec')).toBe(2_500_000_007);
+    expect(await store.costSince(new Date('2027-01-01T00:00:00.000Z'), 'exec')).toBe(0);
     const row = await prisma.usageRecord.findFirst({ where: { at: T0 } });
     expect(row).toMatchObject({ telegramUserId: BigInt(BIG_USER), inputTokens: 10, outputTokens: 2, cacheWriteTokens: 3, cacheReadTokens: 4, costMicroUsd: 7n });
+  });
+
+  it('sums each pool on its own, and a row written without a pool counts as exec', async () => {
+    const base = { telegramUserId: BIG_USER, model: 'claude-haiku-5-5', inputTokens: 1, outputTokens: 1, cacheWriteTokens: 0, cacheReadTokens: 0 };
+    await store.recordUsage({ ...base, at: T0, pool: 'exec', costMicroUsd: 100 });
+    await store.recordUsage({ ...base, at: T0, pool: 'member', costMicroUsd: 30 });
+    await store.recordUsage({ ...base, at: T0, pool: 'member', costMicroUsd: 4 });
+    await prisma.$executeRaw`INSERT INTO "usage_records" ("at", "telegram_user_id", "model", "input_tokens", "output_tokens", "cache_write_tokens", "cache_read_tokens", "cost_micro_usd") VALUES (${T0}, 1, 'claude-haiku-5-5', 0, 0, 0, 0, 7)`;
+
+    expect(await store.costSince(new Date(0), 'exec')).toBe(107);
+    expect(await store.costSince(new Date(0), 'member')).toBe(34);
   });
 
   it('writes action log rows without any payload', async () => {

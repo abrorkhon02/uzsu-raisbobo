@@ -16,6 +16,7 @@ import type {
   NewPendingAction,
   PendingAction,
   Store,
+  SpendPool,
   UsageEntry,
 } from '../../src/store/types';
 
@@ -126,8 +127,8 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     return Promise.resolve();
   }
 
-  costSince(since: Date): Promise<number> {
-    return Promise.resolve(this.usage.filter((u) => u.at >= since).reduce((sum, u) => sum + u.costMicroUsd, 0));
+  costSince(since: Date, pool: SpendPool): Promise<number> {
+    return Promise.resolve(this.usage.filter((u) => u.at >= since && u.pool === pool).reduce((sum, u) => sum + u.costMicroUsd, 0));
   }
 
   takeMemberRequest(telegramUserId: number, day: string, limit: number): Promise<MemberRequestOutcome> {

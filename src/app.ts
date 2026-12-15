@@ -14,7 +14,7 @@ import { groupGuard } from './bot/groupGuard';
 import { messageComposer } from './bot/messages';
 import { MAX_RETRY_ATTEMPTS, MAX_RETRY_DELAY_SECONDS, rateLimitRetry } from './bot/rateLimitRetry';
 import { addDays, berlinDate, systemClock, type Clock } from './clock';
-import { DEFAULT_MODEL, DEFAULT_MONTHLY_BUDGET_USD, STRONG_MODEL } from './config';
+import { DEFAULT_MEMBER_MONTHLY_BUDGET_USD, DEFAULT_MODEL, DEFAULT_MONTHLY_BUDGET_USD, STRONG_MODEL } from './config';
 import { KeyedLock } from './keyedLock';
 import type { KnowledgeIndex } from './knowledge/index';
 import type { LinearClient } from './linear/types';
@@ -68,7 +68,10 @@ export interface AppOptions {
   linear: LinearClient;
   defaultModel?: string;
   strongModel?: string;
+  /** The exec pool in USD a month. */
   monthlyBudgetUsd?: number;
+  /** The member pool in USD a month. */
+  memberMonthlyBudgetUsd?: number;
   clock?: Clock;
   /** Set in tests so the bot never calls getMe. */
   botInfo?: UserFromGetMe;
@@ -185,6 +188,7 @@ export function createApp(options: AppOptions): App {
     defaultModel: options.defaultModel ?? DEFAULT_MODEL,
     strongModel: options.strongModel ?? STRONG_MODEL,
     monthlyBudgetUsd: options.monthlyBudgetUsd ?? DEFAULT_MONTHLY_BUDGET_USD,
+    memberMonthlyBudgetUsd: options.memberMonthlyBudgetUsd ?? DEFAULT_MEMBER_MONTHLY_BUDGET_USD,
     members: register.members,
     memberSystem: memberSystemBlocks(options.knowledge, notion),
     memberTools: memberToolList(notion),

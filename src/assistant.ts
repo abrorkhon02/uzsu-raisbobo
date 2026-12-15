@@ -9,7 +9,7 @@ import type { MailAccess } from './mail/access';
 import type { ModelClient } from './model/client';
 import { costMicroUsd, tokenCounts } from './model/cost';
 import { memberPreamble, preamble } from './model/prompt';
-import type { MemberRequestOutcome, Store, UsageEntry } from './store/types';
+import type { MemberRequestOutcome, SpendPool, Store, UsageEntry } from './store/types';
 import type { Pick } from './text';
 import { isToolName, mailTools, TOOLS } from './tools/definitions';
 import type { ExecToolContext, MemberToolContext, ToolContext, ToolRunner } from './tools/runner';
@@ -114,7 +114,10 @@ export interface AssistantOptions {
   mail?: MailAccess;
   defaultModel: string;
   strongModel: string;
+  /** The exec pool in USD a month: exec answers, the brief, mail summaries and every other model call. */
   monthlyBudgetUsd: number;
+  /** The member pool in USD a month: member answers only. */
+  memberMonthlyBudgetUsd: number;
   /** The limits of the member tier from the register; null or absent means the tier is off. */
   members?: MemberLimits | null;
   /** The system blocks of the member tier; required for the tier to answer. */
@@ -152,6 +155,8 @@ interface Turn {
   /** The user-side preamble sent before the question. */
   preamble: string;
   userId: number;
+  /** The spend pool this turn draws from and is recorded against. */
+  pool: SpendPool;
   choice: ModelChoice;
   system: Anthropic.TextBlockParam[];
   /** Offered tools; an empty list sends none. */
@@ -170,14 +175,17 @@ interface Turn {
 export class Assistant {
   private readonly conversations = new Conversations();
   private readonly limiter = new RateLimiter();
-  private readonly budgetMicroUsd: number;
+  private readonly budgetMicroUsd: Record<SpendPool, number>;
   /** Usage the store did not take yet; no model call is made until it is written. */
   private readonly unrecorded: UsageEntry[] = [];
   /** Answers run concurrently; one flush at a time keeps every entry written exactly once. */
   private readonly flushLock = new KeyedLock();
 
   constructor(private readonly options: AssistantOptions) {
-    this.budgetMicroUsd = Math.round(options.monthlyBudgetUsd * 1_000_000);
+    this.budgetMicroUsd = {
+      exec: Math.round(options.monthlyBudgetUsd * 1_000_000),
+      member: Math.round(options.memberMonthlyBudgetUsd * 1_000_000),
+    };
   }
 
   /** Drops idle conversations; returns how many. */
@@ -215,6 +223,7 @@ export class Assistant {
       text: question.text,
       preamble: preamble(berlinDate(this.options.clock()), asker.name),
       userId,
+      pool: 'exec',
       choice: this.chooseModel(question.text, question.deep),
       system: this.options.system,
       tools,
@@ -255,6 +264,7 @@ export class Assistant {
       text: question.text,
       preamble: memberPreamble(today),
       userId,
+      pool: 'member',
       choice: { model: this.options.defaultModel, effort: 'low', maxTokens: members.maxAnswerTokens },
       system: memberSystem,
       tools: this.options.memberTools ?? [],
@@ -303,7 +313,7 @@ export class Assistant {
       }
       // Usage that could not be stored blocks further calls until it is written.
       if (!(await this.flushUnrecorded())) return finish(this.fixed('failed'), false);
-      if (await this.overBudget()) return finish(this.fixed('budgetReached'), false);
+      if (await this.overBudget(turn.pool)) return finish(this.fixed(turn.pool === 'member' ? 'memberBudgetReached' : 'budgetReached'), false);
       // Every model call counts against the hourly limit, tool rounds included.
       if (!this.limiter.take(turn.userId, clock().getTime())) {
         logger.info({ event: 'rate_limited' }, 'rate limited');
@@ -324,7 +334,7 @@ export class Assistant {
         logError(logger, error, 'model_call_failed');
         return finish(this.fixed(isBusyError(error) ? 'busy' : 'failed'), false);
       }
-      if (!(await this.recordUsage(turn.userId, turn.choice.model, response.usage))) return finish(this.fixed('failed'), false);
+      if (!(await this.recordUsage(turn.pool, turn.userId, turn.choice.model, response.usage))) return finish(this.fixed('failed'), false);
 
       switch (response.stop_reason) {
         case 'refusal':
@@ -392,18 +402,20 @@ export class Assistant {
     return results;
   }
 
-  private async overBudget(): Promise<boolean> {
-    const stored = await this.options.store.costSince(berlinMonthStart(this.options.clock()));
-    const spent = stored + this.unrecorded.reduce((sum, entry) => sum + entry.costMicroUsd, 0);
-    if (spent < this.budgetMicroUsd) return false;
-    this.options.logger.warn({ event: 'budget_reached' }, 'monthly budget reached');
+  private async overBudget(pool: SpendPool): Promise<boolean> {
+    const stored = await this.options.store.costSince(berlinMonthStart(this.options.clock()), pool);
+    const pending = this.unrecorded.filter((entry) => entry.pool === pool);
+    const spent = stored + pending.reduce((sum, entry) => sum + entry.costMicroUsd, 0);
+    if (spent < this.budgetMicroUsd[pool]) return false;
+    const event = pool === 'member' ? 'member_budget_reached' : 'budget_reached';
+    this.options.logger.warn({ event }, `monthly ${pool} budget reached`);
     return true;
   }
 
   /** Stores the usage of one response; false when the store refused it (it is kept in memory then). */
-  private async recordUsage(telegramUserId: number, model: string, usage: Anthropic.Usage): Promise<boolean> {
+  private async recordUsage(pool: SpendPool, telegramUserId: number, model: string, usage: Anthropic.Usage): Promise<boolean> {
     const counts = tokenCounts(usage);
-    this.unrecorded.push({ at: this.options.clock(), telegramUserId, model, ...counts, costMicroUsd: costMicroUsd(model, counts) });
+    this.unrecorded.push({ at: this.options.clock(), pool, telegramUserId, model, ...counts, costMicroUsd: costMicroUsd(model, counts) });
     return this.flushUnrecorded();
   }
 

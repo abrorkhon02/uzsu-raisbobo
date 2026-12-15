@@ -220,11 +220,12 @@ async function summaryFor(
   texts: readonly MailText[],
 ): Promise<string> {
   const budget = Math.round(options.monthlyBudgetUsd * 1_000_000);
-  if ((await options.store.costSince(berlinMonthStart(now))) >= budget) return budgetSummary(count);
+  if ((await options.store.costSince(berlinMonthStart(now), 'exec')) >= budget) return budgetSummary(count);
   const result = await summariseMail(options.model, options.defaultModel, summaryItems(texts));
   const counts = tokenCounts(result.usage);
   await options.store.recordUsage({
     at: now,
+    pool: 'exec',
     telegramUserId: 0,
     model: options.defaultModel,
     ...counts,

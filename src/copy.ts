@@ -40,6 +40,10 @@ export const lines = {
     'Thirty questions in an hour. Even wisdom has opening hours. Come back a bit later.',
     'My hourly quota of wisdom is used up. Back soon, after a nap.',
   ],
+  memberBudgetReached: [
+    "Grandpa's tea money for the members is spent this month. Come back next month, I'll be here.",
+    'My answers for the group are used up until the month turns. Come back next month, inshallah.',
+  ],
   budgetReached: [
     "This month's thinking budget is spent. I'm back when the month turns. Thrift is a virtue.",
     'The monthly budget is used up, so grandpa is resting until next month. Ask a human in the meantime.',

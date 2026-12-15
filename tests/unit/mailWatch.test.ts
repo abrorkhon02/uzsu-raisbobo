@@ -85,7 +85,7 @@ function setup(options: {
     store,
     model,
     defaultModel: 'claude-haiku-5-5',
-    monthlyBudgetUsd: options.monthlyBudgetUsd ?? 32,
+    monthlyBudgetUsd: options.monthlyBudgetUsd ?? 50,
     clock: () => now.value,
     logger,
     groupChatId: GROUP,
@@ -201,6 +201,27 @@ describe('the mail watch', () => {
       'Mail IT: 1 new\n1 new messages, summary skipped (budget)',
       'Mail IT: 1 new\n1 new messages, summary skipped (budget)',
     ]);
+  });
+
+  it('skips summaries on the exec pool only: a spent member pool does not stop them', async () => {
+    const { watch, model, sent, store } = setup({ now: MORNING, clients: new Map([['IT', itClient()]]), mailboxes: [IT] });
+    await store.recordUsage({ at: MORNING, pool: 'member', telegramUserId: 1, model: 'claude-haiku-5-5', inputTokens: 0, outputTokens: 0, cacheWriteTokens: 0, cacheReadTokens: 0, costMicroUsd: 999_000_000 });
+    model.script(text('Amina booked the hall.'));
+
+    await runMailWatchTick(watch);
+
+    expect(model.requests).toHaveLength(1);
+    expect(sent.some((entry) => entry.text.includes('Amina booked the hall.'))).toBe(true);
+  });
+
+  it('skips summaries once the exec pool is spent', async () => {
+    const { watch, model, sent, store } = setup({ now: MORNING, clients: new Map([['IT', itClient()]]), mailboxes: [IT], monthlyBudgetUsd: 1 });
+    await store.recordUsage({ at: MORNING, pool: 'exec', telegramUserId: 1, model: 'claude-haiku-5-5', inputTokens: 0, outputTokens: 0, cacheWriteTokens: 0, cacheReadTokens: 0, costMicroUsd: 1_000_000 });
+
+    await runMailWatchTick(watch);
+
+    expect(model.requests).toEqual([]);
+    expect(sent.some((entry) => entry.text.includes('summary skipped (budget)'))).toBe(true);
   });
 
   it('sends no summary to a reader the live access check refuses, and still posts to the topic', async () => {

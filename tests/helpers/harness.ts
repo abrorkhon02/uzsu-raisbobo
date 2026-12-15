@@ -169,6 +169,7 @@ export interface Harness {
 export interface HarnessOptions {
   now?: Date;
   monthlyBudgetUsd?: number;
+  memberMonthlyBudgetUsd?: number;
   knowledge?: string | null;
   /** Turns on the Notion knowledge tools and their prompt paragraph. */
   notion?: boolean;
@@ -230,7 +231,8 @@ export async function createHarness(options: HarnessOptions = {}): Promise<Harne
     ...(options.knowledgeIndex ? { knowledgeIndex: options.knowledgeIndex } : {}),
     model,
     linear: linearClient,
-    monthlyBudgetUsd: options.monthlyBudgetUsd ?? 32,
+    monthlyBudgetUsd: options.monthlyBudgetUsd ?? 50,
+    memberMonthlyBudgetUsd: options.memberMonthlyBudgetUsd ?? 30,
     clock: () => now.value,
     botInfo: BOT_INFO,
     sleep: (ms) => {

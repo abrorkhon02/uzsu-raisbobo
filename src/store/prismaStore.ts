@@ -19,6 +19,7 @@ import type {
   PendingAction,
   PendingKind,
   Store,
+  SpendPool,
   UsageEntry,
 } from './types';
 
@@ -201,6 +202,7 @@ export class PrismaStore extends PrismaReminderStore implements Store {
     await this.prisma.usageRecord.create({
       data: {
         at: entry.at,
+        pool: entry.pool,
         telegramUserId: BigInt(entry.telegramUserId),
         model: entry.model,
         inputTokens: entry.inputTokens,
@@ -212,8 +214,8 @@ export class PrismaStore extends PrismaReminderStore implements Store {
     });
   }
 
-  async costSince(since: Date): Promise<number> {
-    const result = await this.prisma.usageRecord.aggregate({ where: { at: { gte: since } }, _sum: { costMicroUsd: true } });
+  async costSince(since: Date, pool: SpendPool): Promise<number> {
+    const result = await this.prisma.usageRecord.aggregate({ where: { at: { gte: since }, pool }, _sum: { costMicroUsd: true } });
     return Number(result._sum.costMicroUsd ?? 0n);
   }
 

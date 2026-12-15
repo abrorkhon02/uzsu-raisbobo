@@ -46,7 +46,7 @@ The role owns its database and nothing else. The database holds no message conte
 
 ### Anthropic workspace
 
-Use a dedicated Anthropic Console workspace for RaisBobo with a monthly spend limit slightly above `MONTHLY_BUDGET_USD`. The bot stops calling the model once its own stored cost for the Berlin calendar month reaches the budget; the workspace limit is the hard backstop behind it. Create the API key in that workspace.
+Use a dedicated Anthropic Console workspace for RaisBobo with a monthly spend limit slightly above the sum of both pools (`MONTHLY_BUDGET_USD` plus `MEMBER_MONTHLY_BUDGET_USD`, USD 80 at the defaults). The bot stops calling the model for a pool once its own stored cost for the Berlin calendar month reaches that pool's budget; the workspace limit is the hard backstop behind it. Create the API key in that workspace.
 
 ### Linear user
 
@@ -78,7 +78,8 @@ Set in `.env`:
 - `LINEAR_API_KEY`: the key of the RaisBobo Linear user in a single workspace (label `MAIN`), or `LINEAR_API_KEY_<LABEL>` per workspace, with LABEL 1 to 20 characters of `A-Z`, `0-9` and `_`. At least one key is required; `LINEAR_API_KEY` and `LINEAR_API_KEY_MAIN` together stop the start.
 - `DATABASE_URL`: `postgresql://raisbobo:<generated password>@127.0.0.1:5432/raisbobo?schema=public`
 - `GROUP_CHAT_ID`: the chat id of the Superheroes group (section 5).
-- `MONTHLY_BUDGET_USD`: optional, default `32` (about 30 EUR).
+- `MONTHLY_BUDGET_USD`: the exec pool in USD a month (exec answers, the morning brief, mail summaries and every other model call), optional, default `50`. A host that sets `32` from an earlier release keeps that value until it is changed: set `MONTHLY_BUDGET_USD=50` on such hosts when upgrading.
+- `MEMBER_MONTHLY_BUDGET_USD`: the member pool in USD a month (member answers only), optional, default `30`.
 - `MODEL_DEFAULT`, `MODEL_STRONG`: optional, defaults `claude-haiku-5-5` and `claude-sonnet-5-5`. Only ids of the price table in `src/model/cost.ts` are accepted; another id stops the start, because its cost could not be counted.
 - `LOG_LEVEL`: `info`.
 - `BRIEF_TELEGRAM_ID`: fallback only, for a server without `config/access.json`: the Telegram user id that receives the morning brief and may ask for it with `/brief`. Optional; unset turns the brief off. With `config/access.json` present the start is refused while this is set: remove it and list the recipients in the register's `brief` field (section "Access register").
@@ -302,6 +303,7 @@ Every schema change is its own folder under `prisma/migrations`, and a migration
 - `20261213130000_application_alert_deliveries`: `application_alert_deliveries`, one row per application and recipient, and `baseline_done` on `application_cursors`.
 - `20261214120000_mail_owed_after`: `owed_after`, where the owed round-robin resumes; it resets every cursor's `failed_uids` and `owed_after` (counts written by the earlier rule have another meaning) while keeping the read position.
 - `20261215120000_member_daily_usage`: `member_daily_usage`, one row per member Telegram id and Berlin date with the requests counted and whether the over-cap line was sent. Additive; it holds no message content.
+- `20261215130000_usage_pool`: `pool` on `usage_records` (`exec` or `member`, default `exec`) and an index on `(pool, at)`. Additive; existing rows count as `exec`.
 
 No table holds a message.
 
@@ -344,7 +346,8 @@ Events worth knowing:
 | `action_proposed` | A write tool posted a confirmation card; carries the kind. |
 | `action_done`, `action_failed` | The asker pressed Do it and Linear accepted or refused the change. |
 | `rate_limited` | Someone passed 30 model calls in an hour (each call of a tool loop counts) and got the fixed line. |
-| `budget_reached` | The month's stored cost reached `MONTHLY_BUDGET_USD`; no model calls until the month turns. |
+| `budget_reached` | The month's stored exec-pool cost reached `MONTHLY_BUDGET_USD`; no exec model calls until the month turns. |
+| `member_budget_reached` | The month's stored member-pool cost reached `MEMBER_MONTHLY_BUDGET_USD`; members get the fixed line until the month turns, execs are unaffected. |
 | `tool_rounds_capped` | The model kept calling tools past 6 rounds; the asker got the fixed line. |
 | `model_refused`, `model_cut_off` | The model refused, or ran out of output tokens or context. |
 | `model_call_failed` | The Messages API failed; the line carries the error class and status. 429 and 5xx get a friendly retry line. |
@@ -568,7 +571,7 @@ GROUP BY model;
 SELECT at, kind, linear_identifier, outcome FROM action_log ORDER BY at DESC LIMIT 20;
 ```
 
-**Raise the budget for the rest of the month.** Set `MONTHLY_BUDGET_USD` in `.env`, raise the Anthropic workspace limit to match, and `pm2 restart uzsu-raisbobo`.
+**Raise the budget for the rest of the month.** Set `MONTHLY_BUDGET_USD` (exec pool) or `MEMBER_MONTHLY_BUDGET_USD` (member pool) in `.env`, whichever ran out, raise the Anthropic workspace limit to match, and `pm2 restart uzsu-raisbobo`.
 
 **Add or remove a person.** Edit `config/people.json` and restart. Removing someone from the Superheroes group also cuts them off within a minute, without an edit.
 
