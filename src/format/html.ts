@@ -128,17 +128,24 @@ const TABLE_ROW = /^\s*\|.*\|\s*$/;
 const TABLE_RULE = /^[\s|:-]+$/;
 const LIST_ITEM = /^\s*(?:-|•)\s+(.*)$/;
 
-/** A line that is one spoiler from end to end, not a table row. */
-function isSpoilerLine(line: string): boolean {
-  const trimmed = line.trim();
-  return trimmed.startsWith('||') && spoilerEnd(trimmed, 0) === trimmed.length - 2;
+/** A table row: bars that remain once the line's spoilers are taken out. */
+function isTableRow(line: string): boolean {
+  return TABLE_ROW.test(line) && TABLE_ROW.test(stripSpoilers(line));
 }
 
-/** The text with spoiler markers removed; bars in code spans and lone bars stay. */
+/** The text with spoiler markers removed; bars in code spans, links and lone bars stay. */
 function stripSpoilers(line: string): string {
   let out = '';
   let i = 0;
   while (i < line.length) {
+    if (line[i] === '[') {
+      const match = LINK.exec(line.slice(i));
+      if (match) {
+        out += match[0];
+        i += match[0].length;
+        continue;
+      }
+    }
     if (line[i] === '`') {
       const close = line.indexOf('`', i + 1);
       if (close > i) {
@@ -167,7 +174,7 @@ function convertLine(line: string): string | null {
     const title = heading[1]!.replace(/\*\*/g, '').trim();
     return title.length === 0 ? '' : `<b>${inline(title, { bold: true, italic: false, link: false, spoiler: false })}</b>`;
   }
-  if (TABLE_ROW.test(line) && !isSpoilerLine(line)) {
+  if (isTableRow(line)) {
     if (TABLE_RULE.test(line)) return null;
     const cells = line
       .trim()

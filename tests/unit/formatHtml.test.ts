@@ -120,6 +120,8 @@ describe('plain fallbacks', () => {
   it('drops only real spoiler markers in the plain fallback', () => {
     expect(toPlainText('`a||b||c`')).toBe('a||b||c');
     expect(toPlainText('||a|b||')).toBe('a|b');
+    expect(toPlainText('[doc](https://a.example/?q=a||b||c)')).toBe('doc (https://a.example/?q=a||b||c)');
+    expect(toTelegramHtml('||one|| / ||two||')).toBe('<tg-spoiler>one</tg-spoiler> / <tg-spoiler>two</tg-spoiler>');
   });
 });
 
