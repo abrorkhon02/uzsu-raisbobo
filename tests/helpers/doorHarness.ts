@@ -15,6 +15,7 @@ import type { AccessRegister } from '../../src/accessRegister';
 import type { Pick } from '../../src/text';
 import type { Store } from '../../src/store/types';
 import * as copy from '../../src/door/copy';
+import { introMessage } from '../../src/bot/intro';
 import { TEST_LINKS, specTombstone } from './doorSpec';
 import { chatMemberUpdate, groupCallback, type ShownMessage, type TelegramWorld } from './telegram';
 
@@ -120,9 +121,9 @@ export async function doorLeaks(h: Harness): Promise<string[]> {
     if (member.reminderMessageId !== null) open.add(member.reminderMessageId);
   }
   const due = new Set((await h.store.dueDeletions(new Date('9999-12-31T00:00:00.000Z'))).map((d) => d.messageId));
-  const permanent = new Set<string>([specTombstone, copy.wachterFarewell, copy.wrongDoor]);
+  const permanent = new Set<string>([specTombstone, copy.wachterFarewell, copy.wrongDoor, introMessage('member', { notion: false }), introMessage('door', { notion: false })]);
   return h.tg
     .visible(GROUP_ID)
-    .filter((m) => !open.has(m.messageId) && !due.has(m.messageId) && !permanent.has(m.html) && !m.text.startsWith('👴 Assalomu alaykum.'))
+    .filter((m) => !open.has(m.messageId) && !due.has(m.messageId) && !permanent.has(m.html))
     .map((m) => `${m.messageId}: ${m.text}`);
 }

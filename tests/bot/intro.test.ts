@@ -1,6 +1,7 @@
 import { afterAll, describe, expect, it } from 'vitest';
 import type { AccessRegister } from '../../src/accessRegister';
 import { createHarness, GROUP_ID, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
+import { intro } from '../../src/copy';
 import { botMembership } from '../helpers/telegram';
 
 afterAll(async () => {
@@ -9,12 +10,6 @@ afterAll(async () => {
 
 const DE_MEMBERS = -1001000000400;
 const STRANGER = -1001000000999;
-
-const EXEC_LEAD =
-  "👴 Assalomu alaykum, leadership. I'm RaisBobo, the grandpa of UzSU. I read your Notion, keep an eye on your Linear, and touch nothing until you press the button. Everything I can do is below; it's a long list, I've lived a long time.";
-const MEMBER_LEAD =
-  "👴 Assalomu alaykum. I'm RaisBobo, the grandpa of UzSU. Ask me anything about UzSU and I'll answer briefly, which at my age is a miracle. Everything I can do is below.";
-const HOW_TO_ASK = "In here, mention me or reply to one of my messages, otherwise I assume you're talking to someone younger.";
 
 const register: AccessRegister = {
   on: true,
@@ -39,8 +34,8 @@ describe('the introduction when the bot is added to a group', () => {
 
     const messages = sent(h, GROUP_ID);
     expect(messages).toHaveLength(1);
-    expect(messages[0]!.startsWith(`${EXEC_LEAD}\n\n${HOW_TO_ASK}\n\n<blockquote expandable>`)).toBe(true);
-    expect(messages[0]).toContain('- Show Linear tasks and deadlines, for you, a person or a team. Example: "What is due this week for me?"');
+    expect(messages[0]!.startsWith(`${intro.execLead(false)}\n\n${intro.howToAsk}\n\n<blockquote expandable>`)).toBe(true);
+    expect(messages[0]).toContain('• Show Linear tasks and deadlines, for you, a person or a team. Example: "What is due this week for me?"');
     expect(messages[0]).toContain('<b>How it works</b>');
     expect(messages[0]).not.toContain('mailboxes');
     expect(h.tg.callsOf('leaveChat')).toHaveLength(0);
@@ -53,9 +48,28 @@ describe('the introduction when the bot is added to a group', () => {
 
     const messages = sent(h, DE_MEMBERS);
     expect(messages).toHaveLength(1);
-    expect(messages[0]!.startsWith(`${MEMBER_LEAD}\n\n${HOW_TO_ASK}\n\n<blockquote expandable>`)).toBe(true);
-    expect(messages[0]).toContain('- Answer questions about UzSU. Example: "What is UzSU?"');
+    expect(messages[0]!.startsWith(`${intro.memberLead}\n\n${intro.howToAsk}\n\n<blockquote expandable>`)).toBe(true);
+    expect(messages[0]).toContain('• Answer questions about UzSU. Example: "What is UzSU?"');
     expect(messages[0]).not.toContain('Show Linear tasks');
+  });
+
+  it('drops the Notion claim from the exec lead without Notion and keeps it with Notion', async () => {
+    const without = await createHarness({ register });
+    await without.send(botMembership({ id: GROUP_ID, type: 'supergroup' }, 'member', TG.admin));
+    expect(sent(without, GROUP_ID)[0]).not.toContain('I read your Notion');
+    expect(sent(without, GROUP_ID)[0]).toContain("I keep an eye on your Linear, and touch nothing");
+
+    const withNotion = await createHarness({ register, notion: true });
+    await withNotion.send(botMembership({ id: GROUP_ID, type: 'supergroup' }, 'member', TG.admin));
+    expect(sent(withNotion, GROUP_ID)[0]!.startsWith(intro.execLead(true))).toBe(true);
+    expect(sent(withNotion, GROUP_ID)[0]).toContain('I read your Notion, keep an eye on your Linear');
+  });
+
+  it('sends nothing when the bot is added to a channel', async () => {
+    const h = await createHarness({ register });
+    await h.send(botMembership({ id: GROUP_ID, type: 'channel' }, 'administrator', TG.admin));
+
+    expect(h.tg.callsOf('sendMessage')).toHaveLength(0);
   });
 
   it('posts nothing on a promotion from member to administrator', async () => {
@@ -65,11 +79,11 @@ describe('the introduction when the bot is added to a group', () => {
     expect(h.tg.callsOf('sendMessage')).toHaveLength(0);
   });
 
-  it('leaves an unknown group after the wrong-door behaviour, with no introduction', async () => {
+  it('leaves an unknown group and sends it nothing', async () => {
     const h = await createHarness({ register });
     await h.send(botMembership({ id: STRANGER, type: 'supergroup' }, 'member', TG.admin));
 
-    expect(sent(h, STRANGER).some((text) => text.includes("I'm RaisBobo"))).toBe(false);
+    expect(sent(h, STRANGER)).toEqual([]);
     expect(h.tg.callsOf('leaveChat')).toHaveLength(1);
   });
 

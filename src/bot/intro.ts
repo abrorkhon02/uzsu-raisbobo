@@ -1,29 +1,39 @@
 import { Composer } from 'grammy';
 import type { Access } from '../access';
+import { intro } from '../copy';
 import { expandableQuote } from '../format/html';
 import { logError, type Logger } from '../logger';
 import { sendHtmlText } from '../htmlSend';
 import { introDetails, type GuideConfig } from '../model/guide';
 import type { BotContext } from './context';
+import type { GroupAnswers } from './answers';
 
-const EXEC_LEAD =
-  "👴 Assalomu alaykum, leadership. I'm RaisBobo, the grandpa of UzSU. I read your Notion, keep an eye on your Linear, and touch nothing until you press the button. Everything I can do is below; it's a long list, I've lived a long time.";
-const MEMBER_LEAD =
-  "👴 Assalomu alaykum. I'm RaisBobo, the grandpa of UzSU. Ask me anything about UzSU and I'll answer briefly, which at my age is a miracle. Everything I can do is below.";
-const HOW_TO_ASK = "In here, mention me or reply to one of my messages, otherwise I assume you're talking to someone younger.";
+/** Which introduction a group gets: the exec one, the member one, or the door-only one. */
+export type IntroKind = 'exec' | 'member' | 'door';
 
 /** The fixed introduction posted when the bot is added to a group. */
-export function introMessage(tier: 'exec' | 'member', config: GuideConfig): string {
-  return `${tier === 'exec' ? EXEC_LEAD : MEMBER_LEAD}\n\n${HOW_TO_ASK}\n\n${expandableQuote(introDetails(tier, config))}`;
+export function introMessage(kind: IntroKind, config: Pick<GuideConfig, 'notion'>): string {
+  if (kind === 'door') return intro.doorOnlyLead;
+  const lead = kind === 'exec' ? intro.execLead(config.notion) : intro.memberLead;
+  return `${lead}\n\n${intro.howToAsk}\n\n${expandableQuote(introDetails(kind, config))}`;
 }
 
 /**
  * One introduction when the bot goes from out (left, kicked) to in (member,
  * administrator) in a group of the access register or the door member chat.
- * A promotion from member to administrator is not an arrival. Unknown chats
- * never reach it: the group guard has already left them.
+ * The door member chat always gets the member introduction, or the door-only
+ * one while it answers no questions. A promotion from member to administrator
+ * is not an arrival. Unknown chats never reach it: the group guard has already
+ * left them.
  */
-export function introComposer(options: { access: Access; logger: Logger; memberChatId?: number; guide: GuideConfig }): Composer<BotContext> {
+export function introComposer(options: {
+  access: Access;
+  logger: Logger;
+  memberChatId?: number;
+  memberQuestions: boolean;
+  guide: Pick<GuideConfig, 'notion'>;
+  answers: GroupAnswers;
+}): Composer<BotContext> {
   const composer = new Composer<BotContext>();
   composer.on('my_chat_member', async (ctx, next) => {
     const chat = ctx.chat;
@@ -31,11 +41,14 @@ export function introComposer(options: { access: Access; logger: Logger; memberC
     const wasOut = before.status === 'left' || before.status === 'kicked';
     const isIn = after.status === 'member' || after.status === 'administrator';
     const group = options.access.group(chat.id);
-    const known = group !== undefined || chat.id === options.memberChatId;
-    if (chat.type === 'private' || !known || !wasOut || !isIn) return next();
-    const tier = group?.kind === 'exec' ? 'exec' : 'member';
+    const isDoorChat = chat.id === options.memberChatId;
+    const known = group !== undefined || isDoorChat;
+    if ((chat.type !== 'group' && chat.type !== 'supergroup') || !known || !wasOut || !isIn) return next();
+    const kind: IntroKind = isDoorChat ? (options.memberQuestions ? 'member' : 'door') : group?.kind === 'exec' ? 'exec' : 'member';
     try {
-      await sendHtmlText(ctx.api, options.logger, chat.id, undefined, introMessage(tier, options.guide));
+      await sendHtmlText(ctx.api, options.logger, chat.id, undefined, introMessage(kind, options.guide), undefined, (messageId) =>
+        options.answers.add(chat.id, messageId),
+      );
     } catch (error) {
       logError(options.logger, error, 'intro_failed');
     }

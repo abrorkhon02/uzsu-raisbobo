@@ -263,13 +263,13 @@ export function createApp(options: AppOptions): App {
     : null;
   const answers = new GroupAnswers();
   bot.use(groupGuard(logger, register.groups.map((group) => group.chatId), doorOptions ? { memberChatId: doorOptions.memberChatId, wrongDoor } : undefined));
-  bot.use(introComposer({ access, logger, guide: { notion: options.notion === true, mail: [] }, ...(doorOptions ? { memberChatId: doorOptions.memberChatId } : {}) }));
+  // When the member chat is also a registered members group, addressed text there reaches member Q&A.
+  const memberQuestions = doorOptions !== undefined && register.on && register.groups.find((group) => group.chatId === doorOptions.memberChatId)?.kind === 'members';
+  bot.use(introComposer({ access, logger, guide: { notion }, answers, memberQuestions, ...(doorOptions ? { memberChatId: doorOptions.memberChatId } : {}) }));
   // Buttons of answers sent before details became a quote are stale for everyone, ahead of the door and the exec gate.
   bot.use(oldDetailsComposer(logger));
   const memberVisible = options.knowledgeIndex ? (pageId: string): boolean => options.knowledgeIndex!.memberVisibleId(pageId) : undefined;
   if (doorOptions && doorService) {
-    // When the member chat is also a registered members group, addressed text there reaches member Q&A.
-    const memberQuestions = register.on && register.groups.find((group) => group.chatId === doorOptions.memberChatId)?.kind === 'members';
     bot.use(doorComposer({ service: doorService, store: options.store, logger, memberChatId: doorOptions.memberChatId, pick, memberQuestions, answers }));
   }
   // Reminder buttons and commands come before RaisBobo's own handlers; the door handles the member chat first.

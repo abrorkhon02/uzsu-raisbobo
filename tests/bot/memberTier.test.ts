@@ -241,7 +241,7 @@ describe('member daily cap in the bot (invariant 4)', () => {
 
     const texts = h.tg.textsTo(TG.member.id);
     expect(texts).toHaveLength(CAP + 1);
-    expect(texts.at(-1)).toBe("🍵 That's your 100 questions for today. Even my doctor asks fewer. Tomorrow, inshallah.");
+    expect(texts.at(-1)).toBe(`🍵 That's your ${CAP} questions for today. Even my doctor asks fewer. Tomorrow, inshallah.`);
     expect(h.model.requests).toHaveLength(CAP);
   });
 

@@ -3,7 +3,7 @@ import type { Access } from './access';
 import type { MemberLimits } from './accessRegister';
 import { berlinDate, type Clock } from './clock';
 import { DEFAULT_MODEL } from './config';
-import { line } from './copy';
+import { line, memberCappedLine } from './copy';
 import { logError, type Logger } from './logger';
 import type { MailAccess } from './mail/access';
 import type { ModelClient } from './model/client';
@@ -290,7 +290,7 @@ export class Assistant {
     if (outcome === 'silent') return null;
     if (outcome === 'capped') {
       logger.info({ event: 'member_capped' }, 'member daily cap reached');
-      return { kind: 'fixed', text: this.fixed('memberCapped') };
+      return { kind: 'fixed', text: memberCappedLine(members.dailyRequests, this.options.pick) };
     }
     return this.converse({
       key: `member:${question.key}`,

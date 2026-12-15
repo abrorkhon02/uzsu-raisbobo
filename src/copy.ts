@@ -22,11 +22,6 @@ export const lines = {
   memberStart: [
     "<b>Assalomu alaykum.</b> I'm the grandpa of UzSU. Ask me about UzSU, short questions get short answers.",
   ],
-  memberCapped: [
-    "🍵 That's your 100 questions for today. Even my doctor asks fewer. Tomorrow, inshallah.",
-    "🍵 A hundred questions. I admire the curiosity, and I'll admire it again tomorrow.",
-    "🍵 You've used all 100 for today. I'd answer more, but my tea went cold three questions ago. Tomorrow.",
-  ],
   emptyMention: [
     'You called? Grandpa is listening. Ask me something.',
     'Yes? I came all this way. Ask me something.',
@@ -131,3 +126,22 @@ export function assistantHelp(withBrief: boolean): string {
 export function line(name: keyof typeof lines, pick: Pick): string {
   return pick(lines[name]);
 }
+
+/** The daily cap line of a member, with the configured limit in it. */
+export function memberCappedLine(limit: number, pick: Pick): string {
+  return pick([
+    `🍵 That's your ${limit} questions for today. Even my doctor asks fewer. Tomorrow, inshallah.`,
+    `🍵 ${limit} questions. I admire the curiosity, and I'll admire it again tomorrow.`,
+    `🍵 You've used all ${limit} for today. I'd answer more, but my tea went cold three questions ago. Tomorrow.`,
+  ]);
+}
+
+/** The introduction posted when RaisBobo is added to a group. */
+export const intro = {
+  execLead: (notion: boolean): string =>
+    `👴 Assalomu alaykum, leadership. I'm RaisBobo, the grandpa of UzSU. ${notion ? 'I read your Notion, ' : 'I '}keep an eye on your Linear, and touch nothing until you press the button. Everything I can do is below; it's a long list, I've lived a long time.`,
+  memberLead:
+    "👴 Assalomu alaykum. I'm RaisBobo, the grandpa of UzSU. Ask me anything about UzSU and I'll answer briefly, which at my age is a miracle. Everything I can do is below.",
+  doorOnlyLead: "👴 Assalomu alaykum. I'm RaisBobo, the grandpa of UzSU. I mind the door here, and I'm watching.",
+  howToAsk: "In here, mention me or reply to one of my messages, otherwise I assume you're talking to someone younger.",
+};

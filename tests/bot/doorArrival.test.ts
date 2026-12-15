@@ -1,5 +1,6 @@
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { createHarness, GROUP_ID, testPrisma, TG, usingPrisma, type Harness } from '../helpers/doorHarness';
+import { intro } from '../../src/copy';
 import { botMembership, chatMemberUpdate } from '../helpers/telegram';
 
 let h: Harness;
@@ -10,21 +11,38 @@ afterAll(async () => {
   if (usingPrisma()) await testPrisma().$disconnect();
 });
 
-const LEAD =
-  "👴 Assalomu alaykum. I'm RaisBobo, the grandpa of UzSU. Ask me anything about UzSU and I'll answer briefly, which at my age is a miracle. Everything I can do is below.";
 
 describe('the bot arrives in the member group', () => {
-  it.each(['member', 'administrator'] as const)('posts one introduction when added as %s, and no old arrival line', async (status) => {
+  it.each(['member', 'administrator'] as const)('posts the door-only introduction when added as %s, and no old arrival line', async (status) => {
     await h.send(botMembership({ id: GROUP_ID, type: 'supergroup' }, status, TG.admin));
 
     const calls = h.tg.callsOf('sendMessage');
     expect(calls).toHaveLength(1);
     const call = calls[0]!;
-    expect((call.payload.text as string).startsWith(LEAD)).toBe(true);
+    expect(call.payload.text).toBe(intro.doorOnlyLead);
+    expect(call.payload.text).not.toContain('Ask me anything');
     expect(call.payload.text).not.toContain('Evening.');
     expect(call.payload.parse_mode).toBe('HTML');
     expect(call.payload.disable_notification).toBeUndefined();
     expect(h.tg.callsOf('leaveChat')).toHaveLength(0);
+  });
+
+  it('posts the member introduction when the member chat is a registered members group', async () => {
+    const members = await createHarness({
+      register: {
+        on: true,
+        groups: [{ key: 'de-members', chatId: GROUP_ID, country: 'DE', kind: 'members' }],
+        exec: [TG.amina.id],
+        brief: [],
+        mail: new Map(),
+        owner: TG.amina.id,
+        members: { dailyRequests: 100, maxAnswerTokens: 400 },
+      },
+    });
+    await members.send(botMembership({ id: GROUP_ID, type: 'supergroup' }, 'member', TG.admin));
+
+    const text = members.tg.callsOf('sendMessage')[0]!.payload.text as string;
+    expect(text.startsWith(`${intro.memberLead}\n\n${intro.howToAsk}`)).toBe(true);
   });
 
   it('posts it again when the bot was removed and is added back', async () => {

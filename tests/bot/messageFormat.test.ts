@@ -3,7 +3,7 @@ import { sendBrief } from '../../src/brief/send';
 import { runBriefTick } from '../../src/brief/schedule';
 import type { BriefMessage, BriefProvider } from '../../src/brief/types';
 import { execMenu, memberMenu, syncPrivateMenus } from '../../src/commandMenu';
-import { assistantHelp, lines, toast } from '../../src/copy';
+import { assistantHelp, lines, memberCappedLine, toast } from '../../src/copy';
 import { createLogger } from '../../src/logger';
 import { text, tool } from '../helpers/fakeModel';
 import { createHarness, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
@@ -223,13 +223,8 @@ describe('start, help and the fixed lines', () => {
   });
 
   it('keeps the board wording of every fixed state', () => {
-    expect([lines.rateLimited, lines.memberCapped, lines.budgetReached, lines.memberBudgetReached, lines.busy, lines.budgetHeld, lines.failed, lines.cutOff]).toEqual([
+    expect([lines.rateLimited, lines.budgetReached, lines.memberBudgetReached, lines.busy, lines.budgetHeld, lines.failed, lines.cutOff]).toEqual([
       ['⏳ 30 questions this hour. Grandpa needs his tea, back soon.'],
-      [
-        "🍵 That's your 100 questions for today. Even my doctor asks fewer. Tomorrow, inshallah.",
-        "🍵 A hundred questions. I admire the curiosity, and I'll admire it again tomorrow.",
-        "🍵 You've used all 100 for today. I'd answer more, but my tea went cold three questions ago. Tomorrow.",
-      ],
       ["💤 This month's budget is spent. Back when the month turns."],
       [
         '🧾 Grandpa is doing his taxes. Come back later, and bring a calculator.',
@@ -240,6 +235,15 @@ describe('start, help and the fixed lines', () => {
       ['🫖 Too many questions at once. Try again in a minute.'],
       ['⚠️ That did not work, and it is my fault. Try again in a bit.'],
       ['✂️ I ran out of room. Ask a narrower question.'],
+    ]);
+  });
+
+  it('puts the configured limit in every variant of the member cap line', () => {
+    const variants = [0, 1, 2].map((index) => memberCappedLine(7, (options) => options[index]!));
+    expect(variants).toEqual([
+      "🍵 That's your 7 questions for today. Even my doctor asks fewer. Tomorrow, inshallah.",
+      "🍵 7 questions. I admire the curiosity, and I'll admire it again tomorrow.",
+      "🍵 You've used all 7 for today. I'd answer more, but my tea went cold three questions ago. Tomorrow.",
     ]);
   });
 

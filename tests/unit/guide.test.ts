@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { guideText, offeredToolNames } from '../../src/model/guide';
+import { guideText, introDetails, offeredToolNames } from '../../src/model/guide';
 import { MEMBER_PROMPT, SYSTEM_PROMPT, memberPreamble, memberSystemBlocks, modelJoke, preamble, systemBlocks } from '../../src/model/prompt';
 
 
@@ -82,6 +82,26 @@ describe('the RaisBobo guide', () => {
     expect(systemBlocks(null, true, true).map((block) => block.text).join('\n')).toContain(guideText('exec', FULL).split('\n')[0]);
     expect(memberSystemBlocks(null, true).map((block) => block.text).join('\n')).toContain(guideText('member', FULL).split('\n')[0]);
     expect(memberSystemBlocks(null, true).map((block) => block.text).join('\n')).not.toContain('Do it');
+  });
+});
+
+describe('the introduction details', () => {
+  it('lists the exec abilities with bullets, leaves mail out and keeps the heading once', () => {
+    const html = introDetails('exec', { notion: true });
+    expect(html.startsWith('<b>What I can do</b>\n• Answer questions about how UzSU works')).toBe(true);
+    expect(html).toContain('• Search the UzSU knowledge in Notion. Example: "Who handles sponsorship in UK?"');
+    expect(html).not.toContain('mailboxes');
+    expect(html).toContain('\n\n<b>How it works</b>\n• Changes are never made by me alone');
+    expect(html).not.toContain('How it works:');
+    expect(html).not.toContain('\n- ');
+  });
+
+  it('lists the member abilities and leaves Notion out when it is off', () => {
+    const html = introDetails('member', { notion: false });
+    expect(html).toContain('• Answer questions about UzSU. Example: "What is UzSU?"');
+    expect(html).not.toContain('Search the UzSU knowledge');
+    expect(html).not.toContain('Show Linear tasks');
+    expect(html).toContain('• Limits: no access to Linear, mail or the brief');
   });
 });
 
