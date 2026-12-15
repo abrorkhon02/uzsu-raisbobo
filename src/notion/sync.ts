@@ -139,9 +139,11 @@ export async function syncKnowledge(options: KnowledgeSyncOptions): Promise<Know
       if (written) {
         counts.read += 1;
       } else {
-        // The id belongs to a stored row of the other workspace: it stays as it is.
+        // The id belongs to a stored row of the other workspace: it stays as it
+        // is, and the run fails so the claim is retried once that row is gone.
         counts.failed += 1;
         conflicts += 1;
+        pageWriteFailed = true;
       }
     } catch (error) {
       // The old row stays; the listing keeps a relinked page hidden until the

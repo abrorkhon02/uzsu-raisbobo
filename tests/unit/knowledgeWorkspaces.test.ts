@@ -104,11 +104,11 @@ describe('two workspaces, one tick', () => {
     expect(log).not.toContain('Hijacked title');
   });
 
-  it('counts a cross-workspace page as failed', async () => {
-    const { uk, common } = await synced();
+  it('fails the run on a cross-workspace page, so the claim is retried', async () => {
+    const { uk, common, logs } = await synced();
     uk.pages = [notionPage('de1', '2026-11-05T10:00:00.000Z', 'Hijacked title'), notionPage('uk1', EDITED, 'Visa guide', true)];
-    const counts = await syncKnowledge({ ...common, workspace: 'UK', notion: uk });
-    expect(counts).toMatchObject({ failed: 1, read: 0 });
+    await expect(syncKnowledge({ ...common, workspace: 'UK', notion: uk })).rejects.toThrow('knowledge_sync_page_write_failed');
+    expect(logs.join('')).toContain('"failed":1');
   });
 
   it('keeps the DE results when the UK listing fails, and retries only UK later', async () => {
