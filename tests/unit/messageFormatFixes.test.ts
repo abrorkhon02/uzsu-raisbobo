@@ -156,7 +156,7 @@ describe('every page the knowledge tools returned', () => {
     const store = new DetailsStore();
     await deliverAnswer(
       { api: api as never, logger: createLogger('silent'), placement: { chatId: 5 }, allowed: () => Promise.resolve(true), tier: 'member', askerId: 5, store, now: () => 0 },
-      'Summary\n---details---\nMore',
+      `Summary\n---details---\n${'More detail line.\n'.repeat(80)}`,
       [{ title: 'A', url: 'https://n.example/a', pageId: 'a' }],
       ['a', 'b', 'c', 'd'],
     );
