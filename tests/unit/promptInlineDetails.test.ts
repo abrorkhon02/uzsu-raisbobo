@@ -36,3 +36,12 @@ describe('prompt wording: grandpa opinions', () => {
     }
   });
 });
+
+describe('prompt wording: general answers lead', () => {
+  it('tells both prompts to lead with the general answer, labelled', () => {
+    for (const prompt of [SYSTEM_PROMPT, MEMBER_PROMPT]) {
+      expect(prompt).toContain('the summary leads with that answer itself, labelled as general (for example "In general, not UzSU info: ...")');
+      expect(prompt).toContain('Never lead with "no UzSU answer" and hide the real answer in the details.');
+    }
+  });
+});
