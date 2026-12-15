@@ -1,0 +1,514 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RaisBobo messages</title>
+<style>
+:root{--bg:#0e1621;--bub:#182533;--bub2:#1f2f41;--txt:#f5f5f5;--mute:#7f91a4;--link:#6ab3f3;--btn:rgba(17,28,40,.78);--quote:#2b5278;--accent:#6ab2f2;--canvas:#e9edf1;--ink:#17202a}
+*{box-sizing:border-box}
+body{margin:0;background:var(--canvas);color:var(--ink);font:15px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}
+header.top{padding:40px 48px 8px}
+h1{margin:0;font-size:30px;font-weight:650;letter-spacing:-.02em}
+section{padding:28px 48px 12px}
+section>h2{margin:0 0 16px;font-size:18px;font-weight:650;letter-spacing:-.01em;padding-top:20px;border-top:1px solid #cfd6dd}
+.row{display:flex;flex-wrap:wrap;gap:28px;align-items:flex-start}
+figure{margin:0;width:390px}
+figcaption{margin:10px 4px 0;color:#5a6672;font-size:13px}
+.tag{display:inline-block;font-size:11px;font-weight:650;letter-spacing:.04em;text-transform:uppercase;border-radius:6px;padding:2px 7px;margin-bottom:8px;background:#17202a;color:#fff}
+.tag.old{background:#b8c0c8;color:#2a333c}
+.phone{width:390px;background:var(--bg);border-radius:26px;overflow:hidden;box-shadow:0 10px 30px rgba(20,30,45,.22);color:var(--txt)}
+.bar{display:flex;align-items:center;gap:10px;padding:12px 14px;background:#17212b;border-bottom:1px solid #0b121a}
+.av{width:34px;height:34px;border-radius:50%;background:linear-gradient(135deg,#e0a458,#a8642d);display:grid;place-items:center;font-size:18px}
+.bar b{display:block;font-size:15px;font-weight:600}
+.bar small{color:var(--mute);font-size:12px}
+.chat{padding:12px 10px 16px;display:flex;flex-direction:column;gap:6px;background:radial-gradient(circle at 20% 10%,#122032,#0e1621 60%)}
+.me{align-self:flex-end;background:#2b5278;border-radius:16px 16px 4px 16px;padding:7px 11px 18px;max-width:78%;position:relative;font-size:15px}
+.in{align-self:flex-start;max-width:92%}
+.bubble{background:var(--bub);border-radius:16px 16px 16px 4px;padding:7px 11px 20px;position:relative;font-size:15px;line-height:1.38;word-wrap:break-word}
+.bubble.has-kb{border-radius:16px 16px 4px 4px}
+.t{position:absolute;right:9px;bottom:4px;font-size:11px;color:var(--mute)}
+.me .t{color:#a9c4de}
+.bubble p{margin:0}
+.bubble p+p,.bubble .gap{margin-top:9px}
+.bubble a,.lnk{color:var(--link);text-decoration:none}
+code{font:13.5px ui-monospace,SFMono-Regular,Menlo,monospace;color:#9fd0ff;background:rgba(255,255,255,.07);border-radius:4px;padding:0 4px}
+.bq{margin:6px 0 2px;padding:5px 9px;border-radius:6px;background:rgba(106,178,242,.12);position:relative}
+.bq.rp{margin:0 0 4px;font-size:13.5px;color:#c4d3e2}
+.bq.exp{max-height:3.0em;overflow:hidden;padding-right:24px}
+.bq.exp::after{content:"";position:absolute;inset:auto 0 0 0;height:1.2em;background:linear-gradient(transparent,#182533 90%)}
+.chev{position:absolute;right:7px;bottom:4px;font-size:11px;color:var(--link);z-index:2}
+.bq.exp.open{max-height:none}
+.bq.exp.open::after{display:none}
+.kb{display:flex;flex-direction:column;gap:3px;margin-top:3px}
+.kb .r{display:flex;gap:3px}
+.btn{flex:1;text-align:center;background:var(--btn);backdrop-filter:blur(8px);color:#fff;font-size:14.5px;padding:9px 6px;border-radius:6px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;position:relative}
+.kb .r:last-child .btn:first-child{border-bottom-left-radius:12px}
+.kb .r:last-child .btn:last-child{border-bottom-right-radius:12px}
+.btn.url::after{content:"↗";position:absolute;top:2px;right:6px;font-size:10px;opacity:.6}
+.plain{font-size:14px;white-space:pre-wrap;font-family:inherit}
+.menu{background:#17212b;border-radius:14px;margin:4px 0;overflow:hidden}
+.menu div{padding:9px 14px;display:flex;gap:10px;border-bottom:1px solid #0e1621}
+.menu div:last-child{border:0}
+.menu span:first-child{color:var(--link);min-width:58px}
+.menu span:last-child{color:var(--mute)}
+.toast{align-self:center;background:rgba(0,0,0,.72);border-radius:18px;padding:8px 16px;font-size:13.5px;margin-top:4px}
+.sys{align-self:center;color:var(--mute);font-size:12.5px;margin:2px 0}
+.pin{display:flex;gap:8px;align-items:center;padding:7px 14px;background:#17212b;border-bottom:1px solid #0b121a;font-size:13px}
+.pin i{width:2px;height:28px;background:var(--accent);border-radius:2px;display:inline-block}
+.pin small{display:block;color:var(--accent);font-size:12px}
+.sp{height:6px}
+.bold{font-weight:650}
+.pairs{display:flex;gap:28px;flex-wrap:wrap}
+.stack{display:flex;flex-direction:column;gap:6px}
+@media(max-width:600px){header.top,section{padding-left:0;padding-right:0}header.top{padding-left:16px}section>h2{margin-left:16px;margin-right:16px}.row{gap:22px}figure,.phone{width:390px;max-width:100%}.row{justify-content:center}}
+.bq.exp.v2-exp{max-height:calc(4.14em + 10px)}
+.v2-h{margin:22px 0 12px;font-size:15px;font-weight:650;color:#3a4651}
+</style>
+</head>
+<body>
+<header class="top"><h1>RaisBobo messages</h1></header>
+
+<!-- ANSWERS -->
+<section id="answers"><h2>Answers</h2>
+<div class="row">
+
+<figure><span class="tag old">Today</span>
+<div class="phone"><div class="bar"><div class="av">👴</div><div><b>RaisBobo</b><small>bot</small></div></div>
+<div class="chat">
+<div class="me">When is the next Bonn event and who is on the team?<span class="t">09:12</span></div>
+<div class="in"><div class="bubble"><div class="plain">The next Bonn event is the Welcome Evening on 19 Dec. According to the Notion page "Events 2026" the team is: Odil (lead), Jasurbek (logistics), Umid (finance) and Abdulloh (media). The venue is booked, the catering is not confirmed yet, and the budget is 600 EUR. See https://www.notion.so/uzsu/Events-2026-8f3a21c0d4e14b7f9a1c2e5b6d7f8091 for details and https://linear.app/uzsu/issue/DEOP-142/bonn-welcome-evening for the task.<span class="t">09:12</span></div></div></div>
+</div></div>
+<figcaption>Plain text, bare links, no emphasis.</figcaption></figure>
+<figure><span class="tag">Exec, summary</span>
+<div class="phone"><div class="bar"><div class="av">👴</div><div><b>RaisBobo</b><small>bot</small></div></div>
+<div class="chat">
+<div class="me">Who is on the Bonn team and what is open?<span class="t">09:14</span></div><div class="in"><div class="bubble has-kb"><b>4 people, 2 things open</b>: catering and the poster. Odil leads.<span class="t">09:14</span></div><div class="kb"><div class="r"><div class="btn">Details</div></div></div></div>
+</div></div>
+<figcaption>Three lines at most, key fact bold, Details below.</figcaption></figure>
+<figure><span class="tag">After Details</span>
+<div class="phone"><div class="bar"><div class="av">👴</div><div><b>RaisBobo</b><small>bot</small></div></div>
+<div class="chat">
+<div class="in"><div class="bubble"><b>4 people, 2 things open</b>: catering and the poster. Odil leads.<span class="t">09:14</span></div></div><div class="in"><div class="bubble"><div class="bq rp">4 people, 2 things open</div><div class="gap"></div><b>Team</b><br>• Odil · lead<br>• Jasurbek · logistics<br>• Umid · finance<br>• Abdulloh · media<div class="gap"></div><b>Open</b><br>• Catering <a>DEOP-151</a> · due 16 Dec<br>• Poster <a>DEOP-153</a> · due 17 Dec<div class="gap"></div><b>Budget</b><br>• Venue 250 EUR, paid<br>• Catering 200 EUR, quote pending<br>• Print 90 EUR, ordered<div class="gap"></div><span style="color:var(--mute)">📄 <a>Events 2026</a></span><span class="t">09:14</span></div></div>
+</div></div>
+<figcaption>Summary loses its button, details arrive as a reply.</figcaption></figure>
+<figure><span class="tag">Details, long</span>
+<div class="phone"><div class="bar"><div class="av">👴</div><div><b>RaisBobo</b><small>bot</small></div></div>
+<div class="chat">
+<div class="in"><div class="bubble has-kb"><div class="bq rp">Tell the board 14 days ahead</div><div class="gap"></div><b>Before</b><br>• Tell the board 14 days ahead<br>• Book the room via the Germany IT office<br>• Budget over 300 EUR needs finance sign-off<div class="gap"></div><b>During</b><br>• One exec on site from doors open<br>• Photos only with consent<br>• Sign-in sheet at the entrance<div class="gap"></div><b>After</b><br>• Feedback form within 3 days<br>• Receipts to finance within 7 days<br>• Photos to the media lead<div class="gap"></div><span style="color:var(--mute)">📄 <a>Event rules</a> · 📄 <a>Onboarding guide</a></span><span class="t">10:04</span></div><div class="kb"><div class="r"><div class="btn">More</div></div></div></div>
+</div></div>
+<figcaption>Past one message, the part ends with More.</figcaption></figure>
+<figure><span class="tag">Short answer</span>
+<div class="phone"><div class="bar"><div class="av">👴</div><div><b>RaisBobo</b><small>bot</small></div></div>
+<div class="chat">
+<div class="me">When is the next Bonn event?<span class="t">09:12</span></div><div class="in"><div class="bubble"><b>Welcome Evening, 19 Dec</b>, 18:00 at Haus der Jugend. Odil leads it.<span class="t">09:12</span></div></div>
+</div></div>
+<figcaption>Fits in three lines, so no Details button.</figcaption></figure>
+<figure><span class="tag">Member answer</span>
+<div class="phone"><div class="bar"><div class="av">👴</div><div><b>RaisBobo</b><small>bot</small></div></div>
+<div class="chat">
+<div class="me">How do I get my membership card?<span class="t">17:40</span></div><div class="in"><div class="bubble has-kb">Sign in at <a>verify.studentsunion.uz</a> and open <b>My card</b>. The QR works at every partner.<span class="t">17:40</span></div><div class="kb"><div class="r"><div class="btn">Details</div></div></div></div>
+</div></div>
+<figcaption>One to two sentences, Details when there is more.</figcaption></figure>
+<figure><span class="tag">Member, Details</span>
+<div class="phone"><div class="bar"><div class="av">👴</div><div><b>RaisBobo</b><small>bot</small></div></div>
+<div class="chat">
+<div class="in"><div class="bubble">Sign in at <a>verify.studentsunion.uz</a> and open <b>My card</b>. The QR works at every partner.<span class="t">17:40</span></div></div><div class="in"><div class="bubble"><div class="bq rp">Sign in at verify.studentsunion.uz</div><div class="gap"></div><b>Steps</b><br>• Sign in with your student email<br>• Open <b>My card</b><br>• Show the QR at the partner<div class="gap"></div><b>Stuck?</b><br>• Wrong email: ask IT in the group<br>• No QR: refresh once, then ask<div class="gap"></div><span style="color:var(--mute)">📄 <a>Member guide</a></span><span class="t">17:41</span></div></div>
+</div></div>
+<figcaption>Member details stay short, about 800 characters.</figcaption></figure>
+<figure><span class="tag">Group</span>
+<div class="phone"><div class="bar"><div class="av">👴</div><div><b>Germany · Events</b><small>topic</small></div></div>
+<div class="chat">
+<div class="in"><div class="bubble" style="background:#1f2f41"><b style="color:#e0a458">Dilnoza</b><br>When is the next Bonn event?<span class="t">09:30</span></div></div><div class="in"><div class="bubble has-kb"><div class="bq rp"><b>Dilnoza</b><br>When is the next Bonn event?</div><b>Welcome Evening, 19 Dec</b> at Haus der Jugend. Odil leads it.<span class="t">09:30</span></div><div class="kb"><div class="r"><div class="btn">Details</div></div></div></div><div class="toast">Only the asker or an exec can open these.</div>
+</div></div>
+<figcaption>Summary replies to the asker; others get this toast.</figcaption></figure>
+<figure><span class="tag">Expired</span>
+<div class="phone"><div class="bar"><div class="av">👴</div><div><b>RaisBobo</b><small>bot</small></div></div>
+<div class="chat">
+<div class="in"><div class="bubble has-kb"><b>4 people, 2 things open</b>: catering and the poster. Odil leads.<span class="t">09:14</span></div><div class="kb"><div class="r"><div class="btn">Details</div></div></div></div><div class="toast">These details expired, ask again.</div>
+</div></div>
+<figcaption>A press after 24 hours or a restart.</figcaption></figure>
+<figure><span class="tag">Off topic, member</span>
+<div class="phone"><div class="bar"><div class="av">👴</div><div><b>RaisBobo</b><small>bot</small></div></div>
+<div class="chat">
+<div class="me">Who will win the Bundesliga?<span class="t">17:42</span></div><div class="in"><div class="bubble">🍵 Football is above my pay grade. UzSU questions, though, I'll answer all day.<span class="t">17:42</span></div></div>
+</div></div>
+<figcaption>One light line, back to the job.</figcaption></figure>
+
+</div></section>
+
+<!-- SOURCES -->
+<section id="sources"><h2>Sources</h2>
+<div class="row">
+
+<figure><span class="tag">Option A</span>
+<div class="phone"><div class="bar"><div class="av">👴</div><div><b>RaisBobo</b><small>bot</small></div></div>
+<div class="chat">
+<div class="me">What are the rules for hosting an event?<span class="t">10:03</span></div><div class="in"><div class="bubble has-kb"><b>Tell the board 14 days ahead</b> and book the room through the Germany IT office.<div class="gap"></div><span style="color:var(--mute)">📄 <a>Event rules</a> · 📄 <a>Onboarding guide</a></span><span class="t">10:03</span></div><div class="kb"><div class="r"><div class="btn">Details</div></div></div></div>
+</div></div>
+<figcaption>One quiet line of titled links, Details below.</figcaption></figure>
+<figure><span class="tag">Option B</span>
+<div class="phone"><div class="bar"><div class="av">👴</div><div><b>RaisBobo</b><small>bot</small></div></div>
+<div class="chat">
+<div class="me">What are the rules for hosting an event?<span class="t">10:03</span></div><div class="in"><div class="bubble has-kb"><b>Tell the board 14 days ahead</b> and book the room through the Germany IT office.<span class="t">10:03</span></div><div class="kb"><div class="r"><div class="btn">Details</div></div><div class="r"><div class="btn url">Open in Notion</div><div class="btn url">Open in Notion</div></div></div></div>
+</div></div>
+<figcaption>Details first, then up to two URL buttons.</figcaption></figure>
+
+</div></section>
+
+<!-- CONFIRM -->
+<section id="confirm"><h2>Confirm card</h2>
+<div class="row">
+
+<figure><span class="tag old">Today</span>
+<div class="phone"><div class="bar"><div class="av">👴</div><div><b>RaisBobo</b><small>bot</small></div></div>
+<div class="chat"><div class="in"><div class="bubble has-kb"><div class="plain">Change proposed for Odil:
+
+Issue: DEOP-151 Catering quote for Bonn
+Set due date: 2026-12-18
+
+Expires in 10 minutes.
+
+Comment text:
+Please send the quote by Thursday.<span class="t">09:20</span></div></div>
+<div class="kb"><div class="r"><div class="btn">Do it</div><div class="btn">Cancel</div></div></div></div></div></div>
+<figcaption>Labels as rows, status as prose.</figcaption></figure>
+
+<figure><span class="tag">Pending</span>
+<div class="phone"><div class="bar"><div class="av">👴</div><div><b>RaisBobo</b><small>bot</small></div></div>
+<div class="chat"><div class="in"><div class="bubble has-kb"><b>Move due date to 18 Dec</b>
+<div class="gap"></div><a>Catering quote for Bonn</a> <code>DEOP-151</code>
+<div class="bq">Please send the quote by Thursday.</div>
+<span class="t">09:20</span></div>
+<div class="kb"><div class="r"><div class="btn">✅ Do it</div><div class="btn">Cancel</div></div></div></div></div></div>
+<figcaption>Header names the change, quote carries the person's text.</figcaption></figure>
+
+<figure><span class="tag">Done</span>
+<div class="phone"><div class="bar"><div class="av">👴</div><div><b>RaisBobo</b><small>bot</small></div></div>
+<div class="chat"><div class="in"><div class="bubble"><b>Move due date to 18 Dec</b>
+<div class="gap"></div><a>Catering quote for Bonn</a> <code>DEOP-151</code>
+<div class="bq">Please send the quote by Thursday.</div>
+<div class="gap"></div>✅ Done
+<span class="t">09:21</span></div></div></div></div>
+<figcaption>Keyboard gone, status line with a glyph.</figcaption></figure>
+
+<figure><span class="tag">Created</span>
+<div class="phone"><div class="bar"><div class="av">👴</div><div><b>RaisBobo</b><small>bot</small></div></div>
+<div class="chat"><div class="in"><div class="bubble"><b>Create issue in Events</b>
+<div class="gap"></div><a>Print 40 posters for Bonn</a> <code>DEOP-160</code>
+<div class="gap"></div>✅ Created
+<span class="t">09:30</span></div></div></div></div>
+<figcaption>A created issue links to its new page.</figcaption></figure>
+
+<figure><span class="tag">Failed</span>
+<div class="phone"><div class="bar"><div class="av">👴</div><div><b>RaisBobo</b><small>bot</small></div></div>
+<div class="chat"><div class="in"><div class="bubble"><b>Move due date to 18 Dec</b>
+<div class="gap"></div><a>Catering quote for Bonn</a> <code>DEOP-151</code>
+<div class="gap"></div>⚠️ Linear did not confirm. Check the issue before retrying.
+<span class="t">09:21</span></div></div></div></div>
+<figcaption>Failed.</figcaption></figure>
+
+<figure><span class="tag">Cancelled</span>
+<div class="phone"><div class="bar"><div class="av">👴</div><div><b>RaisBobo</b><small>bot</small></div></div>
+<div class="chat"><div class="in"><div class="bubble"><b>Move due date to 18 Dec</b>
+<div class="gap"></div><a>Catering quote for Bonn</a> <code>DEOP-151</code>
+<div class="gap"></div>✖️ Cancelled
+<span class="t">09:22</span></div></div></div></div>
+<figcaption>Cancelled.</figcaption></figure>
+
+<figure><span class="tag">Expired</span>
+<div class="phone"><div class="bar"><div class="av">👴</div><div><b>RaisBobo</b><small>bot</small></div></div>
+<div class="chat"><div class="in"><div class="bubble"><b>Move due date to 18 Dec</b>
+<div class="gap"></div><a>Catering quote for Bonn</a> <code>DEOP-151</code>
+<div class="gap"></div>⏳ Expired
+<span class="t">09:31</span></div></div>
+<div class="toast">Too late, this card expired.</div></div></div>
+<figcaption>Expired, with the toast a late press gets.</figcaption></figure>
+
+</div></section>
+
+<!-- BRIEF -->
+<section id="brief"><h2>Brief</h2>
+<div class="row">
+
+<figure><span class="tag old">Today</span>
+<div class="phone"><div class="bar"><div class="av">👴</div><div><b>RaisBobo</b><small>bot</small></div></div>
+<div class="chat">
+<div class="in"><div class="bubble"><div class="plain">Morning. RaisBobo walked the boards so you don't have to. Sit, read, breathe.  ·  Tue, 15 Dec
+
+LINEAR
+⚠️ Overdue (3)
+Germany
+  DEOP-151 Catering quote for Bonn · Odil · 2 d late
+  DEOP-149 Venue contract · Umid · 4 d late
+📅 Due today (0)
+nothing
+🧊 Stuck over 7 days (1)
+nothing
+
+GITHUB
+uzsu_web: 3 open (1 draft), oldest 5 days<span class="t">07:30</span></div></div></div>
+</div></div>
+<figcaption>Capital labels, indented ids, "nothing" repeated.</figcaption></figure>
+<figure><span class="tag">After</span>
+<div class="phone"><div class="bar"><div class="av">👴</div><div><b>RaisBobo</b><small>bot</small></div></div>
+<div class="chat">
+<div class="in"><div class="bubble has-kb"><b>Morning, Tue 15 Dec.</b> I read the boards at dawn so you could sleep.<div class="gap"></div><b>Linear</b><br><b>⚠️ Overdue · 3</b> · <b>🧊 Stuck · 4</b> · 📅 Due today · 0<br>Top: <a>DEOP-151</a> Catering quote · Odil · 2 d<br><div class="gap"></div><b>Mail</b><br>Info: 12 unread · 2 waiting over 2 days<div class="gap"></div><b>GitHub</b><br><code>uzsu_web</code> 3 open · 1 draft · oldest 5 d<div class="gap"></div><b>Health</b> · all quiet<span class="t">07:30</span></div><div class="kb"><div class="r"><div class="btn">Details</div><div class="btn url">Open Linear</div></div></div></div>
+</div></div>
+<figcaption>Counts and the top item; Details opens the team lists.</figcaption></figure>
+<figure><span class="tag">After Details</span>
+<div class="phone"><div class="bar"><div class="av">👴</div><div><b>RaisBobo</b><small>bot</small></div></div>
+<div class="chat">
+<div class="in"><div class="bubble has-kb"><b>Morning, Tue 15 Dec.</b> I read the boards at dawn so you could sleep.<div class="gap"></div><b>Linear</b><br><b>⚠️ Overdue · 3</b> · <b>🧊 Stuck · 4</b> · 📅 Due today · 0<br>Top: <a>DEOP-151</a> Catering quote · Odil · 2 d<br><div class="gap"></div><b>Mail</b><br>Info: 12 unread · 2 waiting over 2 days<div class="gap"></div><b>GitHub</b><br><code>uzsu_web</code> 3 open · 1 draft · oldest 5 d<div class="gap"></div><b>Health</b> · all quiet<span class="t">07:30</span></div><div class="kb"><div class="r"><div class="btn url">Open Linear</div></div></div></div><div class="in"><div class="bubble"><div class="bq rp">Morning, Tue 15 Dec.</div><div class="gap"></div><b>⚠️ Overdue · 3</b><br><b>Germany</b><br>• <a>DEOP-151</a> Catering quote · Odil · 2 d<br>• <a>DEOP-149</a> Venue contract · Umid · 4 d<br>• <a>DEOP-144</a> Flyer print · Jasurbek · 6 d<div class="gap"></div><b>🧊 Stuck · 4</b><br><b>Germany</b><br>• <a>DEOP-118</a> Alumni list · Umid<br>• <a>DEOP-121</a> Partner deck · Odil<br><b>UK</b><br>• <a>UKOP-77</a> Society forms · Oyatullo<br>• <a>UKOP-80</a> Budget sheet · Oyatullo<span class="t">07:30</span></div></div>
+</div></div>
+<figcaption>Details arrive as a reply with the full lists.</figcaption></figure>
+<figure><span class="tag">After, quiet day</span>
+<div class="phone"><div class="bar"><div class="av">👴</div><div><b>RaisBobo</b><small>bot</small></div></div>
+<div class="chat">
+<div class="in"><div class="bubble has-kb"><b>Morning, Wed 16 Dec.</b> Good morning. The lists are in, and none of it is my fault. Mostly.<div class="gap"></div><b>Linear</b> · all quiet<br><b>Mail</b><br>Info: 4 unread<br><b>GitHub</b> · all quiet<br><b>Health</b> · all quiet<span class="t">07:30</span></div><div class="kb"><div class="r"><div class="btn url">Open Linear</div></div></div></div>
+</div></div>
+<figcaption>Nothing to report: no Details button.</figcaption></figure>
+
+</div></section>
+
+<!-- BRIEF V2 -->
+<section id="brief-v2"><h2>Brief, v2 directions</h2>
+
+<h3 class="v2-h">A. One line per service</h3>
+<div class="row">
+<figure><span class="tag">A, busy day</span>
+<div class="phone"><div class="bar"><div class="av">👴</div><div><b>RaisBobo</b><small>bot</small></div></div>
+<div class="chat">
+<div class="in"><div class="bubble has-kb"><b>Morning, Tue 15 Dec.</b> I read the boards at dawn so you could sleep.<div class="gap"></div><b>Linear</b> ⚠️ 3 overdue · 4 stuck<br><b>Mail</b> 12 unread · 2 waiting 2 d+<br><b>GitHub</b> <code>uzsu_web</code> 3 open · oldest 5 d<div class="gap"></div>Health: all quiet<span class="t">07:30</span></div><div class="kb"><div class="r"><div class="btn">Details</div><div class="btn url">Open Linear</div></div></div></div>
+</div></div>
+<figcaption>Label and counts share a line; quiet services fold into one closing line.</figcaption></figure>
+
+<figure><span class="tag">A, Details</span>
+<div class="phone"><div class="bar"><div class="av">👴</div><div><b>RaisBobo</b><small>bot</small></div></div>
+<div class="chat">
+<div class="in"><div class="bubble"><b>Germany</b><br><i>Overdue</i><br>• <a>DEOP-151</a> Catering quote · Odil · 2 d<br>• <a>DEOP-149</a> Venue contract · Umid · 4 d<br>• <a>DEOP-144</a> Flyer print · Jasurbek · 6 d<br><i>Stuck</i><br>• <a>DEOP-118</a> Alumni list · Umid<br>• <a>DEOP-121</a> Partner deck · Odil<div class="gap"></div><b>UK</b><br><i>Stuck</i><br>• <a>UKOP-77</a> Society forms · Oyatullo<br>• <a>UKOP-80</a> Budget sheet · Oyatullo<span class="t">07:30</span></div></div>
+</div></div>
+<figcaption>Team first, then state; no repeated header.</figcaption></figure>
+
+<figure><span class="tag">A, quiet day</span>
+<div class="phone"><div class="bar"><div class="av">👴</div><div><b>RaisBobo</b><small>bot</small></div></div>
+<div class="chat">
+<div class="in"><div class="bubble has-kb"><b>Morning, Wed 16 Dec.</b> Good morning. The lists are in, and none of it is my fault. Mostly.<div class="gap"></div><b>Mail</b> 4 unread<div class="gap"></div>Linear, GitHub, Health: all quiet<span class="t">07:30</span></div><div class="kb"><div class="r"><div class="btn url">Open Linear</div></div></div></div>
+</div></div>
+<figcaption>Only mail has a number; the rest is one line.</figcaption></figure>
+
+<figure><span class="tag">A, Germany and UK</span>
+<div class="phone"><div class="bar"><div class="av">👴</div><div><b>RaisBobo</b><small>bot</small></div></div>
+<div class="chat">
+<div class="in"><div class="bubble has-kb"><b>Morning, Tue 15 Dec.</b> I read the boards at dawn so you could sleep.<div class="gap"></div><b>Linear DE</b> ⚠️ 3 overdue · 2 stuck<br><b>Linear UK</b> 2 stuck<br><b>Mail</b> 12 unread · 2 waiting 2 d+<br><b>GitHub</b> <code>uzsu_web</code> 3 open · oldest 5 d<div class="gap"></div>Health: all quiet<span class="t">07:30</span></div><div class="kb"><div class="r"><div class="btn">Details</div></div><div class="r"><div class="btn url">Linear DE</div><div class="btn url">Linear UK</div></div></div></div>
+</div></div>
+<figcaption>One Linear line and one link per team.</figcaption></figure>
+</div>
+
+<h3 class="v2-h">B. Lead with the action</h3>
+<div class="row">
+<figure><span class="tag">B, busy day</span>
+<div class="phone"><div class="bar"><div class="av">👴</div><div><b>RaisBobo</b><small>bot</small></div></div>
+<div class="chat">
+<div class="in"><div class="bubble has-kb"><b>Morning, Tue 15 Dec.</b> I read the boards at dawn so you could sleep.<div class="gap"></div>⚠️ <b>Start with <a>DEOP-144</a></b>: Flyer print, Jasurbek, 6 d overdue.<div class="gap"></div>Linear: 2 more overdue · 4 stuck<br>Mail: 12 unread · 2 waiting 2 d+<br><code>uzsu_web</code>: 3 open · oldest 5 d<br>Health: quiet<span class="t">07:30</span></div><div class="kb"><div class="r"><div class="btn">Details</div><div class="btn url">Open Linear</div></div></div></div>
+</div></div>
+<figcaption>The oldest overdue item opens the message, counts follow.</figcaption></figure>
+
+<figure><span class="tag">B, Details</span>
+<div class="phone"><div class="bar"><div class="av">👴</div><div><b>RaisBobo</b><small>bot</small></div></div>
+<div class="chat">
+<div class="in"><div class="bubble"><b>Overdue</b><br>• <a>DEOP-144</a> Flyer print · Jasurbek · 6 d<br>• <a>DEOP-149</a> Venue contract · Umid · 4 d<br>• <a>DEOP-151</a> Catering quote · Odil · 2 d<div class="gap"></div><b>Stuck</b><br><i>Germany</i><br>• <a>DEOP-118</a> Alumni list · Umid<br>• <a>DEOP-121</a> Partner deck · Odil<br><i>UK</i><br>• <a>UKOP-77</a> Society forms · Oyatullo<br>• <a>UKOP-80</a> Budget sheet · Oyatullo<span class="t">07:30</span></div></div>
+</div></div>
+<figcaption>State first, oldest on top, so the list reads in the order to act.</figcaption></figure>
+
+<figure><span class="tag">B, quiet day</span>
+<div class="phone"><div class="bar"><div class="av">👴</div><div><b>RaisBobo</b><small>bot</small></div></div>
+<div class="chat">
+<div class="in"><div class="bubble has-kb"><b>Morning, Wed 16 Dec.</b> Good morning. The lists are in, and none of it is my fault. Mostly.<div class="gap"></div>Nothing needs you today. Mail: 4 unread.<span class="t">07:30</span></div><div class="kb"><div class="r"><div class="btn url">Open Linear</div></div></div></div>
+</div></div>
+<figcaption>A quiet day is a single sentence.</figcaption></figure>
+</div>
+
+<h3 class="v2-h">C. Expandable depth</h3>
+<div class="row">
+<figure><span class="tag">C, busy day</span>
+<div class="phone"><div class="bar"><div class="av">👴</div><div><b>RaisBobo</b><small>bot</small></div></div>
+<div class="chat">
+<div class="in"><div class="bubble has-kb"><b>Morning, Tue 15 Dec.</b> I read the boards at dawn so you could sleep.<div class="gap"></div>⚠️ <b>3 overdue · 4 stuck</b> in Linear<div class="bq exp v2-exp">Oldest: <a>DEOP-144</a> Flyer print · 6 d<br>Mail: 12 unread · 2 waiting 2 d+<br><code>uzsu_web</code>: 3 open · 1 draft · oldest 5 d<br>Health: all quiet<span class="chev">⌄</span></div><span class="t">07:30</span></div><div class="kb"><div class="r"><div class="btn">Details</div><div class="btn url">Open Linear</div></div></div></div>
+</div></div>
+<figcaption>The counts stay on one line; everything else sits behind one expand.</figcaption></figure>
+
+<figure><span class="tag">C, Details</span>
+<div class="phone"><div class="bar"><div class="av">👴</div><div><b>RaisBobo</b><small>bot</small></div></div>
+<div class="chat">
+<div class="in"><div class="bubble"><b>Overdue</b><br>• <a>DEOP-151</a> Catering quote · Odil · 2 d<br>• <a>DEOP-149</a> Venue contract · Umid · 4 d<br>• <a>DEOP-144</a> Flyer print · Jasurbek · 6 d<div class="gap"></div><b>Stuck</b><div class="bq exp v2-exp">Germany<br>• <a>DEOP-118</a> Alumni list · Umid<br>• <a>DEOP-121</a> Partner deck · Odil<br>UK<br>• <a>UKOP-77</a> Society forms · Oyatullo<br>• <a>UKOP-80</a> Budget sheet · Oyatullo<span class="chev">⌄</span></div><span class="t">07:30</span></div></div>
+</div></div>
+<figcaption>What needs action is open; the stuck lists wait behind a tap.</figcaption></figure>
+
+<figure><span class="tag">C, quiet day</span>
+<div class="phone"><div class="bar"><div class="av">👴</div><div><b>RaisBobo</b><small>bot</small></div></div>
+<div class="chat">
+<div class="in"><div class="bubble has-kb"><b>Morning, Wed 16 Dec.</b> Good morning. The lists are in, and none of it is my fault. Mostly.<div class="gap"></div><b>All quiet.</b> Mail has 4 unread.<span class="t">07:30</span></div><div class="kb"><div class="r"><div class="btn url">Open Linear</div></div></div></div>
+</div></div>
+<figcaption>No quote when there is nothing to hide.</figcaption></figure>
+</div>
+
+</section>
+
+<!-- MAIL -->
+<section id="mail"><h2>Mail</h2>
+<div class="row">
+
+<figure><span class="tag old">Today</span>
+<div class="phone"><div class="bar"><div class="av">👴</div><div><b>RaisBobo</b><small>bot</small></div></div>
+<div class="chat"><div class="in"><div class="bubble"><div class="plain">Info: 12 unread, 2 waiting over 2 days<span class="t">07:30</span></div></div></div></div></div>
+<figcaption>Counts only.</figcaption></figure>
+
+<figure><span class="tag">After</span>
+<div class="phone"><div class="bar"><div class="av">👴</div><div><b>RaisBobo</b><small>bot</small></div></div>
+<div class="chat"><div class="in"><div class="bubble"><b>Info inbox</b> · 12 unread
+<div class="gap"></div>↩️ Stadt Bonn · Room booking for 19 Dec<br>
+↩️ Mensa team · Catering quote<br>
+Studierendenwerk · Newsletter December<br>
+DAAD · Webinar invitation<br>
+Hetzner · Invoice 2026-1204
+<div class="gap"></div><span style="color:var(--mute)">+7 more</span>
+<span class="t">12:00</span></div></div></div></div>
+<figcaption>↩️ marks a thread that needs a reply. One line per thread.</figcaption></figure>
+
+</div></section>
+
+<!-- ALERTS -->
+<section id="alerts"><h2>Alerts</h2>
+<div class="row">
+
+<figure><span class="tag old">Today</span>
+<div class="phone"><div class="bar"><div class="av">👴</div><div><b>Applications</b><small>group</small></div></div>
+<div class="chat"><div class="in"><div class="bubble"><div class="plain">New application: Media Lead, Media, Bonn
+Dilnoza Karimova, Bonn, 8 h/week
+Ref APP-2026-0412
+https://admin.studentsunion.uz/applications<span class="t">14:05</span></div></div></div></div></div>
+<figcaption>Bare admin link, reference line.</figcaption></figure>
+
+<figure><span class="tag">After</span>
+<div class="phone"><div class="bar"><div class="av">👴</div><div><b>Applications</b><small>group</small></div></div>
+<div class="chat"><div class="in"><div class="bubble has-kb"><b>New application</b> · Media Lead
+<br>Dilnoza Karimova · Bonn · 8 h/week
+<span class="t">14:05</span></div>
+<div class="kb"><div class="r"><div class="btn url">Open in admin</div></div></div></div></div></div>
+<figcaption>Position bold, one detail line, one button.</figcaption></figure>
+
+</div></section>
+
+<!-- START AND STATES -->
+<section id="start"><h2>Start and states</h2>
+<div class="row">
+
+<figure><span class="tag">/start, exec</span>
+<div class="phone"><div class="bar"><div class="av">👴</div><div><b>RaisBobo</b><small>bot</small></div></div>
+<div class="chat"><div class="me">/start<span class="t">08:00</span></div>
+<div class="in"><div class="bubble"><b>Assalomu alaykum.</b> Ask me about UzSU or your Linear tasks. I propose, you press <b>Do it</b>.<span class="t">08:00</span></div></div></div></div>
+<figcaption>Two lines, grandpa voice.</figcaption></figure>
+
+<figure><span class="tag">/start, member</span>
+<div class="phone"><div class="bar"><div class="av">👴</div><div><b>RaisBobo</b><small>bot</small></div></div>
+<div class="chat"><div class="me">/start<span class="t">17:30</span></div>
+<div class="in"><div class="bubble"><b>Assalomu alaykum.</b> I'm the grandpa of UzSU. Ask me about UzSU, short questions get short answers.<span class="t">17:30</span></div></div></div></div>
+<figcaption>Same pattern as exec.</figcaption></figure>
+
+<figure><span class="tag">/access, owner</span>
+<div class="phone"><div class="bar"><div class="av">👴</div><div><b>RaisBobo</b><small>bot</small></div></div>
+<div class="chat"><div class="me">/access<span class="t">08:05</span></div>
+<div class="in"><div class="bubble"><b>Access</b> · on
+<div class="gap"></div><b>Groups</b><br>
+🇩🇪 exec: <code>superheroes</code><br>
+🇩🇪 members: <code>de-main</code><br>
+🇬🇧 exec: <code>uk-exec</code>
+<div class="gap"></div><b>People</b><br>
+Exec · Abror, Odil, Umid<br>
+Brief · Abror, Odil<br>
+Mail · info: Abror, Umid
+<div class="gap"></div><b>Members</b> · 40 a day · 6 today<br>
+<b>Alert copies</b> · <code>applications</code>
+<span class="t">08:05</span></div></div></div></div>
+<figcaption>Bold labels, short lists, ids in code.</figcaption></figure>
+
+<figure><span class="tag">Fixed states</span>
+<div class="phone"><div class="bar"><div class="av">👴</div><div><b>RaisBobo</b><small>bot</small></div></div>
+<div class="chat">
+<div class="in"><div class="bubble">⏳ 30 questions this hour. Grandpa needs his tea, back soon.<span class="t">11:00</span></div></div>
+<div class="in"><div class="bubble">🍵 That's all your questions for today. Tomorrow, inshallah.<span class="t">11:01</span></div></div>
+<div class="in"><div class="bubble">💤 This month's budget is spent. Back when the month turns.<span class="t">11:02</span></div></div>
+<div class="in"><div class="bubble">🫖 Too many questions at once. Try again in a minute.<span class="t">11:03</span></div></div>
+<div class="in"><div class="bubble">⚠️ That did not work, and it is my fault. Try again in a bit.<span class="t">11:04</span></div></div>
+<div class="in"><div class="bubble">✂️ I ran out of room. Ask a narrower question.<span class="t">11:05</span></div></div>
+</div></div>
+<figcaption>Rate limit, daily cap, pool reached, busy, failed, cut off: glyph plus one line.</figcaption></figure>
+
+<figure><span class="tag">Command menu</span>
+<div class="phone"><div class="bar"><div class="av">👴</div><div><b>RaisBobo</b><small>bot</small></div></div>
+<div class="chat" style="min-height:260px;justify-content:flex-end">
+<div class="menu">
+<div><span>/start</span><span>Meet RaisBobo</span></div>
+<div><span>/deep</span><span>Think harder, slower</span></div>
+<div><span>/brief</span><span>Morning brief now</span></div>
+<div><span>/tasks</span><span>Your open tasks</span></div>
+<div><span>/help</span><span>What I can do</span></div>
+</div></div></div>
+<figcaption>setMyCommands for private chat: start, deep, brief, tasks, help.</figcaption></figure>
+
+</div></section>
+
+<!-- REMINDERS -->
+<section id="reminders"><h2>Reminders</h2>
+<div class="row">
+
+<figure><span class="tag">Reminder</span>
+<div class="phone"><div class="bar"><div class="av">👴</div><div><b>Germany · Events</b><small>topic</small></div></div>
+<div class="chat"><div class="in"><div class="bubble has-kb">👴 <b>Psst. Due today</b><br>
+<a>Odil</a><br>
+<a>DEOP-151 Catering quote for Bonn</a><br>
+Team: Germany · Due: 15 Dec
+<span class="t">09:00</span></div>
+<div class="kb"><div class="r"><div class="btn">✅ Done</div><div class="btn">👍 Got it</div></div><div class="r"><div class="btn">💤 Tomorrow</div><div class="btn">🔕 Stop</div></div></div></div></div></div>
+<figcaption>Same glyph and bold-first line; buttons in two rows of two. "Stop" drops "for this task".</figcaption></figure>
+
+<figure><span class="tag">After a press</span>
+<div class="phone"><div class="bar"><div class="av">👴</div><div><b>Germany · Events</b><small>topic</small></div></div>
+<div class="chat">
+<div class="in"><div class="bubble">✅ <a>DEOP-151 Catering quote for Bonn</a> · done by Odil<span class="t">09:12</span></div></div>
+<div class="in"><div class="bubble">👍 Umid saw it: <a>DEOP-149 Venue contract</a> · 11 Dec<span class="t">09:14</span></div></div>
+<div class="in"><div class="bubble">💤 Jasurbek snoozed <a>DEOP-144 Flyer print</a> until tomorrow<span class="t">09:15</span></div></div>
+<div class="in"><div class="bubble">🔕 Reminders off · <a>DEOP-118 Alumni list</a><span class="t">09:16</span></div></div>
+</div></div>
+<figcaption>Every end state is one line with a glyph, no buttons.</figcaption></figure>
+
+<figure><span class="tag">Pinned board</span>
+<div class="phone"><div class="bar"><div class="av">👴</div><div><b>Germany · Events</b><small>topic</small></div></div>
+<div class="pin"><i></i><div><small>Pinned message</small>📋 EVENTS · 5 open</div></div>
+<div class="chat"><div class="in"><div class="bubble">📋 <b>EVENTS</b> · 5 open
+<div class="gap"></div>🛠 <b>In progress</b><br>
+⚠️ <b>13 Dec</b> · <a>Venue contract</a> · Umid<br>
+<b>Today</b> · <a>Catering quote</a> · Odil
+<div class="gap"></div>👀 <b>In review</b><br>
+<b>17 Dec</b> · <a>Poster design</a> · Abdulloh
+<div class="gap"></div>📝 <b>To do</b><br>
+<b>18 Dec</b> · <a>Print posters</a> · Jasurbek<br>
+<b>No date</b> · <a>Feedback form</a> · Odil
+<div class="gap"></div><i style="color:var(--mute)">Updated 09:00</i>
+<span class="t">09:00</span></div></div></div></div>
+<figcaption>Unchanged shape; only the title casing and footer quieted.</figcaption></figure>
+
+<figure><span class="tag">Door welcome</span>
+<div class="phone"><div class="bar"><div class="av">👴</div><div><b>UzSU Germany</b><small>members</small></div></div>
+<div class="chat"><div class="in"><div class="bubble has-kb">🕶 <a>@dilnoza</a>, you made it past the rope. Welcome to UzSU Germany 🇺🇿🤝🇩🇪
+<div class="gap"></div>1. <a>Read the rules</a><br>2. <a>Join the announcements</a><br>3. <a>Get your member card</a><br>4. <a>Fill in your profile</a>
+<div class="gap"></div>All 4 done? Press <b>Done</b>.
+<span class="t">18:00</span></div>
+<div class="kb"><div class="r"><div class="btn">✅ Tayyor / Done</div></div></div></div></div></div>
+<figcaption>Links stay as titled lines; only the closing line is trimmed.</figcaption></figure>
+
+</div></section>
+<div style="height:48px"></div>
+</body>
+</html>
