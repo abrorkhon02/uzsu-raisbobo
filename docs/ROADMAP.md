@@ -37,7 +37,7 @@ independent test runs, owner's word per merge.
 
 | # | Stage | Tier and why | Depends on |
 |---|---|---|---|
-| 1 | Access register: one server-only `config/access.json` (who is exec, who reads which mailbox, who gets the brief, alerts copy to Superheroes), members tier from UzSU DE and UK group membership, per-member daily request cap, off-topic answered short and sarcastic, `/access` for the owner | Opus high: the access boundary | nothing |
+| 1 | **Built, on branch `feat/access-register`, not merged.** Access register: one server-only `config/access.json` (who is exec, who reads which mailbox, who gets the brief, alerts copy to an exec group topic), members tier from UzSU DE and UK group membership, per-member daily request cap, off-topic answered short and sarcastic, `/access` for the owner | Opus high: the access boundary | nothing |
 | 2 | Notion for two workspaces: one token per workspace (`NOTION_TOKEN_DE`, `NOTION_TOKEN_UK`), one index, source shown in answers | pro-run Sonnet | 1 only for who may search |
 | 3 | Application alerts also to the exec circle topic in Superheroes | pro-run Sonnet, small | 1 |
 | 4 | Notion write tools (create page, append, update a property) behind the confirm card | pro-run Sonnet, Sol review | 2 |
@@ -47,6 +47,8 @@ independent test runs, owner's word per merge.
 | 8 | KPI nudges and monthly summaries on the scheduler | pro-run Sonnet | owner: which KPIs |
 | 9 | 17 low findings of the 2026-12-07 audit | ds-run, bulk | none |
 | 10 | Docker image, PR 2 | finish or close, owner's call | none |
+| 11 | Live status while answering: the native typing indicator kept alive, one status message edited in place with the real steps (searching knowledge, reading a page) and playful grandpa lines, replaced by the answer | pro-run Sonnet | 1 |
+| 12 | Knowledge: UK Notion, decks and PDFs attached in Notion, a fuller fact sheet; no Global source exists | pro-run Sonnet | 2, owner: sources |
 | later | Reminders for Operations, InfoCom, then UK | | owner |
 
 ## Go-live checklist (main as of 2026-12-15)

@@ -81,7 +81,7 @@ Set in `.env`:
 - `MONTHLY_BUDGET_USD`: optional, default `32` (about 30 EUR).
 - `MODEL_DEFAULT`, `MODEL_STRONG`: optional, defaults `claude-haiku-5-5` and `claude-sonnet-5-5`. Only ids of the price table in `src/model/cost.ts` are accepted; another id stops the start, because its cost could not be counted.
 - `LOG_LEVEL`: `info`.
-- `BRIEF_TELEGRAM_ID`: the Telegram user id that receives the morning brief and may ask for it with `/brief`. Optional; unset turns the brief off.
+- `BRIEF_TELEGRAM_ID`: fallback only, for a server without `config/access.json`: the Telegram user id that receives the morning brief and may ask for it with `/brief`. Optional; unset turns the brief off. With `config/access.json` present the start is refused while this is set: remove it and list the recipients in the register's `brief` field (section "Access register").
 - `BRIEF_HOUR`: optional, the Berlin hour (0 to 23) at or after which the brief goes out; default `8`.
 - `NOTION_TOKEN`: optional, the token of the read-only Notion integration (section "Notion integration"). Unset turns the nightly sync and the two knowledge tools off.
 - `NOTION_SYNC_HOUR`: optional, the Berlin hour (0 to 23) at or after which the daily knowledge sync runs; default `3`.
@@ -105,7 +105,43 @@ chmod 600 config/people.json
 # edit: one entry per person, with name, telegramId (number), optional telegramUsername, linearEmail
 ```
 
-A person is allowed only while they are also a member of the Superheroes group. Restart the bot after editing either file (`pm2 restart uzsu-raisbobo`); a broken `people.json` stops the start with a message that names the rule, never a value.
+Without `config/access.json` a person is allowed only while they are also a member of the Superheroes group; with it, the register decides (next section). Restart the bot after editing either file (`pm2 restart uzsu-raisbobo`); a broken `people.json` stops the start with a message that names the rule, never a value.
+
+### Access register
+
+`config/access.json` decides who RaisBobo serves: the executives, the groups by country and kind, the brief recipients, the mailbox readers, the application alert copy target, the owner of `/access` and the limits of the member tier. It is server-only: gitignored, excluded from the release `rsync`, edited in place. The committed `config/access.example.json` shows the format; every id in it is a placeholder.
+
+```sh
+sudo -u raisbobo -i
+cd ~/app
+cp config/access.example.json config/access.json
+chmod 600 config/access.json
+# edit: real chat ids and Telegram ids
+```
+
+Fields:
+
+- `groups`: every UzSU chat RaisBobo works in, each `{ key, chatId, country, kind }` with `country` `DE` or `UK` and `kind` `exec` or `members`. `GROUP_CHAT_ID` (Superheroes) must be listed as a `DE` `exec` group. Mail topics, reminders and boards still post only to `GROUP_CHAT_ID`; other exec groups only widen who may talk to RaisBobo.
+- `exec`: Telegram ids of the executives; each must be in `config/people.json`.
+- `brief`: Telegram ids that receive the morning brief; each must be an exec.
+- `mail`: `{ "<LABEL>": [telegramIds] }`, the readers of each mailbox; each must be an exec.
+- `alerts`: `{ chatKey, topicId }`, an exec group by key and an optional topic (greater than 1) that gets a copy of each new application alert.
+- `owner`: the Telegram id that may run `/access` in private chat; must be an exec.
+- `members`: `{ dailyRequests, maxAnswerTokens }`, defaults 20 and 400. Members are everyone in a configured group who is not an exec; they get short Haiku answers from the knowledge only.
+
+An invalid file stops the start with a message that names the field and the rule, never a value. Startup logs `access_register_on` (or `access_register_off` when the file is absent, which keeps the behaviour from before the register: `people.json` plus the Superheroes group, the member tier off).
+
+Telegram setup for the register: the bot must be a member of every configured group, because the membership checks (`getChatMember`) run against each of them; it is an administrator only in the exec group where it posts (Superheroes, and the group of the alert copy topic). Telegram guarantees `getChatMember` answers about other people only to administrators, so after adding the bot to a members group, send a test message from a known member and from a stranger and confirm the member is answered and the stranger is not. A lookup that fails denies, so an unanswerable group shows up as silence for its members. A group that is not listed makes the bot leave.
+
+Upgrade from `people.json` plus `BRIEF_TELEGRAM_ID` plus mailbox readers:
+
+1. Copy the example and fill `groups` (at least Superheroes with `GROUP_CHAT_ID`), `exec` (everyone who is in `people.json` today and should stay an exec), `owner` and `members`.
+2. Move the brief: put the id from `BRIEF_TELEGRAM_ID` into `brief`, then delete the `BRIEF_TELEGRAM_ID` line from `.env`. The start is refused while both exist.
+3. Move the readers: for each mailbox in `config/mailboxes.json`, copy its `readers` into `mail` under the same label and delete `readers` from the mailbox entry. A mailbox that keeps `readers`, a mailbox missing from `mail` and a label in `mail` that names no mailbox each stop the start.
+4. Application alert team leads in `config/application-routes.json` must all be execs in the register.
+5. Deploy the release with its migration (section 2), restart, check the log for `access_register_on`, run `/access` as the owner in private chat and run the smoke check.
+
+To go back, delete `config/access.json`, restore `BRIEF_TELEGRAM_ID` and the mailbox `readers`, and restart.
 
 ### Reminders, notices and boards (the Deadline Goose takeover)
 
@@ -164,13 +200,13 @@ Each entry names:
 - `label`: 1 to 20 characters of `A-Z`, `0-9` and `_`, unique across the file.
 - `address`: the mailbox address.
 - `imap`: `host`, `port` (usually 993), `user` (usually the full address) and `passwordEnv`, the name of the `.env` variable holding the password (`MAIL_PASSWORD_<LABEL>`). The connection always uses TLS.
-- `readers`: Telegram ids of the people who may read this mailbox; each must also be in `config/people.json`.
+- `readers`: Telegram ids of the people who may read this mailbox; each must also be in `config/people.json`. Set only without `config/access.json`; with the register the readers come from its `mail` field and this key is refused.
 - `confidential`: `true` keeps the mailbox out of the Superheroes group entirely; default `true`, so a mailbox is private unless the file says otherwise.
 - `groupTopicId`: optional forum topic (greater than 1; topic 1 is General) of the Superheroes group that also receives the summary of a mailbox marked `"confidential": false`. Not allowed on a confidential mailbox.
 
-Set each password in `.env` under the name its `passwordEnv` gives, for example `MAIL_PASSWORD_IT`. Use the mailbox's own IMAP credentials; the bot opens `INBOX` read-only and has no code path that stores, flags, moves, copies, deletes or appends a message. Restart the bot after editing either file (`pm2 restart uzsu-raisbobo`). A malformed map, a reader missing from `people.json` or an unset password variable stops the start with the mailbox label and the rule, never a value.
+Set each password in `.env` under the name its `passwordEnv` gives, for example `MAIL_PASSWORD_IT`. Use the mailbox's own IMAP credentials; the bot opens `INBOX` read-only and has no code path that stores, flags, moves, copies, deletes or appends a message. Restart the bot after editing either file (`pm2 restart uzsu-raisbobo`). A malformed map, a reader missing from `people.json` (or, with the register, not an exec) or an unset password variable stops the start with the mailbox label and the rule, never a value.
 
-With mail configured, the bot reads each mailbox twice a day (`MAIL_WATCH_HOURS`, default 07:00 and 18:00 Berlin), summarises new mail privately to the readers, posts a non-confidential mailbox's summary to its group topic, and adds a MAIL section to the morning brief for the mailboxes the access rule returns for `BRIEF_TELEGRAM_ID`. A mailbox with no eligible reader and no group topic is skipped: envelopes are listed and the cursor moves, but no body is fetched and no model call is made. First run after a new mailbox is added reads the last 24 hours.
+With mail configured, the bot reads each mailbox twice a day (`MAIL_WATCH_HOURS`, default 07:00 and 18:00 Berlin), summarises new mail privately to the readers, posts a non-confidential mailbox's summary to its group topic, and adds a MAIL section to the morning brief for the mailboxes the access rule returns for each brief recipient. A mailbox with no eligible reader and no group topic is skipped: envelopes are listed and the cursor moves, but no body is fetched and no model call is made. First run after a new mailbox is added reads the last 24 hours.
 
 ### Application alerts
 
@@ -265,6 +301,7 @@ Every schema change is its own folder under `prisma/migrations`, and a migration
 - `20261213120000_mail_failed_uids`: drops the `stalled_runs` counter of `mail_cursors` and adds `failed_uids`, the per-uid count of failed body reads. This is the one migration that removes a column.
 - `20261213130000_application_alert_deliveries`: `application_alert_deliveries`, one row per application and recipient, and `baseline_done` on `application_cursors`.
 - `20261214120000_mail_owed_after`: `owed_after`, where the owed round-robin resumes; it resets every cursor's `failed_uids` and `owed_after` (counts written by the earlier rule have another meaning) while keeping the read position.
+- `20261215120000_member_daily_usage`: `member_daily_usage`, one row per member Telegram id and Berlin date with the requests counted and whether the over-cap line was sent. Additive; it holds no message content.
 
 No table holds a message.
 
