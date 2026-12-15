@@ -15,7 +15,7 @@ import { isOpen, listAssigned, snapshotOf } from './issues';
 import { reminderKeyboard } from './keyboards';
 import { endExpiredPause, isPaused, mentionOf } from './pauses';
 import { pingPrivately } from './pings';
-import type { Member } from './members';
+import type { ExecGate, Member } from './members';
 import { loadRoster } from './roster';
 import type { ReminderKind } from './types';
 
@@ -51,14 +51,16 @@ export interface RunSummary {
   noDepartment: number;
   /** People left out because they paused their reminders. */
   paused: number;
+  /** People left out because the access register denies them as an exec in the reminders group; a failed lookup counts under failures. */
+  withheld: number;
   /** Private pings sent after a group post. */
   pinged: number;
-  /** Group posts whose private ping was refused or failed, for example because the person never pressed Start. */
+  /** Group posts whose private ping was refused, failed or withheld by the access register, for example because the person never pressed Start. */
   noPing: number;
   sent: number;
   /** Eligible reminders that were already sent or claimed. */
   duplicates: number;
-  /** People whose issues could not be read, and reminders that could not be delivered but may be tried again. */
+  /** People whose exec lookup failed or whose issues could not be read, and reminders that could not be delivered but may be tried again. */
   failures: number;
 }
 
@@ -75,6 +77,8 @@ export interface ReminderServiceOptions {
   departments: DepartmentsConfig;
   /** Keeps track of the messages posted, so that old ones are removed. */
   honks: HonkService;
+  /** With the access register: only execs in the reminders group are read from Linear and posted, and the private ping goes only to an exec right now. */
+  execGate?: ExecGate;
 }
 
 /**
@@ -148,9 +152,11 @@ export class ReminderService {
   private async execute(now: Date): Promise<RunSummary> {
     const { store, people, logger, departments } = this.options;
     const today = berlinDate(now);
-    const summary: RunSummary = { date: today, people: 0, noDepartment: 0, paused: 0, pinged: 0, noPing: 0, sent: 0, duplicates: 0, failures: 0 };
-    const roster = await loadRoster({ store, people, logger });
+    const summary: RunSummary = { date: today, people: 0, noDepartment: 0, paused: 0, withheld: 0, pinged: 0, noPing: 0, sent: 0, duplicates: 0, failures: 0 };
+    const execGate = this.options.execGate;
+    const roster = await loadRoster({ store, people, logger, ...(execGate ? { gate: { execGate, chatId: departments.chatId } } : {}) });
     summary.failures += roster.failures;
+    summary.withheld += roster.withheld;
     for (const member of roster.members) {
       const department = departmentOf(departments, member.entry.linearEmail);
       if (!department) {
@@ -295,13 +301,13 @@ export class ReminderService {
     });
     // Group messages are silent; the person is pinged privately. Whatever happens to the ping, the reminder stands.
     const ping = await pingPrivately(
-      { api, logger, store, now: this.options.clock() },
+      { api, logger, store, now: this.options.clock(), ...(this.options.execGate ? { execGate: this.options.execGate } : {}) },
       entry,
       { kind: 'reminder', departmentName: department.name, issue: snapshot },
       { chatId, topicId: department.topicId, messageId },
     );
     if (ping === 'sent') summary.pinged += 1;
-    if (ping === 'failed') summary.noPing += 1;
+    if (ping !== 'sent') summary.noPing += 1;
     return 'sent';
   }
 }

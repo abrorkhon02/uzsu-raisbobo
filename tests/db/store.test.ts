@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
+import { PrismaClient } from '@prisma/client';
 import { PrismaStore } from '../../src/store/prismaStore';
 import type { NewPendingAction } from '../../src/store/types';
 import { testPrisma, truncateAll } from '../helpers/harness';
@@ -229,6 +230,19 @@ describe('PrismaStore job runs, mail cursors and knowledge pages', () => {
     expect(await store.retryJobRun('brief:failed', T0)).toBe(false);
   });
 
+  it('reads the status of a job run row, and null for an absent key', async () => {
+    expect(await store.jobRunStatus('brief:2026-11-08')).toBeNull();
+
+    await store.claimJobRun('brief:2026-11-08', T0);
+    expect(await store.jobRunStatus('brief:2026-11-08')).toBe('running');
+    await store.failJobRun('brief:2026-11-08');
+    expect(await store.jobRunStatus('brief:2026-11-08')).toBe('failed');
+    await store.retryJobRun('brief:2026-11-08', T0);
+    await store.finishJobRun('brief:2026-11-08', T0);
+    expect(await store.jobRunStatus('brief:2026-11-08')).toBe('finished');
+    expect(await store.jobRunStatus('brief:2026-11-08:7001')).toBeNull();
+  });
+
   it('lets exactly one of many simultaneous retries of a failed run win', async () => {
     await store.claimJobRun('mail:2026-11-08@07:IT', T0);
     await store.failJobRun('mail:2026-11-08@07:IT');
@@ -342,13 +356,35 @@ describe('PrismaStore job runs, mail cursors and knowledge pages', () => {
 
     it('moves the cursor and records the pairs together', async () => {
       await store.beginApplicationAlerts(E1, [], T0);
-      expect(await store.recordApplicationScan([item('a', 1), item('a', 2)], E2, T0)).toBe(2);
+      expect(await store.recordApplicationScan([item('a', 1), item('a', 2)], E2, T0)).toEqual({ added: 2, firstDelivered: ['a'] });
       expect(await store.getApplicationCursor()).toEqual({ ...E2, baselineDone: true });
-      expect(await store.recordApplicationScan([item('a', 1), item('b', 1)], null, T0)).toBe(1);
+      expect(await store.recordApplicationScan([item('a', 1), item('b', 1)], null, T0)).toEqual({ added: 1, firstDelivered: ['b'] });
       expect(await store.getApplicationCursor()).toEqual({ ...E2, baselineDone: true });
       await expect(store.recordApplicationScan([item('c', 1), bad], E3, T0)).rejects.toThrow();
       expect(await store.getApplicationCursor()).toEqual({ ...E2, baselineDone: true });
       expect((await rows()).filter((r) => r[0] === 'c')).toEqual([]);
+    });
+
+    it('reports an application as first delivered only while it has no row for any recipient', async () => {
+      await store.beginApplicationAlerts(E1, [], T0);
+      expect(await store.recordApplicationScan([item('a', 1)], null, T0)).toEqual({ added: 1, firstDelivered: ['a'] });
+      expect(await store.recordApplicationScan([item('a', 2)], null, T0)).toEqual({ added: 1, firstDelivered: [] });
+      expect(await store.recordApplicationScan([item('a', 1), item('a', 2), item('a', 3)], null, T0)).toEqual({ added: 1, firstDelivered: [] });
+    });
+
+    it('reports an application first exactly once when scans overlap with different recipients', async () => {
+      for (let round = 0; round < 20; round += 1) {
+        await truncateAll(prisma);
+        await store.beginApplicationAlerts(E1, [], T0);
+        const id = `app-${round}`;
+        const results = await Promise.all([
+          store.recordApplicationScan([item(id, 1)], null, T0),
+          store.recordApplicationScan([item(id, 2)], null, T0),
+          store.recordApplicationScan([item(id, 3)], null, T0),
+        ]);
+        expect(results.flatMap((r) => r.firstDelivered), `round ${round}`).toEqual([id]);
+        expect(results.reduce((sum, r) => sum + r.added, 0), `round ${round}`).toBe(3);
+      }
     });
   });
 
@@ -358,12 +394,12 @@ describe('PrismaStore job runs, mail cursors and knowledge pages', () => {
       prisma.applicationAlertDelivery.findMany({ orderBy: { id: 'asc' } }).then((all) => all.map((r) => [r.applicationId, Number(r.recipient), r.status, r.attempts]));
     const seed = async (items: { applicationId: string; recipient: number }[]) => {
       await store.beginApplicationAlerts({ lastCreatedAt: T0, lastId: '' }, [], T0);
-      return store.recordApplicationScan(items, null, T0);
+      return (await store.recordApplicationScan(items, null, T0)).added;
     };
 
     it('keeps one row per application and recipient', async () => {
       expect(await seed([item('a', BIG_USER), item('a', 2)])).toBe(2);
-      expect(await store.recordApplicationScan([item('a', BIG_USER), item('b', BIG_USER)], null, T0)).toBe(1);
+      expect((await store.recordApplicationScan([item('a', BIG_USER), item('b', BIG_USER)], null, T0)).added).toBe(1);
       expect(await rows()).toEqual([
         ['a', BIG_USER, 'pending', 0],
         ['a', 2, 'pending', 0],
@@ -453,6 +489,7 @@ describe('PrismaStore job runs, mail cursors and knowledge pages', () => {
       text: 'The budget is approved.',
       editedAt: T0,
       syncedAt: T0,
+      publicUrl: null,
     };
     await store.upsertKnowledgePage(page);
 
@@ -460,19 +497,55 @@ describe('PrismaStore job runs, mail cursors and knowledge pages', () => {
     await store.deleteKnowledgePages(['p1']);
     expect(await store.listKnowledgePages()).toEqual([]);
   });
+
+  it('stores the web link of a published knowledge page and clears it on upsert', async () => {
+    const page = {
+      id: 'p1',
+      title: 'Budget',
+      url: 'https://www.notion.so/p1',
+      text: 'Text.',
+      editedAt: T0,
+      syncedAt: T0,
+      publicUrl: 'https://uzsu.notion.site/p1',
+    };
+    await store.upsertKnowledgePage(page);
+    expect(await store.listKnowledgePages()).toEqual([page]);
+
+    await store.upsertKnowledgePage({ ...page, publicUrl: null });
+    expect(await store.listKnowledgePages()).toEqual([{ ...page, publicUrl: null }]);
+  });
+
+  it('reads a knowledge row written before the web link column as not published', async () => {
+    await prisma.$executeRaw`
+      INSERT INTO "knowledge_pages" ("id", "title", "url", "text", "edited_at", "synced_at")
+      VALUES ('old', 'Old', 'https://www.notion.so/old', 'Text.', ${T0}, ${T0})`;
+
+    expect((await store.listKnowledgePages()).map((page) => [page.id, page.publicUrl])).toEqual([['old', null]]);
+  });
 });
 
 describe('PrismaStore usage and action log', () => {
   it('sums the cost of the usage recorded at or after a moment', async () => {
-    const base = { telegramUserId: BIG_USER, model: 'claude-haiku-5-5', inputTokens: 10, outputTokens: 2, cacheWriteTokens: 3, cacheReadTokens: 4 };
+    const base = { pool: 'exec' as const, telegramUserId: BIG_USER, model: 'claude-haiku-5-5', inputTokens: 10, outputTokens: 2, cacheWriteTokens: 3, cacheReadTokens: 4 };
     await store.recordUsage({ ...base, at: new Date('2026-10-31T22:59:59.999Z'), costMicroUsd: 1_000_000 });
     await store.recordUsage({ ...base, at: new Date('2026-10-31T23:00:00.000Z'), costMicroUsd: 2_500_000_000 });
     await store.recordUsage({ ...base, at: T0, costMicroUsd: 7 });
 
-    expect(await store.costSince(new Date('2026-10-31T23:00:00.000Z'))).toBe(2_500_000_007);
-    expect(await store.costSince(new Date('2027-01-01T00:00:00.000Z'))).toBe(0);
+    expect(await store.costSince(new Date('2026-10-31T23:00:00.000Z'), 'exec')).toBe(2_500_000_007);
+    expect(await store.costSince(new Date('2027-01-01T00:00:00.000Z'), 'exec')).toBe(0);
     const row = await prisma.usageRecord.findFirst({ where: { at: T0 } });
     expect(row).toMatchObject({ telegramUserId: BigInt(BIG_USER), inputTokens: 10, outputTokens: 2, cacheWriteTokens: 3, cacheReadTokens: 4, costMicroUsd: 7n });
+  });
+
+  it('sums each pool on its own, and a row written without a pool counts as exec', async () => {
+    const base = { telegramUserId: BIG_USER, model: 'claude-haiku-5-5', inputTokens: 1, outputTokens: 1, cacheWriteTokens: 0, cacheReadTokens: 0 };
+    await store.recordUsage({ ...base, at: T0, pool: 'exec', costMicroUsd: 100 });
+    await store.recordUsage({ ...base, at: T0, pool: 'member', costMicroUsd: 30 });
+    await store.recordUsage({ ...base, at: T0, pool: 'member', costMicroUsd: 4 });
+    await prisma.$executeRaw`INSERT INTO "usage_records" ("at", "telegram_user_id", "model", "input_tokens", "output_tokens", "cache_write_tokens", "cache_read_tokens", "cost_micro_usd") VALUES (${T0}, 1, 'claude-haiku-5-5', 0, 0, 0, 0, 7)`;
+
+    expect(await store.costSince(new Date(0), 'exec')).toBe(107);
+    expect(await store.costSince(new Date(0), 'member')).toBe(34);
   });
 
   it('writes action log rows without any payload', async () => {
@@ -481,5 +554,43 @@ describe('PrismaStore usage and action log', () => {
     const rows = await prisma.actionLog.findMany();
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({ telegramUserId: BigInt(BIG_USER), kind: 'create_issue', linearIdentifier: null, outcome: 'refused' });
+  });
+});
+
+describe('PrismaStore member daily cap', () => {
+  const DAY = '2026-11-08';
+
+  it('counts up to the cap, then reports capped once and silent after', async () => {
+    for (let i = 0; i < 3; i += 1) expect(await store.takeMemberRequest(8001, DAY, 3)).toBe('counted');
+    expect(await store.takeMemberRequest(8001, DAY, 3)).toBe('capped');
+    expect(await store.takeMemberRequest(8001, DAY, 3)).toBe('silent');
+    expect(await store.takeMemberRequest(8001, DAY, 3)).toBe('silent');
+  });
+
+  it('stays capped for a second client on the same database, as after a restart', async () => {
+    for (let i = 0; i < 3; i += 1) await store.takeMemberRequest(8001, DAY, 3);
+    const other = new PrismaClient({ datasourceUrl: process.env.TEST_DATABASE_URL, log: [] });
+    try {
+      const second = new PrismaStore(other);
+      expect(await second.takeMemberRequest(8001, DAY, 3)).toBe('capped');
+      expect(await store.takeMemberRequest(8001, DAY, 3)).toBe('silent');
+      expect(await second.takeMemberRequest(8001, DAY, 3)).toBe('silent');
+    } finally {
+      await other.$disconnect();
+    }
+  });
+
+  it('counts again on a different Berlin day and per user', async () => {
+    for (let i = 0; i < 3; i += 1) await store.takeMemberRequest(8001, DAY, 3);
+    expect(await store.takeMemberRequest(8001, DAY, 3)).toBe('capped');
+    expect(await store.takeMemberRequest(8001, '2026-11-09', 3)).toBe('counted');
+    expect(await store.takeMemberRequest(8002, DAY, 3)).toBe('counted');
+  });
+
+  it('lets exactly one of many simultaneous over-cap requests send the notice', async () => {
+    for (let i = 0; i < 3; i += 1) await store.takeMemberRequest(8001, DAY, 3);
+    const outcomes = await Promise.all(Array.from({ length: 10 }, () => store.takeMemberRequest(8001, DAY, 3)));
+    expect(outcomes.filter((o) => o === 'capped')).toHaveLength(1);
+    expect(outcomes.filter((o) => o === 'silent')).toHaveLength(9);
   });
 });

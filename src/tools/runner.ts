@@ -1,5 +1,5 @@
 import { addDays, berlinDate, type Clock } from '../clock';
-import type { KnowledgeIndex } from '../knowledge/index';
+import { pageLink, type KnowledgeIndex, type KnowledgeScope } from '../knowledge/index';
 import { LinearError, type LinearClient, type LinearIssue, type LinearState, type LinearTeam, type LinearUser } from '../linear/types';
 import { logError, type Logger } from '../logger';
 import type { MailAccess, MailChat } from '../mail/access';
@@ -18,6 +18,7 @@ import {
   MAX_MAILBOX_LABEL_CHARS,
   MAX_MAIL_BODY_CHARS,
   MAX_MAIL_RESULTS,
+  MEMBER_TOOLS,
   WRITE_TOOLS,
   type StateChoice,
   type ToolInput,
@@ -32,13 +33,28 @@ export interface ToolOutcome {
   proposed?: string;
 }
 
-/** The person asking and where their answer goes. */
-export interface ToolContext {
+/** An executive asking, and where their answer goes. */
+export interface ExecToolContext {
+  tier: 'exec';
   asker: Person;
   placement: Placement;
   /** The chat the question came from; mail tools work only in the private chat of the asker. */
   chat: MailChat;
 }
+
+/** A member asking: only the knowledge tools run for them. */
+export interface MemberToolContext {
+  tier: 'member';
+  askerId: number;
+  placement: Placement;
+  chat: MailChat;
+}
+
+/** The person asking, by tier, and where their answer goes. */
+export type ToolContext = ExecToolContext | MemberToolContext;
+
+/** What a member hears back for any tool outside the knowledge tools. */
+export const MEMBER_TOOL_REFUSAL = 'That tool is not available to this person. Answer from the fact sheet and the knowledge pages only.';
 
 /**
  * Most matching issues read before sorting by due date and cutting to the
@@ -84,10 +100,18 @@ export class ToolRunner {
   constructor(private readonly options: ToolRunnerOptions) {}
 
   async run(name: string, input: unknown, context: ToolContext): Promise<ToolOutcome> {
+    // The member boundary comes before anything else: the input of a tool a
+    // member may not use is never even parsed, whatever the model asked for.
+    if (context.tier === 'member' && !MEMBER_TOOLS.has(name)) {
+      this.options.logger.warn({ event: 'member_tool_refused', tool: isToolName(name) ? name : 'unknown_tool' }, 'member tool refused');
+      return fail(MEMBER_TOOL_REFUSAL);
+    }
     if (!isToolName(name)) return fail(`unknown tool ${JSON.stringify(name).slice(0, 80)}`);
     const parsed = inputSchemas[name].safeParse(input ?? {});
     if (!parsed.success) return fail(`invalid input: ${parsed.error.issues.map((i) => i.message).join('; ')}`);
     try {
+      // Members read only the pages published to the web in Notion.
+      if (context.tier === 'member') return ok(this.readKnowledge(name, parsed.data, 'public'));
       if (WRITE_TOOLS.has(name)) return await this.propose(name, parsed.data, context);
       return ok(await this.read(name, parsed.data, context));
     } catch (error) {
@@ -108,7 +132,7 @@ export class ToolRunner {
     }
   }
 
-  private async read(name: ToolName, input: unknown, context: ToolContext): Promise<unknown> {
+  private async read(name: ToolName, input: unknown, context: ExecToolContext): Promise<unknown> {
     switch (name) {
       case 'list_issues':
         return this.listIssues(input as ToolInput<'list_issues'>, context);
@@ -128,21 +152,9 @@ export class ToolRunner {
         };
       case 'list_people':
         return { people: this.options.people.all.map((p) => p.name) };
-      case 'search_knowledge': {
-        const index = this.knowledge();
-        return { results: index.search((input as ToolInput<'search_knowledge'>).query) };
-      }
-      case 'get_knowledge_page': {
-        const index = this.knowledge();
-        const page = index.page((input as ToolInput<'get_knowledge_page'>).id);
-        if (!page) throw new ToolInputError('no knowledge page with that id; call search_knowledge to find pages');
-        return {
-          title: page.title,
-          url: page.url,
-          text: page.text.slice(0, MAX_KNOWLEDGE_TEXT_CHARS),
-          truncated: page.text.length > MAX_KNOWLEDGE_TEXT_CHARS,
-        };
-      }
+      case 'search_knowledge':
+      case 'get_knowledge_page':
+        return this.readKnowledge(name, input, 'all');
       case 'search_mail':
         return this.searchMail(input as ToolInput<'search_mail'>, context);
       case 'get_mail':
@@ -152,7 +164,30 @@ export class ToolRunner {
     }
   }
 
-  private async listIssues(input: ToolInput<'list_issues'>, context: ToolContext) {
+  /**
+   * The two Notion knowledge reads, the only tools of the member tier. A page
+   * outside the scope answers exactly as a page that does not exist.
+   */
+  private readKnowledge(name: ToolName, input: unknown, scope: KnowledgeScope): unknown {
+    switch (name) {
+      case 'search_knowledge':
+        return { results: this.knowledge().search((input as ToolInput<'search_knowledge'>).query, scope) };
+      case 'get_knowledge_page': {
+        const page = this.knowledge().page((input as ToolInput<'get_knowledge_page'>).id, scope);
+        if (!page) throw new ToolInputError('no knowledge page with that id; call search_knowledge to find pages');
+        return {
+          title: page.title,
+          url: pageLink(page, scope),
+          text: page.text.slice(0, MAX_KNOWLEDGE_TEXT_CHARS),
+          truncated: page.text.length > MAX_KNOWLEDGE_TEXT_CHARS,
+        };
+      }
+      default:
+        throw new ToolInputError('not a knowledge tool');
+    }
+  }
+
+  private async listIssues(input: ToolInput<'list_issues'>, context: ExecToolContext) {
     const query: Parameters<LinearClient['listIssues']>[0] = { openOnly: input.state === 'open', limit: MAX_SCANNED_ISSUES };
     if (input.assignee !== undefined) {
       const wanted = input.assignee.toLowerCase();
@@ -182,7 +217,7 @@ export class ToolRunner {
     };
   }
 
-  private async propose(name: ToolName, input: unknown, context: ToolContext): Promise<ToolOutcome> {
+  private async propose(name: ToolName, input: unknown, context: ExecToolContext): Promise<ToolOutcome> {
     const payload = await this.buildPayload(name, input, context.asker);
     const posted = await this.options.actions.propose(payload, context.asker.telegramId, context.placement);
     if (!posted) return fail('The confirmation card could not be posted, so nothing will change. Tell the person to try again.');
@@ -256,7 +291,7 @@ export class ToolRunner {
    * The client of one mailbox, after the access rule runs again for this
    * call: the label must be one the asker may read in this chat right now.
    */
-  private async mailboxFor(label: string, context: ToolContext): Promise<MailClient> {
+  private async mailboxFor(label: string, context: ExecToolContext): Promise<MailClient> {
     const mail = this.options.mail;
     if (!mail) throw new ToolInputError('mail is not configured');
     const allowed = await mail.access.mailboxesFor(context.asker.telegramId, context.chat);
@@ -272,7 +307,7 @@ export class ToolRunner {
     return mail.clientFor(mailbox);
   }
 
-  private async searchMail(input: ToolInput<'search_mail'>, context: ToolContext) {
+  private async searchMail(input: ToolInput<'search_mail'>, context: ExecToolContext) {
     const client = await this.mailboxFor(input.mailbox, context);
     const hits = await client.search(input.query, input.days, MAX_MAIL_RESULTS);
     return {
@@ -287,7 +322,7 @@ export class ToolRunner {
     };
   }
 
-  private async getMail(input: ToolInput<'get_mail'>, context: ToolContext) {
+  private async getMail(input: ToolInput<'get_mail'>, context: ExecToolContext) {
     const client = await this.mailboxFor(input.mailbox, context);
     const mail = await client.fetchText(input.uid);
     if (!mail) throw new ToolInputError(`no message with uid ${input.uid} in ${input.mailbox}`);

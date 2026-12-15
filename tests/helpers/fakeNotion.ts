@@ -38,9 +38,20 @@ export class FakeNotion implements NotionClient {
   }
 }
 
-/** A page summary as the search endpoint returns it. */
-export function notionPage(id: string, editedAt: string, title = `Page ${id}`): NotionPageSummary {
-  return { id, url: `https://www.notion.so/${id}`, title, lastEditedTime: new Date(editedAt) };
+/** The web link of a page published to the web, as Notion gives it in `public_url`. */
+export function publicLink(id: string): string {
+  return `https://uzsu.notion.site/${id}`;
+}
+
+/** A page summary as the search endpoint returns it; a published page carries publicLink(id). */
+export function notionPage(id: string, editedAt: string, title = `Page ${id}`, published = false): NotionPageSummary {
+  return {
+    id,
+    url: `https://www.notion.so/${id}`,
+    title,
+    lastEditedTime: new Date(editedAt),
+    publicUrl: published ? publicLink(id) : null,
+  };
 }
 
 /** A stored page, ready for a KnowledgeIndex. */
@@ -51,6 +62,7 @@ export function knowledgePage(overrides: Partial<KnowledgePage> & { id: string }
     text: '',
     editedAt: new Date('2026-11-01T10:00:00.000Z'),
     syncedAt: new Date('2026-11-02T02:00:00.000Z'),
+    publicUrl: null,
     ...overrides,
   };
 }

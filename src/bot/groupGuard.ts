@@ -9,19 +9,20 @@ export interface DoorGuard {
 }
 
 /**
- * The bot works in private chats and in the one Superheroes group, and, when
- * the door features are on, in the member chat. Any update from another
+ * The bot works in private chats and in the groups of the access register
+ * (the Superheroes group alone without it), and, when the door features are
+ * on, in the member chat. Any update from another
  * group, supergroup or channel, including the update that says the bot was
  * added there, makes it leave the chat at once, without handling the update.
  * It is silent, except that with the door on a group or supergroup the bot
  * was just added to gets one wrong-door line first. Channels get nothing.
  */
-export function groupGuard(logger: Logger, allowedChatId: number, door?: DoorGuard): Composer<BotContext> {
+export function groupGuard(logger: Logger, allowedChatIds: readonly number[], door?: DoorGuard): Composer<BotContext> {
   const composer = new Composer<BotContext>();
   composer.use(async (ctx, next) => {
     const chat = ctx.chat;
     if (!chat || chat.type === 'private') return next();
-    if (chat.id === allowedChatId || chat.id === door?.memberChatId) return next();
+    if (allowedChatIds.includes(chat.id) || chat.id === door?.memberChatId) return next();
     const status = ctx.myChatMember?.new_chat_member.status;
     if (status === 'left' || status === 'kicked') return;
     const added = status === 'member' || status === 'administrator';

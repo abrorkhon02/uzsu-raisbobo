@@ -9,15 +9,19 @@ import type {
   ApplicationCursorPosition,
   ApplicationDelivery,
   ApplicationDeliveryStatus,
+  ApplicationScanResult,
   DueDeletion,
+  JobRunStatus,
   KnowledgePage,
   MemberRecord,
+  MemberRequestOutcome,
   NewApplicationDelivery,
   NewMemberJoin,
   NewPendingAction,
   PendingAction,
   PendingKind,
   Store,
+  SpendPool,
   UsageEntry,
 } from './types';
 
@@ -200,6 +204,7 @@ export class PrismaStore extends PrismaReminderStore implements Store {
     await this.prisma.usageRecord.create({
       data: {
         at: entry.at,
+        pool: entry.pool,
         telegramUserId: BigInt(entry.telegramUserId),
         model: entry.model,
         inputTokens: entry.inputTokens,
@@ -211,9 +216,34 @@ export class PrismaStore extends PrismaReminderStore implements Store {
     });
   }
 
-  async costSince(since: Date): Promise<number> {
-    const result = await this.prisma.usageRecord.aggregate({ where: { at: { gte: since } }, _sum: { costMicroUsd: true } });
+  async costSince(since: Date, pool: SpendPool): Promise<number> {
+    const result = await this.prisma.usageRecord.aggregate({ where: { at: { gte: since }, pool }, _sum: { costMicroUsd: true } });
     return Number(result._sum.costMicroUsd ?? 0n);
+  }
+
+  async takeMemberRequest(telegramUserId: number, day: string, limit: number): Promise<MemberRequestOutcome> {
+    const id = BigInt(telegramUserId);
+    // The upsert counts only below the limit; at the limit it changes nothing and returns no row.
+    const counted = await this.prisma.$queryRaw<{ requests: number }[]>`
+      INSERT INTO "member_daily_usage" ("telegram_user_id", "day", "requests", "capped_notice")
+      VALUES (${id}, ${day}, 1, false)
+      ON CONFLICT ("telegram_user_id", "day") DO UPDATE SET "requests" = "member_daily_usage"."requests" + 1
+      WHERE "member_daily_usage"."requests" < ${limit}
+      RETURNING "requests"`;
+    if (counted.length > 0) return 'counted';
+    // Over the limit: only the one update that flips the flag sends the over-cap line.
+    const flagged = await this.prisma.$executeRaw`
+      UPDATE "member_daily_usage" SET "capped_notice" = true
+      WHERE "telegram_user_id" = ${id} AND "day" = ${day} AND "capped_notice" = false`;
+    return flagged > 0 ? 'capped' : 'silent';
+  }
+
+  countMemberUsersOn(day: string): Promise<number> {
+    return this.prisma.memberDailyUsage.count({ where: { day } });
+  }
+
+  async pruneMemberUsage(beforeDay: string): Promise<number> {
+    return (await this.prisma.memberDailyUsage.deleteMany({ where: { day: { lt: beforeDay } } })).count;
   }
 
   async claimJobRun(key: string, at: Date): Promise<boolean> {
@@ -249,6 +279,13 @@ export class PrismaStore extends PrismaReminderStore implements Store {
     });
   }
 
+  async jobRunStatus(key: string): Promise<JobRunStatus | null> {
+    const row = await this.prisma.jobRun.findUnique({ where: { key }, select: { status: true } });
+    if (row === null) return null;
+    if (row.status === 'running' || row.status === 'failed' || row.status === 'finished') return row.status;
+    throw new Error(`job run ${key} has an unknown status`);
+  }
+
   async releaseInterruptedJobRuns(): Promise<number> {
     const result = await this.prisma.jobRun.deleteMany({ where: { status: 'running' } });
     return result.count;
@@ -263,6 +300,7 @@ export class PrismaStore extends PrismaReminderStore implements Store {
       text: row.text,
       editedAt: row.editedAt,
       syncedAt: row.syncedAt,
+      publicUrl: row.publicUrl,
     }));
   }
 
@@ -273,6 +311,7 @@ export class PrismaStore extends PrismaReminderStore implements Store {
       text: page.text,
       editedAt: page.editedAt,
       syncedAt: page.syncedAt,
+      publicUrl: page.publicUrl,
     };
     await this.prisma.knowledgePage.upsert({ where: { id: page.id }, create: { id: page.id, ...data }, update: data });
   }
@@ -330,19 +369,35 @@ export class PrismaStore extends PrismaReminderStore implements Store {
     }, { maxWait: START_MAX_WAIT_MS, timeout: START_TIMEOUT_MS });
   }
 
-  async recordApplicationScan(items: readonly NewApplicationDelivery[], advanceTo: ApplicationCursorPosition | null, now: Date): Promise<number> {
+  async recordApplicationScan(
+    items: readonly NewApplicationDelivery[],
+    advanceTo: ApplicationCursorPosition | null,
+    now: Date,
+  ): Promise<ApplicationScanResult> {
     return this.prisma.$transaction(async (tx) => {
-      const state = await tx.applicationCursor.findUnique({ where: { key: APPLICATION_CURSOR_KEY } });
-      if (state?.baselineDone !== true) throw new Error('application alerts not started');
+      // The row lock serializes overlapping scans: the read of earlier rows below then sees every row a
+      // concurrent scan wrote, so exactly one scan reports an application as first delivered.
+      const [state] = await tx.$queryRaw<{ baseline_done: boolean }[]>`
+        SELECT "baseline_done" FROM "application_cursors" WHERE "key" = ${APPLICATION_CURSOR_KEY} FOR UPDATE`;
+      if (state?.baseline_done !== true) throw new Error('application alerts not started');
       if (advanceTo !== null) {
         await tx.applicationCursor.update({ where: { key: APPLICATION_CURSOR_KEY }, data: { lastCreatedAt: advanceTo.lastCreatedAt, lastId: advanceTo.lastId } });
       }
-      if (items.length === 0) return 0;
-      const result = await tx.applicationAlertDelivery.createMany({
+      if (items.length === 0) return { added: 0, firstDelivered: [] };
+      const ids = [...new Set(items.map((item) => item.applicationId))];
+      const earlier = await tx.applicationAlertDelivery.findMany({
+        where: { applicationId: { in: ids } },
+        select: { applicationId: true },
+        distinct: ['applicationId'],
+      });
+      const created = await tx.applicationAlertDelivery.createManyAndReturn({
         data: items.map((item) => deliveryRow(item, now, 'pending', null)),
         skipDuplicates: true,
+        select: { applicationId: true },
       });
-      return result.count;
+      const known = new Set(earlier.map((row) => row.applicationId));
+      const written = new Set(created.map((row) => row.applicationId));
+      return { added: created.length, firstDelivered: ids.filter((id) => written.has(id) && !known.has(id)) };
     });
   }
 

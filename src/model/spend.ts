@@ -1,0 +1,144 @@
+import type Anthropic from '@anthropic-ai/sdk';
+import { berlinMonthStart, type Clock } from '../clock';
+import { KeyedLock } from '../keyedLock';
+import { logError, type Logger } from '../logger';
+import type { SpendPool, Store, UsageEntry } from '../store/types';
+import { priceFor } from './cost';
+
+/**
+ * Input tokens the API may add around a request (tool framing, role
+ * markers), on top of the bound taken from the request's own size.
+ */
+const REQUEST_OVERHEAD_TOKENS = 1000;
+
+/**
+ * The most one request can cost, in micro-USD, before it is sent. Input is
+ * bounded by the UTF-8 size of the serialised request at one token per byte
+ * (no token is shorter than a byte), plus a fixed overhead, every token
+ * priced at the dearest input rate; output is `max_tokens` at the output rate.
+ */
+export function maxRequestCostMicroUsd(params: Anthropic.MessageCreateParamsNonStreaming): number {
+  const inputTokens = Buffer.byteLength(JSON.stringify(params), 'utf8') + REQUEST_OVERHEAD_TOKENS;
+  const price = priceFor(params.model, inputTokens);
+  const inputRate = Math.max(price.input, price.cacheWrite, price.cacheRead);
+  return Math.ceil((inputTokens * inputRate + params.max_tokens * price.output) / 1000);
+}
+
+/** A hold on part of a pool for one model call; release it once the call's usage is recorded or the call failed. */
+export interface Reservation {
+  /**
+   * The clock reading the pool was checked at. The call's usage is booked at
+   * this instant, so it lands in the month the call was admitted against.
+   */
+  readonly at: Date;
+  release(): void;
+}
+
+/**
+ * Why a reservation was refused. `spent`: stored and unrecorded spend plus
+ * this call exceed the pool by themselves. `held`: they fit, and only the
+ * holds of other calls in flight push it over, so the call may fit once those
+ * finish.
+ */
+export type ReservationRefusal = 'spent' | 'held';
+
+export interface SpendLedgerOptions {
+  store: Pick<Store, 'costSince' | 'recordUsage'>;
+  clock: Clock;
+  logger: Logger;
+  /** The monthly pools in USD. */
+  budgetsUsd: Readonly<Record<SpendPool, number>>;
+}
+
+/**
+ * The one spend guard of the process. A pool's spend this Berlin month is
+ * what the store holds, plus usage the store did not take yet, plus the
+ * maximum cost of every model call in flight. A call is made only after its
+ * own maximum cost fits under the pool.
+ */
+export class SpendLedger {
+  private readonly budgetMicroUsd: Record<SpendPool, number>;
+  /** Usage the store did not take yet, oldest first. */
+  private readonly unrecorded: UsageEntry[] = [];
+  private readonly reserved: Record<SpendPool, number> = { exec: 0, member: 0 };
+  /** Per pool: a reservation check never interleaves with a flush, so no spend is missed between the two. */
+  private readonly lock = new KeyedLock();
+
+  constructor(private readonly options: SpendLedgerOptions) {
+    this.budgetMicroUsd = {
+      exec: Math.round(options.budgetsUsd.exec * 1_000_000),
+      member: Math.round(options.budgetsUsd.member * 1_000_000),
+    };
+  }
+
+  /**
+   * Holds `maxCostMicroUsd` of the pool for one call, or returns the reason
+   * of the refusal when recorded, unrecorded and reserved spend plus this
+   * call would exceed it. The month checked is the one of the clock reading
+   * the reservation carries as `at`.
+   */
+  reserve(pool: SpendPool, maxCostMicroUsd: number): Promise<Reservation | ReservationRefusal> {
+    // The bot runs as one PM2 process, so an in-process reservation covers every caller.
+    return this.lock.run(pool, async () => {
+      const at = this.options.clock();
+      const stored = await this.options.store.costSince(berlinMonthStart(at), pool);
+      const spent = stored + this.pendingMicroUsd(pool) + maxCostMicroUsd;
+      if (spent > this.budgetMicroUsd[pool]) {
+        const event = pool === 'member' ? 'member_budget_reached' : 'budget_reached';
+        this.options.logger.warn({ event }, `monthly ${pool} budget reached`);
+        return 'spent';
+      }
+      if (spent + this.reserved[pool] > this.budgetMicroUsd[pool]) {
+        this.options.logger.info({ event: 'budget_held', pool }, `monthly ${pool} budget held by calls in flight`);
+        return 'held';
+      }
+      this.reserved[pool] += maxCostMicroUsd;
+      let held = true;
+      return {
+        at,
+        release: () => {
+          if (!held) return;
+          held = false;
+          this.reserved[pool] -= maxCostMicroUsd;
+        },
+      };
+    });
+  }
+
+  /**
+   * Keeps the usage of one response and writes what its pool holds; false
+   * when the store refused it (it stays in memory and counts against the pool).
+   */
+  record(entry: UsageEntry): Promise<boolean> {
+    this.unrecorded.push(entry);
+    return this.flush(entry.pool);
+  }
+
+  /**
+   * Writes the unrecorded usage of one pool, oldest first; true when none of
+   * that pool is left. An entry leaves memory only after its own insert
+   * succeeded. Another pool's stuck entry is not tried, so it never blocks.
+   */
+  flush(pool: SpendPool): Promise<boolean> {
+    return this.lock.run(pool, async () => {
+      for (let entry = this.nextOf(pool); entry; entry = this.nextOf(pool)) {
+        try {
+          await this.options.store.recordUsage(entry);
+        } catch (error) {
+          logError(this.options.logger, error, 'usage_record_failed');
+          return false;
+        }
+        this.unrecorded.splice(this.unrecorded.indexOf(entry), 1);
+      }
+      return true;
+    });
+  }
+
+  private nextOf(pool: SpendPool): UsageEntry | undefined {
+    return this.unrecorded.find((entry) => entry.pool === pool);
+  }
+
+  private pendingMicroUsd(pool: SpendPool): number {
+    return this.unrecorded.reduce((sum, entry) => (entry.pool === pool ? sum + entry.costMicroUsd : sum), 0);
+  }
+}

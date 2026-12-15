@@ -18,6 +18,14 @@ export const lines = {
     "Assalomu alaykum. RaisBobo here: ask me about UzSU or your Linear tasks, here or with @ in the Superheroes group. Changes only happen after you press Do it. I'm old, not reckless.",
     "Assalomu alaykum. I'm RaisBobo: questions about UzSU and Linear go here. I propose changes, you press Do it. Grandpa rules.",
   ],
+  memberStart: [
+    'Assalomu alaykum. RaisBobo here, the grandpa of UzSU. Ask me about UzSU, here or with @ in the group. Short questions get short answers.',
+    "Assalomu alaykum. I'm RaisBobo: questions about UzSU come to me. Keep them short, grandpa's tea is getting cold.",
+  ],
+  memberCapped: [
+    "That's all my questions for you today. Grandpa needs his rest; come back tomorrow.",
+    'Enough wisdom for one day. My answers are rationed, like grandma rations the sweets. Tomorrow, inshallah.',
+  ],
   emptyMention: [
     'You called? Grandpa is listening. Ask me something.',
     'Yes? I came all this way. Ask me something.',
@@ -32,9 +40,17 @@ export const lines = {
     'Thirty questions in an hour. Even wisdom has opening hours. Come back a bit later.',
     'My hourly quota of wisdom is used up. Back soon, after a nap.',
   ],
+  memberBudgetReached: [
+    "Grandpa's tea money for the members is spent this month. Come back next month, I'll be here.",
+    'My answers for the group are used up until the month turns. Come back next month, inshallah.',
+  ],
   budgetReached: [
     "This month's thinking budget is spent. I'm back when the month turns. Thrift is a virtue.",
     'The monthly budget is used up, so grandpa is resting until next month. Ask a human in the meantime.',
+  ],
+  budgetHeld: [
+    'Grandpa is busy with other questions. Try again in a moment.',
+    'Too many questions at once, even for me. Try again in a moment.',
   ],
   busy: [
     'The thinking machine is busy right now. Try again in a minute.',

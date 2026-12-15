@@ -7,6 +7,8 @@ coverage/
 *.log
 config/people.json
 config/knowledge.md
+config/knowledge.members.md
 config/mailboxes.json
 config/application-routes.json
 config/departments.json
+config/access.json

@@ -15,8 +15,9 @@ afterAll(async () => {
   if (usingPrisma()) await testPrisma().$disconnect();
 });
 
-const usage = (at: Date, costMicroUsd: number) => ({
+const usage = (at: Date, costMicroUsd: number, pool: 'exec' | 'member' = 'exec') => ({
   at,
+  pool,
   telegramUserId: TG.bek.id,
   model: 'claude-haiku-5-5',
   inputTokens: 0,
@@ -43,7 +44,8 @@ describe('monthly budget', () => {
     h = await createHarness({ monthlyBudgetUsd: 1 });
     // 31 October 23:30 UTC is already 1 November 00:30 in Berlin.
     await h.store.recordUsage(usage(new Date('2026-10-31T22:59:59Z'), 2_000_000));
-    await h.store.recordUsage(usage(new Date('2026-10-31T23:30:00Z'), 999_999));
+    // 0.90 USD inside the month leaves room for the most one Haiku call can cost.
+    await h.store.recordUsage(usage(new Date('2026-10-31T23:30:00Z'), 900_000));
     expect(berlinMonthStart(h.now.value).toISOString()).toBe('2026-10-31T23:00:00.000Z');
     h.model.script(text('Still within budget.'));
 
@@ -81,11 +83,11 @@ describe('usage records', () => {
     // Haiku 5.5: 0.10 USD in, 0.50 out per million; cache write 0.125, read 0.01.
     // First: 1200*0.10 + 300*0.50 + 2000*0.125 = 120 + 150 + 250 = 520 micro-USD.
     // Second: 150*0.10 + 40*0.50 + 2000*0.01 = 15 + 20 + 20 = 55 micro-USD.
-    expect(await h.store.costSince(new Date(0))).toBe(575);
+    expect(await h.store.costSince(new Date(0), 'exec')).toBe(575);
     if (h.store instanceof MemoryStore) {
       expect(h.store.usage.map(({ at: _at, ...rest }) => rest)).toEqual([
-        { telegramUserId: TG.amina.id, model: 'claude-haiku-5-5', inputTokens: 1200, outputTokens: 300, cacheWriteTokens: 2000, cacheReadTokens: 0, costMicroUsd: 520 },
-        { telegramUserId: TG.amina.id, model: 'claude-haiku-5-5', inputTokens: 150, outputTokens: 40, cacheWriteTokens: 0, cacheReadTokens: 2000, costMicroUsd: 55 },
+        { pool: 'exec', telegramUserId: TG.amina.id, model: 'claude-haiku-5-5', inputTokens: 1200, outputTokens: 300, cacheWriteTokens: 2000, cacheReadTokens: 0, costMicroUsd: 520 },
+        { pool: 'exec', telegramUserId: TG.amina.id, model: 'claude-haiku-5-5', inputTokens: 150, outputTokens: 40, cacheWriteTokens: 0, cacheReadTokens: 2000, costMicroUsd: 55 },
       ]);
     }
   });
@@ -111,7 +113,7 @@ describe('usage that could not be stored', () => {
     expect(h.model.requests).toHaveLength(2);
     expect(h.tg.textsTo(TG.bek.id)).toEqual(['third answer']);
     // 1000*0.10 + 2000*0.10 micro-USD: both calls are stored.
-    expect(await h.store.costSince(new Date(0))).toBe(300);
+    expect(await h.store.costSince(new Date(0), 'exec')).toBe(300);
     if (h.store instanceof MemoryStore) expect(h.store.usage.map((u) => u.telegramUserId)).toEqual([TG.amina.id, TG.bek.id]);
   });
 
@@ -139,18 +141,18 @@ describe('usage that could not be stored', () => {
     await h.app.idle();
     expect(h.tg.textsTo(TG.amina.id)).toEqual(['for amina']);
     expect(h.tg.textsTo(TG.bek.id)).toEqual(['for bek']);
-    expect(await h.store.costSince(new Date(0))).toBe(300);
+    expect(await h.store.costSince(new Date(0), 'exec')).toBe(300);
 
     // The third insert fails: the answer stops and the row is held.
     await h.send(privateText(TG.amina, 'c'));
     expect(h.tg.textsTo(TG.amina.id)).toEqual(['for amina', lines.failed[0]]);
-    expect(await h.store.costSince(new Date(0))).toBe(300);
+    expect(await h.store.costSince(new Date(0), 'exec')).toBe(300);
 
     // The held row is written first, then the new call's row.
     await h.send(privateText(TG.bek, 'd'));
     expect(h.tg.textsTo(TG.bek.id)).toEqual(['for bek', 'fourth']);
     // 100 + 200 + 300 + 400 micro-USD, each once.
-    expect(await h.store.costSince(new Date(0))).toBe(1000);
+    expect(await h.store.costSince(new Date(0), 'exec')).toBe(1000);
     if (h.store instanceof MemoryStore) expect(h.store.usage.map((u) => u.costMicroUsd).sort((x, y) => x - y)).toEqual([100, 200, 300, 400]);
   });
 
@@ -244,7 +246,7 @@ describe('model choice', () => {
     await h.send(privateText(TG.amina, '/deep think'));
 
     // 1000*2.00 + 100*10.00 = 3000 micro-USD.
-    expect(await h.store.costSince(new Date(0))).toBe(3000);
+    expect(await h.store.costSince(new Date(0), 'exec')).toBe(3000);
   });
 });
 

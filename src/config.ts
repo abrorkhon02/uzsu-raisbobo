@@ -8,8 +8,13 @@ const LOG_LEVELS = ['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent'
 
 export const DEFAULT_MODEL = 'claude-haiku-5-5';
 export const STRONG_MODEL = 'claude-sonnet-5-5';
-/** About 30 EUR. */
-export const DEFAULT_MONTHLY_BUDGET_USD = 32;
+/** The exec pool: exec answers, the morning brief, mail summaries and every other model call. */
+export const DEFAULT_MONTHLY_BUDGET_USD = 50;
+/** The member pool: answers to the member tier only. */
+export const DEFAULT_MEMBER_MONTHLY_BUDGET_USD = 30;
+/** The approved ceilings: a pool may be set lower, never higher. */
+export const MAX_MONTHLY_BUDGET_USD = 50;
+export const MAX_MEMBER_MONTHLY_BUDGET_USD = 30;
 
 /** The single-workspace key of older deployments; it counts as label MAIN. */
 export const LEGACY_LINEAR_API_KEY = 'LINEAR_API_KEY';
@@ -167,8 +172,13 @@ export const envSchema = z.object({
   MONTHLY_BUDGET_USD: z.coerce
     .number({ error: 'must be a number' })
     .positive('must be greater than 0')
-    .max(10_000, 'must be at most 10000')
+    .max(MAX_MONTHLY_BUDGET_USD, `must be at most ${MAX_MONTHLY_BUDGET_USD}`)
     .default(DEFAULT_MONTHLY_BUDGET_USD),
+  MEMBER_MONTHLY_BUDGET_USD: z.coerce
+    .number({ error: 'must be a number' })
+    .positive('must be greater than 0')
+    .max(MAX_MEMBER_MONTHLY_BUDGET_USD, `must be at most ${MAX_MEMBER_MONTHLY_BUDGET_USD}`)
+    .default(DEFAULT_MEMBER_MONTHLY_BUDGET_USD),
   MODEL_DEFAULT: modelId.default(DEFAULT_MODEL),
   MODEL_STRONG: modelId.default(STRONG_MODEL),
   LOG_LEVEL: z.enum(LOG_LEVELS).default('info'),

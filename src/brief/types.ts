@@ -84,5 +84,6 @@ export interface BriefResult {
 
 /** Builds the brief text on demand. */
 export interface BriefProvider {
-  build(): Promise<BriefResult>;
+  /** The brief of one recipient: the MAIL section is theirs, the rest is shared. */
+  build(recipientId: number): Promise<BriefResult>;
 }

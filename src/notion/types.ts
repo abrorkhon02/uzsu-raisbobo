@@ -8,6 +8,8 @@ export interface NotionPageSummary {
   /** Text of the page's title property; empty when the page has none. */
   title: string;
   lastEditedTime: Date;
+  /** The page's `public_url` when it is a non-empty string (published to the web), else null. */
+  publicUrl: string | null;
 }
 
 /** A raw block as the API returns it: `type` names the payload key. */

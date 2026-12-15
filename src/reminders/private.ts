@@ -8,7 +8,7 @@ import type { Store } from '../store/types';
 import * as copy from './copy';
 import type { DepartmentsConfig } from './departments';
 import { HTML_OPTIONS } from './html';
-import { identify } from './members';
+import { identify, type ExecGate } from './members';
 import { createMemberCommands } from './memberCommands';
 
 export interface PrivateOptions {
@@ -21,12 +21,20 @@ export interface PrivateOptions {
   reminderHour: number;
   /** Where the pause and resume posts go. */
   departments: DepartmentsConfig;
+  /** With the access register: only an exec right now uses these commands; anyone else goes on to the question path. */
+  execGate?: ExecGate;
 }
+
+/** The commands this composer answers in a private chat. */
+const PRIVATE_COMMANDS = ['pause', 'resume', 'help', 'tasks'];
 
 /**
  * /tasks, /pause, /resume and /help in a private chat. /start and every
  * other message stay with RaisBobo's question path. A person who is not in
  * config/people.json gets the one polite line for these four commands.
+ * With the access register, a sender who is not an exec right now (a failed
+ * lookup included) is passed on instead, untouched: a member reaches the
+ * member tier, anyone else silence.
  */
 export function privateComposer(options: PrivateOptions): Composer<BotContext> {
   const { store, people, doneStateName, reminderHour } = options;
@@ -67,5 +75,12 @@ export function privateComposer(options: PrivateOptions): Composer<BotContext> {
     await say(ctx, member ? await commandsFor.tasks(member) : copy.notForYou);
   });
 
-  return composer;
+  const execGate = options.execGate;
+  if (!execGate) return composer;
+  const gated = new Composer<BotContext>();
+  gated
+    .chatType('private')
+    .command(PRIVATE_COMMANDS)
+    .filter(async (ctx) => (await execGate(ctx.from.id, ctx.chat.id)) === 'allowed', composer);
+  return gated;
 }

@@ -2,7 +2,25 @@ import type { KnowledgePage } from '../store/types';
 
 // In-memory BM25 index over the synced Notion pages. It is rebuilt from the
 // pages table at startup and after every sync, so a search never reads the
-// database and never reaches Notion.
+// database and never reaches Notion. The index is the one owner of what
+// members may read: a page is member-visible only when the latest successful
+// Notion listing shows it published with a web link and the indexed stored row
+// carries exactly that link. Before the first listing of the process no page
+// is member-visible. The exec scope holds every indexed page.
+
+/**
+ * Which pages a reader may see: `all` for execs, `public` for members, who
+ * see only the pages published to the web in Notion.
+ */
+export type KnowledgeScope = 'all' | 'public';
+
+/**
+ * The link a reader of the scope gets: members the published web link, which
+ * they can open; execs the workspace url.
+ */
+export function pageLink(page: KnowledgePage, scope: KnowledgeScope): string {
+  return scope === 'public' && page.publicUrl !== null ? page.publicUrl : page.url;
+}
 
 export const MAX_SEARCH_RESULTS = 5;
 export const MAX_EXCERPT_CHARS = 600;
@@ -24,6 +42,21 @@ interface Document {
   /** Every token with its count, a title token counting TITLE_WEIGHT times. */
   terms: Map<string, number>;
   length: number;
+}
+
+/**
+ * The pages of one scope. Each scope ranks over its own pages only, so a page
+ * outside the scope never shapes the ranking a reader of that scope sees.
+ */
+interface Corpus {
+  documents: Document[];
+  byId: Map<string, KnowledgePage>;
+}
+
+const EMPTY_CORPUS: Corpus = { documents: [], byId: new Map() };
+
+function corpusOf(documents: readonly Document[]): Corpus {
+  return { documents: [...documents], byId: new Map(documents.map((doc) => [doc.page.id, doc.page])) };
 }
 
 /**
@@ -60,14 +93,27 @@ export function excerptAround(text: string, terms: readonly string[], max = MAX_
   return sliceAt(text.slice(start), max);
 }
 
+/** What a Notion listing says about one page's publication. */
+export interface ListedPublication {
+  id: string;
+  publicUrl: string | null;
+}
+
 /** Search over the synced pages, rebuilt from the table. */
 export class KnowledgeIndex {
   private documents: Document[] = [];
-  private byId = new Map<string, KnowledgePage>();
+  private corpora: Record<KnowledgeScope, Corpus> = { all: EMPTY_CORPUS, public: EMPTY_CORPUS };
+  /**
+   * The web link of every page of the latest successful listing, null for a
+   * page it shows unpublished. Empty until the first listing, so a page it
+   * leaves out, or any page before it, is hidden from members.
+   */
+  private listed: ReadonlyMap<string, string | null> = new Map();
+  /** Whether any listing was applied in this process, an empty one included. */
+  private listingApplied = false;
 
-  /** Replaces the whole index with these pages. */
+  /** Replaces the indexed pages with these rows; the listing stays. */
   load(pages: readonly KnowledgePage[]): void {
-    this.byId = new Map(pages.map((page) => [page.id, page]));
     this.documents = pages.map((page) => {
       const terms = new Map<string, number>();
       const textTokens = tokenize(page.text);
@@ -76,34 +122,78 @@ export class KnowledgeIndex {
       for (const token of titleTokens) terms.set(token, (terms.get(token) ?? 0) + TITLE_WEIGHT);
       return { page, terms, length: textTokens.length + titleTokens.length };
     });
+    this.rebuild();
+  }
+
+  /** Replaces the listing with this one; takes effect for members at once. */
+  applyListing(listed: readonly ListedPublication[]): void {
+    this.listed = new Map(listed.map((page) => [page.id, page.publicUrl]));
+    this.listingApplied = true;
+    this.rebuild();
+  }
+
+  /**
+   * Applies this listing only while no listing was applied yet, so a
+   * recovery listing never replaces one a sync applied. Returns whether it
+   * was applied.
+   */
+  applyFirstListing(listed: readonly ListedPublication[]): boolean {
+    if (this.listingApplied) return false;
+    this.applyListing(listed);
+    return true;
+  }
+
+  /** Whether any listing was applied in this process, an empty one included; a load is not one. */
+  hasListing(): boolean {
+    return this.listingApplied;
+  }
+
+  /** Drops these pages from the listing, so members stop seeing them at once, whatever rows stay indexed. */
+  forget(ids: readonly string[]): void {
+    const listed = new Map(this.listed);
+    for (const id of ids) listed.delete(id);
+    this.listed = listed;
+    this.rebuild();
+  }
+
+  /** Member-visible: the listing shows a web link and the stored row carries exactly it. */
+  private memberVisible(page: KnowledgePage): boolean {
+    const listedUrl = this.listed.get(page.id);
+    return typeof listedUrl === 'string' && page.publicUrl === listedUrl;
+  }
+
+  private rebuild(): void {
+    const visible = this.documents.filter((doc) => this.memberVisible(doc.page));
+    this.corpora = { all: corpusOf(this.documents), public: corpusOf(visible) };
   }
 
   /** How many pages are indexed. */
   get size(): number {
-    return this.documents.length;
+    return this.corpora.all.documents.length;
   }
 
-  /** The stored page with this id, or null. */
-  page(id: string): KnowledgePage | null {
-    return this.byId.get(id) ?? null;
+  /** The stored page with this id inside the scope, or null, also for a page outside it. */
+  page(id: string, scope: KnowledgeScope): KnowledgePage | null {
+    return this.corpora[scope].byId.get(id) ?? null;
   }
 
-  /** The best `limit` pages for the query, best first; empty when nothing matches. */
-  search(query: string, limit = MAX_SEARCH_RESULTS): KnowledgeHit[] {
+  /** The best `limit` pages of the scope for the query, best first; empty when nothing matches. */
+  search(query: string, scope: KnowledgeScope, limit = MAX_SEARCH_RESULTS): KnowledgeHit[] {
+    const { documents } = this.corpora[scope];
     const terms = [...new Set(tokenize(query))];
-    if (terms.length === 0 || this.documents.length === 0) return [];
-    const total = this.documents.length;
-    const averageLength = this.documents.reduce((sum, doc) => sum + doc.length, 0) / total || 1;
+    if (terms.length === 0 || documents.length === 0) return [];
+    const total = documents.length;
+    const averageLength = documents.reduce((sum, doc) => sum + doc.length, 0) / total || 1;
 
     const weights = new Map<string, number>();
     for (const term of terms) {
-      const matches = this.documents.filter((doc) => doc.terms.has(term)).length;
+      const matches = documents.filter((doc) => doc.terms.has(term)).length;
       if (matches === 0) continue;
       weights.set(term, Math.log(1 + (total - matches + 0.5) / (matches + 0.5)));
     }
     if (weights.size === 0) return [];
 
-    const scored = this.documents.map((doc) => {
+    const scored = documents.map((doc) => {
       let score = 0;
       for (const [term, idf] of weights) {
         const tf = doc.terms.get(term) ?? 0;
@@ -125,7 +215,7 @@ export class KnowledgeIndex {
       .map(({ doc }) => ({
         id: doc.page.id,
         title: doc.page.title,
-        url: doc.page.url,
+        url: pageLink(doc.page, scope),
         excerpt: excerptAround(doc.page.text, terms),
       }));
   }

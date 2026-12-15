@@ -54,6 +54,32 @@ function textBlock(id: string, type: string, value: unknown, hasChildren = false
 }
 
 describe('HttpNotionClient', () => {
+  it('keeps the public_url of a page only when it is a non-empty string', async () => {
+    const { notion } = client([
+      json({
+        results: [
+          { ...page('published', 'Published'), public_url: 'https://uzsu.notion.site/Published-1' },
+          { ...page('null-url', 'Null'), public_url: null },
+          page('missing', 'Missing'),
+          { ...page('empty', 'Empty'), public_url: '' },
+          { ...page('number', 'Number'), public_url: 42 },
+        ],
+        has_more: false,
+        next_cursor: null,
+      }),
+    ]);
+
+    const pages = await notion.listPages();
+
+    expect(pages.map((p) => [p.id, p.publicUrl])).toEqual([
+      ['published', 'https://uzsu.notion.site/Published-1'],
+      ['null-url', null],
+      ['missing', null],
+      ['empty', null],
+      ['number', null],
+    ]);
+  });
+
   it('sends the token and version, and pages through the search results', async () => {
     const { notion, sent } = client([
       json({ results: [page('p1', 'Budget')], has_more: true, next_cursor: 'c1' }),

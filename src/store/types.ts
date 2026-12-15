@@ -30,6 +30,17 @@ export interface NewApplicationDelivery {
   recipient: number;
 }
 
+/** What one recorded application scan added. */
+export interface ApplicationScanResult {
+  /** New delivery rows. */
+  added: number;
+  /**
+   * The applications that got their first delivery row, of any recipient, in this call, in the order of the
+   * items. Overlapping scans are serialized, so each application is reported by exactly one call.
+   */
+  firstDelivered: string[];
+}
+
 export type PendingKind = 'set_due_date' | 'set_state' | 'assign' | 'add_comment' | 'create_issue';
 
 /**
@@ -68,12 +79,26 @@ export interface ActionLogEntry {
   outcome: ActionOutcome;
 }
 
+/** The two monthly spend pools: member answers draw from `member`, every other model call from `exec`. */
+export type SpendPool = 'exec' | 'member';
+
 export interface UsageEntry extends TokenCounts {
   at: Date;
+  pool: SpendPool;
   telegramUserId: number;
   model: string;
   costMicroUsd: number;
 }
+
+/**
+ * One member request against the daily cap: `counted` is under the cap and
+ * was counted; `capped` is the first request over it that day; `silent` is
+ * every later one.
+ */
+export type MemberRequestOutcome = 'counted' | 'capped' | 'silent';
+
+/** The life of one JobRun claim. */
+export type JobRunStatus = 'running' | 'failed' | 'finished';
 
 /** One synced Notion page, the source of the knowledge search index. */
 export interface KnowledgePage {
@@ -86,6 +111,11 @@ export interface KnowledgePage {
   editedAt: Date;
   /** When this row was last read. */
   syncedAt: Date;
+  /**
+   * The page's web link when it is published to the web in Notion, else null.
+   * Members read only pages with a link, and get this link, never `url`.
+   */
+  publicUrl: string | null;
 }
 
 /** A member of the member chat the door greeted. */
@@ -154,8 +184,20 @@ export interface Store extends ReminderStore {
   purgePending(resolvedBefore: Date, createdBefore: Date): Promise<number>;
   logAction(entry: ActionLogEntry): Promise<void>;
   recordUsage(entry: UsageEntry): Promise<void>;
-  /** Sum of `costMicroUsd` of the usage recorded at or after `since`. */
-  costSince(since: Date): Promise<number>;
+  /** Sum of `costMicroUsd` of the usage of one pool recorded at or after `since`. */
+  costSince(since: Date, pool: SpendPool): Promise<number>;
+  /**
+   * Counts one member request for this Telegram id and Berlin date when it
+   * stays within `limit`. Over the limit, the first call of the day returns
+   * `capped` and marks the day; every later call returns `silent`. Atomic
+   * per call, so concurrent requests never exceed the limit or send the
+   * over-cap line twice.
+   */
+  takeMemberRequest(telegramUserId: number, day: string, limit: number): Promise<MemberRequestOutcome>;
+  /** How many Telegram ids made a member request on this Berlin date. */
+  countMemberUsersOn(day: string): Promise<number>;
+  /** Deletes the member usage of every date before `beforeDay`; returns the count. */
+  pruneMemberUsage(beforeDay: string): Promise<number>;
   /**
    * Absent -> running: inserts the key. False when any row already exists
    * (another tick, a second process, a failed run, or a finished one).
@@ -170,6 +212,8 @@ export interface Store extends ReminderStore {
   finishJobRun(key: string, at: Date): Promise<void>;
   /** Running -> failed: a later tick of the same slot or day may retry it. */
   failJobRun(key: string): Promise<void>;
+  /** The status of the key's row, or null when there is none. */
+  jobRunStatus(key: string): Promise<JobRunStatus | null>;
   /**
    * Deletes every `running` row, and only those. At startup nothing is
    * running, so such a row was cut off by the last stop; `failed` and
@@ -196,9 +240,10 @@ export interface Store extends ReminderStore {
   beginApplicationAlerts(epoch: ApplicationCursorPosition, suppressed: readonly NewApplicationDelivery[], now: Date): Promise<boolean>;
   /**
    * One scan: the cursor move (when given) and the pending rows in one transaction; a pair that already has a row
-   * is ignored. Throws unless the baseline is done. Returns the new row count.
+   * is ignored. Throws unless the baseline is done. Returns the new row count and the applications whose first
+   * delivery row this call wrote.
    */
-  recordApplicationScan(items: readonly NewApplicationDelivery[], advanceTo: ApplicationCursorPosition | null, now: Date): Promise<number>;
+  recordApplicationScan(items: readonly NewApplicationDelivery[], advanceTo: ApplicationCursorPosition | null, now: Date): Promise<ApplicationScanResult>;
   /**
    * Atomically takes up to `limit` pending rows whose next attempt is due, counts the attempt and pushes
    * their next attempt `leaseMs` ahead, so an overlapping tick or a crashed one cannot send them twice at once.

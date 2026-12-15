@@ -2,11 +2,14 @@ import { existsSync, readFileSync } from 'node:fs';
 import { z } from 'zod';
 import { ConfigError, describeIssues } from './config';
 
-// The people allowed to talk to the bot, from config/people.json, and the
-// optional fact sheet from config/knowledge.md. Both files are server-only.
+// The people allowed to talk to the bot, from config/people.json, the
+// optional exec fact sheet from config/knowledge.md and the optional member
+// fact sheet from config/knowledge.members.md. All three are server-only.
 
 export const PEOPLE_PATH = 'config/people.json';
 export const KNOWLEDGE_PATH = 'config/knowledge.md';
+/** The fact sheet of the member tier; members never get the exec one. */
+export const MEMBER_KNOWLEDGE_PATH = 'config/knowledge.members.md';
 /** Longest fact sheet accepted, so the system prompt stays small. */
 export const MAX_KNOWLEDGE_CHARS = 20_000;
 
@@ -90,11 +93,20 @@ export function loadPeople(path = PEOPLE_PATH): People {
   return parsePeople(readFileSync(path, 'utf8'));
 }
 
-/** The fact sheet, or null when the file does not exist or is empty. */
+/** The exec fact sheet, or null when the file does not exist or is empty. */
 export function loadKnowledge(path = KNOWLEDGE_PATH): string | null {
+  return loadFactSheet(path, KNOWLEDGE_PATH);
+}
+
+/** The member fact sheet, or null when the file does not exist or is empty. */
+export function loadMemberKnowledge(path = MEMBER_KNOWLEDGE_PATH): string | null {
+  return loadFactSheet(path, MEMBER_KNOWLEDGE_PATH);
+}
+
+function loadFactSheet(path: string, name: string): string | null {
   if (!existsSync(path)) return null;
   const text = readFileSync(path, 'utf8').trim();
   if (text.length === 0) return null;
-  if (text.length > MAX_KNOWLEDGE_CHARS) throw new ConfigError(`${KNOWLEDGE_PATH}: is longer than ${MAX_KNOWLEDGE_CHARS} characters`);
+  if (text.length > MAX_KNOWLEDGE_CHARS) throw new ConfigError(`${name}: is longer than ${MAX_KNOWLEDGE_CHARS} characters`);
   return text;
 }

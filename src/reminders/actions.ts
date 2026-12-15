@@ -14,7 +14,7 @@ import { HTML_OPTIONS } from './html';
 import { firstName, isOpen, isRemoved, snapshotOf } from './issues';
 import { DONE_PREFIX, GOT_IT_PREFIX, SNOOZE_PREFIX, STOP_PREFIX } from './keyboards';
 import { dismissPing } from './pings';
-import { memberByEmail, memberOf, type Member } from './members';
+import { memberByEmail, memberOf, type ExecGate, type Member } from './members';
 import type { IssueSnapshot } from './types';
 
 export interface ActionOptions {
@@ -26,6 +26,8 @@ export interface ActionOptions {
   clock: Clock;
   /** The department group, where reminders are posted. */
   departments: DepartmentsConfig;
+  /** With the access register: only an exec right now, in the button's chat, gets past an empty answer. */
+  execGate?: ExecGate;
 }
 
 interface Target {
@@ -44,7 +46,7 @@ const REMINDER_BUTTON = new RegExp(`^(?:${[DONE_PREFIX, GOT_IT_PREFIX, SNOOZE_PR
  * matched by Telegram id from config/people.json.
  */
 export function actionsComposer(options: ActionOptions): Composer<BotContext> {
-  const { store, linear, people, logger, doneStateName, departments, clock } = options;
+  const { store, linear, people, logger, doneStateName, departments, clock, execGate } = options;
   const composer = new Composer<BotContext>();
   // Two presses of Done on one issue must not both write to Linear.
   const lock = new KeyedLock();
@@ -58,6 +60,15 @@ export function actionsComposer(options: ActionOptions): Composer<BotContext> {
       await ctx.answerCallbackQuery({ text: copy.toast.failed }).catch(() => undefined);
     }
   });
+
+  // With the access register, a presser who is not an exec in the button's chat (a failed lookup included) gets an empty answer before any Linear read.
+  if (execGate) {
+    composer.callbackQuery(REMINDER_BUTTON, async (ctx, next) => {
+      const chatId = ctx.callbackQuery.message?.chat.id;
+      if (chatId !== undefined && (await execGate(ctx.from.id, chatId)) === 'allowed') return next();
+      await ctx.answerCallbackQuery();
+    });
+  }
 
   /** Reminders live in the department group and in private chats; a press anywhere else is stale. */
   async function target(ctx: BotContext): Promise<Target | null> {

@@ -13,6 +13,7 @@ const BRANCH_RULE = `branch must be one of ${BRANCH_KEYS.join(', ')}`;
 const TEAM_RULE = `team must be one of ${TEAM_KEYS.join(', ')}`;
 const IDS_RULE = 'telegramIds must list at least one Telegram id';
 const RECIPIENT_RULE = 'every telegramId must be a person in people.json';
+const EXEC_RECIPIENT_RULE = 'every telegramId must be an exec in config/access.json';
 const DUPLICATE_ID_RULE = 'telegramIds must not list the same person twice';
 const DUPLICATE_ROUTE_RULE = 'branch and team are listed twice';
 
@@ -43,8 +44,14 @@ const routesSchema = z
     });
   });
 
+export interface ApplicationRoutesOptions {
+  people: People;
+  /** The register's exec ids, present only while config/access.json exists: every team lead must be one. */
+  exec?: readonly number[];
+}
+
 /** Parses the contents of application-routes.json; errors name the rule and index, never a value. */
-export function parseApplicationRoutes(json: string, options: { people: People }): ApplicationRoute[] {
+export function parseApplicationRoutes(json: string, options: ApplicationRoutesOptions): ApplicationRoute[] {
   let raw: unknown;
   try {
     raw = JSON.parse(json);
@@ -57,12 +64,16 @@ export function parseApplicationRoutes(json: string, options: { people: People }
     if (!route.telegramIds.every((id) => options.people.byTelegramId(id) !== undefined)) {
       throw new ConfigError(`${APPLICATION_ROUTES_PATH}: ${index}.telegramIds: ${RECIPIENT_RULE}`);
     }
+    const exec = options.exec;
+    if (exec !== undefined && !route.telegramIds.every((id) => exec.includes(id))) {
+      throw new ConfigError(`${APPLICATION_ROUTES_PATH}: ${index}.telegramIds: ${EXEC_RECIPIENT_RULE}`);
+    }
   });
   return result.data.map((route) => ({ branch: route.branch, team: route.team, telegramIds: [...route.telegramIds] }));
 }
 
 /** The routes, or null when the file is missing (application alerts are off then). */
-export function loadApplicationRoutes(options: { people: People }, path = APPLICATION_ROUTES_PATH): ApplicationRoute[] | null {
+export function loadApplicationRoutes(options: ApplicationRoutesOptions, path = APPLICATION_ROUTES_PATH): ApplicationRoute[] | null {
   if (!existsSync(path)) return null;
   return parseApplicationRoutes(readFileSync(path, 'utf8'), options);
 }

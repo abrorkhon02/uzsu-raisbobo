@@ -1,11 +1,12 @@
-import { berlinDate, berlinHour, berlinMonthStart, type Clock } from '../clock';
+import { berlinDate, berlinHour, type Clock } from '../clock';
 import { errorSummary, logError, type Logger } from '../logger';
 import type { ModelClient } from '../model/client';
 import { costMicroUsd, tokenCounts } from '../model/cost';
+import { maxRequestCostMicroUsd, type SpendLedger } from '../model/spend';
 import type { Store } from '../store/types';
 import type { Mailbox } from './config';
 import type { MailAccess } from './access';
-import { budgetSummary, summariseMail, summaryItems, summaryMessage } from './summarise';
+import { budgetSummary, summariseMail, summaryItems, summaryMessage, summaryRequest, type SummaryResult } from './summarise';
 import { decideMailRun, planMailReads } from './cursor';
 import { MAX_WATCH_MESSAGES, type MailBodies, type MailBody, type MailClient, type MailText } from './types';
 
@@ -28,7 +29,8 @@ export interface MailWatchOptions {
   store: Store;
   model: ModelClient;
   defaultModel: string;
-  monthlyBudgetUsd: number;
+  /** The process's spend guard; summaries draw from its exec pool. */
+  spend: SpendLedger;
   clock: Clock;
   logger: Logger;
   /** The Superheroes group chat id, for a non-confidential mailbox's topic. */
@@ -83,6 +85,18 @@ export async function runMailWatchTick(options: MailWatchOptions): Promise<boole
           done = true;
           await options.store.finishJobRun(key, now);
         } catch (error) {
+          if (error instanceof MailWatchDeferred) {
+            // Not a failure of the mailbox: nothing was sent and the cursor
+            // stays, so failing the claim only lets the same hour retry it.
+            await options.store
+              .failJobRun(key)
+              .catch((failError: unknown) => logError(options.logger, failError, 'mail_watch_failed'));
+            options.logger.info(
+              { event: 'mail_watch_deferred', label: mailbox.label, reason: error.reason, covered: error.covered },
+              'mail watch batch deferred',
+            );
+            continue;
+          }
           if (done) {
             // The summary already went out: the claim stays running, so no
             // tick repeats it; startup recovery clears it.
@@ -148,7 +162,7 @@ async function watchMailbox(options: MailWatchOptions, mailbox: Mailbox, now: Da
   let delivery: Delivery | null = null;
   let summarised = 0;
   if (fetched !== null && plan.covered.length > 0) {
-    const summary = plan.texts.length === 0 ? null : await summaryFor(options, now, plan.covered.length, plan.texts);
+    const summary = plan.texts.length === 0 ? null : await summaryFor(options, plan.covered.length, plan.texts);
     summarised = plan.texts.length;
     delivery = await deliver(
       options,
@@ -213,24 +227,61 @@ async function eligibleDestinations(options: MailWatchOptions, mailbox: Mailbox)
   return { readers, topic };
 }
 
-async function summaryFor(
-  options: MailWatchOptions,
-  now: Date,
-  count: number,
-  texts: readonly MailText[],
-): Promise<string> {
-  const budget = Math.round(options.monthlyBudgetUsd * 1_000_000);
-  if ((await options.store.costSince(berlinMonthStart(now))) >= budget) return budgetSummary(count);
-  const result = await summariseMail(options.model, options.defaultModel, summaryItems(texts));
-  const counts = tokenCounts(result.usage);
-  await options.store.recordUsage({
-    at: now,
-    telegramUserId: 0,
-    model: options.defaultModel,
-    ...counts,
-    costMicroUsd: costMicroUsd(options.defaultModel, counts),
-  });
-  return result.text.length === 0 ? `${count} new messages, summary failed` : result.text;
+/** Why a batch was left for a later run rather than summarised now. */
+type MailDeferral = 'budget_held' | 'usage_unrecorded';
+
+/**
+ * A batch left for a later run: nothing is sent, the cursor stays, and the
+ * claim is failed so a later tick of the same hour retries it; once the hour
+ * has passed, the next slot covers the batch. It is not a mailbox failure.
+ */
+class MailWatchDeferred extends Error {
+  constructor(
+    readonly reason: MailDeferral,
+    readonly covered: number,
+  ) {
+    super(`mail_watch_deferred_${reason}`);
+  }
+}
+
+/**
+ * The summary text or a fixed line in its place. A spent pool gives the
+ * budget line. Exec usage that could not be stored, or a pool held only by
+ * other calls in flight, defers the batch (MailWatchDeferred), so it is
+ * summarised once the store takes the usage or those calls finish, rather
+ * than sent without a summary.
+ */
+async function summaryFor(options: MailWatchOptions, count: number, texts: readonly MailText[]): Promise<string> {
+  if (!(await options.spend.flush('exec'))) throw new MailWatchDeferred('usage_unrecorded', count);
+  const items = summaryItems(texts);
+  const reservation = await options.spend.reserve('exec', maxRequestCostMicroUsd(summaryRequest(options.defaultModel, items)));
+  if (reservation === 'held') throw new MailWatchDeferred('budget_held', count);
+  if (reservation === 'spent') return budgetSummary(count);
+  let result: SummaryResult;
+  try {
+    result = await summariseMail(options.model, options.defaultModel, items);
+    const counts = tokenCounts(result.usage);
+    // A usage row the store refused stays in the ledger and counts against
+    // the pool; the paid summary still goes out rather than being made again.
+    // It is booked at the instant the reservation was admitted, so it lands
+    // in the month the pool was checked against, even when the call ends in
+    // the next one.
+    await options.spend.record({
+      at: reservation.at,
+      pool: 'exec',
+      telegramUserId: 0,
+      model: options.defaultModel,
+      ...counts,
+      costMicroUsd: costMicroUsd(options.defaultModel, counts),
+    });
+  } finally {
+    reservation.release();
+  }
+  return result.text.length === 0 ? failedSummary(count) : result.text;
+}
+
+function failedSummary(count: number): string {
+  return `${count} new messages, summary failed`;
 }
 
 interface Delivery {

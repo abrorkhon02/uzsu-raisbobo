@@ -7,14 +7,18 @@ import type {
   ApplicationCursorPosition,
   ApplicationDelivery,
   ApplicationDeliveryStatus,
+  ApplicationScanResult,
   DueDeletion,
+  JobRunStatus,
   KnowledgePage,
   MemberRecord,
+  MemberRequestOutcome,
   NewApplicationDelivery,
   NewMemberJoin,
   NewPendingAction,
   PendingAction,
   Store,
+  SpendPool,
   UsageEntry,
 } from '../../src/store/types';
 
@@ -23,6 +27,8 @@ export class MemoryStore extends MemoryReminderStore implements Store {
   readonly pending = new Map<string, PendingAction>();
   readonly actionLog: ActionLogEntry[] = [];
   readonly usage: UsageEntry[] = [];
+  /** Member requests by "<telegramUserId>:<day>". */
+  readonly memberUsage = new Map<string, { telegramUserId: number; day: string; requests: number; cappedNotice: boolean }>();
   readonly members = new Map<number, MemberRecord>();
   readonly deletions = new Map<number, DueDeletion>();
 
@@ -123,12 +129,43 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     return Promise.resolve();
   }
 
-  costSince(since: Date): Promise<number> {
-    return Promise.resolve(this.usage.filter((u) => u.at >= since).reduce((sum, u) => sum + u.costMicroUsd, 0));
+  costSince(since: Date, pool: SpendPool): Promise<number> {
+    return Promise.resolve(this.usage.filter((u) => u.at >= since && u.pool === pool).reduce((sum, u) => sum + u.costMicroUsd, 0));
+  }
+
+  takeMemberRequest(telegramUserId: number, day: string, limit: number): Promise<MemberRequestOutcome> {
+    const key = `${telegramUserId}:${day}`;
+    const row = this.memberUsage.get(key);
+    if (!row) {
+      this.memberUsage.set(key, { telegramUserId, day, requests: 1, cappedNotice: false });
+      return Promise.resolve('counted');
+    }
+    if (row.requests < limit) {
+      row.requests += 1;
+      return Promise.resolve('counted');
+    }
+    if (row.cappedNotice) return Promise.resolve('silent');
+    row.cappedNotice = true;
+    return Promise.resolve('capped');
+  }
+
+  countMemberUsersOn(day: string): Promise<number> {
+    return Promise.resolve([...this.memberUsage.values()].filter((row) => row.day === day).length);
+  }
+
+  pruneMemberUsage(beforeDay: string): Promise<number> {
+    let count = 0;
+    for (const [key, row] of this.memberUsage) {
+      if (row.day < beforeDay) {
+        this.memberUsage.delete(key);
+        count += 1;
+      }
+    }
+    return Promise.resolve(count);
   }
 
   /** Every job run by key, with its state; finishedAt is set only when finished. */
-  readonly jobRuns = new Map<string, { status: 'running' | 'failed' | 'finished'; claimedAt: Date; finishedAt: Date | null }>();
+  readonly jobRuns = new Map<string, { status: JobRunStatus; claimedAt: Date; finishedAt: Date | null }>();
 
   claimJobRun(key: string, at: Date): Promise<boolean> {
     if (this.jobRuns.has(key)) return Promise.resolve(false);
@@ -157,6 +194,10 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     const row = this.jobRuns.get(key);
     if (row?.status === 'running') row.status = 'failed';
     return Promise.resolve();
+  }
+
+  jobRunStatus(key: string): Promise<JobRunStatus | null> {
+    return Promise.resolve(this.jobRuns.get(key)?.status ?? null);
   }
 
   releaseInterruptedJobRuns(): Promise<number> {
@@ -226,11 +267,15 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     return Promise.resolve(true);
   }
 
-  recordApplicationScan(items: readonly NewApplicationDelivery[], advanceTo: ApplicationCursorPosition | null, now: Date): Promise<number> {
+  recordApplicationScan(items: readonly NewApplicationDelivery[], advanceTo: ApplicationCursorPosition | null, now: Date): Promise<ApplicationScanResult> {
     if (this.tripped('recordApplicationScan')) return Promise.reject(new Error('db down'));
     if (this.applicationCursor?.baselineDone !== true) return Promise.reject(new Error('application alerts not started'));
     if (advanceTo !== null) this.applicationCursor = { lastCreatedAt: advanceTo.lastCreatedAt, lastId: advanceTo.lastId, baselineDone: true };
-    return Promise.resolve(this.addDeliveries(items, now, 'pending', null));
+    const ids = [...new Set(items.map((item) => item.applicationId))];
+    const known = new Set(this.deliveries.filter((d) => ids.includes(d.applicationId)).map((d) => d.applicationId));
+    const added = this.addDeliveries(items, now, 'pending', null);
+    const written = new Set(this.deliveries.filter((d) => ids.includes(d.applicationId)).map((d) => d.applicationId));
+    return Promise.resolve({ added, firstDelivered: ids.filter((id) => written.has(id) && !known.has(id)) });
   }
 
   readonly deliveries: {

@@ -1,6 +1,8 @@
 import { Composer, type Api } from 'grammy';
 import type { ChatMember } from 'grammy/types';
 import type { BotContext } from '../bot/context';
+import type { GroupAnswers } from '../bot/answers';
+import { isIgnoredMessage, mentionsBot, repliedBotMessage } from '../bot/messages';
 import { logError, type Logger } from '../logger';
 import type { Store } from '../store/types';
 import { visibleLength, type Pick } from '../text';
@@ -15,6 +17,13 @@ export interface DoorBotOptions {
   /** The member chat: the only group where the door works. */
   memberChatId: number;
   pick: Pick;
+  /**
+   * True when the member chat is also a registered `members` group: text
+   * addressed to RaisBobo there goes on to member Q&A.
+   */
+  memberQuestions: boolean;
+  /** RaisBobo's own answers in group chats: a reply to one of them is a question, a reply to a door message is not. */
+  answers: GroupAnswers;
 }
 
 /** Keeps the /pending answer well below Telegram's 4096 characters. */
@@ -46,14 +55,16 @@ async function isGroupAdmin(api: Api, logger: Logger, chatId: number, userId: nu
 
 /**
  * The door work of the member chat. Everything that happens in that chat is
- * handled here and goes no further: RaisBobo answers no question there. The
+ * handled here and goes no further, except a question to RaisBobo (a
+ * mention, or a reply to one of its answers) when `memberQuestions` is on:
+ * that goes on to member Q&A. With it off, RaisBobo answers no question there. The
  * `chat_member` update is the main source of joins and leaves (it also covers
  * people approved through a join request); the service messages are the
  * fallback, and repeats are absorbed by the service. Outside the member chat
  * only the private /pending command is handled; every other update goes on.
  */
 export function doorComposer(options: DoorBotOptions): Composer<BotContext> {
-  const { service, store, logger, memberChatId, pick } = options;
+  const { service, store, logger, memberChatId, pick, memberQuestions, answers } = options;
   const composer = new Composer<BotContext>();
 
   // The Done button. A press on a message RaisBobo can no longer read has no chat and is stale.
@@ -138,8 +149,17 @@ export function doorComposer(options: DoorBotOptions): Composer<BotContext> {
     await ctx.answerCallbackQuery({ text: copy.toast.stale });
   });
 
-  // Anything else said in the member chat is not RaisBobo's business.
-  inMemberChat.use(() => Promise.resolve());
+  // Anything else said in the member chat is not RaisBobo's business, except
+  // a question while the chat is a registered members group: a mention of
+  // RaisBobo, or a reply to one of its answers. A reply to the welcome, the
+  // welcome back or a reminder is talk with the newcomer, not a question.
+  inMemberChat.use(async (ctx, next) => {
+    const message = ctx.message;
+    if (!memberQuestions || message?.text === undefined || isIgnoredMessage(message)) return;
+    const replied = repliedBotMessage(message, ctx.me);
+    const repliesToAnswer = replied !== undefined && answers.has(memberChatId, replied.message_id);
+    if (mentionsBot(message, ctx.me) || repliesToAnswer) await next();
+  });
 
   composer.filter((ctx) => ctx.chat?.id === memberChatId, inMemberChat);
   return composer;

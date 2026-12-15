@@ -1,8 +1,10 @@
 import { Bot, type BotConfig, type Transformer } from 'grammy';
 import type { UserFromGetMe } from 'grammy/types';
 import { Access } from './access';
+import { fallbackRegister, type AccessRegister } from './accessRegister';
 import { Assistant } from './assistant';
 import type { BriefProvider } from './brief/types';
+import { GroupAnswers } from './bot/answers';
 import { callbackComposer } from './bot/callbacks';
 import { doorComposer } from './door/bot';
 import { wrongDoor } from './door/copy';
@@ -12,8 +14,8 @@ import type { BotContext } from './bot/context';
 import { groupGuard } from './bot/groupGuard';
 import { messageComposer } from './bot/messages';
 import { MAX_RETRY_ATTEMPTS, MAX_RETRY_DELAY_SECONDS, rateLimitRetry } from './bot/rateLimitRetry';
-import { systemClock, type Clock } from './clock';
-import { DEFAULT_MODEL, DEFAULT_MONTHLY_BUDGET_USD, STRONG_MODEL } from './config';
+import { addDays, berlinDate, systemClock, type Clock } from './clock';
+import { DEFAULT_MEMBER_MONTHLY_BUDGET_USD, DEFAULT_MODEL, DEFAULT_MONTHLY_BUDGET_USD, STRONG_MODEL } from './config';
 import { KeyedLock } from './keyedLock';
 import type { KnowledgeIndex } from './knowledge/index';
 import type { LinearClient } from './linear/types';
@@ -22,13 +24,14 @@ import { MailAccess } from './mail/access';
 import type { Mailbox } from './mail/config';
 import type { MailClient } from './mail/types';
 import type { ModelClient } from './model/client';
-import { systemBlocks } from './model/prompt';
+import { memberSystemBlocks, systemBlocks } from './model/prompt';
+import { SpendLedger } from './model/spend';
 import type { People } from './people';
 import { createReminders, type Reminders, type RemindersOptions } from './reminders/app';
 import { ActionService } from './services/actions';
 import type { Store } from './store/types';
 import { randomPick, realSleep, type Pick, type Sleep } from './text';
-import { toolList } from './tools/definitions';
+import { memberToolList, toolList } from './tools/definitions';
 import { ToolRunner } from './tools/runner';
 
 /** The update types the bot asks Telegram for. */
@@ -57,8 +60,10 @@ export interface AppOptions {
   logger: Logger;
   groupChatId: number;
   people: People;
-  /** Contents of config/knowledge.md, or null. */
+  /** Contents of config/knowledge.md, or null: the exec fact sheet. */
   knowledge: string | null;
+  /** Contents of config/knowledge.members.md, or null: the only fact sheet members get. */
+  memberKnowledge?: string | null;
   /** True when the Notion knowledge base is configured: adds its prompt paragraph and tools. */
   notion?: boolean;
   /** The synced Notion pages; present only when Notion is configured. */
@@ -67,7 +72,10 @@ export interface AppOptions {
   linear: LinearClient;
   defaultModel?: string;
   strongModel?: string;
+  /** The exec pool in USD a month. */
   monthlyBudgetUsd?: number;
+  /** The member pool in USD a month. */
+  memberMonthlyBudgetUsd?: number;
   clock?: Clock;
   /** Set in tests so the bot never calls getMe. */
   botInfo?: UserFromGetMe;
@@ -81,8 +89,13 @@ export interface AppOptions {
   newId?: () => string;
   /** Builds the morning brief on demand; the /brief command uses it. */
   brief?: BriefProvider;
-  /** The Telegram id allowed to ask for the brief with /brief. */
+  /** BRIEF_TELEGRAM_ID; read only by the fallback register, when `register` is absent. */
   briefTelegramId?: number;
+  /**
+   * The access register from config/access.json. Absent means the fallback:
+   * people.json plus the Superheroes group, as before the register.
+   */
+  register?: AccessRegister;
   /** The validated mailbox map; absent when mail is off. */
   mailboxes?: readonly Mailbox[];
   /** Builds the read-only client of one mailbox; present with mailboxes. */
@@ -98,7 +111,7 @@ export interface App {
   actions: ActionService;
   /** At startup: ends actions a stopped process left running. Run before polling starts. */
   recover: () => Promise<void>;
-  /** One sweep: expire unanswered cards, end stranded actions, delete old actions, drop idle conversations. */
+  /** One sweep: expire unanswered cards, end stranded actions, delete old actions, drop idle conversations and old member usage. */
   sweep: () => Promise<void>;
   /** Conversations held in memory. */
   conversationCount: () => number;
@@ -108,7 +121,9 @@ export interface App {
   shutdown: () => Promise<void>;
   /** The mail access rule; null when mail is not configured. */
   mailAccess: MailAccess | null;
-  /** The access rule: people.json plus live Superheroes membership. */
+  /** The one spend guard of the process; every model caller outside the app goes through it too. */
+  spend: SpendLedger;
+  /** The access rule: the register's tiers plus live group membership. */
   access: Access;
   /** The reminder features; null when they are off. */
   reminders: Reminders | null;
@@ -134,7 +149,15 @@ export function createApp(options: AppOptions): App {
   // Errors are logged by class and code only; the update is never logged.
   bot.catch((error) => logError(logger, error.error, 'update_failed'));
 
-  const access = new Access({ api: bot.api, people: options.people, groupChatId: options.groupChatId, clock, logger });
+  const register =
+    options.register ??
+    fallbackRegister({
+      people: options.people,
+      groupChatId: options.groupChatId,
+      ...(options.briefTelegramId === undefined ? {} : { briefTelegramId: options.briefTelegramId }),
+      mailboxes: options.mailboxes ?? null,
+    });
+  const access = new Access({ api: bot.api, people: options.people, register, clock, logger });
   const actions = new ActionService({
     store: options.store,
     linear: options.linear,
@@ -157,6 +180,15 @@ export function createApp(options: AppOptions): App {
     ...(mail ? { mail: { access: mail.access, clientFor: mail.clientFor } } : {}),
   });
   const notion = options.notion === true;
+  const spend = new SpendLedger({
+    store: options.store,
+    clock,
+    logger,
+    budgetsUsd: {
+      exec: options.monthlyBudgetUsd ?? DEFAULT_MONTHLY_BUDGET_USD,
+      member: options.memberMonthlyBudgetUsd ?? DEFAULT_MEMBER_MONTHLY_BUDGET_USD,
+    },
+  });
   const assistant = new Assistant({
     access,
     model: options.model,
@@ -170,7 +202,10 @@ export function createApp(options: AppOptions): App {
     ...(mail ? { mail: mail.access } : {}),
     defaultModel: options.defaultModel ?? DEFAULT_MODEL,
     strongModel: options.strongModel ?? STRONG_MODEL,
-    monthlyBudgetUsd: options.monthlyBudgetUsd ?? DEFAULT_MONTHLY_BUDGET_USD,
+    spend,
+    members: register.members,
+    memberSystem: memberSystemBlocks(options.memberKnowledge ?? null, notion),
+    memberTools: memberToolList(notion),
   });
 
   // Answers and Linear changes run outside the update loop, so one slow
@@ -197,6 +232,8 @@ export function createApp(options: AppOptions): App {
         departments: options.reminders.departments,
         doneStateName: options.reminders.doneStateName,
         reminderHour: options.reminders.reminderHour,
+        // Without config/access.json the reminders keep their people.json rules.
+        ...(register.on ? { execGate: (userId: number, chatId: number) => access.execStatusIn(userId, chatId) } : {}),
       })
     : null;
 
@@ -216,9 +253,12 @@ export function createApp(options: AppOptions): App {
         ...(doorOptions.observerUserIds === undefined ? {} : { observerUserIds: doorOptions.observerUserIds }),
       })
     : null;
-  bot.use(groupGuard(logger, options.groupChatId, doorOptions ? { memberChatId: doorOptions.memberChatId, wrongDoor } : undefined));
+  const answers = new GroupAnswers();
+  bot.use(groupGuard(logger, register.groups.map((group) => group.chatId), doorOptions ? { memberChatId: doorOptions.memberChatId, wrongDoor } : undefined));
   if (doorOptions && doorService) {
-    bot.use(doorComposer({ service: doorService, store: options.store, logger, memberChatId: doorOptions.memberChatId, pick }));
+    // When the member chat is also a registered members group, addressed text there reaches member Q&A.
+    const memberQuestions = register.on && register.groups.find((group) => group.chatId === doorOptions.memberChatId)?.kind === 'members';
+    bot.use(doorComposer({ service: doorService, store: options.store, logger, memberChatId: doorOptions.memberChatId, pick, memberQuestions, answers }));
   }
   // Reminder buttons and commands come before RaisBobo's own handlers; the door handles the member chat first.
   if (reminders) bot.use(reminders.composer);
@@ -232,7 +272,11 @@ export function createApp(options: AppOptions): App {
       pick,
       background,
       ...(options.brief ? { brief: options.brief } : {}),
-      ...(options.briefTelegramId !== undefined ? { briefTelegramId: options.briefTelegramId } : {}),
+      briefRecipients: register.brief,
+      people: options.people,
+      store: options.store,
+      clock,
+      answers,
     }),
   );
 
@@ -242,8 +286,14 @@ export function createApp(options: AppOptions): App {
       // Memory is freed first, so a store outage cannot keep idle conversations alive.
       const evicted = assistant.evictIdle();
       if (evicted > 0) logger.info({ event: 'conversations_evicted', count: evicted }, 'idle conversations dropped');
-      // The door sweep and the action sweep are independent: one failing does not skip the other.
-      const outcomes = await Promise.allSettled([actions.sweep(), doorService?.sweep()]);
+      access.evictExpired();
+      // The action, door and member-usage sweeps are independent: one failing does not skip the others.
+      // Member usage keeps today and yesterday; older days are deleted.
+      const outcomes = await Promise.allSettled([
+        actions.sweep(),
+        doorService?.sweep(),
+        register.members === null ? undefined : options.store.pruneMemberUsage(addDays(berlinDate(clock()), -1)),
+      ]);
       for (const outcome of outcomes) if (outcome.status === 'rejected') throw outcome.reason;
     });
     sweeping = result.catch(() => undefined);
@@ -262,5 +312,5 @@ export function createApp(options: AppOptions): App {
     if (interrupted > 0) logger.info({ event: 'actions_interrupted', count: interrupted }, 'stranded actions interrupted');
   };
 
-  return { bot, actions, recover, sweep, conversationCount: () => assistant.conversationCount, idle, shutdown, mailAccess: mail?.access ?? null, access, reminders, door: doorService };
+  return { bot, actions, recover, sweep, conversationCount: () => assistant.conversationCount, idle, shutdown, mailAccess: mail?.access ?? null, spend, access, reminders, door: doorService };
 }

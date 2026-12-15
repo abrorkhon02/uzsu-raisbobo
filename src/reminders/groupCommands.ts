@@ -5,7 +5,7 @@ import type { BoardService } from './boards';
 import * as copy from './copy';
 import type { DepartmentsConfig } from './departments';
 import { HTML_OPTIONS } from './html';
-import type { Member } from './members';
+import type { ExecGate, Member } from './members';
 import type { MemberCommands, Outcome } from './memberCommands';
 
 /** How long a short answer stays in the group. */
@@ -18,20 +18,23 @@ export interface GroupCommandOptions {
   boards: BoardService;
   members: MemberCommands;
   logger: Logger;
+  /** With the access register: only an exec right now may use the commands. */
+  execGate?: ExecGate;
 }
 
 /**
  * The commands of the department group: /pause, /resume, /tasks, /board and
  * /help, in any topic including General, each acting on the person who sent
- * it. Only people of config/people.json may use them; from anyone else the
- * command is ignored without an answer. The command message is deleted at
+ * it. Only people of config/people.json may use them (with the access
+ * register, only an exec right now); from anyone else the command is ignored
+ * without an answer. The command message is deleted at
  * once. Answers are silent, in the topic of the command, and deleted by an
  * in-memory timer; a timer lost in a restart leaves its answer in the group.
  * The lasting ⏸ and ▶️ lines of /pause and /resume are posted in the topic of
  * the sender's department, not necessarily the topic of the command.
  */
 export function groupCommands(options: GroupCommandOptions): Composer<BotContext> {
-  const { config, boards, members, logger } = options;
+  const { config, boards, members, logger, execGate } = options;
   const composer = new Composer<BotContext>();
   const group = composer.chatType(['group', 'supergroup']).filter((ctx) => ctx.chat?.id === config.chatId);
 
@@ -67,6 +70,7 @@ export function groupCommands(options: GroupCommandOptions): Composer<BotContext
   function command(name: string, act: (ctx: BotContext, member: Member) => Promise<void>): void {
     group.command(name, async (ctx) => {
       await removeCommand(ctx);
+      if (execGate && !(ctx.from && (await execGate(ctx.from.id, config.chatId)) === 'allowed')) return;
       const connected = await members.connect(ctx);
       if (!connected.ok) {
         // A stranger is ignored without any answer.

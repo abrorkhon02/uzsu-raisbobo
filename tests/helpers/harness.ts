@@ -3,6 +3,7 @@ import { PrismaClient } from '@prisma/client';
 import { BotError } from 'grammy';
 import type { Update } from 'grammy/types';
 import { expect } from 'vitest';
+import type { AccessRegister } from '../../src/accessRegister';
 import { createApp, type App, type DoorOptions } from '../../src/app';
 import type { BriefProvider } from '../../src/brief/types';
 import type { BotContext } from '../../src/bot/context';
@@ -71,7 +72,7 @@ export function testPrisma(): PrismaClient {
 /** Empties every table. Only ever pointed at the throwaway test database. */
 export async function truncateAll(prisma: PrismaClient): Promise<void> {
   await prisma.$executeRawUnsafe(
-    'TRUNCATE TABLE "pending_actions", "action_log", "usage_records", "job_runs", "knowledge_pages", "mail_cursors", "application_cursors", "application_alert_deliveries", ' +
+    'TRUNCATE TABLE "pending_actions", "action_log", "usage_records", "member_daily_usage", "job_runs", "knowledge_pages", "mail_cursors", "application_cursors", "application_alert_deliveries", ' +
       '"reminder_people", "sent_reminders", "issue_mutes", "seen_issues", "snoozes", "honks", "pings", "department_boards", "members", "scheduled_deletions"',
   );
 }
@@ -168,7 +169,12 @@ export interface Harness {
 export interface HarnessOptions {
   now?: Date;
   monthlyBudgetUsd?: number;
+  memberMonthlyBudgetUsd?: number;
+  /** MODEL_DEFAULT as configured; absent means the built-in default. */
+  defaultModel?: string;
   knowledge?: string | null;
+  /** The member fact sheet, config/knowledge.members.md. */
+  memberKnowledge?: string | null;
   /** Turns on the Notion knowledge tools and their prompt paragraph. */
   notion?: boolean;
   knowledgeIndex?: KnowledgeIndex;
@@ -188,6 +194,8 @@ export interface HarnessOptions {
   world?: TelegramWorld;
   /** Turns the door features of the member chat on. */
   door?: DoorOptions;
+  /** The access register; absent means the fallback without config/access.json. */
+  register?: AccessRegister;
 }
 
 /** A bot on the offline Telegram stub, the scripted model and the fake Linear. */
@@ -223,11 +231,14 @@ export async function createHarness(options: HarnessOptions = {}): Promise<Harne
     groupChatId: GROUP_ID,
     people: PEOPLE,
     knowledge: options.knowledge ?? null,
+    memberKnowledge: options.memberKnowledge ?? null,
     notion: options.notion ?? false,
     ...(options.knowledgeIndex ? { knowledgeIndex: options.knowledgeIndex } : {}),
     model,
     linear: linearClient,
-    monthlyBudgetUsd: options.monthlyBudgetUsd ?? 32,
+    monthlyBudgetUsd: options.monthlyBudgetUsd ?? 50,
+    memberMonthlyBudgetUsd: options.memberMonthlyBudgetUsd ?? 30,
+    ...(options.defaultModel ? { defaultModel: options.defaultModel } : {}),
     clock: () => now.value,
     botInfo: BOT_INFO,
     sleep: (ms) => {
@@ -241,6 +252,7 @@ export async function createHarness(options: HarnessOptions = {}): Promise<Harne
     ...(options.mailboxes ? { mailboxes: options.mailboxes } : {}),
     ...(options.mailClientFor ? { mailClientFor: options.mailClientFor } : {}),
     ...(options.door ? { door: options.door } : {}),
+    ...(options.register ? { register: options.register } : {}),
   });
   // bot.handleUpdate rethrows middleware errors; the polling loop of
   // bot.start() hands them to the installed error handler instead. The

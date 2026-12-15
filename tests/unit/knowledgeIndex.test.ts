@@ -22,7 +22,7 @@ describe('KnowledgeIndex', () => {
       knowledgePage({ id: 'title', title: 'Budget rules', text: 'The board approves it.' }),
     ]);
 
-    expect(built.search('budget').map((hit) => hit.id)).toEqual(['title', 'body']);
+    expect(built.search('budget', 'all').map((hit) => hit.id)).toEqual(['title', 'body']);
   });
 
   it('matches Uzbek and Cyrillic queries', () => {
@@ -31,15 +31,15 @@ describe('KnowledgeIndex', () => {
       knowledgePage({ id: 'ru', title: 'Расписание', text: 'Расписание занятий публикуется в начале месяца.' }),
     ]);
 
-    expect(built.search('jadvali').map((hit) => hit.id)).toEqual(['uz']);
-    expect(built.search('расписание').map((hit) => hit.id)).toEqual(['ru']);
+    expect(built.search('jadvali', 'all').map((hit) => hit.id)).toEqual(['uz']);
+    expect(built.search('расписание', 'all').map((hit) => hit.id)).toEqual(['ru']);
   });
 
   it('returns an excerpt of at most 600 characters around the match', () => {
     const text = `${'a '.repeat(1000)}target words${' b'.repeat(1000)}`;
     const built = index([knowledgePage({ id: 'long', title: 'Long', text })]);
 
-    const [hit] = built.search('target');
+    const [hit] = built.search('target', 'all');
 
     expect(hit!.excerpt.length).toBeLessThanOrEqual(MAX_EXCERPT_CHARS);
     expect(hit!.excerpt).toContain('target');
@@ -48,15 +48,84 @@ describe('KnowledgeIndex', () => {
   it('returns nothing when no page matches', () => {
     const built = index([knowledgePage({ id: 'one', title: 'One', text: 'nothing relevant here' })]);
 
-    expect(built.search('zebra')).toEqual([]);
-    expect(built.search('a')).toEqual([]);
+    expect(built.search('zebra', 'all')).toEqual([]);
+    expect(built.search('a', 'all')).toEqual([]);
   });
 
   it('returns whole pages by id and nothing for an unknown id', () => {
     const page = knowledgePage({ id: 'known', text: 'Body' });
     const built = index([page]);
 
-    expect(built.page('known')).toEqual(page);
-    expect(built.page('missing')).toBeNull();
+    expect(built.page('known', 'all')).toEqual(page);
+    expect(built.page('missing', 'all')).toBeNull();
+  });
+
+  it('shows a member only the pages the latest listing links with exactly the stored link', () => {
+    const built = index([
+      knowledgePage({ id: 'same', title: 'Budget', text: 'budget', publicUrl: 'https://uzsu.notion.site/same' }),
+      knowledgePage({ id: 'moved', title: 'Budget plan', text: 'budget', publicUrl: 'https://uzsu.notion.site/moved-old' }),
+      knowledgePage({ id: 'unpublished', title: 'Budget memo', text: 'budget', publicUrl: 'https://uzsu.notion.site/unpublished' }),
+      knowledgePage({ id: 'omitted', title: 'Budget news', text: 'budget', publicUrl: 'https://uzsu.notion.site/omitted' }),
+      knowledgePage({ id: 'unstored', title: 'Budget draft', text: 'budget' }),
+    ]);
+
+    built.applyListing([
+      { id: 'same', publicUrl: 'https://uzsu.notion.site/same' },
+      { id: 'moved', publicUrl: 'https://uzsu.notion.site/moved-new' },
+      { id: 'unpublished', publicUrl: null },
+      { id: 'unstored', publicUrl: 'https://uzsu.notion.site/unstored' },
+    ]);
+
+    expect(built.search('budget', 'public').map((hit) => [hit.id, hit.url])).toEqual([['same', 'https://uzsu.notion.site/same']]);
+    for (const id of ['moved', 'unpublished', 'omitted', 'unstored']) expect(built.page(id, 'public')).toBeNull();
+    expect(built.search('budget', 'all')).toHaveLength(5);
+  });
+
+  it('replaces the whole listing with each new one, and keeps it through a reload of the rows', () => {
+    const page = knowledgePage({ id: 'p1', title: 'Budget', text: 'budget', publicUrl: 'https://uzsu.notion.site/p1' });
+    const built = index([page]);
+    built.applyListing([{ id: 'p1', publicUrl: 'https://uzsu.notion.site/p1' }]);
+    expect(built.page('p1', 'public')).toEqual(page);
+
+    built.applyListing([]);
+    expect(built.page('p1', 'public')).toBeNull();
+
+    built.load([page]);
+    expect(built.page('p1', 'public')).toBeNull();
+
+    built.applyListing([{ id: 'p1', publicUrl: 'https://uzsu.notion.site/p1' }]);
+    expect(built.page('p1', 'public')).toEqual(page);
+  });
+
+  it('takes a first listing only while none was applied, and forgets a page for members through a reload', () => {
+    const p1 = knowledgePage({ id: 'p1', title: 'Budget', text: 'budget', publicUrl: 'https://uzsu.notion.site/p1' });
+    const p2 = knowledgePage({ id: 'p2', title: 'Budget plan', text: 'budget', publicUrl: 'https://uzsu.notion.site/p2' });
+    const built = index([p1, p2]);
+    const both = [
+      { id: 'p1', publicUrl: 'https://uzsu.notion.site/p1' },
+      { id: 'p2', publicUrl: 'https://uzsu.notion.site/p2' },
+    ];
+
+    expect(built.applyFirstListing([both[0]!])).toBe(true);
+    expect(built.applyFirstListing(both)).toBe(false);
+    expect(built.search('budget', 'public').map((hit) => hit.id)).toEqual(['p1']);
+
+    built.applyListing(both);
+    built.forget(['p1']);
+    built.load([p1, p2]);
+    expect(built.page('p1', 'public')).toBeNull();
+    expect(built.page('p1', 'all')).toEqual(p1);
+    expect(built.page('p2', 'public')).toEqual(p2);
+  });
+
+  it('reports whether a listing was applied, an empty one included, and a load does not count as one', () => {
+    const built = index([knowledgePage({ id: 'p1', publicUrl: 'https://uzsu.notion.site/p1' })]);
+    expect(built.hasListing()).toBe(false);
+
+    built.load([]);
+    expect(built.hasListing()).toBe(false);
+
+    built.applyListing([]);
+    expect(built.hasListing()).toBe(true);
   });
 });

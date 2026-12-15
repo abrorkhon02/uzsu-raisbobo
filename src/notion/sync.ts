@@ -1,5 +1,6 @@
 import { berlinDate, berlinHour, type Clock } from '../clock';
 import { logError, type Logger } from '../logger';
+import type { KnowledgeIndex } from '../knowledge/index';
 import type { KnowledgePage, Store } from '../store/types';
 import { NotionError, type NotionClient } from './types';
 
@@ -20,6 +21,8 @@ export interface KnowledgeSyncCounts {
   listed: number;
   read: number;
   unchanged: number;
+  /** Pages whose web link was written without a re-read: unpublished, or unchanged pages published or relinked. */
+  published: number;
   deleted: number;
   failed: number;
 }
@@ -29,8 +32,14 @@ export interface KnowledgeSyncOptions {
   notion: NotionClient;
   clock: Clock;
   logger: Logger;
-  /** The in-memory search index, rebuilt from the table after a successful sync. */
-  index?: { load(pages: readonly KnowledgePage[]): void };
+  /**
+   * The in-memory search index and the owner of member visibility. It takes
+   * every successful listing the moment it returns, before any database read
+   * or write (an empty one only once the probe proves access is gone), forgets
+   * a page Notion refuses before the sync deletes its row, and is rebuilt from
+   * the table after every run, failed runs included.
+   */
+  index: Pick<KnowledgeIndex, 'load' | 'applyListing' | 'applyFirstListing' | 'forget' | 'hasListing'>;
 }
 
 export interface KnowledgeTickOptions extends KnowledgeSyncOptions {
@@ -47,26 +56,59 @@ export interface KnowledgeTickOptions extends KnowledgeSyncOptions {
  * Throws when listing fails, when every page read was refused (so one
  * mistaken answer never deletes the whole table), or when the listing is
  * empty while the table has rows and the probe does not prove access is gone.
+ *
+ * A non-empty listing goes to the index before the table is read, and from
+ * then on decides alone which pages members see. The writes below only bring
+ * the stored links in line with it: a link that differs from the listing is
+ * written when the stored text is current, and cleared when the listing shows
+ * the page unpublished; a row the run deletes is not written first. A failed
+ * link write, or a failed write of a page read in this run, is logged and
+ * counted, and the run throws once it is otherwise done, so the day's claim
+ * is retried.
  */
 export async function syncKnowledge(options: KnowledgeSyncOptions): Promise<KnowledgeSyncCounts> {
   const listed = await options.notion.listPages();
+  if (listed.length > 0) options.index.applyListing(listed);
   const existing = new Map((await options.store.listKnowledgePages()).map((page) => [page.id, page]));
-  if (listed.length === 0 && existing.size > 0) return emptyListing(options, existing);
-  const counts: KnowledgeSyncCounts = { listed: listed.length, read: 0, unchanged: 0, deleted: 0, failed: 0 };
+  if (listed.length === 0) return emptyListing(options, existing);
+  const counts: KnowledgeSyncCounts = { listed: listed.length, read: 0, unchanged: 0, published: 0, deleted: 0, failed: 0 };
   const syncedAt = options.clock();
   const seen = new Set<string>();
   const refused: string[] = [];
   let attempted = 0;
+  let linkWriteFailed = false;
+  let pageWriteFailed = false;
   for (const page of listed) {
     seen.add(page.id);
     const stored = existing.get(page.id);
     if (stored !== undefined && stored.editedAt.getTime() === page.lastEditedTime.getTime()) {
       counts.unchanged += 1;
+      // The stored text is the current text, so the listed link applies to it.
+      if (stored.publicUrl !== page.publicUrl && !(await writePublicUrl(options, stored, page.publicUrl, counts))) {
+        linkWriteFailed = true;
+      }
       continue;
     }
     attempted += 1;
+    let text: string;
     try {
-      const text = await options.notion.pageText(page.id);
+      text = await options.notion.pageText(page.id);
+    } catch (error) {
+      // A refused page is deleted below, so its link is not written first.
+      if (isAccessWithdrawn(error)) {
+        refused.push(page.id);
+        continue;
+      }
+      // The old row stays, and the next day's sync tries the page again. A
+      // new link is not taken from the listing: it belongs to text this run
+      // could not read. An unpublished page loses its stored link.
+      counts.failed += 1;
+      if (stored !== undefined && stored.publicUrl !== null && page.publicUrl === null) {
+        if (!(await writePublicUrl(options, stored, null, counts))) linkWriteFailed = true;
+      }
+      continue;
+    }
+    try {
       await options.store.upsertKnowledgePage({
         id: page.id,
         title: page.title,
@@ -74,12 +116,15 @@ export async function syncKnowledge(options: KnowledgeSyncOptions): Promise<Know
         text,
         editedAt: page.lastEditedTime,
         syncedAt,
+        publicUrl: page.publicUrl,
       });
       counts.read += 1;
     } catch (error) {
-      if (isAccessWithdrawn(error)) refused.push(page.id);
-      // The old row stays, and the next day's sync tries the page again.
-      else counts.failed += 1;
+      // The old row stays; the listing keeps a relinked page hidden until the
+      // stored row carries the listed link, and the run fails so it is retried.
+      counts.failed += 1;
+      logError(options.logger, error, 'knowledge_page_write_failed');
+      pageWriteFailed = true;
     }
   }
   // One refused read could be a revoked page, but every read refused in one
@@ -88,43 +133,87 @@ export async function syncKnowledge(options: KnowledgeSyncOptions): Promise<Know
     options.logger.info({ event: 'knowledge_sync_all_refused', pages: refused.length }, 'every page read was refused');
     throw new Error('knowledge_sync_all_refused');
   }
-  if (refused.length > 0) {
-    // Notion refuses these pages: the integration no longer sees them.
-    await options.store.deleteKnowledgePages(refused);
-    counts.deleted += refused.length;
+  try {
+    if (refused.length > 0) {
+      // Notion refuses these pages: the integration no longer sees them. The
+      // index forgets them first, so neither a failed delete nor a failed
+      // reload after it leaves them member-visible.
+      options.index.forget(refused);
+      await options.store.deleteKnowledgePages(refused);
+      counts.deleted += refused.length;
+    }
+    // The listing applied above already hides these pages from members.
+    const removed = [...existing.keys()].filter((id) => !seen.has(id));
+    if (removed.length > 0) await options.store.deleteKnowledgePages(removed);
+    counts.deleted += removed.length;
+  } catch (error) {
+    // A failed delete fails the run; after a failed page write the run still
+    // fails with the page write, and the delete error is logged.
+    if (!pageWriteFailed) throw error;
+    logError(options.logger, error, 'knowledge_sync_delete_failed');
+    throw new Error('knowledge_sync_page_write_failed');
   }
-  const removed = [...existing.keys()].filter((id) => !seen.has(id));
-  if (removed.length > 0) await options.store.deleteKnowledgePages(removed);
-  counts.deleted += removed.length;
   options.logger.info({ event: 'knowledge_sync', ...counts }, 'knowledge synced');
+  // The index already follows the listing; a failed run retries the write.
+  if (pageWriteFailed) throw new Error('knowledge_sync_page_write_failed');
+  if (linkWriteFailed) throw new Error('knowledge_sync_link_write_failed');
   return counts;
 }
 
 /**
+ * Writes the page's web link. A failed write is logged and counted, and the
+ * rest of the sync goes on. Returns false when the write failed.
+ */
+async function writePublicUrl(
+  options: KnowledgeSyncOptions,
+  stored: KnowledgePage,
+  publicUrl: string | null,
+  counts: KnowledgeSyncCounts,
+): Promise<boolean> {
+  try {
+    await options.store.upsertKnowledgePage({ ...stored, publicUrl });
+  } catch (error) {
+    counts.failed += 1;
+    logError(options.logger, error, 'knowledge_publish_write_failed');
+    return false;
+  }
+  counts.published += 1;
+  return true;
+}
+
+/**
  * An empty listing while the table has rows is normally a broken listing: the
- * rows stay and the run fails. A probe of one stored page's own first level
- * decides between that and a real loss of access: a 403 or 404 there deletes
- * every row, and the run finishes.
+ * rows and the index's previous listing stay, and the run fails. A probe of
+ * one stored page's own first level decides between that and a real loss of
+ * access: a 403 or 404 there applies the empty listing to the index, then
+ * deletes every row, and the run finishes. An empty listing over an empty
+ * table is applied as it is.
  */
 async function emptyListing(
   options: KnowledgeSyncOptions,
   existing: ReadonlyMap<string, KnowledgePage>,
 ): Promise<KnowledgeSyncCounts> {
+  const counts: KnowledgeSyncCounts = { listed: 0, read: 0, unchanged: 0, published: 0, deleted: 0, failed: 0 };
   const probeId = existing.keys().next().value;
-  if (probeId !== undefined) {
-    try {
-      await options.notion.probePage(probeId);
-    } catch (error) {
-      if (isAccessWithdrawn(error)) {
-        const ids = [...existing.keys()];
-        await options.store.deleteKnowledgePages(ids);
-        const counts: KnowledgeSyncCounts = { listed: 0, read: 0, unchanged: 0, deleted: ids.length, failed: 0 };
-        options.logger.info({ event: 'knowledge_sync', ...counts }, 'knowledge synced');
-        return counts;
-      }
+  if (probeId === undefined) {
+    options.index.applyListing([]);
+    options.logger.info({ event: 'knowledge_sync', ...counts }, 'knowledge synced');
+    return counts;
+  }
+  try {
+    await options.notion.probePage(probeId);
+  } catch (error) {
+    if (isAccessWithdrawn(error)) {
+      options.index.applyListing([]);
+      const ids = [...existing.keys()];
+      await options.store.deleteKnowledgePages(ids);
+      counts.deleted = ids.length;
+      options.logger.info({ event: 'knowledge_sync', ...counts }, 'knowledge synced');
+      return counts;
     }
   }
-  // Access is not proven gone: keep every row and fail, so a later tick retries.
+  // Access is not proven gone: keep every row and the previous listing, and
+  // fail, so a later tick retries.
   options.logger.info({ event: 'knowledge_sync_empty', pages: existing.size }, 'knowledge listing was empty');
   throw new Error('knowledge_sync_empty');
 }
@@ -135,21 +224,53 @@ function isAccessWithdrawn(error: unknown): boolean {
 }
 
 /**
- * One tick of the daily job. Runs at most once per Berlin date: the claim is
- * the guarantee, and it is released when the sync fails so a later tick can
- * try again. Returns true when a sync ran.
+ * One tick of the daily job, and the only caller of Notion: the scheduler's
+ * in-flight flag runs one tick at a time, so no two listings or syncs overlap.
+ * While the index has no listing (after a restart, until a listing is
+ * applied), the tick first looks at the pages table, whatever the hour: an
+ * empty table gets the claimed sync at once, a filled one one listing
+ * (applyFirstListing below), so members do not wait for the daily run. A
+ * failed table read is logged (`knowledge_startup_failed`) and the tick goes
+ * on as over a filled table. Then the sync runs at or after the Berlin hour,
+ * at most once per Berlin date: the claim is the guarantee, and it is released
+ * when the sync fails so a later tick can try again. Returns true when a sync
+ * ran.
  */
 export async function runKnowledgeTick(options: KnowledgeTickOptions): Promise<boolean> {
   const now = options.clock();
+  if (!options.index.hasListing()) {
+    if (await pagesTableEmpty(options)) return runClaimed(options, now);
+    await applyFirstListing(options);
+  }
   if (berlinHour(now) < options.hour) return false;
   return runClaimed(options, now);
 }
 
-/** The startup sync, only while the pages table is empty. Returns true when it ran. */
-export async function runKnowledgeStartup(options: KnowledgeSyncOptions): Promise<boolean> {
-  const existing = await options.store.listKnowledgePages();
-  if (existing.length > 0) return false;
-  return runClaimed(options, options.clock());
+/** Whether the pages table is empty. A failed read is logged and counts as a filled table. */
+async function pagesTableEmpty(options: KnowledgeSyncOptions): Promise<boolean> {
+  try {
+    return (await options.store.listKnowledgePages()).length === 0;
+  } catch (error) {
+    logError(options.logger, error, 'knowledge_startup_failed');
+    return false;
+  }
+}
+
+/**
+ * Takes one Notion listing with no database read or write and no claim, and
+ * applies it only while no listing was applied yet. An empty listing is
+ * ignored, and a failed one is logged (`knowledge_startup_listing_failed`);
+ * either way nothing becomes member-visible and the next tick tries again.
+ * The log line carries the count and whether the listing was applied.
+ */
+async function applyFirstListing(options: KnowledgeSyncOptions): Promise<void> {
+  try {
+    const listed = await options.notion.listPages();
+    const applied = listed.length > 0 && options.index.applyFirstListing(listed);
+    options.logger.info({ event: 'knowledge_startup_listing', listed: listed.length, applied }, 'knowledge startup listing');
+  } catch (error) {
+    logError(options.logger, error, 'knowledge_startup_listing_failed');
+  }
 }
 
 async function runClaimed(options: KnowledgeSyncOptions, now: Date): Promise<boolean> {
@@ -167,10 +288,17 @@ async function runClaimed(options: KnowledgeSyncOptions, now: Date): Promise<boo
     await syncKnowledge(options);
     // Reload before the run counts as finished, so a finished run always
     // reflects the rows it deleted.
-    if (options.index) options.index.load(await options.store.listKnowledgePages());
+    options.index.load(await options.store.listKnowledgePages());
     await options.store.finishJobRun(key, now);
     return true;
   } catch (error) {
+    // A failed run may still have deleted or re-read pages, so the index
+    // follows the table, best effort. The listing the run applied stays, so a
+    // failed reload never shows a page the listing hides.
+    await options.store
+      .listKnowledgePages()
+      .then((pages) => options.index.load(pages))
+      .catch((reloadError: unknown) => logError(options.logger, reloadError, 'knowledge_sync_failed'));
     await options.store
       .failJobRun(key)
       .catch((failError: unknown) => logError(options.logger, failError, 'knowledge_sync_failed'));

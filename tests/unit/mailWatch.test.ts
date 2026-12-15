@@ -5,6 +5,7 @@ import type { MailBody, MailClient, MailEnvelope, MailText } from '../../src/mai
 import { MailAccess } from '../../src/mail/access';
 import { runMailWatchTick, type MailWatchOptions } from '../../src/mail/watch';
 import { createLogger } from '../../src/logger';
+import { SpendLedger } from '../../src/model/spend';
 import { MemoryStore } from '../helpers/memoryStore';
 import { ScriptedModel, text } from '../helpers/fakeModel';
 import { aMailbox, FakeMailClient } from '../helpers/fakeMail';
@@ -43,6 +44,19 @@ interface Sent {
   text: string;
 }
 
+/** The log records of one event, parsed. */
+function logged(logs: readonly string[], event: string): { level: number; [key: string]: unknown }[] {
+  return logs
+    .join('')
+    .split('\n')
+    .filter((entry) => entry.length > 0)
+    .map((entry) => JSON.parse(entry) as { level: number; event?: unknown })
+    .filter((entry) => entry.event === event);
+}
+
+/** pino's numeric level of info. */
+const INFO = 30;
+
 function setup(options: {
   now: Date;
   clients: Map<string, MailClient>;
@@ -79,13 +93,19 @@ function setup(options: {
         Promise.resolve(refused.has(id) ? 'denied' : unknown.has(id) ? 'unknown' : 'allowed'),
     },
   });
+  const spend = new SpendLedger({
+    store,
+    clock: () => now.value,
+    logger,
+    budgetsUsd: { exec: options.monthlyBudgetUsd ?? 50, member: 30 },
+  });
   const watch: MailWatchOptions = {
     mailboxes,
     access,
     store,
     model,
     defaultModel: 'claude-haiku-5-5',
-    monthlyBudgetUsd: options.monthlyBudgetUsd ?? 32,
+    spend,
     clock: () => now.value,
     logger,
     groupChatId: GROUP,
@@ -95,7 +115,7 @@ function setup(options: {
       return Promise.resolve();
     },
   };
-  return { watch, store, model, sent, logs, now };
+  return { watch, store, model, sent, logs, now, spend };
 }
 
 function itClient(overrides: ConstructorParameters<typeof FakeMailClient>[0] = {}): FakeMailClient {
@@ -201,6 +221,120 @@ describe('the mail watch', () => {
       'Mail IT: 1 new\n1 new messages, summary skipped (budget)',
       'Mail IT: 1 new\n1 new messages, summary skipped (budget)',
     ]);
+  });
+
+  it('skips summaries on the exec pool only: a spent member pool does not stop them', async () => {
+    const { watch, model, sent, store } = setup({ now: MORNING, clients: new Map([['IT', itClient()]]), mailboxes: [IT] });
+    await store.recordUsage({ at: MORNING, pool: 'member', telegramUserId: 1, model: 'claude-haiku-5-5', inputTokens: 0, outputTokens: 0, cacheWriteTokens: 0, cacheReadTokens: 0, costMicroUsd: 999_000_000 });
+    model.script(text('Amina booked the hall.'));
+
+    await runMailWatchTick(watch);
+
+    expect(model.requests).toHaveLength(1);
+    expect(sent.some((entry) => entry.text.includes('Amina booked the hall.'))).toBe(true);
+  });
+
+  it('skips summaries once the exec pool is spent', async () => {
+    const { watch, model, sent, store } = setup({ now: MORNING, clients: new Map([['IT', itClient()]]), mailboxes: [IT], monthlyBudgetUsd: 1 });
+    await store.recordUsage({ at: MORNING, pool: 'exec', telegramUserId: 1, model: 'claude-haiku-5-5', inputTokens: 0, outputTokens: 0, cacheWriteTokens: 0, cacheReadTokens: 0, costMicroUsd: 1_000_000 });
+
+    await runMailWatchTick(watch);
+
+    expect(model.requests).toEqual([]);
+    expect(sent.some((entry) => entry.text.includes('summary skipped (budget)'))).toBe(true);
+  });
+
+  it('leaves the batch for a later run, unsent and with the cursor in place, while calls in flight hold the rest of the exec pool', async () => {
+    const { watch, model, sent, spend, store, logs } = setup({ now: MORNING, clients: new Map([['IT', itClient()]]), mailboxes: [IT], monthlyBudgetUsd: 1 });
+    const hold = await spend.reserve('exec', 1_000_000);
+    if (typeof hold === 'string') throw new Error(`the hold was refused: ${hold}`);
+    model.script(text('Amina booked the hall.'));
+
+    await runMailWatchTick(watch);
+
+    expect(model.requests).toEqual([]);
+    expect(sent).toEqual([]);
+    expect(await store.getMailCursor('IT')).toBeNull();
+    expect(store.jobRuns.get('mail:2026-11-08@07:IT')?.status).toBe('failed');
+    expect(logs.join('')).not.toContain('budget_reached');
+    expect(logged(logs, 'mail_watch_deferred').map(({ level, label, reason, covered }) => ({ level, label, reason, covered }))).toEqual([
+      { level: INFO, label: 'IT', reason: 'budget_held', covered: 1 },
+    ]);
+    expect(logged(logs, 'mail_watch_mailbox_failed')).toEqual([]);
+
+    hold.release();
+    await runMailWatchTick(watch);
+
+    expect(model.requests).toHaveLength(1);
+    expect(sent.map((entry) => entry.text)).toEqual(['Mail IT: 1 new\nAmina booked the hall.', 'Mail IT: 1 new\nAmina booked the hall.']);
+    expect(await store.getMailCursor('IT')).toEqual({ uidValidity: 5n, lastUid: 10n, failedUids: {}, owedAfter: 0n });
+  });
+
+  it('defers the batch without a model call while exec usage cannot be stored: no notice, cursor unmoved, retried in the same hour', async () => {
+    const clients = new Map<string, MailClient>([['IT', itClient()], ['HR', hrClient()]]);
+    const { watch, model, sent, store, logs, now } = setup({ now: MORNING, clients });
+    const recordUsage = store.recordUsage.bind(store);
+    store.recordUsage = () => Promise.reject(new Error('db down'));
+    model.script(text('Amina booked the hall.'), text('A contract needs a signature.'));
+
+    await runMailWatchTick(watch);
+
+    // IT's call was made before the store refused its usage; HR's call waits.
+    expect(model.requests).toHaveLength(1);
+    expect(sent.filter((entry) => entry.chatId === 7002)).toEqual([]);
+    expect(await store.getMailCursor('HR')).toBeNull();
+    expect(store.jobRuns.get('mail:2026-11-08@07:HR')?.status).toBe('failed');
+    expect(logged(logs, 'mail_watch_deferred').map(({ level, label, reason }) => ({ level, label, reason }))).toEqual([
+      { level: INFO, label: 'HR', reason: 'usage_unrecorded' },
+    ]);
+    expect(logged(logs, 'mail_watch_mailbox_failed')).toEqual([]);
+
+    store.recordUsage = recordUsage;
+    now.value = new Date(MORNING.getTime() + 5 * 60 * 1000);
+    await runMailWatchTick(watch);
+
+    expect(model.requests).toHaveLength(2);
+    expect(sent.filter((entry) => entry.chatId === 7002).map((entry) => entry.text)).toEqual(['Mail HR: 1 new\nA contract needs a signature.']);
+    expect(await store.getMailCursor('HR')).toEqual({ uidValidity: 3n, lastUid: 4n, failedUids: {}, owedAfter: 0n });
+    expect(store.jobRuns.get('mail:2026-11-08@07:HR')?.status).toBe('finished');
+  });
+
+  it('books the summary in the month of the call, not of the tick that started the run', async () => {
+    // 07:10 Berlin on the last day of November; the body read ends in December.
+    const tickAt = new Date('2026-11-30T06:10:00.000Z');
+    const callAt = new Date('2026-12-01T06:10:00.000Z');
+    const holder: { now?: { value: Date } } = {};
+    const client = itClient({
+      fetchText: (uid) => {
+        if (holder.now) holder.now.value = callAt;
+        return Promise.resolve(uid === 10 ? MAIL : null);
+      },
+    });
+    const { watch, model, store, now } = setup({ now: tickAt, clients: new Map([['IT', client]]), mailboxes: [IT], monthlyBudgetUsd: 1 });
+    holder.now = now;
+    await store.recordUsage({ at: tickAt, pool: 'exec', telegramUserId: 1, model: 'claude-haiku-5-5', inputTokens: 0, outputTokens: 0, cacheWriteTokens: 0, cacheReadTokens: 0, costMicroUsd: 1_000_000 });
+    model.script(text('Amina booked the hall.'));
+
+    await runMailWatchTick(watch);
+
+    expect(model.requests).toHaveLength(1);
+    expect(store.usage.map((entry) => entry.at)).toEqual([tickAt, callAt]);
+  });
+
+  it('books the summary at the instant its reservation was admitted, even when the call ends in the next month', async () => {
+    // Admitted at 07:10 Berlin on the last day of November; the model answers in December.
+    const admittedAt = new Date('2026-11-30T06:10:00.000Z');
+    const answeredAt = new Date('2026-12-01T06:10:00.000Z');
+    const { watch, model, store, now } = setup({ now: admittedAt, clients: new Map([['IT', itClient()]]), mailboxes: [IT] });
+    model.script(() => {
+      now.value = answeredAt;
+      return text('Amina booked the hall.');
+    });
+
+    await runMailWatchTick(watch);
+
+    expect(model.requests).toHaveLength(1);
+    expect(store.usage.map((entry) => entry.at)).toEqual([admittedAt]);
   });
 
   it('sends no summary to a reader the live access check refuses, and still posts to the topic', async () => {

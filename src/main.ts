@@ -1,7 +1,7 @@
 import { PrismaClient } from '@prisma/client';
 import { allowedUpdates, createApp } from './app';
 import { createBriefBuilder } from './brief/build';
-import { BRIEF_INTERVAL_MS, runBriefTick } from './brief/schedule';
+import { BRIEF_INTERVAL_MS, createBriefTick } from './brief/schedule';
 import { systemClock } from './clock';
 import { ConfigError, parseEnv } from './config';
 import { HttpGitHubClient } from './github/http';
@@ -12,16 +12,15 @@ import { WorkspaceLinearClient } from './linear/workspaces';
 import { createLogger, logError } from './logger';
 import type { MailAccess, MailChat } from './mail/access';
 import { ImapMailClient } from './mail/client';
-import { loadMailboxes, mailboxPassword, MAILBOXES_PATH, type Mailbox } from './mail/config';
+import { mailboxPassword, type Mailbox } from './mail/config';
 import type { MailClient } from './mail/types';
 import { MAIL_WATCH_INTERVAL_MS, runMailWatchTick } from './mail/watch';
 import { APPLICATION_ALERT_INTERVAL_MS, runApplicationAlertsTick } from './applications/alerts';
 import { PrismaApplicationReader } from './applications/reader';
-import { loadApplicationRoutes } from './applications/routes';
 import { anthropicModelClient } from './model/client';
 import { HttpNotionClient } from './notion/http';
-import { KNOWLEDGE_SYNC_INTERVAL_MS, runKnowledgeStartup, runKnowledgeTick } from './notion/sync';
-import { loadKnowledge, loadPeople } from './people';
+import { KNOWLEDGE_SYNC_INTERVAL_MS, runKnowledgeTick } from './notion/sync';
+import { loadRuntimeConfig } from './runtimeConfig';
 import { scheduleEvery } from './scheduler';
 import { loadDepartments } from './reminders/departments';
 import { PrismaStore } from './store/prismaStore';
@@ -36,13 +35,10 @@ const SWEEP_MS = 60 * 1000;
 
 async function main(): Promise<void> {
   const env = parseEnv(process.env);
-  const people = loadPeople();
-  const knowledge = loadKnowledge();
-  // A missing mailboxes file turns mail off; a malformed one stops the start.
-  const mailboxes = loadMailboxes(MAILBOXES_PATH, { people, env: process.env });
+  const { people, knowledge, memberKnowledge, register, mailboxes, applicationRoutes } = loadRuntimeConfig(env, process.env);
   const logger = createLogger(env.LOG_LEVEL);
-  // A missing routes file turns application alerts off; a malformed one stops the start.
-  const applicationRoutes = loadApplicationRoutes({ people });
+  // A missing routes file turns application alerts off; a malformed one stops the start
+  // (checked in loadRuntimeConfig, where every team lead must be an exec with the register).
   // A missing departments file turns the reminders, notices and boards off; a malformed one, or one for another group, stops the start.
   const departments = loadDepartments(env.GROUP_CHAT_ID);
 
@@ -70,7 +66,7 @@ async function main(): Promise<void> {
       user: mailbox.imap.user,
       pass: mailboxPassword(mailbox, process.env),
     });
-  const briefTelegramId = env.BRIEF_TELEGRAM_ID;
+  const briefRecipients = register.brief;
   // The app owns the one mail access rule. The brief is built after the app
   // exists, so it reads the same rule through this reference.
   let mailAccess: MailAccess | null = null;
@@ -84,9 +80,7 @@ async function main(): Promise<void> {
     repos: env.GITHUB_REPOS ?? [],
     health: createHealthChecker({ urls: env.HEALTH_URLS, files: env.HEALTH_FILES }),
     pick: randomPick,
-    ...(mailboxes !== null && briefTelegramId !== undefined
-      ? { mail: { recipientId: briefTelegramId, access: mailAccessRef, clientFor: mailClientFor } }
-      : {}),
+    ...(mailboxes !== null ? { mail: { access: mailAccessRef, clientFor: mailClientFor } } : {}),
   });
   const app = createApp({
     token: env.BOT_TOKEN,
@@ -95,6 +89,7 @@ async function main(): Promise<void> {
     groupChatId: env.GROUP_CHAT_ID,
     people,
     knowledge,
+    memberKnowledge,
     notion: notion !== null,
     ...(notion !== null ? { knowledgeIndex } : {}),
     model,
@@ -102,8 +97,9 @@ async function main(): Promise<void> {
     defaultModel: env.MODEL_DEFAULT,
     strongModel: env.MODEL_STRONG,
     monthlyBudgetUsd: env.MONTHLY_BUDGET_USD,
+    memberMonthlyBudgetUsd: env.MEMBER_MONTHLY_BUDGET_USD,
     brief,
-    ...(env.BRIEF_TELEGRAM_ID === undefined ? {} : { briefTelegramId: env.BRIEF_TELEGRAM_ID }),
+    register,
     ...(mailboxes !== null ? { mailboxes, mailClientFor } : {}),
     ...(departments !== null
       ? { reminders: { departments, doneStateName: env.DONE_STATE_NAME, reminderHour: env.REMINDER_HOUR } }
@@ -128,22 +124,23 @@ async function main(): Promise<void> {
     process.exit(1);
   });
 
-  const sendBrief = async (text: string): Promise<void> => {
-    if (briefTelegramId === undefined) return;
+  const sendBrief = async (recipientId: number, text: string): Promise<void> => {
     for (const part of splitMessage(text)) {
-      await app.bot.api.sendMessage(briefTelegramId, part, { link_preview_options: { is_disabled: true } });
+      await app.bot.api.sendMessage(recipientId, part, { link_preview_options: { is_disabled: true } });
     }
   };
-  const briefTick = (): Promise<boolean> =>
-    runBriefTick({
-      store,
-      clock: systemClock,
-      logger,
-      hour: env.BRIEF_HOUR,
-      build: () => brief.build(),
-      send: sendBrief,
-    });
-  // The brief's JobRun row is the once-a-day guarantee, so a tick at startup
+  const briefTick = createBriefTick({
+    store,
+    clock: systemClock,
+    logger,
+    hour: env.BRIEF_HOUR,
+    recipients: briefRecipients,
+    build: (recipientId) => brief.build(recipientId),
+    send: sendBrief,
+    register,
+    access: app.access,
+  });
+  // Each recipient's JobRun row is the once-a-day guarantee, so a tick at startup
   // only fills a missed brief and never repeats one.
 
   // The mail watch reads only when a mailbox map exists. Each slot is claimed
@@ -164,7 +161,7 @@ async function main(): Promise<void> {
           store,
           model,
           defaultModel: env.MODEL_DEFAULT,
-          monthlyBudgetUsd: env.MONTHLY_BUDGET_USD,
+          spend: app.spend,
           clock: systemClock,
           logger,
           groupChatId: env.GROUP_CHAT_ID,
@@ -174,7 +171,10 @@ async function main(): Promise<void> {
           hours: env.MAIL_WATCH_HOURS,
         });
   // The knowledge sync runs at most once per Berlin date, claimed in the
-  // database; the startup run only fills an empty table.
+  // database. Every Notion listing and every sync runs inside this tick, so
+  // the scheduler's in-flight flag keeps them from overlapping. While no
+  // listing is applied, a tick syncs an empty table at once and lists a
+  // filled one, whatever the hour.
   // Application alerts need both the Verify read connection and the routes file.
   const alertsOff =
     env.VERIFY_DATABASE_URL === undefined ? 'no_database_url' : applicationRoutes === null ? 'no_routes_file' : null;
@@ -185,6 +185,11 @@ async function main(): Promise<void> {
       await app.bot.api.sendMessage(chatId, part, { link_preview_options: { is_disabled: true } });
     }
   };
+  // The register may name an exec group topic that gets a copy of each new alert.
+  const alertCopy =
+    register.alerts === undefined
+      ? null
+      : { chatId: register.alerts.chatId, ...(register.alerts.topicId === undefined ? {} : { topicId: register.alerts.topicId }), send: sendMail };
   const applicationTick = (): Promise<void> =>
     applicationReader === null || applicationRoutes === null
       ? Promise.resolve()
@@ -198,6 +203,7 @@ async function main(): Promise<void> {
           logger,
           baselineLimit: env.APPLICATION_BASELINE_LIMIT,
           ...(env.VERIFY_ADMIN_BASE_URL === undefined ? {} : { adminBaseUrl: env.VERIFY_ADMIN_BASE_URL }),
+          ...(alertCopy === null ? {} : { copy: alertCopy }),
         });
   const knowledgeTick = (): Promise<boolean> =>
     notion === null
@@ -215,13 +221,9 @@ async function main(): Promise<void> {
   // belongs to a crash and is deleted; `failed` and `finished` stay.
   await store.releaseInterruptedJobRuns();
   if (notion !== null) {
-    // The index comes from the table. An empty table is filled by one sync in
-    // the background, which reloads the index itself, so a slow first sync
-    // never delays the bot.
+    // The index comes from the table; members see no page until the first
+    // knowledge tick applies a listing (its own or its sync's).
     knowledgeIndex.load(await store.listKnowledgePages());
-    runKnowledgeStartup({ store, notion, clock: systemClock, logger, index: knowledgeIndex }).catch((error: unknown) =>
-      logError(logger, error, 'knowledge_startup_failed'),
-    );
   }
   // Nothing runs yet, so every action still marked running was cut off by the last stop.
   await app.recover();
@@ -235,7 +237,7 @@ async function main(): Promise<void> {
   // interval ticks, so a restart still fills a missed brief or slot and a
   // slow run makes the next interval tick a no-op.
   const stopBrief =
-    briefTelegramId === undefined
+    briefRecipients.length === 0
       ? (): void => {}
       : scheduleEvery(logger, 'brief', BRIEF_INTERVAL_MS, briefTick, { runNow: true });
   const stopMail =
@@ -261,6 +263,14 @@ async function main(): Promise<void> {
     app.reminders === null
       ? (): void => {}
       : scheduleEvery(logger, 'reminder_poll', REMINDER_POLL_MS, () => app.reminders!.poll(), { runNow: true });
+  if (register.on) {
+    logger.info(
+      { event: 'access_register_on', groups: register.groups.length, exec: register.exec.length, members: register.members !== null },
+      'access register on',
+    );
+  } else {
+    logger.info({ event: 'access_register_off' }, 'access register off: people.json and Superheroes only');
+  }
   if (app.reminders === null) logger.info({ event: 'reminders_off' }, 'reminders off: no config/departments.json');
   if (alertsOff !== null) logger.info({ event: 'application_alerts_off', reason: alertsOff }, 'application alerts off');
   else logger.info({ event: 'application_alerts_on', routes: applicationRoutes?.length ?? 0 }, 'application alerts on');

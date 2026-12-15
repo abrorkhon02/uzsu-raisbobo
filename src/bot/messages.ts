@@ -1,14 +1,18 @@
 import { Composer } from 'grammy';
 import type { Message, MessageEntity, UserFromGetMe } from 'grammy/types';
 import type { Access } from '../access';
+import { accessSummary } from '../accessRegister';
 import type { Assistant } from '../assistant';
 import type { BriefProvider } from '../brief/types';
+import { berlinDate, type Clock } from '../clock';
 import { line } from '../copy';
 import { logError, type Logger } from '../logger';
-import type { Person } from '../people';
+import type { People, Person } from '../people';
 import { placementOptions, type Placement } from '../services/actions';
+import type { Store } from '../store/types';
 import { splitMessage, type Pick } from '../text';
 import type { KeyedLock } from '../keyedLock';
+import type { GroupAnswers } from './answers';
 import type { BotContext } from './context';
 
 export interface MessageHandlerOptions {
@@ -21,16 +25,20 @@ export interface MessageHandlerOptions {
   background: (work: () => Promise<void>) => void;
   /** Builds the morning brief on demand. */
   brief?: BriefProvider;
-  /** The Telegram id allowed to ask for the brief with /brief. */
-  briefTelegramId?: number;
+  /** The register's brief recipients: the Telegram ids allowed to ask for the brief with /brief. */
+  briefRecipients: readonly number[];
+  /** Names the execs in the /access summary. */
+  people: People;
+  /** Counts today's members for the /access summary. */
+  store: { countMemberUsersOn: Store['countMemberUsersOn'] };
+  clock: Clock;
+  /** Records every answer sent in a group, so the door can tell a reply to an answer from a reply to its own messages. */
+  answers?: GroupAnswers;
 }
 
-/** The text of a message meant for the bot, with the bot's own mention removed; null when it is not meant for the bot. */
-export function addressedText(message: Message, me: UserFromGetMe, isPrivate: boolean): string | null {
-  const text = message.text;
-  if (typeof text !== 'string') return null;
+/** The bot's own mentions in a text: whether there is one, and the handles to cut from the text. */
+function botMentions(text: string, entities: readonly MessageEntity[], me: UserFromGetMe): { mentioned: boolean; cuts: { offset: number; length: number }[] } {
   const handle = `@${me.username}`.toLowerCase();
-  const entities: MessageEntity[] = message.entities ?? [];
   const cuts: { offset: number; length: number }[] = [];
   let mentioned = false;
   for (const entity of entities) {
@@ -45,8 +53,26 @@ export function addressedText(message: Message, me: UserFromGetMe, isPrivate: bo
       cuts.push({ offset: entity.offset + entity.length - handle.length, length: handle.length });
     }
   }
+  return { mentioned, cuts };
+}
+
+/** Whether a text message mentions the bot (an @handle, a text mention or a /command@handle). */
+export function mentionsBot(message: Message, me: UserFromGetMe): boolean {
+  return typeof message.text === 'string' && botMentions(message.text, message.entities ?? [], me).mentioned;
+}
+
+/** The message the bot wrote that this one replies to; undefined for no reply, a reply to someone else, or a topic's opening message. */
+export function repliedBotMessage(message: Message, me: UserFromGetMe): Message['reply_to_message'] {
   const reply = message.reply_to_message;
-  const repliesToBot = reply !== undefined && reply.forum_topic_created === undefined && reply.from?.id === me.id;
+  return reply !== undefined && reply.forum_topic_created === undefined && reply.from?.id === me.id ? reply : undefined;
+}
+
+/** The text of a message meant for the bot, with the bot's own mention removed; null when it is not meant for the bot. */
+export function addressedText(message: Message, me: UserFromGetMe, isPrivate: boolean): string | null {
+  const text = message.text;
+  if (typeof text !== 'string') return null;
+  const { mentioned, cuts } = botMentions(text, message.entities ?? [], me);
+  const repliesToBot = repliedBotMessage(message, me) !== undefined;
   if (!isPrivate && !mentioned && !repliesToBot) return null;
   let cleaned = text;
   for (const cut of [...cuts].sort((a, b) => b.offset - a.offset)) {
@@ -76,10 +102,12 @@ function splitCommand(text: string): { command: string | null; rest: string } {
 }
 
 /**
- * Text messages for the bot. In private chats every message counts; in the
+ * Text messages for the bot. In private chats every message counts; in a
  * group only a mention of the bot or a reply to one of its messages does.
- * Access is checked before anything is sent: chat (by the group guard),
- * then the allowlist, then live group membership. Anyone else gets silence.
+ * Access is checked before anything is sent: chat (by the group guard), then
+ * the tier of the access register. An exec in a private chat or an exec group
+ * gets the full assistant; a member anywhere, and an exec in a members group,
+ * gets the member tier; anyone else gets silence.
  */
 export function messageComposer(options: MessageHandlerOptions): Composer<BotContext> {
   const composer = new Composer<BotContext>();
@@ -89,55 +117,86 @@ export function messageComposer(options: MessageHandlerOptions): Composer<BotCon
     const isPrivate = message.chat.type === 'private';
     const text = addressedText(message, ctx.me, isPrivate);
     if (text === null) return;
-    const person = await options.access.allowedPerson(message.from.id);
-    if (!person) return;
+    const group = isPrivate ? undefined : options.access.group(message.chat.id);
+    if (!isPrivate && group === undefined) return;
+    const tier = await options.access.tier(message.from.id);
+    if (tier.kind === 'none') return;
 
     const placement: Placement = {
       chatId: message.chat.id,
       ...(message.is_topic_message && message.message_thread_id !== undefined ? { threadId: message.message_thread_id } : {}),
       ...(isPrivate ? {} : { replyTo: message.message_id }),
     };
-    const key = `${placement.chatId}:${placement.threadId ?? 0}:${person.telegramId}`;
+    const key = `${placement.chatId}:${placement.threadId ?? 0}:${message.from.id}`;
     const chat = { id: message.chat.id, type: message.chat.type };
-    options.background(() => options.lock.run(key, () => handle(ctx, options, person, placement, key, text, isPrivate, chat)));
+    const turn: Turn = { ctx, options, placement, key, text, isPrivate, chat };
+    if (tier.kind === 'exec' && (isPrivate || group?.kind === 'exec')) {
+      const person = tier.person;
+      options.background(() => options.lock.run(key, () => handle(turn, person)));
+    } else {
+      const askerId = message.from.id;
+      options.background(() => options.lock.run(key, () => handleMember(turn, askerId)));
+    }
   });
   return composer;
 }
 
-async function handle(
-  ctx: BotContext,
-  options: MessageHandlerOptions,
-  person: Person,
-  placement: Placement,
-  key: string,
-  text: string,
-  isPrivate: boolean,
-  chat: { id: number; type: string },
-): Promise<void> {
+/** One addressed message and where its answer goes. */
+interface Turn {
+  ctx: BotContext;
+  options: MessageHandlerOptions;
+  placement: Placement;
+  key: string;
+  text: string;
+  isPrivate: boolean;
+  chat: { id: number; type: string };
+}
+
+/** Sends a reply in parts, checking access again before every part; null sends nothing. */
+function sender(turn: Turn, allowed: () => Promise<boolean>): (reply: string | null) => Promise<void> {
+  const { ctx, placement } = turn;
+  return async (reply) => {
+    if (reply === null) return;
+    const parts = splitMessage(reply);
+    for (const [index, part] of parts.entries()) {
+      if (!(await allowed())) return;
+      const sent = await ctx.api.sendMessage(placement.chatId, part, {
+        ...placementOptions(index === 0 ? placement : { ...placement, replyTo: undefined }),
+        link_preview_options: { is_disabled: true },
+      });
+      if (!turn.isPrivate) turn.options.answers?.add(placement.chatId, sent.message_id);
+    }
+  };
+}
+
+function typing(turn: Turn): () => Promise<void> {
+  const { ctx, placement, options } = turn;
+  return async () => {
+    await ctx.api
+      .sendChatAction(placement.chatId, 'typing', placement.threadId === undefined ? {} : { message_thread_id: placement.threadId })
+      .catch((error: unknown) => logError(options.logger, error, 'typing_failed'));
+  };
+}
+
+async function handle(turn: Turn, person: Person): Promise<void> {
+  const { options, placement, key, text, isPrivate, chat } = turn;
   // The person is checked again after waiting for the lock and before every
   // message, so access lost meanwhile ends the answer silently.
   const allowed = async (): Promise<boolean> => (await options.access.allowedPerson(person.telegramId)) !== null;
   if (!(await allowed())) return;
   const { command, rest } = splitCommand(text);
-  const send = async (reply: string | null): Promise<void> => {
-    if (reply === null) return;
-    const parts = splitMessage(reply);
-    for (const [index, part] of parts.entries()) {
-      if (!(await allowed())) return;
-      await ctx.api.sendMessage(placement.chatId, part, {
-        ...placementOptions(index === 0 ? placement : { ...placement, replyTo: undefined }),
-        link_preview_options: { is_disabled: true },
-      });
-    }
-  };
+  const send = sender(turn, allowed);
 
   if (command === 'start' && isPrivate) return send(line('start', options.pick));
+  if (command === 'access' && isPrivate && person.telegramId === options.access.register.owner) {
+    return send(accessSummary(options.access.register, options.people, await membersToday(options)));
+  }
   if (command === 'brief') {
-    // With the brief off there is no owner, so /brief says nothing at all.
-    if (options.briefTelegramId === undefined) return;
-    if (isPrivate && person.telegramId === options.briefTelegramId && options.brief) {
+    // With the brief off there is no recipient, so /brief says nothing at all.
+    if (options.briefRecipients.length === 0) return;
+    if (isPrivate && options.briefRecipients.includes(person.telegramId) && options.brief) {
       try {
-        const result = await options.brief.build();
+        const result = await options.brief.build(person.telegramId);
         await send(result.text);
         options.logger.info({ event: 'brief_sent', ...result.counts }, 'morning brief sent');
       } catch (error) {
@@ -155,12 +214,43 @@ async function handle(
     key,
     text: question,
     deep,
-    context: { asker: person, placement, chat },
-    typing: async () => {
-      await ctx.api
-        .sendChatAction(placement.chatId, 'typing', placement.threadId === undefined ? {} : { message_thread_id: placement.threadId })
-        .catch((error: unknown) => logError(options.logger, error, 'typing_failed'));
-    },
+    context: { tier: 'exec', asker: person, placement, chat },
+    typing: typing(turn),
   });
   await send(answer);
+}
+
+/**
+ * The member tier: /start and an empty mention get a fixed line without a
+ * model call or a count; /deep changes nothing; every other command is an
+ * ordinary question. The tier is checked again before every message.
+ */
+async function handleMember(turn: Turn, askerId: number): Promise<void> {
+  const { options, placement, key, text, isPrivate, chat } = turn;
+  const allowed = async (): Promise<boolean> => (await options.access.tier(askerId)).kind !== 'none';
+  if (!(await allowed())) return;
+  const { command, rest } = splitCommand(text);
+  const send = sender(turn, allowed);
+
+  if (command === 'start' && isPrivate) return send(line('memberStart', options.pick));
+  const question = command === 'deep' ? rest : text;
+  if (question.length === 0) return send(line('emptyMention', options.pick));
+
+  const answer = await options.assistant.answerMember({
+    key,
+    text: question,
+    context: { tier: 'member', askerId, placement, chat },
+    typing: typing(turn),
+  });
+  await send(answer);
+}
+
+/** How many members used RaisBobo today; null when the store cannot say. */
+async function membersToday(options: MessageHandlerOptions): Promise<number | null> {
+  try {
+    return await options.store.countMemberUsersOn(berlinDate(options.clock()));
+  } catch (error) {
+    logError(options.logger, error, 'member_count_failed');
+    return null;
+  }
 }

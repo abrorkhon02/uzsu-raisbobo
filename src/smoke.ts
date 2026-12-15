@@ -15,12 +15,13 @@ import { HttpGitHubClient } from './github/http';
 import { HttpLinearClient } from './linear/http';
 import { createLogger } from './logger';
 import { ImapMailClient } from './mail/client';
-import { loadMailboxes, mailboxPassword, MAILBOXES_PATH, type Mailbox } from './mail/config';
+import { mailboxPassword, type Mailbox } from './mail/config';
+import { costMicroUsd, tokenCounts } from './model/cost';
 import { anthropicModelClient } from './model/client';
 import { systemBlocks } from './model/prompt';
 import { HttpNotionClient } from './notion/http';
 import { toolList } from './tools/definitions';
-import { loadKnowledge, loadPeople } from './people';
+import { loadRuntimeConfig } from './runtimeConfig';
 
 // Check to run on the server after a deploy and restart:
 //
@@ -81,6 +82,8 @@ export interface AnthropicPing {
   /** Prompt-cache tokens written and read by the call. */
   cacheWriteTokens: number;
   cacheReadTokens: number;
+  /** What the call cost, in micro-USD; the smoke check records it nowhere. */
+  costMicroUsd?: number;
 }
 
 export interface SmokeDeps {
@@ -89,8 +92,8 @@ export interface SmokeDeps {
   build: (env: Env) => SmokeServices;
   /** Names of the migration directories of this release. */
   migrationsOnDisk: () => string[];
-  /** Loads config/people.json, config/knowledge.md and the mailbox map; throws a ConfigError on a problem. */
-  loadConfigFiles: () => { people: number; knowledge: boolean; mailboxes?: number | null };
+  /** Loads the config files through the loader the bot starts with; throws a ConfigError on a problem. */
+  loadConfigFiles: (env: Env) => { people: number; knowledge: boolean; mailboxes?: number | null; register?: 'on' | 'fallback' };
 }
 
 const REDACTED = '[redacted]';
@@ -257,12 +260,13 @@ export async function runSmoke(deps: SmokeDeps): Promise<CheckResult[]> {
 
   if (env) {
     try {
-      const files = deps.loadConfigFiles();
+      const files = deps.loadConfigFiles(env);
       const mail = 'mailboxes' in files ? `, mailboxes ${files.mailboxes === null ? 'off' : `${files.mailboxes ?? 0} configured`}` : '';
+      const register = files.register === undefined ? '' : `, access register ${files.register === 'on' ? 'on' : 'off (fallback)'}`;
       results.push({
         name: 'config files',
         ok: true,
-        detail: `${files.people} people listed, knowledge file ${files.knowledge ? 'present' : 'absent'}${mail}`,
+        detail: `${files.people} people listed, knowledge file ${files.knowledge ? 'present' : 'absent'}${register}${mail}`,
       });
     } catch (error) {
       results.push({ name: 'config files', ok: false, detail: describeError(error, secrets) });
@@ -376,6 +380,14 @@ export async function runSmoke(deps: SmokeDeps): Promise<CheckResult[]> {
       info: true,
       detail: `cache write ${cacheWriteTokens} tokens, cache read ${cacheReadTokens} tokens`,
     });
+    if (answered.ping.costMicroUsd !== undefined) {
+      results.push({
+        name: 'anthropic smoke cost',
+        ok: true,
+        info: true,
+        detail: `${answered.ping.costMicroUsd} micro-USD, not recorded in the spend pools; it counts against the Anthropic workspace limit`,
+      });
+    }
   }
   return results;
 }
@@ -396,13 +408,17 @@ async function main(): Promise<void> {
         const githubToken = env.GITHUB_TOKEN;
         const githubRepo = env.GITHUB_REPOS?.[0];
         const notionToken = env.NOTION_TOKEN;
-        // An invalid map is reported by the config files check; the login
-        // checks are simply absent here.
+        // An invalid config is reported by the config files check; the
+        // knowledge and login checks are simply absent here.
         let mailboxMap: Mailbox[] = [];
+        let knowledge: string | null = null;
         try {
-          mailboxMap = loadMailboxes(MAILBOXES_PATH, { people: loadPeople(), env: process.env }) ?? [];
+          const config = loadRuntimeConfig(env, process.env);
+          mailboxMap = config.mailboxes ?? [];
+          knowledge = config.knowledge;
         } catch {
           mailboxMap = [];
+          knowledge = null;
         }
         return {
           telegram: new Api(env.BOT_TOKEN),
@@ -421,7 +437,7 @@ async function main(): Promise<void> {
             const message = await anthropicModelClient(env.ANTHROPIC_API_KEY).createMessage(
               smokeRequest(
                 env.MODEL_DEFAULT,
-                loadKnowledge(),
+                knowledge,
                 env.NOTION_TOKEN !== undefined,
                 mailboxMap.map((mailbox) => mailbox.label),
               ),
@@ -430,6 +446,8 @@ async function main(): Promise<void> {
               model: message.model,
               cacheWriteTokens: message.usage.cache_creation_input_tokens ?? 0,
               cacheReadTokens: message.usage.cache_read_input_tokens ?? 0,
+              // Priced with the configured model, as the bot's own calls are; message.model is for display.
+              costMicroUsd: costMicroUsd(env.MODEL_DEFAULT, tokenCounts(message.usage)),
             };
           },
           ...(githubToken !== undefined && githubRepo !== undefined
@@ -462,10 +480,14 @@ async function main(): Promise<void> {
         };
       },
       migrationsOnDisk: () => listMigrationDirs(resolve(process.cwd(), 'prisma/migrations')),
-      loadConfigFiles: () => {
-        const people = loadPeople();
-        const mailboxes = loadMailboxes(MAILBOXES_PATH, { people, env: process.env });
-        return { people: people.all.length, knowledge: loadKnowledge() !== null, mailboxes: mailboxes?.length ?? null };
+      loadConfigFiles: (env) => {
+        const config = loadRuntimeConfig(env, process.env);
+        return {
+          people: config.people.all.length,
+          knowledge: config.knowledge !== null,
+          mailboxes: config.mailboxes?.length ?? null,
+          register: config.accessRegister === null ? 'fallback' : 'on',
+        };
       },
     });
   } finally {

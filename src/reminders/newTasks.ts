@@ -14,7 +14,7 @@ import { isOpen, listAssigned, snapshotOf } from './issues';
 import { reminderKeyboard } from './keyboards';
 import { endExpiredPause, isPaused, mentionOf } from './pauses';
 import { pingPrivately } from './pings';
-import type { Member } from './members';
+import type { ExecGate, Member } from './members';
 import { loadRoster } from './roster';
 
 export interface NewTaskServiceOptions {
@@ -29,6 +29,8 @@ export interface NewTaskServiceOptions {
   departments: DepartmentsConfig;
   /** Keeps track of the messages posted, so that old ones are removed. */
   honks: HonkService;
+  /** With the access register: only execs in the reminders group are read from Linear and posted, and the private ping goes only to an exec right now. */
+  execGate?: ExecGate;
 }
 
 /** What one poll did, in counts only. */
@@ -38,9 +40,11 @@ export interface NewTaskSummary {
   noDepartment: number;
   /** People left out because they paused their reminders. */
   paused: number;
+  /** People left out because the access register denies them as an exec in the reminders group; a failed lookup counts under failures. */
+  withheld: number;
   /** Private pings sent after a group post. */
   pinged: number;
-  /** Announcements whose private ping was refused or failed, for example because the person never pressed Start. */
+  /** Announcements whose private ping was refused, failed or withheld by the access register, for example because the person never pressed Start. */
   noPing: number;
   /** People whose existing issues were recorded silently. */
   seeded: number;
@@ -76,9 +80,11 @@ export class NewTaskService {
     const { store, people, logger, clock, departments } = this.options;
     const now = clock();
     const quiet = isQuietHour(now);
-    const summary: NewTaskSummary = { people: 0, noDepartment: 0, paused: 0, pinged: 0, noPing: 0, seeded: 0, unresolved: 0, announced: 0, held: 0, failures: 0 };
-    const roster = await loadRoster({ store, people, logger });
+    const summary: NewTaskSummary = { people: 0, noDepartment: 0, paused: 0, withheld: 0, pinged: 0, noPing: 0, seeded: 0, unresolved: 0, announced: 0, held: 0, failures: 0 };
+    const execGate = this.options.execGate;
+    const roster = await loadRoster({ store, people, logger, ...(execGate ? { gate: { execGate, chatId: departments.chatId } } : {}) });
     summary.failures += roster.failures;
+    summary.withheld += roster.withheld;
     for (const member of roster.members) {
       const department = departmentOf(departments, member.entry.linearEmail);
       if (!department) {
@@ -187,13 +193,13 @@ export class NewTaskService {
       });
       // Group messages are silent; the person is pinged privately. Whatever happens to the ping, the announcement stands.
       const ping = await pingPrivately(
-        { api, logger, store, now: this.options.clock() },
+        { api, logger, store, now: this.options.clock(), ...(this.options.execGate ? { execGate: this.options.execGate } : {}) },
         entry,
         { kind: 'new task', departmentName: department.name, issue: snapshot },
         { chatId, topicId: department.topicId, messageId: sent.message_id },
       );
       if (ping === 'sent') summary.pinged += 1;
-      if (ping === 'failed') summary.noPing += 1;
+      if (ping !== 'sent') summary.noPing += 1;
     } catch (error) {
       logError(logger, error, 'new_task_send_failed');
       // A bot that was removed from the group (403) is not asked again every five minutes; any other failure is retried at the next poll.

@@ -72,9 +72,8 @@ describe('reading the mail counts', () => {
     ]);
     const section = await readMail({
       access: access([IT, HR]),
-      recipientId: 7001,
       clientFor: (mailbox) => clients.get(mailbox.label)!,
-    });
+    }, 7001);
 
     expect(section).toEqual({ mailboxes: [{ label: 'IT', unread: { unread: 3, waiting: 1 } }] });
     expect(clients.get('IT')!.unreadCalls).toEqual([{ sinceDays: MAIL_BRIEF_DAYS, waitingHours: MAIL_BRIEF_WAITING_HOURS }]);
@@ -88,9 +87,8 @@ describe('reading the mail counts', () => {
     ]);
     const section = await readMail({
       access: access([IT, { ...HR, readers: [7001] }]),
-      recipientId: 7001,
       clientFor: (mailbox) => clients.get(mailbox.label)!,
-    });
+    }, 7001);
 
     expect(section).toEqual({
       mailboxes: [
@@ -104,16 +102,15 @@ describe('reading the mail counts', () => {
     const client = new FakeMailClient();
     const section = await readMail({
       access: access([IT], []),
-      recipientId: 7001,
       clientFor: () => client,
-    });
+    }, 7001);
 
     expect(section).toBeNull();
     expect(client.unreadCalls).toEqual([]);
   });
 
   it('returns no section when no mailbox names the recipient', async () => {
-    const section = await readMail({ access: access([IT]), recipientId: 7002, clientFor: () => new FakeMailClient() });
+    const section = await readMail({ access: access([IT]), clientFor: () => new FakeMailClient() }, 7002);
     expect(section).toBeNull();
   });
 });

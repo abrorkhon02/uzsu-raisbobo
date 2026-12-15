@@ -1,8 +1,12 @@
 import { Writable } from 'node:stream';
+import type { Api } from 'grammy';
 import { describe, expect, it } from 'vitest';
-import { runBriefTick } from '../../src/brief/schedule';
+import { Access, type AccessStatus } from '../../src/access';
+import { fallbackRegister } from '../../src/accessRegister';
+import { createBriefTick, runBriefTick } from '../../src/brief/schedule';
 import type { BriefResult } from '../../src/brief/types';
 import { createLogger } from '../../src/logger';
+import { parsePeople } from '../../src/people';
 import { MemoryStore } from '../helpers/memoryStore';
 
 const logger = createLogger('silent');
@@ -22,11 +26,12 @@ function setup(start: Date) {
       clock: () => state.now,
       logger,
       hour: 8,
+      recipients: [7001],
       build: () => {
         state.builds += 1;
         return Promise.resolve(RESULT);
       },
-      send: (text) => {
+      send: (_recipientId, text) => {
         if (state.failNextSend) {
           state.failNextSend = false;
           return Promise.reject(new Error('send failed'));
@@ -53,7 +58,7 @@ describe('the daily brief job', () => {
 
     expect(await tick()).toBe(true);
     expect(sent).toEqual(['brief']);
-    expect(store.jobRuns.has('brief:2026-11-08')).toBe(true);
+    expect(store.jobRuns.has('brief:2026-11-08:7001')).toBe(true);
 
     state.now = new Date('2026-11-08T15:00:00.000Z');
     expect(await tick()).toBe(false);
@@ -66,11 +71,11 @@ describe('the daily brief job', () => {
     state.failNextSend = true;
     expect(await tick()).toBe(false);
     expect(sent).toEqual([]);
-    expect(store.jobRuns.get('brief:2026-11-08')?.status).toBe('failed');
+    expect(store.jobRuns.get('brief:2026-11-08:7001')?.status).toBe('failed');
 
     expect(await tick()).toBe(true);
     expect(sent).toEqual(['brief']);
-    expect(store.jobRuns.get('brief:2026-11-08')?.status).toBe('finished');
+    expect(store.jobRuns.get('brief:2026-11-08:7001')?.status).toBe('finished');
   });
 
   it('never sends twice when the send succeeds and recording it throws', async () => {
@@ -98,8 +103,9 @@ describe('the daily brief job', () => {
         clock: () => now,
         logger,
         hour: 8,
+        recipients: [7001],
         build: () => Promise.resolve(RESULT),
-        send: (text) => {
+        send: (_recipientId, text) => {
           sent.push(text);
           return Promise.resolve();
         },
@@ -107,13 +113,13 @@ describe('the daily brief job', () => {
 
     expect(await tickAt(new Date('2026-11-08T07:00:00.000Z'))).toBe(true);
     expect(sent).toEqual(['brief']);
-    expect(store.jobRuns.get('brief:2026-11-08')?.status).toBe('running');
+    expect(store.jobRuns.get('brief:2026-11-08:7001')?.status).toBe('running');
     expect(logs.join('')).toContain('brief_finish_failed');
 
     finishFails = false;
     expect(await tickAt(new Date('2026-11-08T07:05:00.000Z'))).toBe(false);
     expect(sent).toEqual(['brief']);
-    expect(store.jobRuns.get('brief:2026-11-08')?.status).toBe('running');
+    expect(store.jobRuns.get('brief:2026-11-08:7001')?.status).toBe('running');
   });
 
   it('sends again on a new Berlin day', async () => {
@@ -123,5 +129,194 @@ describe('the daily brief job', () => {
     state.now = new Date('2026-11-09T07:00:01.000Z');
     expect(await tick()).toBe(true);
     expect(sent).toEqual(['brief', 'brief']);
+  });
+  it('sends only to recipients the exec rule allows, and asks again on the next tick', async () => {
+    const store = new MemoryStore();
+    const sent: number[] = [];
+    const statuses = new Map<number, AccessStatus>([
+      [7001, 'allowed'],
+      [7002, 'denied'],
+      [7003, 'unknown'],
+    ]);
+    const asked: number[] = [];
+    const tick = (): Promise<boolean> =>
+      runBriefTick({
+        store,
+        clock: () => new Date('2026-11-08T07:00:00.000Z'),
+        logger,
+        hour: 8,
+        recipients: [7001, 7002, 7003],
+        build: () => Promise.resolve(RESULT),
+        send: (recipientId) => {
+          sent.push(recipientId);
+          return Promise.resolve();
+        },
+        allowed: (recipientId) => {
+          asked.push(recipientId);
+          return Promise.resolve(statuses.get(recipientId) ?? 'denied');
+        },
+      });
+
+    expect(await tick()).toBe(true);
+    expect(sent).toEqual([7001]);
+    expect(store.jobRuns.get('brief:2026-11-08:7001')?.status).toBe('finished');
+    expect(store.jobRuns.get('brief:2026-11-08:7002')?.status).toBe('failed');
+    expect(store.jobRuns.get('brief:2026-11-08:7003')?.status).toBe('failed');
+
+    statuses.set(7003, 'allowed');
+    asked.length = 0;
+    expect(await tick()).toBe(true);
+    expect(asked).toEqual([7002, 7003, 7003]);
+    expect(sent).toEqual([7001, 7003]);
+    expect(store.jobRuns.get('brief:2026-11-08:7002')?.status).toBe('failed');
+  });
+
+  it('asks the exec rule again just before the send: a recipient removed during the build gets nothing and the claim fails', async () => {
+    const store = new MemoryStore();
+    const sent: number[] = [];
+    const answers: AccessStatus[] = ['allowed', 'denied'];
+    let built = 0;
+
+    const any = await runBriefTick({
+      store,
+      clock: () => new Date('2026-11-08T07:00:00.000Z'),
+      logger,
+      hour: 8,
+      recipients: [7001],
+      build: () => {
+        built += 1;
+        return Promise.resolve(RESULT);
+      },
+      send: (recipientId) => {
+        sent.push(recipientId);
+        return Promise.resolve();
+      },
+      allowed: () => Promise.resolve(answers.shift() ?? 'denied'),
+    });
+
+    expect(any).toBe(false);
+    expect(built).toBe(1);
+    expect(sent).toEqual([]);
+    expect(answers).toEqual([]);
+    expect(store.jobRuns.get('brief:2026-11-08:7001')?.status).toBe('failed');
+  });
+
+  it('sends nobody a brief on a day whose legacy single-claim brief already finished', async () => {
+    const { store, state, sent, tick } = setup(new Date('2026-11-08T07:00:00.000Z'));
+    store.jobRuns.set('brief:2026-11-08', { status: 'finished', claimedAt: state.now, finishedAt: state.now });
+
+    expect(await tick()).toBe(false);
+    expect(sent).toEqual([]);
+    expect(state.builds).toBe(0);
+    expect(store.jobRuns.has('brief:2026-11-08:7001')).toBe(false);
+
+    state.now = new Date('2026-11-09T07:00:00.000Z');
+    expect(await tick()).toBe(true);
+    expect(sent).toEqual(['brief']);
+  });
+
+  it('sends normally when the legacy brief of the day did not finish', async () => {
+    const { store, state, sent, tick } = setup(new Date('2026-11-08T07:00:00.000Z'));
+    store.jobRuns.set('brief:2026-11-08', { status: 'failed', claimedAt: state.now, finishedAt: null });
+
+    expect(await tick()).toBe(true);
+    expect(sent).toEqual(['brief']);
+  });
+
+  it('sends nothing and claims nothing when the legacy row cannot be read, then retries', async () => {
+    const { store, sent, tick } = setup(new Date('2026-11-08T07:00:00.000Z'));
+    const read = store.jobRunStatus.bind(store);
+    let readFails = true;
+    store.jobRunStatus = async (key: string) => {
+      if (readFails) throw new Error('database down');
+      return read(key);
+    };
+
+    expect(await tick()).toBe(false);
+    expect(sent).toEqual([]);
+    expect(store.jobRuns.size).toBe(0);
+
+    readFails = false;
+    expect(await tick()).toBe(true);
+    expect(sent).toEqual(['brief']);
+  });
+});
+
+describe('the brief job as main.ts schedules it', () => {
+  function scheduled(on: boolean, status: AccessStatus) {
+    const store = new MemoryStore();
+    const sent: number[] = [];
+    const tick = createBriefTick({
+      store,
+      clock: () => new Date('2026-11-08T07:00:00.000Z'),
+      logger,
+      hour: 8,
+      recipients: [7001],
+      build: () => Promise.resolve(RESULT),
+      send: (recipientId) => {
+        sent.push(recipientId);
+        return Promise.resolve();
+      },
+      register: { on },
+      access: { status: () => Promise.resolve(status) },
+    });
+    return { store, sent, tick };
+  }
+
+  it('with the register, withholds the brief from a recipient the exec rule denies', async () => {
+    const { store, sent, tick } = scheduled(true, 'denied');
+
+    expect(await tick()).toBe(false);
+    expect(sent).toEqual([]);
+    expect(store.jobRuns.get('brief:2026-11-08:7001')?.status).toBe('failed');
+  });
+
+  it('with the register, sends to a recipient the exec rule allows', async () => {
+    const { sent, tick } = scheduled(true, 'allowed');
+
+    expect(await tick()).toBe(true);
+    expect(sent).toEqual([7001]);
+  });
+
+  it('with the register, asks Telegram afresh before the send: a recipient who left during the build gets nothing, though the cached answer said member', async () => {
+    const people = parsePeople(JSON.stringify([{ name: 'Amina', telegramId: 7001, linearEmail: 'amina@uzsu.example' }]));
+    const answers = ['member', 'left'];
+    const lookups: number[] = [];
+    const api = {
+      getChatMember: (_chatId: number, userId: number) => {
+        lookups.push(userId);
+        return Promise.resolve({ status: answers.shift() ?? 'left' });
+      },
+    } as unknown as Api;
+    const clock = () => new Date('2026-11-08T07:00:00.000Z');
+    const access = new Access({ api, people, register: { ...fallbackRegister({ people, groupChatId: -1001234567890 }), on: true }, clock, logger });
+    const store = new MemoryStore();
+    const sent: number[] = [];
+    const tick = createBriefTick({
+      store,
+      clock,
+      logger,
+      hour: 8,
+      recipients: [7001],
+      build: () => Promise.resolve(RESULT),
+      send: (recipientId) => {
+        sent.push(recipientId);
+        return Promise.resolve();
+      },
+      register: { on: true },
+      access,
+    });
+
+    expect(await tick()).toBe(false);
+    expect(lookups).toEqual([7001, 7001]);
+    expect(sent).toEqual([]);
+    expect(store.jobRuns.get('brief:2026-11-08:7001')?.status).toBe('failed');
+  });
+
+  it('without the register, sends to the brief list without asking the exec rule', async () => {
+    const { sent, tick } = scheduled(false, 'denied');
+
+    expect(await tick()).toBe(true);
+    expect(sent).toEqual([7001]);
   });
 });

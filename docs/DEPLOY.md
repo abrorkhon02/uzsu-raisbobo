@@ -46,7 +46,7 @@ The role owns its database and nothing else. The database holds no message conte
 
 ### Anthropic workspace
 
-Use a dedicated Anthropic Console workspace for RaisBobo with a monthly spend limit slightly above `MONTHLY_BUDGET_USD`. The bot stops calling the model once its own stored cost for the Berlin calendar month reaches the budget; the workspace limit is the hard backstop behind it. Create the API key in that workspace.
+Use a dedicated Anthropic Console workspace for RaisBobo with a monthly spend limit of USD 80 or lower. USD 80 is the sum of the two pool maxima the bot accepts (`MONTHLY_BUDGET_USD` at most 50 plus `MEMBER_MONTHLY_BUDGET_USD` at most 30), so the provider limit is the backstop behind the pools, never above them. The bot makes a call for a pool only when the call's maximum possible cost, together with the cost reserved for calls in flight, the usage not yet stored and the stored cost of the Berlin calendar month, fits under that pool's budget. Create the API key in that workspace.
 
 ### Linear user
 
@@ -78,10 +78,11 @@ Set in `.env`:
 - `LINEAR_API_KEY`: the key of the RaisBobo Linear user in a single workspace (label `MAIN`), or `LINEAR_API_KEY_<LABEL>` per workspace, with LABEL 1 to 20 characters of `A-Z`, `0-9` and `_`. At least one key is required; `LINEAR_API_KEY` and `LINEAR_API_KEY_MAIN` together stop the start.
 - `DATABASE_URL`: `postgresql://raisbobo:<generated password>@127.0.0.1:5432/raisbobo?schema=public`
 - `GROUP_CHAT_ID`: the chat id of the Superheroes group (section 5).
-- `MONTHLY_BUDGET_USD`: optional, default `32` (about 30 EUR).
+- `MONTHLY_BUDGET_USD`: the exec pool in USD a month (exec answers, the morning brief, mail summaries and every other model call), optional, default `50`. A host that sets `32` from an earlier release keeps that value until it is changed: set `MONTHLY_BUDGET_USD=50` on such hosts when upgrading.
+- `MEMBER_MONTHLY_BUDGET_USD`: the member pool in USD a month (member answers only), optional, default `30`.
 - `MODEL_DEFAULT`, `MODEL_STRONG`: optional, defaults `claude-haiku-5-5` and `claude-sonnet-5-5`. Only ids of the price table in `src/model/cost.ts` are accepted; another id stops the start, because its cost could not be counted.
 - `LOG_LEVEL`: `info`.
-- `BRIEF_TELEGRAM_ID`: the Telegram user id that receives the morning brief and may ask for it with `/brief`. Optional; unset turns the brief off.
+- `BRIEF_TELEGRAM_ID`: fallback only, for a server without `config/access.json`: the Telegram user id that receives the morning brief and may ask for it with `/brief`. Optional; unset turns the brief off. With `config/access.json` present the start is refused while this is set: remove it and list the recipients in the register's `brief` field (section "Access register").
 - `BRIEF_HOUR`: optional, the Berlin hour (0 to 23) at or after which the brief goes out; default `8`.
 - `NOTION_TOKEN`: optional, the token of the read-only Notion integration (section "Notion integration"). Unset turns the nightly sync and the two knowledge tools off.
 - `NOTION_SYNC_HOUR`: optional, the Berlin hour (0 to 23) at or after which the daily knowledge sync runs; default `3`.
@@ -95,7 +96,7 @@ Leave `DEBUG` unset: the bot refuses to start when it is set, because the debug 
 
 ### People and fact sheet
 
-`config/people.json` lists who may talk to RaisBobo; `config/knowledge.md` is an optional short UzSU fact sheet appended to the system prompt. Both are server-only: they are gitignored, excluded from the release `rsync`, and edited in place on the server. The committed `config/people.example.json` and `config/knowledge.example.md` show the format.
+`config/people.json` lists who may talk to RaisBobo; `config/knowledge.md` is an optional short UzSU fact sheet appended to the system prompt. `config/knowledge.members.md` is the optional fact sheet of the member tier (at most 20,000 characters); members never see `config/knowledge.md`. All three are server-only: they are gitignored, excluded from the release `rsync`, and edited in place on the server. The committed `config/people.example.json` and `config/knowledge.example.md` show the format.
 
 ```sh
 sudo -u raisbobo -i
@@ -105,7 +106,47 @@ chmod 600 config/people.json
 # edit: one entry per person, with name, telegramId (number), optional telegramUsername, linearEmail
 ```
 
-A person is allowed only while they are also a member of the Superheroes group. Restart the bot after editing either file (`pm2 restart uzsu-raisbobo`); a broken `people.json` stops the start with a message that names the rule, never a value.
+Without `config/access.json` a person is allowed only while they are also a member of the Superheroes group; with it, the register decides (next section). Restart the bot after editing either file (`pm2 restart uzsu-raisbobo`); a broken `people.json` stops the start with a message that names the rule, never a value.
+
+### Access register
+
+`config/access.json` decides who RaisBobo serves: the executives, the groups by country and kind, the brief recipients, the mailbox readers, the application alert copy target, the owner of `/access` and the limits of the member tier. It is server-only: gitignored, excluded from the release `rsync`, edited in place. The committed `config/access.example.json` shows the format; every id in it is a placeholder.
+
+```sh
+sudo -u raisbobo -i
+cd ~/app
+cp config/access.example.json config/access.json
+chmod 600 config/access.json
+# edit: real chat ids and Telegram ids
+```
+
+Fields:
+
+- `groups`: every UzSU chat RaisBobo works in, each `{ key, chatId, country, kind }` with `country` `DE` or `UK` and `kind` `exec` or `members`. `GROUP_CHAT_ID` (Superheroes) must be listed as a `DE` `exec` group. Mail topics, reminders and boards still post only to `GROUP_CHAT_ID`; other exec groups only widen who may talk to RaisBobo.
+- `exec`: Telegram ids of the executives; each must be in `config/people.json`.
+- `brief`: Telegram ids that receive the morning brief; each must be an exec.
+- `mail`: `{ "<LABEL>": [telegramIds] }`, the readers of each mailbox; each must be an exec.
+- `alerts`: `{ chatKey, topicId }`, an exec group by key and an optional topic (greater than 1) that gets a copy of each new application alert.
+- `owner`: the Telegram id that may run `/access` in private chat; must be an exec.
+- `members`: `{ dailyRequests, maxAnswerTokens }`, defaults 20 (1 to 20) and 400 (100 to 400). Members are everyone in a configured group who is not an exec; they get short Haiku answers from `config/knowledge.members.md` and the Notion pages published to the web.
+
+An invalid file stops the start with one message that names every field and rule that failed, never a value. Startup logs `access_register_on` (or `access_register_off` when the file is absent, which keeps the behaviour from before the register: `people.json` plus the Superheroes group, the member tier off).
+
+Telegram setup for the register: the bot must be an administrator in every configured group, because the membership checks (`getChatMember`) run against each of them and Telegram guarantees `getChatMember` answers about other people only to administrators. It has real rights only in the Superheroes group (pin and delete messages, see the group section); in every other configured group, the group of the alert copy topic included, turn every right off. The one exception is the members chat shared with the door (see the door section), where only "Delete messages" stays on. After adding the bot to a members group, send a test message from a known member and from a stranger and confirm the member is answered and the stranger is not. A lookup that fails denies, so an unanswerable group shows up as silence for its members. A group that is not listed makes the bot leave.
+
+Upgrade from `people.json` plus `BRIEF_TELEGRAM_ID` plus mailbox readers:
+
+1. Copy the example and fill `groups` (at least Superheroes with `GROUP_CHAT_ID`), `exec` (everyone who is in `people.json` today and should stay an exec), `owner` and `members`.
+2. Move the brief: put the id from `BRIEF_TELEGRAM_ID` into `brief`, then delete the `BRIEF_TELEGRAM_ID` line from `.env`. The start is refused while both exist.
+3. Move the readers: for each mailbox in `config/mailboxes.json`, copy its `readers` into `mail` under the same label and delete `readers` from the mailbox entry (`config/mailboxes.example.json` shows the register format, without `readers`; `config/mailboxes.fallback.example.json` shows the format without the register, with `readers`). A mailbox that keeps `readers`, a mailbox missing from `mail` and a label in `mail` that names no mailbox each stop the start.
+4. Application alert team leads in `config/application-routes.json` must all be execs in the register.
+5. Optional: write `config/knowledge.members.md`, the fact sheet of the member tier (at most 20,000 characters; the exec sheet `config/knowledge.md` is never shown to members). Without it members are answered from the Notion pages published to the web only.
+6. Set the Anthropic workspace spend limit to USD 80 or lower, the backstop behind the two pools.
+7. Check the limits before the start: `MONTHLY_BUDGET_USD` at most 50, `MEMBER_MONTHLY_BUDGET_USD` at most 30, and in the register `dailyRequests` 1 to 20 and `maxAnswerTokens` 100 to 400. A value above its maximum stops the start.
+8. Deploy the release (section 2). Run `npx prisma migrate deploy` before the start: migration `20261215140000_knowledge_page_public` adds `public_url`, a nullable link, to `knowledge_pages`. Members see nothing until the next sync reads it; the next daily sync (from `NOTION_SYNC_HOUR`) does.
+9. Restart, check the log for `access_register_on`, run `/access` as the owner in private chat and run the smoke check.
+
+To go back, delete `config/access.json`, restore `BRIEF_TELEGRAM_ID` and the mailbox `readers`, and restart.
 
 ### Reminders, notices and boards (the Deadline Goose takeover)
 
@@ -124,6 +165,7 @@ chmod 600 config/departments.json
 - Optional variables in `.env`: `DONE_STATE_NAME` (default `In Review`: the Linear state that the Done button moves a task to, matched by name ignoring case, and the board's "In review" section) and `REMINDER_HOUR` (Berlin hour of the daily run, default 9).
 - Linear is read as the union of every configured workspace, by each person's Linear email. Each Linear key must belong to a user with edit-issue and comment rights in every team that gets reminders. Done uses the state of the issue's own team, so every team needs a state named like `DONE_STATE_NAME`, otherwise the press answers with an alert and changes nothing.
 - Rights of the bot in the Superheroes group: administrator with **pin messages** and **delete messages** (the pin of the boards, the deletion of handled, replaced and closed messages, the removal of commands and of short answers). Without the pin right every board poll retries the pin and logs it; without the delete right Telegram refuses and the messages are cut to one line instead.
+- With the access register, reminders and new-task notices run only for people who are execs in the reminders group; anyone else is skipped.
 - People who want the private ping with sound press Start in a private chat with the bot once. Without it Telegram refuses the ping (403); the group post is unaffected.
 
 **Cutover, in this order, never both at once.**
@@ -149,12 +191,12 @@ Rollback: `pm2 stop uzsu-raisbobo`, then start the Goose again. RaisBobo's remin
 
 ### Mailboxes
 
-Mail is read-only and off until `config/mailboxes.json` exists. The file is server-only: gitignored, excluded from the release `rsync`, and edited in place. The committed `config/mailboxes.example.json` shows the format.
+Mail is read-only and off until `config/mailboxes.json` exists. The file is server-only: gitignored, excluded from the release `rsync`, and edited in place. Two committed files show the format: `config/mailboxes.example.json` for a server with `config/access.json` (no `readers`; the readers come from the register) and `config/mailboxes.fallback.example.json` for a server without it (`readers` on every mailbox).
 
 ```sh
 sudo -u raisbobo -i
 cd ~/app
-cp config/mailboxes.example.json config/mailboxes.json
+cp config/mailboxes.example.json config/mailboxes.json   # or config/mailboxes.fallback.example.json without the register
 chmod 600 config/mailboxes.json
 # edit: one entry per mailbox
 ```
@@ -164,13 +206,13 @@ Each entry names:
 - `label`: 1 to 20 characters of `A-Z`, `0-9` and `_`, unique across the file.
 - `address`: the mailbox address.
 - `imap`: `host`, `port` (usually 993), `user` (usually the full address) and `passwordEnv`, the name of the `.env` variable holding the password (`MAIL_PASSWORD_<LABEL>`). The connection always uses TLS.
-- `readers`: Telegram ids of the people who may read this mailbox; each must also be in `config/people.json`.
+- `readers`: Telegram ids of the people who may read this mailbox; each must also be in `config/people.json`. Set only without `config/access.json` (the fallback example); with the register the readers come from its `mail` field and this key is refused.
 - `confidential`: `true` keeps the mailbox out of the Superheroes group entirely; default `true`, so a mailbox is private unless the file says otherwise.
 - `groupTopicId`: optional forum topic (greater than 1; topic 1 is General) of the Superheroes group that also receives the summary of a mailbox marked `"confidential": false`. Not allowed on a confidential mailbox.
 
-Set each password in `.env` under the name its `passwordEnv` gives, for example `MAIL_PASSWORD_IT`. Use the mailbox's own IMAP credentials; the bot opens `INBOX` read-only and has no code path that stores, flags, moves, copies, deletes or appends a message. Restart the bot after editing either file (`pm2 restart uzsu-raisbobo`). A malformed map, a reader missing from `people.json` or an unset password variable stops the start with the mailbox label and the rule, never a value.
+Set each password in `.env` under the name its `passwordEnv` gives, for example `MAIL_PASSWORD_IT`. Use the mailbox's own IMAP credentials; the bot opens `INBOX` read-only and has no code path that stores, flags, moves, copies, deletes or appends a message. Restart the bot after editing either file (`pm2 restart uzsu-raisbobo`). A malformed map, a reader missing from `people.json` (or, with the register, not an exec) or an unset password variable stops the start with the mailbox label and the rule, never a value.
 
-With mail configured, the bot reads each mailbox twice a day (`MAIL_WATCH_HOURS`, default 07:00 and 18:00 Berlin), summarises new mail privately to the readers, posts a non-confidential mailbox's summary to its group topic, and adds a MAIL section to the morning brief for the mailboxes the access rule returns for `BRIEF_TELEGRAM_ID`. A mailbox with no eligible reader and no group topic is skipped: envelopes are listed and the cursor moves, but no body is fetched and no model call is made. First run after a new mailbox is added reads the last 24 hours.
+With mail configured, the bot reads each mailbox twice a day (`MAIL_WATCH_HOURS`, default 07:00 and 18:00 Berlin), summarises new mail privately to the readers, posts a non-confidential mailbox's summary to its group topic, and adds a MAIL section to the morning brief for the mailboxes the access rule returns for each brief recipient. A mailbox with no eligible reader and no group topic is skipped: envelopes are listed and the cursor moves, but no body is fetched and no model call is made. First run after a new mailbox is added reads the last 24 hours.
 
 ### Application alerts
 
@@ -220,6 +262,8 @@ rsync -rlptv --delete \
   --exclude dist \
   --exclude config/people.json \
   --exclude config/knowledge.md \
+  --exclude config/knowledge.members.md \
+  --exclude config/access.json \
   --exclude config/mailboxes.json \
   --exclude config/application-routes.json \
   --exclude config/departments.json \
@@ -228,7 +272,7 @@ rsync -rlptv --delete \
 
 Notes on the `rsync` call:
 
-- `--delete` removes files that left the repository. The excludes protect the server-only `.env`, `config/people.json`, `config/knowledge.md`, `config/mailboxes.json`, `config/application-routes.json`, `config/departments.json` and the build output. Write each exclude without a trailing slash.
+- `--delete` removes files that left the repository. The excludes protect the server-only `.env`, `config/people.json`, `config/knowledge.md`, `config/knowledge.members.md`, `config/access.json`, `config/mailboxes.json`, `config/application-routes.json`, `config/departments.json` and the build output. Write each exclude without a trailing slash.
 - rsync from macOS keeps the local uid. Fix ownership afterwards:
 
 ```sh
@@ -255,7 +299,7 @@ Every schema change is its own folder under `prisma/migrations`, and a migration
 
 - `20261108120000_init`: `pending_actions`, `action_log` and `usage_records`.
 - `20261108130000_interrupted_actions`: the `interrupted` state and outcome and the `claimed_at` column of `pending_actions`.
-- `20261206120000_job_runs`: `job_runs`, the one claim table every scheduled job uses (`brief:<date>`, `knowledge:<date>`, `mail:<date>@<HH>:<LABEL>`, `reminders:<date>`).
+- `20261206120000_job_runs`: `job_runs`, the one claim table every scheduled job uses (`brief:<date>:<telegram id>`, `knowledge:<date>`, `mail:<date>@<HH>:<LABEL>`, `reminders:<date>`).
 - `20261206130000_knowledge_pages`: `knowledge_pages`, the synced Notion pages behind the search index.
 - `20261206140000_mail`: `mail_cursors`, the last read position per mailbox.
 - `20261207120000_application_cursor`: `application_cursors`, the position of the application scan.
@@ -265,6 +309,9 @@ Every schema change is its own folder under `prisma/migrations`, and a migration
 - `20261213120000_mail_failed_uids`: drops the `stalled_runs` counter of `mail_cursors` and adds `failed_uids`, the per-uid count of failed body reads. This is the one migration that removes a column.
 - `20261213130000_application_alert_deliveries`: `application_alert_deliveries`, one row per application and recipient, and `baseline_done` on `application_cursors`.
 - `20261214120000_mail_owed_after`: `owed_after`, where the owed round-robin resumes; it resets every cursor's `failed_uids` and `owed_after` (counts written by the earlier rule have another meaning) while keeping the read position.
+- `20261215120000_member_daily_usage`: `member_daily_usage`, one row per member Telegram id and Berlin date with the requests counted and whether the over-cap line was sent. Additive; it holds no message content.
+- `20261215130000_usage_pool`: `pool` on `usage_records` (`exec` or `member`, default `exec`) and an index on `(pool, at)`. Additive; existing rows count as `exec`.
+- `20261215140000_knowledge_page_public`: `public_url` on `knowledge_pages` (nullable link, NULL when the page is not published). Additive; members read only pages that have a link and get that link, and existing rows stay hidden from them until the next sync reads it.
 
 No table holds a message.
 
@@ -291,7 +338,7 @@ The bot asks Telegram for `message`, `callback_query` and `my_chat_member` updat
 
 At startup, before polling begins, every action still marked running is left over from a stopped process (rows with no claim time, from before the second migration, included): it is marked `interrupted`, its payload is cleared, and its card shows "Interrupted, nothing confirmed. Check Linear before asking again." The Linear change may or may not have happened, so the asker checks Linear before asking again. Every `job_runs` row still `running` is deleted at the same point, so a claim cut off by the stop never blocks the next run; `failed` and `finished` rows stay: a failed mail slot is retried only inside its own Berlin hour, a failed brief or Notion sync only on the same day, and a finished run never runs again. The scheduled timers start only after the database is connected, the recovery above is done and the bot is initialised; each job's startup tick runs under the same in-flight guard as its interval ticks, so a slow startup run turns the next interval tick into a no-op.
 
-When `NOTION_TOKEN` is set, the search index is loaded from `knowledge_pages` first, and a start with an empty table starts one Notion sync in the background, before polling begins, so a slow first sync never delays the bot. After that the sync job ticks every 10 minutes and runs at most once per Berlin day, at or after `NOTION_SYNC_HOUR`. The pages table and the index hold Notion text; the log lines carry counts only.
+When `NOTION_TOKEN` is set, the search index is loaded from `knowledge_pages` at startup, and every Notion listing and every sync runs inside the knowledge tick: it ticks every 10 minutes, the first tick when the timers start, in the background, so a slow first sync never delays the bot, and the in-flight guard runs one tick at a time, so no two listings or syncs overlap. While no listing is applied, a tick reads the pages table first, whatever the hour: an empty table gets the claimed sync at once, a filled one one Notion listing, with no database write and no claim. Members see no Notion page after a restart until the first accepted listing: that tick listing, retried on every tick while none is applied, or a sync's listing. A failed listing (`knowledge_startup_listing_failed`) or an empty one is retried on the next tick, and a failed empty-table sync is retried on the next tick while no listing is applied, or, once its listing was applied, by the usual same-day retry at or after `NOTION_SYNC_HOUR`; either retry needs the claim's `failed` status to be recorded. Otherwise the sync runs at most once per Berlin day, at or after `NOTION_SYNC_HOUR`. The pages table and the index hold Notion text; the log lines carry counts only.
 
 When `config/mailboxes.json` exists, the mail watch ticks every 5 minutes. Each mailbox of each run slot (`YYYY-MM-DD@HH`, one per hour in `MAIL_WATCH_HOURS`) has its own claim in `job_runs` (`mail:<date>@<HH>:<LABEL>`), so a healthy mailbox runs once per slot and a failing one never blocks the others. A failed mailbox moves its claim to `failed`: a later tick inside the same Berlin hour retries it with one conditional update, and after that hour the `failed` row stays and blocks the slot. A start after a slot's hour whose mailbox was never claimed runs it once, so a late restart can send two slots' summaries in one go. A reader whose membership lookup failed rather than being refused fails that mailbox attempt, with no fetch and no cursor move, so the same hour retries it. A new mailbox's first run reads the last 24 hours; a changed IMAP `UIDVALIDITY` resets the position to the last 24 hours the same way. A message whose own body read fails is recorded as owed and the mail behind it is summarised in the same run. An owed message is read again each run; it is reported as unreadable once its own read has failed in three runs in which a text was read after it. A run that reads no text gives nothing up; it fails its claim and is retried inside the slot hour while mail is unread or owed without a counted failure. At most 50 messages are owed; beyond that the cursor holds. A summary already accepted by Telegram can be sent again when the cursor write after it fails and the same hour retries. When a body read finds another `UIDVALIDITY` than the listing, the batch is discarded before any delivery or cursor write and the run is retried. Mail is opened read-only and nothing of a message is stored.
 
@@ -307,7 +354,8 @@ Events worth knowing:
 | `action_proposed` | A write tool posted a confirmation card; carries the kind. |
 | `action_done`, `action_failed` | The asker pressed Do it and Linear accepted or refused the change. |
 | `rate_limited` | Someone passed 30 model calls in an hour (each call of a tool loop counts) and got the fixed line. |
-| `budget_reached` | The month's stored cost reached `MONTHLY_BUDGET_USD`; no model calls until the month turns. |
+| `budget_reached` | The month's stored exec-pool cost reached `MONTHLY_BUDGET_USD`; no exec model calls until the month turns. |
+| `member_budget_reached` | The month's stored member-pool cost reached `MEMBER_MONTHLY_BUDGET_USD`; members get the fixed line until the month turns, execs are unaffected. |
 | `tool_rounds_capped` | The model kept calling tools past 6 rounds; the asker got the fixed line. |
 | `model_refused`, `model_cut_off` | The model refused, or ran out of output tokens or context. |
 | `model_call_failed` | The Messages API failed; the line carries the error class and status. 429 and 5xx get a friendly retry line. |
@@ -329,13 +377,20 @@ Events worth knowing:
 | `brief_sent` | The morning brief (scheduled or `/brief`) went out; carries the overdue, due-today, stuck, pull-request, failing-CI and down-health counts. |
 | `brief_failed` | Building or sending the brief failed; carries the error class. The claim is marked `failed`, so a later tick the same day retries. |
 | `brief_finish_failed` | The brief went out but recording it failed; carries the error class. The claim stays `running`, so no tick repeats the brief. |
-| `knowledge_sync` | The daily Notion sync finished; carries the listed, read, unchanged, deleted and failed counts. Never a title or page text. |
+| `knowledge_sync` | Count summary of one Notion sync, written only when a run reaches its report step, after its reads, writes and deletes; carries the listed, read, unchanged, published, deleted and failed counts, never a title or page text. A run with a failed page or link write writes this line and then fails (`knowledge_sync_failed`), so the line can precede a failed run; a run whose delete fails stops before this line. |
 | `knowledge_sync_empty` | The Notion listing came back empty while the pages table still had rows and the probe of one stored page did not prove access is gone; carries the row count. The rows are kept and the run fails, so a later tick retries. |
 | `knowledge_sync_all_refused` | Every page read in one run was refused with 403 or 404; carries the page count. Nothing is deleted and the run fails, so one mistaken answer cannot empty the table. |
-| `knowledge_sync_failed` | Listing the Notion pages failed, the run was empty or all refused, or the sync claim could not be stored or marked failed; carries the error class. The claim is marked `failed`, so a later tick the same day retries. |
+| `knowledge_sync_failed` | Listing the Notion pages failed, the run was empty or all refused, a web link write, a page write or a delete failed (each write also logged on its own, see `knowledge_publish_write_failed` and `knowledge_page_write_failed`), or the sync claim could not be stored or marked failed; carries the error class. The claim is marked `failed`, so a later tick the same day retries. The retry depends on that status being recorded: when marking the claim failed fails too (a second `knowledge_sync_failed`), the claim stays `running` and no tick retries it that day; the next start deletes `running` claims. |
+| `knowledge_sync_delete_failed` | A delete of stored pages failed in a run whose page write had already failed; carries the error class. The run fails with the page write (`knowledge_sync_page_write_failed`) and the claim is retried, as long as its `failed` status is recorded (see `knowledge_sync_failed`). |
+| `knowledge_publish_write_failed` | Writing one page's web link (clear, relink or first publish without a re-read) failed; carries the error class. The sync goes on with the other pages, then fails, and the claim is retried as long as its `failed` status is recorded; the listing keeps the page hidden from members while its stored link differs from the listed one. |
+| `knowledge_page_write_failed` | Storing a page whose re-read succeeded failed; carries the error class. The old row stays, the sync goes on with the other pages, then fails, and the claim is retried as long as its `failed` status is recorded; the listing keeps the page hidden from members while its stored link differs from the listed one. |
+| `knowledge_startup_listing` | The listing a tick takes over a filled pages table while no listing is applied (the first tick after a start, then every tick until one is applied) returned; carries the listed count and whether it was applied (an empty listing is not). |
+| `knowledge_startup_listing_failed` | That listing failed; carries the error class. Members see no Notion page until the next tick's listing or a sync's listing is applied. |
+| `knowledge_startup_failed` | A tick could not read the pages table while no listing is applied; carries the error class. The tick goes on as over a filled table: one listing, then the claimed run at or after the sync hour. |
 | `mail_watch` | One mailbox's summary went out; carries the label, the message count, the delivered, undelivered (403) and failed counts, and the unreadable-message count. Never a subject or a piece of mail text. |
 | `mail_watch_stalled`, `mail_watch_uidvalidity_reset` | A run read no text and left mail unread or owed without a counted failure (carries the label, the listed and owed counts and whether the owed limit holds the cursor), or the mailbox was renumbered between the listing and a body read and the batch was discarded. |
 | `mail_watch_skipped` | A mailbox had no eligible destination (no reader passes the access rule and no group topic); carries the label and the message count. The cursor moves and no body is read. |
+| `mail_watch_deferred` | A batch was deferred: held only by other calls in flight on the spend pool (`budget_held`), or exec usage could not be stored (`usage_unrecorded`). Logged at info, with no notice sent and the cursor unmoved; carries the label, the reason and the covered count. The mailbox run is marked failed, so a later tick in the same Berlin hour retries it. |
 | `mail_watch_mailbox_failed` | Reading one mailbox failed; carries the label and the error class. The other mailboxes still run; the claim is marked `failed`, so a later tick in the same Berlin hour retries it and one after the hour leaves it. |
 | `mail_watch_delivery_failed` | Sending one summary failed for a reason other than a 403; carries the label and the error class. The summary is not retried. |
 | `mail_watch_failed` | A mail watch tick failed outside one mailbox's run; carries the error class. |
@@ -349,12 +404,12 @@ A few seconds after the restart, still as `raisbobo` in `~/app`:
 npm run smoke
 ```
 
-It reads `.env` as the bot does, prints one `PASS` or `FAIL` line per check, plus `INFO` lines that never fail, and exits non-zero when any check fails. It sends, edits and deletes no Telegram message, opens each mailbox read-only without fetching a message, and writes nothing to the database, to Linear, to Notion or to a mailbox. The Anthropic check is one real call with the bot's own system prompt and tools, `max_tokens` 256 and effort `low` (a fraction of a cent, not counted in the budget). Tokens, keys and the database URL never appear in its output, errors included.
+It reads `.env` as the bot does, prints one `PASS` or `FAIL` line per check, plus `INFO` lines that never fail, and exits non-zero when any check fails. It sends, edits and deletes no Telegram message, opens each mailbox read-only without fetching a message, and writes nothing to the database, to Linear, to Notion or to a mailbox. The Anthropic check is one real call with the bot's own system prompt and tools, `max_tokens` 256 and effort `low` (a fraction of a cent; the smoke check has no database, so the cost is printed as an info line and not recorded in the spend pools, and it counts against the Anthropic workspace limit). Tokens, keys and the database URL never appear in its output, errors included.
 
 | Check | Passes when |
 |---|---|
 | `environment` | every required variable is set and well-formed; a failure names the variables, never values |
-| `config files` | `config/people.json` is present and valid, `config/knowledge.md`, when present, is within its size limit, and `config/mailboxes.json`, when present, is valid; the detail line says `mailboxes off` or `mailboxes N configured` |
+| `config files` | the files load through the same loader the bot starts with: `config/people.json` is present and valid, `config/knowledge.md` and `config/knowledge.members.md`, when present, are within their size limit, `config/access.json`, when present, is valid, and `config/mailboxes.json`, when present, is valid for the register in force; the detail line says `mailboxes off` or `mailboxes N configured`, and `access register on` or `access register off (fallback)` |
 | `telegram getMe` | Telegram accepts the token |
 | `group membership` | the bot is in `GROUP_CHAT_ID` (as a member, an administrator or the owner; it should be an administrator, see section 5) |
 | `database reachable` | `SELECT 1` answers |
@@ -365,6 +420,7 @@ It reads `.env` as the bot does, prints one `PASS` or `FAIL` line per check, plu
 | `mail login <LABEL>` | only when mail is configured, one per mailbox: a read-only IMAP login with that mailbox's credentials succeeds; no message is fetched and nothing is changed |
 | `anthropic call` | one small Messages API call with `MODEL_DEFAULT` succeeds |
 | `anthropic prompt cache` (INFO) | prints the cache write and read tokens of that call; a second run within five minutes should show a cache read when the prompt is long enough to cache |
+| `anthropic smoke cost` (INFO) | prints the cost of that call in micro-USD; it is not recorded in the spend pools and it counts against the Anthropic workspace limit |
 
 A `FAIL` on the migrations line means `npx prisma migrate deploy` has not run for this release.
 
@@ -394,7 +450,7 @@ With `config/departments.json` in place the bot writes the private and the group
 
 ### Group
 
-1. Add the bot to the Superheroes group and make it an administrator with every right turned off. Telegram guarantees `getChatMember` answers about other people only to administrators, and the access check asks it about every asker.
+1. Add the bot to the Superheroes group and make it an administrator with the rights of the reminder boards (pin messages and delete messages, see the reminders section). Telegram guarantees `getChatMember` answers about other people only to administrators, and the access check asks it about every asker. In every other group of the register the bot is an administrator with every right turned off, except the members chat shared with the door, where only "Delete messages" is on (see the door section).
 2. Find the group's chat id (a negative number, `-100` followed by the number in a `https://t.me/c/<number>/...` link) and set it as `GROUP_CHAT_ID`.
 3. Check with a real message from an allowlisted person: a mention of the bot in a topic is answered in that topic as a reply; a message without a mention gets nothing; a press of Do it by another allowed person shows a short toast and changes nothing; a press by anyone else gets no toast and leaves no trace.
 
@@ -412,9 +468,9 @@ Environment variables (all in the server-side `.env`, see `.env.example`):
 
 There are no config files for the door.
 
-Required rights in the member chat: add RaisBobo as an administrator with only "Delete messages" turned on. Telegram sends `chat_member` updates (joins and leaves) only to an administrator, and the bot deletes welcomes, reminders, thanks lines and goodbyes. RaisBobo does not need to pin in the member chat. While the door is on, RaisBobo also asks Telegram for `chat_member` updates; the Superheroes group needs no extra right for it.
+Required rights in the member chat: add RaisBobo as an administrator with only "Delete messages" turned on. Telegram sends `chat_member` updates (joins and leaves) only to an administrator, and the bot deletes welcomes, reminders, thanks lines and goodbyes. This holds even when the chat is a `members` group of the register: only "Delete messages" stays on. RaisBobo does not need to pin in the member chat. While the door is on, RaisBobo also asks Telegram for `chat_member` updates; the Superheroes group needs no extra right for it.
 
-Behaviour to expect: in the member chat RaisBobo does only the door work and answers no question. In a group that is neither chat it posts one "wrong door" line and leaves; a channel gets nothing. `/pending` works in a private chat for current administrators of the member chat; `/start` stays RaisBobo's own.
+Behaviour to expect: in the member chat RaisBobo does the door work. When the register lists that chat as a `members` group, addressed text there (a mention, or a reply to RaisBobo's own answer) is answered by the member tier; a reply to a door message is not a question, and the ids of RaisBobo's answers are kept in memory, so after a restart only a mention works for older answers; otherwise it takes no questions there. In a group that is neither chat it posts one "wrong door" line and leaves; a channel gets nothing. `/pending` works in a private chat for current administrators of the member chat; `/start` stays RaisBobo's own.
 
 Cutover order (never both bots at once). Do the environment first: while `MEMBER_GROUP_CHAT_ID` is unset, RaisBobo treats the member chat as an unknown group and leaves it silently.
 
@@ -531,7 +587,7 @@ GROUP BY model;
 SELECT at, kind, linear_identifier, outcome FROM action_log ORDER BY at DESC LIMIT 20;
 ```
 
-**Raise the budget for the rest of the month.** Set `MONTHLY_BUDGET_USD` in `.env`, raise the Anthropic workspace limit to match, and `pm2 restart uzsu-raisbobo`.
+**Raise the budget for the rest of the month.** Set `MONTHLY_BUDGET_USD` (exec pool) or `MEMBER_MONTHLY_BUDGET_USD` (member pool) in `.env`, whichever ran out, raise the Anthropic workspace limit to match, and `pm2 restart uzsu-raisbobo`.
 
 **Add or remove a person.** Edit `config/people.json` and restart. Removing someone from the Superheroes group also cuts them off within a minute, without an edit.
 
