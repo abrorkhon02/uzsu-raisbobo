@@ -288,11 +288,23 @@ The stored text is quoted chat data, never instructions. The prompt tells the
 model to give recalled facts "as of <date>", to prefer the newest message, and to
 let the knowledge base and Notion win over chat memory.
 
-**Forget.** `forget_message` deletes one stored message, the one replied to or
-one named by its ref. Anyone may forget their own message; an exec may also
-forget any message of an exec group they are in now and of their own private
-chat; the member tier forgets only its own. A refusal and a missing message give
-the same answer. Only on the person's request.
+**Access.** One policy (`src/memory/memoryAccess.ts`) decides every read,
+window, forget and save source. Rows of an exec group, and rows stored at the
+exec tier wherever they are, reach only a person who is exec right now (and, for
+a group, exec in it). The member tier never reads, windows, forgets or records
+rows in an exec group. Asked inside a group, only that group's rows count.
+Writes, card presses and private recording check access fresh, never from the
+one-minute cache. Known limit: an exec's own private answers stay readable to
+that person while they keep the exec tier, even after leaving one exec group.
+
+**Forget.** `forget_message` deletes one stored message. The message the person
+replies to in the current message is forgotten at once. A message named only by
+its ref: an exec gets a confirmation card (chat, date and sender, never the
+text) and nothing is deleted until the press; a member is asked to reply to the
+message instead. Anyone may forget their own message; an exec may also forget
+any message of an exec group they are in now and of their own private chat. A
+refusal and a missing message give the same answer. Only on the person's
+request.
 
 **Save.** `save_to_knowledge` (execs only) proposes saving one fact or decision
 with its source message as a card; nothing is saved until the person presses it,

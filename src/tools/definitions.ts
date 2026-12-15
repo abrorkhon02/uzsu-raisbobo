@@ -383,7 +383,7 @@ export const MEMORY_TOOLS: Anthropic.Tool[] = [
   {
     name: 'forget_message',
     description:
-      'Delete one stored chat message from memory: the message the person replied to, or one named by its ref. Anyone may make the bot forget their own message; an exec may also make it forget others in an exec group. Call this only when the person asks to forget a message.',
+      'Delete one stored chat message from memory. The message the person replied to is forgotten at once. A message named only by its ref: for an exec this posts a confirmation card and deletes on the press; a member is asked to reply to the message instead. Anyone may make the bot forget their own message; an exec may also make it forget others in an exec group. Call this only when the person asks to forget a message.',
     input_schema: { type: 'object', properties: { ref: refProperty } },
   },
   {
