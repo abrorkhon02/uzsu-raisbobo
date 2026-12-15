@@ -116,7 +116,7 @@ describe('member answers and Notion visibility', () => {
       expect(htmlProblem(part)).toBeNull();
       expect(part).not.toContain('notion.site');
     }
-    expect(parts.at(-1)!.endsWith('Summary line 119 with enough words to fill the room\n\n<blockquote expandable>• one\n• two</blockquote>')).toBe(true);
+    expect(parts.at(-1)!.endsWith('Summary line 119 with enough words to fill the room\n\n<blockquote expandable><b>Detailed answer</b>\n• one\n• two</blockquote>')).toBe(true);
   });
 });
 

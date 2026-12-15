@@ -10,6 +10,8 @@ export const BOT_NAME = 'RaisBobo';
 
 export const DO_IT_BUTTON = '✅ Do it';
 export const CANCEL_BUTTON = 'Cancel';
+/** First line inside the collapsed details of an answer. */
+export const DETAILS_TITLE = 'Detailed answer';
 export const OPEN_IN_ADMIN = 'Open in admin';
 
 /** First line of every comment the bot writes in Linear. */
