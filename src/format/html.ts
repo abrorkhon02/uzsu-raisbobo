@@ -42,37 +42,6 @@ function italicEnd(text: string, from: number): number {
   return -1;
 }
 
-/**
- * The index of the `||` that closes a spoiler opened at `from`, or -1. Code
- * spans and links are skipped whole, so bars inside them never close it; the
- * content stays on one line and has no space at either end.
- */
-function spoilerEnd(text: string, from: number): number {
-  let j = from + 2;
-  while (j < text.length) {
-    const char = text[j]!;
-    if (char === '\n') return -1;
-    if (char === '`') {
-      const close = text.indexOf('`', j + 1);
-      if (close > j && !text.slice(j + 1, close).includes('\n')) {
-        j = close + 1;
-        continue;
-      }
-    } else if (char === '[') {
-      const match = LINK.exec(text.slice(j));
-      if (match) {
-        j += match[0].length;
-        continue;
-      }
-    } else if (char === '|' && text[j + 1] === '|') {
-      const content = text.slice(from + 2, j);
-      return content.length > 0 && !/^\s|\s$/.test(content) ? j : -1;
-    }
-    j += 1;
-  }
-  return -1;
-}
-
 function inline(text: string, open: Open): string {
   let out = '';
   let i = 0;
@@ -102,13 +71,6 @@ function inline(text: string, open: Open): string {
         i = end + 2;
         continue;
       }
-    } else if (char === '|' && text[i + 1] === '|' && !open.spoiler) {
-      const end = spoilerEnd(text, i);
-      if (end > 0) {
-        out += `<tg-spoiler>${inline(text.slice(i + 2, end), { ...open, spoiler: true })}</tg-spoiler>`;
-        i = end + 2;
-        continue;
-      }
     } else if (char === '_' && !open.italic && !isWord(text[i - 1])) {
       const end = italicEnd(text, i);
       if (end > 0) {
@@ -130,42 +92,20 @@ const TABLE_ROW = /^\s*\|(?!\|).*\|\s*$/;
 const TABLE_RULE = /^[\s|:-]+$/;
 const LIST_ITEM = /^\s*(?:-|•)\s+(.*)$/;
 
-/** The text with spoiler markers removed; bars in code spans, links and lone bars stay. */
-function stripSpoilers(line: string): string {
-  let out = '';
-  let i = 0;
-  while (i < line.length) {
-    if (line[i] === '[') {
-      const match = LINK.exec(line.slice(i));
-      if (match) {
-        out += match[0];
-        i += match[0].length;
-        continue;
-      }
-    }
-    if (line[i] === '`') {
-      const close = line.indexOf('`', i + 1);
-      if (close > i) {
-        out += line.slice(i, close + 1);
-        i = close + 1;
-        continue;
-      }
-    }
-    if (line[i] === '|' && line[i + 1] === '|') {
-      const end = spoilerEnd(line, i);
-      if (end > 0) {
-        out += stripSpoilers(line.slice(i + 2, end));
-        i = end + 2;
-        continue;
-      }
-    }
-    out += line[i];
-    i += 1;
-  }
-  return out;
+// A spoiler is a whole line wrapped in two bars, nothing else on the line:
+// `||(am I?)||`. Bars anywhere else stay literal text.
+const SPOILER_LINE = /^\s*\|\|(?!\|)(.+?)(?<!\|)\|\|\s*$/;
+
+/** The hidden text of a whole-line spoiler, or null when the line is not one. */
+function spoilerLine(line: string): string | null {
+  const content = SPOILER_LINE.exec(line)?.[1];
+  if (content === undefined || content.includes('||') || /^\s|\s$/.test(content)) return null;
+  return content;
 }
 
 function convertLine(line: string): string | null {
+  const hidden = spoilerLine(line);
+  if (hidden !== null) return `<tg-spoiler>${inline(hidden, { bold: false, italic: false, link: false, spoiler: true })}</tg-spoiler>`;
   const heading = HEADING.exec(line);
   if (heading) {
     const title = heading[1]!.replace(/\*\*/g, '').trim();
@@ -214,7 +154,7 @@ export function toPlainText(markdown: string): string {
     .split('\n')
     .filter((line) => line.trim() !== DETAILS_MARKER)
     .map((line) =>
-      stripSpoilers(line)
+      (spoilerLine(line) ?? line)
         .replace(/^\s{0,3}#{1,6}\s+/, '')
         .replace(/\[([^\][\n]+)\]\((https?:\/\/[^\s()<>]+)\)/g, '$1 ($2)')
         .replace(/\*\*([^\n]+?)\*\*/g, '$1')

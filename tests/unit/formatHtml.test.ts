@@ -98,31 +98,21 @@ describe('plain fallbacks', () => {
     expect(htmlToPlain('<b>A &amp; B</b> <a href="https://a.example/?x=1&amp;y=2">Events</a>')).toBe('A & B Events (https://a.example/?x=1&y=2)');
   });
 
-  it('hides ||text|| as a spoiler, also on a line of its own, and keeps lone bars', () => {
+  it('hides a whole line wrapped in two bars as a spoiler', () => {
     expect(toTelegramHtml('haha, jk...\n\n||(am I?)||')).toBe('haha, jk...\n\n<tg-spoiler>(am I?)</tg-spoiler>');
-    expect(toTelegramHtml('a || b')).toBe('a || b');
-    expect(toTelegramHtml('| a | b |')).toBe('• a · b');
-    expect(htmlProblem(toTelegramHtml('**x ||y||**'))).toBeNull();
+    expect(toTelegramHtml('||x||')).toBe('<tg-spoiler>x</tg-spoiler>');
+    expect(toTelegramHtml('||`x` and **y**||')).toBe('<tg-spoiler>x and <b>y</b></tg-spoiler>');
+    expect(htmlProblem(toTelegramHtml('||see [doc](https://a.example/)||'))).toBeNull();
     expect(toPlainText('||(am I?)||')).toBe('(am I?)');
   });
 
-  it('keeps code plain inside a spoiler and never closes a spoiler on bars in code or links', () => {
-    expect(toTelegramHtml('||`x`||')).toBe('<tg-spoiler>x</tg-spoiler>');
-    expect(toTelegramHtml('||before `a||b` after||')).toBe('<tg-spoiler>before a||b after</tg-spoiler>');
-    expect(toTelegramHtml('||see [doc](https://a.example/?q=a||b)||')).toBe('<tg-spoiler>see <a href="https://a.example/?q=a||b">doc</a></tg-spoiler>');
-  });
-
-  it('treats a line as a table only when it starts with exactly one bar', () => {
+  it('leaves bars anywhere else as text, and tables as tables', () => {
+    for (const line of ['a || b', '||one|| / ||two||', '**Use ||secret** here||', '[||s||](https://a.example/)', '|||one|| / ||two|||', '|| x||']) {
+      expect(toTelegramHtml(line)).not.toContain('tg-spoiler');
+    }
     expect(toTelegramHtml('| A ||B||')).toBe('• A · B');
-    expect(toTelegramHtml('|||one|| / ||two|||')).not.toContain('•');
-    expect(toTelegramHtml('||x||')).toBe('<tg-spoiler>x</tg-spoiler>');
-  });
-
-  it('drops only real spoiler markers in the plain fallback', () => {
     expect(toPlainText('`a||b||c`')).toBe('a||b||c');
-    expect(toPlainText('||a|b||')).toBe('a|b');
-    expect(toPlainText('[doc](https://a.example/?q=a||b||c)')).toBe('doc (https://a.example/?q=a||b||c)');
-    expect(toTelegramHtml('||one|| / ||two||')).toBe('<tg-spoiler>one</tg-spoiler> / <tg-spoiler>two</tg-spoiler>');
+    expect(toPlainText('||one|| / ||two||')).toBe('||one|| / ||two||');
   });
 });
 
