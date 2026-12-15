@@ -114,7 +114,9 @@ rule answers allowed, denied or lookup failed. A person it denies is left out
 of that run only and counted as `withheld` in the run summary. A person whose
 lookup fails is left out of that run too and counted as a failure, so the
 day's reminder run is marked failed and tried again (the new-task notices
-check again at the next poll). The private pings that follow a group post and a new-task
+check again at the next poll). The exec tier is register-wide (membership in
+any exec group), so the scheduled reminders in Superheroes include execs of
+other exec groups; this is the owner's design. The private pings that follow a group post and a new-task
 notice are withheld when the person is not an exec right now or when the
 lookup fails.
 
@@ -233,7 +235,12 @@ is an ordinary question, a member's too.
   call has 10,200 + F input tokens. A round runs at most 3 tool calls
   (`MAX_MEMBER_TOOLS_PER_ROUND`, with `MAX_MEMBER_TOOL_ROUNDS` = 2, both in
   `src/assistant.ts`); further tool requests in the same response get a short
-  limit notice instead of a dispatch. A round then adds at most 400 tokens of
+  limit notice instead of a dispatch. That notice is the 56-character error
+result `Tool limit reached for this round; the call was not run.` (about 14
+tokens), returned for each call past the third. Because a response is capped at
+`max_tokens` (400), the notices add at most a few hundred input tokens over a
+whole request, which the figures below include and which is below their
+rounding. A round then adds at most 400 tokens of
   requests (the `max_tokens` of the requesting response) plus 3 results of
   2,000 tokens (the estimate above; the largest real result, 6,000 characters of
   page text, is about 1,500 tokens before its small envelope), 6,400 tokens in
@@ -270,7 +277,12 @@ is an ordinary question, a member's too.
   fit under the pool's budget. Otherwise no call of that pool is made until the
   month turns; a member gets the fixed line `memberBudgetReached` (the request
   still counts against the daily cap, which is taken first), anyone else `budgetReached`, and mail summaries
-  are skipped. One pool running out never stops the other. The env maxima are USD 50
+  are skipped. A call that fits the pool by itself and is refused only by the
+  reservations of other calls in flight is not a spent budget: a member or an
+  exec gets the short fixed line `budgetHeld` (try again in a moment). Usage is
+  booked at the instant the reservation was admitted, the one reading of the
+  clock used for the month check, so a call that ends in the next month still
+  lands in the month it was checked against. One pool running out never stops the other. The env maxima are USD 50
   for the exec pool and USD 30 for the member pool (`MAX_MONTHLY_BUDGET_USD`
   and `MAX_MEMBER_MONTHLY_BUDGET_USD` in `config.ts`), so the ceiling of both
   pools is USD 80 a month. The Anthropic Console workspace limit, set at USD 80
@@ -563,7 +575,13 @@ and the search index is reloaded from the table, so members stop seeing it
 whatever the rest of the run does. A page whose read fails keeps its stored row
 and link and only loses publication this way, never gains a new one; a failed
 link write is logged (`knowledge_publish_write_failed`), counted as failed and
-retried by the next run. Rows that existed before migration
+retried by the next run. The index keeps the revocation in memory for the rest
+of the process: a page the latest listing shows unpublished stays hidden from
+members even when the clearing write fails, until a later listing shows it
+published again. A failed clearing write fails the day's sync, so it is
+retried. The set is not stored, so after a restart a page whose clearing write
+failed is member-visible again until the next successful knowledge sync.
+Rows that existed before migration
 `20261215140000_knowledge_page_public` have no link and stay hidden from members
 until the first sync after it.
 
@@ -715,16 +733,21 @@ characters, one line per thread, marking a message that needs a reply with
 instructions. The call's usage is stored with Telegram user id 0, booked at the
 time of the call, so it lands in the month the reservation was checked
 against. Before the call the watch flushes the exec pool's unrecorded usage
-into the store; when that cannot be done, the call is not made and the summary
-is the fixed line `N new messages, summary failed`, as a failed answer is.
-When the month's budget is spent (stored and unrecorded usage plus this
+into the store; when that cannot be done, the call is not made and the batch is
+deferred exactly like a hold by other calls in flight (below): nothing is sent,
+the cursor does not move and the claim is failed, so the same Berlin hour
+retries it. A call that was made but returned no text still sends the fixed
+line `N new messages, summary failed`. When the month's budget is spent (stored and unrecorded usage plus this
 call alone exceed the pool), no call is made and the summary is the fixed line
 `N new messages, summary skipped (budget)`. When the call fits by itself and
 only the reservations of other calls in flight push it over the pool, the batch
-is deferred: nothing is sent, the cursor does not move, `mail_watch_budget_held` is
-logged and the claim is failed, so a later tick of the same Berlin hour retries
-the batch once those calls have finished, and otherwise the next slot covers
-it.
+is deferred: nothing is sent, the cursor does not move, `mail_watch_deferred` is
+logged at info with the reason (`budget_held` or `usage_unrecorded`) and the
+claim is failed, so a later tick of the same Berlin hour retries the batch once
+those calls have finished or the store takes the usage, and otherwise the next
+slot covers it. A deferral is never logged as a mailbox failure. A first batch
+deferred across slot hours may lose messages older than the 24-hour lookback:
+the next slot reads only the last 24 hours.
 
 The summary goes privately to each reader. A non-confidential mailbox with a
 `groupTopicId` also posts it to that Superheroes topic; a confidential mailbox
@@ -981,8 +1004,8 @@ now RaisBobo's. Decision 150(a) is the basis.
   register, a question (a mention of the bot, or a reply to one of its own answers) goes to the member
   tier's question path. A reply to a door message (the welcome, the welcome back or a reminder) is talk with
   the newcomer, not a question, and is not answered. RaisBobo keeps the ids of its answers in memory (the
-  newest 2000 across groups), so after a restart a reply to an older answer is not taken as a question and
-  only a mention works. Nothing else is answered there: no Linear, no mail, no brief, no exec tier. Every other group, supergroup or channel is left.
+  newest 2000 across groups), so a follow-up reply is recognised only for answers sent since the last
+  restart; after a restart a reply to an older answer is not taken as a question and only a mention works. Nothing else is answered there: no Linear, no mail, no brief, no exec tier. Every other group, supergroup or channel is left.
 - Door people are not executives. The tier rule in `src/access.ts` stays the one rule
   for Q&A; the door acts on any new member of the member chat and does not read `people.json`.
 - Door messages and edits use HTML parse mode with link previews off. Every value from Telegram is
