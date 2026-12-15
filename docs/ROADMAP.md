@@ -16,7 +16,7 @@ This file is the build order. SPEC.md stays the description of what is built.
 | Application alerts from the Verify database | Private chat of the routed team lead (`config/application-routes.json`) |
 | Reminders, notices, boards (Deadline Goose takeover) | Superheroes topics only (`departments.json` `chatId` must equal `GROUP_CHAT_ID`) |
 | Member chat door (Do'ppi Doorman takeover) | `MEMBER_GROUP_CHAT_ID` |
-| Allowlist, action log, monthly budget guard (USD 32) | Everywhere |
+| Allowlist, action log, two monthly spend pools (USD 70 exec, USD 50 member) | Everywhere |
 
 ## Owner decisions of 2026-12-15 that change the plan
 

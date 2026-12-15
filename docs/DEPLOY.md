@@ -46,7 +46,7 @@ The role owns its database and nothing else. The database holds no message conte
 
 ### Anthropic workspace
 
-Use a dedicated Anthropic Console workspace for RaisBobo with a monthly spend limit of USD 80 or lower. USD 80 is the sum of the two pool maxima the bot accepts (`MONTHLY_BUDGET_USD` at most 50 plus `MEMBER_MONTHLY_BUDGET_USD` at most 30), so the provider limit is the backstop behind the pools, never above them. The bot makes a call for a pool only when the call's maximum possible cost, together with the cost reserved for calls in flight, the usage not yet stored and the stored cost of the Berlin calendar month, fits under that pool's budget. Create the API key in that workspace.
+Use a dedicated Anthropic Console workspace for RaisBobo with a monthly spend limit of USD 120 or lower. USD 120 is the sum of the two pool maxima the bot accepts (`MONTHLY_BUDGET_USD` at most 70 plus `MEMBER_MONTHLY_BUDGET_USD` at most 50), so the provider limit is the backstop behind the pools, never above them. The bot makes a call for a pool only when the call's maximum possible cost, together with the cost reserved for calls in flight, the usage not yet stored and the stored cost of the Berlin calendar month, fits under that pool's budget. Create the API key in that workspace.
 
 ### Linear user
 
@@ -78,8 +78,8 @@ Set in `.env`:
 - `LINEAR_API_KEY`: the key of the RaisBobo Linear user in a single workspace (label `MAIN`), or `LINEAR_API_KEY_<LABEL>` per workspace, with LABEL 1 to 20 characters of `A-Z`, `0-9` and `_`. At least one key is required; `LINEAR_API_KEY` and `LINEAR_API_KEY_MAIN` together stop the start.
 - `DATABASE_URL`: `postgresql://raisbobo:<generated password>@127.0.0.1:5432/raisbobo?schema=public`
 - `GROUP_CHAT_ID`: the chat id of the Superheroes group (section 5).
-- `MONTHLY_BUDGET_USD`: the exec pool in USD a month (exec answers, the morning brief, mail summaries and every other model call), optional, default `50`. A host that sets `32` from an earlier release keeps that value until it is changed: set `MONTHLY_BUDGET_USD=50` on such hosts when upgrading.
-- `MEMBER_MONTHLY_BUDGET_USD`: the member pool in USD a month (member answers only), optional, default `30`.
+- `MONTHLY_BUDGET_USD`: the exec pool in USD a month (exec answers, the morning brief, mail summaries and every other model call), optional, default `70`. A host that sets `32` or `50` from an earlier release keeps that value until it is changed: set `MONTHLY_BUDGET_USD=70` on such hosts when upgrading.
+- `MEMBER_MONTHLY_BUDGET_USD`: the member pool in USD a month (member answers only), optional, default `50`.
 - `MODEL_DEFAULT`, `MODEL_STRONG`: optional, defaults `claude-haiku-5-5` and `claude-sonnet-5-5`. Only ids of the price table in `src/model/cost.ts` are accepted; another id stops the start, because its cost could not be counted.
 - `LOG_LEVEL`: `info`.
 - `BRIEF_TELEGRAM_ID`: fallback only, for a server without `config/access.json`: the Telegram user id that receives the morning brief and may ask for it with `/brief`. Optional; unset turns the brief off. With `config/access.json` present the start is refused while this is set: remove it and list the recipients in the register's `brief` field (section "Access register").
@@ -128,7 +128,7 @@ Fields:
 - `mail`: `{ "<LABEL>": [telegramIds] }`, the readers of each mailbox; each must be an exec.
 - `alerts`: `{ chatKey, topicId }`, an exec group by key and an optional topic (greater than 1) that gets a copy of each new application alert.
 - `owner`: the Telegram id that may run `/access` in private chat; must be an exec.
-- `members`: `{ dailyRequests, maxAnswerTokens }`, defaults 20 (1 to 20) and 400 (100 to 400). Members are everyone in a configured group who is not an exec; they get short Haiku answers from `config/knowledge.members.md` and the Notion pages published to the web.
+- `members`: `{ dailyRequests, maxAnswerTokens }`, defaults 50 (1 to 50) and 400 (100 to 400). Members are everyone in a configured group who is not an exec; they get short Haiku answers from `config/knowledge.members.md` and the Notion pages published to the web.
 
 An invalid file stops the start with one message that names every field and rule that failed, never a value. Startup logs `access_register_on` (or `access_register_off` when the file is absent, which keeps the behaviour from before the register: `people.json` plus the Superheroes group, the member tier off).
 
@@ -141,8 +141,8 @@ Upgrade from `people.json` plus `BRIEF_TELEGRAM_ID` plus mailbox readers:
 3. Move the readers: for each mailbox in `config/mailboxes.json`, copy its `readers` into `mail` under the same label and delete `readers` from the mailbox entry (`config/mailboxes.example.json` shows the register format, without `readers`; `config/mailboxes.fallback.example.json` shows the format without the register, with `readers`). A mailbox that keeps `readers`, a mailbox missing from `mail` and a label in `mail` that names no mailbox each stop the start.
 4. Application alert team leads in `config/application-routes.json` must all be execs in the register.
 5. Optional: write `config/knowledge.members.md`, the fact sheet of the member tier (at most 20,000 characters; the exec sheet `config/knowledge.md` is never shown to members). Without it members are answered from the Notion pages published to the web only.
-6. Set the Anthropic workspace spend limit to USD 80 or lower, the backstop behind the two pools.
-7. Check the limits before the start: `MONTHLY_BUDGET_USD` at most 50, `MEMBER_MONTHLY_BUDGET_USD` at most 30, and in the register `dailyRequests` 1 to 20 and `maxAnswerTokens` 100 to 400. A value above its maximum stops the start.
+6. Set the Anthropic workspace spend limit to USD 120 or lower, the backstop behind the two pools.
+7. Check the limits before the start: `MONTHLY_BUDGET_USD` at most 70, `MEMBER_MONTHLY_BUDGET_USD` at most 50, and in the register `dailyRequests` 1 to 50 and `maxAnswerTokens` 100 to 400. A value above its maximum stops the start.
 8. Deploy the release (section 2). Run `npx prisma migrate deploy` before the start: migration `20261215140000_knowledge_page_public` adds `public_url`, a nullable link, to `knowledge_pages`. Members see nothing until the next sync reads it; the next daily sync (from `NOTION_SYNC_HOUR`) does.
 9. Restart, check the log for `access_register_on`, run `/access` as the owner in private chat and run the smoke check.
 

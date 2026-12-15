@@ -71,7 +71,11 @@ describe('the access register file', () => {
     expect([...register.mail.entries()]).toEqual([['IT', [7001]]]);
     expect(register.alerts).toEqual({ chatKey: 'superheroes', chatId: SUPERHEROES, topicId: 5 });
     expect(register.owner).toBe(7001);
-    expect(register.members).toEqual({ dailyRequests: 20, maxAnswerTokens: 400 });
+    expect(register.members).toEqual({ dailyRequests: 50, maxAnswerTokens: 400 });
+  });
+
+  it('accepts a daily cap of 50', () => {
+    expect(parse({ ...VALID, members: { dailyRequests: 50 } }).members?.dailyRequests).toBe(50);
   });
 
   it.each([
@@ -88,8 +92,8 @@ describe('the access register file', () => {
     ['an owner who is not exec', { ...VALID, owner: 7003 }, /owner: must be an exec/],
     ['alerts in a members group', { ...VALID, alerts: { chatKey: 'de-members' } }, /alerts: chatKey must name an exec group/],
     ['alerts in the General topic', { ...VALID, alerts: { chatKey: 'superheroes', topicId: 1 } }, /topicId must be greater than 1/],
-    ['a daily cap of 0', { ...VALID, members: { dailyRequests: 0 } }, /dailyRequests must be a whole number from 1 to 20/],
-    ['a daily cap of 21', { ...VALID, members: { dailyRequests: 21 } }, /dailyRequests must be a whole number from 1 to 20/],
+    ['a daily cap of 0', { ...VALID, members: { dailyRequests: 0 } }, /dailyRequests must be a whole number from 1 to 50/],
+    ['a daily cap of 51', { ...VALID, members: { dailyRequests: 51 } }, /dailyRequests must be a whole number from 1 to 50/],
     ['an answer cap of 401 tokens', { ...VALID, members: { maxAnswerTokens: 401 } }, /maxAnswerTokens must be a whole number from 100 to 400/],
     ['an unknown field', { ...VALID, owners: [7001] }, /config\/access\.json/],
   ])('refuses %s', (_name, value, message) => {

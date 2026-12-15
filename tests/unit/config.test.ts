@@ -14,8 +14,8 @@ describe('parseEnv', () => {
     const env = parseEnv(VALID);
     expect(env).toMatchObject({
       GROUP_CHAT_ID: -1001234567890,
-      MONTHLY_BUDGET_USD: 50,
-      MEMBER_MONTHLY_BUDGET_USD: 30,
+      MONTHLY_BUDGET_USD: 70,
+      MEMBER_MONTHLY_BUDGET_USD: 50,
       MODEL_DEFAULT: 'claude-haiku-5-5',
       MODEL_STRONG: 'claude-sonnet-5-5',
       LOG_LEVEL: 'info',
@@ -23,20 +23,20 @@ describe('parseEnv', () => {
   });
 
   it('treats empty variables as unset', () => {
-    expect(parseEnv({ ...VALID, MONTHLY_BUDGET_USD: '', MODEL_DEFAULT: ' ' }).MONTHLY_BUDGET_USD).toBe(50);
+    expect(parseEnv({ ...VALID, MONTHLY_BUDGET_USD: '', MODEL_DEFAULT: ' ' }).MONTHLY_BUDGET_USD).toBe(70);
   });
 
-  it('reads the member pool, defaulting to 30 and rejecting a non-positive value', () => {
-    expect(parseEnv({ ...VALID, MEMBER_MONTHLY_BUDGET_USD: '' }).MEMBER_MONTHLY_BUDGET_USD).toBe(30);
+  it('reads the member pool, defaulting to 50 and rejecting a non-positive value', () => {
+    expect(parseEnv({ ...VALID, MEMBER_MONTHLY_BUDGET_USD: '' }).MEMBER_MONTHLY_BUDGET_USD).toBe(50);
     expect(parseEnv({ ...VALID, MEMBER_MONTHLY_BUDGET_USD: '12.5' }).MEMBER_MONTHLY_BUDGET_USD).toBe(12.5);
     expect(() => parseEnv({ ...VALID, MEMBER_MONTHLY_BUDGET_USD: '0' })).toThrow(/MEMBER_MONTHLY_BUDGET_USD/);
   });
 
-  it('caps the exec pool at 50 USD and the member pool at 30 USD', () => {
-    expect(parseEnv({ ...VALID, MONTHLY_BUDGET_USD: '50' }).MONTHLY_BUDGET_USD).toBe(50);
-    expect(parseEnv({ ...VALID, MEMBER_MONTHLY_BUDGET_USD: '30' }).MEMBER_MONTHLY_BUDGET_USD).toBe(30);
-    expect(() => parseEnv({ ...VALID, MONTHLY_BUDGET_USD: '51' })).toThrow(/MONTHLY_BUDGET_USD: must be at most 50/);
-    expect(() => parseEnv({ ...VALID, MEMBER_MONTHLY_BUDGET_USD: '31' })).toThrow(/MEMBER_MONTHLY_BUDGET_USD: must be at most 30/);
+  it('caps the exec pool at 70 USD and the member pool at 50 USD', () => {
+    expect(parseEnv({ ...VALID, MONTHLY_BUDGET_USD: '70' }).MONTHLY_BUDGET_USD).toBe(70);
+    expect(parseEnv({ ...VALID, MEMBER_MONTHLY_BUDGET_USD: '50' }).MEMBER_MONTHLY_BUDGET_USD).toBe(50);
+    expect(() => parseEnv({ ...VALID, MONTHLY_BUDGET_USD: '71' })).toThrow(/MONTHLY_BUDGET_USD: must be at most 70/);
+    expect(() => parseEnv({ ...VALID, MEMBER_MONTHLY_BUDGET_USD: '51' })).toThrow(/MEMBER_MONTHLY_BUDGET_USD: must be at most 50/);
   });
 
   it('reads the optional values', () => {

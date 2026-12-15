@@ -97,7 +97,7 @@ function setup(options: {
     store,
     clock: () => now.value,
     logger,
-    budgetsUsd: { exec: options.monthlyBudgetUsd ?? 50, member: 30 },
+    budgetsUsd: { exec: options.monthlyBudgetUsd ?? 70, member: 50 },
   });
   const watch: MailWatchOptions = {
     mailboxes,

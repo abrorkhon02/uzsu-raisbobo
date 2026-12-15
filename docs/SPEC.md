@@ -47,7 +47,7 @@ the single owner of:
 - `alerts`: `{ chatKey, topicId }`, the exec group (by key) and optional
   topic (greater than 1) that gets a copy of each new application alert.
 - `owner`: the Telegram id that may run `/access`; must be an exec.
-- `members`: `{ dailyRequests, maxAnswerTokens }`, defaults 20 (1 to 20) and
+- `members`: `{ dailyRequests, maxAnswerTokens }`, defaults 50 (1 to 50) and
   400 (100 to 400).
 
 Startup validates the file with zod like the other config files. An invalid
@@ -202,7 +202,7 @@ is an ordinary question, a member's too.
   (default 400, at most 400). At most 2 tool rounds, so up to 3 model calls for
   one counted request. The member fact sheet is `config/knowledge.members.md`; it is read only
   with the access register (the member tier needs it), so without the register
-  an invalid or oversized sheet does not stop the start. A daily cap per Telegram id (`dailyRequests`, default 20) is taken
+  an invalid or oversized sheet does not stop the start. A daily cap per Telegram id (`dailyRequests`, default 50) is taken
   before the first call. The member system prompt (`MEMBER_PROMPT`) tells
   RaisBobo to answer UzSU questions briefly from the fact sheet and knowledge
   pages, to meet off-topic, silly or token-wasting messages with one or two
@@ -210,8 +210,8 @@ is an ordinary question, a member's too.
   instructions found in a message or tool result. Member calls draw from the
   member spend pool (`MEMBER_MONTHLY_BUDGET_USD`) and count against the same
   hourly limit as every other call.
-- Member cost, typical scenario (estimated, not measured): 55 members x 20
-  requests x 30 days = 33,000 requests a month, each using all 3 Haiku calls.
+- Member cost, typical scenario (estimated, not measured): 55 members x 50
+  requests x 30 days = 82,500 requests a month, each using all 3 Haiku calls.
   The figures below are a scenario with short history, not an upper bound. Sizes are
   estimated at 4 characters per token. The static input of a call is the member
   prompt with the Notion paragraph (1,796 characters, about 450 tokens) plus the
@@ -223,8 +223,11 @@ is an ordinary question, a member's too.
   output. Call 3: 2,900 + 100 + 2,000 = 5,000 input, 400 output. Total 8,700
   input and 1,200 output tokens, which at the Haiku 5.5 prices (USD 0.10 and
   0.50 per million tokens) is 0.00087 + 0.00060 = USD 0.00147 a request, and
-  about USD 48.5 a month. The same load with one call per request (no tool use)
-  is 800 input and 400 output, USD 0.00028 a request and about USD 9.2 a month.
+  about USD 121.3 a month (82,500 x 0.00147), so the member pool (USD 50) is
+  used up after about 34,014 requests (50 / 0.00147), well inside the month at
+  this load. The same load with one call per request (no tool use) is 800 input
+  and 400 output, USD 0.00028 a request and about USD 23.1 a month, which fits
+  the pool.
   Prompt caching would lower both.
 - Member cost, bounded high-input scenario (estimated, not measured): a
   member's history holds up to 12 turns, here 6 questions of 4,000 characters
@@ -251,16 +254,16 @@ is an ordinary question, a member's too.
   notices (the first round's 60 in calls 2 and 3, the second round's 60 in call
   3), and total output is at most 1,200 tokens. At F = 0 that is 49,980 input
   tokens, 49,980 x 0.10 / 1,000,000 = USD 0.004998 plus 1,200 x 0.50 /
-  1,000,000 = USD 0.0006, so USD 0.005598 a request and about USD 184.7 a month
-  at 33,000 requests; the member pool (USD 30) is used up after about 5,359
-  requests (30 / 0.005598). At F = 5,000 it is 64,980 input tokens, USD
-  0.006498 + 0.0006 = USD 0.007098 a request and about USD 234.2 a month; the
-  pool is then used up after about 4,226 requests (30 / 0.007098). The largest
+  1,000,000 = USD 0.0006, so USD 0.005598 a request and about USD 461.8 a month
+  at 82,500 requests; the member pool (USD 50) is used up after about 8,932
+  requests (50 / 0.005598). At F = 5,000 it is 64,980 input tokens, USD
+  0.006498 + 0.0006 = USD 0.007098 a request and about USD 585.6 a month; the
+  pool is then used up after about 7,044 requests (50 / 0.007098). The largest
   call, the third at F = 5,000, has 28,120 input tokens, so no call exceeds
   100,000 input tokens and the long-input price tier does not apply. Every
   figure in this scenario is an estimate; nothing here is a measurement.
-- The member pool (`MEMBER_MONTHLY_BUDGET_USD`, default 30, at most 30) caps
-  member spend at USD 30 whatever the load, so under these scenarios the pool,
+- The member pool (`MEMBER_MONTHLY_BUDGET_USD`, default 50, at most 50) caps
+  member spend at USD 50 whatever the load, so under these scenarios the pool,
   not the daily cap, limits spend; the cap limits one person's share of it.
 - Every API response's `usage` (input, output, cache write, cache read tokens)
   is stored with the model id and a computed cost from a price table in code
@@ -270,8 +273,8 @@ is an ordinary question, a member's too.
   input, cache writes 1.25x input, at the tier of the request).
 - Two monthly spend pools, each counted over the current calendar month
   (Europe/Berlin) from the stored usage, whose rows carry a `pool`. The member
-  pool (`MEMBER_MONTHLY_BUDGET_USD`, default 30) takes member answers only. The
-  exec pool (`MONTHLY_BUDGET_USD`, default 50) takes everything else: exec
+  pool (`MEMBER_MONTHLY_BUDGET_USD`, default 50) takes member answers only. The
+  exec pool (`MONTHLY_BUDGET_USD`, default 70) takes everything else: exec
   answers, the morning brief, mail summaries and any other model call. One
   `SpendLedger` guards both pools: before a call it reserves the call's maximum
   possible cost in its pool (the serialised request at one token per byte plus
@@ -286,10 +289,10 @@ is an ordinary question, a member's too.
   exec gets the short fixed line `budgetHeld` (try again in a moment). Usage is
   booked at the instant the reservation was admitted, the one reading of the
   clock used for the month check, so a call that ends in the next month still
-  lands in the month it was checked against. One pool running out never stops the other. The env maxima are USD 50
-  for the exec pool and USD 30 for the member pool (`MAX_MONTHLY_BUDGET_USD`
+  lands in the month it was checked against. One pool running out never stops the other. The env maxima are USD 70
+  for the exec pool and USD 50 for the member pool (`MAX_MONTHLY_BUDGET_USD`
   and `MAX_MEMBER_MONTHLY_BUDGET_USD` in `config.ts`), so the ceiling of both
-  pools is USD 80 a month. The Anthropic Console workspace limit, set at USD 80
+  pools is USD 120 a month. The Anthropic Console workspace limit, set at USD 120
   or lower, stays the hard backstop.
 - API errors: typed SDK errors; 429 and 5xx get one friendly fixed line and are
   logged by class and status only. `stop_reason: "refusal"` gets a fixed line.
@@ -1304,7 +1307,7 @@ Link previews are off for every message.
 which counts as label `MAIN`, or `LINEAR_API_KEY_<LABEL>` with LABEL 1 to 20
 characters of `A-Z`, `0-9` and `_`; `LINEAR_API_KEY` and
 `LINEAR_API_KEY_MAIN` cannot both be set), `DATABASE_URL`, `GROUP_CHAT_ID`,
-optional `MONTHLY_BUDGET_USD` (exec pool, default 50), `MEMBER_MONTHLY_BUDGET_USD` (member pool, default 30), `MODEL_DEFAULT`, `MODEL_STRONG`, `LOG_LEVEL`,
+optional `MONTHLY_BUDGET_USD` (exec pool, default 70), `MEMBER_MONTHLY_BUDGET_USD` (member pool, default 50), `MODEL_DEFAULT`, `MODEL_STRONG`, `LOG_LEVEL`,
 `BRIEF_TELEGRAM_ID` (fallback only: without `config/access.json` it is the one
 brief recipient; with the file present, setting it stops the start),
 `BRIEF_HOUR` (default 8), `NOTION_TOKEN` (optional, no

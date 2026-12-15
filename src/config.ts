@@ -9,12 +9,12 @@ const LOG_LEVELS = ['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent'
 export const DEFAULT_MODEL = 'claude-haiku-5-5';
 export const STRONG_MODEL = 'claude-sonnet-5-5';
 /** The exec pool: exec answers, the morning brief, mail summaries and every other model call. */
-export const DEFAULT_MONTHLY_BUDGET_USD = 50;
+export const DEFAULT_MONTHLY_BUDGET_USD = 70;
 /** The member pool: answers to the member tier only. */
-export const DEFAULT_MEMBER_MONTHLY_BUDGET_USD = 30;
+export const DEFAULT_MEMBER_MONTHLY_BUDGET_USD = 50;
 /** The approved ceilings: a pool may be set lower, never higher. */
-export const MAX_MONTHLY_BUDGET_USD = 50;
-export const MAX_MEMBER_MONTHLY_BUDGET_USD = 30;
+export const MAX_MONTHLY_BUDGET_USD = 70;
+export const MAX_MEMBER_MONTHLY_BUDGET_USD = 50;
 
 /** The single-workspace key of older deployments; it counts as label MAIN. */
 export const LEGACY_LINEAR_API_KEY = 'LINEAR_API_KEY';
