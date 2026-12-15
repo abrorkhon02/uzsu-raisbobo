@@ -7,7 +7,7 @@ decision entries 65, 78, 79 and 80 in `~/develop/_checkpoints/verify_uzsu-decisi
 Slice 1 scope: RaisBobo answers questions and manages Linear for allowlisted UzSU
 executives, in the Superheroes group and in private chat, and answers UzSU
 questions briefly for members of the configured UzSU groups (the member tier). It also answers from
-the UzSU Germany Notion pages through a read-only integration, and reads the
+the UzSU Germany and UzSU UK Notion pages through read-only integrations, and reads the
 UzSU mailboxes an operator names, strictly read-only. It also takes over the
 Deadline Goose: deadline reminders, new-task notices and department boards
 (see "Reminders, notices and boards"), and the door of the member chat from
@@ -282,7 +282,10 @@ Answers and Sources, option A). Code: `src/format/`.
   this load. The same load with one call per request (no tool use) is 800 input
   and 400 output, USD 0.00028 a request and about USD 23.1 a month, which fits
   the pool.
-  Prompt caching would lower both.
+  Prompt caching would lower both. The figures predate the two-workspace
+  wording of the Notion paragraph and the tool descriptions, which adds about
+  170 characters (about 45 tokens) per call, under USD 0.00001 a request at the
+  Haiku input price.
 - Member cost, bounded high-input scenario (estimated, not measured): a
   member's history holds up to 12 turns, here 6 questions of 4,000 characters
   (about 1,000 tokens each) and 6 answers of 400 tokens, 8,400 tokens in all.
@@ -386,15 +389,15 @@ Read tools (run immediately):
 - `list_teams`: key and name of each Linear team, with the workspace label the
   composite client gives its ids.
 - `list_people`: names from `people.json` (no ids, no emails).
-- `search_knowledge` (only when `NOTION_TOKEN` is set; query 2 to 200
-  characters): the best 5 synced Notion pages by BM25, with id, title, url and
-  an excerpt of up to 600 characters around the first match. No match returns
+- `search_knowledge` (only when a Notion token is set; query 2 to 200
+  characters): the best 5 synced Notion pages by BM25, with id, workspace (`DE`
+  or `UK`), title, url and an excerpt of up to 600 characters around the first match. No match returns
   `{ "results": [] }`.
-- `get_knowledge_page` (only when `NOTION_TOKEN` is set; id of a stored page):
-  title, url, text cut to 6000 characters and a `truncated` flag.
+- `get_knowledge_page` (only when a Notion token is set; id of a stored page):
+  workspace, title, url, text cut to 6000 characters and a `truncated` flag.
 
 Member tool set (the member tier): only `search_knowledge` and
-`get_knowledge_page`, and only when `NOTION_TOKEN` is set; otherwise a member
+`get_knowledge_page`, and only when a Notion token is set; otherwise a member
 gets no tools and answers from the fact sheet in the system prompt. This is
 enforced in the tool runner, not only in the prompt: before any input is parsed,
 a member's call to any other tool (Linear reads and writes, mail, unknown
@@ -474,7 +477,8 @@ Prisma models (no message content anywhere):
   (`done`, `failed`, `cancelled`, `expired`, `interrupted`, `refused`).
 - `UsageRecord`: at, telegram user id, model, the four token counts, cost in
   micro-USD.
-- `KnowledgePage`: Notion page id (primary key), title, url, rendered text,
+- `KnowledgePage`: Notion page id (primary key), `workspace` (`DE` or `UK`,
+  `VARCHAR(2)`; rows from before the column are `DE`), title, url, rendered text,
   Notion's last edit time, the last read time and `public_url` (the web link of
   the page when it is published to the web in Notion, otherwise null). The
   source of the search index.
@@ -483,7 +487,7 @@ Prisma models (no message content anywhere):
   until then). One table for every scheduled job; the key names the job:
   `brief:<date>:<telegram id>` (one per brief recipient; a finished legacy
   `brief:<date>` row from before per-recipient briefs is still honoured),
-  `knowledge:<date>`, `mail:<date>@<HH>:<LABEL>` or `reminders:<date>`. A key is
+  `knowledge:<workspace>:<date>`, `mail:<date>@<HH>:<LABEL>` or `reminders:<date>`. A key is
   absent, `running`, `failed` or `finished`, and only four transitions exist:
   an insert makes it `running`; one conditional update moves `failed` back to
   `running` (the same-day retry, true for exactly one caller); one update moves
@@ -579,12 +583,25 @@ brief twice. There is no make-up for earlier days.
 
 ## Notion knowledge
 
-UzSU Germany keeps its procedures and ownership on Notion. A read-only
-internal integration, shared with the Germany pages only, gives the bot their
-text; RaisBobo answers "who handles X" and "how do we do Y" from it and always
-gives the page link. The integration never writes.
+UzSU Germany and UzSU UK keep their procedures and ownership on Notion, each in
+its own workspace. A read-only internal integration per workspace, shared with
+that country's pages only, gives the bot their text; RaisBobo answers "who
+handles X" and "how do we do Y" from both and always gives the page link. The
+integrations never write. Every exec reads both workspaces; members read only
+the pages published to the web, from both.
 
-Optional `NOTION_TOKEN` (unset turns everything below off). The sync runs
+Optional `NOTION_TOKEN_DE` (UzSU Germany) and `NOTION_TOKEN_UK` (UzSU UK); the
+legacy `NOTION_TOKEN` means Germany, and setting it together with
+`NOTION_TOKEN_DE` stops the start with a message naming both variables. With no
+token every Notion feature below is off; with one, only that workspace is read.
+Each configured workspace has its own client, listing, sync and probe, and the
+rows carry their `workspace`. A workspace's listing, deletions and 403 or 404
+cleanup touch only that workspace's rows and that workspace's listing in the
+index, so a Germany sync never deletes or overwrites a UK row and the reverse.
+The workspaces run one after the other inside the one knowledge tick; one that
+fails (Notion error, timeout) is logged and marked `failed` under its own claim
+key, and leaves the other workspace's sync and rows untouched. The description
+below applies to each workspace on its own. The sync runs
 from the bot, never on request: it lists every page the integration can see
 (`POST /search`, pages only, paged), reads the blocks of a page whose
 `last_edited_time` differs from the stored `editedAt`, and deletes rows of
@@ -602,7 +619,8 @@ row and finishes the run, while any other answer keeps the rows, logs
 `knowledge_sync_empty` and fails the run.
 `NOTION_SYNC_HOUR` (0 to 23, default 3) is the Berlin hour at or after which
 the daily run starts: a job ticks every 10 minutes, the first tick at startup,
-and claims today's Berlin date as `knowledge:<date>` in `JobRun`. A failure
+and claims today's Berlin date per workspace as `knowledge:<workspace>:<date>`
+in `JobRun` (`knowledge:DE:<date>`, `knowledge:UK:<date>`). A failure
 marks the claim `failed`, so a later tick the same day retries it; the search
 index is reloaded from the table before the run is marked `finished`, so a
 deleted page is gone from search at once. Every Notion listing and every sync
@@ -635,10 +653,16 @@ The HTTP client calls `https://api.notion.com/v1` with `Notion-Version:
 2022-06-28`, a 15 second timeout per request, at most three requests per
 second, and one retry after `Retry-After` on a 429. Errors carry the HTTP
 status and Notion's error code only, never the token or page text. The
-system prompt gains one paragraph about the knowledge tools, with Notion text
-labelled as data and an instruction to say plainly when the pages do not
-answer; the tools and that paragraph exist only while the token is set, so
-the tool block stays byte-stable per configuration. The
+system prompt gains one paragraph about the knowledge tools, saying the
+knowledge covers UzSU Germany and UzSU UK and that a page's workspace says which
+country it is about, with Notion text labelled as data and an instruction to say
+plainly when the pages do not answer; the tools and that paragraph exist only
+while a token is set, and their wording does not depend on how many workspaces
+are configured, so the system prompt and the tool block stay byte-stable per
+configuration. When both workspaces are configured, each source under an answer
+shows its country before the title (`📄 UK · <a>Title</a>`); with one
+workspace the line is unchanged. Escaping and the https-only link rule are
+unchanged. The
 `config/knowledge.md` fact sheet stays as before.
 
 Members read only the Notion pages published to the web. A page is published
@@ -1379,8 +1403,9 @@ characters of `A-Z`, `0-9` and `_`; `LINEAR_API_KEY` and
 optional `MONTHLY_BUDGET_USD` (exec pool, default 70), `MEMBER_MONTHLY_BUDGET_USD` (member pool, default 50), `MODEL_DEFAULT`, `MODEL_STRONG`, `LOG_LEVEL`,
 `BRIEF_TELEGRAM_ID` (fallback only: without `config/access.json` it is the one
 brief recipient; with the file present, setting it stops the start),
-`BRIEF_HOUR` (default 8), `NOTION_TOKEN` (optional, no
-spaces, at least 20 characters), `NOTION_SYNC_HOUR` (default 3),
+`BRIEF_HOUR` (default 8), `NOTION_TOKEN_DE` and `NOTION_TOKEN_UK` (each
+optional, no spaces, at least 20 characters; the legacy `NOTION_TOKEN` means
+`NOTION_TOKEN_DE` and cannot be set together with it), `NOTION_SYNC_HOUR` (default 3),
 `MAIL_WATCH_HOURS` (at most four Berlin hours, default `7,18`), `GITHUB_TOKEN`
 and `GITHUB_REPOS` (both or neither, at most 20 repositories), `HEALTH_URLS`
 (at most 10 https URLs), `HEALTH_FILES` (at most 10 `<absolute path>@<max age
@@ -1400,7 +1425,7 @@ the rule, never the value.
 `npm run smoke` checks env, Telegram `getMe`, the config files through the
 same loader the bot starts with (the detail line says whether the access
 register is on or off with the fallback), group membership, database and
-migrations, Linear viewer, Notion access when configured, one read-only IMAP
+migrations, Linear viewer, Notion access of each configured workspace (one line per workspace, with its page count), one read-only IMAP
 login per configured mailbox, and one small Anthropic call (`max_tokens` 256,
 effort `low`) whose prompt-cache token counts and cost are printed as info
 lines. The cost is priced with the configured model (`MODEL_DEFAULT`), as the

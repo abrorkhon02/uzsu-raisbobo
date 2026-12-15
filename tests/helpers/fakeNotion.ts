@@ -57,6 +57,7 @@ export function notionPage(id: string, editedAt: string, title = `Page ${id}`, p
 /** A stored page, ready for a KnowledgeIndex. */
 export function knowledgePage(overrides: Partial<KnowledgePage> & { id: string }): KnowledgePage {
   return {
+    workspace: 'DE',
     title: `Page ${overrides.id}`,
     url: `https://www.notion.so/${overrides.id}`,
     text: '',

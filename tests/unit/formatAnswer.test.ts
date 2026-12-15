@@ -85,6 +85,32 @@ describe('sources', () => {
   });
 });
 
+describe('sources with two workspaces', () => {
+  const hitsOf = (...items: [string, string, string][]): string =>
+    JSON.stringify({ results: items.map(([title, url, workspace]) => ({ id: title, workspace, title, url, excerpt: 'e' })) });
+
+  it('shows the country before the title when both workspaces are configured', () => {
+    const sources = new SourceCollector(true);
+    sources.note('search_knowledge', hitsOf(['Hall rules', 'https://n.example/1', 'DE'], ['Visa guide', 'https://n.example/2', 'UK']));
+    expect(sourcesLine(sources.sources())).toBe(
+      '📄 DE · <a href="https://n.example/1">Hall rules</a> · 📄 UK · <a href="https://n.example/2">Visa guide</a>',
+    );
+  });
+
+  it('leaves the line unchanged with one workspace, even though the hits carry a label', () => {
+    const sources = new SourceCollector(false);
+    sources.note('search_knowledge', hitsOf(['Hall rules', 'https://n.example/1', 'DE']));
+    expect(sourcesLine(sources.sources())).toBe('📄 <a href="https://n.example/1">Hall rules</a>');
+  });
+
+  it('labels an opened page and still escapes and filters links', () => {
+    const sources = new SourceCollector(true);
+    sources.note('get_knowledge_page', JSON.stringify({ workspace: 'UK', title: 'A <b>', url: 'https://n.example/a', text: 't', truncated: false }));
+    sources.note('get_knowledge_page', JSON.stringify({ workspace: 'UK', title: 'Bad', url: 'javascript:alert(1)', text: 't', truncated: false }));
+    expect(sourcesLine(sources.sources())).toBe('📄 UK · <a href="https://n.example/a">A &lt;b&gt;</a>');
+  });
+});
+
 describe('DetailsStore', () => {
   const entry = { chatId: 1, askerId: 2, tier: 'exec' as const, origin: 'answer' as const, parts: ['a'] };
 

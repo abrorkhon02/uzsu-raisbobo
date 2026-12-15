@@ -71,8 +71,8 @@ export interface SmokeServices {
   anthropicPing: () => Promise<AnthropicPing>;
   /** Reads the first configured repository; present only when GitHub is configured. */
   githubPing?: () => Promise<void>;
-  /** Counts the pages shared with the integration; present only when Notion is configured. */
-  notionPing?: () => Promise<{ pages: number }>;
+  /** Counts the pages shared with the integration of each configured Notion workspace, by label (DE, UK); absent when Notion is off. */
+  notionPings?: { label: string; ping: () => Promise<{ pages: number }> }[];
   /** One read-only login per configured mailbox; present only when mail is configured. */
   mailLogins?: { label: string; verify: () => Promise<void> }[];
 }
@@ -103,7 +103,7 @@ const SMOKE_MAX_TOKENS = 256;
 const MAX_DETAIL = 200;
 const REQUIRED_VARIABLES = ['BOT_TOKEN', 'ANTHROPIC_API_KEY', 'DATABASE_URL', 'GROUP_CHAT_ID'] as const;
 /** The fixed variables whose values are secrets and never printed; every Linear key is added in secretsFrom. */
-const SECRET_VARIABLES = ['BOT_TOKEN', 'ANTHROPIC_API_KEY', 'DATABASE_URL', 'GITHUB_TOKEN', 'NOTION_TOKEN'] as const;
+const SECRET_VARIABLES = ['BOT_TOKEN', 'ANTHROPIC_API_KEY', 'DATABASE_URL', 'GITHUB_TOKEN', 'NOTION_TOKEN', 'NOTION_TOKEN_DE', 'NOTION_TOKEN_UK'] as const;
 
 /**
  * Removes the given secrets, and anything shaped like a bot API URL, a bot
@@ -343,12 +343,11 @@ export async function runSmoke(deps: SmokeDeps): Promise<CheckResult[]> {
       }),
     );
   }
-  const notionPing = services?.notionPing;
-  if (notionPing) {
-    const name = 'notion access';
+  for (const entry of services?.notionPings ?? []) {
+    const name = `notion access ${entry.label}`;
     results.push(
       await guard(name, secrets, async () => {
-        const { pages } = await notionPing();
+        const { pages } = await entry.ping();
         return { name, ok: true, detail: `${pages} pages visible` };
       }),
     );
@@ -407,7 +406,7 @@ async function main(): Promise<void> {
       build: (env) => {
         const githubToken = env.GITHUB_TOKEN;
         const githubRepo = env.GITHUB_REPOS?.[0];
-        const notionToken = env.NOTION_TOKEN;
+        const notionWorkspaces = env.notionWorkspaces;
         // An invalid config is reported by the config files check; the
         // knowledge and login checks are simply absent here.
         let mailboxMap: Mailbox[] = [];
@@ -438,7 +437,7 @@ async function main(): Promise<void> {
               smokeRequest(
                 env.MODEL_DEFAULT,
                 knowledge,
-                env.NOTION_TOKEN !== undefined,
+                notionWorkspaces.length > 0,
                 mailboxMap.map((mailbox) => mailbox.label),
               ),
             );
@@ -457,9 +456,12 @@ async function main(): Promise<void> {
                 },
               }
             : {}),
-          ...(notionToken !== undefined
+          ...(notionWorkspaces.length > 0
             ? {
-                notionPing: async () => ({ pages: (await new HttpNotionClient({ token: notionToken }).listPages()).length }),
+                notionPings: notionWorkspaces.map(({ workspace, token }) => ({
+                  label: workspace,
+                  ping: async () => ({ pages: (await new HttpNotionClient({ token }).listPages()).length }),
+                })),
               }
             : {}),
           ...(mailboxMap.length > 0

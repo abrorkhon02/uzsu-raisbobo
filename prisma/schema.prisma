@@ -113,6 +113,7 @@ model JobRun {
 
 model KnowledgePage {
   id        String   @id
+  workspace String   @default("DE") @db.VarChar(2)
   title     String
   url       String
   text      String

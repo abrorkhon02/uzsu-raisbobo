@@ -54,11 +54,19 @@ Create a dedicated Linear user for RaisBobo (for example `raisbobo@<domain>`), w
 
 ### Notion integration
 
-Create an internal integration at `https://www.notion.so/my-integrations` with
-read content only and no access to comments or users. In Notion open the UzSU
-Germany page, use the page menu under "Connections" and add the integration: it
-then reads that page and every page below it, and nothing else. Copy the
-integration token into `NOTION_TOKEN`. The bot only reads (search and block
+There is one integration per Notion workspace, UzSU Germany and UzSU UK. An
+integration belongs to the workspace it is created in, so the UK integration
+is created in UzSU UK's Notion workspace, not in the Germany one. In each
+workspace create an internal integration at `https://www.notion.so/my-integrations`
+with read content only and no access to comments or users. In Notion open that
+country's UzSU page, use the page menu under "Connections" and add the
+integration: it then reads that page and every page below it, and nothing else.
+Copy the Germany integration token into `NOTION_TOKEN_DE` and the UK one into
+`NOTION_TOKEN_UK`. Either may be left unset: the bot then reads the other
+workspace only. The legacy `NOTION_TOKEN` still works and means Germany;
+setting it together with `NOTION_TOKEN_DE` stops the start.
+
+Go-live: the UK connection is created in UzSU UK's own Notion workspace by someone who can add integrations there, and the UK pages are shared with it as described above; a connection created in the Germany workspace cannot see them. Run the smoke check after setting `NOTION_TOKEN_UK`: it reports the page count of each workspace separately. The bot only reads (search and block
 contents); it never writes to Notion. To rotate the token, replace the value,
 `pm2 restart uzsu-raisbobo` and run the smoke check.
 
@@ -84,7 +92,8 @@ Set in `.env`:
 - `LOG_LEVEL`: `info`.
 - `BRIEF_TELEGRAM_ID`: fallback only, for a server without `config/access.json`: the Telegram user id that receives the morning brief and may ask for it with `/brief`. Optional; unset turns the brief off. With `config/access.json` present the start is refused while this is set: remove it and list the recipients in the register's `brief` field (section "Access register").
 - `BRIEF_HOUR`: optional, the Berlin hour (0 to 23) at or after which the brief goes out; default `8`.
-- `NOTION_TOKEN`: optional, the token of the read-only Notion integration (section "Notion integration"). Unset turns the nightly sync and the two knowledge tools off.
+- `NOTION_TOKEN_DE`: optional, the token of the read-only Notion integration of the UzSU Germany workspace (section "Notion integration"). `NOTION_TOKEN` is the legacy name of the same variable and cannot be set together with it.
+- `NOTION_TOKEN_UK`: optional, the token of the read-only Notion integration of the UzSU UK workspace, created in UzSU UK's own Notion workspace. With neither token set, the nightly sync and the two knowledge tools are off; with one, only that workspace is read.
 - `NOTION_SYNC_HOUR`: optional, the Berlin hour (0 to 23) at or after which the daily knowledge sync runs; default `3`.
 - `MAIL_PASSWORD_<LABEL>`: one per mailbox, named by that mailbox's `passwordEnv` field in `config/mailboxes.json` (section "Mailboxes"). Required whenever the mailbox map exists; never commit a value.
 - `MAIL_WATCH_HOURS`: optional, comma-separated Berlin hours (0 to 23) at which the mail summary runs, at most four; default `7,18`.
@@ -299,8 +308,9 @@ Every schema change is its own folder under `prisma/migrations`, and a migration
 
 - `20261108120000_init`: `pending_actions`, `action_log` and `usage_records`.
 - `20261108130000_interrupted_actions`: the `interrupted` state and outcome and the `claimed_at` column of `pending_actions`.
-- `20261206120000_job_runs`: `job_runs`, the one claim table every scheduled job uses (`brief:<date>:<telegram id>`, `knowledge:<date>`, `mail:<date>@<HH>:<LABEL>`, `reminders:<date>`).
+- `20261206120000_job_runs`: `job_runs`, the one claim table every scheduled job uses (`brief:<date>:<telegram id>`, `knowledge:<workspace>:<date>`, `mail:<date>@<HH>:<LABEL>`, `reminders:<date>`).
 - `20261206130000_knowledge_pages`: `knowledge_pages`, the synced Notion pages behind the search index.
+- `20261215180000_knowledge_page_workspace`: adds `workspace` (`VARCHAR(2)`, not null, default `DE`) to `knowledge_pages`; existing rows become `DE`. Run `npx prisma migrate deploy` before the start. Today's `knowledge:<date>` claim of the old release is not reused: after the deploy each workspace claims `knowledge:<workspace>:<date>`, so the Germany sync runs once more that day.
 - `20261206140000_mail`: `mail_cursors`, the last read position per mailbox.
 - `20261207120000_application_cursor`: `application_cursors`, the position of the application scan.
 - `20261207140000_goose_takeover`: `reminder_people`, `sent_reminders`, `issue_mutes`, `seen_issues`, `snoozes`, `honks`, `pings` and `department_boards`. They hold Linear titles and links and Telegram message ids, never message text.
@@ -338,7 +348,7 @@ The bot asks Telegram for `message`, `callback_query` and `my_chat_member` updat
 
 At startup, before polling begins, every action still marked running is left over from a stopped process (rows with no claim time, from before the second migration, included): it is marked `interrupted`, its payload is cleared, and its card shows "Interrupted, nothing confirmed. Check Linear before asking again." The Linear change may or may not have happened, so the asker checks Linear before asking again. Every `job_runs` row still `running` is deleted at the same point, so a claim cut off by the stop never blocks the next run; `failed` and `finished` rows stay: a failed mail slot is retried only inside its own Berlin hour, a failed brief or Notion sync only on the same day, and a finished run never runs again. The scheduled timers start only after the database is connected, the recovery above is done and the bot is initialised; each job's startup tick runs under the same in-flight guard as its interval ticks, so a slow startup run turns the next interval tick into a no-op.
 
-When `NOTION_TOKEN` is set, the search index is loaded from `knowledge_pages` at startup, and every Notion listing and every sync runs inside the knowledge tick: it ticks every 10 minutes, the first tick when the timers start, in the background, so a slow first sync never delays the bot, and the in-flight guard runs one tick at a time, so no two listings or syncs overlap. While no listing is applied, a tick reads the pages table first, whatever the hour: an empty table gets the claimed sync at once, a filled one one Notion listing, with no database write and no claim. Members see no Notion page after a restart until the first accepted listing: that tick listing, retried on every tick while none is applied, or a sync's listing. A failed listing (`knowledge_startup_listing_failed`) or an empty one is retried on the next tick, and a failed empty-table sync is retried on the next tick while no listing is applied, or, once its listing was applied, by the usual same-day retry at or after `NOTION_SYNC_HOUR`; either retry needs the claim's `failed` status to be recorded. Otherwise the sync runs at most once per Berlin day, at or after `NOTION_SYNC_HOUR`. The pages table and the index hold Notion text; the log lines carry counts only.
+When a Notion token is set, the search index is loaded from `knowledge_pages` at startup, and every Notion listing and every sync runs inside the knowledge tick: it ticks every 10 minutes, the first tick when the timers start, in the background, so a slow first sync never delays the bot, and the in-flight guard runs one tick at a time, so no two listings or syncs overlap. While no listing is applied, a tick reads the pages table first, whatever the hour: an empty table gets the claimed sync at once, a filled one one Notion listing, with no database write and no claim. Members see no Notion page after a restart until the first accepted listing: that tick listing, retried on every tick while none is applied, or a sync's listing. A failed listing (`knowledge_startup_listing_failed`) or an empty one is retried on the next tick, and a failed empty-table sync is retried on the next tick while no listing is applied, or, once its listing was applied, by the usual same-day retry at or after `NOTION_SYNC_HOUR`; either retry needs the claim's `failed` status to be recorded. Otherwise the sync runs at most once per Berlin day, at or after `NOTION_SYNC_HOUR`. The pages table and the index hold Notion text; the log lines carry counts only.
 
 When `config/mailboxes.json` exists, the mail watch ticks every 5 minutes. Each mailbox of each run slot (`YYYY-MM-DD@HH`, one per hour in `MAIL_WATCH_HOURS`) has its own claim in `job_runs` (`mail:<date>@<HH>:<LABEL>`), so a healthy mailbox runs once per slot and a failing one never blocks the others. A failed mailbox moves its claim to `failed`: a later tick inside the same Berlin hour retries it with one conditional update, and after that hour the `failed` row stays and blocks the slot. A start after a slot's hour whose mailbox was never claimed runs it once, so a late restart can send two slots' summaries in one go. A reader whose membership lookup failed rather than being refused fails that mailbox attempt, with no fetch and no cursor move, so the same hour retries it. A new mailbox's first run reads the last 24 hours; a changed IMAP `UIDVALIDITY` resets the position to the last 24 hours the same way. A message whose own body read fails is recorded as owed and the mail behind it is summarised in the same run. An owed message is read again each run; it is reported as unreadable once its own read has failed in three runs in which a text was read after it. A run that reads no text gives nothing up; it fails its claim and is retried inside the slot hour while mail is unread or owed without a counted failure. At most 50 messages are owed; beyond that the cursor holds. A summary already accepted by Telegram can be sent again when the cursor write after it fails and the same hour retries. When a body read finds another `UIDVALIDITY` than the listing, the batch is discarded before any delivery or cursor write and the run is retried. Mail is opened read-only and nothing of a message is stored.
 
@@ -377,7 +387,7 @@ Events worth knowing:
 | `brief_sent` | The morning brief (scheduled or `/brief`) went out; carries the overdue, due-today, stuck, pull-request, failing-CI and down-health counts. |
 | `brief_failed` | Building or sending the brief failed; carries the error class. The claim is marked `failed`, so a later tick the same day retries. |
 | `brief_finish_failed` | The brief went out but recording it failed; carries the error class. The claim stays `running`, so no tick repeats the brief. |
-| `knowledge_sync` | Count summary of one Notion sync, written only when a run reaches its report step, after its reads, writes and deletes; carries the listed, read, unchanged, published, deleted and failed counts, never a title or page text. A run with a failed page or link write writes this line and then fails (`knowledge_sync_failed`), so the line can precede a failed run; a run whose delete fails stops before this line. |
+| `knowledge_sync` | Count summary of one Notion sync, written only when a run reaches its report step, after its reads, writes and deletes; carries the workspace (`DE` or `UK`) and the listed, read, unchanged, published, deleted and failed counts, never a title or page text. A run with a failed page or link write writes this line and then fails (`knowledge_sync_failed`), so the line can precede a failed run; a run whose delete fails stops before this line. |
 | `knowledge_sync_empty` | The Notion listing came back empty while the pages table still had rows and the probe of one stored page did not prove access is gone; carries the row count. The rows are kept and the run fails, so a later tick retries. |
 | `knowledge_sync_all_refused` | Every page read in one run was refused with 403 or 404; carries the page count. Nothing is deleted and the run fails, so one mistaken answer cannot empty the table. |
 | `knowledge_sync_failed` | Listing the Notion pages failed, the run was empty or all refused, a web link write, a page write or a delete failed (each write also logged on its own, see `knowledge_publish_write_failed` and `knowledge_page_write_failed`), or the sync claim could not be stored or marked failed; carries the error class. The claim is marked `failed`, so a later tick the same day retries. The retry depends on that status being recorded: when marking the claim failed fails too (a second `knowledge_sync_failed`), the claim stays `running` and no tick retries it that day; the next start deletes `running` claims. |
@@ -416,7 +426,7 @@ It reads `.env` as the bot does, prints one `PASS` or `FAIL` line per check, plu
 | `database migrations` | every directory of `prisma/migrations` is finished in `_prisma_migrations` |
 | `linear viewer` | Linear accepts the API key |
 | `github access` | only when `GITHUB_TOKEN` and `GITHUB_REPOS` are set: the token reads the first configured repository |
-| `notion access` | only when `NOTION_TOKEN` is set: the token lists the pages shared with the integration |
+| `notion access DE`, `notion access UK` | one line per configured workspace: its token lists the pages shared with that integration, and the detail gives the page count |
 | `mail login <LABEL>` | only when mail is configured, one per mailbox: a read-only IMAP login with that mailbox's credentials succeeds; no message is fetched and nothing is changed |
 | `anthropic call` | one small Messages API call with `MODEL_DEFAULT` succeeds |
 | `anthropic prompt cache` (INFO) | prints the cache write and read tokens of that call; a second run within five minutes should show a cache read when the prompt is long enough to cache |

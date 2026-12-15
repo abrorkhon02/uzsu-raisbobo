@@ -203,6 +203,10 @@ export const envSchema = z.object({
     .default(8),
   /** Read-only Notion integration token; unset turns the sync and the knowledge tools off. */
   NOTION_TOKEN: z.string().regex(/^\S{20,}$/, NOTION_TOKEN_RULE).optional(),
+  /** Read-only Notion token of the UzSU Germany workspace; the legacy NOTION_TOKEN means the same workspace. */
+  NOTION_TOKEN_DE: z.string().regex(/^\S{20,}$/, NOTION_TOKEN_RULE).optional(),
+  /** Read-only Notion token of the UzSU UK workspace. */
+  NOTION_TOKEN_UK: z.string().regex(/^\S{20,}$/, NOTION_TOKEN_RULE).optional(),
   /** Berlin hour at or after which the daily knowledge sync runs. */
   NOTION_SYNC_HOUR: z
     .string()
@@ -332,7 +336,18 @@ export interface DoorEnv {
   observerUserIds: readonly number[];
 }
 
+/** The Notion workspaces the bot reads. */
+export type NotionWorkspaceLabel = 'DE' | 'UK';
+
+/** One configured Notion workspace with its token. Never log or print the token. */
+export interface NotionWorkspaceConfig {
+  workspace: NotionWorkspaceLabel;
+  token: string;
+}
+
 export type Env = z.infer<typeof envSchema> & {
+  /** Every configured Notion workspace, DE first. Empty turns the Notion features off. */
+  notionWorkspaces: NotionWorkspaceConfig[];
   /** Every configured Linear workspace, sorted by label. At least one. */
   linearWorkspaces: LinearWorkspace[];
   /** The door settings, or null when the door features are off. */
@@ -381,6 +396,9 @@ export function parseEnv(source: Record<string, string | undefined>): Env {
     cleaned[key] = value === undefined || value.trim() === '' ? undefined : value;
   }
   const { workspaces, issues } = readLinearWorkspaces(cleaned);
+  if (cleaned.NOTION_TOKEN !== undefined && cleaned.NOTION_TOKEN_DE !== undefined) {
+    issues.push('NOTION_TOKEN: cannot be set together with NOTION_TOKEN_DE (the legacy NOTION_TOKEN means the Germany workspace)');
+  }
   const result = envSchema.safeParse(cleaned);
   if (!result.success) {
     throw new ConfigError(`invalid environment: ${[...issues, describeIssues(result.error)].join('; ')}`);
@@ -391,5 +409,9 @@ export function parseEnv(source: Record<string, string | undefined>): Env {
   if ((result.data.GITHUB_TOKEN === undefined) !== (result.data.GITHUB_REPOS === undefined)) {
     throw new ConfigError(`invalid environment: ${GITHUB_PAIR_RULE}`);
   }
-  return { ...result.data, linearWorkspaces: workspaces, door: readDoor(result.data) };
+  const notionWorkspaces: NotionWorkspaceConfig[] = [];
+  const germany = result.data.NOTION_TOKEN_DE ?? result.data.NOTION_TOKEN;
+  if (germany !== undefined) notionWorkspaces.push({ workspace: 'DE', token: germany });
+  if (result.data.NOTION_TOKEN_UK !== undefined) notionWorkspaces.push({ workspace: 'UK', token: result.data.NOTION_TOKEN_UK });
+  return { ...result.data, linearWorkspaces: workspaces, notionWorkspaces, door: readDoor(result.data) };
 }

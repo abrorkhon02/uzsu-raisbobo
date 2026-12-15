@@ -100,10 +100,15 @@ export type MemberRequestOutcome = 'counted' | 'capped' | 'silent';
 /** The life of one JobRun claim. */
 export type JobRunStatus = 'running' | 'failed' | 'finished';
 
+/** Which UzSU Notion workspace a page was synced from. */
+export type KnowledgeWorkspace = 'DE' | 'UK';
+
 /** One synced Notion page, the source of the knowledge search index. */
 export interface KnowledgePage {
   /** Notion page id. */
   id: string;
+  /** The Notion workspace the page belongs to: DE (UzSU Germany) or UK (UzSU UK). */
+  workspace: KnowledgeWorkspace;
   title: string;
   url: string;
   text: string;
@@ -224,8 +229,8 @@ export interface Store extends ReminderStore {
   listKnowledgePages(): Promise<KnowledgePage[]>;
   /** Inserts or replaces one page and its text. */
   upsertKnowledgePage(page: KnowledgePage): Promise<void>;
-  /** Deletes pages Notion no longer returns. */
-  deleteKnowledgePages(ids: readonly string[]): Promise<void>;
+  /** Deletes pages of one workspace that Notion no longer returns; rows of the other workspace are never touched. */
+  deleteKnowledgePages(workspace: KnowledgeWorkspace, ids: readonly string[]): Promise<void>;
   /** The stored read position of a mailbox; null when the watch never ran on it. */
   getMailCursor(label: string): Promise<MailWatchState | null>;
   /** Stores the read position, the owed uids with their counts and the owed round-robin pointer after a mailbox run. */

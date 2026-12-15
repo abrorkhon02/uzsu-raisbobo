@@ -59,6 +59,8 @@ export interface AnswerSource {
   url: string;
   /** The Notion page id, when the tool result carried or was asked for one. */
   pageId?: string;
+  /** The page's country, DE or UK; set only when more than one workspace is configured, and then shown before the title. */
+  workspace?: string;
 }
 
 export const MAX_SOURCES = 3;
@@ -72,6 +74,9 @@ export class SourceCollector {
   private readonly opened = new Map<string, AnswerSource>();
   private readonly hits = new Map<string, AnswerSource>();
   private readonly ids = new Set<string>();
+
+  /** `labelled`: the sources carry their workspace, because more than one is configured. */
+  constructor(private readonly labelled = false) {}
 
   /** Notes one successful tool result; anything that is not a knowledge result is ignored. */
   note(tool: string, content: string, input?: unknown): void {
@@ -103,9 +108,10 @@ export class SourceCollector {
 
   private add(into: Map<string, AnswerSource>, value: unknown, pageId?: string): void {
     if (typeof value !== 'object' || value === null) return;
-    const { title, url } = value as { title?: unknown; url?: unknown };
+    const { title, url, workspace } = value as { title?: unknown; url?: unknown; workspace?: unknown };
     if (typeof title !== 'string' || typeof url !== 'string' || !/^https?:\/\//.test(url) || into.has(url)) return;
-    into.set(url, { title, url, ...(pageId === undefined ? {} : { pageId }) });
+    const label = this.labelled && (workspace === 'DE' || workspace === 'UK') ? workspace : undefined;
+    into.set(url, { title, url, ...(pageId === undefined ? {} : { pageId }), ...(label === undefined ? {} : { workspace: label }) });
   }
 
   /** The id of every page a knowledge tool returned, cited or not. */
@@ -118,13 +124,14 @@ export class SourceCollector {
   }
 }
 
-/** The quiet line under a summary: `📄 <a>Title</a> · 📄 <a>Title</a>`; empty for no sources. */
+/** The quiet line under a summary: `📄 <a>Title</a> · 📄 <a>Title</a>`, `📄 UK · <a>Title</a>` with a workspace; empty for no sources. */
 export function sourcesLine(sources: readonly AnswerSource[]): string {
   return sources
     .slice(0, MAX_SOURCES)
     .map((source) => {
       const title = truncate(source.title.replace(/\s+/g, ' ').trim(), MAX_TITLE_CHARS) || source.url;
-      return `📄 <a href="${escapeHtml(source.url)}">${escapeHtml(title)}</a>`;
+      const country = source.workspace === undefined ? '' : `${escapeHtml(source.workspace)} · `;
+      return `📄 ${country}<a href="${escapeHtml(source.url)}">${escapeHtml(title)}</a>`;
     })
     .join(' · ');
 }

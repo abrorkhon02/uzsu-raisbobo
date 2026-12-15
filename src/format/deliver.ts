@@ -171,7 +171,7 @@ export async function deliverAnswer(options: DeliverOptions, text: string, sourc
 
 /** Plain text of a whole one-message summary, from the model's own text. */
 function plainOf(summary: string, sources: readonly AnswerSource[]): string {
-  const links = sources.slice(0, 3).map((source) => `📄 ${source.title} (${source.url})`);
+  const links = sources.slice(0, 3).map((source) => `📄 ${source.workspace === undefined ? '' : `${source.workspace} · `}${source.title} (${source.url})`);
   return [toPlainText(summary), links.join(' · ')].filter((piece) => piece.length > 0).join('\n\n');
 }
 

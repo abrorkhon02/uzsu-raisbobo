@@ -20,7 +20,7 @@ const PAGES = [knowledgePage({ id: 'page-open', title: 'Member guide', text: 'Si
 function index(): KnowledgeIndex {
   const built = new KnowledgeIndex();
   built.load(PAGES);
-  built.applyListing(PAGES.map((page) => ({ id: page.id, publicUrl: page.publicUrl })));
+  built.applyListing('DE', PAGES.map((page) => ({ id: page.id, publicUrl: page.publicUrl })));
   return built;
 }
 
@@ -171,7 +171,7 @@ describe('member details and Notion visibility', () => {
     const knowledgeIndex = index();
     const h = await harness({ notion: true, knowledgeIndex });
     const summary = await memberAnswer(h);
-    knowledgeIndex.forget(['page-open']);
+    knowledgeIndex.forget('DE', ['page-open']);
 
     await press(h, TG.member, summary, 'Details');
 
@@ -185,14 +185,14 @@ describe('member details and Notion visibility', () => {
     const pages = ids.map((id) => knowledgePage({ id, title: `Guide ${id}`, text: 'Sign in at the portal.', publicUrl: `https://uzsu.notion.site/${id}` }));
     const built = new KnowledgeIndex();
     built.load(pages);
-    built.applyListing(pages.map((page) => ({ id: page.id, publicUrl: page.publicUrl })));
+    built.applyListing('DE', pages.map((page) => ({ id: page.id, publicUrl: page.publicUrl })));
     const h = await harness({ notion: true, knowledgeIndex: built });
     // The runner takes three calls a round, so the fourth page is read in a second round.
     h.model.script(tools(...ids.slice(0, 3).map((id) => ({ name: 'get_knowledge_page', input: { id } }))), tool('get_knowledge_page', { id: 'p4' }), text(WITH_DETAILS));
     await h.send(privateText(TG.member, 'how do I sign in?'));
     const summary = h.tg.latestShown(TG.member.id);
     expect(summary.html).not.toContain('Guide p4');
-    built.forget(['p4']);
+    built.forget('DE', ['p4']);
 
     await press(h, TG.member, summary, 'Details');
 
@@ -205,7 +205,7 @@ describe('member details and Notion visibility', () => {
     const h = await harness({ notion: true, knowledgeIndex });
     // The page closes while the model is still answering, after its tool call.
     h.model.script(tool('get_knowledge_page', { id: 'page-open' }), () => {
-      knowledgeIndex.forget(['page-open']);
+      knowledgeIndex.forget('DE', ['page-open']);
       return text('Open the portal and sign in.');
     });
     await h.send(privateText(TG.member, 'how do I sign in?'));

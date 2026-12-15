@@ -88,6 +88,42 @@ describe('runSmoke', () => {
     );
   });
 
+  it('pings each Notion workspace separately and reports each count by label', async () => {
+    const results = lines(
+      await runSmoke(
+        deps({
+          services: {
+            notionPings: [
+              { label: 'DE', ping: () => Promise.resolve({ pages: 12 }) },
+              { label: 'UK', ping: () => Promise.reject(new Error('Notion answered HTTP 401')) },
+            ],
+          },
+        }),
+      ),
+    );
+    expect(results).toContain('PASS notion access DE: 12 pages visible');
+    expect(results.some((line) => line.startsWith('FAIL notion access UK'))).toBe(true);
+  });
+
+  it('treats both Notion tokens as secrets', async () => {
+    const env = { ...ENV, NOTION_TOKEN_DE: 'ntn_de_secret_value_000000', NOTION_TOKEN_UK: 'ntn_uk_secret_value_000000' };
+    const out = lines(
+      await runSmoke(
+        deps({
+          env,
+          services: {
+            notionPings: [
+              { label: 'DE', ping: () => Promise.reject(new Error(`bad ${env.NOTION_TOKEN_DE}`)) },
+              { label: 'UK', ping: () => Promise.reject(new Error(`bad ${env.NOTION_TOKEN_UK}`)) },
+            ],
+          },
+        }),
+      ),
+    ).join('\n');
+    expect(out).not.toContain('ntn_de_secret_value_000000');
+    expect(out).not.toContain('ntn_uk_secret_value_000000');
+  });
+
   it('fails the environment check when DEBUG turns on the Prisma or grammY namespaces', async () => {
     const results = await runSmoke(deps({ env: { ...ENV, DEBUG: 'prisma:client' } }));
 

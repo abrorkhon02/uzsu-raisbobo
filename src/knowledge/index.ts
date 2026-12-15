@@ -1,4 +1,4 @@
-import type { KnowledgePage } from '../store/types';
+import type { KnowledgePage, KnowledgeWorkspace } from '../store/types';
 
 // In-memory BM25 index over the synced Notion pages. It is rebuilt from the
 // pages table at startup and after every sync, so a search never reads the
@@ -32,6 +32,8 @@ const B = 0.75;
 
 export interface KnowledgeHit {
   id: string;
+  /** The Notion workspace the page is from: DE (UzSU Germany) or UK (UzSU UK). */
+  workspace: KnowledgeWorkspace;
   title: string;
   url: string;
   excerpt: string;
@@ -104,13 +106,21 @@ export class KnowledgeIndex {
   private documents: Document[] = [];
   private corpora: Record<KnowledgeScope, Corpus> = { all: EMPTY_CORPUS, public: EMPTY_CORPUS };
   /**
-   * The web link of every page of the latest successful listing, null for a
-   * page it shows unpublished. Empty until the first listing, so a page it
-   * leaves out, or any page before it, is hidden from members.
+   * Per workspace, the web link of every page of its latest successful
+   * listing, null for a page it shows unpublished. A workspace has no entry
+   * until its first listing, so a page it leaves out, or any page of a
+   * workspace without a listing, is hidden from members. A listing replaces
+   * only its own workspace's entry.
    */
-  private listed: ReadonlyMap<string, string | null> = new Map();
-  /** Whether any listing was applied in this process, an empty one included. */
-  private listingApplied = false;
+  private listed = new Map<KnowledgeWorkspace, ReadonlyMap<string, string | null>>();
+
+  /** `workspaces` are the configured ones; with more than one the sources line names the country. */
+  constructor(readonly workspaces: readonly KnowledgeWorkspace[] = ['DE']) {}
+
+  /** Whether more than one workspace is configured. */
+  get multiWorkspace(): boolean {
+    return this.workspaces.length > 1;
+  }
 
   /** Replaces the indexed pages with these rows; the listing stays. */
   load(pages: readonly KnowledgePage[]): void {
@@ -125,40 +135,41 @@ export class KnowledgeIndex {
     this.rebuild();
   }
 
-  /** Replaces the listing with this one; takes effect for members at once. */
-  applyListing(listed: readonly ListedPublication[]): void {
-    this.listed = new Map(listed.map((page) => [page.id, page.publicUrl]));
-    this.listingApplied = true;
+  /** Replaces this workspace's listing with this one; takes effect for members at once. */
+  applyListing(workspace: KnowledgeWorkspace, listed: readonly ListedPublication[]): void {
+    this.listed = new Map(this.listed).set(workspace, new Map(listed.map((page) => [page.id, page.publicUrl])));
     this.rebuild();
   }
 
   /**
-   * Applies this listing only while no listing was applied yet, so a
+   * Applies this listing only while the workspace has no listing yet, so a
    * recovery listing never replaces one a sync applied. Returns whether it
    * was applied.
    */
-  applyFirstListing(listed: readonly ListedPublication[]): boolean {
-    if (this.listingApplied) return false;
-    this.applyListing(listed);
+  applyFirstListing(workspace: KnowledgeWorkspace, listed: readonly ListedPublication[]): boolean {
+    if (this.hasListing(workspace)) return false;
+    this.applyListing(workspace, listed);
     return true;
   }
 
-  /** Whether any listing was applied in this process, an empty one included; a load is not one. */
-  hasListing(): boolean {
-    return this.listingApplied;
+  /** Whether a listing of this workspace was applied in this process, an empty one included; a load is not one. */
+  hasListing(workspace: KnowledgeWorkspace): boolean {
+    return this.listed.has(workspace);
   }
 
-  /** Drops these pages from the listing, so members stop seeing them at once, whatever rows stay indexed. */
-  forget(ids: readonly string[]): void {
-    const listed = new Map(this.listed);
-    for (const id of ids) listed.delete(id);
-    this.listed = listed;
+  /** Drops these pages from the workspace's listing, so members stop seeing them at once, whatever rows stay indexed. */
+  forget(workspace: KnowledgeWorkspace, ids: readonly string[]): void {
+    const current = this.listed.get(workspace);
+    if (current === undefined) return;
+    const next = new Map(current);
+    for (const id of ids) next.delete(id);
+    this.listed = new Map(this.listed).set(workspace, next);
     this.rebuild();
   }
 
   /** Member-visible: the listing shows a web link and the stored row carries exactly it. */
   private memberVisible(page: KnowledgePage): boolean {
-    const listedUrl = this.listed.get(page.id);
+    const listedUrl = this.listed.get(page.workspace)?.get(page.id);
     return typeof listedUrl === 'string' && page.publicUrl === listedUrl;
   }
 
@@ -219,6 +230,7 @@ export class KnowledgeIndex {
       .slice(0, limit)
       .map(({ doc }) => ({
         id: doc.page.id,
+        workspace: doc.page.workspace,
         title: doc.page.title,
         url: pageLink(doc.page, scope),
         excerpt: excerptAround(doc.page.text, terms),

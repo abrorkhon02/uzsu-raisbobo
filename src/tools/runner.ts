@@ -176,6 +176,7 @@ export class ToolRunner {
         const page = this.knowledge().page((input as ToolInput<'get_knowledge_page'>).id, scope);
         if (!page) throw new ToolInputError('no knowledge page with that id; call search_knowledge to find pages');
         return {
+          workspace: page.workspace,
           title: page.title,
           url: pageLink(page, scope),
           text: page.text.slice(0, MAX_KNOWLEDGE_TEXT_CHARS),

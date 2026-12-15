@@ -13,6 +13,7 @@ import type {
   DueDeletion,
   JobRunStatus,
   KnowledgePage,
+  KnowledgeWorkspace,
   MemberRecord,
   MemberRequestOutcome,
   NewApplicationDelivery,
@@ -295,6 +296,7 @@ export class PrismaStore extends PrismaReminderStore implements Store {
     const rows = await this.prisma.knowledgePage.findMany();
     return rows.map((row) => ({
       id: row.id,
+      workspace: row.workspace === 'UK' ? 'UK' : 'DE',
       title: row.title,
       url: row.url,
       text: row.text,
@@ -306,6 +308,7 @@ export class PrismaStore extends PrismaReminderStore implements Store {
 
   async upsertKnowledgePage(page: KnowledgePage): Promise<void> {
     const data = {
+      workspace: page.workspace,
       title: page.title,
       url: page.url,
       text: page.text,
@@ -316,9 +319,9 @@ export class PrismaStore extends PrismaReminderStore implements Store {
     await this.prisma.knowledgePage.upsert({ where: { id: page.id }, create: { id: page.id, ...data }, update: data });
   }
 
-  async deleteKnowledgePages(ids: readonly string[]): Promise<void> {
+  async deleteKnowledgePages(workspace: KnowledgeWorkspace, ids: readonly string[]): Promise<void> {
     if (ids.length === 0) return;
-    await this.prisma.knowledgePage.deleteMany({ where: { id: { in: [...ids] } } });
+    await this.prisma.knowledgePage.deleteMany({ where: { workspace, id: { in: [...ids] } } });
   }
 
   async getMailCursor(label: string): Promise<MailWatchState | null> {

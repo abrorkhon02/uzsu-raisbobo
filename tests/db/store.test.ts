@@ -484,6 +484,7 @@ describe('PrismaStore job runs, mail cursors and knowledge pages', () => {
   it('round-trips a knowledge page', async () => {
     const page = {
       id: 'p1',
+      workspace: 'DE' as const,
       title: 'Budget',
       url: 'https://www.notion.so/p1',
       text: 'The budget is approved.',
@@ -494,13 +495,14 @@ describe('PrismaStore job runs, mail cursors and knowledge pages', () => {
     await store.upsertKnowledgePage(page);
 
     expect(await store.listKnowledgePages()).toEqual([page]);
-    await store.deleteKnowledgePages(['p1']);
+    await store.deleteKnowledgePages('DE', ['p1']);
     expect(await store.listKnowledgePages()).toEqual([]);
   });
 
   it('stores the web link of a published knowledge page and clears it on upsert', async () => {
     const page = {
       id: 'p1',
+      workspace: 'DE' as const,
       title: 'Budget',
       url: 'https://www.notion.so/p1',
       text: 'Text.',
@@ -513,6 +515,30 @@ describe('PrismaStore job runs, mail cursors and knowledge pages', () => {
 
     await store.upsertKnowledgePage({ ...page, publicUrl: null });
     expect(await store.listKnowledgePages()).toEqual([{ ...page, publicUrl: null }]);
+  });
+
+  it('stores the workspace of a page and deletes only inside that workspace', async () => {
+    const base = { title: 'Budget', url: 'https://www.notion.so/x', text: 'Text.', editedAt: T0, syncedAt: T0, publicUrl: null };
+    await store.upsertKnowledgePage({ ...base, id: 'de1', workspace: 'DE' });
+    await store.upsertKnowledgePage({ ...base, id: 'uk1', workspace: 'UK' });
+
+    await store.deleteKnowledgePages('DE', ['de1', 'uk1']);
+    expect((await store.listKnowledgePages()).map((page) => [page.id, page.workspace])).toEqual([['uk1', 'UK']]);
+
+    await store.deleteKnowledgePages('UK', ['uk1']);
+    expect(await store.listKnowledgePages()).toEqual([]);
+  });
+
+  it('gives a knowledge row written without a workspace the Germany workspace, as the migration does for existing rows', async () => {
+    await prisma.$executeRaw`
+      INSERT INTO "knowledge_pages" ("id", "title", "url", "text", "edited_at", "synced_at")
+      VALUES ('legacy', 'Legacy', 'https://www.notion.so/legacy', 'Text.', ${T0}, ${T0})`;
+    const column = await prisma.$queryRaw<{ data_type: string; character_maximum_length: number; is_nullable: string }[]>`
+      SELECT data_type, character_maximum_length, is_nullable FROM information_schema.columns
+      WHERE table_name = 'knowledge_pages' AND column_name = 'workspace'`;
+
+    expect((await store.listKnowledgePages()).map((page) => [page.id, page.workspace])).toEqual([['legacy', 'DE']]);
+    expect(column).toEqual([{ data_type: 'character varying', character_maximum_length: 2, is_nullable: 'NO' }]);
   });
 
   it('reads a knowledge row written before the web link column as not published', async () => {

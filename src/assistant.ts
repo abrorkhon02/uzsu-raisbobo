@@ -130,6 +130,8 @@ export interface AssistantOptions {
   memberSystem?: Anthropic.TextBlockParam[];
   /** The tools offered to a member: the knowledge tools, or none. */
   memberTools?: Anthropic.Tool[];
+  /** True when more than one Notion workspace is configured: sources then name their country. */
+  labelSources?: boolean;
 }
 
 export interface Question {
@@ -300,7 +302,7 @@ export class Assistant {
     // Cards posted while answering are noted in the stored answer, so a
     // later "yes" in text is not taken as a request for a second card.
     const proposals: string[] = [];
-    const sources = new SourceCollector();
+    const sources = new SourceCollector(this.options.labelSources === true);
     const finish = (reply: string, fromModel: boolean): Reply => {
       if (fromModel || proposals.length > 0) {
         const notes = proposals.map((p) => `[card proposed: ${p}]`);
