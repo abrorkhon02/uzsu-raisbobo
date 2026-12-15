@@ -11,9 +11,10 @@
 // - MemberDailyUsage: one row per member-tier Telegram id and Berlin date:
 //   the requests counted against the daily cap and whether the over-cap line
 //   was sent. Rows older than yesterday are deleted by the minute sweep.
-// - JobRun: one row per scheduled run, keyed by its run (`brief:<date>`,
-//   `knowledge:<date>`, `mail:<date>@<HH>:<label>`), with the status
-//   `running`, `failed` or `finished`. Inserting the key claims a run that
+// - JobRun: one row per scheduled run, keyed by its run (`brief:<date>:<telegram id>`,
+//   one per recipient, and the legacy `brief:<date>` of a single brief for
+//   everyone, honoured only as a finished marker; `knowledge:<date>`,
+//   `mail:<date>@<HH>:<label>`), with the status `running`, `failed` or `finished`. Inserting the key claims a run that
 //   never existed; `failed` to `running` is the only retry transition;
 //   `running` and `finished` rows never move again except that a `running`
 //   row is deleted at startup, since nothing can still be running then.

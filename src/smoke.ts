@@ -446,7 +446,8 @@ async function main(): Promise<void> {
               model: message.model,
               cacheWriteTokens: message.usage.cache_creation_input_tokens ?? 0,
               cacheReadTokens: message.usage.cache_read_input_tokens ?? 0,
-              costMicroUsd: costMicroUsd(message.model, tokenCounts(message.usage)),
+              // Priced with the configured model, as the bot's own calls are; message.model is for display.
+              costMicroUsd: costMicroUsd(env.MODEL_DEFAULT, tokenCounts(message.usage)),
             };
           },
           ...(githubToken !== undefined && githubRepo !== undefined

@@ -17,7 +17,6 @@ import type { MailClient } from './mail/types';
 import { MAIL_WATCH_INTERVAL_MS, runMailWatchTick } from './mail/watch';
 import { APPLICATION_ALERT_INTERVAL_MS, runApplicationAlertsTick } from './applications/alerts';
 import { PrismaApplicationReader } from './applications/reader';
-import { loadApplicationRoutes } from './applications/routes';
 import { anthropicModelClient } from './model/client';
 import { HttpNotionClient } from './notion/http';
 import { KNOWLEDGE_SYNC_INTERVAL_MS, runKnowledgeStartup, runKnowledgeTick } from './notion/sync';
@@ -36,11 +35,10 @@ const SWEEP_MS = 60 * 1000;
 
 async function main(): Promise<void> {
   const env = parseEnv(process.env);
-  const { people, knowledge, memberKnowledge, accessRegister, register, mailboxes } = loadRuntimeConfig(env, process.env);
+  const { people, knowledge, memberKnowledge, accessRegister, register, mailboxes, applicationRoutes } = loadRuntimeConfig(env, process.env);
   const logger = createLogger(env.LOG_LEVEL);
-  // A missing routes file turns application alerts off; a malformed one stops the start.
-  // With the register, every team lead must be an exec.
-  const applicationRoutes = loadApplicationRoutes({ people, ...(accessRegister === null ? {} : { exec: accessRegister.exec }) });
+  // A missing routes file turns application alerts off; a malformed one stops the start
+  // (checked in loadRuntimeConfig, where every team lead must be an exec with the register).
   // A missing departments file turns the reminders, notices and boards off; a malformed one, or one for another group, stops the start.
   const departments = loadDepartments(env.GROUP_CHAT_ID);
 

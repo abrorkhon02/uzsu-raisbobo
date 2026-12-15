@@ -221,7 +221,7 @@ export class Assistant {
       tools,
       maxRounds: MAX_TOOL_ROUNDS,
       context: question.context,
-      stillServed: async () => (await this.options.access.allowedPerson(userId)) !== null,
+      stillServed: async () => (await this.options.access.execIn(userId, question.context.chat.id)) !== null,
       typing: question.typing,
     });
   }

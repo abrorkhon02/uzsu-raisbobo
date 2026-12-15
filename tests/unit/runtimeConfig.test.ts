@@ -81,6 +81,50 @@ describe('loadRuntimeConfig', () => {
   });
 });
 
+describe('loadRuntimeConfig, application routes', () => {
+  const route = (telegramId: number) => [{ branch: 'germany', team: 'it', telegramIds: [telegramId] }];
+
+  it('loads the routes file, or null when it is missing', () => {
+    expect(loadRuntimeConfig(runtimeEnv, PASSWORD_ENV).applicationRoutes).toBeNull();
+    write('application-routes.json', route(100000001));
+    expect(loadRuntimeConfig(runtimeEnv, PASSWORD_ENV).applicationRoutes).toEqual(route(100000001));
+  });
+
+  it('refuses a team lead who is not an exec of the register, as startup does', () => {
+    write('access.json', { ...REGISTER, exec: [100000001], mail: {} });
+    write('application-routes.json', route(100000002));
+    expect(() => loadRuntimeConfig(runtimeEnv, PASSWORD_ENV)).toThrow(/telegramIds: every telegramId must be an exec/);
+  });
+
+  it('accepts the same team lead without the register', () => {
+    write('application-routes.json', route(100000002));
+    expect(loadRuntimeConfig(runtimeEnv, PASSWORD_ENV).applicationRoutes).toEqual(route(100000002));
+  });
+});
+
+describe('loadRuntimeConfig, member fact sheet', () => {
+  const sheet = (text: string) => writeFileSync(join(dir, 'config', 'knowledge.members.md'), text);
+
+  it('reads the sheet with the register', () => {
+    write('access.json', { ...REGISTER, mail: {} });
+    sheet('Members meet on Tuesdays.');
+    expect(loadRuntimeConfig(runtimeEnv, PASSWORD_ENV).memberKnowledge).toBe('Members meet on Tuesdays.');
+  });
+
+  it('does not read the sheet in fallback: an oversized one does not stop the start', () => {
+    sheet('x'.repeat(200_000));
+    const config = loadRuntimeConfig(runtimeEnv, PASSWORD_ENV);
+    expect(config.accessRegister).toBeNull();
+    expect(config.memberKnowledge).toBeNull();
+  });
+
+  it('refuses an oversized sheet with the register', () => {
+    write('access.json', { ...REGISTER, mail: {} });
+    sheet('x'.repeat(200_000));
+    expect(() => loadRuntimeConfig(runtimeEnv, PASSWORD_ENV)).toThrow(ConfigError);
+  });
+});
+
 describe('the smoke config check with both mailbox formats', () => {
   async function configLine(): Promise<string> {
     const deps: SmokeDeps = {
@@ -121,6 +165,12 @@ describe('the smoke config check with both mailbox formats', () => {
   it('fails the register format when the register is missing its readers', async () => {
     write('mailboxes.json', REGISTER_MAILBOXES);
     expect(await configLine()).toMatch(/^FAIL config files: ConfigError: config\/mailboxes\.json: mailbox IT\.readers/);
+  });
+
+  it('fails the config check for a team lead who is not an exec of the register', async () => {
+    write('access.json', { ...REGISTER, exec: [100000001], mail: {} });
+    write('application-routes.json', [{ branch: 'germany', team: 'it', telegramIds: [100000002] }]);
+    expect(await configLine()).toMatch(/^FAIL config files: ConfigError: config\/application-routes\.json: 0\.telegramIds: every telegramId must be an exec/);
   });
 
   it('prints the cost of the smoke call as an info line outside the spend pools', async () => {
