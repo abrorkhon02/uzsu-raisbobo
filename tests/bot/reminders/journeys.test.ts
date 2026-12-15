@@ -111,13 +111,13 @@ describe('the reminder message', () => {
   it('escapes Linear text, so a title cannot inject markup', async () => {
     const message = await remindedAmina({ title: 'Fix <b>bold</b> & "quotes" <script>', team: { id: 'team-ops', key: 'TST', name: 'R&D <team>' } });
     expect(message.html).toContain('OPS-1 Fix &lt;b&gt;bold&lt;/b&gt; &amp; &quot;quotes&quot; &lt;script&gt;');
-    expect(message.html).toContain('Team: R&amp;D &lt;team&gt;');
+    expect(message.html).toContain('Team: R&amp;D &lt;team&gt; · Due:');
     expect(message.text).toContain('Fix <b>bold</b> & "quotes" <script>');
   });
 
   it('keeps a long title on one line and within the message limit', async () => {
     const message = await remindedAmina({ title: `${'word '.repeat(300)}\nsecond line` });
-    expect(message.text.split('\n')).toHaveLength(5);
+    expect(message.text.split('\n')).toHaveLength(4);
     expect(message.text.length).toBeLessThan(500);
   });
 });
@@ -134,7 +134,7 @@ describe('Done', () => {
     ]);
     expect(h.linear.issues.get('i1')!.state.name).toBe('In Review');
     const shown = h.tg.message(message.chatId, message.messageId);
-    expect(shown.text).toBe('✅ Done\nOPS-1 Pay the invoice\nTeam: Operations\nMoved to In Review in Linear. No more reminders for this task.');
+    expect(shown.text).toBe('✅ OPS-1 Pay the invoice · done by Amina');
     expect(shown.buttons).toEqual([]);
     expect(h.tg.answers).toEqual([{ text: 'Marked as done in Linear.', alert: false }]);
     const person = (await personOf(h, TG.amina));
@@ -309,14 +309,14 @@ describe('Done', () => {
         { kind: 'state', issueId: 'b1', value: 'In Review' },
         { kind: 'comment', issueId: 'b1', value: 'Marked done from Telegram by Bekzod Nurov.' },
       ]);
-      expect(h.tg.message(message.chatId, message.messageId).text).toContain('Moved to In Review');
+      expect(h.tg.message(message.chatId, message.messageId).text).toBe('✅ OPS-2 Print flyers · done by Bekzod');
       expect(h.tg.message(message.chatId, message.messageId).buttons).toEqual([]);
     });
 
     it('Stop reminding works the same way', async () => {
       const message = await remindedBek();
       await press(h, user(TG.bek.id, 'Bek'), message, `m:${qid('b1')}`);
-      expect(h.tg.message(message.chatId, message.messageId).text).toBe('🔕 Reminders are off for this task.\nOPS-2 Print flyers');
+      expect(h.tg.message(message.chatId, message.messageId).text).toBe('🔕 Reminders off · OPS-2 Print flyers');
       const bek = (await h.store.findPersonByEmail('bekzod@example.org'))!;
       expect(await h.store.mutedIssueIds(bek.id)).toEqual(new Set([qid('b1')]));
     });
@@ -371,7 +371,7 @@ describe('Done', () => {
     h.linear.failNext('addComment');
     await press(h, TG.amina, message, `d:${qid('i1')}`);
     expect(h.linear.writes).toEqual([{ kind: 'state', issueId: 'i1', value: 'In Review' }]);
-    expect(h.tg.message(message.chatId, message.messageId).text).toContain('Moved to In Review');
+    expect(h.tg.message(message.chatId, message.messageId).text).toBe('✅ OPS-1 Pay the invoice · done by Amina');
     expect(h.logs.join('')).toContain('done_comment_failed');
   });
 
@@ -405,7 +405,7 @@ describe('Done', () => {
     assign({ id: 'i1', identifier: 'OPS-1', dueDate: TODAY, state: STATES.done });
     await press(h, TG.amina, message, `d:${qid('i1')}`);
     expect(h.linear.writes).toEqual([]);
-    expect(h.tg.message(message.chatId, message.messageId).text).toContain('Moved to Done in Linear');
+    expect(h.tg.message(message.chatId, message.messageId).text).toBe('✅ OPS-1 Task i1 · already closed');
     expect(h.tg.answers[0]!.text).toBe('This task is already done in Linear.');
   });
 });
@@ -426,7 +426,7 @@ describe('reassignment', () => {
     await h.app.reminders.run();
 
     expect(mentioning('Bekzod')).toHaveLength(1);
-    expect(mentioning('Bekzod')[0]).toContain('PSST. Due today');
+    expect(mentioning('Bekzod')[0]).toContain('Psst. Due today');
     expect(mentioning('Bekzod')[0]).toContain('OPS-1 Pay the invoice');
     expect(mentioning('Amina')).toHaveLength(1);
 
@@ -444,7 +444,7 @@ describe('Stop reminding', () => {
     await press(h, TG.amina, message, `m:${qid('i1')}`);
 
     const shown = h.tg.message(message.chatId, message.messageId);
-    expect(shown.text).toBe('🔕 Reminders are off for this task.\nOPS-1 Pay the invoice');
+    expect(shown.text).toBe('🔕 Reminders off · OPS-1 Pay the invoice');
     expect(shown.buttons).toEqual([]);
     expect(h.tg.answers).toEqual([{ text: 'Reminders are off for this task.', alert: false }]);
     expect(h.linear.writes).toEqual([]);
@@ -511,7 +511,7 @@ describe('buttons on other messages', () => {
     await remindedAmina();
     h.tg.reset();
     await h.send(privateCallback(TG.amina, `m:${qid('i1')}`, 4242));
-    expect(h.tg.message(TG.amina.id, 4242).text).toBe('🔕 Reminders are off for this task.\nOPS-1 Pay the invoice');
+    expect(h.tg.message(TG.amina.id, 4242).text).toBe('🔕 Reminders off · OPS-1 Pay the invoice');
     const amina = (await personOf(h, TG.amina));
     expect(await h.store.mutedIssueIds(amina.id)).toEqual(new Set([qid('i1')]));
 
@@ -623,11 +623,10 @@ describe('groups and channels', () => {
 });
 
 describe('command menu', () => {
-  it('is written once for every private chat, merged with the entries RaisBobo already has, and once for the group, and not rewritten when current', async () => {
+  it('is written once for the group and not rewritten when current', async () => {
     expect(await h.app.syncCommands()).toBe(true);
-    expect(h.tg.commands.all_private_chats!.map((c) => c.command)).toEqual(['tasks', 'help', 'pause', 'resume', 'start', 'deep']);
     expect(h.tg.commands[`chat:${GROUP.chatId}`]!.map((c) => c.command)).toEqual(['pause', 'resume', 'tasks', 'board', 'help']);
     expect(await h.app.syncCommands()).toBe(false);
-    expect(h.tg.callsOf('setMyCommands')).toHaveLength(2);
+    expect(h.tg.callsOf('setMyCommands')).toHaveLength(1);
   });
 });

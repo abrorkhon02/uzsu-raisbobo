@@ -13,7 +13,7 @@ afterAll(async () => {
   if (usingPrisma()) await testPrisma().$disconnect();
 });
 
-const INTERRUPTED = 'Interrupted, nothing confirmed. Check Linear before asking again.';
+const INTERRUPTED = '⚠️ Interrupted, nothing confirmed. Check Linear before asking again.';
 
 /** Amina asks; the model proposes moving OPS-12. Returns the card, its action id and the card text above the footer. */
 async function proposeDueDate() {
@@ -21,7 +21,7 @@ async function proposeDueDate() {
   await h.send(privateText(TG.amina, 'move OPS-12 to the 30th'));
   const card = h.tg.cardsIn(TG.amina.id)[0]!;
   const id = parseCallbackData(card.buttons[0]!.data!)!.id;
-  const body = card.text.slice(0, card.text.length - 'Expires in 10 minutes.'.length);
+  const body = `${card.text}\n\n`;
   return { card, id, body };
 }
 
@@ -56,14 +56,14 @@ describe('an action left running by a stopped process', () => {
     const { card, id, body } = await proposeDueDate();
     h.failStore('finishPending');
 
-    await h.press(TG.amina, card, 'Do it');
-    expect(h.tg.message(TG.amina.id, card.messageId).text).toBe(`${body}Done.`);
+    await h.press(TG.amina, card, '✅ Do it');
+    expect(h.tg.message(TG.amina.id, card.messageId).text).toBe(`${body}✅ Done`);
     expect(await h.store.getPending(id)).toMatchObject({ state: 'running', payload: {} });
 
     await h.advance(5 * MINUTE);
 
     expect(await h.store.getPending(id)).toMatchObject({ state: 'interrupted', payload: {} });
-    expect(h.tg.message(TG.amina.id, card.messageId).text).toBe(`${body}Done.`);
+    expect(h.tg.message(TG.amina.id, card.messageId).text).toBe(`${body}✅ Done`);
     expect((await h.actionLog()).map((e) => e.outcome)).toEqual(['done', 'interrupted']);
   });
 
@@ -73,7 +73,7 @@ describe('an action left running by a stopped process', () => {
     await h.app.recover();
     const shown = h.tg.message(TG.amina.id, card.messageId).text;
 
-    await h.press(TG.amina, card, 'Do it');
+    await h.press(TG.amina, card, '✅ Do it');
 
     expect(h.linear.mutations).toEqual([]);
     expect(await h.store.getPending(id)).toMatchObject({ state: 'interrupted' });
@@ -109,7 +109,7 @@ describe('an action this process is still running', () => {
 
     expect(h.linear.mutations).toHaveLength(1);
     expect(await h.store.getPending(id)).toMatchObject({ state: 'done', payload: {} });
-    expect(h.tg.message(TG.amina.id, card.messageId).text).toBe(`${body}Done.`);
+    expect(h.tg.message(TG.amina.id, card.messageId).text).toBe(`${body}✅ Done`);
     expect((await h.actionLog()).map((e) => e.outcome)).toEqual(['done']);
   });
 
@@ -180,7 +180,7 @@ describe('an action this process is still running', () => {
     await h.app.idle();
 
     expect(await h.store.getPending(id)).toMatchObject({ state: 'done', payload: {} });
-    expect(h.tg.message(TG.amina.id, card.messageId).text).toBe(`${body}Done.`);
+    expect(h.tg.message(TG.amina.id, card.messageId).text).toBe(`${body}✅ Done`);
     expect((await h.actionLog()).map((e) => e.outcome)).toEqual(['done']);
   });
 
@@ -193,7 +193,7 @@ describe('an action this process is still running', () => {
       if (row?.state === 'running') await h.rawStore.interruptPending(id, h.now.value);
     });
 
-    await h.press(TG.amina, card, 'Do it');
+    await h.press(TG.amina, card, '✅ Do it');
 
     expect(h.linear.mutations).toEqual([]);
     expect(await h.store.getPending(id)).toMatchObject({ state: 'interrupted', payload: {} });

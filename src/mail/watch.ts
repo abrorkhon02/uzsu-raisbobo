@@ -256,7 +256,7 @@ async function summaryFor(options: MailWatchOptions, count: number, texts: reado
   const items = summaryItems(texts);
   const reservation = await options.spend.reserve('exec', maxRequestCostMicroUsd(summaryRequest(options.defaultModel, items)));
   if (reservation === 'held') throw new MailWatchDeferred('budget_held', count);
-  if (reservation === 'spent') return budgetSummary(count);
+  if (reservation === 'spent') return budgetSummary();
   let result: SummaryResult;
   try {
     result = await summariseMail(options.model, options.defaultModel, items);

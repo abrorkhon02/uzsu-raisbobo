@@ -363,7 +363,7 @@ describe('the buttons of a new-task notice', () => {
       { kind: 'comment', issueId: 'new1', value: 'Marked done from Telegram by Amina Karimova.' },
     ]);
     const shown = h.tg.message(message.chatId, message.messageId);
-    expect(shown.text).toBe('✅ Done\nOPS-9 Order the banners\nTeam: Operations\nMoved to In Review in Linear. No more reminders for this task.');
+    expect(shown.text).toBe('✅ OPS-9 Order the banners · done by Amina');
     expect(shown.buttons).toEqual([]);
     const person = (await personOf(h, TG.amina));
     expect(await h.store.mutedIssueIds(person.id)).toEqual(new Set([qid('new1')]));
@@ -376,7 +376,7 @@ describe('the buttons of a new-task notice', () => {
     await press(h, TG.amina, message, `m:${qid('new1')}`);
 
     const shown = h.tg.message(message.chatId, message.messageId);
-    expect(shown.text).toBe('🔕 Reminders are off for this task.\nOPS-9 Order the banners');
+    expect(shown.text).toBe('🔕 Reminders off · OPS-9 Order the banners');
     expect(shown.buttons).toEqual([]);
     expect(h.linear.calls).toEqual([]);
     const person = (await personOf(h, TG.amina));
@@ -401,7 +401,7 @@ describe('the buttons of a new-task notice', () => {
 
     await press(h, user(TG.bek.id, 'Bek', 'Bekzod_N'), message, `m:${qid('new2')}`);
 
-    expect(h.tg.message(message.chatId, message.messageId).text).toContain('Reminders are off');
+    expect(h.tg.message(message.chatId, message.messageId).text).toContain('Reminders off');
   });
 
   it('keep a stopped task out of the daily reminders as well', async () => {

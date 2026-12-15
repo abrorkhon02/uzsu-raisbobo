@@ -37,7 +37,7 @@ export function createBriefBuilder(options: BriefBuilderOptions): BriefProvider 
         options.mail ? readMail(options.mail, recipientId) : Promise.resolve(null),
       ]);
       const data: BriefData = { linear, github, health, mail };
-      return { text: formatBrief(data, now, options.pick), counts: countBrief(data) };
+      return { message: formatBrief(data, now, options.pick), counts: countBrief(data) };
     },
   };
 }

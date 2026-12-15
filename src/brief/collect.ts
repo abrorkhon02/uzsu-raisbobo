@@ -49,7 +49,20 @@ export function collectLinear(issues: readonly LinearIssue[], today: IsoDate, no
     dueTodayCount: dueToday.length,
     stuck: groupByTeam(stuck, (issue) => issueLine(issue)),
     stuckCount: stuck.length,
+    url: workspaceUrl((overdue[0] ?? dueToday[0] ?? stuck[0] ?? issues[0])?.url),
   };
+}
+
+/** The workspace page of an issue's link (https://linear.app/<workspace>); null when it is not an https link. */
+function workspaceUrl(issueUrl: string | undefined): string | null {
+  if (issueUrl === undefined) return null;
+  try {
+    const url = new URL(issueUrl);
+    const workspace = url.pathname.split('/')[1];
+    return url.protocol === 'https:' && workspace ? `${url.origin}/${workspace}` : null;
+  } catch {
+    return null;
+  }
 }
 
 export async function readGitHub(
@@ -116,6 +129,7 @@ function issueLine(issue: LinearIssue, daysLate?: number): BriefIssueLine {
     identifier: issue.identifier,
     title: truncate(singleLine(issue.title), MAX_TITLE_LENGTH),
     assignee: firstName(issue.assigneeName),
+    url: issue.url,
     ...(daysLate === undefined ? {} : { daysLate }),
   };
 }

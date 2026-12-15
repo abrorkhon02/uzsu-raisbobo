@@ -12,7 +12,7 @@ import { MemoryStore } from '../helpers/memoryStore';
 const logger = createLogger('silent');
 
 const RESULT: BriefResult = {
-  text: 'brief',
+  message: { summary: 'brief', details: null, linearUrl: null },
   counts: { overdue: 0, dueToday: 0, stuck: 0, pulls: 0, failingCi: 0, healthDown: 0 },
 };
 
@@ -31,12 +31,12 @@ function setup(start: Date) {
         state.builds += 1;
         return Promise.resolve(RESULT);
       },
-      send: (_recipientId, text) => {
+      send: (_recipientId, message) => {
         if (state.failNextSend) {
           state.failNextSend = false;
           return Promise.reject(new Error('send failed'));
         }
-        sent.push(text);
+        sent.push(message.summary);
         return Promise.resolve();
       },
     });
@@ -105,8 +105,8 @@ describe('the daily brief job', () => {
         hour: 8,
         recipients: [7001],
         build: () => Promise.resolve(RESULT),
-        send: (_recipientId, text) => {
-          sent.push(text);
+        send: (_recipientId, message) => {
+          sent.push(message.summary);
           return Promise.resolve();
         },
       });

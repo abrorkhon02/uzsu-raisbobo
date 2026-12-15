@@ -134,7 +134,6 @@ export function actionsComposer(options: ActionOptions): Composer<BotContext> {
     if (!(await allowOwner(ctx, owner, issue.assigneeName))) return;
     if (!owner) return;
 
-    let stateName = issue.state.name;
     const alreadyDone = !isOpen(issue, doneStateName);
     if (!alreadyDone) {
       let target;
@@ -158,7 +157,6 @@ export function actionsComposer(options: ActionOptions): Composer<BotContext> {
         await ctx.answerCallbackQuery({ text: copy.toast.linearFailed });
         return;
       }
-      stateName = target.name;
       try {
         await linear.addComment(issue.id, copy.doneComment(owner.entry.name));
       } catch (error) {
@@ -170,7 +168,7 @@ export function actionsComposer(options: ActionOptions): Composer<BotContext> {
     await store.muteIssue(owner.person.id, issue.id, 'DONE', issue.dueDate).catch((error: unknown) => {
       logError(logger, error, 'done_mute_failed');
     });
-    await edit(ctx, where, copy.doneText(snapshotOf(issue), stateName));
+    await edit(ctx, where, alreadyDone ? copy.alreadyClosedText(snapshotOf(issue)) : copy.doneText(snapshotOf(issue), owner.entry.name));
     await dismiss(ctx, where);
     await ctx.answerCallbackQuery({ text: alreadyDone ? copy.toast.alreadyDone : copy.toast.done });
   }

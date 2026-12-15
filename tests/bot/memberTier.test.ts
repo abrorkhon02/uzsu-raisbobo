@@ -41,7 +41,7 @@ async function memberHarness(over: Partial<AccessRegister> = {}, extra: Paramete
   return h;
 }
 
-const SUMMARY_MARK = 'Access register: on';
+const SUMMARY_MARK = 'Access · on';
 const REFUSED = JSON.stringify({ error: MEMBER_TOOL_REFUSAL });
 
 describe('member tool boundary (invariant 2)', () => {

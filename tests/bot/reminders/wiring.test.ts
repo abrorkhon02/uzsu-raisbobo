@@ -32,15 +32,15 @@ describe('private chats', () => {
     expect(h.tg.textsTo(TG.amina.id)).toHaveLength(4);
   });
 
-  it('leaves /start and every other message to RaisBobo: plain text from the model', async () => {
+  it('leaves /start and every other message to RaisBobo: the model answer as HTML', async () => {
     h.model.script(text('Bek brings the tea.'));
     await h.send(privateText(TG.amina, '/start'));
     await h.send(privateText(TG.amina, 'who brings the tea?'));
     expect(h.model.requests).toHaveLength(1);
     const sent = h.tg.messagesTo(TG.amina.id);
-    expect(sent[0]!.payload.text).toContain('RaisBobo');
+    expect(sent[0]!.payload.text).toContain('Assalomu alaykum');
     expect(sent[1]!.payload.text).toBe('Bek brings the tea.');
-    expect(sent.every((c) => c.payload.parse_mode === undefined)).toBe(true);
+    expect(sent.map((c) => c.payload.parse_mode)).toEqual(['HTML', 'HTML']);
   });
 
   it('gives a stranger the polite line for the four commands, and keeps RaisBobo\'s silence for anything else', async () => {
@@ -69,13 +69,13 @@ describe('the Superheroes group', () => {
     expect(h.tg.messagesIn(GROUP.chatId, GROUP.opsTopic)).toHaveLength(1);
   });
 
-  it('still answers a question that mentions the bot, as a reply and in plain text', async () => {
+  it('still answers a question that mentions the bot, as a reply in HTML', async () => {
     h.model.script(text('Thursday.'));
     await h.send(groupText(TG.amina, GROUP.chatId, `${BOT_MENTION} when is the meetup?`, GROUP.opsTopic));
     expect(h.model.requests).toHaveLength(1);
     const reply = h.tg.messagesIn(GROUP.chatId, GROUP.opsTopic)[0]!;
     expect(reply.payload.text).toBe('Thursday.');
-    expect(reply.payload.parse_mode).toBeUndefined();
+    expect(reply.payload.parse_mode).toBe('HTML');
   });
 
   it('stays silent for chatter, and leaves every other group', async () => {
@@ -92,13 +92,12 @@ describe('the Superheroes group', () => {
 });
 
 describe('without config/departments.json', () => {
-  it('leaves the reminder features off: no composer, /help goes to the question path', async () => {
+  it('leaves the reminder features off: no composer, /help is the assistant help without a model call', async () => {
     const plain = await createPlainHarness();
     expect(plain.app.reminders).toBeNull();
     plain.tg.setStatus(-1001000000777, PLAIN_TG.amina.id, 'member');
-    plain.model.script(text('I help with questions.'));
     await plain.send(privateText(PLAIN_TG.amina, '/help'));
-    expect(plain.model.requests).toHaveLength(1);
-    expect(plain.tg.textsTo(PLAIN_TG.amina.id)).toEqual(['I help with questions.']);
+    expect(plain.model.requests).toHaveLength(0);
+    expect(plain.tg.textsTo(PLAIN_TG.amina.id)).toEqual(['What I can do\nAsk me about UzSU or your Linear tasks, here or with @ in a group. I propose, you press Do it.\n\n/deep: think harder, slower\n/tasks: your open tasks\n/help: this message']);
   });
 });

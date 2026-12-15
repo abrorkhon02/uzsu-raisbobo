@@ -218,7 +218,8 @@ export async function createHarness(options: HarnessOptions = {}): Promise<Harne
   tg.setStatus(GROUP_ID, TG.bek.id, 'administrator');
   tg.setStatus(GROUP_ID, TG.dilnoza.id, 'left');
   tg.setStatus(GROUP_ID, TG.member.id, 'member');
-  if (options.door) tg.allowHtml = true;
+  // Answers are HTML, so every harness allows it.
+  tg.allowHtml = true;
   if (options.door) tg.setStatus(options.door.memberChatId, TG.admin.id, 'administrator');
   const sleeps: number[] = [];
   const model = new ScriptedModel();

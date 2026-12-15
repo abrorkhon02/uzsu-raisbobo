@@ -1,0 +1,88 @@
+import { TELEGRAM_MAX_TEXT } from '../text';
+
+// Splits Telegram HTML (as toTelegramHtml writes it) into parts of at most
+// `limit` visible characters. A cut prefers a paragraph break, then a line
+// break, then a space, in the second half of a part; it is never inside a tag
+// or an entity. Tags open at a cut are closed at the end of the part and
+// reopened at the start of the next one.
+
+const TOKEN = /<\/?[a-z]+(?: [^>]*)?>|&(?:amp|lt|gt|quot);|[\s\S]/gu;
+const OPENING = /^<([a-z]+)(?: [^>]*)?>$/;
+
+interface Cut {
+  /** Index of the first token of the break, which is dropped. */
+  index: number;
+  stack: string[];
+}
+
+function weight(token: string): number {
+  return token.startsWith('<') && token.length > 1 ? 0 : token.startsWith('&') && token.length > 1 ? 1 : token.length;
+}
+
+function closing(opening: string): string {
+  return `</${OPENING.exec(opening)![1]!}>`;
+}
+
+export function splitHtml(html: string, limit = TELEGRAM_MAX_TEXT): string[] {
+  const tokens = html.match(TOKEN) ?? [];
+  const parts: string[] = [];
+  let start = 0;
+  let stack: string[] = [];
+  const emit = (end: number, openAtEnd: string[]): void => {
+    const body = tokens.slice(start, end).join('').trimEnd();
+    if (body.trim().length > 0 && /[^\s]/.test(body.replace(/<[^>]*>/g, ''))) {
+      parts.push(`${stack.join('')}${body}${[...openAtEnd].reverse().map(closing).join('')}`);
+    }
+  };
+
+  while (start < tokens.length) {
+    // Skip whitespace at the start of a part.
+    while (start < tokens.length && /^\s$/.test(tokens[start]!)) start += 1;
+    const partStack = [...stack];
+    let visible = 0;
+    const current = [...stack];
+    const cuts: { paragraph?: Cut; line?: Cut; space?: Cut } = {};
+    let end = start;
+    let done = true;
+    for (; end < tokens.length; end += 1) {
+      const token = tokens[end]!;
+      const width = weight(token);
+      if (visible + width > limit) {
+        done = false;
+        break;
+      }
+      if (token === '\n') {
+        const snapshot = { index: end, stack: [...current] };
+        if (visible >= limit / 2) cuts.line = snapshot;
+        if (tokens[end + 1] === '\n' && visible >= limit / 2) cuts.paragraph = snapshot;
+      } else if (token === ' ' && visible >= limit / 2) {
+        cuts.space = { index: end, stack: [...current] };
+      }
+      visible += width;
+      if (token.startsWith('<') && token.length > 1) {
+        if (token.startsWith('</')) current.pop();
+        else current.push(token);
+      }
+    }
+    if (done) {
+      stack = partStack;
+      emit(tokens.length, current);
+      break;
+    }
+    const cut = cuts.paragraph ?? cuts.line ?? cuts.space ?? { index: Math.max(end, start + 1), stack: [...current] };
+    stack = partStack;
+    emit(cut.index, cut.stack);
+    start = cut.index;
+    stack = cut.stack;
+    // Tags that close right at the cut need not be reopened.
+    for (;;) {
+      while (start < tokens.length && /^\s$/.test(tokens[start]!)) start += 1;
+      const next = tokens[start];
+      if (next !== undefined && next.startsWith('</') && stack.length > 0 && closing(stack[stack.length - 1]!) === next) {
+        stack.pop();
+        start += 1;
+      } else break;
+    }
+  }
+  return parts;
+}

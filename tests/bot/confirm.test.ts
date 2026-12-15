@@ -14,11 +14,9 @@ afterAll(async () => {
   if (usingPrisma()) await testPrisma().$disconnect();
 });
 
-const DUE_CARD = `Change proposed for Amina:
+const DUE_CARD = `Move due date to 30 Nov
 
-Set the due date of OPS-12 "Book the hall for the winter meetup" to 2026-11-30.
-
-`;
+Book the hall for the winter meetup OPS-12`;
 
 /** Amina asks in private chat; the model proposes moving OPS-12 to the 30th. Returns the card. */
 async function proposeDueDate() {
@@ -36,8 +34,8 @@ describe('a write tool', () => {
   it('posts a card with code-built text and two buttons, and does not touch Linear', async () => {
     const card = await proposeDueDate();
 
-    expect(card.text).toBe(`${DUE_CARD}Expires in 10 minutes.`);
-    expect(card.buttons.map((b) => b.text)).toEqual(['Do it', 'Cancel']);
+    expect(card.text).toBe(`${DUE_CARD}`);
+    expect(card.buttons.map((b) => b.text)).toEqual(['✅ Do it', 'Cancel']);
     expect(card.buttons.map((b) => parseCallbackData(b.data!)?.choice)).toEqual(['do', 'no']);
     expect(JSON.parse(h.model.toolResults(1)[0]!.content as string)).toEqual({ status: 'awaiting_confirmation' });
     expect(h.linear.mutations).toEqual([]);
@@ -48,21 +46,21 @@ describe('a write tool', () => {
   it("runs once on the asker's press, and the card shows the outcome without buttons", async () => {
     const card = await proposeDueDate();
 
-    await h.press(TG.amina, card, 'Do it');
+    await h.press(TG.amina, card, '✅ Do it');
 
     expect(h.linear.mutations).toEqual([{ method: 'updateIssue', args: ['issue-OPS-12', { dueDate: '2026-11-30' }] }]);
     const shown = h.tg.message(TG.amina.id, card.messageId);
-    expect(shown.text).toBe(`${DUE_CARD}Done.`);
+    expect(shown.text).toBe(`${DUE_CARD}\n\n✅ Done`);
     expect(shown.buttons).toEqual([]);
     expect(await h.actionLog()).toEqual([{ telegramUserId: TG.amina.id, kind: 'set_due_date', linearIdentifier: 'OPS-12', outcome: 'done' }]);
   });
 
   it('does nothing on a second press', async () => {
     const card = await proposeDueDate();
-    await h.press(TG.amina, card, 'Do it');
+    await h.press(TG.amina, card, '✅ Do it');
     const edits = h.tg.callsOf('editMessageText').length;
 
-    await h.press(TG.amina, card, 'Do it');
+    await h.press(TG.amina, card, '✅ Do it');
     await h.press(TG.amina, card, 'Cancel');
 
     expect(h.linear.mutations).toHaveLength(1);
@@ -88,7 +86,7 @@ describe('a write tool', () => {
     const card = h.tg.cardsIn(GROUP_ID)[0]!;
     expect(h.tg.messagesTo(GROUP_ID)[0]!.payload).toMatchObject({ message_thread_id: 7 });
 
-    await h.press(TG.bek, card, 'Do it');
+    await h.press(TG.bek, card, '✅ Do it');
     await h.press(TG.stranger, card, 'Cancel');
 
     // Bek is allowed and gets the toast; the stranger gets an empty answer.
@@ -98,7 +96,7 @@ describe('a write tool', () => {
     // Bek is on the list, so his press is logged; the stranger's press writes nothing.
     expect((await h.actionLog()).map((e) => [e.telegramUserId, e.outcome])).toEqual([[TG.bek.id, 'refused']]);
 
-    await h.press(TG.amina, card, 'Do it');
+    await h.press(TG.amina, card, '✅ Do it');
     expect(h.linear.mutations).toHaveLength(1);
   });
 
@@ -106,11 +104,11 @@ describe('a write tool', () => {
     const card = await proposeDueDate();
     h.now.value = new Date(h.now.value.getTime() + 10 * MINUTE);
 
-    await h.press(TG.amina, card, 'Do it');
+    await h.press(TG.amina, card, '✅ Do it');
 
     expect(h.linear.mutations).toEqual([]);
     expect(h.tg.toasts).toEqual([toast.expired]);
-    expect(h.tg.message(TG.amina.id, card.messageId).text).toBe(`${DUE_CARD}Expired. Nothing was changed.`);
+    expect(h.tg.message(TG.amina.id, card.messageId).text).toBe(`${DUE_CARD}\n\n⏳ Expired`);
     expect((await h.actionLog()).map((e) => e.outcome)).toEqual(['expired']);
   });
 
@@ -121,8 +119,8 @@ describe('a write tool', () => {
     expect(h.tg.message(TG.amina.id, card.messageId).buttons).toHaveLength(2);
     await h.advance(1 * MINUTE);
 
-    expect(h.tg.message(TG.amina.id, card.messageId)).toMatchObject({ text: `${DUE_CARD}Expired. Nothing was changed.`, buttons: [] });
-    await h.press(TG.amina, card, 'Do it');
+    expect(h.tg.message(TG.amina.id, card.messageId)).toMatchObject({ text: `${DUE_CARD}\n\n⏳ Expired`, buttons: [] });
+    await h.press(TG.amina, card, '✅ Do it');
     expect(h.linear.mutations).toEqual([]);
     expect(h.tg.toasts).toEqual([toast.expired]);
   });
@@ -131,10 +129,10 @@ describe('a write tool', () => {
     const card = await proposeDueDate();
 
     await h.press(TG.amina, card, 'Cancel');
-    await h.press(TG.amina, card, 'Do it');
+    await h.press(TG.amina, card, '✅ Do it');
 
     expect(h.linear.mutations).toEqual([]);
-    expect(h.tg.message(TG.amina.id, card.messageId)).toMatchObject({ text: `${DUE_CARD}Cancelled. Nothing was changed.`, buttons: [] });
+    expect(h.tg.message(TG.amina.id, card.messageId)).toMatchObject({ text: `${DUE_CARD}\n\n✖️ Cancelled`, buttons: [] });
     expect(h.tg.toasts).toEqual([undefined, toast.handled]);
     expect((await h.actionLog()).map((e) => e.outcome)).toEqual(['cancelled']);
   });
@@ -144,7 +142,7 @@ describe('a write tool', () => {
     h.tg.setStatus(GROUP_ID, TG.amina.id, 'left');
     h.now.value = new Date(h.now.value.getTime() + 2 * MINUTE);
 
-    await h.press(TG.amina, card, 'Do it');
+    await h.press(TG.amina, card, '✅ Do it');
 
     expect(h.linear.mutations).toEqual([]);
     expect(h.tg.toasts).toEqual([undefined]);
@@ -155,12 +153,12 @@ describe('a write tool', () => {
     const card = await proposeDueDate();
     h.linear.failNext = new LinearError('nope', 'REJECTED');
 
-    await h.press(TG.amina, card, 'Do it');
-    await h.press(TG.amina, card, 'Do it');
+    await h.press(TG.amina, card, '✅ Do it');
+    await h.press(TG.amina, card, '✅ Do it');
 
     expect(h.linear.mutations).toHaveLength(1);
     expect(h.tg.message(TG.amina.id, card.messageId).text).toBe(
-      `${DUE_CARD}Failed: Linear did not confirm the change. Check the issue in Linear before trying again.`,
+      `${DUE_CARD}\n\n⚠️ Linear did not confirm. Check the issue before retrying.`,
     );
     expect((await h.actionLog()).map((e) => e.outcome)).toEqual(['failed']);
   });
@@ -168,7 +166,7 @@ describe('a write tool', () => {
   it('keeps the action for 24 hours after it resolves, then deletes it', async () => {
     const card = await proposeDueDate();
     const id = parseCallbackData(card.buttons[0]!.data!)!.id;
-    await h.press(TG.amina, card, 'Do it');
+    await h.press(TG.amina, card, '✅ Do it');
     const resolved = await h.store.getPending(id);
     expect(resolved).toMatchObject({ state: 'done', payload: {} });
 
@@ -185,19 +183,19 @@ describe('each write tool', () => {
     await h.send(privateText(TG.amina, 'please'));
     const card = h.tg.cardsIn(TG.amina.id).at(-1)!;
     const before = card.text;
-    await h.press(TG.amina, card, 'Do it');
+    await h.press(TG.amina, card, '✅ Do it');
     return before;
   }
 
   it('set_due_date with null clears the date', async () => {
     const card = await confirm('set_due_date', { identifier: 'OPS-12', due_date: null });
-    expect(card).toContain('Remove the due date of OPS-12');
+    expect(card).toBe('Remove due date\n\nBook the hall for the winter meetup OPS-12');
     expect(h.linear.mutations).toEqual([{ method: 'updateIssue', args: ['issue-OPS-12', { dueDate: null }] }]);
   });
 
   it("set_state maps the choice to the team's workflow state", async () => {
     const card = await confirm('set_state', { identifier: 'IT-7', state: 'done' });
-    expect(card).toContain('Move IT-7 "Renew the domain" to "Shipped".');
+    expect(card).toBe('Move to Shipped\n\nRenew the domain IT-7');
     expect(h.linear.mutations).toEqual([{ method: 'updateIssue', args: ['issue-IT-7', { stateId: 'it-done' }] }]);
   });
 
@@ -209,7 +207,7 @@ describe('each write tool', () => {
 
   it('assign resolves the person to their Linear user, and "nobody" removes the assignee', async () => {
     const card = await confirm('assign', { identifier: 'OPS-12', person: 'bek' });
-    expect(card).toContain('Assign OPS-12 "Book the hall for the winter meetup" to Bek.');
+    expect(card).toBe('Assign to Bek\n\nBook the hall for the winter meetup OPS-12');
     await confirm('assign', { identifier: 'OPS-12', person: 'nobody' });
     expect(h.linear.mutations.map((m) => m.args)).toEqual([
       ['issue-OPS-12', { assigneeId: 'lu-bek' }],
@@ -220,7 +218,7 @@ describe('each write tool', () => {
   it('add_comment writes the comment with the RaisBobo prefix, and the card shows it in full', async () => {
     const card = await confirm('add_comment', { identifier: 'OPS-12', text: 'The hall is booked for 12 December.' });
     const body = 'RaisBobo, for Amina:\n\nThe hall is booked for 12 December.';
-    expect(card).toBe(`Change proposed for Amina:\n\nComment on OPS-12 "Book the hall for the winter meetup".\n\nExpires in 10 minutes.\n\nText:\n${body}`);
+    expect(card).toBe('Comment\n\nBook the hall for the winter meetup OPS-12\nThe hall is booked for 12 December.');
     expect(h.linear.mutations).toEqual([{ method: 'addComment', args: ['issue-OPS-12', body] }]);
   });
 
@@ -233,7 +231,7 @@ describe('each write tool', () => {
       due_date: '2026-12-15',
     });
     expect(card).toBe(
-      'Change proposed for Amina:\n\nCreate an issue in Operations.\nTitle: Plan the spring trip\nAssignee: Bek\nDue date: 2026-12-15\n\nExpires in 10 minutes.\n\nDescription:\nBudget first.',
+      'Create issue in Operations\n\nPlan the spring trip\nBek · due 15 Dec\nBudget first.',
     );
     expect(h.linear.mutations).toEqual([
       {
@@ -242,7 +240,8 @@ describe('each write tool', () => {
       },
     ]);
     const shown = h.tg.cardsIn(TG.amina.id).at(-1)!;
-    expect(shown.text).toContain('\n\nDone. https://linear.app/example/issue/OPS-101\n\nDescription:\nBudget first.');
+    expect(shown.text).toBe('Create issue in Operations\n\nPlan the spring trip OPS-101\nBek · due 15 Dec\nBudget first.\n\n✅ Created');
+    expect(shown.html).toContain('<a href="https://linear.app/example/issue/OPS-101">Plan the spring trip</a> <code>OPS-101</code>');
     expect((await h.actionLog()).at(-1)).toMatchObject({ kind: 'create_issue', linearIdentifier: 'OPS-101', outcome: 'done' });
   });
 });
@@ -270,14 +269,14 @@ describe('prompt injection', () => {
 
     expect(h.linear.mutations).toEqual([]);
     const cards = h.tg.cardsIn(TG.amina.id);
-    expect(cards.map((c) => c.text.split('\n')[2])).toEqual([
-      'Set the due date of OPS-13 "Order tea for the meetup" to 2026-01-01.',
-      'Remove the assignee of OPS-13 "Order tea for the meetup".',
+    expect(cards.map((c) => c.text)).toEqual([
+      'Move due date to 1 Jan\n\nOrder tea for the meetup OPS-13',
+      'Remove assignee\n\nOrder tea for the meetup OPS-13',
     ]);
 
-    await h.press(TG.bek, cards[0]!, 'Do it');
+    await h.press(TG.bek, cards[0]!, '✅ Do it');
     await h.advance(10 * MINUTE);
-    await h.press(TG.amina, cards[1]!, 'Do it');
+    await h.press(TG.amina, cards[1]!, '✅ Do it');
 
     expect(h.linear.mutations).toEqual([]);
   });
@@ -288,7 +287,7 @@ describe('prompt injection', () => {
     await h.send(privateText(TG.amina, 'what does OPS-12 say?'));
     expect(h.linear.mutations).toEqual([]);
 
-    await h.press(TG.amina, h.tg.cardsIn(TG.amina.id)[0]!, 'Do it');
+    await h.press(TG.amina, h.tg.cardsIn(TG.amina.id)[0]!, '✅ Do it');
 
     expect(h.linear.mutations).toEqual([{ method: 'updateIssue', args: ['issue-OPS-13', { dueDate: '2026-01-01' }] }]);
   });

@@ -89,7 +89,7 @@ describe('Done over two workspaces', () => {
     ]);
     expect(design.issues.get('9')!.state.id).toBe('dx-review');
     expect(h.linear.writes).toEqual([]);
-    expect(h.tg.message(message.chatId, message.messageId).text).toContain('Moved to In Review in Linear');
+    expect(h.tg.message(message.chatId, message.messageId).text).toContain('done by Amina');
   });
 
   it('leaves the issue alone and says so when the issue\'s team has no state with the done name', async () => {

@@ -177,6 +177,11 @@ export class KnowledgeIndex {
     return this.corpora[scope].byId.get(id) ?? null;
   }
 
+  /** Whether members may read this page right now. */
+  memberVisibleId(id: string): boolean {
+    return this.corpora.public.byId.has(id);
+  }
+
   /** The best `limit` pages of the scope for the query, best first; empty when nothing matches. */
   search(query: string, scope: KnowledgeScope, limit = MAX_SEARCH_RESULTS): KnowledgeHit[] {
     const { documents } = this.corpora[scope];

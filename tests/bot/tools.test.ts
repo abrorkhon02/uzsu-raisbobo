@@ -21,7 +21,7 @@ function resultJson(requestIndex: number, n = 0): unknown {
 }
 
 describe('read tools', () => {
-  it('list_issues: the model gets the issues, and its answer goes out as plain text', async () => {
+  it('list_issues: the model gets the issues, and its answer goes out as HTML', async () => {
     h.model.script(tool('list_issues', { assignee: 'me' }), text('You have one open task: OPS-12, due 20 November. *No pressure.*'));
 
     await h.send(privateText(TG.amina, 'what are my tasks?'));
@@ -45,7 +45,7 @@ describe('read tools', () => {
     const sent = h.tg.messagesTo(TG.amina.id);
     expect(sent).toHaveLength(1);
     expect(sent[0]!.payload.text).toBe('You have one open task: OPS-12, due 20 November. *No pressure.*');
-    expect(sent[0]!.payload.parse_mode).toBeUndefined();
+    expect(sent[0]!.payload.parse_mode).toBe('HTML');
     expect(h.linear.mutations).toEqual([]);
   });
 

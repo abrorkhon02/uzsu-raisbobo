@@ -1,7 +1,10 @@
 import { PrismaClient } from '@prisma/client';
 import { allowedUpdates, createApp } from './app';
+import { syncPrivateMenus } from './commandMenu';
 import { createBriefBuilder } from './brief/build';
 import { BRIEF_INTERVAL_MS, createBriefTick } from './brief/schedule';
+import { sendBrief } from './brief/send';
+import type { BriefMessage } from './brief/types';
 import { systemClock } from './clock';
 import { ConfigError, parseEnv } from './config';
 import { HttpGitHubClient } from './github/http';
@@ -24,7 +27,8 @@ import { loadRuntimeConfig } from './runtimeConfig';
 import { scheduleEvery } from './scheduler';
 import { loadDepartments } from './reminders/departments';
 import { PrismaStore } from './store/prismaStore';
-import { randomPick, splitMessage } from './text';
+import { sendHtmlText, type LinkButton } from './htmlSend';
+import { randomPick } from './text';
 
 /** How often the daily reminder run checks whether it is due. */
 const REMINDER_TICK_MS = 60 * 1000;
@@ -124,11 +128,8 @@ async function main(): Promise<void> {
     process.exit(1);
   });
 
-  const sendBrief = async (recipientId: number, text: string): Promise<void> => {
-    for (const part of splitMessage(text)) {
-      await app.bot.api.sendMessage(recipientId, part, { link_preview_options: { is_disabled: true } });
-    }
-  };
+  const sendBriefTo = (recipientId: number, message: BriefMessage): Promise<void> =>
+    sendBrief({ api: app.bot.api, logger, details: app.details, now: () => systemClock().getTime() }, recipientId, message);
   const briefTick = createBriefTick({
     store,
     clock: systemClock,
@@ -136,7 +137,7 @@ async function main(): Promise<void> {
     hour: env.BRIEF_HOUR,
     recipients: briefRecipients,
     build: (recipientId) => brief.build(recipientId),
-    send: sendBrief,
+    send: sendBriefTo,
     register,
     access: app.access,
   });
@@ -145,14 +146,8 @@ async function main(): Promise<void> {
 
   // The mail watch reads only when a mailbox map exists. Each slot is claimed
   // in the database, so two processes still send one summary per slot.
-  const sendMail = async (chatId: number, threadId: number | undefined, text: string): Promise<void> => {
-    for (const part of splitMessage(text)) {
-      await app.bot.api.sendMessage(chatId, part, {
-        ...(threadId === undefined ? {} : { message_thread_id: threadId }),
-        link_preview_options: { is_disabled: true },
-      });
-    }
-  };
+  const sendMail = (chatId: number, threadId: number | undefined, html: string, button?: LinkButton): Promise<void> =>
+    sendHtmlText(app.bot.api, logger, chatId, threadId, html, button);
   const mailTick = (): Promise<boolean> =>
     mailboxes === null || mailAccess === null
       ? Promise.resolve(false)
@@ -180,11 +175,7 @@ async function main(): Promise<void> {
     env.VERIFY_DATABASE_URL === undefined ? 'no_database_url' : applicationRoutes === null ? 'no_routes_file' : null;
   const applicationReader =
     alertsOff === null && env.VERIFY_DATABASE_URL !== undefined ? PrismaApplicationReader.connect(env.VERIFY_DATABASE_URL) : null;
-  const sendAlert = async (chatId: number, text: string): Promise<void> => {
-    for (const part of splitMessage(text)) {
-      await app.bot.api.sendMessage(chatId, part, { link_preview_options: { is_disabled: true } });
-    }
-  };
+  const sendAlert = (chatId: number, html: string, button?: LinkButton): Promise<void> => sendHtmlText(app.bot.api, logger, chatId, undefined, html, button);
   // The register may name an exec group topic that gets a copy of each new alert.
   const alertCopy =
     register.alerts === undefined
@@ -230,6 +221,7 @@ async function main(): Promise<void> {
   await app.bot.init();
   // The command menus run in the background: a hung Telegram request must not hold back polling or the timers.
   app.reminders?.syncProfile().catch((error: unknown) => logError(logger, error, 'command_sync_failed'));
+  syncPrivateMenus(app.bot.api, logger, { exec: register.exec, brief: register.brief, reminders: app.reminders !== null }).catch((error: unknown) => logError(logger, error, 'command_sync_failed'));
 
   // Timers start only after the startup work above, so no tick races recovery.
   const stopSweep = scheduleEvery(logger, 'sweep', SWEEP_MS, () => app.sweep());

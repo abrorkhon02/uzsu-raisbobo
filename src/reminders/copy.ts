@@ -35,19 +35,6 @@ export const groupHelp = [
 
 export const boardHint = 'Use /board in a department topic.';
 
-/**
- * The command menu of every private chat: the reminder commands, plus the
- * entries RaisBobo already had (/start, /deep) so the sync does not drop them.
- */
-export const commands = [
-  { command: 'tasks', description: 'Your open Linear tasks, soonest deadline first' },
-  { command: 'help', description: 'What this bot does' },
-  { command: 'pause', description: 'Pause reminders for a few days' },
-  { command: 'resume', description: 'Switch reminders back on' },
-  { command: 'start', description: 'What RaisBobo does' },
-  { command: 'deep', description: 'Ask with more thinking (slower)' },
-];
-
 export const button = {
   done: '✅ Done',
   gotIt: '👍 Got it',
@@ -117,14 +104,6 @@ const KIND_LINE: Record<ReminderKind, string> = {
   SNOOZE: 'Snoozed from yesterday:',
 };
 
-/** The grandpa is loudest on the due day and gentle once the date has passed. */
-const KIND_PSST: Record<ReminderKind, string> = {
-  BEFORE: '👴 Psst.',
-  DUE: '👴 PSST.',
-  OVERDUE: '👴 Psst.',
-  SNOOZE: '👴 Psst.',
-};
-
 /** Mentions the assignee on a line of their own, by Telegram id, so the mention keeps notifying after a username change. */
 export function mention(name: string, telegramId: number): string {
   return `<a href="tg://user?id=${telegramId}">${escapeHtml(oneLine(name).split(' ')[0] ?? '')}</a>`;
@@ -132,11 +111,10 @@ export function mention(name: string, telegramId: number): string {
 
 export function reminderText(kind: ReminderKind, issue: IssueSnapshot, dueDate: IsoDate | null, mentionHtml: string): string {
   return [
-    `${KIND_PSST[kind]} ${bold(KIND_LINE[kind])}`,
+    `👴 ${bold(`Psst. ${KIND_LINE[kind]}`)}`,
     mentionHtml,
     groupTaskLink(issue),
-    `Team: ${escapeHtml(oneLine(issue.teamName))}`,
-    dueDate ? `Due: ${formatDueDate(dueDate)}` : 'No deadline',
+    `Team: ${escapeHtml(oneLine(issue.teamName))} · ${dueDate ? `Due: ${formatDayMonth(dueDate)}` : 'No deadline'}`,
     ...(kind === 'OVERDUE' ? ['', OVERDUE_HINT] : []),
   ].join('\n');
 }
@@ -167,17 +145,19 @@ export function snoozedText(name: string, issue: IssueSnapshot): string {
   return `💤 ${escapeHtml(name)} snoozed ${groupTaskLink(issue)} until tomorrow`;
 }
 
-export function doneText(issue: IssueSnapshot, stateName: string): string {
-  return [
-    `✅ ${bold('Done')}`,
-    groupTaskLink(issue),
-    `Team: ${escapeHtml(oneLine(issue.teamName))}`,
-    `Moved to ${bold(escapeHtml(stateName))} in Linear. No more reminders for this task.`,
-  ].join('\n');
+/** What "Done" leaves of the message: one line, no buttons. */
+export function doneText(issue: Pick<IssueSnapshot, 'identifier' | 'title' | 'url'>, name: string): string {
+  return `✅ ${groupTaskLink(issue)} · done by ${escapeHtml(oneLine(name).split(' ')[0] ?? '')}`;
 }
 
+/** What "Done" leaves when someone else had already closed the task: no name, nothing claimed. */
+export function alreadyClosedText(issue: Pick<IssueSnapshot, 'identifier' | 'title' | 'url'>): string {
+  return `✅ ${groupTaskLink(issue)} · already closed`;
+}
+
+/** What "Stop" leaves of the message: one line, no buttons. */
 export function stoppedText(issue: Pick<IssueSnapshot, 'identifier' | 'title' | 'url'>): string {
-  return [`🔕 ${bold('Reminders are off for this task.')}`, groupTaskLink(issue)].join('\n');
+  return `🔕 Reminders off · ${groupTaskLink(issue)}`;
 }
 
 export function newTaskText(issue: IssueSnapshot, dueDate: IsoDate | null, mentionHtml: string): string {

@@ -23,8 +23,8 @@ describe('logs', () => {
 
     await h.send(topicText(TG.amina, GROUP_ID, 3, `${BOT_MENTION} ${question}`));
     const card = h.tg.cardsIn(GROUP_ID)[0]!;
-    await h.press(TG.bek, card, 'Do it');
-    await h.press(TG.amina, card, 'Do it');
+    await h.press(TG.bek, card, '✅ Do it');
+    await h.press(TG.amina, card, '✅ Do it');
 
     const output = h.logs.join('\n');
     expect(output).toContain('action_done');

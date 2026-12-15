@@ -147,7 +147,7 @@ lookup fails.
 
 ### `/access`
 
-In private chat, from the `owner` only, a plain-text summary of the register:
+In private chat, from the `owner` only, an HTML summary of the register (`Access · on`, Groups, People, Members, Alert copies):
 groups by country and kind, exec names, brief recipients, mail readers per
 label, the alert copy target, the member limits and how many members used
 RaisBobo today. No message content, no ids of members, no tokens. Anyone else
@@ -167,7 +167,7 @@ is an ordinary question, a member's too.
   mention or a reply to RaisBobo. In the members chat shared with the door, a
   reply counts only when it replies to one of RaisBobo's own answers (see
   "Scope and switch"). `/start` in private chat gets one fixed
-  welcome line; an empty mention (or an empty `/deep`) gets the fixed
+  welcome message (HTML); an empty mention (or an empty `/deep`) gets the fixed
   empty-mention line. Both make no model call and are not counted against the
   daily cap. `/deep` gives a member no stronger model: the text after it is an
   ordinary question. Every other command is an ordinary question. The tier is
@@ -182,8 +182,62 @@ is an ordinary question, a member's too.
   answer is silence: an outage never opens the cap. The count is durable (see
   Data and logs), so a restart does not reset it. An answer cut off at
   `max_tokens` still counts as one request of the day.
-- Model output is sent as plain text (no parse mode), split at Telegram's 4096
-  character limit. The model never produces markup that Telegram interprets.
+- Fixed lines (refusals, caps, cut-off, failures) are one line each with a leading
+  emoji (`⏳` rate limit, `🍵` member cap, `💤` budget, `🫖` busy or held, `⚠️` failure,
+  `✂️` cut off), split at Telegram's 4096 character limit.
+- Every message below the answer format (card, brief, mail summary, application alert,
+  `/start`, `/help`, `/access`, reminders) is HTML. Outside values pass through
+  `escapeHtml`, model-written mail text through `toTelegramHtml`, links are https only,
+  and a "can't parse entities" refusal is resent as plain text and logged as
+  `answer_html_rejected`. Brief, mail and alert split with `splitHtml` under 4096.
+
+### Answer format: summary first, details on a button
+
+Model answers (both tiers) are Telegram HTML with link previews off; the board is
+`design/telegram-messages-board.html` on the `design/messages` branch (sections
+Answers and Sources, option A). Code: `src/format/`.
+
+- Output contract (in the system prompts): a small Markdown subset (`**bold**`,
+  `_italic_`, `` `code` ``, `[title](https://url)`, lines starting with `- `, blank
+  lines between paragraphs; no headings, no tables). Summary first, at most three
+  short lines for an exec and one or two sentences for a member, key fact bold,
+  then a line holding exactly `---details---`, then the details. A short answer
+  omits the marker.
+- `toTelegramHtml` escapes everything first (`&`, `<`, `>`, and `"` inside an href),
+  then produces only `<b>`, `<i>`, `<code>` and `<a href>`, always balanced. Links
+  are `https://` and `http://` only; any other scheme stays escaped text. A heading
+  becomes a bold line, a table row a `•` line with cells joined by ` · `, a `- `
+  item a `• ` line. Markers without a partner stay literal.
+- `splitHtml` cuts under 4096 visible characters at a paragraph, then a line, then
+  a space break, never inside a tag or entity; tags open at a cut are closed at the
+  end of the part and reopened at the start of the next.
+- Parsing: split at the first marker line. Without a marker, an answer of at most
+  three lines and 600 characters is short (no details); a longer one gives its
+  first paragraph (three lines at most) as the summary and the rest as details.
+  Details are cut at a line boundary with `…` at 3000 characters (exec) or 800
+  (member).
+- Sources: the pages the knowledge tools returned during the answer. Pages opened
+  with `get_knowledge_page` win; with none, the top `search_knowledge` hits; at most
+  three, deduplicated by url. One line under the summary,
+  `📄 <a>Title</a> · 📄 <a>Title</a>`, shown even when the model linked the same
+  page inline. A member only ever gets what the member-scoped tools returned, so
+  no link outside the published pages appears.
+- Details: the summary carries a `Details` button when there are details. They are
+  held in memory under a random id (chat, topic, summary message, asker, tier,
+  parts) for 24 hours, at most 500 entries, oldest dropped; a restart forgets them.
+  Callback data `dt:<id>` and `dm:<id>:<n>`. At the press: a person with no tier
+  gets an empty answer; the asker, and in a group any exec (for a member answer any
+  exec; for an exec answer an exec of that chat), may open them; anyone else gets
+  the toast "Only the asker or an exec can open these."; an unknown or expired id
+  gets "These details expired, ask again." Access is checked at the press, so a
+  member who left gets nothing. The details go out as a reply to the summary in the
+  same topic and the button leaves the summary (other buttons stay). A part past
+  the first carries `More`, which sends the next part as a reply and leaves the
+  part it was pressed on. Answers sent in a group are recorded for the door like
+  any other answer.
+- Telegram refusing the markup (400 "can't parse entities") sends that part once as
+  plain text, logging `answer_html_rejected`. The history keeps the model's full
+  text, marker included, so follow-up questions have the whole answer.
 
 ## Models and cost
 
@@ -362,9 +416,15 @@ Write tools (never run by the model; they create a pending action):
 A write tool validates the target (issue exists, person known, team known,
 state resolvable), stores a pending action and returns
 `{ "status": "awaiting_confirmation" }` to the model. The bot then posts one
-confirmation card in the chat: a plain summary of the exact change, built by
-code from the validated input (not model text), with buttons "Do it" and
-"Cancel". Only the asker's press counts. A pending action runs at most once,
+confirmation card in the chat: an HTML summary of the exact change, built by
+code from the validated input (not model text): a bold header ("Move due date to
+18 Dec", "Assign to X", "Comment", "Create issue in Team"), the issue as a link to
+its https URL plus its key in `<code>`, and the person's own text (comment body,
+issue description) in an escaped `<blockquote>`, with buttons "✅ Do it" and
+"Cancel". The end states append one line: `✅ Done`, `✅ Created` (the title then links
+to the new issue), `⚠️ Linear did not confirm. Check the issue before retrying.`,
+`✖️ Cancelled`, `⏳ Expired`, `⚠️ Interrupted, nothing confirmed. Check Linear before
+asking again.` Only the asker's press counts. A pending action runs at most once,
 expires after 10 minutes, and the card is edited to the outcome (done, failed,
 cancelled, expired, interrupted). An action still running at startup, or
 running for more than 5 minutes, is `interrupted`: its payload is cleared and
@@ -453,7 +513,7 @@ ids, message text or tool payloads, and never the API keys.
 ## Morning brief
 
 Once a day, at 08:00 Europe/Berlin (`BRIEF_HOUR`), RaisBobo sends one
-plain-text message to each recipient in the `brief` list of
+HTML message to each recipient in the `brief` list of
 `config/access.json` (without the register, to `BRIEF_TELEGRAM_ID`). Each
 recipient has a claim of their own (`brief:<date>:<telegram id>`), so one
 failing send never stops or repeats another's. With no recipient the brief is
@@ -489,10 +549,15 @@ with the unread count of the last 7 days and the unread
 count older than 48 hours, or "could not be read" for that mailbox alone. Counts
 only, never a subject or sender; see Mail below.
 
-A section that fails as a whole renders one fixed line ("Linear: could not be
-read") and the message is still sent. Empty sections say "nothing", and GitHub
-without configuration says "GitHub: not configured". The message is plain text,
-split at 4096 characters. Logs carry `brief_sent` with counts, or `brief_failed`
+The message opens `Morning, Sun 8 Nov.` and a greeting, then one block per section
+(Linear, Mail, GitHub, Health). Zero counts and empty parts never show. Linear is
+a counts line (overdue and stuck bold) plus `Top:`, the longest-overdue item, else
+the first due today, else the first stuck. The Mail label shows only when the
+recipient has more than one mailbox. A section that fails as a whole says
+`could not be read`; a quiet GitHub or Health says `all quiet`; GitHub without
+configuration is omitted. The summary carries a `Details` button (full team lists
+as bold group headings with linked identifiers, held in the details store) and an
+`Open Linear` URL button when an issue was read. Split with `splitHtml`. Logs carry `brief_sent` with counts, or `brief_failed`
 with the error class.
 
 The job ticks every 5 minutes, the first tick at startup: at or after
@@ -756,7 +821,7 @@ after any delivery. These rules hold:
 - The stored cursor holds the label, two numbers, the owed counts and the
   round-robin pointer, and the summary head and logs carry counts only.
 
-The summary head reads `Mail <LABEL>: <n> new`, with `, <k> could not be read`
+The summary head reads `<LABEL> inbox · <n> new` in bold, with ` · <k> could not be read`
 appended when messages were unreadable or passed after a failed read. With no
 readable text there is no model call and no second line.
 Readers are checked again before
@@ -785,7 +850,7 @@ the cursor does not move and the claim is failed, so the same Berlin hour
 retries it. A call that was made but returned no text still sends the fixed
 line `N new messages, summary failed`. When the month's budget is spent (stored and unrecorded usage plus this
 call alone exceed the pool), no call is made and the summary is the fixed line
-`N new messages, summary skipped (budget)`. When the call fits by itself and
+`Summary skipped, the budget is spent.`. When the call fits by itself and
 only the reservations of other calls in flight push it over the pool, the batch
 is deferred: nothing is sent, the cursor does not move, `mail_watch_deferred` is
 logged at info with the reason (`budget_held` or `usage_unrecorded`) and the
@@ -806,9 +871,9 @@ only, never a subject or a piece of mail text.
 The Morning brief carries a MAIL section only for the mailboxes the one access
 rule returns for that brief recipient in their private chat: per mailbox, the
 unread count of the last 7 days
-and the unread count older than 48 hours, rendered as `IT: 3 unread, 1 waiting
-over 2 days`. Counts only. A mailbox that cannot be read shows `HR: could not be
-read` and does not stop the rest. When mail is off, or no mailbox names the
+and the unread count older than 48 hours, rendered as a count line (`3 unread · 1 waiting over 2 days`, parts with zero omitted),
+prefixed with the label only when the recipient has more than one mailbox. Counts only.
+A mailbox that cannot be read shows `could not be read` and does not stop the rest. When mail is off, or no mailbox names the
 recipient, the section is absent.
 
 ## Application alerts
@@ -882,11 +947,12 @@ with a reason code (`no_database_url` or `no_routes_file`), or
   block no other delivery; after 12 attempts the row becomes
   `failed_permanent` and is logged. A send whose outcome is unknown is retried:
   one duplicate alert is preferred over a lost one.
-- Message, plain text: `New application: <position>, <team>, <branch>`, then
-  `<fullName>, <city>, <hours> h/week` (the stored value `3-5 hours` loses its
-  trailing `hours`), `Ref <reference>`, and `<VERIFY_ADMIN_BASE_URL>/applications`
-  when that variable is set. Fields pass through `singleLine`, the whole text
-  through `textBlock`. Nothing else of the application is read.
+- Message, HTML: `<b>New application</b> · <position>`, then
+  `<fullName> · <city> · <hours> h/week` (the stored value `3-5 hours` loses its
+  trailing `hours`). Team, branch and reference are not shown. With
+  `VERIFY_ADMIN_BASE_URL` set to an https URL the message carries an `Open in admin`
+  URL button to `<VERIFY_ADMIN_BASE_URL>/applications`. Fields pass through
+  `singleLine` and `escapeHtml`. Nothing else of the application is read.
 - Logs carry counts, the reference and an error code of a failed send; never a
   name or other applicant field. The model is never called.
 
@@ -898,7 +964,8 @@ to one; only the speaker changed: the Goose's honk is a psst. `🪿 HONK.` becam
 `Nothing open. 👴`. All other wording is the Goose's. The features are off
 unless `config/departments.json` exists. Startup logs `reminders_off` when it
 does not. Everything below uses Telegram HTML parse mode with link previews
-off, every interpolated value escaped. RaisBobo's own answers stay plain text.
+off, every interpolated value escaped. RaisBobo's own answers are formatted by their own
+converter (see "Answer format").
 
 ### People and departments
 
@@ -1028,9 +1095,11 @@ no assignee, or with an assignee in no department, are counted and ignored.
   `/resume` and `/help`. A person not in `people.json` gets
   `This bot is for UzSU Germany executives only.` for these four commands. Every
   other message, and `/start`, stays with RaisBobo's question path.
-- Command menus are synced at startup where they differ. The private menu is
-  `tasks, help, pause, resume, start, deep` (RaisBobo's own `/start` and `/deep`
-  are kept), the group menu `pause, resume, tasks, board, help`. The Goose's
+- Command menus are synced at startup where they differ. Every exec gets a private
+  menu `start, deep, brief (brief recipients only), tasks, help`, with or without
+  reminders; members get `start` only (`src/commandMenu.ts`). The private `/help`
+  is a fixed message describing what the assistant can do. The group menu is
+  `pause, resume, tasks, board, help`. The Goose's
   profile-text sync is not ported.
 
 ## Door: the member chat (takes over Do'ppi Doorman)

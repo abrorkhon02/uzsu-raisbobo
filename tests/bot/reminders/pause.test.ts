@@ -91,13 +91,12 @@ describe('/pause', () => {
     expect((await financeOnly.store.findPersonByEmail('amina.karimova@example.org'))?.pausedUntil).toEqual(PAUSE_END);
   });
 
-  it('is listed in /help and in the command menu', async () => {
+  it('is listed in /help and in the group command menu', async () => {
     const help = await say(TG.amina, '/help');
     expect(help).toContain('/pause');
     expect(help).toContain('/resume');
     await h.app.syncCommands();
-    expect(h.tg.commands.all_private_chats!.map((c) => c.command)).toContain('pause');
-    expect(h.tg.commands.all_private_chats!.map((c) => c.command)).toContain('resume');
+    expect(h.tg.commands[`chat:${GROUP.chatId}`]!.map((c) => c.command)).toEqual(expect.arrayContaining(['pause', 'resume']));
   });
 });
 
