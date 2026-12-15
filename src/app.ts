@@ -24,6 +24,7 @@ import type { Mailbox } from './mail/config';
 import type { MailClient } from './mail/types';
 import type { ModelClient } from './model/client';
 import { memberSystemBlocks, systemBlocks } from './model/prompt';
+import { SpendLedger } from './model/spend';
 import type { People } from './people';
 import { createReminders, type Reminders, type RemindersOptions } from './reminders/app';
 import { ActionService } from './services/actions';
@@ -117,6 +118,8 @@ export interface App {
   shutdown: () => Promise<void>;
   /** The mail access rule; null when mail is not configured. */
   mailAccess: MailAccess | null;
+  /** The one spend guard of the process; every model caller outside the app goes through it too. */
+  spend: SpendLedger;
   /** The access rule: the register's tiers plus live group membership. */
   access: Access;
   /** The reminder features; null when they are off. */
@@ -174,6 +177,14 @@ export function createApp(options: AppOptions): App {
     ...(mail ? { mail: { access: mail.access, clientFor: mail.clientFor } } : {}),
   });
   const notion = options.notion === true;
+  const monthlyBudgetUsd = options.monthlyBudgetUsd ?? DEFAULT_MONTHLY_BUDGET_USD;
+  const memberMonthlyBudgetUsd = options.memberMonthlyBudgetUsd ?? DEFAULT_MEMBER_MONTHLY_BUDGET_USD;
+  const spend = new SpendLedger({
+    store: options.store,
+    clock,
+    logger,
+    budgetsUsd: { exec: monthlyBudgetUsd, member: memberMonthlyBudgetUsd },
+  });
   const assistant = new Assistant({
     access,
     model: options.model,
@@ -187,8 +198,9 @@ export function createApp(options: AppOptions): App {
     ...(mail ? { mail: mail.access } : {}),
     defaultModel: options.defaultModel ?? DEFAULT_MODEL,
     strongModel: options.strongModel ?? STRONG_MODEL,
-    monthlyBudgetUsd: options.monthlyBudgetUsd ?? DEFAULT_MONTHLY_BUDGET_USD,
-    memberMonthlyBudgetUsd: options.memberMonthlyBudgetUsd ?? DEFAULT_MEMBER_MONTHLY_BUDGET_USD,
+    monthlyBudgetUsd,
+    memberMonthlyBudgetUsd,
+    spend,
     members: register.members,
     memberSystem: memberSystemBlocks(options.knowledge, notion),
     memberTools: memberToolList(notion),
@@ -295,5 +307,5 @@ export function createApp(options: AppOptions): App {
     if (interrupted > 0) logger.info({ event: 'actions_interrupted', count: interrupted }, 'stranded actions interrupted');
   };
 
-  return { bot, actions, recover, sweep, conversationCount: () => assistant.conversationCount, idle, shutdown, mailAccess: mail?.access ?? null, access, reminders, door: doorService };
+  return { bot, actions, recover, sweep, conversationCount: () => assistant.conversationCount, idle, shutdown, mailAccess: mail?.access ?? null, spend, access, reminders, door: doorService };
 }

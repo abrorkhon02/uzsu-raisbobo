@@ -44,7 +44,8 @@ describe('monthly budget', () => {
     h = await createHarness({ monthlyBudgetUsd: 1 });
     // 31 October 23:30 UTC is already 1 November 00:30 in Berlin.
     await h.store.recordUsage(usage(new Date('2026-10-31T22:59:59Z'), 2_000_000));
-    await h.store.recordUsage(usage(new Date('2026-10-31T23:30:00Z'), 999_999));
+    // 0.90 USD inside the month leaves room for the most one Haiku call can cost.
+    await h.store.recordUsage(usage(new Date('2026-10-31T23:30:00Z'), 900_000));
     expect(berlinMonthStart(h.now.value).toISOString()).toBe('2026-10-31T23:00:00.000Z');
     h.model.script(text('Still within budget.'));
 

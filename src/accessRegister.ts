@@ -33,8 +33,8 @@ const MAIL_LABEL_RULE = 'label must be 1 to 20 characters of A-Z, 0-9 and _';
 const MAIL_READERS_RULE = 'must list at least one Telegram id';
 const ALERTS_GROUP_RULE = 'chatKey must name an exec group';
 const TOPIC_RULE = 'topicId must be greater than 1: topic 1 is the General topic';
-const DAILY_REQUESTS_RULE = 'dailyRequests must be a whole number from 1 to 1000';
-const ANSWER_TOKENS_RULE = 'maxAnswerTokens must be a whole number from 100 to 4096';
+const DAILY_REQUESTS_RULE = 'dailyRequests must be a whole number from 1 to 20';
+const ANSWER_TOKENS_RULE = 'maxAnswerTokens must be a whole number from 100 to 400';
 export const BRIEF_ENV_RULE =
   'BRIEF_TELEGRAM_ID must be unset while config/access.json exists: list the brief recipients in its brief field';
 
@@ -120,13 +120,13 @@ const registerSchema = z.strictObject({
         .number({ error: DAILY_REQUESTS_RULE })
         .int(DAILY_REQUESTS_RULE)
         .min(1, DAILY_REQUESTS_RULE)
-        .max(1000, DAILY_REQUESTS_RULE)
+        .max(DEFAULT_MEMBER_DAILY_REQUESTS, DAILY_REQUESTS_RULE)
         .default(DEFAULT_MEMBER_DAILY_REQUESTS),
       maxAnswerTokens: z
         .number({ error: ANSWER_TOKENS_RULE })
         .int(ANSWER_TOKENS_RULE)
         .min(100, ANSWER_TOKENS_RULE)
-        .max(4096, ANSWER_TOKENS_RULE)
+        .max(DEFAULT_MEMBER_MAX_ANSWER_TOKENS, ANSWER_TOKENS_RULE)
         .default(DEFAULT_MEMBER_MAX_ANSWER_TOKENS),
     })
     .default({ dailyRequests: DEFAULT_MEMBER_DAILY_REQUESTS, maxAnswerTokens: DEFAULT_MEMBER_MAX_ANSWER_TOKENS }),

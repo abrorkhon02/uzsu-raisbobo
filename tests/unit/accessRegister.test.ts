@@ -88,8 +88,9 @@ describe('the access register file', () => {
     ['an owner who is not exec', { ...VALID, owner: 7003 }, /owner: must be an exec/],
     ['alerts in a members group', { ...VALID, alerts: { chatKey: 'de-members' } }, /alerts: chatKey must name an exec group/],
     ['alerts in the General topic', { ...VALID, alerts: { chatKey: 'superheroes', topicId: 1 } }, /topicId must be greater than 1/],
-    ['a daily cap out of bounds', { ...VALID, members: { dailyRequests: 0 } }, /dailyRequests must be a whole number from 1 to 1000/],
-    ['an answer cap out of bounds', { ...VALID, members: { maxAnswerTokens: 5000 } }, /maxAnswerTokens must be a whole number from 100 to 4096/],
+    ['a daily cap of 0', { ...VALID, members: { dailyRequests: 0 } }, /dailyRequests must be a whole number from 1 to 20/],
+    ['a daily cap of 21', { ...VALID, members: { dailyRequests: 21 } }, /dailyRequests must be a whole number from 1 to 20/],
+    ['an answer cap of 401 tokens', { ...VALID, members: { maxAnswerTokens: 401 } }, /maxAnswerTokens must be a whole number from 100 to 400/],
     ['an unknown field', { ...VALID, owners: [7001] }, /config\/access\.json/],
   ])('refuses %s', (_name, value, message) => {
     expect(() => parse(value)).toThrow(message);

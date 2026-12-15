@@ -186,7 +186,7 @@ async function main(): Promise<void> {
           store,
           model,
           defaultModel: env.MODEL_DEFAULT,
-          monthlyBudgetUsd: env.MONTHLY_BUDGET_USD,
+          spend: app.spend,
           clock: systemClock,
           logger,
           groupChatId: env.GROUP_CHAT_ID,

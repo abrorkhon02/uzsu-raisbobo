@@ -5,6 +5,7 @@ import type { MailBody, MailClient, MailEnvelope, MailText } from '../../src/mai
 import { MailAccess } from '../../src/mail/access';
 import { runMailWatchTick, type MailWatchOptions } from '../../src/mail/watch';
 import { createLogger } from '../../src/logger';
+import { SpendLedger } from '../../src/model/spend';
 import { MemoryStore } from '../helpers/memoryStore';
 import { ScriptedModel, text } from '../helpers/fakeModel';
 import { aMailbox, FakeMailClient } from '../helpers/fakeMail';
@@ -79,13 +80,19 @@ function setup(options: {
         Promise.resolve(refused.has(id) ? 'denied' : unknown.has(id) ? 'unknown' : 'allowed'),
     },
   });
+  const spend = new SpendLedger({
+    store,
+    clock: () => now.value,
+    logger,
+    budgetsUsd: { exec: options.monthlyBudgetUsd ?? 50, member: 30 },
+  });
   const watch: MailWatchOptions = {
     mailboxes,
     access,
     store,
     model,
     defaultModel: 'claude-haiku-5-5',
-    monthlyBudgetUsd: options.monthlyBudgetUsd ?? 50,
+    spend,
     clock: () => now.value,
     logger,
     groupChatId: GROUP,
@@ -95,7 +102,7 @@ function setup(options: {
       return Promise.resolve();
     },
   };
-  return { watch, store, model, sent, logs, now };
+  return { watch, store, model, sent, logs, now, spend };
 }
 
 function itClient(overrides: ConstructorParameters<typeof FakeMailClient>[0] = {}): FakeMailClient {
@@ -222,6 +229,19 @@ describe('the mail watch', () => {
 
     expect(model.requests).toEqual([]);
     expect(sent.some((entry) => entry.text.includes('summary skipped (budget)'))).toBe(true);
+  });
+
+  it('skips the summary while calls in flight hold the rest of the exec pool', async () => {
+    const { watch, model, sent, spend } = setup({ now: MORNING, clients: new Map([['IT', itClient()]]), mailboxes: [IT], monthlyBudgetUsd: 1 });
+    const hold = await spend.reserve('exec', 1_000_000);
+    expect(hold).not.toBeNull();
+    model.script(text('Amina booked the hall.'));
+
+    await runMailWatchTick(watch);
+
+    expect(model.requests).toEqual([]);
+    expect(sent.some((entry) => entry.text.includes('summary skipped (budget)'))).toBe(true);
+    hold!.release();
   });
 
   it('sends no summary to a reader the live access check refuses, and still posts to the topic', async () => {

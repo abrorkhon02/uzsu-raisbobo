@@ -32,6 +32,13 @@ describe('parseEnv', () => {
     expect(() => parseEnv({ ...VALID, MEMBER_MONTHLY_BUDGET_USD: '0' })).toThrow(/MEMBER_MONTHLY_BUDGET_USD/);
   });
 
+  it('caps the exec pool at 50 USD and the member pool at 30 USD', () => {
+    expect(parseEnv({ ...VALID, MONTHLY_BUDGET_USD: '50' }).MONTHLY_BUDGET_USD).toBe(50);
+    expect(parseEnv({ ...VALID, MEMBER_MONTHLY_BUDGET_USD: '30' }).MEMBER_MONTHLY_BUDGET_USD).toBe(30);
+    expect(() => parseEnv({ ...VALID, MONTHLY_BUDGET_USD: '51' })).toThrow(/MONTHLY_BUDGET_USD: must be at most 50/);
+    expect(() => parseEnv({ ...VALID, MEMBER_MONTHLY_BUDGET_USD: '31' })).toThrow(/MEMBER_MONTHLY_BUDGET_USD: must be at most 30/);
+  });
+
   it('reads the optional values', () => {
     const env = parseEnv({ ...VALID, MONTHLY_BUDGET_USD: '12.5', MODEL_DEFAULT: 'claude-sonnet-5-5', MODEL_STRONG: 'claude-sonnet-5-5', LOG_LEVEL: 'debug' });
     expect(env).toMatchObject({ MONTHLY_BUDGET_USD: 12.5, MODEL_DEFAULT: 'claude-sonnet-5-5', MODEL_STRONG: 'claude-sonnet-5-5', LOG_LEVEL: 'debug' });

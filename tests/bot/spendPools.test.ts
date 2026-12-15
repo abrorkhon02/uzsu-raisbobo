@@ -1,7 +1,8 @@
 import { afterAll, describe, expect, it } from 'vitest';
 import type { AccessRegister } from '../../src/accessRegister';
 import { line } from '../../src/copy';
-import type { SpendPool } from '../../src/store/types';
+import { maxRequestCostMicroUsd } from '../../src/model/spend';
+import type { SpendPool, Store } from '../../src/store/types';
 import { text } from '../helpers/fakeModel';
 import { createHarness, GROUP_ID, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
 import { privateText } from '../helpers/telegram';
@@ -26,10 +27,28 @@ const register: AccessRegister = {
   members: { dailyRequests: 5, maxAnswerTokens: 400 },
 };
 
-async function harness(): Promise<Harness> {
-  const h = await createHarness({ register, monthlyBudgetUsd: 1, memberMonthlyBudgetUsd: 1 });
+async function harness(options: { defaultModel?: string } = {}): Promise<Harness> {
+  const h = await createHarness({ register, monthlyBudgetUsd: 1, memberMonthlyBudgetUsd: 1, ...options });
   h.tg.setStatus(DE_MEMBERS, TG.member.id, 'member');
+  h.tg.setStatus(DE_MEMBERS, TG.stranger.id, 'member');
   return h;
+}
+
+const QUESTION = 'what is UzSU?';
+
+/** The most the first member answer to QUESTION can cost, as the bot reserves it. */
+async function memberCallMaxCost(): Promise<number> {
+  const h = await harness();
+  h.model.script(text('Member answer.'));
+  await h.send(privateText(TG.member, QUESTION));
+  expect(h.model.requests).toHaveLength(1);
+  return maxRequestCostMicroUsd(h.model.requests[0]!);
+}
+
+/** Makes the store refuse every usage row of one pool, as a stuck insert would. */
+function refuseUsageOf(store: Store, pool: SpendPool): void {
+  const original = store.recordUsage.bind(store);
+  store.recordUsage = (entry) => (entry.pool === pool ? Promise.reject(new Error('store unavailable')) : original(entry));
 }
 
 async function spend(h: Harness, pool: SpendPool, costMicroUsd: number): Promise<void> {
@@ -88,5 +107,89 @@ describe('spend pools', () => {
 
     expect(await h.store.costSince(new Date(0), 'member')).toBe(100);
     expect(await h.store.costSince(new Date(0), 'exec')).toBe(200);
+  });
+
+  it('answers a member with the default Haiku model even when MODEL_DEFAULT is Sonnet', async () => {
+    const h = await harness({ defaultModel: 'claude-sonnet-5-5' });
+    h.model.script(text('Member answer.'), text('Exec answer.'));
+
+    await h.send(privateText(TG.member, QUESTION));
+    await h.send(privateText(TG.amina, 'hello'));
+
+    expect(h.model.requests.map((request) => request.model)).toEqual(['claude-haiku-5-5', 'claude-sonnet-5-5']);
+  });
+});
+
+describe('spend reservation', () => {
+  it('lets only one of two concurrent member answers through when the pool holds one call at most', async () => {
+    const maxCost = await memberCallMaxCost();
+    const h = await harness();
+    await spend(h, 'member', 1_000_000 - Math.floor(maxCost * 1.5));
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    h.model.script(async () => {
+      await gate;
+      return text('Member answer.');
+    });
+
+    await h.deliver(privateText(TG.member, QUESTION));
+    await h.deliver(privateText(TG.stranger, QUESTION));
+    // The first call is still in flight while the second one is checked.
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    release();
+    await h.app.idle();
+
+    expect(h.model.requests).toHaveLength(1);
+    const replies = [...h.tg.textsTo(TG.member.id), ...h.tg.textsTo(TG.stranger.id)].sort();
+    expect(replies).toEqual([line('memberBudgetReached', first), 'Member answer.'].sort());
+  });
+
+  it('refuses a call whose maximum cost exceeds what is left of the pool, and makes one that fits exactly', async () => {
+    const maxCost = await memberCallMaxCost();
+    const refused = await harness();
+    await spend(refused, 'member', 1_000_000 - maxCost + 1);
+    await refused.send(privateText(TG.member, QUESTION));
+    expect(refused.model.requests).toHaveLength(0);
+    expect(refused.tg.textsTo(TG.member.id)).toEqual([line('memberBudgetReached', first)]);
+
+    const fits = await harness();
+    await spend(fits, 'member', 1_000_000 - maxCost);
+    fits.model.script(text('Member answer.'));
+    await fits.send(privateText(TG.member, QUESTION));
+    expect(fits.model.requests).toHaveLength(1);
+    expect(fits.tg.textsTo(TG.member.id)).toEqual(['Member answer.']);
+  });
+
+  it('releases the reservation after a model error, so the next call still fits', async () => {
+    const maxCost = await memberCallMaxCost();
+    const h = await harness();
+    await spend(h, 'member', 1_000_000 - Math.floor(maxCost * 1.5));
+    h.model.script(new Error('model down'), text('Member answer.'));
+
+    await h.send(privateText(TG.member, QUESTION));
+    await h.send(privateText(TG.member, QUESTION));
+
+    expect(h.model.requests).toHaveLength(2);
+    expect(h.tg.textsTo(TG.member.id)).toEqual([line('failed', first), 'Member answer.']);
+  });
+
+  it('keeps a stuck member usage row from blocking exec answers', async () => {
+    const h = await harness();
+    refuseUsageOf(h.rawStore, 'member');
+    h.model.script(text('Member answer.'), text('Exec answer.'));
+
+    await h.send(privateText(TG.member, QUESTION));
+    expect(h.tg.textsTo(TG.member.id)).toEqual([line('failed', first)]);
+
+    await h.send(privateText(TG.amina, 'hello'));
+    expect(h.model.requests).toHaveLength(2);
+    expect(h.tg.textsTo(TG.amina.id)).toEqual(['Exec answer.']);
+
+    // The member pool itself stays blocked until its row is written.
+    await h.send(privateText(TG.member, QUESTION));
+    expect(h.model.requests).toHaveLength(2);
+    expect(h.tg.textsTo(TG.member.id)).toEqual([line('failed', first), line('failed', first)]);
   });
 });

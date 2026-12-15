@@ -170,6 +170,8 @@ export interface HarnessOptions {
   now?: Date;
   monthlyBudgetUsd?: number;
   memberMonthlyBudgetUsd?: number;
+  /** MODEL_DEFAULT as configured; absent means the built-in default. */
+  defaultModel?: string;
   knowledge?: string | null;
   /** Turns on the Notion knowledge tools and their prompt paragraph. */
   notion?: boolean;
@@ -233,6 +235,7 @@ export async function createHarness(options: HarnessOptions = {}): Promise<Harne
     linear: linearClient,
     monthlyBudgetUsd: options.monthlyBudgetUsd ?? 50,
     memberMonthlyBudgetUsd: options.memberMonthlyBudgetUsd ?? 30,
+    ...(options.defaultModel ? { defaultModel: options.defaultModel } : {}),
     clock: () => now.value,
     botInfo: BOT_INFO,
     sleep: (ms) => {

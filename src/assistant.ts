@@ -1,15 +1,16 @@
 import Anthropic from '@anthropic-ai/sdk';
 import type { Access } from './access';
 import type { MemberLimits } from './accessRegister';
-import { berlinDate, berlinMonthStart, type Clock } from './clock';
+import { berlinDate, type Clock } from './clock';
+import { DEFAULT_MODEL } from './config';
 import { line } from './copy';
-import { KeyedLock } from './keyedLock';
 import { logError, type Logger } from './logger';
 import type { MailAccess } from './mail/access';
 import type { ModelClient } from './model/client';
 import { costMicroUsd, tokenCounts } from './model/cost';
 import { memberPreamble, preamble } from './model/prompt';
-import type { MemberRequestOutcome, SpendPool, Store, UsageEntry } from './store/types';
+import { maxRequestCostMicroUsd, SpendLedger } from './model/spend';
+import type { MemberRequestOutcome, SpendPool, Store } from './store/types';
 import type { Pick } from './text';
 import { isToolName, mailTools, TOOLS } from './tools/definitions';
 import type { ExecToolContext, MemberToolContext, ToolContext, ToolRunner } from './tools/runner';
@@ -118,6 +119,11 @@ export interface AssistantOptions {
   monthlyBudgetUsd: number;
   /** The member pool in USD a month: member answers only. */
   memberMonthlyBudgetUsd: number;
+  /**
+   * The spend guard shared with every other model caller of the process.
+   * Absent: one is made from the store and the two pools above.
+   */
+  spend?: SpendLedger;
   /** The limits of the member tier from the register; null or absent means the tier is off. */
   members?: MemberLimits | null;
   /** The system blocks of the member tier; required for the tier to answer. */
@@ -175,17 +181,17 @@ interface Turn {
 export class Assistant {
   private readonly conversations = new Conversations();
   private readonly limiter = new RateLimiter();
-  private readonly budgetMicroUsd: Record<SpendPool, number>;
-  /** Usage the store did not take yet; no model call is made until it is written. */
-  private readonly unrecorded: UsageEntry[] = [];
-  /** Answers run concurrently; one flush at a time keeps every entry written exactly once. */
-  private readonly flushLock = new KeyedLock();
+  private readonly spend: SpendLedger;
 
   constructor(private readonly options: AssistantOptions) {
-    this.budgetMicroUsd = {
-      exec: Math.round(options.monthlyBudgetUsd * 1_000_000),
-      member: Math.round(options.memberMonthlyBudgetUsd * 1_000_000),
-    };
+    this.spend =
+      options.spend ??
+      new SpendLedger({
+        store: options.store,
+        clock: options.clock,
+        logger: options.logger,
+        budgetsUsd: { exec: options.monthlyBudgetUsd, member: options.memberMonthlyBudgetUsd },
+      });
   }
 
   /** Drops idle conversations; returns how many. */
@@ -265,7 +271,8 @@ export class Assistant {
       preamble: memberPreamble(today),
       userId,
       pool: 'member',
-      choice: { model: this.options.defaultModel, effort: 'low', maxTokens: members.maxAnswerTokens },
+      // Members always get the cheap model, whatever MODEL_DEFAULT says.
+      choice: { model: DEFAULT_MODEL, effort: 'low', maxTokens: members.maxAnswerTokens },
       system: memberSystem,
       tools: this.options.memberTools ?? [],
       maxRounds: MAX_MEMBER_TOOL_ROUNDS,
@@ -311,30 +318,37 @@ export class Assistant {
         logger.info({ event: 'access_lost' }, 'access lost while answering');
         return null;
       }
-      // Usage that could not be stored blocks further calls until it is written.
-      if (!(await this.flushUnrecorded())) return finish(this.fixed('failed'), false);
-      if (await this.overBudget(turn.pool)) return finish(this.fixed(turn.pool === 'member' ? 'memberBudgetReached' : 'budgetReached'), false);
-      // Every model call counts against the hourly limit, tool rounds included.
-      if (!this.limiter.take(turn.userId, clock().getTime())) {
-        logger.info({ event: 'rate_limited' }, 'rate limited');
-        return finish(this.fixed('rateLimited'), false);
-      }
-      await turn.typing();
+      // Usage of this pool that could not be stored blocks further calls until it is written.
+      if (!(await this.spend.flush(turn.pool))) return finish(this.fixed('failed'), false);
+      const request: Anthropic.MessageCreateParamsNonStreaming = {
+        model: turn.choice.model,
+        max_tokens: turn.choice.maxTokens,
+        system: turn.system,
+        ...(turn.tools.length > 0 ? { tools: turn.tools } : {}),
+        messages,
+        output_config: { effort: turn.choice.effort },
+      };
+      const reservation = await this.spend.reserve(turn.pool, maxRequestCostMicroUsd(request));
+      if (reservation === null) return finish(this.fixed(turn.pool === 'member' ? 'memberBudgetReached' : 'budgetReached'), false);
       let response: Anthropic.Message;
       try {
-        response = await this.options.model.createMessage({
-          model: turn.choice.model,
-          max_tokens: turn.choice.maxTokens,
-          system: turn.system,
-          ...(turn.tools.length > 0 ? { tools: turn.tools } : {}),
-          messages,
-          output_config: { effort: turn.choice.effort },
-        });
-      } catch (error) {
-        logError(logger, error, 'model_call_failed');
-        return finish(this.fixed(isBusyError(error) ? 'busy' : 'failed'), false);
+        // Every model call counts against the hourly limit, tool rounds included.
+        if (!this.limiter.take(turn.userId, clock().getTime())) {
+          logger.info({ event: 'rate_limited' }, 'rate limited');
+          return finish(this.fixed('rateLimited'), false);
+        }
+        await turn.typing();
+        try {
+          response = await this.options.model.createMessage(request);
+        } catch (error) {
+          logError(logger, error, 'model_call_failed');
+          return finish(this.fixed(isBusyError(error) ? 'busy' : 'failed'), false);
+        }
+        if (!(await this.recordUsage(turn.pool, turn.userId, turn.choice.model, response.usage))) return finish(this.fixed('failed'), false);
+      } finally {
+        // The usage, once recorded, is counted as unrecorded or stored spend, so the hold can go.
+        reservation.release();
       }
-      if (!(await this.recordUsage(turn.pool, turn.userId, turn.choice.model, response.usage))) return finish(this.fixed('failed'), false);
 
       switch (response.stop_reason) {
         case 'refusal':
@@ -414,40 +428,10 @@ export class Assistant {
     return results;
   }
 
-  private async overBudget(pool: SpendPool): Promise<boolean> {
-    const stored = await this.options.store.costSince(berlinMonthStart(this.options.clock()), pool);
-    const pending = this.unrecorded.filter((entry) => entry.pool === pool);
-    const spent = stored + pending.reduce((sum, entry) => sum + entry.costMicroUsd, 0);
-    if (spent < this.budgetMicroUsd[pool]) return false;
-    const event = pool === 'member' ? 'member_budget_reached' : 'budget_reached';
-    this.options.logger.warn({ event }, `monthly ${pool} budget reached`);
-    return true;
-  }
-
   /** Stores the usage of one response; false when the store refused it (it is kept in memory then). */
-  private async recordUsage(pool: SpendPool, telegramUserId: number, model: string, usage: Anthropic.Usage): Promise<boolean> {
+  private recordUsage(pool: SpendPool, telegramUserId: number, model: string, usage: Anthropic.Usage): Promise<boolean> {
     const counts = tokenCounts(usage);
-    this.unrecorded.push({ at: this.options.clock(), pool, telegramUserId, model, ...counts, costMicroUsd: costMicroUsd(model, counts) });
-    return this.flushUnrecorded();
-  }
-
-  /**
-   * Writes the usage kept in memory, oldest first; true when nothing is left
-   * unwritten. An entry leaves memory only after its own insert succeeded.
-   */
-  private flushUnrecorded(): Promise<boolean> {
-    return this.flushLock.run('usage', async () => {
-      for (let entry = this.unrecorded[0]; entry; entry = this.unrecorded[0]) {
-        try {
-          await this.options.store.recordUsage(entry);
-        } catch (error) {
-          logError(this.options.logger, error, 'usage_record_failed');
-          return false;
-        }
-        this.unrecorded.splice(this.unrecorded.indexOf(entry), 1);
-      }
-      return true;
-    });
+    return this.spend.record({ at: this.options.clock(), pool, telegramUserId, model, ...counts, costMicroUsd: costMicroUsd(model, counts) });
   }
 }
 

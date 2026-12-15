@@ -1,11 +1,12 @@
-import { berlinDate, berlinHour, berlinMonthStart, type Clock } from '../clock';
+import { berlinDate, berlinHour, type Clock } from '../clock';
 import { errorSummary, logError, type Logger } from '../logger';
 import type { ModelClient } from '../model/client';
 import { costMicroUsd, tokenCounts } from '../model/cost';
+import { maxRequestCostMicroUsd, type SpendLedger } from '../model/spend';
 import type { Store } from '../store/types';
 import type { Mailbox } from './config';
 import type { MailAccess } from './access';
-import { budgetSummary, summariseMail, summaryItems, summaryMessage } from './summarise';
+import { budgetSummary, summariseMail, summaryItems, summaryMessage, summaryRequest, type SummaryResult } from './summarise';
 import { decideMailRun, planMailReads } from './cursor';
 import { MAX_WATCH_MESSAGES, type MailBodies, type MailBody, type MailClient, type MailText } from './types';
 
@@ -28,7 +29,8 @@ export interface MailWatchOptions {
   store: Store;
   model: ModelClient;
   defaultModel: string;
-  monthlyBudgetUsd: number;
+  /** The process's spend guard; summaries draw from its exec pool. */
+  spend: SpendLedger;
   clock: Clock;
   logger: Logger;
   /** The Superheroes group chat id, for a non-confidential mailbox's topic. */
@@ -219,18 +221,26 @@ async function summaryFor(
   count: number,
   texts: readonly MailText[],
 ): Promise<string> {
-  const budget = Math.round(options.monthlyBudgetUsd * 1_000_000);
-  if ((await options.store.costSince(berlinMonthStart(now), 'exec')) >= budget) return budgetSummary(count);
-  const result = await summariseMail(options.model, options.defaultModel, summaryItems(texts));
-  const counts = tokenCounts(result.usage);
-  await options.store.recordUsage({
-    at: now,
-    pool: 'exec',
-    telegramUserId: 0,
-    model: options.defaultModel,
-    ...counts,
-    costMicroUsd: costMicroUsd(options.defaultModel, counts),
-  });
+  const items = summaryItems(texts);
+  const reservation = await options.spend.reserve('exec', maxRequestCostMicroUsd(summaryRequest(options.defaultModel, items)));
+  if (reservation === null) return budgetSummary(count);
+  let result: SummaryResult;
+  try {
+    result = await summariseMail(options.model, options.defaultModel, items);
+    const counts = tokenCounts(result.usage);
+    // A usage row the store refused stays in the ledger and counts against
+    // the pool; the paid summary still goes out rather than being made again.
+    await options.spend.record({
+      at: now,
+      pool: 'exec',
+      telegramUserId: 0,
+      model: options.defaultModel,
+      ...counts,
+      costMicroUsd: costMicroUsd(options.defaultModel, counts),
+    });
+  } finally {
+    reservation.release();
+  }
   return result.text.length === 0 ? `${count} new messages, summary failed` : result.text;
 }
 
