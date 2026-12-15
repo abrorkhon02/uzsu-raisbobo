@@ -4,6 +4,7 @@ import type { Access } from '../access';
 import { berlinDate, type Clock } from '../clock';
 import { CANCEL_BUTTON, DO_IT_BUTTON, toast } from '../copy';
 import { editHtmlMessage, sendHtmlPart } from '../format/deliver';
+import { truncate, TELEGRAM_MAX_TEXT } from '../text';
 import type { LinearClient } from '../linear/types';
 import { logError, type Logger } from '../logger';
 import type { ActionOutcome, PendingAction, Store } from '../store/types';
@@ -120,7 +121,7 @@ export class ActionService {
       const messageId = await sendHtmlPart(api, logger, placement.chatId, cardText(payload, 'pending', undefined, berlinDate(now)), {
         ...placementOptions(placement),
         reply_markup: keyboard,
-      }, cardPlain(payload, 'pending', undefined, berlinDate(now)));
+      }, truncate(cardPlain(payload, 'pending', undefined, berlinDate(now)), TELEGRAM_MAX_TEXT));
       await store.setCardMessage(id, messageId);
       logger.info({ event: 'action_proposed', kind: payload.kind }, 'action proposed');
       return true;
