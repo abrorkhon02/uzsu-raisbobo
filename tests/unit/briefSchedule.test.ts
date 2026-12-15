@@ -1,7 +1,7 @@
 import { Writable } from 'node:stream';
 import { describe, expect, it } from 'vitest';
 import type { AccessStatus } from '../../src/access';
-import { runBriefTick } from '../../src/brief/schedule';
+import { createBriefTick, runBriefTick } from '../../src/brief/schedule';
 import type { BriefResult } from '../../src/brief/types';
 import { createLogger } from '../../src/logger';
 import { MemoryStore } from '../helpers/memoryStore';
@@ -163,9 +163,39 @@ describe('the daily brief job', () => {
     statuses.set(7003, 'allowed');
     asked.length = 0;
     expect(await tick()).toBe(true);
-    expect(asked).toEqual([7002, 7003]);
+    expect(asked).toEqual([7002, 7003, 7003]);
     expect(sent).toEqual([7001, 7003]);
     expect(store.jobRuns.get('brief:2026-11-08:7002')?.status).toBe('failed');
+  });
+
+  it('asks the exec rule again just before the send: a recipient removed during the build gets nothing and the claim fails', async () => {
+    const store = new MemoryStore();
+    const sent: number[] = [];
+    const answers: AccessStatus[] = ['allowed', 'denied'];
+    let built = 0;
+
+    const any = await runBriefTick({
+      store,
+      clock: () => new Date('2026-11-08T07:00:00.000Z'),
+      logger,
+      hour: 8,
+      recipients: [7001],
+      build: () => {
+        built += 1;
+        return Promise.resolve(RESULT);
+      },
+      send: (recipientId) => {
+        sent.push(recipientId);
+        return Promise.resolve();
+      },
+      allowed: () => Promise.resolve(answers.shift() ?? 'denied'),
+    });
+
+    expect(any).toBe(false);
+    expect(built).toBe(1);
+    expect(sent).toEqual([]);
+    expect(answers).toEqual([]);
+    expect(store.jobRuns.get('brief:2026-11-08:7001')?.status).toBe('failed');
   });
 
   it('sends nobody a brief on a day whose legacy single-claim brief already finished', async () => {
@@ -206,5 +236,49 @@ describe('the daily brief job', () => {
     readFails = false;
     expect(await tick()).toBe(true);
     expect(sent).toEqual(['brief']);
+  });
+});
+
+describe('the brief job as main.ts schedules it', () => {
+  function scheduled(on: boolean, status: AccessStatus) {
+    const store = new MemoryStore();
+    const sent: number[] = [];
+    const tick = createBriefTick({
+      store,
+      clock: () => new Date('2026-11-08T07:00:00.000Z'),
+      logger,
+      hour: 8,
+      recipients: [7001],
+      build: () => Promise.resolve(RESULT),
+      send: (recipientId) => {
+        sent.push(recipientId);
+        return Promise.resolve();
+      },
+      register: { on },
+      access: { status: () => Promise.resolve(status) },
+    });
+    return { store, sent, tick };
+  }
+
+  it('with the register, withholds the brief from a recipient the exec rule denies', async () => {
+    const { store, sent, tick } = scheduled(true, 'denied');
+
+    expect(await tick()).toBe(false);
+    expect(sent).toEqual([]);
+    expect(store.jobRuns.get('brief:2026-11-08:7001')?.status).toBe('failed');
+  });
+
+  it('with the register, sends to a recipient the exec rule allows', async () => {
+    const { sent, tick } = scheduled(true, 'allowed');
+
+    expect(await tick()).toBe(true);
+    expect(sent).toEqual([7001]);
+  });
+
+  it('without the register, sends to the brief list without asking the exec rule', async () => {
+    const { sent, tick } = scheduled(false, 'denied');
+
+    expect(await tick()).toBe(true);
+    expect(sent).toEqual([7001]);
   });
 });

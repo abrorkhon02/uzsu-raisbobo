@@ -1,7 +1,7 @@
 import { afterAll, describe, expect, it } from 'vitest';
 import type { AccessRegister } from '../../src/accessRegister';
 import { allowedUpdates } from '../../src/app';
-import { createHarness as createBase, GROUP_ID, MEMBER_GROUP_ID, MINUTE, testPrisma, TG, usingPrisma } from '../helpers/harness';
+import { createHarness as createBase, GROUP_ID, HOUR, MEMBER_GROUP_ID, MINUTE, testPrisma, TG, usingPrisma } from '../helpers/harness';
 import { text } from '../helpers/fakeModel';
 import { createHarness as createDoor, join, leave, memberOf, press } from '../helpers/doorHarness';
 import { BOT_MENTION, botMembership, chatMemberUpdate, groupText, privateText, replyToBot } from '../helpers/telegram';
@@ -121,6 +121,42 @@ describe('with the door on and the member chat a registered members group', () =
     expect(h.model.requests).toHaveLength(2);
     expect(h.tg.textsTo(MEMBER_GROUP_ID).slice(1)).toEqual(['mention answer', 'reply answer']);
     expect((await memberOf(h, TG.hidden)).doneAt).not.toBeNull();
+  });
+
+  it('takes a reply to the welcome, the welcome back or a reminder as talk with the newcomer, not a question', async () => {
+    const h = await createDoor({ register, reminderHours: 24 });
+    h.tg.setStatus(MEMBER_GROUP_ID, TG.member.id, 'member');
+    h.model.script(text('should never be sent'));
+
+    const welcome = await join(h, TG.hidden);
+    await h.advance(24 * HOUR);
+    const reminder = h.tg.latestShown(MEMBER_GROUP_ID);
+    const firstWelcome = await join(h, TG.amina);
+    await press(h, TG.amina, firstWelcome);
+    await leave(h, TG.amina);
+    await h.send(chatMemberUpdate(MEMBER_GROUP_ID, TG.amina, 'left', 'member'));
+    const back = h.tg.latestShown(MEMBER_GROUP_ID);
+    expect(new Set([welcome.messageId, reminder.messageId, back.messageId]).size).toBe(3);
+    const shown = h.tg.textsTo(MEMBER_GROUP_ID).length;
+
+    for (const message of [welcome, reminder, back]) {
+      await h.send(replyToBot(TG.member, MEMBER_GROUP_ID, message.messageId, 'Welcome, nice to have you!'));
+    }
+
+    expect(h.model.requests).toHaveLength(0);
+    expect(h.tg.textsTo(MEMBER_GROUP_ID)).toHaveLength(shown);
+  });
+
+  it('still answers a mention made in a reply to a door message', async () => {
+    const h = await createDoor({ register });
+    h.tg.setStatus(MEMBER_GROUP_ID, TG.member.id, 'member');
+    h.model.script(text('mention answer'));
+
+    const welcome = await join(h, TG.hidden);
+    await h.send(replyToBot(TG.member, MEMBER_GROUP_ID, welcome.messageId, `${BOT_MENTION} when is the next meetup?`));
+
+    expect(h.model.requests).toHaveLength(1);
+    expect(h.tg.textsTo(MEMBER_GROUP_ID).at(-1)).toBe('mention answer');
   });
 
   it('keeps the member chat silent when the register lists it as an exec group, not a members group', async () => {

@@ -29,7 +29,7 @@ export interface NewTaskServiceOptions {
   departments: DepartmentsConfig;
   /** Keeps track of the messages posted, so that old ones are removed. */
   honks: HonkService;
-  /** With the access register: the private ping goes only to an exec right now. */
+  /** With the access register: only execs in the reminders group are read from Linear and posted, and the private ping goes only to an exec right now. */
   execGate?: ExecGate;
 }
 
@@ -40,6 +40,8 @@ export interface NewTaskSummary {
   noDepartment: number;
   /** People left out because they paused their reminders. */
   paused: number;
+  /** People left out because the access register does not pass them as an exec in the reminders group, or the lookup failed. */
+  withheld: number;
   /** Private pings sent after a group post. */
   pinged: number;
   /** Announcements whose private ping was refused, failed or withheld by the access register, for example because the person never pressed Start. */
@@ -78,9 +80,11 @@ export class NewTaskService {
     const { store, people, logger, clock, departments } = this.options;
     const now = clock();
     const quiet = isQuietHour(now);
-    const summary: NewTaskSummary = { people: 0, noDepartment: 0, paused: 0, pinged: 0, noPing: 0, seeded: 0, unresolved: 0, announced: 0, held: 0, failures: 0 };
-    const roster = await loadRoster({ store, people, logger });
+    const summary: NewTaskSummary = { people: 0, noDepartment: 0, paused: 0, withheld: 0, pinged: 0, noPing: 0, seeded: 0, unresolved: 0, announced: 0, held: 0, failures: 0 };
+    const execGate = this.options.execGate;
+    const roster = await loadRoster({ store, people, logger, ...(execGate ? { gate: { execGate, chatId: departments.chatId } } : {}) });
     summary.failures += roster.failures;
+    summary.withheld += roster.withheld;
     for (const member of roster.members) {
       const department = departmentOf(departments, member.entry.linearEmail);
       if (!department) {

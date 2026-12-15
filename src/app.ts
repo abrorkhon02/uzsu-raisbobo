@@ -4,6 +4,7 @@ import { Access } from './access';
 import { fallbackRegister, type AccessRegister } from './accessRegister';
 import { Assistant } from './assistant';
 import type { BriefProvider } from './brief/types';
+import { GroupAnswers } from './bot/answers';
 import { callbackComposer } from './bot/callbacks';
 import { doorComposer } from './door/bot';
 import { wrongDoor } from './door/copy';
@@ -252,11 +253,12 @@ export function createApp(options: AppOptions): App {
         ...(doorOptions.observerUserIds === undefined ? {} : { observerUserIds: doorOptions.observerUserIds }),
       })
     : null;
+  const answers = new GroupAnswers();
   bot.use(groupGuard(logger, register.groups.map((group) => group.chatId), doorOptions ? { memberChatId: doorOptions.memberChatId, wrongDoor } : undefined));
   if (doorOptions && doorService) {
     // When the member chat is also a registered members group, addressed text there reaches member Q&A.
     const memberQuestions = register.on && register.groups.find((group) => group.chatId === doorOptions.memberChatId)?.kind === 'members';
-    bot.use(doorComposer({ service: doorService, store: options.store, logger, memberChatId: doorOptions.memberChatId, pick, memberQuestions }));
+    bot.use(doorComposer({ service: doorService, store: options.store, logger, memberChatId: doorOptions.memberChatId, pick, memberQuestions, answers }));
   }
   // Reminder buttons and commands come before RaisBobo's own handlers; the door handles the member chat first.
   if (reminders) bot.use(reminders.composer);
@@ -274,6 +276,7 @@ export function createApp(options: AppOptions): App {
       people: options.people,
       store: options.store,
       clock,
+      answers,
     }),
   );
 

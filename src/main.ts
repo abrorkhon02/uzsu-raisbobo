@@ -1,7 +1,7 @@
 import { PrismaClient } from '@prisma/client';
 import { allowedUpdates, createApp } from './app';
 import { createBriefBuilder } from './brief/build';
-import { BRIEF_INTERVAL_MS, runBriefTick } from './brief/schedule';
+import { BRIEF_INTERVAL_MS, createBriefTick } from './brief/schedule';
 import { systemClock } from './clock';
 import { ConfigError, parseEnv } from './config';
 import { HttpGitHubClient } from './github/http';
@@ -131,18 +131,17 @@ async function main(): Promise<void> {
       await app.bot.api.sendMessage(recipientId, part, { link_preview_options: { is_disabled: true } });
     }
   };
-  const briefTick = (): Promise<boolean> =>
-    runBriefTick({
-      store,
-      clock: systemClock,
-      logger,
-      hour: env.BRIEF_HOUR,
-      recipients: briefRecipients,
-      build: (recipientId) => brief.build(recipientId),
-      send: sendBrief,
-      // Brief recipients read in a private chat, so the exec rule applies as is.
-      ...(register.on ? { allowed: (recipientId: number) => app.access.status(recipientId) } : {}),
-    });
+  const briefTick = createBriefTick({
+    store,
+    clock: systemClock,
+    logger,
+    hour: env.BRIEF_HOUR,
+    recipients: briefRecipients,
+    build: (recipientId) => brief.build(recipientId),
+    send: sendBrief,
+    register,
+    access: app.access,
+  });
   // Each recipient's JobRun row is the once-a-day guarantee, so a tick at startup
   // only fills a missed brief and never repeats one.
 

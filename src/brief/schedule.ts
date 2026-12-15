@@ -28,10 +28,26 @@ export interface BriefTickOptions {
   build: (recipientId: number) => Promise<BriefResult>;
   send: (recipientId: number, text: string) => Promise<void>;
   /**
-   * The exec rule, checked after each claim. Anything other than `allowed`
-   * fails the claim, so the next tick asks again. Absent without the register.
+   * The exec rule, checked after each claim and again just before the send,
+   * since building the brief takes long enough for a removal to land in
+   * between. Anything other than `allowed` fails the claim, so the next tick
+   * asks again. Absent without the register.
    */
   allowed?: (recipientId: number) => Promise<AccessStatus>;
+}
+
+/**
+ * The tick of the daily brief job as main.ts schedules it: with the access
+ * register on, every send is gated by the exec rule of `access`; without it
+ * the register's brief list stands alone.
+ */
+export function createBriefTick(
+  options: Omit<BriefTickOptions, 'allowed'> & { register: { on: boolean }; access: { status: (userId: number) => Promise<AccessStatus> } },
+): () => Promise<boolean> {
+  const { register, access, ...tick } = options;
+  // Brief recipients read in a private chat, so the exec rule applies as is.
+  const gate = register.on ? { allowed: (recipientId: number) => access.status(recipientId) } : {};
+  return () => runBriefTick({ ...tick, ...gate });
 }
 
 /**
@@ -63,7 +79,8 @@ export async function runBriefTick(options: BriefTickOptions): Promise<boolean> 
  * One recipient's brief. The row is the guarantee: an absent key is claimed,
  * a `failed` key of the same day is retried with one conditional update, and
  * a `running` or `finished` key is left alone. A recipient the exec rule does
- * not allow, or a failure before or during the send, moves the claim to
+ * not allow, before the build or just before the send, or a failure before
+ * or during the send, moves the claim to
  * `failed`; once the send has returned, a failing
  * finish is only logged and the claim stays `running`, so the next tick never
  * sends twice.
@@ -77,15 +94,9 @@ async function sendOne(options: BriefTickOptions, key: string, recipientId: numb
   }
   let sent = false;
   try {
-    if (options.allowed !== undefined) {
-      const status = await options.allowed(recipientId);
-      if (status !== 'allowed') {
-        await options.store.failJobRun(key);
-        options.logger.info({ event: 'brief_withheld', status }, 'morning brief withheld: recipient not allowed');
-        return false;
-      }
-    }
+    if (await withheld(options, key, recipientId)) return false;
     const result = await options.build(recipientId);
+    if (await withheld(options, key, recipientId)) return false;
     await options.send(recipientId, result.text);
     sent = true;
     await options.store.finishJobRun(key, now);
@@ -104,4 +115,14 @@ async function sendOne(options: BriefTickOptions, key: string, recipientId: numb
     logError(options.logger, error, 'brief_failed');
     return false;
   }
+}
+
+/** True, with the claim failed, when the exec rule does not allow the recipient right now. */
+async function withheld(options: BriefTickOptions, key: string, recipientId: number): Promise<boolean> {
+  if (options.allowed === undefined) return false;
+  const status = await options.allowed(recipientId);
+  if (status === 'allowed') return false;
+  await options.store.failJobRun(key);
+  options.logger.info({ event: 'brief_withheld', status }, 'morning brief withheld: recipient not allowed');
+  return true;
 }

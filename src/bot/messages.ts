@@ -12,6 +12,7 @@ import { placementOptions, type Placement } from '../services/actions';
 import type { Store } from '../store/types';
 import { splitMessage, type Pick } from '../text';
 import type { KeyedLock } from '../keyedLock';
+import type { GroupAnswers } from './answers';
 import type { BotContext } from './context';
 
 export interface MessageHandlerOptions {
@@ -31,14 +32,13 @@ export interface MessageHandlerOptions {
   /** Counts today's members for the /access summary. */
   store: { countMemberUsersOn: Store['countMemberUsersOn'] };
   clock: Clock;
+  /** Records every answer sent in a group, so the door can tell a reply to an answer from a reply to its own messages. */
+  answers?: GroupAnswers;
 }
 
-/** The text of a message meant for the bot, with the bot's own mention removed; null when it is not meant for the bot. */
-export function addressedText(message: Message, me: UserFromGetMe, isPrivate: boolean): string | null {
-  const text = message.text;
-  if (typeof text !== 'string') return null;
+/** The bot's own mentions in a text: whether there is one, and the handles to cut from the text. */
+function botMentions(text: string, entities: readonly MessageEntity[], me: UserFromGetMe): { mentioned: boolean; cuts: { offset: number; length: number }[] } {
   const handle = `@${me.username}`.toLowerCase();
-  const entities: MessageEntity[] = message.entities ?? [];
   const cuts: { offset: number; length: number }[] = [];
   let mentioned = false;
   for (const entity of entities) {
@@ -53,8 +53,26 @@ export function addressedText(message: Message, me: UserFromGetMe, isPrivate: bo
       cuts.push({ offset: entity.offset + entity.length - handle.length, length: handle.length });
     }
   }
+  return { mentioned, cuts };
+}
+
+/** Whether a text message mentions the bot (an @handle, a text mention or a /command@handle). */
+export function mentionsBot(message: Message, me: UserFromGetMe): boolean {
+  return typeof message.text === 'string' && botMentions(message.text, message.entities ?? [], me).mentioned;
+}
+
+/** The message the bot wrote that this one replies to; undefined for no reply, a reply to someone else, or a topic's opening message. */
+export function repliedBotMessage(message: Message, me: UserFromGetMe): Message['reply_to_message'] {
   const reply = message.reply_to_message;
-  const repliesToBot = reply !== undefined && reply.forum_topic_created === undefined && reply.from?.id === me.id;
+  return reply !== undefined && reply.forum_topic_created === undefined && reply.from?.id === me.id ? reply : undefined;
+}
+
+/** The text of a message meant for the bot, with the bot's own mention removed; null when it is not meant for the bot. */
+export function addressedText(message: Message, me: UserFromGetMe, isPrivate: boolean): string | null {
+  const text = message.text;
+  if (typeof text !== 'string') return null;
+  const { mentioned, cuts } = botMentions(text, message.entities ?? [], me);
+  const repliesToBot = repliedBotMessage(message, me) !== undefined;
   if (!isPrivate && !mentioned && !repliesToBot) return null;
   let cleaned = text;
   for (const cut of [...cuts].sort((a, b) => b.offset - a.offset)) {
@@ -142,10 +160,11 @@ function sender(turn: Turn, allowed: () => Promise<boolean>): (reply: string | n
     const parts = splitMessage(reply);
     for (const [index, part] of parts.entries()) {
       if (!(await allowed())) return;
-      await ctx.api.sendMessage(placement.chatId, part, {
+      const sent = await ctx.api.sendMessage(placement.chatId, part, {
         ...placementOptions(index === 0 ? placement : { ...placement, replyTo: undefined }),
         link_preview_options: { is_disabled: true },
       });
+      if (!turn.isPrivate) turn.options.answers?.add(placement.chatId, sent.message_id);
     }
   };
 }

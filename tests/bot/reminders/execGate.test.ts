@@ -7,6 +7,7 @@ import {
   GROUP,
   LINEAR_IDS,
   makeIssue,
+  PEOPLE_CONFIG,
   press,
   qid,
   testPrisma,
@@ -14,7 +15,9 @@ import {
   usingPrisma,
   type Harness,
 } from '../../helpers/reminderHarness';
-import { callback, privateText } from '../../helpers/telegram';
+import { callback, privateText, type ShownMessage } from '../../helpers/telegram';
+import { parsePeople } from '../../../src/people';
+import { loadRoster } from '../../../src/reminders/roster';
 
 afterAll(async () => {
   if (usingPrisma()) await testPrisma().$disconnect();
@@ -156,13 +159,13 @@ describe('group commands with the register (invariant 1)', () => {
 });
 
 describe('reminder buttons with the register (invariant 1)', () => {
-  /** Dilnoza's reminder as the group shows it, after a run that cannot yet be told apart from the fallback. */
-  async function remindedDilnoza(h: Harness) {
+  /**
+   * A reminder of Dilnoza's still shown in the group from before the
+   * register: with the register on, the runs no longer post one for her.
+   */
+  function remindedDilnoza(h: Harness): ShownMessage {
     assign(h, { id: 'f1', identifier: 'FIN-1', title: 'Print the flags', dueDate: TODAY }, LINEAR_IDS.dilnoza);
-    await h.app.reminders.run();
-    const message = h.tg.latestIn(GROUP.chatId, GROUP.financeTopic);
-    h.tg.reset();
-    return message;
+    return { chatId: GROUP.chatId, messageId: 4343, threadId: GROUP.financeTopic, text: 'Print the flags', html: 'Print the flags', buttons: [] };
   }
 
   async function remindedAmina(h: Harness) {
@@ -184,7 +187,7 @@ describe('reminder buttons with the register (invariant 1)', () => {
 
   it.each(['d', 'g', 'z', 'm'])('%s from the assignee who is in people.json but not an exec gets an empty answer and no Linear read', async (code) => {
     const h = await registered();
-    const message = await remindedDilnoza(h);
+    const message = remindedDilnoza(h);
     const readsBefore = h.linear.calls.length;
 
     await press(h, TG.dilnoza, message, `${code}:${qid('f1')}`);
@@ -222,8 +225,15 @@ describe('reminder buttons with the register (invariant 1)', () => {
   });
 });
 
-describe('private pings with the register (invariant 1)', () => {
-  it('go to an exec, and to nobody else: a non-exec is withheld and counted in noPing, the group post stays', async () => {
+/** The Linear reads made for one person, by their email or Linear id. */
+const readsFor = (h: Harness, email: string, linearId: string) =>
+  h.linear.calls.filter((c) => {
+    const args = JSON.stringify(c.args);
+    return args.includes(email) || args.includes(linearId);
+  });
+
+describe('scheduled reminders and new-task notices with the register (invariant 1)', () => {
+  it('read Linear and post only for execs of the reminders group: a non-exec gets no read, no post, no ping and no stored state', async () => {
     const h = await registered();
     assign(h, { id: 'a1', identifier: 'OPS-1', title: 'Book the hall', dueDate: TODAY }, LINEAR_IDS.amina);
     assign(h, { id: 'f1', identifier: 'FIN-1', title: 'Print the flags', dueDate: TODAY }, LINEAR_IDS.dilnoza);
@@ -231,13 +241,17 @@ describe('private pings with the register (invariant 1)', () => {
 
     const summary = await h.app.reminders.run();
 
-    expect(summary).toMatchObject({ sent: 2, pinged: 1, noPing: 1, failures: 0 });
+    expect(summary).toMatchObject({ people: 2, withheld: 1, sent: 1, pinged: 1, noPing: 0, failures: 0 });
     expect(sentTo(h, TG.amina.id)).toHaveLength(1);
     expect(sentTo(h, TG.dilnoza.id)).toEqual([]);
-    expect(h.tg.textsIn(GROUP.chatId, GROUP.financeTopic)).toHaveLength(1);
+    expect(h.tg.textsIn(GROUP.chatId, GROUP.financeTopic)).toEqual([]);
+    expect(h.tg.textsIn(GROUP.chatId, GROUP.opsTopic)).toHaveLength(1);
+    expect(readsFor(h, 'dilnoza@example.org', LINEAR_IDS.dilnoza)).toEqual([]);
+    expect(readsFor(h, 'amina.karimova@example.org', LINEAR_IDS.amina)).not.toEqual([]);
+    expect(await h.store.findPersonByEmail('dilnoza@example.org')).toBeNull();
   });
 
-  it('are withheld from an exec whose membership lookup fails, and the group post stays', async () => {
+  it('skip an exec whose membership lookup fails for this run: no Linear read, no post, no ping', async () => {
     const h = await registered();
     assign(h, { id: 'a1', identifier: 'OPS-1', title: 'Book the hall', dueDate: TODAY }, LINEAR_IDS.amina);
     failLookups(h);
@@ -245,12 +259,47 @@ describe('private pings with the register (invariant 1)', () => {
 
     const summary = await h.app.reminders.run();
 
-    expect(summary).toMatchObject({ sent: 1, pinged: 0, noPing: 1, failures: 0 });
-    expect(sentTo(h, TG.amina.id)).toEqual([]);
-    expect(h.tg.textsIn(GROUP.chatId, GROUP.opsTopic)).toHaveLength(1);
+    expect(summary).toMatchObject({ people: 0, withheld: 3, sent: 0, pinged: 0, failures: 0 });
+    expect(h.linear.calls).toEqual([]);
+    expect(nothingSent(h)).toEqual([]);
   });
 
-  it('after a new-task notice follow the same rule: exec pinged, non-exec and failed lookup withheld', async () => {
+  it('use the reminders group itself: an exec of another exec group is not posted in a group the register does not mark exec', async () => {
+    const OTHER_EXEC = -1001000000500;
+    const h = await createHarness({
+      register: {
+        ...REGISTER,
+        groups: [
+          { key: 'reminders', chatId: GROUP.chatId, country: 'DE', kind: 'members' },
+          { key: 'board', chatId: OTHER_EXEC, country: 'DE', kind: 'exec' },
+        ],
+      },
+    });
+    h.tg.setStatus(OTHER_EXEC, TG.amina.id, 'member');
+    assign(h, { id: 'a1', identifier: 'OPS-1', title: 'Book the hall', dueDate: TODAY }, LINEAR_IDS.amina);
+    h.tg.reset();
+
+    const summary = await h.app.reminders.run();
+
+    expect(summary).toMatchObject({ people: 0, withheld: 3, sent: 0 });
+    expect(h.linear.calls).toEqual([]);
+    expect(nothingSent(h)).toEqual([]);
+  });
+
+  it('count an exec check that throws as a failure and leave the person out, so the run is tried again', async () => {
+    const h = await registered();
+    const people = parsePeople(JSON.stringify(PEOPLE_CONFIG));
+    const execGate = (userId: number) => (userId === TG.amina.id ? Promise.reject(new Error('register down')) : Promise.resolve(userId === TG.bek.id));
+
+    const roster = await loadRoster({ store: h.store, people, logger: h.logger, gate: { execGate, chatId: GROUP.chatId } });
+
+    expect(roster.members.map((m) => m.entry.telegramId)).toEqual([TG.bek.id]);
+    expect(roster).toMatchObject({ failures: 1, withheld: 1 });
+    expect(h.logs.join('')).toContain('roster_person_failed');
+    expect(await h.store.findPersonByEmail('amina.karimova@example.org')).toBeNull();
+  });
+
+  it('announce new tasks only for execs: a non-exec is neither read nor seeded nor announced, a failed lookup skips the exec', async () => {
     const h = await registered();
     assign(h, { id: 'old-a', identifier: 'OPS-1', title: 'Existing' }, LINEAR_IDS.amina);
     assign(h, { id: 'old-f', identifier: 'FIN-1', title: 'Existing' }, LINEAR_IDS.dilnoza);
@@ -261,18 +310,23 @@ describe('private pings with the register (invariant 1)', () => {
 
     const summary = await h.app.newTasks.run();
 
-    expect(summary).toMatchObject({ announced: 2, pinged: 1, noPing: 1, failures: 0 });
+    expect(summary).toMatchObject({ withheld: 1, announced: 1, pinged: 1, noPing: 0, failures: 0 });
     expect(sentTo(h, TG.amina.id)).toHaveLength(1);
     expect(sentTo(h, TG.dilnoza.id)).toEqual([]);
+    expect(h.tg.textsIn(GROUP.chatId, GROUP.financeTopic)).toEqual([]);
+    expect(readsFor(h, 'dilnoza@example.org', LINEAR_IDS.dilnoza)).toEqual([]);
+    expect(await h.store.findPersonByEmail('dilnoza@example.org')).toBeNull();
 
     assign(h, { id: 'new-b', identifier: 'OPS-10', title: 'For Amina, lookup down' }, LINEAR_IDS.amina);
     failLookups(h);
+    h.linear.calls.length = 0;
     h.tg.reset();
 
     const failed = await h.app.newTasks.run();
 
-    expect(failed).toMatchObject({ announced: 1, pinged: 0, noPing: 1, failures: 0 });
-    expect(sentTo(h, TG.amina.id)).toEqual([]);
+    expect(failed).toMatchObject({ people: 0, withheld: 3, announced: 0, pinged: 0, failures: 0 });
+    expect(h.linear.calls).toEqual([]);
+    expect(nothingSent(h)).toEqual([]);
   });
 });
 
