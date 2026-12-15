@@ -2,12 +2,14 @@ import { randomUUID } from 'node:crypto';
 import { InlineKeyboard, type Api } from 'grammy';
 import type { Access } from '../access';
 import { berlinDate, type Clock } from '../clock';
-import { CANCEL_BUTTON, DO_IT_BUTTON, toast } from '../copy';
+import { CANCEL_BUTTON, DO_IT_BUTTON, SAVE_FOR_EXECS_BUTTON, SAVE_FOR_MEMBERS_BUTTON, toast } from '../copy';
 import { editHtmlMessage, sendHtmlPart } from '../format/deliver';
 import { truncate, TELEGRAM_MAX_TEXT } from '../text';
 import type { LinearClient } from '../linear/types';
 import { logError, type Logger } from '../logger';
-import type { ActionOutcome, PendingAction, Store } from '../store/types';
+import type { ChatMemory } from '../memory/chatMemory';
+import { storeFactSink, type FactSink } from '../memory/factSink';
+import type { ActionOutcome, PendingAction, SavedFactVisibility, Store } from '../store/types';
 import {
   cardText,
   cardPlain,
@@ -18,6 +20,7 @@ import {
   type ActionPayload,
   type CardState,
   type CreatedIssue,
+  type ExecutionResult,
 } from '../tools/actions';
 
 /** A pending action can be confirmed for this long. */
@@ -29,9 +32,10 @@ export const STRANDED_AFTER_MS = 5 * 60 * 1000;
 /** Any action older than this is deleted, whatever its state. */
 export const MAX_ACTION_AGE_MS = 48 * 60 * 60 * 1000;
 
-const CALLBACK_PATTERN = /^act:(do|no):([0-9a-f-]{36})$/;
+const CALLBACK_PATTERN = /^act:(do|dm|no):([0-9a-f-]{36})$/;
 
-export type PressChoice = 'do' | 'no';
+/** Do it (on a save card: leadership only), members too (save cards only), or cancel. */
+export type PressChoice = 'do' | 'dm' | 'no';
 
 export function callbackData(choice: PressChoice, id: string): string {
   return `act:${choice}:${id}`;
@@ -83,6 +87,10 @@ export interface ActionServiceOptions {
   clock: Clock;
   logger: Logger;
   newId?: () => string;
+  /** The recall rule a save card's source must still pass at press time; without it, no save card runs. */
+  memory?: ChatMemory;
+  /** Where a confirmed save writes; RaisBobo's own table when absent. */
+  saveFact?: FactSink;
   /** Told when a card ends, with the asker's conversation key and a note such as `[card done: <summary>]`. */
   onCardEnded?: (conversationKey: string, note: string) => void;
 }
@@ -98,9 +106,11 @@ export class ActionService {
   private readonly dispatched = new Set<string>();
   /** The forum topic each open card was asked in; the pending row does not store it. */
   private readonly threads = new Map<string, number | null>();
+  private readonly saveFact: FactSink;
 
   constructor(private readonly options: ActionServiceOptions) {
     this.newId = options.newId ?? randomUUID;
+    this.saveFact = options.saveFact ?? storeFactSink(options.store);
   }
 
   /**
@@ -121,7 +131,15 @@ export class ActionService {
       createdAt: now,
       expiresAt: new Date(now.getTime() + PENDING_TTL_MS),
     });
-    const keyboard = new InlineKeyboard().text(DO_IT_BUTTON, callbackData('do', id)).text(CANCEL_BUTTON, callbackData('no', id));
+    // A save card has no default: it asks who may read the fact, and only one of its two save buttons saves.
+    const keyboard =
+      payload.kind === 'save_fact'
+        ? new InlineKeyboard()
+            .text(SAVE_FOR_EXECS_BUTTON, callbackData('do', id))
+            .text(SAVE_FOR_MEMBERS_BUTTON, callbackData('dm', id))
+            .row()
+            .text(CANCEL_BUTTON, callbackData('no', id))
+        : new InlineKeyboard().text(DO_IT_BUTTON, callbackData('do', id)).text(CANCEL_BUTTON, callbackData('no', id));
     try {
       const messageId = await sendHtmlPart(api, logger, placement.chatId, cardText(payload, 'pending', undefined, berlinDate(now)), {
         ...placementOptions(placement),
@@ -158,6 +176,8 @@ export class ActionService {
     }
     if (row.state !== 'pending') return { toast: row.state === 'expired' ? toast.expired : toast.handled };
     if (!payload) return { toast: toast.stale };
+    // Only a save card has a members button.
+    if (input.choice === 'dm' && payload.kind !== 'save_fact') return { toast: toast.stale };
 
     const { clock } = this.options;
     const now = clock();
@@ -172,7 +192,8 @@ export class ActionService {
       };
     }
     if (!(await store.claimPending(row.id, now))) return this.notPending(row.id, payload);
-    return { after: () => this.run(row, payload) };
+    const visibility: SavedFactVisibility = input.choice === 'dm' ? 'members' : 'exec';
+    return { after: () => this.run(row, payload.kind === 'save_fact' ? { ...payload, visibility } : payload) };
   }
 
   /**
@@ -183,11 +204,13 @@ export class ActionService {
    * and nothing runs unless it is still running with its payload (recovery
    * may have interrupted it) and its claim is younger than the recovery
    * threshold; an older claim is interrupted here instead. Otherwise the card
-   * always shows the outcome, even when the store fails afterwards.
+   * always shows the outcome, even when the store fails afterwards. A save
+   * card's source message must also still be one the asker may recall from
+   * the card's chat; otherwise it ends as cancelled the same way.
    */
   private async run(row: PendingAction, payload: ActionPayload): Promise<void> {
     const { store, linear, clock, logger, access } = this.options;
-    if (!(await access.execIn(row.telegramUserId, row.chatId))) {
+    if (!(await access.execIn(row.telegramUserId, row.chatId)) || !(await this.sourceReadable(row, payload))) {
       await this.quietly('pending_finish_failed', () => store.finishPending(row.id, 'cancelled', clock()));
       await this.quietly('payload_clear_failed', () => store.clearPayload(row.id));
       await this.log(row.telegramUserId, row, payload, 'cancelled');
@@ -213,7 +236,7 @@ export class ActionService {
     this.dispatched.add(row.id);
     try {
       try {
-        const result = await executeAction(linear, payload);
+        const result = payload.kind === 'save_fact' ? await this.save(row, payload) : await executeAction(linear, payload);
         identifier = result.identifier;
         if (result.url !== undefined && result.identifier !== null) created = { url: result.url, identifier: result.identifier };
       } catch (error) {
@@ -234,6 +257,35 @@ export class ActionService {
     await this.log(row.telegramUserId, row, payload, outcome, identifier);
     this.noteEnd(row, payload, outcome);
     logger.info({ event: `action_${outcome}`, kind: payload.kind }, `action ${outcome}`);
+  }
+
+  /** True unless the action is a save whose source the asker can no longer recall from the card's chat. */
+  private async sourceReadable(row: PendingAction, payload: ActionPayload): Promise<boolean> {
+    if (payload.kind !== 'save_fact') return true;
+    const memory = this.options.memory;
+    if (!memory) return false;
+    try {
+      return (await memory.visibleChats(row.telegramUserId, row.chatId)).includes(payload.sourceChatId);
+    } catch (error) {
+      logError(this.options.logger, error, 'save_source_check_failed');
+      return false;
+    }
+  }
+
+  /** Writes a confirmed save card through the fact sink, with the visibility its press chose. */
+  private async save(row: PendingAction, payload: Extract<ActionPayload, { kind: 'save_fact' }>): Promise<ExecutionResult> {
+    if (payload.visibility === undefined) throw new Error('a save runs only after a press chose who reads it');
+    await this.saveFact({
+      text: payload.text,
+      savedBy: row.telegramUserId,
+      sourceChatId: payload.sourceChatId,
+      sourceMessageId: payload.sourceMessageId,
+      sourceChatTitle: payload.sourceChatTitle,
+      sourceDate: new Date(payload.sourceDate),
+      savedAt: this.options.clock(),
+      visibility: payload.visibility,
+    });
+    return { identifier: null };
   }
 
   /** The stored row while it is still running with a payload; null otherwise or when it cannot be read. */

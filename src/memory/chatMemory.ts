@@ -3,7 +3,7 @@ import type { GroupKind } from '../accessRegister';
 import { berlinDate, type Clock } from '../clock';
 import { tokenize } from '../knowledge/index';
 import { logError, type Logger } from '../logger';
-import type { ChatMessageRecord, Store } from '../store/types';
+import type { ChatMessageRecord, SavedFact, Store } from '../store/types';
 import { truncate } from '../text';
 
 // Discussion memory: the chat messages RaisBobo keeps for 90 days, who may
@@ -16,6 +16,8 @@ export const MEMORY_MS = MEMORY_DAYS * 24 * 60 * 60 * 1000;
 export const RECALL_LIMIT = 20;
 /** The longest text of one recalled message, in characters. */
 export const RECALL_TEXT_MAX = 500;
+/** The most saved facts one knowledge search returns. */
+export const SAVED_FACT_LIMIT = 5;
 /** Search terms beyond this many are ignored. */
 const MAX_TERMS = 12;
 
@@ -174,15 +176,44 @@ export class ChatMemory {
   }
 
   /**
+   * One stored message the asker may recall, asked in `askedIn`: its chat is
+   * one of `visibleChats` right now and it is younger than MEMORY_DAYS.
+   * Null otherwise, and for a message that is not stored.
+   */
+  async readable(askerId: number, askedIn: number, chatId: number, messageId: number): Promise<ChatMessageRecord | null> {
+    if (!(await this.visibleChats(askerId, askedIn)).includes(chatId)) return null;
+    const row = await this.options.store.getChatMessage(chatId, messageId);
+    if (!row || row.date < new Date(this.options.clock().getTime() - MEMORY_MS)) return null;
+    return row;
+  }
+
+  /**
+   * Saved facts matching the query, at most SAVED_FACT_LIMIT, newest source
+   * first; with `membersOnly`, only the facts saved for members too. Every
+   * term must match; when that finds nothing, any term may.
+   */
+  async savedFacts(query: string, membersOnly: boolean): Promise<SavedFact[]> {
+    const terms = [...new Set(tokenize(query))].slice(0, MAX_TERMS);
+    if (terms.length === 0) return [];
+    const base = { terms, membersOnly, limit: SAVED_FACT_LIMIT };
+    let rows = await this.options.store.searchSavedFacts({ ...base, match: 'all' });
+    if (rows.length === 0 && terms.length > 1) rows = await this.options.store.searchSavedFacts({ ...base, match: 'any' });
+    return rows.filter((row) => !membersOnly || row.visibility === 'members').slice(0, SAVED_FACT_LIMIT);
+  }
+
+  /**
    * Deletes one stored message when `mayForget` allows the asker. A missing
    * message and a refused one give the same answer, so a refusal never tells
-   * whether the message exists.
+   * whether the message exists. `ownOnly` refuses every message the asker
+   * did not send.
    */
-  async forget(askerId: number, chatId: number, messageId: number): Promise<ForgetResult> {
+  async forget(askerId: number, chatId: number, messageId: number, ownOnly = false): Promise<ForgetResult> {
     const { store, access } = this.options;
     const message = await store.getChatMessage(chatId, messageId);
     if (!message) return 'not_found';
     const own = message.senderId !== null && message.senderId === askerId;
+    // The member tier forgets only its own messages, whatever the exec rule would allow elsewhere.
+    if (ownOnly && !own) return 'not_found';
     const facts: ForgetFacts = own
       ? { askerId, message, chatKind: undefined, execInChat: false, memberOfChat: false }
       : {
