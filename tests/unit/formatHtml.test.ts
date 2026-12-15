@@ -97,4 +97,12 @@ describe('plain fallbacks', () => {
   it('reads our own html back as text with the link addresses', () => {
     expect(htmlToPlain('<b>A &amp; B</b> <a href="https://a.example/?x=1&amp;y=2">Events</a>')).toBe('A & B Events (https://a.example/?x=1&y=2)');
   });
+
+  it('hides ||text|| as a spoiler, also on a line of its own, and keeps lone bars', () => {
+    expect(toTelegramHtml('haha, jk...\n\n||(am I?)||')).toBe('haha, jk...\n\n<tg-spoiler>(am I?)</tg-spoiler>');
+    expect(toTelegramHtml('a || b')).toBe('a || b');
+    expect(toTelegramHtml('| a | b |')).toBe('• a · b');
+    expect(htmlProblem(toTelegramHtml('**x ||y||**'))).toBeNull();
+    expect(toPlainText('||(am I?)||')).toBe('(am I?)');
+  });
 });

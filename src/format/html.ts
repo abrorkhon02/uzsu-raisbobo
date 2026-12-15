@@ -22,6 +22,7 @@ interface Open {
   bold: boolean;
   italic: boolean;
   link: boolean;
+  spoiler: boolean;
 }
 
 function isWord(char: string | undefined): boolean {
@@ -70,6 +71,14 @@ function inline(text: string, open: Open): string {
         i = end + 2;
         continue;
       }
+    } else if (char === '|' && text[i + 1] === '|' && !open.spoiler) {
+      const end = text.indexOf('||', i + 2);
+      const content = end > i + 2 ? text.slice(i + 2, end) : '';
+      if (content.length > 0 && !content.includes('\n') && !/^\s|\s$/.test(content)) {
+        out += `<tg-spoiler>${inline(content, { ...open, spoiler: true })}</tg-spoiler>`;
+        i = end + 2;
+        continue;
+      }
     } else if (char === '_' && !open.italic && !isWord(text[i - 1])) {
       const end = italicEnd(text, i);
       if (end > 0) {
@@ -87,15 +96,16 @@ function inline(text: string, open: Open): string {
 const HEADING = /^\s{0,3}#{1,6}\s+(.*)$/;
 const TABLE_ROW = /^\s*\|.*\|\s*$/;
 const TABLE_RULE = /^[\s|:-]+$/;
+const SPOILER_LINE = /^\s*\|\|[^|].*[^|]\|\|\s*$/;
 const LIST_ITEM = /^\s*(?:-|•)\s+(.*)$/;
 
 function convertLine(line: string): string | null {
   const heading = HEADING.exec(line);
   if (heading) {
     const title = heading[1]!.replace(/\*\*/g, '').trim();
-    return title.length === 0 ? '' : `<b>${inline(title, { bold: true, italic: false, link: false })}</b>`;
+    return title.length === 0 ? '' : `<b>${inline(title, { bold: true, italic: false, link: false, spoiler: false })}</b>`;
   }
-  if (TABLE_ROW.test(line)) {
+  if (TABLE_ROW.test(line) && !SPOILER_LINE.test(line)) {
     if (TABLE_RULE.test(line)) return null;
     const cells = line
       .trim()
@@ -103,11 +113,11 @@ function convertLine(line: string): string | null {
       .split('|')
       .map((cell) => cell.trim())
       .filter((cell) => cell.length > 0);
-    return cells.length === 0 ? null : `• ${inline(cells.join(' · '), { bold: false, italic: false, link: false })}`;
+    return cells.length === 0 ? null : `• ${inline(cells.join(' · '), { bold: false, italic: false, link: false, spoiler: false })}`;
   }
   const item = LIST_ITEM.exec(line);
-  if (item) return `• ${inline(item[1]!, { bold: false, italic: false, link: false })}`;
-  return inline(line, { bold: false, italic: false, link: false });
+  if (item) return `• ${inline(item[1]!, { bold: false, italic: false, link: false, spoiler: false })}`;
+  return inline(line, { bold: false, italic: false, link: false, spoiler: false });
 }
 
 /** Telegram HTML for a piece of model Markdown. */
@@ -143,6 +153,7 @@ export function toPlainText(markdown: string): string {
         .replace(/\[([^\][\n]+)\]\((https?:\/\/[^\s()<>]+)\)/g, '$1 ($2)')
         .replace(/\*\*([^\n]+?)\*\*/g, '$1')
         .replace(/`([^`\n]+)`/g, '$1')
+        .replace(/\|\|([^|\n]+)\|\|/g, '$1')
         .replace(/(^|[^\p{L}\p{N}])_([^_\n\s](?:[^_\n]*[^_\n\s])?)_(?![\p{L}\p{N}])/gu, '$1$2'),
     )
     .join('\n')
