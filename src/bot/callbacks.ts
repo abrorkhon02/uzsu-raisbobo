@@ -88,7 +88,8 @@ export interface DetailsHandlerOptions {
 // Without the register the brief goes to its recipient alone, so that recipient may open the brief's details only.
 async function privateAccess(options: DetailsHandlerOptions, presser: number, entry: DetailsEntry): Promise<boolean> {
   // Access is asked of Telegram again at the press, past the membership cache.
-  if ((await options.access.tier(presser, { fresh: true })).kind !== 'none') return true;
+  // Exec details stay with a current exec of the chat; member details need any access.
+  if (entry.tier === 'exec' ? (await options.access.execIn(presser, entry.chatId, { fresh: true })) !== null : (await options.access.tier(presser, { fresh: true })).kind !== 'none') return true;
   return !options.access.register.on && entry.origin === 'brief' && entry.tier === 'exec' && entry.askerId === presser && options.access.register.brief.includes(presser);
 }
 
@@ -105,6 +106,12 @@ export function detailsComposer(options: DetailsHandlerOptions): Composer<BotCon
     const message = ctx.callbackQuery.message;
     const presser = ctx.from.id;
     const entry = message === undefined ? undefined : options.details.get(parsed.id, options.clock().getTime());
+    // Anyone who can press it may open it: in a group anyone in the chat now, in a private chat its owner while they still have access.
+    if (entry !== undefined && entry.chatId < 0) {
+      if (!(await options.access.inGroup(presser, entry.chatId, { fresh: true }))) return answer();
+    } else if (entry !== undefined && (presser !== entry.chatId || !(await privateAccess(options, presser, entry)))) {
+      return answer();
+    }
     if (!message || !entry || entry.chatId !== message.chat.id || (entry.summaryMessageId !== 0 && parsed.part === 0 && entry.summaryMessageId !== message.message_id)) {
       return answer(toast.detailsExpired);
     }
@@ -115,12 +122,6 @@ export function detailsComposer(options: DetailsHandlerOptions): Composer<BotCon
     if (entry.tier === 'member' && entry.pageIds !== undefined && options.memberVisible && !entry.pageIds.every((pageId) => options.memberVisible!(pageId))) {
       options.details.remove(parsed.id);
       return answer(toast.detailsExpired);
-    }
-    // Anyone who can press it may open it: in a group anyone in the chat now, in a private chat its owner while they still have access.
-    if (entry.chatId < 0) {
-      if (!(await options.access.inGroup(presser, entry.chatId, { fresh: true }))) return answer();
-    } else if (presser !== entry.chatId || !(await privateAccess(options, presser, entry))) {
-      return answer();
     }
     if (entry.sent.has(parsed.part)) return answer();
     entry.sent.add(parsed.part);
