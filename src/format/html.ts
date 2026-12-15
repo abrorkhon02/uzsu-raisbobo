@@ -155,7 +155,7 @@ export const DETAILS_MARKER = '---details---';
 /** Visible text of a piece of our own HTML, links kept as "title (url)"; for the plain fallback. */
 export function htmlToPlain(html: string): string {
   return html
-    .replace(/<blockquote>(.*?)<\/blockquote>/gs, (_whole, quoted: string) => quoted.split('\n').map((line) => `> ${line}`).join('\n'))
+    .replace(/<blockquote(?: expandable)?>(.*?)<\/blockquote>/gs, (_whole, quoted: string) => quoted.split('\n').map((line) => `> ${line}`).join('\n'))
     .replace(/<a href="([^"]*)">(.*?)<\/a>/gs, (_whole, url: string, title: string) => `${title} (${url})`)
     .replace(/<[^>]*>/g, '')
     .replace(/&lt;/g, '<')

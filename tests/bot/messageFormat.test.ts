@@ -1,12 +1,13 @@
 import { afterAll, describe, expect, it } from 'vitest';
 import { sendBrief } from '../../src/brief/send';
+import { runBriefTick } from '../../src/brief/schedule';
 import type { BriefMessage, BriefProvider } from '../../src/brief/types';
 import { execMenu, memberMenu, syncPrivateMenus } from '../../src/commandMenu';
 import { assistantHelp, lines, toast } from '../../src/copy';
 import { createLogger } from '../../src/logger';
 import { text, tool } from '../helpers/fakeModel';
 import { createHarness, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
-import { privateText, type ShownMessage } from '../helpers/telegram';
+import { htmlProblem, privateText, type ShownMessage } from '../helpers/telegram';
 
 afterAll(async () => {
   if (usingPrisma()) await testPrisma().$disconnect();
@@ -83,36 +84,86 @@ describe('the brief message', () => {
     expect(buttons(h.tg.latestShown(TG.amina.id))).toEqual([]);
   });
 
-  it('is sent by the scheduled path the same way, and falls back to plain text when Telegram refuses the markup', async () => {
+  it('is sent by the scheduled tick the same way, and falls back to plain text when Telegram refuses the markup', async () => {
     const h = await createHarness();
-    const logger = createLogger('silent');
     h.tg.failNext('sendMessage', 400, "Bad Request: can't parse entities: bad");
 
-    await sendBrief({ api: h.app.bot.api, logger }, TG.amina.id, BUSY);
+    const ran = await runBriefTick({
+      store: h.store,
+      clock: () => h.now.value,
+      logger: h.logger,
+      hour: 0,
+      recipients: [TG.amina.id],
+      build: () => Promise.resolve({ message: BUSY, counts: COUNTS }),
+      send: (recipientId, message) => sendBrief({ api: h.app.bot.api, logger: h.logger }, recipientId, message),
+    });
 
+    expect(ran).toBe(true);
     const shown = h.tg.latestShown(TG.amina.id);
-    expect(shown.text).toContain('Morning, Tue 15 Dec. Hello.\n\nLinear ⚠️ 1 overdue');
-    expect(shown.text).toContain('DEOP-151');
+    expect(shown.text).toBe(
+      'Morning, Tue 15 Dec. Hello.\n\nLinear ⚠️ 1 overdue\n\n> Overdue\n> • DEOP-151 (https://linear.app/uzsu/issue/DEOP-151) Catering quote · Odil · 2 d',
+    );
     expect(buttons(shown)).toEqual(['Open Linear']);
+  });
+
+  it('leaves out the quote when the details are blank', async () => {
+    const h = await createHarness();
+    await sendBrief({ api: h.app.bot.api, logger: h.logger }, TG.amina.id, { ...BUSY, details: '  \n ' });
+    expect(h.tg.messagesTo(TG.amina.id).map((message) => message.payload.text)).toEqual([BUSY.summary]);
   });
 });
 
 describe('a long brief', () => {
-  it('keeps every part under 4096 characters with the quote closed and reopened, the link button on the last', async () => {
-    const rows = Array.from({ length: 200 }, (_, i) => `• DEOP-${i} ${'t'.repeat(40)} · Odil · 2 d`);
-    const long: BriefMessage = { summary: '<b>Linear</b> · all quiet', details: `<b>⚠️ Overdue · 200</b>\n${rows.join('\n')}`, linearUrl: 'https://linear.app/uzsu' };
+  const rows = Array.from({ length: 200 }, (_, i) => `• DEOP-${i} ${'t'.repeat(40)} · Odil · 2 d`);
+  const long: BriefMessage = { summary: '<b>Linear</b> · all quiet', details: `<b>⚠️ Overdue · 200</b>\n${rows.join('\n')}`, linearUrl: 'https://linear.app/uzsu' };
+
+  it('keeps every part valid and under 4096 characters, the quote closed and reopened, the link button on the last', async () => {
     const h = await createHarness({ brief: providerOf(long), briefTelegramId: TG.amina.id });
     await h.send(privateText(TG.amina, '/brief'));
 
     const parts = h.tg.messagesTo(TG.amina.id);
-    expect(parts.length).toBeGreaterThan(1);
-    for (const part of parts) {
+    expect(parts.length).toBeGreaterThan(2);
+    for (const [index, part] of parts.entries()) {
       const html = String(part.payload.text);
+      expect(htmlProblem(html)).toBeNull();
       expect(html.replace(/<[^>]*>/g, '').length).toBeLessThanOrEqual(4096);
-      expect(html.match(/<blockquote expandable>/g)?.length ?? 0).toBeLessThanOrEqual(1);
+      expect(html.startsWith(index === 0 ? '<b>Linear</b> · all quiet\n\n<blockquote expandable><b>⚠️ Overdue · 200</b>\n' : '<blockquote expandable>')).toBe(true);
+      expect(html.endsWith('</blockquote>')).toBe(true);
     }
     expect(parts.slice(0, -1).every((part) => part.payload.reply_markup === undefined)).toBe(true);
     expect(buttons(h.tg.latestShown(TG.amina.id))).toEqual(['Open Linear']);
+  });
+
+  it('is not sent again by the next tick when a later part failed after the first went out', async () => {
+    const h = await createHarness();
+    let calls = 0;
+    h.tg.onCall = (method) => {
+      if (method === 'sendMessage' && (calls += 1) === 2) h.tg.failNext('sendMessage', 500, 'Internal Server Error');
+    };
+    const tick = (): Promise<boolean> =>
+      runBriefTick({
+        store: h.store,
+        clock: () => h.now.value,
+        logger: h.logger,
+        hour: 0,
+        recipients: [TG.amina.id],
+        build: () => Promise.resolve({ message: long, counts: COUNTS }),
+        send: (recipientId, message) => sendBrief({ api: h.app.bot.api, logger: h.logger }, recipientId, message),
+      });
+
+    expect(await tick()).toBe(true);
+    const delivered = h.tg.messagesTo(TG.amina.id).length;
+    expect(delivered).toBe(1);
+    expect(await tick()).toBe(false);
+    expect(h.tg.messagesTo(TG.amina.id)).toHaveLength(delivered);
+    expect(h.logs.some((entry) => entry.includes('brief_part_failed'))).toBe(true);
+  });
+
+  it('stops /brief between parts once access is gone', async () => {
+    const h = await createHarness();
+    let calls = 0;
+    await sendBrief({ api: h.app.bot.api, logger: h.logger, allowed: () => Promise.resolve((calls += 1) < 2) }, TG.amina.id, long);
+    expect(h.tg.messagesTo(TG.amina.id)).toHaveLength(2);
   });
 });
 

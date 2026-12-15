@@ -10,7 +10,7 @@ export interface AnswerParts {
 export type AnswerTier = 'exec' | 'member';
 
 /** Longest details by tier, in characters of model text. */
-export const MAX_DETAILS_CHARS: Record<AnswerTier, number> = { exec: 3000, member: 800 };
+export const MAX_DETAILS_CHARS: Record<AnswerTier, number> = { exec: 3000, member: 1200 };
 /** An answer whose whole text is this short goes out whole, with nothing folded. */
 export const WHOLE_ANSWER_CHARS = 300;
 const SHORT_SUMMARY_LINES = 3;
@@ -75,7 +75,6 @@ const MAX_TITLE_CHARS = 60;
 export class SourceCollector {
   private readonly opened = new Map<string, AnswerSource>();
   private readonly hits = new Map<string, AnswerSource>();
-  private readonly ids = new Set<string>();
 
   /** `labelled`: the sources carry their workspace, because more than one is configured. */
   constructor(private readonly labelled = false) {}
@@ -91,9 +90,6 @@ export class SourceCollector {
     if (typeof value !== 'object' || value === null) return;
     if (tool === 'get_knowledge_page') {
       const asked = typeof input === 'object' && input !== null ? (input as { id?: unknown }).id : undefined;
-      const own = (value as { id?: unknown }).id;
-      const opened = typeof own === 'string' ? own : asked;
-      if (typeof opened === 'string') this.ids.add(opened);
       this.add(this.opened, value, typeof asked === 'string' ? asked : undefined);
     }
     else if (tool === 'search_knowledge') {
@@ -101,7 +97,6 @@ export class SourceCollector {
       if (Array.isArray(results)) {
         for (const hit of results) {
           const id = typeof hit === 'object' && hit !== null ? (hit as { id?: unknown }).id : undefined;
-          if (typeof id === 'string') this.ids.add(id);
           this.add(this.hits, hit, typeof id === 'string' ? id : undefined);
         }
       }
@@ -114,11 +109,6 @@ export class SourceCollector {
     if (typeof title !== 'string' || typeof url !== 'string' || !/^https?:\/\//.test(url) || into.has(url)) return;
     const label = this.labelled && (workspace === 'DE' || workspace === 'UK') ? workspace : undefined;
     into.set(url, { title, url, ...(pageId === undefined ? {} : { pageId }), ...(label === undefined ? {} : { workspace: label }) });
-  }
-
-  /** The id of every page a knowledge tool returned, cited or not. */
-  pageIds(): string[] {
-    return [...this.ids];
   }
 
   sources(): AnswerSource[] {

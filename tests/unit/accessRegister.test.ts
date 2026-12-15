@@ -71,7 +71,7 @@ describe('the access register file', () => {
     expect([...register.mail.entries()]).toEqual([['IT', [7001]]]);
     expect(register.alerts).toEqual({ chatKey: 'superheroes', chatId: SUPERHEROES, topicId: 5 });
     expect(register.owner).toBe(7001);
-    expect(register.members).toEqual({ dailyRequests: 50, maxAnswerTokens: 400 });
+    expect(register.members).toEqual({ dailyRequests: 50, maxAnswerTokens: 600 });
   });
 
   it('accepts a daily cap of 50', () => {
@@ -94,7 +94,7 @@ describe('the access register file', () => {
     ['alerts in the General topic', { ...VALID, alerts: { chatKey: 'superheroes', topicId: 1 } }, /topicId must be greater than 1/],
     ['a daily cap of 0', { ...VALID, members: { dailyRequests: 0 } }, /dailyRequests must be a whole number from 1 to 50/],
     ['a daily cap of 51', { ...VALID, members: { dailyRequests: 51 } }, /dailyRequests must be a whole number from 1 to 50/],
-    ['an answer cap of 401 tokens', { ...VALID, members: { maxAnswerTokens: 401 } }, /maxAnswerTokens must be a whole number from 100 to 400/],
+    ['an answer cap of 601 tokens', { ...VALID, members: { maxAnswerTokens: 601 } }, /maxAnswerTokens must be a whole number from 100 to 600/],
     ['an unknown field', { ...VALID, owners: [7001] }, /config\/access\.json/],
   ])('refuses %s', (_name, value, message) => {
     expect(() => parse(value)).toThrow(message);

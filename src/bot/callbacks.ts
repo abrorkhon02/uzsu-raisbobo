@@ -62,3 +62,19 @@ export function callbackComposer(options: CallbackHandlerOptions): Composer<BotC
   });
   return composer;
 }
+
+/** The data of the Details and More buttons that messages sent before details became an expandable quote still carry. */
+const OLD_DETAILS_DATA = /^(?:dt:[\w-]{4,32}|dm:[\w-]{4,32}:\d{1,3})$/;
+
+/**
+ * Presses on the old Details and More buttons. They open nothing any more, so
+ * every press gets the stale toast whoever presses; nothing is revealed.
+ */
+export function oldDetailsComposer(logger: Logger): Composer<BotContext> {
+  const composer = new Composer<BotContext>();
+  composer.on('callback_query:data', async (ctx, next) => {
+    if (!OLD_DETAILS_DATA.test(ctx.callbackQuery.data)) return next();
+    await ctx.answerCallbackQuery({ text: toast.stale }).catch((error: unknown) => logError(logger, error, 'press_answer_failed'));
+  });
+  return composer;
+}

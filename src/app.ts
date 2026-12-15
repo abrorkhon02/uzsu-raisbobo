@@ -5,7 +5,7 @@ import { fallbackRegister, type AccessRegister } from './accessRegister';
 import { Assistant } from './assistant';
 import type { BriefProvider } from './brief/types';
 import { GroupAnswers } from './bot/answers';
-import { callbackComposer } from './bot/callbacks';
+import { callbackComposer, oldDetailsComposer } from './bot/callbacks';
 import { doorComposer } from './door/bot';
 import { wrongDoor } from './door/copy';
 import { DoorService } from './door/service';
@@ -262,6 +262,8 @@ export function createApp(options: AppOptions): App {
     : null;
   const answers = new GroupAnswers();
   bot.use(groupGuard(logger, register.groups.map((group) => group.chatId), doorOptions ? { memberChatId: doorOptions.memberChatId, wrongDoor } : undefined));
+  // Buttons of answers sent before details became a quote are stale for everyone, ahead of the door and the exec gate.
+  bot.use(oldDetailsComposer(logger));
   const memberVisible = options.knowledgeIndex ? (pageId: string): boolean => options.knowledgeIndex!.memberVisibleId(pageId) : undefined;
   if (doorOptions && doorService) {
     // When the member chat is also a registered members group, addressed text there reaches member Q&A.

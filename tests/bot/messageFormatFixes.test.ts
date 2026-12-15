@@ -1,12 +1,11 @@
 import { afterAll, describe, expect, it } from 'vitest';
 import type { AccessRegister } from '../../src/accessRegister';
-import { sendBrief } from '../../src/brief/send';
 import { KnowledgeIndex } from '../../src/knowledge/index';
 import { visibleLength } from '../../src/text';
 import { knowledgePage } from '../helpers/fakeNotion';
 import { text, tool } from '../helpers/fakeModel';
 import { createHarness, GROUP_ID, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
-import { privateText } from '../helpers/telegram';
+import { htmlProblem, privateText } from '../helpers/telegram';
 
 afterAll(async () => {
   if (usingPrisma()) await testPrisma().$disconnect();
@@ -98,14 +97,26 @@ describe('member answers and Notion visibility', () => {
     await h.send(privateText(TG.member, 'how do I sign in?'));
     expect(h.tg.messagesTo(TG.member.id)[0]!.payload.text).toBe('Open the portal and sign in.');
   });
-});
 
-describe('the brief', () => {
-  it('sends the lists in an expandable quote under the summary, with no Details button', async () => {
-    const h = await createHarness({ briefTelegramId: TG.dilnoza.id });
-    await sendBrief({ api: h.app.bot.api, logger: h.logger }, TG.dilnoza.id, { summary: '<b>Brief</b>', details: '<b>Teams</b>\n• Ops', linearUrl: null });
-    const shown = h.tg.latestShown(TG.dilnoza.id);
-    expect(shown.html).toBe('<b>Brief</b>\n\n<blockquote expandable><b>Teams</b>\n• Ops</blockquote>');
-    expect(shown.buttons).toEqual([]);
+  it('drops a source that closes while the first part of a long summary goes out, and never sends an empty message', async () => {
+    const knowledgeIndex = index();
+    const h = await harness({ notion: true, knowledgeIndex });
+    const summary = Array.from({ length: 120 }, (_, i) => `Summary line ${String(i).padStart(3, '0')} with enough words to fill the room`).join('\n');
+    h.model.script(tool('get_knowledge_page', { id: 'page-open' }), text(`${summary}\n---details---\n- one\n- two`));
+    let calls = 0;
+    h.tg.onCall = (method) => {
+      if (method === 'sendMessage' && (calls += 1) === 1) knowledgeIndex.forget('DE', ['page-open']);
+    };
+    await h.send(privateText(TG.member, 'how do I sign in?'));
+
+    const parts = h.tg.messagesTo(TG.member.id).map((message) => String(message.payload.text));
+    expect(parts).toHaveLength(2);
+    for (const part of parts) {
+      expect(part.trim()).not.toBe('');
+      expect(htmlProblem(part)).toBeNull();
+      expect(part).not.toContain('notion.site');
+    }
+    expect(parts.at(-1)!.endsWith('Summary line 119 with enough words to fill the room\n\n<blockquote expandable>• one\n• two</blockquote>')).toBe(true);
   });
 });
+

@@ -55,12 +55,12 @@ describe('parseAnswer', () => {
     });
   });
 
-  it('caps details at 3000 characters for execs and 800 for members, at a line boundary', () => {
+  it('caps details at 3000 characters for execs and 1200 for members, at a line boundary', () => {
     const lines = Array.from({ length: 400 }, (_, i) => `line ${String(i).padStart(3, '0')}`).join('\n');
     const exec = parseAnswer(`s\n---details---\n${lines}`, 'exec').details!;
     const member = parseAnswer(`s\n---details---\n${lines}`, 'member').details!;
     expect(exec.length).toBeLessThanOrEqual(3000);
-    expect(member.length).toBeLessThanOrEqual(800);
+    expect(member.length).toBeLessThanOrEqual(1200);
     expect(exec.endsWith('…')).toBe(true);
     expect(member).toMatch(/line \d{3}…$/);
     expect(capDetails('abc', 10)).toBe('abc');

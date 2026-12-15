@@ -262,7 +262,7 @@ async function handle(turn: Turn, person: Person): Promise<void> {
       try {
         const result = await options.brief.build(person.telegramId);
         if (await allowed()) {
-          await sendBrief({ api: ctx.api, logger: options.logger }, placement.chatId, result.message);
+          await sendBrief({ api: ctx.api, logger: options.logger, allowed }, placement.chatId, result.message);
         }
         options.logger.info({ event: 'brief_sent', ...result.counts }, 'morning brief sent');
       } catch (error) {

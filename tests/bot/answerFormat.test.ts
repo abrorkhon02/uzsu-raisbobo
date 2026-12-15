@@ -5,7 +5,7 @@ import { KnowledgeIndex } from '../../src/knowledge/index';
 import { knowledgePage } from '../helpers/fakeNotion';
 import { text, tool, tools } from '../helpers/fakeModel';
 import { createHarness, GROUP_ID, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
-import { BOT_MENTION, callback, groupText, privateText, type ShownMessage } from '../helpers/telegram';
+import { BOT_MENTION, callback, groupText, htmlProblem, privateText, type ShownMessage } from '../helpers/telegram';
 
 afterAll(async () => {
   if (usingPrisma()) await testPrisma().$disconnect();
@@ -56,16 +56,6 @@ function buttons(message: ShownMessage): string[] {
 }
 
 const QUOTE_HTML = `${SUMMARY_HTML}\n\n<blockquote expandable>${DETAILS_HTML}</blockquote>`;
-
-/** Every blockquote tag of a part balanced, none nested. */
-function balanced(html: string): boolean {
-  let depth = 0;
-  for (const tag of html.match(/<\/?blockquote(?: expandable)?>/g) ?? []) {
-    depth += tag.startsWith('</') ? -1 : 1;
-    if (depth < 0 || depth > 1) return false;
-  }
-  return depth === 0;
-}
 
 describe('summary and expandable details', () => {
   it('sends the summary and the details in one message, the details in an expandable quote, with no button', async () => {
@@ -120,10 +110,13 @@ describe('summary and expandable details', () => {
     expect(parts.length).toBeGreaterThan(1);
     for (const part of parts) {
       expect(part.replace(/<[^>]*>/g, '').length).toBeLessThanOrEqual(4096);
-      expect(balanced(part)).toBe(true);
+      expect(htmlProblem(part)).toBeNull();
     }
     // The quote spans at least two parts, each opened and closed on its own.
     expect(parts.filter((part) => part.includes('<blockquote expandable>')).length).toBeGreaterThan(1);
+    expect(parts[0]!.startsWith('Summary line 0 with enough words to fill the room\nSummary line 1')).toBe(true);
+    expect(parts.slice(1).every((part) => part.startsWith('<blockquote expandable>') || !part.includes('<blockquote'))).toBe(true);
+    expect(parts.at(-1)!.endsWith('</blockquote>')).toBe(true);
     expect(parts.join('')).toContain('Detail 00');
     expect(parts.join('')).toContain('Detail 20');
   });
@@ -159,33 +152,30 @@ describe('summary and expandable details', () => {
     expect(lines.cutOff).toContain(sent[0]!.payload.text);
     expect(sent[0]!.payload.parse_mode).toBeUndefined();
   });
-
-  it('flattens a quote inside the details, since Telegram does not nest quotes', async () => {
-    const h = await harness();
-    h.model.script(text(`${SUMMARY}\n---details---\n> quoted line\n\n${FILLER}`));
-    await h.send(privateText(TG.amina, 'q'));
-    const html = h.tg.messagesTo(TG.amina.id)[0]!.payload.text as string;
-    expect(balanced(html)).toBe(true);
-    expect(html).toContain('quoted line');
-  });
 });
 
 describe('old Details and More buttons', () => {
-  it('answer a press as stale in a private chat, a member group and an exec group, without sending anything', async () => {
+  it('answer a press as stale for an exec in private, an exec group, a member group, a member in private and a stranger, sending nothing', async () => {
     const h = await harness();
-    h.model.script(text(WITH_DETAILS), text(WITH_DETAILS));
+    h.model.repeat(text('ok'));
     await h.send(privateText(TG.amina, 'q'));
+    await h.send(groupText(TG.amina, GROUP_ID, `${BOT_MENTION} q`));
     await h.send(groupText(TG.member, MEMBERS, `${BOT_MENTION} q`));
-    const before = h.tg.messagesTo(TG.amina.id).length;
-    const memberBefore = h.tg.messagesTo(MEMBERS).length;
+    await h.send(privateText(TG.member, 'q'));
+    const presses = [
+      callback(TG.amina, TG.amina.id, 'dt:oldentry1', h.tg.latestShown(TG.amina.id).messageId),
+      callback(TG.amina, TG.amina.id, 'dm:oldentry1:1', h.tg.latestShown(TG.amina.id).messageId),
+      callback(TG.bek, GROUP_ID, 'dt:oldentry1', h.tg.latestShown(GROUP_ID).messageId),
+      callback(TG.member, MEMBERS, 'dt:oldentry1', h.tg.latestShown(MEMBERS).messageId),
+      callback(TG.member, TG.member.id, 'dm:oldentry1:2', h.tg.latestShown(TG.member.id).messageId),
+      callback(TG.stranger, TG.amina.id, 'dt:oldentry1', h.tg.latestShown(TG.amina.id).messageId),
+    ];
+    const shown = [TG.amina.id, GROUP_ID, MEMBERS, TG.member.id].map((id) => h.tg.messagesTo(id).length);
 
-    await h.send(callback(TG.amina, TG.amina.id, 'dt:oldentry1', h.tg.latestShown(TG.amina.id).messageId));
-    await h.send(callback(TG.amina, TG.amina.id, 'dm:oldentry1:1', h.tg.latestShown(TG.amina.id).messageId));
-    await h.send(callback(TG.member, MEMBERS, 'dt:oldentry1', h.tg.latestShown(MEMBERS).messageId));
+    for (const press of presses) await h.send(press);
 
-    expect(h.tg.toasts).toEqual([toast.stale, toast.stale, undefined]);
-    expect(h.tg.messagesTo(TG.amina.id)).toHaveLength(before);
-    expect(h.tg.messagesTo(MEMBERS)).toHaveLength(memberBefore);
+    expect(h.tg.toasts).toEqual(Array(6).fill(toast.stale));
+    expect([TG.amina.id, GROUP_ID, MEMBERS, TG.member.id].map((id) => h.tg.messagesTo(id).length)).toEqual(shown);
   });
 });
 
@@ -249,7 +239,7 @@ describe('markup Telegram refuses', () => {
 });
 
 describe('long details', () => {
-  it('caps exec details at 3000 characters and member details at 800', async () => {
+  it('caps exec details at 3000 characters and member details at 1200', async () => {
     const h = await harness();
     const body = Array.from({ length: 300 }, (_, i) => `- line ${i}`).join('\n');
     h.model.script(text(`s\n---details---\n${body}`), text(`s\n---details---\n${body}`));
@@ -257,7 +247,7 @@ describe('long details', () => {
     await h.send(privateText(TG.member, 'q'));
     const quoted = (id: number): string => /<blockquote expandable>([\s\S]*)<\/blockquote>/.exec(h.tg.messagesTo(id)[0]!.payload.text as string)![1]!;
     expect(quoted(TG.amina.id).length).toBeLessThanOrEqual(3100);
-    expect(quoted(TG.member.id).length).toBeLessThanOrEqual(900);
+    expect(quoted(TG.member.id).length).toBeLessThanOrEqual(1300);
     expect(quoted(TG.amina.id).endsWith('…')).toBe(true);
   });
 });

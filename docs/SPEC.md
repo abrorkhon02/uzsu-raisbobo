@@ -214,7 +214,7 @@ Answers and Sources, option A). Code: `src/format/`.
 - Parsing: split at the first marker line. Without a marker, an answer of at most
   three lines and 600 characters is short (no details); a longer one gives its
   first paragraph (three lines at most) as the summary and the rest as details.
-  Details are cut at a line boundary with `…` at 3000 characters (exec) or 800
+  Details are cut at a line boundary with `…` at 3000 characters (exec) or 1200
   (member).
 - Sources: the pages the knowledge tools returned during the answer. Pages opened
   with `get_knowledge_page` win; with none, the top `search_knowledge` hits; at most

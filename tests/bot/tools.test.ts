@@ -1,7 +1,7 @@
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { lines } from '../../src/copy';
 import { LinearError } from '../../src/linear/types';
-import { SYSTEM_PROMPT, systemBlocks } from '../../src/model/prompt';
+import { SYSTEM_PROMPT } from '../../src/model/prompt';
 import { TOOLS } from '../../src/tools/definitions';
 import { createHarness, GROUP_ID, MINUTE, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
 import { message, text, tool, tools } from '../helpers/fakeModel';
@@ -188,7 +188,13 @@ describe('requests to the model', () => {
     expect(JSON.stringify(first!.system)).toBe(JSON.stringify(second!.system));
     expect(JSON.stringify(first!.tools)).toBe(JSON.stringify(second!.tools));
     expect(first!.tools).toEqual(TOOLS);
-    expect(first!.system).toEqual(systemBlocks(null));
+    expect(first!.system).toHaveLength(1);
+    const block = (first!.system as Array<{ type: string; text: string; cache_control?: unknown }>)[0]!;
+    expect(block.type).toBe('text');
+    expect(block.cache_control).toEqual({ type: 'ephemeral' });
+    expect(block.text.startsWith('You are RaisBobo, the assistant of UzSU Germany (Uzbekistan Students Union in Germany) in Telegram.')).toBe(true);
+    expect(block.text).toContain('Guide to yourself: when someone asks you to introduce yourself');
+    expect(block.text).toContain('- Create a new Linear issue, on a card. Example:');
     expect(JSON.stringify(first!.system)).not.toMatch(/2026|Amina|Bek/);
     expect(first!.messages.at(-1)!.content).toEqual([
       { type: 'text', text: 'Today is 2026-11-08 (Europe/Berlin). The person asking is Amina. Model joke for this turn: GPT 6.3 Astra.' },

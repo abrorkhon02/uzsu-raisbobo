@@ -8,11 +8,12 @@ import { splitHtml } from './split';
 
 type SendApi = Pick<Api, 'sendMessage'>;
 
-/** Tracks the messages one part is sent as: `done` plain chunks are already out, `onChunk` hears of each message sent. */
-export interface SendProgress {
-  done?: number;
-  /** Called after every message that went out, with its id and the number of chunks sent so far for the part. */
-  onChunk?: (messageId: number, count: number) => void;
+/** What a part's sender is told, and may ask. */
+export interface SendHooks {
+  /** Called with the id of every message that went out. */
+  onSent?: (messageId: number) => void;
+  /** Checked before each further plain chunk; false stops the part. */
+  allowed?: () => Promise<boolean>;
 }
 
 export function rejectedHtml(error: unknown): boolean {
@@ -30,19 +31,15 @@ export async function sendHtmlPart(
   html: string,
   options: Omit<NonNullable<Parameters<Api['sendMessage']>[2]>, 'parse_mode' | 'link_preview_options'>,
   plain: string = htmlToPlain(html),
-  progress: SendProgress = {},
+  hooks: SendHooks = {},
 ): Promise<number> {
-  // A retry that already sent plain chunks continues in plain text and never repeats them.
-  const resumeAt = progress.done ?? 0;
-  if (resumeAt === 0) {
-    try {
-      const sent = await api.sendMessage(chatId, html, { ...options, parse_mode: 'HTML', link_preview_options: { is_disabled: true } });
-      progress.onChunk?.(sent.message_id, 1);
-      return sent.message_id;
-    } catch (error) {
-      if (!rejectedHtml(error)) throw error;
-      logger.warn({ event: 'answer_html_rejected' }, 'telegram rejected the answer markup, sent as plain text');
-    }
+  try {
+    const sent = await api.sendMessage(chatId, html, { ...options, parse_mode: 'HTML', link_preview_options: { is_disabled: true } });
+    hooks.onSent?.(sent.message_id);
+    return sent.message_id;
+  } catch (error) {
+    if (!rejectedHtml(error)) throw error;
+    logger.warn({ event: 'answer_html_rejected' }, 'telegram rejected the answer markup, sent as plain text');
   }
   // The plain text can be longer than the HTML (links become "title (url)"), so it may need several messages.
   const pieces = splitMessage(plain);
@@ -50,7 +47,7 @@ export async function sendHtmlPart(
   const { reply_markup: keyboard, reply_parameters: replyTo, ...rest } = options;
   let lastId = 0;
   for (const [index, piece] of pieces.entries()) {
-    if (index < resumeAt) continue;
+    if (index > 0 && hooks.allowed && !(await hooks.allowed())) break;
     const last = index === pieces.length - 1;
     const sent = await api.sendMessage(chatId, piece, {
       ...rest,
@@ -59,7 +56,7 @@ export async function sendHtmlPart(
       link_preview_options: { is_disabled: true },
     });
     lastId = sent.message_id;
-    progress.onChunk?.(lastId, index + 1);
+    hooks.onSent?.(lastId);
   }
   return lastId;
 }
@@ -100,10 +97,11 @@ export interface DeliverOptions {
 }
 
 /**
- * Sends a model answer as one message: the summary, the quiet line of sources
- * and, when the answer has details, the details in an expandable quote. A
- * message past Telegram's limit is split, the quote closed and reopened at
- * each cut.
+ * Sends a model answer: the summary, the quiet line of sources and, when the
+ * answer has details, the details in an expandable quote. A message past
+ * Telegram's limit is split, the quote closed and reopened at each cut. The
+ * sources line is built when it is sent, so a page that closed meanwhile is
+ * left out of it.
  */
 export async function deliverAnswer(options: DeliverOptions, text: string, sources: readonly AnswerSource[]): Promise<void> {
   const { api, logger, placement, allowed, tier } = options;
@@ -113,32 +111,28 @@ export async function deliverAnswer(options: DeliverOptions, text: string, sourc
     tier === 'member' && options.memberVisible
       ? list.filter((source) => source.pageId === undefined || options.memberVisible!(source.pageId))
       : [...list];
-  const shown = readable(sources);
-  const line = sourcesLine(shown);
-  const head = [toTelegramHtml(summary), line].filter((piece) => piece.length > 0).join('\n\n');
+  const summaryParts = splitHtml(toTelegramHtml(summary));
   const detailsHtml = details === null ? '' : toTelegramHtml(details);
-  const html = detailsHtml.length === 0 ? head : `${head}\n\n${expandableQuote(detailsHtml)}`;
-  const parts = splitHtml(html);
-  for (const [index, part] of parts.entries()) {
-    if (!(await allowed())) return;
-    // Just before the line goes out, a page that closed meanwhile is dropped from it.
-    let body = part;
-    let current = shown;
-    if (line.length > 0 && tier === 'member' && part.includes(line)) {
-      current = readable(shown);
-      const fresh = sourcesLine(current);
-      if (fresh !== line) body = (fresh.length === 0 ? part.replace(line, '') : part.replace(line, () => fresh)).replace(/\n{3,}/g, '\n\n').trim();
-    }
-    await sendHtmlPart(
-      api,
-      logger,
-      placement.chatId,
-      body,
-      placementOptions(index === 0 ? placement : { ...placement, replyTo: undefined }),
-      parts.length === 1 ? plainOf(summary, details, current) : undefined,
-      { onChunk: (id) => options.sent?.(id) },
-    );
-  }
+  const quote = detailsHtml.length === 0 ? '' : expandableQuote(detailsHtml);
+  const lead = summaryParts.slice(0, -1);
+  const tail = summaryParts.at(-1) ?? '';
+  let first = true;
+  const send = async (html: string, plain?: string): Promise<boolean> => {
+    if (!(await allowed())) return false;
+    await sendHtmlPart(api, logger, placement.chatId, html, placementOptions(first ? placement : { ...placement, replyTo: undefined }), plain, {
+      onSent: (id) => options.sent?.(id),
+      allowed,
+    });
+    first = false;
+    return true;
+  };
+  for (const part of lead) if (!(await send(part))) return;
+  // The rest of the answer is built as it goes out: the last piece of the summary, the sources line
+  // as it stands now (a page that closed meanwhile is left out) and the quote, cut at the limit.
+  const current = readable(sources);
+  const rest = splitHtml([tail, sourcesLine(current), quote].filter((piece) => piece.length > 0).join('\n\n'));
+  const single = lead.length === 0 && rest.length === 1;
+  for (const part of rest) if (!(await send(part, single ? plainOf(summary, details, current) : undefined))) return;
 }
 
 /** Plain text of a whole one-message answer, from the model's own text. */

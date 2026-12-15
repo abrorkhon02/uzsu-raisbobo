@@ -34,7 +34,7 @@ const HOUR_MS = 60 * 60 * 1000;
 const MAX_TOKENS = { default: 4096, strong: 8192 } as const;
 
 /** What goes back to the asker: a fixed line (plain text) or the model's answer with the pages it drew on. */
-export type Reply = { kind: 'fixed'; text: string } | { kind: 'model'; text: string; sources: AnswerSource[]; pageIds: string[] };
+export type Reply = { kind: 'fixed'; text: string } | { kind: 'model'; text: string; sources: AnswerSource[] };
 
 export interface ModelChoice {
   model: string;
@@ -340,7 +340,7 @@ export class Assistant {
         const notes = proposals.map((p) => `[card proposed: ${p}]`);
         this.conversations.remember(turn.key, turn.text, [reply, ...notes].join('\n'), clock().getTime());
       }
-      return fromModel ? { kind: 'model', text: reply, sources: sources.sources(), pageIds: sources.pageIds() } : { kind: 'fixed', text: reply };
+      return fromModel ? { kind: 'model', text: reply, sources: sources.sources() } : { kind: 'fixed', text: reply };
     };
 
     let rounds = 0;
