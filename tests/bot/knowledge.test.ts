@@ -57,6 +57,7 @@ describe('search_knowledge', () => {
             excerpt: PAGES[0]!.text,
           },
         ],
+        saved_facts: [],
       },
       isError: undefined,
     });
@@ -67,7 +68,7 @@ describe('search_knowledge', () => {
 
     await h.send(privateText(TG.amina, 'tell me about zebras'));
 
-    expect(result(1).content).toEqual({ results: [] });
+    expect(result(1).content).toEqual({ results: [], saved_facts: [] });
   });
 
   it('turns invalid input into an is_error result', async () => {
@@ -123,7 +124,7 @@ describe('the tool list', () => {
 
     const request = h.model.requests[0]!;
     const offered = ((request.tools ?? []) as Anthropic.Tool[]).map((entry) => entry.name);
-    expect(offered).toEqual([...TOOLS.map((entry) => entry.name), 'search_knowledge', 'get_knowledge_page']);
+    expect(offered).toEqual([...TOOLS.map((entry) => entry.name), 'search_knowledge', 'get_knowledge_page', 'search_chat_memory', 'forget_message', 'save_to_knowledge']);
     expect(JSON.stringify(request.system)).toContain(NOTION_PROMPT);
   });
 

@@ -30,6 +30,7 @@ import { SpendLedger } from './model/spend';
 import type { People } from './people';
 import { createReminders, type Reminders, type RemindersOptions } from './reminders/app';
 import { ActionService } from './services/actions';
+import { ChatMemory } from './memory/chatMemory';
 import type { Store } from './store/types';
 import { randomPick, realSleep, type Pick, type Sleep } from './text';
 import { memberToolList, toolList } from './tools/definitions';
@@ -161,6 +162,13 @@ export function createApp(options: AppOptions): App {
       mailboxes: options.mailboxes ?? null,
     });
   const access = new Access({ api: bot.api, people: options.people, register, clock, logger });
+  const memory = new ChatMemory({
+    store: options.store,
+    access,
+    clock,
+    logger,
+    ...(options.door === undefined ? {} : { doorChatId: options.door.memberChatId }),
+  });
   let noteCard: (key: string, line: string) => void = () => undefined;
   const actions = new ActionService({
     store: options.store,
@@ -169,6 +177,7 @@ export function createApp(options: AppOptions): App {
     access,
     clock,
     logger,
+    memory,
     onCardEnded: (key, line) => noteCard(key, line),
     ...(options.newId ? { newId: options.newId } : {}),
   });
@@ -181,6 +190,7 @@ export function createApp(options: AppOptions): App {
     actions,
     clock,
     logger,
+    memory,
     ...(options.knowledgeIndex ? { knowledge: options.knowledgeIndex } : {}),
     ...(mail ? { mail: { access: mail.access, clientFor: mail.clientFor } } : {}),
   });

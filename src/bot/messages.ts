@@ -14,6 +14,7 @@ import type { People, Person } from '../people';
 import { placementOptions, type Placement } from '../services/actions';
 import type { Store } from '../store/types';
 import { splitMessage, truncate, type Pick } from '../text';
+import type { TurnFacts } from '../tools/runner';
 import type { KeyedLock } from '../keyedLock';
 import type { GroupAnswers } from './answers';
 import type { BotContext } from './context';
@@ -153,7 +154,7 @@ export function messageComposer(options: MessageHandlerOptions): Composer<BotCon
     };
     const key = `${placement.chatId}:${placement.threadId ?? 0}:${message.from.id}`;
     const chat = { id: message.chat.id, type: message.chat.type };
-    const turn: Turn = { ctx, options, placement, key, text, isPrivate, chat, replyContext: replyContext(message, ctx.me) };
+    const turn: Turn = { ctx, options, placement, key, text, isPrivate, chat, replyContext: replyContext(message, ctx.me), facts: turnFacts(message) };
     if (tier.kind === 'exec' && (isPrivate || group?.kind === 'exec')) {
       const person = tier.person;
       options.background(() => options.lock.run(key, () => handle(turn, person)));
@@ -175,6 +176,23 @@ interface Turn {
   isPrivate: boolean;
   chat: { id: number; type: string };
   replyContext: string | null;
+  facts: TurnFacts;
+}
+
+/**
+ * The message being answered as the memory tools see it: its id, date and
+ * chat title, and the message it replies to in the same chat. A topic's
+ * opening message is not a reply.
+ */
+export function turnFacts(message: Message): TurnFacts {
+  const reply = message.reply_to_message;
+  const title = 'title' in message.chat && typeof message.chat.title === 'string' ? message.chat.title : null;
+  return {
+    messageId: message.message_id,
+    date: new Date(message.date * 1000),
+    chatTitle: title,
+    ...(reply !== undefined && reply.forum_topic_created === undefined ? { replyTo: { messageId: reply.message_id, date: new Date(reply.date * 1000) } } : {}),
+  };
 }
 
 /** Sends a reply in parts, checking access again before every part; null sends nothing. */
@@ -281,7 +299,7 @@ async function handle(turn: Turn, person: Person): Promise<void> {
     text: question,
     deep,
     ...(turn.replyContext === null ? {} : { replyContext: turn.replyContext }),
-    context: { tier: 'exec', asker: person, placement, chat },
+    context: { tier: 'exec', asker: person, placement, chat, turn: turn.facts },
     typing: typing(turn),
   });
   await replySender(turn, allowed, 'exec')(answer);
@@ -307,7 +325,7 @@ async function handleMember(turn: Turn, askerId: number): Promise<void> {
     key,
     text: question,
     ...(turn.replyContext === null ? {} : { replyContext: turn.replyContext }),
-    context: { tier: 'member', askerId, placement, chat },
+    context: { tier: 'member', askerId, placement, chat, turn: turn.facts },
     typing: typing(turn),
   });
   await replySender(turn, allowed, 'member')(answer);

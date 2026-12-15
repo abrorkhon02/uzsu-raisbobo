@@ -85,7 +85,7 @@ describe('member tool boundary (invariant 2)', () => {
     expect(h.tg.textsTo(TG.member.id)).toEqual(['Done.']);
   });
 
-  it('sends the default model, max_tokens 400 and no tools while Notion is off', async () => {
+  it('sends the default model, max_tokens 400 and only the two member memory tools while Notion is off', async () => {
     const h = await memberHarness();
     h.model.script(text('Short answer.'));
 
@@ -93,7 +93,7 @@ describe('member tool boundary (invariant 2)', () => {
 
     const request = h.model.requests[0]!;
     expect(request.max_tokens).toBe(400);
-    expect(request.tools ?? []).toEqual([]);
+    expect(((request.tools ?? []) as { name: string }[]).map((entry) => entry.name)).toEqual(['search_chat_memory', 'forget_message']);
     expect(request.model).not.toBe('');
     const exec = await memberHarness();
     exec.model.script(text('Full answer.'));
@@ -122,7 +122,7 @@ describe('member knowledge: published pages only', () => {
     h.model.script(tool('search_knowledge', { query: 'hall' }), text('One page.'));
     await h.send(privateText(TG.member, 'what about the hall?'));
     expect(lastResults(h)).toEqual([
-      { content: { results: [{ id: 'page-open', workspace: 'DE', title: 'Hall booking', url: 'https://uzsu.notion.site/page-open', excerpt: PAGES[0]!.text }] }, isError: false },
+      { content: { results: [{ id: 'page-open', workspace: 'DE', title: 'Hall booking', url: 'https://uzsu.notion.site/page-open', excerpt: PAGES[0]!.text }], saved_facts: [] }, isError: false },
     ]);
 
     h.model.script(tool('search_knowledge', { query: 'hall' }), text('Two pages.'));
@@ -180,7 +180,7 @@ describe('member knowledge: published pages only', () => {
     built.load(PAGES);
     const h = await memberHarness({}, { notion: true, knowledgeIndex: built });
 
-    expect(await memberReads(h)).toEqual({ search: [{ content: { results: [] }, isError: false }], reads: [NOT_FOUND, NOT_FOUND] });
+    expect(await memberReads(h)).toEqual({ search: [{ content: { results: [], saved_facts: [] }, isError: false }], reads: [NOT_FOUND, NOT_FOUND] });
 
     h.model.script(tool('search_knowledge', { query: 'hall' }), text('Two pages.'));
     await h.send(privateText(TG.amina, 'what about the hall?'));
@@ -198,12 +198,12 @@ describe('member knowledge: published pages only', () => {
     // Four member messages: the daily cap is raised above them.
     const h = await memberHarness({ members: { dailyRequests: 10, maxAnswerTokens: 400 } }, { notion: true, knowledgeIndex: built });
 
-    expect(await memberReads(h)).toEqual({ search: [{ content: { results: [] }, isError: false }], reads: [NOT_FOUND, NOT_FOUND] });
+    expect(await memberReads(h)).toEqual({ search: [{ content: { results: [], saved_facts: [] }, isError: false }], reads: [NOT_FOUND, NOT_FOUND] });
 
     built.load([{ ...PAGES[0]!, publicUrl: 'https://uzsu.notion.site/page-open-moved' }, PAGES[1]!]);
     const { search, reads } = await memberReads(h);
     expect(search).toEqual([
-      { content: { results: [{ id: 'page-open', workspace: 'DE', title: 'Hall booking', url: 'https://uzsu.notion.site/page-open-moved', excerpt: PAGES[0]!.text }] }, isError: false },
+      { content: { results: [{ id: 'page-open', workspace: 'DE', title: 'Hall booking', url: 'https://uzsu.notion.site/page-open-moved', excerpt: PAGES[0]!.text }], saved_facts: [] }, isError: false },
     ]);
     expect(reads).toEqual([
       { content: { workspace: 'DE', title: 'Hall booking', url: 'https://uzsu.notion.site/page-open-moved', text: PAGES[0]!.text, truncated: false }, isError: false },
