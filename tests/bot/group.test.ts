@@ -57,7 +57,7 @@ describe('in the Superheroes group', () => {
       message_thread_id: TOPIC,
       reply_parameters: { message_id: update.message!.message_id, allow_sending_without_reply: true },
     });
-    expect(sent[0]!.payload.parse_mode).toBeUndefined();
+    expect(sent[0]!.payload.parse_mode).toBe('HTML');
   });
 
   it('answers a mention written in a different case', async () => {

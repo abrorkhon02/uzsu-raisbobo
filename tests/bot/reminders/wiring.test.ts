@@ -32,7 +32,7 @@ describe('private chats', () => {
     expect(h.tg.textsTo(TG.amina.id)).toHaveLength(4);
   });
 
-  it('leaves /start and every other message to RaisBobo: plain text from the model', async () => {
+  it('leaves /start and every other message to RaisBobo: the model answer as HTML', async () => {
     h.model.script(text('Bek brings the tea.'));
     await h.send(privateText(TG.amina, '/start'));
     await h.send(privateText(TG.amina, 'who brings the tea?'));
@@ -40,7 +40,7 @@ describe('private chats', () => {
     const sent = h.tg.messagesTo(TG.amina.id);
     expect(sent[0]!.payload.text).toContain('RaisBobo');
     expect(sent[1]!.payload.text).toBe('Bek brings the tea.');
-    expect(sent.every((c) => c.payload.parse_mode === undefined)).toBe(true);
+    expect(sent.map((c) => c.payload.parse_mode)).toEqual([undefined, 'HTML']);
   });
 
   it('gives a stranger the polite line for the four commands, and keeps RaisBobo\'s silence for anything else', async () => {
@@ -69,13 +69,13 @@ describe('the Superheroes group', () => {
     expect(h.tg.messagesIn(GROUP.chatId, GROUP.opsTopic)).toHaveLength(1);
   });
 
-  it('still answers a question that mentions the bot, as a reply and in plain text', async () => {
+  it('still answers a question that mentions the bot, as a reply in HTML', async () => {
     h.model.script(text('Thursday.'));
     await h.send(groupText(TG.amina, GROUP.chatId, `${BOT_MENTION} when is the meetup?`, GROUP.opsTopic));
     expect(h.model.requests).toHaveLength(1);
     const reply = h.tg.messagesIn(GROUP.chatId, GROUP.opsTopic)[0]!;
     expect(reply.payload.text).toBe('Thursday.');
-    expect(reply.payload.parse_mode).toBeUndefined();
+    expect(reply.payload.parse_mode).toBe('HTML');
   });
 
   it('stays silent for chatter, and leaves every other group', async () => {

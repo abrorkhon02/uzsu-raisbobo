@@ -26,7 +26,7 @@ export const BOT_MENTION = `@${BOT_INFO.username}`;
 export const TEST_TOKEN = '123456:TEST-TOKEN-NOT-A-REAL-TELEGRAM-TOKEN';
 
 /** Tags the door may use in HTML parse mode. */
-const ALLOWED_TAG = /^<(\/?)(b|i|code)>$|^<a href="(?:https:\/\/[^"<>]+|tg:\/\/user\?id=\d+)">$|^<\/a>$/;
+const ALLOWED_TAG = /^<(\/?)(b|i|code)>$|^<a href="(?:https?:\/\/[^"<>]+|tg:\/\/user\?id=\d+)">$|^<\/a>$/;
 
 /**
  * Checks text as Telegram's HTML parser would for the subset the door uses:

@@ -182,8 +182,56 @@ is an ordinary question, a member's too.
   answer is silence: an outage never opens the cap. The count is durable (see
   Data and logs), so a restart does not reset it. An answer cut off at
   `max_tokens` still counts as one request of the day.
-- Model output is sent as plain text (no parse mode), split at Telegram's 4096
-  character limit. The model never produces markup that Telegram interprets.
+- Fixed lines (refusals, caps, cut-off, failures) are sent as plain text, split at
+  Telegram's 4096 character limit.
+
+### Answer format: summary first, details on a button
+
+Model answers (both tiers) are Telegram HTML with link previews off; the board is
+`design/telegram-messages-board.html` on the `design/messages` branch (sections
+Answers and Sources, option A). Code: `src/format/`.
+
+- Output contract (in the system prompts): a small Markdown subset (`**bold**`,
+  `_italic_`, `` `code` ``, `[title](https://url)`, lines starting with `- `, blank
+  lines between paragraphs; no headings, no tables). Summary first, at most three
+  short lines for an exec and one or two sentences for a member, key fact bold,
+  then a line holding exactly `---details---`, then the details. A short answer
+  omits the marker.
+- `toTelegramHtml` escapes everything first (`&`, `<`, `>`, and `"` inside an href),
+  then produces only `<b>`, `<i>`, `<code>` and `<a href>`, always balanced. Links
+  are `https://` and `http://` only; any other scheme stays escaped text. A heading
+  becomes a bold line, a table row a `•` line with cells joined by ` · `, a `- `
+  item a `• ` line. Markers without a partner stay literal.
+- `splitHtml` cuts under 4096 visible characters at a paragraph, then a line, then
+  a space break, never inside a tag or entity; tags open at a cut are closed at the
+  end of the part and reopened at the start of the next.
+- Parsing: split at the first marker line. Without a marker, an answer of at most
+  three lines and 600 characters is short (no details); a longer one gives its
+  first paragraph (three lines at most) as the summary and the rest as details.
+  Details are cut at a line boundary with `…` at 3000 characters (exec) or 800
+  (member).
+- Sources: the pages the knowledge tools returned during the answer. Pages opened
+  with `get_knowledge_page` win; with none, the top `search_knowledge` hits; at most
+  three, deduplicated by url. One line under the summary,
+  `📄 <a>Title</a> · 📄 <a>Title</a>`, shown even when the model linked the same
+  page inline. A member only ever gets what the member-scoped tools returned, so
+  no link outside the published pages appears.
+- Details: the summary carries a `Details` button when there are details. They are
+  held in memory under a random id (chat, topic, summary message, asker, tier,
+  parts) for 24 hours, at most 500 entries, oldest dropped; a restart forgets them.
+  Callback data `dt:<id>` and `dm:<id>:<n>`. At the press: a person with no tier
+  gets an empty answer; the asker, and in a group any exec (for a member answer any
+  exec; for an exec answer an exec of that chat), may open them; anyone else gets
+  the toast "Only the asker or an exec can open these."; an unknown or expired id
+  gets "These details expired, ask again." Access is checked at the press, so a
+  member who left gets nothing. The details go out as a reply to the summary in the
+  same topic and the button leaves the summary (other buttons stay). A part past
+  the first carries `More`, which sends the next part as a reply and leaves the
+  part it was pressed on. Answers sent in a group are recorded for the door like
+  any other answer.
+- Telegram refusing the markup (400 "can't parse entities") sends that part once as
+  plain text, logging `answer_html_rejected`. The history keeps the model's full
+  text, marker included, so follow-up questions have the whole answer.
 
 ## Models and cost
 
@@ -898,7 +946,8 @@ to one; only the speaker changed: the Goose's honk is a psst. `🪿 HONK.` becam
 `Nothing open. 👴`. All other wording is the Goose's. The features are off
 unless `config/departments.json` exists. Startup logs `reminders_off` when it
 does not. Everything below uses Telegram HTML parse mode with link previews
-off, every interpolated value escaped. RaisBobo's own answers stay plain text.
+off, every interpolated value escaped. RaisBobo's own answers are formatted by their own
+converter (see "Answer format").
 
 ### People and departments
 

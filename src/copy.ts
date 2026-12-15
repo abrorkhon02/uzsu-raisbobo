@@ -9,6 +9,8 @@ export const BOT_NAME = 'RaisBobo';
 
 export const DO_IT_BUTTON = 'Do it';
 export const CANCEL_BUTTON = 'Cancel';
+export const DETAILS_BUTTON = 'Details';
+export const MORE_BUTTON = 'More';
 
 /** First line of every comment the bot writes in Linear. */
 export const commentPrefix = (name: string): string => `RaisBobo, for ${name}:`;
@@ -109,6 +111,8 @@ export const toast = {
   expired: 'Too late, this card expired.',
   handled: 'Already handled.',
   stale: 'This button no longer works.',
+  detailsNotYours: 'Only the asker or an exec can open these.',
+  detailsExpired: 'These details expired, ask again.',
 } as const;
 
 export const cardFooter = {

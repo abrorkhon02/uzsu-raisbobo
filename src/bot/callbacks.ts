@@ -1,9 +1,13 @@
 import { Composer } from 'grammy';
 import { toast } from '../copy';
 import type { Access } from '../access';
+import { sendDetailsPart } from '../format/deliver';
+import { parseDetailsData, type DetailsStore } from '../format/detailsStore';
 import type { KeyedLock } from '../keyedLock';
 import { logError, type Logger } from '../logger';
 import { parseCallbackData, type ActionService, type PressResult } from '../services/actions';
+import type { Clock } from '../clock';
+import type { GroupAnswers } from './answers';
 import type { BotContext } from './context';
 
 export interface CallbackHandlerOptions {
@@ -59,6 +63,73 @@ export function callbackComposer(options: CallbackHandlerOptions): Composer<BotC
   });
   composer.on('callback_query', async (ctx) => {
     await ctx.answerCallbackQuery({ text: toast.stale });
+  });
+  return composer;
+}
+
+export interface DetailsHandlerOptions {
+  access: Access;
+  details: DetailsStore;
+  logger: Logger;
+  lock: KeyedLock;
+  clock: Clock;
+  /** Records the details sent in a group, so a reply to them counts as a reply to an answer. */
+  answers?: GroupAnswers;
+}
+
+/**
+ * Presses on Details and More. The asker may press, and in an exec chat any
+ * exec; anyone else who still has access gets a short toast, and a person
+ * without access gets an empty answer. Access is checked again at the press,
+ * so a member who left gets nothing. The details go out as a reply to the
+ * pressed message, and the pressed button is taken off it.
+ */
+export function detailsComposer(options: DetailsHandlerOptions): Composer<BotContext> {
+  const composer = new Composer<BotContext>();
+  composer.on('callback_query:data', async (ctx, next) => {
+    const parsed = parseDetailsData(ctx.callbackQuery.data);
+    if (!parsed) return next();
+    const answer = (text?: string): Promise<void> =>
+      ctx.answerCallbackQuery(text === undefined ? {} : { text }).then(
+        () => undefined,
+        (error: unknown) => logError(options.logger, error, 'press_answer_failed'),
+      );
+    const message = ctx.callbackQuery.message;
+    const presser = ctx.from.id;
+    if ((await options.access.tier(presser)).kind === 'none') return answer();
+    const entry = message === undefined ? undefined : options.details.get(parsed.id, options.clock().getTime());
+    if (!message || !entry || entry.chatId !== message.chat.id || (entry.summaryMessageId !== 0 && parsed.part === 0 && entry.summaryMessageId !== message.message_id)) {
+      return answer(toast.detailsExpired);
+    }
+    if (parsed.part >= entry.parts.length) return answer(toast.stale);
+    // Member answers hold nothing an exec may not read, so any exec may open them in a group; exec answers need an exec of that chat.
+    const isExec =
+      entry.tier === 'member' && entry.chatId < 0
+        ? (await options.access.allowedPerson(presser)) !== null
+        : (await options.access.execIn(presser, entry.chatId)) !== null;
+    // The asker's own access was checked above; an exec answer is also theirs only while they are an exec of the chat.
+    const isAsker = presser === entry.askerId && (entry.tier === 'member' || isExec);
+    if (!isExec && !isAsker) return answer(toast.detailsNotYours);
+    if (entry.sent.has(parsed.part)) return answer();
+    entry.sent.add(parsed.part);
+    await answer();
+    await options.lock.run(`details:${parsed.id}`, async () => {
+      try {
+        const sentId = await sendDetailsPart(ctx.api, options.logger, parsed.id, entry.parts, parsed.part, entry.chatId, entry.threadId, message.message_id);
+        if (entry.chatId < 0) options.answers?.add(entry.chatId, sentId);
+      } catch (error) {
+        entry.sent.delete(parsed.part);
+        logError(options.logger, error, 'details_failed');
+        return;
+      }
+      const shown = 'reply_markup' in message ? message.reply_markup?.inline_keyboard : undefined;
+      const rest = (shown ?? [])
+        .map((row) => row.filter((button) => !('callback_data' in button) || button.callback_data !== ctx.callbackQuery.data))
+        .filter((row) => row.length > 0);
+      await ctx.api
+        .editMessageReplyMarkup(message.chat.id, message.message_id, { reply_markup: { inline_keyboard: rest } })
+        .catch((error: unknown) => logError(options.logger, error, 'details_button_failed'));
+    });
   });
   return composer;
 }

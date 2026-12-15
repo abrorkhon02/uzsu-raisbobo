@@ -5,7 +5,8 @@ import { fallbackRegister, type AccessRegister } from './accessRegister';
 import { Assistant } from './assistant';
 import type { BriefProvider } from './brief/types';
 import { GroupAnswers } from './bot/answers';
-import { callbackComposer } from './bot/callbacks';
+import { callbackComposer, detailsComposer } from './bot/callbacks';
+import { DetailsStore } from './format/detailsStore';
 import { doorComposer } from './door/bot';
 import { wrongDoor } from './door/copy';
 import { DoorService } from './door/service';
@@ -129,6 +130,8 @@ export interface App {
   reminders: Reminders | null;
   /** The door of the member chat; null when the door features are off. */
   door: DoorService | null;
+  /** The details of answers waiting for their button. */
+  details: DetailsStore;
 }
 
 export function createApp(options: AppOptions): App {
@@ -254,7 +257,10 @@ export function createApp(options: AppOptions): App {
       })
     : null;
   const answers = new GroupAnswers();
+  const details = new DetailsStore();
   bot.use(groupGuard(logger, register.groups.map((group) => group.chatId), doorOptions ? { memberChatId: doorOptions.memberChatId, wrongDoor } : undefined));
+  // Details and More come before the door, which answers every other press in the member chat as stale.
+  bot.use(detailsComposer({ access, details, logger, lock, clock, answers }));
   if (doorOptions && doorService) {
     // When the member chat is also a registered members group, addressed text there reaches member Q&A.
     const memberQuestions = register.on && register.groups.find((group) => group.chatId === doorOptions.memberChatId)?.kind === 'members';
@@ -277,6 +283,7 @@ export function createApp(options: AppOptions): App {
       store: options.store,
       clock,
       answers,
+      details,
     }),
   );
 
@@ -287,6 +294,7 @@ export function createApp(options: AppOptions): App {
       const evicted = assistant.evictIdle();
       if (evicted > 0) logger.info({ event: 'conversations_evicted', count: evicted }, 'idle conversations dropped');
       access.evictExpired();
+      details.evictExpired(clock().getTime());
       // The action, door and member-usage sweeps are independent: one failing does not skip the others.
       // Member usage keeps today and yesterday; older days are deleted.
       const outcomes = await Promise.allSettled([
@@ -312,5 +320,5 @@ export function createApp(options: AppOptions): App {
     if (interrupted > 0) logger.info({ event: 'actions_interrupted', count: interrupted }, 'stranded actions interrupted');
   };
 
-  return { bot, actions, recover, sweep, conversationCount: () => assistant.conversationCount, idle, shutdown, mailAccess: mail?.access ?? null, spend, access, reminders, door: doorService };
+  return { bot, actions, recover, sweep, conversationCount: () => assistant.conversationCount, idle, shutdown, mailAccess: mail?.access ?? null, spend, access, reminders, door: doorService, details };
 }

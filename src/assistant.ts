@@ -8,6 +8,7 @@ import { logError, type Logger } from './logger';
 import type { MailAccess } from './mail/access';
 import type { ModelClient } from './model/client';
 import { costMicroUsd, tokenCounts } from './model/cost';
+import { SourceCollector, type AnswerSource } from './format/answer';
 import { memberPreamble, preamble } from './model/prompt';
 import { maxRequestCostMicroUsd, type SpendLedger } from './model/spend';
 import type { MemberRequestOutcome, SpendPool, Store } from './store/types';
@@ -31,6 +32,9 @@ export const HISTORY_IDLE_MS = 30 * 60 * 1000;
 
 const HOUR_MS = 60 * 60 * 1000;
 const MAX_TOKENS = { default: 4096, strong: 8192 } as const;
+
+/** What goes back to the asker: a fixed line (plain text) or the model's answer with the pages it drew on. */
+export type Reply = { kind: 'fixed'; text: string } | { kind: 'model'; text: string; sources: AnswerSource[] };
 
 export interface ModelChoice {
   model: string;
@@ -206,8 +210,8 @@ export class Assistant {
    * Null when the asker lost access while the answer was being made: nothing
    * is sent then.
    */
-  async answer(question: Question): Promise<string | null> {
-    if (question.text.length > MAX_MESSAGE_CHARS) return this.fixed('tooLong');
+  async answer(question: Question): Promise<Reply | null> {
+    if (question.text.length > MAX_MESSAGE_CHARS) return { kind: 'fixed', text: this.fixed('tooLong') };
     const asker = question.context.asker;
     const userId = asker.telegramId;
     // The tool list is chosen per asker and chat: the mail tools exist only
@@ -238,10 +242,10 @@ export class Assistant {
    * request over it gets one fixed line, every later one that day silence. A
    * store failure also means silence, so an outage never opens the cap.
    */
-  async answerMember(question: MemberQuestion): Promise<string | null> {
+  async answerMember(question: MemberQuestion): Promise<Reply | null> {
     const { members, memberSystem, logger } = this.options;
     if (!members || !memberSystem) return null;
-    if (question.text.length > MAX_MESSAGE_CHARS) return this.fixed('tooLong');
+    if (question.text.length > MAX_MESSAGE_CHARS) return { kind: 'fixed', text: this.fixed('tooLong') };
     const userId = question.context.askerId;
     const today = berlinDate(this.options.clock());
     let outcome: MemberRequestOutcome;
@@ -254,7 +258,7 @@ export class Assistant {
     if (outcome === 'silent') return null;
     if (outcome === 'capped') {
       logger.info({ event: 'member_capped' }, 'member daily cap reached');
-      return this.fixed('memberCapped');
+      return { kind: 'fixed', text: this.fixed('memberCapped') };
     }
     return this.converse({
       key: `member:${question.key}`,
@@ -279,7 +283,7 @@ export class Assistant {
   }
 
   /** The model loop shared by both tiers; the turn sets the limits, the prompt, the tools and the access rule. */
-  private async converse(turn: Turn): Promise<string | null> {
+  private async converse(turn: Turn): Promise<Reply | null> {
     const { clock, logger } = this.options;
     const history = this.conversations.history(turn.key, clock().getTime());
     const messages: Anthropic.MessageParam[] = [
@@ -296,12 +300,13 @@ export class Assistant {
     // Cards posted while answering are noted in the stored answer, so a
     // later "yes" in text is not taken as a request for a second card.
     const proposals: string[] = [];
-    const finish = (reply: string, fromModel: boolean): string => {
+    const sources = new SourceCollector();
+    const finish = (reply: string, fromModel: boolean): Reply => {
       if (fromModel || proposals.length > 0) {
         const notes = proposals.map((p) => `[card proposed: ${p}]`);
         this.conversations.remember(turn.key, turn.text, [reply, ...notes].join('\n'), clock().getTime());
       }
-      return reply;
+      return fromModel ? { kind: 'model', text: reply, sources: sources.sources() } : { kind: 'fixed', text: reply };
     };
 
     let rounds = 0;
@@ -363,7 +368,7 @@ export class Assistant {
           if (calls.length > 0) {
             if (rounds >= turn.maxRounds) return finish(this.tooManySteps(turn.maxRounds), false);
             rounds += 1;
-            const results = await this.runTools(calls, turn, proposals);
+            const results = await this.runTools(calls, turn, proposals, sources);
             if (results === null) {
               logger.info({ event: 'access_lost' }, 'access lost while answering');
               return null;
@@ -404,6 +409,7 @@ export class Assistant {
     calls: Anthropic.ToolUseBlock[],
     turn: Turn,
     proposals: string[],
+    sources: SourceCollector,
   ): Promise<Anthropic.ToolResultBlockParam[] | null> {
     const results: Anthropic.ToolResultBlockParam[] = [];
     for (const [index, call] of calls.entries()) {
@@ -414,6 +420,7 @@ export class Assistant {
       if (!(await turn.stillServed())) return null;
       const outcome = await this.options.tools.run(call.name, call.input, turn.context);
       if (outcome.proposed) proposals.push(outcome.proposed);
+      if (!outcome.isError) sources.note(call.name, outcome.content);
       // A tool name is model output; only names of real tools reach the log.
       const tool = isToolName(call.name) ? call.name : 'unknown_tool';
       this.options.logger.debug({ event: 'tool_call', tool, isError: outcome.isError }, 'tool call');

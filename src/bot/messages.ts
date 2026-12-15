@@ -2,10 +2,12 @@ import { Composer } from 'grammy';
 import type { Message, MessageEntity, UserFromGetMe } from 'grammy/types';
 import type { Access } from '../access';
 import { accessSummary } from '../accessRegister';
-import type { Assistant } from '../assistant';
+import type { Assistant, Reply } from '../assistant';
 import type { BriefProvider } from '../brief/types';
 import { berlinDate, type Clock } from '../clock';
 import { line } from '../copy';
+import { deliverAnswer } from '../format/deliver';
+import type { DetailsStore } from '../format/detailsStore';
 import { logError, type Logger } from '../logger';
 import type { People, Person } from '../people';
 import { placementOptions, type Placement } from '../services/actions';
@@ -34,6 +36,8 @@ export interface MessageHandlerOptions {
   clock: Clock;
   /** Records every answer sent in a group, so the door can tell a reply to an answer from a reply to its own messages. */
   answers?: GroupAnswers;
+  /** Holds the details of answers until their button is pressed. */
+  details: DetailsStore;
 }
 
 /** The bot's own mentions in a text: whether there is one, and the handles to cut from the text. */
@@ -169,6 +173,33 @@ function sender(turn: Turn, allowed: () => Promise<boolean>): (reply: string | n
   };
 }
 
+/** Sends a model answer as formatted HTML with its Details button, or a fixed line as plain text; null sends nothing. */
+function replySender(turn: Turn, allowed: () => Promise<boolean>, tier: 'exec' | 'member', askerId: number): (reply: Reply | null) => Promise<void> {
+  const send = sender(turn, allowed);
+  const { ctx, placement, options } = turn;
+  return async (reply) => {
+    if (reply === null) return;
+    if (reply.kind === 'fixed') return send(reply.text);
+    await deliverAnswer(
+      {
+        api: ctx.api,
+        logger: options.logger,
+        placement,
+        allowed,
+        tier,
+        askerId,
+        store: options.details,
+        now: () => options.clock().getTime(),
+        sent: (messageId) => {
+          if (!turn.isPrivate) options.answers?.add(placement.chatId, messageId);
+        },
+      },
+      reply.text,
+      reply.sources,
+    );
+  };
+}
+
 function typing(turn: Turn): () => Promise<void> {
   const { ctx, placement, options } = turn;
   return async () => {
@@ -217,7 +248,7 @@ async function handle(turn: Turn, person: Person): Promise<void> {
     context: { tier: 'exec', asker: person, placement, chat },
     typing: typing(turn),
   });
-  await send(answer);
+  await replySender(turn, allowed, 'exec', person.telegramId)(answer);
 }
 
 /**
@@ -242,7 +273,7 @@ async function handleMember(turn: Turn, askerId: number): Promise<void> {
     context: { tier: 'member', askerId, placement, chat },
     typing: typing(turn),
   });
-  await send(answer);
+  await replySender(turn, allowed, 'member', askerId)(answer);
 }
 
 /** How many members used RaisBobo today; null when the store cannot say. */
