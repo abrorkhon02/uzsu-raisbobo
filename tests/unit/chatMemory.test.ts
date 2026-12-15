@@ -24,6 +24,9 @@ const BOT = 5000;
 const NOW = new Date('2026-12-15T12:00:00.000Z');
 const DAY = 24 * 60 * 60 * 1000;
 
+const exec = (id: number) => ({ id, tier: 'exec' as const });
+const member = (id: number) => ({ id, tier: 'member' as const });
+
 const PEOPLE = new People([
   { name: 'Amina', telegramId: AMINA, linearEmail: 'amina@uzsu.example' },
   { name: 'Bek', telegramId: BEK, linearEmail: 'bek@uzsu.example' },
@@ -108,7 +111,7 @@ describe('recall searches only chats the asker is a member of now (invariant 1)'
       message(AMINA, AMINA, 'my private budget note'),
       message(BEK, BEK, 'bek private budget note'),
     );
-    const results = await memory.recall(AMINA, EXEC_GROUP, { query: 'budget' });
+    const results = await memory.recall(exec(AMINA), EXEC_GROUP, { query: 'budget' });
     expect(chatsOf(results)).toEqual([EXEC_GROUP]);
     expect(results.map((r) => r.text)).toEqual(['budget for the summit']);
   });
@@ -121,7 +124,7 @@ describe('recall searches only chats the asker is a member of now (invariant 1)'
   ])('in a group, returns nothing for an asker who is %s', async (_label, options) => {
     const { store, memory } = setup(options);
     await seed(store, message(MEMBERS, MEMBER, 'my own earlier message about rent'));
-    expect(await memory.recall(MEMBER, MEMBERS, { query: 'rent' })).toEqual([]);
+    expect(await memory.recall(member(MEMBER), MEMBERS, { query: 'rent' })).toEqual([]);
   });
 
   it('in a private chat, searches the own chat plus every configured group the asker is in now', async () => {
@@ -138,7 +141,7 @@ describe('recall searches only chats the asker is a member of now (invariant 1)'
       message(OTHER_MEMBER, OTHER_MEMBER, 'visa plan in someone else chat'),
       message(AMINA, AMINA, 'visa plan in an exec private chat'),
     );
-    const results = await memory.recall(MEMBER, MEMBER, { query: 'visa' });
+    const results = await memory.recall(member(MEMBER), MEMBER, { query: 'visa' });
     expect(chatsOf(results)).toEqual([MEMBERS, MEMBER].sort((a, b) => a - b));
     expect(results).toHaveLength(3);
   });
@@ -146,39 +149,39 @@ describe('recall searches only chats the asker is a member of now (invariant 1)'
   it("never shows another person's private chat, not even to an exec", async () => {
     const { store, memory } = setup({ statuses: { [`${EXEC_GROUP}:${AMINA}`]: 'member' } });
     await seed(store, message(MEMBER, MEMBER, 'secret plan'), message(BEK, BEK, 'secret plan'), message(AMINA, AMINA, 'secret plan'));
-    const own = await memory.recall(AMINA, AMINA, { query: 'secret' });
+    const own = await memory.recall(exec(AMINA), AMINA, { query: 'secret' });
     expect(chatsOf(own)).toEqual([AMINA]);
-    expect(await memory.recall(AMINA, MEMBER, { query: 'secret' })).toEqual([]);
-    expect(await memory.visibleChats(AMINA, BEK)).toEqual([]);
+    expect(await memory.recall(exec(AMINA), MEMBER, { query: 'secret' })).toEqual([]);
+    expect(await memory.visibleChats(exec(AMINA), BEK)).toEqual([]);
   });
 
   it('drops only the group whose check failed in a private recall', async () => {
     const { memory } = setup({ statuses: { [`${EXEC_GROUP}:${AMINA}`]: 'administrator' }, failing: [UK_EXEC] });
-    expect((await memory.visibleChats(AMINA, AMINA)).sort((a, b) => a - b)).toEqual([EXEC_GROUP, AMINA].sort((a, b) => a - b));
+    expect((await memory.visibleChats(exec(AMINA), AMINA)).sort((a, b) => a - b)).toEqual([EXEC_GROUP, AMINA].sort((a, b) => a - b));
   });
 
   it('gives a person without a tier nothing in a private chat', async () => {
     const { store, memory } = setup();
     await seed(store, message(STRANGER, STRANGER, 'hello there'));
-    expect(await memory.visibleChats(STRANGER, STRANGER)).toEqual([]);
-    expect(await memory.recall(STRANGER, STRANGER, { query: 'hello' })).toEqual([]);
+    expect(await memory.visibleChats(member(STRANGER), STRANGER)).toEqual([]);
+    expect(await memory.recall(member(STRANGER), STRANGER, { query: 'hello' })).toEqual([]);
   });
 
   it('searches nothing in a group the register does not list', async () => {
     const { store, memory } = setup({ statuses: { [`${UNKNOWN}:${AMINA}`]: 'member' } });
     await seed(store, message(UNKNOWN, BEK, 'notes from elsewhere'));
-    expect(await memory.recall(AMINA, UNKNOWN, { query: 'notes' })).toEqual([]);
+    expect(await memory.recall(exec(AMINA), UNKNOWN, { query: 'notes' })).toEqual([]);
   });
 
   it('counts the door chat as a group to search', async () => {
     const { memory } = setup({ statuses: { [`${DOOR}:${MEMBER}`]: 'member', [`${MEMBERS}:${MEMBER}`]: 'member' }, doorChatId: DOOR });
-    expect((await memory.visibleChats(MEMBER, MEMBER)).sort((a, b) => a - b)).toEqual([MEMBERS, DOOR, MEMBER].sort((a, b) => a - b));
+    expect((await memory.visibleChats(member(MEMBER), MEMBER)).sort((a, b) => a - b)).toEqual([MEMBERS, DOOR, MEMBER].sort((a, b) => a - b));
   });
 
   it('returns at most the recall limit, newest first, each text capped', async () => {
     const { store, memory } = setup({ statuses: { [`${EXEC_GROUP}:${AMINA}`]: 'member' } });
     for (let i = 0; i < RECALL_LIMIT + 5; i += 1) await seed(store, message(EXEC_GROUP, BEK, `report ${i} ${'x'.repeat(600)}`, (i + 1) * 60_000));
-    const results = await memory.recall(AMINA, EXEC_GROUP, { query: 'report' });
+    const results = await memory.recall(exec(AMINA), EXEC_GROUP, { query: 'report' });
     expect(results).toHaveLength(RECALL_LIMIT);
     expect(results[0]!.text.startsWith('report 0 ')).toBe(true);
     expect(results.every((r, i) => i === 0 || r.date <= results[i - 1]!.date)).toBe(true);
@@ -189,7 +192,7 @@ describe('recall searches only chats the asker is a member of now (invariant 1)'
   it('falls back to any term when no message has every term', async () => {
     const { store, memory } = setup({ statuses: { [`${EXEC_GROUP}:${AMINA}`]: 'member' } });
     await seed(store, message(EXEC_GROUP, BEK, 'the budget is approved'), message(EXEC_GROUP, BEK, 'unrelated chatter'));
-    expect((await memory.recall(AMINA, EXEC_GROUP, { query: 'budget venue' })).map((r) => r.text)).toEqual(['the budget is approved']);
+    expect((await memory.recall(exec(AMINA), EXEC_GROUP, { query: 'budget venue' })).map((r) => r.text)).toEqual(['the budget is approved']);
   });
 });
 
@@ -202,8 +205,8 @@ describe('nothing older than 90 days (invariant 3)', () => {
       message(EXEC_GROUP, BEK, 'deadline moved, recent', MEMORY_MS - 60_000),
     );
     const from = new Date(NOW.getTime() - 200 * DAY);
-    expect((await memory.recall(AMINA, EXEC_GROUP, { query: 'deadline' })).map((r) => r.text)).toEqual(['deadline moved, recent']);
-    expect((await memory.recall(AMINA, EXEC_GROUP, { query: 'deadline', from })).map((r) => r.text)).toEqual(['deadline moved, recent']);
+    expect((await memory.recall(exec(AMINA), EXEC_GROUP, { query: 'deadline' })).map((r) => r.text)).toEqual(['deadline moved, recent']);
+    expect((await memory.recall(exec(AMINA), EXEC_GROUP, { query: 'deadline', from })).map((r) => r.text)).toEqual(['deadline moved, recent']);
   });
 
   it('keeps a from and to range inside the 90 days', async () => {
@@ -211,8 +214,8 @@ describe('nothing older than 90 days (invariant 3)', () => {
     await seed(store, message(EXEC_GROUP, BEK, 'event a', 10 * DAY), message(EXEC_GROUP, BEK, 'event b', 2 * DAY));
     const from = new Date(NOW.getTime() - 11 * DAY);
     const to = new Date(NOW.getTime() - 5 * DAY);
-    expect((await memory.recall(AMINA, EXEC_GROUP, { query: 'event', from, to })).map((r) => r.text)).toEqual(['event a']);
-    expect(await memory.recall(AMINA, EXEC_GROUP, { query: 'event', to: new Date(NOW.getTime() - 100 * DAY) })).toEqual([]);
+    expect((await memory.recall(exec(AMINA), EXEC_GROUP, { query: 'event', from, to })).map((r) => r.text)).toEqual(['event a']);
+    expect(await memory.recall(exec(AMINA), EXEC_GROUP, { query: 'event', to: new Date(NOW.getTime() - 100 * DAY) })).toEqual([]);
   });
 
   it('the daily purge deletes messages older than 90 days once per Berlin day', async () => {
@@ -291,7 +294,7 @@ describe('forgetting a stored message (invariant 4)', () => {
     const { store, memory } = setup({ statuses });
     const m = message(MEMBERS, MEMBER, 'please forget this');
     await seed(store, m);
-    expect(await memory.forget(MEMBER, MEMBERS, m.messageId)).toBe('forgotten');
+    expect(await memory.forget(member(MEMBER), MEMBERS, MEMBERS, m.messageId)).toBe('forgotten');
     expect(await store.getChatMessage(MEMBERS, m.messageId)).toBeNull();
   });
 
@@ -299,8 +302,8 @@ describe('forgetting a stored message (invariant 4)', () => {
     const { store, memory } = setup({ statuses });
     const m = message(MEMBERS, OTHER_MEMBER, 'not yours');
     await seed(store, m);
-    expect(await memory.forget(MEMBER, MEMBERS, m.messageId)).toBe('not_found');
-    expect(await memory.forget(MEMBER, MEMBERS, 999_999)).toBe('not_found');
+    expect(await memory.forget(member(MEMBER), MEMBERS, MEMBERS, m.messageId)).toBe('not_found');
+    expect(await memory.forget(member(MEMBER), MEMBERS, MEMBERS, 999_999)).toBe('not_found');
     expect(await store.getChatMessage(MEMBERS, m.messageId)).not.toBeNull();
   });
 
@@ -308,7 +311,7 @@ describe('forgetting a stored message (invariant 4)', () => {
     const { store, memory } = setup({ statuses });
     const m = message(EXEC_GROUP, BEK, 'bek said this');
     await seed(store, m);
-    expect(await memory.forget(AMINA, EXEC_GROUP, m.messageId)).toBe('forgotten');
+    expect(await memory.forget(exec(AMINA), EXEC_GROUP, EXEC_GROUP, m.messageId)).toBe('forgotten');
     expect(store.chatMessages.size).toBe(0);
   });
 
@@ -318,10 +321,10 @@ describe('forgetting a stored message (invariant 4)', () => {
     const inSuperheroes = message(EXEC_GROUP, AMINA, 'amina text');
     const inPrivate = message(MEMBER, BOT, 'answer to the member');
     await seed(store, inMembers, inSuperheroes, inPrivate);
-    expect(await memory.forget(AMINA, MEMBERS, inMembers.messageId)).toBe('not_found');
+    expect(await memory.forget(exec(AMINA), MEMBERS, MEMBERS, inMembers.messageId)).toBe('not_found');
     // Bek is an exec through the UK exec group but not a member of Superheroes.
-    expect(await memory.forget(BEK, EXEC_GROUP, inSuperheroes.messageId)).toBe('not_found');
-    expect(await memory.forget(AMINA, MEMBER, inPrivate.messageId)).toBe('not_found');
+    expect(await memory.forget(exec(BEK), EXEC_GROUP, EXEC_GROUP, inSuperheroes.messageId)).toBe('not_found');
+    expect(await memory.forget(exec(AMINA), AMINA, MEMBER, inPrivate.messageId)).toBe('not_found');
     expect(store.chatMessages.size).toBe(3);
   });
 
@@ -330,8 +333,8 @@ describe('forgetting a stored message (invariant 4)', () => {
     const toAmina = message(AMINA, BOT, 'answer to amina');
     const toMember = message(MEMBER, BOT, 'answer to the member');
     await seed(store, toAmina, toMember);
-    expect(await memory.forget(AMINA, AMINA, toAmina.messageId)).toBe('forgotten');
-    expect(await memory.forget(MEMBER, MEMBER, toMember.messageId)).toBe('not_found');
+    expect(await memory.forget(exec(AMINA), AMINA, AMINA, toAmina.messageId)).toBe('forgotten');
+    expect(await memory.forget(member(MEMBER), MEMBER, MEMBER, toMember.messageId)).toBe('not_found');
   });
 });
 
@@ -347,14 +350,14 @@ describe('recording respects memory.exclude (invariant 6, exclude part)', () => 
     const { store, memory } = setup({ register, statuses: { [`${EXEC_GROUP}:${AMINA}`]: 'member' } });
     await memory.record(message(AMINA, AMINA, 'not for memory'));
     expect(store.chatMessages.size).toBe(0);
-    expect(await memory.visibleChats(AMINA, AMINA)).toEqual([EXEC_GROUP]);
+    expect(await memory.visibleChats(exec(AMINA), AMINA)).toEqual([EXEC_GROUP]);
   });
 
   it('never recalls from an excluded chat, even when a row is there', async () => {
     const { store, memory } = setup({ statuses: { [`${EXCLUDED}:${MEMBER}`]: 'member' } });
     await seed(store, message(EXCLUDED, OTHER_MEMBER, 'should stay hidden'));
-    expect(await memory.recall(MEMBER, EXCLUDED, { query: 'hidden' })).toEqual([]);
-    expect(await memory.recall(MEMBER, MEMBER, { query: 'hidden' })).toEqual([]);
+    expect(await memory.recall(member(MEMBER), EXCLUDED, { query: 'hidden' })).toEqual([]);
+    expect(await memory.recall(member(MEMBER), MEMBER, { query: 'hidden' })).toEqual([]);
   });
 
   it('stores configured groups and the private chats of people with a tier only', async () => {
@@ -381,5 +384,59 @@ describe('recording respects memory.exclude (invariant 6, exclude part)', () => 
     await memory.recordEdit(EXEC_GROUP, m.messageId, 'second wording');
     await memory.recordEdit(EXEC_GROUP, 424_242, 'never stored');
     expect([...store.chatMessages.values()].map((r) => r.text)).toEqual(['second wording']);
+  });
+});
+
+describe('the exec groups and the exec tier (one access policy)', () => {
+  const statuses = {
+    [`${EXEC_GROUP}:${AMINA}`]: 'member',
+    [`${EXEC_GROUP}:${MEMBER}`]: 'member',
+    [`${MEMBERS}:${MEMBER}`]: 'member',
+    [`${MEMBERS}:${AMINA}`]: 'member',
+  };
+
+  it('gives the member tier nothing from an exec group, asked inside it or from a private chat', async () => {
+    const { store, memory } = setup({ statuses });
+    await seed(store, message(EXEC_GROUP, BEK, 'budget in the exec group'), message(MEMBERS, OTHER_MEMBER, 'budget in the members group'));
+
+    expect(await memory.visibleChats(member(MEMBER), EXEC_GROUP)).toEqual([]);
+    expect(await memory.recall(member(MEMBER), EXEC_GROUP, { query: 'budget' })).toEqual([]);
+    expect((await memory.recall(member(MEMBER), MEMBER, { query: 'budget' })).map((r) => r.chatId)).toEqual([MEMBERS]);
+  });
+
+  it('gives an exec answered at the member tier no exec group either, from a private chat or inside one', async () => {
+    const { memory } = setup({ statuses });
+
+    expect(await memory.visibleChats(member(AMINA), EXEC_GROUP)).toEqual([]);
+    expect(await memory.visibleChats(member(AMINA), AMINA)).toEqual([AMINA, MEMBERS]);
+    expect(await memory.visibleChats(exec(AMINA), AMINA)).toContain(EXEC_GROUP);
+  });
+
+  it('leaves the bot rows stored under the exec tier out of a recall by anyone who is not an exec now', async () => {
+    const { store, memory } = setup({ statuses });
+    await seed(
+      store,
+      message(AMINA, null, 'sponsor answer for an exec', DAY, { answer: { replyTo: 1, askerId: AMINA, tier: 'exec', card: false } }),
+      message(AMINA, AMINA, 'sponsor question typed by amina'),
+    );
+
+    expect((await memory.recall(exec(AMINA), AMINA, { query: 'sponsor' })).map((r) => r.text).sort()).toEqual(['sponsor answer for an exec', 'sponsor question typed by amina']);
+    expect((await memory.recall(member(AMINA), AMINA, { query: 'sponsor' })).map((r) => r.text)).toEqual(['sponsor question typed by amina']);
+  });
+
+  it('never stores or applies a private edit of someone without a tier right now, whatever the cache holds', async () => {
+    const { store, memory } = setup({ statuses });
+    const m = message(AMINA, AMINA, 'first wording');
+    await memory.record(m);
+    expect(store.chatMessages.size).toBe(1);
+    // The cached answer still says "member"; only a fresh check sees that she has left both groups.
+    await memory.visibleChats(exec(AMINA), AMINA);
+    statuses[`${EXEC_GROUP}:${AMINA}`] = 'left';
+    statuses[`${MEMBERS}:${AMINA}`] = 'left';
+
+    await memory.recordEdit(AMINA, m.messageId, 'second wording');
+    await memory.record(message(AMINA, AMINA, 'a new message'));
+
+    expect([...store.chatMessages.values()].map((r) => r.text)).toEqual(['first wording']);
   });
 });

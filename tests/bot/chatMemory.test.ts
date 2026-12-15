@@ -1,13 +1,13 @@
 import { afterAll, describe, expect, it } from 'vitest';
 import type { AccessRegister } from '../../src/accessRegister';
-import { CANCEL_BUTTON, SAVE_FOR_EXECS_BUTTON, SAVE_FOR_MEMBERS_BUTTON, SAVE_QUESTION, saveStatus } from '../../src/copy';
+import { CANCEL_BUTTON, DO_IT_BUTTON, forgetStatus, SAVE_FOR_EXECS_BUTTON, SAVE_FOR_MEMBERS_BUTTON, SAVE_QUESTION, saveStatus } from '../../src/copy';
 import { KnowledgeIndex } from '../../src/knowledge/index';
 import type { ChatMessageRecord, SavedFact } from '../../src/store/types';
 import { MEMORY_TOOLS } from '../../src/tools/definitions';
-import { FORGET_NOT_FOUND, MEMBER_TOOL_REFUSAL, RECALL_NOTICE } from '../../src/tools/runner';
+import { FORGET_BY_REPLY, FORGET_NOT_FOUND, MEMBER_TOOL_REFUSAL, RECALL_NOTICE } from '../../src/tools/runner';
 import { text, tool } from '../helpers/fakeModel';
 import { createHarness, GROUP_ID, MINUTE, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
-import { BOT_MENTION, groupChat, groupText, privateText } from '../helpers/telegram';
+import { BOT_MENTION, edited, groupChat, groupText, privateText } from '../helpers/telegram';
 
 afterAll(async () => {
   if (usingPrisma()) await testPrisma().$disconnect();
@@ -162,15 +162,26 @@ describe('forget_message through the tool (invariant 4)', () => {
     expect(await stored(h, SECRET, 701)).toBe(true);
   });
 
-  it('lets a member forget their own message by ref', async () => {
+  it('lets a member forget their own message by replying to it', async () => {
     const h = await harness();
     await seed(h);
-    h.model.script(tool('forget_message', { ref: `${DE_MEMBERS}:601` }), text('Forgotten.'));
+    h.model.script(tool('forget_message', {}), text('Forgotten.'));
 
-    await h.send(groupText(TG.member, DE_MEMBERS, `${BOT_MENTION} forget my ticket message`));
+    await h.send(replyIn(TG.member, DE_MEMBERS, 601, 'forget my ticket message'));
 
     expect(results(h)).toEqual([{ content: { status: 'forgotten' }, isError: false }]);
     expect(await stored(h, DE_MEMBERS, 601)).toBe(false);
+  });
+
+  it('sends a member who names their own message by ref back to replying, and deletes nothing', async () => {
+    const h = await harness();
+    await seed(h);
+    h.model.script(tool('forget_message', { ref: `${DE_MEMBERS}:601` }), text('Reply to it.'));
+
+    await h.send(groupText(TG.member, DE_MEMBERS, `${BOT_MENTION} forget my ticket message`));
+
+    expect(results(h)).toEqual([{ content: { error: FORGET_BY_REPLY }, isError: true }]);
+    expect(await stored(h, DE_MEMBERS, 601)).toBe(true);
   });
 
   it('refuses an exec answered at the member tier anyone else\'s message, even one the exec rule would allow', async () => {
@@ -181,7 +192,7 @@ describe('forget_message through the tool (invariant 4)', () => {
 
     await h.send(groupText(TG.bek, DE_MEMBERS, `${BOT_MENTION} forget the venue message`));
 
-    expect(results(h)).toEqual([{ content: { error: FORGET_NOT_FOUND }, isError: true }]);
+    expect(results(h)).toEqual([{ content: { error: FORGET_BY_REPLY }, isError: true }]);
     expect(await stored(h, GROUP_ID, 502)).toBe(true);
   });
 });
@@ -293,7 +304,7 @@ describe('the member tier (invariant 7)', () => {
     expect(content.messages.map((m) => m.ref)).toEqual([`${DE_MEMBERS}:601`]);
   });
 
-  it('searches, in a private chat, every group the member is in and nothing else', async () => {
+  it('searches, in a private chat, the members groups the member is in and nothing else', async () => {
     const h = await harness();
     await seed(h);
     h.model.script(tool('search_chat_memory', { query: 'gala' }), text('Messages.'));
@@ -301,8 +312,9 @@ describe('the member tier (invariant 7)', () => {
     await h.send(privateText(TG.member, 'what about the gala?'));
 
     const content = results(h)[0]!.content as { messages: { ref: string }[] };
-    // The member is in the Superheroes and the members group, never the secret group or Bek's private chat.
-    expect(content.messages.map((m) => m.ref)).toEqual([`${GROUP_ID}:502`, `${DE_MEMBERS}:601`, `${GROUP_ID}:501`]);
+    // The member is in the Superheroes and the members group, but an exec group never answers the member tier:
+    // never the Superheroes, the secret group or Bek's private chat.
+    expect(content.messages.map((m) => m.ref)).toEqual([`${DE_MEMBERS}:601`]);
   });
 
   it('offers no save tool and refuses one called anyway, with no card', async () => {
@@ -317,5 +329,223 @@ describe('the member tier (invariant 7)', () => {
     expect(results(h)).toEqual([{ content: { error: MEMBER_TOOL_REFUSAL }, isError: true }]);
     expect(h.tg.cardsIn(DE_MEMBERS)).toEqual([]);
     expect(await facts(h)).toEqual([]);
+  });
+});
+
+/** A message of the plain member in the exec group they happen to be in. */
+const MEMBER_IN_EXEC = message(GROUP_ID, 503, TG.member, 'Gala member remark in the exec group');
+
+/** The member's earlier exchange in the exec group, stored at the member tier. */
+async function seedMemberExchange(h: Harness): Promise<void> {
+  await h.rawStore.recordChatMessage(message(GROUP_ID, 504, TG.member, 'what is the sealed gala code'));
+  await h.rawStore.recordChatMessage({
+    chatId: GROUP_ID,
+    threadId: null,
+    messageId: 505,
+    senderId: null,
+    senderName: 'RaisBobo',
+    chatTitle: 'Superheroes',
+    date: NOV_5,
+    text: 'the sealed gala code is 4711',
+    answer: { replyTo: 504, askerId: TG.member.id, tier: 'member', card: false },
+  });
+}
+
+describe('a member who is in an exec group (invariants 1 and 7)', () => {
+  it('searches nothing from the exec group when asking inside it', async () => {
+    const h = await harness();
+    await seed(h);
+    await h.rawStore.recordChatMessage(MEMBER_IN_EXEC);
+    h.model.script(tool('search_chat_memory', { query: 'gala' }), text('Nothing.'));
+
+    await h.send(groupText(TG.member, GROUP_ID, `${BOT_MENTION} what about the gala?`));
+
+    expect(results(h)).toEqual([{ content: { notice: RECALL_NOTICE, messages: [] }, isError: false }]);
+  });
+
+  it('gets no window of its own earlier exchanges in the exec group, while an exec does', async () => {
+    const h = await harness();
+    await seedMemberExchange(h);
+    await h.rawStore.recordChatMessage(message(GROUP_ID, 506, TG.amina, 'what is the open gala code'));
+    await h.rawStore.recordChatMessage({
+      chatId: GROUP_ID,
+      threadId: null,
+      messageId: 507,
+      senderId: null,
+      senderName: 'RaisBobo',
+      chatTitle: 'Superheroes',
+      date: NOV_5,
+      text: 'the open gala code is 1234',
+      answer: { replyTo: 506, askerId: TG.amina.id, tier: 'exec', card: false },
+    });
+    h.model.repeat(text('Okay.'));
+
+    await h.send(groupText(TG.member, GROUP_ID, `${BOT_MENTION} and the gala?`));
+    const asMember = JSON.stringify(h.model.requests[0]!.messages);
+    await h.send(groupText(TG.amina, GROUP_ID, `${BOT_MENTION} and the gala?`));
+    const asExec = JSON.stringify(h.model.requests.at(-1)!.messages);
+
+    expect(asMember).not.toContain('sealed gala code');
+    expect(asMember).not.toContain('open gala code');
+    expect(asExec).toContain('open gala code');
+    expect(asExec).not.toContain('sealed gala code');
+  });
+
+  it('forgets nothing in the exec group, not even its own message, by reply or by ref', async () => {
+    const h = await harness();
+    await seed(h);
+    await h.rawStore.recordChatMessage(MEMBER_IN_EXEC);
+    h.model.script(tool('forget_message', {}), text('Not possible.'));
+    await h.send(replyIn(TG.member, GROUP_ID, 503, 'forget my remark'));
+    const byReply = results(h);
+
+    h.model.script(tool('forget_message', { ref: `${GROUP_ID}:503` }), text('Reply to it.'));
+    await h.send(groupText(TG.member, GROUP_ID, `${BOT_MENTION} forget my remark`));
+    const byRef = results(h);
+
+    expect(byReply).toEqual([{ content: { error: FORGET_NOT_FOUND }, isError: true }]);
+    expect(byRef).toEqual([{ content: { error: FORGET_BY_REPLY }, isError: true }]);
+    expect(await stored(h, GROUP_ID, 503)).toBe(true);
+  });
+});
+
+describe('the exec tier of stored answers (invariant 7)', () => {
+  /** An answer the bot gave Amina in her private chat, stored under the exec tier. */
+  async function seedExecAnswer(h: Harness): Promise<void> {
+    await h.rawStore.recordChatMessage({
+      chatId: TG.amina.id,
+      threadId: null,
+      messageId: 801,
+      senderId: null,
+      senderName: 'RaisBobo',
+      chatTitle: null,
+      date: NOV_5,
+      text: 'Gala sponsor contract, exec eyes only',
+      answer: { replyTo: 800, askerId: TG.amina.id, tier: 'exec', card: false },
+    });
+  }
+
+  it('hides rows stored under the exec tier from a person who has fallen to the member tier', async () => {
+    const h = await harness();
+    await seedExecAnswer(h);
+    await h.rawStore.recordChatMessage(message(TG.amina.id, 802, TG.amina, 'Gala sponsor question I typed myself'));
+    h.tg.setStatus(DE_MEMBERS, TG.amina.id, 'member');
+    h.model.script(tool('search_chat_memory', { query: 'sponsor' }), text('Done.'));
+    // Amina is demoted: she leaves both exec groups she was in, and keeps only the members group.
+    h.tg.setStatus(GROUP_ID, TG.amina.id, 'left');
+    h.tg.setStatus(BOARD, TG.amina.id, 'left');
+    h.now.value = new Date(h.now.value.getTime() + MINUTE + 1);
+
+    await h.send(privateText(TG.amina, 'what about the sponsor?'));
+
+    const content = results(h)[0]!.content as { messages: { ref: string }[] };
+    expect(content.messages.map((m) => m.ref)).toEqual([`${TG.amina.id}:802`]);
+  });
+
+  it('shows the same row to the same person while they are an exec', async () => {
+    const h = await harness();
+    await seedExecAnswer(h);
+    h.model.script(tool('search_chat_memory', { query: 'sponsor' }), text('Done.'));
+
+    await h.send(privateText(TG.amina, 'what about the sponsor?'));
+
+    const content = results(h)[0]!.content as { messages: { ref: string }[] };
+    expect(content.messages.map((m) => m.ref)).toEqual([`${TG.amina.id}:801`]);
+  });
+});
+
+describe('forget_message by ref for an exec (invariant 4)', () => {
+  it('posts a card that names the chat, the date and the sender but not the text, and deletes only on the press', async () => {
+    const h = await harness();
+    await seed(h);
+    h.model.script(tool('forget_message', { ref: `${GROUP_ID}:501` }), text('Card posted.'));
+
+    await h.send(privateText(TG.amina, 'forget the budget message'));
+
+    expect(results(h)).toEqual([{ content: { status: 'awaiting_confirmation' }, isError: false }]);
+    const card = h.tg.cardsIn(TG.amina.id).at(-1)!;
+    expect(card.text).toContain('Forget a stored message');
+    expect(card.text).toContain('From Superheroes, 2026-11-05 11:00');
+    expect(card.text).toContain('Sent by Bek');
+    expect(card.text).not.toContain('900 EUR');
+    expect(card.buttons.map((b) => b.text)).toEqual([DO_IT_BUTTON, CANCEL_BUTTON]);
+    expect(await stored(h, GROUP_ID, 501)).toBe(true);
+
+    await h.press(TG.amina, card, DO_IT_BUTTON);
+
+    expect(await stored(h, GROUP_ID, 501)).toBe(false);
+    expect(h.tg.message(TG.amina.id, card.messageId).text).toContain(forgetStatus.done);
+  });
+
+  it('deletes nothing on Cancel', async () => {
+    const h = await harness();
+    await seed(h);
+    h.model.script(tool('forget_message', { ref: `${GROUP_ID}:501` }), text('Card posted.'));
+    await h.send(privateText(TG.amina, 'forget the budget message'));
+
+    await h.press(TG.amina, h.tg.cardsIn(TG.amina.id).at(-1)!, CANCEL_BUTTON);
+
+    expect(await stored(h, GROUP_ID, 501)).toBe(true);
+  });
+
+  it('checks the exec rule again at the press: an exec who has just left the chat deletes nothing', async () => {
+    const h = await harness();
+    await seed(h);
+    h.model.script(tool('forget_message', { ref: `${GROUP_ID}:501` }), text('Card posted.'));
+    await h.send(privateText(TG.amina, 'forget the budget message'));
+    const card = h.tg.cardsIn(TG.amina.id).at(-1)!;
+
+    // No clock advance: the membership cache still holds the old answer, so only a fresh check can see this.
+    h.tg.setStatus(GROUP_ID, TG.amina.id, 'left');
+    await h.press(TG.amina, card, DO_IT_BUTTON);
+
+    expect(await stored(h, GROUP_ID, 501)).toBe(true);
+    expect(h.tg.message(TG.amina.id, card.messageId).text).not.toContain(forgetStatus.done);
+  });
+
+  it('refuses a ref to another chat than the group asked in, and posts no card', async () => {
+    const h = await harness();
+    await seed(h);
+    await h.rawStore.recordChatMessage(message(BOARD, 901, TG.bek, 'Gala board decision', NOV_5));
+    h.model.script(tool('forget_message', { ref: `${BOARD}:901` }), text('Not possible.'));
+
+    await h.send(groupText(TG.amina, GROUP_ID, `${BOT_MENTION} forget the board decision`));
+
+    expect(results(h)).toEqual([{ content: { error: FORGET_NOT_FOUND }, isError: true }]);
+    expect(h.tg.cardsIn(GROUP_ID)).toEqual([]);
+    expect(await stored(h, BOARD, 901)).toBe(true);
+  });
+});
+
+describe('access revoked a moment ago (invariant 6)', () => {
+  it('saves nothing when the source chat was left right after the card was posted, with no clock advance', async () => {
+    const h = await harness();
+    await seed(h);
+    h.model.script(tool('save_to_knowledge', { text: 'The gala budget is 900 EUR.', ref: `${GROUP_ID}:501` }), text('Card posted.'));
+    await h.send(privateText(TG.amina, 'save the gala budget'));
+    const card = h.tg.cardsIn(TG.amina.id).at(-1)!;
+
+    // Amina leaves the Superheroes but stays exec through the board group; the cached answer is still "member".
+    h.tg.setStatus(GROUP_ID, TG.amina.id, 'left');
+    await h.press(TG.amina, card, SAVE_FOR_EXECS_BUTTON);
+
+    expect(await facts(h)).toEqual([]);
+    expect(h.tg.message(TG.amina.id, card.messageId).text).not.toContain(saveStatus.exec);
+  });
+
+  it('applies no private edit from a person who has just lost every tier', async () => {
+    const h = await harness();
+    h.model.script(text('Here.'));
+    const note = privateText(TG.amina, 'my private note');
+    await h.send(note);
+    const id = note.message!.message_id;
+    expect((await h.rawStore.getChatMessage(TG.amina.id, id))!.text).toBe('my private note');
+
+    // No clock advance: only a fresh check sees that she is gone.
+    h.tg.setStatus(GROUP_ID, TG.amina.id, 'left');
+    h.tg.setStatus(BOARD, TG.amina.id, 'left');
+    await h.send(edited({ ...note, message: { ...note.message!, text: 'a rewritten private note' } }));
+
+    expect((await h.rawStore.getChatMessage(TG.amina.id, id))!.text).toBe('my private note');
   });
 });

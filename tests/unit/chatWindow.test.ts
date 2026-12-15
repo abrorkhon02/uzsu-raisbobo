@@ -145,11 +145,20 @@ describe('the short-term window', () => {
 
   it('keeps the tiers apart: a member exchange never reaches the exec window and the reverse', async () => {
     const { store, memory } = setup();
-    await exchange(store, { question: 'as exec', tier: 'exec' });
-    await exchange(store, { question: 'as member', tier: 'member' });
+    await exchange(store, { chatId: AMINA, question: 'as exec', tier: 'exec' });
+    await exchange(store, { chatId: AMINA, question: 'as member', tier: 'member' });
 
-    expect((await memory.window(key({ tier: 'exec' }))).map((entry) => entry.question)).toEqual(['as exec']);
-    expect((await memory.window(key({ tier: 'member' }))).map((entry) => entry.question)).toEqual(['as member']);
+    expect((await memory.window(key({ chatId: AMINA, tier: 'exec' }))).map((entry) => entry.question)).toEqual(['as exec']);
+    expect((await memory.window(key({ chatId: AMINA, tier: 'member' }))).map((entry) => entry.question)).toEqual(['as member']);
+  });
+
+  it('gives the member tier no window in an exec group, even over rows stored there', async () => {
+    const { store, memory } = setup();
+    await exchange(store, { question: 'as member in an exec group', tier: 'member' });
+    await exchange(store, { question: 'as exec in an exec group', tier: 'exec' });
+
+    expect(await memory.window(key({ tier: 'member' }))).toEqual([]);
+    expect((await memory.window(key({ tier: 'exec' }))).map((entry) => entry.question)).toEqual(['as exec in an exec group']);
   });
 
   it('leaves out the message being answered', async () => {
@@ -183,7 +192,7 @@ describe('the short-term window', () => {
     const { store, memory } = setup();
     const forgotten = await exchange(store, { question: 'secret' });
     await exchange(store, { question: 'kept' });
-    await memory.forget(AMINA, GROUP, forgotten);
+    await memory.forget({ id: AMINA, tier: 'exec' }, GROUP, GROUP, forgotten);
 
     expect((await memory.window(key())).map((entry) => entry.question)).toEqual(['kept']);
   });
