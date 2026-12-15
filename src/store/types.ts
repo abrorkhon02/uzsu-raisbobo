@@ -156,6 +156,65 @@ export interface DueDeletion {
 }
 
 /**
+ * One stored chat message: a text or caption RaisBobo received, or one of
+ * its own answers, kept word for word until the 90-day purge.
+ */
+export interface ChatMessageRecord {
+  chatId: number;
+  /** The forum topic, when the message was in one. */
+  threadId: number | null;
+  messageId: number;
+  /** The Telegram user who sent it; null for a message sent on behalf of a chat. */
+  senderId: number | null;
+  senderName: string;
+  chatTitle: string | null;
+  date: Date;
+  text: string;
+}
+
+/** How several search terms combine: every term, or any of them. */
+export type TextMatch = 'all' | 'any';
+
+/** A chat memory search. Only messages of `chatIds` dated at or after `since` qualify. */
+export interface ChatMessageQuery {
+  chatIds: readonly number[];
+  /** Lowercase letter and digit tokens, each matched as a word prefix; empty matches every text. */
+  terms: readonly string[];
+  match: TextMatch;
+  since: Date;
+  until?: Date;
+  limit: number;
+}
+
+/** Who reads a saved fact: execs only, or members too. */
+export type SavedFactVisibility = 'exec' | 'members';
+
+/** A decision or fact an exec saved from a conversation into RaisBobo's own knowledge base. */
+export interface SavedFact {
+  id: string;
+  text: string;
+  /** The Telegram id of the exec who pressed save. */
+  savedBy: number;
+  sourceChatId: number;
+  sourceMessageId: number | null;
+  sourceChatTitle: string | null;
+  /** When the source message was sent. */
+  sourceDate: Date;
+  savedAt: Date;
+  visibility: SavedFactVisibility;
+}
+
+export type NewSavedFact = Omit<SavedFact, 'id'>;
+
+/** A saved fact search; `membersOnly` returns only facts members may read. */
+export interface SavedFactQuery {
+  terms: readonly string[];
+  match: TextMatch;
+  membersOnly: boolean;
+  limit: number;
+}
+
+/**
  * Persistence of the bot. Every state change of a pending action is a
  * conditional update, so a double press or a second process runs an action
  * at most once.
@@ -293,4 +352,22 @@ export interface Store extends ReminderStore {
   findDeletion(messageId: number): Promise<DueDeletion | null>;
   dueDeletions(now: Date): Promise<DueDeletion[]>;
   removeDeletion(messageId: number): Promise<void>;
+  /** Stores a new chat message; a message already stored (same chat and message id) is left as it is. True when inserted. */
+  recordChatMessage(message: ChatMessageRecord): Promise<boolean>;
+  /**
+   * Replaces the text of a stored message after a Telegram edit. Never
+   * inserts, so an edit cannot bring back a forgotten or purged message.
+   * True when a row changed.
+   */
+  editChatMessage(chatId: number, messageId: number, text: string): Promise<boolean>;
+  getChatMessage(chatId: number, messageId: number): Promise<ChatMessageRecord | null>;
+  /** True when a row was deleted. */
+  deleteChatMessage(chatId: number, messageId: number): Promise<boolean>;
+  /** Messages of the query's chats dated within its range whose text matches its terms, newest first. */
+  searchChatMessages(query: ChatMessageQuery): Promise<ChatMessageRecord[]>;
+  /** Deletes every message dated before `before`; returns the count. */
+  purgeChatMessages(before: Date): Promise<number>;
+  saveFact(fact: NewSavedFact): Promise<SavedFact>;
+  /** Saved facts whose text matches the query's terms, newest source first. */
+  searchSavedFacts(query: SavedFactQuery): Promise<SavedFact[]>;
 }

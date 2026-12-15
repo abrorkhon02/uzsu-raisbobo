@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { MemoryReminderStore } from './memoryReminderStore';
+import { tokenize } from '../../src/knowledge/index';
 import type { MailWatchState } from '../../src/mail/types';
 import type {
   ActionLogEntry,
@@ -8,6 +9,8 @@ import type {
   ApplicationDelivery,
   ApplicationDeliveryStatus,
   ApplicationScanResult,
+  ChatMessageQuery,
+  ChatMessageRecord,
   DueDeletion,
   JobRunStatus,
   KnowledgePage,
@@ -17,7 +20,10 @@ import type {
   NewApplicationDelivery,
   NewMemberJoin,
   NewPendingAction,
+  NewSavedFact,
   PendingAction,
+  SavedFact,
+  SavedFactQuery,
   Store,
   SpendPool,
   UsageEntry,
@@ -463,4 +469,77 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     this.deletions.delete(messageId);
     return Promise.resolve();
   }
+
+  /** Stored chat messages by "<chatId>:<messageId>". */
+  readonly chatMessages = new Map<string, ChatMessageRecord>();
+  readonly savedFacts: SavedFact[] = [];
+
+  recordChatMessage(message: ChatMessageRecord): Promise<boolean> {
+    const key = `${message.chatId}:${message.messageId}`;
+    if (this.chatMessages.has(key)) return Promise.resolve(false);
+    this.chatMessages.set(key, { ...message });
+    return Promise.resolve(true);
+  }
+
+  editChatMessage(chatId: number, messageId: number, text: string): Promise<boolean> {
+    const row = this.chatMessages.get(`${chatId}:${messageId}`);
+    if (!row) return Promise.resolve(false);
+    row.text = text;
+    return Promise.resolve(true);
+  }
+
+  getChatMessage(chatId: number, messageId: number): Promise<ChatMessageRecord | null> {
+    const row = this.chatMessages.get(`${chatId}:${messageId}`);
+    return Promise.resolve(row ? { ...row } : null);
+  }
+
+  deleteChatMessage(chatId: number, messageId: number): Promise<boolean> {
+    return Promise.resolve(this.chatMessages.delete(`${chatId}:${messageId}`));
+  }
+
+  searchChatMessages(query: ChatMessageQuery): Promise<ChatMessageRecord[]> {
+    const chats = new Set(query.chatIds);
+    const found = [...this.chatMessages.values()]
+      .filter((m) => chats.has(m.chatId) && m.date >= query.since && (query.until === undefined || m.date <= query.until))
+      .filter((m) => textMatches(m.text, query.terms, query.match))
+      .sort((a, b) => b.date.getTime() - a.date.getTime() || b.messageId - a.messageId)
+      .slice(0, Math.max(0, query.limit))
+      .map((m) => ({ ...m }));
+    return Promise.resolve(found);
+  }
+
+  purgeChatMessages(before: Date): Promise<number> {
+    let purged = 0;
+    for (const [key, message] of this.chatMessages) {
+      if (message.date < before) {
+        this.chatMessages.delete(key);
+        purged += 1;
+      }
+    }
+    return Promise.resolve(purged);
+  }
+
+  saveFact(fact: NewSavedFact): Promise<SavedFact> {
+    const saved = { id: randomUUID(), ...fact };
+    this.savedFacts.push(saved);
+    return Promise.resolve({ ...saved });
+  }
+
+  searchSavedFacts(query: SavedFactQuery): Promise<SavedFact[]> {
+    const found = this.savedFacts
+      .filter((f) => !query.membersOnly || f.visibility === 'members')
+      .filter((f) => textMatches(f.text, query.terms, query.match))
+      .sort((a, b) => b.sourceDate.getTime() - a.sourceDate.getTime() || b.savedAt.getTime() - a.savedAt.getTime())
+      .slice(0, Math.max(0, query.limit))
+      .map((f) => ({ ...f }));
+    return Promise.resolve(found);
+  }
+}
+
+/** Each term as a word prefix of the text's tokens, like `term:*` in the database. */
+function textMatches(text: string, terms: readonly string[], match: 'all' | 'any'): boolean {
+  if (terms.length === 0) return true;
+  const words = tokenize(text);
+  const hit = (term: string): boolean => words.some((word) => word.startsWith(term));
+  return match === 'all' ? terms.every(hit) : terms.some(hit);
 }

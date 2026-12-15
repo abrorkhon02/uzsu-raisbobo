@@ -36,6 +36,8 @@ const ALERTS_GROUP_RULE = 'chatKey must name an exec group';
 const TOPIC_RULE = 'topicId must be greater than 1: topic 1 is the General topic';
 const DAILY_REQUESTS_RULE = 'dailyRequests must be a whole number from 1 to 100';
 const ANSWER_TOKENS_RULE = 'maxAnswerTokens must be a whole number from 100 to 600';
+const EXCLUDE_RULE = 'exclude must be a list of chat ids';
+const DUPLICATE_EXCLUDE_RULE = 'exclude must not list the same chat twice';
 export const BRIEF_ENV_RULE =
   'BRIEF_TELEGRAM_ID must be unset while config/access.json exists: list the brief recipients in its brief field';
 
@@ -63,6 +65,12 @@ export interface MemberLimits {
   maxAnswerTokens: number;
 }
 
+/** The discussion memory settings. */
+export interface MemorySettings {
+  /** Chats whose messages are never stored. */
+  exclude: readonly number[];
+}
+
 /** The resolved register: validated, with defaults applied. */
 export interface AccessRegister {
   /** True when config/access.json exists; false for the fallback. */
@@ -79,6 +87,8 @@ export interface AccessRegister {
   owner?: number;
   /** The member tier; null means it is off. */
   members: MemberLimits | null;
+  /** The discussion memory; absent means nothing is excluded. */
+  memory?: MemorySettings;
 }
 
 export interface AccessRegisterOptions {
@@ -131,6 +141,11 @@ const registerSchema = z.strictObject({
         .default(DEFAULT_MEMBER_MAX_ANSWER_TOKENS),
     })
     .default({ dailyRequests: DEFAULT_MEMBER_DAILY_REQUESTS, maxAnswerTokens: DEFAULT_MEMBER_MAX_ANSWER_TOKENS }),
+  memory: z
+    .strictObject({
+      exclude: z.array(z.number({ error: EXCLUDE_RULE }).int(EXCLUDE_RULE), { error: EXCLUDE_RULE }).default([]),
+    })
+    .default({ exclude: [] }),
 });
 
 function hasDuplicates(values: readonly number[]): boolean {
@@ -202,6 +217,7 @@ export function parseAccessRegister(json: string, options: AccessRegisterOptions
   }
 
   if (data.owner !== undefined && !exec.has(data.owner)) problem(`owner: ${MUST_BE_EXEC_RULE}`);
+  if (hasDuplicates(data.memory.exclude)) problem(`memory: ${DUPLICATE_EXCLUDE_RULE}`);
   if (options.briefTelegramId !== undefined) problem(BRIEF_ENV_RULE);
   if (problems.length > 0) fail(problems.join('; '));
 
@@ -214,6 +230,7 @@ export function parseAccessRegister(json: string, options: AccessRegisterOptions
     ...(alerts ? { alerts } : {}),
     ...(data.owner === undefined ? {} : { owner: data.owner }),
     members: { ...data.members },
+    memory: { exclude: [...data.memory.exclude] },
   };
 }
 
@@ -248,6 +265,7 @@ export function fallbackRegister(options: FallbackRegisterOptions): AccessRegist
     brief: options.briefTelegramId === undefined ? [] : [options.briefTelegramId],
     mail: new Map((options.mailboxes ?? []).map((mailbox) => [mailbox.label, [...mailbox.readers]])),
     members: null,
+    memory: { exclude: [] },
   };
 }
 

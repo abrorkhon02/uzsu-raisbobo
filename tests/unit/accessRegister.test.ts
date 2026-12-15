@@ -153,6 +153,7 @@ describe('without config/access.json (invariant 6: behaviour equals main)', () =
       brief: [7001],
       mail: new Map([['IT', [7002]]]),
       members: null,
+      memory: { exclude: [] },
     });
   });
 

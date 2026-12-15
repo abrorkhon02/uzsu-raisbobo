@@ -1,0 +1,39 @@
+-- Additive. Discussion memory: every chat message RaisBobo receives, and its own answers, kept word for word
+-- for 90 days (the daily memory-purge job deletes older rows), and the facts execs save from conversations.
+-- The search columns are generated from the text with the 'simple' configuration, since the chats mix Uzbek,
+-- Russian and English and no stemmer fits all three.
+CREATE TABLE "chat_messages" (
+    "chat_id" BIGINT NOT NULL,
+    "message_id" INTEGER NOT NULL,
+    "thread_id" INTEGER,
+    "sender_id" BIGINT,
+    "sender_name" VARCHAR(256) NOT NULL,
+    "chat_title" VARCHAR(256),
+    "sent_at" TIMESTAMPTZ(3) NOT NULL,
+    "text" TEXT NOT NULL,
+    "search" tsvector GENERATED ALWAYS AS (to_tsvector('simple'::regconfig, "text")) STORED,
+
+    CONSTRAINT "chat_messages_pkey" PRIMARY KEY ("chat_id","message_id")
+);
+
+CREATE INDEX "chat_messages_sent_at_idx" ON "chat_messages"("sent_at");
+CREATE INDEX "chat_messages_chat_id_sent_at_idx" ON "chat_messages"("chat_id", "sent_at");
+CREATE INDEX "chat_messages_search_idx" ON "chat_messages" USING GIN ("search");
+
+CREATE TABLE "saved_facts" (
+    "id" UUID NOT NULL,
+    "text" TEXT NOT NULL,
+    "saved_by" BIGINT NOT NULL,
+    "source_chat_id" BIGINT NOT NULL,
+    "source_message_id" INTEGER,
+    "source_chat_title" VARCHAR(256),
+    "source_date" TIMESTAMPTZ(3) NOT NULL,
+    "saved_at" TIMESTAMPTZ(3) NOT NULL,
+    "visibility" VARCHAR(8) NOT NULL,
+    "search" tsvector GENERATED ALWAYS AS (to_tsvector('simple'::regconfig, "text")) STORED,
+
+    CONSTRAINT "saved_facts_pkey" PRIMARY KEY ("id"),
+    CONSTRAINT "saved_facts_visibility_check" CHECK ("visibility" IN ('exec', 'members'))
+);
+
+CREATE INDEX "saved_facts_search_idx" ON "saved_facts" USING GIN ("search");
