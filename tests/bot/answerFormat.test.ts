@@ -130,6 +130,7 @@ describe('summary and Details', () => {
     await h.send(privateText(TG.amina, 'q'));
     expect(h.tg.textsTo(TG.amina.id)).toEqual(['Summary\n\n• one\n• two']);
     expect(buttons(h.tg.latestShown(TG.amina.id))).toEqual([]);
+    expect(h.app.details.size).toBe(0);
   });
 
   it('keeps the full answer in the history for follow-up questions', async () => {

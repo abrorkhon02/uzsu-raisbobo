@@ -166,3 +166,28 @@ describe('parseAnswer inline limit per tier', () => {
     expect(parseAnswer(`Short.\n---details---\n${rest}`, 'exec')).toEqual({ summary: `Short.\n\n${rest}`, details: null });
   });
 });
+
+describe('parseAnswer inline boundaries', () => {
+  const answer = (total: number) => {
+    const summary = 'S.';
+    const rest = 'd'.repeat(total - summary.length - 2);
+    return { text: `${summary}\n---details---\n${rest}`, summary, rest };
+  };
+  it('sends an answer of exactly 1200 characters whole', () => {
+    const { text, summary, rest } = answer(1200);
+    expect(parseAnswer(text, 'exec')).toEqual({ summary: `${summary}\n\n${rest}`, details: null });
+  });
+  it('splits an answer of 1201 characters', () => {
+    const { text, summary, rest } = answer(1201);
+    expect(parseAnswer(text, 'exec')).toEqual({ summary, details: rest });
+  });
+  it('sends member details of exactly 800 characters inline and splits 801', () => {
+    const at = 'm'.repeat(800);
+    const over = 'm'.repeat(801);
+    expect(parseAnswer(`S.\n---details---\n${at}`, 'member')).toEqual({ summary: `S.\n\n${at}`, details: null });
+    expect(parseAnswer(`S.\n---details---\n${over}`, 'member')).toEqual({ summary: 'S.', details: `${'m'.repeat(799)}…` });
+  });
+  it('treats details with an empty summary as the whole answer', () => {
+    expect(parseAnswer('---details---\nOnly details.', 'exec')).toEqual({ summary: 'Only details.', details: null });
+  });
+});

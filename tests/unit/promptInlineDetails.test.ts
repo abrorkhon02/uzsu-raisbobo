@@ -1,19 +1,19 @@
 import { describe, expect, it } from 'vitest';
 import { MEMBER_PROMPT, SYSTEM_PROMPT } from '../../src/model/prompt';
 
-describe('inline details in the prompts', () => {
+describe('prompt wording: inline details', () => {
   it('tells both prompts to write requested lists and details out fully', () => {
     for (const prompt of [SYSTEM_PROMPT, MEMBER_PROMPT]) {
-      expect(prompt).toContain('When the question asks for a list or for the details themselves (capabilities, an issue, a process), write them out fully');
+      expect(prompt).toContain('hen the question asks for a list or for the details themselves (capabilities, an issue, a process), write them out fully');
       expect(prompt).toContain('puts only long details behind a button');
       expect(prompt).toContain('---details---');
     }
   });
 });
 
-describe('Linear issue links in the exec prompt', () => {
+describe('prompt wording: Linear issue links', () => {
   it('asks for tool-returned urls and scopes the page-link ban to knowledge pages', () => {
-    expect(SYSTEM_PROMPT).toContain('Write every issue identifier as a Markdown link to the url the tool returned for it, for example [UZSP-88](https://linear.app/...), and never build or guess a url yourself.');
+    expect(SYSTEM_PROMPT).toContain('Write an issue identifier as a Markdown link to the url a tool returned for it, for example [UZSP-88](https://linear.app/...); when no tool returned its url, write the identifier plain. Never build or guess a url yourself.');
     expect(SYSTEM_PROMPT).toContain('Do not paste knowledge page links (Linear issue links are the exception): the pages you read are shown under your summary.');
     expect(MEMBER_PROMPT).toContain('Do not paste page links: the pages you read are shown under your summary.');
   });
@@ -22,5 +22,15 @@ describe('Linear issue links in the exec prompt', () => {
 describe('exec prompt keeps tasks out of unrelated answers', () => {
   it('mentions tasks only when asked', () => {
     expect(SYSTEM_PROMPT).toContain('Bring up tasks, deadlines or the backlog only when the person asks about them');
+  });
+});
+
+describe('prompt wording: grandpa opinions', () => {
+  it('allows labelled opinions in both prompts, never as official UzSU advice', () => {
+    for (const prompt of [SYSTEM_PROMPT, MEMBER_PROMPT]) {
+      expect(prompt).toContain('Opinions: when a question asks for advice or a view the sources do not settle, give Grandpa\'s own warm, personal opinion');
+      expect(prompt).toContain('label it plainly as an opinion (for example "Grandpa\'s opinion:")');
+      expect(prompt).toContain('never as an official UzSU recommendation, and never as overruling a decision of UzSU leadership or executives');
+    }
   });
 });
