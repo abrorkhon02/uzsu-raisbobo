@@ -122,9 +122,13 @@ export class KnowledgeIndex {
     return this.workspaces.length > 1;
   }
 
-  /** Replaces the indexed pages with these rows; the listing stays. */
+  /**
+   * Replaces the indexed pages with the rows of the configured workspaces;
+   * rows of any other workspace (a removed token) stay in the table but are
+   * never indexed. The listing stays.
+   */
   load(pages: readonly KnowledgePage[]): void {
-    this.documents = pages.map((page) => {
+    this.documents = pages.filter((page) => this.workspaces.includes(page.workspace)).map((page) => {
       const terms = new Map<string, number>();
       const textTokens = tokenize(page.text);
       for (const token of textTokens) terms.set(token, (terms.get(token) ?? 0) + 1);

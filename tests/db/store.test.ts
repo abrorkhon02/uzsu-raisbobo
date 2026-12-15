@@ -517,6 +517,18 @@ describe('PrismaStore job runs, mail cursors and knowledge pages', () => {
     expect(await store.listKnowledgePages()).toEqual([{ ...page, publicUrl: null }]);
   });
 
+  it('never moves a row of the other workspace on an upsert with the same id', async () => {
+    const base = { title: 'Budget', url: 'https://www.notion.so/x', text: 'Text.', editedAt: T0, syncedAt: T0, publicUrl: null };
+    const de = { ...base, id: 'shared', workspace: 'DE' as const };
+    expect(await store.upsertKnowledgePage(de)).toBe(true);
+
+    expect(await store.upsertKnowledgePage({ ...base, id: 'shared', workspace: 'UK', title: 'Other', text: 'Other.' })).toBe(false);
+    expect(await store.listKnowledgePages()).toEqual([de]);
+
+    expect(await store.upsertKnowledgePage({ ...de, text: 'Newer.' })).toBe(true);
+    expect(await store.listKnowledgePages()).toEqual([{ ...de, text: 'Newer.' }]);
+  });
+
   it('stores the workspace of a page and deletes only inside that workspace', async () => {
     const base = { title: 'Budget', url: 'https://www.notion.so/x', text: 'Text.', editedAt: T0, syncedAt: T0, publicUrl: null };
     await store.upsertKnowledgePage({ ...base, id: 'de1', workspace: 'DE' });

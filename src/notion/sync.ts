@@ -94,6 +94,7 @@ export async function syncKnowledge(options: KnowledgeSyncOptions): Promise<Know
   let attempted = 0;
   let linkWriteFailed = false;
   let pageWriteFailed = false;
+  let conflicts = 0;
   for (const page of listed) {
     seen.add(page.id);
     const stored = existing.get(page.id);
@@ -125,7 +126,7 @@ export async function syncKnowledge(options: KnowledgeSyncOptions): Promise<Know
       continue;
     }
     try {
-      await options.store.upsertKnowledgePage({
+      const written = await options.store.upsertKnowledgePage({
         id: page.id,
         workspace,
         title: page.title,
@@ -135,7 +136,13 @@ export async function syncKnowledge(options: KnowledgeSyncOptions): Promise<Know
         syncedAt,
         publicUrl: page.publicUrl,
       });
-      counts.read += 1;
+      if (written) {
+        counts.read += 1;
+      } else {
+        // The id belongs to a stored row of the other workspace: it stays as it is.
+        counts.failed += 1;
+        conflicts += 1;
+      }
     } catch (error) {
       // The old row stays; the listing keeps a relinked page hidden until the
       // stored row carries the listed link, and the run fails so it is retried.
@@ -146,7 +153,12 @@ export async function syncKnowledge(options: KnowledgeSyncOptions): Promise<Know
   }
   // One refused read could be a revoked page, but every read refused in one
   // run is far more likely a broken integration: delete nothing and fail.
+  if (conflicts > 0) {
+    options.logger.warn({ event: 'knowledge_sync_workspace_conflict', workspace, pages: conflicts }, 'pages belong to the other workspace');
+  }
   if (attempted > 0 && refused.length === attempted) {
+    // The refused pages stop being member-visible although no row is deleted.
+    options.index.forget(workspace, refused);
     options.logger.info({ event: 'knowledge_sync_all_refused', workspace, pages: refused.length }, 'every page read was refused');
     throw new Error('knowledge_sync_all_refused');
   }
@@ -194,7 +206,10 @@ async function writePublicUrl(
   counts: KnowledgeSyncCounts,
 ): Promise<boolean> {
   try {
-    await options.store.upsertKnowledgePage({ ...stored, publicUrl });
+    if (!(await options.store.upsertKnowledgePage({ ...stored, publicUrl }))) {
+      counts.failed += 1;
+      return false;
+    }
   } catch (error) {
     counts.failed += 1;
     logError(options.logger, error, 'knowledge_publish_write_failed');

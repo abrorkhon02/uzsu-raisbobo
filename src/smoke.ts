@@ -72,7 +72,7 @@ export interface SmokeServices {
   /** Reads the first configured repository; present only when GitHub is configured. */
   githubPing?: () => Promise<void>;
   /** Counts the pages shared with the integration of each configured Notion workspace, by label (DE, UK); absent when Notion is off. */
-  notionPings?: { label: string; ping: () => Promise<{ pages: number }> }[];
+  notionPings?: { label: string; ping: () => Promise<{ pages: number; workspaceName: string }> }[];
   /** One read-only login per configured mailbox; present only when mail is configured. */
   mailLogins?: { label: string; verify: () => Promise<void> }[];
 }
@@ -343,12 +343,17 @@ export async function runSmoke(deps: SmokeDeps): Promise<CheckResult[]> {
       }),
     );
   }
+  // Workspace name to the first label that reads it: two tokens must read two workspaces.
+  const workspaceNames = new Map<string, string>();
   for (const entry of services?.notionPings ?? []) {
     const name = `notion access ${entry.label}`;
     results.push(
       await guard(name, secrets, async () => {
-        const { pages } = await entry.ping();
-        return { name, ok: true, detail: `${pages} pages visible` };
+        const { pages, workspaceName } = await entry.ping();
+        const sameAs = workspaceName === '' ? undefined : workspaceNames.get(workspaceName);
+        if (sameAs !== undefined) return { name, ok: false, detail: `${entry.label} token reads the same workspace as ${sameAs}` };
+        if (workspaceName !== '') workspaceNames.set(workspaceName, entry.label);
+        return { name, ok: true, detail: `${pages} pages, workspace "${workspaceName}"` };
       }),
     );
   }
@@ -460,7 +465,10 @@ async function main(): Promise<void> {
             ? {
                 notionPings: notionWorkspaces.map(({ workspace, token }) => ({
                   label: workspace,
-                  ping: async () => ({ pages: (await new HttpNotionClient({ token }).listPages()).length }),
+                  ping: async () => {
+                    const client = new HttpNotionClient({ token });
+                    return { pages: (await client.listPages()).length, workspaceName: await client.workspaceName() };
+                  },
                 })),
               }
             : {}),

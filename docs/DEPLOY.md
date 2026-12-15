@@ -66,9 +66,14 @@ Copy the Germany integration token into `NOTION_TOKEN_DE` and the UK one into
 workspace only. The legacy `NOTION_TOKEN` still works and means Germany;
 setting it together with `NOTION_TOKEN_DE` stops the start.
 
-Go-live: the UK connection is created in UzSU UK's own Notion workspace by someone who can add integrations there, and the UK pages are shared with it as described above; a connection created in the Germany workspace cannot see them. Run the smoke check after setting `NOTION_TOKEN_UK`: it reports the page count of each workspace separately. The bot only reads (search and block
+Go-live: the UK connection is created in UzSU UK's own Notion workspace by someone who can add integrations there, and the UK pages are shared with it as described above; a connection created in the Germany workspace cannot see them. Run the smoke check after setting `NOTION_TOKEN_UK`: it reports the page count and the Notion workspace name of each token separately, and fails the UK line when both tokens read the same workspace. The bot only reads (search and block
 contents); it never writes to Notion. To rotate the token, replace the value,
 `pm2 restart uzsu-raisbobo` and run the smoke check.
+
+Rollback: once UK rows exist in `knowledge_pages`, a rollback to a build older
+than the two-workspace sync must run with `NOTION_TOKEN_UK` unset and Notion
+disabled (no `NOTION_TOKEN*` variable set) until the UK rows are cleaned,
+because the older sync deletes rows by id without a workspace filter.
 
 ### Environment file
 

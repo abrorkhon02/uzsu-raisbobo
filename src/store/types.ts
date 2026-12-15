@@ -227,8 +227,12 @@ export interface Store extends ReminderStore {
   releaseInterruptedJobRuns(): Promise<number>;
   /** Every synced knowledge page, for the search index. */
   listKnowledgePages(): Promise<KnowledgePage[]>;
-  /** Inserts or replaces one page and its text. */
-  upsertKnowledgePage(page: KnowledgePage): Promise<void>;
+  /**
+   * Inserts or replaces one page and its text. A row with the same id in the
+   * other workspace is never touched: the call writes nothing and returns
+   * false. Returns true when the page was written.
+   */
+  upsertKnowledgePage(page: KnowledgePage): Promise<boolean>;
   /** Deletes pages of one workspace that Notion no longer returns; rows of the other workspace are never touched. */
   deleteKnowledgePages(workspace: KnowledgeWorkspace, ids: readonly string[]): Promise<void>;
   /** The stored read position of a mailbox; null when the watch never ran on it. */

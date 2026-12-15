@@ -89,6 +89,28 @@ describe('two workspaces, one tick', () => {
     expect(await ids(store, 'DE')).toEqual(['de1', 'de2']);
   });
 
+  it('leaves a DE row and its workspace unchanged when a UK sync lists the same id', async () => {
+    const { store, uk, logs, common } = await synced();
+    const before = (await store.listKnowledgePages()).find((page) => page.id === 'de1');
+    uk.pages = [notionPage('de1', '2026-11-05T10:00:00.000Z', 'Hijacked title', true), notionPage('uk1', EDITED, 'Visa guide', true)];
+    uk.texts.set('de1', 'uk text for a de id');
+
+    await syncKnowledge({ ...common, workspace: 'UK', notion: uk }).catch(() => undefined);
+
+    expect((await store.listKnowledgePages()).find((page) => page.id === 'de1')).toEqual(before);
+    expect(await ids(store, 'UK')).toEqual(['uk1']);
+    const log = logs.join('');
+    expect(log).toContain('"event":"knowledge_sync_workspace_conflict"');
+    expect(log).not.toContain('Hijacked title');
+  });
+
+  it('counts a cross-workspace page as failed', async () => {
+    const { uk, common } = await synced();
+    uk.pages = [notionPage('de1', '2026-11-05T10:00:00.000Z', 'Hijacked title'), notionPage('uk1', EDITED, 'Visa guide', true)];
+    const counts = await syncKnowledge({ ...common, workspace: 'UK', notion: uk });
+    expect(counts).toMatchObject({ failed: 1, read: 0 });
+  });
+
   it('keeps the DE results when the UK listing fails, and retries only UK later', async () => {
     const context = setup();
     context.de.pages = [notionPage('de1', EDITED, 'Hall booking', true)];
@@ -122,6 +144,33 @@ describe('two workspaces, one tick', () => {
     expect(await ids(store, 'DE')).toEqual(['de1', 'de2']);
     index.load(await store.listKnowledgePages());
     expect(index.search('hall', 'public').map((hit) => hit.id)).toEqual(['de1']);
+  });
+});
+
+describe('the index with a removed workspace', () => {
+  it('does not index stored rows of a workspace that is no longer configured', () => {
+    const index = new KnowledgeIndex(['DE']);
+    index.load([
+      knowledgePage({ id: 'de1', workspace: 'DE', title: 'Hall', text: 'hall budget' }),
+      knowledgePage({ id: 'uk1', workspace: 'UK', title: 'Hall', text: 'hall budget' }),
+    ]);
+    expect(index.search('hall', 'all').map((hit) => hit.id)).toEqual(['de1']);
+    expect(index.page('uk1', 'all')).toBeNull();
+    expect(index.size).toBe(1);
+  });
+});
+
+describe('every page read refused', () => {
+  it('keeps the rows but hides the refused pages from members', async () => {
+    const { store, de, index, common } = await synced();
+    de.pages = [notionPage('de1', '2026-11-05T10:00:00.000Z', 'Hall booking', true)];
+    de.readErrors.set('de1', new NotionError('gone', 403));
+    expect(index.memberVisibleId('de1')).toBe(true);
+
+    await expect(syncKnowledge({ ...common, workspace: 'DE', notion: de })).rejects.toThrow('knowledge_sync_all_refused');
+
+    expect(await ids(store, 'DE')).toEqual(['de1', 'de2']);
+    expect(index.memberVisibleId('de1')).toBe(false);
   });
 });
 

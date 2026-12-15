@@ -38,6 +38,8 @@ export interface NotionClient {
    * probe is refused or cannot be read.
    */
   probePage(id: string): Promise<void>;
+  /** The name of the Notion workspace this token reads, from the bot identity endpoint; empty when Notion gives none. */
+  workspaceName(): Promise<string>;
 }
 
 /**

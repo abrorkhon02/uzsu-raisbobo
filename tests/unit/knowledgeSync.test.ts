@@ -357,8 +357,10 @@ describe('V2 and V4: a page is member-visible only while its stored link equals 
       ['p2', publicLink('p2')],
       ['p3', publicLink('p3')],
     ]);
-    expect(index.search('budget', 'public').map((hit) => hit.id)).toEqual(['p2']);
+    // The refused pages (p1, p2) are forgotten before the run throws; p3 is left out of the listing.
+    expect(index.search('budget', 'public').map((hit) => hit.id)).toEqual([]);
     expect(index.page('p1', 'public')).toBeNull();
+    expect(index.page('p2', 'public')).toBeNull();
     expect(index.page('p3', 'public')).toBeNull();
     expect(index.page('p1', 'all')?.text).toBe('The budget is approved.');
     expect(index.page('p3', 'all')?.text).toBe('The budget memo.');
