@@ -2,7 +2,10 @@ import type { KnowledgePage } from '../store/types';
 
 // In-memory BM25 index over the synced Notion pages. It is rebuilt from the
 // pages table at startup and after every sync, so a search never reads the
-// database and never reaches Notion.
+// database and never reaches Notion. The index is the one owner of what
+// members may read: a page is member-visible only when its stored row carries
+// a web link and no successful listing since the process started has shown
+// it unpublished or left it out.
 
 /**
  * Which pages a reader may see: `all` for execs, `public` for members, who
@@ -89,13 +92,26 @@ export function excerptAround(text: string, terms: readonly string[], max = MAX_
   return sliceAt(text.slice(start), max);
 }
 
+/** What a Notion listing says about one page's publication. */
+export interface ListedPublication {
+  id: string;
+  publicUrl: string | null;
+}
+
 /** Search over the synced pages, rebuilt from the table. */
 export class KnowledgeIndex {
+  private documents: Document[] = [];
   private corpora: Record<KnowledgeScope, Corpus> = { all: EMPTY_CORPUS, public: EMPTY_CORPUS };
+  /**
+   * Pages a successful listing showed unpublished or left out. They stay
+   * hidden from members across every load, whatever link the table still
+   * holds, until a later listing shows them published again.
+   */
+  private readonly revoked = new Set<string>();
 
   /** Replaces the whole index with these pages. */
   load(pages: readonly KnowledgePage[]): void {
-    const documents = pages.map((page) => {
+    this.documents = pages.map((page) => {
       const terms = new Map<string, number>();
       const textTokens = tokenize(page.text);
       for (const token of textTokens) terms.set(token, (terms.get(token) ?? 0) + 1);
@@ -103,7 +119,25 @@ export class KnowledgeIndex {
       for (const token of titleTokens) terms.set(token, (terms.get(token) ?? 0) + TITLE_WEIGHT);
       return { page, terms, length: textTokens.length + titleTokens.length };
     });
-    this.corpora = { all: corpusOf(documents), public: corpusOf(documents.filter((doc) => doc.page.publicUrl !== null)) };
+    this.rebuild();
+  }
+
+  /**
+   * Applies a successful listing: a page it shows published is no longer
+   * revoked; a page it shows unpublished, and a stored page it leaves out,
+   * are revoked. Takes effect for members at once, before any write.
+   */
+  applyListing(listed: readonly ListedPublication[], storedIds: Iterable<string>): void {
+    const published = new Set(listed.filter((page) => page.publicUrl !== null).map((page) => page.id));
+    for (const id of published) this.revoked.delete(id);
+    for (const page of listed) if (page.publicUrl === null) this.revoked.add(page.id);
+    for (const id of storedIds) if (!published.has(id)) this.revoked.add(id);
+    this.rebuild();
+  }
+
+  private rebuild(): void {
+    const visible = this.documents.filter((doc) => doc.page.publicUrl !== null && !this.revoked.has(doc.page.id));
+    this.corpora = { all: corpusOf(this.documents), public: corpusOf(visible) };
   }
 
   /** How many pages are indexed. */
