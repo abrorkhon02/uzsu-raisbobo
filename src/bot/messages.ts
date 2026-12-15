@@ -9,6 +9,7 @@ import { berlinDate, type Clock } from '../clock';
 import { assistantHelp, line } from '../copy';
 import { deliverAnswer, sendHtmlPart } from '../format/deliver';
 import type { DetailsStore } from '../format/detailsStore';
+import { splitHtml } from '../format/split';
 import { logError, type Logger } from '../logger';
 import type { People, Person } from '../people';
 import { placementOptions, type Placement } from '../services/actions';
@@ -39,6 +40,8 @@ export interface MessageHandlerOptions {
   answers?: GroupAnswers;
   /** Holds the details of answers until their button is pressed. */
   details: DetailsStore;
+  /** Whether members may still read a Notion page; absent without the knowledge base. */
+  memberVisible?: (pageId: string) => boolean;
 }
 
 /** The bot's own mentions in a text: whether there is one, and the handles to cut from the text. */
@@ -178,8 +181,11 @@ function sender(turn: Turn, allowed: () => Promise<boolean>): (reply: string | n
 function htmlSender(turn: Turn, allowed: () => Promise<boolean>): (html: string) => Promise<void> {
   const { ctx, placement, options } = turn;
   return async (html) => {
-    if (!(await allowed())) return;
-    await sendHtmlPart(ctx.api, options.logger, placement.chatId, html, placementOptions(placement));
+    // Split to Telegram's limit, with access checked again before every part.
+    for (const [index, part] of splitHtml(html).entries()) {
+      if (!(await allowed())) return;
+      await sendHtmlPart(ctx.api, options.logger, placement.chatId, part, placementOptions(index === 0 ? placement : { ...placement, replyTo: undefined }));
+    }
   };
 }
 
@@ -200,6 +206,7 @@ function replySender(turn: Turn, allowed: () => Promise<boolean>, tier: 'exec' |
         askerId,
         store: options.details,
         now: () => options.clock().getTime(),
+        ...(options.memberVisible ? { memberVisible: options.memberVisible } : {}),
         sent: (messageId) => {
           if (!turn.isPrivate) options.answers?.add(placement.chatId, messageId);
         },

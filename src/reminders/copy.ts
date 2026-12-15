@@ -150,6 +150,11 @@ export function doneText(issue: Pick<IssueSnapshot, 'identifier' | 'title' | 'ur
   return `✅ ${groupTaskLink(issue)} · done by ${escapeHtml(oneLine(name).split(' ')[0] ?? '')}`;
 }
 
+/** What "Done" leaves when someone else had already closed the task: no name, nothing claimed. */
+export function alreadyClosedText(issue: Pick<IssueSnapshot, 'identifier' | 'title' | 'url'>): string {
+  return `✅ ${groupTaskLink(issue)} · already closed`;
+}
+
 /** What "Stop" leaves of the message: one line, no buttons. */
 export function stoppedText(issue: Pick<IssueSnapshot, 'identifier' | 'title' | 'url'>): string {
   return `🔕 Reminders off · ${groupTaskLink(issue)}`;

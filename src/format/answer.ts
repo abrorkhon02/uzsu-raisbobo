@@ -20,8 +20,8 @@ export function capDetails(text: string, max: number): string {
   if (text.length <= max) return text;
   const room = text.slice(0, max - 1);
   const at = room.lastIndexOf('\n');
-  const kept = at > 0 ? room.slice(0, at) : room;
-  return `${kept.trimEnd()}…`;
+  if (at <= 0) return `${truncate(text, max).slice(0, -1).trimEnd()}…`;
+  return `${room.slice(0, at).trimEnd()}…`;
 }
 
 /**
@@ -57,6 +57,8 @@ export function parseAnswer(text: string, tier: AnswerTier): AnswerParts {
 export interface AnswerSource {
   title: string;
   url: string;
+  /** The Notion page id, when the tool result carried or was asked for one. */
+  pageId?: string;
 }
 
 export const MAX_SOURCES = 3;
@@ -71,7 +73,7 @@ export class SourceCollector {
   private readonly hits = new Map<string, AnswerSource>();
 
   /** Notes one successful tool result; anything that is not a knowledge result is ignored. */
-  note(tool: string, content: string): void {
+  note(tool: string, content: string, input?: unknown): void {
     let value: unknown;
     try {
       value = JSON.parse(content);
@@ -79,18 +81,26 @@ export class SourceCollector {
       return;
     }
     if (typeof value !== 'object' || value === null) return;
-    if (tool === 'get_knowledge_page') this.add(this.opened, value);
+    if (tool === 'get_knowledge_page') {
+      const asked = typeof input === 'object' && input !== null ? (input as { id?: unknown }).id : undefined;
+      this.add(this.opened, value, typeof asked === 'string' ? asked : undefined);
+    }
     else if (tool === 'search_knowledge') {
       const results = (value as { results?: unknown }).results;
-      if (Array.isArray(results)) for (const hit of results) this.add(this.hits, hit);
+      if (Array.isArray(results)) {
+        for (const hit of results) {
+          const id = typeof hit === 'object' && hit !== null ? (hit as { id?: unknown }).id : undefined;
+          this.add(this.hits, hit, typeof id === 'string' ? id : undefined);
+        }
+      }
     }
   }
 
-  private add(into: Map<string, AnswerSource>, value: unknown): void {
+  private add(into: Map<string, AnswerSource>, value: unknown, pageId?: string): void {
     if (typeof value !== 'object' || value === null) return;
     const { title, url } = value as { title?: unknown; url?: unknown };
     if (typeof title !== 'string' || typeof url !== 'string' || !/^https?:\/\//.test(url) || into.has(url)) return;
-    into.set(url, { title, url });
+    into.set(url, { title, url, ...(pageId === undefined ? {} : { pageId }) });
   }
 
   sources(): AnswerSource[] {

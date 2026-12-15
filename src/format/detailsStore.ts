@@ -14,6 +14,10 @@ export interface DetailsEntry {
   /** The details as Telegram HTML, one string per message. */
   parts: string[];
   at: number;
+  /** Notion pages a member answer drew on; rechecked as member-visible at every Details press. */
+  pageIds?: string[];
+  /** The message each More button (by the part it opens) was sent on. */
+  moreMessages: Map<number, number>;
   /** The parts already sent, so a double press sends nothing twice. */
   sent: Set<number>;
 }
@@ -35,9 +39,9 @@ export function parseDetailsData(data: string): { id: string; part: number } | n
 export class DetailsStore {
   private readonly byId = new Map<string, DetailsEntry>();
 
-  add(entry: Omit<DetailsEntry, 'at' | 'sent' | 'summaryMessageId'>, now: number): string {
+  add(entry: Omit<DetailsEntry, 'at' | 'sent' | 'summaryMessageId' | 'moreMessages'>, now: number): string {
     const id = randomBytes(6).toString('base64url');
-    this.byId.set(id, { ...entry, summaryMessageId: 0, at: now, sent: new Set() });
+    this.byId.set(id, { ...entry, summaryMessageId: 0, at: now, sent: new Set(), moreMessages: new Map() });
     while (this.byId.size > MAX_DETAILS_ENTRIES) this.byId.delete(this.byId.keys().next().value as string);
     return id;
   }

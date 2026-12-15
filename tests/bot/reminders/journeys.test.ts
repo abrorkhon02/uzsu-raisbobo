@@ -405,7 +405,7 @@ describe('Done', () => {
     assign({ id: 'i1', identifier: 'OPS-1', dueDate: TODAY, state: STATES.done });
     await press(h, TG.amina, message, `d:${qid('i1')}`);
     expect(h.linear.writes).toEqual([]);
-    expect(h.tg.message(message.chatId, message.messageId).text).toBe('✅ OPS-1 Task i1 · done by Amina');
+    expect(h.tg.message(message.chatId, message.messageId).text).toBe('✅ OPS-1 Task i1 · already closed');
     expect(h.tg.answers[0]!.text).toBe('This task is already done in Linear.');
   });
 });

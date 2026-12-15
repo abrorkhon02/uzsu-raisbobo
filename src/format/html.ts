@@ -49,7 +49,9 @@ function inline(text: string, open: Open): string {
     if (char === '`') {
       const end = text.indexOf('`', i + 1);
       if (end > i + 1 && !text.slice(i + 1, end).includes('\n')) {
-        out += `<code>${escapeText(text.slice(i + 1, end))}</code>`;
+        // Telegram refuses code inside bold, italic and links: the text stays, the backticks go.
+        const code = escapeText(text.slice(i + 1, end));
+        out += open.bold || open.italic || open.link ? code : `<code>${code}</code>`;
         i = end + 1;
         continue;
       }
@@ -115,7 +117,10 @@ export function toTelegramHtml(markdown: string): string {
     const converted = convertLine(line.trimEnd());
     if (converted !== null) lines.push(converted);
   }
-  return lines.join('\n').trim();
+  const html = lines.join('\n').trim();
+  // Input with text that renders to nothing visible (a lone table rule) is shown as written, never dropped.
+  if (markdown.trim().length > 0 && html.replace(/<[^>]*>/g, '').trim().length === 0) return escapeText(markdown.trim());
+  return html;
 }
 
 /** The same text without markers, for a message Telegram refused as HTML. */

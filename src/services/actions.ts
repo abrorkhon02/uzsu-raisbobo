@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { InlineKeyboard, type Api } from 'grammy';
 import type { Access } from '../access';
-import type { Clock } from '../clock';
+import { berlinDate, type Clock } from '../clock';
 import { CANCEL_BUTTON, DO_IT_BUTTON, toast } from '../copy';
 import { editHtmlMessage, sendHtmlPart } from '../format/deliver';
 import type { LinearClient } from '../linear/types';
@@ -116,7 +116,7 @@ export class ActionService {
     });
     const keyboard = new InlineKeyboard().text(DO_IT_BUTTON, callbackData('do', id)).text(CANCEL_BUTTON, callbackData('no', id));
     try {
-      const messageId = await sendHtmlPart(api, logger, placement.chatId, cardText(payload, 'pending'), {
+      const messageId = await sendHtmlPart(api, logger, placement.chatId, cardText(payload, 'pending', undefined, berlinDate(now)), {
         ...placementOptions(placement),
         reply_markup: keyboard,
       });
@@ -320,7 +320,7 @@ export class ActionService {
   private async editCard(row: PendingAction, payload: ActionPayload, state: CardState, created?: CreatedIssue): Promise<void> {
     if (row.cardMessageId === null) return;
     try {
-      await editHtmlMessage(this.options.api, this.options.logger, row.chatId, row.cardMessageId, cardText(payload, state, created));
+      await editHtmlMessage(this.options.api, this.options.logger, row.chatId, row.cardMessageId, cardText(payload, state, created, berlinDate(this.options.clock())));
     } catch (error) {
       logError(this.options.logger, error, 'card_edit_failed');
     }

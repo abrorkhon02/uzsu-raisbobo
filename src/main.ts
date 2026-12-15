@@ -221,7 +221,7 @@ async function main(): Promise<void> {
   await app.bot.init();
   // The command menus run in the background: a hung Telegram request must not hold back polling or the timers.
   app.reminders?.syncProfile().catch((error: unknown) => logError(logger, error, 'command_sync_failed'));
-  syncPrivateMenus(app.bot.api, logger, { exec: register.exec, brief: register.brief }).catch((error: unknown) => logError(logger, error, 'command_sync_failed'));
+  syncPrivateMenus(app.bot.api, logger, { exec: register.exec, brief: register.brief, reminders: app.reminders !== null }).catch((error: unknown) => logError(logger, error, 'command_sync_failed'));
 
   // Timers start only after the startup work above, so no tick races recovery.
   const stopSweep = scheduleEvery(logger, 'sweep', SWEEP_MS, () => app.sweep());

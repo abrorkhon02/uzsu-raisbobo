@@ -207,6 +207,7 @@ describe('who may open the details', () => {
     await press(h, TG.member, first, 'Details');
     expect(h.tg.messagesTo(MEMBERS)).toHaveLength(3);
 
+    h.tg.setStatus(MEMBERS, TG.bek.id, 'member');
     await press(h, TG.bek, second, 'Details');
     expect(h.tg.messagesTo(MEMBERS)).toHaveLength(4);
   });

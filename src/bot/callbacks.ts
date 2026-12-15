@@ -75,6 +75,8 @@ export interface DetailsHandlerOptions {
   clock: Clock;
   /** Records the details sent in a group, so a reply to them counts as a reply to an answer. */
   answers?: GroupAnswers;
+  /** Whether members may still read a Notion page; absent without the knowledge base. */
+  memberVisible?: (pageId: string) => boolean;
 }
 
 /**
@@ -96,19 +98,39 @@ export function detailsComposer(options: DetailsHandlerOptions): Composer<BotCon
       );
     const message = ctx.callbackQuery.message;
     const presser = ctx.from.id;
-    if ((await options.access.tier(presser)).kind === 'none') return answer();
     const entry = message === undefined ? undefined : options.details.get(parsed.id, options.clock().getTime());
+    // Access is asked of Telegram again at the press, past the membership cache.
+    const tier = await options.access.tier(presser, { fresh: true });
+    // Without the register the brief goes to its recipient alone, in their private chat, whatever groups they are in.
+    const legacyBrief =
+      entry !== undefined &&
+      !options.access.register.on &&
+      entry.tier === 'exec' &&
+      entry.chatId > 0 &&
+      entry.chatId === presser &&
+      entry.askerId === presser &&
+      options.access.register.brief.includes(presser);
+    if (tier.kind === 'none' && !legacyBrief) return answer();
     if (!message || !entry || entry.chatId !== message.chat.id || (entry.summaryMessageId !== 0 && parsed.part === 0 && entry.summaryMessageId !== message.message_id)) {
       return answer(toast.detailsExpired);
     }
     if (parsed.part >= entry.parts.length) return answer(toast.stale);
+    // A More button works only on the message it was sent on.
+    if (parsed.part > 0 && entry.moreMessages.get(parsed.part) !== message.message_id) return answer(toast.detailsExpired);
+    // A member answer is gone once a page it drew on is no longer open to members.
+    if (entry.tier === 'member' && entry.pageIds !== undefined && options.memberVisible && !entry.pageIds.every((pageId) => options.memberVisible!(pageId))) {
+      options.details.remove(parsed.id);
+      return answer(toast.detailsExpired);
+    }
+    // In a group the presser must be in that chat now.
+    if (entry.chatId < 0 && !(await options.access.inGroup(presser, entry.chatId, { fresh: true }))) return answer();
     // Member answers hold nothing an exec may not read, so any exec may open them in a group; exec answers need an exec of that chat.
     const isExec =
       entry.tier === 'member' && entry.chatId < 0
-        ? (await options.access.allowedPerson(presser)) !== null
-        : (await options.access.execIn(presser, entry.chatId)) !== null;
+        ? tier.kind === 'exec'
+        : (await options.access.execIn(presser, entry.chatId, { fresh: true })) !== null;
     // The asker's own access was checked above; an exec answer is also theirs only while they are an exec of the chat.
-    const isAsker = presser === entry.askerId && (entry.tier === 'member' || isExec);
+    const isAsker = legacyBrief || (presser === entry.askerId && (entry.tier === 'member' || isExec));
     if (!isExec && !isAsker) return answer(toast.detailsNotYours);
     if (entry.sent.has(parsed.part)) return answer();
     entry.sent.add(parsed.part);
@@ -117,6 +139,7 @@ export function detailsComposer(options: DetailsHandlerOptions): Composer<BotCon
       try {
         const sentId = await sendDetailsPart(ctx.api, options.logger, parsed.id, entry.parts, parsed.part, entry.chatId, entry.threadId, message.message_id);
         if (entry.chatId < 0) options.answers?.add(entry.chatId, sentId);
+        if (parsed.part + 1 < entry.parts.length) entry.moreMessages.set(parsed.part + 1, sentId);
       } catch (error) {
         entry.sent.delete(parsed.part);
         logError(options.logger, error, 'details_failed');

@@ -81,5 +81,7 @@ export function budgetSummary(): string {
  */
 export function summaryMessage(label: string, count: number, unread: number, summary: string | null): string {
   const head = `<b>${escapeHtml(label)} inbox</b> · ${count} new${unread > 0 ? ` · ${unread} could not be read` : ''}`;
-  return summary === null ? head : `${head}\n\n${toTelegramHtml(summary)}`;
+  if (summary === null) return head;
+  const body = toTelegramHtml(summary);
+  return body.length === 0 ? head : `${head}\n\n${body}`;
 }

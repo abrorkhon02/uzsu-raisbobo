@@ -173,7 +173,7 @@ describe('a confirmation card that Telegram refuses as HTML', () => {
 describe('the private command menus', () => {
   it('lists the member menu for every private chat and the exec menu in each exec chat', async () => {
     const h = await createHarness();
-    const written = await syncPrivateMenus(h.app.bot.api, createLogger('silent'), { exec: [TG.amina.id, TG.bek.id], brief: [TG.amina.id] });
+    const written = await syncPrivateMenus(h.app.bot.api, createLogger('silent'), { exec: [TG.amina.id, TG.bek.id], brief: [TG.amina.id], reminders: true });
 
     expect(written).toBe(true);
     expect(h.tg.commands.all_private_chats).toEqual([{ command: 'start', description: 'Meet RaisBobo' }]);
@@ -186,15 +186,19 @@ describe('the private command menus', () => {
       { command: 'tasks', description: 'Your open tasks' },
       { command: 'help', description: 'What I can do' },
     ]);
-    expect(await syncPrivateMenus(h.app.bot.api, createLogger('silent'), { exec: [TG.amina.id, TG.bek.id], brief: [TG.amina.id] })).toBe(false);
+    expect(await syncPrivateMenus(h.app.bot.api, createLogger('silent'), { exec: [TG.amina.id, TG.bek.id], brief: [TG.amina.id], reminders: true })).toBe(false);
     expect(memberMenu).toHaveLength(1);
-    expect(execMenu(false)).toHaveLength(4);
+    expect(execMenu(false, true)).toHaveLength(4);
+  });
+
+  it('leaves /tasks out of the exec menu when reminders are not configured', () => {
+    expect(execMenu(true, false).map((c) => c.command)).toEqual(['start', 'deep', 'brief', 'help']);
   });
 
   it('logs an exec chat it cannot set and goes on with the rest', async () => {
     const h = await createHarness();
     h.tg.failNext('setMyCommands', 400, 'Bad Request: chat not found');
-    await syncPrivateMenus(h.app.bot.api, h.logger, { exec: [TG.amina.id, TG.bek.id], brief: [] });
+    await syncPrivateMenus(h.app.bot.api, h.logger, { exec: [TG.amina.id, TG.bek.id], brief: [], reminders: true });
     expect(h.logs.join('')).toContain('command_menu_failed');
     expect(Object.keys(h.tg.commands).sort()).toEqual([`chat:${TG.amina.id}`, `chat:${TG.bek.id}`].sort());
   });

@@ -420,7 +420,7 @@ export class Assistant {
       if (!(await turn.stillServed())) return null;
       const outcome = await this.options.tools.run(call.name, call.input, turn.context);
       if (outcome.proposed) proposals.push(outcome.proposed);
-      if (!outcome.isError) sources.note(call.name, outcome.content);
+      if (!outcome.isError) sources.note(call.name, outcome.content, call.input);
       // A tool name is model output; only names of real tools reach the log.
       const tool = isToolName(call.name) ? call.name : 'unknown_tool';
       this.options.logger.debug({ event: 'tool_call', tool, isError: outcome.isError }, 'tool call');

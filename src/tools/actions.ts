@@ -68,10 +68,11 @@ function shown(text: string, max: number = MAX_NAME_ON_CARD): string {
   return truncate(singleLine(text), max);
 }
 
-/** A date as "18 Dec"; the text itself when it is not a calendar date. */
-function dayLabel(date: string): string {
+/** A date as "18 Dec", with the year ("18 Dec 2027") when it is not `today`'s year; the text itself when it is not a calendar date. */
+function dayLabel(date: string, today?: string): string {
   try {
-    return formatDayMonth(date);
+    const label = formatDayMonth(date);
+    return today !== undefined && date.slice(0, 4) !== today.slice(0, 4) ? `${label} ${date.slice(0, 4)}` : label;
   } catch {
     return singleLine(date);
   }
@@ -99,11 +100,11 @@ function quote(text: string): string {
   return `<blockquote>${escapeHtml(textBlock(text))}</blockquote>`;
 }
 
-function cardParts(payload: ActionPayload): CardParts {
+function cardParts(payload: ActionPayload, today?: string): CardParts {
   switch (payload.kind) {
     case 'set_due_date':
       return {
-        header: payload.dueDate === null ? 'Remove due date' : `Move due date to ${dayLabel(payload.dueDate)}`,
+        header: payload.dueDate === null ? 'Remove due date' : `Move due date to ${dayLabel(payload.dueDate, today)}`,
         issue: issueLine(payload),
         detail: null,
         block: null,
@@ -127,7 +128,7 @@ function cardParts(payload: ActionPayload): CardParts {
       };
     }
     case 'create_issue': {
-      const facts = [payload.assigneeName === null ? null : shown(payload.assigneeName), payload.dueDate === null ? null : `due ${dayLabel(payload.dueDate)}`].filter(
+      const facts = [payload.assigneeName === null ? null : shown(payload.assigneeName), payload.dueDate === null ? null : `due ${dayLabel(payload.dueDate, today)}`].filter(
         (fact): fact is string => fact !== null,
       );
       return {
@@ -152,10 +153,11 @@ export interface CreatedIssue {
  * The whole card as Telegram HTML for a state: the change as a bold header,
  * the issue, the person's own text in a quote, and the status when the card
  * has ended. Every value is escaped; `created` turns a new issue's title into
- * a link to its page.
+ * a link to its page. `today` is the current date in the bot's time zone; a
+ * due date in another year shows its year.
  */
-export function cardText(payload: ActionPayload, state: CardState, created?: CreatedIssue): string {
-  const parts = cardParts(payload);
+export function cardText(payload: ActionPayload, state: CardState, created?: CreatedIssue, today?: string): string {
+  const parts = cardParts(payload, today);
   const issue = payload.kind === 'create_issue' && created ? issueLine({ identifier: created.identifier, title: payload.title, url: created.url }) : parts.issue;
   const status = state === 'done' && payload.kind === 'create_issue' ? cardStatus.created : cardStatus[state];
   const body = [issue, ...(parts.detail === null ? [] : [parts.detail]), ...(parts.block === null ? [] : [parts.block])].join('\n');

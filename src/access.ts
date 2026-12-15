@@ -87,8 +87,8 @@ export class Access {
   }
 
   /** The person when `execStatusIn` allows them in this chat, otherwise null; a failed lookup denies. */
-  async execIn(userId: number, chatId: number): Promise<Person | null> {
-    if ((await this.execStatusIn(userId, chatId)) !== 'allowed') return null;
+  async execIn(userId: number, chatId: number, options: { fresh?: boolean } = {}): Promise<Person | null> {
+    if ((await this.execStatusIn(userId, chatId, options)) !== 'allowed') return null;
     return this.execPerson(userId) ?? null;
   }
 
@@ -108,9 +108,9 @@ export class Access {
    * members group or a chat the register does not know, otherwise the answer
    * of `status`, where `unknown` is a failed lookup.
    */
-  async execStatusIn(userId: number, chatId: number): Promise<AccessStatus> {
+  async execStatusIn(userId: number, chatId: number, options: { fresh?: boolean } = {}): Promise<AccessStatus> {
     if (chatId <= 0 && this.group(chatId)?.kind !== 'exec') return 'denied';
-    return this.status(userId);
+    return this.status(userId, options);
   }
 
   /**
@@ -118,12 +118,18 @@ export class Access {
    * while the member tier is off. An exec whose exec-group lookup did not
    * allow may still be a member through a members group.
    */
-  async tier(userId: number): Promise<Tier> {
+  async tier(userId: number, options: { fresh?: boolean } = {}): Promise<Tier> {
+    const fresh = options.fresh === true;
     const person = this.execPerson(userId);
-    if (person && (await this.membershipStatus(this.execGroups, userId)) === 'allowed') return { kind: 'exec', person };
+    if (person && (await this.membershipStatus(this.execGroups, userId, fresh)) === 'allowed') return { kind: 'exec', person };
     if (this.options.register.members === null) return { kind: 'none' };
     const groups = person ? this.memberGroups : this.options.register.groups;
-    return (await this.membershipStatus(groups, userId)) === 'allowed' ? { kind: 'member' } : { kind: 'none' };
+    return (await this.membershipStatus(groups, userId, fresh)) === 'allowed' ? { kind: 'member' } : { kind: 'none' };
+  }
+
+  /** Whether the user is in this chat right now; `fresh` asks Telegram again past the cache. */
+  async inGroup(userId: number, chatId: number, options: { fresh?: boolean } = {}): Promise<boolean> {
+    return (await this.memberOf(chatId, userId, options.fresh === true)) === 'allowed';
   }
 
   private execPerson(userId: number): Person | undefined {

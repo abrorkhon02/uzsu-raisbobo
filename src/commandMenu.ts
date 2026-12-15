@@ -5,13 +5,13 @@ import { syncMenu, type Menu } from './reminders/profile';
 /** The menu of a private chat with a member: /start only. */
 export const memberMenu: Menu = [{ command: 'start', description: 'Meet RaisBobo' }];
 
-/** The menu of a private chat with an exec; /brief is listed for the brief recipients only. */
-export function execMenu(withBrief: boolean): Menu {
+/** The menu of a private chat with an exec; /brief is listed for the brief recipients only, /tasks only when reminders are configured. */
+export function execMenu(withBrief: boolean, withTasks: boolean): Menu {
   return [
     { command: 'start', description: 'Meet RaisBobo' },
     { command: 'deep', description: 'Think harder, slower' },
     ...(withBrief ? [{ command: 'brief', description: 'Morning brief now' }] : []),
-    { command: 'tasks', description: 'Your open tasks' },
+    ...(withTasks ? [{ command: 'tasks', description: 'Your open tasks' }] : []),
     { command: 'help', description: 'What I can do' },
   ];
 }
@@ -25,7 +25,7 @@ export function execMenu(withBrief: boolean): Menu {
 export async function syncPrivateMenus(
   api: Pick<Api, 'getMyCommands' | 'setMyCommands'>,
   logger: Logger,
-  people: { exec: readonly number[]; brief: readonly number[] },
+  people: { exec: readonly number[]; brief: readonly number[]; reminders: boolean },
 ): Promise<boolean> {
   let written = false;
   try {
@@ -35,7 +35,7 @@ export async function syncPrivateMenus(
   }
   for (const id of people.exec) {
     try {
-      if (await syncMenu(api, { type: 'chat', chat_id: id }, execMenu(people.brief.includes(id)))) written = true;
+      if (await syncMenu(api, { type: 'chat', chat_id: id }, execMenu(people.brief.includes(id), people.reminders))) written = true;
     } catch (error) {
       logError(logger, error, 'command_menu_failed');
     }

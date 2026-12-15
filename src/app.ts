@@ -260,7 +260,8 @@ export function createApp(options: AppOptions): App {
   const details = new DetailsStore();
   bot.use(groupGuard(logger, register.groups.map((group) => group.chatId), doorOptions ? { memberChatId: doorOptions.memberChatId, wrongDoor } : undefined));
   // Details and More come before the door, which answers every other press in the member chat as stale.
-  bot.use(detailsComposer({ access, details, logger, lock, clock, answers }));
+  const memberVisible = options.knowledgeIndex ? (pageId: string): boolean => options.knowledgeIndex!.memberVisibleId(pageId) : undefined;
+  bot.use(detailsComposer({ access, details, logger, lock, clock, answers, ...(memberVisible ? { memberVisible } : {}) }));
   if (doorOptions && doorService) {
     // When the member chat is also a registered members group, addressed text there reaches member Q&A.
     const memberQuestions = register.on && register.groups.find((group) => group.chatId === doorOptions.memberChatId)?.kind === 'members';
@@ -284,6 +285,7 @@ export function createApp(options: AppOptions): App {
       clock,
       answers,
       details,
+      ...(memberVisible ? { memberVisible } : {}),
     }),
   );
 

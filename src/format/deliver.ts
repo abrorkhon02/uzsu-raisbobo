@@ -5,6 +5,7 @@ import { placementOptions, type Placement } from '../services/actions';
 import { parseAnswer, sourcesLine, type AnswerSource, type AnswerTier } from './answer';
 import { detailsData, moreData, type DetailsStore } from './detailsStore';
 import { htmlToPlain, toPlainText, toTelegramHtml } from './html';
+import { splitMessage, truncate, TELEGRAM_MAX_TEXT } from '../text';
 import { splitHtml } from './split';
 
 type SendApi = Pick<Api, 'sendMessage'>;
@@ -31,8 +32,22 @@ export async function sendHtmlPart(
   } catch (error) {
     if (!rejectedHtml(error)) throw error;
     logger.warn({ event: 'answer_html_rejected' }, 'telegram rejected the answer markup, sent as plain text');
-    const sent = await api.sendMessage(chatId, plain, { ...options, link_preview_options: { is_disabled: true } });
-    return sent.message_id;
+    // The plain text can be longer than the HTML (links become "title (url)"), so it may need several messages.
+    const pieces = splitMessage(plain);
+    if (pieces.length === 0) pieces.push(plain);
+    const { reply_markup: keyboard, reply_parameters: replyTo, ...rest } = options;
+    let lastId = 0;
+    for (const [index, piece] of pieces.entries()) {
+      const last = index === pieces.length - 1;
+      const sent = await api.sendMessage(chatId, piece, {
+        ...rest,
+        ...(index === 0 && replyTo !== undefined ? { reply_parameters: replyTo } : {}),
+        ...(last && keyboard !== undefined ? { reply_markup: keyboard } : {}),
+        link_preview_options: { is_disabled: true },
+      });
+      lastId = sent.message_id;
+    }
+    return lastId;
   }
 }
 
@@ -54,7 +69,7 @@ export async function editHtmlMessage(
   } catch (error) {
     if (!rejectedHtml(error)) throw error;
     logger.warn({ event: 'answer_html_rejected' }, 'telegram rejected the answer markup, sent as plain text');
-    await api.editMessageText(chatId, messageId, plain, { link_preview_options: { is_disabled: true } });
+    await api.editMessageText(chatId, messageId, truncate(plain, TELEGRAM_MAX_TEXT), { link_preview_options: { is_disabled: true } });
   }
 }
 
@@ -68,6 +83,8 @@ export interface DeliverOptions {
   askerId: number;
   store: DetailsStore;
   now: () => number;
+  /** For member answers: whether a Notion page may still be read by members; sources it refuses are dropped. */
+  memberVisible?: (pageId: string) => boolean;
   /** Called with the id of every message sent. */
   sent?: (messageId: number) => void;
 }
@@ -80,14 +97,21 @@ export interface DeliverOptions {
 export async function deliverAnswer(options: DeliverOptions, text: string, sources: readonly AnswerSource[]): Promise<void> {
   const { api, logger, placement, allowed, tier, askerId, store } = options;
   const { summary, details } = parseAnswer(text, tier);
-  const line = sourcesLine(sources);
+  // A member answer shows, and keeps for Details, only pages members can still read.
+  const readable = (list: readonly AnswerSource[]): AnswerSource[] =>
+    tier === 'member' && options.memberVisible
+      ? list.filter((source) => source.pageId === undefined || options.memberVisible!(source.pageId))
+      : [...list];
+  const shown = readable(sources);
+  const line = sourcesLine(shown);
+  const pageIds = tier === 'member' ? shown.flatMap((source) => (source.pageId === undefined ? [] : [source.pageId])) : [];
   const summaryHtml = [toTelegramHtml(summary), line].filter((piece) => piece.length > 0).join('\n\n');
   const parts = splitHtml(summaryHtml);
   const detailParts = details === null ? [] : splitHtml(toTelegramHtml(details));
   const id =
     detailParts.length === 0
       ? null
-      : store.add({ chatId: placement.chatId, ...(placement.threadId === undefined ? {} : { threadId: placement.threadId }), askerId, tier, parts: detailParts }, options.now());
+      : store.add({ chatId: placement.chatId, ...(placement.threadId === undefined ? {} : { threadId: placement.threadId }), askerId, tier, parts: detailParts, ...(pageIds.length > 0 ? { pageIds } : {}) }, options.now());
   try {
     for (const [index, part] of parts.entries()) {
       if (!(await allowed())) {
@@ -95,16 +119,24 @@ export async function deliverAnswer(options: DeliverOptions, text: string, sourc
         return;
       }
       const last = index === parts.length - 1;
+      // Just before the line goes out, a page that closed meanwhile is dropped from it.
+      let body = part;
+      let current = shown;
+      if (last && line.length > 0 && tier === 'member') {
+        current = readable(shown);
+        const fresh = sourcesLine(current);
+        if (fresh !== line && part.endsWith(line)) body = fresh.length === 0 ? part.slice(0, -line.length).trimEnd() : `${part.slice(0, -line.length)}${fresh}`;
+      }
       const messageId = await sendHtmlPart(
         api,
         logger,
         placement.chatId,
-        part,
+        body,
         {
           ...placementOptions(index === 0 ? placement : { ...placement, replyTo: undefined }),
           ...(last && id !== null ? { reply_markup: new InlineKeyboard().text(DETAILS_BUTTON, detailsData(id)) } : {}),
         },
-        index === 0 && parts.length === 1 ? plainOf(summary, sources) : undefined,
+        index === 0 && parts.length === 1 ? plainOf(summary, current) : undefined,
       );
       options.sent?.(messageId);
       if (last && id !== null) {
