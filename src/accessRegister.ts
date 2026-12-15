@@ -154,45 +154,55 @@ export function parseAccessRegister(json: string, options: AccessRegisterOptions
   if (!result.success) return fail(describeIssues(result.error));
   const data = result.data;
 
+  // Every problem of the register is collected, so one start attempt names them all.
+  const problems: string[] = [];
+  const problem = (message: string): void => {
+    problems.push(message);
+  };
+
   const keys = new Set<string>();
   const chats = new Set<number>();
   data.groups.forEach((group, index) => {
-    if (keys.has(group.key)) fail(`groups.${index}: ${DUPLICATE_KEY_RULE}`);
-    if (chats.has(group.chatId)) fail(`groups.${index}: ${DUPLICATE_CHAT_RULE}`);
+    if (keys.has(group.key)) problem(`groups.${index}: ${DUPLICATE_KEY_RULE}`);
+    if (chats.has(group.chatId)) problem(`groups.${index}: ${DUPLICATE_CHAT_RULE}`);
     keys.add(group.key);
     chats.add(group.chatId);
   });
-  if (!data.groups.some((group) => group.kind === 'exec')) fail(`groups: ${EXEC_GROUP_RULE}`);
+  if (!data.groups.some((group) => group.kind === 'exec')) problem(`groups: ${EXEC_GROUP_RULE}`);
   const superheroes = data.groups.find((group) => group.chatId === options.groupChatId);
-  if (!superheroes || superheroes.kind !== 'exec' || superheroes.country !== 'DE') fail(`groups: ${SUPERHEROES_RULE}`);
+  if (!superheroes || superheroes.kind !== 'exec' || superheroes.country !== 'DE') problem(`groups: ${SUPERHEROES_RULE}`);
 
-  if (hasDuplicates(data.exec)) fail(`exec: ${DUPLICATE_ID_RULE}`);
-  if (!data.exec.every((id) => options.people.byTelegramId(id) !== undefined)) fail(`exec: ${EXEC_PERSON_RULE}`);
+  if (hasDuplicates(data.exec)) problem(`exec: ${DUPLICATE_ID_RULE}`);
+  if (!data.exec.every((id) => options.people.byTelegramId(id) !== undefined)) problem(`exec: ${EXEC_PERSON_RULE}`);
   const exec = new Set(data.exec);
 
-  if (hasDuplicates(data.brief)) fail(`brief: ${DUPLICATE_ID_RULE}`);
-  if (!data.brief.every((id) => exec.has(id))) fail(`brief: every recipient ${MUST_BE_EXEC_RULE}`);
+  if (hasDuplicates(data.brief)) problem(`brief: ${DUPLICATE_ID_RULE}`);
+  if (!data.brief.every((id) => exec.has(id))) problem(`brief: every recipient ${MUST_BE_EXEC_RULE}`);
 
   const mail = new Map<string, readonly number[]>();
   for (const [label, readers] of Object.entries(data.mail)) {
-    if (hasDuplicates(readers)) fail(`mail.${label}: ${DUPLICATE_ID_RULE}`);
-    if (!readers.every((id) => exec.has(id))) fail(`mail.${label}: every reader ${MUST_BE_EXEC_RULE}`);
+    if (hasDuplicates(readers)) problem(`mail.${label}: ${DUPLICATE_ID_RULE}`);
+    if (!readers.every((id) => exec.has(id))) problem(`mail.${label}: every reader ${MUST_BE_EXEC_RULE}`);
     mail.set(label, [...readers]);
   }
 
   let alerts: AlertTarget | undefined;
   if (data.alerts) {
     const target = data.groups.find((group) => group.key === data.alerts!.chatKey);
-    if (!target || target.kind !== 'exec') fail(`alerts: ${ALERTS_GROUP_RULE}`);
-    alerts = {
-      chatKey: target!.key,
-      chatId: target!.chatId,
-      ...(data.alerts.topicId === undefined ? {} : { topicId: data.alerts.topicId }),
-    };
+    if (!target || target.kind !== 'exec') {
+      problem(`alerts: ${ALERTS_GROUP_RULE}`);
+    } else {
+      alerts = {
+        chatKey: target.key,
+        chatId: target.chatId,
+        ...(data.alerts.topicId === undefined ? {} : { topicId: data.alerts.topicId }),
+      };
+    }
   }
 
-  if (data.owner !== undefined && !exec.has(data.owner)) fail(`owner: ${MUST_BE_EXEC_RULE}`);
-  if (options.briefTelegramId !== undefined) fail(BRIEF_ENV_RULE);
+  if (data.owner !== undefined && !exec.has(data.owner)) problem(`owner: ${MUST_BE_EXEC_RULE}`);
+  if (options.briefTelegramId !== undefined) problem(BRIEF_ENV_RULE);
+  if (problems.length > 0) fail(problems.join('; '));
 
   return {
     on: true,

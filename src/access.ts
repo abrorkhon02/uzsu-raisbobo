@@ -52,6 +52,24 @@ export class Access {
     this.memberGroups = options.register.groups.filter((group) => group.kind === 'members');
   }
 
+  /** Membership answers held in memory, expired ones included until the next sweep. */
+  get cacheSize(): number {
+    return this.cache.size;
+  }
+
+  /** Drops every membership answer past its expiry; returns how many. The app's sweep calls it. */
+  evictExpired(): number {
+    const now = this.options.clock().getTime();
+    let evicted = 0;
+    for (const [key, answer] of this.cache) {
+      if (answer.until <= now) {
+        this.cache.delete(key);
+        evicted += 1;
+      }
+    }
+    return evicted;
+  }
+
   get register(): AccessRegister {
     return this.options.register;
   }

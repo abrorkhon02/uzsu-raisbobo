@@ -284,6 +284,7 @@ export function createApp(options: AppOptions): App {
       // Memory is freed first, so a store outage cannot keep idle conversations alive.
       const evicted = assistant.evictIdle();
       if (evicted > 0) logger.info({ event: 'conversations_evicted', count: evicted }, 'idle conversations dropped');
+      access.evictExpired();
       // The action, door and member-usage sweeps are independent: one failing does not skip the others.
       // Member usage keeps today and yesterday; older days are deleted.
       const outcomes = await Promise.allSettled([

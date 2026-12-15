@@ -100,6 +100,22 @@ describe('the access register file', () => {
     expect(() => parse({ ...VALID, exec: [7001, 9999] })).not.toThrow(/9999/);
   });
 
+  it('names every problem of one register in one error', () => {
+    const value = { ...VALID, brief: [7003], mail: { IT: [7003] }, owner: 7003, alerts: { chatKey: 'de-members' } };
+    let message = '';
+    try {
+      parse(value);
+    } catch (error) {
+      message = (error as Error).message;
+    }
+    expect(message.split('; ')).toEqual([
+      'config/access.json: brief: every recipient must be an exec',
+      'mail.IT: every reader must be an exec',
+      'alerts: chatKey must name an exec group',
+      'owner: must be an exec',
+    ]);
+  });
+
   it('stops the start while BRIEF_TELEGRAM_ID is still set', () => {
     expect(() => parse(VALID, 7001)).toThrow(/BRIEF_TELEGRAM_ID must be unset while config\/access\.json exists/);
   });

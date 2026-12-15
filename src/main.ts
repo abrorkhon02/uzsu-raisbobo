@@ -1,5 +1,4 @@
 import { PrismaClient } from '@prisma/client';
-import { fallbackRegister, loadAccessRegister } from './accessRegister';
 import { allowedUpdates, createApp } from './app';
 import { createBriefBuilder } from './brief/build';
 import { BRIEF_INTERVAL_MS, runBriefTick } from './brief/schedule';
@@ -13,7 +12,7 @@ import { WorkspaceLinearClient } from './linear/workspaces';
 import { createLogger, logError } from './logger';
 import type { MailAccess, MailChat } from './mail/access';
 import { ImapMailClient } from './mail/client';
-import { loadMailboxes, mailboxPassword, MAILBOXES_PATH, type Mailbox } from './mail/config';
+import { mailboxPassword, type Mailbox } from './mail/config';
 import type { MailClient } from './mail/types';
 import { MAIL_WATCH_INTERVAL_MS, runMailWatchTick } from './mail/watch';
 import { APPLICATION_ALERT_INTERVAL_MS, runApplicationAlertsTick } from './applications/alerts';
@@ -22,7 +21,7 @@ import { loadApplicationRoutes } from './applications/routes';
 import { anthropicModelClient } from './model/client';
 import { HttpNotionClient } from './notion/http';
 import { KNOWLEDGE_SYNC_INTERVAL_MS, runKnowledgeStartup, runKnowledgeTick } from './notion/sync';
-import { loadKnowledge, loadMemberKnowledge, loadPeople } from './people';
+import { loadRuntimeConfig } from './runtimeConfig';
 import { scheduleEvery } from './scheduler';
 import { loadDepartments } from './reminders/departments';
 import { PrismaStore } from './store/prismaStore';
@@ -37,30 +36,7 @@ const SWEEP_MS = 60 * 1000;
 
 async function main(): Promise<void> {
   const env = parseEnv(process.env);
-  const people = loadPeople();
-  const knowledge = loadKnowledge();
-  const memberKnowledge = loadMemberKnowledge();
-  // A missing access register keeps people.json plus Superheroes; an invalid one stops the start.
-  const accessRegister = loadAccessRegister({
-    people,
-    groupChatId: env.GROUP_CHAT_ID,
-    ...(env.BRIEF_TELEGRAM_ID === undefined ? {} : { briefTelegramId: env.BRIEF_TELEGRAM_ID }),
-  });
-  // A missing mailboxes file turns mail off; a malformed one stops the start.
-  // With the register, the readers come from it.
-  const mailboxes = loadMailboxes(MAILBOXES_PATH, {
-    people,
-    env: process.env,
-    ...(accessRegister === null ? {} : { registerReaders: accessRegister.mail }),
-  });
-  const register =
-    accessRegister ??
-    fallbackRegister({
-      people,
-      groupChatId: env.GROUP_CHAT_ID,
-      ...(env.BRIEF_TELEGRAM_ID === undefined ? {} : { briefTelegramId: env.BRIEF_TELEGRAM_ID }),
-      mailboxes,
-    });
+  const { people, knowledge, memberKnowledge, accessRegister, register, mailboxes } = loadRuntimeConfig(env, process.env);
   const logger = createLogger(env.LOG_LEVEL);
   // A missing routes file turns application alerts off; a malformed one stops the start.
   // With the register, every team lead must be an exec.

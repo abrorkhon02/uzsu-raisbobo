@@ -138,3 +138,15 @@ describe('other chats', () => {
     expect(h.tg.calls).toEqual([]);
   });
 });
+
+describe('the membership cache', () => {
+  it('is cleared of expired answers by the sweep', async () => {
+    h.model.script(text('Salom.'));
+    await h.send(privateText(TG.amina, 'salom'));
+    expect(h.app.access.cacheSize).toBeGreaterThan(0);
+
+    await h.advance(2 * MINUTE);
+
+    expect(h.app.access.cacheSize).toBe(0);
+  });
+});
