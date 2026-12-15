@@ -3,9 +3,10 @@ import type { KnowledgePage } from '../store/types';
 // In-memory BM25 index over the synced Notion pages. It is rebuilt from the
 // pages table at startup and after every sync, so a search never reads the
 // database and never reaches Notion. The index is the one owner of what
-// members may read: a page is member-visible only when its stored row carries
-// a web link and no successful listing since the process started has shown
-// it unpublished or left it out.
+// members may read: a page is member-visible only when the latest successful
+// Notion listing shows it published with a web link and the indexed stored row
+// carries exactly that link. Before the first listing of the process no page
+// is member-visible. The exec scope holds every indexed page.
 
 /**
  * Which pages a reader may see: `all` for execs, `public` for members, who
@@ -103,13 +104,15 @@ export class KnowledgeIndex {
   private documents: Document[] = [];
   private corpora: Record<KnowledgeScope, Corpus> = { all: EMPTY_CORPUS, public: EMPTY_CORPUS };
   /**
-   * Pages a successful listing showed unpublished or left out. They stay
-   * hidden from members across every load, whatever link the table still
-   * holds, until a later listing shows them published again.
+   * The web link of every page of the latest successful listing, null for a
+   * page it shows unpublished. Empty until the first listing, so a page it
+   * leaves out, or any page before it, is hidden from members.
    */
-  private readonly revoked = new Set<string>();
+  private listed: ReadonlyMap<string, string | null> = new Map();
+  /** Whether any listing was applied in this process, an empty one included. */
+  private hasListing = false;
 
-  /** Replaces the whole index with these pages. */
+  /** Replaces the indexed pages with these rows; the listing stays. */
   load(pages: readonly KnowledgePage[]): void {
     this.documents = pages.map((page) => {
       const terms = new Map<string, number>();
@@ -122,21 +125,40 @@ export class KnowledgeIndex {
     this.rebuild();
   }
 
-  /**
-   * Applies a successful listing: a page it shows published is no longer
-   * revoked; a page it shows unpublished, and a stored page it leaves out,
-   * are revoked. Takes effect for members at once, before any write.
-   */
-  applyListing(listed: readonly ListedPublication[], storedIds: Iterable<string>): void {
-    const published = new Set(listed.filter((page) => page.publicUrl !== null).map((page) => page.id));
-    for (const id of published) this.revoked.delete(id);
-    for (const page of listed) if (page.publicUrl === null) this.revoked.add(page.id);
-    for (const id of storedIds) if (!published.has(id)) this.revoked.add(id);
+  /** Replaces the listing with this one; takes effect for members at once. */
+  applyListing(listed: readonly ListedPublication[]): void {
+    this.listed = new Map(listed.map((page) => [page.id, page.publicUrl]));
+    this.hasListing = true;
     this.rebuild();
   }
 
+  /**
+   * Applies this listing only while no listing was applied yet, so a startup
+   * listing that returns after a sync's newer one never replaces it. Returns
+   * whether it was applied.
+   */
+  applyFirstListing(listed: readonly ListedPublication[]): boolean {
+    if (this.hasListing) return false;
+    this.applyListing(listed);
+    return true;
+  }
+
+  /** Drops these pages from the listing, so members stop seeing them at once, whatever rows stay indexed. */
+  forget(ids: readonly string[]): void {
+    const listed = new Map(this.listed);
+    for (const id of ids) listed.delete(id);
+    this.listed = listed;
+    this.rebuild();
+  }
+
+  /** Member-visible: the listing shows a web link and the stored row carries exactly it. */
+  private memberVisible(page: KnowledgePage): boolean {
+    const listedUrl = this.listed.get(page.id);
+    return typeof listedUrl === 'string' && page.publicUrl === listedUrl;
+  }
+
   private rebuild(): void {
-    const visible = this.documents.filter((doc) => doc.page.publicUrl !== null && !this.revoked.has(doc.page.id));
+    const visible = this.documents.filter((doc) => this.memberVisible(doc.page));
     this.corpora = { all: corpusOf(this.documents), public: corpusOf(visible) };
   }
 

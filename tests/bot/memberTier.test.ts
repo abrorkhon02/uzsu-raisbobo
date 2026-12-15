@@ -109,9 +109,11 @@ describe('member knowledge: published pages only', () => {
     knowledgePage({ id: 'page-open', title: 'Hall booking', text: 'The hall is booked by the events team.', publicUrl: 'https://uzsu.notion.site/page-open' }),
     knowledgePage({ id: 'page-closed', title: 'Hall budget', text: 'The hall costs 900 EUR from the board budget.' }),
   ];
+  /** The pages loaded and a listing that shows exactly the stored links. */
   const indexed = (): KnowledgeIndex => {
     const built = new KnowledgeIndex();
     built.load(PAGES);
+    built.applyListing(PAGES.map((page) => ({ id: page.id, publicUrl: page.publicUrl })));
     return built;
   };
   const lastResults = (h: Harness) => h.model.toolResults(h.model.requests.length - 1).map((block) => ({ content: JSON.parse(block.content as string) as unknown, isError: block.is_error === true }));
@@ -157,6 +159,56 @@ describe('member knowledge: published pages only', () => {
     expect(lastResults(h)).toEqual([
       { content: { title: 'Hall budget', url: 'https://www.notion.so/page-closed', text: PAGES[1]!.text, truncated: false }, isError: false },
       { content: { title: 'Hall booking', url: 'https://www.notion.so/page-open', text: PAGES[0]!.text, truncated: false }, isError: false },
+    ]);
+  });
+
+  /** Every member path of the runner: a search for the hall, then a read of each page id. */
+  async function memberReads(h: Harness) {
+    h.model.script(tool('search_knowledge', { query: 'hall' }), text('Searched.'));
+    await h.send(privateText(TG.member, 'what about the hall?'));
+    const search = lastResults(h);
+    h.model.script(
+      tools({ name: 'get_knowledge_page', input: { id: 'page-open' } }, { name: 'get_knowledge_page', input: { id: 'page-closed' } }),
+      text('Read.'),
+    );
+    await h.send(privateText(TG.member, 'show me the pages'));
+    return { search, reads: lastResults(h) };
+  }
+  const NOT_FOUND = { content: { error: 'no knowledge page with that id; call search_knowledge to find pages' }, isError: true };
+
+  it('gives a member no page, by search or by id, before the first listing, while an exec reads them all', async () => {
+    const built = new KnowledgeIndex();
+    built.load(PAGES);
+    const h = await memberHarness({}, { notion: true, knowledgeIndex: built });
+
+    expect(await memberReads(h)).toEqual({ search: [{ content: { results: [] }, isError: false }], reads: [NOT_FOUND, NOT_FOUND] });
+
+    h.model.script(tool('search_knowledge', { query: 'hall' }), text('Two pages.'));
+    await h.send(privateText(TG.amina, 'what about the hall?'));
+    const exec = lastResults(h)[0]!.content as { results: { id: string }[] };
+    expect(exec.results.map((hit) => hit.id).sort()).toEqual(['page-closed', 'page-open']);
+  });
+
+  it('hides a page from a member, by search and by id, while the listing carries a link the stored row does not', async () => {
+    const built = new KnowledgeIndex();
+    built.load(PAGES);
+    built.applyListing([
+      { id: 'page-open', publicUrl: 'https://uzsu.notion.site/page-open-moved' },
+      { id: 'page-closed', publicUrl: null },
+    ]);
+    // Four member messages: the daily cap is raised above them.
+    const h = await memberHarness({ members: { dailyRequests: 10, maxAnswerTokens: 400 } }, { notion: true, knowledgeIndex: built });
+
+    expect(await memberReads(h)).toEqual({ search: [{ content: { results: [] }, isError: false }], reads: [NOT_FOUND, NOT_FOUND] });
+
+    built.load([{ ...PAGES[0]!, publicUrl: 'https://uzsu.notion.site/page-open-moved' }, PAGES[1]!]);
+    const { search, reads } = await memberReads(h);
+    expect(search).toEqual([
+      { content: { results: [{ id: 'page-open', title: 'Hall booking', url: 'https://uzsu.notion.site/page-open-moved', excerpt: PAGES[0]!.text }] }, isError: false },
+    ]);
+    expect(reads).toEqual([
+      { content: { title: 'Hall booking', url: 'https://uzsu.notion.site/page-open-moved', text: PAGES[0]!.text, truncated: false }, isError: false },
+      NOT_FOUND,
     ]);
   });
 

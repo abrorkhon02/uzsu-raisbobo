@@ -220,7 +220,9 @@ async function main(): Promise<void> {
   if (notion !== null) {
     // The index comes from the table. An empty table is filled by one sync in
     // the background, which reloads the index itself, so a slow first sync
-    // never delays the bot.
+    // never delays the bot. Over a filled table one Notion listing in the
+    // background makes the published pages member-visible again; until it
+    // returns, members see none.
     knowledgeIndex.load(await store.listKnowledgePages());
     runKnowledgeStartup({ store, notion, clock: systemClock, logger, index: knowledgeIndex }).catch((error: unknown) =>
       logError(logger, error, 'knowledge_startup_failed'),

@@ -3,9 +3,9 @@ import { describe, expect, it } from 'vitest';
 import { KnowledgeIndex } from '../../src/knowledge/index';
 import { createLogger } from '../../src/logger';
 import { runKnowledgeStartup, runKnowledgeTick, syncKnowledge } from '../../src/notion/sync';
-import { NotionError } from '../../src/notion/types';
+import { NotionError, type NotionPageSummary } from '../../src/notion/types';
 import type { KnowledgePage } from '../../src/store/types';
-import { FakeNotion, notionPage, publicLink } from '../helpers/fakeNotion';
+import { FakeNotion, knowledgePage, notionPage, publicLink } from '../helpers/fakeNotion';
 import { MemoryStore } from '../helpers/memoryStore';
 
 // Berlin is UTC+1 in November: 03:00 Berlin is 02:00Z.
@@ -141,48 +141,226 @@ describe('syncKnowledge', () => {
   });
 });
 
-describe('the published flag of a page', () => {
-  it('shows a page published without an edit-time change to members after the next sync, without a re-read', async () => {
-    const { notion, index, options, state } = setup();
-    notion.pages = [notionPage('p1', '2026-11-01T10:00:00.000Z', 'Budget', false)];
-    notion.texts.set('p1', 'The budget is approved.');
-    await runKnowledgeTick({ ...options, hour: 3 });
-    expect(index.search('budget', 'all').map((hit) => hit.id)).toEqual(['p1']);
-    expect(index.search('budget', 'public')).toEqual([]);
+/** Resolves once every promise already settled has run its handlers. */
+function flush(): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, 0));
+}
 
-    notion.pages = [notionPage('p1', '2026-11-01T10:00:00.000Z', 'Budget', true)];
-    state.now = NEXT_DAY;
+function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void } {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((settle) => {
+    resolve = settle;
+  });
+  return { promise, resolve };
+}
+
+const DAY_THREE = new Date('2026-11-10T02:00:00.000Z');
+const LINK_B = 'https://uzsu.notion.site/budget-moved';
+
+/** p1 to p3 published and synced on the first day; members see all three. The clock then moves to the next day. */
+async function threePublished() {
+  const context = setup();
+  const { notion, index, options, state } = context;
+  notion.pages = [
+    notionPage('p1', '2026-11-01T10:00:00.000Z', 'Budget', true),
+    notionPage('p2', '2026-11-01T10:00:00.000Z', 'Budget plan', true),
+    notionPage('p3', '2026-11-01T10:00:00.000Z', 'Budget memo', true),
+  ];
+  notion.texts.set('p1', 'The budget is approved.');
+  notion.texts.set('p2', 'The budget plan.');
+  notion.texts.set('p3', 'The budget memo.');
+  expect(await runKnowledgeTick({ ...options, hour: 3 })).toBe(true);
+  expect(index.search('budget', 'public').map((hit) => hit.id).sort()).toEqual(['p1', 'p2', 'p3']);
+  state.now = NEXT_DAY;
+  return context;
+}
+
+/** The stored rows as [id, publicUrl], read past any replaced store method. */
+async function storedLinks(store: MemoryStore): Promise<[string, string | null][]> {
+  return (await MemoryStore.prototype.listKnowledgePages.call(store)).map((page) => [page.id, page.publicUrl]);
+}
+
+describe('V1 and V6: nothing is member-visible before the first listing', () => {
+  it('shows members no page while no listing was applied, whatever links the table holds, and execs every page', () => {
+    const index = new KnowledgeIndex();
+    index.load([
+      knowledgePage({ id: 'p1', title: 'Budget', text: 'The budget is approved.', publicUrl: publicLink('p1') }),
+      knowledgePage({ id: 'p2', title: 'Budget plan', text: 'The budget plan.', publicUrl: publicLink('p2') }),
+    ]);
+
+    expect(index.search('budget', 'public')).toEqual([]);
+    expect(index.page('p1', 'public')).toBeNull();
+    expect(index.search('budget', 'all').map((hit) => hit.id).sort()).toEqual(['p1', 'p2']);
+  });
+
+  it('shows members nothing after a restart, also a page whose clearing write failed before it', async () => {
+    const { store, notion, index, options } = await threePublished();
+    store.upsertKnowledgePage = (page: KnowledgePage) =>
+      page.id === 'p1' && page.publicUrl === null ? Promise.reject(new Error('write failed')) : MemoryStore.prototype.upsertKnowledgePage.call(store, page);
+    notion.pages = [notionPage('p1', '2026-11-01T10:00:00.000Z', 'Budget', false)];
+    expect(await runKnowledgeTick({ ...options, hour: 3 })).toBe(false);
+    expect(index.page('p1', 'public')).toBeNull();
+
+    const restarted = new KnowledgeIndex();
+    restarted.load(await store.listKnowledgePages());
+
+    expect(await storedLinks(store)).toContainEqual(['p1', publicLink('p1')]);
+    expect(restarted.search('budget', 'public')).toEqual([]);
+    expect(restarted.page('p1', 'public')).toBeNull();
+    expect(restarted.page('p1', 'all')?.text).toBe('The budget is approved.');
+  });
+});
+
+describe('V3: the listing is applied the moment it returns', () => {
+  it('hides a page the listing shows unpublished or leaves out while the table read is still pending', async () => {
+    const { store, notion, index, options } = await threePublished();
+    const read = deferred<KnowledgePage[]>();
+    store.listKnowledgePages = () => read.promise;
+    notion.pages = [notionPage('p1', '2026-11-01T10:00:00.000Z', 'Budget', false), notionPage('p3', '2026-11-01T10:00:00.000Z', 'Budget memo', true)];
+
+    const run = syncKnowledge(options);
+    await flush();
+
+    expect(index.page('p1', 'public')).toBeNull();
+    expect(index.page('p2', 'public')).toBeNull();
+    expect(index.search('budget', 'public').map((hit) => hit.id)).toEqual(['p3']);
+    expect(index.page('p1', 'all')?.text).toBe('The budget is approved.');
+
+    read.resolve(await MemoryStore.prototype.listKnowledgePages.call(store));
+    await run;
+    expect(await storedLinks(store)).toEqual([
+      ['p1', null],
+      ['p3', publicLink('p3')],
+    ]);
+  });
+
+  it('keeps the listing applied when the table read after it fails', async () => {
+    const { store, notion, index, options } = await threePublished();
+    store.listKnowledgePages = () => Promise.reject(new Error('database down'));
+    notion.pages = [notionPage('p1', '2026-11-01T10:00:00.000Z', 'Budget', false), notionPage('p3', '2026-11-01T10:00:00.000Z', 'Budget memo', true)];
+
+    expect(await runKnowledgeTick({ ...options, hour: 3 })).toBe(false);
+
+    expect(index.page('p1', 'public')).toBeNull();
+    expect(index.page('p2', 'public')).toBeNull();
+    expect(index.search('budget', 'public').map((hit) => hit.id)).toEqual(['p3']);
+    expect(await storedLinks(store)).toEqual([
+      ['p1', publicLink('p1')],
+      ['p2', publicLink('p2')],
+      ['p3', publicLink('p3')],
+    ]);
+  });
+
+  it('applies an empty listing whose probe proves access gone before the delete, even when the delete and the reload fail', async () => {
+    const { store, notion, index, options } = await threePublished();
+    let reads = 0;
+    store.listKnowledgePages = () =>
+      reads++ === 0 ? MemoryStore.prototype.listKnowledgePages.call(store) : Promise.reject(new Error('database down'));
+    store.deleteKnowledgePages = () => Promise.reject(new Error('database down'));
+    notion.pages = [];
+    notion.probeErrors.set('p1', new NotionError('access gone', 403));
+
+    expect(await runKnowledgeTick({ ...options, hour: 3 })).toBe(false);
+
+    expect(reads).toBe(2);
+    expect(await storedLinks(store)).toHaveLength(3);
+    expect(index.page('p1', 'all')?.text).toBe('The budget is approved.');
+    expect(index.search('budget', 'public')).toEqual([]);
+    expect(index.page('p1', 'public')).toBeNull();
+  });
+
+  it('keeps the previous listing when an empty listing comes with a probe that does not prove access gone', async () => {
+    const { notion, index, options } = await threePublished();
+    notion.pages = [];
+
+    expect(await runKnowledgeTick({ ...options, hour: 3 })).toBe(false);
+
+    expect(notion.probes).toEqual(['p1']);
+    expect(index.search('budget', 'public').map((hit) => hit.id).sort()).toEqual(['p1', 'p2', 'p3']);
+  });
+});
+
+describe('V2 and V4: a page is member-visible only while its stored link equals the listed one', () => {
+  it('hides a relinked page until the stored row carries the new link, also through a failed relink write', async () => {
+    const { store, notion, index, options, state } = await threePublished();
+    const writes = { fail: true };
+    store.upsertKnowledgePage = (page: KnowledgePage) =>
+      writes.fail && page.publicUrl === LINK_B ? Promise.reject(new Error('write failed')) : MemoryStore.prototype.upsertKnowledgePage.call(store, page);
+    notion.pages = [{ ...notionPage('p1', '2026-11-01T10:00:00.000Z', 'Budget', true), publicUrl: LINK_B }];
+
+    expect(await runKnowledgeTick({ ...options, hour: 3 })).toBe(false);
+
+    expect(await storedLinks(store)).toEqual([['p1', publicLink('p1')]]);
+    expect(index.page('p1', 'public')).toBeNull();
+    expect(index.search('budget', 'public')).toEqual([]);
+    expect(store.jobRuns.get('knowledge:2026-11-09')?.status).toBe('failed');
+
+    writes.fail = false;
+    state.now = new Date('2026-11-09T03:00:00.000Z');
     expect(await runKnowledgeTick({ ...options, hour: 3 })).toBe(true);
 
-    expect(index.search('budget', 'public').map((hit) => hit.id)).toEqual(['p1']);
-    expect(index.page('p1', 'public')?.text).toBe('The budget is approved.');
-    expect(notion.reads).toEqual(['p1']);
+    expect(index.search('budget', 'public').map((hit) => [hit.id, hit.url])).toEqual([['p1', LINK_B]]);
   });
 
-  it('hides an unpublished page from members after the next sync, without a re-read', async () => {
-    const { store, notion, options } = setup();
-    notion.pages = [notionPage('p1', '2026-11-01T10:00:00.000Z', 'Budget', true)];
-    await syncKnowledge(options);
-
+  it('shows a page republished after its row was cleared only once the stored row carries the link again', async () => {
+    const { store, notion, index, options, state } = await threePublished();
     notion.pages = [notionPage('p1', '2026-11-01T10:00:00.000Z', 'Budget', false)];
-    const counts = await syncKnowledge(options);
+    expect(await runKnowledgeTick({ ...options, hour: 3 })).toBe(true);
+    expect(await storedLinks(store)).toEqual([['p1', null]]);
 
-    expect(counts).toMatchObject({ unchanged: 1, read: 0, published: 1 });
-    expect((await store.listKnowledgePages()).map((page) => [page.id, page.publicUrl])).toEqual([['p1', null]]);
+    const write = deferred<undefined>();
+    store.upsertKnowledgePage = (page: KnowledgePage) => write.promise.then(() => MemoryStore.prototype.upsertKnowledgePage.call(store, page));
+    notion.pages = [notionPage('p1', '2026-11-01T10:00:00.000Z', 'Budget', true)];
+    state.now = DAY_THREE;
+    const run = runKnowledgeTick({ ...options, hour: 3 });
+    await flush();
+
+    expect(index.page('p1', 'public')).toBeNull();
+
+    write.resolve(undefined);
+    expect(await run).toBe(true);
+    expect(index.page('p1', 'public')?.publicUrl).toBe(publicLink('p1'));
   });
 
-  it('hides an unpublished page even when the re-read of the edited page fails', async () => {
-    const { store, notion, options } = setup();
-    notion.pages = [notionPage('p1', '2026-11-01T10:00:00.000Z', 'Budget', true)];
-    notion.texts.set('p1', 'Old text.');
-    await syncKnowledge(options);
+  it('hides a page the listing leaves out from an index a failed reload left stale', async () => {
+    const { store, notion, index, options } = await threePublished();
+    let reads = 0;
+    store.listKnowledgePages = () =>
+      reads++ === 0 ? MemoryStore.prototype.listKnowledgePages.call(store) : Promise.reject(new Error('database down'));
+    notion.pages = [notionPage('p1', '2026-11-01T10:00:00.000Z', 'Budget', true), notionPage('p3', '2026-11-01T10:00:00.000Z', 'Budget memo', true)];
 
-    notion.pages = [notionPage('p1', '2026-11-05T10:00:00.000Z', 'Budget', false)];
-    notion.failReads.add('p1');
-    const counts = await syncKnowledge(options);
+    expect(await runKnowledgeTick({ ...options, hour: 3 })).toBe(false);
 
-    expect(counts).toMatchObject({ failed: 1, published: 1 });
-    expect((await store.listKnowledgePages()).map((page) => [page.id, page.text, page.publicUrl])).toEqual([['p1', 'Old text.', null]]);
+    expect(await storedLinks(store)).toEqual([
+      ['p1', publicLink('p1')],
+      ['p3', publicLink('p3')],
+    ]);
+    expect(index.page('p2', 'all')?.publicUrl).toBe(publicLink('p2'));
+    expect(index.page('p2', 'public')).toBeNull();
+    expect(index.search('budget', 'public').map((hit) => hit.id).sort()).toEqual(['p1', 'p3']);
+  });
+
+  it('hides every page the listing shows unpublished or leaves out when every read is refused, whatever the table holds', async () => {
+    const { store, notion, index, options } = await threePublished();
+    notion.pages = [
+      notionPage('p1', '2026-11-05T10:00:00.000Z', 'Budget', false),
+      notionPage('p2', '2026-11-05T10:00:00.000Z', 'Budget plan', true),
+    ];
+    notion.readErrors.set('p1', new NotionError('gone', 403));
+    notion.readErrors.set('p2', new NotionError('gone', 403));
+
+    expect(await runKnowledgeTick({ ...options, hour: 3 })).toBe(false);
+
+    expect(await storedLinks(store)).toEqual([
+      ['p1', publicLink('p1')],
+      ['p2', publicLink('p2')],
+      ['p3', publicLink('p3')],
+    ]);
+    expect(index.search('budget', 'public').map((hit) => hit.id)).toEqual(['p2']);
+    expect(index.page('p1', 'public')).toBeNull();
+    expect(index.page('p3', 'public')).toBeNull();
+    expect(index.page('p1', 'all')?.text).toBe('The budget is approved.');
+    expect(index.page('p3', 'all')?.text).toBe('The budget memo.');
   });
 
   it('never publishes the old text of an edited page whose re-read fails', async () => {
@@ -202,161 +380,146 @@ describe('the published flag of a page', () => {
     expect(index.search('budget', 'public')).toEqual([]);
     expect(index.page('p1', 'public')).toBeNull();
   });
+});
 
-  it('keeps the unpublishing of every listed page and every page left out when every read is refused, in the table and the index', async () => {
-    const { store, notion, index, options, state } = setup();
-    notion.pages = [
-      notionPage('p1', '2026-11-01T10:00:00.000Z', 'Budget', true),
-      notionPage('p2', '2026-11-01T10:00:00.000Z', 'Budget plan', true),
-      notionPage('p3', '2026-11-01T10:00:00.000Z', 'Budget memo', true),
-    ];
+describe('V5: the stored links converge on the listing', () => {
+  it('shows a page published without an edit-time change to members after the next sync, without a re-read', async () => {
+    const { notion, index, options, state } = setup();
+    notion.pages = [notionPage('p1', '2026-11-01T10:00:00.000Z', 'Budget', false)];
     notion.texts.set('p1', 'The budget is approved.');
-    notion.texts.set('p2', 'The budget plan.');
-    notion.texts.set('p3', 'The budget memo.');
     await runKnowledgeTick({ ...options, hour: 3 });
-    expect(index.search('budget', 'public').map((hit) => hit.id).sort()).toEqual(['p1', 'p2', 'p3']);
+    expect(index.search('budget', 'all').map((hit) => hit.id)).toEqual(['p1']);
+    expect(index.search('budget', 'public')).toEqual([]);
 
+    notion.pages = [notionPage('p1', '2026-11-01T10:00:00.000Z', 'Budget', true)];
+    state.now = NEXT_DAY;
+    expect(await runKnowledgeTick({ ...options, hour: 3 })).toBe(true);
+
+    expect(index.search('budget', 'public').map((hit) => hit.id)).toEqual(['p1']);
+    expect(index.page('p1', 'public')?.text).toBe('The budget is approved.');
+    expect(notion.reads).toEqual(['p1']);
+  });
+
+  it('clears the link of an unpublished page without a re-read', async () => {
+    const { store, notion, options } = setup();
+    notion.pages = [notionPage('p1', '2026-11-01T10:00:00.000Z', 'Budget', true)];
+    await syncKnowledge(options);
+
+    notion.pages = [notionPage('p1', '2026-11-01T10:00:00.000Z', 'Budget', false)];
+    const counts = await syncKnowledge(options);
+
+    expect(counts).toMatchObject({ unchanged: 1, read: 0, published: 1 });
+    expect(await storedLinks(store)).toEqual([['p1', null]]);
+  });
+
+  it('clears the link of an unpublished page whose re-read fails, keeping its old text', async () => {
+    const { store, notion, options } = setup();
+    notion.pages = [notionPage('p1', '2026-11-01T10:00:00.000Z', 'Budget', true)];
+    notion.texts.set('p1', 'Old text.');
+    await syncKnowledge(options);
+
+    notion.pages = [notionPage('p1', '2026-11-05T10:00:00.000Z', 'Budget', false)];
+    notion.failReads.add('p1');
+    const counts = await syncKnowledge(options);
+
+    expect(counts).toMatchObject({ failed: 1, published: 1 });
+    expect((await store.listKnowledgePages()).map((page) => [page.id, page.text, page.publicUrl])).toEqual([['p1', 'Old text.', null]]);
+  });
+
+  it('fails the run when the clearing write of an unpublished page whose re-read failed fails, and keeps the page hidden', async () => {
+    const { store, notion, index, options } = await threePublished();
+    store.upsertKnowledgePage = (page: KnowledgePage) =>
+      page.publicUrl === null ? Promise.reject(new Error('write failed')) : MemoryStore.prototype.upsertKnowledgePage.call(store, page);
     notion.pages = [
       notionPage('p1', '2026-11-05T10:00:00.000Z', 'Budget', false),
       notionPage('p2', '2026-11-05T10:00:00.000Z', 'Budget plan', true),
+      notionPage('p3', '2026-11-01T10:00:00.000Z', 'Budget memo', true),
     ];
-    notion.readErrors.set('p1', new NotionError('gone', 403));
-    notion.readErrors.set('p2', new NotionError('gone', 403));
-    state.now = NEXT_DAY;
+    notion.failReads.add('p1');
+
     expect(await runKnowledgeTick({ ...options, hour: 3 })).toBe(false);
 
-    // p3 was unpublished and unshared in the same run: the listing leaves it out.
-    expect((await store.listKnowledgePages()).map((page) => [page.id, page.publicUrl])).toEqual([
-      ['p1', null],
+    expect(await storedLinks(store)).toEqual([
+      ['p1', publicLink('p1')],
       ['p2', publicLink('p2')],
-      ['p3', null],
+      ['p3', publicLink('p3')],
     ]);
-    expect(index.search('budget', 'public').map((hit) => hit.id)).toEqual(['p2']);
     expect(index.page('p1', 'public')).toBeNull();
-    expect(index.page('p3', 'public')).toBeNull();
-    expect(index.page('p1', 'all')?.text).toBe('The budget is approved.');
-    expect(index.page('p3', 'all')?.text).toBe('The budget memo.');
+    expect(index.search('budget', 'public').map((hit) => hit.id).sort()).toEqual(['p2', 'p3']);
   });
 
-  it('logs a failed unpublishing write once, goes on with the rest of the sync, then fails the run', async () => {
-    const { store, notion, index, logs, options, state } = setup();
-    notion.pages = [
-      notionPage('p1', '2026-11-01T10:00:00.000Z', 'Budget', true),
-      notionPage('p2', '2026-11-01T10:00:00.000Z', 'Budget plan', true),
-    ];
-    notion.texts.set('p1', 'The budget is approved.');
-    notion.texts.set('p2', 'The budget plan.');
-    await runKnowledgeTick({ ...options, hour: 3 });
-
-    const upsert = store.upsertKnowledgePage.bind(store);
+  it('logs a failed clearing write once, goes on with the rest of the sync, then fails the run', async () => {
+    const { store, notion, index, logs, options } = await threePublished();
     store.upsertKnowledgePage = (page: KnowledgePage) =>
-      page.id === 'p1' && page.publicUrl === null ? Promise.reject(new Error('write failed')) : upsert(page);
+      page.id === 'p1' && page.publicUrl === null ? Promise.reject(new Error('write failed')) : MemoryStore.prototype.upsertKnowledgePage.call(store, page);
     notion.pages = [
       notionPage('p1', '2026-11-01T10:00:00.000Z', 'Budget', false),
       notionPage('p2', '2026-11-01T10:00:00.000Z', 'Budget plan', false),
-      notionPage('p3', '2026-11-05T10:00:00.000Z', 'Budget news', false),
+      notionPage('p4', '2026-11-05T10:00:00.000Z', 'Budget news', false),
     ];
-    notion.texts.set('p3', 'The budget news.');
-    state.now = NEXT_DAY;
+    notion.texts.set('p4', 'The budget news.');
     logs.length = 0;
 
-    await expect(syncKnowledge(options)).rejects.toThrow('knowledge_sync_revocation_failed');
+    await expect(syncKnowledge(options)).rejects.toThrow('knowledge_sync_link_write_failed');
 
     const synced = logs.filter((entry) => entry.includes('"event":"knowledge_sync"'));
     expect(synced).toHaveLength(1);
-    expect(JSON.parse(synced[0]!)).toMatchObject({ listed: 3, read: 1, unchanged: 2, published: 1, deleted: 0, failed: 1 });
-    expect((await store.listKnowledgePages()).map((page) => [page.id, page.publicUrl]).sort()).toEqual([
+    expect(JSON.parse(synced[0]!)).toMatchObject({ listed: 3, read: 1, unchanged: 2, published: 1, deleted: 1, failed: 1 });
+    expect(await storedLinks(store)).toEqual([
       ['p1', publicLink('p1')],
       ['p2', null],
-      ['p3', null],
+      ['p4', null],
     ]);
     expect(index.page('p1', 'public')).toBeNull();
     expect(index.page('p2', 'public')).toBeNull();
     expect(logs.filter((entry) => entry.includes('knowledge_publish_write_failed'))).toHaveLength(1);
     expect(logs.join('')).not.toContain('Budget');
   });
-});
 
-describe('member visibility after a failed clearing write', () => {
-  /** p1 published and synced, then a listing shows it unpublished while every clearing write of p1 fails. */
-  async function unpublishedWithFailedWrite() {
-    const context = setup();
-    const { store, notion, index, options, state } = context;
-    notion.pages = [notionPage('p1', '2026-11-01T10:00:00.000Z', 'Budget', true)];
-    notion.texts.set('p1', 'The budget is approved.');
-    await runKnowledgeTick({ ...options, hour: 3 });
-    expect(index.page('p1', 'public')).not.toBeNull();
-
-    const upsert = store.upsertKnowledgePage.bind(store);
+  it("keeps a page whose clearing write failed hidden through the reload, retries the claim, and shows it again once a listing shows it published", async () => {
+    const { store, notion, index, options, state } = await threePublished();
     const writes = { fail: true };
     store.upsertKnowledgePage = (page: KnowledgePage) =>
-      writes.fail && page.id === 'p1' && page.publicUrl === null ? Promise.reject(new Error('write failed')) : upsert(page);
+      writes.fail && page.id === 'p1' && page.publicUrl === null ? Promise.reject(new Error('write failed')) : MemoryStore.prototype.upsertKnowledgePage.call(store, page);
     notion.pages = [notionPage('p1', '2026-11-01T10:00:00.000Z', 'Budget', false)];
-    state.now = NEXT_DAY;
     expect(await runKnowledgeTick({ ...options, hour: 3 })).toBe(false);
-    return { ...context, writes };
-  }
-
-  it('keeps the page hidden from members, also after the index is reloaded from the table', async () => {
-    const { store, index } = await unpublishedWithFailedWrite();
-
-    expect((await store.listKnowledgePages()).map((page) => [page.id, page.publicUrl])).toEqual([['p1', publicLink('p1')]]);
-    expect(index.page('p1', 'public')).toBeNull();
-    expect(index.search('budget', 'public')).toEqual([]);
+    expect(store.jobRuns.get('knowledge:2026-11-09')?.status).toBe('failed');
+    expect(await storedLinks(store)).toEqual([['p1', publicLink('p1')]]);
 
     index.load(await store.listKnowledgePages());
-
     expect(index.page('p1', 'public')).toBeNull();
-    expect(index.search('budget', 'public')).toEqual([]);
     expect(index.page('p1', 'all')?.text).toBe('The budget is approved.');
-  });
-
-  it('shows the page to members again once a later listing shows it published', async () => {
-    const { notion, index, options } = await unpublishedWithFailedWrite();
-
-    notion.pages = [notionPage('p1', '2026-11-01T10:00:00.000Z', 'Budget', true)];
-    expect(await runKnowledgeTick({ ...options, hour: 3 })).toBe(true);
-
-    expect(index.search('budget', 'public').map((hit) => hit.id)).toEqual(['p1']);
-  });
-
-  it("fails the day's claim, so a later tick retries the write", async () => {
-    const { store, index, options, state, writes } = await unpublishedWithFailedWrite();
-    expect(store.jobRuns.get('knowledge:2026-11-09')?.status).toBe('failed');
 
     writes.fail = false;
     state.now = new Date('2026-11-09T03:00:00.000Z');
     expect(await runKnowledgeTick({ ...options, hour: 3 })).toBe(true);
-
     expect(store.jobRuns.get('knowledge:2026-11-09')?.status).toBe('finished');
-    expect((await store.listKnowledgePages()).map((page) => [page.id, page.publicUrl])).toEqual([['p1', null]]);
+    expect(await storedLinks(store)).toEqual([['p1', null]]);
     expect(index.page('p1', 'public')).toBeNull();
+
+    notion.pages = [notionPage('p1', '2026-11-01T10:00:00.000Z', 'Budget', true)];
+    state.now = DAY_THREE;
+    expect(await runKnowledgeTick({ ...options, hour: 3 })).toBe(true);
+    expect(index.search('budget', 'public').map((hit) => hit.id)).toEqual(['p1']);
   });
 
-  it('hides a page the listing leaves out even when its clearing write fails in a run whose every read is refused', async () => {
-    const { store, notion, index, options, state } = setup();
+  it('deletes the row of a page the listing leaves out or Notion refuses without clearing its link first', async () => {
+    const { store, notion, options } = await threePublished();
+    const written: [string, string | null][] = [];
+    store.upsertKnowledgePage = (page: KnowledgePage) => {
+      written.push([page.id, page.publicUrl]);
+      return MemoryStore.prototype.upsertKnowledgePage.call(store, page);
+    };
     notion.pages = [
-      notionPage('p1', '2026-11-01T10:00:00.000Z', 'Budget', true),
-      notionPage('p2', '2026-11-01T10:00:00.000Z', 'Budget plan', true),
+      notionPage('p1', '2026-11-05T10:00:00.000Z', 'Budget', true),
+      notionPage('p3', '2026-11-05T10:00:00.000Z', 'Budget memo', false),
     ];
-    notion.texts.set('p1', 'The budget is approved.');
-    notion.texts.set('p2', 'The budget plan.');
-    await runKnowledgeTick({ ...options, hour: 3 });
+    notion.readErrors.set('p3', new NotionError('gone', 404));
 
-    const upsert = store.upsertKnowledgePage.bind(store);
-    store.upsertKnowledgePage = (page: KnowledgePage) =>
-      page.id === 'p2' && page.publicUrl === null ? Promise.reject(new Error('write failed')) : upsert(page);
-    notion.pages = [notionPage('p1', '2026-11-05T10:00:00.000Z', 'Budget', true)];
-    notion.readErrors.set('p1', new NotionError('gone', 403));
-    state.now = NEXT_DAY;
-    expect(await runKnowledgeTick({ ...options, hour: 3 })).toBe(false);
+    expect(await runKnowledgeTick({ ...options, hour: 3 })).toBe(true);
 
-    expect((await store.listKnowledgePages()).map((page) => [page.id, page.publicUrl])).toEqual([
-      ['p1', publicLink('p1')],
-      ['p2', publicLink('p2')],
-    ]);
-    expect(index.search('budget', 'public').map((hit) => hit.id)).toEqual(['p1']);
-    expect(index.page('p2', 'public')).toBeNull();
+    expect(written).toEqual([['p1', publicLink('p1')]]);
+    expect(await storedLinks(store)).toEqual([['p1', publicLink('p1')]]);
   });
 
   it('reloads the index from the table after a failed run, so a page deleted in it is gone', async () => {
@@ -367,9 +530,8 @@ describe('member visibility after a failed clearing write', () => {
     await runKnowledgeTick({ ...options, hour: 3 });
     expect(index.search('parking', 'all').map((hit) => hit.id)).toEqual(['p2']);
 
-    const upsert = store.upsertKnowledgePage.bind(store);
     store.upsertKnowledgePage = (page: KnowledgePage) =>
-      page.id === 'p1' && page.publicUrl === null ? Promise.reject(new Error('write failed')) : upsert(page);
+      page.id === 'p1' && page.publicUrl === null ? Promise.reject(new Error('write failed')) : MemoryStore.prototype.upsertKnowledgePage.call(store, page);
     notion.pages = [notionPage('p1', '2026-11-01T10:00:00.000Z', 'Budget', false)];
     state.now = NEXT_DAY;
     expect(await runKnowledgeTick({ ...options, hour: 3 })).toBe(false);
@@ -473,5 +635,135 @@ describe('the startup sync', () => {
     notion.reads.length = 0;
     expect(await runKnowledgeStartup(options)).toBe(false);
     expect(notion.reads).toEqual([]);
+  });
+});
+
+/** The process after a restart: three stored published pages, a fresh index loaded from the table, and every store write recorded. */
+async function restartedOverThree() {
+  const context = await threePublished();
+  const { store } = context;
+  const writes: string[] = [];
+  store.upsertKnowledgePage = (page: KnowledgePage) => {
+    writes.push(`upsert ${page.id}`);
+    return MemoryStore.prototype.upsertKnowledgePage.call(store, page);
+  };
+  store.deleteKnowledgePages = (ids: readonly string[]) => {
+    writes.push(`delete ${ids.join(',')}`);
+    return MemoryStore.prototype.deleteKnowledgePages.call(store, ids);
+  };
+  store.claimJobRun = (key: string, at: Date) => {
+    writes.push(`claim ${key}`);
+    return MemoryStore.prototype.claimJobRun.call(store, key, at);
+  };
+  const restarted = new KnowledgeIndex();
+  restarted.load(await store.listKnowledgePages());
+  return { ...context, writes, restarted, startup: { ...context.options, index: restarted } };
+}
+
+describe('the startup listing over a filled table', () => {
+  it('makes the published pages member-visible again with one listing, no page read, no write and no claim', async () => {
+    const { notion, logs, writes, restarted, startup } = await restartedOverThree();
+    notion.pages = [notionPage('p1', '2026-11-01T10:00:00.000Z', 'Budget', true), notionPage('p2', '2026-11-01T10:00:00.000Z', 'Budget plan', false)];
+    notion.reads.length = 0;
+    expect(restarted.search('budget', 'public')).toEqual([]);
+
+    expect(await runKnowledgeStartup(startup)).toBe(false);
+
+    expect(restarted.search('budget', 'public').map((hit) => hit.id)).toEqual(['p1']);
+    expect(restarted.page('p2', 'public')).toBeNull();
+    expect(restarted.page('p3', 'public')).toBeNull();
+    expect(restarted.search('budget', 'all')).toHaveLength(3);
+    expect(notion.reads).toEqual([]);
+    expect(notion.probes).toEqual([]);
+    expect(writes).toEqual([]);
+    expect(logs.join('')).toContain('"event":"knowledge_startup_listing","listed":2,"applied":true');
+  });
+
+  it('ignores an empty startup listing: nothing becomes visible, nothing is probed or written', async () => {
+    const { notion, logs, writes, restarted, startup } = await restartedOverThree();
+    notion.pages = [];
+
+    expect(await runKnowledgeStartup(startup)).toBe(false);
+
+    expect(restarted.search('budget', 'public')).toEqual([]);
+    expect(restarted.search('budget', 'all')).toHaveLength(3);
+    expect(notion.probes).toEqual([]);
+    expect(writes).toEqual([]);
+    expect(logs.join('')).toContain('"event":"knowledge_startup_listing","listed":0,"applied":false');
+  });
+
+  it('logs a failed startup listing and leaves nothing member-visible, execs unaffected', async () => {
+    const { notion, logs, writes, restarted, startup } = await restartedOverThree();
+    notion.listError = new Error('notion down');
+
+    expect(await runKnowledgeStartup(startup)).toBe(false);
+
+    expect(logs.join('')).toContain('knowledge_startup_listing_failed');
+    expect(restarted.search('budget', 'public')).toEqual([]);
+    expect(restarted.page('p1', 'public')).toBeNull();
+    expect(restarted.search('budget', 'all')).toHaveLength(3);
+    expect(writes).toEqual([]);
+  });
+
+  it('never replaces a newer listing a sync applied while the startup listing was in flight', async () => {
+    const { notion, logs, restarted, startup } = await restartedOverThree();
+    const startupListing = deferred<NotionPageSummary[]>();
+    const listPages = notion.listPages.bind(notion);
+    let calls = 0;
+    notion.listPages = () => (calls++ === 0 ? startupListing.promise : listPages());
+    const stale = [notionPage('p1', '2026-11-01T10:00:00.000Z', 'Budget', true), notionPage('p2', '2026-11-01T10:00:00.000Z', 'Budget plan', true)];
+
+    const started = runKnowledgeStartup(startup);
+    await flush();
+    notion.pages = [notionPage('p1', '2026-11-01T10:00:00.000Z', 'Budget', false), notionPage('p3', '2026-11-01T10:00:00.000Z', 'Budget memo', true)];
+    expect(await runKnowledgeTick({ ...startup, hour: 3 })).toBe(true);
+    startupListing.resolve(stale);
+    expect(await started).toBe(false);
+
+    expect(restarted.search('budget', 'public').map((hit) => hit.id)).toEqual(['p3']);
+    expect(logs.join('')).toContain('"event":"knowledge_startup_listing","listed":2,"applied":false');
+  });
+});
+
+describe('a page the sync deletes is forgotten at once', () => {
+  it('hides a refused page whose row is deleted from an index a failed reload left stale', async () => {
+    const { store, notion, index, options } = await threePublished();
+    let reads = 0;
+    store.listKnowledgePages = () =>
+      reads++ === 0 ? MemoryStore.prototype.listKnowledgePages.call(store) : Promise.reject(new Error('database down'));
+    notion.pages = [
+      notionPage('p1', '2026-11-05T10:00:00.000Z', 'Budget', true),
+      notionPage('p2', '2026-11-01T10:00:00.000Z', 'Budget plan', true),
+      notionPage('p3', '2026-11-05T10:00:00.000Z', 'Budget memo', true),
+    ];
+    notion.readErrors.set('p3', new NotionError('gone', 404));
+
+    expect(await runKnowledgeTick({ ...options, hour: 3 })).toBe(false);
+
+    expect(await storedLinks(store)).toEqual([
+      ['p1', publicLink('p1')],
+      ['p2', publicLink('p2')],
+    ]);
+    expect(index.page('p3', 'all')?.publicUrl).toBe(publicLink('p3'));
+    expect(index.page('p3', 'public')).toBeNull();
+    expect(index.search('budget', 'public').map((hit) => hit.id).sort()).toEqual(['p1', 'p2']);
+  });
+
+  it('hides a refused page whose delete fails, through the reload of its kept row', async () => {
+    const { store, notion, index, options } = await threePublished();
+    store.deleteKnowledgePages = () => Promise.reject(new Error('database down'));
+    notion.pages = [
+      notionPage('p1', '2026-11-05T10:00:00.000Z', 'Budget', true),
+      notionPage('p2', '2026-11-01T10:00:00.000Z', 'Budget plan', true),
+      notionPage('p3', '2026-11-05T10:00:00.000Z', 'Budget memo', true),
+    ];
+    notion.readErrors.set('p3', new NotionError('gone', 403));
+
+    expect(await runKnowledgeTick({ ...options, hour: 3 })).toBe(false);
+
+    expect(await storedLinks(store)).toHaveLength(3);
+    expect(index.page('p3', 'all')?.publicUrl).toBe(publicLink('p3'));
+    expect(index.page('p3', 'public')).toBeNull();
+    expect(index.search('budget', 'public').map((hit) => hit.id).sort()).toEqual(['p1', 'p2']);
   });
 });

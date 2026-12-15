@@ -236,25 +236,28 @@ is an ordinary question, a member's too.
   (`MAX_MEMBER_TOOLS_PER_ROUND`, with `MAX_MEMBER_TOOL_ROUNDS` = 2, both in
   `src/assistant.ts`); further tool requests in the same response get a short
   limit notice instead of a dispatch. That notice is the 56-character error
-result `Tool limit reached for this round; the call was not run.` (about 14
-tokens), returned for each call past the third. Because a response is capped at
-`max_tokens` (400), the notices add at most a few hundred input tokens over a
-whole request, which the figures below include and which is below their
-rounding. A round then adds at most 400 tokens of
-  requests (the `max_tokens` of the requesting response) plus 3 results of
-  2,000 tokens (the estimate above; the largest real result, 6,000 characters of
-  page text, is about 1,500 tokens before its small envelope), 6,400 tokens in
-  all. The input per call is then 10,200 + F, then 10,200 + F + 6,400 =
-  16,600 + F, then 16,600 + F + 6,400 = 23,000 + F. Total input is 49,800 + 3F
-  and total output is at most 1,200 tokens. At F = 0 that is 49,800 input
-  tokens, 0.00498 + 0.00060 = USD 0.00558 a request and about USD 184.1 a month
-  at 33,000 requests; the member pool is used up after about 5,376 requests. At
-  F = 5,000 it is 64,800 input tokens, 0.00648 + 0.00060 = USD 0.00708 a request
-  and about USD 233.6 a month; the pool is then used up after about 4,237
-  requests. The largest call, the third at F = 5,000, has 28,000 input tokens,
-  so no call exceeds 100,000 input tokens and the long-input price tier does
-  not apply.
-  Nothing here is a measurement.
+  result `Tool limit reached for this round; the call was not run.` (about 14
+  tokens), returned for each call past the third. Because a response is capped
+  at `max_tokens` (400), only a few calls fit past the third; the estimate
+  allows 2 notices per round at about 30 tokens each with their `tool_result`
+  envelope, 60 tokens a round, carried in every later call. A round then adds
+  at most 400 tokens of requests (the `max_tokens` of the requesting response)
+  plus 3 results of 2,000 tokens (the estimate above; the largest real result,
+  6,000 characters of page text, is about 1,500 tokens before its small
+  envelope) plus 60 tokens of notices, 6,460 tokens in all. The input per call
+  is then 10,200 + F, then 10,200 + F + 6,460 = 16,660 + F, then 16,660 + F +
+  6,460 = 23,120 + F. Total input is 49,980 + 3F, of which 180 tokens are
+  notices (the first round's 60 in calls 2 and 3, the second round's 60 in call
+  3), and total output is at most 1,200 tokens. At F = 0 that is 49,980 input
+  tokens, 49,980 x 0.10 / 1,000,000 = USD 0.004998 plus 1,200 x 0.50 /
+  1,000,000 = USD 0.0006, so USD 0.005598 a request and about USD 184.7 a month
+  at 33,000 requests; the member pool (USD 30) is used up after about 5,359
+  requests (30 / 0.005598). At F = 5,000 it is 64,980 input tokens, USD
+  0.006498 + 0.0006 = USD 0.007098 a request and about USD 234.2 a month; the
+  pool is then used up after about 4,226 requests (30 / 0.007098). The largest
+  call, the third at F = 5,000, has 28,120 input tokens, so no call exceeds
+  100,000 input tokens and the long-input price tier does not apply. Every
+  figure in this scenario is an estimate; nothing here is a measurement.
 - The member pool (`MEMBER_MONTHLY_BUDGET_USD`, default 30, at most 30) caps
   member spend at USD 30 whatever the load, so under these scenarios the pool,
   not the daily cap, limits spend; the cap limits one person's share of it.
@@ -517,8 +520,9 @@ from the bot, never on request: it lists every page the integration can see
 (`POST /search`, pages only, paged), reads the blocks of a page whose
 `last_edited_time` differs from the stored `editedAt`, and deletes rows of
 pages Notion no longer returns. One page failing to read for another reason
-keeps its old row and the sync continues; its web link is left as stored, since
-the listed link belongs to text this run could not read. A 403 or 404 on a page's own first
+keeps its old row and the sync continues; its web link is not taken from the
+listing, since the listed link belongs to text this run could not read, and is
+only cleared when the listing shows the page unpublished. A 403 or 404 on a page's own first
 level is withdrawn access, so its row is deleted; the same answer on a nested
 block only skips that block and keeps the page. If every page read in one run
 was refused, nothing is deleted and the run fails with
@@ -534,7 +538,9 @@ marks the claim `failed`, so a later tick the same day retries it; the search
 index is reloaded from the table before the run is marked `finished`, so a
 deleted page is gone from search at once. A start with an empty pages table
 runs one sync at once, whatever the hour, in the background before polling
-begins. Logs carry `knowledge_sync` with the listed, read, unchanged, published,
+begins; a start with a filled table takes one Notion listing in the background
+instead (section "Members read only the Notion pages published to the web"
+below). Logs carry `knowledge_sync` with the listed, read, unchanged, published,
 deleted and failed counts only, never a title or page text.
 
 Blocks render to plain text: paragraph, heading 1 to 3, bulleted and numbered
@@ -569,18 +575,32 @@ that web link, never the workspace `url`, in search results and in a page they
 read; an exec gets the workspace `url`. The member tools search only the
 published pages, and a page outside that scope answers exactly as a page that
 does not exist. The link is refreshed on every nightly run, even when a page's
-text is unchanged. Unpublishing is applied first: before any page is read, every
-stored page that the listing shows as no longer published has its link cleared
-and the search index is reloaded from the table, so members stop seeing it
-whatever the rest of the run does. A page whose read fails keeps its stored row
-and link and only loses publication this way, never gains a new one; a failed
-link write is logged (`knowledge_publish_write_failed`), counted as failed and
-retried by the next run. The index keeps the revocation in memory for the rest
-of the process: a page the latest listing shows unpublished stays hidden from
-members even when the clearing write fails, until a later listing shows it
-published again. A failed clearing write fails the day's sync, so it is
-retried. The set is not stored, so after a restart a page whose clearing write
-failed is member-visible again until the next successful knowledge sync.
+text is unchanged. The Notion listing decides first: the search index holds the
+links of the latest successful listing, applied the moment the listing returns,
+before the pages table is read or written. A page is member-visible only when
+that listing shows it published and its stored row carries exactly the listed
+link, so a page the listing shows unpublished or leaves out, and a relinked page
+whose new link is not yet stored, is hidden from members at once, whatever the
+rest of the run does. An empty listing is applied only over an empty table, or
+after the probe of a stored page answers 403 or 404, before the rows are
+deleted; otherwise the previous listing stays. A page the sync deletes (its read
+refused, or left out of the listing) is dropped from the index's listing at the
+same moment, so a failed delete or a failed reload cannot leave it
+member-visible. The stored links then follow the listing: a differing link is
+written when the stored text is current, an unpublished page's link is cleared
+also when its re-read fails, and a row the run deletes is not written first. A
+page whose read fails keeps its stored row and only loses publication this way,
+never gains a new link. A failed link write is logged
+(`knowledge_publish_write_failed`) and counted as failed, and any failed link
+write (clear, relink or first publish of an unchanged page) fails the day's
+sync with the error `knowledge_sync_link_write_failed` (logged as
+`knowledge_sync_failed`), so it is retried. The listing is
+held in memory only: after a restart nothing is member-visible until the
+startup listing (one Notion listing taken in the background when the table has
+rows, with no database write and no claim; an empty one is ignored and a failed
+one is logged as `knowledge_startup_listing_failed`) or the first successful
+listing of a sync is applied. A startup listing that returns after a sync
+applied a newer one is dropped.
 Rows that existed before migration
 `20261215140000_knowledge_page_public` have no link and stay hidden from members
 until the first sync after it.
