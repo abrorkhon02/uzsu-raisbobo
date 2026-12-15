@@ -14,7 +14,7 @@ const MAIL_LABEL_PATTERN = /^[A-Z0-9_]{1,20}$/;
 /** Telegram group and supergroup ids are negative; anything above this is a user or a typo. */
 const MAX_GROUP_CHAT_ID = -10_000;
 
-export const DEFAULT_MEMBER_DAILY_REQUESTS = 20;
+export const DEFAULT_MEMBER_DAILY_REQUESTS = 50;
 export const DEFAULT_MEMBER_MAX_ANSWER_TOKENS = 400;
 
 const KEY_RULE = 'key must be 1 to 32 characters of a-z, 0-9 and -';
@@ -33,7 +33,7 @@ const MAIL_LABEL_RULE = 'label must be 1 to 20 characters of A-Z, 0-9 and _';
 const MAIL_READERS_RULE = 'must list at least one Telegram id';
 const ALERTS_GROUP_RULE = 'chatKey must name an exec group';
 const TOPIC_RULE = 'topicId must be greater than 1: topic 1 is the General topic';
-const DAILY_REQUESTS_RULE = 'dailyRequests must be a whole number from 1 to 20';
+const DAILY_REQUESTS_RULE = 'dailyRequests must be a whole number from 1 to 50';
 const ANSWER_TOKENS_RULE = 'maxAnswerTokens must be a whole number from 100 to 400';
 export const BRIEF_ENV_RULE =
   'BRIEF_TELEGRAM_ID must be unset while config/access.json exists: list the brief recipients in its brief field';

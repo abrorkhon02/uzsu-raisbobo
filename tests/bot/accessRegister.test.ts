@@ -21,7 +21,7 @@ const REGISTER: AccessRegister = {
   exec: [TG.amina.id, TG.bek.id],
   brief: [],
   mail: new Map(),
-  members: { dailyRequests: 20, maxAnswerTokens: 400 },
+  members: { dailyRequests: 50, maxAnswerTokens: 400 },
 };
 
 describe('a user in no configured group (invariant 1)', () => {

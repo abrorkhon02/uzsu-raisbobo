@@ -24,7 +24,7 @@ const REGISTER: AccessRegister = {
   exec: [TG.amina.id, TG.bek.id],
   brief: [],
   mail: new Map(),
-  members: { dailyRequests: 20, maxAnswerTokens: 400 },
+  members: { dailyRequests: 50, maxAnswerTokens: 400 },
 };
 
 /** Amina is a member of the members group and of the unregistered chat as well: only the chat kind may keep her out. */

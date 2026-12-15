@@ -13,5 +13,5 @@
   },
   "alerts": { "chatKey": "superheroes", "topicId": 2 },
   "owner": 100000001,
-  "members": { "dailyRequests": 20, "maxAnswerTokens": 400 }
+  "members": { "dailyRequests": 50, "maxAnswerTokens": 400 }
 }
