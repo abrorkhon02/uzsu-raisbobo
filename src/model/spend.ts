@@ -29,6 +29,14 @@ export interface Reservation {
   release(): void;
 }
 
+/**
+ * Why a reservation was refused. `spent`: stored and unrecorded spend plus
+ * this call exceed the pool by themselves. `held`: they fit, and only the
+ * holds of other calls in flight push it over, so the call may fit once those
+ * finish.
+ */
+export type ReservationRefusal = 'spent' | 'held';
+
 export interface SpendLedgerOptions {
   store: Pick<Store, 'costSince' | 'recordUsage'>;
   clock: Clock;
@@ -59,18 +67,23 @@ export class SpendLedger {
   }
 
   /**
-   * Holds `maxCostMicroUsd` of the pool for one call, or returns null when
-   * recorded, unrecorded and reserved spend plus this call would exceed it.
+   * Holds `maxCostMicroUsd` of the pool for one call, or returns the reason
+   * of the refusal when recorded, unrecorded and reserved spend plus this
+   * call would exceed it.
    */
-  reserve(pool: SpendPool, maxCostMicroUsd: number): Promise<Reservation | null> {
+  reserve(pool: SpendPool, maxCostMicroUsd: number): Promise<Reservation | ReservationRefusal> {
     // The bot runs as one PM2 process, so an in-process reservation covers every caller.
     return this.lock.run(pool, async () => {
       const stored = await this.options.store.costSince(berlinMonthStart(this.options.clock()), pool);
-      const committed = stored + this.pendingMicroUsd(pool) + this.reserved[pool];
-      if (committed + maxCostMicroUsd > this.budgetMicroUsd[pool]) {
+      const spent = stored + this.pendingMicroUsd(pool) + maxCostMicroUsd;
+      if (spent > this.budgetMicroUsd[pool]) {
         const event = pool === 'member' ? 'member_budget_reached' : 'budget_reached';
         this.options.logger.warn({ event }, `monthly ${pool} budget reached`);
-        return null;
+        return 'spent';
+      }
+      if (spent + this.reserved[pool] > this.budgetMicroUsd[pool]) {
+        this.options.logger.info({ event: 'budget_held', pool }, `monthly ${pool} budget held by calls in flight`);
+        return 'held';
       }
       this.reserved[pool] += maxCostMicroUsd;
       let held = true;

@@ -179,13 +179,14 @@ export function createApp(options: AppOptions): App {
     ...(mail ? { mail: { access: mail.access, clientFor: mail.clientFor } } : {}),
   });
   const notion = options.notion === true;
-  const monthlyBudgetUsd = options.monthlyBudgetUsd ?? DEFAULT_MONTHLY_BUDGET_USD;
-  const memberMonthlyBudgetUsd = options.memberMonthlyBudgetUsd ?? DEFAULT_MEMBER_MONTHLY_BUDGET_USD;
   const spend = new SpendLedger({
     store: options.store,
     clock,
     logger,
-    budgetsUsd: { exec: monthlyBudgetUsd, member: memberMonthlyBudgetUsd },
+    budgetsUsd: {
+      exec: options.monthlyBudgetUsd ?? DEFAULT_MONTHLY_BUDGET_USD,
+      member: options.memberMonthlyBudgetUsd ?? DEFAULT_MEMBER_MONTHLY_BUDGET_USD,
+    },
   });
   const assistant = new Assistant({
     access,
@@ -200,8 +201,6 @@ export function createApp(options: AppOptions): App {
     ...(mail ? { mail: mail.access } : {}),
     defaultModel: options.defaultModel ?? DEFAULT_MODEL,
     strongModel: options.strongModel ?? STRONG_MODEL,
-    monthlyBudgetUsd,
-    memberMonthlyBudgetUsd,
     spend,
     members: register.members,
     memberSystem: memberSystemBlocks(options.memberKnowledge ?? null, notion),

@@ -111,8 +111,11 @@ export interface KnowledgePage {
   editedAt: Date;
   /** When this row was last read. */
   syncedAt: Date;
-  /** Published to the web in Notion. Members read only these pages. */
-  public: boolean;
+  /**
+   * The page's web link when it is published to the web in Notion, else null.
+   * Members read only pages with a link, and get this link, never `url`.
+   */
+  publicUrl: string | null;
 }
 
 /** A member of the member chat the door greeted. */

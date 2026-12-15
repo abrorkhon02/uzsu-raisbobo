@@ -231,17 +231,60 @@ describe('the mail watch', () => {
     expect(sent.some((entry) => entry.text.includes('summary skipped (budget)'))).toBe(true);
   });
 
-  it('skips the summary while calls in flight hold the rest of the exec pool', async () => {
-    const { watch, model, sent, spend } = setup({ now: MORNING, clients: new Map([['IT', itClient()]]), mailboxes: [IT], monthlyBudgetUsd: 1 });
+  it('leaves the batch for a later run, unsent and with the cursor in place, while calls in flight hold the rest of the exec pool', async () => {
+    const { watch, model, sent, spend, store, logs } = setup({ now: MORNING, clients: new Map([['IT', itClient()]]), mailboxes: [IT], monthlyBudgetUsd: 1 });
     const hold = await spend.reserve('exec', 1_000_000);
-    expect(hold).not.toBeNull();
+    if (typeof hold === 'string') throw new Error(`the hold was refused: ${hold}`);
     model.script(text('Amina booked the hall.'));
 
     await runMailWatchTick(watch);
 
     expect(model.requests).toEqual([]);
-    expect(sent.some((entry) => entry.text.includes('summary skipped (budget)'))).toBe(true);
-    hold!.release();
+    expect(sent).toEqual([]);
+    expect(await store.getMailCursor('IT')).toBeNull();
+    expect(store.jobRuns.get('mail:2026-11-08@07:IT')?.status).toBe('failed');
+    expect(logs.join('')).not.toContain('budget_reached');
+
+    hold.release();
+    await runMailWatchTick(watch);
+
+    expect(model.requests).toHaveLength(1);
+    expect(sent.map((entry) => entry.text)).toEqual(['Mail IT: 1 new\nAmina booked the hall.', 'Mail IT: 1 new\nAmina booked the hall.']);
+    expect(await store.getMailCursor('IT')).toEqual({ uidValidity: 5n, lastUid: 10n, failedUids: {}, owedAfter: 0n });
+  });
+
+  it('skips the summary without a model call while exec usage cannot be stored', async () => {
+    const clients = new Map<string, MailClient>([['IT', itClient()], ['HR', hrClient()]]);
+    const { watch, model, sent, store } = setup({ now: MORNING, clients });
+    store.recordUsage = () => Promise.reject(new Error('db down'));
+    model.script(text('Amina booked the hall.'), text('Amina booked the hall.'));
+
+    await runMailWatchTick(watch);
+
+    expect(model.requests).toHaveLength(1);
+    expect(sent.find((entry) => entry.chatId === 7002)?.text).toBe('Mail HR: 1 new\n1 new messages, summary failed');
+  });
+
+  it('books the summary in the month of the call, not of the tick that started the run', async () => {
+    // 07:10 Berlin on the last day of November; the body read ends in December.
+    const tickAt = new Date('2026-11-30T06:10:00.000Z');
+    const callAt = new Date('2026-12-01T06:10:00.000Z');
+    const holder: { now?: { value: Date } } = {};
+    const client = itClient({
+      fetchText: (uid) => {
+        if (holder.now) holder.now.value = callAt;
+        return Promise.resolve(uid === 10 ? MAIL : null);
+      },
+    });
+    const { watch, model, store, now } = setup({ now: tickAt, clients: new Map([['IT', client]]), mailboxes: [IT], monthlyBudgetUsd: 1 });
+    holder.now = now;
+    await store.recordUsage({ at: tickAt, pool: 'exec', telegramUserId: 1, model: 'claude-haiku-5-5', inputTokens: 0, outputTokens: 0, cacheWriteTokens: 0, cacheReadTokens: 0, costMicroUsd: 1_000_000 });
+    model.script(text('Amina booked the hall.'));
+
+    await runMailWatchTick(watch);
+
+    expect(model.requests).toHaveLength(1);
+    expect(store.usage.map((entry) => entry.at)).toEqual([tickAt, callAt]);
   });
 
   it('sends no summary to a reader the live access check refuses, and still posts to the topic', async () => {

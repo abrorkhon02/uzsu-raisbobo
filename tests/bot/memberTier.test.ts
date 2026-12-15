@@ -85,7 +85,7 @@ describe('member tool boundary (invariant 2)', () => {
 
 describe('member knowledge: published pages only', () => {
   const PAGES = [
-    knowledgePage({ id: 'page-open', title: 'Hall booking', text: 'The hall is booked by the events team.', public: true }),
+    knowledgePage({ id: 'page-open', title: 'Hall booking', text: 'The hall is booked by the events team.', publicUrl: 'https://uzsu.notion.site/page-open' }),
     knowledgePage({ id: 'page-closed', title: 'Hall budget', text: 'The hall costs 900 EUR from the board budget.' }),
   ];
   const indexed = (): KnowledgeIndex => {
@@ -95,18 +95,21 @@ describe('member knowledge: published pages only', () => {
   };
   const lastResults = (h: Harness) => h.model.toolResults(h.model.requests.length - 1).map((block) => ({ content: JSON.parse(block.content as string) as unknown, isError: block.is_error === true }));
 
-  it('searches only the published pages for a member, while an exec finds both', async () => {
+  it('searches only the published pages for a member, with the published link, while an exec finds both with workspace links', async () => {
     const h = await memberHarness({}, { notion: true, knowledgeIndex: indexed() });
     h.model.script(tool('search_knowledge', { query: 'hall' }), text('One page.'));
     await h.send(privateText(TG.member, 'what about the hall?'));
     expect(lastResults(h)).toEqual([
-      { content: { results: [{ id: 'page-open', title: 'Hall booking', url: 'https://www.notion.so/page-open', excerpt: PAGES[0]!.text }] }, isError: false },
+      { content: { results: [{ id: 'page-open', title: 'Hall booking', url: 'https://uzsu.notion.site/page-open', excerpt: PAGES[0]!.text }] }, isError: false },
     ]);
 
     h.model.script(tool('search_knowledge', { query: 'hall' }), text('Two pages.'));
     await h.send(privateText(TG.amina, 'what about the hall?'));
-    const exec = lastResults(h)[0]!.content as { results: { id: string }[] };
-    expect(exec.results.map((hit) => hit.id).sort()).toEqual(['page-closed', 'page-open']);
+    const exec = lastResults(h)[0]!.content as { results: { id: string; url: string }[] };
+    expect(exec.results.map((hit) => [hit.id, hit.url]).sort()).toEqual([
+      ['page-closed', 'https://www.notion.so/page-closed'],
+      ['page-open', 'https://www.notion.so/page-open'],
+    ]);
   });
 
   it('answers a member read of an unpublished page exactly as a page that does not exist', async () => {
@@ -123,12 +126,16 @@ describe('member knowledge: published pages only', () => {
     const [closed, missing, open] = lastResults(h);
     expect(closed).toEqual({ content: { error: 'no knowledge page with that id; call search_knowledge to find pages' }, isError: true });
     expect(closed).toEqual(missing);
-    expect(open).toEqual({ content: { title: 'Hall booking', url: 'https://www.notion.so/page-open', text: PAGES[0]!.text, truncated: false }, isError: false });
+    expect(open).toEqual({ content: { title: 'Hall booking', url: 'https://uzsu.notion.site/page-open', text: PAGES[0]!.text, truncated: false }, isError: false });
 
-    h.model.script(tool('get_knowledge_page', { id: 'page-closed' }), text('Here.'));
+    h.model.script(
+      tools({ name: 'get_knowledge_page', input: { id: 'page-closed' } }, { name: 'get_knowledge_page', input: { id: 'page-open' } }),
+      text('Here.'),
+    );
     await h.send(privateText(TG.amina, 'the budget page'));
     expect(lastResults(h)).toEqual([
       { content: { title: 'Hall budget', url: 'https://www.notion.so/page-closed', text: PAGES[1]!.text, truncated: false }, isError: false },
+      { content: { title: 'Hall booking', url: 'https://www.notion.so/page-open', text: PAGES[0]!.text, truncated: false }, isError: false },
     ]);
   });
 

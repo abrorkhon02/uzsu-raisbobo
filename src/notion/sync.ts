@@ -20,7 +20,7 @@ export interface KnowledgeSyncCounts {
   listed: number;
   read: number;
   unchanged: number;
-  /** Unchanged pages whose published-to-the-web flag changed. */
+  /** Pages whose web link was written without a re-read: unpublished, or unchanged pages published or relinked. */
   published: number;
   deleted: number;
   failed: number;
@@ -31,7 +31,10 @@ export interface KnowledgeSyncOptions {
   notion: NotionClient;
   clock: Clock;
   logger: Logger;
-  /** The in-memory search index, rebuilt from the table after a successful sync. */
+  /**
+   * The in-memory search index, rebuilt from the table after a successful
+   * sync, and from the rows as they stand once unpublished pages are hidden.
+   */
   index?: { load(pages: readonly KnowledgePage[]): void };
 }
 
@@ -49,12 +52,17 @@ export interface KnowledgeTickOptions extends KnowledgeSyncOptions {
  * Throws when listing fails, when every page read was refused (so one
  * mistaken answer never deletes the whole table), or when the listing is
  * empty while the table has rows and the probe does not prove access is gone.
+ *
+ * Unpublishing is applied first, for every listed page, before any page is
+ * read: it survives a later failure of the run, and the index is reloaded
+ * with it at once.
  */
 export async function syncKnowledge(options: KnowledgeSyncOptions): Promise<KnowledgeSyncCounts> {
   const listed = await options.notion.listPages();
   const existing = new Map((await options.store.listKnowledgePages()).map((page) => [page.id, page]));
   if (listed.length === 0 && existing.size > 0) return emptyListing(options, existing);
   const counts: KnowledgeSyncCounts = { listed: listed.length, read: 0, unchanged: 0, published: 0, deleted: 0, failed: 0 };
+  await applyUnpublished(options, existing, listed, counts);
   const syncedAt = options.clock();
   const seen = new Set<string>();
   const refused: string[] = [];
@@ -64,7 +72,9 @@ export async function syncKnowledge(options: KnowledgeSyncOptions): Promise<Know
     const stored = existing.get(page.id);
     if (stored !== undefined && stored.editedAt.getTime() === page.lastEditedTime.getTime()) {
       counts.unchanged += 1;
-      await keepPublishedFlag(options, stored, page, counts);
+      // The stored text is the current text, so the listed link, published or
+      // not, applies to it.
+      if (stored.publicUrl !== page.publicUrl) await writePublicUrl(options, stored, page.publicUrl, counts);
       continue;
     }
     attempted += 1;
@@ -77,16 +87,15 @@ export async function syncKnowledge(options: KnowledgeSyncOptions): Promise<Know
         text,
         editedAt: page.lastEditedTime,
         syncedAt,
-        public: page.public,
+        publicUrl: page.publicUrl,
       });
       counts.read += 1;
     } catch (error) {
       if (isAccessWithdrawn(error)) refused.push(page.id);
-      else {
-        // The old row stays, and the next day's sync tries the page again.
-        counts.failed += 1;
-        if (stored !== undefined) await keepPublishedFlag(options, stored, page, counts);
-      }
+      // The old row stays, and the next day's sync tries the page again. Its
+      // link is not taken from the listing: the new link belongs to text this
+      // run could not read, and an unpublished page was already hidden above.
+      else counts.failed += 1;
     }
   }
   // One refused read could be a revoked page, but every read refused in one
@@ -108,18 +117,50 @@ export async function syncKnowledge(options: KnowledgeSyncOptions): Promise<Know
 }
 
 /**
- * Publishing a page to the web need not change its edit time, so the flag of a
- * row that is not re-read comes from this listing, never from the old row.
+ * Hides from members every stored published page the listing shows as no
+ * longer published, before any page is read. Each write that lands updates
+ * `existing`, and the index is reloaded from it when any landed, so members
+ * stop seeing the page whatever the rest of the run does.
  */
-async function keepPublishedFlag(
+async function applyUnpublished(
   options: KnowledgeSyncOptions,
-  stored: KnowledgePage,
-  listed: NotionPageSummary,
+  existing: Map<string, KnowledgePage>,
+  listed: readonly NotionPageSummary[],
   counts: KnowledgeSyncCounts,
 ): Promise<void> {
-  if (stored.public === listed.public) return;
-  await options.store.upsertKnowledgePage({ ...stored, public: listed.public });
+  let written = false;
+  for (const page of listed) {
+    const stored = existing.get(page.id);
+    if (stored === undefined || stored.publicUrl === null || page.publicUrl !== null) continue;
+    const updated = await writePublicUrl(options, stored, null, counts);
+    if (updated === null) continue;
+    existing.set(page.id, updated);
+    written = true;
+  }
+  if (written && options.index) options.index.load([...existing.values()]);
+}
+
+/**
+ * Writes the page's web link. A failed write is logged and counted, and the
+ * rest of the sync goes on; the next sync tries again. Returns the written
+ * row, or null when the write failed.
+ */
+async function writePublicUrl(
+  options: KnowledgeSyncOptions,
+  stored: KnowledgePage,
+  publicUrl: string | null,
+  counts: KnowledgeSyncCounts,
+): Promise<KnowledgePage | null> {
+  const updated = { ...stored, publicUrl };
+  try {
+    await options.store.upsertKnowledgePage(updated);
+  } catch (error) {
+    counts.failed += 1;
+    logError(options.logger, error, 'knowledge_publish_write_failed');
+    return null;
+  }
   counts.published += 1;
+  return updated;
 }
 
 /**

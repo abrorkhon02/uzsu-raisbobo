@@ -9,7 +9,7 @@ import type { MailAccess } from './mail/access';
 import type { ModelClient } from './model/client';
 import { costMicroUsd, tokenCounts } from './model/cost';
 import { memberPreamble, preamble } from './model/prompt';
-import { maxRequestCostMicroUsd, SpendLedger } from './model/spend';
+import { maxRequestCostMicroUsd, type SpendLedger } from './model/spend';
 import type { MemberRequestOutcome, SpendPool, Store } from './store/types';
 import type { Pick } from './text';
 import { isToolName, mailTools, TOOLS } from './tools/definitions';
@@ -115,15 +115,8 @@ export interface AssistantOptions {
   mail?: MailAccess;
   defaultModel: string;
   strongModel: string;
-  /** The exec pool in USD a month: exec answers, the brief, mail summaries and every other model call. */
-  monthlyBudgetUsd: number;
-  /** The member pool in USD a month: member answers only. */
-  memberMonthlyBudgetUsd: number;
-  /**
-   * The spend guard shared with every other model caller of the process.
-   * Absent: one is made from the store and the two pools above.
-   */
-  spend?: SpendLedger;
+  /** The spend guard shared with every other model caller of the process; it holds both monthly pools. */
+  spend: SpendLedger;
   /** The limits of the member tier from the register; null or absent means the tier is off. */
   members?: MemberLimits | null;
   /** The system blocks of the member tier; required for the tier to answer. */
@@ -184,14 +177,7 @@ export class Assistant {
   private readonly spend: SpendLedger;
 
   constructor(private readonly options: AssistantOptions) {
-    this.spend =
-      options.spend ??
-      new SpendLedger({
-        store: options.store,
-        clock: options.clock,
-        logger: options.logger,
-        budgetsUsd: { exec: options.monthlyBudgetUsd, member: options.memberMonthlyBudgetUsd },
-      });
+    this.spend = options.spend;
   }
 
   /** Drops idle conversations; returns how many. */
@@ -329,7 +315,7 @@ export class Assistant {
         output_config: { effort: turn.choice.effort },
       };
       const reservation = await this.spend.reserve(turn.pool, maxRequestCostMicroUsd(request));
-      if (reservation === null) return finish(this.fixed(turn.pool === 'member' ? 'memberBudgetReached' : 'budgetReached'), false);
+      if (typeof reservation === 'string') return finish(this.fixed(turn.pool === 'member' ? 'memberBudgetReached' : 'budgetReached'), false);
       let response: Anthropic.Message;
       try {
         // Every model call counts against the hourly limit, tool rounds included.

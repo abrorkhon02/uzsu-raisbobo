@@ -54,7 +54,7 @@ function textBlock(id: string, type: string, value: unknown, hasChildren = false
 }
 
 describe('HttpNotionClient', () => {
-  it('marks a page published only when its public_url is a non-empty string', async () => {
+  it('keeps the public_url of a page only when it is a non-empty string', async () => {
     const { notion } = client([
       json({
         results: [
@@ -71,12 +71,12 @@ describe('HttpNotionClient', () => {
 
     const pages = await notion.listPages();
 
-    expect(pages.map((p) => [p.id, p.public])).toEqual([
-      ['published', true],
-      ['null-url', false],
-      ['missing', false],
-      ['empty', false],
-      ['number', false],
+    expect(pages.map((p) => [p.id, p.publicUrl])).toEqual([
+      ['published', 'https://uzsu.notion.site/Published-1'],
+      ['null-url', null],
+      ['missing', null],
+      ['empty', null],
+      ['number', null],
     ]);
   });
 

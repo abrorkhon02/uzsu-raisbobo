@@ -111,13 +111,13 @@ model JobRun {
 }
 
 model KnowledgePage {
-  id       String   @id
-  title    String
-  url      String
-  text     String
-  editedAt DateTime @map("edited_at") @db.Timestamptz(3)
-  syncedAt DateTime @map("synced_at") @db.Timestamptz(3)
-  public   Boolean  @default(false)
+  id        String   @id
+  title     String
+  url       String
+  text      String
+  editedAt  DateTime @map("edited_at") @db.Timestamptz(3)
+  syncedAt  DateTime @map("synced_at") @db.Timestamptz(3)
+  publicUrl String?  @map("public_url")
 
   @@map("knowledge_pages")
 }

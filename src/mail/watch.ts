@@ -150,7 +150,13 @@ async function watchMailbox(options: MailWatchOptions, mailbox: Mailbox, now: Da
   let delivery: Delivery | null = null;
   let summarised = 0;
   if (fetched !== null && plan.covered.length > 0) {
-    const summary = plan.texts.length === 0 ? null : await summaryFor(options, now, plan.covered.length, plan.texts);
+    const summary = plan.texts.length === 0 ? null : await summaryFor(options, plan.covered.length, plan.texts);
+    if (summary === WAIT) {
+      // Nothing is sent and the cursor stays: the failed claim lets a later
+      // tick of the same hour retry, and the next slot covers the batch.
+      options.logger.info({ event: 'mail_watch_budget_held', label: mailbox.label, covered: plan.covered.length }, 'mail summary waits for calls in flight');
+      throw new Error('mail_summary_budget_held');
+    }
     summarised = plan.texts.length;
     delivery = await deliver(
       options,
@@ -215,23 +221,32 @@ async function eligibleDestinations(options: MailWatchOptions, mailbox: Mailbox)
   return { readers, topic };
 }
 
-async function summaryFor(
-  options: MailWatchOptions,
-  now: Date,
-  count: number,
-  texts: readonly MailText[],
-): Promise<string> {
+/** No summary this run: the batch is left for the next run. */
+const WAIT: unique symbol = Symbol('wait');
+
+/**
+ * The summary text, a fixed line in its place, or WAIT. Usage of the exec
+ * pool that could not be stored blocks the call, as it blocks an answer. A
+ * spent pool gives the budget line; a pool held only by other calls in flight
+ * gives WAIT, so the batch is summarised once those finish rather than sent
+ * without a summary.
+ */
+async function summaryFor(options: MailWatchOptions, count: number, texts: readonly MailText[]): Promise<string | typeof WAIT> {
+  if (!(await options.spend.flush('exec'))) return failedSummary(count);
   const items = summaryItems(texts);
   const reservation = await options.spend.reserve('exec', maxRequestCostMicroUsd(summaryRequest(options.defaultModel, items)));
-  if (reservation === null) return budgetSummary(count);
+  if (reservation === 'held') return WAIT;
+  if (reservation === 'spent') return budgetSummary(count);
   let result: SummaryResult;
   try {
     result = await summariseMail(options.model, options.defaultModel, items);
     const counts = tokenCounts(result.usage);
     // A usage row the store refused stays in the ledger and counts against
     // the pool; the paid summary still goes out rather than being made again.
+    // The time is taken at the call, so the month it is booked in is the
+    // month the reservation was checked against.
     await options.spend.record({
-      at: now,
+      at: options.clock(),
       pool: 'exec',
       telegramUserId: 0,
       model: options.defaultModel,
@@ -241,7 +256,11 @@ async function summaryFor(
   } finally {
     reservation.release();
   }
-  return result.text.length === 0 ? `${count} new messages, summary failed` : result.text;
+  return result.text.length === 0 ? failedSummary(count) : result.text;
+}
+
+function failedSummary(count: number): string {
+  return `${count} new messages, summary failed`;
 }
 
 interface Delivery {

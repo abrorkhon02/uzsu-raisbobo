@@ -10,6 +10,14 @@ import type { KnowledgePage } from '../store/types';
  */
 export type KnowledgeScope = 'all' | 'public';
 
+/**
+ * The link a reader of the scope gets: members the published web link, which
+ * they can open; execs the workspace url.
+ */
+export function pageLink(page: KnowledgePage, scope: KnowledgeScope): string {
+  return scope === 'public' && page.publicUrl !== null ? page.publicUrl : page.url;
+}
+
 export const MAX_SEARCH_RESULTS = 5;
 export const MAX_EXCERPT_CHARS = 600;
 /** A match in the title counts this many times a match in the text. */
@@ -95,7 +103,7 @@ export class KnowledgeIndex {
       for (const token of titleTokens) terms.set(token, (terms.get(token) ?? 0) + TITLE_WEIGHT);
       return { page, terms, length: textTokens.length + titleTokens.length };
     });
-    this.corpora = { all: corpusOf(documents), public: corpusOf(documents.filter((doc) => doc.page.public)) };
+    this.corpora = { all: corpusOf(documents), public: corpusOf(documents.filter((doc) => doc.page.publicUrl !== null)) };
   }
 
   /** How many pages are indexed. */
@@ -146,7 +154,7 @@ export class KnowledgeIndex {
       .map(({ doc }) => ({
         id: doc.page.id,
         title: doc.page.title,
-        url: doc.page.url,
+        url: pageLink(doc.page, scope),
         excerpt: excerptAround(doc.page.text, terms),
       }));
   }

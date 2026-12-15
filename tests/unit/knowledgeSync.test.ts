@@ -4,7 +4,8 @@ import { KnowledgeIndex } from '../../src/knowledge/index';
 import { createLogger } from '../../src/logger';
 import { runKnowledgeStartup, runKnowledgeTick, syncKnowledge } from '../../src/notion/sync';
 import { NotionError } from '../../src/notion/types';
-import { FakeNotion, notionPage } from '../helpers/fakeNotion';
+import type { KnowledgePage } from '../../src/store/types';
+import { FakeNotion, notionPage, publicLink } from '../helpers/fakeNotion';
 import { MemoryStore } from '../helpers/memoryStore';
 
 // Berlin is UTC+1 in November: 03:00 Berlin is 02:00Z.
@@ -167,10 +168,10 @@ describe('the published flag of a page', () => {
     const counts = await syncKnowledge(options);
 
     expect(counts).toMatchObject({ unchanged: 1, read: 0, published: 1 });
-    expect((await store.listKnowledgePages()).map((page) => [page.id, page.public])).toEqual([['p1', false]]);
+    expect((await store.listKnowledgePages()).map((page) => [page.id, page.publicUrl])).toEqual([['p1', null]]);
   });
 
-  it('takes the listed flag even when the re-read of an edited page fails', async () => {
+  it('hides an unpublished page even when the re-read of the edited page fails', async () => {
     const { store, notion, options } = setup();
     notion.pages = [notionPage('p1', '2026-11-01T10:00:00.000Z', 'Budget', true)];
     notion.texts.set('p1', 'Old text.');
@@ -181,7 +182,88 @@ describe('the published flag of a page', () => {
     const counts = await syncKnowledge(options);
 
     expect(counts).toMatchObject({ failed: 1, published: 1 });
-    expect((await store.listKnowledgePages()).map((page) => [page.id, page.text, page.public])).toEqual([['p1', 'Old text.', false]]);
+    expect((await store.listKnowledgePages()).map((page) => [page.id, page.text, page.publicUrl])).toEqual([['p1', 'Old text.', null]]);
+  });
+
+  it('never publishes the old text of an edited page whose re-read fails', async () => {
+    const { store, notion, index, options, state } = setup();
+    notion.pages = [notionPage('p1', '2026-11-01T10:00:00.000Z', 'Budget', false)];
+    notion.texts.set('p1', 'The private budget draft.');
+    await runKnowledgeTick({ ...options, hour: 3 });
+
+    notion.pages = [notionPage('p1', '2026-11-05T10:00:00.000Z', 'Budget', true)];
+    notion.failReads.add('p1');
+    state.now = NEXT_DAY;
+    expect(await runKnowledgeTick({ ...options, hour: 3 })).toBe(true);
+
+    expect((await store.listKnowledgePages()).map((page) => [page.id, page.text, page.publicUrl])).toEqual([
+      ['p1', 'The private budget draft.', null],
+    ]);
+    expect(index.search('budget', 'public')).toEqual([]);
+    expect(index.page('p1', 'public')).toBeNull();
+  });
+
+  it('keeps the unpublishing of every listed page when every read is refused, in the table and the index', async () => {
+    const { store, notion, index, options, state } = setup();
+    notion.pages = [
+      notionPage('p1', '2026-11-01T10:00:00.000Z', 'Budget', true),
+      notionPage('p2', '2026-11-01T10:00:00.000Z', 'Budget plan', true),
+    ];
+    notion.texts.set('p1', 'The budget is approved.');
+    notion.texts.set('p2', 'The budget plan.');
+    await runKnowledgeTick({ ...options, hour: 3 });
+    expect(index.search('budget', 'public').map((hit) => hit.id).sort()).toEqual(['p1', 'p2']);
+
+    notion.pages = [
+      notionPage('p1', '2026-11-05T10:00:00.000Z', 'Budget', false),
+      notionPage('p2', '2026-11-05T10:00:00.000Z', 'Budget plan', true),
+    ];
+    notion.readErrors.set('p1', new NotionError('gone', 403));
+    notion.readErrors.set('p2', new NotionError('gone', 403));
+    state.now = NEXT_DAY;
+    expect(await runKnowledgeTick({ ...options, hour: 3 })).toBe(false);
+
+    expect((await store.listKnowledgePages()).map((page) => [page.id, page.publicUrl])).toEqual([
+      ['p1', null],
+      ['p2', publicLink('p2')],
+    ]);
+    expect(index.search('budget', 'public').map((hit) => hit.id)).toEqual(['p2']);
+    expect(index.page('p1', 'public')).toBeNull();
+    expect(index.page('p1', 'all')?.text).toBe('The budget is approved.');
+  });
+
+  it('logs a failed unpublishing write and goes on with the rest of the sync', async () => {
+    const { store, notion, index, logs, options, state } = setup();
+    notion.pages = [
+      notionPage('p1', '2026-11-01T10:00:00.000Z', 'Budget', true),
+      notionPage('p2', '2026-11-01T10:00:00.000Z', 'Budget plan', true),
+    ];
+    notion.texts.set('p1', 'The budget is approved.');
+    notion.texts.set('p2', 'The budget plan.');
+    await runKnowledgeTick({ ...options, hour: 3 });
+
+    const upsert = store.upsertKnowledgePage.bind(store);
+    store.upsertKnowledgePage = (page: KnowledgePage) =>
+      page.id === 'p1' && page.publicUrl === null ? Promise.reject(new Error('write failed')) : upsert(page);
+    notion.pages = [
+      notionPage('p1', '2026-11-01T10:00:00.000Z', 'Budget', false),
+      notionPage('p2', '2026-11-01T10:00:00.000Z', 'Budget plan', false),
+      notionPage('p3', '2026-11-05T10:00:00.000Z', 'Budget news', false),
+    ];
+    notion.texts.set('p3', 'The budget news.');
+    state.now = NEXT_DAY;
+    const counts = await syncKnowledge(options);
+
+    expect(counts).toMatchObject({ read: 1, published: 1 });
+    expect(counts.failed).toBeGreaterThan(0);
+    expect((await store.listKnowledgePages()).map((page) => [page.id, page.publicUrl]).sort()).toEqual([
+      ['p1', publicLink('p1')],
+      ['p2', null],
+      ['p3', null],
+    ]);
+    expect(index.page('p2', 'public')).toBeNull();
+    expect(logs.some((entry) => entry.includes('knowledge_publish_write_failed'))).toBe(true);
+    expect(logs.join('')).not.toContain('Budget');
   });
 });
 

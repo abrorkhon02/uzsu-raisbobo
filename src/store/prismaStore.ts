@@ -300,7 +300,7 @@ export class PrismaStore extends PrismaReminderStore implements Store {
       text: row.text,
       editedAt: row.editedAt,
       syncedAt: row.syncedAt,
-      public: row.public,
+      publicUrl: row.publicUrl,
     }));
   }
 
@@ -311,7 +311,7 @@ export class PrismaStore extends PrismaReminderStore implements Store {
       text: page.text,
       editedAt: page.editedAt,
       syncedAt: page.syncedAt,
-      public: page.public,
+      publicUrl: page.publicUrl,
     };
     await this.prisma.knowledgePage.upsert({ where: { id: page.id }, create: { id: page.id, ...data }, update: data });
   }

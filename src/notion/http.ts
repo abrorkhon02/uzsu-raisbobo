@@ -215,8 +215,8 @@ function parsePage(value: unknown): NotionPageSummary | null {
   const edited = typeof node.last_edited_time === 'string' ? Date.parse(node.last_edited_time) : Number.NaN;
   if (!id || !url || !Number.isFinite(edited)) return null;
   // A missing or unreadable public_url counts as not published.
-  const published = typeof node.public_url === 'string' && node.public_url.length > 0;
-  return { id, url, title: pageTitle(node.properties), lastEditedTime: new Date(edited), public: published };
+  const publicUrl = typeof node.public_url === 'string' && node.public_url.length > 0 ? node.public_url : null;
+  return { id, url, title: pageTitle(node.properties), lastEditedTime: new Date(edited), publicUrl };
 }
 
 /** The text of the property whose type is `title`. */

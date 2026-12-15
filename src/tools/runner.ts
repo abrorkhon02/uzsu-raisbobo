@@ -1,5 +1,5 @@
 import { addDays, berlinDate, type Clock } from '../clock';
-import type { KnowledgeIndex, KnowledgeScope } from '../knowledge/index';
+import { pageLink, type KnowledgeIndex, type KnowledgeScope } from '../knowledge/index';
 import { LinearError, type LinearClient, type LinearIssue, type LinearState, type LinearTeam, type LinearUser } from '../linear/types';
 import { logError, type Logger } from '../logger';
 import type { MailAccess, MailChat } from '../mail/access';
@@ -177,7 +177,7 @@ export class ToolRunner {
         if (!page) throw new ToolInputError('no knowledge page with that id; call search_knowledge to find pages');
         return {
           title: page.title,
-          url: page.url,
+          url: pageLink(page, scope),
           text: page.text.slice(0, MAX_KNOWLEDGE_TEXT_CHARS),
           truncated: page.text.length > MAX_KNOWLEDGE_TEXT_CHARS,
         };
