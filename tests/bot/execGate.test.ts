@@ -316,4 +316,22 @@ describe('access lost between the model call and the tool dispatch (invariant 1)
     expect(h.linear.reads).toEqual(['listTeams']);
     expect(h.tg.textsTo(TG.amina.id)).toEqual(['Linear is napping.']);
   });
+
+  it('checks the exec rule in the question\'s own chat right before each tool call', async () => {
+    const h = await registered();
+    let answered = false;
+    // Only the rule asked about this group and this exec refuses once the model has answered.
+    const execIn = h.app.access.execIn.bind(h.app.access);
+    h.app.access.execIn = (userId, chatId) => (answered && userId === TG.amina.id && chatId === GROUP_ID ? Promise.resolve(null) : execIn(userId, chatId));
+    h.model.script(() => {
+      answered = true;
+      return tool('list_teams', {});
+    }, text('never sent'));
+
+    await h.send(groupText(TG.amina, GROUP_ID, `${BOT_MENTION} which teams are there?`));
+
+    expect(h.model.requests).toHaveLength(1);
+    expect(h.linear.reads).toEqual([]);
+    expect(sentCalls(h)).toEqual([]);
+  });
 });

@@ -1,6 +1,7 @@
 import { afterAll, describe, expect, it } from 'vitest';
 import type { AccessRegister } from '../../src/accessRegister';
 import { line } from '../../src/copy';
+import { berlinMonthStart } from '../../src/clock';
 import { maxRequestCostMicroUsd } from '../../src/model/spend';
 import type { SpendPool, Store } from '../../src/store/types';
 import { text } from '../helpers/fakeModel';
@@ -41,6 +42,15 @@ async function memberCallMaxCost(): Promise<number> {
   const h = await harness();
   h.model.script(text('Member answer.'));
   await h.send(privateText(TG.member, QUESTION));
+  expect(h.model.requests).toHaveLength(1);
+  return maxRequestCostMicroUsd(h.model.requests[0]!);
+}
+
+/** The most the first exec answer to 'hello' from Amina can cost, as the bot reserves it. */
+async function execCallMaxCost(): Promise<number> {
+  const h = await harness();
+  h.model.script(text('Exec answer.'));
+  await h.send(privateText(TG.amina, 'hello'));
   expect(h.model.requests).toHaveLength(1);
   return maxRequestCostMicroUsd(h.model.requests[0]!);
 }
@@ -121,7 +131,7 @@ describe('spend pools', () => {
 });
 
 describe('spend reservation', () => {
-  it('lets only one of two concurrent member answers through when the pool holds one call at most', async () => {
+  it('lets only one of two concurrent member answers through when the pool holds one call at most, and tells the other to try again in a moment', async () => {
     const maxCost = await memberCallMaxCost();
     const h = await harness();
     await spend(h, 'member', 1_000_000 - Math.floor(maxCost * 1.5));
@@ -143,7 +153,51 @@ describe('spend reservation', () => {
 
     expect(h.model.requests).toHaveLength(1);
     const replies = [...h.tg.textsTo(TG.member.id), ...h.tg.textsTo(TG.stranger.id)].sort();
-    expect(replies).toEqual([line('memberBudgetReached', first), 'Member answer.'].sort());
+    expect(replies).toEqual([line('budgetHeld', first), 'Member answer.'].sort());
+    expect(h.logs.join('')).not.toContain('member_budget_reached');
+  });
+
+  it('tells an exec refused only because of another call in flight to try again in a moment, not that the budget is spent', async () => {
+    const maxCost = await execCallMaxCost();
+    const h = await harness();
+    await spend(h, 'exec', 1_000_000 - Math.floor(maxCost * 1.5));
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    h.model.script(async () => {
+      await gate;
+      return text('Exec answer.');
+    });
+
+    await h.deliver(privateText(TG.amina, 'hello'));
+    await h.deliver(privateText(TG.bek, 'hello'));
+    // The first call is still in flight while the second one is checked.
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    release();
+    await h.app.idle();
+
+    expect(h.model.requests).toHaveLength(1);
+    const replies = [...h.tg.textsTo(TG.amina.id), ...h.tg.textsTo(TG.bek.id)].sort();
+    expect(replies).toEqual([line('budgetHeld', first), 'Exec answer.'].sort());
+  });
+
+  it('books an answer at the instant its reservation was admitted, even when the call ends in the next month', async () => {
+    const h = await harness();
+    const admittedAt = new Date('2026-11-30T22:59:00.000Z');
+    const answeredAt = new Date('2026-11-30T23:01:00.000Z');
+    h.now.value = admittedAt;
+    h.model.script(() => {
+      h.now.value = answeredAt;
+      return text('Exec answer.');
+    });
+
+    await h.send(privateText(TG.amina, 'hello'));
+
+    expect(h.tg.textsTo(TG.amina.id)).toEqual(['Exec answer.']);
+    // 23:59 Berlin on 30 November, so the row belongs to November.
+    expect(await h.store.costSince(berlinMonthStart(answeredAt), 'exec')).toBe(0);
+    expect(await h.store.costSince(berlinMonthStart(admittedAt), 'exec')).toBeGreaterThan(0);
   });
 
   it('refuses a call whose maximum cost exceeds what is left of the pool, and makes one that fits exactly', async () => {

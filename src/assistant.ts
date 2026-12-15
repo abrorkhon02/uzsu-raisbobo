@@ -321,7 +321,10 @@ export class Assistant {
         output_config: { effort: turn.choice.effort },
       };
       const reservation = await this.spend.reserve(turn.pool, maxRequestCostMicroUsd(request));
-      if (typeof reservation === 'string') return finish(this.fixed(turn.pool === 'member' ? 'memberBudgetReached' : 'budgetReached'), false);
+      // A pool held only by other calls in flight may fit again in a moment;
+      // only a spent pool gets the month's budget line.
+      if (reservation === 'held') return finish(this.fixed('budgetHeld'), false);
+      if (reservation === 'spent') return finish(this.fixed(turn.pool === 'member' ? 'memberBudgetReached' : 'budgetReached'), false);
       let response: Anthropic.Message;
       try {
         // Every model call counts against the hourly limit, tool rounds included.
@@ -336,7 +339,7 @@ export class Assistant {
           logError(logger, error, 'model_call_failed');
           return finish(this.fixed(isBusyError(error) ? 'busy' : 'failed'), false);
         }
-        if (!(await this.recordUsage(turn.pool, turn.userId, turn.choice.model, response.usage))) return finish(this.fixed('failed'), false);
+        if (!(await this.recordUsage(reservation.at, turn.pool, turn.userId, turn.choice.model, response.usage))) return finish(this.fixed('failed'), false);
       } finally {
         // The usage, once recorded, is counted as unrecorded or stored spend, so the hold can go.
         reservation.release();
@@ -424,10 +427,13 @@ export class Assistant {
     return results;
   }
 
-  /** Stores the usage of one response; false when the store refused it (it is kept in memory then). */
-  private recordUsage(pool: SpendPool, telegramUserId: number, model: string, usage: Anthropic.Usage): Promise<boolean> {
+  /**
+   * Stores the usage of one response at `at`, the instant its reservation
+   * was admitted; false when the store refused it (it is kept in memory then).
+   */
+  private recordUsage(at: Date, pool: SpendPool, telegramUserId: number, model: string, usage: Anthropic.Usage): Promise<boolean> {
     const counts = tokenCounts(usage);
-    return this.spend.record({ at: this.options.clock(), pool, telegramUserId, model, ...counts, costMicroUsd: costMicroUsd(model, counts) });
+    return this.spend.record({ at, pool, telegramUserId, model, ...counts, costMicroUsd: costMicroUsd(model, counts) });
   }
 }
 

@@ -26,6 +26,11 @@ export function maxRequestCostMicroUsd(params: Anthropic.MessageCreateParamsNonS
 
 /** A hold on part of a pool for one model call; release it once the call's usage is recorded or the call failed. */
 export interface Reservation {
+  /**
+   * The clock reading the pool was checked at. The call's usage is booked at
+   * this instant, so it lands in the month the call was admitted against.
+   */
+  readonly at: Date;
   release(): void;
 }
 
@@ -69,12 +74,14 @@ export class SpendLedger {
   /**
    * Holds `maxCostMicroUsd` of the pool for one call, or returns the reason
    * of the refusal when recorded, unrecorded and reserved spend plus this
-   * call would exceed it.
+   * call would exceed it. The month checked is the one of the clock reading
+   * the reservation carries as `at`.
    */
   reserve(pool: SpendPool, maxCostMicroUsd: number): Promise<Reservation | ReservationRefusal> {
     // The bot runs as one PM2 process, so an in-process reservation covers every caller.
     return this.lock.run(pool, async () => {
-      const stored = await this.options.store.costSince(berlinMonthStart(this.options.clock()), pool);
+      const at = this.options.clock();
+      const stored = await this.options.store.costSince(berlinMonthStart(at), pool);
       const spent = stored + this.pendingMicroUsd(pool) + maxCostMicroUsd;
       if (spent > this.budgetMicroUsd[pool]) {
         const event = pool === 'member' ? 'member_budget_reached' : 'budget_reached';
@@ -88,6 +95,7 @@ export class SpendLedger {
       this.reserved[pool] += maxCostMicroUsd;
       let held = true;
       return {
+        at,
         release: () => {
           if (!held) return;
           held = false;

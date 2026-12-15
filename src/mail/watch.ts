@@ -85,6 +85,18 @@ export async function runMailWatchTick(options: MailWatchOptions): Promise<boole
           done = true;
           await options.store.finishJobRun(key, now);
         } catch (error) {
+          if (error instanceof MailWatchDeferred) {
+            // Not a failure of the mailbox: nothing was sent and the cursor
+            // stays, so failing the claim only lets the same hour retry it.
+            await options.store
+              .failJobRun(key)
+              .catch((failError: unknown) => logError(options.logger, failError, 'mail_watch_failed'));
+            options.logger.info(
+              { event: 'mail_watch_deferred', label: mailbox.label, reason: error.reason, covered: error.covered },
+              'mail watch batch deferred',
+            );
+            continue;
+          }
           if (done) {
             // The summary already went out: the claim stays running, so no
             // tick repeats it; startup recovery clears it.
@@ -151,12 +163,6 @@ async function watchMailbox(options: MailWatchOptions, mailbox: Mailbox, now: Da
   let summarised = 0;
   if (fetched !== null && plan.covered.length > 0) {
     const summary = plan.texts.length === 0 ? null : await summaryFor(options, plan.covered.length, plan.texts);
-    if (summary === WAIT) {
-      // Nothing is sent and the cursor stays: the failed claim lets a later
-      // tick of the same hour retry, and the next slot covers the batch.
-      options.logger.info({ event: 'mail_watch_budget_held', label: mailbox.label, covered: plan.covered.length }, 'mail summary waits for calls in flight');
-      throw new Error('mail_summary_budget_held');
-    }
     summarised = plan.texts.length;
     delivery = await deliver(
       options,
@@ -221,21 +227,35 @@ async function eligibleDestinations(options: MailWatchOptions, mailbox: Mailbox)
   return { readers, topic };
 }
 
-/** No summary this run: the batch is left for the next run. */
-const WAIT: unique symbol = Symbol('wait');
+/** Why a batch was left for a later run rather than summarised now. */
+type MailDeferral = 'budget_held' | 'usage_unrecorded';
 
 /**
- * The summary text, a fixed line in its place, or WAIT. Usage of the exec
- * pool that could not be stored blocks the call, as it blocks an answer. A
- * spent pool gives the budget line; a pool held only by other calls in flight
- * gives WAIT, so the batch is summarised once those finish rather than sent
- * without a summary.
+ * A batch left for a later run: nothing is sent, the cursor stays, and the
+ * claim is failed so a later tick of the same hour retries it; once the hour
+ * has passed, the next slot covers the batch. It is not a mailbox failure.
  */
-async function summaryFor(options: MailWatchOptions, count: number, texts: readonly MailText[]): Promise<string | typeof WAIT> {
-  if (!(await options.spend.flush('exec'))) return failedSummary(count);
+class MailWatchDeferred extends Error {
+  constructor(
+    readonly reason: MailDeferral,
+    readonly covered: number,
+  ) {
+    super(`mail_watch_deferred_${reason}`);
+  }
+}
+
+/**
+ * The summary text or a fixed line in its place. A spent pool gives the
+ * budget line. Exec usage that could not be stored, or a pool held only by
+ * other calls in flight, defers the batch (MailWatchDeferred), so it is
+ * summarised once the store takes the usage or those calls finish, rather
+ * than sent without a summary.
+ */
+async function summaryFor(options: MailWatchOptions, count: number, texts: readonly MailText[]): Promise<string> {
+  if (!(await options.spend.flush('exec'))) throw new MailWatchDeferred('usage_unrecorded', count);
   const items = summaryItems(texts);
   const reservation = await options.spend.reserve('exec', maxRequestCostMicroUsd(summaryRequest(options.defaultModel, items)));
-  if (reservation === 'held') return WAIT;
+  if (reservation === 'held') throw new MailWatchDeferred('budget_held', count);
   if (reservation === 'spent') return budgetSummary(count);
   let result: SummaryResult;
   try {
@@ -243,10 +263,11 @@ async function summaryFor(options: MailWatchOptions, count: number, texts: reado
     const counts = tokenCounts(result.usage);
     // A usage row the store refused stays in the ledger and counts against
     // the pool; the paid summary still goes out rather than being made again.
-    // The time is taken at the call, so the month it is booked in is the
-    // month the reservation was checked against.
+    // It is booked at the instant the reservation was admitted, so it lands
+    // in the month the pool was checked against, even when the call ends in
+    // the next one.
     await options.spend.record({
-      at: options.clock(),
+      at: reservation.at,
       pool: 'exec',
       telegramUserId: 0,
       model: options.defaultModel,

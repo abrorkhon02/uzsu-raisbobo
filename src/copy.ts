@@ -48,6 +48,10 @@ export const lines = {
     "This month's thinking budget is spent. I'm back when the month turns. Thrift is a virtue.",
     'The monthly budget is used up, so grandpa is resting until next month. Ask a human in the meantime.',
   ],
+  budgetHeld: [
+    'Grandpa is busy with other questions. Try again in a moment.',
+    'Too many questions at once, even for me. Try again in a moment.',
+  ],
   busy: [
     'The thinking machine is busy right now. Try again in a minute.',
     'Too many people want my wisdom at once. Try again in a minute.',

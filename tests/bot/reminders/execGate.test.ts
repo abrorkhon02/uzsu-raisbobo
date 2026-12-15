@@ -286,6 +286,22 @@ describe('scheduled reminders and new-task notices with the register (invariant 
     expect(h.tg.textsIn(GROUP.chatId, GROUP.opsTopic)).toHaveLength(1);
   });
 
+  it('send no private ping when the exec lookup fails between the group post and the ping: the post stands, the ping is withheld', async () => {
+    const h = await registered();
+    assign(h, { id: 'a1', identifier: 'OPS-1', title: 'Book the hall', dueDate: TODAY }, LINEAR_IDS.amina);
+    h.tg.reset();
+    // The roster check passes; once the group post goes out, the cached answer runs out and Telegram stops answering.
+    h.tg.onCall = (method) => {
+      if (method === 'sendMessage') failLookups(h);
+    };
+
+    const summary = await h.app.reminders.run();
+
+    expect(summary).toMatchObject({ sent: 1, pinged: 0, noPing: 1 });
+    expect(h.tg.textsIn(GROUP.chatId, GROUP.opsTopic)).toHaveLength(1);
+    expect(sentTo(h, TG.amina.id)).toEqual([]);
+  });
+
   it('use the reminders group itself: an exec of another exec group is not posted in a group the register does not mark exec', async () => {
     const OTHER_EXEC = -1001000000500;
     const h = await createHarness({
