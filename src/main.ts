@@ -1,4 +1,5 @@
 import { PrismaClient } from '@prisma/client';
+import { fallbackRegister, loadAccessRegister } from './accessRegister';
 import { allowedUpdates, createApp } from './app';
 import { createBriefBuilder } from './brief/build';
 import { BRIEF_INTERVAL_MS, runBriefTick } from './brief/schedule';
@@ -38,11 +39,31 @@ async function main(): Promise<void> {
   const env = parseEnv(process.env);
   const people = loadPeople();
   const knowledge = loadKnowledge();
+  // A missing access register keeps people.json plus Superheroes; an invalid one stops the start.
+  const accessRegister = loadAccessRegister({
+    people,
+    groupChatId: env.GROUP_CHAT_ID,
+    ...(env.BRIEF_TELEGRAM_ID === undefined ? {} : { briefTelegramId: env.BRIEF_TELEGRAM_ID }),
+  });
   // A missing mailboxes file turns mail off; a malformed one stops the start.
-  const mailboxes = loadMailboxes(MAILBOXES_PATH, { people, env: process.env });
+  // With the register, the readers come from it.
+  const mailboxes = loadMailboxes(MAILBOXES_PATH, {
+    people,
+    env: process.env,
+    ...(accessRegister === null ? {} : { registerReaders: accessRegister.mail }),
+  });
+  const register =
+    accessRegister ??
+    fallbackRegister({
+      people,
+      groupChatId: env.GROUP_CHAT_ID,
+      ...(env.BRIEF_TELEGRAM_ID === undefined ? {} : { briefTelegramId: env.BRIEF_TELEGRAM_ID }),
+      mailboxes,
+    });
   const logger = createLogger(env.LOG_LEVEL);
   // A missing routes file turns application alerts off; a malformed one stops the start.
-  const applicationRoutes = loadApplicationRoutes({ people });
+  // With the register, every team lead must be an exec.
+  const applicationRoutes = loadApplicationRoutes({ people, ...(accessRegister === null ? {} : { exec: accessRegister.exec }) });
   // A missing departments file turns the reminders, notices and boards off; a malformed one, or one for another group, stops the start.
   const departments = loadDepartments(env.GROUP_CHAT_ID);
 
@@ -70,7 +91,7 @@ async function main(): Promise<void> {
       user: mailbox.imap.user,
       pass: mailboxPassword(mailbox, process.env),
     });
-  const briefTelegramId = env.BRIEF_TELEGRAM_ID;
+  const briefRecipients = register.brief;
   // The app owns the one mail access rule. The brief is built after the app
   // exists, so it reads the same rule through this reference.
   let mailAccess: MailAccess | null = null;
@@ -84,9 +105,7 @@ async function main(): Promise<void> {
     repos: env.GITHUB_REPOS ?? [],
     health: createHealthChecker({ urls: env.HEALTH_URLS, files: env.HEALTH_FILES }),
     pick: randomPick,
-    ...(mailboxes !== null && briefTelegramId !== undefined
-      ? { mail: { recipientId: briefTelegramId, access: mailAccessRef, clientFor: mailClientFor } }
-      : {}),
+    ...(mailboxes !== null ? { mail: { access: mailAccessRef, clientFor: mailClientFor } } : {}),
   });
   const app = createApp({
     token: env.BOT_TOKEN,
@@ -103,7 +122,7 @@ async function main(): Promise<void> {
     strongModel: env.MODEL_STRONG,
     monthlyBudgetUsd: env.MONTHLY_BUDGET_USD,
     brief,
-    ...(env.BRIEF_TELEGRAM_ID === undefined ? {} : { briefTelegramId: env.BRIEF_TELEGRAM_ID }),
+    register,
     ...(mailboxes !== null ? { mailboxes, mailClientFor } : {}),
     ...(departments !== null
       ? { reminders: { departments, doneStateName: env.DONE_STATE_NAME, reminderHour: env.REMINDER_HOUR } }
@@ -128,10 +147,9 @@ async function main(): Promise<void> {
     process.exit(1);
   });
 
-  const sendBrief = async (text: string): Promise<void> => {
-    if (briefTelegramId === undefined) return;
+  const sendBrief = async (recipientId: number, text: string): Promise<void> => {
     for (const part of splitMessage(text)) {
-      await app.bot.api.sendMessage(briefTelegramId, part, { link_preview_options: { is_disabled: true } });
+      await app.bot.api.sendMessage(recipientId, part, { link_preview_options: { is_disabled: true } });
     }
   };
   const briefTick = (): Promise<boolean> =>
@@ -140,10 +158,11 @@ async function main(): Promise<void> {
       clock: systemClock,
       logger,
       hour: env.BRIEF_HOUR,
-      build: () => brief.build(),
+      recipients: briefRecipients,
+      build: (recipientId) => brief.build(recipientId),
       send: sendBrief,
     });
-  // The brief's JobRun row is the once-a-day guarantee, so a tick at startup
+  // Each recipient's JobRun row is the once-a-day guarantee, so a tick at startup
   // only fills a missed brief and never repeats one.
 
   // The mail watch reads only when a mailbox map exists. Each slot is claimed
@@ -235,7 +254,7 @@ async function main(): Promise<void> {
   // interval ticks, so a restart still fills a missed brief or slot and a
   // slow run makes the next interval tick a no-op.
   const stopBrief =
-    briefTelegramId === undefined
+    briefRecipients.length === 0
       ? (): void => {}
       : scheduleEvery(logger, 'brief', BRIEF_INTERVAL_MS, briefTick, { runNow: true });
   const stopMail =
@@ -261,6 +280,14 @@ async function main(): Promise<void> {
     app.reminders === null
       ? (): void => {}
       : scheduleEvery(logger, 'reminder_poll', REMINDER_POLL_MS, () => app.reminders!.poll(), { runNow: true });
+  if (register.on) {
+    logger.info(
+      { event: 'access_register_on', groups: register.groups.length, exec: register.exec.length, members: register.members !== null },
+      'access register on',
+    );
+  } else {
+    logger.info({ event: 'access_register_off' }, 'access register off: people.json and Superheroes only');
+  }
   if (app.reminders === null) logger.info({ event: 'reminders_off' }, 'reminders off: no config/departments.json');
   if (alertsOff !== null) logger.info({ event: 'application_alerts_off', reason: alertsOff }, 'application alerts off');
   else logger.info({ event: 'application_alerts_on', routes: applicationRoutes?.length ?? 0 }, 'application alerts on');

@@ -21,8 +21,8 @@ export interface MessageHandlerOptions {
   background: (work: () => Promise<void>) => void;
   /** Builds the morning brief on demand. */
   brief?: BriefProvider;
-  /** The Telegram id allowed to ask for the brief with /brief. */
-  briefTelegramId?: number;
+  /** The register's brief recipients: the Telegram ids allowed to ask for the brief with /brief. */
+  briefRecipients: readonly number[];
 }
 
 /** The text of a message meant for the bot, with the bot's own mention removed; null when it is not meant for the bot. */
@@ -79,7 +79,8 @@ function splitCommand(text: string): { command: string | null; rest: string } {
  * Text messages for the bot. In private chats every message counts; in the
  * group only a mention of the bot or a reply to one of its messages does.
  * Access is checked before anything is sent: chat (by the group guard),
- * then the allowlist, then live group membership. Anyone else gets silence.
+ * then the exec rule of the access register. Anyone else gets silence, and
+ * so does every message in a members group until the member tier answers.
  */
 export function messageComposer(options: MessageHandlerOptions): Composer<BotContext> {
   const composer = new Composer<BotContext>();
@@ -89,6 +90,7 @@ export function messageComposer(options: MessageHandlerOptions): Composer<BotCon
     const isPrivate = message.chat.type === 'private';
     const text = addressedText(message, ctx.me, isPrivate);
     if (text === null) return;
+    if (!isPrivate && options.access.group(message.chat.id)?.kind !== 'exec') return;
     const person = await options.access.allowedPerson(message.from.id);
     if (!person) return;
 
@@ -133,11 +135,11 @@ async function handle(
 
   if (command === 'start' && isPrivate) return send(line('start', options.pick));
   if (command === 'brief') {
-    // With the brief off there is no owner, so /brief says nothing at all.
-    if (options.briefTelegramId === undefined) return;
-    if (isPrivate && person.telegramId === options.briefTelegramId && options.brief) {
+    // With the brief off there is no recipient, so /brief says nothing at all.
+    if (options.briefRecipients.length === 0) return;
+    if (isPrivate && options.briefRecipients.includes(person.telegramId) && options.brief) {
       try {
-        const result = await options.brief.build();
+        const result = await options.brief.build(person.telegramId);
         await send(result.text);
         options.logger.info({ event: 'brief_sent', ...result.counts }, 'morning brief sent');
       } catch (error) {

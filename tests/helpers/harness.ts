@@ -3,6 +3,7 @@ import { PrismaClient } from '@prisma/client';
 import { BotError } from 'grammy';
 import type { Update } from 'grammy/types';
 import { expect } from 'vitest';
+import type { AccessRegister } from '../../src/accessRegister';
 import { createApp, type App, type DoorOptions } from '../../src/app';
 import type { BriefProvider } from '../../src/brief/types';
 import type { BotContext } from '../../src/bot/context';
@@ -188,6 +189,8 @@ export interface HarnessOptions {
   world?: TelegramWorld;
   /** Turns the door features of the member chat on. */
   door?: DoorOptions;
+  /** The access register; absent means the fallback without config/access.json. */
+  register?: AccessRegister;
 }
 
 /** A bot on the offline Telegram stub, the scripted model and the fake Linear. */
@@ -241,6 +244,7 @@ export async function createHarness(options: HarnessOptions = {}): Promise<Harne
     ...(options.mailboxes ? { mailboxes: options.mailboxes } : {}),
     ...(options.mailClientFor ? { mailClientFor: options.mailClientFor } : {}),
     ...(options.door ? { door: options.door } : {}),
+    ...(options.register ? { register: options.register } : {}),
   });
   // bot.handleUpdate rethrows middleware errors; the polling loop of
   // bot.start() hands them to the installed error handler instead. The

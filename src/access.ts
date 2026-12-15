@@ -1,4 +1,5 @@
 import type { Api } from 'grammy';
+import type { AccessGroup, AccessRegister } from './accessRegister';
 import type { Clock } from './clock';
 import { logError, type Logger } from './logger';
 import type { People, Person } from './people';
@@ -14,60 +15,111 @@ interface CachedAnswer {
 }
 
 /**
- * The answer of the one access rule. `unknown` is a failed membership
- * lookup: a caller that must act on a refusal treats it as no access, while
- * the mail watch only treats a real `denied` as final.
+ * The answer of the exec rule. `unknown` is a failed membership lookup: a
+ * caller that must act on a refusal treats it as no access, while the mail
+ * watch only treats a real `denied` as final.
  */
 export type AccessStatus = 'allowed' | 'denied' | 'unknown';
+
+/** Who a Telegram user is to RaisBobo right now. */
+export type Tier = { kind: 'exec'; person: Person } | { kind: 'member' } | { kind: 'none' };
 
 export interface AccessOptions {
   api: Api;
   people: People;
-  groupChatId: number;
+  register: AccessRegister;
   clock: Clock;
   logger: Logger;
 }
 
 /**
- * Decides who may talk to the bot: a person listed in people.json who is a
- * member of the Superheroes group right now. Membership answers are cached
- * per user for a minute. A failed check denies and leaves nothing in the
- * cache, so the next message checks again.
+ * The one access rule. An exec is listed in the register's exec list and in
+ * people.json and is a member of an exec group right now. A member is in any
+ * configured group right now and is not an exec; that tier exists only while
+ * the register turns it on. Membership answers are cached per chat and user
+ * for a minute. A failed lookup denies and leaves nothing in the cache, so the
+ * next message checks again.
  */
 export class Access {
-  private readonly cache = new Map<number, CachedAnswer>();
+  private readonly cache = new Map<string, CachedAnswer>();
+  private readonly execIds: ReadonlySet<number>;
+  private readonly execGroups: readonly AccessGroup[];
+  private readonly memberGroups: readonly AccessGroup[];
 
-  constructor(private readonly options: AccessOptions) {}
+  constructor(private readonly options: AccessOptions) {
+    this.execIds = new Set(options.register.exec);
+    this.execGroups = options.register.groups.filter((group) => group.kind === 'exec');
+    this.memberGroups = options.register.groups.filter((group) => group.kind === 'members');
+  }
 
-  /** The person behind a Telegram user id when they are allowed, otherwise null. */
+  get register(): AccessRegister {
+    return this.options.register;
+  }
+
+  /** The configured group with this chat id, if any. */
+  group(chatId: number): AccessGroup | undefined {
+    return this.options.register.groups.find((group) => group.chatId === chatId);
+  }
+
+  /** The person behind a Telegram user id when they are an exec right now, otherwise null. */
   async allowedPerson(userId: number): Promise<Person | null> {
-    const person = this.options.people.byTelegramId(userId);
+    const person = this.execPerson(userId);
     if (!person) return null;
-    return (await this.membershipStatus(userId)) === 'allowed' ? person : null;
+    return (await this.membershipStatus(this.execGroups, userId)) === 'allowed' ? person : null;
   }
 
-  /** The same people and membership rule, with a failed lookup told apart from a refusal. */
+  /** The same exec rule, with a failed lookup told apart from a refusal. */
   async status(userId: number): Promise<AccessStatus> {
-    if (!this.options.people.byTelegramId(userId)) return 'denied';
-    return this.membershipStatus(userId);
+    if (!this.execPerson(userId)) return 'denied';
+    return this.membershipStatus(this.execGroups, userId);
   }
 
-  private async membershipStatus(userId: number): Promise<AccessStatus> {
+  /**
+   * The tier of a user. A user outside the exec list causes no Telegram call
+   * while the member tier is off. An exec whose exec-group lookup did not
+   * allow may still be a member through a members group.
+   */
+  async tier(userId: number): Promise<Tier> {
+    const person = this.execPerson(userId);
+    if (person && (await this.membershipStatus(this.execGroups, userId)) === 'allowed') return { kind: 'exec', person };
+    if (this.options.register.members === null) return { kind: 'none' };
+    const groups = person ? this.memberGroups : this.options.register.groups;
+    return (await this.membershipStatus(groups, userId)) === 'allowed' ? { kind: 'member' } : { kind: 'none' };
+  }
+
+  private execPerson(userId: number): Person | undefined {
+    if (!this.execIds.has(userId)) return undefined;
+    return this.options.people.byTelegramId(userId);
+  }
+
+  /** Allowed when any group says member; unknown when none does and a lookup failed. */
+  private async membershipStatus(groups: readonly AccessGroup[], userId: number): Promise<AccessStatus> {
+    let failed = false;
+    for (const group of groups) {
+      const answer = await this.memberOf(group.chatId, userId);
+      if (answer === 'allowed') return 'allowed';
+      if (answer === 'unknown') failed = true;
+    }
+    return failed ? 'unknown' : 'denied';
+  }
+
+  private async memberOf(chatId: number, userId: number): Promise<AccessStatus> {
+    const key = `${chatId}:${userId}`;
     const now = this.options.clock().getTime();
-    const cached = this.cache.get(userId);
+    const cached = this.cache.get(key);
     if (cached && cached.until > now) return cached.member ? 'allowed' : 'denied';
     let member: boolean;
     try {
-      const answer = await this.options.api.getChatMember(this.options.groupChatId, userId);
+      const answer = await this.options.api.getChatMember(chatId, userId);
       member =
         MEMBER_STATUSES.has(answer.status) ||
         (answer.status === 'restricted' && (answer as { is_member?: boolean }).is_member === true);
     } catch (error) {
-      this.cache.delete(userId);
+      this.cache.delete(key);
       logError(this.options.logger, error, 'membership_check_failed');
       return 'unknown';
     }
-    this.cache.set(userId, { member, until: now + MEMBERSHIP_TTL_MS });
+    this.cache.set(key, { member, until: now + MEMBERSHIP_TTL_MS });
     return member ? 'allowed' : 'denied';
   }
 }

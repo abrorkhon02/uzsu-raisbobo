@@ -3,9 +3,9 @@ import type { Mailbox } from './config';
 
 // The one rule every mail path uses: a person reaches a mailbox only in the
 // private chat with that person, only when their Telegram id is in the
-// mailbox's readers, and only while the ordinary access check (people.json
-// and current Superheroes membership) allows them. Any group chat is always
-// empty, whoever asks.
+// mailbox's readers, and only while the exec rule of the access register
+// (exec list, people.json and current exec-group membership) allows them.
+// Any group chat is always empty, whoever asks.
 
 export interface MailChat {
   id: number;
@@ -13,7 +13,7 @@ export interface MailChat {
 }
 
 export interface MailAccessOptions {
-  /** The bot's access check: people.json plus live Superheroes membership. */
+  /** The bot's exec check: the register's exec list plus live exec-group membership. */
   access: Pick<Access, 'allowedPerson' | 'status'>;
   mailboxes: readonly Mailbox[];
 }

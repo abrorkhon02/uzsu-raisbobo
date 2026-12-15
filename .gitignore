@@ -10,3 +10,4 @@ config/knowledge.md
 config/mailboxes.json
 config/application-routes.json
 config/departments.json
+config/access.json

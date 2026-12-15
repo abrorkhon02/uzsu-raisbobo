@@ -6,9 +6,9 @@ import type { BriefResult } from './types';
 /** How often the job checks whether the brief is due. */
 export const BRIEF_INTERVAL_MS = 5 * 60 * 1000;
 
-/** The claim key of one Berlin day's brief. */
-export function briefJobKey(date: string): string {
-  return `brief:${date}`;
+/** The claim key of one Berlin day's brief for one recipient. */
+export function briefJobKey(date: string, recipientId: number): string {
+  return `brief:${date}:${recipientId}`;
 }
 
 export interface BriefTickOptions {
@@ -17,24 +17,37 @@ export interface BriefTickOptions {
   logger: Logger;
   /** BRIEF_HOUR: the brief goes out at or after this Berlin hour. */
   hour: number;
-  build: () => Promise<BriefResult>;
-  send: (text: string) => Promise<void>;
+  /** The register's brief recipients. */
+  recipients: readonly number[];
+  build: (recipientId: number) => Promise<BriefResult>;
+  send: (recipientId: number, text: string) => Promise<void>;
 }
 
 /**
- * One tick of the daily job. Sends at most once per Berlin date: the row is
- * the guarantee. An absent key is claimed, a `failed` key of the same day is
- * retried with one conditional update, and a `running` or `finished` key is
- * left alone. A failure before or during the send moves the claim to
- * `failed`; once the send has returned, a failing finish is only logged and
- * the claim stays `running`, so the next tick never sends twice. Returns
- * true when a message went out.
+ * One tick of the daily job: each recipient gets at most one brief per
+ * Berlin date, under a claim of their own, so one failing recipient never
+ * stops or repeats another's. Returns true when any message went out.
  */
 export async function runBriefTick(options: BriefTickOptions): Promise<boolean> {
   const now = options.clock();
   if (berlinHour(now) < options.hour) return false;
   const date = berlinDate(now);
-  const key = briefJobKey(date);
+  let any = false;
+  for (const recipientId of options.recipients) {
+    if (await sendOne(options, briefJobKey(date, recipientId), recipientId, now)) any = true;
+  }
+  return any;
+}
+
+/**
+ * One recipient's brief. The row is the guarantee: an absent key is claimed,
+ * a `failed` key of the same day is retried with one conditional update, and
+ * a `running` or `finished` key is left alone. A failure before or during the
+ * send moves the claim to `failed`; once the send has returned, a failing
+ * finish is only logged and the claim stays `running`, so the next tick never
+ * sends twice.
+ */
+async function sendOne(options: BriefTickOptions, key: string, recipientId: number, now: Date): Promise<boolean> {
   try {
     if (!(await options.store.claimJobRun(key, now)) && !(await options.store.retryJobRun(key, now))) return false;
   } catch (error) {
@@ -43,8 +56,8 @@ export async function runBriefTick(options: BriefTickOptions): Promise<boolean> 
   }
   let sent = false;
   try {
-    const result = await options.build();
-    await options.send(result.text);
+    const result = await options.build(recipientId);
+    await options.send(recipientId, result.text);
     sent = true;
     await options.store.finishJobRun(key, now);
     options.logger.info({ event: 'brief_sent', ...result.counts }, 'morning brief sent');

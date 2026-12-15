@@ -129,7 +129,7 @@ describe('the brief text', () => {
       pick,
     });
 
-    const result = await brief.build();
+    const result = await brief.build(7001);
 
     expect(result.text).toBe(
       [
@@ -180,7 +180,7 @@ describe('the brief text', () => {
     health.fail = true;
     const brief = createBriefBuilder({ linear, github, repos: ['owner/broken'], health, clock: () => NOW, pick });
 
-    const result = await brief.build();
+    const result = await brief.build(7001);
 
     expect(result.text).toContain('Linear: could not be read');
     expect(result.text).toContain('owner/broken: could not be read');

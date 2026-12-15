@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { z } from 'zod';
+import { ACCESS_PATH } from '../accessRegister';
 import { ConfigError, describeIssues } from '../config';
 import type { People } from '../people';
 
@@ -23,6 +24,9 @@ const DUPLICATE_READER_RULE = 'must not list the same person twice';
 const DUPLICATE_LABEL_RULE = 'is listed twice';
 const GROUP_TOPIC_RULE = 'is not allowed on a confidential mailbox';
 const GROUP_TOPIC_ID_RULE = 'must be greater than 1: topic 1 is the General topic';
+const REGISTER_READERS_RULE = 'readers must not be set while config/access.json exists: list them in its mail field';
+const REGISTER_MAILBOX_RULE = 'needs readers in the mail field of config/access.json';
+const REGISTER_LABEL_RULE = 'names no mailbox in config/mailboxes.json';
 
 /** One server-side mailbox: where it is reached and who may read it. */
 export interface Mailbox {
@@ -35,7 +39,7 @@ export interface Mailbox {
     /** Name of the environment variable with the password; never the password. */
     passwordEnv: string;
   };
-  /** Telegram ids of the people who may read this mailbox. */
+  /** Telegram ids of the people who may read this mailbox: the access register's list when it exists, otherwise the file's. */
   readers: readonly number[];
   /** Confidential (the default) mailboxes are never posted to the group. */
   confidential: boolean;
@@ -67,7 +71,8 @@ const mailboxSchema = z.object({
   label: z.string({ error: MAILBOX_LABEL_RULE }).regex(MAILBOX_LABEL_PATTERN, MAILBOX_LABEL_RULE),
   address: z.email(ADDRESS_RULE),
   imap: imapSchema,
-  readers: z.array(z.number({ error: READERS_RULE }).int(READERS_RULE).positive(READERS_RULE)).min(1, READERS_RULE),
+  // Required without the access register; rejected with it, which owns the readers then.
+  readers: z.array(z.number({ error: READERS_RULE }).int(READERS_RULE).positive(READERS_RULE)).min(1, READERS_RULE).optional(),
   // A mailbox is private unless the file says otherwise: its summary goes to
   // its readers only.
   confidential: z.boolean({ error: 'must be true or false' }).optional().default(true),
@@ -88,7 +93,7 @@ const mailboxesSchema = z
         ctx.addIssue({ code: 'custom', path: [index, 'label'], message: `mailbox ${mailbox.label}: ${DUPLICATE_LABEL_RULE}` });
       }
       labels.add(mailbox.label);
-      if (new Set(mailbox.readers).size !== mailbox.readers.length) {
+      if (mailbox.readers && new Set(mailbox.readers).size !== mailbox.readers.length) {
         ctx.addIssue({ code: 'custom', path: [index, 'readers'], message: `mailbox ${mailbox.label}.readers: ${DUPLICATE_READER_RULE}` });
       }
       if (mailbox.confidential && mailbox.groupTopicId !== undefined) {
@@ -101,6 +106,12 @@ export interface MailboxLoadOptions {
   people: People;
   /** The environment holding the passwords; only the variable names are read here. */
   env: Record<string, string | undefined>;
+  /**
+   * The readers per mailbox label from the access register, present only
+   * while config/access.json exists. Every mailbox then takes its readers from
+   * here, and readers in mailboxes.json are refused.
+   */
+  registerReaders?: ReadonlyMap<string, readonly number[]>;
 }
 
 /**
@@ -118,27 +129,51 @@ export function parseMailboxes(json: string, options: MailboxLoadOptions): Mailb
   if (!result.success) throw new ConfigError(`${MAILBOXES_PATH}: ${describeIssues(result.error)}`);
 
   const known = new Set(options.people.all.map((person) => person.telegramId));
+  const register = options.registerReaders;
+  const readersOf = new Map<string, readonly number[]>();
   for (const mailbox of result.data) {
-    const person = mailbox.readers.every((id) => known.has(id));
-    if (!person) throw new ConfigError(`${MAILBOXES_PATH}: mailbox ${mailbox.label}.readers: ${READER_RULE}`);
+    let readers: readonly number[];
+    if (register) {
+      if (mailbox.readers !== undefined) throw new ConfigError(`${MAILBOXES_PATH}: mailbox ${mailbox.label}: ${REGISTER_READERS_RULE}`);
+      const listed = register.get(mailbox.label);
+      if (listed === undefined || listed.length === 0) {
+        throw new ConfigError(`${MAILBOXES_PATH}: mailbox ${mailbox.label}: ${REGISTER_MAILBOX_RULE}`);
+      }
+      readers = listed;
+    } else {
+      if (mailbox.readers === undefined) throw new ConfigError(`${MAILBOXES_PATH}: mailbox ${mailbox.label}.readers: ${READERS_RULE}`);
+      readers = mailbox.readers;
+    }
+    if (!readers.every((id) => known.has(id))) throw new ConfigError(`${MAILBOXES_PATH}: mailbox ${mailbox.label}.readers: ${READER_RULE}`);
+    readersOf.set(mailbox.label, readers);
     const password = options.env[mailbox.imap.passwordEnv];
     if (password === undefined || password.trim() === '') {
       throw new ConfigError(`${MAILBOXES_PATH}: mailbox ${mailbox.label}.imap.passwordEnv: ${MAIL_PASSWORD_ENV_RULE}`);
     }
   }
+  for (const label of register?.keys() ?? []) {
+    if (!readersOf.has(label)) throw new ConfigError(`${ACCESS_PATH}: mail.${label}: ${REGISTER_LABEL_RULE}`);
+  }
   return result.data.map((mailbox) => ({
     label: mailbox.label,
     address: mailbox.address,
     imap: { ...mailbox.imap },
-    readers: [...mailbox.readers],
+    readers: [...readersOf.get(mailbox.label)!],
     confidential: mailbox.confidential,
     ...(mailbox.groupTopicId === undefined ? {} : { groupTopicId: mailbox.groupTopicId }),
   }));
 }
 
-/** The mailboxes, or null when the file is missing (mail is off then). */
+/**
+ * The mailboxes, or null when the file is missing (mail is off then). A
+ * register that names a mailbox while the file is missing stops the start.
+ */
 export function loadMailboxes(path = MAILBOXES_PATH, options: MailboxLoadOptions): Mailbox[] | null {
-  if (!existsSync(path)) return null;
+  if (!existsSync(path)) {
+    const [label] = options.registerReaders?.keys() ?? [];
+    if (label !== undefined) throw new ConfigError(`${ACCESS_PATH}: mail.${label}: ${REGISTER_LABEL_RULE}`);
+    return null;
+  }
   return parseMailboxes(readFileSync(path, 'utf8'), options);
 }
 

@@ -1,0 +1,275 @@
+import { existsSync, readFileSync } from 'node:fs';
+import { z } from 'zod';
+import { ConfigError, describeIssues } from './config';
+import type { People } from './people';
+
+// The access register, from config/access.json: the one owner of who RaisBobo
+// works for. The file is server-only and gitignored. A missing file keeps the
+// behaviour from before the register: people.json plus the Superheroes group,
+// with the member tier off.
+
+export const ACCESS_PATH = 'config/access.json';
+export const GROUP_KEY_PATTERN = /^[a-z0-9-]{1,32}$/;
+const MAIL_LABEL_PATTERN = /^[A-Z0-9_]{1,20}$/;
+/** Telegram group and supergroup ids are negative; anything above this is a user or a typo. */
+const MAX_GROUP_CHAT_ID = -10_000;
+
+export const DEFAULT_MEMBER_DAILY_REQUESTS = 20;
+export const DEFAULT_MEMBER_MAX_ANSWER_TOKENS = 400;
+
+const KEY_RULE = 'key must be 1 to 32 characters of a-z, 0-9 and -';
+const CHAT_RULE = 'chatId must be a group chat id (-10000 or lower)';
+const COUNTRY_RULE = 'country must be DE or UK';
+const KIND_RULE = 'kind must be exec or members';
+const ID_RULE = 'must be a Telegram id (a positive whole number)';
+const DUPLICATE_KEY_RULE = 'key is listed twice';
+const DUPLICATE_CHAT_RULE = 'chatId is listed twice';
+const DUPLICATE_ID_RULE = 'must not list the same person twice';
+const EXEC_GROUP_RULE = 'must list at least one exec group';
+const SUPERHEROES_RULE = 'GROUP_CHAT_ID must be listed as a DE exec group';
+const EXEC_PERSON_RULE = 'every exec must be a person in people.json';
+const MUST_BE_EXEC_RULE = 'must be an exec';
+const MAIL_LABEL_RULE = 'label must be 1 to 20 characters of A-Z, 0-9 and _';
+const MAIL_READERS_RULE = 'must list at least one Telegram id';
+const ALERTS_GROUP_RULE = 'chatKey must name an exec group';
+const TOPIC_RULE = 'topicId must be greater than 1: topic 1 is the General topic';
+const DAILY_REQUESTS_RULE = 'dailyRequests must be a whole number from 1 to 1000';
+const ANSWER_TOKENS_RULE = 'maxAnswerTokens must be a whole number from 100 to 4096';
+export const BRIEF_ENV_RULE =
+  'BRIEF_TELEGRAM_ID must be unset while config/access.json exists: list the brief recipients in its brief field';
+
+export type GroupCountry = 'DE' | 'UK';
+export type GroupKind = 'exec' | 'members';
+
+/** One UzSU chat RaisBobo works in. */
+export interface AccessGroup {
+  key: string;
+  chatId: number;
+  country: GroupCountry;
+  kind: GroupKind;
+}
+
+/** Where application alert copies go besides the routed team lead. */
+export interface AlertTarget {
+  chatKey: string;
+  chatId: number;
+  topicId?: number;
+}
+
+/** The limits of the member tier. */
+export interface MemberLimits {
+  dailyRequests: number;
+  maxAnswerTokens: number;
+}
+
+/** The resolved register: validated, with defaults applied. */
+export interface AccessRegister {
+  /** True when config/access.json exists; false for the fallback. */
+  on: boolean;
+  groups: readonly AccessGroup[];
+  /** Telegram ids of the executives; each is in people.json. */
+  exec: readonly number[];
+  /** Telegram ids that receive the morning brief; each is an exec. */
+  brief: readonly number[];
+  /** Mailbox label to the Telegram ids that may read it; each is an exec. */
+  mail: ReadonlyMap<string, readonly number[]>;
+  alerts?: AlertTarget;
+  /** The Telegram id that may run /access. */
+  owner?: number;
+  /** The member tier; null means it is off. */
+  members: MemberLimits | null;
+}
+
+export interface AccessRegisterOptions {
+  people: People;
+  /** GROUP_CHAT_ID: the Superheroes group. */
+  groupChatId: number;
+  /** BRIEF_TELEGRAM_ID, when set. */
+  briefTelegramId?: number;
+}
+
+const telegramId = z.number({ error: ID_RULE }).int(ID_RULE).positive(ID_RULE);
+const idList = z.array(telegramId, { error: `must be a list of Telegram ids` });
+
+const groupSchema = z.strictObject({
+  key: z.string({ error: KEY_RULE }).regex(GROUP_KEY_PATTERN, KEY_RULE),
+  chatId: z.number({ error: CHAT_RULE }).int(CHAT_RULE).max(MAX_GROUP_CHAT_ID, CHAT_RULE),
+  country: z.enum(['DE', 'UK'], { error: COUNTRY_RULE }),
+  kind: z.enum(['exec', 'members'], { error: KIND_RULE }),
+});
+
+const registerSchema = z.strictObject({
+  groups: z.array(groupSchema, { error: 'must be a list of groups' }).min(1, EXEC_GROUP_RULE),
+  exec: idList.min(1, 'must list at least one Telegram id'),
+  brief: idList.default([]),
+  mail: z
+    .record(z.string().regex(MAIL_LABEL_PATTERN, MAIL_LABEL_RULE), idList.min(1, MAIL_READERS_RULE), {
+      error: 'must map mailbox labels to lists of Telegram ids',
+    })
+    .default({}),
+  alerts: z
+    .strictObject({
+      chatKey: z.string({ error: ALERTS_GROUP_RULE }),
+      topicId: z.number({ error: TOPIC_RULE }).int(TOPIC_RULE).gt(1, TOPIC_RULE).optional(),
+    })
+    .optional(),
+  owner: telegramId.optional(),
+  members: z
+    .strictObject({
+      dailyRequests: z
+        .number({ error: DAILY_REQUESTS_RULE })
+        .int(DAILY_REQUESTS_RULE)
+        .min(1, DAILY_REQUESTS_RULE)
+        .max(1000, DAILY_REQUESTS_RULE)
+        .default(DEFAULT_MEMBER_DAILY_REQUESTS),
+      maxAnswerTokens: z
+        .number({ error: ANSWER_TOKENS_RULE })
+        .int(ANSWER_TOKENS_RULE)
+        .min(100, ANSWER_TOKENS_RULE)
+        .max(4096, ANSWER_TOKENS_RULE)
+        .default(DEFAULT_MEMBER_MAX_ANSWER_TOKENS),
+    })
+    .default({ dailyRequests: DEFAULT_MEMBER_DAILY_REQUESTS, maxAnswerTokens: DEFAULT_MEMBER_MAX_ANSWER_TOKENS }),
+});
+
+function hasDuplicates(values: readonly number[]): boolean {
+  return new Set(values).size !== values.length;
+}
+
+/**
+ * Parses the contents of access.json. Errors name the field and the rule,
+ * never a Telegram id or any other value.
+ */
+export function parseAccessRegister(json: string, options: AccessRegisterOptions): AccessRegister {
+  const fail = (message: string): never => {
+    throw new ConfigError(`${ACCESS_PATH}: ${message}`);
+  };
+  let raw: unknown;
+  try {
+    raw = JSON.parse(json);
+  } catch {
+    return fail('is not valid JSON');
+  }
+  const result = registerSchema.safeParse(raw);
+  if (!result.success) return fail(describeIssues(result.error));
+  const data = result.data;
+
+  const keys = new Set<string>();
+  const chats = new Set<number>();
+  data.groups.forEach((group, index) => {
+    if (keys.has(group.key)) fail(`groups.${index}: ${DUPLICATE_KEY_RULE}`);
+    if (chats.has(group.chatId)) fail(`groups.${index}: ${DUPLICATE_CHAT_RULE}`);
+    keys.add(group.key);
+    chats.add(group.chatId);
+  });
+  if (!data.groups.some((group) => group.kind === 'exec')) fail(`groups: ${EXEC_GROUP_RULE}`);
+  const superheroes = data.groups.find((group) => group.chatId === options.groupChatId);
+  if (!superheroes || superheroes.kind !== 'exec' || superheroes.country !== 'DE') fail(`groups: ${SUPERHEROES_RULE}`);
+
+  if (hasDuplicates(data.exec)) fail(`exec: ${DUPLICATE_ID_RULE}`);
+  if (!data.exec.every((id) => options.people.byTelegramId(id) !== undefined)) fail(`exec: ${EXEC_PERSON_RULE}`);
+  const exec = new Set(data.exec);
+
+  if (hasDuplicates(data.brief)) fail(`brief: ${DUPLICATE_ID_RULE}`);
+  if (!data.brief.every((id) => exec.has(id))) fail(`brief: every recipient ${MUST_BE_EXEC_RULE}`);
+
+  const mail = new Map<string, readonly number[]>();
+  for (const [label, readers] of Object.entries(data.mail)) {
+    if (hasDuplicates(readers)) fail(`mail.${label}: ${DUPLICATE_ID_RULE}`);
+    if (!readers.every((id) => exec.has(id))) fail(`mail.${label}: every reader ${MUST_BE_EXEC_RULE}`);
+    mail.set(label, [...readers]);
+  }
+
+  let alerts: AlertTarget | undefined;
+  if (data.alerts) {
+    const target = data.groups.find((group) => group.key === data.alerts!.chatKey);
+    if (!target || target.kind !== 'exec') fail(`alerts: ${ALERTS_GROUP_RULE}`);
+    alerts = {
+      chatKey: target!.key,
+      chatId: target!.chatId,
+      ...(data.alerts.topicId === undefined ? {} : { topicId: data.alerts.topicId }),
+    };
+  }
+
+  if (data.owner !== undefined && !exec.has(data.owner)) fail(`owner: ${MUST_BE_EXEC_RULE}`);
+  if (options.briefTelegramId !== undefined) fail(BRIEF_ENV_RULE);
+
+  return {
+    on: true,
+    groups: data.groups.map((group) => ({ ...group })),
+    exec: [...data.exec],
+    brief: [...data.brief],
+    mail,
+    ...(alerts ? { alerts } : {}),
+    ...(data.owner === undefined ? {} : { owner: data.owner }),
+    members: { ...data.members },
+  };
+}
+
+/** The register, or null when the file is missing (the fallback applies then). */
+export function loadAccessRegister(options: AccessRegisterOptions, path = ACCESS_PATH): AccessRegister | null {
+  if (!existsSync(path)) return null;
+  return parseAccessRegister(readFileSync(path, 'utf8'), options);
+}
+
+/** The key of the Superheroes group in the fallback register. */
+export const FALLBACK_GROUP_KEY = 'superheroes';
+
+export interface FallbackRegisterOptions {
+  people: People;
+  groupChatId: number;
+  briefTelegramId?: number;
+  /** The validated mailboxes, whose own readers stand; null or absent when mail is off. */
+  mailboxes?: readonly { label: string; readers: readonly number[] }[] | null;
+}
+
+/**
+ * The register without config/access.json: the Superheroes group as the one
+ * DE exec group, everyone in people.json as exec, BRIEF_TELEGRAM_ID as the
+ * brief recipient, the readers of mailboxes.json, no owner and the member
+ * tier off. This is the behaviour from before the register.
+ */
+export function fallbackRegister(options: FallbackRegisterOptions): AccessRegister {
+  return {
+    on: false,
+    groups: [{ key: FALLBACK_GROUP_KEY, chatId: options.groupChatId, country: 'DE', kind: 'exec' }],
+    exec: options.people.all.map((person) => person.telegramId),
+    brief: options.briefTelegramId === undefined ? [] : [options.briefTelegramId],
+    mail: new Map((options.mailboxes ?? []).map((mailbox) => [mailbox.label, [...mailbox.readers]])),
+    members: null,
+  };
+}
+
+/**
+ * The plain-text summary /access shows the owner: groups by country and
+ * kind, exec names, brief recipients, mail readers per label, the alert copy
+ * target, the member limits and how many members used RaisBobo today. Names
+ * and keys only; no message content and no tokens.
+ */
+export function accessSummary(register: AccessRegister, people: People, membersToday: number | null): string {
+  const name = (id: number): string => people.byTelegramId(id)?.name ?? 'unknown';
+  const names = (ids: readonly number[]): string => (ids.length === 0 ? 'none' : ids.map(name).join(', '));
+  const lines: string[] = [`Access register: ${register.on ? 'on' : 'off (people.json and Superheroes only)'}`, '', 'Groups'];
+  for (const country of ['DE', 'UK'] as const) {
+    for (const kind of ['exec', 'members'] as const) {
+      const keys = register.groups.filter((group) => group.country === country && group.kind === kind).map((group) => group.key);
+      if (keys.length > 0) lines.push(`${country} ${kind}: ${keys.join(', ')}`);
+    }
+  }
+  lines.push('', `Exec: ${names(register.exec)}`, `Brief: ${names(register.brief)}`, '', 'Mail readers');
+  if (register.mail.size === 0) lines.push('none');
+  for (const [label, readers] of [...register.mail.entries()].sort(([a], [b]) => a.localeCompare(b))) {
+    lines.push(`${label}: ${names(readers)}`);
+  }
+  const alerts = register.alerts;
+  lines.push('', `Alert copies: ${alerts ? `${alerts.chatKey}${alerts.topicId === undefined ? '' : `, topic ${alerts.topicId}`}` : 'none'}`);
+  if (register.members === null) {
+    lines.push('Members: off');
+  } else {
+    lines.push(
+      `Members: ${register.members.dailyRequests} requests a day, answers up to ${register.members.maxAnswerTokens} tokens`,
+      `Members today: ${membersToday === null ? 'unknown' : membersToday}`,
+    );
+  }
+  return lines.join('\n');
+}

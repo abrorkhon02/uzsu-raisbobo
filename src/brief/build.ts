@@ -16,7 +16,7 @@ export interface BriefBuilderOptions {
   health: HealthChecker;
   clock?: Clock;
   pick: Pick;
-  /** The MAIL section; absent when mail is off or no mailbox names the recipient. */
+  /** The MAIL section; absent when mail is off. */
   mail?: BriefMailOptions;
 }
 
@@ -28,13 +28,13 @@ export interface BriefBuilderOptions {
 export function createBriefBuilder(options: BriefBuilderOptions): BriefProvider {
   const clock = options.clock ?? systemClock;
   return {
-    async build(): Promise<BriefResult> {
+    async build(recipientId: number): Promise<BriefResult> {
       const now = clock();
       const [linear, github, health, mail] = await Promise.all([
         readLinear(options.linear, now),
         readGitHub(options.github, options.repos, now),
         readHealth(options.health, now),
-        options.mail ? readMail(options.mail) : Promise.resolve(null),
+        options.mail ? readMail(options.mail, recipientId) : Promise.resolve(null),
       ]);
       const data: BriefData = { linear, github, health, mail };
       return { text: formatBrief(data, now, options.pick), counts: countBrief(data) };

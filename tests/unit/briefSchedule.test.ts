@@ -22,11 +22,12 @@ function setup(start: Date) {
       clock: () => state.now,
       logger,
       hour: 8,
+      recipients: [7001],
       build: () => {
         state.builds += 1;
         return Promise.resolve(RESULT);
       },
-      send: (text) => {
+      send: (_recipientId, text) => {
         if (state.failNextSend) {
           state.failNextSend = false;
           return Promise.reject(new Error('send failed'));
@@ -53,7 +54,7 @@ describe('the daily brief job', () => {
 
     expect(await tick()).toBe(true);
     expect(sent).toEqual(['brief']);
-    expect(store.jobRuns.has('brief:2026-11-08')).toBe(true);
+    expect(store.jobRuns.has('brief:2026-11-08:7001')).toBe(true);
 
     state.now = new Date('2026-11-08T15:00:00.000Z');
     expect(await tick()).toBe(false);
@@ -66,11 +67,11 @@ describe('the daily brief job', () => {
     state.failNextSend = true;
     expect(await tick()).toBe(false);
     expect(sent).toEqual([]);
-    expect(store.jobRuns.get('brief:2026-11-08')?.status).toBe('failed');
+    expect(store.jobRuns.get('brief:2026-11-08:7001')?.status).toBe('failed');
 
     expect(await tick()).toBe(true);
     expect(sent).toEqual(['brief']);
-    expect(store.jobRuns.get('brief:2026-11-08')?.status).toBe('finished');
+    expect(store.jobRuns.get('brief:2026-11-08:7001')?.status).toBe('finished');
   });
 
   it('never sends twice when the send succeeds and recording it throws', async () => {
@@ -98,8 +99,9 @@ describe('the daily brief job', () => {
         clock: () => now,
         logger,
         hour: 8,
+        recipients: [7001],
         build: () => Promise.resolve(RESULT),
-        send: (text) => {
+        send: (_recipientId, text) => {
           sent.push(text);
           return Promise.resolve();
         },
@@ -107,13 +109,13 @@ describe('the daily brief job', () => {
 
     expect(await tickAt(new Date('2026-11-08T07:00:00.000Z'))).toBe(true);
     expect(sent).toEqual(['brief']);
-    expect(store.jobRuns.get('brief:2026-11-08')?.status).toBe('running');
+    expect(store.jobRuns.get('brief:2026-11-08:7001')?.status).toBe('running');
     expect(logs.join('')).toContain('brief_finish_failed');
 
     finishFails = false;
     expect(await tickAt(new Date('2026-11-08T07:05:00.000Z'))).toBe(false);
     expect(sent).toEqual(['brief']);
-    expect(store.jobRuns.get('brief:2026-11-08')?.status).toBe('running');
+    expect(store.jobRuns.get('brief:2026-11-08:7001')?.status).toBe('running');
   });
 
   it('sends again on a new Berlin day', async () => {
