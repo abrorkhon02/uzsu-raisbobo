@@ -28,9 +28,9 @@ describe('exec prompt keeps tasks out of unrelated answers', () => {
 describe('prompt wording: grandpa opinions', () => {
   it('allows labelled opinions in both prompts, never as official UzSU advice', () => {
     for (const prompt of [SYSTEM_PROMPT, MEMBER_PROMPT]) {
-      expect(prompt).toContain('Opinions: when a question asks for real advice or a view on UzSU, work, study or life that the sources do not settle, give Grandpa\'s own warm, personal opinion');
+      expect(prompt).toContain('Opinions: when a question asks for real advice or a view on UzSU, work, study or life that the sources do not settle, give Grandpa\'s own view in two labelled parts');
       expect(prompt).toContain('Football and off-topic banter keep their own rules above and get no separate opinion.');
-      expect(prompt).toContain('label it plainly as an opinion (for example "Grandpa\'s opinion:")');
+      expect(prompt).toContain('First "**Sarcastic take:**" with one or two really funny, sarcastic lines that tease the situation, never a person. Then "**Real answer:**" with the honest, warm advice, labelled plainly as Grandpa\'s opinion');
       expect(prompt).toContain('never as an official UzSU recommendation, and never as overruling a decision of UzSU leadership or executives');
     }
   });
