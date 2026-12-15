@@ -42,6 +42,37 @@ function italicEnd(text: string, from: number): number {
   return -1;
 }
 
+/**
+ * The index of the `||` that closes a spoiler opened at `from`, or -1. Code
+ * spans and links are skipped whole, so bars inside them never close it; the
+ * content stays on one line and has no space at either end.
+ */
+function spoilerEnd(text: string, from: number): number {
+  let j = from + 2;
+  while (j < text.length) {
+    const char = text[j]!;
+    if (char === '\n') return -1;
+    if (char === '`') {
+      const close = text.indexOf('`', j + 1);
+      if (close > j && !text.slice(j + 1, close).includes('\n')) {
+        j = close + 1;
+        continue;
+      }
+    } else if (char === '[') {
+      const match = LINK.exec(text.slice(j));
+      if (match) {
+        j += match[0].length;
+        continue;
+      }
+    } else if (char === '|' && text[j + 1] === '|') {
+      const content = text.slice(from + 2, j);
+      return content.length > 0 && !/^\s|\s$/.test(content) ? j : -1;
+    }
+    j += 1;
+  }
+  return -1;
+}
+
 function inline(text: string, open: Open): string {
   let out = '';
   let i = 0;
@@ -52,7 +83,7 @@ function inline(text: string, open: Open): string {
       if (end > i + 1 && !text.slice(i + 1, end).includes('\n')) {
         // Telegram refuses code inside bold, italic and links: the text stays, the backticks go.
         const code = escapeText(text.slice(i + 1, end));
-        out += open.bold || open.italic || open.link ? code : `<code>${code}</code>`;
+        out += open.bold || open.italic || open.link || open.spoiler ? code : `<code>${code}</code>`;
         i = end + 1;
         continue;
       }
@@ -72,10 +103,9 @@ function inline(text: string, open: Open): string {
         continue;
       }
     } else if (char === '|' && text[i + 1] === '|' && !open.spoiler) {
-      const end = text.indexOf('||', i + 2);
-      const content = end > i + 2 ? text.slice(i + 2, end) : '';
-      if (content.length > 0 && !content.includes('\n') && !/^\s|\s$/.test(content)) {
-        out += `<tg-spoiler>${inline(content, { ...open, spoiler: true })}</tg-spoiler>`;
+      const end = spoilerEnd(text, i);
+      if (end > 0) {
+        out += `<tg-spoiler>${inline(text.slice(i + 2, end), { ...open, spoiler: true })}</tg-spoiler>`;
         i = end + 2;
         continue;
       }
@@ -96,8 +126,40 @@ function inline(text: string, open: Open): string {
 const HEADING = /^\s{0,3}#{1,6}\s+(.*)$/;
 const TABLE_ROW = /^\s*\|.*\|\s*$/;
 const TABLE_RULE = /^[\s|:-]+$/;
-const SPOILER_LINE = /^\s*\|\|[^|].*[^|]\|\|\s*$/;
 const LIST_ITEM = /^\s*(?:-|•)\s+(.*)$/;
+
+/** A line that is one spoiler from end to end, not a table row. */
+function isSpoilerLine(line: string): boolean {
+  const trimmed = line.trim();
+  return trimmed.startsWith('||') && spoilerEnd(trimmed, 0) === trimmed.length - 2;
+}
+
+/** The text with spoiler markers removed; bars in code spans and lone bars stay. */
+function stripSpoilers(line: string): string {
+  let out = '';
+  let i = 0;
+  while (i < line.length) {
+    if (line[i] === '`') {
+      const close = line.indexOf('`', i + 1);
+      if (close > i) {
+        out += line.slice(i, close + 1);
+        i = close + 1;
+        continue;
+      }
+    }
+    if (line[i] === '|' && line[i + 1] === '|') {
+      const end = spoilerEnd(line, i);
+      if (end > 0) {
+        out += stripSpoilers(line.slice(i + 2, end));
+        i = end + 2;
+        continue;
+      }
+    }
+    out += line[i];
+    i += 1;
+  }
+  return out;
+}
 
 function convertLine(line: string): string | null {
   const heading = HEADING.exec(line);
@@ -105,7 +167,7 @@ function convertLine(line: string): string | null {
     const title = heading[1]!.replace(/\*\*/g, '').trim();
     return title.length === 0 ? '' : `<b>${inline(title, { bold: true, italic: false, link: false, spoiler: false })}</b>`;
   }
-  if (TABLE_ROW.test(line) && !SPOILER_LINE.test(line)) {
+  if (TABLE_ROW.test(line) && !isSpoilerLine(line)) {
     if (TABLE_RULE.test(line)) return null;
     const cells = line
       .trim()
@@ -148,12 +210,11 @@ export function toPlainText(markdown: string): string {
     .split('\n')
     .filter((line) => line.trim() !== DETAILS_MARKER)
     .map((line) =>
-      line
+      stripSpoilers(line)
         .replace(/^\s{0,3}#{1,6}\s+/, '')
         .replace(/\[([^\][\n]+)\]\((https?:\/\/[^\s()<>]+)\)/g, '$1 ($2)')
         .replace(/\*\*([^\n]+?)\*\*/g, '$1')
         .replace(/`([^`\n]+)`/g, '$1')
-        .replace(/\|\|([^|\n]+)\|\|/g, '$1')
         .replace(/(^|[^\p{L}\p{N}])_([^_\n\s](?:[^_\n]*[^_\n\s])?)_(?![\p{L}\p{N}])/gu, '$1$2'),
     )
     .join('\n')

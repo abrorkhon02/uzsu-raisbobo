@@ -44,4 +44,14 @@ describe('splitHtml with an expandable quote', () => {
   it('flattens a quote nested in the details', () => {
     expect(expandableQuote('a <blockquote>b</blockquote> c')).toBe('<blockquote expandable>a b c</blockquote>');
   });
+
+  it('closes and reopens a spoiler cut across parts, with its tags weighing nothing', () => {
+    const parts = splitHtml(`<tg-spoiler>${'a'.repeat(4097)}</tg-spoiler>`);
+    expect(parts.length).toBe(2);
+    for (const part of parts) {
+      expect(htmlProblem(part)).toBeNull();
+      expect(part.startsWith('<tg-spoiler>') && part.endsWith('</tg-spoiler>')).toBe(true);
+    }
+  });
 });
+

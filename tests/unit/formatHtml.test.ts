@@ -105,4 +105,21 @@ describe('plain fallbacks', () => {
     expect(htmlProblem(toTelegramHtml('**x ||y||**'))).toBeNull();
     expect(toPlainText('||(am I?)||')).toBe('(am I?)');
   });
+
+  it('keeps code plain inside a spoiler and never closes a spoiler on bars in code or links', () => {
+    expect(toTelegramHtml('||`x`||')).toBe('<tg-spoiler>x</tg-spoiler>');
+    expect(toTelegramHtml('||before `a||b` after||')).toBe('<tg-spoiler>before a||b after</tg-spoiler>');
+    expect(toTelegramHtml('||see [doc](https://a.example/?q=a||b)||')).toBe('<tg-spoiler>see <a href="https://a.example/?q=a||b">doc</a></tg-spoiler>');
+  });
+
+  it('keeps a table row with double bars a table, and a whole-line spoiler a spoiler', () => {
+    expect(toTelegramHtml('|| A | B ||')).toBe('• A · B');
+    expect(toTelegramHtml('||x||')).toBe('<tg-spoiler>x</tg-spoiler>');
+  });
+
+  it('drops only real spoiler markers in the plain fallback', () => {
+    expect(toPlainText('`a||b||c`')).toBe('a||b||c');
+    expect(toPlainText('||a|b||')).toBe('a|b');
+  });
 });
+
