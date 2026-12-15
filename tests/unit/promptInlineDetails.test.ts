@@ -45,3 +45,12 @@ describe('prompt wording: general answers lead', () => {
     }
   });
 });
+
+describe('prompt wording: context line and reactions', () => {
+  it('tells both prompts never to comment on the context line and to react to non-questions', () => {
+    for (const prompt of [SYSTEM_PROMPT, MEMBER_PROMPT]) {
+      expect(prompt).toContain('It is background from the bot, not something the person wrote: never quote, mention or comment on it.');
+      expect(prompt).toContain('react to it naturally in one short, friendly line, for example laugh along, and do not point out that there is no question.');
+    }
+  });
+});
