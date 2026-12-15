@@ -71,6 +71,22 @@ export class Conversations {
     this.byKey.set(key, { turns, lastAt: now });
   }
 
+  /**
+   * Appends a line to the most recent stored answer of a live conversation.
+   * Nothing happens when the key has no history or it has gone idle.
+   */
+  note(key: string, line: string, now: number): void {
+    const conversation = this.byKey.get(key);
+    if (!conversation) return;
+    if (now - conversation.lastAt > HISTORY_IDLE_MS) {
+      this.byKey.delete(key);
+      return;
+    }
+    const last = conversation.turns.at(-1);
+    if (!last || last.role !== 'assistant' || typeof last.content !== 'string') return;
+    conversation.turns[conversation.turns.length - 1] = { role: 'assistant', content: `${last.content}\n${line}` };
+  }
+
   /** Drops every conversation silent for longer than the idle limit. Run by the minute sweep. */
   evictIdle(now: number): number {
     let evicted = 0;
@@ -140,6 +156,8 @@ export interface Question {
   text: string;
   /** The message started with /deep. */
   deep: boolean;
+  /** The labelled text of the message this one replies to or quotes. */
+  replyContext?: string;
   context: ExecToolContext;
   /** Shows the typing indicator; failures are ignored by the caller. */
   typing: () => Promise<void>;
@@ -150,6 +168,8 @@ export interface MemberQuestion {
   /** Conversation key: chat, topic and user. The member history keeps it under the prefix `member:`. */
   key: string;
   text: string;
+  /** The labelled text of the message this one replies to or quotes. */
+  replyContext?: string;
   context: MemberToolContext;
   /** Shows the typing indicator; failures are ignored by the caller. */
   typing: () => Promise<void>;
@@ -162,6 +182,8 @@ interface Turn {
   text: string;
   /** The user-side preamble sent before the question. */
   preamble: string;
+  /** What the question replies to, sent between the preamble and the question. */
+  replyContext?: string;
   userId: number;
   /** The spend pool this turn draws from and is recorded against. */
   pool: SpendPool;
@@ -196,6 +218,11 @@ export class Assistant {
     return this.conversations.evictIdle(this.options.clock().getTime());
   }
 
+  /** Records how a confirmation card ended in the history of the person who asked. */
+  noteCard(key: string, line: string): void {
+    this.conversations.note(key, line, this.options.clock().getTime());
+  }
+
   /** Conversations held in memory. */
   get conversationCount(): number {
     return this.conversations.size;
@@ -224,6 +251,7 @@ export class Assistant {
     return this.converse({
       key: question.key,
       text: question.text,
+      ...(question.replyContext === undefined ? {} : { replyContext: question.replyContext }),
       preamble: preamble(berlinDate(this.options.clock()), asker.name),
       userId,
       pool: 'exec',
@@ -265,6 +293,7 @@ export class Assistant {
     return this.converse({
       key: `member:${question.key}`,
       text: question.text,
+      ...(question.replyContext === undefined ? {} : { replyContext: question.replyContext }),
       preamble: memberPreamble(today),
       userId,
       pool: 'member',
@@ -294,6 +323,7 @@ export class Assistant {
         role: 'user',
         content: [
           { type: 'text', text: turn.preamble },
+          ...(turn.replyContext === undefined ? [] : [{ type: 'text' as const, text: turn.replyContext }]),
           { type: 'text', text: turn.text },
         ],
       },

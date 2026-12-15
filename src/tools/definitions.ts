@@ -123,6 +123,16 @@ export const inputSchemas = {
     state: z.enum(STATE_CHOICES, { error: `state must be one of ${STATE_CHOICES.join(', ')}` }),
   }),
   assign: z.object({ identifier, person: personName }),
+  update_issue: z
+    .object({
+      identifier,
+      state: z.enum(STATE_CHOICES, { error: `state must be one of ${STATE_CHOICES.join(', ')}` }).optional(),
+      due_date: isoDate.nullable().optional(),
+      person: personName.optional(),
+    })
+    .refine((value) => value.state !== undefined || value.due_date !== undefined || value.person !== undefined, {
+      message: 'give at least one of state, due_date or person',
+    }),
   add_comment: z.object({ identifier, text: blockText('text', MAX_COMMENT_CHARS) }),
   create_issue: z.object({
     team: z.string({ error: 'team must be a string' }).trim().min(1, 'team must not be empty').max(64),
@@ -140,7 +150,7 @@ export const inputSchemas = {
 export type ToolName = keyof typeof inputSchemas;
 export type ToolInput<N extends ToolName> = z.infer<(typeof inputSchemas)[N]>;
 
-export const WRITE_TOOLS: ReadonlySet<ToolName> = new Set(['set_due_date', 'set_state', 'assign', 'add_comment', 'create_issue']);
+export const WRITE_TOOLS: ReadonlySet<ToolName> = new Set(['set_due_date', 'set_state', 'assign', 'update_issue', 'add_comment', 'create_issue']);
 
 export function isToolName(name: string): name is ToolName {
   return Object.prototype.hasOwnProperty.call(inputSchemas, name);
@@ -233,6 +243,20 @@ export const TOOLS: Anthropic.Tool[] = [
         person: { type: 'string', description: 'A person name from list_people, or "nobody" to remove the assignee.' },
       },
       required: ['identifier', 'person'],
+    },
+  },
+  {
+    name: 'update_issue',
+    description: `Propose several changes to one issue as ONE card: a new state, a new or cleared due date, a new or removed assignee. Use it whenever the person asks for two or more of these on the same issue in one message. Give at least one field. ${CONFIRM_NOTE}`,
+    input_schema: {
+      type: 'object',
+      properties: {
+        identifier: identifierProperty,
+        state: { type: 'string', enum: [...STATE_CHOICES] },
+        due_date: { type: ['string', 'null'], description: 'YYYY-MM-DD, or null to clear the due date. Leave out to keep it.' },
+        person: { type: 'string', description: 'A person name from list_people, or "nobody" to remove the assignee. Leave out to keep it.' },
+      },
+      required: ['identifier'],
     },
   },
   {

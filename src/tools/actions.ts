@@ -32,6 +32,17 @@ export const payloadSchema = z.discriminatedUnion('kind', [
     assigneeId: z.string().nullable(),
     assigneeName: z.string().nullable(),
   }),
+  z.object({
+    kind: z.literal('update_issue'),
+    askerName: z.string(),
+    ...issueRef,
+    /** Each change is present only when asked for; null clears a due date or the assignee. */
+    stateId: z.string().min(1).optional(),
+    stateName: z.string().optional(),
+    dueDate: z.string().nullable().optional(),
+    assigneeId: z.string().nullable().optional(),
+    assigneeName: z.string().nullable().optional(),
+  }),
   z.object({ kind: z.literal('add_comment'), askerName: z.string(), ...issueRef, body: z.string().min(1) }),
   z.object({
     kind: z.literal('create_issue'),
@@ -119,6 +130,13 @@ function cardParts(payload: ActionPayload, today?: string): CardParts {
         detail: null,
         block: null,
       };
+    case 'update_issue': {
+      const lines: string[] = [];
+      if (payload.stateName !== undefined) lines.push(`Move to ${shown(payload.stateName)}`);
+      if (payload.dueDate !== undefined) lines.push(payload.dueDate === null ? 'Remove due date' : `Move due date to ${dayLabel(payload.dueDate, today)}`);
+      if (payload.assigneeId !== undefined) lines.push(payload.assigneeName == null ? 'Remove assignee' : `Assign to ${shown(payload.assigneeName)}`);
+      return { header: lines.join('\n'), issue: issueLine(payload), detail: null, block: null };
+    }
     case 'add_comment': {
       const prefix = `${commentPrefix(payload.askerName)}\n\n`;
       return {
@@ -182,6 +200,10 @@ function cardSections(payload: ActionPayload, state: CardState, created: Created
 
 /** The change in a few words, for the conversation history. */
 export function changeSummary(payload: ActionPayload): string {
+  if (payload.kind === 'update_issue') {
+    const fields = [payload.stateId !== undefined ? 'state' : null, payload.dueDate !== undefined ? 'due_date' : null, payload.assigneeId !== undefined ? 'assignee' : null];
+    return `update_issue ${shown(payload.identifier, 32)} (${fields.filter((f) => f !== null).join(', ')})`;
+  }
   return payload.kind === 'create_issue' ? `create_issue in ${shown(payload.teamName)}` : `${payload.kind} ${shown(payload.identifier, 32)}`;
 }
 
@@ -202,6 +224,13 @@ export async function executeAction(linear: LinearClient, payload: ActionPayload
       return { identifier: payload.identifier };
     case 'assign':
       await linear.updateIssue(payload.issueId, { assigneeId: payload.assigneeId });
+      return { identifier: payload.identifier };
+    case 'update_issue':
+      await linear.updateIssue(payload.issueId, {
+        ...(payload.stateId === undefined ? {} : { stateId: payload.stateId }),
+        ...(payload.dueDate === undefined ? {} : { dueDate: payload.dueDate }),
+        ...(payload.assigneeId === undefined ? {} : { assigneeId: payload.assigneeId }),
+      });
       return { identifier: payload.identifier };
     case 'add_comment':
       await linear.addComment(payload.issueId, payload.body);

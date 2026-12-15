@@ -11,6 +11,7 @@ import type { ActionOutcome, PendingAction, Store } from '../store/types';
 import {
   cardText,
   cardPlain,
+  changeSummary,
   executeAction,
   parsePayload,
   payloadIdentifier,
@@ -82,6 +83,8 @@ export interface ActionServiceOptions {
   clock: Clock;
   logger: Logger;
   newId?: () => string;
+  /** Told when a card ends, with the asker's conversation key and a note such as `[card done: <summary>]`. */
+  onCardEnded?: (conversationKey: string, note: string) => void;
 }
 
 /**
@@ -93,6 +96,8 @@ export class ActionService {
   private readonly newId: () => string;
   /** Actions whose Linear call this process has started and not finished; recovery leaves them alone. */
   private readonly dispatched = new Set<string>();
+  /** The forum topic each open card was asked in; the pending row does not store it. */
+  private readonly threads = new Map<string, number>();
 
   constructor(private readonly options: ActionServiceOptions) {
     this.newId = options.newId ?? randomUUID;
@@ -123,10 +128,12 @@ export class ActionService {
         reply_markup: keyboard,
       }, truncate(cardPlain(payload, 'pending', undefined, berlinDate(now)), TELEGRAM_MAX_TEXT));
       await store.setCardMessage(id, messageId);
+      if (placement.threadId !== undefined) this.threads.set(id, placement.threadId);
       logger.info({ event: 'action_proposed', kind: payload.kind }, 'action proposed');
       return true;
     } catch (error) {
       logError(logger, error, 'card_post_failed');
+      this.threads.delete(id);
       await store.deletePending(id).catch((e: unknown) => logError(logger, e, 'pending_delete_failed'));
       return false;
     }
@@ -160,6 +167,7 @@ export class ActionService {
         after: async () => {
           await this.editCard(row, payload, 'cancelled');
           await this.log(row.telegramUserId, row, payload, 'cancelled');
+          this.noteEnd(row, payload, 'cancelled');
         },
       };
     }
@@ -183,6 +191,7 @@ export class ActionService {
       await this.quietly('pending_finish_failed', () => store.finishPending(row.id, 'cancelled', clock()));
       await this.quietly('payload_clear_failed', () => store.clearPayload(row.id));
       await this.log(row.telegramUserId, row, payload, 'cancelled');
+      this.noteEnd(row, payload, 'cancelled');
       logger.info({ event: 'action_dropped_access_lost', kind: payload.kind }, 'action dropped, access lost');
       return;
     }
@@ -223,6 +232,7 @@ export class ActionService {
       this.dispatched.delete(row.id);
     }
     await this.log(row.telegramUserId, row, payload, outcome, identifier);
+    this.noteEnd(row, payload, outcome);
     logger.info({ event: `action_${outcome}`, kind: payload.kind }, `action ${outcome}`);
   }
 
@@ -250,6 +260,7 @@ export class ActionService {
         after: async () => {
           await this.editCard(row, payload, 'expired');
           await this.log(row.telegramUserId, row, payload, 'expired');
+          this.noteEnd(row, payload, 'expired');
         },
       };
     }
@@ -271,6 +282,7 @@ export class ActionService {
       const payload = parsePayload(row.payload);
       if (payload && (await this.ownerAllowed(row))) await this.editCard(row, payload, 'expired');
       await this.log(row.telegramUserId, row, payload, 'expired');
+      this.noteEnd(row, payload, 'expired');
     }
     const interrupted = await this.interruptStranded(new Date(now.getTime() - STRANDED_AFTER_MS));
     const purged = await store.purgePending(
@@ -304,7 +316,20 @@ export class ActionService {
     const payload = parsePayload(row.payload);
     if (payload && (await this.ownerAllowed(row))) await this.editCard(row, payload, 'interrupted');
     await this.log(row.telegramUserId, row, payload, 'interrupted');
+    this.threads.delete(row.id);
     return true;
+  }
+
+  /** Tells the asker's conversation how the card ended; a note failure never disturbs the action. */
+  private noteEnd(row: PendingAction, payload: ActionPayload | null, outcome: 'done' | 'failed' | 'cancelled' | 'expired'): void {
+    const threadId = this.threads.get(row.id);
+    this.threads.delete(row.id);
+    if (!payload || !this.options.onCardEnded) return;
+    try {
+      this.options.onCardEnded(`${row.chatId}:${threadId ?? 0}:${row.telegramUserId}`, `[card ${outcome}: ${changeSummary(payload)}]`);
+    } catch (error) {
+      logError(this.options.logger, error, 'card_note_failed');
+    }
   }
 
   private async ownerAllowed(row: PendingAction): Promise<boolean> {

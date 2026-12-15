@@ -250,6 +250,30 @@ export class ToolRunner {
         const user = await this.requireUserInWorkspace(known, issue.team.id);
         return { kind: 'assign', askerName, ...this.ref(issue), assigneeId: user.id, assigneeName: known.name };
       }
+      case 'update_issue': {
+        const { identifier, state, due_date, person } = input as ToolInput<'update_issue'>;
+        const issue = await this.findIssue(identifier);
+        const change: Record<string, unknown> = {};
+        if (state !== undefined) {
+          const target = resolveState(await this.options.linear.listTeamStates(issue.team.id), state);
+          if (!target) throw new ToolInputError(`team ${issue.team.name} has no workflow state for "${state}"`);
+          change.stateId = target.id;
+          change.stateName = target.name;
+        }
+        if (due_date !== undefined) change.dueDate = due_date;
+        if (person !== undefined) {
+          if (person.toLowerCase() === 'nobody') {
+            change.assigneeId = null;
+            change.assigneeName = null;
+          } else {
+            const known = this.person(person);
+            const user = await this.requireUserInWorkspace(known, issue.team.id);
+            change.assigneeId = user.id;
+            change.assigneeName = known.name;
+          }
+        }
+        return { kind: 'update_issue', askerName, ...this.ref(issue), ...change };
+      }
       case 'add_comment': {
         const { identifier, text } = input as ToolInput<'add_comment'>;
         const issue = await this.findIssue(identifier);
