@@ -5,7 +5,7 @@ describe('off-topic humour', () => {
   it('turns the exec humour up on off-topic banter without the answer structure', () => {
     expect(SYSTEM_PROMPT).toContain('here the humour goes up');
     expect(SYSTEM_PROMPT).toContain('(off-topic banter is the exception, see above)');
-    expect(SYSTEM_PROMPT).toContain('one short \"no idea\" is enough before the joke; no longer disclaimers');
+    expect(SYSTEM_PROMPT).toContain('one short "no idea" is enough before the joke; no longer disclaimers');
     expect(SYSTEM_PROMPT).toContain('The joke may tease a team, a rivalry or a shared situation, never the person.');
   });
 
