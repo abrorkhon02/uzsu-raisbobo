@@ -47,12 +47,17 @@ the single owner of:
 - `alerts`: `{ chatKey, topicId }`, the exec group (by key) and optional
   topic (greater than 1) that gets a copy of each new application alert.
 - `owner`: the Telegram id that may run `/access`; must be an exec.
-- `members`: `{ dailyRequests, maxAnswerTokens }`, defaults 20 (1 to 1000) and
-  400 (100 to 4096).
+- `members`: `{ dailyRequests, maxAnswerTokens }`, defaults 20 (1 to 20) and
+  400 (100 to 400).
 
 Startup validates the file with zod like the other config files. An invalid
 register stops the start with a message that names the field and the rule,
-never a value. `BRIEF_TELEGRAM_ID` set while the file exists also stops the
+never a value. A schema failure is reported at once; the cross-checks that
+follow (duplicate keys, chat ids and ids, an exec who is not in `people.json`,
+a `brief` recipient, mail reader or `owner` who is not an exec, an `alerts`
+chat key that is not an exec group, a missing exec group, the Superheroes
+group not listed as a `DE` exec group, `BRIEF_TELEGRAM_ID` set) are all
+collected and reported together in one error, joined with `; `. `BRIEF_TELEGRAM_ID` set while the file exists also stops the
 start. Startup logs `access_register_on` with the group count, the exec count and
 whether the member tier is on.
 
@@ -77,7 +82,8 @@ Every update gets one tier, from live membership:
 
 Membership is `getChatMember` on each configured group, with status `creator`,
 `administrator`, `member`, or `restricted` with `is_member: true`. The answer
-is cached for 60 seconds per user and chat. A failed or refused lookup denies
+is cached for 60 seconds per user and chat, and the app's periodic sweep drops
+expired answers so the cache does not grow. A failed or refused lookup denies
 (fail closed) and is not cached, so the next message asks again. Callers that
 act on a refusal tell a failed lookup (`unknown`) from a real `denied`; the
 mail watch relies on that.
@@ -86,6 +92,20 @@ Every reader of the rule goes through this module: the message handler, the
 button handlers, the mail access rule and the mail watch reader check, the
 brief recipients, the application alert recipients. The exec meaning of
 `allowedPerson` and `status` is unchanged.
+
+The tier is not trusted for the length of an answer: the access rule of the
+turn is checked again before every model call and right before each tool
+dispatch, so access lost during a model call or an earlier tool ends the answer
+silently, and no tool runs for a person who is no longer served.
+
+The Goose features follow the same exec rule when the register is on. A button
+press is accepted only from an exec in the chat the button sits in (a failed
+lookup included) and anyone else gets an empty answer before any Linear read;
+`/pause`, `/resume`, `/tasks` and the other commands, in the group and in
+private chat, work only for an exec, and a non-exec private message goes on to
+the question path. The private pings that follow a group post and a new-task
+notice are withheld when the person is not an exec right now or when the
+lookup fails.
 
 ### Chats
 
@@ -98,10 +118,12 @@ brief recipients, the application alert recipients. The exec meaning of
   (`message_thread_id`) as a reply to the asking message.
 - A group not in `groups` (and not the door chat): RaisBobo leaves at once
   without posting. The bot must be a member of every configured group, because
-  the membership checks run against each; it is an administrator only in the
-  exec group where it posts. Telegram guarantees `getChatMember` answers about
-  other people only to administrators, so a lookup that fails denies and a
-  group where it fails stays silent for its members.
+  the membership checks run against each. RaisBobo is an administrator in every
+  configured group, because Telegram guarantees `getChatMember` answers about
+  other people only to administrators; a lookup that fails denies, so a group
+  where it fails stays silent for its members. The administrator has real
+  rights (pin and delete messages) only in the Superheroes group; in the other
+  configured groups every right is turned off.
 - Inline buttons act only for the person who asked; other execs get a short
   toast; anyone else gets nothing.
 - Forwarded messages, messages from channels, from bots and via inline bots are
@@ -140,7 +162,8 @@ is an ordinary question, a member's too.
   sarcastic line from `copy.ts` with no model call, and every later one that day
   gets silence until the Berlin date turns. If the store cannot count, the
   answer is silence: an outage never opens the cap. The count is durable (see
-  Data and logs), so a restart does not reset it.
+  Data and logs), so a restart does not reset it. An answer cut off at
+  `max_tokens` still counts as one request of the day.
 - Model output is sent as plain text (no parse mode), split at Telegram's 4096
   character limit. The model never produces markup that Telegram interprets.
 
@@ -158,8 +181,8 @@ is an ordinary question, a member's too.
 - At most 6 tool rounds per user message; past that, one fixed line.
 - Member calls (the member tier): always `claude-haiku-5-5` at effort `low`,
   never the strong model. `max_tokens` is the register's `maxAnswerTokens`
-  (default 400). At most 2 tool rounds, so up to 3 model calls for one counted
-  request. A daily cap per Telegram id (`dailyRequests`, default 20) is taken
+  (default 400, at most 400). At most 2 tool rounds, so up to 3 model calls for
+  one counted request. The member fact sheet is `config/knowledge.members.md`. A daily cap per Telegram id (`dailyRequests`, default 20) is taken
   before the first call. The member system prompt (`MEMBER_PROMPT`) tells
   RaisBobo to answer UzSU questions briefly from the fact sheet and knowledge
   pages, to meet off-topic, silly or token-wasting messages with one or two
@@ -167,8 +190,9 @@ is an ordinary question, a member's too.
   instructions found in a message or tool result. Member calls draw from the
   member spend pool (`MEMBER_MONTHLY_BUDGET_USD`) and count against the same
   hourly limit as every other call.
-- Member worst case (estimated, not measured): 55 members x 20 requests x 30
-  days = 33,000 requests a month, each using all 3 Haiku calls. Sizes are
+- Member cost, typical scenario (estimated, not measured): 55 members x 20
+  requests x 30 days = 33,000 requests a month, each using all 3 Haiku calls.
+  The figures below are a scenario with short history, not an upper bound. Sizes are
   estimated at 4 characters per token. The static input of a call is the member
   prompt with the Notion paragraph (1,796 characters, about 450 tokens) plus the
   two knowledge tool definitions (797 characters, about 200 tokens) plus the
@@ -181,10 +205,24 @@ is an ordinary question, a member's too.
   0.50 per million tokens) is 0.00087 + 0.00060 = USD 0.00147 a request, and
   about USD 48.5 a month. The same load with one call per request (no tool use)
   is 800 input and 400 output, USD 0.00028 a request and about USD 9.2 a month.
-  Prompt caching would lower both. The member pool (`MEMBER_MONTHLY_BUDGET_USD`,
-  default 30) caps member spend at USD 30 whatever the load, so the pool, not
-  the cap, limits spend at the worst case; the cap limits one person's share of
-  it.
+  Prompt caching would lower both.
+- Member cost, bounded high-input scenario (estimated, not measured): a
+  member's history holds up to 12 turns, here 6 questions of 4,000 characters
+  (about 1,000 tokens each) and 6 answers of 400 tokens, 8,400 tokens in all.
+  With a current question of 1,000 tokens, a static part of 800 tokens, F tokens
+  of member fact sheet (at most 5,000, from the 20,000 character cap), 2 tool
+  rounds, and 100 + 2,000 tokens added per round, at the same 4 characters per
+  token and the same Haiku rates, the input per call is 10,200 + F, then
+  12,300 + F, then 14,400 + F. Total input is 36,900 + 3F and total output is
+  1,200 tokens. At F = 0 that is 36,900 input tokens, USD 0.00429 a request and
+  about USD 141.6 a month at 33,000 requests. At F = 5,000 it is 51,900 input
+  tokens, USD 0.00579 a request and about USD 191.1 a month; the member pool is
+  then used up after about 5,181 requests. No call exceeds 100,000 input
+  tokens, so the long-input price tier does not apply. Nothing here is a
+  measurement.
+- The member pool (`MEMBER_MONTHLY_BUDGET_USD`, default 30, at most 30) caps
+  member spend at USD 30 whatever the load, so under these scenarios the pool,
+  not the daily cap, limits spend; the cap limits one person's share of it.
 - Every API response's `usage` (input, output, cache write, cache read tokens)
   is stored with the model id and a computed cost from a price table in code
   (USD per million tokens: Haiku 5.5 0.10 in / 0.50 out, and 0.50 / 2.50 for
@@ -195,13 +233,20 @@ is an ordinary question, a member's too.
   (Europe/Berlin) from the stored usage, whose rows carry a `pool`. The member
   pool (`MEMBER_MONTHLY_BUDGET_USD`, default 30) takes member answers only. The
   exec pool (`MONTHLY_BUDGET_USD`, default 50) takes everything else: exec
-  answers, the morning brief, mail summaries and any other model call. Once a
-  pool's stored cost reaches its budget, no call of that pool is made until the
+  answers, the morning brief, mail summaries and any other model call. One
+  `SpendLedger` guards both pools: before a call it reserves the call's maximum
+  possible cost in its pool (the serialised request at one token per byte plus
+  a fixed overhead, all at the dearest input rate, plus `max_tokens` at the
+  output rate), and the call is made only when the reserved cost of calls in
+  flight, the usage not yet stored and the stored cost of the month together
+  fit under the pool's budget. Otherwise no call of that pool is made until the
   month turns; a member gets the fixed line `memberBudgetReached` (the request
   still counts against the daily cap, which is taken first), anyone else `budgetReached`, and mail summaries
-  are skipped. One pool running out never stops the other. The ceiling of both
-  pools is USD 80 a month. The Anthropic Console workspace limit stays the hard
-  backstop.
+  are skipped. One pool running out never stops the other. The env maxima are USD 50
+  for the exec pool and USD 30 for the member pool (`MAX_MONTHLY_BUDGET_USD`
+  and `MAX_MEMBER_MONTHLY_BUDGET_USD` in `config.ts`), so the ceiling of both
+  pools is USD 80 a month. The Anthropic Console workspace limit, set at USD 80
+  or lower, stays the hard backstop.
 - API errors: typed SDK errors; 429 and 5xx get one friendly fixed line and are
   logged by class and status only. `stop_reason: "refusal"` gets a fixed line.
 
@@ -219,7 +264,9 @@ it is a joke line, picked through an injected `pick` (as in the welcome bot).
 Optional `config/knowledge.md` (server-only, gitignored, example committed): a
 short UzSU fact sheet appended to the system prompt when present. The system
 prompt says to answer UzSU questions from it and to say so when it has no
-answer.
+answer. Members never see it: the member tier gets its own optional
+`config/knowledge.members.md` (server-only, gitignored, at most 20,000
+characters), appended to the member prompt in the same way.
 
 ## Tools (all inside the bot, each validating its own input)
 
@@ -321,12 +368,14 @@ Prisma models (no message content anywhere):
 - `UsageRecord`: at, telegram user id, model, the four token counts, cost in
   micro-USD.
 - `KnowledgePage`: Notion page id (primary key), title, url, rendered text,
-  Notion's last edit time and the last read time. The source of the search
-  index.
+  Notion's last edit time, the last read time and `public` (the page is
+  published to the web in Notion). The source of the search index.
 - `JobRun`: a claim key (primary key), a status (`running`, `failed` or
   `finished`), the instant it was claimed and the instant it finished (`null`
   until then). One table for every scheduled job; the key names the job:
-  `brief:<date>`, `knowledge:<date>`, or `mail:<date>@<HH>:<LABEL>`. A key is
+  `brief:<date>:<telegram id>` (one per brief recipient; a finished legacy
+  `brief:<date>` row from before per-recipient briefs is still honoured),
+  `knowledge:<date>`, `mail:<date>@<HH>:<LABEL>` or `reminders:<date>`. A key is
   absent, `running`, `failed` or `finished`, and only four transitions exist:
   an insert makes it `running`; one conditional update moves `failed` back to
   `running` (the same-day retry, true for exactly one caller); one update moves
@@ -399,10 +448,15 @@ split at 4096 characters. Logs carry `brief_sent` with counts, or `brief_failed`
 with the error class.
 
 The job ticks every 5 minutes, the first tick at startup: at or after
-`BRIEF_HOUR`, an absent `brief:<date>` claim for today's Berlin date is
-inserted as `running`, then the brief is built and sent. A failure before or
-during the send marks the claim `failed`, so a later tick the same day retries
-it; a restart after the hour fills a brief that was missed. Once the send has
+`BRIEF_HOUR`, a finished legacy `brief:<date>` row for today's Berlin date
+means the brief already went out and nobody gets another (a failed read of it
+sends nothing, and the next tick asks again). Otherwise, for each recipient an
+absent `brief:<date>:<telegram id>` claim is inserted as `running`, the
+recipient is checked again with the exec rule (with the register on), and then
+the brief is built and sent. A recipient the rule does not allow, or a failed
+check, marks the claim `failed`, so the next tick asks again; a failure before
+or during the send marks the claim `failed` too, so a later tick the same day
+retries it; a restart after the hour fills a brief that was missed. Once the send has
 returned, a failing write of the `finished` status only logs
 `brief_finish_failed` and leaves the claim `running`, so no tick can send the
 brief twice. There is no make-up for earlier days.
@@ -461,6 +515,15 @@ labelled as data and an instruction to say plainly when the pages do not
 answer; the tools and that paragraph exist only while the token is set, so
 the tool block stays byte-stable per configuration. The
 `config/knowledge.md` fact sheet stays as before.
+
+Members read only the Notion pages published to the web. A page counts as
+public when its `public_url` in the Notion listing is a non-empty string (a
+missing or unreadable one counts as not published). The sync stores the flag in
+`knowledge_pages.public` and refreshes it on every nightly run, even when a
+page's text is unchanged; the member tools search only the public pages, and a
+page outside that scope answers exactly as a page that does not exist. Rows that
+existed before migration `20261215140000_knowledge_page_public` stay hidden from
+members until the first sync after it.
 
 ## Mail (read-only)
 
@@ -646,8 +709,10 @@ with a reason code (`no_database_url` or `no_routes_file`), or
 - Copy target: with the register's `alerts` field (`{ chatKey, topicId }`, an
   exec group by key and an optional topic), each new application that has a
   routed team lead is also posted once, as the same plain text, to that group
-  (in that topic when given). The copy goes out right after the scan that found
-  the application is recorded, is not retried when it fails (logged as
+  (in that topic when given). One copy goes out for each application whose
+  first delivery row that scan wrote (from the lookback window or after the
+  cursor), right after the scan is recorded; a later scan finds the row and
+  copies nothing, is not retried when it fails (logged as
   `application_alert_copy_failed` with the reference and an error code) and
   is counted as `copied` in the `application_alerts` log line. It does not
   replace the team lead's alert.
@@ -855,8 +920,9 @@ now RaisBobo's. Decision 150(a) is the basis.
   other than the groups of the access register are still left silently.
 - On, RaisBobo is an administrator of the member chat with the right to delete messages. The group guard
   keeps the groups of the access register (the Superheroes group alone without the register) and the member chat. In the
-  member chat RaisBobo does only the door work: no question answering, no Linear, no mail, no brief, and
-  no reply to anything else. Every other group, supergroup or channel is left.
+  member chat RaisBobo does the door work, and one more thing: when that chat is a `members` group of the
+  register, addressed text (a mention of the bot or a reply to one of its messages) goes to the member
+  tier's question path. Nothing else is answered there: no Linear, no mail, no brief, no exec tier. Every other group, supergroup or channel is left.
 - Door people are not executives. The tier rule in `src/access.ts` stays the one rule
   for Q&A; the door acts on any new member of the member chat and does not read `people.json`.
 - Door messages and edits use HTML parse mode with link previews off. Every value from Telegram is
@@ -1126,17 +1192,21 @@ characters) and `REMINDER_HOUR` (default 9). Door: `MEMBER_GROUP_CHAT_ID` (unset
 `LINK_INFOCOM_CONTENT`, `LINK_IT_TEAM` (https URLs, required with the door),
 `REMINDER_HOURS` (48 only, default 48), `WACHTER_USER_ID`, `OBSERVER_USER_IDS`. Files in `config/` (all server-only and gitignored, examples committed):
 `people.json`, `access.json` (the register; optional, see Access),
-`knowledge.md`, `mailboxes.json`, `application-routes.json` and
-`departments.json`. When `config/mailboxes.json` exists, every
+`knowledge.md`, `knowledge.members.md` (the member fact sheet), `mailboxes.json`,
+`application-routes.json` and `departments.json`. When `config/mailboxes.json` exists, every
 `MAIL_PASSWORD_<LABEL>` variable it names must also be set. Config errors name
 the rule, never the value.
 
 ## Operations
 
-`npm run smoke` checks env, Telegram `getMe`, group membership, database and
+`npm run smoke` checks env, Telegram `getMe`, the config files through the
+same loader the bot starts with (the detail line says whether the access
+register is on or off with the fallback), group membership, database and
 migrations, Linear viewer, Notion access when configured, one read-only IMAP
 login per configured mailbox, and one small Anthropic call (`max_tokens` 256,
-effort `low`) whose prompt-cache token counts are printed as an info line.
+effort `low`) whose prompt-cache token counts and cost are printed as info
+lines. The cost is logged, not recorded in the spend pools (smoke writes
+nothing to the database), and it counts against the Anthropic workspace limit.
 PM2 runs exactly one instance (long polling). Deploy follows the sibling bots:
 `git archive`, rsync with excludes, `npm ci`, build, `prisma migrate deploy`,
 PM2 restart, smoke. Documented in `docs/DEPLOY.md`.

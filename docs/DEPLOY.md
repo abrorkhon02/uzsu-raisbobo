@@ -46,7 +46,7 @@ The role owns its database and nothing else. The database holds no message conte
 
 ### Anthropic workspace
 
-Use a dedicated Anthropic Console workspace for RaisBobo with a monthly spend limit slightly above the sum of both pools (`MONTHLY_BUDGET_USD` plus `MEMBER_MONTHLY_BUDGET_USD`, USD 80 at the defaults). The bot stops calling the model for a pool once its own stored cost for the Berlin calendar month reaches that pool's budget; the workspace limit is the hard backstop behind it. Create the API key in that workspace.
+Use a dedicated Anthropic Console workspace for RaisBobo with a monthly spend limit of USD 80 or lower. USD 80 is the sum of the two pool maxima the bot accepts (`MONTHLY_BUDGET_USD` at most 50 plus `MEMBER_MONTHLY_BUDGET_USD` at most 30), so the provider limit is the backstop behind the pools, never above them. The bot makes a call for a pool only when the call's maximum possible cost, together with the cost reserved for calls in flight, the usage not yet stored and the stored cost of the Berlin calendar month, fits under that pool's budget. Create the API key in that workspace.
 
 ### Linear user
 
@@ -96,7 +96,7 @@ Leave `DEBUG` unset: the bot refuses to start when it is set, because the debug 
 
 ### People and fact sheet
 
-`config/people.json` lists who may talk to RaisBobo; `config/knowledge.md` is an optional short UzSU fact sheet appended to the system prompt. Both are server-only: they are gitignored, excluded from the release `rsync`, and edited in place on the server. The committed `config/people.example.json` and `config/knowledge.example.md` show the format.
+`config/people.json` lists who may talk to RaisBobo; `config/knowledge.md` is an optional short UzSU fact sheet appended to the system prompt. `config/knowledge.members.md` is the optional fact sheet of the member tier (at most 20,000 characters); members never see `config/knowledge.md`. All three are server-only: they are gitignored, excluded from the release `rsync`, and edited in place on the server. The committed `config/people.example.json` and `config/knowledge.example.md` show the format.
 
 ```sh
 sudo -u raisbobo -i
@@ -128,19 +128,22 @@ Fields:
 - `mail`: `{ "<LABEL>": [telegramIds] }`, the readers of each mailbox; each must be an exec.
 - `alerts`: `{ chatKey, topicId }`, an exec group by key and an optional topic (greater than 1) that gets a copy of each new application alert.
 - `owner`: the Telegram id that may run `/access` in private chat; must be an exec.
-- `members`: `{ dailyRequests, maxAnswerTokens }`, defaults 20 and 400. Members are everyone in a configured group who is not an exec; they get short Haiku answers from the knowledge only.
+- `members`: `{ dailyRequests, maxAnswerTokens }`, defaults 20 (1 to 20) and 400 (100 to 400). Members are everyone in a configured group who is not an exec; they get short Haiku answers from `config/knowledge.members.md` and the Notion pages published to the web.
 
-An invalid file stops the start with a message that names the field and the rule, never a value. Startup logs `access_register_on` (or `access_register_off` when the file is absent, which keeps the behaviour from before the register: `people.json` plus the Superheroes group, the member tier off).
+An invalid file stops the start with one message that names every field and rule that failed, never a value. Startup logs `access_register_on` (or `access_register_off` when the file is absent, which keeps the behaviour from before the register: `people.json` plus the Superheroes group, the member tier off).
 
-Telegram setup for the register: the bot must be a member of every configured group, because the membership checks (`getChatMember`) run against each of them; it is an administrator only in the exec group where it posts (Superheroes, and the group of the alert copy topic). Telegram guarantees `getChatMember` answers about other people only to administrators, so after adding the bot to a members group, send a test message from a known member and from a stranger and confirm the member is answered and the stranger is not. A lookup that fails denies, so an unanswerable group shows up as silence for its members. A group that is not listed makes the bot leave.
+Telegram setup for the register: the bot must be an administrator in every configured group, because the membership checks (`getChatMember`) run against each of them and Telegram guarantees `getChatMember` answers about other people only to administrators. It has real rights only in the Superheroes group (pin and delete messages, see the group section); in every other configured group, the group of the alert copy topic included, turn every right off. After adding the bot to a members group, send a test message from a known member and from a stranger and confirm the member is answered and the stranger is not. A lookup that fails denies, so an unanswerable group shows up as silence for its members. A group that is not listed makes the bot leave.
 
 Upgrade from `people.json` plus `BRIEF_TELEGRAM_ID` plus mailbox readers:
 
 1. Copy the example and fill `groups` (at least Superheroes with `GROUP_CHAT_ID`), `exec` (everyone who is in `people.json` today and should stay an exec), `owner` and `members`.
 2. Move the brief: put the id from `BRIEF_TELEGRAM_ID` into `brief`, then delete the `BRIEF_TELEGRAM_ID` line from `.env`. The start is refused while both exist.
-3. Move the readers: for each mailbox in `config/mailboxes.json`, copy its `readers` into `mail` under the same label and delete `readers` from the mailbox entry. A mailbox that keeps `readers`, a mailbox missing from `mail` and a label in `mail` that names no mailbox each stop the start.
+3. Move the readers: for each mailbox in `config/mailboxes.json`, copy its `readers` into `mail` under the same label and delete `readers` from the mailbox entry (`config/mailboxes.example.json` shows the register format, without `readers`; `config/mailboxes.fallback.example.json` shows the format without the register, with `readers`). A mailbox that keeps `readers`, a mailbox missing from `mail` and a label in `mail` that names no mailbox each stop the start.
 4. Application alert team leads in `config/application-routes.json` must all be execs in the register.
-5. Deploy the release with its migration (section 2), restart, check the log for `access_register_on`, run `/access` as the owner in private chat and run the smoke check.
+5. Optional: write `config/knowledge.members.md`, the fact sheet of the member tier (at most 20,000 characters; the exec sheet `config/knowledge.md` is never shown to members). Without it members are answered from the Notion pages published to the web only.
+6. Set the Anthropic workspace spend limit to USD 80 or lower, the backstop behind the two pools.
+7. Deploy the release (section 2). Run `npx prisma migrate deploy` before the start: migration `20261215140000_knowledge_page_public` adds the `public` column to `knowledge_pages`. Members see no Notion pages until the first sync after the migration has read the published flag; the next daily sync (from `NOTION_SYNC_HOUR`) reads it.
+8. Restart, check the log for `access_register_on`, run `/access` as the owner in private chat and run the smoke check.
 
 To go back, delete `config/access.json`, restore `BRIEF_TELEGRAM_ID` and the mailbox `readers`, and restart.
 
@@ -186,12 +189,12 @@ Rollback: `pm2 stop uzsu-raisbobo`, then start the Goose again. RaisBobo's remin
 
 ### Mailboxes
 
-Mail is read-only and off until `config/mailboxes.json` exists. The file is server-only: gitignored, excluded from the release `rsync`, and edited in place. The committed `config/mailboxes.example.json` shows the format.
+Mail is read-only and off until `config/mailboxes.json` exists. The file is server-only: gitignored, excluded from the release `rsync`, and edited in place. Two committed files show the format: `config/mailboxes.example.json` for a server with `config/access.json` (no `readers`; the readers come from the register) and `config/mailboxes.fallback.example.json` for a server without it (`readers` on every mailbox).
 
 ```sh
 sudo -u raisbobo -i
 cd ~/app
-cp config/mailboxes.example.json config/mailboxes.json
+cp config/mailboxes.example.json config/mailboxes.json   # or config/mailboxes.fallback.example.json without the register
 chmod 600 config/mailboxes.json
 # edit: one entry per mailbox
 ```
@@ -201,7 +204,7 @@ Each entry names:
 - `label`: 1 to 20 characters of `A-Z`, `0-9` and `_`, unique across the file.
 - `address`: the mailbox address.
 - `imap`: `host`, `port` (usually 993), `user` (usually the full address) and `passwordEnv`, the name of the `.env` variable holding the password (`MAIL_PASSWORD_<LABEL>`). The connection always uses TLS.
-- `readers`: Telegram ids of the people who may read this mailbox; each must also be in `config/people.json`. Set only without `config/access.json`; with the register the readers come from its `mail` field and this key is refused.
+- `readers`: Telegram ids of the people who may read this mailbox; each must also be in `config/people.json`. Set only without `config/access.json` (the fallback example); with the register the readers come from its `mail` field and this key is refused.
 - `confidential`: `true` keeps the mailbox out of the Superheroes group entirely; default `true`, so a mailbox is private unless the file says otherwise.
 - `groupTopicId`: optional forum topic (greater than 1; topic 1 is General) of the Superheroes group that also receives the summary of a mailbox marked `"confidential": false`. Not allowed on a confidential mailbox.
 
@@ -257,6 +260,8 @@ rsync -rlptv --delete \
   --exclude dist \
   --exclude config/people.json \
   --exclude config/knowledge.md \
+  --exclude config/knowledge.members.md \
+  --exclude config/access.json \
   --exclude config/mailboxes.json \
   --exclude config/application-routes.json \
   --exclude config/departments.json \
@@ -265,7 +270,7 @@ rsync -rlptv --delete \
 
 Notes on the `rsync` call:
 
-- `--delete` removes files that left the repository. The excludes protect the server-only `.env`, `config/people.json`, `config/knowledge.md`, `config/mailboxes.json`, `config/application-routes.json`, `config/departments.json` and the build output. Write each exclude without a trailing slash.
+- `--delete` removes files that left the repository. The excludes protect the server-only `.env`, `config/people.json`, `config/knowledge.md`, `config/knowledge.members.md`, `config/access.json`, `config/mailboxes.json`, `config/application-routes.json`, `config/departments.json` and the build output. Write each exclude without a trailing slash.
 - rsync from macOS keeps the local uid. Fix ownership afterwards:
 
 ```sh
@@ -292,7 +297,7 @@ Every schema change is its own folder under `prisma/migrations`, and a migration
 
 - `20261108120000_init`: `pending_actions`, `action_log` and `usage_records`.
 - `20261108130000_interrupted_actions`: the `interrupted` state and outcome and the `claimed_at` column of `pending_actions`.
-- `20261206120000_job_runs`: `job_runs`, the one claim table every scheduled job uses (`brief:<date>`, `knowledge:<date>`, `mail:<date>@<HH>:<LABEL>`, `reminders:<date>`).
+- `20261206120000_job_runs`: `job_runs`, the one claim table every scheduled job uses (`brief:<date>:<telegram id>`, `knowledge:<date>`, `mail:<date>@<HH>:<LABEL>`, `reminders:<date>`).
 - `20261206130000_knowledge_pages`: `knowledge_pages`, the synced Notion pages behind the search index.
 - `20261206140000_mail`: `mail_cursors`, the last read position per mailbox.
 - `20261207120000_application_cursor`: `application_cursors`, the position of the application scan.
@@ -304,6 +309,7 @@ Every schema change is its own folder under `prisma/migrations`, and a migration
 - `20261214120000_mail_owed_after`: `owed_after`, where the owed round-robin resumes; it resets every cursor's `failed_uids` and `owed_after` (counts written by the earlier rule have another meaning) while keeping the read position.
 - `20261215120000_member_daily_usage`: `member_daily_usage`, one row per member Telegram id and Berlin date with the requests counted and whether the over-cap line was sent. Additive; it holds no message content.
 - `20261215130000_usage_pool`: `pool` on `usage_records` (`exec` or `member`, default `exec`) and an index on `(pool, at)`. Additive; existing rows count as `exec`.
+- `20261215140000_knowledge_page_public`: `public` on `knowledge_pages` (default false). Additive; members read only pages with the flag, and existing rows stay hidden from them until the next sync reads it.
 
 No table holds a message.
 
@@ -389,12 +395,12 @@ A few seconds after the restart, still as `raisbobo` in `~/app`:
 npm run smoke
 ```
 
-It reads `.env` as the bot does, prints one `PASS` or `FAIL` line per check, plus `INFO` lines that never fail, and exits non-zero when any check fails. It sends, edits and deletes no Telegram message, opens each mailbox read-only without fetching a message, and writes nothing to the database, to Linear, to Notion or to a mailbox. The Anthropic check is one real call with the bot's own system prompt and tools, `max_tokens` 256 and effort `low` (a fraction of a cent, not counted in the budget). Tokens, keys and the database URL never appear in its output, errors included.
+It reads `.env` as the bot does, prints one `PASS` or `FAIL` line per check, plus `INFO` lines that never fail, and exits non-zero when any check fails. It sends, edits and deletes no Telegram message, opens each mailbox read-only without fetching a message, and writes nothing to the database, to Linear, to Notion or to a mailbox. The Anthropic check is one real call with the bot's own system prompt and tools, `max_tokens` 256 and effort `low` (a fraction of a cent; the smoke check has no database, so the cost is printed as an info line and not recorded in the spend pools, and it counts against the Anthropic workspace limit). Tokens, keys and the database URL never appear in its output, errors included.
 
 | Check | Passes when |
 |---|---|
 | `environment` | every required variable is set and well-formed; a failure names the variables, never values |
-| `config files` | `config/people.json` is present and valid, `config/knowledge.md`, when present, is within its size limit, and `config/mailboxes.json`, when present, is valid; the detail line says `mailboxes off` or `mailboxes N configured` |
+| `config files` | the files load through the same loader the bot starts with: `config/people.json` is present and valid, `config/knowledge.md` and `config/knowledge.members.md`, when present, are within their size limit, `config/access.json`, when present, is valid, and `config/mailboxes.json`, when present, is valid for the register in force; the detail line says `mailboxes off` or `mailboxes N configured`, and `access register on` or `access register off (fallback)` |
 | `telegram getMe` | Telegram accepts the token |
 | `group membership` | the bot is in `GROUP_CHAT_ID` (as a member, an administrator or the owner; it should be an administrator, see section 5) |
 | `database reachable` | `SELECT 1` answers |
@@ -405,6 +411,7 @@ It reads `.env` as the bot does, prints one `PASS` or `FAIL` line per check, plu
 | `mail login <LABEL>` | only when mail is configured, one per mailbox: a read-only IMAP login with that mailbox's credentials succeeds; no message is fetched and nothing is changed |
 | `anthropic call` | one small Messages API call with `MODEL_DEFAULT` succeeds |
 | `anthropic prompt cache` (INFO) | prints the cache write and read tokens of that call; a second run within five minutes should show a cache read when the prompt is long enough to cache |
+| `anthropic smoke cost` (INFO) | prints the cost of that call in micro-USD; it is not recorded in the spend pools and it counts against the Anthropic workspace limit |
 
 A `FAIL` on the migrations line means `npx prisma migrate deploy` has not run for this release.
 
@@ -434,7 +441,7 @@ With `config/departments.json` in place the bot writes the private and the group
 
 ### Group
 
-1. Add the bot to the Superheroes group and make it an administrator with every right turned off. Telegram guarantees `getChatMember` answers about other people only to administrators, and the access check asks it about every asker.
+1. Add the bot to the Superheroes group and make it an administrator with the rights of the reminder boards (pin messages and delete messages, see the reminders section). Telegram guarantees `getChatMember` answers about other people only to administrators, and the access check asks it about every asker. In every other group of the register the bot is an administrator with every right turned off.
 2. Find the group's chat id (a negative number, `-100` followed by the number in a `https://t.me/c/<number>/...` link) and set it as `GROUP_CHAT_ID`.
 3. Check with a real message from an allowlisted person: a mention of the bot in a topic is answered in that topic as a reply; a message without a mention gets nothing; a press of Do it by another allowed person shows a short toast and changes nothing; a press by anyone else gets no toast and leaves no trace.
 
@@ -454,7 +461,7 @@ There are no config files for the door.
 
 Required rights in the member chat: add RaisBobo as an administrator with only "Delete messages" turned on. Telegram sends `chat_member` updates (joins and leaves) only to an administrator, and the bot deletes welcomes, reminders, thanks lines and goodbyes. RaisBobo does not need to pin in the member chat. While the door is on, RaisBobo also asks Telegram for `chat_member` updates; the Superheroes group needs no extra right for it.
 
-Behaviour to expect: in the member chat RaisBobo does only the door work and answers no question. In a group that is neither chat it posts one "wrong door" line and leaves; a channel gets nothing. `/pending` works in a private chat for current administrators of the member chat; `/start` stays RaisBobo's own.
+Behaviour to expect: in the member chat RaisBobo does the door work. When the register lists that chat as a `members` group, addressed text there (a mention or a reply to RaisBobo) is answered by the member tier; otherwise it takes no questions there. In a group that is neither chat it posts one "wrong door" line and leaves; a channel gets nothing. `/pending` works in a private chat for current administrators of the member chat; `/start` stays RaisBobo's own.
 
 Cutover order (never both bots at once). Do the environment first: while `MEMBER_GROUP_CHAT_ID` is unset, RaisBobo treats the member chat as an unknown group and leaves it silently.
 

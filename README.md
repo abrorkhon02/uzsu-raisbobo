@@ -39,4 +39,5 @@ npm run build
 | `src/store/` | Store interface and the Prisma implementation |
 | `src/copy.ts` | Every fixed line the bot says |
 | `src/reminders/` | The Goose takeover: reminder run, notices, boards, honks, pings, buttons, commands |
+| `src/runtimeConfig.ts` | The config loader shared by the bot start and the smoke check: people, fact sheets, access register, mailboxes |
 | `src/smoke.ts` | Post-deploy check (`npm run smoke`) |
