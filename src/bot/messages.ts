@@ -8,7 +8,6 @@ import type { BriefProvider } from '../brief/types';
 import { berlinDate, type Clock } from '../clock';
 import { assistantHelp, line } from '../copy';
 import { deliverAnswer, sendHtmlPart } from '../format/deliver';
-import type { DetailsStore } from '../format/detailsStore';
 import { splitHtml } from '../format/split';
 import { logError, type Logger } from '../logger';
 import type { People, Person } from '../people';
@@ -38,8 +37,6 @@ export interface MessageHandlerOptions {
   clock: Clock;
   /** Records every answer sent in a group, so the door can tell a reply to an answer from a reply to its own messages. */
   answers?: GroupAnswers;
-  /** Holds the details of answers until their button is pressed. */
-  details: DetailsStore;
   /** Whether members may still read a Notion page; absent without the knowledge base. */
   memberVisible?: (pageId: string) => boolean;
 }
@@ -209,8 +206,8 @@ function htmlSender(turn: Turn, allowed: () => Promise<boolean>): (html: string)
   };
 }
 
-/** Sends a model answer as formatted HTML with its Details button, or a fixed line as plain text; null sends nothing. */
-function replySender(turn: Turn, allowed: () => Promise<boolean>, tier: 'exec' | 'member', askerId: number): (reply: Reply | null) => Promise<void> {
+/** Sends a model answer as formatted HTML with its details folded, or a fixed line as plain text; null sends nothing. */
+function replySender(turn: Turn, allowed: () => Promise<boolean>, tier: 'exec' | 'member'): (reply: Reply | null) => Promise<void> {
   const send = sender(turn, allowed);
   const { ctx, placement, options } = turn;
   return async (reply) => {
@@ -223,9 +220,6 @@ function replySender(turn: Turn, allowed: () => Promise<boolean>, tier: 'exec' |
         placement,
         allowed,
         tier,
-        askerId,
-        store: options.details,
-        now: () => options.clock().getTime(),
         ...(options.memberVisible ? { memberVisible: options.memberVisible } : {}),
         sent: (messageId) => {
           if (!turn.isPrivate) options.answers?.add(placement.chatId, messageId);
@@ -233,7 +227,6 @@ function replySender(turn: Turn, allowed: () => Promise<boolean>, tier: 'exec' |
       },
       reply.text,
       reply.sources,
-      reply.pageIds,
     );
   };
 }
@@ -269,7 +262,7 @@ async function handle(turn: Turn, person: Person): Promise<void> {
       try {
         const result = await options.brief.build(person.telegramId);
         if (await allowed()) {
-          await sendBrief({ api: ctx.api, logger: options.logger, details: options.details, now: () => options.clock().getTime() }, placement.chatId, result.message);
+          await sendBrief({ api: ctx.api, logger: options.logger }, placement.chatId, result.message);
         }
         options.logger.info({ event: 'brief_sent', ...result.counts }, 'morning brief sent');
       } catch (error) {
@@ -291,7 +284,7 @@ async function handle(turn: Turn, person: Person): Promise<void> {
     context: { tier: 'exec', asker: person, placement, chat },
     typing: typing(turn),
   });
-  await replySender(turn, allowed, 'exec', person.telegramId)(answer);
+  await replySender(turn, allowed, 'exec')(answer);
 }
 
 /**
@@ -317,7 +310,7 @@ async function handleMember(turn: Turn, askerId: number): Promise<void> {
     context: { tier: 'member', askerId, placement, chat },
     typing: typing(turn),
   });
-  await replySender(turn, allowed, 'member', askerId)(answer);
+  await replySender(turn, allowed, 'member')(answer);
 }
 
 /** How many members used RaisBobo today; null when the store cannot say. */

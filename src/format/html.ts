@@ -123,6 +123,14 @@ export function toTelegramHtml(markdown: string): string {
   return html;
 }
 
+/**
+ * Telegram HTML folded into an expandable quote. Telegram does not nest
+ * quotes, so a quote already inside the text is flattened.
+ */
+export function expandableQuote(html: string): string {
+  return `<blockquote expandable>${html.replace(/<\/?blockquote(?: [^>]*)?>/g, '')}</blockquote>`;
+}
+
 /** The same text without markers, for a message Telegram refused as HTML. */
 export function toPlainText(markdown: string): string {
   return markdown

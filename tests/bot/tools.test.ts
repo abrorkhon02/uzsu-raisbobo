@@ -1,7 +1,7 @@
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { lines } from '../../src/copy';
 import { LinearError } from '../../src/linear/types';
-import { SYSTEM_PROMPT } from '../../src/model/prompt';
+import { SYSTEM_PROMPT, systemBlocks } from '../../src/model/prompt';
 import { TOOLS } from '../../src/tools/definitions';
 import { createHarness, GROUP_ID, MINUTE, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
 import { message, text, tool, tools } from '../helpers/fakeModel';
@@ -188,14 +188,14 @@ describe('requests to the model', () => {
     expect(JSON.stringify(first!.system)).toBe(JSON.stringify(second!.system));
     expect(JSON.stringify(first!.tools)).toBe(JSON.stringify(second!.tools));
     expect(first!.tools).toEqual(TOOLS);
-    expect(first!.system).toEqual([{ type: 'text', text: SYSTEM_PROMPT, cache_control: { type: 'ephemeral' } }]);
+    expect(first!.system).toEqual(systemBlocks(null));
     expect(JSON.stringify(first!.system)).not.toMatch(/2026|Amina|Bek/);
     expect(first!.messages.at(-1)!.content).toEqual([
-      { type: 'text', text: 'Today is 2026-11-08 (Europe/Berlin). The person asking is Amina.' },
+      { type: 'text', text: 'Today is 2026-11-08 (Europe/Berlin). The person asking is Amina. Model joke for this turn: GPT 6.3 Astra.' },
       { type: 'text', text: 'one' },
     ]);
     expect(second!.messages.at(-1)!.content).toEqual([
-      { type: 'text', text: 'Today is 2026-11-09 (Europe/Berlin). The person asking is Bek.' },
+      { type: 'text', text: 'Today is 2026-11-09 (Europe/Berlin). The person asking is Bek. Model joke for this turn: GPT 6.3 Astra.' },
       { type: 'text', text: 'two' },
     ]);
     for (const request of h.model.requests) {

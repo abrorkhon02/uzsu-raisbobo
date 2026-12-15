@@ -6,7 +6,7 @@ import { assistantHelp, lines, toast } from '../../src/copy';
 import { createLogger } from '../../src/logger';
 import { text, tool } from '../helpers/fakeModel';
 import { createHarness, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
-import { callback, privateText, type ShownMessage } from '../helpers/telegram';
+import { privateText, type ShownMessage } from '../helpers/telegram';
 
 afterAll(async () => {
   if (usingPrisma()) await testPrisma().$disconnect();
@@ -23,31 +23,17 @@ const providerOf = (message: BriefMessage): BriefProvider => ({ build: () => Pro
 const buttons = (message: ShownMessage): string[] => message.buttons.map((button) => button.text);
 
 describe('the brief message', () => {
-  it('sends the summary with Details and Open Linear, and Details sends the lists as a reply', async () => {
+  it('sends the summary with the lists in an expandable quote and an Open Linear button, and no Details button', async () => {
     const h: Harness = await createHarness({ brief: providerOf(BUSY), briefTelegramId: TG.amina.id });
 
     await h.send(privateText(TG.amina, '/brief'));
 
-    const summary = h.tg.latestShown(TG.amina.id);
-    expect(summary.html).toBe(BUSY.summary);
-    expect(summary.buttons).toEqual([
-      { text: 'Details', data: expect.stringMatching(/^dt:[\w-]+$/) as unknown as string },
-      { text: 'Open Linear', url: 'https://linear.app/uzsu' },
-    ]);
-    expect(h.model.requests).toHaveLength(0);
-
-    // Telegram sends the keyboard the message has with a press on it.
-    const press = callback(TG.amina, summary.chatId, summary.buttons[0]!.data!, summary.messageId);
-    Object.assign(press.callback_query!.message!, {
-      reply_markup: { inline_keyboard: [[{ text: 'Details', callback_data: summary.buttons[0]!.data }, { text: 'Open Linear', url: 'https://linear.app/uzsu' }]] },
-    });
-    await h.send(press);
-
     const sent = h.tg.messagesTo(TG.amina.id);
-    expect(sent).toHaveLength(2);
-    expect(sent[1]!.payload.text).toBe(BUSY.details);
-    expect(sent[1]!.payload).toMatchObject({ parse_mode: 'HTML', reply_parameters: { message_id: summary.messageId } });
-    expect(h.tg.message(summary.chatId, summary.messageId).buttons).toEqual([{ text: 'Open Linear', url: 'https://linear.app/uzsu' }]);
+    expect(sent).toHaveLength(1);
+    const shown = h.tg.latestShown(TG.amina.id);
+    expect(shown.html).toBe(`${BUSY.summary}\n\n<blockquote expandable>${BUSY.details}</blockquote>`);
+    expect(shown.buttons).toEqual([{ text: 'Open Linear', url: 'https://linear.app/uzsu' }]);
+    expect(h.model.requests).toHaveLength(0);
   });
 
   it('has only the Open Linear button on a quiet day, and no keyboard without a workspace', async () => {
@@ -61,7 +47,7 @@ describe('the brief message', () => {
     expect(bare.tg.latestShown(TG.amina.id).buttons).toEqual([]);
   });
 
-  it('gives Details its own row and one link button per country when both countries have Linear data', async () => {
+  it('gives one link button per country when both countries have Linear data', async () => {
     const both: BriefMessage = {
       ...BUSY,
       linearLinks: [
@@ -72,36 +58,29 @@ describe('the brief message', () => {
     const h = await createHarness({ brief: providerOf(both), briefTelegramId: TG.amina.id });
     await h.send(privateText(TG.amina, '/brief'));
     expect(h.tg.latestShown(TG.amina.id).buttons).toEqual([
-      { text: 'Details', data: expect.stringMatching(/^dt:[\w-]+$/) as unknown as string },
       { text: 'Linear DE', url: 'https://linear.app/uzsu-de' },
       { text: 'Linear UK', url: 'https://linear.app/uzsu-uk' },
     ]);
-
-    const rows = (h.tg.messagesTo(TG.amina.id)[0]!.payload.reply_markup as { inline_keyboard: { text: string }[][] }).inline_keyboard;
-    expect(rows.map((row) => row.map((button) => button.text))).toEqual([['Details'], ['Linear DE', 'Linear UK']]);
-
-    const rowsOf = (shown: ReturnType<typeof h.tg.messagesTo>): string[][] =>
-      (shown[0]!.payload.reply_markup as { inline_keyboard: { text: string }[][] }).inline_keyboard.map((row) => row.map((button) => button.text));
 
     const missingDe = await createHarness({
       brief: providerOf({ ...both, linearLinks: [{ label: 'Linear DE', url: 'http://linear.app/uzsu-de' }, { label: 'Linear UK', url: 'https://linear.app/uzsu-uk' }] }),
       briefTelegramId: TG.amina.id,
     });
     await missingDe.send(privateText(TG.amina, '/brief'));
-    expect(rowsOf(missingDe.tg.messagesTo(TG.amina.id))).toEqual([['Details'], ['Linear UK']]);
+    expect(buttons(missingDe.tg.latestShown(TG.amina.id))).toEqual(['Linear UK']);
 
     const none = await createHarness({
       brief: providerOf({ ...both, linearLinks: [{ label: 'Linear DE', url: 'http://linear.app/uzsu-de' }, { label: 'Linear UK', url: 'ftp://linear.app/uzsu-uk' }] }),
       briefTelegramId: TG.amina.id,
     });
     await none.send(privateText(TG.amina, '/brief'));
-    expect(rowsOf(none.tg.messagesTo(TG.amina.id))).toEqual([['Details', 'Open Linear']]);
+    expect(buttons(none.tg.latestShown(TG.amina.id))).toEqual(['Open Linear']);
   });
 
   it('never makes a button of a link that is not https', async () => {
     const h = await createHarness({ brief: providerOf({ ...BUSY, linearUrl: 'http://linear.app/uzsu' }), briefTelegramId: TG.amina.id });
     await h.send(privateText(TG.amina, '/brief'));
-    expect(buttons(h.tg.latestShown(TG.amina.id))).toEqual(['Details']);
+    expect(buttons(h.tg.latestShown(TG.amina.id))).toEqual([]);
   });
 
   it('is sent by the scheduled path the same way, and falls back to plain text when Telegram refuses the markup', async () => {
@@ -109,38 +88,31 @@ describe('the brief message', () => {
     const logger = createLogger('silent');
     h.tg.failNext('sendMessage', 400, "Bad Request: can't parse entities: bad");
 
-    await sendBrief({ api: h.app.bot.api, logger, details: h.app.details, now: () => h.now.value.getTime() }, TG.amina.id, BUSY);
+    await sendBrief({ api: h.app.bot.api, logger }, TG.amina.id, BUSY);
 
     const shown = h.tg.latestShown(TG.amina.id);
-    expect(shown.text).toBe('Morning, Tue 15 Dec. Hello.\n\nLinear ⚠️ 1 overdue');
-    expect(buttons(shown)).toEqual(['Details', 'Open Linear']);
-    expect(h.app.details.size).toBe(1);
-  });
-
-  it('keeps nothing in the details store when the send fails', async () => {
-    const h = await createHarness();
-    h.tg.failNext('sendMessage', 500, 'Internal Server Error');
-    await expect(
-      sendBrief({ api: h.app.bot.api, logger: createLogger('silent'), details: h.app.details, now: () => h.now.value.getTime() }, TG.amina.id, BUSY),
-    ).rejects.toThrow();
-    expect(h.app.details.size).toBe(0);
+    expect(shown.text).toContain('Morning, Tue 15 Dec. Hello.\n\nLinear ⚠️ 1 overdue');
+    expect(shown.text).toContain('DEOP-151');
+    expect(buttons(shown)).toEqual(['Open Linear']);
   });
 });
 
 describe('a long brief', () => {
-  it('holds the lists in parts of at most 4096 characters, each followed by More', async () => {
+  it('keeps every part under 4096 characters with the quote closed and reopened, the link button on the last', async () => {
     const rows = Array.from({ length: 200 }, (_, i) => `• DEOP-${i} ${'t'.repeat(40)} · Odil · 2 d`);
-    const long: BriefMessage = { summary: '<b>Linear</b> · all quiet', details: `<b>⚠️ Overdue · 200</b>\n${rows.join('\n')}`, linearUrl: null };
+    const long: BriefMessage = { summary: '<b>Linear</b> · all quiet', details: `<b>⚠️ Overdue · 200</b>\n${rows.join('\n')}`, linearUrl: 'https://linear.app/uzsu' };
     const h = await createHarness({ brief: providerOf(long), briefTelegramId: TG.amina.id });
     await h.send(privateText(TG.amina, '/brief'));
-    const summary = h.tg.latestShown(TG.amina.id);
 
-    await h.send(callback(TG.amina, summary.chatId, summary.buttons[0]!.data!, summary.messageId));
-
-    const parts = h.tg.messagesTo(TG.amina.id).slice(1);
-    expect(parts).toHaveLength(1);
-    expect(String(parts[0]!.payload.text).length).toBeLessThanOrEqual(4096);
-    expect(buttons(h.tg.latestShown(TG.amina.id))).toEqual(['More']);
+    const parts = h.tg.messagesTo(TG.amina.id);
+    expect(parts.length).toBeGreaterThan(1);
+    for (const part of parts) {
+      const html = String(part.payload.text);
+      expect(html.replace(/<[^>]*>/g, '').length).toBeLessThanOrEqual(4096);
+      expect(html.match(/<blockquote expandable>/g)?.length ?? 0).toBeLessThanOrEqual(1);
+    }
+    expect(parts.slice(0, -1).every((part) => part.payload.reply_markup === undefined)).toBe(true);
+    expect(buttons(h.tg.latestShown(TG.amina.id))).toEqual(['Open Linear']);
   });
 });
 
@@ -185,9 +157,8 @@ describe('start, help and the fixed lines', () => {
     ]);
   });
 
-  it('keeps the board toasts of a card and of Details', () => {
+  it('keeps the board toast of a card', () => {
     expect(toast.expired).toBe('Too late, this card expired.');
-    expect(toast.detailsExpired).toBe('These details expired, ask again.');
   });
 });
 

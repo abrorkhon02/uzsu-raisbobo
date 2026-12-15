@@ -129,6 +129,8 @@ export interface AssistantOptions {
   tools: ToolRunner;
   store: Store;
   clock: Clock;
+  /** Random source for the model joke of the preamble; Math.random when absent. */
+  random?: () => number;
   logger: Logger;
   pick: Pick;
   system: Anthropic.TextBlockParam[];
@@ -252,7 +254,7 @@ export class Assistant {
       key: question.key,
       text: question.text,
       ...(question.replyContext === undefined ? {} : { replyContext: question.replyContext }),
-      preamble: preamble(berlinDate(this.options.clock()), asker.name),
+      preamble: preamble(berlinDate(this.options.clock()), asker.name, this.options.random),
       userId,
       pool: 'exec',
       choice: this.chooseModel(question.text, question.deep),
@@ -294,7 +296,7 @@ export class Assistant {
       key: `member:${question.key}`,
       text: question.text,
       ...(question.replyContext === undefined ? {} : { replyContext: question.replyContext }),
-      preamble: memberPreamble(today),
+      preamble: memberPreamble(today, this.options.random),
       userId,
       pool: 'member',
       // Members always get the cheap model, whatever MODEL_DEFAULT says.

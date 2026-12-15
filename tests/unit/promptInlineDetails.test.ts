@@ -5,7 +5,7 @@ describe('prompt wording: inline details', () => {
   it('tells both prompts to write requested lists and details out fully', () => {
     for (const prompt of [SYSTEM_PROMPT, MEMBER_PROMPT]) {
       expect(prompt).toContain('hen the question asks for a list or for the details themselves (capabilities, an issue, a process), write them out fully');
-      expect(prompt).toContain('puts only long details behind a button');
+      expect(prompt).toContain('folds the details of a longer one into a collapsed quote under the summary');
       expect(prompt).toContain('---details---');
     }
   });

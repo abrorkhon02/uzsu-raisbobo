@@ -1,10 +1,8 @@
-import { GrammyError, InlineKeyboard, type Api } from 'grammy';
-import { DETAILS_BUTTON, MORE_BUTTON } from '../copy';
+import { GrammyError, type Api } from 'grammy';
 import type { Logger } from '../logger';
 import { placementOptions, type Placement } from '../services/actions';
 import { parseAnswer, sourcesLine, type AnswerSource, type AnswerTier } from './answer';
-import { detailsData, moreData, type DetailsStore } from './detailsStore';
-import { htmlToPlain, toPlainText, toTelegramHtml } from './html';
+import { expandableQuote, htmlToPlain, toPlainText, toTelegramHtml } from './html';
 import { splitMessage, truncate, TELEGRAM_MAX_TEXT } from '../text';
 import { splitHtml } from './split';
 
@@ -95,9 +93,6 @@ export interface DeliverOptions {
   /** Checked before every message; false stops the answer. */
   allowed: () => Promise<boolean>;
   tier: AnswerTier;
-  askerId: number;
-  store: DetailsStore;
-  now: () => number;
   /** For member answers: whether a Notion page may still be read by members; sources it refuses are dropped. */
   memberVisible?: (pageId: string) => boolean;
   /** Called with the id of every message sent, every plain chunk included. */
@@ -105,99 +100,49 @@ export interface DeliverOptions {
 }
 
 /**
- * Sends a model answer: the summary and the quiet line of sources first, with
- * a Details button when the answer has details, which stay in the store until
- * the button is pressed.
+ * Sends a model answer as one message: the summary, the quiet line of sources
+ * and, when the answer has details, the details in an expandable quote. A
+ * message past Telegram's limit is split, the quote closed and reopened at
+ * each cut.
  */
-export async function deliverAnswer(options: DeliverOptions, text: string, sources: readonly AnswerSource[], retrievedPageIds: readonly string[] = []): Promise<void> {
-  const { api, logger, placement, allowed, tier, askerId, store } = options;
+export async function deliverAnswer(options: DeliverOptions, text: string, sources: readonly AnswerSource[]): Promise<void> {
+  const { api, logger, placement, allowed, tier } = options;
   const { summary, details } = parseAnswer(text, tier);
-  // A member answer shows, and keeps for Details, only pages members can still read.
+  // A member answer shows only pages members can still read.
   const readable = (list: readonly AnswerSource[]): AnswerSource[] =>
     tier === 'member' && options.memberVisible
       ? list.filter((source) => source.pageId === undefined || options.memberVisible!(source.pageId))
       : [...list];
   const shown = readable(sources);
   const line = sourcesLine(shown);
-  // Every page the knowledge tools returned counts for the press recheck, not only the cited sources.
-  const pageIds =
-    tier === 'member'
-      ? [...new Set([...shown.flatMap((source) => (source.pageId === undefined ? [] : [source.pageId])), ...retrievedPageIds])]
-      : [];
-  const summaryHtml = [toTelegramHtml(summary), line].filter((piece) => piece.length > 0).join('\n\n');
-  const parts = splitHtml(summaryHtml);
-  const detailParts = details === null ? [] : splitHtml(toTelegramHtml(details));
-  const id =
-    detailParts.length === 0
-      ? null
-      : store.add({ chatId: placement.chatId, ...(placement.threadId === undefined ? {} : { threadId: placement.threadId }), askerId, tier, origin: 'answer', parts: detailParts, ...(pageIds.length > 0 ? { pageIds } : {}) }, options.now());
-  try {
-    for (const [index, part] of parts.entries()) {
-      if (!(await allowed())) {
-        if (id !== null) store.remove(id);
-        return;
-      }
-      const last = index === parts.length - 1;
-      // Just before the line goes out, a page that closed meanwhile is dropped from it.
-      let body = part;
-      let current = shown;
-      if (last && line.length > 0 && tier === 'member') {
-        current = readable(shown);
-        const fresh = sourcesLine(current);
-        if (fresh !== line && part.endsWith(line)) body = fresh.length === 0 ? part.slice(0, -line.length).trimEnd() : `${part.slice(0, -line.length)}${fresh}`;
-      }
-      const messageId = await sendHtmlPart(
-        api,
-        logger,
-        placement.chatId,
-        body,
-        {
-          ...placementOptions(index === 0 ? placement : { ...placement, replyTo: undefined }),
-          ...(last && id !== null ? { reply_markup: new InlineKeyboard().text(DETAILS_BUTTON, detailsData(id)) } : {}),
-        },
-        index === 0 && parts.length === 1 ? plainOf(summary, current) : undefined,
-        { onChunk: (id) => options.sent?.(id) },
-      );
-      if (last && id !== null) {
-        const entry = store.get(id, options.now());
-        if (entry) entry.summaryMessageId = messageId;
-      }
+  const head = [toTelegramHtml(summary), line].filter((piece) => piece.length > 0).join('\n\n');
+  const detailsHtml = details === null ? '' : toTelegramHtml(details);
+  const html = detailsHtml.length === 0 ? head : `${head}\n\n${expandableQuote(detailsHtml)}`;
+  const parts = splitHtml(html);
+  for (const [index, part] of parts.entries()) {
+    if (!(await allowed())) return;
+    // Just before the line goes out, a page that closed meanwhile is dropped from it.
+    let body = part;
+    let current = shown;
+    if (line.length > 0 && tier === 'member' && part.includes(line)) {
+      current = readable(shown);
+      const fresh = sourcesLine(current);
+      if (fresh !== line) body = (fresh.length === 0 ? part.replace(line, '') : part.replace(line, () => fresh)).replace(/\n{3,}/g, '\n\n').trim();
     }
-  } catch (error) {
-    if (id !== null) store.remove(id);
-    throw error;
+    await sendHtmlPart(
+      api,
+      logger,
+      placement.chatId,
+      body,
+      placementOptions(index === 0 ? placement : { ...placement, replyTo: undefined }),
+      parts.length === 1 ? plainOf(summary, details, current) : undefined,
+      { onChunk: (id) => options.sent?.(id) },
+    );
   }
 }
 
-/** Plain text of a whole one-message summary, from the model's own text. */
-function plainOf(summary: string, sources: readonly AnswerSource[]): string {
+/** Plain text of a whole one-message answer, from the model's own text. */
+function plainOf(summary: string, details: string | null, sources: readonly AnswerSource[]): string {
   const links = sources.slice(0, 3).map((source) => `📄 ${source.workspace === undefined ? '' : `${source.workspace} · `}${source.title} (${source.url})`);
-  return [toPlainText(summary), links.join(' · ')].filter((piece) => piece.length > 0).join('\n\n');
-}
-
-/** Sends part `n` of stored details as a reply, with More when another part follows. */
-export async function sendDetailsPart(
-  api: SendApi,
-  logger: Logger,
-  entryId: string,
-  parts: readonly string[],
-  n: number,
-  chatId: number,
-  threadId: number | undefined,
-  replyTo: number,
-  progress?: SendProgress,
-): Promise<number> {
-  const more = n + 1 < parts.length;
-  return sendHtmlPart(
-    api,
-    logger,
-    chatId,
-    parts[n]!,
-    {
-      ...placementOptions({ chatId, ...(threadId === undefined ? {} : { threadId }), replyTo }),
-      ...(more ? { reply_markup: new InlineKeyboard().text(MORE_BUTTON, moreData(entryId, n + 1)) } : {}),
-    },
-    undefined,
-    progress,
-  );
+  return [toPlainText(summary), links.join(' · '), details === null ? '' : toPlainText(details)].filter((piece) => piece.length > 0).join('\n\n');
 }

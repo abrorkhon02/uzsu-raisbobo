@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 import { GrammyError } from 'grammy';
 import { capDetails, SourceCollector } from '../../src/format/answer';
 import { deliverAnswer, editHtmlMessage, sendHtmlPart } from '../../src/format/deliver';
-import { DetailsStore } from '../../src/format/detailsStore';
 import { htmlToPlain, toTelegramHtml } from '../../src/format/html';
 import { splitMessage } from '../../src/text';
 import { createLogger } from '../../src/logger';
@@ -33,7 +32,7 @@ describe('text that renders to nothing', () => {
     const sent: string[] = [];
     const api = { sendMessage: (_chat: number, text: string) => Promise.resolve({ message_id: sent.push(text) }) };
     await deliverAnswer(
-      { api: api as never, logger: createLogger('silent'), placement: { chatId: 5 }, allowed: () => Promise.resolve(true), tier: 'exec', askerId: 5, store: new DetailsStore(), now: () => 0 },
+      { api: api as never, logger: createLogger('silent'), placement: { chatId: 5 }, allowed: () => Promise.resolve(true), tier: 'exec' },
       '|---|---|',
       [],
     );
@@ -151,18 +150,6 @@ describe('htmlToPlain quotes', () => {
 });
 
 describe('every page the knowledge tools returned', () => {
-  it('is kept on the member details entry, cited or not', async () => {
-    const api = { sendMessage: () => Promise.resolve({ message_id: 1 }) };
-    const store = new DetailsStore();
-    await deliverAnswer(
-      { api: api as never, logger: createLogger('silent'), placement: { chatId: 5 }, allowed: () => Promise.resolve(true), tier: 'member', askerId: 5, store, now: () => 0 },
-      `Summary\n---details---\n${'More detail line.\n'.repeat(80)}`,
-      [{ title: 'A', url: 'https://n.example/a', pageId: 'a' }],
-      ['a', 'b', 'c', 'd'],
-    );
-    expect([...store.entries()][0]![1].pageIds).toEqual(['a', 'b', 'c', 'd']);
-  });
-
   it('is collected by the source collector beyond the three sources', () => {
     const collector = new SourceCollector();
     for (const id of ['a', 'b', 'c', 'd']) collector.note('get_knowledge_page', JSON.stringify({ id, title: id, url: `https://n.example/${id}` }), { id });

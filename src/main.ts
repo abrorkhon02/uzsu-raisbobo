@@ -131,7 +131,7 @@ async function main(): Promise<void> {
   });
 
   const sendBriefTo = (recipientId: number, message: BriefMessage): Promise<void> =>
-    sendBrief({ api: app.bot.api, logger, details: app.details, now: () => systemClock().getTime() }, recipientId, message);
+    sendBrief({ api: app.bot.api, logger }, recipientId, message);
   const briefTick = createBriefTick({
     store,
     clock: systemClock,

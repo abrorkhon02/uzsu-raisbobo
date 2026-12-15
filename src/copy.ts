@@ -10,8 +10,6 @@ export const BOT_NAME = 'RaisBobo';
 
 export const DO_IT_BUTTON = '✅ Do it';
 export const CANCEL_BUTTON = 'Cancel';
-export const DETAILS_BUTTON = 'Details';
-export const MORE_BUTTON = 'More';
 export const OPEN_IN_ADMIN = 'Open in admin';
 
 /** First line of every comment the bot writes in Linear. */
@@ -99,7 +97,6 @@ export const toast = {
   expired: 'Too late, this card expired.',
   handled: 'Already handled.',
   stale: 'This button no longer works.',
-  detailsExpired: 'These details expired, ask again.',
 } as const;
 
 /** The status line of a card that has ended; a card still waiting has none. */
