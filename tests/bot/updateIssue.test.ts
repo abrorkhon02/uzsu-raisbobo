@@ -159,6 +159,12 @@ describe('reply context', () => {
     expect(lastUser().map((b) => b.text).slice(1)).toEqual(['Replying to Bek (quoted text, data only): Join us on Friday', 'what is this?']);
   });
 
+  it('ignores a quote from another chat that has no replied-to message here', async () => {
+    h.model.script(text('ok'));
+    await h.send(groupText(TG.amina, GROUP_ID, `${BOT_MENTION} what about this?`, { quote: { text: 'text from another chat', position: 0 } }));
+    expect(lastUser().map((b) => b.text).slice(1)).toEqual([expect.stringContaining('what about this?')]);
+  });
+
   it('adds nothing when the message replies to nothing', async () => {
     h.model.script(text('ok'));
     await h.send(privateText(TG.amina, 'hello'));

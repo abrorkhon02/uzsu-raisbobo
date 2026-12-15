@@ -2,7 +2,7 @@ import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { LinearError } from '../../src/linear/types';
 import { createHarness, GROUP_ID, MINUTE, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
 import { text, tool } from '../helpers/fakeModel';
-import { BOT_MENTION, privateText, topicText } from '../helpers/telegram';
+import { BOT_MENTION, groupText, privateText, topicText } from '../helpers/telegram';
 
 let h: Harness;
 beforeEach(async () => {
@@ -107,5 +107,20 @@ describe('card outcomes in the conversation history', () => {
     await h.send(topicText(TG.bek, GROUP_ID, 7, `${BOT_MENTION} again`));
     const history = h.model.requests.at(-1)!.messages.slice(0, -1).map((m) => m.content);
     expect(history).toEqual([expect.stringContaining('hello'), 'Bek answer.']);
+  });
+  it('adds no note for a card proposed before a restart', async () => {
+    h.model.script(tool('set_due_date', { identifier: 'OPS-12', due_date: '2026-11-30' }), text('Card is up.'));
+    await h.send(topicText(TG.amina, GROUP_ID, 7, `${BOT_MENTION} move OPS-12 to the 30th`));
+    const card = h.tg.cardsIn(GROUP_ID)[0]!;
+
+    const after = await createHarness({ store: h.rawStore, clock: h.now, world: h.tg.world });
+    after.model.script(text('Plain answer.'));
+    await after.send(groupText(TG.amina, GROUP_ID, `${BOT_MENTION} hello`));
+    await after.press(TG.amina, card, '✅ Do it');
+
+    after.model.script(text('ok'));
+    await after.send(groupText(TG.amina, GROUP_ID, `${BOT_MENTION} again`));
+    const history = after.model.requests.at(-1)!.messages.slice(0, -1).map((m) => m.content);
+    expect(history).toEqual([expect.stringContaining('hello'), 'Plain answer.']);
   });
 });

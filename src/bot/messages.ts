@@ -86,7 +86,7 @@ export const MAX_REPLY_CONTEXT_CHARS = 1000;
  */
 export function replyContext(message: Message, me: UserFromGetMe): string | null {
   const reply = message.reply_to_message;
-  const quoted = message.quote?.text;
+  const quoted = reply === undefined ? undefined : message.quote?.text;
   const source = quoted !== undefined && quoted.trim() !== '' ? quoted : reply !== undefined && reply.forum_topic_created === undefined ? (reply.text ?? reply.caption) : undefined;
   if (source === undefined || source.trim() === '') return null;
   const author = reply?.from;

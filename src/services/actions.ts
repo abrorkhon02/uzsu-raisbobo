@@ -97,7 +97,7 @@ export class ActionService {
   /** Actions whose Linear call this process has started and not finished; recovery leaves them alone. */
   private readonly dispatched = new Set<string>();
   /** The forum topic each open card was asked in; the pending row does not store it. */
-  private readonly threads = new Map<string, number>();
+  private readonly threads = new Map<string, number | null>();
 
   constructor(private readonly options: ActionServiceOptions) {
     this.newId = options.newId ?? randomUUID;
@@ -128,7 +128,7 @@ export class ActionService {
         reply_markup: keyboard,
       }, truncate(cardPlain(payload, 'pending', undefined, berlinDate(now)), TELEGRAM_MAX_TEXT));
       await store.setCardMessage(id, messageId);
-      if (placement.threadId !== undefined) this.threads.set(id, placement.threadId);
+      this.threads.set(id, placement.threadId ?? null);
       logger.info({ event: 'action_proposed', kind: payload.kind }, 'action proposed');
       return true;
     } catch (error) {
@@ -322,9 +322,11 @@ export class ActionService {
 
   /** Tells the asker's conversation how the card ended; a note failure never disturbs the action. */
   private noteEnd(row: PendingAction, payload: ActionPayload | null, outcome: 'done' | 'failed' | 'cancelled' | 'expired'): void {
+    const known = this.threads.has(row.id);
     const threadId = this.threads.get(row.id);
     this.threads.delete(row.id);
-    if (!payload || !this.options.onCardEnded) return;
+    // A card from before a restart has no known placement: skip the note rather than guess the conversation.
+    if (!known || !payload || !this.options.onCardEnded) return;
     try {
       this.options.onCardEnded(`${row.chatId}:${threadId ?? 0}:${row.telegramUserId}`, `[card ${outcome}: ${changeSummary(payload)}]`);
     } catch (error) {
