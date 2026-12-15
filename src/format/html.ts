@@ -93,7 +93,8 @@ const TABLE_RULE = /^[\s|:-]+$/;
 const LIST_ITEM = /^\s*(?:-|•)\s+(.*)$/;
 
 // A spoiler is a whole line wrapped in two bars, nothing else on the line:
-// `||(am I?)||`. Bars anywhere else stay literal text.
+// `||(am I?)||`. Its text neither starts nor ends with a bar, nor holds two in
+// a row. Bars anywhere else stay literal text.
 const SPOILER_LINE = /^\s*\|\|(?!\|)(.+?)(?<!\|)\|\|\s*$/;
 
 /** The hidden text of a whole-line spoiler, or null when the line is not one. */

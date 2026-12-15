@@ -69,6 +69,10 @@ describe('an edit refused as HTML', () => {
 });
 
 describe('capDetails without a line break', () => {
+  it('never cuts a spoiler line open, so its text cannot show', () => {
+    expect(capDetails(`||${'x'.repeat(1201)}||`, 1200)).toBe('…');
+  });
+
   it('does not cut an emoji in two', () => {
     const cut = capDetails(`${'a'.repeat(5)}😀${'b'.repeat(10)}`, 7);
     expect(cut).toBe('aaaaa…');

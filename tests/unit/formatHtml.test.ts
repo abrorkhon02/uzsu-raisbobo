@@ -107,7 +107,7 @@ describe('plain fallbacks', () => {
   });
 
   it('leaves bars anywhere else as text, and tables as tables', () => {
-    for (const line of ['a || b', '||one|| / ||two||', '**Use ||secret** here||', '[||s||](https://a.example/)', '|||one|| / ||two|||', '|| x||']) {
+    for (const line of ['a || b', '||one|| / ||two||', '**Use ||secret** here||', '[||s||](https://a.example/)', '|||one|| / ||two|||', '|| x||', '|||secret||']) {
       expect(toTelegramHtml(line)).not.toContain('tg-spoiler');
     }
     expect(toTelegramHtml('| A ||B||')).toBe('• A · B');
