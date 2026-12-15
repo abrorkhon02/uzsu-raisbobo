@@ -109,8 +109,8 @@ describe('prompt rules: date and model joke', () => {
   it('tells both prompts to say today and never the date', () => {
     for (const prompt of [SYSTEM_PROMPT, MEMBER_PROMPT]) {
       expect(prompt).toContain('Dates: say "today", never today\'s date, unless the person asks for a date or a deadline needs one.');
-      expect(prompt).toContain('never name the real one: build a cryptic joke on the named model');
-      expect(prompt).toContain('haha, jk... (am I?)');
+      expect(prompt).toContain('never name the real one: answer with exactly these four short paragraphs');
+      expect(prompt).toContain('"That\'s a secret." then "Actually, it\'s <name>..." then "haha, jk..." then "||(am I?)||"');
     }
   });
 
