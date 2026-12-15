@@ -188,14 +188,20 @@ describe('requests to the model', () => {
     expect(JSON.stringify(first!.system)).toBe(JSON.stringify(second!.system));
     expect(JSON.stringify(first!.tools)).toBe(JSON.stringify(second!.tools));
     expect(first!.tools).toEqual(TOOLS);
-    expect(first!.system).toEqual([{ type: 'text', text: SYSTEM_PROMPT, cache_control: { type: 'ephemeral' } }]);
+    expect(first!.system).toHaveLength(1);
+    const block = (first!.system as Array<{ type: string; text: string; cache_control?: unknown }>)[0]!;
+    expect(block.type).toBe('text');
+    expect(block.cache_control).toEqual({ type: 'ephemeral' });
+    expect(block.text.startsWith('You are RaisBobo, the assistant of UzSU Germany (Uzbekistan Students Union in Germany) in Telegram.')).toBe(true);
+    expect(block.text).toContain('Guide to yourself: when someone asks you to introduce yourself');
+    expect(block.text).toContain('- Create a new Linear issue, on a card. Example:');
     expect(JSON.stringify(first!.system)).not.toMatch(/2026|Amina|Bek/);
     expect(first!.messages.at(-1)!.content).toEqual([
-      { type: 'text', text: 'Today is 2026-11-08 (Europe/Berlin). The person asking is Amina.' },
+      { type: 'text', text: 'Today is 2026-11-08 (Europe/Berlin). The person asking is Amina. Model joke for this turn: GPT 6.3 Astra.' },
       { type: 'text', text: 'one' },
     ]);
     expect(second!.messages.at(-1)!.content).toEqual([
-      { type: 'text', text: 'Today is 2026-11-09 (Europe/Berlin). The person asking is Bek.' },
+      { type: 'text', text: 'Today is 2026-11-09 (Europe/Berlin). The person asking is Bek. Model joke for this turn: GPT 6.3 Astra.' },
       { type: 'text', text: 'two' },
     ]);
     for (const request of h.model.requests) {

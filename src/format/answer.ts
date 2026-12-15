@@ -10,12 +10,10 @@ export interface AnswerParts {
 export type AnswerTier = 'exec' | 'member';
 
 /** Longest details by tier, in characters of model text. */
-export const MAX_DETAILS_CHARS: Record<AnswerTier, number> = { exec: 3000, member: 800 };
-/** An answer this short needs no details. */
-export const SHORT_ANSWER_LINES = 3;
-export const SHORT_ANSWER_CHARS = 600;
-/** An answer whose summary and details together fit this is shown whole in one message, with no Details button. */
-export const INLINE_ANSWER_CHARS = 1200;
+export const MAX_DETAILS_CHARS: Record<AnswerTier, number> = { exec: 3000, member: 1200 };
+/** An answer whose whole text is this short goes out whole, with nothing folded. */
+export const WHOLE_ANSWER_CHARS = 300;
+const SHORT_SUMMARY_LINES = 3;
 
 /** Cuts text to `max` characters at a line boundary, marking the cut with an ellipsis. */
 export function capDetails(text: string, max: number): string {
@@ -27,20 +25,16 @@ export function capDetails(text: string, max: number): string {
 }
 
 /**
- * Splits a model answer. A line holding exactly the marker ends the summary;
- * without one, an answer of up to three lines and 600 characters is short and
- * has no details, and a longer one gives its first paragraph (three lines at
- * most) as the summary and the rest as details. An answer whose summary and
- * details together stay within INLINE_ANSWER_CHARS, and whose details fit the
- * tier's cap, is returned whole as the summary, so only long details sit
- * behind the button.
+ * Splits a model answer. An answer whose whole text (without the marker line)
+ * is at most WHOLE_ANSWER_CHARS is the summary alone. A longer one ends its
+ * summary at a line holding exactly the marker, or else after its first
+ * paragraph (three lines at most); the rest is the details, capped by tier.
  */
 export function parseAnswer(text: string, tier: AnswerTier): AnswerParts {
   const lines = text.replace(/\r\n?/g, '\n').trim().split('\n');
   const marker = lines.findIndex((line) => line.trim() === DETAILS_MARKER);
   let summary: string;
   let rest: string;
-  let inline: string;
   if (marker >= 0) {
     summary = lines.slice(0, marker).join('\n').trim();
     rest = lines.slice(marker + 1).join('\n').trim();
@@ -48,17 +42,16 @@ export function parseAnswer(text: string, tier: AnswerTier): AnswerParts {
       summary = rest;
       rest = '';
     }
-    inline = `${summary}\n\n${rest}`;
+    if (rest.length === 0) return { summary, details: null };
+    if (`${summary}\n\n${rest}`.length <= WHOLE_ANSWER_CHARS) return { summary: `${summary}\n\n${rest}`, details: null };
   } else {
     const whole = lines.join('\n');
-    inline = whole;
-    if (lines.length <= SHORT_ANSWER_LINES && whole.length <= SHORT_ANSWER_CHARS) return { summary: whole, details: null };
+    if (whole.length <= WHOLE_ANSWER_CHARS) return { summary: whole, details: null };
     const paragraphEnd = lines.findIndex((line) => line.trim() === '');
     const paragraph = paragraphEnd < 0 ? lines : lines.slice(0, paragraphEnd);
-    summary = paragraph.slice(0, SHORT_ANSWER_LINES).join('\n');
-    rest = [...paragraph.slice(SHORT_ANSWER_LINES), ...(paragraphEnd < 0 ? [] : lines.slice(paragraphEnd))].join('\n').trim();
+    summary = paragraph.slice(0, SHORT_SUMMARY_LINES).join('\n');
+    rest = [...paragraph.slice(SHORT_SUMMARY_LINES), ...(paragraphEnd < 0 ? [] : lines.slice(paragraphEnd))].join('\n').trim();
   }
-  if (rest.length > 0 && inline.length <= INLINE_ANSWER_CHARS && rest.length <= MAX_DETAILS_CHARS[tier]) return { summary: inline, details: null };
   return { summary, details: rest.length === 0 ? null : capDetails(rest, MAX_DETAILS_CHARS[tier]) };
 }
 
@@ -82,7 +75,6 @@ const MAX_TITLE_CHARS = 60;
 export class SourceCollector {
   private readonly opened = new Map<string, AnswerSource>();
   private readonly hits = new Map<string, AnswerSource>();
-  private readonly ids = new Set<string>();
 
   /** `labelled`: the sources carry their workspace, because more than one is configured. */
   constructor(private readonly labelled = false) {}
@@ -98,9 +90,6 @@ export class SourceCollector {
     if (typeof value !== 'object' || value === null) return;
     if (tool === 'get_knowledge_page') {
       const asked = typeof input === 'object' && input !== null ? (input as { id?: unknown }).id : undefined;
-      const own = (value as { id?: unknown }).id;
-      const opened = typeof own === 'string' ? own : asked;
-      if (typeof opened === 'string') this.ids.add(opened);
       this.add(this.opened, value, typeof asked === 'string' ? asked : undefined);
     }
     else if (tool === 'search_knowledge') {
@@ -108,7 +97,6 @@ export class SourceCollector {
       if (Array.isArray(results)) {
         for (const hit of results) {
           const id = typeof hit === 'object' && hit !== null ? (hit as { id?: unknown }).id : undefined;
-          if (typeof id === 'string') this.ids.add(id);
           this.add(this.hits, hit, typeof id === 'string' ? id : undefined);
         }
       }
@@ -121,11 +109,6 @@ export class SourceCollector {
     if (typeof title !== 'string' || typeof url !== 'string' || !/^https?:\/\//.test(url) || into.has(url)) return;
     const label = this.labelled && (workspace === 'DE' || workspace === 'UK') ? workspace : undefined;
     into.set(url, { title, url, ...(pageId === undefined ? {} : { pageId }), ...(label === undefined ? {} : { workspace: label }) });
-  }
-
-  /** The id of every page a knowledge tool returned, cited or not. */
-  pageIds(): string[] {
-    return [...this.ids];
   }
 
   sources(): AnswerSource[] {

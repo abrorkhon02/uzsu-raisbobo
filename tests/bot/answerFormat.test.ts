@@ -1,12 +1,11 @@
 import { afterAll, describe, expect, it } from 'vitest';
 import type { AccessRegister } from '../../src/accessRegister';
 import { lines, toast } from '../../src/copy';
-import { DETAILS_TTL_MS } from '../../src/format/detailsStore';
 import { KnowledgeIndex } from '../../src/knowledge/index';
 import { knowledgePage } from '../helpers/fakeNotion';
 import { text, tool, tools } from '../helpers/fakeModel';
-import { createHarness, GROUP_ID, HOUR, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
-import { BOT_MENTION, callback, groupText, privateText, user, type ShownMessage } from '../helpers/telegram';
+import { createHarness, GROUP_ID, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
+import { BOT_MENTION, callback, groupText, htmlProblem, privateText, type ShownMessage } from '../helpers/telegram';
 
 afterAll(async () => {
   if (usingPrisma()) await testPrisma().$disconnect();
@@ -56,14 +55,10 @@ function buttons(message: ShownMessage): string[] {
   return message.buttons.map((button) => button.text);
 }
 
-async function press(h: Harness, who: Parameters<Harness['press']>[0], message: ShownMessage, label: string, threadId?: number): Promise<void> {
-  const data = message.buttons.find((button) => button.text === label)?.data;
-  if (data === undefined) throw new Error(`no button ${label}`);
-  await h.send(callback(who, message.chatId, data, message.messageId, threadId));
-}
+const QUOTE_HTML = `${SUMMARY_HTML}\n\n<blockquote expandable>${DETAILS_HTML}</blockquote>`;
 
-describe('summary and Details', () => {
-  it('sends the summary as HTML with a Details button and holds the details back', async () => {
+describe('summary and expandable details', () => {
+  it('sends the summary and the details in one message, the details in an expandable quote, with no button', async () => {
     const h = await harness();
     h.model.script(text(WITH_DETAILS));
 
@@ -71,66 +66,73 @@ describe('summary and Details', () => {
 
     const sent = h.tg.messagesTo(TG.amina.id);
     expect(sent).toHaveLength(1);
-    expect(sent[0]!.payload.text).toBe(SUMMARY_HTML);
+    expect(sent[0]!.payload.text).toBe(QUOTE_HTML);
     expect(sent[0]!.payload).toMatchObject({ parse_mode: 'HTML', link_preview_options: { is_disabled: true } });
-    expect(buttons(h.tg.latestShown(TG.amina.id))).toEqual(['Details']);
-    expect(h.tg.latestShown(TG.amina.id).buttons[0]!.data).toMatch(/^dt:[\w-]+$/);
-  });
-
-  it('sends the details as a reply and takes the Details button off the summary', async () => {
-    const h = await harness();
-    h.model.script(text(WITH_DETAILS));
-    await h.send(privateText(TG.amina, 'who is on the Bonn team?'));
-    const summary = h.tg.latestShown(TG.amina.id);
-
-    await press(h, TG.amina, summary, 'Details');
-
-    const sent = h.tg.messagesTo(TG.amina.id);
-    expect(sent).toHaveLength(2);
-    expect(sent[1]!.payload).toMatchObject({
-      text: DETAILS_HTML,
-      parse_mode: 'HTML',
-      reply_parameters: { message_id: summary.messageId, allow_sending_without_reply: true },
-    });
-    expect(sent[1]!.payload.reply_markup).toBeUndefined();
-    expect(buttons(h.tg.message(TG.amina.id, summary.messageId))).toEqual([]);
-    expect(h.tg.toasts).toEqual([undefined]);
-  });
-
-  it('sends nothing twice for a second press', async () => {
-    const h = await harness();
-    h.model.script(text(WITH_DETAILS));
-    await h.send(privateText(TG.amina, 'q'));
-    const summary = h.tg.latestShown(TG.amina.id);
-    await press(h, TG.amina, summary, 'Details');
-    await press(h, TG.amina, summary, 'Details');
-    expect(h.tg.messagesTo(TG.amina.id)).toHaveLength(2);
-  });
-
-  it('gives a short answer no button and no details', async () => {
-    const h = await harness();
-    h.model.script(text('**Welcome Evening, 19 Dec**, 18:00 at Haus der Jugend.\nOdil leads it.'));
-    await h.send(privateText(TG.amina, 'when?'));
-    expect(h.tg.messagesTo(TG.amina.id)).toHaveLength(1);
     expect(buttons(h.tg.latestShown(TG.amina.id))).toEqual([]);
-    expect(h.app.details.size).toBe(0);
   });
 
-  it('splits a long answer without a marker into its first paragraph and details', async () => {
+  it('puts the sources line between the summary and the quote', async () => {
+    const h = await harness({ notion: true, knowledgeIndex: index() });
+    h.model.script(tool('get_knowledge_page', { id: 'page-closed' }), text(WITH_DETAILS));
+    await h.send(privateText(TG.amina, 'q'));
+    expect(h.tg.messagesTo(TG.amina.id)[0]!.payload.text).toBe(
+      `${SUMMARY_HTML}\n\n📄 <a href="https://www.notion.so/page-closed">Board budget</a>\n\n<blockquote expandable>${DETAILS_HTML}</blockquote>`,
+    );
+  });
+
+  it('sends an answer of 300 characters or less whole, with no quote', async () => {
+    const h = await harness();
+    h.model.script(text(`**Summary**\n---details---\n${'x'.repeat(270)}`));
+    await h.send(privateText(TG.amina, 'q'));
+    const html = h.tg.messagesTo(TG.amina.id)[0]!.payload.text as string;
+    expect(html).not.toContain('blockquote');
+    expect(html).toContain('x'.repeat(270));
+  });
+
+  it('splits a long answer without a marker into its first paragraph and a quote', async () => {
     const h = await harness();
     h.model.script(text(`First paragraph.\n\n${'Second paragraph. '.repeat(80)}`));
     await h.send(privateText(TG.amina, 'q'));
-    expect(h.tg.textsTo(TG.amina.id)).toEqual(['First paragraph.']);
-    expect(buttons(h.tg.latestShown(TG.amina.id))).toEqual(['Details']);
+    const html = h.tg.messagesTo(TG.amina.id)[0]!.payload.text as string;
+    expect(html.startsWith('First paragraph.\n\n<blockquote expandable>Second paragraph.')).toBe(true);
+    expect(html.endsWith('</blockquote>')).toBe(true);
   });
 
-  it('sends a short marker answer whole in one message with no Details button and nothing stored', async () => {
+  it('closes and reopens the quote at every cut of a message past the limit, so each part is valid HTML', async () => {
     const h = await harness();
-    h.model.script(text('**Summary**\n---details---\n- one\n- two'));
+    const summary = Array.from({ length: 30 }, (_, i) => `Summary line ${i} with enough words to fill the room`).join('\n');
+    const details = Array.from({ length: 40 }, (_, i) => `- Detail ${String(i).padStart(2, '0')}: ${'padding '.repeat(10)}`).join('\n');
+    h.model.script(text(`${summary}\n---details---\n${details}`));
+
     await h.send(privateText(TG.amina, 'q'));
-    expect(h.tg.textsTo(TG.amina.id)).toEqual(['Summary\n\n• one\n• two']);
-    expect(buttons(h.tg.latestShown(TG.amina.id))).toEqual([]);
-    expect(h.app.details.size).toBe(0);
+
+    const parts = h.tg.messagesTo(TG.amina.id).map((message) => message.payload.text as string);
+    expect(parts.length).toBeGreaterThan(1);
+    for (const part of parts) {
+      expect(part.replace(/<[^>]*>/g, '').length).toBeLessThanOrEqual(4096);
+      expect(htmlProblem(part)).toBeNull();
+    }
+    // The quote spans at least two parts, each opened and closed on its own.
+    expect(parts.filter((part) => part.includes('<blockquote expandable>')).length).toBeGreaterThan(1);
+    expect(parts[0]!.startsWith('Summary line 0 with enough words to fill the room\nSummary line 1')).toBe(true);
+    expect(parts.slice(1).every((part) => part.startsWith('<blockquote expandable>') || !part.includes('<blockquote'))).toBe(true);
+    expect(parts.at(-1)!.endsWith('</blockquote>')).toBe(true);
+    expect(parts.join('')).toContain('Detail 00');
+    expect(parts.join('')).toContain('Detail 20');
+  });
+
+  it('keeps the full text in the plain resend when Telegram refuses the markup', async () => {
+    const h = await harness();
+    h.model.script(text(WITH_DETAILS));
+    h.tg.failNext('sendMessage', 400, "Bad Request: can't parse entities: bad");
+    await h.send(privateText(TG.amina, 'q'));
+    const sent = h.tg.messagesTo(TG.amina.id);
+    const plain = sent.map((message) => message.payload.text as string).join('\n');
+    expect(sent[0]!.payload.parse_mode).toBeUndefined();
+    expect(plain).toContain('4 people, 2 things open: catering and the poster.');
+    expect(plain).toContain('Note 00');
+    expect(plain).toContain('Note 23');
+    expect(plain).not.toContain('<blockquote');
   });
 
   it('keeps the full answer in the history for follow-up questions', async () => {
@@ -150,133 +152,30 @@ describe('summary and Details', () => {
     expect(lines.cutOff).toContain(sent[0]!.payload.text);
     expect(sent[0]!.payload.parse_mode).toBeUndefined();
   });
-
-  it('shows the toast of an expired entry after 24 hours and for an unknown id', async () => {
-    const h = await harness();
-    h.model.script(text(WITH_DETAILS));
-    await h.send(privateText(TG.amina, 'q'));
-    const summary = h.tg.latestShown(TG.amina.id);
-    h.now.value = new Date(h.now.value.getTime() + DETAILS_TTL_MS + HOUR);
-
-    await press(h, TG.amina, summary, 'Details');
-    await h.send(callback(TG.amina, TG.amina.id, 'dt:nosuchid', summary.messageId));
-
-    expect(h.tg.toasts).toEqual([toast.detailsExpired, toast.detailsExpired]);
-    expect(h.tg.messagesTo(TG.amina.id)).toHaveLength(1);
-  });
 });
 
-describe('who may open the details', () => {
-  async function inGroup(): Promise<{ h: Harness; summary: ShownMessage }> {
+describe('old Details and More buttons', () => {
+  it('answer a press as stale for an exec in private, an exec group, a member group, a member in private and a stranger, sending nothing', async () => {
     const h = await harness();
-    h.model.script(text(WITH_DETAILS));
-    await h.send(groupText(TG.amina, GROUP_ID, `${BOT_MENTION} who is on the team?`, { message_thread_id: 42, is_topic_message: true }));
-    return { h, summary: h.tg.latestShown(GROUP_ID) };
-  }
-
-  it('lets the asker and any other exec open them in a group, in the same topic', async () => {
-    const { h, summary } = await inGroup();
-    expect(summary.threadId).toBe(42);
-
-    await press(h, TG.bek, summary, 'Details', 42);
-
-    const sent = h.tg.messagesTo(GROUP_ID);
-    expect(sent).toHaveLength(2);
-    expect(sent[1]!.payload).toMatchObject({ text: DETAILS_HTML, message_thread_id: 42, reply_parameters: { message_id: summary.messageId } });
-  });
-
-  it('opens the details for another member of the group', async () => {
-    const h = await harness();
-    h.model.script(text(WITH_DETAILS));
-    await h.send(groupText(TG.member, MEMBERS, `${BOT_MENTION} who is on the team?`));
-    const summary = h.tg.latestShown(MEMBERS);
-    h.tg.setStatus(MEMBERS, TG.bek.id, 'member');
-    const other = TG.dilnoza;
-    h.tg.setStatus(MEMBERS, other.id, 'member');
-    // Dilnoza is an exec in the people list but not in the register; she is a plain member here.
-    await press(h, other, summary, 'Details');
-    expect(h.tg.toasts).toEqual([undefined]);
-    expect(h.tg.messagesTo(MEMBERS)).toHaveLength(2);
-    expect(buttons(h.tg.message(MEMBERS, summary.messageId))).toEqual([]);
-  });
-
-  it('answers a person without any access with nothing at all', async () => {
-    const { h, summary } = await inGroup();
-    await press(h, TG.stranger, summary, 'Details', 42);
-    expect(h.tg.toasts).toEqual([undefined]);
-    expect(h.tg.messagesTo(GROUP_ID)).toHaveLength(1);
-  });
-
-  it('lets the asking member open member details, and an exec too, and checks access at the press', async () => {
-    const h = await harness();
-    h.model.script(text(WITH_DETAILS), text(WITH_DETAILS));
+    h.model.repeat(text('ok'));
+    await h.send(privateText(TG.amina, 'q'));
+    await h.send(groupText(TG.amina, GROUP_ID, `${BOT_MENTION} q`));
     await h.send(groupText(TG.member, MEMBERS, `${BOT_MENTION} q`));
-    const first = h.tg.latestShown(MEMBERS);
-    await h.send(groupText(TG.member, MEMBERS, `${BOT_MENTION} again`));
-    const second = h.tg.latestShown(MEMBERS);
+    await h.send(privateText(TG.member, 'q'));
+    const presses = [
+      callback(TG.amina, TG.amina.id, 'dt:oldentry1', h.tg.latestShown(TG.amina.id).messageId),
+      callback(TG.amina, TG.amina.id, 'dm:oldentry1:1', h.tg.latestShown(TG.amina.id).messageId),
+      callback(TG.bek, GROUP_ID, 'dt:oldentry1', h.tg.latestShown(GROUP_ID).messageId),
+      callback(TG.member, MEMBERS, 'dt:oldentry1', h.tg.latestShown(MEMBERS).messageId),
+      callback(TG.member, TG.member.id, 'dm:oldentry1:2', h.tg.latestShown(TG.member.id).messageId),
+      callback(TG.stranger, TG.amina.id, 'dt:oldentry1', h.tg.latestShown(TG.amina.id).messageId),
+    ];
+    const shown = [TG.amina.id, GROUP_ID, MEMBERS, TG.member.id].map((id) => h.tg.messagesTo(id).length);
 
-    await press(h, TG.member, first, 'Details');
-    expect(h.tg.messagesTo(MEMBERS)).toHaveLength(3);
+    for (const press of presses) await h.send(press);
 
-    h.tg.setStatus(MEMBERS, TG.bek.id, 'member');
-    await press(h, TG.bek, second, 'Details');
-    expect(h.tg.messagesTo(MEMBERS)).toHaveLength(4);
-  });
-
-  it('sends nothing to a member who left the group before pressing', async () => {
-    const h = await harness();
-    const leaver = user(8002, 'Leaver');
-    h.tg.setStatus(MEMBERS, leaver.id, 'member');
-    h.model.script(text(WITH_DETAILS));
-    await h.send(groupText(leaver, MEMBERS, `${BOT_MENTION} q`));
-    const summary = h.tg.latestShown(MEMBERS);
-    h.tg.setStatus(MEMBERS, leaver.id, 'left');
-    h.now.value = new Date(h.now.value.getTime() + 2 * 60 * 1000);
-
-    await press(h, leaver, summary, 'Details');
-
-    expect(h.tg.toasts).toEqual([undefined]);
-    expect(h.tg.messagesTo(MEMBERS)).toHaveLength(1);
-  });
-
-  it('opens exec details for anyone in the exec group', async () => {
-    const { h, summary } = await inGroup();
-    h.tg.setStatus(GROUP_ID, TG.member.id, 'member');
-    await press(h, TG.member, summary, 'Details', 42);
-    expect(h.tg.toasts).toEqual([undefined]);
-    expect(h.tg.messagesTo(GROUP_ID)).toHaveLength(2);
-  });
-});
-
-describe('More', () => {
-  it('sends the next part as a reply with a More button until the last', async () => {
-    const h = await harness();
-    h.model.script(text(WITH_DETAILS));
-    await h.send(privateText(TG.amina, 'q'));
-    const summary = h.tg.latestShown(TG.amina.id);
-    // The caps keep real details under one message; a stored entry of three parts exercises the paging.
-    const [id, entry] = [...h.app.details.entries()][0]!;
-    entry.parts = ['<b>One</b>', 'Two', 'Three'];
-
-    await press(h, TG.amina, summary, 'Details');
-    const first = h.tg.latestShown(TG.amina.id);
-    expect(first.html).toBe('<b>One</b>');
-    expect(buttons(first)).toEqual(['More']);
-
-    await press(h, TG.amina, first, 'More');
-    const second = h.tg.latestShown(TG.amina.id);
-    expect(second.html).toBe('Two');
-    expect(buttons(second)).toEqual(['More']);
-    expect(buttons(h.tg.message(TG.amina.id, first.messageId))).toEqual([]);
-    expect(h.tg.messagesTo(TG.amina.id)[2]!.payload).toMatchObject({ reply_parameters: { message_id: first.messageId } });
-
-    await press(h, TG.amina, second, 'More');
-    const third = h.tg.latestShown(TG.amina.id);
-    expect(third.html).toBe('Three');
-    expect(buttons(third)).toEqual([]);
-
-    await h.send(callback(TG.amina, TG.amina.id, `dm:${id}:9`, third.messageId));
-    expect(h.tg.toasts.at(-1)).toBe(toast.stale);
+    expect(h.tg.toasts).toEqual(Array(6).fill(toast.stale));
+    expect([TG.amina.id, GROUP_ID, MEMBERS, TG.member.id].map((id) => h.tg.messagesTo(id).length)).toEqual(shown);
   });
 });
 
@@ -337,27 +236,18 @@ describe('markup Telegram refuses', () => {
     expect(sent[0]!.payload.parse_mode).toBeUndefined();
     expect(h.logs.some((entry) => entry.includes('answer_html_rejected'))).toBe(true);
   });
-
-  it('keeps the Details button on a plain resend', async () => {
-    const h = await harness();
-    h.model.script(text(WITH_DETAILS));
-    h.tg.failNext('sendMessage', 400, "Bad Request: can't parse entities: bad");
-    await h.send(privateText(TG.amina, 'q'));
-    expect(h.tg.latestShown(TG.amina.id).text).toBe('4 people, 2 things open: catering and the poster.');
-    expect(buttons(h.tg.latestShown(TG.amina.id))).toEqual(['Details']);
-  });
 });
 
 describe('long details', () => {
-  it('caps exec details at 3000 characters and member details at 800', async () => {
+  it('caps exec details at 3000 characters and member details at 1200', async () => {
     const h = await harness();
     const body = Array.from({ length: 300 }, (_, i) => `- line ${i}`).join('\n');
     h.model.script(text(`s\n---details---\n${body}`), text(`s\n---details---\n${body}`));
     await h.send(privateText(TG.amina, 'q'));
     await h.send(privateText(TG.member, 'q'));
-    const [exec, member] = [...h.app.details.entries()].map(([, entry]) => entry);
-    expect(exec!.parts.join('').length).toBeLessThanOrEqual(3100);
-    expect(member!.parts.join('').length).toBeLessThanOrEqual(900);
-    expect(exec!.parts.join('').endsWith('…')).toBe(true);
+    const quoted = (id: number): string => /<blockquote expandable>([\s\S]*)<\/blockquote>/.exec(h.tg.messagesTo(id)[0]!.payload.text as string)![1]!;
+    expect(quoted(TG.amina.id).length).toBeLessThanOrEqual(3100);
+    expect(quoted(TG.member.id).length).toBeLessThanOrEqual(1300);
+    expect(quoted(TG.amina.id).endsWith('…')).toBe(true);
   });
 });

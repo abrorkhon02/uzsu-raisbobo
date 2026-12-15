@@ -1,8 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { GrammyError } from 'grammy';
-import { capDetails, SourceCollector } from '../../src/format/answer';
+import { capDetails } from '../../src/format/answer';
 import { deliverAnswer, editHtmlMessage, sendHtmlPart } from '../../src/format/deliver';
-import { DetailsStore } from '../../src/format/detailsStore';
 import { htmlToPlain, toTelegramHtml } from '../../src/format/html';
 import { splitMessage } from '../../src/text';
 import { createLogger } from '../../src/logger';
@@ -33,7 +32,7 @@ describe('text that renders to nothing', () => {
     const sent: string[] = [];
     const api = { sendMessage: (_chat: number, text: string) => Promise.resolve({ message_id: sent.push(text) }) };
     await deliverAnswer(
-      { api: api as never, logger: createLogger('silent'), placement: { chatId: 5 }, allowed: () => Promise.resolve(true), tier: 'exec', askerId: 5, store: new DetailsStore(), now: () => 0 },
+      { api: api as never, logger: createLogger('silent'), placement: { chatId: 5 }, allowed: () => Promise.resolve(true), tier: 'exec' },
       '|---|---|',
       [],
     );
@@ -93,38 +92,6 @@ describe('the year on a card date', () => {
   });
 });
 
-describe('plain fallback chunks', () => {
-  const rejected = (): Error => Object.assign(Object.create(GrammyError.prototype) as Error, { error_code: 400, description: "Bad Request: can't parse entities: x" });
-  // A summary whose plain rendition (links become "title (url)") needs three messages.
-  const long = Array.from({ length: 6 }, (_, i) => `<a href="https://e.example/${'x'.repeat(1500)}">t${i}</a>`).join('\n');
-
-  it('reports every chunk id and resumes a failed part at the first unsent chunk', async () => {
-    const sent: string[] = [];
-    let failOn = 2;
-    const api = {
-      sendMessage: (_chat: number, text: string, other: { parse_mode?: string }) => {
-        if (other.parse_mode === 'HTML') return Promise.reject(rejected());
-        if (sent.length === failOn) return Promise.reject(new Error('network'));
-        sent.push(text);
-        return Promise.resolve({ message_id: 100 + sent.length });
-      },
-    };
-    const heard: Array<[number, number]> = [];
-    const progress = { done: 0, onChunk: (id: number, count: number) => { heard.push([id, count]); progress.done = count; } };
-    const logger = createLogger('silent');
-    await expect(sendHtmlPart(api as never, logger, 5, long, {}, undefined, progress)).rejects.toThrow('network');
-    expect(heard).toEqual([[101, 1], [102, 2]]);
-    const total = splitMessage(htmlToPlain(long)).length;
-    expect(total).toBeGreaterThan(2);
-
-    failOn = -1;
-    const lastId = await sendHtmlPart(api as never, logger, 5, long, {}, undefined, progress);
-    expect(heard.map(([id]) => id)).toEqual(Array.from({ length: total }, (_, i) => 101 + i));
-    expect(lastId).toBe(100 + total);
-    expect(sent).toEqual(splitMessage(htmlToPlain(long)));
-  });
-});
-
 describe('the plain card', () => {
   const payload: ActionPayload = {
     kind: 'add_comment',
@@ -145,28 +112,34 @@ describe('the plain card', () => {
 });
 
 describe('htmlToPlain quotes', () => {
-  it('prefixes every quoted line', () => {
+  it('prefixes every quoted line, expandable quotes included', () => {
     expect(htmlToPlain('<blockquote>a\nb</blockquote>')).toBe('> a\n> b');
+    expect(htmlToPlain('s\n\n<blockquote expandable><b>a</b>\nb</blockquote>')).toBe('s\n\n> a\n> b');
   });
 });
 
-describe('every page the knowledge tools returned', () => {
-  it('is kept on the member details entry, cited or not', async () => {
-    const api = { sendMessage: () => Promise.resolve({ message_id: 1 }) };
-    const store = new DetailsStore();
-    await deliverAnswer(
-      { api: api as never, logger: createLogger('silent'), placement: { chatId: 5 }, allowed: () => Promise.resolve(true), tier: 'member', askerId: 5, store, now: () => 0 },
-      `Summary\n---details---\n${'More detail line.\n'.repeat(80)}`,
-      [{ title: 'A', url: 'https://n.example/a', pageId: 'a' }],
-      ['a', 'b', 'c', 'd'],
-    );
-    expect([...store.entries()][0]![1].pageIds).toEqual(['a', 'b', 'c', 'd']);
-  });
+describe('plain fallback chunks', () => {
+  const rejected = (): Error => Object.assign(Object.create(GrammyError.prototype) as Error, { error_code: 400, description: "Bad Request: can't parse entities: x" });
+  // A summary whose plain rendition (links become "title (url)") needs three messages.
+  const long = Array.from({ length: 6 }, (_, i) => `<a href="https://e.example/${'x'.repeat(1500)}">t${i}</a>`).join('\n');
 
-  it('is collected by the source collector beyond the three sources', () => {
-    const collector = new SourceCollector();
-    for (const id of ['a', 'b', 'c', 'd']) collector.note('get_knowledge_page', JSON.stringify({ id, title: id, url: `https://n.example/${id}` }), { id });
-    expect(collector.sources()).toHaveLength(3);
-    expect(collector.pageIds()).toEqual(['a', 'b', 'c', 'd']);
+  it('reports every chunk id and stops before the next chunk once access is gone', async () => {
+    const sent: string[] = [];
+    const api = {
+      sendMessage: (_chat: number, text: string, other: { parse_mode?: string }) => {
+        if (other.parse_mode === 'HTML') return Promise.reject(rejected());
+        sent.push(text);
+        return Promise.resolve({ message_id: 100 + sent.length });
+      },
+    };
+    const heard: number[] = [];
+    const logger = createLogger('silent');
+    expect(splitMessage(htmlToPlain(long)).length).toBe(3);
+
+    let checks = 0;
+    const lastId = await sendHtmlPart(api as never, logger, 5, long, {}, undefined, { onSent: (id) => heard.push(id), allowed: () => Promise.resolve((checks += 1) < 2) });
+    expect(heard).toEqual([101, 102]);
+    expect(lastId).toBe(102);
+    expect(sent).toEqual(splitMessage(htmlToPlain(long)).slice(0, 2));
   });
 });

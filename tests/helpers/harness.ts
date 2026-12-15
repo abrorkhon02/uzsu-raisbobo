@@ -188,6 +188,8 @@ export interface HarnessOptions {
   linearClient?: LinearClient;
   /** Reuse a store as it is, as after a restart; otherwise a fresh, empty one. */
   store?: Store;
+  /** Random source of the model joke; always the first name by default. */
+  random?: () => number;
   /** Reuse the clock of an earlier harness. */
   clock?: { value: Date };
   /** Reuse the chat of an earlier harness, as after a restart. */
@@ -241,6 +243,7 @@ export async function createHarness(options: HarnessOptions = {}): Promise<Harne
     memberMonthlyBudgetUsd: options.memberMonthlyBudgetUsd ?? 30,
     ...(options.defaultModel ? { defaultModel: options.defaultModel } : {}),
     clock: () => now.value,
+    random: options.random ?? (() => 0),
     botInfo: BOT_INFO,
     sleep: (ms) => {
       sleeps.push(ms);

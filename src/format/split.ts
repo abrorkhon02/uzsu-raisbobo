@@ -47,7 +47,9 @@ export function splitHtml(html: string, limit = TELEGRAM_MAX_TEXT): string[] {
     for (; end < tokens.length; end += 1) {
       const token = tokens[end]!;
       const width = weight(token);
-      if (visible + width > limit) {
+      // A tag that opens exactly at the limit would be left open at the cut: it goes to the next part instead.
+      const opens = token.startsWith('<') && token.length > 1 && !token.startsWith('</');
+      if (visible + width > limit || (opens && visible >= limit)) {
         done = false;
         break;
       }

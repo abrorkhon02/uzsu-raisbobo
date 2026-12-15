@@ -123,6 +123,14 @@ export function toTelegramHtml(markdown: string): string {
   return html;
 }
 
+/**
+ * Telegram HTML folded into an expandable quote. Telegram does not nest
+ * quotes, so a quote already inside the text is flattened.
+ */
+export function expandableQuote(html: string): string {
+  return `<blockquote expandable>${html.replace(/<\/?blockquote(?: [^>]*)?>/g, '')}</blockquote>`;
+}
+
 /** The same text without markers, for a message Telegram refused as HTML. */
 export function toPlainText(markdown: string): string {
   return markdown
@@ -147,7 +155,7 @@ export const DETAILS_MARKER = '---details---';
 /** Visible text of a piece of our own HTML, links kept as "title (url)"; for the plain fallback. */
 export function htmlToPlain(html: string): string {
   return html
-    .replace(/<blockquote>(.*?)<\/blockquote>/gs, (_whole, quoted: string) => quoted.split('\n').map((line) => `> ${line}`).join('\n'))
+    .replace(/<blockquote(?: expandable)?>(.*?)<\/blockquote>/gs, (_whole, quoted: string) => quoted.split('\n').map((line) => `> ${line}`).join('\n'))
     .replace(/<a href="([^"]*)">(.*?)<\/a>/gs, (_whole, url: string, title: string) => `${title} (${url})`)
     .replace(/<[^>]*>/g, '')
     .replace(/&lt;/g, '<')

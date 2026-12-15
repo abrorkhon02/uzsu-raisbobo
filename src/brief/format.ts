@@ -21,7 +21,7 @@ type Block = string[] | null;
 /**
  * The brief as Telegram HTML: one line per service with data, label and
  * counts together, and the services with nothing to say folded into one
- * closing line. The team lists are held back as details. Every value from
+ * closing line. The team lists go in an expandable quote under the summary. Every value from
  * outside goes through escapeHtml.
  */
 export function formatBrief(data: BriefData, now: Date, pick: Pick): BriefMessage {

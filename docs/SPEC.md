@@ -48,7 +48,7 @@ the single owner of:
   topic (greater than 1) that gets a copy of each new application alert.
 - `owner`: the Telegram id that may run `/access`; must be an exec.
 - `members`: `{ dailyRequests, maxAnswerTokens }`, defaults 50 (1 to 50) and
-  400 (100 to 400).
+  600 (100 to 600).
 
 Startup validates the file with zod like the other config files. An invalid
 register stops the start with a message that names the field and the rule,
@@ -214,7 +214,7 @@ Answers and Sources, option A). Code: `src/format/`.
 - Parsing: split at the first marker line. Without a marker, an answer of at most
   three lines and 600 characters is short (no details); a longer one gives its
   first paragraph (three lines at most) as the summary and the rest as details.
-  Details are cut at a line boundary with `…` at 3000 characters (exec) or 800
+  Details are cut at a line boundary with `…` at 3000 characters (exec) or 1200
   (member).
 - Sources: the pages the knowledge tools returned during the answer. Pages opened
   with `get_knowledge_page` win; with none, the top `search_knowledge` hits; at most
@@ -222,18 +222,11 @@ Answers and Sources, option A). Code: `src/format/`.
   `📄 <a>Title</a> · 📄 <a>Title</a>`, shown even when the model linked the same
   page inline. A member only ever gets what the member-scoped tools returned, so
   no link outside the published pages appears.
-- Details: the summary carries a `Details` button when there are details. They are
-  held in memory under a random id (chat, topic, summary message, asker, tier,
-  parts) for 24 hours, at most 500 entries, oldest dropped; a restart forgets them.
-  Callback data `dt:<id>` and `dm:<id>:<n>`. At the press: anyone who can press
-  the button may open them (in a group, anyone in that chat at the press; a person
-  no longer in it gets an empty answer); an unknown or expired id
-  gets "These details expired, ask again." Access is checked at the press, so a
-  member who left gets nothing. The details go out as a reply to the summary in the
-  same topic and the button leaves the summary (other buttons stay). A part past
-  the first carries `More`, which sends the next part as a reply and leaves the
-  part it was pressed on. Answers sent in a group are recorded for the door like
-  any other answer.
+- Details: they go out in the same message as the summary, after the sources line,
+  inside an expandable quote (`<blockquote expandable>`), so nothing is held in
+  memory and no button is needed. A message past Telegram's limit is split and the
+  quote is closed and reopened at each cut. Old `Details` and `More` buttons
+  (`dt:` and `dm:` data) on earlier messages answer every press with the stale toast.
 - Telegram refusing the markup (400 "can't parse entities") sends that part once as
   plain text, logging `answer_html_rejected`. The history keeps the model's full
   text, marker included, so follow-up questions have the whole answer.
@@ -252,7 +245,7 @@ Answers and Sources, option A). Code: `src/format/`.
 - At most 6 tool rounds per user message; past that, one fixed line.
 - Member calls (the member tier): always `claude-haiku-5-5` at effort `low`,
   never the strong model. `max_tokens` is the register's `maxAnswerTokens`
-  (default 400, at most 400). At most 2 tool rounds, so up to 3 model calls for
+  (default 600, at most 600). At most 2 tool rounds, so up to 3 model calls for
   one counted request. The member fact sheet is `config/knowledge.members.md`; it is read only
   with the access register (the member tier needs it), so without the register
   an invalid or oversized sheet does not stop the start. A daily cap per Telegram id (`dailyRequests`, default 50) is taken
@@ -563,8 +556,8 @@ issues in both countries, Linear shows one line per country (`Linear DE`, `Linea
 and one link button per country. Details groups items by country, then Overdue and
 Stuck. Each mailbox line carries its label when the recipient has more than one mailbox. A section that fails as a whole says
 `could not be read`; a quiet GitHub or Health says `all quiet`; GitHub without
-configuration is omitted. The summary carries a `Details` button (full team lists
-as bold group headings with linked identifiers, held in the details store) and an
+configuration is omitted. The full team lists (bold group headings with linked identifiers) follow the
+summary in an expandable quote, with an
 `Open Linear` URL button when an issue was read. Split with `splitHtml`. Logs carry `brief_sent` with counts, or `brief_failed`
 with the error class.
 
