@@ -40,7 +40,7 @@ export interface NewTaskSummary {
   noDepartment: number;
   /** People left out because they paused their reminders. */
   paused: number;
-  /** People left out because the access register does not pass them as an exec in the reminders group, or the lookup failed. */
+  /** People left out because the access register denies them as an exec in the reminders group; a failed lookup counts under failures. */
   withheld: number;
   /** Private pings sent after a group post. */
   pinged: number;

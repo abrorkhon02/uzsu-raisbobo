@@ -1,10 +1,12 @@
 import { afterAll, describe, expect, it } from 'vitest';
+import type { AccessStatus } from '../../../src/access';
 import type { AccessRegister } from '../../../src/accessRegister';
 import { text } from '../../helpers/fakeModel';
 import {
   createHarness,
   groupText,
   GROUP,
+  jobStatus,
   LINEAR_IDS,
   makeIssue,
   PEOPLE_CONFIG,
@@ -17,6 +19,7 @@ import {
 } from '../../helpers/reminderHarness';
 import { callback, privateText, type ShownMessage } from '../../helpers/telegram';
 import { parsePeople } from '../../../src/people';
+import { RETRY_DELAY_MS, runKey } from '../../../src/reminders/reminders';
 import { loadRoster } from '../../../src/reminders/roster';
 
 afterAll(async () => {
@@ -251,7 +254,7 @@ describe('scheduled reminders and new-task notices with the register (invariant 
     expect(await h.store.findPersonByEmail('dilnoza@example.org')).toBeNull();
   });
 
-  it('skip an exec whose membership lookup fails for this run: no Linear read, no post, no ping', async () => {
+  it('skip an exec whose membership lookup fails for this run and count it as a failure, not as withheld: no Linear read, no post, no ping', async () => {
     const h = await registered();
     assign(h, { id: 'a1', identifier: 'OPS-1', title: 'Book the hall', dueDate: TODAY }, LINEAR_IDS.amina);
     failLookups(h);
@@ -259,9 +262,28 @@ describe('scheduled reminders and new-task notices with the register (invariant 
 
     const summary = await h.app.reminders.run();
 
-    expect(summary).toMatchObject({ people: 0, withheld: 3, sent: 0, pinged: 0, failures: 0 });
+    // Amina and Bek are execs whose lookups fail; Dilnoza is no exec and is denied without a lookup.
+    expect(summary).toMatchObject({ people: 0, withheld: 1, sent: 0, pinged: 0, failures: 2 });
     expect(h.linear.calls).toEqual([]);
     expect(nothingSent(h)).toEqual([]);
+  });
+
+  it('leave the day\'s run failed when a lookup fails, and send on a later tick once lookups work again', async () => {
+    const h = await registered();
+    assign(h, { id: 'a1', identifier: 'OPS-1', title: 'Book the hall', dueDate: TODAY }, LINEAR_IDS.amina);
+    failLookups(h);
+    h.tg.reset();
+
+    expect(await h.app.reminders.runIfDue()).toMatchObject({ sent: 0, failures: 2 });
+    expect(await jobStatus(h, runKey(TODAY))).toBe('failed');
+    expect(nothingSent(h)).toEqual([]);
+
+    h.tg.onCall = null;
+    h.now.value = new Date(h.now.value.getTime() + RETRY_DELAY_MS);
+
+    expect(await h.app.reminders.runIfDue()).toMatchObject({ sent: 1, withheld: 1, failures: 0 });
+    expect(await jobStatus(h, runKey(TODAY))).toBe('finished');
+    expect(h.tg.textsIn(GROUP.chatId, GROUP.opsTopic)).toHaveLength(1);
   });
 
   it('use the reminders group itself: an exec of another exec group is not posted in a group the register does not mark exec', async () => {
@@ -289,7 +311,8 @@ describe('scheduled reminders and new-task notices with the register (invariant 
   it('count an exec check that throws as a failure and leave the person out, so the run is tried again', async () => {
     const h = await registered();
     const people = parsePeople(JSON.stringify(PEOPLE_CONFIG));
-    const execGate = (userId: number) => (userId === TG.amina.id ? Promise.reject(new Error('register down')) : Promise.resolve(userId === TG.bek.id));
+    const execGate = (userId: number): Promise<AccessStatus> =>
+      userId === TG.amina.id ? Promise.reject(new Error('register down')) : Promise.resolve(userId === TG.bek.id ? 'allowed' : 'denied');
 
     const roster = await loadRoster({ store: h.store, people, logger: h.logger, gate: { execGate, chatId: GROUP.chatId } });
 
@@ -297,6 +320,24 @@ describe('scheduled reminders and new-task notices with the register (invariant 
     expect(roster).toMatchObject({ failures: 1, withheld: 1 });
     expect(h.logs.join('')).toContain('roster_person_failed');
     expect(await h.store.findPersonByEmail('amina.karimova@example.org')).toBeNull();
+  });
+
+  it('count a failed lookup as a failure and a denial as withheld, and create stored state for neither', async () => {
+    const h = await registered();
+    const people = parsePeople(JSON.stringify(PEOPLE_CONFIG));
+    const statuses = new Map<number, AccessStatus>([
+      [TG.amina.id, 'unknown'],
+      [TG.bek.id, 'allowed'],
+      [TG.dilnoza.id, 'denied'],
+    ]);
+    const execGate = (userId: number): Promise<AccessStatus> => Promise.resolve(statuses.get(userId) ?? 'denied');
+
+    const roster = await loadRoster({ store: h.store, people, logger: h.logger, gate: { execGate, chatId: GROUP.chatId } });
+
+    expect(roster.members.map((m) => m.entry.telegramId)).toEqual([TG.bek.id]);
+    expect(roster).toMatchObject({ failures: 1, withheld: 1 });
+    expect(await h.store.findPersonByEmail('amina.karimova@example.org')).toBeNull();
+    expect(await h.store.findPersonByEmail('dilnoza@example.org')).toBeNull();
   });
 
   it('announce new tasks only for execs: a non-exec is neither read nor seeded nor announced, a failed lookup skips the exec', async () => {
@@ -324,7 +365,7 @@ describe('scheduled reminders and new-task notices with the register (invariant 
 
     const failed = await h.app.newTasks.run();
 
-    expect(failed).toMatchObject({ people: 0, withheld: 3, announced: 0, pinged: 0, failures: 0 });
+    expect(failed).toMatchObject({ people: 0, withheld: 1, announced: 0, pinged: 0, failures: 2 });
     expect(h.linear.calls).toEqual([]);
     expect(nothingSent(h)).toEqual([]);
   });

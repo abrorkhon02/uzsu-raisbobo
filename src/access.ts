@@ -96,10 +96,24 @@ export class Access {
     return this.allowedPerson(userId);
   }
 
-  /** The same exec rule, with a failed lookup told apart from a refusal. */
-  async status(userId: number): Promise<AccessStatus> {
+  /**
+   * The same exec rule, with a failed lookup told apart from a refusal. With
+   * `fresh`, every membership is asked of Telegram again, past the cached
+   * answers, and the new answers replace them in the cache.
+   */
+  async status(userId: number, options: { fresh?: boolean } = {}): Promise<AccessStatus> {
     if (!this.execPerson(userId)) return 'denied';
-    return this.membershipStatus(this.execGroups, userId);
+    return this.membershipStatus(this.execGroups, userId, options.fresh === true);
+  }
+
+  /**
+   * The exec rule in one chat, as `execIn`, with its three outcomes: `denied`
+   * in a members group or a chat the register does not know, otherwise the
+   * answer of `status`, where `unknown` is a failed lookup.
+   */
+  async execStatusIn(userId: number, chatId: number): Promise<AccessStatus> {
+    if (chatId <= 0 && this.group(chatId)?.kind !== 'exec') return 'denied';
+    return this.status(userId);
   }
 
   /**
@@ -121,21 +135,21 @@ export class Access {
   }
 
   /** Allowed when any group says member; unknown when none does and a lookup failed. */
-  private async membershipStatus(groups: readonly AccessGroup[], userId: number): Promise<AccessStatus> {
+  private async membershipStatus(groups: readonly AccessGroup[], userId: number, fresh = false): Promise<AccessStatus> {
     let failed = false;
     for (const group of groups) {
-      const answer = await this.memberOf(group.chatId, userId);
+      const answer = await this.memberOf(group.chatId, userId, fresh);
       if (answer === 'allowed') return 'allowed';
       if (answer === 'unknown') failed = true;
     }
     return failed ? 'unknown' : 'denied';
   }
 
-  private async memberOf(chatId: number, userId: number): Promise<AccessStatus> {
+  private async memberOf(chatId: number, userId: number, fresh: boolean): Promise<AccessStatus> {
     const key = `${chatId}:${userId}`;
     const now = this.options.clock().getTime();
     const cached = this.cache.get(key);
-    if (cached && cached.until > now) return cached.member ? 'allowed' : 'denied';
+    if (!fresh && cached && cached.until > now) return cached.member ? 'allowed' : 'denied';
     let member: boolean;
     try {
       const answer = await this.options.api.getChatMember(chatId, userId);

@@ -51,7 +51,7 @@ export interface RunSummary {
   noDepartment: number;
   /** People left out because they paused their reminders. */
   paused: number;
-  /** People left out because the access register does not pass them as an exec in the reminders group, or the lookup failed. */
+  /** People left out because the access register denies them as an exec in the reminders group; a failed lookup counts under failures. */
   withheld: number;
   /** Private pings sent after a group post. */
   pinged: number;
@@ -60,7 +60,7 @@ export interface RunSummary {
   sent: number;
   /** Eligible reminders that were already sent or claimed. */
   duplicates: number;
-  /** People whose issues could not be read, and reminders that could not be delivered but may be tried again. */
+  /** People whose exec lookup failed or whose issues could not be read, and reminders that could not be delivered but may be tried again. */
   failures: number;
 }
 

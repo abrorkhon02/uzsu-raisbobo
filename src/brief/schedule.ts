@@ -30,10 +30,12 @@ export interface BriefTickOptions {
   /**
    * The exec rule, checked after each claim and again just before the send,
    * since building the brief takes long enough for a removal to land in
-   * between. Anything other than `allowed` fails the claim, so the next tick
-   * asks again. Absent without the register.
+   * between. The check before the send is `fresh`: it asks Telegram again
+   * instead of trusting a cached membership answer. Anything other than
+   * `allowed` fails the claim, so the next tick asks again. Absent without
+   * the register.
    */
-  allowed?: (recipientId: number) => Promise<AccessStatus>;
+  allowed?: (recipientId: number, options: { fresh: boolean }) => Promise<AccessStatus>;
 }
 
 /**
@@ -42,11 +44,14 @@ export interface BriefTickOptions {
  * the register's brief list stands alone.
  */
 export function createBriefTick(
-  options: Omit<BriefTickOptions, 'allowed'> & { register: { on: boolean }; access: { status: (userId: number) => Promise<AccessStatus> } },
+  options: Omit<BriefTickOptions, 'allowed'> & {
+    register: { on: boolean };
+    access: { status: (userId: number, options: { fresh: boolean }) => Promise<AccessStatus> };
+  },
 ): () => Promise<boolean> {
   const { register, access, ...tick } = options;
   // Brief recipients read in a private chat, so the exec rule applies as is.
-  const gate = register.on ? { allowed: (recipientId: number) => access.status(recipientId) } : {};
+  const gate = register.on ? { allowed: (recipientId: number, check: { fresh: boolean }) => access.status(recipientId, check) } : {};
   return () => runBriefTick({ ...tick, ...gate });
 }
 
@@ -94,9 +99,9 @@ async function sendOne(options: BriefTickOptions, key: string, recipientId: numb
   }
   let sent = false;
   try {
-    if (await withheld(options, key, recipientId)) return false;
+    if (await withheld(options, key, recipientId, false)) return false;
     const result = await options.build(recipientId);
-    if (await withheld(options, key, recipientId)) return false;
+    if (await withheld(options, key, recipientId, true)) return false;
     await options.send(recipientId, result.text);
     sent = true;
     await options.store.finishJobRun(key, now);
@@ -117,10 +122,10 @@ async function sendOne(options: BriefTickOptions, key: string, recipientId: numb
   }
 }
 
-/** True, with the claim failed, when the exec rule does not allow the recipient right now. */
-async function withheld(options: BriefTickOptions, key: string, recipientId: number): Promise<boolean> {
+/** True, with the claim failed, when the exec rule does not allow the recipient right now; `fresh` bypasses cached membership answers. */
+async function withheld(options: BriefTickOptions, key: string, recipientId: number, fresh: boolean): Promise<boolean> {
   if (options.allowed === undefined) return false;
-  const status = await options.allowed(recipientId);
+  const status = await options.allowed(recipientId, { fresh });
   if (status === 'allowed') return false;
   await options.store.failJobRun(key);
   options.logger.info({ event: 'brief_withheld', status }, 'morning brief withheld: recipient not allowed');

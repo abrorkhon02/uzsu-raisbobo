@@ -65,7 +65,7 @@ export function actionsComposer(options: ActionOptions): Composer<BotContext> {
   if (execGate) {
     composer.callbackQuery(REMINDER_BUTTON, async (ctx, next) => {
       const chatId = ctx.callbackQuery.message?.chat.id;
-      if (chatId !== undefined && (await execGate(ctx.from.id, chatId))) return next();
+      if (chatId !== undefined && (await execGate(ctx.from.id, chatId)) === 'allowed') return next();
       await ctx.answerCallbackQuery();
     });
   }

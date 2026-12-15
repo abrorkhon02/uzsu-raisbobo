@@ -35,8 +35,11 @@ export interface RemindersDeps extends RemindersOptions {
   api: Api;
   /**
    * The exec rule of the access register; present only with config/access.json.
-   * It then gates the commands, the buttons and the private pings; the group
-   * posts stay as they are.
+   * It then gates the commands, the buttons, the private pings and the rosters
+   * of the daily reminder run and the new-task notices, so nobody it does not
+   * allow in the reminders group is read or posted. On the rosters a denial
+   * counts as withheld and a failed lookup as a failure, so the day's reminder
+   * run is tried again.
    */
   execGate?: ExecGate;
 }

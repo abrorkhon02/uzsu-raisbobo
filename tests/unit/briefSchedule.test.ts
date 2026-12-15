@@ -1,9 +1,12 @@
 import { Writable } from 'node:stream';
+import type { Api } from 'grammy';
 import { describe, expect, it } from 'vitest';
-import type { AccessStatus } from '../../src/access';
+import { Access, type AccessStatus } from '../../src/access';
+import { fallbackRegister } from '../../src/accessRegister';
 import { createBriefTick, runBriefTick } from '../../src/brief/schedule';
 import type { BriefResult } from '../../src/brief/types';
 import { createLogger } from '../../src/logger';
+import { parsePeople } from '../../src/people';
 import { MemoryStore } from '../helpers/memoryStore';
 
 const logger = createLogger('silent');
@@ -273,6 +276,41 @@ describe('the brief job as main.ts schedules it', () => {
 
     expect(await tick()).toBe(true);
     expect(sent).toEqual([7001]);
+  });
+
+  it('with the register, asks Telegram afresh before the send: a recipient who left during the build gets nothing, though the cached answer said member', async () => {
+    const people = parsePeople(JSON.stringify([{ name: 'Amina', telegramId: 7001, linearEmail: 'amina@uzsu.example' }]));
+    const answers = ['member', 'left'];
+    const lookups: number[] = [];
+    const api = {
+      getChatMember: (_chatId: number, userId: number) => {
+        lookups.push(userId);
+        return Promise.resolve({ status: answers.shift() ?? 'left' });
+      },
+    } as unknown as Api;
+    const clock = () => new Date('2026-11-08T07:00:00.000Z');
+    const access = new Access({ api, people, register: { ...fallbackRegister({ people, groupChatId: -1001234567890 }), on: true }, clock, logger });
+    const store = new MemoryStore();
+    const sent: number[] = [];
+    const tick = createBriefTick({
+      store,
+      clock,
+      logger,
+      hour: 8,
+      recipients: [7001],
+      build: () => Promise.resolve(RESULT),
+      send: (recipientId) => {
+        sent.push(recipientId);
+        return Promise.resolve();
+      },
+      register: { on: true },
+      access,
+    });
+
+    expect(await tick()).toBe(false);
+    expect(lookups).toEqual([7001, 7001]);
+    expect(sent).toEqual([]);
+    expect(store.jobRuns.get('brief:2026-11-08:7001')?.status).toBe('failed');
   });
 
   it('without the register, sends to the brief list without asking the exec rule', async () => {

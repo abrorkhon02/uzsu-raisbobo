@@ -1,14 +1,18 @@
 import type { Context } from 'grammy';
+import type { AccessStatus } from '../access';
 import type { People, Person } from '../people';
 import type { Store } from '../store/types';
 import type { PersonRecord } from './types';
 
 /**
- * The exec rule of the access register in one chat: true only for an exec
- * in a private chat or an exec group, false on a failed lookup. Present only
- * while config/access.json exists; without it the people.json rules stand.
+ * The exec rule of the access register in one chat, with three outcomes:
+ * `allowed` only for an exec in a private chat or an exec group, `denied` for
+ * anyone else, and `unknown` when a membership lookup failed. Interactive
+ * callers treat anything but `allowed` as no access; the scheduled rosters
+ * count `unknown` as a failure so the run is tried again. Present only while
+ * config/access.json exists; without it the people.json rules stand.
  */
-export type ExecGate = (userId: number, chatId: number) => Promise<boolean>;
+export type ExecGate = (userId: number, chatId: number) => Promise<AccessStatus>;
 
 /** A person of config/people.json with their stored reminder state. */
 export interface Member {

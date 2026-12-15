@@ -1,4 +1,5 @@
 import { InlineKeyboard, type Api } from 'grammy';
+import type { AccessStatus } from '../access';
 import { logError, type Logger } from '../logger';
 import type { Person } from '../people';
 import type { Store } from '../store/types';
@@ -47,7 +48,7 @@ export async function pingPrivately(
   about: { kind: 'reminder' | 'new task'; departmentName: string; issue: IssueSnapshot },
   where: { chatId: number; topicId: number; messageId: number },
 ): Promise<PingOutcome> {
-  if (deps.execGate && !(await deps.execGate(entry.telegramId, entry.telegramId).catch(() => false))) return 'withheld';
+  if (deps.execGate && (await deps.execGate(entry.telegramId, entry.telegramId).catch((): AccessStatus => 'unknown')) !== 'allowed') return 'withheld';
   try {
     const url = groupMessageUrl(where.chatId, where.topicId, where.messageId);
     const sent = await deps.api.sendMessage(entry.telegramId, pingText(about.kind, about.departmentName, about.issue), {

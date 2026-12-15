@@ -81,6 +81,6 @@ export function privateComposer(options: PrivateOptions): Composer<BotContext> {
   gated
     .chatType('private')
     .command(PRIVATE_COMMANDS)
-    .filter((ctx) => execGate(ctx.from.id, ctx.chat.id), composer);
+    .filter(async (ctx) => (await execGate(ctx.from.id, ctx.chat.id)) === 'allowed', composer);
   return gated;
 }

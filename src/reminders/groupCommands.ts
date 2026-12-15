@@ -70,7 +70,7 @@ export function groupCommands(options: GroupCommandOptions): Composer<BotContext
   function command(name: string, act: (ctx: BotContext, member: Member) => Promise<void>): void {
     group.command(name, async (ctx) => {
       await removeCommand(ctx);
-      if (execGate && !(ctx.from && (await execGate(ctx.from.id, config.chatId)))) return;
+      if (execGate && !(ctx.from && (await execGate(ctx.from.id, config.chatId)) === 'allowed')) return;
       const connected = await members.connect(ctx);
       if (!connected.ok) {
         // A stranger is ignored without any answer.

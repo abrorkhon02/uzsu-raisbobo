@@ -109,10 +109,12 @@ private chat, work only for an exec, and a non-exec private message goes on to
 the question path. The scheduled runs read nobody who is not an exec in the
 reminders chat: the roster of the daily reminder run and of the new-task
 notices keeps only people the exec rule passes in the reminders group right now,
-checked before any Linear read and before any stored state is created. A person
-the rule refuses, or whose lookup fails, is left out of that run only and is
-counted as `withheld` in the run summary (a failed lookup also counts as a
-failure). The private pings that follow a group post and a new-task
+checked before any Linear read and before any stored state is created. The
+rule answers allowed, denied or lookup failed. A person it denies is left out
+of that run only and counted as `withheld` in the run summary. A person whose
+lookup fails is left out of that run too and counted as a failure, so the
+day's reminder run is marked failed and tried again (the new-task notices
+check again at the next poll). The private pings that follow a group post and a new-task
 notice are withheld when the person is not an exec right now or when the
 lookup fails.
 
@@ -481,7 +483,9 @@ sends nothing, and the next tick asks again). Otherwise, for each recipient an
 absent `brief:<date>:<telegram id>` claim is inserted as `running`, the
 recipient is checked with the exec rule (with the register on) before the
 brief is built and again just before it is sent, because building takes long
-enough for a removal to land in between; then the brief is sent. A recipient the
+enough for a removal to land in between; the check before the send asks
+Telegram afresh instead of trusting the one-minute membership cache. Then the
+brief is sent. A recipient the
 rule does not allow at either check, or a failed check, marks the claim `failed`, so the next tick asks again; a failure before
 or during the send marks the claim `failed` too, so a later tick the same day
 retries it; a restart after the hour fills a brief that was missed. Once the send has
