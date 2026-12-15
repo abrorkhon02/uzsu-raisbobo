@@ -3,7 +3,7 @@ import type { GitHubClient } from '../github/types';
 import type { HealthChecker, HealthLine } from '../health/checks';
 import type { LinearClient, LinearIssue } from '../linear/types';
 import { singleLine, truncate } from '../text';
-import type { BriefGitHubSection, BriefIssueLine, BriefLinearSection, BriefRepo, BriefTeamGroup } from './types';
+import type { BriefCountry, BriefCountrySummary, BriefGitHubSection, BriefIssueLine, BriefLinearSection, BriefRepo, BriefTeamGroup } from './types';
 
 /** The most issues one brief reads. */
 export const BRIEF_ISSUE_LIMIT = 250;
@@ -42,15 +42,61 @@ export function collectLinear(issues: readonly LinearIssue[], today: IsoDate, no
   overdue.sort((a, b) => compareText(a.dueDate ?? '', b.dueDate ?? '') || compareText(a.identifier, b.identifier));
   dueToday.sort((a, b) => compareText(a.identifier, b.identifier));
   stuck.sort((a, b) => compareText(a.updatedAt, b.updatedAt) || compareText(a.identifier, b.identifier));
+  const countries = summarizeCountries(issues, overdue, dueToday, stuck);
+  // One rule for the summary lines and the details: countries only when the split holds.
+  const split = countries.length > 1;
   return {
-    overdue: groupByTeam(overdue, (issue) => issueLine(issue, daysBetween(issue.dueDate ?? today, today))),
+    overdue: groupByTeam(overdue, split, (issue) => issueLine(issue, daysBetween(issue.dueDate ?? today, today))),
     overdueCount: overdue.length,
-    dueToday: groupByTeam(dueToday, (issue) => issueLine(issue)),
+    dueToday: groupByTeam(dueToday, split, (issue) => issueLine(issue)),
     dueTodayCount: dueToday.length,
-    stuck: groupByTeam(stuck, (issue) => issueLine(issue)),
+    stuck: groupByTeam(stuck, split, (issue) => issueLine(issue)),
     stuckCount: stuck.length,
-    url: workspaceUrl((overdue[0] ?? dueToday[0] ?? stuck[0] ?? issues[0])?.url),
+    url: firstWorkspaceUrl([...overdue, ...dueToday, ...stuck, ...issues]),
+    countries,
   };
+}
+
+const COUNTRY_LABEL = /^(DE|UK)_/i;
+
+/** The country of an issue from its workspace label, the prefix of the merged id (DE_IT:..., UK_EXEC:...). */
+export function issueCountry(issue: LinearIssue): BriefCountry | null {
+  const at = issue.id.indexOf(':');
+  if (at <= 0) return null;
+  const match = COUNTRY_LABEL.exec(issue.id.slice(0, at));
+  return match ? (match[1]!.toUpperCase() as BriefCountry) : null;
+}
+
+/** Per-country counts, or an empty list unless every open issue has a known country and both countries appear. */
+function summarizeCountries(
+  open: readonly LinearIssue[],
+  overdue: readonly LinearIssue[],
+  dueToday: readonly LinearIssue[],
+  stuck: readonly LinearIssue[],
+): BriefCountrySummary[] {
+  const countries: BriefCountry[] = ['DE', 'UK'];
+  if (open.some((issue) => issueCountry(issue) === null)) return [];
+  if (!countries.every((country) => open.some((issue) => issueCountry(issue) === country))) return [];
+  return countries.map((country) => {
+    const mine = (list: readonly LinearIssue[]): LinearIssue[] => list.filter((issue) => issueCountry(issue) === country);
+    const [late, today, idle] = [mine(overdue), mine(dueToday), mine(stuck)];
+    return {
+      country,
+      overdueCount: late.length,
+      dueTodayCount: today.length,
+      stuckCount: idle.length,
+      url: firstWorkspaceUrl([...late, ...today, ...idle, ...mine(open)]),
+    };
+  });
+}
+
+/** The first valid https workspace page among the issues' links, in the given order. */
+function firstWorkspaceUrl(issues: readonly LinearIssue[]): string | null {
+  for (const issue of issues) {
+    const url = workspaceUrl(issue.url);
+    if (url !== null) return url;
+  }
+  return null;
 }
 
 /** The workspace page of an issue's link (https://linear.app/<workspace>); null when it is not an https link. */
@@ -108,19 +154,19 @@ export async function readHealth(checker: HealthChecker, now: Date): Promise<Hea
   }
 }
 
-/** Sorts the issues by team name and caps each team at 8 lines. */
-function groupByTeam(issues: readonly LinearIssue[], toLine: (issue: LinearIssue) => BriefIssueLine): BriefTeamGroup[] {
+/** Groups the issues by team (the workspace-prefixed team id), sorts the teams by name and caps each at 8 lines. */
+function groupByTeam(issues: readonly LinearIssue[], split: boolean, toLine: (issue: LinearIssue) => BriefIssueLine): BriefTeamGroup[] {
   const byTeam = new Map<string, LinearIssue[]>();
   for (const issue of issues) {
-    const list = byTeam.get(issue.team.name);
+    const list = byTeam.get(issue.team.id);
     if (list) list.push(issue);
-    else byTeam.set(issue.team.name, [issue]);
+    else byTeam.set(issue.team.id, [issue]);
   }
   return [...byTeam.entries()]
-    .sort(([a], [b]) => compareText(a, b))
-    .map(([team, list]) => {
+    .sort(([idA, a], [idB, b]) => compareText(a[0]!.team.name, b[0]!.team.name) || compareText(idA, idB))
+    .map(([, list]) => {
       const shown = list.slice(0, MAX_LINES_PER_TEAM);
-      return { team, lines: shown.map(toLine), more: Math.max(0, list.length - shown.length) };
+      return { country: split ? issueCountry(list[0]!) : null, lines: shown.map(toLine), more: Math.max(0, list.length - shown.length) };
     });
 }
 

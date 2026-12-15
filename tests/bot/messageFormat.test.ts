@@ -14,8 +14,8 @@ afterAll(async () => {
 
 const COUNTS = { overdue: 1, dueToday: 0, stuck: 0, pulls: 0, failingCi: 0, healthDown: 0 };
 const BUSY: BriefMessage = {
-  summary: '<b>Morning, Tue 15 Dec.</b> Hello.\n\n<b>Linear</b>\n<b>⚠️ Overdue · 1</b>',
-  details: '<b>⚠️ Overdue · 1</b>\n<b>Germany</b>\n• <a href="https://linear.app/uzsu/issue/DEOP-151">DEOP-151</a> Catering quote · Odil · 2 d',
+  summary: '<b>Morning, Tue 15 Dec.</b> Hello.\n\n<b>Linear</b> ⚠️ 1 overdue',
+  details: '<i>Overdue</i>\n• <a href="https://linear.app/uzsu/issue/DEOP-151">DEOP-151</a> Catering quote · Odil · 2 d',
   linearUrl: 'https://linear.app/uzsu',
 };
 const providerOf = (message: BriefMessage): BriefProvider => ({ build: () => Promise.resolve({ message, counts: COUNTS }) });
@@ -61,6 +61,43 @@ describe('the brief message', () => {
     expect(bare.tg.latestShown(TG.amina.id).buttons).toEqual([]);
   });
 
+  it('gives Details its own row and one link button per country when both countries have Linear data', async () => {
+    const both: BriefMessage = {
+      ...BUSY,
+      linearLinks: [
+        { label: 'Linear DE', url: 'https://linear.app/uzsu-de' },
+        { label: 'Linear UK', url: 'https://linear.app/uzsu-uk' },
+      ],
+    };
+    const h = await createHarness({ brief: providerOf(both), briefTelegramId: TG.amina.id });
+    await h.send(privateText(TG.amina, '/brief'));
+    expect(h.tg.latestShown(TG.amina.id).buttons).toEqual([
+      { text: 'Details', data: expect.stringMatching(/^dt:[\w-]+$/) as unknown as string },
+      { text: 'Linear DE', url: 'https://linear.app/uzsu-de' },
+      { text: 'Linear UK', url: 'https://linear.app/uzsu-uk' },
+    ]);
+
+    const rows = (h.tg.messagesTo(TG.amina.id)[0]!.payload.reply_markup as { inline_keyboard: { text: string }[][] }).inline_keyboard;
+    expect(rows.map((row) => row.map((button) => button.text))).toEqual([['Details'], ['Linear DE', 'Linear UK']]);
+
+    const rowsOf = (shown: ReturnType<typeof h.tg.messagesTo>): string[][] =>
+      (shown[0]!.payload.reply_markup as { inline_keyboard: { text: string }[][] }).inline_keyboard.map((row) => row.map((button) => button.text));
+
+    const missingDe = await createHarness({
+      brief: providerOf({ ...both, linearLinks: [{ label: 'Linear DE', url: 'http://linear.app/uzsu-de' }, { label: 'Linear UK', url: 'https://linear.app/uzsu-uk' }] }),
+      briefTelegramId: TG.amina.id,
+    });
+    await missingDe.send(privateText(TG.amina, '/brief'));
+    expect(rowsOf(missingDe.tg.messagesTo(TG.amina.id))).toEqual([['Details'], ['Linear UK']]);
+
+    const none = await createHarness({
+      brief: providerOf({ ...both, linearLinks: [{ label: 'Linear DE', url: 'http://linear.app/uzsu-de' }, { label: 'Linear UK', url: 'ftp://linear.app/uzsu-uk' }] }),
+      briefTelegramId: TG.amina.id,
+    });
+    await none.send(privateText(TG.amina, '/brief'));
+    expect(rowsOf(none.tg.messagesTo(TG.amina.id))).toEqual([['Details', 'Open Linear']]);
+  });
+
   it('never makes a button of a link that is not https', async () => {
     const h = await createHarness({ brief: providerOf({ ...BUSY, linearUrl: 'http://linear.app/uzsu' }), briefTelegramId: TG.amina.id });
     await h.send(privateText(TG.amina, '/brief'));
@@ -75,7 +112,7 @@ describe('the brief message', () => {
     await sendBrief({ api: h.app.bot.api, logger, details: h.app.details, now: () => h.now.value.getTime() }, TG.amina.id, BUSY);
 
     const shown = h.tg.latestShown(TG.amina.id);
-    expect(shown.text).toBe('Morning, Tue 15 Dec. Hello.\n\nLinear\n⚠️ Overdue · 1');
+    expect(shown.text).toBe('Morning, Tue 15 Dec. Hello.\n\nLinear ⚠️ 1 overdue');
     expect(buttons(shown)).toEqual(['Details', 'Open Linear']);
     expect(h.app.details.size).toBe(1);
   });

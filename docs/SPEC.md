@@ -553,11 +553,13 @@ with the unread count of the last 7 days and the unread
 count older than 48 hours, or "could not be read" for that mailbox alone. Counts
 only, never a subject or sender; see Mail below.
 
-The message opens `Morning, Sun 8 Nov.` and a greeting, then one block per section
-(Linear, Mail, GitHub, Health). Zero counts and empty parts never show. Linear is
-a counts line (overdue and stuck bold) plus `Top:`, the longest-overdue item, else
-the first due today, else the first stuck. The Mail label shows only when the
-recipient has more than one mailbox. A section that fails as a whole says
+The message opens `Morning, Sun 8 Nov.` and a greeting, then one labelled line per service with
+something to say (`Linear ⚠️ 3 overdue · 4 stuck`, `Mail 12 unread · 2 waiting 2 d+`,
+`GitHub repo 3 open · oldest 5 d`). Zero counts and empty parts never show; quiet
+services fold into one closing line (`Linear, GitHub, Health: all quiet`). With open
+issues in both countries, Linear shows one line per country (`Linear DE`, `Linear UK`)
+and one link button per country. Details groups items by country, then Overdue and
+Stuck. Each mailbox line carries its label when the recipient has more than one mailbox. A section that fails as a whole says
 `could not be read`; a quiet GitHub or Health says `all quiet`; GitHub without
 configuration is omitted. The summary carries a `Details` button (full team lists
 as bold group headings with linked identifiers, held in the details store) and an
@@ -895,7 +897,7 @@ only, never a subject or a piece of mail text.
 The Morning brief carries a MAIL section only for the mailboxes the one access
 rule returns for that brief recipient in their private chat: per mailbox, the
 unread count of the last 7 days
-and the unread count older than 48 hours, rendered as a count line (`3 unread · 1 waiting over 2 days`, parts with zero omitted),
+and the unread count older than 48 hours, rendered as a count line (`3 unread · 1 waiting 2 d+`, parts with zero omitted),
 prefixed with the label only when the recipient has more than one mailbox. Counts only.
 A mailbox that cannot be read shows `could not be read` and does not stop the rest. When mail is off, or no mailbox names the
 recipient, the section is absent.
