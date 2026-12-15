@@ -30,6 +30,17 @@ export interface NewApplicationDelivery {
   recipient: number;
 }
 
+/** What one recorded application scan added. */
+export interface ApplicationScanResult {
+  /** New delivery rows. */
+  added: number;
+  /**
+   * The applications that got their first delivery row, of any recipient, in this call, in the order of the
+   * items. Overlapping scans are serialized, so each application is reported by exactly one call.
+   */
+  firstDelivered: string[];
+}
+
 export type PendingKind = 'set_due_date' | 'set_state' | 'assign' | 'add_comment' | 'create_issue';
 
 /**
@@ -100,6 +111,8 @@ export interface KnowledgePage {
   editedAt: Date;
   /** When this row was last read. */
   syncedAt: Date;
+  /** Published to the web in Notion. Members read only these pages. */
+  public: boolean;
 }
 
 /** A member of the member chat the door greeted. */
@@ -224,9 +237,10 @@ export interface Store extends ReminderStore {
   beginApplicationAlerts(epoch: ApplicationCursorPosition, suppressed: readonly NewApplicationDelivery[], now: Date): Promise<boolean>;
   /**
    * One scan: the cursor move (when given) and the pending rows in one transaction; a pair that already has a row
-   * is ignored. Throws unless the baseline is done. Returns the new row count.
+   * is ignored. Throws unless the baseline is done. Returns the new row count and the applications whose first
+   * delivery row this call wrote.
    */
-  recordApplicationScan(items: readonly NewApplicationDelivery[], advanceTo: ApplicationCursorPosition | null, now: Date): Promise<number>;
+  recordApplicationScan(items: readonly NewApplicationDelivery[], advanceTo: ApplicationCursorPosition | null, now: Date): Promise<ApplicationScanResult>;
   /**
    * Atomically takes up to `limit` pending rows whose next attempt is due, counts the attempt and pushes
    * their next attempt `leaseMs` ahead, so an overlapping tick or a crashed one cannot send them twice at once.

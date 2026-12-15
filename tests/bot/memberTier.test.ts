@@ -1,9 +1,11 @@
 import { afterAll, describe, expect, it } from 'vitest';
 import type { AccessRegister } from '../../src/accessRegister';
 import { line } from '../../src/copy';
+import { KnowledgeIndex } from '../../src/knowledge/index';
 import { MEMBER_TOOL_REFUSAL } from '../../src/tools/runner';
 import { aMailbox, FakeMailClient } from '../helpers/fakeMail';
-import { text, tools } from '../helpers/fakeModel';
+import { knowledgePage } from '../helpers/fakeNotion';
+import { text, tool, tools } from '../helpers/fakeModel';
 import { createHarness, GROUP_ID, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
 import { BOT_MENTION, groupText, privateText, user } from '../helpers/telegram';
 
@@ -78,6 +80,71 @@ describe('member tool boundary (invariant 2)', () => {
     await exec.send(privateText(TG.amina, 'hello'));
     expect(request.model).toBe(exec.model.requests[0]!.model);
     expect((exec.model.requests[0]!.tools ?? []).length).toBeGreaterThan(0);
+  });
+});
+
+describe('member knowledge: published pages only', () => {
+  const PAGES = [
+    knowledgePage({ id: 'page-open', title: 'Hall booking', text: 'The hall is booked by the events team.', public: true }),
+    knowledgePage({ id: 'page-closed', title: 'Hall budget', text: 'The hall costs 900 EUR from the board budget.' }),
+  ];
+  const indexed = (): KnowledgeIndex => {
+    const built = new KnowledgeIndex();
+    built.load(PAGES);
+    return built;
+  };
+  const lastResults = (h: Harness) => h.model.toolResults(h.model.requests.length - 1).map((block) => ({ content: JSON.parse(block.content as string) as unknown, isError: block.is_error === true }));
+
+  it('searches only the published pages for a member, while an exec finds both', async () => {
+    const h = await memberHarness({}, { notion: true, knowledgeIndex: indexed() });
+    h.model.script(tool('search_knowledge', { query: 'hall' }), text('One page.'));
+    await h.send(privateText(TG.member, 'what about the hall?'));
+    expect(lastResults(h)).toEqual([
+      { content: { results: [{ id: 'page-open', title: 'Hall booking', url: 'https://www.notion.so/page-open', excerpt: PAGES[0]!.text }] }, isError: false },
+    ]);
+
+    h.model.script(tool('search_knowledge', { query: 'hall' }), text('Two pages.'));
+    await h.send(privateText(TG.amina, 'what about the hall?'));
+    const exec = lastResults(h)[0]!.content as { results: { id: string }[] };
+    expect(exec.results.map((hit) => hit.id).sort()).toEqual(['page-closed', 'page-open']);
+  });
+
+  it('answers a member read of an unpublished page exactly as a page that does not exist', async () => {
+    const h = await memberHarness({}, { notion: true, knowledgeIndex: indexed() });
+    h.model.script(
+      tools(
+        { name: 'get_knowledge_page', input: { id: 'page-closed' } },
+        { name: 'get_knowledge_page', input: { id: 'page-missing' } },
+        { name: 'get_knowledge_page', input: { id: 'page-open' } },
+      ),
+      text('Here.'),
+    );
+    await h.send(privateText(TG.member, 'show me the pages'));
+    const [closed, missing, open] = lastResults(h);
+    expect(closed).toEqual({ content: { error: 'no knowledge page with that id; call search_knowledge to find pages' }, isError: true });
+    expect(closed).toEqual(missing);
+    expect(open).toEqual({ content: { title: 'Hall booking', url: 'https://www.notion.so/page-open', text: PAGES[0]!.text, truncated: false }, isError: false });
+
+    h.model.script(tool('get_knowledge_page', { id: 'page-closed' }), text('Here.'));
+    await h.send(privateText(TG.amina, 'the budget page'));
+    expect(lastResults(h)).toEqual([
+      { content: { title: 'Hall budget', url: 'https://www.notion.so/page-closed', text: PAGES[1]!.text, truncated: false }, isError: false },
+    ]);
+  });
+
+  it('gives a member the member fact sheet and never the exec one', async () => {
+    const h = await memberHarness({}, { knowledge: 'EXEC-SHEET: the board budget is 900 EUR.', memberKnowledge: 'MEMBER-SHEET: UzSU Germany was founded in Berlin.' });
+    h.model.script(text('Founded in Berlin.'), text('The budget.'));
+
+    await h.send(privateText(TG.member, 'when was UzSU founded?'));
+    await h.send(privateText(TG.amina, 'what is the budget?'));
+
+    const member = JSON.stringify(h.model.requests[0]!.system);
+    expect(member).toContain('MEMBER-SHEET: UzSU Germany was founded in Berlin.');
+    expect(member).not.toContain('EXEC-SHEET');
+    const exec = JSON.stringify(h.model.requests[1]!.system);
+    expect(exec).toContain('EXEC-SHEET: the board budget is 900 EUR.');
+    expect(exec).not.toContain('MEMBER-SHEET');
   });
 });
 

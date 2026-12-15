@@ -356,9 +356,9 @@ describe('PrismaStore job runs, mail cursors and knowledge pages', () => {
 
     it('moves the cursor and records the pairs together', async () => {
       await store.beginApplicationAlerts(E1, [], T0);
-      expect(await store.recordApplicationScan([item('a', 1), item('a', 2)], E2, T0)).toBe(2);
+      expect(await store.recordApplicationScan([item('a', 1), item('a', 2)], E2, T0)).toEqual({ added: 2, firstDelivered: ['a'] });
       expect(await store.getApplicationCursor()).toEqual({ ...E2, baselineDone: true });
-      expect(await store.recordApplicationScan([item('a', 1), item('b', 1)], null, T0)).toBe(1);
+      expect(await store.recordApplicationScan([item('a', 1), item('b', 1)], null, T0)).toEqual({ added: 1, firstDelivered: ['b'] });
       expect(await store.getApplicationCursor()).toEqual({ ...E2, baselineDone: true });
       await expect(store.recordApplicationScan([item('c', 1), bad], E3, T0)).rejects.toThrow();
       expect(await store.getApplicationCursor()).toEqual({ ...E2, baselineDone: true });
@@ -372,12 +372,12 @@ describe('PrismaStore job runs, mail cursors and knowledge pages', () => {
       prisma.applicationAlertDelivery.findMany({ orderBy: { id: 'asc' } }).then((all) => all.map((r) => [r.applicationId, Number(r.recipient), r.status, r.attempts]));
     const seed = async (items: { applicationId: string; recipient: number }[]) => {
       await store.beginApplicationAlerts({ lastCreatedAt: T0, lastId: '' }, [], T0);
-      return store.recordApplicationScan(items, null, T0);
+      return (await store.recordApplicationScan(items, null, T0)).added;
     };
 
     it('keeps one row per application and recipient', async () => {
       expect(await seed([item('a', BIG_USER), item('a', 2)])).toBe(2);
-      expect(await store.recordApplicationScan([item('a', BIG_USER), item('b', BIG_USER)], null, T0)).toBe(1);
+      expect((await store.recordApplicationScan([item('a', BIG_USER), item('b', BIG_USER)], null, T0)).added).toBe(1);
       expect(await rows()).toEqual([
         ['a', BIG_USER, 'pending', 0],
         ['a', 2, 'pending', 0],
@@ -467,12 +467,30 @@ describe('PrismaStore job runs, mail cursors and knowledge pages', () => {
       text: 'The budget is approved.',
       editedAt: T0,
       syncedAt: T0,
+      public: false,
     };
     await store.upsertKnowledgePage(page);
 
     expect(await store.listKnowledgePages()).toEqual([page]);
     await store.deleteKnowledgePages(['p1']);
     expect(await store.listKnowledgePages()).toEqual([]);
+  });
+
+  it('stores the published flag of a knowledge page and changes it on upsert', async () => {
+    const page = { id: 'p1', title: 'Budget', url: 'https://www.notion.so/p1', text: 'Text.', editedAt: T0, syncedAt: T0, public: true };
+    await store.upsertKnowledgePage(page);
+    expect(await store.listKnowledgePages()).toEqual([page]);
+
+    await store.upsertKnowledgePage({ ...page, public: false });
+    expect(await store.listKnowledgePages()).toEqual([{ ...page, public: false }]);
+  });
+
+  it('reads a knowledge row written before the published column as not published', async () => {
+    await prisma.$executeRaw`
+      INSERT INTO "knowledge_pages" ("id", "title", "url", "text", "edited_at", "synced_at")
+      VALUES ('old', 'Old', 'https://www.notion.so/old', 'Text.', ${T0}, ${T0})`;
+
+    expect((await store.listKnowledgePages()).map((page) => [page.id, page.public])).toEqual([['old', false]]);
   });
 });
 

@@ -7,6 +7,7 @@ import type {
   ApplicationCursorPosition,
   ApplicationDelivery,
   ApplicationDeliveryStatus,
+  ApplicationScanResult,
   DueDeletion,
   JobRunStatus,
   KnowledgePage,
@@ -266,11 +267,15 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     return Promise.resolve(true);
   }
 
-  recordApplicationScan(items: readonly NewApplicationDelivery[], advanceTo: ApplicationCursorPosition | null, now: Date): Promise<number> {
+  recordApplicationScan(items: readonly NewApplicationDelivery[], advanceTo: ApplicationCursorPosition | null, now: Date): Promise<ApplicationScanResult> {
     if (this.tripped('recordApplicationScan')) return Promise.reject(new Error('db down'));
     if (this.applicationCursor?.baselineDone !== true) return Promise.reject(new Error('application alerts not started'));
     if (advanceTo !== null) this.applicationCursor = { lastCreatedAt: advanceTo.lastCreatedAt, lastId: advanceTo.lastId, baselineDone: true };
-    return Promise.resolve(this.addDeliveries(items, now, 'pending', null));
+    const ids = [...new Set(items.map((item) => item.applicationId))];
+    const known = new Set(this.deliveries.filter((d) => ids.includes(d.applicationId)).map((d) => d.applicationId));
+    const added = this.addDeliveries(items, now, 'pending', null);
+    const written = new Set(this.deliveries.filter((d) => ids.includes(d.applicationId)).map((d) => d.applicationId));
+    return Promise.resolve({ added, firstDelivered: ids.filter((id) => written.has(id) && !known.has(id)) });
   }
 
   readonly deliveries: {

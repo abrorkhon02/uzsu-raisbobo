@@ -117,6 +117,7 @@ model KnowledgePage {
   text     String
   editedAt DateTime @map("edited_at") @db.Timestamptz(3)
   syncedAt DateTime @map("synced_at") @db.Timestamptz(3)
+  public   Boolean  @default(false)
 
   @@map("knowledge_pages")
 }

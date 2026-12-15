@@ -22,7 +22,7 @@ import { loadApplicationRoutes } from './applications/routes';
 import { anthropicModelClient } from './model/client';
 import { HttpNotionClient } from './notion/http';
 import { KNOWLEDGE_SYNC_INTERVAL_MS, runKnowledgeStartup, runKnowledgeTick } from './notion/sync';
-import { loadKnowledge, loadPeople } from './people';
+import { loadKnowledge, loadMemberKnowledge, loadPeople } from './people';
 import { scheduleEvery } from './scheduler';
 import { loadDepartments } from './reminders/departments';
 import { PrismaStore } from './store/prismaStore';
@@ -39,6 +39,7 @@ async function main(): Promise<void> {
   const env = parseEnv(process.env);
   const people = loadPeople();
   const knowledge = loadKnowledge();
+  const memberKnowledge = loadMemberKnowledge();
   // A missing access register keeps people.json plus Superheroes; an invalid one stops the start.
   const accessRegister = loadAccessRegister({
     people,
@@ -114,6 +115,7 @@ async function main(): Promise<void> {
     groupChatId: env.GROUP_CHAT_ID,
     people,
     knowledge,
+    memberKnowledge,
     notion: notion !== null,
     ...(notion !== null ? { knowledgeIndex } : {}),
     model,

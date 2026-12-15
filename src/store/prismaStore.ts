@@ -9,6 +9,7 @@ import type {
   ApplicationCursorPosition,
   ApplicationDelivery,
   ApplicationDeliveryStatus,
+  ApplicationScanResult,
   DueDeletion,
   JobRunStatus,
   KnowledgePage,
@@ -299,6 +300,7 @@ export class PrismaStore extends PrismaReminderStore implements Store {
       text: row.text,
       editedAt: row.editedAt,
       syncedAt: row.syncedAt,
+      public: row.public,
     }));
   }
 
@@ -309,6 +311,7 @@ export class PrismaStore extends PrismaReminderStore implements Store {
       text: page.text,
       editedAt: page.editedAt,
       syncedAt: page.syncedAt,
+      public: page.public,
     };
     await this.prisma.knowledgePage.upsert({ where: { id: page.id }, create: { id: page.id, ...data }, update: data });
   }
@@ -366,19 +369,35 @@ export class PrismaStore extends PrismaReminderStore implements Store {
     }, { maxWait: START_MAX_WAIT_MS, timeout: START_TIMEOUT_MS });
   }
 
-  async recordApplicationScan(items: readonly NewApplicationDelivery[], advanceTo: ApplicationCursorPosition | null, now: Date): Promise<number> {
+  async recordApplicationScan(
+    items: readonly NewApplicationDelivery[],
+    advanceTo: ApplicationCursorPosition | null,
+    now: Date,
+  ): Promise<ApplicationScanResult> {
     return this.prisma.$transaction(async (tx) => {
-      const state = await tx.applicationCursor.findUnique({ where: { key: APPLICATION_CURSOR_KEY } });
-      if (state?.baselineDone !== true) throw new Error('application alerts not started');
+      // The row lock serializes overlapping scans: the read of earlier rows below then sees every row a
+      // concurrent scan wrote, so exactly one scan reports an application as first delivered.
+      const [state] = await tx.$queryRaw<{ baseline_done: boolean }[]>`
+        SELECT "baseline_done" FROM "application_cursors" WHERE "key" = ${APPLICATION_CURSOR_KEY} FOR UPDATE`;
+      if (state?.baseline_done !== true) throw new Error('application alerts not started');
       if (advanceTo !== null) {
         await tx.applicationCursor.update({ where: { key: APPLICATION_CURSOR_KEY }, data: { lastCreatedAt: advanceTo.lastCreatedAt, lastId: advanceTo.lastId } });
       }
-      if (items.length === 0) return 0;
-      const result = await tx.applicationAlertDelivery.createMany({
+      if (items.length === 0) return { added: 0, firstDelivered: [] };
+      const ids = [...new Set(items.map((item) => item.applicationId))];
+      const earlier = await tx.applicationAlertDelivery.findMany({
+        where: { applicationId: { in: ids } },
+        select: { applicationId: true },
+        distinct: ['applicationId'],
+      });
+      const created = await tx.applicationAlertDelivery.createManyAndReturn({
         data: items.map((item) => deliveryRow(item, now, 'pending', null)),
         skipDuplicates: true,
+        select: { applicationId: true },
       });
-      return result.count;
+      const known = new Set(earlier.map((row) => row.applicationId));
+      const written = new Set(created.map((row) => row.applicationId));
+      return { added: created.length, firstDelivered: ids.filter((id) => written.has(id) && !known.has(id)) };
     });
   }
 

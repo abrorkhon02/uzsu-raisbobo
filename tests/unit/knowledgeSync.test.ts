@@ -40,7 +40,7 @@ describe('syncKnowledge', () => {
 
     const counts = await syncKnowledge(options);
 
-    expect(counts).toEqual({ listed: 2, read: 2, unchanged: 0, deleted: 0, failed: 0 });
+    expect(counts).toEqual({ listed: 2, read: 2, unchanged: 0, published: 0, deleted: 0, failed: 0 });
     const stored = await store.listKnowledgePages();
     expect(stored.map((page) => [page.id, page.text, page.editedAt.toISOString()])).toEqual([
       ['p1', 'Hall booking rules.', '2026-11-01T10:00:00.000Z'],
@@ -136,7 +136,52 @@ describe('syncKnowledge', () => {
     await runKnowledgeTick({ ...options, hour: 3 });
 
     expect(index.size).toBe(1);
-    expect(index.search('budget').map((hit) => hit.id)).toEqual(['p1']);
+    expect(index.search('budget', 'all').map((hit) => hit.id)).toEqual(['p1']);
+  });
+});
+
+describe('the published flag of a page', () => {
+  it('shows a page published without an edit-time change to members after the next sync, without a re-read', async () => {
+    const { notion, index, options, state } = setup();
+    notion.pages = [notionPage('p1', '2026-11-01T10:00:00.000Z', 'Budget', false)];
+    notion.texts.set('p1', 'The budget is approved.');
+    await runKnowledgeTick({ ...options, hour: 3 });
+    expect(index.search('budget', 'all').map((hit) => hit.id)).toEqual(['p1']);
+    expect(index.search('budget', 'public')).toEqual([]);
+
+    notion.pages = [notionPage('p1', '2026-11-01T10:00:00.000Z', 'Budget', true)];
+    state.now = NEXT_DAY;
+    expect(await runKnowledgeTick({ ...options, hour: 3 })).toBe(true);
+
+    expect(index.search('budget', 'public').map((hit) => hit.id)).toEqual(['p1']);
+    expect(index.page('p1', 'public')?.text).toBe('The budget is approved.');
+    expect(notion.reads).toEqual(['p1']);
+  });
+
+  it('hides an unpublished page from members after the next sync, without a re-read', async () => {
+    const { store, notion, options } = setup();
+    notion.pages = [notionPage('p1', '2026-11-01T10:00:00.000Z', 'Budget', true)];
+    await syncKnowledge(options);
+
+    notion.pages = [notionPage('p1', '2026-11-01T10:00:00.000Z', 'Budget', false)];
+    const counts = await syncKnowledge(options);
+
+    expect(counts).toMatchObject({ unchanged: 1, read: 0, published: 1 });
+    expect((await store.listKnowledgePages()).map((page) => [page.id, page.public])).toEqual([['p1', false]]);
+  });
+
+  it('takes the listed flag even when the re-read of an edited page fails', async () => {
+    const { store, notion, options } = setup();
+    notion.pages = [notionPage('p1', '2026-11-01T10:00:00.000Z', 'Budget', true)];
+    notion.texts.set('p1', 'Old text.');
+    await syncKnowledge(options);
+
+    notion.pages = [notionPage('p1', '2026-11-05T10:00:00.000Z', 'Budget', false)];
+    notion.failReads.add('p1');
+    const counts = await syncKnowledge(options);
+
+    expect(counts).toMatchObject({ failed: 1, published: 1 });
+    expect((await store.listKnowledgePages()).map((page) => [page.id, page.text, page.public])).toEqual([['p1', 'Old text.', false]]);
   });
 });
 
@@ -211,14 +256,14 @@ describe('the daily knowledge sync job', () => {
     notion.texts.set('p1', 'The budget is approved.');
     notion.texts.set('p2', 'Parking permits are at the desk.');
     await runKnowledgeTick({ ...options, hour: 3 });
-    expect(index.search('parking').map((hit) => hit.id)).toEqual(['p2']);
+    expect(index.search('parking', 'all').map((hit) => hit.id)).toEqual(['p2']);
 
     notion.pages = [notionPage('p1', '2026-11-01T10:00:00.000Z', 'Budget')];
     state.now = NEXT_DAY;
     expect(await runKnowledgeTick({ ...options, hour: 3 })).toBe(true);
 
-    expect(index.search('parking')).toEqual([]);
-    expect(index.search('budget').map((hit) => hit.id)).toEqual(['p1']);
+    expect(index.search('parking', 'all')).toEqual([]);
+    expect(index.search('budget', 'all').map((hit) => hit.id)).toEqual(['p1']);
   });
 });
 

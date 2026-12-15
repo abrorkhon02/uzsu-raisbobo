@@ -173,6 +173,8 @@ export interface HarnessOptions {
   /** MODEL_DEFAULT as configured; absent means the built-in default. */
   defaultModel?: string;
   knowledge?: string | null;
+  /** The member fact sheet, config/knowledge.members.md. */
+  memberKnowledge?: string | null;
   /** Turns on the Notion knowledge tools and their prompt paragraph. */
   notion?: boolean;
   knowledgeIndex?: KnowledgeIndex;
@@ -229,6 +231,7 @@ export async function createHarness(options: HarnessOptions = {}): Promise<Harne
     groupChatId: GROUP_ID,
     people: PEOPLE,
     knowledge: options.knowledge ?? null,
+    memberKnowledge: options.memberKnowledge ?? null,
     notion: options.notion ?? false,
     ...(options.knowledgeIndex ? { knowledgeIndex: options.knowledgeIndex } : {}),
     model,

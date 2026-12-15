@@ -4,6 +4,12 @@ import type { KnowledgePage } from '../store/types';
 // pages table at startup and after every sync, so a search never reads the
 // database and never reaches Notion.
 
+/**
+ * Which pages a reader may see: `all` for execs, `public` for members, who
+ * see only the pages published to the web in Notion.
+ */
+export type KnowledgeScope = 'all' | 'public';
+
 export const MAX_SEARCH_RESULTS = 5;
 export const MAX_EXCERPT_CHARS = 600;
 /** A match in the title counts this many times a match in the text. */
@@ -24,6 +30,21 @@ interface Document {
   /** Every token with its count, a title token counting TITLE_WEIGHT times. */
   terms: Map<string, number>;
   length: number;
+}
+
+/**
+ * The pages of one scope. Each scope ranks over its own pages only, so a page
+ * outside the scope never shapes the ranking a reader of that scope sees.
+ */
+interface Corpus {
+  documents: Document[];
+  byId: Map<string, KnowledgePage>;
+}
+
+const EMPTY_CORPUS: Corpus = { documents: [], byId: new Map() };
+
+function corpusOf(documents: readonly Document[]): Corpus {
+  return { documents: [...documents], byId: new Map(documents.map((doc) => [doc.page.id, doc.page])) };
 }
 
 /**
@@ -62,13 +83,11 @@ export function excerptAround(text: string, terms: readonly string[], max = MAX_
 
 /** Search over the synced pages, rebuilt from the table. */
 export class KnowledgeIndex {
-  private documents: Document[] = [];
-  private byId = new Map<string, KnowledgePage>();
+  private corpora: Record<KnowledgeScope, Corpus> = { all: EMPTY_CORPUS, public: EMPTY_CORPUS };
 
   /** Replaces the whole index with these pages. */
   load(pages: readonly KnowledgePage[]): void {
-    this.byId = new Map(pages.map((page) => [page.id, page]));
-    this.documents = pages.map((page) => {
+    const documents = pages.map((page) => {
       const terms = new Map<string, number>();
       const textTokens = tokenize(page.text);
       for (const token of textTokens) terms.set(token, (terms.get(token) ?? 0) + 1);
@@ -76,34 +95,36 @@ export class KnowledgeIndex {
       for (const token of titleTokens) terms.set(token, (terms.get(token) ?? 0) + TITLE_WEIGHT);
       return { page, terms, length: textTokens.length + titleTokens.length };
     });
+    this.corpora = { all: corpusOf(documents), public: corpusOf(documents.filter((doc) => doc.page.public)) };
   }
 
   /** How many pages are indexed. */
   get size(): number {
-    return this.documents.length;
+    return this.corpora.all.documents.length;
   }
 
-  /** The stored page with this id, or null. */
-  page(id: string): KnowledgePage | null {
-    return this.byId.get(id) ?? null;
+  /** The stored page with this id inside the scope, or null, also for a page outside it. */
+  page(id: string, scope: KnowledgeScope): KnowledgePage | null {
+    return this.corpora[scope].byId.get(id) ?? null;
   }
 
-  /** The best `limit` pages for the query, best first; empty when nothing matches. */
-  search(query: string, limit = MAX_SEARCH_RESULTS): KnowledgeHit[] {
+  /** The best `limit` pages of the scope for the query, best first; empty when nothing matches. */
+  search(query: string, scope: KnowledgeScope, limit = MAX_SEARCH_RESULTS): KnowledgeHit[] {
+    const { documents } = this.corpora[scope];
     const terms = [...new Set(tokenize(query))];
-    if (terms.length === 0 || this.documents.length === 0) return [];
-    const total = this.documents.length;
-    const averageLength = this.documents.reduce((sum, doc) => sum + doc.length, 0) / total || 1;
+    if (terms.length === 0 || documents.length === 0) return [];
+    const total = documents.length;
+    const averageLength = documents.reduce((sum, doc) => sum + doc.length, 0) / total || 1;
 
     const weights = new Map<string, number>();
     for (const term of terms) {
-      const matches = this.documents.filter((doc) => doc.terms.has(term)).length;
+      const matches = documents.filter((doc) => doc.terms.has(term)).length;
       if (matches === 0) continue;
       weights.set(term, Math.log(1 + (total - matches + 0.5) / (matches + 0.5)));
     }
     if (weights.size === 0) return [];
 
-    const scored = this.documents.map((doc) => {
+    const scored = documents.map((doc) => {
       let score = 0;
       for (const [term, idf] of weights) {
         const tf = doc.terms.get(term) ?? 0;

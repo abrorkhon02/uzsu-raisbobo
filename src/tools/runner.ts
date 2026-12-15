@@ -1,5 +1,5 @@
 import { addDays, berlinDate, type Clock } from '../clock';
-import type { KnowledgeIndex } from '../knowledge/index';
+import type { KnowledgeIndex, KnowledgeScope } from '../knowledge/index';
 import { LinearError, type LinearClient, type LinearIssue, type LinearState, type LinearTeam, type LinearUser } from '../linear/types';
 import { logError, type Logger } from '../logger';
 import type { MailAccess, MailChat } from '../mail/access';
@@ -110,7 +110,8 @@ export class ToolRunner {
     const parsed = inputSchemas[name].safeParse(input ?? {});
     if (!parsed.success) return fail(`invalid input: ${parsed.error.issues.map((i) => i.message).join('; ')}`);
     try {
-      if (context.tier === 'member') return ok(this.readKnowledge(name, parsed.data));
+      // Members read only the pages published to the web in Notion.
+      if (context.tier === 'member') return ok(this.readKnowledge(name, parsed.data, 'public'));
       if (WRITE_TOOLS.has(name)) return await this.propose(name, parsed.data, context);
       return ok(await this.read(name, parsed.data, context));
     } catch (error) {
@@ -153,7 +154,7 @@ export class ToolRunner {
         return { people: this.options.people.all.map((p) => p.name) };
       case 'search_knowledge':
       case 'get_knowledge_page':
-        return this.readKnowledge(name, input);
+        return this.readKnowledge(name, input, 'all');
       case 'search_mail':
         return this.searchMail(input as ToolInput<'search_mail'>, context);
       case 'get_mail':
@@ -163,13 +164,16 @@ export class ToolRunner {
     }
   }
 
-  /** The two Notion knowledge reads, the only tools of the member tier. */
-  private readKnowledge(name: ToolName, input: unknown): unknown {
+  /**
+   * The two Notion knowledge reads, the only tools of the member tier. A page
+   * outside the scope answers exactly as a page that does not exist.
+   */
+  private readKnowledge(name: ToolName, input: unknown, scope: KnowledgeScope): unknown {
     switch (name) {
       case 'search_knowledge':
-        return { results: this.knowledge().search((input as ToolInput<'search_knowledge'>).query) };
+        return { results: this.knowledge().search((input as ToolInput<'search_knowledge'>).query, scope) };
       case 'get_knowledge_page': {
-        const page = this.knowledge().page((input as ToolInput<'get_knowledge_page'>).id);
+        const page = this.knowledge().page((input as ToolInput<'get_knowledge_page'>).id, scope);
         if (!page) throw new ToolInputError('no knowledge page with that id; call search_knowledge to find pages');
         return {
           title: page.title,

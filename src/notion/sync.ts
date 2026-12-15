@@ -1,7 +1,7 @@
 import { berlinDate, berlinHour, type Clock } from '../clock';
 import { logError, type Logger } from '../logger';
 import type { KnowledgePage, Store } from '../store/types';
-import { NotionError, type NotionClient } from './types';
+import { NotionError, type NotionClient, type NotionPageSummary } from './types';
 
 // Nightly read-only sync of the UzSU Notion pages into the bot's database.
 // The pages table is the source of the search index; the sync log line
@@ -20,6 +20,8 @@ export interface KnowledgeSyncCounts {
   listed: number;
   read: number;
   unchanged: number;
+  /** Unchanged pages whose published-to-the-web flag changed. */
+  published: number;
   deleted: number;
   failed: number;
 }
@@ -52,7 +54,7 @@ export async function syncKnowledge(options: KnowledgeSyncOptions): Promise<Know
   const listed = await options.notion.listPages();
   const existing = new Map((await options.store.listKnowledgePages()).map((page) => [page.id, page]));
   if (listed.length === 0 && existing.size > 0) return emptyListing(options, existing);
-  const counts: KnowledgeSyncCounts = { listed: listed.length, read: 0, unchanged: 0, deleted: 0, failed: 0 };
+  const counts: KnowledgeSyncCounts = { listed: listed.length, read: 0, unchanged: 0, published: 0, deleted: 0, failed: 0 };
   const syncedAt = options.clock();
   const seen = new Set<string>();
   const refused: string[] = [];
@@ -62,6 +64,7 @@ export async function syncKnowledge(options: KnowledgeSyncOptions): Promise<Know
     const stored = existing.get(page.id);
     if (stored !== undefined && stored.editedAt.getTime() === page.lastEditedTime.getTime()) {
       counts.unchanged += 1;
+      await keepPublishedFlag(options, stored, page, counts);
       continue;
     }
     attempted += 1;
@@ -74,12 +77,16 @@ export async function syncKnowledge(options: KnowledgeSyncOptions): Promise<Know
         text,
         editedAt: page.lastEditedTime,
         syncedAt,
+        public: page.public,
       });
       counts.read += 1;
     } catch (error) {
       if (isAccessWithdrawn(error)) refused.push(page.id);
-      // The old row stays, and the next day's sync tries the page again.
-      else counts.failed += 1;
+      else {
+        // The old row stays, and the next day's sync tries the page again.
+        counts.failed += 1;
+        if (stored !== undefined) await keepPublishedFlag(options, stored, page, counts);
+      }
     }
   }
   // One refused read could be a revoked page, but every read refused in one
@@ -101,6 +108,21 @@ export async function syncKnowledge(options: KnowledgeSyncOptions): Promise<Know
 }
 
 /**
+ * Publishing a page to the web need not change its edit time, so the flag of a
+ * row that is not re-read comes from this listing, never from the old row.
+ */
+async function keepPublishedFlag(
+  options: KnowledgeSyncOptions,
+  stored: KnowledgePage,
+  listed: NotionPageSummary,
+  counts: KnowledgeSyncCounts,
+): Promise<void> {
+  if (stored.public === listed.public) return;
+  await options.store.upsertKnowledgePage({ ...stored, public: listed.public });
+  counts.published += 1;
+}
+
+/**
  * An empty listing while the table has rows is normally a broken listing: the
  * rows stay and the run fails. A probe of one stored page's own first level
  * decides between that and a real loss of access: a 403 or 404 there deletes
@@ -118,7 +140,7 @@ async function emptyListing(
       if (isAccessWithdrawn(error)) {
         const ids = [...existing.keys()];
         await options.store.deleteKnowledgePages(ids);
-        const counts: KnowledgeSyncCounts = { listed: 0, read: 0, unchanged: 0, deleted: ids.length, failed: 0 };
+        const counts: KnowledgeSyncCounts = { listed: 0, read: 0, unchanged: 0, published: 0, deleted: ids.length, failed: 0 };
         options.logger.info({ event: 'knowledge_sync', ...counts }, 'knowledge synced');
         return counts;
       }

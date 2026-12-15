@@ -59,8 +59,10 @@ export interface AppOptions {
   logger: Logger;
   groupChatId: number;
   people: People;
-  /** Contents of config/knowledge.md, or null. */
+  /** Contents of config/knowledge.md, or null: the exec fact sheet. */
   knowledge: string | null;
+  /** Contents of config/knowledge.members.md, or null: the only fact sheet members get. */
+  memberKnowledge?: string | null;
   /** True when the Notion knowledge base is configured: adds its prompt paragraph and tools. */
   notion?: boolean;
   /** The synced Notion pages; present only when Notion is configured. */
@@ -202,7 +204,7 @@ export function createApp(options: AppOptions): App {
     memberMonthlyBudgetUsd,
     spend,
     members: register.members,
-    memberSystem: memberSystemBlocks(options.knowledge, notion),
+    memberSystem: memberSystemBlocks(options.memberKnowledge ?? null, notion),
     memberTools: memberToolList(notion),
   });
 

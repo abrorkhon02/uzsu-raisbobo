@@ -62,9 +62,13 @@ export function systemBlocks(knowledge: string | null, notion = false, mail = fa
   return withKnowledge(parts.join('\n\n'), knowledge);
 }
 
-/** The system blocks of the member tier: the member prompt, the Notion paragraph when offered, and the fact sheet. */
-export function memberSystemBlocks(knowledge: string | null, notion = false): Anthropic.TextBlockParam[] {
-  return withKnowledge(notion ? `${MEMBER_PROMPT}\n\n${NOTION_PROMPT}` : MEMBER_PROMPT, knowledge);
+/**
+ * The system blocks of the member tier: the member prompt, the Notion paragraph
+ * when offered, and the member fact sheet (config/knowledge.members.md), never
+ * the exec one.
+ */
+export function memberSystemBlocks(memberKnowledge: string | null, notion = false): Anthropic.TextBlockParam[] {
+  return withKnowledge(notion ? `${MEMBER_PROMPT}\n\n${NOTION_PROMPT}` : MEMBER_PROMPT, memberKnowledge);
 }
 
 function withKnowledge(base: string, knowledge: string | null): Anthropic.TextBlockParam[] {

@@ -245,18 +245,21 @@ async function scan(options: ApplicationAlertOptions, cursor: ApplicationCursorP
   const items = [...pairsOf(window, false), ...pairsOf(fresh, true)];
   const newest = fresh.at(-1);
   counts.rows += fresh.length;
-  counts.queued += await options.store.recordApplicationScan(items, newest === undefined ? null : { lastCreatedAt: newest.createdAt, lastId: newest.id }, options.clock());
-  if (options.copy) await sendCopies(options, options.copy, fresh, counts);
+  const recorded = await options.store.recordApplicationScan(items, newest === undefined ? null : { lastCreatedAt: newest.createdAt, lastId: newest.id }, options.clock());
+  counts.queued += recorded.added;
+  if (!options.copy) return;
+  const scanned = new Map([...window, ...fresh].map((row) => [row.id, row]));
+  const firsts = recorded.firstDelivered.flatMap((id) => scanned.get(id) ?? []);
+  await sendCopies(options, options.copy, firsts, counts);
 }
 
 /**
- * One copy per application after the cursor that has a routed team lead. The
- * recorded scan has moved the cursor past them, so no later tick copies them
- * again; a failed copy is only logged.
+ * One copy per application whose first delivery row this scan wrote, from the
+ * lookback window or after the cursor. A later scan finds that row and copies
+ * nothing; a failed copy is only logged.
  */
 async function sendCopies(options: ApplicationAlertOptions, copy: AlertCopy, rows: readonly ApplicationRow[], counts: Counts): Promise<void> {
   for (const row of rows) {
-    if (recipientsFor(options.routes, row.branch, row.team).length === 0) continue;
     try {
       await copy.send(copy.chatId, copy.topicId, applicationAlertText(row, options.adminBaseUrl));
       counts.copied += 1;

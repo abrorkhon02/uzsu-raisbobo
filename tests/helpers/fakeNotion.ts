@@ -39,8 +39,8 @@ export class FakeNotion implements NotionClient {
 }
 
 /** A page summary as the search endpoint returns it. */
-export function notionPage(id: string, editedAt: string, title = `Page ${id}`): NotionPageSummary {
-  return { id, url: `https://www.notion.so/${id}`, title, lastEditedTime: new Date(editedAt) };
+export function notionPage(id: string, editedAt: string, title = `Page ${id}`, published = false): NotionPageSummary {
+  return { id, url: `https://www.notion.so/${id}`, title, lastEditedTime: new Date(editedAt), public: published };
 }
 
 /** A stored page, ready for a KnowledgeIndex. */
@@ -51,6 +51,7 @@ export function knowledgePage(overrides: Partial<KnowledgePage> & { id: string }
     text: '',
     editedAt: new Date('2026-11-01T10:00:00.000Z'),
     syncedAt: new Date('2026-11-02T02:00:00.000Z'),
+    public: false,
     ...overrides,
   };
 }
