@@ -50,6 +50,7 @@ describe('prompt wording: context line and reactions', () => {
   it('tells both prompts never to comment on the context line and to react to non-questions', () => {
     for (const prompt of [SYSTEM_PROMPT, MEMBER_PROMPT]) {
       expect(prompt).toContain('It is background from the bot, not something the person wrote: never quote, mention or comment on it.');
+      expect(prompt).toContain('has no question and asks for nothing');
       expect(prompt).toContain('react to it naturally in one short, friendly line, for example laugh along, and do not point out that there is no question.');
     }
   });
@@ -60,6 +61,6 @@ describe('prompt wording: rule precedence', () => {
     for (const prompt of [SYSTEM_PROMPT, MEMBER_PROMPT]) {
       expect(prompt).toContain('a question that asks for a view or advice follows the Opinions rule, even when it also asks how something works, and the general facts then go inside the real answer');
     }
-    expect(SYSTEM_PROMPT).toContain('Off-topic and banter (football that is not about UzSU teams or events,');
+    expect(SYSTEM_PROMPT).toContain('Off-topic and banter (football and "who wins" questions that are not about UzSU teams or events,');
   });
 });
