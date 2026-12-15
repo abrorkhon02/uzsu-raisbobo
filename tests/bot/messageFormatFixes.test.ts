@@ -122,6 +122,21 @@ describe('access at the press', () => {
     expect(h.tg.messagesTo(TG.amina.id)).toHaveLength(before);
   });
 
+  it('keeps exec details from a private-chat owner who is now only a member', async () => {
+    const h = await harness();
+    h.model.script(text(WITH_DETAILS));
+    await h.send(privateText(TG.amina, 'q'));
+    const summary = h.tg.latestShown(TG.amina.id);
+    h.tg.setStatus(GROUP_ID, TG.amina.id, 'left');
+    h.tg.setStatus(MEMBERS, TG.amina.id, 'member');
+    const before = h.tg.messagesTo(TG.amina.id).length;
+
+    await press(h, TG.amina, summary, 'Details');
+
+    expect(h.tg.toasts).toEqual([undefined]);
+    expect(h.tg.messagesTo(TG.amina.id)).toHaveLength(before);
+  });
+
   it('asks again whether the presser is still in the group', async () => {
     const h = await harness();
     h.tg.setStatus(MEMBERS, TG.bek.id, 'member');

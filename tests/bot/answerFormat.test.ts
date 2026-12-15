@@ -174,7 +174,7 @@ describe('who may open the details', () => {
     expect(sent[1]!.payload).toMatchObject({ text: DETAILS_HTML, message_thread_id: 42, reply_parameters: { message_id: summary.messageId } });
   });
 
-  it('gives another member the toast and sends nothing', async () => {
+  it('opens the details for another member of the group', async () => {
     const h = await harness();
     h.model.script(text(WITH_DETAILS));
     await h.send(groupText(TG.member, MEMBERS, `${BOT_MENTION} who is on the team?`));
@@ -184,9 +184,9 @@ describe('who may open the details', () => {
     h.tg.setStatus(MEMBERS, other.id, 'member');
     // Dilnoza is an exec in the people list but not in the register; she is a plain member here.
     await press(h, other, summary, 'Details');
-    expect(h.tg.toasts).toEqual([toast.detailsNotYours]);
-    expect(h.tg.messagesTo(MEMBERS)).toHaveLength(1);
-    expect(buttons(h.tg.message(MEMBERS, summary.messageId))).toEqual(['Details']);
+    expect(h.tg.toasts).toEqual([undefined]);
+    expect(h.tg.messagesTo(MEMBERS)).toHaveLength(2);
+    expect(buttons(h.tg.message(MEMBERS, summary.messageId))).toEqual([]);
   });
 
   it('answers a person without any access with nothing at all', async () => {
@@ -228,11 +228,12 @@ describe('who may open the details', () => {
     expect(h.tg.messagesTo(MEMBERS)).toHaveLength(1);
   });
 
-  it('keeps exec details from a plain member of the exec group', async () => {
+  it('opens exec details for anyone in the exec group', async () => {
     const { h, summary } = await inGroup();
+    h.tg.setStatus(GROUP_ID, TG.member.id, 'member');
     await press(h, TG.member, summary, 'Details', 42);
-    expect(h.tg.toasts).toEqual([toast.detailsNotYours]);
-    expect(h.tg.messagesTo(GROUP_ID)).toHaveLength(1);
+    expect(h.tg.toasts).toEqual([undefined]);
+    expect(h.tg.messagesTo(GROUP_ID)).toHaveLength(2);
   });
 });
 
