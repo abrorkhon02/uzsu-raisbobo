@@ -146,6 +146,14 @@ export function isToolName(name: string): name is ToolName {
   return Object.prototype.hasOwnProperty.call(inputSchemas, name);
 }
 
+/** The only tools a member may run: the read-only Notion knowledge search. */
+export const MEMBER_TOOLS: ReadonlySet<string> = new Set<ToolName>(['search_knowledge', 'get_knowledge_page']);
+
+/** The tools offered to a member: the knowledge tools when Notion is configured, otherwise none. */
+export function memberToolList(knowledge: boolean): Anthropic.Tool[] {
+  return knowledge ? KNOWLEDGE_TOOLS.filter((tool) => MEMBER_TOOLS.has(tool.name)) : [];
+}
+
 const identifierProperty = {
   type: 'string',
   description: 'Issue identifier such as OPS-12, or WORKSPACE:IDENT such as IT:OPS-12 when two workspaces share the team key.',

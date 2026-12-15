@@ -204,6 +204,11 @@ async function main(): Promise<void> {
       await app.bot.api.sendMessage(chatId, part, { link_preview_options: { is_disabled: true } });
     }
   };
+  // The register may name an exec group topic that gets a copy of each new alert.
+  const alertCopy =
+    register.alerts === undefined
+      ? null
+      : { chatId: register.alerts.chatId, ...(register.alerts.topicId === undefined ? {} : { topicId: register.alerts.topicId }), send: sendMail };
   const applicationTick = (): Promise<void> =>
     applicationReader === null || applicationRoutes === null
       ? Promise.resolve()
@@ -217,6 +222,7 @@ async function main(): Promise<void> {
           logger,
           baselineLimit: env.APPLICATION_BASELINE_LIMIT,
           ...(env.VERIFY_ADMIN_BASE_URL === undefined ? {} : { adminBaseUrl: env.VERIFY_ADMIN_BASE_URL }),
+          ...(alertCopy === null ? {} : { copy: alertCopy }),
         });
   const knowledgeTick = (): Promise<boolean> =>
     notion === null

@@ -10,6 +10,7 @@ import type {
   DueDeletion,
   KnowledgePage,
   MemberRecord,
+  MemberRequestOutcome,
   NewApplicationDelivery,
   NewMemberJoin,
   NewPendingAction,
@@ -23,6 +24,8 @@ export class MemoryStore extends MemoryReminderStore implements Store {
   readonly pending = new Map<string, PendingAction>();
   readonly actionLog: ActionLogEntry[] = [];
   readonly usage: UsageEntry[] = [];
+  /** Member requests by "<telegramUserId>:<day>". */
+  readonly memberUsage = new Map<string, { telegramUserId: number; day: string; requests: number; cappedNotice: boolean }>();
   readonly members = new Map<number, MemberRecord>();
   readonly deletions = new Map<number, DueDeletion>();
 
@@ -125,6 +128,37 @@ export class MemoryStore extends MemoryReminderStore implements Store {
 
   costSince(since: Date): Promise<number> {
     return Promise.resolve(this.usage.filter((u) => u.at >= since).reduce((sum, u) => sum + u.costMicroUsd, 0));
+  }
+
+  takeMemberRequest(telegramUserId: number, day: string, limit: number): Promise<MemberRequestOutcome> {
+    const key = `${telegramUserId}:${day}`;
+    const row = this.memberUsage.get(key);
+    if (!row) {
+      this.memberUsage.set(key, { telegramUserId, day, requests: 1, cappedNotice: false });
+      return Promise.resolve('counted');
+    }
+    if (row.requests < limit) {
+      row.requests += 1;
+      return Promise.resolve('counted');
+    }
+    if (row.cappedNotice) return Promise.resolve('silent');
+    row.cappedNotice = true;
+    return Promise.resolve('capped');
+  }
+
+  countMemberUsersOn(day: string): Promise<number> {
+    return Promise.resolve([...this.memberUsage.values()].filter((row) => row.day === day).length);
+  }
+
+  pruneMemberUsage(beforeDay: string): Promise<number> {
+    let count = 0;
+    for (const [key, row] of this.memberUsage) {
+      if (row.day < beforeDay) {
+        this.memberUsage.delete(key);
+        count += 1;
+      }
+    }
+    return Promise.resolve(count);
   }
 
   /** Every job run by key, with its state; finishedAt is set only when finished. */

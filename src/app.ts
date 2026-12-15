@@ -13,7 +13,7 @@ import type { BotContext } from './bot/context';
 import { groupGuard } from './bot/groupGuard';
 import { messageComposer } from './bot/messages';
 import { MAX_RETRY_ATTEMPTS, MAX_RETRY_DELAY_SECONDS, rateLimitRetry } from './bot/rateLimitRetry';
-import { systemClock, type Clock } from './clock';
+import { addDays, berlinDate, systemClock, type Clock } from './clock';
 import { DEFAULT_MODEL, DEFAULT_MONTHLY_BUDGET_USD, STRONG_MODEL } from './config';
 import { KeyedLock } from './keyedLock';
 import type { KnowledgeIndex } from './knowledge/index';
@@ -23,13 +23,13 @@ import { MailAccess } from './mail/access';
 import type { Mailbox } from './mail/config';
 import type { MailClient } from './mail/types';
 import type { ModelClient } from './model/client';
-import { systemBlocks } from './model/prompt';
+import { memberSystemBlocks, systemBlocks } from './model/prompt';
 import type { People } from './people';
 import { createReminders, type Reminders, type RemindersOptions } from './reminders/app';
 import { ActionService } from './services/actions';
 import type { Store } from './store/types';
 import { randomPick, realSleep, type Pick, type Sleep } from './text';
-import { toolList } from './tools/definitions';
+import { memberToolList, toolList } from './tools/definitions';
 import { ToolRunner } from './tools/runner';
 
 /** The update types the bot asks Telegram for. */
@@ -104,7 +104,7 @@ export interface App {
   actions: ActionService;
   /** At startup: ends actions a stopped process left running. Run before polling starts. */
   recover: () => Promise<void>;
-  /** One sweep: expire unanswered cards, end stranded actions, delete old actions, drop idle conversations. */
+  /** One sweep: expire unanswered cards, end stranded actions, delete old actions, drop idle conversations and old member usage. */
   sweep: () => Promise<void>;
   /** Conversations held in memory. */
   conversationCount: () => number;
@@ -185,6 +185,9 @@ export function createApp(options: AppOptions): App {
     defaultModel: options.defaultModel ?? DEFAULT_MODEL,
     strongModel: options.strongModel ?? STRONG_MODEL,
     monthlyBudgetUsd: options.monthlyBudgetUsd ?? DEFAULT_MONTHLY_BUDGET_USD,
+    members: register.members,
+    memberSystem: memberSystemBlocks(options.knowledge, notion),
+    memberTools: memberToolList(notion),
   });
 
   // Answers and Linear changes run outside the update loop, so one slow
@@ -247,6 +250,9 @@ export function createApp(options: AppOptions): App {
       background,
       ...(options.brief ? { brief: options.brief } : {}),
       briefRecipients: register.brief,
+      people: options.people,
+      store: options.store,
+      clock,
     }),
   );
 
@@ -256,8 +262,13 @@ export function createApp(options: AppOptions): App {
       // Memory is freed first, so a store outage cannot keep idle conversations alive.
       const evicted = assistant.evictIdle();
       if (evicted > 0) logger.info({ event: 'conversations_evicted', count: evicted }, 'idle conversations dropped');
-      // The door sweep and the action sweep are independent: one failing does not skip the other.
-      const outcomes = await Promise.allSettled([actions.sweep(), doorService?.sweep()]);
+      // The action, door and member-usage sweeps are independent: one failing does not skip the others.
+      // Member usage keeps today and yesterday; older days are deleted.
+      const outcomes = await Promise.allSettled([
+        actions.sweep(),
+        doorService?.sweep(),
+        register.members === null ? undefined : options.store.pruneMemberUsage(addDays(berlinDate(clock()), -1)),
+      ]);
       for (const outcome of outcomes) if (outcome.status === 'rejected') throw outcome.reason;
     });
     sweeping = result.catch(() => undefined);

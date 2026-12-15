@@ -18,6 +18,14 @@ export const lines = {
     "Assalomu alaykum. RaisBobo here: ask me about UzSU or your Linear tasks, here or with @ in the Superheroes group. Changes only happen after you press Do it. I'm old, not reckless.",
     "Assalomu alaykum. I'm RaisBobo: questions about UzSU and Linear go here. I propose changes, you press Do it. Grandpa rules.",
   ],
+  memberStart: [
+    'Assalomu alaykum. RaisBobo here, the grandpa of UzSU. Ask me about UzSU, here or with @ in the group. Short questions get short answers.',
+    "Assalomu alaykum. I'm RaisBobo: questions about UzSU come to me. Keep them short, grandpa's tea is getting cold.",
+  ],
+  memberCapped: [
+    "That's all my questions for you today. Grandpa needs his rest; come back tomorrow.",
+    'Enough wisdom for one day. My answers are rationed, like grandma rations the sweets. Tomorrow, inshallah.',
+  ],
   emptyMention: [
     'You called? Grandpa is listening. Ask me something.',
     'Yes? I came all this way. Ask me something.',

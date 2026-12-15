@@ -75,6 +75,13 @@ export interface UsageEntry extends TokenCounts {
   costMicroUsd: number;
 }
 
+/**
+ * One member request against the daily cap: `counted` is under the cap and
+ * was counted; `capped` is the first request over it that day; `silent` is
+ * every later one.
+ */
+export type MemberRequestOutcome = 'counted' | 'capped' | 'silent';
+
 /** One synced Notion page, the source of the knowledge search index. */
 export interface KnowledgePage {
   /** Notion page id. */
@@ -156,6 +163,18 @@ export interface Store extends ReminderStore {
   recordUsage(entry: UsageEntry): Promise<void>;
   /** Sum of `costMicroUsd` of the usage recorded at or after `since`. */
   costSince(since: Date): Promise<number>;
+  /**
+   * Counts one member request for this Telegram id and Berlin date when it
+   * stays within `limit`. Over the limit, the first call of the day returns
+   * `capped` and marks the day; every later call returns `silent`. Atomic
+   * per call, so concurrent requests never exceed the limit or send the
+   * over-cap line twice.
+   */
+  takeMemberRequest(telegramUserId: number, day: string, limit: number): Promise<MemberRequestOutcome>;
+  /** How many Telegram ids made a member request on this Berlin date. */
+  countMemberUsersOn(day: string): Promise<number>;
+  /** Deletes the member usage of every date before `beforeDay`; returns the count. */
+  pruneMemberUsage(beforeDay: string): Promise<number>;
   /**
    * Absent -> running: inserts the key. False when any row already exists
    * (another tick, a second process, a failed run, or a finished one).

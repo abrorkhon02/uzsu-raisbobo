@@ -15,6 +15,8 @@ import { branchLabel, teamLabel } from './taxonomy';
 // and recipient; a pair that has a row is never recorded twice. Delivering:
 // due delivery rows are claimed atomically, sent and marked, so a failed or
 // interrupted send is retried later and one slow recipient blocks nobody.
+// With a copy target from the access register, each new routed application
+// is also posted once to an exec group topic, without retries.
 // The start is one read and one transaction that sets the cursor and records
 // the suppression rows together; nothing else writes either. The delivery table holds no applicant data; the text is built from a fresh
 // read of the application. Logs carry counts, the reference and error codes
@@ -61,6 +63,20 @@ export interface ApplicationAlertOptions {
   adminBaseUrl?: string;
   /** The most applications the start may suppress; a larger read is refused. Defaults to APPLICATION_BASELINE_LIMIT. */
   baselineLimit?: number;
+  /** A copy of each new routed application for an exec group topic; absent means no copies. */
+  copy?: AlertCopy;
+}
+
+/**
+ * Where the register sends a copy of each new alert besides the team leads.
+ * The copy goes out once, right after the scan that found the application is
+ * recorded; a failed copy is logged and not retried.
+ */
+export interface AlertCopy {
+  chatId: number;
+  topicId?: number;
+  /** Sends plain text to a group, in a topic when one is given. */
+  send: (chatId: number, topicId: number | undefined, text: string) => Promise<void>;
 }
 
 interface Counts {
@@ -72,6 +88,7 @@ interface Counts {
   forbidden: number;
   retried: number;
   gaveUp: number;
+  copied: number;
 }
 
 /** The admin applications list under the base URL; undefined when there is no usable base. */
@@ -174,13 +191,13 @@ function isAfter(row: ApplicationRow, cursor: ApplicationCursorPosition): boolea
  */
 export async function runApplicationAlertsTick(options: ApplicationAlertOptions): Promise<void> {
   const { store, logger } = options;
-  const counts: Counts = { rows: 0, queued: 0, unrouted: 0, sent: 0, denied: 0, forbidden: 0, retried: 0, gaveUp: 0 };
+  const counts: Counts = { rows: 0, queued: 0, unrouted: 0, sent: 0, denied: 0, forbidden: 0, retried: 0, gaveUp: 0, copied: 0 };
   const stored = await store.getApplicationCursor();
   const cursor = stored?.baselineDone === true ? stored : await startAlerts(options, stored);
   if (cursor === null) return;
   await scan(options, cursor, counts);
   await deliver(options, counts);
-  if (counts.queued > 0 || counts.unrouted > 0 || counts.sent + counts.denied + counts.forbidden + counts.retried + counts.gaveUp > 0) {
+  if (counts.queued > 0 || counts.unrouted > 0 || counts.copied > 0 || counts.sent + counts.denied + counts.forbidden + counts.retried + counts.gaveUp > 0) {
     logger.info({ event: 'application_alerts', ...counts }, 'application alerts handled');
   }
 }
@@ -229,6 +246,24 @@ async function scan(options: ApplicationAlertOptions, cursor: ApplicationCursorP
   const newest = fresh.at(-1);
   counts.rows += fresh.length;
   counts.queued += await options.store.recordApplicationScan(items, newest === undefined ? null : { lastCreatedAt: newest.createdAt, lastId: newest.id }, options.clock());
+  if (options.copy) await sendCopies(options, options.copy, fresh, counts);
+}
+
+/**
+ * One copy per application after the cursor that has a routed team lead. The
+ * recorded scan has moved the cursor past them, so no later tick copies them
+ * again; a failed copy is only logged.
+ */
+async function sendCopies(options: ApplicationAlertOptions, copy: AlertCopy, rows: readonly ApplicationRow[], counts: Counts): Promise<void> {
+  for (const row of rows) {
+    if (recipientsFor(options.routes, row.branch, row.team).length === 0) continue;
+    try {
+      await copy.send(copy.chatId, copy.topicId, applicationAlertText(row, options.adminBaseUrl));
+      counts.copied += 1;
+    } catch (error) {
+      options.logger.warn({ event: 'application_alert_copy_failed', reference: row.reference, code: errorCodeOf(error) }, 'application alert copy failed');
+    }
+  }
 }
 
 /** Claims due deliveries in rounds until none is due, and sends each one. */

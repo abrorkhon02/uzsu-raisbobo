@@ -12,6 +12,7 @@ import type {
   DueDeletion,
   KnowledgePage,
   MemberRecord,
+  MemberRequestOutcome,
   NewApplicationDelivery,
   NewMemberJoin,
   NewPendingAction,
@@ -214,6 +215,31 @@ export class PrismaStore extends PrismaReminderStore implements Store {
   async costSince(since: Date): Promise<number> {
     const result = await this.prisma.usageRecord.aggregate({ where: { at: { gte: since } }, _sum: { costMicroUsd: true } });
     return Number(result._sum.costMicroUsd ?? 0n);
+  }
+
+  async takeMemberRequest(telegramUserId: number, day: string, limit: number): Promise<MemberRequestOutcome> {
+    const id = BigInt(telegramUserId);
+    // The upsert counts only below the limit; at the limit it changes nothing and returns no row.
+    const counted = await this.prisma.$queryRaw<{ requests: number }[]>`
+      INSERT INTO "member_daily_usage" ("telegram_user_id", "day", "requests", "capped_notice")
+      VALUES (${id}, ${day}, 1, false)
+      ON CONFLICT ("telegram_user_id", "day") DO UPDATE SET "requests" = "member_daily_usage"."requests" + 1
+      WHERE "member_daily_usage"."requests" < ${limit}
+      RETURNING "requests"`;
+    if (counted.length > 0) return 'counted';
+    // Over the limit: only the one update that flips the flag sends the over-cap line.
+    const flagged = await this.prisma.$executeRaw`
+      UPDATE "member_daily_usage" SET "capped_notice" = true
+      WHERE "telegram_user_id" = ${id} AND "day" = ${day} AND "capped_notice" = false`;
+    return flagged > 0 ? 'capped' : 'silent';
+  }
+
+  countMemberUsersOn(day: string): Promise<number> {
+    return this.prisma.memberDailyUsage.count({ where: { day } });
+  }
+
+  async pruneMemberUsage(beforeDay: string): Promise<number> {
+    return (await this.prisma.memberDailyUsage.deleteMany({ where: { day: { lt: beforeDay } } })).count;
   }
 
   async claimJobRun(key: string, at: Date): Promise<boolean> {
