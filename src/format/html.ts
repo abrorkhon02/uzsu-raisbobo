@@ -124,14 +124,11 @@ function inline(text: string, open: Open): string {
 }
 
 const HEADING = /^\s{0,3}#{1,6}\s+(.*)$/;
-const TABLE_ROW = /^\s*\|.*\|\s*$/;
+// A table row starts with exactly one bar and ends with one; a line that starts
+// with two bars is never a table, so spoilers and tables cannot be confused.
+const TABLE_ROW = /^\s*\|(?!\|).*\|\s*$/;
 const TABLE_RULE = /^[\s|:-]+$/;
 const LIST_ITEM = /^\s*(?:-|•)\s+(.*)$/;
-
-/** A table row: bars that remain once the line's spoilers are taken out. */
-function isTableRow(line: string): boolean {
-  return TABLE_ROW.test(line) && TABLE_ROW.test(stripSpoilers(line));
-}
 
 /** The text with spoiler markers removed; bars in code spans, links and lone bars stay. */
 function stripSpoilers(line: string): string {
@@ -174,7 +171,7 @@ function convertLine(line: string): string | null {
     const title = heading[1]!.replace(/\*\*/g, '').trim();
     return title.length === 0 ? '' : `<b>${inline(title, { bold: true, italic: false, link: false, spoiler: false })}</b>`;
   }
-  if (isTableRow(line)) {
+  if (TABLE_ROW.test(line)) {
     if (TABLE_RULE.test(line)) return null;
     const cells = line
       .trim()

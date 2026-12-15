@@ -112,8 +112,9 @@ describe('plain fallbacks', () => {
     expect(toTelegramHtml('||see [doc](https://a.example/?q=a||b)||')).toBe('<tg-spoiler>see <a href="https://a.example/?q=a||b">doc</a></tg-spoiler>');
   });
 
-  it('keeps a table row with double bars a table, and a whole-line spoiler a spoiler', () => {
-    expect(toTelegramHtml('|| A | B ||')).toBe('• A · B');
+  it('treats a line as a table only when it starts with exactly one bar', () => {
+    expect(toTelegramHtml('| A ||B||')).toBe('• A · B');
+    expect(toTelegramHtml('|||one|| / ||two|||')).not.toContain('•');
     expect(toTelegramHtml('||x||')).toBe('<tg-spoiler>x</tg-spoiler>');
   });
 
