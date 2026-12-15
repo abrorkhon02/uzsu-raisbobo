@@ -110,7 +110,7 @@ export class KnowledgeIndex {
    */
   private listed: ReadonlyMap<string, string | null> = new Map();
   /** Whether any listing was applied in this process, an empty one included. */
-  private hasListing = false;
+  private listingApplied = false;
 
   /** Replaces the indexed pages with these rows; the listing stays. */
   load(pages: readonly KnowledgePage[]): void {
@@ -128,7 +128,7 @@ export class KnowledgeIndex {
   /** Replaces the listing with this one; takes effect for members at once. */
   applyListing(listed: readonly ListedPublication[]): void {
     this.listed = new Map(listed.map((page) => [page.id, page.publicUrl]));
-    this.hasListing = true;
+    this.listingApplied = true;
     this.rebuild();
   }
 
@@ -138,9 +138,14 @@ export class KnowledgeIndex {
    * whether it was applied.
    */
   applyFirstListing(listed: readonly ListedPublication[]): boolean {
-    if (this.hasListing) return false;
+    if (this.listingApplied) return false;
     this.applyListing(listed);
     return true;
+  }
+
+  /** Whether any listing was applied in this process, an empty one included; a load is not one. */
+  hasListing(): boolean {
+    return this.listingApplied;
   }
 
   /** Drops these pages from the listing, so members stop seeing them at once, whatever rows stay indexed. */

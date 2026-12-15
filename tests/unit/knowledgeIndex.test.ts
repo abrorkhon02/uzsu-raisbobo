@@ -117,4 +117,15 @@ describe('KnowledgeIndex', () => {
     expect(built.page('p1', 'all')).toEqual(p1);
     expect(built.page('p2', 'public')).toEqual(p2);
   });
+
+  it('reports whether a listing was applied, an empty one included, and a load does not count as one', () => {
+    const built = index([knowledgePage({ id: 'p1', publicUrl: 'https://uzsu.notion.site/p1' })]);
+    expect(built.hasListing()).toBe(false);
+
+    built.load([]);
+    expect(built.hasListing()).toBe(false);
+
+    built.applyListing([]);
+    expect(built.hasListing()).toBe(true);
+  });
 });

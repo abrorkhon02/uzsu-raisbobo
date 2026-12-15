@@ -239,8 +239,9 @@ is an ordinary question, a member's too.
   result `Tool limit reached for this round; the call was not run.` (about 14
   tokens), returned for each call past the third. Because a response is capped
   at `max_tokens` (400), only a few calls fit past the third; the estimate
-  allows 2 notices per round at about 30 tokens each with their `tool_result`
-  envelope, 60 tokens a round, carried in every later call. A round then adds
+  assumes 2 notices per round at about 30 tokens each with their `tool_result`
+  envelope, 60 tokens a round, carried in every later call. The 2 notices are
+  an assumption of this estimate, not a limit the code enforces. A round then adds
   at most 400 tokens of requests (the `max_tokens` of the requesting response)
   plus 3 results of 2,000 tokens (the estimate above; the largest real result,
   6,000 characters of page text, is about 1,500 tokens before its small
@@ -568,9 +569,11 @@ the tool block stays byte-stable per configuration. The
 `config/knowledge.md` fact sheet stays as before.
 
 Members read only the Notion pages published to the web. A page is published
-exactly when `knowledge_pages.public_url` is set: the sync stores the
-`public_url` of the Notion listing when it is a non-empty string (a missing or
-unreadable one counts as not published, and the column stays null). Members get
+when the latest successful Notion listing gives it a `public_url` that is a
+non-empty string (a missing or unreadable one counts as not published). The
+sync stores that link in `knowledge_pages.public_url` (null for a page the
+listing shows unpublished); the stored link is the value member visibility must
+match, and a set column alone never makes a page member-visible. Members get
 that web link, never the workspace `url`, in search results and in a page they
 read; an exec gets the workspace `url`. The member tools search only the
 published pages, and a page outside that scope answers exactly as a page that
@@ -583,10 +586,11 @@ link, so a page the listing shows unpublished or leaves out, and a relinked page
 whose new link is not yet stored, is hidden from members at once, whatever the
 rest of the run does. An empty listing is applied only over an empty table, or
 after the probe of a stored page answers 403 or 404, before the rows are
-deleted; otherwise the previous listing stays. A page the sync deletes (its read
-refused, or left out of the listing) is dropped from the index's listing at the
-same moment, so a failed delete or a failed reload cannot leave it
-member-visible. The stored links then follow the listing: a differing link is
+deleted; otherwise the previous listing stays. A page whose read Notion refuses
+is dropped from the index's listing before its row is deleted, so a failed
+delete or a failed reload cannot leave it member-visible; a page the listing
+leaves out is already hidden by the listing itself. The stored links then
+follow the listing: a differing link is
 written when the stored text is current, an unpublished page's link is cleared
 also when its re-read fails, and a row the run deletes is not written first. A
 page whose read fails keeps its stored row and only loses publication this way,
@@ -594,13 +598,24 @@ never gains a new link. A failed link write is logged
 (`knowledge_publish_write_failed`) and counted as failed, and any failed link
 write (clear, relink or first publish of an unchanged page) fails the day's
 sync with the error `knowledge_sync_link_write_failed` (logged as
-`knowledge_sync_failed`), so it is retried. The listing is
-held in memory only: after a restart nothing is member-visible until the
-startup listing (one Notion listing taken in the background when the table has
-rows, with no database write and no claim; an empty one is ignored and a failed
-one is logged as `knowledge_startup_listing_failed`) or the first successful
-listing of a sync is applied. A startup listing that returns after a sync
-applied a newer one is dropped.
+`knowledge_sync_failed`), so it is retried. A page whose re-read succeeds but
+whose row write fails keeps its old row, which the listing keeps hidden from
+members while its stored link differs from the listed one; the write is logged
+(`knowledge_page_write_failed`) and counted as failed, and it fails the day's
+sync with the error `knowledge_sync_page_write_failed` (logged as
+`knowledge_sync_failed`), so it is retried. The listing is held in memory only:
+after a restart nothing is member-visible until the first accepted listing. That
+is the startup listing (one Notion listing taken in the background when the
+table has rows, with no database write and no claim), the same listing retried
+on every 10-minute tick, whatever the hour, while no listing is applied, or the
+first successful listing of a sync. An empty startup or tick listing is
+ignored and a failed one is logged as `knowledge_startup_listing_failed`; the
+next tick tries again. A startup or tick listing that returns after a sync
+applied a newer one is dropped. Accepted risk: when both reloads after a run
+fail (the one before the run is marked finished and the best-effort one after a
+failure), the index can keep an older row; a later listing whose link matches
+that older row's link shows members the older text of a page Notion lists as
+published, until the next successful reload.
 Rows that existed before migration
 `20261215140000_knowledge_page_public` have no link and stay hidden from members
 until the first sync after it.

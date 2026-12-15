@@ -171,7 +171,8 @@ async function main(): Promise<void> {
           hours: env.MAIL_WATCH_HOURS,
         });
   // The knowledge sync runs at most once per Berlin date, claimed in the
-  // database; the startup run only fills an empty table.
+  // database. The startup run syncs an empty table and only lists a filled
+  // one; while no listing is applied, every tick takes one listing first.
   // Application alerts need both the Verify read connection and the routes file.
   const alertsOff =
     env.VERIFY_DATABASE_URL === undefined ? 'no_database_url' : applicationRoutes === null ? 'no_routes_file' : null;
@@ -221,8 +222,9 @@ async function main(): Promise<void> {
     // The index comes from the table. An empty table is filled by one sync in
     // the background, which reloads the index itself, so a slow first sync
     // never delays the bot. Over a filled table one Notion listing in the
-    // background makes the published pages member-visible again; until it
-    // returns, members see none.
+    // background makes the published pages member-visible again; until the
+    // first listing is applied (this one, a tick's retry or a sync), members
+    // see none.
     knowledgeIndex.load(await store.listKnowledgePages());
     runKnowledgeStartup({ store, notion, clock: systemClock, logger, index: knowledgeIndex }).catch((error: unknown) =>
       logError(logger, error, 'knowledge_startup_failed'),

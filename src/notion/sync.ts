@@ -1,6 +1,6 @@
 import { berlinDate, berlinHour, type Clock } from '../clock';
 import { logError, type Logger } from '../logger';
-import type { ListedPublication } from '../knowledge/index';
+import type { KnowledgeIndex } from '../knowledge/index';
 import type { KnowledgePage, Store } from '../store/types';
 import { NotionError, type NotionClient } from './types';
 
@@ -36,15 +36,10 @@ export interface KnowledgeSyncOptions {
    * The in-memory search index and the owner of member visibility. It takes
    * every successful listing the moment it returns, before any database read
    * or write (an empty one only once the probe proves access is gone), forgets
-   * each page the moment the sync deletes its row, and is rebuilt from the
-   * table after every run, failed runs included.
+   * a page Notion refuses before the sync deletes its row, and is rebuilt from
+   * the table after every run, failed runs included.
    */
-  index: {
-    load(pages: readonly KnowledgePage[]): void;
-    applyListing(listed: readonly ListedPublication[]): void;
-    applyFirstListing(listed: readonly ListedPublication[]): boolean;
-    forget(ids: readonly string[]): void;
-  };
+  index: Pick<KnowledgeIndex, 'load' | 'applyListing' | 'applyFirstListing' | 'forget' | 'hasListing'>;
 }
 
 export interface KnowledgeTickOptions extends KnowledgeSyncOptions {
@@ -67,8 +62,9 @@ export interface KnowledgeTickOptions extends KnowledgeSyncOptions {
  * the stored links in line with it: a link that differs from the listing is
  * written when the stored text is current, and cleared when the listing shows
  * the page unpublished; a row the run deletes is not written first. A failed
- * link write is logged and counted, and the run throws once it is otherwise
- * done, so the day's claim is retried.
+ * link write, or a failed write of a page read in this run, is logged and
+ * counted, and the run throws once it is otherwise done, so the day's claim
+ * is retried.
  */
 export async function syncKnowledge(options: KnowledgeSyncOptions): Promise<KnowledgeSyncCounts> {
   const listed = await options.notion.listPages();
@@ -81,6 +77,7 @@ export async function syncKnowledge(options: KnowledgeSyncOptions): Promise<Know
   const refused: string[] = [];
   let attempted = 0;
   let linkWriteFailed = false;
+  let pageWriteFailed = false;
   for (const page of listed) {
     seen.add(page.id);
     const stored = existing.get(page.id);
@@ -93,18 +90,9 @@ export async function syncKnowledge(options: KnowledgeSyncOptions): Promise<Know
       continue;
     }
     attempted += 1;
+    let text: string;
     try {
-      const text = await options.notion.pageText(page.id);
-      await options.store.upsertKnowledgePage({
-        id: page.id,
-        title: page.title,
-        url: page.url,
-        text,
-        editedAt: page.lastEditedTime,
-        syncedAt,
-        publicUrl: page.publicUrl,
-      });
-      counts.read += 1;
+      text = await options.notion.pageText(page.id);
     } catch (error) {
       // A refused page is deleted below, so its link is not written first.
       if (isAccessWithdrawn(error)) {
@@ -118,6 +106,25 @@ export async function syncKnowledge(options: KnowledgeSyncOptions): Promise<Know
       if (stored !== undefined && stored.publicUrl !== null && page.publicUrl === null) {
         if (!(await writePublicUrl(options, stored, null, counts))) linkWriteFailed = true;
       }
+      continue;
+    }
+    try {
+      await options.store.upsertKnowledgePage({
+        id: page.id,
+        title: page.title,
+        url: page.url,
+        text,
+        editedAt: page.lastEditedTime,
+        syncedAt,
+        publicUrl: page.publicUrl,
+      });
+      counts.read += 1;
+    } catch (error) {
+      // The old row stays; the listing keeps a relinked page hidden until the
+      // stored row carries the listed link, and the run fails so it is retried.
+      counts.failed += 1;
+      logError(options.logger, error, 'knowledge_page_write_failed');
+      pageWriteFailed = true;
     }
   }
   // One refused read could be a revoked page, but every read refused in one
@@ -134,14 +141,13 @@ export async function syncKnowledge(options: KnowledgeSyncOptions): Promise<Know
     await options.store.deleteKnowledgePages(refused);
     counts.deleted += refused.length;
   }
+  // The listing applied above already hides these pages from members.
   const removed = [...existing.keys()].filter((id) => !seen.has(id));
-  if (removed.length > 0) {
-    options.index.forget(removed);
-    await options.store.deleteKnowledgePages(removed);
-  }
+  if (removed.length > 0) await options.store.deleteKnowledgePages(removed);
   counts.deleted += removed.length;
   options.logger.info({ event: 'knowledge_sync', ...counts }, 'knowledge synced');
   // The index already follows the listing; a failed run retries the write.
+  if (pageWriteFailed) throw new Error('knowledge_sync_page_write_failed');
   if (linkWriteFailed) throw new Error('knowledge_sync_link_write_failed');
   return counts;
 }
@@ -210,29 +216,43 @@ function isAccessWithdrawn(error: unknown): boolean {
 }
 
 /**
- * One tick of the daily job. Runs at most once per Berlin date: the claim is
- * the guarantee, and it is released when the sync fails so a later tick can
- * try again. Returns true when a sync ran.
+ * One tick of the daily job. While the index has no listing (after a restart,
+ * until the startup listing, a tick's listing or a sync's is applied), every
+ * tick first takes one listing, whatever the hour, so members do not wait for
+ * the daily run when the startup listing failed or came back empty. The
+ * sync runs at most once per Berlin date: the claim is the guarantee, and it is
+ * released when the sync fails so a later tick can try again. Returns true
+ * when a sync ran.
  */
 export async function runKnowledgeTick(options: KnowledgeTickOptions): Promise<boolean> {
   const now = options.clock();
+  if (!options.index.hasListing()) await applyFirstListing(options);
   if (berlinHour(now) < options.hour) return false;
   return runClaimed(options, now);
 }
 
 /**
  * The startup work. An empty pages table gets one sync. Over a non-empty table
- * one Notion listing is taken, with no database write and no claim, so members
- * see the published pages again without waiting for the next daily run; an
- * empty listing is ignored, and a failed one is logged
- * (`knowledge_startup_listing_failed`), leaving nothing member-visible until a
- * sync lists the pages. The listing is applied only while no sync applied a
- * newer one; the log line carries the count and whether it was applied.
- * Returns true when a sync ran.
+ * one Notion listing is taken (applyFirstListing below), so members see the
+ * published pages again without waiting for the next daily run. Returns true
+ * when a sync ran.
  */
 export async function runKnowledgeStartup(options: KnowledgeSyncOptions): Promise<boolean> {
   const existing = await options.store.listKnowledgePages();
   if (existing.length === 0) return runClaimed(options, options.clock());
+  await applyFirstListing(options);
+  return false;
+}
+
+/**
+ * Takes one Notion listing with no database read or write and no claim, and
+ * applies it only while no listing was applied yet, so it never replaces a
+ * newer one a sync applied meanwhile. An empty listing is ignored, and a
+ * failed one is logged (`knowledge_startup_listing_failed`); either way
+ * nothing becomes member-visible and the next tick tries again. The log line
+ * carries the count and whether the listing was applied.
+ */
+async function applyFirstListing(options: KnowledgeSyncOptions): Promise<void> {
   try {
     const listed = await options.notion.listPages();
     const applied = listed.length > 0 && options.index.applyFirstListing(listed);
@@ -240,7 +260,6 @@ export async function runKnowledgeStartup(options: KnowledgeSyncOptions): Promis
   } catch (error) {
     logError(options.logger, error, 'knowledge_startup_listing_failed');
   }
-  return false;
 }
 
 async function runClaimed(options: KnowledgeSyncOptions, now: Date): Promise<boolean> {
