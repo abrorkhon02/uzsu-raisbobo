@@ -41,7 +41,7 @@ export interface ApplicationScanResult {
   firstDelivered: string[];
 }
 
-export type PendingKind = 'set_due_date' | 'set_state' | 'assign' | 'add_comment' | 'create_issue' | 'update_issue' | 'save_fact';
+export type PendingKind = 'set_due_date' | 'set_state' | 'assign' | 'add_comment' | 'create_issue' | 'update_issue' | 'save_fact' | 'forget_message';
 
 /**
  * pending -> running -> done | failed | cancelled (the asker lost access) |
@@ -218,6 +218,8 @@ export interface ChatMessageQuery {
   since: Date;
   until?: Date;
   limit: number;
+  /** False leaves out the bot's rows stored under the exec tier, for anyone who is not an exec right now. */
+  includeExecRows: boolean;
 }
 
 /** Who reads a saved fact: execs only, or members too. */
@@ -397,7 +399,10 @@ export interface Store extends ReminderStore {
   getChatMessage(chatId: number, messageId: number): Promise<ChatMessageRecord | null>;
   /** True when a row was deleted. */
   deleteChatMessage(chatId: number, messageId: number): Promise<boolean>;
-  /** Messages of the query's chats dated within its range whose text matches its terms, newest first. */
+  /**
+   * Messages of the query's chats dated within its range whose text matches its terms, newest first; without
+   * `includeExecRows`, none of the bot's rows stored under the exec tier.
+   */
   searchChatMessages(query: ChatMessageQuery): Promise<ChatMessageRecord[]>;
   /**
    * The bot's rows answering the asker's questions in the chat and thread, newest first, each with the question's

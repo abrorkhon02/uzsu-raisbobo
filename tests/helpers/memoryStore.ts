@@ -530,6 +530,7 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     const chats = new Set(query.chatIds);
     const found = [...this.chatMessages.values()]
       .filter((m) => chats.has(m.chatId) && m.date >= query.since && (query.until === undefined || m.date <= query.until))
+      .filter((m) => query.includeExecRows || this.chatAnswers.get(`${m.chatId}:${m.messageId}`)?.tier !== 'exec')
       .filter((m) => textMatches(m.text, query.terms, query.match))
       .sort((a, b) => b.date.getTime() - a.date.getTime() || b.messageId - a.messageId)
       .slice(0, Math.max(0, query.limit))

@@ -7,6 +7,7 @@ import { MailError } from '../mail/client';
 import type { Mailbox } from '../mail/config';
 import type { MailClient } from '../mail/types';
 import type { ChatMemory, RecalledMessage } from '../memory/chatMemory';
+import type { MemoryAsker } from '../memory/memoryAccess';
 import type { People, Person } from '../people';
 import type { ActionService, Placement } from '../services/actions';
 import { truncate } from '../text';
@@ -75,6 +76,9 @@ export const RECALL_NOTICE =
 
 /** The one answer for a forget that found nothing and a forget that was refused, so a refusal never tells whether a message exists. */
 export const FORGET_NOT_FOUND = 'No stored message that this person may make the bot forget. Nothing was deleted.';
+
+/** What a member hears for a forget by ref: members make the bot forget a message only by replying to it. */
+export const FORGET_BY_REPLY = 'Members make the bot forget a message only by replying to it. Tell the person to reply to the message they want forgotten and ask again. Nothing was deleted.';
 
 /** The answer when the chat memory store fails. */
 export const MEMORY_FAILED = 'The chat memory could not be reached. Tell the person to try again later.';
@@ -271,19 +275,20 @@ export class ToolRunner {
 
   /**
    * The discussion memory tools. ChatMemory applies the recall and forget
-   * rules on every call; members forget only their own messages and never
-   * reach save, which MEMBER_TOOLS keeps from them.
+   * rules on every call, at the tier the person is answered in; members
+   * forget only their own messages, only by replying, and never reach save,
+   * which MEMBER_TOOLS keeps from them.
    */
   private async memoryTool(name: ToolName, input: unknown, context: ToolContext): Promise<ToolOutcome> {
     const memory = this.options.memory;
     if (!memory) return fail('Chat memory is not available here.');
-    const askerId = context.tier === 'exec' ? context.asker.telegramId : context.askerId;
+    const asker = { id: context.tier === 'exec' ? context.asker.telegramId : context.askerId, tier: context.tier };
     try {
       switch (name) {
         case 'search_chat_memory':
-          return ok(await this.searchMemory(memory, askerId, input as ToolInput<'search_chat_memory'>, context));
+          return ok(await this.searchMemory(memory, asker, input as ToolInput<'search_chat_memory'>, context));
         case 'forget_message':
-          return ok(await this.forgetMessage(memory, askerId, input as ToolInput<'forget_message'>, context));
+          return await this.forgetMessage(memory, asker, input as ToolInput<'forget_message'>, context);
         case 'save_to_knowledge':
           if (context.tier !== 'exec') return fail(MEMBER_TOOL_REFUSAL);
           return await this.proposeSave(memory, input as ToolInput<'save_to_knowledge'>, context);
@@ -297,8 +302,8 @@ export class ToolRunner {
     }
   }
 
-  private async searchMemory(memory: ChatMemory, askerId: number, input: ToolInput<'search_chat_memory'>, context: ToolContext) {
-    const found = await memory.recall(askerId, context.chat.id, {
+  private async searchMemory(memory: ChatMemory, asker: MemoryAsker, input: ToolInput<'search_chat_memory'>, context: ToolContext) {
+    const found = await memory.recall(asker, context.chat.id, {
       query: input.query,
       ...(input.from === undefined ? {} : { from: berlinDayStart(input.from) }),
       // The `to` day is included up to its last millisecond, Berlin time.
@@ -310,13 +315,38 @@ export class ToolRunner {
     return { notice: RECALL_NOTICE, messages: others.map(recalledFields) };
   }
 
-  /** Forgets the message named by ref, else the one replied to. Missing and refused give one answer. */
-  private async forgetMessage(memory: ChatMemory, askerId: number, input: ToolInput<'forget_message'>, context: ToolContext) {
-    const target = input.ref !== undefined ? parseRef(input.ref) : context.turn?.replyTo ? { chatId: context.chat.id, messageId: context.turn.replyTo.messageId } : null;
+  /**
+   * Forgets the message named by ref, else the one replied to. The message
+   * the person replied to is forgotten at once. Any other ref is the model's
+   * choice: an exec gets a confirmation card that names the chat, the date
+   * and the sender, and the message goes only on the asker's press; a member
+   * is told to reply to the message instead. Missing and refused give one
+   * answer.
+   */
+  private async forgetMessage(memory: ChatMemory, asker: MemoryAsker, input: ToolInput<'forget_message'>, context: ToolContext): Promise<ToolOutcome> {
+    const askedIn = context.chat.id;
+    const replied = context.turn?.replyTo ? { chatId: askedIn, messageId: context.turn.replyTo.messageId } : null;
+    const target = input.ref !== undefined ? parseRef(input.ref) : replied;
     if (target === null) throw new ToolInputError('Name the message: give its ref from search_chat_memory, or ask the person to reply to it.');
-    const result = await memory.forget(askerId, target.chatId, target.messageId, context.tier === 'member');
-    if (result !== 'forgotten') throw new ToolInputError(FORGET_NOT_FOUND);
-    return { status: 'forgotten' };
+    if (replied !== null && target.chatId === replied.chatId && target.messageId === replied.messageId) {
+      if ((await memory.forget(asker, askedIn, target.chatId, target.messageId)) !== 'forgotten') throw new ToolInputError(FORGET_NOT_FOUND);
+      return ok({ status: 'forgotten' });
+    }
+    if (context.tier === 'member') throw new ToolInputError(FORGET_BY_REPLY);
+    const message = await memory.forgettable(asker, askedIn, target.chatId, target.messageId);
+    if (!message) throw new ToolInputError(FORGET_NOT_FOUND);
+    return this.post(
+      {
+        kind: 'forget_message',
+        askerName: context.asker.name,
+        chatId: message.chatId,
+        messageId: message.messageId,
+        chatTitle: message.chatTitle,
+        senderName: message.senderName,
+        sentAt: message.date.toISOString(),
+      },
+      context,
+    );
   }
 
   /**
@@ -326,16 +356,16 @@ export class ToolRunner {
    * Visibility is never part of the payload here: only the press sets it.
    */
   private async proposeSave(memory: ChatMemory, input: ToolInput<'save_to_knowledge'>, context: ExecToolContext): Promise<ToolOutcome> {
-    const askerId = context.asker.telegramId;
+    const asker = { id: context.asker.telegramId, tier: 'exec' as const };
     let source: { chatId: number; chatTitle: string | null; messageId: number | null; date: Date };
     if (input.ref !== undefined) {
       const { chatId, messageId } = parseRef(input.ref);
-      const row = await memory.readable(askerId, context.chat.id, chatId, messageId);
+      const row = await memory.readable(asker, context.chat.id, chatId, messageId);
       if (!row) throw new ToolInputError('No stored message with that ref that this person may read here. Nothing was proposed.');
       source = { chatId, chatTitle: row.chatTitle, messageId, date: row.date };
     } else {
       const turn = context.turn;
-      if (!turn || !(await memory.visibleChats(askerId, context.chat.id)).includes(context.chat.id)) {
+      if (!turn || !(await memory.visibleChats(asker, context.chat.id)).includes(context.chat.id)) {
         throw new ToolInputError('This chat is not one whose messages can be saved. Nothing was proposed.');
       }
       const message = turn.replyTo ?? turn;

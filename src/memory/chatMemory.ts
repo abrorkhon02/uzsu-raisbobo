@@ -5,6 +5,7 @@ import { tokenize } from '../knowledge/index';
 import { logError, type Logger } from '../logger';
 import type { ChatMessageRecord, SavedFact, Store } from '../store/types';
 import { truncate } from '../text';
+import { MemoryAccess, type AccessCheck, type MemoryAsker } from './memoryAccess';
 
 // Discussion memory: the chat messages RaisBobo keeps for 90 days, who may
 // recall which of them, who may make it forget one, and the daily purge.
@@ -119,44 +120,41 @@ export interface ChatMemoryOptions {
 }
 
 export class ChatMemory {
-  constructor(private readonly options: ChatMemoryOptions) {}
+  /** The one access policy every read, store and forget goes through. */
+  private readonly policy: MemoryAccess;
 
-  /** Chats whose messages are never stored or recalled. */
-  private get excluded(): ReadonlySet<number> {
-    return new Set(this.options.access.register.memory?.exclude ?? []);
-  }
-
-  /** The configured groups and the door chat, each once. */
-  private knownGroups(): number[] {
-    const ids = this.options.access.register.groups.map((group) => group.chatId);
-    if (this.options.doorChatId !== undefined) ids.push(this.options.doorChatId);
-    return [...new Set(ids)];
-  }
-
-  /**
-   * Whether a message of this chat may be stored: never for an excluded chat;
-   * a group only when it is configured; a private chat only when the person
-   * has a tier right now.
-   */
-  private async storable(chatId: number): Promise<boolean> {
-    if (this.excluded.has(chatId)) return false;
-    if (chatId < 0) return this.knownGroups().includes(chatId);
-    return (await this.options.access.tier(chatId)).kind !== 'none';
+  constructor(private readonly options: ChatMemoryOptions) {
+    this.policy = new MemoryAccess({
+      access: options.access,
+      ...(options.doorChatId === undefined ? {} : { doorChatId: options.doorChatId }),
+    });
   }
 
   /** Stores a received message or a sent answer. Never throws: a failure is logged and the answer goes on. */
   async record(message: ChatMessageRecord): Promise<void> {
     try {
       if (message.text.trim() === '') return;
-      if (!(await this.storable(message.chatId))) return;
+      if (!(await this.policy.storable(message.chatId))) return;
       await this.options.store.recordChatMessage(message);
     } catch (error) {
       logError(this.options.logger, error, 'memory_record_failed');
     }
   }
 
-  /** Stores one of the bot's own answers, tied to the exchange it belongs to. Never throws. */
+  /**
+   * Stores one of the bot's own answers, tied to the exchange it belongs to,
+   * only while the asker may read the chat it went to at the tier it was
+   * answered in: an answer to the member tier in an exec group is never
+   * stored. Never throws.
+   */
   async recordAnswer(row: AnswerRow): Promise<void> {
+    try {
+      const chats = await this.policy.readableChats({ id: row.askerId, tier: row.tier }, row.chatId, { fresh: false });
+      if (!chats.includes(row.chatId)) return;
+    } catch (error) {
+      logError(this.options.logger, error, 'memory_record_failed');
+      return;
+    }
     await this.record({
       chatId: row.chatId,
       threadId: row.threadId,
@@ -170,10 +168,14 @@ export class ChatMemory {
     });
   }
 
-  /** Updates the stored text after an edit; never stores a message that is not stored. Never throws. */
+  /**
+   * Updates the stored text after an edit; never stores a message that is not
+   * stored, and never changes one of a chat that may not be stored now (a
+   * private chat of someone without a tier). Never throws.
+   */
   async recordEdit(chatId: number, messageId: number, text: string): Promise<void> {
     try {
-      if (this.excluded.has(chatId) || text.trim() === '') return;
+      if (text.trim() === '' || !(await this.policy.storable(chatId))) return;
       await this.options.store.editChatMessage(chatId, messageId, text);
     } catch (error) {
       logError(this.options.logger, error, 'memory_record_failed');
@@ -183,14 +185,16 @@ export class ChatMemory {
   /**
    * The asker's exchanges with the bot in this chat and thread over the last WINDOW_DAYS days, oldest first, read
    * from the stored messages: the asker's message and the bot's replies to it (card lines marked). The newest
-   * exchanges are kept while the total stays within WINDOW_MAX_CHARS. A chat in `memory.exclude` has no window.
-   * A failed read is logged and gives an empty window, so an answer never waits on it.
+   * exchanges are kept while the total stays within WINDOW_MAX_CHARS. A chat the asker may not read at the key's
+   * tier has no window: an excluded chat, and the member tier in an exec group. A failed read is logged and gives
+   * an empty window, so an answer never waits on it.
    */
   async window(key: WindowKey): Promise<WindowExchange[]> {
     const { store, clock, logger } = this.options;
-    if (this.excluded.has(key.chatId)) return [];
     let rows;
     try {
+      const chats = await this.policy.readableChats({ id: key.askerId, tier: key.tier }, key.chatId, { fresh: false });
+      if (!chats.includes(key.chatId)) return [];
       rows = await store.chatWindow({
         chatId: key.chatId,
         threadId: key.threadId,
@@ -223,39 +227,35 @@ export class ChatMemory {
   }
 
   /**
-   * The chats the asker may recall from, asked in `chatId`. In a group: that
-   * group alone, while the asker is a member of it. In the asker's own
-   * private chat, for a person with a tier: that chat plus every configured
-   * group the asker is a member of right now. Left, kicked and failed
+   * The chats the asker may recall from, asked in `askedIn`: MemoryAccess.readableChats. Left, kicked and failed
    * membership checks count as not a member; excluded chats never count.
    */
-  async visibleChats(askerId: number, chatId: number): Promise<number[]> {
-    const { access } = this.options;
-    const excluded = this.excluded;
-    if (chatId < 0) {
-      if (excluded.has(chatId) || !this.knownGroups().includes(chatId)) return [];
-      return (await access.inGroup(askerId, chatId)) ? [chatId] : [];
-    }
-    if (chatId !== askerId) return [];
-    if ((await access.tier(askerId)).kind === 'none') return [];
-    const groups = this.knownGroups().filter((id) => !excluded.has(id));
-    const member = await Promise.all(groups.map((id) => access.inGroup(askerId, id)));
-    return [...(excluded.has(askerId) ? [] : [askerId]), ...groups.filter((_, index) => member[index])];
+  async visibleChats(asker: MemoryAsker, askedIn: number, opts: AccessCheck = { fresh: false }): Promise<number[]> {
+    return this.policy.readableChats(asker, askedIn, opts);
   }
 
   /**
    * Messages matching the query from the chats the asker may recall, at most
-   * RECALL_LIMIT, newest first, none older than MEMORY_DAYS. Every term must
-   * match; when that finds nothing, any term may.
+   * RECALL_LIMIT, newest first, none older than MEMORY_DAYS. The bot's rows
+   * answering the exec tier are left out unless the request and the live
+   * tier are both exec. Every term must match; when that finds nothing, any
+   * term may.
    */
-  async recall(askerId: number, chatId: number, query: RecallQuery): Promise<RecalledMessage[]> {
-    const chats = await this.visibleChats(askerId, chatId);
+  async recall(asker: MemoryAsker, askedIn: number, query: RecallQuery): Promise<RecalledMessage[]> {
+    const { chats, execRows } = await this.policy.scope(asker, askedIn, { fresh: false });
     if (chats.length === 0) return [];
     const floor = new Date(this.options.clock().getTime() - MEMORY_MS);
     const since = query.from !== undefined && query.from > floor ? query.from : floor;
     if (query.to !== undefined && query.to < since) return [];
     const terms = [...new Set(tokenize(query.query))].slice(0, MAX_TERMS);
-    const base = { chatIds: chats, terms, since, limit: RECALL_LIMIT, ...(query.to === undefined ? {} : { until: query.to }) };
+    const base = {
+      chatIds: chats,
+      terms,
+      since,
+      limit: RECALL_LIMIT,
+      includeExecRows: execRows,
+      ...(query.to === undefined ? {} : { until: query.to }),
+    };
     let rows = await this.options.store.searchChatMessages({ ...base, match: 'all' });
     if (rows.length === 0 && terms.length > 1) rows = await this.options.store.searchChatMessages({ ...base, match: 'any' });
     const allowed = new Set(chats);
@@ -278,8 +278,8 @@ export class ChatMemory {
    * one of `visibleChats` right now and it is younger than MEMORY_DAYS.
    * Null otherwise, and for a message that is not stored.
    */
-  async readable(askerId: number, askedIn: number, chatId: number, messageId: number): Promise<ChatMessageRecord | null> {
-    if (!(await this.visibleChats(askerId, askedIn)).includes(chatId)) return null;
+  async readable(asker: MemoryAsker, askedIn: number, chatId: number, messageId: number): Promise<ChatMessageRecord | null> {
+    if (!(await this.visibleChats(asker, askedIn)).includes(chatId)) return null;
     const row = await this.options.store.getChatMessage(chatId, messageId);
     if (!row || row.date < new Date(this.options.clock().getTime() - MEMORY_MS)) return null;
     return row;
@@ -300,29 +300,42 @@ export class ChatMemory {
   }
 
   /**
-   * Deletes one stored message when `mayForget` allows the asker. A missing
-   * message and a refused one give the same answer, so a refusal never tells
-   * whether the message exists. `ownOnly` refuses every message the asker
-   * did not send.
+   * The stored message when the asker may make the bot forget it, asked in
+   * `askedIn`; null otherwise. From a group, only a message of that group.
+   * From a private chat, only the asker's own. The member tier never reaches
+   * an exec group, asked there or named from elsewhere, and forgets only its
+   * own messages. Then `mayForget` decides. Checks that refuse need no store
+   * call come first.
    */
-  async forget(askerId: number, chatId: number, messageId: number, ownOnly = false): Promise<ForgetResult> {
+  async forgettable(asker: MemoryAsker, askedIn: number, chatId: number, messageId: number, opts: AccessCheck = { fresh: false }): Promise<ChatMessageRecord | null> {
     const { store, access } = this.options;
+    if (askedIn < 0 ? chatId !== askedIn : askedIn !== asker.id) return null;
+    if (asker.tier === 'member' && (this.policy.isExecGroup(askedIn) || this.policy.isExecGroup(chatId))) return null;
     const message = await store.getChatMessage(chatId, messageId);
-    if (!message) return 'not_found';
-    const own = message.senderId !== null && message.senderId === askerId;
-    // The member tier forgets only its own messages, whatever the exec rule would allow elsewhere.
-    if (ownOnly && !own) return 'not_found';
+    if (!message) return null;
+    const own = message.senderId !== null && message.senderId === asker.id;
+    if (asker.tier === 'member' && !own) return null;
+    const options = { fresh: opts.fresh };
     const facts: ForgetFacts = own
-      ? { askerId, message, chatKind: undefined, execInChat: false, memberOfChat: false }
+      ? { askerId: asker.id, message, chatKind: undefined, execInChat: false, memberOfChat: false }
       : {
-          askerId,
+          askerId: asker.id,
           message,
           chatKind: access.group(chatId)?.kind,
-          execInChat: (await access.execIn(askerId, chatId)) !== null,
-          memberOfChat: chatId > 0 ? chatId === askerId : await access.inGroup(askerId, chatId),
+          execInChat: (await access.execIn(asker.id, chatId, options)) !== null,
+          memberOfChat: chatId > 0 ? chatId === asker.id : await access.inGroup(asker.id, chatId, options),
         };
-    if (!mayForget(facts)) return 'not_found';
-    return (await store.deleteChatMessage(chatId, messageId)) ? 'forgotten' : 'not_found';
+    return mayForget(facts) ? message : null;
+  }
+
+  /**
+   * Deletes one stored message when `forgettable` allows it. A missing
+   * message and a refused one give the same answer, so a refusal never tells
+   * whether the message exists.
+   */
+  async forget(asker: MemoryAsker, askedIn: number, chatId: number, messageId: number, opts: AccessCheck = { fresh: false }): Promise<ForgetResult> {
+    if (!(await this.forgettable(asker, askedIn, chatId, messageId, opts))) return 'not_found';
+    return (await this.options.store.deleteChatMessage(chatId, messageId)) ? 'forgotten' : 'not_found';
   }
 
   /**

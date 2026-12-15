@@ -33,7 +33,7 @@ function msg(messageId: number, text: string, over: Partial<ChatMessageRecord> =
 }
 
 function query(over: Partial<ChatMessageQuery> = {}): ChatMessageQuery {
-  return { chatIds: [CHAT], terms: [], match: 'all', since: at(-10_000), limit: 50, ...over };
+  return { chatIds: [CHAT], terms: [], match: 'all', since: at(-10_000), limit: 50, includeExecRows: true, ...over };
 }
 
 const ids = (rows: ChatMessageRecord[]) => rows.map((row) => row.messageId);
@@ -95,6 +95,15 @@ describe('searchChatMessages', () => {
 
   it('finds a word by its prefix', async () => {
     expect(ids(await store.searchChatMessages(query({ terms: ['budg'] })))).toEqual([3, 1]);
+  });
+
+  it('leaves out the bot rows stored under the exec tier unless asked to include them', async () => {
+    const bot = { senderId: null, senderName: 'RaisBobo' };
+    await store.recordChatMessage(msg(5, 'Budget answer for an exec', { ...bot, answer: { replyTo: 3, askerId: 7001, tier: 'exec', card: false } }));
+    await store.recordChatMessage(msg(6, 'Budget answer for a member', { ...bot, answer: { replyTo: 3, askerId: 7001, tier: 'member', card: false } }));
+
+    expect(ids(await store.searchChatMessages(query({ terms: ['budg'] })))).toEqual([6, 5, 3, 1]);
+    expect(ids(await store.searchChatMessages(query({ terms: ['budg'], includeExecRows: false })))).toEqual([6, 3, 1]);
   });
 
   it('does not match a prefix inside a word', async () => {

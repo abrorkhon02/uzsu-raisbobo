@@ -120,6 +120,12 @@ export const saveStatus = {
   failed: '⚠️ Not saved. Ask again.',
 } as const;
 
+/** The status line of a forget card that has ended with a delete, or could not confirm one. */
+export const forgetStatus = {
+  done: '✅ Forgotten',
+  failed: '⚠️ Not confirmed. Ask again.',
+} as const;
+
 /** The private /help of an exec: what the assistant does and its commands (Telegram HTML). */
 export function assistantHelp(withBrief: boolean): string {
   return [

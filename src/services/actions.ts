@@ -180,8 +180,9 @@ export class ActionService {
    */
   async press(input: PressInput): Promise<PressResult> {
     const { store, access } = this.options;
-    // Nobody who is not an exec in the card's chat learns anything, and leaves no trace.
-    if (!(await access.execIn(input.fromId, input.chatId))) return {};
+    // Nobody who is not an exec in the card's chat learns anything, and leaves no trace. Asked of Telegram past the
+    // cache, so access revoked a moment ago counts.
+    if (!(await access.execIn(input.fromId, input.chatId, { fresh: true }))) return {};
     const row = await store.getPending(input.id);
     if (!row || row.chatId !== input.chatId || row.cardMessageId !== input.messageId) return { toast: toast.stale };
     const payload = parsePayload(row.payload);
@@ -220,11 +221,13 @@ export class ActionService {
    * threshold; an older claim is interrupted here instead. Otherwise the card
    * always shows the outcome, even when the store fails afterwards. A save
    * card's source message must also still be one the asker may recall from
-   * the card's chat; otherwise it ends as cancelled the same way.
+   * the card's chat, and a forget card's message one the asker may make the
+   * bot forget from there; otherwise it ends as cancelled the same way. Every
+   * check here asks Telegram past the membership cache.
    */
   private async run(row: PendingAction, payload: ActionPayload): Promise<void> {
     const { store, linear, clock, logger, access } = this.options;
-    if (!(await access.execIn(row.telegramUserId, row.chatId)) || !(await this.sourceReadable(row, payload))) {
+    if (!(await access.execIn(row.telegramUserId, row.chatId, { fresh: true })) || !(await this.sourceReadable(row, payload))) {
       await this.quietly('pending_finish_failed', () => store.finishPending(row.id, 'cancelled', clock()));
       await this.quietly('payload_clear_failed', () => store.clearPayload(row.id));
       await this.log(row.telegramUserId, row, payload, 'cancelled');
@@ -249,7 +252,12 @@ export class ActionService {
     this.dispatched.add(row.id);
     try {
       try {
-        const result = payload.kind === 'save_fact' ? await this.save(row, payload) : await executeAction(linear, payload);
+        const result =
+          payload.kind === 'save_fact'
+            ? await this.save(row, payload)
+            : payload.kind === 'forget_message'
+              ? await this.forget(row, payload)
+              : await executeAction(linear, payload);
         identifier = result.identifier;
         if (result.url !== undefined && result.identifier !== null) created = { url: result.url, identifier: result.identifier };
       } catch (error) {
@@ -271,17 +279,34 @@ export class ActionService {
     logger.info({ event: `action_${outcome}`, kind: payload.kind }, `action ${outcome}`);
   }
 
-  /** True unless the action is a save whose source the asker can no longer recall from the card's chat. */
+  /**
+   * True unless the action is a save whose source the asker can no longer
+   * recall from the card's chat, or a forget whose message the asker may no
+   * longer make the bot forget from there. Both ask Telegram past the cache.
+   */
   private async sourceReadable(row: PendingAction, payload: ActionPayload): Promise<boolean> {
-    if (payload.kind !== 'save_fact') return true;
+    if (payload.kind !== 'save_fact' && payload.kind !== 'forget_message') return true;
     const memory = this.options.memory;
     if (!memory) return false;
+    const asker = { id: row.telegramUserId, tier: 'exec' as const };
     try {
-      return (await memory.visibleChats(row.telegramUserId, row.chatId)).includes(payload.sourceChatId);
+      if (payload.kind === 'forget_message') {
+        return (await memory.forgettable(asker, row.chatId, payload.chatId, payload.messageId, { fresh: true })) !== null;
+      }
+      return (await memory.visibleChats(asker, row.chatId, { fresh: true })).includes(payload.sourceChatId);
     } catch (error) {
-      logError(this.options.logger, error, 'save_source_check_failed');
+      logError(this.options.logger, error, payload.kind === 'forget_message' ? 'forget_check_failed' : 'save_source_check_failed');
       return false;
     }
+  }
+
+  /** Deletes the message of a confirmed forget card, with the forget rule checked again past the cache. */
+  private async forget(row: PendingAction, payload: Extract<ActionPayload, { kind: 'forget_message' }>): Promise<ExecutionResult> {
+    const memory = this.options.memory;
+    if (!memory) throw new Error('a forget card runs only with chat memory');
+    const result = await memory.forget({ id: row.telegramUserId, tier: 'exec' }, row.chatId, payload.chatId, payload.messageId, { fresh: true });
+    if (result !== 'forgotten') throw new Error('the message was not forgotten');
+    return { identifier: null };
   }
 
   /** Writes a confirmed save card through the fact sink, with the visibility its press chose. */
