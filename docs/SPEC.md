@@ -47,7 +47,7 @@ the single owner of:
 - `alerts`: `{ chatKey, topicId }`, the exec group (by key) and optional
   topic (greater than 1) that gets a copy of each new application alert.
 - `owner`: the Telegram id that may run `/access`; must be an exec.
-- `members`: `{ dailyRequests, maxAnswerTokens }`, defaults 50 (1 to 50) and
+- `members`: `{ dailyRequests, maxAnswerTokens }`, defaults 100 (1 to 100) and
   600 (100 to 600).
 
 Startup validates the file with zod like the other config files. An invalid
@@ -248,8 +248,8 @@ Answers and Sources, option A). Code: `src/format/`.
   (default 600, at most 600). At most 2 tool rounds, so up to 3 model calls for
   one counted request. The member fact sheet is `config/knowledge.members.md`; it is read only
   with the access register (the member tier needs it), so without the register
-  an invalid or oversized sheet does not stop the start. A daily cap per Telegram id (`dailyRequests`, default 50) is taken
-  before the first call. The member system prompt (`MEMBER_PROMPT`) tells
+  an invalid or oversized sheet does not stop the start. A daily cap per Telegram id (`dailyRequests`, default 100, 1 to 100) is taken
+  before the first call. The daily cap is a fairness limit; the USD 50 monthly pool stays the spend ceiling. The member system prompt (`MEMBER_PROMPT`) tells
   RaisBobo to answer briefly on UzSU (facts only from the fact sheet and
   knowledge pages), life in Germany and the UK, student life and subjects,
   events and event planning, and Linear guidance; to answer anything else in one

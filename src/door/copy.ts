@@ -145,9 +145,6 @@ export const toast = {
   stale: 'This button is out of date.',
 } as const;
 
-/** Posted once when RaisBobo is added to the member group. */
-export const arrival = "👴 Evening. RaisBobo now minds the door and Do'ppi Doorman has retired. Carry on, I'm watching.";
-
 /** Posted once when the old Wachter bot leaves or is removed from the member group. */
 export const wachterFarewell = "🚪 Wachter just left the building. Didn't greet anyone on the way out either. Consistent to the end.";
 

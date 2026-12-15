@@ -225,9 +225,17 @@ describe('start, help and the fixed lines', () => {
   it('keeps the board wording of every fixed state', () => {
     expect([lines.rateLimited, lines.memberCapped, lines.budgetReached, lines.memberBudgetReached, lines.busy, lines.budgetHeld, lines.failed, lines.cutOff]).toEqual([
       ['⏳ 30 questions this hour. Grandpa needs his tea, back soon.'],
-      ["🍵 That's all your questions for today. Tomorrow, inshallah."],
+      [
+        "🍵 That's your 100 questions for today. Even my doctor asks fewer. Tomorrow, inshallah.",
+        "🍵 A hundred questions. I admire the curiosity, and I'll admire it again tomorrow.",
+        "🍵 You've used all 100 for today. I'd answer more, but my tea went cold three questions ago. Tomorrow.",
+      ],
       ["💤 This month's budget is spent. Back when the month turns."],
-      ["💤 This month's budget is spent. Back when the month turns."],
+      [
+        '🧾 Grandpa is doing his taxes. Come back later, and bring a calculator.',
+        '🧾 Grandpa is buried in receipts doing his taxes. Ask me again later.',
+        '🧾 Doing my taxes. Every answer this month is already declared. Come back later.',
+      ],
       ['🫖 Too many questions at once. Try again in a minute.'],
       ['🫖 Too many questions at once. Try again in a minute.'],
       ['⚠️ That did not work, and it is my fault. Try again in a bit.'],

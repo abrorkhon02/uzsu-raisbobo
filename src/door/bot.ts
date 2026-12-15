@@ -7,7 +7,7 @@ import { logError, type Logger } from '../logger';
 import type { Store } from '../store/types';
 import { visibleLength, type Pick } from '../text';
 import * as copy from './copy';
-import { HTML_OPTIONS, sendHtml } from './html';
+import { HTML_OPTIONS } from './html';
 import { DONE_PREFIX, type DoorService } from './service';
 
 export interface DoorBotOptions {
@@ -114,20 +114,6 @@ export function doorComposer(options: DoorBotOptions): Composer<BotContext> {
   });
 
   const inMemberChat = new Composer<BotContext>();
-
-  // RaisBobo itself was added to the member chat: one arrival post. A
-  // promotion from member to administrator is not an arrival.
-  inMemberChat.on('my_chat_member', async (ctx) => {
-    const { old_chat_member: before, new_chat_member: after } = ctx.myChatMember;
-    const wasOut = before.status === 'left' || before.status === 'kicked';
-    const isIn = after.status === 'member' || after.status === 'administrator';
-    if (!wasOut || !isIn) return;
-    try {
-      await sendHtml(ctx.api, memberChatId, copy.arrival);
-    } catch (error) {
-      logError(logger, error, 'arrival_failed');
-    }
-  });
 
   inMemberChat.on('chat_member', async (ctx) => {
     const { old_chat_member: before, new_chat_member: after } = ctx.chatMember;

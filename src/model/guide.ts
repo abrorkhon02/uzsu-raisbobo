@@ -76,3 +76,18 @@ export function guideText(tier: 'exec' | 'member', config: GuideConfig): string 
   const lead = `Guide to yourself: when someone asks you to introduce yourself, what you can do or how you work, answer with this full guide in Grandpa's voice: a one-line summary, then the line ---details--- and below it the guide, every ability with its example request and the "How it works" part, never shortened.${mailRule} The abilities and limits are exact; only the wording around them is yours. Offer nothing that is not in the guide.`;
   return `${lead}\n\nWhat I can do for you:\n${render(abilities)}\n\n${tier === 'exec' ? HOW_EXEC : HOW_MEMBER}`;
 }
+
+const escapeHtml = (text: string): string => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+/**
+ * The abilities and "How it works" part of a tier as Telegram HTML, the same
+ * source as the prompt guide. The mail abilities are for a private chat only,
+ * so a group introduction never lists them.
+ */
+export function introDetails(tier: 'exec' | 'member', config: GuideConfig): string {
+  const groupConfig: GuideConfig = { notion: config.notion, mail: [] };
+  const abilities = tier === 'exec' ? [EXEC_BASE, ...guideLines('exec', groupConfig)] : [...MEMBER_BASE, ...guideLines('member', groupConfig)];
+  const list = abilities.map((line) => `- ${escapeHtml(line.ability)}. Example: "${escapeHtml(line.example)}"`).join('\n');
+  const how = (tier === 'exec' ? HOW_EXEC : HOW_MEMBER).replace(/^How it works:\n/, '');
+  return `<b>What I can do</b>\n${list}\n\n<b>How it works</b>\n${escapeHtml(how)}`;
+}

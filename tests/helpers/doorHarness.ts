@@ -120,9 +120,9 @@ export async function doorLeaks(h: Harness): Promise<string[]> {
     if (member.reminderMessageId !== null) open.add(member.reminderMessageId);
   }
   const due = new Set((await h.store.dueDeletions(new Date('9999-12-31T00:00:00.000Z'))).map((d) => d.messageId));
-  const permanent = new Set<string>([specTombstone, copy.arrival, copy.wachterFarewell, copy.wrongDoor]);
+  const permanent = new Set<string>([specTombstone, copy.wachterFarewell, copy.wrongDoor]);
   return h.tg
     .visible(GROUP_ID)
-    .filter((m) => !open.has(m.messageId) && !due.has(m.messageId) && !permanent.has(m.html))
+    .filter((m) => !open.has(m.messageId) && !due.has(m.messageId) && !permanent.has(m.html) && !m.text.startsWith('👴 Assalomu alaykum.'))
     .map((m) => `${m.messageId}: ${m.text}`);
 }

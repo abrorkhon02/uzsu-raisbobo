@@ -23,7 +23,9 @@ export const lines = {
     "<b>Assalomu alaykum.</b> I'm the grandpa of UzSU. Ask me about UzSU, short questions get short answers.",
   ],
   memberCapped: [
-    "🍵 That's all your questions for today. Tomorrow, inshallah.",
+    "🍵 That's your 100 questions for today. Even my doctor asks fewer. Tomorrow, inshallah.",
+    "🍵 A hundred questions. I admire the curiosity, and I'll admire it again tomorrow.",
+    "🍵 You've used all 100 for today. I'd answer more, but my tea went cold three questions ago. Tomorrow.",
   ],
   emptyMention: [
     'You called? Grandpa is listening. Ask me something.',
@@ -38,7 +40,9 @@ export const lines = {
     '⏳ 30 questions this hour. Grandpa needs his tea, back soon.',
   ],
   memberBudgetReached: [
-    "💤 This month's budget is spent. Back when the month turns.",
+    '🧾 Grandpa is doing his taxes. Come back later, and bring a calculator.',
+    '🧾 Grandpa is buried in receipts doing his taxes. Ask me again later.',
+    '🧾 Doing my taxes. Every answer this month is already declared. Come back later.',
   ],
   budgetReached: [
     "💤 This month's budget is spent. Back when the month turns.",

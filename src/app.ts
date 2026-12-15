@@ -12,6 +12,7 @@ import { DoorService } from './door/service';
 import type { DoorLinks } from './config';
 import type { BotContext } from './bot/context';
 import { groupGuard } from './bot/groupGuard';
+import { introComposer } from './bot/intro';
 import { messageComposer } from './bot/messages';
 import { MAX_RETRY_ATTEMPTS, MAX_RETRY_DELAY_SECONDS, rateLimitRetry } from './bot/rateLimitRetry';
 import { addDays, berlinDate, systemClock, type Clock } from './clock';
@@ -262,6 +263,7 @@ export function createApp(options: AppOptions): App {
     : null;
   const answers = new GroupAnswers();
   bot.use(groupGuard(logger, register.groups.map((group) => group.chatId), doorOptions ? { memberChatId: doorOptions.memberChatId, wrongDoor } : undefined));
+  bot.use(introComposer({ access, logger, guide: { notion: options.notion === true, mail: [] }, ...(doorOptions ? { memberChatId: doorOptions.memberChatId } : {}) }));
   // Buttons of answers sent before details became a quote are stale for everyone, ahead of the door and the exec gate.
   bot.use(oldDetailsComposer(logger));
   const memberVisible = options.knowledgeIndex ? (pageId: string): boolean => options.knowledgeIndex!.memberVisibleId(pageId) : undefined;

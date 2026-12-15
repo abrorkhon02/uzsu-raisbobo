@@ -1,7 +1,6 @@
 import { afterAll, describe, expect, it } from 'vitest';
 import type { AccessRegister } from '../../src/accessRegister';
 import { TOOL_LIMIT_NOTICE } from '../../src/assistant';
-import { line } from '../../src/copy';
 import { KnowledgeIndex } from '../../src/knowledge/index';
 import { MEMBER_TOOL_REFUSAL } from '../../src/tools/runner';
 import { aMailbox, FakeMailClient } from '../helpers/fakeMail';
@@ -242,7 +241,7 @@ describe('member daily cap in the bot (invariant 4)', () => {
 
     const texts = h.tg.textsTo(TG.member.id);
     expect(texts).toHaveLength(CAP + 1);
-    expect(texts.at(-1)).toBe(line('memberCapped', (variants) => variants[0]!));
+    expect(texts.at(-1)).toBe("🍵 That's your 100 questions for today. Even my doctor asks fewer. Tomorrow, inshallah.");
     expect(h.model.requests).toHaveLength(CAP);
   });
 
