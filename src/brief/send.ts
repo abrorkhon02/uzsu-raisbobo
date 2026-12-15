@@ -26,13 +26,23 @@ export async function sendBrief(options: BriefSendOptions, chatId: number, messa
   const id =
     detailParts.length === 0 ? null : options.details.add({ chatId, askerId: chatId, tier: 'exec', origin: 'brief', parts: detailParts }, options.now());
   const url = message.linearUrl === null ? null : safeUrl(message.linearUrl);
+  const links = (message.linearLinks ?? []).flatMap((entry) => {
+    const safe = safeUrl(entry.url);
+    return safe === null ? [] : [{ label: entry.label, url: safe }];
+  });
+  const perCountry = links.length > 1;
+  const hasLink = perCountry || url !== null;
   const keyboard = new InlineKeyboard();
   if (id !== null) keyboard.text(DETAILS_BUTTON, detailsData(id));
-  if (url !== null) keyboard.url(briefText.openLinear, url);
+  if (perCountry) {
+    // Details keeps its own row; the country links share the next one.
+    if (id !== null) keyboard.row();
+    for (const entry of links) keyboard.url(entry.label, entry.url);
+  } else if (url !== null) keyboard.url(briefText.openLinear, url);
   try {
     for (const [index, part] of parts.entries()) {
       const last = index === parts.length - 1;
-      const messageId = await sendHtmlPart(options.api, options.logger, chatId, part, last && (id !== null || url !== null) ? { reply_markup: keyboard } : {});
+      const messageId = await sendHtmlPart(options.api, options.logger, chatId, part, last && (id !== null || hasLink) ? { reply_markup: keyboard } : {});
       if (last && id !== null) {
         const entry = options.details.get(id, options.now());
         if (entry) entry.summaryMessageId = messageId;

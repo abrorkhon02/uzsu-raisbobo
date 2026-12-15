@@ -15,6 +15,7 @@ const pick: Pick = (variants) => variants[0]!;
 
 const OPS = TEAMS[0]!;
 const IT = TEAMS[1]!;
+const UK: LinearTeam = { id: 'team-uk', key: 'UKOP', name: 'UK Operations' };
 const opsState = (id: string): LinearState => STATES[OPS.id]!.find((state) => state.id === id)!;
 const itState = (id: string): LinearState => STATES[IT.id]!.find((state) => state.id === id)!;
 
@@ -96,8 +97,17 @@ describe('the issue classification', () => {
   });
 });
 
+const GREETING = "<b>Morning, Sun 8 Nov.</b> Morning. RaisBobo walked the boards so you don't have to. Sit, read, breathe.";
+const NO_GITHUB = { configured: false, repos: [] };
+const issueLink = (key: string): string => `<a href="https://linear.app/example/issue/${key}">${key}</a>`;
+
+/** An issue of a merged Linear: its id carries the workspace label, which names the country. */
+function inWorkspace(label: string, issue: LinearIssue): LinearIssue {
+  return { ...issue, id: `${label}:${issue.id}` };
+}
+
 describe('the brief text', () => {
-  it('renders a full brief exactly', async () => {
+  it('renders a busy brief exactly: one line per service, quiet ones folded into the closing line', async () => {
     const linear = new FakeLinear({
       issues: [
         anIssue(12, OPS, 'Book the hall', opsState('ops-todo'), 'Amina K.', '2026-11-05', '2026-11-06T10:00:00.000Z'),
@@ -133,83 +143,178 @@ describe('the brief text', () => {
 
     expect(result.message.summary).toBe(
       [
-        "<b>Morning, Sun 8 Nov.</b> Morning. RaisBobo walked the boards so you don't have to. Sit, read, breathe.",
+        GREETING,
         '',
-        '<b>Linear</b>',
-        '<b>⚠️ Overdue · 2</b> · <b>🧊 Stuck · 1</b> · 📅 Due today · 1',
-        'Top: <a href="https://linear.app/example/issue/IT-7">IT-7</a> Renew the domain · nobody · 10 d',
-        '',
-        '<b>GitHub</b>',
-        '<code>owner/repo</code> 3 open · 1 draft · oldest 9 d · ⚠️ CI failing on main',
+        '<b>Linear</b> ⚠️ 2 overdue · 1 due today · 1 stuck',
+        '<b>GitHub</b> <code>owner/repo</code> 3 open · 1 draft · oldest 9 d · ⚠️ CI failing on main',
         '<code>owner/broken</code> could not be read',
         '',
-        '<b>Health</b> · all quiet',
+        'Health: all quiet',
       ].join('\n'),
     );
     expect(result.message.details).toBe(
       [
-        '<b>⚠️ Overdue · 2</b>',
-        '<b>Germany IT</b>',
-        '• <a href="https://linear.app/example/issue/IT-7">IT-7</a> Renew the domain · nobody · 10 d',
-        '<b>Operations</b>',
-        '• <a href="https://linear.app/example/issue/OPS-12">OPS-12</a> Book the hall · Amina · 3 d',
-        '',
-        '<b>📅 Due today · 1</b>',
-        '<b>Operations</b>',
-        '• <a href="https://linear.app/example/issue/OPS-13">OPS-13</a> Order tea · Bek',
-        '',
-        '<b>🧊 Stuck · 1</b>',
-        '<b>Operations</b>',
-        '• <a href="https://linear.app/example/issue/OPS-14">OPS-14</a> Archive the old budget files · Amina',
+        '<i>Overdue</i>',
+        `• ${issueLink('IT-7')} Renew the domain · nobody · 10 d`,
+        `• ${issueLink('OPS-12')} Book the hall · Amina · 3 d`,
+        '<i>Due today</i>',
+        `• ${issueLink('OPS-13')} Order tea · Bek`,
+        '<i>Stuck</i>',
+        `• ${issueLink('OPS-14')} Archive the old budget files · Amina`,
       ].join('\n'),
     );
     expect(result.message.linearUrl).toBe('https://linear.app/example');
+    expect(result.message.linearLinks).toBeUndefined();
     expect(result.counts).toEqual({ overdue: 2, dueToday: 1, stuck: 1, pulls: 3, failingCi: 1, healthDown: 0 });
   });
 
-  it('says all quiet for sections with nothing to report, leaves out zero counts and unconfigured GitHub, and has no details', () => {
-    const section = collectLinear([], TODAY, NOW);
-
-    const message = formatBrief({ linear: section, github: { configured: false, repos: [] }, health: [] }, NOW, pick);
-
-    expect(message.summary).toBe(
-      ["<b>Morning, Sun 8 Nov.</b> Morning. RaisBobo walked the boards so you don't have to. Sit, read, breathe.", '', '<b>Linear</b> · all quiet', '<b>Health</b> · all quiet'].join('\n'),
+  it('renders a quiet day exactly: only mail has a number, the rest is one closing line', () => {
+    const message = formatBrief(
+      {
+        linear: collectLinear([], TODAY, NOW),
+        github: { configured: true, repos: [{ repo: 'owner/repo', ok: true, open: 0, drafts: 0, oldestDays: null, branch: 'main', ciFailing: false }] },
+        health: [],
+        mail: { mailboxes: [{ label: 'Info', unread: { unread: 4, waiting: 0 } }] },
+      },
+      NOW,
+      pick,
     );
-    expect(message.summary).not.toContain('· 0');
+
+    expect(message.summary).toBe([GREETING, '', '<b>Mail</b> 4 unread', '', 'Linear, GitHub, Health: all quiet'].join('\n'));
     expect(message.details).toBeNull();
     expect(message.linearUrl).toBeNull();
   });
 
-  it('never shows a zero count: only overdue and stuck with items appear on the counts line', () => {
-    const section = collectLinear(
-      [anIssue(1, OPS, 'Late', opsState('ops-todo'), 'Amina K.', '2026-11-05', '2026-11-06T10:00:00.000Z')],
-      TODAY,
+  it('folds only the quiet services, leaves out zero counts and an unconfigured GitHub, and has no details when all is quiet', () => {
+    const message = formatBrief({ linear: collectLinear([], TODAY, NOW), github: NO_GITHUB, health: [] }, NOW, pick);
+
+    expect(message.summary).toBe([GREETING, '', 'Linear, Health: all quiet'].join('\n'));
+    expect(message.summary).not.toContain('· 0');
+    expect(message.details).toBeNull();
+
+    const down = formatBrief(
+      { linear: collectLinear([], TODAY, NOW), github: NO_GITHUB, health: [{ label: 'uzsu-postgres', ok: false, detail: '30 h old' }] },
       NOW,
+      pick,
     );
-    const { summary } = formatBrief({ linear: section, github: { configured: false, repos: [] }, health: [] }, NOW, pick);
-    expect(summary).toContain('<b>⚠️ Overdue · 1</b>\nTop:');
-    expect(summary).not.toContain('Due today');
-    expect(summary).not.toContain('Stuck');
+    expect(down.summary).toBe([GREETING, '', '<b>Health</b> ⚠️ uzsu-postgres 30 h old', '', 'Linear: all quiet'].join('\n'));
+
+    const onlyHealth = formatBrief(
+      {
+        linear: collectLinear([anIssue(1, OPS, 'Late', opsState('ops-todo'), 'Amina K.', '2026-11-05', '2026-11-06T10:00:00.000Z')], TODAY, NOW),
+        github: NO_GITHUB,
+        health: [],
+      },
+      NOW,
+      pick,
+    );
+    expect(onlyHealth.summary.endsWith('\n\nHealth: all quiet')).toBe(true);
   });
 
-  it('escapes Linear titles, assignees and team names, so markup in them stays text', () => {
+  it('shows the warning sign only when something is overdue, and never a zero count', () => {
+    const late = collectLinear([anIssue(1, OPS, 'Late', opsState('ops-todo'), 'Amina K.', '2026-11-05', '2026-11-06T10:00:00.000Z')], TODAY, NOW);
+    expect(formatBrief({ linear: late, github: NO_GITHUB, health: [] }, NOW, pick).summary).toContain('<b>Linear</b> ⚠️ 1 overdue\n');
+
+    const stuck = collectLinear([anIssue(2, OPS, 'Idle', opsState('ops-progress'), 'Amina K.', null, '2026-10-20T10:00:00.000Z')], TODAY, NOW);
+    const { summary } = formatBrief({ linear: stuck, github: NO_GITHUB, health: [] }, NOW, pick);
+    expect(summary).toContain('<b>Linear</b> 1 stuck\n');
+    expect(summary).not.toContain('⚠️');
+    expect(summary).not.toContain('overdue');
+  });
+
+  it('renders Germany and UK as two Linear lines with one link each, and groups the details by country', () => {
+    const issues = [
+      inWorkspace('DE_OPS', anIssue(151, OPS, 'Catering quote', opsState('ops-todo'), 'Odil R.', '2026-11-06', '2026-11-07T10:00:00.000Z')),
+      inWorkspace('DE_OPS', anIssue(144, OPS, 'Flyer print', opsState('ops-todo'), 'Jasurbek T.', '2026-11-02', '2026-11-07T10:00:00.000Z')),
+      inWorkspace('DE_IT', anIssue(118, IT, 'Alumni list', itState('it-progress'), 'Umid S.', null, '2026-10-20T10:00:00.000Z')),
+      inWorkspace('UK_EXEC', anIssue(77, UK, 'Society forms', opsState('ops-progress'), 'Oyatullo K.', null, '2026-10-21T10:00:00.000Z')),
+      inWorkspace('UK_OPS', anIssue(80, UK, 'Budget sheet', opsState('ops-progress'), 'Oyatullo K.', null, '2026-10-22T10:00:00.000Z')),
+    ].map((issue) => (issue.team.key === 'UKOP' ? { ...issue, url: issue.url.replace('/example/', '/uzsu-uk/') } : issue));
+
+    const message = formatBrief(
+      {
+        linear: collectLinear(issues, TODAY, NOW),
+        github: { configured: true, repos: [{ repo: 'uzsu_web', ok: true, open: 3, drafts: 0, oldestDays: 5, branch: 'main', ciFailing: false }] },
+        health: [],
+        mail: { mailboxes: [{ label: 'Info', unread: { unread: 12, waiting: 2 } }] },
+      },
+      NOW,
+      pick,
+    );
+
+    expect(message.summary).toBe(
+      [
+        GREETING,
+        '',
+        '<b>Linear DE</b> ⚠️ 2 overdue · 1 stuck',
+        '<b>Linear UK</b> 2 stuck',
+        '<b>Mail</b> 12 unread · 2 waiting 2 d+',
+        '<b>GitHub</b> <code>uzsu_web</code> 3 open · oldest 5 d',
+        '',
+        'Health: all quiet',
+      ].join('\n'),
+    );
+    expect(message.details).toBe(
+      [
+        '<b>Germany</b>',
+        '<i>Overdue</i>',
+        `• ${issueLink('OPS-144')} Flyer print · Jasurbek · 6 d`,
+        `• ${issueLink('OPS-151')} Catering quote · Odil · 2 d`,
+        '<i>Stuck</i>',
+        `• ${issueLink('IT-118')} Alumni list · Umid`,
+        '',
+        '<b>UK</b>',
+        '<i>Stuck</i>',
+        `• <a href="https://linear.app/uzsu-uk/issue/UKOP-77">UKOP-77</a> Society forms · Oyatullo`,
+        `• <a href="https://linear.app/uzsu-uk/issue/UKOP-80">UKOP-80</a> Budget sheet · Oyatullo`,
+      ].join('\n'),
+    );
+    expect(message.linearLinks).toEqual([
+      { label: 'Linear DE', url: 'https://linear.app/example' },
+      { label: 'Linear UK', url: 'https://linear.app/uzsu-uk' },
+    ]);
+  });
+
+  it('keeps one Linear line when only one country has issues or a workspace names no country', () => {
+    const de = inWorkspace('DE_OPS', anIssue(1, OPS, 'Late', opsState('ops-todo'), 'Odil R.', '2026-11-05', '2026-11-06T10:00:00.000Z'));
+    const main = inWorkspace('MAIN', anIssue(2, UK, 'Idle', opsState('ops-progress'), 'Amina K.', null, '2026-10-20T10:00:00.000Z'));
+    const uk = inWorkspace('UK_OPS', anIssue(3, UK, 'Idle', opsState('ops-progress'), 'Amina K.', null, '2026-10-20T10:00:00.000Z'));
+
+    for (const issues of [[de], [de, main], [de, main, uk]]) {
+      const message = formatBrief({ linear: collectLinear(issues, TODAY, NOW), github: NO_GITHUB, health: [] }, NOW, pick);
+      expect(message.summary).toContain('<b>Linear</b> ');
+      expect(message.summary).not.toContain('Linear DE');
+      expect(message.details).not.toContain('Germany');
+      expect(message.linearLinks).toBeUndefined();
+    }
+  });
+
+  it('names a quiet country in the closing line when the other one has something to say', () => {
+    const issues = [
+      inWorkspace('DE_OPS', anIssue(1, OPS, 'Late', opsState('ops-todo'), 'Odil R.', '2026-11-05', '2026-11-06T10:00:00.000Z')),
+      inWorkspace('UK_OPS', anIssue(3, UK, 'Fresh', opsState('ops-progress'), 'Amina K.', null, '2026-11-07T10:00:00.000Z')),
+    ];
+    const { summary } = formatBrief({ linear: collectLinear(issues, TODAY, NOW), github: NO_GITHUB, health: [] }, NOW, pick);
+
+    expect(summary).toBe([GREETING, '', '<b>Linear DE</b> ⚠️ 1 overdue', '', 'Linear UK, Health: all quiet'].join('\n'));
+  });
+
+  it('escapes Linear titles and assignees, so markup in them stays text', () => {
     const team: LinearTeam = { id: 'x', key: 'XSS', name: 'A & <b>' };
     const section = collectLinear(
       [anIssue(1, team, 'Fix <b>bold</b> & "q"', opsState('ops-todo'), '<a>Eve</a> K.', '2026-11-05', '2026-11-06T10:00:00.000Z')],
       TODAY,
       NOW,
     );
-    const { summary, details } = formatBrief({ linear: section, github: { configured: false, repos: [] }, health: [] }, NOW, pick);
-    expect(summary).toContain('Fix &lt;b&gt;bold&lt;/b&gt; &amp; &quot;q&quot; · &lt;a&gt;Eve&lt;/a&gt; · 3 d');
-    expect(details).toContain('<b>A &amp; &lt;b&gt;</b>');
-    expect(summary).not.toContain('<b>bold</b>');
+    const { details } = formatBrief({ linear: section, github: NO_GITHUB, health: [] }, NOW, pick);
+    expect(details).toContain('Fix &lt;b&gt;bold&lt;/b&gt; &amp; &quot;q&quot; · &lt;a&gt;Eve&lt;/a&gt; · 3 d');
+    expect(details).not.toContain('<b>bold</b>');
   });
 
-  it('shows a mailbox label only when there is more than one mailbox', () => {
-    const section = collectLinear([], TODAY, NOW);
-    const base = { linear: section, github: { configured: false, repos: [] }, health: [] };
+  it('puts the mailbox label into the heading only when there is more than one mailbox', () => {
+    const base = { linear: collectLinear([], TODAY, NOW), github: NO_GITHUB, health: [] };
     const one = formatBrief({ ...base, mail: { mailboxes: [{ label: 'Info', unread: { unread: 12, waiting: 2 } }] } }, NOW, pick);
-    expect(one.summary).toContain('<b>Mail</b>\n12 unread · 2 waiting over 2 days');
+    expect(one.summary).toContain('<b>Mail</b> 12 unread · 2 waiting 2 d+');
     const two = formatBrief(
       {
         ...base,
@@ -217,13 +322,15 @@ describe('the brief text', () => {
           mailboxes: [
             { label: 'Info', unread: { unread: 4, waiting: 0 } },
             { label: 'IT <x>', unread: null },
+            { label: 'HR', unread: { unread: 0, waiting: 0 } },
           ],
         },
       },
       NOW,
       pick,
     );
-    expect(two.summary).toContain('<b>Mail</b>\nInfo: 4 unread\nIT &lt;x&gt;: could not be read');
+    expect(two.summary).toContain('<b>Mail Info</b> 4 unread\n<b>Mail IT &lt;x&gt;</b> could not be read');
+    expect(two.summary).not.toContain('HR');
   });
 
   it('keeps rendering when a whole section cannot be read', async () => {
@@ -237,9 +344,9 @@ describe('the brief text', () => {
 
     const result = await brief.build(7001);
 
-    expect(result.message.summary).toContain('<b>Linear</b> · could not be read');
-    expect(result.message.summary).toContain('<code>owner/broken</code> could not be read');
-    expect(result.message.summary).toContain('<b>Health</b> · could not be read');
+    expect(result.message.summary).toContain('<b>Linear</b> could not be read');
+    expect(result.message.summary).toContain('<b>GitHub</b> <code>owner/broken</code> could not be read');
+    expect(result.message.summary).toContain('<b>Health</b> could not be read');
     expect(result.message.details).toBeNull();
   });
 

@@ -13,12 +13,27 @@ export interface BriefIssueLine {
   url: string;
 }
 
+/** The country of a Linear workspace, read from its label (DE_IT, DE_OPS, UK_OPS, UK_EXEC). */
+export type BriefCountry = 'DE' | 'UK';
+
 /** The lines of one team in one section, plus the overflow count. */
 export interface BriefTeamGroup {
   team: string;
+  /** Null when the workspace label names no country. */
+  country: BriefCountry | null;
   lines: BriefIssueLine[];
   /** Lines past the 8-line cap. */
   more: number;
+}
+
+/** The open-issue counts of one country; only present when both countries have open issues. */
+export interface BriefCountrySummary {
+  country: BriefCountry;
+  overdueCount: number;
+  dueTodayCount: number;
+  stuckCount: number;
+  /** The workspace page in Linear; null when no issue link is https. */
+  url: string | null;
 }
 
 export interface BriefLinearSection {
@@ -30,6 +45,8 @@ export interface BriefLinearSection {
   stuckCount: number;
   /** The workspace page in Linear; null when no issue was read. */
   url: string | null;
+  /** One entry per country, only when every open issue has a known country and both countries have issues; otherwise empty. */
+  countries: BriefCountrySummary[];
 }
 
 /** One repository of the GitHub section. */
@@ -86,6 +103,13 @@ export interface BriefMessage {
   summary: string;
   details: string | null;
   linearUrl: string | null;
+  /** One link per country (label and https URL); the keyboard uses it instead of linearUrl when it holds two or more. */
+  linearLinks?: readonly BriefLink[];
+}
+
+export interface BriefLink {
+  label: string;
+  url: string;
 }
 
 export interface BriefResult {
