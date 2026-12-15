@@ -2,7 +2,7 @@ import { Composer } from 'grammy';
 import { toast } from '../copy';
 import type { Access } from '../access';
 import { sendDetailsPart } from '../format/deliver';
-import { parseDetailsData, type DetailsStore } from '../format/detailsStore';
+import { parseDetailsData, type DetailsEntry, type DetailsStore } from '../format/detailsStore';
 import type { KeyedLock } from '../keyedLock';
 import { logError, type Logger } from '../logger';
 import { parseCallbackData, type ActionService, type PressResult } from '../services/actions';
@@ -80,12 +80,18 @@ export interface DetailsHandlerOptions {
 }
 
 /**
- * Presses on Details and More. The asker may press, and in an exec chat any
- * exec; anyone else who still has access gets a short toast, and a person
- * without access gets an empty answer. Access is checked again at the press,
- * so a member who left gets nothing. The details go out as a reply to the
+ * Presses on Details and More. Anyone who can press the button may open the
+ * details: in a private chat that is its owner, in a group anyone in it now,
+ * checked again at the press, so a member who left gets nothing. The details go out as a reply to the
  * pressed message, and the pressed button is taken off it.
  */
+// Without the register the brief goes to its recipient alone, so that recipient may open the brief's details only.
+async function privateAccess(options: DetailsHandlerOptions, presser: number, entry: DetailsEntry): Promise<boolean> {
+  // Access is asked of Telegram again at the press, past the membership cache.
+  if ((await options.access.tier(presser, { fresh: true })).kind !== 'none') return true;
+  return !options.access.register.on && entry.origin === 'brief' && entry.tier === 'exec' && entry.askerId === presser && options.access.register.brief.includes(presser);
+}
+
 export function detailsComposer(options: DetailsHandlerOptions): Composer<BotContext> {
   const composer = new Composer<BotContext>();
   composer.on('callback_query:data', async (ctx, next) => {
@@ -99,19 +105,6 @@ export function detailsComposer(options: DetailsHandlerOptions): Composer<BotCon
     const message = ctx.callbackQuery.message;
     const presser = ctx.from.id;
     const entry = message === undefined ? undefined : options.details.get(parsed.id, options.clock().getTime());
-    // Access is asked of Telegram again at the press, past the membership cache.
-    const tier = await options.access.tier(presser, { fresh: true });
-    // Without the register the brief goes to its recipient alone, in their private chat, whatever groups they are in.
-    const legacyBrief =
-      entry !== undefined &&
-      !options.access.register.on &&
-      entry.origin === 'brief' &&
-      entry.tier === 'exec' &&
-      entry.chatId > 0 &&
-      entry.chatId === presser &&
-      entry.askerId === presser &&
-      options.access.register.brief.includes(presser);
-    if (tier.kind === 'none' && !legacyBrief) return answer();
     if (!message || !entry || entry.chatId !== message.chat.id || (entry.summaryMessageId !== 0 && parsed.part === 0 && entry.summaryMessageId !== message.message_id)) {
       return answer(toast.detailsExpired);
     }
@@ -123,16 +116,12 @@ export function detailsComposer(options: DetailsHandlerOptions): Composer<BotCon
       options.details.remove(parsed.id);
       return answer(toast.detailsExpired);
     }
-    // In a group the presser must be in that chat now.
-    if (entry.chatId < 0 && !(await options.access.inGroup(presser, entry.chatId, { fresh: true }))) return answer();
-    // Member answers hold nothing an exec may not read, so any exec may open them in a group; exec answers need an exec of that chat.
-    const isExec =
-      entry.tier === 'member' && entry.chatId < 0
-        ? tier.kind === 'exec'
-        : (await options.access.execIn(presser, entry.chatId, { fresh: true })) !== null;
-    // The asker's own access was checked above; an exec answer is also theirs only while they are an exec of the chat.
-    const isAsker = legacyBrief || (presser === entry.askerId && (entry.tier === 'member' || isExec));
-    if (!isExec && !isAsker) return answer(toast.detailsNotYours);
+    // Anyone who can press it may open it: in a group anyone in the chat now, in a private chat its owner while they still have access.
+    if (entry.chatId < 0) {
+      if (!(await options.access.inGroup(presser, entry.chatId, { fresh: true }))) return answer();
+    } else if (presser !== entry.chatId || !(await privateAccess(options, presser, entry))) {
+      return answer();
+    }
     if (entry.sent.has(parsed.part)) return answer();
     entry.sent.add(parsed.part);
     await answer();

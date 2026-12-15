@@ -98,7 +98,6 @@ export const toast = {
   expired: 'Too late, this card expired.',
   handled: 'Already handled.',
   stale: 'This button no longer works.',
-  detailsNotYours: 'Only the asker or an exec can open these.',
   detailsExpired: 'These details expired, ask again.',
 } as const;
 

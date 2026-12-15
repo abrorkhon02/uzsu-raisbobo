@@ -150,7 +150,6 @@ describe('start, help and the fixed lines', () => {
 
   it('keeps the board toasts of a card and of Details', () => {
     expect(toast.expired).toBe('Too late, this card expired.');
-    expect(toast.detailsNotYours).toBe('Only the asker or an exec can open these.');
     expect(toast.detailsExpired).toBe('These details expired, ask again.');
   });
 });
