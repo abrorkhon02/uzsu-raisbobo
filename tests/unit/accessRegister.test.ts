@@ -283,7 +283,7 @@ describe('the /access summary', () => {
         'Brief · Amina',
         'Mail · IT: Amina',
         '',
-        '<b>Members</b> · 20 a day · 3 today',
+        '<b>Members</b> · 50 a day · 3 today',
         '<b>Alert copies</b> · <code>superheroes</code> · topic 5',
       ].join('\n'),
     );
