@@ -27,6 +27,9 @@ export const GUIDE_LINES: Record<ToolName, GuideLine> = {
   get_knowledge_page: { ability: 'Open a knowledge page and answer from it', example: 'What does the onboarding page say?' },
   search_mail: { ability: 'Search the UzSU mailboxes you may read, in a private chat only', example: 'Find the latest mail from the university about the room booking.' },
   get_mail: { ability: 'Read one mail in full, in a private chat only', example: 'Open that mail and tell me what they ask for.' },
+  search_chat_memory: { ability: 'Recall what was said in chats you are in, up to 90 days back', example: 'What did we decide on the venue?' },
+  forget_message: { ability: 'Forget a message of yours, the one you reply to', example: 'Forget this.' },
+  save_to_knowledge: { ability: 'Save a decision or fact from a chat to my knowledge base, on a card', example: 'Save that the spring event is on 20 March.' },
 };
 
 export interface GuideConfig {
