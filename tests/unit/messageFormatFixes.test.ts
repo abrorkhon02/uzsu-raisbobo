@@ -1,11 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { capDetails } from '../../src/format/answer';
-import { deliverAnswer, editHtmlMessage } from '../../src/format/deliver';
+import { GrammyError } from 'grammy';
+import { capDetails, SourceCollector } from '../../src/format/answer';
+import { deliverAnswer, editHtmlMessage, sendHtmlPart } from '../../src/format/deliver';
 import { DetailsStore } from '../../src/format/detailsStore';
-import { toTelegramHtml } from '../../src/format/html';
+import { htmlToPlain, toTelegramHtml } from '../../src/format/html';
+import { splitMessage } from '../../src/text';
 import { createLogger } from '../../src/logger';
 import { summaryMessage } from '../../src/mail/summarise';
-import { cardText, type ActionPayload } from '../../src/tools/actions';
+import { cardPlain, cardText, type ActionPayload } from '../../src/tools/actions';
 
 describe('code inside bold, italic and links', () => {
   it('keeps the text and drops the backticks, never nesting code', () => {
@@ -88,5 +90,83 @@ describe('the year on a card date', () => {
     expect(cardText({ ...due, dueDate: '2026-12-18' }, 'pending', undefined, '2026-12-15')).toContain('Move due date to 18 Dec</b>');
     expect(cardText({ ...created, dueDate: '2026-12-18' }, 'pending', undefined, '2026-12-15')).toContain('due 18 Dec');
     expect(cardText({ ...created, dueDate: '2026-12-18' }, 'pending', undefined, '2026-12-15')).not.toContain('2026');
+  });
+});
+
+describe('plain fallback chunks', () => {
+  const rejected = (): Error => Object.assign(Object.create(GrammyError.prototype) as Error, { error_code: 400, description: "Bad Request: can't parse entities: x" });
+  // A summary whose plain rendition (links become "title (url)") needs three messages.
+  const long = Array.from({ length: 6 }, (_, i) => `<a href="https://e.example/${'x'.repeat(1500)}">t${i}</a>`).join('\n');
+
+  it('reports every chunk id and resumes a failed part at the first unsent chunk', async () => {
+    const sent: string[] = [];
+    let failOn = 2;
+    const api = {
+      sendMessage: (_chat: number, text: string, other: { parse_mode?: string }) => {
+        if (other.parse_mode === 'HTML') return Promise.reject(rejected());
+        if (sent.length === failOn) return Promise.reject(new Error('network'));
+        sent.push(text);
+        return Promise.resolve({ message_id: 100 + sent.length });
+      },
+    };
+    const heard: Array<[number, number]> = [];
+    const progress = { done: 0, onChunk: (id: number, count: number) => { heard.push([id, count]); progress.done = count; } };
+    const logger = createLogger('silent');
+    await expect(sendHtmlPart(api as never, logger, 5, long, {}, undefined, progress)).rejects.toThrow('network');
+    expect(heard).toEqual([[101, 1], [102, 2]]);
+    const total = splitMessage(htmlToPlain(long)).length;
+    expect(total).toBeGreaterThan(2);
+
+    failOn = -1;
+    const lastId = await sendHtmlPart(api as never, logger, 5, long, {}, undefined, progress);
+    expect(heard.map(([id]) => id)).toEqual(Array.from({ length: total }, (_, i) => 101 + i));
+    expect(lastId).toBe(100 + total);
+    expect(sent).toEqual(splitMessage(htmlToPlain(long)));
+  });
+});
+
+describe('the plain card', () => {
+  const payload: ActionPayload = {
+    kind: 'add_comment',
+    issueId: 'i1',
+    identifier: 'OPS-1',
+    askerName: 'Amina',
+    title: 'T',
+    url: 'https://linear.app/x/issue/OPS-1',
+    body: 'Done',
+  };
+
+  it('puts the status above a quoted comment line "Done"', () => {
+    const plain = cardPlain(payload, 'cancelled');
+    expect(plain).toContain('✖️ Cancelled\n\n');
+    expect(plain.indexOf('✖️ Cancelled')).toBeLessThan(plain.indexOf('> Done'));
+    expect(plain.split('\n').filter((line) => line === 'Done')).toEqual([]);
+  });
+});
+
+describe('htmlToPlain quotes', () => {
+  it('prefixes every quoted line', () => {
+    expect(htmlToPlain('<blockquote>a\nb</blockquote>')).toBe('> a\n> b');
+  });
+});
+
+describe('every page the knowledge tools returned', () => {
+  it('is kept on the member details entry, cited or not', async () => {
+    const api = { sendMessage: () => Promise.resolve({ message_id: 1 }) };
+    const store = new DetailsStore();
+    await deliverAnswer(
+      { api: api as never, logger: createLogger('silent'), placement: { chatId: 5 }, allowed: () => Promise.resolve(true), tier: 'member', askerId: 5, store, now: () => 0 },
+      'Summary\n---details---\nMore',
+      [{ title: 'A', url: 'https://n.example/a', pageId: 'a' }],
+      ['a', 'b', 'c', 'd'],
+    );
+    expect([...store.entries()][0]![1].pageIds).toEqual(['a', 'b', 'c', 'd']);
+  });
+
+  it('is collected by the source collector beyond the three sources', () => {
+    const collector = new SourceCollector();
+    for (const id of ['a', 'b', 'c', 'd']) collector.note('get_knowledge_page', JSON.stringify({ id, title: id, url: `https://n.example/${id}` }), { id });
+    expect(collector.sources()).toHaveLength(3);
+    expect(collector.pageIds()).toEqual(['a', 'b', 'c', 'd']);
   });
 });

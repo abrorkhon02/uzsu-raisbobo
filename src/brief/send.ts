@@ -24,7 +24,7 @@ export async function sendBrief(options: BriefSendOptions, chatId: number, messa
   const parts = splitHtml(message.summary);
   const detailParts = message.details === null ? [] : splitHtml(message.details);
   const id =
-    detailParts.length === 0 ? null : options.details.add({ chatId, askerId: chatId, tier: 'exec', parts: detailParts }, options.now());
+    detailParts.length === 0 ? null : options.details.add({ chatId, askerId: chatId, tier: 'exec', origin: 'brief', parts: detailParts }, options.now());
   const url = message.linearUrl === null ? null : safeUrl(message.linearUrl);
   const keyboard = new InlineKeyboard();
   if (id !== null) keyboard.text(DETAILS_BUTTON, detailsData(id));

@@ -105,6 +105,7 @@ export function detailsComposer(options: DetailsHandlerOptions): Composer<BotCon
     const legacyBrief =
       entry !== undefined &&
       !options.access.register.on &&
+      entry.origin === 'brief' &&
       entry.tier === 'exec' &&
       entry.chatId > 0 &&
       entry.chatId === presser &&
@@ -137,8 +138,13 @@ export function detailsComposer(options: DetailsHandlerOptions): Composer<BotCon
     await answer();
     await options.lock.run(`details:${parsed.id}`, async () => {
       try {
-        const sentId = await sendDetailsPart(ctx.api, options.logger, parsed.id, entry.parts, parsed.part, entry.chatId, entry.threadId, message.message_id);
-        if (entry.chatId < 0) options.answers?.add(entry.chatId, sentId);
+        const sentId = await sendDetailsPart(ctx.api, options.logger, parsed.id, entry.parts, parsed.part, entry.chatId, entry.threadId, message.message_id, {
+          done: entry.plainSent.get(parsed.part) ?? 0,
+          onChunk: (messageId, count) => {
+            entry.plainSent.set(parsed.part, count);
+            if (entry.chatId < 0) options.answers?.add(entry.chatId, messageId);
+          },
+        });
         if (parsed.part + 1 < entry.parts.length) entry.moreMessages.set(parsed.part + 1, sentId);
       } catch (error) {
         entry.sent.delete(parsed.part);

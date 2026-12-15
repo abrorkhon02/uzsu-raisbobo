@@ -86,7 +86,7 @@ describe('sources', () => {
 });
 
 describe('DetailsStore', () => {
-  const entry = { chatId: 1, askerId: 2, tier: 'exec' as const, parts: ['a'] };
+  const entry = { chatId: 1, askerId: 2, tier: 'exec' as const, origin: 'answer' as const, parts: ['a'] };
 
   it('keeps an entry for 24 hours', () => {
     const store = new DetailsStore();

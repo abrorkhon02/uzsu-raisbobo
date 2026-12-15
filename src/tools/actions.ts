@@ -3,6 +3,7 @@ import { cardStatus, commentPrefix } from '../copy';
 import type { LinearClient } from '../linear/types';
 import { formatDayMonth } from '../reminders/dates';
 import { safeUrl } from '../reminders/html';
+import { htmlToPlain } from '../format/html';
 import { escapeHtml, singleLine, textBlock, truncate } from '../text';
 
 // A pending action holds the validated input of a write tool together with
@@ -157,11 +158,26 @@ export interface CreatedIssue {
  * due date in another year shows its year.
  */
 export function cardText(payload: ActionPayload, state: CardState, created?: CreatedIssue, today?: string): string {
+  const { header, body, status } = cardSections(payload, state, created, today);
+  return [header, body, ...(status === null ? [] : [status])].join('\n\n');
+}
+
+/**
+ * The card for a message Telegram refused as HTML. The status line comes
+ * before the body, and a quote keeps its `> ` prefix, so the person's own text
+ * can never read as the card's status.
+ */
+export function cardPlain(payload: ActionPayload, state: CardState, created?: CreatedIssue, today?: string): string {
+  const { header, body, status } = cardSections(payload, state, created, today);
+  return [header, ...(status === null ? [] : [status]), body].map(htmlToPlain).join('\n\n');
+}
+
+function cardSections(payload: ActionPayload, state: CardState, created: CreatedIssue | undefined, today: string | undefined): { header: string; body: string; status: string | null } {
   const parts = cardParts(payload, today);
   const issue = payload.kind === 'create_issue' && created ? issueLine({ identifier: created.identifier, title: payload.title, url: created.url }) : parts.issue;
   const status = state === 'done' && payload.kind === 'create_issue' ? cardStatus.created : cardStatus[state];
   const body = [issue, ...(parts.detail === null ? [] : [parts.detail]), ...(parts.block === null ? [] : [parts.block])].join('\n');
-  return [`<b>${escapeHtml(parts.header)}</b>`, body, ...(status === null ? [] : [status])].join('\n\n');
+  return { header: `<b>${escapeHtml(parts.header)}</b>`, body, status };
 }
 
 /** The change in a few words, for the conversation history. */

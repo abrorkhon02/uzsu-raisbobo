@@ -5,8 +5,9 @@ import { toast } from '../../src/copy';
 import { KnowledgeIndex } from '../../src/knowledge/index';
 import { visibleLength } from '../../src/text';
 import { knowledgePage } from '../helpers/fakeNotion';
-import { text, tool } from '../helpers/fakeModel';
+import { text, tool, tools } from '../helpers/fakeModel';
 import { createHarness, GROUP_ID, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
+import { detailsData } from '../../src/format/detailsStore';
 import { BOT_MENTION, callback, groupText, privateText, type ShownMessage } from '../helpers/telegram';
 
 afterAll(async () => {
@@ -164,6 +165,26 @@ describe('member details and Notion visibility', () => {
     expect(h.app.details.size).toBe(0);
   });
 
+  it('expires the details when a page the model read but did not cite closed', async () => {
+    const ids = ['p1', 'p2', 'p3', 'p4'];
+    const pages = ids.map((id) => knowledgePage({ id, title: `Guide ${id}`, text: 'Sign in at the portal.', publicUrl: `https://uzsu.notion.site/${id}` }));
+    const built = new KnowledgeIndex();
+    built.load(pages);
+    built.applyListing(pages.map((page) => ({ id: page.id, publicUrl: page.publicUrl })));
+    const h = await harness({ notion: true, knowledgeIndex: built });
+    // The runner takes three calls a round, so the fourth page is read in a second round.
+    h.model.script(tools(...ids.slice(0, 3).map((id) => ({ name: 'get_knowledge_page', input: { id } }))), tool('get_knowledge_page', { id: 'p4' }), text(WITH_DETAILS));
+    await h.send(privateText(TG.member, 'how do I sign in?'));
+    const summary = h.tg.latestShown(TG.member.id);
+    expect(summary.html).not.toContain('Guide p4');
+    built.forget(['p4']);
+
+    await press(h, TG.member, summary, 'Details');
+
+    expect(h.tg.toasts).toEqual([toast.detailsExpired]);
+    expect(h.tg.messagesTo(TG.member.id)).toHaveLength(1);
+  });
+
   it('drops a source that closed before the line was sent', async () => {
     const knowledgeIndex = index();
     const h = await harness({ notion: true, knowledgeIndex });
@@ -190,6 +211,17 @@ describe('the brief without the access register', () => {
     await press(h, TG.dilnoza, summary, 'Details');
 
     expect(h.tg.latestShown(TG.dilnoza.id).html).toBe('<b>Teams</b>\n• Ops');
+  });
+
+  it('does not extend to the Details of an earlier private assistant answer', async () => {
+    const h = await createHarness({ briefTelegramId: TG.dilnoza.id });
+    const id = h.app.details.add({ chatId: TG.dilnoza.id, askerId: TG.dilnoza.id, tier: 'exec', origin: 'answer', parts: ['Secret details'] }, h.now.value.getTime());
+    const posted = await h.app.bot.api.sendMessage(TG.dilnoza.id, 'Earlier answer', { reply_markup: { inline_keyboard: [[{ text: 'Details', callback_data: detailsData(id) }]] } });
+    h.app.details.get(id, h.now.value.getTime())!.summaryMessageId = posted.message_id;
+
+    await press(h, TG.dilnoza, h.tg.latestShown(TG.dilnoza.id), 'Details');
+
+    expect(h.tg.messagesTo(TG.dilnoza.id)).toHaveLength(1);
   });
 
   it('keeps it from anyone else', async () => {

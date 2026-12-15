@@ -10,6 +10,13 @@ import { splitHtml } from './split';
 
 type SendApi = Pick<Api, 'sendMessage'>;
 
+/** Tracks the messages one part is sent as: `done` plain chunks are already out, `onChunk` hears of each message sent. */
+export interface SendProgress {
+  done?: number;
+  /** Called after every message that went out, with its id and the number of chunks sent so far for the part. */
+  onChunk?: (messageId: number, count: number) => void;
+}
+
 export function rejectedHtml(error: unknown): boolean {
   return error instanceof GrammyError && error.error_code === 400 && /can't parse entities/i.test(error.description);
 }
@@ -25,30 +32,38 @@ export async function sendHtmlPart(
   html: string,
   options: Omit<NonNullable<Parameters<Api['sendMessage']>[2]>, 'parse_mode' | 'link_preview_options'>,
   plain: string = htmlToPlain(html),
+  progress: SendProgress = {},
 ): Promise<number> {
-  try {
-    const sent = await api.sendMessage(chatId, html, { ...options, parse_mode: 'HTML', link_preview_options: { is_disabled: true } });
-    return sent.message_id;
-  } catch (error) {
-    if (!rejectedHtml(error)) throw error;
-    logger.warn({ event: 'answer_html_rejected' }, 'telegram rejected the answer markup, sent as plain text');
-    // The plain text can be longer than the HTML (links become "title (url)"), so it may need several messages.
-    const pieces = splitMessage(plain);
-    if (pieces.length === 0) pieces.push(plain);
-    const { reply_markup: keyboard, reply_parameters: replyTo, ...rest } = options;
-    let lastId = 0;
-    for (const [index, piece] of pieces.entries()) {
-      const last = index === pieces.length - 1;
-      const sent = await api.sendMessage(chatId, piece, {
-        ...rest,
-        ...(index === 0 && replyTo !== undefined ? { reply_parameters: replyTo } : {}),
-        ...(last && keyboard !== undefined ? { reply_markup: keyboard } : {}),
-        link_preview_options: { is_disabled: true },
-      });
-      lastId = sent.message_id;
+  // A retry that already sent plain chunks continues in plain text and never repeats them.
+  const resumeAt = progress.done ?? 0;
+  if (resumeAt === 0) {
+    try {
+      const sent = await api.sendMessage(chatId, html, { ...options, parse_mode: 'HTML', link_preview_options: { is_disabled: true } });
+      progress.onChunk?.(sent.message_id, 1);
+      return sent.message_id;
+    } catch (error) {
+      if (!rejectedHtml(error)) throw error;
+      logger.warn({ event: 'answer_html_rejected' }, 'telegram rejected the answer markup, sent as plain text');
     }
-    return lastId;
   }
+  // The plain text can be longer than the HTML (links become "title (url)"), so it may need several messages.
+  const pieces = splitMessage(plain);
+  if (pieces.length === 0) pieces.push(plain);
+  const { reply_markup: keyboard, reply_parameters: replyTo, ...rest } = options;
+  let lastId = 0;
+  for (const [index, piece] of pieces.entries()) {
+    if (index < resumeAt) continue;
+    const last = index === pieces.length - 1;
+    const sent = await api.sendMessage(chatId, piece, {
+      ...rest,
+      ...(index === 0 && replyTo !== undefined ? { reply_parameters: replyTo } : {}),
+      ...(last && keyboard !== undefined ? { reply_markup: keyboard } : {}),
+      link_preview_options: { is_disabled: true },
+    });
+    lastId = sent.message_id;
+    progress.onChunk?.(lastId, index + 1);
+  }
+  return lastId;
 }
 
 /**
@@ -85,7 +100,7 @@ export interface DeliverOptions {
   now: () => number;
   /** For member answers: whether a Notion page may still be read by members; sources it refuses are dropped. */
   memberVisible?: (pageId: string) => boolean;
-  /** Called with the id of every message sent. */
+  /** Called with the id of every message sent, every plain chunk included. */
   sent?: (messageId: number) => void;
 }
 
@@ -94,7 +109,7 @@ export interface DeliverOptions {
  * a Details button when the answer has details, which stay in the store until
  * the button is pressed.
  */
-export async function deliverAnswer(options: DeliverOptions, text: string, sources: readonly AnswerSource[]): Promise<void> {
+export async function deliverAnswer(options: DeliverOptions, text: string, sources: readonly AnswerSource[], retrievedPageIds: readonly string[] = []): Promise<void> {
   const { api, logger, placement, allowed, tier, askerId, store } = options;
   const { summary, details } = parseAnswer(text, tier);
   // A member answer shows, and keeps for Details, only pages members can still read.
@@ -104,14 +119,18 @@ export async function deliverAnswer(options: DeliverOptions, text: string, sourc
       : [...list];
   const shown = readable(sources);
   const line = sourcesLine(shown);
-  const pageIds = tier === 'member' ? shown.flatMap((source) => (source.pageId === undefined ? [] : [source.pageId])) : [];
+  // Every page the knowledge tools returned counts for the press recheck, not only the cited sources.
+  const pageIds =
+    tier === 'member'
+      ? [...new Set([...shown.flatMap((source) => (source.pageId === undefined ? [] : [source.pageId])), ...retrievedPageIds])]
+      : [];
   const summaryHtml = [toTelegramHtml(summary), line].filter((piece) => piece.length > 0).join('\n\n');
   const parts = splitHtml(summaryHtml);
   const detailParts = details === null ? [] : splitHtml(toTelegramHtml(details));
   const id =
     detailParts.length === 0
       ? null
-      : store.add({ chatId: placement.chatId, ...(placement.threadId === undefined ? {} : { threadId: placement.threadId }), askerId, tier, parts: detailParts, ...(pageIds.length > 0 ? { pageIds } : {}) }, options.now());
+      : store.add({ chatId: placement.chatId, ...(placement.threadId === undefined ? {} : { threadId: placement.threadId }), askerId, tier, origin: 'answer', parts: detailParts, ...(pageIds.length > 0 ? { pageIds } : {}) }, options.now());
   try {
     for (const [index, part] of parts.entries()) {
       if (!(await allowed())) {
@@ -137,8 +156,8 @@ export async function deliverAnswer(options: DeliverOptions, text: string, sourc
           ...(last && id !== null ? { reply_markup: new InlineKeyboard().text(DETAILS_BUTTON, detailsData(id)) } : {}),
         },
         index === 0 && parts.length === 1 ? plainOf(summary, current) : undefined,
+        { onChunk: (id) => options.sent?.(id) },
       );
-      options.sent?.(messageId);
       if (last && id !== null) {
         const entry = store.get(id, options.now());
         if (entry) entry.summaryMessageId = messageId;
@@ -166,10 +185,19 @@ export async function sendDetailsPart(
   chatId: number,
   threadId: number | undefined,
   replyTo: number,
+  progress?: SendProgress,
 ): Promise<number> {
   const more = n + 1 < parts.length;
-  return sendHtmlPart(api, logger, chatId, parts[n]!, {
-    ...placementOptions({ chatId, ...(threadId === undefined ? {} : { threadId }), replyTo }),
-    ...(more ? { reply_markup: new InlineKeyboard().text(MORE_BUTTON, moreData(entryId, n + 1)) } : {}),
-  });
+  return sendHtmlPart(
+    api,
+    logger,
+    chatId,
+    parts[n]!,
+    {
+      ...placementOptions({ chatId, ...(threadId === undefined ? {} : { threadId }), replyTo }),
+      ...(more ? { reply_markup: new InlineKeyboard().text(MORE_BUTTON, moreData(entryId, n + 1)) } : {}),
+    },
+    undefined,
+    progress,
+  );
 }

@@ -71,6 +71,7 @@ const MAX_TITLE_CHARS = 60;
 export class SourceCollector {
   private readonly opened = new Map<string, AnswerSource>();
   private readonly hits = new Map<string, AnswerSource>();
+  private readonly ids = new Set<string>();
 
   /** Notes one successful tool result; anything that is not a knowledge result is ignored. */
   note(tool: string, content: string, input?: unknown): void {
@@ -83,6 +84,9 @@ export class SourceCollector {
     if (typeof value !== 'object' || value === null) return;
     if (tool === 'get_knowledge_page') {
       const asked = typeof input === 'object' && input !== null ? (input as { id?: unknown }).id : undefined;
+      const own = (value as { id?: unknown }).id;
+      const opened = typeof own === 'string' ? own : asked;
+      if (typeof opened === 'string') this.ids.add(opened);
       this.add(this.opened, value, typeof asked === 'string' ? asked : undefined);
     }
     else if (tool === 'search_knowledge') {
@@ -90,6 +94,7 @@ export class SourceCollector {
       if (Array.isArray(results)) {
         for (const hit of results) {
           const id = typeof hit === 'object' && hit !== null ? (hit as { id?: unknown }).id : undefined;
+          if (typeof id === 'string') this.ids.add(id);
           this.add(this.hits, hit, typeof id === 'string' ? id : undefined);
         }
       }
@@ -101,6 +106,11 @@ export class SourceCollector {
     const { title, url } = value as { title?: unknown; url?: unknown };
     if (typeof title !== 'string' || typeof url !== 'string' || !/^https?:\/\//.test(url) || into.has(url)) return;
     into.set(url, { title, url, ...(pageId === undefined ? {} : { pageId }) });
+  }
+
+  /** The id of every page a knowledge tool returned, cited or not. */
+  pageIds(): string[] {
+    return [...this.ids];
   }
 
   sources(): AnswerSource[] {

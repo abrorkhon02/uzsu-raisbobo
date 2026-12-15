@@ -11,13 +11,17 @@ export interface DetailsEntry {
   summaryMessageId: number;
   askerId: number;
   tier: AnswerTier;
+  /** What created the entry; only a brief sent by `sendBrief` may use the legacy brief-recipient exception. */
+  origin: 'answer' | 'brief';
   /** The details as Telegram HTML, one string per message. */
   parts: string[];
   at: number;
-  /** Notion pages a member answer drew on; rechecked as member-visible at every Details press. */
+  /** Every Notion page the knowledge tools returned for a member answer; rechecked as member-visible at every Details press. */
   pageIds?: string[];
   /** The message each More button (by the part it opens) was sent on. */
   moreMessages: Map<number, number>;
+  /** Plain-text chunks already sent per part, so a retry resumes at the first unsent one. */
+  plainSent: Map<number, number>;
   /** The parts already sent, so a double press sends nothing twice. */
   sent: Set<number>;
 }
@@ -39,9 +43,9 @@ export function parseDetailsData(data: string): { id: string; part: number } | n
 export class DetailsStore {
   private readonly byId = new Map<string, DetailsEntry>();
 
-  add(entry: Omit<DetailsEntry, 'at' | 'sent' | 'summaryMessageId' | 'moreMessages'>, now: number): string {
+  add(entry: Omit<DetailsEntry, 'at' | 'sent' | 'summaryMessageId' | 'moreMessages' | 'plainSent'>, now: number): string {
     const id = randomBytes(6).toString('base64url');
-    this.byId.set(id, { ...entry, summaryMessageId: 0, at: now, sent: new Set(), moreMessages: new Map() });
+    this.byId.set(id, { ...entry, summaryMessageId: 0, at: now, sent: new Set(), moreMessages: new Map(), plainSent: new Map() });
     while (this.byId.size > MAX_DETAILS_ENTRIES) this.byId.delete(this.byId.keys().next().value as string);
     return id;
   }

@@ -9,6 +9,7 @@ import { logError, type Logger } from '../logger';
 import type { ActionOutcome, PendingAction, Store } from '../store/types';
 import {
   cardText,
+  cardPlain,
   executeAction,
   parsePayload,
   payloadIdentifier,
@@ -119,7 +120,7 @@ export class ActionService {
       const messageId = await sendHtmlPart(api, logger, placement.chatId, cardText(payload, 'pending', undefined, berlinDate(now)), {
         ...placementOptions(placement),
         reply_markup: keyboard,
-      });
+      }, cardPlain(payload, 'pending', undefined, berlinDate(now)));
       await store.setCardMessage(id, messageId);
       logger.info({ event: 'action_proposed', kind: payload.kind }, 'action proposed');
       return true;
@@ -320,7 +321,7 @@ export class ActionService {
   private async editCard(row: PendingAction, payload: ActionPayload, state: CardState, created?: CreatedIssue): Promise<void> {
     if (row.cardMessageId === null) return;
     try {
-      await editHtmlMessage(this.options.api, this.options.logger, row.chatId, row.cardMessageId, cardText(payload, state, created, berlinDate(this.options.clock())));
+      await editHtmlMessage(this.options.api, this.options.logger, row.chatId, row.cardMessageId, cardText(payload, state, created, berlinDate(this.options.clock())), cardPlain(payload, state, created, berlinDate(this.options.clock())));
     } catch (error) {
       logError(this.options.logger, error, 'card_edit_failed');
     }

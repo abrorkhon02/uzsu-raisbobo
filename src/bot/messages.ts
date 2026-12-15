@@ -213,6 +213,7 @@ function replySender(turn: Turn, allowed: () => Promise<boolean>, tier: 'exec' |
       },
       reply.text,
       reply.sources,
+      reply.pageIds,
     );
   };
 }
