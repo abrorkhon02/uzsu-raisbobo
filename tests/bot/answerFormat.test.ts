@@ -45,9 +45,11 @@ async function harness(options: Parameters<typeof createHarness>[0] = {}): Promi
 }
 
 const SUMMARY = '**4 people, 2 things open**: catering and the poster.';
-const DETAILS = '**Team**\n- Odil: lead\n- Jasurbek: logistics & more\n\n**Open**\n- Catering <due> 16 Dec';
+const FILLER = Array.from({ length: 24 }, (_, i) => `- Note ${String(i).padStart(2, '0')}: padding that keeps the details long`).join('\n');
+const FILLER_HTML = FILLER.replace(/^- /gm, '• ');
+const DETAILS = `**Team**\n- Odil: lead\n- Jasurbek: logistics & more\n\n**Open**\n- Catering <due> 16 Dec\n\n**Notes**\n${FILLER}`;
 const WITH_DETAILS = `${SUMMARY}\n---details---\n${DETAILS}`;
-const DETAILS_HTML = '<b>Team</b>\n• Odil: lead\n• Jasurbek: logistics &amp; more\n\n<b>Open</b>\n• Catering &lt;due&gt; 16 Dec';
+const DETAILS_HTML = `<b>Team</b>\n• Odil: lead\n• Jasurbek: logistics &amp; more\n\n<b>Open</b>\n• Catering &lt;due&gt; 16 Dec\n\n<b>Notes</b>\n${FILLER_HTML}`;
 const SUMMARY_HTML = '<b>4 people, 2 things open</b>: catering and the poster.';
 
 function buttons(message: ShownMessage): string[] {
@@ -116,10 +118,19 @@ describe('summary and Details', () => {
 
   it('splits a long answer without a marker into its first paragraph and details', async () => {
     const h = await harness();
-    h.model.script(text(`First paragraph.\n\n${'Second paragraph. '.repeat(40)}`));
+    h.model.script(text(`First paragraph.\n\n${'Second paragraph. '.repeat(80)}`));
     await h.send(privateText(TG.amina, 'q'));
     expect(h.tg.textsTo(TG.amina.id)).toEqual(['First paragraph.']);
     expect(buttons(h.tg.latestShown(TG.amina.id))).toEqual(['Details']);
+  });
+
+  it('sends a short marker answer whole in one message with no Details button and nothing stored', async () => {
+    const h = await harness();
+    h.model.script(text('**Summary**\n---details---\n- one\n- two'));
+    await h.send(privateText(TG.amina, 'q'));
+    expect(h.tg.textsTo(TG.amina.id)).toEqual(['Summary\n\n• one\n• two']);
+    expect(buttons(h.tg.latestShown(TG.amina.id))).toEqual([]);
+    expect(h.app.details.size).toBe(0);
   });
 
   it('keeps the full answer in the history for follow-up questions', async () => {

@@ -3,6 +3,10 @@ import { htmlToPlain, toPlainText, toTelegramHtml } from '../../src/format/html'
 import { htmlProblem } from '../helpers/telegram';
 
 describe('toTelegramHtml', () => {
+  it('renders a Linear issue identifier link as an anchor', () => {
+    expect(toTelegramHtml('Open: [UZSP-88](https://linear.app/x/issue/UZSP-88)')).toBe('Open: <a href="https://linear.app/x/issue/UZSP-88">UZSP-88</a>');
+  });
+
   it('turns the subset into b, i, code and a', () => {
     expect(toTelegramHtml('**4 people** and _two_ open, see `DEOP-1` and [Events](https://notion.so/a?x=1&y=2)')).toBe(
       '<b>4 people</b> and <i>two</i> open, see <code>DEOP-1</code> and <a href="https://notion.so/a?x=1&amp;y=2">Events</a>',

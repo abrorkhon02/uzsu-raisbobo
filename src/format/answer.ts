@@ -14,6 +14,8 @@ export const MAX_DETAILS_CHARS: Record<AnswerTier, number> = { exec: 3000, membe
 /** An answer this short needs no details. */
 export const SHORT_ANSWER_LINES = 3;
 export const SHORT_ANSWER_CHARS = 600;
+/** An answer whose summary and details together fit this is shown whole in one message, with no Details button. */
+export const INLINE_ANSWER_CHARS = 1200;
 
 /** Cuts text to `max` characters at a line boundary, marking the cut with an ellipsis. */
 export function capDetails(text: string, max: number): string {
@@ -28,13 +30,17 @@ export function capDetails(text: string, max: number): string {
  * Splits a model answer. A line holding exactly the marker ends the summary;
  * without one, an answer of up to three lines and 600 characters is short and
  * has no details, and a longer one gives its first paragraph (three lines at
- * most) as the summary and the rest as details.
+ * most) as the summary and the rest as details. An answer whose summary and
+ * details together stay within INLINE_ANSWER_CHARS, and whose details fit the
+ * tier's cap, is returned whole as the summary, so only long details sit
+ * behind the button.
  */
 export function parseAnswer(text: string, tier: AnswerTier): AnswerParts {
   const lines = text.replace(/\r\n?/g, '\n').trim().split('\n');
   const marker = lines.findIndex((line) => line.trim() === DETAILS_MARKER);
   let summary: string;
   let rest: string;
+  let inline: string;
   if (marker >= 0) {
     summary = lines.slice(0, marker).join('\n').trim();
     rest = lines.slice(marker + 1).join('\n').trim();
@@ -42,14 +48,17 @@ export function parseAnswer(text: string, tier: AnswerTier): AnswerParts {
       summary = rest;
       rest = '';
     }
+    inline = `${summary}\n\n${rest}`;
   } else {
     const whole = lines.join('\n');
+    inline = whole;
     if (lines.length <= SHORT_ANSWER_LINES && whole.length <= SHORT_ANSWER_CHARS) return { summary: whole, details: null };
     const paragraphEnd = lines.findIndex((line) => line.trim() === '');
     const paragraph = paragraphEnd < 0 ? lines : lines.slice(0, paragraphEnd);
     summary = paragraph.slice(0, SHORT_ANSWER_LINES).join('\n');
     rest = [...paragraph.slice(SHORT_ANSWER_LINES), ...(paragraphEnd < 0 ? [] : lines.slice(paragraphEnd))].join('\n').trim();
   }
+  if (rest.length > 0 && inline.length <= INLINE_ANSWER_CHARS && rest.length <= MAX_DETAILS_CHARS[tier]) return { summary: inline, details: null };
   return { summary, details: rest.length === 0 ? null : capDetails(rest, MAX_DETAILS_CHARS[tier]) };
 }
 

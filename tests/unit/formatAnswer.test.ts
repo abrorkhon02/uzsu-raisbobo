@@ -1,17 +1,25 @@
 import { describe, expect, it } from 'vitest';
-import { capDetails, parseAnswer, SourceCollector, sourcesLine } from '../../src/format/answer';
+import { capDetails, INLINE_ANSWER_CHARS, parseAnswer, SourceCollector, sourcesLine } from '../../src/format/answer';
 import { DETAILS_TTL_MS, DetailsStore, MAX_DETAILS_ENTRIES, parseDetailsData } from '../../src/format/detailsStore';
 
 describe('parseAnswer', () => {
-  it('splits at the marker line', () => {
+  const LONG = 'Detail line.\n'.repeat(100).trim();
+
+  it('returns a short marker answer whole as the summary', () => {
     expect(parseAnswer('**4 people**, 2 open.\n---details---\n**Team**\n- Odil', 'exec')).toEqual({
-      summary: '**4 people**, 2 open.',
-      details: '**Team**\n- Odil',
+      summary: '**4 people**, 2 open.\n\n**Team**\n- Odil',
+      details: null,
     });
+    expect(parseAnswer('**4 people**, 2 open.\n---details---\n**Team**\n- Odil', 'member').details).toBeNull();
+  });
+
+  it('splits a marker answer over 1200 characters at the marker', () => {
+    expect(INLINE_ANSWER_CHARS).toBe(1200);
+    expect(parseAnswer(`**4 people**, 2 open.\n---details---\n${LONG}`, 'exec')).toEqual({ summary: '**4 people**, 2 open.', details: LONG });
   });
 
   it('takes the first marker only', () => {
-    expect(parseAnswer('s\n---details---\na\n---details---\nb', 'exec')).toEqual({ summary: 's', details: 'a\n---details---\nb' });
+    expect(parseAnswer(`s\n---details---\na\n---details---\n${LONG}`, 'exec')).toEqual({ summary: 's', details: `a\n---details---\n${LONG}` });
   });
 
   it('has no details when nothing follows the marker', () => {
@@ -22,14 +30,24 @@ describe('parseAnswer', () => {
     expect(parseAnswer('One.\nTwo.\nThree.', 'exec')).toEqual({ summary: 'One.\nTwo.\nThree.', details: null });
   });
 
-  it('turns a long answer without marker into first paragraph and details', () => {
-    expect(parseAnswer('L1\nL2\nL3\nL4\n\nSecond paragraph', 'member')).toEqual({ summary: 'L1\nL2\nL3', details: 'L4\n\nSecond paragraph' });
-    expect(parseAnswer('First.\n\nSecond.\n\nThird.\n\nFourth.', 'exec')).toEqual({ summary: 'First.', details: 'Second.\n\nThird.\n\nFourth.' });
+  it('returns a markerless answer of four or more lines whole while it stays under 1200 characters', () => {
+    expect(parseAnswer('L1\nL2\nL3\nL4\n\nSecond paragraph', 'member')).toEqual({ summary: 'L1\nL2\nL3\nL4\n\nSecond paragraph', details: null });
+    expect(parseAnswer('First.\n\nSecond.\n\nThird.\n\nFourth.', 'exec')).toEqual({ summary: 'First.\n\nSecond.\n\nThird.\n\nFourth.', details: null });
   });
 
-  it('treats a short line count over 600 characters as long', () => {
-    const long = 'x'.repeat(700);
+  it('turns a markerless answer over 1200 characters into first paragraph and details', () => {
+    expect(parseAnswer(`First.\n\n${LONG}`, 'exec')).toEqual({ summary: 'First.', details: LONG });
+    expect(parseAnswer(`L1\nL2\nL3\nL4\n\n${LONG}`, 'member').summary).toBe('L1\nL2\nL3');
+  });
+
+  it('treats a short line count over 600 characters as long once past 1200', () => {
+    const long = 'x'.repeat(1300);
     expect(parseAnswer(`${long}\n\nmore`, 'exec')).toEqual({ summary: long, details: 'more' });
+  });
+
+  it('returns 600 to 1200 characters in one paragraph whole', () => {
+    const mid = 'x'.repeat(700);
+    expect(parseAnswer(`${mid}\n\nmore`, 'exec')).toEqual({ summary: `${mid}\n\nmore`, details: null });
   });
 
   it('caps details at 3000 characters for execs and 800 for members, at a line boundary', () => {
@@ -138,5 +156,38 @@ describe('DetailsStore', () => {
     expect(parseDetailsData(`dm:${id}:2`)).toEqual({ id, part: 2 });
     expect(parseDetailsData('do:abc')).toBeNull();
     expect(parseDetailsData('dm:abcd')).toBeNull();
+  });
+});
+
+describe('parseAnswer inline limit per tier', () => {
+  it('keeps member details over the member cap behind the button', () => {
+    const rest = `${'x'.repeat(850)}`;
+    expect(parseAnswer(`Short.\n---details---\n${rest}`, 'member').details).not.toBeNull();
+    expect(parseAnswer(`Short.\n---details---\n${rest}`, 'exec')).toEqual({ summary: `Short.\n\n${rest}`, details: null });
+  });
+});
+
+describe('parseAnswer inline boundaries', () => {
+  const answer = (total: number) => {
+    const summary = 'S.';
+    const rest = 'd'.repeat(total - summary.length - 2);
+    return { text: `${summary}\n---details---\n${rest}`, summary, rest };
+  };
+  it('sends an answer of exactly 1200 characters whole', () => {
+    const { text, summary, rest } = answer(1200);
+    expect(parseAnswer(text, 'exec')).toEqual({ summary: `${summary}\n\n${rest}`, details: null });
+  });
+  it('splits an answer of 1201 characters', () => {
+    const { text, summary, rest } = answer(1201);
+    expect(parseAnswer(text, 'exec')).toEqual({ summary, details: rest });
+  });
+  it('sends member details of exactly 800 characters inline and splits 801', () => {
+    const at = 'm'.repeat(800);
+    const over = 'm'.repeat(801);
+    expect(parseAnswer(`S.\n---details---\n${at}`, 'member')).toEqual({ summary: `S.\n\n${at}`, details: null });
+    expect(parseAnswer(`S.\n---details---\n${over}`, 'member')).toEqual({ summary: 'S.', details: `${'m'.repeat(799)}…` });
+  });
+  it('treats details with an empty summary as the whole answer', () => {
+    expect(parseAnswer('---details---\nOnly details.', 'exec')).toEqual({ summary: 'Only details.', details: null });
   });
 });

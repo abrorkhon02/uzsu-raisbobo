@@ -43,7 +43,8 @@ async function harness(options: Parameters<typeof createHarness>[0] = {}): Promi
   return h;
 }
 
-const WITH_DETAILS = '**Summary**\n---details---\n**Team**\n- Odil: lead';
+const PADDING = Array.from({ length: 30 }, (_, i) => `- Note ${String(i).padStart(2, '0')}: padding that keeps the details long`).join('\n');
+const WITH_DETAILS = `**Summary**\n---details---\n**Team**\n- Odil: lead\n${PADDING}`;
 
 async function press(h: Harness, who: Parameters<Harness['press']>[0], message: ShownMessage, label: string): Promise<void> {
   const data = message.buttons.find((button) => button.text === label)?.data;
