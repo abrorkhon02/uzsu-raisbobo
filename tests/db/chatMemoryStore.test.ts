@@ -110,6 +110,7 @@ describe('searchChatMessages', () => {
     const bot = { senderId: null, senderName: 'RaisBobo' };
     await store.recordChatMessage(msg(5, 'Budget answer for an exec', { ...bot, answer: { replyTo: 3, askerId: 7001, tier: 'exec', card: false } }));
     await store.recordChatMessage(msg(6, 'Budget answer for a member', { ...bot, answer: { replyTo: 3, askerId: 7001, tier: 'member', card: false } }));
+    await store.recordChatMessage(msg(7, 'Budget answer to a forgotten question', { ...bot, answer: { replyTo: 99, askerId: 7001, tier: 'member', card: false } }));
 
     expect(ids(await store.searchChatMessages(query({ terms: ['budg'] })))).toEqual([6, 5, 3, 1]);
     expect(ids(await store.searchChatMessages(query({ terms: ['budg'], includeExecRows: false })))).toEqual([6, 3, 1]);

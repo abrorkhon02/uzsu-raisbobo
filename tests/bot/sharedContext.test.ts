@@ -79,7 +79,7 @@ describe('the context of an answer in a group', () => {
 
     const context = contextOf(answering(h)[1]!);
     expect(context.recent).toContain(chatLine('Amina', `${BOT_MENTION} please organize a call with the sponsors next week`));
-    expect(context.recent).toContain(chatLine('RaisBobo', 'Noted.'));
+    expect(context.recent).toContain(chatLine('RaisBobo (bot)', 'Noted.'));
     expect(context.brief).toBeNull();
   });
 

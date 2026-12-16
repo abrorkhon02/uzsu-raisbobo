@@ -593,6 +593,8 @@ export class PrismaStore extends PrismaReminderStore implements Store {
     const rows = await this.prisma.$queryRaw<ChatMessageRow[]>`
       SELECT ${CHAT_MESSAGE_COLUMNS} FROM "chat_messages"
       WHERE "chat_id" = ANY(${chatIds}::bigint[]) AND "sent_at" >= ${query.since} ${until} ${tier} ${textCondition(query.terms, query.match)}
+        AND ("reply_to" IS NULL OR EXISTS (
+          SELECT 1 FROM "chat_messages" q WHERE q."chat_id" = "chat_messages"."chat_id" AND q."message_id" = "chat_messages"."reply_to"))
       ORDER BY "sent_at" DESC, "message_id" DESC
       LIMIT ${query.limit}`;
     return rows.map(toChatMessage);

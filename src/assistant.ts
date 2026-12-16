@@ -401,7 +401,8 @@ export class Assistant {
     const key = windowKey(turn.context);
     const { recent, older } = await memory.context(key);
     const olderText = transcript(older);
-    const briefed = older.length > 0 && olderText.length >= BRIEF_MIN_CHARS;
+    // A brief is a model call: it counts against the hourly limit, and a person at the limit gets the older part cut instead.
+    const briefed = older.length > 0 && olderText.length >= BRIEF_MIN_CHARS && this.limiter.take(turn.userId, this.options.clock().getTime());
     const verbatim = briefed ? recent : [...older, ...recent];
     const [brief, recalled] = await Promise.all([
       briefed ? this.brief.brief(olderText, turn.text, { pool: turn.pool, userId: turn.userId }) : Promise.resolve(null),
@@ -453,6 +454,7 @@ export class Assistant {
     const { question, range } = parsed.data;
     const lines = await this.options.memory.history(windowKey(turn.context), range, question);
     if (lines.length === 0) return { content: JSON.stringify({ range, answer: 'No stored messages of this chat in that range.' }), isError: false };
+    if (!this.limiter.take(turn.userId, this.options.clock().getTime())) return fail('The hourly limit is reached; answer from what you have.');
     const answer = await this.brief.ask(transcript(lines), question, { pool: turn.pool, userId: turn.userId });
     if (answer === null) return fail('The chat history could not be read right now. Answer from what you have.');
     return { content: JSON.stringify({ notice: HISTORY_NOTICE, range, answer }), isError: false };

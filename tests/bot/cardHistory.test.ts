@@ -31,7 +31,7 @@ const HALL = 'Book the hall for the winter meetup (https://linear.app/example/is
 const question = chatLine('Amina', 'move OPS-12 to the 30th');
 /** The card as the context holds it, with its outcome line when it has one, then the bot's own line. */
 const cardLines = (status?: string): string =>
-  `${chatLine('RaisBobo', `[card] Move due date to 30 Nov\n\n${status === undefined ? '' : `${status}\n\n`}${HALL}`)}\n${chatLine('RaisBobo', 'Card is up.')}`;
+  `${chatLine('RaisBobo (bot)', `[card] Move due date to 30 Nov\n\n${status === undefined ? '' : `${status}\n\n`}${HALL}`)}\n${chatLine('RaisBobo (bot)', 'Card is up.')}`;
 const waiting = cardLines();
 
 describe('card outcomes in the conversation history', () => {
@@ -108,7 +108,7 @@ describe('card outcomes in the conversation history', () => {
     await h.send(topicText(TG.bek, GROUP_ID, 7, `${BOT_MENTION} again`));
     const history = contextOf(h.model.requests.at(-1)!).recent;
     expect(history).toContain(chatLine('Bek', `${BOT_MENTION} hello`));
-    expect(history).toContain(chatLine('RaisBobo', 'Bek answer.'));
+    expect(history).toContain(chatLine('RaisBobo (bot)', 'Bek answer.'));
     expect(history).toContain(chatLine('Amina', `${BOT_MENTION} move OPS-12 to the 30th`));
     expect(history.join('\n')).toContain(cardLines('✅ Done'));
     expect(history.join('\n').split('[card]')).toHaveLength(2);
@@ -129,7 +129,7 @@ describe('card outcomes in the conversation history', () => {
     const history = contextOf(after.model.requests.at(-1)!).recent;
     expect(history).toContain(chatLine('Amina', `${BOT_MENTION} move OPS-12 to the 30th`));
     expect(history).toContain(chatLine('Amina', `${BOT_MENTION} hello`));
-    expect(history).toContain(chatLine('RaisBobo', 'Plain answer.'));
+    expect(history).toContain(chatLine('RaisBobo (bot)', 'Plain answer.'));
     expect(history.join('\n')).toContain(cardLines('✅ Done'));
   });
 });

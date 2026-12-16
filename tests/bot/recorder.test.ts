@@ -186,7 +186,7 @@ describe('recording the bot answers', () => {
     await h.send(groupText(TG.amina, GROUP_ID, `${BOT_MENTION} and the cups?`));
     expect(contextOf(h.model.requests.at(-1)!).recent).toEqual([
       chatLine('Amina', `${BOT_MENTION} who has the tea?`),
-      chatLine('RaisBobo', 'Bek has it. See the page (https://example.com/p).'),
+      chatLine('RaisBobo (bot)', 'Bek has it. See the page (https://example.com/p).'),
     ]);
   });
 
@@ -209,7 +209,7 @@ describe('recording the bot answers', () => {
     const recent = contextOf(h.model.requests[1]!).recent;
     expect(recent).toHaveLength(2);
     expect(recent[0]).toBe(chatLine('Amina', 'something'));
-    expect(recent[1]).toBe(chatLine('RaisBobo', h.tg.textsTo(TG.amina.id)[0]!));
+    expect(recent[1]).toBe(chatLine('RaisBobo (bot)', h.tg.textsTo(TG.amina.id)[0]!));
     expect(h.tg.textsTo(TG.amina.id)[0]).not.toBe('');
   });
 
@@ -221,7 +221,7 @@ describe('recording the bot answers', () => {
 
     expect(contextOf(h.model.requests[0]!).recent).toEqual([
       chatLine('Amina', BOT_MENTION),
-      chatLine('RaisBobo', h.tg.textsTo(GROUP_ID)[0]!),
+      chatLine('RaisBobo (bot)', h.tg.textsTo(GROUP_ID)[0]!),
     ]);
   });
 
@@ -255,9 +255,9 @@ describe('recording the bot answers', () => {
 
     expect(contextOf(h.model.requests.at(-1)!).recent).toEqual([
       chatLine('Amina', `${BOT_MENTION} amina one`),
-      chatLine('RaisBobo', 'noted'),
+      chatLine('RaisBobo (bot)', 'noted'),
       chatLine('Bek', `${BOT_MENTION} bek one`, '2026-11-08 13:01'),
-      chatLine('RaisBobo', 'noted', '2026-11-08 13:01'),
+      chatLine('RaisBobo (bot)', 'noted', '2026-11-08 13:01'),
     ]);
   });
 });
@@ -298,7 +298,7 @@ describe('the short-term window', () => {
 
     expect(contextOf(after.model.requests[0]!).recent).toEqual([
       chatLine('Amina', 'my favourite colour is green'),
-      chatLine('RaisBobo', 'Green, you said.'),
+      chatLine('RaisBobo (bot)', 'Green, you said.'),
     ]);
   });
 
@@ -313,7 +313,7 @@ describe('the short-term window', () => {
 
     expect(contextOf(h.model.requests.at(-1)!).recent).toEqual([
       chatLine('Amina', 'thirteen days ago', '2026-11-10 13:00'),
-      chatLine('RaisBobo', 'ok', '2026-11-10 13:00'),
+      chatLine('RaisBobo (bot)', 'ok', '2026-11-10 13:00'),
     ]);
   });
 
@@ -323,14 +323,15 @@ describe('the short-term window', () => {
     h.model.repeat(text(long));
     for (let i = 0; i < 30; i += 1) {
       await h.send(privateText(TG.amina, `message ${i}`));
-      h.now.value = new Date(h.now.value.getTime() + 60_000);
+      // Five minutes apart, so answers and briefs stay under the hourly limit of 30 model calls.
+      h.now.value = new Date(h.now.value.getTime() + 5 * 60_000);
     }
 
     const answering = h.model.requests.filter(isAnswering);
     const view = contextOf(answering.at(-1)!);
     expect(view.recent).toHaveLength(30);
-    expect(view.recent[0]).toBe(chatLine('Amina', 'message 14', '2026-11-08 13:14'));
-    expect(view.recent.at(-1)).toBe(chatLine('RaisBobo', long, '2026-11-08 13:28'));
+    expect(view.recent[0]).toBe(chatLine('Amina', 'message 14', '2026-11-08 14:10'));
+    expect(view.recent.at(-1)).toBe(chatLine('RaisBobo (bot)', long, '2026-11-08 15:20'));
     expect(view.older).toEqual([]);
     expect(view.brief).toBe(long);
     const briefRequest = h.model.requests.filter((request) => !isAnswering(request)).at(-1)!;
@@ -351,7 +352,7 @@ describe('the short-term window', () => {
 
     expect(contextOf(h.model.requests.at(-1)!).recent).toEqual([
       chatLine('Amina', 'something else'),
-      chatLine('RaisBobo', 'ok'),
+      chatLine('RaisBobo (bot)', 'ok'),
     ]);
   });
 });
@@ -391,9 +392,9 @@ describe('the member tier window', () => {
 
     expect(contextOf(h.model.requests.at(-1)!).recent).toEqual([
       chatLine('Member', `${BOT_MENTION} when is the next event?`),
-      chatLine('RaisBobo', 'Member answer.'),
+      chatLine('RaisBobo (bot)', 'Member answer.'),
       chatLine('Bek', `${BOT_MENTION} how do I join?`, '2026-11-08 13:01'),
-      chatLine('RaisBobo', 'Member answer.', '2026-11-08 13:01'),
+      chatLine('RaisBobo (bot)', 'Member answer.', '2026-11-08 13:01'),
     ]);
   });
 
@@ -494,7 +495,7 @@ describe('the order of the writes of one message', () => {
     expect(h.model.requests).toHaveLength(2);
     expect(contextOf(h.model.requests[1]!).recent).toEqual([
       chatLine('Amina', 'first question'),
-      chatLine('RaisBobo', 'first answer'),
+      chatLine('RaisBobo (bot)', 'first answer'),
     ]);
   });
 
@@ -509,7 +510,7 @@ describe('the order of the writes of one message', () => {
     expect(h.model.requests).toHaveLength(2);
     expect(contextOf(h.model.requests[1]!).recent).toEqual([
       chatLine('Amina', 'first question'),
-      chatLine('RaisBobo', 'first answer'),
+      chatLine('RaisBobo (bot)', 'first answer'),
     ]);
   });
 
@@ -526,9 +527,9 @@ describe('the order of the writes of one message', () => {
     const recent = contextOf(h.model.requests[2]!).recent;
     expect(recent[0]).toBe(chatLine('Amina', 'save that the gala is on the 5th'));
     const rest = recent.slice(1).join('\n');
-    expect(rest).toContain(`${chatLine('RaisBobo', CARD_PREFIX)}`.slice(0, -0));
+    expect(rest).toContain(`${chatLine('RaisBobo (bot)', CARD_PREFIX)}`.slice(0, -0));
     expect(rest).toContain('The gala is on the 5th.');
-    expect(rest).toContain(chatLine('RaisBobo', 'Card is up.'));
+    expect(rest).toContain(chatLine('RaisBobo (bot)', 'Card is up.'));
   });
 });
 

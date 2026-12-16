@@ -143,7 +143,7 @@ describe('summary and expandable details', () => {
     await h.send(privateText(TG.amina, 'and the budget?'));
     const recent = contextOf(h.model.requests[1]!).recent;
     expect(recent[0]).toBe(chatLine('Amina', 'who is on the team?'));
-    expect(recent[1]).toBe(chatLine('RaisBobo', '4 people, 2 things open: catering and the poster.'));
+    expect(recent[1]).toBe(chatLine('RaisBobo (bot)', '4 people, 2 things open: catering and the poster.'));
     const answer = recent.join('\n');
     expect(answer).toContain('4 people, 2 things open: catering and the poster.');
     expect(answer).toContain('Note 23');

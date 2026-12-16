@@ -560,6 +560,9 @@ describe('the exec tier of stored answers (invariant 7)', () => {
   /** An answer the bot gave Amina in her private chat, stored under the exec tier. */
   async function seedExecAnswer(h: Harness): Promise<void> {
     await h.rawStore.recordChatMessage({
+      chatId: TG.amina.id, threadId: null, messageId: 800, senderId: TG.amina.id, senderName: 'Amina', chatTitle: null, date: NOV_5, text: 'what was agreed',
+    });
+    await h.rawStore.recordChatMessage({
       chatId: TG.amina.id,
       threadId: null,
       messageId: 801,

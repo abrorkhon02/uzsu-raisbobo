@@ -57,7 +57,7 @@ describe('update_issue', () => {
 
     const history = await nextHistory();
     expect(history).toContain(chatLine('Amina', 'move OPS-12 to in progress and set the due date to the 30th'));
-    expect(history).toMatch(/\[2026-11-08 13:00 RaisBobo\] \[card\] Move to In Progress\nMove due date to 30 Nov\n\n[\s\S]*✅ Done[\s\S]*\n\[2026-11-08 13:00 RaisBobo\] Card is waiting\./);
+    expect(history).toMatch(/\[2026-11-08 13:00 RaisBobo \(bot\)\] \[card\] Move to In Progress\nMove due date to 30 Nov\n\n[\s\S]*✅ Done[\s\S]*\n\[2026-11-08 13:00 RaisBobo \(bot\)\] Card is waiting\./);
   });
 
   it('fails as a whole: one call, nothing half applied, a failed card', async () => {

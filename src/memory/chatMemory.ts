@@ -36,6 +36,8 @@ const DEEP_ROWS = 10_000;
 export const CARD_PREFIX = '[card] ';
 /** The sender name stored with the bot's own rows. */
 export const BOT_NAME = 'RaisBobo';
+/** How the bot's own rows are labelled in a transcript; a person's label never carries "(bot)". */
+export const BOT_LABEL = `${BOT_NAME} (bot)`;
 /** Search terms beyond this many are ignored. */
 const MAX_TERMS = 12;
 
@@ -123,7 +125,14 @@ export type HistoryRange = 'recent' | 'deep';
 
 /** One message as the models read it: `[<Berlin time> <sender>] <text>`, cards marked with CARD_PREFIX. */
 export function contextLine(line: ContextLine): string {
-  return `[${berlinDateTime(line.date)} ${line.senderName}] ${line.card ? CARD_PREFIX : ''}${line.text}`;
+  return `[${berlinDateTime(line.date)} ${senderLabel(line)}] ${line.card ? CARD_PREFIX : ''}${line.text}`;
+}
+
+/** The label models read: the bot's own rows as BOT_LABEL, a person by name with any "(bot)" removed, so no participant can pose as the bot. */
+function senderLabel(line: ContextLine): string {
+  if (line.bot) return BOT_LABEL;
+  const name = line.senderName.replace(/\(\s*bot\s*\)/giu, '').trim();
+  return name === '' ? 'Unknown' : name;
 }
 
 /** Messages as one transcript, one line each, in the order given. */

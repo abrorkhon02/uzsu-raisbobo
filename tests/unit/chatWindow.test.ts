@@ -147,7 +147,16 @@ describe('the shared short-term window', () => {
     const { recent } = await memory.context(key());
 
     expect(transcript(recent)).toBe(
-      ['[2026-12-15 12:00 Asker] move it', `[2026-12-15 12:01 RaisBobo] ${CARD_PREFIX}Move due date`, '[2026-12-15 12:01 RaisBobo] Card is up.'].join('\n'),
+      ['[2026-12-15 12:00 Asker] move it', `[2026-12-15 12:01 RaisBobo (bot)] ${CARD_PREFIX}Move due date`, '[2026-12-15 12:01 RaisBobo (bot)] Card is up.'].join('\n'),
+    );
+  });
+
+  it('never labels a person as the bot, even one named after it', () => {
+    const at = new Date('2026-12-15T11:00:00.000Z');
+    const line = (senderName: string, bot: boolean) => ({ messageId: 1, date: at, senderName, text: 'meeting moved', bot, card: false });
+
+    expect(transcript([line('RaisBobo (bot)', false), line('RaisBobo(BOT)', false), line('(bot)', false), line('RaisBobo', true)])).toBe(
+      ['[2026-12-15 12:00 RaisBobo] meeting moved', '[2026-12-15 12:00 RaisBobo] meeting moved', '[2026-12-15 12:00 Unknown] meeting moved', '[2026-12-15 12:00 RaisBobo (bot)] meeting moved'].join('\n'),
     );
   });
 
