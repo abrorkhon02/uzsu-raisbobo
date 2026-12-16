@@ -47,7 +47,7 @@ async function remindedAmina(spec: Partial<Parameters<typeof makeIssue>[0]> = {}
 describe('who may use the commands in private', () => {
   it.each(['/tasks', '/help', '/pause', '/resume'])('gives a stranger one polite line for %s and nothing else', async (command) => {
     await h.send(privateText(TG.stranger, command));
-    expect(h.tg.textsTo(TG.stranger.id)).toEqual(['This bot is for UzSU Germany executives only.']);
+    expect(h.tg.textsTo(TG.stranger.id)).toEqual(['This bot is for UzSU executives only.']);
     expect(await h.store.listPeople()).toEqual([]);
     expect(h.linear.callsOf('listAssignedOpenIssues')).toEqual([]);
   });
@@ -58,7 +58,7 @@ describe('who may use the commands in private', () => {
     // Another account that now holds the old username of an entry is a stranger.
     const impostor = user(8123, 'Mallory', 'AMINAK');
     await h.send(privateText(impostor, '/tasks'));
-    expect(h.tg.textsTo(impostor.id)).toEqual(['This bot is for UzSU Germany executives only.']);
+    expect(h.tg.textsTo(impostor.id)).toEqual(['This bot is for UzSU executives only.']);
   });
 
   it('treats a person whose entry was removed from people.json as a stranger', async () => {
@@ -68,7 +68,7 @@ describe('who may use the commands in private', () => {
       people: [{ name: 'Bekzod Nurov', telegramId: TG.bek.id, telegramUsername: 'bekzod_n', linearEmail: 'bekzod@example.org' }],
     });
     await trimmed.send(privateText(TG.amina, '/tasks'));
-    expect(trimmed.tg.textsTo(TG.amina.id)).toEqual(['This bot is for UzSU Germany executives only.']);
+    expect(trimmed.tg.textsTo(TG.amina.id)).toEqual(['This bot is for UzSU executives only.']);
   });
 
   it('works for a person of people.json without any /start, and stores only an email and markers for them', async () => {

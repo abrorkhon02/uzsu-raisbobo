@@ -404,7 +404,7 @@ describe('without the register (fallback, as before config/access.json)', () => 
 
     await h.send(privateText(TG.stranger, '/tasks'));
 
-    expect(h.tg.textsTo(TG.stranger.id)).toEqual(['This bot is for UzSU Germany executives only.']);
+    expect(h.tg.textsTo(TG.stranger.id)).toEqual(['This bot is for UzSU executives only.']);
     expect(h.linear.calls).toEqual([]);
   });
 

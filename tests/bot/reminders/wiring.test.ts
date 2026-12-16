@@ -47,7 +47,7 @@ describe('private chats', () => {
     await h.send(privateText(TG.stranger, '/tasks'));
     await h.send(privateText(TG.stranger, 'hello'));
     await h.send(privateText(TG.stranger, '/start'));
-    expect(h.tg.textsTo(TG.stranger.id)).toEqual(['This bot is for UzSU Germany executives only.']);
+    expect(h.tg.textsTo(TG.stranger.id)).toEqual(['This bot is for UzSU executives only.']);
     expect(h.model.requests).toEqual([]);
   });
 });
