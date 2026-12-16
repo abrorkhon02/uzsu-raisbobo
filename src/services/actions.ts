@@ -9,7 +9,7 @@ import type { LinearClient } from '../linear/types';
 import { logError, type Logger } from '../logger';
 import { MEMORY_MS, type ChatMemory } from '../memory/chatMemory';
 import { storeFactSink, type FactSink } from '../memory/factSink';
-import type { ActionOutcome, PendingAction, SavedFactVisibility, Store } from '../store/types';
+import { REGISTER_COUNTRIES, type ActionOutcome, type PendingAction, type RegisterFields, type SavedFactVisibility, type Store } from '../store/types';
 import {
   cardText,
   cardPlain,
@@ -20,6 +20,7 @@ import {
   type CardState,
   type CreatedIssue,
   type ExecutionResult,
+  type PersonNote,
 } from '../tools/actions';
 
 /** A pending action can be confirmed for this long. */
@@ -267,6 +268,10 @@ export class ActionService {
       await this.runSave(row, payload);
       return;
     }
+    if (payload.kind === 'update_person') {
+      await this.runPerson(row, payload);
+      return;
+    }
     let outcome: 'done' | 'failed' = 'done';
     let created: CreatedIssue | undefined;
     let identifier = payloadIdentifier(payload);
@@ -350,6 +355,58 @@ export class ActionService {
       }
       outcome = saved;
       await this.editCard(row, payload, outcome);
+      await this.quietly('payload_clear_failed', () => store.clearPayload(row.id));
+    } finally {
+      this.dispatched.delete(row.id);
+    }
+    await this.log(row.telegramUserId, row, payload, outcome, null);
+    logger.info({ event: `action_${outcome}`, kind: payload.kind }, `action ${outcome}`);
+  }
+
+  /**
+   * Applies a confirmed register card in one transaction with the action's running -> done. A clash, a vanished
+   * entry or a field changed since the card showed it leaves the register untouched and the card failed with its reason.
+   */
+  private async runPerson(row: PendingAction, payload: Extract<ActionPayload, { kind: 'update_person' }>): Promise<void> {
+    const { store, clock, logger } = this.options;
+    let outcome: 'done' | 'failed' | 'interrupted' = 'failed';
+    let note: PersonNote | undefined;
+    this.dispatched.add(row.id);
+    try {
+      const before: Partial<RegisterFields> = {};
+      const after: Partial<RegisterFields> = {};
+      let valid = true;
+      for (const change of payload.changes) {
+        if (change.field === 'country' && change.after !== null && !(REGISTER_COUNTRIES as readonly string[]).includes(change.after)) valid = false;
+        (before as Record<string, string | null>)[change.field] = change.before;
+        (after as Record<string, string | null>)[change.field] = change.after;
+      }
+      if (!valid) {
+        await this.quietly('pending_finish_failed', () => store.finishPending(row.id, 'failed', clock()));
+      } else {
+        try {
+          const applied = await store.applyRegisterChange({ actionId: row.id, personId: payload.personId, before, after, updatedBy: row.telegramUserId, now: clock() });
+          if (applied === 'not_running') {
+            logger.info({ event: 'action_dropped_not_running', kind: payload.kind }, 'action dropped, no longer running');
+            return;
+          }
+          if (applied === 'done') outcome = 'done';
+          else note = applied;
+        } catch (error) {
+          logError(logger, error, 'action_failed');
+          let state: PendingAction['state'] | null = null;
+          try {
+            state = (await store.getPending(row.id))?.state ?? null;
+          } catch (readError) {
+            logError(logger, readError, 'pending_read_failed');
+          }
+          if (state === 'done') outcome = 'done';
+          else if (state === null) outcome = 'interrupted';
+          else if (state !== 'running') return;
+        }
+        if (outcome === 'failed') await this.quietly('pending_finish_failed', () => store.finishPending(row.id, 'failed', clock()));
+      }
+      await this.editCard(row, payload, outcome, undefined, note);
       await this.quietly('payload_clear_failed', () => store.clearPayload(row.id));
     } finally {
       this.dispatched.delete(row.id);
@@ -495,11 +552,11 @@ export class ActionService {
     }
   }
 
-  private async editCard(row: PendingAction, payload: ActionPayload, state: CardState, created?: CreatedIssue): Promise<void> {
+  private async editCard(row: PendingAction, payload: ActionPayload, state: CardState, created?: CreatedIssue, note?: PersonNote): Promise<void> {
     if (row.cardMessageId === null) return;
     try {
       const today = berlinDate(this.options.clock());
-      const shown = await editHtmlMessage(this.options.api, this.options.logger, row.chatId, row.cardMessageId, cardText(payload, state, created, today), cardPlain(payload, state, created, today));
+      const shown = await editHtmlMessage(this.options.api, this.options.logger, row.chatId, row.cardMessageId, cardText(payload, state, created, today, note), cardPlain(payload, state, created, today, note));
       await this.options.memory?.recordEdit(row.chatId, row.cardMessageId, shown);
     } catch (error) {
       logError(this.options.logger, error, 'card_edit_failed');

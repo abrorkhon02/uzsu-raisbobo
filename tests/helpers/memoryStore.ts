@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { MemoryReminderStore } from './memoryReminderStore';
+import { normalizeEmail, normalizeUsername } from '../../src/register/fields';
 import { tokenize } from '../../src/knowledge/index';
 import type { MailWatchState } from '../../src/mail/types';
 import type {
@@ -25,8 +26,14 @@ import type {
   NewApplicationDelivery,
   NewMemberJoin,
   NewPendingAction,
+  NewRegisterPerson,
   NewSavedFact,
   PendingAction,
+  RegisterChange,
+  RegisterChangeOutcome,
+  RegisterFields,
+  RegisterPerson,
+  RegisterQuery,
   SavedFact,
   SavedFactQuery,
   Store,
@@ -43,6 +50,7 @@ export class MemoryStore extends MemoryReminderStore implements Store {
   readonly memberUsage = new Map<string, { telegramUserId: number; day: string; requests: number; cappedNotice: boolean }>();
   readonly members = new Map<number, MemberRecord>();
   readonly deletions = new Map<number, DueDeletion>();
+  readonly register = new Map<string, RegisterPerson>();
 
   createPending(action: NewPendingAction): Promise<void> {
     if (this.pending.has(action.id)) return Promise.reject(new Error('duplicate id'));
@@ -586,6 +594,147 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     this.factActions.set(saved.id, save.actionId);
     Object.assign(action, { state: 'done', resolvedAt: save.now });
     return Promise.resolve('saved');
+  }
+
+  findRegisterPeople(query: RegisterQuery): Promise<RegisterPerson[]> {
+    const has = (value: string | null, part: string): boolean => value !== null && value.toLowerCase().includes(part.toLowerCase());
+    const found = [...this.register.values()]
+      .filter((p) => query.text === undefined || has(p.name, query.text) || has(p.telegramUsername, normalizeUsername(query.text)))
+      .filter((p) => query.team === undefined || has(p.team, query.team))
+      .filter((p) => query.role === undefined || has(p.role, query.role))
+      .filter((p) => query.country === undefined || p.country === query.country)
+      .sort((a, b) => a.name.localeCompare(b.name) || a.createdAt.getTime() - b.createdAt.getTime())
+      .slice(0, Math.max(0, query.limit));
+    return Promise.resolve(found.map((p) => ({ ...p })));
+  }
+
+  getRegisterPerson(id: string): Promise<RegisterPerson | null> {
+    const row = this.register.get(id);
+    return Promise.resolve(row ? { ...row } : null);
+  }
+
+  findRegisterPersonByContact(contact: { telegramId?: number; email?: string; telegramUsername?: string }): Promise<RegisterPerson | null> {
+    const all = [...this.register.values()];
+    const row =
+      (contact.telegramId === undefined ? undefined : all.find((p) => p.telegramId === contact.telegramId)) ??
+      (contact.email === undefined ? undefined : all.find((p) => p.email === normalizeEmail(contact.email!))) ??
+      (contact.telegramUsername === undefined ? undefined : all.find((p) => p.telegramUsername === normalizeUsername(contact.telegramUsername!)));
+    return Promise.resolve(row ? { ...row } : null);
+  }
+
+  matchRegisterPeople(key: string): Promise<RegisterPerson[]> {
+    const text = key.trim().toLowerCase();
+    const found = [...this.register.values()]
+      .filter((p) => p.name.toLowerCase() === text || p.telegramUsername === normalizeUsername(text) || p.email === normalizeEmail(text))
+      .sort((a, b) => a.name.localeCompare(b.name) || a.createdAt.getTime() - b.createdAt.getTime())
+      .slice(0, 10);
+    return Promise.resolve(found.map((p) => ({ ...p })));
+  }
+
+  /** The unique rules of the table: a Telegram id, username or email held by another entry. */
+  private registerClash(other: string | null, fields: { telegramId?: number | null; telegramUsername?: string | null; email?: string | null }): boolean {
+    return [...this.register.values()].some(
+      (p) =>
+        p.id !== other &&
+        ((fields.telegramId != null && p.telegramId === fields.telegramId) ||
+          (fields.telegramUsername != null && p.telegramUsername === normalizeUsername(fields.telegramUsername)) ||
+          (fields.email != null && p.email === normalizeEmail(fields.email))),
+    );
+  }
+
+  insertRegisterPerson(person: NewRegisterPerson): Promise<RegisterPerson | null> {
+    if (this.registerClash(null, person)) return Promise.resolve(null);
+    const row: RegisterPerson = {
+      id: randomUUID(),
+      name: person.name,
+      telegramId: person.telegramId ?? null,
+      telegramUsername: person.telegramUsername == null ? null : normalizeUsername(person.telegramUsername),
+      email: person.email == null ? null : normalizeEmail(person.email),
+      country: person.country ?? null,
+      team: person.team ?? null,
+      role: person.role ?? null,
+      source: person.source,
+      updatedBy: null,
+      createdAt: person.now,
+      updatedAt: person.now,
+    };
+    this.register.set(row.id, row);
+    return Promise.resolve({ ...row });
+  }
+
+  fillRegisterPerson(id: string, fill: Partial<RegisterFields> & { telegramId?: number }, now: Date): Promise<boolean> {
+    const row = this.register.get(id);
+    if (!row) return Promise.resolve(false);
+    let changed = false;
+    if (fill.telegramId !== undefined && row.telegramId === null && !this.registerClash(id, { telegramId: fill.telegramId })) {
+      row.telegramId = fill.telegramId;
+      changed = true;
+    }
+    if (fill.telegramUsername != null && row.telegramUsername === null && !this.registerClash(id, { telegramUsername: fill.telegramUsername })) {
+      row.telegramUsername = normalizeUsername(fill.telegramUsername);
+      changed = true;
+    }
+    if (fill.email != null && row.email === null && !this.registerClash(id, { email: fill.email })) {
+      row.email = normalizeEmail(fill.email);
+      changed = true;
+    }
+    if (fill.country != null && row.country === null) {
+      row.country = fill.country;
+      changed = true;
+    }
+    if (fill.team != null && row.team === null) {
+      row.team = fill.team;
+      changed = true;
+    }
+    if (fill.role != null && row.role === null) {
+      row.role = fill.role;
+      changed = true;
+    }
+    if (changed) row.updatedAt = now;
+    return Promise.resolve(changed);
+  }
+
+  applyRegisterChange(change: RegisterChange): Promise<RegisterChangeOutcome> {
+    const action = this.pending.get(change.actionId);
+    if (!action || action.state !== 'running') return Promise.resolve('not_running');
+    const done = (): RegisterChangeOutcome => {
+      Object.assign(action, { state: 'done', resolvedAt: change.now });
+      return 'done';
+    };
+    if (this.registerClash(change.personId, change.after)) return Promise.resolve('conflict');
+    if (change.personId === null) {
+      if (change.after.name === undefined) return Promise.resolve('missing');
+      const row: RegisterPerson = {
+        id: randomUUID(),
+        name: change.after.name,
+        telegramId: null,
+        telegramUsername: change.after.telegramUsername == null ? null : normalizeUsername(change.after.telegramUsername),
+        email: change.after.email == null ? null : normalizeEmail(change.after.email),
+        country: change.after.country ?? null,
+        team: change.after.team ?? null,
+        role: change.after.role ?? null,
+        source: 'card',
+        updatedBy: change.updatedBy,
+        createdAt: change.now,
+        updatedAt: change.now,
+      };
+      this.register.set(row.id, row);
+      return Promise.resolve(done());
+    }
+    const row = this.register.get(change.personId);
+    if (!row) return Promise.resolve('missing');
+    for (const key of Object.keys(change.before) as (keyof RegisterFields)[]) {
+      if (row[key] !== change.before[key]) return Promise.resolve('stale');
+    }
+    const after = change.after;
+    if (after.name !== undefined) row.name = after.name;
+    if (after.telegramUsername !== undefined) row.telegramUsername = after.telegramUsername === null ? null : normalizeUsername(after.telegramUsername);
+    if (after.email !== undefined) row.email = after.email === null ? null : normalizeEmail(after.email);
+    if (after.country !== undefined) row.country = after.country;
+    if (after.team !== undefined) row.team = after.team;
+    if (after.role !== undefined) row.role = after.role;
+    Object.assign(row, { updatedBy: change.updatedBy, updatedAt: change.now });
+    return Promise.resolve(done());
   }
 
   searchSavedFacts(query: SavedFactQuery): Promise<SavedFact[]> {

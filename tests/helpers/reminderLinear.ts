@@ -84,6 +84,7 @@ export type FakeMethod =
   | 'listOpenIssues'
   | 'getIssue'
   | 'listTeams'
+  | 'listUsers'
   | 'listTeamStates'
   | 'updateIssue'
   | 'addComment';
@@ -159,6 +160,11 @@ export class FakeLinear implements LinearClient {
   listTeams(): Promise<LinearTeam[]> {
     this.enter('listTeams', []);
     return Promise.resolve([TEAMS.ops, TEAMS.design]);
+  }
+
+  listUsers(): Promise<LinearUser[]> {
+    this.enter('listUsers', []);
+    return Promise.resolve([...this.users]);
   }
 
   listTeamStates(teamId: string): Promise<LinearState[]> {

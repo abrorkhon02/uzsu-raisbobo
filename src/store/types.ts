@@ -41,7 +41,7 @@ export interface ApplicationScanResult {
   firstDelivered: string[];
 }
 
-export type PendingKind = 'set_due_date' | 'set_state' | 'assign' | 'add_comment' | 'create_issue' | 'update_issue' | 'save_fact' | 'forget_message';
+export type PendingKind = 'set_due_date' | 'set_state' | 'assign' | 'add_comment' | 'create_issue' | 'update_issue' | 'save_fact' | 'forget_message' | 'update_person';
 
 /**
  * pending -> running -> done | failed | cancelled (the asker lost access) |
@@ -283,6 +283,68 @@ export interface SavedFactQuery {
  * conditional update, so a double press or a second process runs an action
  * at most once.
  */
+export type RegisterCountry = 'DE' | 'UK' | 'Global';
+export const REGISTER_COUNTRIES: readonly RegisterCountry[] = ['DE', 'UK', 'Global'];
+/** How a register entry first came in: config/people.json, the Linear users, or a confirmation card. */
+export type RegisterSource = 'people' | 'linear' | 'card';
+
+/** The fields of a register entry a card may change. Email and username are stored lowercased. */
+export interface RegisterFields {
+  name: string;
+  telegramUsername: string | null;
+  email: string | null;
+  country: RegisterCountry | null;
+  team: string | null;
+  role: string | null;
+}
+
+export interface RegisterPerson extends RegisterFields {
+  id: string;
+  telegramId: number | null;
+  source: RegisterSource;
+  updatedBy: number | null;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+/** A new register entry; every field not given is empty. */
+export interface NewRegisterPerson extends Partial<RegisterFields> {
+  name: string;
+  telegramId?: number | null;
+  source: RegisterSource;
+  now: Date;
+}
+
+export interface RegisterQuery {
+  /** Part of the name or Telegram username, case-insensitive. */
+  text?: string;
+  /** Part of the team, case-insensitive. */
+  team?: string;
+  /** Part of the role, case-insensitive. */
+  role?: string;
+  country?: RegisterCountry;
+  limit: number;
+}
+
+/** What a confirmed card changes: a new entry (personId null, every field in `after`) or the named fields of one. */
+export interface RegisterChange {
+  actionId: string;
+  personId: string | null;
+  /** The values to write; a null clears the field. */
+  after: Partial<RegisterFields>;
+  /** The values the card showed; the change applies only while the entry still holds them. */
+  before: Partial<RegisterFields>;
+  updatedBy: number;
+  now: Date;
+}
+
+/**
+ * done: applied and the card's action ended done in the same transaction. not_running: the action was no longer
+ * running, nothing changed. conflict: the email or username belongs to another entry. missing: the entry is gone.
+ * stale: a field no longer holds the value the card showed. Nothing changed for the last three.
+ */
+export type RegisterChangeOutcome = 'done' | 'not_running' | 'conflict' | 'missing' | 'stale';
+
 export interface Store extends ReminderStore {
   createPending(action: NewPendingAction): Promise<void>;
   setCardMessage(id: string, messageId: number): Promise<void>;
@@ -452,4 +514,20 @@ export interface Store extends ReminderStore {
   saveFactForAction(save: ActionFactSave): Promise<ActionFactOutcome>;
   /** Saved facts whose text matches the query's terms, newest source first. */
   searchSavedFacts(query: SavedFactQuery): Promise<SavedFact[]>;
+  /** Register entries matching every given filter, by name; at most `limit`. */
+  findRegisterPeople(query: RegisterQuery): Promise<RegisterPerson[]>;
+  getRegisterPerson(id: string): Promise<RegisterPerson | null>;
+  /** The entry holding this Telegram id, else this email (matched lowercased); null when none. */
+  findRegisterPersonByContact(contact: { telegramId?: number; email?: string; telegramUsername?: string }): Promise<RegisterPerson | null>;
+  /** Entries whose name, username or email equals `key`, case-insensitively; a leading @ is ignored. */
+  matchRegisterPeople(key: string): Promise<RegisterPerson[]>;
+  /** Inserts an entry; null when its email, Telegram id or username already belongs to another entry. */
+  insertRegisterPerson(person: NewRegisterPerson): Promise<RegisterPerson | null>;
+  /**
+   * Fills the fields of an entry that are empty and leaves every other field as it is; a value that would clash
+   * with another entry is skipped. Returns whether anything was written.
+   */
+  fillRegisterPerson(id: string, fill: Partial<RegisterFields> & { telegramId?: number }, now: Date): Promise<boolean>;
+  /** Applies a confirmed card in one transaction with the action's running -> done. */
+  applyRegisterChange(change: RegisterChange): Promise<RegisterChangeOutcome>;
 }

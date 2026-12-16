@@ -109,6 +109,8 @@ export interface LinearClient {
   /** Issues matching the query, without descriptions, in Linear's order (most recently updated first). */
   listIssues(query: IssueQuery): Promise<LinearIssue[]>;
   listTeams(): Promise<LinearTeam[]>;
+  /** Every active user, across all workspaces; a user in several workspaces appears once, by lowercased email. */
+  listUsers(): Promise<LinearUser[]>;
   /** The configured workspace labels; only a composite client has them. */
   workspaceLabels?(): readonly string[];
   /** The workflow states of one team. */

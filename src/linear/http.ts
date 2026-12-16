@@ -159,6 +159,27 @@ export class HttpLinearClient implements LinearClient {
     });
   }
 
+  async listUsers(): Promise<LinearUser[]> {
+    const users: LinearUser[] = [];
+    let after: string | null = null;
+    for (;;) {
+      const data: { users?: { nodes?: unknown[]; pageInfo?: unknown } } = await this.request(
+        `query Users($after: String) {
+           users(filter: { active: { eq: true } }, first: 100, after: $after) { nodes { id name email active } pageInfo { hasNextPage endCursor } }
+         }`,
+        { after },
+      );
+      for (const node of data.users?.nodes ?? []) {
+        const user = parseUser(node);
+        if (user && (node as { active?: unknown }).active !== false) users.push(user);
+      }
+      const info = asObject(data.users?.pageInfo);
+      const next = str(info?.endCursor);
+      if (info?.hasNextPage !== true || next === null) return users;
+      after = next;
+    }
+  }
+
   async listTeamStates(teamId: string): Promise<LinearState[]> {
     const data = await this.request<{ team?: { states?: { nodes?: unknown[] } } }>(
       'query TeamStates($id: String!) { team(id: $id) { states(first: 100) { nodes { id name type position } } } }',

@@ -170,6 +170,17 @@ export class WorkspaceLinearClient implements LinearClient {
     );
   }
 
+  async listUsers(): Promise<LinearUser[]> {
+    // A failure in one workspace rejects the whole call, so a partial list is never taken for a complete one.
+    const lists = await Promise.all(this.workspaces.map((workspace) => workspace.client.listUsers()));
+    const byEmail = new Map<string, LinearUser>();
+    for (const user of lists.flat()) {
+      const key = user.email.toLowerCase();
+      if (!byEmail.has(key)) byEmail.set(key, { id: emailId(user.email), name: user.name, email: user.email });
+    }
+    return [...byEmail.values()];
+  }
+
   async listTeamStates(teamId: string): Promise<LinearState[]> {
     const target = this.decode(teamId);
     const states = await target.workspace.client.listTeamStates(target.rawId);

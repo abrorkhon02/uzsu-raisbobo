@@ -123,6 +123,18 @@ export const saveStatus = {
   interrupted: '⚠️ Interrupted, save not confirmed. Check before saving again.',
 } as const;
 
+/** The status line of a people register card that has ended. */
+export const personStatus = {
+  done: '✅ Saved in the register',
+  failed: '⚠️ Not saved. Ask again.',
+  interrupted: '⚠️ Interrupted, save not confirmed. Check the register before asking again.',
+  rejected: {
+    conflict: '⚠️ Not saved: that email or Telegram username already belongs to someone else.',
+    stale: '⚠️ Not saved: the entry changed after this card was posted. Ask again.',
+    missing: '⚠️ Not saved: the person is no longer in the register.',
+  },
+} as const;
+
 /** The status line of a forget card that has ended with a delete, or could not confirm one. */
 export const forgetStatus = {
   done: '✅ Forgotten',

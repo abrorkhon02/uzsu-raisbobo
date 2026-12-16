@@ -1,6 +1,7 @@
 import type Anthropic from '@anthropic-ai/sdk';
 import { z } from 'zod';
 import { isIsoDate } from '../clock';
+import { REGISTER_COUNTRIES } from '../store/types';
 import { singleLine, textBlock } from '../text';
 
 // The tools offered to the model: JSON Schemas for the API, and zod schemas
@@ -74,6 +75,10 @@ function lineText(field: string, max: number) {
     .transform(singleLine)
     .pipe(z.string().min(1, `${field} must not be empty`).max(max, `${field} must be at most ${max} characters`));
 }
+
+const registerText = lineText;
+const registerCountry = z.enum(REGISTER_COUNTRIES as unknown as [string, ...string[]], { error: `country must be one of ${REGISTER_COUNTRIES.join(', ')}` });
+const EMAIL_PATTERN = /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/;
 
 /** A multi-line text: line breaks kept, other control and format characters removed, then length-checked. */
 function blockText(field: string, max: number) {
@@ -157,6 +162,29 @@ export const inputSchemas = {
     range: z.enum(['recent', 'deep'], { error: 'range must be recent or deep' }).default('recent'),
   }),
   save_to_knowledge: z.object({ text: blockText('text', MAX_FACT_CHARS), ref: messageRef.optional() }),
+  find_people: z
+    .object({
+      query: registerText('query', 100).optional(),
+      team: registerText('team', 64).optional(),
+      role: registerText('role', 64).optional(),
+      country: registerCountry.optional(),
+    })
+    .refine((value) => value.query !== undefined || value.team !== undefined || value.role !== undefined || value.country !== undefined, {
+      message: 'give at least one of query, team, role or country',
+    }),
+  update_person: z
+    .object({
+      person: registerText('person', 254).optional(),
+      name: registerText('name', 64).optional(),
+      telegram_username: registerText('telegram_username', 33).optional(),
+      email: z.string({ error: 'email must be a string' }).trim().max(254, 'email must be at most 254 characters').regex(EMAIL_PATTERN, 'email must be an email address').optional(),
+      country: registerCountry.optional(),
+      team: registerText('team', 64).optional(),
+      role: registerText('role', 64).optional(),
+    })
+    .refine((value) => value.name !== undefined || value.telegram_username !== undefined || value.email !== undefined || value.country !== undefined || value.team !== undefined || value.role !== undefined, {
+      message: 'give at least one field to set: name, telegram_username, email, country, team or role',
+    }),
   set_due_date: z.object({ identifier, due_date: isoDate.nullable() }),
   set_state: z.object({
     identifier,
@@ -190,7 +218,7 @@ export const inputSchemas = {
 export type ToolName = keyof typeof inputSchemas;
 export type ToolInput<N extends ToolName> = z.infer<(typeof inputSchemas)[N]>;
 
-export const WRITE_TOOLS: ReadonlySet<ToolName> = new Set(['set_due_date', 'set_state', 'assign', 'update_issue', 'add_comment', 'create_issue']);
+export const WRITE_TOOLS: ReadonlySet<ToolName> = new Set(['set_due_date', 'set_state', 'assign', 'update_issue', 'add_comment', 'create_issue', 'update_person']);
 
 export function isToolName(name: string): name is ToolName {
   return Object.prototype.hasOwnProperty.call(inputSchemas, name);
@@ -451,6 +479,43 @@ export const MEMORY_TOOLS: Anthropic.Tool[] = [
   },
 ];
 
+/** Most entries one people search returns. */
+export const MAX_PEOPLE_RESULTS = 20;
+
+/** The people register tools, exec tier only. */
+export const PEOPLE_TOOLS: Anthropic.Tool[] = [
+  {
+    name: 'find_people',
+    description: `Look up people in the UzSU people register by name, Telegram username, team, role or country. Returns up to ${MAX_PEOPLE_RESULTS} entries with name, Telegram username, country, team and role. The email is included only in a private chat. Give at least one filter.`,
+    input_schema: {
+      type: 'object',
+      properties: {
+        query: { type: 'string', maxLength: 100, description: 'Part of a name or Telegram username.' },
+        team: { type: 'string', maxLength: 64, description: 'Team name, for example InfoCom.' },
+        role: { type: 'string', maxLength: 64, description: 'Role, for example Head of InfoCom.' },
+        country: { type: 'string', enum: [...REGISTER_COUNTRIES], description: 'DE, UK or Global.' },
+      },
+    },
+  },
+  {
+    name: 'update_person',
+    description:
+      'Propose adding a person to the people register, or changing fields of one entry. Nothing changes yet: the bot posts a card with the exact before and after of each field, and only the exec press applies it. Omit person to add a new entry (name is then required); otherwise person is the name, @username or email of an existing entry. An email or Telegram username already on another person is refused. Never put an email in a group chat.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        person: { type: 'string', maxLength: 254, description: 'Name, @username or email of the existing entry to change. Omit to add a new person.' },
+        name: { type: 'string', maxLength: 64 },
+        telegram_username: { type: 'string', maxLength: 33 },
+        email: { type: 'string', maxLength: 254 },
+        country: { type: 'string', enum: [...REGISTER_COUNTRIES], description: 'DE, UK or Global.' },
+        team: { type: 'string', maxLength: 64 },
+        role: { type: 'string', maxLength: 64 },
+      },
+    },
+  },
+];
+
 /** Most results one mail search returns. */
 export const MAX_MAIL_RESULTS = 10;
 /** Longest piece of mail text one get_mail result carries. */
@@ -515,6 +580,6 @@ function knowledgeTools(notion: boolean): Anthropic.Tool[] {
  * same order, so the tool block stays cacheable.
  */
 export function toolList(knowledge: boolean, mail: readonly string[] = []): Anthropic.Tool[] {
-  const base = [...TOOLS, ...knowledgeTools(knowledge), ...MEMORY_TOOLS];
+  const base = [...TOOLS, ...knowledgeTools(knowledge), ...MEMORY_TOOLS, ...PEOPLE_TOOLS];
   return mail.length === 0 ? base : [...base, ...mailTools(mail)];
 }

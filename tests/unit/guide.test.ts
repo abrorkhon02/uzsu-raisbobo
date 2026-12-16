@@ -8,6 +8,8 @@ const FULL = { notion: true, mail: ['IT'] };
 
 const EXEC_ABILITIES = [
   '- How UzSU works, from the fact sheet: _"How does UzSU work?"_',
+  '- Look up people by name, team, role or country: _"Who is in the InfoCom team?"_',
+  '- Add a person or change an entry, on a card you confirm: _"Add Malika to InfoCom as Head of InfoCom."_',
   '- Tasks and deadlines for you, a person or a team: _"What is due this week for me?"_',
   '- One issue in full: _"What is the status of OPS-12?"_',
   '- The Linear teams: _"Which teams do we have?"_',
@@ -28,7 +30,7 @@ const EXEC_ABILITIES = [
   '- Read one mail in full: _"Open that mail and tell me what they ask for."_',
 ];
 
-const EXEC_SECTIONS = ['**🏛 UzSU**', '**📋 Linear**', '**✏️ Linear changes, each on a card you confirm**', '**📚 Knowledge**', '**💬 Chat memory**', '**✉️ Mail, private chat only**', '**⚙️ How it works**'];
+const EXEC_SECTIONS = ['**🏛 UzSU**', '**👥 People**', '**📋 Linear**', '**✏️ Linear changes, each on a card you confirm**', '**📚 Knowledge**', '**💬 Chat memory**', '**✉️ Mail, private chat only**', '**⚙️ How it works**'];
 
 const MEMBER_ABILITIES = [
   '- Questions about UzSU: _"What is UzSU?"_',
@@ -48,7 +50,7 @@ describe('the RaisBobo guide', () => {
   it('lists every tool of the exec tier, in order, with its literal line', () => {
     expect(offeredToolNames('exec', FULL)).toEqual([
       'list_issues', 'get_issue', 'list_teams', 'list_people', 'set_due_date', 'set_state', 'assign', 'update_issue', 'add_comment', 'create_issue',
-      'search_knowledge', 'get_knowledge_page', 'search_chat_memory', 'ask_chat_history', 'forget_message', 'save_to_knowledge', 'search_mail', 'get_mail',
+      'search_knowledge', 'get_knowledge_page', 'search_chat_memory', 'ask_chat_history', 'forget_message', 'save_to_knowledge', 'find_people', 'update_person', 'search_mail', 'get_mail',
     ]);
     expect(abilityLines(guideText('exec', FULL))).toEqual(EXEC_ABILITIES);
     expect(guideText('exec', FULL).split('\n').filter((line) => line.startsWith('**'))).toEqual(EXEC_SECTIONS);
@@ -106,7 +108,8 @@ describe('the RaisBobo guide', () => {
 describe('the introduction details', () => {
   it('lists the exec abilities with bullets, leaves mail out and keeps the heading once', () => {
     const html = introDetails('exec', { notion: true });
-    expect(html.startsWith('<b>🏛 UzSU</b>\n• How UzSU works, from the fact sheet: <i>"How does UzSU work?"</i>\n\n<b>📋 Linear</b>\n')).toBe(true);
+    expect(html.startsWith('<b>🏛 UzSU</b>\n• How UzSU works, from the fact sheet: <i>"How does UzSU work?"</i>\n\n<b>👥 People</b>\n• Look up people by name, team, role or country: <i>"Who is in the InfoCom team?"</i>\n')).toBe(true);
+    expect(html).toContain('<b>📋 Linear</b>\n');
     expect(html).toContain('<b>📚 Knowledge</b>\n• Search the UzSU Notion pages: <i>"Who handles sponsorship in UK?"</i>');
     expect(html).not.toContain('mailboxes');
     expect(html).toContain('\n\n<b>⚙️ How it works</b>\n• Changes are never made by me alone');

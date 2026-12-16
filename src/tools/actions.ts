@@ -1,5 +1,6 @@
 import { z } from 'zod';
-import { cardStatus, commentPrefix, forgetStatus, SAVE_QUESTION, saveStatus } from '../copy';
+import { cardStatus, commentPrefix, forgetStatus, personStatus, SAVE_QUESTION, saveStatus } from '../copy';
+import { REGISTER_FIELDS, type RegisterField } from '../register/fields';
 import { berlinDateTime } from '../clock';
 import type { LinearClient } from '../linear/types';
 import { formatDayMonth } from '../reminders/dates';
@@ -84,6 +85,16 @@ export const payloadSchema = z.discriminatedUnion('kind', [
     /** When the message was sent, as an ISO instant. */
     sentAt: z.string().min(1),
   }),
+  z.object({
+    kind: z.literal('update_person'),
+    askerName: z.string(),
+    /** The register entry to change; null adds a new one. */
+    personId: z.string().min(1).nullable(),
+    /** The entry's name as the card shows it: its current name, or the new person's name. */
+    personName: z.string().min(1),
+    /** Each field the card changes, with the value the card showed before and the value a press writes. */
+    changes: z.array(z.object({ field: z.enum(REGISTER_FIELDS), before: z.string().nullable(), after: z.string().nullable() })).min(1),
+  }),
 ]);
 
 export type ActionPayload = z.infer<typeof payloadSchema>;
@@ -93,9 +104,9 @@ export function parsePayload(value: unknown): ActionPayload | null {
   return result.success ? result.data : null;
 }
 
-/** The Linear identifier an action is about; null for a new issue, a saved fact and a forgotten message. */
+/** The Linear identifier an action is about; null for a new issue, a saved fact, a forgotten message and a register change. */
 export function payloadIdentifier(payload: ActionPayload): string | null {
-  return payload.kind === 'create_issue' || payload.kind === 'save_fact' || payload.kind === 'forget_message' ? null : payload.identifier;
+  return payload.kind === 'create_issue' || payload.kind === 'save_fact' || payload.kind === 'forget_message' || payload.kind === 'update_person' ? null : payload.identifier;
 }
 
 /** Where a saved fact comes from, as a card or a search result shows it: the chat and the Berlin date and time. */
@@ -143,6 +154,14 @@ interface CardParts {
 
 function quote(text: string): string {
   return `<blockquote>${escapeHtml(textBlock(text))}</blockquote>`;
+}
+
+const FIELD_LABELS: Record<RegisterField, string> = { name: 'Name', telegramUsername: 'Telegram', email: 'Email', country: 'Country', team: 'Team', role: 'Role' };
+
+/** A register value as a card row shows it. */
+function personValue(field: RegisterField, value: string | null): string {
+  if (value === null) return '(empty)';
+  return field === 'telegramUsername' ? `@${shown(value, 40)}` : shown(value, 120);
 }
 
 function cardParts(payload: ActionPayload, today?: string): CardParts {
@@ -193,6 +212,17 @@ function cardParts(payload: ActionPayload, today?: string): CardParts {
         detail: escapeHtml(`Sent by ${shown(payload.senderName)}`),
         block: null,
       };
+    case 'update_person': {
+      const lines = payload.changes.map((change) =>
+        payload.personId === null ? `${FIELD_LABELS[change.field]}: ${personValue(change.field, change.after)}` : `${FIELD_LABELS[change.field]}: ${personValue(change.field, change.before)} → ${personValue(change.field, change.after)}`,
+      );
+      return {
+        header: payload.personId === null ? 'Add to the people register' : 'Change in the people register',
+        issue: escapeHtml(shown(payload.personName)),
+        detail: escapeHtml(lines.join('\n')),
+        block: null,
+      };
+    }
     case 'create_issue': {
       const facts = [payload.assigneeName === null ? null : shown(payload.assigneeName), payload.dueDate === null ? null : `due ${dayLabel(payload.dueDate, today)}`].filter(
         (fact): fact is string => fact !== null,
@@ -222,8 +252,8 @@ export interface CreatedIssue {
  * a link to its page. `today` is the current date in the bot's time zone; a
  * due date in another year shows its year.
  */
-export function cardText(payload: ActionPayload, state: CardState, created?: CreatedIssue, today?: string): string {
-  const { header, body, status } = cardSections(payload, state, created, today);
+export function cardText(payload: ActionPayload, state: CardState, created?: CreatedIssue, today?: string, note?: PersonNote): string {
+  const { header, body, status } = cardSections(payload, state, created, today, note);
   return [header, body, ...(status === null ? [] : [status])].join('\n\n');
 }
 
@@ -232,12 +262,12 @@ export function cardText(payload: ActionPayload, state: CardState, created?: Cre
  * before the body, and a quote keeps its `> ` prefix, so the person's own text
  * can never read as the card's status.
  */
-export function cardPlain(payload: ActionPayload, state: CardState, created?: CreatedIssue, today?: string): string {
-  const { header, body, status } = cardSections(payload, state, created, today);
+export function cardPlain(payload: ActionPayload, state: CardState, created?: CreatedIssue, today?: string, note?: PersonNote): string {
+  const { header, body, status } = cardSections(payload, state, created, today, note);
   return [header, ...(status === null ? [] : [status]), body].map(htmlToPlain).join('\n\n');
 }
 
-function cardSections(payload: ActionPayload, state: CardState, created: CreatedIssue | undefined, today: string | undefined): { header: string; body: string; status: string | null } {
+function cardSections(payload: ActionPayload, state: CardState, created: CreatedIssue | undefined, today: string | undefined, note?: PersonNote): { header: string; body: string; status: string | null } {
   const parts = cardParts(payload, today);
   const issue = payload.kind === 'create_issue' && created ? issueLine({ identifier: created.identifier, title: payload.title, url: created.url }) : parts.issue;
   const status =
@@ -245,7 +275,9 @@ function cardSections(payload: ActionPayload, state: CardState, created: Created
       ? saveCardStatus(payload.visibility, state)
       : payload.kind === 'forget_message'
         ? forgetCardStatus(state)
-        : state === 'done' && payload.kind === 'create_issue'
+        : payload.kind === 'update_person'
+          ? personCardStatus(state, note)
+          : state === 'done' && payload.kind === 'create_issue'
           ? cardStatus.created
           : cardStatus[state];
   const body = [issue, ...(parts.detail === null ? [] : [parts.detail]), ...(parts.block === null ? [] : [parts.block])].join('\n');
@@ -258,6 +290,17 @@ function saveCardStatus(visibility: 'exec' | 'members' | undefined, state: CardS
   if (state === 'done') return saveStatus[visibility ?? 'exec'];
   if (state === 'failed') return saveStatus.failed;
   if (state === 'interrupted') return saveStatus.interrupted;
+  return cardStatus[state];
+}
+
+/** Why a register card ended without a change, when it is known. */
+export type PersonNote = keyof typeof personStatus.rejected;
+
+/** A register card says what was written, or in plain words why nothing was. */
+function personCardStatus(state: CardState, note: PersonNote | undefined): string | null {
+  if (state === 'done') return personStatus.done;
+  if (state === 'failed') return note === undefined ? personStatus.failed : personStatus.rejected[note];
+  if (state === 'interrupted') return personStatus.interrupted;
   return cardStatus[state];
 }
 
@@ -310,5 +353,7 @@ export async function executeAction(linear: LinearClient, payload: ActionPayload
       throw new Error('a saved fact is written by the action service, never through Linear');
     case 'forget_message':
       throw new Error('a message is forgotten by the action service, never through Linear');
+    case 'update_person':
+      throw new Error('a register change is written by the action service, never through Linear');
   }
 }

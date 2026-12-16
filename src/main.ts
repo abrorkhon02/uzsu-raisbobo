@@ -23,6 +23,7 @@ import { PrismaApplicationReader } from './applications/reader';
 import { anthropicModelClient } from './model/client';
 import { HttpNotionClient } from './notion/http';
 import { KNOWLEDGE_SYNC_INTERVAL_MS, runKnowledgeTicks } from './notion/sync';
+import { seedRegisterFromPeople, syncRegisterFromLinear } from './register/seed';
 import { loadRuntimeConfig } from './runtimeConfig';
 import { scheduleEvery } from './scheduler';
 import { loadDepartments } from './reminders/departments';
@@ -38,6 +39,8 @@ const REMINDER_POLL_MS = 5 * 60 * 1000;
 const SWEEP_MS = 60 * 1000;
 /** How often the memory purge checks whether today's run is still to do; its job-run row lets one tick a day run it. */
 const MEMORY_PURGE_TICK_MS = 60 * 60 * 1000;
+/** How often the register's Linear roster sync checks whether today's run is still to do or failed. */
+const PEOPLE_LINEAR_TICK_MS = 60 * 60 * 1000;
 
 async function main(): Promise<void> {
   const env = parseEnv(process.env);
@@ -215,6 +218,8 @@ async function main(): Promise<void> {
     // knowledge tick applies a listing (its own or its sync's).
     knowledgeIndex.load(await store.listKnowledgePages());
   }
+  // The people register starts from config/people.json; a failure here must not keep the bot from starting.
+  await seedRegisterFromPeople(store, people, systemClock()).catch((error: unknown) => logError(logger, error, 'people_seed_failed'));
   // Nothing runs yet, so every action still marked running was cut off by the last stop.
   await app.recover();
   await app.bot.init();
@@ -225,6 +230,7 @@ async function main(): Promise<void> {
   // Timers start only after the startup work above, so no tick races recovery.
   const stopSweep = scheduleEvery(logger, 'sweep', SWEEP_MS, () => app.sweep());
   const stopMemoryPurge = scheduleEvery(logger, 'memory_purge', MEMORY_PURGE_TICK_MS, () => app.memory.purge(), { runNow: true });
+  const stopPeopleLinear = scheduleEvery(logger, 'people_linear', PEOPLE_LINEAR_TICK_MS, () => syncRegisterFromLinear({ store, linear, clock: systemClock, logger }), { runNow: true });
   // Each job's first tick runs now, under the same in-flight flag as the
   // interval ticks, so a restart still fills a missed brief or slot and a
   // slow run makes the next interval tick a no-op.
@@ -274,6 +280,7 @@ async function main(): Promise<void> {
     logger.info({ signal }, 'shutting down');
     stopSweep();
     stopMemoryPurge();
+    stopPeopleLinear();
     stopBrief();
     stopKnowledge();
     stopMail();

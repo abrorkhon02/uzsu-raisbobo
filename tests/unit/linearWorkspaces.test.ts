@@ -359,4 +359,22 @@ describe('WorkspaceLinearClient', () => {
     ]);
     expect((await linear.findUserByEmail('amina@uzsu.example'))?.id).toBe('email:amina@uzsu.example');
   });
+
+  it('lists the users of every workspace once per email, and fails whole when one workspace fails', async () => {
+    const a = new FakeLinear({ teams: [IT_TEAM], states: { [IT_TEAM.id]: IT_STATES }, users: [AMINA, { id: 'a-x', name: 'Only A', email: 'a@uzsu.example' }], issues: [] });
+    const b = new FakeLinear({ teams: [OPS_TEAM], states: { [OPS_TEAM.id]: OPS_STATES }, users: [{ ...AMINA, id: 'b-amina', email: 'amina@uzsu.example' }, BEK], issues: [] });
+    const linear = new WorkspaceLinearClient([
+      { label: 'A', client: a },
+      { label: 'B', client: b },
+    ]);
+
+    expect(await linear.listUsers()).toEqual([
+      { id: 'email:amina@uzsu.example', name: 'Amina', email: 'Amina@UzSU.example' },
+      { id: 'email:a@uzsu.example', name: 'Only A', email: 'a@uzsu.example' },
+      { id: 'email:bek@uzsu.example', name: 'Bek', email: 'bek@uzsu.example' },
+    ]);
+
+    b.failNext = new LinearError('down', 'NETWORK');
+    await expect(linear.listUsers()).rejects.toMatchObject({ code: 'NETWORK' });
+  });
 });
