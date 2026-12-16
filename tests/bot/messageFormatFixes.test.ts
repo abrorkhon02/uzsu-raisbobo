@@ -102,7 +102,8 @@ describe('member answers and Notion visibility', () => {
     const knowledgeIndex = index();
     const h = await harness({ notion: true, knowledgeIndex });
     const summary = Array.from({ length: 120 }, (_, i) => `Summary line ${String(i).padStart(3, '0')} with enough words to fill the room`).join('\n');
-    h.model.script(tool('get_knowledge_page', { id: 'page-open' }), text(`${summary}\n---details---\n- one\n- two`));
+    const details = Array.from({ length: 10 }, (_, i) => `- detail ${i} with enough words to pass the fold`);
+    h.model.script(tool('get_knowledge_page', { id: 'page-open' }), text(`${summary}\n---details---\n${details.join('\n')}`));
     let calls = 0;
     h.tg.onCall = (method) => {
       if (method === 'sendMessage' && (calls += 1) === 1) knowledgeIndex.forget('DE', ['page-open']);
@@ -116,7 +117,7 @@ describe('member answers and Notion visibility', () => {
       expect(htmlProblem(part)).toBeNull();
       expect(part).not.toContain('notion.site');
     }
-    expect(parts.at(-1)!.endsWith('Summary line 119 with enough words to fill the room\n\n<blockquote expandable><b>Detailed answer</b>\n• one\n• two</blockquote>')).toBe(true);
+    expect(parts.at(-1)!.endsWith(`Summary line 119 with enough words to fill the room\n\n<blockquote expandable><b>Detailed answer</b>\n${details.map((item) => item.replace('- ', '• ')).join('\n')}</blockquote>`)).toBe(true);
   });
 });
 

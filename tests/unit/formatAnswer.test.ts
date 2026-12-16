@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { capDetails, parseAnswer, WHOLE_ANSWER_CHARS, SourceCollector, sourcesLine } from '../../src/format/answer';
+import { capDetails, parseAnswer, FOLD_DETAILS_CHARS, SourceCollector, sourcesLine } from '../../src/format/answer';
 
 describe('parseAnswer', () => {
   const LONG = 'Detail line.\n'.repeat(100).trim();
@@ -38,20 +38,28 @@ describe('parseAnswer', () => {
     expect(parseAnswer(one, 'exec')).toEqual({ summary: one, details: null });
   });
 
-  describe('the 300 character threshold', () => {
-    it('is 300', () => expect(WHOLE_ANSWER_CHARS).toBe(300));
+  describe('the 350 character fold threshold', () => {
+    it('is 350', () => expect(FOLD_DETAILS_CHARS).toBe(350));
 
-    const markerless = (total: number): string => `${'a'.repeat(10)}\n\n${'b'.repeat(total - 12)}`;
-    it('sends 299 and 300 characters whole and splits 301', () => {
-      expect(parseAnswer(markerless(299), 'exec')).toEqual({ summary: markerless(299), details: null });
-      expect(parseAnswer(markerless(300), 'exec')).toEqual({ summary: markerless(300), details: null });
-      expect(parseAnswer(markerless(301), 'exec')).toEqual({ summary: 'a'.repeat(10), details: 'b'.repeat(289) });
+    const markerless = (rest: number): string => `${'a'.repeat(10)}\n\n${'b'.repeat(rest)}`;
+    it('sends an answer whole while the part after its first paragraph is at most 350 characters', () => {
+      expect(parseAnswer(markerless(350), 'exec')).toEqual({ summary: markerless(350), details: null });
+      expect(parseAnswer(markerless(351), 'exec')).toEqual({ summary: 'a'.repeat(10), details: 'b'.repeat(351) });
     });
 
-    const marked = (total: number): string => `S.\n---details---\n${'d'.repeat(total - 4)}`;
-    it('counts the summary and the details of a marker answer together', () => {
-      expect(parseAnswer(marked(300), 'exec')).toEqual({ summary: `S.\n\n${'d'.repeat(296)}`, details: null });
-      expect(parseAnswer(marked(301), 'exec')).toEqual({ summary: 'S.', details: 'd'.repeat(297) });
+    const marked = (details: number): string => `S.\n---details---\n${'d'.repeat(details)}`;
+    it('folds the details of a marker answer only past 350 characters', () => {
+      expect(parseAnswer(marked(350), 'exec')).toEqual({ summary: `S.\n\n${'d'.repeat(350)}`, details: null });
+      expect(parseAnswer(marked(351), 'exec')).toEqual({ summary: 'S.', details: 'd'.repeat(351) });
+    });
+
+    it('sends the reported 480 character answer as one message', () => {
+      const answer = [
+        "I can't see Rukhshona's own question. Her message isn't in what I stored. Only my replies are there.",
+        '---details---',
+        "What I can see, as of 16 December 2026: at 08:11 in the Supreme People's Council chat, I answered someone with \"You are Rukhshona, Secretary-General of UzSU Germany\". So the question was probably something like \"who am I?\". I'm guessing that from my answer, though. Treat it as a hint and not a quote.",
+      ].join('\n');
+      expect(parseAnswer(answer, 'exec').details).toBeNull();
     });
   });
 
