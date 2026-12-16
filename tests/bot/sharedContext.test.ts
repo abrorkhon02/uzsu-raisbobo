@@ -162,19 +162,11 @@ describe('the context of an answer in a group', () => {
   });
 
   it('still answers with the recent messages only when the brief call takes too long', async () => {
-    const h = await createHarness();
+    const h = await createHarness({ briefTimeoutMs: 50 });
     const seeded = await seedBek(h, 40, large);
     h.model.script(() => new Promise<Anthropic.Message>(() => undefined), text('Plan anyway.'));
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
 
-    let done = false;
-    const turn = ask(h).finally(() => (done = true));
-    // Real store I/O (test:db) happens between fake-timer steps, so time moves in small steps until the turn ends.
-    for (let step = 0; step < 400 && !done; step += 1) {
-      await new Promise<void>((resolve) => setImmediate(resolve));
-      await vi.advanceTimersByTimeAsync(100);
-    }
-    await turn;
+    await ask(h);
 
     expect(h.tg.textsTo(GROUP_ID).at(-1)).toContain('Plan anyway.');
     const context = contextOf(answering(h)[0]!);

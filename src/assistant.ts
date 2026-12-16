@@ -70,6 +70,8 @@ export class RateLimiter {
 }
 
 export interface AssistantOptions {
+  /** How long a context brief or history call may take before the answer goes on without it; tests shorten it. */
+  briefTimeoutMs?: number;
   access: Access;
   model: ModelClient;
   tools: ToolRunner;
@@ -155,7 +157,12 @@ export class Assistant {
 
   constructor(private readonly options: AssistantOptions) {
     this.spend = options.spend;
-    this.brief = new ContextBrief({ model: options.model, spend: options.spend, logger: options.logger });
+    this.brief = new ContextBrief({
+      model: options.model,
+      spend: options.spend,
+      logger: options.logger,
+      ...(options.briefTimeoutMs === undefined ? {} : { timeoutMs: options.briefTimeoutMs }),
+    });
   }
 
   chooseModel(text: string, deep: boolean): ModelChoice {

@@ -80,6 +80,8 @@ export interface AppOptions {
   strongModel?: string;
   /** The exec pool in USD a month. */
   monthlyBudgetUsd?: number;
+  /** How long a context brief may take; tests shorten it. */
+  briefTimeoutMs?: number;
   /** The member pool in USD a month. */
   memberMonthlyBudgetUsd?: number;
   clock?: Clock;
@@ -208,6 +210,7 @@ export function createApp(options: AppOptions): App {
     },
   });
   const assistant = new Assistant({
+    ...(options.briefTimeoutMs === undefined ? {} : { briefTimeoutMs: options.briefTimeoutMs }),
     access,
     model: options.model,
     tools,
