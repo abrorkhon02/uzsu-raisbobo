@@ -227,3 +227,24 @@ describe('the short-term window', () => {
     expect(await memory.window(key())).toEqual([]);
   });
 });
+
+describe('the window of a person who is no longer an exec', () => {
+  const MEMBERS = -1001000000400;
+
+  it('is empty in their private chat, over an exchange stored under the exec tier', async () => {
+    const people = new People([{ name: 'Amina', telegramId: AMINA, linearEmail: 'amina@uzsu.example' }]);
+    const register: AccessRegister = {
+      ...REGISTER,
+      groups: [...REGISTER.groups, { key: 'de-members', chatId: MEMBERS, country: 'DE', kind: 'members' }],
+    };
+    const statuses = new Map<number, string>([[GROUP, 'left'], [MEMBERS, 'member']]);
+    const api = { getChatMember: (chatId: number) => Promise.resolve({ status: statuses.get(chatId) ?? 'left' }) } as unknown as Api;
+    const clock = () => NOW;
+    const access = new Access({ api, people, register, clock, logger });
+    const store = new MemoryStore();
+    const memory = new ChatMemory({ store, access, clock, logger });
+    await exchange(store, { chatId: AMINA, question: 'the exec contract', tier: 'exec' });
+
+    expect(await memory.window(key({ chatId: AMINA, tier: 'exec' }))).toEqual([]);
+  });
+});

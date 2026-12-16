@@ -319,7 +319,11 @@ kept until deleted, not purged after 90 days. The press saves the fact and ends
 the card in one transaction, and only while the source message is still stored,
 unedited since the card showed it and younger than 90 days; otherwise nothing is
 saved and the card shows cancelled. A card saves at most one fact, and when the
-store fails mid-save the card shows what the store committed.
+store fails mid-save the card shows what the store committed. The card shows the
+exact fact text the exec confirms; the revision guard covers changes after the
+card is posted, not a source edited between recall and proposal. If the process
+stops after a save commits and before the card is edited, the fact is saved and
+the card keeps its buttons; a later press answers "already handled".
 
 **Purge.** A daily job deletes every message older than 90 days, claimed once
 per Berlin day under the `memory-purge:<date>` job-run key and checked every

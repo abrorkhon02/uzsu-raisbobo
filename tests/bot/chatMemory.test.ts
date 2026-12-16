@@ -2,7 +2,7 @@ import { afterAll, describe, expect, it } from 'vitest';
 import type { AccessRegister } from '../../src/accessRegister';
 import { CANCEL_BUTTON, cardStatus, DO_IT_BUTTON, forgetStatus, SAVE_FOR_EXECS_BUTTON, SAVE_FOR_MEMBERS_BUTTON, SAVE_QUESTION, saveStatus } from '../../src/copy';
 import { KnowledgeIndex } from '../../src/knowledge/index';
-import { MEMORY_MS } from '../../src/memory/chatMemory';
+import { MEMORY_DAYS, MEMORY_MS } from '../../src/memory/chatMemory';
 import type { ChatMessageRecord, SavedFact } from '../../src/store/types';
 import { MEMORY_TOOLS } from '../../src/tools/definitions';
 import { FORGET_BY_REPLY, FORGET_NOT_FOUND, MEMBER_TOOL_REFUSAL, RECALL_NOTICE } from '../../src/tools/runner';
@@ -284,6 +284,46 @@ describe('save_to_knowledge (invariant 5)', () => {
     expect(h.tg.message(TG.amina.id, card.messageId).text).toContain(cardStatus.cancelled);
   });
 
+  it('saves nothing and shows the card cancelled when the source is an exec-tier answer and the asker fell to the member tier at the source check', async () => {
+    const h = await harness();
+    await h.rawStore.recordChatMessage({
+      chatId: TG.amina.id,
+      threadId: null,
+      messageId: 801,
+      senderId: null,
+      senderName: 'RaisBobo',
+      chatTitle: null,
+      date: NOV_5,
+      text: 'Gala sponsor contract, exec eyes only',
+      answer: { replyTo: 800, askerId: TG.amina.id, tier: 'exec', card: false },
+    });
+    h.model.script(tool('save_to_knowledge', { text: 'The gala sponsor contract.', ref: `${TG.amina.id}:801` }), text('Card posted.'));
+    await h.send(privateText(TG.amina, 'save the sponsor contract'));
+    const card = h.tg.cardsIn(TG.amina.id).at(-1)!;
+    expect(card.text).toContain('Save to the knowledge base');
+
+    // A press asks Telegram past the cache: the press check (1), the run check (2), then the source check starts
+    // with the tier lookup (3). She is demoted right before that one: out of both exec groups, still in the members group.
+    h.tg.setStatus(DE_MEMBERS, TG.amina.id, 'member');
+    let memberChecks = 0;
+    let demoted = false;
+    h.tg.onCall = (method) => {
+      if (method !== 'getChatMember') return;
+      memberChecks += 1;
+      if (memberChecks !== 3) return;
+      h.tg.setStatus(GROUP_ID, TG.amina.id, 'left');
+      h.tg.setStatus(BOARD, TG.amina.id, 'left');
+      demoted = true;
+    };
+    await h.press(TG.amina, card, SAVE_FOR_MEMBERS_BUTTON);
+    h.tg.onCall = null;
+
+    expect(demoted).toBe(true);
+    expect(await facts(h)).toEqual([]);
+    expect(h.tg.message(TG.amina.id, card.messageId).text).toContain(cardStatus.cancelled);
+    expect((await h.rawStore.getPending(actionId(card)))?.state).toBe('cancelled');
+  });
+
   it('saves nothing and shows the card cancelled when the source was forgotten after the card was posted', async () => {
     const h = await harness();
     await seed(h);
@@ -363,6 +403,23 @@ describe('save_to_knowledge (invariant 5)', () => {
     expect(await facts(h)).toEqual([]);
     expect(h.tg.message(TG.amina.id, card.messageId).text).toContain(saveStatus.failed);
     expect((await h.rawStore.getPending(actionId(card)))?.state).toBe('failed');
+  });
+
+  it('refuses to save a replied-to message older than the memory window, and posts no card', async () => {
+    const h = await harness();
+    const old = Math.floor((h.now.value.getTime() - (MEMORY_DAYS + 1) * 24 * 60 * MINUTE) / 1000);
+    h.model.script(tool('save_to_knowledge', { text: 'The gala budget is 900 EUR.' }), text('No.'));
+
+    await h.send(
+      groupText(TG.amina, GROUP_ID, `${BOT_MENTION} save the gala budget`, {
+        reply_to_message: { message_id: 501, date: old, chat: groupChat(GROUP_ID), from: TG.bek, text: 'The gala budget is 900 EUR.' },
+      }),
+    );
+
+    expect(results(h)).toEqual([
+      { content: { error: `The source message is older than ${MEMORY_DAYS} days and is no longer kept. Nothing was proposed.` }, isError: true },
+    ]);
+    expect(h.tg.cardsIn(GROUP_ID)).toEqual([]);
   });
 
   it('refuses a ref the asker may not read, and posts no card', async () => {
@@ -588,6 +645,37 @@ describe('forget_message by ref for an exec (invariant 4)', () => {
     await h.press(TG.amina, card, DO_IT_BUTTON);
 
     expect(await stored(h, GROUP_ID, 501)).toBe(true);
+    expect(h.tg.message(TG.amina.id, card.messageId).text).not.toContain(forgetStatus.done);
+  });
+
+  it('deletes nothing at the press when the chat of an own message was left meanwhile, though the exec tier stays', async () => {
+    const h = await harness();
+    await seed(h);
+    h.model.script(tool('forget_message', { ref: `${GROUP_ID}:502` }), text('Card posted.'));
+    await h.send(privateText(TG.amina, 'forget my gala venue message'));
+    const card = h.tg.cardsIn(TG.amina.id).at(-1)!;
+    expect(card.text).toContain('Forget a stored message');
+
+    // She leaves the Superheroes but keeps the exec tier through the board group, so only the chat scope can refuse.
+    h.tg.setStatus(GROUP_ID, TG.amina.id, 'left');
+    await h.press(TG.amina, card, DO_IT_BUTTON);
+
+    expect(await stored(h, GROUP_ID, 502)).toBe(true);
+    expect(h.tg.message(TG.amina.id, card.messageId).text).not.toContain(forgetStatus.done);
+  });
+
+  it('ignores the members button on a forget card: nothing is deleted and the card stays pending', async () => {
+    const h = await harness();
+    await seed(h);
+    h.model.script(tool('forget_message', { ref: `${GROUP_ID}:501` }), text('Card posted.'));
+    await h.send(privateText(TG.amina, 'forget the budget message'));
+    const card = h.tg.cardsIn(TG.amina.id).at(-1)!;
+    const id = actionId(card);
+
+    await h.press(TG.amina, { ...card, buttons: [{ text: SAVE_FOR_MEMBERS_BUTTON, data: `act:dm:${id}` }] }, SAVE_FOR_MEMBERS_BUTTON);
+
+    expect(await stored(h, GROUP_ID, 501)).toBe(true);
+    expect((await h.rawStore.getPending(id))?.state).toBe('pending');
     expect(h.tg.message(TG.amina.id, card.messageId).text).not.toContain(forgetStatus.done);
   });
 

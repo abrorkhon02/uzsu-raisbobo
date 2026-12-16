@@ -425,6 +425,17 @@ describe('chatWindow', () => {
     expect((await window({ chatId: OTHER_CHAT })).map((row) => row.answerId)).toEqual([2]);
   });
 
+  it('leaves out the exec-tier answers when the exec rows are not included, and keeps the member-tier ones', async () => {
+    await question(1, 'as exec');
+    await reply(2, 'exec answer', 1);
+    await question(3, 'as member');
+    await reply(4, 'member answer', 3, {}, { tier: 'member' });
+
+    expect((await window({ includeExecRows: true })).map((row) => row.answerId)).toEqual([2]);
+    expect(await window({ includeExecRows: false })).toEqual([]);
+    expect((await window({ tier: 'member', includeExecRows: false })).map((row) => row.answerId)).toEqual([4]);
+  });
+
   it('leaves out the exchange of the excluded message and obeys the row limit, newest rows first', async () => {
     for (const id of [1, 3, 5]) {
       await question(id, `q${id}`);

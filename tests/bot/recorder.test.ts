@@ -4,6 +4,7 @@ import type { AccessRegister } from '../../src/accessRegister';
 import { allowedUpdates } from '../../src/app';
 import { createHarness, GROUP_ID, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
 import { createHarness as createDoor, GROUP_ID as MEMBER_CHAT } from '../helpers/doorHarness';
+import { CARD_PREFIX } from '../../src/memory/chatMemory';
 import { message, text, tool } from '../helpers/fakeModel';
 import { BOT_MENTION, edited, groupText, privateText, topicText } from '../helpers/telegram';
 
@@ -37,6 +38,8 @@ async function harness(): Promise<Harness> {
   h.tg.setStatus(EXCLUDED, TG.amina.id, 'member');
   return h;
 }
+
+const delay = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
 const idOf = (update: Update): number => (update.message ?? update.edited_message)!.message_id;
 
@@ -476,6 +479,41 @@ describe('the order of the writes of one message', () => {
       { role: 'user', content: 'first question' },
       { role: 'assistant', content: 'first answer' },
     ]);
+  });
+
+  it('waits for a slow store of the question itself before the next turn reads its window', async () => {
+    const h = await harness();
+    h.onStore('recordChatMessage', (call) => (call === 1 ? delay(40) : undefined));
+    h.model.script(text('first answer'), text('second answer'));
+    await h.deliver(stamped(h, privateText(TG.amina, 'first question')));
+    await h.deliver(stamped(h, privateText(TG.amina, 'second question')));
+    await h.app.idle();
+
+    expect(h.model.requests).toHaveLength(2);
+    const history = h.model.requests[1]!.messages;
+    expect(history).toHaveLength(3);
+    expect(history.slice(0, 2)).toEqual([
+      { role: 'user', content: 'first question' },
+      { role: 'assistant', content: 'first answer' },
+    ]);
+  });
+
+  it('waits for a slow store of a confirmation card before the next turn reads its window', async () => {
+    const h = await harness();
+    // The card is the first row stored: it is posted while the turn runs, before the question's own store starts.
+    h.onStore('recordChatMessage', (call) => (call === 1 ? delay(40) : undefined));
+    h.model.script(tool('save_to_knowledge', { text: 'The gala is on the 5th.' }), text('Card is up.'), text('second answer'));
+    await h.deliver(stamped(h, privateText(TG.amina, 'save that the gala is on the 5th')));
+    await h.deliver(stamped(h, privateText(TG.amina, 'second question')));
+    await h.app.idle();
+
+    expect(h.model.requests).toHaveLength(3);
+    const history = h.model.requests[2]!.messages;
+    expect(history).toHaveLength(3);
+    expect(history[0]).toEqual({ role: 'user', content: 'save that the gala is on the 5th' });
+    expect(history[1]).toMatchObject({ role: 'assistant', content: expect.stringContaining(CARD_PREFIX) as string });
+    expect(history[1]!.content).toContain('The gala is on the 5th.');
+    expect(history[1]!.content).toContain('Card is up.');
   });
 });
 
