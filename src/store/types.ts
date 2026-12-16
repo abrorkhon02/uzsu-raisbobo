@@ -228,6 +228,8 @@ export interface ChatMessageQuery {
   limit: number;
   /** False leaves out the bot's rows stored under the exec tier, for anyone who is not an exec right now. */
   includeExecRows: boolean;
+  /** When given, terms are not required: the rows of these senders qualify, newest first. */
+  senderIds?: readonly number[];
 }
 
 /** Who reads a saved fact: execs only, or members too. */

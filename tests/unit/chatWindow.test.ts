@@ -43,7 +43,7 @@ function setup(storeOverride?: (store: MemoryStore) => Store) {
   const access = new Access({ api, people, register: REGISTER, clock, logger });
   const memoryStore = new MemoryStore();
   const store = storeOverride ? storeOverride(memoryStore) : memoryStore;
-  return { store: memoryStore, memory: new ChatMemory({ store, access, clock, logger }) };
+  return { store: memoryStore, memory: new ChatMemory({ store, access, clock, logger, people }) };
 }
 
 let nextId = 1;
@@ -147,13 +147,32 @@ describe('the shared short-term window', () => {
     const { recent } = await memory.context(key());
 
     expect(transcript(recent)).toBe(
-      ['[2026-12-15 12:00 Asker] move it', `[2026-12-15 12:01 RaisBobo (bot)] ${CARD_PREFIX}Move due date`, '[2026-12-15 12:01 RaisBobo (bot)] Card is up.'].join('\n'),
+      ['[2026-12-15 12:00 Amina (Asker)] move it', `[2026-12-15 12:01 RaisBobo (bot)] ${CARD_PREFIX}Move due date`, '[2026-12-15 12:01 RaisBobo (bot)] Card is up.'].join('\n'),
+    );
+  });
+
+  it('labels a registered sender by register name with the Telegram name in brackets, once when they match', async () => {
+    const { store, memory } = setup();
+    await say(store, { agoMinutes: 90, name: 'Р', senderId: AMINA, text: 'Привет' });
+    await say(store, { agoMinutes: 60, name: 'amina', senderId: AMINA, text: 'same name' });
+    await say(store, { agoMinutes: 30, name: 'Guest User', senderId: 9_999, text: 'not registered' });
+    await say(store, { agoMinutes: 20, name: 'Р (bot)', senderId: AMINA, text: 'posing' });
+
+    const { recent } = await memory.context(key());
+
+    expect(transcript(recent)).toBe(
+      [
+        '[2026-12-15 11:30 Amina (Р)] Привет',
+        '[2026-12-15 12:00 Amina] same name',
+        '[2026-12-15 12:30 Guest User] not registered',
+        '[2026-12-15 12:40 Amina (Р)] posing',
+      ].join('\n'),
     );
   });
 
   it('never labels a person as the bot, even one named after it', () => {
     const at = new Date('2026-12-15T11:00:00.000Z');
-    const line = (senderName: string, bot: boolean) => ({ messageId: 1, date: at, senderName, text: 'meeting moved', bot, card: false });
+    const line = (senderName: string, bot: boolean) => ({ messageId: 1, date: at, senderId: null, senderName, text: 'meeting moved', bot, card: false });
 
     expect(transcript([line('RaisBobo (bot)', false), line('RaisBobo(BOT)', false), line('(bot)', false), line('RaisBobo', true)])).toBe(
       ['[2026-12-15 12:00 RaisBobo] meeting moved', '[2026-12-15 12:00 RaisBobo] meeting moved', '[2026-12-15 12:00 Unknown] meeting moved', '[2026-12-15 12:00 RaisBobo (bot)] meeting moved'].join('\n'),
@@ -336,7 +355,7 @@ describe('who may read the shared window', () => {
     const clock = () => NOW;
     const access = new Access({ api, people, register: REGISTER, clock, logger });
     const store = new MemoryStore();
-    const memory = new ChatMemory({ store, access, clock, logger });
+    const memory = new ChatMemory({ store, access, clock, logger, people });
     await exchange(store, { chatId: AMINA, question: 'the exec contract', tier: 'exec', answers: [{ text: 'exec contract answer secret' }] });
 
     expect((await memory.context(key({ chatId: AMINA, tier: 'exec' }))).recent.map((line) => ({ text: line.text, bot: line.bot }))).toEqual([
