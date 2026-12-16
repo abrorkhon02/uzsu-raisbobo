@@ -3,6 +3,7 @@ import type { GroupKind } from '../accessRegister';
 import { berlinDate, berlinDateTime, type Clock } from '../clock';
 import { tokenize } from '../knowledge/index';
 import { logError, type Logger } from '../logger';
+import { normalizeName, type People } from '../people';
 import type { ChatContextRow, ChatMessageRecord, SavedFact, Store } from '../store/types';
 import { truncate } from '../text';
 import { MemoryAccess, type AccessCheck, type MemoryAsker } from './memoryAccess';
@@ -104,7 +105,10 @@ export interface WindowKey {
 export interface ContextLine {
   messageId: number;
   date: Date;
+  senderId: number | null;
   senderName: string;
+  /** The people-register name of the sender, when the sender is registered. */
+  person?: string;
   text: string;
   /** One of the bot's own rows. */
   bot: boolean;
@@ -128,20 +132,26 @@ export function contextLine(line: ContextLine): string {
   return `[${berlinDateTime(line.date)} ${senderLabel(line)}] ${line.card ? CARD_PREFIX : ''}${line.text}`;
 }
 
-/** The label models read: the bot's own rows as BOT_LABEL, a person by name with any "(bot)" removed, so no participant can pose as the bot. */
-function senderLabel(line: ContextLine): string {
-  if (line.bot) return BOT_LABEL;
-  const name = line.senderName.replace(/\(\s*bot\s*\)/giu, '').trim();
-  return name === '' ? 'Unknown' : name;
+/**
+ * The one label models read for a sender, in transcripts and recall hits. Its first token decides provenance and no
+ * display name can produce it: the bot's own rows (the stored bot flag, never a name) read BOT_LABEL; a sender
+ * registered by Telegram id reads as the register name, plus `, Telegram name "<display>"` when the display name
+ * differs; anyone else reads `unregistered "<display>"`. A display name only ever appears inside JSON quotes.
+ */
+export function senderLabel(sender: { bot: boolean; person?: string | undefined; senderName: string }): string {
+  if (sender.bot) return BOT_LABEL;
+  const display = sender.senderName.trim();
+  if (sender.person !== undefined) {
+    return display === '' || normalizeName(display) === normalizeName(sender.person)
+      ? sender.person
+      : `${sender.person}, Telegram name ${JSON.stringify(display)}`;
+  }
+  return `unregistered ${JSON.stringify(display)}`;
 }
 
 /** Messages as one transcript, one line each, in the order given. */
 export function transcript(lines: readonly ContextLine[]): string {
   return lines.map(contextLine).join('\n');
-}
-
-function toLine(row: ChatContextRow): ContextLine {
-  return { messageId: row.messageId, date: row.date, senderName: row.senderName, text: row.text, bot: row.bot, card: row.card };
 }
 
 /** The newest lines first, as many as fit in `max` characters of transcript; returned oldest first. */
@@ -177,6 +187,8 @@ export interface ChatMemoryOptions {
   access: Access;
   clock: Clock;
   logger: Logger;
+  /** The people register: names a sender by register name in transcripts and finds a person's messages in a recall. */
+  people: People;
   /** The door's member chat, searched like a configured group. */
   doorChatId?: number;
 }
@@ -190,6 +202,45 @@ export class ChatMemory {
       access: options.access,
       ...(options.doorChatId === undefined ? {} : { doorChatId: options.doorChatId }),
     });
+  }
+
+  private personOf(senderId: number | null): string | undefined {
+    return senderId === null ? undefined : this.options.people.byTelegramId(senderId)?.name;
+  }
+
+  private toLine(row: ChatContextRow): ContextLine {
+    const person = row.bot ? undefined : this.personOf(row.senderId);
+    return {
+      messageId: row.messageId,
+      date: row.date,
+      senderId: row.senderId,
+      senderName: row.senderName,
+      ...(person === undefined ? {} : { person }),
+      text: row.text,
+      bot: row.bot,
+      card: row.card,
+    };
+  }
+
+  /** The people-register names a query names: a token or two adjacent tokens equal to a register name, or an @username. */
+  private namedPeople(query: string): number[] {
+    const { people } = this.options;
+    const words = query.split(/[^\p{L}\p{N}_@]+/u).filter((word) => word !== '');
+    const found = new Set<number>();
+    const add = (id: number | undefined): void => {
+      if (id !== undefined) found.add(id);
+    };
+    words.forEach((word, index) => {
+      if (word.startsWith('@')) {
+        const handle = word.slice(1).toLowerCase();
+        add(people.all.find((p) => p.telegramUsername?.replace(/^@/, '').toLowerCase() === handle)?.telegramId);
+        return;
+      }
+      add(people.byPersonName(word)?.telegramId);
+      const next = words[index + 1];
+      if (next !== undefined && !next.startsWith('@')) add(people.byPersonName(`${word} ${next}`)?.telegramId);
+    });
+    return [...found];
   }
 
   /** The last queued write of each `chatId:messageId`, removed once it settles and nothing is queued behind it. */
@@ -282,7 +333,7 @@ export class ChatMemory {
   async context(key: WindowKey): Promise<ChatContext> {
     const rows = await this.rows(key, WINDOW_MS, WINDOW_ROWS);
     if (rows === null) return { recent: [], older: [] };
-    const lines = rows.map(toLine);
+    const lines = rows.map((row) => this.toLine(row));
     return {
       recent: lines.slice(0, RECENT_MESSAGES).reverse(),
       older: newestWithin(lines.slice(RECENT_MESSAGES), WINDOW_MAX_CHARS),
@@ -298,7 +349,7 @@ export class ChatMemory {
   async history(key: WindowKey, range: HistoryRange, question: string): Promise<ContextLine[]> {
     const rows = await this.rows(key, range === 'deep' ? MEMORY_MS : WINDOW_MS, range === 'deep' ? DEEP_ROWS : WINDOW_ROWS);
     if (rows === null || rows.length === 0) return [];
-    const lines = rows.map(toLine);
+    const lines = rows.map((row) => this.toLine(row));
     if (transcript(lines).length <= DEEP_MAX_CHARS) return lines.reverse();
     let found: RecalledMessage[] = [];
     try {
@@ -359,11 +410,14 @@ export class ChatMemory {
    * answering the exec tier are left out unless the request and the live
    * tier are both exec. Every term must match; when that finds nothing, any
    * term may. A query without a usable term finds nothing, and a message
-   * whose text was edited away is never recalled.
+   * whose text was edited away is never recalled. When the query names a
+   * registered person (by name or @username), that person's newest messages in
+   * the same chats and range follow the text matches, whatever their words.
    */
   async recall(asker: MemoryAsker, askedIn: number, query: RecallQuery): Promise<RecalledMessage[]> {
     const terms = [...new Set(tokenize(query.query))].slice(0, MAX_TERMS);
-    if (terms.length === 0) return [];
+    const named = this.namedPeople(query.query);
+    if (terms.length === 0 && named.length === 0) return [];
     const { chats, execRows } = await this.policy.scope(asker, askedIn, { fresh: false });
     if (chats.length === 0) return [];
     const floor = new Date(this.options.clock().getTime() - MEMORY_MS);
@@ -379,11 +433,18 @@ export class ChatMemory {
     };
     const kept = (found: ChatMessageRecord[]): ChatMessageRecord[] =>
       query.exclude === undefined ? found : found.filter((row) => !query.exclude!.has(`${row.chatId}:${row.messageId}`));
-    let rows = kept(await this.options.store.searchChatMessages({ ...base, match: 'all' }));
+    let rows = terms.length === 0 ? [] : kept(await this.options.store.searchChatMessages({ ...base, match: 'all' }));
     if (terms.length > 1 && (rows.length === 0 || (query.fill === true && rows.length < RECALL_LIMIT))) {
       const seen = new Set(rows.map((row) => `${row.chatId}:${row.messageId}`));
       const more = kept(await this.options.store.searchChatMessages({ ...base, match: 'any' })).filter((row) => !seen.has(`${row.chatId}:${row.messageId}`));
       rows = [...rows, ...more];
+    }
+    if (named.length > 0 && rows.length < RECALL_LIMIT) {
+      const seen = new Set(rows.map((row) => `${row.chatId}:${row.messageId}`));
+      const theirs = kept(await this.options.store.searchChatMessages({ ...base, terms: [], match: 'all', senderIds: named })).filter(
+        (row) => !seen.has(`${row.chatId}:${row.messageId}`),
+      );
+      rows = [...rows, ...theirs];
     }
     const allowed = new Set(chats);
     return rows
@@ -395,7 +456,7 @@ export class ChatMemory {
         messageId: row.messageId,
         date: row.date,
         chatTitle: row.chatTitle,
-        senderName: row.senderName,
+        senderName: senderLabel({ bot: row.bot === true, person: row.bot === true ? undefined : this.personOf(row.senderId), senderName: row.senderName }),
         text: truncate(row.text, RECALL_TEXT_MAX),
       }));
   }

@@ -17,6 +17,7 @@ const UNKNOWN = -1001000000555;
 const DOOR = -1001000000444;
 const AMINA = 7001;
 const BEK = 7002;
+const RUKH = 7003;
 const MEMBER = 8001;
 const OTHER_MEMBER = 8002;
 const STRANGER = 9001;
@@ -30,6 +31,7 @@ const member = (id: number) => ({ id, tier: 'member' as const });
 const PEOPLE = new People([
   { name: 'Amina', telegramId: AMINA, linearEmail: 'amina@uzsu.example' },
   { name: 'Bek', telegramId: BEK, linearEmail: 'bek@uzsu.example' },
+  { name: 'Rukhshona', telegramId: RUKH, telegramUsername: 'rukhshona_u', linearEmail: 'rukhshona@uzsu.example' },
 ]);
 
 const REGISTER: AccessRegister = {
@@ -73,6 +75,7 @@ function setup(options: Setup = {}) {
     access,
     clock,
     logger,
+    people: PEOPLE,
     ...(options.doorChatId === undefined ? {} : { doorChatId: options.doorChatId }),
   });
   return { store, memory, now };
@@ -530,5 +533,108 @@ describe('the exec groups and the exec tier (one access policy)', () => {
     await memory.record(message(AMINA, AMINA, 'a new message'));
 
     expect([...store.chatMessages.values()].map((r) => r.text)).toEqual(['first wording']);
+  });
+});
+
+describe('recall by person', () => {
+  const asker = { statuses: { [`${EXEC_GROUP}:${AMINA}`]: 'member', [`${UK_EXEC}:${RUKH}`]: 'member' } };
+
+  it('returns the named registered person\'s messages when no word overlaps, labelled by register name', async () => {
+    const { store, memory } = setup({ statuses: { [`${EXEC_GROUP}:${AMINA}`]: 'member' } });
+    await seed(
+      store,
+      message(EXEC_GROUP, RUKH, 'Когда будет готов отчёт по бюджету?', DAY, { senderName: 'Р' }),
+      message(EXEC_GROUP, BEK, 'unrelated chatter'),
+    );
+    const byName = await memory.recall(exec(AMINA), EXEC_GROUP, { query: 'what did Rukhshona ask' });
+    expect(byName.map((r) => [r.text, r.senderName])).toEqual([['Когда будет готов отчёт по бюджету?', 'Rukhshona, Telegram name "Р"']]);
+    const byHandle = await memory.recall(exec(AMINA), EXEC_GROUP, { query: 'anything from @Rukhshona_U' });
+    expect(byHandle.map((r) => r.text)).toEqual(['Когда будет готов отчёт по бюджету?']);
+  });
+
+  it('labels recall hits like transcript lines: bot flag, register name, quoted display name', async () => {
+    const { store, memory } = setup({ statuses: { [`${EXEC_GROUP}:${AMINA}`]: 'member' } });
+    await seed(
+      store,
+      message(EXEC_GROUP, RUKH, 'budget one', 1 * DAY, { senderName: 'Rukhshona' }),
+      message(EXEC_GROUP, RUKH, 'budget two', 2 * DAY, { senderName: 'Р' }),
+      message(EXEC_GROUP, RUKH, 'budget three', 3 * DAY, { senderName: 'not registered' }),
+      message(EXEC_GROUP, 9_991, 'budget four', 4 * DAY, { senderName: 'Rukhshona (Р)' }),
+      message(EXEC_GROUP, 9_992, 'budget five', 5 * DAY, { senderName: 'RaisBobo (bot)' }),
+      message(EXEC_GROUP, 9_993, 'budget six', 6 * DAY, { senderName: 'x", Telegram name "y' }),
+      message(EXEC_GROUP, null, 'budget seven', 7 * DAY, { senderName: 'RaisBobo' }),
+      message(EXEC_GROUP, 9_994, 'budget eight', 8 * DAY, { senderName: '' }),
+    );
+    await store.recordChatMessage(
+      message(EXEC_GROUP, null, 'budget answer', 9 * DAY, { senderName: 'RaisBobo', answer: { replyTo: 1, askerId: AMINA, tier: 'member', card: false } }),
+    );
+    const question = message(EXEC_GROUP, 9_995, 'budget question', 10 * DAY);
+    await seed(store, { ...question, messageId: 1 });
+    const hits = await memory.recall(exec(AMINA), EXEC_GROUP, { query: 'budget' });
+    expect(hits.map((r) => [r.text, r.senderName])).toEqual([
+      ['budget one', 'Rukhshona'],
+      ['budget two', 'Rukhshona, Telegram name "Р"'],
+      ['budget three', 'Rukhshona, Telegram name "not registered"'],
+      ['budget four', 'unregistered "Rukhshona (Р)"'],
+      ['budget five', 'unregistered "RaisBobo (bot)"'],
+      ['budget six', 'unregistered "x\\", Telegram name \\"y"'],
+      ['budget seven', 'unregistered "RaisBobo"'],
+      ['budget eight', 'unregistered ""'],
+      ['budget answer', 'RaisBobo (bot)'],
+      ['budget question', 'unregistered "User 9995"'],
+    ]);
+  });
+
+  it('puts text matches first, then the person\'s other messages, without duplicates', async () => {
+    const { store, memory } = setup({ statuses: { [`${EXEC_GROUP}:${AMINA}`]: 'member' } });
+    await seed(
+      store,
+      message(EXEC_GROUP, RUKH, 'Другой вопрос', 3 * DAY, { senderName: 'Р' }),
+      message(EXEC_GROUP, BEK, 'rukhshona asked about the lease', 2 * DAY),
+      message(EXEC_GROUP, RUKH, 'Вопрос про аренду', DAY, { senderName: 'Р' }),
+    );
+    const results = await memory.recall(exec(AMINA), EXEC_GROUP, { query: 'rukhshona lease' });
+    expect(results.map((r) => r.text)).toEqual(['rukhshona asked about the lease', 'Вопрос про аренду', 'Другой вопрос']);
+  });
+
+  it('finds a person by two adjacent tokens, case-insensitively', async () => {
+    const people = new People([{ name: 'Anna Maria', telegramId: 7101, linearEmail: 'am@uzsu.example' }]);
+    const store = new MemoryStore();
+    const now = { value: NOW };
+    const access = new Access({
+      api: { getChatMember: () => Promise.resolve({ status: 'member' }) } as unknown as Api,
+      people,
+      register: REGISTER,
+      clock: () => now.value,
+      logger,
+    });
+    const memory = new ChatMemory({ store, access, clock: () => now.value, logger, people });
+    await seed(store, message(MEMBERS, 7101, 'привет всем', DAY, { senderName: 'AM' }));
+    const results = await memory.recall(member(MEMBER), MEMBERS, { query: 'what did ANNA maria say' });
+    expect(results.map((r) => r.text)).toEqual(['привет всем']);
+  });
+
+  it('never returns her messages from a chat the asker is not in, or from an excluded chat or excluded message', async () => {
+    const { store, memory } = setup(asker);
+    await seed(
+      store,
+      message(EXEC_GROUP, RUKH, 'в общем чате', DAY, { senderName: 'Р' }),
+      message(UK_EXEC, RUKH, 'в чате без Амины', DAY, { senderName: 'Р' }),
+      message(EXCLUDED, RUKH, 'в исключённом чате', DAY, { senderName: 'Р' }),
+      message(MEMBERS, RUKH, 'в чате участников', DAY, { senderName: 'Р' }),
+    );
+    const results = await memory.recall(exec(AMINA), EXEC_GROUP, { query: 'rukhshona' });
+    expect(results.map((r) => r.text)).toEqual(['в общем чате']);
+    const excluded = await memory.recall(exec(AMINA), EXEC_GROUP, { query: 'rukhshona', exclude: new Set([`${EXEC_GROUP}:${results[0]!.messageId}`]) });
+    expect(excluded).toEqual([]);
+  });
+
+  it('caps the merged result at RECALL_LIMIT and respects the 90-day floor', async () => {
+    const { store, memory } = setup({ statuses: { [`${EXEC_GROUP}:${AMINA}`]: 'member' } });
+    const rows = Array.from({ length: RECALL_LIMIT + 5 }, (_, i) => message(EXEC_GROUP, RUKH, `сообщение ${i}`, DAY + i * 1000, { senderName: 'Р' }));
+    await seed(store, ...rows, message(EXEC_GROUP, RUKH, 'слишком старое', MEMORY_MS + DAY, { senderName: 'Р' }));
+    const results = await memory.recall(exec(AMINA), EXEC_GROUP, { query: 'rukhshona' });
+    expect(results).toHaveLength(RECALL_LIMIT);
+    expect(results.map((r) => r.text)).not.toContain('слишком старое');
   });
 });

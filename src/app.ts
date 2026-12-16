@@ -173,6 +173,7 @@ export function createApp(options: AppOptions): App {
     access,
     clock,
     logger,
+    people: options.people,
     ...(options.door === undefined ? {} : { doorChatId: options.door.memberChatId }),
   });
   const actions = new ActionService({

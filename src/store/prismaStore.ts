@@ -586,18 +586,21 @@ export class PrismaStore extends PrismaReminderStore implements Store {
   }
 
   async searchChatMessages(query: ChatMessageQuery): Promise<ChatMessageRecord[]> {
-    if (query.chatIds.length === 0 || query.limit <= 0) return [];
+    if (query.chatIds.length === 0 || query.limit <= 0 || query.senderIds?.length === 0) return [];
     const chatIds = query.chatIds.map((id) => BigInt(id));
     const until = query.until === undefined ? Prisma.empty : Prisma.sql`AND "sent_at" <= ${query.until}`;
     const tier = query.includeExecRows ? Prisma.empty : Prisma.sql`AND ("tier" IS DISTINCT FROM 'exec')`;
-    const rows = await this.prisma.$queryRaw<ChatMessageRow[]>`
-      SELECT ${CHAT_MESSAGE_COLUMNS} FROM "chat_messages"
-      WHERE "chat_id" = ANY(${chatIds}::bigint[]) AND "sent_at" >= ${query.since} ${until} ${tier} ${textCondition(query.terms, query.match)}
+    const senders =
+      query.senderIds === undefined ? Prisma.empty : Prisma.sql`AND "text" <> '' AND "sender_id" = ANY(${query.senderIds.map((id) => BigInt(id))}::bigint[])`;
+    const text = query.senderIds === undefined ? textCondition(query.terms, query.match) : Prisma.empty;
+    const rows = await this.prisma.$queryRaw<(ChatMessageRow & { bot: boolean })[]>`
+      SELECT ${CHAT_MESSAGE_COLUMNS}, ("reply_to" IS NOT NULL) AS "bot" FROM "chat_messages"
+      WHERE "chat_id" = ANY(${chatIds}::bigint[]) AND "sent_at" >= ${query.since} ${until} ${tier} ${senders} ${text}
         AND ("reply_to" IS NULL OR EXISTS (
           SELECT 1 FROM "chat_messages" q WHERE q."chat_id" = "chat_messages"."chat_id" AND q."message_id" = "chat_messages"."reply_to"))
       ORDER BY "sent_at" DESC, "message_id" DESC
       LIMIT ${query.limit}`;
-    return rows.map(toChatMessage);
+    return rows.map((row) => ({ ...toChatMessage(row), bot: row.bot }));
   }
 
   async chatContext(query: ChatContextQuery): Promise<ChatContextRow[]> {

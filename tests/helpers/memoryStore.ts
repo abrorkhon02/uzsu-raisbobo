@@ -544,10 +544,10 @@ export class MemoryStore extends MemoryReminderStore implements Store {
         const answer = this.chatAnswers.get(`${m.chatId}:${m.messageId}`);
         return !answer || this.chatMessages.has(`${m.chatId}:${answer.replyTo}`);
       })
-      .filter((m) => textMatches(m.text, query.terms, query.match))
+      .filter((m) => (query.senderIds === undefined ? textMatches(m.text, query.terms, query.match) : m.senderId !== null && query.senderIds.includes(m.senderId) && m.text !== ''))
       .sort((a, b) => b.date.getTime() - a.date.getTime() || b.messageId - a.messageId)
       .slice(0, Math.max(0, query.limit))
-      .map((m) => ({ ...m }));
+      .map((m) => ({ ...m, bot: this.chatAnswers.has(`${m.chatId}:${m.messageId}`) }));
     return Promise.resolve(found);
   }
 

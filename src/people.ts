@@ -21,7 +21,13 @@ export interface Person {
 }
 
 const personSchema = z.object({
-  name: z.string().trim().min(1, 'name is required').max(64, 'name is longer than 64 characters'),
+  name: z
+    .string()
+    .trim()
+    .min(1, 'name is required')
+    .max(64, 'name is longer than 64 characters')
+    .regex(/^[^(),"[\]{}\uFF08\uFF09]+$/u, 'name must not contain brackets, commas or quotes')
+    .refine((name) => !/^(unregistered|raisbobo)\b/iu.test(name), 'name must not start with "unregistered" or the bot name'),
   telegramId: z.number({ error: 'telegramId must be a number' }).int('telegramId must be a whole number').positive('telegramId must be positive'),
   telegramUsername: z
     .string()

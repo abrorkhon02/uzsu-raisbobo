@@ -275,6 +275,10 @@ the answers it sent are stored, so the next turn's window holds them.
 1. Recent messages: the newest 30 stored messages of the chat and topic, from
    every participant and the bot, word for word, oldest first, each as
    `[<Berlin time> <sender>] <text>` (card rows marked `[card]`).
+   A sender in the people register is named by register name with the Telegram
+   display name in brackets when it differs (`Rukhshona (Р)`); a recall whose
+   query names a registered person (name or `@username`) also returns that
+   person's newest messages in the chats the asker may read.
 2. Older part: the rest of the last 14 days, capped at 100,000 characters. Under
    12,000 characters it goes word for word; above, a Haiku call
    (`claude-haiku-5-5`, effort low, at most 3,000 output tokens, 8 second

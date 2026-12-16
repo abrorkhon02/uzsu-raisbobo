@@ -391,7 +391,7 @@ describe('the member tier window', () => {
     await h.send(groupText(TG.member, MEMBERS, `${BOT_MENTION} and where?`));
 
     expect(contextOf(h.model.requests.at(-1)!).recent).toEqual([
-      chatLine('Member', `${BOT_MENTION} when is the next event?`),
+      chatLine('unregistered "Member"', `${BOT_MENTION} when is the next event?`),
       chatLine('RaisBobo (bot)', 'Member answer.'),
       chatLine('Bek', `${BOT_MENTION} how do I join?`, '2026-11-08 13:01'),
       chatLine('RaisBobo (bot)', 'Member answer.', '2026-11-08 13:01'),

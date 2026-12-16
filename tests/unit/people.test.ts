@@ -19,6 +19,10 @@ describe('people.json', () => {
   it('rejects duplicates, bad fields and bad JSON without echoing values', () => {
     expect(() => parsePeople('not json')).toThrow(ConfigError);
     expect(() => parsePeople(JSON.stringify([AMINA, { ...AMINA, name: 'Other' }]))).toThrow(/1\.telegramId: is listed twice/);
+    for (const name of ['RaisBobo (bot)', 'Amina, Telegram name "x"', 'unregistered "x"', 'Raisbobo', 'Amina（Р）']) {
+      expect(() => parsePeople(JSON.stringify([{ ...AMINA, name }]))).toThrow(/0\.name: name must/);
+    }
+    expect(parsePeople(JSON.stringify([{ ...AMINA, name: 'Amina Karimova' }])).byPersonName('amina karimova')?.telegramId).toBe(AMINA.telegramId);
     expect(() => parsePeople(JSON.stringify([AMINA, { ...AMINA, telegramId: 1, name: 'AMINA' }]))).toThrow(/1\.name: is listed twice/);
     let message = '';
     try {

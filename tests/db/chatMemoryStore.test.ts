@@ -136,6 +136,58 @@ describe('searchChatMessages', () => {
     expect(ids(await store.searchChatMessages(query({ terms: ['LUNCH'] })))).toEqual([4]);
   });
 
+  describe('by senderIds', () => {
+    const RUKH = 7_003;
+    beforeEach(async () => {
+      await store.recordChatMessage(msg(10, 'Когда отчёт?', { senderId: RUKH, senderName: 'Р' }));
+      await store.recordChatMessage(msg(11, 'Ещё вопрос', { senderId: RUKH, senderName: 'Р' }));
+      await store.recordChatMessage(msg(12, '', { senderId: RUKH, senderName: 'Р' }));
+      await store.recordChatMessage(msg(13, 'Другой автор', { senderId: 7_004, senderName: 'Bek' }));
+    });
+
+    it('returns only those senders, newest first, without requiring terms', async () => {
+      expect(ids(await store.searchChatMessages(query({ senderIds: [RUKH] })))).toEqual([11, 10]);
+      expect(ids(await store.searchChatMessages(query({ senderIds: [RUKH, 7_004] })))).toEqual([13, 11, 10]);
+      expect(await store.searchChatMessages(query({ senderIds: [] }))).toEqual([]);
+      expect(await store.searchChatMessages(query({ senderIds: [123] }))).toEqual([]);
+    });
+
+    it('stays inside the listed chats and the since bound', async () => {
+      await store.recordChatMessage(msg(1, 'в другом чате', { chatId: OTHER_CHAT, senderId: RUKH }));
+      expect(ids(await store.searchChatMessages(query({ senderIds: [RUKH], since: at(11) })))).toEqual([11]);
+      expect((await store.searchChatMessages(query({ senderIds: [RUKH], chatIds: [OTHER_CHAT] }))).map((row) => row.text)).toEqual(['в другом чате']);
+    });
+
+    it('flags bot=true only for the bot\'s own rows, not for a sender-less chat row', async () => {
+      await store.recordChatMessage(
+        msg(20, 'bot answer', { senderId: null, senderName: 'RaisBobo', answer: { replyTo: 10, askerId: RUKH, tier: 'member', card: false } }),
+      );
+      await store.recordChatMessage(msg(21, 'on behalf of a chat', { senderId: null, senderName: 'RaisBobo' }));
+      const rows = await store.searchChatMessages(query({ terms: [] }));
+      expect(rows.filter((row) => [10, 13, 20, 21].includes(row.messageId)).map((row) => [row.messageId, row.bot]).sort((a, b) => Number(a[0]) - Number(b[0]))).toEqual([
+        [10, false],
+        [13, false],
+        [20, true],
+        [21, false],
+      ]);
+    });
+
+    it('never returns the bot rows, which have no sender', async () => {
+      await store.recordChatMessage(
+        msg(14, 'bot answer', { senderId: null, senderName: 'RaisBobo', answer: { replyTo: 10, askerId: RUKH, tier: 'member', card: false } }),
+      );
+      expect(ids(await store.searchChatMessages(query({ senderIds: [RUKH] })))).toEqual([11, 10]);
+    });
+
+    it('keeps the exec-tier and forgotten-question rules for an answer row carrying a sender id', async () => {
+      await store.recordChatMessage(msg(15, 'exec tier row', { senderId: RUKH, answer: { replyTo: 10, askerId: RUKH, tier: 'exec', card: false } }));
+      await store.recordChatMessage(msg(16, 'member tier row', { senderId: RUKH, answer: { replyTo: 10, askerId: RUKH, tier: 'member', card: false } }));
+      await store.recordChatMessage(msg(17, 'forgotten question row', { senderId: RUKH, answer: { replyTo: 99, askerId: RUKH, tier: 'member', card: false } }));
+      expect(ids(await store.searchChatMessages(query({ senderIds: [RUKH] })))).toEqual([16, 15, 11, 10]);
+      expect(ids(await store.searchChatMessages(query({ senderIds: [RUKH], includeExecRows: false })))).toEqual([16, 11, 10]);
+    });
+  });
+
   it('returns only the listed chats', async () => {
     await store.recordChatMessage(msg(1, 'budget elsewhere', { chatId: OTHER_CHAT }));
     expect(await store.searchChatMessages(query({ chatIds: [], terms: ['budget'] }))).toEqual([]);

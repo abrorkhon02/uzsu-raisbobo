@@ -174,6 +174,8 @@ export interface ChatMessageRecord {
   revision?: number;
   /** Only on the bot's own answers, and only when written: which exchange the row belongs to. Reads leave it out. */
   answer?: ChatAnswerOf;
+  /** Set by `searchChatMessages`: the row is one of the bot's own answers (the stored bot flag, not the sender name). Writes ignore it. */
+  bot?: boolean;
   /** Set by `getChatMessage` on the bot's own answers: the tier the answer was stored under. Writes ignore it. */
   answerTier?: 'exec' | 'member';
 }
@@ -228,6 +230,8 @@ export interface ChatMessageQuery {
   limit: number;
   /** False leaves out the bot's rows stored under the exec tier, for anyone who is not an exec right now. */
   includeExecRows: boolean;
+  /** When given, terms are not required: the rows of these senders qualify, newest first. */
+  senderIds?: readonly number[];
 }
 
 /** Who reads a saved fact: execs only, or members too. */
