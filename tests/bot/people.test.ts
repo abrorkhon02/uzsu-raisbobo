@@ -1,6 +1,7 @@
 import { afterAll, describe, expect, it } from 'vitest';
 import type { AccessRegister } from '../../src/accessRegister';
-import { LinearError } from '../../src/linear/types';
+import { LinearError, type LinearUser } from '../../src/linear/types';
+import { Prisma } from '@prisma/client';
 import { memberToolList } from '../../src/tools/definitions';
 import { MEMBER_TOOL_REFUSAL } from '../../src/tools/runner';
 import { seedRegisterFromPeople, syncRegisterFromLinear } from '../../src/register/seed';
@@ -248,6 +249,175 @@ describe('update_person card', () => {
 
     expect(JSON.parse((await ask(h, 'update_person', { name: 'Malika', country: 'FR' })).content as string)).toEqual({ error: 'invalid input: country must be one of DE, UK, Global' });
     expect(h.tg.cardsIn(TG.amina.id)).toEqual([]);
+  });
+});
+
+describe('register fix round: seeding and Linear identity', () => {
+  function setUsers(h: Harness, users: LinearUser[]) {
+    h.linear.users.length = 0;
+    h.linear.users.push(...users);
+  }
+  const syncOptions = (h: Harness) => ({ store: h.rawStore, linear: h.linear, clock: () => NOW, logger: h.logger });
+
+  it('skips a Linear user whose name is blank or holds an @, never naming them by their email', async () => {
+    const h = await createHarness();
+    setUsers(h, [
+      { id: 'u-1', name: 'carol@uzsu.example', email: 'carol@uzsu.example' },
+      { id: 'u-2', name: '   ', email: 'blank@uzsu.example' },
+      { id: 'u-3', name: 'Dana Good', email: 'dana@uzsu.example' },
+    ]);
+
+    await syncRegisterFromLinear(syncOptions(h));
+
+    expect((await register_(h)).map((r) => [r.name, r.email, r.linearId])).toEqual([['Dana Good', 'dana@uzsu.example', 'u-3']]);
+    expect(h.logs.join('\n')).not.toContain('carol@uzsu.example');
+  });
+
+  it('does not create a second row when an email was edited by a card before the next sync', async () => {
+    const h = await createHarness();
+    setUsers(h, [{ id: 'u-9', name: 'Dana Good', email: 'dana@uzsu.example' }]);
+    await syncRegisterFromLinear(syncOptions(h));
+    await ask(h, 'update_person', { person: 'Dana Good', email: 'dana.new@example.com' });
+    await h.press(TG.amina, h.tg.cardsIn(TG.amina.id).at(-1)!, '✅ Do it');
+    expect((await register_(h)).map((r) => r.email)).toEqual(['dana.new@example.com']);
+
+    const later = new Date('2026-11-09T12:00:00.000Z');
+    await syncRegisterFromLinear({ ...syncOptions(h), clock: () => later });
+
+    expect((await register_(h)).map((r) => [r.name, r.email, r.linearId])).toEqual([['Dana Good', 'dana.new@example.com', 'u-9']]);
+  });
+
+  it('gives an email match its Linear id and inserts nothing', async () => {
+    const h = await createHarness();
+    await addCard(h, { name: 'Dana Card', email: 'dana@uzsu.example' });
+    setUsers(h, [{ id: 'u-9', name: 'Dana Good', email: 'dana@uzsu.example' }]);
+
+    await syncRegisterFromLinear(syncOptions(h));
+
+    expect((await register_(h)).map((r) => [r.name, r.linearId])).toEqual([['Dana Card', 'u-9']]);
+  });
+
+  it('seeds nothing over an email owned by another Telegram id and continues after a unique clash', async () => {
+    const h = await createHarness();
+    await h.rawStore.insertRegisterPerson({ name: 'Other Owner', telegramId: 999, email: 'amina@uzsu.example', source: 'card', now: NOW });
+    const real = h.rawStore.fillRegisterPerson.bind(h.rawStore);
+    let calls = 0;
+    h.rawStore.fillRegisterPerson = (id, fill, now) => {
+      calls += 1;
+      if (fill.telegramUsername === 'bekbek') {
+        throw new Prisma.PrismaClientKnownRequestError('clash', { code: 'P2002', clientVersion: 'test' });
+      }
+      return real(id, fill, now);
+    };
+    const people = {
+      all: [
+        { name: 'Amina', telegramId: TG.amina.id, telegramUsername: 'aminak', linearEmail: 'amina@uzsu.example' },
+        { name: 'Bek', telegramId: TG.bek.id, telegramUsername: 'bekbek', linearEmail: 'bek@uzsu.example' },
+        { name: 'Dilnoza', telegramId: TG.dilnoza.id, linearEmail: 'dilnoza@uzsu.example' },
+      ],
+    } as unknown as typeof PEOPLE;
+
+    const added = await seedRegisterFromPeople(h.rawStore, people, NOW, h.logger);
+
+    expect(calls).toBeGreaterThan(0);
+    expect(added).toBe(2);
+    const rows = await register_(h);
+    expect(rows.map((r) => r.name).sort()).toEqual(['Bek', 'Dilnoza', 'Other Owner']);
+    expect(rows.find((r) => r.name === 'Other Owner')).toMatchObject({ telegramId: 999, telegramUsername: null });
+    expect(h.logs.join('\n')).not.toContain('amina@uzsu.example');
+  });
+});
+
+/** Writes a row behind the store's guards, as an older or hand-edited entry would be. */
+async function forceRow(h: Harness, id: string, data: { name?: string; team?: string }) {
+  if (usingPrisma()) {
+    await testPrisma().registerPerson.update({ where: { id }, data });
+    return;
+  }
+  Object.assign((h.rawStore as unknown as { register: Map<string, object> }).register.get(id)!, data);
+}
+
+describe('register fix round: names, groups and locks', () => {
+  it('refuses a name holding an @ at insert, fill and proposal', async () => {
+    const h = await createHarness();
+    expect(await h.rawStore.insertRegisterPerson({ name: 'a@b.example', source: 'card', now: NOW })).toBeNull();
+    const blank = await h.rawStore.insertRegisterPerson({ name: '', source: 'card', now: NOW });
+    await h.rawStore.fillRegisterPerson(blank!.id, { name: 'a@b.example' }, NOW);
+    expect((await register_(h)).map((r) => r.name)).toEqual(['']);
+
+    const result = await ask(h, 'update_person', { name: 'x@y.example', team: 'T' });
+    expect(result.is_error).toBe(true);
+    expect(errorOf(result)).toBe('invalid input: name must not contain an @');
+    expect(h.tg.cardsIn(TG.amina.id)).toEqual([]);
+  });
+
+  it('never shows an email-like string in a group, even for a name seeded oddly', async () => {
+    const h = await createHarness();
+    const odd = await h.rawStore.insertRegisterPerson({ name: 'ok', team: 'InfoCom', source: 'card', now: NOW });
+    await forceRow(h, odd!.id, { name: 'leak@uzsu.example', team: 'InfoCom via leak2@uzsu.example' });
+
+    const found = await ask(h, 'find_people', { team: 'InfoCom' }, true);
+    expect(found.content as string).not.toMatch(/[^\s"]+@[^\s"]+\.[^\s"]+/);
+
+  });
+
+  it('cards in a group hide an email-like name and team', async () => {
+    const h = await createHarness();
+    const row = (await addCard(h, { name: 'Ok Name', team: 'x' }))!;
+    await forceRow(h, row.id, { team: 'leak2@uzsu.example' });
+
+    await ask(h, 'update_person', { person: 'Ok Name', team: 'Board' }, true);
+
+    const card = h.tg.cardsIn(GROUP_ID).at(-1)!;
+    expect(card.text).toBe('Change in the people register\n\nOk Name\nTeam: [hidden] → Board');
+  });
+
+  it('refuses an email selector in a group without echoing it', async () => {
+    const h = await createHarness();
+    await addCard(h, { name: 'Malika', email: 'malika@example.com' });
+
+    const result = await ask(h, 'update_person', { person: 'malika@example.com', team: 'X' }, true);
+
+    expect(result.is_error).toBe(true);
+    expect(errorOf(result)).toBe('No one in the register matches that person. Leave person out to add a new entry.');
+    expect(result.content as string).not.toContain('malika@example.com');
+  });
+
+  it('fails a change card whose before value no longer matches and changes nothing', async () => {
+    const h = await createHarness();
+    const malika = (await addCard(h, { name: 'Malika', team: 'Events' }))!;
+    await ask(h, 'update_person', { person: 'Malika', team: 'InfoCom' });
+    const card = h.tg.cardsIn(TG.amina.id).at(-1)!;
+    await forceRow(h, malika.id, { team: 'Board' });
+
+    await h.press(TG.amina, card, '✅ Do it');
+
+    expect((await register_(h)).map((r) => r.team)).toEqual(['Board']);
+    expect(h.tg.cardsIn(TG.amina.id).at(-1)!.text).toContain('Not saved: the entry changed after this card was posted.');
+  });
+
+  it('fails an add card pressed after the same name was added', async () => {
+    const h = await createHarness();
+    await ask(h, 'update_person', { name: 'Malika', team: 'InfoCom' });
+    const card = h.tg.cardsIn(TG.amina.id).at(-1)!;
+    await addCard(h, { name: ' malika ' });
+
+    await h.press(TG.amina, card, '✅ Do it');
+
+    expect((await register_(h)).map((r) => [r.name, r.team])).toEqual([[' malika ', null]]);
+    expect(h.tg.cardsIn(TG.amina.id).at(-1)!.text).toContain('Not saved: the entry changed after this card was posted.');
+  });
+
+  it('refuses "@" and "@ab" as Telegram usernames before building a card', async () => {
+    const h = await createHarness();
+    for (const bad of ['@', '@ab']) {
+      const result = await ask(h, 'update_person', { name: 'Malika', telegram_username: bad });
+      expect(result.is_error).toBe(true);
+      expect(errorOf(result)).toBe('That is not a Telegram username: 4 to 32 letters, digits or underscores, with an optional leading @.');
+    }
+    expect(h.tg.cardsIn(TG.amina.id)).toEqual([]);
+    const good = await ask(h, 'update_person', { name: 'Malika', telegram_username: '@malika_y' });
+    expect(JSON.parse(good.content as string)).toEqual({ status: 'awaiting_confirmation' });
   });
 });
 

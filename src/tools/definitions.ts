@@ -175,7 +175,7 @@ export const inputSchemas = {
   update_person: z
     .object({
       person: registerText('person', 254).optional(),
-      name: registerText('name', 64).optional(),
+      name: registerText('name', 64).refine((name) => !name.includes('@'), 'name must not contain an @').optional(),
       telegram_username: registerText('telegram_username', 33).optional(),
       email: z.string({ error: 'email must be a string' }).trim().max(254, 'email must be at most 254 characters').regex(EMAIL_PATTERN, 'email must be an email address').optional(),
       country: registerCountry.optional(),

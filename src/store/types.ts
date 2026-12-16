@@ -300,6 +300,8 @@ export interface RegisterFields {
 
 export interface RegisterPerson extends RegisterFields {
   id: string;
+  /** The Linear user id the Linear sync matched or inserted; survives an email edit. */
+  linearId: string | null;
   telegramId: number | null;
   source: RegisterSource;
   updatedBy: number | null;
@@ -311,6 +313,7 @@ export interface RegisterPerson extends RegisterFields {
 export interface NewRegisterPerson extends Partial<RegisterFields> {
   name: string;
   telegramId?: number | null;
+  linearId?: string | null;
   source: RegisterSource;
   now: Date;
 }
@@ -340,8 +343,8 @@ export interface RegisterChange {
 
 /**
  * done: applied and the card's action ended done in the same transaction. not_running: the action was no longer
- * running, nothing changed. conflict: the email or username belongs to another entry. missing: the entry is gone.
- * stale: a field no longer holds the value the card showed. Nothing changed for the last three.
+ * running, nothing changed. conflict: the email or username belongs to another entry. missing: the entry is gone. A name holding an @ is also a conflict.
+ * stale: a field no longer holds the value the card showed, or an added name now exists. Nothing changed for the last three.
  */
 export type RegisterChangeOutcome = 'done' | 'not_running' | 'conflict' | 'missing' | 'stale';
 
@@ -517,17 +520,27 @@ export interface Store extends ReminderStore {
   /** Register entries matching every given filter, by name; at most `limit`. */
   findRegisterPeople(query: RegisterQuery): Promise<RegisterPerson[]>;
   getRegisterPerson(id: string): Promise<RegisterPerson | null>;
-  /** The entry holding this Telegram id, else this email (matched lowercased); null when none. */
-  findRegisterPersonByContact(contact: { telegramId?: number; email?: string; telegramUsername?: string }): Promise<RegisterPerson | null>;
-  /** Entries whose name, username or email equals `key`, case-insensitively; a leading @ is ignored. */
-  matchRegisterPeople(key: string): Promise<RegisterPerson[]>;
-  /** Inserts an entry; null when its email, Telegram id or username already belongs to another entry. */
+  /** The entry holding this Telegram id, else this Linear id, else this email (matched lowercased); null when none. */
+  findRegisterPersonByContact(contact: { telegramId?: number; linearId?: string; email?: string; telegramUsername?: string }): Promise<RegisterPerson | null>;
+  /**
+   * Entries whose name, username or (unless `email` is false) email equals `key`, case-insensitively; a leading @
+   * is ignored. A group lookup passes `email: false` so an address never selects an entry there.
+   */
+  matchRegisterPeople(key: string, options?: { email?: boolean }): Promise<RegisterPerson[]>;
+  /**
+   * Inserts an entry, serialized with every other register write; null when its email, Telegram id, username or
+   * Linear id already belongs to another entry or its name holds an @.
+   */
   insertRegisterPerson(person: NewRegisterPerson): Promise<RegisterPerson | null>;
   /**
    * Fills the fields of an entry that are empty and leaves every other field as it is; a value that would clash
    * with another entry is skipped. Returns whether anything was written.
    */
-  fillRegisterPerson(id: string, fill: Partial<RegisterFields> & { telegramId?: number }, now: Date): Promise<boolean>;
-  /** Applies a confirmed card in one transaction with the action's running -> done. */
+  fillRegisterPerson(id: string, fill: Partial<RegisterFields> & { telegramId?: number; linearId?: string }, now: Date): Promise<boolean>;
+  /**
+   * Applies a confirmed card in one transaction with the action's running -> done, under a lock on the entry (a
+   * change) or on the register (an add). A change applies only while every before-value still holds; an add only
+   * while no entry holds the same name.
+   */
   applyRegisterChange(change: RegisterChange): Promise<RegisterChangeOutcome>;
 }

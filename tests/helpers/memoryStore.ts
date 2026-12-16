@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { MemoryReminderStore } from './memoryReminderStore';
-import { normalizeEmail, normalizeUsername } from '../../src/register/fields';
+import { isValidName, normalizeEmail, normalizeUsername } from '../../src/register/fields';
 import { tokenize } from '../../src/knowledge/index';
 import type { MailWatchState } from '../../src/mail/types';
 import type {
@@ -613,43 +613,46 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     return Promise.resolve(row ? { ...row } : null);
   }
 
-  findRegisterPersonByContact(contact: { telegramId?: number; email?: string; telegramUsername?: string }): Promise<RegisterPerson | null> {
+  findRegisterPersonByContact(contact: { telegramId?: number; linearId?: string; email?: string; telegramUsername?: string }): Promise<RegisterPerson | null> {
     const all = [...this.register.values()];
     const row =
       (contact.telegramId === undefined ? undefined : all.find((p) => p.telegramId === contact.telegramId)) ??
+      (contact.linearId === undefined ? undefined : all.find((p) => p.linearId === contact.linearId)) ??
       (contact.email === undefined ? undefined : all.find((p) => p.email === normalizeEmail(contact.email!))) ??
       (contact.telegramUsername === undefined ? undefined : all.find((p) => p.telegramUsername === normalizeUsername(contact.telegramUsername!)));
     return Promise.resolve(row ? { ...row } : null);
   }
 
-  matchRegisterPeople(key: string): Promise<RegisterPerson[]> {
+  matchRegisterPeople(key: string, options: { email?: boolean } = {}): Promise<RegisterPerson[]> {
     const text = key.trim().toLowerCase();
     const found = [...this.register.values()]
-      .filter((p) => p.name.toLowerCase() === text || p.telegramUsername === normalizeUsername(text) || p.email === normalizeEmail(text))
+      .filter((p) => p.name.toLowerCase() === text || p.telegramUsername === normalizeUsername(text) || (options.email !== false && p.email === normalizeEmail(text)))
       .sort((a, b) => a.name.localeCompare(b.name) || a.createdAt.getTime() - b.createdAt.getTime())
       .slice(0, 10);
     return Promise.resolve(found.map((p) => ({ ...p })));
   }
 
   /** The unique rules of the table: a Telegram id, username or email held by another entry. */
-  private registerClash(other: string | null, fields: { telegramId?: number | null; telegramUsername?: string | null; email?: string | null }): boolean {
+  private registerClash(other: string | null, fields: { telegramId?: number | null; linearId?: string | null; telegramUsername?: string | null; email?: string | null }): boolean {
     return [...this.register.values()].some(
       (p) =>
         p.id !== other &&
         ((fields.telegramId != null && p.telegramId === fields.telegramId) ||
+          (fields.linearId != null && p.linearId === fields.linearId) ||
           (fields.telegramUsername != null && p.telegramUsername === normalizeUsername(fields.telegramUsername)) ||
           (fields.email != null && p.email === normalizeEmail(fields.email))),
     );
   }
 
   insertRegisterPerson(person: NewRegisterPerson): Promise<RegisterPerson | null> {
-    if (this.registerClash(null, person)) return Promise.resolve(null);
+    if (!isValidName(person.name) || this.registerClash(null, person)) return Promise.resolve(null);
     const row: RegisterPerson = {
       id: randomUUID(),
       name: person.name,
       telegramId: person.telegramId ?? null,
       telegramUsername: person.telegramUsername == null ? null : normalizeUsername(person.telegramUsername),
       email: person.email == null ? null : normalizeEmail(person.email),
+      linearId: person.linearId ?? null,
       country: person.country ?? null,
       team: person.team ?? null,
       role: person.role ?? null,
@@ -662,12 +665,20 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     return Promise.resolve({ ...row });
   }
 
-  fillRegisterPerson(id: string, fill: Partial<RegisterFields> & { telegramId?: number }, now: Date): Promise<boolean> {
+  fillRegisterPerson(id: string, fill: Partial<RegisterFields> & { telegramId?: number; linearId?: string }, now: Date): Promise<boolean> {
     const row = this.register.get(id);
     if (!row) return Promise.resolve(false);
     let changed = false;
     if (fill.telegramId !== undefined && row.telegramId === null && !this.registerClash(id, { telegramId: fill.telegramId })) {
       row.telegramId = fill.telegramId;
+      changed = true;
+    }
+    if (fill.name !== undefined && row.name.length === 0 && isValidName(fill.name)) {
+      row.name = fill.name;
+      changed = true;
+    }
+    if (fill.linearId !== undefined && row.linearId === null && !this.registerClash(id, { linearId: fill.linearId })) {
+      row.linearId = fill.linearId;
       changed = true;
     }
     if (fill.telegramUsername != null && row.telegramUsername === null && !this.registerClash(id, { telegramUsername: fill.telegramUsername })) {
@@ -701,15 +712,19 @@ export class MemoryStore extends MemoryReminderStore implements Store {
       Object.assign(action, { state: 'done', resolvedAt: change.now });
       return 'done';
     };
-    if (this.registerClash(change.personId, change.after)) return Promise.resolve('conflict');
+    if (change.after.name !== undefined && !isValidName(change.after.name)) return Promise.resolve('conflict');
     if (change.personId === null) {
       if (change.after.name === undefined) return Promise.resolve('missing');
+      const wanted = change.after.name.trim().toLowerCase();
+      if ([...this.register.values()].some((p) => p.name.trim().toLowerCase() === wanted)) return Promise.resolve('stale');
+      if (this.registerClash(null, change.after)) return Promise.resolve('conflict');
       const row: RegisterPerson = {
         id: randomUUID(),
         name: change.after.name,
         telegramId: null,
         telegramUsername: change.after.telegramUsername == null ? null : normalizeUsername(change.after.telegramUsername),
         email: change.after.email == null ? null : normalizeEmail(change.after.email),
+        linearId: null,
         country: change.after.country ?? null,
         team: change.after.team ?? null,
         role: change.after.role ?? null,
@@ -726,6 +741,7 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     for (const key of Object.keys(change.before) as (keyof RegisterFields)[]) {
       if (row[key] !== change.before[key]) return Promise.resolve('stale');
     }
+    if (this.registerClash(change.personId, change.after)) return Promise.resolve('conflict');
     const after = change.after;
     if (after.name !== undefined) row.name = after.name;
     if (after.telegramUsername !== undefined) row.telegramUsername = after.telegramUsername === null ? null : normalizeUsername(after.telegramUsername);

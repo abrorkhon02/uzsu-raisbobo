@@ -369,9 +369,9 @@ describe('WorkspaceLinearClient', () => {
     ]);
 
     expect(await linear.listUsers()).toEqual([
-      { id: 'email:amina@uzsu.example', name: 'Amina', email: 'Amina@UzSU.example' },
-      { id: 'email:a@uzsu.example', name: 'Only A', email: 'a@uzsu.example' },
-      { id: 'email:bek@uzsu.example', name: 'Bek', email: 'bek@uzsu.example' },
+      { id: 'A:it-amina', name: 'Amina', email: 'Amina@UzSU.example' },
+      { id: 'A:a-x', name: 'Only A', email: 'a@uzsu.example' },
+      { id: 'B:ops-bek', name: 'Bek', email: 'bek@uzsu.example' },
     ]);
 
     b.failNext = new LinearError('down', 'NETWORK');

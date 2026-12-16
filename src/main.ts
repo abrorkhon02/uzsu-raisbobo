@@ -219,7 +219,7 @@ async function main(): Promise<void> {
     knowledgeIndex.load(await store.listKnowledgePages());
   }
   // The people register starts from config/people.json; a failure here must not keep the bot from starting.
-  await seedRegisterFromPeople(store, people, systemClock()).catch((error: unknown) => logError(logger, error, 'people_seed_failed'));
+  await seedRegisterFromPeople(store, people, systemClock(), logger).catch((error: unknown) => logError(logger, error, 'people_seed_failed'));
   // Nothing runs yet, so every action still marked running was cut off by the last stop.
   await app.recover();
   await app.bot.init();

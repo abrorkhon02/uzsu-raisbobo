@@ -7,6 +7,7 @@ CREATE TABLE "register_people" (
     "telegram_id" BIGINT,
     "telegram_username" VARCHAR(33),
     "email" VARCHAR(254),
+    "linear_id" VARCHAR(64),
     "country" VARCHAR(8),
     "team" VARCHAR(64),
     "role" VARCHAR(64),
@@ -23,3 +24,4 @@ CREATE TABLE "register_people" (
 CREATE UNIQUE INDEX "register_people_telegram_id_key" ON "register_people"("telegram_id");
 CREATE UNIQUE INDEX "register_people_telegram_username_key" ON "register_people"("telegram_username");
 CREATE UNIQUE INDEX "register_people_email_key" ON "register_people"("email");
+CREATE UNIQUE INDEX "register_people_linear_id_key" ON "register_people"("linear_id");

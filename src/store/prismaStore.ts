@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { Prisma, type PrismaClient } from '@prisma/client';
 import type { MailWatchState } from '../mail/types';
 import { PrismaReminderStore } from '../reminders/prismaReminderStore';
-import { normalizeEmail, normalizeUsername } from '../register/fields';
+import { isValidName, normalizeEmail, normalizeUsername } from '../register/fields';
 import { isUniqueViolation } from './uniqueViolation';
 import type {
   ActionLogEntry,
@@ -74,6 +74,7 @@ function toRegisterPerson(row: RegisterRow): RegisterPerson {
     telegramId: row.telegramId === null ? null : Number(row.telegramId),
     telegramUsername: row.telegramUsername,
     email: row.email,
+    linearId: row.linearId,
     country: row.country as RegisterCountry | null,
     team: row.team,
     role: row.role,
@@ -95,6 +96,9 @@ function registerData(fields: Partial<RegisterFields>): Partial<RegisterFields> 
     ...(fields.role === undefined ? {} : { role: fields.role }),
   };
 }
+
+/** The transaction-level advisory lock that serializes every insert into the register (seeding and add cards). */
+const REGISTER_LOCK_KEY = 7_204_116_001;
 
 /** Thrown inside the apply transaction to roll it back with a named outcome. */
 class RegisterRollback extends Error {
@@ -729,9 +733,13 @@ export class PrismaStore extends PrismaReminderStore implements Store {
     return row ? toRegisterPerson(row) : null;
   }
 
-  async findRegisterPersonByContact(contact: { telegramId?: number; email?: string; telegramUsername?: string }): Promise<RegisterPerson | null> {
+  async findRegisterPersonByContact(contact: { telegramId?: number; linearId?: string; email?: string; telegramUsername?: string }): Promise<RegisterPerson | null> {
     if (contact.telegramId !== undefined) {
       const row = await this.prisma.registerPerson.findUnique({ where: { telegramId: BigInt(contact.telegramId) } });
+      if (row) return toRegisterPerson(row);
+    }
+    if (contact.linearId !== undefined) {
+      const row = await this.prisma.registerPerson.findUnique({ where: { linearId: contact.linearId } });
       if (row) return toRegisterPerson(row);
     }
     if (contact.email !== undefined) {
@@ -745,10 +753,16 @@ export class PrismaStore extends PrismaReminderStore implements Store {
     return null;
   }
 
-  async matchRegisterPeople(key: string): Promise<RegisterPerson[]> {
+  async matchRegisterPeople(key: string, options: { email?: boolean } = {}): Promise<RegisterPerson[]> {
     const text = key.trim();
     const rows = await this.prisma.registerPerson.findMany({
-      where: { OR: [{ name: { equals: text, mode: 'insensitive' } }, { telegramUsername: normalizeUsername(text) }, { email: normalizeEmail(text) }] },
+      where: {
+        OR: [
+          { name: { equals: text, mode: 'insensitive' } },
+          { telegramUsername: normalizeUsername(text) },
+          ...(options.email === false ? [] : [{ email: normalizeEmail(text) }]),
+        ],
+      },
       orderBy: [{ name: 'asc' }, { createdAt: 'asc' }],
       take: 10,
     });
@@ -756,21 +770,26 @@ export class PrismaStore extends PrismaReminderStore implements Store {
   }
 
   async insertRegisterPerson(person: NewRegisterPerson): Promise<RegisterPerson | null> {
+    if (!isValidName(person.name)) return null;
     try {
-      const row = await this.prisma.registerPerson.create({
-        data: {
-          id: randomUUID(),
-          name: person.name,
-          telegramId: person.telegramId == null ? null : BigInt(person.telegramId),
-          telegramUsername: person.telegramUsername == null ? null : normalizeUsername(person.telegramUsername),
-          email: person.email == null ? null : normalizeEmail(person.email),
-          country: person.country ?? null,
-          team: person.team ?? null,
-          role: person.role ?? null,
-          source: person.source,
-          createdAt: person.now,
-          updatedAt: person.now,
-        },
+      const row = await this.prisma.$transaction(async (tx) => {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(${REGISTER_LOCK_KEY})`;
+        return tx.registerPerson.create({
+          data: {
+            id: randomUUID(),
+            name: person.name,
+            telegramId: person.telegramId == null ? null : BigInt(person.telegramId),
+            telegramUsername: person.telegramUsername == null ? null : normalizeUsername(person.telegramUsername),
+            email: person.email == null ? null : normalizeEmail(person.email),
+            linearId: person.linearId ?? null,
+            country: person.country ?? null,
+            team: person.team ?? null,
+            role: person.role ?? null,
+            source: person.source,
+            createdAt: person.now,
+            updatedAt: person.now,
+          },
+        });
       });
       return toRegisterPerson(row);
     } catch (error) {
@@ -779,14 +798,17 @@ export class PrismaStore extends PrismaReminderStore implements Store {
     }
   }
 
-  async fillRegisterPerson(id: string, fill: Partial<RegisterFields> & { telegramId?: number }, now: Date): Promise<boolean> {
+  async fillRegisterPerson(id: string, fill: Partial<RegisterFields> & { telegramId?: number; linearId?: string }, now: Date): Promise<boolean> {
     return this.prisma.$transaction(async (tx) => {
+      const locked = await tx.$queryRaw<{ id: string }[]>`SELECT "id"::text AS "id" FROM "register_people" WHERE "id" = ${id}::uuid FOR UPDATE`;
+      if (locked.length === 0) return false;
       const row = await tx.registerPerson.findUnique({ where: { id } });
       if (!row) return false;
       const data: Prisma.RegisterPersonUncheckedUpdateInput = {};
       const free = async (where: Prisma.RegisterPersonWhereInput): Promise<boolean> => (await tx.registerPerson.count({ where: { ...where, NOT: { id } } })) === 0;
-      if (fill.name !== undefined && row.name.length === 0) data.name = fill.name;
+      if (fill.name !== undefined && row.name.length === 0 && isValidName(fill.name)) data.name = fill.name;
       if (fill.telegramId !== undefined && row.telegramId === null && (await free({ telegramId: BigInt(fill.telegramId) }))) data.telegramId = BigInt(fill.telegramId);
+      if (fill.linearId !== undefined && row.linearId === null && (await free({ linearId: fill.linearId }))) data.linearId = fill.linearId;
       if (fill.telegramUsername != null && row.telegramUsername === null) {
         const username = normalizeUsername(fill.telegramUsername);
         if (await free({ telegramUsername: username })) data.telegramUsername = username;
@@ -805,13 +827,24 @@ export class PrismaStore extends PrismaReminderStore implements Store {
   }
 
   async applyRegisterChange(change: RegisterChange): Promise<RegisterChangeOutcome> {
+    if (change.after.name !== undefined && !isValidName(change.after.name)) return 'conflict';
     try {
       return await this.prisma.$transaction(async (tx) => {
+        if (change.personId === null) await tx.$executeRaw`SELECT pg_advisory_xact_lock(${REGISTER_LOCK_KEY})`;
+        else {
+          const locked = await tx.$queryRaw<{ id: string }[]>`SELECT "id"::text AS "id" FROM "register_people" WHERE "id" = ${change.personId}::uuid FOR UPDATE`;
+          if (locked.length === 0) {
+            const gone = await tx.pendingAction.findFirst({ where: { id: change.actionId, state: 'running' }, select: { id: true } });
+            return gone ? 'missing' : 'not_running';
+          }
+        }
         const finished = await tx.pendingAction.updateMany({ where: { id: change.actionId, state: 'running' }, data: { state: 'done', resolvedAt: change.now } });
         if (finished.count !== 1) return 'not_running';
         if (change.personId === null) {
           const name = change.after.name;
           if (name === undefined) throw new RegisterRollback('missing');
+          const same = await tx.$queryRaw<{ id: string }[]>`SELECT "id"::text AS "id" FROM "register_people" WHERE lower(btrim("name")) = ${name.trim().toLowerCase()} LIMIT 1`;
+          if (same.length > 0) throw new RegisterRollback('stale');
           await tx.registerPerson.create({
             data: {
               id: randomUUID(),

@@ -14,6 +14,18 @@ export function normalizeUsername(username: string): string {
   return username.trim().replace(/^@/, '').toLowerCase();
 }
 
+/** A name never holds an @: an email must not pass for a display name. */
+export function isValidName(name: string): boolean {
+  return !name.includes('@');
+}
+
+const EMAIL_LIKE = /[^\s@<>]+@[^\s@<>]+/g;
+
+/** The text with every email-like string replaced, for output that may reach a group. */
+export function hideEmails(text: string): string {
+  return text.replace(EMAIL_LIKE, '[hidden]');
+}
+
 /** The stored form of one field value. */
 export function normalizeField(field: RegisterField, value: string | null): string | null {
   if (value === null) return null;
