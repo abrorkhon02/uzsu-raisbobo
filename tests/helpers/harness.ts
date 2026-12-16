@@ -73,7 +73,7 @@ export function testPrisma(): PrismaClient {
 export async function truncateAll(prisma: PrismaClient): Promise<void> {
   await prisma.$executeRawUnsafe(
     'TRUNCATE TABLE "pending_actions", "action_log", "usage_records", "member_daily_usage", "job_runs", "knowledge_pages", "mail_cursors", "application_cursors", "application_alert_deliveries", ' +
-      '"reminder_people", "sent_reminders", "issue_mutes", "seen_issues", "snoozes", "honks", "pings", "department_boards", "members", "scheduled_deletions"',
+      '"reminder_people", "sent_reminders", "issue_mutes", "seen_issues", "snoozes", "honks", "pings", "department_boards", "members", "scheduled_deletions", "chat_messages", "saved_facts"',
   );
 }
 
@@ -269,8 +269,15 @@ export async function createHarness(options: HarnessOptions = {}): Promise<Harne
       else throw error;
     }
   };
+  // Updates built without a date carry the test clock's time, as a real message carries the time it was sent.
+  const dated = (update: Update): Update => {
+    const seconds = Math.floor(now.value.getTime() / 1000);
+    if (update.message?.date === 0) return { ...update, message: { ...update.message, date: seconds } };
+    if (update.edited_message?.date === 0) return { ...update, edited_message: { ...update.edited_message, date: seconds } };
+    return update;
+  };
   const send = async (update: Update): Promise<void> => {
-    await deliver(update);
+    await deliver(dated(update));
     await app.idle();
     expect(tg.payloadErrors).toEqual([]);
   };

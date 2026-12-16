@@ -10,6 +10,10 @@ export const BOT_NAME = 'RaisBobo';
 
 export const DO_IT_BUTTON = '✅ Do it';
 export const CANCEL_BUTTON = 'Cancel';
+export const SAVE_FOR_EXECS_BUTTON = 'Leadership only';
+export const SAVE_FOR_MEMBERS_BUTTON = 'Members too';
+/** The last line of a save card while it waits: nothing is saved until one of the two save buttons is pressed. */
+export const SAVE_QUESTION = 'Confidential for leadership, or shareable with members?';
 /** First line inside the collapsed details of an answer. */
 export const DETAILS_TITLE = 'Detailed answer';
 export const OPEN_IN_ADMIN = 'Open in admin';
@@ -109,6 +113,20 @@ export const cardStatus = {
   cancelled: '✖️ Cancelled',
   expired: '⏳ Expired',
   interrupted: '⚠️ Interrupted, nothing confirmed. Check Linear before asking again.',
+} as const;
+
+/** The status line of a save card that has ended with a save, failed to save, or stopped without an outcome. */
+export const saveStatus = {
+  exec: '✅ Saved for leadership',
+  members: '✅ Saved for leadership and members',
+  failed: '⚠️ Not saved. Ask again.',
+  interrupted: '⚠️ Interrupted, save not confirmed. Check before saving again.',
+} as const;
+
+/** The status line of a forget card that has ended with a delete, or could not confirm one. */
+export const forgetStatus = {
+  done: '✅ Forgotten',
+  failed: '⚠️ Not confirmed. Ask again.',
 } as const;
 
 /** The private /help of an exec: what the assistant does and its commands (Telegram HTML). */

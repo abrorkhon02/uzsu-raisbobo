@@ -5,6 +5,7 @@ import { berlinDate, type Clock } from './clock';
 import { DEFAULT_MODEL } from './config';
 import { line, memberCappedLine } from './copy';
 import { logError, type Logger } from './logger';
+import type { ChatMemory, WindowKey } from './memory/chatMemory';
 import type { MailAccess } from './mail/access';
 import type { ModelClient } from './model/client';
 import { costMicroUsd, tokenCounts } from './model/cost';
@@ -26,9 +27,6 @@ export const RATE_LIMIT_PER_HOUR = 30;
 export const MAX_MESSAGE_CHARS = 4000;
 /** A message longer than this goes to the strong model. */
 export const ESCALATION_CHARS = 800;
-/** Messages kept per conversation, user and assistant together. */
-export const HISTORY_TURNS = 12;
-export const HISTORY_IDLE_MS = 30 * 60 * 1000;
 
 const HOUR_MS = 60 * 60 * 1000;
 const MAX_TOKENS = { default: 4096, strong: 8192 } as const;
@@ -40,68 +38,6 @@ export interface ModelChoice {
   model: string;
   effort: 'low' | 'medium';
   maxTokens: number;
-}
-
-interface Conversation {
-  turns: Anthropic.MessageParam[];
-  lastAt: number;
-}
-
-/**
- * Recent turns per (chat, topic, user), in memory only. A conversation
- * silent for 30 minutes is dropped; a restart forgets everything. Only the
- * text of each question and final answer is kept.
- */
-export class Conversations {
-  private readonly byKey = new Map<string, Conversation>();
-
-  history(key: string, now: number): Anthropic.MessageParam[] {
-    const conversation = this.byKey.get(key);
-    if (!conversation) return [];
-    if (now - conversation.lastAt > HISTORY_IDLE_MS) {
-      this.byKey.delete(key);
-      return [];
-    }
-    return [...conversation.turns];
-  }
-
-  remember(key: string, question: string, answer: string, now: number): void {
-    const turns = [...this.history(key, now), { role: 'user', content: question }, { role: 'assistant', content: answer }] as Anthropic.MessageParam[];
-    while (turns.length > HISTORY_TURNS || (turns.length > 0 && turns[0]!.role !== 'user')) turns.shift();
-    this.byKey.set(key, { turns, lastAt: now });
-  }
-
-  /**
-   * Appends a line to the most recent stored answer of a live conversation.
-   * Nothing happens when the key has no history or it has gone idle.
-   */
-  note(key: string, line: string, now: number): void {
-    const conversation = this.byKey.get(key);
-    if (!conversation) return;
-    if (now - conversation.lastAt > HISTORY_IDLE_MS) {
-      this.byKey.delete(key);
-      return;
-    }
-    const last = conversation.turns.at(-1);
-    if (!last || last.role !== 'assistant' || typeof last.content !== 'string') return;
-    conversation.turns[conversation.turns.length - 1] = { role: 'assistant', content: `${last.content}\n${line}` };
-  }
-
-  /** Drops every conversation silent for longer than the idle limit. Run by the minute sweep. */
-  evictIdle(now: number): number {
-    let evicted = 0;
-    for (const [key, conversation] of this.byKey) {
-      if (now - conversation.lastAt > HISTORY_IDLE_MS) {
-        this.byKey.delete(key);
-        evicted += 1;
-      }
-    }
-    return evicted;
-  }
-
-  get size(): number {
-    return this.byKey.size;
-  }
 }
 
 /** Model calls per user over a rolling hour, in memory. Each call of a tool loop counts. */
@@ -128,6 +64,8 @@ export interface AssistantOptions {
   model: ModelClient;
   tools: ToolRunner;
   store: Store;
+  /** The stored messages of the chat: the asker's recent exchanges are read back from here as the conversation so far. */
+  memory: ChatMemory;
   clock: Clock;
   /** Random source for the model joke of the preamble; Math.random when absent. */
   random?: () => number;
@@ -153,8 +91,6 @@ export interface AssistantOptions {
 }
 
 export interface Question {
-  /** Conversation key: chat, topic and user. */
-  key: string;
   text: string;
   /** The message started with /deep. */
   deep: boolean;
@@ -165,10 +101,8 @@ export interface Question {
   typing: () => Promise<void>;
 }
 
-/** A question of the member tier: no /deep, no person, its own history. */
+/** A question of the member tier: no /deep, no person, its own window. */
 export interface MemberQuestion {
-  /** Conversation key: chat, topic and user. The member history keeps it under the prefix `member:`. */
-  key: string;
   text: string;
   /** The labelled text of the message this one replies to or quotes. */
   replyContext?: string;
@@ -179,8 +113,6 @@ export interface MemberQuestion {
 
 /** One run of the model loop, as answer() and answerMember() set it up. */
 interface Turn {
-  /** History key, already prefixed for the member tier. */
-  key: string;
   text: string;
   /** The user-side preamble sent before the question. */
   preamble: string;
@@ -207,27 +139,11 @@ interface Turn {
  * and the manual tool loop with at most six tool rounds (two for a member).
  */
 export class Assistant {
-  private readonly conversations = new Conversations();
   private readonly limiter = new RateLimiter();
   private readonly spend: SpendLedger;
 
   constructor(private readonly options: AssistantOptions) {
     this.spend = options.spend;
-  }
-
-  /** Drops idle conversations; returns how many. */
-  evictIdle(): number {
-    return this.conversations.evictIdle(this.options.clock().getTime());
-  }
-
-  /** Records how a confirmation card ended in the history of the person who asked. */
-  noteCard(key: string, line: string): void {
-    this.conversations.note(key, line, this.options.clock().getTime());
-  }
-
-  /** Conversations held in memory. */
-  get conversationCount(): number {
-    return this.conversations.size;
   }
 
   chooseModel(text: string, deep: boolean): ModelChoice {
@@ -251,7 +167,6 @@ export class Assistant {
     const base = this.options.toolDefinitions ?? TOOLS;
     const tools = mailboxes.length === 0 ? base : [...base, ...mailTools(mailboxes.map((mailbox) => mailbox.label))];
     return this.converse({
-      key: question.key,
       text: question.text,
       ...(question.replyContext === undefined ? {} : { replyContext: question.replyContext }),
       preamble: preamble(berlinDate(this.options.clock()), asker.name, this.options.random),
@@ -293,7 +208,6 @@ export class Assistant {
       return { kind: 'fixed', text: memberCappedLine(members.dailyRequests, this.options.pick) };
     }
     return this.converse({
-      key: `member:${question.key}`,
       text: question.text,
       ...(question.replyContext === undefined ? {} : { replyContext: question.replyContext }),
       preamble: memberPreamble(today, this.options.random),
@@ -318,7 +232,11 @@ export class Assistant {
   /** The model loop shared by both tiers; the turn sets the limits, the prompt, the tools and the access rule. */
   private async converse(turn: Turn): Promise<Reply | null> {
     const { clock, logger } = this.options;
-    const history = this.conversations.history(turn.key, clock().getTime());
+    const exchanges = await this.options.memory.window(windowKey(turn.context));
+    const history: Anthropic.MessageParam[] = exchanges.flatMap((exchange) => [
+      { role: 'user' as const, content: exchange.question },
+      { role: 'assistant' as const, content: exchange.answer },
+    ]);
     const messages: Anthropic.MessageParam[] = [
       ...history,
       {
@@ -331,17 +249,9 @@ export class Assistant {
       },
     ];
 
-    // Cards posted while answering are noted in the stored answer, so a
-    // later "yes" in text is not taken as a request for a second card.
-    const proposals: string[] = [];
     const sources = new SourceCollector(this.options.labelSources === true);
-    const finish = (reply: string, fromModel: boolean): Reply => {
-      if (fromModel || proposals.length > 0) {
-        const notes = proposals.map((p) => `[card proposed: ${p}]`);
-        this.conversations.remember(turn.key, turn.text, [reply, ...notes].join('\n'), clock().getTime());
-      }
-      return fromModel ? { kind: 'model', text: reply, sources: sources.sources() } : { kind: 'fixed', text: reply };
-    };
+    const finish = (reply: string, fromModel: boolean): Reply =>
+      fromModel ? { kind: 'model', text: reply, sources: sources.sources() } : { kind: 'fixed', text: reply };
 
     let rounds = 0;
     for (;;) {
@@ -402,7 +312,7 @@ export class Assistant {
           if (calls.length > 0) {
             if (rounds >= turn.maxRounds) return finish(this.tooManySteps(turn.maxRounds), false);
             rounds += 1;
-            const results = await this.runTools(calls, turn, proposals, sources);
+            const results = await this.runTools(calls, turn, sources);
             if (results === null) {
               logger.info({ event: 'access_lost' }, 'access lost while answering');
               return null;
@@ -442,7 +352,6 @@ export class Assistant {
   private async runTools(
     calls: Anthropic.ToolUseBlock[],
     turn: Turn,
-    proposals: string[],
     sources: SourceCollector,
   ): Promise<Anthropic.ToolResultBlockParam[] | null> {
     const results: Anthropic.ToolResultBlockParam[] = [];
@@ -453,7 +362,6 @@ export class Assistant {
       }
       if (!(await turn.stillServed())) return null;
       const outcome = await this.options.tools.run(call.name, call.input, turn.context);
-      if (outcome.proposed) proposals.push(outcome.proposed);
       if (!outcome.isError) sources.note(call.name, outcome.content, call.input);
       // A tool name is model output; only names of real tools reach the log.
       const tool = isToolName(call.name) ? call.name : 'unknown_tool';
@@ -476,6 +384,17 @@ export class Assistant {
     const counts = tokenCounts(usage);
     return this.spend.record({ at, pool, telegramUserId, model, ...counts, costMicroUsd: costMicroUsd(model, counts) });
   }
+}
+
+/** Where the short-term window of a turn is read: the asker's exchanges in this chat and thread, in the tier's own key space. */
+function windowKey(context: ToolContext): WindowKey {
+  return {
+    chatId: context.placement.chatId,
+    threadId: context.placement.threadId ?? null,
+    askerId: context.tier === 'exec' ? context.asker.telegramId : context.askerId,
+    tier: context.tier,
+    messageId: context.turn?.messageId ?? 0,
+  };
 }
 
 /** 429, 5xx and connection failures: worth trying again in a minute. */

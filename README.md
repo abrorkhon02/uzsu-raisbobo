@@ -10,7 +10,7 @@ The UzSU Germany assistant in Telegram. It answers questions and manages Linear 
 - **Linear.** Read tools (`list_issues`, `get_issue`, `list_teams`, `list_people`) run at once. Write tools (`set_due_date`, `set_state`, `assign`, `add_comment`, `create_issue`) only post a confirmation card whose text is built by code from the validated input. The change runs once, when the asker presses Do it within 10 minutes.
 - **Reminders.** With `config/departments.json` it takes over the Deadline Goose: a daily deadline reminder run, new-task notices and department boards in the Superheroes topics, four buttons under each message, `/pause`, `/resume`, `/tasks`, `/board` and `/help`. Code in `src/reminders/`; the contract is the Goose takeover section of `docs/SPEC.md`.
 - **Limits.** 30 model calls per person per rolling hour (each call of a tool loop counts), two monthly spend pools per Berlin calendar month (`MONTHLY_BUDGET_USD` for execs and everything but members, default 70; `MEMBER_MONTHLY_BUDGET_USD` for members, default 50), messages up to 4000 characters. Every response's token usage and cost is stored.
-- **Privacy.** Conversations live in memory only (12 turns, dropped after 30 minutes of silence). The database holds pending actions, an action log, token usage and the daily member request counts, never message content. Logs carry event names and counts only.
+- **Privacy.** The bot keeps the text of the chat messages it receives (configured groups, and private messages only from people it serves) and of its own answers for 90 days, then a daily job deletes them. Chats listed in `memory.exclude` of `config/access.json` are never stored. Anyone can have their own message forgotten, execs can have others' in their exec groups forgotten, and edits update the stored text. The last 7 days of a person's exchanges with the bot are the conversation context, and survive a restart. Saved facts stay until deleted. The database otherwise holds pending actions, an action log, token usage and the daily member request counts. Logs carry event names and counts only, never message text.
 
 ## Development
 
@@ -30,7 +30,7 @@ npm run build
 | Path | Contents |
 |---|---|
 | `src/app.ts` | Wiring: Telegram bot, access, assistant, tools, confirmation cards |
-| `src/assistant.ts` | Budget and rate checks, model choice, the tool loop, conversation memory |
+| `src/assistant.ts` | Budget and rate checks, model choice, the tool loop, conversation window |
 | `src/tools/` | Tool definitions and validation, the tool runner, action payloads and card text |
 | `src/services/actions.ts` | Confirmation cards: propose, press, expire |
 | `src/bot/` | Group guard, message and button handlers |

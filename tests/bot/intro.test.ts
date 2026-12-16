@@ -38,6 +38,7 @@ describe('the introduction when the bot is added to a group', () => {
     expect(messages[0]).toContain('• Show Linear tasks and deadlines, for you, a person or a team. Example: "What is due this week for me?"');
     expect(messages[0]).toContain('<b>How it works</b>');
     expect(messages[0]).not.toContain('mailboxes');
+    expect(messages[0]).toContain('• Save a decision or fact from a chat to my knowledge base, on a card. Example: "Save that the spring event is on 20 March."');
     expect(h.tg.callsOf('leaveChat')).toHaveLength(0);
     expect(h.tg.payloadErrors).toEqual([]);
   });
@@ -51,6 +52,9 @@ describe('the introduction when the bot is added to a group', () => {
     expect(messages[0]!.startsWith(`${intro.memberLead}\n\n${intro.howToAsk}\n\n<blockquote expandable>`)).toBe(true);
     expect(messages[0]).toContain('• Answer questions about UzSU. Example: "What is UzSU?"');
     expect(messages[0]).not.toContain('Show Linear tasks');
+    expect(messages[0]).toContain('• Recall what was said in chats you are in, up to 90 days back. Example: "What did we decide on the venue?"');
+    expect(messages[0]).toContain('• Forget a message of yours, the one you reply to. Example: "Forget this."');
+    expect(messages[0]).not.toContain('Save a decision or fact');
   });
 
   it('drops the Notion claim from the exec lead without Notion and keeps it with Notion', async () => {

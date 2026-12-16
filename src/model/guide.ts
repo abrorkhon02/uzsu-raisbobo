@@ -27,6 +27,9 @@ export const GUIDE_LINES: Record<ToolName, GuideLine> = {
   get_knowledge_page: { ability: 'Open a knowledge page and answer from it', example: 'What does the onboarding page say?' },
   search_mail: { ability: 'Search the UzSU mailboxes you may read, in a private chat only', example: 'Find the latest mail from the university about the room booking.' },
   get_mail: { ability: 'Read one mail in full, in a private chat only', example: 'Open that mail and tell me what they ask for.' },
+  search_chat_memory: { ability: 'Recall what was said in chats you are in, up to 90 days back', example: 'What did we decide on the venue?' },
+  forget_message: { ability: 'Forget a message of yours, the one you reply to', example: 'Forget this.' },
+  save_to_knowledge: { ability: 'Save a decision or fact from a chat to my knowledge base, on a card', example: 'Save that the spring event is on 20 March.' },
 };
 
 export interface GuideConfig {
@@ -42,9 +45,13 @@ export function offeredToolNames(tier: 'exec' | 'member', config: GuideConfig): 
   return tools.map((tool) => tool.name);
 }
 
+/** search_knowledge without Notion: it searches only the facts saved from chats. */
+const SAVED_FACTS_LINE: GuideLine = { ability: 'Search the facts saved from chats', example: 'What did we save about the spring event?' };
+
 /** The guide lines of a tier, one per offered tool; a tool with no line throws. */
 export function guideLines(tier: 'exec' | 'member', config: GuideConfig): GuideLine[] {
   return offeredToolNames(tier, config).map((name) => {
+    if (name === 'search_knowledge' && !config.notion) return SAVED_FACTS_LINE;
     const entry = (GUIDE_LINES as Record<string, GuideLine | undefined>)[name];
     if (entry === undefined) throw new Error(`The RaisBobo guide has no line for the tool ${name}`);
     return entry;
@@ -63,10 +70,12 @@ const render = (lines: readonly GuideLine[]): string => lines.map((line) => `- $
 
 const HOW_EXEC = `- Changes are never made by me alone: a request to change Linear posts a card, and the change happens only when you press "Do it" on it. Replying "yes" in text does not count.
 - The pages I read for an answer are shown under it as sources.
+- The chats I am in are kept for 90 days, then deleted.
 - Limits: I cannot send email, post to other chats or reach any address, and I answer only in the chat I was asked in.`;
 
 const HOW_MEMBER = `- The pages I read are shown under the answer as sources.
-- Limits: no access to Linear, mail or the brief, I change nothing, and I answer only in the chat I was asked in.`;
+- The chats I am in are kept for 90 days, then deleted.
+- Limits: no access to Linear, mail or the brief, the only change I can make is to forget a message of yours, and I answer only in the chat I was asked in.`;
 
 /** The guide text for the system prompt of a tier. */
 export function guideText(tier: 'exec' | 'member', config: GuideConfig): string {

@@ -11,8 +11,8 @@ type SendApi = Pick<Api, 'sendMessage'>;
 
 /** What a part's sender is told, and may ask. */
 export interface SendHooks {
-  /** Called with the id of every message that went out. */
-  onSent?: (messageId: number) => void;
+  /** Called with the id of every message that went out and the plain text it shows. */
+  onSent?: (messageId: number, text: string) => void;
   /** Checked before each further plain chunk; false stops the part. */
   allowed?: () => Promise<boolean>;
 }
@@ -36,7 +36,7 @@ export async function sendHtmlPart(
 ): Promise<number> {
   try {
     const sent = await api.sendMessage(chatId, html, { ...options, parse_mode: 'HTML', link_preview_options: { is_disabled: true } });
-    hooks.onSent?.(sent.message_id);
+    hooks.onSent?.(sent.message_id, plain);
     return sent.message_id;
   } catch (error) {
     if (!rejectedHtml(error)) throw error;
@@ -57,7 +57,7 @@ export async function sendHtmlPart(
       link_preview_options: { is_disabled: true },
     });
     lastId = sent.message_id;
-    hooks.onSent?.(lastId);
+    hooks.onSent?.(lastId, piece);
   }
   return lastId;
 }
@@ -65,7 +65,7 @@ export async function sendHtmlPart(
 /**
  * Edits a message to HTML; when Telegram refuses the markup, the same edit goes
  * out once as plain text and `answer_html_rejected` is logged. The keyboard is
- * dropped, as with any edit that names none.
+ * dropped, as with any edit that names none. Returns the plain text the edit shows.
  */
 export async function editHtmlMessage(
   api: Pick<Api, 'editMessageText'>,
@@ -74,13 +74,16 @@ export async function editHtmlMessage(
   messageId: number,
   html: string,
   plain: string = htmlToPlain(html),
-): Promise<void> {
+): Promise<string> {
   try {
     await api.editMessageText(chatId, messageId, html, { parse_mode: 'HTML', link_preview_options: { is_disabled: true } });
+    return plain;
   } catch (error) {
     if (!rejectedHtml(error)) throw error;
     logger.warn({ event: 'answer_html_rejected' }, 'telegram rejected the answer markup, sent as plain text');
-    await api.editMessageText(chatId, messageId, truncate(plain, TELEGRAM_MAX_TEXT), { link_preview_options: { is_disabled: true } });
+    const shown = truncate(plain, TELEGRAM_MAX_TEXT);
+    await api.editMessageText(chatId, messageId, shown, { link_preview_options: { is_disabled: true } });
+    return shown;
   }
 }
 
@@ -93,8 +96,8 @@ export interface DeliverOptions {
   tier: AnswerTier;
   /** For member answers: whether a Notion page may still be read by members; sources it refuses are dropped. */
   memberVisible?: (pageId: string) => boolean;
-  /** Called with the id of every message sent, every plain chunk included. */
-  sent?: (messageId: number) => void;
+  /** Called with the id and the plain text of every message sent, every plain chunk included. */
+  sent?: (messageId: number, text: string) => void;
 }
 
 /**
@@ -121,7 +124,7 @@ export async function deliverAnswer(options: DeliverOptions, text: string, sourc
   const send = async (html: string, plain?: string): Promise<boolean> => {
     if (!(await allowed())) return false;
     await sendHtmlPart(api, logger, placement.chatId, html, placementOptions(first ? placement : { ...placement, replyTo: undefined }), plain, {
-      onSent: (id) => options.sent?.(id),
+      onSent: (id, shown) => options.sent?.(id, shown),
       allowed,
     });
     first = false;

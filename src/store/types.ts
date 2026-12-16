@@ -41,7 +41,7 @@ export interface ApplicationScanResult {
   firstDelivered: string[];
 }
 
-export type PendingKind = 'set_due_date' | 'set_state' | 'assign' | 'add_comment' | 'create_issue' | 'update_issue';
+export type PendingKind = 'set_due_date' | 'set_state' | 'assign' | 'add_comment' | 'create_issue' | 'update_issue' | 'save_fact' | 'forget_message';
 
 /**
  * pending -> running -> done | failed | cancelled (the asker lost access) |
@@ -153,6 +153,123 @@ export interface DueDeletion {
   userId: number | null;
   /** Set on a message that may still become the thanks line: no thanks edit is sent at or after it. Never moved. */
   thanksUntil: Date | null;
+}
+
+/**
+ * One stored chat message: a text or caption RaisBobo received, or one of
+ * its own answers, kept word for word until the 90-day purge.
+ */
+export interface ChatMessageRecord {
+  chatId: number;
+  /** The forum topic, when the message was in one. */
+  threadId: number | null;
+  messageId: number;
+  /** The Telegram user who sent it; null for a message sent on behalf of a chat. */
+  senderId: number | null;
+  senderName: string;
+  chatTitle: string | null;
+  date: Date;
+  text: string;
+  /** How many times the stored text was edited; set by reads, ignored by writes (a new row starts at 0). */
+  revision?: number;
+  /** Only on the bot's own answers, and only when written: which exchange the row belongs to. Reads leave it out. */
+  answer?: ChatAnswerOf;
+  /** Set by `getChatMessage` on the bot's own answers: the tier the answer was stored under. Writes ignore it. */
+  answerTier?: 'exec' | 'member';
+}
+
+/** The exchange one of the bot's own rows belongs to: the question it answered and who asked it. */
+export interface ChatAnswerOf {
+  /** The id of the asker's message the bot answered, in the same chat. */
+  replyTo: number;
+  askerId: number;
+  /** The key space of the exchange: an exec's conversation and a member's are kept apart. */
+  tier: 'exec' | 'member';
+  /** A confirmation card, not an answer text. */
+  card: boolean;
+}
+
+/** One exchange row the short-term window reads: one of the bot's rows with the question it answered. */
+export interface ChatWindowRow {
+  questionId: number;
+  question: string;
+  answerId: number;
+  answer: string;
+  card: boolean;
+}
+
+/** The exchanges of one asker in one chat and thread since a date, newest bot rows first, up to `limit` rows. */
+export interface ChatWindowQuery {
+  chatId: number;
+  threadId: number | null;
+  askerId: number;
+  tier: 'exec' | 'member';
+  since: Date;
+  /** The message being answered right now; its own exchange is left out. */
+  excludeMessageId: number | null;
+  limit: number;
+  /** False leaves out the bot's rows stored under the exec tier, for anyone who is not an exec right now. */
+  includeExecRows: boolean;
+}
+
+/** How several search terms combine: every term, or any of them. */
+export type TextMatch = 'all' | 'any';
+
+/** A chat memory search. Only messages of `chatIds` dated at or after `since` qualify. */
+export interface ChatMessageQuery {
+  chatIds: readonly number[];
+  /** Lowercase letter and digit tokens, each matched as a word prefix; empty matches every text. */
+  terms: readonly string[];
+  match: TextMatch;
+  since: Date;
+  until?: Date;
+  limit: number;
+  /** False leaves out the bot's rows stored under the exec tier, for anyone who is not an exec right now. */
+  includeExecRows: boolean;
+}
+
+/** Who reads a saved fact: execs only, or members too. */
+export type SavedFactVisibility = 'exec' | 'members';
+
+/** A decision or fact an exec saved from a conversation into RaisBobo's own knowledge base. */
+export interface SavedFact {
+  id: string;
+  text: string;
+  /** The Telegram id of the exec who pressed save. */
+  savedBy: number;
+  sourceChatId: number;
+  sourceMessageId: number | null;
+  sourceChatTitle: string | null;
+  /** When the source message was sent. */
+  sourceDate: Date;
+  savedAt: Date;
+  visibility: SavedFactVisibility;
+}
+
+export type NewSavedFact = Omit<SavedFact, 'id'>;
+
+/**
+ * The save of a confirmed save card: its fact, saved only while the card is
+ * still running and its source message is still stored with the revision the
+ * card showed, sent at or after `sourceSince`.
+ */
+export interface ActionFactSave {
+  actionId: string;
+  fact: NewSavedFact & { sourceMessageId: number };
+  sourceRevision: number;
+  sourceSince: Date;
+  now: Date;
+}
+
+/** saved: the fact is in and the card done; source_gone: nothing saved, the card cancelled; not_running: nothing changed. */
+export type ActionFactOutcome = 'saved' | 'source_gone' | 'not_running';
+
+/** A saved fact search; `membersOnly` returns only facts members may read. */
+export interface SavedFactQuery {
+  terms: readonly string[];
+  match: TextMatch;
+  membersOnly: boolean;
+  limit: number;
 }
 
 /**
@@ -293,4 +410,39 @@ export interface Store extends ReminderStore {
   findDeletion(messageId: number): Promise<DueDeletion | null>;
   dueDeletions(now: Date): Promise<DueDeletion[]>;
   removeDeletion(messageId: number): Promise<void>;
+  /** Stores a new chat message; a message already stored (same chat and message id) is left as it is. True when inserted. */
+  recordChatMessage(message: ChatMessageRecord): Promise<boolean>;
+  /**
+   * Replaces the text of a stored message after a Telegram edit. Never
+   * inserts, so an edit cannot bring back a forgotten or purged message.
+   * Every edit adds one to the row's revision. True when a row changed.
+   */
+  editChatMessage(chatId: number, messageId: number, text: string): Promise<boolean>;
+  /** The stored message, with `answerTier` when it is one of the bot's own answers. */
+  getChatMessage(chatId: number, messageId: number): Promise<ChatMessageRecord | null>;
+  /** True when a row was deleted. */
+  deleteChatMessage(chatId: number, messageId: number): Promise<boolean>;
+  /**
+   * Messages of the query's chats dated within its range whose text matches its terms, newest first; without
+   * `includeExecRows`, none of the bot's rows stored under the exec tier.
+   */
+  searchChatMessages(query: ChatMessageQuery): Promise<ChatMessageRecord[]>;
+  /**
+   * The bot's rows answering the asker's questions in the chat and thread, newest first, each with the question's
+   * text. A row whose question is gone (forgotten, purged, not the asker's) is left out, so forgetting a question
+   * drops its whole exchange. Without `includeExecRows`, none of the bot's rows stored under the exec tier.
+   */
+  chatWindow(query: ChatWindowQuery): Promise<ChatWindowRow[]>;
+  /** Deletes every message dated before `before`; returns the count. */
+  purgeChatMessages(before: Date): Promise<number>;
+  saveFact(fact: NewSavedFact): Promise<SavedFact>;
+  /**
+   * In one transaction: the card's action running -> done, then the fact,
+   * inserted only while its source message is stored with the card's
+   * revision; without the source the action ends cancelled instead and
+   * nothing is saved. A card's action saves at most one fact.
+   */
+  saveFactForAction(save: ActionFactSave): Promise<ActionFactOutcome>;
+  /** Saved facts whose text matches the query's terms, newest source first. */
+  searchSavedFacts(query: SavedFactQuery): Promise<SavedFact[]>;
 }

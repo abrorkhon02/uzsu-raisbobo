@@ -10,13 +10,16 @@ import { assistantHelp, line } from '../copy';
 import { deliverAnswer, sendHtmlPart } from '../format/deliver';
 import { splitHtml } from '../format/split';
 import { logError, type Logger } from '../logger';
+import type { ChatMemory } from '../memory/chatMemory';
 import type { People, Person } from '../people';
 import { placementOptions, type Placement } from '../services/actions';
 import type { Store } from '../store/types';
 import { splitMessage, truncate, type Pick } from '../text';
+import type { TurnFacts } from '../tools/runner';
 import type { KeyedLock } from '../keyedLock';
 import type { GroupAnswers } from './answers';
 import type { BotContext } from './context';
+import { messageRecorded } from './recorder';
 
 export interface MessageHandlerOptions {
   access: Access;
@@ -37,6 +40,8 @@ export interface MessageHandlerOptions {
   clock: Clock;
   /** Records every answer sent in a group, so the door can tell a reply to an answer from a reply to its own messages. */
   answers?: GroupAnswers;
+  /** Stores every answer the bot sends, so the asker's short-term window can be read back from it. */
+  memory: ChatMemory;
   /** Whether members may still read a Notion page; absent without the knowledge base. */
   memberVisible?: (pageId: string) => boolean;
 }
@@ -153,13 +158,18 @@ export function messageComposer(options: MessageHandlerOptions): Composer<BotCon
     };
     const key = `${placement.chatId}:${placement.threadId ?? 0}:${message.from.id}`;
     const chat = { id: message.chat.id, type: message.chat.type };
-    const turn: Turn = { ctx, options, placement, key, text, isPrivate, chat, replyContext: replyContext(message, ctx.me) };
-    if (tier.kind === 'exec' && (isPrivate || group?.kind === 'exec')) {
+    const execChat = isPrivate || group?.kind === 'exec';
+    const asker = { id: message.from.id, tier: tier.kind === 'exec' && execChat ? ('exec' as const) : ('member' as const) };
+    // The turn ends only once its own question, every answer and every card it posted are stored.
+    const stored = [messageRecorded(ctx)];
+    const facts = { ...turnFacts(message), stored };
+    const turn: Turn = { ctx, options, placement, key, text, isPrivate, chat, asker, replyContext: replyContext(message, ctx.me), facts, stored };
+    if (tier.kind === 'exec' && execChat) {
       const person = tier.person;
-      options.background(() => options.lock.run(key, () => handle(turn, person)));
+      options.background(() => options.lock.run(key, () => withStoredAnswers(turn, () => handle(turn, person))));
     } else {
       const askerId = message.from.id;
-      options.background(() => options.lock.run(key, () => handleMember(turn, askerId)));
+      options.background(() => options.lock.run(key, () => withStoredAnswers(turn, () => handleMember(turn, askerId))));
     }
   });
   return composer;
@@ -174,11 +184,73 @@ interface Turn {
   text: string;
   isPrivate: boolean;
   chat: { id: number; type: string };
+  /** Who asked and in which tier: the key space the answer is stored under. */
+  asker: { id: number; tier: 'exec' | 'member' };
   replyContext: string | null;
+  facts: TurnFacts;
+  /** The turn's question, answers and cards being stored; the turn ends only when they are done, so the next turn's window holds them. */
+  stored: Promise<void>[];
 }
 
-/** Sends a reply in parts, checking access again before every part; null sends nothing. */
-function sender(turn: Turn, allowed: () => Promise<boolean>): (reply: string | null) => Promise<void> {
+/** Longest a turn holds the conversation lock waiting for its writes; a stalled store must not block the next message. */
+export const STORED_WAIT_MS = 5000;
+
+/** Runs a turn, then waits until its question and everything it sent are stored (at most STORED_WAIT_MS), still inside the conversation lock. */
+async function withStoredAnswers(turn: Turn, work: () => Promise<void>): Promise<void> {
+  try {
+    await work();
+  } finally {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const cap = new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, STORED_WAIT_MS);
+      timer.unref?.();
+    });
+    await Promise.race([Promise.all(turn.stored), cap]);
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * The message being answered as the memory tools see it: its id, date and
+ * chat title, and the message it replies to in the same chat. A topic's
+ * opening message is not a reply.
+ */
+export function turnFacts(message: Message): TurnFacts {
+  const reply = message.reply_to_message;
+  const title = 'title' in message.chat && typeof message.chat.title === 'string' ? message.chat.title : null;
+  return {
+    messageId: message.message_id,
+    date: new Date(message.date * 1000),
+    chatTitle: title,
+    ...(reply !== undefined && reply.forum_topic_created === undefined ? { replyTo: { messageId: reply.message_id, date: new Date(reply.date * 1000) } } : {}),
+  };
+}
+
+/**
+ * Stores a sent answer with the exchange it belongs to. The store runs beside
+ * the reply, so a slow database never holds the next part; the turn waits for
+ * it before it ends. Never throws.
+ */
+function recordAnswer(turn: Turn, messageId: number, text: string): void {
+  const { options, placement, asker, facts } = turn;
+  turn.stored.push(
+    options.memory
+      .recordAnswer({
+        chatId: placement.chatId,
+        threadId: placement.threadId ?? null,
+        messageId,
+        chatTitle: facts.chatTitle,
+        text,
+        replyTo: facts.messageId,
+        askerId: asker.id,
+        tier: asker.tier,
+      })
+      .catch((error: unknown) => logError(options.logger, error, 'memory_record_failed')),
+  );
+}
+
+/** Sends a reply in parts, checking access again before every part; null sends nothing. A canned line is sent with `record` false and is not stored. */
+function sender(turn: Turn, allowed: () => Promise<boolean>, record = true): (reply: string | null) => Promise<void> {
   const { ctx, placement } = turn;
   return async (reply) => {
     if (reply === null) return;
@@ -190,6 +262,7 @@ function sender(turn: Turn, allowed: () => Promise<boolean>): (reply: string | n
         link_preview_options: { is_disabled: true },
       });
       if (!turn.isPrivate) turn.options.answers?.add(placement.chatId, sent.message_id);
+      if (record) recordAnswer(turn, sent.message_id, part);
     }
   };
 }
@@ -221,8 +294,9 @@ function replySender(turn: Turn, allowed: () => Promise<boolean>, tier: 'exec' |
         allowed,
         tier,
         ...(options.memberVisible ? { memberVisible: options.memberVisible } : {}),
-        sent: (messageId) => {
+        sent: (messageId, shown) => {
           if (!turn.isPrivate) options.answers?.add(placement.chatId, messageId);
+          recordAnswer(turn, messageId, shown);
         },
       },
       reply.text,
@@ -241,14 +315,12 @@ function typing(turn: Turn): () => Promise<void> {
 }
 
 async function handle(turn: Turn, person: Person): Promise<void> {
-  const { ctx, options, placement, key, text, isPrivate, chat } = turn;
+  const { ctx, options, placement, text, isPrivate, chat } = turn;
   // The person is checked again after waiting for the lock and before every
   // message, so access lost meanwhile ends the answer silently.
   const allowed = async (): Promise<boolean> => (await options.access.allowedPerson(person.telegramId)) !== null;
   if (!(await allowed())) return;
   const { command, rest } = splitCommand(text);
-  const send = sender(turn, allowed);
-
   const sendHtml = htmlSender(turn, allowed);
   if (command === 'start' && isPrivate) return sendHtml(line('start', options.pick));
   if (command === 'help' && isPrivate) return sendHtml(assistantHelp(options.briefRecipients.includes(person.telegramId)));
@@ -274,14 +346,14 @@ async function handle(turn: Turn, person: Person): Promise<void> {
   }
   const deep = command === 'deep';
   const question = deep ? rest : text;
-  if (question.length === 0) return send(line('emptyMention', options.pick));
+  // An empty /deep asks nothing, so its canned reply is not kept; an empty mention's is.
+  if (question.length === 0) return sender(turn, allowed, !deep)(line('emptyMention', options.pick));
 
   const answer = await options.assistant.answer({
-    key,
     text: question,
     deep,
     ...(turn.replyContext === null ? {} : { replyContext: turn.replyContext }),
-    context: { tier: 'exec', asker: person, placement, chat },
+    context: { tier: 'exec', asker: person, placement, chat, turn: turn.facts },
     typing: typing(turn),
   });
   await replySender(turn, allowed, 'exec')(answer);
@@ -293,21 +365,20 @@ async function handle(turn: Turn, person: Person): Promise<void> {
  * ordinary question. The tier is checked again before every message.
  */
 async function handleMember(turn: Turn, askerId: number): Promise<void> {
-  const { options, placement, key, text, isPrivate, chat } = turn;
+  const { options, placement, text, isPrivate, chat } = turn;
   const allowed = async (): Promise<boolean> => (await options.access.tier(askerId)).kind !== 'none';
   if (!(await allowed())) return;
   const { command, rest } = splitCommand(text);
-  const send = sender(turn, allowed);
 
   if (command === 'start' && isPrivate) return htmlSender(turn, allowed)(line('memberStart', options.pick));
-  const question = command === 'deep' ? rest : text;
-  if (question.length === 0) return send(line('emptyMention', options.pick));
+  const deep = command === 'deep';
+  const question = deep ? rest : text;
+  if (question.length === 0) return sender(turn, allowed, !deep)(line('emptyMention', options.pick));
 
   const answer = await options.assistant.answerMember({
-    key,
     text: question,
     ...(turn.replyContext === null ? {} : { replyContext: turn.replyContext }),
-    context: { tier: 'member', askerId, placement, chat },
+    context: { tier: 'member', askerId, placement, chat, turn: turn.facts },
     typing: typing(turn),
   });
   await replySender(turn, allowed, 'member')(answer);

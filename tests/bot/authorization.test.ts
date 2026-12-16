@@ -1,4 +1,4 @@
-import { afterAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { toast } from '../../src/copy';
 import { parseCallbackData } from '../../src/services/actions';
 import { createHarness, MINUTE, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
@@ -35,6 +35,7 @@ describe('access is checked again at every step of an answer', () => {
 
     await h.deliver(privateText(TG.amina, 'first'));
     await h.deliver(privateText(TG.amina, 'second'));
+    await vi.waitFor(() => expect(h.model.requests).toHaveLength(1));
     // Both passed the entry check; access is lost while the first is being answered.
     h.revoke(TG.amina);
     release();

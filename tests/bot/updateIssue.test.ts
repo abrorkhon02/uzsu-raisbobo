@@ -50,13 +50,13 @@ describe('update_issue', () => {
     expect(h.linear.mutations.map((m) => m.args)).toEqual([['issue-OPS-12', { stateId: 'ops-progress', dueDate: null, assigneeId: null }]]);
   });
 
-  it('notes every changed field in the history', async () => {
+  it('shows the card with every changed field and its outcome in the history', async () => {
     const cards = await proposeBoth();
     await h.press(TG.amina, cards[0]!, '✅ Do it');
 
     expect(await nextHistory()).toEqual([
       'move OPS-12 to in progress and set the due date to the 30th',
-      'Card is waiting.\n[card proposed: update_issue OPS-12 (state, due_date)]\n[card done: update_issue OPS-12 (state, due_date)]',
+      expect.stringMatching(/^\[card\] Move to In Progress\nMove due date to 30 Nov\n\n[\s\S]*✅ Done[\s\S]*\nCard is waiting\.$/),
     ]);
   });
 

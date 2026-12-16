@@ -1,13 +1,21 @@
 import { randomUUID } from 'node:crypto';
 import { MemoryReminderStore } from './memoryReminderStore';
+import { tokenize } from '../../src/knowledge/index';
 import type { MailWatchState } from '../../src/mail/types';
 import type {
+  ActionFactOutcome,
+  ActionFactSave,
   ActionLogEntry,
   ApplicationCursor,
   ApplicationCursorPosition,
   ApplicationDelivery,
   ApplicationDeliveryStatus,
   ApplicationScanResult,
+  ChatMessageQuery,
+  ChatAnswerOf,
+  ChatMessageRecord,
+  ChatWindowQuery,
+  ChatWindowRow,
   DueDeletion,
   JobRunStatus,
   KnowledgePage,
@@ -17,7 +25,10 @@ import type {
   NewApplicationDelivery,
   NewMemberJoin,
   NewPendingAction,
+  NewSavedFact,
   PendingAction,
+  SavedFact,
+  SavedFactQuery,
   Store,
   SpendPool,
   UsageEntry,
@@ -463,4 +474,130 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     this.deletions.delete(messageId);
     return Promise.resolve();
   }
+
+  /** Stored chat messages by "<chatId>:<messageId>". */
+  readonly chatMessages = new Map<string, ChatMessageRecord>();
+  /** The exchange columns of the bot's own rows, by the same key; reads of a row leave them out. */
+  readonly chatAnswers = new Map<string, ChatAnswerOf>();
+  readonly savedFacts: SavedFact[] = [];
+  /** The action id of each fact a card saved, by fact id; unique like saved_facts.action_id. */
+  readonly factActions = new Map<string, string>();
+
+  recordChatMessage(message: ChatMessageRecord): Promise<boolean> {
+    const key = `${message.chatId}:${message.messageId}`;
+    if (this.chatMessages.has(key)) return Promise.resolve(false);
+    const { answer, ...row } = message;
+    this.chatMessages.set(key, { ...row, revision: 0 });
+    if (answer) this.chatAnswers.set(key, { ...answer });
+    return Promise.resolve(true);
+  }
+
+  editChatMessage(chatId: number, messageId: number, text: string): Promise<boolean> {
+    const row = this.chatMessages.get(`${chatId}:${messageId}`);
+    if (!row) return Promise.resolve(false);
+    row.text = text;
+    row.revision = (row.revision ?? 0) + 1;
+    return Promise.resolve(true);
+  }
+
+  getChatMessage(chatId: number, messageId: number): Promise<ChatMessageRecord | null> {
+    const key = `${chatId}:${messageId}`;
+    const row = this.chatMessages.get(key);
+    const tier = this.chatAnswers.get(key)?.tier;
+    return Promise.resolve(row ? { ...row, ...(tier === undefined ? {} : { answerTier: tier }) } : null);
+  }
+
+  deleteChatMessage(chatId: number, messageId: number): Promise<boolean> {
+    this.chatAnswers.delete(`${chatId}:${messageId}`);
+    return Promise.resolve(this.chatMessages.delete(`${chatId}:${messageId}`));
+  }
+
+  chatWindow(query: ChatWindowQuery): Promise<ChatWindowRow[]> {
+    const rows: { sentAt: number; row: ChatWindowRow }[] = [];
+    for (const [key, answer] of this.chatAnswers) {
+      const bot = this.chatMessages.get(key);
+      if (!bot || bot.chatId !== query.chatId || answer.askerId !== query.askerId || answer.tier !== query.tier) continue;
+      if (!query.includeExecRows && answer.tier === 'exec') continue;
+      if (bot.threadId !== query.threadId || bot.date < query.since || answer.replyTo === query.excludeMessageId) continue;
+      const question = this.chatMessages.get(`${query.chatId}:${answer.replyTo}`);
+      if (!question || question.senderId !== query.askerId || question.threadId !== bot.threadId || question.date < query.since) continue;
+      rows.push({
+        sentAt: bot.date.getTime(),
+        row: { questionId: question.messageId, question: question.text, answerId: bot.messageId, answer: bot.text, card: answer.card },
+      });
+    }
+    return Promise.resolve(
+      rows
+        .sort((a, b) => b.sentAt - a.sentAt || b.row.answerId - a.row.answerId)
+        .slice(0, Math.max(0, query.limit))
+        .map((entry) => entry.row),
+    );
+  }
+
+  searchChatMessages(query: ChatMessageQuery): Promise<ChatMessageRecord[]> {
+    const chats = new Set(query.chatIds);
+    const found = [...this.chatMessages.values()]
+      .filter((m) => chats.has(m.chatId) && m.date >= query.since && (query.until === undefined || m.date <= query.until))
+      .filter((m) => query.includeExecRows || this.chatAnswers.get(`${m.chatId}:${m.messageId}`)?.tier !== 'exec')
+      .filter((m) => textMatches(m.text, query.terms, query.match))
+      .sort((a, b) => b.date.getTime() - a.date.getTime() || b.messageId - a.messageId)
+      .slice(0, Math.max(0, query.limit))
+      .map((m) => ({ ...m }));
+    return Promise.resolve(found);
+  }
+
+  purgeChatMessages(before: Date): Promise<number> {
+    let purged = 0;
+    for (const [key, message] of this.chatMessages) {
+      if (message.date < before) {
+        this.chatMessages.delete(key);
+        this.chatAnswers.delete(key);
+        purged += 1;
+      }
+    }
+    return Promise.resolve(purged);
+  }
+
+  saveFact(fact: NewSavedFact): Promise<SavedFact> {
+    const saved = { id: randomUUID(), ...fact };
+    this.savedFacts.push(saved);
+    return Promise.resolve({ ...saved });
+  }
+
+  /** Checks everything before changing anything, so a refused save leaves the store as it was, like a rollback. */
+  saveFactForAction(save: ActionFactSave): Promise<ActionFactOutcome> {
+    const action = this.pending.get(save.actionId);
+    if (!action || action.state !== 'running') return Promise.resolve('not_running');
+    if ([...this.factActions.values()].includes(save.actionId)) {
+      return Promise.reject(new Error('duplicate key value violates unique constraint "saved_facts_action_id_key"'));
+    }
+    const source = this.chatMessages.get(`${save.fact.sourceChatId}:${save.fact.sourceMessageId}`);
+    if (!source || (source.revision ?? 0) !== save.sourceRevision || source.date < save.sourceSince) {
+      Object.assign(action, { state: 'cancelled', resolvedAt: save.now });
+      return Promise.resolve('source_gone');
+    }
+    const saved = { id: randomUUID(), ...save.fact };
+    this.savedFacts.push(saved);
+    this.factActions.set(saved.id, save.actionId);
+    Object.assign(action, { state: 'done', resolvedAt: save.now });
+    return Promise.resolve('saved');
+  }
+
+  searchSavedFacts(query: SavedFactQuery): Promise<SavedFact[]> {
+    const found = this.savedFacts
+      .filter((f) => !query.membersOnly || f.visibility === 'members')
+      .filter((f) => textMatches(f.text, query.terms, query.match))
+      .sort((a, b) => b.sourceDate.getTime() - a.sourceDate.getTime() || b.savedAt.getTime() - a.savedAt.getTime())
+      .slice(0, Math.max(0, query.limit))
+      .map((f) => ({ ...f }));
+    return Promise.resolve(found);
+  }
+}
+
+/** Each term as a word prefix of the text's tokens, like `term:*` in the database. */
+function textMatches(text: string, terms: readonly string[], match: 'all' | 'any'): boolean {
+  if (terms.length === 0) return true;
+  const words = tokenize(text);
+  const hit = (term: string): boolean => words.some((word) => word.startsWith(term));
+  return match === 'all' ? terms.every(hit) : terms.some(hit);
 }

@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { Prisma, PrismaClient } from '@prisma/client';
+import { Prisma, type PrismaClient } from '@prisma/client';
 import type { MailWatchState } from '../mail/types';
 import { PrismaReminderStore } from '../reminders/prismaReminderStore';
 import { isUniqueViolation } from './uniqueViolation';
@@ -10,6 +10,12 @@ import type {
   ApplicationDelivery,
   ApplicationDeliveryStatus,
   ApplicationScanResult,
+  ActionFactOutcome,
+  ActionFactSave,
+  ChatMessageQuery,
+  ChatWindowQuery,
+  ChatWindowRow,
+  ChatMessageRecord,
   DueDeletion,
   JobRunStatus,
   KnowledgePage,
@@ -19,8 +25,11 @@ import type {
   NewApplicationDelivery,
   NewMemberJoin,
   NewPendingAction,
+  NewSavedFact,
   PendingAction,
   PendingKind,
+  SavedFact,
+  SavedFactQuery,
   Store,
   SpendPool,
   UsageEntry,
@@ -543,6 +552,190 @@ export class PrismaStore extends PrismaReminderStore implements Store {
   async removeDeletion(messageId: number): Promise<void> {
     await this.prisma.scheduledDeletion.deleteMany({ where: { messageId } });
   }
+
+  async recordChatMessage(message: ChatMessageRecord): Promise<boolean> {
+    const written = await this.prisma.$executeRaw`
+      INSERT INTO "chat_messages" ("chat_id", "message_id", "thread_id", "sender_id", "sender_name", "chat_title", "sent_at", "text",
+        "reply_to", "asker_id", "tier", "card")
+      VALUES (${BigInt(message.chatId)}, ${message.messageId}, ${message.threadId}, ${message.senderId === null ? null : BigInt(message.senderId)},
+        ${message.senderName}, ${message.chatTitle}, ${message.date}, ${message.text},
+        ${message.answer?.replyTo ?? null}, ${message.answer ? BigInt(message.answer.askerId) : null}, ${message.answer?.tier ?? null},
+        ${message.answer?.card ?? false})
+      ON CONFLICT ("chat_id", "message_id") DO NOTHING`;
+    return written > 0;
+  }
+
+  async editChatMessage(chatId: number, messageId: number, text: string): Promise<boolean> {
+    const changed = await this.prisma.$executeRaw`
+      UPDATE "chat_messages" SET "text" = ${text}, "revision" = "revision" + 1 WHERE "chat_id" = ${BigInt(chatId)} AND "message_id" = ${messageId}`;
+    return changed > 0;
+  }
+
+  async getChatMessage(chatId: number, messageId: number): Promise<ChatMessageRecord | null> {
+    const rows = await this.prisma.$queryRaw<(ChatMessageRow & { tier: 'exec' | 'member' | null })[]>`
+      SELECT ${CHAT_MESSAGE_COLUMNS}, "tier" FROM "chat_messages" WHERE "chat_id" = ${BigInt(chatId)} AND "message_id" = ${messageId}`;
+    const row = rows[0];
+    if (!row) return null;
+    return { ...toChatMessage(row), ...(row.tier === null ? {} : { answerTier: row.tier }) };
+  }
+
+  async deleteChatMessage(chatId: number, messageId: number): Promise<boolean> {
+    const deleted = await this.prisma.$executeRaw`
+      DELETE FROM "chat_messages" WHERE "chat_id" = ${BigInt(chatId)} AND "message_id" = ${messageId}`;
+    return deleted > 0;
+  }
+
+  async searchChatMessages(query: ChatMessageQuery): Promise<ChatMessageRecord[]> {
+    if (query.chatIds.length === 0 || query.limit <= 0) return [];
+    const chatIds = query.chatIds.map((id) => BigInt(id));
+    const until = query.until === undefined ? Prisma.empty : Prisma.sql`AND "sent_at" <= ${query.until}`;
+    const tier = query.includeExecRows ? Prisma.empty : Prisma.sql`AND ("tier" IS DISTINCT FROM 'exec')`;
+    const rows = await this.prisma.$queryRaw<ChatMessageRow[]>`
+      SELECT ${CHAT_MESSAGE_COLUMNS} FROM "chat_messages"
+      WHERE "chat_id" = ANY(${chatIds}::bigint[]) AND "sent_at" >= ${query.since} ${until} ${tier} ${textCondition(query.terms, query.match)}
+      ORDER BY "sent_at" DESC, "message_id" DESC
+      LIMIT ${query.limit}`;
+    return rows.map(toChatMessage);
+  }
+
+  async chatWindow(query: ChatWindowQuery): Promise<ChatWindowRow[]> {
+    if (query.limit <= 0) return [];
+    const execRows = query.includeExecRows ? Prisma.empty : Prisma.sql`AND (a."tier" IS DISTINCT FROM 'exec')`;
+    const rows = await this.prisma.$queryRaw<ChatWindowSqlRow[]>`
+      SELECT q."message_id" AS "question_id", q."text" AS "question", a."message_id" AS "answer_id", a."text" AS "answer", a."card" AS "card"
+      FROM "chat_messages" a
+      JOIN "chat_messages" q ON q."chat_id" = a."chat_id" AND q."message_id" = a."reply_to"
+      WHERE a."chat_id" = ${BigInt(query.chatId)} AND a."asker_id" = ${BigInt(query.askerId)} AND a."tier" = ${query.tier}
+        AND a."thread_id" IS NOT DISTINCT FROM ${query.threadId} AND a."sent_at" >= ${query.since}
+        AND (${query.excludeMessageId}::integer IS NULL OR a."reply_to" <> ${query.excludeMessageId}::integer)
+        AND q."sender_id" = ${BigInt(query.askerId)} AND q."sent_at" >= ${query.since}
+        AND q."thread_id" IS NOT DISTINCT FROM a."thread_id" ${execRows}
+      ORDER BY a."sent_at" DESC, a."message_id" DESC
+      LIMIT ${query.limit}`;
+    return rows.map((row) => ({ questionId: row.question_id, question: row.question, answerId: row.answer_id, answer: row.answer, card: row.card }));
+  }
+
+  purgeChatMessages(before: Date): Promise<number> {
+    return this.prisma.$executeRaw`DELETE FROM "chat_messages" WHERE "sent_at" < ${before}`;
+  }
+
+  async saveFact(fact: NewSavedFact): Promise<SavedFact> {
+    const id = randomUUID();
+    await this.prisma.$executeRaw`
+      INSERT INTO "saved_facts" ("id", "text", "saved_by", "source_chat_id", "source_message_id", "source_chat_title", "source_date", "saved_at", "visibility")
+      VALUES (${id}::uuid, ${fact.text}, ${BigInt(fact.savedBy)}, ${BigInt(fact.sourceChatId)}, ${fact.sourceMessageId}, ${fact.sourceChatTitle},
+        ${fact.sourceDate}, ${fact.savedAt}, ${fact.visibility})`;
+    return { id, ...fact };
+  }
+
+  async saveFactForAction(save: ActionFactSave): Promise<ActionFactOutcome> {
+    const { actionId, fact, sourceRevision, sourceSince, now } = save;
+    return this.prisma.$transaction(async (tx) => {
+      const finished = await tx.pendingAction.updateMany({ where: { id: actionId, state: 'running' }, data: { state: 'done', resolvedAt: now } });
+      if (finished.count !== 1) return 'not_running';
+      // FOR SHARE holds the source row until the commit, so an edit or a forget racing the save either lands first
+      // (and the revision check fails) or waits for the save.
+      const inserted = await tx.$executeRaw`
+        INSERT INTO "saved_facts" ("id", "action_id", "text", "saved_by", "source_chat_id", "source_message_id", "source_chat_title", "source_date", "saved_at", "visibility")
+        SELECT ${randomUUID()}::uuid, ${actionId}::uuid, ${fact.text}, ${BigInt(fact.savedBy)}, ${BigInt(fact.sourceChatId)}, ${fact.sourceMessageId},
+          ${fact.sourceChatTitle}, ${fact.sourceDate}, ${fact.savedAt}, ${fact.visibility}
+        WHERE EXISTS (
+          SELECT 1 FROM "chat_messages"
+          WHERE "chat_id" = ${BigInt(fact.sourceChatId)} AND "message_id" = ${fact.sourceMessageId}
+            AND "revision" = ${sourceRevision} AND "sent_at" >= ${sourceSince}
+          FOR SHARE)`;
+      if (inserted === 1) return 'saved';
+      await tx.pendingAction.updateMany({ where: { id: actionId }, data: { state: 'cancelled', resolvedAt: now } });
+      return 'source_gone';
+    });
+  }
+
+  async searchSavedFacts(query: SavedFactQuery): Promise<SavedFact[]> {
+    if (query.limit <= 0) return [];
+    const visibility = query.membersOnly ? Prisma.sql`AND "visibility" = 'members'` : Prisma.empty;
+    const rows = await this.prisma.$queryRaw<SavedFactRow[]>`
+      SELECT "id"::text AS "id", "text", "saved_by", "source_chat_id", "source_message_id", "source_chat_title", "source_date", "saved_at", "visibility"
+      FROM "saved_facts"
+      WHERE true ${visibility} ${textCondition(query.terms, query.match)}
+      ORDER BY "source_date" DESC, "saved_at" DESC
+      LIMIT ${query.limit}`;
+    return rows.map(toSavedFact);
+  }
+}
+
+interface ChatWindowSqlRow {
+  question_id: number;
+  question: string;
+  answer_id: number;
+  answer: string;
+  card: boolean;
+}
+
+interface ChatMessageRow {
+  chat_id: bigint;
+  message_id: number;
+  thread_id: number | null;
+  sender_id: bigint | null;
+  sender_name: string;
+  chat_title: string | null;
+  sent_at: Date;
+  text: string;
+  revision: number;
+}
+
+const CHAT_MESSAGE_COLUMNS = Prisma.sql`"chat_id", "message_id", "thread_id", "sender_id", "sender_name", "chat_title", "sent_at", "text", "revision"`;
+
+function toChatMessage(row: ChatMessageRow): ChatMessageRecord {
+  return {
+    chatId: Number(row.chat_id),
+    threadId: row.thread_id,
+    messageId: row.message_id,
+    senderId: row.sender_id === null ? null : Number(row.sender_id),
+    senderName: row.sender_name,
+    chatTitle: row.chat_title,
+    date: row.sent_at,
+    text: row.text,
+    revision: row.revision,
+  };
+}
+
+interface SavedFactRow {
+  id: string;
+  text: string;
+  saved_by: bigint;
+  source_chat_id: bigint;
+  source_message_id: number | null;
+  source_chat_title: string | null;
+  source_date: Date;
+  saved_at: Date;
+  visibility: string;
+}
+
+function toSavedFact(row: SavedFactRow): SavedFact {
+  return {
+    id: row.id,
+    text: row.text,
+    savedBy: Number(row.saved_by),
+    sourceChatId: Number(row.source_chat_id),
+    sourceMessageId: row.source_message_id,
+    sourceChatTitle: row.source_chat_title,
+    sourceDate: row.source_date,
+    savedAt: row.saved_at,
+    visibility: row.visibility === 'members' ? 'members' : 'exec',
+  };
+}
+
+/**
+ * The full-text condition of a search: every term as a word prefix
+ * (`term:*`), joined with & or |. Terms come from `tokenize` and hold only
+ * letters and digits; anything else is dropped here as well, so no term can
+ * carry tsquery syntax. No terms means no condition.
+ */
+function textCondition(terms: readonly string[], match: 'all' | 'any'): Prisma.Sql {
+  const safe = terms.map((term) => term.replace(/[^\p{L}\p{N}]+/gu, '')).filter((term) => term.length > 0);
+  if (safe.length === 0) return Prisma.empty;
+  const tsquery = safe.map((term) => `${term}:*`).join(match === 'all' ? ' & ' : ' | ');
+  return Prisma.sql`AND "search" @@ to_tsquery('simple', ${tsquery})`;
 }
 
 const APPLICATION_CURSOR_KEY = 'verify_applications';

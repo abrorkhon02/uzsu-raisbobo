@@ -2,22 +2,24 @@ import { randomUUID } from 'node:crypto';
 import { InlineKeyboard, type Api } from 'grammy';
 import type { Access } from '../access';
 import { berlinDate, type Clock } from '../clock';
-import { CANCEL_BUTTON, DO_IT_BUTTON, toast } from '../copy';
+import { CANCEL_BUTTON, DO_IT_BUTTON, SAVE_FOR_EXECS_BUTTON, SAVE_FOR_MEMBERS_BUTTON, toast } from '../copy';
 import { editHtmlMessage, sendHtmlPart } from '../format/deliver';
 import { truncate, TELEGRAM_MAX_TEXT } from '../text';
 import type { LinearClient } from '../linear/types';
 import { logError, type Logger } from '../logger';
-import type { ActionOutcome, PendingAction, Store } from '../store/types';
+import { MEMORY_MS, type ChatMemory } from '../memory/chatMemory';
+import { storeFactSink, type FactSink } from '../memory/factSink';
+import type { ActionOutcome, PendingAction, SavedFactVisibility, Store } from '../store/types';
 import {
   cardText,
   cardPlain,
-  changeSummary,
   executeAction,
   parsePayload,
   payloadIdentifier,
   type ActionPayload,
   type CardState,
   type CreatedIssue,
+  type ExecutionResult,
 } from '../tools/actions';
 
 /** A pending action can be confirmed for this long. */
@@ -29,9 +31,10 @@ export const STRANDED_AFTER_MS = 5 * 60 * 1000;
 /** Any action older than this is deleted, whatever its state. */
 export const MAX_ACTION_AGE_MS = 48 * 60 * 60 * 1000;
 
-const CALLBACK_PATTERN = /^act:(do|no):([0-9a-f-]{36})$/;
+const CALLBACK_PATTERN = /^act:(do|dm|no):([0-9a-f-]{36})$/;
 
-export type PressChoice = 'do' | 'no';
+/** Do it (on a save card: leadership only), members too (save cards only), or cancel. */
+export type PressChoice = 'do' | 'dm' | 'no';
 
 export function callbackData(choice: PressChoice, id: string): string {
   return `act:${choice}:${id}`;
@@ -69,6 +72,14 @@ export interface PressInput {
   id: string;
 }
 
+/** The message a card answers, so the stored card belongs to its exchange. */
+export interface CardQuestion {
+  messageId: number;
+  chatTitle: string | null;
+  /** The turn's pending stores; the card's own store joins them, so the turn ends only once the card is stored. */
+  stored?: Promise<void>[];
+}
+
 /** The toast for a press, and the work that follows once the press is answered. */
 export interface PressResult {
   toast?: string;
@@ -83,8 +94,10 @@ export interface ActionServiceOptions {
   clock: Clock;
   logger: Logger;
   newId?: () => string;
-  /** Told when a card ends, with the asker's conversation key and a note such as `[card done: <summary>]`. */
-  onCardEnded?: (conversationKey: string, note: string) => void;
+  /** The recall rule a save card's source must still pass at press time; without it, no save card runs. */
+  memory?: ChatMemory;
+  /** Where a confirmed save writes; RaisBobo's own table when absent. */
+  saveFact?: FactSink;
 }
 
 /**
@@ -92,22 +105,27 @@ export interface ActionServiceOptions {
  * runs it once, "Cancel" drops it, and the minute sweep expires what nobody
  * answered. Every transition is a conditional update in the store.
  */
+/** Longest a card check waits for its source message's queued writes. */
+const SOURCE_WAIT_MS = 5000;
+
 export class ActionService {
   private readonly newId: () => string;
   /** Actions whose Linear call this process has started and not finished; recovery leaves them alone. */
   private readonly dispatched = new Set<string>();
-  /** The forum topic each open card was asked in; the pending row does not store it. */
-  private readonly threads = new Map<string, number | null>();
+  private readonly saveFact: FactSink;
 
   constructor(private readonly options: ActionServiceOptions) {
     this.newId = options.newId ?? randomUUID;
+    this.saveFact = options.saveFact ?? storeFactSink(options.store);
   }
 
   /**
    * Stores the action and posts its card. False when the asker is no longer
-   * allowed or the card could not be posted; nothing is kept then.
+   * allowed or the card could not be posted; nothing is kept then. The card
+   * is also stored in the asker's short-term window, under the question it
+   * answers.
    */
-  async propose(payload: ActionPayload, telegramUserId: number, placement: Placement): Promise<boolean> {
+  async propose(payload: ActionPayload, telegramUserId: number, placement: Placement, question?: CardQuestion): Promise<boolean> {
     const { store, api, clock, logger, access } = this.options;
     if (!(await access.execIn(telegramUserId, placement.chatId))) return false;
     const now = clock();
@@ -121,19 +139,42 @@ export class ActionService {
       createdAt: now,
       expiresAt: new Date(now.getTime() + PENDING_TTL_MS),
     });
-    const keyboard = new InlineKeyboard().text(DO_IT_BUTTON, callbackData('do', id)).text(CANCEL_BUTTON, callbackData('no', id));
+    // A save card has no default: it asks who may read the fact, and only one of its two save buttons saves.
+    const keyboard =
+      payload.kind === 'save_fact'
+        ? new InlineKeyboard()
+            .text(SAVE_FOR_EXECS_BUTTON, callbackData('do', id))
+            .text(SAVE_FOR_MEMBERS_BUTTON, callbackData('dm', id))
+            .row()
+            .text(CANCEL_BUTTON, callbackData('no', id))
+        : new InlineKeyboard().text(DO_IT_BUTTON, callbackData('do', id)).text(CANCEL_BUTTON, callbackData('no', id));
     try {
+      let shown = '';
       const messageId = await sendHtmlPart(api, logger, placement.chatId, cardText(payload, 'pending', undefined, berlinDate(now)), {
         ...placementOptions(placement),
         reply_markup: keyboard,
-      }, truncate(cardPlain(payload, 'pending', undefined, berlinDate(now)), TELEGRAM_MAX_TEXT));
+      }, truncate(cardPlain(payload, 'pending', undefined, berlinDate(now)), TELEGRAM_MAX_TEXT), { onSent: (_id, text) => (shown = text) });
       await store.setCardMessage(id, messageId);
-      this.threads.set(id, placement.threadId ?? null);
+      if (question && this.options.memory) {
+        // Not awaited here: the turn awaits it before it ends, and the memory's per-message order keeps a later card
+        // edit behind this insert. It never rejects.
+        const recorded = this.options.memory.recordAnswer({
+          chatId: placement.chatId,
+          threadId: placement.threadId ?? null,
+          messageId,
+          chatTitle: question.chatTitle,
+          text: shown,
+          replyTo: question.messageId,
+          askerId: telegramUserId,
+          tier: 'exec',
+          card: true,
+        });
+        question.stored?.push(recorded);
+      }
       logger.info({ event: 'action_proposed', kind: payload.kind }, 'action proposed');
       return true;
     } catch (error) {
       logError(logger, error, 'card_post_failed');
-      this.threads.delete(id);
       await store.deletePending(id).catch((e: unknown) => logError(logger, e, 'pending_delete_failed'));
       return false;
     }
@@ -147,8 +188,9 @@ export class ActionService {
    */
   async press(input: PressInput): Promise<PressResult> {
     const { store, access } = this.options;
-    // Nobody who is not an exec in the card's chat learns anything, and leaves no trace.
-    if (!(await access.execIn(input.fromId, input.chatId))) return {};
+    // Nobody who is not an exec in the card's chat learns anything, and leaves no trace. Asked of Telegram past the
+    // cache, so access revoked a moment ago counts.
+    if (!(await access.execIn(input.fromId, input.chatId, { fresh: true }))) return {};
     const row = await store.getPending(input.id);
     if (!row || row.chatId !== input.chatId || row.cardMessageId !== input.messageId) return { toast: toast.stale };
     const payload = parsePayload(row.payload);
@@ -158,6 +200,8 @@ export class ActionService {
     }
     if (row.state !== 'pending') return { toast: row.state === 'expired' ? toast.expired : toast.handled };
     if (!payload) return { toast: toast.stale };
+    // Only a save card has a members button.
+    if (input.choice === 'dm' && payload.kind !== 'save_fact') return { toast: toast.stale };
 
     const { clock } = this.options;
     const now = clock();
@@ -167,12 +211,12 @@ export class ActionService {
         after: async () => {
           await this.editCard(row, payload, 'cancelled');
           await this.log(row.telegramUserId, row, payload, 'cancelled');
-          this.noteEnd(row, payload, 'cancelled');
         },
       };
     }
     if (!(await store.claimPending(row.id, now))) return this.notPending(row.id, payload);
-    return { after: () => this.run(row, payload) };
+    const visibility: SavedFactVisibility = input.choice === 'dm' ? 'members' : 'exec';
+    return { after: () => this.run(row, payload.kind === 'save_fact' ? { ...payload, visibility } : payload) };
   }
 
   /**
@@ -183,16 +227,28 @@ export class ActionService {
    * and nothing runs unless it is still running with its payload (recovery
    * may have interrupted it) and its claim is younger than the recovery
    * threshold; an older claim is interrupted here instead. Otherwise the card
-   * always shows the outcome, even when the store fails afterwards.
+   * always shows the outcome, even when the store fails afterwards. A save
+   * card's source message must also still be one the asker may recall from
+   * the card's chat, and a forget card's message one the asker may make the
+   * bot forget from there; otherwise it ends as cancelled and the card says
+   * so. Every check here asks Telegram past the membership cache.
    */
   private async run(row: PendingAction, payload: ActionPayload): Promise<void> {
     const { store, linear, clock, logger, access } = this.options;
-    if (!(await access.execIn(row.telegramUserId, row.chatId))) {
+    if (!(await access.execIn(row.telegramUserId, row.chatId, { fresh: true }))) {
       await this.quietly('pending_finish_failed', () => store.finishPending(row.id, 'cancelled', clock()));
       await this.quietly('payload_clear_failed', () => store.clearPayload(row.id));
       await this.log(row.telegramUserId, row, payload, 'cancelled');
-      this.noteEnd(row, payload, 'cancelled');
       logger.info({ event: 'action_dropped_access_lost', kind: payload.kind }, 'action dropped, access lost');
+      return;
+    }
+    // The asker is still an exec here, so the card may say it was cancelled.
+    if (!(await this.sourceReadable(row, payload))) {
+      await this.quietly('pending_finish_failed', () => store.finishPending(row.id, 'cancelled', clock()));
+      await this.editCard(row, payload, 'cancelled');
+      await this.quietly('payload_clear_failed', () => store.clearPayload(row.id));
+      await this.log(row.telegramUserId, row, payload, 'cancelled');
+      logger.info({ event: 'action_dropped_source_unreadable', kind: payload.kind }, 'action dropped, source unreadable');
       return;
     }
     const current = await this.currentRun(row.id);
@@ -207,13 +263,17 @@ export class ActionService {
       }
       return;
     }
+    if (payload.kind === 'save_fact') {
+      await this.runSave(row, payload);
+      return;
+    }
     let outcome: 'done' | 'failed' = 'done';
     let created: CreatedIssue | undefined;
     let identifier = payloadIdentifier(payload);
     this.dispatched.add(row.id);
     try {
       try {
-        const result = await executeAction(linear, payload);
+        const result = payload.kind === 'forget_message' ? await this.forget(row, payload) : await executeAction(linear, payload);
         identifier = result.identifier;
         if (result.url !== undefined && result.identifier !== null) created = { url: result.url, identifier: result.identifier };
       } catch (error) {
@@ -232,8 +292,114 @@ export class ActionService {
       this.dispatched.delete(row.id);
     }
     await this.log(row.telegramUserId, row, payload, outcome, identifier);
-    this.noteEnd(row, payload, outcome);
     logger.info({ event: `action_${outcome}`, kind: payload.kind }, `action ${outcome}`);
+  }
+
+  /**
+   * True unless the action is a save whose source message the asker can no
+   * longer recall from the card's chat (its chat out of scope, an exec-tier
+   * answer without exec rows, gone or aged out), or a forget whose message
+   * the asker may no longer make the bot forget from there. Both ask Telegram
+   * past the cache.
+   */
+  private async sourceReadable(row: PendingAction, payload: ActionPayload): Promise<boolean> {
+    if (payload.kind !== 'save_fact' && payload.kind !== 'forget_message') return true;
+    const memory = this.options.memory;
+    if (!memory) return false;
+    const asker = { id: row.telegramUserId, tier: 'exec' as const };
+    try {
+      const [sourceChat, sourceMessage] = payload.kind === 'forget_message' ? [payload.chatId, payload.messageId] : [payload.sourceChatId, payload.sourceMessageId];
+      // Waits for the source's queued writes, but never long: a stalled edit must not hold the card.
+      await Promise.race([memory.settled(sourceChat, sourceMessage), new Promise((resolve) => setTimeout(resolve, SOURCE_WAIT_MS).unref?.())]);
+      if (payload.kind === 'forget_message') {
+        return (await memory.forgettable(asker, row.chatId, payload.chatId, payload.messageId, { fresh: true })) !== null;
+      }
+      return (await memory.readable(asker, row.chatId, payload.sourceChatId, payload.sourceMessageId, { fresh: true })) !== null;
+    } catch (error) {
+      logError(this.options.logger, error, payload.kind === 'forget_message' ? 'forget_check_failed' : 'save_source_check_failed');
+      return false;
+    }
+  }
+
+  /** Deletes the message of a confirmed forget card, with the forget rule checked again past the cache. */
+  private async forget(row: PendingAction, payload: Extract<ActionPayload, { kind: 'forget_message' }>): Promise<ExecutionResult> {
+    const memory = this.options.memory;
+    if (!memory) throw new Error('a forget card runs only with chat memory');
+    const result = await memory.forget({ id: row.telegramUserId, tier: 'exec' }, row.chatId, payload.chatId, payload.messageId, { fresh: true });
+    if (result !== 'forgotten') throw new Error('the message was not forgotten');
+    return { identifier: null };
+  }
+
+  /**
+   * Runs a claimed save card. The sink ends the card and writes the fact in
+   * one transaction, so the card shows what the store holds: saved, or
+   * cancelled when the source message was forgotten, edited since the card
+   * showed it, or aged out of memory. When the sink throws, the stored state
+   * decides: a commit that landed shows saved or cancelled, a row still
+   * running ends failed, and a state that cannot be read shows interrupted.
+   */
+  private async runSave(row: PendingAction, payload: Extract<ActionPayload, { kind: 'save_fact' }>): Promise<void> {
+    const { store, logger } = this.options;
+    let outcome: 'done' | 'failed' | 'cancelled' | 'interrupted';
+    this.dispatched.add(row.id);
+    try {
+      const saved = await this.save(row, payload);
+      if (saved === 'not_running') {
+        logger.info({ event: 'action_dropped_not_running', kind: payload.kind }, 'action dropped, no longer running');
+        return;
+      }
+      outcome = saved;
+      await this.editCard(row, payload, outcome);
+      await this.quietly('payload_clear_failed', () => store.clearPayload(row.id));
+    } finally {
+      this.dispatched.delete(row.id);
+    }
+    await this.log(row.telegramUserId, row, payload, outcome, null);
+    logger.info({ event: `action_${outcome}`, kind: payload.kind }, `action ${outcome}`);
+  }
+
+  /** Writes a confirmed save card through the fact sink, with the visibility its press chose; the card's outcome. */
+  private async save(
+    row: PendingAction,
+    payload: Extract<ActionPayload, { kind: 'save_fact' }>,
+  ): Promise<'done' | 'failed' | 'cancelled' | 'interrupted' | 'not_running'> {
+    const { store, clock, logger } = this.options;
+    try {
+      if (payload.visibility === undefined) throw new Error('a save runs only after a press chose who reads it');
+      const now = clock();
+      const saved = await this.saveFact({
+        actionId: row.id,
+        fact: {
+          text: payload.text,
+          savedBy: row.telegramUserId,
+          sourceChatId: payload.sourceChatId,
+          sourceMessageId: payload.sourceMessageId,
+          sourceChatTitle: payload.sourceChatTitle,
+          sourceDate: new Date(payload.sourceDate),
+          savedAt: now,
+          visibility: payload.visibility,
+        },
+        sourceRevision: payload.sourceRevision,
+        sourceSince: new Date(now.getTime() - MEMORY_MS),
+        now,
+      });
+      return saved === 'saved' ? 'done' : saved === 'source_gone' ? 'cancelled' : 'not_running';
+    } catch (error) {
+      logError(logger, error, 'action_failed');
+    }
+    let state: PendingAction['state'] | null = null;
+    try {
+      state = (await store.getPending(row.id))?.state ?? null;
+    } catch (error) {
+      logError(logger, error, 'pending_read_failed');
+    }
+    if (state === 'done' || state === 'cancelled') return state;
+    // Unknown: the card must not claim either way.
+    if (state === null) return 'interrupted';
+    // Recovery ended it meanwhile and edited the card itself.
+    if (state !== 'running') return 'not_running';
+    await this.quietly('pending_finish_failed', () => store.finishPending(row.id, 'failed', clock()));
+    return 'failed';
   }
 
   /** The stored row while it is still running with a payload; null otherwise or when it cannot be read. */
@@ -260,7 +426,6 @@ export class ActionService {
         after: async () => {
           await this.editCard(row, payload, 'expired');
           await this.log(row.telegramUserId, row, payload, 'expired');
-          this.noteEnd(row, payload, 'expired');
         },
       };
     }
@@ -282,7 +447,6 @@ export class ActionService {
       const payload = parsePayload(row.payload);
       if (payload && (await this.ownerAllowed(row))) await this.editCard(row, payload, 'expired');
       await this.log(row.telegramUserId, row, payload, 'expired');
-      this.noteEnd(row, payload, 'expired');
     }
     const interrupted = await this.interruptStranded(new Date(now.getTime() - STRANDED_AFTER_MS));
     const purged = await store.purgePending(
@@ -316,22 +480,7 @@ export class ActionService {
     const payload = parsePayload(row.payload);
     if (payload && (await this.ownerAllowed(row))) await this.editCard(row, payload, 'interrupted');
     await this.log(row.telegramUserId, row, payload, 'interrupted');
-    this.threads.delete(row.id);
     return true;
-  }
-
-  /** Tells the asker's conversation how the card ended; a note failure never disturbs the action. */
-  private noteEnd(row: PendingAction, payload: ActionPayload | null, outcome: 'done' | 'failed' | 'cancelled' | 'expired'): void {
-    const known = this.threads.has(row.id);
-    const threadId = this.threads.get(row.id);
-    this.threads.delete(row.id);
-    // A card from before a restart has no known placement: skip the note rather than guess the conversation.
-    if (!known || !payload || !this.options.onCardEnded) return;
-    try {
-      this.options.onCardEnded(`${row.chatId}:${threadId ?? 0}:${row.telegramUserId}`, `[card ${outcome}: ${changeSummary(payload)}]`);
-    } catch (error) {
-      logError(this.options.logger, error, 'card_note_failed');
-    }
   }
 
   private async ownerAllowed(row: PendingAction): Promise<boolean> {
@@ -349,7 +498,9 @@ export class ActionService {
   private async editCard(row: PendingAction, payload: ActionPayload, state: CardState, created?: CreatedIssue): Promise<void> {
     if (row.cardMessageId === null) return;
     try {
-      await editHtmlMessage(this.options.api, this.options.logger, row.chatId, row.cardMessageId, cardText(payload, state, created, berlinDate(this.options.clock())), cardPlain(payload, state, created, berlinDate(this.options.clock())));
+      const today = berlinDate(this.options.clock());
+      const shown = await editHtmlMessage(this.options.api, this.options.logger, row.chatId, row.cardMessageId, cardText(payload, state, created, today), cardPlain(payload, state, created, today));
+      await this.options.memory?.recordEdit(row.chatId, row.cardMessageId, shown);
     } catch (error) {
       logError(this.options.logger, error, 'card_edit_failed');
     }

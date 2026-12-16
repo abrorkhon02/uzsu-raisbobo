@@ -43,8 +43,9 @@ describe('allowlisted people', () => {
 
     await h.send(privateText(TG.amina, 'salom'));
 
+    // The gate asks once; storing the private question and the private answer each ask Telegram afresh.
     const methods = h.tg.calls.map((c) => c.method);
-    expect(methods).toEqual(['getChatMember', 'sendChatAction', 'sendMessage']);
+    expect(methods).toEqual(['getChatMember', 'getChatMember', 'sendChatAction', 'sendMessage', 'getChatMember']);
     expect(h.tg.calls[0]!.payload).toMatchObject({ chat_id: GROUP_ID, user_id: TG.amina.id });
     expect(h.tg.textsTo(TG.amina.id)).toEqual(['Salom, Amina.']);
   });
@@ -59,7 +60,8 @@ describe('allowlisted people', () => {
   it('get silence after they left the Superheroes group', async () => {
     await h.send(privateText(TG.dilnoza, 'are you there?'));
 
-    expect(h.tg.calls.map((c) => c.method)).toEqual(['getChatMember']);
+    // The gate asks, and so does the fresh check before the question is stored; neither lets anything through.
+    expect(h.tg.calls.map((c) => c.method)).toEqual(['getChatMember', 'getChatMember']);
     expect(h.tg.visibleCalls()).toEqual([]);
     expect(h.model.requests).toHaveLength(0);
   });
@@ -95,19 +97,26 @@ describe('allowlisted people', () => {
     h.model.script(text('Now I see you.'));
     await h.send(privateText(TG.amina, 'second try'));
     expect(h.tg.textsTo(TG.amina.id)).toEqual(['Now I see you.']);
-    expect(h.tg.callsOf('getChatMember')).toHaveLength(1);
+    // Counted without the failed call: the fresh check that stored the first question (it also filled the cache for the
+    // gate), then the fresh checks before the second question and its answer are stored.
+    expect(h.tg.callsOf('getChatMember')).toHaveLength(3);
   });
 
   it('have their membership cached for a minute, then checked again', async () => {
     h.model.repeat(text('ok'));
+    const asked = () => h.tg.calls.filter((c) => c.method === 'getChatMember').length;
     await h.send(privateText(TG.amina, 'one'));
+    // The gate asks once; storing the question and the answer each ask afresh, past the cache.
+    expect(asked()).toBe(3);
     await h.send(privateText(TG.amina, 'two'));
-    expect(h.tg.calls.filter((c) => c.method === 'getChatMember')).toHaveLength(1);
+    // The gate answers from the cache; only the two fresh checks of storing remain.
+    expect(asked()).toBe(5);
 
     h.tg.setStatus(GROUP_ID, TG.amina.id, 'left');
     h.now.value = new Date(h.now.value.getTime() + MINUTE + 1);
     await h.send(privateText(TG.amina, 'three'));
-    expect(h.tg.calls.filter((c) => c.method === 'getChatMember')).toHaveLength(2);
+    // The gate asks again once the minute is up and finds Amina gone; the fresh check before storing the question runs too.
+    expect(asked()).toBe(7);
     expect(h.tg.textsTo(TG.amina.id)).toEqual(['ok', 'ok']);
   });
 });

@@ -1,5 +1,6 @@
 import { z } from 'zod';
-import { cardStatus, commentPrefix } from '../copy';
+import { cardStatus, commentPrefix, forgetStatus, SAVE_QUESTION, saveStatus } from '../copy';
+import { berlinDateTime } from '../clock';
 import type { LinearClient } from '../linear/types';
 import { formatDayMonth } from '../reminders/dates';
 import { safeUrl } from '../reminders/html';
@@ -57,6 +58,32 @@ export const payloadSchema = z.discriminatedUnion('kind', [
     assigneeName: z.string().nullable(),
     dueDate: z.string().nullable(),
   }),
+  z.object({
+    kind: z.literal('save_fact'),
+    askerName: z.string(),
+    /** The exact text the card shows and a press saves. */
+    text: z.string().min(1),
+    sourceChatId: z.number().int(),
+    sourceChatTitle: z.string().nullable(),
+    sourceMessageId: z.number().int(),
+    /** The stored revision of the source message the card showed; 0 when it was not stored yet. */
+    sourceRevision: z.number().int().min(0),
+    /** When the source message was sent, as an ISO instant. */
+    sourceDate: z.string().min(1),
+    /** Set by the press, never by the model: who reads the saved fact. */
+    visibility: z.enum(['exec', 'members']).optional(),
+  }),
+  z.object({
+    kind: z.literal('forget_message'),
+    askerName: z.string(),
+    /** The stored message to forget; its text is never part of the payload or the card. */
+    chatId: z.number().int(),
+    messageId: z.number().int(),
+    chatTitle: z.string().nullable(),
+    senderName: z.string(),
+    /** When the message was sent, as an ISO instant. */
+    sentAt: z.string().min(1),
+  }),
 ]);
 
 export type ActionPayload = z.infer<typeof payloadSchema>;
@@ -66,9 +93,15 @@ export function parsePayload(value: unknown): ActionPayload | null {
   return result.success ? result.data : null;
 }
 
-/** The Linear identifier an action is about; null for a new issue. */
+/** The Linear identifier an action is about; null for a new issue, a saved fact and a forgotten message. */
 export function payloadIdentifier(payload: ActionPayload): string | null {
-  return payload.kind === 'create_issue' ? null : payload.identifier;
+  return payload.kind === 'create_issue' || payload.kind === 'save_fact' || payload.kind === 'forget_message' ? null : payload.identifier;
+}
+
+/** Where a saved fact comes from, as a card or a search result shows it: the chat and the Berlin date and time. */
+export function factSource(chatId: number, chatTitle: string | null, date: Date): string {
+  const chat = chatTitle === null ? (chatId > 0 ? 'a private chat' : 'a group') : shown(chatTitle);
+  return `${chat}, ${Number.isNaN(date.getTime()) ? 'unknown date' : berlinDateTime(date)}`;
 }
 
 export function commentBody(askerName: string, text: string): string {
@@ -146,6 +179,20 @@ function cardParts(payload: ActionPayload, today?: string): CardParts {
         block: quote(payload.body.startsWith(prefix) ? payload.body.slice(prefix.length) : payload.body),
       };
     }
+    case 'save_fact':
+      return {
+        header: 'Save to the knowledge base',
+        issue: escapeHtml(`From ${factSource(payload.sourceChatId, payload.sourceChatTitle, new Date(payload.sourceDate))}`),
+        detail: null,
+        block: quote(payload.text),
+      };
+    case 'forget_message':
+      return {
+        header: 'Forget a stored message',
+        issue: escapeHtml(`From ${factSource(payload.chatId, payload.chatTitle, new Date(payload.sentAt))}`),
+        detail: escapeHtml(`Sent by ${shown(payload.senderName)}`),
+        block: null,
+      };
     case 'create_issue': {
       const facts = [payload.assigneeName === null ? null : shown(payload.assigneeName), payload.dueDate === null ? null : `due ${dayLabel(payload.dueDate, today)}`].filter(
         (fact): fact is string => fact !== null,
@@ -193,18 +240,32 @@ export function cardPlain(payload: ActionPayload, state: CardState, created?: Cr
 function cardSections(payload: ActionPayload, state: CardState, created: CreatedIssue | undefined, today: string | undefined): { header: string; body: string; status: string | null } {
   const parts = cardParts(payload, today);
   const issue = payload.kind === 'create_issue' && created ? issueLine({ identifier: created.identifier, title: payload.title, url: created.url }) : parts.issue;
-  const status = state === 'done' && payload.kind === 'create_issue' ? cardStatus.created : cardStatus[state];
+  const status =
+    payload.kind === 'save_fact'
+      ? saveCardStatus(payload.visibility, state)
+      : payload.kind === 'forget_message'
+        ? forgetCardStatus(state)
+        : state === 'done' && payload.kind === 'create_issue'
+          ? cardStatus.created
+          : cardStatus[state];
   const body = [issue, ...(parts.detail === null ? [] : [parts.detail]), ...(parts.block === null ? [] : [parts.block])].join('\n');
   return { header: `<b>${escapeHtml(parts.header)}</b>`, body, status };
 }
 
-/** The change in a few words, for the conversation history. */
-export function changeSummary(payload: ActionPayload): string {
-  if (payload.kind === 'update_issue') {
-    const fields = [payload.stateId !== undefined ? 'state' : null, payload.dueDate !== undefined ? 'due_date' : null, payload.assigneeId !== undefined ? 'assignee' : null];
-    return `update_issue ${shown(payload.identifier, 32)} (${fields.filter((f) => f !== null).join(', ')})`;
-  }
-  return payload.kind === 'create_issue' ? `create_issue in ${shown(payload.teamName)}` : `${payload.kind} ${shown(payload.identifier, 32)}`;
+/** A save card asks its question while it waits, and says who reads the fact once saved. */
+function saveCardStatus(visibility: 'exec' | 'members' | undefined, state: CardState): string | null {
+  if (state === 'pending') return SAVE_QUESTION;
+  if (state === 'done') return saveStatus[visibility ?? 'exec'];
+  if (state === 'failed') return saveStatus.failed;
+  if (state === 'interrupted') return saveStatus.interrupted;
+  return cardStatus[state];
+}
+
+/** A forget card says the message is gone, and never points at Linear. */
+function forgetCardStatus(state: CardState): string | null {
+  if (state === 'done') return forgetStatus.done;
+  if (state === 'failed' || state === 'interrupted') return forgetStatus.failed;
+  return cardStatus[state];
 }
 
 export interface ExecutionResult {
@@ -245,5 +306,9 @@ export async function executeAction(linear: LinearClient, payload: ActionPayload
       });
       return { identifier: created.identifier, url: created.url };
     }
+    case 'save_fact':
+      throw new Error('a saved fact is written by the action service, never through Linear');
+    case 'forget_message':
+      throw new Error('a message is forgotten by the action service, never through Linear');
   }
 }

@@ -2,8 +2,8 @@ import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { lines } from '../../src/copy';
 import { LinearError } from '../../src/linear/types';
 import { SYSTEM_PROMPT } from '../../src/model/prompt';
-import { TOOLS } from '../../src/tools/definitions';
-import { createHarness, GROUP_ID, MINUTE, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
+import { toolList } from '../../src/tools/definitions';
+import { createHarness, GROUP_ID, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
 import { message, text, tool, tools } from '../helpers/fakeModel';
 import { BOT_MENTION, groupText, privateText } from '../helpers/telegram';
 
@@ -187,7 +187,7 @@ describe('requests to the model', () => {
     const [first, second] = h.model.requests;
     expect(JSON.stringify(first!.system)).toBe(JSON.stringify(second!.system));
     expect(JSON.stringify(first!.tools)).toBe(JSON.stringify(second!.tools));
-    expect(first!.tools).toEqual(TOOLS);
+    expect(first!.tools).toEqual(toolList(false));
     expect(first!.system).toHaveLength(1);
     const block = (first!.system as Array<{ type: string; text: string; cache_control?: unknown }>)[0]!;
     expect(block.type).toBe('text');
@@ -227,7 +227,7 @@ describe('requests to the model', () => {
     expect(system[1]!.cache_control).toEqual({ type: 'ephemeral' });
   });
 
-  it('carry the conversation per chat, topic and person, and drop it after 30 minutes of silence', async () => {
+  it('carry the conversation per chat, topic and person, and keep it through half an hour of silence', async () => {
     h.model.repeat(text('noted'));
 
     await h.send(privateText(TG.amina, 'my favourite colour is green'));
@@ -242,72 +242,40 @@ describe('requests to the model', () => {
 
     h.now.value = new Date(h.now.value.getTime() + 31 * 60 * 1000);
     await h.send(privateText(TG.amina, 'still there?'));
-    expect(h.model.requests[3]!.messages).toHaveLength(1);
+    expect(h.model.requests[3]!.messages).toHaveLength(5);
   });
 
-  it('note a proposed card in the stored answer, so a "yes" in text does not make a second card', async () => {
+  it('show a proposed card in the stored answer, so a "yes" in text does not make a second card', async () => {
     h.model.script(tool('set_due_date', { identifier: 'OPS-12', due_date: '2026-11-30' }), text('Card is up, press Do it.'), text('Press the button on the card.'));
 
     await h.send(privateText(TG.amina, 'move OPS-12 to the 30th'));
     await h.send(privateText(TG.amina, 'yes'));
 
-    expect(h.model.requests[2]!.messages.slice(0, 2)).toEqual([
-      { role: 'user', content: 'move OPS-12 to the 30th' },
-      { role: 'assistant', content: 'Card is up, press Do it.\n[card proposed: set_due_date OPS-12]' },
-    ]);
+    const [asked, answered] = h.model.requests[2]!.messages;
+    expect(asked).toEqual({ role: 'user', content: 'move OPS-12 to the 30th' });
+    expect(answered!.content).toMatch(/^\[card\] Move due date to 30 Nov[\s\S]*\nCard is up, press Do it\.$/);
     expect(SYSTEM_PROMPT).toContain('The person confirms a change only with the "Do it" button on its card, never by replying in text');
     expect(h.tg.cardsIn(TG.amina.id)).toHaveLength(1);
   });
 
-  it('note a proposed card even when the question ends with a fixed line', async () => {
+  it('keep a proposed card even when the question ends with a fixed line', async () => {
     h.model.script(tool('set_due_date', { identifier: 'OPS-12', due_date: '2026-11-30' }), message([], 'refusal'), text('ok'));
 
     await h.send(privateText(TG.amina, 'move OPS-12'));
     await h.send(privateText(TG.amina, 'and?'));
 
-    expect(h.model.requests[2]!.messages[1]).toEqual({
-      role: 'assistant',
-      content: `${lines.refusal[0]}\n[card proposed: set_due_date OPS-12]`,
-    });
+    const answered = h.model.requests[2]!.messages[1]!;
+    expect(answered.role).toBe('assistant');
+    expect(answered.content).toMatch(new RegExp(`^\\[card\\] Move due date to 30 Nov[\\s\\S]*\\n${lines.refusal[0].replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`));
   });
 
-  it('are dropped by the minute sweep after 30 idle minutes, without a new message', async () => {
-    h.model.repeat(text('ok'));
-    await h.send(privateText(TG.amina, 'hello'));
-    await h.send(privateText(TG.bek, 'hello'));
-    expect(h.app.conversationCount()).toBe(2);
-
-    await h.advance(20 * MINUTE);
-    await h.send(privateText(TG.bek, 'still here'));
-    await h.advance(10 * MINUTE);
-    expect(h.app.conversationCount()).toBe(2);
-
-    await h.advance(1);
-    expect(h.app.conversationCount()).toBe(1);
-
-    await h.advance(20 * MINUTE);
-    expect(h.app.conversationCount()).toBe(0);
-    await h.send(privateText(TG.amina, 'back'));
-    expect(h.model.requests.at(-1)!.messages).toHaveLength(1);
-  });
-
-  it('are dropped by the sweep even when the store fails in the same sweep', async () => {
-    h.model.script(text('ok'));
-    await h.send(privateText(TG.amina, 'hello'));
-    h.failStore('duePendingExpiries');
-
-    await expect(h.advance(31 * MINUTE)).rejects.toThrow('store unavailable');
-
-    expect(h.app.conversationCount()).toBe(0);
-  });
-
-  it('keep at most 12 turns of history', async () => {
+  it('keep every exchange of the last days, not only the last twelve messages', async () => {
     h.model.repeat(text('ok'));
     for (let i = 0; i < 8; i += 1) await h.send(privateText(TG.amina, `message ${i}`));
 
     const last = h.model.requests.at(-1)!.messages;
-    expect(last).toHaveLength(13);
-    expect(last[0]).toEqual({ role: 'user', content: 'message 1' });
+    expect(last).toHaveLength(15);
+    expect(last[0]).toEqual({ role: 'user', content: 'message 0' });
   });
 
   it('split an answer over 4096 characters into several messages', async () => {

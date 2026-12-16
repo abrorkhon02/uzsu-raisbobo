@@ -1,0 +1,103 @@
+import type { Access } from '../access';
+
+// The access policy of discussion memory: which chats one asker may read
+// from, whether exec-tier rows are among them, and which chats may be stored
+// at all. ChatMemory owns one and sends every read, store and forget through
+// it, so the rule lives in one place.
+
+/** Who asks, and the tier the request is answered in. */
+export interface MemoryAsker {
+  id: number;
+  tier: 'exec' | 'member';
+}
+
+/** `fresh` asks Telegram again past the membership cache. */
+export interface AccessCheck {
+  fresh: boolean;
+}
+
+/** What one asker may read, asked in one chat. */
+export interface ReadScope {
+  /** The chats whose messages may be read. */
+  chats: number[];
+  /** Whether the bot's answers stored under the exec tier may be read. */
+  execRows: boolean;
+}
+
+export interface MemoryAccessOptions {
+  access: Access;
+  /** The door's member chat, read and stored like a configured group. */
+  doorChatId?: number;
+}
+
+export class MemoryAccess {
+  constructor(private readonly options: MemoryAccessOptions) {}
+
+  /** Chats whose messages are never stored or read. */
+  excluded(chatId: number): boolean {
+    return (this.options.access.register.memory?.exclude ?? []).includes(chatId);
+  }
+
+  /** A configured group of kind `exec`. */
+  isExecGroup(chatId: number): boolean {
+    return chatId < 0 && this.options.access.group(chatId)?.kind === 'exec';
+  }
+
+  /** The configured groups and the door chat, each once. */
+  knownGroups(): number[] {
+    const ids = this.options.access.register.groups.map((group) => group.chatId);
+    if (this.options.doorChatId !== undefined) ids.push(this.options.doorChatId);
+    return [...new Set(ids)];
+  }
+
+  /**
+   * The chats the asker may read, asked in `askedIn`.
+   *
+   * In a group: that group alone, never an excluded or unknown one. An exec
+   * group needs a request at the exec tier, the exec tier right now and
+   * membership right now; any other group needs membership right now.
+   *
+   * In the asker's own private chat, while the asker has a tier right now:
+   * that chat unless excluded, plus every known group the asker is in right
+   * now. Exec groups count only when the request and the live tier are both
+   * exec. Any other private chat gives nothing.
+   */
+  async readableChats(asker: MemoryAsker, askedIn: number, opts: AccessCheck): Promise<number[]> {
+    return (await this.scope(asker, askedIn, opts)).chats;
+  }
+
+  /** The readable chats and whether exec-tier rows are among what may be read. */
+  async scope(asker: MemoryAsker, askedIn: number, opts: AccessCheck): Promise<ReadScope> {
+    const { access } = this.options;
+    const options = { fresh: opts.fresh };
+    const none: ReadScope = { chats: [], execRows: false };
+    if (askedIn < 0) {
+      if (this.excluded(askedIn) || !this.knownGroups().includes(askedIn)) return none;
+      const liveExec = asker.tier === 'exec' && (await access.tier(asker.id, options)).kind === 'exec';
+      if (this.isExecGroup(askedIn) && !liveExec) return none;
+      if (!(await access.inGroup(asker.id, askedIn, options))) return none;
+      return { chats: [askedIn], execRows: liveExec };
+    }
+    if (askedIn !== asker.id) return none;
+    const live = (await access.tier(asker.id, options)).kind;
+    if (live === 'none') return none;
+    const execRows = asker.tier === 'exec' && live === 'exec';
+    const groups = this.knownGroups().filter((id) => !this.excluded(id) && (execRows || !this.isExecGroup(id)));
+    const member = await Promise.all(groups.map((id) => access.inGroup(asker.id, id, options)));
+    return {
+      chats: [...(this.excluded(asker.id) ? [] : [asker.id]), ...groups.filter((_, index) => member[index])],
+      execRows,
+    };
+  }
+
+  /**
+   * Whether a message of this chat may be stored: never for an excluded chat;
+   * a group only when it is known; a private chat only when the person has a
+   * tier right now, asked of Telegram past the cache.
+   */
+  async storable(chatId: number): Promise<boolean> {
+    if (this.excluded(chatId)) return false;
+    if (chatId < 0) return this.knownGroups().includes(chatId);
+    return (await this.options.access.tier(chatId, { fresh: true })).kind !== 'none';
+  }
+}

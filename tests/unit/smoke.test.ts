@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { ConfigError } from '../../src/config';
 import { systemBlocks } from '../../src/model/prompt';
-import { TOOLS } from '../../src/tools/definitions';
+import { toolList } from '../../src/tools/definitions';
 import {
   checkGroupMember,
   formatResult,
@@ -265,7 +265,7 @@ describe('the anthropic check', () => {
     const request = smokeRequest('claude-haiku-5-5', null);
     expect(request).toMatchObject({ model: 'claude-haiku-5-5', max_tokens: 256, output_config: { effort: 'low' } });
     expect(request.system).toEqual(systemBlocks(null));
-    expect(request.tools).toEqual(TOOLS);
+    expect(request.tools).toEqual(toolList(false));
     expect(request).not.toHaveProperty('thinking');
   });
 });

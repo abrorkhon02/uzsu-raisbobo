@@ -77,6 +77,24 @@ export function berlinMonthStart(instant: Date): Date {
   return new Date(utcMidnight - berlinOffsetMs(new Date(utcMidnight)));
 }
 
+/**
+ * The instant a Berlin calendar day began. Daylight-saving changes happen at
+ * night, after midnight, so the offset at the UTC midnight of the day is the
+ * offset at Berlin midnight.
+ */
+export function berlinDayStart(date: IsoDate): Date {
+  const [y, m, d] = date.split('-').map(Number) as [number, number, number];
+  const utcMidnight = Date.UTC(y, m - 1, d);
+  return new Date(utcMidnight - berlinOffsetMs(new Date(utcMidnight)));
+}
+
+/** Berlin date and time of an instant as "YYYY-MM-DD HH:MM". */
+export function berlinDateTime(instant: Date): string {
+  const p = berlinParts(instant);
+  const two = (n: number): string => String(n).padStart(2, '0');
+  return `${p.year}-${two(p.month)}-${two(p.day)} ${two(p.hour)}:${two(p.minute)}`;
+}
+
 const ISO_DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
 
 /** True for a well-formed, real calendar date. */

@@ -114,14 +114,17 @@ describe('messages that are never answered', () => {
     );
     await h.send(privateText(TG.amina, 'forwarded', { forward_origin: { type: 'user', sender_user: TG.bek, date: 0 } }));
 
-    expect(h.tg.calls).toEqual([]);
+    // Storing the private message looks up the sender's membership; nothing is sent.
+    expect(h.tg.visibleCalls()).toEqual([]);
   });
 
   it('an edited message', async () => {
     await h.send(edited(groupText(TG.amina, GROUP_ID, mention)));
     await h.send(edited(privateText(TG.amina, 'edited question')));
 
-    expect(h.tg.calls).toEqual([]);
+    // Applying the private edit to the stored message looks up the sender's membership afresh; nothing is sent.
+    expect(h.tg.visibleCalls()).toEqual([]);
+    expect(h.tg.calls.map((c) => [c.method, c.payload.chat_id, c.payload.user_id])).toEqual([['getChatMember', GROUP_ID, TG.amina.id]]);
   });
 
   it('a channel post', async () => {
