@@ -6,6 +6,7 @@ import { MEMORY_DAYS, MEMORY_MS } from '../../src/memory/chatMemory';
 import type { ChatMessageRecord, SavedFact } from '../../src/store/types';
 import { MEMORY_TOOLS } from '../../src/tools/definitions';
 import { FORGET_BY_REPLY, FORGET_NOT_FOUND, MEMBER_TOOL_REFUSAL, RECALL_NOTICE } from '../../src/tools/runner';
+import { contextOf } from '../helpers/context';
 import { text, tool } from '../helpers/fakeModel';
 import { createHarness, GROUP_ID, MINUTE, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
 import { BOT_MENTION, edited, groupChat, groupText, privateText } from '../helpers/telegram';
@@ -470,7 +471,7 @@ describe('the member tier (invariant 7)', () => {
     await h.send(groupText(TG.member, DE_MEMBERS, `${BOT_MENTION} save the ticket date`));
 
     const offered = (h.model.requests[0]!.tools ?? []).map((entry) => (entry as { name: string }).name);
-    expect(offered).toEqual(['search_knowledge', 'search_chat_memory', 'forget_message']);
+    expect(offered).toEqual(['search_knowledge', 'search_chat_memory', 'ask_chat_history', 'forget_message']);
     expect(results(h)).toEqual([{ content: { error: MEMBER_TOOL_REFUSAL }, isError: true }]);
     expect(h.tg.cardsIn(DE_MEMBERS)).toEqual([]);
     expect(await facts(h)).toEqual([]);
@@ -508,7 +509,7 @@ describe('a member who is in an exec group (invariants 1 and 7)', () => {
     expect(results(h)).toEqual([{ content: { notice: RECALL_NOTICE, messages: [] }, isError: false }]);
   });
 
-  it('gets no window of its own earlier exchanges in the exec group, while an exec does', async () => {
+  it('gets no context in the exec group, while an exec sees every line of it, the member\'s own too', async () => {
     const h = await harness();
     await seedMemberExchange(h);
     await h.rawStore.recordChatMessage(message(GROUP_ID, 506, TG.amina, 'what is the open gala code'));
@@ -527,13 +528,14 @@ describe('a member who is in an exec group (invariants 1 and 7)', () => {
 
     await h.send(groupText(TG.member, GROUP_ID, `${BOT_MENTION} and the gala?`));
     const asMember = JSON.stringify(h.model.requests[0]!.messages);
+    expect(contextOf(h.model.requests[0]!)).toEqual({ recent: [], older: [], brief: null, recalled: [] });
     await h.send(groupText(TG.amina, GROUP_ID, `${BOT_MENTION} and the gala?`));
-    const asExec = JSON.stringify(h.model.requests.at(-1)!.messages);
+    const asExec = contextOf(h.model.requests.at(-1)!).recent.join('\n');
 
     expect(asMember).not.toContain('sealed gala code');
     expect(asMember).not.toContain('open gala code');
     expect(asExec).toContain('open gala code');
-    expect(asExec).not.toContain('sealed gala code');
+    expect(asExec).toContain('sealed gala code');
   });
 
   it('forgets nothing in the exec group, not even its own message, by reply or by ref', async () => {
@@ -761,7 +763,7 @@ describe('a saved fact without Notion', () => {
     await h.send(privateText(TG.member, 'what about the gala?'));
 
     const offered = (h.model.requests.at(-1)!.tools ?? []).map((entry) => (entry as { name: string }).name);
-    expect(offered).toEqual(['search_knowledge', 'search_chat_memory', 'forget_message']);
+    expect(offered).toEqual(['search_knowledge', 'search_chat_memory', 'ask_chat_history', 'forget_message']);
     const content = results(h)[0]!.content as { results: unknown[]; saved_facts: { text: string }[] };
     expect(content.results).toEqual([]);
     expect(content.saved_facts.map((f) => f.text)).toEqual(['Gala tickets cost 20 EUR.']);

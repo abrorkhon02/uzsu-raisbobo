@@ -1,6 +1,6 @@
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { PrismaStore } from '../../src/store/prismaStore';
-import type { ActionFactSave, ChatAnswerOf, ChatMessageQuery, ChatMessageRecord, ChatWindowQuery, NewSavedFact, SavedFactQuery } from '../../src/store/types';
+import type { ActionFactSave, ChatAnswerOf, ChatMessageQuery, ChatMessageRecord, ChatContextQuery, NewSavedFact, SavedFactQuery } from '../../src/store/types';
 import { testPrisma, truncateAll } from '../helpers/harness';
 
 const prisma = testPrisma();
@@ -340,25 +340,26 @@ describe('saved facts', () => {
   });
 });
 
-describe('chatWindow', () => {
+describe('chatContext', () => {
   const ASKER = 7001;
   const BOT = { senderId: null, senderName: 'RaisBobo' };
   const answered = (replyTo: number, over: Partial<ChatAnswerOf> = {}): ChatAnswerOf => ({ replyTo, askerId: ASKER, tier: 'exec', card: false, ...over });
-  const window = (over: Partial<ChatWindowQuery> = {}) =>
-    store.chatWindow({ chatId: CHAT, threadId: null, askerId: ASKER, tier: 'exec', since: at(-10_000), excludeMessageId: null, limit: 50, includeExecRows: true, ...over });
+  const context = (over: Partial<ChatContextQuery> = {}) =>
+    store.chatContext({ chatId: CHAT, threadId: null, since: at(-10_000), excludeMessageId: null, limit: 50, includeExecRows: true, ...over });
+  const ids = async (over: Partial<ChatContextQuery> = {}) => (await context(over)).map((row) => row.messageId);
   const question = (id: number, text: string, over: Partial<ChatMessageRecord> = {}) => store.recordChatMessage(msg(id, text, { senderId: ASKER, ...over }));
   const reply = (id: number, text: string, replyTo: number, over: Partial<ChatMessageRecord> = {}, answer: Partial<ChatAnswerOf> = {}) =>
     store.recordChatMessage(msg(id, text, { ...BOT, answer: answered(replyTo, answer), ...over }));
 
-  it('returns the bot rows with the question they answer, newest first', async () => {
+  it('returns the messages of every sender and the bot, newest first, with who sent them', async () => {
     await question(1, 'first question');
     await reply(2, 'first answer', 1);
-    await question(3, 'second question');
-    await reply(4, 'second answer', 3);
+    await store.recordChatMessage(msg(3, 'a message of someone else', { senderId: 9, senderName: 'Bek' }));
 
-    expect(await window()).toEqual([
-      { questionId: 3, question: 'second question', answerId: 4, answer: 'second answer', card: false },
-      { questionId: 1, question: 'first question', answerId: 2, answer: 'first answer', card: false },
+    expect(await context()).toEqual([
+      { messageId: 3, date: at(3), senderId: 9, senderName: 'Bek', text: 'a message of someone else', bot: false, card: false },
+      { messageId: 2, date: at(2), senderId: null, senderName: 'RaisBobo', text: 'first answer', bot: true, card: false },
+      { messageId: 1, date: at(1), senderId: ASKER, senderName: 'Amina', text: 'first question', bot: false, card: false },
     ]);
   });
 
@@ -370,81 +371,76 @@ describe('chatWindow', () => {
     expect((await store.searchChatMessages(query({ terms: ['a'] }))).map((row) => row.answer)).toEqual([undefined]);
   });
 
-  it('leaves out a row whose question is gone, not the asker or older than the window', async () => {
+  it('leaves out a bot row whose question is gone, a row older than the window and an empty text', async () => {
     await reply(2, 'answer to a forgotten question', 1);
     await question(3, 'someone else asks', { senderId: 9 });
-    await reply(4, 'answer to someone else', 3);
     await question(5, 'too old', { date: at(-500) });
-    await reply(6, 'answer to the old question', 5);
     await question(7, 'fine');
-    await reply(8, 'fine answer', 7);
+    await question(9, '');
 
-    expect((await window({ since: at(-100) })).map((row) => row.answerId)).toEqual([8]);
+    expect(await ids({ since: at(-100) })).toEqual([7, 3]);
   });
 
-  it('applies the since bound to the answer as well as to the question', async () => {
+  it('applies the since bound to each message by its own date', async () => {
     await question(1, 'recent question', { date: at(-50) });
     await reply(2, 'answer dated before the window', 1, { date: at(-500) });
-    await question(3, 'another recent question', { date: at(-40) });
-    await reply(4, 'answer inside the window', 3, { date: at(-30) });
+    await reply(4, 'answer inside the window', 1, { date: at(-30) });
 
-    expect((await window({ since: at(-100) })).map((row) => row.answerId)).toEqual([4]);
+    expect(await ids({ since: at(-100) })).toEqual([4, 1]);
   });
 
-  it('never joins the answer to a question of another sender with the same message id', async () => {
-    await question(1, 'asked by someone else', { senderId: 9 });
-    await reply(2, 'answer to the asker', 1);
+  it('includes a message dated exactly at the since bound', async () => {
+    await question(1, 'on the bound', { date: at(-100) });
+    await question(2, 'one minute before', { date: at(-101) });
+
+    expect(await ids({ since: at(-100) })).toEqual([1]);
+  });
+
+  it('never joins an answer to a question of another chat with the same message id', async () => {
     await store.recordChatMessage(msg(1, 'same id in another chat', { chatId: OTHER_CHAT, senderId: ASKER }));
+    await reply(2, 'answer whose question is in another chat', 1);
 
-    expect(await window()).toEqual([]);
+    expect(await ids()).toEqual([]);
   });
 
-  it('orders rows with the same time by answer id, newest first', async () => {
+  it('orders rows with the same time by message id, newest first', async () => {
     await question(1, 'q1', { date: at(1) });
     await question(3, 'q3', { date: at(1) });
     await reply(2, 'a1', 1, { date: at(5) });
     await reply(4, 'a3', 3, { date: at(5) });
 
-    expect((await window()).map((row) => row.answerId)).toEqual([4, 2]);
+    expect(await ids()).toEqual([4, 2, 3, 1]);
   });
 
-  it('matches the chat, the thread (null included), the asker and the tier', async () => {
+  it('matches the chat and the thread (null included)', async () => {
     await question(1, 'plain', { threadId: null });
     await reply(2, 'plain answer', 1, { threadId: null });
     await question(3, 'topic', { threadId: 7 });
     await reply(4, 'topic answer', 3, { threadId: 7 });
-    await question(5, 'as member');
-    await reply(6, 'member answer', 5, {}, { tier: 'member' });
     await store.recordChatMessage(msg(1, 'other chat question', { chatId: OTHER_CHAT, senderId: ASKER }));
     await store.recordChatMessage(msg(2, 'other chat answer', { chatId: OTHER_CHAT, ...BOT, answer: answered(1) }));
 
-    expect((await window()).map((row) => row.answerId)).toEqual([2]);
-    expect((await window({ threadId: 7 })).map((row) => row.answerId)).toEqual([4]);
-    expect((await window({ tier: 'member' })).map((row) => row.answerId)).toEqual([6]);
-    expect(await window({ askerId: 12345 })).toEqual([]);
-    expect((await window({ chatId: OTHER_CHAT })).map((row) => row.answerId)).toEqual([2]);
+    expect(await ids()).toEqual([2, 1]);
+    expect(await ids({ threadId: 7 })).toEqual([4, 3]);
+    expect(await ids({ chatId: OTHER_CHAT })).toEqual([2, 1]);
   });
 
-  it('leaves out the exec-tier answers when the exec rows are not included, and keeps the member-tier ones', async () => {
+  it('leaves out every exec-tier bot row when the exec rows are not included, and keeps people and member-tier rows', async () => {
     await question(1, 'as exec');
     await reply(2, 'exec answer', 1);
     await question(3, 'as member');
     await reply(4, 'member answer', 3, {}, { tier: 'member' });
 
-    expect((await window({ includeExecRows: true })).map((row) => row.answerId)).toEqual([2]);
-    expect(await window({ includeExecRows: false })).toEqual([]);
-    expect((await window({ tier: 'member', includeExecRows: false })).map((row) => row.answerId)).toEqual([4]);
+    expect(await ids({ includeExecRows: true })).toEqual([4, 3, 2, 1]);
+    expect(await ids({ includeExecRows: false })).toEqual([4, 3, 1]);
   });
 
-  it('leaves out the exchange of the excluded message and obeys the row limit, newest rows first', async () => {
-    for (const id of [1, 3, 5]) {
-      await question(id, `q${id}`);
-      await reply(id + 1, `a${id}`, id);
-    }
+  it('leaves out the excluded message and obeys the row limit, newest rows first', async () => {
+    for (const id of [1, 2, 3]) await question(id, `q${id}`);
 
-    expect((await window({ excludeMessageId: 5 })).map((row) => row.questionId)).toEqual([3, 1]);
-    expect((await window({ limit: 2 })).map((row) => row.questionId)).toEqual([5, 3]);
-    expect(await window({ limit: 0 })).toEqual([]);
+    expect(await ids({ excludeMessageId: 3 })).toEqual([2, 1]);
+    expect(await ids({ limit: 2 })).toEqual([3, 2]);
+    expect(await ids({ limit: 0 })).toEqual([]);
   });
 
   it('marks card rows, and shows a card at its edited text', async () => {
@@ -452,15 +448,18 @@ describe('chatWindow', () => {
     await reply(2, 'Move due date', 1, {}, { card: true });
     await store.editChatMessage(CHAT, 2, 'Move due date\n\nDone');
 
-    expect(await window()).toEqual([{ questionId: 1, question: 'move it', answerId: 2, answer: 'Move due date\n\nDone', card: true }]);
+    expect((await context()).map((row) => ({ id: row.messageId, text: row.text, bot: row.bot, card: row.card }))).toEqual([
+      { id: 2, text: 'Move due date\n\nDone', bot: true, card: true },
+      { id: 1, text: 'move it', bot: false, card: false },
+    ]);
   });
 
-  it('drops the exchange when the question is deleted', async () => {
+  it('drops the answers when the question is deleted', async () => {
     await question(1, 'q');
     await reply(2, 'a', 1);
     await store.deleteChatMessage(CHAT, 1);
 
-    expect(await window()).toEqual([]);
+    expect(await ids()).toEqual([]);
   });
 
   it('rejects a tier the migration check does not allow', async () => {

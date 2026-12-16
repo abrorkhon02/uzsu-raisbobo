@@ -28,6 +28,7 @@ export const GUIDE_LINES: Record<ToolName, GuideLine> = {
   search_mail: { ability: 'Search the UzSU mailboxes you may read, in a private chat only', example: 'Find the latest mail from the university about the room booking.' },
   get_mail: { ability: 'Read one mail in full, in a private chat only', example: 'Open that mail and tell me what they ask for.' },
   search_chat_memory: { ability: 'Recall what was said in chats you are in, up to 90 days back', example: 'What did we decide on the venue?' },
+  ask_chat_history: { ability: 'Catch up on what was said earlier in this chat before answering', example: 'What was asked here yesterday?' },
   forget_message: { ability: 'Forget a message of yours, the one you reply to', example: 'Forget this.' },
   save_to_knowledge: { ability: 'Save a decision or fact from a chat to my knowledge base, on a card', example: 'Save that the spring event is on 20 March.' },
 };

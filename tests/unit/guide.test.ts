@@ -21,6 +21,7 @@ const EXEC_ABILITIES = [
   '- Search the UzSU knowledge in Notion. Example: "Who handles sponsorship in UK?"',
   '- Open a knowledge page and answer from it. Example: "What does the onboarding page say?"',
   '- Recall what was said in chats you are in, up to 90 days back. Example: "What did we decide on the venue?"',
+  '- Catch up on what was said earlier in this chat before answering. Example: "What was asked here yesterday?"',
   '- Forget a message of yours, the one you reply to. Example: "Forget this."',
   '- Save a decision or fact from a chat to my knowledge base, on a card. Example: "Save that the spring event is on 20 March."',
   '- Search the UzSU mailboxes you may read, in a private chat only. Example: "Find the latest mail from the university about the room booking."',
@@ -35,6 +36,7 @@ const MEMBER_ABILITIES = [
   '- Search the UzSU knowledge in Notion. Example: "Who handles sponsorship in UK?"',
   '- Open a knowledge page and answer from it. Example: "What does the onboarding page say?"',
   '- Recall what was said in chats you are in, up to 90 days back. Example: "What did we decide on the venue?"',
+  '- Catch up on what was said earlier in this chat before answering. Example: "What was asked here yesterday?"',
   '- Forget a message of yours, the one you reply to. Example: "Forget this."',
 ];
 
@@ -42,14 +44,14 @@ describe('the RaisBobo guide', () => {
   it('lists every tool of the exec tier, in order, with its literal line', () => {
     expect(offeredToolNames('exec', FULL)).toEqual([
       'list_issues', 'get_issue', 'list_teams', 'list_people', 'set_due_date', 'set_state', 'assign', 'update_issue', 'add_comment', 'create_issue',
-      'search_knowledge', 'get_knowledge_page', 'search_chat_memory', 'forget_message', 'save_to_knowledge', 'search_mail', 'get_mail',
+      'search_knowledge', 'get_knowledge_page', 'search_chat_memory', 'ask_chat_history', 'forget_message', 'save_to_knowledge', 'search_mail', 'get_mail',
     ]);
     const abilities = guideText('exec', FULL).split('\n').filter((line) => line.startsWith('- ') && line.includes('Example:'));
     expect(abilities).toEqual(EXEC_ABILITIES);
   });
 
   it('lists the member abilities and none of the exec-only tools', () => {
-    expect(offeredToolNames('member', FULL)).toEqual(['search_knowledge', 'get_knowledge_page', 'search_chat_memory', 'forget_message']);
+    expect(offeredToolNames('member', FULL)).toEqual(['search_knowledge', 'get_knowledge_page', 'search_chat_memory', 'ask_chat_history', 'forget_message']);
     expect(offeredToolNames('member', FULL)).not.toContain('save_to_knowledge');
     const text = guideText('member', FULL);
     expect(text.split('\n').filter((line) => line.startsWith('- ') && line.includes('Example:'))).toEqual(MEMBER_ABILITIES);
@@ -86,7 +88,7 @@ describe('the RaisBobo guide', () => {
   it('keeps the member guide well inside the member details cap, so it is never cut', () => {
     const body = guideText('member', FULL);
     const guide = body.slice(body.indexOf('What I can do for you:'));
-    expect(guide.length).toBeLessThanOrEqual(1050);
+    expect(guide.length).toBeLessThanOrEqual(1150);
     expect(introDetails('member', { notion: true }).length).toBeLessThanOrEqual(MAX_DETAILS_CHARS.member);
   });
 

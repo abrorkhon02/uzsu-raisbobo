@@ -1,4 +1,5 @@
 import { afterAll, describe, expect, it } from 'vitest';
+import { chatLine, contextOf } from '../helpers/context';
 import type { AccessRegister } from '../../src/accessRegister';
 import { lines, toast } from '../../src/copy';
 import { KnowledgeIndex } from '../../src/knowledge/index';
@@ -140,10 +141,10 @@ describe('summary and expandable details', () => {
     h.model.script(text(WITH_DETAILS), text('Yes.'));
     await h.send(privateText(TG.amina, 'who is on the team?'));
     await h.send(privateText(TG.amina, 'and the budget?'));
-    const history = h.model.requests[1]!.messages;
-    expect(history[0]).toEqual({ role: 'user', content: 'who is on the team?' });
-    const answer = history[1]!.content as string;
-    expect(history[1]!.role).toBe('assistant');
+    const recent = contextOf(h.model.requests[1]!).recent;
+    expect(recent[0]).toBe(chatLine('Amina', 'who is on the team?'));
+    expect(recent[1]).toBe(chatLine('RaisBobo', '4 people, 2 things open: catering and the poster.'));
+    const answer = recent.join('\n');
     expect(answer).toContain('4 people, 2 things open: catering and the poster.');
     expect(answer).toContain('Note 23');
     expect(answer).not.toMatch(/<\/?(b|blockquote)/);

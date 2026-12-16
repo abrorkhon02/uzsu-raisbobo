@@ -14,8 +14,8 @@ import type {
   ChatMessageQuery,
   ChatAnswerOf,
   ChatMessageRecord,
-  ChatWindowQuery,
-  ChatWindowRow,
+  ChatContextQuery,
+  ChatContextRow,
   DueDeletion,
   JobRunStatus,
   KnowledgePage,
@@ -512,25 +512,26 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     return Promise.resolve(this.chatMessages.delete(`${chatId}:${messageId}`));
   }
 
-  chatWindow(query: ChatWindowQuery): Promise<ChatWindowRow[]> {
-    const rows: { sentAt: number; row: ChatWindowRow }[] = [];
-    for (const [key, answer] of this.chatAnswers) {
-      const bot = this.chatMessages.get(key);
-      if (!bot || bot.chatId !== query.chatId || answer.askerId !== query.askerId || answer.tier !== query.tier) continue;
-      if (!query.includeExecRows && answer.tier === 'exec') continue;
-      if (bot.threadId !== query.threadId || bot.date < query.since || answer.replyTo === query.excludeMessageId) continue;
-      const question = this.chatMessages.get(`${query.chatId}:${answer.replyTo}`);
-      if (!question || question.senderId !== query.askerId || question.threadId !== bot.threadId || question.date < query.since) continue;
+  chatContext(query: ChatContextQuery): Promise<ChatContextRow[]> {
+    const rows: ChatContextRow[] = [];
+    for (const [key, message] of this.chatMessages) {
+      if (message.chatId !== query.chatId || message.threadId !== query.threadId || message.date < query.since) continue;
+      if (message.text === '' || message.messageId === query.excludeMessageId) continue;
+      const answer = this.chatAnswers.get(key);
+      if (answer && !query.includeExecRows && answer.tier === 'exec') continue;
+      if (answer && !this.chatMessages.has(`${query.chatId}:${answer.replyTo}`)) continue;
       rows.push({
-        sentAt: bot.date.getTime(),
-        row: { questionId: question.messageId, question: question.text, answerId: bot.messageId, answer: bot.text, card: answer.card },
+        messageId: message.messageId,
+        date: message.date,
+        senderId: message.senderId,
+        senderName: message.senderName,
+        text: message.text,
+        bot: answer !== undefined,
+        card: answer?.card ?? false,
       });
     }
     return Promise.resolve(
-      rows
-        .sort((a, b) => b.sentAt - a.sentAt || b.row.answerId - a.row.answerId)
-        .slice(0, Math.max(0, query.limit))
-        .map((entry) => entry.row),
+      rows.sort((a, b) => b.date.getTime() - a.date.getTime() || b.messageId - a.messageId).slice(0, Math.max(0, query.limit)),
     );
   }
 

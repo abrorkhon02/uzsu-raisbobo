@@ -4,6 +4,7 @@ import { LinearError } from '../../src/linear/types';
 import { SYSTEM_PROMPT } from '../../src/model/prompt';
 import { toolList } from '../../src/tools/definitions';
 import { createHarness, GROUP_ID, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
+import { chatLine, contextOf } from '../helpers/context';
 import { message, text, tool, tools } from '../helpers/fakeModel';
 import { BOT_MENTION, groupText, privateText } from '../helpers/telegram';
 
@@ -232,17 +233,17 @@ describe('requests to the model', () => {
 
     await h.send(privateText(TG.amina, 'my favourite colour is green'));
     await h.send(privateText(TG.amina, 'what is my favourite colour?'));
-    expect(h.model.requests[1]!.messages.slice(0, 2)).toEqual([
-      { role: 'user', content: 'my favourite colour is green' },
-      { role: 'assistant', content: 'noted' },
-    ]);
+    expect(contextOf(h.model.requests[1]!).recent).toEqual([chatLine('Amina', 'my favourite colour is green'), chatLine('RaisBobo', 'noted')]);
 
     await h.send(groupText(TG.amina, GROUP_ID, `${BOT_MENTION} and in the group?`));
-    expect(h.model.requests[2]!.messages).toHaveLength(1);
+    expect(contextOf(h.model.requests[2]!)).toEqual({ recent: [], older: [], brief: null, recalled: [] });
 
     h.now.value = new Date(h.now.value.getTime() + 31 * 60 * 1000);
     await h.send(privateText(TG.amina, 'still there?'));
-    expect(h.model.requests[3]!.messages).toHaveLength(5);
+    const afterSilence = contextOf(h.model.requests[3]!).recent;
+    expect(afterSilence).toHaveLength(4);
+    expect(afterSilence).toContain(chatLine('Amina', 'my favourite colour is green'));
+    expect(afterSilence).toContain(chatLine('Amina', 'what is my favourite colour?'));
   });
 
   it('show a proposed card in the stored answer, so a "yes" in text does not make a second card', async () => {
@@ -251,9 +252,9 @@ describe('requests to the model', () => {
     await h.send(privateText(TG.amina, 'move OPS-12 to the 30th'));
     await h.send(privateText(TG.amina, 'yes'));
 
-    const [asked, answered] = h.model.requests[2]!.messages;
-    expect(asked).toEqual({ role: 'user', content: 'move OPS-12 to the 30th' });
-    expect(answered!.content).toMatch(/^\[card\] Move due date to 30 Nov[\s\S]*\nCard is up, press Do it\.$/);
+    const recent = contextOf(h.model.requests[2]!).recent;
+    expect(recent[0]).toBe(chatLine('Amina', 'move OPS-12 to the 30th'));
+    expect(recent.join('\n')).toMatch(/\[2026-11-08 13:00 RaisBobo\] \[card\] Move due date to 30 Nov[\s\S]*\n\[2026-11-08 13:00 RaisBobo\] Card is up, press Do it\.$/);
     expect(SYSTEM_PROMPT).toContain('The person confirms a change only with the "Do it" button on its card, never by replying in text');
     expect(h.tg.cardsIn(TG.amina.id)).toHaveLength(1);
   });
@@ -264,18 +265,19 @@ describe('requests to the model', () => {
     await h.send(privateText(TG.amina, 'move OPS-12'));
     await h.send(privateText(TG.amina, 'and?'));
 
-    const answered = h.model.requests[2]!.messages[1]!;
-    expect(answered.role).toBe('assistant');
-    expect(answered.content).toMatch(new RegExp(`^\\[card\\] Move due date to 30 Nov[\\s\\S]*\\n${lines.refusal[0].replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`));
+    const recent = contextOf(h.model.requests[2]!).recent.join('\n');
+    expect(recent).toMatch(new RegExp(`\\[2026-11-08 13:00 RaisBobo\\] \\[card\\] Move due date to 30 Nov[\\s\\S]*\\n\\[2026-11-08 13:00 RaisBobo\\] ${lines.refusal[0].replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`));
   });
 
   it('keep every exchange of the last days, not only the last twelve messages', async () => {
     h.model.repeat(text('ok'));
     for (let i = 0; i < 8; i += 1) await h.send(privateText(TG.amina, `message ${i}`));
 
-    const last = h.model.requests.at(-1)!.messages;
-    expect(last).toHaveLength(15);
-    expect(last[0]).toEqual({ role: 'user', content: 'message 0' });
+    const last = contextOf(h.model.requests.at(-1)!).recent;
+    expect(last).toHaveLength(14);
+    for (let i = 0; i < 7; i += 1) {
+      expect(last).toContain(chatLine('Amina', `message ${i}`));
+    }
   });
 
   it('split an answer over 4096 characters into several messages', async () => {

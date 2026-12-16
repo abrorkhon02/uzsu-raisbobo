@@ -1,20 +1,21 @@
 import Anthropic from '@anthropic-ai/sdk';
 import type { Access } from './access';
 import type { MemberLimits } from './accessRegister';
-import { berlinDate, type Clock } from './clock';
+import { berlinDate, berlinDateTime, type Clock } from './clock';
 import { DEFAULT_MODEL } from './config';
 import { line, memberCappedLine } from './copy';
 import { logError, type Logger } from './logger';
-import type { ChatMemory, WindowKey } from './memory/chatMemory';
+import { transcript, type ChatMemory, type ContextLine, type WindowKey } from './memory/chatMemory';
+import { ContextBrief } from './memory/contextBrief';
 import type { MailAccess } from './mail/access';
 import type { ModelClient } from './model/client';
 import { costMicroUsd, tokenCounts } from './model/cost';
 import { SourceCollector, type AnswerSource } from './format/answer';
-import { memberPreamble, preamble } from './model/prompt';
+import { BRIEF_BLOCK, HISTORY_NOTICE, memberPreamble, OLDER_BLOCK, preamble, RECALL_BLOCK, RECENT_BLOCK } from './model/prompt';
 import { maxRequestCostMicroUsd, type SpendLedger } from './model/spend';
 import type { MemberRequestOutcome, SpendPool, Store } from './store/types';
 import type { Pick } from './text';
-import { isToolName, mailTools, TOOLS } from './tools/definitions';
+import { inputSchemas, isToolName, mailTools, TOOLS } from './tools/definitions';
 import type { ExecToolContext, MemberToolContext, ToolContext, ToolRunner } from './tools/runner';
 
 export const MAX_TOOL_ROUNDS = 6;
@@ -23,6 +24,15 @@ export const MAX_MEMBER_TOOL_ROUNDS = 2;
 /** Tool calls dispatched per round of a member answer; further calls of the same response get a limit notice. */
 export const MAX_MEMBER_TOOLS_PER_ROUND = 3;
 export const TOOL_LIMIT_NOTICE = 'Tool limit reached for this round; the call was not run.';
+/** ask_chat_history calls answered per turn; later calls get HISTORY_LIMIT_NOTICE. */
+export const MAX_HISTORY_CALLS = 2;
+export const HISTORY_LIMIT_NOTICE = 'ask_chat_history was already used twice for this answer; the call was not run. Answer from what you have.';
+/** Recalled messages attached to a turn automatically. */
+export const AUTO_RECALL_HITS = 5;
+/** A message with fewer words gets no automatic recall. */
+export const AUTO_RECALL_MIN_WORDS = 4;
+/** An older part of the window shorter than this goes to the answering model word for word instead of to the brief model. */
+export const BRIEF_MIN_CHARS = 12_000;
 export const RATE_LIMIT_PER_HOUR = 30;
 export const MAX_MESSAGE_CHARS = 4000;
 /** A message longer than this goes to the strong model. */
@@ -64,7 +74,7 @@ export interface AssistantOptions {
   model: ModelClient;
   tools: ToolRunner;
   store: Store;
-  /** The stored messages of the chat: the asker's recent exchanges are read back from here as the conversation so far. */
+  /** The stored messages of the chat: the shared context of each turn is read back from here. */
   memory: ChatMemory;
   clock: Clock;
   /** Random source for the model joke of the preamble; Math.random when absent. */
@@ -141,9 +151,11 @@ interface Turn {
 export class Assistant {
   private readonly limiter = new RateLimiter();
   private readonly spend: SpendLedger;
+  private readonly brief: ContextBrief;
 
   constructor(private readonly options: AssistantOptions) {
     this.spend = options.spend;
+    this.brief = new ContextBrief({ model: options.model, spend: options.spend, logger: options.logger });
   }
 
   chooseModel(text: string, deep: boolean): ModelChoice {
@@ -232,17 +244,14 @@ export class Assistant {
   /** The model loop shared by both tiers; the turn sets the limits, the prompt, the tools and the access rule. */
   private async converse(turn: Turn): Promise<Reply | null> {
     const { clock, logger } = this.options;
-    const exchanges = await this.options.memory.window(windowKey(turn.context));
-    const history: Anthropic.MessageParam[] = exchanges.flatMap((exchange) => [
-      { role: 'user' as const, content: exchange.question },
-      { role: 'assistant' as const, content: exchange.answer },
-    ]);
+    const context = await this.contextBlocks(turn);
+    const historyCalls = { count: 0 };
     const messages: Anthropic.MessageParam[] = [
-      ...history,
       {
         role: 'user',
         content: [
           { type: 'text', text: turn.preamble },
+          ...context.map((block) => ({ type: 'text' as const, text: block })),
           ...(turn.replyContext === undefined ? [] : [{ type: 'text' as const, text: turn.replyContext }]),
           { type: 'text', text: turn.text },
         ],
@@ -312,7 +321,7 @@ export class Assistant {
           if (calls.length > 0) {
             if (rounds >= turn.maxRounds) return finish(this.tooManySteps(turn.maxRounds), false);
             rounds += 1;
-            const results = await this.runTools(calls, turn, sources);
+            const results = await this.runTools(calls, turn, sources, historyCalls);
             if (results === null) {
               logger.info({ event: 'access_lost' }, 'access lost while answering');
               return null;
@@ -353,6 +362,7 @@ export class Assistant {
     calls: Anthropic.ToolUseBlock[],
     turn: Turn,
     sources: SourceCollector,
+    historyCalls: { count: number },
   ): Promise<Anthropic.ToolResultBlockParam[] | null> {
     const results: Anthropic.ToolResultBlockParam[] = [];
     for (const [index, call] of calls.entries()) {
@@ -361,7 +371,11 @@ export class Assistant {
         continue;
       }
       if (!(await turn.stillServed())) return null;
-      const outcome = await this.options.tools.run(call.name, call.input, turn.context);
+      const offered = turn.tools.some((tool) => tool.name === 'ask_chat_history');
+      const outcome =
+        call.name === 'ask_chat_history' && offered
+          ? await this.askHistory(call.input, turn, historyCalls)
+          : await this.options.tools.run(call.name, call.input, turn.context);
       if (!outcome.isError) sources.note(call.name, outcome.content, call.input);
       // A tool name is model output; only names of real tools reach the log.
       const tool = isToolName(call.name) ? call.name : 'unknown_tool';
@@ -377,6 +391,74 @@ export class Assistant {
   }
 
   /**
+   * The context blocks of a turn, in order: recalled messages, the brief of the
+   * older part of the window (or that part word for word when it is short), and
+   * the newest RECENT_MESSAGES messages. Every block is labelled as quoted chat
+   * data. A part that fails is left out; the answer never waits on it.
+   */
+  private async contextBlocks(turn: Turn): Promise<string[]> {
+    const { memory, logger } = this.options;
+    const key = windowKey(turn.context);
+    const { recent, older } = await memory.context(key);
+    const olderText = transcript(older);
+    const briefed = older.length > 0 && olderText.length >= BRIEF_MIN_CHARS;
+    const verbatim = briefed ? recent : [...older, ...recent];
+    const [brief, recalled] = await Promise.all([
+      briefed ? this.brief.brief(olderText, turn.text, { pool: turn.pool, userId: turn.userId }) : Promise.resolve(null),
+      this.autoRecall(key, turn.text, verbatim),
+    ]);
+    const blocks: string[] = [];
+    if (recalled.length > 0) blocks.push(`${RECALL_BLOCK}\n${recalled.join('\n')}`);
+    if (brief !== null) blocks.push(`${BRIEF_BLOCK}\n${brief}`);
+    if (!briefed && older.length > 0) blocks.push(`${OLDER_BLOCK}\n${olderText}`);
+    if (recent.length > 0) blocks.push(`${RECENT_BLOCK}\n${transcript(recent)}`);
+    logger.info(
+      { event: 'context_built', recent: recent.length, older_chars: olderText.length, brief_used: brief !== null, recall_hits: recalled.length },
+      'context built',
+    );
+    return blocks;
+  }
+
+  /**
+   * Up to AUTO_RECALL_HITS messages the recall finds for the message text in
+   * the asker's scope, leaving out the message itself and every message already
+   * given word for word. Nothing for a message of fewer than
+   * AUTO_RECALL_MIN_WORDS words, and nothing when the recall fails.
+   */
+  private async autoRecall(key: WindowKey, text: string, given: readonly ContextLine[]): Promise<string[]> {
+    if (text.trim().split(/\s+/).filter((word) => word.length > 0).length < AUTO_RECALL_MIN_WORDS) return [];
+    try {
+      const exclude = new Set([key.messageId, ...given.map((line) => line.messageId)].map((id) => `${key.chatId}:${id}`));
+      const found = await this.options.memory.recall({ id: key.askerId, tier: key.tier }, key.chatId, { query: text, exclude, fill: true });
+      return found
+        .slice(0, AUTO_RECALL_HITS)
+        .map((hit) => `[${berlinDateTime(hit.date)} ${hit.chatTitle ?? (hit.chatId > 0 ? 'private chat' : 'group')}, ${hit.senderName}] ${hit.text}`);
+    } catch (error) {
+      logError(this.options.logger, error, 'auto_recall_failed');
+      return [];
+    }
+  }
+
+  /**
+   * One ask_chat_history call: the history model answers the question over this
+   * chat's stored messages in the range, read under the window's access rule.
+   * At most MAX_HISTORY_CALLS per turn; later calls are not run.
+   */
+  private async askHistory(input: unknown, turn: Turn, historyCalls: { count: number }): Promise<{ content: string; isError: boolean }> {
+    const fail = (error: string) => ({ content: JSON.stringify({ error }), isError: true });
+    const parsed = inputSchemas.ask_chat_history.safeParse(input ?? {});
+    if (!parsed.success) return fail(`invalid input: ${parsed.error.issues.map((issue) => issue.message).join('; ')}`);
+    if (historyCalls.count >= MAX_HISTORY_CALLS) return fail(HISTORY_LIMIT_NOTICE);
+    historyCalls.count += 1;
+    const { question, range } = parsed.data;
+    const lines = await this.options.memory.history(windowKey(turn.context), range, question);
+    if (lines.length === 0) return { content: JSON.stringify({ range, answer: 'No stored messages of this chat in that range.' }), isError: false };
+    const answer = await this.brief.ask(transcript(lines), question, { pool: turn.pool, userId: turn.userId });
+    if (answer === null) return fail('The chat history could not be read right now. Answer from what you have.');
+    return { content: JSON.stringify({ notice: HISTORY_NOTICE, range, answer }), isError: false };
+  }
+
+  /**
    * Stores the usage of one response at `at`, the instant its reservation
    * was admitted; false when the store refused it (it is kept in memory then).
    */
@@ -386,7 +468,7 @@ export class Assistant {
   }
 }
 
-/** Where the short-term window of a turn is read: the asker's exchanges in this chat and thread, in the tier's own key space. */
+/** Where the short-term window of a turn is read: this chat and thread, for the asker at the turn's tier. */
 function windowKey(context: ToolContext): WindowKey {
   return {
     chatId: context.placement.chatId,
