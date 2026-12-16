@@ -328,7 +328,7 @@ describe('saved facts', () => {
     // The same action running again (as a replay would leave it) still cannot save a second fact.
     await prisma.pendingAction.update({ where: { id: ACTION }, data: { state: 'running' } });
 
-    await expect(store.saveFactForAction(actionSave())).rejects.toThrow(/saved_facts_action_id_key|Unique constraint/);
+    await expect(store.saveFactForAction(actionSave())).rejects.toThrow(/saved_facts_action_id_key|Unique constraint|23505/);
 
     expect(await store.searchSavedFacts(factQuery())).toHaveLength(1);
     expect((await store.getPending(ACTION))?.state).toBe('running');
