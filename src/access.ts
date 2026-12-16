@@ -6,6 +6,14 @@ import type { People, Person } from './people';
 
 /** How long one membership answer from Telegram is trusted. */
 export const MEMBERSHIP_TTL_MS = 60 * 1000;
+/** How often a chat the bot cannot see is logged again; every lookup in it fails the same way meanwhile. */
+export const UNREACHABLE_LOG_MS = 60 * 60 * 1000;
+
+/** Telegram's answer when the bot is not in the chat or the chat id is wrong. */
+function chatNotFound(error: unknown): boolean {
+  const record = error as { error_code?: unknown; description?: unknown } | null;
+  return record?.error_code === 400 && typeof record.description === 'string' && /chat not found/i.test(record.description);
+}
 
 const MEMBER_STATUSES = new Set(['creator', 'administrator', 'member']);
 
@@ -42,6 +50,8 @@ export interface AccessOptions {
  */
 export class Access {
   private readonly cache = new Map<string, CachedAnswer>();
+  /** When each unreachable chat was last logged. */
+  private readonly unreachableLogged = new Map<number, number>();
   private readonly execIds: ReadonlySet<number>;
   private readonly execGroups: readonly AccessGroup[];
   private readonly memberGroups: readonly AccessGroup[];
@@ -161,7 +171,16 @@ export class Access {
         (answer.status === 'restricted' && (answer as { is_member?: boolean }).is_member === true);
     } catch (error) {
       this.cache.delete(key);
-      logError(this.options.logger, error, 'membership_check_failed');
+      if (chatNotFound(error)) {
+        const last = this.unreachableLogged.get(chatId);
+        if (last === undefined || now - last >= UNREACHABLE_LOG_MS) {
+          this.unreachableLogged.set(chatId, now);
+          const group = this.options.register.groups.find((entry) => entry.chatId === chatId)?.key ?? 'unregistered';
+          this.options.logger.warn({ event: 'membership_chat_unreachable', group }, 'bot cannot see an access chat');
+        }
+      } else {
+        logError(this.options.logger, error, 'membership_check_failed');
+      }
       return 'unknown';
     }
     this.cache.set(key, { member, until: now + MEMBERSHIP_TTL_MS });
