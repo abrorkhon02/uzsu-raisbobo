@@ -579,7 +579,7 @@ describe('recall by person', () => {
       ['budget five', 'unregistered "RaisBobo (bot)"'],
       ['budget six', 'unregistered "x\\", Telegram name \\"y"'],
       ['budget seven', 'unregistered "RaisBobo"'],
-      ['budget eight', 'unregistered (no name)'],
+      ['budget eight', 'unregistered ""'],
       ['budget answer', 'RaisBobo (bot)'],
       ['budget question', 'unregistered "User 9995"'],
     ]);

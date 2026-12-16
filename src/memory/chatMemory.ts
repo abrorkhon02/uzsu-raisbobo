@@ -146,7 +146,7 @@ export function senderLabel(sender: { bot: boolean; person?: string | undefined;
       ? sender.person
       : `${sender.person}, Telegram name ${JSON.stringify(display)}`;
   }
-  return display === '' ? 'unregistered (no name)' : `unregistered ${JSON.stringify(display)}`;
+  return `unregistered ${JSON.stringify(display)}`;
 }
 
 /** Messages as one transcript, one line each, in the order given. */

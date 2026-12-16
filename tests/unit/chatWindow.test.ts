@@ -173,7 +173,7 @@ describe('the shared short-term window', () => {
       '[unregistered "RaisBobo (bot)"]',
       '[unregistered "Amina\\", Telegram name \\"x"]',
       '[Amina, Telegram name "not registered"]',
-      '[unregistered (no name)]',
+      '[unregistered ""]',
     ]);
     expect(lines[1]).toMatch(/^\[\S+ \S+ RaisBobo \(bot\)\] bot answer$/u);
   });
