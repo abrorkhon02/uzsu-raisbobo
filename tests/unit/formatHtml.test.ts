@@ -97,4 +97,22 @@ describe('plain fallbacks', () => {
   it('reads our own html back as text with the link addresses', () => {
     expect(htmlToPlain('<b>A &amp; B</b> <a href="https://a.example/?x=1&amp;y=2">Events</a>')).toBe('A & B Events (https://a.example/?x=1&y=2)');
   });
+
+  it('hides a whole line wrapped in two bars as a spoiler', () => {
+    expect(toTelegramHtml('haha, jk...\n\n||(am I?)||')).toBe('haha, jk...\n\n<tg-spoiler>(am I?)</tg-spoiler>');
+    expect(toTelegramHtml('||x||')).toBe('<tg-spoiler>x</tg-spoiler>');
+    expect(toTelegramHtml('||`x` and **y**||')).toBe('<tg-spoiler>x and <b>y</b></tg-spoiler>');
+    expect(htmlProblem(toTelegramHtml('||see [doc](https://a.example/)||'))).toBeNull();
+    expect(toPlainText('||(am I?)||')).toBe('(am I?)');
+  });
+
+  it('leaves bars anywhere else as text, and tables as tables', () => {
+    for (const line of ['a || b', '||one|| / ||two||', '**Use ||secret** here||', '[||s||](https://a.example/)', '|||one|| / ||two|||', '|| x||', '|||secret||']) {
+      expect(toTelegramHtml(line)).not.toContain('tg-spoiler');
+    }
+    expect(toTelegramHtml('| A ||B||')).toBe('• A · B');
+    expect(toPlainText('`a||b||c`')).toBe('a||b||c');
+    expect(toPlainText('||one|| / ||two||')).toBe('||one|| / ||two||');
+  });
 });
+

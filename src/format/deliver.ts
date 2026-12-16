@@ -2,6 +2,7 @@ import { GrammyError, type Api } from 'grammy';
 import type { Logger } from '../logger';
 import { placementOptions, type Placement } from '../services/actions';
 import { parseAnswer, sourcesLine, type AnswerSource, type AnswerTier } from './answer';
+import { DETAILS_TITLE } from '../copy';
 import { expandableQuote, htmlToPlain, toPlainText, toTelegramHtml } from './html';
 import { splitMessage, truncate, TELEGRAM_MAX_TEXT } from '../text';
 import { splitHtml } from './split';
@@ -116,7 +117,7 @@ export async function deliverAnswer(options: DeliverOptions, text: string, sourc
       : [...list];
   const summaryParts = splitHtml(toTelegramHtml(summary));
   const detailsHtml = details === null ? '' : toTelegramHtml(details);
-  const quote = detailsHtml.length === 0 ? '' : expandableQuote(detailsHtml);
+  const quote = detailsHtml.length === 0 ? '' : expandableQuote(`<b>${DETAILS_TITLE}</b>\n${detailsHtml}`);
   const lead = summaryParts.slice(0, -1);
   const tail = summaryParts.at(-1) ?? '';
   let first = true;

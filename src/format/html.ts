@@ -22,6 +22,7 @@ interface Open {
   bold: boolean;
   italic: boolean;
   link: boolean;
+  spoiler: boolean;
 }
 
 function isWord(char: string | undefined): boolean {
@@ -51,7 +52,7 @@ function inline(text: string, open: Open): string {
       if (end > i + 1 && !text.slice(i + 1, end).includes('\n')) {
         // Telegram refuses code inside bold, italic and links: the text stays, the backticks go.
         const code = escapeText(text.slice(i + 1, end));
-        out += open.bold || open.italic || open.link ? code : `<code>${code}</code>`;
+        out += open.bold || open.italic || open.link || open.spoiler ? code : `<code>${code}</code>`;
         i = end + 1;
         continue;
       }
@@ -85,15 +86,31 @@ function inline(text: string, open: Open): string {
 }
 
 const HEADING = /^\s{0,3}#{1,6}\s+(.*)$/;
-const TABLE_ROW = /^\s*\|.*\|\s*$/;
+// A table row starts with exactly one bar and ends with one; a line that starts
+// with two bars is never a table, so spoilers and tables cannot be confused.
+const TABLE_ROW = /^\s*\|(?!\|).*\|\s*$/;
 const TABLE_RULE = /^[\s|:-]+$/;
 const LIST_ITEM = /^\s*(?:-|•)\s+(.*)$/;
 
+// A spoiler is a whole line wrapped in two bars, nothing else on the line:
+// `||(am I?)||`. Its text neither starts nor ends with a bar, nor holds two in
+// a row. Bars anywhere else stay literal text.
+const SPOILER_LINE = /^\s*\|\|(?!\|)(.+?)(?<!\|)\|\|\s*$/;
+
+/** The hidden text of a whole-line spoiler, or null when the line is not one. */
+function spoilerLine(line: string): string | null {
+  const content = SPOILER_LINE.exec(line)?.[1];
+  if (content === undefined || content.includes('||') || /^\s|\s$/.test(content)) return null;
+  return content;
+}
+
 function convertLine(line: string): string | null {
+  const hidden = spoilerLine(line);
+  if (hidden !== null) return `<tg-spoiler>${inline(hidden, { bold: false, italic: false, link: false, spoiler: true })}</tg-spoiler>`;
   const heading = HEADING.exec(line);
   if (heading) {
     const title = heading[1]!.replace(/\*\*/g, '').trim();
-    return title.length === 0 ? '' : `<b>${inline(title, { bold: true, italic: false, link: false })}</b>`;
+    return title.length === 0 ? '' : `<b>${inline(title, { bold: true, italic: false, link: false, spoiler: false })}</b>`;
   }
   if (TABLE_ROW.test(line)) {
     if (TABLE_RULE.test(line)) return null;
@@ -103,11 +120,11 @@ function convertLine(line: string): string | null {
       .split('|')
       .map((cell) => cell.trim())
       .filter((cell) => cell.length > 0);
-    return cells.length === 0 ? null : `• ${inline(cells.join(' · '), { bold: false, italic: false, link: false })}`;
+    return cells.length === 0 ? null : `• ${inline(cells.join(' · '), { bold: false, italic: false, link: false, spoiler: false })}`;
   }
   const item = LIST_ITEM.exec(line);
-  if (item) return `• ${inline(item[1]!, { bold: false, italic: false, link: false })}`;
-  return inline(line, { bold: false, italic: false, link: false });
+  if (item) return `• ${inline(item[1]!, { bold: false, italic: false, link: false, spoiler: false })}`;
+  return inline(line, { bold: false, italic: false, link: false, spoiler: false });
 }
 
 /** Telegram HTML for a piece of model Markdown. */
@@ -138,7 +155,7 @@ export function toPlainText(markdown: string): string {
     .split('\n')
     .filter((line) => line.trim() !== DETAILS_MARKER)
     .map((line) =>
-      line
+      (spoilerLine(line) ?? line)
         .replace(/^\s{0,3}#{1,6}\s+/, '')
         .replace(/\[([^\][\n]+)\]\((https?:\/\/[^\s()<>]+)\)/g, '$1 ($2)')
         .replace(/\*\*([^\n]+?)\*\*/g, '$1')

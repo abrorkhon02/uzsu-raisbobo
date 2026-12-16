@@ -20,8 +20,11 @@ export function capDetails(text: string, max: number): string {
   if (text.length <= max) return text;
   const room = text.slice(0, max - 1);
   const at = room.lastIndexOf('\n');
-  if (at <= 0) return `${truncate(text, max).slice(0, -1).trimEnd()}…`;
-  return `${room.slice(0, at).trimEnd()}…`;
+  // A spoiler cut mid-line would lose its closing bars and show its text, so it goes whole.
+  if (at <= 0) return /^\s*\|\|(?!\|)/.test(text) ? '…' : `${truncate(text, max).slice(0, -1).trimEnd()}…`;
+  const kept = room.slice(0, at).trimEnd();
+  // A last line that is a spoiler stays intact: the ellipsis goes on a line of its own.
+  return /\|\|\s*$/.test(kept) ? `${kept}\n…` : `${kept}…`;
 }
 
 /**

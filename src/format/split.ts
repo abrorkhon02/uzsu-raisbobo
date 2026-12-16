@@ -6,8 +6,8 @@ import { TELEGRAM_MAX_TEXT } from '../text';
 // or an entity. Tags open at a cut are closed at the end of the part and
 // reopened at the start of the next one.
 
-const TOKEN = /<\/?[a-z]+(?: [^>]*)?>|&(?:amp|lt|gt|quot);|[\s\S]/gu;
-const OPENING = /^<([a-z]+)(?: [^>]*)?>$/;
+const TOKEN = /<\/?[a-z][a-z-]*(?: [^>]*)?>|&(?:amp|lt|gt|quot);|[\s\S]/gu;
+const OPENING = /^<([a-z][a-z-]*)(?: [^>]*)?>$/;
 
 interface Cut {
   /** Index of the first token of the break, which is dropped. */
