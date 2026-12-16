@@ -10,6 +10,8 @@ import type {
   ApplicationDelivery,
   ApplicationDeliveryStatus,
   ApplicationScanResult,
+  ActionFactOutcome,
+  ActionFactSave,
   ChatMessageQuery,
   ChatWindowQuery,
   ChatWindowRow,
@@ -565,7 +567,7 @@ export class PrismaStore extends PrismaReminderStore implements Store {
 
   async editChatMessage(chatId: number, messageId: number, text: string): Promise<boolean> {
     const changed = await this.prisma.$executeRaw`
-      UPDATE "chat_messages" SET "text" = ${text} WHERE "chat_id" = ${BigInt(chatId)} AND "message_id" = ${messageId}`;
+      UPDATE "chat_messages" SET "text" = ${text}, "revision" = "revision" + 1 WHERE "chat_id" = ${BigInt(chatId)} AND "message_id" = ${messageId}`;
     return changed > 0;
   }
 
@@ -622,6 +624,28 @@ export class PrismaStore extends PrismaReminderStore implements Store {
     return { id, ...fact };
   }
 
+  async saveFactForAction(save: ActionFactSave): Promise<ActionFactOutcome> {
+    const { actionId, fact, sourceRevision, sourceSince, now } = save;
+    return this.prisma.$transaction(async (tx) => {
+      const finished = await tx.pendingAction.updateMany({ where: { id: actionId, state: 'running' }, data: { state: 'done', resolvedAt: now } });
+      if (finished.count !== 1) return 'not_running';
+      // FOR SHARE holds the source row until the commit, so an edit or a forget racing the save either lands first
+      // (and the revision check fails) or waits for the save.
+      const inserted = await tx.$executeRaw`
+        INSERT INTO "saved_facts" ("id", "action_id", "text", "saved_by", "source_chat_id", "source_message_id", "source_chat_title", "source_date", "saved_at", "visibility")
+        SELECT ${randomUUID()}::uuid, ${actionId}::uuid, ${fact.text}, ${BigInt(fact.savedBy)}, ${BigInt(fact.sourceChatId)}, ${fact.sourceMessageId},
+          ${fact.sourceChatTitle}, ${fact.sourceDate}, ${fact.savedAt}, ${fact.visibility}
+        WHERE EXISTS (
+          SELECT 1 FROM "chat_messages"
+          WHERE "chat_id" = ${BigInt(fact.sourceChatId)} AND "message_id" = ${fact.sourceMessageId}
+            AND "revision" = ${sourceRevision} AND "sent_at" >= ${sourceSince}
+          FOR SHARE)`;
+      if (inserted === 1) return 'saved';
+      await tx.pendingAction.updateMany({ where: { id: actionId }, data: { state: 'cancelled', resolvedAt: now } });
+      return 'source_gone';
+    });
+  }
+
   async searchSavedFacts(query: SavedFactQuery): Promise<SavedFact[]> {
     if (query.limit <= 0) return [];
     const visibility = query.membersOnly ? Prisma.sql`AND "visibility" = 'members'` : Prisma.empty;
@@ -652,9 +676,10 @@ interface ChatMessageRow {
   chat_title: string | null;
   sent_at: Date;
   text: string;
+  revision: number;
 }
 
-const CHAT_MESSAGE_COLUMNS = Prisma.sql`"chat_id", "message_id", "thread_id", "sender_id", "sender_name", "chat_title", "sent_at", "text"`;
+const CHAT_MESSAGE_COLUMNS = Prisma.sql`"chat_id", "message_id", "thread_id", "sender_id", "sender_name", "chat_title", "sent_at", "text", "revision"`;
 
 function toChatMessage(row: ChatMessageRow): ChatMessageRecord {
   return {
@@ -666,6 +691,7 @@ function toChatMessage(row: ChatMessageRow): ChatMessageRecord {
     chatTitle: row.chat_title,
     date: row.sent_at,
     text: row.text,
+    revision: row.revision,
   };
 }
 

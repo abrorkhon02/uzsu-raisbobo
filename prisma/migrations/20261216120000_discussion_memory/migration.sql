@@ -2,6 +2,8 @@
 -- for 90 days (the daily memory-purge job deletes older rows), and the facts execs save from conversations.
 -- The bot's own rows also carry the exchange they belong to (reply_to, asker_id, tier, card), which the short-term
 -- window reads back: the last days of one person's exchanges with the bot in one chat and thread.
+-- `revision` counts the edits of a stored message, so a save card saves only the wording it showed.
+-- A saved fact carries the confirmation card it came from (action_id), so one card saves at most one fact.
 -- The search columns are generated from the text with the 'simple' configuration, since the chats mix Uzbek,
 -- Russian and English and no stemmer fits all three.
 CREATE TABLE "chat_messages" (
@@ -17,6 +19,7 @@ CREATE TABLE "chat_messages" (
     "asker_id" BIGINT,
     "tier" VARCHAR(8),
     "card" BOOLEAN NOT NULL DEFAULT false,
+    "revision" INTEGER NOT NULL DEFAULT 0,
     "search" tsvector GENERATED ALWAYS AS (to_tsvector('simple'::regconfig, "text")) STORED,
 
     CONSTRAINT "chat_messages_pkey" PRIMARY KEY ("chat_id","message_id"),
@@ -30,6 +33,7 @@ CREATE INDEX "chat_messages_search_idx" ON "chat_messages" USING GIN ("search");
 
 CREATE TABLE "saved_facts" (
     "id" UUID NOT NULL,
+    "action_id" UUID,
     "text" TEXT NOT NULL,
     "saved_by" BIGINT NOT NULL,
     "source_chat_id" BIGINT NOT NULL,
@@ -44,4 +48,5 @@ CREATE TABLE "saved_facts" (
     CONSTRAINT "saved_facts_visibility_check" CHECK ("visibility" IN ('exec', 'members'))
 );
 
+CREATE UNIQUE INDEX "saved_facts_action_id_key" ON "saved_facts"("action_id");
 CREATE INDEX "saved_facts_search_idx" ON "saved_facts" USING GIN ("search");

@@ -3,6 +3,8 @@ import { MemoryReminderStore } from './memoryReminderStore';
 import { tokenize } from '../../src/knowledge/index';
 import type { MailWatchState } from '../../src/mail/types';
 import type {
+  ActionFactOutcome,
+  ActionFactSave,
   ActionLogEntry,
   ApplicationCursor,
   ApplicationCursorPosition,
@@ -478,12 +480,14 @@ export class MemoryStore extends MemoryReminderStore implements Store {
   /** The exchange columns of the bot's own rows, by the same key; reads of a row leave them out. */
   readonly chatAnswers = new Map<string, ChatAnswerOf>();
   readonly savedFacts: SavedFact[] = [];
+  /** The action id of each fact a card saved, by fact id; unique like saved_facts.action_id. */
+  readonly factActions = new Map<string, string>();
 
   recordChatMessage(message: ChatMessageRecord): Promise<boolean> {
     const key = `${message.chatId}:${message.messageId}`;
     if (this.chatMessages.has(key)) return Promise.resolve(false);
     const { answer, ...row } = message;
-    this.chatMessages.set(key, { ...row });
+    this.chatMessages.set(key, { ...row, revision: 0 });
     if (answer) this.chatAnswers.set(key, { ...answer });
     return Promise.resolve(true);
   }
@@ -492,6 +496,7 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     const row = this.chatMessages.get(`${chatId}:${messageId}`);
     if (!row) return Promise.resolve(false);
     row.text = text;
+    row.revision = (row.revision ?? 0) + 1;
     return Promise.resolve(true);
   }
 
@@ -554,6 +559,25 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     const saved = { id: randomUUID(), ...fact };
     this.savedFacts.push(saved);
     return Promise.resolve({ ...saved });
+  }
+
+  /** Checks everything before changing anything, so a refused save leaves the store as it was, like a rollback. */
+  saveFactForAction(save: ActionFactSave): Promise<ActionFactOutcome> {
+    const action = this.pending.get(save.actionId);
+    if (!action || action.state !== 'running') return Promise.resolve('not_running');
+    if ([...this.factActions.values()].includes(save.actionId)) {
+      return Promise.reject(new Error('duplicate key value violates unique constraint "saved_facts_action_id_key"'));
+    }
+    const source = this.chatMessages.get(`${save.fact.sourceChatId}:${save.fact.sourceMessageId}`);
+    if (!source || (source.revision ?? 0) !== save.sourceRevision || source.date < save.sourceSince) {
+      Object.assign(action, { state: 'cancelled', resolvedAt: save.now });
+      return Promise.resolve('source_gone');
+    }
+    const saved = { id: randomUUID(), ...save.fact };
+    this.savedFacts.push(saved);
+    this.factActions.set(saved.id, save.actionId);
+    Object.assign(action, { state: 'done', resolvedAt: save.now });
+    return Promise.resolve('saved');
   }
 
   searchSavedFacts(query: SavedFactQuery): Promise<SavedFact[]> {

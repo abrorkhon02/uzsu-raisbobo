@@ -7,7 +7,7 @@ import { editHtmlMessage, sendHtmlPart } from '../format/deliver';
 import { truncate, TELEGRAM_MAX_TEXT } from '../text';
 import type { LinearClient } from '../linear/types';
 import { logError, type Logger } from '../logger';
-import type { ChatMemory } from '../memory/chatMemory';
+import { MEMORY_MS, type ChatMemory } from '../memory/chatMemory';
 import { storeFactSink, type FactSink } from '../memory/factSink';
 import type { ActionOutcome, PendingAction, SavedFactVisibility, Store } from '../store/types';
 import {
@@ -222,16 +222,25 @@ export class ActionService {
    * always shows the outcome, even when the store fails afterwards. A save
    * card's source message must also still be one the asker may recall from
    * the card's chat, and a forget card's message one the asker may make the
-   * bot forget from there; otherwise it ends as cancelled the same way. Every
-   * check here asks Telegram past the membership cache.
+   * bot forget from there; otherwise it ends as cancelled and the card says
+   * so. Every check here asks Telegram past the membership cache.
    */
   private async run(row: PendingAction, payload: ActionPayload): Promise<void> {
     const { store, linear, clock, logger, access } = this.options;
-    if (!(await access.execIn(row.telegramUserId, row.chatId, { fresh: true })) || !(await this.sourceReadable(row, payload))) {
+    if (!(await access.execIn(row.telegramUserId, row.chatId, { fresh: true }))) {
       await this.quietly('pending_finish_failed', () => store.finishPending(row.id, 'cancelled', clock()));
       await this.quietly('payload_clear_failed', () => store.clearPayload(row.id));
       await this.log(row.telegramUserId, row, payload, 'cancelled');
       logger.info({ event: 'action_dropped_access_lost', kind: payload.kind }, 'action dropped, access lost');
+      return;
+    }
+    // The asker is still an exec here, so the card may say it was cancelled.
+    if (!(await this.sourceReadable(row, payload))) {
+      await this.quietly('pending_finish_failed', () => store.finishPending(row.id, 'cancelled', clock()));
+      await this.editCard(row, payload, 'cancelled');
+      await this.quietly('payload_clear_failed', () => store.clearPayload(row.id));
+      await this.log(row.telegramUserId, row, payload, 'cancelled');
+      logger.info({ event: 'action_dropped_source_unreadable', kind: payload.kind }, 'action dropped, source unreadable');
       return;
     }
     const current = await this.currentRun(row.id);
@@ -246,18 +255,17 @@ export class ActionService {
       }
       return;
     }
+    if (payload.kind === 'save_fact') {
+      await this.runSave(row, payload);
+      return;
+    }
     let outcome: 'done' | 'failed' = 'done';
     let created: CreatedIssue | undefined;
     let identifier = payloadIdentifier(payload);
     this.dispatched.add(row.id);
     try {
       try {
-        const result =
-          payload.kind === 'save_fact'
-            ? await this.save(row, payload)
-            : payload.kind === 'forget_message'
-              ? await this.forget(row, payload)
-              : await executeAction(linear, payload);
+        const result = payload.kind === 'forget_message' ? await this.forget(row, payload) : await executeAction(linear, payload);
         identifier = result.identifier;
         if (result.url !== undefined && result.identifier !== null) created = { url: result.url, identifier: result.identifier };
       } catch (error) {
@@ -309,20 +317,76 @@ export class ActionService {
     return { identifier: null };
   }
 
-  /** Writes a confirmed save card through the fact sink, with the visibility its press chose. */
-  private async save(row: PendingAction, payload: Extract<ActionPayload, { kind: 'save_fact' }>): Promise<ExecutionResult> {
-    if (payload.visibility === undefined) throw new Error('a save runs only after a press chose who reads it');
-    await this.saveFact({
-      text: payload.text,
-      savedBy: row.telegramUserId,
-      sourceChatId: payload.sourceChatId,
-      sourceMessageId: payload.sourceMessageId,
-      sourceChatTitle: payload.sourceChatTitle,
-      sourceDate: new Date(payload.sourceDate),
-      savedAt: this.options.clock(),
-      visibility: payload.visibility,
-    });
-    return { identifier: null };
+  /**
+   * Runs a claimed save card. The sink ends the card and writes the fact in
+   * one transaction, so the card shows what the store holds: saved, or
+   * cancelled when the source message was forgotten, edited since the card
+   * showed it, or aged out of memory. When the sink throws, the stored state
+   * decides: a commit that landed shows saved or cancelled, a row still
+   * running ends failed, and a state that cannot be read shows interrupted.
+   */
+  private async runSave(row: PendingAction, payload: Extract<ActionPayload, { kind: 'save_fact' }>): Promise<void> {
+    const { store, logger } = this.options;
+    let outcome: 'done' | 'failed' | 'cancelled' | 'interrupted';
+    this.dispatched.add(row.id);
+    try {
+      const saved = await this.save(row, payload);
+      if (saved === 'not_running') {
+        logger.info({ event: 'action_dropped_not_running', kind: payload.kind }, 'action dropped, no longer running');
+        return;
+      }
+      outcome = saved;
+      await this.editCard(row, payload, outcome);
+      await this.quietly('payload_clear_failed', () => store.clearPayload(row.id));
+    } finally {
+      this.dispatched.delete(row.id);
+    }
+    await this.log(row.telegramUserId, row, payload, outcome, null);
+    logger.info({ event: `action_${outcome}`, kind: payload.kind }, `action ${outcome}`);
+  }
+
+  /** Writes a confirmed save card through the fact sink, with the visibility its press chose; the card's outcome. */
+  private async save(
+    row: PendingAction,
+    payload: Extract<ActionPayload, { kind: 'save_fact' }>,
+  ): Promise<'done' | 'failed' | 'cancelled' | 'interrupted' | 'not_running'> {
+    const { store, clock, logger } = this.options;
+    try {
+      if (payload.visibility === undefined) throw new Error('a save runs only after a press chose who reads it');
+      const now = clock();
+      const saved = await this.saveFact({
+        actionId: row.id,
+        fact: {
+          text: payload.text,
+          savedBy: row.telegramUserId,
+          sourceChatId: payload.sourceChatId,
+          sourceMessageId: payload.sourceMessageId,
+          sourceChatTitle: payload.sourceChatTitle,
+          sourceDate: new Date(payload.sourceDate),
+          savedAt: now,
+          visibility: payload.visibility,
+        },
+        sourceRevision: payload.sourceRevision,
+        sourceSince: new Date(now.getTime() - MEMORY_MS),
+        now,
+      });
+      return saved === 'saved' ? 'done' : saved === 'source_gone' ? 'cancelled' : 'not_running';
+    } catch (error) {
+      logError(logger, error, 'action_failed');
+    }
+    let state: PendingAction['state'] | null = null;
+    try {
+      state = (await store.getPending(row.id))?.state ?? null;
+    } catch (error) {
+      logError(logger, error, 'pending_read_failed');
+    }
+    if (state === 'done' || state === 'cancelled') return state;
+    // Unknown: the card must not claim either way.
+    if (state === null) return 'interrupted';
+    // Recovery ended it meanwhile and edited the card itself.
+    if (state !== 'running') return 'not_running';
+    await this.quietly('pending_finish_failed', () => store.finishPending(row.id, 'failed', clock()));
+    return 'failed';
   }
 
   /** The stored row while it is still running with a payload; null otherwise or when it cannot be read. */

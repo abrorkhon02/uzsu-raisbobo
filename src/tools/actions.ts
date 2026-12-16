@@ -65,7 +65,9 @@ export const payloadSchema = z.discriminatedUnion('kind', [
     text: z.string().min(1),
     sourceChatId: z.number().int(),
     sourceChatTitle: z.string().nullable(),
-    sourceMessageId: z.number().int().nullable(),
+    sourceMessageId: z.number().int(),
+    /** The stored revision of the source message the card showed; 0 when it was not stored yet. */
+    sourceRevision: z.number().int().min(0),
     /** When the source message was sent, as an ISO instant. */
     sourceDate: z.string().min(1),
     /** Set by the press, never by the model: who reads the saved fact. */
@@ -255,6 +257,7 @@ function saveCardStatus(visibility: 'exec' | 'members' | undefined, state: CardS
   if (state === 'pending') return SAVE_QUESTION;
   if (state === 'done') return saveStatus[visibility ?? 'exec'];
   if (state === 'failed') return saveStatus.failed;
+  if (state === 'interrupted') return saveStatus.interrupted;
   return cardStatus[state];
 }
 

@@ -170,6 +170,8 @@ export interface ChatMessageRecord {
   chatTitle: string | null;
   date: Date;
   text: string;
+  /** How many times the stored text was edited; set by reads, ignored by writes (a new row starts at 0). */
+  revision?: number;
   /** Only on the bot's own answers, and only when written: which exchange the row belongs to. Reads leave it out. */
   answer?: ChatAnswerOf;
 }
@@ -241,6 +243,22 @@ export interface SavedFact {
 }
 
 export type NewSavedFact = Omit<SavedFact, 'id'>;
+
+/**
+ * The save of a confirmed save card: its fact, saved only while the card is
+ * still running and its source message is still stored with the revision the
+ * card showed, sent at or after `sourceSince`.
+ */
+export interface ActionFactSave {
+  actionId: string;
+  fact: NewSavedFact & { sourceMessageId: number };
+  sourceRevision: number;
+  sourceSince: Date;
+  now: Date;
+}
+
+/** saved: the fact is in and the card done; source_gone: nothing saved, the card cancelled; not_running: nothing changed. */
+export type ActionFactOutcome = 'saved' | 'source_gone' | 'not_running';
 
 /** A saved fact search; `membersOnly` returns only facts members may read. */
 export interface SavedFactQuery {
@@ -393,7 +411,7 @@ export interface Store extends ReminderStore {
   /**
    * Replaces the text of a stored message after a Telegram edit. Never
    * inserts, so an edit cannot bring back a forgotten or purged message.
-   * True when a row changed.
+   * Every edit adds one to the row's revision. True when a row changed.
    */
   editChatMessage(chatId: number, messageId: number, text: string): Promise<boolean>;
   getChatMessage(chatId: number, messageId: number): Promise<ChatMessageRecord | null>;
@@ -413,6 +431,13 @@ export interface Store extends ReminderStore {
   /** Deletes every message dated before `before`; returns the count. */
   purgeChatMessages(before: Date): Promise<number>;
   saveFact(fact: NewSavedFact): Promise<SavedFact>;
+  /**
+   * In one transaction: the card's action running -> done, then the fact,
+   * inserted only while its source message is stored with the card's
+   * revision; without the source the action ends cancelled instead and
+   * nothing is saved. A card's action saves at most one fact.
+   */
+  saveFactForAction(save: ActionFactSave): Promise<ActionFactOutcome>;
   /** Saved facts whose text matches the query's terms, newest source first. */
   searchSavedFacts(query: SavedFactQuery): Promise<SavedFact[]>;
 }

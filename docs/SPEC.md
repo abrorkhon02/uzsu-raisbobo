@@ -310,7 +310,11 @@ request.
 with its source message as a card; nothing is saved until the person presses it,
 for leadership only or for members too. Saved facts appear next to Notion pages in
 `search_knowledge` results (members see only the ones saved for members), and are
-kept until deleted, not purged after 90 days.
+kept until deleted, not purged after 90 days. The press saves the fact and ends
+the card in one transaction, and only while the source message is still stored,
+unedited since the card showed it and younger than 90 days; otherwise nothing is
+saved and the card shows cancelled. A card saves at most one fact, and when the
+store fails mid-save the card shows what the store committed.
 
 **Purge.** A daily job deletes every message older than 90 days, claimed once
 per Berlin day under the `memory-purge:<date>` job-run key and checked every

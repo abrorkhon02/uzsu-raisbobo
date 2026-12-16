@@ -1,7 +1,8 @@
 import { afterAll, describe, expect, it } from 'vitest';
 import type { AccessRegister } from '../../src/accessRegister';
-import { CANCEL_BUTTON, DO_IT_BUTTON, forgetStatus, SAVE_FOR_EXECS_BUTTON, SAVE_FOR_MEMBERS_BUTTON, SAVE_QUESTION, saveStatus } from '../../src/copy';
+import { CANCEL_BUTTON, cardStatus, DO_IT_BUTTON, forgetStatus, SAVE_FOR_EXECS_BUTTON, SAVE_FOR_MEMBERS_BUTTON, SAVE_QUESTION, saveStatus } from '../../src/copy';
 import { KnowledgeIndex } from '../../src/knowledge/index';
+import { MEMORY_MS } from '../../src/memory/chatMemory';
 import type { ChatMessageRecord, SavedFact } from '../../src/store/types';
 import { MEMORY_TOOLS } from '../../src/tools/definitions';
 import { FORGET_BY_REPLY, FORGET_NOT_FOUND, MEMBER_TOOL_REFUSAL, RECALL_NOTICE } from '../../src/tools/runner';
@@ -76,6 +77,11 @@ function results(h: Harness): { content: unknown; isError: boolean }[] {
 
 async function stored(h: Harness, chatId: number, messageId: number): Promise<boolean> {
   return (await h.rawStore.getChatMessage(chatId, messageId)) !== null;
+}
+
+/** The pending action id a card's first button carries. */
+function actionId(card: { buttons: { data?: string }[] }): string {
+  return card.buttons[0]!.data!.split(':')[2]!;
 }
 
 async function facts(h: Harness): Promise<SavedFact[]> {
@@ -275,6 +281,88 @@ describe('save_to_knowledge (invariant 5)', () => {
 
     expect(await facts(h)).toEqual([]);
     expect(h.tg.message(TG.amina.id, card.messageId).text).not.toContain(saveStatus.members);
+    expect(h.tg.message(TG.amina.id, card.messageId).text).toContain(cardStatus.cancelled);
+  });
+
+  it('saves nothing and shows the card cancelled when the source was forgotten after the card was posted', async () => {
+    const h = await harness();
+    await seed(h);
+    h.model.script(tool('save_to_knowledge', { text: 'The gala budget is 900 EUR.', ref: `${GROUP_ID}:501` }), text('Card posted.'));
+    await h.send(privateText(TG.amina, 'save the gala budget'));
+    const card = h.tg.cardsIn(TG.amina.id).at(-1)!;
+
+    await h.rawStore.deleteChatMessage(GROUP_ID, 501);
+    await h.press(TG.amina, card, SAVE_FOR_EXECS_BUTTON);
+
+    expect(await facts(h)).toEqual([]);
+    expect(h.tg.message(TG.amina.id, card.messageId).text).toContain(cardStatus.cancelled);
+    expect((await h.rawStore.getPending(actionId(card)))?.state).toBe('cancelled');
+  });
+
+  it('saves nothing and shows the card cancelled when the source was edited after the card showed it', async () => {
+    const h = await harness();
+    await seed(h);
+    h.model.script(tool('save_to_knowledge', { text: 'The gala budget is 900 EUR.', ref: `${GROUP_ID}:501` }), text('Card posted.'));
+    await h.send(privateText(TG.amina, 'save the gala budget'));
+    const card = h.tg.cardsIn(TG.amina.id).at(-1)!;
+
+    await h.rawStore.editChatMessage(GROUP_ID, 501, 'The gala budget is 1200 EUR.');
+    await h.press(TG.amina, card, SAVE_FOR_EXECS_BUTTON);
+
+    expect(await facts(h)).toEqual([]);
+    expect(h.tg.message(TG.amina.id, card.messageId).text).toContain(cardStatus.cancelled);
+  });
+
+  it('saves nothing and shows the card cancelled when the source aged past the memory window before the press', async () => {
+    const h = await harness();
+    await h.rawStore.recordChatMessage(message(GROUP_ID, 901, TG.bek, 'Gala raffle moved', new Date(h.now.value.getTime() - MEMORY_MS + 2 * MINUTE)));
+    h.model.script(tool('save_to_knowledge', { text: 'The gala raffle moved.', ref: `${GROUP_ID}:901` }), text('Card posted.'));
+    await h.send(privateText(TG.amina, 'save the raffle'));
+    const card = h.tg.cardsIn(TG.amina.id).at(-1)!;
+
+    h.now.value = new Date(h.now.value.getTime() + 3 * MINUTE);
+    await h.press(TG.amina, card, SAVE_FOR_EXECS_BUTTON);
+
+    expect(await facts(h)).toEqual([]);
+    expect(h.tg.message(TG.amina.id, card.messageId).text).toContain(cardStatus.cancelled);
+  });
+
+  it('shows saved from the committed state when the store throws after the commit, and a retry saves nothing twice', async () => {
+    const h = await harness();
+    await seed(h);
+    h.model.script(tool('save_to_knowledge', { text: 'The gala budget is 900 EUR.', ref: `${GROUP_ID}:501` }), text('Card posted.'));
+    await h.send(privateText(TG.amina, 'save the gala budget'));
+    const card = h.tg.cardsIn(TG.amina.id).at(-1)!;
+    const commit = h.rawStore.saveFactForAction.bind(h.rawStore);
+    const sent: Parameters<typeof commit>[0][] = [];
+    h.rawStore.saveFactForAction = async (save) => {
+      sent.push(save);
+      await commit(save);
+      throw new Error('connection lost after the commit');
+    };
+
+    await h.press(TG.amina, card, SAVE_FOR_EXECS_BUTTON);
+
+    expect((await facts(h)).map((f) => f.text)).toEqual(['The gala budget is 900 EUR.']);
+    expect(h.tg.message(TG.amina.id, card.messageId).text).toContain(saveStatus.exec);
+    expect(await commit(sent[0]!)).toBe('not_running');
+    await h.press(TG.amina, card, SAVE_FOR_EXECS_BUTTON);
+    expect((await facts(h)).map((f) => f.text)).toEqual(['The gala budget is 900 EUR.']);
+  });
+
+  it('ends a save failed, with nothing saved, when the store throws before the commit', async () => {
+    const h = await harness();
+    await seed(h);
+    h.model.script(tool('save_to_knowledge', { text: 'The gala budget is 900 EUR.', ref: `${GROUP_ID}:501` }), text('Card posted.'));
+    await h.send(privateText(TG.amina, 'save the gala budget'));
+    const card = h.tg.cardsIn(TG.amina.id).at(-1)!;
+
+    h.failStore('saveFactForAction');
+    await h.press(TG.amina, card, SAVE_FOR_EXECS_BUTTON);
+
+    expect(await facts(h)).toEqual([]);
+    expect(h.tg.message(TG.amina.id, card.messageId).text).toContain(saveStatus.failed);
+    expect((await h.rawStore.getPending(actionId(card)))?.state).toBe('failed');
   });
 
   it('refuses a ref the asker may not read, and posts no card', async () => {

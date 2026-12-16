@@ -113,11 +113,12 @@ export const cardStatus = {
   interrupted: '⚠️ Interrupted, nothing confirmed. Check Linear before asking again.',
 } as const;
 
-/** The status line of a save card that has ended with a save, or failed to save. */
+/** The status line of a save card that has ended with a save, failed to save, or stopped without an outcome. */
 export const saveStatus = {
   exec: '✅ Saved for leadership',
   members: '✅ Saved for leadership and members',
   failed: '⚠️ Not saved. Ask again.',
+  interrupted: '⚠️ Interrupted, save not confirmed. Check before saving again.',
 } as const;
 
 /** The status line of a forget card that has ended with a delete, or could not confirm one. */

@@ -357,19 +357,21 @@ export class ToolRunner {
    */
   private async proposeSave(memory: ChatMemory, input: ToolInput<'save_to_knowledge'>, context: ExecToolContext): Promise<ToolOutcome> {
     const asker = { id: context.asker.telegramId, tier: 'exec' as const };
-    let source: { chatId: number; chatTitle: string | null; messageId: number | null; date: Date };
+    let source: { chatId: number; chatTitle: string | null; messageId: number; revision: number; date: Date };
     if (input.ref !== undefined) {
       const { chatId, messageId } = parseRef(input.ref);
       const row = await memory.readable(asker, context.chat.id, chatId, messageId);
       if (!row) throw new ToolInputError('No stored message with that ref that this person may read here. Nothing was proposed.');
-      source = { chatId, chatTitle: row.chatTitle, messageId, date: row.date };
+      source = { chatId, chatTitle: row.chatTitle, messageId, revision: row.revision ?? 0, date: row.date };
     } else {
       const turn = context.turn;
       if (!turn || !(await memory.visibleChats(asker, context.chat.id)).includes(context.chat.id)) {
         throw new ToolInputError('This chat is not one whose messages can be saved. Nothing was proposed.');
       }
       const message = turn.replyTo ?? turn;
-      source = { chatId: context.chat.id, chatTitle: turn.chatTitle, messageId: message.messageId, date: message.date };
+      // The press saves only this revision of the source; a message not stored yet starts at 0.
+      const stored = await memory.readable(asker, context.chat.id, context.chat.id, message.messageId);
+      source = { chatId: context.chat.id, chatTitle: turn.chatTitle, messageId: message.messageId, revision: stored?.revision ?? 0, date: message.date };
     }
     return this.post(
       {
@@ -379,6 +381,7 @@ export class ToolRunner {
         sourceChatId: source.chatId,
         sourceChatTitle: source.chatTitle,
         sourceMessageId: source.messageId,
+        sourceRevision: source.revision,
         sourceDate: source.date.toISOString(),
       },
       context,

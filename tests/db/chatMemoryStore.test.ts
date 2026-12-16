@@ -1,6 +1,6 @@
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { PrismaStore } from '../../src/store/prismaStore';
-import type { ChatAnswerOf, ChatMessageQuery, ChatMessageRecord, ChatWindowQuery, NewSavedFact, SavedFactQuery } from '../../src/store/types';
+import type { ActionFactSave, ChatAnswerOf, ChatMessageQuery, ChatMessageRecord, ChatWindowQuery, NewSavedFact, SavedFactQuery } from '../../src/store/types';
 import { testPrisma, truncateAll } from '../helpers/harness';
 
 const prisma = testPrisma();
@@ -28,6 +28,7 @@ function msg(messageId: number, text: string, over: Partial<ChatMessageRecord> =
     chatTitle: 'Exec',
     date: at(messageId),
     text,
+    revision: 0,
     ...over,
   };
 }
@@ -63,9 +64,17 @@ describe('editChatMessage', () => {
   it('updates the text of an existing row and keeps the other fields', async () => {
     await store.recordChatMessage(msg(1, 'old budget'));
     expect(await store.editChatMessage(CHAT, 1, 'new schedule')).toBe(true);
-    expect(await store.getChatMessage(CHAT, 1)).toEqual(msg(1, 'new schedule'));
+    expect(await store.getChatMessage(CHAT, 1)).toEqual(msg(1, 'new schedule', { revision: 1 }));
     expect(ids(await store.searchChatMessages(query({ terms: ['sched'] })))).toEqual([1]);
     expect(await store.searchChatMessages(query({ terms: ['budg'] }))).toEqual([]);
+  });
+
+  it('adds one to the revision on every edit, and a write never sets it', async () => {
+    await store.recordChatMessage(msg(1, 'first', { revision: 7 }));
+    expect((await store.getChatMessage(CHAT, 1))?.revision).toBe(0);
+    await store.editChatMessage(CHAT, 1, 'second');
+    await store.editChatMessage(CHAT, 1, 'third');
+    expect((await store.getChatMessage(CHAT, 1))?.revision).toBe(2);
   });
 
   it('never inserts a missing row', async () => {
@@ -260,6 +269,69 @@ describe('saved facts', () => {
   it('does not error on tsquery syntax in terms', async () => {
     await store.saveFact(fact('budget alpha'));
     expect((await store.searchSavedFacts(factQuery({ terms: ["bud&|!:*()'get"] }))).map((row) => row.text)).toEqual(['budget alpha']);
+  });
+
+  const ACTION = '3f1c2b4a-5d6e-4f70-8a91-b2c3d4e5f607';
+  async function runningAction(id = ACTION): Promise<void> {
+    await store.createPending({ id, telegramUserId: 5_123_456_789, chatId: CHAT, kind: 'save_fact', payload: {}, createdAt: at(90), expiresAt: at(200) });
+    expect(await store.claimPending(id, at(95))).toBe(true);
+  }
+  function actionSave(over: Partial<ActionFactSave> = {}): ActionFactSave {
+    return { actionId: ACTION, fact: { ...fact('Gala budget is 900'), sourceMessageId: 42 }, sourceRevision: 0, sourceSince: at(-10), now: at(100), ...over };
+  }
+
+  it('saveFactForAction saves the fact and ends the action done in one step', async () => {
+    await store.recordChatMessage(msg(42, 'The gala budget is 900'));
+    await runningAction();
+
+    expect(await store.saveFactForAction(actionSave())).toBe('saved');
+
+    expect((await store.searchSavedFacts(factQuery({ terms: ['gala'] }))).map((f) => f.text)).toEqual(['Gala budget is 900']);
+    expect(await store.getPending(ACTION)).toMatchObject({ state: 'done', resolvedAt: at(100) });
+  });
+
+  it('saveFactForAction saves nothing and ends the action cancelled when the source is gone, edited or too old', async () => {
+    for (const [index, prepare] of [
+      async () => {},
+      async () => {
+        await store.recordChatMessage(msg(42, 'The gala budget is 900'));
+        await store.editChatMessage(CHAT, 42, 'The gala budget is 1200');
+      },
+      async () => store.recordChatMessage(msg(42, 'The gala budget is 900', { date: at(-11) })),
+    ].entries()) {
+      await truncateAll(prisma);
+      await prepare();
+      await runningAction();
+
+      expect(await store.saveFactForAction(actionSave()), `case ${index}`).toBe('source_gone');
+
+      expect(await store.searchSavedFacts(factQuery())).toEqual([]);
+      expect(await store.getPending(ACTION)).toMatchObject({ state: 'cancelled', resolvedAt: at(100) });
+    }
+  });
+
+  it('saveFactForAction changes nothing for an action that is not running', async () => {
+    await store.recordChatMessage(msg(42, 'The gala budget is 900'));
+    await store.createPending({ id: ACTION, telegramUserId: 5_123_456_789, chatId: CHAT, kind: 'save_fact', payload: {}, createdAt: at(90), expiresAt: at(200) });
+
+    expect(await store.saveFactForAction(actionSave())).toBe('not_running');
+
+    expect(await store.searchSavedFacts(factQuery())).toEqual([]);
+    expect((await store.getPending(ACTION))?.state).toBe('pending');
+    expect(await store.saveFactForAction(actionSave({ actionId: '00000000-0000-4000-8000-000000000000' }))).toBe('not_running');
+  });
+
+  it('saves at most one fact per action: a second save with the same action id is refused and rolled back', async () => {
+    await store.recordChatMessage(msg(42, 'The gala budget is 900'));
+    await runningAction();
+    expect(await store.saveFactForAction(actionSave())).toBe('saved');
+    // The same action running again (as a replay would leave it) still cannot save a second fact.
+    await prisma.pendingAction.update({ where: { id: ACTION }, data: { state: 'running' } });
+
+    await expect(store.saveFactForAction(actionSave())).rejects.toThrow(/saved_facts_action_id_key|Unique constraint/);
+
+    expect(await store.searchSavedFacts(factQuery())).toHaveLength(1);
+    expect((await store.getPending(ACTION))?.state).toBe('running');
   });
 
   it('rejects a visibility the migration check does not allow', async () => {

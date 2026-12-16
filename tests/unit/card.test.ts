@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { saveStatus } from '../../src/copy';
 import { cardText, type ActionPayload } from '../../src/tools/actions';
 import { MAX_COMMENT_CHARS, MAX_NEW_DESCRIPTION_CHARS, MAX_TITLE_CHARS } from '../../src/tools/definitions';
 import { singleLine, TELEGRAM_MAX_TEXT, textBlock, visibleLength } from '../../src/text';
@@ -92,5 +93,25 @@ describe('text cleaning', () => {
 
   it('textBlock keeps line breaks as \\n and drops other control and format characters', () => {
     expect(textBlock(`a\r\nb\rc${NEL}d\te${RLO}${ZWJ}${String.fromCharCode(7)}\n`)).toBe('a\nb\nc\nd e');
+  });
+});
+
+describe('save card status', () => {
+  it('says an interrupted save was not confirmed, in save wording without Linear', () => {
+    const save: ActionPayload = {
+      kind: 'save_fact',
+      askerName: 'Amina',
+      text: 'The gala budget is 900 EUR.',
+      sourceChatId: -1001000000100,
+      sourceChatTitle: 'Superheroes',
+      sourceMessageId: 501,
+      sourceRevision: 0,
+      sourceDate: '2026-11-05T10:00:00.000Z',
+      visibility: 'exec',
+    };
+    const shown = cardText(save, 'interrupted');
+    expect(shown).toContain('⚠️ Interrupted, save not confirmed. Check before saving again.');
+    expect(saveStatus.interrupted).toBe('⚠️ Interrupted, save not confirmed. Check before saving again.');
+    expect(shown).not.toContain('Linear');
   });
 });
