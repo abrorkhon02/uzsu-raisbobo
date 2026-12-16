@@ -26,10 +26,10 @@ export const lines = {
     '<b>Assalomu alaykum.</b> Ask me about UzSU or your Linear tasks. I propose, you press <b>Do it</b>.',
   ],
   memberStart: [
-    "<b>Assalomu alaykum.</b> I'm the grandpa of UzSU. Ask me about UzSU, short questions get short answers.",
+    "<b>Assalomu alaykum.</b> I'm Rais, the elder of UzSU. Ask me about UzSU, short questions get short answers.",
   ],
   emptyMention: [
-    'You called? Grandpa is listening. Ask me something.',
+    'You called? Rais is listening. Ask me something.',
     'Yes? I came all this way. Ask me something.',
     "I heard my name and nothing else. Ask me something, I'll wait. I'm good at waiting.",
   ],
@@ -38,11 +38,11 @@ export const lines = {
     'Too long for one sitting, even for me. Under 4000 characters, please.',
   ],
   rateLimited: [
-    '⏳ 30 questions this hour. Grandpa needs his tea, back soon.',
+    '⏳ 30 questions this hour. Rais needs his tea, back soon.',
   ],
   memberBudgetReached: [
-    '🧾 Grandpa is doing his taxes. Come back later, and bring a calculator.',
-    '🧾 Grandpa is buried in receipts doing his taxes. Ask me again later.',
+    '🧾 Rais is doing his taxes. Come back later, and bring a calculator.',
+    '🧾 Rais is buried in receipts doing his taxes. Ask me again later.',
     '🧾 Doing my taxes. Every answer this month is already declared. Come back later.',
   ],
   budgetReached: [
@@ -59,7 +59,7 @@ export const lines = {
   ],
   refusal: [
     "That one I won't answer. Ask me something else.",
-    'Grandpa passes on that one. Ask me something else.',
+    'Rais passes on that one. Ask me something else.',
   ],
   cutOff: [
     '✂️ I ran out of room. Ask a narrower question.',
@@ -70,12 +70,12 @@ export const lines = {
   ],
   noAnswer: [
     'I have nothing useful to say to that. Try asking differently.',
-    'Grandpa is speechless, which is rare. Try asking differently.',
+    'Rais is speechless, which is rare. Try asking differently.',
   ],
   briefGreeting: [
     "Morning. RaisBobo walked the boards so you don't have to. Sit, read, breathe.",
     'Good morning. The lists are in, and none of it is my fault. Mostly.',
-    'Your morning brief, straight from grandpa. Strong tea recommended.',
+    'Your morning brief, straight from Rais. Strong tea recommended.',
     'I read the boards at dawn so you could sleep.',
   ],
 } as const;
@@ -159,9 +159,9 @@ export function memberCappedLine(limit: number, pick: Pick): string {
 /** The introduction posted when RaisBobo is added to a group. */
 export const intro = {
   execLead: (notion: boolean): string =>
-    `👴 Assalomu alaykum, leadership. I'm RaisBobo, the grandpa of UzSU. ${notion ? 'I read your Notion, ' : 'I '}keep an eye on your Linear, and touch nothing until you press the button. Everything I can do is below; it's a long list, I've lived a long time.`,
+    `👴 Assalomu alaykum, leadership. I'm Rais Bobo, Rais for short. ${notion ? 'I read your Notion, ' : 'I '}keep an eye on your Linear, and touch nothing until you press the button. Everything I can do is below; it's a long list, I've lived a long time.`,
   memberLead:
-    "👴 Assalomu alaykum. I'm RaisBobo, the grandpa of UzSU. Ask me anything about UzSU and I'll answer briefly, which at my age is a miracle. Everything I can do is below.",
-  doorOnlyLead: "👴 Assalomu alaykum. I'm RaisBobo, the grandpa of UzSU. I mind the door here, and I'm watching.",
+    "👴 Assalomu alaykum. I'm Rais Bobo, Rais for short. Ask me anything about UzSU and I'll answer briefly, which at my age is a miracle. Everything I can do is below.",
+  doorOnlyLead: "👴 Assalomu alaykum. I'm Rais Bobo, Rais for short. I mind the door here, and I'm watching.",
   howToAsk: "In here, mention me or reply to one of my messages, otherwise I assume you're talking to someone younger.",
 };

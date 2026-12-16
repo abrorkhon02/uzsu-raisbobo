@@ -83,7 +83,7 @@ describe('spend pools', () => {
 
     await h.send(privateText(TG.member, 'what is UzSU?'));
     expect(h.model.requests).toHaveLength(0);
-    expect(h.tg.textsTo(TG.member.id)).toEqual(['🧾 Grandpa is doing his taxes. Come back later, and bring a calculator.']);
+    expect(h.tg.textsTo(TG.member.id)).toEqual(['🧾 Rais is doing his taxes. Come back later, and bring a calculator.']);
     expect(h.logs.join('')).toContain('member_budget_reached');
 
     await h.send(privateText(TG.amina, 'hello'));
@@ -206,7 +206,7 @@ describe('spend reservation', () => {
     await spend(refused, 'member', 1_000_000 - maxCost + 1);
     await refused.send(privateText(TG.member, QUESTION));
     expect(refused.model.requests).toHaveLength(0);
-    expect(refused.tg.textsTo(TG.member.id)).toEqual(['🧾 Grandpa is doing his taxes. Come back later, and bring a calculator.']);
+    expect(refused.tg.textsTo(TG.member.id)).toEqual(['🧾 Rais is doing his taxes. Come back later, and bring a calculator.']);
 
     const fits = await harness();
     await spend(fits, 'member', 1_000_000 - maxCost);

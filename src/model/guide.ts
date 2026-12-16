@@ -81,7 +81,7 @@ const HOW_MEMBER = `- The pages I read are shown under the answer as sources.
 export function guideText(tier: 'exec' | 'member', config: GuideConfig): string {
   const abilities = tier === 'exec' ? [EXEC_BASE, ...guideLines('exec', config)] : [...MEMBER_BASE, ...guideLines('member', config)];
   const mailRule = tier === 'exec' && config.mail.length > 0 ? ' The mail abilities are for a private chat only: asked in a group, leave them out and say mail stays in private chats.' : '';
-  const lead = `Guide to yourself: when someone asks you to introduce yourself, what you can do or how you work, answer with this full guide in Grandpa's voice: a one-line summary, then the line ---details--- and below it the guide, every ability with its example request and the "How it works" part, never shortened.${mailRule} The abilities and limits are exact; only the wording around them is yours. Offer nothing that is not in the guide.`;
+  const lead = `Guide to yourself: when someone asks you to introduce yourself, what you can do or how you work, answer with this full guide in Rais's voice: a one-line summary, then the line ---details--- and below it the guide, every ability with its example request and the "How it works" part, never shortened.${mailRule} The abilities and limits are exact; only the wording around them is yours. Offer nothing that is not in the guide.`;
   return `${lead}\n\nWhat I can do for you:\n${render(abilities)}\n\nHow it works:\n${tier === 'exec' ? HOW_EXEC : HOW_MEMBER}`;
 }
 

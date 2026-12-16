@@ -219,16 +219,16 @@ describe('start, help and the fixed lines', () => {
   });
 
   it('says the member start line as HTML', () => {
-    expect(lines.memberStart).toEqual(["<b>Assalomu alaykum.</b> I'm the grandpa of UzSU. Ask me about UzSU, short questions get short answers."]);
+    expect(lines.memberStart).toEqual(["<b>Assalomu alaykum.</b> I'm Rais, the elder of UzSU. Ask me about UzSU, short questions get short answers."]);
   });
 
   it('keeps the board wording of every fixed state', () => {
     expect([lines.rateLimited, lines.budgetReached, lines.memberBudgetReached, lines.busy, lines.budgetHeld, lines.failed, lines.cutOff]).toEqual([
-      ['⏳ 30 questions this hour. Grandpa needs his tea, back soon.'],
+      ['⏳ 30 questions this hour. Rais needs his tea, back soon.'],
       ["💤 This month's budget is spent. Back when the month turns."],
       [
-        '🧾 Grandpa is doing his taxes. Come back later, and bring a calculator.',
-        '🧾 Grandpa is buried in receipts doing his taxes. Ask me again later.',
+        '🧾 Rais is doing his taxes. Come back later, and bring a calculator.',
+        '🧾 Rais is buried in receipts doing his taxes. Ask me again later.',
         '🧾 Doing my taxes. Every answer this month is already declared. Come back later.',
       ],
       ['🫖 Too many questions at once. Try again in a minute.'],
