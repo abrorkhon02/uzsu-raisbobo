@@ -2,7 +2,7 @@ import { addDays, berlinDate, berlinDateTime, berlinDayStart, type Clock } from 
 import { pageLink, type KnowledgeIndex, type KnowledgeScope } from '../knowledge/index';
 import { notionPageIdFromLink } from '../notion/link';
 import type { KnowledgeSource } from '../notion/sync';
-import { LinearError, type LinearClient, type LinearIssue, type LinearState, type LinearTeam, type LinearUser } from '../linear/types';
+import { LinearError, PRIORITY_VALUES, type LinearClient, type LinearIssue, type LinearState, type LinearTeam, type LinearUser } from '../linear/types';
 import { logError, type Logger } from '../logger';
 import type { MailAccess, MailChat } from '../mail/access';
 import { MailError } from '../mail/client';
@@ -569,7 +569,7 @@ export class ToolRunner {
         return { kind: 'assign', askerName, ...this.ref(issue), assigneeId: user.id, assigneeName: known.name };
       }
       case 'update_issue': {
-        const { identifier, state, due_date, person } = input as ToolInput<'update_issue'>;
+        const { identifier, state, due_date, person, priority } = input as ToolInput<'update_issue'>;
         const issue = await this.findIssue(identifier);
         const change: Record<string, unknown> = {};
         if (state !== undefined) {
@@ -579,6 +579,10 @@ export class ToolRunner {
           change.stateName = target.name;
         }
         if (due_date !== undefined) change.dueDate = due_date;
+        if (priority !== undefined) {
+          change.priority = PRIORITY_VALUES[priority];
+          if (issue.priority !== undefined) change.priorityBefore = issue.priority;
+        }
         if (person !== undefined) {
           if (person.toLowerCase() === 'nobody') {
             change.assigneeId = null;
@@ -619,6 +623,7 @@ export class ToolRunner {
           assigneeId,
           assigneeName,
           dueDate: value.due_date ?? null,
+          ...(value.priority === undefined || value.priority === 'none' ? {} : { priority: PRIORITY_VALUES[value.priority] }),
         };
       }
       default:

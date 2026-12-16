@@ -244,6 +244,12 @@ describe('each write tool', () => {
     expect(shown.html).toContain('<a href="https://linear.app/example/issue/OPS-101">Plan the spring trip</a> <code>OPS-101</code>');
     expect((await h.actionLog()).at(-1)).toMatchObject({ kind: 'create_issue', linearIdentifier: 'OPS-101', outcome: 'done' });
   });
+
+  it('create_issue with a priority shows it on the card and posts the Linear number on the press', async () => {
+    const card = await confirm('create_issue', { team: 'ops', title: 'Plan the spring trip', priority: 'high' });
+    expect(card).toBe('Create issue in Operations\n\nPlan the spring trip\nPriority: High');
+    expect(h.linear.mutations).toEqual([{ method: 'createIssue', args: [{ teamId: 'team-ops', title: 'Plan the spring trip', priority: 2 }] }]);
+  });
 });
 
 describe('prompt injection', () => {

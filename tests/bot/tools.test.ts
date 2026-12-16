@@ -1,7 +1,7 @@
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { lines } from '../../src/copy';
 import { LinearError } from '../../src/linear/types';
-import { SYSTEM_PROMPT } from '../../src/model/prompt';
+import { currentMessageLabel, SYSTEM_PROMPT } from '../../src/model/prompt';
 import { toolList } from '../../src/tools/definitions';
 import { createHarness, GROUP_ID, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
 import { chatLine, contextOf } from '../helpers/context';
@@ -199,10 +199,12 @@ describe('requests to the model', () => {
     expect(JSON.stringify(first!.system)).not.toMatch(/2026|Amina|Bek/);
     expect(first!.messages.at(-1)!.content).toEqual([
       { type: 'text', text: 'Today is 2026-11-08 (Europe/Berlin). The person asking is Amina. Model joke for this turn: GPT 6.3 Astra.' },
+      { type: 'text', text: currentMessageLabel('Amina') },
       { type: 'text', text: 'one' },
     ]);
     expect(second!.messages.at(-1)!.content).toEqual([
       { type: 'text', text: 'Today is 2026-11-09 (Europe/Berlin). The person asking is Bek. Model joke for this turn: GPT 6.3 Astra.' },
+      { type: 'text', text: currentMessageLabel('Bek') },
       { type: 'text', text: 'two' },
     ]);
     for (const request of h.model.requests) {

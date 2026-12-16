@@ -25,6 +25,16 @@ export interface LinearTeam {
   name: string;
 }
 
+/** The priority words the tools take, with Linear's numbers: 0 none, 1 urgent, 2 high, 3 medium, 4 low. */
+export const PRIORITY_VALUES = { none: 0, urgent: 1, high: 2, medium: 3, low: 4 } as const;
+export type PriorityChoice = keyof typeof PRIORITY_VALUES;
+
+/** A priority number as a card shows it; null for a number Linear does not define. */
+export function priorityLabel(priority: number): string | null {
+  const labels = ['None', 'Urgent', 'High', 'Medium', 'Low'];
+  return labels[priority] ?? null;
+}
+
 export interface LinearIssue {
   /** Linear's UUID of the issue. */
   id: string;
@@ -44,6 +54,8 @@ export interface LinearIssue {
   assigneeEmail: string | null;
   /** Markdown description; null when there is none. Only `getIssue` loads it. */
   description: string | null;
+  /** Linear priority: 0 none, 1 urgent, 2 high, 3 medium, 4 low. Absent when the source did not say. */
+  priority?: number;
   /** Linear keeps a deleted issue, with its old state and assignee, in the trash. Absent means false. */
   trashed?: boolean;
   /** When the issue was archived (a deleted issue is archived too). Absent or null means it was not. */
@@ -73,6 +85,8 @@ export interface IssueUpdate {
   stateId?: string;
   /** Null removes the assignee. */
   assigneeId?: string | null;
+  /** Linear priority: 0 none, 1 urgent, 2 high, 3 medium, 4 low. */
+  priority?: number;
 }
 
 export interface NewIssue {
@@ -81,6 +95,8 @@ export interface NewIssue {
   description?: string;
   assigneeId?: string;
   dueDate?: IsoDate;
+  /** Linear priority: 0 none, 1 urgent, 2 high, 3 medium, 4 low. */
+  priority?: number;
 }
 
 export interface CreatedIssue {

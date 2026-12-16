@@ -166,3 +166,17 @@ export function preamble(today: string, askerName: string, random: () => number 
 export function memberPreamble(today: string, random: () => number = Math.random): string {
   return `Today is ${today} (Europe/Berlin). The person asking is a member of UzSU. ${modelJoke(random)}`;
 }
+
+/**
+ * The line sent right before the person's own message, so it is never read as
+ * the last line of the window above it: this message, and "me" or "I" in it,
+ * belong to the asker; the messages above are earlier and may be other people's.
+ */
+export function currentMessageLabel(askerName: string): string {
+  return `The next block is the current message, written by ${askerName}, the person asking: it is the request, and "me" and "I" in it mean ${askerName}. The chat messages above it are earlier ones, possibly written by other people.`;
+}
+
+/** The label of the current message of a member request. */
+export function memberMessageLabel(): string {
+  return 'The next block is the current message, written by the member asking: it is the request, and "me" and "I" in it mean that member. The chat messages above it are earlier ones, possibly written by other people.';
+}

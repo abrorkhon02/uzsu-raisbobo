@@ -33,6 +33,7 @@ export const DEFAULT_MAIL_DAYS = 30;
 export const MAX_FACT_CHARS = 1000;
 
 export const STATE_CHOICES = ['todo', 'in_progress', 'in_review', 'done', 'canceled'] as const;
+export const PRIORITY_CHOICES = ['urgent', 'high', 'medium', 'low', 'none'] as const;
 export type StateChoice = (typeof STATE_CHOICES)[number];
 
 const identifier = z
@@ -200,9 +201,10 @@ export const inputSchemas = {
       state: z.enum(STATE_CHOICES, { error: `state must be one of ${STATE_CHOICES.join(', ')}` }).optional(),
       due_date: isoDate.nullable().optional(),
       person: personName.optional(),
+      priority: z.enum(PRIORITY_CHOICES, { error: `priority must be one of ${PRIORITY_CHOICES.join(', ')}` }).optional(),
     })
-    .refine((value) => value.state !== undefined || value.due_date !== undefined || value.person !== undefined, {
-      message: 'give at least one of state, due_date or person',
+    .refine((value) => value.state !== undefined || value.due_date !== undefined || value.person !== undefined || value.priority !== undefined, {
+      message: 'give at least one of state, due_date, person or priority',
     }),
   add_comment: z.object({ identifier, text: blockText('text', MAX_COMMENT_CHARS) }),
   create_issue: z.object({
@@ -215,6 +217,7 @@ export const inputSchemas = {
       .optional(),
     assignee: personName.optional(),
     due_date: isoDate.optional(),
+    priority: z.enum(PRIORITY_CHOICES, { error: `priority must be one of ${PRIORITY_CHOICES.join(', ')}` }).optional(),
   }),
 } as const;
 
@@ -330,7 +333,7 @@ export const TOOLS: Anthropic.Tool[] = [
   },
   {
     name: 'update_issue',
-    description: `Propose several changes to one issue as ONE card: a new state, a new or cleared due date, a new or removed assignee. Use it whenever the person asks for two or more of these on the same issue in one message. Give at least one field. ${CONFIRM_NOTE}`,
+    description: `Propose several changes to one issue as ONE card: a new state, a new or cleared due date, a new or removed assignee, a new priority. Use it whenever the person asks for two or more of these on the same issue in one message. Give at least one field. ${CONFIRM_NOTE}`,
     input_schema: {
       type: 'object',
       properties: {
@@ -338,6 +341,7 @@ export const TOOLS: Anthropic.Tool[] = [
         state: { type: 'string', enum: [...STATE_CHOICES] },
         due_date: { type: ['string', 'null'], description: 'YYYY-MM-DD, or null to clear the due date. Leave out to keep it.' },
         person: { type: 'string', description: 'A person name from list_people, or "nobody" to remove the assignee. Leave out to keep it.' },
+        priority: { type: 'string', enum: [...PRIORITY_CHOICES], description: 'The new priority. Leave out to keep it.' },
       },
       required: ['identifier'],
     },
@@ -365,6 +369,7 @@ export const TOOLS: Anthropic.Tool[] = [
         description: { type: 'string', maxLength: MAX_NEW_DESCRIPTION_CHARS },
         assignee: { type: 'string', description: 'A person name from list_people. Leave out for nobody.' },
         due_date: { type: 'string', description: 'YYYY-MM-DD.' },
+        priority: { type: 'string', enum: [...PRIORITY_CHOICES], description: 'Leave out for no priority.' },
       },
       required: ['team', 'title'],
     },
