@@ -19,6 +19,7 @@ import type { TurnFacts } from '../tools/runner';
 import type { KeyedLock } from '../keyedLock';
 import type { GroupAnswers } from './answers';
 import type { BotContext } from './context';
+import { messageRecorded } from './recorder';
 
 export interface MessageHandlerOptions {
   access: Access;
@@ -159,7 +160,10 @@ export function messageComposer(options: MessageHandlerOptions): Composer<BotCon
     const chat = { id: message.chat.id, type: message.chat.type };
     const execChat = isPrivate || group?.kind === 'exec';
     const asker = { id: message.from.id, tier: tier.kind === 'exec' && execChat ? ('exec' as const) : ('member' as const) };
-    const turn: Turn = { ctx, options, placement, key, text, isPrivate, chat, asker, replyContext: replyContext(message, ctx.me), facts: turnFacts(message), stored: [] };
+    // The turn ends only once its own question, every answer and every card it posted are stored.
+    const stored = [messageRecorded(ctx)];
+    const facts = { ...turnFacts(message), stored };
+    const turn: Turn = { ctx, options, placement, key, text, isPrivate, chat, asker, replyContext: replyContext(message, ctx.me), facts, stored };
     if (tier.kind === 'exec' && execChat) {
       const person = tier.person;
       options.background(() => options.lock.run(key, () => withStoredAnswers(turn, () => handle(turn, person))));
@@ -184,11 +188,11 @@ interface Turn {
   asker: { id: number; tier: 'exec' | 'member' };
   replyContext: string | null;
   facts: TurnFacts;
-  /** The turn's answers being stored; the turn ends only when they are done, so the next turn's window holds them. */
+  /** The turn's question, answers and cards being stored; the turn ends only when they are done, so the next turn's window holds them. */
   stored: Promise<void>[];
 }
 
-/** Runs a turn, then waits until every answer it sent is stored, still inside the conversation lock. */
+/** Runs a turn, then waits until its question and everything it sent are stored, still inside the conversation lock. */
 async function withStoredAnswers(turn: Turn, work: () => Promise<void>): Promise<void> {
   try {
     await work();

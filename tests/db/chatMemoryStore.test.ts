@@ -345,7 +345,7 @@ describe('chatWindow', () => {
   const BOT = { senderId: null, senderName: 'RaisBobo' };
   const answered = (replyTo: number, over: Partial<ChatAnswerOf> = {}): ChatAnswerOf => ({ replyTo, askerId: ASKER, tier: 'exec', card: false, ...over });
   const window = (over: Partial<ChatWindowQuery> = {}) =>
-    store.chatWindow({ chatId: CHAT, threadId: null, askerId: ASKER, tier: 'exec', since: at(-10_000), excludeMessageId: null, limit: 50, ...over });
+    store.chatWindow({ chatId: CHAT, threadId: null, askerId: ASKER, tier: 'exec', since: at(-10_000), excludeMessageId: null, limit: 50, includeExecRows: true, ...over });
   const question = (id: number, text: string, over: Partial<ChatMessageRecord> = {}) => store.recordChatMessage(msg(id, text, { senderId: ASKER, ...over }));
   const reply = (id: number, text: string, replyTo: number, over: Partial<ChatMessageRecord> = {}, answer: Partial<ChatAnswerOf> = {}) =>
     store.recordChatMessage(msg(id, text, { ...BOT, answer: answered(replyTo, answer), ...over }));
@@ -366,7 +366,7 @@ describe('chatWindow', () => {
     await question(1, 'q');
     await reply(2, 'a', 1);
 
-    expect(await store.getChatMessage(CHAT, 2)).toEqual(msg(2, 'a', BOT));
+    expect(await store.getChatMessage(CHAT, 2)).toEqual({ ...msg(2, 'a', BOT), answerTier: 'exec' });
     expect((await store.searchChatMessages(query({ terms: ['a'] }))).map((row) => row.answer)).toEqual([undefined]);
   });
 

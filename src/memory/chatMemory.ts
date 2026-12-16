@@ -208,14 +208,15 @@ export class ChatMemory {
    * The asker's exchanges with the bot in this chat and thread over the last WINDOW_DAYS days, oldest first, read
    * from the stored messages: the asker's message and the bot's replies to it (card lines marked). The newest
    * exchanges are kept while the total stays within WINDOW_MAX_CHARS. A chat the asker may not read at the key's
-   * tier has no window: an excluded chat, and the member tier in an exec group. A failed read is logged and gives
-   * an empty window, so an answer never waits on it.
+   * tier has no window: an excluded chat, and the member tier in an exec group. The bot's rows stored under the exec
+   * tier are left out unless the scope allows exec rows. A failed read is logged and gives an empty window, so an
+   * answer never waits on it.
    */
   async window(key: WindowKey): Promise<WindowExchange[]> {
     const { store, clock, logger } = this.options;
     let rows;
     try {
-      const chats = await this.policy.readableChats({ id: key.askerId, tier: key.tier }, key.chatId, { fresh: false });
+      const { chats, execRows } = await this.policy.scope({ id: key.askerId, tier: key.tier }, key.chatId, { fresh: false });
       if (!chats.includes(key.chatId)) return [];
       rows = await store.chatWindow({
         chatId: key.chatId,
@@ -225,6 +226,7 @@ export class ChatMemory {
         since: new Date(clock().getTime() - WINDOW_MS),
         excludeMessageId: key.messageId,
         limit: WINDOW_ROWS,
+        includeExecRows: execRows,
       });
     } catch (error) {
       logError(logger, error, 'memory_window_failed');
@@ -299,13 +301,16 @@ export class ChatMemory {
 
   /**
    * One stored message the asker may recall, asked in `askedIn`: its chat is
-   * one of `visibleChats` right now and it is younger than MEMORY_DAYS.
-   * Null otherwise, and for a message that is not stored.
+   * in the asker's scope right now, it is not one of the bot's rows stored
+   * under the exec tier unless the scope allows exec rows, and it is younger
+   * than MEMORY_DAYS. Null otherwise, and for a message that is not stored.
    */
-  async readable(asker: MemoryAsker, askedIn: number, chatId: number, messageId: number): Promise<ChatMessageRecord | null> {
-    if (!(await this.visibleChats(asker, askedIn)).includes(chatId)) return null;
+  async readable(asker: MemoryAsker, askedIn: number, chatId: number, messageId: number, opts: AccessCheck = { fresh: false }): Promise<ChatMessageRecord | null> {
+    const { chats, execRows } = await this.policy.scope(asker, askedIn, opts);
+    if (!chats.includes(chatId)) return null;
     const row = await this.options.store.getChatMessage(chatId, messageId);
-    if (!row || row.date < new Date(this.options.clock().getTime() - MEMORY_MS)) return null;
+    if (!row || (row.answerTier === 'exec' && !execRows)) return null;
+    if (row.date < new Date(this.options.clock().getTime() - MEMORY_MS)) return null;
     return row;
   }
 
@@ -326,17 +331,21 @@ export class ChatMemory {
   /**
    * The stored message when the asker may make the bot forget it, asked in
    * `askedIn`; null otherwise. From a group, only a message of that group.
-   * From a private chat, only the asker's own. The member tier never reaches
-   * an exec group, asked there or named from elsewhere, and forgets only its
-   * own messages. Then `mayForget` decides. Checks that refuse need no store
-   * call come first.
+   * From a private chat, only the asker's own. The message's chat must be in
+   * the asker's scope right now, own message or not, and one of the bot's
+   * rows stored under the exec tier needs a scope that allows exec rows. The
+   * member tier never reaches an exec group, asked there or named from
+   * elsewhere, and forgets only its own messages. Then `mayForget` decides.
+   * Checks that refuse need no store call come first.
    */
   async forgettable(asker: MemoryAsker, askedIn: number, chatId: number, messageId: number, opts: AccessCheck = { fresh: false }): Promise<ChatMessageRecord | null> {
     const { store, access } = this.options;
     if (askedIn < 0 ? chatId !== askedIn : askedIn !== asker.id) return null;
     if (asker.tier === 'member' && (this.policy.isExecGroup(askedIn) || this.policy.isExecGroup(chatId))) return null;
+    const { chats, execRows } = await this.policy.scope(asker, askedIn, opts);
+    if (!chats.includes(chatId)) return null;
     const message = await store.getChatMessage(chatId, messageId);
-    if (!message) return null;
+    if (!message || (message.answerTier === 'exec' && !execRows)) return null;
     const own = message.senderId !== null && message.senderId === asker.id;
     if (asker.tier === 'member' && !own) return null;
     const options = { fresh: opts.fresh };

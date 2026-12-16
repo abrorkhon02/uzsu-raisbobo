@@ -501,8 +501,10 @@ export class MemoryStore extends MemoryReminderStore implements Store {
   }
 
   getChatMessage(chatId: number, messageId: number): Promise<ChatMessageRecord | null> {
-    const row = this.chatMessages.get(`${chatId}:${messageId}`);
-    return Promise.resolve(row ? { ...row } : null);
+    const key = `${chatId}:${messageId}`;
+    const row = this.chatMessages.get(key);
+    const tier = this.chatAnswers.get(key)?.tier;
+    return Promise.resolve(row ? { ...row, ...(tier === undefined ? {} : { answerTier: tier }) } : null);
   }
 
   deleteChatMessage(chatId: number, messageId: number): Promise<boolean> {
@@ -515,6 +517,7 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     for (const [key, answer] of this.chatAnswers) {
       const bot = this.chatMessages.get(key);
       if (!bot || bot.chatId !== query.chatId || answer.askerId !== query.askerId || answer.tier !== query.tier) continue;
+      if (!query.includeExecRows && answer.tier === 'exec') continue;
       if (bot.threadId !== query.threadId || bot.date < query.since || answer.replyTo === query.excludeMessageId) continue;
       const question = this.chatMessages.get(`${query.chatId}:${answer.replyTo}`);
       if (!question || question.senderId !== query.askerId || question.threadId !== bot.threadId || question.date < query.since) continue;

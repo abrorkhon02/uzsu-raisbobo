@@ -174,6 +174,8 @@ export interface ChatMessageRecord {
   revision?: number;
   /** Only on the bot's own answers, and only when written: which exchange the row belongs to. Reads leave it out. */
   answer?: ChatAnswerOf;
+  /** Set by `getChatMessage` on the bot's own answers: the tier the answer was stored under. Writes ignore it. */
+  answerTier?: 'exec' | 'member';
 }
 
 /** The exchange one of the bot's own rows belongs to: the question it answered and who asked it. */
@@ -206,6 +208,8 @@ export interface ChatWindowQuery {
   /** The message being answered right now; its own exchange is left out. */
   excludeMessageId: number | null;
   limit: number;
+  /** False leaves out the bot's rows stored under the exec tier, for anyone who is not an exec right now. */
+  includeExecRows: boolean;
 }
 
 /** How several search terms combine: every term, or any of them. */
@@ -414,6 +418,7 @@ export interface Store extends ReminderStore {
    * Every edit adds one to the row's revision. True when a row changed.
    */
   editChatMessage(chatId: number, messageId: number, text: string): Promise<boolean>;
+  /** The stored message, with `answerTier` when it is one of the bot's own answers. */
   getChatMessage(chatId: number, messageId: number): Promise<ChatMessageRecord | null>;
   /** True when a row was deleted. */
   deleteChatMessage(chatId: number, messageId: number): Promise<boolean>;
@@ -425,7 +430,7 @@ export interface Store extends ReminderStore {
   /**
    * The bot's rows answering the asker's questions in the chat and thread, newest first, each with the question's
    * text. A row whose question is gone (forgotten, purged, not the asker's) is left out, so forgetting a question
-   * drops its whole exchange.
+   * drops its whole exchange. Without `includeExecRows`, none of the bot's rows stored under the exec tier.
    */
   chatWindow(query: ChatWindowQuery): Promise<ChatWindowRow[]>;
   /** Deletes every message dated before `before`; returns the count. */

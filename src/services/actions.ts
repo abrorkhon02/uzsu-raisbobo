@@ -76,6 +76,8 @@ export interface PressInput {
 export interface CardQuestion {
   messageId: number;
   chatTitle: string | null;
+  /** The turn's pending stores; the card's own store joins them, so the turn ends only once the card is stored. */
+  stored?: Promise<void>[];
 }
 
 /** The toast for a press, and the work that follows once the press is answered. */
@@ -150,9 +152,10 @@ export class ActionService {
         reply_markup: keyboard,
       }, truncate(cardPlain(payload, 'pending', undefined, berlinDate(now)), TELEGRAM_MAX_TEXT), { onSent: (_id, text) => (shown = text) });
       await store.setCardMessage(id, messageId);
-      if (question) {
-        // Queued, not awaited: the card is out, and the memory's per-message order keeps a later card edit behind this insert.
-        void this.options.memory?.recordAnswer({
+      if (question && this.options.memory) {
+        // Not awaited here: the turn awaits it before it ends, and the memory's per-message order keeps a later card
+        // edit behind this insert. It never rejects.
+        const recorded = this.options.memory.recordAnswer({
           chatId: placement.chatId,
           threadId: placement.threadId ?? null,
           messageId,
@@ -163,6 +166,7 @@ export class ActionService {
           tier: 'exec',
           card: true,
         });
+        question.stored?.push(recorded);
       }
       logger.info({ event: 'action_proposed', kind: payload.kind }, 'action proposed');
       return true;
@@ -289,9 +293,11 @@ export class ActionService {
   }
 
   /**
-   * True unless the action is a save whose source the asker can no longer
-   * recall from the card's chat, or a forget whose message the asker may no
-   * longer make the bot forget from there. Both ask Telegram past the cache.
+   * True unless the action is a save whose source message the asker can no
+   * longer recall from the card's chat (its chat out of scope, an exec-tier
+   * answer without exec rows, gone or aged out), or a forget whose message
+   * the asker may no longer make the bot forget from there. Both ask Telegram
+   * past the cache.
    */
   private async sourceReadable(row: PendingAction, payload: ActionPayload): Promise<boolean> {
     if (payload.kind !== 'save_fact' && payload.kind !== 'forget_message') return true;
@@ -302,7 +308,7 @@ export class ActionService {
       if (payload.kind === 'forget_message') {
         return (await memory.forgettable(asker, row.chatId, payload.chatId, payload.messageId, { fresh: true })) !== null;
       }
-      return (await memory.visibleChats(asker, row.chatId, { fresh: true })).includes(payload.sourceChatId);
+      return (await memory.readable(asker, row.chatId, payload.sourceChatId, payload.sourceMessageId, { fresh: true })) !== null;
     } catch (error) {
       logError(this.options.logger, error, payload.kind === 'forget_message' ? 'forget_check_failed' : 'save_source_check_failed');
       return false;

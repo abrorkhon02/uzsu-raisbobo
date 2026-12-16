@@ -6,7 +6,7 @@ import type { MailAccess, MailChat } from '../mail/access';
 import { MailError } from '../mail/client';
 import type { Mailbox } from '../mail/config';
 import type { MailClient } from '../mail/types';
-import type { ChatMemory, RecalledMessage } from '../memory/chatMemory';
+import { MEMORY_DAYS, MEMORY_MS, type ChatMemory, type RecalledMessage } from '../memory/chatMemory';
 import type { MemoryAsker } from '../memory/memoryAccess';
 import type { People, Person } from '../people';
 import type { ActionService, Placement } from '../services/actions';
@@ -62,6 +62,8 @@ export interface TurnFacts {
   chatTitle: string | null;
   /** The message it replies to in the same chat, if any. */
   replyTo?: { messageId: number; date: Date };
+  /** The turn's pending stores; a card posted in the turn adds its own, so the turn ends only once the card is stored. */
+  stored?: Promise<void>[];
 }
 
 /** The person asking, by tier, and where their answer goes. */
@@ -355,7 +357,8 @@ export class ToolRunner {
    * Proposes a save card. The source is the message named by ref (only if
    * the asker may recall it here), else the replied-to message, else the
    * message being answered, both only in a chat the asker may recall from.
-   * Visibility is never part of the payload here: only the press sets it.
+   * A source older than MEMORY_DAYS gets no card. Visibility is never part
+   * of the payload here: only the press sets it.
    */
   private async proposeSave(memory: ChatMemory, input: ToolInput<'save_to_knowledge'>, context: ExecToolContext): Promise<ToolOutcome> {
     const asker = { id: context.asker.telegramId, tier: 'exec' as const };
@@ -374,6 +377,10 @@ export class ToolRunner {
       // The press saves only this revision of the source; a message not stored yet starts at 0.
       const stored = await memory.readable(asker, context.chat.id, context.chat.id, message.messageId);
       source = { chatId: context.chat.id, chatTitle: turn.chatTitle, messageId: message.messageId, revision: stored?.revision ?? 0, date: message.date };
+    }
+    // The same cutoff the save transaction applies: a source past it could never be saved.
+    if (source.date.getTime() < this.options.clock().getTime() - MEMORY_MS) {
+      throw new ToolInputError(`The source message is older than ${MEMORY_DAYS} days and is no longer kept. Nothing was proposed.`);
     }
     return this.post(
       {
@@ -400,7 +407,9 @@ export class ToolRunner {
       payload,
       context.asker.telegramId,
       context.placement,
-      context.turn ? { messageId: context.turn.messageId, chatTitle: context.turn.chatTitle } : undefined,
+      context.turn
+        ? { messageId: context.turn.messageId, chatTitle: context.turn.chatTitle, ...(context.turn.stored ? { stored: context.turn.stored } : {}) }
+        : undefined,
     );
     if (!posted) return fail('The confirmation card could not be posted, so nothing will change. Tell the person to try again.');
     return ok({ status: 'awaiting_confirmation' });

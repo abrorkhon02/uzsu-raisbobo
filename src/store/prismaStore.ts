@@ -572,9 +572,11 @@ export class PrismaStore extends PrismaReminderStore implements Store {
   }
 
   async getChatMessage(chatId: number, messageId: number): Promise<ChatMessageRecord | null> {
-    const rows = await this.prisma.$queryRaw<ChatMessageRow[]>`
-      SELECT ${CHAT_MESSAGE_COLUMNS} FROM "chat_messages" WHERE "chat_id" = ${BigInt(chatId)} AND "message_id" = ${messageId}`;
-    return rows[0] ? toChatMessage(rows[0]) : null;
+    const rows = await this.prisma.$queryRaw<(ChatMessageRow & { tier: 'exec' | 'member' | null })[]>`
+      SELECT ${CHAT_MESSAGE_COLUMNS}, "tier" FROM "chat_messages" WHERE "chat_id" = ${BigInt(chatId)} AND "message_id" = ${messageId}`;
+    const row = rows[0];
+    if (!row) return null;
+    return { ...toChatMessage(row), ...(row.tier === null ? {} : { answerTier: row.tier }) };
   }
 
   async deleteChatMessage(chatId: number, messageId: number): Promise<boolean> {
@@ -598,6 +600,7 @@ export class PrismaStore extends PrismaReminderStore implements Store {
 
   async chatWindow(query: ChatWindowQuery): Promise<ChatWindowRow[]> {
     if (query.limit <= 0) return [];
+    const execRows = query.includeExecRows ? Prisma.empty : Prisma.sql`AND (a."tier" IS DISTINCT FROM 'exec')`;
     const rows = await this.prisma.$queryRaw<ChatWindowSqlRow[]>`
       SELECT q."message_id" AS "question_id", q."text" AS "question", a."message_id" AS "answer_id", a."text" AS "answer", a."card" AS "card"
       FROM "chat_messages" a
@@ -606,7 +609,7 @@ export class PrismaStore extends PrismaReminderStore implements Store {
         AND a."thread_id" IS NOT DISTINCT FROM ${query.threadId} AND a."sent_at" >= ${query.since}
         AND (${query.excludeMessageId}::integer IS NULL OR a."reply_to" <> ${query.excludeMessageId}::integer)
         AND q."sender_id" = ${BigInt(query.askerId)} AND q."sent_at" >= ${query.since}
-        AND q."thread_id" IS NOT DISTINCT FROM a."thread_id"
+        AND q."thread_id" IS NOT DISTINCT FROM a."thread_id" ${execRows}
       ORDER BY a."sent_at" DESC, a."message_id" DESC
       LIMIT ${query.limit}`;
     return rows.map((row) => ({ questionId: row.question_id, question: row.question, answerId: row.answer_id, answer: row.answer, card: row.card }));

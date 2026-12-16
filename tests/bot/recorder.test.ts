@@ -385,8 +385,8 @@ describe('the member tier window', () => {
     const store = h.rawStore;
     const row = h.tg.messagesTo(MEMBERS)[0]!;
     expect(await store.getChatMessage(MEMBERS, row.messageId!)).not.toBeNull();
-    const asked = await store.chatWindow({ chatId: MEMBERS, threadId: null, askerId: TG.amina.id, tier: 'exec', since: new Date(0), excludeMessageId: null, limit: 10 });
-    const asMember = await store.chatWindow({ chatId: MEMBERS, threadId: null, askerId: TG.amina.id, tier: 'member', since: new Date(0), excludeMessageId: null, limit: 10 });
+    const asked = await store.chatWindow({ chatId: MEMBERS, threadId: null, askerId: TG.amina.id, tier: 'exec', since: new Date(0), excludeMessageId: null, limit: 10, includeExecRows: true });
+    const asMember = await store.chatWindow({ chatId: MEMBERS, threadId: null, askerId: TG.amina.id, tier: 'member', since: new Date(0), excludeMessageId: null, limit: 10, includeExecRows: true });
     expect(asked).toEqual([]);
     expect(asMember).toHaveLength(1);
   });
