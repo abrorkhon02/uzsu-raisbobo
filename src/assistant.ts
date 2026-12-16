@@ -56,10 +56,10 @@ export class RateLimiter {
 
   constructor(private readonly limit = RATE_LIMIT_PER_HOUR) {}
 
-  /** Counts one request and returns true, or returns false when the user is at the limit. */
-  take(userId: number, now: number): boolean {
+  /** Counts one request and returns true, or returns false when the user is at the limit; `keep` slots stay free for calls that must follow. */
+  take(userId: number, now: number, keep = 0): boolean {
     const recent = (this.byUser.get(userId) ?? []).filter((at) => now - at < HOUR_MS);
-    if (recent.length >= this.limit) {
+    if (recent.length + keep >= this.limit) {
       this.byUser.set(userId, recent);
       return false;
     }
@@ -408,8 +408,8 @@ export class Assistant {
     const key = windowKey(turn.context);
     const { recent, older } = await memory.context(key);
     const olderText = transcript(older);
-    // A brief is a model call: it counts against the hourly limit, and a person at the limit gets the older part cut instead.
-    const briefed = older.length > 0 && olderText.length >= BRIEF_MIN_CHARS && this.limiter.take(turn.userId, this.options.clock().getTime());
+    // A brief is a model call: it counts against the hourly limit, and a person near the limit gets the older part cut instead, and one slot always stays for the answer.
+    const briefed = older.length > 0 && olderText.length >= BRIEF_MIN_CHARS && this.limiter.take(turn.userId, this.options.clock().getTime(), 1);
     const verbatim = briefed ? recent : [...older, ...recent];
     const [brief, recalled] = await Promise.all([
       briefed ? this.brief.brief(olderText, turn.text, { pool: turn.pool, userId: turn.userId }) : Promise.resolve(null),
@@ -461,7 +461,7 @@ export class Assistant {
     const { question, range } = parsed.data;
     const lines = await this.options.memory.history(windowKey(turn.context), range, question);
     if (lines.length === 0) return { content: JSON.stringify({ range, answer: 'No stored messages of this chat in that range.' }), isError: false };
-    if (!this.limiter.take(turn.userId, this.options.clock().getTime())) return fail('The hourly limit is reached; answer from what you have.');
+    if (!this.limiter.take(turn.userId, this.options.clock().getTime(), 1)) return fail('The hourly limit is reached; answer from what you have.');
     const answer = await this.brief.ask(transcript(lines), question, { pool: turn.pool, userId: turn.userId });
     if (answer === null) return fail('The chat history could not be read right now. Answer from what you have.');
     return { content: JSON.stringify({ notice: HISTORY_NOTICE, range, answer }), isError: false };
