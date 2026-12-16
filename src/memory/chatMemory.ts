@@ -109,8 +109,6 @@ export interface ContextLine {
   senderName: string;
   /** The people-register name of the sender, when the sender is registered. */
   person?: string;
-  /** An unregistered sender whose display name is a register name or the bot's name. */
-  unverified?: boolean;
   text: string;
   /** One of the bot's own rows. */
   bot: boolean;
@@ -135,33 +133,20 @@ export function contextLine(line: ContextLine): string {
 }
 
 /**
- * The label models read: the bot's own rows as BOT_LABEL; a registered person by register name with the Telegram
- * display name in brackets when it differs; anyone else by display name. Any "(bot)" is removed from a person's
- * label, so no participant can pose as the bot.
+ * The one label models read for a sender, in transcripts and recall hits. Its first token decides provenance and no
+ * display name can produce it: the bot's own rows (the stored bot flag, never a name) read BOT_LABEL; a sender
+ * registered by Telegram id reads as the register name, plus `, Telegram name "<display>"` when the display name
+ * differs; anyone else reads `unregistered "<display>"`. A display name only ever appears inside JSON quotes.
  */
-function senderLabel(line: ContextLine): string {
-  if (line.bot) return BOT_LABEL;
-  return personLabel(line.person, line.senderName, line.unverified === true);
-}
-
-/**
- * An unregistered sender's display name with brackets removed, so it can never take the form of a label that only a
- * register entry or the bot produces ("Name (Telegram name)", "RaisBobo (bot)").
- */
-function unregisteredName(senderName: string): string {
-  return senderName.replace(/\(\s*bot\s*\)/giu, ' ').replace(/[()[\]{}]/gu, ' ').replace(/\s+/gu, ' ').trim();
-}
-
-/** The label of a person; `unverified` marks a sender outside the register whose display name is a register name or the bot's. */
-function personLabel(person: string | undefined, senderName: string, unverified = false): string {
-  const display = senderName.replace(/\(\s*bot\s*\)/giu, '').trim();
-  const registered = person?.replace(/\(\s*bot\s*\)/giu, '').trim();
-  if (registered === undefined || registered === '') {
-    const plain = unregisteredName(senderName);
-    if (plain === '') return 'Unknown';
-    return unverified ? `${plain} (not registered)` : plain;
+export function senderLabel(sender: { bot: boolean; person?: string | undefined; senderName: string }): string {
+  if (sender.bot) return BOT_LABEL;
+  const display = sender.senderName.trim();
+  if (sender.person !== undefined) {
+    return display === '' || normalizeName(display) === normalizeName(sender.person)
+      ? sender.person
+      : `${sender.person}, Telegram name ${JSON.stringify(display)}`;
   }
-  return display === '' || normalizeName(display) === normalizeName(registered) ? registered : `${registered} (${display})`;
+  return display === '' ? 'unregistered (no name)' : `unregistered ${JSON.stringify(display)}`;
 }
 
 /** Messages as one transcript, one line each, in the order given. */
@@ -219,27 +204,22 @@ export class ChatMemory {
     });
   }
 
+  private personOf(senderId: number | null): string | undefined {
+    return senderId === null ? undefined : this.options.people.byTelegramId(senderId)?.name;
+  }
+
   private toLine(row: ChatContextRow): ContextLine {
-    const person = row.bot || row.senderId === null ? undefined : this.options.people.byTelegramId(row.senderId)?.name;
-    const unverified = !row.bot && person === undefined && this.claimsKnownName(row.senderName);
+    const person = row.bot ? undefined : this.personOf(row.senderId);
     return {
       messageId: row.messageId,
       date: row.date,
       senderId: row.senderId,
       senderName: row.senderName,
       ...(person === undefined ? {} : { person }),
-      ...(unverified ? { unverified } : {}),
       text: row.text,
       bot: row.bot,
       card: row.card,
     };
-  }
-
-  /** Whether a display name, brackets removed, is or starts with a register name or the bot's name. */
-  private claimsKnownName(senderName: string): boolean {
-    const words = unregisteredName(senderName).split(' ').filter((word) => word !== '');
-    const known = (name: string): boolean => normalizeName(name) === normalizeName(BOT_NAME) || this.options.people.byPersonName(name) !== undefined;
-    return words.length > 0 && (known(words.join(' ')) || known(words[0]!) || (words.length > 1 && known(`${words[0]} ${words[1]}`)));
   }
 
   /** The people-register names a query names: a token or two adjacent tokens equal to a register name, or an @username. */
@@ -476,16 +456,9 @@ export class ChatMemory {
         messageId: row.messageId,
         date: row.date,
         chatTitle: row.chatTitle,
-        senderName: this.recallLabel(row),
+        senderName: senderLabel({ bot: row.bot === true, person: row.bot === true ? undefined : this.personOf(row.senderId), senderName: row.senderName }),
         text: truncate(row.text, RECALL_TEXT_MAX),
       }));
-  }
-
-  /** A recall hit's sender: the bot's own row (no sender, the bot's name) as BOT_LABEL, anyone else as in a transcript. */
-  private recallLabel(row: ChatMessageRecord): string {
-    if (row.senderId === null && row.senderName === BOT_NAME) return BOT_LABEL;
-    const person = row.senderId === null ? undefined : this.options.people.byTelegramId(row.senderId)?.name;
-    return personLabel(person, row.senderName, person === undefined && this.claimsKnownName(row.senderName));
   }
 
   /**

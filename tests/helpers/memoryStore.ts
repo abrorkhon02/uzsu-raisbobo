@@ -547,7 +547,7 @@ export class MemoryStore extends MemoryReminderStore implements Store {
       .filter((m) => (query.senderIds === undefined ? textMatches(m.text, query.terms, query.match) : m.senderId !== null && query.senderIds.includes(m.senderId) && m.text !== ''))
       .sort((a, b) => b.date.getTime() - a.date.getTime() || b.messageId - a.messageId)
       .slice(0, Math.max(0, query.limit))
-      .map((m) => ({ ...m }));
+      .map((m) => ({ ...m, bot: this.chatAnswers.has(`${m.chatId}:${m.messageId}`) }));
     return Promise.resolve(found);
   }
 

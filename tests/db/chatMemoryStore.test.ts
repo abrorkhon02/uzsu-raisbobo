@@ -158,6 +158,20 @@ describe('searchChatMessages', () => {
       expect((await store.searchChatMessages(query({ senderIds: [RUKH], chatIds: [OTHER_CHAT] }))).map((row) => row.text)).toEqual(['в другом чате']);
     });
 
+    it('flags bot=true only for the bot\'s own rows, not for a sender-less chat row', async () => {
+      await store.recordChatMessage(
+        msg(20, 'bot answer', { senderId: null, senderName: 'RaisBobo', answer: { replyTo: 10, askerId: RUKH, tier: 'member', card: false } }),
+      );
+      await store.recordChatMessage(msg(21, 'on behalf of a chat', { senderId: null, senderName: 'RaisBobo' }));
+      const rows = await store.searchChatMessages(query({ terms: [] }));
+      expect(rows.filter((row) => [10, 13, 20, 21].includes(row.messageId)).map((row) => [row.messageId, row.bot]).sort((a, b) => Number(a[0]) - Number(b[0]))).toEqual([
+        [10, false],
+        [13, false],
+        [20, true],
+        [21, false],
+      ]);
+    });
+
     it('never returns the bot rows, which have no sender', async () => {
       await store.recordChatMessage(
         msg(14, 'bot answer', { senderId: null, senderName: 'RaisBobo', answer: { replyTo: 10, askerId: RUKH, tier: 'member', card: false } }),

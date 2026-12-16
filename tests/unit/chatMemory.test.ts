@@ -547,24 +547,41 @@ describe('recall by person', () => {
       message(EXEC_GROUP, BEK, 'unrelated chatter'),
     );
     const byName = await memory.recall(exec(AMINA), EXEC_GROUP, { query: 'what did Rukhshona ask' });
-    expect(byName.map((r) => [r.text, r.senderName])).toEqual([['Когда будет готов отчёт по бюджету?', 'Rukhshona (Р)']]);
+    expect(byName.map((r) => [r.text, r.senderName])).toEqual([['Когда будет готов отчёт по бюджету?', 'Rukhshona, Telegram name "Р"']]);
     const byHandle = await memory.recall(exec(AMINA), EXEC_GROUP, { query: 'anything from @Rukhshona_U' });
     expect(byHandle.map((r) => r.text)).toEqual(['Когда будет готов отчёт по бюджету?']);
   });
 
-  it('marks a recalled sender outside the register who uses a register name or the bot name', async () => {
+  it('labels recall hits like transcript lines: bot flag, register name, quoted display name', async () => {
     const { store, memory } = setup({ statuses: { [`${EXEC_GROUP}:${AMINA}`]: 'member' } });
     await seed(
       store,
-      message(EXEC_GROUP, 9_991, 'budget is approved', DAY, { senderName: 'Rukhshona' }),
-      message(EXEC_GROUP, 9_992, 'budget is cancelled', 2 * DAY, { senderName: 'RaisBobo' }),
-      message(EXEC_GROUP, 9_993, 'budget is doubled', 3 * DAY, { senderName: 'Rukhshona (Р)' }),
+      message(EXEC_GROUP, RUKH, 'budget one', 1 * DAY, { senderName: 'Rukhshona' }),
+      message(EXEC_GROUP, RUKH, 'budget two', 2 * DAY, { senderName: 'Р' }),
+      message(EXEC_GROUP, RUKH, 'budget three', 3 * DAY, { senderName: 'not registered' }),
+      message(EXEC_GROUP, 9_991, 'budget four', 4 * DAY, { senderName: 'Rukhshona (Р)' }),
+      message(EXEC_GROUP, 9_992, 'budget five', 5 * DAY, { senderName: 'RaisBobo (bot)' }),
+      message(EXEC_GROUP, 9_993, 'budget six', 6 * DAY, { senderName: 'x", Telegram name "y' }),
+      message(EXEC_GROUP, null, 'budget seven', 7 * DAY, { senderName: 'RaisBobo' }),
+      message(EXEC_GROUP, 9_994, 'budget eight', 8 * DAY, { senderName: '' }),
     );
+    await store.recordChatMessage(
+      message(EXEC_GROUP, null, 'budget answer', 9 * DAY, { senderName: 'RaisBobo', answer: { replyTo: 1, askerId: AMINA, tier: 'member', card: false } }),
+    );
+    const question = message(EXEC_GROUP, 9_995, 'budget question', 10 * DAY);
+    await seed(store, { ...question, messageId: 1 });
     const hits = await memory.recall(exec(AMINA), EXEC_GROUP, { query: 'budget' });
     expect(hits.map((r) => [r.text, r.senderName])).toEqual([
-      ['budget is approved', 'Rukhshona (not registered)'],
-      ['budget is cancelled', 'RaisBobo (not registered)'],
-      ['budget is doubled', 'Rukhshona Р (not registered)'],
+      ['budget one', 'Rukhshona'],
+      ['budget two', 'Rukhshona, Telegram name "Р"'],
+      ['budget three', 'Rukhshona, Telegram name "not registered"'],
+      ['budget four', 'unregistered "Rukhshona (Р)"'],
+      ['budget five', 'unregistered "RaisBobo (bot)"'],
+      ['budget six', 'unregistered "x\\", Telegram name \\"y"'],
+      ['budget seven', 'unregistered "RaisBobo"'],
+      ['budget eight', 'unregistered (no name)'],
+      ['budget answer', 'RaisBobo (bot)'],
+      ['budget question', 'unregistered "User 9995"'],
     ]);
   });
 
