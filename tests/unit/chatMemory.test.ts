@@ -196,6 +196,21 @@ describe('recall searches only chats the asker is a member of now (invariant 1)'
   });
 });
 
+describe('a bot answer whose question is forgotten', () => {
+  it('is never recalled, so text it repeated does not come back', async () => {
+    const { store, memory } = setup({ statuses: { [`${EXEC_GROUP}:${AMINA}`]: 'member' } });
+    await seed(
+      store,
+      message(EXEC_GROUP, BEK, 'the venue deposit is due friday', DAY, { messageId: 9101 }),
+      message(EXEC_GROUP, null, 'Bek said the venue deposit is due friday', DAY, { answer: { replyTo: 9101, askerId: BEK, tier: 'exec', card: false } }),
+      message(EXEC_GROUP, null, 'venue deposit phone is 0151 000', DAY, { answer: { replyTo: 9199, askerId: BEK, tier: 'exec', card: false } }),
+    );
+
+    const texts = (await memory.recall(exec(AMINA), EXEC_GROUP, { query: 'venue deposit' })).map((r) => r.text).sort();
+    expect(texts).toEqual(['Bek said the venue deposit is due friday', 'the venue deposit is due friday']);
+  });
+});
+
 describe('a query without a usable term', () => {
   it('finds nothing, even when a message holds the same letters', async () => {
     const { store, memory } = setup({ statuses: { [`${EXEC_GROUP}:${AMINA}`]: 'member' } });
@@ -492,7 +507,8 @@ describe('the exec groups and the exec tier (one access policy)', () => {
     const { store, memory } = setup({ statuses });
     await seed(
       store,
-      message(AMINA, null, 'sponsor answer for an exec', DAY, { answer: { replyTo: 1, askerId: AMINA, tier: 'exec', card: false } }),
+      message(AMINA, AMINA, 'what was agreed', DAY, { messageId: 9001 }),
+      message(AMINA, null, 'sponsor answer for an exec', DAY, { answer: { replyTo: 9001, askerId: AMINA, tier: 'exec', card: false } }),
       message(AMINA, AMINA, 'sponsor question typed by amina'),
     );
 

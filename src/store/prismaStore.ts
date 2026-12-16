@@ -13,8 +13,8 @@ import type {
   ActionFactOutcome,
   ActionFactSave,
   ChatMessageQuery,
-  ChatWindowQuery,
-  ChatWindowRow,
+  ChatContextQuery,
+  ChatContextRow,
   ChatMessageRecord,
   DueDeletion,
   JobRunStatus,
@@ -593,26 +593,35 @@ export class PrismaStore extends PrismaReminderStore implements Store {
     const rows = await this.prisma.$queryRaw<ChatMessageRow[]>`
       SELECT ${CHAT_MESSAGE_COLUMNS} FROM "chat_messages"
       WHERE "chat_id" = ANY(${chatIds}::bigint[]) AND "sent_at" >= ${query.since} ${until} ${tier} ${textCondition(query.terms, query.match)}
+        AND ("reply_to" IS NULL OR EXISTS (
+          SELECT 1 FROM "chat_messages" q WHERE q."chat_id" = "chat_messages"."chat_id" AND q."message_id" = "chat_messages"."reply_to"))
       ORDER BY "sent_at" DESC, "message_id" DESC
       LIMIT ${query.limit}`;
     return rows.map(toChatMessage);
   }
 
-  async chatWindow(query: ChatWindowQuery): Promise<ChatWindowRow[]> {
+  async chatContext(query: ChatContextQuery): Promise<ChatContextRow[]> {
     if (query.limit <= 0) return [];
-    const execRows = query.includeExecRows ? Prisma.empty : Prisma.sql`AND (a."tier" IS DISTINCT FROM 'exec')`;
-    const rows = await this.prisma.$queryRaw<ChatWindowSqlRow[]>`
-      SELECT q."message_id" AS "question_id", q."text" AS "question", a."message_id" AS "answer_id", a."text" AS "answer", a."card" AS "card"
-      FROM "chat_messages" a
-      JOIN "chat_messages" q ON q."chat_id" = a."chat_id" AND q."message_id" = a."reply_to"
-      WHERE a."chat_id" = ${BigInt(query.chatId)} AND a."asker_id" = ${BigInt(query.askerId)} AND a."tier" = ${query.tier}
-        AND a."thread_id" IS NOT DISTINCT FROM ${query.threadId} AND a."sent_at" >= ${query.since}
-        AND (${query.excludeMessageId}::integer IS NULL OR a."reply_to" <> ${query.excludeMessageId}::integer)
-        AND q."sender_id" = ${BigInt(query.askerId)} AND q."sent_at" >= ${query.since}
-        AND q."thread_id" IS NOT DISTINCT FROM a."thread_id" ${execRows}
-      ORDER BY a."sent_at" DESC, a."message_id" DESC
+    const execRows = query.includeExecRows ? Prisma.empty : Prisma.sql`AND (m."tier" IS DISTINCT FROM 'exec')`;
+    const rows = await this.prisma.$queryRaw<ChatContextSqlRow[]>`
+      SELECT m."message_id", m."sent_at", m."sender_id", m."sender_name", m."text", (m."reply_to" IS NOT NULL) AS "bot", m."card"
+      FROM "chat_messages" m
+      WHERE m."chat_id" = ${BigInt(query.chatId)} AND m."thread_id" IS NOT DISTINCT FROM ${query.threadId}
+        AND m."sent_at" >= ${query.since} AND m."text" <> ''
+        AND (${query.excludeMessageId}::integer IS NULL OR m."message_id" <> ${query.excludeMessageId}::integer)
+        AND (m."reply_to" IS NULL OR EXISTS (
+          SELECT 1 FROM "chat_messages" q WHERE q."chat_id" = m."chat_id" AND q."message_id" = m."reply_to")) ${execRows}
+      ORDER BY m."sent_at" DESC, m."message_id" DESC
       LIMIT ${query.limit}`;
-    return rows.map((row) => ({ questionId: row.question_id, question: row.question, answerId: row.answer_id, answer: row.answer, card: row.card }));
+    return rows.map((row) => ({
+      messageId: row.message_id,
+      date: row.sent_at,
+      senderId: row.sender_id === null ? null : Number(row.sender_id),
+      senderName: row.sender_name,
+      text: row.text,
+      bot: row.bot,
+      card: row.card,
+    }));
   }
 
   purgeChatMessages(before: Date): Promise<number> {
@@ -663,11 +672,13 @@ export class PrismaStore extends PrismaReminderStore implements Store {
   }
 }
 
-interface ChatWindowSqlRow {
-  question_id: number;
-  question: string;
-  answer_id: number;
-  answer: string;
+interface ChatContextSqlRow {
+  message_id: number;
+  sent_at: Date;
+  sender_id: bigint | null;
+  sender_name: string;
+  text: string;
+  bot: boolean;
   card: boolean;
 }
 

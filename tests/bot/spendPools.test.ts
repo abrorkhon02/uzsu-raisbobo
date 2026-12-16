@@ -146,14 +146,14 @@ describe('spend reservation', () => {
 
     await h.deliver(privateText(TG.member, QUESTION));
     await h.deliver(privateText(TG.stranger, QUESTION));
-    // The first call is still in flight while the second one is checked.
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    // The first call is held in flight until the second one has been refused, however slow the store is.
+    const replies = (): string[] => [...h.tg.textsTo(TG.member.id), ...h.tg.textsTo(TG.stranger.id)];
+    for (let i = 0; i < 500 && replies().length === 0; i += 1) await new Promise((resolve) => setTimeout(resolve, 10));
     release();
     await h.app.idle();
 
     expect(h.model.requests).toHaveLength(1);
-    const replies = [...h.tg.textsTo(TG.member.id), ...h.tg.textsTo(TG.stranger.id)].sort();
-    expect(replies).toEqual([line('budgetHeld', first), 'Member answer.'].sort());
+    expect(replies().sort()).toEqual([line('budgetHeld', first), 'Member answer.'].sort());
     expect(h.logs.join('')).not.toContain('member_budget_reached');
   });
 
@@ -172,14 +172,14 @@ describe('spend reservation', () => {
 
     await h.deliver(privateText(TG.amina, 'hello'));
     await h.deliver(privateText(TG.bek, 'hello'));
-    // The first call is still in flight while the second one is checked.
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    // The first call is held in flight until the second one has been refused, however slow the store is.
+    const replies = (): string[] => [...h.tg.textsTo(TG.amina.id), ...h.tg.textsTo(TG.bek.id)];
+    for (let i = 0; i < 500 && replies().length === 0; i += 1) await new Promise((resolve) => setTimeout(resolve, 10));
     release();
     await h.app.idle();
 
     expect(h.model.requests).toHaveLength(1);
-    const replies = [...h.tg.textsTo(TG.amina.id), ...h.tg.textsTo(TG.bek.id)].sort();
-    expect(replies).toEqual([line('budgetHeld', first), 'Exec answer.'].sort());
+    expect(replies().sort()).toEqual([line('budgetHeld', first), 'Exec answer.'].sort());
   });
 
   it('books an answer at the instant its reservation was admitted, even when the call ends in the next month', async () => {

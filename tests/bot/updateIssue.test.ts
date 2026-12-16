@@ -2,6 +2,7 @@ import { MEMBER_PROMPT, SYSTEM_PROMPT } from '../../src/model/prompt';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { LinearError } from '../../src/linear/types';
 import { createHarness, GROUP_ID, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
+import { chatLine, contextOf } from '../helpers/context';
 import { text, tool } from '../helpers/fakeModel';
 import { BOT_INFO, BOT_MENTION, groupChat, groupText, privateText } from '../helpers/telegram';
 
@@ -24,7 +25,7 @@ async function proposeBoth() {
 async function nextHistory() {
   h.model.script(text('ok'));
   await h.send(privateText(TG.amina, 'and now?'));
-  return h.model.requests.at(-1)!.messages.slice(0, -1).map((m) => m.content);
+  return contextOf(h.model.requests.at(-1)!).recent.join('\n');
 }
 
 describe('update_issue', () => {
@@ -54,10 +55,9 @@ describe('update_issue', () => {
     const cards = await proposeBoth();
     await h.press(TG.amina, cards[0]!, '✅ Do it');
 
-    expect(await nextHistory()).toEqual([
-      'move OPS-12 to in progress and set the due date to the 30th',
-      expect.stringMatching(/^\[card\] Move to In Progress\nMove due date to 30 Nov\n\n[\s\S]*✅ Done[\s\S]*\nCard is waiting\.$/),
-    ]);
+    const history = await nextHistory();
+    expect(history).toContain(chatLine('Amina', 'move OPS-12 to in progress and set the due date to the 30th'));
+    expect(history).toMatch(/\[2026-11-08 13:00 RaisBobo \(bot\)\] \[card\] Move to In Progress\nMove due date to 30 Nov\n\n[\s\S]*✅ Done[\s\S]*\n\[2026-11-08 13:00 RaisBobo \(bot\)\] Card is waiting\./);
   });
 
   it('fails as a whole: one call, nothing half applied, a failed card', async () => {

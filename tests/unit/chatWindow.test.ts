@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { Access } from '../../src/access';
 import type { AccessRegister } from '../../src/accessRegister';
 import { createLogger } from '../../src/logger';
-import { CARD_PREFIX, ChatMemory, WINDOW_DAYS, WINDOW_MAX_CHARS, type WindowKey } from '../../src/memory/chatMemory';
+import { CARD_PREFIX, ChatMemory, DEEP_MAX_CHARS, RECENT_MESSAGES, transcript, WINDOW_DAYS, WINDOW_MAX_CHARS, type WindowKey } from '../../src/memory/chatMemory';
 import { People } from '../../src/people';
 import type { Store } from '../../src/store/types';
 import { MemoryStore } from '../helpers/memoryStore';
@@ -11,11 +11,12 @@ import { MemoryStore } from '../helpers/memoryStore';
 const logger = createLogger('silent');
 const GROUP = -1001000000777;
 const EXCLUDED = -1001000000999;
+const MEMBERS = -1001000000400;
+const MEMBER = 8001;
 const AMINA = 7001;
 const BEK = 7002;
 const BOT_FIRST_ID = 1000;
 const NOW = new Date('2026-12-15T12:00:00.000Z');
-const DAY = 24 * 60 * 60 * 1000;
 const MINUTE = 60 * 1000;
 
 const REGISTER: AccessRegister = {
@@ -23,6 +24,7 @@ const REGISTER: AccessRegister = {
   groups: [
     { key: 'superheroes', chatId: GROUP, country: 'DE', kind: 'exec' },
     { key: 'excluded', chatId: EXCLUDED, country: 'DE', kind: 'exec' },
+    { key: 'de-members', chatId: MEMBERS, country: 'DE', kind: 'members' },
   ],
   exec: [AMINA, BEK],
   brief: [],
@@ -92,91 +94,149 @@ async function exchange(store: MemoryStore, spec: Exchange = {}): Promise<number
   return questionId;
 }
 
-describe('the short-term window', () => {
-  it('holds the asker exchanges of the last seven days, oldest first', async () => {
-    const { store, memory } = setup();
-    await exchange(store, { agoMinutes: 3 * 60, question: 'first', answers: [{ text: 'one' }] });
-    await exchange(store, { agoMinutes: 60, question: 'second', answers: [{ text: 'two' }] });
+/** Stores one message of a person, `agoMinutes` before NOW, and returns its message id. */
+async function say(store: MemoryStore, spec: { chatId?: number; threadId?: number | null; senderId?: number; name?: string; agoMinutes?: number; text: string }): Promise<number> {
+  const id = nextId++;
+  await store.recordChatMessage({
+    chatId: spec.chatId ?? GROUP,
+    threadId: spec.threadId ?? null,
+    messageId: id,
+    senderId: spec.senderId ?? BEK,
+    senderName: spec.name ?? 'Bek',
+    chatTitle: null,
+    date: new Date(NOW.getTime() - (spec.agoMinutes ?? 30) * MINUTE),
+    text: spec.text,
+  });
+  return id;
+}
 
-    expect(await memory.window(key())).toEqual([
-      { question: 'first', answer: 'one' },
-      { question: 'second', answer: 'two' },
-    ]);
+const texts = (lines: { text: string }[]): string[] => lines.map((line) => line.text);
+
+
+describe('the shared short-term window', () => {
+  it('holds the messages of every participant and the bot, oldest first', async () => {
+    const { store, memory } = setup();
+    await say(store, { agoMinutes: 180, name: 'Amina', senderId: AMINA, text: 'please organize a call with the vendor' });
+    await exchange(store, { agoMinutes: 120, askerId: BEK, question: 'who is the vendor?', answers: [{ text: 'Not stored yet.' }] });
+    await say(store, { agoMinutes: 30, name: 'Bek', senderId: BEK, text: 'here is the email' });
+
+    const { recent, older } = await memory.context(key({ askerId: BEK }));
+
+    expect(texts(recent)).toEqual(['please organize a call with the vendor', 'who is the vendor?', 'Not stored yet.', 'here is the email']);
+    expect(older).toEqual([]);
+    expect(recent.map((line) => line.bot)).toEqual([false, false, true, false]);
   });
 
-  it('leaves out an exchange from eight days ago and keeps one from six days ago', async () => {
+  it("shows another person's request to an asker who was not there (the email example)", async () => {
     const { store, memory } = setup();
-    await exchange(store, { agoMinutes: (WINDOW_DAYS + 1) * 24 * 60, question: 'eight days old' });
-    await exchange(store, { agoMinutes: (WINDOW_DAYS - 1) * 24 * 60, question: 'six days old' });
+    await exchange(store, { agoMinutes: 90, askerId: AMINA, question: 'RaisBobo, organize a call with Dilshod next week', answers: [{ text: 'Which email should I use for Dilshod?' }] });
 
-    expect((await memory.window(key())).map((entry) => entry.question)).toEqual(['six days old']);
+    const { recent } = await memory.context(key({ askerId: BEK }));
+
+    expect(texts(recent)).toEqual(['RaisBobo, organize a call with Dilshod next week', 'Which email should I use for Dilshod?']);
   });
 
-  it('leaves out an exchange whose question is older than the window even when the answer is inside it', async () => {
-    const { store, memory } = setup();
-    const questionId = await exchange(store, { agoMinutes: 60, question: 'old question' });
-    const old = store.chatMessages.get(`${GROUP}:${questionId}`)!;
-    old.date = new Date(NOW.getTime() - (WINDOW_DAYS * DAY + MINUTE));
-
-    expect(await memory.window(key())).toEqual([]);
-  });
-
-  it('drops the oldest exchanges first when the characters pass the cap', async () => {
-    const { store, memory } = setup();
-    const big = 'x'.repeat(30_000);
-    for (let i = 0; i < 5; i += 1) await exchange(store, { agoMinutes: 600 - i * 10, question: `q${i}`, answers: [{ text: big }] });
-
-    const window = await memory.window(key());
-    expect(window.map((entry) => entry.question)).toEqual(['q2', 'q3', 'q4']);
-    expect(window.reduce((sum, entry) => sum + entry.question.length + entry.answer.length, 0)).toBeLessThanOrEqual(WINDOW_MAX_CHARS);
-  });
-
-  it('keeps only the asker exchanges in the same chat and thread', async () => {
-    const { store, memory } = setup();
-    await exchange(store, { question: 'mine' });
-    await exchange(store, { question: 'another person', askerId: BEK });
-    await exchange(store, { question: 'another thread', threadId: 7 });
-    await exchange(store, { question: 'another chat', chatId: AMINA });
-
-    expect((await memory.window(key())).map((entry) => entry.question)).toEqual(['mine']);
-    expect((await memory.window(key({ threadId: 7 }))).map((entry) => entry.question)).toEqual(['another thread']);
-    expect((await memory.window(key({ chatId: AMINA }))).map((entry) => entry.question)).toEqual(['another chat']);
-  });
-
-  it('keeps the tiers apart: a member exchange never reaches the exec window and the reverse', async () => {
-    const { store, memory } = setup();
-    await exchange(store, { chatId: AMINA, question: 'as exec', tier: 'exec' });
-    await exchange(store, { chatId: AMINA, question: 'as member', tier: 'member' });
-
-    expect((await memory.window(key({ chatId: AMINA, tier: 'exec' }))).map((entry) => entry.question)).toEqual(['as exec']);
-    expect((await memory.window(key({ chatId: AMINA, tier: 'member' }))).map((entry) => entry.question)).toEqual(['as member']);
-  });
-
-  it('gives the member tier no window in an exec group, even over rows stored there', async () => {
-    const { store, memory } = setup();
-    await exchange(store, { question: 'as member in an exec group', tier: 'member' });
-    await exchange(store, { question: 'as exec in an exec group', tier: 'exec' });
-
-    expect(await memory.window(key({ tier: 'member' }))).toEqual([]);
-    expect((await memory.window(key({ tier: 'exec' }))).map((entry) => entry.question)).toEqual(['as exec in an exec group']);
-  });
-
-  it('leaves out the message being answered', async () => {
-    const { store, memory } = setup();
-    const current = await exchange(store, { question: 'being answered' });
-    await exchange(store, { question: 'earlier' });
-
-    expect((await memory.window(key({ messageId: current }))).map((entry) => entry.question)).toEqual(['earlier']);
-  });
-
-  it('joins every line the bot sent for a question in sending order and marks the cards', async () => {
+  it('formats each line as [Berlin time sender] text and marks cards', async () => {
     const { store, memory } = setup();
     await exchange(store, {
+      agoMinutes: 60,
       question: 'move it',
       answers: [{ text: 'Move due date', card: true }, { text: 'Card is up.' }],
     });
 
-    expect(await memory.window(key())).toEqual([{ question: 'move it', answer: `${CARD_PREFIX}Move due date\nCard is up.` }]);
+    const { recent } = await memory.context(key());
+
+    expect(transcript(recent)).toBe(
+      ['[2026-12-15 12:00 Asker] move it', `[2026-12-15 12:01 RaisBobo (bot)] ${CARD_PREFIX}Move due date`, '[2026-12-15 12:01 RaisBobo (bot)] Card is up.'].join('\n'),
+    );
+  });
+
+  it('never labels a person as the bot, even one named after it', () => {
+    const at = new Date('2026-12-15T11:00:00.000Z');
+    const line = (senderName: string, bot: boolean) => ({ messageId: 1, date: at, senderName, text: 'meeting moved', bot, card: false });
+
+    expect(transcript([line('RaisBobo (bot)', false), line('RaisBobo(BOT)', false), line('(bot)', false), line('RaisBobo', true)])).toBe(
+      ['[2026-12-15 12:00 RaisBobo] meeting moved', '[2026-12-15 12:00 RaisBobo] meeting moved', '[2026-12-15 12:00 Unknown] meeting moved', '[2026-12-15 12:00 RaisBobo (bot)] meeting moved'].join('\n'),
+    );
+  });
+
+  it('keeps a message from 13 days ago and leaves out one from 15 days ago', async () => {
+    const { store, memory } = setup();
+    await say(store, { agoMinutes: (WINDOW_DAYS + 1) * 24 * 60, text: 'fifteen days old' });
+    await say(store, { agoMinutes: (WINDOW_DAYS - 1) * 24 * 60, text: 'thirteen days old' });
+
+    expect(texts((await memory.context(key())).recent)).toEqual(['thirteen days old']);
+  });
+
+  it('puts the window boundary at exactly 14 days', async () => {
+    const { store, memory } = setup();
+    await say(store, { agoMinutes: WINDOW_DAYS * 24 * 60 + 1, text: 'one minute too old' });
+    await say(store, { agoMinutes: WINDOW_DAYS * 24 * 60 - 1, text: 'one minute inside' });
+
+    expect(WINDOW_DAYS).toBe(14);
+    expect(texts((await memory.context(key())).recent)).toEqual(['one minute inside']);
+  });
+
+  it('hands the newest 30 messages as recent and the rest as older, each oldest first', async () => {
+    const { store, memory } = setup();
+    for (let i = 1; i <= 35; i += 1) await say(store, { agoMinutes: 1000 - i * 10, text: `m${i}` });
+
+    const { recent, older } = await memory.context(key());
+
+    expect(RECENT_MESSAGES).toBe(30);
+    expect(texts(recent)).toEqual(Array.from({ length: 30 }, (_, index) => `m${index + 6}`));
+    expect(texts(older)).toEqual(['m1', 'm2', 'm3', 'm4', 'm5']);
+  });
+
+  it('has no older part at 30 messages or fewer', async () => {
+    const { store, memory } = setup();
+    for (let i = 1; i <= 30; i += 1) await say(store, { agoMinutes: 1000 - i * 10, text: `m${i}` });
+
+    const { recent, older } = await memory.context(key());
+
+    expect(recent).toHaveLength(30);
+    expect(older).toEqual([]);
+  });
+
+  it('drops the oldest of the older part first when its characters pass the cap', async () => {
+    const { store, memory } = setup();
+    const big = 'x'.repeat(30_000);
+    for (let i = 0; i < 5; i += 1) await say(store, { agoMinutes: 6000 - i * 10, text: `${i}${big}` });
+    for (let i = 0; i < 30; i += 1) await say(store, { agoMinutes: 500 - i, text: `recent ${i}` });
+
+    const { recent, older } = await memory.context(key());
+
+    expect(recent).toHaveLength(30);
+    expect(older.map((line) => line.text[0])).toEqual(['2', '3', '4']);
+    expect(transcript(older).length).toBeLessThanOrEqual(WINDOW_MAX_CHARS);
+  });
+
+  it('keeps only the messages of the same chat and thread', async () => {
+    const { store, memory } = setup();
+    await say(store, { text: 'in the chat' });
+    await say(store, { text: 'in a thread', threadId: 7 });
+    await say(store, { text: 'in another chat', chatId: AMINA, senderId: AMINA });
+
+    expect(texts((await memory.context(key())).recent)).toEqual(['in the chat']);
+    expect(texts((await memory.context(key({ threadId: 7 }))).recent)).toEqual(['in a thread']);
+    expect(texts((await memory.context(key({ chatId: AMINA }))).recent)).toEqual(['in another chat']);
+  });
+
+  it('leaves out the message being answered', async () => {
+    const { store, memory } = setup();
+    const current = await say(store, { text: 'being answered' });
+    await say(store, { text: 'earlier', agoMinutes: 60 });
+
+    expect(texts((await memory.context(key({ messageId: current }))).recent)).toEqual(['earlier']);
+  });
+
+  it('leaves out stored messages whose text was edited away', async () => {
+    const { store, memory } = setup();
+    const gone = await say(store, { text: 'to be removed' });
+    await say(store, { text: 'kept', agoMinutes: 60 });
+    await memory.recordEdit(GROUP, gone, '');
+
+    expect(texts((await memory.context(key())).recent)).toEqual(['kept']);
   });
 
   it('shows a card at the text it was last edited to', async () => {
@@ -185,66 +245,138 @@ describe('the short-term window', () => {
     const cardId = [...store.chatAnswers.keys()][0]!.split(':')[1]!;
     await memory.recordEdit(GROUP, Number(cardId), 'Move due date\n\n✅ Done');
 
-    expect(await memory.window(key())).toEqual([{ question: 'move it', answer: `${CARD_PREFIX}Move due date\n\n✅ Done` }]);
+    const { recent } = await memory.context(key());
+
+    expect(recent.map((line) => ({ text: line.text, card: line.card }))).toEqual([
+      { text: 'move it', card: false },
+      { text: 'Move due date\n\n✅ Done', card: true },
+    ]);
   });
 
-  it('drops the whole exchange when its question was forgotten, and keeps the others', async () => {
+  it('drops the answers to a question that was forgotten and keeps the rest', async () => {
     const { store, memory } = setup();
-    const forgotten = await exchange(store, { question: 'secret' });
-    await exchange(store, { question: 'kept' });
+    const forgotten = await exchange(store, { question: 'secret', agoMinutes: 120, answers: [{ text: 'secret answer' }] });
+    await exchange(store, { question: 'kept', agoMinutes: 60, answers: [{ text: 'kept answer' }] });
     await memory.forget({ id: AMINA, tier: 'exec' }, GROUP, GROUP, forgotten);
 
-    expect((await memory.window(key())).map((entry) => entry.question)).toEqual(['kept']);
+    expect(texts((await memory.context(key())).recent)).toEqual(['kept', 'kept answer']);
   });
 
-  it('drops a forgotten answer line but keeps the rest of the exchange', async () => {
+  it('drops a deleted answer line but keeps the rest of the exchange', async () => {
     const { store, memory } = setup();
     await exchange(store, { question: 'two lines', answers: [{ text: 'first line' }, { text: 'second line' }] });
     const [firstLine] = [...store.chatAnswers.keys()];
     await store.deleteChatMessage(GROUP, Number(firstLine!.split(':')[1]));
 
-    expect(await memory.window(key())).toEqual([{ question: 'two lines', answer: 'second line' }]);
+    expect(texts((await memory.context(key())).recent)).toEqual(['two lines', 'second line']);
   });
 
-  it('has no window in a chat listed in memory.exclude', async () => {
-    const { store, memory } = setup();
-    await exchange(store, { chatId: EXCLUDED, question: 'in an excluded chat' });
-
-    expect(await memory.window(key({ chatId: EXCLUDED }))).toEqual([]);
-  });
-
-  it('gives an empty window and logs when the store cannot be read', async () => {
-    const { memory } = setup((store) => Object.assign(Object.create(store) as Store, { chatWindow: () => Promise.reject(new Error('store unavailable')) }));
-
-    expect(await memory.window(key())).toEqual([]);
-  });
-
-  it('never starts with the bot: an answer without its question is not part of the window', async () => {
+  it('drops a bot row whose question is gone', async () => {
     const { store, memory } = setup();
     const questionId = await exchange(store, { question: 'asked' });
     await store.deleteChatMessage(GROUP, questionId);
 
-    expect(await memory.window(key())).toEqual([]);
+    expect((await memory.context(key())).recent).toEqual([]);
+  });
+
+  it('gives an empty context when the store cannot be read', async () => {
+    const { memory } = setup((store) => Object.assign(Object.create(store) as Store, { chatContext: () => Promise.reject(new Error('store unavailable')) }));
+
+    expect(await memory.context(key())).toEqual({ recent: [], older: [] });
   });
 });
 
-describe('the window of a person who is no longer an exec', () => {
-  const MEMBERS = -1001000000400;
+describe('who may read the shared window', () => {
+  it('gives the member tier nothing in an exec group, over human lines and rows stored there', async () => {
+    const { store, memory } = setup();
+    await say(store, { text: 'exec only plan' });
+    await exchange(store, { question: 'as member in an exec group', tier: 'member' });
+    await exchange(store, { question: 'as exec in an exec group', tier: 'exec' });
 
-  it('is empty in their private chat, over an exchange stored under the exec tier', async () => {
+    expect(await memory.context(key({ tier: 'member', askerId: MEMBER }))).toEqual({ recent: [], older: [] });
+    expect(await memory.context(key({ tier: 'member' }))).toEqual({ recent: [], older: [] });
+    expect(texts((await memory.context(key({ tier: 'exec' }))).recent)).toContain('exec only plan');
+  });
+
+  it('gives nothing in a chat listed in memory.exclude, to an exec too', async () => {
+    const { store, memory } = setup();
+    await say(store, { chatId: EXCLUDED, text: 'in an excluded chat' });
+
+    expect(await memory.context(key({ chatId: EXCLUDED }))).toEqual({ recent: [], older: [] });
+    expect(await memory.history(key({ chatId: EXCLUDED }), 'deep', 'excluded')).toEqual([]);
+  });
+
+  it('shares the human lines of a members group with a member but never the bot rows stored under the exec tier', async () => {
+    const { store, memory } = setup();
+    await say(store, { chatId: MEMBERS, senderId: MEMBER, name: 'Member', agoMinutes: 50, text: 'when is the next event?' });
+    await exchange(store, { chatId: MEMBERS, askerId: AMINA, tier: 'exec', agoMinutes: 40, question: 'exec question in members', answers: [{ text: 'exec answer secret' }] });
+    await exchange(store, { chatId: MEMBERS, askerId: MEMBER, tier: 'member', agoMinutes: 30, question: 'member question', answers: [{ text: 'member answer' }] });
+
+    const asMember = await memory.context(key({ chatId: MEMBERS, askerId: MEMBER, tier: 'member' }));
+    const asExec = await memory.context(key({ chatId: MEMBERS, askerId: AMINA, tier: 'exec' }));
+
+    expect(texts(asMember.recent)).toEqual(['when is the next event?', 'exec question in members', 'member question', 'member answer']);
+    expect(texts(asExec.recent)).toEqual(['when is the next event?', 'exec question in members', 'exec answer secret', 'member question', 'member answer']);
+  });
+
+  it('never hands the exec-tier bot rows to a member through history, recent or deep', async () => {
+    const { store, memory } = setup();
+    await exchange(store, { chatId: MEMBERS, askerId: AMINA, tier: 'exec', agoMinutes: 40, question: 'exec question', answers: [{ text: 'exec answer secret' }] });
+    await exchange(store, { chatId: MEMBERS, askerId: AMINA, tier: 'exec', agoMinutes: 20 * 24 * 60, question: 'old exec question', answers: [{ text: 'old exec answer secret' }] });
+    const member = key({ chatId: MEMBERS, askerId: MEMBER, tier: 'member' });
+
+    expect(texts(await memory.history(member, 'recent', 'secret'))).toEqual(['exec question']);
+    expect(texts(await memory.history(member, 'deep', 'secret'))).toEqual(['old exec question', 'exec question']);
+  });
+
+  it('shows a person who is no longer an exec only the human lines of their private chat, never the exec-tier answers', async () => {
     const people = new People([{ name: 'Amina', telegramId: AMINA, linearEmail: 'amina@uzsu.example' }]);
-    const register: AccessRegister = {
-      ...REGISTER,
-      groups: [...REGISTER.groups, { key: 'de-members', chatId: MEMBERS, country: 'DE', kind: 'members' }],
-    };
     const statuses = new Map<number, string>([[GROUP, 'left'], [MEMBERS, 'member']]);
     const api = { getChatMember: (chatId: number) => Promise.resolve({ status: statuses.get(chatId) ?? 'left' }) } as unknown as Api;
     const clock = () => NOW;
-    const access = new Access({ api, people, register, clock, logger });
+    const access = new Access({ api, people, register: REGISTER, clock, logger });
     const store = new MemoryStore();
     const memory = new ChatMemory({ store, access, clock, logger });
-    await exchange(store, { chatId: AMINA, question: 'the exec contract', tier: 'exec' });
+    await exchange(store, { chatId: AMINA, question: 'the exec contract', tier: 'exec', answers: [{ text: 'exec contract answer secret' }] });
 
-    expect(await memory.window(key({ chatId: AMINA, tier: 'exec' }))).toEqual([]);
+    expect((await memory.context(key({ chatId: AMINA, tier: 'exec' }))).recent.map((line) => ({ text: line.text, bot: line.bot }))).toEqual([
+      { text: 'the exec contract', bot: false },
+    ]);
+    expect(await memory.history(key({ chatId: AMINA, tier: 'exec' }), 'deep', 'contract')).toHaveLength(1);
+  });
+
+  it('keeps the tiers apart in a private chat: the member tier never sees exec-tier answers', async () => {
+    const { store, memory } = setup();
+    await exchange(store, { chatId: AMINA, question: 'as exec', tier: 'exec', agoMinutes: 90, answers: [{ text: 'exec answer' }] });
+    await exchange(store, { chatId: AMINA, question: 'as member', tier: 'member', agoMinutes: 60, answers: [{ text: 'member answer' }] });
+
+    expect(texts((await memory.context(key({ chatId: AMINA, tier: 'exec' }))).recent)).toEqual(['as exec', 'exec answer', 'as member', 'member answer']);
+    expect(texts((await memory.context(key({ chatId: AMINA, tier: 'member' }))).recent)).toEqual(['as exec', 'as member', 'member answer']);
+  });
+});
+
+describe('the history reads of ask_chat_history', () => {
+  it('reads the last 14 days for recent and the whole kept memory of 90 days for deep, oldest first', async () => {
+    const { store, memory } = setup();
+    await say(store, { agoMinutes: 60 * 24 * 60, text: 'sixty days ago' });
+    await say(store, { agoMinutes: 20 * 24 * 60, text: 'twenty days ago' });
+    await say(store, { agoMinutes: 24 * 60, text: 'yesterday' });
+    await say(store, { agoMinutes: 100 * 24 * 60, text: 'a hundred days ago' });
+
+    expect(texts(await memory.history(key(), 'recent', 'anything'))).toEqual(['yesterday']);
+    expect(texts(await memory.history(key(), 'deep', 'anything'))).toEqual(['sixty days ago', 'twenty days ago', 'yesterday']);
+  });
+
+  it('keeps a deep read within DEEP_MAX_CHARS and picks the messages a recall of the question finds first', async () => {
+    const { store, memory } = setup();
+    const big = 'filler '.repeat(8_000);
+    for (let i = 0; i < 10; i += 1) await say(store, { agoMinutes: 60 * 24 * 40 - i, text: `${big}${i}` });
+    await say(store, { agoMinutes: 60 * 24 * 41, text: 'the vendor email is dilshod@example.org' });
+
+    const lines = await memory.history(key(), 'deep', 'vendor email');
+
+    expect(transcript(lines).length).toBeLessThanOrEqual(DEEP_MAX_CHARS);
+    expect(texts(lines)).toContain('the vendor email is dilshod@example.org');
+    expect(lines.length).toBeLessThan(11);
   });
 });

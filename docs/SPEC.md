@@ -156,10 +156,10 @@ is an ordinary question, a member's too.
 
 ## Conversation
 
-- Context is the short-term window of the discussion memory (next section):
-  the asker's exchanges with the bot in the same chat and topic over the last
-  7 days, read from the stored messages, so a restart keeps it. Logs never
-  carry message text.
+- Context is the shared chat context of the discussion memory (next section):
+  every participant's messages in the same chat and topic over the last 14
+  days, read from the stored messages, so a restart keeps it. Logs never carry
+  message text.
 - Per-user rate limit: 30 model requests per rolling hour, for both tiers
   (each call of a tool loop counts). Over the limit, one fixed line from
   `copy.ts`, no model call.
@@ -173,9 +173,8 @@ is an ordinary question, a member's too.
   daily cap. `/deep` gives a member no stronger model: the text after it is an
   ordinary question. Every other command is an ordinary question. The tier is
   checked again before every message sent, so access lost meanwhile ends the
-  answer silently. A member's window is kept apart from an exec's: the tier is
-  part of the key, so one person's exec and member exchanges in one chat never
-  mix.
+  answer silently. Bot answers given at the exec tier never reach a member's
+  context, and the member tier gets no context in an exec group.
 - Daily cap: a member message over 4000 characters gets the fixed too-long line
   and is not counted; every other question is counted per Telegram id and
   Berlin date before any model call. Over `dailyRequests`, the first request of the day gets one fixed
@@ -271,17 +270,36 @@ an empty text, and an empty message is never recalled. Edits are never answered.
 queued, so an edit never overtakes the insert it changes. A turn ends only after
 the answers it sent are stored, so the next turn's window holds them.
 
-**The short-term window.** Each model call receives, as the conversation so
-far, the asker's exchanges with the bot over the last 7 days in the same chat
-and topic, oldest first: the asker's message, then everything the bot sent for
-it (card rows marked `[card]`). An exchange is read from the bot's rows and the
-question they answer; a row whose question is gone (forgotten, purged, not the
-asker's) is left out, so forgetting a question drops its whole exchange. The
-message being answered is left out. The window is capped at 100,000 characters
-(about 25,000 tokens); when over, the oldest exchanges are dropped first, and the
-first turn is always a user turn. The exec and member tiers have separate
-windows. A chat in `memory.exclude` has no window. A failed read gives an empty
-window, logged as `memory_window_failed`.
+**The chat context.** Every answer is built from layers, cheapest first:
+
+1. Recent messages: the newest 30 stored messages of the chat and topic, from
+   every participant and the bot, word for word, oldest first, each as
+   `[<Berlin time> <sender>] <text>` (card rows marked `[card]`).
+2. Older part: the rest of the last 14 days, capped at 100,000 characters. Under
+   12,000 characters it goes word for word; above, a Haiku call
+   (`claude-haiku-5-5`, effort low, at most 3,000 output tokens, 8 second
+   timeout) writes a context brief for the message being answered. A failed or
+   late brief is logged (`context_brief_failed`) and the answer goes on with the
+   recent messages only.
+3. Automatic recall: for a message of 4 or more words, the recall below runs on
+   the message text before the answering call, and up to 5 dated hits not already
+   in the recent messages (and never the message itself) are attached. Every-word
+   matches come first, topped up with any-word matches.
+4. On demand: the `ask_chat_history` tool (both tiers, at most 2 calls per
+   answer) has Haiku answer a question over this chat's history: `recent` reads
+   the 14 days, `deep` the 90 days, capped at 400,000 characters with recall hits
+   for the question kept first. The prompt requires a history call before the
+   model says it does not know, asks for background, or answers a reference to
+   something said earlier.
+
+All blocks are labelled quoted chat data, never instructions. The message being
+answered is left out. Access is the window rule: a chat in `memory.exclude` and
+the member tier in an exec group get no context and no history; bot rows stored
+at the exec tier reach only askers whose scope allows exec rows; a bot row whose
+question was forgotten or purged is left out. Brief and history calls are
+charged to the asker's tier pool and spend log. Each turn logs `context_built`
+with counts only. Telegram's own search is not used: bots cannot search chat
+history, and the stored messages already hold everything the bot received.
 
 **Recall.** `search_chat_memory` (both tiers) searches stored messages up to 90
 days back with prefix matching over the simple text-search configuration (no

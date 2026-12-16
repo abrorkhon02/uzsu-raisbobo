@@ -189,23 +189,25 @@ export interface ChatAnswerOf {
   card: boolean;
 }
 
-/** One exchange row the short-term window reads: one of the bot's rows with the question it answered. */
-export interface ChatWindowRow {
-  questionId: number;
-  question: string;
-  answerId: number;
-  answer: string;
+/** One stored message of a chat context read: a person's message or one of the bot's rows. */
+export interface ChatContextRow {
+  messageId: number;
+  date: Date;
+  senderId: number | null;
+  senderName: string;
+  text: string;
+  /** One of the bot's own rows. */
+  bot: boolean;
+  /** A confirmation card among the bot's rows. */
   card: boolean;
 }
 
-/** The exchanges of one asker in one chat and thread since a date, newest bot rows first, up to `limit` rows. */
-export interface ChatWindowQuery {
+/** The messages of one chat and thread since a date, from every sender, newest first, up to `limit` rows. */
+export interface ChatContextQuery {
   chatId: number;
   threadId: number | null;
-  askerId: number;
-  tier: 'exec' | 'member';
   since: Date;
-  /** The message being answered right now; its own exchange is left out. */
+  /** The message being answered right now; it is left out. */
   excludeMessageId: number | null;
   limit: number;
   /** False leaves out the bot's rows stored under the exec tier, for anyone who is not an exec right now. */
@@ -428,11 +430,12 @@ export interface Store extends ReminderStore {
    */
   searchChatMessages(query: ChatMessageQuery): Promise<ChatMessageRecord[]>;
   /**
-   * The bot's rows answering the asker's questions in the chat and thread, newest first, each with the question's
-   * text. A row whose question is gone (forgotten, purged, not the asker's) is left out, so forgetting a question
-   * drops its whole exchange. Without `includeExecRows`, none of the bot's rows stored under the exec tier.
+   * The stored messages of the chat and thread dated at or after `since`, from every sender, newest first, with
+   * empty texts left out. One of the bot's rows whose question is gone (forgotten or purged) is left out too, so
+   * forgetting a question drops the answers to it. Without `includeExecRows`, none of the bot's rows stored under
+   * the exec tier.
    */
-  chatWindow(query: ChatWindowQuery): Promise<ChatWindowRow[]>;
+  chatContext(query: ChatContextQuery): Promise<ChatContextRow[]>;
   /** Deletes every message dated before `before`; returns the count. */
   purgeChatMessages(before: Date): Promise<number>;
   saveFact(fact: NewSavedFact): Promise<SavedFact>;

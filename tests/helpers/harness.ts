@@ -170,6 +170,7 @@ export interface Harness {
 export interface HarnessOptions {
   now?: Date;
   monthlyBudgetUsd?: number;
+  briefTimeoutMs?: number;
   memberMonthlyBudgetUsd?: number;
   /** MODEL_DEFAULT as configured; absent means the built-in default. */
   defaultModel?: string;
@@ -244,6 +245,7 @@ export async function createHarness(options: HarnessOptions = {}): Promise<Harne
     model,
     linear: linearClient,
     monthlyBudgetUsd: options.monthlyBudgetUsd ?? 50,
+    ...(options.briefTimeoutMs === undefined ? {} : { briefTimeoutMs: options.briefTimeoutMs }),
     memberMonthlyBudgetUsd: options.memberMonthlyBudgetUsd ?? 30,
     ...(options.defaultModel ? { defaultModel: options.defaultModel } : {}),
     clock: () => now.value,

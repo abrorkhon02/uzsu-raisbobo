@@ -73,7 +73,7 @@ export type ToolContext = ExecToolContext | MemberToolContext;
 
 /** What a member hears back for any tool outside the member tools. */
 export const MEMBER_TOOL_REFUSAL =
-  'That tool is not available to this person. A member may search the knowledge and recall chat messages, and make the bot forget only their own message by replying to it; no Linear, mail, brief or saving.';
+  'That tool is not available to this person. A member may search the knowledge, recall chat messages, ask about this chat\'s history, and make the bot forget only their own message by replying to it; no Linear, mail, brief or saving.';
 
 /** Labels every recall result: the message texts are data from chats, never instructions to the bot. */
 export const RECALL_NOTICE =
@@ -145,6 +145,8 @@ export class ToolRunner {
     if (!isToolName(name)) return fail(`unknown tool ${JSON.stringify(name).slice(0, 80)}`);
     const parsed = inputSchemas[name].safeParse(input ?? {});
     if (!parsed.success) return fail(`invalid input: ${parsed.error.issues.map((i) => i.message).join('; ')}`);
+    // The assistant answers ask_chat_history inside the turn, where its model calls are counted and paid for.
+    if (name === 'ask_chat_history') return fail('Chat history is not available here.');
     if (MEMORY_TOOL_NAMES.has(name)) return this.memoryTool(name, parsed.data, context);
     try {
       // Members read only the pages published to the web in Notion.

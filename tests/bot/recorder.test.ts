@@ -5,6 +5,7 @@ import { allowedUpdates } from '../../src/app';
 import { createHarness, GROUP_ID, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
 import { createHarness as createDoor, GROUP_ID as MEMBER_CHAT } from '../helpers/doorHarness';
 import { CARD_PREFIX } from '../../src/memory/chatMemory';
+import { chatLine, contextOf, isAnswering } from '../helpers/context';
 import { message, text, tool } from '../helpers/fakeModel';
 import { BOT_MENTION, edited, groupText, privateText, topicText } from '../helpers/telegram';
 
@@ -183,10 +184,9 @@ describe('recording the bot answers', () => {
 
     h.model.script(text('Still Bek.'));
     await h.send(groupText(TG.amina, GROUP_ID, `${BOT_MENTION} and the cups?`));
-    const history = h.model.requests.at(-1)!.messages;
-    expect(history.slice(0, 2)).toEqual([
-      { role: 'user', content: `${BOT_MENTION} who has the tea?` },
-      { role: 'assistant', content: 'Bek has it. See the page (https://example.com/p).' },
+    expect(contextOf(h.model.requests.at(-1)!).recent).toEqual([
+      chatLine('Amina', `${BOT_MENTION} who has the tea?`),
+      chatLine('RaisBobo (bot)', 'Bek has it. See the page (https://example.com/p).'),
     ]);
   });
 
@@ -206,11 +206,11 @@ describe('recording the bot answers', () => {
     await h.send(privateText(TG.amina, 'something'));
     await h.send(privateText(TG.amina, 'and now'));
 
-    const history = h.model.requests[1]!.messages;
-    expect(history[0]).toEqual({ role: 'user', content: 'something' });
-    expect(history[1]!.role).toBe('assistant');
-    expect(typeof history[1]!.content).toBe('string');
-    expect(history[1]!.content).not.toBe('');
+    const recent = contextOf(h.model.requests[1]!).recent;
+    expect(recent).toHaveLength(2);
+    expect(recent[0]).toBe(chatLine('Amina', 'something'));
+    expect(recent[1]).toBe(chatLine('RaisBobo (bot)', h.tg.textsTo(TG.amina.id)[0]!));
+    expect(h.tg.textsTo(TG.amina.id)[0]).not.toBe('');
   });
 
   it('stores the answer to an empty mention, a fixed line', async () => {
@@ -219,9 +219,10 @@ describe('recording the bot answers', () => {
     await h.send(groupText(TG.amina, GROUP_ID, BOT_MENTION));
     await h.send(groupText(TG.amina, GROUP_ID, `${BOT_MENTION} hello`));
 
-    const history = h.model.requests[0]!.messages;
-    expect(history[0]).toEqual({ role: 'user', content: BOT_MENTION });
-    expect(history[1]!.content).toBe(h.tg.textsTo(GROUP_ID)[0]);
+    expect(contextOf(h.model.requests[0]!).recent).toEqual([
+      chatLine('Amina', BOT_MENTION),
+      chatLine('RaisBobo (bot)', h.tg.textsTo(GROUP_ID)[0]!),
+    ]);
   });
 
   it('stores nothing for the canned replies to /start and /help', async () => {
@@ -232,7 +233,7 @@ describe('recording the bot answers', () => {
     h.model.script(text('ok'));
     await h.send(privateText(TG.amina, 'a question'));
 
-    expect(h.model.requests[0]!.messages).toHaveLength(1);
+    expect(contextOf(h.model.requests[0]!).recent).toEqual([chatLine('Amina', '/start'), chatLine('Amina', '/help')]);
   });
 
   it('stores nothing for the reply to /access in the owner chat', async () => {
@@ -244,16 +245,20 @@ describe('recording the bot answers', () => {
     expect(await h.rawStore.getChatMessage(TG.amina.id, shown.messageId!)).toBeNull();
   });
 
-  it('keeps the answers of two people in one topic apart', async () => {
+  it('shares a topic between two people: the next turn sees both exchanges in order', async () => {
     const h = await harness();
     h.model.repeat(text('noted'));
     await h.send(topicText(TG.amina, GROUP_ID, 7, `${BOT_MENTION} amina one`));
+    h.now.value = new Date(h.now.value.getTime() + 60_000);
     await h.send(topicText(TG.bek, GROUP_ID, 7, `${BOT_MENTION} bek one`));
     await h.send(topicText(TG.amina, GROUP_ID, 7, `${BOT_MENTION} amina two`));
 
-    const history = h.model.requests.at(-1)!.messages;
-    expect(history).toHaveLength(3);
-    expect(history.slice(0, 2).map((entry) => entry.content)).toEqual([`${BOT_MENTION} amina one`, 'noted']);
+    expect(contextOf(h.model.requests.at(-1)!).recent).toEqual([
+      chatLine('Amina', `${BOT_MENTION} amina one`),
+      chatLine('RaisBobo (bot)', 'noted'),
+      chatLine('Bek', `${BOT_MENTION} bek one`, '2026-11-08 13:01'),
+      chatLine('RaisBobo (bot)', 'noted', '2026-11-08 13:01'),
+    ]);
   });
 });
 
@@ -272,10 +277,10 @@ describe('a failing store never blocks an answer', () => {
     const h = await harness();
     h.model.repeat(text('ok'));
     await h.send(privateText(TG.amina, 'first'));
-    h.failStore('chatWindow');
+    h.failStore('chatContext');
     await h.send(privateText(TG.amina, 'second'));
 
-    expect(h.model.requests.at(-1)!.messages).toHaveLength(1);
+    expect(contextOf(h.model.requests.at(-1)!)).toEqual({ recent: [], older: [], brief: null, recalled: [] });
     expect(h.tg.textsTo(TG.amina.id)).toEqual(['ok', 'ok']);
     expect(h.logs.join('')).toContain('memory_window_failed');
   });
@@ -291,38 +296,49 @@ describe('the short-term window', () => {
     after.model.script(text('Green.'));
     await after.send(privateText(TG.amina, 'what is my favourite colour?'));
 
-    expect(after.model.requests[0]!.messages.slice(0, 2)).toEqual([
-      { role: 'user', content: 'my favourite colour is green' },
-      { role: 'assistant', content: 'Green, you said.' },
+    expect(contextOf(after.model.requests[0]!).recent).toEqual([
+      chatLine('Amina', 'my favourite colour is green'),
+      chatLine('RaisBobo (bot)', 'Green, you said.'),
     ]);
   });
 
-  it('leaves out an exchange eight days old and keeps one six days old', async () => {
+  it('leaves out an exchange 15 days old and keeps one 13 days old', async () => {
     const h = await harness();
     h.model.repeat(text('ok'));
-    await h.send(privateText(TG.amina, 'eight days ago'));
+    await h.send(privateText(TG.amina, 'fifteen days ago'));
     h.now.value = new Date(h.now.value.getTime() + 2 * 24 * 60 * 60 * 1000);
-    await h.send(privateText(TG.amina, 'six days ago'));
-    h.now.value = new Date(h.now.value.getTime() + 6 * 24 * 60 * 60 * 1000);
+    await h.send(privateText(TG.amina, 'thirteen days ago'));
+    h.now.value = new Date(h.now.value.getTime() + 13 * 24 * 60 * 60 * 1000);
     await h.send(privateText(TG.amina, 'today'));
 
-    const last = h.model.requests.at(-1)!.messages.map((entry) => entry.content);
-    expect(last).toEqual(['six days ago', 'ok', expect.anything()]);
+    expect(contextOf(h.model.requests.at(-1)!).recent).toEqual([
+      chatLine('Amina', 'thirteen days ago', '2026-11-10 13:00'),
+      chatLine('RaisBobo (bot)', 'ok', '2026-11-10 13:00'),
+    ]);
   });
 
-  it('drops the oldest exchanges first once the history passes its cap', async () => {
+  it('hands the newest 30 messages word for word and the older part to the brief model, within its character cap', async () => {
     const h = await harness();
-    h.model.repeat(text('a'.repeat(3900)));
-    for (let i = 0; i < 30; i += 1) await h.send(privateText(TG.amina, `message ${i}`));
+    const long = 'a'.repeat(3900);
+    h.model.repeat(text(long));
+    for (let i = 0; i < 30; i += 1) {
+      await h.send(privateText(TG.amina, `message ${i}`));
+      // Five minutes apart, so answers and briefs stay under the hourly limit of 30 model calls.
+      h.now.value = new Date(h.now.value.getTime() + 5 * 60_000);
+    }
 
-    const messages = h.model.requests.at(-1)!.messages;
-    const history = messages.slice(0, -1);
-    const size = history.reduce((sum, entry) => sum + (entry.content as string).length, 0);
-    expect(size).toBeLessThanOrEqual(100_000);
-    expect(history[0]!.role).toBe('user');
-    expect(history[0]!.content).not.toBe('message 0');
-    expect(history.at(-2)).toEqual({ role: 'user', content: 'message 28' });
-    expect(history.length).toBeLessThan(58);
+    const answering = h.model.requests.filter(isAnswering);
+    const view = contextOf(answering.at(-1)!);
+    expect(view.recent).toHaveLength(30);
+    expect(view.recent[0]).toBe(chatLine('Amina', 'message 14', '2026-11-08 14:10'));
+    expect(view.recent.at(-1)).toBe(chatLine('RaisBobo (bot)', long, '2026-11-08 15:20'));
+    expect(view.older).toEqual([]);
+    expect(view.brief).toBe(long);
+    const briefRequest = h.model.requests.filter((request) => !isAnswering(request)).at(-1)!;
+    const sentToBrief = briefRequest.messages[0]!.content as string;
+    expect(sentToBrief).toContain(chatLine('Amina', 'message 0'));
+    expect(sentToBrief).not.toContain('message 14');
+    expect(sentToBrief.length).toBeLessThanOrEqual(100_000 + 1000);
   });
 
   it('drops an exchange from the window when its question is forgotten', async () => {
@@ -334,9 +350,10 @@ describe('the short-term window', () => {
     await h.rawStore.deleteChatMessage(TG.amina.id, idOf(secret));
     await h.send(privateText(TG.amina, 'third'));
 
-    const history = h.model.requests.at(-1)!.messages.map((entry) => entry.content);
-    expect(history).toHaveLength(3);
-    expect(history.slice(0, 2)).toEqual(['something else', 'ok']);
+    expect(contextOf(h.model.requests.at(-1)!).recent).toEqual([
+      chatLine('Amina', 'something else'),
+      chatLine('RaisBobo (bot)', 'ok'),
+    ]);
   });
 });
 
@@ -363,19 +380,21 @@ describe('the member tier window', () => {
     return h;
   }
 
-  it('keeps a member exchange in the members group for the next question, apart from other members', async () => {
+  it('shares a member exchange in the members group with the next question of any member', async () => {
     const h = await memberHarness();
     h.tg.setStatus(MEMBERS, TG.bek.id, 'member');
     h.model.repeat(text('Member answer.'));
     await h.send(groupText(TG.member, MEMBERS, `${BOT_MENTION} when is the next event?`));
+    h.now.value = new Date(h.now.value.getTime() + 60_000);
     await h.send(groupText(TG.bek, MEMBERS, `${BOT_MENTION} how do I join?`));
+    h.now.value = new Date(h.now.value.getTime() + 60_000);
     await h.send(groupText(TG.member, MEMBERS, `${BOT_MENTION} and where?`));
 
-    const history = h.model.requests.at(-1)!.messages;
-    expect(history).toHaveLength(3);
-    expect(history.slice(0, 2)).toEqual([
-      { role: 'user', content: `${BOT_MENTION} when is the next event?` },
-      { role: 'assistant', content: 'Member answer.' },
+    expect(contextOf(h.model.requests.at(-1)!).recent).toEqual([
+      chatLine('Member', `${BOT_MENTION} when is the next event?`),
+      chatLine('RaisBobo (bot)', 'Member answer.'),
+      chatLine('Bek', `${BOT_MENTION} how do I join?`, '2026-11-08 13:01'),
+      chatLine('RaisBobo (bot)', 'Member answer.', '2026-11-08 13:01'),
     ]);
   });
 
@@ -388,10 +407,11 @@ describe('the member tier window', () => {
     const store = h.rawStore;
     const row = h.tg.messagesTo(MEMBERS)[0]!;
     expect(await store.getChatMessage(MEMBERS, row.messageId!)).not.toBeNull();
-    const asked = await store.chatWindow({ chatId: MEMBERS, threadId: null, askerId: TG.amina.id, tier: 'exec', since: new Date(0), excludeMessageId: null, limit: 10, includeExecRows: true });
-    const asMember = await store.chatWindow({ chatId: MEMBERS, threadId: null, askerId: TG.amina.id, tier: 'member', since: new Date(0), excludeMessageId: null, limit: 10, includeExecRows: true });
-    expect(asked).toEqual([]);
-    expect(asMember).toHaveLength(1);
+    expect((await store.getChatMessage(MEMBERS, row.messageId!))!.answerTier).toBe('member');
+    const query = { chatId: MEMBERS, threadId: null, since: new Date(0), excludeMessageId: null, limit: 10 };
+    const withoutExecRows = await store.chatContext({ ...query, includeExecRows: false });
+    expect(withoutExecRows.map((entry) => entry.text)).toEqual(['ok', `${BOT_MENTION} as a member`]);
+    expect((await store.chatContext({ ...query, includeExecRows: true })).map((entry) => entry.text)).toEqual(['ok', `${BOT_MENTION} as a member`]);
   });
 });
 
@@ -473,11 +493,9 @@ describe('the order of the writes of one message', () => {
     await h.app.idle();
 
     expect(h.model.requests).toHaveLength(2);
-    const history = h.model.requests[1]!.messages;
-    expect(history).toHaveLength(3);
-    expect(history.slice(0, 2)).toEqual([
-      { role: 'user', content: 'first question' },
-      { role: 'assistant', content: 'first answer' },
+    expect(contextOf(h.model.requests[1]!).recent).toEqual([
+      chatLine('Amina', 'first question'),
+      chatLine('RaisBobo (bot)', 'first answer'),
     ]);
   });
 
@@ -490,11 +508,9 @@ describe('the order of the writes of one message', () => {
     await h.app.idle();
 
     expect(h.model.requests).toHaveLength(2);
-    const history = h.model.requests[1]!.messages;
-    expect(history).toHaveLength(3);
-    expect(history.slice(0, 2)).toEqual([
-      { role: 'user', content: 'first question' },
-      { role: 'assistant', content: 'first answer' },
+    expect(contextOf(h.model.requests[1]!).recent).toEqual([
+      chatLine('Amina', 'first question'),
+      chatLine('RaisBobo (bot)', 'first answer'),
     ]);
   });
 
@@ -508,12 +524,12 @@ describe('the order of the writes of one message', () => {
     await h.app.idle();
 
     expect(h.model.requests).toHaveLength(3);
-    const history = h.model.requests[2]!.messages;
-    expect(history).toHaveLength(3);
-    expect(history[0]).toEqual({ role: 'user', content: 'save that the gala is on the 5th' });
-    expect(history[1]).toMatchObject({ role: 'assistant', content: expect.stringContaining(CARD_PREFIX) as string });
-    expect(history[1]!.content).toContain('The gala is on the 5th.');
-    expect(history[1]!.content).toContain('Card is up.');
+    const recent = contextOf(h.model.requests[2]!).recent;
+    expect(recent[0]).toBe(chatLine('Amina', 'save that the gala is on the 5th'));
+    const rest = recent.slice(1).join('\n');
+    expect(rest).toContain(`${chatLine('RaisBobo (bot)', CARD_PREFIX)}`.slice(0, -0));
+    expect(rest).toContain('The gala is on the 5th.');
+    expect(rest).toContain(chatLine('RaisBobo (bot)', 'Card is up.'));
   });
 });
 
