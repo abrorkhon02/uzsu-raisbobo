@@ -7,38 +7,42 @@ import { MEMBER_PROMPT, SYSTEM_PROMPT, memberPreamble, memberSystemBlocks, model
 const FULL = { notion: true, mail: ['IT'] };
 
 const EXEC_ABILITIES = [
-  '- Answer questions about how UzSU works, from the fact sheet. Example: "How does UzSU Germany work?"',
-  '- Show Linear tasks and deadlines, for you, a person or a team. Example: "What is due this week for me?"',
-  '- Read one Linear issue with its description. Example: "What is the status of OPS-12?"',
-  '- List the Linear teams. Example: "Which teams do we have in Linear?"',
-  '- List the people I know by name. Example: "Who can I assign tasks to?"',
-  '- Move or clear a due date, on a card. Example: "Move OPS-12 to Friday."',
-  '- Move an issue to another state, on a card. Example: "Mark OPS-12 as done."',
-  '- Assign an issue to someone, or to nobody, on a card. Example: "Give OPS-12 to Malika."',
-  '- Several changes to one issue on a single card. Example: "Move OPS-12 to Friday and assign it to Malika."',
-  '- Write a comment on an issue, on a card. Example: "Comment on OPS-12 that the poster is approved."',
-  '- Create a new Linear issue, on a card. Example: "Create an issue in InfoCom: poster for the spring event, due 20 March."',
-  '- Search the UzSU knowledge in Notion. Example: "Who handles sponsorship in UK?"',
-  '- Open a knowledge page and answer from it. Example: "What does the onboarding page say?"',
-  '- Recall what was said in chats you are in, up to 90 days back. Example: "What did we decide on the venue?"',
-  '- Catch up on what was said earlier in this chat before answering. Example: "What was asked here yesterday?"',
-  '- Forget a message of yours, the one you reply to. Example: "Forget this."',
-  '- Save a decision or fact from a chat to my knowledge base, on a card. Example: "Save that the spring event is on 20 March."',
-  '- Search the UzSU mailboxes you may read, in a private chat only. Example: "Find the latest mail from the university about the room booking."',
-  '- Read one mail in full, in a private chat only. Example: "Open that mail and tell me what they ask for."',
+  '- How UzSU works, from the fact sheet: _"How does UzSU work?"_',
+  '- Tasks and deadlines for you, a person or a team: _"What is due this week for me?"_',
+  '- One issue in full: _"What is the status of OPS-12?"_',
+  '- The Linear teams: _"Which teams do we have?"_',
+  '- The people I know by name: _"Who can I assign tasks to?"_',
+  '- Move or clear a due date: _"Move OPS-12 to Friday."_',
+  "- Change an issue's state: _\"Mark OPS-12 as done.\"_",
+  '- Assign an issue, or unassign it: _"Give OPS-12 to Malika."_',
+  '- Several changes on one card: _"Move OPS-12 to Friday and assign it to Malika."_',
+  '- Comment on an issue: _"Comment on OPS-12 that the poster is approved."_',
+  '- Create an issue: _"Create an issue in InfoCom: spring event poster, due 20 March."_',
+  '- Search the UzSU Notion pages: _"Who handles sponsorship in UK?"_',
+  '- Answer from one page: _"What does the onboarding page say?"_',
+  '- Save a decision or fact, on a card: _"Save that the spring event is on 20 March."_',
+  '- Recall the chats I am in, up to 90 days back: _"What did we decide on the venue?"_',
+  '- Catch up on this chat before answering: _"What was asked here yesterday?"_',
+  '- Forget a message of yours, the one you reply to: _"Forget this."_',
+  '- Search the mailboxes you may read: _"Find the latest mail from the university about the room booking."_',
+  '- Read one mail in full: _"Open that mail and tell me what they ask for."_',
 ];
 
+const EXEC_SECTIONS = ['**🏛 UzSU**', '**📋 Linear**', '**✏️ Linear changes, each on a card you confirm**', '**📚 Knowledge**', '**💬 Chat memory**', '**✉️ Mail, private chat only**', '**⚙️ How it works**'];
+
 const MEMBER_ABILITIES = [
-  '- Answer questions about UzSU. Example: "What is UzSU?"',
-  '- Help with life in Germany and the UK: visas, housing, banking, jobs. Example: "How do I register in Berlin?"',
-  '- Help with student life and events. Example: "How do I plan an event?"',
-  '- Explain how to use Linear (guidance only). Example: "How do I create a task?"',
-  '- Search the UzSU knowledge in Notion. Example: "Who handles sponsorship in UK?"',
-  '- Open a knowledge page and answer from it. Example: "What does the onboarding page say?"',
-  '- Recall what was said in chats you are in, up to 90 days back. Example: "What did we decide on the venue?"',
-  '- Catch up on what was said earlier in this chat before answering. Example: "What was asked here yesterday?"',
-  '- Forget a message of yours, the one you reply to. Example: "Forget this."',
+  '- Questions about UzSU: _"What is UzSU?"_',
+  '- Life in Germany and the UK: visas, housing, banking, jobs: _"How do I register in Berlin?"_',
+  '- Student life and events: _"How do I plan an event?"_',
+  '- How to use Linear (guidance only): _"How do I create a task?"_',
+  '- Search the UzSU Notion pages: _"Who handles sponsorship in UK?"_',
+  '- Answer from one page: _"What does the onboarding page say?"_',
+  '- Recall the chats I am in, up to 90 days back: _"What did we decide on the venue?"_',
+  '- Catch up on this chat before answering: _"What was asked here yesterday?"_',
+  '- Forget a message of yours, the one you reply to: _"Forget this."_',
 ];
+
+const abilityLines = (text: string): string[] => text.split('\n').filter((line) => line.startsWith('- ') && line.endsWith('"_'));
 
 describe('the RaisBobo guide', () => {
   it('lists every tool of the exec tier, in order, with its literal line', () => {
@@ -46,15 +50,15 @@ describe('the RaisBobo guide', () => {
       'list_issues', 'get_issue', 'list_teams', 'list_people', 'set_due_date', 'set_state', 'assign', 'update_issue', 'add_comment', 'create_issue',
       'search_knowledge', 'get_knowledge_page', 'search_chat_memory', 'ask_chat_history', 'forget_message', 'save_to_knowledge', 'search_mail', 'get_mail',
     ]);
-    const abilities = guideText('exec', FULL).split('\n').filter((line) => line.startsWith('- ') && line.includes('Example:'));
-    expect(abilities).toEqual(EXEC_ABILITIES);
+    expect(abilityLines(guideText('exec', FULL))).toEqual(EXEC_ABILITIES);
+    expect(guideText('exec', FULL).split('\n').filter((line) => line.startsWith('**'))).toEqual(EXEC_SECTIONS);
   });
 
   it('lists the member abilities and none of the exec-only tools', () => {
     expect(offeredToolNames('member', FULL)).toEqual(['search_knowledge', 'get_knowledge_page', 'search_chat_memory', 'ask_chat_history', 'forget_message']);
     expect(offeredToolNames('member', FULL)).not.toContain('save_to_knowledge');
     const text = guideText('member', FULL);
-    expect(text.split('\n').filter((line) => line.startsWith('- ') && line.includes('Example:'))).toEqual(MEMBER_ABILITIES);
+    expect(abilityLines(text)).toEqual(MEMBER_ABILITIES);
     expect(text).toContain('- Limits: no access to Linear, mail or the brief, the only change I can make is to forget a message of yours, and I answer only in the chat I was asked in.');
     expect(text).not.toContain('I change nothing');
     expect(text).toContain('- The chats I am in are kept for 90 days, then deleted.');
@@ -64,12 +68,12 @@ describe('the RaisBobo guide', () => {
 
   it('lists only the tools offered in the configuration', () => {
     const withoutNotion = guideText('exec', { notion: false, mail: [] });
-    expect(withoutNotion).not.toContain('Search the UzSU knowledge');
+    expect(withoutNotion).not.toContain('Search the UzSU Notion pages');
     expect(withoutNotion).not.toContain('mailboxes');
     const withoutMail = guideText('exec', { notion: true, mail: [] });
-    expect(withoutMail).toContain('Search the UzSU knowledge');
+    expect(withoutMail).toContain('Search the UzSU Notion pages');
     expect(withoutMail).not.toContain('mailboxes');
-    expect(guideText('exec', FULL)).toContain('Search the UzSU mailboxes you may read, in a private chat only');
+    expect(guideText('exec', FULL)).toContain('Search the mailboxes you may read');
   });
 
   it('tells the exec guide to keep mail out of groups, and the member guide nothing of mail abilities', () => {
@@ -87,7 +91,7 @@ describe('the RaisBobo guide', () => {
 
   it('keeps the member guide well inside the member details cap, so it is never cut', () => {
     const body = guideText('member', FULL);
-    const guide = body.slice(body.indexOf('What I can do for you:'));
+    const guide = body.slice(body.indexOf('**🏛 UzSU and life abroad**'));
     expect(guide.length).toBeLessThanOrEqual(1150);
     expect(introDetails('member', { notion: true }).length).toBeLessThanOrEqual(MAX_DETAILS_CHARS.member);
   });
@@ -102,22 +106,22 @@ describe('the RaisBobo guide', () => {
 describe('the introduction details', () => {
   it('lists the exec abilities with bullets, leaves mail out and keeps the heading once', () => {
     const html = introDetails('exec', { notion: true });
-    expect(html.startsWith('<b>What I can do</b>\n• Answer questions about how UzSU works')).toBe(true);
-    expect(html).toContain('• Search the UzSU knowledge in Notion. Example: "Who handles sponsorship in UK?"');
+    expect(html.startsWith('<b>🏛 UzSU</b>\n• How UzSU works, from the fact sheet: <i>"How does UzSU work?"</i>\n\n<b>📋 Linear</b>\n')).toBe(true);
+    expect(html).toContain('<b>📚 Knowledge</b>\n• Search the UzSU Notion pages: <i>"Who handles sponsorship in UK?"</i>');
     expect(html).not.toContain('mailboxes');
-    expect(html).toContain('\n\n<b>How it works</b>\n• Changes are never made by me alone');
+    expect(html).toContain('\n\n<b>⚙️ How it works</b>\n• Changes are never made by me alone');
     expect(html).not.toContain('How it works:');
     expect(html).not.toContain('\n- ');
   });
 
   it('lists the member abilities and leaves Notion out when it is off', () => {
     const html = introDetails('member', { notion: false });
-    expect(html).toContain('• Answer questions about UzSU. Example: "What is UzSU?"');
-    expect(html).not.toContain('Search the UzSU knowledge');
-    expect(html).not.toContain('Show Linear tasks');
+    expect(html).toContain('<b>🏛 UzSU and life abroad</b>\n• Questions about UzSU: <i>"What is UzSU?"</i>');
+    expect(html).not.toContain('Search the UzSU Notion pages');
+    expect(html).not.toContain('Tasks and deadlines');
     expect(html).toContain('• Limits: no access to Linear, mail or the brief');
-    expect(html).toContain('• Recall what was said in chats you are in, up to 90 days back. Example: "What did we decide on the venue?"');
-    expect(html).toContain('• Forget a message of yours, the one you reply to. Example: "Forget this."');
+    expect(html).toContain('• Recall the chats I am in, up to 90 days back: <i>"What did we decide on the venue?"</i>');
+    expect(html).toContain('• Forget a message of yours, the one you reply to: <i>"Forget this."</i>');
     expect(html).not.toContain('Save a decision or fact');
   });
 });

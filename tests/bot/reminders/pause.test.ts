@@ -76,8 +76,8 @@ describe('/pause', () => {
   });
 
   it('is refused to anyone who is not in people.json', async () => {
-    expect(await say(TG.stranger, '/pause')).toBe('This bot is for UzSU Germany executives only.');
-    expect(await say(TG.noUsername, '/resume')).toBe('This bot is for UzSU Germany executives only.');
+    expect(await say(TG.stranger, '/pause')).toBe('This bot is for UzSU executives only.');
+    expect(await say(TG.noUsername, '/resume')).toBe('This bot is for UzSU executives only.');
     expect(h.tg.callsOf('sendMessage').filter((c) => c.payload.chat_id === GROUP.chatId)).toEqual([]);
   });
 

@@ -43,7 +43,7 @@ export const button = {
   openInGroup: 'Open in group',
 };
 
-export const notForYou = 'This bot is for UzSU Germany executives only.';
+export const notForYou = 'This bot is for UzSU executives only.';
 
 export function help(reminderHour: number, doneStateName: string): string {
   const hour = String(reminderHour).padStart(2, '0');
