@@ -345,39 +345,35 @@ describe('DEBUG', () => {
 });
 
 describe('Notion knowledge', () => {
-  it('is optional, and the sync hour defaults to 3', () => {
-    const env = parseEnv(VALID);
-    expect(env.NOTION_TOKEN).toBeUndefined();
-    expect(env.NOTION_SYNC_HOUR).toBe(3);
+  it('is optional', () => {
+    expect(parseEnv(VALID).NOTION_TOKEN).toBeUndefined();
   });
 
-  it('reads a token and a sync hour from 0 to 23', () => {
+  it('reads a token', () => {
     const token = 'ntn_not_a_real_notion_token_0000';
-    expect(parseEnv({ ...VALID, NOTION_TOKEN: token, NOTION_SYNC_HOUR: '0' })).toMatchObject({ NOTION_TOKEN: token, NOTION_SYNC_HOUR: 0 });
-    expect(parseEnv({ ...VALID, NOTION_TOKEN: token, NOTION_SYNC_HOUR: '23' }).NOTION_SYNC_HOUR).toBe(23);
+    expect(parseEnv({ ...VALID, NOTION_TOKEN: token })).toMatchObject({ NOTION_TOKEN: token });
+  });
+
+  it('has no sync hour setting any more', () => {
+    expect(parseEnv({ ...VALID, NOTION_SYNC_HOUR: '24' })).not.toHaveProperty('NOTION_SYNC_HOUR');
   });
 
   it('names the rule and never the value', () => {
     const badToken = 'not a token with spaces';
     let message = '';
     try {
-      parseEnv({ ...VALID, NOTION_TOKEN: badToken, NOTION_SYNC_HOUR: '24' });
+      parseEnv({ ...VALID, NOTION_TOKEN: badToken });
     } catch (error) {
       expect(error).toBeInstanceOf(ConfigError);
       message = (error as Error).message;
     }
     expect(message).toContain('NOTION_TOKEN');
     expect(message).toContain('must be a Notion token without spaces');
-    expect(message).toContain('NOTION_SYNC_HOUR');
-    expect(message).toContain('must be a whole number from 0 to 23');
     expect(message).not.toContain(badToken);
-    expect(message).not.toContain('24');
   });
 
   it('treats an empty variable as unset', () => {
-    const env = parseEnv({ ...VALID, NOTION_TOKEN: '', NOTION_SYNC_HOUR: ' ' });
-    expect(env.NOTION_TOKEN).toBeUndefined();
-    expect(env.NOTION_SYNC_HOUR).toBe(3);
+    expect(parseEnv({ ...VALID, NOTION_TOKEN: '' }).NOTION_TOKEN).toBeUndefined();
   });
 });
 

@@ -8,6 +8,7 @@ import { createApp, type App, type DoorOptions } from '../../src/app';
 import type { BriefProvider } from '../../src/brief/types';
 import type { BotContext } from '../../src/bot/context';
 import type { KnowledgeIndex } from '../../src/knowledge/index';
+import type { KnowledgeSource } from '../../src/notion/sync';
 import type { LinearClient } from '../../src/linear/types';
 import { createLogger, type Logger } from '../../src/logger';
 import type { Mailbox } from '../../src/mail/config';
@@ -178,6 +179,8 @@ export interface HarnessOptions {
   /** Turns on the Notion knowledge tools and their prompt paragraph. */
   notion?: boolean;
   knowledgeIndex?: KnowledgeIndex;
+  /** The Notion client of each workspace, for pasted links to pages the index does not hold. */
+  notionSources?: readonly KnowledgeSource[];
   pick?: Pick;
   brief?: BriefProvider;
   briefTelegramId?: number;
@@ -237,6 +240,7 @@ export async function createHarness(options: HarnessOptions = {}): Promise<Harne
     memberKnowledge: options.memberKnowledge ?? null,
     notion: options.notion ?? false,
     ...(options.knowledgeIndex ? { knowledgeIndex: options.knowledgeIndex } : {}),
+    ...(options.notionSources ? { notionSources: options.notionSources } : {}),
     model,
     linear: linearClient,
     monthlyBudgetUsd: options.monthlyBudgetUsd ?? 50,

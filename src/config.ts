@@ -29,7 +29,6 @@ const BRIEF_ID_RULE = 'must be a positive whole number';
 const REMINDER_HOUR_RULE = 'must be a whole number from 0 to 23';
 const BRIEF_HOUR_RULE = 'must be a whole number from 0 to 23';
 const NOTION_TOKEN_RULE = 'must be a Notion token without spaces';
-const NOTION_HOUR_RULE = 'must be a whole number from 0 to 23';
 const MAIL_HOUR_RULE = 'must be a whole number from 0 to 23';
 const MAIL_HOUR_LIST_RULE = 'must list at most 4 whole hours from 0 to 23';
 const VERIFY_DATABASE_URL_RULE = 'must be a postgresql:// URL without spaces';
@@ -207,13 +206,6 @@ export const envSchema = z.object({
   NOTION_TOKEN_DE: z.string().regex(/^\S{20,}$/, NOTION_TOKEN_RULE).optional(),
   /** Read-only Notion token of the UzSU UK workspace. */
   NOTION_TOKEN_UK: z.string().regex(/^\S{20,}$/, NOTION_TOKEN_RULE).optional(),
-  /** Berlin hour at or after which the daily knowledge sync runs. */
-  NOTION_SYNC_HOUR: z
-    .string()
-    .regex(/^([01]?\d|2[0-3])$/, NOTION_HOUR_RULE)
-    .transform(Number)
-    .optional()
-    .default(3),
   /** Berlin hours at which the mail watch runs, each slot once a day. Default 7 and 18. */
   MAIL_WATCH_HOURS: z
     .preprocess(

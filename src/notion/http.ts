@@ -70,6 +70,13 @@ export class HttpNotionClient implements NotionClient {
     }
   }
 
+  async getPage(id: string): Promise<NotionPageSummary> {
+    const answer = await this.request(`/pages/${encodeURIComponent(id)}`, { method: 'GET' });
+    const page = parsePage(answer);
+    if (!page) throw new NotionError('Notion sent no page', 200);
+    return page;
+  }
+
   async pageText(id: string): Promise<string> {
     return blocksToText(await this.children(id, 0));
   }

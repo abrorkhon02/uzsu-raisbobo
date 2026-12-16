@@ -20,6 +20,7 @@ import { addDays, berlinDate, systemClock, type Clock } from './clock';
 import { DEFAULT_MEMBER_MONTHLY_BUDGET_USD, DEFAULT_MODEL, DEFAULT_MONTHLY_BUDGET_USD, STRONG_MODEL } from './config';
 import { KeyedLock } from './keyedLock';
 import type { KnowledgeIndex } from './knowledge/index';
+import type { KnowledgeSource } from './notion/sync';
 import type { LinearClient } from './linear/types';
 import { logError, type Logger } from './logger';
 import { MailAccess } from './mail/access';
@@ -71,6 +72,8 @@ export interface AppOptions {
   notion?: boolean;
   /** The synced Notion pages; present only when Notion is configured. */
   knowledgeIndex?: KnowledgeIndex;
+  /** The Notion client of each configured workspace: opens a pasted link to a page the last sync has not stored yet. */
+  notionSources?: readonly KnowledgeSource[];
   model: ModelClient;
   linear: LinearClient;
   defaultModel?: string;
@@ -191,6 +194,7 @@ export function createApp(options: AppOptions): App {
     logger,
     memory,
     ...(options.knowledgeIndex ? { knowledge: options.knowledgeIndex } : {}),
+    ...(options.notionSources ? { notionSources: options.notionSources } : {}),
     ...(mail ? { mail: { access: mail.access, clientFor: mail.clientFor } } : {}),
   });
   const notion = options.notion === true;

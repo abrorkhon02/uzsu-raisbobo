@@ -1,4 +1,4 @@
-import type { NotionClient, NotionPageSummary } from '../../src/notion/types';
+import { NotionError, type NotionClient, type NotionPageSummary } from '../../src/notion/types';
 import type { KnowledgePage } from '../../src/store/types';
 
 /** An in-memory Notion: the pages it lists and the text it returns by id. */
@@ -23,6 +23,17 @@ export class FakeNotion implements NotionClient {
   listPages(): Promise<NotionPageSummary[]> {
     if (this.listError) return Promise.reject(this.listError);
     return Promise.resolve(this.pages.map((page) => ({ ...page })));
+  }
+
+  /** Pages readable by id although the listing does not carry them, as a page created since the last sync. */
+  readonly unlisted = new Map<string, NotionPageSummary>();
+  /** Every single-page read, in order. */
+  readonly pageReads: string[] = [];
+
+  getPage(id: string): Promise<NotionPageSummary> {
+    this.pageReads.push(id);
+    const found = this.pages.find((page) => page.id === id) ?? this.unlisted.get(id);
+    return found ? Promise.resolve({ ...found }) : Promise.reject(new NotionError('Notion answered HTTP 404', 404, 'object_not_found'));
   }
 
   workspaceName(): Promise<string> {

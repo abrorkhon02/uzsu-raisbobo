@@ -211,6 +211,27 @@ describe('HttpNotionClient', () => {
     expect(error.status).toBe(404);
   });
 
+  it('reads one page by id with the same mapping as the listing', async () => {
+    const { notion, sent } = client([json({ ...page('0123abcd-0123-4abc-8abc-0123456789ab', 'Plan'), public_url: 'https://uzsu.notion.site/x' })]);
+
+    const found = await notion.getPage('0123abcd-0123-4abc-8abc-0123456789ab');
+
+    expect(found).toEqual({
+      id: '0123abcd-0123-4abc-8abc-0123456789ab',
+      url: 'https://www.notion.so/0123abcd-0123-4abc-8abc-0123456789ab',
+      title: 'Plan',
+      lastEditedTime: new Date('2026-11-01T10:00:00.000Z'),
+      publicUrl: 'https://uzsu.notion.site/x',
+    });
+    expect(sent[0]).toMatchObject({ method: 'GET', url: 'https://api.notion.com/v1/pages/0123abcd-0123-4abc-8abc-0123456789ab' });
+  });
+
+  it('fails a page read Notion refuses, with its status', async () => {
+    const { notion } = client([json({ code: 'object_not_found' }, 404)]);
+
+    await expect(notion.getPage('0123abcd-0123-4abc-8abc-0123456789ab')).rejects.toMatchObject({ status: 404, code: 'object_not_found' });
+  });
+
   it('reads the workspace name from the bot identity endpoint', async () => {
     const { notion, sent } = client([json({ object: 'user', type: 'bot', bot: { workspace_name: 'UzSU UK' } })]);
     expect(await notion.workspaceName()).toBe('UzSU UK');

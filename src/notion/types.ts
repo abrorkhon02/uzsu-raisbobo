@@ -30,6 +30,8 @@ export interface NotionBlockNode {
 export interface NotionClient {
   /** Every page shared with the integration, paged through the search endpoint. */
   listPages(): Promise<NotionPageSummary[]>;
+  /** One page by id, as the listing summarizes it. Throws a NotionError when Notion refuses or cannot find it. */
+  getPage(id: string): Promise<NotionPageSummary>;
   /** The page's blocks rendered to plain text, cut to 40,000 characters. */
   pageText(id: string): Promise<string>;
   /**

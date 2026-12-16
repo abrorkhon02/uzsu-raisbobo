@@ -1,5 +1,7 @@
 import { addDays, berlinDate, berlinDateTime, berlinDayStart, type Clock } from '../clock';
 import { pageLink, type KnowledgeIndex, type KnowledgeScope } from '../knowledge/index';
+import { notionPageIdFromLink } from '../notion/link';
+import type { KnowledgeSource } from '../notion/sync';
 import { LinearError, type LinearClient, type LinearIssue, type LinearState, type LinearTeam, type LinearUser } from '../linear/types';
 import { logError, type Logger } from '../logger';
 import type { MailAccess, MailChat } from '../mail/access';
@@ -116,6 +118,8 @@ export interface ToolRunnerOptions {
   logger: Logger;
   /** The synced Notion pages; absent when Notion is not configured. */
   knowledge?: KnowledgeIndex;
+  /** The Notion client of each workspace, in order: opens a pasted link to a page the last sync has not stored yet, for execs only. */
+  notionSources?: readonly KnowledgeSource[];
   /** Mail tools; absent when no mailbox is configured. */
   mail?: MailToolOptions;
   /** Discussion memory; absent, the memory tools answer that memory is unavailable. */
@@ -211,19 +215,50 @@ export class ToolRunner {
         return { results, saved_facts: await this.savedFacts(query, scope === 'public') };
       }
       case 'get_knowledge_page': {
-        const page = this.knowledge().page((input as ToolInput<'get_knowledge_page'>).id, scope);
-        if (!page) throw new ToolInputError('no knowledge page with that id; call search_knowledge to find pages');
-        return {
-          workspace: page.workspace,
-          title: page.title,
-          url: pageLink(page, scope),
-          text: page.text.slice(0, MAX_KNOWLEDGE_TEXT_CHARS),
-          truncated: page.text.length > MAX_KNOWLEDGE_TEXT_CHARS,
-        };
+        const asked = (input as ToolInput<'get_knowledge_page'>).id;
+        const linked = notionPageIdFromLink(asked);
+        const index = this.knowledge();
+        const page = index.page(asked, scope) ?? (linked === null ? null : index.page(linked, scope));
+        if (page) {
+          return {
+            workspace: page.workspace,
+            title: page.title,
+            url: pageLink(page, scope),
+            text: page.text.slice(0, MAX_KNOWLEDGE_TEXT_CHARS),
+            truncated: page.text.length > MAX_KNOWLEDGE_TEXT_CHARS,
+          };
+        }
+        const live = scope === 'all' && linked !== null ? await this.livePage(linked) : null;
+        if (!live) throw new ToolInputError('no knowledge page with that id; call search_knowledge to find pages');
+        return live;
       }
       default:
         throw new ToolInputError('not a knowledge tool');
     }
+  }
+
+  /**
+   * A page created since the last sync, read from Notion by the first
+   * workspace whose client can open it. Nothing is stored; the next sync
+   * indexes the page. Null when no workspace reads it.
+   */
+  private async livePage(id: string): Promise<unknown> {
+    for (const source of this.options.notionSources ?? []) {
+      try {
+        const summary = await source.notion.getPage(id);
+        const text = await source.notion.pageText(summary.id);
+        return {
+          workspace: source.workspace,
+          title: summary.title,
+          url: summary.url,
+          text: text.slice(0, MAX_KNOWLEDGE_TEXT_CHARS),
+          truncated: text.length > MAX_KNOWLEDGE_TEXT_CHARS,
+        };
+      } catch {
+        continue;
+      }
+    }
+    return null;
   }
 
   private async listIssues(input: ToolInput<'list_issues'>, context: ExecToolContext) {
