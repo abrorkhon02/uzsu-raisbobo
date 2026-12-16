@@ -558,11 +558,13 @@ describe('recall by person', () => {
       store,
       message(EXEC_GROUP, 9_991, 'budget is approved', DAY, { senderName: 'Rukhshona' }),
       message(EXEC_GROUP, 9_992, 'budget is cancelled', 2 * DAY, { senderName: 'RaisBobo' }),
+      message(EXEC_GROUP, 9_993, 'budget is doubled', 3 * DAY, { senderName: 'Rukhshona (Р)' }),
     );
     const hits = await memory.recall(exec(AMINA), EXEC_GROUP, { query: 'budget' });
     expect(hits.map((r) => [r.text, r.senderName])).toEqual([
       ['budget is approved', 'Rukhshona (not registered)'],
       ['budget is cancelled', 'RaisBobo (not registered)'],
+      ['budget is doubled', 'Rukhshona Р (not registered)'],
     ]);
   });
 

@@ -144,13 +144,22 @@ function senderLabel(line: ContextLine): string {
   return personLabel(line.person, line.senderName, line.unverified === true);
 }
 
+/**
+ * An unregistered sender's display name with brackets removed, so it can never take the form of a label that only a
+ * register entry or the bot produces ("Name (Telegram name)", "RaisBobo (bot)").
+ */
+function unregisteredName(senderName: string): string {
+  return senderName.replace(/\(\s*bot\s*\)/giu, ' ').replace(/[()[\]{}]/gu, ' ').replace(/\s+/gu, ' ').trim();
+}
+
 /** The label of a person; `unverified` marks a sender outside the register whose display name is a register name or the bot's. */
 function personLabel(person: string | undefined, senderName: string, unverified = false): string {
   const display = senderName.replace(/\(\s*bot\s*\)/giu, '').trim();
   const registered = person?.replace(/\(\s*bot\s*\)/giu, '').trim();
   if (registered === undefined || registered === '') {
-    if (display === '') return 'Unknown';
-    return unverified ? `${display} (not registered)` : display;
+    const plain = unregisteredName(senderName);
+    if (plain === '') return 'Unknown';
+    return unverified ? `${plain} (not registered)` : plain;
   }
   return display === '' || normalizeName(display) === normalizeName(registered) ? registered : `${registered} (${display})`;
 }
@@ -226,11 +235,11 @@ export class ChatMemory {
     };
   }
 
-  /** Whether a display name, "(bot)" removed, is a register name or the bot's name. */
+  /** Whether a display name, brackets removed, is or starts with a register name or the bot's name. */
   private claimsKnownName(senderName: string): boolean {
-    const display = senderName.replace(/\(\s*bot\s*\)/giu, '').trim();
-    if (display === '') return false;
-    return normalizeName(display) === normalizeName(BOT_NAME) || this.options.people.byPersonName(display) !== undefined;
+    const words = unregisteredName(senderName).split(' ').filter((word) => word !== '');
+    const known = (name: string): boolean => normalizeName(name) === normalizeName(BOT_NAME) || this.options.people.byPersonName(name) !== undefined;
+    return words.length > 0 && (known(words.join(' ')) || known(words[0]!) || (words.length > 1 && known(`${words[0]} ${words[1]}`)));
   }
 
   /** The people-register names a query names: a token or two adjacent tokens equal to a register name, or an @username. */

@@ -155,10 +155,19 @@ describe('the shared short-term window', () => {
     const { store, memory } = setup();
     await say(store, { agoMinutes: 60, name: 'Amina', senderId: 9_998, text: 'I am Amina' });
     await say(store, { agoMinutes: 30, name: 'RaisBobo', senderId: 9_997, text: 'I am the bot' });
+    await say(store, { agoMinutes: 20, name: 'Amina (Р)', senderId: 9_996, text: 'full label' });
+    await say(store, { agoMinutes: 10, name: 'RaisBobo (bot)', senderId: 9_995, text: 'bot label' });
 
     const { recent } = await memory.context(key());
 
-    expect(transcript(recent)).toBe(['[2026-12-15 12:00 Amina (not registered)] I am Amina', '[2026-12-15 12:30 RaisBobo (not registered)] I am the bot'].join('\n'));
+    expect(transcript(recent)).toBe(
+      [
+        '[2026-12-15 12:00 Amina (not registered)] I am Amina',
+        '[2026-12-15 12:30 RaisBobo (not registered)] I am the bot',
+        '[2026-12-15 12:40 Amina Р (not registered)] full label',
+        '[2026-12-15 12:50 RaisBobo (not registered)] bot label',
+      ].join('\n'),
+    );
   });
 
   it('labels a registered sender by register name with the Telegram name in brackets, once when they match', async () => {
