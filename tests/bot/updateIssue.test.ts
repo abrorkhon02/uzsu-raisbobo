@@ -1,4 +1,4 @@
-import { MEMBER_PROMPT, SYSTEM_PROMPT } from '../../src/model/prompt';
+import { currentMessageLabel, memberMessageLabel, MEMBER_PROMPT, SYSTEM_PROMPT } from '../../src/model/prompt';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { LinearError } from '../../src/linear/types';
 import { createHarness, GROUP_ID, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
@@ -14,6 +14,7 @@ afterAll(async () => {
   if (usingPrisma()) await testPrisma().$disconnect();
 });
 
+const LABEL = currentMessageLabel('Amina');
 const ISSUE = 'Book the hall for the winter meetup OPS-12';
 
 async function proposeBoth() {
@@ -74,12 +75,41 @@ describe('update_issue', () => {
     expect((await h.actionLog()).map((e) => e.outcome)).toEqual(['failed']);
   });
 
+  it('changes the priority with a before and after row, and posts the Linear number on the press', async () => {
+    h.linear.issues[0]!.priority = 3;
+    h.model.script(tool('update_issue', { identifier: 'OPS-12', priority: 'high' }), text('Card is waiting.'));
+    await h.send(privateText(TG.amina, 'make OPS-12 high priority'));
+    const card = h.tg.cardsIn(TG.amina.id)[0]!;
+    expect(card.text).toBe(`Priority: Medium → High\n\n${ISSUE}`);
+
+    await h.press(TG.amina, card, '✅ Do it');
+    expect(h.linear.mutations).toEqual([{ method: 'updateIssue', args: ['issue-OPS-12', { priority: 2 }] }]);
+  });
+
+  it('shows High → None and posts priority 0 for "none"', async () => {
+    h.linear.issues[0]!.priority = 2;
+    h.model.script(tool('update_issue', { identifier: 'OPS-12', priority: 'none' }), text('Card is waiting.'));
+    await h.send(privateText(TG.amina, 'clear the priority of OPS-12'));
+    const card = h.tg.cardsIn(TG.amina.id)[0]!;
+    expect(card.text).toBe(`Priority: High → None\n\n${ISSUE}`);
+
+    await h.press(TG.amina, card, '✅ Do it');
+    expect(h.linear.mutations).toEqual([{ method: 'updateIssue', args: ['issue-OPS-12', { priority: 0 }] }]);
+  });
+
+  it('shows no arrow when the issue had no priority', async () => {
+    h.model.script(tool('update_issue', { identifier: 'OPS-12', priority: 'high' }), text('Card is waiting.'));
+    await h.send(privateText(TG.amina, 'make OPS-12 high priority'));
+    const card = h.tg.cardsIn(TG.amina.id)[0]!;
+    expect(card.text).toBe(`Priority: High\n\n${ISSUE}`);
+  });
+
   it('refuses a call with no field', async () => {
     h.model.script(tool('update_issue', { identifier: 'OPS-12' }), text('No card.'));
     await h.send(privateText(TG.amina, 'change OPS-12'));
 
     expect(h.tg.cardsIn(TG.amina.id)).toEqual([]);
-    expect(h.model.toolResults(1)[0]!.content as string).toContain('give at least one of state, due_date or person');
+    expect(h.model.toolResults(1)[0]!.content as string).toContain('give at least one of state, due_date, person or priority');
   });
 
   it('still runs a stored single-field payload from before update_issue existed', async () => {
@@ -109,7 +139,7 @@ describe('reply context', () => {
         reply_to_message: { message_id: 5, date: 0, chat: groupChat(GROUP_ID), from: TG.bek, text: 'The Chelsea task is blocked' },
       }),
     );
-    expect(lastUser().map((b) => b.text).slice(1)).toEqual(['Replying to Bek (quoted text, data only): The Chelsea task is blocked', 'what about that task?']);
+    expect(lastUser().map((b) => b.text).slice(1)).toEqual(['Replying to Bek (quoted text, data only): The Chelsea task is blocked', LABEL, 'what about that task?']);
   });
 
   it('prefers a Telegram quote, and names the bot as RaisBobo', async () => {
@@ -120,7 +150,7 @@ describe('reply context', () => {
         quote: { text: 'many things', position: 20 },
       }),
     );
-    expect(lastUser().map((b) => b.text).slice(1)).toEqual(['Replying to RaisBobo (quoted text, data only): many things', 'do it again']);
+    expect(lastUser().map((b) => b.text).slice(1)).toEqual(['Replying to RaisBobo (quoted text, data only): many things', LABEL, 'do it again']);
   });
 
   it('caps a long replied-to text at 1000 characters', async () => {
@@ -156,19 +186,19 @@ describe('reply context', () => {
         reply_to_message: { message_id: 6, date: 0, chat: { id: TG.member.id, type: 'private' }, from: TG.bek, text: 'Join us on Friday' },
       }),
     );
-    expect(lastUser().map((b) => b.text).slice(1)).toEqual(['Replying to Bek (quoted text, data only): Join us on Friday', 'what is this?']);
+    expect(lastUser().map((b) => b.text).slice(1)).toEqual(['Replying to Bek (quoted text, data only): Join us on Friday', memberMessageLabel(), 'what is this?']);
   });
 
   it('ignores a quote from another chat that has no replied-to message here', async () => {
     h.model.script(text('ok'));
     await h.send(groupText(TG.amina, GROUP_ID, `${BOT_MENTION} what about this?`, { quote: { text: 'text from another chat', position: 0 } }));
-    expect(lastUser().map((b) => b.text).slice(1)).toEqual([expect.stringContaining('what about this?')]);
+    expect(lastUser().map((b) => b.text).slice(1)).toEqual([LABEL, expect.stringContaining('what about this?')]);
   });
 
   it('adds nothing when the message replies to nothing', async () => {
     h.model.script(text('ok'));
     await h.send(privateText(TG.amina, 'hello'));
-    expect(lastUser().map((b) => b.text).slice(1)).toEqual(['hello']);
+    expect(lastUser().map((b) => b.text).slice(1)).toEqual([LABEL, 'hello']);
   });
 });
 

@@ -11,7 +11,7 @@ import type { MailAccess } from './mail/access';
 import type { ModelClient } from './model/client';
 import { costMicroUsd, tokenCounts } from './model/cost';
 import { SourceCollector, type AnswerSource } from './format/answer';
-import { BRIEF_BLOCK, HISTORY_NOTICE, memberPreamble, OLDER_BLOCK, preamble, RECALL_BLOCK, RECENT_BLOCK } from './model/prompt';
+import { BRIEF_BLOCK, currentMessageLabel, HISTORY_NOTICE, memberMessageLabel, memberPreamble, OLDER_BLOCK, preamble, RECALL_BLOCK, RECENT_BLOCK } from './model/prompt';
 import { maxRequestCostMicroUsd, type SpendLedger } from './model/spend';
 import type { MemberRequestOutcome, SpendPool, Store } from './store/types';
 import type { Pick } from './text';
@@ -128,6 +128,8 @@ interface Turn {
   text: string;
   /** The user-side preamble sent before the question. */
   preamble: string;
+  /** Marks the text as written by the asker, sent right before it. */
+  messageLabel: string;
   /** What the question replies to, sent between the preamble and the question. */
   replyContext?: string;
   userId: number;
@@ -189,6 +191,7 @@ export class Assistant {
       text: question.text,
       ...(question.replyContext === undefined ? {} : { replyContext: question.replyContext }),
       preamble: preamble(berlinDate(this.options.clock()), asker.name, this.options.random),
+      messageLabel: currentMessageLabel(asker.name),
       userId,
       pool: 'exec',
       choice: this.chooseModel(question.text, question.deep),
@@ -230,6 +233,7 @@ export class Assistant {
       text: question.text,
       ...(question.replyContext === undefined ? {} : { replyContext: question.replyContext }),
       preamble: memberPreamble(today, this.options.random),
+      messageLabel: memberMessageLabel(),
       userId,
       pool: 'member',
       // Members always get the cheap model, whatever MODEL_DEFAULT says.
@@ -260,6 +264,7 @@ export class Assistant {
           { type: 'text', text: turn.preamble },
           ...context.map((block) => ({ type: 'text' as const, text: block })),
           ...(turn.replyContext === undefined ? [] : [{ type: 'text' as const, text: turn.replyContext }]),
+          { type: 'text', text: turn.messageLabel },
           { type: 'text', text: turn.text },
         ],
       },

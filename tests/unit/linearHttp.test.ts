@@ -135,6 +135,37 @@ describe('HttpLinearClient', () => {
     expect(sent[0]!.query).toContain('issueUpdate(id: $id, input: $input)');
   });
 
+  it('selects the priority and keeps only integers 0 to 4', async () => {
+    const values = [0, 2, null, 7, 1, 1.5, 4];
+    const { linear, sent } = client(values.map((priority) => json({ data: { issue: { ...ISSUE, priority } } })));
+
+    const seen = [];
+    for (let i = 0; i < values.length; i++) seen.push((await linear.getIssue('OPS-12'))?.priority);
+
+    expect(sent[0]!.query).toContain('priority');
+    expect(seen).toEqual([0, 2, undefined, undefined, 1, undefined, 4]);
+  });
+
+  it('sends priority 0 and 2 in an update', async () => {
+    const { linear, sent } = client([json({ data: { issueUpdate: { success: true } } }), json({ data: { issueUpdate: { success: true } } })]);
+
+    await linear.updateIssue('uuid-1', { priority: 0 });
+    await linear.updateIssue('uuid-1', { priority: 2 });
+
+    expect(sent.map((s) => s.variables)).toEqual([
+      { id: 'uuid-1', input: { priority: 0 } },
+      { id: 'uuid-1', input: { priority: 2 } },
+    ]);
+  });
+
+  it('sends the priority of a new issue', async () => {
+    const { linear, sent } = client([json({ data: { issueCreate: { success: true, issue: { identifier: 'OPS-99', url: 'https://linear.app/x/issue/OPS-99' } } } })]);
+
+    await linear.createIssue({ teamId: 't1', title: 'New', priority: 2 });
+
+    expect(sent[0]!.variables).toEqual({ input: { teamId: 't1', title: 'New', priority: 2 } });
+  });
+
   it('creates an issue and comments', async () => {
     const { linear, sent } = client([
       json({ data: { issueCreate: { success: true, issue: { identifier: 'OPS-99', url: 'https://linear.app/x/issue/OPS-99' } } } }),

@@ -43,6 +43,7 @@ const ISSUE_FIELDS = `
   title
   url
   dueDate
+  priority
   updatedAt
   team { id key name }
   state { id name type position }
@@ -196,6 +197,7 @@ export class HttpLinearClient implements LinearClient {
     if (update.dueDate !== undefined) input.dueDate = update.dueDate;
     if (update.stateId !== undefined) input.stateId = update.stateId;
     if (update.assigneeId !== undefined) input.assigneeId = update.assigneeId;
+    if (update.priority !== undefined) input.priority = update.priority;
     const data = await this.request<{ issueUpdate?: { success?: boolean } }>(
       `mutation UpdateIssue($id: String!, $input: IssueUpdateInput!) {
          issueUpdate(id: $id, input: $input) { success }
@@ -220,6 +222,7 @@ export class HttpLinearClient implements LinearClient {
     if (issue.description !== undefined) input.description = issue.description;
     if (issue.assigneeId !== undefined) input.assigneeId = issue.assigneeId;
     if (issue.dueDate !== undefined) input.dueDate = issue.dueDate;
+    if (issue.priority !== undefined) input.priority = issue.priority;
     const data = await this.request<{ issueCreate?: { success?: boolean; issue?: unknown } }>(
       `mutation CreateIssue($input: IssueCreateInput!) {
          issueCreate(input: $input) { success issue { identifier url } }
@@ -375,6 +378,7 @@ function parseIssue(value: unknown): LinearIssue | null {
     assigneeName: str(assignee?.name),
     assigneeEmail: str(assignee?.email),
     description: typeof node.description === 'string' ? node.description : null,
+    ...(typeof node.priority === 'number' && Number.isInteger(node.priority) && node.priority >= 0 && node.priority <= 4 ? { priority: node.priority } : {}),
     ...(node.trashed === true ? { trashed: true } : {}),
     ...(str(node.archivedAt) ? { archivedAt: str(node.archivedAt) } : {}),
   };

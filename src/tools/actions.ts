@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { cardStatus, commentPrefix, forgetStatus, personStatus, SAVE_QUESTION, saveStatus } from '../copy';
 import { REGISTER_FIELDS, type RegisterField } from '../register/fields';
 import { berlinDateTime } from '../clock';
-import type { LinearClient } from '../linear/types';
+import { priorityLabel, type LinearClient } from '../linear/types';
 import { formatDayMonth } from '../reminders/dates';
 import { safeUrl } from '../reminders/html';
 import { htmlToPlain } from '../format/html';
@@ -44,6 +44,9 @@ export const payloadSchema = z.discriminatedUnion('kind', [
     dueDate: z.string().nullable().optional(),
     assigneeId: z.string().nullable().optional(),
     assigneeName: z.string().nullable().optional(),
+    /** Linear priority number, 0 to 4, and the one the issue had when the card was proposed. */
+    priority: z.number().int().min(0).max(4).optional(),
+    priorityBefore: z.number().int().min(0).max(4).optional(),
   }),
   z.object({ kind: z.literal('add_comment'), askerName: z.string(), ...issueRef, body: z.string().min(1) }),
   z.object({
@@ -58,6 +61,8 @@ export const payloadSchema = z.discriminatedUnion('kind', [
     assigneeId: z.string().nullable(),
     assigneeName: z.string().nullable(),
     dueDate: z.string().nullable(),
+    /** Linear priority number, 0 to 4; absent or 0 means none. */
+    priority: z.number().int().min(0).max(4).optional(),
   }),
   z.object({
     kind: z.literal('save_fact'),
@@ -165,6 +170,13 @@ function personValue(field: RegisterField, value: string | null): string {
   return shown(value, 120);
 }
 
+/** The priority row of an update card: before and after when the old one is known. */
+function priorityRow(before: number | undefined, after: number): string {
+  const next = priorityLabel(after) ?? String(after);
+  const previous = before === undefined ? null : priorityLabel(before);
+  return previous === null ? `Priority: ${next}` : `Priority: ${previous} → ${next}`;
+}
+
 function cardParts(payload: ActionPayload, today?: string): CardParts {
   switch (payload.kind) {
     case 'set_due_date':
@@ -188,6 +200,7 @@ function cardParts(payload: ActionPayload, today?: string): CardParts {
       if (payload.stateName !== undefined) lines.push(`Move to ${shown(payload.stateName)}`);
       if (payload.dueDate !== undefined) lines.push(payload.dueDate === null ? 'Remove due date' : `Move due date to ${dayLabel(payload.dueDate, today)}`);
       if (payload.assigneeId !== undefined) lines.push(payload.assigneeName == null ? 'Remove assignee' : `Assign to ${shown(payload.assigneeName)}`);
+      if (payload.priority !== undefined) lines.push(priorityRow(payload.priorityBefore, payload.priority));
       return { header: lines.join('\n'), issue: issueLine(payload), detail: null, block: null };
     }
     case 'add_comment': {
@@ -228,10 +241,11 @@ function cardParts(payload: ActionPayload, today?: string): CardParts {
       const facts = [payload.assigneeName === null ? null : shown(payload.assigneeName), payload.dueDate === null ? null : `due ${dayLabel(payload.dueDate, today)}`].filter(
         (fact): fact is string => fact !== null,
       );
+      const priority = payload.priority ? priorityLabel(payload.priority) : null;
       return {
         header: `Create issue in ${payload.teamWorkspace ? `${shown(payload.teamWorkspace, 32)}: ` : ''}${shown(payload.teamName)}`,
         issue: escapeHtml(singleLine(payload.title)),
-        detail: facts.length === 0 ? null : escapeHtml(facts.join(' · ')),
+        detail: facts.length === 0 && !priority ? null : escapeHtml([facts.join(' · '), priority ? `Priority: ${priority}` : ''].filter((row) => row !== '').join('\n')),
         block: payload.description ? quote(payload.description) : null,
       };
     }
@@ -335,6 +349,7 @@ export async function executeAction(linear: LinearClient, payload: ActionPayload
         ...(payload.stateId === undefined ? {} : { stateId: payload.stateId }),
         ...(payload.dueDate === undefined ? {} : { dueDate: payload.dueDate }),
         ...(payload.assigneeId === undefined ? {} : { assigneeId: payload.assigneeId }),
+        ...(payload.priority === undefined ? {} : { priority: payload.priority }),
       });
       return { identifier: payload.identifier };
     case 'add_comment':
@@ -347,6 +362,7 @@ export async function executeAction(linear: LinearClient, payload: ActionPayload
         ...(payload.description ? { description: payload.description } : {}),
         ...(payload.assigneeId ? { assigneeId: payload.assigneeId } : {}),
         ...(payload.dueDate ? { dueDate: payload.dueDate } : {}),
+        ...(payload.priority ? { priority: payload.priority } : {}),
       });
       return { identifier: created.identifier, url: created.url };
     }
