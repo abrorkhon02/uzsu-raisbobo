@@ -100,7 +100,7 @@ describe('in the Superheroes group', () => {
   it('answers a bare mention with a fixed line and no model call', async () => {
     await h.send(groupText(TG.amina, GROUP_ID, BOT_MENTION));
 
-    expect(h.tg.textsTo(GROUP_ID)).toEqual(['You called? Grandpa is listening. Ask me something.']);
+    expect(h.tg.textsTo(GROUP_ID)).toEqual(['You called? Rais is listening. Ask me something.']);
     expect(h.model.requests).toHaveLength(0);
   });
 });

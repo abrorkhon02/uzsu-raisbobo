@@ -11,6 +11,6 @@ describe('off-topic humour', () => {
 
   it('asks members for a real joke on off-topic, not a dry disclaimer', () => {
     expect(MEMBER_PROMPT).toContain('a real joke with some cheek, warm teasing of the situation or yourself, never a dry disclaimer');
-    expect(MEMBER_PROMPT).toContain('short, playful, proud grandpa lines praising UzSU Adlers');
+    expect(MEMBER_PROMPT).toContain('short, playful, proud lines praising UzSU Adlers');
   });
 });

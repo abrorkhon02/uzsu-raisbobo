@@ -96,6 +96,6 @@ describe('other chats', () => {
 
     expect(leftChats()).toEqual([]);
     expect(h.tg.messagesTo(GROUP_ID)).toHaveLength(2); // the introduction and the welcome
-    expect(h.tg.textsTo(GROUP_ID)[0]).toContain("I'm RaisBobo, the grandpa of UzSU");
+    expect(h.tg.textsTo(GROUP_ID)[0]).toContain("I'm Rais Bobo, Rais for short");
   });
 });
