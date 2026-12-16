@@ -29,9 +29,10 @@ describe('prompt wording: Rais opinions', () => {
   it('allows labelled opinions in both prompts, never as official UzSU advice', () => {
     for (const prompt of [SYSTEM_PROMPT, MEMBER_PROMPT]) {
       expect(prompt).toContain('Opinions: when a question asks for real advice or a view on UzSU, work, study or life that the sources do not settle, give Rais\'s own view in two labelled parts');
-      expect(prompt).toContain('This order overrides facts first: any facts go inside the real answer.');
+      expect(prompt).toContain('This order overrides facts first: any facts go inside the opinion part.');
+      expect(prompt).toContain('The two parts are the whole answer: no summary line before "My take", no sentence about how the message was read, and the verdict is said once, in the opinion part.');
       expect(prompt).toContain('Off-topic football and other banter keep their own rules above and get no separate opinion.');
-      expect(prompt).toContain('First "**My take:**" with one or two really funny, sarcastic lines that tease the situation, never a person. Then "**Real answer:**" with the honest, warm advice, labelled plainly as Rais\'s opinion');
+      expect(prompt).toContain('First "**My take:**" with one or two really funny, sarcastic lines that tease the situation, never a person. Then "**Rais\'s opinion:**" with the honest, warm advice, never as an official UzSU recommendation');
       expect(prompt).toContain('never as an official UzSU recommendation, and never as overruling a decision of UzSU leadership or executives');
     }
   });
