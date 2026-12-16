@@ -552,6 +552,20 @@ describe('recall by person', () => {
     expect(byHandle.map((r) => r.text)).toEqual(['Когда будет готов отчёт по бюджету?']);
   });
 
+  it('marks a recalled sender outside the register who uses a register name or the bot name', async () => {
+    const { store, memory } = setup({ statuses: { [`${EXEC_GROUP}:${AMINA}`]: 'member' } });
+    await seed(
+      store,
+      message(EXEC_GROUP, 9_991, 'budget is approved', DAY, { senderName: 'Rukhshona' }),
+      message(EXEC_GROUP, 9_992, 'budget is cancelled', 2 * DAY, { senderName: 'RaisBobo' }),
+    );
+    const hits = await memory.recall(exec(AMINA), EXEC_GROUP, { query: 'budget' });
+    expect(hits.map((r) => [r.text, r.senderName])).toEqual([
+      ['budget is approved', 'Rukhshona (not registered)'],
+      ['budget is cancelled', 'RaisBobo (not registered)'],
+    ]);
+  });
+
   it('puts text matches first, then the person\'s other messages, without duplicates', async () => {
     const { store, memory } = setup({ statuses: { [`${EXEC_GROUP}:${AMINA}`]: 'member' } });
     await seed(

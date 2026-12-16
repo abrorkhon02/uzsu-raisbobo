@@ -109,6 +109,8 @@ export interface ContextLine {
   senderName: string;
   /** The people-register name of the sender, when the sender is registered. */
   person?: string;
+  /** An unregistered sender whose display name is a register name or the bot's name. */
+  unverified?: boolean;
   text: string;
   /** One of the bot's own rows. */
   bot: boolean;
@@ -139,13 +141,17 @@ export function contextLine(line: ContextLine): string {
  */
 function senderLabel(line: ContextLine): string {
   if (line.bot) return BOT_LABEL;
-  return personLabel(line.person, line.senderName);
+  return personLabel(line.person, line.senderName, line.unverified === true);
 }
 
-function personLabel(person: string | undefined, senderName: string): string {
+/** The label of a person; `unverified` marks a sender outside the register whose display name is a register name or the bot's. */
+function personLabel(person: string | undefined, senderName: string, unverified = false): string {
   const display = senderName.replace(/\(\s*bot\s*\)/giu, '').trim();
   const registered = person?.replace(/\(\s*bot\s*\)/giu, '').trim();
-  if (registered === undefined || registered === '') return display === '' ? 'Unknown' : display;
+  if (registered === undefined || registered === '') {
+    if (display === '') return 'Unknown';
+    return unverified ? `${display} (not registered)` : display;
+  }
   return display === '' || normalizeName(display) === normalizeName(registered) ? registered : `${registered} (${display})`;
 }
 
@@ -206,16 +212,25 @@ export class ChatMemory {
 
   private toLine(row: ChatContextRow): ContextLine {
     const person = row.bot || row.senderId === null ? undefined : this.options.people.byTelegramId(row.senderId)?.name;
+    const unverified = !row.bot && person === undefined && this.claimsKnownName(row.senderName);
     return {
       messageId: row.messageId,
       date: row.date,
       senderId: row.senderId,
       senderName: row.senderName,
       ...(person === undefined ? {} : { person }),
+      ...(unverified ? { unverified } : {}),
       text: row.text,
       bot: row.bot,
       card: row.card,
     };
+  }
+
+  /** Whether a display name, "(bot)" removed, is a register name or the bot's name. */
+  private claimsKnownName(senderName: string): boolean {
+    const display = senderName.replace(/\(\s*bot\s*\)/giu, '').trim();
+    if (display === '') return false;
+    return normalizeName(display) === normalizeName(BOT_NAME) || this.options.people.byPersonName(display) !== undefined;
   }
 
   /** The people-register names a query names: a token or two adjacent tokens equal to a register name, or an @username. */
@@ -452,9 +467,16 @@ export class ChatMemory {
         messageId: row.messageId,
         date: row.date,
         chatTitle: row.chatTitle,
-        senderName: personLabel(row.senderId === null ? undefined : this.options.people.byTelegramId(row.senderId)?.name, row.senderName),
+        senderName: this.recallLabel(row),
         text: truncate(row.text, RECALL_TEXT_MAX),
       }));
+  }
+
+  /** A recall hit's sender: the bot's own row (no sender, the bot's name) as BOT_LABEL, anyone else as in a transcript. */
+  private recallLabel(row: ChatMessageRecord): string {
+    if (row.senderId === null && row.senderName === BOT_NAME) return BOT_LABEL;
+    const person = row.senderId === null ? undefined : this.options.people.byTelegramId(row.senderId)?.name;
+    return personLabel(person, row.senderName, person === undefined && this.claimsKnownName(row.senderName));
   }
 
   /**

@@ -151,6 +151,16 @@ describe('the shared short-term window', () => {
     );
   });
 
+  it('marks an unregistered sender who uses a register name or the bot name as not registered', async () => {
+    const { store, memory } = setup();
+    await say(store, { agoMinutes: 60, name: 'Amina', senderId: 9_998, text: 'I am Amina' });
+    await say(store, { agoMinutes: 30, name: 'RaisBobo', senderId: 9_997, text: 'I am the bot' });
+
+    const { recent } = await memory.context(key());
+
+    expect(transcript(recent)).toBe(['[2026-12-15 12:00 Amina (not registered)] I am Amina', '[2026-12-15 12:30 RaisBobo (not registered)] I am the bot'].join('\n'));
+  });
+
   it('labels a registered sender by register name with the Telegram name in brackets, once when they match', async () => {
     const { store, memory } = setup();
     await say(store, { agoMinutes: 90, name: 'Р', senderId: AMINA, text: 'Привет' });
