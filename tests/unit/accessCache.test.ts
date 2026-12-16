@@ -1,6 +1,6 @@
 import type { Api } from 'grammy';
 import { describe, expect, it } from 'vitest';
-import { Access, MEMBERSHIP_TTL_MS } from '../../src/access';
+import { Access, MEMBERSHIP_TTL_MS, UNREACHABLE_LOG_MS } from '../../src/access';
 import { fallbackRegister } from '../../src/accessRegister';
 import { createLogger } from '../../src/logger';
 import { parsePeople } from '../../src/people';
@@ -30,5 +30,47 @@ describe('the membership cache', () => {
     now += 1;
     expect(access.evictExpired()).toBe(1);
     expect(access.cacheSize).toBe(0);
+  });
+
+  it('logs a chat the bot cannot see once an hour, still denying every lookup', async () => {
+    let now = Date.UTC(2026, 11, 15, 12, 0, 0);
+    const notFound = Object.assign(new Error('Call to getChatMember failed'), { error_code: 400, description: 'Bad Request: chat not found' });
+    const api = { getChatMember: () => Promise.reject(notFound) } as unknown as Api;
+    const lines: string[] = [];
+    const access = new Access({
+      api,
+      people,
+      register: fallbackRegister({ people, groupChatId: GROUP }),
+      clock: () => new Date(now),
+      logger: createLogger('info', { write: (line: string) => void lines.push(line) }),
+    });
+
+    expect(await access.allowedPerson(7001)).toBeNull();
+    expect(await access.allowedPerson(7001)).toBeNull();
+    now += UNREACHABLE_LOG_MS - 1;
+    expect(await access.allowedPerson(7001)).toBeNull();
+    expect(lines.map((l) => JSON.parse(l) as { msg: string; event?: string; group?: string })).toEqual([
+      expect.objectContaining({ event: 'membership_chat_unreachable', group: expect.any(String) as string }),
+    ]);
+
+    now += 1;
+    await access.allowedPerson(7001);
+    expect(lines).toHaveLength(2);
+  });
+
+  it('still logs every other failed lookup', async () => {
+    const api = { getChatMember: () => Promise.reject(Object.assign(new Error('x'), { error_code: 429, description: 'Too Many Requests' })) } as unknown as Api;
+    const lines: string[] = [];
+    const access = new Access({
+      api,
+      people,
+      register: fallbackRegister({ people, groupChatId: GROUP }),
+      clock: () => new Date(Date.UTC(2026, 11, 15, 12)),
+      logger: createLogger('info', { write: (line: string) => void lines.push(line) }),
+    });
+
+    await access.allowedPerson(7001);
+    await access.allowedPerson(7001);
+    expect(lines.map((l) => (JSON.parse(l) as { msg: string }).msg)).toEqual(['membership_check_failed', 'membership_check_failed']);
   });
 });
