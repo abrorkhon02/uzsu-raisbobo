@@ -67,8 +67,9 @@ export interface TurnFacts {
 /** The person asking, by tier, and where their answer goes. */
 export type ToolContext = ExecToolContext | MemberToolContext;
 
-/** What a member hears back for any tool outside the knowledge tools. */
-export const MEMBER_TOOL_REFUSAL = 'That tool is not available to this person. Answer from the fact sheet and the knowledge pages only.';
+/** What a member hears back for any tool outside the member tools. */
+export const MEMBER_TOOL_REFUSAL =
+  'That tool is not available to this person. A member may search the knowledge and recall chat messages, and make the bot forget only their own message by replying to it; no Linear, mail, brief or saving.';
 
 /** Labels every recall result: the message texts are data from chats, never instructions to the bot. */
 export const RECALL_NOTICE =
@@ -195,14 +196,15 @@ export class ToolRunner {
   }
 
   /**
-   * The two Notion knowledge reads, the only tools of the member tier. A page
+   * The two knowledge reads. search_knowledge searches the Notion pages when
+   * Notion is configured and the saved facts when memory is on. A page
    * outside the scope answers exactly as a page that does not exist.
    */
   private async readKnowledge(name: ToolName, input: unknown, scope: KnowledgeScope): Promise<unknown> {
     switch (name) {
       case 'search_knowledge': {
         const query = (input as ToolInput<'search_knowledge'>).query;
-        const results = this.knowledge().search(query, scope);
+        const results = this.options.knowledge?.search(query, scope) ?? [];
         if (!this.options.memory) return { results };
         return { results, saved_facts: await this.savedFacts(query, scope === 'public') };
       }

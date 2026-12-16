@@ -23,7 +23,8 @@ function senderName(message: Message): string {
 
 /**
  * Keeps every text or caption message the bot receives, and updates the
- * stored text of an edited one. What may be stored is decided by
+ * stored text of an edited one; an edit that leaves neither text nor caption
+ * stores ''. What may be stored is decided by
  * `ChatMemory`. Storing happens in the background and never fails an answer.
  * A group message is handed over before the handlers (the door drops edits in
  * its chat); a private one after them, so the person's access is looked up
@@ -65,8 +66,7 @@ export function recorder(options: RecorderOptions): Middleware<BotContext> {
         );
       }
     } else if (edited !== undefined) {
-      const text = textOf(edited);
-      if (text !== undefined) background(() => memory.recordEdit(edited.chat.id, edited.message_id, text));
+      background(() => memory.recordEdit(edited.chat.id, edited.message_id, textOf(edited) ?? ''));
     }
   }
 }

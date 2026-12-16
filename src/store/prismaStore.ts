@@ -606,6 +606,7 @@ export class PrismaStore extends PrismaReminderStore implements Store {
         AND a."thread_id" IS NOT DISTINCT FROM ${query.threadId} AND a."sent_at" >= ${query.since}
         AND (${query.excludeMessageId}::integer IS NULL OR a."reply_to" <> ${query.excludeMessageId}::integer)
         AND q."sender_id" = ${BigInt(query.askerId)} AND q."sent_at" >= ${query.since}
+        AND q."thread_id" IS NOT DISTINCT FROM a."thread_id"
       ORDER BY a."sent_at" DESC, a."message_id" DESC
       LIMIT ${query.limit}`;
     return rows.map((row) => ({ questionId: row.question_id, question: row.question, answerId: row.answer_id, answer: row.answer, card: row.card }));

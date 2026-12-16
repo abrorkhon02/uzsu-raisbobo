@@ -2,7 +2,7 @@ import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { lines } from '../../src/copy';
 import { LinearError } from '../../src/linear/types';
 import { SYSTEM_PROMPT } from '../../src/model/prompt';
-import { MEMORY_TOOLS, TOOLS } from '../../src/tools/definitions';
+import { toolList } from '../../src/tools/definitions';
 import { createHarness, GROUP_ID, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
 import { message, text, tool, tools } from '../helpers/fakeModel';
 import { BOT_MENTION, groupText, privateText } from '../helpers/telegram';
@@ -187,7 +187,7 @@ describe('requests to the model', () => {
     const [first, second] = h.model.requests;
     expect(JSON.stringify(first!.system)).toBe(JSON.stringify(second!.system));
     expect(JSON.stringify(first!.tools)).toBe(JSON.stringify(second!.tools));
-    expect(first!.tools).toEqual([...TOOLS, ...MEMORY_TOOLS]);
+    expect(first!.tools).toEqual(toolList(false));
     expect(first!.system).toHaveLength(1);
     const block = (first!.system as Array<{ type: string; text: string; cache_control?: unknown }>)[0]!;
     expect(block.type).toBe('text');

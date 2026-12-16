@@ -45,9 +45,13 @@ export function offeredToolNames(tier: 'exec' | 'member', config: GuideConfig): 
   return tools.map((tool) => tool.name);
 }
 
+/** search_knowledge without Notion: it searches only the facts saved from chats. */
+const SAVED_FACTS_LINE: GuideLine = { ability: 'Search the facts saved from chats', example: 'What did we save about the spring event?' };
+
 /** The guide lines of a tier, one per offered tool; a tool with no line throws. */
 export function guideLines(tier: 'exec' | 'member', config: GuideConfig): GuideLine[] {
   return offeredToolNames(tier, config).map((name) => {
+    if (name === 'search_knowledge' && !config.notion) return SAVED_FACTS_LINE;
     const entry = (GUIDE_LINES as Record<string, GuideLine | undefined>)[name];
     if (entry === undefined) throw new Error(`The RaisBobo guide has no line for the tool ${name}`);
     return entry;

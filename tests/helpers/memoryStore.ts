@@ -517,7 +517,7 @@ export class MemoryStore extends MemoryReminderStore implements Store {
       if (!bot || bot.chatId !== query.chatId || answer.askerId !== query.askerId || answer.tier !== query.tier) continue;
       if (bot.threadId !== query.threadId || bot.date < query.since || answer.replyTo === query.excludeMessageId) continue;
       const question = this.chatMessages.get(`${query.chatId}:${answer.replyTo}`);
-      if (!question || question.senderId !== query.askerId || question.date < query.since) continue;
+      if (!question || question.senderId !== query.askerId || question.threadId !== bot.threadId || question.date < query.since) continue;
       rows.push({
         sentAt: bot.date.getTime(),
         row: { questionId: question.messageId, question: question.text, answerId: bot.messageId, answer: bot.text, card: answer.card },

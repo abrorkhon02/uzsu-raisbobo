@@ -413,7 +413,7 @@ describe('the member tier (invariant 7)', () => {
     await h.send(groupText(TG.member, DE_MEMBERS, `${BOT_MENTION} save the ticket date`));
 
     const offered = (h.model.requests[0]!.tools ?? []).map((entry) => (entry as { name: string }).name);
-    expect(offered).toEqual(['search_chat_memory', 'forget_message']);
+    expect(offered).toEqual(['search_knowledge', 'search_chat_memory', 'forget_message']);
     expect(results(h)).toEqual([{ content: { error: MEMBER_TOOL_REFUSAL }, isError: true }]);
     expect(h.tg.cardsIn(DE_MEMBERS)).toEqual([]);
     expect(await facts(h)).toEqual([]);

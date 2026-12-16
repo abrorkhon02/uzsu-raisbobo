@@ -151,7 +151,8 @@ export class ActionService {
       }, truncate(cardPlain(payload, 'pending', undefined, berlinDate(now)), TELEGRAM_MAX_TEXT), { onSent: (_id, text) => (shown = text) });
       await store.setCardMessage(id, messageId);
       if (question) {
-        await this.options.memory?.recordAnswer({
+        // Queued, not awaited: the card is out, and the memory's per-message order keeps a later card edit behind this insert.
+        void this.options.memory?.recordAnswer({
           chatId: placement.chatId,
           threadId: placement.threadId ?? null,
           messageId,

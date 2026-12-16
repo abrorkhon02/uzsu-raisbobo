@@ -159,13 +159,13 @@ export function messageComposer(options: MessageHandlerOptions): Composer<BotCon
     const chat = { id: message.chat.id, type: message.chat.type };
     const execChat = isPrivate || group?.kind === 'exec';
     const asker = { id: message.from.id, tier: tier.kind === 'exec' && execChat ? ('exec' as const) : ('member' as const) };
-    const turn: Turn = { ctx, options, placement, key, text, isPrivate, chat, asker, replyContext: replyContext(message, ctx.me), facts: turnFacts(message) };
+    const turn: Turn = { ctx, options, placement, key, text, isPrivate, chat, asker, replyContext: replyContext(message, ctx.me), facts: turnFacts(message), stored: [] };
     if (tier.kind === 'exec' && execChat) {
       const person = tier.person;
-      options.background(() => options.lock.run(key, () => handle(turn, person)));
+      options.background(() => options.lock.run(key, () => withStoredAnswers(turn, () => handle(turn, person))));
     } else {
       const askerId = message.from.id;
-      options.background(() => options.lock.run(key, () => handleMember(turn, askerId)));
+      options.background(() => options.lock.run(key, () => withStoredAnswers(turn, () => handleMember(turn, askerId))));
     }
   });
   return composer;
@@ -184,6 +184,17 @@ interface Turn {
   asker: { id: number; tier: 'exec' | 'member' };
   replyContext: string | null;
   facts: TurnFacts;
+  /** The turn's answers being stored; the turn ends only when they are done, so the next turn's window holds them. */
+  stored: Promise<void>[];
+}
+
+/** Runs a turn, then waits until every answer it sent is stored, still inside the conversation lock. */
+async function withStoredAnswers(turn: Turn, work: () => Promise<void>): Promise<void> {
+  try {
+    await work();
+  } finally {
+    await Promise.all(turn.stored);
+  }
 }
 
 /**
@@ -202,25 +213,31 @@ export function turnFacts(message: Message): TurnFacts {
   };
 }
 
-/** Stores a sent answer with the exchange it belongs to, in the background so a slow database never holds the reply. */
+/**
+ * Stores a sent answer with the exchange it belongs to. The store runs beside
+ * the reply, so a slow database never holds the next part; the turn waits for
+ * it before it ends. Never throws.
+ */
 function recordAnswer(turn: Turn, messageId: number, text: string): void {
   const { options, placement, asker, facts } = turn;
-  options.background(() =>
-    options.memory.recordAnswer({
-      chatId: placement.chatId,
-      threadId: placement.threadId ?? null,
-      messageId,
-      chatTitle: facts.chatTitle,
-      text,
-      replyTo: facts.messageId,
-      askerId: asker.id,
-      tier: asker.tier,
-    }),
+  turn.stored.push(
+    options.memory
+      .recordAnswer({
+        chatId: placement.chatId,
+        threadId: placement.threadId ?? null,
+        messageId,
+        chatTitle: facts.chatTitle,
+        text,
+        replyTo: facts.messageId,
+        askerId: asker.id,
+        tier: asker.tier,
+      })
+      .catch((error: unknown) => logError(options.logger, error, 'memory_record_failed')),
   );
 }
 
-/** Sends a reply in parts, checking access again before every part; null sends nothing. */
-function sender(turn: Turn, allowed: () => Promise<boolean>): (reply: string | null) => Promise<void> {
+/** Sends a reply in parts, checking access again before every part; null sends nothing. A canned line is sent with `record` false and is not stored. */
+function sender(turn: Turn, allowed: () => Promise<boolean>, record = true): (reply: string | null) => Promise<void> {
   const { ctx, placement } = turn;
   return async (reply) => {
     if (reply === null) return;
@@ -232,7 +249,7 @@ function sender(turn: Turn, allowed: () => Promise<boolean>): (reply: string | n
         link_preview_options: { is_disabled: true },
       });
       if (!turn.isPrivate) turn.options.answers?.add(placement.chatId, sent.message_id);
-      recordAnswer(turn, sent.message_id, part);
+      if (record) recordAnswer(turn, sent.message_id, part);
     }
   };
 }
@@ -291,8 +308,6 @@ async function handle(turn: Turn, person: Person): Promise<void> {
   const allowed = async (): Promise<boolean> => (await options.access.allowedPerson(person.telegramId)) !== null;
   if (!(await allowed())) return;
   const { command, rest } = splitCommand(text);
-  const send = sender(turn, allowed);
-
   const sendHtml = htmlSender(turn, allowed);
   if (command === 'start' && isPrivate) return sendHtml(line('start', options.pick));
   if (command === 'help' && isPrivate) return sendHtml(assistantHelp(options.briefRecipients.includes(person.telegramId)));
@@ -318,7 +333,8 @@ async function handle(turn: Turn, person: Person): Promise<void> {
   }
   const deep = command === 'deep';
   const question = deep ? rest : text;
-  if (question.length === 0) return send(line('emptyMention', options.pick));
+  // An empty /deep asks nothing, so its canned reply is not kept; an empty mention's is.
+  if (question.length === 0) return sender(turn, allowed, !deep)(line('emptyMention', options.pick));
 
   const answer = await options.assistant.answer({
     text: question,
@@ -340,11 +356,11 @@ async function handleMember(turn: Turn, askerId: number): Promise<void> {
   const allowed = async (): Promise<boolean> => (await options.access.tier(askerId)).kind !== 'none';
   if (!(await allowed())) return;
   const { command, rest } = splitCommand(text);
-  const send = sender(turn, allowed);
 
   if (command === 'start' && isPrivate) return htmlSender(turn, allowed)(line('memberStart', options.pick));
-  const question = command === 'deep' ? rest : text;
-  if (question.length === 0) return send(line('emptyMention', options.pick));
+  const deep = command === 'deep';
+  const question = deep ? rest : text;
+  if (question.length === 0) return sender(turn, allowed, !deep)(line('emptyMention', options.pick));
 
   const answer = await options.assistant.answerMember({
     text: question,

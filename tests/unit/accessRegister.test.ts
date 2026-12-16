@@ -96,6 +96,10 @@ describe('the access register file', () => {
     ['a daily cap of 101', { ...VALID, members: { dailyRequests: 101 } }, /dailyRequests must be a whole number from 1 to 100/],
     ['an answer cap of 601 tokens', { ...VALID, members: { maxAnswerTokens: 601 } }, /maxAnswerTokens must be a whole number from 100 to 600/],
     ['an unknown field', { ...VALID, owners: [7001] }, /config\/access\.json/],
+    ['a chat excluded twice', { ...VALID, memory: { exclude: [SUPERHEROES, SUPERHEROES] } }, /memory: exclude must not list the same chat twice/],
+    ['an excluded chat id that is not a whole number', { ...VALID, memory: { exclude: [-100.5] } }, /memory\.exclude\.0: exclude must be a list of chat ids/],
+    ['an excluded chat id written as text', { ...VALID, memory: { exclude: ['-1001000000777'] } }, /memory\.exclude\.0: exclude must be a list of chat ids/],
+    ['an unknown key under memory', { ...VALID, memory: { exclude: [], days: 30 } }, /memory: Unrecognized key/],
   ])('refuses %s', (_name, value, message) => {
     expect(() => parse(value)).toThrow(message);
   });

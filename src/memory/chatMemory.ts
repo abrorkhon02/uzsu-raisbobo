@@ -130,15 +130,40 @@ export class ChatMemory {
     });
   }
 
+  /** The last queued write of each `chatId:messageId`, removed once it settles and nothing is queued behind it. */
+  private readonly writes = new Map<string, Promise<void>>();
+
+  /**
+   * Runs one write of a message after every write queued before it for the
+   * same message, so an edit never overtakes the insert it changes. The
+   * returned promise settles when this write is done and never rejects.
+   */
+  private inOrder(chatId: number, messageId: number, work: () => Promise<void>): Promise<void> {
+    const key = `${chatId}:${messageId}`;
+    const run = async (): Promise<void> => {
+      try {
+        await work();
+      } catch (error) {
+        logError(this.options.logger, error, 'memory_record_failed');
+      }
+    };
+    const tail = (this.writes.get(key) ?? Promise.resolve()).then(run);
+    this.writes.set(key, tail);
+    void tail.then(() => {
+      if (this.writes.get(key) === tail) this.writes.delete(key);
+    });
+    return tail;
+  }
+
   /** Stores a received message or a sent answer. Never throws: a failure is logged and the answer goes on. */
-  async record(message: ChatMessageRecord): Promise<void> {
-    try {
-      if (message.text.trim() === '') return;
-      if (!(await this.policy.storable(message.chatId))) return;
-      await this.options.store.recordChatMessage(message);
-    } catch (error) {
-      logError(this.options.logger, error, 'memory_record_failed');
-    }
+  record(message: ChatMessageRecord): Promise<void> {
+    return this.inOrder(message.chatId, message.messageId, () => this.insert(message));
+  }
+
+  private async insert(message: ChatMessageRecord): Promise<void> {
+    if (message.text.trim() === '') return;
+    if (!(await this.policy.storable(message.chatId))) return;
+    await this.options.store.recordChatMessage(message);
   }
 
   /**
@@ -147,39 +172,36 @@ export class ChatMemory {
    * answered in: an answer to the member tier in an exec group is never
    * stored. Never throws.
    */
-  async recordAnswer(row: AnswerRow): Promise<void> {
-    try {
+  recordAnswer(row: AnswerRow): Promise<void> {
+    return this.inOrder(row.chatId, row.messageId, async () => {
       const chats = await this.policy.readableChats({ id: row.askerId, tier: row.tier }, row.chatId, { fresh: false });
       if (!chats.includes(row.chatId)) return;
-    } catch (error) {
-      logError(this.options.logger, error, 'memory_record_failed');
-      return;
-    }
-    await this.record({
-      chatId: row.chatId,
-      threadId: row.threadId,
-      messageId: row.messageId,
-      senderId: null,
-      senderName: BOT_NAME,
-      chatTitle: row.chatTitle,
-      date: this.options.clock(),
-      text: row.text,
-      answer: { replyTo: row.replyTo, askerId: row.askerId, tier: row.tier, card: row.card ?? false },
+      await this.insert({
+        chatId: row.chatId,
+        threadId: row.threadId,
+        messageId: row.messageId,
+        senderId: null,
+        senderName: BOT_NAME,
+        chatTitle: row.chatTitle,
+        date: this.options.clock(),
+        text: row.text,
+        answer: { replyTo: row.replyTo, askerId: row.askerId, tier: row.tier, card: row.card ?? false },
+      });
     });
   }
 
   /**
-   * Updates the stored text after an edit; never stores a message that is not
-   * stored, and never changes one of a chat that may not be stored now (a
-   * private chat of someone without a tier). Never throws.
+   * Updates the stored text after an edit, once every earlier write of the
+   * message is done; an edit to empty text (a removed caption) is stored as
+   * ''. Never stores a message that is not stored, and never changes one of a
+   * chat that may not be stored now (a private chat of someone without a
+   * tier). Never throws.
    */
-  async recordEdit(chatId: number, messageId: number, text: string): Promise<void> {
-    try {
-      if (text.trim() === '' || !(await this.policy.storable(chatId))) return;
-      await this.options.store.editChatMessage(chatId, messageId, text);
-    } catch (error) {
-      logError(this.options.logger, error, 'memory_record_failed');
-    }
+  recordEdit(chatId: number, messageId: number, text: string): Promise<void> {
+    return this.inOrder(chatId, messageId, async () => {
+      if (!(await this.policy.storable(chatId))) return;
+      await this.options.store.editChatMessage(chatId, messageId, text.trim() === '' ? '' : text);
+    });
   }
 
   /**
@@ -239,15 +261,17 @@ export class ChatMemory {
    * RECALL_LIMIT, newest first, none older than MEMORY_DAYS. The bot's rows
    * answering the exec tier are left out unless the request and the live
    * tier are both exec. Every term must match; when that finds nothing, any
-   * term may.
+   * term may. A query without a usable term finds nothing, and a message
+   * whose text was edited away is never recalled.
    */
   async recall(asker: MemoryAsker, askedIn: number, query: RecallQuery): Promise<RecalledMessage[]> {
+    const terms = [...new Set(tokenize(query.query))].slice(0, MAX_TERMS);
+    if (terms.length === 0) return [];
     const { chats, execRows } = await this.policy.scope(asker, askedIn, { fresh: false });
     if (chats.length === 0) return [];
     const floor = new Date(this.options.clock().getTime() - MEMORY_MS);
     const since = query.from !== undefined && query.from > floor ? query.from : floor;
     if (query.to !== undefined && query.to < since) return [];
-    const terms = [...new Set(tokenize(query.query))].slice(0, MAX_TERMS);
     const base = {
       chatIds: chats,
       terms,
@@ -260,7 +284,7 @@ export class ChatMemory {
     if (rows.length === 0 && terms.length > 1) rows = await this.options.store.searchChatMessages({ ...base, match: 'any' });
     const allowed = new Set(chats);
     return rows
-      .filter((row) => allowed.has(row.chatId) && row.date >= floor)
+      .filter((row) => allowed.has(row.chatId) && row.date >= floor && row.text.trim() !== '')
       .slice(0, RECALL_LIMIT)
       .map((row) => ({
         ref: `${row.chatId}:${row.messageId}`,

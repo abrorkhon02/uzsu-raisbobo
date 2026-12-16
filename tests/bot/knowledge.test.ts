@@ -128,14 +128,14 @@ describe('the tool list', () => {
     expect(JSON.stringify(request.system)).toContain(NOTION_PROMPT);
   });
 
-  it('leaves the knowledge tools out when Notion is not configured', async () => {
+  it('offers only the saved-fact search_knowledge when Notion is not configured', async () => {
     const plain = await createHarness();
     plain.model.repeat(text('ok'));
 
     await plain.send(privateText(TG.amina, 'hello'));
 
     const names = ((plain.model.requests[0]!.tools ?? []) as Anthropic.Tool[]).map((entry) => entry.name);
-    expect(names).not.toContain('search_knowledge');
+    expect(names.filter((name) => name === 'search_knowledge')).toHaveLength(1);
     expect(names).not.toContain('get_knowledge_page');
     expect(JSON.stringify(plain.model.requests[0]!.system)).not.toContain(NOTION_PROMPT);
   });

@@ -85,7 +85,7 @@ describe('member tool boundary (invariant 2)', () => {
     expect(h.tg.textsTo(TG.member.id)).toEqual(['Done.']);
   });
 
-  it('sends the default model, max_tokens 400 and only the two member memory tools while Notion is off', async () => {
+  it('sends the default model, max_tokens 400, the saved-fact search and the two member memory tools while Notion is off', async () => {
     const h = await memberHarness();
     h.model.script(text('Short answer.'));
 
@@ -93,7 +93,7 @@ describe('member tool boundary (invariant 2)', () => {
 
     const request = h.model.requests[0]!;
     expect(request.max_tokens).toBe(400);
-    expect(((request.tools ?? []) as { name: string }[]).map((entry) => entry.name)).toEqual(['search_chat_memory', 'forget_message']);
+    expect(((request.tools ?? []) as { name: string }[]).map((entry) => entry.name)).toEqual(['search_knowledge', 'search_chat_memory', 'forget_message']);
     expect(request.model).not.toBe('');
     const exec = await memberHarness();
     exec.model.script(text('Full answer.'));

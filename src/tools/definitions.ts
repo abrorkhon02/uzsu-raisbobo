@@ -46,11 +46,23 @@ const isoDate = z
   .trim()
   .refine(isIsoDate, 'date must be a real calendar date written YYYY-MM-DD');
 
-/** A stored chat message as search_chat_memory names it: `<chatId>:<messageId>`. */
+/** The largest Telegram message id: a signed 32-bit integer. */
+const MAX_MESSAGE_ID = 2_147_483_647;
+
+/**
+ * A stored chat message as search_chat_memory names it: `<chatId>:<messageId>`,
+ * with a safe-integer chat id that is not 0 and a message id from 1 to MAX_MESSAGE_ID.
+ */
 const messageRef = z
   .string({ error: 'ref must be a string' })
   .trim()
-  .regex(/^-?\d{1,16}:\d{1,10}$/, 'ref must look like -100123:45, as search_chat_memory returns it');
+  .regex(/^-?\d{1,16}:\d{1,10}$/, 'ref must look like -100123:45, as search_chat_memory returns it')
+  .refine((ref) => {
+    const at = ref.lastIndexOf(':');
+    const chatId = Number(ref.slice(0, at));
+    const messageId = Number(ref.slice(at + 1));
+    return Number.isSafeInteger(chatId) && chatId !== 0 && messageId >= 1 && messageId <= MAX_MESSAGE_ID;
+  }, 'ref must name a real chat and message, as search_chat_memory returns it');
 
 const personName = z.string({ error: 'person must be a string' }).trim().min(1, 'person must not be empty').max(64, 'person is too long');
 
@@ -184,10 +196,14 @@ export const MEMORY_TOOL_NAMES: ReadonlySet<string> = new Set<ToolName>(['search
  */
 export const MEMBER_TOOLS: ReadonlySet<string> = new Set<ToolName>(['search_knowledge', 'get_knowledge_page', 'search_chat_memory', 'forget_message']);
 
-/** The tools offered to a member: the knowledge tools when Notion is configured, then the member memory tools. */
+/**
+ * The tools offered to a member: the knowledge tools when Notion is
+ * configured, otherwise search_knowledge over the saved facts alone, then the
+ * member memory tools.
+ */
 export function memberToolList(knowledge: boolean): Anthropic.Tool[] {
   const memory = MEMORY_TOOLS.filter((tool) => MEMBER_TOOLS.has(tool.name));
-  return knowledge ? [...KNOWLEDGE_TOOLS.filter((tool) => MEMBER_TOOLS.has(tool.name)), ...memory] : memory;
+  return [...knowledgeTools(knowledge).filter((tool) => MEMBER_TOOLS.has(tool.name)), ...memory];
 }
 
 const identifierProperty = {
@@ -351,6 +367,13 @@ export const KNOWLEDGE_TOOLS: Anthropic.Tool[] = [
   },
 ];
 
+/** search_knowledge without Notion: the same input, searching only the facts saved from chats. */
+const SAVED_FACTS_SEARCH_TOOL: Anthropic.Tool = {
+  ...KNOWLEDGE_TOOLS[0]!,
+  description:
+    'Search the UzSU facts saved from chats for how UzSU works, who handles what, and decisions taken. Returns matching saved facts with their source and date. Call this before answering a question about UzSU.',
+};
+
 const refProperty = {
   type: 'string',
   description: 'The ref of a message returned by search_chat_memory, such as -100123:45. Leave out for the message the person replied to.',
@@ -451,14 +474,19 @@ export function mailTools(labels: readonly string[]): Anthropic.Tool[] {
   ];
 }
 
+/** The knowledge tools: both Notion reads when Notion is configured, otherwise search_knowledge over the saved facts alone. */
+function knowledgeTools(notion: boolean): Anthropic.Tool[] {
+  return notion ? KNOWLEDGE_TOOLS : [SAVED_FACTS_SEARCH_TOOL];
+}
+
 /**
- * The tools offered in one configuration: the base list, with the knowledge
- * tools only when Notion is configured, then the memory tools, and the mail tools only for the
- * mailbox labels the asker may read in this chat. The same configuration
- * always gets the same list, in the same order, so the tool block stays
- * cacheable.
+ * The tools offered in one configuration: the base list, the knowledge tools
+ * (search_knowledge over the saved facts alone without Notion), then the
+ * memory tools, and the mail tools only for the mailbox labels the asker may
+ * read in this chat. The same configuration always gets the same list, in the
+ * same order, so the tool block stays cacheable.
  */
 export function toolList(knowledge: boolean, mail: readonly string[] = []): Anthropic.Tool[] {
-  const base = knowledge ? [...TOOLS, ...KNOWLEDGE_TOOLS, ...MEMORY_TOOLS] : [...TOOLS, ...MEMORY_TOOLS];
+  const base = [...TOOLS, ...knowledgeTools(knowledge), ...MEMORY_TOOLS];
   return mail.length === 0 ? base : [...base, ...mailTools(mail)];
 }
