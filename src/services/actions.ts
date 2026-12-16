@@ -105,6 +105,9 @@ export interface ActionServiceOptions {
  * runs it once, "Cancel" drops it, and the minute sweep expires what nobody
  * answered. Every transition is a conditional update in the store.
  */
+/** Longest a card check waits for its source message's queued writes. */
+const SOURCE_WAIT_MS = 5000;
+
 export class ActionService {
   private readonly newId: () => string;
   /** Actions whose Linear call this process has started and not finished; recovery leaves them alone. */
@@ -306,7 +309,8 @@ export class ActionService {
     const asker = { id: row.telegramUserId, tier: 'exec' as const };
     try {
       const [sourceChat, sourceMessage] = payload.kind === 'forget_message' ? [payload.chatId, payload.messageId] : [payload.sourceChatId, payload.sourceMessageId];
-      await memory.settled(sourceChat, sourceMessage);
+      // Waits for the source's queued writes, but never long: a stalled edit must not hold the card.
+      await Promise.race([memory.settled(sourceChat, sourceMessage), new Promise((resolve) => setTimeout(resolve, SOURCE_WAIT_MS).unref?.())]);
       if (payload.kind === 'forget_message') {
         return (await memory.forgettable(asker, row.chatId, payload.chatId, payload.messageId, { fresh: true })) !== null;
       }
