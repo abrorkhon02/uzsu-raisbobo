@@ -324,6 +324,11 @@ exact fact text the exec confirms; the revision guard covers changes after the
 card is posted, not a source edited between recall and proposal. If the process
 stops after a save commits and before the card is edited, the fact is saved and
 the card keeps its buttons; a later press answers "already handled".
+A save whose exec checks passed at the press still runs if the asker is demoted
+during that same press, as long as the source is a plain message of their own
+private chat, which they can still read. The checks wait for the source's own
+insert to finish first, and a turn holds the conversation lock for its writes
+for at most five seconds.
 
 **Purge.** A daily job deletes every message older than 90 days, claimed once
 per Berlin day under the `memory-purge:<date>` job-run key and checked every

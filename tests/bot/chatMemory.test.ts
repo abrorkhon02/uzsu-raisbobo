@@ -1,6 +1,6 @@
 import { afterAll, describe, expect, it } from 'vitest';
 import type { AccessRegister } from '../../src/accessRegister';
-import { CANCEL_BUTTON, cardStatus, DO_IT_BUTTON, forgetStatus, SAVE_FOR_EXECS_BUTTON, SAVE_FOR_MEMBERS_BUTTON, SAVE_QUESTION, saveStatus } from '../../src/copy';
+import { CANCEL_BUTTON, cardStatus, DO_IT_BUTTON, forgetStatus, SAVE_FOR_EXECS_BUTTON, SAVE_FOR_MEMBERS_BUTTON, SAVE_QUESTION, saveStatus, toast } from '../../src/copy';
 import { KnowledgeIndex } from '../../src/knowledge/index';
 import { MEMORY_DAYS, MEMORY_MS } from '../../src/memory/chatMemory';
 import type { ChatMessageRecord, SavedFact } from '../../src/store/types';
@@ -676,7 +676,7 @@ describe('forget_message by ref for an exec (invariant 4)', () => {
 
     expect(await stored(h, GROUP_ID, 501)).toBe(true);
     expect((await h.rawStore.getPending(id))?.state).toBe('pending');
-    expect(h.tg.message(TG.amina.id, card.messageId).text).not.toContain(forgetStatus.done);
+    expect(h.tg.message(TG.amina.id, card.messageId).text).not.toContain(forgetStatus.done);    expect(h.tg.toasts.at(-1)).toBe(toast.stale);
   });
 
   it('refuses a ref to another chat than the group asked in, and posts no card', async () => {

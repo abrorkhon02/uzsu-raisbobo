@@ -242,6 +242,22 @@ describe('the writes of one message run in order', () => {
     expect([...store.chatMessages.values()].map((r) => r.text)).toEqual(['second wording']);
   });
 
+  it('lets a check wait until a slow insert of the message is done', async () => {
+    const { store, memory } = setup();
+    const m = message(EXEC_GROUP, BEK, 'the source');
+    const insert = store.recordChatMessage.bind(store);
+    store.recordChatMessage = async (row) => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      return insert(row);
+    };
+
+    void memory.record(m);
+    await memory.settled(EXEC_GROUP, m.messageId);
+
+    expect(await store.getChatMessage(EXEC_GROUP, m.messageId)).not.toBeNull();
+    await expect(memory.settled(EXEC_GROUP, 999)).resolves.toBeUndefined();
+  });
+
   it('keeps running the later writes of a message after an earlier one failed', async () => {
     const { store, memory } = setup();
     const m = message(EXEC_GROUP, BEK, 'first wording');

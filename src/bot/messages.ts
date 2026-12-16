@@ -192,12 +192,21 @@ interface Turn {
   stored: Promise<void>[];
 }
 
-/** Runs a turn, then waits until its question and everything it sent are stored, still inside the conversation lock. */
+/** Longest a turn holds the conversation lock waiting for its writes; a stalled store must not block the next message. */
+export const STORED_WAIT_MS = 5000;
+
+/** Runs a turn, then waits until its question and everything it sent are stored (at most STORED_WAIT_MS), still inside the conversation lock. */
 async function withStoredAnswers(turn: Turn, work: () => Promise<void>): Promise<void> {
   try {
     await work();
   } finally {
-    await Promise.all(turn.stored);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const cap = new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, STORED_WAIT_MS);
+      timer.unref?.();
+    });
+    await Promise.race([Promise.all(turn.stored), cap]);
+    clearTimeout(timer);
   }
 }
 

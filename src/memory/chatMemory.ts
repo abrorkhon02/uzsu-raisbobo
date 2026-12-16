@@ -155,6 +155,11 @@ export class ChatMemory {
     return tail;
   }
 
+  /** Settles when every write queued so far for this message is done, so a check never reads ahead of its insert. Never rejects. */
+  settled(chatId: number, messageId: number): Promise<void> {
+    return this.writes.get(`${chatId}:${messageId}`) ?? Promise.resolve();
+  }
+
   /** Stores a received message or a sent answer. Never throws: a failure is logged and the answer goes on. */
   record(message: ChatMessageRecord): Promise<void> {
     return this.inOrder(message.chatId, message.messageId, () => this.insert(message));

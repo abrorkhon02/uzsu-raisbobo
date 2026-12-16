@@ -305,6 +305,8 @@ export class ActionService {
     if (!memory) return false;
     const asker = { id: row.telegramUserId, tier: 'exec' as const };
     try {
+      const [sourceChat, sourceMessage] = payload.kind === 'forget_message' ? [payload.chatId, payload.messageId] : [payload.sourceChatId, payload.sourceMessageId];
+      await memory.settled(sourceChat, sourceMessage);
       if (payload.kind === 'forget_message') {
         return (await memory.forgettable(asker, row.chatId, payload.chatId, payload.messageId, { fresh: true })) !== null;
       }
