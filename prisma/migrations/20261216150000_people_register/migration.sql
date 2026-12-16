@@ -18,10 +18,17 @@ CREATE TABLE "register_people" (
 
     CONSTRAINT "register_people_pkey" PRIMARY KEY ("id"),
     CONSTRAINT "register_people_country_check" CHECK ("country" IN ('DE', 'UK', 'Global')),
-    CONSTRAINT "register_people_source_check" CHECK ("source" IN ('people', 'linear', 'card'))
+    CONSTRAINT "register_people_source_check" CHECK ("source" IN ('people', 'linear', 'card')),
+    -- Only the email column may hold an @, and a stored username has one fixed shape.
+    CONSTRAINT "register_people_name_no_at" CHECK (position('@' in "name") = 0),
+    CONSTRAINT "register_people_team_no_at" CHECK (position('@' in "team") = 0),
+    CONSTRAINT "register_people_role_no_at" CHECK (position('@' in "role") = 0),
+    CONSTRAINT "register_people_username_shape" CHECK ("telegram_username" ~ '^[a-z0-9_]{4,32}$')
 );
 
 CREATE UNIQUE INDEX "register_people_telegram_id_key" ON "register_people"("telegram_id");
 CREATE UNIQUE INDEX "register_people_telegram_username_key" ON "register_people"("telegram_username");
 CREATE UNIQUE INDEX "register_people_email_key" ON "register_people"("email");
 CREATE UNIQUE INDEX "register_people_linear_id_key" ON "register_people"("linear_id");
+-- One person per name, ignoring case and surrounding spaces.
+CREATE UNIQUE INDEX "register_people_name_key" ON "register_people"(lower(btrim("name")));

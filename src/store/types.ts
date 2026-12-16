@@ -341,10 +341,14 @@ export interface RegisterChange {
   now: Date;
 }
 
+/** The values a fill may set on an entry; `expectEmail` guards an identity attach against a concurrent email edit. */
+export type RegisterFill = Partial<RegisterFields> & { telegramId?: number; linearId?: string; expectEmail?: string };
+
 /**
  * done: applied and the card's action ended done in the same transaction. not_running: the action was no longer
- * running, nothing changed. conflict: the email or username belongs to another entry. missing: the entry is gone. A name holding an @ is also a conflict.
- * stale: a field no longer holds the value the card showed, or an added name now exists. Nothing changed for the last three.
+ * running, nothing changed. conflict: the email, username or name belongs to another entry, or a value breaks the
+ * register rules. missing: the entry is gone. stale: a field no longer holds the value the card showed.
+ * Nothing changed for the last three.
  */
 export type RegisterChangeOutcome = 'done' | 'not_running' | 'conflict' | 'missing' | 'stale';
 
@@ -528,19 +532,21 @@ export interface Store extends ReminderStore {
    */
   matchRegisterPeople(key: string, options?: { email?: boolean }): Promise<RegisterPerson[]>;
   /**
-   * Inserts an entry, serialized with every other register write; null when its email, Telegram id, username or
-   * Linear id already belongs to another entry or its name holds an @.
+   * Inserts an entry under the register lock; null when its email, Telegram id, username, Linear id or name
+   * (ignoring case and surrounding spaces) already belongs to another entry, or a field breaks the register rules
+   * (an @ outside the email, a malformed username).
    */
   insertRegisterPerson(person: NewRegisterPerson): Promise<RegisterPerson | null>;
   /**
    * Fills the fields of an entry that are empty and leaves every other field as it is; a value that would clash
-   * with another entry is skipped. Returns whether anything was written.
+   * with another entry is skipped. Runs under the register lock. When `expectEmail` is given the fill applies
+   * only while the entry still holds that email (the one it was matched on). Returns whether anything was written.
    */
-  fillRegisterPerson(id: string, fill: Partial<RegisterFields> & { telegramId?: number; linearId?: string }, now: Date): Promise<boolean>;
+  fillRegisterPerson(id: string, fill: RegisterFill, now: Date): Promise<boolean>;
   /**
    * Applies a confirmed card in one transaction with the action's running -> done, under a lock on the entry (a
-   * change) or on the register (an add). A change applies only while every before-value still holds; an add only
-   * while no entry holds the same name.
+   * change) after the register lock. A change applies only while every before-value still holds; a name already
+   * held by another entry, and any clash, is 'conflict'.
    */
   applyRegisterChange(change: RegisterChange): Promise<RegisterChangeOutcome>;
 }

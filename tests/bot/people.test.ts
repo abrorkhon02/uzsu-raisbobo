@@ -200,7 +200,7 @@ describe('update_person card', () => {
     await h.press(TG.amina, card, '✅ Do it');
 
     expect((await register_(h)).map((r) => r.name)).toEqual(['Other']);
-    expect(h.tg.cardsIn(TG.amina.id).at(-1)!.text).toContain('Not saved: that email or Telegram username already belongs to someone else.');
+    expect(h.tg.cardsIn(TG.amina.id).at(-1)!.text).toContain('Not saved: that name, email or Telegram username already belongs to someone else.');
   });
 
   it('refuses at proposal time an email that already belongs to another person', async () => {
@@ -230,13 +230,13 @@ describe('update_person card', () => {
   it('refuses an add whose exact name exists, an ambiguous name and an unknown person', async () => {
     const h = await createHarness();
     await addCard(h, { name: 'Malika Yusupova' });
-    await addCard(h, { name: 'Malika', username: 'malika_two' });
-    await addCard(h, { name: 'Malika', username: 'malika_three' });
+    await addCard(h, { name: 'Nodira', username: 'zuhra_x' });
+    await addCard(h, { name: 'zuhra_x' });
 
     expect(JSON.parse((await ask(h, 'update_person', { name: 'malika yusupova', team: 'X' })).content as string)).toEqual({
       error: 'malika yusupova is already in the register. Name the person to change that entry.',
     });
-    expect(errorOf(await ask(h, 'update_person', { person: 'Malika', team: 'X' }))).toContain('More than one entry matches "Malika"');
+    expect(errorOf(await ask(h, 'update_person', { person: 'zuhra_x', team: 'X' }))).toContain('More than one entry matches "zuhra_x"');
     expect(errorOf(await ask(h, 'update_person', { person: 'Nobody', team: 'X' }))).toContain('No one in the register matches "Nobody"');
     expect(h.tg.cardsIn(TG.amina.id)).toEqual([]);
   });
@@ -329,7 +329,7 @@ describe('register fix round: seeding and Linear identity', () => {
 });
 
 /** Writes a row behind the store's guards, as an older or hand-edited entry would be. */
-async function forceRow(h: Harness, id: string, data: { name?: string; team?: string }) {
+async function forceRow(h: Harness, id: string, data: { name?: string; team?: string; email?: string }) {
   if (usingPrisma()) {
     await testPrisma().registerPerson.update({ where: { id }, data });
     return;
@@ -351,25 +351,29 @@ describe('register fix round: names, groups and locks', () => {
     expect(h.tg.cardsIn(TG.amina.id)).toEqual([]);
   });
 
-  it('never shows an email-like string in a group, even for a name seeded oddly', async () => {
+  it('refuses an email-like team, role or name before building a card, in a group and in private', async () => {
     const h = await createHarness();
-    const odd = await h.rawStore.insertRegisterPerson({ name: 'ok', team: 'InfoCom', source: 'card', now: NOW });
-    await forceRow(h, odd!.id, { name: 'leak@uzsu.example', team: 'InfoCom via leak2@uzsu.example' });
+    await addCard(h, { name: 'Ok Name', team: 'x' });
 
-    const found = await ask(h, 'find_people', { team: 'InfoCom' }, true);
-    expect(found.content as string).not.toMatch(/[^\s"]+@[^\s"]+\.[^\s"]+/);
-
+    for (const group of [false, true]) {
+      for (const input of [{ team: 'leak2@uzsu.example' }, { role: 'see a@b.example' }, { name: 'a@b.example' }]) {
+        const result = await ask(h, 'update_person', { person: 'Ok Name', ...input }, group);
+        expect(result.is_error).toBe(true);
+      }
+    }
+    expect(h.tg.cardsIn(TG.amina.id)).toEqual([]);
+    expect(h.tg.cardsIn(GROUP_ID)).toEqual([]);
   });
 
-  it('cards in a group hide an email-like name and team', async () => {
+  it('shows names, teams and roles as stored in a group, since only the email column holds an @', async () => {
     const h = await createHarness();
-    const row = (await addCard(h, { name: 'Ok Name', team: 'x' }))!;
-    await forceRow(h, row.id, { team: 'leak2@uzsu.example' });
+    await addCard(h, { name: 'Ok Name', team: 'InfoCom', email: 'ok@example.com' });
 
-    await ask(h, 'update_person', { person: 'Ok Name', team: 'Board' }, true);
+    const found = await ask(h, 'find_people', { team: 'InfoCom' }, true);
 
-    const card = h.tg.cardsIn(GROUP_ID).at(-1)!;
-    expect(card.text).toBe('Change in the people register\n\nOk Name\nTeam: [hidden] → Board');
+    expect(JSON.parse(found.content as string)).toEqual({
+      people: [{ name: 'Ok Name', telegram_username: null, country: null, team: 'InfoCom', role: null, email: 'private chat only' }],
+    });
   });
 
   it('refuses an email selector in a group without echoing it', async () => {
@@ -405,7 +409,7 @@ describe('register fix round: names, groups and locks', () => {
     await h.press(TG.amina, card, '✅ Do it');
 
     expect((await register_(h)).map((r) => [r.name, r.team])).toEqual([[' malika ', null]]);
-    expect(h.tg.cardsIn(TG.amina.id).at(-1)!.text).toContain('Not saved: the entry changed after this card was posted.');
+    expect(h.tg.cardsIn(TG.amina.id).at(-1)!.text).toContain('Not saved: that name, email or Telegram username already belongs to someone else.');
   });
 
   it('refuses "@" and "@ab" as Telegram usernames before building a card', async () => {
@@ -413,11 +417,76 @@ describe('register fix round: names, groups and locks', () => {
     for (const bad of ['@', '@ab']) {
       const result = await ask(h, 'update_person', { name: 'Malika', telegram_username: bad });
       expect(result.is_error).toBe(true);
-      expect(errorOf(result)).toBe('That is not a Telegram username: 4 to 32 letters, digits or underscores, with an optional leading @.');
+      expect(errorOf(result)).toBe('invalid input: telegram_username must be 4 to 32 letters, digits or underscores, with an optional leading @');
     }
     expect(h.tg.cardsIn(TG.amina.id)).toEqual([]);
     const good = await ask(h, 'update_person', { name: 'Malika', telegram_username: '@malika_y' });
     expect(JSON.parse(good.content as string)).toEqual({ status: 'awaiting_confirmation' });
+  });
+});
+
+describe('register invariants: one name, one identity', () => {
+  const syncOptions = (h: Harness) => ({ store: h.rawStore, linear: h.linear, clock: () => NOW, logger: h.logger });
+
+  it('seeds no second row for a name a card already added', async () => {
+    const h = await createHarness();
+    await addCard(h, { name: ' amina ' });
+
+    const added = await seedRegisterFromPeople(h.rawStore, PEOPLE, NOW, h.logger);
+
+    expect(added).toBe(2);
+    expect((await register_(h)).map((r) => r.name.trim().toLowerCase()).sort()).toEqual(['amina', 'bek', 'dilnoza']);
+    expect(h.logs.join('\n')).not.toContain('amina@uzsu.example');
+  });
+
+  it('skips a Linear user whose name already belongs to another entry, counting only', async () => {
+    const h = await createHarness();
+    await addCard(h, { name: 'Dana Good', email: 'other@uzsu.example' });
+    h.linear.users.length = 0;
+    h.linear.users.push({ id: 'u-9', name: 'dana good', email: 'dana@uzsu.example' });
+
+    await syncRegisterFromLinear(syncOptions(h));
+
+    expect((await register_(h)).map((r) => [r.name, r.email, r.linearId])).toEqual([['Dana Good', 'other@uzsu.example', null]]);
+  });
+
+  it('fails a card that renames a person onto an existing name as a conflict and changes nothing', async () => {
+    const h = await createHarness();
+    await addCard(h, { name: 'Malika' });
+    await addCard(h, { name: 'Nodira' });
+    await ask(h, 'update_person', { person: 'Nodira', name: ' MALIKA ' });
+    const card = h.tg.cardsIn(TG.amina.id).at(-1)!;
+
+    await h.press(TG.amina, card, '✅ Do it');
+
+    expect((await register_(h)).map((r) => r.name)).toEqual(['Malika', 'Nodira']);
+    expect(h.tg.cardsIn(TG.amina.id).at(-1)!.text).toContain('Not saved: that name, email or Telegram username already belongs to someone else.');
+  });
+
+  it('does not attach a Linear id when the email changed between the match and the fill', async () => {
+    const h = await createHarness();
+    const dana = (await addCard(h, { name: 'Dana Card', email: 'dana@uzsu.example' }))!;
+    h.linear.users.length = 0;
+    h.linear.users.push({ id: 'u-9', name: 'Dana Good', email: 'dana@uzsu.example' });
+    const find = h.rawStore.findRegisterPersonByContact.bind(h.rawStore);
+    h.rawStore.findRegisterPersonByContact = async (contact) => {
+      const found = await find(contact);
+      if (contact.email !== undefined && found) await forceRow(h, dana.id, { email: 'dana.new@example.com' });
+      return found;
+    };
+
+    await syncRegisterFromLinear(syncOptions(h));
+
+    expect((await register_(h)).map((r) => [r.email, r.linearId])).toEqual([['dana.new@example.com', null]]);
+  });
+
+  it('attaches nothing through a fill whose expected email is stale', async () => {
+    const h = await createHarness();
+    const dana = (await addCard(h, { name: 'Dana Card', email: 'dana.new@example.com' }))!;
+
+    expect(await h.rawStore.fillRegisterPerson(dana.id, { linearId: 'u-9', expectEmail: 'dana@uzsu.example' }, NOW)).toBe(false);
+    expect((await register_(h))[0]!.linearId).toBeNull();
+    expect(await h.rawStore.fillRegisterPerson(dana.id, { linearId: 'u-9', expectEmail: 'Dana.New@example.com' }, NOW)).toBe(true);
   });
 });
 

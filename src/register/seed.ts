@@ -38,7 +38,12 @@ export async function seedRegisterFromPeople(store: Store, people: People, now: 
         }
         await store.fillRegisterPerson(
           existing.id,
-          { telegramId: person.telegramId, email: person.linearEmail, ...(person.telegramUsername === undefined ? {} : { telegramUsername: person.telegramUsername }) },
+          {
+            telegramId: person.telegramId,
+            email: person.linearEmail,
+            ...(person.telegramUsername === undefined ? {} : { telegramUsername: person.telegramUsername }),
+            ...(existing.telegramId === null ? { expectEmail: person.linearEmail } : {}),
+          },
           now,
         );
         continue;
@@ -50,7 +55,10 @@ export async function seedRegisterFromPeople(store: Store, people: People, now: 
         source: 'people',
         now,
       });
-      if (inserted === null) continue;
+      if (inserted === null) {
+        clashed += 1;
+        continue;
+      }
       added += 1;
       if (person.telegramUsername !== undefined) await store.fillRegisterPerson(inserted.id, { telegramUsername: normalizeUsername(person.telegramUsername) }, now);
     } catch (error) {
@@ -73,7 +81,8 @@ export interface LinearRosterOptions {
  * Inserts the active Linear users the register does not hold, once per Berlin
  * day (a failed run of the day is retried by the next tick). A user matches by
  * Linear id first, then by email; an email match only gains its Linear id. A user
- * whose name is blank or holds an @ is skipped, never named by their email.
+ * whose name is blank or holds an @ is skipped, never named by their email, and so is one whose name already
+ * belongs to another entry (counted, never logged). The Linear id attaches only while the entry still holds the email it matched on.
  * Other fields of existing entries are never touched. A Linear failure logs one error event and leaves
  * the register as it was. Returns true when a run happened.
  */
@@ -105,10 +114,11 @@ export async function syncRegisterFromLinear(options: LinearRosterOptions): Prom
         if (await store.findRegisterPersonByContact({ linearId: user.id })) continue;
         const byEmail = await store.findRegisterPersonByContact({ email });
         if (byEmail) {
-          if (byEmail.linearId === null) await store.fillRegisterPerson(byEmail.id, { linearId: user.id }, now);
+          if (byEmail.linearId === null) await store.fillRegisterPerson(byEmail.id, { linearId: user.id, expectEmail: email }, now);
           continue;
         }
         if (await store.insertRegisterPerson({ name: name.slice(0, MAX_NAME), email, linearId: user.id, source: 'linear', now })) added += 1;
+        else clashed += 1;
       } catch (error) {
         if (!isUniqueViolation(error)) throw error;
         clashed += 1;

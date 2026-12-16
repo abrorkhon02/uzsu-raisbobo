@@ -10,9 +10,9 @@ import type { Mailbox } from '../mail/config';
 import type { MailClient } from '../mail/types';
 import { MEMORY_DAYS, MEMORY_MS, type ChatMemory, type RecalledMessage } from '../memory/chatMemory';
 import type { MemoryAsker } from '../memory/memoryAccess';
-import { TELEGRAM_USERNAME_PATTERN, type People, type Person } from '../people';
+import type { People, Person } from '../people';
 import type { ActionService, Placement } from '../services/actions';
-import { hideEmails, isValidName, normalizeField, normalizeUsername, REGISTER_FIELDS, type RegisterField } from '../register/fields';
+import { fieldProblem, normalizeField, normalizeUsername, REGISTER_FIELDS, type RegisterField } from '../register/fields';
 import type { RegisterPerson, Store } from '../store/types';
 import { truncate } from '../text';
 import { commentBody, factSource, type ActionPayload } from './actions';
@@ -454,11 +454,11 @@ export class ToolRunner {
     const privateChat = context.chat.type === 'private';
     return {
       people: found.map((person) => ({
-        name: hideEmails(person.name),
+        name: person.name,
         telegram_username: person.telegramUsername === null ? null : `@${person.telegramUsername}`,
         country: person.country,
-        team: person.team === null ? null : hideEmails(person.team),
-        role: person.role === null ? null : hideEmails(person.role),
+        team: person.team,
+        role: person.role,
         email: person.email === null ? null : privateChat ? person.email : 'private chat only',
       })),
     };
@@ -479,20 +479,21 @@ export class ToolRunner {
       ...(input.role === undefined ? {} : { role: input.role }),
     };
     const group = context.chat.type !== 'private';
-    if (input.name !== undefined && !isValidName(input.name)) return fail('A name cannot contain an @. Give the person\'s name, not an email.');
-    if (input.telegram_username !== undefined && !TELEGRAM_USERNAME_PATTERN.test(input.telegram_username.trim())) {
-      return fail('That is not a Telegram username: 4 to 32 letters, digits or underscores, with an optional leading @.');
+    for (const field of REGISTER_FIELDS) {
+      const value = wanted[field];
+      const problem = value === undefined ? null : fieldProblem(field, normalizeField(field, value));
+      if (problem !== null) return fail(problem);
     }
     let current: RegisterPerson | null = null;
     if (input.person === undefined) {
       if (input.name === undefined) return fail('A new person needs a name.');
       const sameName = (await store.matchRegisterPeople(input.name, { email: false })).some((entry) => entry.name.toLowerCase() === input.name?.trim().toLowerCase());
-      if (sameName) return fail(`${hideEmails(input.name)} is already in the register. Name the person to change that entry.`);
+      if (sameName) return fail(`${input.name} is already in the register. Name the person to change that entry.`);
     } else {
       const shownSelector = group ? 'that person' : `"${input.person}"`;
       const matches = await store.matchRegisterPeople(input.person, { email: !group });
       if (matches.length === 0) return fail(`No one in the register matches ${shownSelector}. Leave person out to add a new entry.`);
-      if (matches.length > 1) return fail(`More than one entry matches ${shownSelector}: ${matches.map((m) => hideEmails(m.name)).join(', ')}. Use a Telegram username${group ? '' : ' or email'}.`);
+      if (matches.length > 1) return fail(`More than one entry matches ${shownSelector}: ${matches.map((m) => m.name).join(', ')}. Use a Telegram username${group ? '' : ' or email'}.`);
       current = matches[0] ?? null;
     }
     const changes: { field: RegisterField; before: string | null; after: string | null }[] = [];
@@ -510,7 +511,7 @@ export class ToolRunner {
     for (const [key, label] of [[email, 'email'], [username === null ? null : normalizeUsername(username), 'Telegram username']] as const) {
       if (key === null) continue;
       const owners = (await store.matchRegisterPeople(key)).filter((entry) => entry.id !== current?.id && (label === 'email' ? entry.email === key : entry.telegramUsername === key));
-      if (owners.length > 0) return fail(`That ${label} already belongs to ${hideEmails(owners[0]?.name ?? 'someone else')}. Nothing was proposed.`);
+      if (owners.length > 0) return fail(`That ${label} already belongs to ${owners[0]?.name ?? 'someone else'}. Nothing was proposed.`);
     }
     return this.post(
       {

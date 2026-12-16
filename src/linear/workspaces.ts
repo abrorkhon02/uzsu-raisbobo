@@ -173,9 +173,11 @@ export class WorkspaceLinearClient implements LinearClient {
   async listUsers(): Promise<LinearUser[]> {
     // A failure in one workspace rejects the whole call, so a partial list is never taken for a complete one.
     const lists = await Promise.all(this.workspaces.map(async (workspace) => (await workspace.client.listUsers()).map((user) => ({ label: workspace.label, user }))));
-    // The id is the Linear user id of the first workspace (labels are sorted), prefixed by its label: it survives an email change.
+    // One stable id per person: the user id of the first workspace by label that has the email, prefixed by its label.
+    // The order is fixed here, never by which workspace answered first, so the id survives an email change.
+    const ordered = lists.flat().sort((a, b) => (a.label < b.label ? -1 : a.label > b.label ? 1 : 0));
     const byEmail = new Map<string, LinearUser>();
-    for (const { label, user } of lists.flat()) {
+    for (const { label, user } of ordered) {
       const key = user.email.toLowerCase();
       if (!byEmail.has(key)) byEmail.set(key, { id: prefixId(label, user.id), name: user.name, email: user.email });
     }

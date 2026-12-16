@@ -14,16 +14,37 @@ export function normalizeUsername(username: string): string {
   return username.trim().replace(/^@/, '').toLowerCase();
 }
 
-/** A name never holds an @: an email must not pass for a display name. */
-export function isValidName(name: string): boolean {
-  return !name.includes('@');
+/** Only the email column may hold an @: a name, team or role never does. */
+export function hasNoAt(text: string): boolean {
+  return !text.includes('@');
 }
 
-const EMAIL_LIKE = /[^\s@<>]+@[^\s@<>]+/g;
+/** A name never holds an @: an email must not pass for a display name. */
+export function isValidName(name: string): boolean {
+  return hasNoAt(name);
+}
 
-/** The text with every email-like string replaced, for output that may reach a group. */
-export function hideEmails(text: string): string {
-  return text.replace(EMAIL_LIKE, '[hidden]');
+/** A stored Telegram username: lowercase letters, digits and underscores, 4 to 32 long. */
+export const STORED_USERNAME_PATTERN = /^[a-z0-9_]{4,32}$/;
+
+/** The plain reason a stored field value is refused, or null when the register may hold it. */
+export function fieldProblem(field: RegisterField, stored: string | null): string | null {
+  if (stored === null) return null;
+  if ((field === 'name' || field === 'team' || field === 'role') && !hasNoAt(stored)) {
+    return `A ${field} cannot contain an @. Only the email field holds one.`;
+  }
+  if (field === 'telegramUsername' && !STORED_USERNAME_PATTERN.test(stored)) {
+    return 'That is not a Telegram username: 4 to 32 letters, digits or underscores, with an optional leading @.';
+  }
+  return null;
+}
+
+/** Whether every given field value, in its stored form, may be held by the register. */
+export function fieldsAllowed(fields: Partial<RegisterFields>): boolean {
+  return REGISTER_FIELDS.every((field) => {
+    const value = fields[field];
+    return value === undefined || fieldProblem(field, normalizeField(field, value)) === null;
+  });
 }
 
 /** The stored form of one field value. */

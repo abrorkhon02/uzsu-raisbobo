@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { MemoryReminderStore } from './memoryReminderStore';
-import { isValidName, normalizeEmail, normalizeUsername } from '../../src/register/fields';
+import { fieldsAllowed, normalizeEmail, normalizeUsername } from '../../src/register/fields';
 import { tokenize } from '../../src/knowledge/index';
 import type { MailWatchState } from '../../src/mail/types';
 import type {
@@ -30,6 +30,7 @@ import type {
   NewSavedFact,
   PendingAction,
   RegisterChange,
+  RegisterFill,
   RegisterChangeOutcome,
   RegisterFields,
   RegisterPerson,
@@ -633,11 +634,12 @@ export class MemoryStore extends MemoryReminderStore implements Store {
   }
 
   /** The unique rules of the table: a Telegram id, username or email held by another entry. */
-  private registerClash(other: string | null, fields: { telegramId?: number | null; linearId?: string | null; telegramUsername?: string | null; email?: string | null }): boolean {
+  private registerClash(other: string | null, fields: { name?: string | null; telegramId?: number | null; linearId?: string | null; telegramUsername?: string | null; email?: string | null }): boolean {
     return [...this.register.values()].some(
       (p) =>
         p.id !== other &&
-        ((fields.telegramId != null && p.telegramId === fields.telegramId) ||
+        ((fields.name != null && p.name.trim().toLowerCase() === fields.name.trim().toLowerCase()) ||
+          (fields.telegramId != null && p.telegramId === fields.telegramId) ||
           (fields.linearId != null && p.linearId === fields.linearId) ||
           (fields.telegramUsername != null && p.telegramUsername === normalizeUsername(fields.telegramUsername)) ||
           (fields.email != null && p.email === normalizeEmail(fields.email))),
@@ -645,7 +647,7 @@ export class MemoryStore extends MemoryReminderStore implements Store {
   }
 
   insertRegisterPerson(person: NewRegisterPerson): Promise<RegisterPerson | null> {
-    if (!isValidName(person.name) || this.registerClash(null, person)) return Promise.resolve(null);
+    if (!fieldsAllowed({ name: person.name, telegramUsername: person.telegramUsername ?? null, team: person.team ?? null, role: person.role ?? null }) || this.registerClash(null, person)) return Promise.resolve(null);
     const row: RegisterPerson = {
       id: randomUUID(),
       name: person.name,
@@ -665,15 +667,17 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     return Promise.resolve({ ...row });
   }
 
-  fillRegisterPerson(id: string, fill: Partial<RegisterFields> & { telegramId?: number; linearId?: string }, now: Date): Promise<boolean> {
+  fillRegisterPerson(id: string, fill: RegisterFill, now: Date): Promise<boolean> {
     const row = this.register.get(id);
     if (!row) return Promise.resolve(false);
+    if (!fieldsAllowed({ name: fill.name, telegramUsername: fill.telegramUsername, team: fill.team, role: fill.role })) return Promise.resolve(false);
+    if (fill.expectEmail !== undefined && row.email !== normalizeEmail(fill.expectEmail)) return Promise.resolve(false);
     let changed = false;
     if (fill.telegramId !== undefined && row.telegramId === null && !this.registerClash(id, { telegramId: fill.telegramId })) {
       row.telegramId = fill.telegramId;
       changed = true;
     }
-    if (fill.name !== undefined && row.name.length === 0 && isValidName(fill.name)) {
+    if (fill.name !== undefined && row.name.length === 0 && !this.registerClash(id, { name: fill.name })) {
       row.name = fill.name;
       changed = true;
     }
@@ -712,11 +716,9 @@ export class MemoryStore extends MemoryReminderStore implements Store {
       Object.assign(action, { state: 'done', resolvedAt: change.now });
       return 'done';
     };
-    if (change.after.name !== undefined && !isValidName(change.after.name)) return Promise.resolve('conflict');
+    if (!fieldsAllowed(change.after)) return Promise.resolve('conflict');
     if (change.personId === null) {
       if (change.after.name === undefined) return Promise.resolve('missing');
-      const wanted = change.after.name.trim().toLowerCase();
-      if ([...this.register.values()].some((p) => p.name.trim().toLowerCase() === wanted)) return Promise.resolve('stale');
       if (this.registerClash(null, change.after)) return Promise.resolve('conflict');
       const row: RegisterPerson = {
         id: randomUUID(),

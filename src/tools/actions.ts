@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { cardStatus, commentPrefix, forgetStatus, personStatus, SAVE_QUESTION, saveStatus } from '../copy';
-import { hideEmails, REGISTER_FIELDS, type RegisterField } from '../register/fields';
+import { REGISTER_FIELDS, type RegisterField } from '../register/fields';
 import { berlinDateTime } from '../clock';
 import type { LinearClient } from '../linear/types';
 import { formatDayMonth } from '../reminders/dates';
@@ -162,7 +162,7 @@ const FIELD_LABELS: Record<RegisterField, string> = { name: 'Name', telegramUser
 function personValue(field: RegisterField, value: string | null): string {
   if (value === null) return '(empty)';
   if (field === 'telegramUsername') return `@${shown(value, 40)}`;
-  return field === 'email' ? shown(value, 120) : hideEmails(shown(value, 120));
+  return shown(value, 120);
 }
 
 function cardParts(payload: ActionPayload, today?: string): CardParts {
@@ -219,7 +219,7 @@ function cardParts(payload: ActionPayload, today?: string): CardParts {
       );
       return {
         header: payload.personId === null ? 'Add to the people register' : 'Change in the people register',
-        issue: escapeHtml(hideEmails(shown(payload.personName))),
+        issue: escapeHtml(shown(payload.personName)),
         detail: escapeHtml(lines.join('\n')),
         block: null,
       };

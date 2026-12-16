@@ -1,6 +1,7 @@
 import type Anthropic from '@anthropic-ai/sdk';
 import { z } from 'zod';
 import { isIsoDate } from '../clock';
+import { hasNoAt, STORED_USERNAME_PATTERN } from '../register/fields';
 import { REGISTER_COUNTRIES } from '../store/types';
 import { singleLine, textBlock } from '../text';
 
@@ -175,12 +176,14 @@ export const inputSchemas = {
   update_person: z
     .object({
       person: registerText('person', 254).optional(),
-      name: registerText('name', 64).refine((name) => !name.includes('@'), 'name must not contain an @').optional(),
-      telegram_username: registerText('telegram_username', 33).optional(),
+      name: registerText('name', 64).refine(hasNoAt, 'name must not contain an @').optional(),
+      telegram_username: registerText('telegram_username', 33)
+        .refine((value) => STORED_USERNAME_PATTERN.test(value.replace(/^@/, '').toLowerCase()), 'telegram_username must be 4 to 32 letters, digits or underscores, with an optional leading @')
+        .optional(),
       email: z.string({ error: 'email must be a string' }).trim().max(254, 'email must be at most 254 characters').regex(EMAIL_PATTERN, 'email must be an email address').optional(),
       country: registerCountry.optional(),
-      team: registerText('team', 64).optional(),
-      role: registerText('role', 64).optional(),
+      team: registerText('team', 64).refine(hasNoAt, 'team must not contain an @').optional(),
+      role: registerText('role', 64).refine(hasNoAt, 'role must not contain an @').optional(),
     })
     .refine((value) => value.name !== undefined || value.telegram_username !== undefined || value.email !== undefined || value.country !== undefined || value.team !== undefined || value.role !== undefined, {
       message: 'give at least one field to set: name, telegram_username, email, country, team or role',

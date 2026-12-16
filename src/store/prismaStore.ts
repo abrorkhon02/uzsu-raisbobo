@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { Prisma, type PrismaClient } from '@prisma/client';
 import type { MailWatchState } from '../mail/types';
 import { PrismaReminderStore } from '../reminders/prismaReminderStore';
-import { isValidName, normalizeEmail, normalizeUsername } from '../register/fields';
+import { fieldsAllowed, normalizeEmail, normalizeUsername } from '../register/fields';
 import { isUniqueViolation } from './uniqueViolation';
 import type {
   ActionLogEntry,
@@ -31,6 +31,7 @@ import type {
   PendingAction,
   PendingKind,
   RegisterChange,
+  RegisterFill,
   RegisterChangeOutcome,
   RegisterCountry,
   RegisterFields,
@@ -97,7 +98,10 @@ function registerData(fields: Partial<RegisterFields>): Partial<RegisterFields> 
   };
 }
 
-/** The transaction-level advisory lock that serializes every insert into the register (seeding and add cards). */
+/**
+ * The transaction-level advisory lock every register write takes first (before any row lock): an insert, an identity
+ * attach (Telegram id, Linear id, email) and a card apply. A write re-checks its match condition after taking it.
+ */
 const REGISTER_LOCK_KEY = 7_204_116_001;
 
 /** Thrown inside the apply transaction to roll it back with a named outcome. */
@@ -770,7 +774,7 @@ export class PrismaStore extends PrismaReminderStore implements Store {
   }
 
   async insertRegisterPerson(person: NewRegisterPerson): Promise<RegisterPerson | null> {
-    if (!isValidName(person.name)) return null;
+    if (!fieldsAllowed({ name: person.name, telegramUsername: person.telegramUsername ?? null, team: person.team ?? null, role: person.role ?? null })) return null;
     try {
       const row = await this.prisma.$transaction(async (tx) => {
         await tx.$executeRaw`SELECT pg_advisory_xact_lock(${REGISTER_LOCK_KEY})`;
@@ -798,15 +802,18 @@ export class PrismaStore extends PrismaReminderStore implements Store {
     }
   }
 
-  async fillRegisterPerson(id: string, fill: Partial<RegisterFields> & { telegramId?: number; linearId?: string }, now: Date): Promise<boolean> {
+  async fillRegisterPerson(id: string, fill: RegisterFill, now: Date): Promise<boolean> {
+    if (!fieldsAllowed({ name: fill.name, telegramUsername: fill.telegramUsername, team: fill.team, role: fill.role })) return false;
     return this.prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(${REGISTER_LOCK_KEY})`;
       const locked = await tx.$queryRaw<{ id: string }[]>`SELECT "id"::text AS "id" FROM "register_people" WHERE "id" = ${id}::uuid FOR UPDATE`;
       if (locked.length === 0) return false;
       const row = await tx.registerPerson.findUnique({ where: { id } });
       if (!row) return false;
+      if (fill.expectEmail !== undefined && row.email !== normalizeEmail(fill.expectEmail)) return false;
       const data: Prisma.RegisterPersonUncheckedUpdateInput = {};
       const free = async (where: Prisma.RegisterPersonWhereInput): Promise<boolean> => (await tx.registerPerson.count({ where: { ...where, NOT: { id } } })) === 0;
-      if (fill.name !== undefined && row.name.length === 0 && isValidName(fill.name)) data.name = fill.name;
+      if (fill.name !== undefined && row.name.length === 0) data.name = fill.name;
       if (fill.telegramId !== undefined && row.telegramId === null && (await free({ telegramId: BigInt(fill.telegramId) }))) data.telegramId = BigInt(fill.telegramId);
       if (fill.linearId !== undefined && row.linearId === null && (await free({ linearId: fill.linearId }))) data.linearId = fill.linearId;
       if (fill.telegramUsername != null && row.telegramUsername === null) {
@@ -827,11 +834,11 @@ export class PrismaStore extends PrismaReminderStore implements Store {
   }
 
   async applyRegisterChange(change: RegisterChange): Promise<RegisterChangeOutcome> {
-    if (change.after.name !== undefined && !isValidName(change.after.name)) return 'conflict';
+    if (!fieldsAllowed(change.after)) return 'conflict';
     try {
       return await this.prisma.$transaction(async (tx) => {
-        if (change.personId === null) await tx.$executeRaw`SELECT pg_advisory_xact_lock(${REGISTER_LOCK_KEY})`;
-        else {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(${REGISTER_LOCK_KEY})`;
+        if (change.personId !== null) {
           const locked = await tx.$queryRaw<{ id: string }[]>`SELECT "id"::text AS "id" FROM "register_people" WHERE "id" = ${change.personId}::uuid FOR UPDATE`;
           if (locked.length === 0) {
             const gone = await tx.pendingAction.findFirst({ where: { id: change.actionId, state: 'running' }, select: { id: true } });
@@ -843,8 +850,6 @@ export class PrismaStore extends PrismaReminderStore implements Store {
         if (change.personId === null) {
           const name = change.after.name;
           if (name === undefined) throw new RegisterRollback('missing');
-          const same = await tx.$queryRaw<{ id: string }[]>`SELECT "id"::text AS "id" FROM "register_people" WHERE lower(btrim("name")) = ${name.trim().toLowerCase()} LIMIT 1`;
-          if (same.length > 0) throw new RegisterRollback('stale');
           await tx.registerPerson.create({
             data: {
               id: randomUUID(),
