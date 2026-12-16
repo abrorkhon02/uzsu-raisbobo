@@ -237,7 +237,7 @@ describe('model choice', () => {
     const request = h.model.requests[0]!;
     expect(request.model).toBe('claude-sonnet-5-5');
     expect(request.output_config).toEqual({ effort: 'medium' });
-    expect((request.messages[0]!.content as { text: string }[])[2]!.text).toBe('how should we plan next semester?');
+    expect((request.messages[0]!.content as { text: string }[]).at(-1)!.text).toBe('how should we plan next semester?');
   });
 
   it('prices a Sonnet response at Sonnet rates', async () => {

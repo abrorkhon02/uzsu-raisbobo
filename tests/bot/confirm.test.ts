@@ -250,6 +250,12 @@ describe('each write tool', () => {
     expect(card).toBe('Create issue in Operations\n\nPlan the spring trip\nPriority: High');
     expect(h.linear.mutations).toEqual([{ method: 'createIssue', args: [{ teamId: 'team-ops', title: 'Plan the spring trip', priority: 2 }] }]);
   });
+
+  it('create_issue with priority "none" shows no priority row and sends no priority', async () => {
+    const card = await confirm('create_issue', { team: 'ops', title: 'Plan the spring trip', priority: 'none' });
+    expect(card).toBe('Create issue in Operations\n\nPlan the spring trip');
+    expect(h.linear.mutations).toEqual([{ method: 'createIssue', args: [{ teamId: 'team-ops', title: 'Plan the spring trip' }] }]);
+  });
 });
 
 describe('prompt injection', () => {

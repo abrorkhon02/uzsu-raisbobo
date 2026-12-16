@@ -1,6 +1,7 @@
 import type Anthropic from '@anthropic-ai/sdk';
 import { z } from 'zod';
 import { isIsoDate } from '../clock';
+import type { PriorityChoice } from '../linear/types';
 import { hasNoAt, STORED_USERNAME_PATTERN } from '../register/fields';
 import { REGISTER_COUNTRIES } from '../store/types';
 import { singleLine, textBlock } from '../text';
@@ -33,7 +34,7 @@ export const DEFAULT_MAIL_DAYS = 30;
 export const MAX_FACT_CHARS = 1000;
 
 export const STATE_CHOICES = ['todo', 'in_progress', 'in_review', 'done', 'canceled'] as const;
-export const PRIORITY_CHOICES = ['urgent', 'high', 'medium', 'low', 'none'] as const;
+export const PRIORITY_CHOICES = ['urgent', 'high', 'medium', 'low', 'none'] as const satisfies readonly PriorityChoice[];
 export type StateChoice = (typeof STATE_CHOICES)[number];
 
 const identifier = z
@@ -333,7 +334,7 @@ export const TOOLS: Anthropic.Tool[] = [
   },
   {
     name: 'update_issue',
-    description: `Propose several changes to one issue as ONE card: a new state, a new or cleared due date, a new or removed assignee, a new priority. Use it whenever the person asks for two or more of these on the same issue in one message. Give at least one field. ${CONFIRM_NOTE}`,
+    description: `Propose several changes to one issue as ONE card: a new state, a new or cleared due date, a new or removed assignee, a new priority. Use it whenever the person asks for two or more of these on the same issue in one message, and for any priority change. Give at least one field. ${CONFIRM_NOTE}`,
     input_schema: {
       type: 'object',
       properties: {

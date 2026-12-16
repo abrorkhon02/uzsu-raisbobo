@@ -378,7 +378,7 @@ function parseIssue(value: unknown): LinearIssue | null {
     assigneeName: str(assignee?.name),
     assigneeEmail: str(assignee?.email),
     description: typeof node.description === 'string' ? node.description : null,
-    ...(typeof node.priority === 'number' && Number.isInteger(node.priority) ? { priority: node.priority } : {}),
+    ...(typeof node.priority === 'number' && Number.isInteger(node.priority) && node.priority >= 0 && node.priority <= 4 ? { priority: node.priority } : {}),
     ...(node.trashed === true ? { trashed: true } : {}),
     ...(str(node.archivedAt) ? { archivedAt: str(node.archivedAt) } : {}),
   };

@@ -86,6 +86,24 @@ describe('update_issue', () => {
     expect(h.linear.mutations).toEqual([{ method: 'updateIssue', args: ['issue-OPS-12', { priority: 2 }] }]);
   });
 
+  it('shows High → None and posts priority 0 for "none"', async () => {
+    h.linear.issues[0]!.priority = 2;
+    h.model.script(tool('update_issue', { identifier: 'OPS-12', priority: 'none' }), text('Card is waiting.'));
+    await h.send(privateText(TG.amina, 'clear the priority of OPS-12'));
+    const card = h.tg.cardsIn(TG.amina.id)[0]!;
+    expect(card.text).toBe(`Priority: High → None\n\n${ISSUE}`);
+
+    await h.press(TG.amina, card, '✅ Do it');
+    expect(h.linear.mutations).toEqual([{ method: 'updateIssue', args: ['issue-OPS-12', { priority: 0 }] }]);
+  });
+
+  it('shows no arrow when the issue had no priority', async () => {
+    h.model.script(tool('update_issue', { identifier: 'OPS-12', priority: 'high' }), text('Card is waiting.'));
+    await h.send(privateText(TG.amina, 'make OPS-12 high priority'));
+    const card = h.tg.cardsIn(TG.amina.id)[0]!;
+    expect(card.text).toBe(`Priority: High\n\n${ISSUE}`);
+  });
+
   it('refuses a call with no field', async () => {
     h.model.script(tool('update_issue', { identifier: 'OPS-12' }), text('No card.'));
     await h.send(privateText(TG.amina, 'change OPS-12'));

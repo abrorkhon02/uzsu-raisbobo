@@ -39,6 +39,7 @@ describe('read tools', () => {
           state: 'Todo',
           assignee: 'Amina',
           due_date: '2026-11-20',
+          priority: null,
           url: 'https://linear.app/example/issue/OPS-12',
         },
       ],
@@ -48,6 +49,16 @@ describe('read tools', () => {
     expect(sent[0]!.payload.text).toBe('You have one open task: OPS-12, due 20 November. *No pressure.*');
     expect(sent[0]!.payload.parse_mode).toBe('HTML');
     expect(h.linear.mutations).toEqual([]);
+  });
+
+  it('list_issues and get_issue return the priority as a word', async () => {
+    h.linear.issues[0]!.priority = 2;
+    h.model.script(tool('list_issues', { assignee: 'me' }), tool('get_issue', { identifier: 'OPS-12' }), text('Done.'));
+
+    await h.send(privateText(TG.amina, 'what are my tasks?'));
+
+    expect(resultJson(1)).toMatchObject({ issues: [{ identifier: 'OPS-12', priority: 'high' }] });
+    expect(resultJson(2)).toMatchObject({ identifier: 'OPS-12', priority: 'high' });
   });
 
   it('list_issues filters by person, team, state and due window', async () => {
@@ -82,7 +93,7 @@ describe('read tools', () => {
     const issues = (resultJson(1) as { issues: { identifier: string; due_date: string }[] }).issues;
     expect(issues).toHaveLength(25);
     expect(issues[0]).toMatchObject({ identifier: 'IT-101', due_date: '2026-12-01' });
-    expect(Object.keys(issues[0]!).sort()).toEqual(['assignee', 'due_date', 'identifier', 'state', 'team', 'title', 'url', 'workspace']);
+    expect(Object.keys(issues[0]!).sort()).toEqual(['assignee', 'due_date', 'identifier', 'priority', 'state', 'team', 'title', 'url', 'workspace']);
   });
 
   it('list_issues never drops the soonest-due issue behind many recently updated ones', async () => {
