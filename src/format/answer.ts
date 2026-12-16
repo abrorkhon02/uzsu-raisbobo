@@ -12,8 +12,8 @@ export type AnswerTier = 'exec' | 'member';
 
 /** Longest details by tier, in characters of model text. */
 export const MAX_DETAILS_CHARS: Record<AnswerTier, number> = { exec: 3000, member: 1200 };
-/** An answer whose whole text is this short goes out whole, with nothing folded. */
-export const WHOLE_ANSWER_CHARS = 300;
+/** Details are folded only past this many characters; shorter details go out in the message, as one answer. */
+export const FOLD_DETAILS_CHARS = 350;
 const SHORT_SUMMARY_LINES = 3;
 
 /** Cuts text to `max` characters at a line boundary, marking the cut with an ellipsis. */
@@ -29,10 +29,10 @@ export function capDetails(text: string, max: number): string {
 }
 
 /**
- * Splits a model answer. An answer whose whole text (without the marker line)
- * is at most WHOLE_ANSWER_CHARS is the summary alone. A longer one ends its
- * summary at a line holding exactly the marker, or else after its first
- * paragraph (three lines at most); the rest is the details, capped by tier.
+ * Splits a model answer. The summary ends at a line holding exactly the
+ * marker, or else after the first paragraph (three lines at most); the rest is
+ * the details, capped by tier. Details of at most FOLD_DETAILS_CHARS are not
+ * folded: the whole answer is the summary, without the marker line.
  */
 export function parseAnswer(text: string, tier: AnswerTier): AnswerParts {
   const lines = text.replace(/\r\n?/g, '\n').trim().split('\n');
@@ -47,14 +47,13 @@ export function parseAnswer(text: string, tier: AnswerTier): AnswerParts {
       rest = '';
     }
     if (rest.length === 0) return { summary, details: null };
-    if (`${summary}\n\n${rest}`.length <= WHOLE_ANSWER_CHARS) return { summary: `${summary}\n\n${rest}`, details: null };
+    if (rest.length <= FOLD_DETAILS_CHARS) return { summary: `${summary}\n\n${rest}`, details: null };
   } else {
-    const whole = lines.join('\n');
-    if (whole.length <= WHOLE_ANSWER_CHARS) return { summary: whole, details: null };
     const paragraphEnd = lines.findIndex((line) => line.trim() === '');
     const paragraph = paragraphEnd < 0 ? lines : lines.slice(0, paragraphEnd);
     summary = paragraph.slice(0, SHORT_SUMMARY_LINES).join('\n');
     rest = [...paragraph.slice(SHORT_SUMMARY_LINES), ...(paragraphEnd < 0 ? [] : lines.slice(paragraphEnd))].join('\n').trim();
+    if (rest.length <= FOLD_DETAILS_CHARS) return { summary: lines.join('\n'), details: null };
   }
   return { summary, details: rest.length === 0 ? null : capDetails(rest, MAX_DETAILS_CHARS[tier]) };
 }
