@@ -7,7 +7,7 @@ import { memberToolList, toolList, type ToolName } from '../tools/definitions';
 // the guide test, and a tool that is not offered never appears.
 
 /** The sections the guide is grouped into, in display order. */
-export type GuideGroup = 'uzsu' | 'linear' | 'changes' | 'knowledge' | 'memory' | 'mail';
+export type GuideGroup = 'uzsu' | 'people' | 'linear' | 'changes' | 'knowledge' | 'memory' | 'mail';
 
 /** One ability: its section, what it does for the person, and a request they could send. */
 export interface GuideLine {
@@ -16,11 +16,12 @@ export interface GuideLine {
   example: string;
 }
 
-const GROUP_ORDER: readonly GuideGroup[] = ['uzsu', 'linear', 'changes', 'knowledge', 'memory', 'mail'];
+const GROUP_ORDER: readonly GuideGroup[] = ['uzsu', 'people', 'linear', 'changes', 'knowledge', 'memory', 'mail'];
 
 const GROUP_TITLES: Record<'exec' | 'member', Record<GuideGroup, string>> = {
   exec: {
     uzsu: '🏛 UzSU',
+    people: '👥 People',
     linear: '📋 Linear',
     changes: '✏️ Linear changes, each on a card you confirm',
     knowledge: '📚 Knowledge',
@@ -29,6 +30,7 @@ const GROUP_TITLES: Record<'exec' | 'member', Record<GuideGroup, string>> = {
   },
   member: {
     uzsu: '🏛 UzSU and life abroad',
+    people: '👥 People',
     linear: '📋 Linear',
     changes: '✏️ Linear changes',
     knowledge: '📚 Knowledge',
@@ -56,6 +58,8 @@ export const GUIDE_LINES: Record<ToolName, GuideLine> = {
   search_chat_memory: { group: 'memory', ability: 'Recall the chats I am in, up to 90 days back', example: 'What did we decide on the venue?' },
   ask_chat_history: { group: 'memory', ability: 'Catch up on this chat before answering', example: 'What was asked here yesterday?' },
   forget_message: { group: 'memory', ability: 'Forget a message of yours, the one you reply to', example: 'Forget this.' },
+  find_people: { group: 'people', ability: 'Look up people by name, team, role or country', example: 'Who is in the InfoCom team?' },
+  update_person: { group: 'people', ability: 'Add a person or change an entry, on a card you confirm', example: 'Add Malika to InfoCom as Head of InfoCom.' },
 };
 
 export interface GuideConfig {

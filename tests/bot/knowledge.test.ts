@@ -124,7 +124,7 @@ describe('the tool list', () => {
 
     const request = h.model.requests[0]!;
     const offered = ((request.tools ?? []) as Anthropic.Tool[]).map((entry) => entry.name);
-    expect(offered).toEqual([...TOOLS.map((entry) => entry.name), 'search_knowledge', 'get_knowledge_page', 'search_chat_memory', 'ask_chat_history', 'forget_message', 'save_to_knowledge']);
+    expect(offered).toEqual([...TOOLS.map((entry) => entry.name), 'search_knowledge', 'get_knowledge_page', 'search_chat_memory', 'ask_chat_history', 'forget_message', 'save_to_knowledge', 'find_people', 'update_person']);
     expect(JSON.stringify(request.system)).toContain(NOTION_PROMPT);
   });
 

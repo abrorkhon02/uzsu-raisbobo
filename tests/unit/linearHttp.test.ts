@@ -168,4 +168,28 @@ describe('HttpLinearClient', () => {
     expect(error.message).not.toContain(KEY);
     expect([...logs, ...failing.logs].join('')).not.toContain(KEY);
   });
+
+  it('lists active users page by page with the cursor and skips deactivated and malformed ones', async () => {
+    const { linear, sent } = client([
+      json({
+        data: {
+          users: {
+            nodes: [
+              { id: 'u1', name: 'Amina K.', email: 'amina@uzsu.example', active: true },
+              { id: 'u2', name: 'Gone', email: 'gone@uzsu.example', active: false },
+              { id: 'u3', name: 'No Email' },
+            ],
+            pageInfo: { hasNextPage: true, endCursor: 'c1' },
+          },
+        },
+      }),
+      json({ data: { users: { nodes: [{ id: 'u4', name: 'Bek N.', email: 'bek@uzsu.example', active: true }], pageInfo: { hasNextPage: false, endCursor: null } } } }),
+    ]);
+
+    expect(await linear.listUsers()).toEqual([
+      { id: 'u1', name: 'Amina K.', email: 'amina@uzsu.example' },
+      { id: 'u4', name: 'Bek N.', email: 'bek@uzsu.example' },
+    ]);
+    expect(sent.map((request) => request.variables)).toEqual([{ after: null }, { after: 'c1' }]);
+  });
 });

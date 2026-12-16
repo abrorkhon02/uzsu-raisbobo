@@ -359,4 +359,50 @@ describe('WorkspaceLinearClient', () => {
     ]);
     expect((await linear.findUserByEmail('amina@uzsu.example'))?.id).toBe('email:amina@uzsu.example');
   });
+
+  it('lists the users of every workspace once per email, and fails whole when one workspace fails', async () => {
+    const a = new FakeLinear({ teams: [IT_TEAM], states: { [IT_TEAM.id]: IT_STATES }, users: [AMINA, { id: 'a-x', name: 'Only A', email: 'a@uzsu.example' }], issues: [] });
+    const b = new FakeLinear({ teams: [OPS_TEAM], states: { [OPS_TEAM.id]: OPS_STATES }, users: [{ ...AMINA, id: 'b-amina', email: 'amina@uzsu.example' }, BEK], issues: [] });
+    const linear = new WorkspaceLinearClient([
+      { label: 'A', client: a },
+      { label: 'B', client: b },
+    ]);
+
+    expect(await linear.listUsers()).toEqual([
+      { id: 'A:it-amina', name: 'Amina', email: 'Amina@UzSU.example' },
+      { id: 'A:a-x', name: 'Only A', email: 'a@uzsu.example' },
+      { id: 'B:ops-bek', name: 'Bek', email: 'bek@uzsu.example' },
+    ]);
+
+    b.failNext = new LinearError('down', 'NETWORK');
+    await expect(linear.listUsers()).rejects.toMatchObject({ code: 'NETWORK' });
+  });
+  it('gives a person the same id whichever workspace answers first', async () => {
+    const make = () => {
+      const a = new FakeLinear({ teams: [IT_TEAM], states: { [IT_TEAM.id]: IT_STATES }, users: [AMINA], issues: [] });
+      const b = new FakeLinear({ teams: [OPS_TEAM], states: { [OPS_TEAM.id]: OPS_STATES }, users: [{ ...AMINA, id: 'b-amina' }], issues: [] });
+      return { a, b };
+    };
+    const slow = <T extends FakeLinear>(client: T, ms: number): T => {
+      const real = client.listUsers.bind(client);
+      client.listUsers = async () => {
+        await new Promise((resolve) => setTimeout(resolve, ms));
+        return real();
+      };
+      return client;
+    };
+    const first = make();
+    const aFirst = new WorkspaceLinearClient([
+      { label: 'A', client: slow(first.a, 1) },
+      { label: 'B', client: slow(first.b, 30) },
+    ]);
+    const second = make();
+    const bFirst = new WorkspaceLinearClient([
+      { label: 'B', client: slow(second.b, 1) },
+      { label: 'A', client: slow(second.a, 30) },
+    ]);
+
+    expect((await aFirst.listUsers()).map((u) => u.id)).toEqual(['A:it-amina']);
+    expect((await bFirst.listUsers()).map((u) => u.id)).toEqual(['A:it-amina']);
+  });
 });

@@ -20,6 +20,9 @@ export interface Person {
   linearEmail: string;
 }
 
+/** A Telegram username, with or without the leading @. */
+export const TELEGRAM_USERNAME_PATTERN = /^@?[A-Za-z0-9_]{4,32}$/;
+
 const personSchema = z.object({
   name: z
     .string()
@@ -31,7 +34,7 @@ const personSchema = z.object({
   telegramId: z.number({ error: 'telegramId must be a number' }).int('telegramId must be a whole number').positive('telegramId must be positive'),
   telegramUsername: z
     .string()
-    .regex(/^@?[A-Za-z0-9_]{4,32}$/, 'telegramUsername must be a Telegram username')
+    .regex(TELEGRAM_USERNAME_PATTERN, 'telegramUsername must be a Telegram username')
     .optional(),
   linearEmail: z.email('linearEmail must be an email address'),
 });

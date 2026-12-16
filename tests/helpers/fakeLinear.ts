@@ -165,6 +165,12 @@ export class FakeLinear implements LinearClient {
     return Promise.resolve([...this.teams]);
   }
 
+  listUsers(): Promise<LinearUser[]> {
+    this.reads.push('listUsers');
+    this.check();
+    return Promise.resolve([...this.users]);
+  }
+
   listTeamStates(teamId: string): Promise<LinearState[]> {
     this.reads.push('listTeamStates');
     this.check();

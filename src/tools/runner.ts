@@ -12,6 +12,8 @@ import { MEMORY_DAYS, MEMORY_MS, type ChatMemory, type RecalledMessage } from '.
 import type { MemoryAsker } from '../memory/memoryAccess';
 import type { People, Person } from '../people';
 import type { ActionService, Placement } from '../services/actions';
+import { fieldProblem, normalizeField, normalizeUsername, REGISTER_FIELDS, type RegisterField } from '../register/fields';
+import type { RegisterPerson, Store } from '../store/types';
 import { truncate } from '../text';
 import { commentBody, factSource, type ActionPayload } from './actions';
 import {
@@ -23,6 +25,7 @@ import {
   MAX_MAIL_BODY_CHARS,
   MAX_MAIL_RESULTS,
   MEMBER_TOOLS,
+  MAX_PEOPLE_RESULTS,
   MEMORY_TOOL_NAMES,
   WRITE_TOOLS,
   type StateChoice,
@@ -114,6 +117,8 @@ export interface ToolRunnerOptions {
   linear: LinearClient;
   people: People;
   actions: ActionService;
+  /** The people register behind find_people and update_person. */
+  store: Store;
   clock: Clock;
   logger: Logger;
   /** The synced Notion pages; absent when Notion is not configured. */
@@ -151,6 +156,7 @@ export class ToolRunner {
     try {
       // Members read only the pages published to the web in Notion.
       if (context.tier === 'member') return ok(await this.readKnowledge(name, parsed.data, 'public'));
+      if (name === 'update_person') return await this.proposePerson(parsed.data as ToolInput<'update_person'>, context);
       if (WRITE_TOOLS.has(name)) return await this.propose(name, parsed.data, context);
       return ok(await this.read(name, parsed.data, context));
     } catch (error) {
@@ -191,6 +197,8 @@ export class ToolRunner {
         };
       case 'list_people':
         return { people: this.options.people.all.map((p) => p.name) };
+      case 'find_people':
+        return this.findPeople(input as ToolInput<'find_people'>, context);
       case 'search_knowledge':
       case 'get_knowledge_page':
         return await this.readKnowledge(name, input, 'all');
@@ -429,6 +437,89 @@ export class ToolRunner {
         sourceMessageId: source.messageId,
         sourceRevision: source.revision,
         sourceDate: source.date.toISOString(),
+      },
+      context,
+    );
+  }
+
+  /** Register entries matching every filter; the email only in a private chat. */
+  private async findPeople(input: ToolInput<'find_people'>, context: ExecToolContext): Promise<unknown> {
+    const found = await this.options.store.findRegisterPeople({
+      ...(input.query === undefined ? {} : { text: input.query }),
+      ...(input.team === undefined ? {} : { team: input.team }),
+      ...(input.role === undefined ? {} : { role: input.role }),
+      ...(input.country === undefined ? {} : { country: input.country as RegisterPerson['country'] & string }),
+      limit: MAX_PEOPLE_RESULTS,
+    });
+    const privateChat = context.chat.type === 'private';
+    return {
+      people: found.map((person) => ({
+        name: person.name,
+        telegram_username: person.telegramUsername === null ? null : `@${person.telegramUsername}`,
+        country: person.country,
+        team: person.team,
+        role: person.role,
+        email: person.email === null ? null : privateChat ? person.email : 'private chat only',
+      })),
+    };
+  }
+
+  /** Builds the before/after card of an add or a change of one register entry; nothing is written until the press. */
+  private async proposePerson(input: ToolInput<'update_person'>, context: ExecToolContext): Promise<ToolOutcome> {
+    const { store } = this.options;
+    if (input.email !== undefined && context.chat.type !== 'private') {
+      return fail('Emails are shared only in a private chat. Ask the person to continue in a private chat with the bot.');
+    }
+    const wanted: Partial<Record<RegisterField, string>> = {
+      ...(input.name === undefined ? {} : { name: input.name }),
+      ...(input.telegram_username === undefined ? {} : { telegramUsername: input.telegram_username }),
+      ...(input.email === undefined ? {} : { email: input.email }),
+      ...(input.country === undefined ? {} : { country: input.country }),
+      ...(input.team === undefined ? {} : { team: input.team }),
+      ...(input.role === undefined ? {} : { role: input.role }),
+    };
+    const group = context.chat.type !== 'private';
+    for (const field of REGISTER_FIELDS) {
+      const value = wanted[field];
+      const problem = value === undefined ? null : fieldProblem(field, normalizeField(field, value));
+      if (problem !== null) return fail(problem);
+    }
+    let current: RegisterPerson | null = null;
+    if (input.person === undefined) {
+      if (input.name === undefined) return fail('A new person needs a name.');
+      const sameName = (await store.matchRegisterPeople(input.name, { email: false })).some((entry) => entry.name.toLowerCase() === input.name?.trim().toLowerCase());
+      if (sameName) return fail(`${input.name} is already in the register. Name the person to change that entry.`);
+    } else {
+      const shownSelector = group ? 'that person' : `"${input.person}"`;
+      const matches = await store.matchRegisterPeople(input.person, { email: !group });
+      if (matches.length === 0) return fail(`No one in the register matches ${shownSelector}. Leave person out to add a new entry.`);
+      if (matches.length > 1) return fail(`More than one entry matches ${shownSelector}: ${matches.map((m) => m.name).join(', ')}. Use a Telegram username${group ? '' : ' or email'}.`);
+      current = matches[0] ?? null;
+    }
+    const changes: { field: RegisterField; before: string | null; after: string | null }[] = [];
+    for (const field of REGISTER_FIELDS) {
+      const value = wanted[field];
+      if (value === undefined) continue;
+      const after = normalizeField(field, value);
+      const before = current === null ? null : current[field];
+      if (current !== null && before === after) continue;
+      changes.push({ field, before, after });
+    }
+    if (changes.length === 0) return fail('Nothing would change: the entry already holds those values.');
+    const email = changes.find((change) => change.field === 'email')?.after ?? null;
+    const username = changes.find((change) => change.field === 'telegramUsername')?.after ?? null;
+    for (const [key, label] of [[email, 'email'], [username === null ? null : normalizeUsername(username), 'Telegram username']] as const) {
+      if (key === null) continue;
+      const owners = (await store.matchRegisterPeople(key)).filter((entry) => entry.id !== current?.id && (label === 'email' ? entry.email === key : entry.telegramUsername === key));
+      if (owners.length > 0) return fail(`That ${label} already belongs to ${owners[0]?.name ?? 'someone else'}. Nothing was proposed.`);
+    }
+    return this.post(
+      {
+        kind: 'update_person',
+        askerName: context.asker.name,
+        personId: current === null ? null : current.id,
+        personName: current === null ? (wanted.name ?? '').trim() : current.name,
+        changes,
       },
       context,
     );

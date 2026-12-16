@@ -441,3 +441,26 @@ model SavedFact {
   @@index([search], type: Gin)
   @@map("saved_facts")
 }
+
+model RegisterPerson {
+  id               String   @id @db.Uuid
+  name             String   @db.VarChar(64)
+  telegramId       BigInt?  @unique @map("telegram_id")
+  // Lowercased, without the leading @.
+  telegramUsername String?  @unique @map("telegram_username") @db.VarChar(33)
+  // Lowercased. Lives only in this table, never in Notion, a knowledge page or a log.
+  email            String?  @unique @db.VarChar(254)
+  // The Linear user id the Linear sync matched or inserted; survives an email edit.
+  linearId         String?  @unique @map("linear_id") @db.VarChar(64)
+  // DE, UK or Global
+  country          String?  @db.VarChar(8)
+  team             String?  @db.VarChar(64)
+  role             String?  @db.VarChar(64)
+  // people, linear or card
+  source           String   @db.VarChar(16)
+  updatedBy        BigInt?  @map("updated_by")
+  createdAt        DateTime @map("created_at") @db.Timestamptz(3)
+  updatedAt        DateTime @map("updated_at") @db.Timestamptz(3)
+
+  @@map("register_people")
+}

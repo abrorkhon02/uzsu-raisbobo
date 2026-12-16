@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { Prisma, type PrismaClient } from '@prisma/client';
 import type { MailWatchState } from '../mail/types';
 import { PrismaReminderStore } from '../reminders/prismaReminderStore';
+import { fieldsAllowed, normalizeEmail, normalizeUsername } from '../register/fields';
 import { isUniqueViolation } from './uniqueViolation';
 import type {
   ActionLogEntry,
@@ -25,9 +26,18 @@ import type {
   NewApplicationDelivery,
   NewMemberJoin,
   NewPendingAction,
+  NewRegisterPerson,
   NewSavedFact,
   PendingAction,
   PendingKind,
+  RegisterChange,
+  RegisterFill,
+  RegisterChangeOutcome,
+  RegisterCountry,
+  RegisterFields,
+  RegisterPerson,
+  RegisterQuery,
+  RegisterSource,
   SavedFact,
   SavedFactQuery,
   Store,
@@ -54,6 +64,51 @@ function toPending(row: PendingRow): PendingAction {
     claimedAt: row.claimedAt,
     resolvedAt: row.resolvedAt,
   };
+}
+
+type RegisterRow = Prisma.RegisterPersonGetPayload<object>;
+
+function toRegisterPerson(row: RegisterRow): RegisterPerson {
+  return {
+    id: row.id,
+    name: row.name,
+    telegramId: row.telegramId === null ? null : Number(row.telegramId),
+    telegramUsername: row.telegramUsername,
+    email: row.email,
+    linearId: row.linearId,
+    country: row.country as RegisterCountry | null,
+    team: row.team,
+    role: row.role,
+    source: row.source as RegisterSource,
+    updatedBy: row.updatedBy === null ? null : Number(row.updatedBy),
+    createdAt: row.createdAt,
+    updatedAt: row.updatedAt,
+  };
+}
+
+/** The columns a set of register fields writes; email and username are lowercased. */
+function registerData(fields: Partial<RegisterFields>): Partial<RegisterFields> {
+  return {
+    ...(fields.name === undefined ? {} : { name: fields.name }),
+    ...(fields.telegramUsername === undefined ? {} : { telegramUsername: fields.telegramUsername === null ? null : normalizeUsername(fields.telegramUsername) }),
+    ...(fields.email === undefined ? {} : { email: fields.email === null ? null : normalizeEmail(fields.email) }),
+    ...(fields.country === undefined ? {} : { country: fields.country }),
+    ...(fields.team === undefined ? {} : { team: fields.team }),
+    ...(fields.role === undefined ? {} : { role: fields.role }),
+  };
+}
+
+/**
+ * The transaction-level advisory lock every register write takes first (before any row lock): an insert, an identity
+ * attach (Telegram id, Linear id, email) and a card apply. A write re-checks its match condition after taking it.
+ */
+const REGISTER_LOCK_KEY = 7_204_116_001;
+
+/** Thrown inside the apply transaction to roll it back with a named outcome. */
+class RegisterRollback extends Error {
+  constructor(readonly outcome: Exclude<RegisterChangeOutcome, 'done' | 'not_running'>) {
+    super(outcome);
+  }
 }
 
 type MemberRow = Prisma.MemberGetPayload<object>;
@@ -660,6 +715,168 @@ export class PrismaStore extends PrismaReminderStore implements Store {
       await tx.pendingAction.updateMany({ where: { id: actionId }, data: { state: 'cancelled', resolvedAt: now } });
       return 'source_gone';
     });
+  }
+
+  async findRegisterPeople(query: RegisterQuery): Promise<RegisterPerson[]> {
+    const contains = (value: string): Prisma.StringFilter => ({ contains: value, mode: 'insensitive' });
+    const rows = await this.prisma.registerPerson.findMany({
+      where: {
+        ...(query.text === undefined ? {} : { OR: [{ name: contains(query.text) }, { telegramUsername: contains(normalizeUsername(query.text)) }] }),
+        ...(query.team === undefined ? {} : { team: contains(query.team) }),
+        ...(query.role === undefined ? {} : { role: contains(query.role) }),
+        ...(query.country === undefined ? {} : { country: query.country }),
+      },
+      orderBy: [{ name: 'asc' }, { createdAt: 'asc' }],
+      take: Math.max(0, query.limit),
+    });
+    return rows.map(toRegisterPerson);
+  }
+
+  async getRegisterPerson(id: string): Promise<RegisterPerson | null> {
+    const row = await this.prisma.registerPerson.findUnique({ where: { id } });
+    return row ? toRegisterPerson(row) : null;
+  }
+
+  async findRegisterPersonByContact(contact: { telegramId?: number; linearId?: string; email?: string; telegramUsername?: string }): Promise<RegisterPerson | null> {
+    if (contact.telegramId !== undefined) {
+      const row = await this.prisma.registerPerson.findUnique({ where: { telegramId: BigInt(contact.telegramId) } });
+      if (row) return toRegisterPerson(row);
+    }
+    if (contact.linearId !== undefined) {
+      const row = await this.prisma.registerPerson.findUnique({ where: { linearId: contact.linearId } });
+      if (row) return toRegisterPerson(row);
+    }
+    if (contact.email !== undefined) {
+      const row = await this.prisma.registerPerson.findUnique({ where: { email: normalizeEmail(contact.email) } });
+      if (row) return toRegisterPerson(row);
+    }
+    if (contact.telegramUsername !== undefined) {
+      const row = await this.prisma.registerPerson.findUnique({ where: { telegramUsername: normalizeUsername(contact.telegramUsername) } });
+      if (row) return toRegisterPerson(row);
+    }
+    return null;
+  }
+
+  async matchRegisterPeople(key: string, options: { email?: boolean } = {}): Promise<RegisterPerson[]> {
+    const text = key.trim();
+    const rows = await this.prisma.registerPerson.findMany({
+      where: {
+        OR: [
+          { name: { equals: text, mode: 'insensitive' } },
+          { telegramUsername: normalizeUsername(text) },
+          ...(options.email === false ? [] : [{ email: normalizeEmail(text) }]),
+        ],
+      },
+      orderBy: [{ name: 'asc' }, { createdAt: 'asc' }],
+      take: 10,
+    });
+    return rows.map(toRegisterPerson);
+  }
+
+  async insertRegisterPerson(person: NewRegisterPerson): Promise<RegisterPerson | null> {
+    if (!fieldsAllowed({ name: person.name, telegramUsername: person.telegramUsername ?? null, team: person.team ?? null, role: person.role ?? null })) return null;
+    try {
+      const row = await this.prisma.$transaction(async (tx) => {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(${REGISTER_LOCK_KEY})`;
+        return tx.registerPerson.create({
+          data: {
+            id: randomUUID(),
+            name: person.name,
+            telegramId: person.telegramId == null ? null : BigInt(person.telegramId),
+            telegramUsername: person.telegramUsername == null ? null : normalizeUsername(person.telegramUsername),
+            email: person.email == null ? null : normalizeEmail(person.email),
+            linearId: person.linearId ?? null,
+            country: person.country ?? null,
+            team: person.team ?? null,
+            role: person.role ?? null,
+            source: person.source,
+            createdAt: person.now,
+            updatedAt: person.now,
+          },
+        });
+      });
+      return toRegisterPerson(row);
+    } catch (error) {
+      if (isUniqueViolation(error)) return null;
+      throw error;
+    }
+  }
+
+  async fillRegisterPerson(id: string, fill: RegisterFill, now: Date): Promise<boolean> {
+    if (!fieldsAllowed({ name: fill.name, telegramUsername: fill.telegramUsername, team: fill.team, role: fill.role })) return false;
+    return this.prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(${REGISTER_LOCK_KEY})`;
+      const locked = await tx.$queryRaw<{ id: string }[]>`SELECT "id"::text AS "id" FROM "register_people" WHERE "id" = ${id}::uuid FOR UPDATE`;
+      if (locked.length === 0) return false;
+      const row = await tx.registerPerson.findUnique({ where: { id } });
+      if (!row) return false;
+      if (fill.expectEmail !== undefined && row.email !== normalizeEmail(fill.expectEmail)) return false;
+      const data: Prisma.RegisterPersonUncheckedUpdateInput = {};
+      const free = async (where: Prisma.RegisterPersonWhereInput): Promise<boolean> => (await tx.registerPerson.count({ where: { ...where, NOT: { id } } })) === 0;
+      if (fill.name !== undefined && row.name.length === 0) data.name = fill.name;
+      if (fill.telegramId !== undefined && row.telegramId === null && (await free({ telegramId: BigInt(fill.telegramId) }))) data.telegramId = BigInt(fill.telegramId);
+      if (fill.linearId !== undefined && row.linearId === null && (await free({ linearId: fill.linearId }))) data.linearId = fill.linearId;
+      if (fill.telegramUsername != null && row.telegramUsername === null) {
+        const username = normalizeUsername(fill.telegramUsername);
+        if (await free({ telegramUsername: username })) data.telegramUsername = username;
+      }
+      if (fill.email != null && row.email === null) {
+        const email = normalizeEmail(fill.email);
+        if (await free({ email })) data.email = email;
+      }
+      if (fill.country != null && row.country === null) data.country = fill.country;
+      if (fill.team != null && row.team === null) data.team = fill.team;
+      if (fill.role != null && row.role === null) data.role = fill.role;
+      if (Object.keys(data).length === 0) return false;
+      await tx.registerPerson.update({ where: { id }, data: { ...data, updatedAt: now } });
+      return true;
+    });
+  }
+
+  async applyRegisterChange(change: RegisterChange): Promise<RegisterChangeOutcome> {
+    if (!fieldsAllowed(change.after)) return 'conflict';
+    try {
+      return await this.prisma.$transaction(async (tx) => {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(${REGISTER_LOCK_KEY})`;
+        if (change.personId !== null) {
+          const locked = await tx.$queryRaw<{ id: string }[]>`SELECT "id"::text AS "id" FROM "register_people" WHERE "id" = ${change.personId}::uuid FOR UPDATE`;
+          if (locked.length === 0) {
+            const gone = await tx.pendingAction.findFirst({ where: { id: change.actionId, state: 'running' }, select: { id: true } });
+            return gone ? 'missing' : 'not_running';
+          }
+        }
+        const finished = await tx.pendingAction.updateMany({ where: { id: change.actionId, state: 'running' }, data: { state: 'done', resolvedAt: change.now } });
+        if (finished.count !== 1) return 'not_running';
+        if (change.personId === null) {
+          const name = change.after.name;
+          if (name === undefined) throw new RegisterRollback('missing');
+          await tx.registerPerson.create({
+            data: {
+              id: randomUUID(),
+              ...registerData({ ...change.after, name }),
+              name,
+              source: 'card',
+              updatedBy: BigInt(change.updatedBy),
+              createdAt: change.now,
+              updatedAt: change.now,
+            },
+          });
+          return 'done';
+        }
+        const row = await tx.registerPerson.findUnique({ where: { id: change.personId } });
+        if (!row) throw new RegisterRollback('missing');
+        const current = toRegisterPerson(row);
+        for (const key of Object.keys(change.before) as (keyof RegisterFields)[]) {
+          if (current[key] !== change.before[key]) throw new RegisterRollback('stale');
+        }
+        await tx.registerPerson.update({ where: { id: change.personId }, data: { ...registerData(change.after), updatedBy: BigInt(change.updatedBy), updatedAt: change.now } });
+        return 'done';
+      });
+    } catch (error) {
+      if (error instanceof RegisterRollback) return error.outcome;
+      if (isUniqueViolation(error)) return 'conflict';
+      throw error;
+    }
   }
 
   async searchSavedFacts(query: SavedFactQuery): Promise<SavedFact[]> {

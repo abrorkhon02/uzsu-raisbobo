@@ -193,6 +193,7 @@ export function createApp(options: AppOptions): App {
     linear: options.linear,
     people: options.people,
     actions,
+    store: options.store,
     clock,
     logger,
     memory,
