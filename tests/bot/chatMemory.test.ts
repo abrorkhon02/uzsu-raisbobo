@@ -637,3 +637,101 @@ describe('access revoked a moment ago (invariant 6)', () => {
     expect((await h.rawStore.getChatMessage(TG.amina.id, id))!.text).toBe('my private note');
   });
 });
+
+describe('a saved fact without Notion', () => {
+  async function saveTwoFacts(h: Harness): Promise<void> {
+    h.model.script(tool('save_to_knowledge', { text: 'Gala tickets cost 20 EUR.' }), text('Card posted.'));
+    await h.send(replyIn(TG.amina, GROUP_ID, 501, 'save the ticket price'));
+    await h.press(TG.amina, h.tg.cardsIn(GROUP_ID).at(-1)!, SAVE_FOR_MEMBERS_BUTTON);
+    h.model.script(tool('save_to_knowledge', { text: 'Gala sponsor pays 5000 EUR.' }), text('Card posted.'));
+    await h.send(replyIn(TG.amina, GROUP_ID, 502, 'save the sponsor'));
+    await h.press(TG.amina, h.tg.cardsIn(GROUP_ID).at(-1)!, SAVE_FOR_EXECS_BUTTON);
+  }
+
+  it('is found by search_knowledge for an exec, which sees the exec and the member facts', async () => {
+    const h = await harness();
+    await seed(h);
+    await saveTwoFacts(h);
+
+    h.model.script(tool('search_knowledge', { query: 'gala' }), text('Two facts.'));
+    await h.send(privateText(TG.amina, 'what about the gala?'));
+
+    const offered = (h.model.requests.at(-1)!.tools ?? []).map((entry) => (entry as { name: string }).name);
+    expect(offered).toContain('search_knowledge');
+    expect(offered).not.toContain('get_knowledge_page');
+    const content = results(h)[0]!.content as { results: unknown[]; saved_facts: { text: string }[] };
+    expect(content.results).toEqual([]);
+    expect(content.saved_facts.map((f) => f.text).sort()).toEqual(['Gala sponsor pays 5000 EUR.', 'Gala tickets cost 20 EUR.']);
+  });
+
+  it('is found by search_knowledge for a member, which sees only the member facts', async () => {
+    const h = await harness();
+    await seed(h);
+    await saveTwoFacts(h);
+
+    h.model.script(tool('search_knowledge', { query: 'gala' }), text('One fact.'));
+    await h.send(privateText(TG.member, 'what about the gala?'));
+
+    const offered = (h.model.requests.at(-1)!.tools ?? []).map((entry) => (entry as { name: string }).name);
+    expect(offered).toEqual(['search_knowledge', 'search_chat_memory', 'forget_message']);
+    const content = results(h)[0]!.content as { results: unknown[]; saved_facts: { text: string }[] };
+    expect(content.results).toEqual([]);
+    expect(content.saved_facts.map((f) => f.text)).toEqual(['Gala tickets cost 20 EUR.']);
+  });
+});
+
+describe('a save card pressed by someone it is not for', () => {
+  /** A save card posted in the Superheroes group by Amina. */
+  async function postCard(h: Harness) {
+    await seed(h);
+    h.model.script(tool('save_to_knowledge', { text: 'The gala budget is 900 EUR.', ref: `${GROUP_ID}:501` }), text('Card posted.'));
+    await h.send(replyIn(TG.amina, GROUP_ID, 501, 'save the gala budget'));
+    return h.tg.cardsIn(GROUP_ID).at(-1)!;
+  }
+
+  it('saves nothing for a member of the group, and leaves the card for its asker', async () => {
+    const h = await harness();
+    const card = await postCard(h);
+
+    await h.press(TG.member, card, SAVE_FOR_MEMBERS_BUTTON);
+
+    expect(await facts(h)).toEqual([]);
+    expect((await h.rawStore.getPending(actionId(card)))?.state).toBe('pending');
+    await h.press(TG.amina, card, SAVE_FOR_EXECS_BUTTON);
+    expect((await facts(h)).map((f) => f.savedBy)).toEqual([TG.amina.id]);
+  });
+
+  it('saves nothing for another exec, and leaves the card for its asker', async () => {
+    const h = await harness();
+    const card = await postCard(h);
+
+    await h.press(TG.bek, card, SAVE_FOR_EXECS_BUTTON);
+
+    expect(await facts(h)).toEqual([]);
+    expect((await h.rawStore.getPending(actionId(card)))?.state).toBe('pending');
+    await h.press(TG.amina, card, SAVE_FOR_MEMBERS_BUTTON);
+    expect((await facts(h)).map((f) => f.visibility)).toEqual(['members']);
+  });
+
+  it('saves nothing for the asker once they are no longer an exec of that group', async () => {
+    const h = await harness();
+    const card = await postCard(h);
+
+    h.tg.setStatus(GROUP_ID, TG.amina.id, 'left');
+    await h.press(TG.amina, card, SAVE_FOR_EXECS_BUTTON);
+
+    expect(await facts(h)).toEqual([]);
+    expect(h.tg.message(GROUP_ID, card.messageId).text).not.toContain(saveStatus.exec);
+  });
+});
+
+describe('/deep with nothing after it', () => {
+  it('stores no reply for the member tier either', async () => {
+    const h = await harness();
+    await h.send(privateText(TG.member, '/deep'));
+    const reply = h.tg.messagesTo(TG.member.id)[0]!;
+
+    expect(reply).toBeDefined();
+    expect(await stored(h, TG.member.id, reply.messageId!)).toBe(false);
+  });
+});

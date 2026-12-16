@@ -264,7 +264,12 @@ to `/start`, `/help` and `/access`, and anything older than 90 days.
 
 **Edits.** The bot asks Telegram for `edited_message` updates. An edit replaces
 the stored text of a message already stored; an edit of a message that is not
-stored stores nothing. Edits are never answered.
+stored stores nothing. An edit that removes the text and the caption is stored as
+an empty text, and an empty message is never recalled. Edits are never answered.
+
+**Recording order.** The writes of one message run in the order they were
+queued, so an edit never overtakes the insert it changes. A turn ends only after
+the answers it sent are stored, so the next turn's window holds them.
 
 **The short-term window.** Each model call receives, as the conversation so
 far, the asker's exchanges with the bot over the last 7 days in the same chat

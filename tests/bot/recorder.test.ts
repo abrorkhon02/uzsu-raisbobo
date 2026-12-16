@@ -416,3 +416,113 @@ describe('what a tool call sees of the question itself', () => {
     expect(result.messages.map((entry) => entry.text)).toEqual(['the gala budget is 900 EUR']);
   });
 });
+
+/** The update stamped with the test clock, as `send` does, for tests that deliver without waiting. */
+function stamped(h: Harness, update: Update): Update {
+  return { ...update, message: { ...update.message!, date: Math.floor(h.now.value.getTime() / 1000) } };
+}
+
+describe('the order of the writes of one message', () => {
+  it('stores an edit after the insert it changes, even when the insert is slow', async () => {
+    const h = await harness();
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    h.onStore('recordChatMessage', () => gate);
+    const original = groupText(TG.bek, GROUP_ID, 'The gala is on the 5th');
+    await h.deliver(original);
+    await h.deliver(edited({ ...original, message: { ...original.message!, text: 'The gala is on the 6th' } }));
+    expect(await h.rawStore.getChatMessage(GROUP_ID, idOf(original))).toBeNull();
+
+    release();
+    await h.app.idle();
+
+    expect((await h.rawStore.getChatMessage(GROUP_ID, idOf(original)))!.text).toBe('The gala is on the 6th');
+  });
+
+  it('applies two edits that arrive before the insert in the order they were made', async () => {
+    const h = await harness();
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    h.onStore('recordChatMessage', () => gate);
+    const original = groupText(TG.bek, GROUP_ID, 'The gala is on the 5th');
+    await h.deliver(original);
+    await h.deliver(edited({ ...original, message: { ...original.message!, text: 'The gala is on the 6th' } }));
+    await h.deliver(edited({ ...original, message: { ...original.message!, text: 'The gala is on the 7th' } }));
+
+    release();
+    await h.app.idle();
+
+    expect((await h.rawStore.getChatMessage(GROUP_ID, idOf(original)))!.text).toBe('The gala is on the 7th');
+  });
+
+  it('stores the answers of a turn before the next turn reads its window', async () => {
+    const h = await harness();
+    h.onStore('recordChatMessage', async () => {
+      await new Promise((resolve) => setTimeout(resolve, 15));
+    });
+    h.model.script(text('first answer'), text('second answer'));
+    await h.deliver(stamped(h, privateText(TG.amina, 'first question')));
+    await h.deliver(stamped(h, privateText(TG.amina, 'second question')));
+    await h.app.idle();
+
+    expect(h.model.requests).toHaveLength(2);
+    const history = h.model.requests[1]!.messages;
+    expect(history).toHaveLength(3);
+    expect(history.slice(0, 2)).toEqual([
+      { role: 'user', content: 'first question' },
+      { role: 'assistant', content: 'first answer' },
+    ]);
+  });
+});
+
+describe('an edit that removes the text', () => {
+  /** A photo with a caption, and the same message edited so that it has neither text nor caption. */
+  function photoWithCaption(caption: string): { original: Update; stripped: Update } {
+    const { text: _text, ...base } = groupText(TG.bek, GROUP_ID, 'x').message!;
+    const original: Update = { update_id: 910, message: { ...base, caption } };
+    const stripped: Update = { update_id: 911, edited_message: { ...base, message_id: base.message_id, edit_date: 1 } };
+    return { original, stripped };
+  }
+
+  it('is stored as an empty text', async () => {
+    const h = await harness();
+    const { original, stripped } = photoWithCaption('The poster draft');
+    await h.send(original);
+    expect((await h.rawStore.getChatMessage(GROUP_ID, idOf(original)))!.text).toBe('The poster draft');
+
+    await h.send(stripped);
+
+    expect((await h.rawStore.getChatMessage(GROUP_ID, idOf(original)))!.text).toBe('');
+  });
+
+  it('is never recalled afterwards', async () => {
+    const h = await harness();
+    const { original, stripped } = photoWithCaption('The poster draft');
+    await h.send(original);
+    await h.send(stripped);
+    h.model.script(tool('search_chat_memory', { query: 'poster draft' }), text('Nothing.'));
+
+    await h.send(privateText(TG.amina, 'what did we say about the artwork?'));
+
+    const result = JSON.parse(h.model.toolResults(1)[0]!.content as string) as { messages: unknown[] };
+    expect(result.messages).toEqual([]);
+  });
+});
+
+describe('/deep with nothing after it', () => {
+  it('sends its fixed reply and stores neither the reply nor an exchange', async () => {
+    const h = await harness();
+    await h.send(privateText(TG.amina, '/deep'));
+    const reply = h.tg.messagesTo(TG.amina.id)[0]!;
+
+    expect(reply).toBeDefined();
+    expect(await h.rawStore.getChatMessage(TG.amina.id, reply.messageId!)).toBeNull();
+    h.model.script(text('ok'));
+    await h.send(privateText(TG.amina, 'a real question'));
+    expect(h.model.requests[0]!.messages).toHaveLength(1);
+  });
+});

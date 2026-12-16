@@ -196,6 +196,66 @@ describe('recall searches only chats the asker is a member of now (invariant 1)'
   });
 });
 
+describe('a query without a usable term', () => {
+  it('finds nothing, even when a message holds the same letters', async () => {
+    const { store, memory } = setup({ statuses: { [`${EXEC_GROUP}:${AMINA}`]: 'member' } });
+    await seed(store, message(EXEC_GROUP, BEK, 'a b c and the rest'), message(EXEC_GROUP, BEK, 'plan a then plan b'));
+    expect(await memory.recall(exec(AMINA), EXEC_GROUP, { query: 'a b' })).toEqual([]);
+  });
+});
+
+describe('a message whose text was edited away', () => {
+  it('is stored as empty and never recalled', async () => {
+    const { store, memory } = setup({ statuses: { [`${EXEC_GROUP}:${AMINA}`]: 'member' } });
+    const m = message(EXEC_GROUP, BEK, 'the poster draft is ready');
+    await memory.record(m);
+    await memory.recordEdit(EXEC_GROUP, m.messageId, '');
+
+    expect([...store.chatMessages.values()].map((r) => r.text)).toEqual(['']);
+    expect(await memory.recall(exec(AMINA), EXEC_GROUP, { query: 'poster draft' })).toEqual([]);
+  });
+
+  it('is stored as empty when the edit is only whitespace', async () => {
+    const { store, memory } = setup();
+    const m = message(EXEC_GROUP, BEK, 'first wording');
+    await memory.record(m);
+    await memory.recordEdit(EXEC_GROUP, m.messageId, '   \n ');
+
+    expect([...store.chatMessages.values()].map((r) => r.text)).toEqual(['']);
+  });
+});
+
+describe('the writes of one message run in order', () => {
+  it('applies an edit after a slow insert of the same message', async () => {
+    const { store, memory } = setup();
+    const m = message(EXEC_GROUP, BEK, 'first wording');
+    const insert = store.recordChatMessage.bind(store);
+    store.recordChatMessage = async (row) => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      return insert(row);
+    };
+
+    const first = memory.record(m);
+    const second = memory.recordEdit(EXEC_GROUP, m.messageId, 'second wording');
+    await Promise.all([first, second]);
+
+    expect([...store.chatMessages.values()].map((r) => r.text)).toEqual(['second wording']);
+  });
+
+  it('keeps running the later writes of a message after an earlier one failed', async () => {
+    const { store, memory } = setup();
+    const m = message(EXEC_GROUP, BEK, 'first wording');
+    const insert = store.recordChatMessage.bind(store);
+    store.recordChatMessage = () => Promise.reject(new Error('db down'));
+    await memory.record(m);
+    store.recordChatMessage = insert;
+    await memory.record(m);
+    await memory.recordEdit(EXEC_GROUP, m.messageId, 'second wording');
+
+    expect([...store.chatMessages.values()].map((r) => r.text)).toEqual(['second wording']);
+  });
+});
+
 describe('nothing older than 90 days (invariant 3)', () => {
   it('never returns a message past 90 days, even before the purge and with an earlier from date', async () => {
     const { store, memory } = setup({ statuses: { [`${EXEC_GROUP}:${AMINA}`]: 'member' } });
