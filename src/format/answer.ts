@@ -1,3 +1,4 @@
+import { notionPageIdFromLink } from '../notion/link';
 import { escapeHtml, truncate } from '../text';
 import { DETAILS_MARKER } from './html';
 
@@ -93,7 +94,7 @@ export class SourceCollector {
     if (typeof value !== 'object' || value === null) return;
     if (tool === 'get_knowledge_page') {
       const asked = typeof input === 'object' && input !== null ? (input as { id?: unknown }).id : undefined;
-      this.add(this.opened, value, typeof asked === 'string' ? asked : undefined);
+      this.add(this.opened, value, typeof asked === 'string' ? (notionPageIdFromLink(asked) ?? asked) : undefined);
     }
     else if (tool === 'search_knowledge') {
       const results = (value as { results?: unknown }).results;

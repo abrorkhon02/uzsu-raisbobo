@@ -99,7 +99,7 @@ async function main(): Promise<void> {
     knowledge,
     memberKnowledge,
     notion,
-    ...(notion ? { knowledgeIndex } : {}),
+    ...(notion ? { knowledgeIndex, notionSources } : {}),
     model,
     linear,
     defaultModel: env.MODEL_DEFAULT,
@@ -169,11 +169,11 @@ async function main(): Promise<void> {
           send: sendMail,
           hours: env.MAIL_WATCH_HOURS,
         });
-  // The knowledge sync runs at most once per Berlin date, claimed in the
+  // The knowledge sync runs at most once per Berlin two-hour slot, claimed in the
   // database. Every Notion listing and every sync runs inside this tick, so
   // the scheduler's in-flight flag keeps them from overlapping. While no
   // listing is applied, a tick syncs an empty table at once and lists a
-  // filled one, whatever the hour.
+  // filled one, at any time.
   // Application alerts need both the Verify read connection and the routes file.
   const alertsOff =
     env.VERIFY_DATABASE_URL === undefined ? 'no_database_url' : applicationRoutes === null ? 'no_routes_file' : null;
@@ -204,7 +204,7 @@ async function main(): Promise<void> {
   // its own claim key, so one failing workspace never blocks the other.
   const knowledgeTick = (): Promise<boolean> =>
     notion
-      ? runKnowledgeTicks({ store, clock: systemClock, logger, hour: env.NOTION_SYNC_HOUR, index: knowledgeIndex }, notionSources)
+      ? runKnowledgeTicks({ store, clock: systemClock, logger, index: knowledgeIndex }, notionSources)
       : Promise.resolve(false);
   await prisma.$connect();
   // No job can still be running in this process, so every `running` claim

@@ -39,7 +39,7 @@ async function synced() {
   context.de.pages = [notionPage('de1', EDITED, 'Hall booking', true), notionPage('de2', EDITED, 'Budget Germany')];
   context.uk.pages = [notionPage('uk1', EDITED, 'Visa guide', true), notionPage('uk2', EDITED, 'Budget UK')];
   for (const id of ['de1', 'de2', 'uk1', 'uk2']) (id.startsWith('de') ? context.de : context.uk).texts.set(id, `text of ${id} budget`);
-  expect(await runKnowledgeTicks({ ...context.common, hour: 3 }, context.sources)).toBe(true);
+  expect(await runKnowledgeTicks(context.common, context.sources)).toBe(true);
   return context;
 }
 
@@ -51,9 +51,9 @@ describe('two workspaces, one tick', () => {
     const { store } = await synced();
     expect(await ids(store, 'DE')).toEqual(['de1', 'de2']);
     expect(await ids(store, 'UK')).toEqual(['uk1', 'uk2']);
-    expect(store.jobRuns.get(knowledgeJobKey('2026-11-08', 'DE'))?.status).toBe('finished');
-    expect(store.jobRuns.get(knowledgeJobKey('2026-11-08', 'UK'))?.status).toBe('finished');
-    expect(knowledgeJobKey('2026-11-08', 'UK')).toBe('knowledge:UK:2026-11-08');
+    expect(store.jobRuns.get(knowledgeJobKey('2026-11-08T02', 'DE'))?.status).toBe('finished');
+    expect(store.jobRuns.get(knowledgeJobKey('2026-11-08T02', 'UK'))?.status).toBe('finished');
+    expect(knowledgeJobKey('2026-11-08T02', 'UK')).toBe('knowledge:UK:2026-11-08T02');
   });
 
   it('leaves the other workspace untouched when a DE listing no longer contains a page', async () => {
@@ -117,18 +117,18 @@ describe('two workspaces, one tick', () => {
     context.de.texts.set('de1', 'hall text');
     context.uk.listError = new NotionError('unavailable', 503);
 
-    await runKnowledgeTicks({ ...context.common, hour: 3 }, context.sources);
+    await runKnowledgeTicks(context.common, context.sources);
 
     expect(await ids(context.store, 'DE')).toEqual(['de1']);
-    expect(context.store.jobRuns.get('knowledge:DE:2026-11-08')?.status).toBe('finished');
-    expect(context.store.jobRuns.get('knowledge:UK:2026-11-08')?.status).toBe('failed');
+    expect(context.store.jobRuns.get('knowledge:DE:2026-11-08T02')?.status).toBe('finished');
+    expect(context.store.jobRuns.get('knowledge:UK:2026-11-08T02')?.status).toBe('failed');
     expect(context.logs.join('')).toContain('knowledge_sync_failed');
 
     context.uk.listError = null;
     context.uk.pages = [notionPage('uk1', EDITED, 'Visa guide', true)];
     context.uk.texts.set('uk1', 'visa text');
     const deReads = context.de.reads.length;
-    expect(await runKnowledgeTicks({ ...context.common, hour: 3 }, context.sources)).toBe(true);
+    expect(await runKnowledgeTicks(context.common, context.sources)).toBe(true);
     expect(context.de.reads.length).toBe(deReads);
     expect(await ids(context.store, 'UK')).toEqual(['uk1']);
   });

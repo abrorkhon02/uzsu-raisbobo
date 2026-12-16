@@ -491,8 +491,15 @@ Read tools (run immediately):
   characters): the best 5 synced Notion pages by BM25, with id, workspace (`DE`
   or `UK`), title, url and an excerpt of up to 600 characters around the first match. No match returns
   `{ "results": [] }`.
-- `get_knowledge_page` (only when a Notion token is set; id of a stored page):
-  workspace, title, url, text cut to 6000 characters and a `truncated` flag.
+- `get_knowledge_page` (only when a Notion token is set; the id of a stored page, or a
+  Notion page link the person pasted: notion.so, www.notion.so, app.notion.com or
+  `*.notion.site`, whose id is the trailing 32 hex characters with or without dashes):
+  workspace, title, url, text cut to 6000 characters and a `truncated` flag. A link to a
+  page the index holds answers as the stored id does. A link to a page the index lacks
+  (created since the last sync) is read live for an exec: each workspace client is tried
+  in order and the first that reads the page answers; nothing is stored, and the next
+  sync indexes the page. A member never triggers a live read: only pages the index shows
+  as member-visible open, and any other id or link gets the same not-found error.
 
 Member tool set (the member tier): only `search_knowledge` and
 `get_knowledge_page`, and only when a Notion token is set; otherwise a member
@@ -722,16 +729,16 @@ listing that comes back empty while the table still has rows probes one stored
 page's own first level: a 403 or 404 there proves access is gone, deletes every
 row and finishes the run, while any other answer keeps the rows, logs
 `knowledge_sync_empty` and fails the run.
-`NOTION_SYNC_HOUR` (0 to 23, default 3) is the Berlin hour at or after which
-the daily run starts: a job ticks every 10 minutes, the first tick at startup,
-and claims today's Berlin date per workspace as `knowledge:<workspace>:<date>`
-in `JobRun` (`knowledge:DE:<date>`, `knowledge:UK:<date>`). A failure
-marks the claim `failed`, so a later tick the same day retries it; the search
+The sync runs every two hours: a job ticks every 10 minutes, the first tick at startup,
+and claims the current Berlin two-hour slot per workspace as `knowledge:<workspace>:<slot>`,
+the slot being the date and the even Berlin hour it began (`2026-12-16T12`),
+in `JobRun` (`knowledge:DE:<slot>`, `knowledge:UK:<slot>`). There is no hour gate. A failure
+marks the claim `failed`, so a later tick in the same slot retries it; the search
 index is reloaded from the table before the run is marked `finished`, so a
 deleted page is gone from search at once. Every Notion listing and every sync
 runs inside this tick, and the scheduler runs one tick at a time, so no two
 listings or syncs overlap. While no listing is applied (after a restart, until
-the first one is), a tick reads the pages table first, whatever the hour: an
+the first one is), a tick reads the pages table first, at any time: an
 empty table gets the claimed sync at once, a filled one one Notion listing
 (section "Members read only the Notion pages published to the web" below). A
 failed table read is logged as `knowledge_startup_failed` and the tick goes on
@@ -779,7 +786,7 @@ match, and a set column alone never makes a page member-visible. Members get
 that web link, never the workspace `url`, in search results and in a page they
 read; an exec gets the workspace `url`. The member tools search only the
 published pages, and a page outside that scope answers exactly as a page that
-does not exist. The link is refreshed on every nightly run, even when a page's
+does not exist. The link is refreshed on every sync run, even when a page's
 text is unchanged. The Notion listing decides first: the search index holds the
 links of the latest successful listing, applied the moment the listing returns,
 before the pages table is read or written. A page is member-visible only when
@@ -1516,7 +1523,7 @@ optional `MONTHLY_BUDGET_USD` (exec pool, default 70), `MEMBER_MONTHLY_BUDGET_US
 brief recipient; with the file present, setting it stops the start),
 `BRIEF_HOUR` (default 8), `NOTION_TOKEN_DE` and `NOTION_TOKEN_UK` (each
 optional, no spaces, at least 20 characters; the legacy `NOTION_TOKEN` means
-`NOTION_TOKEN_DE` and cannot be set together with it), `NOTION_SYNC_HOUR` (default 3),
+`NOTION_TOKEN_DE` and cannot be set together with it),
 `MAIL_WATCH_HOURS` (at most four Berlin hours, default `7,18`), `GITHUB_TOKEN`
 and `GITHUB_REPOS` (both or neither, at most 20 repositories), `HEALTH_URLS`
 (at most 10 https URLs), `HEALTH_FILES` (at most 10 `<absolute path>@<max age

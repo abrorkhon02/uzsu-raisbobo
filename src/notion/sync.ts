@@ -4,20 +4,26 @@ import type { KnowledgeIndex } from '../knowledge/index';
 import type { KnowledgePage, KnowledgeWorkspace, Store } from '../store/types';
 import { NotionError, type NotionClient } from './types';
 
-// Nightly read-only sync of the UzSU Notion pages into the bot's database.
+// Read-only sync, every two Berlin hours, of the UzSU Notion pages into the bot's database.
 // The pages table is the source of the search index; the sync log line
 // carries counts only, never a title or a piece of page text.
 
-/** How often the job checks whether today's sync is due. */
+/** How often the job checks whether the current slot's sync is due. */
 export const KNOWLEDGE_SYNC_INTERVAL_MS = 10 * 60 * 1000;
 
+/** The Berlin two-hour slot of an instant: the date and the even hour it began, as `2026-12-16T12`. */
+export function knowledgeSlot(instant: Date): string {
+  const hour = berlinHour(instant) - (berlinHour(instant) % 2);
+  return `${berlinDate(instant)}T${String(hour).padStart(2, '0')}`;
+}
+
 /**
- * The claim key of one Berlin day's knowledge sync of one workspace. Each
- * workspace has its own key, so a failed UK run is retried without running
- * the Germany sync again, and neither claim blocks the other.
+ * The claim key of one Berlin two-hour slot's knowledge sync of one
+ * workspace. Each workspace has its own key, so a failed UK run is retried
+ * without running the Germany sync again, and neither claim blocks the other.
  */
-export function knowledgeJobKey(date: string, workspace: KnowledgeWorkspace): string {
-  return `knowledge:${workspace}:${date}`;
+export function knowledgeJobKey(slot: string, workspace: KnowledgeWorkspace): string {
+  return `knowledge:${workspace}:${slot}`;
 }
 
 /** Numbers only: these go into the log line, never titles or text. */
@@ -57,10 +63,7 @@ export interface KnowledgeSource {
   notion: NotionClient;
 }
 
-export interface KnowledgeTickOptions extends KnowledgeSyncOptions {
-  /** NOTION_SYNC_HOUR: the sync runs at or after this Berlin hour. */
-  hour: number;
-}
+export type KnowledgeTickOptions = KnowledgeSyncOptions;
 
 /**
  * One sync: lists the pages, re-reads only those whose edit time changed,
@@ -78,7 +81,7 @@ export interface KnowledgeTickOptions extends KnowledgeSyncOptions {
  * written when the stored text is current, and cleared when the listing shows
  * the page unpublished; a row the run deletes is not written first. A failed
  * link write, or a failed write of a page read in this run, is logged and
- * counted, and the run throws once it is otherwise done, so the day's claim
+ * counted, and the run throws once it is otherwise done, so the slot's claim
  * is retried.
  */
 export async function syncKnowledge(options: KnowledgeSyncOptions): Promise<KnowledgeSyncCounts> {
@@ -116,7 +119,7 @@ export async function syncKnowledge(options: KnowledgeSyncOptions): Promise<Know
         refused.push(page.id);
         continue;
       }
-      // The old row stays, and the next day's sync tries the page again. A
+      // The old row stays, and the next sync tries the page again. A
       // new link is not taken from the listing: it belongs to text this run
       // could not read. An unpublished page loses its stored link.
       counts.failed += 1;
@@ -264,16 +267,16 @@ function isAccessWithdrawn(error: unknown): boolean {
 }
 
 /**
- * One tick of the daily job, and the only caller of Notion: the scheduler's
+ * One tick of the two-hourly job, and the only caller of Notion: the scheduler's
  * in-flight flag runs one tick at a time, so no two listings or syncs overlap.
  * While the index has no listing (after a restart, until a listing is
- * applied), the tick first looks at the pages table, whatever the hour: an
+ * applied), the tick first looks at the pages table, at any time: an
  * empty table gets the claimed sync at once, a filled one one listing
- * (applyFirstListing below), so members do not wait for the daily run. A
+ * (applyFirstListing below), so members do not wait for the next slot. A
  * failed table read is logged (`knowledge_startup_failed`) and the tick goes
- * on as over a filled table. Then the sync runs at or after the Berlin hour,
- * at most once per Berlin date: the claim is the guarantee, and it is released
- * when the sync fails so a later tick can try again. Returns true when a sync
+ * on as over a filled table. Then the sync runs once per Berlin two-hour
+ * slot: the claim is the guarantee, and it is released when the sync fails so
+ * a later tick of the same slot can try again. Returns true when a sync
  * ran.
  */
 export async function runKnowledgeTick(options: KnowledgeTickOptions): Promise<boolean> {
@@ -282,7 +285,6 @@ export async function runKnowledgeTick(options: KnowledgeTickOptions): Promise<b
     if (await pagesTableEmpty(options)) return runClaimed(options, now);
     await applyFirstListing(options);
   }
-  if (berlinHour(now) < options.hour) return false;
   return runClaimed(options, now);
 }
 
@@ -334,10 +336,9 @@ async function applyFirstListing(options: KnowledgeSyncOptions): Promise<void> {
 }
 
 async function runClaimed(options: KnowledgeSyncOptions, now: Date): Promise<boolean> {
-  const date = berlinDate(now);
-  const key = knowledgeJobKey(date, options.workspace);
+  const key = knowledgeJobKey(knowledgeSlot(now), options.workspace);
   try {
-    // An absent key is claimed; a failed run of the same day is retried; a
+    // An absent key is claimed; a failed run of the same slot is retried; a
     // running or finished one is left alone.
     if (!(await options.store.claimJobRun(key, now)) && !(await options.store.retryJobRun(key, now))) return false;
   } catch (error) {

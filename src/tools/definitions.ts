@@ -19,7 +19,7 @@ export const MAX_NEW_DESCRIPTION_CHARS = 2500;
 export const MAX_DUE_WITHIN_DAYS = 60;
 export const MIN_SEARCH_QUERY_CHARS = 2;
 export const MAX_SEARCH_QUERY_CHARS = 200;
-export const MAX_KNOWLEDGE_ID_CHARS = 64;
+export const MAX_KNOWLEDGE_ID_CHARS = 300;
 export const MAX_MAILBOX_LABEL_CHARS = 20;
 export const MIN_MAIL_QUERY_CHARS = 2;
 export const MAX_MAIL_QUERY_CHARS = 200;
@@ -352,14 +352,14 @@ export const KNOWLEDGE_TOOLS: Anthropic.Tool[] = [
   {
     name: 'get_knowledge_page',
     description:
-      'One stored UzSU Notion page by id, with its workspace (DE or UK), its link and text cut to 6000 characters. Call this when a search result is not enough to answer.',
+      'One UzSU Notion page, by the id of a search_knowledge result or by a Notion page link the person pasted, with its workspace (DE or UK), its link and text cut to 6000 characters. Call this when a search result is not enough to answer, and whenever the person pastes a Notion link.',
     input_schema: {
       type: 'object',
       properties: {
         id: {
           type: 'string',
           maxLength: MAX_KNOWLEDGE_ID_CHARS,
-          description: 'The id of a page returned by search_knowledge.',
+          description: 'A page id from search_knowledge, or a Notion page link the user pasted.',
         },
       },
       required: ['id'],
