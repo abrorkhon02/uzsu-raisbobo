@@ -52,7 +52,7 @@ describe('the introduction when the bot is added to a group', () => {
     expect(messages[0]!.startsWith(`${intro.memberLead}\n\n${intro.howToAsk}\n\n<blockquote expandable>`)).toBe(true);
     expect(messages[0]).toContain('• Questions about UzSU: <i>"What is UzSU?"</i>');
     expect(messages[0]).not.toContain('Tasks and deadlines');
-    expect(messages[0]).toContain('• Recall the chats I am in, up to 90 days back: <i>"What did we decide on the venue?"</i>');
+    expect(messages[0]).toContain('• Recall the chats I am in, up to 180 days back: <i>"What did we decide on the venue?"</i>');
     expect(messages[0]).toContain('• Forget a message of yours, the one you reply to: <i>"Forget this."</i>');
     expect(messages[0]).not.toContain('Save a decision or fact');
   });

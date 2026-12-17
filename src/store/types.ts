@@ -157,7 +157,7 @@ export interface DueDeletion {
 
 /**
  * One stored chat message: a text or caption RaisBobo received, or one of
- * its own answers, kept word for word until the 90-day purge.
+ * its own answers, kept word for word until the daily purge.
  */
 export interface ChatMessageRecord {
   chatId: number;

@@ -11,7 +11,7 @@ import type { MailAccess } from './mail/access';
 import type { ModelClient } from './model/client';
 import { costMicroUsd, tokenCounts } from './model/cost';
 import { SourceCollector, type AnswerSource } from './format/answer';
-import { BRIEF_BLOCK, currentMessageLabel, HISTORY_NOTICE, memberMessageLabel, memberPreamble, OLDER_BLOCK, preamble, RECALL_BLOCK, RECENT_BLOCK } from './model/prompt';
+import { BRIEF_BLOCK, currentMessageLabel, HISTORY_NOTICE, memberMessageLabel, memberPreamble, preamble, RECALL_BLOCK, RECENT_BLOCK } from './model/prompt';
 import { maxRequestCostMicroUsd, type SpendLedger } from './model/spend';
 import type { MemberRequestOutcome, SpendPool, Store } from './store/types';
 import type { Pick } from './text';
@@ -31,8 +31,6 @@ export const HISTORY_LIMIT_NOTICE = 'ask_chat_history was already used twice for
 export const AUTO_RECALL_HITS = 5;
 /** A message with fewer words gets no automatic recall. */
 export const AUTO_RECALL_MIN_WORDS = 4;
-/** An older part of the window shorter than this goes to the answering model word for word instead of to the brief model. */
-export const BRIEF_MIN_CHARS = 12_000;
 export const RATE_LIMIT_PER_HOUR = 30;
 export const MAX_MESSAGE_CHARS = 4000;
 /** A message longer than this goes to the strong model. */
@@ -404,26 +402,25 @@ export class Assistant {
 
   /**
    * The context blocks of a turn, in order: recalled messages, the brief of the
-   * older part of the window (or that part word for word when it is short), and
-   * the newest RECENT_MESSAGES messages. Every block is labelled as quoted chat
-   * data. A part that fails is left out; the answer never waits on it.
+   * older part of the window (always condensed, never word for word), and the
+   * newest RECENT_MESSAGES messages. Every block is labelled as quoted chat
+   * data. The older part is left out when the hourly limit refuses its call or
+   * the call fails; the answer never waits on it.
    */
   private async contextBlocks(turn: Turn): Promise<string[]> {
     const { memory, logger } = this.options;
     const key = windowKey(turn.context);
     const { recent, older } = await memory.context(key);
     const olderText = transcript(older);
-    // A brief is a model call: it counts against the hourly limit, and a person near the limit gets the older part cut instead, and one slot always stays for the answer.
-    const briefed = older.length > 0 && olderText.length >= BRIEF_MIN_CHARS && this.limiter.take(turn.userId, this.options.clock().getTime(), 1);
-    const verbatim = briefed ? recent : [...older, ...recent];
+    // A brief is a model call: it counts against the hourly limit, and a person near the limit gets the older part left out instead, and one slot always stays for the answer.
+    const briefed = older.length > 0 && this.limiter.take(turn.userId, this.options.clock().getTime(), 1);
     const [brief, recalled] = await Promise.all([
       briefed ? this.brief.brief(olderText, turn.text, { pool: turn.pool, userId: turn.userId }) : Promise.resolve(null),
-      this.autoRecall(key, turn.text, verbatim),
+      this.autoRecall(key, turn.text, recent),
     ]);
     const blocks: string[] = [];
     if (recalled.length > 0) blocks.push(`${RECALL_BLOCK}\n${recalled.join('\n')}`);
     if (brief !== null) blocks.push(`${BRIEF_BLOCK}\n${brief}`);
-    if (!briefed && older.length > 0) blocks.push(`${OLDER_BLOCK}\n${olderText}`);
     if (recent.length > 0) blocks.push(`${RECENT_BLOCK}\n${transcript(recent)}`);
     logger.info(
       { event: 'context_built', recent: recent.length, older_chars: olderText.length, brief_used: brief !== null, recall_hits: recalled.length },

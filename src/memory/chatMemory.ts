@@ -8,11 +8,11 @@ import type { ChatContextRow, ChatMessageRecord, SavedFact, Store } from '../sto
 import { truncate } from '../text';
 import { MemoryAccess, type AccessCheck, type MemoryAsker } from './memoryAccess';
 
-// Discussion memory: the chat messages RaisBobo keeps for 90 days, who may
+// Discussion memory: the chat messages RaisBobo keeps for MEMORY_DAYS days, who may
 // recall which of them, who may make it forget one, and the daily purge.
 
 /** How long a chat message is kept and can be recalled. */
-export const MEMORY_DAYS = 90;
+export const MEMORY_DAYS = 180;
 export const MEMORY_MS = MEMORY_DAYS * 24 * 60 * 60 * 1000;
 /** The most messages one recall returns. */
 export const RECALL_LIMIT = 20;
@@ -21,13 +21,17 @@ export const RECALL_TEXT_MAX = 500;
 /** The most saved facts one knowledge search returns. */
 export const SAVED_FACT_LIMIT = 5;
 /** How far back the short-term window reaches. */
-export const WINDOW_DAYS = 14;
+export const WINDOW_DAYS = 30;
 export const WINDOW_MS = WINDOW_DAYS * 24 * 60 * 60 * 1000;
 /** The newest messages of the window, handed to the answering model word for word. */
-export const RECENT_MESSAGES = 30;
+export const RECENT_MESSAGES = 100;
+/** The messages right before the newest RECENT_MESSAGES: condensed by the brief model, never sent word for word. */
+export const OLDER_MESSAGES = 100;
 /** The most characters of the older part of the window (beyond RECENT_MESSAGES): about 25k tokens at 4 characters a token. */
 export const WINDOW_MAX_CHARS = 100_000;
-/** The most rows one window read fetches. */
+/** The most rows one context read fetches: both parts of the window plus a small margin. */
+const CONTEXT_ROWS = RECENT_MESSAGES + OLDER_MESSAGES + 10;
+/** The most rows one ask_chat_history "recent" read fetches: the whole short-term window. */
 const WINDOW_ROWS = 2000;
 /** The most characters of chat text one ask_chat_history call hands the history model: about 100k tokens. */
 export const DEEP_MAX_CHARS = 400_000;
@@ -120,7 +124,7 @@ export interface ContextLine {
 export interface ChatContext {
   /** The newest RECENT_MESSAGES messages. */
   recent: ContextLine[];
-  /** The rest of the window, newest kept first within WINDOW_MAX_CHARS. */
+  /** The OLDER_MESSAGES messages before those, newest kept first within WINDOW_MAX_CHARS. */
   older: ContextLine[];
 }
 
@@ -325,18 +329,19 @@ export class ChatMemory {
   /**
    * The short-term window of a turn: the stored messages of this chat and thread from every participant, people
    * and the bot, over the last WINDOW_DAYS days, without the message being answered. The newest RECENT_MESSAGES
-   * are `recent`; the rest, newest kept first within WINDOW_MAX_CHARS, are `older`. A chat the asker may not read
+   * are `recent`; the next OLDER_MESSAGES, newest kept first within WINDOW_MAX_CHARS, are `older`; nothing
+   * further back is returned. A chat the asker may not read
    * at the key's tier has no window: an excluded chat, and the member tier in an exec group. The bot's rows stored
    * under the exec tier are left out unless the scope allows exec rows. A failed read is logged and gives an empty
    * window, so an answer never waits on it.
    */
   async context(key: WindowKey): Promise<ChatContext> {
-    const rows = await this.rows(key, WINDOW_MS, WINDOW_ROWS);
+    const rows = await this.rows(key, WINDOW_MS, CONTEXT_ROWS);
     if (rows === null) return { recent: [], older: [] };
     const lines = rows.map((row) => this.toLine(row));
     return {
       recent: lines.slice(0, RECENT_MESSAGES).reverse(),
-      older: newestWithin(lines.slice(RECENT_MESSAGES), WINDOW_MAX_CHARS),
+      older: newestWithin(lines.slice(RECENT_MESSAGES, RECENT_MESSAGES + OLDER_MESSAGES), WINDOW_MAX_CHARS),
     };
   }
 
