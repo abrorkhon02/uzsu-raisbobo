@@ -27,8 +27,8 @@ async function seedPoll(h: Harness, telegramPollId = 'poll-1') {
 
 describe('poll updates', () => {
   it('asks Telegram for poll and poll_answer updates', () => {
-    expect(allowedUpdates(false)).toEqual(expect.arrayContaining(['poll', 'poll_answer']));
-    expect(allowedUpdates(true)).toEqual(expect.arrayContaining(['poll', 'poll_answer']));
+    expect(allowedUpdates()).toEqual(expect.arrayContaining(['poll', 'poll_answer']));
+    expect(allowedUpdates()).toEqual(expect.arrayContaining(['poll', 'poll_answer']));
   });
 
   it('records a vote on a poll Rais created', async () => {

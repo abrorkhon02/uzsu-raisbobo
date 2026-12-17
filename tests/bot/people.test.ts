@@ -297,6 +297,23 @@ describe('register fix round: seeding and Linear identity', () => {
     expect((await register_(h)).map((r) => [r.name, r.linearId])).toEqual([['Dana Card', 'u-9']]);
   });
 
+  it('never links Linear to a card entry whose Telegram id came from a matching username', async () => {
+    const h = await createHarness();
+    await h.rawStore.insertRegisterPerson({
+      name: 'Dana Card',
+      email: 'dana@uzsu.example',
+      telegramUsername: 'dana_handle',
+      source: 'card',
+      now: new Date('2026-11-01T10:00:00.000Z'),
+    });
+    await h.send(groupText({ id: 9702, is_bot: false, first_name: 'Someone Else', username: 'dana_handle' }, GROUP_ID, 'hello'));
+    setUsers(h, [{ id: 'u-9', name: 'Dana Good', email: 'dana@uzsu.example' }]);
+
+    await syncRegisterFromLinear(syncOptions(h));
+
+    expect((await register_(h)).map((r) => [r.name, r.telegramId, r.linearId])).toEqual([['Dana Card', 9702, null]]);
+  });
+
   it('seeds nothing over an email owned by another Telegram id and continues after a unique clash', async () => {
     const h = await createHarness();
     await h.rawStore.insertRegisterPerson({ name: 'Other Owner', telegramId: 999, email: 'amina@uzsu.example', source: 'card', now: NOW });

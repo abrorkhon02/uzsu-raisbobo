@@ -1,8 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import { Prisma, type PrismaClient } from '@prisma/client';
 import type { MailWatchState } from '../mail/types';
+import { profileName, profileUsername } from '../membership/profile';
+import { normalizeName } from '../people';
 import { PrismaReminderStore } from '../reminders/prismaReminderStore';
 import { fieldsAllowed, normalizeEmail, normalizeUsername } from '../register/fields';
+import { planRegisterSync, type RegisterSyncPerson } from '../register/sync';
 import { isUniqueViolation } from './uniqueViolation';
 import { REMINDER_CLAIM_LEASE_MS } from './types';
 import type {
@@ -20,11 +23,16 @@ import type {
   ChatContextRow,
   ChatMessageRecord,
   DueDeletion,
+  GroupMembership,
+  GroupMembershipEvent,
+  GroupMembershipSource,
+  GroupMembershipStatus,
   JobRunStatus,
   KnowledgePage,
   KnowledgeWorkspace,
   MemberRecord,
   MemberRequestOutcome,
+  MembershipProfile,
   NewApplicationDelivery,
   NewMemberJoin,
   NewPendingAction,
@@ -53,6 +61,8 @@ import type {
   SavedFactQuery,
   Store,
   SpendPool,
+  StructureRole,
+  StructureRoleInput,
   UsageEntry,
 } from './types';
 
@@ -434,8 +444,8 @@ export class PrismaStore extends PrismaReminderStore implements Store {
     return result.count;
   }
 
-  async listKnowledgePages(): Promise<KnowledgePage[]> {
-    const rows = await this.prisma.knowledgePage.findMany();
+  async listKnowledgePages(options?: { title?: string }): Promise<KnowledgePage[]> {
+    const rows = await this.prisma.knowledgePage.findMany(options?.title === undefined ? undefined : { where: { title: options.title } });
     return rows.map((row) => ({
       id: row.id,
       workspace: row.workspace === 'UK' ? 'UK' : 'DE',
@@ -1112,6 +1122,217 @@ export class PrismaStore extends PrismaReminderStore implements Store {
   purgeChatReminders(before: Date): Promise<number> {
     return this.prisma.$executeRaw`DELETE FROM "chat_reminders" WHERE "status" <> 'active' AND "created_at" < ${before}`;
   }
+
+  async recordGroupMembership(event: GroupMembershipEvent): Promise<void> {
+    await this.prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(${REGISTER_LOCK_KEY})`;
+      const leftAt = event.status === 'left' ? event.at : null;
+      if (event.source === 'import') {
+        // The import only inserts missing rows and refreshes rows already 'member';
+        // a 'left' row and an earlier last_seen_at stay as they are.
+        await tx.$executeRaw`
+          INSERT INTO "group_memberships" ("chat_id", "telegram_id", "status", "first_seen_at", "last_seen_at", "left_at", "source")
+          VALUES (${BigInt(event.chatId)}, ${BigInt(event.telegramId)}, ${event.status}, ${event.at}, ${event.at}, ${leftAt}, ${event.source})
+          ON CONFLICT ("chat_id", "telegram_id") DO UPDATE SET
+            "last_seen_at" = GREATEST("group_memberships"."last_seen_at", EXCLUDED."last_seen_at")
+          WHERE "group_memberships"."status" = 'member'`;
+      } else {
+        await tx.$executeRaw`
+          INSERT INTO "group_memberships" ("chat_id", "telegram_id", "status", "first_seen_at", "last_seen_at", "left_at", "source")
+          VALUES (${BigInt(event.chatId)}, ${BigInt(event.telegramId)}, ${event.status}, ${event.at}, ${event.at}, ${leftAt}, ${event.source})
+          ON CONFLICT ("chat_id", "telegram_id") DO UPDATE SET
+            "status" = EXCLUDED."status",
+            "last_seen_at" = GREATEST("group_memberships"."last_seen_at", EXCLUDED."last_seen_at"),
+            "left_at" = CASE
+              WHEN EXCLUDED."status" = 'member' THEN NULL
+              WHEN "group_memberships"."status" = 'left' THEN COALESCE("group_memberships"."left_at", EXCLUDED."left_at")
+              ELSE EXCLUDED."left_at"
+            END,
+            "source" = EXCLUDED."source"`;
+      }
+      if (event.profile !== undefined) {
+        await this.upsertRegisterFromProfile(tx, event.telegramId, event.profile, event.at, event.allowNewPerson && event.status === 'member');
+      }
+    });
+  }
+
+  /**
+   * Fills the register entry of this Telegram id from a profile, in the caller's transaction.
+   * Creates an entry only when allowed; otherwise refreshes an existing one and ignores an unknown id.
+   */
+  private async upsertRegisterFromProfile(
+    tx: Prisma.TransactionClient,
+    telegramId: number,
+    profile: MembershipProfile,
+    now: Date,
+    allowNewPerson: boolean,
+  ): Promise<void> {
+    const name = profileName(profile);
+    const username = profileUsername(profile);
+    const syncPerson = (row: RegisterRow): RegisterSyncPerson => ({
+      id: row.id,
+      name: row.name,
+      telegramId: row.telegramId === null ? null : Number(row.telegramId),
+      telegramUsername: row.telegramUsername,
+      linearId: row.linearId,
+      source: row.source,
+    });
+    const existingRow = await tx.registerPerson.findUnique({ where: { telegramId: BigInt(telegramId) } });
+    const holderRow = username === null ? null : await tx.registerPerson.findUnique({ where: { telegramUsername: username } });
+    const existing = existingRow === null ? null : syncPerson(existingRow);
+    const usernameHolder = holderRow === null ? null : syncPerson(holderRow);
+    const targetId = existing?.id ?? (username !== null && usernameHolder !== null && usernameHolder.telegramId === null ? usernameHolder.id : undefined);
+    let nameTaken = false;
+    if (name !== null) {
+      const rows = await tx.$queryRaw<{ id: string }[]>`
+        SELECT "id"::text AS "id" FROM "register_people"
+        WHERE lower(btrim("name")) = lower(btrim(${name}))
+          ${targetId === undefined ? Prisma.empty : Prisma.sql`AND "id" <> ${targetId}::uuid`}
+        LIMIT 1`;
+      nameTaken = rows.length > 0;
+    }
+    const action = planRegisterSync({ telegramId, profile, allowNewPerson, existing, usernameHolder, nameTaken });
+    if (action.action === 'none') return;
+    if (action.action === 'create') {
+      if (action.clearUsernameId !== null) {
+        await tx.registerPerson.updateMany({
+          where: { id: action.clearUsernameId, telegramId: { not: null } },
+          data: { telegramUsername: null, updatedAt: now },
+        });
+      }
+      await tx.registerPerson.create({
+        data: {
+          id: randomUUID(),
+          name: action.name,
+          telegramId: BigInt(telegramId),
+          telegramUsername: action.username,
+          source: 'telegram',
+          createdAt: now,
+          updatedAt: now,
+        },
+      });
+      return;
+    }
+    if (action.action === 'attach') {
+      await tx.registerPerson.update({
+        where: { id: action.targetId },
+        data: {
+          telegramId: BigInt(telegramId),
+          ...(action.name === null ? {} : { name: action.name }),
+          updatedAt: now,
+        },
+      });
+      return;
+    }
+    if (action.clearUsernameId !== null) {
+      await tx.registerPerson.updateMany({
+        where: { id: action.clearUsernameId, telegramId: { not: null } },
+        data: { telegramUsername: null, updatedAt: now },
+      });
+    }
+    await tx.registerPerson.update({
+      where: { id: action.targetId },
+      data: {
+        ...(action.name === null ? {} : { name: action.name }),
+        ...(action.username === null ? {} : { telegramUsername: action.username }),
+        updatedAt: now,
+      },
+    });
+  }
+
+  async listGroupMemberships(chatId?: number): Promise<GroupMembership[]> {
+    const rows = await this.prisma.groupMembership.findMany({
+      where: chatId === undefined ? {} : { chatId: BigInt(chatId) },
+      orderBy: [{ chatId: 'asc' }, { telegramId: 'asc' }],
+    });
+    return rows.map((row) => ({
+      chatId: Number(row.chatId),
+      telegramId: Number(row.telegramId),
+      status: row.status as GroupMembershipStatus,
+      firstSeenAt: row.firstSeenAt,
+      lastSeenAt: row.lastSeenAt,
+      leftAt: row.leftAt,
+      source: row.source as GroupMembershipSource,
+    }));
+  }
+
+  async chatTitles(chatIds: readonly number[]): Promise<Map<number, string>> {
+    if (chatIds.length === 0) return new Map();
+    const rows = await this.prisma.$queryRaw<{ chat_id: bigint; chat_title: string }[]>`
+      SELECT DISTINCT ON ("chat_id") "chat_id", "chat_title"
+      FROM "chat_messages"
+      WHERE "chat_id" = ANY(${chatIds.map((id) => BigInt(id))}::bigint[]) AND "chat_title" IS NOT NULL AND "chat_title" <> ''
+      ORDER BY "chat_id", "sent_at" DESC, "message_id" DESC`;
+    return new Map(rows.map((row) => [Number(row.chat_id), row.chat_title]));
+  }
+
+  async listStructureRoles(workspace?: KnowledgeWorkspace): Promise<StructureRole[]> {
+    const rows = await this.prisma.structureRole.findMany({
+      where: workspace === undefined ? {} : { workspace },
+      orderBy: [{ name: 'asc' }, { id: 'asc' }],
+    });
+    return rows.map(toStructureRole);
+  }
+
+  async replaceStructureRoles(
+    workspace: KnowledgeWorkspace,
+    roles: readonly StructureRoleInput[],
+    pageEditedAt: Date,
+    extractedAt: Date,
+  ): Promise<StructureRole[]> {
+    return this.prisma.$transaction(async (tx) => {
+      const people = await tx.registerPerson.findMany({ select: { id: true, name: true } });
+      const byName = new Map<string, string[]>();
+      for (const person of people) {
+        const key = normalizeName(person.name);
+        const ids = byName.get(key);
+        if (ids) ids.push(person.id);
+        else byName.set(key, [person.id]);
+      }
+      await tx.structureRole.deleteMany({ where: { workspace } });
+      const written: StructureRole[] = [];
+      for (const input of roles) {
+        const matches = byName.get(normalizeName(input.name)) ?? [];
+        const registerPersonId = matches.length === 1 ? matches[0]! : null;
+        const id = randomUUID();
+        await tx.structureRole.create({
+          data: {
+            id,
+            workspace,
+            name: input.name,
+            registerPersonId,
+            branch: input.branch,
+            team: input.team,
+            role: input.role,
+            level: input.level,
+            toConfirm: input.toConfirm,
+            extractedAt,
+            pageEditedAt,
+          },
+        });
+        written.push({ ...input, id, workspace, registerPersonId, extractedAt, pageEditedAt });
+      }
+      return written;
+    });
+  }
+}
+
+type StructureRoleRow = Prisma.StructureRoleGetPayload<object>;
+
+function toStructureRole(row: StructureRoleRow): StructureRole {
+  return {
+    id: row.id,
+    workspace: row.workspace === 'UK' ? 'UK' : 'DE',
+    name: row.name,
+    registerPersonId: row.registerPersonId,
+    branch: row.branch as StructureRole['branch'],
+    team: row.team as StructureRole['team'],
+    role: row.role,
+    level: row.level as StructureRole['level'],
+    toConfirm: row.toConfirm,
+    extractedAt: row.extractedAt,
+    pageEditedAt: row.pageEditedAt,
+  };
 }
 
 interface ReminderRow {

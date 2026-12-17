@@ -28,14 +28,16 @@ const register: AccessRegister = {
   members: { dailyRequests: 20, maxAnswerTokens: 400 },
 };
 
+const person = (h: Harness, name: string, telegramId: number, telegramUsername?: string) =>
+  h.rawStore.insertRegisterPerson({ name, telegramId, ...(telegramUsername === undefined ? {} : { telegramUsername }), source: 'card', now: NOW });
+
 async function harness(): Promise<Harness> {
   const h = await createHarness({ register });
   h.tg.setStatus(MEMBERS, TG.member.id, 'member');
+  // Amina is a known team member and the exec who asks in these tests, as in production.
+  await person(h, 'Amina', TG.amina.id, 'aminak');
   return h;
 }
-
-const person = (h: Harness, name: string, telegramId: number, telegramUsername?: string) =>
-  h.rawStore.insertRegisterPerson({ name, telegramId, ...(telegramUsername === undefined ? {} : { telegramUsername }), source: 'card', now: NOW });
 
 describe('pinging register people in an answer', () => {
   it('defangs a register handle when no ping tool returned the person in the turn', async () => {
@@ -117,7 +119,9 @@ describe('poll_non_voters', () => {
     await h.press(TG.amina, h.tg.cardsIn(GROUP_ID).at(-1)!, '✅ Do it');
     const pollId = h.tg.pollIdOf(GROUP_ID, h.tg.callsOf('sendPoll')[0]!.messageId!);
     await h.send(pollAnswer(TG.bek, pollId, [0], ['id-Yes']));
-    await h.send(pollUpdate(pollId, { texts: ['Yes', 'No'], counts: [1, 0] }));
+    // Amina asked for the poll and votes too, so she is not among the non-voters.
+    await h.send(pollAnswer(TG.amina, pollId, [0], ['id-Yes']));
+    await h.send(pollUpdate(pollId, { texts: ['Yes', 'No'], counts: [2, 0] }));
   }
 
   async function nonVoters(h: Harness): Promise<Record<string, unknown>> {
@@ -171,6 +175,9 @@ describe('poll_non_voters grants the ping', () => {
     h.model.script(tool('create_poll', { question: 'Call?', options: ['Yes', 'No'] }), text('Done.'));
     await h.send(groupText(TG.amina, GROUP_ID, `${BOT_MENTION} poll please`));
     await h.press(TG.amina, h.tg.cardsIn(GROUP_ID).at(-1)!, '✅ Do it');
+    const pollId = h.tg.pollIdOf(GROUP_ID, h.tg.callsOf('sendPoll')[0]!.messageId!);
+    // Amina asked for the poll and votes too, so she is not among the non-voters.
+    await h.send(pollAnswer(TG.amina, pollId, [0], ['id-Yes']));
     h.model.script(tool('poll_non_voters', {}), text(`@plain_member [Hidden Person](tg://user?id=${TG.hidden.id}) @aminak please vote`));
 
     await h.send(groupText(TG.amina, GROUP_ID, `${BOT_MENTION} ping the ones who did not vote`));
@@ -201,6 +208,9 @@ async function postedPoll(h: Harness): Promise<void> {
   h.model.script(tool('create_poll', { question: 'Call?', options: ['Yes', 'No'] }), text('Done.'));
   await h.send(groupText(TG.amina, GROUP_ID, `${BOT_MENTION} poll please`));
   await h.press(TG.amina, h.tg.cardsIn(GROUP_ID).at(-1)!, '✅ Do it');
+  const pollId = h.tg.pollIdOf(GROUP_ID, h.tg.callsOf('sendPoll')[0]!.messageId!);
+  // Amina asked for the poll and votes too, so she is not among the non-voters.
+  await h.send(pollAnswer(TG.amina, pollId, [0], ['id-Yes']));
 }
 
 const askNonVoters = async (h: Harness): Promise<Record<string, unknown>> => {

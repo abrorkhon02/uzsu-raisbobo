@@ -46,8 +46,8 @@ const idOf = (update: Update): number => (update.message ?? update.edited_messag
 
 describe('recording received messages', () => {
   it('asks Telegram for edited messages too', () => {
-    expect(allowedUpdates(false)).toContain('edited_message');
-    expect(allowedUpdates(true)).toContain('edited_message');
+    expect(allowedUpdates()).toContain('edited_message');
+    expect(allowedUpdates()).toContain('edited_message');
   });
 
   it('stores a group message with its sender, chat title, topic and Telegram date', async () => {

@@ -4,13 +4,11 @@ import { logError, type Logger } from '../logger';
 import type { People } from '../people';
 import type { Store } from '../store/types';
 import { isUniqueViolation } from '../store/uniqueViolation';
-import { isValidName, normalizeEmail, normalizeUsername } from './fields';
+import { isValidName, MAX_NAME, normalizeEmail, normalizeUsername } from './fields';
 
 // The first roster of the people register: the people of config/people.json at
 // startup, and the active Linear users once a day. Both only fill gaps: an entry
 // that exists keeps every value it holds, so a field a card set is never undone.
-
-const MAX_NAME = 64;
 
 /** The JobRun key of the Linear roster sync of one Berlin day. */
 export function peopleLinearJobKey(date: string): string {
@@ -114,6 +112,12 @@ export async function syncRegisterFromLinear(options: LinearRosterOptions): Prom
         if (await store.findRegisterPersonByContact({ linearId: user.id })) continue;
         const byEmail = await store.findRegisterPersonByContact({ email });
         if (byEmail) {
+          // A card entry's Telegram id came from a matching username, not from people.json: it never earns a Linear link,
+          // because the link decides an officer's Linear scope.
+          if (byEmail.source === 'card' && byEmail.telegramId !== null) {
+            skipped += 1;
+            continue;
+          }
           if (byEmail.linearId === null) await store.fillRegisterPerson(byEmail.id, { linearId: user.id, expectEmail: email }, now);
           continue;
         }

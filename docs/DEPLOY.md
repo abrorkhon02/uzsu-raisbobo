@@ -341,8 +341,19 @@ Every schema change is its own folder under `prisma/migrations`, and a migration
 - `20261217150000_chat_reminders`: `chat_reminders`, one row per reminder (chat id, topic, creator and tier, text up to 500 characters, due time, repeat `none`, `daily` or `weekly`, status `active`, `sent`, `canceled` or `missed`, send attempts, claim time). Additive; the table is empty after the deploy. Run `npx prisma migrate deploy` before the start. A private reminder is stored with the person's Telegram id as `chat_id`. The daily memory purge deletes `sent`, `canceled` and `missed` rows older than 180 days.
 - `20261218100000_member_voice_cap`: `voice_notes` (default 0) on `member_daily_usage`, the voice messages a member sent on a Berlin date. Additive; it holds no audio or text.
 - `20261215140000_knowledge_page_public`: `public_url` on `knowledge_pages` (nullable link, NULL when the page is not published). Additive; members read only pages that have a link and get that link, and existing rows stay hidden from them until the next sync reads it.
+- `20261218120000_people_sync`: `group_memberships` (one row per Telegram person and known group: chat id, Telegram id, status `member` or `left`, first and last seen, left time and source `join`, `leave`, `message` or `import`), `structure_roles` (the roles extracted from each workspace's Structure page, matched to a register person when the name is unique) and the `telegram` value in the `source` CHECK of `register_people`. Additive; the tables are empty after the deploy. Run `npx prisma migrate deploy` before the start. Rollback: an older build runs fine on the new schema, but reverting the `source` CHECK fails once any `telegram` row exists; delete or change those rows first.
 
 Only `chat_messages` holds message text (the discussion memory, 180 days); no other table holds a message. `polls` and `poll_answers` hold poll texts and the votes of named polls for the same 180 days. `chat_reminders` holds the text of each reminder a person asked for.
+
+### People import
+
+`npm run import:members -- <file>` imports the current memberships of the known groups from a JSON file kept outside the repository. It is a dry run unless `--apply` is passed, and both runs print counts only, including the count of unmapped group titles, never a title, a name or a username. Only exec-kind groups may add a new register person; a row in a member group or the door chat adds the membership only. After applying, delete the file from the server (`rm <file>`).
+
+```sh
+npm run import:members -- /tmp/members.json          # dry run, nothing written
+npm run import:members -- /tmp/members.json --apply  # writes memberships and register people
+rm /tmp/members.json
+```
 
 ### Chat reminders tick
 
@@ -367,7 +378,7 @@ pm2 restart uzsu-raisbobo
 
 Run exactly one instance. Two processes polling the same token conflict, and the rate limits live in the memory of one process. Conversation history is read from the stored messages (last 7 days per person, chat and topic), so a restart keeps it; pending actions survive in the database.
 
-The bot asks Telegram for `message`, `edited_message`, `callback_query`, `my_chat_member`, `poll` and `poll_answer` updates only (`allowed_updates` is passed on every start). An edited message only updates the stored text of the message and is never answered. Channel posts, inline queries and business messages are never delivered, so they are never answered.
+The bot asks Telegram for `message`, `edited_message`, `callback_query`, `my_chat_member`, `poll`, `poll_answer` and `chat_member` updates (`allowed_updates` is passed on every start); `chat_member` feeds the group membership register and the door whether or not the door is on. An edited message only updates the stored text of the message and is never answered. Channel posts, inline queries and business messages are never delivered, so they are never answered.
 
 At startup, before polling begins, every action still marked running is left over from a stopped process (rows with no claim time, from before the second migration, included): it is marked `interrupted`, its payload is cleared, and its card shows "Interrupted, nothing confirmed. Check Linear before asking again." The Linear change may or may not have happened, so the asker checks Linear before asking again. Every `job_runs` row still `running` is deleted at the same point, so a claim cut off by the stop never blocks the next run; `failed` and `finished` rows stay: a failed mail slot is retried only inside its own Berlin hour, a failed brief or Notion sync only on the same day, and a finished run never runs again. The scheduled timers start only after the database is connected, the recovery above is done and the bot is initialised; each job's startup tick runs under the same in-flight guard as its interval ticks, so a slow startup run turns the next interval tick into a no-op.
 
@@ -520,7 +531,7 @@ Environment variables (all in the server-side `.env`, see `.env.example`):
 
 There are no config files for the door.
 
-Required rights in the member chat: add RaisBobo as an administrator with only "Delete messages" turned on. Telegram sends `chat_member` updates (joins and leaves) only to an administrator, and the bot deletes welcomes, reminders, thanks lines and goodbyes. This holds even when the chat is a `members` group of the register: only "Delete messages" stays on. RaisBobo does not need to pin in the member chat. While the door is on, RaisBobo also asks Telegram for `chat_member` updates; the Superheroes group needs no extra right for it.
+Required rights in the member chat: add RaisBobo as an administrator with only "Delete messages" turned on. Telegram sends `chat_member` updates (joins and leaves) only to an administrator, and the bot deletes welcomes, reminders, thanks lines and goodbyes. This holds even when the chat is a `members` group of the register: only "Delete messages" stays on. RaisBobo does not need to pin in the member chat. RaisBobo asks Telegram for `chat_member` updates always, door on or off, because joins, leaves and messages feed the group membership register; the Superheroes group needs no extra right for it.
 
 Behaviour to expect: in the member chat RaisBobo does the door work. When the register lists that chat as a `members` group, addressed text there (a mention, or a reply to RaisBobo's own answer) is answered by the member tier; a reply to a door message is not a question, and the ids of RaisBobo's answers are kept in memory, so after a restart only a mention works for older answers; otherwise it takes no questions there. In a group that is neither chat it posts one "wrong door" line and leaves; a channel gets nothing. `/pending` works in a private chat for current administrators of the member chat; `/start` stays RaisBobo's own.
 

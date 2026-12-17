@@ -38,17 +38,17 @@ import type { People } from './people';
 import { createReminders, type Reminders, type RemindersOptions } from './reminders/app';
 import { ActionService } from './services/actions';
 import { ChatMemory } from './memory/chatMemory';
+import { membershipTracker } from './membership/tracker';
 import type { Store } from './store/types';
 import { randomPick, realSleep, type Pick, type Sleep } from './text';
 import { memberToolList, officerToolList, toolList } from './tools/definitions';
 import { ToolRunner } from './tools/runner';
 
-/** The update types the bot asks Telegram for. */
-export const ALLOWED_UPDATES = ['message', 'edited_message', 'callback_query', 'my_chat_member', 'poll', 'poll_answer'] as const;
+/** The update types the bot asks Telegram for. `chat_member` always arrives: joins and leaves feed the membership register and the door. */
+export const ALLOWED_UPDATES = ['message', 'edited_message', 'callback_query', 'my_chat_member', 'poll', 'poll_answer', 'chat_member'] as const;
 
-/** With the door on, joins and leaves of the member chat arrive as `chat_member` updates too. */
-export function allowedUpdates(doorOn: boolean): readonly (typeof ALLOWED_UPDATES[number] | 'chat_member')[] {
-  return doorOn ? [...ALLOWED_UPDATES, 'chat_member'] : [...ALLOWED_UPDATES];
+export function allowedUpdates(): readonly (typeof ALLOWED_UPDATES)[number][] {
+  return [...ALLOWED_UPDATES];
 }
 
 /** The door of the member chat; absent means the door features are off. */
@@ -314,6 +314,16 @@ export function createApp(options: AppOptions): App {
     : null;
   const answers = new GroupAnswers();
   bot.use(groupGuard(logger, register.groups.map((group) => group.chatId), doorOptions ? { memberChatId: doorOptions.memberChatId, wrongDoor } : undefined));
+  // Before the door and the recorder: records joins, leaves and message presence of known groups.
+  bot.use(
+    membershipTracker({
+      store: options.store,
+      access,
+      ...(doorOptions === undefined ? {} : { doorChatId: doorOptions.memberChatId }),
+      clock,
+      logger,
+    }),
+  );
   // When the member chat is also a registered members group, addressed text there reaches member Q&A.
   const memberQuestions = doorOptions !== undefined && register.on && register.groups.find((group) => group.chatId === doorOptions.memberChatId)?.kind === 'members';
   // Before every handler that answers or swallows an update: the door drops edits in the member chat, so storing comes first.
