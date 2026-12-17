@@ -54,7 +54,7 @@ describe('PrismaStore pending actions', () => {
     await store.createPending(a);
     await store.setCardMessage(a.id, 5001);
 
-    expect(await store.getPending(a.id)).toEqual({ ...a, cardMessageId: 5001, state: 'pending', resolvedAt: null, claimedAt: null });
+    expect(await store.getPending(a.id)).toEqual({ ...a, cardMessageId: 5001, state: 'pending', resolvedAt: null, claimedAt: null, batchId: null, batchIndex: null });
     expect(await store.getPending(randomUUID())).toBeNull();
   });
 
@@ -194,6 +194,39 @@ describe('PrismaStore pending actions', () => {
     expect(await store.getPending(stuck.id)).toBeNull();
     expect(await store.getPending(resolvedNew.id)).not.toBeNull();
     expect(await store.getPending(open.id)).not.toBeNull();
+  });
+
+  it('changes the actions of a shared card all together or not at all', async () => {
+    const first = action();
+    const second = action({ id: randomUUID() });
+    await store.createPending({ ...first, batchId: first.id, batchIndex: 0 });
+    await store.createPending({ ...second, batchId: first.id, batchIndex: 1 });
+
+    expect((await store.getBatch(first.id)).map((row) => [row.id, row.batchIndex])).toEqual([[first.id, 0], [second.id, 1]]);
+    // One action already ended on its own: the card is no longer whole, so nothing changes.
+    await prisma.pendingAction.update({ where: { id: second.id }, data: { state: 'cancelled' } });
+    expect(await store.claimBatch(first.id, T0)).toBe(false);
+    expect(await store.getPending(first.id)).toMatchObject({ state: 'pending' });
+
+    await prisma.pendingAction.update({ where: { id: second.id }, data: { state: 'pending' } });
+    expect(await store.claimBatch(first.id, T0)).toBe(true);
+    expect(await store.claimBatch(first.id, T0)).toBe(false);
+    expect((await store.getBatch(first.id)).map((row) => [row.state, row.claimedAt])).toEqual([['running', T0], ['running', T0]]);
+  });
+
+  it('cancels or expires a shared card whole, clearing every payload', async () => {
+    const first = action();
+    const second = action({ id: randomUUID() });
+    await store.createPending({ ...first, batchId: first.id, batchIndex: 0 });
+    await store.createPending({ ...second, batchId: first.id, batchIndex: 1 });
+    const late = new Date(T0.getTime() + 10 * MINUTE);
+
+    expect(await store.cancelBatch(first.id, late)).toBe(false);
+    expect(await store.expireBatch(first.id, T0)).toBe(false);
+    expect(await store.expireBatch(first.id, late)).toBe(true);
+    expect((await store.getBatch(first.id)).map((row) => [row.state, row.payload])).toEqual([['expired', {}], ['expired', {}]]);
+    expect(await store.cancelBatch(first.id, T0)).toBe(false);
+    expect(await store.getBatch(randomUUID())).toEqual([]);
   });
 
   it('deletes an action whose card could not be posted', async () => {

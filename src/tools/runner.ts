@@ -60,6 +60,8 @@ export interface ExecToolContext {
   turn?: TurnFacts;
   /** The turn carries a file; tools that write without a card are refused. */
   fileTurn?: boolean;
+  /** Collects the turn's proposals for one card posted after the answer; without it, each card is posted at once. */
+  cards?: ActionPayload[];
 }
 
 /** A member asking: only the knowledge tools and the member memory tools run for them. */
@@ -878,6 +880,10 @@ export class ToolRunner {
 
   /** Posts the confirmation card of a payload; nothing changes until the asker presses. */
   private async post(payload: ActionPayload, context: ExecToolContext): Promise<ToolOutcome> {
+    if (context.cards) {
+      context.cards.push(payload);
+      return ok({ status: 'awaiting_confirmation' });
+    }
     const posted = await this.options.actions.propose(
       payload,
       context.asker.telegramId,

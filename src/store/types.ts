@@ -67,9 +67,14 @@ export interface PendingAction {
   claimedAt: Date | null;
   /** When the action reached a final state. */
   resolvedAt: Date | null;
+  /** The card several actions share: the id of its first action; null for an action on a card of its own. */
+  batchId: string | null;
+  /** The place of the action on its shared card, from 0; null for an action on a card of its own. */
+  batchIndex: number | null;
 }
 
-export type NewPendingAction = Omit<PendingAction, 'cardMessageId' | 'state' | 'claimedAt' | 'resolvedAt'>;
+export type NewPendingAction = Omit<PendingAction, 'cardMessageId' | 'state' | 'claimedAt' | 'resolvedAt' | 'batchId' | 'batchIndex'> &
+  Partial<Pick<PendingAction, 'batchId' | 'batchIndex'>>;
 
 export interface ActionLogEntry {
   at: Date;
@@ -442,6 +447,14 @@ export interface Store extends ReminderStore {
   expirePending(id: string, now: Date): Promise<boolean>;
   /** Pending actions whose time ran out at `now`. */
   duePendingExpiries(now: Date): Promise<PendingAction[]>;
+  /** The actions of one shared card, in card order; empty when none is left. */
+  getBatch(batchId: string): Promise<PendingAction[]>;
+  /** Every action of a shared card pending -> running when none has expired at `now`, in one transaction; true only when every action changed. */
+  claimBatch(batchId: string, now: Date): Promise<boolean>;
+  /** Every action of a shared card pending -> cancelled when none has expired at `now`, clearing the payloads; all or nothing. */
+  cancelBatch(batchId: string, now: Date): Promise<boolean>;
+  /** Every action of a shared card pending -> expired when expired at `now`, clearing the payloads; all or nothing. */
+  expireBatch(batchId: string, now: Date): Promise<boolean>;
   /**
    * Deletes actions resolved on or before `resolvedBefore`, and any action
    * created on or before `createdBefore` whatever its state. Returns the count.

@@ -18,7 +18,7 @@ const EXEC_ABILITIES = [
   '- Move or clear a due date: _"Move OPS-12 to Friday."_',
   "- Change an issue's state: _\"Mark OPS-12 as done.\"_",
   '- Assign an issue, or unassign it: _"Give OPS-12 to Malika."_',
-  '- Several changes on one card: _"Move OPS-12 to Friday and assign it to Malika."_',
+  '- Several changes to one issue: _"Move OPS-12 to Friday and assign it to Malika."_',
   '- Comment on an issue: _"Comment on OPS-12 that the poster is approved."_',
   '- Create an issue: _"Create an issue in InfoCom: spring event poster, due 20 March."_',
   '- Search the UzSU Notion pages: _"Who handles sponsorship in UK?"_',

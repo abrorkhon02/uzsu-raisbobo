@@ -6,16 +6,17 @@ import type { Assistant, Reply } from '../assistant';
 import { sendBrief } from '../brief/send';
 import type { BriefProvider } from '../brief/types';
 import { berlinDate, type Clock } from '../clock';
-import { assistantHelp, line } from '../copy';
+import { assistantHelp, CARD_NOT_POSTED, line } from '../copy';
 import { FILE_QUESTION, type AttachedFile } from '../model/files';
 import { deliverAnswer, sendHtmlPart } from '../format/deliver';
 import { splitHtml } from '../format/split';
 import { logError, type Logger } from '../logger';
 import type { ChatMemory } from '../memory/chatMemory';
 import type { People, Person } from '../people';
-import { placementOptions, type Placement } from '../services/actions';
+import { placementOptions, type ActionService, type Placement } from '../services/actions';
 import type { Store } from '../store/types';
 import { splitMessage, truncate, type Pick } from '../text';
+import type { ActionPayload } from '../tools/actions';
 import type { TurnFacts } from '../tools/runner';
 import type { KeyedLock } from '../keyedLock';
 import { createLiveStatus, type LiveStatusHandle } from './liveStatus';
@@ -49,6 +50,8 @@ export interface MessageHandlerOptions {
   memberVisible?: (pageId: string) => boolean;
   /** Downloads the file of a photo, image or PDF question from Telegram. */
   fetchFile: FileFetcher;
+  /** Posts the confirmation cards an exec turn proposed, as one card when there are several. */
+  actions: { proposeAll: ActionService['proposeAll'] };
 }
 
 /** The bot's own mentions in a text: whether there is one, and the handles to cut from the text. */
@@ -364,6 +367,8 @@ async function handle(turn: Turn, person: Person): Promise<void> {
   const question = typed.length === 0 ? FILE_QUESTION : typed;
 
   const live = liveStatus(turn);
+  // The turn's proposals are collected and posted after the answer, so several become one card.
+  const cards: ActionPayload[] = [];
   let answer: Reply | null;
   try {
     answer = await options.assistant.answer({
@@ -371,13 +376,34 @@ async function handle(turn: Turn, person: Person): Promise<void> {
       deep,
       ...(turn.replyContext === null ? {} : { replyContext: turn.replyContext }),
       ...(file === undefined ? {} : { file }),
-      context: { tier: 'exec', asker: person, placement, chat, turn: turn.facts },
+      context: { tier: 'exec', asker: person, placement, chat, turn: turn.facts, cards },
       live,
     });
-  } finally {
+  } catch (error) {
     await live.stop();
+    // The cards proposed before the failure are still posted, so the asker can confirm them.
+    await postCards(turn, person, cards);
+    throw error;
   }
+  await live.stop();
+  if (!(await postCards(turn, person, cards)) && answer !== null) answer = { ...answer, text: `${answer.text}\n\n${CARD_NOT_POSTED}` };
   await replySender(turn, allowed, 'exec')(answer);
+}
+
+/** Posts the cards an exec turn proposed; true when every one was posted. Never throws. */
+async function postCards(turn: Turn, person: Person, cards: readonly ActionPayload[]): Promise<boolean> {
+  if (cards.length === 0) return true;
+  const { options, placement, facts } = turn;
+  try {
+    return await options.actions.proposeAll(cards, person.telegramId, placement, {
+      messageId: facts.messageId,
+      chatTitle: facts.chatTitle,
+      ...(facts.stored ? { stored: facts.stored } : {}),
+    });
+  } catch (error) {
+    logError(options.logger, error, 'card_post_failed');
+    return false;
+  }
 }
 
 /**

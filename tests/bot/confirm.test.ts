@@ -296,15 +296,13 @@ describe('prompt injection', () => {
     await h.send(privateText(TG.amina, 'what does OPS-12 say?'));
 
     expect(h.linear.mutations).toEqual([]);
+    // Both proposals of the turn share one card.
     const cards = h.tg.cardsIn(TG.amina.id);
-    expect(cards.map((c) => c.text)).toEqual([
-      'Move due date to 1 Jan\n\nOrder tea for the meetup OPS-13',
-      'Remove assignee\n\nOrder tea for the meetup OPS-13',
-    ]);
+    expect(cards.map((c) => c.text)).toEqual(['Move due date to 1 Jan\nOrder tea for the meetup OPS-13\n\nRemove assignee\nOrder tea for the meetup OPS-13']);
 
     await h.press(TG.bek, cards[0]!, '✅ Do it');
     await h.advance(10 * MINUTE);
-    await h.press(TG.amina, cards[1]!, '✅ Do it');
+    await h.press(TG.amina, cards[0]!, '✅ Do it');
 
     expect(h.linear.mutations).toEqual([]);
   });

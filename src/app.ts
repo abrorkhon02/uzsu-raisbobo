@@ -319,6 +319,7 @@ export function createApp(options: AppOptions): App {
       memory,
       fetchFile: options.fetchFile ?? telegramFetcher(options.token),
       ...(memberVisible ? { memberVisible } : {}),
+      actions,
     }),
   );
 

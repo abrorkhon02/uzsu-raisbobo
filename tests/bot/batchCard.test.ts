@@ -1,0 +1,253 @@
+import { afterAll, beforeEach, describe, expect, it } from 'vitest';
+import { CANCEL_BUTTON, DO_IT_BUTTON, SAVE_FOR_EXECS_BUTTON, SAVE_FOR_MEMBERS_BUTTON, toast } from '../../src/copy';
+import { LinearError } from '../../src/linear/types';
+import { parseCallbackData } from '../../src/services/actions';
+import { createHarness, GROUP_ID, MINUTE, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
+import { text, tool, tools } from '../helpers/fakeModel';
+import { BOT_MENTION, callback, privateText, topicText } from '../helpers/telegram';
+
+let h: Harness;
+beforeEach(async () => {
+  h = await createHarness();
+});
+afterAll(async () => {
+  if (usingPrisma()) await testPrisma().$disconnect();
+});
+
+const TRIP = { team: 'ops', title: 'Plan the spring trip' };
+const POSTER = { team: 'ops', title: 'Print the gala poster' };
+
+const PENDING_CARD = 'Create issue in Operations\nPlan the spring trip\n\nCreate issue in Operations\nPrint the gala poster';
+
+const createTrip = { method: 'createIssue', args: [{ teamId: 'team-ops', title: 'Plan the spring trip', description: 'Requested by Amina through RaisBobo.' }] };
+const createPoster = { method: 'createIssue', args: [{ teamId: 'team-ops', title: 'Print the gala poster', description: 'Requested by Amina through RaisBobo.' }] };
+
+const INTERRUPTED = '⚠️ Interrupted, nothing confirmed. Check Linear before asking again.';
+
+/** Amina asks for two issues in one message; the model proposes both in one turn. Returns the one card and its action ids. */
+async function proposeTwo() {
+  h.model.script(tools({ name: 'create_issue', input: TRIP }, { name: 'create_issue', input: POSTER }), text('Both are on one card.'));
+  await h.send(privateText(TG.amina, 'create an issue for the spring trip and one for the gala poster'));
+  const cards = h.tg.cardsIn(TG.amina.id);
+  expect(cards).toHaveLength(1);
+  const card = cards[0]!;
+  const batchId = parseCallbackData(card.buttons[0]!.data!)!.id;
+  const ids = (await h.store.getBatch(batchId)).map((row) => row.id);
+  return { card, batchId, ids };
+}
+
+describe('several write actions in one turn', () => {
+  it('share one card, posted before the answer, with one pair of buttons', async () => {
+    const { card, ids } = await proposeTwo();
+
+    expect(card.text).toBe(PENDING_CARD);
+    expect(card.buttons.map((b) => b.text)).toEqual([DO_IT_BUTTON, CANCEL_BUTTON]);
+    expect(ids).toHaveLength(2);
+    expect(h.model.toolResults(1).map((r) => JSON.parse(r.content as string) as unknown)).toEqual([
+      { status: 'awaiting_confirmation' },
+      { status: 'awaiting_confirmation' },
+    ]);
+    const texts = h.tg.textsTo(TG.amina.id);
+    expect(texts.indexOf(PENDING_CARD)).toBeLessThan(texts.indexOf('Both are on one card.'));
+    expect(h.linear.mutations).toEqual([]);
+  });
+
+  it('run both on one press, each issue requested by the asker, and the card shows both outcomes', async () => {
+    const { card, ids } = await proposeTwo();
+
+    await h.press(TG.amina, card, DO_IT_BUTTON);
+
+    expect(h.linear.mutations).toEqual([createTrip, createPoster]);
+    const shown = h.tg.message(TG.amina.id, card.messageId);
+    expect(shown.text).toBe(
+      'Create issue in Operations\nPlan the spring trip OPS-101\n✅ Created\n\nCreate issue in Operations\nPrint the gala poster OPS-102\n✅ Created\n\n2 of 2 done',
+    );
+    expect(shown.buttons).toEqual([]);
+    for (const id of ids) expect(await h.store.getPending(id)).toMatchObject({ state: 'done', payload: {} });
+    expect(await h.actionLog()).toEqual([
+      { telegramUserId: TG.amina.id, kind: 'create_issue', linearIdentifier: 'OPS-101', outcome: 'done' },
+      { telegramUserId: TG.amina.id, kind: 'create_issue', linearIdentifier: 'OPS-102', outcome: 'done' },
+    ]);
+  });
+
+  it('go on after one fails, and the card shows both results and the tally', async () => {
+    const { card, ids } = await proposeTwo();
+    h.linear.failNext = new LinearError('nope', 'REJECTED');
+
+    await h.press(TG.amina, card, DO_IT_BUTTON);
+
+    expect(h.linear.mutations).toEqual([createTrip, createPoster]);
+    const shown = h.tg.message(TG.amina.id, card.messageId).text;
+    expect(shown).toBe(
+      'Create issue in Operations\nPlan the spring trip\n⚠️ Linear did not confirm. Check the issue before retrying.\n\nCreate issue in Operations\nPrint the gala poster OPS-101\n✅ Created\n\n1 of 2 done',
+    );
+    expect((await h.store.getPending(ids[0]!))?.state).toBe('failed');
+    expect((await h.store.getPending(ids[1]!))?.state).toBe('done');
+    expect((await h.actionLog()).map((e) => e.outcome)).toEqual(['failed', 'done']);
+  });
+
+  it('are all cancelled by Cancel, and a later press runs nothing', async () => {
+    const { card, ids } = await proposeTwo();
+
+    await h.press(TG.amina, card, CANCEL_BUTTON);
+    await h.press(TG.amina, card, DO_IT_BUTTON);
+
+    expect(h.linear.mutations).toEqual([]);
+    expect(h.tg.message(TG.amina.id, card.messageId)).toMatchObject({ text: `${PENDING_CARD}\n\n✖️ Cancelled`, buttons: [] });
+    for (const id of ids) expect(await h.store.getPending(id)).toMatchObject({ state: 'cancelled', payload: {} });
+    expect(h.tg.toasts).toEqual([undefined, toast.handled]);
+    expect((await h.actionLog()).map((e) => e.outcome)).toEqual(['cancelled', 'cancelled']);
+  });
+
+  it('run once on a second press and on two presses that arrive together', async () => {
+    const { card } = await proposeTwo();
+    const data = card.buttons[0]!.data!;
+
+    await Promise.all([
+      h.send(callback(TG.amina, card.chatId, data, card.messageId)),
+      h.send(callback(TG.amina, card.chatId, data, card.messageId)),
+    ]);
+    const edits = h.tg.callsOf('editMessageText').length;
+    await h.press(TG.amina, card, DO_IT_BUTTON);
+    await h.press(TG.amina, card, CANCEL_BUTTON);
+
+    expect(h.linear.mutations).toEqual([createTrip, createPoster]);
+    expect(h.tg.callsOf('editMessageText')).toHaveLength(edits);
+    expect(h.tg.toasts.slice(-2)).toEqual([toast.handled, toast.handled]);
+    expect((await h.actionLog()).map((e) => e.outcome)).toEqual(['done', 'done']);
+  });
+
+  it('are expired together by the sweep, with one card edit', async () => {
+    const { card, ids } = await proposeTwo();
+    const edits = h.tg.callsOf('editMessageText').length;
+
+    await h.advance(9 * MINUTE);
+    expect(h.tg.message(TG.amina.id, card.messageId).buttons).toHaveLength(2);
+    await h.advance(1 * MINUTE);
+
+    expect(h.tg.message(TG.amina.id, card.messageId)).toMatchObject({ text: `${PENDING_CARD}\n\n⏳ Expired`, buttons: [] });
+    expect(h.tg.callsOf('editMessageText')).toHaveLength(edits + 1);
+    for (const id of ids) expect(await h.store.getPending(id)).toMatchObject({ state: 'expired', payload: {} });
+    expect((await h.actionLog()).map((e) => e.outcome)).toEqual(['expired', 'expired']);
+    await h.press(TG.amina, card, DO_IT_BUTTON);
+    expect(h.linear.mutations).toEqual([]);
+    expect(h.tg.toasts).toEqual([toast.expired]);
+  });
+
+  it("refuse someone else's press, logged once per action, and change nothing", async () => {
+    h.model.script(tools({ name: 'create_issue', input: TRIP }, { name: 'create_issue', input: POSTER }), text('Card is up.'));
+    await h.send(topicText(TG.amina, GROUP_ID, 7, `${BOT_MENTION} create the trip and poster issues`));
+    const cards = h.tg.cardsIn(GROUP_ID);
+    expect(cards).toHaveLength(1);
+    const card = cards[0]!;
+
+    await h.press(TG.bek, card, DO_IT_BUTTON);
+    await h.press(TG.bek, card, CANCEL_BUTTON);
+
+    expect(h.tg.toasts).toEqual([toast.notYours, toast.notYours]);
+    expect(h.linear.mutations).toEqual([]);
+    expect(h.tg.message(GROUP_ID, card.messageId).buttons).toHaveLength(2);
+    expect((await h.actionLog()).map((e) => [e.telegramUserId, e.outcome])).toEqual([
+      [TG.bek.id, 'refused'],
+      [TG.bek.id, 'refused'],
+      [TG.bek.id, 'refused'],
+      [TG.bek.id, 'refused'],
+    ]);
+
+    await h.press(TG.amina, card, DO_IT_BUTTON);
+    expect(h.linear.mutations).toEqual([createTrip, createPoster]);
+  });
+});
+
+describe('a card mixing an issue and a save', () => {
+  it('asks who may read the save, and one press creates the issue and saves the fact', async () => {
+    h.model.script(
+      tools({ name: 'create_issue', input: TRIP }, { name: 'save_to_knowledge', input: { text: 'The spring trip budget is 900 EUR.' } }),
+      text('Card is up.'),
+    );
+    await h.send(privateText(TG.amina, 'the spring trip budget is 900 EUR: create the issue and save that'));
+    const cards = h.tg.cardsIn(TG.amina.id);
+    expect(cards).toHaveLength(1);
+    const card = cards[0]!;
+    expect(card.buttons.map((b) => b.text)).toEqual([SAVE_FOR_EXECS_BUTTON, SAVE_FOR_MEMBERS_BUTTON, CANCEL_BUTTON]);
+
+    await h.press(TG.amina, card, SAVE_FOR_MEMBERS_BUTTON);
+
+    expect(h.linear.mutations).toEqual([createTrip]);
+    const facts = await h.rawStore.searchSavedFacts({ terms: ['spring'], match: 'any', membersOnly: false, limit: 10 });
+    expect(facts.map((f) => [f.text, f.visibility])).toEqual([['The spring trip budget is 900 EUR.', 'members']]);
+    const shown = h.tg.message(TG.amina.id, card.messageId);
+    expect(shown.text.endsWith('2 of 2 done')).toBe(true);
+    expect(shown.buttons).toEqual([]);
+    expect((await h.actionLog()).map((e) => [e.kind, e.outcome])).toEqual([
+      ['create_issue', 'done'],
+      ['save_fact', 'done'],
+    ]);
+  });
+});
+
+describe('a single action in a turn', () => {
+  it('keeps its own card, as before', async () => {
+    h.model.script(tool('create_issue', TRIP), text('Card is up.'));
+    await h.send(privateText(TG.amina, 'create an issue for the spring trip'));
+    const card = h.tg.cardsIn(TG.amina.id)[0]!;
+    const id = parseCallbackData(card.buttons[0]!.data!)!.id;
+
+    expect(card.text).toBe('Create issue in Operations\n\nPlan the spring trip');
+    expect(await h.store.getPending(id)).toMatchObject({ batchId: null, batchIndex: null });
+
+    await h.press(TG.amina, card, DO_IT_BUTTON);
+    expect(h.tg.message(TG.amina.id, card.messageId).text).toBe('Create issue in Operations\n\nPlan the spring trip OPS-101\n\n✅ Created');
+  });
+});
+
+describe('a shared card left running by a stopped process', () => {
+  it('is recovered at startup: only the action still running is interrupted, and nothing runs again', async () => {
+    const { card, batchId, ids } = await proposeTwo();
+    // The process claimed the card, finished the first action and stopped before the second.
+    expect(await h.store.claimBatch(batchId, h.now.value)).toBe(true);
+    await h.store.finishPending(ids[0]!, 'done', h.now.value);
+
+    await h.app.recover();
+
+    expect(await h.store.getPending(ids[0]!)).toMatchObject({ state: 'done' });
+    expect(await h.store.getPending(ids[1]!)).toMatchObject({ state: 'interrupted' });
+    expect(h.tg.message(TG.amina.id, card.messageId)).toMatchObject({
+      text: `Create issue in Operations\nPlan the spring trip\n✅ Created\n\nCreate issue in Operations\nPrint the gala poster\n${INTERRUPTED}\n\n1 of 2 done`,
+      buttons: [],
+    });
+    expect((await h.actionLog()).map((e) => [e.linearIdentifier, e.outcome])).toEqual([[null, 'interrupted']]);
+
+    await h.press(TG.amina, card, DO_IT_BUTTON);
+    await h.app.recover();
+    expect(h.linear.mutations).toEqual([]);
+    expect(h.tg.toasts).toEqual([toast.handled]);
+  });
+
+  it('leaves a running Linear call alone in the sweep and never starts the action interrupted meanwhile', async () => {
+    const { card, ids } = await proposeTwo();
+    let releaseLinear: () => void = () => undefined;
+    h.linear.gate = new Promise<void>((resolve) => {
+      releaseLinear = resolve;
+    });
+
+    await h.deliver(callback(TG.amina, card.chatId, card.buttons[0]!.data!, card.messageId));
+    await expect.poll(() => h.linear.mutations.length).toBe(1);
+    const edits = h.tg.callsOf('editMessageText').length;
+    await h.advance(5 * MINUTE);
+    // The first action's call is still out: it stays running; the second, claimed as long ago and not started, is ended.
+    expect(await h.store.getPending(ids[0]!)).toMatchObject({ state: 'running' });
+    expect(await h.store.getPending(ids[1]!)).toMatchObject({ state: 'interrupted' });
+    // The run holds the card, so the sweep leaves the edit to it.
+    expect(h.tg.callsOf('editMessageText')).toHaveLength(edits);
+    releaseLinear();
+    await h.app.idle();
+
+    expect(h.linear.mutations).toEqual([createTrip]);
+    expect(await h.store.getPending(ids[0]!)).toMatchObject({ state: 'done', payload: {} });
+    expect(h.tg.message(TG.amina.id, card.messageId).text).toBe(
+      `Create issue in Operations\nPlan the spring trip OPS-101\n✅ Created\n\nCreate issue in Operations\nPrint the gala poster\n${INTERRUPTED}\n\n1 of 2 done`,
+    );
+    expect((await h.actionLog()).map((e) => e.outcome).sort()).toEqual(['done', 'interrupted']);
+  });
+});

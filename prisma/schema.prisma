@@ -99,11 +99,14 @@ model PendingAction {
   state          PendingState
   claimedAt      DateTime?    @map("claimed_at") @db.Timestamptz(3)
   resolvedAt     DateTime?    @map("resolved_at") @db.Timestamptz(3)
+  batchId        String?      @map("batch_id") @db.Uuid
+  batchIndex     Int?         @map("batch_index")
 
   @@index([state, expiresAt])
   @@index([state, claimedAt])
   @@index([resolvedAt])
   @@index([createdAt])
+  @@index([batchId])
   @@map("pending_actions")
 }
 

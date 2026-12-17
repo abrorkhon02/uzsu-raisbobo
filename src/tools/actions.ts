@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { cardStatus, commentPrefix, forgetStatus, notionStatus, personStatus, pollStatus, reminderStatus, SAVE_QUESTION, saveStatus } from '../copy';
+import { batchTally, cardStatus, commentPrefix, forgetStatus, notionStatus, personStatus, pollStatus, reminderStatus, SAVE_QUESTION, saveStatus } from '../copy';
 import { REGISTER_FIELDS, type RegisterField } from '../register/fields';
 import { berlinDateTime } from '../clock';
 import { priorityLabel, type LinearClient } from '../linear/types';
@@ -440,6 +440,55 @@ export function cardText(payload: ActionPayload, state: CardState, created?: Cre
 export function cardPlain(payload: ActionPayload, state: CardState, created?: CreatedIssue, today?: string, note?: CardNote): string {
   const { header, body, status } = cardSections(payload, state, created, today, note);
   return [header, ...(status === null ? [] : [status]), body].map(htmlToPlain).join('\n\n');
+}
+
+/** One action on a card of several, and how far it got. */
+export interface BatchItem {
+  payload: ActionPayload;
+  state: CardState;
+  created?: CreatedIssue;
+  note?: CardNote;
+}
+
+/**
+ * A card of several actions as Telegram HTML: each action's own header, body
+ * and status line as one block, in order. While it waits the blocks carry no
+ * status (a save card's question comes once, last); cancelled or expired as a
+ * whole it ends with that one line; once run, each block shows its own outcome
+ * and the last line counts what was done.
+ */
+export function batchCardText(items: readonly BatchItem[], today?: string): string {
+  const blocks = batchBlocks(items, today).map(({ header, body, status }) => [header, body, ...(status === null ? [] : [status])].join('\n'));
+  const last = batchLastLine(items);
+  return [...blocks, ...(last === null ? [] : [last])].join('\n\n');
+}
+
+/** The card of several actions for a message Telegram refused as HTML; each status line comes before its body, as on a single card. */
+export function batchCardPlain(items: readonly BatchItem[], today?: string): string {
+  const blocks = batchBlocks(items, today).map(({ header, body, status }) => [header, ...(status === null ? [] : [status]), body].map(htmlToPlain).join('\n'));
+  const last = batchLastLine(items);
+  return [...blocks, ...(last === null ? [] : [htmlToPlain(last)])].join('\n\n');
+}
+
+/** Whether every action of the card is in one state that ends or holds the card as a whole. */
+function wholeCard(items: readonly BatchItem[]): 'pending' | 'cancelled' | 'expired' | null {
+  for (const state of ['pending', 'cancelled', 'expired'] as const) if (items.every((item) => item.state === state)) return state;
+  return null;
+}
+
+function batchBlocks(items: readonly BatchItem[], today: string | undefined): { header: string; body: string; status: string | null }[] {
+  const whole = wholeCard(items);
+  return items.map((item) => {
+    const sections = cardSections(item.payload, item.state, item.created, today, item.note);
+    return whole === null ? sections : { ...sections, status: null };
+  });
+}
+
+function batchLastLine(items: readonly BatchItem[]): string | null {
+  const whole = wholeCard(items);
+  if (whole === 'pending') return items.some((item) => item.payload.kind === 'save_fact') ? SAVE_QUESTION : null;
+  if (whole !== null) return cardStatus[whole];
+  return batchTally(items.filter((item) => item.state === 'done').length, items.length);
 }
 
 function cardSections(payload: ActionPayload, state: CardState, created: CreatedIssue | undefined, today: string | undefined, note?: CardNote): { header: string; body: string; status: string | null } {

@@ -15,6 +15,8 @@ import { MEMORY_MS, type ChatMemory } from '../memory/chatMemory';
 import { storeFactSink, type FactSink } from '../memory/factSink';
 import { REGISTER_COUNTRIES, type ActionOutcome, type PendingAction, type RegisterFields, type SavedFactVisibility, type Store } from '../store/types';
 import {
+  batchCardPlain,
+  batchCardText,
   cardText,
   cardPlain,
   executeAction,
@@ -23,6 +25,7 @@ import {
   parsePayload,
   payloadIdentifier,
   type ActionPayload,
+  type BatchItem,
   type CardState,
   type ChatActionPayload,
   type CreatedIssue,
@@ -75,6 +78,10 @@ export const STRANDED_AFTER_MS = 5 * 60 * 1000;
 /** Any action older than this is deleted, whatever its state. */
 export const MAX_ACTION_AGE_MS = 48 * 60 * 60 * 1000;
 
+/** Room kept free on a card of several actions for what the press adds: a margin, and each block's status line and link. */
+const BATCH_CARD_MARGIN = 300;
+const BATCH_STATUS_ROOM = 120;
+
 const CALLBACK_PATTERN = /^act:(do|dm|no):([0-9a-f-]{36})$/;
 
 /** Do it (on a save card: leadership only), members too (save cards only), or cancel. */
@@ -106,6 +113,22 @@ export function placementOptions(placement: Placement): {
       ? {}
       : { reply_parameters: { message_id: placement.replyTo, allow_sending_without_reply: true } }),
   };
+}
+
+/** A save card has no default: it asks who may read the fact, and only one of its two save buttons saves. */
+function cardKeyboard(save: boolean, id: string): InlineKeyboard {
+  return save
+    ? new InlineKeyboard()
+        .text(SAVE_FOR_EXECS_BUTTON, callbackData('do', id))
+        .text(SAVE_FOR_MEMBERS_BUTTON, callbackData('dm', id))
+        .row()
+        .text(CANCEL_BUTTON, callbackData('no', id))
+    : new InlineKeyboard().text(DO_IT_BUTTON, callbackData('do', id)).text(CANCEL_BUTTON, callbackData('no', id));
+}
+
+/** The state a shared card shows for an action that has left pending, from what the store holds. */
+function shownState(state: PendingAction['state']): CardState {
+  return state === 'running' || state === 'pending' ? 'interrupted' : state;
 }
 
 export interface PressInput {
@@ -153,6 +176,14 @@ export interface ActionServiceOptions {
  * runs it once, "Cancel" drops it, and the minute sweep expires what nobody
  * answered. Every transition is a conditional update in the store.
  */
+/** How a claimed action ended, for its card and its audit row; the caller edits the card, clears the payload and logs. */
+interface StepResult {
+  outcome: 'done' | 'failed' | 'cancelled' | 'interrupted';
+  created?: CreatedIssue;
+  note?: CardNote;
+  identifier: string | null;
+}
+
 /** Longest a card check waits for its source message's queued writes. */
 const SOURCE_WAIT_MS = 5000;
 
@@ -160,6 +191,8 @@ export class ActionService {
   private readonly newId: () => string;
   /** Actions whose Linear call this process has started and not finished; recovery leaves them alone. */
   private readonly dispatched = new Set<string>();
+  /** Shared cards this process is running; recovery ends their stranded actions but leaves the card edit to the run. */
+  private readonly runningBatches = new Set<string>();
   private readonly saveFact: FactSink;
 
   constructor(private readonly options: ActionServiceOptions) {
@@ -192,15 +225,7 @@ export class ActionService {
       createdAt: now,
       expiresAt: new Date(now.getTime() + PENDING_TTL_MS),
     });
-    // A save card has no default: it asks who may read the fact, and only one of its two save buttons saves.
-    const keyboard =
-      payload.kind === 'save_fact'
-        ? new InlineKeyboard()
-            .text(SAVE_FOR_EXECS_BUTTON, callbackData('do', id))
-            .text(SAVE_FOR_MEMBERS_BUTTON, callbackData('dm', id))
-            .row()
-            .text(CANCEL_BUTTON, callbackData('no', id))
-        : new InlineKeyboard().text(DO_IT_BUTTON, callbackData('do', id)).text(CANCEL_BUTTON, callbackData('no', id));
+    const keyboard = cardKeyboard(payload.kind === 'save_fact', id);
     let postedId: number | null = null;
     try {
       let shown = '';
@@ -243,6 +268,92 @@ export class ActionService {
   }
 
   /**
+   * Posts the cards of one turn. One action gets its own card as `propose`
+   * posts it; several share one card listing each in order, with one row per
+   * action linked by the first action's id, so each keeps its own claim,
+   * outcome and audit row. A shared card that would not fit Telegram's limit
+   * falls back to one card per action. True when every action got its card.
+   */
+  async proposeAll(payloads: readonly ActionPayload[], telegramUserId: number, placement: Placement, question?: CardQuestion): Promise<boolean> {
+    if (payloads.length === 0) return true;
+    if (payloads.length === 1) return this.propose(payloads[0]!, telegramUserId, placement, question);
+    const today = berlinDate(this.options.clock());
+    const pending: BatchItem[] = payloads.map((payload) => ({ payload, state: 'pending' }));
+    const limit = TELEGRAM_MAX_TEXT - BATCH_CARD_MARGIN - BATCH_STATUS_ROOM * payloads.length;
+    if (batchCardText(pending, today).length > limit || batchCardPlain(pending, today).length > limit) {
+      let all = true;
+      for (const payload of payloads) all = (await this.propose(payload, telegramUserId, placement, question)) && all;
+      return all;
+    }
+    return this.proposeBatch(payloads, telegramUserId, placement, question);
+  }
+
+  private async proposeBatch(payloads: readonly ActionPayload[], telegramUserId: number, placement: Placement, question?: CardQuestion): Promise<boolean> {
+    const { store, api, clock, logger, access } = this.options;
+    if (!(await access.execIn(telegramUserId, placement.chatId))) return false;
+    const now = clock();
+    const ids = payloads.map(() => this.newId());
+    const batchId = ids[0]!;
+    const items: BatchItem[] = payloads.map((payload) => ({ payload, state: 'pending' }));
+    const dropRows = async (): Promise<void> => {
+      for (const id of ids) await store.deletePending(id).catch((e: unknown) => logError(logger, e, 'pending_delete_failed'));
+    };
+    let postedId: number | null = null;
+    try {
+      for (const [index, payload] of payloads.entries()) {
+        await store.createPending({
+          id: ids[index]!,
+          telegramUserId,
+          chatId: placement.chatId,
+          kind: payload.kind,
+          payload,
+          createdAt: now,
+          expiresAt: new Date(now.getTime() + PENDING_TTL_MS),
+          batchId,
+          batchIndex: index,
+        });
+      }
+      const today = berlinDate(now);
+      let shown = '';
+      const messageId = await sendHtmlPart(api, logger, placement.chatId, batchCardText(items, today), {
+        ...placementOptions(placement),
+        reply_markup: cardKeyboard(payloads.some((payload) => payload.kind === 'save_fact'), batchId),
+      }, truncate(batchCardPlain(items, today), TELEGRAM_MAX_TEXT), { onSent: (_id, text) => (shown = text) });
+      postedId = messageId;
+      for (const id of ids) await store.setCardMessage(id, messageId);
+      if (question && this.options.memory) {
+        // As for a single card: the turn awaits the store before it ends, and the card is recorded once.
+        const recorded = this.options.memory.recordAnswer({
+          chatId: placement.chatId,
+          threadId: placement.threadId ?? null,
+          messageId,
+          chatTitle: question.chatTitle,
+          text: shown,
+          replyTo: question.messageId,
+          askerId: telegramUserId,
+          tier: 'exec',
+          card: true,
+        });
+        question.stored?.push(recorded);
+      }
+      for (const payload of payloads) logger.info({ event: 'action_proposed', kind: payload.kind, batch: payloads.length }, 'action proposed');
+      return true;
+    } catch (error) {
+      logError(logger, error, 'card_post_failed');
+      await dropRows();
+      if (postedId !== null) {
+        const today = berlinDate(clock());
+        const cancelled = items.map((item) => ({ ...item, state: 'cancelled' as const }));
+        // The card is posted but its rows are gone: its buttons would answer "stale" for good, so the card is closed.
+        await editHtmlMessage(api, logger, placement.chatId, postedId, batchCardText(cancelled, today), batchCardPlain(cancelled, today)).catch((e: unknown) =>
+          logError(logger, e, 'card_edit_failed'),
+        );
+      }
+      return false;
+    }
+  }
+
+  /**
    * Decides a press on a card: the checks and the state change happen here,
    * so the toast can be shown at once. The slow part (the Linear call and
    * the card edit) comes back as `after`, for the caller to run once the
@@ -255,6 +366,7 @@ export class ActionService {
     if (!(await access.execIn(input.fromId, input.chatId, { fresh: true }))) return {};
     const row = await store.getPending(input.id);
     if (!row || row.chatId !== input.chatId || row.cardMessageId !== input.messageId) return { toast: toast.stale };
+    if (row.batchId !== null) return this.pressBatch(input, row.batchId);
     const payload = parsePayload(row.payload);
     if (row.telegramUserId !== input.fromId) {
       await this.log(input.fromId, row, payload, 'refused');
@@ -282,6 +394,127 @@ export class ActionService {
   }
 
   /**
+   * A press on a card of several actions: the same checks as for one, made on
+   * the whole card. Someone else's press is refused and logged once per
+   * action; Cancel, a claim and an expiry change every action or none.
+   */
+  private async pressBatch(input: PressInput, batchId: string): Promise<PressResult> {
+    const { store, clock } = this.options;
+    const rows = await store.getBatch(batchId);
+    const first = rows[0];
+    if (!first || first.id !== input.id) return { toast: toast.stale };
+    const payloads = rows.map((row) => parsePayload(row.payload));
+    if (first.telegramUserId !== input.fromId) {
+      for (const [index, row] of rows.entries()) await this.log(input.fromId, row, payloads[index] ?? null, 'refused');
+      return { toast: toast.notYours };
+    }
+    if (rows.some((row) => row.state !== 'pending')) return { toast: rows.some((row) => row.state === 'expired') ? toast.expired : toast.handled };
+    const parsed = payloads.filter((payload): payload is ActionPayload => payload !== null);
+    if (parsed.length !== rows.length) return { toast: toast.stale };
+    // Only a card with a save has a members button, and its choice applies to every save on it.
+    if (input.choice === 'dm' && !parsed.some((payload) => payload.kind === 'save_fact')) return { toast: toast.stale };
+
+    const now = clock();
+    if (input.choice === 'no') {
+      if (!(await store.cancelBatch(batchId, now))) return this.notPendingBatch(batchId, parsed);
+      return {
+        after: async () => {
+          await this.editBatchCard(first, parsed.map((payload) => ({ payload, state: 'cancelled' })));
+          for (const [index, row] of rows.entries()) await this.log(row.telegramUserId, row, parsed[index]!, 'cancelled');
+        },
+      };
+    }
+    if (!(await store.claimBatch(batchId, now))) return this.notPendingBatch(batchId, parsed);
+    const visibility: SavedFactVisibility = input.choice === 'dm' ? 'members' : 'exec';
+    return { after: () => this.runBatch(rows, parsed.map((payload) => (payload.kind === 'save_fact' ? { ...payload, visibility } : payload))) };
+  }
+
+  /** The claim of a shared card failed: it expired, or it was already handled. */
+  private async notPendingBatch(batchId: string, payloads: readonly ActionPayload[]): Promise<PressResult> {
+    const { store, clock } = this.options;
+    const rows = await store.getBatch(batchId);
+    const first = rows[0];
+    if (!first) return { toast: toast.stale };
+    const now = clock();
+    if (rows.every((row) => row.state === 'pending') && first.expiresAt <= now) {
+      if (!(await store.expireBatch(batchId, now))) return { toast: toast.expired };
+      return {
+        toast: toast.expired,
+        after: async () => {
+          await this.editBatchCard(first, payloads.map((payload) => ({ payload, state: 'expired' })));
+          for (const [index, row] of rows.entries()) await this.log(row.telegramUserId, row, payloads[index] ?? null, 'expired');
+        },
+      };
+    }
+    return { toast: rows.some((row) => row.state === 'expired') ? toast.expired : toast.handled };
+  }
+
+  /**
+   * Runs a claimed shared card. The asker is checked once, as for one action;
+   * one who lost access gets every action cancelled and nothing shown. Then
+   * each action runs in order through the same step as a single card, with the
+   * same checks right before its write; a failure never stops the next one.
+   * The card is edited once at the end with every outcome, each action is
+   * logged, and the payloads are cleared only after the whole card.
+   */
+  private async runBatch(rows: readonly PendingAction[], payloads: readonly ActionPayload[]): Promise<void> {
+    const { store, clock, logger, access } = this.options;
+    const first = rows[0]!;
+    const batchId = first.batchId!;
+    if (!(await access.execIn(first.telegramUserId, first.chatId, { fresh: true }))) {
+      for (const row of rows) await this.quietly('pending_finish_failed', () => store.finishPending(row.id, 'cancelled', clock()));
+      for (const row of rows) await this.quietly('payload_clear_failed', () => store.clearPayload(row.id));
+      for (const [index, row] of rows.entries()) await this.log(row.telegramUserId, row, payloads[index]!, 'cancelled');
+      logger.info({ event: 'action_dropped_access_lost', batch: rows.length }, 'actions dropped, access lost');
+      return;
+    }
+    const items: BatchItem[] = [];
+    const logs: { row: PendingAction; payload: ActionPayload; result: StepResult }[] = [];
+    this.runningBatches.add(batchId);
+    try {
+      for (const [index, row] of rows.entries()) {
+        const payload = payloads[index]!;
+        let result: StepResult | null;
+        try {
+          result = await this.step(row, payload);
+        } catch (error) {
+          // The outcome is unknown: the card claims nothing, and the sweep ends a row left running.
+          logError(logger, error, 'action_failed');
+          items.push({ payload, state: 'interrupted' });
+          continue;
+        }
+        if (result === null) {
+          // Ended meanwhile by recovery, which logged it: the card shows what the store holds.
+          items.push({ payload, state: await this.storedState(row.id) });
+          continue;
+        }
+        items.push({ payload, state: result.outcome, ...(result.created ? { created: result.created } : {}), ...(result.note ? { note: result.note } : {}) });
+        logs.push({ row, payload, result });
+      }
+      await this.editBatchCard(first, items);
+      for (const row of rows) await this.quietly('payload_clear_failed', () => store.clearPayload(row.id));
+    } finally {
+      for (const row of rows) this.dispatched.delete(row.id);
+      this.runningBatches.delete(batchId);
+    }
+    for (const { row, payload, result } of logs) {
+      await this.log(row.telegramUserId, row, payload, result.outcome, result.identifier);
+      logger.info({ event: `action_${result.outcome}`, kind: payload.kind, batch: rows.length }, `action ${result.outcome}`);
+    }
+  }
+
+  /** The card state of an action from its stored row; interrupted when it cannot be read. */
+  private async storedState(id: string): Promise<CardState> {
+    try {
+      const row = await this.options.store.getPending(id);
+      return row ? shownState(row.state) : 'interrupted';
+    } catch (error) {
+      logError(this.options.logger, error, 'pending_read_failed');
+      return 'interrupted';
+    }
+  }
+
+  /**
    * Runs a claimed action. The asker is checked once more first, as an exec
    * in the card's chat: one who lost access meanwhile, or whose chat is no
    * longer an exec chat, gets nothing run and nothing shown, and the action
@@ -304,67 +537,72 @@ export class ActionService {
       logger.info({ event: 'action_dropped_access_lost', kind: payload.kind }, 'action dropped, access lost');
       return;
     }
+    let result: StepResult | null;
+    try {
+      result = await this.step(row, payload);
+      if (result === null) return;
+      // An interrupted card is edited only while its owner is still allowed, as recovery does.
+      if (result.outcome !== 'interrupted' || (await this.ownerAllowed(row))) await this.editCard(row, payload, result.outcome, result.created, result.note);
+      await this.quietly('payload_clear_failed', () => store.clearPayload(row.id));
+    } finally {
+      this.dispatched.delete(row.id);
+    }
+    await this.log(row.telegramUserId, row, payload, result.outcome, result.identifier);
+    logger.info({ event: `action_${result.outcome}`, kind: payload.kind }, `action ${result.outcome}`);
+  }
+
+  /**
+   * One claimed action, short of the card edit, the payload clear and the
+   * audit row, which its caller does: a single card right away, a shared card
+   * once every action has run. A save or forget whose source the asker may no
+   * longer reach ends cancelled. Right before the write the row is read again,
+   * and nothing runs unless it is still running with its payload and its claim
+   * is younger than the recovery threshold; an older claim is interrupted
+   * instead. Null when the action is no longer running and there is nothing to
+   * show or log. The row joins the dispatched set before its write and stays
+   * there until the caller removes it, after the payload is cleared.
+   */
+  private async step(row: PendingAction, payload: ActionPayload): Promise<StepResult | null> {
+    const { store, clock, logger } = this.options;
     // The asker is still an exec here, so the card may say it was cancelled.
     if (!(await this.sourceReadable(row, payload))) {
       await this.quietly('pending_finish_failed', () => store.finishPending(row.id, 'cancelled', clock()));
-      await this.editCard(row, payload, 'cancelled');
-      await this.quietly('payload_clear_failed', () => store.clearPayload(row.id));
-      await this.log(row.telegramUserId, row, payload, 'cancelled');
       logger.info({ event: 'action_dropped_source_unreadable', kind: payload.kind }, 'action dropped, source unreadable');
-      return;
+      return { outcome: 'cancelled', identifier: payloadIdentifier(payload) };
     }
     const current = await this.currentRun(row.id);
     if (!current) {
       logger.info({ event: 'action_dropped_not_running', kind: payload.kind }, 'action dropped, no longer running');
-      return;
+      return null;
     }
-    // Recovery takes a claim this old for stranded, so its Linear call must never start.
+    // Recovery takes a claim this old for stranded, so its write must never start.
     if (current.claimedAt === null || clock().getTime() - current.claimedAt.getTime() >= STRANDED_AFTER_MS) {
-      if (await this.interrupt(current, clock())) {
-        logger.info({ event: 'action_interrupted_before_dispatch', kind: payload.kind }, 'claim too old, action interrupted');
-      }
-      return;
+      if (!(await store.interruptPending(current.id, clock()))) return null;
+      logger.info({ event: 'action_interrupted_before_dispatch', kind: payload.kind }, 'claim too old, action interrupted');
+      return { outcome: 'interrupted', identifier: payloadIdentifier(payload) };
     }
-    if (payload.kind === 'save_fact') {
-      await this.runSave(row, payload);
-      return;
-    }
-    if (payload.kind === 'update_person') {
-      await this.runPerson(row, payload);
-      return;
-    }
+    if (payload.kind === 'save_fact') return this.saveStep(row, payload);
+    if (payload.kind === 'update_person') return this.personStep(row, payload);
     let outcome: 'done' | 'failed' = 'done';
     let created: CreatedIssue | undefined;
     let note: CardNote | undefined;
     let identifier = payloadIdentifier(payload);
     this.dispatched.add(row.id);
     try {
-      try {
-        const result = await this.dispatch(row, payload);
-        identifier = result.identifier;
-        if (result.url !== undefined && result.identifier !== null) created = { url: result.url, identifier: result.identifier };
-        if (result.partial) {
-          note = 'partial';
-          created = { url: result.partial.url, identifier: result.partial.id };
-        }
-      } catch (error) {
-        outcome = 'failed';
-        if (error instanceof NotionRejection || error instanceof PollRejection || error instanceof ReminderRejection) note = error.note;
-        else logError(logger, error, 'action_failed');
+      const result = await this.dispatch(row, payload);
+      identifier = result.identifier;
+      if (result.url !== undefined && result.identifier !== null) created = { url: result.url, identifier: result.identifier };
+      if (result.partial) {
+        note = 'partial';
+        created = { url: result.partial.url, identifier: result.partial.id };
       }
-      try {
-        await store.finishPending(row.id, outcome, clock());
-      } catch (error) {
-        logError(logger, error, 'pending_finish_failed');
-      } finally {
-        await this.editCard(row, payload, outcome, created, note);
-      }
-      await this.quietly('payload_clear_failed', () => store.clearPayload(row.id));
-    } finally {
-      this.dispatched.delete(row.id);
+    } catch (error) {
+      outcome = 'failed';
+      if (error instanceof NotionRejection || error instanceof PollRejection || error instanceof ReminderRejection) note = error.note;
+      else logError(logger, error, 'action_failed');
     }
-    await this.log(row.telegramUserId, row, payload, outcome, identifier);
-    logger.info({ event: `action_${outcome}`, kind: payload.kind }, `action ${outcome}`);
+    await this.quietly('pending_finish_failed', () => store.finishPending(row.id, outcome, clock()));
+    return { outcome, identifier, ...(created ? { created } : {}), ...(note ? { note } : {}) };
   }
 
   private async dispatch(row: PendingAction, payload: ActionPayload): Promise<ExecutionResult> {
@@ -594,83 +832,66 @@ export class ActionService {
   }
 
   /**
-   * Runs a claimed save card. The sink ends the card and writes the fact in
-   * one transaction, so the card shows what the store holds: saved, or
-   * cancelled when the source message was forgotten, edited since the card
-   * showed it, or aged out of memory. When the sink throws, the stored state
-   * decides: a commit that landed shows saved or cancelled, a row still
-   * running ends failed, and a state that cannot be read shows interrupted.
+   * A claimed save card. The sink ends the card and writes the fact in one
+   * transaction, so the outcome is what the store holds: saved, or cancelled
+   * when the source message was forgotten, edited since the card showed it, or
+   * aged out of memory. When the sink throws, the stored state decides: a
+   * commit that landed shows saved or cancelled, a row still running ends
+   * failed, and a state that cannot be read shows interrupted.
    */
-  private async runSave(row: PendingAction, payload: Extract<ActionPayload, { kind: 'save_fact' }>): Promise<void> {
-    const { store, logger } = this.options;
-    let outcome: 'done' | 'failed' | 'cancelled' | 'interrupted';
+  private async saveStep(row: PendingAction, payload: Extract<ActionPayload, { kind: 'save_fact' }>): Promise<StepResult | null> {
     this.dispatched.add(row.id);
-    try {
-      const saved = await this.save(row, payload);
-      if (saved === 'not_running') {
-        logger.info({ event: 'action_dropped_not_running', kind: payload.kind }, 'action dropped, no longer running');
-        return;
-      }
-      outcome = saved;
-      await this.editCard(row, payload, outcome);
-      await this.quietly('payload_clear_failed', () => store.clearPayload(row.id));
-    } finally {
-      this.dispatched.delete(row.id);
+    const saved = await this.save(row, payload);
+    if (saved === 'not_running') {
+      this.options.logger.info({ event: 'action_dropped_not_running', kind: payload.kind }, 'action dropped, no longer running');
+      return null;
     }
-    await this.log(row.telegramUserId, row, payload, outcome, null);
-    logger.info({ event: `action_${outcome}`, kind: payload.kind }, `action ${outcome}`);
+    return { outcome: saved, identifier: null };
   }
 
   /**
-   * Applies a confirmed register card in one transaction with the action's running -> done. A clash, a vanished
+   * A confirmed register card, applied in one transaction with the action's running -> done. A clash, a vanished
    * entry or a field changed since the card showed it leaves the register untouched and the card failed with its reason.
    */
-  private async runPerson(row: PendingAction, payload: Extract<ActionPayload, { kind: 'update_person' }>): Promise<void> {
+  private async personStep(row: PendingAction, payload: Extract<ActionPayload, { kind: 'update_person' }>): Promise<StepResult | null> {
     const { store, clock, logger } = this.options;
     let outcome: 'done' | 'failed' | 'interrupted' = 'failed';
     let note: PersonNote | undefined;
     this.dispatched.add(row.id);
-    try {
-      const before: Partial<RegisterFields> = {};
-      const after: Partial<RegisterFields> = {};
-      let valid = true;
-      for (const change of payload.changes) {
-        if (change.field === 'country' && change.after !== null && !(REGISTER_COUNTRIES as readonly string[]).includes(change.after)) valid = false;
-        (before as Record<string, string | null>)[change.field] = change.before;
-        (after as Record<string, string | null>)[change.field] = change.after;
-      }
-      if (!valid) {
-        await this.quietly('pending_finish_failed', () => store.finishPending(row.id, 'failed', clock()));
-      } else {
-        try {
-          const applied = await store.applyRegisterChange({ actionId: row.id, personId: payload.personId, before, after, updatedBy: row.telegramUserId, now: clock() });
-          if (applied === 'not_running') {
-            logger.info({ event: 'action_dropped_not_running', kind: payload.kind }, 'action dropped, no longer running');
-            return;
-          }
-          if (applied === 'done') outcome = 'done';
-          else note = applied;
-        } catch (error) {
-          logError(logger, error, 'action_failed');
-          let state: PendingAction['state'] | null = null;
-          try {
-            state = (await store.getPending(row.id))?.state ?? null;
-          } catch (readError) {
-            logError(logger, readError, 'pending_read_failed');
-          }
-          if (state === 'done') outcome = 'done';
-          else if (state === null) outcome = 'interrupted';
-          else if (state !== 'running') return;
-        }
-        if (outcome === 'failed') await this.quietly('pending_finish_failed', () => store.finishPending(row.id, 'failed', clock()));
-      }
-      await this.editCard(row, payload, outcome, undefined, note);
-      await this.quietly('payload_clear_failed', () => store.clearPayload(row.id));
-    } finally {
-      this.dispatched.delete(row.id);
+    const before: Partial<RegisterFields> = {};
+    const after: Partial<RegisterFields> = {};
+    let valid = true;
+    for (const change of payload.changes) {
+      if (change.field === 'country' && change.after !== null && !(REGISTER_COUNTRIES as readonly string[]).includes(change.after)) valid = false;
+      (before as Record<string, string | null>)[change.field] = change.before;
+      (after as Record<string, string | null>)[change.field] = change.after;
     }
-    await this.log(row.telegramUserId, row, payload, outcome, null);
-    logger.info({ event: `action_${outcome}`, kind: payload.kind }, `action ${outcome}`);
+    if (!valid) {
+      await this.quietly('pending_finish_failed', () => store.finishPending(row.id, 'failed', clock()));
+      return { outcome, identifier: null };
+    }
+    try {
+      const applied = await store.applyRegisterChange({ actionId: row.id, personId: payload.personId, before, after, updatedBy: row.telegramUserId, now: clock() });
+      if (applied === 'not_running') {
+        logger.info({ event: 'action_dropped_not_running', kind: payload.kind }, 'action dropped, no longer running');
+        return null;
+      }
+      if (applied === 'done') outcome = 'done';
+      else note = applied;
+    } catch (error) {
+      logError(logger, error, 'action_failed');
+      let state: PendingAction['state'] | null = null;
+      try {
+        state = (await store.getPending(row.id))?.state ?? null;
+      } catch (readError) {
+        logError(logger, readError, 'pending_read_failed');
+      }
+      if (state === 'done') outcome = 'done';
+      else if (state === null) outcome = 'interrupted';
+      else if (state !== 'running') return null;
+    }
+    if (outcome === 'failed') await this.quietly('pending_finish_failed', () => store.finishPending(row.id, 'failed', clock()));
+    return { outcome, identifier: null, ...(note ? { note } : {}) };
   }
 
   /** Writes a confirmed save card through the fact sink, with the visibility its press chose; the card's outcome. */
@@ -756,7 +977,14 @@ export class ActionService {
     const { store, clock, logger } = this.options;
     const now = clock();
     let expired = 0;
+    const batches = new Set<string>();
     for (const row of await store.duePendingExpiries(now)) {
+      if (row.batchId !== null) {
+        if (batches.has(row.batchId)) continue;
+        batches.add(row.batchId);
+        expired += await this.expireBatchCard(row.batchId, now);
+        continue;
+      }
       if (!(await store.expirePending(row.id, now))) continue;
       expired += 1;
       const payload = parsePayload(row.payload);
@@ -772,20 +1000,80 @@ export class ActionService {
   }
 
   /**
+   * Expires a shared card whose time ran out: every action at once or none,
+   * the card edited once while its owner is still allowed, each action logged.
+   * Returns the count of actions expired.
+   */
+  private async expireBatchCard(batchId: string, now: Date): Promise<number> {
+    const { store } = this.options;
+    // Read before the expiry, which clears the payloads.
+    const rows = await store.getBatch(batchId);
+    const first = rows[0];
+    if (!first || !(await store.expireBatch(batchId, now))) return 0;
+    const payloads = rows.map((row) => parsePayload(row.payload));
+    const parsed = payloads.filter((payload): payload is ActionPayload => payload !== null);
+    if (parsed.length === rows.length && (await this.ownerAllowed(first))) {
+      await this.editBatchCard(first, parsed.map((payload) => ({ payload, state: 'expired' })));
+    }
+    for (const [index, row] of rows.entries()) await this.log(row.telegramUserId, row, payloads[index] ?? null, 'expired');
+    return rows.length;
+  }
+
+  /**
    * Ends every action still running that was claimed at or before `cutoff`,
    * or has no claim time: its process stopped before the outcome was
    * stored. Actions whose Linear call this process has started are skipped;
    * one claimed here but not yet dispatched is interrupted like any other,
    * and its run then makes no Linear call. At startup the cutoff is now,
-   * since nothing can be running yet. Returns the count.
+   * since nothing can be running yet. An action on a shared card is read with
+   * the rest of its card first, and the card is edited once. Returns the count.
    */
   async interruptStranded(cutoff: Date): Promise<number> {
     let count = 0;
+    const batches = new Set<string>();
     for (const row of await this.options.store.runningClaimedBefore(cutoff)) {
+      if (row.batchId !== null) {
+        if (batches.has(row.batchId)) continue;
+        batches.add(row.batchId);
+        count += await this.interruptBatch(row.batchId, cutoff);
+        continue;
+      }
       if (this.dispatched.has(row.id)) continue;
       if (await this.interrupt(row, this.options.clock())) count += 1;
     }
     return count;
+  }
+
+  /**
+   * Interrupts the stranded actions of one shared card: each running action
+   * this process has not dispatched whose claim is at or before `cutoff`.
+   * Actions that already ended keep their outcome. The card is edited once,
+   * only when something was interrupted here, no run of this process holds the
+   * card (that run edits it at its end), every payload is still there and the
+   * owner is still allowed. Returns the count interrupted.
+   */
+  private async interruptBatch(batchId: string, cutoff: Date): Promise<number> {
+    const { store, clock } = this.options;
+    const rows = await store.getBatch(batchId);
+    const first = rows[0];
+    if (!first) return 0;
+    const now = clock();
+    const interrupted = new Set<string>();
+    for (const row of rows) {
+      if (row.state !== 'running' || this.dispatched.has(row.id)) continue;
+      if (row.claimedAt !== null && row.claimedAt > cutoff) continue;
+      if (!(await store.interruptPending(row.id, now))) continue;
+      interrupted.add(row.id);
+      await this.log(row.telegramUserId, row, parsePayload(row.payload), 'interrupted');
+    }
+    if (interrupted.size === 0 || this.runningBatches.has(batchId)) return interrupted.size;
+    const payloads = rows.map((row) => parsePayload(row.payload));
+    if (payloads.some((payload) => payload === null) || !(await this.ownerAllowed(first))) return interrupted.size;
+    await this.editBatchCard(
+      first,
+      rows.map((row, index) => ({ payload: payloads[index]!, state: interrupted.has(row.id) ? 'interrupted' : shownState(row.state) })),
+    );
+    return interrupted.size;
   }
 
   /** running -> interrupted, with the card edit and the audit row; false when the row was no longer running. */
@@ -807,6 +1095,18 @@ export class ActionService {
       await work();
     } catch (error) {
       logError(this.options.logger, error, event);
+    }
+  }
+
+  /** Edits a shared card once, through its first action's row, with every action's state. */
+  private async editBatchCard(first: PendingAction, items: readonly BatchItem[]): Promise<void> {
+    if (first.cardMessageId === null) return;
+    try {
+      const today = berlinDate(this.options.clock());
+      const shown = await editHtmlMessage(this.options.api, this.options.logger, first.chatId, first.cardMessageId, batchCardText(items, today), batchCardPlain(items, today));
+      await this.options.memory?.recordEdit(first.chatId, first.cardMessageId, shown);
+    } catch (error) {
+      logError(this.options.logger, error, 'card_edit_failed');
     }
   }
 

@@ -120,6 +120,14 @@ export const toast = {
   stale: 'This button no longer works.',
 } as const;
 
+/** The last line of a card of several actions once it has run. */
+export function batchTally(done: number, total: number): string {
+  return `${done} of ${total} done`;
+}
+
+/** Added to an answer whose confirmation card could not be posted after the answer was written. */
+export const CARD_NOT_POSTED = 'The confirmation card could not be posted, so nothing will change. Ask again to get a new card.';
+
 /** The status line of a card that has ended; a card still waiting has none. */
 export const cardStatus = {
   pending: null,

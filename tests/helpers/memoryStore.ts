@@ -74,6 +74,8 @@ export class MemoryStore extends MemoryReminderStore implements Store {
       state: 'pending',
       claimedAt: null,
       resolvedAt: null,
+      batchId: action.batchId ?? null,
+      batchIndex: action.batchIndex ?? null,
     });
     return Promise.resolve();
   }
@@ -139,6 +141,34 @@ export class MemoryStore extends MemoryReminderStore implements Store {
       .sort((a, b) => a.expiresAt.getTime() - b.expiresAt.getTime())
       .map((r) => ({ ...r, payload: structuredClone(r.payload) }));
     return Promise.resolve(due);
+  }
+
+  getBatch(batchId: string): Promise<PendingAction[]> {
+    const rows = [...this.pending.values()]
+      .filter((r) => r.batchId === batchId)
+      .sort((a, b) => (a.batchIndex ?? 0) - (b.batchIndex ?? 0))
+      .map((r) => ({ ...r, payload: structuredClone(r.payload) }));
+    return Promise.resolve(rows);
+  }
+
+  /** All rows of the card change, or none: the memory twin of the store's batch transaction. */
+  private batchTransition(batchId: string, when: (row: PendingAction) => boolean, change: Partial<PendingAction>): Promise<boolean> {
+    const rows = [...this.pending.values()].filter((r) => r.batchId === batchId);
+    if (rows.length === 0 || !rows.every(when)) return Promise.resolve(false);
+    for (const row of rows) Object.assign(row, change);
+    return Promise.resolve(true);
+  }
+
+  claimBatch(batchId: string, now: Date): Promise<boolean> {
+    return this.batchTransition(batchId, (r) => r.state === 'pending' && r.expiresAt > now, { state: 'running', claimedAt: now });
+  }
+
+  cancelBatch(batchId: string, now: Date): Promise<boolean> {
+    return this.batchTransition(batchId, (r) => r.state === 'pending' && r.expiresAt > now, { state: 'cancelled', resolvedAt: now, payload: {} });
+  }
+
+  expireBatch(batchId: string, now: Date): Promise<boolean> {
+    return this.batchTransition(batchId, (r) => r.state === 'pending' && r.expiresAt <= now, { state: 'expired', resolvedAt: now, payload: {} });
   }
 
   purgePending(resolvedBefore: Date, createdBefore: Date): Promise<number> {

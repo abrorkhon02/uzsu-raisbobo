@@ -362,7 +362,7 @@ const identifierProperty = {
 } as const;
 
 const CONFIRM_NOTE =
-  'Nothing changes yet: the bot posts a confirmation card and the change happens only when the person who asked presses "Do it" on it.';
+  'Nothing changes yet: the bot posts a confirmation card and the change happens only when the person who asked presses "Do it" on it. Several changes proposed in one message become one card on their own, so propose them all in the same turn.';
 
 export const TOOLS: Anthropic.Tool[] = [
   {

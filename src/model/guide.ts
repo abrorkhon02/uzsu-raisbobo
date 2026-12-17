@@ -52,7 +52,7 @@ export const GUIDE_LINES: Record<ToolName, GuideLine> = {
   set_due_date: { group: 'changes', ability: 'Move or clear a due date', example: 'Move OPS-12 to Friday.' },
   set_state: { group: 'changes', ability: "Change an issue's state", example: 'Mark OPS-12 as done.' },
   assign: { group: 'changes', ability: 'Assign an issue, or unassign it', example: 'Give OPS-12 to Malika.' },
-  update_issue: { group: 'changes', ability: 'Several changes on one card', example: 'Move OPS-12 to Friday and assign it to Malika.' },
+  update_issue: { group: 'changes', ability: 'Several changes to one issue', example: 'Move OPS-12 to Friday and assign it to Malika.' },
   add_comment: { group: 'changes', ability: 'Comment on an issue', example: 'Comment on OPS-12 that the poster is approved.' },
   create_issue: { group: 'changes', ability: 'Create an issue', example: 'Create an issue in InfoCom: spring event poster, due 20 March.' },
   search_knowledge: { group: 'knowledge', ability: 'Search the UzSU Notion pages', example: 'Who handles sponsorship in UK?' },
