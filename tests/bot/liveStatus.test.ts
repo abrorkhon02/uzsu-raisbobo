@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { statusIntro, statusSpinner, statusToolVerbs, statusVerbs } from '../../src/copy';
+import { statusIntro, statusToolVerbs, statusVerbs } from '../../src/copy';
 import { STATUS_ROTATE_MS } from '../../src/bot/liveStatus';
 import { createHarness, GROUP_ID, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
 import { text, tool } from '../helpers/fakeModel';
@@ -23,8 +23,7 @@ const DE_MEMBERS = -1001000000400;
 const timers = () => vi.getTimerCount();
 const calls = (method: string) => h.tg.calls.filter((c) => c.method === method);
 const sends = () => calls('sendMessage');
-const frame = (index: number): string => statusSpinner[index % statusSpinner.length]!;
-const verbOf = (line: unknown): string => String(line).slice(2);
+const verbOf = (line: unknown): string => String(line);
 const edits = () => calls('editMessageText').map((c) => c.payload.text);
 
 /**
@@ -93,7 +92,7 @@ describe('live status while Rais answers', () => {
     // The edit waits for the 2 s gap counted from the post.
     expect(edits()).toEqual([]);
     await vi.advanceTimersByTimeAsync(2100);
-    expect(edits()).toEqual([`${frame(0)} ${statusVerbs[0]}`]);
+    expect(edits()).toEqual([statusVerbs[0]]);
     expect(calls('deleteMessage')).toEqual([]);
 
     second.release();
@@ -131,7 +130,7 @@ describe('live status while Rais answers', () => {
     await last.entered;
     await vi.advanceTimersByTimeAsync(2100);
 
-    expect(edits()).toEqual([`${frame(0)} ${statusVerbs[0]}`]);
+    expect(edits()).toEqual([statusVerbs[0]]);
     last.release();
     await done;
   });
@@ -147,7 +146,7 @@ describe('live status while Rais answers', () => {
     tools.release();
     await again.entered;
     await vi.advanceTimersByTimeAsync(4100);
-    expect(sends().map((c) => c.payload.text)).toEqual([`${frame(0)} ${statusVerbs[0]}`]);
+    expect(sends().map((c) => c.payload.text)).toEqual([statusVerbs[0]]);
     again.release();
     await last.entered;
     await vi.advanceTimersByTimeAsync(2500);
@@ -401,7 +400,7 @@ describe('live status while Rais answers', () => {
   });
 
   describe('rotation of the posted status', () => {
-    it('edits to the next spinner frame and a new verb every STATUS_ROTATE_MS', async () => {
+    it('edits to a new verb, with no spinner glyph, every STATUS_ROTATE_MS', async () => {
       const slow = gated(text('Late.'));
       h.model.script(slow.step);
       const done = h.send(privateText(TG.amina, 'slow'));
@@ -410,11 +409,11 @@ describe('live status while Rais answers', () => {
       expect(edits()).toEqual([]);
 
       await vi.advanceTimersByTimeAsync(STATUS_ROTATE_MS);
-      expect(edits()).toEqual([`${frame(1)} ${statusVerbs[0]}`]);
+      expect(edits()).toEqual([statusVerbs[0]]);
       await vi.advanceTimersByTimeAsync(STATUS_ROTATE_MS);
-      expect(edits()).toEqual([`${frame(1)} ${statusVerbs[0]}`, `${frame(2)} ${statusVerbs[1]}`]);
+      expect(edits()).toEqual([statusVerbs[0], statusVerbs[1]]);
       await vi.advanceTimersByTimeAsync(STATUS_ROTATE_MS);
-      expect(edits().at(-1)).toBe(`${frame(3)} ${statusVerbs[0]}`);
+      expect(edits().at(-1)).toBe(statusVerbs[0]);
       slow.release();
       await done;
     });

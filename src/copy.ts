@@ -239,9 +239,6 @@ export const statusIntro = [
   'Rais is rolling up his sleeves. Slowly.',
 ] as const;
 
-/** The frames of the status spinner, shown before the verb; plain Unicode that renders in every Telegram client. */
-export const statusSpinner = ['\u25D0', '\u25D3', '\u25D1', '\u25D2'] as const;
-
 /** Rotating status verbs while Rais works and no tool is running. */
 export const statusVerbs = [
   'Raisonating...',

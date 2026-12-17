@@ -49,7 +49,7 @@ describe('private chats', () => {
     const sent = h.tg.messagesTo(TG.amina.id);
     expect(sent).toHaveLength(1);
     expect(sent[0]!.payload.parse_mode).toBe('HTML');
-    expect(sent[0]!.payload.text).toContain("<b>What's new in Rais</b>\n\n<b>Voice, live status and safer history</b>\n• Send Rais a voice message");
+    expect(sent[0]!.payload.text).toContain("<b>What's new in Rais</b>\n\n<b>Notion links and a calmer status</b>\n• Notion page links on app.notion.com stay clickable again.");
   });
 
   it('gives a stranger the polite line for the four commands, and keeps RaisBobo\'s silence for anything else', async () => {

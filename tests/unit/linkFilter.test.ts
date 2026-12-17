@@ -21,6 +21,8 @@ describe('trusted links', () => {
     expect(filtered('[UZSP-88](https://linear.app/uzsu/issue/UZSP-88/poster)')).toBe('<a href="https://linear.app/uzsu/issue/UZSP-88/poster">UZSP-88</a>');
     expect(filtered('[Guide](https://www.notion.so/Guide-abc123?pvs=4)')).toBe('<a href="https://www.notion.so/Guide-abc123?pvs=4">Guide</a>');
     expect(filtered('[Page](https://uzsu.notion.site/page-open)')).toBe('<a href="https://uzsu.notion.site/page-open">Page</a>');
+    expect(filtered('[About](https://app.notion.com/p/About-UzSU-42107c1503a9811887a7e805b630e000) and https://app.notion.com/p/Presentation-library-42107c1503a981999798c8dc6a6dac3e')).toBe('<a href="https://app.notion.com/p/About-UzSU-42107c1503a9811887a7e805b630e000">About</a> and https://app.notion.com/p/Presentation-library-42107c1503a981999798c8dc6a6dac3e');
+    expect(filtered('notion.com.evil.org')).toBe('notion[.]com[.]evil[.]org');
     expect(filtered('see verify.studentsunion.uz and https://studentsunion.uz/about')).toBe('see verify.studentsunion.uz and https://studentsunion.uz/about');
   });
 
@@ -88,6 +90,15 @@ describe('@handles', () => {
   it('next to a trusted link are judged on their own', () => {
     expect(filtered('(@admin)https://linear.app/x')).toBe(`(@${ZWJ}admin)https://linear.app/x`);
   });
+
+  it('right before a trusted link make the whole piece inert, since Telegram reads a mention there, not a link', () => {
+    expect(filtered('@linear.app')).toBe('[@]linear[.]app');
+    expect(filtered('"@x.studentsunion.uz"')).toBe('"[@]x[.]studentsunion[.]uz"');
+    expect(filtered('@https://linear.app/x')).toBe('[@]https[:]//linear[.]app/x');
+    expect(filtered('@t.me/uzsu_de')).toBe('[@]t[.]me/uzsu_de');
+    expect(filtered('@linear.app/?https://evil.com', 'ask @linear')).toBe('[@]linear[.]app/?https[:]//evil[.]com');
+    expect(filtered('@alice.studentsunion.uz/@mallory', 'ask @alice')).toBe('[@]alice[.]studentsunion[.]uz/[@]mallory');
+  });
 });
 
 describe('what the asker wrote', () => {
@@ -126,6 +137,9 @@ describe('invisible characters', () => {
     expect(filtered('evil\u200B.\u200Bcom and https\u2060://evil.org and evil\u202E.net')).toBe('evil[.]com and https[:]//evil[.]org and evil[.]net');
     expect(filtered('evil.\u0301com')).toBe('evil[.]com');
     expect(filtered('ask \u200B@\u200Dmallory')).toBe(`ask @${ZWJ}mallory`);
+    expect(filtered('evil\u0001.com evil\u007f.com evil\u0085.com evil\u2028.com evil\u2029.com')).toBe('evil[.]com evil[.]com evil[.]com evil[.]com evil[.]com');
+    expect(filtered('ask @\u0001bobby and @\u007fbobby')).toBe(`ask @${ZWJ}bobby and @${ZWJ}bobby`);
+    expect(filtered('line one\n\tline two')).toBe('line one\n\tline two');
   });
 
   it('keep combining marks on letters and whole emoji sequences', () => {
