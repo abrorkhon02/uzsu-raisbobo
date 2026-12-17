@@ -375,7 +375,7 @@ export class ToolRunner {
    * checked against those teams now and again on the press.
    */
   private async officerLinear(name: ToolName, input: unknown, context: MemberToolContext): Promise<ToolOutcome> {
-    const scope = (await this.options.officers?.forTelegram(context.askerId)) ?? null;
+    const scope = (await this.options.officers?.forTelegram(context.askerId, { fresh: name === 'update_issues' })) ?? null;
     if (scope === null) {
       this.options.logger.info({ event: 'officer_linear_unlinked', tool: name }, 'officer has no linked Linear account');
       return fail(OFFICER_UNLINKED);
@@ -1280,7 +1280,8 @@ export class ToolRunner {
             }
             if (error instanceof LinearError) {
               const specific = workspaceProblem(error);
-              throw new ToolInputError(`${item.identifier}: ${specific ?? error.message}`);
+              if (specific !== null) throw new ToolInputError(`${item.identifier}: ${specific}`);
+              throw error;
             }
             throw error;
           }

@@ -7,7 +7,7 @@ import { editHtmlMessage, sendHtmlPart } from '../format/deliver';
 import { filterLinks, filterPlainLinks, unaskedPolicy, type TelegramTargets } from '../format/links';
 import { truncate, TELEGRAM_MAX_TEXT } from '../text';
 import type { LinearClient } from '../linear/types';
-import { OFFICER_CHANGE_KINDS, OFFICER_DAILY_CHANGES, officerChangesToday, type OfficerScopes } from '../linear/officerScope';
+import { OFFICER_CHANGE_KINDS, type OfficerScopes } from '../linear/officerScope';
 import type { KnowledgeIndex } from '../knowledge/index';
 import { logError, type Logger } from '../logger';
 import type { KnowledgeSource } from '../notion/sync';
@@ -35,13 +35,13 @@ import {
   type ExecutionResult,
   type CardNote,
   type IssuesItemResult,
-  type LinearNote,
   type PersonNote,
   type NotionNote,
   type PollNote,
   type ReminderNote,
 } from '../tools/actions';
 import { MAX_CHAT_REMINDERS } from '../tools/definitions';
+import { checkOfficer, LinearRejection, runIssues, withOfficerLock, type AskerRole } from './updateIssues';
 
 /** A Notion card the press refuses before writing: the page or the field is no longer what the card showed. */
 class NotionRejection extends Error {
@@ -49,16 +49,6 @@ class NotionRejection extends Error {
     super(`notion card rejected: ${note}`);
   }
 }
-
-/** An officer's Linear card the press refuses before any change, with the reason its card shows. */
-class LinearRejection extends Error {
-  constructor(readonly note: LinearNote) {
-    super(`linear card rejected: ${note}`);
-  }
-}
-
-/** Who may run a card: an exec, or an officer for a Linear change only. */
-type AskerRole = 'exec' | 'officer';
 
 /** A poll or pin card the press ends without a change, with the reason its card shows. */
 class PollRejection extends Error {
@@ -402,41 +392,60 @@ export class ActionService {
       return;
     }
     if (payload.kind === 'update_issues') {
-      await this.runIssues(row, payload, role);
+      await runIssues(
+        {
+          store,
+          linear: this.options.linear,
+          clock,
+          logger,
+          officers: this.options.officers,
+          dispatched: this.dispatched,
+          authorize: () => this.role(row.telegramUserId, row.chatId, row.kind, true),
+          execute: executeAction,
+          editCard: (actionRow, actionPayload, state, created, note, results) => this.editCard(actionRow, actionPayload, state, created, note, results),
+        },
+        row,
+        payload,
+        role,
+      );
       return;
     }
-    let outcome: 'done' | 'failed' = 'done';
-    let created: CreatedIssue | undefined;
-    let note: CardNote | undefined;
-    let identifier = payloadIdentifier(payload);
-    this.dispatched.add(row.id);
-    try {
+    const executeCard = async (): Promise<void> => {
+      let outcome: 'done' | 'failed' = 'done';
+      let created: CreatedIssue | undefined;
+      let note: CardNote | undefined;
+      let identifier = payloadIdentifier(payload);
+      this.dispatched.add(row.id);
       try {
-        const result = await this.dispatch(row, payload, role);
-        identifier = result.identifier;
-        if (result.url !== undefined) created = { url: result.url, identifier: result.identifier ?? '' };
-        if (result.partial) {
-          note = 'partial';
-          created = { url: result.partial.url, identifier: result.partial.id };
+        try {
+          const result = await this.dispatch(row, payload, role);
+          identifier = result.identifier;
+          if (result.url !== undefined) created = { url: result.url, identifier: result.identifier ?? '' };
+          if (result.partial) {
+            note = 'partial';
+            created = { url: result.partial.url, identifier: result.partial.id };
+          }
+        } catch (error) {
+          outcome = 'failed';
+          if (error instanceof NotionRejection || error instanceof PollRejection || error instanceof ReminderRejection || error instanceof LinearRejection) note = error.note;
+          else logError(logger, error, 'action_failed');
         }
-      } catch (error) {
-        outcome = 'failed';
-        if (error instanceof NotionRejection || error instanceof PollRejection || error instanceof ReminderRejection || error instanceof LinearRejection) note = error.note;
-        else logError(logger, error, 'action_failed');
-      }
-      try {
-        await store.finishPending(row.id, outcome, clock());
-      } catch (error) {
-        logError(logger, error, 'pending_finish_failed');
+        try {
+          await store.finishPending(row.id, outcome, clock());
+        } catch (error) {
+          logError(logger, error, 'pending_finish_failed');
+        } finally {
+          await this.editCard(row, payload, outcome, created, note);
+        }
+        await this.quietly('payload_clear_failed', () => store.clearPayload(row.id));
       } finally {
-        await this.editCard(row, payload, outcome, created, note);
+        this.dispatched.delete(row.id);
       }
-      await this.quietly('payload_clear_failed', () => store.clearPayload(row.id));
-    } finally {
-      this.dispatched.delete(row.id);
-    }
-    await this.log(row.telegramUserId, row, payload, outcome, identifier);
-    logger.info({ event: `action_${outcome}`, kind: payload.kind }, `action ${outcome}`);
+      await this.log(row.telegramUserId, row, payload, outcome, identifier);
+      logger.info({ event: `action_${outcome}`, kind: payload.kind }, `action ${outcome}`);
+    };
+    if (role === 'officer') await withOfficerLock(row.telegramUserId, executeCard);
+    else await executeCard();
   }
 
   private async dispatch(row: PendingAction, payload: ActionPayload, role: AskerRole): Promise<ExecutionResult> {
@@ -444,49 +453,8 @@ export class ActionService {
     if (isNotionAction(payload)) return this.writeNotion(row, payload);
     if (isChatAction(payload)) return this.actInChat(row, payload);
     if (payload.kind === 'chat_reminder') return this.storeReminder(row, payload);
-    if (role === 'officer') await this.checkOfficer(row, payload);
+    if (role === 'officer') await checkOfficer(this.options, row, payload);
     return executeAction(this.options.linear, payload);
-  }
-
-  /**
-   * An officer's Linear card, checked again right before the change against
-   * Linear as it is now, past every cache: the officer is still linked, under
-   * the daily cap, a member of the issue's current team (or the new issue's
-   * team), and a new assignee is a member of that team. Any refusal, or a
-   * check that cannot be made, ends the card failed with nothing changed.
-   */
-  private async checkOfficer(row: PendingAction, payload: ActionPayload): Promise<void> {
-    const { officers, linear, store, clock, logger } = this.options;
-    try {
-      if (officers === undefined || !OFFICER_CHANGE_KINDS.includes(payload.kind)) throw new LinearRejection('team');
-      const scope = await officers.forTelegram(row.telegramUserId, { fresh: true });
-      if (scope === null) throw new LinearRejection('unlinked');
-      if ((await officerChangesToday(store, clock, row.telegramUserId, row.id)) >= OFFICER_DAILY_CHANGES) throw new LinearRejection('limit');
-      let teamId: string;
-      let assigneeId: string | null | undefined;
-      if (payload.kind === 'create_issue') {
-        teamId = payload.teamId;
-        assigneeId = payload.assigneeId;
-      } else if ('issueId' in payload) {
-        const issue = await linear.getIssue(payload.issueId);
-        if (issue === null) throw new LinearRejection('team');
-        teamId = issue.team.id;
-        assigneeId = payload.kind === 'assign' || payload.kind === 'update_issue' ? payload.assigneeId : undefined;
-      } else {
-        throw new LinearRejection('team');
-      }
-      if (!scope.teamIds.has(teamId)) throw new LinearRejection('team');
-      if (typeof assigneeId === 'string' && !(await linear.teamMembers(teamId)).some((member) => member.id === assigneeId)) {
-        throw new LinearRejection('assignee');
-      }
-    } catch (error) {
-      if (error instanceof LinearRejection) {
-        logger.info({ event: 'officer_action_refused', kind: payload.kind, note: error.note }, 'officer action refused');
-        throw error;
-      }
-      logError(logger, error, 'officer_check_failed');
-      throw new LinearRejection('unchecked');
-    }
   }
 
   /**
@@ -789,66 +757,6 @@ export class ActionService {
     }
     await this.log(row.telegramUserId, row, payload, outcome, null);
     logger.info({ event: `action_${outcome}`, kind: payload.kind }, `action ${outcome}`);
-  }
-
-  /**
-   * Applies a confirmed update_issues card item by item, in order. An item
-   * that fails does not stop the others; the card shows one line per issue
-   * and only the succeeded issues get an Open button. Each item's audit row is
-   * written right after it is applied or fails, so the officer daily cap stays
-   * exact when several cards run at once or the run is interrupted.
-   */
-  private async runIssues(row: PendingAction, payload: Extract<ActionPayload, { kind: 'update_issues' }>, role: AskerRole): Promise<void> {
-    const { store, clock, logger } = this.options;
-    const results: IssuesItemResult[] = [];
-    let outcome: 'done' | 'failed' = 'done';
-    this.dispatched.add(row.id);
-    try {
-      for (const item of payload.items) {
-        const change: ActionPayload = { kind: 'update_issue', askerName: payload.askerName, ...item };
-        try {
-          if (role === 'officer') await this.checkOfficer(row, change);
-          await executeAction(this.options.linear, change);
-          results.push({ state: 'done' });
-          await this.logIssue(row, item.identifier, 'done');
-        } catch (error) {
-          if (error instanceof LinearRejection) {
-            results.push({ state: 'failed', note: error.note });
-          } else {
-            logError(logger, error, 'action_failed');
-            results.push({ state: 'failed' });
-          }
-          await this.logIssue(row, item.identifier, 'failed');
-        }
-      }
-      outcome = results.every((result) => result.state === 'done') ? 'done' : 'failed';
-      try {
-        await store.finishPending(row.id, outcome, clock());
-      } catch (error) {
-        logError(logger, error, 'pending_finish_failed');
-      } finally {
-        await this.editCard(row, payload, outcome, undefined, undefined, results);
-      }
-      await this.quietly('payload_clear_failed', () => store.clearPayload(row.id));
-    } finally {
-      this.dispatched.delete(row.id);
-    }
-    logger.info({ event: `action_${outcome}`, kind: payload.kind }, `action ${outcome}`);
-  }
-
-  /** One issue's audit row: an officer's daily cap counts each item that was applied. */
-  private async logIssue(row: PendingAction, identifier: string, outcome: ActionOutcome): Promise<void> {
-    try {
-      await this.options.store.logAction({
-        at: this.options.clock(),
-        telegramUserId: row.telegramUserId,
-        kind: row.kind,
-        linearIdentifier: identifier,
-        outcome,
-      });
-    } catch (error) {
-      logError(this.options.logger, error, 'action_log_failed');
-    }
   }
 
   /** Writes a confirmed save card through the fact sink, with the visibility its press chose; the card's outcome. */

@@ -372,6 +372,7 @@ export class Assistant {
 
     let rounds = 0;
     let failedTools = 0;
+    let freeGuardRoundUsed = false;
     for (;;) {
       if (!(await turn.stillServed())) {
         logger.info({ event: 'access_lost' }, 'access lost while answering');
@@ -452,14 +453,19 @@ export class Assistant {
         case 'tool_use': {
           const calls = response.content.filter((block): block is Anthropic.ToolUseBlock => block.type === 'tool_use');
           if (calls.length > 0) {
-            if (rounds >= turn.maxRounds) return finish(this.tooManySteps(turn.maxRounds), false);
-            rounds += 1;
-            const results = await this.runTools(calls, turn, sources, historyCalls, searchedInTurn);
+            const refusedLinear = this.refusedLinearWrites(calls, turn);
+            const freeRound = refusedLinear.size > 0 && !freeGuardRoundUsed;
+            if (freeRound) freeGuardRoundUsed = true;
+            else {
+              if (rounds >= turn.maxRounds) return finish(this.tooManySteps(turn.maxRounds), false);
+              rounds += 1;
+            }
+            const results = await this.runTools(calls, turn, sources, historyCalls, searchedInTurn, refusedLinear);
             if (results === null) {
               logger.info({ event: 'access_lost' }, 'access lost while answering');
               return null;
             }
-            failedTools += results.filter((result) => result.is_error === true).length;
+            failedTools += results.filter((result, index) => result.is_error === true && !refusedLinear.has(index)).length;
             messages.push({ role: 'assistant', content: response.content });
             messages.push({ role: 'user', content: results });
             continue;
@@ -556,6 +562,7 @@ export class Assistant {
    * or any such call after this turn already posted a Linear card.
    */
   private refusedLinearWrites(calls: readonly Anthropic.ToolUseBlock[], turn: Turn): ReadonlySet<number> {
+    if (!turn.tools.some((tool) => LINEAR_WRITE_TOOLS.has(tool.name))) return new Set();
     const indexes = calls.flatMap((call, index) => (LINEAR_WRITE_TOOLS.has(call.name) ? [index] : []));
     if (indexes.length === 0) return new Set();
     if (indexes.length > 1 || turn.context.turn?.cards?.linearPosted === true) return new Set(indexes);
@@ -574,9 +581,9 @@ export class Assistant {
     sources: SourceCollector,
     historyCalls: { count: number },
     searched: boolean,
+    refusedLinear: ReadonlySet<number>,
   ): Promise<Anthropic.ToolResultBlockParam[] | null> {
     const results: Anthropic.ToolResultBlockParam[] = [];
-    const refusedLinear = this.refusedLinearWrites(calls, turn);
     const refusal = calls.some((call, index) => refusedLinear.has(index) && (call.name === 'create_issue' || call.name === 'add_comment'))
       ? SEPARATE_LINEAR_MESSAGE_REFUSAL
       : MULTIPLE_LINEAR_CHANGES_REFUSAL;

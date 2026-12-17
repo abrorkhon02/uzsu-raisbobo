@@ -67,14 +67,14 @@ describe('a write tool', () => {
 
   it('sends the model text beside a card when another write tool failed', async () => {
     h.model.script(
-      tool('set_due_date', { identifier: 'OPS-12', due_date: '2026-11-30' }),
       tool('set_state', { identifier: 'OPS-999', state: 'done' }),
+      tool('set_due_date', { identifier: 'OPS-12', due_date: '2026-11-30' }),
       text('OPS-999 was not found, so the due date card is ready to confirm.'),
     );
-    await h.send(privateText(TG.amina, 'move OPS-12 to the 30th and close OPS-999'));
+    await h.send(privateText(TG.amina, 'close OPS-999 and move OPS-12 to the 30th'));
     expect(h.tg.cardsIn(TG.amina.id)).toHaveLength(1);
-    expect(h.model.toolResults(1).map((result) => result.is_error === true)).toEqual([false]);
-    expect(h.model.toolResults(2).map((result) => result.is_error === true)).toEqual([true]);
+    expect(h.model.toolResults(1).map((result) => result.is_error === true)).toEqual([true]);
+    expect(h.model.toolResults(2).map((result) => result.is_error === true)).toEqual([false]);
     expect(h.tg.textsTo(TG.amina.id).at(-1)).toBe('OPS-999 was not found, so the due date card is ready to confirm.');
   });
 

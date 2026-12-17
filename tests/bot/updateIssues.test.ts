@@ -9,7 +9,7 @@ import { MEMBER_TOOL_REFUSAL, OFFICER_DAILY_LIMIT } from '../../src/tools/runner
 import { createHarness, GROUP_ID, MINUTE, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
 import { contextOf } from '../helpers/context';
 import { text, tool, tools } from '../helpers/fakeModel';
-import { FakeLinear, USERS } from '../helpers/fakeLinear';
+import { FakeLinear, STATES, USERS } from '../helpers/fakeLinear';
 import { BOT_MENTION, groupText, privateText } from '../helpers/telegram';
 
 let h: Harness;
@@ -315,7 +315,7 @@ describe('update_issues', () => {
     expect((await h.actionLog()).map((e) => e.outcome)).toEqual(['expired']);
   });
 
-  it('names the item identifier in the refusal when Linear fails for one item', async () => {
+  it('reports a Linear failure for one item as the standard tool failure, with no card', async () => {
     addOwnerIssues();
     const getIssue = h.linear.getIssue.bind(h.linear);
     h.linear.getIssue = async (idOrIdentifier) => {
@@ -329,8 +329,9 @@ describe('update_issues', () => {
     expect(h.tg.cardsIn(TG.amina.id)).toEqual([]);
     expect(h.model.toolResults(1)[0]).toMatchObject({
       is_error: true,
-      content: JSON.stringify({ error: 'UZSP-91: Linear is down' }),
+      content: JSON.stringify({ error: 'The tool failed, probably because Linear could not be reached. Tell the person to try again later.' }),
     });
+    expect(h.logs.some((entry) => entry.includes('tool_failed'))).toBe(true);
   });
 
   it('asks for a separate message when the refused calls include creating an issue or adding a comment', async () => {
@@ -369,12 +370,14 @@ function officerRegister(): AccessRegister {
 }
 
 /** The officer is in OPS with Amina; IT holds Bek and the bot. */
-async function officerHarness(): Promise<{ h: Harness; linear: FakeLinear }> {
-  const linear = new FakeLinear({
-    users: [...USERS, OFFICER_USER],
-    members: { 'team-ops': ['lu-amina', 'lu-olim'], 'team-it': ['lu-bek', 'lu-bot'] },
-  });
-  const target = await createHarness({ register: officerRegister(), linearClient: linear });
+async function officerHarness(linear?: FakeLinear): Promise<{ h: Harness; linear: FakeLinear }> {
+  const client =
+    linear ??
+    new FakeLinear({
+      users: [...USERS, OFFICER_USER],
+      members: { 'team-ops': ['lu-amina', 'lu-olim'], 'team-it': ['lu-bek', 'lu-bot'] },
+    });
+  const target = await createHarness({ register: officerRegister(), linearClient: client });
   await target.rawStore.insertRegisterPerson({
     name: 'Olim',
     telegramId: OFFICER.id,
@@ -382,7 +385,7 @@ async function officerHarness(): Promise<{ h: Harness; linear: FakeLinear }> {
     source: 'card',
     now: target.now.value,
   });
-  return { h: target, linear };
+  return { h: target, linear: client };
 }
 
 async function askOfficer(target: Harness, ...calls: { name: string; input: unknown }[]): Promise<void> {
@@ -549,6 +552,179 @@ describe('update_issues for an officer', () => {
     expect(target.model.toolResults(3)[0]).toMatchObject({ is_error: true, content: JSON.stringify({ error: OFFICER_DAILY_LIMIT }) });
     expect(linear.mutations).toEqual([]);
   });
+  it('escapes HTML in state and assignee names on the card', async () => {
+    const states = structuredClone(STATES);
+    states['team-ops']!.find((state) => state.id === 'ops-done')!.name = 'A & <b>B</b>';
+    const users = [...USERS, OFFICER_USER, { id: 'lu-html', name: 'A <B> & Co', email: 'html@uzsu.example' }];
+    const linear = new FakeLinear({
+      users,
+      states,
+      members: { 'team-ops': ['lu-amina', 'lu-olim', 'lu-html'], 'team-it': ['lu-bek', 'lu-bot'] },
+    });
+    const { h: target } = await officerHarness(linear);
+    await askOfficer(target, {
+      name: 'update_issues',
+      input: {
+        items: [
+          { identifier: 'OPS-12', state: 'done' },
+          { identifier: 'OPS-13', person: 'A <B> & Co' },
+        ],
+      },
+    });
+
+    const card = target.tg.cardsIn(GROUP_ID)[0]!;
+    expect(card.html).toContain('Move to A &amp; &lt;b&gt;B&lt;/b&gt;');
+    expect(card.html).toContain('Assign to A &lt;B&gt; &amp; Co');
+    expect(card.text).toContain('Move to A & <b>B</b>');
+    expect(card.text).toContain('Assign to A <B> & Co');
+  });
+
+  it('stops the remaining items when an officer audit row cannot be written, keeping the result already obtained', async () => {
+    const { h: target, linear } = await officerHarness();
+    for (let i = 0; i < 17; i += 1) {
+      await target.rawStore.logAction({ at: target.now.value, telegramUserId: OFFICER.id, kind: 'set_state', linearIdentifier: 'OPS-14', outcome: 'done' });
+    }
+    await askOfficer(target, {
+      name: 'update_issues',
+      input: {
+        items: [
+          { identifier: 'OPS-12', due_date: '2026-11-30' },
+          { identifier: 'OPS-13', due_date: '2026-11-30' },
+          { identifier: 'OPS-14', due_date: '2026-11-30' },
+        ],
+      },
+    });
+    const card = target.tg.cardsIn(GROUP_ID)[0]!;
+    for (let i = 0; i < 2; i += 1) {
+      await target.rawStore.logAction({ at: target.now.value, telegramUserId: OFFICER.id, kind: 'set_state', linearIdentifier: 'OPS-14', outcome: 'done' });
+    }
+    target.failStore('logAction', 1);
+
+    await target.press(OFFICER, card, '✅ Do it');
+
+    expect(linear.mutations).toEqual([
+      { method: 'updateIssue', args: ['issue-OPS-12', { dueDate: '2026-11-30' }] },
+      { method: 'addComment', args: ['issue-OPS-12', 'Log: Olim asked to update deadline from 2026-11-20 to 2026-11-30. Done.'] },
+    ]);
+    expect(target.tg.message(GROUP_ID, card.messageId).text).toBe(
+      `Due date of OPS-12 moved to 30 Nov.\n${updateIssuesStatus.interrupted} OPS-13, OPS-14`,
+    );
+    const id = parseCallbackData(card.buttons[0]!.data!)!.id;
+    expect(await target.store.getPending(id)).toMatchObject({ state: 'interrupted', payload: {} });
+  });
+
+  it('serialises two cards pressed at once for one officer, so only one change applies at 19/20', async () => {
+    const { h: target, linear } = await officerHarness();
+    for (let i = 0; i < 18; i += 1) {
+      await target.rawStore.logAction({ at: target.now.value, telegramUserId: OFFICER.id, kind: 'set_state', linearIdentifier: 'OPS-14', outcome: 'done' });
+    }
+    await askOfficer(target, {
+      name: 'update_issues',
+      input: {
+        items: [
+          { identifier: 'OPS-12', due_date: '2026-11-30' },
+          { identifier: 'OPS-13', due_date: '2026-11-30' },
+        ],
+      },
+    });
+    await target.rawStore.logAction({ at: target.now.value, telegramUserId: OFFICER.id, kind: 'set_state', linearIdentifier: 'OPS-14', outcome: 'done' });
+    await askOfficer(target, { name: 'set_due_date', input: { identifier: 'OPS-14', due_date: '2026-11-30' } });
+    const cards = target.tg.cardsIn(GROUP_ID);
+    expect(cards).toHaveLength(2);
+    const multi = cards.find((card) => card.text.startsWith('Update 2 issues'))!;
+    const single = cards.find((card) => card !== multi)!;
+    target.onStore('countChanges', async () => {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    });
+
+    await Promise.all([target.press(OFFICER, multi, '✅ Do it'), target.press(OFFICER, single, '✅ Do it')]);
+
+    expect(linear.mutations.filter((mutation) => mutation.method === 'updateIssue')).toHaveLength(1);
+  });
+
+  it('rechecks fresh access before each item and interrupts with the results already obtained', async () => {
+    const { h: target, linear } = await officerHarness();
+    const updateIssue = linear.updateIssue.bind(linear);
+    linear.updateIssue = async (issueId, update) => {
+      await updateIssue(issueId, update);
+      if (issueId === 'issue-OPS-12') target.revoke(OFFICER);
+    };
+    await askOfficer(target, {
+      name: 'update_issues',
+      input: {
+        items: [
+          { identifier: 'OPS-12', due_date: '2026-11-30' },
+          { identifier: 'OPS-13', due_date: '2026-11-30' },
+          { identifier: 'OPS-14', due_date: '2026-11-30' },
+        ],
+      },
+    });
+    const card = target.tg.cardsIn(GROUP_ID)[0]!;
+
+    await target.press(OFFICER, card, '✅ Do it');
+
+    expect(linear.mutations).toEqual([
+      { method: 'updateIssue', args: ['issue-OPS-12', { dueDate: '2026-11-30' }] },
+      { method: 'addComment', args: ['issue-OPS-12', 'Log: Olim asked to update deadline from 2026-11-20 to 2026-11-30. Done.'] },
+    ]);
+    const shown = target.tg.message(GROUP_ID, card.messageId);
+    expect(shown.text).toBe(`Due date of OPS-12 moved to 30 Nov.\n${updateIssuesStatus.interrupted} OPS-13, OPS-14`);
+    expect(shown.buttons).toEqual([
+      { text: 'Open OPS-12', url: 'https://linear.app/example/issue/OPS-12' },
+      { text: 'Open OPS-13', url: 'https://linear.app/example/issue/OPS-13' },
+      { text: 'Open OPS-14', url: 'https://linear.app/example/issue/OPS-14' },
+    ]);
+    const id = parseCallbackData(card.buttons[0]!.data!)!.id;
+    expect(await target.store.getPending(id)).toMatchObject({ state: 'interrupted', payload: {} });
+  });
+
+  it('checks the officer teams fresh when proposing update_issues, so a removed officer sees no card titles', async () => {
+    const { h: target, linear } = await officerHarness();
+    linear.members['team-it'] = [...(linear.members['team-it'] ?? []), OFFICER_USER.id];
+    await askOfficer(target, { name: 'list_issues', input: {} });
+    linear.members['team-it'] = ['lu-bek', 'lu-bot'];
+    await askOfficer(target, {
+      name: 'update_issues',
+      input: {
+        items: [
+          { identifier: 'OPS-12', due_date: '2026-11-30' },
+          { identifier: 'IT-7', due_date: '2026-11-30' },
+        ],
+      },
+    });
+
+    expect(target.tg.cardsIn(GROUP_ID)).toEqual([]);
+    expect(target.model.toolResults(3)[0]).toMatchObject({ is_error: true, content: JSON.stringify({ error: 'no issue IT-7 in Linear' }) });
+    expect(JSON.stringify(target.tg.messagesTo(GROUP_ID))).not.toContain('Renew the domain');
+  });
+
+  it('gives a guard-refused round no round cost and withholds the restatement after update_issues', async () => {
+    const { h: target, linear } = await officerHarness();
+    target.model.script(
+      tool('list_issues', {}),
+      tools(
+        { name: 'set_due_date', input: { identifier: 'OPS-12', due_date: '2026-11-30' } },
+        { name: 'set_due_date', input: { identifier: 'OPS-13', due_date: '2026-11-30' } },
+      ),
+      tool('update_issues', {
+        items: [
+          { identifier: 'OPS-12', due_date: '2026-11-30' },
+          { identifier: 'OPS-13', due_date: '2026-11-30' },
+        ],
+      }),
+      text('Card is ready.'),
+    );
+
+    await target.send(groupText(OFFICER, GROUP_ID, `${BOT_MENTION} change both due dates`));
+
+    expect(target.tg.cardsIn(GROUP_ID)).toHaveLength(1);
+    for (const result of target.model.toolResults(2)) {
+      expect(result).toMatchObject({ is_error: true, content: JSON.stringify({ error: MULTIPLE_LINEAR_CHANGES_REFUSAL }) });
+    }
+    expect(target.model.toolResults(3)[0]).toMatchObject({ content: JSON.stringify({ status: 'awaiting_confirmation' }) });
+    expect(target.tg.textsTo(GROUP_ID)).not.toContain('Card is ready.');
+    expect(linear.mutations).toEqual([]);
+  });
 });
 
 describe('update_issues for a member', () => {
@@ -593,5 +769,25 @@ describe('update_issues for a member', () => {
     });
     expect(target.tg.cardsIn(MEMBERS_GROUP)).toEqual([]);
     expect(target.linear.mutations).toEqual([]);
+  });
+
+  it('refuses Linear writes for a member before the guard, logging each member_tool_refused', async () => {
+    const target = await createHarness({ register: memberRegister() });
+    target.tg.setStatus(MEMBERS_GROUP, TG.member.id, 'member');
+    target.model.script(
+      tools(
+        { name: 'set_state', input: { identifier: 'OPS-12', state: 'done' } },
+        { name: 'set_due_date', input: { identifier: 'OPS-13', due_date: '2026-11-30' } },
+      ),
+      text('No.'),
+    );
+
+    await target.send(groupText(TG.member, MEMBERS_GROUP, `${BOT_MENTION} change two issues`));
+
+    for (const result of target.model.toolResults(1)) {
+      expect(result).toMatchObject({ is_error: true, content: JSON.stringify({ error: MEMBER_TOOL_REFUSAL }) });
+    }
+    expect(target.logs.filter((entry) => entry.includes('member_tool_refused'))).toHaveLength(2);
+    expect(target.tg.cardsIn(MEMBERS_GROUP)).toEqual([]);
   });
 });
