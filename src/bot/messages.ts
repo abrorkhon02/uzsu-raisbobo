@@ -15,6 +15,10 @@ import { logError, type Logger } from '../logger';
 import type { ChatMemory } from '../memory/chatMemory';
 import type { People, Person } from '../people';
 import { placementOptions, type Placement } from '../services/actions';
+import type { LinearClient } from '../linear/types';
+import type { OfficerScopes } from '../linear/officerScope';
+import { normalizeThreadId } from '../statusRoundRules';
+import { resolveStatusReply, type StatusAudience, type StatusReply } from '../statusRound';
 import type { MemberRequestOutcome, Store } from '../store/types';
 import type { SpendLedger } from '../model/spend';
 import { MEMBER_VOICE_PER_DAY, type Transcriber } from '../model/transcribe';
@@ -43,8 +47,12 @@ export interface MessageHandlerOptions {
   briefRecipients: readonly number[];
   /** Names the execs in the /access summary. */
   people: People;
-  /** Counts today's members for the /access summary. */
-  store: StoreSlice<Store, 'countMemberUsersOn' | 'memberVoiceUsed' | 'takeMemberVoice'>;
+  /** Register, status asks and the other stores the handler reads. */
+  store: Store;
+  /** Reads the asked issues of a status round reply for the turn context. */
+  linear: LinearClient;
+  /** The Linear teams of officers, for scoping the status reply context; absent, an officer's reply carries none. */
+  officers?: OfficerScopes;
   clock: Clock;
   /** Records every answer sent in a group, so the door can tell a reply to an answer from a reply to its own messages. */
   answers?: GroupAnswers;
@@ -61,8 +69,6 @@ export interface MessageHandlerOptions {
   /** Our own Telegram chats from configuration; the bot's username is added per turn. */
   linkTargets: TelegramTargets;
 }
-
-type StoreSlice<T, K extends keyof T> = { [P in K]: T[P] };
 
 /** The bot's own mentions in a text: whether there is one, and the handles to cut from the text. */
 function botMentions(text: string, entities: readonly MessageEntity[], me: UserFromGetMe): { mentioned: boolean; cuts: { offset: number; length: number }[] } {
@@ -279,7 +285,7 @@ export function messageComposer(options: MessageHandlerOptions): { composer: Com
     const facts = { ...turnFacts(message), ...(siblingIds.length > 0 ? { siblingIds } : {}), stored, cards: { posted: 0 }, pings: newTurnPings() };
     // Another person's recording, or an uploaded audio file, is untrusted input like a file: no pinging in that turn.
     if (voice !== null && (voice.replied === true ? voice.forwarded === true || voice.sender?.id !== from.id || message.reply_to_message?.audio !== undefined : message.audio !== undefined)) closePings(facts.pings);
-    const turn: Turn = { ctx, options, placement, key, text, isPrivate, chat, asker, replyContext: replyContext(message, ctx.me), facts, stored, candidates, voice };
+    const turn: Turn = { ctx, options, placement, key, text, isPrivate, chat, asker, replyContext: replyContext(message, ctx.me), facts, stored, candidates, voice, statusReply: statusReplyOf(ctx, message, options) };
     if (tier.kind === 'exec' && execChat) {
       const person = tier.person;
       options.background(() => options.lock.run(key, () => withStoredAnswers(turn, () => handle(turn, person))));
@@ -351,6 +357,52 @@ interface Turn {
   candidates: Candidate[];
   /** The recording the question carries or replies to, before it is downloaded. */
   voice: VoiceCandidate | null;
+  /** The status ask reply context of the turn, read when the turn is answered; null when it does not reply to an ask. */
+  statusReply: (audience: () => Promise<StatusAudience>) => Promise<StatusReply>;
+}
+
+/** Resolves a reply to a status ask, or to a later Rais message in its topic, into the turn's status context. */
+function statusReplyOf(ctx: BotContext, message: Message, options: MessageHandlerOptions): (audience: () => Promise<StatusAudience>) => Promise<StatusReply> {
+  return async (audience) => {
+    const replied = message.reply_to_message;
+    const from = message.from;
+    if (replied === undefined || replied.forum_topic_created !== undefined || from === undefined) return { context: null, markAnswered: null };
+    const threadId = normalizeThreadId(
+      message.is_topic_message === true ? message.message_thread_id : replied.is_topic_message === true ? replied.message_thread_id : undefined,
+    );
+    const fallback = [from.first_name, from.last_name].filter((part): part is string => part !== undefined && part !== '').join(' ') || from.username || 'Someone';
+    return resolveStatusReply(
+      {
+        chatId: message.chat.id,
+        threadId,
+        repliedMessageId: replied.message_id,
+        repliedFromBot: replied.from?.id === ctx.me.id,
+        replierId: from.id,
+        replierFallbackName: fallback,
+        now: options.clock(),
+        audience,
+      },
+      { store: options.store, linear: options.linear, people: options.people, logger: options.logger },
+    );
+  };
+}
+
+/** What a linked officer sees of a status reply: the teams of their Linear scope; a failed or missing scope means nothing. */
+async function officerAudience(turn: Turn, askerId: number): Promise<StatusAudience> {
+  try {
+    const scope = (await turn.options.officers?.forTelegram(askerId)) ?? null;
+    return scope === null ? { kind: 'member' } : { kind: 'officer', teamIds: scope.teamIds };
+  } catch (error) {
+    logError(turn.options.logger, error, 'status_reply_scope_failed');
+    return { kind: 'member' };
+  }
+}
+
+/** Reads the turn's status reply: the context block now, the answered mark once the turn is admitted to the model. */
+async function applyStatusReply(turn: Turn, audience: () => Promise<StatusAudience>): Promise<void> {
+  const reply = await turn.statusReply(audience);
+  turn.facts.statusContext = reply.context ?? undefined;
+  turn.facts.statusAnswered = reply.markAnswered ?? undefined;
 }
 
 /** Longest a turn holds the conversation lock waiting for its writes; a stalled store must not block the next message. */
@@ -511,6 +563,7 @@ async function handle(turn: Turn, person: Person): Promise<void> {
   if (heard === null) return;
   if (typed.length === 0 && files.length === 0 && heard === undefined) return sender(turn, allowed, !deep)(line('emptyMention', options.pick));
   const { question, replyContext: context } = withVoice(turn, typed, heard);
+  await applyStatusReply(turn, () => Promise.resolve({ kind: 'exec' }));
 
   const live = liveStatus(turn);
   let answer: Reply | null;
@@ -559,6 +612,7 @@ async function handleMember(turn: Turn, askerId: number, officer: boolean): Prom
   const slotRefused = slot !== undefined && slot !== 'counted';
   if (typed.length === 0 && files.length === 0 && heard === undefined && !capped && !slotRefused) return sender(turn, allowed, !deep)(line('emptyMention', options.pick));
   const { question, replyContext: context } = withVoice(turn, typed, heard);
+  await applyStatusReply(turn, officer ? () => officerAudience(turn, askerId) : () => Promise.resolve({ kind: 'member' }));
 
   const live = liveStatus(turn);
   let answer: Reply | null;

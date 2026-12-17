@@ -549,8 +549,55 @@ export function groupText(from: User, chatId: number, text: string, extra: Extra
 }
 
 /** A message in a forum topic of the group. */
-export function topicText(from: User, chatId: number, threadId: number, text: string): Update {
-  return groupText(from, chatId, text, { message_thread_id: threadId, is_topic_message: true });
+export function topicText(from: User, chatId: number, threadId: number, text: string, extra: Extra = {}): Update {
+  return groupText(from, chatId, text, { message_thread_id: threadId, is_topic_message: true, ...extra });
+}
+
+/** A forum_topic_created service message, inside the new topic. */
+export function topicCreated(from: User, chatId: number, threadId: number, name: string): Update {
+  return {
+    update_id: updateId++,
+    message: {
+      message_id: messageId++,
+      date: 0,
+      chat: groupChat(chatId),
+      from,
+      message_thread_id: threadId,
+      is_topic_message: true,
+      forum_topic_created: { name, icon_color: 0x6fb9f0 },
+    },
+  };
+}
+
+/** A forum_topic_edited service message, inside the edited topic. */
+export function topicEdited(from: User, chatId: number, threadId: number, name: string): Update {
+  return {
+    update_id: updateId++,
+    message: {
+      message_id: messageId++,
+      date: 0,
+      chat: groupChat(chatId),
+      from,
+      message_thread_id: threadId,
+      is_topic_message: true,
+      forum_topic_edited: { name },
+    },
+  };
+}
+
+/** A reply to a message Rais sent, inside a forum topic. */
+export function replyToBotInTopic(from: User, chatId: number, threadId: number, botMessageId: number, text: string): Update {
+  return topicText(from, chatId, threadId, text, {
+    reply_to_message: {
+      message_id: botMessageId,
+      date: 0,
+      chat: groupChat(chatId),
+      from: BOT_INFO,
+      text: 'earlier answer',
+      message_thread_id: threadId,
+      is_topic_message: true,
+    },
+  });
 }
 
 /** A photo with its sizes, smallest first; the caption is optional. */

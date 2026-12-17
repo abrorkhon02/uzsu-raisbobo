@@ -440,6 +440,39 @@ export interface StructureRole extends StructureRoleInput {
   pageEditedAt: Date;
 }
 
+/** One forum topic of a group chat; the General topic is thread id 1, named General. */
+export interface ForumTopic {
+  chatId: number;
+  threadId: number;
+  name: string;
+  updatedAt: Date;
+}
+
+/** A topic name to store or update. */
+export interface SaveForumTopic {
+  chatId: number;
+  threadId: number;
+  name: string;
+  now: Date;
+  /** Write only when no row exists for the chat and thread; an existing name stays. */
+  keepExisting?: boolean;
+}
+
+/** One person asked about their issues in a status round. `threadId` is the topic posted in, 1 for General. */
+export interface StatusAsk {
+  chatId: number;
+  messageId: number;
+  threadId: number;
+  personTelegramId: number;
+  issueIdentifiers: string[];
+  askedByTelegramId: number;
+  askedAt: Date;
+  answeredAt: Date | null;
+}
+
+/** A new status ask; it starts unanswered. */
+export type NewStatusAsk = Omit<StatusAsk, 'answeredAt'>;
+
 /** The fields of a register entry a card may change. Email and username are stored lowercased. */
 export interface RegisterFields {
   name: string;
@@ -804,4 +837,20 @@ export interface Store extends ReminderStore {
   countActiveChatReminders(scope: { chatId: number } | { createdBy: number }): Promise<number>;
   /** Deletes finished (sent, canceled, missed) reminders created before the date; returns the count. */
   purgeChatReminders(before: Date): Promise<number>;
+  /** Inserts or updates a forum topic name of a chat; with `keepExisting` an existing row is left as it is. */
+  saveForumTopic(topic: SaveForumTopic): Promise<void>;
+  /** The stored forum topics of one chat, by thread id. */
+  listForumTopics(chatId: number): Promise<ForumTopic[]>;
+  /** Stores one status ask, unanswered. */
+  createStatusAsk(ask: NewStatusAsk): Promise<StatusAsk>;
+  /** The status ask posted as this message of the chat; null when none. */
+  findStatusAskByMessage(chatId: number, messageId: number): Promise<StatusAsk | null>;
+  /** The status asks of one chat and topic, newest message first. */
+  listStatusAsksInThread(chatId: number, threadId: number): Promise<StatusAsk[]>;
+  /** Marks an ask answered when the replier is the asked person and it is not yet answered; true when this call marked it. */
+  markStatusAskAnswered(chatId: number, messageId: number, personTelegramId: number, at: Date): Promise<boolean>;
+  /** Status asks of one chat asked at or after `since`, oldest first. */
+  listStatusAsksSince(chatId: number, since: Date): Promise<StatusAsk[]>;
+  /** Deletes the status asks asked before `before`; returns how many. */
+  purgeStatusAsks(before: Date): Promise<number>;
 }

@@ -558,6 +558,33 @@ model GroupMembership {
   @@map("group_memberships")
 }
 
+// Forum topics of a group chat: thread id to the topic name. The General topic is thread id 1, named General.
+model ForumTopic {
+  chatId    BigInt   @map("chat_id")
+  threadId  Int      @map("thread_id")
+  name      String   @db.VarChar(128)
+  updatedAt DateTime @map("updated_at") @db.Timestamptz(3)
+
+  @@id([chatId, threadId])
+  @@map("forum_topics")
+}
+
+// One person asked about their issues in a status round: the message posted in their topic and when they answered.
+model StatusAsk {
+  chatId            BigInt    @map("chat_id")
+  messageId         Int       @map("message_id")
+  threadId          Int       @map("thread_id")
+  personTelegramId  BigInt    @map("person_telegram_id")
+  issueIdentifiers  String[]  @map("issue_identifiers")
+  askedByTelegramId BigInt    @map("asked_by_telegram_id")
+  askedAt           DateTime  @map("asked_at") @db.Timestamptz(3)
+  answeredAt        DateTime? @map("answered_at") @db.Timestamptz(3)
+
+  @@id([chatId, messageId])
+  @@index([chatId, askedAt])
+  @@map("status_asks")
+}
+
 // Roles extracted from the Notion Structure page of one workspace; replaced as a set on each extraction.
 model StructureRole {
   id               String   @id @db.Uuid

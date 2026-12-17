@@ -394,6 +394,8 @@ export function statusToolVerbs(tool: string): readonly string[] {
     case 'search_chat_memory':
     case 'ask_chat_history':
     case 'summarize_chat':
+    case 'status_round':
+    case 'status_round_report':
       return chatVerbs;
     case 'search_mail':
     case 'get_mail':

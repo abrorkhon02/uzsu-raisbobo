@@ -41,6 +41,10 @@ import type {
   ChatReminder,
   ReminderFilter,
   NewSavedFact,
+  NewStatusAsk,
+  ForumTopic,
+  SaveForumTopic,
+  StatusAsk,
   PendingAction,
   RegisterChange,
   RegisterFill,
@@ -78,6 +82,10 @@ export class MemoryStore extends MemoryReminderStore implements Store {
   /** Group memberships by "<chat id>:<telegram user id>". */
   readonly groupMemberships = new Map<string, GroupMembership>();
   readonly structureRoles: StructureRole[] = [];
+  /** Forum topics by "<chat id>:<thread id>". */
+  readonly forumTopics = new Map<string, ForumTopic>();
+  /** Status asks by "<chat id>:<message id>". */
+  readonly statusAsks = new Map<string, StatusAsk>();
 
   createPending(action: NewPendingAction): Promise<void> {
     if (this.pending.has(action.id)) return Promise.reject(new Error('duplicate id'));
@@ -1077,6 +1085,64 @@ export class MemoryStore extends MemoryReminderStore implements Store {
       written.push({ ...row });
     }
     return Promise.resolve(written);
+  }
+
+  saveForumTopic(topic: SaveForumTopic): Promise<void> {
+    if (topic.keepExisting === true && this.forumTopics.has(`${topic.chatId}:${topic.threadId}`)) return Promise.resolve();
+    this.forumTopics.set(`${topic.chatId}:${topic.threadId}`, { chatId: topic.chatId, threadId: topic.threadId, name: topic.name, updatedAt: topic.now });
+    return Promise.resolve();
+  }
+
+  listForumTopics(chatId: number): Promise<ForumTopic[]> {
+    const rows = [...this.forumTopics.values()].filter((topic) => topic.chatId === chatId).sort((a, b) => a.threadId - b.threadId).map((topic) => ({ ...topic }));
+    return Promise.resolve(rows);
+  }
+
+  createStatusAsk(ask: NewStatusAsk): Promise<StatusAsk> {
+    const key = `${ask.chatId}:${ask.messageId}`;
+    if (this.statusAsks.has(key)) return Promise.reject(new Error('duplicate status ask'));
+    const row: StatusAsk = { ...ask, issueIdentifiers: [...ask.issueIdentifiers], answeredAt: null };
+    this.statusAsks.set(key, row);
+    return Promise.resolve({ ...row, issueIdentifiers: [...row.issueIdentifiers] });
+  }
+
+  findStatusAskByMessage(chatId: number, messageId: number): Promise<StatusAsk | null> {
+    const row = this.statusAsks.get(`${chatId}:${messageId}`);
+    return Promise.resolve(row ? { ...row, issueIdentifiers: [...row.issueIdentifiers] } : null);
+  }
+
+  listStatusAsksInThread(chatId: number, threadId: number): Promise<StatusAsk[]> {
+    const rows = [...this.statusAsks.values()]
+      .filter((ask) => ask.chatId === chatId && ask.threadId === threadId)
+      .sort((a, b) => b.messageId - a.messageId)
+      .map((ask) => ({ ...ask, issueIdentifiers: [...ask.issueIdentifiers] }));
+    return Promise.resolve(rows);
+  }
+
+  markStatusAskAnswered(chatId: number, messageId: number, personTelegramId: number, at: Date): Promise<boolean> {
+    const row = this.statusAsks.get(`${chatId}:${messageId}`);
+    if (!row || row.personTelegramId !== personTelegramId || row.answeredAt !== null) return Promise.resolve(false);
+    row.answeredAt = at;
+    return Promise.resolve(true);
+  }
+
+  listStatusAsksSince(chatId: number, since: Date): Promise<StatusAsk[]> {
+    const rows = [...this.statusAsks.values()]
+      .filter((ask) => ask.chatId === chatId && ask.askedAt >= since)
+      .sort((a, b) => a.askedAt.getTime() - b.askedAt.getTime() || a.messageId - b.messageId)
+      .map((ask) => ({ ...ask, issueIdentifiers: [...ask.issueIdentifiers] }));
+    return Promise.resolve(rows);
+  }
+
+  purgeStatusAsks(before: Date): Promise<number> {
+    let purged = 0;
+    for (const [key, ask] of this.statusAsks) {
+      if (ask.askedAt < before) {
+        this.statusAsks.delete(key);
+        purged += 1;
+      }
+    }
+    return Promise.resolve(purged);
   }
 
   purgePolls(before: Date): Promise<number> {
