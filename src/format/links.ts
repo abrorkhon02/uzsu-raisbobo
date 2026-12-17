@@ -140,13 +140,14 @@ function linkLike(piece: string): boolean {
 const EMOJI_PART = /^[\u{FE00}-\u{FE0F}\u{20E3}\u{E0020}-\u{E007F}]$/u;
 const EMOJI_BASE = /^[\p{Extended_Pictographic}\p{Emoji_Modifier}\u{FE00}-\u{FE0F}\u{20E3}\u{E0020}-\u{E007F}#*0-9]$/u;
 const PICTOGRAPHIC = /^\p{Extended_Pictographic}$/u;
-const FORMAT = /^\p{Cf}$/u;
+const FORMAT = /^(?:\p{Cf}|(?![\n\t])\p{Cc}|[\u2028\u2029])$/u;
 const MARK = /^\p{M}$/u;
 const LETTER = /^\p{L}$/u;
 
 /**
  * The texts with the characters Telegram drops before it looks for links taken
- * out: every format character (zero-width and bidi ones included) and every
+ * out: every format and control character (zero-width, bidi and line
+ * separators included; tab and newline stay) and every
  * combining mark not on a letter. Emoji sequences keep their joiners, variation
  * selectors, keycaps and tags. The texts are read as one, in order.
  */
@@ -209,10 +210,11 @@ function defangVisible(text: string, policy: LinkPolicy, handles: Set<string>): 
   // Indexed by UTF-16 unit, like `text`; a replaced unit holds its new text.
   const chars = text.split('');
   const result = chars.slice();
-  const defangMentions = (from: number, to: number): void => {
+  // `reach` lets the handle run past `to`: an @ right before a trusted link still names a handle.
+  const defangMentions = (from: number, to: number, reach = to): void => {
     for (let i = from; i < to; i += 1) {
       if (chars[i] !== '@') continue;
-      const handle = /^[A-Za-z0-9_]+/.exec(text.slice(i + 1, to))?.[0];
+      const handle = /^[A-Za-z0-9_]+/.exec(text.slice(i + 1, reach))?.[0];
       if (handle === undefined || handles.has(handle.toLowerCase())) continue;
       result[i] = `@${ZERO_WIDTH_JOINER}`;
     }
@@ -226,7 +228,7 @@ function defangVisible(text: string, policy: LinkPolicy, handles: Set<string>): 
     const [start, stop] = candidateRange(piece.text);
     const candidate = text.slice(piece.at + start, urlEnd(text, piece.at + start, piece.at + stop));
     if (trustedUrl(candidate, policy.telegram, false)) {
-      defangMentions(piece.at, piece.at + start);
+      defangMentions(piece.at, piece.at + start, end);
       defangMentions(piece.at + stop, end);
       continue;
     }

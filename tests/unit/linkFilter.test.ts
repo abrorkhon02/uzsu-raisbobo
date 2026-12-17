@@ -88,6 +88,13 @@ describe('@handles', () => {
   it('next to a trusted link are judged on their own', () => {
     expect(filtered('(@admin)https://linear.app/x')).toBe(`(@${ZWJ}admin)https://linear.app/x`);
   });
+
+  it('right before a trusted link are judged by the handle Telegram would read', () => {
+    for (const text of ['@linear.app', '@x.studentsunion.uz', '@durov.notion.site', '@x.notion.so/page', '@https://linear.app/x', '@t.me/uzsu_de', '"@x.studentsunion.uz"']) {
+      expect(filtered(text)).toBe(text.replace('@', `@${ZWJ}`));
+    }
+    expect(filtered('@linear.app', 'ask @linear')).toBe('@linear.app');
+  });
 });
 
 describe('what the asker wrote', () => {
@@ -126,6 +133,9 @@ describe('invisible characters', () => {
     expect(filtered('evil\u200B.\u200Bcom and https\u2060://evil.org and evil\u202E.net')).toBe('evil[.]com and https[:]//evil[.]org and evil[.]net');
     expect(filtered('evil.\u0301com')).toBe('evil[.]com');
     expect(filtered('ask \u200B@\u200Dmallory')).toBe(`ask @${ZWJ}mallory`);
+    expect(filtered('evil\u0001.com evil\u007f.com evil\u0085.com evil\u2028.com evil\u2029.com')).toBe('evil[.]com evil[.]com evil[.]com evil[.]com evil[.]com');
+    expect(filtered('ask @\u0001bobby and @\u007fbobby')).toBe(`ask @${ZWJ}bobby and @${ZWJ}bobby`);
+    expect(filtered('line one\n\tline two')).toBe('line one\n\tline two');
   });
 
   it('keep combining marks on letters and whole emoji sequences', () => {
