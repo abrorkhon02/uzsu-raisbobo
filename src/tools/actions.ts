@@ -1,8 +1,9 @@
 import { z } from 'zod';
-import { cardStatus, commentPrefix, forgetStatus, personStatus, SAVE_QUESTION, saveStatus } from '../copy';
+import { cardStatus, commentPrefix, forgetStatus, notionStatus, personStatus, SAVE_QUESTION, saveStatus } from '../copy';
 import { REGISTER_FIELDS, type RegisterField } from '../register/fields';
 import { berlinDateTime } from '../clock';
 import { priorityLabel, type LinearClient } from '../linear/types';
+import { WRITABLE_PROPERTY_TYPES } from '../notion/types';
 import { formatDayMonth } from '../reminders/dates';
 import { safeUrl } from '../reminders/html';
 import { htmlToPlain } from '../format/html';
@@ -22,6 +23,14 @@ const issueRef = {
   title: z.string(),
   /** The issue page; absent on a card stored before links were shown. */
   url: z.string().optional(),
+};
+
+/** The indexed Notion page a write is about (the parent, for a new page), with the workspace whose token writes. */
+const notionTarget = {
+  workspace: z.enum(['DE', 'UK']),
+  targetId: z.string().min(1),
+  targetTitle: z.string(),
+  targetUrl: z.string(),
 };
 
 export const payloadSchema = z.discriminatedUnion('kind', [
@@ -100,6 +109,26 @@ export const payloadSchema = z.discriminatedUnion('kind', [
     /** Each field the card changes, with the value the card showed before and the value a press writes. */
     changes: z.array(z.object({ field: z.enum(REGISTER_FIELDS), before: z.string().nullable(), after: z.string().nullable() })).min(1),
   }),
+  z.object({
+    kind: z.literal('notion_create_page'),
+    askerName: z.string(),
+    ...notionTarget,
+    /** The new page's title and its body text, exactly as the card shows them. */
+    title: z.string().min(1),
+    text: z.string(),
+  }),
+  z.object({ kind: z.literal('notion_append'), askerName: z.string(), ...notionTarget, text: z.string().min(1) }),
+  z.object({
+    kind: z.literal('notion_update_property'),
+    askerName: z.string(),
+    ...notionTarget,
+    property: z.string().min(1),
+    propertyType: z.enum(WRITABLE_PROPERTY_TYPES),
+    /** The value a press writes, and the current and new values as the card shows them. */
+    value: z.union([z.string(), z.number(), z.boolean()]),
+    before: z.string().nullable(),
+    after: z.string(),
+  }),
 ]);
 
 export type ActionPayload = z.infer<typeof payloadSchema>;
@@ -111,7 +140,18 @@ export function parsePayload(value: unknown): ActionPayload | null {
 
 /** The Linear identifier an action is about; null for a new issue, a saved fact, a forgotten message and a register change. */
 export function payloadIdentifier(payload: ActionPayload): string | null {
-  return payload.kind === 'create_issue' || payload.kind === 'save_fact' || payload.kind === 'forget_message' || payload.kind === 'update_person' ? null : payload.identifier;
+  switch (payload.kind) {
+    case 'create_issue':
+    case 'save_fact':
+    case 'forget_message':
+    case 'update_person':
+    case 'notion_create_page':
+    case 'notion_append':
+    case 'notion_update_property':
+      return null;
+    default:
+      return payload.identifier;
+  }
 }
 
 /** Where a saved fact comes from, as a card or a search result shows it: the chat and the Berlin date and time. */
@@ -145,6 +185,13 @@ function issueLine(ref: { identifier: string; title: string; url?: string | unde
   const url = ref.url === undefined ? null : safeUrl(ref.url);
   const label = url === null ? title : `<a href="${escapeHtml(url)}">${title}</a>`;
   return `${label} <code>${escapeHtml(shown(ref.identifier, 32))}</code>`;
+}
+
+/** A Notion page as a link to its url, or its bare title when the url is not safe. */
+function notionLine(target: { targetTitle: string; targetUrl: string }): string {
+  const title = escapeHtml(shown(target.targetTitle, MAX_TITLE_ON_CARD));
+  const url = safeUrl(target.targetUrl);
+  return url === null ? title : `<a href="${escapeHtml(url)}">${title}</a>`;
 }
 
 /** A card: the change in a line, the issue it is about, and the person's own text, which is always shown last. */
@@ -237,6 +284,22 @@ function cardParts(payload: ActionPayload, today?: string): CardParts {
         block: null,
       };
     }
+    case 'notion_create_page':
+      return {
+        header: 'Create a Notion page',
+        issue: escapeHtml(shown(payload.title, MAX_TITLE_ON_CARD)),
+        detail: `In ${notionLine(payload)} · ${payload.workspace}`,
+        block: payload.text === '' ? null : quote(payload.text),
+      };
+    case 'notion_append':
+      return { header: 'Add to a Notion page', issue: notionLine(payload), detail: escapeHtml(payload.workspace), block: quote(payload.text) };
+    case 'notion_update_property':
+      return {
+        header: 'Change a Notion page property',
+        issue: notionLine(payload),
+        detail: `${escapeHtml(payload.workspace)}\n${escapeHtml(`${shown(payload.property, 100)}: ${payload.before === null ? '(empty)' : shown(payload.before, 200)} → ${shown(payload.after, 200)}`)}`,
+        block: null,
+      };
     case 'create_issue': {
       const facts = [payload.assigneeName === null ? null : shown(payload.assigneeName), payload.dueDate === null ? null : `due ${dayLabel(payload.dueDate, today)}`].filter(
         (fact): fact is string => fact !== null,
@@ -292,7 +355,9 @@ function cardSections(payload: ActionPayload, state: CardState, created: Created
         ? forgetCardStatus(state)
         : payload.kind === 'update_person'
           ? personCardStatus(state, note)
-          : state === 'done' && payload.kind === 'create_issue'
+          : payload.kind === 'notion_create_page' || payload.kind === 'notion_append' || payload.kind === 'notion_update_property'
+            ? notionCardStatus(state)
+            : state === 'done' && payload.kind === 'create_issue'
           ? cardStatus.created
           : cardStatus[state];
   const body = [issue, ...(parts.detail === null ? [] : [parts.detail]), ...(parts.block === null ? [] : [parts.block])].join('\n');
@@ -316,6 +381,12 @@ function personCardStatus(state: CardState, note: PersonNote | undefined): strin
   if (state === 'done') return personStatus.done;
   if (state === 'failed') return note === undefined ? personStatus.failed : personStatus.rejected[note];
   if (state === 'interrupted') return personStatus.interrupted;
+  return cardStatus[state];
+}
+
+/** A Notion card names Notion in its outcome, and never points at Linear. */
+function notionCardStatus(state: CardState): string | null {
+  if (state === 'done' || state === 'failed' || state === 'interrupted') return notionStatus[state];
   return cardStatus[state];
 }
 
@@ -372,5 +443,9 @@ export async function executeAction(linear: LinearClient, payload: ActionPayload
       throw new Error('a message is forgotten by the action service, never through Linear');
     case 'update_person':
       throw new Error('a register change is written by the action service, never through Linear');
+    case 'notion_create_page':
+    case 'notion_append':
+    case 'notion_update_property':
+      throw new Error('a Notion write is run by the action service, never through Linear');
   }
 }

@@ -1,0 +1,539 @@
+import type Anthropic from '@anthropic-ai/sdk';
+import { afterAll, describe, expect, it } from 'vitest';
+import type { AccessRegister } from '../../src/accessRegister';
+import { KnowledgeIndex } from '../../src/knowledge/index';
+import { NOTION_EDIT_PROMPT } from '../../src/model/prompt';
+import { NotionError } from '../../src/notion/types';
+import { memberToolList } from '../../src/tools/definitions';
+import { MEMBER_TOOL_REFUSAL } from '../../src/tools/runner';
+import { FakeNotion, knowledgePage, notionPage } from '../helpers/fakeNotion';
+import { text, tool, tools } from '../helpers/fakeModel';
+import { createHarness, GROUP_ID, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
+import { privateText } from '../helpers/telegram';
+
+afterAll(async () => {
+  if (usingPrisma()) await testPrisma().$disconnect();
+});
+
+const DO_IT = '✅ Do it';
+const NO_EMAIL = 'Notion pages are public by link, so emails stay out of Notion. Leave the email address out and ask again.';
+const SECRET = 'zebra-marker-7731';
+
+const rt = (content: string) => [{ type: 'text', text: { content } }];
+const paragraph = (content: string) => ({ object: 'block', type: 'paragraph', paragraph: { rich_text: rt(content) } });
+
+const PAGES = [
+  knowledgePage({ id: 'page-de', title: 'Spring event', text: 'The spring event is on 20 March.' }),
+  knowledgePage({ id: 'row-de', title: 'Poster', text: 'Poster row.' }),
+  knowledgePage({ id: 'page-uk', workspace: 'UK', title: 'UK onboarding', text: 'UK onboarding steps.' }),
+];
+
+interface World {
+  h: Harness;
+  de: FakeNotion;
+  uk: FakeNotion;
+  index: KnowledgeIndex;
+}
+
+/** The two workspaces with their pages in the index and the store; the DE row Poster has one property of every kind. */
+async function world(options: { sources?: ('DE' | 'UK')[]; register?: AccessRegister } = {}): Promise<World> {
+  const de = new FakeNotion();
+  const uk = new FakeNotion();
+  de.pages = [notionPage('page-de', '2026-11-01T10:00:00.000Z', 'Spring event'), notionPage('row-de', '2026-11-01T10:00:00.000Z', 'Poster')];
+  de.texts.set('page-de', 'The spring event is on 20 March.\nVenue: Hall B');
+  de.texts.set('row-de', 'Poster row.');
+  uk.pages = [{ ...notionPage('page-uk', '2026-11-01T10:00:00.000Z', 'UK onboarding') }];
+  uk.texts.set('page-uk', 'UK onboarding steps.\nNew line');
+  de.properties.set('row-de', [
+    { name: 'Name', type: 'title', current: 'Poster', options: [] },
+    { name: 'Status', type: 'status', current: 'Doing', options: ['Todo', 'Doing', 'Done'] },
+    { name: 'Area', type: 'select', current: null, options: ['Events', 'Media'] },
+    { name: 'Due', type: 'date', current: '2026-12-01', options: [] },
+    { name: 'Approved', type: 'checkbox', current: 'unchecked', options: [] },
+    { name: 'Budget', type: 'number', current: '250', options: [] },
+    { name: 'Notes', type: 'rich_text', current: 'Draft', options: [] },
+    { name: 'Owner', type: 'relation', current: null, options: [] },
+  ]);
+  const index = new KnowledgeIndex(['DE', 'UK']);
+  index.load(PAGES);
+  const wanted = options.sources ?? ['DE', 'UK'];
+  const notionSources = [
+    ...(wanted.includes('DE') ? [{ workspace: 'DE' as const, notion: de }] : []),
+    ...(wanted.includes('UK') ? [{ workspace: 'UK' as const, notion: uk }] : []),
+  ];
+  const h = await createHarness({ notion: true, knowledgeIndex: index, notionSources, ...(options.register ? { register: options.register } : {}) });
+  for (const page of PAGES) await h.rawStore.upsertKnowledgePage(page);
+  return { h, de, uk, index };
+}
+
+/** Amina asks in a private chat and the model calls one tool; returns that tool's result. */
+async function ask(h: Harness, name: string, input: unknown) {
+  h.model.script(tool(name, input), text('The card is waiting.'));
+  await h.send(privateText(TG.amina, 'please change Notion'));
+  return h.model.toolResults(h.model.requests.length - 1)[0]!;
+}
+
+const errorOf = (result: { content?: unknown }): string => (JSON.parse(result.content as string) as { error: string }).error;
+const lastCard = (h: Harness) => h.tg.cardsIn(TG.amina.id).at(-1)!;
+const logLines = (h: Harness, event: string) => h.logs.map((line) => JSON.parse(line) as Record<string, unknown>).filter((line) => line.event === event);
+
+describe('notion_create_page', () => {
+  it('posts a card with the exact text, writes nothing before the press, then writes the exact blocks once', async () => {
+    const { h, de, uk } = await world();
+    de.createdPage = { id: 'created-page', url: 'https://www.notion.so/created-page' };
+
+    const result = await ask(h, 'notion_create_page', { parent: 'page-de', title: 'Sponsor checklist', text: '# Agenda\n- Venue\n[ ] Book hall\n\nClosing words.' });
+
+    expect(JSON.parse(result.content as string)).toEqual({ status: 'awaiting_confirmation' });
+    const card = lastCard(h);
+    expect(card.text).toBe('Create a Notion page\n\nSponsor checklist\nIn Spring event · DE\n# Agenda\n- Venue\n[ ] Book hall\n\nClosing words.');
+    expect(card.html).toContain('<a href="https://www.notion.so/page-de">Spring event</a>');
+    expect(card.buttons.map((b) => b.text)).toEqual([DO_IT, 'Cancel']);
+    expect(de.writes).toEqual([]);
+    expect(uk.writes).toEqual([]);
+
+    await h.press(TG.amina, card, DO_IT);
+
+    expect(de.writes).toEqual([
+      {
+        kind: 'create',
+        parentId: 'page-de',
+        title: 'Sponsor checklist',
+        blocks: [
+          { object: 'block', type: 'heading_1', heading_1: { rich_text: rt('Agenda') } },
+          { object: 'block', type: 'bulleted_list_item', bulleted_list_item: { rich_text: rt('Venue') } },
+          { object: 'block', type: 'to_do', to_do: { rich_text: rt('Book hall'), checked: false } },
+          paragraph('Closing words.'),
+        ],
+      },
+    ]);
+    expect(uk.writes).toEqual([]);
+    expect(h.tg.message(card.chatId, card.messageId).text).toBe(`${card.text}\n\n✅ Written to Notion`);
+  });
+
+  it('creates a page with no body from a card that shows no text', async () => {
+    const { h, de } = await world();
+
+    await ask(h, 'notion_create_page', { parent: 'page-de', title: 'Empty page' });
+
+    const card = lastCard(h);
+    expect(card.text).toBe('Create a Notion page\n\nEmpty page\nIn Spring event · DE');
+    await h.press(TG.amina, card, DO_IT);
+    expect(de.writes).toEqual([{ kind: 'create', parentId: 'page-de', title: 'Empty page', blocks: [] }]);
+  });
+
+  it('writes once on a double press', async () => {
+    const { h, de } = await world();
+    await ask(h, 'notion_create_page', { parent: 'page-de', title: 'Once', text: 'Body' });
+    const card = lastCard(h);
+
+    await h.press(TG.amina, card, DO_IT);
+    await h.press(TG.amina, card, DO_IT);
+
+    expect(de.writes).toHaveLength(1);
+  });
+
+  it('writes nothing when the card is cancelled', async () => {
+    const { h, de } = await world();
+    await ask(h, 'notion_create_page', { parent: 'page-de', title: 'Never', text: 'Body' });
+
+    await h.press(TG.amina, lastCard(h), 'Cancel');
+
+    expect(de.writes).toEqual([]);
+  });
+
+  it('creates below a UK page with the UK client only', async () => {
+    const { h, de, uk } = await world();
+    await ask(h, 'notion_create_page', { parent: 'page-uk', title: 'UK checklist', text: 'Body' });
+    const card = lastCard(h);
+    expect(card.text).toBe('Create a Notion page\n\nUK checklist\nIn UK onboarding · UK\nBody');
+
+    await h.press(TG.amina, card, DO_IT);
+
+    expect(uk.writes).toEqual([{ kind: 'create', parentId: 'page-uk', title: 'UK checklist', blocks: [paragraph('Body')] }]);
+    expect(de.writes).toEqual([]);
+  });
+});
+
+describe('notion_append', () => {
+  it('posts a card, writes nothing before the press, then appends the exact blocks once', async () => {
+    const { h, de, uk } = await world();
+
+    const result = await ask(h, 'notion_append', { page: 'page-de', text: '## Decisions\n1. Book Hall B\nPlain note' });
+
+    expect(JSON.parse(result.content as string)).toEqual({ status: 'awaiting_confirmation' });
+    const card = lastCard(h);
+    expect(card.text).toBe('Add to a Notion page\n\nSpring event\nDE\n## Decisions\n1. Book Hall B\nPlain note');
+    expect(card.html).toContain('<a href="https://www.notion.so/page-de">Spring event</a>');
+    expect(de.writes).toEqual([]);
+
+    await h.press(TG.amina, card, DO_IT);
+    await h.press(TG.amina, card, DO_IT);
+
+    expect(de.writes).toEqual([
+      {
+        kind: 'append',
+        pageId: 'page-de',
+        blocks: [
+          { object: 'block', type: 'heading_2', heading_2: { rich_text: rt('Decisions') } },
+          { object: 'block', type: 'numbered_list_item', numbered_list_item: { rich_text: rt('Book Hall B') } },
+          paragraph('Plain note'),
+        ],
+      },
+    ]);
+    expect(uk.writes).toEqual([]);
+  });
+
+  it('appends to a UK page with the UK client only', async () => {
+    const { h, de, uk } = await world();
+    await ask(h, 'notion_append', { page: 'page-uk', text: 'Welcome pack sent.' });
+    const card = lastCard(h);
+    expect(card.text).toBe('Add to a Notion page\n\nUK onboarding\nUK\nWelcome pack sent.');
+
+    await h.press(TG.amina, card, DO_IT);
+
+    expect(uk.writes).toEqual([{ kind: 'append', pageId: 'page-uk', blocks: [paragraph('Welcome pack sent.')] }]);
+    expect(de.writes).toEqual([]);
+  });
+
+  it('accepts the page as a Notion link carrying its id', async () => {
+    const id = '01234567-89ab-cdef-0123-456789abcdef';
+    const de = new FakeNotion();
+    const index = new KnowledgeIndex(['DE']);
+    index.load([knowledgePage({ id, title: 'Linked page' })]);
+    const h = await createHarness({ notion: true, knowledgeIndex: index, notionSources: [{ workspace: 'DE', notion: de }] });
+
+    await ask(h, 'notion_append', { page: 'https://www.notion.so/Linked-page-0123456789abcdef0123456789abcdef', text: 'Via link.' });
+    const card = lastCard(h);
+    expect(card.text).toBe('Add to a Notion page\n\nLinked page\nDE\nVia link.');
+    await h.press(TG.amina, card, DO_IT);
+
+    expect(de.writes).toEqual([{ kind: 'append', pageId: id, blocks: [paragraph('Via link.')] }]);
+  });
+});
+
+describe('notion_update_property', () => {
+  it('posts a card with the current value, writes nothing before the press, then writes the exact body once', async () => {
+    const { h, de } = await world();
+
+    const result = await ask(h, 'notion_update_property', { page: 'row-de', property: 'status', value: 'done' });
+
+    expect(JSON.parse(result.content as string)).toEqual({ status: 'awaiting_confirmation' });
+    const card = lastCard(h);
+    expect(card.text).toBe('Change a Notion page property\n\nPoster\nDE\nStatus: Doing → Done');
+    expect(de.writes).toEqual([]);
+
+    await h.press(TG.amina, card, DO_IT);
+    await h.press(TG.amina, card, DO_IT);
+
+    expect(de.writes).toEqual([{ kind: 'update', pageId: 'row-de', properties: { Status: { status: { name: 'Done' } } } }]);
+  });
+
+  it.each([
+    ['title', { property: 'Name', value: 'Poster v2' }, 'Name: Poster → Poster v2', { Name: { title: rt('Poster v2') } }],
+    ['rich_text', { property: 'Notes', value: 'Final copy' }, 'Notes: Draft → Final copy', { Notes: { rich_text: rt('Final copy') } }],
+    ['select', { property: 'Area', value: 'media' }, 'Area: (empty) → Media', { Area: { select: { name: 'Media' } } }],
+    ['status', { property: 'Status', value: 'Todo' }, 'Status: Doing → Todo', { Status: { status: { name: 'Todo' } } }],
+    ['date', { property: 'Due', value: '2026-12-24' }, 'Due: 2026-12-01 → 2026-12-24', { Due: { date: { start: '2026-12-24' } } }],
+    ['checkbox', { property: 'Approved', value: true }, 'Approved: unchecked → checked', { Approved: { checkbox: true } }],
+    ['number', { property: 'Budget', value: 300 }, 'Budget: 250 → 300', { Budget: { number: 300 } }],
+  ])('changes a %s property with the exact request body', async (_type, input, line, body) => {
+    const { h, de } = await world();
+
+    await ask(h, 'notion_update_property', { page: 'row-de', ...input });
+    const card = lastCard(h);
+    expect(card.text).toBe(`Change a Notion page property\n\nPoster\nDE\n${line}`);
+    expect(de.writes).toEqual([]);
+    await h.press(TG.amina, card, DO_IT);
+
+    expect(de.writes).toEqual([{ kind: 'update', pageId: 'row-de', properties: body }]);
+  });
+});
+
+describe('refusals at proposal time', () => {
+  async function refused(name: string, input: unknown, expected: string): Promise<void> {
+    const { h, de, uk } = await world();
+    const result = await ask(h, name, input);
+    expect(result.is_error).toBe(true);
+    expect(errorOf(result)).toBe(expected);
+    expect(h.tg.cardsIn(TG.amina.id)).toEqual([]);
+    expect(de.writes).toEqual([]);
+    expect(uk.writes).toEqual([]);
+  }
+
+  it('refuses an unknown page for every tool', async () => {
+    const message = 'No indexed Notion page with that id. Call search_knowledge to find the page. Nothing was proposed.';
+    await refused('notion_create_page', { parent: 'page-missing', title: 'T' }, message);
+    await refused('notion_append', { page: 'page-missing', text: 'Body' }, message);
+    await refused('notion_update_property', { page: 'page-missing', property: 'Status', value: 'Done' }, message);
+  });
+
+  it('refuses an email in the title, the text and the value, whatever the page', async () => {
+    await refused('notion_create_page', { parent: 'page-de', title: 'Mail malika@example.com' }, NO_EMAIL);
+    await refused('notion_create_page', { parent: 'page-de', title: 'Fine', text: 'Write to malika@example.com' }, NO_EMAIL);
+    await refused('notion_append', { page: 'page-de', text: 'Ask a.b+c@sub.example.co.uk' }, NO_EMAIL);
+    await refused('notion_update_property', { page: 'row-de', property: 'Notes', value: 'by malika@example.com' }, NO_EMAIL);
+  });
+
+  it('logs a refusal with the reason and never the text', async () => {
+    const { h } = await world();
+    await ask(h, 'notion_append', { page: 'page-de', text: `${SECRET} malika@example.com` });
+
+    expect(logLines(h, 'notion_write_refused')).toMatchObject([{ askerId: TG.amina.id, kind: 'notion_append', reason: 'email' }]);
+    expect(h.logs.join('')).not.toContain(SECRET);
+  });
+
+  it('refuses a property of a type that cannot be changed', async () => {
+    await refused('notion_update_property', { page: 'row-de', property: 'Owner', value: 'Amina' }, 'The property "Owner" is of type relation, which cannot be changed here. Supported: title, rich_text, select, status, date, checkbox, number.');
+  });
+
+  it('refuses an unknown property and lists the ones the page has', async () => {
+    await refused('notion_update_property', { page: 'row-de', property: 'Nope', value: 'x' }, 'The page has no property "Nope". Its properties: Name, Status, Area, Due, Approved, Budget, Notes, Owner.');
+  });
+
+  it('refuses a select or status option the database does not have', async () => {
+    await refused('notion_update_property', { page: 'row-de', property: 'Status', value: 'Blocked' }, '"Status" has no option "Blocked". Its options: Todo, Doing, Done.');
+    await refused('notion_update_property', { page: 'row-de', property: 'Area', value: 'Sports' }, '"Area" has no option "Sports". Its options: Events, Media.');
+  });
+
+  it('refuses a date that is not a real YYYY-MM-DD calendar date', async () => {
+    const message = '"Due" is a date: write it as YYYY-MM-DD, a real calendar date.';
+    await refused('notion_update_property', { page: 'row-de', property: 'Due', value: '2026-02-30' }, message);
+    await refused('notion_update_property', { page: 'row-de', property: 'Due', value: '24 December' }, message);
+  });
+
+  it('refuses a checkbox value that is not true or false and a number that is not a number', async () => {
+    await refused('notion_update_property', { page: 'row-de', property: 'Approved', value: 'yes' }, '"Approved" is a checkbox: the value must be true or false.');
+    await refused('notion_update_property', { page: 'row-de', property: 'Budget', value: 'ten' }, '"Budget" is a number: the value must be a finite number.');
+    await refused('notion_update_property', { page: 'row-de', property: 'Name', value: true }, '"Name" needs a non-empty text value.');
+  });
+
+  it('refuses a change that would change nothing', async () => {
+    await refused('notion_update_property', { page: 'row-de', property: 'Status', value: 'doing' }, 'Nothing would change: "Status" already holds that value.');
+    await refused('notion_update_property', { page: 'row-de', property: 'Budget', value: 250 }, 'Nothing would change: "Budget" already holds that value.');
+    await refused('notion_update_property', { page: 'row-de', property: 'Approved', value: false }, 'Nothing would change: "Approved" already holds that value.');
+  });
+
+  it('refuses text over 3000 characters and a value over 2000, and accepts exactly 3000', async () => {
+    const over = 'invalid input: text must be at most 3000 characters';
+    await refused('notion_create_page', { parent: 'page-de', title: 'T', text: 'a'.repeat(3001) }, over);
+    await refused('notion_append', { page: 'page-de', text: 'a'.repeat(3001) }, over);
+    await refused('notion_update_property', { page: 'row-de', property: 'Notes', value: 'a'.repeat(2001) }, 'invalid input: value must be at most 2000 characters');
+
+    const { h } = await world();
+    const result = await ask(h, 'notion_append', { page: 'page-de', text: 'a'.repeat(3000) });
+    expect(JSON.parse(result.content as string)).toEqual({ status: 'awaiting_confirmation' });
+  });
+
+  it('refuses a page whose workspace has no Notion source', async () => {
+    const { h, de, uk } = await world({ sources: ['DE'] });
+
+    const result = await ask(h, 'notion_append', { page: 'page-uk', text: 'Body' });
+
+    expect(result.is_error).toBe(true);
+    expect(errorOf(result)).toBe('Notion editing is not set up for the UK workspace. Nothing was proposed.');
+    expect(h.tg.cardsIn(TG.amina.id)).toEqual([]);
+    expect(de.writes).toEqual([]);
+    expect(uk.writes).toEqual([]);
+  });
+
+  it('refuses with a plain error when Notion cannot be read for the property check', async () => {
+    const { h, de } = await world();
+    de.readErrors.set('row-de', new NotionError('Notion answered HTTP 403', 403, 'restricted_resource'));
+
+    const result = await ask(h, 'notion_update_property', { page: 'row-de', property: 'Status', value: 'Done' });
+
+    expect(result.is_error).toBe(true);
+    expect(errorOf(result)).toBe('Notion could not be read (HTTP 403), so nothing was proposed. Tell the person to try again later.');
+    expect(h.tg.cardsIn(TG.amina.id)).toEqual([]);
+    expect(de.writes).toEqual([]);
+  });
+});
+
+describe('member tier', () => {
+  const DE_MEMBERS = -1001000000400;
+  const register: AccessRegister = {
+    on: true,
+    groups: [
+      { key: 'superheroes', chatId: GROUP_ID, country: 'DE', kind: 'exec' },
+      { key: 'de-members', chatId: DE_MEMBERS, country: 'DE', kind: 'members' },
+    ],
+    exec: [TG.amina.id, TG.bek.id],
+    brief: [],
+    mail: new Map(),
+    owner: TG.amina.id,
+    members: { dailyRequests: 3, maxAnswerTokens: 400 },
+  };
+
+  it('offers a member none of the tools nor the editing prompt, and refuses a call', async () => {
+    const { h, de, uk } = await world({ register });
+    h.tg.setStatus(DE_MEMBERS, TG.member.id, 'member');
+    h.model.script(
+      tools(
+        { name: 'notion_create_page', input: { parent: 'page-de', title: 'T' } },
+        { name: 'notion_append', input: { page: 'page-de', text: 'Body' } },
+        { name: 'notion_update_property', input: { page: 'row-de', property: 'Status', value: 'Done' } },
+      ),
+      text('No.'),
+    );
+
+    await h.send(privateText(TG.member, 'edit the page'));
+
+    const refusal = JSON.stringify({ error: MEMBER_TOOL_REFUSAL });
+    expect(h.model.toolResults(1).map((r) => r.content)).toEqual([refusal, refusal, refusal]);
+    const offered = ((h.model.requests[0]!.tools ?? []) as Anthropic.Tool[]).map((entry) => entry.name);
+    expect(offered.filter((name) => name.startsWith('notion_'))).toEqual([]);
+    expect(JSON.stringify(h.model.requests[0]!.system)).not.toContain('Notion editing');
+    expect(memberToolList(true).map((t) => t.name).filter((name) => name.startsWith('notion_'))).toEqual([]);
+    expect(h.tg.cardsIn(TG.member.id)).toEqual([]);
+    expect(de.writes).toEqual([]);
+    expect(uk.writes).toEqual([]);
+  });
+
+  it('offers an exec the three tools and the editing prompt', async () => {
+    const { h } = await world();
+    h.model.repeat(text('ok'));
+
+    await h.send(privateText(TG.amina, 'hello'));
+
+    const offered = ((h.model.requests[0]!.tools ?? []) as Anthropic.Tool[]).map((entry) => entry.name);
+    expect(offered.filter((name) => name.startsWith('notion_'))).toEqual(['notion_create_page', 'notion_append', 'notion_update_property']);
+    expect(JSON.stringify(h.model.requests[0]!.system)).toContain(JSON.stringify(NOTION_EDIT_PROMPT).slice(1, -1));
+  });
+});
+
+describe('who may press', () => {
+  it('writes nothing for a non-exec, another exec or a revoked exec, and still writes once for the asker', async () => {
+    const { h, de } = await world();
+    await ask(h, 'notion_append', { page: 'page-de', text: 'Body' });
+    const card = lastCard(h);
+
+    await h.press(TG.stranger, card, DO_IT);
+    expect(de.writes).toEqual([]);
+    await h.press(TG.member, card, DO_IT);
+    expect(de.writes).toEqual([]);
+    await h.press(TG.bek, card, DO_IT);
+    expect(de.writes).toEqual([]);
+
+    await h.press(TG.amina, card, DO_IT);
+    expect(de.writes).toHaveLength(1);
+  });
+
+  it('writes nothing when the asker has lost exec access before the press', async () => {
+    const { h, de } = await world();
+    await ask(h, 'notion_update_property', { page: 'row-de', property: 'Status', value: 'Done' });
+    const card = lastCard(h);
+
+    h.revoke(TG.amina);
+    await h.press(TG.amina, card, DO_IT);
+
+    expect(de.writes).toEqual([]);
+    expect(await h.actionLog()).toEqual([]);
+  });
+});
+
+describe('a Notion refusal on the press', () => {
+  it('ends the card as failed, writes nothing, logs the outcome and does not crash', async () => {
+    const { h, de } = await world();
+    de.writeErrors.set('page-de', new NotionError('Notion answered HTTP 403', 403, 'restricted_resource'));
+    await ask(h, 'notion_append', { page: 'page-de', text: `Body ${SECRET}` });
+    const card = lastCard(h);
+
+    await h.press(TG.amina, card, DO_IT);
+
+    expect(de.writes).toEqual([]);
+    expect(h.tg.message(card.chatId, card.messageId).text).toBe(`${card.text}\n\n⚠️ Notion did not confirm. Check the page before retrying.`);
+    expect(logLines(h, 'notion_write')).toMatchObject([{ askerId: TG.amina.id, kind: 'notion_append', pageId: 'page-de', outcome: 'failed' }]);
+    expect(await h.actionLog()).toEqual([{ telegramUserId: TG.amina.id, kind: 'notion_append', linearIdentifier: null, outcome: 'failed' }]);
+    expect(h.logs.join('')).not.toContain(SECRET);
+  });
+
+  it('ends the card as failed on a 404 for a new page', async () => {
+    const { h, de } = await world();
+    de.writeErrors.set('page-de', new NotionError('Notion answered HTTP 404', 404, 'object_not_found'));
+    await ask(h, 'notion_create_page', { parent: 'page-de', title: 'Lost' });
+    const card = lastCard(h);
+
+    await h.press(TG.amina, card, DO_IT);
+
+    expect(h.tg.message(card.chatId, card.messageId).text).toBe(`${card.text}\n\n⚠️ Notion did not confirm. Check the page before retrying.`);
+  });
+});
+
+describe('after a write', () => {
+  it('shows the new text in the stored page and in the index after an append', async () => {
+    const { h, de, index } = await world();
+    de.pages = [notionPage('page-de', '2026-12-02T09:00:00.000Z', 'Spring event renamed')];
+    de.texts.set('page-de', 'The spring event is on 20 March.\nVenue: Hall B');
+    await ask(h, 'notion_append', { page: 'page-de', text: 'Venue: Hall B' });
+
+    await h.press(TG.amina, lastCard(h), DO_IT);
+
+    const stored = (await h.rawStore.listKnowledgePages()).find((page) => page.id === 'page-de')!;
+    expect(stored).toMatchObject({ workspace: 'DE', title: 'Spring event renamed', url: 'https://www.notion.so/page-de', text: 'The spring event is on 20 March.\nVenue: Hall B' });
+    expect(stored.editedAt).toEqual(new Date('2026-12-02T09:00:00.000Z'));
+    expect(index.page('page-de', 'all')).toMatchObject({ title: 'Spring event renamed', text: 'The spring event is on 20 March.\nVenue: Hall B' });
+    expect(index.search('Hall B', 'all').map((hit) => hit.id)).toContain('page-de');
+  });
+
+  it('refreshes a UK page with the UK client', async () => {
+    const { h, de, uk, index } = await world();
+    await ask(h, 'notion_append', { page: 'page-uk', text: 'New line' });
+
+    await h.press(TG.amina, lastCard(h), DO_IT);
+
+    expect(uk.pageReads).toEqual(['page-uk']);
+    expect(de.pageReads).toEqual([]);
+    expect(index.page('page-uk', 'all')).toMatchObject({ workspace: 'UK', text: 'UK onboarding steps.\nNew line' });
+  });
+
+  it('adds a created page to the store and the index in its workspace', async () => {
+    const { h, de, index } = await world();
+    de.createdPage = { id: 'created-page', url: 'https://www.notion.so/created-page' };
+    de.unlisted.set('created-page', notionPage('created-page', '2026-12-02T09:00:00.000Z', 'Sponsor checklist'));
+    de.texts.set('created-page', 'Intro');
+    await ask(h, 'notion_create_page', { parent: 'page-de', title: 'Sponsor checklist', text: 'Intro' });
+
+    await h.press(TG.amina, lastCard(h), DO_IT);
+
+    const stored = (await h.rawStore.listKnowledgePages()).find((page) => page.id === 'created-page')!;
+    expect(stored).toMatchObject({ workspace: 'DE', title: 'Sponsor checklist', text: 'Intro', url: 'https://www.notion.so/created-page' });
+    expect(index.page('created-page', 'all')).toMatchObject({ title: 'Sponsor checklist', text: 'Intro' });
+    expect(logLines(h, 'notion_write')).toMatchObject([{ kind: 'notion_create_page', pageId: 'created-page', outcome: 'done' }]);
+  });
+
+  it('logs a failed refresh only: the card still says done and the stored page stays as it was', async () => {
+    const { h, de, index } = await world();
+    de.pages = [];
+    await ask(h, 'notion_append', { page: 'page-de', text: SECRET });
+    const card = lastCard(h);
+
+    await h.press(TG.amina, card, DO_IT);
+
+    expect(de.writes).toHaveLength(1);
+    expect(h.tg.message(card.chatId, card.messageId).text).toBe(`${card.text}\n\n✅ Written to Notion`);
+    const failures = h.logs.map((line) => JSON.parse(line) as Record<string, unknown>).filter((line) => line.msg === 'notion_refresh_failed');
+    expect(failures).toMatchObject([{ level: 50, err: { name: 'NotionError', status: 404, code: 'object_not_found' } }]);
+    expect((await h.rawStore.listKnowledgePages()).find((page) => page.id === 'page-de')!.text).toBe('The spring event is on 20 March.');
+    expect(index.page('page-de', 'all')!.text).toBe('The spring event is on 20 March.');
+    expect(await h.actionLog()).toEqual([{ telegramUserId: TG.amina.id, kind: 'notion_append', linearIdentifier: null, outcome: 'done' }]);
+  });
+
+  it('logs notion_write with the asker, kind, page and outcome and never the written text', async () => {
+    const { h } = await world();
+    await ask(h, 'notion_append', { page: 'page-de', text: `Note ${SECRET}` });
+    await h.press(TG.amina, lastCard(h), DO_IT);
+    await ask(h, 'notion_update_property', { page: 'row-de', property: 'Notes', value: `Value ${SECRET}` });
+    await h.press(TG.amina, lastCard(h), DO_IT);
+
+    expect(logLines(h, 'notion_write')).toMatchObject([
+      { level: 30, askerId: TG.amina.id, kind: 'notion_append', pageId: 'page-de', outcome: 'done' },
+      { level: 30, askerId: TG.amina.id, kind: 'notion_update_property', pageId: 'row-de', outcome: 'done' },
+    ]);
+    expect(h.logs.join('')).not.toContain(SECRET);
+    expect(await h.actionLog()).toEqual([
+      { telegramUserId: TG.amina.id, kind: 'notion_append', linearIdentifier: null, outcome: 'done' },
+      { telegramUserId: TG.amina.id, kind: 'notion_update_property', linearIdentifier: null, outcome: 'done' },
+    ]);
+  });
+});

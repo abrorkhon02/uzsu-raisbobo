@@ -23,6 +23,9 @@ const EXEC_ABILITIES = [
   '- Search the UzSU Notion pages: _"Who handles sponsorship in UK?"_',
   '- Answer from one page: _"What does the onboarding page say?"_',
   '- Save a decision or fact, on a card: _"Save that the spring event is on 20 March."_',
+  '- Create a Notion page, on a card you confirm: _"Create a page under the onboarding page: Sponsor checklist."_',
+  '- Add text to a Notion page, on a card you confirm: _"Add the venue decision to the spring event page."_',
+  '- Change a Notion database property, on a card you confirm: _"Set the status of the poster row to Done."_',
   '- Recall the chats I am in, up to 180 days back: _"What did we decide on the venue?"_',
   '- Catch up on this chat before answering: _"What was asked here yesterday?"_',
   '- Forget a message of yours, the one you reply to: _"Forget this."_',
@@ -50,7 +53,7 @@ describe('the RaisBobo guide', () => {
   it('lists every tool of the exec tier, in order, with its literal line', () => {
     expect(offeredToolNames('exec', FULL)).toEqual([
       'list_issues', 'get_issue', 'list_teams', 'list_people', 'set_due_date', 'set_state', 'assign', 'update_issue', 'add_comment', 'create_issue',
-      'search_knowledge', 'get_knowledge_page', 'search_chat_memory', 'ask_chat_history', 'forget_message', 'save_to_knowledge', 'find_people', 'update_person', 'search_mail', 'get_mail',
+      'search_knowledge', 'get_knowledge_page', 'search_chat_memory', 'ask_chat_history', 'forget_message', 'save_to_knowledge', 'find_people', 'update_person', 'notion_create_page', 'notion_append', 'notion_update_property', 'search_mail', 'get_mail',
     ]);
     expect(abilityLines(guideText('exec', FULL))).toEqual(EXEC_ABILITIES);
     expect(guideText('exec', FULL).split('\n').filter((line) => line.startsWith('**'))).toEqual(EXEC_SECTIONS);
@@ -76,6 +79,15 @@ describe('the RaisBobo guide', () => {
     expect(withoutMail).toContain('Search the UzSU Notion pages');
     expect(withoutMail).not.toContain('mailboxes');
     expect(guideText('exec', FULL)).toContain('Search the mailboxes you may read');
+  });
+
+  it('leaves the three Notion editing lines out when Notion is not configured', () => {
+    const withoutNotion = guideText('exec', { notion: false, mail: ['IT'] });
+    expect(withoutNotion).not.toContain('Create a Notion page, on a card you confirm');
+    expect(withoutNotion).not.toContain('Add text to a Notion page, on a card you confirm');
+    expect(withoutNotion).not.toContain('Change a Notion database property, on a card you confirm');
+    expect(offeredToolNames('exec', { notion: false, mail: ['IT'] }).filter((name) => name.startsWith('notion_'))).toEqual([]);
+    expect(offeredToolNames('exec', FULL).filter((name) => name.startsWith('notion_'))).toEqual(['notion_create_page', 'notion_append', 'notion_update_property']);
   });
 
   it('tells the exec guide to keep mail out of groups, and the member guide nothing of mail abilities', () => {

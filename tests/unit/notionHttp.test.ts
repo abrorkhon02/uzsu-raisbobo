@@ -270,3 +270,152 @@ describe('HttpNotionClient', () => {
     expect(refusedError.message).not.toContain(TOKEN);
   });
 });
+
+const BASE = 'https://api.notion.com/v1';
+const text1 = (content: string) => [{ type: 'text', text: { content } }];
+const para = (n: number) => ({ object: 'block', type: 'paragraph', paragraph: { rich_text: text1(`p${n}`) } }) as const;
+
+describe('HttpNotionClient writes', () => {
+  it('creates a page with a POST /pages carrying the parent, the title and the blocks', async () => {
+    const { notion, sent } = client([json(page('new-page', 'Sponsor checklist'))]);
+
+    const created = await notion.createPage('parent-1', 'Sponsor checklist', [para(1), para(2)]);
+
+    expect(created).toEqual({ id: 'new-page', url: 'https://www.notion.so/new-page' });
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.method).toBe('POST');
+    expect(sent[0]!.url).toBe(`${BASE}/pages`);
+    expect(sent[0]!.headers).toMatchObject({ Authorization: `Bearer ${TOKEN}`, 'Notion-Version': NOTION_VERSION, 'Content-Type': 'application/json' });
+    expect(JSON.parse(sent[0]!.body!)).toEqual({
+      parent: { page_id: 'parent-1' },
+      properties: { title: { title: text1('Sponsor checklist') } },
+      children: [para(1), para(2)],
+    });
+  });
+
+  it('sends the first 100 blocks with the page and appends the rest in requests of 100', async () => {
+    const blocks = Array.from({ length: 250 }, (_, i) => para(i));
+    const { notion, sent } = client([json(page('new-page', 'Big')), json({ results: [] }), json({ results: [] })]);
+
+    await notion.createPage('parent-1', 'Big', blocks);
+
+    expect(sent.map((s) => [s.method, s.url])).toEqual([
+      ['POST', `${BASE}/pages`],
+      ['PATCH', `${BASE}/blocks/new-page/children`],
+      ['PATCH', `${BASE}/blocks/new-page/children`],
+    ]);
+    expect((JSON.parse(sent[0]!.body!) as { children: unknown }).children).toEqual(blocks.slice(0, 100));
+    expect(JSON.parse(sent[1]!.body!)).toEqual({ children: blocks.slice(100, 200) });
+    expect(JSON.parse(sent[2]!.body!)).toEqual({ children: blocks.slice(200, 250) });
+  });
+
+  it('sends one request for exactly 100 blocks and none after the page for 100', async () => {
+    const { notion, sent } = client([json(page('new-page', 'Full'))]);
+
+    await notion.createPage('parent-1', 'Full', Array.from({ length: 100 }, (_, i) => para(i)));
+
+    expect(sent).toHaveLength(1);
+  });
+
+  it('appends blocks with PATCH /blocks/{id}/children, 100 per request', async () => {
+    const blocks = Array.from({ length: 101 }, (_, i) => para(i));
+    const { notion, sent } = client([json({ results: [] }), json({ results: [] })]);
+
+    await notion.appendBlocks('page-1', blocks);
+
+    expect(sent.map((s) => [s.method, s.url])).toEqual([
+      ['PATCH', `${BASE}/blocks/page-1/children`],
+      ['PATCH', `${BASE}/blocks/page-1/children`],
+    ]);
+    expect(JSON.parse(sent[0]!.body!)).toEqual({ children: blocks.slice(0, 100) });
+    expect(JSON.parse(sent[1]!.body!)).toEqual({ children: [blocks[100]] });
+  });
+
+  it('sends nothing when there are no blocks to append', async () => {
+    const { notion, sent } = client([]);
+
+    await notion.appendBlocks('page-1', []);
+
+    expect(sent).toEqual([]);
+  });
+
+  it('changes properties with PATCH /pages/{id} carrying only the properties object', async () => {
+    const { notion, sent } = client([json(page('page-1', 'Row'))]);
+
+    await notion.updateProperties('page-1', { Status: { status: { name: 'Done' } } });
+
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.method).toBe('PATCH');
+    expect(sent[0]!.url).toBe(`${BASE}/pages/page-1`);
+    expect(JSON.parse(sent[0]!.body!)).toEqual({ properties: { Status: { status: { name: 'Done' } } } });
+  });
+
+  it('turns a Notion refusal of a write into a NotionError with the status and code', async () => {
+    const { notion } = client([json({ object: 'error', code: 'validation_error', message: 'bad' }, 400)]);
+
+    const error = (await notion.updateProperties('page-1', {}).catch((e: unknown) => e)) as NotionError;
+
+    expect(error).toBeInstanceOf(NotionError);
+    expect(error).toMatchObject({ message: 'Notion answered HTTP 400', status: 400, code: 'validation_error' });
+  });
+
+  it('reads the properties of a database row: the page, then its database for the options', async () => {
+    const { notion, sent } = client([
+      json({
+        ...page('row-1', 'Poster'),
+        parent: { type: 'database_id', database_id: 'db-1' },
+        properties: {
+          Name: { type: 'title', title: [{ plain_text: 'Poster' }] },
+          Status: { type: 'status', status: { name: 'Doing' } },
+          Area: { type: 'select', select: null },
+          Due: { type: 'date', date: { start: '2026-12-01', end: '2026-12-05' } },
+          Approved: { type: 'checkbox', checkbox: true },
+          Budget: { type: 'number', number: 250 },
+          Notes: { type: 'rich_text', rich_text: [{ plain_text: 'hi' }] },
+          Owner: { type: 'people', people: [] },
+        },
+      }),
+      json({
+        properties: {
+          Status: { type: 'status', status: { options: [{ name: 'Todo' }, { name: 'Doing' }, { name: 'Done' }] } },
+          Area: { type: 'select', select: { options: [{ name: 'Events' }, { name: 'Media' }] } },
+        },
+      }),
+    ]);
+
+    const properties = await notion.getPageProperties('row-1');
+
+    expect(sent.map((s) => [s.method, s.url, s.body])).toEqual([
+      ['GET', `${BASE}/pages/row-1`, null],
+      ['GET', `${BASE}/databases/db-1`, null],
+    ]);
+    expect(properties).toEqual([
+      { name: 'Name', type: 'title', current: 'Poster', options: [] },
+      { name: 'Status', type: 'status', current: 'Doing', options: ['Todo', 'Doing', 'Done'] },
+      { name: 'Area', type: 'select', current: null, options: ['Events', 'Media'] },
+      { name: 'Due', type: 'date', current: '2026-12-01 to 2026-12-05', options: [] },
+      { name: 'Approved', type: 'checkbox', current: 'checked', options: [] },
+      { name: 'Budget', type: 'number', current: '250', options: [] },
+      { name: 'Notes', type: 'rich_text', current: 'hi', options: [] },
+      { name: 'Owner', type: 'people', current: null, options: [] },
+    ]);
+  });
+
+  it('gives no options and reads no database for a page whose parent is not a database', async () => {
+    const { notion, sent } = client([
+      json({
+        ...page('plain-1', 'Plain'),
+        parent: { type: 'page_id', page_id: 'p-0' },
+        properties: { title: { type: 'title', title: [{ plain_text: 'Plain' }] }, Status: { type: 'status', status: { name: 'Doing' } } },
+      }),
+    ]);
+
+    const properties = await notion.getPageProperties('plain-1');
+
+    expect(sent.map((s) => [s.method, s.url])).toEqual([['GET', `${BASE}/pages/plain-1`]]);
+    expect(properties).toEqual([
+      { name: 'title', type: 'title', current: 'Plain', options: [] },
+      { name: 'Status', type: 'status', current: 'Doing', options: [] },
+    ]);
+  });
+});

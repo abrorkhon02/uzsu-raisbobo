@@ -1,6 +1,8 @@
-import { addDays, berlinDate, berlinDateTime, berlinDayStart, type Clock } from '../clock';
+import { addDays, berlinDate, berlinDateTime, berlinDayStart, isIsoDate, type Clock } from '../clock';
 import { pageLink, type KnowledgeIndex, type KnowledgeScope } from '../knowledge/index';
 import { notionPageIdFromLink } from '../notion/link';
+import { containsEmail, displayValue } from '../notion/write';
+import { NotionError, WRITABLE_PROPERTY_TYPES, type WritablePropertyType } from '../notion/types';
 import type { KnowledgeSource } from '../notion/sync';
 import { LinearError, PRIORITY_VALUES, priorityLabel, type LinearClient, type LinearIssue, type LinearState, type LinearTeam, type LinearUser } from '../linear/types';
 import { logError, type Logger } from '../logger';
@@ -27,6 +29,7 @@ import {
   MEMBER_TOOLS,
   MAX_PEOPLE_RESULTS,
   MEMORY_TOOL_NAMES,
+  NOTION_WRITE_TOOLS,
   WRITE_TOOLS,
   type StateChoice,
   type ToolInput,
@@ -157,6 +160,7 @@ export class ToolRunner {
       // Members read only the pages published to the web in Notion.
       if (context.tier === 'member') return ok(await this.readKnowledge(name, parsed.data, 'public'));
       if (name === 'update_person') return await this.proposePerson(parsed.data as ToolInput<'update_person'>, context);
+      if (NOTION_WRITE_TOOLS.has(name)) return await this.proposeNotion(name, parsed.data, context);
       if (WRITE_TOOLS.has(name)) return await this.propose(name, parsed.data, context);
       return ok(await this.read(name, parsed.data, context));
     } catch (error) {
@@ -524,6 +528,69 @@ export class ToolRunner {
       },
       context,
     );
+  }
+
+  /**
+   * Builds the card of a Notion write: the target must be an indexed page,
+   * which also picks the workspace, and no email may be in the text. A
+   * property change reads the page's properties now and shows the current
+   * value. Nothing is written until the press.
+   */
+  private async proposeNotion(name: ToolName, input: unknown, context: ExecToolContext): Promise<ToolOutcome> {
+    const askerId = context.asker.telegramId;
+    const refuse = (reason: string, message: string): never => {
+      this.options.logger.info({ event: 'notion_write_refused', askerId, kind: name, reason }, 'notion write refused');
+      throw new ToolInputError(message);
+    };
+    const NO_EMAIL = 'Notion pages are public by link, so emails stay out of Notion. Leave the email address out and ask again.';
+    try {
+      const create = name === 'notion_create_page' ? (input as ToolInput<'notion_create_page'>) : null;
+      const append = name === 'notion_append' ? (input as ToolInput<'notion_append'>) : null;
+      const update = name === 'notion_update_property' ? (input as ToolInput<'notion_update_property'>) : null;
+      const asked = create?.parent ?? append?.page ?? update?.page ?? '';
+      const written = [create?.title, create?.text, append?.text, update?.property, typeof update?.value === 'string' ? update.value : undefined];
+      if (written.some((text) => text !== undefined && containsEmail(text))) refuse('email', NO_EMAIL);
+      const index = this.knowledge();
+      const linked = notionPageIdFromLink(asked);
+      const page = index.page(asked, 'all') ?? (linked === null ? null : index.page(linked, 'all'));
+      if (!page) return refuse('unknown_page', 'No indexed Notion page with that id. Call search_knowledge to find the page. Nothing was proposed.');
+      const notion = this.options.notionSources?.find((source) => source.workspace === page.workspace)?.notion;
+      if (!notion) return refuse('no_workspace', `Notion editing is not set up for the ${page.workspace} workspace. Nothing was proposed.`);
+      const target = { workspace: page.workspace, targetId: page.id, targetTitle: page.title, targetUrl: page.url };
+      const askerName = context.asker.name;
+      if (create) return await this.post({ kind: 'notion_create_page', askerName, ...target, title: create.title, text: create.text ?? '' }, context);
+      if (append) return await this.post({ kind: 'notion_append', askerName, ...target, text: append.text }, context);
+      if (!update) throw new ToolInputError('not a Notion tool');
+      const properties = await notion.getPageProperties(page.id);
+      const property = properties.find((candidate) => candidate.name.toLowerCase() === update.property.toLowerCase());
+      if (!property) return refuse('unknown_property', `The page has no property "${update.property}". Its properties: ${properties.map((p) => p.name).join(', ') || 'none'}.`);
+      const type = (WRITABLE_PROPERTY_TYPES as readonly string[]).includes(property.type) ? (property.type as WritablePropertyType) : null;
+      if (type === null) return refuse('unsupported_type', `The property "${property.name}" is of type ${property.type}, which cannot be changed here. Supported: ${WRITABLE_PROPERTY_TYPES.join(', ')}.`);
+      let value: string | number | boolean = update.value;
+      if (type === 'checkbox') {
+        if (typeof value !== 'boolean') return refuse('bad_value', `"${property.name}" is a checkbox: the value must be true or false.`);
+      } else if (type === 'number') {
+        if (typeof value !== 'number' || !Number.isFinite(value)) return refuse('bad_value', `"${property.name}" is a number: the value must be a finite number.`);
+      } else {
+        if (typeof value !== 'string' || value.trim() === '') return refuse('bad_value', `"${property.name}" needs a non-empty text value.`);
+        if (type === 'date' && !isIsoDate(value)) return refuse('bad_value', `"${property.name}" is a date: write it as YYYY-MM-DD, a real calendar date.`);
+        if (type === 'select' || type === 'status') {
+          const option = property.options.find((candidate) => candidate.toLowerCase() === (value as string).trim().toLowerCase());
+          if (option === undefined) return refuse('unknown_option', `"${property.name}" has no option "${value}". Its options: ${property.options.join(', ') || 'none'}.`);
+          value = option;
+        }
+      }
+      const after = displayValue(type, value);
+      if ((property.current ?? '') === after) return refuse('unchanged', `Nothing would change: "${property.name}" already holds that value.`);
+      return await this.post(
+        { kind: 'notion_update_property', askerName, ...target, property: property.name, propertyType: type, value, before: property.current, after },
+        context,
+      );
+    } catch (error) {
+      if (!(error instanceof NotionError)) throw error;
+      this.options.logger.info({ event: 'notion_write_refused', askerId, kind: name, reason: 'notion_error', status: error.status ?? null }, 'notion write refused');
+      return fail(`Notion could not be read${error.status === undefined ? '' : ` (HTTP ${error.status})`}, so nothing was proposed. Tell the person to try again later.`);
+    }
   }
 
   private async propose(name: ToolName, input: unknown, context: ExecToolContext): Promise<ToolOutcome> {

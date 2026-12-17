@@ -54,6 +54,9 @@ export const GUIDE_LINES: Record<ToolName, GuideLine> = {
   search_knowledge: { group: 'knowledge', ability: 'Search the UzSU Notion pages', example: 'Who handles sponsorship in UK?' },
   get_knowledge_page: { group: 'knowledge', ability: 'Answer from one page', example: 'What does the onboarding page say?' },
   save_to_knowledge: { group: 'knowledge', ability: 'Save a decision or fact, on a card', example: 'Save that the spring event is on 20 March.' },
+  notion_create_page: { group: 'knowledge', ability: 'Create a Notion page, on a card you confirm', example: 'Create a page under the onboarding page: Sponsor checklist.' },
+  notion_append: { group: 'knowledge', ability: 'Add text to a Notion page, on a card you confirm', example: 'Add the venue decision to the spring event page.' },
+  notion_update_property: { group: 'knowledge', ability: 'Change a Notion database property, on a card you confirm', example: 'Set the status of the poster row to Done.' },
   search_mail: { group: 'mail', ability: 'Search the mailboxes you may read', example: 'Find the latest mail from the university about the room booking.' },
   get_mail: { group: 'mail', ability: 'Read one mail in full', example: 'Open that mail and tell me what they ask for.' },
   search_chat_memory: { group: 'memory', ability: `Recall the chats I am in, up to ${MEMORY_DAYS} days back`, example: 'What did we decide on the venue?' },
@@ -110,7 +113,7 @@ const render = (tier: 'exec' | 'member', abilities: readonly GuideLine[]): strin
     .map((section) => `**${section.title}**\n${section.lines.map((line) => `- ${line.ability}: _"${line.example}"_`).join('\n')}`)
     .join('\n\n');
 
-const HOW_EXEC = `- Changes are never made by me alone: a request to change Linear posts a card, and the change happens only when you press "Do it" on it. Replying "yes" in text does not count.
+const HOW_EXEC = `- Changes are never made by me alone: a request to change Linear or Notion posts a card, and the change happens only when you press "Do it" on it. Replying "yes" in text does not count.
 - The pages I read for an answer are shown under it as sources.
 - The chats I am in are kept for ${MEMORY_DAYS} days, then deleted.
 - Limits: I cannot send email, post to other chats or reach any address, and I answer only in the chat I was asked in.`;

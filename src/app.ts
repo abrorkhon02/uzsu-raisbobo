@@ -184,6 +184,8 @@ export function createApp(options: AppOptions): App {
     clock,
     logger,
     memory,
+    ...(options.knowledgeIndex ? { knowledge: options.knowledgeIndex } : {}),
+    ...(options.notionSources ? { notionSources: options.notionSources } : {}),
     ...(options.newId ? { newId: options.newId } : {}),
   });
   const mailboxes = options.mailboxes ?? [];

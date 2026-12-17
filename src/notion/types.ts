@@ -1,5 +1,5 @@
-// Read-only Notion access behind one interface, so the sync and the smoke
-// check can run against a fake client in tests.
+// Notion access behind one interface, so the sync, the smoke check and the
+// confirmed writes can run against a fake client in tests.
 
 /** One page as the search endpoint returns it. */
 export interface NotionPageSummary {
@@ -26,7 +26,24 @@ export interface NotionBlockNode {
   children: NotionBlockNode[];
 }
 
-/** Read-only Notion client. The HTTP implementation is HttpNotionClient. */
+/** A block as the write endpoints take it: `type` names the payload key. */
+export type NotionBlockInput = Record<string, unknown> & { object: 'block'; type: string };
+
+/** The property types a write can change. */
+export const WRITABLE_PROPERTY_TYPES = ['title', 'rich_text', 'select', 'status', 'date', 'checkbox', 'number'] as const;
+export type WritablePropertyType = (typeof WRITABLE_PROPERTY_TYPES)[number];
+
+/** One property of a page: its type, its current value as text, and for select and status the options its database allows. */
+export interface NotionPageProperty {
+  name: string;
+  /** Notion's type name; it may be one a write cannot change. */
+  type: string;
+  /** The current value as text; null when empty. */
+  current: string | null;
+  options: string[];
+}
+
+/** Notion client: reads, and the writes that run only after a confirmed card. The HTTP implementation is HttpNotionClient. */
 export interface NotionClient {
   /** Every page shared with the integration, paged through the search endpoint. */
   listPages(): Promise<NotionPageSummary[]>;
@@ -42,6 +59,14 @@ export interface NotionClient {
   probePage(id: string): Promise<void>;
   /** The name of the Notion workspace this token reads, from the bot identity endpoint; empty when Notion gives none. */
   workspaceName(): Promise<string>;
+  /** Creates a page below a page, with the body blocks (chunked to 100 per request). Returns the new page. */
+  createPage(parentId: string, title: string, blocks: readonly NotionBlockInput[]): Promise<{ id: string; url: string }>;
+  /** Appends blocks at the end of a page, at most 100 per request. */
+  appendBlocks(pageId: string, blocks: readonly NotionBlockInput[]): Promise<void>;
+  /** The properties of a page, with the select and status options of its database. */
+  getPageProperties(pageId: string): Promise<NotionPageProperty[]>;
+  /** Sets properties of a page; `properties` is the request's `properties` object. */
+  updateProperties(pageId: string, properties: Record<string, unknown>): Promise<void>;
 }
 
 /**

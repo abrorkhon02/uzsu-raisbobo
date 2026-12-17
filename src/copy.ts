@@ -115,6 +115,13 @@ export const cardStatus = {
   interrupted: '⚠️ Interrupted, nothing confirmed. Check Linear before asking again.',
 } as const;
 
+/** The status line of a Notion card that has ended with a write, a failure or no outcome. */
+export const notionStatus = {
+  done: '✅ Written to Notion',
+  failed: '⚠️ Notion did not confirm. Check the page before retrying.',
+  interrupted: '⚠️ Interrupted, nothing confirmed. Check the Notion page before asking again.',
+} as const;
+
 /** The status line of a save card that has ended with a save, failed to save, or stopped without an outcome. */
 export const saveStatus = {
   exec: '✅ Saved for leadership',

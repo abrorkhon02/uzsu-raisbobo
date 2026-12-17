@@ -6,7 +6,10 @@ import { CANCEL_BUTTON, DO_IT_BUTTON, SAVE_FOR_EXECS_BUTTON, SAVE_FOR_MEMBERS_BU
 import { editHtmlMessage, sendHtmlPart } from '../format/deliver';
 import { truncate, TELEGRAM_MAX_TEXT } from '../text';
 import type { LinearClient } from '../linear/types';
+import type { KnowledgeIndex } from '../knowledge/index';
 import { logError, type Logger } from '../logger';
+import type { KnowledgeSource } from '../notion/sync';
+import { containsEmail, propertyBody, textToBlocks } from '../notion/write';
 import { MEMORY_MS, type ChatMemory } from '../memory/chatMemory';
 import { storeFactSink, type FactSink } from '../memory/factSink';
 import { REGISTER_COUNTRIES, type ActionOutcome, type PendingAction, type RegisterFields, type SavedFactVisibility, type Store } from '../store/types';
@@ -99,6 +102,10 @@ export interface ActionServiceOptions {
   memory?: ChatMemory;
   /** Where a confirmed save writes; RaisBobo's own table when absent. */
   saveFact?: FactSink;
+  /** The Notion client of each workspace; a Notion card runs only with the client of its workspace. */
+  notionSources?: readonly KnowledgeSource[];
+  /** The search index a written Notion page is reloaded into; the stored row is refreshed either way. */
+  knowledge?: Pick<KnowledgeIndex, 'load'>;
 }
 
 /**
@@ -278,7 +285,12 @@ export class ActionService {
     this.dispatched.add(row.id);
     try {
       try {
-        const result = payload.kind === 'forget_message' ? await this.forget(row, payload) : await executeAction(linear, payload);
+        const result =
+          payload.kind === 'forget_message'
+            ? await this.forget(row, payload)
+            : payload.kind === 'notion_create_page' || payload.kind === 'notion_append' || payload.kind === 'notion_update_property'
+              ? await this.writeNotion(row, payload)
+              : await executeAction(linear, payload);
         identifier = result.identifier;
         if (result.url !== undefined && result.identifier !== null) created = { url: result.url, identifier: result.identifier };
       } catch (error) {
@@ -323,6 +335,64 @@ export class ActionService {
     } catch (error) {
       logError(this.options.logger, error, payload.kind === 'forget_message' ? 'forget_check_failed' : 'save_source_check_failed');
       return false;
+    }
+  }
+
+  /**
+   * Writes a confirmed Notion card with the token of its workspace. Emails
+   * are refused again here, whatever the card held. The page is re-read into
+   * the index afterwards; a failed refresh is logged and never fails the
+   * write. The log carries the kind, the page id and the outcome, never text.
+   */
+  private async writeNotion(
+    row: PendingAction,
+    payload: Extract<ActionPayload, { kind: 'notion_create_page' | 'notion_append' | 'notion_update_property' }>,
+  ): Promise<ExecutionResult> {
+    const { logger } = this.options;
+    let pageId = payload.targetId;
+    try {
+      const notion = this.options.notionSources?.find((source) => source.workspace === payload.workspace)?.notion;
+      if (!notion) throw new Error('no Notion client for the workspace of this card');
+      const written = payload.kind === 'notion_update_property' ? String(payload.value) : payload.text;
+      if (containsEmail(written) || (payload.kind === 'notion_create_page' && containsEmail(payload.title))) throw new Error('emails stay out of Notion');
+      if (payload.kind === 'notion_create_page') {
+        const created = await notion.createPage(payload.targetId, payload.title, textToBlocks(payload.text));
+        pageId = created.id;
+      } else if (payload.kind === 'notion_append') {
+        await notion.appendBlocks(payload.targetId, textToBlocks(payload.text));
+      } else {
+        await notion.updateProperties(payload.targetId, propertyBody(payload.property, payload.propertyType, payload.value));
+      }
+    } catch (error) {
+      logger.info({ event: 'notion_write', askerId: row.telegramUserId, kind: payload.kind, pageId, outcome: 'failed' }, 'notion write failed');
+      throw error;
+    }
+    logger.info({ event: 'notion_write', askerId: row.telegramUserId, kind: payload.kind, pageId, outcome: 'done' }, 'notion write done');
+    await this.refreshNotionPage(payload.workspace, pageId);
+    return { identifier: null };
+  }
+
+  /** Re-reads a written page into the stored knowledge pages and the index, so answers see the change. */
+  private async refreshNotionPage(workspace: 'DE' | 'UK', pageId: string): Promise<void> {
+    const { store, clock, logger } = this.options;
+    try {
+      const notion = this.options.notionSources?.find((source) => source.workspace === workspace)?.notion;
+      if (!notion) return;
+      const summary = await notion.getPage(pageId);
+      const text = await notion.pageText(summary.id);
+      await store.upsertKnowledgePage({
+        id: summary.id,
+        workspace,
+        title: summary.title,
+        url: summary.url,
+        text,
+        editedAt: summary.lastEditedTime,
+        syncedAt: clock(),
+        publicUrl: summary.publicUrl,
+      });
+      this.options.knowledge?.load(await store.listKnowledgePages());
+    } catch (error) {
+      logError(logger, error, 'notion_refresh_failed');
     }
   }
 

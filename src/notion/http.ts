@@ -1,6 +1,7 @@
 import { realSleep, type Sleep } from '../text';
 import { blocksToText, richTextText } from './blocks';
-import { NotionError, type NotionBlock, type NotionBlockNode, type NotionClient, type NotionPageSummary } from './types';
+import { NotionError, type NotionBlock, type NotionBlockInput, type NotionBlockNode, type NotionClient, type NotionPageProperty, type NotionPageSummary } from './types';
+import { MAX_BLOCKS_PER_REQUEST, richText } from './write';
 
 export const NOTION_ENDPOINT = 'https://api.notion.com/v1';
 export const NOTION_VERSION = '2022-06-28';
@@ -29,8 +30,8 @@ type SendOutcome =
   | { kind: 'failed'; error: NotionError };
 
 /**
- * Notion over HTTP with `fetch`, read-only: search pages and read their
- * blocks. Requests are spaced to at most three per second, a 429 is waited
+ * Notion over HTTP with `fetch`: search pages, read their blocks, and the
+ * writes a confirmed card runs. Requests are spaced to at most three per second, a 429 is waited
  * out once, and every error carries only a fixed message, the HTTP status
  * and Notion's code.
  */
@@ -89,6 +90,44 @@ export class HttpNotionClient implements NotionClient {
     const answer = await this.request('/users/me', { method: 'GET' });
     const bot = asRecord(answer.bot);
     return typeof bot?.workspace_name === 'string' ? bot.workspace_name : '';
+  }
+
+  async createPage(parentId: string, title: string, blocks: readonly NotionBlockInput[]): Promise<{ id: string; url: string }> {
+    const body = {
+      parent: { page_id: parentId },
+      properties: { title: { title: richText(title) } },
+      children: blocks.slice(0, MAX_BLOCKS_PER_REQUEST),
+    };
+    const answer = await this.request('/pages', { method: 'POST', body: JSON.stringify(body) });
+    const page = parsePage(answer);
+    if (!page) throw new NotionError('Notion sent no page', 200);
+    if (blocks.length > MAX_BLOCKS_PER_REQUEST) await this.appendBlocks(page.id, blocks.slice(MAX_BLOCKS_PER_REQUEST));
+    return { id: page.id, url: page.url };
+  }
+
+  async appendBlocks(pageId: string, blocks: readonly NotionBlockInput[]): Promise<void> {
+    for (let at = 0; at < blocks.length; at += MAX_BLOCKS_PER_REQUEST) {
+      const children = blocks.slice(at, at + MAX_BLOCKS_PER_REQUEST);
+      await this.request(`/blocks/${encodeURIComponent(pageId)}/children`, { method: 'PATCH', body: JSON.stringify({ children }) });
+    }
+  }
+
+  async getPageProperties(pageId: string): Promise<NotionPageProperty[]> {
+    const page = await this.request(`/pages/${encodeURIComponent(pageId)}`, { method: 'GET' });
+    const parent = asRecord(page.parent);
+    const databaseId = parent?.type === 'database_id' && typeof parent.database_id === 'string' ? parent.database_id : null;
+    const schema = databaseId === null ? null : asRecord((await this.request(`/databases/${encodeURIComponent(databaseId)}`, { method: 'GET' })).properties);
+    const properties: NotionPageProperty[] = [];
+    for (const [name, value] of Object.entries(asRecord(page.properties) ?? {})) {
+      const property = asRecord(value);
+      if (typeof property?.type !== 'string') continue;
+      properties.push({ name, type: property.type, current: propertyText(property), options: optionNames(asRecord(schema?.[name]), property.type) });
+    }
+    return properties;
+  }
+
+  async updateProperties(pageId: string, properties: Record<string, unknown>): Promise<void> {
+    await this.request(`/pages/${encodeURIComponent(pageId)}`, { method: 'PATCH', body: JSON.stringify({ properties }) });
   }
 
   /** The blocks below `blockId`, whose own depth is `depth`, with children up to the limit. */
@@ -247,4 +286,40 @@ function parseBlock(value: unknown): NotionBlock | null {
   const node = asRecord(value);
   if (!node || typeof node.id !== 'string' || typeof node.type !== 'string') return null;
   return node as NotionBlock;
+}
+
+/** The current value of a page property as text; null when empty or of a type this reader does not show. */
+function propertyText(property: Record<string, unknown>): string | null {
+  const value = property[property.type as string];
+  switch (property.type) {
+    case 'title':
+    case 'rich_text':
+      return richTextText(value) || null;
+    case 'select':
+    case 'status': {
+      const name = asRecord(value)?.name;
+      return typeof name === 'string' ? name : null;
+    }
+    case 'date': {
+      const date = asRecord(value);
+      if (typeof date?.start !== 'string') return null;
+      return typeof date.end === 'string' ? `${date.start} to ${date.end}` : date.start;
+    }
+    case 'checkbox':
+      return value === true ? 'checked' : 'unchecked';
+    case 'number':
+      return typeof value === 'number' ? String(value) : null;
+    default:
+      return null;
+  }
+}
+
+/** The option names a database schema property allows, for select and status. */
+function optionNames(schema: Record<string, unknown> | null, type: string): string[] {
+  if (type !== 'select' && type !== 'status') return [];
+  const options = asRecord(schema?.[type])?.options;
+  return arrayOf(options).flatMap((option) => {
+    const name = asRecord(option)?.name;
+    return typeof name === 'string' ? [name] : [];
+  });
 }
