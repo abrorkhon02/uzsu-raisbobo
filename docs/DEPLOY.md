@@ -620,9 +620,10 @@ SELECT at, kind, linear_identifier, outcome FROM action_log ORDER BY at DESC LIM
   1. Remove the person from every group the register lists, `exec` and `members` kinds alike (Superheroes, the other exec groups and every members group). This cuts access within 60 seconds.
   2. Remove their Telegram id from the register's `exec` list, and from `brief`, every `mail` reader list and `owner` if present (the start is refused while any of those names a person who is not an exec). Remove their id from the `telegramIds` of every route in `config/application-routes.json` too (the start is refused while a route names a non-exec).
   3. Remove them from `people.json` last: the start is refused while an id in `exec` has no entry there.
-  If the person is the only exec, the only reader of a mailbox or the only recipient of an application route, add the replacement first: an empty `exec` list, mailbox reader list or route recipient list also refuses the start. To retire the mailbox or route instead, remove it from `config/mailboxes.json` or `config/application-routes.json` and from the register's `mail`.
   4. `pm2 restart uzsu-raisbobo`.
   To add a person: add the `people.json` entry, add their id to the register's `exec` list, add them to an exec group, restart.
+
+In both modes, a list may never be left empty: an empty `exec` list, mailbox reader list or route recipient list refuses the start. If the person is the only exec, the only reader of a mailbox or the only recipient of a route, add the replacement first. To retire that mailbox or route instead, remove its entry from `config/mailboxes.json` or `config/application-routes.json` (and, with the register, the mailbox label from `mail`); if it is the last entry, delete the file, since both files are optional and an empty one is refused.
 
 **Rotate a key, the token or a mailbox password.** Replace the value in `.env`, `pm2 restart uzsu-raisbobo`, run `npm run smoke`.
 
