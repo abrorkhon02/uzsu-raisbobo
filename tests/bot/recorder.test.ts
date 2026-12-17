@@ -173,20 +173,20 @@ describe('edited messages', () => {
 describe('recording the bot answers', () => {
   it('stores each message the bot sent as the plain text people saw, under the question it answers', async () => {
     const h = await harness();
-    h.model.script(text('**Bek** has it. See [the page](https://example.com/p).'));
+    h.model.script(text('**Bek** has it. See [the page](https://linear.app/p).'));
     const question = groupText(TG.amina, GROUP_ID, `${BOT_MENTION} who has the tea?`);
     await h.send(question);
 
     const sent = h.tg.messagesTo(GROUP_ID)[0]!;
     const row = await h.rawStore.getChatMessage(GROUP_ID, sent.messageId!);
-    expect(row).toMatchObject({ senderName: 'RaisBobo', text: 'Bek has it. See the page (https://example.com/p).' });
+    expect(row).toMatchObject({ senderName: 'RaisBobo', text: 'Bek has it. See the page (https://linear.app/p).' });
     expect(row!.date).toEqual(h.now.value);
 
     h.model.script(text('Still Bek.'));
     await h.send(groupText(TG.amina, GROUP_ID, `${BOT_MENTION} and the cups?`));
     expect(contextOf(h.model.requests.at(-1)!).recent).toEqual([
       chatLine('Amina', `${BOT_MENTION} who has the tea?`),
-      chatLine('RaisBobo (bot)', 'Bek has it. See the page (https://example.com/p).'),
+      chatLine('RaisBobo (bot)', 'Bek has it. See the page (https://linear.app/p).'),
     ]);
   });
 

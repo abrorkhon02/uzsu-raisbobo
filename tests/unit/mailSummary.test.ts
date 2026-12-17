@@ -11,6 +11,8 @@ import {
 import { MAX_SUMMARY_CHARS, MAX_SUMMARY_MESSAGE_CHARS, type MailText } from '../../src/mail/types';
 import { ScriptedModel, text } from '../helpers/fakeModel';
 
+const NO_CHATS = { chatIds: [], usernames: [], invites: [] };
+
 const MAIL: MailText = {
   from: 'Amina <amina@example.org>',
   to: 'it@studentsunion.uz',
@@ -66,13 +68,13 @@ describe('the mail summary request', () => {
 
   it('writes the fixed budget line and the delivered message', () => {
     expect(budgetSummary()).toBe('Summary skipped, the budget is spent.');
-    expect(summaryMessage('IT', 2, 0, 'One line.')).toBe('<b>IT inbox</b> · 2 new\n\nOne line.');
-    expect(summaryMessage('IT', 3, 1, 'Two bookings.')).toBe('<b>IT inbox</b> · 3 new · 1 could not be read\n\nTwo bookings.');
-    expect(summaryMessage('IT', 1, 1, null)).toBe('<b>IT inbox</b> · 1 new · 1 could not be read');
+    expect(summaryMessage('IT', 2, 0, 'One line.', NO_CHATS)).toBe('<b>IT inbox</b> · 2 new\n\nOne line.');
+    expect(summaryMessage('IT', 3, 1, 'Two bookings.', NO_CHATS)).toBe('<b>IT inbox</b> · 3 new · 1 could not be read\n\nTwo bookings.');
+    expect(summaryMessage('IT', 1, 1, null, NO_CHATS)).toBe('<b>IT inbox</b> · 1 new · 1 could not be read');
   });
 
   it('puts the model lines through the Markdown converter and escapes the label', () => {
-    expect(summaryMessage('R&D <x>', 2, 0, '↩️ Stadt Bonn · Room <b>booking</b> & more\nDAAD · **Webinar**')).toBe(
+    expect(summaryMessage('R&D <x>', 2, 0, '↩️ Stadt Bonn · Room <b>booking</b> & more\nDAAD · **Webinar**', NO_CHATS)).toBe(
       '<b>R&amp;D &lt;x&gt; inbox</b> · 2 new\n\n↩️ Stadt Bonn · Room &lt;b&gt;booking&lt;/b&gt; &amp; more\nDAAD · <b>Webinar</b>',
     );
   });
