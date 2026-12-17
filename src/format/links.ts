@@ -274,10 +274,12 @@ function defangVisible(text: string, policy: LinkPolicy, handles: Set<string>): 
       defangMentions(piece.at + stop, end);
       continue;
     }
+    // Dots and colons are made inert only inside the address, so a sentence's closing dot stays as written.
     for (let i = piece.at; i < end; i += 1) {
       const char = chars[i]!;
-      if (DOT.test(char)) result[i] = '[.]';
-      else if (char === ':') result[i] = '[:]';
+      const inside = i >= piece.at + start && i < piece.at + stop;
+      if (inside && DOT.test(char)) result[i] = '[.]';
+      else if (inside && char === ':') result[i] = '[:]';
       else if (char === '@') result[i] = '[@]';
     }
   }
