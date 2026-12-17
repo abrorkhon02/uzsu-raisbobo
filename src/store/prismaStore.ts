@@ -264,6 +264,12 @@ export class PrismaStore extends PrismaReminderStore implements Store {
     return result.count;
   }
 
+  async purgeHistory(before: Date): Promise<{ actionLog: number; usage: number }> {
+    const actionLog = await this.prisma.actionLog.deleteMany({ where: { at: { lt: before } } });
+    const usage = await this.prisma.usageRecord.deleteMany({ where: { at: { lt: before } } });
+    return { actionLog: actionLog.count, usage: usage.count };
+  }
+
   async logAction(entry: ActionLogEntry): Promise<void> {
     await this.prisma.actionLog.create({
       data: {
