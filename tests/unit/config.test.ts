@@ -32,6 +32,16 @@ describe('parseEnv', () => {
     expect(() => parseEnv({ ...VALID, MEMBER_MONTHLY_BUDGET_USD: '0' })).toThrow(/MEMBER_MONTHLY_BUDGET_USD/);
   });
 
+  it('reads the daily web search cap: default 50, 0 turns it off, a negative, fractional or too large value is rejected', () => {
+    expect(parseEnv({ ...VALID }).WEB_SEARCH_DAILY_PER_USER).toBe(50);
+    expect(parseEnv({ ...VALID, WEB_SEARCH_DAILY_PER_USER: '' }).WEB_SEARCH_DAILY_PER_USER).toBe(50);
+    expect(parseEnv({ ...VALID, WEB_SEARCH_DAILY_PER_USER: '0' }).WEB_SEARCH_DAILY_PER_USER).toBe(0);
+    expect(parseEnv({ ...VALID, WEB_SEARCH_DAILY_PER_USER: '1000' }).WEB_SEARCH_DAILY_PER_USER).toBe(1000);
+    expect(() => parseEnv({ ...VALID, WEB_SEARCH_DAILY_PER_USER: '-1' })).toThrow(/WEB_SEARCH_DAILY_PER_USER: must be at least 0/);
+    expect(() => parseEnv({ ...VALID, WEB_SEARCH_DAILY_PER_USER: '1001' })).toThrow(/WEB_SEARCH_DAILY_PER_USER: must be at most 1000/);
+    expect(() => parseEnv({ ...VALID, WEB_SEARCH_DAILY_PER_USER: '2.5' })).toThrow(/WEB_SEARCH_DAILY_PER_USER: must be a whole number/);
+  });
+
   it('caps the exec pool at 70 USD and the member pool at 50 USD', () => {
     expect(parseEnv({ ...VALID, MONTHLY_BUDGET_USD: '70' }).MONTHLY_BUDGET_USD).toBe(70);
     expect(parseEnv({ ...VALID, MEMBER_MONTHLY_BUDGET_USD: '50' }).MEMBER_MONTHLY_BUDGET_USD).toBe(50);

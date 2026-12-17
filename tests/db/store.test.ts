@@ -695,6 +695,37 @@ describe('PrismaStore member voice cap', () => {
   });
 });
 
+describe('PrismaStore web search counter', () => {
+  const DAY = '2026-11-08';
+
+  it('adds counts per user and per day, and counts nothing for 0 or less', async () => {
+    expect(await store.webSearchesUsed(BIG_USER, DAY)).toBe(0);
+    await store.addWebSearches(BIG_USER, DAY, 2);
+    await store.addWebSearches(BIG_USER, DAY, 3);
+    await store.addWebSearches(BIG_USER, DAY, 0);
+    await store.addWebSearches(BIG_USER, DAY, -4);
+    await store.addWebSearches(BIG_USER, '2026-11-09', 7);
+    await store.addWebSearches(8001, DAY, 1);
+    expect(await store.webSearchesUsed(BIG_USER, DAY)).toBe(5);
+    expect(await store.webSearchesUsed(BIG_USER, '2026-11-09')).toBe(7);
+    expect(await store.webSearchesUsed(8001, DAY)).toBe(1);
+  });
+
+  it('adds simultaneous counts without losing one', async () => {
+    await Promise.all(Array.from({ length: 10 }, () => store.addWebSearches(8001, DAY, 2)));
+    expect(await store.webSearchesUsed(8001, DAY)).toBe(20);
+  });
+
+  it('prunes the days before the given day and returns how many rows went', async () => {
+    await store.addWebSearches(8001, '2026-11-06', 1);
+    await store.addWebSearches(8001, '2026-11-07', 1);
+    await store.addWebSearches(8001, DAY, 4);
+    expect(await store.pruneWebSearchUsage(DAY)).toBe(2);
+    expect(await store.webSearchesUsed(8001, '2026-11-06')).toBe(0);
+    expect(await store.webSearchesUsed(8001, DAY)).toBe(4);
+  });
+});
+
 describe('PrismaStore poll totals', () => {
   it('keeps the closed totals and close time when a later update is not a close', async () => {
     const poll = await store.savePoll({ telegramPollId: 'tp-1', chatId: GROUP, threadId: null, messageId: 7, question: 'Lunch?', options: ['A', 'B'], anonymous: false, multiple: false, createdBy: BIG_USER, createdAt: T0 });

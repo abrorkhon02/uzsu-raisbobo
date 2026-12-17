@@ -1,6 +1,6 @@
 import type Anthropic from '@anthropic-ai/sdk';
 import { describe, expect, it } from 'vitest';
-import { costMicroUsd, priceFor, PRICES, tokenCounts, totalInputTokens } from '../../src/model/cost';
+import { costMicroUsd, priceFor, PRICES, tokenCounts, totalInputTokens, webSearchRequests } from '../../src/model/cost';
 
 const usage: Anthropic.Usage = {
   input_tokens: 12_345,
@@ -30,6 +30,16 @@ describe('cost', () => {
   it('prices Haiku 5.5: 0.10 in, 0.50 out, cache write 1.25x and cache read 0.1x of input', () => {
     // 12345*0.10 + 678*0.50 + 4000*0.125 + 20000*0.01 = 1234.5 + 339 + 500 + 200 = 2273.5, rounded up.
     expect(costMicroUsd('claude-haiku-5-5', tokenCounts(usage))).toBe(2274);
+  });
+
+  it('adds USD 10 per 1,000 searches to the token cost', () => {
+    expect(costMicroUsd('claude-haiku-5-5', tokenCounts(usage), 3)).toBe(2274 + 30_000);
+    expect(costMicroUsd('claude-haiku-5-5', tokenCounts(usage), 0)).toBe(2274);
+  });
+
+  it('reads the searches of a response from its server tool usage, 0 when absent', () => {
+    expect(webSearchRequests({ ...usage, server_tool_use: { web_fetch_requests: 1, web_search_requests: 4 } })).toBe(4);
+    expect(webSearchRequests(usage)).toBe(0);
   });
 
   it('prices Sonnet 5.5: 2.00 in, 10.00 out', () => {

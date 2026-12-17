@@ -173,6 +173,8 @@ export interface HarnessOptions {
   monthlyBudgetUsd?: number;
   briefTimeoutMs?: number;
   memberMonthlyBudgetUsd?: number;
+  /** Web searches per user and day; 0 (the default here) offers no web search. */
+  webSearchDailyPerUser?: number;
   /** MODEL_DEFAULT as configured; absent means the built-in default. */
   defaultModel?: string;
   knowledge?: string | null;
@@ -250,6 +252,7 @@ export async function createHarness(options: HarnessOptions = {}): Promise<Harne
     monthlyBudgetUsd: options.monthlyBudgetUsd ?? 50,
     ...(options.briefTimeoutMs === undefined ? {} : { briefTimeoutMs: options.briefTimeoutMs }),
     memberMonthlyBudgetUsd: options.memberMonthlyBudgetUsd ?? 30,
+    webSearchDailyPerUser: options.webSearchDailyPerUser ?? 0,
     ...(options.defaultModel ? { defaultModel: options.defaultModel } : {}),
     clock: () => now.value,
     random: options.random ?? (() => 0),
