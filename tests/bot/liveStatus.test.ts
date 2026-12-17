@@ -430,7 +430,7 @@ describe('live status while Rais answers', () => {
 
       const linear = statusToolVerbs('get_issue');
       const [toolLine, ...later] = edits();
-      expect(linear).toContain(verbOf(toolLine!));
+      expect(linear).toContain(verbOf(toolLine));
       expect(later.length).toBeGreaterThanOrEqual(2);
       for (const line of later) expect(statusVerbs).toContain(verbOf(line));
       last.release();
