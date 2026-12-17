@@ -105,6 +105,14 @@ describe('the RaisBobo guide', () => {
     expect(guideText('member', FULL)).not.toContain('The mail abilities');
   });
 
+  it('makes the one-line summary name every section of the guide', () => {
+    expect(guideText('exec', FULL)).toContain(
+      "one-line summary in Rais's voice that names every one of these, none left out: UzSU facts, people, Linear tasks, Linear changes, Notion knowledge, chat memory, polls, reminders, mail, and that changes wait on a card for a press.",
+    );
+    expect(guideText('member', FULL)).toMatch(/names every one of these, none left out: UzSU facts, [^.]*\. Then/);
+    expect(guideText('member', FULL)).not.toContain('changes wait on a card');
+  });
+
   it('explains cards, sources and limits for execs', () => {
     const text = guideText('exec', FULL);
     expect(text).toContain('press "Do it" on it');
