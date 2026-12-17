@@ -3,7 +3,7 @@ import { escapeText } from './html';
 /**
  * The one owner of the link rule for model text sent to Telegram. A link
  * stays clickable only when it points to a trusted site (linear.app; Notion:
- * notion.so, notion.site and their subdomains; studentsunion.uz and its
+ * notion.so, notion.com, notion.site and their subdomains; studentsunion.uz and its
  * subdomains) or to one of our own Telegram chats. Every other link, in an
  * `<a href>` or written bare, becomes plain text Telegram does not link
  * ("evil[.]com"), also when the asker wrote it. An @handle pings only when the
@@ -39,7 +39,7 @@ export function unaskedPolicy(telegram: TelegramTargets = NO_TARGETS): LinkPolic
   return { telegram, asker: '' };
 }
 
-const TRUSTED_DOMAINS = ['notion.so', 'notion.site', 'studentsunion.uz'];
+const TRUSTED_DOMAINS = ['notion.so', 'notion.com', 'notion.site', 'studentsunion.uz'];
 const TRUSTED_HOSTS = ['linear.app'];
 const TELEGRAM_HOST = 't.me';
 const TELEGRAM_USERNAME = /^[a-z0-9_]{4,32}$/i;

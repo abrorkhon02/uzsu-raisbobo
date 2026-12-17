@@ -21,6 +21,8 @@ describe('trusted links', () => {
     expect(filtered('[UZSP-88](https://linear.app/uzsu/issue/UZSP-88/poster)')).toBe('<a href="https://linear.app/uzsu/issue/UZSP-88/poster">UZSP-88</a>');
     expect(filtered('[Guide](https://www.notion.so/Guide-abc123?pvs=4)')).toBe('<a href="https://www.notion.so/Guide-abc123?pvs=4">Guide</a>');
     expect(filtered('[Page](https://uzsu.notion.site/page-open)')).toBe('<a href="https://uzsu.notion.site/page-open">Page</a>');
+    expect(filtered('[About](https://app.notion.com/p/About-UzSU-42107c1503a9811887a7e805b630e000) and https://app.notion.com/p/Presentation-library-42107c1503a981999798c8dc6a6dac3e')).toBe('<a href="https://app.notion.com/p/About-UzSU-42107c1503a9811887a7e805b630e000">About</a> and https://app.notion.com/p/Presentation-library-42107c1503a981999798c8dc6a6dac3e');
+    expect(filtered('notion.com.evil.org')).toBe('notion[.]com[.]evil[.]org');
     expect(filtered('see verify.studentsunion.uz and https://studentsunion.uz/about')).toBe('see verify.studentsunion.uz and https://studentsunion.uz/about');
   });
 
