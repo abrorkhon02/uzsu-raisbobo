@@ -31,7 +31,7 @@ export const groupHelp = [
   '/resume: end your pause early',
   '/tasks: your open tasks',
   '/board: refresh the board of this topic',
-  '/whatsnew: what is new in Rais (also all, or a version such as 0.1)',
+  '/whatsnew: what is new in Rais (or a version such as 0.1)',
   '/help: this message',
 ].join('\n');
 

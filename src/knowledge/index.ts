@@ -26,6 +26,14 @@ export const MAX_SEARCH_RESULTS = 5;
 export const MAX_EXCERPT_CHARS = 600;
 /** A match in the title counts this many times a match in the text. */
 export const TITLE_WEIGHT = 3;
+/** A page whose whole title appears in the query multiplies its BM25 score by this factor plus one. */
+export const TITLE_MATCH_FACTOR = 1;
+
+/** The workspace's own names, indexed as title tokens so a query can name it without the page text doing so. */
+const WORKSPACE_TITLE_TOKENS: Record<KnowledgeWorkspace, readonly string[]> = {
+  DE: ['de', 'germany', 'deutschland'],
+  UK: ['uk', 'britain', 'england'],
+};
 
 const K1 = 1.2;
 const B = 0.75;
@@ -41,8 +49,10 @@ export interface KnowledgeHit {
 
 interface Document {
   page: KnowledgePage;
-  /** Every token with its count, a title token counting TITLE_WEIGHT times. */
+  /** Every token with its count, a title or workspace token counting TITLE_WEIGHT times. */
   terms: Map<string, number>;
+  /** Tokens of the page's own title, without workspace names, for the full-title match boost. */
+  titleTokens: string[];
   length: number;
 }
 
@@ -134,7 +144,9 @@ export class KnowledgeIndex {
       for (const token of textTokens) terms.set(token, (terms.get(token) ?? 0) + 1);
       const titleTokens = tokenize(page.title);
       for (const token of titleTokens) terms.set(token, (terms.get(token) ?? 0) + TITLE_WEIGHT);
-      return { page, terms, length: textTokens.length + titleTokens.length };
+      const workspaceTokens = WORKSPACE_TITLE_TOKENS[page.workspace];
+      for (const token of workspaceTokens) terms.set(token, (terms.get(token) ?? 0) + TITLE_WEIGHT);
+      return { page, terms, titleTokens, length: textTokens.length + titleTokens.length + workspaceTokens.length };
     });
     this.rebuild();
   }
@@ -213,12 +225,16 @@ export class KnowledgeIndex {
     }
     if (weights.size === 0) return [];
 
+    const queryTerms = new Set(terms);
     const scored = documents.map((doc) => {
       let score = 0;
       for (const [term, idf] of weights) {
         const tf = doc.terms.get(term) ?? 0;
         if (tf === 0) continue;
         score += idf * ((tf * (K1 + 1)) / (tf + K1 * (1 - B + (B * doc.length) / averageLength)));
+      }
+      if (doc.titleTokens.length > 0 && doc.titleTokens.every((token) => queryTerms.has(token))) {
+        score *= 1 + TITLE_MATCH_FACTOR;
       }
       return { doc, score };
     });

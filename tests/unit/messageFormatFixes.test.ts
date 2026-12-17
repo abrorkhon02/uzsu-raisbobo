@@ -75,6 +75,19 @@ describe('capDetails without a line break', () => {
     expect(capDetails(`|||secret|| ${'x'.repeat(1201)}`, 1200)).not.toBe('…');
   });
 
+  it('closes an open fence before the ellipsis so the pre stays whole', () => {
+    const text = ['```', ...Array.from({ length: 30 }, (_, i) => `row ${i} ${'x'.repeat(10)}`)].join('\n');
+    const capped = capDetails(text, 200);
+    expect(capped.endsWith('\n```\n…')).toBe(true);
+    expect(toTelegramHtml(capped)).toMatch(/<pre>[\s\S]*<\/pre>\n…$/);
+  });
+
+  it('drops an opening fence as the last kept line instead of emitting an empty pre', () => {
+    expect(capDetails(`\`\`\`\n${'x'.repeat(200)}`, 100)).toBe('…');
+    expect(capDetails(`\`\`\`text\n${'x'.repeat(200)}`, 100)).toBe('…');
+    expect(capDetails(`Intro\n\`\`\`\n${'x'.repeat(200)}`, 100)).toBe('Intro…');
+  });
+
   it('does not cut an emoji in two', () => {
     const cut = capDetails(`${'a'.repeat(5)}😀${'b'.repeat(10)}`, 7);
     expect(cut).toBe('aaaaa…');

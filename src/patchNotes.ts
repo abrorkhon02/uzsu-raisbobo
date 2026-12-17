@@ -140,6 +140,18 @@ export const PATCH_NOTES: readonly PatchNote[] = [
       'Officers can read and change Linear tasks in the teams they belong to: due dates, status, assignee, priority, comments and new tasks, each on a confirmation card, up to 20 changes a day.',
     ],
   },
+  {
+    id: '2026-12-17-7',
+    version: '0.10',
+    date: '2026-12-17',
+    title: 'Folded release notes',
+    items: [
+      '/whatsnew lists every version with its date and title, each folded so it opens with a tap.',
+      'Questions about structure and roles start from the Structure page, and a role without a confirmed holder shows as not named.',
+      'Charts, trees and tables fit a phone screen.',
+      'When Rais gets something wrong and is corrected, he gives the fixed answer straight away.',
+    ],
+  },
 ];
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'] as const;

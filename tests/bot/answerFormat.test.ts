@@ -122,6 +122,35 @@ describe('summary and expandable details', () => {
     expect(parts.join('')).toContain('Detail 20');
   });
 
+  it('keeps a fenced chart in the details as one pre inside the collapsed quote', async () => {
+    const h = await harness();
+    const chart = ['  Root', '  ├─ DE | Amina', '  └─ UK | Bek', '', '  Key: | = lead'].join('\n');
+    const details = ['**Org chart**', '```', chart, '```', '', ...Array.from({ length: 40 }, () => 'Note line.')].join('\n');
+    h.model.script(text(`**Structure**\n---details---\n${details}`));
+
+    await h.send(privateText(TG.amina, 'org chart?'));
+
+    const sent = h.tg.messagesTo(TG.amina.id);
+    expect(sent).toHaveLength(1);
+    const html = sent[0]!.payload.text as string;
+    expect(htmlProblem(html)).toBeNull();
+    expect(html).toContain(`<blockquote expandable><b>Detailed answer</b>\n<b>Org chart</b>\n<pre>${chart}</pre>`);
+    expect(html.endsWith('</blockquote>')).toBe(true);
+  });
+
+  it('keeps a long fenced block in capped details valid, closing the pre before the ellipsis', async () => {
+    const h = await harness();
+    const rows = Array.from({ length: 400 }, (_, i) => `row ${String(i).padStart(3, '0')} ${'x'.repeat(20)}`).join('\n');
+    h.model.script(text(`**Long**\n---details---\n\`\`\`\n${rows}\n\`\`\``));
+
+    await h.send(privateText(TG.amina, 'the long chart'));
+
+    const html = h.tg.messagesTo(TG.amina.id)[0]!.payload.text as string;
+    expect(htmlProblem(html)).toBeNull();
+    expect(html).toContain('<pre>row 000');
+    expect(html).toMatch(/<\/pre>\n…<\/blockquote>$/);
+  });
+
   it('keeps the full text in the plain resend when Telegram refuses the markup', async () => {
     const h = await harness();
     h.model.script(text(WITH_DETAILS));

@@ -200,15 +200,18 @@ Answers and Sources, option A). Code: `src/format/`.
 
 - Output contract (in the system prompts): a small Markdown subset (`**bold**`,
   `_italic_`, `` `code` ``, `[title](https://url)`, lines starting with `- `, blank
-  lines between paragraphs; no headings, no tables). Summary first, at most three
-  short lines for an exec and one or two sentences for a member, key fact bold,
-  then a line holding exactly `---details---`, then the details. A short answer
-  omits the marker.
+  lines between paragraphs; no headings, no tables in normal text). A chart, tree
+  or table goes only in a fenced code block (three backticks alone on their own
+  lines), at most 32 characters wide. Summary first, at most three short lines for
+  an exec and one or two sentences for a member, key fact bold, then a line holding
+  exactly `---details---`, then the details. A short answer omits the marker.
 - `toTelegramHtml` escapes everything first (`&`, `<`, `>`, and `"` inside an href),
-  then produces only `<b>`, `<i>`, `<code>` and `<a href>`, always balanced. Links
-  are `https://` and `http://` only; any other scheme stays escaped text. A heading
-  becomes a bold line, a table row a `•` line with cells joined by ` · `, a `- `
-  item a `• ` line. Markers without a partner stay literal.
+  then produces only `<b>`, `<i>`, `<code>`, `<pre>` and `<a href>`, always balanced.
+  Links are `https://` and `http://` only; any other scheme stays escaped text. A
+  heading becomes a bold line, a table row a `•` line with cells joined by ` · `, a
+  `- ` item a `• ` line. A fenced code block becomes one `<pre>` with its spaces,
+  indentation and pipes unchanged; an unclosed fence closes at the end of the text.
+  Markers without a partner stay literal.
 - `splitHtml` cuts under 4096 visible characters at a paragraph, then a line, then
   a space break, never inside a tag or entity; tags open at a cut are closed at the
   end of the part and reopened at the start of the next.
@@ -1313,10 +1316,13 @@ no assignee, or with an assignee in no department, are counted and ignored.
   (`src/commandMenu.ts`). The private `/help`
   is a fixed message describing what the assistant can do. `/whatsnew`
   (`src/patchNotes.ts`) works for everyone in private chats and in every group,
-  also as `/whatsnew@botname`, with no tier gate: it answers with the latest
-  three versions (`<b>Rais 0.7</b> · 17 Dec 2026` headings), `/whatsnew all`
-  lists every version as one line, and `/whatsnew 0.1` shows one version; an
-  unknown argument falls back to the latest three. Each note carries a version
+  also as `/whatsnew@botname`, with no tier gate: it answers with every
+  version newest first, each as a heading (`<b>Rais 0.8</b> · 17 Dec 2026 · Pings`)
+  with its items inside one expandable quote. `/whatsnew all` is the same, and
+  `/whatsnew 0.1` shows one version the same way; an unknown argument falls
+  back to the full list. A reply longer than one message splits only between
+  versions, never inside a quote, and the owner's announcement of a new note
+  uses the same collapsed format. Each note carries a version
   and a date; at every start each note not yet
   announced is sent once to the owner (claim key `patch-note:<id>`; only the
   newest on the very first run). The `whats_new` tool returns version and date

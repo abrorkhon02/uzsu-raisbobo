@@ -43,13 +43,13 @@ describe('private chats', () => {
     expect(sent.map((c) => c.payload.parse_mode)).toEqual(['HTML', 'HTML']);
   });
 
-  it('leaves /whatsnew to RaisBobo: the latest versions as HTML, no model call', async () => {
+  it('leaves /whatsnew to RaisBobo: every version collapsed as HTML, no model call', async () => {
     await h.send(privateText(TG.amina, '/whatsnew'));
     expect(h.model.requests).toEqual([]);
     const sent = h.tg.messagesTo(TG.amina.id);
-    expect(sent).toHaveLength(1);
-    expect(sent[0]!.payload.parse_mode).toBe('HTML');
-    expect(sent[0]!.payload.text).toContain("<b>What's new in Rais</b>\n\n<b>Rais 0.9</b> · 17 Dec 2026\n• Anyone in a UzSU chat can now ask Rais a question.");
+    expect(sent.length).toBeGreaterThan(0);
+    for (const message of sent) expect(message.payload.parse_mode).toBe('HTML');
+    expect(sent.map((message) => String(message.payload.text)).join('\n\n')).toContain("<b>What's new in Rais</b>\n\n<b>Rais 0.10</b> · 17 Dec 2026 · Folded release notes\n<blockquote expandable>• /whatsnew lists every version with its date and title, each folded so it opens with a tap.");
   });
 
   it('gives a stranger the polite line for the four commands, and keeps RaisBobo\'s silence for anything else', async () => {
@@ -107,6 +107,6 @@ describe('without config/departments.json', () => {
     plain.tg.setStatus(-1001000000777, PLAIN_TG.amina.id, 'member');
     await plain.send(privateText(PLAIN_TG.amina, '/help'));
     expect(plain.model.requests).toHaveLength(0);
-    expect(plain.tg.textsTo(PLAIN_TG.amina.id)).toEqual(['What I can do\nAsk me about UzSU or your Linear tasks, here or with @ in a group. I propose, you press Do it.\n\n/deep: think harder, slower\n/tasks: your open tasks\n/whatsnew: what is new in Rais (also all, or a version such as 0.1)\n/help: this message']);
+    expect(plain.tg.textsTo(PLAIN_TG.amina.id)).toEqual(['What I can do\nAsk me about UzSU or your Linear tasks, here or with @ in a group. I propose, you press Do it.\n\n/deep: think harder, slower\n/tasks: your open tasks\n/whatsnew: what is new in Rais (or a version such as 0.1)\n/help: this message']);
   });
 });

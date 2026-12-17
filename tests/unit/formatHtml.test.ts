@@ -49,6 +49,31 @@ describe('toTelegramHtml', () => {
     expect(toTelegramHtml('`**no** <b>`')).toBe('<code>**no** &lt;b&gt;</code>');
   });
 
+  it('keeps a chart in a fence as one pre with spaces and pipes intact', () => {
+    const chart = ['  Root', '  ├─ DE | Amina', '  └─ UK | Bek'].join('\n');
+    expect(toTelegramHtml(`\`\`\`\n${chart}\n\`\`\``)).toBe(`<pre>${chart}</pre>`);
+    expect(toTelegramHtml(`\`\`\`text\n${chart}\n\`\`\``)).toBe(`<pre>${chart}</pre>`);
+  });
+
+  it('converts nothing inside a fence and escapes HTML there', () => {
+    const body = '- not a bullet\n| A | B |\n**not bold** _not italic_ <b>tag</b> &';
+    expect(toTelegramHtml(`\`\`\`\n${body}\n\`\`\``)).toBe(
+      '<pre>- not a bullet\n| A | B |\n**not bold** _not italic_ &lt;b&gt;tag&lt;/b&gt; &amp;</pre>',
+    );
+  });
+
+  it('closes an unclosed fence at the end of the text', () => {
+    expect(toTelegramHtml('Intro\n```\n  a | b')).toBe('Intro\n<pre>  a | b</pre>');
+  });
+
+  it('accepts opening and closing fences indented by up to three spaces', () => {
+    const chart = '  a | b';
+    expect(toTelegramHtml(`   \`\`\`\n${chart}\n   \`\`\``)).toBe(`<pre>${chart}</pre>`);
+    expect(toTelegramHtml(`  \`\`\`text\n${chart}\n  \`\`\``)).toBe(`<pre>${chart}</pre>`);
+    expect(toPlainText(`Intro\n  \`\`\`\n${chart}\n  \`\`\``)).toBe(`Intro\n${chart}`);
+    expect(toTelegramHtml(`    \`\`\`\n${chart}`)).not.toContain('<pre>');
+  });
+
   it('turns a heading into a bold line', () => {
     expect(toTelegramHtml('## Open items\ntext')).toBe('<b>Open items</b>\ntext');
     expect(toTelegramHtml('# **Already** bold')).toBe('<b>Already bold</b>');
@@ -101,6 +126,15 @@ describe('plain fallbacks', () => {
 
   it('reads our own html back as text with the link addresses', () => {
     expect(htmlToPlain('<b>A &amp; B</b> <a href="https://a.example/?x=1&amp;y=2">Events</a>')).toBe('A & B Events (https://a.example/?x=1&y=2)');
+  });
+
+  it('keeps a pre as its text, spaces, pipes and line breaks included', () => {
+    expect(htmlToPlain('<pre>  a | b\n  c | d</pre>')).toBe('  a | b\n  c | d');
+    expect(htmlToPlain('<blockquote expandable><b>Detailed answer</b>\n<pre>  a | b</pre></blockquote>')).toBe('> Detailed answer\n>   a | b');
+  });
+
+  it('drops fence lines in toPlainText and leaves the chart text unchanged', () => {
+    expect(toPlainText('**Chart**\n```\n  - a | b\n  **c**\n```')).toBe('Chart\n  - a | b\n  **c**');
   });
 
   it('hides a whole line wrapped in two bars as a spoiler', () => {

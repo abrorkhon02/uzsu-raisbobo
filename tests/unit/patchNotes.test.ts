@@ -1,10 +1,12 @@
 import { describe, expect, it, vi } from 'vitest';
-import { patchNoteMessage, whatsNewMessage } from '../../src/copy';
+import { patchNoteBlock, patchNoteMessage, whatsNewMessage, whatsNewParts } from '../../src/copy';
+import { visibleLength } from '../../src/text';
 import { createLogger } from '../../src/logger';
 import { formatNoteDate, latestNotes, PATCH_NOTES, type PatchNote } from '../../src/patchNotes';
 import { alertRecipient } from '../../src/health/stopAlert';
 import { announcePatchNotes } from '../../src/patchNotesAnnounce';
 import { MemoryStore } from '../helpers/memoryStore';
+import { htmlProblem } from '../helpers/telegram';
 
 const logger = createLogger('silent');
 const note = (id: string, version = '0.1', date = id.slice(0, 10), title = `Title ${id}`): PatchNote => ({ id, version, date, title, items: [`Do ${id}.`] });
@@ -69,7 +71,7 @@ describe('the patch note list', () => {
 
   it('starts at version 0.1 on 2026-12-09 and ends with the newest release', () => {
     expect(PATCH_NOTES[0]).toMatchObject({ version: '0.1', date: '2026-12-09' });
-    expect(PATCH_NOTES.at(-1)!.version > PATCH_NOTES.at(-2)!.version).toBe(true);
+    expect(after(versionKey(PATCH_NOTES.at(-1)!.version), versionKey(PATCH_NOTES.at(-2)!.version))).toBe(true);
   });
 
   it('has a title and short items without em dashes in every note', () => {
@@ -242,14 +244,84 @@ describe('the recipient', () => {
 });
 
 describe('the messages', () => {
-  it('puts the header, the version and date heading, and one bullet per item, escaped', () => {
+  it('puts the header, the version, date and title heading, and the items in an expandable quote, escaped', () => {
     const html = patchNoteMessage({ id: 'x', version: '0.3', date: '2026-12-16', title: 'A <b> & B', items: ['One <i>.', 'Two.'] });
-    expect(html).toBe("<b>What's new in Rais</b>\n\n<b>Rais 0.3</b> · 16 Dec 2026\n• One &lt;i&gt;.\n• Two.");
+    expect(html).toBe("<b>What's new in Rais</b>\n\n<b>Rais 0.3</b> · 16 Dec 2026 · A &lt;b&gt; &amp; B\n<blockquote expandable>• One &lt;i&gt;.\n• Two.</blockquote>");
+    expect(htmlProblem(html)).toBeNull();
   });
 
   it('lists notes newest first for /whatsnew', () => {
     expect(latestNotes(3, [N1, N2, N3, note('2026-12-12-1', '0.4', '2026-12-12')]).map((entry) => entry.id)).toEqual(['2026-12-12-1', '2026-12-09-1', '2026-12-05-1']);
     const html = whatsNewMessage([N2, N1]);
     expect(html.indexOf('Rais 0.2')).toBeLessThan(html.indexOf('Rais 0.1'));
+    expect(html).toContain('<blockquote expandable>');
+  });
+
+  it('shows every version newest first for plain, all and unknown arguments, and one version for an exact one', () => {
+    const all = whatsNewParts('', [N1, N2, N3]);
+    expect(all).toEqual([whatsNewMessage([N3, N2, N1])]);
+    expect(whatsNewParts('all', [N1, N2, N3])).toEqual(all);
+    expect(whatsNewParts('99', [N1, N2, N3])).toEqual(all);
+    expect(whatsNewParts('later', [N1, N2, N3])).toEqual(all);
+    expect(whatsNewParts('0.2', [N1, N2, N3])).toEqual([whatsNewMessage([N2])]);
+  });
+
+  it('returns no parts when there are no notes', () => {
+    expect(whatsNewParts('', [])).toEqual([]);
+  });
+
+  it('keeps the header attached to an oversized first note and splits them together', () => {
+    const oversized: PatchNote = {
+      id: '2026-12-17-9',
+      version: '0.9',
+      date: '2026-12-17',
+      title: 'Oversized',
+      items: Array.from({ length: 120 }, (_, i) => `Item ${i + 1} ${'x'.repeat(40)}.`),
+    };
+    const parts = whatsNewParts('', [oversized]);
+    expect(parts.length).toBeGreaterThan(1);
+    for (const part of parts) {
+      expect(htmlProblem(part)).toBeNull();
+      expect(visibleLength(part)).toBeLessThanOrEqual(4096);
+      expect(part).not.toBe("<b>What's new in Rais</b>");
+    }
+    expect(parts[0]!.startsWith("<b>What's new in Rais</b>\n\n<b>Rais 0.9</b>")).toBe(true);
+    expect(parts.join('\n')).toContain('Item 120');
+    const tiny = whatsNewParts('', [oversized], 30);
+    expect(tiny[0]).not.toBe("<b>What's new in Rais</b>");
+    expect(tiny[0]!.startsWith("<b>What's new in Rais</b>\n\n")).toBe(true);
+    for (const part of tiny) {
+      expect(htmlProblem(part)).toBeNull();
+      expect(visibleLength(part)).toBeLessThanOrEqual(30);
+    }
+  });
+
+  it('splits a long /whatsnew only between versions and keeps every quote whole', () => {
+    const longNotes: PatchNote[] = Array.from({ length: 8 }, (_, i) => ({
+      id: `2026-12-1${i}-1`,
+      version: `0.${i + 1}`,
+      date: '2026-12-10',
+      title: `Release ${i + 1}`,
+      items: Array.from({ length: 6 }, (_, j) => `Item ${j + 1} of release ${i + 1} ${'x'.repeat(90)}.`),
+    }));
+    const blocks = [...longNotes].reverse().map(patchNoteBlock);
+    const parts = whatsNewParts('', longNotes);
+    expect(parts.length).toBeGreaterThan(1);
+    const header = "<b>What's new in Rais</b>";
+    for (const part of parts) {
+      expect(htmlProblem(part)).toBeNull();
+      expect(visibleLength(part)).toBeLessThanOrEqual(4096);
+      expect(part.split('<blockquote expandable>')).toHaveLength(part.split('</blockquote>').length);
+    }
+    expect(parts[0]!.startsWith(`${header}\n\n`)).toBe(true);
+    const seen: string[] = [];
+    for (const [index, part] of parts.entries()) {
+      const body = index === 0 ? part.slice(header.length + 2) : part;
+      const partBlocks = body.split('\n\n');
+      for (const block of partBlocks) expect(blocks).toContain(block);
+      expect(partBlocks.join('\n\n')).toBe(body);
+      seen.push(...partBlocks);
+    }
+    expect(seen).toEqual(blocks);
   });
 });

@@ -45,6 +45,22 @@ describe('splitHtml with an expandable quote', () => {
     expect(expandableQuote('a <blockquote>b</blockquote> c')).toBe('<blockquote expandable>a b c</blockquote>');
   });
 
+  it('keeps a pre inside an expandable quote', () => {
+    expect(expandableQuote('<pre>  a | b</pre>')).toBe('<blockquote expandable><pre>  a | b</pre></blockquote>');
+  });
+
+  it('closes and reopens a pre cut across parts, keeping its indentation', () => {
+    const rows = Array.from({ length: 8 }, (_, i) => `  ${i} ├─ ${'x'.repeat(12)}`).join('\n');
+    const parts = splitHtml(`<pre>${rows}</pre>`, 40);
+    expect(parts.length).toBeGreaterThan(1);
+    for (const part of parts) {
+      expect(htmlProblem(part)).toBeNull();
+      expect(part.startsWith('<pre>') && part.endsWith('</pre>')).toBe(true);
+      expect(part.replace(/<[^>]*>/g, '').length).toBeLessThanOrEqual(40);
+    }
+    expect(parts.map((part) => part.replace(/<\/?pre>/g, '')).join('\n')).toBe(rows);
+  });
+
   it('closes and reopens a spoiler cut across parts, with its tags weighing nothing', () => {
     const parts = splitHtml(`<tg-spoiler>${'a'.repeat(4097)}</tg-spoiler>`);
     expect(parts.length).toBe(2);
@@ -52,6 +68,32 @@ describe('splitHtml with an expandable quote', () => {
       expect(htmlProblem(part)).toBeNull();
       expect(part.startsWith('<tg-spoiler>') && part.endsWith('</tg-spoiler>')).toBe(true);
     }
+  });
+
+  it('does not start the next part with an empty line after a blank-line cut inside a pre', () => {
+    const body = ['  aaaa', '  bbbb', '', '  cccc', '  dddd', '', '  eeee'].join('\n');
+    const parts = splitHtml(`<pre>${body}</pre>`, 20);
+    expect(parts).toEqual([
+      '<pre>  aaaa\n  bbbb</pre>',
+      '<pre>  cccc\n  dddd</pre>',
+      '<pre>  eeee</pre>',
+    ]);
+    for (const part of parts) expect(htmlProblem(part)).toBeNull();
+  });
+
+  it('closes and reopens a pre inside an expandable quote after a blank-line cut, in order', () => {
+    const rows = Array.from({ length: 8 }, (_, i) => `  ${i} ├─ ${'x'.repeat(14)}`);
+    const parts = splitHtml(expandableQuote(`<pre>${rows.join('\n\n')}</pre>`), 60);
+    expect(parts.length).toBeGreaterThan(1);
+    for (const part of parts) {
+      expect(htmlProblem(part)).toBeNull();
+      expect(part.startsWith('<blockquote expandable><pre>')).toBe(true);
+      expect(part.endsWith('</pre></blockquote>')).toBe(true);
+      expect(part.startsWith('<blockquote expandable><pre>\n')).toBe(false);
+      expect(part.replace(/<[^>]*>/g, '').length).toBeLessThanOrEqual(60);
+    }
+    const all = parts.map((part) => part.replace(/<[^>]*>/g, '')).join('\n');
+    for (const row of rows) expect(all).toContain(row);
   });
 });
 

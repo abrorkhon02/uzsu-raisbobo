@@ -1,6 +1,8 @@
-import { formatNoteDate, latestNotes, noteByVersion, PATCH_NOTES, type PatchNote } from './patchNotes';
+import { expandableQuote } from './format/html';
+import { splitHtml } from './format/split';
+import { formatNoteDate, noteByVersion, PATCH_NOTES, type PatchNote } from './patchNotes';
 import { priorityLabel } from './linear/types';
-import { escapeHtml, type Pick } from './text';
+import { escapeHtml, TELEGRAM_MAX_TEXT, visibleLength, type Pick } from './text';
 
 // Every fixed word the bot says, in one place. The start lines, the card
 // states and the brief are Telegram HTML (written here, so nothing in them
@@ -273,7 +275,7 @@ export function assistantHelp(withBrief: boolean): string {
     '/deep: think harder, slower',
     ...(withBrief ? ['/brief: the morning brief now'] : []),
     '/tasks: your open tasks',
-    '/whatsnew: what is new in Rais (also all, or a version such as 0.1)',
+    '/whatsnew: what is new in Rais (or a version such as 0.1)',
     '/help: this message',
   ].join('\n');
 }
@@ -419,37 +421,83 @@ export const intro = {
   howToAsk: "In here, mention me or reply to one of my messages, otherwise I assume you're talking to someone younger.",
 };
 
-/** One patch note as Telegram HTML: the version and date heading, then one bullet line per item. */
+/**
+ * One patch note as Telegram HTML: the version, date and title heading, then
+ * one bullet line per item inside an expandable quote.
+ */
 export function patchNoteBlock(note: PatchNote): string {
-  return [`<b>Rais ${escapeHtml(note.version)}</b> · ${formatNoteDate(note.date)}`, ...note.items.map((item) => `• ${escapeHtml(item)}`)].join('\n');
+  const heading = `<b>Rais ${escapeHtml(note.version)}</b> · ${formatNoteDate(note.date)} · ${escapeHtml(note.title)}`;
+  const items = note.items.map((item) => `• ${escapeHtml(item)}`).join('\n');
+  return `${heading}\n${expandableQuote(items)}`;
 }
+
+const WHATS_NEW_HEADER = `<b>What's new in Rais</b>`;
 
 /** The message sent to the owner after an update. */
 export function patchNoteMessage(note: PatchNote): string {
-  return [`<b>What's new in Rais</b>`, '', patchNoteBlock(note)].join('\n');
+  return [WHATS_NEW_HEADER, '', patchNoteBlock(note)].join('\n');
 }
 
 /** The reply of /whatsnew: the given notes, newest first. */
 export function whatsNewMessage(notes: readonly PatchNote[]): string {
-  return [`<b>What's new in Rais</b>`, ...notes.flatMap((note) => ['', patchNoteBlock(note)])].join('\n');
+  return [WHATS_NEW_HEADER, ...notes.flatMap((note) => ['', patchNoteBlock(note)])].join('\n');
 }
 
-/** Every version as one line each, newest first: version, date and title. */
-export function whatsNewAllMessage(notes: readonly PatchNote[] = PATCH_NOTES): string {
-  const lines = [...notes].reverse().map((note) => `${escapeHtml(note.version)} · ${formatNoteDate(note.date)} · ${escapeHtml(note.title)}`);
-  return [`<b>What's new in Rais</b>`, '', ...lines].join('\n');
+/** The notes a /whatsnew argument selects, newest first. */
+function whatsNewNotes(argument: string, notes: readonly PatchNote[]): readonly PatchNote[] {
+  const wanted = argument.trim();
+  if (wanted !== '' && wanted.toLowerCase() !== 'all') {
+    const found = noteByVersion(wanted, notes);
+    if (found !== undefined) return [found];
+  }
+  return [...notes].reverse();
 }
 
 /**
- * The reply of /whatsnew: all versions for `all`, one version for an exact
- * version such as `0.1`, and the newest three for an empty or unknown argument.
+ * The reply of /whatsnew split between versions: every version newest first
+ * for an empty, `all` or unknown argument, one version for an exact version
+ * such as `0.1`. Versions are packed into parts of at most `limit` visible
+ * characters, so a cut lands only between versions and never inside an
+ * expandable quote. A single version larger than one message falls back to
+ * splitHtml, which closes and reopens its tags.
  */
-export function whatsNewReply(argument: string, notes: readonly PatchNote[] = PATCH_NOTES): string {
-  const wanted = argument.trim();
-  if (wanted.toLowerCase() === 'all') return whatsNewAllMessage(notes);
-  if (wanted !== '') {
-    const found = noteByVersion(wanted, notes);
-    if (found !== undefined) return whatsNewMessage([found]);
+export function whatsNewParts(argument: string, notes: readonly PatchNote[] = PATCH_NOTES, limit = TELEGRAM_MAX_TEXT): string[] {
+  const blocks = whatsNewNotes(argument, notes).map(patchNoteBlock);
+  if (blocks.length === 0) return [];
+  const parts: string[] = [];
+  let current: string | null = WHATS_NEW_HEADER;
+  const flush = (): void => {
+    if (current !== null) {
+      parts.push(current);
+      current = null;
+    }
+  };
+  for (const [index, block] of blocks.entries()) {
+    // The header stays attached to the first note: when they do not fit together, the split starts with them as one text.
+    if (index === 0 && current === WHATS_NEW_HEADER && visibleLength(`${current}\n\n${block}`) > limit) {
+      let split = splitHtml(`${current}\n\n${block}`, limit);
+      if (split[0] === WHATS_NEW_HEADER) {
+        // A tiny limit would leave the header alone; attach as much of the note as fits instead.
+        const room = limit - visibleLength(WHATS_NEW_HEADER) - 2;
+        const [head, ...rest] = room > 0 ? splitHtml(block, room) : [];
+        if (head !== undefined) split = [`${WHATS_NEW_HEADER}\n\n${head}`, ...rest];
+      }
+      parts.push(...split);
+      current = null;
+      continue;
+    }
+    if (visibleLength(block) > limit) {
+      flush();
+      parts.push(...splitHtml(block, limit));
+      continue;
+    }
+    if (current !== null && visibleLength(`${current}\n\n${block}`) <= limit) {
+      current = `${current}\n\n${block}`;
+      continue;
+    }
+    flush();
+    current = block;
   }
-  return whatsNewMessage(latestNotes(3, notes));
+  flush();
+  return parts;
 }

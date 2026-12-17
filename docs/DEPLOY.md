@@ -270,7 +270,7 @@ APPLICATION_BASELINE_LIMIT=1000
 
 ## 2. Release
 
-A release that changes what Rais can do adds a patch note to `src/patchNotes.ts` with its version and date; the bot sends it to the owner at the next start (the alert recipient: `ALERT_TELEGRAM_ID`, else the `owner` of `config/access.json`), and anyone can read the latest three with `/whatsnew` (all versions with `/whatsnew all`, one version with `/whatsnew 0.1`) in private chats and in every group.
+A release that changes what Rais can do adds a patch note to `src/patchNotes.ts` with its version and date; the bot sends it to the owner at the next start (the alert recipient: `ALERT_TELEGRAM_ID`, else the `owner` of `config/access.json`), and anyone can read every version with `/whatsnew` (the same as `/whatsnew all`, one version with `/whatsnew 0.1`) in private chats and in every group.
 
 On the workstation, from the repository, for a tagged commit:
 

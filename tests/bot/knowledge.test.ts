@@ -125,7 +125,7 @@ describe('the tool list', () => {
     const request = h.model.requests[0]!;
     const offered = ((request.tools ?? []) as Anthropic.Tool[]).map((entry) => entry.name);
     expect(offered).toEqual([...TOOLS.map((entry) => entry.name), 'search_knowledge', 'get_knowledge_page', 'search_chat_memory', 'ask_chat_history', 'forget_message', 'save_to_knowledge', 'find_people', 'mention_people', 'update_person', 'notion_create_page', 'notion_append', 'notion_update_property', 'create_poll', 'close_poll', 'poll_results', 'poll_non_voters', 'pin_message', 'unpin_message', 'set_reminder', 'list_reminders', 'cancel_reminder', 'whats_new']);
-    expect(JSON.stringify(request.system)).toContain(NOTION_PROMPT);
+    expect(((request.system ?? []) as { text?: string }[]).map((block) => block.text ?? '').join('\n\n')).toContain(NOTION_PROMPT);
   });
 
   it('offers only the saved-fact search_knowledge when Notion is not configured', async () => {
@@ -137,6 +137,6 @@ describe('the tool list', () => {
     const names = ((plain.model.requests[0]!.tools ?? []) as Anthropic.Tool[]).map((entry) => entry.name);
     expect(names.filter((name) => name === 'search_knowledge')).toHaveLength(1);
     expect(names).not.toContain('get_knowledge_page');
-    expect(JSON.stringify(plain.model.requests[0]!.system)).not.toContain(NOTION_PROMPT);
+    expect(((plain.model.requests[0]!.system ?? []) as { text?: string }[]).map((block) => block.text ?? '').join('\n\n')).not.toContain(NOTION_PROMPT);
   });
 });

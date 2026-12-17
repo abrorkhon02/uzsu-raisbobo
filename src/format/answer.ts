@@ -1,6 +1,6 @@
 import { notionPageIdFromLink } from '../notion/link';
 import { escapeHtml, truncate } from '../text';
-import { DETAILS_MARKER } from './html';
+import { DETAILS_MARKER, hasOpenFence, isClosingFence, isOpeningFence } from './html';
 
 /** The summary of an answer and, when there is more to say, its details; both still Markdown. */
 export interface AnswerParts {
@@ -25,18 +25,62 @@ export function capDetails(text: string, max: number): string {
   if (at <= 0) return /^\s*\|\|(?!\|)/.test(text) ? '…' : `${truncate(text, max).slice(0, -1).trimEnd()}…`;
   const kept = room.slice(0, at).trimEnd();
   // A last line that is a spoiler stays intact: the ellipsis goes on a line of its own.
-  return /\|\|\s*$/.test(kept) ? `${kept}\n…` : `${kept}…`;
+  if (/\|\|\s*$/.test(kept)) return `${kept}\n…`;
+  // A cut inside a fenced block closes the fence first, so the ellipsis stays outside the pre.
+  if (hasOpenFence(kept)) {
+    const lastBreak = kept.lastIndexOf('\n');
+    // An opening fence as the last kept line would become an empty pre, so it goes with the cut.
+    if (isOpeningFence(kept.slice(lastBreak + 1))) {
+      const withoutFence = kept.slice(0, Math.max(lastBreak, 0)).trimEnd();
+      return `${withoutFence}…`;
+    }
+    return `${kept}\n\`\`\`\n…`;
+  }
+  return `${kept}…`;
+}
+
+/** A fenced block's opening and closing line indices; an unclosed fence ends on the last line. */
+interface FenceSpan {
+  open: number;
+  close: number;
+}
+
+function fenceSpans(lines: readonly string[]): FenceSpan[] {
+  const spans: FenceSpan[] = [];
+  let open = -1;
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i]!;
+    if (open >= 0) {
+      if (isClosingFence(line)) {
+        spans.push({ open, close: i });
+        open = -1;
+      }
+    } else if (isOpeningFence(line)) {
+      open = i;
+    }
+  }
+  if (open >= 0) spans.push({ open, close: lines.length - 1 });
+  return spans;
+}
+
+/** Whether a line index or a cut before it falls strictly inside a fenced block (not before its opening line or after its closing line). */
+function insideFence(spans: readonly FenceSpan[], index: number): boolean {
+  return spans.some((span) => span.open < index && index <= span.close);
 }
 
 /**
  * Splits a model answer. The summary ends at a line holding exactly the
  * marker, or else after the first paragraph (three lines at most); the rest is
- * the details, capped by tier. Details of at most FOLD_DETAILS_CHARS are not
- * folded: the whole answer is the summary, without the marker line.
+ * the details, capped by tier. A marker or blank line inside a fenced block
+ * does not end anything, and a cut never falls inside one: it moves before the
+ * opening fence line when text precedes it, otherwise after the closing fence.
+ * Details of at most FOLD_DETAILS_CHARS are not folded: the whole answer is the
+ * summary, without the marker line.
  */
 export function parseAnswer(text: string, tier: AnswerTier): AnswerParts {
   const lines = text.replace(/\r\n?/g, '\n').trim().split('\n');
-  const marker = lines.findIndex((line) => line.trim() === DETAILS_MARKER);
+  const spans = fenceSpans(lines);
+  const marker = lines.findIndex((line, index) => line.trim() === DETAILS_MARKER && !insideFence(spans, index));
   let summary: string;
   let rest: string;
   if (marker >= 0) {
@@ -49,10 +93,13 @@ export function parseAnswer(text: string, tier: AnswerTier): AnswerParts {
     if (rest.length === 0) return { summary, details: null };
     if (rest.length <= FOLD_DETAILS_CHARS) return { summary: `${summary}\n\n${rest}`, details: null };
   } else {
-    const paragraphEnd = lines.findIndex((line) => line.trim() === '');
+    const paragraphEnd = lines.findIndex((line, index) => line.trim() === '' && !insideFence(spans, index));
     const paragraph = paragraphEnd < 0 ? lines : lines.slice(0, paragraphEnd);
-    summary = paragraph.slice(0, SHORT_SUMMARY_LINES).join('\n');
-    rest = [...paragraph.slice(SHORT_SUMMARY_LINES), ...(paragraphEnd < 0 ? [] : lines.slice(paragraphEnd))].join('\n').trim();
+    let cut = Math.min(SHORT_SUMMARY_LINES, paragraph.length);
+    const span = spans.find((entry) => entry.open < cut && cut <= entry.close);
+    if (span !== undefined) cut = span.open > 0 ? span.open : Math.min(span.close + 1, paragraph.length);
+    summary = paragraph.slice(0, cut).join('\n');
+    rest = [...paragraph.slice(cut), ...(paragraphEnd < 0 ? [] : lines.slice(paragraphEnd))].join('\n').trim();
     if (rest.length <= FOLD_DETAILS_CHARS) return { summary: lines.join('\n'), details: null };
   }
   return { summary, details: rest.length === 0 ? null : capDetails(rest, MAX_DETAILS_CHARS[tier]) };
