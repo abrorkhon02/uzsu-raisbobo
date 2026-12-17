@@ -173,6 +173,8 @@ interface Turn {
  */
 export class Assistant {
   private readonly limiter = new RateLimiter();
+  /** Per asker: the searches the model calls in flight may still make, held until counted so concurrent turns share the daily cap. */
+  private readonly searchesInFlight = new Map<number, number>();
   private readonly spend: SpendLedger;
   private readonly brief: ContextBrief;
 
@@ -321,6 +323,8 @@ export class Assistant {
     const searchUrls = new Set<string>();
     // Searches of this turn the store did not take; they still count against the cap in the turn's later rounds.
     const search = { unrecorded: 0 };
+    // Set once a web search result has appeared: its text is untrusted input, like a file.
+    let searchedInTurn = false;
     const finish = (reply: string, fromModel: boolean): Reply =>
       fromModel ? { kind: 'model', text: reply, sources: sources.sources(), searchUrls } : { kind: 'fixed', text: reply };
 
@@ -332,7 +336,8 @@ export class Assistant {
       }
       // Usage of this pool that could not be stored blocks further calls until it is written.
       if (!(await this.spend.flush(turn.pool))) return finish(this.fixed('failed'), false);
-      const tools = await this.offeredTools(turn, search.unrecorded);
+      const { tools, held } = await this.offeredTools(turn, search.unrecorded);
+      const releaseSearches = (): void => this.releaseSearches(turn.userId, held);
       const request: Anthropic.MessageCreateParamsNonStreaming = {
         model: turn.choice.model,
         max_tokens: turn.choice.maxTokens,
@@ -344,8 +349,14 @@ export class Assistant {
       const reservation = await this.spend.reserve(turn.pool, maxRequestCostMicroUsd(request, turn.file === undefined ? [] : [turn.file]));
       // A pool held only by other calls in flight may fit again in a moment;
       // only a spent pool gets the month's budget line.
-      if (reservation === 'held') return finish(this.fixed('budgetHeld'), false);
-      if (reservation === 'spent') return finish(this.fixed(turn.pool === 'member' ? 'memberBudgetReached' : 'budgetReached'), false);
+      if (reservation === 'held') {
+        releaseSearches();
+        return finish(this.fixed('budgetHeld'), false);
+      }
+      if (reservation === 'spent') {
+        releaseSearches();
+        return finish(this.fixed(turn.pool === 'member' ? 'memberBudgetReached' : 'budgetReached'), false);
+      }
       let response: Anthropic.Message;
       try {
         // Every model call counts against the hourly limit, tool rounds included.
@@ -367,7 +378,10 @@ export class Assistant {
       } finally {
         // The usage, once recorded, is counted as unrecorded or stored spend, so the hold can go.
         reservation.release();
+        releaseSearches();
       }
+
+      if (response.content.some(isSearchBlock)) searchedInTurn = true;
 
       switch (response.stop_reason) {
         case 'refusal':
@@ -387,7 +401,7 @@ export class Assistant {
           if (calls.length > 0) {
             if (rounds >= turn.maxRounds) return finish(this.tooManySteps(turn.maxRounds), false);
             rounds += 1;
-            const results = await this.runTools(calls, turn, sources, historyCalls);
+            const results = await this.runTools(calls, turn, sources, historyCalls, searchedInTurn);
             if (results === null) {
               logger.info({ event: 'access_lost' }, 'access lost while answering');
               return null;
@@ -402,11 +416,7 @@ export class Assistant {
           break;
       }
 
-      const text = response.content
-        .filter((block): block is Anthropic.TextBlock => block.type === 'text')
-        .map((block) => block.text)
-        .join('\n')
-        .trim();
+      const text = answerText(response.content);
       if (text.length === 0) return finish(this.fixed('noAnswer'), false);
       logger.info({ event: 'answered', tier: turn.context.tier, model: turn.choice.model, rounds }, 'answered');
       return finish(text, true);
@@ -417,22 +427,34 @@ export class Assistant {
    * The tools of one model call: the turn's own, plus Anthropic's web search
    * while the asker has searches left today. `max_uses` is lowered to what is
    * left, so a turn never passes the daily cap by more than the searches that
-   * went uncounted (`unrecorded`, a store failure). A store that cannot be read
-   * offers no search.
+   * went uncounted (`unrecorded`, a store failure) and to the searches other
+   * calls of the same asker hold in flight. A store that cannot be read offers
+   * no search.
    */
-  private async offeredTools(turn: Turn, unrecorded: number): Promise<Anthropic.ToolUnion[]> {
+  private async offeredTools(turn: Turn, unrecorded: number): Promise<{ tools: Anthropic.ToolUnion[]; held: number }> {
     const cap = this.options.webSearchDailyPerUser ?? 0;
-    if (cap <= 0) return turn.tools;
+    if (cap <= 0) return { tools: turn.tools, held: 0 };
     let used: number;
     try {
       used = await this.options.store.webSearchesUsed(turn.userId, berlinDate(this.options.clock()));
     } catch (error) {
       logError(this.options.logger, error, 'web_search_cap_failed');
-      return turn.tools;
+      return { tools: turn.tools, held: 0 };
     }
-    const left = cap - used - unrecorded;
-    if (left <= 0) return turn.tools;
-    return [...turn.tools, { type: 'web_search_20250305', name: 'web_search', max_uses: Math.min(WEB_SEARCH_MAX_USES, left) }];
+    // Read and held in one step: no await between them, so concurrent turns of one asker never share the same remainder.
+    const left = cap - used - unrecorded - (this.searchesInFlight.get(turn.userId) ?? 0);
+    if (left <= 0) return { tools: turn.tools, held: 0 };
+    const held = Math.min(WEB_SEARCH_MAX_USES, left);
+    this.searchesInFlight.set(turn.userId, (this.searchesInFlight.get(turn.userId) ?? 0) + held);
+    return { tools: [...turn.tools, { type: 'web_search_20250305', name: 'web_search', max_uses: held }], held };
+  }
+
+  /** Gives back the searches one model call held, once they are counted in the store or the call is over. */
+  private releaseSearches(userId: number, held: number): void {
+    if (held <= 0) return;
+    const left = (this.searchesInFlight.get(userId) ?? 0) - held;
+    if (left > 0) this.searchesInFlight.set(userId, left);
+    else this.searchesInFlight.delete(userId);
   }
 
   /**
@@ -475,6 +497,7 @@ export class Assistant {
     turn: Turn,
     sources: SourceCollector,
     historyCalls: { count: number },
+    searched: boolean,
   ): Promise<Anthropic.ToolResultBlockParam[] | null> {
     const results: Anthropic.ToolResultBlockParam[] = [];
     for (const [index, call] of calls.entries()) {
@@ -488,7 +511,7 @@ export class Assistant {
       const outcome =
         call.name === 'ask_chat_history' && offered
           ? await this.askHistory(call.input, turn, historyCalls)
-          : await this.options.tools.run(call.name, call.input, turn.file === undefined ? turn.context : { ...turn.context, fileTurn: true });
+          : await this.options.tools.run(call.name, call.input, turn.file === undefined && !searched ? turn.context : { ...turn.context, fileTurn: true });
       if (!outcome.isError) sources.note(call.name, outcome.content, call.input);
       // A tool name is model output; only names of real tools reach the log.
       const tool = isToolName(call.name) ? call.name : 'unknown_tool';
@@ -580,6 +603,22 @@ export class Assistant {
     const counts = tokenCounts(usage);
     return this.spend.record({ at, pool, telegramUserId, model, ...counts, costMicroUsd: costMicroUsd(model, counts, webSearchRequests(usage)) });
   }
+}
+
+/** A block of the model's own web search: the search call or its results. */
+function isSearchBlock(block: Anthropic.ContentBlock): boolean {
+  return block.type === 'server_tool_use' || block.type === 'web_search_tool_result';
+}
+
+/**
+ * The answer of a response. After a web search, citations split a sentence
+ * into adjacent text blocks and the text before the search is narration, so
+ * only the text after the last search block counts, joined as written.
+ */
+function answerText(content: Anthropic.ContentBlock[]): string {
+  const lastSearch = content.findLastIndex(isSearchBlock);
+  const texts = content.slice(lastSearch + 1).filter((block): block is Anthropic.TextBlock => block.type === 'text');
+  return texts.map((block) => block.text).join(lastSearch >= 0 ? '' : '\n').trim();
 }
 
 function addSearchUrl(urls: Set<string>, raw: string): void {

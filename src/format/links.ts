@@ -48,7 +48,11 @@ export function normalizeSearchUrl(raw: string): string | null {
   } catch {
     return null;
   }
-  return url.protocol === 'http:' || url.protocol === 'https:' ? url.href : null;
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') return null;
+  // A Telegram link opens chats, invites and bots whatever a search returned: only the Telegram rule may trust it.
+  const host = url.hostname.toLowerCase();
+  if (TELEGRAM_HOSTS.some((telegram) => host === telegram || host.endsWith(`.${telegram}`))) return null;
+  return url.href;
 }
 
 /** The set of normalized addresses of the web search results of one turn. */
@@ -71,6 +75,7 @@ export function unaskedPolicy(telegram: TelegramTargets = NO_TARGETS): LinkPolic
 const TRUSTED_DOMAINS = ['notion.so', 'notion.com', 'notion.site', 'studentsunion.uz'];
 const TRUSTED_HOSTS = ['linear.app'];
 const TELEGRAM_HOST = 't.me';
+const TELEGRAM_HOSTS = ['t.me', 'telegram.me', 'telegram.dog'];
 const TELEGRAM_USERNAME = /^[a-z0-9_]{4,32}$/i;
 
 /** Our Telegram targets from configuration: chat ids, configured t.me links and the bot's username. */
@@ -138,7 +143,8 @@ function trustedUrl(candidate: string, policy: LinkPolicy, hrefOnly: boolean): b
   }
   // The URL parser must read the same host the pattern did, with no userinfo.
   if (url.hostname.replace(/\.$/, '') !== host || url.username !== '' || url.password !== '') return false;
-  if (policy.searchUrls?.has(url.href)) return true;
+  // Only a candidate written with its scheme: Telegram links bare text as http, which is another address.
+  if (scheme !== undefined && !TELEGRAM_HOSTS.includes(host) && policy.searchUrls?.has(url.href)) return true;
   if (TRUSTED_HOSTS.includes(host)) return true;
   if (TRUSTED_DOMAINS.some((domain) => host === domain || host.endsWith(`.${domain}`))) return true;
   return host === TELEGRAM_HOST && port === undefined && trustedTelegramPath(rest, targets);

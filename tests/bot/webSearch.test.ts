@@ -1,8 +1,9 @@
 import type Anthropic from '@anthropic-ai/sdk';
-import { afterAll, describe, expect, it } from 'vitest';
-import { message, text } from '../helpers/fakeModel';
-import { createHarness, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
-import { privateText } from '../helpers/telegram';
+import { afterAll, describe, expect, it, vi } from 'vitest';
+import { FILE_TURN_REFUSAL } from '../../src/tools/runner';
+import { message, text, tool } from '../helpers/fakeModel';
+import { createHarness, GROUP_ID, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
+import { BOT_MENTION, groupText, privateText } from '../helpers/telegram';
 
 afterAll(async () => {
   if (usingPrisma()) await testPrisma().$disconnect();
@@ -177,5 +178,159 @@ describe('links in an answer after a web search', () => {
     await h.send(privateText(TG.amina, 'and again'));
 
     expect(h.tg.messagesTo(TG.amina.id).at(-1)!.payload.text).toBe('See the page (https[:]//example[.]org/paper?id=1).');
+  });
+});
+
+describe('the answer text of a searching turn', () => {
+  it('takes only the text after the last search block and joins its blocks without a separator', async () => {
+    const h = await harness();
+    h.model.script(
+      message(
+        [
+          { type: 'text', text: 'Let me look that up.', citations: null },
+          { type: 'server_tool_use', id: 'srvtoolu_1', name: 'web_search', input: { query: 'q' }, caller: { type: 'direct' } },
+          { type: 'web_search_tool_result', tool_use_id: 'srvtoolu_1', caller: { type: 'direct' }, content: [] },
+          { type: 'text', text: 'Paris is', citations: null },
+          { type: 'text', text: ' the capital', citations: null },
+          { type: 'text', text: ' of France.', citations: null },
+        ],
+        'end_turn',
+        usage(1),
+      ),
+    );
+
+    await h.send(privateText(TG.amina, 'capital of France?'));
+
+    expect(h.tg.messagesTo(TG.amina.id).map((m) => m.payload.text)).toEqual(['Paris is the capital of France.']);
+  });
+
+  it('keeps joining the text blocks of a turn without search with a newline', async () => {
+    const h = await harness();
+    h.model.script(
+      message(
+        [
+          { type: 'text', text: 'First line.', citations: null },
+          { type: 'text', text: 'Second line.', citations: null },
+        ],
+        'end_turn',
+      ),
+    );
+
+    await h.send(privateText(TG.amina, 'hello'));
+
+    expect(h.tg.messagesTo(TG.amina.id).map((m) => m.payload.text)).toEqual(['First line.\nSecond line.']);
+  });
+});
+
+describe('the daily cap across turns in flight', () => {
+  it('shares what is left between two turns of one asker that run at the same time', async () => {
+    const h = await harness(7);
+    let open!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      open = resolve;
+    });
+    const held = async (): Promise<Anthropic.Message> => {
+      await gate;
+      return text('done');
+    };
+    h.model.script(held, held);
+
+    const first = h.send(privateText(TG.amina, 'one'));
+    await vi.waitFor(() => expect(h.model.requests).toHaveLength(1));
+    const second = h.send(groupText(TG.amina, GROUP_ID, `${BOT_MENTION} two`));
+    await vi.waitFor(() => expect(h.model.requests).toHaveLength(2));
+    open();
+    await Promise.all([first, second]);
+
+    expect(searchTool(h.model.requests[0]!)).toEqual({ type: 'web_search_20250305', name: 'web_search', max_uses: 5 });
+    expect(searchTool(h.model.requests[1]!)).toEqual({ type: 'web_search_20250305', name: 'web_search', max_uses: 2 });
+  });
+
+  it('gives the held searches back once a call is over', async () => {
+    const h = await harness(7);
+    h.model.script(text('one'), text('two'));
+
+    await h.send(privateText(TG.amina, 'one'));
+    await h.send(privateText(TG.amina, 'two'));
+
+    expect(searchTool(h.model.requests[1]!)).toEqual({ type: 'web_search_20250305', name: 'web_search', max_uses: 5 });
+  });
+});
+
+describe('links to Telegram and bare text after a web search', () => {
+  it('defangs a search result on t.me, telegram.me and telegram.dog', async () => {
+    const h = await harness();
+    h.model.script(
+      searched(['https://t.me/+AbCdEfGh12', 'https://telegram.me/somebot?start=pay', 'https://telegram.dog/somebot?startapp=x', 'https://sub.t.me/x'], 1),
+      text(
+        [
+          '[a](https://t.me/+AbCdEfGh12)',
+          '[b](https://telegram.me/somebot?start=pay)',
+          '[c](https://telegram.dog/somebot?startapp=x)',
+          '[d](https://sub.t.me/x)',
+        ].join('\n'),
+      ),
+    );
+
+    await h.send(privateText(TG.amina, 'search for it'));
+
+    expect(h.tg.messagesTo(TG.amina.id).map((m) => m.payload.text)).toEqual([
+      [
+        'a (https[:]//t[.]me/+AbCdEfGh12)',
+        'b (https[:]//telegram[.]me/somebot?start=pay)',
+        'c (https[:]//telegram[.]dog/somebot?startapp=x)',
+        'd (https[:]//sub[.]t[.]me/x)',
+      ].join('\n'),
+    ]);
+  });
+
+  it('defangs bare text that matches a returned address only after https is assumed', async () => {
+    const h = await harness();
+    h.model.script(searched(['https://example.org/paper?id=1'], 1), text('Bare: example.org/paper?id=1 and written: https://example.org/paper?id=1'));
+
+    await h.send(privateText(TG.amina, 'search for it'));
+
+    expect(h.tg.messagesTo(TG.amina.id).map((m) => m.payload.text)).toEqual(['Bare: example[.]org/paper?id=1 and written: https://example.org/paper?id=1']);
+  });
+});
+
+describe('tools in a turn that received search results', () => {
+  const DUE = '2026-11-08T18:00:00+01:00';
+
+  it('refuses a write that runs at once, as in a file turn', async () => {
+    const h = await harness();
+    const callId = 'toolu_search_turn';
+    h.model.script(
+      message(
+        [
+          { type: 'server_tool_use', id: 'srvtoolu_1', name: 'web_search', input: { query: 'q' }, caller: { type: 'direct' } },
+          {
+            type: 'web_search_tool_result',
+            tool_use_id: 'srvtoolu_1',
+            caller: { type: 'direct' },
+            content: [{ type: 'web_search_result', url: 'https://example.org/a', title: 'A page', page_age: null, encrypted_content: 'opaque' }],
+          },
+          { type: 'tool_use', id: callId, name: 'set_reminder', input: { text: 'Pay rent', due: DUE, target: 'me' }, caller: { type: 'direct' } },
+        ],
+        'tool_use',
+        usage(1),
+      ),
+      text('Not set.'),
+    );
+
+    await h.send(privateText(TG.amina, 'search and remind me'));
+
+    expect(h.model.toolResults(1)[0]).toMatchObject({ is_error: true, content: JSON.stringify({ error: FILE_TURN_REFUSAL }) });
+    expect(await h.rawStore.listActiveChatReminders({ chatId: TG.amina.id })).toHaveLength(0);
+  });
+
+  it('still lets a turn without search results set a reminder', async () => {
+    const h = await harness();
+    h.model.script(tool('set_reminder', { text: 'Pay rent', due: DUE, target: 'me' }), text('Set.'));
+
+    await h.send(privateText(TG.amina, 'remind me to pay rent'));
+
+    expect(JSON.parse(h.model.toolResults(1)[0]!.content as string)).toMatchObject({ status: 'set' });
+    expect(await h.rawStore.listActiveChatReminders({ chatId: TG.amina.id })).toHaveLength(1);
   });
 });
