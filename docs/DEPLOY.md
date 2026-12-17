@@ -43,7 +43,7 @@ REVOKE ALL ON DATABASE raisbobo FROM PUBLIC;
 \q
 ```
 
-The role owns its database and nothing else. The database holds chat message text (`chat_messages`, 180 days), saved facts and reminder text, and the text of a proposed comment or issue in `pending_actions` until the action resolves (rows older than 48 hours are deleted by the sweep, and a missed sweep can keep them longer), plus the action log and token usage.
+The role owns its database and nothing else. The database holds chat message text (`chat_messages`, 180 days), saved facts and reminder text, and the text of a proposed comment or issue in `pending_actions` until the action resolves (rows older than 48 hours are deleted by the sweep, and a missed sweep can keep them longer), plus the action log and token usage (both kept 24 months, then deleted by the sweep).
 
 ### Anthropic workspace
 
@@ -104,6 +104,9 @@ Set in `.env`:
 - `MAIL_WATCH_HOURS`: optional, comma-separated Berlin hours (0 to 23) at which the mail summary runs, at most four; default `7,18`.
 - `GITHUB_TOKEN` and `GITHUB_REPOS`: optional and both or neither. The token is a personal access token with read access; `GITHUB_REPOS` is a comma-separated `owner/repo` list, at most 20.
 - `HEALTH_URLS`: optional, comma-separated `https://` endpoints, at most 10.
+- `ALERT_TELEGRAM_ID`: optional, the Telegram user id that receives the stop alert (section 3, "Stop alert"); default is the `owner` of `config/access.json`.
+- `HEARTBEAT_FILE`: optional, the file the bot touches every minute; default `~/app/.heartbeat`. The stop alert reads the same variable.
+- `HEALTH_ALERT_STATE_FILE`: optional, where the stop alert keeps its last state; default `~/app/.health-alert-state`.
 - `HEALTH_FILES`: optional, comma-separated `<absolute path>@<max age in hours>` entries, at most 10 (for example `/var/backups/uzsu-postgres@26`).
 
 Leave `DEBUG` unset: the bot refuses to start when it is set, because the debug output of grammY and Prisma prints update payloads and query arguments, which contain identities and message text.
@@ -419,6 +422,18 @@ Events worth knowing:
 | `mail_watch_delivery_failed` | Sending one summary failed for a reason other than a 403; carries the label and the error class. The summary is not retried. |
 | `mail_watch_failed` | A mail watch tick failed outside one mailbox's run; carries the error class. |
 | `tool_call` (debug) | One tool call; carries the tool name, or `unknown_tool` for a name that is not one of the bot's tools. |
+
+### Stop alert
+
+The bot writes the current time to its heartbeat file every minute, from the same event loop that serves Telegram, so a stuck loop stops the heartbeat. `dist/health/stopAlertMain.js` runs outside the bot, from the `raisbobo` user's crontab every 5 minutes. It sends the owner one Telegram message when `pm2 jlist` does not show `uzsu-raisbobo` as online or the heartbeat is older than 5 minutes (a missing file counts), and one message when the bot is back. The last state is kept in a small file, so a stop is announced once; a message Telegram did not accept is tried again on the next run. The script reads `BOT_TOKEN` from `.env`, never prints it and prints only the action taken.
+
+Install once, after the release that contains the script is unpacked and built, as the `raisbobo` user with `crontab -e` (use the real path of `pm2` from `which pm2` in `PM2_BIN` if it is not on cron's `PATH`):
+
+```
+*/5 * * * * cd /home/raisbobo/app && PM2_BIN=/home/raisbobo/.npm-global/bin/pm2 /usr/bin/node --env-file=.env dist/health/stopAlertMain.js >> /home/raisbobo/stop-alert.log 2>&1
+```
+
+The first bot start after the release creates the heartbeat file; install the cron line after that start, or the first run reports a missing heartbeat. Stop the alert by removing the cron line. A planned `pm2 stop` also alerts; remove the line or expect the two messages.
 
 ### Smoke check
 

@@ -447,6 +447,11 @@ export interface Store extends ReminderStore {
    * created on or before `createdBefore` whatever its state. Returns the count.
    */
   purgePending(resolvedBefore: Date, createdBefore: Date): Promise<number>;
+  /**
+   * Deletes action log rows and usage rows recorded before `before`. Returns
+   * the count of each. The monthly budget reads only the current month.
+   */
+  purgeHistory(before: Date): Promise<{ actionLog: number; usage: number }>;
   logAction(entry: ActionLogEntry): Promise<void>;
   recordUsage(entry: UsageEntry): Promise<void>;
   /** Sum of `costMicroUsd` of the usage of one pool recorded at or after `since`. */

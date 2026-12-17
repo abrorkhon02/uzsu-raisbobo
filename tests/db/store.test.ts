@@ -595,6 +595,22 @@ describe('PrismaStore usage and action log', () => {
   });
 });
 
+describe('PrismaStore history purge', () => {
+  it('deletes action log and usage rows before the cut-off and keeps the rest', async () => {
+    const cut = new Date('2024-11-08T12:00:00.000Z');
+    const usage = (at: Date) => ({ at, pool: 'exec' as const, telegramUserId: BIG_USER, model: 'm', inputTokens: 1, outputTokens: 1, cacheWriteTokens: 0, cacheReadTokens: 0, costMicroUsd: 5 });
+    const log = (at: Date) => ({ at, telegramUserId: BIG_USER, kind: 'add_comment' as const, linearIdentifier: null, outcome: 'done' as const });
+    await store.logAction(log(new Date(cut.getTime() - 1)));
+    await store.logAction(log(cut));
+    await store.recordUsage(usage(new Date(cut.getTime() - 1)));
+    await store.recordUsage(usage(cut));
+
+    expect(await store.purgeHistory(cut)).toEqual({ actionLog: 1, usage: 1 });
+    expect(await prisma.actionLog.count()).toBe(1);
+    expect(await prisma.usageRecord.count()).toBe(1);
+  });
+});
+
 describe('PrismaStore member daily cap', () => {
   const DAY = '2026-11-08';
 

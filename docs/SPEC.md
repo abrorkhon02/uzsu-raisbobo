@@ -630,8 +630,10 @@ Prisma models (message content only in `ChatMessage` and `SavedFact`, see
   validated payload JSON, created at, expires at, claimed at, state.
 - `ActionLog`: at, telegram user id, kind, Linear identifier, outcome
   (`done`, `failed`, `cancelled`, `expired`, `interrupted`, `refused`).
+  Rows older than 24 months are deleted by the minute sweep.
 - `UsageRecord`: at, telegram user id, model, the four token counts, cost in
-  micro-USD.
+  micro-USD. Rows older than 24 months are deleted by the minute sweep; the
+  monthly budget reads only the current Berlin month.
 - `KnowledgePage`: Notion page id (primary key), `workspace` (`DE` or `UK`,
   `VARCHAR(2)`; rows from before the column are `DE`), title, url, rendered text,
   Notion's last edit time, the last read time and `public_url` (the web link of

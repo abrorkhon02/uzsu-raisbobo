@@ -152,6 +152,16 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     return Promise.resolve(count);
   }
 
+  purgeHistory(before: Date): Promise<{ actionLog: number; usage: number }> {
+    const actionLogBefore = this.actionLog.length;
+    const usageBefore = this.usage.length;
+    const keptLog = this.actionLog.filter((e) => e.at >= before);
+    const keptUsage = this.usage.filter((u) => u.at >= before);
+    this.actionLog.splice(0, this.actionLog.length, ...keptLog);
+    this.usage.splice(0, this.usage.length, ...keptUsage);
+    return Promise.resolve({ actionLog: actionLogBefore - keptLog.length, usage: usageBefore - keptUsage.length });
+  }
+
   logAction(entry: ActionLogEntry): Promise<void> {
     this.actionLog.push({ ...entry });
     return Promise.resolve();
