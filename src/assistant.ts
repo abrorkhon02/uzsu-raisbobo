@@ -423,6 +423,11 @@ export class Assistant {
       }
 
       const text = answerText(response.content);
+      // A posted confirmation card is the whole answer when the model adds nothing; its done line follows the press.
+      if (text.length === 0 && (turn.context.turn?.cards?.posted ?? 0) > 0) {
+        logger.info({ event: 'answer_withheld', cards: turn.context.turn?.cards?.posted }, 'no text after a posted card');
+        return null;
+      }
       if (text.length === 0) return finish(this.fixed('noAnswer'), false);
       logger.info({ event: 'answered', tier: turn.context.tier, model: turn.choice.model, rounds }, 'answered');
       return finish(text, true);
