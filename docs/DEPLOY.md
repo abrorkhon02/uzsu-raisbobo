@@ -51,7 +51,7 @@ Use a dedicated Anthropic Console workspace for RaisBobo with a monthly spend li
 
 ### Linear user
 
-Create a dedicated Linear user for RaisBobo (for example `raisbobo@<domain>`), with access to the teams it should manage, and create a personal API key for it. Every change made through RaisBobo appears in Linear as this user, and every comment starts with `RaisBobo, for <Name>:`. With more than one Linear workspace, create the user and its key once per workspace: RaisBobo matches people across workspaces by email, so the same person needs the same email in each.
+Create a dedicated Linear user for RaisBobo (for example `raisbobo@<domain>`), with access to the teams it should manage, and create a personal API key for it. Every change made through RaisBobo appears in Linear as this user, every change leaves a comment such as `Log: <Name> asked to update deadline from X to Y. Done.`, and a comment written on someone's behalf starts with `RaisBobo, for <Name>:`. With more than one Linear workspace, create the user and its key once per workspace: RaisBobo matches people across workspaces by email, so the same person needs the same email in each.
 
 ### Notion integration
 
