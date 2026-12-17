@@ -94,6 +94,12 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     return Promise.resolve();
   }
 
+  deletePendingIfPending(id: string): Promise<boolean> {
+    if (this.pending.get(id)?.state !== 'pending') return Promise.resolve(false);
+    this.pending.delete(id);
+    return Promise.resolve(true);
+  }
+
   getPending(id: string): Promise<PendingAction | null> {
     const row = this.pending.get(id);
     return Promise.resolve(row ? { ...row, payload: structuredClone(row.payload) } : null);

@@ -446,6 +446,8 @@ export interface Store extends ReminderStore {
   setCardMessage(id: string, messageId: number): Promise<void>;
   /** Removes an action whose card could not be posted. */
   deletePending(id: string): Promise<void>;
+  /** Removes an action whose card post failed, only while it is still pending; true when removed. */
+  deletePendingIfPending(id: string): Promise<boolean>;
   getPending(id: string): Promise<PendingAction | null>;
   /** pending -> running when not expired at `now`, stamping the claim time; true when this call won the claim. */
   claimPending(id: string, now: Date): Promise<boolean>;

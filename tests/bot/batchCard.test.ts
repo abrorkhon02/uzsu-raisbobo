@@ -537,3 +537,129 @@ describe('invariant: proposing several actions never throws past a posted card',
     expect(h.linear.mutations).toEqual([createTrip, createPoster]);
   });
 });
+
+describe('uncertain store and Telegram outcomes', () => {
+  it('renders the card from stored rows: an outcome write that fails leaves the action unconfirmed, never shown as done', async () => {
+    const { card, ids } = await proposeTwo();
+    h.failStore('endBatchAction');
+
+    await h.press(TG.amina, card, DO_IT_BUTTON);
+
+    expect(h.linear.mutations).toEqual([createTrip, createPoster]);
+    expect(h.tg.message(TG.amina.id, card.messageId).text).toBe(PENDING_CARD);
+    const first = await h.store.getPending(ids[0]!);
+    expect(first).toMatchObject({ state: 'running', cardFinalAt: null });
+    expect(first?.payload).not.toEqual({});
+
+    await h.advance(6 * MINUTE);
+
+    expect(await h.store.getPending(ids[0]!)).toMatchObject({ state: 'interrupted' });
+    expect(h.tg.message(TG.amina.id, card.messageId)).toMatchObject({
+      text: `Create issue in Operations\nPlan the spring trip\n${INTERRUPTED}\n\nCreate issue in Operations\nPrint the gala poster OPS-102\n✅ Created\n\n1 of 2 done`,
+      buttons: [],
+    });
+    expect((await h.actionLog()).map((e) => e.outcome)).toEqual(['done', 'interrupted']);
+  });
+
+  it('recovers a card whose claim committed but whose acknowledgment was lost, in the next sweep', async () => {
+    const { card, batchId, ids } = await proposeTwo();
+    h.onStore('claimBatch', async () => {
+      expect(await h.rawStore.claimBatch(batchId, h.now.value)).toBe(true);
+      throw new Error('connection lost after commit');
+    });
+
+    await h.press(TG.amina, card, DO_IT_BUTTON);
+    h.onStore('claimBatch', null);
+    await h.press(TG.amina, card, DO_IT_BUTTON);
+    expect(h.tg.toasts.at(-1)).toBe(toast.handled);
+
+    await h.advance(6 * MINUTE);
+
+    expect(h.linear.mutations).toEqual([]);
+    for (const id of ids) expect(await h.store.getPending(id)).toMatchObject({ state: 'interrupted', payload: {} });
+    expect(h.tg.message(TG.amina.id, card.messageId)).toMatchObject({
+      text: `Create issue in Operations\nPlan the spring trip\n${INTERRUPTED}\n\nCreate issue in Operations\nPrint the gala poster\n${INTERRUPTED}\n\n0 of 2 done`,
+      buttons: [],
+    });
+    expect((await h.actionLog()).map((e) => e.outcome)).toEqual(['interrupted', 'interrupted']);
+  });
+
+  it('ends the run when a claim refresh fails, and leaves the queued action to the sweep instead of running it on an old claim', async () => {
+    const { card, ids } = await proposeTwo();
+    let releaseLinear: () => void = () => undefined;
+    h.linear.gate = new Promise<void>((resolve) => {
+      releaseLinear = resolve;
+    });
+
+    await h.deliver(callback(TG.amina, card.chatId, card.buttons[0]!.data!, card.messageId));
+    await expect.poll(() => h.linear.mutations.length).toBe(1);
+    await h.advance(6 * MINUTE);
+    h.failStore('stampClaim');
+    h.linear.gate = null;
+    releaseLinear();
+    await h.app.idle();
+
+    expect(h.linear.mutations).toEqual([createTrip]);
+    expect(await h.store.getPending(ids[0]!)).toMatchObject({ state: 'done' });
+    expect(await h.store.getPending(ids[1]!)).toMatchObject({ state: 'running', cardFinalAt: null });
+    expect(h.tg.message(TG.amina.id, card.messageId).text).toBe(PENDING_CARD);
+
+    await h.advance(MINUTE);
+
+    expect(await h.store.getPending(ids[1]!)).toMatchObject({ state: 'interrupted' });
+    expect(h.tg.message(TG.amina.id, card.messageId)).toMatchObject({
+      text: `Create issue in Operations\nPlan the spring trip OPS-101\n✅ Created\n\nCreate issue in Operations\nPrint the gala poster\n${INTERRUPTED}\n\n1 of 2 done`,
+      buttons: [],
+    });
+    expect((await h.actionLog()).map((e) => e.outcome)).toEqual(['done', 'interrupted']);
+  });
+
+  it('keeps retrying the final edit when a membership lookup fails, and edits once access answers again', async () => {
+    const { card, ids } = await proposeTwo();
+    h.tg.failNext('editMessageText', 500, 'Internal Server Error');
+    await h.press(TG.amina, card, DO_IT_BUTTON);
+    expect(h.tg.message(TG.amina.id, card.messageId).text).toBe(PENDING_CARD);
+
+    h.tg.failNext('getChatMember', 500, 'Internal Server Error', GROUP_ID);
+    await h.advance(MINUTE);
+
+    for (const id of ids) {
+      const row = await h.store.getPending(id);
+      expect(row).toMatchObject({ state: 'done', cardFinalAt: null });
+      expect(row?.payload).not.toEqual({});
+    }
+
+    await h.advance(MINUTE);
+
+    expect(h.tg.message(TG.amina.id, card.messageId)).toMatchObject({ text: DONE_BOTH, buttons: [] });
+    for (const id of ids) expect((await h.store.getPending(id))?.cardFinalAt).not.toBeNull();
+  });
+
+  it('reports a fallback card whose link may have committed as unknown, not missing, and never cancels it', async () => {
+    const long = 'x'.repeat(1900);
+    let id = '';
+    h.onStore('setCardMessage', async (call) => {
+      if (call !== 1) return;
+      const card = h.tg.cardsIn(TG.amina.id)[0]!;
+      id = parseCallbackData(card.buttons[0]!.data!)!.id;
+      await h.rawStore.setCardMessage(id, card.messageId);
+      void h.deliver(callback(TG.amina, card.chatId, card.buttons[0]!.data!, card.messageId));
+      await expect.poll(async () => (await h.rawStore.getPending(id))?.state).toBe('done');
+      throw new Error('connection lost after commit');
+    });
+    h.model.script(
+      tools({ name: 'create_issue', input: { ...TRIP, description: long } }, { name: 'create_issue', input: { ...POSTER, description: long } }),
+      text('Cards are up.'),
+    );
+    await h.send(privateText(TG.amina, 'two long issues'));
+
+    const cards = h.tg.cardsIn(TG.amina.id);
+    expect(cards).toHaveLength(2);
+    expect(h.linear.mutations).toHaveLength(1);
+    expect(await h.store.getPending(id)).toMatchObject({ state: 'done' });
+    const first = h.tg.message(TG.amina.id, cards[0]!.messageId).text;
+    expect(first).toContain('✅ Created');
+    expect(first).not.toContain('Cancelled');
+    expect(h.tg.textsTo(TG.amina.id).at(-1)).toBe(`Cards are up.\n\n${CARD_STATE_UNKNOWN}`);
+  });
+});
