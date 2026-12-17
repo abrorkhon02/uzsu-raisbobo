@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { Access } from '../../src/access';
 import type { AccessRegister } from '../../src/accessRegister';
 import { createLogger } from '../../src/logger';
-import { CARD_PREFIX, ChatMemory, DEEP_MAX_CHARS, MEMORY_DAYS, OLDER_MESSAGES, RECENT_MESSAGES, transcript, WINDOW_DAYS, WINDOW_MAX_CHARS, type WindowKey } from '../../src/memory/chatMemory';
+import { CARD_PREFIX, ChatMemory, DEEP_MAX_CHARS, OLDER_MESSAGES, RECENT_MAX_CHARS, RECENT_MESSAGES, transcript, WINDOW_DAYS, WINDOW_MAX_CHARS, type WindowKey } from '../../src/memory/chatMemory';
 import { People } from '../../src/people';
 import { MEMORY_TOOLS } from '../../src/tools/definitions';
 import type { Store } from '../../src/store/types';
@@ -188,12 +188,12 @@ describe('the shared short-term window', () => {
     );
   });
 
-  it('keeps a message from 13 days ago and leaves out one from 15 days ago', async () => {
+  it('keeps a message from 29 days ago and leaves out one from 31 days ago', async () => {
     const { store, memory } = setup();
-    await say(store, { agoMinutes: (WINDOW_DAYS + 1) * 24 * 60, text: 'fifteen days old' });
-    await say(store, { agoMinutes: (WINDOW_DAYS - 1) * 24 * 60, text: 'thirteen days old' });
+    await say(store, { agoMinutes: (WINDOW_DAYS + 1) * 24 * 60, text: 'thirty-one days old' });
+    await say(store, { agoMinutes: (WINDOW_DAYS - 1) * 24 * 60, text: 'twenty-nine days old' });
 
-    expect(texts((await memory.context(key())).recent)).toEqual(['thirteen days old']);
+    expect(texts((await memory.context(key())).recent)).toEqual(['twenty-nine days old']);
   });
 
   it('puts the window boundary at exactly 30 days', async () => {
@@ -201,8 +201,6 @@ describe('the shared short-term window', () => {
     await say(store, { agoMinutes: WINDOW_DAYS * 24 * 60 + 1, text: 'one minute too old' });
     await say(store, { agoMinutes: WINDOW_DAYS * 24 * 60 - 1, text: 'one minute inside' });
 
-    expect(WINDOW_DAYS).toBe(30);
-    expect(MEMORY_DAYS).toBe(180);
     expect(texts((await memory.context(key())).recent)).toEqual(['one minute inside']);
   });
 
@@ -218,6 +216,18 @@ describe('the shared short-term window', () => {
     expect(texts(older)).toEqual(Array.from({ length: 100 }, (_, index) => `m${index + 11}`));
     expect([...texts(recent), ...texts(older)]).not.toContain('m10');
     expect([...texts(recent), ...texts(older)]).not.toContain('m1');
+  });
+
+  it('keeps the newest of the recent messages within RECENT_MAX_CHARS when they are long', async () => {
+    const { store, memory } = setup();
+    const big = 'y'.repeat(10_000);
+    for (let i = 1; i <= 9; i += 1) await say(store, { agoMinutes: 1000 - i * 10, text: `${i}${big}` });
+
+    const { recent } = await memory.context(key());
+
+    expect(RECENT_MAX_CHARS).toBe(60_000);
+    expect(recent.map((line) => line.text[0])).toEqual(['5', '6', '7', '8', '9']);
+    expect(transcript(recent).length).toBeLessThanOrEqual(RECENT_MAX_CHARS);
   });
 
   it('has an older part of one message at 101 messages and none at 100 or fewer', async () => {

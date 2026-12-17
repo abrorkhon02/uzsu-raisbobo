@@ -528,7 +528,7 @@ describe('a member who is in an exec group (invariants 1 and 7)', () => {
 
     await h.send(groupText(TG.member, GROUP_ID, `${BOT_MENTION} and the gala?`));
     const asMember = JSON.stringify(h.model.requests[0]!.messages);
-    expect(contextOf(h.model.requests[0]!)).toEqual({ recent: [], older: [], brief: null, recalled: [] });
+    expect(contextOf(h.model.requests[0]!)).toEqual({ recent: [], brief: null, recalled: [] });
     await h.send(groupText(TG.amina, GROUP_ID, `${BOT_MENTION} and the gala?`));
     const asExec = contextOf(h.model.requests.at(-1)!).recent.join('\n');
 

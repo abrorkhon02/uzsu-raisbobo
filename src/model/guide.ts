@@ -1,5 +1,5 @@
 import { escapeText } from '../format/html';
-import { MEMORY_DAYS } from '../memory/chatMemory';
+import { MEMORY_DAYS } from '../memory/constants';
 import { memberToolList, toolList, type ToolName } from '../tools/definitions';
 
 // The guide RaisBobo gives when asked to introduce himself, what he can do or

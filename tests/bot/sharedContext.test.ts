@@ -2,7 +2,7 @@ import type Anthropic from '@anthropic-ai/sdk';
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import { AUTO_RECALL_HITS, HISTORY_LIMIT_NOTICE, MAX_HISTORY_CALLS } from '../../src/assistant';
 import { BRIEF_MODEL, BRIEF_SYSTEM, HISTORY_SYSTEM } from '../../src/memory/contextBrief';
-import { HISTORY_NOTICE, HISTORY_RULE, SYSTEM_PROMPT, MEMBER_PROMPT, memberSystemBlocks, systemBlocks } from '../../src/model/prompt';
+import { HISTORY_NOTICE, HISTORY_RULE, MEMBER_MEMORY_PROMPT, MEMORY_PROMPT, SYSTEM_PROMPT, MEMBER_PROMPT, memberSystemBlocks, systemBlocks } from '../../src/model/prompt';
 import type { UsageEntry } from '../../src/store/types';
 import { chatLine, contextOf, isAnswering } from '../helpers/context';
 import { text, tool, tools } from '../helpers/fakeModel';
@@ -101,7 +101,6 @@ describe('the context of an answer in a group', () => {
 
     const context = contextOf(h.model.requests[1]!);
     expect(context.recent).toEqual(seeded.slice(110));
-    expect(context.older).toEqual([]);
     expect(context.brief).toBe('Bek planned the gala.');
     const answerInput = JSON.stringify(h.model.requests[1]!.messages);
     for (const line of seeded.slice(0, 110)) expect(answerInput).not.toContain(JSON.stringify(line).slice(1, -1));
@@ -120,7 +119,6 @@ describe('the context of an answer in a group', () => {
     expect(h.model.requests[0]!.messages[0]!.content).toContain(`${seeded[0]!}\n`);
     const context = contextOf(h.model.requests[1]!);
     expect(context.brief).toBe('Bek said one thing.');
-    expect(context.older).toEqual([]);
     expect(context.recent).toEqual(seeded.slice(1));
   });
 
@@ -134,7 +132,6 @@ describe('the context of an answer in a group', () => {
     expect(h.model.requests).toHaveLength(1);
     const context = contextOf(h.model.requests[0]!);
     expect(context.recent).toEqual(seeded);
-    expect(context.older).toEqual([]);
     expect(context.brief).toBeNull();
   });
 
@@ -148,7 +145,6 @@ describe('the context of an answer in a group', () => {
     expect(h.tg.textsTo(GROUP_ID).at(-1)).toContain('Plan anyway.');
     const context = contextOf(answering(h)[0]!);
     expect(context.brief).toBeNull();
-    expect(context.older).toEqual([]);
     expect(context.recent).toEqual(seeded.slice(10));
     expect(JSON.stringify(answering(h)[0]!.messages)).not.toContain(seeded[0]!);
   });
@@ -163,28 +159,40 @@ describe('the context of an answer in a group', () => {
     expect(h.tg.textsTo(GROUP_ID).at(-1)).toContain('Plan anyway.');
     const context = contextOf(answering(h)[0]!);
     expect(context.brief).toBeNull();
-    expect(context.older).toEqual([]);
     expect(context.recent).toEqual(seeded.slice(10));
   });
 
-  it('leaves the older part out, without a brief call, when the hourly limiter refuses it', async () => {
+  it('takes no slot of the hourly question limit for the brief: 30 questions are all answered', async () => {
     const h = await createHarness();
+    await seedBek(h, 110, small);
     h.model.repeat(text('ok'));
-    for (let i = 0; i < 29; i += 1) await ask(h, TG.amina, `question number ${i}`);
-    const before = h.model.requests.length;
-    expect(before).toBe(29);
+
+    for (let i = 0; i < 30; i += 1) await ask(h, TG.amina, `question number ${i}`);
+
+    expect(h.model.requests.filter((request) => systemOf(request) === BRIEF_SYSTEM)).toHaveLength(30);
+    expect(answering(h)).toHaveLength(30);
+    expect(h.tg.textsTo(GROUP_ID).filter((reply) => reply.includes('30 questions this hour'))).toEqual([]);
+  });
+
+  it('answers without the brief when the spend guard skips it', async () => {
+    const h = await createHarness();
     const seeded = await seedBek(h, 110, small);
+    h.model.script(text('Plan.'));
+    const flush = h.app.spend.flush.bind(h.app.spend);
+    let first = true;
+    h.app.spend.flush = (pool) => {
+      if (first) {
+        first = false;
+        return Promise.resolve(false);
+      }
+      return flush(pool);
+    };
 
-    await ask(h, TG.amina, 'what is the plan');
+    await ask(h);
 
-    expect(h.model.requests).toHaveLength(before + 1);
-    const request = h.model.requests.at(-1)!;
-    expect(systemOf(request)).not.toBe(BRIEF_SYSTEM);
-    const context = contextOf(request);
-    expect(context.brief).toBeNull();
-    expect(context.older).toEqual([]);
-    expect(context.recent).toHaveLength(100);
-    expect(JSON.stringify(request.messages)).not.toContain(seeded[0]!);
+    expect(h.model.requests.filter((request) => systemOf(request) === BRIEF_SYSTEM)).toHaveLength(0);
+    expect(contextOf(answering(h)[0]!).brief).toBeNull();
+    expect(contextOf(answering(h)[0]!).recent).toEqual(seeded.slice(10));
   });
 });
 
@@ -268,25 +276,33 @@ describe('ask_chat_history in the tool loop', () => {
 
   it('reads 180 days for deep and 30 days for recent', async () => {
     const h = await createHarness();
-    await h.rawStore.recordChatMessage({
-      chatId: GROUP_ID, threadId: null, messageId: 600_001, senderId: TG.bek.id, senderName: 'Bek', chatTitle: 'Superheroes',
-      date: new Date(h.now.value.getTime() - 40 * 24 * 60 * MINUTE), text: 'the kickoff was in September',
-    });
+    const day = 24 * 60 * MINUTE;
+    for (const [id, days, body] of [[600_001, 20, 'note from twenty days ago'], [600_002, 40, 'note from forty days ago'], [600_003, 120, 'note from a hundred and twenty days ago'], [600_004, 190, 'note from a hundred and ninety days ago']] as const) {
+      await h.rawStore.recordChatMessage({
+        chatId: GROUP_ID, threadId: null, messageId: id, senderId: TG.bek.id, senderName: 'Bek', chatTitle: 'Superheroes',
+        date: new Date(h.now.value.getTime() - days * day), text: body,
+      });
+    }
     h.model.script(
-      tool('ask_chat_history', { question: 'when was the kickoff', range: 'recent' }),
-      tool('ask_chat_history', { question: 'when was the kickoff', range: 'deep' }),
-      text('September.'),
-      text('It was in September.'),
+      tool('ask_chat_history', { question: 'what are the notes', range: 'recent' }),
+      text('Recent.'),
+      tool('ask_chat_history', { question: 'what are the notes', range: 'deep' }),
+      text('Deep.'),
+      text('Done.'),
     );
 
-    await ask(h, TG.amina, 'when was the kickoff again');
+    await ask(h, TG.amina, 'what are the notes please');
 
     const calls = h.model.requests.filter((request) => systemOf(request) === HISTORY_SYSTEM);
-    expect(calls).toHaveLength(1);
-    expect(JSON.stringify(calls[0]!.messages)).toContain('the kickoff was in September');
-    const first = h.model.toolResults(1)[0]!;
-    expect(JSON.parse(first.content as string)).toEqual({ range: 'recent', answer: 'No stored messages of this chat in that range.' });
-    expect(results(h)[0]!.content).toMatchObject({ range: 'deep', answer: 'September.' });
+    expect(calls).toHaveLength(2);
+    const recentInput = calls[0]!.messages[0]!.content as string;
+    expect(recentInput).toContain('note from twenty days ago');
+    expect(recentInput).not.toContain('forty days ago');
+    const deepInput = calls[1]!.messages[0]!.content as string;
+    expect(deepInput).toContain('note from twenty days ago');
+    expect(deepInput).toContain('note from forty days ago');
+    expect(deepInput).toContain('note from a hundred and twenty days ago');
+    expect(deepInput).not.toContain('a hundred and ninety days ago');
   });
 
   it('runs at most two history calls in one answer and refuses the third', async () => {
@@ -324,7 +340,7 @@ describe('ask_chat_history in the tool loop', () => {
     await ask(h, TG.member, 'what about the call');
 
     expect(h.model.requests.some((request) => systemOf(request) === HISTORY_SYSTEM)).toBe(false);
-    expect(contextOf(h.model.requests[0]!)).toEqual({ recent: [], older: [], brief: null, recalled: [] });
+    expect(contextOf(h.model.requests[0]!)).toEqual({ recent: [], brief: null, recalled: [] });
     expect(results(h)).toEqual([{ content: { range: 'deep', answer: 'No stored messages of this chat in that range.' }, isError: false }]);
   });
 });
@@ -349,6 +365,13 @@ describe('what the brief and history calls cost', () => {
     expect(rows.every((row) => row.telegramUserId === TG.amina.id && row.costMicroUsd > 0)).toBe(true);
     expect(rows[0]!.model).toBe(BRIEF_MODEL);
     expect(rows[2]!.model).toBe(BRIEF_MODEL);
+  });
+});
+
+describe('the retention in the memory prompts', () => {
+  it('states 180 days for the exec and the member prompt', () => {
+    expect(MEMORY_PROMPT).toContain('the chats you are in are kept for 180 days.');
+    expect(MEMBER_MEMORY_PROMPT).toContain('the chats you are in are kept for 180 days.');
   });
 });
 

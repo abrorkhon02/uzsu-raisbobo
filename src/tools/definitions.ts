@@ -1,7 +1,7 @@
 import type Anthropic from '@anthropic-ai/sdk';
 import { z } from 'zod';
 import { isIsoDate } from '../clock';
-import { MEMORY_DAYS, WINDOW_DAYS } from '../memory/chatMemory';
+import { MEMORY_DAYS, WINDOW_DAYS } from '../memory/constants';
 import type { PriorityChoice } from '../linear/types';
 import { hasNoAt, STORED_USERNAME_PATTERN } from '../register/fields';
 import { REGISTER_COUNTRIES } from '../store/types';

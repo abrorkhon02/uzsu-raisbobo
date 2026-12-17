@@ -19,7 +19,7 @@ import { inputSchemas, isToolName, mailTools, TOOLS } from './tools/definitions'
 import type { ExecToolContext, MemberToolContext, ToolContext, ToolRunner } from './tools/runner';
 
 export const MAX_TOOL_ROUNDS = 6;
-/** Tool rounds of one member answer: at most three model calls per counted request. */
+/** Tool rounds of one member answer: at most three answering model calls per counted request, besides the context brief. */
 export const MAX_MEMBER_TOOL_ROUNDS = 2;
 /** Tool calls dispatched per round of a member answer; further calls of the same response get a limit notice. */
 export const MAX_MEMBER_TOOLS_PER_ROUND = 3;
@@ -404,16 +404,16 @@ export class Assistant {
    * The context blocks of a turn, in order: recalled messages, the brief of the
    * older part of the window (always condensed, never word for word), and the
    * newest RECENT_MESSAGES messages. Every block is labelled as quoted chat
-   * data. The older part is left out when the hourly limit refuses its call or
-   * the call fails; the answer never waits on it.
+   * data. The older part is left out when the brief is skipped by the spend guard or
+   * fails; the answer never waits on it.
    */
   private async contextBlocks(turn: Turn): Promise<string[]> {
     const { memory, logger } = this.options;
     const key = windowKey(turn.context);
     const { recent, older } = await memory.context(key);
     const olderText = transcript(older);
-    // A brief is a model call: it counts against the hourly limit, and a person near the limit gets the older part left out instead, and one slot always stays for the answer.
-    const briefed = older.length > 0 && this.limiter.take(turn.userId, this.options.clock().getTime(), 1);
+    // The brief is not a question: it takes no slot of the hourly limit and is guarded by the spend ledger alone.
+    const briefed = older.length > 0;
     const [brief, recalled] = await Promise.all([
       briefed ? this.brief.brief(olderText, turn.text, { pool: turn.pool, userId: turn.userId }) : Promise.resolve(null),
       this.autoRecall(key, turn.text, recent),

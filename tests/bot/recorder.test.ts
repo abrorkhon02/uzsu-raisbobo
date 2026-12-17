@@ -280,7 +280,7 @@ describe('a failing store never blocks an answer', () => {
     h.failStore('chatContext');
     await h.send(privateText(TG.amina, 'second'));
 
-    expect(contextOf(h.model.requests.at(-1)!)).toEqual({ recent: [], older: [], brief: null, recalled: [] });
+    expect(contextOf(h.model.requests.at(-1)!)).toEqual({ recent: [], brief: null, recalled: [] });
     expect(h.tg.textsTo(TG.amina.id)).toEqual(['ok', 'ok']);
     expect(h.logs.join('')).toContain('memory_window_failed');
   });
@@ -331,14 +331,12 @@ describe('the short-term window', () => {
     expect(view.recent).toHaveLength(100);
     expect(view.recent[0]).toBe(chatLine('Amina', 'message 54', '2026-11-08 17:30'));
     expect(view.recent.at(-1)).toBe(chatLine('RaisBobo (bot)', 'ok', '2026-11-08 21:35'));
-    expect(view.older).toEqual([]);
     expect(view.brief).toBe('the brief');
     const sentToBrief = h.model.requests.filter((request) => !isAnswering(request)).at(-1)!.messages[0]!.content as string;
     expect(sentToBrief).toContain(chatLine('Amina', 'message 4', '2026-11-08 13:20'));
     expect(sentToBrief).not.toContain('] message 3\n');
     expect(sentToBrief).toContain(chatLine('Amina', 'message 53', '2026-11-08 17:25'));
     expect(sentToBrief).not.toContain('] message 54\n');
-    expect(sentToBrief.length).toBeLessThanOrEqual(100_000 + 1000);
   });
 
   it('drops an exchange from the window when its question is forgotten', async () => {

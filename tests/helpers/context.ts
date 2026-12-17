@@ -1,5 +1,5 @@
 import type Anthropic from '@anthropic-ai/sdk';
-import { BRIEF_BLOCK, OLDER_BLOCK, RECALL_BLOCK, RECENT_BLOCK } from '../../src/model/prompt';
+import { BRIEF_BLOCK, RECALL_BLOCK, RECENT_BLOCK } from '../../src/model/prompt';
 
 // What the answering model was given as chat context: the labelled text blocks
 // of the final user message of one request.
@@ -7,8 +7,6 @@ import { BRIEF_BLOCK, OLDER_BLOCK, RECALL_BLOCK, RECENT_BLOCK } from '../../src/
 export interface ContextView {
   /** The text lines of the recent-messages block, oldest first; empty when the block is absent. */
   recent: string[];
-  /** The text lines of the older-messages block (older part word for word); empty when absent. */
-  older: string[];
   /** The text of the brief block, or null when absent. */
   brief: string | null;
   /** The lines of the recalled-messages block; empty when absent. */
@@ -33,16 +31,9 @@ export function contextOf(request: Anthropic.MessageCreateParamsNonStreaming): C
   const lines = (text: string | null): string[] => (text === null || text === '' ? [] : text.split('\n'));
   return {
     recent: lines(pick(RECENT_BLOCK)),
-    older: lines(pick(OLDER_BLOCK)),
     brief: pick(BRIEF_BLOCK),
     recalled: lines(pick(RECALL_BLOCK)),
   };
-}
-
-/** Every context line the model saw, recent and older, as one list. */
-export function seen(request: Anthropic.MessageCreateParamsNonStreaming): string[] {
-  const view = contextOf(request);
-  return [...view.older, ...view.recent];
 }
 
 /** Whether a request is the answering call of a turn (not a brief or chat-history call). */

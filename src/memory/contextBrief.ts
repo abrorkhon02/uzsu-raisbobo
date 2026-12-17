@@ -15,6 +15,8 @@ import type { SpendPool } from '../store/types';
 export const BRIEF_MODEL = DEFAULT_MODEL;
 /** The longest context brief, in tokens. */
 export const BRIEF_MAX_TOKENS = 3000;
+/** The longest context brief for the member pool, whose answers are capped far lower. */
+export const MEMBER_BRIEF_MAX_TOKENS = 1000;
 /** The longest ask_chat_history answer, in tokens. */
 export const HISTORY_MAX_TOKENS = 1500;
 /** How long an answer waits for either call before going on without it. */
@@ -56,7 +58,7 @@ export class ContextBrief {
   /** The brief of the older part of the window for this message, or null when it could not be written. Never throws. */
   async brief(older: string, message: string, payer: Payer): Promise<string | null> {
     const content = `${quoted('chat_transcript', older)}\n\n${quoted('new_message', message)}`;
-    return this.run(BRIEF_SYSTEM, content, BRIEF_MAX_TOKENS, payer, 'context_brief_failed');
+    return this.run(BRIEF_SYSTEM, content, payer.pool === 'member' ? MEMBER_BRIEF_MAX_TOKENS : BRIEF_MAX_TOKENS, payer, 'context_brief_failed');
   }
 
   /** The history model's answer to one question over the transcript, or null when it could not be had. Never throws. */

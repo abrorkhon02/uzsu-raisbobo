@@ -147,7 +147,7 @@ An invalid file stops the start with one message that names every field and rule
 
 Telegram setup for the register: the bot must be an administrator in every configured group, because the membership checks (`getChatMember`) run against each of them and Telegram guarantees `getChatMember` answers about other people only to administrators. It has real rights only in the Superheroes group (pin and delete messages, see the group section); in every other configured group, the group of the alert copy topic included, turn every right off. The one exception is the members chat shared with the door (see the door section), where only "Delete messages" stays on. After adding the bot to a members group, send a test message from a known member and from a stranger and confirm the member is answered and the stranger is not. A lookup that fails denies, so an unanswerable group shows up as silence for its members. A group that is not listed makes the bot leave.
 
-- `memory`: `{ "exclude": [chatIds] }`, optional, default nothing excluded. A chat listed here is never stored and never recalled, and has no conversation window: the bot answers there without earlier context. Every id is a whole number, no duplicates; a private chat is excluded by the person's Telegram id. Existing rows of a chat added later stay until the 90-day purge or until forgotten; delete them by hand in `chat_messages` if they must go at once. Restart the bot after changing it.
+- `memory`: `{ "exclude": [chatIds] }`, optional, default nothing excluded. A chat listed here is never stored and never recalled, and has no conversation window: the bot answers there without earlier context. Every id is a whole number, no duplicates; a private chat is excluded by the person's Telegram id. Existing rows of a chat added later stay until the 180-day purge or until forgotten; delete them by hand in `chat_messages` if they must go at once. Restart the bot after changing it.
 
 Upgrade from `people.json` plus `BRIEF_TELEGRAM_ID` plus mailbox readers:
 
@@ -327,10 +327,10 @@ Every schema change is its own folder under `prisma/migrations`, and a migration
 - `20261214120000_mail_owed_after`: `owed_after`, where the owed round-robin resumes; it resets every cursor's `failed_uids` and `owed_after` (counts written by the earlier rule have another meaning) while keeping the read position.
 - `20261215120000_member_daily_usage`: `member_daily_usage`, one row per member Telegram id and Berlin date with the requests counted and whether the over-cap line was sent. Additive; it holds no message content.
 - `20261215130000_usage_pool`: `pool` on `usage_records` (`exec` or `member`, default `exec`) and an index on `(pool, at)`. Additive; existing rows count as `exec`.
-- `20261216120000_discussion_memory`: `chat_messages` (every received chat message and the bot's own answers, with the columns that tie an answer to its question, asker, tier and card flag, and a generated text-search column) and `saved_facts`. Additive. Run `npx prisma migrate deploy` before the start. The tables are empty after the deploy; the bot stores what arrives from then on, nothing from before. The daily purge deletes messages older than 90 days; saved facts stay.
+- `20261216120000_discussion_memory`: `chat_messages` (every received chat message and the bot's own answers, with the columns that tie an answer to its question, asker, tier and card flag, and a generated text-search column) and `saved_facts`. Additive. Run `npx prisma migrate deploy` before the start. The tables are empty after the deploy; the bot stores what arrives from then on, nothing from before. The daily purge deletes messages older than 180 days; saved facts stay.
 - `20261215140000_knowledge_page_public`: `public_url` on `knowledge_pages` (nullable link, NULL when the page is not published). Additive; members read only pages that have a link and get that link, and existing rows stay hidden from them until the next sync reads it.
 
-Only `chat_messages` holds message text (the discussion memory, 90 days); no other table holds a message.
+Only `chat_messages` holds message text (the discussion memory, 180 days); no other table holds a message.
 
 ## 3. Start and update with PM2
 

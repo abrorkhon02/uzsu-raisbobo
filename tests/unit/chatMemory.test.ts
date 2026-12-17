@@ -290,8 +290,8 @@ describe('the writes of one message run in order', () => {
   });
 });
 
-describe('nothing older than 90 days (invariant 3)', () => {
-  it('never returns a message past 90 days, even before the purge and with an earlier from date', async () => {
+describe('nothing older than 180 days (invariant 3)', () => {
+  it('never returns a message past 180 days, even before the purge and with an earlier from date', async () => {
     const { store, memory } = setup({ statuses: { [`${EXEC_GROUP}:${AMINA}`]: 'member' } });
     await seed(
       store,
@@ -303,16 +303,16 @@ describe('nothing older than 90 days (invariant 3)', () => {
     expect((await memory.recall(exec(AMINA), EXEC_GROUP, { query: 'deadline', from })).map((r) => r.text)).toEqual(['deadline moved, recent']);
   });
 
-  it('keeps a from and to range inside the 90 days', async () => {
+  it('keeps a from and to range inside the 180 days', async () => {
     const { store, memory } = setup({ statuses: { [`${EXEC_GROUP}:${AMINA}`]: 'member' } });
-    await seed(store, message(EXEC_GROUP, BEK, 'event a', 10 * DAY), message(EXEC_GROUP, BEK, 'event b', 2 * DAY));
+    await seed(store, message(EXEC_GROUP, BEK, 'event a', 10 * DAY), message(EXEC_GROUP, BEK, 'event b', 2 * DAY), message(EXEC_GROUP, BEK, 'event expired', MEMORY_MS + 10 * DAY));
     const from = new Date(NOW.getTime() - 11 * DAY);
     const to = new Date(NOW.getTime() - 5 * DAY);
     expect((await memory.recall(exec(AMINA), EXEC_GROUP, { query: 'event', from, to })).map((r) => r.text)).toEqual(['event a']);
-    expect(await memory.recall(exec(AMINA), EXEC_GROUP, { query: 'event', to: new Date(NOW.getTime() - 100 * DAY) })).toEqual([]);
+    expect(await memory.recall(exec(AMINA), EXEC_GROUP, { query: 'event', to: new Date(NOW.getTime() - (MEMORY_MS + 10 * DAY)) })).toEqual([]);
   });
 
-  it('the daily purge deletes messages older than 90 days once per Berlin day', async () => {
+  it('the daily purge deletes messages older than 180 days once per Berlin day', async () => {
     const now = { value: NOW };
     const { store, memory } = setup({ now });
     await seed(store, message(EXEC_GROUP, BEK, 'old', MEMORY_MS + 1), message(EXEC_GROUP, BEK, 'kept', MEMORY_MS - 1));
@@ -324,7 +324,7 @@ describe('nothing older than 90 days (invariant 3)', () => {
     expect(await memory.purge()).toBeNull();
     expect(store.chatMessages.size).toBe(2);
 
-    // A day later both the new old message and the one that was just inside 90 days are past it.
+    // A day later both the new old message and the one that was just inside 180 days are past it.
     now.value = new Date(NOW.getTime() + DAY);
     expect(await memory.purge()).toBe(2);
     expect(store.jobRuns.get('memory-purge:2026-12-16')?.status).toBe('finished');
@@ -629,7 +629,7 @@ describe('recall by person', () => {
     expect(excluded).toEqual([]);
   });
 
-  it('caps the merged result at RECALL_LIMIT and respects the 90-day floor', async () => {
+  it('caps the merged result at RECALL_LIMIT and respects the 180-day floor', async () => {
     const { store, memory } = setup({ statuses: { [`${EXEC_GROUP}:${AMINA}`]: 'member' } });
     const rows = Array.from({ length: RECALL_LIMIT + 5 }, (_, i) => message(EXEC_GROUP, RUKH, `сообщение ${i}`, DAY + i * 1000, { senderName: 'Р' }));
     await seed(store, ...rows, message(EXEC_GROUP, RUKH, 'слишком старое', MEMORY_MS + DAY, { senderName: 'Р' }));
