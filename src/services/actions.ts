@@ -427,6 +427,7 @@ export class ActionService {
         const sent = await api.sendPoll(chatId, payload.question, payload.options, {
           is_anonymous: payload.anonymous,
           allows_multiple_answers: payload.multiple,
+          allow_adding_options: payload.allowAddingOptions === true,
           ...placementOptions({ chatId, ...(payload.threadId === undefined ? {} : { threadId: payload.threadId }), ...(payload.replyTo === undefined ? {} : { replyTo: payload.replyTo }) }),
         });
         await store.savePoll({

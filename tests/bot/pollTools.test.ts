@@ -47,7 +47,7 @@ describe('create_poll', () => {
     const result = await ask(h, 'create_poll', { question: 'Lunch?', options: ['Pizza', 'Sushi'] });
 
     expect(parsed(result)).toEqual({ status: 'awaiting_confirmation' });
-    expect(lastCard(h).text).toBe('Post a poll\n\nLunch?\n1. Pizza\n2. Sushi');
+    expect(lastCard(h).text).toBe('Post a poll\n\nLunch?\n1. Pizza\n2. Sushi\nMembers can add options');
     expect(h.tg.callsOf('sendPoll')).toEqual([]);
   });
 
@@ -64,6 +64,7 @@ describe('create_poll', () => {
       options: [{ text: 'Pizza' }, { text: 'Sushi' }],
       is_anonymous: false,
       allows_multiple_answers: false,
+      allow_adding_options: true,
     });
     const stored = await h.rawStore.listPollsInChat(GROUP_ID, 10);
     expect(stored.map((p) => [p.question, p.options, p.anonymous, p.multiple, p.messageId, p.createdBy])).toEqual([
@@ -78,22 +79,44 @@ describe('create_poll', () => {
     expect(lastCard(h).text).toBe('Post an anonymous poll\n\nDays?\n1. Mon\n2. Tue\n3. Wed\nSeveral answers allowed');
     await h.press(TG.amina, lastCard(h), '✅ Do it');
 
-    expect(h.tg.callsOf('sendPoll')[0]!.payload).toMatchObject({ is_anonymous: true, allows_multiple_answers: true, message_thread_id: 9 });
+    expect(h.tg.callsOf('sendPoll')[0]!.payload).toMatchObject({ is_anonymous: true, allows_multiple_answers: true, allow_adding_options: false, message_thread_id: 9 });
     expect((await h.rawStore.listPollsInChat(GROUP_ID, 10))[0]).toMatchObject({ anonymous: true, multiple: true, threadId: 9 });
   });
 
-  it('refuses fewer than 2 and more than 10 options, and an overlong question or option', async () => {
+  it('refuses fewer than 2 and more than 12 options, and an overlong question or option', async () => {
     const h = await createHarness();
-    const eleven = Array.from({ length: 11 }, (_, i) => `O${i}`);
+    const thirteen = Array.from({ length: 13 }, (_, i) => `O${i}`);
     for (const input of [
       { question: 'Q', options: ['one'] },
-      { question: 'Q', options: eleven },
+      { question: 'Q', options: thirteen },
       { question: 'Q'.repeat(301), options: ['a', 'b'] },
       { question: 'Q', options: ['a', 'b'.repeat(101)] },
     ]) {
       const result = await ask(h, 'create_poll', input);
       expect(result.is_error).toBe(true);
     }
+    expect(h.tg.cardsIn(GROUP_ID)).toEqual([]);
+  });
+
+  it('accepts 12 options', async () => {
+    const h = await createHarness();
+    const twelve = Array.from({ length: 12 }, (_, i) => `O${i}`);
+    await postPoll(h, { question: 'Q', options: twelve });
+    expect(h.tg.callsOf('sendPoll')[0]!.payload.options).toHaveLength(12);
+  });
+
+  it('leaves member-added options off when turned off for a named poll', async () => {
+    const h = await createHarness();
+    await ask(h, 'create_poll', { question: 'Q', options: ['a', 'b'], allow_adding_options: false });
+    expect(lastCard(h).text).not.toContain('Members can add options');
+    await h.press(TG.amina, lastCard(h), '✅ Do it');
+    expect(h.tg.callsOf('sendPoll')[0]!.payload).toMatchObject({ allow_adding_options: false });
+  });
+
+  it('refuses an anonymous poll that is set to let members add options, before any card', async () => {
+    const h = await createHarness();
+    const result = await ask(h, 'create_poll', { question: 'Q', options: ['a', 'b'], anonymous: true, allow_adding_options: true });
+    expect(result.is_error).toBe(true);
     expect(h.tg.cardsIn(GROUP_ID)).toEqual([]);
   });
 

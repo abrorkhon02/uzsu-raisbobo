@@ -798,7 +798,12 @@ export class ToolRunner {
         throw new ToolInputError('This chat is excluded from memory, and a poll stores its votes, so no poll can be created here. Nothing was proposed.');
       }
       const poll = input as ToolInput<'create_poll'>;
-      return this.post({ kind: 'create_poll', askerName, ...where, question: poll.question, options: poll.options, anonymous: poll.anonymous ?? false, multiple: poll.multiple ?? false }, context);
+      const anonymous = poll.anonymous ?? false;
+      if (anonymous && poll.allow_adding_options === true) {
+        throw new ToolInputError('An anonymous poll cannot let members add options. Post a named poll for that, or leave allow_adding_options out. Nothing was proposed.');
+      }
+      const allowAddingOptions = !anonymous && poll.allow_adding_options !== false;
+      return this.post({ kind: 'create_poll', askerName, ...where, question: poll.question, options: poll.options, anonymous, multiple: poll.multiple ?? false, allowAddingOptions }, context);
     }
     const polls = inTopicFirst(await this.options.store.listPollsInChat(chatId, POLL_SCAN), { chatId, threadId });
     if (name === 'close_poll') {
