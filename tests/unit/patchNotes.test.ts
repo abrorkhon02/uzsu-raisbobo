@@ -1,8 +1,9 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { patchNoteMessage, whatsNewMessage } from '../../src/copy';
 import { createLogger } from '../../src/logger';
 import { latestNotes, PATCH_NOTES, type PatchNote } from '../../src/patchNotes';
-import { alertRecipient, announcePatchNotes } from '../../src/patchNotesAnnounce';
+import { alertRecipient } from '../../src/health/stopAlert';
+import { announcePatchNotes } from '../../src/patchNotesAnnounce';
 import { MemoryStore } from '../helpers/memoryStore';
 
 const logger = createLogger('silent');
@@ -50,7 +51,7 @@ describe('the patch note list', () => {
     for (const entry of PATCH_NOTES) {
       expect(entry.title).not.toBe('');
       expect(entry.items.length).toBeGreaterThan(0);
-      for (const item of entry.items) expect(item).not.toContain('—');
+      for (const item of entry.items) expect(item).not.toContain('\u2014');
     }
   });
 });
@@ -116,12 +117,85 @@ describe('announcing patch notes at start', () => {
   });
 });
 
+describe('a stop or a store failure around the send', () => {
+  it('keeps a patch note left running by a crash: not released at start, not sent again, and a later note is not held back', async () => {
+    const store = new MemoryStore();
+    await store.claimJobRun('patch-note:2026-12-01-1', new Date('2026-12-17T09:00:00.000Z'));
+    await store.claimJobRun('brief:2026-12-17', new Date('2026-12-17T09:00:00.000Z'));
+    expect(await store.releaseInterruptedJobRuns()).toBe(1);
+    expect(await store.jobRunStatus('patch-note:2026-12-01-1')).toBe('running');
+
+    const run = start(store, [N1, N2]);
+    await run.done;
+    expect(run.sent).toEqual([patchNoteMessage(N2)]);
+    expect(await store.jobRunStatus('patch-note:2026-12-01-1')).toBe('running');
+    expect(await store.jobRunStatus('patch-note:2026-12-05-1')).toBe('finished');
+  });
+
+  it('does not send a note twice when recording it as finished fails after the send', async () => {
+    const store = new MemoryStore();
+    await start(store, [N1]).done;
+    store.finishJobRun = () => Promise.reject(new Error('database down'));
+    const failed = start(store, [N1, N2]);
+    await expect(failed.done).resolves.toBeUndefined();
+    expect(failed.sent).toEqual([patchNoteMessage(N2)]);
+    expect(await store.jobRunStatus('patch-note:2026-12-05-1')).toBe('running');
+
+    await store.releaseInterruptedJobRuns();
+    const restart = start(store, [N1, N2]);
+    await restart.done;
+    expect(restart.sent).toEqual([]);
+  });
+
+  it('sends only the newest note after a first start whose backfill failed, and nothing is half-marked', async () => {
+    const store = new MemoryStore();
+    const real = store.finishJobRuns.bind(store);
+    let fail = true;
+    store.finishJobRuns = (keys, at) => {
+      if (fail) return Promise.reject(new Error('database down'));
+      return real(keys, at);
+    };
+    const failed = start(store, [N1, N2, N3]);
+    await failed.done;
+    expect(failed.sent).toEqual([]);
+    for (const entry of [N1, N2, N3]) expect(await store.jobRunStatus(`patch-note:${entry.id}`)).toBeNull();
+
+    fail = false;
+    const retry = start(store, [N1, N2, N3]);
+    await retry.done;
+    expect(retry.sent).toEqual([patchNoteMessage(N3)]);
+  });
+
+  it('logs the send error even when marking the row failed also fails', async () => {
+    const store = new MemoryStore();
+    store.failJobRun = () => Promise.reject(new Error('database down'));
+    const error = vi.fn();
+    const quiet = { ...logger, error, info: vi.fn(), warn: vi.fn() } as unknown as typeof logger;
+    await announcePatchNotes({
+      store,
+      logger: quiet,
+      clock: () => new Date('2026-12-17T10:00:00.000Z'),
+      recipient: 5,
+      notes: [N1],
+      send: () => Promise.reject(new Error('telegram down')),
+    });
+    expect(error).toHaveBeenCalledTimes(2);
+    expect(error.mock.calls.map((call) => String(call[1]))).toEqual(['patch_note_failed', 'patch_note_failed']);
+  });
+});
+
 describe('the recipient', () => {
   it('is ALERT_TELEGRAM_ID when set, else the owner of the register', () => {
     expect(alertRecipient({ ALERT_TELEGRAM_ID: ' 42 ' }, 7)).toBe(42);
     expect(alertRecipient({}, 7)).toBe(7);
     expect(alertRecipient({}, undefined)).toBeNull();
-    expect(alertRecipient({ ALERT_TELEGRAM_ID: 'abc' }, 7)).toBeNull();
+  });
+
+  it('falls back to the owner for a blank value and rejects a set value that is not a positive id', () => {
+    expect(alertRecipient({ ALERT_TELEGRAM_ID: '   ' }, 7)).toBe(7);
+    for (const bad of ['abc', '0', '-5', '1e2', '007', '4.5', '99999999999999999999']) {
+      expect(alertRecipient({ ALERT_TELEGRAM_ID: bad }, 7)).toBeNull();
+    }
   });
 });
 

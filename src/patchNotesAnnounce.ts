@@ -3,7 +3,7 @@ import { PATCH_NOTES, type PatchNote } from './patchNotes';
 import { patchNoteMessage } from './copy';
 import type { Store } from './store/types';
 
-type JobStore = Pick<Store, 'claimJobRun' | 'retryJobRun' | 'finishJobRun' | 'failJobRun' | 'jobRunStatus'>;
+type JobStore = Pick<Store, 'claimJobRun' | 'retryJobRun' | 'finishJobRun' | 'finishJobRuns' | 'failJobRun' | 'jobRunStatus'>;
 
 export interface AnnounceOptions {
   store: JobStore;
@@ -20,25 +20,15 @@ export interface AnnounceOptions {
 export const patchNoteKey = (id: string): string => `patch-note:${id}`;
 
 /**
- * The owner of the alerts: ALERT_TELEGRAM_ID when set, else the owner of
- * config/access.json, as the stop alert resolves it.
- */
-export function alertRecipient(env: Record<string, string | undefined>, owner: number | undefined): number | null {
-  const configured = env.ALERT_TELEGRAM_ID?.trim();
-  if (configured !== undefined && configured !== '') {
-    const id = Number(configured);
-    return Number.isSafeInteger(id) ? id : null;
-  }
-  return owner ?? null;
-}
-
-/**
  * Announces each note not yet announced, oldest first, one message each. The
- * job-run row of `patch-note:<id>` is the once-only guarantee: a failed send
- * moves it to `failed`, which the next start retries, and a later note is not
- * sent before an earlier one. On the very first run (no note has a row) only
- * the newest is sent; the older ones are marked announced. A failure is
- * logged and never thrown.
+ * job-run row of `patch-note:<id>` is the once-only guarantee: a send that
+ * Telegram definitely refused moves it to `failed`, which the next start
+ * retries. A row left `running` (a stop or a store error after the send)
+ * counts as announced and is never sent again, and never holds back a later
+ * note. A later note is not sent before an earlier failed one. On the very
+ * first run (no note has a row) the older notes are marked announced in one
+ * atomic store call and only the newest is sent. A failure is logged and
+ * never thrown.
  */
 export async function announcePatchNotes(options: AnnounceOptions): Promise<void> {
   const { store, logger, recipient } = options;
@@ -46,19 +36,17 @@ export async function announcePatchNotes(options: AnnounceOptions): Promise<void
   if (recipient === null || notes.length === 0) return;
   try {
     const statuses = await Promise.all(notes.map((note) => store.jobRunStatus(patchNoteKey(note.id))));
-    const first = statuses.every((status) => status === null);
-    for (const [index, note] of notes.entries()) {
+    if (statuses.every((status) => status === null)) {
+      await store.finishJobRuns(notes.slice(0, -1).map((note) => patchNoteKey(note.id)), options.clock());
+    }
+    for (const note of notes) {
       const key = patchNoteKey(note.id);
       const at = options.clock();
       if (!(await store.claimJobRun(key, at)) && !(await store.retryJobRun(key, at))) continue;
-      if (first && index < notes.length - 1) {
-        await store.finishJobRun(key, at);
-        continue;
-      }
       try {
         await options.send(patchNoteMessage(note));
       } catch (error) {
-        await store.failJobRun(key);
+        await store.failJobRun(key).catch((failError: unknown) => logError(logger, failError, 'patch_note_failed'));
         logError(logger, error, 'patch_note_failed');
         return;
       }

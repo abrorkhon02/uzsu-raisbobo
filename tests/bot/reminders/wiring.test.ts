@@ -43,6 +43,15 @@ describe('private chats', () => {
     expect(sent.map((c) => c.payload.parse_mode)).toEqual(['HTML', 'HTML']);
   });
 
+  it('leaves /whatsnew to RaisBobo: the latest note as HTML, no model call', async () => {
+    await h.send(privateText(TG.amina, '/whatsnew'));
+    expect(h.model.requests).toEqual([]);
+    const sent = h.tg.messagesTo(TG.amina.id);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.payload.parse_mode).toBe('HTML');
+    expect(sent[0]!.payload.text).toContain("<b>What's new in Rais</b>\n\n<b>Voice, live status and safer history</b>\n• Send Rais a voice message");
+  });
+
   it('gives a stranger the polite line for the four commands, and keeps RaisBobo\'s silence for anything else', async () => {
     await h.send(privateText(TG.stranger, '/tasks'));
     await h.send(privateText(TG.stranger, 'hello'));

@@ -250,6 +250,13 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     return Promise.resolve();
   }
 
+  finishJobRuns(keys: readonly string[], at: Date): Promise<void> {
+    for (const key of keys) {
+      if (!this.jobRuns.has(key)) this.jobRuns.set(key, { status: 'finished', claimedAt: at, finishedAt: at });
+    }
+    return Promise.resolve();
+  }
+
   failJobRun(key: string): Promise<void> {
     const row = this.jobRuns.get(key);
     if (row?.status === 'running') row.status = 'failed';
@@ -263,7 +270,7 @@ export class MemoryStore extends MemoryReminderStore implements Store {
   releaseInterruptedJobRuns(): Promise<number> {
     let count = 0;
     for (const [key, row] of this.jobRuns) {
-      if (row.status === 'running') {
+      if (row.status === 'running' && !key.startsWith('patch-note:')) {
         this.jobRuns.delete(key);
         count += 1;
       }
