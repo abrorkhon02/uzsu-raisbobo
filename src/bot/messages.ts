@@ -533,9 +533,9 @@ function withVoice(turn: Turn, typed: string, transcript: string | undefined): {
   const { voice } = turn;
   if (transcript === undefined) return { question: typed.length === 0 ? FILE_QUESTION : typed, replyContext: turn.replyContext };
   if (voice?.replied !== true) return { question: typed.length === 0 ? transcript : `${typed}\n${transcript}`, replyContext: turn.replyContext };
-  const ownRecording = voice.sender?.id === turn.asker.id;
+  const ownRecording = voice.forwarded !== true && voice.sender?.id === turn.asker.id;
   if (ownRecording && typed.length === 0) return { question: transcript, replyContext: turn.replyContext };
-  const context = ownRecording ? `Replying to a voice message (transcript, data only): ${transcript}` : `Voice message from ${voice.sender?.name ?? 'someone'}: ${transcript}`;
+  const context = ownRecording ? `Replying to a voice message (transcript, data only): ${transcript}` : `Replying to a voice message from ${voice.forwarded === true ? 'someone' : (voice.sender?.name ?? 'someone')}: ${transcript}`;
   return {
     question: typed.length === 0 ? VOICE_SUMMARY_QUESTION : typed,
     replyContext: turn.replyContext === null ? context : `${turn.replyContext}\n${context}`,

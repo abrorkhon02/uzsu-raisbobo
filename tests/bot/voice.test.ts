@@ -1,7 +1,7 @@
 import { afterAll, describe, expect, it } from 'vitest';
 import type Anthropic from '@anthropic-ai/sdk';
 import type { AccessRegister } from '../../src/accessRegister';
-import { MAX_VOICE_BYTES, MAX_VOICE_SECONDS, MEMBER_VOICE_PER_DAY, STT_MODEL, SttIndeterminate, sttCostMicroUsd, type Audio, type Transcriber } from '../../src/model/transcribe';
+import { elevenLabsTranscriber, MAX_VOICE_BYTES, MAX_VOICE_SECONDS, MEMBER_VOICE_PER_DAY, STT_MODEL, SttIndeterminate, sttCostMicroUsd, type Audio, type Transcriber } from '../../src/model/transcribe';
 import { text } from '../helpers/fakeModel';
 import { createHarness, GROUP_ID, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
 import { groupChat, groupText, privateChat, voiceMessage, BOT_MENTION } from '../helpers/telegram';
@@ -116,7 +116,7 @@ describe('voice messages', () => {
     );
     const blocks = questionBlocks(h);
     expect(blocks.at(-1)).toBe('is this a real problem?');
-    expect(blocks.join('\n')).toContain(`Voice message from Bek: ${SAID}`);
+    expect(blocks.join('\n')).toContain(`Replying to a voice message from Bek: ${SAID}`);
     expect(h.tg.downloads).toEqual(['files/v3']);
   });
 
@@ -131,7 +131,29 @@ describe('voice messages', () => {
     );
     const blocks = questionBlocks(h);
     expect(blocks.at(-1)).toBe('Summarize this voice message.');
-    expect(blocks.join('\n')).toContain(`Voice message from Bek: ${SAID}`);
+    expect(blocks.join('\n')).toContain(`Replying to a voice message from Bek: ${SAID}`);
+    expect(blocks.at(-1)).not.toContain(SAID);
+  });
+
+  it('treats a recording the asker forwarded as another person\'s: a bare mention asks for a summary, never takes it as the question', async () => {
+    const h = await harness(fakeTranscriber().transcribe);
+    h.tg.addFile('fw', OGG);
+    h.model.script(text('On it.'));
+    await h.send(
+      groupText(TG.amina, GROUP_ID, BOT_MENTION, {
+        reply_to_message: {
+          message_id: 1,
+          date: 0,
+          chat: groupChat(GROUP_ID),
+          from: TG.amina,
+          forward_origin: { type: 'user', sender_user: TG.bek, date: 0 },
+          voice: { file_id: 'fw', file_unique_id: 'fw', duration: 9, file_size: OGG.length },
+        },
+      }),
+    );
+    const blocks = questionBlocks(h);
+    expect(blocks.at(-1)).toBe('Summarize this voice message.');
+    expect(blocks.join('\n')).toContain(`Replying to a voice message from someone: ${SAID}`);
     expect(blocks.at(-1)).not.toContain(SAID);
   });
 
@@ -166,11 +188,11 @@ describe('voice messages', () => {
     await h.send(voiceMessage(TG.amina, privateChat(TG.amina), { id: 'long', duration: MAX_VOICE_SECONDS + 1, size: OGG.length }));
     expect(h.tg.lastTextTo(TG.amina.id)).toBe('🎙 That voice message is over 5 minutes. Send a shorter one.');
     await h.send(voiceMessage(TG.amina, privateChat(TG.amina), { id: 'big', duration: 60, size: MAX_VOICE_BYTES + 1 }));
-    expect(h.tg.lastTextTo(TG.amina.id)).toBe('🎙 That voice message is over 10 MB. Send a smaller one.');
+    expect(h.tg.lastTextTo(TG.amina.id)).toBe('🎙 That voice message is over 5 MB. Send a smaller one.');
     expect(h.tg.downloads).toEqual([]);
     // Telegram's own file size is checked at getFile too, still before the download.
     await h.send(voiceMessage(TG.amina, privateChat(TG.amina), { id: 'liar', duration: 60 }));
-    expect(h.tg.lastTextTo(TG.amina.id)).toBe('🎙 That voice message is over 10 MB. Send a smaller one.');
+    expect(h.tg.lastTextTo(TG.amina.id)).toBe('🎙 That voice message is over 5 MB. Send a smaller one.');
     expect(h.tg.downloads).toEqual([]);
     expect(stt.heard).toEqual([]);
     expect(h.model.requests).toHaveLength(0);
@@ -185,33 +207,43 @@ describe('voice messages', () => {
     expect(h.model.requests).toHaveLength(1);
   });
 
-  it('judges the length by the file size when the reported duration is short, zero or missing', async () => {
+  it('passes a normal five-minute voice note of about 1.2 MB', async () => {
     const stt = fakeTranscriber();
     const h = await harness(stt.transcribe);
-    const BIG = Buffer.alloc(MAX_VOICE_SECONDS * 2000 + 1, 1);
-    h.tg.addFile('short', BIG);
-    h.tg.addFile('zero', BIG);
-    h.tg.addFile('hidden', BIG);
-    const tooLong = '🎙 That voice message is over 5 minutes. Send a shorter one.';
-    await h.send(voiceMessage(TG.amina, privateChat(TG.amina), { id: 'short', duration: 3, size: BIG.length }));
-    expect(h.tg.lastTextTo(TG.amina.id)).toBe(tooLong);
-    await h.send(voiceMessage(TG.amina, privateChat(TG.amina), { id: 'zero', duration: 0, size: BIG.length }));
-    expect(h.tg.lastTextTo(TG.amina.id)).toBe(tooLong);
+    const NORMAL = Buffer.alloc(1_200_000, 1);
+    h.tg.addFile('normal', NORMAL);
+    h.model.script(text('Ok.'));
+    await h.send(voiceMessage(TG.amina, privateChat(TG.amina), { id: 'normal', duration: MAX_VOICE_SECONDS, size: NORMAL.length }));
+    expect(stt.heard).toHaveLength(1);
+    expect(await sttUsage(h)).toEqual([{ pool: 'exec', user: TG.amina.id, cost: sttCostMicroUsd(MAX_VOICE_SECONDS) }]);
+  });
+
+  it('refuses a file over the size cap by Telegram\'s size, by getFile and by the downloaded length', async () => {
+    const stt = fakeTranscriber();
+    const h = await harness(stt.transcribe);
+    const OVER = Buffer.alloc(MAX_VOICE_BYTES + 1, 1);
+    const tooBig = '🎙 That voice message is over 5 MB. Send a smaller one.';
+    h.tg.addFile('msg', OGG);
+    h.tg.addFile('info', OGG, MAX_VOICE_BYTES + 1);
+    h.tg.addFile('body', OVER, OGG.length);
+    await h.send(voiceMessage(TG.amina, privateChat(TG.amina), { id: 'msg', duration: 60, size: MAX_VOICE_BYTES + 1 }));
+    expect(h.tg.lastTextTo(TG.amina.id)).toBe(tooBig);
+    await h.send(voiceMessage(TG.amina, privateChat(TG.amina), { id: 'info', duration: 60 }));
+    expect(h.tg.lastTextTo(TG.amina.id)).toBe(tooBig);
     expect(h.tg.downloads).toEqual([]);
-    // No size from Telegram's message, and a duration of 0: the size from getFile or the download decides, before anything is transcribed.
-    await h.send(voiceMessage(TG.amina, privateChat(TG.amina), { id: 'hidden', duration: 0 }));
-    expect(h.tg.lastTextTo(TG.amina.id)).toBe(tooLong);
+    await h.send(voiceMessage(TG.amina, privateChat(TG.amina), { id: 'body', duration: 60 }));
+    expect(h.tg.lastTextTo(TG.amina.id)).toBe(tooBig);
+    expect(h.tg.downloads).toEqual(['files/body']);
     expect(stt.heard).toEqual([]);
     expect(await usage(h)).toEqual([]);
   });
 
-  it('reserves and records a recording of unreported length at its size bound', async () => {
+  it('reserves and records a recording of undeclared length at the five-minute reservation', async () => {
     const h = await harness(fakeTranscriber().transcribe);
-    const SIZED = Buffer.alloc(40_000, 1);
-    h.tg.addFile('nolen', SIZED);
+    h.tg.addFile('nolen', OGG);
     h.model.script(text('Ok.'));
-    await h.send(voiceMessage(TG.amina, privateChat(TG.amina), { id: 'nolen', duration: 0, size: SIZED.length }));
-    expect(await sttUsage(h)).toEqual([{ pool: 'exec', user: TG.amina.id, cost: sttCostMicroUsd(20) }]);
+    await h.send(voiceMessage(TG.amina, privateChat(TG.amina), { id: 'nolen', duration: 0 }));
+    expect(await sttUsage(h)).toEqual([{ pool: 'exec', user: TG.amina.id, cost: sttCostMicroUsd(MAX_VOICE_SECONDS) }]);
   });
 
   it('records the length the API reports when it reports one', async () => {
@@ -229,6 +261,26 @@ describe('voice messages', () => {
     expect(h.tg.lastTextTo(TG.amina.id)).toBe('⚠️ I could not listen to that voice message. Send it again, or type it.');
     expect(h.model.requests).toHaveLength(0);
     expect(await sttUsage(h)).toEqual([{ pool: 'exec', user: TG.amina.id, cost: sttCostMicroUsd(60) }]);
+  });
+
+  it('records the whole reservation when the connection fails after the upload started, and when Scribe answers 5xx', async () => {
+    const reset = await harness(elevenLabsTranscriber('k'.repeat(20), () => Promise.reject(new TypeError('fetch failed'))));
+    reset.tg.addFile('r', OGG);
+    await reset.send(voiceMessage(TG.amina, privateChat(TG.amina), { id: 'r', duration: 60 }));
+    expect(reset.tg.lastTextTo(TG.amina.id)).toBe('⚠️ I could not listen to that voice message. Send it again, or type it.');
+    expect(await sttUsage(reset)).toEqual([{ pool: 'exec', user: TG.amina.id, cost: sttCostMicroUsd(60) }]);
+
+    const down = await harness(elevenLabsTranscriber('k'.repeat(20), () => Promise.resolve(new Response('{}', { status: 502 }))));
+    down.tg.addFile('d', OGG);
+    await down.send(voiceMessage(TG.amina, privateChat(TG.amina), { id: 'd', duration: 45 }));
+    expect(await sttUsage(down)).toEqual([{ pool: 'exec', user: TG.amina.id, cost: sttCostMicroUsd(45) }]);
+  });
+
+  it('records nothing when Scribe rejects the request with a 4xx', async () => {
+    const h = await harness(elevenLabsTranscriber('k'.repeat(20), () => Promise.resolve(new Response('{}', { status: 422 }))));
+    h.tg.addFile('x', OGG);
+    await h.send(voiceMessage(TG.amina, privateChat(TG.amina), { id: 'x', duration: 60 }));
+    expect(await sttUsage(h)).toEqual([]);
   });
 
   it('claims the member request slot before the download, so a refused turn never pays for a transcription', async () => {

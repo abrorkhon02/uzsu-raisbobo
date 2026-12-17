@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { elevenLabsTranscriber, sttCostMicroUsd, STT_MODEL, SttIndeterminate, voiceSecondsBound, type HttpFetch } from '../../src/model/transcribe';
+import { elevenLabsTranscriber, sttCostMicroUsd, STT_MODEL, SttError, SttIndeterminate, voiceReservationSeconds, type HttpFetch } from '../../src/model/transcribe';
 
 const audio = { bytes: new Uint8Array([1, 2, 3]), filename: 'voice.ogg', mimeType: 'audio/ogg' };
 
@@ -26,9 +26,11 @@ describe('elevenLabsTranscriber', () => {
     expect([...new Uint8Array(await file.arrayBuffer())]).toEqual([1, 2, 3]);
   });
 
-  it('makes one attempt only: a server error fails at once without a second call', async () => {
+  it('makes one attempt only: a server error is indeterminate and is not retried', async () => {
     const down = vi.fn<HttpFetch>(() => Promise.resolve(json({}, 503)));
-    await expect(elevenLabsTranscriber('k'.repeat(20), down)(audio)).rejects.toThrow('status 503');
+    const error = (await elevenLabsTranscriber('k'.repeat(20), down)(audio).catch((e: unknown) => e)) as Error;
+    expect(error).toBeInstanceOf(SttIndeterminate);
+    expect(error.message).toBe('speech-to-text failed with status 503');
     expect(down).toHaveBeenCalledTimes(1);
   });
 
@@ -37,10 +39,19 @@ describe('elevenLabsTranscriber', () => {
     expect(await elevenLabsTranscriber('k'.repeat(20), http)(audio)).toEqual({ text: 'hi', seconds: 12.5 });
   });
 
-  it('calls a timeout after the upload indeterminate and does not retry it', async () => {
-    const http = vi.fn<HttpFetch>(() => Promise.reject(new DOMException('The operation timed out', 'TimeoutError')));
-    const error = await elevenLabsTranscriber('k'.repeat(20), http)(audio).catch((e: unknown) => e);
+  it('calls a real signal timeout indeterminate: the request is aborted by its signal and made once', async () => {
+    let signal: AbortSignal | undefined;
+    const http = vi.fn<HttpFetch>(
+      (_url, init) =>
+        new Promise<Response>((_resolve, reject) => {
+          signal = init.signal as AbortSignal;
+          signal.addEventListener('abort', () => reject(signal!.reason as Error));
+        }),
+    );
+    const error = await elevenLabsTranscriber('k'.repeat(20), http, 20)(audio).catch((e: unknown) => e);
     expect(error).toBeInstanceOf(SttIndeterminate);
+    expect(signal?.aborted).toBe(true);
+    expect((signal?.reason as Error).name).toBe('TimeoutError');
     expect(http).toHaveBeenCalledTimes(1);
   });
 
@@ -51,16 +62,19 @@ describe('elevenLabsTranscriber', () => {
     expect(http).toHaveBeenCalledTimes(1);
   });
 
-  it('lets a network failure before any answer through as a plain failure', async () => {
+  it('calls a connection failure after the upload started indeterminate', async () => {
     const http = vi.fn<HttpFetch>(() => Promise.reject(new TypeError('fetch failed')));
     const error = await elevenLabsTranscriber('k'.repeat(20), http)(audio).catch((e: unknown) => e);
-    expect(error).not.toBeInstanceOf(SttIndeterminate);
+    expect(error).toBeInstanceOf(SttIndeterminate);
+    expect(http).toHaveBeenCalledTimes(1);
   });
 
   it('does not retry a client error, and the error carries the status only', async () => {
     const http = vi.fn<HttpFetch>(() => Promise.resolve(json({ detail: 'secret detail' }, 401)));
     const error = (await elevenLabsTranscriber('k'.repeat(20), http)(audio).catch((e: unknown) => e)) as Error;
     expect(http).toHaveBeenCalledTimes(1);
+    expect(error).toBeInstanceOf(SttError);
+    expect(error).not.toBeInstanceOf(SttIndeterminate);
     expect(error.message).toBe('speech-to-text failed with status 401');
   });
 
@@ -78,13 +92,12 @@ describe('sttCostMicroUsd', () => {
   });
 });
 
-describe('voiceSecondsBound', () => {
-  it('takes the larger of the reported duration and what the size allows', () => {
-    expect(voiceSecondsBound(10, 1000)).toBe(10);
-    expect(voiceSecondsBound(3, 600_000)).toBe(300);
-    expect(voiceSecondsBound(0, 40_000)).toBe(20);
-    expect(voiceSecondsBound(undefined, 40_001)).toBe(21);
-    expect(voiceSecondsBound(0, undefined)).toBe(0);
-    expect(voiceSecondsBound(Number.NaN, 4000)).toBe(2);
+describe('voiceReservationSeconds', () => {
+  it('reserves the declared duration, and the longest length when none is declared', () => {
+    expect(voiceReservationSeconds(10)).toBe(10);
+    expect(voiceReservationSeconds(9.2)).toBe(10);
+    expect(voiceReservationSeconds(0)).toBe(300);
+    expect(voiceReservationSeconds(undefined)).toBe(300);
+    expect(voiceReservationSeconds(Number.NaN)).toBe(300);
   });
 });

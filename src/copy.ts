@@ -81,7 +81,7 @@ export const lines = {
     '🎙 That voice message is over 5 minutes. Send a shorter one.',
   ],
   voiceTooBig: [
-    '🎙 That voice message is over 10 MB. Send a smaller one.',
+    '🎙 That voice message is over 5 MB. Send a smaller one.',
   ],
   voiceCapped: [
     "🎙 That's your 10 voice messages for today. Type it, or send more tomorrow.",

@@ -3,7 +3,7 @@ import type { Message } from 'grammy/types';
 import { line } from '../copy';
 import { MAX_MESSAGE_CHARS } from '../assistant';
 import { logError, type Logger } from '../logger';
-import { MAX_VOICE_BYTES, MAX_VOICE_SECONDS, STT_MODEL, SttIndeterminate, sttCostMicroUsd, voiceSecondsBound, type Transcriber } from '../model/transcribe';
+import { MAX_VOICE_BYTES, MAX_VOICE_SECONDS, STT_MODEL, SttIndeterminate, sttCostMicroUsd, voiceReservationSeconds, type Transcriber } from '../model/transcribe';
 import type { SpendLedger } from '../model/spend';
 import type { MemberRequestOutcome, SpendPool } from '../store/types';
 import { truncate, type Pick as PickLine } from '../text';
@@ -22,6 +22,8 @@ export interface VoiceCandidate {
   mimeType: string;
   /** The recording is in the message this one replies to, not in the message itself. */
   replied?: true;
+  /** The replied-to message is a forward: the recording is another person's whatever `from` says. */
+  forwarded?: true;
   /** For a replied-to recording: who sent it, as Telegram names them. */
   sender?: { id: number; name: string };
 }
@@ -59,8 +61,10 @@ export function requestVoice(message: Message, ownFile: boolean): VoiceCandidate
   if (ownFile || message.reply_to_message === undefined) return null;
   const replied = voiceOf(message.reply_to_message);
   if (replied === null) return null;
-  const from = message.reply_to_message.from;
-  return { ...replied, replied: true, ...(from === undefined ? {} : { sender: { id: from.id, name: from.first_name } }) };
+  const reply = message.reply_to_message as Message & { forward_from?: unknown };
+  const forwarded = reply.forward_origin !== undefined || reply.forward_from !== undefined;
+  const from = reply.from;
+  return { ...replied, replied: true, ...(forwarded ? { forwarded: true as const } : {}), ...(from === undefined ? {} : { sender: { id: from.id, name: from.first_name } }) };
 }
 
 /** The daily voice and request caps of a member; absent for an exec. */
@@ -93,8 +97,8 @@ export type Heard = { transcript: string } | { line: string } | { overCap: true 
 /**
  * Checks the limits, claims the member's request slot, downloads the
  * recording, has it transcribed and records the cost. Everything that can be
- * refused is refused before the download. The length judged is a bound that
- * does not trust the sender-reported duration alone. `overCap` means the
+ * refused is refused before the download. The size cap is hard; the length is
+ * Telegram's declared duration, reserved as declared (300 seconds when none). `overCap` means the
  * request slot was refused: the turn goes on to its answer, which sends the
  * cap line (or nothing) without a model call. Logs carry the event, seconds
  * and bytes only, never audio or text.
@@ -110,7 +114,7 @@ export async function hearVoice(
     logger.info({ event: 'voice_refused', reason, ...extra }, 'voice refused');
     return { line: line(reason === 'duration' ? 'voiceTooLong' : reason === 'size' ? 'voiceTooBig' : 'voiceCapped', pick) };
   };
-  let seconds = voiceSecondsBound(candidate.duration, candidate.size);
+  const seconds = voiceReservationSeconds(candidate.duration);
   if (candidate.size !== undefined && candidate.size > MAX_VOICE_BYTES) return refused('size', { bytes: candidate.size });
   if (seconds > MAX_VOICE_SECONDS) return refused('duration', { seconds });
   if (who.gate !== undefined && (await peekCapped(who.gate, logger))) return refused('cap', { seconds });
@@ -130,8 +134,6 @@ export async function hearVoice(
   try {
     const info = await deps.api.getFile(candidate.fileId);
     if (info.file_size !== undefined && info.file_size > MAX_VOICE_BYTES) return refused('size', { bytes: info.file_size });
-    seconds = Math.max(seconds, voiceSecondsBound(0, info.file_size));
-    if (seconds > MAX_VOICE_SECONDS) return refused('duration', { seconds });
     if (info.file_path === undefined) throw new Error('getFile returned no path');
     bytes = await deps.fetchFile(info.file_path, MAX_VOICE_BYTES);
   } catch (error) {
@@ -141,8 +143,6 @@ export async function hearVoice(
   }
   if (bytes.byteLength > MAX_VOICE_BYTES) return refused('size', { bytes: bytes.byteLength });
   if (bytes.byteLength === 0) return { line: line('voiceFailed', pick) };
-  seconds = Math.max(seconds, voiceSecondsBound(0, bytes.byteLength));
-  if (seconds > MAX_VOICE_SECONDS) return refused('duration', { seconds });
 
   if (who.gate !== undefined) {
     let taken: boolean;

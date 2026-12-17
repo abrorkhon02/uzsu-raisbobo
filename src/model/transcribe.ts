@@ -9,29 +9,21 @@ const STT_MICRO_USD_PER_HOUR = 200_000;
 /** How long one request to the API may take. */
 const STT_TIMEOUT_MS = 60_000;
 
-/** Longest voice message handled, in seconds; judged by `voiceSecondsBound`, not by Telegram's `duration` alone. */
+/** Longest voice message handled, in seconds, as Telegram declares it. */
 export const MAX_VOICE_SECONDS = 300;
 
 /**
- * Fewest bytes a second of any accepted recording takes (Opus voice runs far
- * above it). A file's size over this rate bounds its length even when the
- * sender-reported duration is short, zero or missing.
+ * The length to reserve for a recording, in whole seconds: Telegram's declared
+ * duration, or the longest accepted length when it declares none. The caller
+ * refuses a declared duration over `MAX_VOICE_SECONDS` first.
  */
-export const MIN_VOICE_BYTES_PER_SECOND = 2000;
-
-/**
- * The length of a recording to reserve and admit on, in whole seconds: the
- * larger of the sender-reported duration and what the file's size allows at
- * `MIN_VOICE_BYTES_PER_SECOND`. A missing or zero duration leaves the size bound.
- */
-export function voiceSecondsBound(duration: number | undefined, bytes: number | undefined): number {
-  const reported = duration !== undefined && Number.isFinite(duration) ? Math.max(0, Math.ceil(duration)) : 0;
-  const sized = bytes === undefined ? 0 : Math.max(0, Math.ceil(bytes / MIN_VOICE_BYTES_PER_SECOND));
-  return Math.max(reported, sized);
+export function voiceReservationSeconds(duration: number | undefined): number {
+  const declared = duration !== undefined && Number.isFinite(duration) ? Math.ceil(duration) : 0;
+  return declared > 0 ? declared : MAX_VOICE_SECONDS;
 }
 
-/** Largest voice file handled, in bytes. */
-export const MAX_VOICE_BYTES = 10 * 1024 * 1024;
+/** Largest voice file handled, in bytes; a 5-minute voice note is about 1.2 MB. */
+export const MAX_VOICE_BYTES = 5 * 1024 * 1024;
 
 /** Voice messages one member may send a day. */
 export const MEMBER_VOICE_PER_DAY = 10;
@@ -66,12 +58,13 @@ export type Transcriber = (audio: Audio) => Promise<Transcript>;
 export type HttpFetch = (url: string, init: RequestInit) => Promise<Response>;
 
 /**
- * The call may have been billed though it gave no usable result: the request
- * timed out after the upload, or a 2xx answer could not be read.
+ * The call may have been billed though it gave no usable result: once the
+ * upload started, any failure that is not a definite 4xx rejection (a timeout,
+ * a connection failure, a 5xx, a 2xx answer that could not be read).
  */
 export class SttIndeterminate extends Error {}
 
-/** A non-ok answer of the speech-to-text API. */
+/** A definite 4xx rejection by the speech-to-text API: nothing was billed. */
 export class SttError extends Error {
   constructor(readonly status: number) {
     super(`speech-to-text failed with status ${status}`);
@@ -81,9 +74,10 @@ export class SttError extends Error {
 /**
  * The transcription of a recording by ElevenLabs Scribe. The language is
  * detected by the API. One attempt only, so one reservation never pays for two
- * calls. Errors name the status only, never a body.
+ * calls. Errors name the status only, never a body. A 4xx is a `SttError`;
+ * every other failure after the request started is `SttIndeterminate`.
  */
-export function elevenLabsTranscriber(apiKey: string, http: HttpFetch = (url, init) => fetch(url, init)): Transcriber {
+export function elevenLabsTranscriber(apiKey: string, http: HttpFetch = (url, init) => fetch(url, init), timeoutMs: number = STT_TIMEOUT_MS): Transcriber {
   return async (audio) => {
     const form = new FormData();
     form.append('model_id', STT_MODEL);
@@ -94,14 +88,17 @@ export function elevenLabsTranscriber(apiKey: string, http: HttpFetch = (url, in
         method: 'POST',
         headers: { 'xi-api-key': apiKey },
         body: form,
-        signal: AbortSignal.timeout(STT_TIMEOUT_MS),
+        signal: AbortSignal.timeout(timeoutMs),
         redirect: 'error',
       });
     } catch (error) {
       if (error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError')) throw new SttIndeterminate('speech-to-text timed out');
-      throw error;
+      throw new SttIndeterminate('speech-to-text request failed after the upload started');
     }
-    if (!response.ok) throw new SttError(response.status);
+    if (!response.ok) {
+      if (response.status >= 400 && response.status < 500) throw new SttError(response.status);
+      throw new SttIndeterminate(`speech-to-text failed with status ${response.status}`);
+    }
     let body: { text?: unknown; audio_duration_secs?: unknown };
     try {
       body = (await response.json()) as typeof body;
