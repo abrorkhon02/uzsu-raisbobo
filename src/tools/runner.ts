@@ -861,20 +861,13 @@ export class ToolRunner {
       const options = listed.map((option, index) => ({ n: index + 1, ...label(option), votes: totals[index] ?? 0 }));
       return ok({ notice: RECALL_NOTICE_POLL, ...base, options, voters: poll.totals?.voters ?? 0 });
     }
-    // A vote sits under an option only when that is certain: by persistent id against a snapshot that has ids, or by
-    // position when the snapshot is still the option list the poll was created with (nothing added, removed or moved).
-    const unchanged = snapshot !== null && snapshot.length === poll.options.length && snapshot.every((option, index) => option.text === poll.options[index]);
-    const hasIds = snapshot !== null && snapshot.every((option) => option.persistentId !== undefined);
-    const positions = (answer: { optionIds: number[]; optionPersistentIds: string[] }): number[] => {
-      if (hasIds && answer.optionPersistentIds.length > 0) {
-        return answer.optionPersistentIds.map((id) => snapshot.findIndex((option) => option.persistentId === id)).filter((index) => index >= 0);
-      }
-      return unchanged ? answer.optionIds.filter((id) => id < listed.length) : [];
-    };
-    const mapped = (await store.pollAnswers(poll.id)).map((answer) => ({ answer, choices: positions(answer) })).filter((entry) => entry.choices.length > 0);
-    // Telegram's counts are the totals; the votes seen here are their floor when an update is still to come.
-    const counted = listed.map((_, index) => mapped.filter((entry) => entry.choices.includes(index)).length);
-    const options = listed.map((option, index) => ({ n: index + 1, ...label(option), votes: Math.max(totals[index] ?? 0, counted[index] ?? 0) }));
+    // A vote sits under an option only by persistent id, matched against the latest snapshot; a vote without ids, or
+    // whose ids match no surviving option, is placed nowhere. Telegram's counts are the totals.
+    const placedChoices = (answer: { optionPersistentIds: string[] }): number[] =>
+      snapshot === null ? [] : answer.optionPersistentIds.map((id) => snapshot.findIndex((option) => option.persistentId === id)).filter((index) => index >= 0);
+    const mapped = (await store.pollAnswers(poll.id)).map((answer) => ({ answer, choices: placedChoices(answer) })).filter((entry) => entry.choices.length > 0);
+    const options = listed.map((option, index) => ({ n: index + 1, ...label(option), votes: totals[index] ?? 0 }));
+    const voters = poll.totals?.voters ?? 0;
     const shownAnswers = mapped.slice(0, MAX_POLL_VOTES);
     const registered = await store.registerNamesByTelegramId(shownAnswers.map((entry) => entry.answer.telegramUserId));
     const votes = shownAnswers.map((entry) => ({
@@ -885,7 +878,8 @@ export class ToolRunner {
       notice: RECALL_NOTICE_POLL,
       ...base,
       options,
-      voters: Math.max(poll.totals?.voters ?? 0, mapped.length),
+      voters,
+      unattributed: Math.max(0, voters - mapped.length),
       shown: votes.length,
       truncated: mapped.length > votes.length,
       votes,

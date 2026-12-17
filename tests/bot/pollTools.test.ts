@@ -186,8 +186,8 @@ describe('poll_results', () => {
     const messageId = h.tg.callsOf('sendPoll')[0]!.messageId!;
     const pollId = h.tg.pollIdOf(GROUP_ID, messageId);
     if (!anonymous) {
-      await h.send(pollAnswer(TG.bek, pollId, [1]));
-      await h.send(pollAnswer(TG.member, pollId, [0]));
+      await h.send(pollAnswer(TG.bek, pollId, [1], ['id-Sushi']));
+      await h.send(pollAnswer(TG.member, pollId, [0], ['id-Pizza']));
     }
     await h.send(pollUpdate(pollId, { texts: ['Pizza', 'Sushi'], counts: [1, 1], anonymous }));
     return pollId;
@@ -210,7 +210,7 @@ describe('poll_results', () => {
   it('shows a member-added option with its label, count and who added it', async () => {
     const h = await createHarness();
     const pollId = await votedPoll(h, false);
-    await h.send(pollAnswer(TG.amina, pollId, [2]));
+    await h.send(pollAnswer(TG.amina, pollId, [2], ['id-Tacos']));
     await h.send(pollUpdate(pollId, { texts: ['Pizza', 'Sushi', 'Tacos'], counts: [1, 1, 1], addedBy: { 2: 'Dilnoza' } }));
 
     const result = parsed(await ask(h, 'poll_results', {}));
@@ -258,8 +258,42 @@ describe('poll_results', () => {
 
     const result = parsed(await ask(h, 'poll_results', {}));
 
-    expect(result.options).toEqual([{ n: 1, text: 'Pizza', votes: 0 }, { n: 2, text: 'Sushi', votes: 1 }]);
+    expect(result.options).toEqual([{ n: 1, text: 'Pizza', votes: 0 }, { n: 2, text: 'Sushi', votes: 0 }]);
     expect(result.votes).toEqual([{ voter: TG.bek.first_name, choices: [2] }]);
+  });
+
+  it('does not give a replacement option with another persistent id the vote of the option it replaced', async () => {
+    const h = await createHarness();
+    const pollId = await votedPoll(h, false);
+    await h.send(pollAnswer(TG.bek, pollId, [0], ['id-Pizza']));
+    await h.send(pollUpdate(pollId, { texts: ['Burgers', 'Sushi'], counts: [0, 0] }));
+
+    const result = parsed(await ask(h, 'poll_results', {}));
+
+    expect(result).toMatchObject({ voters: 0, unattributed: 0, shown: 0, votes: [], options: [{ n: 1, text: 'Burgers', votes: 0 }, { n: 2, text: 'Sushi', votes: 0 }] });
+  });
+
+  it('reports totals 0 and voters 0 when a newer snapshot has no votes, whatever answers are stored', async () => {
+    const h = await createHarness();
+    const pollId = await votedPoll(h, false);
+    await h.send(pollAnswer(TG.bek, pollId, [1], ['id-Sushi']));
+    await h.send(pollUpdate(pollId, { texts: ['Pizza', 'Sushi'], counts: [0, 0] }));
+
+    const result = parsed(await ask(h, 'poll_results', {}));
+
+    expect(result).toMatchObject({ voters: 0, options: [{ n: 1, votes: 0 }, { n: 2, votes: 0 }] });
+  });
+
+  it('never places a vote stored without persistent ids, and counts it as unattributed', async () => {
+    const h = await createHarness();
+    await postPoll(h);
+    const pollId = h.tg.pollIdOf(GROUP_ID, h.tg.callsOf('sendPoll')[0]!.messageId!);
+    await h.send(pollAnswer(TG.bek, pollId, [0]));
+    await h.send(pollUpdate(pollId, { texts: ['Pizza', 'Sushi'], counts: [1, 0] }));
+
+    const result = parsed(await ask(h, 'poll_results', {}));
+
+    expect(result).toMatchObject({ voters: 1, unattributed: 1, shown: 0, votes: [], options: [{ n: 1, votes: 1 }, { n: 2, votes: 0 }] });
   });
 
   it('counts one voter and lists no empty-choice voter when another voted for a deleted option', async () => {
@@ -282,7 +316,7 @@ describe('poll_results', () => {
 
     const result = parsed(await ask(h, 'poll_results', {}));
 
-    expect(result).toMatchObject({ voters: 0, shown: 0, votes: [], options: [{ n: 1, text: 'Sushi', votes: 0 }] });
+    expect(result).toMatchObject({ voters: 0, unattributed: 0, shown: 0, votes: [], options: [{ n: 1, text: 'Sushi', votes: 0 }] });
   });
 
   it('lists only the options Telegram still reports, with their own counts', async () => {
@@ -374,10 +408,10 @@ describe('the member tool list', () => {
 });
 
 describe('poll tool hardening', () => {
-  it('lists at most 50 votes, derives counts from the votes when Telegram has none, and shows option numbers', async () => {
+  it('lists at most 50 votes, takes totals from Telegram, reports the unlisted ones as truncated, and shows option numbers', async () => {
     const h = await createHarness();
-    const stored = await h.rawStore.savePoll({ telegramPollId: 'big', chatId: GROUP_ID, threadId: null, messageId: 70, question: 'Big?', options: ['A', 'B'], anonymous: false, multiple: false, createdBy: TG.amina.id, createdAt: new Date('2026-11-08T12:00:00.000Z'), totals: { counts: [0, 0], voters: 0, options: [{ text: 'A', addedBy: null }, { text: 'B', addedBy: null }] } });
-    for (let i = 0; i < 60; i += 1) await h.rawStore.recordPollAnswer({ pollId: stored.id, telegramUserId: 9000 + i, optionIds: [i % 2], optionPersistentIds: [], voterName: `Voter ${i}`, answeredAt: new Date(2026, 10, 8, 12, 0, i) });
+    const stored = await h.rawStore.savePoll({ telegramPollId: 'big', chatId: GROUP_ID, threadId: null, messageId: 70, question: 'Big?', options: ['A', 'B'], anonymous: false, multiple: false, createdBy: TG.amina.id, createdAt: new Date('2026-11-08T12:00:00.000Z'), totals: { counts: [30, 30], voters: 60, options: [{ persistentId: 'id-A', text: 'A', addedBy: null }, { persistentId: 'id-B', text: 'B', addedBy: null }] } });
+    for (let i = 0; i < 60; i += 1) await h.rawStore.recordPollAnswer({ pollId: stored.id, telegramUserId: 9000 + i, optionIds: [i % 2], optionPersistentIds: [i % 2 === 0 ? 'id-A' : 'id-B'], voterName: `Voter ${i}`, answeredAt: new Date(2026, 10, 8, 12, 0, i) });
 
     const result = parsed(await ask(h, 'poll_results', {}));
 
