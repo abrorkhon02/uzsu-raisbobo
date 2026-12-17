@@ -3,8 +3,9 @@ import { describe, expect, it } from 'vitest';
 import { Access } from '../../src/access';
 import type { AccessRegister } from '../../src/accessRegister';
 import { createLogger } from '../../src/logger';
-import { CARD_PREFIX, ChatMemory, DEEP_MAX_CHARS, RECENT_MESSAGES, transcript, WINDOW_DAYS, WINDOW_MAX_CHARS, type WindowKey } from '../../src/memory/chatMemory';
+import { CARD_PREFIX, ChatMemory, DEEP_MAX_CHARS, OLDER_MESSAGES, RECENT_MAX_CHARS, RECENT_MESSAGES, transcript, WINDOW_DAYS, WINDOW_MAX_CHARS, type WindowKey } from '../../src/memory/chatMemory';
 import { People } from '../../src/people';
+import { MEMORY_TOOLS } from '../../src/tools/definitions';
 import type { Store } from '../../src/store/types';
 import { MemoryStore } from '../helpers/memoryStore';
 
@@ -187,53 +188,69 @@ describe('the shared short-term window', () => {
     );
   });
 
-  it('keeps a message from 13 days ago and leaves out one from 15 days ago', async () => {
+  it('keeps a message from 29 days ago and leaves out one from 31 days ago', async () => {
     const { store, memory } = setup();
-    await say(store, { agoMinutes: (WINDOW_DAYS + 1) * 24 * 60, text: 'fifteen days old' });
-    await say(store, { agoMinutes: (WINDOW_DAYS - 1) * 24 * 60, text: 'thirteen days old' });
+    await say(store, { agoMinutes: (WINDOW_DAYS + 1) * 24 * 60, text: 'thirty-one days old' });
+    await say(store, { agoMinutes: (WINDOW_DAYS - 1) * 24 * 60, text: 'twenty-nine days old' });
 
-    expect(texts((await memory.context(key())).recent)).toEqual(['thirteen days old']);
+    expect(texts((await memory.context(key())).recent)).toEqual(['twenty-nine days old']);
   });
 
-  it('puts the window boundary at exactly 14 days', async () => {
+  it('puts the window boundary at exactly 30 days', async () => {
     const { store, memory } = setup();
     await say(store, { agoMinutes: WINDOW_DAYS * 24 * 60 + 1, text: 'one minute too old' });
     await say(store, { agoMinutes: WINDOW_DAYS * 24 * 60 - 1, text: 'one minute inside' });
 
-    expect(WINDOW_DAYS).toBe(14);
     expect(texts((await memory.context(key())).recent)).toEqual(['one minute inside']);
   });
 
-  it('hands the newest 30 messages as recent and the rest as older, each oldest first', async () => {
+  it('hands the newest 100 messages as recent and the 100 before them as older, each oldest first, and nothing further back', async () => {
     const { store, memory } = setup();
-    for (let i = 1; i <= 35; i += 1) await say(store, { agoMinutes: 1000 - i * 10, text: `m${i}` });
+    for (let i = 1; i <= 210; i += 1) await say(store, { agoMinutes: 3000 - i * 10, text: `m${i}` });
 
     const { recent, older } = await memory.context(key());
 
-    expect(RECENT_MESSAGES).toBe(30);
-    expect(texts(recent)).toEqual(Array.from({ length: 30 }, (_, index) => `m${index + 6}`));
-    expect(texts(older)).toEqual(['m1', 'm2', 'm3', 'm4', 'm5']);
+    expect(RECENT_MESSAGES).toBe(100);
+    expect(OLDER_MESSAGES).toBe(100);
+    expect(texts(recent)).toEqual(Array.from({ length: 100 }, (_, index) => `m${index + 111}`));
+    expect(texts(older)).toEqual(Array.from({ length: 100 }, (_, index) => `m${index + 11}`));
+    expect([...texts(recent), ...texts(older)]).not.toContain('m10');
+    expect([...texts(recent), ...texts(older)]).not.toContain('m1');
   });
 
-  it('has no older part at 30 messages or fewer', async () => {
+  it('keeps the newest of the recent messages within RECENT_MAX_CHARS when they are long', async () => {
     const { store, memory } = setup();
-    for (let i = 1; i <= 30; i += 1) await say(store, { agoMinutes: 1000 - i * 10, text: `m${i}` });
+    const big = 'y'.repeat(10_000);
+    for (let i = 1; i <= 9; i += 1) await say(store, { agoMinutes: 1000 - i * 10, text: `${i}${big}` });
 
+    const { recent } = await memory.context(key());
+
+    expect(RECENT_MAX_CHARS).toBe(60_000);
+    expect(recent.map((line) => line.text[0])).toEqual(['5', '6', '7', '8', '9']);
+    expect(transcript(recent).length).toBeLessThanOrEqual(RECENT_MAX_CHARS);
+  });
+
+  it('has an older part of one message at 101 messages and none at 100 or fewer', async () => {
+    const { store, memory } = setup();
+    for (let i = 1; i <= 100; i += 1) await say(store, { agoMinutes: 3000 - i * 10, text: `m${i}` });
+    expect((await memory.context(key())).older).toEqual([]);
+
+    await say(store, { agoMinutes: 3000 - 101 * 10, text: 'm101' });
     const { recent, older } = await memory.context(key());
 
-    expect(recent).toHaveLength(30);
-    expect(older).toEqual([]);
+    expect(recent).toHaveLength(100);
+    expect(texts(older)).toEqual(['m1']);
   });
 
   it('drops the oldest of the older part first when its characters pass the cap', async () => {
     const { store, memory } = setup();
     const big = 'x'.repeat(30_000);
     for (let i = 0; i < 5; i += 1) await say(store, { agoMinutes: 6000 - i * 10, text: `${i}${big}` });
-    for (let i = 0; i < 30; i += 1) await say(store, { agoMinutes: 500 - i, text: `recent ${i}` });
+    for (let i = 0; i < 100; i += 1) await say(store, { agoMinutes: 500 - i, text: `recent ${i}` });
 
     const { recent, older } = await memory.context(key());
 
-    expect(recent).toHaveLength(30);
+    expect(recent).toHaveLength(100);
     expect(older.map((line) => line.text[0])).toEqual(['2', '3', '4']);
     expect(transcript(older).length).toBeLessThanOrEqual(WINDOW_MAX_CHARS);
   });
@@ -349,7 +366,7 @@ describe('who may read the shared window', () => {
   it('never hands the exec-tier bot rows to a member through history, recent or deep', async () => {
     const { store, memory } = setup();
     await exchange(store, { chatId: MEMBERS, askerId: AMINA, tier: 'exec', agoMinutes: 40, question: 'exec question', answers: [{ text: 'exec answer secret' }] });
-    await exchange(store, { chatId: MEMBERS, askerId: AMINA, tier: 'exec', agoMinutes: 20 * 24 * 60, question: 'old exec question', answers: [{ text: 'old exec answer secret' }] });
+    await exchange(store, { chatId: MEMBERS, askerId: AMINA, tier: 'exec', agoMinutes: 40 * 24 * 60, question: 'old exec question', answers: [{ text: 'old exec answer secret' }] });
     const member = key({ chatId: MEMBERS, askerId: MEMBER, tier: 'member' });
 
     expect(texts(await memory.history(member, 'recent', 'secret'))).toEqual(['exec question']);
@@ -383,15 +400,25 @@ describe('who may read the shared window', () => {
 });
 
 describe('the history reads of ask_chat_history', () => {
-  it('reads the last 14 days for recent and the whole kept memory of 90 days for deep, oldest first', async () => {
+  it('reads the last 30 days for recent and the whole kept memory of 180 days for deep, oldest first', async () => {
     const { store, memory } = setup();
     await say(store, { agoMinutes: 60 * 24 * 60, text: 'sixty days ago' });
     await say(store, { agoMinutes: 20 * 24 * 60, text: 'twenty days ago' });
     await say(store, { agoMinutes: 24 * 60, text: 'yesterday' });
     await say(store, { agoMinutes: 100 * 24 * 60, text: 'a hundred days ago' });
+    await say(store, { agoMinutes: 200 * 24 * 60, text: 'two hundred days ago' });
 
-    expect(texts(await memory.history(key(), 'recent', 'anything'))).toEqual(['yesterday']);
-    expect(texts(await memory.history(key(), 'deep', 'anything'))).toEqual(['sixty days ago', 'twenty days ago', 'yesterday']);
+    expect(texts(await memory.history(key(), 'recent', 'anything'))).toEqual(['twenty days ago', 'yesterday']);
+    expect(texts(await memory.history(key(), 'deep', 'anything'))).toEqual(['a hundred days ago', 'sixty days ago', 'twenty days ago', 'yesterday']);
+  });
+
+  it('reads every message of the 30-day window for recent, beyond the 200 of the answer context', async () => {
+    const { store, memory } = setup();
+    for (let i = 1; i <= 250; i += 1) await say(store, { agoMinutes: 3000 - i * 10, text: `m${i}` });
+
+    const lines = await memory.history(key(), 'recent', 'anything');
+
+    expect(texts(lines)).toEqual(Array.from({ length: 250 }, (_, index) => `m${index + 1}`));
   });
 
   it('keeps a deep read within DEEP_MAX_CHARS and picks the messages a recall of the question finds first', async () => {
@@ -405,5 +432,18 @@ describe('the history reads of ask_chat_history', () => {
     expect(transcript(lines).length).toBeLessThanOrEqual(DEEP_MAX_CHARS);
     expect(texts(lines)).toContain('the vendor email is dilshod@example.org');
     expect(lines.length).toBeLessThan(11);
+  });
+});
+
+describe('the day counts the models are told', () => {
+  it('names 180 days of kept memory and a 30-day window in the memory tool descriptions', () => {
+    const search = MEMORY_TOOLS.find((tool) => tool.name === 'search_chat_memory')!;
+    const history = MEMORY_TOOLS.find((tool) => tool.name === 'ask_chat_history')!;
+    const properties = (tool: typeof search): Record<string, { description?: string }> => (tool.input_schema as { properties: Record<string, { description?: string }> }).properties;
+
+    expect(search.description).toContain('at most 180 days back');
+    expect(properties(search).from!.description).toBe('YYYY-MM-DD: earliest day to search. Leave out for 180 days back.');
+    expect(history.description).toContain('range "recent" reads the last 30 days, "deep" everything kept for 180 days.');
+    expect(properties(history).range!.description).toBe('recent (default): the last 30 days. deep: the last 180 days.');
   });
 });

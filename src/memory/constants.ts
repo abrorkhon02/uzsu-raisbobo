@@ -1,0 +1,21 @@
+// The sizes of the chat memory: how long messages are kept, how far the
+// short-term window reaches and how much of it each answer is given. Plain
+// numbers only, so prompts, tool definitions and the guide can state them
+// without importing the memory itself.
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** How long a chat message is kept and can be recalled. */
+export const MEMORY_DAYS = 180;
+export const MEMORY_MS = MEMORY_DAYS * DAY_MS;
+/** How far back the short-term window reaches. */
+export const WINDOW_DAYS = 30;
+export const WINDOW_MS = WINDOW_DAYS * DAY_MS;
+/** The newest messages of the window, handed to the answering model word for word. */
+export const RECENT_MESSAGES = 100;
+/** The messages right before the newest RECENT_MESSAGES: condensed by the brief model, never sent word for word. */
+export const OLDER_MESSAGES = 100;
+/** The most characters of the newest messages sent word for word: about 15k tokens at 4 characters a token. */
+export const RECENT_MAX_CHARS = 60_000;
+/** The most characters of the older part of the window (beyond RECENT_MESSAGES): about 25k tokens at 4 characters a token. */
+export const WINDOW_MAX_CHARS = 100_000;

@@ -157,7 +157,7 @@ is an ordinary question, a member's too.
 ## Conversation
 
 - Context is the shared chat context of the discussion memory (next section):
-  every participant's messages in the same chat and topic over the last 14
+  every participant's messages in the same chat and topic over the last 30
   days, read from the stored messages, so a restart keeps it. Logs never carry
   message text.
 - Per-user rate limit: 30 model requests per rolling hour, for both tiers
@@ -259,7 +259,7 @@ and `chat_messages` and `saved_facts` in the database.
 
 **What is not stored.** Chats listed in `memory.exclude` of `config/access.json`
 (group or private, by chat id), chats the bot does not serve, the canned replies
-to `/start`, `/help` and `/access`, and anything older than 90 days.
+to `/start`, `/help` and `/access`, and anything older than 180 days.
 
 **Edits.** The bot asks Telegram for `edited_message` updates. An edit replaces
 the stored text of a message already stored; an edit of a message that is not
@@ -272,26 +272,29 @@ the answers it sent are stored, so the next turn's window holds them.
 
 **The chat context.** Every answer is built from layers, cheapest first:
 
-1. Recent messages: the newest 30 stored messages of the chat and topic, from
-   every participant and the bot, word for word, oldest first, each as
+1. Recent messages: the newest 100 stored messages of the chat and topic (the
+   newest of them within 60,000 characters), from every participant and the
+   bot, word for word, oldest first, each as
    `[<Berlin time> <sender>] <text>` (card rows marked `[card]`).
    A sender in the people register is named by register name with the Telegram
    display name in brackets when it differs (`Rukhshona (Р)`); a recall whose
    query names a registered person (name or `@username`) also returns that
    person's newest messages in the chats the asker may read.
-2. Older part: the rest of the last 14 days, capped at 100,000 characters. Under
-   12,000 characters it goes word for word; above, a Haiku call
-   (`claude-haiku-5-5`, effort low, at most 3,000 output tokens, 8 second
-   timeout) writes a context brief for the message being answered. A failed or
-   late brief is logged (`context_brief_failed`) and the answer goes on with the
-   recent messages only.
+2. Older part: the 100 messages before the recent ones within the last 30 days,
+   capped at 100,000 characters, never sent word for word. A Haiku call
+   (`claude-haiku-5-5`, effort low, at most 3,000 output tokens, 1,000 for the
+   member pool, 8 second timeout) writes a context brief for the message being
+   answered: who said what, decisions, open requests, important notes and
+   details. The brief takes no slot of the hourly question limit; the spend
+   guard covers it. A failed, skipped or late brief is logged and the answer goes
+   on with the recent messages only.
 3. Automatic recall: for a message of 4 or more words, the recall below runs on
    the message text before the answering call, and up to 5 dated hits not already
    in the recent messages (and never the message itself) are attached. Every-word
    matches come first, topped up with any-word matches.
 4. On demand: the `ask_chat_history` tool (both tiers, at most 2 calls per
    answer) has Haiku answer a question over this chat's history: `recent` reads
-   the 14 days, `deep` the 90 days, capped at 400,000 characters with recall hits
+   the 30 days, `deep` the 180 days, capped at 400,000 characters with recall hits
    for the question kept first. The prompt requires a history call before the
    model says it does not know, asks for background, or answers a reference to
    something said earlier.
@@ -305,7 +308,7 @@ charged to the asker's tier pool and spend log. Each turn logs `context_built`
 with counts only. Telegram's own search is not used: bots cannot search chat
 history, and the stored messages already hold everything the bot received.
 
-**Recall.** `search_chat_memory` (both tiers) searches stored messages up to 90
+**Recall.** `search_chat_memory` (both tiers) searches stored messages up to 180
 days back with prefix matching over the simple text-search configuration (no
 stemmer, since the chats mix Uzbek, Russian and English), newest first, at most
 20 results of at most 500 characters. A person reads only the chats they may
@@ -337,9 +340,9 @@ request.
 with its source message as a card; nothing is saved until the person presses it,
 for leadership only or for members too. Saved facts appear next to Notion pages in
 `search_knowledge` results (members see only the ones saved for members), and are
-kept until deleted, not purged after 90 days. The press saves the fact and ends
+kept until deleted, not purged after 180 days. The press saves the fact and ends
 the card in one transaction, and only while the source message is still stored,
-unedited since the card showed it and younger than 90 days; otherwise nothing is
+unedited since the card showed it and younger than 180 days; otherwise nothing is
 saved and the card shows cancelled. A card saves at most one fact, and when the
 store fails mid-save the card shows what the store committed. The card shows the
 exact fact text the exec confirms; the revision guard covers changes after the
@@ -352,7 +355,7 @@ private chat, which they can still read. The checks wait for the source's own
 insert to finish first, and a turn holds the conversation lock for its writes
 for at most five seconds.
 
-**Purge.** A daily job deletes every message older than 90 days, claimed once
+**Purge.** A daily job deletes every message older than 180 days, claimed once
 per Berlin day under the `memory-purge:<date>` job-run key and checked every
 hour (and at startup), so a restart or a failed run is retried the same day.
 
@@ -628,7 +631,7 @@ Prisma models (message content only in `ChatMessage` and `SavedFact`, see
   holds no message content. The sweep keeps today and yesterday and deletes
   older days.
 - `ChatMessage` (table `chat_messages`): the chat messages and bot answers of
-  the discussion memory, 90 days; `SavedFact` (table `saved_facts`): the facts
+  the discussion memory, 180 days; `SavedFact` (table `saved_facts`): the facts
   execs saved from conversations, kept until deleted. Both are described under
   "Discussion memory".
 - `MailCursor`: mailbox label (primary key), IMAP `UIDVALIDITY`, the last uid

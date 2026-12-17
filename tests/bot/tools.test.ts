@@ -249,7 +249,7 @@ describe('requests to the model', () => {
     expect(contextOf(h.model.requests[1]!).recent).toEqual([chatLine('Amina', 'my favourite colour is green'), chatLine('RaisBobo (bot)', 'noted')]);
 
     await h.send(groupText(TG.amina, GROUP_ID, `${BOT_MENTION} and in the group?`));
-    expect(contextOf(h.model.requests[2]!)).toEqual({ recent: [], older: [], brief: null, recalled: [] });
+    expect(contextOf(h.model.requests[2]!)).toEqual({ recent: [], brief: null, recalled: [] });
 
     h.now.value = new Date(h.now.value.getTime() + 31 * 60 * 1000);
     await h.send(privateText(TG.amina, 'still there?'));

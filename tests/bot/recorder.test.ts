@@ -280,7 +280,7 @@ describe('a failing store never blocks an answer', () => {
     h.failStore('chatContext');
     await h.send(privateText(TG.amina, 'second'));
 
-    expect(contextOf(h.model.requests.at(-1)!)).toEqual({ recent: [], older: [], brief: null, recalled: [] });
+    expect(contextOf(h.model.requests.at(-1)!)).toEqual({ recent: [], brief: null, recalled: [] });
     expect(h.tg.textsTo(TG.amina.id)).toEqual(['ok', 'ok']);
     expect(h.logs.join('')).toContain('memory_window_failed');
   });
@@ -302,26 +302,25 @@ describe('the short-term window', () => {
     ]);
   });
 
-  it('leaves out an exchange 15 days old and keeps one 13 days old', async () => {
+  it('leaves out an exchange 31 days old and keeps one 29 days old', async () => {
     const h = await harness();
     h.model.repeat(text('ok'));
-    await h.send(privateText(TG.amina, 'fifteen days ago'));
+    await h.send(privateText(TG.amina, 'thirty-one days ago'));
     h.now.value = new Date(h.now.value.getTime() + 2 * 24 * 60 * 60 * 1000);
-    await h.send(privateText(TG.amina, 'thirteen days ago'));
-    h.now.value = new Date(h.now.value.getTime() + 13 * 24 * 60 * 60 * 1000);
+    await h.send(privateText(TG.amina, 'twenty-nine days ago'));
+    h.now.value = new Date(h.now.value.getTime() + 29 * 24 * 60 * 60 * 1000);
     await h.send(privateText(TG.amina, 'today'));
 
     expect(contextOf(h.model.requests.at(-1)!).recent).toEqual([
-      chatLine('Amina', 'thirteen days ago', '2026-11-10 13:00'),
+      chatLine('Amina', 'twenty-nine days ago', '2026-11-10 13:00'),
       chatLine('RaisBobo (bot)', 'ok', '2026-11-10 13:00'),
     ]);
   });
 
-  it('hands the newest 30 messages word for word and the older part to the brief model, within its character cap', async () => {
+  it('hands the newest 100 messages word for word and the 100 before them to the brief model', async () => {
     const h = await harness();
-    const long = 'a'.repeat(3900);
-    h.model.repeat(text(long));
-    for (let i = 0; i < 30; i += 1) {
+    h.model.repeat((params) => text(isAnswering(params) ? 'ok' : 'the brief'));
+    for (let i = 0; i < 105; i += 1) {
       await h.send(privateText(TG.amina, `message ${i}`));
       // Five minutes apart, so answers and briefs stay under the hourly limit of 30 model calls.
       h.now.value = new Date(h.now.value.getTime() + 5 * 60_000);
@@ -329,16 +328,15 @@ describe('the short-term window', () => {
 
     const answering = h.model.requests.filter(isAnswering);
     const view = contextOf(answering.at(-1)!);
-    expect(view.recent).toHaveLength(30);
-    expect(view.recent[0]).toBe(chatLine('Amina', 'message 14', '2026-11-08 14:10'));
-    expect(view.recent.at(-1)).toBe(chatLine('RaisBobo (bot)', long, '2026-11-08 15:20'));
-    expect(view.older).toEqual([]);
-    expect(view.brief).toBe(long);
-    const briefRequest = h.model.requests.filter((request) => !isAnswering(request)).at(-1)!;
-    const sentToBrief = briefRequest.messages[0]!.content as string;
-    expect(sentToBrief).toContain(chatLine('Amina', 'message 0'));
-    expect(sentToBrief).not.toContain('message 14');
-    expect(sentToBrief.length).toBeLessThanOrEqual(100_000 + 1000);
+    expect(view.recent).toHaveLength(100);
+    expect(view.recent[0]).toBe(chatLine('Amina', 'message 54', '2026-11-08 17:30'));
+    expect(view.recent.at(-1)).toBe(chatLine('RaisBobo (bot)', 'ok', '2026-11-08 21:35'));
+    expect(view.brief).toBe('the brief');
+    const sentToBrief = h.model.requests.filter((request) => !isAnswering(request)).at(-1)!.messages[0]!.content as string;
+    expect(sentToBrief).toContain(chatLine('Amina', 'message 4', '2026-11-08 13:20'));
+    expect(sentToBrief).not.toContain('] message 3\n');
+    expect(sentToBrief).toContain(chatLine('Amina', 'message 53', '2026-11-08 17:25'));
+    expect(sentToBrief).not.toContain('] message 54\n');
   });
 
   it('drops an exchange from the window when its question is forgotten', async () => {
@@ -416,14 +414,18 @@ describe('the member tier window', () => {
 });
 
 describe('the daily purge', () => {
-  it('is reachable from the app and deletes what is older than 90 days', async () => {
+  it('is reachable from the app, deletes what is older than 180 days and keeps a row 100 days old', async () => {
     const h = await harness();
-    const update = groupText(TG.bek, GROUP_ID, 'ancient history');
-    await h.send(update);
-    h.now.value = new Date(h.now.value.getTime() + 91 * 24 * 60 * 60 * 1000);
+    const ancient = groupText(TG.bek, GROUP_ID, 'ancient history');
+    await h.send(ancient);
+    h.now.value = new Date(h.now.value.getTime() + 81 * 24 * 60 * 60 * 1000);
+    const kept = groupText(TG.bek, GROUP_ID, 'a hundred days old');
+    await h.send(kept);
+    h.now.value = new Date(h.now.value.getTime() + 100 * 24 * 60 * 60 * 1000);
 
     expect(await h.app.memory.purge()).toBe(1);
-    expect(await h.rawStore.getChatMessage(GROUP_ID, idOf(update))).toBeNull();
+    expect(await h.rawStore.getChatMessage(GROUP_ID, idOf(ancient))).toBeNull();
+    expect(await h.rawStore.getChatMessage(GROUP_ID, idOf(kept))).not.toBeNull();
     expect(await h.app.memory.purge()).toBeNull();
   });
 });

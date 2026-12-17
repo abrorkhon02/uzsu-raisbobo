@@ -1,4 +1,5 @@
 import { escapeText } from '../format/html';
+import { MEMORY_DAYS } from '../memory/constants';
 import { memberToolList, toolList, type ToolName } from '../tools/definitions';
 
 // The guide RaisBobo gives when asked to introduce himself, what he can do or
@@ -55,7 +56,7 @@ export const GUIDE_LINES: Record<ToolName, GuideLine> = {
   save_to_knowledge: { group: 'knowledge', ability: 'Save a decision or fact, on a card', example: 'Save that the spring event is on 20 March.' },
   search_mail: { group: 'mail', ability: 'Search the mailboxes you may read', example: 'Find the latest mail from the university about the room booking.' },
   get_mail: { group: 'mail', ability: 'Read one mail in full', example: 'Open that mail and tell me what they ask for.' },
-  search_chat_memory: { group: 'memory', ability: 'Recall the chats I am in, up to 90 days back', example: 'What did we decide on the venue?' },
+  search_chat_memory: { group: 'memory', ability: `Recall the chats I am in, up to ${MEMORY_DAYS} days back`, example: 'What did we decide on the venue?' },
   ask_chat_history: { group: 'memory', ability: 'Catch up on this chat before answering', example: 'What was asked here yesterday?' },
   forget_message: { group: 'memory', ability: 'Forget a message of yours, the one you reply to', example: 'Forget this.' },
   find_people: { group: 'people', ability: 'Look up people by name, team, role or country', example: 'Who is in the InfoCom team?' },
@@ -111,11 +112,11 @@ const render = (tier: 'exec' | 'member', abilities: readonly GuideLine[]): strin
 
 const HOW_EXEC = `- Changes are never made by me alone: a request to change Linear posts a card, and the change happens only when you press "Do it" on it. Replying "yes" in text does not count.
 - The pages I read for an answer are shown under it as sources.
-- The chats I am in are kept for 90 days, then deleted.
+- The chats I am in are kept for ${MEMORY_DAYS} days, then deleted.
 - Limits: I cannot send email, post to other chats or reach any address, and I answer only in the chat I was asked in.`;
 
 const HOW_MEMBER = `- The pages I read are shown under the answer as sources.
-- The chats I am in are kept for 90 days, then deleted.
+- The chats I am in are kept for ${MEMORY_DAYS} days, then deleted.
 - Limits: no access to Linear, mail or the brief, the only change I can make is to forget a message of yours, and I answer only in the chat I was asked in.`;
 
 /** The guide text for the system prompt of a tier. */

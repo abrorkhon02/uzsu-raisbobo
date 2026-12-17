@@ -1,5 +1,5 @@
 // Data model of RaisBobo. Chat messages are stored word for word in ChatMessage
-// for 90 days; no other table holds message content.
+// for 180 days; no other table holds message content.
 //
 // - PendingAction: a Linear change the model proposed, waiting for the
 //   asker's "Do it" on its confirmation card. The payload holds the
@@ -42,7 +42,7 @@
 //   answers, keyed by chat and message id, with sender, chat title and date.
 //   Chats listed in access.json `memory.exclude` and private chats of people
 //   without a tier are never stored. An edit updates the stored text and never
-//   inserts a row. Rows older than 90 days are deleted by the daily
+//   inserts a row. Rows older than 180 days are deleted by the daily
 //   `memory-purge:<date>` job and are never returned before that.
 // - SavedFact: a decision or fact an exec saved from a conversation by pressing
 //   the card, with its source chat, message and date and who may read it

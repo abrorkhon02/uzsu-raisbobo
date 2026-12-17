@@ -23,7 +23,7 @@ const EXEC_ABILITIES = [
   '- Search the UzSU Notion pages: _"Who handles sponsorship in UK?"_',
   '- Answer from one page: _"What does the onboarding page say?"_',
   '- Save a decision or fact, on a card: _"Save that the spring event is on 20 March."_',
-  '- Recall the chats I am in, up to 90 days back: _"What did we decide on the venue?"_',
+  '- Recall the chats I am in, up to 180 days back: _"What did we decide on the venue?"_',
   '- Catch up on this chat before answering: _"What was asked here yesterday?"_',
   '- Forget a message of yours, the one you reply to: _"Forget this."_',
   '- Search the mailboxes you may read: _"Find the latest mail from the university about the room booking."_',
@@ -39,7 +39,7 @@ const MEMBER_ABILITIES = [
   '- How to use Linear (guidance only): _"How do I create a task?"_',
   '- Search the UzSU Notion pages: _"Who handles sponsorship in UK?"_',
   '- Answer from one page: _"What does the onboarding page say?"_',
-  '- Recall the chats I am in, up to 90 days back: _"What did we decide on the venue?"_',
+  '- Recall the chats I am in, up to 180 days back: _"What did we decide on the venue?"_',
   '- Catch up on this chat before answering: _"What was asked here yesterday?"_',
   '- Forget a message of yours, the one you reply to: _"Forget this."_',
 ];
@@ -63,7 +63,7 @@ describe('the RaisBobo guide', () => {
     expect(abilityLines(text)).toEqual(MEMBER_ABILITIES);
     expect(text).toContain('- Limits: no access to Linear, mail or the brief, the only change I can make is to forget a message of yours, and I answer only in the chat I was asked in.');
     expect(text).not.toContain('I change nothing');
-    expect(text).toContain('- The chats I am in are kept for 90 days, then deleted.');
+    expect(text).toContain('- The chats I am in are kept for 180 days, then deleted.');
     expect(text).not.toContain('Do it');
     expect(text).not.toContain('Save a decision or fact');
   });
@@ -87,7 +87,7 @@ describe('the RaisBobo guide', () => {
     const text = guideText('exec', FULL);
     expect(text).toContain('press "Do it" on it');
     expect(text).toContain('The pages I read for an answer are shown under it as sources.');
-    expect(text).toContain('- The chats I am in are kept for 90 days, then deleted.');
+    expect(text).toContain('- The chats I am in are kept for 180 days, then deleted.');
     expect(text).toContain('- Limits: I cannot send email, post to other chats or reach any address, and I answer only in the chat I was asked in.');
   });
 
@@ -123,7 +123,7 @@ describe('the introduction details', () => {
     expect(html).not.toContain('Search the UzSU Notion pages');
     expect(html).not.toContain('Tasks and deadlines');
     expect(html).toContain('• Limits: no access to Linear, mail or the brief');
-    expect(html).toContain('• Recall the chats I am in, up to 90 days back: <i>"What did we decide on the venue?"</i>');
+    expect(html).toContain('• Recall the chats I am in, up to 180 days back: <i>"What did we decide on the venue?"</i>');
     expect(html).toContain('• Forget a message of yours, the one you reply to: <i>"Forget this."</i>');
     expect(html).not.toContain('Save a decision or fact');
   });
