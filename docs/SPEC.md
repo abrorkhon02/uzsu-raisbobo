@@ -217,6 +217,10 @@ Answers and Sources, option A). Code: `src/format/`.
   first paragraph (three lines at most) as the summary and the rest as details.
   Details are cut at a line boundary with `…` at 3000 characters (exec) or 1200
   (member).
+- Search links: a link in an answer stays clickable when its normalized address (http or https,
+  scheme and host lowercased, path, query and fragment as written) equals an address the
+  web search returned in the same turn (result blocks and text citations). Every other link
+  follows the rule above; cards, reminders and mail summaries trust no search result.
 - Sources: the pages the knowledge tools returned during the answer. Pages opened
   with `get_knowledge_page` win; with none, the top `search_knowledge` hits; at most
   three, deduplicated by url. One line under the summary,
@@ -360,6 +364,15 @@ per Berlin day under the `memory-purge:<date>` job-run key and checked every
 hour (and at startup), so a restart or a failed run is retried the same day.
 
 ## Models and cost
+
+- Web search: both tiers are offered Anthropic's `web_search_20250305` server tool with
+  `max_uses` of 5, lowered to the searches the asker has left, while
+  `WEB_SEARCH_DAILY_PER_USER` (default 50, 0 to 1000, 0 is off) is not used up for the Berlin
+  day. The count per Telegram id and day (`web_search_daily_usage`) is taken from
+  `usage.server_tool_use.web_search_requests` after every model call, so a turn may
+  pass the cap by at most one call's `max_uses`. Searches cost USD 10 per 1,000 and are
+  added to the call's cost, to the spend guard's reservation (`max_uses` x USD 0.01) and to the asker's
+  pool. The `server_tool_use` and `web_search_tool_result` blocks are sent back unchanged when a turn continues. Queries and results are never logged, only the count.
 
 - Default model `claude-haiku-5-5`, `output_config.effort: "low"`.
 - Escalation to `claude-sonnet-5-5` (effort `medium`) when the user's message

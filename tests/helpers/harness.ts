@@ -74,7 +74,7 @@ export function testPrisma(): PrismaClient {
 /** Empties every table. Only ever pointed at the throwaway test database. */
 export async function truncateAll(prisma: PrismaClient): Promise<void> {
   await prisma.$executeRawUnsafe(
-    'TRUNCATE TABLE "pending_actions", "action_log", "usage_records", "member_daily_usage", "job_runs", "knowledge_pages", "mail_cursors", "application_cursors", "application_alert_deliveries", ' +
+    'TRUNCATE TABLE "pending_actions", "action_log", "usage_records", "member_daily_usage", "web_search_daily_usage", "job_runs", "knowledge_pages", "mail_cursors", "application_cursors", "application_alert_deliveries", ' +
       '"reminder_people", "sent_reminders", "issue_mutes", "seen_issues", "snoozes", "honks", "pings", "department_boards", "members", "scheduled_deletions", "chat_messages", "saved_facts", "register_people", "polls", "poll_answers", "chat_reminders"',
   );
 }
@@ -173,6 +173,8 @@ export interface HarnessOptions {
   monthlyBudgetUsd?: number;
   briefTimeoutMs?: number;
   memberMonthlyBudgetUsd?: number;
+  /** Web searches per user and day; 0 (the default here) offers no web search. */
+  webSearchDailyPerUser?: number;
   /** MODEL_DEFAULT as configured; absent means the built-in default. */
   defaultModel?: string;
   knowledge?: string | null;
@@ -250,6 +252,7 @@ export async function createHarness(options: HarnessOptions = {}): Promise<Harne
     monthlyBudgetUsd: options.monthlyBudgetUsd ?? 50,
     ...(options.briefTimeoutMs === undefined ? {} : { briefTimeoutMs: options.briefTimeoutMs }),
     memberMonthlyBudgetUsd: options.memberMonthlyBudgetUsd ?? 30,
+    webSearchDailyPerUser: options.webSearchDailyPerUser ?? 0,
     ...(options.defaultModel ? { defaultModel: options.defaultModel } : {}),
     clock: () => now.value,
     random: options.random ?? (() => 0),

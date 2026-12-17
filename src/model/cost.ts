@@ -80,13 +80,21 @@ export function totalInputTokens(counts: TokenCounts): number {
   return counts.inputTokens + counts.cacheReadTokens + counts.cacheWriteTokens;
 }
 
-/** Cost of one response in micro-USD, rounded up to the next whole micro-USD. */
-export function costMicroUsd(model: string, counts: TokenCounts): number {
+/** Web search is billed per search, not per token: USD 10 per 1,000 searches. */
+export const WEB_SEARCH_MICRO_USD = 10_000;
+
+/** The searches a response made, from its usage; 0 when it made none. */
+export function webSearchRequests(usage: Anthropic.Usage): number {
+  return usage.server_tool_use?.web_search_requests ?? 0;
+}
+
+/** Cost of one response in micro-USD, rounded up to the next whole micro-USD; `searches` is the web searches it made. */
+export function costMicroUsd(model: string, counts: TokenCounts, searches = 0): number {
   const p = priceFor(model, totalInputTokens(counts));
   const nano =
     counts.inputTokens * p.input +
     counts.outputTokens * p.output +
     counts.cacheWriteTokens * p.cacheWrite +
     counts.cacheReadTokens * p.cacheRead;
-  return Math.ceil(nano / 1000);
+  return Math.ceil(nano / 1000) + searches * WEB_SEARCH_MICRO_USD;
 }

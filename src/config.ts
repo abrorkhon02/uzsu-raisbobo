@@ -15,6 +15,9 @@ export const DEFAULT_MEMBER_MONTHLY_BUDGET_USD = 50;
 /** The approved ceilings: a pool may be set lower, never higher. */
 export const MAX_MONTHLY_BUDGET_USD = 70;
 export const MAX_MEMBER_MONTHLY_BUDGET_USD = 50;
+/** Web searches one Telegram user may make a Berlin day; 0 turns web search off. */
+export const DEFAULT_WEB_SEARCH_DAILY_PER_USER = 50;
+export const MAX_WEB_SEARCH_DAILY_PER_USER = 1000;
 
 /** The single-workspace key of older deployments; it counts as label MAIN. */
 export const LEGACY_LINEAR_API_KEY = 'LINEAR_API_KEY';
@@ -178,6 +181,12 @@ export const envSchema = z.object({
     .positive('must be greater than 0')
     .max(MAX_MEMBER_MONTHLY_BUDGET_USD, `must be at most ${MAX_MEMBER_MONTHLY_BUDGET_USD}`)
     .default(DEFAULT_MEMBER_MONTHLY_BUDGET_USD),
+  WEB_SEARCH_DAILY_PER_USER: z.coerce
+    .number({ error: 'must be a number' })
+    .int('must be a whole number')
+    .min(0, 'must be at least 0')
+    .max(MAX_WEB_SEARCH_DAILY_PER_USER, `must be at most ${MAX_WEB_SEARCH_DAILY_PER_USER}`)
+    .default(DEFAULT_WEB_SEARCH_DAILY_PER_USER),
   MODEL_DEFAULT: modelId.default(DEFAULT_MODEL),
   MODEL_STRONG: modelId.default(STRONG_MODEL),
   LOG_LEVEL: z.enum(LOG_LEVELS).default('info'),

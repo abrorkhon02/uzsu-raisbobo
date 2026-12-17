@@ -490,10 +490,16 @@ export interface Store extends ReminderStore {
   takeMemberVoice(telegramUserId: number, day: string, limit: number): Promise<boolean>;
   /** Voice messages counted for this Telegram id on this Berlin date; counts nothing. */
   memberVoiceUsed(telegramUserId: number, day: string): Promise<number>;
+  /** Web searches counted for this Telegram id on this Berlin date; counts nothing. */
+  webSearchesUsed(telegramUserId: number, day: string): Promise<number>;
+  /** Adds `count` web searches (as the API reported them) to this Telegram id and Berlin date; a count of 0 or less changes nothing. */
+  addWebSearches(telegramUserId: number, day: string, count: number): Promise<void>;
   /** How many Telegram ids made a member request on this Berlin date. */
   countMemberUsersOn(day: string): Promise<number>;
   /** Deletes the member usage of every date before `beforeDay`; returns the count. */
   pruneMemberUsage(beforeDay: string): Promise<number>;
+  /** Deletes the web search counts of every date before `beforeDay`; returns the count. */
+  pruneWebSearchUsage(beforeDay: string): Promise<number>;
   /**
    * Absent -> running: inserts the key. False when any row already exists
    * (another tick, a second process, a failed run, or a finished one).

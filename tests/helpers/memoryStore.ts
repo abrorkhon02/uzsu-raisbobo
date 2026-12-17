@@ -56,6 +56,7 @@ export class MemoryStore extends MemoryReminderStore implements Store {
   readonly actionLog: ActionLogEntry[] = [];
   readonly usage: UsageEntry[] = [];
   /** Member requests by "<telegramUserId>:<day>". */
+  readonly webSearchUsage = new Map<string, { day: string; searches: number }>();
   readonly memberUsage = new Map<string, { telegramUserId: number; day: string; requests: number; cappedNotice: boolean; voiceNotes: number }>();
   readonly members = new Map<number, MemberRecord>();
   readonly deletions = new Map<number, DueDeletion>();
@@ -207,6 +208,30 @@ export class MemoryStore extends MemoryReminderStore implements Store {
 
   memberVoiceUsed(telegramUserId: number, day: string): Promise<number> {
     return Promise.resolve(this.memberUsage.get(`${telegramUserId}:${day}`)?.voiceNotes ?? 0);
+  }
+
+  webSearchesUsed(telegramUserId: number, day: string): Promise<number> {
+    return Promise.resolve(this.webSearchUsage.get(`${telegramUserId}:${day}`)?.searches ?? 0);
+  }
+
+  addWebSearches(telegramUserId: number, day: string, count: number): Promise<void> {
+    if (count <= 0) return Promise.resolve();
+    const key = `${telegramUserId}:${day}`;
+    const row = this.webSearchUsage.get(key) ?? { day, searches: 0 };
+    row.searches += count;
+    this.webSearchUsage.set(key, row);
+    return Promise.resolve();
+  }
+
+  pruneWebSearchUsage(beforeDay: string): Promise<number> {
+    let count = 0;
+    for (const [key, row] of this.webSearchUsage) {
+      if (row.day < beforeDay) {
+        this.webSearchUsage.delete(key);
+        count += 1;
+      }
+    }
+    return Promise.resolve(count);
   }
 
   countMemberUsersOn(day: string): Promise<number> {

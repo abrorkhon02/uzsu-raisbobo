@@ -331,7 +331,7 @@ function replySender(turn: Turn, allowed: () => Promise<boolean>, tier: 'exec' |
           if (!turn.isPrivate) options.answers?.add(placement.chatId, messageId);
           recordAnswer(turn, messageId, shown);
         },
-        links: { telegram: withBotUsername(options.linkTargets, ctx.me.username), asker: turn.text },
+        links: { telegram: withBotUsername(options.linkTargets, ctx.me.username), asker: turn.text, searchUrls: reply.searchUrls },
       },
       reply.text,
       reply.sources,

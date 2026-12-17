@@ -205,6 +205,15 @@ model MemberDailyUsage {
   @@map("member_daily_usage")
 }
 
+model WebSearchDailyUsage {
+  telegramUserId BigInt @map("telegram_user_id")
+  day            String @db.VarChar(10)
+  searches       Int
+
+  @@id([telegramUserId, day])
+  @@map("web_search_daily_usage")
+}
+
 enum ReminderKind {
   BEFORE
   DUE

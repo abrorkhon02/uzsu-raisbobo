@@ -10,9 +10,10 @@ import { transcript, type ChatMemory, type ContextLine, type WindowKey } from '.
 import { ContextBrief } from './memory/contextBrief';
 import type { MailAccess } from './mail/access';
 import type { ModelClient } from './model/client';
-import { costMicroUsd, tokenCounts } from './model/cost';
+import { costMicroUsd, tokenCounts, webSearchRequests } from './model/cost';
 import { fileBlock, type AttachedFile } from './model/files';
 import { SourceCollector, type AnswerSource } from './format/answer';
+import { normalizeSearchUrl } from './format/links';
 import { BRIEF_BLOCK, currentMessageLabel, HISTORY_NOTICE, memberMessageLabel, memberPreamble, preamble, RECALL_BLOCK, RECENT_BLOCK } from './model/prompt';
 import { maxRequestCostMicroUsd, type SpendLedger } from './model/spend';
 import type { MemberRequestOutcome, SpendPool, Store } from './store/types';
@@ -21,6 +22,8 @@ import { inputSchemas, isToolName, mailTools, TOOLS } from './tools/definitions'
 import type { ExecToolContext, MemberToolContext, ToolContext, ToolRunner } from './tools/runner';
 
 export const MAX_TOOL_ROUNDS = 6;
+/** Searches one model call may make; lowered to what the asker has left today. */
+export const WEB_SEARCH_MAX_USES = 5;
 /** Tool rounds of one member answer: at most three answering model calls per counted request, besides the context brief. */
 export const MAX_MEMBER_TOOL_ROUNDS = 2;
 /** Tool calls dispatched per round of a member answer; further calls of the same response get a limit notice. */
@@ -43,7 +46,7 @@ const MAX_TOKENS = { default: 4096, strong: 8192 } as const;
 
 /** What goes back to the asker: a fixed line (plain text) or the model's answer with the pages it drew on. */
 /** `record: false` keeps a fixed line out of chat memory. */
-export type Reply = { kind: 'fixed'; text: string; record?: false } | { kind: 'model'; text: string; sources: AnswerSource[] };
+export type Reply = { kind: 'fixed'; text: string; record?: false } | { kind: 'model'; text: string; sources: AnswerSource[]; searchUrls: ReadonlySet<string> };
 
 export interface ModelChoice {
   model: string;
@@ -98,6 +101,8 @@ export interface AssistantOptions {
   strongModel: string;
   /** The spend guard shared with every other model caller of the process; it holds both monthly pools. */
   spend: SpendLedger;
+  /** Web searches per Telegram user and Berlin day; 0 or absent offers no web search. */
+  webSearchDailyPerUser?: number;
   /** The limits of the member tier from the register; null or absent means the tier is off. */
   members?: MemberLimits | null;
   /** The system blocks of the member tier; required for the tier to answer. */
@@ -168,6 +173,8 @@ interface Turn {
  */
 export class Assistant {
   private readonly limiter = new RateLimiter();
+  /** Per asker: the searches the model calls in flight may still make, held until counted so concurrent turns share the daily cap. */
+  private readonly searchesInFlight = new Map<number, number>();
   private readonly spend: SpendLedger;
   private readonly brief: ContextBrief;
 
@@ -312,8 +319,14 @@ export class Assistant {
     ];
 
     const sources = new SourceCollector(this.options.labelSources === true);
+    // The addresses the web search returned in this turn, normalized: the only search links that stay clickable in the answer.
+    const searchUrls = new Set<string>();
+    // Searches of this turn the store did not take; they still count against the cap in the turn's later rounds.
+    const search = { unrecorded: 0 };
+    // Set once a web search result has appeared: its text is untrusted input, like a file.
+    let searchedInTurn = false;
     const finish = (reply: string, fromModel: boolean): Reply =>
-      fromModel ? { kind: 'model', text: reply, sources: sources.sources() } : { kind: 'fixed', text: reply };
+      fromModel ? { kind: 'model', text: reply, sources: sources.sources(), searchUrls } : { kind: 'fixed', text: reply };
 
     let rounds = 0;
     for (;;) {
@@ -323,19 +336,33 @@ export class Assistant {
       }
       // Usage of this pool that could not be stored blocks further calls until it is written.
       if (!(await this.spend.flush(turn.pool))) return finish(this.fixed('failed'), false);
+      const { tools, held } = await this.offeredTools(turn, search.unrecorded);
+      const releaseSearches = (): void => this.releaseSearches(turn.userId, held);
       const request: Anthropic.MessageCreateParamsNonStreaming = {
         model: turn.choice.model,
         max_tokens: turn.choice.maxTokens,
         system: turn.system,
-        ...(turn.tools.length > 0 ? { tools: turn.tools } : {}),
+        ...(tools.length > 0 ? { tools } : {}),
         messages,
         output_config: { effort: turn.choice.effort },
       };
-      const reservation = await this.spend.reserve(turn.pool, maxRequestCostMicroUsd(request, turn.file === undefined ? [] : [turn.file]));
+      let reservation: Awaited<ReturnType<SpendLedger['reserve']>>;
+      try {
+        reservation = await this.spend.reserve(turn.pool, maxRequestCostMicroUsd(request, turn.file === undefined ? [] : [turn.file]));
+      } catch (error) {
+        releaseSearches();
+        throw error;
+      }
       // A pool held only by other calls in flight may fit again in a moment;
       // only a spent pool gets the month's budget line.
-      if (reservation === 'held') return finish(this.fixed('budgetHeld'), false);
-      if (reservation === 'spent') return finish(this.fixed(turn.pool === 'member' ? 'memberBudgetReached' : 'budgetReached'), false);
+      if (reservation === 'held') {
+        releaseSearches();
+        return finish(this.fixed('budgetHeld'), false);
+      }
+      if (reservation === 'spent') {
+        releaseSearches();
+        return finish(this.fixed(turn.pool === 'member' ? 'memberBudgetReached' : 'budgetReached'), false);
+      }
       let response: Anthropic.Message;
       try {
         // Every model call counts against the hourly limit, tool rounds included.
@@ -352,11 +379,15 @@ export class Assistant {
           if (turn.file !== undefined && error instanceof Anthropic.BadRequestError) return { kind: 'fixed', text: this.fixed('fileRejected'), record: false };
           return finish(this.fixed(isBusyError(error) ? 'busy' : 'failed'), false);
         }
+        await this.countSearches(turn.userId, response, searchUrls, search);
         if (!(await this.recordUsage(reservation.at, turn.pool, turn.userId, turn.choice.model, response.usage))) return finish(this.fixed('failed'), false);
       } finally {
         // The usage, once recorded, is counted as unrecorded or stored spend, so the hold can go.
         reservation.release();
+        releaseSearches();
       }
+
+      if (response.content.some(isSearchBlock)) searchedInTurn = true;
 
       switch (response.stop_reason) {
         case 'refusal':
@@ -376,7 +407,7 @@ export class Assistant {
           if (calls.length > 0) {
             if (rounds >= turn.maxRounds) return finish(this.tooManySteps(turn.maxRounds), false);
             rounds += 1;
-            const results = await this.runTools(calls, turn, sources, historyCalls);
+            const results = await this.runTools(calls, turn, sources, historyCalls, searchedInTurn);
             if (results === null) {
               logger.info({ event: 'access_lost' }, 'access lost while answering');
               return null;
@@ -391,15 +422,69 @@ export class Assistant {
           break;
       }
 
-      const text = response.content
-        .filter((block): block is Anthropic.TextBlock => block.type === 'text')
-        .map((block) => block.text)
-        .join('\n')
-        .trim();
+      const text = answerText(response.content);
       if (text.length === 0) return finish(this.fixed('noAnswer'), false);
       logger.info({ event: 'answered', tier: turn.context.tier, model: turn.choice.model, rounds }, 'answered');
       return finish(text, true);
     }
+  }
+
+  /**
+   * The tools of one model call: the turn's own, plus Anthropic's web search
+   * while the asker has searches left today. `max_uses` is lowered to what is
+   * left, so a turn never passes the daily cap by more than the searches that
+   * went uncounted (`unrecorded`, a store failure) and to the searches other
+   * calls of the same asker hold in flight. A store that cannot be read offers
+   * no search.
+   */
+  private async offeredTools(turn: Turn, unrecorded: number): Promise<{ tools: Anthropic.ToolUnion[]; held: number }> {
+    const cap = this.options.webSearchDailyPerUser ?? 0;
+    if (cap <= 0) return { tools: turn.tools, held: 0 };
+    let used: number;
+    try {
+      used = await this.options.store.webSearchesUsed(turn.userId, berlinDate(this.options.clock()));
+    } catch (error) {
+      logError(this.options.logger, error, 'web_search_cap_failed');
+      return { tools: turn.tools, held: 0 };
+    }
+    // Read and held in one step: no await between them, so concurrent turns of one asker never share the same remainder.
+    const left = cap - used - unrecorded - (this.searchesInFlight.get(turn.userId) ?? 0);
+    if (left <= 0) return { tools: turn.tools, held: 0 };
+    const held = Math.min(WEB_SEARCH_MAX_USES, left);
+    this.searchesInFlight.set(turn.userId, (this.searchesInFlight.get(turn.userId) ?? 0) + held);
+    return { tools: [...turn.tools, { type: 'web_search_20250305', name: 'web_search', max_uses: held }], held };
+  }
+
+  /** Gives back the searches one model call held, once they are counted in the store or the call is over. */
+  private releaseSearches(userId: number, held: number): void {
+    if (held <= 0) return;
+    const left = (this.searchesInFlight.get(userId) ?? 0) - held;
+    if (left > 0) this.searchesInFlight.set(userId, left);
+    else this.searchesInFlight.delete(userId);
+  }
+
+  /**
+   * Counts the searches one response made against the asker's day, and keeps
+   * the addresses it returned, from its result blocks and from the citations of
+   * its text. Only counts reach the log, never a query or a result.
+   */
+  private async countSearches(userId: number, response: Anthropic.Message, urls: Set<string>, search: { unrecorded: number }): Promise<void> {
+    for (const block of response.content) {
+      if (block.type === 'web_search_tool_result' && Array.isArray(block.content)) {
+        for (const result of block.content) addSearchUrl(urls, result.url);
+      } else if (block.type === 'text') {
+        for (const citation of block.citations ?? []) if (citation.type === 'web_search_result_location') addSearchUrl(urls, citation.url);
+      }
+    }
+    const count = webSearchRequests(response.usage);
+    if (count <= 0) return;
+    try {
+      await this.options.store.addWebSearches(userId, berlinDate(this.options.clock()), count);
+    } catch (error) {
+      logError(this.options.logger, error, 'web_search_count_failed');
+      search.unrecorded += count;
+    }
+    this.options.logger.info({ event: 'web_search', count }, 'web search used');
   }
 
   private tooManySteps(rounds: number): string {
@@ -418,6 +503,7 @@ export class Assistant {
     turn: Turn,
     sources: SourceCollector,
     historyCalls: { count: number },
+    searched: boolean,
   ): Promise<Anthropic.ToolResultBlockParam[] | null> {
     const results: Anthropic.ToolResultBlockParam[] = [];
     for (const [index, call] of calls.entries()) {
@@ -431,7 +517,7 @@ export class Assistant {
       const outcome =
         call.name === 'ask_chat_history' && offered
           ? await this.askHistory(call.input, turn, historyCalls)
-          : await this.options.tools.run(call.name, call.input, turn.file === undefined ? turn.context : { ...turn.context, fileTurn: true });
+          : await this.options.tools.run(call.name, call.input, turn.file === undefined && !searched ? turn.context : { ...turn.context, fileTurn: true });
       if (!outcome.isError) sources.note(call.name, outcome.content, call.input);
       // A tool name is model output; only names of real tools reach the log.
       const tool = isToolName(call.name) ? call.name : 'unknown_tool';
@@ -521,8 +607,29 @@ export class Assistant {
    */
   private recordUsage(at: Date, pool: SpendPool, telegramUserId: number, model: string, usage: Anthropic.Usage): Promise<boolean> {
     const counts = tokenCounts(usage);
-    return this.spend.record({ at, pool, telegramUserId, model, ...counts, costMicroUsd: costMicroUsd(model, counts) });
+    return this.spend.record({ at, pool, telegramUserId, model, ...counts, costMicroUsd: costMicroUsd(model, counts, webSearchRequests(usage)) });
   }
+}
+
+/** A block of the model's own web search: the search call or its results. */
+function isSearchBlock(block: Anthropic.ContentBlock): boolean {
+  return block.type === 'server_tool_use' || block.type === 'web_search_tool_result';
+}
+
+/**
+ * The answer of a response. After a web search, citations split a sentence
+ * into adjacent text blocks and the text before the search is narration, so
+ * only the text after the last search block counts, joined as written.
+ */
+function answerText(content: Anthropic.ContentBlock[]): string {
+  const lastSearch = content.findLastIndex(isSearchBlock);
+  const texts = content.slice(lastSearch + 1).filter((block): block is Anthropic.TextBlock => block.type === 'text');
+  return texts.map((block) => block.text).join(lastSearch >= 0 ? '' : '\n').trim();
+}
+
+function addSearchUrl(urls: Set<string>, raw: string): void {
+  const normalized = normalizeSearchUrl(raw);
+  if (normalized !== null) urls.add(normalized);
 }
 
 /** Where the short-term window of a turn is read: this chat and thread, for the asker at the turn's tier. */

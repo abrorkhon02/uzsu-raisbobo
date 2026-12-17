@@ -113,6 +113,7 @@ async function main(): Promise<void> {
     strongModel: env.MODEL_STRONG,
     monthlyBudgetUsd: env.MONTHLY_BUDGET_USD,
     memberMonthlyBudgetUsd: env.MEMBER_MONTHLY_BUDGET_USD,
+    webSearchDailyPerUser: env.WEB_SEARCH_DAILY_PER_USER,
     brief,
     register,
     ...(env.ELEVENLABS_API_KEY === undefined ? {} : { transcribe: elevenLabsTranscriber(env.ELEVENLABS_API_KEY) }),

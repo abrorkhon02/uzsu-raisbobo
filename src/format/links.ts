@@ -14,6 +14,9 @@ import { escapeText } from './html';
  * formatting tags ignored, and the invisible characters Telegram drops before
  * it looks for links removed first, so a link split by bold, written with
  * entities or glued with format characters is still found.
+ *
+ * One more kind of link stays clickable: an address the model's web search
+ * returned in the same turn (`LinkPolicy.searchUrls`), compared whole.
  */
 
 /** Our own Telegram chats: t.me links to them stay clickable. */
@@ -30,11 +33,40 @@ export interface LinkPolicy {
   telegram: TelegramTargets;
   /** What the asker wrote for this turn, for its @handles; empty when no one asked (a card, a reminder, a mail summary). */
   asker: string;
+  /**
+   * The exact web addresses the model's web search returned this turn, as `searchLinkSet` normalizes them. A link whose normalized
+   * address is in the set stays clickable; absent or empty for every text outside an answer.
+   */
+  searchUrls?: ReadonlySet<string>;
+}
+
+/** A web address as the search link rule compares it: http(s) only, scheme and host lowercased, path, query and fragment as written. Null for anything else. */
+export function normalizeSearchUrl(raw: string): string | null {
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch {
+    return null;
+  }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') return null;
+  // A Telegram link opens chats, invites and bots whatever a search returned: only the Telegram rule may trust it.
+  if (isTelegramHost(url.hostname)) return null;
+  return url.href;
+}
+
+/** The set of normalized addresses of the web search results of one turn. */
+export function searchLinkSet(urls: Iterable<string>): Set<string> {
+  const set = new Set<string>();
+  for (const raw of urls) {
+    const normalized = normalizeSearchUrl(raw);
+    if (normalized !== null) set.add(normalized);
+  }
+  return set;
 }
 
 const NO_TARGETS: TelegramTargets = { chatIds: [], usernames: [], invites: [] };
 
-/** The rule for model text sent outside an answer (cards, reminders): no asker, so no @handle pings. */
+/** The rule for model text sent outside an answer (cards, reminders): no asker, so no @handle pings, and no search results. */
 export function unaskedPolicy(telegram: TelegramTargets = NO_TARGETS): LinkPolicy {
   return { telegram, asker: '' };
 }
@@ -42,6 +74,12 @@ export function unaskedPolicy(telegram: TelegramTargets = NO_TARGETS): LinkPolic
 const TRUSTED_DOMAINS = ['notion.so', 'notion.com', 'notion.site', 'studentsunion.uz'];
 const TRUSTED_HOSTS = ['linear.app'];
 const TELEGRAM_HOST = 't.me';
+const TELEGRAM_HOSTS = ['t.me', 'telegram.me', 'telegram.dog'];
+/** t.me, telegram.me, telegram.dog or any subdomain of them, with or without a trailing dot. */
+function isTelegramHost(hostname: string): boolean {
+  const host = hostname.toLowerCase().replace(/\.$/, '');
+  return TELEGRAM_HOSTS.some((telegram) => host === telegram || host.endsWith(`.${telegram}`));
+}
 const TELEGRAM_USERNAME = /^[a-z0-9_]{4,32}$/i;
 
 /** Our Telegram targets from configuration: chat ids, configured t.me links and the bot's username. */
@@ -94,7 +132,8 @@ function trustedTelegramPath(path: string, targets: TelegramTargets): boolean {
 }
 
 /** Whether a URL, written as text or in an href, points to a trusted site or one of our chats. */
-function trustedUrl(candidate: string, targets: TelegramTargets, hrefOnly: boolean): boolean {
+function trustedUrl(candidate: string, policy: LinkPolicy, hrefOnly: boolean): boolean {
+  const targets = policy.telegram;
   const match = CLEAN_URL.exec(candidate);
   if (match === null) return false;
   const [, scheme, rawHost, port, rest = ''] = match;
@@ -108,6 +147,8 @@ function trustedUrl(candidate: string, targets: TelegramTargets, hrefOnly: boole
   }
   // The URL parser must read the same host the pattern did, with no userinfo.
   if (url.hostname.replace(/\.$/, '') !== host || url.username !== '' || url.password !== '') return false;
+  // Only a candidate written with its scheme: Telegram links bare text as http, which is another address.
+  if (scheme !== undefined && !isTelegramHost(host) && policy.searchUrls?.has(url.href)) return true;
   if (TRUSTED_HOSTS.includes(host)) return true;
   if (TRUSTED_DOMAINS.some((domain) => host === domain || host.endsWith(`.${domain}`))) return true;
   return host === TELEGRAM_HOST && port === undefined && trustedTelegramPath(rest, targets);
@@ -228,7 +269,7 @@ function defangVisible(text: string, policy: LinkPolicy, handles: Set<string>): 
     const [start, stop] = candidateRange(piece.text);
     const candidate = text.slice(piece.at + start, urlEnd(text, piece.at + start, piece.at + stop));
     // Telegram reads an @ right before a host as a mention, so the rest is plain text, not one trusted link.
-    if (chars[piece.at + start - 1] !== '@' && trustedUrl(candidate, policy.telegram, false)) {
+    if (chars[piece.at + start - 1] !== '@' && trustedUrl(candidate, policy, false)) {
       defangMentions(piece.at, piece.at + start, end);
       defangMentions(piece.at + stop, end);
       continue;
@@ -280,7 +321,7 @@ export function filterLinks(html: string, policy: LinkPolicy): string {
   for (const token of tokens) {
     if (token.kind === 'tag' && /^<a[\s>]/i.test(token.html)) {
       const href = decodeEntities(ANCHOR_OPEN.exec(token.html)?.[1] ?? '').trim();
-      const trusted = trustedUrl(href, policy.telegram, true);
+      const trusted = trustedUrl(href, policy, true);
       if (trusted) {
         kept.push(token);
         open.push(null);

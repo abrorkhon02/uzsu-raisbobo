@@ -3,7 +3,7 @@ import { berlinMonthStart, type Clock } from '../clock';
 import { KeyedLock } from '../keyedLock';
 import { logError, type Logger } from '../logger';
 import type { SpendPool, Store, UsageEntry } from '../store/types';
-import { priceFor } from './cost';
+import { priceFor, WEB_SEARCH_MICRO_USD } from './cost';
 import { fileTokenBound, type AttachedFile } from './files';
 
 /**
@@ -12,19 +12,30 @@ import { fileTokenBound, type AttachedFile } from './files';
  */
 const REQUEST_OVERHEAD_TOKENS = 1000;
 
+/** Input tokens one web search may add: its results are re-read on every server-side iteration of the call. */
+export const WEB_SEARCH_RESULT_TOKENS = 25_000;
+
 /**
  * The most one request can cost, in micro-USD, before it is sent. Input is
  * bounded by the UTF-8 size of the serialised request at one token per byte
  * (no token is shorter than a byte), plus a fixed overhead, every token
  * priced at the dearest input rate; output is `max_tokens` at the output rate.
+ * Each allowed search adds WEB_SEARCH_RESULT_TOKENS of input and its fee.
  */
 export function maxRequestCostMicroUsd(params: Anthropic.MessageCreateParamsNonStreaming, files: readonly AttachedFile[] = []): number {
   // The base64 of a file is priced by the file's pixels and pages, not by its size.
   const text = JSON.stringify(params, (_key, value: unknown) => (isFileSource(value) ? { ...value, data: '' } : value));
-  const inputTokens = Buffer.byteLength(text, 'utf8') + REQUEST_OVERHEAD_TOKENS + files.reduce((sum, file) => sum + fileTokenBound(file), 0);
+  const searches = maxSearches(params);
+  const inputTokens =
+    Buffer.byteLength(text, 'utf8') + REQUEST_OVERHEAD_TOKENS + files.reduce((sum, file) => sum + fileTokenBound(file), 0) + searches * WEB_SEARCH_RESULT_TOKENS;
   const price = priceFor(params.model, inputTokens);
   const inputRate = Math.max(price.input, price.cacheWrite, price.cacheRead);
-  return Math.ceil((inputTokens * inputRate + params.max_tokens * price.output) / 1000);
+  return Math.ceil((inputTokens * inputRate + params.max_tokens * price.output) / 1000) + searches * WEB_SEARCH_MICRO_USD;
+}
+
+/** The searches a request may make: the `max_uses` of its web search tool. */
+function maxSearches(params: Anthropic.MessageCreateParamsNonStreaming): number {
+  return (params.tools ?? []).reduce((sum, tool) => (tool.type === 'web_search_20250305' ? sum + (tool.max_uses ?? 0) : sum), 0);
 }
 
 /** A base64 source of an image or document block. */
