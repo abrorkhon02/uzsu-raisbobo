@@ -71,7 +71,10 @@ describe('the patch note list', () => {
 
   it('starts at version 0.1 on 2026-12-09 and ends with the newest release', () => {
     expect(PATCH_NOTES[0]).toMatchObject({ version: '0.1', date: '2026-12-09' });
-    expect(PATCH_NOTES.at(-1)!.version > PATCH_NOTES.at(-2)!.version).toBe(true);
+    const parts = (version: string): number[] => version.split('.').map(Number);
+    const [newMajor, newMinor] = parts(PATCH_NOTES.at(-1)!.version);
+    const [oldMajor, oldMinor] = parts(PATCH_NOTES.at(-2)!.version);
+    expect(newMajor! > oldMajor! || (newMajor === oldMajor && newMinor! > oldMinor!)).toBe(true);
   });
 
   it('has a title and short items without em dashes in every note', () => {

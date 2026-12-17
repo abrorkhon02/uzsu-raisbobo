@@ -11,9 +11,11 @@ const FULL_HTML = whatsNewMessage([...PATCH_NOTES].reverse());
 const NEWEST_NOTE_HTML = [
   `${HEADER}`,
   '',
-  '<b>Rais 0.8</b> · 17 Dec 2026 · Pings',
-  '<blockquote expandable>• Ask Rais to ping who has not voted yet: he tags everyone in the chat who has not answered the poll.',
-  '• Ask Rais to ping anyone on the people register: he tags them, with or without a username.</blockquote>',
+  '<b>Rais 0.10</b> · 17 Dec 2026 · Folded release notes',
+  '<blockquote expandable>• /whatsnew lists every version with its date and title, each folded so it opens with a tap.',
+  '• Questions about structure and roles start from the Structure page, and a role without a confirmed holder shows as not named.',
+  '• Charts and trees fit a phone screen.',
+  '• When Rais gets something wrong and is corrected, he gives the fixed answer straight away.</blockquote>',
 ].join('\n');
 
 const VERSION_0_1_HTML = [
@@ -136,10 +138,10 @@ describe('the whats_new tool', () => {
 
     const result = toolResult(h, 1);
     expect(result.isError).toBe(false);
-    expect(result.content).toContain('"version":"0.7"');
+    expect(result.content).toContain('"version":"0.8"');
     expect(result.content).toContain('"date":"2026-12-17"');
     expect(result.json.notes!.map((note) => note.id)).toEqual(latestNotes(3).map((note) => note.id));
-    expect(result.json.notes!.map((note) => note.version)).toEqual(['0.8', '0.7', '0.6']);
+    expect(result.json.notes!.map((note) => note.version)).toEqual(['0.10', '0.9', '0.8']);
     expect(result.json.notes![0]!.version).toBe(PATCH_NOTES.at(-1)!.version);
     expect(result.json.notes![0]!.date).toBe(PATCH_NOTES.at(-1)!.date);
     expect(result.json.notes![0]).toMatchObject({ title: PATCH_NOTES.at(-1)!.title, items: PATCH_NOTES.at(-1)!.items });
@@ -194,7 +196,7 @@ describe('the whats_new tool', () => {
     expect(offered).toContain('whats_new');
     const result = toolResult(h, 1);
     expect(result.isError).toBe(false);
-    expect(result.content).toContain('"version":"0.7"');
+    expect(result.content).toContain('"version":"0.8"');
     expect(result.content).toContain('"date":"2026-12-17"');
     expect(result.json.notes!.map((note) => note.id)).toEqual(latestNotes(3).map((note) => note.id));
   });
