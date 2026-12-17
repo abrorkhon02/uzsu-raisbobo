@@ -1,5 +1,6 @@
 import { GrammyError, type Api } from 'grammy';
 import { addBerlinDays, type Clock } from './clock';
+import { filterLinks, unaskedPolicy, type TelegramTargets } from './format/links';
 import { sendHtmlText } from './htmlSend';
 import { logError, type Logger } from './logger';
 import { REMINDER_CLAIM_LEASE_MS, type ChatReminder, type ReminderRepeat, type Store } from './store/types';
@@ -40,6 +41,8 @@ export interface ChatReminderDeps {
   api: Pick<Api, 'sendMessage'>;
   logger: Logger;
   clock: Clock;
+  /** Our own Telegram chats: t.me links to them stay clickable in a reminder. */
+  linkTargets?: TelegramTargets;
 }
 
 export interface ChatReminderTickResult {
@@ -96,7 +99,8 @@ async function deliver(deps: ChatReminderDeps, reminder: ChatReminder, result: C
     return;
   }
   try {
-    await sendHtmlText(api, logger, reminder.chatId, reminder.threadId ?? undefined, `⏰ ${escapeHtml(reminder.text)}`);
+    // The text was written by the model: only trusted links stay clickable and no @handle pings.
+    await sendHtmlText(api, logger, reminder.chatId, reminder.threadId ?? undefined, filterLinks(`⏰ ${escapeHtml(reminder.text)}`, unaskedPolicy(deps.linkTargets)));
   } catch (error) {
     now = clock();
     if (chatUnreachable(error)) {

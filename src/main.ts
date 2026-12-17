@@ -11,7 +11,7 @@ import { ConfigError, parseEnv } from './config';
 import { elevenLabsTranscriber } from './model/transcribe';
 import { HttpGitHubClient } from './github/http';
 import { createHealthChecker } from './health/checks';
-import { HEARTBEAT_INTERVAL_MS, heartbeatPath, writeHeartbeat } from './health/stopAlert';
+import { alertRecipient, HEARTBEAT_INTERVAL_MS, heartbeatPath, writeHeartbeat } from './health/stopAlert';
 import { KnowledgeIndex } from './knowledge/index';
 import { HttpLinearClient } from './linear/http';
 import { WorkspaceLinearClient } from './linear/workspaces';
@@ -27,6 +27,7 @@ import { anthropicModelClient } from './model/client';
 import { HttpNotionClient } from './notion/http';
 import { KNOWLEDGE_SYNC_INTERVAL_MS, runKnowledgeTicks } from './notion/sync';
 import { seedRegisterFromPeople, syncRegisterFromLinear } from './register/seed';
+import { announcePatchNotes } from './patchNotesAnnounce';
 import { loadRuntimeConfig } from './runtimeConfig';
 import { scheduleEvery } from './scheduler';
 import { loadDepartments } from './reminders/departments';
@@ -174,6 +175,7 @@ async function main(): Promise<void> {
           clientFor: mailClientFor,
           access: mailAccess,
           send: sendMail,
+          linkTargets: app.linkTargets,
           hours: env.MAIL_WATCH_HOURS,
         });
   // The knowledge sync runs at most once per Berlin two-hour slot, claimed in the
@@ -230,6 +232,18 @@ async function main(): Promise<void> {
   // The command menus run in the background: a hung Telegram request must not hold back polling or the timers.
   app.reminders?.syncProfile().catch((error: unknown) => logError(logger, error, 'command_sync_failed'));
   syncPrivateMenus(app.bot.api, logger, { exec: register.exec, brief: register.brief, reminders: app.reminders !== null }).catch((error: unknown) => logError(logger, error, 'command_sync_failed'));
+  // Patch notes go out in the background too; a failed send is logged, retried at the next start, and never holds back polling.
+  const ownerChat = alertRecipient(process.env, register.owner);
+  if (ownerChat === null && (process.env.ALERT_TELEGRAM_ID?.trim() ?? '') !== '') {
+    logger.warn({ event: 'alert_recipient_invalid' }, 'ALERT_TELEGRAM_ID is not a positive Telegram user id: patch notes are not sent');
+  }
+  const announced = announcePatchNotes({
+    store,
+    logger,
+    clock: systemClock,
+    recipient: ownerChat,
+    send: (html) => (ownerChat === null ? Promise.resolve() : sendHtmlText(app.bot.api, logger, ownerChat, undefined, html)),
+  });
 
   // Timers start only after the startup work above, so no tick races recovery.
   // The heartbeat file tells the stop alert (a separate cron script) that the main loop still runs; a write failure is logged by the scheduler and never stops the bot.
@@ -265,7 +279,7 @@ async function main(): Promise<void> {
       ? (): void => {}
       : scheduleEvery(logger, 'reminders', REMINDER_TICK_MS, () => app.reminders!.service.runIfDue(), { runNow: true });
   const stopChatReminders = scheduleEvery(logger, 'chat_reminders', CHAT_REMINDER_TICK_MS, () =>
-    runChatReminderTick({ store, api: app.bot.api, logger, clock: systemClock }),
+    runChatReminderTick({ store, api: app.bot.api, logger, clock: systemClock, linkTargets: app.linkTargets }),
     { runNow: true },
   );
   const stopPoll =
@@ -300,9 +314,9 @@ async function main(): Promise<void> {
     stopReminders();
     stopPoll();
     stopChatReminders();
-    void app
-      .shutdown()
-      .catch((error: unknown) => logError(logger, error, 'shutdown_failed'))
+    // A patch note in flight gets a short bound to record its send before the store closes.
+    const announceSettled = Promise.race([announced, new Promise<void>((resolve) => setTimeout(resolve, 5000))]);
+    void Promise.all([app.shutdown().catch((error: unknown) => logError(logger, error, 'shutdown_failed')), announceSettled])
       .finally(() => {
         void Promise.all([prisma.$disconnect(), applicationReader?.disconnect()]).finally(() => process.exit(0));
       });

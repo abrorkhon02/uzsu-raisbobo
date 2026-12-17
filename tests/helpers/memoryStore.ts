@@ -341,6 +341,13 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     return Promise.resolve();
   }
 
+  finishJobRuns(keys: readonly string[], at: Date): Promise<void> {
+    for (const key of keys) {
+      if (!this.jobRuns.has(key)) this.jobRuns.set(key, { status: 'finished', claimedAt: at, finishedAt: at });
+    }
+    return Promise.resolve();
+  }
+
   failJobRun(key: string): Promise<void> {
     const row = this.jobRuns.get(key);
     if (row?.status === 'running') row.status = 'failed';
@@ -354,7 +361,7 @@ export class MemoryStore extends MemoryReminderStore implements Store {
   releaseInterruptedJobRuns(): Promise<number> {
     let count = 0;
     for (const [key, row] of this.jobRuns) {
-      if (row.status === 'running') {
+      if (row.status === 'running' && !key.startsWith('patch-note:')) {
         this.jobRuns.delete(key);
         count += 1;
       }
@@ -906,7 +913,7 @@ export class MemoryStore extends MemoryReminderStore implements Store {
   savePoll(poll: NewPoll): Promise<Poll> {
     const existing = [...this.polls.values()].find((p) => p.telegramPollId === poll.telegramPollId);
     if (existing) return Promise.resolve(structuredClone(existing));
-    const saved: Poll = { id: randomUUID(), ...structuredClone(poll), closedAt: null, totals: null };
+    const saved: Poll = { id: randomUUID(), ...structuredClone(poll), closedAt: null, totals: structuredClone(poll.totals ?? null) };
     this.polls.set(saved.id, saved);
     return Promise.resolve(structuredClone(saved));
   }
@@ -932,7 +939,7 @@ export class MemoryStore extends MemoryReminderStore implements Store {
   recordPollAnswer(answer: PollAnswer): Promise<void> {
     const key = `${answer.pollId}:${answer.telegramUserId}`;
     if (answer.optionIds.length === 0) this.pollVotes.delete(key);
-    else this.pollVotes.set(key, { ...answer, optionIds: [...answer.optionIds] });
+    else this.pollVotes.set(key, { ...answer, optionIds: [...answer.optionIds], optionPersistentIds: [...answer.optionPersistentIds] });
     return Promise.resolve();
   }
 
@@ -949,7 +956,7 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     const found = [...this.pollVotes.values()]
       .filter((a) => a.pollId === pollId)
       .sort((a, b) => a.answeredAt.getTime() - b.answeredAt.getTime() || a.telegramUserId - b.telegramUserId)
-      .map((a) => ({ ...a, optionIds: [...a.optionIds] }));
+      .map((a) => ({ ...a, optionIds: [...a.optionIds], optionPersistentIds: [...a.optionPersistentIds] }));
     return Promise.resolve(found);
   }
 

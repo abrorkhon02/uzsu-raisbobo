@@ -4,7 +4,8 @@ import { placementOptions, type Placement } from '../services/actions';
 import { parseAnswer, sourcesLine, type AnswerSource, type AnswerTier } from './answer';
 import { DETAILS_TITLE } from '../copy';
 import { expandableQuote, htmlToPlain, toPlainText, toTelegramHtml } from './html';
-import { splitMessage, truncate, TELEGRAM_MAX_TEXT } from '../text';
+import { splitMessage, truncate, visibleLength, TELEGRAM_MAX_TEXT } from '../text';
+import { filterLinks, filterPlainLinks, type LinkPolicy } from './links';
 import { splitHtml } from './split';
 
 type SendApi = Pick<Api, 'sendMessage'>;
@@ -15,6 +16,8 @@ export interface SendHooks {
   onSent?: (messageId: number, text: string) => void;
   /** Checked before each further plain chunk; false stops the part. */
   allowed?: () => Promise<boolean>;
+  /** Applied to each plain chunk after the cut, as the link rule: a cut can leave a new link at a chunk's edge. */
+  plainPiece?: (piece: string) => string;
 }
 
 export function rejectedHtml(error: unknown): boolean {
@@ -43,8 +46,9 @@ export async function sendHtmlPart(
     logger.warn({ event: 'answer_html_rejected' }, 'telegram rejected the answer markup, sent as plain text');
   }
   // The plain text can be longer than the HTML (links become "title (url)"), so it may need several messages.
-  const pieces = splitMessage(plain);
-  if (pieces.length === 0) pieces.push(plain);
+  const cut = splitMessage(plain);
+  if (cut.length === 0) cut.push(plain);
+  const pieces = hooks.plainPiece === undefined ? cut : checkedPieces(cut, hooks.plainPiece, splitMessage, (piece) => piece.length);
   const { reply_markup: keyboard, reply_parameters: replyTo, ...rest } = options;
   let lastId = 0;
   for (const [index, piece] of pieces.entries()) {
@@ -98,6 +102,8 @@ export interface DeliverOptions {
   memberVisible?: (pageId: string) => boolean;
   /** Called with the id and the plain text of every message sent, every plain chunk included. */
   sent?: (messageId: number, text: string) => void;
+  /** The link rule of this answer: every part sent, HTML and plain, passes it. */
+  links: LinkPolicy;
 }
 
 /**
@@ -108,14 +114,14 @@ export interface DeliverOptions {
  * left out of it.
  */
 export async function deliverAnswer(options: DeliverOptions, text: string, sources: readonly AnswerSource[]): Promise<void> {
-  const { api, logger, placement, allowed, tier } = options;
+  const { api, logger, placement, allowed, tier, links } = options;
   const { summary, details } = parseAnswer(text, tier);
   // A member answer shows only pages members can still read.
   const readable = (list: readonly AnswerSource[]): AnswerSource[] =>
     tier === 'member' && options.memberVisible
       ? list.filter((source) => source.pageId === undefined || options.memberVisible!(source.pageId))
       : [...list];
-  const summaryParts = splitHtml(toTelegramHtml(summary));
+  const summaryParts = filteredParts(toTelegramHtml(summary), links);
   const detailsHtml = details === null ? '' : toTelegramHtml(details);
   const quote = detailsHtml.length === 0 ? '' : expandableQuote(`<b>${DETAILS_TITLE}</b>\n${detailsHtml}`);
   const lead = summaryParts.slice(0, -1);
@@ -126,6 +132,7 @@ export async function deliverAnswer(options: DeliverOptions, text: string, sourc
     await sendHtmlPart(api, logger, placement.chatId, html, placementOptions(first ? placement : { ...placement, replyTo: undefined }), plain, {
       onSent: (id, shown) => options.sent?.(id, shown),
       allowed,
+      plainPiece: (piece) => filterPlainLinks(piece, links),
     });
     first = false;
     return true;
@@ -134,9 +141,27 @@ export async function deliverAnswer(options: DeliverOptions, text: string, sourc
   // The rest of the answer is built as it goes out: the last piece of the summary, the sources line
   // as it stands now (a page that closed meanwhile is left out) and the quote, cut at the limit.
   const current = readable(sources);
-  const rest = splitHtml([tail, sourcesLine(current), quote].filter((piece) => piece.length > 0).join('\n\n'));
+  const rest = filteredParts([tail, sourcesLine(current), quote].filter((piece) => piece.length > 0).join('\n\n'), links);
   const single = lead.length === 0 && rest.length === 1;
-  for (const part of rest) if (!(await send(part, single ? plainOf(summary, details, current) : undefined))) return;
+  for (const part of rest) if (!(await send(part, single ? filterPlainLinks(plainOf(summary, details, current), links) : undefined))) return;
+}
+
+/**
+ * The pieces after a cut, each passed through the link rule again: a cut inside
+ * a trusted link can leave the rest of it, read on its own, as an untrusted
+ * link at the start of the next piece. A piece the rule made longer than
+ * Telegram's limit is cut once more, and its pieces are checked the same way.
+ */
+function checkedPieces(pieces: readonly string[], rule: (piece: string) => string, split: (text: string) => string[], length: (piece: string) => number): string[] {
+  return pieces.flatMap((piece) => {
+    const checked = rule(piece);
+    return length(checked) <= TELEGRAM_MAX_TEXT ? [checked] : split(checked).map(rule);
+  });
+}
+
+/** Model HTML with the link rule applied, cut to Telegram's limit, and each part checked again after the cut. */
+function filteredParts(html: string, links: LinkPolicy): string[] {
+  return checkedPieces(splitHtml(filterLinks(html, links)), (part) => filterLinks(part, links), (part) => splitHtml(part), visibleLength);
 }
 
 /** Plain text of a whole one-message answer, from the model's own text. */

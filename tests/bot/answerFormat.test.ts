@@ -231,14 +231,14 @@ describe('sources', () => {
 describe('markup Telegram refuses', () => {
   it('resends the part as plain text without markers and logs it', async () => {
     const h = await harness();
-    h.model.script(text('**Bold** [Events](https://a.example) here.'));
+    h.model.script(text('**Bold** [Events](https://linear.app/a) here.'));
     h.tg.failNext('sendMessage', 400, "Bad Request: can't parse entities: Unsupported start tag");
 
     await h.send(privateText(TG.amina, 'q'));
 
     const sent = h.tg.messagesTo(TG.amina.id);
     expect(sent).toHaveLength(1);
-    expect(sent[0]!.payload.text).toBe('Bold [Events](https://a.example) here.'.replace('[Events](https://a.example)', 'Events (https://a.example)'));
+    expect(sent[0]!.payload.text).toBe('Bold [Events](https://linear.app/a) here.'.replace('[Events](https://linear.app/a)', 'Events (https://linear.app/a)'));
     expect(sent[0]!.payload.parse_mode).toBeUndefined();
     expect(h.logs.some((entry) => entry.includes('answer_html_rejected'))).toBe(true);
   });

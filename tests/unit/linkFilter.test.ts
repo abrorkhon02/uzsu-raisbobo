@@ -1,0 +1,202 @@
+import { describe, expect, it } from 'vitest';
+import { GrammyError } from 'grammy';
+import { deliverAnswer } from '../../src/format/deliver';
+import { toTelegramHtml } from '../../src/format/html';
+import { filterLinks, filterPlainLinks, telegramTargets, type LinkPolicy } from '../../src/format/links';
+import { createLogger } from '../../src/logger';
+
+const TELEGRAM = telegramTargets([-1001234567890], ['https://t.me/+InviteHash', 'https://t.me/uzsu_de', 'https://forms.gle/abc'], 'RaisBoboBot');
+const ZWJ = '‍';
+
+function policy(asker = ''): LinkPolicy {
+  return { telegram: TELEGRAM, asker };
+}
+
+function filtered(markdown: string, asker = ''): string {
+  return filterLinks(toTelegramHtml(markdown), policy(asker));
+}
+
+describe('trusted links', () => {
+  it('keep Linear, Notion, studentsunion.uz and their allowed subdomains clickable', () => {
+    expect(filtered('[UZSP-88](https://linear.app/uzsu/issue/UZSP-88/poster)')).toBe('<a href="https://linear.app/uzsu/issue/UZSP-88/poster">UZSP-88</a>');
+    expect(filtered('[Guide](https://www.notion.so/Guide-abc123?pvs=4)')).toBe('<a href="https://www.notion.so/Guide-abc123?pvs=4">Guide</a>');
+    expect(filtered('[Page](https://uzsu.notion.site/page-open)')).toBe('<a href="https://uzsu.notion.site/page-open">Page</a>');
+    expect(filtered('see verify.studentsunion.uz and https://studentsunion.uz/about')).toBe('see verify.studentsunion.uz and https://studentsunion.uz/about');
+  });
+
+  it('keep our own Telegram chats: configured chat ids, invite links, public usernames and the bot', () => {
+    expect(filtered('https://t.me/c/1234567890/55 · https://t.me/+InviteHash · t.me/uzsu_de · https://t.me/raisbobobot')).toBe(
+      'https://t.me/c/1234567890/55 · https://t.me/+InviteHash · t.me/uzsu_de · https://t.me/raisbobobot',
+    );
+  });
+
+  it('make other Telegram chats inert', () => {
+    expect(filtered('https://t.me/c/999/1 https://t.me/+OtherHash t.me/scam_channel')).toBe(
+      'https[:]//t[.]me/c/999/1 https[:]//t[.]me/+OtherHash t[.]me/scam_channel',
+    );
+  });
+});
+
+describe('untrusted links', () => {
+  it('lose the anchor and keep the text with the address made inert', () => {
+    expect(filtered('[Click here](https://evil.example/login)')).toBe('Click here (https[:]//evil[.]example/login)');
+  });
+
+  it('are made inert when written bare, with or without a scheme', () => {
+    expect(filtered('Go to https://evil.example/x or evil.com now.')).toBe('Go to https[:]//evil[.]example/x or evil[.]com now.');
+    expect(filtered('ftp://files.example tg://resolve?domain=evilbot 10.0.0.1/admin')).toBe('ftp[:]//files[.]example tg[:]//resolve?domain=evilbot 10[.]0[.]0[.]1/admin');
+  });
+
+  it('cannot pass as a trusted site through userinfo, suffixes, backslashes or look-alike hosts', () => {
+    expect(filtered('[Linear](https://linear.app@evil.com/x)')).toBe('Linear (https[:]//linear[.]app[@]evil[.]com/x)');
+    expect(filtered('https://linear.app@evil.com')).toBe('https[:]//linear[.]app[@]evil[.]com');
+    expect(filtered('https://notion.so.evil.com/page')).toBe('https[:]//notion[.]so[.]evil[.]com/page');
+    expect(filtered('https://evilnotion.so/page')).toBe('https[:]//evilnotion[.]so/page');
+    expect(filtered('https://user:pw@studentsunion.uz/')).toBe('https[:]//user[:]pw[@]studentsunion[.]uz/');
+    expect(filtered('https://xn--linar-9ra.app/x')).toBe('https[:]//xn--linar-9ra[.]app/x');
+    expect(filtered('https://lіnear.app/x')).toBe('https[:]//lіnear[.]app/x');
+    expect(filtered('https://linear.app\\@evil.com')).toBe('https://linear.app\\[@]evil[.]com');
+    expect(filtered('evil。com')).toBe('evil[.]com');
+  });
+
+  it('are found when bold or italic splits them, and inside code', () => {
+    expect(filtered('**evil**.com and `https://evil.com`')).toBe('<b>evil</b>[.]com and <code>https[:]//evil[.]com</code>');
+  });
+
+  it('are made inert in anchors with javascript, data or mixed-case schemes, which keep only their text', () => {
+    const html = '<a href="javascript:alert(1)">a</a> <a href="DATA:text/html,x">b</a> <a href="JaVaScRiPt:x">c</a> <a href="HTTPS://LINEAR.APP/x">d</a>';
+    expect(filterLinks(html, policy())).toBe('a b c <a href="HTTPS://LINEAR.APP/x">d</a>');
+  });
+
+  it('are judged after decoding HTML entities, in an href and in the text', () => {
+    expect(filterLinks('<a href="&#104;ttps://evil.com">x</a>', policy())).toBe('x (https[:]//evil[.]com)');
+    expect(filterLinks('<a href="https://linear.app&#64;evil.com">x</a>', policy())).toBe('x (https[:]//linear[.]app[@]evil[.]com)');
+    expect(filterLinks('visit evil&#46;com or https&#x3A;//evil.org', policy())).toBe('visit evil[.]com or https[:]//evil[.]org');
+    expect(filterLinks('&lt;https://evil.com&gt;', policy())).toBe('&lt;https[:]//evil[.]com&gt;');
+  });
+});
+
+describe('@handles', () => {
+  it('ping only when the asker wrote them', () => {
+    expect(filtered('Ask @alice and @Bob_1, not @mallory.', 'can @alice and @bob_1 help?')).toBe(`Ask @alice and @Bob_1, not @${ZWJ}mallory.`);
+  });
+
+  it('are made inert when only a longer or shorter handle was written', () => {
+    expect(filtered('@alice @alice_b', 'ping @alice_bob')).toBe(`@${ZWJ}alice @${ZWJ}alice_b`);
+  });
+
+  it('next to a trusted link are judged on their own', () => {
+    expect(filtered('(@admin)https://linear.app/x')).toBe(`(@${ZWJ}admin)https://linear.app/x`);
+  });
+});
+
+describe('what the asker wrote', () => {
+  it('keeps the handles live but opens no untrusted link, bare or in an anchor', () => {
+    const asker = 'Summarise https://example.org/report?id=7 and ask @kamola about blog.example.com';
+    expect(filtered('**Report**: https://example.org/report?id=7, see blog.example.com, cc @kamola', asker)).toBe(
+      '<b>Report</b>: https[:]//example[.]org/report?id=7, see blog[.]example[.]com, cc @kamola',
+    );
+    expect(filtered('[report](https://example.org/report?id=7) [blog](https://blog.example.com)', asker)).toBe(
+      'report (https[:]//example[.]org/report?id=7) blog (https[:]//blog[.]example[.]com)',
+    );
+  });
+
+  it('does not open a different link on the same host', () => {
+    expect(filtered('https://example.org/other', 'see https://example.org/report')).toBe('https[:]//example[.]org/other');
+  });
+});
+
+describe('plain text and formatting', () => {
+  it('leaves text without links unchanged, escaping intact', () => {
+    expect(filtered('**3 tasks** due, R&D <draft> e.g. v1.2 at 3.5 hours')).toBe('<b>3 tasks</b> due, R&amp;D &lt;draft&gt; e.g. v1.2 at 3.5 hours');
+  });
+
+  it('is applied to the plain fallback the same way', () => {
+    expect(filterPlainLinks('Docs (https://evil.com) & https://linear.app/x @eve', policy())).toBe(`Docs (https[:]//evil[.]com) & https://linear.app/x @${ZWJ}eve`);
+  });
+
+  it('is idempotent', () => {
+    const once = filtered('https://evil.com @eve [x](https://evil.org)');
+    expect(filterLinks(once, policy())).toBe(once);
+  });
+});
+
+describe('invisible characters', () => {
+  it('are removed before judging, so a link glued with format characters or stray marks is still found', () => {
+    expect(filtered('evil\u200B.\u200Bcom and https\u2060://evil.org and evil\u202E.net')).toBe('evil[.]com and https[:]//evil[.]org and evil[.]net');
+    expect(filtered('evil.\u0301com')).toBe('evil[.]com');
+    expect(filtered('ask \u200B@\u200Dmallory')).toBe(`ask @${ZWJ}mallory`);
+  });
+
+  it('keep combining marks on letters and whole emoji sequences', () => {
+    const text = 'Cafe\u0301 👍🏽 1\uFE0F\u20E3 👨\u200D👩\u200D👧 🏴\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F} ❤\uFE0F';
+    expect(filtered(text)).toBe(text);
+  });
+});
+
+describe('hosts in any script', () => {
+  it('are link-like and made inert, IDN and punycode alike', () => {
+    expect(filtered('see пример.рф, bücher.de, 例子.中国 and xn--80ak6aa92e.com')).toBe('see пример[.]рф, bücher[.]de, 例子[.]中国 and xn--80ak6aa92e[.]com');
+  });
+});
+
+describe('Telegram links', () => {
+  it('are trusted only as a bare chat, post or invite path, with no query and no fragment', () => {
+    expect(filtered('https://t.me/uzsu_de/12')).toBe('https://t.me/uzsu_de/12');
+    expect(filtered('https://t.me/raisbobobot?startapp=x https://t.me/raisbobobot/app?startapp=1 https://t.me/uzsu_de#x https://t.me/raisbobobot?start=pay')).toBe(
+      'https[:]//t[.]me/raisbobobot?startapp=x https[:]//t[.]me/raisbobobot/app?startapp=1 https[:]//t[.]me/uzsu_de#x https[:]//t[.]me/raisbobobot?start=pay',
+    );
+  });
+
+  it('register the channel of a configured t.me/s/ preview link', () => {
+    const targets = telegramTargets([], ['https://t.me/s/UZSU_news']);
+    expect(targets.usernames).toEqual(['uzsu_news']);
+    expect(filterLinks('t.me/uzsu_news', { telegram: targets, asker: '' })).toBe('t.me/uzsu_news');
+  });
+});
+
+describe('trusted links with any path', () => {
+  it('keep their anchor with a Unicode path or commas in the query', () => {
+    expect(filtered('[Seite](https://www.notion.so/Übersicht-abc123) [Board](https://linear.app/uzsu/view?ids=1,2,3)')).toBe(
+      '<a href="https://www.notion.so/Übersicht-abc123">Seite</a> <a href="https://linear.app/uzsu/view?ids=1,2,3">Board</a>',
+    );
+    expect(filtered('https://studentsunion.uz/о-нас?tags=a,b')).toBe('https://studentsunion.uz/о-нас?tags=a,b');
+  });
+});
+
+describe('an answer cut into several messages', () => {
+  // One bare Linear link longer than a message: the hard cut leaves "evil.com/login" starting the second message.
+  const head = 'https://linear.app/uzsu/issue/';
+  const long = `${head}${'a'.repeat(4096 - head.length)}evil.com/login`;
+  const options = (api: { sendMessage: (chat: number, text: string, other: { parse_mode?: string }) => Promise<{ message_id: number }> }) => ({
+    api: api as never,
+    logger: createLogger('silent'),
+    placement: { chatId: 5 },
+    allowed: () => Promise.resolve(true),
+    tier: 'exec' as const,
+    links: policy(),
+  });
+
+  it('checks each message again after the cut', async () => {
+    const sent: string[] = [];
+    // Text after the link fills the second message, so a third follows and the second is not the last.
+    await deliverAnswer(options({ sendMessage: (_chat, text) => Promise.resolve({ message_id: sent.push(text) }) }), `${long} ${'word '.repeat(1000)}`, []);
+    expect(sent).toHaveLength(3);
+    expect(sent[0]).toBe(long.slice(0, 4096));
+    expect(sent[1]!.startsWith('evil[.]com/login word word')).toBe(true);
+  });
+
+  it('checks each plain piece again when Telegram refuses the markup', async () => {
+    // One short anchor: a single HTML message, but its plain form "x (url)" runs past the limit and is cut the same way.
+    const url = `${head}${'a'.repeat(4096 - 'x ('.length - head.length)}evil.com/login`;
+    const sent: string[] = [];
+    const refusing = (_chat: number, text: string, other: { parse_mode?: string }) =>
+      other.parse_mode === 'HTML'
+        ? Promise.reject(new GrammyError('x', { ok: false, error_code: 400, description: "Bad Request: can't parse entities" }, 'sendMessage', {}))
+        : Promise.resolve({ message_id: sent.push(text) });
+    await deliverAnswer(options({ sendMessage: refusing }), `[x](${url})`, []);
+    expect(sent).toHaveLength(2);
+    expect(sent[0]).toBe(`x (${url}`.slice(0, 4096));
+    expect(sent[1]).toBe('evil[.]com/login)');
+  });
+});

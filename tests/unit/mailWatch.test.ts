@@ -109,6 +109,7 @@ function setup(options: {
     clock: () => now.value,
     logger,
     groupChatId: GROUP,
+    linkTargets: { chatIds: [], usernames: [], invites: [] },
     clientFor: (mailbox) => options.clients.get(mailbox.label)!,
     send: (chatId, threadId, value) => {
       sent.push({ chatId, ...(threadId === undefined ? {} : { threadId }), text: value });

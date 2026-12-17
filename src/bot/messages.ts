@@ -6,9 +6,11 @@ import type { Assistant, Reply } from '../assistant';
 import { sendBrief } from '../brief/send';
 import type { BriefProvider } from '../brief/types';
 import { berlinDate, type Clock } from '../clock';
-import { assistantHelp, CARD_NOT_POSTED, CARD_STATE_UNKNOWN, cardsPartlyPosted, line } from '../copy';
+import { assistantHelp, CARD_NOT_POSTED, CARD_STATE_UNKNOWN, cardsPartlyPosted, line, whatsNewMessage } from '../copy';
+import { latestNotes } from '../patchNotes';
 import { FILE_QUESTION, type AttachedFile } from '../model/files';
 import { deliverAnswer, sendHtmlPart } from '../format/deliver';
+import { withBotUsername, type TelegramTargets } from '../format/links';
 import { splitHtml } from '../format/split';
 import { logError, type Logger } from '../logger';
 import type { ChatMemory } from '../memory/chatMemory';
@@ -59,6 +61,8 @@ export interface MessageHandlerOptions {
   spend: SpendLedger;
   /** Turns a voice message into text; absent without an ElevenLabs key. */
   transcribe?: Transcriber;
+  /** Our own Telegram chats from configuration; the bot's username is added per turn. */
+  linkTargets: TelegramTargets;
 }
 
 type StoreSlice<T, K extends keyof T> = { [P in K]: T[P] };
@@ -330,6 +334,7 @@ function replySender(turn: Turn, allowed: () => Promise<boolean>, tier: 'exec' |
           if (!turn.isPrivate) options.answers?.add(placement.chatId, messageId);
           recordAnswer(turn, messageId, shown);
         },
+        links: { telegram: withBotUsername(options.linkTargets, ctx.me.username), asker: turn.text },
       },
       reply.text,
       reply.sources,
@@ -351,6 +356,7 @@ async function handle(turn: Turn, person: Person): Promise<void> {
   const sendHtml = htmlSender(turn, allowed);
   if (command === 'start' && isPrivate) return sendHtml(line('start', options.pick));
   if (command === 'help' && isPrivate) return sendHtml(assistantHelp(options.briefRecipients.includes(person.telegramId)));
+  if (command === 'whatsnew' && isPrivate) return sendHtml(whatsNewMessage(latestNotes(3)));
   if (command === 'access' && isPrivate && person.telegramId === options.access.register.owner) {
     return sendHtml(accessSummary(options.access.register, options.people, await membersToday(options)));
   }

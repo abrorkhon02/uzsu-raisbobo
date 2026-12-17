@@ -297,10 +297,23 @@ export interface SavedFactQuery {
   limit: number;
 }
 
-/** Per-option voter counts of a poll, as Telegram last reported them, and the total of distinct voters. */
+/** One option of a poll as Telegram last listed it; `addedBy` is the first name of a member who added it after creation. */
+export interface PollOptionSnapshot {
+  /** Telegram's persistent id of the option; absent on a snapshot stored before ids were kept. */
+  persistentId?: string;
+  text: string;
+  addedBy: string | null;
+}
+
+/**
+ * Per-option voter counts of a poll, as Telegram last reported them, and the total of distinct voters. `options` is
+ * the option list of the same update, in Telegram's current order, so counts and labels always come from one
+ * snapshot; it is absent on a poll stored before members could add options, which then falls back to `Poll.options`.
+ */
 export interface PollTotals {
   counts: number[];
   voters: number;
+  options?: PollOptionSnapshot[];
 }
 
 /** A poll Rais created. `telegramPollId` is Telegram's poll id, the key of poll and poll_answer updates. */
@@ -320,13 +333,16 @@ export interface Poll {
   totals: PollTotals | null;
 }
 
-export type NewPoll = Omit<Poll, 'id' | 'closedAt' | 'totals'>;
+/** A new poll sent by the bot carries the option list Telegram returned when it was sent, so every poll has a snapshot from the start. */
+export type NewPoll = Omit<Poll, 'id' | 'closedAt' | 'totals'> & { totals?: PollTotals };
 
 /** One person's current vote on a poll; a retracted vote has no row. */
 export interface PollAnswer {
   pollId: string;
   telegramUserId: number;
   optionIds: number[];
+  /** Persistent ids of the chosen options, matching `PollOptionSnapshot.persistentId`; empty on a vote stored before they were kept. */
+  optionPersistentIds: string[];
   /** The Telegram display name at vote time. */
   voterName: string | null;
   answeredAt: Date;
@@ -553,14 +569,20 @@ export interface Store extends ReminderStore {
   retryJobRun(key: string, at: Date): Promise<boolean>;
   /** Running -> finished: the once-per-run guarantee, kept until the row is purged. */
   finishJobRun(key: string, at: Date): Promise<void>;
+  /**
+   * Absent -> finished for every key in one atomic write; keys that already
+   * have a row are left as they are. A crash leaves all of them or none.
+   */
+  finishJobRuns(keys: readonly string[], at: Date): Promise<void>;
   /** Running -> failed: a later tick of the same slot or day may retry it. */
   failJobRun(key: string): Promise<void>;
   /** The status of the key's row, or null when there is none. */
   jobRunStatus(key: string): Promise<JobRunStatus | null>;
   /**
-   * Deletes every `running` row, and only those. At startup nothing is
-   * running, so such a row was cut off by the last stop; `failed` and
-   * `finished` rows are state and stay. Returns the count.
+   * Deletes every `running` row, and only those, except the `patch-note:`
+   * rows: a note may already have reached Telegram, so it stays at-most-once.
+   * At startup nothing is running, so any other such row was cut off by the
+   * last stop; `failed` and `finished` rows are state and stay. Returns the count.
    */
   releaseInterruptedJobRuns(): Promise<number>;
   /** Every synced knowledge page, for the search index. */
