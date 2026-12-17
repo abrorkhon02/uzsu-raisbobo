@@ -203,7 +203,7 @@ describe('requests to the model', () => {
     expect(first!.system).toHaveLength(1);
     const block = (first!.system as Array<{ type: string; text: string; cache_control?: unknown }>)[0]!;
     expect(block.type).toBe('text');
-    expect(block.cache_control).toEqual({ type: 'ephemeral' });
+    expect(block.cache_control).toEqual({ type: 'ephemeral', ttl: '1h' });
     expect(block.text.startsWith('You are RaisBobo, the assistant of UzSU (Uzbekistan Students Union) in Telegram,')).toBe(true);
     expect(block.text).toContain('Guide to yourself: when someone asks you to introduce yourself');
     expect(block.text).toContain('- Create an issue: _"Create an issue in InfoCom');
@@ -238,7 +238,7 @@ describe('requests to the model', () => {
     expect(system).toHaveLength(2);
     expect(system[0]!.cache_control).toBeUndefined();
     expect(system[1]!.text).toContain('UzSU Germany was founded in Berlin.');
-    expect(system[1]!.cache_control).toEqual({ type: 'ephemeral' });
+    expect(system[1]!.cache_control).toEqual({ type: 'ephemeral', ttl: '1h' });
   });
 
   it('carry the conversation per chat, topic and person, and keep it through half an hour of silence', async () => {
