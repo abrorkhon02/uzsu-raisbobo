@@ -7,8 +7,11 @@ import { escapeText } from './html';
  * subdomains) or to one of our own Telegram chats. Every other link, in an
  * `<a href>` or written bare, becomes plain text Telegram does not link
  * ("evil[.]com"), also when the asker wrote it. An @handle pings only when the
- * asker wrote it; any other gets a zero-width joiner after the @, so Telegram
- * neither links nor notifies.
+ * asker wrote it, or, in an answer to an exec, when it names a person a
+ * ping-granting tool returned in the turn (`LinkPolicy.register`); any other gets a zero-width joiner
+ * after the @, so Telegram neither links nor notifies. A `tg://user?id=` link
+ * stays only for an id of the same set: the one link scheme besides
+ * web links this rule keeps.
  *
  * The rule works on the visible text, as Telegram reads it: entities decoded,
  * formatting tags ignored, and the invisible characters Telegram drops before
@@ -38,6 +41,24 @@ export interface LinkPolicy {
    * address is in the set stays clickable; absent or empty for every text outside an answer.
    */
   searchUrls?: ReadonlySet<string>;
+  /**
+   * People an exec's answer may ping: those a ping-granting tool returned in this turn. Lowercase usernames without the @,
+   * and Telegram user ids for `tg://user?id=` mentions. Absent for members and for every text outside an answer.
+   */
+  register?: RegisterPings;
+}
+
+export interface RegisterPings {
+  handles: ReadonlySet<string>;
+  ids: ReadonlySet<number>;
+}
+
+const MENTION_HREF = /^tg:\/\/user\?id=(\d{1,15})$/;
+/** The text a model copies to mention a register person: their @handle, else a `tg://user` Markdown link; null with neither. */
+export function mentionToken(person: { name: string; telegramUsername: string | null; telegramId: number | null }): string | null {
+  if (person.telegramUsername !== null) return `@${person.telegramUsername}`;
+  if (person.telegramId === null) return null;
+  return `[${person.name.replace(/[[\]\n]/g, ' ').trim() || 'person'}](tg://user?id=${person.telegramId})`;
 }
 
 /** A web address as the search link rule compares it: http(s) only, scheme and host lowercased, path, query and fragment as written. Null for anything else. */
@@ -308,6 +329,7 @@ type Token = { kind: 'tag'; html: string } | { kind: 'text'; text: string };
  */
 export function filterLinks(html: string, policy: LinkPolicy): string {
   const handles = askerHandles(policy.asker);
+  for (const handle of policy.register?.handles ?? []) handles.add(handle);
   const tokens: Token[] = [];
   let last = 0;
   for (const match of html.matchAll(TAG)) {
@@ -323,7 +345,8 @@ export function filterLinks(html: string, policy: LinkPolicy): string {
   for (const token of tokens) {
     if (token.kind === 'tag' && /^<a[\s>]/i.test(token.html)) {
       const href = decodeEntities(ANCHOR_OPEN.exec(token.html)?.[1] ?? '').trim();
-      const trusted = trustedUrl(href, policy, true);
+      const mention = MENTION_HREF.exec(href);
+      const trusted = mention === null ? trustedUrl(href, policy, true) : policy.register?.ids.has(Number(mention[1])) === true;
       if (trusted) {
         kept.push(token);
         open.push(null);

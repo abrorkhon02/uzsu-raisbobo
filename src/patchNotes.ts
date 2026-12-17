@@ -32,6 +32,14 @@ export const PATCH_NOTES: readonly PatchNote[] = [
       'When Rais proposes a change, the card is the whole answer: no extra message.',
     ],
   },
+  {
+    id: '2026-12-17-3',
+    title: 'Pings',
+    items: [
+      'Ask Rais to ping who has not voted yet: he tags everyone in the chat who has not answered the poll.',
+      'Ask Rais to ping anyone on the people register: he tags them, with or without a username.',
+    ],
+  },
 ];
 
 /** The newest `count` notes, newest first. */

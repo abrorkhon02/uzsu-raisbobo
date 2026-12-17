@@ -1,6 +1,7 @@
 import type { Api } from 'grammy';
 import type { AccessGroup, AccessRegister } from './accessRegister';
 import type { Clock } from './clock';
+import { withoutRetry } from './bot/rateLimitRetry';
 import { logError, type Logger } from './logger';
 import type { People, Person } from './people';
 
@@ -14,6 +15,9 @@ export function chatNotFound(error: unknown): boolean {
   const record = error as { error_code?: unknown; description?: unknown } | null;
   return record?.error_code === 400 && typeof record.description === 'string' && /chat not found/i.test(record.description);
 }
+
+/** Telegram's per-user refusals: this user is not in the chat or is no user. */
+const USER_NOT_IN_CHAT = /user not found|USER_NOT_PARTICIPANT|PARTICIPANT_ID_INVALID|member not found/i;
 
 const MEMBER_STATUSES = new Set(['creator', 'administrator', 'member']);
 
@@ -140,6 +144,25 @@ export class Access {
   /** Whether the user is in this chat right now; `fresh` asks Telegram again past the cache. */
   async inGroup(userId: number, chatId: number, options: { fresh?: boolean } = {}): Promise<boolean> {
     return (await this.memberOf(chatId, userId, options.fresh === true)) === 'allowed';
+  }
+
+  /**
+   * One membership probe of a bulk check: no cache, and a 429 is passed on at once, never waited out. A refusal that names
+   * this user (not found, not a participant, invalid id) is `denied`; anything else that fails, such as the bot lacking the
+   * rights to see members, is `unknown`. Never feeds the tier rule.
+   */
+  async probeMember(userId: number, chatId: number): Promise<AccessStatus> {
+    try {
+      const signal = withoutRetry(new AbortController().signal) as unknown as Parameters<Api['getChatMember']>[2];
+      const answer = await this.options.api.getChatMember(chatId, userId, signal);
+      return MEMBER_STATUSES.has(answer.status) || (answer.status === 'restricted' && (answer as { is_member?: boolean }).is_member === true) ? 'allowed' : 'denied';
+    } catch (error) {
+      const record = error as { error_code?: unknown; description?: unknown } | null;
+      if (record?.error_code === 400 && typeof record.description === 'string' && USER_NOT_IN_CHAT.test(record.description)) return 'denied';
+      if (chatNotFound(error)) return 'unknown';
+      logError(this.options.logger, error, 'membership_probe_failed');
+      return 'unknown';
+    }
   }
 
   private execPerson(userId: number): Person | undefined {

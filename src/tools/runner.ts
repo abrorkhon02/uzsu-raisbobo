@@ -6,6 +6,7 @@ import { NotionError, WRITABLE_PROPERTY_TYPES, type WritablePropertyType } from 
 import type { KnowledgeSource } from '../notion/sync';
 import { LinearError, PRIORITY_VALUES, priorityLabel, type LinearClient, type LinearIssue, type LinearState, type LinearTeam, type LinearUser } from '../linear/types';
 import { logError, type Logger } from '../logger';
+import type { AccessStatus } from '../access';
 import type { MailAccess, MailChat } from '../mail/access';
 import { MailError } from '../mail/client';
 import type { Mailbox } from '../mail/config';
@@ -17,6 +18,7 @@ import type { People, Person } from '../people';
 import type { ActionService, Placement } from '../services/actions';
 import { fieldProblem, normalizeField, normalizeUsername, REGISTER_FIELDS, type RegisterField } from '../register/fields';
 import type { ChatReminder, Poll, PollOptionSnapshot, RegisterPerson, Store } from '../store/types';
+import { mentionToken } from '../format/links';
 import { TELEGRAM_MAX_TEXT, truncate } from '../text';
 import { cardPlain, cardText, commentBody, factSource, type ActionPayload } from './actions';
 import {
@@ -87,6 +89,36 @@ export interface TurnFacts {
   stored?: Promise<void>[];
   /** Cards this turn posted; a turn with a posted card and an empty final model text sends nothing, not even the fixed no-answer line. */
   cards?: { posted: number };
+  /** The people a ping-granting tool returned this turn: only they may be pinged in the answer. */
+  pings?: TurnPings;
+}
+
+/**
+ * What this turn's answer may ping: the people ping tools returned, at most MAX_TURN_PINGS in all, `mention_people`
+ * at most MAX_MENTIONED of them. `closed` ends pinging for the turn (search results or another person's audio in it).
+ */
+export interface TurnPings {
+  handles: Set<string>;
+  ids: Set<number>;
+  /** Register ids of the people granted. */
+  people: Set<string>;
+  /** People granted through mention_people. */
+  mentioned: number;
+  closed: boolean;
+}
+
+/** A fresh, open grant set for one turn. */
+export function newTurnPings(): TurnPings {
+  return { handles: new Set(), ids: new Set(), people: new Set(), mentioned: 0, closed: false };
+}
+
+/** Ends pinging for the turn and drops every grant made so far. */
+export function closePings(pings: TurnPings | undefined): void {
+  if (!pings) return;
+  pings.closed = true;
+  pings.handles.clear();
+  pings.ids.clear();
+  pings.people.clear();
 }
 
 /** The person asking, by tier, and where their answer goes. */
@@ -94,6 +126,12 @@ export type ToolContext = ExecToolContext | MemberToolContext;
 
 /** Tools that write at once, without a confirmation card. */
 const FILE_TURN_REFUSED: ReadonlySet<string> = new Set(['set_reminder', 'cancel_reminder', 'forget_message']);
+
+/** The tools that let the answer ping people; refused in a turn with a file or search results. */
+const PING_TOOLS: ReadonlySet<string> = new Set(['poll_non_voters', 'mention_people']);
+
+/** What the model hears back for a ping tool refused in a turn with a file or search results. */
+export const PING_TURN_REFUSAL = 'Pinging is not available in a turn with a file or search results. Nothing was pinged.';
 
 /** What the model hears back for a tool refused in a turn that carries a file. */
 export const FILE_TURN_REFUSAL =
@@ -143,6 +181,17 @@ const RECALL_NOTICE_POLL = 'Poll data from a chat: the question, option texts an
 const MAX_POLL_VOTES = 50;
 /** Recent poll questions named when none matches, so the person can pick. */
 const MAX_POLL_HINTS = 5;
+
+/** People one poll_non_voters call lists. */
+const MAX_NON_VOTERS = 50;
+/** Register people one poll_non_voters call checks against the chat. */
+const MAX_NON_VOTER_CHECKS = 150;
+/** People one answer may ping in all, and how many of them mention_people may name. */
+const MAX_TURN_PINGS = 50;
+const MAX_MENTIONED = 20;
+const PING_LIMIT_NOTICE = 'Ping limit for this message reached. Nobody more can be pinged in this answer. Say so.';
+/** Register entries read to find the people with a Telegram id: far above the register's size. */
+const REGISTER_SCAN = 1000;
 
 const POLL_STORE_FAILED = 'Polls could not be read or stored just now. Tell the person to try again later.';
 
@@ -198,6 +247,8 @@ export interface ToolRunnerOptions {
   mail?: MailToolOptions;
   /** Discussion memory; absent, the memory tools answer that memory is unavailable. */
   memory?: ChatMemory;
+  /** Whether a user is in a chat right now; `unknown` is a failed lookup. Absent, the non-voters tool cannot check and lists nobody. */
+  membership?: (userId: number, chatId: number) => Promise<AccessStatus>;
 }
 
 /** Room a Notion card keeps for the status line and link it gets once it ends. */
@@ -225,6 +276,10 @@ export class ToolRunner {
       this.options.logger.warn({ event: 'file_turn_tool_refused', tool: name }, 'tool refused in a file turn');
       return fail(FILE_TURN_REFUSAL);
     }
+    if ((context.fileTurn === true || (context.tier === 'exec' && context.turn?.pings?.closed === true)) && PING_TOOLS.has(name)) {
+      this.options.logger.warn({ event: 'file_turn_tool_refused', tool: name }, 'ping tool refused in a file turn');
+      return fail(PING_TURN_REFUSAL);
+    }
     const parsed = inputSchemas[name].safeParse(input ?? {});
     if (!parsed.success) return fail(`invalid input: ${parsed.error.issues.map((i) => i.message).join('; ')}`);
     // The assistant answers ask_chat_history inside the turn, where its model calls are counted and paid for.
@@ -236,6 +291,8 @@ export class ToolRunner {
       // Members read only the pages published to the web in Notion.
       if (context.tier === 'member') return ok(await this.readKnowledge(name, parsed.data, 'public'));
       if (name === 'poll_results') return await this.pollResults(parsed.data as ToolInput<'poll_results'>, context);
+      if (name === 'mention_people') return await this.mentionPeople(parsed.data as ToolInput<'mention_people'>, context);
+      if (name === 'poll_non_voters') return await this.pollNonVoters(parsed.data as ToolInput<'poll_non_voters'>, context);
       if (name === 'update_person') return await this.proposePerson(parsed.data as ToolInput<'update_person'>, context);
       if (NOTION_WRITE_TOOLS.has(name)) return await this.proposeNotion(name, parsed.data, context);
       if (POLL_WRITE_TOOLS.has(name)) return await this.proposePoll(name, parsed.data, context);
@@ -255,7 +312,7 @@ export class ToolRunner {
         if (specific !== null) return fail(specific);
       }
       logError(this.options.logger, error, 'tool_failed');
-      if (name === 'poll_results' || POLL_WRITE_TOOLS.has(name)) return fail(POLL_STORE_FAILED);
+      if (name === 'poll_results' || name === 'poll_non_voters' || POLL_WRITE_TOOLS.has(name)) return fail(POLL_STORE_FAILED);
       if (REMINDER_TOOL_NAMES.has(name)) return fail(REMINDER_STORE_FAILED);
       return fail('The tool failed, probably because Linear could not be reached. Tell the person to try again later.');
     }
@@ -540,6 +597,7 @@ export class ToolRunner {
     return {
       people: found.map((person) => ({
         name: person.name,
+        mention: mentionToken(person),
         telegram_username: person.telegramUsername === null ? null : `@${person.telegramUsername}`,
         country: person.country,
         team: person.team,
@@ -843,17 +901,10 @@ export class ToolRunner {
    * people register, else the allowlist, else the Telegram name stored with the vote. An anonymous poll gives counts only.
    */
   private async pollResults(input: ToolInput<'poll_results'>, context: ExecToolContext): Promise<ToolOutcome> {
-    const { memory, store } = this.options;
-    if (!memory) return fail('Chat memory is not available here.');
-    const visible = await memory.visibleChats({ id: context.asker.telegramId, tier: 'exec' }, context.chat.id);
-    // In a group only that group's polls; in a private chat every chat the asker may read.
-    const here = context.chat.id < 0 ? visible.filter((chatId) => chatId === context.chat.id) : visible;
-    const found: Poll[] = [];
-    for (const chatId of here) found.push(...(await store.listPollsInChat(chatId, POLL_SCAN)));
-    found.sort(newestFirst);
-    const ordered = inTopicFirst(found, { chatId: context.placement.chatId, threadId: context.placement.threadId });
-    const poll = pickPoll(ordered, input.poll);
-    if (!poll) return fail(`No poll created by Rais in the chats this person may read matches.${pollHints(ordered)} Say so; do not guess.`);
+    const { store } = this.options;
+    const picked = await this.pickPollFor(input.poll, context);
+    if ('error' in picked) return fail(picked.error);
+    const { poll } = picked;
     const base = {
       question: poll.question,
       chat: poll.chatId > 0 ? 'private chat' : 'group',
@@ -899,6 +950,104 @@ export class ToolRunner {
       truncated: mapped.length > votes.length,
       votes,
     });
+  }
+
+  /** Lets the answer of this turn ping the person: their handle and Telegram id join the turn's set. */
+  private grantPing(person: RegisterPerson, context: ExecToolContext, viaMention: boolean): boolean {
+    const pings = context.turn?.pings;
+    if (!pings || pings.closed) return false;
+    if (!pings.people.has(person.id)) {
+      if (pings.people.size >= MAX_TURN_PINGS || (viaMention && pings.mentioned >= MAX_MENTIONED)) return false;
+      pings.people.add(person.id);
+      if (viaMention) pings.mentioned += 1;
+    }
+    if (person.telegramUsername !== null) pings.handles.add(person.telegramUsername);
+    if (person.telegramId !== null) pings.ids.add(person.telegramId);
+    return true;
+  }
+
+  /** Resolves register people by exact name or handle for a ping the asker requested; a name with no single match or no way to mention is listed as not found. */
+  private async mentionPeople(input: ToolInput<'mention_people'>, context: ExecToolContext): Promise<ToolOutcome> {
+    const pings = context.turn?.pings;
+    if (pings && (pings.mentioned >= MAX_MENTIONED || pings.people.size >= MAX_TURN_PINGS)) return fail(PING_LIMIT_NOTICE);
+    const people: { name: string; mention: string }[] = [];
+    const notFound: string[] = [];
+    let limited = false;
+    for (const wanted of input.names) {
+      const matches = await this.options.store.matchRegisterPeople(wanted, { email: false });
+      const mention = matches.length === 1 ? mentionToken(matches[0]!) : null;
+      if (matches.length !== 1 || mention === null) {
+        notFound.push(wanted);
+        continue;
+      }
+      if (pings && !this.grantPing(matches[0]!, context, true)) {
+        limited = true;
+        continue;
+      }
+      people.push({ name: matches[0]!.name, mention });
+    }
+    return ok({ notice: RECALL_NOTICE_POLL, people, notFound, ...(limited ? { note: PING_LIMIT_NOTICE } : {}) });
+  }
+
+  /** The poll a tool call names (else the latest) among the polls Rais created in the chats the asker may read, or the refusal to give. */
+  private async pickPollFor(wanted: string | undefined, context: ExecToolContext): Promise<{ poll: Poll } | { error: string }> {
+    const { memory, store } = this.options;
+    if (!memory) return { error: 'Chat memory is not available here.' };
+    const visible = await memory.visibleChats({ id: context.asker.telegramId, tier: 'exec' }, context.chat.id);
+    // In a group only that group's polls; in a private chat every chat the asker may read.
+    const here = context.chat.id < 0 ? visible.filter((chatId) => chatId === context.chat.id) : visible;
+    const found: Poll[] = [];
+    for (const chatId of here) found.push(...(await store.listPollsInChat(chatId, POLL_SCAN)));
+    found.sort(newestFirst);
+    const ordered = inTopicFirst(found, { chatId: context.placement.chatId, threadId: context.placement.threadId });
+    const poll = pickPoll(ordered, wanted);
+    if (!poll) return { error: `No poll created by Rais in the chats this person may read matches.${pollHints(ordered)} Say so; do not guess.` };
+    return { poll };
+  }
+
+  /**
+   * The register people who are in the poll's chat right now and have not voted, each with a mention token, for the exec
+   * tier only. A poll without named votes (anonymous, or in a private chat) cannot say who has not voted. When the chat
+   * cannot be checked for any person, nobody is listed.
+   */
+  private async pollNonVoters(input: ToolInput<'poll_non_voters'>, context: ExecToolContext): Promise<ToolOutcome> {
+    const { store, membership } = this.options;
+    const picked = await this.pickPollFor(input.poll, context);
+    if ('error' in picked) return fail(picked.error);
+    const { poll } = picked;
+    const question = poll.question;
+    if (poll.anonymous) return fail('This poll is anonymous, so who has not voted is not known. Say so. Nothing was listed.');
+    if (poll.chatId > 0) return fail('This poll is in a private chat, so there is nobody to ping. Say so.');
+    const voted = new Set((await store.pollAnswers(poll.id)).filter((answer) => answer.optionIds.length > 0 || answer.optionPersistentIds.length > 0).map((answer) => answer.telegramUserId));
+    const candidates = (await store.findRegisterPeople({ limit: REGISTER_SCAN })).filter(
+      (person): person is RegisterPerson & { telegramId: number } => person.telegramId !== null && !voted.has(person.telegramId),
+    );
+    const listed: { name: string; mention: string; person: RegisterPerson }[] = [];
+    const room = MAX_TURN_PINGS - (context.turn?.pings?.people.size ?? 0);
+    const wanted = Math.max(0, Math.min(MAX_NON_VOTERS, room));
+    const checkable = candidates.slice(0, MAX_NON_VOTER_CHECKS);
+    let unchecked = membership === undefined;
+    let stoppedEarly = candidates.length > checkable.length;
+    if (membership !== undefined) {
+      for (const person of checkable) {
+        if (listed.length >= wanted) {
+          stoppedEarly = true;
+          break;
+        }
+        const status = await membership(person.telegramId, poll.chatId);
+        if (status === 'unknown') {
+          unchecked = true;
+          break;
+        }
+        const mention = mentionToken(person);
+        if (status === 'allowed' && mention !== null) listed.push({ name: person.name, mention, person });
+      }
+    }
+    if (unchecked) {
+      return ok({ notice: RECALL_NOTICE_POLL, question, checked: false, note: 'Who is in the chat could not be checked (the bot may not be an admin there). Nobody is listed. Say so; do not guess or ping anyone.', people: [] });
+    }
+    for (const entry of listed) this.grantPing(entry.person, context, false);
+    return ok({ notice: RECALL_NOTICE_POLL, question, checked: true, count: listed.length, truncated: stoppedEarly, people: listed.map(({ name, mention }) => ({ name, mention })) });
   }
 
   private async propose(name: ToolName, input: unknown, context: ExecToolContext): Promise<ToolOutcome> {

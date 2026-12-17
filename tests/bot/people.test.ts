@@ -100,7 +100,7 @@ describe('find_people', () => {
     const result = await ask(h, 'find_people', { team: 'infocom' });
 
     expect(JSON.parse(result.content as string)).toEqual({
-      people: [{ name: 'Malika Yusupova', telegram_username: '@malika_y', country: 'DE', team: 'InfoCom', role: 'Head of InfoCom', email: 'malika@example.com' }],
+      people: [{ name: 'Malika Yusupova', mention: '@malika_y', telegram_username: '@malika_y', country: 'DE', team: 'InfoCom', role: 'Head of InfoCom', email: 'malika@example.com' }],
     });
   });
 
@@ -372,7 +372,7 @@ describe('register fix round: names, groups and locks', () => {
     const found = await ask(h, 'find_people', { team: 'InfoCom' }, true);
 
     expect(JSON.parse(found.content as string)).toEqual({
-      people: [{ name: 'Ok Name', telegram_username: null, country: null, team: 'InfoCom', role: null, email: 'private chat only' }],
+      people: [{ name: 'Ok Name', mention: null, telegram_username: null, country: null, team: 'InfoCom', role: null, email: 'private chat only' }],
     });
   });
 

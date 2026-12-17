@@ -24,8 +24,13 @@ describe('toTelegramHtml', () => {
 
   it('keeps a link that is not http or https as escaped text', () => {
     expect(toTelegramHtml('[click](javascript:alert(1))')).toBe('[click](javascript:alert(1))');
-    expect(toTelegramHtml('[mail](mailto:a@b.c) [t](tg://user?id=1) [f](file:///etc/passwd)')).toBe('[mail](mailto:a@b.c) [t](tg://user?id=1) [f](file:///etc/passwd)');
+    expect(toTelegramHtml('[mail](mailto:a@b.c) [t](tg://resolve?domain=x) [f](file:///etc/passwd)')).toBe('[mail](mailto:a@b.c) [t](tg://resolve?domain=x) [f](file:///etc/passwd)');
     expect(toTelegramHtml('[plain](http://x.example/a)')).toBe('<a href="http://x.example/a">plain</a>');
+  });
+
+  it('turns a tg://user link with a numeric id into an anchor; the link rule decides whether it stays', () => {
+    expect(toTelegramHtml('[Bek](tg://user?id=7002)')).toBe('<a href="tg://user?id=7002">Bek</a>');
+    expect(toTelegramHtml('[Bek](tg://user?id=abc)')).toBe('[Bek](tg://user?id=abc)');
   });
 
   it('leaves unbalanced and unpartnered markers literal', () => {

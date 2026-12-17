@@ -15,7 +15,7 @@ function escapeAttribute(text: string): string {
   return escapeText(text).replace(/"/g, '&quot;');
 }
 
-const LINK = /^\[([^\][\n]+)\]\((https?:\/\/[^\s()<>]+)\)/;
+const LINK = /^\[([^\][\n]+)\]\((https?:\/\/[^\s()<>]+|tg:\/\/user\?id=\d{1,15})\)/;
 const WORD = /[\p{L}\p{N}]/u;
 
 interface Open {

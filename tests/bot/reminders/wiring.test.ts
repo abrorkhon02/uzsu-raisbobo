@@ -49,7 +49,7 @@ describe('private chats', () => {
     const sent = h.tg.messagesTo(TG.amina.id);
     expect(sent).toHaveLength(1);
     expect(sent[0]!.payload.parse_mode).toBe('HTML');
-    expect(sent[0]!.payload.text).toContain("<b>What's new in Rais</b>\n\n<b>Notion links and a calmer status</b>\n• Notion page links on app.notion.com stay clickable again.\n• The status line shows only Rais's rotating words; the typing dots at the top show he is working.\n• Rais can search the web, up to 50 searches a person a day, and the sources he cites are clickable.");
+    expect(sent[0]!.payload.text).toContain("<b>What's new in Rais</b>\n\n<b>Pings</b>\n• Ask Rais to ping who has not voted yet: he tags everyone in the chat who has not answered the poll.\n• Ask Rais to ping anyone on the people register: he tags them, with or without a username.");
   });
 
   it('gives a stranger the polite line for the four commands, and keeps RaisBobo\'s silence for anything else', async () => {

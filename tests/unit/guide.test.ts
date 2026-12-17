@@ -11,6 +11,7 @@ const EXEC_ABILITIES = [
   '- Send a photo or PDF and ask about it: _"What does this say?"_',
   '- Rais\'s updates: _"What\'s new?"_',
   '- Look up people by name, team, role or country: _"Who is in the InfoCom team?"_',
+  '- Ping people on the register, only when you ask: _"Ping Madina about the poster."_',
   '- Add a person or change an entry, on a card you confirm: _"Add Malika to InfoCom as Head of InfoCom."_',
   '- Tasks and deadlines for you, a person or a team: _"What is due this week for me?"_',
   '- One issue in full: _"What is the status of OPS-12?"_',
@@ -34,6 +35,7 @@ const EXEC_ABILITIES = [
   '- Post a poll in this chat, named by default and open to options added by members, on a card you confirm: _"Make a poll: venue for the spring event, Hall A or Hall B."_',
   '- Close a poll I posted, on a card you confirm (a posted poll cannot be edited, only closed and replaced): _"Close the venue poll."_',
   '- Show the results of a poll I posted, with who voted what in a named poll: _"How did the venue poll go?"_',
+  '- Ping the people in this chat who have not voted in a poll I posted: _"Ping the ones who did not vote on the venue poll."_',
   '- Pin a message or my latest poll without a notification, on a card you confirm: _"Pin this."_',
   '- Unpin a message or my latest poll, on a card you confirm: _"Unpin that poll."_',
   '- Remind you by private message, or leadership in this chat on a card they confirm: _"Remind me on Friday at 18:00 to send the poster."_',
@@ -65,7 +67,7 @@ describe('the RaisBobo guide', () => {
   it('lists every tool of the exec tier, in order, with its literal line', () => {
     expect(offeredToolNames('exec', FULL)).toEqual([
       'list_issues', 'get_issue', 'list_teams', 'list_people', 'set_due_date', 'set_state', 'assign', 'update_issue', 'add_comment', 'create_issue',
-      'search_knowledge', 'get_knowledge_page', 'search_chat_memory', 'ask_chat_history', 'forget_message', 'save_to_knowledge', 'find_people', 'update_person', 'notion_create_page', 'notion_append', 'notion_update_property', 'create_poll', 'close_poll', 'poll_results', 'pin_message', 'unpin_message', 'set_reminder', 'list_reminders', 'cancel_reminder', 'whats_new', 'search_mail', 'get_mail',
+      'search_knowledge', 'get_knowledge_page', 'search_chat_memory', 'ask_chat_history', 'forget_message', 'save_to_knowledge', 'find_people', 'mention_people', 'update_person', 'notion_create_page', 'notion_append', 'notion_update_property', 'create_poll', 'close_poll', 'poll_results', 'poll_non_voters', 'pin_message', 'unpin_message', 'set_reminder', 'list_reminders', 'cancel_reminder', 'whats_new', 'search_mail', 'get_mail',
     ]);
     expect(abilityLines(guideText('exec', FULL))).toEqual(EXEC_ABILITIES);
     expect(guideText('exec', FULL).split('\n').filter((line) => line.startsWith('**'))).toEqual(EXEC_SECTIONS);
