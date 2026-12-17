@@ -16,7 +16,7 @@ import { HttpLinearClient } from './linear/http';
 import { createLogger } from './logger';
 import { ImapMailClient } from './mail/client';
 import { mailboxPassword, type Mailbox } from './mail/config';
-import { costMicroUsd, tokenCounts } from './model/cost';
+import { usageCost } from './model/cost';
 import { anthropicModelClient } from './model/client';
 import { systemBlocks } from './model/prompt';
 import { HttpNotionClient } from './notion/http';
@@ -446,12 +446,13 @@ async function main(): Promise<void> {
                 mailboxMap.map((mailbox) => mailbox.label),
               ),
             );
+            const { counts, costMicroUsd } = usageCost(env.MODEL_DEFAULT, message.usage);
             return {
               model: message.model,
-              cacheWriteTokens: message.usage.cache_creation_input_tokens ?? 0,
-              cacheReadTokens: message.usage.cache_read_input_tokens ?? 0,
+              cacheWriteTokens: counts.cacheWriteTokens,
+              cacheReadTokens: counts.cacheReadTokens,
               // Priced with the configured model, as the bot's own calls are; message.model is for display.
-              costMicroUsd: costMicroUsd(env.MODEL_DEFAULT, tokenCounts(message.usage)),
+              costMicroUsd,
             };
           },
           ...(githubToken !== undefined && githubRepo !== undefined

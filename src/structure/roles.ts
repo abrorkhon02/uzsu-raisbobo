@@ -4,7 +4,7 @@ import { berlinDate, type Clock } from '../clock';
 import { DEFAULT_MODEL } from '../config';
 import { logError, type Logger } from '../logger';
 import type { ModelClient } from '../model/client';
-import { costMicroUsd, tokenCounts } from '../model/cost';
+import { tokenCounts, usageCost } from '../model/cost';
 import { maxRequestCostMicroUsd, type SpendLedger } from '../model/spend';
 import type { KnowledgePage, KnowledgeWorkspace, Store, StructureRoleInput } from '../store/types';
 
@@ -178,14 +178,14 @@ export async function extractStructureRolesResult(pageText: string, options: Ext
   let response: Anthropic.Message;
   try {
     response = await options.model.createMessage(request);
-    const counts = tokenCounts(response.usage);
+    const { counts, costMicroUsd } = usageCost(modelId, response.usage);
     await options.spend.record({
       at: reservation.at,
       pool: 'exec',
       telegramUserId: 0,
       model: modelId,
       ...counts,
-      costMicroUsd: costMicroUsd(modelId, counts),
+      costMicroUsd,
     });
   } finally {
     reservation.release();

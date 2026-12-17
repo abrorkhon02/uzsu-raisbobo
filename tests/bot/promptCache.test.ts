@@ -6,7 +6,7 @@ import { privateText } from '../helpers/telegram';
 
 let h: Harness;
 beforeEach(async () => {
-  h = await createHarness();
+  h = await createHarness({ knowledge: 'UzSU Germany was founded in Berlin.' });
 });
 afterAll(async () => {
   if (usingPrisma()) await testPrisma().$disconnect();
@@ -23,30 +23,40 @@ function countCacheControl(value: unknown): number {
 }
 
 describe('conversation cache', () => {
-  it('marks the conversation tail on every request of a tool round without touching history blocks', async () => {
-    h.model.script(tool('list_teams', {}), text('One team.'));
+  it('marks the conversation tail on every request of a tool round, keeping earlier messages intact', async () => {
+    h.model.script(tool('list_teams', {}), tool('list_teams', {}), text('One team.'));
     await h.send(privateText(TG.amina, 'which teams?'));
 
-    expect(h.model.requests).toHaveLength(2);
-    const first = h.model.requests[0]!;
-    const second = h.model.requests[1]!;
+    expect(h.model.requests).toHaveLength(3);
+    const [first, second, third] = h.model.requests as [
+      Anthropic.MessageCreateParamsNonStreaming,
+      Anthropic.MessageCreateParamsNonStreaming,
+      Anthropic.MessageCreateParamsNonStreaming,
+    ];
 
     expect(first.cache_control).toEqual({ type: 'ephemeral' });
     expect(second.cache_control).toEqual({ type: 'ephemeral' });
+    expect(third.cache_control).toEqual({ type: 'ephemeral' });
 
-    const system = first.system as Anthropic.TextBlockParam[];
-    expect(system.at(-1)?.cache_control).toEqual({ type: 'ephemeral', ttl: '1h' });
-    for (const block of system.slice(0, -1)) expect(block.cache_control).toBeUndefined();
+    for (const request of [first, second, third]) {
+      const system = request.system as Anthropic.TextBlockParam[];
+      expect(system).toHaveLength(2);
+      expect(system[0]!.cache_control).toBeUndefined();
+      expect(system[1]!.cache_control).toEqual({ type: 'ephemeral', ttl: '1h' });
 
-    // One system breakpoint plus the top-level automatic marker, well under the limit of four.
-    expect(countCacheControl(first)).toBe(2);
-    expect(countCacheControl(second)).toBe(2);
-    expect(countCacheControl(first)).toBeLessThanOrEqual(4);
-    expect(countCacheControl(second)).toBeLessThanOrEqual(4);
+      // One system breakpoint plus the top-level automatic marker.
+      expect(countCacheControl(request)).toBe(2);
+      expect(countCacheControl(request.messages)).toBe(0);
+    }
 
-    expect(countCacheControl(first.messages)).toBe(0);
-    expect(countCacheControl(second.messages)).toBe(0);
-    expect(second.messages[0]).toEqual(first.messages[0]);
+    expect(second.messages.length).toBeGreaterThan(first.messages.length);
     expect(second.messages.slice(0, first.messages.length)).toEqual(first.messages);
+    expect(third.messages.length).toBeGreaterThan(second.messages.length);
+    expect(third.messages.slice(0, second.messages.length)).toEqual(second.messages);
+
+    expect(second.messages[1]!.role).toBe('assistant');
+    expect(second.messages[1]!.content as Anthropic.ContentBlockParam[]).toContainEqual(expect.objectContaining({ type: 'tool_use' }));
+    expect(second.messages[2]!.role).toBe('user');
+    expect(second.messages[2]!.content as Anthropic.ContentBlockParam[]).toContainEqual(expect.objectContaining({ type: 'tool_result' }));
   });
 });

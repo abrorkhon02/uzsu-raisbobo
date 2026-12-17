@@ -91,6 +91,38 @@ describe('usage records', () => {
       ]);
     }
   });
+
+  it('prices a mixed cache write split and stores only the four token counts', async () => {
+    h.model.script(
+      text('Split.', {
+        input_tokens: 1000,
+        output_tokens: 100,
+        cache_creation_input_tokens: 2000,
+        cache_read_input_tokens: 1000,
+        cache_creation: { ephemeral_5m_input_tokens: 400, ephemeral_1h_input_tokens: 1600 },
+      }),
+    );
+
+    await h.send(privateText(TG.amina, 'split?'));
+
+    expect(h.tg.textsTo(TG.amina.id)).toEqual(['Split.']);
+    // Haiku 5.5: 1000*0.10 + 100*0.50 + 400*0.125 + 1600*0.20 + 1000*0.01 = 100 + 50 + 50 + 320 + 10 = 530 micro-USD.
+    expect(await h.store.costSince(new Date(0), 'exec')).toBe(530);
+    if (h.store instanceof MemoryStore) {
+      expect(h.store.usage.map(({ at: _at, ...rest }) => rest)).toEqual([
+        {
+          pool: 'exec',
+          telegramUserId: TG.amina.id,
+          model: 'claude-haiku-5-5',
+          inputTokens: 1000,
+          outputTokens: 100,
+          cacheWriteTokens: 2000,
+          cacheReadTokens: 1000,
+          costMicroUsd: 530,
+        },
+      ]);
+    }
+  });
 });
 
 describe('usage that could not be stored', () => {

@@ -10,7 +10,7 @@ import { transcript, type ChatMemory, type ContextLine, type WindowKey } from '.
 import { ContextBrief } from './memory/contextBrief';
 import type { MailAccess } from './mail/access';
 import type { ModelClient } from './model/client';
-import { costMicroUsd, tokenCounts, webSearchRequests } from './model/cost';
+import { usageCost, webSearchRequests } from './model/cost';
 import { fileBlock, type AttachedFile } from './model/files';
 import { SourceCollector, type AnswerSource } from './format/answer';
 import { normalizeSearchUrl } from './format/links';
@@ -875,8 +875,8 @@ export class Assistant {
    * was admitted; false when the store refused it (it is kept in memory then).
    */
   private recordUsage(at: Date, pool: SpendPool, telegramUserId: number, model: string, usage: Anthropic.Usage): Promise<boolean> {
-    const counts = tokenCounts(usage);
-    return this.spend.record({ at, pool, telegramUserId, model, ...counts, costMicroUsd: costMicroUsd(model, counts, webSearchRequests(usage)) });
+    const { counts, costMicroUsd } = usageCost(model, usage, webSearchRequests(usage));
+    return this.spend.record({ at, pool, telegramUserId, model, ...counts, costMicroUsd });
   }
 }
 

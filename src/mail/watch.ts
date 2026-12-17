@@ -1,7 +1,7 @@
 import { berlinDate, berlinHour, type Clock } from '../clock';
 import { errorSummary, logError, type Logger } from '../logger';
 import type { ModelClient } from '../model/client';
-import { costMicroUsd, tokenCounts } from '../model/cost';
+import { usageCost } from '../model/cost';
 import { maxRequestCostMicroUsd, type SpendLedger } from '../model/spend';
 import type { Store } from '../store/types';
 import type { Mailbox } from './config';
@@ -263,7 +263,7 @@ async function summaryFor(options: MailWatchOptions, count: number, texts: reado
   let result: SummaryResult;
   try {
     result = await summariseMail(options.model, options.defaultModel, items);
-    const counts = tokenCounts(result.usage);
+    const { counts, costMicroUsd } = usageCost(options.defaultModel, result.usage);
     // A usage row the store refused stays in the ledger and counts against
     // the pool; the paid summary still goes out rather than being made again.
     // It is booked at the instant the reservation was admitted, so it lands
@@ -275,7 +275,7 @@ async function summaryFor(options: MailWatchOptions, count: number, texts: reado
       telegramUserId: 0,
       model: options.defaultModel,
       ...counts,
-      costMicroUsd: costMicroUsd(options.defaultModel, counts),
+      costMicroUsd,
     });
   } finally {
     reservation.release();

@@ -1,6 +1,6 @@
 import type Anthropic from '@anthropic-ai/sdk';
 import { describe, expect, it } from 'vitest';
-import { costMicroUsd, priceFor, PRICES, tokenCounts, totalInputTokens, webSearchRequests } from '../../src/model/cost';
+import { costMicroUsd, maxInputRate, priceFor, PRICES, tokenCounts, totalInputTokens, usageCost, webSearchRequests } from '../../src/model/cost';
 
 const usage: Anthropic.Usage = {
   input_tokens: 12_345,
@@ -48,8 +48,13 @@ describe('cost', () => {
   });
 
   it('has the rates of the price table in nano-USD per token', () => {
-    expect(PRICES['claude-haiku-5-5']).toEqual({ input: 100, output: 500, cacheRead: 10, cacheWrite: 125, cacheWrite1h: 200 });
-    expect(PRICES['claude-sonnet-5-5']).toEqual({ input: 2000, output: 10_000, cacheRead: 100, cacheWrite: 2500, cacheWrite1h: 4000 });
+    expect(PRICES['claude-haiku-5-5']).toEqual({ input: 100, output: 500, cacheRead: 10, cacheWrite5m: 125, cacheWrite1h: 200 });
+    expect(PRICES['claude-sonnet-5-5']).toEqual({ input: 2000, output: 10_000, cacheRead: 100, cacheWrite5m: 2500, cacheWrite1h: 4000 });
+  });
+
+  it('takes the highest input rate of the price table', () => {
+    expect(maxInputRate(PRICES['claude-haiku-5-5'])).toBe(200);
+    expect(maxInputRate(PRICES['claude-sonnet-5-5'])).toBe(4000);
   });
 
   it('prices an id outside the table at the dearest rate', () => {
@@ -68,7 +73,7 @@ describe('cost', () => {
     });
 
     it('keeps the base rates at exactly 100,000', () => {
-      // 50000*0.10 + 1000*0.50 + 30000*0.01 + 20000*0.20 = 5000 + 500 + 300 + 4000.
+      // 50000*0.10 + 1000*0.50 + 30000*0.01 + 20000*0.20 = 5000 + 500 + 300 + 4000 = 9800.
       expect(costMicroUsd('claude-haiku-5-5', atBoundary)).toBe(9_800);
       expect(priceFor('claude-haiku-5-5', 100_000)).toBe(PRICES['claude-haiku-5-5']);
     });
@@ -76,7 +81,21 @@ describe('cost', () => {
     it('costs 5x on every category at 100,001, cache read and write included', () => {
       // 50000*0.50 + 1000*2.50 + 30001*0.05 + 20000*1.00 = 25000 + 2500 + 1500.05 + 20000, rounded up.
       expect(costMicroUsd('claude-haiku-5-5', overBoundary)).toBe(49_001);
-      expect(priceFor('claude-haiku-5-5', 100_001)).toEqual({ input: 500, output: 2500, cacheRead: 50, cacheWrite: 625, cacheWrite1h: 1000 });
+      expect(priceFor('claude-haiku-5-5', 100_001)).toEqual({ input: 500, output: 2500, cacheRead: 50, cacheWrite5m: 625, cacheWrite1h: 1000 });
+    });
+
+    it('counts split cache writes toward the boundary', () => {
+      const splitHeavy: Anthropic.Usage = {
+        ...usage,
+        input_tokens: 1_000,
+        output_tokens: 100,
+        cache_creation_input_tokens: 110_000,
+        cache_read_input_tokens: 500,
+        cache_creation: { ephemeral_5m_input_tokens: 50_000, ephemeral_1h_input_tokens: 60_000 },
+      };
+      expect(totalInputTokens(tokenCounts(splitHeavy))).toBe(111_500);
+      // Long tier: 1000*0.50 + 100*2.50 + 50000*0.625 + 60000*1.00 + 500*0.05 = 500 + 250 + 31250 + 60000 + 25 = 92025.
+      expect(usageCost('claude-haiku-5-5', splitHeavy).costMicroUsd).toBe(92_025);
     });
 
     it('leaves Sonnet 5.5 at its one rate on both sides', () => {
@@ -94,39 +113,60 @@ describe('cost', () => {
       output_tokens: 100,
       cache_creation_input_tokens: 2_000,
       cache_read_input_tokens: 1_000,
-      cache_creation: { ephemeral_5m_input_tokens: 1_000, ephemeral_1h_input_tokens: 1_000 },
+      cache_creation: { ephemeral_5m_input_tokens: 400, ephemeral_1h_input_tokens: 1_600 },
     };
 
-    it('prices Sonnet 5.5: 1000 uncached, 1000 1h writes, 1000 5m writes, 1000 reads, 100 output', () => {
-      // 1000*2 + 100*10 + 1000*4 + 1000*2.5 + 1000*0.10 = 2000 + 1000 + 4000 + 2500 + 100 = 9600.
-      expect(costMicroUsd('claude-sonnet-5-5', tokenCounts(mixed))).toBe(9600);
+    it('prices Sonnet 5.5 with 400 5m writes and 1600 1h writes', () => {
+      // 1000*2 + 100*10 + 400*2.5 + 1600*4 + 1000*0.10 = 2000 + 1000 + 1000 + 6400 + 100 = 10500.
+      expect(usageCost('claude-sonnet-5-5', mixed).costMicroUsd).toBe(10_500);
     });
 
-    it('prices Haiku 5.5 on the same usage: cache reads stay 0.1x', () => {
-      // 1000*0.10 + 100*0.50 + 1000*0.20 + 1000*0.125 + 1000*0.01 = 100 + 50 + 200 + 125 + 10 = 485.
-      expect(costMicroUsd('claude-haiku-5-5', tokenCounts(mixed))).toBe(485);
+    it('prices Haiku 5.5 with the same split: cache reads stay 0.1x', () => {
+      // 1000*0.10 + 100*0.50 + 400*0.125 + 1600*0.20 + 1000*0.01 = 100 + 50 + 50 + 320 + 10 = 530.
+      expect(usageCost('claude-haiku-5-5', mixed).costMicroUsd).toBe(530);
     });
 
-    it('keeps the total cache write count and the TTL breakdown separate', () => {
-      expect(tokenCounts(mixed)).toEqual({
-        inputTokens: 1_000,
-        outputTokens: 100,
-        cacheWriteTokens: 2_000,
-        cacheReadTokens: 1_000,
-        cacheWrite5mTokens: 1_000,
-        cacheWrite1hTokens: 1_000,
+    it('returns the four stored token counts and the split-aware cost', () => {
+      expect(usageCost('claude-sonnet-5-5', mixed)).toEqual({
+        counts: { inputTokens: 1_000, outputTokens: 100, cacheWriteTokens: 2_000, cacheReadTokens: 1_000 },
+        costMicroUsd: 10_500,
       });
     });
 
     it('prices all writes at the 1h rate when usage.cache_creation is missing', () => {
       const noBreakdown: Anthropic.Usage = { ...mixed, cache_creation: null };
-      const counts = tokenCounts(noBreakdown);
-      expect(counts.cacheWriteTokens).toBe(2_000);
-      expect(counts.cacheWrite5mTokens).toBeUndefined();
+      expect(tokenCounts(noBreakdown)).toEqual({ inputTokens: 1_000, outputTokens: 100, cacheWriteTokens: 2_000, cacheReadTokens: 1_000 });
       // Sonnet: 1000*2 + 100*10 + 2000*4 + 1000*0.10 = 2000 + 1000 + 8000 + 100 = 11100.
-      expect(costMicroUsd('claude-sonnet-5-5', counts)).toBe(11_100);
+      expect(usageCost('claude-sonnet-5-5', noBreakdown).costMicroUsd).toBe(11_100);
       // Haiku: 1000*0.10 + 100*0.50 + 2000*0.20 + 1000*0.01 = 100 + 50 + 400 + 10 = 560.
-      expect(costMicroUsd('claude-haiku-5-5', counts)).toBe(560);
+      expect(usageCost('claude-haiku-5-5', noBreakdown).costMicroUsd).toBe(560);
+    });
+
+    it('counts split writes when cache_creation_input_tokens is null', () => {
+      const splitOnly: Anthropic.Usage = { ...mixed, cache_creation_input_tokens: null };
+      expect(tokenCounts(splitOnly).cacheWriteTokens).toBe(2_000);
+      expect(usageCost('claude-sonnet-5-5', splitOnly).costMicroUsd).toBe(10_500);
+      expect(usageCost('claude-haiku-5-5', splitOnly).costMicroUsd).toBe(530);
+    });
+
+    it('prices a zeroed split at the 1h rate when cache_creation_input_tokens is positive', () => {
+      const zeroSplit: Anthropic.Usage = {
+        ...mixed,
+        cache_creation: { ephemeral_5m_input_tokens: 0, ephemeral_1h_input_tokens: 0 },
+      };
+      // Sonnet: 1000*2 + 100*10 + 2000*4 + 1000*0.10 = 11100; Haiku: 100 + 50 + 400 + 10 = 560.
+      expect(usageCost('claude-sonnet-5-5', zeroSplit).costMicroUsd).toBe(11_100);
+      expect(usageCost('claude-haiku-5-5', zeroSplit).costMicroUsd).toBe(560);
+    });
+
+    it('prices writes outside a partial split at the 1h rate', () => {
+      const partial: Anthropic.Usage = {
+        ...mixed,
+        cache_creation: { ephemeral_5m_input_tokens: 400, ephemeral_1h_input_tokens: 1_000 },
+      };
+      // 2000 total writes: 400 at the 5m rate and 1600 at the 1h rate.
+      expect(usageCost('claude-sonnet-5-5', partial).costMicroUsd).toBe(10_500);
+      expect(usageCost('claude-haiku-5-5', partial).costMicroUsd).toBe(530);
     });
   });
 
