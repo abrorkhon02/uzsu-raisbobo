@@ -11,7 +11,6 @@ afterAll(async () => {
 });
 
 const DE_MEMBERS = -1001000000400;
-const OTHER_CHAT = -1001000000999;
 const MEMBER_REGISTER: AccessRegister = {
   on: true,
   groups: [
@@ -161,18 +160,18 @@ describe('poll_results', () => {
     return pollId;
   }
 
-  it('names who voted what in a named poll: register name first, then the first name', async () => {
+  it('names who voted what in a named poll: register name first, then the stored Telegram name', async () => {
     const h = await createHarness();
     await h.rawStore.insertRegisterPerson({ name: 'Bek Register', telegramId: TG.bek.id, source: 'card', now: new Date('2026-11-08T12:00:00.000Z') });
     await votedPoll(h, false);
 
     const result = parsed(await ask(h, 'poll_results', {}));
 
-    expect(result).toMatchObject({ question: 'Lunch?', anonymous: false, closed: false, voters: 2, options: [{ text: 'Pizza', votes: 1 }, { text: 'Sushi', votes: 1 }] });
-    const votes = (result.votes as { voter: string; choices: string[] }[]).slice().sort((a, b) => a.voter.localeCompare(b.voter));
-    expect(votes.map((vote) => vote.choices)).toEqual([['Sushi'], ['Pizza']]);
+    expect(result).toMatchObject({ question: 'Lunch?', chat: 'group', anonymous: false, closed: false, voters: 2, shown: 2, truncated: false, options: [{ n: 1, text: 'Pizza', votes: 1 }, { n: 2, text: 'Sushi', votes: 1 }] });
+    const votes = (result.votes as { voter: string; choices: number[] }[]).slice().sort((a, b) => a.voter.localeCompare(b.voter));
+    expect(votes.map((vote) => vote.choices)).toEqual([[2], [1]]);
     expect(votes[0]!.voter).toBe('Bek Register');
-    expect(votes[1]!.voter).not.toBe('');
+    expect(votes[1]!.voter).toBe(TG.member.first_name);
   });
 
   it('gives counts only for an anonymous poll', async () => {
@@ -185,18 +184,12 @@ describe('poll_results', () => {
     expect(result).not.toHaveProperty('votes');
   });
 
-  it('lets a member read a poll of a chat they are in, and no poll of another chat', async () => {
+  it('refuses poll_results to a member', async () => {
     const h = await createHarness({ register: MEMBER_REGISTER });
     h.tg.setStatus(DE_MEMBERS, TG.member.id, 'member');
-    await h.rawStore.savePoll({ telegramPollId: 'p-mine', chatId: DE_MEMBERS, threadId: null, messageId: 10, question: 'Our poll', options: ['A', 'B'], anonymous: true, multiple: false, createdBy: TG.amina.id, createdAt: new Date('2026-11-08T12:00:00.000Z') });
-    await h.rawStore.savePoll({ telegramPollId: 'p-other', chatId: OTHER_CHAT, threadId: null, messageId: 11, question: 'Secret poll', options: ['X', 'Y'], anonymous: true, multiple: false, createdBy: TG.amina.id, createdAt: new Date('2026-11-08T13:00:00.000Z') });
+    const result = await ask(h, 'poll_results', {}, () => privateText(TG.member, 'how did it go'));
 
-    const own = parsed(await ask(h, 'poll_results', {}, () => privateText(TG.member, 'how did it go')));
-    expect(own).toMatchObject({ question: 'Our poll', options: [{ text: 'A', votes: 0 }, { text: 'B', votes: 0 }] });
-
-    const secret = await ask(h, 'poll_results', { poll: 'Secret' }, () => privateText(TG.member, 'and the secret one'));
-    expect(secret.is_error).toBe(true);
-    expect(secret.content).not.toContain('Secret poll');
+    expect(result.content).toBe(JSON.stringify({ error: MEMBER_TOOL_REFUSAL }));
   });
 });
 
@@ -254,9 +247,72 @@ describe('pin_message and unpin_message', () => {
 });
 
 describe('the member tool list', () => {
-  it('holds poll_results and no other poll or pin tool', () => {
-    const names = memberToolList(true).map((t) => t.name);
-    expect(names).toContain('poll_results');
-    expect(names.filter((name) => /poll|pin/.test(name))).toEqual(['poll_results']);
+  it('holds no poll or pin tool', () => {
+    expect(memberToolList(true).map((t) => t.name).filter((name) => /poll|pin/.test(name))).toEqual([]);
+  });
+});
+
+describe('poll tool hardening', () => {
+  it('lists at most 50 votes, derives counts from the votes when Telegram has none, and shows option numbers', async () => {
+    const h = await createHarness();
+    const stored = await h.rawStore.savePoll({ telegramPollId: 'big', chatId: GROUP_ID, threadId: null, messageId: 70, question: 'Big?', options: ['A', 'B'], anonymous: false, multiple: false, createdBy: TG.amina.id, createdAt: new Date('2026-11-08T12:00:00.000Z') });
+    for (let i = 0; i < 60; i += 1) await h.rawStore.recordPollAnswer({ pollId: stored.id, telegramUserId: 9000 + i, optionIds: [i % 2], voterName: `Voter ${i}`, answeredAt: new Date(2026, 10, 8, 12, 0, i) });
+
+    const result = parsed(await ask(h, 'poll_results', {}));
+
+    expect(result).toMatchObject({ shown: 50, truncated: true, voters: 60, options: [{ n: 1, votes: 30 }, { n: 2, votes: 30 }] });
+    expect(result.votes).toHaveLength(50);
+    expect(JSON.stringify(result)).not.toContain(String(GROUP_ID));
+  });
+
+  it('refuses create_poll in a chat excluded from memory', async () => {
+    const h = await createHarness({ register: { ...MEMBER_REGISTER, memory: { exclude: [GROUP_ID] } } });
+    const result = await ask(h, 'create_poll', { question: 'Q', options: ['a', 'b'] });
+
+    expect(result.is_error).toBe(true);
+    expect(h.tg.cardsIn(GROUP_ID)).toEqual([]);
+  });
+
+  it('ends a close card as closed when Telegram says the poll was already closed', async () => {
+    const h = await createHarness();
+    await postPoll(h);
+    await ask(h, 'close_poll', {});
+    h.tg.failNext('stopPoll', 400, 'Bad Request: poll has already been closed');
+    await h.press(TG.amina, lastCard(h), '✅ Do it');
+
+    expect(lastCard(h).text).toContain('already closed');
+  });
+
+  it('ends a close card as closed when the poll closed between the card and the press', async () => {
+    const h = await createHarness();
+    await postPoll(h);
+    await ask(h, 'close_poll', {});
+    const stored = (await h.rawStore.listPollsInChat(GROUP_ID, 1))[0]!;
+    await h.rawStore.updatePollTotals(stored.id, { counts: [1, 0], voters: 1 }, new Date());
+    await h.press(TG.amina, lastCard(h), '✅ Do it');
+
+    expect(h.tg.callsOf('stopPoll')).toEqual([]);
+    expect(lastCard(h).text).toContain('already closed');
+  });
+
+  it('refuses a press by someone other than the asker, and by an exec whose access was revoked', async () => {
+    const h = await createHarness();
+    await ask(h, 'create_poll', { question: 'Q', options: ['a', 'b'] });
+    await h.press(TG.bek, lastCard(h), '✅ Do it');
+    expect(h.tg.callsOf('sendPoll')).toEqual([]);
+    h.tg.setStatus(GROUP_ID, TG.amina.id, 'left');
+    h.revoke(TG.amina);
+    await h.press(TG.amina, lastCard(h), '✅ Do it');
+    expect(h.tg.callsOf('sendPoll')).toEqual([]);
+  });
+
+  it('says the unpin has no right when the bot may not unpin', async () => {
+    const h = await createHarness();
+    await postPoll(h);
+    await ask(h, 'unpin_message', {});
+    h.tg.failNext('unpinChatMessage', 400, 'Bad Request: not enough rights to unpin a message');
+    await h.press(TG.amina, lastCard(h), '✅ Do it');
+
+    expect(lastCard(h).text).toContain('no right to pin');
   });
 });

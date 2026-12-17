@@ -392,6 +392,11 @@ export class ChatMemory {
     }
   }
 
+  /** Whether the chat is excluded from memory: nothing of it is stored or read. */
+  excluded(chatId: number): boolean {
+    return this.policy.excluded(chatId);
+  }
+
   /**
    * The chats the asker may recall from, asked in `askedIn`: MemoryAccess.readableChats. Left, kicked and failed
    * membership checks count as not a member; excluded chats never count.
@@ -546,9 +551,12 @@ export class ChatMemory {
       return null;
     }
     try {
-      const count = await store.purgeChatMessages(new Date(now.getTime() - MEMORY_MS));
+      const before = new Date(now.getTime() - MEMORY_MS);
+      const count = await store.purgeChatMessages(before);
+      // Polls and their votes follow the same retention as the messages.
+      const polls = await store.purgePolls(before);
       await store.finishJobRun(key, now);
-      logger.info({ event: 'memory_purged', count }, 'chat memory purged');
+      logger.info({ event: 'memory_purged', count, polls }, 'chat memory purged');
       return count;
     } catch (error) {
       await store.failJobRun(key).catch((failError: unknown) => logError(logger, failError, 'memory_purge_failed'));

@@ -912,6 +912,11 @@ export class PrismaStore extends PrismaReminderStore implements Store {
     return rows[0] ? toPoll(rows[0]) : null;
   }
 
+  async findPollById(id: string): Promise<Poll | null> {
+    const rows = await this.prisma.$queryRaw<PollRow[]>`SELECT ${POLL_COLUMNS} FROM "polls" WHERE "id" = ${id}::uuid`;
+    return rows[0] ? toPoll(rows[0]) : null;
+  }
+
   async listPollsInChat(chatId: number, limit: number): Promise<Poll[]> {
     if (limit <= 0) return [];
     const rows = await this.prisma.$queryRaw<PollRow[]>`
@@ -925,22 +930,36 @@ export class PrismaStore extends PrismaReminderStore implements Store {
       return;
     }
     await this.prisma.$executeRaw`
-      INSERT INTO "poll_answers" ("poll_id", "telegram_user_id", "option_ids", "answered_at")
-      VALUES (${answer.pollId}::uuid, ${BigInt(answer.telegramUserId)}, ${answer.optionIds}::int[], ${answer.answeredAt})
-      ON CONFLICT ("poll_id", "telegram_user_id") DO UPDATE SET "option_ids" = EXCLUDED."option_ids", "answered_at" = EXCLUDED."answered_at"`;
+      INSERT INTO "poll_answers" ("poll_id", "telegram_user_id", "option_ids", "voter_name", "answered_at")
+      VALUES (${answer.pollId}::uuid, ${BigInt(answer.telegramUserId)}, ${answer.optionIds}::int[], ${answer.voterName}, ${answer.answeredAt})
+      ON CONFLICT ("poll_id", "telegram_user_id") DO UPDATE SET
+        "option_ids" = EXCLUDED."option_ids", "voter_name" = EXCLUDED."voter_name", "answered_at" = EXCLUDED."answered_at"`;
   }
 
   async updatePollTotals(pollId: string, totals: PollTotals, closedAt: Date | null): Promise<void> {
     await this.prisma.$executeRaw`
       UPDATE "polls" SET "totals" = ${JSON.stringify(totals)}::jsonb, "closed_at" = COALESCE("closed_at", ${closedAt})
-      WHERE "id" = ${pollId}::uuid`;
+      WHERE "id" = ${pollId}::uuid AND ("closed_at" IS NULL OR ${closedAt}::timestamptz IS NOT NULL)`;
   }
 
   async pollAnswers(pollId: string): Promise<PollAnswer[]> {
     const rows = await this.prisma.$queryRaw<PollAnswerRow[]>`
-      SELECT "poll_id"::text AS "poll_id", "telegram_user_id", "option_ids", "answered_at" FROM "poll_answers"
+      SELECT "poll_id"::text AS "poll_id", "telegram_user_id", "option_ids", "voter_name", "answered_at" FROM "poll_answers"
       WHERE "poll_id" = ${pollId}::uuid ORDER BY "answered_at", "telegram_user_id"`;
-    return rows.map((row) => ({ pollId: row.poll_id, telegramUserId: Number(row.telegram_user_id), optionIds: row.option_ids, answeredAt: row.answered_at }));
+    return rows.map((row) => ({ pollId: row.poll_id, telegramUserId: Number(row.telegram_user_id), optionIds: row.option_ids, voterName: row.voter_name, answeredAt: row.answered_at }));
+  }
+
+  async registerNamesByTelegramId(telegramIds: readonly number[]): Promise<Map<number, string>> {
+    if (telegramIds.length === 0) return new Map();
+    const rows = await this.prisma.registerPerson.findMany({
+      where: { telegramId: { in: telegramIds.map((id) => BigInt(id)) } },
+      select: { telegramId: true, name: true },
+    });
+    return new Map(rows.flatMap((row) => (row.telegramId === null ? [] : [[Number(row.telegramId), row.name] as const])));
+  }
+
+  purgePolls(before: Date): Promise<number> {
+    return this.prisma.$executeRaw`DELETE FROM "polls" WHERE "created_at" < ${before}`;
   }
 }
 
@@ -964,6 +983,7 @@ interface PollAnswerRow {
   poll_id: string;
   telegram_user_id: bigint;
   option_ids: number[];
+  voter_name: string | null;
   answered_at: Date;
 }
 

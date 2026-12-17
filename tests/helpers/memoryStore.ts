@@ -785,10 +785,15 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     return Promise.resolve(found ? structuredClone(found) : null);
   }
 
+  findPollById(id: string): Promise<Poll | null> {
+    const found = this.polls.get(id);
+    return Promise.resolve(found ? structuredClone(found) : null);
+  }
+
   listPollsInChat(chatId: number, limit: number): Promise<Poll[]> {
     const found = [...this.polls.values()]
       .filter((p) => p.chatId === chatId)
-      .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
+      .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime() || a.id.localeCompare(b.id))
       .slice(0, Math.max(0, limit));
     return Promise.resolve(structuredClone(found));
   }
@@ -802,7 +807,7 @@ export class MemoryStore extends MemoryReminderStore implements Store {
 
   updatePollTotals(pollId: string, totals: PollTotals, closedAt: Date | null): Promise<void> {
     const poll = this.polls.get(pollId);
-    if (poll) {
+    if (poll && (poll.closedAt === null || closedAt !== null)) {
       poll.totals = structuredClone(totals);
       poll.closedAt = poll.closedAt ?? closedAt;
     }
@@ -815,6 +820,26 @@ export class MemoryStore extends MemoryReminderStore implements Store {
       .sort((a, b) => a.answeredAt.getTime() - b.answeredAt.getTime() || a.telegramUserId - b.telegramUserId)
       .map((a) => ({ ...a, optionIds: [...a.optionIds] }));
     return Promise.resolve(found);
+  }
+
+  registerNamesByTelegramId(telegramIds: readonly number[]): Promise<Map<number, string>> {
+    const names = new Map<number, string>();
+    for (const person of this.register.values()) {
+      if (person.telegramId !== null && telegramIds.includes(person.telegramId)) names.set(person.telegramId, person.name);
+    }
+    return Promise.resolve(names);
+  }
+
+  purgePolls(before: Date): Promise<number> {
+    let purged = 0;
+    for (const [id, poll] of this.polls) {
+      if (poll.createdAt < before) {
+        this.polls.delete(id);
+        for (const key of [...this.pollVotes.keys()]) if (key.startsWith(`${id}:`)) this.pollVotes.delete(key);
+        purged += 1;
+      }
+    }
+    return Promise.resolve(purged);
   }
 }
 

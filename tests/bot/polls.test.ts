@@ -38,7 +38,7 @@ describe('poll updates', () => {
     await h.send(pollAnswer(TG.bek, 'poll-1', [0, 2]));
 
     expect(await h.rawStore.pollAnswers(stored.id)).toEqual([
-      { pollId: stored.id, telegramUserId: TG.bek.id, optionIds: [0, 2], answeredAt: h.now.value },
+      { pollId: stored.id, telegramUserId: TG.bek.id, optionIds: [0, 2], voterName: TG.bek.first_name, answeredAt: h.now.value },
     ]);
   });
 
@@ -100,6 +100,40 @@ describe('poll updates', () => {
     h.now.value = new Date('2026-11-08T14:00:00.000Z');
     await h.send(poll('poll-1', { texts: ['Pizza', 'Sushi', 'Soup'], counts: [3, 1, 0], closed: true }));
     expect((await h.rawStore.findPollByTelegramId('poll-1'))!.closedAt).toEqual(new Date('2026-11-08T13:00:00.000Z'));
+  });
+
+  it('writes no row for a vote on an anonymous poll', async () => {
+    const h = await createHarness();
+    const stored = await h.rawStore.savePoll({ telegramPollId: 'anon-1', chatId: GROUP_ID, threadId: null, messageId: 56, question: 'Secret?', options: ['A', 'B'], anonymous: true, multiple: false, createdBy: TG.amina.id, createdAt: CREATED });
+
+    await h.send(pollAnswer(TG.bek, 'anon-1', [0]));
+
+    expect(await h.rawStore.pollAnswers(stored.id)).toEqual([]);
+  });
+
+  it('keeps the closed counts when an older open update arrives after the close', async () => {
+    const h = await createHarness();
+    await seedPoll(h);
+    await h.send(poll('poll-1', { texts: ['Pizza', 'Sushi', 'Soup'], counts: [3, 1, 0], closed: true }));
+    await h.send(poll('poll-1', { texts: ['Pizza', 'Sushi', 'Soup'], counts: [1, 0, 0] }));
+
+    const stored = (await h.rawStore.findPollByTelegramId('poll-1'))!;
+    expect(stored.totals).toEqual({ counts: [3, 1, 0], voters: 4 });
+    expect(stored.closedAt).not.toBeNull();
+    await h.rawStore.updatePollTotals(stored.id, { counts: [0, 0, 0], voters: 0 }, null);
+    expect((await h.rawStore.findPollById(stored.id))!.totals).toEqual({ counts: [3, 1, 0], voters: 4 });
+  });
+
+  it('deletes polls and their votes with the daily memory purge after 180 days', async () => {
+    const h = await createHarness();
+    const stored = await seedPoll(h);
+    await h.send(pollAnswer(TG.bek, 'poll-1', [0]));
+    h.now.value = new Date(CREATED.getTime() + 181 * 24 * 60 * 60 * 1000);
+
+    await h.app.memory.purge();
+
+    expect(await h.rawStore.findPollById(stored.id)).toBeNull();
+    expect(await h.rawStore.pollAnswers(stored.id)).toEqual([]);
   });
 
   it('keeps no voter identity in the logs', async () => {

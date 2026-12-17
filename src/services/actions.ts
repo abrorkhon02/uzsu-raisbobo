@@ -18,10 +18,13 @@ import {
   cardText,
   cardPlain,
   executeAction,
+  isChatAction,
+  isNotionAction,
   parsePayload,
   payloadIdentifier,
   type ActionPayload,
   type CardState,
+  type ChatActionPayload,
   type CreatedIssue,
   type ExecutionResult,
   type CardNote,
@@ -47,6 +50,11 @@ class PollRejection extends Error {
 /** Telegram's refusal of a pin or unpin by a bot without the right to. */
 function lacksPinRight(error: unknown): boolean {
   return error instanceof GrammyError && error.error_code === 400 && /not enough rights|administrator rights|CHAT_ADMIN_REQUIRED/i.test(error.description);
+}
+
+/** Telegram's refusal to stop a poll that is already closed. */
+function alreadyClosed(error: unknown): boolean {
+  return error instanceof GrammyError && error.error_code === 400 && /poll has already been closed/i.test(error.description);
 }
 
 /** A pending action can be confirmed for this long. */
@@ -270,7 +278,7 @@ export class ActionService {
    * so. Every check here asks Telegram past the membership cache.
    */
   private async run(row: PendingAction, payload: ActionPayload): Promise<void> {
-    const { store, linear, clock, logger, access } = this.options;
+    const { store, clock, logger, access } = this.options;
     if (!(await access.execIn(row.telegramUserId, row.chatId, { fresh: true }))) {
       await this.quietly('pending_finish_failed', () => store.finishPending(row.id, 'cancelled', clock()));
       await this.quietly('payload_clear_failed', () => store.clearPayload(row.id));
@@ -314,14 +322,7 @@ export class ActionService {
     this.dispatched.add(row.id);
     try {
       try {
-        const result =
-          payload.kind === 'forget_message'
-            ? await this.forget(row, payload)
-            : payload.kind === 'notion_create_page' || payload.kind === 'notion_append' || payload.kind === 'notion_update_property'
-              ? await this.writeNotion(row, payload)
-              : payload.kind === 'create_poll' || payload.kind === 'close_poll' || payload.kind === 'pin_message' || payload.kind === 'unpin_message'
-                ? await this.actInChat(row, payload)
-                : await executeAction(linear, payload);
+        const result = await this.dispatch(row, payload);
         identifier = result.identifier;
         if (result.url !== undefined && result.identifier !== null) created = { url: result.url, identifier: result.identifier };
         if (result.partial) {
@@ -348,23 +349,31 @@ export class ActionService {
     logger.info({ event: `action_${outcome}`, kind: payload.kind }, `action ${outcome}`);
   }
 
+  private async dispatch(row: PendingAction, payload: ActionPayload): Promise<ExecutionResult> {
+    if (payload.kind === 'forget_message') return this.forget(row, payload);
+    if (isNotionAction(payload)) return this.writeNotion(row, payload);
+    if (isChatAction(payload)) return this.actInChat(row, payload);
+    return executeAction(this.options.linear, payload);
+  }
+
   /**
    * Runs a poll or pin in the chat of its card: a poll is sent where it was asked (same topic) and stored, a close
    * stops a poll that is still open and stores Telegram's final counts, and a pin is silent. A pin refused for lack of
    * the right ends the card with that reason.
    */
-  private async actInChat(row: PendingAction, payload: Extract<ActionPayload, { kind: 'create_poll' | 'close_poll' | 'pin_message' | 'unpin_message' }>): Promise<ExecutionResult> {
+  private async actInChat(row: PendingAction, payload: ChatActionPayload): Promise<ExecutionResult> {
     const { api, store, clock } = this.options;
+    const chatId = row.chatId;
     switch (payload.kind) {
       case 'create_poll': {
-        const sent = await api.sendPoll(payload.chatId, payload.question, payload.options, {
+        const sent = await api.sendPoll(chatId, payload.question, payload.options, {
           is_anonymous: payload.anonymous,
           allows_multiple_answers: payload.multiple,
-          ...placementOptions({ chatId: payload.chatId, ...(payload.threadId === undefined ? {} : { threadId: payload.threadId }), ...(payload.replyTo === undefined ? {} : { replyTo: payload.replyTo }) }),
+          ...placementOptions({ chatId, ...(payload.threadId === undefined ? {} : { threadId: payload.threadId }), ...(payload.replyTo === undefined ? {} : { replyTo: payload.replyTo }) }),
         });
         await store.savePoll({
           telegramPollId: sent.poll.id,
-          chatId: payload.chatId,
+          chatId,
           threadId: payload.threadId ?? null,
           messageId: sent.message_id,
           question: payload.question,
@@ -377,17 +386,26 @@ export class ActionService {
         return { identifier: null };
       }
       case 'close_poll': {
-        const poll = (await store.listPollsInChat(payload.chatId, 200)).find((candidate) => candidate.id === payload.pollId);
-        if (!poll || poll.closedAt !== null) throw new PollRejection('closed');
-        const stopped = await api.stopPoll(payload.chatId, poll.messageId);
-        await store.updatePollTotals(poll.id, { counts: stopped.options.map((option) => option.voter_count), voters: stopped.total_voter_count }, clock());
+        const poll = await store.findPollById(payload.pollId);
+        if (!poll || poll.chatId !== chatId || poll.closedAt !== null) throw new PollRejection('closed');
+        let stopped;
+        try {
+          stopped = await api.stopPoll(chatId, poll.messageId);
+        } catch (error) {
+          if (alreadyClosed(error)) throw new PollRejection('closed');
+          throw error;
+        }
+        // The poll is closed in Telegram from here on: a failed write of the totals must not fail the card.
+        await this.quietly('poll_totals_failed', () =>
+          store.updatePollTotals(poll.id, { counts: stopped.options.map((option) => option.voter_count), voters: stopped.total_voter_count }, clock()),
+        );
         return { identifier: null };
       }
       case 'pin_message':
       case 'unpin_message':
         try {
-          if (payload.kind === 'pin_message') await api.pinChatMessage(payload.chatId, payload.messageId, { disable_notification: true });
-          else await api.unpinChatMessage(payload.chatId, payload.messageId);
+          if (payload.kind === 'pin_message') await api.pinChatMessage(chatId, payload.messageId, { disable_notification: true });
+          else await api.unpinChatMessage(chatId, payload.messageId);
         } catch (error) {
           if (lacksPinRight(error)) throw new PollRejection('rights');
           throw error;

@@ -93,7 +93,7 @@ describe('member tool boundary (invariant 2)', () => {
 
     const request = h.model.requests[0]!;
     expect(request.max_tokens).toBe(400);
-    expect(((request.tools ?? []) as { name: string }[]).map((entry) => entry.name)).toEqual(['search_knowledge', 'search_chat_memory', 'ask_chat_history', 'forget_message', 'poll_results']);
+    expect(((request.tools ?? []) as { name: string }[]).map((entry) => entry.name)).toEqual(['search_knowledge', 'search_chat_memory', 'ask_chat_history', 'forget_message']);
     expect(request.model).not.toBe('');
     const exec = await memberHarness();
     exec.model.script(text('Full answer.'));

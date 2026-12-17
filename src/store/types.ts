@@ -308,6 +308,8 @@ export interface PollAnswer {
   pollId: string;
   telegramUserId: number;
   optionIds: number[];
+  /** The Telegram display name at vote time. */
+  voterName: string | null;
   answeredAt: Date;
 }
 
@@ -585,12 +587,20 @@ export interface Store extends ReminderStore {
   /** Stores a poll Rais created; a repeated Telegram poll id returns the stored poll unchanged. */
   savePoll(poll: NewPoll): Promise<Poll>;
   findPollByTelegramId(telegramPollId: string): Promise<Poll | null>;
+  findPollById(id: string): Promise<Poll | null>;
   /** Polls created in the chat, newest first; at most `limit`. */
   listPollsInChat(chatId: number, limit: number): Promise<Poll[]>;
   /** Stores a vote, replacing the person's earlier one; an empty `optionIds` deletes it (a retracted vote). */
   recordPollAnswer(answer: PollAnswer): Promise<void>;
-  /** Stores Telegram's latest per-option counts; `closedAt` marks the poll closed, and an already closed poll keeps its first closing time. */
+  /**
+   * Stores Telegram's latest per-option counts; `closedAt` marks the poll closed, and an already closed poll keeps its
+   * first closing time. An update that does not close the poll never changes a closed poll.
+   */
   updatePollTotals(pollId: string, totals: PollTotals, closedAt: Date | null): Promise<void>;
   /** The current votes of a poll, oldest first. */
   pollAnswers(pollId: string): Promise<PollAnswer[]>;
+  /** Register names by Telegram id, one lookup for any number of ids; ids with no entry are absent. */
+  registerNamesByTelegramId(telegramIds: readonly number[]): Promise<Map<number, string>>;
+  /** Deletes polls created before the date, and their votes with them; returns the count of polls. */
+  purgePolls(before: Date): Promise<number>;
 }

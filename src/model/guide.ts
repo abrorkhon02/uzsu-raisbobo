@@ -27,7 +27,7 @@ const GROUP_TITLES: Record<'exec' | 'member', Record<GuideGroup, string>> = {
     changes: '✏️ Linear changes, each on a card you confirm',
     knowledge: '📚 Knowledge',
     memory: '💬 Chat memory',
-    polls: '🗳 Polls and pins, each on a card you confirm',
+    polls: '🗳 Polls and pins',
     mail: '✉️ Mail, private chat only',
   },
   member: {
