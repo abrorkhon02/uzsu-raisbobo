@@ -235,13 +235,13 @@ describe('list_reminders', () => {
     const h = await harness();
     await seed(h, { text: 'In this chat' });
     await seed(h, { chatId: OTHER_CHAT, text: 'In another chat' });
-    await seed(h, { chatId: TG.amina.id, createdBy: TG.amina.id, text: 'Amina personal' });
+    await seed(h, { chatId: TG.amina.id, createdBy: TG.amina.id, text: 'Amina personal', dueAt: new Date(DUE_INSTANT.getTime() + 60_000) });
     await seed(h, { chatId: TG.bek.id, createdBy: TG.bek.id, text: 'Bek personal' });
     const content = parsed(await ask(h, 'list_reminders', {})) as { reminders: { text: string; where: string; due: string }[]; total: number };
 
     expect(content.reminders.map((r) => [r.text, r.where, r.due])).toEqual([
       ['In this chat', 'this chat', '2026-11-08 18:00'],
-      ['Amina personal', 'private message to you', '2026-11-08 18:00'],
+      ['Amina personal', 'private message to you', '2026-11-08 18:01'],
     ]);
     expect(content.total).toBe(2);
   });
