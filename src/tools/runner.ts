@@ -15,7 +15,7 @@ import type { MemoryAsker } from '../memory/memoryAccess';
 import type { People, Person } from '../people';
 import type { ActionService, Placement } from '../services/actions';
 import { fieldProblem, normalizeField, normalizeUsername, REGISTER_FIELDS, type RegisterField } from '../register/fields';
-import type { ChatReminder, Poll, RegisterPerson, Store } from '../store/types';
+import type { ChatReminder, Poll, PollOptionSnapshot, RegisterPerson, Store } from '../store/types';
 import { TELEGRAM_MAX_TEXT, truncate } from '../text';
 import { cardPlain, cardText, commentBody, factSource, type ActionPayload } from './actions';
 import {
@@ -852,19 +852,27 @@ export class ToolRunner {
       closed: poll.closedAt !== null,
     };
     const totals = poll.totals?.counts ?? [];
+    // The latest Telegram snapshot lists member-added options; without one the options chosen at creation stand.
+    const listed: PollOptionSnapshot[] = poll.totals?.options ?? poll.options.map((text) => ({ text, addedBy: null }));
+    const label = (option: { text: string; addedBy: string | null }) => (option.addedBy === null ? { text: option.text } : { text: option.text, addedBy: option.addedBy });
     if (poll.anonymous) {
-      const options = poll.options.map((text, index) => ({ n: index + 1, text, votes: totals[index] ?? 0 }));
+      const options = listed.map((option, index) => ({ n: index + 1, ...label(option), votes: totals[index] ?? 0 }));
       return ok({ notice: RECALL_NOTICE_POLL, ...base, options, voters: poll.totals?.voters ?? 0 });
     }
     const answers = await store.pollAnswers(poll.id);
     // The stored votes are the floor of the counts: Telegram's totals can be missing or behind them.
-    const counted = poll.options.map((_, index) => answers.filter((answer) => answer.optionIds.includes(index)).length);
-    const options = poll.options.map((text, index) => ({ n: index + 1, text, votes: Math.max(totals[index] ?? 0, counted[index] ?? 0) }));
-    const listed = answers.slice(0, MAX_POLL_VOTES);
-    const registered = await store.registerNamesByTelegramId(listed.map((answer) => answer.telegramUserId));
-    const votes = listed.map((answer) => ({
+    // A vote follows its options by persistent id; one stored without ids, or against a snapshot without them, falls back to positions.
+    const positions = (answer: { optionIds: number[]; optionPersistentIds: string[] }): number[] => {
+      if (answer.optionPersistentIds.length === 0 || listed.some((option) => option.persistentId === undefined)) return answer.optionIds.filter((id) => id < listed.length);
+      return answer.optionPersistentIds.map((id) => listed.findIndex((option) => option.persistentId === id)).filter((index) => index >= 0);
+    };
+    const counted = listed.map((_, index) => answers.filter((answer) => positions(answer).includes(index)).length);
+    const options = listed.map((option, index) => ({ n: index + 1, ...label(option), votes: Math.max(totals[index] ?? 0, counted[index] ?? 0) }));
+    const shownAnswers = answers.slice(0, MAX_POLL_VOTES);
+    const registered = await store.registerNamesByTelegramId(shownAnswers.map((answer) => answer.telegramUserId));
+    const votes = shownAnswers.map((answer) => ({
       voter: registered.get(answer.telegramUserId) ?? this.options.people.byTelegramId(answer.telegramUserId)?.name ?? answer.voterName ?? 'Unknown voter',
-      choices: answer.optionIds.map((id) => id + 1),
+      choices: positions(answer).map((index) => index + 1),
     }));
     return ok({
       notice: RECALL_NOTICE_POLL,

@@ -332,7 +332,7 @@ export class TelegramStub {
   }
 
   /** Polls the bot sent, by "<chatId>:<messageId>", and the per-option counts a stopPoll reports for them. */
-  private readonly polls = new Map<string, { id: string; question: unknown; options: { text: string; voter_count: number }[] }>();
+  private readonly polls = new Map<string, { id: string; question: unknown; options: { persistent_id: string; text: string; voter_count: number }[] }>();
   private readonly pollCounts = new Map<string, number[]>();
 
   /** Sets the per-option voter counts the stub reports when the poll in a message is stopped. */
@@ -362,7 +362,7 @@ export class TelegramStub {
         const poll = {
           id: `poll-${this.world.nextMessageId}`,
           question: payload.question,
-          options: options.map((text) => ({ text, voter_count: 0 })),
+          options: options.map((text) => ({ persistent_id: `id-${text}`, text, voter_count: 0 })),
           total_voter_count: 0,
           is_closed: false,
           is_anonymous: payload.is_anonymous ?? true,
@@ -688,7 +688,7 @@ export function callback(from: User, chatId: number, data: string, onMessage: nu
 /** Per-option voter counts and state of a poll, as a `poll` update carries them. */
 export function poll(
   pollId: string,
-  options: { question?: string; texts?: string[]; counts?: number[]; closed?: boolean; anonymous?: boolean; multiple?: boolean } = {},
+  options: { question?: string; texts?: string[]; counts?: number[]; closed?: boolean; anonymous?: boolean; multiple?: boolean; addedBy?: Record<number, string> } = {},
 ): Update {
   const texts = options.texts ?? ['Yes', 'No'];
   const counts = options.counts ?? texts.map(() => 0);
@@ -697,7 +697,12 @@ export function poll(
     poll: {
       id: pollId,
       question: options.question ?? 'Question',
-      options: texts.map((text, index) => ({ text, voter_count: counts[index] ?? 0 })),
+      options: texts.map((text, index) => ({
+        persistent_id: `id-${text}`,
+        text,
+        voter_count: counts[index] ?? 0,
+        ...(options.addedBy?.[index] === undefined ? {} : { added_by_user: { id: 900 + index, is_bot: false, first_name: options.addedBy[index] } }),
+      })),
       total_voter_count: counts.reduce((sum, count) => sum + count, 0),
       is_closed: options.closed ?? false,
       is_anonymous: options.anonymous ?? false,
@@ -708,8 +713,8 @@ export function poll(
 }
 
 /** One person's vote on a non-anonymous poll; empty `optionIds` retracts it. */
-export function pollAnswer(from: User, pollId: string, optionIds: number[]): Update {
-  return { update_id: updateId++, poll_answer: { poll_id: pollId, user: from, option_ids: optionIds } } as Update;
+export function pollAnswer(from: User, pollId: string, optionIds: number[], persistentIds: string[] = []): Update {
+  return { update_id: updateId++, poll_answer: { poll_id: pollId, user: from, option_ids: optionIds, option_persistent_ids: persistentIds } };
 }
 
 /** The bot's own membership changed in a chat, for example it was added to a group. */

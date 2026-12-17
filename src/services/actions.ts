@@ -12,6 +12,7 @@ import type { KnowledgeSource } from '../notion/sync';
 import { NotionPartialWriteError, type NotionClient } from '../notion/types';
 import { containsEmail, propertyBody, textToBlocks } from '../notion/write';
 import { MEMORY_MS, type ChatMemory } from '../memory/chatMemory';
+import { pollTotalsOf } from './pollSnapshot';
 import { storeFactSink, type FactSink } from '../memory/factSink';
 import { REGISTER_COUNTRIES, type ActionOutcome, type PendingAction, type RegisterFields, type SavedFactVisibility, type Store } from '../store/types';
 import {
@@ -456,7 +457,7 @@ export class ActionService {
         }
         // The poll is closed in Telegram from here on: a failed write of the totals must not fail the card.
         await this.quietly('poll_totals_failed', () =>
-          store.updatePollTotals(poll.id, { counts: stopped.options.map((option) => option.voter_count), voters: stopped.total_voter_count }, clock()),
+          store.updatePollTotals(poll.id, pollTotalsOf(stopped), clock()),
         );
         return { identifier: null };
       }
