@@ -534,6 +534,8 @@ function whatsNewPageBodies(blocks: readonly string[], limit: number): string[] 
     bodies = next;
     if (next.length === total) break;
   }
+  // Re-pack once with the larger reserve of the final page count so no page can exceed the limit by its label width.
+  if (bodies.length > 1) bodies = packWhatsNewPages(blocks, limit, visibleLength(` · ${bodies.length}/${bodies.length}`));
   return bodies;
 }
 

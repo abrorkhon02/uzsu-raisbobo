@@ -1,8 +1,8 @@
-import { Composer } from 'grammy';
+import { Composer, GrammyError } from 'grammy';
 import { toast, WHATS_NEW_CALLBACK_PREFIX, whatsNewPageFromCallback } from '../copy';
 import type { Access } from '../access';
 import type { KeyedLock } from '../keyedLock';
-import { logError, type Logger } from '../logger';
+import { errorSummary, logError, type Logger } from '../logger';
 import { parseCallbackData, type ActionService, type PressResult } from '../services/actions';
 import type { BotContext } from './context';
 
@@ -92,7 +92,15 @@ export function earlyCallbacksComposer(logger: Logger): Composer<BotContext> {
             ...(view.keyboard.length > 0 ? { reply_markup: { inline_keyboard: view.keyboard } } : {}),
           });
         } catch (error) {
-          logError(logger, error, 'whatsnew_edit_failed');
+          // A repeated press on the page already shown is refused as not modified; nothing is wrong.
+          const description = error instanceof GrammyError ? error.description : '';
+          if (!/message is not modified/i.test(description)) {
+            if (/message to edit not found/i.test(description)) {
+              logger.warn({ event: 'whatsnew_message_to_edit_not_found', err: errorSummary(error) }, 'whatsnew message to edit not found');
+            } else {
+              logger.warn({ event: 'whatsnew_edit_failed', err: errorSummary(error) }, 'whatsnew page edit failed');
+            }
+          }
         }
       }
       await ctx.answerCallbackQuery().catch((error: unknown) => logError(logger, error, 'press_answer_failed'));

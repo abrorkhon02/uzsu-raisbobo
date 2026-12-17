@@ -351,6 +351,24 @@ describe('the messages', () => {
     expect(tiny.map((page) => page.html).join('\n')).toContain('Item 120');
   });
 
+  it('keeps every page body plus its label within a small limit', () => {
+    const notes: PatchNote[] = Array.from({ length: 8 }, (_, i) => ({
+      id: `2026-12-${String(i + 1).padStart(2, '0')}-1`,
+      version: `0.${i + 1}`,
+      date: '2026-12-10',
+      title: `Release ${i + 1}`,
+      items: [`Item one of release ${i + 1} with enough words to matter.`],
+    }));
+    const limit = 140;
+    const first = whatsNewPageFor('', notes, limit)!;
+    expect(first.pages).toBeGreaterThan(1);
+    const pages = Array.from({ length: first.pages }, (_, i) => whatsNewPageFromCallback(`wn:${i + 1}`, notes, limit)!);
+    for (const page of pages) {
+      expect(htmlProblem(page.html)).toBeNull();
+      expect(visibleLength(page.html)).toBeLessThanOrEqual(limit);
+    }
+  });
+
   it('fits fewer than 5 versions on a page when 5 would pass the message limit, and splits only between versions when they fit', () => {
     const longNotes: PatchNote[] = Array.from({ length: 8 }, (_, i) => ({
       id: `2026-12-1${i}-1`,

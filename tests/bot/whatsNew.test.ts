@@ -147,6 +147,33 @@ describe('/whatsnew', () => {
     expect(h.model.requests).toHaveLength(0);
   });
 
+  it('does not log an error when the same page is pressed twice and the message already shows it', async () => {
+    const h = await createHarness();
+    await h.send(privateText(TG.amina, '/whatsnew'));
+    const messageId = h.tg.messagesTo(TG.amina.id)[0]!.messageId!;
+    await h.send(callback(TG.amina, TG.amina.id, 'wn:2', messageId));
+    h.logs.length = 0;
+    await h.send(callback(TG.amina, TG.amina.id, 'wn:2', messageId));
+    expect(h.tg.message(TG.amina.id, messageId).html).toBe(SECOND_HTML);
+    expect(h.tg.answers.at(-1)).toEqual({ text: undefined, alert: false });
+    expect(h.logs.join('')).not.toContain('whatsnew_edit_failed');
+    expect(h.logs.join('')).not.toContain('whatsnew_message_to_edit_not_found');
+    expect(h.logs.join('')).not.toContain('"level":50');
+  });
+
+  it('logs a warning when the message to edit is gone', async () => {
+    const h = await createHarness();
+    await h.send(privateText(TG.amina, '/whatsnew'));
+    const messageId = h.tg.messagesTo(TG.amina.id)[0]!.messageId!;
+    h.tg.markGone(TG.amina.id, messageId);
+    h.logs.length = 0;
+    await h.send(callback(TG.amina, TG.amina.id, 'wn:2', messageId));
+    expect(h.tg.answers.at(-1)).toEqual({ text: undefined, alert: false });
+    const warns = h.logs.join('').split('\n').filter((line) => line.includes('whatsnew_message_to_edit_not_found'));
+    expect(warns.length).toBeGreaterThan(0);
+    for (const line of warns) expect((JSON.parse(line) as { level: number }).level).toBe(40);
+  });
+
   it('answers an invalid or out-of-range page quietly and changes nothing', async () => {
     const h = await createHarness();
     await h.send(privateText(TG.amina, '/whatsnew'));
