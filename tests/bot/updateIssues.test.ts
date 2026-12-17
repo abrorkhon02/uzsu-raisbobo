@@ -738,11 +738,26 @@ describe('update_issues for an officer', () => {
     await askOfficer(target, { name: 'set_due_date', input: { identifier: 'OPS-13', due_date: '2026-11-30' } });
     const cards = target.tg.cardsIn(GROUP_ID);
     expect(cards).toHaveLength(2);
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let entered!: () => void;
+    const firstInLock = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
     target.onStore('countChanges', async () => {
-      await new Promise((resolve) => setTimeout(resolve, 5));
+      entered();
+      await gate;
     });
 
-    await Promise.all([target.press(OFFICER, cards[0]!, '✅ Do it'), target.press(OFFICER, cards[1]!, '✅ Do it')]);
+    const first = target.press(OFFICER, cards[0]!, '✅ Do it');
+    await firstInLock;
+    const second = target.press(OFFICER, cards[1]!, '✅ Do it');
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    target.onStore('countChanges', null);
+    release();
+    await Promise.all([first, second]);
 
     expect(linear.mutations.filter((mutation) => mutation.method === 'updateIssue')).toEqual([
       { method: 'updateIssue', args: ['issue-OPS-12', { dueDate: '2026-11-30' }] },
