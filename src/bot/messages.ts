@@ -189,7 +189,7 @@ export function messageComposer(options: MessageHandlerOptions): Composer<BotCon
     const asker = { id: message.from.id, tier: tier.kind === 'exec' && execChat ? ('exec' as const) : ('member' as const) };
     // The turn ends only once its own question, every answer and every card it posted are stored.
     const stored = [messageRecorded(ctx)];
-    const facts = { ...turnFacts(message), stored, cards: { posted: 0, failed: 0 } };
+    const facts = { ...turnFacts(message), stored, cards: { posted: 0 } };
     // A recording is the question itself; a photo or document in the same turn is dropped, and a replied-to recording gives way to the message's own file.
     const voice = requestVoice(message, candidateOf(message) !== null);
     const candidate = voice !== null && voice.replied !== true ? null : requestCandidate(message);

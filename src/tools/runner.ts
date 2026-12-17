@@ -83,8 +83,8 @@ export interface TurnFacts {
   replyTo?: { messageId: number; date: Date };
   /** The turn's pending stores; a card posted in the turn adds its own, so the turn ends only once the card is stored. */
   stored?: Promise<void>[];
-  /** Cards this turn posted, and tool calls that returned an error (a failed card post included); a turn with a posted card and no tool error sends no model text. */
-  cards?: { posted: number; failed: number };
+  /** Cards this turn posted; a turn with a posted card and an empty final model text sends nothing, not even the fixed no-answer line. */
+  cards?: { posted: number };
 }
 
 /** The person asking, by tier, and where their answer goes. */

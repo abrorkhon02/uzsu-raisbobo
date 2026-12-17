@@ -1,7 +1,7 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { statusIntro } from '../../src/copy';
 import { createHarness, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
-import { text, tool, tools } from '../helpers/fakeModel';
+import { message, text, tool } from '../helpers/fakeModel';
 import { privateText } from '../helpers/telegram';
 
 let h: Harness;
@@ -43,9 +43,9 @@ function gated<T>(message: T): { step: () => Promise<T>; release: () => void; en
 }
 
 /** A slow turn: the status message is posted before the second model step answers. */
-async function slowTurn(first: ReturnType<typeof tool>, answer: string): Promise<void> {
+async function slowTurn(first: ReturnType<typeof tool>, last: ReturnType<typeof text>): Promise<void> {
   const one = gated(first);
-  const two = gated(text(answer));
+  const two = gated(last);
   h.model.script(one.step, two.step);
   const done = h.send(privateText(TG.amina, 'please'));
   await one.entered;
@@ -57,8 +57,8 @@ async function slowTurn(first: ReturnType<typeof tool>, answer: string): Promise
 }
 
 describe('a turn that posts a confirmation card', () => {
-  it('a poll request sends the card only, and removes the status message', async () => {
-    await slowTurn(tool('create_poll', { question: 'Lunch?', options: ['Pizza', 'Sushi'] }), 'Poll card is up. Press it. Pizza or sushi, such is life.');
+  it('an empty final text sends the card only, no fixed line, and removes the status message', async () => {
+    await slowTurn(tool('create_poll', { question: 'Lunch?', options: ['Pizza', 'Sushi'] }), message([], 'end_turn'));
 
     expect(sentTexts()).toHaveLength(2);
     expect(sentTexts()[0]).toBe(statusIntro[0]);
@@ -67,14 +67,23 @@ describe('a turn that posts a confirmation card', () => {
     expect(h.tg.callsOf('deleteMessage').map((c) => c.payload.message_id)).toEqual([statusId]);
   });
 
-  it('a Linear write sends the card only, and removes the status message', async () => {
-    await slowTurn(tool('set_due_date', { identifier: 'OPS-12', due_date: '2026-11-30' }), 'The card is waiting for your press.');
+  it('a Linear write with an empty final text sends the card only', async () => {
+    h.model.script(tool('set_due_date', { identifier: 'OPS-12', due_date: '2026-11-30' }), message([], 'end_turn'));
 
-    expect(sentTexts()).toHaveLength(2);
-    expect(sentTexts()[0]).toBe(statusIntro[0]);
+    await h.send(privateText(TG.amina, 'move OPS-12 to the 30th'));
+
+    expect(sentTexts()).toHaveLength(1);
     expect(h.tg.cardsIn(TG.amina.id).map((card) => card.text)).toEqual([DUE_CARD]);
-    const statusId = h.tg.callsOf('sendMessage')[0]!.messageId;
-    expect(h.tg.callsOf('deleteMessage').map((c) => c.payload.message_id)).toEqual([statusId]);
+  });
+
+  it('a question after the card is sent', async () => {
+    h.model.script(tool('set_due_date', { identifier: 'OPS-12', due_date: '2026-11-30' }), text('What time tomorrow?'));
+
+    await h.send(privateText(TG.amina, 'move OPS-12 to the 30th and remind me tomorrow'));
+
+    expect(h.tg.cardsIn(TG.amina.id).map((card) => card.text)).toEqual([DUE_CARD]);
+    expect(sentTexts()).toHaveLength(2);
+    expect(sentTexts()[1]).toBe('What time tomorrow?');
   });
 
   it('a card that fails to post still gets the text answer', async () => {
@@ -87,20 +96,12 @@ describe('a turn that posts a confirmation card', () => {
     expect(sentTexts()).toContain('The card could not be posted, try again.');
   });
 
-  it('a turn with one posted card and one refused tool call still gets the text answer', async () => {
-    h.model.script(
-      tools(
-        { name: 'set_due_date', input: { identifier: 'OPS-12', due_date: '2026-11-30' } },
-        { name: 'set_due_date', input: { identifier: 'NOPE-999', due_date: '2026-11-30' } },
-      ),
-      text('One card is up; NOPE-999 does not exist.'),
-    );
+  it('an empty final text without a card still gets the no-answer line', async () => {
+    h.model.script(message([], 'end_turn'));
 
-    await h.send(privateText(TG.amina, 'move OPS-12 and NOPE-999 to the 30th'));
+    await h.send(privateText(TG.amina, 'hello'));
 
-    expect(h.tg.cardsIn(TG.amina.id).map((card) => card.text)).toEqual([DUE_CARD]);
-    expect(sentTexts()).toHaveLength(2);
-    expect(sentTexts()[1]).toBe('One card is up; NOPE-999 does not exist.');
+    expect(sentTexts()).toHaveLength(1);
   });
 
   it('a normal question is answered with text as before', async () => {

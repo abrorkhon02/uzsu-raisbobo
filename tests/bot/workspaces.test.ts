@@ -183,7 +183,7 @@ describe('two Linear workspaces', () => {
 
     const sent = h.tg.textsTo(TG.amina.id);
     expect(sent[0]).toContain('Create issue in IT: Operations');
-    expect(sent).not.toContain('Proposed.');
+    expect(sent.at(-1)).toBe('Proposed.');
   });
 
   it('refuses an assignee who is not in the target workspace before posting a card', async () => {
