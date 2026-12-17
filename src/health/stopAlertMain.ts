@@ -8,7 +8,7 @@ import { execFile } from 'node:child_process';
 import { readFileSync, statSync } from 'node:fs';
 import { promisify } from 'node:util';
 import { ACCESS_PATH } from '../accessRegister';
-import { heartbeatPath, probePm2Online, readStateFile, runStopCheck, statePath, writeStateFile, type ExecFileFn } from './stopAlert';
+import { alertRecipient, heartbeatPath, probePm2Online, readStateFile, runStopCheck, statePath, writeStateFile, type ExecFileFn } from './stopAlert';
 
 const run = promisify(execFile) as unknown as ExecFileFn;
 
@@ -78,9 +78,9 @@ export async function runMain(io: MainIo): Promise<number> {
   try {
     const token = env.BOT_TOKEN;
     const configured = env.ALERT_TELEGRAM_ID?.trim();
-    const chatId = configured !== undefined && configured !== '' ? Number(configured) : ownerFromRegister();
+    const chatId = alertRecipient(env, configured === undefined || configured === '' ? (ownerFromRegister() ?? undefined) : undefined);
     if (token === undefined || token === '') throw new Error('BOT_TOKEN is not set');
-    if (chatId === null || !Number.isSafeInteger(chatId)) throw new Error('no alert chat: set ALERT_TELEGRAM_ID or an owner in config/access.json');
+    if (chatId === null) throw new Error('no alert chat: set ALERT_TELEGRAM_ID or an owner in config/access.json');
     const beat = heartbeatPath(env);
     const state = statePath(env);
     const send = (io.makeSender ?? telegramSender)(token, chatId);

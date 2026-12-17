@@ -506,14 +506,20 @@ export interface Store extends ReminderStore {
   retryJobRun(key: string, at: Date): Promise<boolean>;
   /** Running -> finished: the once-per-run guarantee, kept until the row is purged. */
   finishJobRun(key: string, at: Date): Promise<void>;
+  /**
+   * Absent -> finished for every key in one atomic write; keys that already
+   * have a row are left as they are. A crash leaves all of them or none.
+   */
+  finishJobRuns(keys: readonly string[], at: Date): Promise<void>;
   /** Running -> failed: a later tick of the same slot or day may retry it. */
   failJobRun(key: string): Promise<void>;
   /** The status of the key's row, or null when there is none. */
   jobRunStatus(key: string): Promise<JobRunStatus | null>;
   /**
-   * Deletes every `running` row, and only those. At startup nothing is
-   * running, so such a row was cut off by the last stop; `failed` and
-   * `finished` rows are state and stay. Returns the count.
+   * Deletes every `running` row, and only those, except the `patch-note:`
+   * rows: a note may already have reached Telegram, so it stays at-most-once.
+   * At startup nothing is running, so any other such row was cut off by the
+   * last stop; `failed` and `finished` rows are state and stay. Returns the count.
    */
   releaseInterruptedJobRuns(): Promise<number>;
   /** Every synced knowledge page, for the search index. */
