@@ -1,0 +1,215 @@
+import { afterAll, describe, expect, it } from 'vitest';
+import type { AccessRegister } from '../../src/accessRegister';
+import { linearStatus } from '../../src/copy';
+import type { LinearUser } from '../../src/linear/types';
+import { OFFICER_DAILY_LIMIT, OFFICER_UNLINKED } from '../../src/tools/runner';
+import { FakeLinear, USERS } from '../helpers/fakeLinear';
+import { text, tool } from '../helpers/fakeModel';
+import { createHarness, GROUP_ID, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
+import { BOT_MENTION, groupText } from '../helpers/telegram';
+
+afterAll(async () => {
+  if (usingPrisma()) await testPrisma().$disconnect();
+});
+
+const OFFICER = TG.member;
+const OFFICER_USER: LinearUser = { id: 'lu-olim', name: 'Olim Linear', email: 'olim@uzsu.example' };
+const CARD = 'Move due date to 30 Nov\n\nBook the hall for the winter meetup OPS-12';
+
+function register(): AccessRegister {
+  return {
+    on: true,
+    groups: [{ key: 'superheroes', chatId: GROUP_ID, country: 'DE', kind: 'exec' }],
+    exec: [TG.amina.id, TG.bek.id],
+    brief: [],
+    mail: new Map(),
+    owner: TG.amina.id,
+    members: { dailyRequests: 200, maxAnswerTokens: 400 },
+  };
+}
+
+/** The officer is in OPS with Amina; IT holds Bek and the bot. */
+async function officerHarness(options: { linked?: boolean } = {}): Promise<{ h: Harness; linear: FakeLinear }> {
+  const linear = new FakeLinear({
+    users: [...USERS, OFFICER_USER],
+    members: { 'team-ops': ['lu-amina', 'lu-olim'], 'team-it': ['lu-bek', 'lu-bot'] },
+  });
+  const h = await createHarness({ register: register(), linearClient: linear });
+  await h.rawStore.insertRegisterPerson({
+    name: 'Olim',
+    telegramId: OFFICER.id,
+    ...(options.linked === false ? {} : { linearId: OFFICER_USER.id }),
+    source: 'card',
+    now: h.now.value,
+  });
+  return { h, linear };
+}
+
+async function ask(h: Harness, ...calls: { name: string; input: unknown }[]): Promise<void> {
+  h.model.script(...calls.map((call) => tool(call.name, call.input)), text('Done.'));
+  await h.send(groupText(OFFICER, GROUP_ID, `${BOT_MENTION} please`));
+}
+
+const toolNames = (h: Harness, index: number): string[] =>
+  ((h.model.requests[index]!.tools ?? []) as { name?: string }[]).map((entry) => entry.name ?? '');
+
+const result = (h: Harness, request: number): unknown => JSON.parse(h.model.toolResults(request)[0]!.content as string);
+
+describe('officer Linear reads are scoped to their own teams', () => {
+  it('lists only the issues of the officer team and refuses another team', async () => {
+    const { h } = await officerHarness();
+    await ask(h, { name: 'list_issues', input: {} });
+    const listed = result(h, 1) as { issues: { identifier: string }[] };
+    expect(listed.issues.map((issue) => issue.identifier)).toEqual(['OPS-13', 'OPS-12']);
+
+    await ask(h, { name: 'list_issues', input: { team: 'IT' } });
+    expect(h.model.toolResults(3)[0]).toMatchObject({ is_error: true, content: JSON.stringify({ error: '"IT" is not one of your teams; yours: OPS' }) });
+  });
+
+  it('answers a get_issue of another team exactly like a missing issue, without asking Linear for it', async () => {
+    const { h, linear } = await officerHarness();
+    await ask(h, { name: 'get_issue', input: { identifier: 'IT-7' } });
+    await ask(h, { name: 'get_issue', input: { identifier: 'OPS-99' } });
+
+    expect(h.model.toolResults(1)[0]).toMatchObject({ is_error: true, content: JSON.stringify({ error: 'no issue IT-7 in Linear' }) });
+    expect(h.model.toolResults(3)[0]).toMatchObject({ is_error: true, content: JSON.stringify({ error: 'no issue OPS-99 in Linear' }) });
+    // IT-7 never reached Linear: no own team has the key IT. OPS-99 did.
+    expect(linear.reads.filter((read) => read === 'getIssue')).toHaveLength(1);
+  });
+
+  it('lists only the officer teams and the members of those teams', async () => {
+    const { h } = await officerHarness();
+    await ask(h, { name: 'list_teams', input: {} });
+    await ask(h, { name: 'list_people', input: {} });
+
+    expect(result(h, 1)).toEqual({ teams: [{ key: 'OPS', name: 'Operations' }] });
+    expect(result(h, 3)).toEqual({ people: ['Amina', 'Olim Linear'] });
+  });
+});
+
+describe('an officer without a Linear link', () => {
+  it('is offered no Linear tool and is refused if one is called anyway', async () => {
+    const { h, linear } = await officerHarness({ linked: false });
+    await ask(h, { name: 'list_issues', input: {} });
+
+    expect(toolNames(h, 0)).toEqual(['search_knowledge', 'search_chat_memory', 'ask_chat_history', 'forget_message', 'set_reminder', 'list_reminders', 'cancel_reminder', 'whats_new']);
+    expect(JSON.stringify(h.model.requests[0]!.system)).toContain('ask leadership to link their Linear account');
+    expect(h.model.toolResults(1)[0]).toMatchObject({ is_error: true, content: JSON.stringify({ error: OFFICER_UNLINKED }) });
+    expect(linear.reads).toEqual([]);
+  });
+});
+
+describe('officer Linear changes', () => {
+  it('offers the change tools and applies a due date change of an own-team issue on Do it, named after the officer', async () => {
+    const { h, linear } = await officerHarness();
+    await ask(h, { name: 'set_due_date', input: { identifier: 'OPS-12', due_date: '2026-11-30' } });
+
+    expect(toolNames(h, 0)).toEqual(expect.arrayContaining(['list_issues', 'get_issue', 'set_due_date', 'set_state', 'assign', 'update_issue', 'add_comment', 'create_issue']));
+    for (const forbidden of ['create_poll', 'pin_message', 'notion_append', 'update_person', 'mention_people', 'save_to_knowledge', 'find_people']) {
+      expect(toolNames(h, 0)).not.toContain(forbidden);
+    }
+    const card = h.tg.cardsIn(GROUP_ID)[0]!;
+    expect(card.text).toBe(CARD);
+    expect(linear.mutations).toEqual([]);
+
+    await h.press(OFFICER, card, '✅ Do it');
+
+    expect(linear.mutations).toEqual([
+      { method: 'updateIssue', args: ['issue-OPS-12', { dueDate: '2026-11-30' }] },
+      { method: 'addComment', args: ['issue-OPS-12', 'Log: Olim asked to update deadline from 2026-11-20 to 2026-11-30. Done.'] },
+    ]);
+    expect(h.tg.message(GROUP_ID, card.messageId).text).toBe(`${CARD}\n\n✅ Done`);
+    expect(await h.actionLog()).toEqual([{ telegramUserId: OFFICER.id, kind: 'set_due_date', linearIdentifier: 'OPS-12', outcome: 'done' }]);
+  });
+
+  it('refuses a change of another team issue at proposal, with no card', async () => {
+    const { h, linear } = await officerHarness();
+    await ask(h, { name: 'set_due_date', input: { identifier: 'IT-7', due_date: '2026-11-30' } });
+
+    expect(h.model.toolResults(1)[0]).toMatchObject({ is_error: true, content: JSON.stringify({ error: 'no issue IT-7 in Linear' }) });
+    expect(h.tg.cardsIn(GROUP_ID)).toEqual([]);
+    expect(linear.mutations).toEqual([]);
+  });
+
+  it('refuses the change at Do it when the officer left the team after the card was posted', async () => {
+    const { h, linear } = await officerHarness();
+    await ask(h, { name: 'set_due_date', input: { identifier: 'OPS-12', due_date: '2026-11-30' } });
+    const card = h.tg.cardsIn(GROUP_ID)[0]!;
+    linear.members['team-ops'] = ['lu-amina'];
+
+    await h.press(OFFICER, card, '✅ Do it');
+
+    expect(linear.mutations).toEqual([]);
+    expect(h.tg.message(GROUP_ID, card.messageId).text).toBe(`${CARD}\n\n${linearStatus.rejected.team}`);
+    expect(await h.actionLog()).toEqual([{ telegramUserId: OFFICER.id, kind: 'set_due_date', linearIdentifier: 'OPS-12', outcome: 'failed' }]);
+  });
+
+  it('refuses an assignee outside the issue team and accepts a member of it', async () => {
+    const { h } = await officerHarness();
+    await ask(h, { name: 'assign', input: { identifier: 'OPS-12', person: 'Bek' } });
+    expect(h.model.toolResults(1)[0]).toMatchObject({
+      is_error: true,
+      content: JSON.stringify({ error: 'Bek is not a member of team Operations; call list_people for the names' }),
+    });
+    expect(h.tg.cardsIn(GROUP_ID)).toEqual([]);
+
+    await ask(h, { name: 'assign', input: { identifier: 'OPS-12', person: 'Amina' } });
+    expect(h.tg.cardsIn(GROUP_ID)).toHaveLength(1);
+  });
+
+  it('refuses the 21st change of a Berlin day and allows changes again the next day', async () => {
+    const { h, linear } = await officerHarness();
+    for (let i = 0; i < 19; i += 1) {
+      await h.rawStore.logAction({ at: h.now.value, telegramUserId: OFFICER.id, kind: 'set_state', linearIdentifier: 'OPS-13', outcome: 'done' });
+    }
+    await ask(h, { name: 'set_due_date', input: { identifier: 'OPS-12', due_date: '2026-11-30' } });
+    await h.press(OFFICER, h.tg.cardsIn(GROUP_ID)[0]!, '✅ Do it');
+    expect(linear.mutations.filter((m) => m.method === 'updateIssue')).toHaveLength(1);
+
+    await ask(h, { name: 'set_due_date', input: { identifier: 'OPS-12', due_date: '2026-12-01' } });
+    expect(h.model.toolResults(3)[0]).toMatchObject({ is_error: true, content: JSON.stringify({ error: OFFICER_DAILY_LIMIT }) });
+    expect(OFFICER_DAILY_LIMIT).toBe('Daily limit of 20 Linear changes reached.');
+    expect(h.tg.cardsIn(GROUP_ID)).toHaveLength(1);
+
+    // 2026-11-08T23:00Z is midnight in Berlin.
+    h.now.value = new Date('2026-11-08T23:00:00.000Z');
+    await ask(h, { name: 'set_due_date', input: { identifier: 'OPS-12', due_date: '2026-12-01' } });
+    expect(h.tg.cardsIn(GROUP_ID)).toHaveLength(2);
+  });
+
+  it('refuses at Do it a card whose press would pass the daily cap', async () => {
+    const { h, linear } = await officerHarness();
+    for (let i = 0; i < 19; i += 1) {
+      await h.rawStore.logAction({ at: h.now.value, telegramUserId: OFFICER.id, kind: 'set_state', linearIdentifier: 'OPS-13', outcome: 'done' });
+    }
+    await ask(h, { name: 'set_due_date', input: { identifier: 'OPS-12', due_date: '2026-11-30' } });
+    const card = h.tg.cardsIn(GROUP_ID)[0]!;
+    await h.rawStore.logAction({ at: h.now.value, telegramUserId: OFFICER.id, kind: 'add_comment', linearIdentifier: 'OPS-13', outcome: 'done' });
+
+    await h.press(OFFICER, card, '✅ Do it');
+
+    expect(linear.mutations).toEqual([]);
+    expect(h.tg.message(GROUP_ID, card.messageId).text).toBe(`${CARD}\n\n${linearStatus.rejected.limit}`);
+  });
+
+  it('lets an officer create an issue only in an own team', async () => {
+    const { h } = await officerHarness();
+    await ask(h, { name: 'create_issue', input: { team: 'IT', title: 'New laptop' } });
+    expect(h.model.toolResults(1)[0]).toMatchObject({ is_error: true, content: JSON.stringify({ error: '"IT" is not one of your teams; yours: OPS' }) });
+
+    await ask(h, { name: 'create_issue', input: { team: 'OPS', title: 'Print posters', assignee: 'me' } });
+    expect(h.tg.cardsIn(GROUP_ID)).toHaveLength(1);
+  });
+
+  it('does not let an officer press a card of someone else', async () => {
+    const { h, linear } = await officerHarness();
+    h.model.script(tool('set_due_date', { identifier: 'OPS-12', due_date: '2026-11-30' }), text('Card is up.'));
+    await h.send(groupText(TG.amina, GROUP_ID, `${BOT_MENTION} move OPS-12`));
+    const card = h.tg.cardsIn(GROUP_ID)[0]!;
+
+    await h.press(OFFICER, card, '✅ Do it');
+
+    expect(linear.mutations).toEqual([]);
+    expect(h.tg.message(GROUP_ID, card.messageId).text).toBe(CARD);
+  });
+});

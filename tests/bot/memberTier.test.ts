@@ -2,7 +2,7 @@ import { afterAll, describe, expect, it } from 'vitest';
 import type { AccessRegister } from '../../src/accessRegister';
 import { TOOL_LIMIT_NOTICE } from '../../src/assistant';
 import { KnowledgeIndex } from '../../src/knowledge/index';
-import { MEMBER_TOOL_REFUSAL } from '../../src/tools/runner';
+import { MEMBER_TOOL_REFUSAL, OFFICER_TOOL_REFUSAL, OFFICER_UNLINKED } from '../../src/tools/runner';
 import { aMailbox, FakeMailClient } from '../helpers/fakeMail';
 import { knowledgePage } from '../helpers/fakeNotion';
 import { text, tool, tools } from '../helpers/fakeModel';
@@ -35,6 +35,7 @@ function register(over: Partial<AccessRegister> = {}): AccessRegister {
 
 async function memberHarness(over: Partial<AccessRegister> = {}, extra: Parameters<typeof createHarness>[0] = {}): Promise<Harness> {
   const h = await createHarness({ register: register(over), ...extra });
+  h.tg.setStatus(GROUP_ID, TG.member.id, 'left');
   h.tg.setStatus(DE_MEMBERS, TG.member.id, 'member');
   h.tg.setStatus(DE_MEMBERS, TG.bek.id, 'member');
   return h;
@@ -310,14 +311,12 @@ describe('who is answered where', () => {
     expect(h.model.requests).toHaveLength(0);
   });
 
-  it('stays silent for a user in no group, in private and in groups', async () => {
+  it('stays silent for a user in no group writing in private', async () => {
     const h = await memberHarness();
     h.model.script(text('should not be sent'));
     const outsider = user(8555, 'Outsider', 'outsider');
 
     await h.send(privateText(outsider, 'hello'));
-    await h.send(groupText(outsider, DE_MEMBERS, `${BOT_MENTION} hello`));
-    await h.send(groupText(outsider, GROUP_ID, `${BOT_MENTION} hello`));
 
     expect(h.tg.calls.filter((call) => call.method !== 'getChatMember')).toEqual([]);
     expect(h.model.requests).toHaveLength(0);
@@ -333,5 +332,80 @@ describe('who is answered where', () => {
     expect(h.linear.reads).toEqual([]);
     expect(h.model.requests[0]!.max_tokens).toBe(400);
     expect(h.tg.textsTo(DE_MEMBERS)).toEqual(['member level']);
+  });
+});
+
+describe('in-chat access and officers', () => {
+  const toolNames = (h: Harness, index: number): string[] =>
+    ((h.model.requests[index]!.tools ?? []) as { name?: string }[]).map((entry) => entry.name ?? '');
+
+  it('answers a non-exec writing in a members-kind group as a member without any membership lookup, even when getChatMember fails', async () => {
+    const h = await createHarness({ register: register() });
+    h.tg.setStatus(DE_MEMBERS, TG.member.id, 'left');
+    h.model.script(text('Group member answer.'));
+
+    await h.send(groupText(TG.member, DE_MEMBERS, `${BOT_MENTION} hello`));
+
+    expect(h.tg.textsTo(DE_MEMBERS)).toEqual(['Group member answer.']);
+    expect(h.model.requests).toHaveLength(1);
+    expect(h.tg.callsOf('getChatMember')).toEqual([]);
+    expect(toolNames(h, 0)).toEqual(['search_knowledge', 'search_chat_memory', 'ask_chat_history', 'forget_message', 'set_reminder', 'list_reminders', 'cancel_reminder', 'whats_new']);
+    expect(h.model.requests[0]!.max_tokens).toBe(400);
+    expect(await h.store.memberRequestsUsed(TG.member.id, '2026-11-08')).toBe(1);
+  });
+
+  it('refuses the same sender in a private chat when the membership lookup fails', async () => {
+    const h = await createHarness({ register: register() });
+    h.tg.failNext('getChatMember', 400, 'Bad Request: user not found');
+
+    await h.send(privateText(TG.member, 'hello'));
+
+    expect(h.tg.callsOf('getChatMember').length).toBeGreaterThan(0);
+    expect(h.model.requests).toHaveLength(0);
+    expect(h.tg.textsTo(TG.member.id)).toEqual([]);
+  });
+
+  it('makes a non-exec writing in an exec-kind group an officer: without a Linear link no Linear tools, a forbidden tool refused, no web search', async () => {
+    const h = await memberHarness({}, { webSearchDailyPerUser: 5 });
+    h.model.script(tools({ name: 'list_teams', input: {} }, { name: 'create_poll', input: { question: 'Tea?', options: ['Yes', 'No'] } }), text('No Linear.'));
+
+    await h.send(groupText(TG.member, GROUP_ID, `${BOT_MENTION} what teams are there?`));
+
+    expect(toolNames(h, 0)).toEqual(['search_knowledge', 'search_chat_memory', 'ask_chat_history', 'forget_message', 'set_reminder', 'list_reminders', 'cancel_reminder', 'whats_new']);
+    expect((h.model.requests[0]!.tools ?? []).some((entry) => (entry as { type?: string }).type === 'web_search_20250305')).toBe(false);
+    expect(JSON.stringify(h.model.requests[0]!.system)).toContain('tell them to ask leadership to link their Linear account');
+    const results = h.model.toolResults(1);
+    expect(results[0]).toMatchObject({ is_error: true, content: JSON.stringify({ error: OFFICER_UNLINKED }) });
+    expect(results[1]).toMatchObject({ is_error: true, content: JSON.stringify({ error: OFFICER_TOOL_REFUSAL }) });
+    expect(h.linear.reads).toEqual([]);
+    expect(h.linear.mutations).toEqual([]);
+    expect(h.tg.textsTo(GROUP_ID)).toEqual(['No Linear.']);
+    expect(h.model.requests[0]!.max_tokens).toBe(400);
+    expect(await h.store.memberRequestsUsed(TG.member.id, '2026-11-08')).toBe(1);
+  });
+
+  it('offers a plain member in a members-kind group no Linear tools', async () => {
+    const h = await createHarness({ register: register() });
+    h.model.script(text('Member answer.'));
+
+    await h.send(groupText(TG.member, DE_MEMBERS, `${BOT_MENTION} hello`));
+
+    const names = toolNames(h, 0);
+    expect(names).not.toEqual(expect.arrayContaining(['list_issues']));
+    expect(names).not.toContain('get_issue');
+    expect(names).not.toContain('list_teams');
+    expect(names).not.toContain('list_people');
+    expect(names).toEqual(['search_knowledge', 'search_chat_memory', 'ask_chat_history', 'forget_message', 'set_reminder', 'list_reminders', 'cancel_reminder', 'whats_new']);
+  });
+
+  it('answers nothing for a message in a chat the register does not list', async () => {
+    const h = await memberHarness();
+    const NOT_ALLOWED = -1001000000999;
+    h.model.script(text('should not be sent'));
+
+    await h.send(groupText(TG.member, NOT_ALLOWED, `${BOT_MENTION} hello`));
+
+    expect(h.model.requests).toHaveLength(0);
+    expect(h.tg.textsTo(NOT_ALLOWED)).toEqual([]);
   });
 });

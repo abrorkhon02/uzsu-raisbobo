@@ -24,13 +24,14 @@ import { DEFAULT_MEMBER_MONTHLY_BUDGET_USD, DEFAULT_MODEL, DEFAULT_MONTHLY_BUDGE
 import { KeyedLock } from './keyedLock';
 import type { KnowledgeIndex } from './knowledge/index';
 import type { KnowledgeSource } from './notion/sync';
+import { OfficerScopes } from './linear/officerScope';
 import type { LinearClient } from './linear/types';
 import { logError, type Logger } from './logger';
 import { MailAccess } from './mail/access';
 import type { Mailbox } from './mail/config';
 import type { MailClient } from './mail/types';
 import type { ModelClient } from './model/client';
-import { memberSystemBlocks, systemBlocks } from './model/prompt';
+import { memberSystemBlocks, officerSystemBlocks, systemBlocks } from './model/prompt';
 import { SpendLedger } from './model/spend';
 import type { Transcriber } from './model/transcribe';
 import type { People } from './people';
@@ -39,7 +40,7 @@ import { ActionService } from './services/actions';
 import { ChatMemory } from './memory/chatMemory';
 import type { Store } from './store/types';
 import { randomPick, realSleep, type Pick, type Sleep } from './text';
-import { memberToolList, toolList } from './tools/definitions';
+import { memberToolList, officerToolList, toolList } from './tools/definitions';
 import { ToolRunner } from './tools/runner';
 
 /** The update types the bot asks Telegram for. */
@@ -193,9 +194,11 @@ export function createApp(options: AppOptions): App {
     [options.groupChatId, ...register.groups.map((group) => group.chatId), ...(options.door ? [options.door.memberChatId] : [])],
     options.door ? Object.values(options.door.links) : [],
   );
+  const officers = new OfficerScopes({ store: options.store, linear: options.linear, clock });
   const actions = new ActionService({
     store: options.store,
     linear: options.linear,
+    officers,
     api: bot.api,
     access,
     clock,
@@ -218,6 +221,7 @@ export function createApp(options: AppOptions): App {
     logger,
     memory,
     membership: (userId, chatId) => access.probeMember(userId, chatId),
+    officers,
     ...(options.knowledgeIndex ? { knowledge: options.knowledgeIndex } : {}),
     ...(options.notionSources ? { notionSources: options.notionSources } : {}),
     ...(mail ? { mail: { access: mail.access, clientFor: mail.clientFor } } : {}),
@@ -255,6 +259,11 @@ export function createApp(options: AppOptions): App {
     members: register.members,
     memberSystem: memberSystemBlocks(options.memberKnowledge ?? null, notion, webSearchOn),
     memberTools: memberToolList(notion),
+    officerSystem: officerSystemBlocks(options.memberKnowledge ?? null, notion),
+    officerTools: officerToolList(notion),
+    officerUnlinkedSystem: officerSystemBlocks(options.memberKnowledge ?? null, notion, false),
+    officerUnlinkedTools: officerToolList(notion, false),
+    officerLinked: (telegramId) => officers.linked(telegramId),
     labelSources: options.knowledgeIndex?.multiWorkspace === true,
   });
 

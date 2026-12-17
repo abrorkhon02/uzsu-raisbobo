@@ -7,6 +7,7 @@ import { editHtmlMessage, sendHtmlPart } from '../format/deliver';
 import { filterLinks, filterPlainLinks, unaskedPolicy, type TelegramTargets } from '../format/links';
 import { truncate, TELEGRAM_MAX_TEXT } from '../text';
 import type { LinearClient } from '../linear/types';
+import { OFFICER_CHANGE_KINDS, OFFICER_DAILY_CHANGES, officerChangesToday, type OfficerScopes } from '../linear/officerScope';
 import type { KnowledgeIndex } from '../knowledge/index';
 import { logError, type Logger } from '../logger';
 import type { KnowledgeSource } from '../notion/sync';
@@ -15,7 +16,7 @@ import { containsEmail, propertyBody, textToBlocks } from '../notion/write';
 import { MEMORY_MS, type ChatMemory } from '../memory/chatMemory';
 import { pollTotalsOf } from './pollSnapshot';
 import { storeFactSink, type FactSink } from '../memory/factSink';
-import { REGISTER_COUNTRIES, type ActionOutcome, type PendingAction, type RegisterFields, type SavedFactVisibility, type Store } from '../store/types';
+import { REGISTER_COUNTRIES, type ActionOutcome, type PendingAction, type PendingKind, type RegisterFields, type SavedFactVisibility, type Store } from '../store/types';
 import {
   cardText,
   cardPlain,
@@ -30,6 +31,7 @@ import {
   type CreatedIssue,
   type ExecutionResult,
   type CardNote,
+  type LinearNote,
   type PersonNote,
   type NotionNote,
   type PollNote,
@@ -43,6 +45,16 @@ class NotionRejection extends Error {
     super(`notion card rejected: ${note}`);
   }
 }
+
+/** An officer's Linear card the press refuses before any change, with the reason its card shows. */
+class LinearRejection extends Error {
+  constructor(readonly note: LinearNote) {
+    super(`linear card rejected: ${note}`);
+  }
+}
+
+/** Who may run a card: an exec, or an officer for a Linear change only. */
+type AskerRole = 'exec' | 'officer';
 
 /** A poll or pin card the press ends without a change, with the reason its card shows. */
 class PollRejection extends Error {
@@ -165,6 +177,8 @@ export interface ActionServiceOptions {
   knowledge?: Pick<KnowledgeIndex, 'load' | 'page'>;
   /** Our own Telegram chats: t.me links to them stay clickable on a card. */
   linkTargets?: TelegramTargets;
+  /** The Linear teams of officers; absent, no officer card is proposed or run. */
+  officers?: OfficerScopes;
 }
 
 /**
@@ -192,14 +206,26 @@ export class ActionService {
   }
 
   /**
+   * How the person may act on a card of this kind in this chat: as an exec,
+   * as an officer when the card is a Linear change, or not at all (null).
+   */
+  private async role(telegramUserId: number, chatId: number, kind: PendingKind, fresh: boolean): Promise<AskerRole | null> {
+    const { access, officers } = this.options;
+    if ((await access.execIn(telegramUserId, chatId, { fresh })) !== null) return 'exec';
+    if (officers === undefined || !OFFICER_CHANGE_KINDS.includes(kind)) return null;
+    return (await access.officerIn(telegramUserId, chatId, { fresh })) ? 'officer' : null;
+  }
+
+  /**
    * Stores the action and posts its card. False when the asker is no longer
    * allowed or the card could not be posted; nothing is kept then. The card
    * is also stored in the asker's short-term window, under the question it
    * answers.
    */
   async propose(payload: ActionPayload, telegramUserId: number, placement: Placement, question?: CardQuestion): Promise<boolean> {
-    const { store, api, clock, logger, access } = this.options;
-    if (!(await access.execIn(telegramUserId, placement.chatId))) return false;
+    const { store, api, clock, logger } = this.options;
+    const role = await this.role(telegramUserId, placement.chatId, payload.kind, false);
+    if (role === null) return false;
     const now = clock();
     const id = this.newId();
     await store.createPending({
@@ -241,7 +267,7 @@ export class ActionService {
           text: shown,
           replyTo: question.messageId,
           askerId: telegramUserId,
-          tier: 'exec',
+          tier: role === 'exec' ? 'exec' : 'member',
           card: true,
         });
         question.stored?.push(recorded);
@@ -269,11 +295,13 @@ export class ActionService {
    * press is answered.
    */
   async press(input: PressInput): Promise<PressResult> {
-    const { store, access } = this.options;
-    // Nobody who is not an exec in the card's chat learns anything, and leaves no trace. Asked of Telegram past the
-    // cache, so access revoked a moment ago counts.
-    if (!(await access.execIn(input.fromId, input.chatId, { fresh: true }))) return {};
+    const { store, access, officers } = this.options;
+    // Nobody who is not an exec (or, for a Linear card, an officer) in the card's chat learns anything, and leaves no
+    // trace. Asked of Telegram past the cache, so access revoked a moment ago counts.
+    const exec = (await access.execIn(input.fromId, input.chatId, { fresh: true })) !== null;
+    if (!exec && (officers === undefined || !(await access.officerIn(input.fromId, input.chatId, { fresh: true })))) return {};
     const row = await store.getPending(input.id);
+    if (!exec && row && !OFFICER_CHANGE_KINDS.includes(row.kind)) return {};
     if (!row || row.chatId !== input.chatId || row.cardMessageId !== input.messageId) return { toast: toast.stale };
     const payload = parsePayload(row.payload);
     if (row.telegramUserId !== input.fromId) {
@@ -316,8 +344,9 @@ export class ActionService {
    * so. Every check here asks Telegram past the membership cache.
    */
   private async run(row: PendingAction, payload: ActionPayload): Promise<void> {
-    const { store, clock, logger, access } = this.options;
-    if (!(await access.execIn(row.telegramUserId, row.chatId, { fresh: true }))) {
+    const { store, clock, logger } = this.options;
+    const role = await this.role(row.telegramUserId, row.chatId, row.kind, true);
+    if (role === null) {
       await this.quietly('pending_finish_failed', () => store.finishPending(row.id, 'cancelled', clock()));
       await this.quietly('payload_clear_failed', () => store.clearPayload(row.id));
       await this.log(row.telegramUserId, row, payload, 'cancelled');
@@ -360,7 +389,7 @@ export class ActionService {
     this.dispatched.add(row.id);
     try {
       try {
-        const result = await this.dispatch(row, payload);
+        const result = await this.dispatch(row, payload, role);
         identifier = result.identifier;
         if (result.url !== undefined && result.identifier !== null) created = { url: result.url, identifier: result.identifier };
         if (result.partial) {
@@ -369,7 +398,7 @@ export class ActionService {
         }
       } catch (error) {
         outcome = 'failed';
-        if (error instanceof NotionRejection || error instanceof PollRejection || error instanceof ReminderRejection) note = error.note;
+        if (error instanceof NotionRejection || error instanceof PollRejection || error instanceof ReminderRejection || error instanceof LinearRejection) note = error.note;
         else logError(logger, error, 'action_failed');
       }
       try {
@@ -387,12 +416,54 @@ export class ActionService {
     logger.info({ event: `action_${outcome}`, kind: payload.kind }, `action ${outcome}`);
   }
 
-  private async dispatch(row: PendingAction, payload: ActionPayload): Promise<ExecutionResult> {
+  private async dispatch(row: PendingAction, payload: ActionPayload, role: AskerRole): Promise<ExecutionResult> {
     if (payload.kind === 'forget_message') return this.forget(row, payload);
     if (isNotionAction(payload)) return this.writeNotion(row, payload);
     if (isChatAction(payload)) return this.actInChat(row, payload);
     if (payload.kind === 'chat_reminder') return this.storeReminder(row, payload);
+    if (role === 'officer') await this.checkOfficer(row, payload);
     return executeAction(this.options.linear, payload);
+  }
+
+  /**
+   * An officer's Linear card, checked again right before the change against
+   * Linear as it is now, past every cache: the officer is still linked, under
+   * the daily cap, a member of the issue's current team (or the new issue's
+   * team), and a new assignee is a member of that team. Any refusal, or a
+   * check that cannot be made, ends the card failed with nothing changed.
+   */
+  private async checkOfficer(row: PendingAction, payload: ActionPayload): Promise<void> {
+    const { officers, linear, store, clock, logger } = this.options;
+    try {
+      if (officers === undefined || !OFFICER_CHANGE_KINDS.includes(payload.kind)) throw new LinearRejection('team');
+      const scope = await officers.forTelegram(row.telegramUserId, { fresh: true });
+      if (scope === null) throw new LinearRejection('unlinked');
+      if ((await officerChangesToday(store, clock, row.telegramUserId, row.id)) >= OFFICER_DAILY_CHANGES) throw new LinearRejection('limit');
+      let teamId: string;
+      let assigneeId: string | null | undefined;
+      if (payload.kind === 'create_issue') {
+        teamId = payload.teamId;
+        assigneeId = payload.assigneeId;
+      } else if ('issueId' in payload) {
+        const issue = await linear.getIssue(payload.issueId);
+        if (issue === null) throw new LinearRejection('team');
+        teamId = issue.team.id;
+        assigneeId = payload.kind === 'assign' || payload.kind === 'update_issue' ? payload.assigneeId : undefined;
+      } else {
+        throw new LinearRejection('team');
+      }
+      if (!scope.teamIds.has(teamId)) throw new LinearRejection('team');
+      if (typeof assigneeId === 'string' && !(await linear.teamMembers(teamId)).some((member) => member.id === assigneeId)) {
+        throw new LinearRejection('assignee');
+      }
+    } catch (error) {
+      if (error instanceof LinearRejection) {
+        logger.info({ event: 'officer_action_refused', kind: payload.kind, note: error.note }, 'officer action refused');
+        throw error;
+      }
+      logError(logger, error, 'officer_check_failed');
+      throw new LinearRejection('unchecked');
+    }
   }
 
   /**
@@ -824,7 +895,7 @@ export class ActionService {
   }
 
   private async ownerAllowed(row: PendingAction): Promise<boolean> {
-    return (await this.options.access.execIn(row.telegramUserId, row.chatId)) !== null;
+    return (await this.role(row.telegramUserId, row.chatId, row.kind, false)) !== null;
   }
 
   private async quietly(event: string, work: () => Promise<unknown>): Promise<void> {

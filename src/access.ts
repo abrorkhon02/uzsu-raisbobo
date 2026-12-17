@@ -33,8 +33,11 @@ interface CachedAnswer {
  */
 export type AccessStatus = 'allowed' | 'denied' | 'unknown';
 
-/** Who a Telegram user is to RaisBobo right now. */
-export type Tier = { kind: 'exec'; person: Person } | { kind: 'member' } | { kind: 'none' };
+/**
+ * Who a Telegram user is to RaisBobo right now. An officer is a non-exec in an
+ * exec group: the member tier with Linear read tools.
+ */
+export type Tier = { kind: 'exec'; person: Person } | { kind: 'officer' } | { kind: 'member' } | { kind: 'none' };
 
 export interface AccessOptions {
   api: Api;
@@ -128,17 +131,53 @@ export class Access {
   }
 
   /**
-   * The tier of a user. A user outside the exec list causes no Telegram call
-   * while the member tier is off. An exec whose exec-group lookup did not
-   * allow may still be a member through a members group.
+   * The officer rule in one chat: the member tier is on, the user is not an
+   * exec person, and they are in this configured exec group right now, or,
+   * in a private chat (positive id), in any exec group. A failed lookup
+   * denies. With `fresh`, Telegram is asked again past the cache.
    */
-  async tier(userId: number, options: { fresh?: boolean } = {}): Promise<Tier> {
+  async officerIn(userId: number, chatId: number, options: { fresh?: boolean } = {}): Promise<boolean> {
+    if (this.options.register.members === null || this.execPerson(userId)) return false;
+    const fresh = options.fresh === true;
+    if (chatId > 0) return (await this.membershipStatus(this.execGroups, userId, fresh)) === 'allowed';
+    if (this.group(chatId)?.kind !== 'exec') return false;
+    return (await this.memberOf(chatId, userId, fresh)) === 'allowed';
+  }
+
+  /**
+   * The tier of a user. With `chatId` (a group message), the message proves the
+   * sender is in that configured group, so no membership lookup is made for
+   * the member or officer tier there; a chat the register does not list grants
+   * nothing. Exec rules are unchanged: an exec is still checked against the
+   * exec groups, and an exec whose check does not allow is a member in a chat
+   * that has the member tier on. Without `chatId` (a private chat), the
+   * membership of every allowed group is looked up: an exec is exec, a
+   * non-exec in an exec group is an officer, anyone else in an allowed group
+   * is a member. A user outside the exec list causes no Telegram call while
+   * the member tier is off. An exec whose exec-group lookup did not allow may
+   * still be a member through a members group.
+   */
+  async tier(userId: number, options: { fresh?: boolean; chatId?: number } = {}): Promise<Tier> {
     const fresh = options.fresh === true;
     const person = this.execPerson(userId);
+    const group = options.chatId === undefined ? undefined : this.group(options.chatId);
+    if (options.chatId !== undefined && options.chatId < 0 && group === undefined) return { kind: 'none' };
+    if (group !== undefined) {
+      if (group.kind === 'members') return this.options.register.members === null ? { kind: 'none' } : { kind: 'member' };
+      if (person) {
+        const execAllowed = (await this.membershipStatus(this.execGroups, userId, fresh)) === 'allowed';
+        if (execAllowed) return { kind: 'exec', person };
+        return this.options.register.members === null ? { kind: 'none' } : { kind: 'member' };
+      }
+      return this.options.register.members === null ? { kind: 'none' } : { kind: 'officer' };
+    }
     if (person && (await this.membershipStatus(this.execGroups, userId, fresh)) === 'allowed') return { kind: 'exec', person };
     if (this.options.register.members === null) return { kind: 'none' };
-    const groups = person ? this.memberGroups : this.options.register.groups;
-    return (await this.membershipStatus(groups, userId, fresh)) === 'allowed' ? { kind: 'member' } : { kind: 'none' };
+    if (person) {
+      return (await this.membershipStatus(this.memberGroups, userId, fresh)) === 'allowed' ? { kind: 'member' } : { kind: 'none' };
+    }
+    if ((await this.membershipStatus(this.execGroups, userId, fresh)) === 'allowed') return { kind: 'officer' };
+    return (await this.membershipStatus(this.memberGroups, userId, fresh)) === 'allowed' ? { kind: 'member' } : { kind: 'none' };
   }
 
   /** Whether the user is in this chat right now; `fresh` asks Telegram again past the cache. */

@@ -10,6 +10,7 @@ import {
   type LinearUser,
   type LinearError,
   type NewIssue,
+  type UserTeams,
 } from '../../src/linear/types';
 
 // In-memory Linear workspace. Mutations are recorded in `mutations`, so a
@@ -89,6 +90,8 @@ export interface FakeLinearOptions {
   states?: Record<string, LinearState[]>;
   users?: LinearUser[];
   issues?: LinearIssue[];
+  /** Team id to the ids of its members; every user is in every team when left out. */
+  members?: Record<string, string[]>;
 }
 
 export class FakeLinear implements LinearClient {
@@ -103,6 +106,8 @@ export class FakeLinear implements LinearClient {
   readonly states: Record<string, LinearState[]>;
   readonly users: LinearUser[];
   readonly issues: LinearIssue[];
+  /** Team id to the ids of its members; a test changes it to move people between teams. */
+  readonly members: Record<string, string[]>;
   private nextNumber = 100;
 
   constructor(options: FakeLinearOptions = {}) {
@@ -110,6 +115,7 @@ export class FakeLinear implements LinearClient {
     this.states = options.states ?? STATES;
     this.users = options.users ?? [...USERS];
     this.issues = options.issues ?? defaultIssues();
+    this.members = options.members ?? Object.fromEntries(this.teams.map((team) => [team.id, this.users.map((user) => user.id)]));
   }
 
   private check(): void {
@@ -175,6 +181,22 @@ export class FakeLinear implements LinearClient {
     this.reads.push('listTeamStates');
     this.check();
     return Promise.resolve([...(this.states[teamId] ?? [])]);
+  }
+
+  userTeams(userId: string): Promise<UserTeams | null> {
+    this.reads.push('userTeams');
+    this.check();
+    const user = this.users.find((u) => u.id === userId);
+    if (!user) return Promise.resolve(null);
+    const teamIds = this.teams.filter((team) => (this.members[team.id] ?? []).includes(userId)).map((team) => team.id);
+    return Promise.resolve({ user: { ...user }, teamIds });
+  }
+
+  teamMembers(teamId: string): Promise<LinearUser[]> {
+    this.reads.push('teamMembers');
+    this.check();
+    const ids = this.members[teamId] ?? [];
+    return Promise.resolve(this.users.filter((u) => ids.includes(u.id)).map((u) => ({ ...u })));
   }
 
   async updateIssue(issueId: string, update: IssueUpdate): Promise<void> {

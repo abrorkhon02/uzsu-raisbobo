@@ -217,7 +217,7 @@ export function messageComposer(options: MessageHandlerOptions): Composer<BotCon
     const text = addressed;
     const group = isPrivate ? undefined : options.access.group(message.chat.id);
     if (!isPrivate && group === undefined) return;
-    const tier = await options.access.tier(message.from.id);
+    const tier = await options.access.tier(message.from.id, isPrivate ? {} : { chatId: message.chat.id });
     if (tier.kind === 'none') return;
 
     const placement: Placement = {
@@ -243,7 +243,8 @@ export function messageComposer(options: MessageHandlerOptions): Composer<BotCon
       options.background(() => options.lock.run(key, () => withStoredAnswers(turn, () => handle(turn, person))));
     } else {
       const askerId = message.from.id;
-      options.background(() => options.lock.run(key, () => withStoredAnswers(turn, () => handleMember(turn, askerId))));
+      const officer = tier.kind === 'officer';
+      options.background(() => options.lock.run(key, () => withStoredAnswers(turn, () => handleMember(turn, askerId, officer))));
     }
   });
   return composer;
@@ -451,9 +452,13 @@ async function handle(turn: Turn, person: Person): Promise<void> {
  * model call or a count; /deep changes nothing; every other command is an
  * ordinary question. The tier is checked again before every message.
  */
-async function handleMember(turn: Turn, askerId: number): Promise<void> {
+async function handleMember(turn: Turn, askerId: number, officer: boolean): Promise<void> {
   const { options, placement, text, isPrivate, chat } = turn;
-  const allowed = async (): Promise<boolean> => (await options.access.tier(askerId)).kind !== 'none';
+  const chatAccess = turn.isPrivate ? {} : { chatId: turn.chat.id };
+  const allowed = async (): Promise<boolean> => {
+    const kind = (await options.access.tier(askerId, chatAccess)).kind;
+    return officer ? kind === 'officer' : kind !== 'none';
+  };
   if (!(await allowed())) return;
   const { command, rest } = splitCommand(text);
 
@@ -481,7 +486,7 @@ async function handleMember(turn: Turn, askerId: number): Promise<void> {
       ...(context === null ? {} : { replyContext: context }),
       ...(file === undefined ? {} : { file }),
       ...(slot === undefined ? {} : { slot }),
-      context: { tier: 'member', askerId, placement, chat, turn: turn.facts },
+      context: { tier: 'member', askerId, ...(officer ? { officer: true } : {}), placement, chat, turn: turn.facts },
       live,
     });
   } finally {

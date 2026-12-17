@@ -366,6 +366,18 @@ export const MEMBER_TOOLS: ReadonlySet<string> = new Set<ToolName>([
   'whats_new',
 ]);
 
+/** The Linear read tools. */
+export const LINEAR_READ_TOOLS: ReadonlySet<string> = new Set<ToolName>(['list_issues', 'get_issue', 'list_teams', 'list_people']);
+
+/** The Linear write tools; each posts a confirmation card and changes Linear only on the asker's press. */
+export const LINEAR_WRITE_TOOLS: ReadonlySet<string> = new Set<ToolName>(['set_due_date', 'set_state', 'assign', 'update_issue', 'add_comment', 'create_issue']);
+
+/** The Linear tools of an officer: every read and write, scoped by the runner to the officer's own teams. */
+export const OFFICER_LINEAR_TOOLS: ReadonlySet<string> = new Set<string>([...LINEAR_READ_TOOLS, ...LINEAR_WRITE_TOOLS]);
+
+/** The only tools an officer may run: the member tools plus the Linear tools of their own teams. */
+export const OFFICER_TOOLS: ReadonlySet<string> = new Set<string>([...MEMBER_TOOLS, ...OFFICER_LINEAR_TOOLS]);
+
 /**
  * The tools offered to a member: the knowledge tools when Notion is
  * configured, otherwise search_knowledge over the saved facts alone, then the
@@ -374,6 +386,20 @@ export const MEMBER_TOOLS: ReadonlySet<string> = new Set<ToolName>([
 export function memberToolList(knowledge: boolean): Anthropic.Tool[] {
   const memory = MEMORY_TOOLS.filter((tool) => MEMBER_TOOLS.has(tool.name));
   return [...knowledgeTools(knowledge).filter((tool) => MEMBER_TOOLS.has(tool.name)), ...memory, ...REMINDER_TOOLS, ...WHATS_NEW_TOOLS];
+}
+
+/**
+ * The tools offered to an officer. Linked to Linear in the register: the
+ * Linear read and write tools (the runner scopes them to the officer's own
+ * teams), then the member knowledge tools, memory tools and reminders. Not
+ * linked: the member tools alone. Never a poll, pin, Notion edit, register
+ * write, ping or save.
+ */
+export function officerToolList(knowledge: boolean, linked = true): Anthropic.Tool[] {
+  if (!linked) return memberToolList(knowledge);
+  const linear = TOOLS.filter((tool) => OFFICER_LINEAR_TOOLS.has(tool.name));
+  const memory = MEMORY_TOOLS.filter((tool) => MEMBER_TOOLS.has(tool.name));
+  return [...linear, ...knowledgeTools(knowledge).filter((tool) => MEMBER_TOOLS.has(tool.name)), ...memory, ...REMINDER_TOOLS];
 }
 
 const identifierProperty = {

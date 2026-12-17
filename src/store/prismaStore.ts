@@ -282,6 +282,18 @@ export class PrismaStore extends PrismaReminderStore implements Store {
     });
   }
 
+  async countChanges(query: { telegramUserId: number; since: Date; kinds: readonly PendingKind[]; excludeId?: string }): Promise<number> {
+    const telegramUserId = BigInt(query.telegramUserId);
+    const kinds = [...query.kinds];
+    const [done, running] = await Promise.all([
+      this.prisma.actionLog.count({ where: { telegramUserId, kind: { in: kinds }, outcome: 'done', at: { gte: query.since } } }),
+      this.prisma.pendingAction.count({
+        where: { telegramUserId, kind: { in: kinds }, state: 'running', ...(query.excludeId === undefined ? {} : { id: { not: query.excludeId } }) },
+      }),
+    ]);
+    return done + running;
+  }
+
   async recordUsage(entry: UsageEntry): Promise<void> {
     await this.prisma.usageRecord.create({
       data: {

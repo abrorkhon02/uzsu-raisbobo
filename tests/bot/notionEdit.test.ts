@@ -367,6 +367,7 @@ describe('member tier', () => {
 
   it('offers a member none of the tools nor the editing prompt, and refuses a call', async () => {
     const { h, de, uk } = await world({ register });
+    h.tg.setStatus(GROUP_ID, TG.member.id, 'left');
     h.tg.setStatus(DE_MEMBERS, TG.member.id, 'member');
     h.model.script(
       tools(

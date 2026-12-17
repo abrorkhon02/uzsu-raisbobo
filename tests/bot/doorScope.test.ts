@@ -188,13 +188,14 @@ describe('with the door on and the member chat a registered members group', () =
     expect(h.model.requests).toHaveLength(0);
   });
 
-  it('answers no stranger in the member chat', async () => {
+  it('answers a stranger in the member chat as a member', async () => {
     const h = await createDoor({ register });
-    h.model.script(text('should never be sent'));
+    h.model.script(text('Hello from the member chat.'));
 
     await h.send(groupText(TG.stranger, MEMBER_GROUP_ID, `${BOT_MENTION} hello`));
 
-    expect(h.tg.calls.filter((call) => call.method !== 'getChatMember')).toEqual([]);
-    expect(h.model.requests).toHaveLength(0);
+    expect(h.tg.textsTo(MEMBER_GROUP_ID)).toEqual(['Hello from the member chat.']);
+    expect(h.model.requests).toHaveLength(1);
+    expect(h.tg.callsOf('getChatMember')).toEqual([]);
   });
 });

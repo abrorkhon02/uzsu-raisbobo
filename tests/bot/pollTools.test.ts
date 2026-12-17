@@ -141,6 +141,7 @@ describe('create_poll', () => {
 
   it('refuses the tool to a member', async () => {
     const h = await createHarness({ register: MEMBER_REGISTER });
+    h.tg.setStatus(GROUP_ID, TG.member.id, 'left');
     h.tg.setStatus(DE_MEMBERS, TG.member.id, 'member');
     const result = await ask(h, 'create_poll', { question: 'Q', options: ['a', 'b'] }, () => privateText(TG.member, 'please'));
 
@@ -353,6 +354,7 @@ describe('poll_results', () => {
 
   it('refuses poll_results to a member', async () => {
     const h = await createHarness({ register: MEMBER_REGISTER });
+    h.tg.setStatus(GROUP_ID, TG.member.id, 'left');
     h.tg.setStatus(DE_MEMBERS, TG.member.id, 'member');
     const result = await ask(h, 'poll_results', {}, () => privateText(TG.member, 'how did it go'));
 

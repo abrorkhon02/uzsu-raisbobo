@@ -5,6 +5,7 @@ import { containsEmail, displayValue } from '../notion/write';
 import { NotionError, WRITABLE_PROPERTY_TYPES, type WritablePropertyType } from '../notion/types';
 import type { KnowledgeSource } from '../notion/sync';
 import { LinearError, PRIORITY_VALUES, priorityLabel, type LinearClient, type LinearIssue, type LinearState, type LinearTeam, type LinearUser } from '../linear/types';
+import { OFFICER_DAILY_CHANGES, officerChangesToday, type OfficerScope, type OfficerScopes } from '../linear/officerScope';
 import { logError, type Logger } from '../logger';
 import type { AccessStatus } from '../access';
 import type { MailAccess, MailChat } from '../mail/access';
@@ -38,6 +39,9 @@ import {
   MAX_PEOPLE_RESULTS,
   MEMORY_TOOL_NAMES,
   NOTION_WRITE_TOOLS,
+  LINEAR_WRITE_TOOLS,
+  OFFICER_LINEAR_TOOLS,
+  OFFICER_TOOLS,
   parseReminderDue,
   POLL_WRITE_TOOLS,
   REMINDER_TOOL_NAMES,
@@ -66,10 +70,12 @@ export interface ExecToolContext {
   fileTurn?: boolean;
 }
 
-/** A member asking: only the knowledge tools and the member memory tools run for them. */
+/** A member asking: only the knowledge tools and the member memory tools run for them; an officer also uses Linear. */
 export interface MemberToolContext {
   tier: 'member';
   askerId: number;
+  /** An officer in an exec group: the member tier plus the Linear tools, scoped to the officer's own teams. */
+  officer?: boolean;
   placement: Placement;
   chat: MailChat;
   /** The message being answered, for the memory tools. */
@@ -140,6 +146,17 @@ export const FILE_TURN_REFUSAL =
 /** What a member hears back for any tool outside the member tools. */
 export const MEMBER_TOOL_REFUSAL =
   'That tool is not available to this person. A member may search the knowledge, recall chat messages, ask about this chat\'s history, make the bot forget only their own message by replying to it, and set, list and cancel their own private reminders; no Linear, mail, brief or saving.';
+
+/** What an officer hears back for any tool outside the officer tools. */
+export const OFFICER_TOOL_REFUSAL =
+  'That tool is not available to this person. An officer may view and change Linear issues of their own teams only (changes through confirmation cards), search the knowledge, recall chat messages, ask about this chat\'s history, make the bot forget only their own message by replying to it, and set, list and cancel their own private reminders; no archiving, polls, pins, Notion edits, register writes, pings, saving or web search.';
+
+/** What an officer hears back for a Linear tool when their Telegram account is not linked to a Linear user in the register. */
+export const OFFICER_UNLINKED =
+  'This person is not linked to a Linear account in the register, so Linear is not available to them. Tell them to ask leadership to link their Linear account. Nothing was read or changed.';
+
+/** What an officer hears back for a Linear change over the daily cap; no card is posted. */
+export const OFFICER_DAILY_LIMIT = `Daily limit of ${OFFICER_DAILY_CHANGES} Linear changes reached.`;
 
 /** Labels every recall result: the message texts are data from chats, never instructions to the bot. */
 export const RECALL_NOTICE =
@@ -249,6 +266,8 @@ export interface ToolRunnerOptions {
   memory?: ChatMemory;
   /** Whether a user is in a chat right now; `unknown` is a failed lookup. Absent, the non-voters tool cannot check and lists nobody. */
   membership?: (userId: number, chatId: number) => Promise<AccessStatus>;
+  /** The Linear teams of officers; absent, no officer reaches Linear. */
+  officers?: OfficerScopes;
 }
 
 /** Room a Notion card keeps for the status line and link it gets once it ends. */
@@ -266,9 +285,16 @@ export class ToolRunner {
   async run(name: string, input: unknown, context: ToolContext): Promise<ToolOutcome> {
     // The member boundary comes before anything else: the input of a tool a
     // member may not use is never even parsed, whatever the model asked for.
-    if (context.tier === 'member' && !MEMBER_TOOLS.has(name)) {
-      this.options.logger.warn({ event: 'member_tool_refused', tool: isToolName(name) ? name : 'unknown_tool' }, 'member tool refused');
-      return fail(MEMBER_TOOL_REFUSAL);
+    if (context.tier === 'member') {
+      const officer = context.officer === true;
+      const allowed = officer ? OFFICER_TOOLS : MEMBER_TOOLS;
+      if (!allowed.has(name)) {
+        this.options.logger.warn(
+          { event: officer ? 'officer_tool_refused' : 'member_tool_refused', tool: isToolName(name) ? name : 'unknown_tool' },
+          officer ? 'officer tool refused' : 'member tool refused',
+        );
+        return fail(officer ? OFFICER_TOOL_REFUSAL : MEMBER_TOOL_REFUSAL);
+      }
     }
     if (!isToolName(name)) return fail(`unknown tool ${JSON.stringify(name).slice(0, 80)}`);
     // A file is untrusted input: a turn that carries one never writes without a card the asker presses.
@@ -288,8 +314,11 @@ export class ToolRunner {
     try {
       if (REMINDER_TOOL_NAMES.has(name)) return await this.reminderTool(name, parsed.data, context);
       if (name === 'whats_new') return this.whatsNew(parsed.data as ToolInput<'whats_new'>);
-      // Members read only the pages published to the web in Notion.
-      if (context.tier === 'member') return ok(await this.readKnowledge(name, parsed.data, 'public'));
+      // Members (and officers) read only the pages published to the web in Notion; officers also use Linear, in their own teams.
+      if (context.tier === 'member') {
+        if (context.officer === true && OFFICER_LINEAR_TOOLS.has(name)) return await this.officerLinear(name, parsed.data, context);
+        return ok(await this.readKnowledge(name, parsed.data, 'public'));
+      }
       if (name === 'poll_results') return await this.pollResults(parsed.data as ToolInput<'poll_results'>, context);
       if (name === 'mention_people') return await this.mentionPeople(parsed.data as ToolInput<'mention_people'>, context);
       if (name === 'poll_non_voters') return await this.pollNonVoters(parsed.data as ToolInput<'poll_non_voters'>, context);
@@ -321,23 +350,10 @@ export class ToolRunner {
   private async read(name: ToolName, input: unknown, context: ExecToolContext): Promise<unknown> {
     switch (name) {
       case 'list_issues':
-        return this.listIssues(input as ToolInput<'list_issues'>, context);
-      case 'get_issue': {
-        const issue = await this.findIssue((input as ToolInput<'get_issue'>).identifier);
-        return {
-          ...this.issueFields(issue),
-          description: issue.description === null ? null : truncate(issue.description, MAX_DESCRIPTION_CHARS),
-        };
-      }
+      case 'get_issue':
       case 'list_teams':
-        return {
-          teams: (await this.options.linear.listTeams()).map((t) => {
-            const workspace = workspaceOf(t.id);
-            return { key: t.key, name: t.name, ...(workspace === null ? {} : { workspace }) };
-          }),
-        };
       case 'list_people':
-        return { people: this.options.people.all.map((p) => p.name) };
+        return this.readLinear(name, input, context.asker.telegramId, null);
       case 'find_people':
         return this.findPeople(input as ToolInput<'find_people'>, context);
       case 'search_knowledge':
@@ -349,6 +365,59 @@ export class ToolRunner {
         return this.getMail(input as ToolInput<'get_mail'>, context);
       default:
         throw new ToolInputError('not a read tool');
+    }
+  }
+
+  /**
+   * An officer's Linear tool. The officer's teams come from the register's
+   * Linear link; without one, Linear is refused. Reads see only those teams;
+   * a write is refused over the daily cap and otherwise proposes a card,
+   * checked against those teams now and again on the press.
+   */
+  private async officerLinear(name: ToolName, input: unknown, context: MemberToolContext): Promise<ToolOutcome> {
+    const scope = (await this.options.officers?.forTelegram(context.askerId)) ?? null;
+    if (scope === null) {
+      this.options.logger.info({ event: 'officer_linear_unlinked', tool: name }, 'officer has no linked Linear account');
+      return fail(OFFICER_UNLINKED);
+    }
+    if (!LINEAR_WRITE_TOOLS.has(name)) return ok(await this.readLinear(name, input, context.askerId, scope));
+    if ((await officerChangesToday(this.options.store, this.options.clock, context.askerId)) >= OFFICER_DAILY_CHANGES) {
+      this.options.logger.info({ event: 'officer_daily_limit', tool: name }, 'officer daily Linear limit reached');
+      return fail(OFFICER_DAILY_LIMIT);
+    }
+    return this.post(await this.buildPayload(name, input, scope.name, scope), context);
+  }
+
+  /**
+   * The Linear read tools, shared by execs and officers. An exec (`scope`
+   * null) sees every team and `me` is their people.json entry; an officer
+   * sees only their own teams and `me` is their Linear email.
+   */
+  private async readLinear(name: ToolName, input: unknown, askerId: number, scope: OfficerScope | null): Promise<unknown> {
+    switch (name) {
+      case 'list_issues':
+        return this.listIssues(input as ToolInput<'list_issues'>, askerId, scope);
+      case 'get_issue': {
+        const issue = await this.findIssue((input as ToolInput<'get_issue'>).identifier, scope);
+        return {
+          ...this.issueFields(issue),
+          description: issue.description === null ? null : truncate(issue.description, MAX_DESCRIPTION_CHARS),
+        };
+      }
+      case 'list_teams':
+        return {
+          teams: (await this.options.linear.listTeams())
+            .filter((t) => scope === null || scope.teamIds.has(t.id))
+            .map((t) => {
+              const workspace = workspaceOf(t.id);
+              return { key: t.key, name: t.name, ...(workspace === null ? {} : { workspace }) };
+            }),
+        };
+      case 'list_people':
+        if (scope === null) return { people: this.options.people.all.map((p) => p.name) };
+        return { people: (await this.membersOf([...scope.teamIds])).map((member) => this.memberName(member)) };
+      default:
+        throw new ToolInputError('not a Linear read tool');
     }
   }
 
@@ -412,20 +481,65 @@ export class ToolRunner {
     return null;
   }
 
-  private async listIssues(input: ToolInput<'list_issues'>, context: ExecToolContext) {
+  private async listIssues(input: ToolInput<'list_issues'>, askerId: number, scope: OfficerScope | null) {
     const query: Parameters<LinearClient['listIssues']>[0] = { openOnly: input.state === 'open', limit: MAX_SCANNED_ISSUES };
     if (input.assignee !== undefined) {
       const wanted = input.assignee.toLowerCase();
       if (wanted === 'unassigned') query.unassigned = true;
-      else query.assigneeId = (await this.linearUser(wanted === 'me' ? context.asker : this.person(input.assignee))).id;
+      else if (scope !== null) query.assigneeId = await this.officerAssigneeFilter(input.assignee, scope);
+      else {
+        const person = wanted === 'me' ? this.options.people.byTelegramId(askerId) : this.person(input.assignee);
+        if (!person) throw new ToolInputError('No person for you in the people register; give a person name, "unassigned", or leave assignee out.');
+        query.assigneeId = (await this.linearUser(person)).id;
+      }
     }
-    if (input.team !== undefined) query.teamId = (await this.findTeam(input.team)).team.id;
+    if (input.team !== undefined) query.teamId = (await this.findTeam(input.team, scope)).team.id;
     if (input.due_within_days !== undefined) {
       query.dueOnOrBefore = addDays(berlinDate(this.options.clock()), input.due_within_days);
     }
-    const issues = await this.options.linear.listIssues(query);
+    let issues: LinearIssue[];
+    if (scope === null || query.teamId !== undefined) issues = await this.options.linear.listIssues(query);
+    else issues = (await Promise.all([...scope.teamIds].map((teamId) => this.options.linear.listIssues({ ...query, teamId })))).flat();
+    // An officer sees only issues of their own teams, whatever Linear answered.
+    if (scope !== null) issues = issues.filter((issue) => scope.teamIds.has(issue.team.id));
     issues.sort((a, b) => (a.dueDate ?? '9999-12-31').localeCompare(b.dueDate ?? '9999-12-31') || a.identifier.localeCompare(b.identifier));
     return { issues: issues.slice(0, MAX_LISTED_ISSUES).map((issue) => this.issueFields(issue)) };
+  }
+
+  /** The assignee id of an officer's issue list: "me" by the officer's Linear email, anyone else among the members of their teams. */
+  private async officerAssigneeFilter(name: string, scope: OfficerScope): Promise<string> {
+    let email = scope.email;
+    if (name.trim().toLowerCase() !== 'me') {
+      const member = pickMember(await this.membersOf([...scope.teamIds]), name, scope, this.options.people);
+      if (!member) throw new ToolInputError(`no member "${truncate(name, 64)}" in your teams; call list_people for the names`);
+      email = member.email;
+    }
+    const user = await this.options.linear.findUserByEmail(email);
+    if (!user) throw new ToolInputError('That person has no active Linear account.');
+    return user.id;
+  }
+
+  /** The active members of these teams, once each by email. */
+  private async membersOf(teamIds: readonly string[]): Promise<LinearUser[]> {
+    const lists = await Promise.all(teamIds.map((teamId) => this.options.linear.teamMembers(teamId)));
+    const byEmail = new Map<string, LinearUser>();
+    for (const member of lists.flat()) {
+      const key = member.email.toLowerCase();
+      if (!byEmail.has(key)) byEmail.set(key, member);
+    }
+    return [...byEmail.values()];
+  }
+
+  /** A Linear member as the bot names them: the people.json name when the email is known there, else the Linear name. */
+  private memberName(member: LinearUser): string {
+    return this.options.people.byEmail(member.email)?.name ?? member.name;
+  }
+
+  /** The assignee of an officer's change: a member of the target team, or the change is refused. */
+  private async officerMember(name: string, team: LinearTeam, scope: OfficerScope): Promise<{ id: string; name: string }> {
+    const member = pickMember(await this.options.linear.teamMembers(team.id), name, scope, this.options.people);
+    if (!member) throw new ToolInputError(`${truncate(name, 64)} is not a member of team ${team.name}; call list_people for the names`);
+    return { id: member.id, name: this.memberName(member) };
   }
 
   private issueFields(issue: LinearIssue) {
@@ -499,6 +613,7 @@ export class ToolRunner {
       ...(input.from === undefined ? {} : { from: berlinDayStart(input.from) }),
       // The `to` day is included up to its last millisecond, Berlin time.
       ...(input.to === undefined ? {} : { to: new Date(berlinDayStart(addDays(input.to, 1)).getTime() - 1) }),
+      ...(context.placement.chatId < 0 ? { inChat: true } : {}),
     });
     // The question being answered is stored too and would only echo itself.
     const current = context.turn;
@@ -519,8 +634,9 @@ export class ToolRunner {
     const replied = context.turn?.replyTo ? { chatId: askedIn, messageId: context.turn.replyTo.messageId } : null;
     const target = input.ref !== undefined ? parseRef(input.ref) : replied;
     if (target === null) throw new ToolInputError('Name the message: give its ref from search_chat_memory, or ask the person to reply to it.');
+    const askAccess = context.placement.chatId < 0 ? { fresh: false, inChat: true } : { fresh: false };
     if (replied !== null && target.chatId === replied.chatId && target.messageId === replied.messageId) {
-      if ((await memory.forget(asker, askedIn, target.chatId, target.messageId)) !== 'forgotten') throw new ToolInputError(FORGET_NOT_FOUND);
+      if ((await memory.forget(asker, askedIn, target.chatId, target.messageId, askAccess)) !== 'forgotten') throw new ToolInputError(FORGET_NOT_FOUND);
       return ok({ status: 'forgotten' });
     }
     if (context.tier === 'member') throw new ToolInputError(FORGET_BY_REPLY);
@@ -1056,14 +1172,14 @@ export class ToolRunner {
   }
 
   private async propose(name: ToolName, input: unknown, context: ExecToolContext): Promise<ToolOutcome> {
-    return this.post(await this.buildPayload(name, input, context.asker), context);
+    return this.post(await this.buildPayload(name, input, context.asker.name, null), context);
   }
 
   /** Posts the confirmation card of a payload; nothing changes until the asker presses. */
-  private async post(payload: ActionPayload, context: ExecToolContext): Promise<ToolOutcome> {
+  private async post(payload: ActionPayload, context: ToolContext): Promise<ToolOutcome> {
     const posted = await this.options.actions.propose(
       payload,
-      context.asker.telegramId,
+      context.tier === 'exec' ? context.asker.telegramId : context.askerId,
       context.placement,
       context.turn
         ? { messageId: context.turn.messageId, chatTitle: context.turn.chatTitle, ...(context.turn.stored ? { stored: context.turn.stored } : {}) }
@@ -1074,34 +1190,44 @@ export class ToolRunner {
     return ok({ status: 'awaiting_confirmation' });
   }
 
-  private async buildPayload(name: ToolName, input: unknown, asker: Person): Promise<ActionPayload> {
-    const askerName = asker.name;
+  /**
+   * The payload of a Linear write, with every id resolved now. An exec
+   * (`scope` null) reaches every team and assigns people from people.json; an
+   * officer reaches only their own teams and assigns only members of the
+   * target team.
+   */
+  private async buildPayload(name: ToolName, input: unknown, askerName: string, scope: OfficerScope | null): Promise<ActionPayload> {
+    const assignee = async (person: string, team: LinearTeam): Promise<{ id: string; name: string }> => {
+      if (scope !== null) return this.officerMember(person, team, scope);
+      const known = this.person(person);
+      const user = await this.requireUserInWorkspace(known, team.id);
+      return { id: user.id, name: known.name };
+    };
     switch (name) {
       case 'set_due_date': {
         const { identifier, due_date } = input as ToolInput<'set_due_date'>;
-        const issue = await this.findIssue(identifier);
+        const issue = await this.findIssue(identifier, scope);
         return { kind: 'set_due_date', askerName, ...this.ref(issue), dueDate: due_date };
       }
       case 'set_state': {
         const { identifier, state } = input as ToolInput<'set_state'>;
-        const issue = await this.findIssue(identifier);
+        const issue = await this.findIssue(identifier, scope);
         const target = resolveState(await this.options.linear.listTeamStates(issue.team.id), state);
         if (!target) throw new ToolInputError(`team ${issue.team.name} has no workflow state for "${state}"`);
         return { kind: 'set_state', askerName, ...this.ref(issue), stateId: target.id, stateName: target.name };
       }
       case 'assign': {
         const { identifier, person } = input as ToolInput<'assign'>;
-        const issue = await this.findIssue(identifier);
+        const issue = await this.findIssue(identifier, scope);
         if (person.toLowerCase() === 'nobody') {
           return { kind: 'assign', askerName, ...this.ref(issue), assigneeId: null, assigneeName: null };
         }
-        const known = this.person(person);
-        const user = await this.requireUserInWorkspace(known, issue.team.id);
-        return { kind: 'assign', askerName, ...this.ref(issue), assigneeId: user.id, assigneeName: known.name };
+        const user = await assignee(person, issue.team);
+        return { kind: 'assign', askerName, ...this.ref(issue), assigneeId: user.id, assigneeName: user.name };
       }
       case 'update_issue': {
         const { identifier, state, due_date, person, priority } = input as ToolInput<'update_issue'>;
-        const issue = await this.findIssue(identifier);
+        const issue = await this.findIssue(identifier, scope);
         const change: Partial<Extract<ActionPayload, { kind: 'update_issue' }>> = {};
         if (state !== undefined) {
           const target = resolveState(await this.options.linear.listTeamStates(issue.team.id), state);
@@ -1119,29 +1245,27 @@ export class ToolRunner {
             change.assigneeId = null;
             change.assigneeName = null;
           } else {
-            const known = this.person(person);
-            const user = await this.requireUserInWorkspace(known, issue.team.id);
+            const user = await assignee(person, issue.team);
             change.assigneeId = user.id;
-            change.assigneeName = known.name;
+            change.assigneeName = user.name;
           }
         }
         return { kind: 'update_issue', askerName, ...this.ref(issue), ...change };
       }
       case 'add_comment': {
         const { identifier, text } = input as ToolInput<'add_comment'>;
-        const issue = await this.findIssue(identifier);
+        const issue = await this.findIssue(identifier, scope);
         return { kind: 'add_comment', askerName, ...this.ref(issue), body: commentBody(askerName, text) };
       }
       case 'create_issue': {
         const value = input as ToolInput<'create_issue'>;
-        const choice = await this.findTeam(value.team);
+        const choice = await this.findTeam(value.team, scope);
         let assigneeId: string | null = null;
         let assigneeName: string | null = null;
         if (value.assignee !== undefined) {
-          const known = this.person(value.assignee);
-          const user = await this.requireUserInWorkspace(known, choice.team.id);
+          const user = await assignee(value.assignee, choice.team);
           assigneeId = user.id;
-          assigneeName = known.name;
+          assigneeName = user.name;
         }
         return {
           kind: 'create_issue',
@@ -1223,22 +1347,59 @@ export class ToolRunner {
     return index;
   }
 
-  private async findIssue(identifier: string): Promise<LinearIssue> {
-    const issue = await this.options.linear.getIssue(identifier);
-    if (!issue) throw new ToolInputError(`no issue ${identifier} in Linear`);
+  /**
+   * One issue by identifier. For an officer (`scope` set) the key is looked
+   * up among their own teams only, and the fetched issue must belong to one
+   * of them; every miss gives the same answer as an issue that does not
+   * exist, so nothing tells whether an issue of another team exists.
+   */
+  private async findIssue(identifier: string, scope: OfficerScope | null = null): Promise<LinearIssue> {
+    const issue = scope === null ? await this.options.linear.getIssue(identifier) : await this.officerIssue(identifier, scope);
+    if (!issue || (scope !== null && !scope.teamIds.has(issue.team.id))) throw new ToolInputError(`no issue ${identifier} in Linear`);
     return issue;
+  }
+
+  /** The issue an officer names, read only from a team of theirs when the identifier names a team key; null when none of their teams has the key. */
+  private async officerIssue(identifier: string, scope: OfficerScope): Promise<LinearIssue | null> {
+    const { linear } = this.options;
+    const at = identifier.indexOf(':');
+    const labels = new Set((linear.workspaceLabels?.() ?? []).map((label) => label.toLowerCase()));
+    if (at > 0 && labels.has(identifier.slice(0, at).toLowerCase())) return linear.getIssue(identifier);
+    const parsed = /^([A-Za-z0-9]+)-\d+$/.exec(identifier);
+    if (!parsed) return linear.getIssue(identifier);
+    const key = parsed[1]!.toUpperCase();
+    const own = (await linear.listTeams()).filter((team) => scope.teamIds.has(team.id) && team.key.toUpperCase() === key);
+    if (own.length === 0) return null;
+    if (own.length > 1) {
+      const choices = own.map((team) => `${workspaceOf(team.id) ?? '?'}:${identifier}`);
+      throw new ToolInputError(`${truncate(identifier, 64)} is in more than one of your teams; use ${choices.join(' or ')}`);
+    }
+    const label = workspaceOf(own[0]!.id);
+    return linear.getIssue(label === null ? identifier : `${label}:${identifier}`);
   }
 
   /**
    * One team by KEY, name, or WORKSPACE:KEY. Only a configured workspace
    * label followed by a key-shaped rest qualifies, even for a workspace that
    * lists no teams; any other string is the whole key or name. An exact key match wins over name matches, and ambiguity is judged
-   * among the matches that remain.
+   * among the matches that remain. An officer (`scope` set) picks only among
+   * their own teams, and a team that is not theirs gets the same answer as
+   * one that does not exist.
    */
-  private async findTeam(keyOrName: string): Promise<{ team: LinearTeam; workspace: string | null; workspaceCount: number }> {
+  private async findTeam(keyOrName: string, scope: OfficerScope | null = null): Promise<{ team: LinearTeam; workspace: string | null; workspaceCount: number }> {
     const wanted = keyOrName.trim().toLowerCase();
-    const teams = await this.options.linear.listTeams();
-    const workspaces = new Set(teams.map((team) => workspaceOf(team.id)).filter((label): label is string => label !== null));
+    const all = await this.options.linear.listTeams();
+    const workspaces = new Set(all.map((team) => workspaceOf(team.id)).filter((label): label is string => label !== null));
+    const teams = scope === null ? all : all.filter((team) => scope.teamIds.has(team.id));
+    const notFound = (): ToolInputError => {
+      if (scope === null) return new ToolInputError(`no team "${truncate(keyOrName, 64)}"; call list_teams for the keys`);
+      const yours = teams.map((team) => (workspaces.size > 1 ? `${workspaceOf(team.id) ?? '?'}:${team.key}` : team.key));
+      return new ToolInputError(
+        yours.length === 0
+          ? `"${truncate(keyOrName, 64)}" is not one of your teams; you are not a member of any Linear team`
+          : `"${truncate(keyOrName, 64)}" is not one of your teams; yours: ${yours.join(', ')}`,
+      );
+    };
     // A prefix qualifies only when it is a configured workspace label and the
     // rest is shaped like a team key, so a workspace that shows no teams still
     // scopes the lookup, and a team name with a colon still resolves by name.
@@ -1255,13 +1416,13 @@ export class ToolRunner {
       const matches = teams.filter(
         (team) => (workspaceOf(team.id) ?? '').toLowerCase() === prefix && team.key.toLowerCase() === key,
       );
-      if (matches.length === 0) throw new ToolInputError(`no team "${truncate(keyOrName, 64)}"; call list_teams for the keys`);
+      if (matches.length === 0) throw notFound();
       const team = matches[0]!;
       return { team, workspace: workspaceOf(team.id), workspaceCount: workspaces.size };
     }
     const byKey = teams.filter((team) => team.key.toLowerCase() === wanted);
     const matches = byKey.length > 0 ? byKey : teams.filter((team) => team.name.toLowerCase() === wanted);
-    if (matches.length === 0) throw new ToolInputError(`no team "${truncate(keyOrName, 64)}"; call list_teams for the keys`);
+    if (matches.length === 0) throw notFound();
     if (matches.length > 1) {
       const choices = matches.map((team) => (workspaceOf(team.id) ?? '?') + ':' + team.key);
       throw new ToolInputError(`team "${truncate(keyOrName, 64)}" is in more than one workspace; use ${choices.join(' or ')}`);
@@ -1292,6 +1453,24 @@ export class ToolRunner {
     if (!user) throw new ToolInputError(`${person.name} has no active Linear account`);
     return user;
   }
+}
+
+/**
+ * The member an officer names: "me" by the officer's Linear email, a
+ * people.json name by its email, else one member by Linear name, else by
+ * email. Undefined when none matches; two members of the same name are
+ * refused as ambiguous.
+ */
+function pickMember(members: readonly LinearUser[], name: string, scope: OfficerScope, people: People): LinearUser | undefined {
+  const wanted = name.trim().toLowerCase();
+  const sameEmail = (member: LinearUser, email: string): boolean => member.email.toLowerCase() === email.toLowerCase();
+  if (wanted === 'me') return members.find((member) => sameEmail(member, scope.email));
+  const known = people.byPersonName(name);
+  const byKnown = known === undefined ? undefined : members.find((member) => sameEmail(member, known.linearEmail));
+  if (byKnown) return byKnown;
+  const byName = members.filter((member) => member.name.toLowerCase() === wanted || people.byEmail(member.email)?.name.toLowerCase() === wanted);
+  if (byName.length > 1) throw new ToolInputError(`more than one member is named "${truncate(name, 64)}"; give their email`);
+  return byName[0] ?? members.find((member) => member.email.toLowerCase() === wanted);
 }
 
 /** A message ref as search_chat_memory gives it, `<chatId>:<messageId>`; the schema has checked its shape. */

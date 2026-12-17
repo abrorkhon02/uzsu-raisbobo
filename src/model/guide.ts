@@ -1,6 +1,7 @@
 import { escapeText } from '../format/html';
+import { OFFICER_DAILY_CHANGES } from '../linear/officerScope';
 import { MEMORY_DAYS } from '../memory/constants';
-import { memberToolList, toolList, type ToolName } from '../tools/definitions';
+import { memberToolList, officerToolList, toolList, type ToolName } from '../tools/definitions';
 
 // The guide RaisBobo gives when asked to introduce himself, what he can do or
 // how he works. The abilities are built from the tool lists actually offered
@@ -9,6 +10,9 @@ import { memberToolList, toolList, type ToolName } from '../tools/definitions';
 
 /** The sections the guide is grouped into, in display order. */
 export type GuideGroup = 'uzsu' | 'people' | 'linear' | 'changes' | 'knowledge' | 'memory' | 'polls' | 'reminders' | 'mail';
+
+/** The tiers that get a guide: executives, ordinary members and officers (members in exec groups). */
+export type GuideTier = 'exec' | 'member' | 'officer';
 
 /** One ability: its section, what it does for the person, and a request they could send. */
 export interface GuideLine {
@@ -19,7 +23,7 @@ export interface GuideLine {
 
 const GROUP_ORDER: readonly GuideGroup[] = ['uzsu', 'people', 'linear', 'changes', 'knowledge', 'memory', 'polls', 'reminders', 'mail'];
 
-const GROUP_TITLES: Record<'exec' | 'member', Record<GuideGroup, string>> = {
+const GROUP_TITLES: Record<GuideTier, Record<GuideGroup, string>> = {
   exec: {
     uzsu: '🏛 UzSU',
     people: '👥 People',
@@ -36,6 +40,17 @@ const GROUP_TITLES: Record<'exec' | 'member', Record<GuideGroup, string>> = {
     people: '👥 People',
     linear: '📋 Linear',
     changes: '✏️ Linear changes',
+    knowledge: '📚 Knowledge',
+    memory: '💬 Chat memory',
+    polls: '🗳 Polls',
+    reminders: '⏰ Private reminders',
+    mail: '✉️ Mail',
+  },
+  officer: {
+    uzsu: '🏛 UzSU and life abroad',
+    people: '👥 People',
+    linear: '📋 Linear, your teams only',
+    changes: '✏️ Linear changes in your teams, each on a card you confirm',
     knowledge: '📚 Knowledge',
     memory: '💬 Chat memory',
     polls: '🗳 Polls',
@@ -89,8 +104,8 @@ export interface GuideConfig {
 }
 
 /** The tool names offered to a tier in a configuration. */
-export function offeredToolNames(tier: 'exec' | 'member', config: GuideConfig): string[] {
-  const tools = tier === 'exec' ? toolList(config.notion, config.mail) : memberToolList(config.notion);
+export function offeredToolNames(tier: GuideTier, config: GuideConfig): string[] {
+  const tools = tier === 'exec' ? toolList(config.notion, config.mail) : tier === 'officer' ? officerToolList(config.notion) : memberToolList(config.notion);
   return tools.map((tool) => tool.name);
 }
 
@@ -102,14 +117,14 @@ const MEMBER_REMINDER_LINE: GuideLine = { group: 'reminders', ability: 'Set, lis
 const MEMBER_REMINDER_TOOLS: readonly string[] = ['set_reminder', 'list_reminders', 'cancel_reminder'];
 
 /** The guide lines of a tier, one per offered tool; a tool with no line throws. */
-export function guideLines(tier: 'exec' | 'member', config: GuideConfig): GuideLine[] {
+export function guideLines(tier: GuideTier, config: GuideConfig): GuideLine[] {
   const lines: GuideLine[] = [];
   for (const name of offeredToolNames(tier, config)) {
     if (name === 'search_knowledge' && !config.notion) {
       lines.push(SAVED_FACTS_LINE);
       continue;
     }
-    if (tier === 'member' && MEMBER_REMINDER_TOOLS.includes(name)) {
+    if (tier !== 'exec' && MEMBER_REMINDER_TOOLS.includes(name)) {
       if (name === 'set_reminder') lines.push(MEMBER_REMINDER_LINE);
       continue;
     }
@@ -129,6 +144,9 @@ const MEMBER_BASE: GuideLine[] = [
   { group: 'uzsu', ability: 'How to use Linear (guidance only)', example: 'How do I create a task?' },
 ];
 
+/** An officer already has Linear tools, so the guidance-only line is left out. */
+const OFFICER_BASE: GuideLine[] = MEMBER_BASE.filter((line) => !line.ability.startsWith('How to use Linear'));
+
 /** What each section is called inside the one-line summary of the guide. */
 const SUMMARY_NAMES: Record<GuideGroup, string> = {
   uzsu: 'UzSU facts',
@@ -143,14 +161,14 @@ const SUMMARY_NAMES: Record<GuideGroup, string> = {
 };
 
 /** The abilities in their sections, in display order; empty sections are left out. */
-function sections(tier: 'exec' | 'member', abilities: readonly GuideLine[]): { group: GuideGroup; title: string; lines: GuideLine[] }[] {
+function sections(tier: GuideTier, abilities: readonly GuideLine[]): { group: GuideGroup; title: string; lines: GuideLine[] }[] {
   return GROUP_ORDER.map((group) => ({ group, title: GROUP_TITLES[tier][group], lines: abilities.filter((line) => line.group === group) })).filter(
     (section) => section.lines.length > 0,
   );
 }
 
 /** The abilities in the Markdown subset the model writes: a bold title per section, the example in italics. */
-const render = (tier: 'exec' | 'member', abilities: readonly GuideLine[]): string =>
+const render = (tier: GuideTier, abilities: readonly GuideLine[]): string =>
   sections(tier, abilities)
     .map((section) => `**${section.title}**\n${section.lines.map((line) => `- ${line.ability}: _"${line.example}"_`).join('\n')}`)
     .join('\n\n');
@@ -164,13 +182,28 @@ const HOW_MEMBER = `- The pages I read are shown as sources.
 - The chats I am in are kept for ${MEMORY_DAYS} days, then deleted.
 - Limits: no access to Linear, mail or the brief, the only changes I can make are to forget a message of yours and set your own private reminders, and I answer only in the chat I was asked in.`;
 
+const HOW_OFFICER = `- A Linear change posts a card and happens only when you press "Do it" on it, at most ${OFFICER_DAILY_CHANGES} a day.
+- I see and change only issues of the Linear teams you are a member of.
+- The pages I read are shown as sources.
+- The chats I am in are kept for ${MEMORY_DAYS} days, then deleted.
+- Limits: no access to mail or the brief, no archiving, polls, pins or Notion edits, and I answer only in the chat I was asked in.`;
+
+function baseAbilities(tier: GuideTier): GuideLine[] {
+  if (tier === 'exec') return [EXEC_BASE, FILE_LINE];
+  return tier === 'officer' ? OFFICER_BASE : MEMBER_BASE;
+}
+
+function howText(tier: GuideTier): string {
+  return tier === 'exec' ? HOW_EXEC : tier === 'officer' ? HOW_OFFICER : HOW_MEMBER;
+}
+
 /** The guide text for the system prompt of a tier. */
-export function guideText(tier: 'exec' | 'member', config: GuideConfig): string {
-  const abilities = tier === 'exec' ? [EXEC_BASE, FILE_LINE, ...guideLines('exec', config)] : [...MEMBER_BASE, ...guideLines('member', config)];
+export function guideText(tier: GuideTier, config: GuideConfig): string {
+  const abilities = [...baseAbilities(tier), ...guideLines(tier, config)];
   const mailRule = tier === 'exec' && config.mail.length > 0 ? ' The mail abilities are for a private chat only: asked in a group, leave them out and say mail stays in private chats.' : '';
   const topics = sections(tier, abilities).map((section) => SUMMARY_NAMES[section.group]);
   const lead = `Guide to yourself: when someone asks you to introduce yourself, what you can do or how you work, answer with a one-line summary in Rais's voice that names every one of these, none left out: ${topics.join(', ')}${tier === 'exec' ? ', and that changes wait on a card for a press' : ''}. Then the line ---details---, then the guide below copied as written: every bold section title, one "- " line per ability with its example in italics, a blank line between sections, then the How it works section. Never shortened, never merged into paragraphs.${mailRule} The abilities and limits are exact; only the wording around them is yours. Offer nothing that is not in the guide.`;
-  return `${lead}\n\n${render(tier, abilities)}\n\n**⚙️ How it works**\n${tier === 'exec' ? HOW_EXEC : HOW_MEMBER}`;
+  return `${lead}\n\n${render(tier, abilities)}\n\n**⚙️ How it works**\n${howText(tier)}`;
 }
 
 /**
@@ -178,12 +211,12 @@ export function guideText(tier: 'exec' | 'member', config: GuideConfig): string 
  * source as the prompt guide. The mail abilities are for a private chat only,
  * so a group introduction never lists them.
  */
-export function introDetails(tier: 'exec' | 'member', config: Pick<GuideConfig, 'notion'>): string {
+export function introDetails(tier: GuideTier, config: Pick<GuideConfig, 'notion'>): string {
   const groupConfig: GuideConfig = { notion: config.notion, mail: [] };
-  const abilities = tier === 'exec' ? [EXEC_BASE, FILE_LINE, ...guideLines('exec', groupConfig)] : [...MEMBER_BASE, ...guideLines('member', groupConfig)];
+  const abilities = [...baseAbilities(tier), ...guideLines(tier, groupConfig)];
   const list = sections(tier, abilities)
     .map((section) => `<b>${escapeText(section.title)}</b>\n${section.lines.map((line) => `• ${escapeText(line.ability)}: <i>"${escapeText(line.example)}"</i>`).join('\n')}`)
     .join('\n\n');
-  const how = (tier === 'exec' ? HOW_EXEC : HOW_MEMBER).replace(/^- /gm, '• ');
+  const how = howText(tier).replace(/^- /gm, '• ');
   return `${list}\n\n<b>⚙️ How it works</b>\n${escapeText(how)}`;
 }

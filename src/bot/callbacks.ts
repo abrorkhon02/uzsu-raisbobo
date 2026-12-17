@@ -29,7 +29,11 @@ export function callbackComposer(options: CallbackHandlerOptions): Composer<BotC
   composer.on('callback_query', async (ctx, next) => {
     // A press on a message the bot can no longer read has no chat; it is stale whoever presses.
     const chatId = ctx.callbackQuery.message?.chat.id;
-    const allowed = chatId === undefined ? await options.access.allowedPerson(ctx.from.id) : await options.access.execIn(ctx.from.id, chatId);
+    // An officer passes too: ActionService lets them press only their own Linear cards.
+    const allowed =
+      chatId === undefined
+        ? await options.access.allowedPerson(ctx.from.id)
+        : (await options.access.execIn(ctx.from.id, chatId)) || (await options.access.officerIn(ctx.from.id, chatId));
     if (allowed) return next();
     await ctx.answerCallbackQuery().catch((error: unknown) => logError(options.logger, error, 'press_answer_failed'));
   });

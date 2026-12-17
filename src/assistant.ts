@@ -3,7 +3,7 @@ import type { Access } from './access';
 import type { MemberLimits } from './accessRegister';
 import type { LiveStatus } from './bot/liveStatus';
 import { berlinClockLabel, berlinDate, berlinDateTime, type Clock } from './clock';
-import { DEFAULT_MODEL } from './config';
+import { DEFAULT_MODEL, EXEC_DEFAULT_MAX_TOKENS } from './config';
 import { line, memberCappedLine } from './copy';
 import { logError, type Logger } from './logger';
 import { transcript, type ChatMemory, type ContextLine, type WindowKey } from './memory/chatMemory';
@@ -42,7 +42,7 @@ export const MAX_MESSAGE_CHARS = 4000;
 export const ESCALATION_CHARS = 800;
 
 const HOUR_MS = 60 * 60 * 1000;
-const MAX_TOKENS = { default: 4096, strong: 8192 } as const;
+const MAX_TOKENS = { default: EXEC_DEFAULT_MAX_TOKENS, strong: 8192 } as const;
 
 /** What goes back to the asker: a fixed line (plain text) or the model's answer with the pages it drew on. */
 /** `record: false` keeps a fixed line out of chat memory. */
@@ -109,6 +109,16 @@ export interface AssistantOptions {
   memberSystem?: Anthropic.TextBlockParam[];
   /** The tools offered to a member: the knowledge tools, or none. */
   memberTools?: Anthropic.Tool[];
+  /** The system blocks of an officer (a member in an exec group) linked to Linear; absent falls back to the member blocks. */
+  officerSystem?: Anthropic.TextBlockParam[];
+  /** The tools offered to an officer linked to Linear: the member tools plus the Linear tools of their own teams. */
+  officerTools?: Anthropic.Tool[];
+  /** The system blocks of an officer not linked to Linear in the register; absent falls back to the member blocks. */
+  officerUnlinkedSystem?: Anthropic.TextBlockParam[];
+  /** The tools offered to an officer not linked to Linear: the member tools, no Linear. */
+  officerUnlinkedTools?: Anthropic.Tool[];
+  /** Whether an officer's register entry is linked to a Linear user; absent, every officer counts as not linked. */
+  officerLinked?: (telegramId: number) => Promise<boolean>;
   /** True when more than one Notion workspace is configured: sources then name their country. */
   labelSources?: boolean;
 }
@@ -161,6 +171,8 @@ interface Turn {
   maxRounds: number;
   /** Tool calls run per round; the rest of a response's calls are answered without dispatch. */
   maxCallsPerRound?: number;
+  /** Whether Anthropic's web search may be offered to this turn. */
+  webSearch: boolean;
   context: ToolContext;
   /** The access rule of this tier, checked again before every model call and every tool dispatch. */
   stillServed: () => Promise<boolean>;
@@ -221,6 +233,7 @@ export class Assistant {
       system: this.options.system,
       tools,
       maxRounds: MAX_TOOL_ROUNDS,
+      webSearch: true,
       context: question.context,
       stillServed: async () => (await this.options.access.execIn(userId, question.context.chat.id)) !== null,
       live: question.live,
@@ -264,6 +277,7 @@ export class Assistant {
    */
   async answerMember(question: MemberQuestion): Promise<Reply | null> {
     const { members, memberSystem, logger } = this.options;
+    const officer = question.context.officer === true;
     if (!members || !memberSystem) return null;
     if (question.text.length > MAX_MESSAGE_CHARS) return { kind: 'fixed', text: this.fixed('tooLong') };
     const userId = question.context.askerId;
@@ -274,7 +288,12 @@ export class Assistant {
       logger.info({ event: 'member_capped' }, 'member daily cap reached');
       return { kind: 'fixed', text: memberCappedLine(members.dailyRequests, this.options.pick) };
     }
+    // An officer gets Linear only when the register links them to a Linear user; a failed lookup offers no Linear.
+    const linked = officer && (await this.officerLinked(userId));
+    const system = officer ? ((linked ? this.options.officerSystem : this.options.officerUnlinkedSystem) ?? memberSystem) : memberSystem;
+    const tools = officer ? ((linked ? this.options.officerTools : this.options.officerUnlinkedTools) ?? []) : (this.options.memberTools ?? []);
     const now = this.options.clock();
+    const chatAccess = question.context.placement.chatId < 0 ? { chatId: question.context.placement.chatId } : {};
     return this.converse({
       text: question.text,
       ...(question.replyContext === undefined ? {} : { replyContext: question.replyContext }),
@@ -283,16 +302,30 @@ export class Assistant {
       messageLabel: memberMessageLabel(),
       userId,
       pool: 'member',
-      // Members always get the cheap model, whatever MODEL_DEFAULT says.
+      // Members and officers always get the cheap model, whatever MODEL_DEFAULT says.
       choice: { model: DEFAULT_MODEL, effort: 'low', maxTokens: members.maxAnswerTokens },
-      system: memberSystem,
-      tools: this.options.memberTools ?? [],
+      system,
+      tools,
       maxRounds: MAX_MEMBER_TOOL_ROUNDS,
       maxCallsPerRound: MAX_MEMBER_TOOLS_PER_ROUND,
+      webSearch: !officer,
       context: question.context,
-      stillServed: async () => (await this.options.access.tier(userId)).kind !== 'none',
+      stillServed: async () => {
+        const kind = (await this.options.access.tier(userId, chatAccess)).kind;
+        return officer ? kind === 'officer' : kind !== 'none';
+      },
       live: question.live,
     });
+  }
+
+  private async officerLinked(userId: number): Promise<boolean> {
+    if (!this.options.officerLinked) return false;
+    try {
+      return await this.options.officerLinked(userId);
+    } catch (error) {
+      logError(this.options.logger, error, 'officer_link_check_failed');
+      return false;
+    }
   }
 
   private fixed(name: Parameters<typeof line>[0]): string {
@@ -447,6 +480,7 @@ export class Assistant {
    * no search.
    */
   private async offeredTools(turn: Turn, unrecorded: number): Promise<{ tools: Anthropic.ToolUnion[]; held: number }> {
+    if (!turn.webSearch) return { tools: turn.tools, held: 0 };
     const cap = this.options.webSearchDailyPerUser ?? 0;
     if (cap <= 0) return { tools: turn.tools, held: 0 };
     let used: number;
@@ -580,7 +614,12 @@ export class Assistant {
     if (text.trim().split(/\s+/).filter((word) => word.length > 0).length < AUTO_RECALL_MIN_WORDS) return [];
     try {
       const exclude = new Set([key.messageId, ...given.map((line) => line.messageId)].map((id) => `${key.chatId}:${id}`));
-      const found = await this.options.memory.recall({ id: key.askerId, tier: key.tier }, key.chatId, { query: text, exclude, fill: true });
+      const found = await this.options.memory.recall({ id: key.askerId, tier: key.tier }, key.chatId, {
+        query: text,
+        exclude,
+        fill: true,
+        ...(key.inChat === true ? { inChat: true } : {}),
+      });
       return found
         .slice(0, AUTO_RECALL_HITS)
         .map((hit) => `[${berlinDateTime(hit.date)} ${hit.chatTitle ?? (hit.chatId > 0 ? 'private chat' : 'group')}, ${hit.senderName}] ${hit.text}`);
@@ -649,6 +688,7 @@ function windowKey(context: ToolContext): WindowKey {
     askerId: context.tier === 'exec' ? context.asker.telegramId : context.askerId,
     tier: context.tier,
     messageId: context.turn?.messageId ?? 0,
+    inChat: context.placement.chatId < 0,
   };
 }
 

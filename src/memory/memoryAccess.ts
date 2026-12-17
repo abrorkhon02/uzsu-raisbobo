@@ -14,6 +14,8 @@ export interface MemoryAsker {
 /** `fresh` asks Telegram again past the membership cache. */
 export interface AccessCheck {
   fresh: boolean;
+  /** The request came from a message in the group it is asked in: its sender is proven to be in that configured group. */
+  inChat?: boolean;
 }
 
 /** What one asker may read, asked in one chat. */
@@ -75,7 +77,9 @@ export class MemoryAccess {
       if (this.excluded(askedIn) || !this.knownGroups().includes(askedIn)) return none;
       const liveExec = asker.tier === 'exec' && (await access.tier(asker.id, options)).kind === 'exec';
       if (this.isExecGroup(askedIn) && !liveExec) return none;
-      if (!(await access.inGroup(asker.id, askedIn, options))) return none;
+      if (opts.inChat === true && access.group(askedIn)?.kind === 'members') {
+        if ((await access.tier(asker.id, { ...options, chatId: askedIn })).kind === 'none') return none;
+      } else if (!(await access.inGroup(asker.id, askedIn, options))) return none;
       return { chats: [askedIn], execRows: liveExec };
     }
     if (askedIn !== asker.id) return none;

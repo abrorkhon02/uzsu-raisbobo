@@ -71,11 +71,12 @@ describe('the access register file', () => {
     expect([...register.mail.entries()]).toEqual([['IT', [7001]]]);
     expect(register.alerts).toEqual({ chatKey: 'superheroes', chatId: SUPERHEROES, topicId: 5 });
     expect(register.owner).toBe(7001);
-    expect(register.members).toEqual({ dailyRequests: 100, maxAnswerTokens: 600 });
+    expect(register.members).toEqual({ dailyRequests: 200, maxAnswerTokens: 4096 });
   });
 
-  it('accepts a daily cap of 100', () => {
-    expect(parse({ ...VALID, members: { dailyRequests: 100 } }).members?.dailyRequests).toBe(100);
+  it('accepts a daily cap of 200 and an answer cap of 4096 tokens', () => {
+    expect(parse({ ...VALID, members: { dailyRequests: 200 } }).members?.dailyRequests).toBe(200);
+    expect(parse({ ...VALID, members: { maxAnswerTokens: 4096 } }).members?.maxAnswerTokens).toBe(4096);
   });
 
   it.each([
@@ -92,9 +93,9 @@ describe('the access register file', () => {
     ['an owner who is not exec', { ...VALID, owner: 7003 }, /owner: must be an exec/],
     ['alerts in a members group', { ...VALID, alerts: { chatKey: 'de-members' } }, /alerts: chatKey must name an exec group/],
     ['alerts in the General topic', { ...VALID, alerts: { chatKey: 'superheroes', topicId: 1 } }, /topicId must be greater than 1/],
-    ['a daily cap of 0', { ...VALID, members: { dailyRequests: 0 } }, /dailyRequests must be a whole number from 1 to 100/],
-    ['a daily cap of 101', { ...VALID, members: { dailyRequests: 101 } }, /dailyRequests must be a whole number from 1 to 100/],
-    ['an answer cap of 601 tokens', { ...VALID, members: { maxAnswerTokens: 601 } }, /maxAnswerTokens must be a whole number from 100 to 600/],
+    ['a daily cap of 0', { ...VALID, members: { dailyRequests: 0 } }, /dailyRequests must be a whole number from 1 to 200/],
+    ['a daily cap of 201', { ...VALID, members: { dailyRequests: 201 } }, /dailyRequests must be a whole number from 1 to 200/],
+    ['an answer cap of 4097 tokens', { ...VALID, members: { maxAnswerTokens: 4097 } }, /maxAnswerTokens must be a whole number from 100 to 4096/],
     ['an unknown field', { ...VALID, owners: [7001] }, /config\/access\.json/],
     ['a chat excluded twice', { ...VALID, memory: { exclude: [SUPERHEROES, SUPERHEROES] } }, /memory: exclude must not list the same chat twice/],
     ['an excluded chat id that is not a whole number', { ...VALID, memory: { exclude: [-100.5] } }, /memory\.exclude\.0: exclude must be a list of chat ids/],
@@ -178,21 +179,52 @@ describe('without config/access.json (invariant 6: behaviour equals main)', () =
 });
 
 describe('tiers with the register on', () => {
-  it('makes an exec in an exec group exec, a stranger in a members group a member, anyone else nobody', async () => {
+  it('makes an exec in an exec group exec, a non-exec in a members group a member, a non-exec in an exec group an officer, anyone else nobody', async () => {
     const { api } = fakeApi({ [`${UK_EXEC}:7002`]: 'administrator', [`${DE_MEMBERS}:8001`]: 'member', [`${SUPERHEROES}:8002`]: 'member' });
     const a = access(parse(VALID), api);
     expect(await a.tier(7002)).toMatchObject({ kind: 'exec', person: { name: 'Bek' } });
     expect(await a.tier(8001)).toEqual({ kind: 'member' });
-    expect(await a.tier(8002)).toEqual({ kind: 'member' });
+    expect(await a.tier(8002)).toEqual({ kind: 'officer' });
     expect(await a.tier(9999)).toEqual({ kind: 'none' });
   });
 
-  it('keeps a person in people.json but not in the exec list out of exec', async () => {
+  it('keeps a person in people.json but not in the exec list out of exec, as an officer in an exec group', async () => {
     const { api } = fakeApi({ [`${SUPERHEROES}:7003`]: 'member' });
     const a = access(parse(VALID), api);
     expect(await a.allowedPerson(7003)).toBeNull();
     expect(await a.status(7003)).toBe('denied');
-    expect(await a.tier(7003)).toEqual({ kind: 'member' });
+    expect(await a.tier(7003)).toEqual({ kind: 'officer' });
+  });
+
+  it('gives a sender in a configured group the tier of that chat without a Telegram lookup', async () => {
+    const { api, calls } = fakeApi({}, new Set([SUPERHEROES, UK_EXEC, DE_MEMBERS]));
+    const a = access(parse(VALID), api);
+    expect(await a.tier(8001, { chatId: DE_MEMBERS })).toEqual({ kind: 'member' });
+    expect(await a.tier(8001, { chatId: SUPERHEROES })).toEqual({ kind: 'officer' });
+    expect(await a.tier(7001, { chatId: DE_MEMBERS })).toEqual({ kind: 'member' });
+    expect(calls).toEqual([]);
+  });
+
+  it('still checks an exec for the exec tier in an exec group, and gives them a member when the check fails', async () => {
+    const { api } = fakeApi({ [`${SUPERHEROES}:7001`]: 'member' }, new Set([UK_EXEC]));
+    const a = access(parse(VALID), api);
+    expect(await a.tier(7001, { chatId: SUPERHEROES })).toMatchObject({ kind: 'exec', person: { name: 'Amina' } });
+    const failing = access(parse(VALID), fakeApi({}, new Set([SUPERHEROES, UK_EXEC])).api);
+    expect(await failing.tier(7001, { chatId: SUPERHEROES })).toEqual({ kind: 'member' });
+  });
+
+  it('gives no tier for a message in a group the register does not list', async () => {
+    const { api } = fakeApi({ [`${DE_MEMBERS}:8001`]: 'member' });
+    expect(await access(parse(VALID), api).tier(8001, { chatId: -1009999999999 })).toEqual({ kind: 'none' });
+  });
+
+  it('grants no member or officer tier while the member tier is off', async () => {
+    const off = { ...parse(VALID), members: null };
+    const { api } = fakeApi({ [`${SUPERHEROES}:7001`]: 'member' });
+    const a = access(off, api);
+    expect(await a.tier(8001, { chatId: DE_MEMBERS })).toEqual({ kind: 'none' });
+    expect(await a.tier(8001, { chatId: SUPERHEROES })).toEqual({ kind: 'none' });
+    expect(await a.tier(8001)).toEqual({ kind: 'none' });
   });
 });
 
@@ -288,7 +320,7 @@ describe('the /access summary', () => {
         'Brief · Amina',
         'Mail · IT: Amina',
         '',
-        '<b>Members</b> · 100 a day · 3 today',
+        '<b>Members</b> · 200 a day · 3 today',
         '<b>Alert copies</b> · <code>superheroes</code> · topic 5',
       ].join('\n'),
     );

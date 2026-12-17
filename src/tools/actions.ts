@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { actionLog, actionLogClauses, cardStatus, commentPrefix, createIssueLog, forgetStatus, notionStatus, personStatus, pollStatus, reminderStatus, SAVE_QUESTION, saveStatus } from '../copy';
+import { actionLog, actionLogClauses, cardStatus, commentPrefix, createIssueLog, forgetStatus, linearStatus, notionStatus, personStatus, pollStatus, reminderStatus, SAVE_QUESTION, saveStatus } from '../copy';
 import { REGISTER_FIELDS, type RegisterField } from '../register/fields';
 import { berlinDateTime } from '../clock';
 import { priorityLabel, type IssueUpdate, type LinearClient, type LinearIssue } from '../linear/types';
@@ -472,8 +472,10 @@ function statusLine(payload: ActionPayload, state: CardState, created: CreatedIs
     case 'notion_update_property':
       return notionCardStatus(state, isNotionNote(note) ? note : undefined, created);
     case 'create_issue':
+      if (state === 'failed' && isLinearNote(note)) return linearStatus.rejected[note];
       return state === 'done' ? cardStatus.created : cardStatus[state];
     default:
+      if (state === 'failed' && isLinearNote(note)) return linearStatus.rejected[note];
       return cardStatus[state];
   }
 }
@@ -496,7 +498,12 @@ export type NotionNote = 'partial' | keyof typeof notionStatus.rejected;
 export type PollNote = keyof typeof pollStatus.rejected;
 /** Why a reminder card ended without a reminder: its time passed, or the chat is full. */
 export type ReminderNote = keyof typeof reminderStatus.rejected;
-export type CardNote = PersonNote | NotionNote | PollNote | ReminderNote;
+/** Why an officer's Linear card ended without a change at the press. */
+export type LinearNote = keyof typeof linearStatus.rejected;
+export type CardNote = PersonNote | NotionNote | PollNote | ReminderNote | LinearNote;
+
+const LINEAR_NOTES: readonly string[] = Object.keys(linearStatus.rejected);
+const isLinearNote = (note: CardNote | undefined): note is LinearNote => note !== undefined && LINEAR_NOTES.includes(note);
 
 const NOTION_NOTES: readonly string[] = ['partial', ...Object.keys(notionStatus.rejected)];
 const isNotionNote = (note: CardNote | undefined): note is NotionNote => note !== undefined && NOTION_NOTES.includes(note);
