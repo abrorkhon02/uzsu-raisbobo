@@ -112,6 +112,24 @@ describe('stop alert run', () => {
     expect(r.sent).toEqual(['Rais has stopped: its process is not online.']);
     expect(r.writes).toEqual([{ state: 'stopped', since: new Date(NOW).toISOString() }]);
   });
+  it('stamps a stop after the probe, so a heartbeat written during a slow probe never counts as a recovery', async () => {
+    let clock = NOW;
+    let beat = NOW - 10 * MIN;
+    const r = rig({ online: false, mtime: null, last: rec('ok') });
+    r.deps.now = () => clock;
+    r.deps.heartbeatMtime = () => beat;
+    r.deps.pm2Online = () => {
+      // The final heartbeat lands while pm2 is still answering.
+      clock = NOW + 2000;
+      beat = NOW + 1000;
+      return Promise.resolve(false);
+    };
+    expect(await runStopCheck(r.deps)).toBe('alert');
+    expect(Date.parse(r.current().since)).toBeGreaterThanOrEqual(beat);
+    r.deps.pm2Online = () => Promise.resolve(true);
+    expect(await runStopCheck(r.deps)).toBe('nothing');
+    expect(r.sent).toEqual(['Rais has stopped: its process is not online.']);
+  });
   it('sends nothing for a known incident', async () => {
     const r = rig({ online: false, mtime: null, last: rec('stopped') });
     expect(await runStopCheck(r.deps)).toBe('nothing');

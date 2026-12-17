@@ -97,11 +97,13 @@ export type StopRunResult = StopAction | 'unrecorded';
  * the next run tries again.
  */
 export async function runStopCheck(deps: StopCheckDeps): Promise<StopRunResult> {
+  const previous = deps.readState();
+  const online = await deps.pm2Online();
+  // Read after the probe, so a heartbeat written during a slow probe is never newer than a recorded stop.
   const mtime = deps.heartbeatMtime();
   const now = deps.now();
-  const previous = deps.readState();
   const observation: StopObservation = {
-    online: await deps.pm2Online(),
+    online,
     heartbeatAgeMs: mtime === null ? null : Math.max(0, now - mtime),
     heartbeatMtimeMs: mtime,
     last: previous,
