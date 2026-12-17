@@ -18,6 +18,7 @@ import type { Store } from '../store/types';
 import { splitMessage, truncate, type Pick } from '../text';
 import type { TurnFacts } from '../tools/runner';
 import type { KeyedLock } from '../keyedLock';
+import { createLiveStatus, type LiveStatusHandle } from './liveStatus';
 import type { GroupAnswers } from './answers';
 import { carriesFile, prepareFile, requestCandidate, type Candidate, type FileFetcher } from './attachments';
 import type { BotContext } from './context';
@@ -319,13 +320,8 @@ function replySender(turn: Turn, allowed: () => Promise<boolean>, tier: 'exec' |
   };
 }
 
-function typing(turn: Turn): () => Promise<void> {
-  const { ctx, placement, options } = turn;
-  return async () => {
-    await ctx.api
-      .sendChatAction(placement.chatId, 'typing', placement.threadId === undefined ? {} : { message_thread_id: placement.threadId })
-      .catch((error: unknown) => logError(options.logger, error, 'typing_failed'));
-  };
+function liveStatus(turn: Turn): LiveStatusHandle {
+  return createLiveStatus({ api: turn.ctx.api, logger: turn.options.logger, placement: turn.placement, pick: turn.options.pick });
 }
 
 async function handle(turn: Turn, person: Person): Promise<void> {
@@ -367,14 +363,20 @@ async function handle(turn: Turn, person: Person): Promise<void> {
   if (typed.length === 0 && file === undefined) return sender(turn, allowed, !deep)(line('emptyMention', options.pick));
   const question = typed.length === 0 ? FILE_QUESTION : typed;
 
-  const answer = await options.assistant.answer({
-    text: question,
-    deep,
-    ...(turn.replyContext === null ? {} : { replyContext: turn.replyContext }),
-    ...(file === undefined ? {} : { file }),
-    context: { tier: 'exec', asker: person, placement, chat, turn: turn.facts },
-    typing: typing(turn),
-  });
+  const live = liveStatus(turn);
+  let answer: Reply | null;
+  try {
+    answer = await options.assistant.answer({
+      text: question,
+      deep,
+      ...(turn.replyContext === null ? {} : { replyContext: turn.replyContext }),
+      ...(file === undefined ? {} : { file }),
+      context: { tier: 'exec', asker: person, placement, chat, turn: turn.facts },
+      live,
+    });
+  } finally {
+    await live.stop();
+  }
   await replySender(turn, allowed, 'exec')(answer);
 }
 
@@ -400,13 +402,19 @@ async function handleMember(turn: Turn, askerId: number): Promise<void> {
   if (typed.length === 0 && file === undefined && !capped) return sender(turn, allowed, !deep)(line('emptyMention', options.pick));
   const question = typed.length === 0 ? FILE_QUESTION : typed;
 
-  const answer = await options.assistant.answerMember({
-    text: question,
-    ...(turn.replyContext === null ? {} : { replyContext: turn.replyContext }),
-    ...(file === undefined ? {} : { file }),
-    context: { tier: 'member', askerId, placement, chat, turn: turn.facts },
-    typing: typing(turn),
-  });
+  const live = liveStatus(turn);
+  let answer: Reply | null;
+  try {
+    answer = await options.assistant.answerMember({
+      text: question,
+      ...(turn.replyContext === null ? {} : { replyContext: turn.replyContext }),
+      ...(file === undefined ? {} : { file }),
+      context: { tier: 'member', askerId, placement, chat, turn: turn.facts },
+      live,
+    });
+  } finally {
+    await live.stop();
+  }
   await replySender(turn, allowed, 'member')(answer);
 }
 

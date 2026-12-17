@@ -212,6 +212,37 @@ export function assistantHelp(withBrief: boolean): string {
   ].join('\n');
 }
 
+/** The first words of the live status while Rais starts working; one is picked. */
+export const statusIntro = [
+  'Rais is putting his glasses on.',
+  'One moment. Rais is thinking, and it is a dignified process.',
+  'Rais is stirring his tea and his thoughts.',
+  'Rais knows the answer is here somewhere. Looking.',
+  'Rais is rolling up his sleeves. Slowly.',
+] as const;
+
+/** The live status line of a tool step, by what the tool does. */
+export function statusStep(tool: string): string {
+  switch (tool) {
+    case 'search_knowledge':
+    case 'get_knowledge_page':
+      return 'Reading the knowledge base';
+    case 'list_issues':
+    case 'get_issue':
+      return 'Checking Linear';
+    case 'search_chat_memory':
+    case 'ask_chat_history':
+      return 'Looking through the chat';
+    case 'search_mail':
+    case 'get_mail':
+      return 'Reading mail';
+    case 'find_people':
+      return 'Looking someone up';
+    default:
+      return tool.startsWith('notion_') ? 'Looking at Notion' : 'Working on it';
+  }
+}
+
 /** One fixed line, picked among its variants. */
 export function line(name: keyof typeof lines, pick: Pick): string {
   return pick(lines[name]);
