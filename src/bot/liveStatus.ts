@@ -1,5 +1,5 @@
 import type { Api } from 'grammy';
-import { statusIntro, statusStep } from '../copy';
+import { statusIntro, statusSpinner, statusToolVerbs, statusVerbs } from '../copy';
 import { logError, type Logger } from '../logger';
 import { placementOptions, type Placement } from '../services/actions';
 import type { Pick } from '../text';
@@ -13,6 +13,10 @@ export const STATUS_AFTER_MS = 4000;
 export const STATUS_EDIT_GAP_MS = 2000;
 /** The longest the answer waits for the status message to be removed. */
 export const STATUS_STOP_WAIT_MS = 1500;
+/** How often the posted status gets its next spinner frame and verb. */
+export const STATUS_ROTATE_MS = 4000;
+/** How long after the post the status keeps rotating; the last line stays after that. */
+export const STATUS_ROTATE_FOR_MS = 90000;
 
 /** What the model loop reports while it works: the start of a model call and each tool it runs. */
 export interface LiveStatus {
@@ -56,6 +60,11 @@ export function createLiveStatus(options: LiveStatusOptions): LiveStatusHandle {
   let typingTimer: ReturnType<typeof setInterval> | undefined;
   let postTimer: ReturnType<typeof setTimeout> | undefined;
   let editTimer: ReturnType<typeof setTimeout> | undefined;
+  let rotateTimer: ReturnType<typeof setInterval> | undefined;
+  let rotations = 0;
+  let frame = 0;
+  let verb: string | undefined;
+  let verbs: readonly string[] = statusVerbs;
   let editQueued = false;
   let posted = false;
   let messageId: number | undefined;
@@ -66,6 +75,26 @@ export function createLiveStatus(options: LiveStatusOptions): LiveStatusHandle {
 
   const queue = (work: () => Promise<void>): void => {
     chain = chain.then(work).catch(() => undefined);
+  };
+
+  const nextVerb = (): string => {
+    const fresh = verbs.filter((candidate) => candidate !== verb);
+    verb = options.pick(fresh.length > 0 ? fresh : verbs);
+    return verb;
+  };
+
+  const compose = (): string => `${statusSpinner[frame % statusSpinner.length]} ${nextVerb()}`;
+
+  const rotate = (): void => {
+    if (stopped) return;
+    rotations += 1;
+    if (rotations >= Math.floor(STATUS_ROTATE_FOR_MS / STATUS_ROTATE_MS)) {
+      clearInterval(rotateTimer);
+      rotateTimer = undefined;
+    }
+    frame += 1;
+    wanted = compose();
+    scheduleEdit();
   };
 
   const typing = (): void => {
@@ -111,6 +140,7 @@ export function createLiveStatus(options: LiveStatusOptions): LiveStatusHandle {
     wanted = text;
     shown = text;
     lastWriteAt = Date.now();
+    rotateTimer = setInterval(rotate, STATUS_ROTATE_MS);
     try {
       const sent = await api.sendMessage(
         placement.chatId,
@@ -152,7 +182,9 @@ export function createLiveStatus(options: LiveStatusOptions): LiveStatusHandle {
     },
     step(tool) {
       if (stopped) return;
-      wanted = statusStep(tool);
+      verbs = statusToolVerbs(tool);
+      verb = undefined;
+      wanted = compose();
       scheduleEdit();
     },
     async stop() {
@@ -161,7 +193,8 @@ export function createLiveStatus(options: LiveStatusOptions): LiveStatusHandle {
       clearInterval(typingTimer);
       clearTimeout(postTimer);
       clearTimeout(editTimer);
-      typingTimer = postTimer = editTimer = undefined;
+      clearInterval(rotateTimer);
+      typingTimer = postTimer = editTimer = rotateTimer = undefined;
       typingAbort.abort();
       if (posted) logger.info({ event: 'status_cleanup' }, 'status cleanup');
       // The delete follows any post or edit in flight; the answer waits for it only up to the bound.

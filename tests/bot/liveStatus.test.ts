@@ -1,5 +1,6 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { statusIntro } from '../../src/copy';
+import { statusIntro, statusSpinner, statusToolVerbs, statusVerbs } from '../../src/copy';
+import { STATUS_ROTATE_MS } from '../../src/bot/liveStatus';
 import { createHarness, GROUP_ID, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
 import { text, tool } from '../helpers/fakeModel';
 import { BOT_MENTION, groupText, privateText } from '../helpers/telegram';
@@ -22,6 +23,8 @@ const DE_MEMBERS = -1001000000400;
 const timers = () => vi.getTimerCount();
 const calls = (method: string) => h.tg.calls.filter((c) => c.method === method);
 const sends = () => calls('sendMessage');
+const frame = (index: number): string => statusSpinner[index % statusSpinner.length]!;
+const verbOf = (line: unknown): string => String(line).slice(2);
 const edits = () => calls('editMessageText').map((c) => c.payload.text);
 
 /**
@@ -90,13 +93,14 @@ describe('live status while Rais answers', () => {
     // The edit waits for the 2 s gap counted from the post.
     expect(edits()).toEqual([]);
     await vi.advanceTimersByTimeAsync(2100);
-    expect(edits()).toEqual(['Reading the knowledge base']);
+    expect(edits()).toEqual([`${frame(0)} ${statusToolVerbs('search_knowledge')[0]}`]);
     expect(calls('deleteMessage')).toEqual([]);
 
     second.release();
     await third.entered;
     await vi.advanceTimersByTimeAsync(2100);
-    expect(edits()).toEqual(['Reading the knowledge base', 'Checking Linear']);
+    expect(edits()).toHaveLength(2);
+    expect(statusToolVerbs('get_issue')).toContain(verbOf(edits()[1]));
 
     third.release();
     await done;
@@ -127,7 +131,7 @@ describe('live status while Rais answers', () => {
     await last.entered;
     await vi.advanceTimersByTimeAsync(2100);
 
-    expect(edits()).toEqual(['Reading mail']);
+    expect(edits()).toEqual([`${frame(0)} ${statusToolVerbs('search_mail')[0]}`]);
     last.release();
     await done;
   });
@@ -143,7 +147,7 @@ describe('live status while Rais answers', () => {
     tools.release();
     await again.entered;
     await vi.advanceTimersByTimeAsync(4100);
-    expect(sends().map((c) => c.payload.text)).toEqual(['Reading mail']);
+    expect(sends().map((c) => c.payload.text)).toEqual([`${frame(0)} ${statusToolVerbs('get_mail')[0]}`]);
     again.release();
     await last.entered;
     await vi.advanceTimersByTimeAsync(2500);
@@ -258,7 +262,7 @@ describe('live status while Rais answers', () => {
 
     expect(await h.rawStore.getChatMessage(chatId, statusId)).toBeNull();
     const log = h.logs.join('');
-    for (const phrase of [...statusIntro, 'Reading the knowledge base']) expect(log).not.toContain(phrase);
+    for (const phrase of [...statusIntro, ...statusToolVerbs('search_knowledge')]) expect(log).not.toContain(phrase);
     expect(log).toContain('status_posted');
   });
 
@@ -392,5 +396,92 @@ describe('live status while Rais answers', () => {
     await done;
     expect(sends().map((c) => c.payload.text)).toEqual([statusIntro[0], 'Answer anyway.']);
     expect(timers()).toBe(0);
+  });
+
+  describe('rotation of the posted status', () => {
+    it('edits to the next spinner frame and a new verb every STATUS_ROTATE_MS', async () => {
+      const slow = gated(text('Late.'));
+      h.model.script(slow.step);
+      const done = h.send(privateText(TG.amina, 'slow'));
+      await slow.entered;
+      await vi.advanceTimersByTimeAsync(4100);
+      expect(edits()).toEqual([]);
+
+      await vi.advanceTimersByTimeAsync(STATUS_ROTATE_MS);
+      expect(edits()).toEqual([`${frame(1)} ${statusVerbs[0]}`]);
+      await vi.advanceTimersByTimeAsync(STATUS_ROTATE_MS);
+      expect(edits()).toEqual([`${frame(1)} ${statusVerbs[0]}`, `${frame(2)} ${statusVerbs[1]}`]);
+      await vi.advanceTimersByTimeAsync(STATUS_ROTATE_MS);
+      expect(edits().at(-1)).toBe(`${frame(3)} ${statusVerbs[0]}`);
+      slow.release();
+      await done;
+    });
+
+    it('a tool step switches to the list of that tool and keeps rotating inside it', async () => {
+      const first = gated(tool('get_issue', { identifier: 'OPS-12' }));
+      const last = gated(text('Done.'));
+      h.model.script(first.step, last.step);
+      const done = h.send(privateText(TG.amina, 'linear'));
+      await first.entered;
+      await vi.advanceTimersByTimeAsync(4100);
+      first.release();
+      await last.entered;
+      await vi.advanceTimersByTimeAsync(STATUS_ROTATE_MS * 3);
+
+      const linear = statusToolVerbs('get_issue');
+      expect(edits().length).toBeGreaterThanOrEqual(3);
+      for (const line of edits()) expect(linear).toContain(verbOf(line));
+      expect(new Set(edits().map(verbOf)).size).toBeGreaterThan(1);
+      last.release();
+      await done;
+    });
+
+    it('stops rotating 90 s after the post and keeps the last line', async () => {
+      const slow = gated(text('Very late.'));
+      h.model.script(slow.step);
+      const done = h.send(privateText(TG.amina, 'slow'));
+      await slow.entered;
+      await vi.advanceTimersByTimeAsync(4100);
+      await vi.advanceTimersByTimeAsync(100000);
+      const total = edits().length;
+      expect(total).toBe(22);
+
+      await vi.advanceTimersByTimeAsync(60000);
+      expect(edits()).toHaveLength(total);
+      expect(calls('deleteMessage')).toEqual([]);
+      slow.release();
+      await done;
+      expect(calls('deleteMessage')).toHaveLength(1);
+    });
+
+    it('makes no edit after stop and leaves no timer', async () => {
+      const slow = gated(text('Answer.'));
+      h.model.script(slow.step);
+      const done = h.send(privateText(TG.amina, 'slow'));
+      await slow.entered;
+      await vi.advanceTimersByTimeAsync(4100 + STATUS_ROTATE_MS);
+      expect(edits()).toHaveLength(1);
+
+      slow.release();
+      await done;
+      await vi.advanceTimersByTimeAsync(60000);
+      expect(edits()).toHaveLength(1);
+      expect(timers()).toBe(0);
+    });
+
+    it('a failed edit does not stop later rotation', async () => {
+      h.tg.failNext('editMessageText', 400, 'Bad Request: message to edit not found');
+      const slow = gated(text('Answer.'));
+      h.model.script(slow.step);
+      const done = h.send(privateText(TG.amina, 'slow'));
+      await slow.entered;
+      await vi.advanceTimersByTimeAsync(4100 + STATUS_ROTATE_MS);
+      expect(calls('editMessageText')).toHaveLength(1);
+
+      await vi.advanceTimersByTimeAsync(STATUS_ROTATE_MS * 2);
+      expect(calls('editMessageText')).toHaveLength(3);
+      slow.release();
+      await done;
+    });
   });
 });
