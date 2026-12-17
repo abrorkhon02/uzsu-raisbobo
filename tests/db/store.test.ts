@@ -606,8 +606,8 @@ describe('PrismaStore history purge', () => {
     await store.recordUsage(usage(cut));
 
     expect(await store.purgeHistory(cut)).toEqual({ actionLog: 1, usage: 1 });
-    expect(await prisma.actionLog.count()).toBe(1);
-    expect(await prisma.usageRecord.count()).toBe(1);
+    expect((await prisma.actionLog.findMany()).map((row) => row.at.toISOString())).toEqual([cut.toISOString()]);
+    expect((await prisma.usageRecord.findMany()).map((row) => row.at.toISOString())).toEqual([cut.toISOString()]);
   });
 });
 

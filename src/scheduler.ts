@@ -13,7 +13,7 @@ export interface ScheduleEveryOptions {
 
 /**
  * Runs a job every `intervalMs`. A run that is still going when the next
- * tick arrives makes that tick a no-op, and a failure is logged, never thrown.
+ * tick arrives makes that tick a no-op, and a failure, including a synchronous throw, is logged, never thrown.
  */
 export function scheduleEvery(
   logger: Logger,
@@ -26,7 +26,13 @@ export function scheduleEvery(
   const tick = (): void => {
     if (running) return;
     running = true;
-    job()
+    let started: Promise<unknown>;
+    try {
+      started = job();
+    } catch (error) {
+      started = Promise.reject(error instanceof Error ? error : new Error(String(error)));
+    }
+    started
       .catch((error: unknown) => logError(logger, error, `${name}_failed`))
       .finally(() => {
         running = false;

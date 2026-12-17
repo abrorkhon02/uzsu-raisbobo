@@ -105,8 +105,8 @@ Set in `.env`:
 - `GITHUB_TOKEN` and `GITHUB_REPOS`: optional and both or neither. The token is a personal access token with read access; `GITHUB_REPOS` is a comma-separated `owner/repo` list, at most 20.
 - `HEALTH_URLS`: optional, comma-separated `https://` endpoints, at most 10.
 - `ALERT_TELEGRAM_ID`: optional, the Telegram user id that receives the stop alert (section 3, "Stop alert"); default is the `owner` of `config/access.json`.
-- `HEARTBEAT_FILE`: optional, the file the bot touches every minute; default `~/app/.heartbeat`. The stop alert reads the same variable.
-- `HEALTH_ALERT_STATE_FILE`: optional, where the stop alert keeps its last state; default `~/app/.health-alert-state`.
+- `HEARTBEAT_FILE`: optional, the file the bot touches every minute; default `~/.raisbobo/heartbeat`, outside the app folder so the release `rsync --delete` leaves it alone. The stop alert reads the same variable.
+- `HEALTH_ALERT_STATE_FILE`: optional, where the stop alert keeps its last state; default `~/.raisbobo/health-alert-state`. Both folders are created on first write.
 - `HEALTH_FILES`: optional, comma-separated `<absolute path>@<max age in hours>` entries, at most 10 (for example `/var/backups/uzsu-postgres@26`).
 
 Leave `DEBUG` unset: the bot refuses to start when it is set, because the debug output of grammY and Prisma prints update payloads and query arguments, which contain identities and message text.
@@ -425,13 +425,18 @@ Events worth knowing:
 
 ### Stop alert
 
-The bot writes the current time to its heartbeat file every minute, from the same event loop that serves Telegram, so a stuck loop stops the heartbeat. `dist/health/stopAlertMain.js` runs outside the bot, from the `raisbobo` user's crontab every 5 minutes. It sends the owner one Telegram message when `pm2 jlist` does not show `uzsu-raisbobo` as online or the heartbeat is older than 5 minutes (a missing file counts), and one message when the bot is back. The last state is kept in a small file, so a stop is announced once; a message Telegram did not accept is tried again on the next run. The script reads `BOT_TOKEN` from `.env`, never prints it and prints only the action taken.
+The bot writes the current time to its heartbeat file every minute, from the same event loop that serves Telegram, so a stuck loop stops the heartbeat; a failed write is logged and never stops the bot. `dist/health/stopAlertMain.js` runs outside the bot, from the `raisbobo` user's crontab every 5 minutes. It sends the owner one Telegram message when `pm2 jlist` does not show `uzsu-raisbobo` as online, or when the heartbeat is older than 5 minutes or missing, and one message when the bot is back. A `pm2` call that fails (missing executable, timeout, unreadable output) is not a stop on its own: a fresh heartbeat counts as healthy, a stale or missing one counts as a stop. The last state is kept in a small file written atomically, so a stop is announced once; a message Telegram did not accept is tried again on the next run, and an unreadable state file prints a line to the log and sends no recovery message. The `pm2` child gets only `PATH`, `HOME` and `PM2_HOME`, never the secrets of `.env`. The script reads `BOT_TOKEN` from `.env`, never prints it and prints only the action taken.
 
-Install once, after the release that contains the script is unpacked and built, as the `raisbobo` user with `crontab -e` (use the real path of `pm2` from `which pm2` in `PM2_BIN` if it is not on cron's `PATH`):
+Install once, after the release that contains the script is unpacked and built, as the `raisbobo` user:
+
+1. Find the absolute paths of `node` and `pm2` in the same login shell the cron job will use, and write them down: `sudo -u raisbobo -i`, then `command -v node` and `command -v pm2`.
+2. Open `crontab -e` and add the line, with those two paths in place of `<node>` and `<pm2>` (cron's `PATH` is short, so both stay absolute):
 
 ```
-*/5 * * * * cd /home/raisbobo/app && PM2_BIN=/home/raisbobo/.npm-global/bin/pm2 /usr/bin/node --env-file=.env dist/health/stopAlertMain.js >> /home/raisbobo/stop-alert.log 2>&1
+*/5 * * * * cd /home/raisbobo/app && PM2_BIN=<pm2> <node> --env-file=.env dist/health/stopAlertMain.js >> /home/raisbobo/stop-alert.log 2>&1
 ```
+
+3. Check delivery once, in `~/app`: `<node> --env-file=.env dist/health/stopAlertMain.js --test`. It sends "Rais stop alert test: delivery works." to the alert recipient and exits non-zero when Telegram does not accept it.
 
 The first bot start after the release creates the heartbeat file; install the cron line after that start, or the first run reports a missing heartbeat. Stop the alert by removing the cron line. A planned `pm2 stop` also alerts; remove the line or expect the two messages.
 

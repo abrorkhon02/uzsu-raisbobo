@@ -75,10 +75,15 @@ export const STRANDED_AFTER_MS = 5 * 60 * 1000;
 /** Action log and usage rows older than this many calendar months are deleted by the sweep. */
 export const HISTORY_RETENTION_MONTHS = 24;
 
-/** The cut-off for the action log and usage rows: `now` minus 24 calendar months, in UTC. */
+/** The cut-off for the action log and usage rows: `now` minus 24 calendar months, in UTC, with the day of the month clamped to the target month's end. */
 export function historyCutoff(now: Date): Date {
   const cutoff = new Date(now.getTime());
+  const day = cutoff.getUTCDate();
+  // Moving to day 1 first keeps the month change from rolling over; the day is then clamped to the target month's length.
+  cutoff.setUTCDate(1);
   cutoff.setUTCMonth(cutoff.getUTCMonth() - HISTORY_RETENTION_MONTHS);
+  const monthLength = new Date(Date.UTC(cutoff.getUTCFullYear(), cutoff.getUTCMonth() + 1, 0)).getUTCDate();
+  cutoff.setUTCDate(Math.min(day, monthLength));
   return cutoff;
 }
 

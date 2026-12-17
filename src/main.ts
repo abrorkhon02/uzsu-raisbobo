@@ -1,4 +1,3 @@
-import { writeFileSync } from 'node:fs';
 import { PrismaClient } from '@prisma/client';
 import { allowedUpdates, createApp } from './app';
 import { syncPrivateMenus } from './commandMenu';
@@ -11,7 +10,7 @@ import { systemClock } from './clock';
 import { ConfigError, parseEnv } from './config';
 import { HttpGitHubClient } from './github/http';
 import { createHealthChecker } from './health/checks';
-import { HEARTBEAT_INTERVAL_MS, heartbeatPath } from './health/stopAlert';
+import { HEARTBEAT_INTERVAL_MS, heartbeatPath, writeHeartbeat } from './health/stopAlert';
 import { KnowledgeIndex } from './knowledge/index';
 import { HttpLinearClient } from './linear/http';
 import { WorkspaceLinearClient } from './linear/workspaces';
@@ -231,9 +230,9 @@ async function main(): Promise<void> {
   syncPrivateMenus(app.bot.api, logger, { exec: register.exec, brief: register.brief, reminders: app.reminders !== null }).catch((error: unknown) => logError(logger, error, 'command_sync_failed'));
 
   // Timers start only after the startup work above, so no tick races recovery.
-  // The heartbeat file tells the stop alert (a separate cron script) that the main loop still runs; a write failure is logged by the scheduler.
+  // The heartbeat file tells the stop alert (a separate cron script) that the main loop still runs; a write failure is logged by the scheduler and never stops the bot.
   const beatFile = heartbeatPath(process.env);
-  const stopHeartbeat = scheduleEvery(logger, 'heartbeat', HEARTBEAT_INTERVAL_MS, () => Promise.resolve(writeFileSync(beatFile, `${Date.now()}\n`)), { runNow: true });
+  const stopHeartbeat = scheduleEvery(logger, 'heartbeat', HEARTBEAT_INTERVAL_MS, () => writeHeartbeat(beatFile), { runNow: true });
   const stopSweep = scheduleEvery(logger, 'sweep', SWEEP_MS, () => app.sweep());
   const stopMemoryPurge = scheduleEvery(logger, 'memory_purge', MEMORY_PURGE_TICK_MS, () => app.memory.purge(), { runNow: true });
   const stopPeopleLinear = scheduleEvery(logger, 'people_linear', PEOPLE_LINEAR_TICK_MS, () => syncRegisterFromLinear({ store, linear, clock: systemClock, logger }), { runNow: true });

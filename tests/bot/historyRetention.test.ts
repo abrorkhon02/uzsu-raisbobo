@@ -28,6 +28,12 @@ describe('history retention', () => {
     expect(historyCutoff(new Date('2026-11-08T12:00:00.000Z')).toISOString()).toBe('2024-11-08T12:00:00.000Z');
   });
 
+  it('clamps the day to the end of the target month', () => {
+    expect(historyCutoff(new Date('2028-02-29T12:00:00.000Z')).toISOString()).toBe('2026-02-28T12:00:00.000Z');
+    expect(historyCutoff(new Date('2026-03-31T00:00:00.000Z')).toISOString()).toBe('2024-03-31T00:00:00.000Z');
+    expect(historyCutoff(new Date('2026-12-31T23:59:59.000Z')).toISOString()).toBe('2024-12-31T23:59:59.000Z');
+  });
+
   it('the sweep deletes action log and usage rows older than 24 months and keeps the rest', async () => {
     const old = new Date('2024-10-01T00:00:00.000Z');
     const recent = new Date('2024-11-20T00:00:00.000Z');
