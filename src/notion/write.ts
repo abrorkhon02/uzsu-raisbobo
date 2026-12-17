@@ -8,11 +8,56 @@ export const MAX_RICH_TEXT_CHARS = 2000;
 /** Notion takes at most this many blocks in one request. */
 export const MAX_BLOCKS_PER_REQUEST = 100;
 
-const EMAIL = /[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+/;
+const DOT = String.raw`[.\u3002]`;
+const EMAIL = new RegExp(String.raw`[^\s@<>]+@[^\s@<>]+${DOT}[^\s@<>]+`);
+const AT_WORD = String.raw`(?:\s*[(\[{]\s*at\s*[)\]}]\s*|\s+at\s+)`;
+const DOT_WORD = String.raw`(?:\s*[(\[{]\s*dot\s*[)\]}]\s*|\s+dot\s+|${DOT})`;
+/** "name (at) example dot org", "name [at] example.org", "name at example.org": a local part, an "at" word and a dotted domain with a letter-only last label. */
+const OBFUSCATED = new RegExp(String.raw`[a-z0-9._%+-]+${AT_WORD}[a-z0-9-]+(?:${DOT_WORD}[a-z0-9-]+)*${DOT_WORD}[a-z]{2,}`, 'iu');
 
-/** Whether the text holds an email address. Notion pages are public by link, so emails stay out of every write. */
+const NAMED_ENTITIES: Record<string, string> = { commat: '@', period: '.', amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' };
+const MAX_DECODE_PASSES = 4;
+
+function decodeEntities(text: string): string {
+  return text
+    .replace(/&#x([0-9a-f]{1,6});?/gi, (whole, hex: string) => codePoint(Number.parseInt(hex, 16), whole))
+    .replace(/&#(\d{1,7});?/g, (whole, dec: string) => codePoint(Number.parseInt(dec, 10), whole))
+    .replace(/&([a-z]+);/gi, (whole, name: string) => NAMED_ENTITIES[name.toLowerCase()] ?? whole);
+}
+
+function codePoint(value: number, whole: string): string {
+  return Number.isInteger(value) && value >= 0 && value <= 0x10ffff ? String.fromCodePoint(value) : whole;
+}
+
+/** Percent-encoded runs decoded where they are valid UTF-8; a malformed run stays as it is. */
+function decodePercent(text: string): string {
+  return text.replace(/(?:%[0-9a-f]{2})+/gi, (run) => {
+    try {
+      return decodeURIComponent(run);
+    } catch {
+      return run;
+    }
+  });
+}
+
+/**
+ * Whether the text holds an email address, in plain or disguised form:
+ * compatibility forms (fullwidth at and dot), zero-width and other format
+ * characters, percent-encoding, HTML numeric and named entities (decoded
+ * repeatedly, so double encoding is caught) and "(at)", "[at]" or " at "
+ * before a dotted domain. Notion pages are public by link, so emails stay
+ * out of every write.
+ */
 export function containsEmail(text: string): boolean {
-  return EMAIL.test(text);
+  let current = text;
+  for (let pass = 0; pass <= MAX_DECODE_PASSES; pass += 1) {
+    const normal = current.normalize('NFKC').replace(/\p{Cf}/gu, '');
+    if (EMAIL.test(normal) || OBFUSCATED.test(normal)) return true;
+    const next = decodeEntities(decodePercent(normal));
+    if (next === normal) return false;
+    current = next;
+  }
+  return false;
 }
 
 /** The text as Notion rich-text items of at most 2000 characters, never cutting a surrogate pair. */

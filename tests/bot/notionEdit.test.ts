@@ -3,7 +3,7 @@ import { afterAll, describe, expect, it } from 'vitest';
 import type { AccessRegister } from '../../src/accessRegister';
 import { KnowledgeIndex } from '../../src/knowledge/index';
 import { NOTION_EDIT_PROMPT } from '../../src/model/prompt';
-import { NotionError } from '../../src/notion/types';
+import { NotionError, NotionPartialWriteError } from '../../src/notion/types';
 import { memberToolList } from '../../src/tools/definitions';
 import { MEMBER_TOOL_REFUSAL } from '../../src/tools/runner';
 import { FakeNotion, knowledgePage, notionPage } from '../helpers/fakeNotion';
@@ -279,7 +279,7 @@ describe('refusals at proposal time', () => {
     const { h } = await world();
     await ask(h, 'notion_append', { page: 'page-de', text: `${SECRET} malika@example.com` });
 
-    expect(logLines(h, 'notion_write_refused')).toMatchObject([{ askerId: TG.amina.id, kind: 'notion_append', reason: 'email' }]);
+    expect(logLines(h, 'notion_write_refused')).toMatchObject([{ kind: 'notion_append', reason: 'email' }]);
     expect(h.logs.join('')).not.toContain(SECRET);
   });
 
@@ -443,7 +443,7 @@ describe('a Notion refusal on the press', () => {
 
     expect(de.writes).toEqual([]);
     expect(h.tg.message(card.chatId, card.messageId).text).toBe(`${card.text}\n\n⚠️ Notion did not confirm. Check the page before retrying.`);
-    expect(logLines(h, 'notion_write')).toMatchObject([{ askerId: TG.amina.id, kind: 'notion_append', pageId: 'page-de', outcome: 'failed' }]);
+    expect(logLines(h, 'notion_write')).toMatchObject([{ kind: 'notion_append', pageId: 'page-de', outcome: 'failed' }]);
     expect(await h.actionLog()).toEqual([{ telegramUserId: TG.amina.id, kind: 'notion_append', linearIdentifier: null, outcome: 'failed' }]);
     expect(h.logs.join('')).not.toContain(SECRET);
   });
@@ -519,7 +519,7 @@ describe('after a write', () => {
     expect(await h.actionLog()).toEqual([{ telegramUserId: TG.amina.id, kind: 'notion_append', linearIdentifier: null, outcome: 'done' }]);
   });
 
-  it('logs notion_write with the asker, kind, page and outcome and never the written text', async () => {
+  it('logs notion_write with the kind, page and outcome, never the asker or the written text', async () => {
     const { h } = await world();
     await ask(h, 'notion_append', { page: 'page-de', text: `Note ${SECRET}` });
     await h.press(TG.amina, lastCard(h), DO_IT);
@@ -527,13 +527,221 @@ describe('after a write', () => {
     await h.press(TG.amina, lastCard(h), DO_IT);
 
     expect(logLines(h, 'notion_write')).toMatchObject([
-      { level: 30, askerId: TG.amina.id, kind: 'notion_append', pageId: 'page-de', outcome: 'done' },
-      { level: 30, askerId: TG.amina.id, kind: 'notion_update_property', pageId: 'row-de', outcome: 'done' },
+      { level: 30, kind: 'notion_append', pageId: 'page-de', outcome: 'done' },
+      { level: 30, kind: 'notion_update_property', pageId: 'row-de', outcome: 'done' },
     ]);
     expect(h.logs.join('')).not.toContain(SECRET);
+    for (const event of ['notion_write', 'notion_write_refused']) {
+      for (const line of logLines(h, event)) expect(line).not.toHaveProperty('askerId');
+    }
     expect(await h.actionLog()).toEqual([
       { telegramUserId: TG.amina.id, kind: 'notion_append', linearIdentifier: null, outcome: 'done' },
       { telegramUserId: TG.amina.id, kind: 'notion_update_property', linearIdentifier: null, outcome: 'done' },
     ]);
+  });
+});
+
+describe('encoded emails', () => {
+  it.each([
+    'Mail person%40example.org',
+    'Mail person&#64;example.org',
+    'Mail person&commat;example.org',
+    'Mail person\uFF20example\uFF0Eorg',
+    'Mail per\u200Bson@example.org',
+    'Mail person (at) example (dot) org',
+  ])('refuses %j in the text of every tool and in a value', async (text) => {
+    const { h, de } = await world();
+    for (const [name, input] of [
+      ['notion_create_page', { parent: 'page-de', title: 'T', text }],
+      ['notion_create_page', { parent: 'page-de', title: text }],
+      ['notion_append', { page: 'page-de', text }],
+      ['notion_update_property', { page: 'row-de', property: 'Notes', value: text }],
+      ['notion_update_property', { page: 'row-de', property: text, value: 'x' }],
+    ] as const) {
+      const result = await ask(h, name, input);
+      expect(result.is_error).toBe(true);
+      expect(errorOf(result)).toBe(NO_EMAIL);
+    }
+    expect(h.tg.cardsIn(TG.amina.id)).toEqual([]);
+    expect(de.writes).toEqual([]);
+  });
+
+  it('refuses a resolved property name or option name that holds an address, though the asked text has none', async () => {
+    const { h, de } = await world();
+    de.properties.set('row-de', [
+      { name: 'Contact%40example.org', type: 'rich_text', current: null, options: [] },
+      { name: 'Area', type: 'select', current: null, options: ['Sponsor@Example.org', 'Media'] },
+    ]);
+
+    const byName = await ask(h, 'notion_update_property', { page: 'row-de', property: 'contact%40example.org', value: 'x' });
+    expect(errorOf(byName)).toBe(NO_EMAIL);
+    const byOption = await ask(h, 'notion_update_property', { page: 'row-de', property: 'Area', value: 'sponsor@example.org' });
+    expect(errorOf(byOption)).toBe(NO_EMAIL);
+    const clean = await ask(h, 'notion_update_property', { page: 'row-de', property: 'Area', value: 'media' });
+    expect(JSON.parse(clean.content as string)).toEqual({ status: 'awaiting_confirmation' });
+    expect(de.writes).toEqual([]);
+  });
+
+  it('lets handles and ordinary sentences through', async () => {
+    const { h } = await world();
+    const result = await ask(h, 'notion_append', { page: 'page-de', text: 'Ping @channel: meet at the venue.' });
+    expect(JSON.parse(result.content as string)).toEqual({ status: 'awaiting_confirmation' });
+  });
+});
+
+describe('a fresh exec check at proposal', () => {
+  it('refuses and posts no card when access was revoked inside the membership cache window', async () => {
+    const { h, de } = await world();
+    h.model.script(
+      () => {
+        h.tg.setStatus(GROUP_ID, TG.amina.id, 'left');
+        return tool('notion_append', { page: 'page-de', text: 'Body' });
+      },
+      text('Done.'),
+    );
+
+    await h.send(privateText(TG.amina, 'please change Notion'));
+
+    // The turn guard then ends the turn as access lost, so the model never sees the refusal.
+    expect(h.tg.cardsIn(TG.amina.id)).toEqual([]);
+    expect(de.writes).toEqual([]);
+    expect(logLines(h, 'notion_write_refused')).toMatchObject([{ kind: 'notion_append', reason: 'not_exec' }]);
+  });
+});
+
+describe('the target at the press', () => {
+  it('writes nothing when the page left the knowledge index', async () => {
+    const { h, de, index } = await world();
+    await ask(h, 'notion_append', { page: 'page-de', text: 'Body' });
+    const card = lastCard(h);
+    index.load(PAGES.filter((page) => page.id !== 'page-de'));
+
+    await h.press(TG.amina, card, DO_IT);
+
+    expect(de.writes).toEqual([]);
+    expect(h.tg.message(card.chatId, card.messageId).text).toBe(`${card.text}\n\n⚠️ Not written: the page is no longer in the knowledge index for that workspace. Nothing changed.`);
+    expect(await h.actionLog()).toEqual([{ telegramUserId: TG.amina.id, kind: 'notion_append', linearIdentifier: null, outcome: 'failed' }]);
+    expect(logLines(h, 'notion_write')).toMatchObject([{ kind: 'notion_append', pageId: 'page-de', outcome: 'failed', reason: 'page' }]);
+  });
+
+  it('writes nothing when the page is now indexed in another workspace, for the parent of a new page too', async () => {
+    const { h, de, uk, index } = await world();
+    await ask(h, 'notion_create_page', { parent: 'page-de', title: 'Moved' });
+    const card = lastCard(h);
+    index.load(PAGES.map((page) => (page.id === 'page-de' ? { ...page, workspace: 'UK' as const } : page)));
+
+    await h.press(TG.amina, card, DO_IT);
+
+    expect(de.writes).toEqual([]);
+    expect(uk.writes).toEqual([]);
+    expect(h.tg.message(card.chatId, card.messageId).text).toContain('⚠️ Not written: the page is no longer in the knowledge index');
+  });
+});
+
+describe('the complete write on the card', () => {
+  it('shows a title of 200 characters and a value past the old 200 character cut, whole', async () => {
+    const { h } = await world();
+    const title = `T${'x'.repeat(199)}`;
+    await ask(h, 'notion_create_page', { parent: 'page-de', title });
+    expect(lastCard(h).text).toContain(`\n${title}\n`);
+
+    const value = `${'v'.repeat(1500)}END`;
+    await ask(h, 'notion_update_property', { page: 'row-de', property: 'Notes', value });
+    expect(lastCard(h).text).toBe(`Change a Notion page property\n\nPoster\nDE\nNotes: Draft → ${value}`);
+  });
+
+  it('shows a long current value whole as the before side', async () => {
+    const { h, de } = await world();
+    const before = `${'b'.repeat(900)}TAIL`;
+    de.properties.set('row-de', [{ name: 'Notes', type: 'rich_text', current: before, options: [] }]);
+    await ask(h, 'notion_update_property', { page: 'row-de', property: 'Notes', value: 'short' });
+    expect(lastCard(h).text).toBe(`Change a Notion page property\n\nPoster\nDE\nNotes: ${before} → short`);
+  });
+
+  it('refuses at proposal a write whose full card would pass the Telegram limit, and posts nothing', async () => {
+    const { h, de } = await world();
+    // Every ampersand becomes "&amp;" in the card, so the card is far longer than the text.
+    const result = await ask(h, 'notion_create_page', { parent: 'page-de', title: '&'.repeat(200), text: '&'.repeat(3000) });
+
+    expect(result.is_error).toBe(true);
+    expect(errorOf(result)).toBe('That write is too long to show on a card, and a card must show the complete write. Shorten the text and ask again. Nothing was proposed.');
+    expect(h.tg.cardsIn(TG.amina.id)).toEqual([]);
+    expect(de.writes).toEqual([]);
+    expect(logLines(h, 'notion_write_refused')).toMatchObject([{ kind: 'notion_create_page', reason: 'too_long' }]);
+  });
+});
+
+describe('a property that changed since the card', () => {
+  async function pressAfter(change: (de: FakeNotion) => void) {
+    const { h, de } = await world();
+    await ask(h, 'notion_update_property', { page: 'row-de', property: 'Status', value: 'Done' });
+    const card = lastCard(h);
+    change(de);
+    await h.press(TG.amina, card, DO_IT);
+    return { h, de, card };
+  }
+  const expectRejected = ({ h, de, card }: { h: Harness; de: FakeNotion; card: ReturnType<typeof lastCard> }) => {
+    expect(de.writes).toEqual([]);
+    expect(h.tg.message(card.chatId, card.messageId).text).toBe(`${card.text}\n\n⚠️ Not written: the field changed since this card was posted. Ask again.`);
+  };
+
+  it('writes nothing when the current value differs from the one on the card', async () => {
+    expectRejected(await pressAfter((de) => de.properties.set('row-de', [{ name: 'Status', type: 'status', current: 'Todo', options: ['Todo', 'Doing', 'Done'] }])));
+  });
+
+  it('writes nothing when the type changed', async () => {
+    expectRejected(await pressAfter((de) => de.properties.set('row-de', [{ name: 'Status', type: 'select', current: 'Doing', options: ['Todo', 'Doing', 'Done'] }])));
+  });
+
+  it('writes nothing when the option no longer exists', async () => {
+    expectRejected(await pressAfter((de) => de.properties.set('row-de', [{ name: 'Status', type: 'status', current: 'Doing', options: ['Todo', 'Doing'] }])));
+  });
+
+  it('writes nothing when the property is gone', async () => {
+    expectRejected(await pressAfter((de) => de.properties.set('row-de', [])));
+  });
+
+  it('still writes when nothing changed', async () => {
+    const { de } = await pressAfter(() => undefined);
+    expect(de.writes).toEqual([{ kind: 'update', pageId: 'row-de', properties: { Status: { status: { name: 'Done' } } } }]);
+  });
+});
+
+describe('a write that landed in part', () => {
+  const PARTIAL = 'Notion answered HTTP 500';
+
+  it('says a created page is partly written with its link, logs partial and refreshes the index', async () => {
+    const { h, de, index } = await world();
+    de.createdPage = { id: 'created-page', url: 'https://www.notion.so/created-page' };
+    de.partialErrors.set('page-de', new NotionPartialWriteError(PARTIAL, { id: 'created-page', url: 'https://www.notion.so/created-page' }, 500));
+    de.unlisted.set('created-page', notionPage('created-page', '2026-12-02T09:00:00.000Z', 'Big page'));
+    de.texts.set('created-page', 'First batch only');
+    await ask(h, 'notion_create_page', { parent: 'page-de', title: 'Big page', text: 'Body' });
+    const card = lastCard(h);
+
+    await h.press(TG.amina, card, DO_IT);
+
+    const shown = h.tg.message(card.chatId, card.messageId);
+    expect(shown.text).toBe(`${card.text}\n\n⚠️ Partly written to Notion: a later part failed. Check the page before retrying.\nOpen the page`);
+    expect(shown.html).toContain('<a href="https://www.notion.so/created-page">Open the page</a>');
+    expect(logLines(h, 'notion_write')).toMatchObject([{ kind: 'notion_create_page', pageId: 'created-page', outcome: 'partial' }]);
+    expect(index.page('created-page', 'all')).toMatchObject({ title: 'Big page', text: 'First batch only' });
+    expect(await h.actionLog()).toEqual([{ telegramUserId: TG.amina.id, kind: 'notion_create_page', linearIdentifier: null, outcome: 'done' }]);
+  });
+
+  it('links the target of an append that failed after earlier batches, and refreshes it', async () => {
+    const { h, de, index } = await world();
+    de.partialErrors.set('page-de', new NotionPartialWriteError(PARTIAL, null, 500));
+    de.pages = [notionPage('page-de', '2026-12-02T09:00:00.000Z', 'Spring event')];
+    de.texts.set('page-de', 'Half of the text');
+    await ask(h, 'notion_append', { page: 'page-de', text: 'Whole text' });
+    const card = lastCard(h);
+
+    await h.press(TG.amina, card, DO_IT);
+
+    expect(h.tg.message(card.chatId, card.messageId).html).toContain('<a href="https://www.notion.so/page-de">Open the page</a>');
+    expect(h.tg.message(card.chatId, card.messageId).text).toContain('⚠️ Partly written to Notion');
+    expect(logLines(h, 'notion_write')).toMatchObject([{ kind: 'notion_append', pageId: 'page-de', outcome: 'partial' }]);
+    expect(index.page('page-de', 'all')!.text).toBe('Half of the text');
   });
 });

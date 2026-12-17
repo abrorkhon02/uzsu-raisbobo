@@ -1,4 +1,4 @@
-import { NotionError, type NotionBlockInput, type NotionClient, type NotionPageProperty, type NotionPageSummary } from '../../src/notion/types';
+import { NotionError, type NotionBlockInput, type NotionPartialWriteError, type NotionClient, type NotionPageProperty, type NotionPageSummary } from '../../src/notion/types';
 import type { KnowledgePage } from '../../src/store/types';
 
 /** An in-memory Notion: the pages it lists and the text it returns by id. */
@@ -56,6 +56,8 @@ export class FakeNotion implements NotionClient {
   readonly properties = new Map<string, NotionPageProperty[]>();
   /** Ids whose write rejects with this exact error, as a refused page would. */
   readonly writeErrors = new Map<string, Error>();
+  /** Ids whose write lands and then rejects with this error, as a multi-request write cut off by a later failure. */
+  readonly partialErrors = new Map<string, NotionPartialWriteError>();
   /** The id and url the next created page gets. */
   createdPage = { id: 'created-page', url: 'https://www.notion.so/created-page' };
 
@@ -63,6 +65,8 @@ export class FakeNotion implements NotionClient {
     const refused = this.writeErrors.get(parentId);
     if (refused) return Promise.reject(refused);
     this.writes.push({ kind: 'create', parentId, title, blocks });
+    const partial = this.partialErrors.get(parentId);
+    if (partial) return Promise.reject(partial);
     return Promise.resolve({ ...this.createdPage });
   }
 
@@ -70,6 +74,8 @@ export class FakeNotion implements NotionClient {
     const refused = this.writeErrors.get(pageId);
     if (refused) return Promise.reject(refused);
     this.writes.push({ kind: 'append', pageId, blocks });
+    const partial = this.partialErrors.get(pageId);
+    if (partial) return Promise.reject(partial);
     return Promise.resolve();
   }
 

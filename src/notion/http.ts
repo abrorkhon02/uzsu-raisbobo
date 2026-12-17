@@ -1,6 +1,6 @@
 import { realSleep, type Sleep } from '../text';
 import { blocksToText, richTextText } from './blocks';
-import { NotionError, type NotionBlock, type NotionBlockInput, type NotionBlockNode, type NotionClient, type NotionPageProperty, type NotionPageSummary } from './types';
+import { NotionError, NotionPartialWriteError, type NotionBlock, type NotionBlockInput, type NotionBlockNode, type NotionClient, type NotionPageProperty, type NotionPageSummary } from './types';
 import { MAX_BLOCKS_PER_REQUEST, richText } from './write';
 
 export const NOTION_ENDPOINT = 'https://api.notion.com/v1';
@@ -101,14 +101,26 @@ export class HttpNotionClient implements NotionClient {
     const answer = await this.request('/pages', { method: 'POST', body: JSON.stringify(body) });
     const page = parsePage(answer);
     if (!page) throw new NotionError('Notion sent no page', 200);
-    if (blocks.length > MAX_BLOCKS_PER_REQUEST) await this.appendBlocks(page.id, blocks.slice(MAX_BLOCKS_PER_REQUEST));
+    if (blocks.length > MAX_BLOCKS_PER_REQUEST) {
+      try {
+        await this.appendBlocks(page.id, blocks.slice(MAX_BLOCKS_PER_REQUEST));
+      } catch (error) {
+        if (error instanceof NotionError) throw new NotionPartialWriteError(error.message, { id: page.id, url: page.url }, error.status, error.code);
+        throw error;
+      }
+    }
     return { id: page.id, url: page.url };
   }
 
   async appendBlocks(pageId: string, blocks: readonly NotionBlockInput[]): Promise<void> {
     for (let at = 0; at < blocks.length; at += MAX_BLOCKS_PER_REQUEST) {
       const children = blocks.slice(at, at + MAX_BLOCKS_PER_REQUEST);
-      await this.request(`/blocks/${encodeURIComponent(pageId)}/children`, { method: 'PATCH', body: JSON.stringify({ children }) });
+      try {
+        await this.request(`/blocks/${encodeURIComponent(pageId)}/children`, { method: 'PATCH', body: JSON.stringify({ children }) });
+      } catch (error) {
+        if (at > 0 && error instanceof NotionError && !(error instanceof NotionPartialWriteError)) throw new NotionPartialWriteError(error.message, null, error.status, error.code);
+        throw error;
+      }
     }
   }
 

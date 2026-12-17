@@ -16,8 +16,8 @@ import type { People, Person } from '../people';
 import type { ActionService, Placement } from '../services/actions';
 import { fieldProblem, normalizeField, normalizeUsername, REGISTER_FIELDS, type RegisterField } from '../register/fields';
 import type { RegisterPerson, Store } from '../store/types';
-import { truncate } from '../text';
-import { commentBody, factSource, type ActionPayload } from './actions';
+import { TELEGRAM_MAX_TEXT, truncate } from '../text';
+import { cardText, commentBody, factSource, type ActionPayload } from './actions';
 import {
   inputSchemas,
   isToolName,
@@ -133,6 +133,9 @@ export interface ToolRunnerOptions {
   /** Discussion memory; absent, the memory tools answer that memory is unavailable. */
   memory?: ChatMemory;
 }
+
+/** Room a Notion card keeps for the status line and link it gets once it ends. */
+const NOTION_CARD_MARGIN = 300;
 
 /**
  * Runs the model's tool calls for the person asking. Every input is
@@ -537,13 +540,14 @@ export class ToolRunner {
    * value. Nothing is written until the press.
    */
   private async proposeNotion(name: ToolName, input: unknown, context: ExecToolContext): Promise<ToolOutcome> {
-    const askerId = context.asker.telegramId;
     const refuse = (reason: string, message: string): never => {
-      this.options.logger.info({ event: 'notion_write_refused', askerId, kind: name, reason }, 'notion write refused');
+      this.options.logger.info({ event: 'notion_write_refused', kind: name, reason }, 'notion write refused');
       throw new ToolInputError(message);
     };
     const NO_EMAIL = 'Notion pages are public by link, so emails stay out of Notion. Leave the email address out and ask again.';
     try {
+      // The same fresh check the press runs, past the membership cache: access revoked a moment ago gets no card.
+      if (!(await this.options.actions.execNow(context.asker.telegramId, context.placement.chatId))) refuse('not_exec', 'You can no longer edit Notion from this chat. Nothing was proposed.');
       const create = name === 'notion_create_page' ? (input as ToolInput<'notion_create_page'>) : null;
       const append = name === 'notion_append' ? (input as ToolInput<'notion_append'>) : null;
       const update = name === 'notion_update_property' ? (input as ToolInput<'notion_update_property'>) : null;
@@ -558,8 +562,8 @@ export class ToolRunner {
       if (!notion) return refuse('no_workspace', `Notion editing is not set up for the ${page.workspace} workspace. Nothing was proposed.`);
       const target = { workspace: page.workspace, targetId: page.id, targetTitle: page.title, targetUrl: page.url };
       const askerName = context.asker.name;
-      if (create) return await this.post({ kind: 'notion_create_page', askerName, ...target, title: create.title, text: create.text ?? '' }, context);
-      if (append) return await this.post({ kind: 'notion_append', askerName, ...target, text: append.text }, context);
+      if (create) return await this.postNotion({ kind: 'notion_create_page', askerName, ...target, title: create.title, text: create.text ?? '' }, context, refuse);
+      if (append) return await this.postNotion({ kind: 'notion_append', askerName, ...target, text: append.text }, context, refuse);
       if (!update) throw new ToolInputError('not a Notion tool');
       const properties = await notion.getPageProperties(page.id);
       const property = properties.find((candidate) => candidate.name.toLowerCase() === update.property.toLowerCase());
@@ -580,17 +584,28 @@ export class ToolRunner {
           value = option;
         }
       }
+      // The resolved name becomes the request's JSON key and an option name is sent as typed by Notion's schema: both are outbound.
+      if (containsEmail(property.name) || (typeof value === 'string' && containsEmail(value))) refuse('email', NO_EMAIL);
       const after = displayValue(type, value);
       if ((property.current ?? '') === after) return refuse('unchanged', `Nothing would change: "${property.name}" already holds that value.`);
-      return await this.post(
+      return await this.postNotion(
         { kind: 'notion_update_property', askerName, ...target, property: property.name, propertyType: type, value, before: property.current, after },
         context,
+        refuse,
       );
     } catch (error) {
       if (!(error instanceof NotionError)) throw error;
-      this.options.logger.info({ event: 'notion_write_refused', askerId, kind: name, reason: 'notion_error', status: error.status ?? null }, 'notion write refused');
+      this.options.logger.info({ event: 'notion_write_refused', kind: name, reason: 'notion_error', status: error.status ?? null }, 'notion write refused');
       return fail(`Notion could not be read${error.status === undefined ? '' : ` (HTTP ${error.status})`}, so nothing was proposed. Tell the person to try again later.`);
     }
+  }
+
+  /** Posts a Notion card only when it shows the complete write within Telegram's limit, leaving room for the status line it gets. */
+  private async postNotion(payload: ActionPayload, context: ExecToolContext, refuse: (reason: string, message: string) => never): Promise<ToolOutcome> {
+    if (cardText(payload, 'pending').length > TELEGRAM_MAX_TEXT - NOTION_CARD_MARGIN) {
+      refuse('too_long', 'That write is too long to show on a card, and a card must show the complete write. Shorten the text and ask again. Nothing was proposed.');
+    }
+    return this.post(payload, context);
   }
 
   private async propose(name: ToolName, input: unknown, context: ExecToolContext): Promise<ToolOutcome> {

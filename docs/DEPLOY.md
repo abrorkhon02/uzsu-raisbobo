@@ -58,7 +58,7 @@ There is one integration per Notion workspace, UzSU Germany and UzSU UK. An
 integration belongs to the workspace it is created in, so the UK integration
 is created in UzSU UK's Notion workspace, not in the Germany one. In each
 workspace create an internal integration at `https://www.notion.so/my-integrations`
-with read content only and no access to comments or users. In Notion open that
+with the Read content, Update content and Insert content capabilities and no access to comments or users. To enable them on an existing integration, open it at `https://www.notion.so/my-integrations`, go to Capabilities (Configuration), tick Read content, Update content and Insert content, and save; do this in each workspace (UzSU Germany and UzSU UK) for its own integration. Without Update and Insert content the editing cards fail with a Notion refusal and the bot's reads keep working. In Notion open that
 country's UzSU page, use the page menu under "Connections" and add the
 integration: it then reads that page and every page below it, and nothing else.
 Copy the Germany integration token into `NOTION_TOKEN_DE` and the UK one into
@@ -66,8 +66,8 @@ Copy the Germany integration token into `NOTION_TOKEN_DE` and the UK one into
 workspace only. The legacy `NOTION_TOKEN` still works and means Germany;
 setting it together with `NOTION_TOKEN_DE` stops the start.
 
-Go-live: the UK connection is created in UzSU UK's own Notion workspace by someone who can add integrations there, and the UK pages are shared with it as described above; a connection created in the Germany workspace cannot see them. Run the smoke check after setting `NOTION_TOKEN_UK`: it reports the page count and the Notion workspace name of each token separately, and fails the UK line when both tokens read the same workspace. The bot only reads (search and block
-contents); it never writes to Notion. To rotate the token, replace the value,
+Go-live: the UK connection is created in UzSU UK's own Notion workspace by someone who can add integrations there, and the UK pages are shared with it as described above; a connection created in the Germany workspace cannot see them. Run the smoke check after setting `NOTION_TOKEN_UK`: it reports the page count and the Notion workspace name of each token separately, and fails the UK line when both tokens read the same workspace. The bot reads (search and block
+contents) and, only after an exec confirms a card, creates pages, appends text and changes properties of indexed pages with the token of that page's workspace. To rotate the token, replace the value,
 `pm2 restart uzsu-raisbobo` and run the smoke check.
 
 Rollback: once UK rows exist in `knowledge_pages`, a rollback to a build older

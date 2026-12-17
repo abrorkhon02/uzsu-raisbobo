@@ -85,3 +85,20 @@ export class NotionError extends Error {
     super(message);
   }
 }
+
+/**
+ * A multi-request write that failed after an earlier request had landed:
+ * `page` is the page created before the failure (a new page's later body
+ * batches), null when the write was appending to an existing page. The
+ * target now holds part of the text.
+ */
+export class NotionPartialWriteError extends NotionError {
+  constructor(
+    message: string,
+    readonly page: { id: string; url: string } | null,
+    status?: number,
+    code?: string,
+  ) {
+    super(message, status, code);
+  }
+}

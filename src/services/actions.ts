@@ -9,6 +9,7 @@ import type { LinearClient } from '../linear/types';
 import type { KnowledgeIndex } from '../knowledge/index';
 import { logError, type Logger } from '../logger';
 import type { KnowledgeSource } from '../notion/sync';
+import { NotionPartialWriteError, type NotionClient } from '../notion/types';
 import { containsEmail, propertyBody, textToBlocks } from '../notion/write';
 import { MEMORY_MS, type ChatMemory } from '../memory/chatMemory';
 import { storeFactSink, type FactSink } from '../memory/factSink';
@@ -23,8 +24,17 @@ import {
   type CardState,
   type CreatedIssue,
   type ExecutionResult,
+  type CardNote,
   type PersonNote,
+  type NotionNote,
 } from '../tools/actions';
+
+/** A Notion card the press refuses before writing: the page or the field is no longer what the card showed. */
+class NotionRejection extends Error {
+  constructor(readonly note: Exclude<NotionNote, 'partial'>) {
+    super(`notion card rejected: ${note}`);
+  }
+}
 
 /** A pending action can be confirmed for this long. */
 export const PENDING_TTL_MS = 10 * 60 * 1000;
@@ -105,7 +115,7 @@ export interface ActionServiceOptions {
   /** The Notion client of each workspace; a Notion card runs only with the client of its workspace. */
   notionSources?: readonly KnowledgeSource[];
   /** The search index a written Notion page is reloaded into; the stored row is refreshed either way. */
-  knowledge?: Pick<KnowledgeIndex, 'load'>;
+  knowledge?: Pick<KnowledgeIndex, 'load' | 'page'>;
 }
 
 /**
@@ -125,6 +135,11 @@ export class ActionService {
   constructor(private readonly options: ActionServiceOptions) {
     this.newId = options.newId ?? randomUUID;
     this.saveFact = options.saveFact ?? storeFactSink(options.store);
+  }
+
+  /** Whether the person is an exec in the chat right now, asked of Telegram past the membership cache. */
+  async execNow(telegramUserId: number, chatId: number): Promise<boolean> {
+    return (await this.options.access.execIn(telegramUserId, chatId, { fresh: true })) !== null;
   }
 
   /**
@@ -281,6 +296,7 @@ export class ActionService {
     }
     let outcome: 'done' | 'failed' = 'done';
     let created: CreatedIssue | undefined;
+    let note: CardNote | undefined;
     let identifier = payloadIdentifier(payload);
     this.dispatched.add(row.id);
     try {
@@ -293,16 +309,21 @@ export class ActionService {
               : await executeAction(linear, payload);
         identifier = result.identifier;
         if (result.url !== undefined && result.identifier !== null) created = { url: result.url, identifier: result.identifier };
+        if (result.partial) {
+          note = 'partial';
+          created = { url: result.partial.url, identifier: result.partial.id };
+        }
       } catch (error) {
         outcome = 'failed';
-        logError(logger, error, 'action_failed');
+        if (error instanceof NotionRejection) note = error.note;
+        else logError(logger, error, 'action_failed');
       }
       try {
         await store.finishPending(row.id, outcome, clock());
       } catch (error) {
         logError(logger, error, 'pending_finish_failed');
       } finally {
-        await this.editCard(row, payload, outcome, created);
+        await this.editCard(row, payload, outcome, created, note);
       }
       await this.quietly('payload_clear_failed', () => store.clearPayload(row.id));
     } finally {
@@ -339,10 +360,17 @@ export class ActionService {
   }
 
   /**
-   * Writes a confirmed Notion card with the token of its workspace. Emails
-   * are refused again here, whatever the card held. The page is re-read into
-   * the index afterwards; a failed refresh is logged and never fails the
-   * write. The log carries the kind, the page id and the outcome, never text.
+   * Writes a confirmed Notion card with the token of its workspace. Before
+   * anything is sent the target must still be in the knowledge index with
+   * the card's workspace, no email may be in any outbound string (whatever
+   * the card held), and a property change must find the field as the card
+   * showed it: same type, the option still there, the same current value.
+   * Otherwise nothing is written and the card says why. A write that lands
+   * in part (a later request of a multi-request write failed) ends the card
+   * as partly written with the page link. The page is re-read into the index
+   * afterwards, also after a partial write; a failed refresh is logged and
+   * never fails the write. The log carries the kind, the page id and the
+   * outcome, never text.
    */
   private async writeNotion(
     row: PendingAction,
@@ -350,26 +378,56 @@ export class ActionService {
   ): Promise<ExecutionResult> {
     const { logger } = this.options;
     let pageId = payload.targetId;
+    let partial: { id: string; url: string } | null = null;
     try {
       const notion = this.options.notionSources?.find((source) => source.workspace === payload.workspace)?.notion;
       if (!notion) throw new Error('no Notion client for the workspace of this card');
-      const written = payload.kind === 'notion_update_property' ? String(payload.value) : payload.text;
-      if (containsEmail(written) || (payload.kind === 'notion_create_page' && containsEmail(payload.title))) throw new Error('emails stay out of Notion');
-      if (payload.kind === 'notion_create_page') {
-        const created = await notion.createPage(payload.targetId, payload.title, textToBlocks(payload.text));
-        pageId = created.id;
-      } else if (payload.kind === 'notion_append') {
-        await notion.appendBlocks(payload.targetId, textToBlocks(payload.text));
-      } else {
-        await notion.updateProperties(payload.targetId, propertyBody(payload.property, payload.propertyType, payload.value));
+      const known = this.options.knowledge?.page(payload.targetId, 'all');
+      if (!known || known.workspace !== payload.workspace) throw new NotionRejection('page');
+      const outbound =
+        payload.kind === 'notion_create_page'
+          ? [payload.title, payload.text]
+          : payload.kind === 'notion_append'
+            ? [payload.text]
+            : [payload.property, String(payload.value)];
+      if (outbound.some((text) => containsEmail(text))) throw new Error('emails stay out of Notion');
+      try {
+        if (payload.kind === 'notion_create_page') {
+          const created = await notion.createPage(payload.targetId, payload.title, textToBlocks(payload.text));
+          pageId = created.id;
+        } else if (payload.kind === 'notion_append') {
+          await notion.appendBlocks(payload.targetId, textToBlocks(payload.text));
+        } else {
+          await this.requireFieldUnchanged(notion, payload);
+          await notion.updateProperties(payload.targetId, propertyBody(payload.property, payload.propertyType, payload.value));
+        }
+      } catch (error) {
+        if (!(error instanceof NotionPartialWriteError)) throw error;
+        pageId = error.page?.id ?? payload.targetId;
+        partial = { id: pageId, url: error.page?.url ?? payload.targetUrl };
       }
     } catch (error) {
-      logger.info({ event: 'notion_write', askerId: row.telegramUserId, kind: payload.kind, pageId, outcome: 'failed' }, 'notion write failed');
+      logger.info(
+        { event: 'notion_write', kind: payload.kind, pageId, outcome: 'failed', ...(error instanceof NotionRejection ? { reason: error.note } : {}) },
+        'notion write failed',
+      );
       throw error;
     }
-    logger.info({ event: 'notion_write', askerId: row.telegramUserId, kind: payload.kind, pageId, outcome: 'done' }, 'notion write done');
+    const outcome = partial === null ? 'done' : 'partial';
+    logger.info({ event: 'notion_write', kind: payload.kind, pageId, outcome }, `notion write ${outcome}`);
     await this.refreshNotionPage(payload.workspace, pageId);
-    return { identifier: null };
+    return partial === null ? { identifier: null } : { identifier: null, partial };
+  }
+
+  /** Reads the property again and rejects the card when its type, its option or its current value is not what the card showed. */
+  private async requireFieldUnchanged(
+    notion: NotionClient,
+    payload: Extract<ActionPayload, { kind: 'notion_update_property' }>,
+  ): Promise<void> {
+    const current = (await notion.getPageProperties(payload.targetId)).find((property) => property.name === payload.property);
+    if (!current || current.type !== payload.propertyType) throw new NotionRejection('field');
+    if ((payload.propertyType === 'select' || payload.propertyType === 'status') && !current.options.includes(String(payload.value))) throw new NotionRejection('field');
+    if (current.current !== payload.before) throw new NotionRejection('field');
   }
 
   /** Re-reads a written page into the stored knowledge pages and the index, so answers see the change. */
@@ -622,7 +680,7 @@ export class ActionService {
     }
   }
 
-  private async editCard(row: PendingAction, payload: ActionPayload, state: CardState, created?: CreatedIssue, note?: PersonNote): Promise<void> {
+  private async editCard(row: PendingAction, payload: ActionPayload, state: CardState, created?: CreatedIssue, note?: CardNote): Promise<void> {
     if (row.cardMessageId === null) return;
     try {
       const today = berlinDate(this.options.clock());

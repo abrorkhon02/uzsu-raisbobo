@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { HttpNotionClient, MAX_BLOCK_DEPTH, NOTION_VERSION } from '../../src/notion/http';
-import { NotionError } from '../../src/notion/types';
+import { NotionError, NotionPartialWriteError } from '../../src/notion/types';
 
 const TOKEN = 'ntn_not_a_real_notion_token_000000';
 
@@ -307,6 +307,45 @@ describe('HttpNotionClient writes', () => {
     expect((JSON.parse(sent[0]!.body!) as { children: unknown }).children).toEqual(blocks.slice(0, 100));
     expect(JSON.parse(sent[1]!.body!)).toEqual({ children: blocks.slice(100, 200) });
     expect(JSON.parse(sent[2]!.body!)).toEqual({ children: blocks.slice(200, 250) });
+  });
+
+  it('reports a created page as partly written when a later batch fails, carrying the page', async () => {
+    const blocks = Array.from({ length: 250 }, (_, i) => para(i));
+    const { notion } = client([json(page('new-page', 'Big')), json({ results: [] }), json({ object: 'error', code: 'rate_limited' }, 500)]);
+
+    const error = (await notion.createPage('parent-1', 'Big', blocks).catch((e: unknown) => e)) as NotionPartialWriteError;
+
+    expect(error).toBeInstanceOf(NotionPartialWriteError);
+    expect(error.page).toEqual({ id: 'new-page', url: 'https://www.notion.so/new-page' });
+    expect(error.status).toBe(500);
+  });
+
+  it('reports a failure of the first body batch of a created page as partly written too', async () => {
+    const blocks = Array.from({ length: 150 }, (_, i) => para(i));
+    const { notion } = client([json(page('new-page', 'Big')), json({ object: 'error' }, 500)]);
+
+    const error = (await notion.createPage('parent-1', 'Big', blocks).catch((e: unknown) => e)) as NotionPartialWriteError;
+
+    expect(error).toBeInstanceOf(NotionPartialWriteError);
+    expect(error.page?.id).toBe('new-page');
+  });
+
+  it('fails a create whose own request fails as a plain NotionError, and an append whose first batch fails the same', async () => {
+    const created = (await client([json({ object: 'error' }, 500)]).notion.createPage('parent-1', 'T', [para(1)]).catch((e: unknown) => e)) as Error;
+    expect(created).toBeInstanceOf(NotionError);
+    expect(created).not.toBeInstanceOf(NotionPartialWriteError);
+    const appended = (await client([json({ object: 'error' }, 500)]).notion.appendBlocks('page-1', [para(1)]).catch((e: unknown) => e)) as Error;
+    expect(appended).not.toBeInstanceOf(NotionPartialWriteError);
+  });
+
+  it('reports an append as partly written when a batch after the first fails, with no new page', async () => {
+    const blocks = Array.from({ length: 201 }, (_, i) => para(i));
+    const { notion } = client([json({ results: [] }), json({ object: 'error' }, 500)]);
+
+    const error = (await notion.appendBlocks('page-1', blocks).catch((e: unknown) => e)) as NotionPartialWriteError;
+
+    expect(error).toBeInstanceOf(NotionPartialWriteError);
+    expect(error.page).toBeNull();
   });
 
   it('sends one request for exactly 100 blocks and none after the page for 100', async () => {

@@ -287,7 +287,7 @@ function cardParts(payload: ActionPayload, today?: string): CardParts {
     case 'notion_create_page':
       return {
         header: 'Create a Notion page',
-        issue: escapeHtml(shown(payload.title, MAX_TITLE_ON_CARD)),
+        issue: escapeHtml(singleLine(payload.title)),
         detail: `In ${notionLine(payload)} · ${payload.workspace}`,
         block: payload.text === '' ? null : quote(payload.text),
       };
@@ -297,7 +297,7 @@ function cardParts(payload: ActionPayload, today?: string): CardParts {
       return {
         header: 'Change a Notion page property',
         issue: notionLine(payload),
-        detail: `${escapeHtml(payload.workspace)}\n${escapeHtml(`${shown(payload.property, 100)}: ${payload.before === null ? '(empty)' : shown(payload.before, 200)} → ${shown(payload.after, 200)}`)}`,
+        detail: `${escapeHtml(payload.workspace)}\n${escapeHtml(`${singleLine(payload.property)}: ${payload.before === null ? '(empty)' : payload.before} → ${payload.after}`)}`,
         block: null,
       };
     case 'create_issue': {
@@ -330,7 +330,7 @@ export interface CreatedIssue {
  * a link to its page. `today` is the current date in the bot's time zone; a
  * due date in another year shows its year.
  */
-export function cardText(payload: ActionPayload, state: CardState, created?: CreatedIssue, today?: string, note?: PersonNote): string {
+export function cardText(payload: ActionPayload, state: CardState, created?: CreatedIssue, today?: string, note?: CardNote): string {
   const { header, body, status } = cardSections(payload, state, created, today, note);
   return [header, body, ...(status === null ? [] : [status])].join('\n\n');
 }
@@ -340,12 +340,12 @@ export function cardText(payload: ActionPayload, state: CardState, created?: Cre
  * before the body, and a quote keeps its `> ` prefix, so the person's own text
  * can never read as the card's status.
  */
-export function cardPlain(payload: ActionPayload, state: CardState, created?: CreatedIssue, today?: string, note?: PersonNote): string {
+export function cardPlain(payload: ActionPayload, state: CardState, created?: CreatedIssue, today?: string, note?: CardNote): string {
   const { header, body, status } = cardSections(payload, state, created, today, note);
   return [header, ...(status === null ? [] : [status]), body].map(htmlToPlain).join('\n\n');
 }
 
-function cardSections(payload: ActionPayload, state: CardState, created: CreatedIssue | undefined, today: string | undefined, note?: PersonNote): { header: string; body: string; status: string | null } {
+function cardSections(payload: ActionPayload, state: CardState, created: CreatedIssue | undefined, today: string | undefined, note?: CardNote): { header: string; body: string; status: string | null } {
   const parts = cardParts(payload, today);
   const issue = payload.kind === 'create_issue' && created ? issueLine({ identifier: created.identifier, title: payload.title, url: created.url }) : parts.issue;
   const status =
@@ -354,9 +354,9 @@ function cardSections(payload: ActionPayload, state: CardState, created: Created
       : payload.kind === 'forget_message'
         ? forgetCardStatus(state)
         : payload.kind === 'update_person'
-          ? personCardStatus(state, note)
+          ? personCardStatus(state, isNotionNote(note) ? undefined : note)
           : payload.kind === 'notion_create_page' || payload.kind === 'notion_append' || payload.kind === 'notion_update_property'
-            ? notionCardStatus(state)
+            ? notionCardStatus(state, isNotionNote(note) ? note : undefined, created)
             : state === 'done' && payload.kind === 'create_issue'
           ? cardStatus.created
           : cardStatus[state];
@@ -376,6 +376,13 @@ function saveCardStatus(visibility: 'exec' | 'members' | undefined, state: CardS
 /** Why a register card ended without a change, when it is known. */
 export type PersonNote = keyof typeof personStatus.rejected;
 
+/** What a Notion card adds to its outcome: written in part, or refused at the press and why. */
+export type NotionNote = 'partial' | keyof typeof notionStatus.rejected;
+export type CardNote = PersonNote | NotionNote;
+
+const NOTION_NOTES: readonly string[] = ['partial', ...Object.keys(notionStatus.rejected)];
+const isNotionNote = (note: CardNote | undefined): note is NotionNote => note !== undefined && NOTION_NOTES.includes(note);
+
 /** A register card says what was written, or in plain words why nothing was. */
 function personCardStatus(state: CardState, note: PersonNote | undefined): string | null {
   if (state === 'done') return personStatus.done;
@@ -385,7 +392,12 @@ function personCardStatus(state: CardState, note: PersonNote | undefined): strin
 }
 
 /** A Notion card names Notion in its outcome, and never points at Linear. */
-function notionCardStatus(state: CardState): string | null {
+function notionCardStatus(state: CardState, note: NotionNote | undefined, created: CreatedIssue | undefined): string | null {
+  if (state === 'done' && note === 'partial') {
+    const url = created === undefined ? null : safeUrl(created.url);
+    return url === null ? notionStatus.partial : `${notionStatus.partial}\n<a href="${escapeHtml(url)}">Open the page</a>`;
+  }
+  if (state === 'failed' && note !== undefined && note !== 'partial') return notionStatus.rejected[note];
   if (state === 'done' || state === 'failed' || state === 'interrupted') return notionStatus[state];
   return cardStatus[state];
 }
@@ -401,6 +413,8 @@ export interface ExecutionResult {
   identifier: string | null;
   /** Link to a created issue. */
   url?: string;
+  /** A Notion write that landed in part: the page to check (the created page, or the target of an append). */
+  partial?: { id: string; url: string };
 }
 
 /** Runs the change in Linear with the ids resolved at validation time. */

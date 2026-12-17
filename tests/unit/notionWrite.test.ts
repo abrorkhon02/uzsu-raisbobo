@@ -96,6 +96,55 @@ describe('containsEmail', () => {
     expect(containsEmail('a.b+c@sub.example.co.uk')).toBe(true);
   });
 
+  it.each([
+    ['percent-encoded at', 'person%40example.org'],
+    ['lowercase percent hex', 'person%40example%2eorg'],
+    ['decimal entity at', 'person&#64;example.org'],
+    ['hex entity at', 'person&#x40;example.org'],
+    ['entity without semicolon', 'person&#64example.org'],
+    ['named entity at', 'person&commat;example.org'],
+    ['named entity dot', 'person@example&period;org'],
+    ['entity dot as number', 'person@example&#46;org'],
+    ['double encoded', 'person&amp;#64;example.org'],
+    ['double percent', 'person%2540example.org'],
+    ['fullwidth at', 'person\uFF20example.org'],
+    ['fullwidth dot', 'person@example\uFF0Eorg'],
+    ['ideographic full stop', 'person@example\u3002org'],
+    ['small commercial at', 'person\uFE6Bexample.org'],
+    ['zero-width space before the at', 'person\u200B@example.org'],
+    ['zero-width joiner inside the domain', 'person@exam\u200Dple.org'],
+    ['soft hyphen inside the local part', 'per\u00ADson@example.org'],
+    ['entity-encoded zero-width space', 'person&#8203;@example.org'],
+    ['bracket at and dot words', 'person (at) example (dot) org'],
+    ['square bracket at', 'person [at] example.org'],
+    ['plain at with a dotted domain', 'person at example.org'],
+    ['at and dot words', 'person at example dot org'],
+    ['uppercase obfuscation', 'PERSON [AT] EXAMPLE [DOT] ORG'],
+    ['inside a sentence', 'Reach out via person%40example.org tomorrow.'],
+  ])('finds an address hidden as %s', (_label, text) => {
+    expect(containsEmail(text)).toBe(true);
+  });
+
+  it('survives a malformed percent sequence and still finds the address next to it', () => {
+    expect(containsEmail('100% sure %E0%A4%A bad')).toBe(false);
+    expect(containsEmail('%E0%A4%A person%40example.org')).toBe(true);
+  });
+
+  it.each([
+    '@channel',
+    'ping @channel about the venue',
+    'meet at the venue',
+    'We arrive at the hall. Then we eat.',
+    'at 10.30 sharp',
+    'Cost is 100%25 covered',
+    'Tom &amp; Jerry at 5',
+    'see (at) the door',
+    'look [at] this',
+    'user@localhost',
+  ])('does not flag %j', (text) => {
+    expect(containsEmail(text)).toBe(false);
+  });
+
   it('does not flag text without an address', () => {
     expect(containsEmail('meet @malika at 5')).toBe(false);
     expect(containsEmail('user@localhost')).toBe(false);
