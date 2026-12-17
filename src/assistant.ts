@@ -41,7 +41,8 @@ const HOUR_MS = 60 * 60 * 1000;
 const MAX_TOKENS = { default: 4096, strong: 8192 } as const;
 
 /** What goes back to the asker: a fixed line (plain text) or the model's answer with the pages it drew on. */
-export type Reply = { kind: 'fixed'; text: string } | { kind: 'model'; text: string; sources: AnswerSource[] };
+/** `record: false` keeps a fixed line out of chat memory. */
+export type Reply = { kind: 'fixed'; text: string; record?: false } | { kind: 'model'; text: string; sources: AnswerSource[] };
 
 export interface ModelChoice {
   model: string;
@@ -216,6 +217,18 @@ export class Assistant {
     });
   }
 
+  /** Whether this member has used today's cap, so a file need not be downloaded; counts nothing. A store failure says no, and the counted take decides. */
+  async memberCapReached(userId: number): Promise<boolean> {
+    const { members, store, logger } = this.options;
+    if (!members) return false;
+    try {
+      return (await store.memberRequestsUsed(userId, berlinDate(this.options.clock()))) >= members.dailyRequests;
+    } catch (error) {
+      logError(logger, error, 'member_cap_peek_failed');
+      return false;
+    }
+  }
+
   /**
    * The text to send back to a member, or null for nothing at all. The daily
    * cap is taken before any model call: within it the member gets one short
@@ -305,7 +318,7 @@ export class Assistant {
         messages,
         output_config: { effort: turn.choice.effort },
       };
-      const reservation = await this.spend.reserve(turn.pool, maxRequestCostMicroUsd(request));
+      const reservation = await this.spend.reserve(turn.pool, maxRequestCostMicroUsd(request, turn.file === undefined ? [] : [turn.file]));
       // A pool held only by other calls in flight may fit again in a moment;
       // only a spent pool gets the month's budget line.
       if (reservation === 'held') return finish(this.fixed('budgetHeld'), false);
@@ -323,7 +336,7 @@ export class Assistant {
         } catch (error) {
           logError(logger, error, 'model_call_failed');
           // A 400 on a request that carries a file is the model refusing the file itself (corrupt, protected, too many pages).
-          if (turn.file !== undefined && error instanceof Anthropic.BadRequestError) return finish(this.fixed('fileRejected'), false);
+          if (turn.file !== undefined && error instanceof Anthropic.BadRequestError) return { kind: 'fixed', text: this.fixed('fileRejected'), record: false };
           return finish(this.fixed(isBusyError(error) ? 'busy' : 'failed'), false);
         }
         if (!(await this.recordUsage(reservation.at, turn.pool, turn.userId, turn.choice.model, response.usage))) return finish(this.fixed('failed'), false);
@@ -404,7 +417,7 @@ export class Assistant {
       const outcome =
         call.name === 'ask_chat_history' && offered
           ? await this.askHistory(call.input, turn, historyCalls)
-          : await this.options.tools.run(call.name, call.input, turn.context);
+          : await this.options.tools.run(call.name, call.input, turn.file === undefined ? turn.context : { ...turn.context, fileTurn: true });
       if (!outcome.isError) sources.note(call.name, outcome.content, call.input);
       // A tool name is model output; only names of real tools reach the log.
       const tool = isToolName(call.name) ? call.name : 'unknown_tool';

@@ -67,6 +67,9 @@ export const lines = {
   pdfTooBig: [
     '📄 That PDF is over 10 MB. Send a smaller one.',
   ],
+  pdfPagesUnknown: [
+    '📄 I could not count the pages of that PDF, so I cannot read it. Send a plainer one.',
+  ],
   fileUnsupported: [
     'I read photos, images (JPEG, PNG, GIF, WebP) and PDFs. That file is none of these.',
   ],

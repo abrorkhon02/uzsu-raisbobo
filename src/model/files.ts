@@ -16,7 +16,10 @@ export const MAX_PDF_PAGES = { exec: 20, member: 5 } as const;
 export const FILE_QUESTION = 'What is this?';
 
 /** A file ready for the model: base64 bytes and what they are. */
-export type AttachedFile = { kind: 'image'; mediaType: ImageType; data: string } | { kind: 'pdf'; data: string };
+export type AttachedFile =
+  | { kind: 'image'; mediaType: ImageType; data: string }
+  /** `pages` is 0 when the count could not be trusted. */
+  | { kind: 'pdf'; data: string; pages: number };
 
 export function isImageType(mime: string | undefined): mime is ImageType {
   return mime !== undefined && (IMAGE_TYPES as readonly string[]).includes(mime);
@@ -30,12 +33,21 @@ export function fileBlock(file: AttachedFile): Anthropic.ImageBlockParam | Anthr
 }
 
 /**
- * Pages of a PDF, counted as the /Type /Page objects in its bytes. 0 when
- * none are found, as in a PDF that keeps its page objects in compressed
- * streams: the count is unknown then, not zero.
+ * Pages of a PDF, 0 when the count cannot be trusted. A PDF with compressed
+ * object streams (/ObjStm) hides page objects, so no count is trusted there.
+ * Otherwise the largest /Count of a /Type /Pages object, else the number of
+ * /Type /Page objects.
  */
 export function countPdfPages(bytes: Uint8Array): number {
   const text = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('latin1');
+  if (/\/ObjStm/.test(text)) return 0;
+  let counted = 0;
+  for (const object of text.split(/\bendobj\b/)) {
+    if (!/\/Type\s*\/Pages(?![A-Za-z])/.test(object)) continue;
+    const count = /\/Count\s+(\d+)/.exec(object);
+    if (count !== null) counted = Math.max(counted, Number(count[1]));
+  }
+  if (counted > 0) return counted;
   return text.match(/\/Type\s*\/Page(?![A-Za-z])/g)?.length ?? 0;
 }
 
@@ -54,10 +66,9 @@ export const PDF_API_PAGES = 100;
 /**
  * Input tokens a file can cost, as a bound for the spend guard. The base64
  * text is not counted as tokens: an image costs by its pixels and a PDF by
- * its pages, with the page count unknown (0) priced as the API maximum.
+ * its pages, with an unknown page count (0) priced as the API maximum.
  */
-export function fileTokenBound(block: { type: 'image' | 'document'; data: string }): number {
-  if (block.type === 'image') return IMAGE_TOKEN_BOUND;
-  const pages = countPdfPages(Buffer.from(block.data, 'base64'));
-  return Math.min(pages > 0 ? pages : PDF_API_PAGES, PDF_API_PAGES) * PDF_PAGE_TOKEN_BOUND;
+export function fileTokenBound(file: AttachedFile): number {
+  if (file.kind === 'image') return IMAGE_TOKEN_BOUND;
+  return Math.min(file.pages > 0 ? file.pages : PDF_API_PAGES, PDF_API_PAGES) * PDF_PAGE_TOKEN_BOUND;
 }

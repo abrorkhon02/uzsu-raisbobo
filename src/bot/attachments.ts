@@ -15,13 +15,17 @@ import { logError, type Logger } from '../logger';
 import type { Pick as PickLine } from '../text';
 
 /** The parts of a message that can carry a file. */
-type FileBearer = Partial<Pick<Message, 'photo' | 'document'>>;
+type FileBearer = Partial<Pick<Message, 'photo' | 'document' | 'animation'>>;
 
 /** A file a message carries, before it is downloaded. `size` is Telegram's own figure, when it gives one. */
-export type Candidate =
+export type Candidate = (
   | { kind: 'image'; fileId: string; size: number | undefined; mediaType: ImageType }
   | { kind: 'pdf'; fileId: string; size: number | undefined }
-  | { kind: 'unsupported' };
+  | { kind: 'unsupported' }
+) & {
+  /** The file is in the message this one replies to, not in the message itself. */
+  replied?: true;
+};
 
 /**
  * The file of a message: the largest photo size within the image limit (the
@@ -29,6 +33,8 @@ export type Candidate =
  * document, or an unsupported document. Null for a message with no file.
  */
 export function candidateOf(message: FileBearer): Candidate | null {
+  // Telegram sends an animation with a document field too; it is not a file for the model.
+  if (message.animation !== undefined) return null;
   const photo = message.photo;
   if (photo !== undefined && photo.length > 0) {
     const bySize = [...photo].sort((a, b) => a.width * a.height - b.width * b.height);
@@ -45,19 +51,20 @@ export function candidateOf(message: FileBearer): Candidate | null {
 
 /** Whether a message carries a photo or a document, so its caption is the question. */
 export function carriesFile(message: FileBearer): boolean {
+  if (message.animation !== undefined) return false;
   return (message.photo !== undefined && message.photo.length > 0) || message.document !== undefined;
 }
 
 /**
  * The file to answer with: the one in the message itself, else the one in the
- * message it replies to. Only the message's own unsupported document counts as
- * unsupported; one in the replied-to message is left alone.
+ * message it replies to, marked `replied`. Only the message's own unsupported
+ * document counts as unsupported; one in the replied-to message is left alone.
  */
 export function requestCandidate(message: Message): Candidate | null {
   const own = candidateOf(message);
   if (own !== null) return own;
   const replied = message.reply_to_message === undefined ? null : candidateOf(message.reply_to_message);
-  return replied?.kind === 'unsupported' ? null : replied;
+  return replied === null || replied.kind === 'unsupported' ? null : { ...replied, replied: true };
 }
 
 /**
@@ -81,18 +88,51 @@ function markerOf(message: Message): string | undefined {
   return undefined;
 }
 
-/** Downloads a file Telegram holds, by the path getFile gave. */
-export type FileFetcher = (filePath: string) => Promise<Uint8Array>;
+/** Downloads a file Telegram holds, by the path getFile gave; refuses to read more than `maxBytes`. */
+export type FileFetcher = (filePath: string, maxBytes: number) => Promise<Uint8Array>;
+
+/** A download that is larger than the limit of its kind. */
+export class DownloadTooLarge extends Error {
+  constructor() {
+    super('file download over the size limit');
+  }
+}
 
 /** How long a download may take. */
 const DOWNLOAD_TIMEOUT_MS = 30_000;
 
-/** The download of a bot's files from the Telegram file server; nothing outside it is ever requested. */
+/**
+ * The download of a bot's files from the Telegram file server; nothing outside
+ * it is ever requested (a redirect is an error). The body is read as a stream
+ * and cancelled the moment it passes the limit.
+ */
 export function telegramFetcher(token: string): FileFetcher {
-  return async (filePath) => {
-    const response = await fetch(`https://api.telegram.org/file/bot${token}/${filePath}`, { signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS) });
+  return async (filePath, maxBytes) => {
+    const response = await fetch(`https://api.telegram.org/file/bot${token}/${filePath}`, {
+      signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS),
+      redirect: 'error',
+    });
     if (!response.ok) throw new Error(`file download failed with status ${response.status}`);
-    return new Uint8Array(await response.arrayBuffer());
+    const declared = Number(response.headers.get('content-length'));
+    if (Number.isFinite(declared) && declared > maxBytes) {
+      await response.body?.cancel();
+      throw new DownloadTooLarge();
+    }
+    if (response.body === null) throw new Error('file download has no body');
+    const reader = response.body.getReader() as { read(): Promise<{ done: boolean; value?: Uint8Array }>; cancel(): Promise<void> };
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done || value === undefined) break;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel();
+        throw new DownloadTooLarge();
+      }
+      chunks.push(value);
+    }
+    return new Uint8Array(Buffer.concat(chunks));
   };
 }
 
@@ -125,8 +165,9 @@ export async function prepareFile(candidate: Candidate, tier: 'exec' | 'member',
     const info = await deps.api.getFile(candidate.fileId);
     if (info.file_size !== undefined && info.file_size > limit) return tooBig(info.file_size);
     if (info.file_path === undefined) throw new Error('getFile returned no path');
-    bytes = await deps.fetchFile(info.file_path);
+    bytes = await deps.fetchFile(info.file_path, limit);
   } catch (error) {
+    if (error instanceof DownloadTooLarge) return tooBig(limit + 1);
     logError(logger, error, 'file_download_failed');
     return { line: line('fileFailed', pick) };
   }
@@ -140,10 +181,14 @@ export async function prepareFile(candidate: Candidate, tier: 'exec' | 'member',
   if (!looksLikePdf(bytes)) return { line: line('fileUnsupported', pick) };
   const pages = countPdfPages(bytes);
   const maxPages = MAX_PDF_PAGES[tier];
+  if (pages === 0 && tier === 'member') {
+    logger.info({ event: 'file_refused', kind: 'pdf', reason: 'pages_unknown', bytes: bytes.byteLength }, 'file refused');
+    return { line: line('pdfPagesUnknown', pick) };
+  }
   if (pages > maxPages) {
     logger.info({ event: 'file_refused', kind: 'pdf', reason: 'pages', bytes: bytes.byteLength, pages }, 'file refused');
     return { line: pdfTooLongLine(maxPages) };
   }
   logger.info({ event: 'file_read', kind: 'pdf', bytes: bytes.byteLength, pages }, 'file read');
-  return { file: { kind: 'pdf', data: Buffer.from(bytes).toString('base64') } };
+  return { file: { kind: 'pdf', data: Buffer.from(bytes).toString('base64'), pages } };
 }

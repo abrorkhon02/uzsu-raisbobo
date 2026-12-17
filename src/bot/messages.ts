@@ -296,11 +296,10 @@ function htmlSender(turn: Turn, allowed: () => Promise<boolean>): (html: string)
 
 /** Sends a model answer as formatted HTML with its details folded, or a fixed line as plain text; null sends nothing. */
 function replySender(turn: Turn, allowed: () => Promise<boolean>, tier: 'exec' | 'member'): (reply: Reply | null) => Promise<void> {
-  const send = sender(turn, allowed);
   const { ctx, placement, options } = turn;
   return async (reply) => {
     if (reply === null) return;
-    if (reply.kind === 'fixed') return send(reply.text);
+    if (reply.kind === 'fixed') return sender(turn, allowed, reply.record !== false)(reply.text);
     await deliverAnswer(
       {
         api: ctx.api,
@@ -365,6 +364,7 @@ async function handle(turn: Turn, person: Person): Promise<void> {
   if (typed.length === 0 && turn.candidate === null) return sender(turn, allowed, !deep)(line('emptyMention', options.pick));
   const file = await readFile(turn, 'exec', allowed);
   if (file === null) return;
+  if (typed.length === 0 && file === undefined) return sender(turn, allowed, !deep)(line('emptyMention', options.pick));
   const question = typed.length === 0 ? FILE_QUESTION : typed;
 
   const answer = await options.assistant.answer({
@@ -393,8 +393,11 @@ async function handleMember(turn: Turn, askerId: number): Promise<void> {
   const deep = command === 'deep';
   const typed = deep ? rest : text;
   if (typed.length === 0 && turn.candidate === null) return sender(turn, allowed, !deep)(line('emptyMention', options.pick));
-  const file = await readFile(turn, 'member', allowed);
+  // A member at today's cap gets the cap behaviour without a download: the file is neither fetched nor sent.
+  const capped = turn.candidate !== null && (await options.assistant.memberCapReached(askerId));
+  const file = capped ? undefined : await readFile(turn, 'member', allowed);
   if (file === null) return;
+  if (typed.length === 0 && file === undefined && !capped) return sender(turn, allowed, !deep)(line('emptyMention', options.pick));
   const question = typed.length === 0 ? FILE_QUESTION : typed;
 
   const answer = await options.assistant.answerMember({
@@ -408,15 +411,19 @@ async function handleMember(turn: Turn, askerId: number): Promise<void> {
 }
 
 /**
- * The file of a turn ready for the model; undefined when there is none. A
- * file that cannot be used gets one fixed line and null here: no model call
- * and, for a member, no count against the daily cap. The line is not stored.
+ * The file of a turn ready for the model; undefined when there is none. The
+ * message's own file that cannot be used gets one fixed line and null here: no
+ * model call and, for a member, no count against the daily cap. A replied-to
+ * file that cannot be used is dropped and the turn goes on as text, so a
+ * request such as "forget this" still works. The line is not stored.
  */
 async function readFile(turn: Turn, tier: 'exec' | 'member', allowed: () => Promise<boolean>): Promise<AttachedFile | null | undefined> {
-  if (turn.candidate === null) return undefined;
+  const { candidate } = turn;
+  if (candidate === null) return undefined;
   const { options, ctx } = turn;
-  const prepared = await prepareFile(turn.candidate, tier, { api: ctx.api, fetchFile: options.fetchFile, logger: options.logger, pick: options.pick });
+  const prepared = await prepareFile(candidate, tier, { api: ctx.api, fetchFile: options.fetchFile, logger: options.logger, pick: options.pick });
   if ('file' in prepared) return prepared.file;
+  if (candidate.replied === true) return undefined;
   await sender(turn, allowed, false)(prepared.line);
   return null;
 }

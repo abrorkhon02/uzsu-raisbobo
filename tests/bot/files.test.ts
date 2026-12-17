@@ -1,8 +1,9 @@
 import { afterAll, describe, expect, it } from 'vitest';
-import type Anthropic from '@anthropic-ai/sdk';
+import Anthropic from '@anthropic-ai/sdk';
+import { FILE_TURN_REFUSAL } from '../../src/tools/runner';
 import type { AccessRegister } from '../../src/accessRegister';
 import { FILE_QUESTION } from '../../src/model/files';
-import { text } from '../helpers/fakeModel';
+import { text, tool } from '../helpers/fakeModel';
 import { createHarness, GROUP_ID, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
 import { documentMessage, groupChat, groupText, photoMessage, privateChat, privateText, BOT_MENTION } from '../helpers/telegram';
 import type { MemoryStore } from '../helpers/memoryStore';
@@ -177,9 +178,7 @@ describe('photos and PDFs', () => {
     expect(h.model.requests).toHaveLength(0);
     expect(h.tg.lastTextTo(TG.amina.id)).toBe('⚠️ I could not get that file from Telegram. Send it again.');
     h.tg.failDownloads = false;
-    const rejected = Object.assign(new Error('bad'), {});
-    Object.setPrototypeOf(rejected, (await import('@anthropic-ai/sdk')).default.BadRequestError.prototype);
-    h.model.script(rejected);
+    h.model.script(new Anthropic.BadRequestError(400, { type: 'error' }, 'bad request', new Headers()));
     await h.send(photoMessage(TG.amina, privateChat(TG.amina), [{ id: 'f1', size: JPEG.length, width: 100 }], 'look'));
     expect(h.tg.lastTextTo(TG.amina.id)).toBe('⚠️ I could not read that file. Try another one.');
   });
@@ -198,5 +197,138 @@ describe('photos and PDFs', () => {
     expect(logs).not.toContain('secret-plan');
     expect(logs).not.toContain('confidential caption');
     expect(logs).toContain('file_read');
+  });
+
+  it('refuses a PDF whose pages cannot be counted for a member, without a model call or a cap slot, and admits it for an exec', async () => {
+    const h = await harness();
+    const hidden = Buffer.from('%PDF-1.5\n<< /Type /ObjStm /N 4 >>\n%%EOF', 'latin1');
+    h.tg.addFile('hidden', hidden);
+    h.model.repeat(text('read'));
+    const send = (who: typeof TG.amina) => h.send(documentMessage(who, privateChat(who), { id: 'hidden', name: 'z.pdf', mime: 'application/pdf', size: hidden.length }, 'read'));
+    await send(TG.member);
+    await send(TG.member);
+    await send(TG.member);
+    await send(TG.member);
+    expect(h.model.requests).toHaveLength(0);
+    expect(h.tg.textsTo(TG.member.id)).toEqual(Array(4).fill('📄 I could not count the pages of that PDF, so I cannot read it. Send a plainer one.'));
+    await h.send(privateText(TG.member, 'a'));
+    await h.send(privateText(TG.member, 'b'));
+    await h.send(privateText(TG.member, 'c'));
+    expect(h.model.requests).toHaveLength(3);
+    await send(TG.amina);
+    expect(h.model.requests).toHaveLength(4);
+    expect(fileBlocks(h, 3)).toHaveLength(1);
+  });
+
+  it('uses the /Count of the page tree for the page cap', async () => {
+    const h = await harness();
+    const tree = Buffer.from('%PDF-1.4\n1 0 obj\n<< /Type /Pages /Count 30 >>\nendobj\n2 0 obj\n<< /Type /Page >>\nendobj\n%%EOF', 'latin1');
+    h.tg.addFile('tree', tree);
+    await h.send(documentMessage(TG.amina, privateChat(TG.amina), { id: 'tree', name: 't.pdf', mime: 'application/pdf', size: tree.length }, 'read'));
+    expect(h.model.requests).toHaveLength(0);
+    expect(h.tg.lastTextTo(TG.amina.id)).toBe('📄 That PDF has more than 20 pages. I read up to 20.');
+  });
+
+  it('downloads nothing for a member who already used the daily cap', async () => {
+    const h = await harness();
+    h.tg.addFile('late', JPEG);
+    h.model.repeat(text('answer'));
+    for (const word of ['a', 'b', 'c']) await h.send(privateText(TG.member, word));
+    expect(h.model.requests).toHaveLength(3);
+    await h.send(photoMessage(TG.member, privateChat(TG.member), [{ id: 'late', size: JPEG.length, width: 100 }], 'look'));
+    expect(h.tg.callsOf('getFile')).toEqual([]);
+    expect(h.tg.downloads).toEqual([]);
+    expect(h.model.requests).toHaveLength(3);
+    expect(h.tg.textsTo(TG.member.id).slice(3)).toHaveLength(1);
+    await h.send(photoMessage(TG.member, privateChat(TG.member), [{ id: 'late', size: JPEG.length, width: 100 }], 'again'));
+    expect(h.tg.callsOf('getFile')).toEqual([]);
+    expect(h.tg.textsTo(TG.member.id).slice(3)).toHaveLength(1);
+  });
+
+  it('drops a replied-to file that fails a check and answers the text, but still refuses the message own file', async () => {
+    const h = await harness();
+    h.model.script(text('Forgotten.'));
+    await h.send(
+      groupText(TG.amina, GROUP_ID, `${BOT_MENTION} forget this`, {
+        reply_to_message: { message_id: 1, date: 0, chat: groupChat(GROUP_ID), from: TG.bek, photo: [{ file_id: 'huge', file_unique_id: 'huge', file_size: 6 * MB, width: 4000, height: 4000 }] },
+      }),
+    );
+    expect(h.model.requests).toHaveLength(1);
+    expect(fileBlocks(h)).toHaveLength(0);
+    expect(lastText(h)).toBe('forget this');
+    expect(h.tg.downloads).toEqual([]);
+    await h.send(photoMessage(TG.amina, privateChat(TG.amina), [{ id: 'huge', size: 6 * MB, width: 4000 }], 'forget this'));
+    expect(h.model.requests).toHaveLength(1);
+    expect(h.tg.lastTextTo(TG.amina.id)).toBe('🖼 That image is over 5 MB. Send a smaller one.');
+  });
+
+  it('treats an animation as no file at all', async () => {
+    const h = await harness();
+    const update = documentMessage(TG.amina, privateChat(TG.amina), { id: 'gif1', name: 'a.mp4', mime: 'video/mp4', size: 100 }, 'funny');
+    (update.message as unknown as Record<string, unknown>).animation = { file_id: 'gif1', file_unique_id: 'gif1', width: 1, height: 1, duration: 1 };
+    await h.send(update);
+    expect(h.model.requests).toHaveLength(0);
+    expect(h.tg.textsTo(TG.amina.id)).toEqual([]);
+    const group = documentMessage(TG.amina, groupChat(GROUP_ID), { id: 'gif2', name: 'a.mp4', mime: 'video/mp4', size: 100 }, `${BOT_MENTION} funny`);
+    (group.message as unknown as Record<string, unknown>).animation = { file_id: 'gif2', file_unique_id: 'gif2', width: 1, height: 1, duration: 1 };
+    await h.send(group);
+    expect(h.model.requests).toHaveLength(0);
+    expect(h.tg.messagesTo(GROUP_ID)).toHaveLength(0);
+  });
+
+  it('does not keep the file-rejected line in chat memory', async () => {
+    const h = await harness();
+    h.tg.addFile('f2', JPEG);
+    h.model.script(new Anthropic.BadRequestError(400, { type: 'error' }, 'bad request', new Headers()));
+    await h.send(photoMessage(TG.amina, privateChat(TG.amina), [{ id: 'f2', size: JPEG.length, width: 100 }], 'look'));
+    expect(h.tg.lastTextTo(TG.amina.id)).toBe('⚠️ I could not read that file. Try another one.');
+    if (usingPrisma()) return;
+    const rows = [...(h.rawStore as MemoryStore).chatMessages.values()];
+    expect(rows.map((r) => r.text).join('\n')).not.toContain('could not read that file');
+  });
+});
+
+describe('tools in a turn that carries a file', () => {
+  const DUE = '2026-11-08T18:00:00+01:00';
+  const refusal = (h: Harness) => h.model.toolResults(h.model.requests.length - 1)[0]!;
+
+  it('refuses set_reminder and forget_message at dispatch, and allows them in a text turn', async () => {
+    const h = await harness();
+    h.tg.addFile('r1', JPEG);
+    h.model.script(tool('set_reminder', { text: 'Pay rent', due: DUE, target: 'me' }), text('Set.'), tool('forget_message', {}), text('Forgot.'));
+    await h.send(photoMessage(TG.amina, privateChat(TG.amina), [{ id: 'r1', size: JPEG.length, width: 100 }], 'remind me to pay rent'));
+    expect(refusal(h)).toMatchObject({ is_error: true, content: JSON.stringify({ error: FILE_TURN_REFUSAL }) });
+    expect(await h.rawStore.listActiveChatReminders({ chatId: TG.amina.id })).toHaveLength(0);
+    await h.send(photoMessage(TG.amina, privateChat(TG.amina), [{ id: 'r1', size: JPEG.length, width: 100 }], 'forget that'));
+    expect(refusal(h)).toMatchObject({ is_error: true, content: JSON.stringify({ error: FILE_TURN_REFUSAL }) });
+
+    h.model.script(tool('set_reminder', { text: 'Pay rent', due: DUE, target: 'me' }), text('Set.'), tool('forget_message', {}), text('Forgot.'));
+    await h.send(privateText(TG.amina, 'remind me to pay rent'));
+    expect(JSON.parse(refusal(h).content as string)).toMatchObject({ status: 'set' });
+    expect(await h.rawStore.listActiveChatReminders({ chatId: TG.amina.id })).toHaveLength(1);
+    await h.send(privateText(TG.amina, 'forget that'));
+    expect(JSON.stringify(refusal(h).content)).not.toContain('cannot request a change');
+  });
+
+  it('refuses cancel_reminder in a file turn, and also when the file is the replied-to one', async () => {
+    const h = await harness();
+    h.tg.addFile('r2', JPEG);
+    h.model.script(tool('cancel_reminder', { reminder: 'rent' }), text('x'));
+    await h.send(
+      groupText(TG.amina, GROUP_ID, `${BOT_MENTION} cancel it`, {
+        reply_to_message: { message_id: 1, date: 0, chat: groupChat(GROUP_ID), from: TG.bek, photo: [{ file_id: 'r2', file_unique_id: 'r2', file_size: JPEG.length, width: 100, height: 100 }] },
+      }),
+    );
+    expect(refusal(h)).toMatchObject({ is_error: true, content: JSON.stringify({ error: FILE_TURN_REFUSAL }) });
+  });
+
+  it('still posts the card of a card tool, which the asker must press', async () => {
+    const h = await harness();
+    h.tg.addFile('r3', JPEG);
+    h.model.script(tool('create_poll', { question: 'Lunch?', options: ['Pizza', 'Sushi'] }), text('Card posted.'));
+    await h.send(photoMessage(TG.amina, groupChat(GROUP_ID), [{ id: 'r3', size: JPEG.length, width: 100 }], `${BOT_MENTION} poll lunch`));
+    expect(JSON.parse(refusal(h).content as string)).toEqual({ status: 'awaiting_confirmation' });
+    expect(h.tg.cardsIn(GROUP_ID)).toHaveLength(1);
+    expect(h.tg.callsOf('sendPoll')).toEqual([]);
   });
 });
