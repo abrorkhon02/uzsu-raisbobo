@@ -32,7 +32,7 @@ export const patchNoteKey = (id: string): string => `patch-note:${id}`;
  */
 export async function announcePatchNotes(options: AnnounceOptions): Promise<void> {
   const { store, logger, recipient } = options;
-  const notes = options.notes ?? PATCH_NOTES;
+  const notes = (options.notes ?? PATCH_NOTES).filter((note) => note.backfilled !== true);
   if (recipient === null || notes.length === 0) return;
   try {
     const statuses = await Promise.all(notes.map((note) => store.jobRunStatus(patchNoteKey(note.id))));

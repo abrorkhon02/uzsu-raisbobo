@@ -13,7 +13,7 @@ import type { Mailbox } from '../mail/config';
 import type { MailClient } from '../mail/types';
 import { MEMORY_DAYS, MEMORY_MS, type ChatMemory, type RecalledMessage } from '../memory/chatMemory';
 import type { MemoryAsker } from '../memory/memoryAccess';
-import { latestNotes } from '../patchNotes';
+import { latestNotes, noteByVersion } from '../patchNotes';
 import type { People, Person } from '../people';
 import type { ActionService, Placement } from '../services/actions';
 import { fieldProblem, normalizeField, normalizeUsername, REGISTER_FIELDS, type RegisterField } from '../register/fields';
@@ -890,8 +890,13 @@ export class ToolRunner {
     return this.post({ kind: name === 'pin_message' ? 'pin_message' : 'unpin_message', askerName, ...where, messageId: target, pollQuestion }, context);
   }
 
-  /** The newest release notes of Rais, newest first; the same for execs and members, and allowed in file turns. */
+  /** The newest release notes of Rais, or one exact version; the same for execs and members, and allowed in file turns. */
   private whatsNew(input: ToolInput<'whats_new'>): ToolOutcome {
+    if (input.version !== undefined && input.version !== '') {
+      const note = noteByVersion(input.version);
+      if (note === undefined) throw new ToolInputError(`No release note has version ${JSON.stringify(input.version)}. Call whats_new without version for the latest notes.`);
+      return ok({ notes: [note] });
+    }
     return ok({ notes: latestNotes(input.count ?? DEFAULT_WHATS_NEW_COUNT) });
   }
 

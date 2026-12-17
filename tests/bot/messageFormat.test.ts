@@ -212,7 +212,7 @@ describe('start, help and the fixed lines', () => {
         '/deep: think harder, slower',
         '/brief: the morning brief now',
         '/tasks: your open tasks',
-        '/whatsnew: what is new in Rais',
+        '/whatsnew: what is new in Rais (also all, or a version such as 0.1)',
         '/help: this message',
       ].join('\n'),
     );
@@ -274,7 +274,11 @@ describe('the private command menus', () => {
     const written = await syncPrivateMenus(h.app.bot.api, createLogger('silent'), { exec: [TG.amina.id, TG.bek.id], brief: [TG.amina.id], reminders: true });
 
     expect(written).toBe(true);
-    expect(h.tg.commands.all_private_chats).toEqual([{ command: 'start', description: 'Meet RaisBobo' }]);
+    expect(h.tg.commands.all_private_chats).toEqual([
+      { command: 'start', description: 'Meet RaisBobo' },
+      { command: 'whatsnew', description: 'What is new in Rais' },
+    ]);
+    expect(h.tg.commands.all_group_chats).toEqual([{ command: 'whatsnew', description: 'What is new in Rais' }]);
     expect(h.tg.commands[`chat:${TG.amina.id}`]!.map((c) => c.command)).toEqual(['start', 'deep', 'brief', 'tasks', 'whatsnew', 'help']);
     expect(h.tg.commands[`chat:${TG.bek.id}`]!.map((c) => c.command)).toEqual(['start', 'deep', 'tasks', 'whatsnew', 'help']);
     expect(h.tg.commands[`chat:${TG.amina.id}`]).toEqual([
@@ -286,7 +290,7 @@ describe('the private command menus', () => {
       { command: 'help', description: 'What I can do' },
     ]);
     expect(await syncPrivateMenus(h.app.bot.api, createLogger('silent'), { exec: [TG.amina.id, TG.bek.id], brief: [TG.amina.id], reminders: true })).toBe(false);
-    expect(memberMenu).toHaveLength(1);
+    expect(memberMenu).toHaveLength(2);
     expect(execMenu(false, true)).toHaveLength(5);
   });
 
@@ -299,6 +303,6 @@ describe('the private command menus', () => {
     h.tg.failNext('setMyCommands', 400, 'Bad Request: chat not found');
     await syncPrivateMenus(h.app.bot.api, h.logger, { exec: [TG.amina.id, TG.bek.id], brief: [], reminders: true });
     expect(h.logs.join('')).toContain('command_menu_failed');
-    expect(Object.keys(h.tg.commands).sort()).toEqual([`chat:${TG.amina.id}`, `chat:${TG.bek.id}`].sort());
+    expect(Object.keys(h.tg.commands).sort()).toEqual(['all_group_chats', `chat:${TG.amina.id}`, `chat:${TG.bek.id}`].sort());
   });
 });

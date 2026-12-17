@@ -1,16 +1,72 @@
-/** One release note: what the owner can do after an update, in plain words. */
+/** One release note: what people can do after an update, in plain words. */
 export interface PatchNote {
   /** `YYYY-MM-DD-n`, unique, listed oldest first. */
   id: string;
+  /** `MAJOR.MINOR`, increasing with every release, e.g. `0.1`. */
+  version: string;
+  /** `YYYY-MM-DD`, the day the release shipped. */
+  date: string;
   title: string;
   /** One short sentence each, starting with what Rais can now do. */
   items: string[];
+  /** Written after the release shipped: shown by /whatsnew, never announced. */
+  backfilled?: true;
 }
 
 /** Every patch note, oldest first. A user-visible change adds a note at the end. */
 export const PATCH_NOTES: readonly PatchNote[] = [
   {
+    id: '2026-12-09-1',
+    version: '0.1',
+    date: '2026-12-09',
+    backfilled: true,
+    title: 'The member chat door',
+    items: [
+      'Rais now minds the UzSU Germany member chat door: he welcomes new members, takes their Done button, sends the 48 hour reminder and tidies up his messages.',
+    ],
+  },
+  {
+    id: '2026-12-15-1',
+    version: '0.2',
+    date: '2026-12-15',
+    backfilled: true,
+    title: 'Wider answers, one Notion index and a clearer brief',
+    items: [
+      'Rais reads the UzSU Germany and UzSU UK Notion workspaces as one index, and names the country on each page.',
+      'The morning brief gives one line per service, split by country.',
+      'Members can ask Rais about life in Germany and the UK, student life, events and Linear, and get a short answer with a joke for anything unrelated.',
+      'Off-topic replies from Rais are funnier, and he says honestly when he has no idea.',
+      'Short answers show whole, and Linear issue numbers in answers become links. Rais also leads with the general answer when the UzSU pages do not cover a question.',
+      'Rais can see what you replied to, puts several changes from one message on one confirmation card, and records card outcomes in the chat history.',
+      'Long answers show a summary with the full text in an expandable quote, and Rais can introduce himself with a guide to what he can do.',
+      'Members get 100 questions a day, the member budget gets its own line in the monthly report, and Rais introduces himself when added to a group.',
+      'The collapsed details of an answer are titled Detailed answer.',
+    ],
+  },
+  {
+    id: '2026-12-16-1',
+    version: '0.3',
+    date: '2026-12-16',
+    backfilled: true,
+    title: 'Chat memory, people and priorities',
+    items: [
+      'Rais remembers chats: he can recall what was said, forget a message on request and save a decision for good, keeps a 7 day window and purges old memories after 90 days.',
+      'The model joke is four lines long, and the last line stays hidden as a spoiler.',
+      'The bot calls itself Rais and keeps other bots out of its jokes.',
+      'A pasted Notion link opens live for leadership, and Notion syncs every two hours.',
+      'Rais sees the whole chat when he answers, and related memories are recalled for every message.',
+      'Answers stay in one message unless the details run past 350 characters.',
+      'Chat memory uses the registered names of people and can find their messages by person.',
+      'An opinion answer states its verdict once.',
+      'Rais introduces himself as the elder of UzSU, and his guide to what he can do is grouped into titled sections.',
+      'Rais keeps a register of UzSU people: leadership can look people up by name, team, role or country, and add or change entries on a card they confirm.',
+      'Rais knows which person the current message came from, and issue cards can set priority.',
+    ],
+  },
+  {
     id: '2026-12-17-1',
+    version: '0.4',
+    date: '2026-12-17',
     title: 'Voice, live status and safer history',
     items: [
       'Send Rais a voice message, or reply to one with a mention, and he answers what was said. Voice messages up to 5 minutes.',
@@ -24,6 +80,8 @@ export const PATCH_NOTES: readonly PatchNote[] = [
   },
   {
     id: '2026-12-17-2',
+    version: '0.5',
+    date: '2026-12-17',
     title: 'Notion links and a calmer status',
     items: [
       'Notion page links on app.notion.com stay clickable again.',
@@ -34,6 +92,36 @@ export const PATCH_NOTES: readonly PatchNote[] = [
   },
   {
     id: '2026-12-17-3',
+    version: '0.6',
+    date: '2026-12-17',
+    title: 'Reminders, polls, Notion editing and release notes',
+    items: [
+      'Rais keeps chat memory for 180 days and gives each answer the last 100 messages word for word plus a summary of the 100 before.',
+      'Leadership can create, append to and change text on indexed Notion pages, each change on a confirmation card.',
+      'Leadership can post polls, close them, see results and pin messages, all behind confirmation cards.',
+      'Rais sets reminders: in a chat for leadership on a confirmation card, and private reminders for everyone.',
+      'The summary of Rais\'s guide names every section it lists, and private reminders no longer tell people to press Start.',
+      'Rais tells the owner what is new after each update, and answers /whatsnew with the latest notes.',
+      'When Rais changes a Linear task, he leaves a comment on the issue with the old and new value.',
+      'Rais can read his own release notes, so he can answer what changed.',
+    ],
+  },
+  {
+    id: '2026-12-17-4',
+    version: '0.7',
+    date: '2026-12-17',
+    title: 'Release notes for everyone',
+    items: [
+      'Anyone can read what is new in Rais: /whatsnew works in private chats and in every group, with no special access needed.',
+      'Every update now has a version and a date: /whatsnew shows the latest three, /whatsnew all lists every version, and /whatsnew 0.7 opens one version.',
+      'Rais reads the same versioned release notes when asked what changed, and cites the version and date exactly.',
+      'The /whatsnew command appears in the menu for private chats and groups, and in the help text.',
+    ],
+  },
+  {
+    id: '2026-12-17-5',
+    version: '0.8',
+    date: '2026-12-17',
     title: 'Pings',
     items: [
       'Ask Rais to ping who has not voted yet: he tags everyone in the chat who has not answered the poll.',
@@ -41,6 +129,21 @@ export const PATCH_NOTES: readonly PatchNote[] = [
     ],
   },
 ];
+
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'] as const;
+
+/** A note date as people read it, e.g. `8 Dec 2026`. */
+export function formatNoteDate(date: string): string {
+  const [year, month, day] = date.split('-');
+  const name = MONTHS[Number(month) - 1];
+  if (year === undefined || day === undefined || name === undefined) return date;
+  return `${Number(day)} ${name} ${year}`;
+}
+
+/** The note with this exact version, or undefined. */
+export function noteByVersion(version: string, notes: readonly PatchNote[] = PATCH_NOTES): PatchNote | undefined {
+  return notes.find((note) => note.version === version);
+}
 
 /** The newest `count` notes, newest first. */
 export function latestNotes(count: number, notes: readonly PatchNote[] = PATCH_NOTES): PatchNote[] {

@@ -277,6 +277,7 @@ export const inputSchemas = {
       .min(MIN_WHATS_NEW_COUNT, `count must be at least ${MIN_WHATS_NEW_COUNT}`)
       .max(MAX_WHATS_NEW_COUNT, `count must be at most ${MAX_WHATS_NEW_COUNT}`)
       .optional(),
+    version: z.string({ error: 'version must be a string' }).trim().max(20, 'version must be at most 20 characters').optional(),
   }),
   mention_people: z.object({
     names: z.array(z.string({ error: 'names must be strings' }).trim().min(1).max(100), { error: 'names must be a list' }).min(1).max(20),
@@ -757,7 +758,7 @@ export const POLL_TOOLS: Anthropic.Tool[] = [
 export const WHATS_NEW_TOOLS: Anthropic.Tool[] = [
   {
     name: 'whats_new',
-    description: `The latest release notes of Rais: what he can do after each update, newest first. Call this when asked what is new, what changed, his updates or release notes. Each note has an id, a title and a list of items.`,
+    description: `The release notes of Rais: what people can do after each update, newest first. Call this when asked what is new, what changed, his updates or release notes. Each note has an id, a version, a date, a title and a list of items. Pass version to read one release instead of the latest ones; cite the version and date exactly as given.`,
     input_schema: {
       type: 'object',
       properties: {
@@ -765,7 +766,11 @@ export const WHATS_NEW_TOOLS: Anthropic.Tool[] = [
           type: 'integer',
           minimum: MIN_WHATS_NEW_COUNT,
           maximum: MAX_WHATS_NEW_COUNT,
-          description: `How many notes to return, ${MIN_WHATS_NEW_COUNT} to ${MAX_WHATS_NEW_COUNT}. Default ${DEFAULT_WHATS_NEW_COUNT}.`,
+          description: `How many notes to return, ${MIN_WHATS_NEW_COUNT} to ${MAX_WHATS_NEW_COUNT}. Default ${DEFAULT_WHATS_NEW_COUNT}. Ignored when version is given.`,
+        },
+        version: {
+          type: 'string',
+          description: 'One exact version such as 0.1, or one already seen in an earlier call. Omit for the latest notes.',
         },
       },
     },

@@ -5,7 +5,7 @@ export type Menu = readonly { command: string; description: string }[];
 
 export async function syncMenu(
   api: Pick<Api, 'getMyCommands' | 'setMyCommands'>,
-  scope: { type: 'all_private_chats' } | { type: 'chat'; chat_id: number },
+  scope: { type: 'all_private_chats' } | { type: 'all_group_chats' } | { type: 'chat'; chat_id: number },
   wanted: Menu,
 ): Promise<boolean> {
   const current = await api.getMyCommands({ scope });

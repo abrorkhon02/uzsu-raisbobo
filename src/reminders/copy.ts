@@ -20,6 +20,7 @@ export const groupCommands = [
   { command: 'resume', description: 'Switch your reminders back on' },
   { command: 'tasks', description: 'Your open Linear tasks' },
   { command: 'board', description: 'Refresh the board of this topic' },
+  { command: 'whatsnew', description: 'What is new in Rais' },
   { command: 'help', description: 'What the commands do' },
 ];
 
@@ -30,6 +31,7 @@ export const groupHelp = [
   '/resume: end your pause early',
   '/tasks: your open tasks',
   '/board: refresh the board of this topic',
+  '/whatsnew: what is new in Rais (also all, or a version such as 0.1)',
   '/help: this message',
 ].join('\n');
 

@@ -625,7 +625,7 @@ describe('groups and channels', () => {
 describe('command menu', () => {
   it('is written once for the group and not rewritten when current', async () => {
     expect(await h.app.syncCommands()).toBe(true);
-    expect(h.tg.commands[`chat:${GROUP.chatId}`]!.map((c) => c.command)).toEqual(['pause', 'resume', 'tasks', 'board', 'help']);
+    expect(h.tg.commands[`chat:${GROUP.chatId}`]!.map((c) => c.command)).toEqual(['pause', 'resume', 'tasks', 'board', 'whatsnew', 'help']);
     expect(await h.app.syncCommands()).toBe(false);
     expect(h.tg.callsOf('setMyCommands')).toHaveLength(1);
   });
