@@ -9,19 +9,58 @@ export const OFFICER_TEAMS_TTL_MS = 10 * 60 * 1000;
 export const OFFICER_DAILY_CHANGES = 20;
 
 /** The card kinds an officer may propose and run: the Linear changes, never an archive, poll, Notion or register card. */
-export const OFFICER_CHANGE_KINDS: readonly PendingKind[] = ['set_due_date', 'set_state', 'assign', 'update_issue', 'add_comment', 'create_issue'];
+export const OFFICER_CHANGE_KINDS: readonly PendingKind[] = ['set_due_date', 'set_state', 'assign', 'update_issue', 'update_issues', 'add_comment', 'create_issue'];
+
+/** Officer Linear successes whose audit row failed to write, counted in this process per store, user and Berlin day. */
+const unloggedSuccesses = new WeakMap<Store, Map<string, number>>();
+
+function unloggedKey(clock: Clock, telegramUserId: number): string {
+  return `${telegramUserId}:${berlinDate(clock())}`;
+}
+
+/** Counts one officer Linear write that succeeded although its audit row could not be stored. */
+export function recordUnloggedOfficerSuccess(store: Store, clock: Clock, telegramUserId: number): void {
+  let byKey = unloggedSuccesses.get(store);
+  if (byKey === undefined) {
+    byKey = new Map();
+    unloggedSuccesses.set(store, byKey);
+  }
+  const key = unloggedKey(clock, telegramUserId);
+  byKey.set(key, (byKey.get(key) ?? 0) + 1);
+}
+
+/** Officer Linear writes of today whose audit row could not be stored, so the cap still counts them. */
+export function unloggedOfficerSuccesses(store: Store, clock: Clock, telegramUserId: number): number {
+  return unloggedSuccesses.get(store)?.get(unloggedKey(clock, telegramUserId)) ?? 0;
+}
+
+/** Options for counting an officer's Linear changes today against the daily cap. */
+export interface OfficerChangesOptions {
+  /** The pending action being checked, its own running row left out. */
+  excludeId?: string;
+  /** Whether other running rows count. Defaults to true; the check inside the officer lock sets false. */
+  countRunning?: boolean;
+}
 
 /**
  * The officer's Linear changes counted against the daily cap: done today
- * (Berlin day) plus still running, except the action `excludeId`.
+ * (Berlin day), including unlogged in-process successes, plus still running
+ * rows unless `countRunning` is false, except the action `excludeId`.
  */
-export function officerChangesToday(store: Store, clock: Clock, telegramUserId: number, excludeId?: string): Promise<number> {
-  return store.countChanges({
+export async function officerChangesToday(
+  store: Store,
+  clock: Clock,
+  telegramUserId: number,
+  options: OfficerChangesOptions = {},
+): Promise<number> {
+  const logged = await store.countChanges({
     telegramUserId,
     since: berlinDayStart(berlinDate(clock())),
     kinds: OFFICER_CHANGE_KINDS,
-    ...(excludeId === undefined ? {} : { excludeId }),
+    ...(options.excludeId === undefined ? {} : { excludeId: options.excludeId }),
+    ...(options.countRunning === undefined ? {} : { countRunning: options.countRunning }),
   });
+  return logged + unloggedOfficerSuccesses(store, clock, telegramUserId);
 }
 
 /** An officer as Linear knows them: the register name, the Linear user and the teams they are a member of. */

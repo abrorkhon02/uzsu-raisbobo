@@ -180,13 +180,16 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     return Promise.resolve();
   }
 
-  countChanges(query: { telegramUserId: number; since: Date; kinds: readonly PendingKind[]; excludeId?: string }): Promise<number> {
+  countChanges(query: { telegramUserId: number; since: Date; kinds: readonly PendingKind[]; excludeId?: string; countRunning?: boolean }): Promise<number> {
     const done = this.actionLog.filter(
       (e) => e.telegramUserId === query.telegramUserId && query.kinds.includes(e.kind) && e.outcome === 'done' && e.at >= query.since,
     ).length;
-    const running = [...this.pending.values()].filter(
-      (p) => p.telegramUserId === query.telegramUserId && query.kinds.includes(p.kind) && p.state === 'running' && p.id !== query.excludeId,
-    ).length;
+    const running =
+      query.countRunning === false
+        ? 0
+        : [...this.pending.values()].filter(
+            (p) => p.telegramUserId === query.telegramUserId && query.kinds.includes(p.kind) && p.state === 'running' && p.id !== query.excludeId,
+          ).length;
     return Promise.resolve(done + running);
   }
 

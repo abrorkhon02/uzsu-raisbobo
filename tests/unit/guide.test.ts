@@ -21,6 +21,7 @@ const EXEC_ABILITIES = [
   "- Change an issue's state: _\"Mark OPS-12 as done.\"_",
   '- Assign an issue, or unassign it: _"Give OPS-12 to Malika."_',
   '- Several changes on one card: _"Move OPS-12 to Friday and assign it to Malika."_',
+  '- Changes to several issues on one card: _"Mark OPS-12 done and move OPS-13 to Friday."_',
   '- Comment on an issue: _"Comment on OPS-12 that the poster is approved."_',
   '- Create an issue: _"Create an issue in InfoCom: spring event poster, due 20 March."_',
   '- Search the UzSU Notion pages: _"Who handles sponsorship in UK?"_',
@@ -67,7 +68,7 @@ const abilityLines = (text: string): string[] => text.split('\n').filter((line) 
 describe('the RaisBobo guide', () => {
   it('lists every tool of the exec tier, in order, with its literal line', () => {
     expect(offeredToolNames('exec', FULL)).toEqual([
-      'list_issues', 'get_issue', 'list_teams', 'list_people', 'set_due_date', 'set_state', 'assign', 'update_issue', 'add_comment', 'create_issue',
+      'list_issues', 'get_issue', 'list_teams', 'list_people', 'set_due_date', 'set_state', 'assign', 'update_issue', 'update_issues', 'add_comment', 'create_issue',
       'search_knowledge', 'get_knowledge_page', 'search_chat_memory', 'ask_chat_history', 'summarize_chat', 'forget_message', 'save_to_knowledge', 'find_people', 'mention_people', 'update_person', 'notion_create_page', 'notion_append', 'notion_update_property', 'create_poll', 'close_poll', 'poll_results', 'poll_non_voters', 'pin_message', 'unpin_message', 'set_reminder', 'list_reminders', 'cancel_reminder', 'whats_new', 'search_mail', 'get_mail',
     ]);
     expect(abilityLines(guideText('exec', FULL))).toEqual(EXEC_ABILITIES);

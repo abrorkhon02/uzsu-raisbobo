@@ -7,7 +7,7 @@ import { editHtmlMessage, sendHtmlPart } from '../format/deliver';
 import { filterLinks, filterPlainLinks, unaskedPolicy, type TelegramTargets } from '../format/links';
 import { truncate, TELEGRAM_MAX_TEXT } from '../text';
 import type { LinearClient } from '../linear/types';
-import { OFFICER_CHANGE_KINDS, OFFICER_DAILY_CHANGES, officerChangesToday, type OfficerScopes } from '../linear/officerScope';
+import { OFFICER_CHANGE_KINDS, recordUnloggedOfficerSuccess, type OfficerScopes } from '../linear/officerScope';
 import type { KnowledgeIndex } from '../knowledge/index';
 import { logError, type Logger } from '../logger';
 import type { KnowledgeSource } from '../notion/sync';
@@ -22,7 +22,7 @@ import {
   cardPlain,
   cardResultText,
   cardResultPlain,
-  cardResultLink,
+  cardResultLinks,
   executeAction,
   isChatAction,
   isNotionAction,
@@ -34,13 +34,14 @@ import {
   type CreatedIssue,
   type ExecutionResult,
   type CardNote,
-  type LinearNote,
+  type IssuesItemResult,
   type PersonNote,
   type NotionNote,
   type PollNote,
   type ReminderNote,
 } from '../tools/actions';
 import { MAX_CHAT_REMINDERS } from '../tools/definitions';
+import { checkOfficer, dropCancelled, LinearRejection, runIssues, withOfficerLock, type AskerRole } from './updateIssues';
 
 /** A Notion card the press refuses before writing: the page or the field is no longer what the card showed. */
 class NotionRejection extends Error {
@@ -48,16 +49,6 @@ class NotionRejection extends Error {
     super(`notion card rejected: ${note}`);
   }
 }
-
-/** An officer's Linear card the press refuses before any change, with the reason its card shows. */
-class LinearRejection extends Error {
-  constructor(readonly note: LinearNote) {
-    super(`linear card rejected: ${note}`);
-  }
-}
-
-/** Who may run a card: an exec, or an officer for a Linear change only. */
-type AskerRole = 'exec' | 'officer';
 
 /** A poll or pin card the press ends without a change, with the reason its card shows. */
 class PollRejection extends Error {
@@ -119,6 +110,16 @@ export type PressChoice = 'do' | 'dm' | 'no';
 
 export function callbackData(choice: PressChoice, id: string): string {
   return `act:${choice}:${id}`;
+}
+
+/** The Open buttons of a resolved card, one per row. */
+function resultKeyboard(links: readonly { label: string; url: string }[]): InlineKeyboard {
+  const keyboard = new InlineKeyboard();
+  for (const [index, link] of links.entries()) {
+    keyboard.url(link.label, link.url);
+    if (index < links.length - 1) keyboard.row();
+  }
+  return keyboard;
 }
 
 export function parseCallbackData(data: string): { choice: PressChoice; id: string } | null {
@@ -355,10 +356,7 @@ export class ActionService {
     const { store, clock, logger } = this.options;
     const role = await this.role(row.telegramUserId, row.chatId, row.kind, true);
     if (role === null) {
-      await this.quietly('pending_finish_failed', () => store.finishPending(row.id, 'cancelled', clock()));
-      await this.quietly('payload_clear_failed', () => store.clearPayload(row.id));
-      await this.log(row.telegramUserId, row, payload, 'cancelled');
-      logger.info({ event: 'action_dropped_access_lost', kind: payload.kind }, 'action dropped, access lost');
+      await dropCancelled(this.options, row, payloadIdentifier(payload));
       return;
     }
     // The asker is still an exec here, so the card may say it was cancelled.
@@ -390,12 +388,40 @@ export class ActionService {
       await this.runPerson(row, payload);
       return;
     }
-    let outcome: 'done' | 'failed' = 'done';
-    let created: CreatedIssue | undefined;
-    let note: CardNote | undefined;
-    let identifier = payloadIdentifier(payload);
-    this.dispatched.add(row.id);
-    try {
+    if (payload.kind === 'update_issues') {
+      await runIssues(
+        {
+          store,
+          linear: this.options.linear,
+          clock,
+          logger,
+          officers: this.options.officers,
+          dispatched: this.dispatched,
+          authorize: () => this.role(row.telegramUserId, row.chatId, row.kind, true),
+          execute: executeAction,
+          editCard: (actionRow, actionPayload, state, created, note, results) => this.editCard(actionRow, actionPayload, state, created, note, results),
+        },
+        row,
+        payload,
+        role,
+      );
+      return;
+    }
+    const executeCard = async (): Promise<void> => {
+      let outcome: 'done' | 'failed' = 'done';
+      let created: CreatedIssue | undefined;
+      let note: CardNote | undefined;
+      let identifier = payloadIdentifier(payload);
+      if (role === 'officer') {
+        if ((await this.currentRun(row.id)) === null) {
+          logger.info({ event: 'action_dropped_not_running', kind: payload.kind }, 'action dropped, no longer running');
+          return;
+        }
+        if ((await this.role(row.telegramUserId, row.chatId, row.kind, true)) === null) {
+          await dropCancelled(this.options, row, identifier);
+          return;
+        }
+      }
       try {
         const result = await this.dispatch(row, payload, role);
         identifier = result.identifier;
@@ -417,11 +443,19 @@ export class ActionService {
         await this.editCard(row, payload, outcome, created, note);
       }
       await this.quietly('payload_clear_failed', () => store.clearPayload(row.id));
+      const logged = await this.log(row.telegramUserId, row, payload, outcome, identifier);
+      if (role === 'officer' && outcome === 'done' && !logged) {
+        recordUnloggedOfficerSuccess(this.options.store, clock, row.telegramUserId);
+      }
+      logger.info({ event: `action_${outcome}`, kind: payload.kind }, `action ${outcome}`);
+    };
+    this.dispatched.add(row.id);
+    try {
+      if (role === 'officer') await withOfficerLock(row.telegramUserId, executeCard);
+      else await executeCard();
     } finally {
       this.dispatched.delete(row.id);
     }
-    await this.log(row.telegramUserId, row, payload, outcome, identifier);
-    logger.info({ event: `action_${outcome}`, kind: payload.kind }, `action ${outcome}`);
   }
 
   private async dispatch(row: PendingAction, payload: ActionPayload, role: AskerRole): Promise<ExecutionResult> {
@@ -429,49 +463,8 @@ export class ActionService {
     if (isNotionAction(payload)) return this.writeNotion(row, payload);
     if (isChatAction(payload)) return this.actInChat(row, payload);
     if (payload.kind === 'chat_reminder') return this.storeReminder(row, payload);
-    if (role === 'officer') await this.checkOfficer(row, payload);
+    if (role === 'officer') await checkOfficer(this.options, row, payload);
     return executeAction(this.options.linear, payload);
-  }
-
-  /**
-   * An officer's Linear card, checked again right before the change against
-   * Linear as it is now, past every cache: the officer is still linked, under
-   * the daily cap, a member of the issue's current team (or the new issue's
-   * team), and a new assignee is a member of that team. Any refusal, or a
-   * check that cannot be made, ends the card failed with nothing changed.
-   */
-  private async checkOfficer(row: PendingAction, payload: ActionPayload): Promise<void> {
-    const { officers, linear, store, clock, logger } = this.options;
-    try {
-      if (officers === undefined || !OFFICER_CHANGE_KINDS.includes(payload.kind)) throw new LinearRejection('team');
-      const scope = await officers.forTelegram(row.telegramUserId, { fresh: true });
-      if (scope === null) throw new LinearRejection('unlinked');
-      if ((await officerChangesToday(store, clock, row.telegramUserId, row.id)) >= OFFICER_DAILY_CHANGES) throw new LinearRejection('limit');
-      let teamId: string;
-      let assigneeId: string | null | undefined;
-      if (payload.kind === 'create_issue') {
-        teamId = payload.teamId;
-        assigneeId = payload.assigneeId;
-      } else if ('issueId' in payload) {
-        const issue = await linear.getIssue(payload.issueId);
-        if (issue === null) throw new LinearRejection('team');
-        teamId = issue.team.id;
-        assigneeId = payload.kind === 'assign' || payload.kind === 'update_issue' ? payload.assigneeId : undefined;
-      } else {
-        throw new LinearRejection('team');
-      }
-      if (!scope.teamIds.has(teamId)) throw new LinearRejection('team');
-      if (typeof assigneeId === 'string' && !(await linear.teamMembers(teamId)).some((member) => member.id === assigneeId)) {
-        throw new LinearRejection('assignee');
-      }
-    } catch (error) {
-      if (error instanceof LinearRejection) {
-        logger.info({ event: 'officer_action_refused', kind: payload.kind, note: error.note }, 'officer action refused');
-        throw error;
-      }
-      logError(logger, error, 'officer_check_failed');
-      throw new LinearRejection('unchecked');
-    }
   }
 
   /**
@@ -900,7 +893,11 @@ export class ActionService {
     // A cleared payload means the run got as far as editing the card with its real outcome.
     const payload = parsePayload(row.payload);
     if (payload && (await this.ownerAllowed(row))) await this.editCard(row, payload, 'interrupted');
-    await this.log(row.telegramUserId, row, payload, 'interrupted');
+    if (payload?.kind === 'update_issues') {
+      for (const item of payload.items) await this.log(row.telegramUserId, row, payload, 'interrupted', item.identifier);
+    } else {
+      await this.log(row.telegramUserId, row, payload, 'interrupted');
+    }
     return true;
   }
 
@@ -931,15 +928,29 @@ export class ActionService {
   }
 
   /** A resolved card's one-line result, HTML and plain, with the link rule applied. */
-  private shownResult(payload: ActionPayload, state: CardState, today: string, created?: CreatedIssue, note?: CardNote): { html: string; plain: string } {
+  private shownResult(
+    payload: ActionPayload,
+    state: CardState,
+    today: string,
+    created?: CreatedIssue,
+    note?: CardNote,
+    results?: readonly IssuesItemResult[],
+  ): { html: string; plain: string } {
     const links = unaskedPolicy(this.options.linkTargets);
     return {
-      html: filterLinks(cardResultText(payload, state, created, today, note), links),
-      plain: filterPlainLinks(truncate(cardResultPlain(payload, state, created, today, note), TELEGRAM_MAX_TEXT), links),
+      html: filterLinks(cardResultText(payload, state, created, today, note, results), links),
+      plain: filterPlainLinks(truncate(cardResultPlain(payload, state, created, today, note, results), TELEGRAM_MAX_TEXT), links),
     };
   }
 
-  private async editCard(row: PendingAction, payload: ActionPayload, state: CardState, created?: CreatedIssue, note?: CardNote): Promise<void> {
+  private async editCard(
+    row: PendingAction,
+    payload: ActionPayload,
+    state: CardState,
+    created?: CreatedIssue,
+    note?: CardNote,
+    results?: readonly IssuesItemResult[],
+  ): Promise<void> {
     if (row.cardMessageId === null) return;
     const today = berlinDate(this.options.clock());
     if (state === 'pending') {
@@ -952,9 +963,9 @@ export class ActionService {
       }
       return;
     }
-    const card = this.shownResult(payload, state, today, created, note);
-    const link = cardResultLink(payload, state, created);
-    const replyMarkup = link === null ? undefined : { reply_markup: new InlineKeyboard().url(link.label, link.url) };
+    const card = this.shownResult(payload, state, today, created, note, results);
+    const links = cardResultLinks(payload, state, created, results);
+    const replyMarkup = links.length === 0 ? undefined : { reply_markup: resultKeyboard(links) };
     try {
       const shown = await editHtmlMessage(this.options.api, this.options.logger, row.chatId, row.cardMessageId, card.html, card.plain, replyMarkup);
       await this.options.memory?.recordEdit(row.chatId, row.cardMessageId, shown);
@@ -976,11 +987,13 @@ export class ActionService {
     payload: ActionPayload | null,
     outcome: ActionOutcome,
     identifier: string | null = payload ? payloadIdentifier(payload) : null,
-  ): Promise<void> {
+  ): Promise<boolean> {
     try {
       await this.options.store.logAction({ at: this.options.clock(), telegramUserId, kind: row.kind, linearIdentifier: identifier, outcome });
+      return true;
     } catch (error) {
       logError(this.options.logger, error, 'action_log_failed');
+      return false;
     }
   }
 }
