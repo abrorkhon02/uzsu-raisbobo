@@ -10,7 +10,7 @@ import { createHarness, GROUP_ID, MINUTE, testPrisma, TG, usingPrisma, type Harn
 import { contextOf } from '../helpers/context';
 import { text, tool, tools } from '../helpers/fakeModel';
 import { FakeLinear, STATES, USERS } from '../helpers/fakeLinear';
-import { BOT_MENTION, groupText, privateText } from '../helpers/telegram';
+import { BOT_MENTION, callback, groupText, privateText } from '../helpers/telegram';
 
 let h: Harness;
 beforeEach(async () => {
@@ -352,6 +352,21 @@ describe('update_issues', () => {
     expect(h.tg.cardsIn(TG.amina.id)).toEqual([]);
     expect(h.linear.mutations).toEqual([]);
   });
+
+  it('shows the refusal line after a posted card when a second action is refused', async () => {
+    h.model.script(
+      tool('update_issue', { identifier: 'OPS-12', state: 'done' }),
+      tool('add_comment', { identifier: 'OPS-12', text: 'Done tomorrow.' }),
+      text(SEPARATE_LINEAR_MESSAGE_REFUSAL),
+    );
+
+    await h.send(privateText(TG.amina, 'Mark OPS-12 done and add the comment.'));
+
+    expect(h.tg.cardsIn(TG.amina.id)).toHaveLength(1);
+    expect(h.model.toolResults(2)[0]).toMatchObject({ is_error: true, content: JSON.stringify({ error: SEPARATE_LINEAR_MESSAGE_REFUSAL }) });
+    expect(h.tg.textsTo(TG.amina.id)).toContain(SEPARATE_LINEAR_MESSAGE_REFUSAL);
+    expect(h.linear.mutations).toEqual([]);
+  });
 });
 
 const OFFICER = TG.member;
@@ -391,6 +406,21 @@ async function officerHarness(linear?: FakeLinear): Promise<{ h: Harness; linear
 async function askOfficer(target: Harness, ...calls: { name: string; input: unknown }[]): Promise<void> {
   target.model.script(...calls.map((call) => tool(call.name, call.input)), text('Done.'));
   await target.send(groupText(OFFICER, GROUP_ID, `${BOT_MENTION} please`));
+}
+
+/** Holds every Linear mutation of a fake until the returned release is called. */
+function holdMutations(fake: FakeLinear): () => void {
+  let release: () => void = () => undefined;
+  fake.gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  return () => release();
+}
+
+const tick = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 20));
+
+function cardId(card: { buttons: { data?: string }[] }): string {
+  return parseCallbackData(card.buttons[0]!.data!)!.id;
 }
 
 describe('update_issues for an officer', () => {
@@ -607,8 +637,11 @@ describe('update_issues for an officer', () => {
       { method: 'addComment', args: ['issue-OPS-12', 'Log: Olim asked to update deadline from 2026-11-20 to 2026-11-30. Done.'] },
     ]);
     expect(target.tg.message(GROUP_ID, card.messageId).text).toBe(
-      `Due date of OPS-12 moved to 30 Nov.\n${updateIssuesStatus.interrupted} OPS-13, OPS-14`,
+      `Due date of OPS-12 moved to 30 Nov.\n${updateIssuesStatus.notChanged} OPS-13, OPS-14`,
     );
+    expect(target.tg.message(GROUP_ID, card.messageId).buttons).toEqual([
+      { text: 'Open OPS-12', url: 'https://linear.app/example/issue/OPS-12' },
+    ]);
     const id = parseCallbackData(card.buttons[0]!.data!)!.id;
     expect(await target.store.getPending(id)).toMatchObject({ state: 'interrupted', payload: {} });
   });
@@ -668,11 +701,9 @@ describe('update_issues for an officer', () => {
       { method: 'addComment', args: ['issue-OPS-12', 'Log: Olim asked to update deadline from 2026-11-20 to 2026-11-30. Done.'] },
     ]);
     const shown = target.tg.message(GROUP_ID, card.messageId);
-    expect(shown.text).toBe(`Due date of OPS-12 moved to 30 Nov.\n${updateIssuesStatus.interrupted} OPS-13, OPS-14`);
+    expect(shown.text).toBe(`Due date of OPS-12 moved to 30 Nov.\n${updateIssuesStatus.notChanged} OPS-13, OPS-14`);
     expect(shown.buttons).toEqual([
       { text: 'Open OPS-12', url: 'https://linear.app/example/issue/OPS-12' },
-      { text: 'Open OPS-13', url: 'https://linear.app/example/issue/OPS-13' },
-      { text: 'Open OPS-14', url: 'https://linear.app/example/issue/OPS-14' },
     ]);
     const id = parseCallbackData(card.buttons[0]!.data!)!.id;
     expect(await target.store.getPending(id)).toMatchObject({ state: 'interrupted', payload: {} });
@@ -696,6 +727,192 @@ describe('update_issues for an officer', () => {
     expect(target.tg.cardsIn(GROUP_ID)).toEqual([]);
     expect(target.model.toolResults(3)[0]).toMatchObject({ is_error: true, content: JSON.stringify({ error: 'no issue IT-7 in Linear' }) });
     expect(JSON.stringify(target.tg.messagesTo(GROUP_ID))).not.toContain('Renew the domain');
+  });
+
+  it('serialises two single cards pressed at once for one officer, so only one applies at 19/20', async () => {
+    const { h: target, linear } = await officerHarness();
+    for (let i = 0; i < 19; i += 1) {
+      await target.rawStore.logAction({ at: target.now.value, telegramUserId: OFFICER.id, kind: 'set_state', linearIdentifier: 'OPS-14', outcome: 'done' });
+    }
+    await askOfficer(target, { name: 'set_due_date', input: { identifier: 'OPS-12', due_date: '2026-11-30' } });
+    await askOfficer(target, { name: 'set_due_date', input: { identifier: 'OPS-13', due_date: '2026-11-30' } });
+    const cards = target.tg.cardsIn(GROUP_ID);
+    expect(cards).toHaveLength(2);
+    target.onStore('countChanges', async () => {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    });
+
+    await Promise.all([target.press(OFFICER, cards[0]!, '✅ Do it'), target.press(OFFICER, cards[1]!, '✅ Do it')]);
+
+    expect(linear.mutations.filter((mutation) => mutation.method === 'updateIssue')).toHaveLength(1);
+    const outcomes = (await target.actionLog()).filter((entry) => entry.kind === 'set_due_date');
+    expect(outcomes.map((entry) => entry.outcome).sort()).toEqual(['done', 'failed']);
+    const texts = cards.map((card) => target.tg.message(GROUP_ID, card.messageId).text);
+    expect(texts.some((text) => text.includes(linearStatus.rejected.limit))).toBe(true);
+  });
+
+  it('drops a queued card silently as cancelled when its officer leaves the group while it waits', async () => {
+    const { h: target, linear } = await officerHarness();
+    await askOfficer(target, { name: 'set_due_date', input: { identifier: 'OPS-12', due_date: '2026-11-30' } });
+    await askOfficer(target, { name: 'set_due_date', input: { identifier: 'OPS-13', due_date: '2026-11-30' } });
+    const [first, second] = target.tg.cardsIn(GROUP_ID) as [ReturnType<typeof target.tg.cardsIn>[number], ReturnType<typeof target.tg.cardsIn>[number]];
+    const release = holdMutations(linear);
+    await target.deliver(callback(OFFICER, GROUP_ID, first.buttons[0]!.data!, first.messageId));
+    await expect.poll(() => linear.mutations.length).toBe(1);
+    await target.deliver(callback(OFFICER, GROUP_ID, second.buttons[0]!.data!, second.messageId));
+    await tick();
+    target.revoke(OFFICER);
+    release();
+    await target.app.idle();
+
+    expect(linear.mutations.filter((mutation) => mutation.method === 'updateIssue')).toEqual([
+      { method: 'updateIssue', args: ['issue-OPS-12', { dueDate: '2026-11-30' }] },
+    ]);
+    expect(target.tg.message(GROUP_ID, second.messageId)).toEqual(second);
+    expect(await target.store.getPending(cardId(second))).toMatchObject({ state: 'cancelled', payload: {} });
+    expect(await target.actionLog()).toEqual([
+      { telegramUserId: OFFICER.id, kind: 'set_due_date', linearIdentifier: 'OPS-12', outcome: 'done' },
+      { telegramUserId: OFFICER.id, kind: 'set_due_date', linearIdentifier: 'OPS-13', outcome: 'cancelled' },
+    ]);
+  });
+
+  it('finishes a queued update_issues card silently as cancelled when access is lost before any item', async () => {
+    const { h: target, linear } = await officerHarness();
+    await askOfficer(target, { name: 'set_due_date', input: { identifier: 'OPS-14', due_date: '2026-11-30' } });
+    await askOfficer(target, {
+      name: 'update_issues',
+      input: {
+        items: [
+          { identifier: 'OPS-12', due_date: '2026-11-30' },
+          { identifier: 'OPS-13', due_date: '2026-11-30' },
+        ],
+      },
+    });
+    const [first, second] = target.tg.cardsIn(GROUP_ID) as [ReturnType<typeof target.tg.cardsIn>[number], ReturnType<typeof target.tg.cardsIn>[number]];
+    const release = holdMutations(linear);
+    await target.deliver(callback(OFFICER, GROUP_ID, first.buttons[0]!.data!, first.messageId));
+    await expect.poll(() => linear.mutations.length).toBe(1);
+    await target.deliver(callback(OFFICER, GROUP_ID, second.buttons[0]!.data!, second.messageId));
+    await tick();
+    target.revoke(OFFICER);
+    release();
+    await target.app.idle();
+
+    expect(linear.mutations.filter((mutation) => mutation.method === 'updateIssue')).toEqual([
+      { method: 'updateIssue', args: ['issue-OPS-14', { dueDate: '2026-11-30' }] },
+    ]);
+    expect(target.tg.message(GROUP_ID, second.messageId)).toEqual(second);
+    expect(await target.store.getPending(cardId(second))).toMatchObject({ state: 'cancelled', payload: {} });
+    expect(await target.actionLog()).toEqual([
+      { telegramUserId: OFFICER.id, kind: 'set_due_date', linearIdentifier: 'OPS-14', outcome: 'done' },
+      { telegramUserId: OFFICER.id, kind: 'update_issues', linearIdentifier: null, outcome: 'cancelled' },
+    ]);
+  });
+
+  it('drops a queued card that stopped running before its lock turn, with no Linear write', async () => {
+    const { h: target, linear } = await officerHarness();
+    await askOfficer(target, { name: 'set_due_date', input: { identifier: 'OPS-12', due_date: '2026-11-30' } });
+    await askOfficer(target, { name: 'set_due_date', input: { identifier: 'OPS-13', due_date: '2026-11-30' } });
+    const [first, second] = target.tg.cardsIn(GROUP_ID) as [ReturnType<typeof target.tg.cardsIn>[number], ReturnType<typeof target.tg.cardsIn>[number]];
+    const release = holdMutations(linear);
+    await target.deliver(callback(OFFICER, GROUP_ID, first.buttons[0]!.data!, first.messageId));
+    await expect.poll(() => linear.mutations.length).toBe(1);
+    await target.deliver(callback(OFFICER, GROUP_ID, second.buttons[0]!.data!, second.messageId));
+    await tick();
+    await target.rawStore.interruptPending(cardId(second), target.now.value);
+    release();
+    await target.app.idle();
+
+    expect(linear.mutations.filter((mutation) => mutation.method === 'updateIssue')).toEqual([
+      { method: 'updateIssue', args: ['issue-OPS-12', { dueDate: '2026-11-30' }] },
+    ]);
+    expect(await target.store.getPending(cardId(second))).toMatchObject({ state: 'interrupted', payload: {} });
+    expect(target.tg.message(GROUP_ID, second.messageId)).toEqual(second);
+    expect(await target.actionLog()).toEqual([
+      { telegramUserId: OFFICER.id, kind: 'set_due_date', linearIdentifier: 'OPS-12', outcome: 'done' },
+    ]);
+  });
+
+  it('drops a queued update_issues card that stopped running before its lock turn, with no Linear write', async () => {
+    const { h: target, linear } = await officerHarness();
+    await askOfficer(target, { name: 'set_due_date', input: { identifier: 'OPS-14', due_date: '2026-11-30' } });
+    await askOfficer(target, {
+      name: 'update_issues',
+      input: {
+        items: [
+          { identifier: 'OPS-12', due_date: '2026-11-30' },
+          { identifier: 'OPS-13', due_date: '2026-11-30' },
+        ],
+      },
+    });
+    const [first, second] = target.tg.cardsIn(GROUP_ID) as [ReturnType<typeof target.tg.cardsIn>[number], ReturnType<typeof target.tg.cardsIn>[number]];
+    const release = holdMutations(linear);
+    await target.deliver(callback(OFFICER, GROUP_ID, first.buttons[0]!.data!, first.messageId));
+    await expect.poll(() => linear.mutations.length).toBe(1);
+    await target.deliver(callback(OFFICER, GROUP_ID, second.buttons[0]!.data!, second.messageId));
+    await tick();
+    await target.rawStore.interruptPending(cardId(second), target.now.value);
+    release();
+    await target.app.idle();
+
+    expect(linear.mutations.filter((mutation) => mutation.method === 'updateIssue')).toEqual([
+      { method: 'updateIssue', args: ['issue-OPS-14', { dueDate: '2026-11-30' }] },
+    ]);
+    expect(await target.store.getPending(cardId(second))).toMatchObject({ state: 'interrupted', payload: {} });
+    expect(target.tg.message(GROUP_ID, second.messageId)).toEqual(second);
+    expect(await target.actionLog()).toEqual([
+      { telegramUserId: OFFICER.id, kind: 'set_due_date', linearIdentifier: 'OPS-14', outcome: 'done' },
+    ]);
+  });
+
+  it('runs a queued card older than the stranded threshold once, neither interrupted nor run twice', async () => {
+    const { h: target, linear } = await officerHarness();
+    await askOfficer(target, { name: 'set_due_date', input: { identifier: 'OPS-12', due_date: '2026-11-30' } });
+    await askOfficer(target, { name: 'set_due_date', input: { identifier: 'OPS-13', due_date: '2026-11-30' } });
+    const [first, second] = target.tg.cardsIn(GROUP_ID) as [ReturnType<typeof target.tg.cardsIn>[number], ReturnType<typeof target.tg.cardsIn>[number]];
+    const release = holdMutations(linear);
+    await target.deliver(callback(OFFICER, GROUP_ID, first.buttons[0]!.data!, first.messageId));
+    await expect.poll(() => linear.mutations.length).toBe(1);
+    await target.deliver(callback(OFFICER, GROUP_ID, second.buttons[0]!.data!, second.messageId));
+    await tick();
+    await target.advance(6 * MINUTE);
+    expect(await target.store.getPending(cardId(first))).toMatchObject({ state: 'running' });
+    expect(await target.store.getPending(cardId(second))).toMatchObject({ state: 'running' });
+    release();
+    await target.app.idle();
+
+    expect(linear.mutations.filter((mutation) => mutation.method === 'updateIssue')).toEqual([
+      { method: 'updateIssue', args: ['issue-OPS-12', { dueDate: '2026-11-30' }] },
+      { method: 'updateIssue', args: ['issue-OPS-13', { dueDate: '2026-11-30' }] },
+    ]);
+    expect(target.tg.message(GROUP_ID, first.messageId).text).toBe('Due date of OPS-12 moved to 30 Nov.');
+    expect(target.tg.message(GROUP_ID, second.messageId).text).toBe('Due date of OPS-13 moved to 30 Nov.');
+    expect((await target.actionLog()).filter((entry) => entry.outcome === 'interrupted')).toEqual([]);
+    expect((await target.actionLog()).filter((entry) => entry.outcome === 'done')).toHaveLength(2);
+  });
+
+  it('counts a successful write with a failed audit row toward the cap, refusing the next card', async () => {
+    const { h: target, linear } = await officerHarness();
+    for (let i = 0; i < 19; i += 1) {
+      await target.rawStore.logAction({ at: target.now.value, telegramUserId: OFFICER.id, kind: 'set_state', linearIdentifier: 'OPS-14', outcome: 'done' });
+    }
+    await askOfficer(target, { name: 'set_due_date', input: { identifier: 'OPS-12', due_date: '2026-11-30' } });
+    await askOfficer(target, { name: 'set_due_date', input: { identifier: 'OPS-13', due_date: '2026-11-30' } });
+    const [first, second] = target.tg.cardsIn(GROUP_ID) as [ReturnType<typeof target.tg.cardsIn>[number], ReturnType<typeof target.tg.cardsIn>[number]];
+    target.failStore('logAction', 1);
+
+    await target.press(OFFICER, first, '✅ Do it');
+    expect(linear.mutations.filter((mutation) => mutation.method === 'updateIssue')).toEqual([
+      { method: 'updateIssue', args: ['issue-OPS-12', { dueDate: '2026-11-30' }] },
+    ]);
+
+    await target.press(OFFICER, second, '✅ Do it');
+    expect(linear.mutations.filter((mutation) => mutation.method === 'updateIssue')).toHaveLength(1);
+    expect(target.tg.message(GROUP_ID, second.messageId).text).toBe(`OPS-13: ${linearStatus.rejected.limit}`);
+
+    await askOfficer(target, { name: 'set_due_date', input: { identifier: 'OPS-12', due_date: '2026-12-01' } });
+    expect(target.model.toolResults(5)[0]).toMatchObject({ is_error: true, content: JSON.stringify({ error: OFFICER_DAILY_LIMIT }) });
+    expect(target.tg.cardsIn(GROUP_ID)).toHaveLength(2);
   });
 
   it('gives a guard-refused round no round cost and withholds the restatement after update_issues', async () => {

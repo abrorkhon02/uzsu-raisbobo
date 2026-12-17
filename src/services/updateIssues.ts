@@ -1,14 +1,14 @@
 import type { Clock } from '../clock';
 import { cardStatus, linearStatus, updateIssuesStatus } from '../copy';
 import { KeyedLock } from '../keyedLock';
-import { OFFICER_CHANGE_KINDS, OFFICER_DAILY_CHANGES, officerChangesToday, type OfficerScopes } from '../linear/officerScope';
+import { OFFICER_CHANGE_KINDS, OFFICER_DAILY_CHANGES, officerChangesToday, recordUnloggedOfficerSuccess, type OfficerScopes } from '../linear/officerScope';
 import { priorityLabel, type LinearClient } from '../linear/types';
 import { logError, type Logger } from '../logger';
 import { formatDayMonth } from '../reminders/dates';
 import { safeUrl } from '../reminders/html';
 import type { ActionOutcome, PendingAction, Store } from '../store/types';
 import { escapeHtml, singleLine, truncate } from '../text';
-import type { ActionPayload, CardNote, CardState, CreatedIssue, ExecutionResult, IssuesItemResult, LinearNote, UpdateIssueItemPayload } from '../tools/actions';
+import { parsePayload, type ActionPayload, type CardNote, type CardState, type CreatedIssue, type ExecutionResult, type IssuesItemResult, type LinearNote, type UpdateIssueItemPayload } from '../tools/actions';
 
 /** An existing issue's title only identifies it on a card, so it may be shortened. */
 export const MAX_TITLE_ON_CARD = 120;
@@ -101,6 +101,8 @@ export function updateIssuesResultText(
     });
     return `${updateIssuesStatus.interrupted} ${identifiers.join(', ')}`;
   };
+  const notChangedLine = (items: readonly UpdateIssueItemPayload[]): string =>
+    `${updateIssuesStatus.notChanged} ${items.map((item) => escapeHtml(shown(item.identifier, 32))).join(', ')}`;
   if (state === 'interrupted') {
     if (results === undefined) return interruptedLine(payload.items);
     const lines: string[] = [];
@@ -111,7 +113,7 @@ export function updateIssuesResultText(
       else if (result?.state === 'failed') lines.push(failedLine(item, result.note));
       else remaining.push(item);
     }
-    if (remaining.length > 0) lines.push(interruptedLine(remaining));
+    if (remaining.length > 0) lines.push(notChangedLine(remaining));
     return lines.join('\n');
   }
   if (results !== undefined && (state === 'done' || state === 'failed')) {
@@ -135,7 +137,7 @@ export function updateIssuesResultLinks(
   state: CardState,
   results?: readonly IssuesItemResult[],
 ): { label: string; url: string }[] {
-  if (state === 'interrupted') {
+  if (state === 'interrupted' && results === undefined) {
     return payload.items
       .flatMap((item) => {
         const url = item.url === undefined ? null : safeUrl(item.url);
@@ -227,6 +229,33 @@ export function withOfficerLock<T>(telegramUserId: number, work: () => Promise<T
   return officerLocks.run(`officer:${telegramUserId}`, work);
 }
 
+/** The store, clock and logger a silent cancel needs. */
+export interface CancelDeps {
+  store: Store;
+  clock: Clock;
+  logger: Logger;
+}
+
+/** Ends a card silently as cancelled with no Linear write and no card edit: state, cleared payload and one audit row. */
+export async function dropCancelled(deps: CancelDeps, row: PendingAction, identifier: string | null): Promise<void> {
+  try {
+    await deps.store.finishPending(row.id, 'cancelled', deps.clock());
+  } catch (error) {
+    logError(deps.logger, error, 'pending_finish_failed');
+  }
+  try {
+    await deps.store.clearPayload(row.id);
+  } catch (error) {
+    logError(deps.logger, error, 'payload_clear_failed');
+  }
+  try {
+    await deps.store.logAction({ at: deps.clock(), telegramUserId: row.telegramUserId, kind: row.kind, linearIdentifier: identifier, outcome: 'cancelled' });
+  } catch (error) {
+    logError(deps.logger, error, 'action_log_failed');
+  }
+  deps.logger.info({ event: 'action_dropped_access_lost', kind: row.kind }, 'action dropped, access lost');
+}
+
 /** One issue's audit row; false when the store refused it. */
 export async function logIssue(
   deps: Pick<UpdateIssuesDeps, 'store' | 'clock' | 'logger'>,
@@ -249,13 +278,27 @@ export async function logIssue(
   }
 }
 
+type IssuesOutcome = 'done' | 'failed' | 'interrupted' | 'cancelled' | 'dropped';
+
+/** The stored row while it is still running with a payload; false otherwise or when it cannot be read. */
+async function stillRunning(deps: Pick<UpdateIssuesDeps, 'store' | 'logger'>, id: string): Promise<boolean> {
+  try {
+    const current = await deps.store.getPending(id);
+    return current?.state === 'running' && parsePayload(current.payload) !== null;
+  } catch (error) {
+    logError(deps.logger, error, 'pending_read_failed');
+    return false;
+  }
+}
+
 /**
  * Applies a confirmed update_issues card item by item, in order. An item
  * that fails does not stop the others; the card shows one line per issue
  * and only the succeeded issues get an Open button. Each item's audit row is
- * written right after it is applied or fails. When access is lost before an
- * item, or an officer's audit row cannot be written, the remaining items are
- * not run and the card ends as interrupted with the results already obtained.
+ * written right after it is applied or fails. When access is lost before any
+ * item runs the card ends silently as cancelled; when access is lost later
+ * or an officer's audit row cannot be written, the remaining items are not
+ * run and the card ends as interrupted with the results already obtained.
  * Officer cards of one person run one at a time.
  */
 export async function runIssues(
@@ -265,14 +308,16 @@ export async function runIssues(
   role: AskerRole,
 ): Promise<void> {
   deps.dispatched.add(row.id);
-  let outcome: 'done' | 'failed' | 'interrupted' = 'done';
+  let outcome: IssuesOutcome = 'done';
   try {
-    const work = async (): Promise<'done' | 'failed' | 'interrupted'> => applyItems(deps, row, payload, role);
+    const work = async (): Promise<IssuesOutcome> => applyItems(deps, row, payload, role);
     outcome = role === 'officer' ? await withOfficerLock(row.telegramUserId, work) : await work();
   } finally {
     deps.dispatched.delete(row.id);
   }
-  deps.logger.info({ event: `action_${outcome}`, kind: payload.kind }, `action ${outcome}`);
+  if (outcome !== 'cancelled' && outcome !== 'dropped') {
+    deps.logger.info({ event: `action_${outcome}`, kind: payload.kind }, `action ${outcome}`);
+  }
 }
 
 async function applyItems(
@@ -280,13 +325,21 @@ async function applyItems(
   row: PendingAction,
   payload: Extract<ActionPayload, { kind: 'update_issues' }>,
   role: AskerRole,
-): Promise<'done' | 'failed' | 'interrupted'> {
+): Promise<IssuesOutcome> {
   const { store, clock, logger } = deps;
+  if (role === 'officer' && !(await stillRunning(deps, row.id))) {
+    logger.info({ event: 'action_dropped_not_running', kind: payload.kind }, 'action dropped, no longer running');
+    return 'dropped';
+  }
   const results: IssuesItemResult[] = [];
   let stopped = false;
   for (let index = 0; index < payload.items.length; index += 1) {
     const item = payload.items[index]!;
     if ((await deps.authorize()) === null) {
+      if (index === 0) {
+        await dropCancelled(deps, row, null);
+        return 'cancelled';
+      }
       stopped = true;
       break;
     }
@@ -307,6 +360,7 @@ async function applyItems(
     results.push(result);
     const logged = await logIssue(deps, row, item.identifier, result.state === 'done' ? 'done' : 'failed');
     if (!logged && role === 'officer') {
+      if (result.state === 'done') recordUnloggedOfficerSuccess(deps.store, deps.clock, row.telegramUserId);
       stopped = true;
       break;
     }

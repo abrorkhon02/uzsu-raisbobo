@@ -193,6 +193,18 @@ describe('officer Linear changes', () => {
     expect(h.tg.message(GROUP_ID, card.messageId).text).toBe(`OPS-12: ${linearStatus.rejected.limit}`);
   });
 
+  it('checks the officer teams fresh when proposing any Linear write, refusing a removed team', async () => {
+    const { h, linear } = await officerHarness();
+    linear.members['team-it'] = [...(linear.members['team-it'] ?? []), OFFICER_USER.id];
+    await ask(h, { name: 'list_issues', input: {} });
+    linear.members['team-it'] = ['lu-bek', 'lu-bot'];
+    await ask(h, { name: 'set_state', input: { identifier: 'IT-7', state: 'todo' } });
+
+    expect(h.tg.cardsIn(GROUP_ID)).toEqual([]);
+    expect(h.model.toolResults(3)[0]).toMatchObject({ is_error: true, content: JSON.stringify({ error: 'no issue IT-7 in Linear' }) });
+    expect(linear.mutations).toEqual([]);
+  });
+
   it('lets an officer create an issue only in an own team', async () => {
     const { h } = await officerHarness();
     await ask(h, { name: 'create_issue', input: { team: 'IT', title: 'New laptop' } });

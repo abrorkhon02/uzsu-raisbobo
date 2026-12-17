@@ -7,7 +7,7 @@ import { editHtmlMessage, sendHtmlPart } from '../format/deliver';
 import { filterLinks, filterPlainLinks, unaskedPolicy, type TelegramTargets } from '../format/links';
 import { truncate, TELEGRAM_MAX_TEXT } from '../text';
 import type { LinearClient } from '../linear/types';
-import { OFFICER_CHANGE_KINDS, type OfficerScopes } from '../linear/officerScope';
+import { OFFICER_CHANGE_KINDS, recordUnloggedOfficerSuccess, type OfficerScopes } from '../linear/officerScope';
 import type { KnowledgeIndex } from '../knowledge/index';
 import { logError, type Logger } from '../logger';
 import type { KnowledgeSource } from '../notion/sync';
@@ -41,7 +41,7 @@ import {
   type ReminderNote,
 } from '../tools/actions';
 import { MAX_CHAT_REMINDERS } from '../tools/definitions';
-import { checkOfficer, LinearRejection, runIssues, withOfficerLock, type AskerRole } from './updateIssues';
+import { checkOfficer, dropCancelled, LinearRejection, runIssues, withOfficerLock, type AskerRole } from './updateIssues';
 
 /** A Notion card the press refuses before writing: the page or the field is no longer what the card showed. */
 class NotionRejection extends Error {
@@ -356,10 +356,7 @@ export class ActionService {
     const { store, clock, logger } = this.options;
     const role = await this.role(row.telegramUserId, row.chatId, row.kind, true);
     if (role === null) {
-      await this.quietly('pending_finish_failed', () => store.finishPending(row.id, 'cancelled', clock()));
-      await this.quietly('payload_clear_failed', () => store.clearPayload(row.id));
-      await this.log(row.telegramUserId, row, payload, 'cancelled');
-      logger.info({ event: 'action_dropped_access_lost', kind: payload.kind }, 'action dropped, access lost');
+      await dropCancelled(this.options, row, payloadIdentifier(payload));
       return;
     }
     // The asker is still an exec here, so the card may say it was cancelled.
@@ -415,37 +412,50 @@ export class ActionService {
       let created: CreatedIssue | undefined;
       let note: CardNote | undefined;
       let identifier = payloadIdentifier(payload);
-      this.dispatched.add(row.id);
-      try {
-        try {
-          const result = await this.dispatch(row, payload, role);
-          identifier = result.identifier;
-          if (result.url !== undefined) created = { url: result.url, identifier: result.identifier ?? '' };
-          if (result.partial) {
-            note = 'partial';
-            created = { url: result.partial.url, identifier: result.partial.id };
-          }
-        } catch (error) {
-          outcome = 'failed';
-          if (error instanceof NotionRejection || error instanceof PollRejection || error instanceof ReminderRejection || error instanceof LinearRejection) note = error.note;
-          else logError(logger, error, 'action_failed');
+      if (role === 'officer') {
+        if ((await this.currentRun(row.id)) === null) {
+          logger.info({ event: 'action_dropped_not_running', kind: payload.kind }, 'action dropped, no longer running');
+          return;
         }
-        try {
-          await store.finishPending(row.id, outcome, clock());
-        } catch (error) {
-          logError(logger, error, 'pending_finish_failed');
-        } finally {
-          await this.editCard(row, payload, outcome, created, note);
+        if ((await this.role(row.telegramUserId, row.chatId, row.kind, true)) === null) {
+          await dropCancelled(this.options, row, identifier);
+          return;
         }
-        await this.quietly('payload_clear_failed', () => store.clearPayload(row.id));
-      } finally {
-        this.dispatched.delete(row.id);
       }
-      await this.log(row.telegramUserId, row, payload, outcome, identifier);
+      try {
+        const result = await this.dispatch(row, payload, role);
+        identifier = result.identifier;
+        if (result.url !== undefined) created = { url: result.url, identifier: result.identifier ?? '' };
+        if (result.partial) {
+          note = 'partial';
+          created = { url: result.partial.url, identifier: result.partial.id };
+        }
+      } catch (error) {
+        outcome = 'failed';
+        if (error instanceof NotionRejection || error instanceof PollRejection || error instanceof ReminderRejection || error instanceof LinearRejection) note = error.note;
+        else logError(logger, error, 'action_failed');
+      }
+      try {
+        await store.finishPending(row.id, outcome, clock());
+      } catch (error) {
+        logError(logger, error, 'pending_finish_failed');
+      } finally {
+        await this.editCard(row, payload, outcome, created, note);
+      }
+      await this.quietly('payload_clear_failed', () => store.clearPayload(row.id));
+      const logged = await this.log(row.telegramUserId, row, payload, outcome, identifier);
+      if (role === 'officer' && outcome === 'done' && !logged) {
+        recordUnloggedOfficerSuccess(this.options.store, clock, row.telegramUserId);
+      }
       logger.info({ event: `action_${outcome}`, kind: payload.kind }, `action ${outcome}`);
     };
-    if (role === 'officer') await withOfficerLock(row.telegramUserId, executeCard);
-    else await executeCard();
+    this.dispatched.add(row.id);
+    try {
+      if (role === 'officer') await withOfficerLock(row.telegramUserId, executeCard);
+      else await executeCard();
+    } finally {
+      this.dispatched.delete(row.id);
+    }
   }
 
   private async dispatch(row: PendingAction, payload: ActionPayload, role: AskerRole): Promise<ExecutionResult> {
@@ -977,11 +987,13 @@ export class ActionService {
     payload: ActionPayload | null,
     outcome: ActionOutcome,
     identifier: string | null = payload ? payloadIdentifier(payload) : null,
-  ): Promise<void> {
+  ): Promise<boolean> {
     try {
       await this.options.store.logAction({ at: this.options.clock(), telegramUserId, kind: row.kind, linearIdentifier: identifier, outcome });
+      return true;
     } catch (error) {
       logError(this.options.logger, error, 'action_log_failed');
+      return false;
     }
   }
 }

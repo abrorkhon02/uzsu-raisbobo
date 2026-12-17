@@ -460,12 +460,13 @@ export class Assistant {
               if (rounds >= turn.maxRounds) return finish(this.tooManySteps(turn.maxRounds), false);
               rounds += 1;
             }
+            const guardRefusalCounts = turn.context.turn?.cards?.linearPosted === true;
             const results = await this.runTools(calls, turn, sources, historyCalls, searchedInTurn, refusedLinear);
             if (results === null) {
               logger.info({ event: 'access_lost' }, 'access lost while answering');
               return null;
             }
-            failedTools += results.filter((result, index) => result.is_error === true && !refusedLinear.has(index)).length;
+            failedTools += results.filter((result, index) => result.is_error === true && (!refusedLinear.has(index) || guardRefusalCounts)).length;
             messages.push({ role: 'assistant', content: response.content });
             messages.push({ role: 'user', content: results });
             continue;
