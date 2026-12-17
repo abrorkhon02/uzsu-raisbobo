@@ -183,6 +183,9 @@ interface Turn {
  * One question in, one answer out: budget and rate checks, model choice,
  * and the manual tool loop with at most six tool rounds (two for a member).
  */
+/** The longest single-paragraph note beside a posted card that is treated as restating the card. */
+const CARD_NOTE_MAX_CHARS = 280;
+
 export class Assistant {
   private readonly limiter = new RateLimiter();
   /** Per asker: the searches the model calls in flight may still make, held until counted so concurrent turns share the daily cap. */
@@ -362,6 +365,7 @@ export class Assistant {
       fromModel ? { kind: 'model', text: reply, sources: sources.sources(), searchUrls } : { kind: 'fixed', text: reply };
 
     let rounds = 0;
+    let failedTools = 0;
     for (;;) {
       if (!(await turn.stillServed())) {
         logger.info({ event: 'access_lost' }, 'access lost while answering');
@@ -449,6 +453,7 @@ export class Assistant {
               logger.info({ event: 'access_lost' }, 'access lost while answering');
               return null;
             }
+            failedTools += results.filter((result) => result.is_error === true).length;
             messages.push({ role: 'assistant', content: response.content });
             messages.push({ role: 'user', content: results });
             continue;
@@ -460,9 +465,13 @@ export class Assistant {
       }
 
       const text = answerText(response.content);
-      // A posted confirmation card is the whole answer when the model adds nothing; its done line follows the press.
-      if (text.length === 0 && (turn.context.turn?.cards?.posted ?? 0) > 0) {
-        logger.info({ event: 'answer_withheld', cards: turn.context.turn?.cards?.posted }, 'no text after a posted card');
+      // A posted confirmation card is the whole answer: its own text says what will happen and its done line follows the press.
+      // A short one-paragraph note beside it only restates the card and is withheld; text is sent when a tool failed,
+      // the model asks the person something, or the answer carries more than the card (several paragraphs or a long text).
+      const cardsPosted = turn.context.turn?.cards?.posted ?? 0;
+      const onlyRestatesCard = failedTools === 0 && !text.includes('?') && !text.includes('\n') && text.length <= CARD_NOTE_MAX_CHARS;
+      if (cardsPosted > 0 && (text.length === 0 || onlyRestatesCard)) {
+        logger.info({ event: 'answer_withheld', cards: cardsPosted }, 'no text after a posted card');
         return null;
       }
       if (text.length === 0) return finish(this.fixed('noAnswer'), false);

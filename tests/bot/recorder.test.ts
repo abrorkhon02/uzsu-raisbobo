@@ -531,7 +531,6 @@ describe('the order of the writes of one message', () => {
     const rest = recent.slice(1).join('\n');
     expect(rest).toContain(`${chatLine('RaisBobo (bot)', CARD_PREFIX)}`.slice(0, -0));
     expect(rest).toContain('The gala is on the 5th.');
-    expect(rest).toContain(chatLine('RaisBobo (bot)', 'Card is up.'));
   });
 });
 
