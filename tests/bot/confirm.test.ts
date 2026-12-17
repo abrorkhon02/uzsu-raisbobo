@@ -42,8 +42,8 @@ describe('a write tool', () => {
     expect(card.buttons.map((b) => parseCallbackData(b.data!)?.choice)).toEqual(['do', 'no']);
     expect(JSON.parse(h.model.toolResults(1)[0]!.content as string)).toEqual({ status: 'awaiting_confirmation' });
     expect(h.linear.mutations).toEqual([]);
-    // The model's own claim is sent as its answer, but the card says what will really happen.
-    expect(h.tg.textsTo(TG.amina.id).at(-1)).toBe('Done! I moved it to the 31st and told everyone.');
+    // The card is the whole answer: the model's own claim is never sent.
+    expect(h.tg.textsTo(TG.amina.id)).toEqual([DUE_CARD]);
   });
 
   it("runs once on the asker's press, and the card shows the outcome without buttons", async () => {

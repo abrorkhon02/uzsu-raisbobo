@@ -425,6 +425,12 @@ export class Assistant {
       const text = answerText(response.content);
       if (text.length === 0) return finish(this.fixed('noAnswer'), false);
       logger.info({ event: 'answered', tier: turn.context.tier, model: turn.choice.model, rounds }, 'answered');
+      // A posted confirmation card is the whole answer; its done line follows the press. Any tool error in the turn keeps the text.
+      const cards = turn.context.turn?.cards;
+      if (cards && cards.posted > 0 && cards.failed === 0) {
+        logger.info({ event: 'answer_withheld', cards: cards.posted }, 'answer withheld for a posted card');
+        return null;
+      }
       return finish(text, true);
     }
   }
@@ -518,6 +524,7 @@ export class Assistant {
         call.name === 'ask_chat_history' && offered
           ? await this.askHistory(call.input, turn, historyCalls)
           : await this.options.tools.run(call.name, call.input, turn.file === undefined && !searched ? turn.context : { ...turn.context, fileTurn: true });
+      if (outcome.isError && turn.context.turn?.cards) turn.context.turn.cards.failed += 1;
       if (!outcome.isError) sources.note(call.name, outcome.content, call.input);
       // A tool name is model output; only names of real tools reach the log.
       const tool = isToolName(call.name) ? call.name : 'unknown_tool';

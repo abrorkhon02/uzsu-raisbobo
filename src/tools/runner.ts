@@ -83,6 +83,8 @@ export interface TurnFacts {
   replyTo?: { messageId: number; date: Date };
   /** The turn's pending stores; a card posted in the turn adds its own, so the turn ends only once the card is stored. */
   stored?: Promise<void>[];
+  /** Cards this turn posted, and tool calls that returned an error (a failed card post included); a turn with a posted card and no tool error sends no model text. */
+  cards?: { posted: number; failed: number };
 }
 
 /** The person asking, by tier, and where their answer goes. */
@@ -905,6 +907,7 @@ export class ToolRunner {
         ? { messageId: context.turn.messageId, chatTitle: context.turn.chatTitle, ...(context.turn.stored ? { stored: context.turn.stored } : {}) }
         : undefined,
     );
+    if (posted && context.turn?.cards) context.turn.cards.posted += 1;
     if (!posted) return fail('The confirmation card could not be posted, so nothing will change. Tell the person to try again.');
     return ok({ status: 'awaiting_confirmation' });
   }

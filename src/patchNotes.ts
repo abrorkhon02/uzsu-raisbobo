@@ -29,6 +29,7 @@ export const PATCH_NOTES: readonly PatchNote[] = [
       'Notion page links on app.notion.com stay clickable again.',
       'The status line shows only Rais\'s rotating words; the typing dots at the top show he is working.',
       'Rais can search the web, up to 50 searches a person a day, and the sources he cites are clickable.',
+      'When Rais proposes a change, the card is the whole answer: no extra message.',
     ],
   },
 ];

@@ -29,9 +29,9 @@ async function nextHistory(who = TG.amina): Promise<string> {
 
 const HALL = 'Book the hall for the winter meetup (https://linear.app/example/issue/OPS-12) OPS-12';
 const question = chatLine('Amina', 'move OPS-12 to the 30th');
-/** The card as the context holds it, with its outcome line when it has one, then the bot's own line. */
+/** The card as the context holds it, with its outcome line when it has one; the turn sends no text answer after it. */
 const cardLines = (status?: string): string =>
-  `${chatLine('RaisBobo (bot)', `[card] Move due date to 30 Nov\n\n${status === undefined ? '' : `${status}\n\n`}${HALL}`)}\n${chatLine('RaisBobo (bot)', 'Card is up.')}`;
+  chatLine('RaisBobo (bot)', `[card] Move due date to 30 Nov\n\n${status === undefined ? '' : `${status}\n\n`}${HALL}`);
 const waiting = cardLines();
 
 describe('card outcomes in the conversation history', () => {
