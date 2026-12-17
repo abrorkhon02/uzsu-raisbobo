@@ -270,7 +270,7 @@ APPLICATION_BASELINE_LIMIT=1000
 
 ## 2. Release
 
-A release that changes what Rais can do for the owner adds a patch note to `src/patchNotes.ts`; the bot sends it to the owner at the next start (the alert recipient: `ALERT_TELEGRAM_ID`, else the `owner` of `config/access.json`), and execs can read the latest three with `/whatsnew`.
+A release that changes what Rais can do adds a patch note to `src/patchNotes.ts` with its version and date; the bot sends it to the owner at the next start (the alert recipient: `ALERT_TELEGRAM_ID`, else the `owner` of `config/access.json`), and anyone can read the latest three with `/whatsnew` (all versions with `/whatsnew all`, one version with `/whatsnew 0.1`) in private chats and in every group.
 
 On the workstation, from the repository, for a tagged commit:
 
@@ -498,7 +498,7 @@ pause - Pause reminders for a few days
 resume - Switch reminders back on
 ```
 
-With `config/departments.json` in place the bot writes the group menu itself at every start, where they differ, and the private menus (every exec: `start, deep, brief` for brief recipients, `tasks, whatsnew, help`; members: `start`) whether or not that file exists; this step is then only needed for the profile.
+With `config/departments.json` in place the bot writes the group menu itself at every start, where they differ, and the private menus (every exec: `start, deep, brief` for brief recipients, `tasks, whatsnew, help`; other private chats and all groups: `whatsnew`) whether or not that file exists; this step is then only needed for the profile.
 
 ### Group
 

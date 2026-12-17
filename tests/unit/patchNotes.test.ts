@@ -1,16 +1,16 @@
 import { describe, expect, it, vi } from 'vitest';
 import { patchNoteMessage, whatsNewMessage } from '../../src/copy';
 import { createLogger } from '../../src/logger';
-import { latestNotes, PATCH_NOTES, type PatchNote } from '../../src/patchNotes';
+import { formatNoteDate, latestNotes, PATCH_NOTES, type PatchNote } from '../../src/patchNotes';
 import { alertRecipient } from '../../src/health/stopAlert';
 import { announcePatchNotes } from '../../src/patchNotesAnnounce';
 import { MemoryStore } from '../helpers/memoryStore';
 
 const logger = createLogger('silent');
-const note = (id: string, title = `Title ${id}`): PatchNote => ({ id, title, items: [`Do ${id}.`] });
-const N1 = note('2026-12-01-1');
-const N2 = note('2026-12-05-1');
-const N3 = note('2026-12-09-1');
+const note = (id: string, version = '0.1', date = id.slice(0, 10), title = `Title ${id}`): PatchNote => ({ id, version, date, title, items: [`Do ${id}.`] });
+const N1 = note('2026-12-01-1', '0.1', '2026-12-01');
+const N2 = note('2026-12-05-1', '0.2', '2026-12-05');
+const N3 = note('2026-12-09-1', '0.3', '2026-12-09');
 
 function start(store: MemoryStore, notes: readonly PatchNote[], options: { failSends?: number; recipient?: number | null } = {}) {
   const sent: string[] = [];
@@ -34,6 +34,13 @@ function start(store: MemoryStore, notes: readonly PatchNote[], options: { failS
 }
 
 describe('the patch note list', () => {
+  const versionKey = (version: string): [number, number] => {
+    const match = /^(\d+)\.(\d+)$/.exec(version);
+    expect(match).not.toBeNull();
+    return [Number(match![1]), Number(match![2])];
+  };
+  const after = (a: [number, number], b: [number, number]): boolean => a[0] !== b[0] ? a[0] > b[0] : a[1] > b[1];
+
   it('has unique ids of the form YYYY-MM-DD-n in order, oldest first', () => {
     const ids = PATCH_NOTES.map((entry) => entry.id);
     for (const id of ids) expect(id).toMatch(/^\d{4}-\d{2}-\d{2}-\d+$/);
@@ -47,12 +54,38 @@ describe('the patch note list', () => {
     expect(ids).toEqual(sorted);
   });
 
+  it('has versions that strictly increase and dates that never decrease', () => {
+    for (let i = 0; i < PATCH_NOTES.length; i += 1) {
+      const entry = PATCH_NOTES[i]!;
+      expect(entry.version).toMatch(/^\d+\.\d+$/);
+      expect(entry.date).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+      expect(entry.id.startsWith(`${entry.date}-`)).toBe(true);
+      if (i === 0) continue;
+      const previous = PATCH_NOTES[i - 1]!;
+      expect(after(versionKey(entry.version), versionKey(previous.version))).toBe(true);
+      expect(entry.date >= previous.date).toBe(true);
+    }
+  });
+
+  it('starts at version 0.1 on 2026-12-09 and ends with the newest release', () => {
+    expect(PATCH_NOTES[0]).toMatchObject({ version: '0.1', date: '2026-12-09' });
+    expect(PATCH_NOTES.at(-1)!.version > PATCH_NOTES.at(-2)!.version).toBe(true);
+  });
+
   it('has a title and short items without em dashes in every note', () => {
     for (const entry of PATCH_NOTES) {
       expect(entry.title).not.toBe('');
       expect(entry.items.length).toBeGreaterThan(0);
-      for (const item of entry.items) expect(item).not.toContain('\u2014');
+      for (const item of entry.items) {
+        expect(item.trim()).not.toBe('');
+        expect(item).not.toContain('\u2014');
+      }
     }
+  });
+
+  it('formats a note date as day, short month and year', () => {
+    expect(formatNoteDate('2026-12-08')).toBe('8 Dec 2026');
+    expect(formatNoteDate('2026-12-17')).toBe('17 Dec 2026');
   });
 });
 
@@ -71,6 +104,15 @@ describe('announcing patch notes at start', () => {
     const second = start(store, [N1, N2]);
     await second.done;
     expect(second.sent).toEqual([]);
+  });
+
+  it('never announces a backfilled note, even when it is new', async () => {
+    const store = new MemoryStore();
+    await start(store, [N1, N2]).done;
+    const old: PatchNote = { ...note('2026-12-09-1'), backfilled: true };
+    const next = start(store, [old, N1, N2, N3]);
+    await next.done;
+    expect(next.sent).toEqual([patchNoteMessage(N3)]);
   });
 
   it('sends a note added after the first start exactly once', async () => {
@@ -200,14 +242,14 @@ describe('the recipient', () => {
 });
 
 describe('the messages', () => {
-  it('puts the header, the title and one bullet per item, escaped', () => {
-    const html = patchNoteMessage({ id: 'x', title: 'A <b> & B', items: ['One <i>.', 'Two.'] });
-    expect(html).toBe("<b>What's new in Rais</b>\n\n<b>A &lt;b&gt; &amp; B</b>\n• One &lt;i&gt;.\n• Two.");
+  it('puts the header, the version and date heading, and one bullet per item, escaped', () => {
+    const html = patchNoteMessage({ id: 'x', version: '0.3', date: '2026-12-16', title: 'A <b> & B', items: ['One <i>.', 'Two.'] });
+    expect(html).toBe("<b>What's new in Rais</b>\n\n<b>Rais 0.3</b> · 16 Dec 2026\n• One &lt;i&gt;.\n• Two.");
   });
 
   it('lists notes newest first for /whatsnew', () => {
-    expect(latestNotes(3, [N1, N2, N3, note('2026-12-12-1')]).map((entry) => entry.id)).toEqual(['2026-12-12-1', '2026-12-09-1', '2026-12-05-1']);
+    expect(latestNotes(3, [N1, N2, N3, note('2026-12-12-1', '0.4', '2026-12-12')]).map((entry) => entry.id)).toEqual(['2026-12-12-1', '2026-12-09-1', '2026-12-05-1']);
     const html = whatsNewMessage([N2, N1]);
-    expect(html.indexOf(N2.title)).toBeLessThan(html.indexOf(N1.title));
+    expect(html.indexOf('Rais 0.2')).toBeLessThan(html.indexOf('Rais 0.1'));
   });
 });

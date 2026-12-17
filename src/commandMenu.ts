@@ -3,8 +3,14 @@ import { chatNotFound } from './access';
 import { logError, type Logger } from './logger';
 import { syncMenu, type Menu } from './reminders/profile';
 
-/** The menu of a private chat with a member: /start only. */
-export const memberMenu: Menu = [{ command: 'start', description: 'Meet RaisBobo' }];
+/** The menu of a private chat with anyone: /start and /whatsnew. */
+export const memberMenu: Menu = [
+  { command: 'start', description: 'Meet RaisBobo' },
+  { command: 'whatsnew', description: 'What is new in Rais' },
+];
+
+/** The menu of every group Rais is in: /whatsnew, the one command for everyone there. */
+export const groupMenu: Menu = [{ command: 'whatsnew', description: 'What is new in Rais' }];
 
 /** The menu of a private chat with an exec; /brief is listed for the brief recipients only, /tasks only when reminders are configured. */
 export function execMenu(withBrief: boolean, withTasks: boolean): Menu {
@@ -19,10 +25,11 @@ export function execMenu(withBrief: boolean, withTasks: boolean): Menu {
 }
 
 /**
- * Sets the private command menus: every private chat gets the member menu,
- * and each exec's own chat (its id is the person's id) gets the exec menu.
- * An exec who never opened the chat has none to set; that is logged and does
- * not stop the rest. Returns true when any menu was written.
+ * Sets the command menus: every private chat gets the member menu, every
+ * group gets the group menu, and each exec's own chat (its id is the person's
+ * id) gets the exec menu. An exec who never opened the chat has none to set;
+ * that is logged and does not stop the rest. Returns true when any menu was
+ * written.
  */
 export async function syncPrivateMenus(
   api: Pick<Api, 'getMyCommands' | 'setMyCommands'>,
@@ -32,6 +39,11 @@ export async function syncPrivateMenus(
   let written = false;
   try {
     written = await syncMenu(api, { type: 'all_private_chats' }, memberMenu);
+  } catch (error) {
+    logError(logger, error, 'command_menu_failed');
+  }
+  try {
+    if (await syncMenu(api, { type: 'all_group_chats' }, groupMenu)) written = true;
   } catch (error) {
     logError(logger, error, 'command_menu_failed');
   }

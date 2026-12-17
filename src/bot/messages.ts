@@ -6,8 +6,7 @@ import type { Assistant, Reply } from '../assistant';
 import { sendBrief } from '../brief/send';
 import type { BriefProvider } from '../brief/types';
 import { berlinDate, type Clock } from '../clock';
-import { assistantHelp, line, whatsNewMessage } from '../copy';
-import { latestNotes } from '../patchNotes';
+import { assistantHelp, line, whatsNewReply } from '../copy';
 import { FILE_QUESTION, type AttachedFile } from '../model/files';
 import { deliverAnswer, sendHtmlPart } from '../format/deliver';
 import { withBotUsername, type TelegramTargets } from '../format/links';
@@ -149,6 +148,20 @@ export function isIgnoredMessage(message: Message): boolean {
 }
 
 const COMMAND = /^\/([a-z]+)(?:@\w+)?(?:\s+|$)/i;
+const WHATS_NEW_COMMAND = /^\/(whatsnew)(?:@([A-Za-z0-9_]+))?(?=\s|$)/i;
+
+/**
+ * The argument of a /whatsnew command meant for this bot (plain, or
+ * /whatsnew@thisbot, for any chat), or null for any other text or a command
+ * addressed to another bot.
+ */
+export function whatsNewArgument(text: string, me: UserFromGetMe): string | null {
+  const match = WHATS_NEW_COMMAND.exec(text);
+  if (!match) return null;
+  const target = match[2];
+  if (target !== undefined && target.toLowerCase() !== me.username.toLowerCase()) return null;
+  return text.slice(match[0].length).trim();
+}
 
 /** A leading /command and the rest of the text. */
 function splitCommand(text: string): { command: string | null; rest: string } {
@@ -171,8 +184,37 @@ export function messageComposer(options: MessageHandlerOptions): Composer<BotCon
     const message = ctx.message;
     if (isIgnoredMessage(message)) return;
     const isPrivate = message.chat.type === 'private';
-    const text = addressedText(message, ctx.me, isPrivate);
-    if (text === null) return;
+    const addressed = addressedText(message, ctx.me, isPrivate);
+    // /whatsnew answers everyone in the chats the bot is in, with no tier gate,
+    // also as a plain command in a group or addressed to the bot by name.
+    const whatsNew =
+      addressed !== null
+        ? whatsNewArgument(addressed, ctx.me)
+        : !isPrivate && typeof message.text === 'string'
+          ? whatsNewArgument(message.text, ctx.me)
+          : null;
+    if (whatsNew !== null) {
+      const placement: Placement = {
+        chatId: message.chat.id,
+        ...(message.is_topic_message && message.message_thread_id !== undefined ? { threadId: message.message_thread_id } : {}),
+        ...(isPrivate ? {} : { replyTo: message.message_id }),
+      };
+      const html = whatsNewReply(whatsNew);
+      for (const [index, part] of splitHtml(html).entries()) {
+        await sendHtmlPart(
+          ctx.api,
+          options.logger,
+          placement.chatId,
+          part,
+          placementOptions(index === 0 ? placement : { ...placement, replyTo: undefined }),
+          undefined,
+          { onSent: (id) => (isPrivate ? undefined : options.answers?.add(placement.chatId, id)) },
+        );
+      }
+      return;
+    }
+    if (addressed === null) return;
+    const text = addressed;
     const group = isPrivate ? undefined : options.access.group(message.chat.id);
     if (!isPrivate && group === undefined) return;
     const tier = await options.access.tier(message.from.id);
@@ -356,7 +398,6 @@ async function handle(turn: Turn, person: Person): Promise<void> {
   const sendHtml = htmlSender(turn, allowed);
   if (command === 'start' && isPrivate) return sendHtml(line('start', options.pick));
   if (command === 'help' && isPrivate) return sendHtml(assistantHelp(options.briefRecipients.includes(person.telegramId)));
-  if (command === 'whatsnew' && isPrivate) return sendHtml(whatsNewMessage(latestNotes(3)));
   if (command === 'access' && isPrivate && person.telegramId === options.access.register.owner) {
     return sendHtml(accessSummary(options.access.register, options.people, await membersToday(options)));
   }

@@ -1,4 +1,4 @@
-import type { PatchNote } from './patchNotes';
+import { formatNoteDate, latestNotes, noteByVersion, PATCH_NOTES, type PatchNote } from './patchNotes';
 import { priorityLabel } from './linear/types';
 import { escapeHtml, type Pick } from './text';
 
@@ -262,7 +262,7 @@ export function assistantHelp(withBrief: boolean): string {
     '/deep: think harder, slower',
     ...(withBrief ? ['/brief: the morning brief now'] : []),
     '/tasks: your open tasks',
-    '/whatsnew: what is new in Rais',
+    '/whatsnew: what is new in Rais (also all, or a version such as 0.1)',
     '/help: this message',
   ].join('\n');
 }
@@ -408,9 +408,9 @@ export const intro = {
   howToAsk: "In here, mention me or reply to one of my messages, otherwise I assume you're talking to someone younger.",
 };
 
-/** One patch note as Telegram HTML: the header, the note's title and one bullet line per item. */
+/** One patch note as Telegram HTML: the version and date heading, then one bullet line per item. */
 export function patchNoteBlock(note: PatchNote): string {
-  return [`<b>${escapeHtml(note.title)}</b>`, ...note.items.map((item) => `• ${escapeHtml(item)}`)].join('\n');
+  return [`<b>Rais ${escapeHtml(note.version)}</b> · ${formatNoteDate(note.date)}`, ...note.items.map((item) => `• ${escapeHtml(item)}`)].join('\n');
 }
 
 /** The message sent to the owner after an update. */
@@ -421,4 +421,24 @@ export function patchNoteMessage(note: PatchNote): string {
 /** The reply of /whatsnew: the given notes, newest first. */
 export function whatsNewMessage(notes: readonly PatchNote[]): string {
   return [`<b>What's new in Rais</b>`, ...notes.flatMap((note) => ['', patchNoteBlock(note)])].join('\n');
+}
+
+/** Every version as one line each, newest first: version, date and title. */
+export function whatsNewAllMessage(notes: readonly PatchNote[] = PATCH_NOTES): string {
+  const lines = [...notes].reverse().map((note) => `${escapeHtml(note.version)} · ${formatNoteDate(note.date)} · ${escapeHtml(note.title)}`);
+  return [`<b>What's new in Rais</b>`, '', ...lines].join('\n');
+}
+
+/**
+ * The reply of /whatsnew: all versions for `all`, one version for an exact
+ * version such as `0.1`, and the newest three for an empty or unknown argument.
+ */
+export function whatsNewReply(argument: string, notes: readonly PatchNote[] = PATCH_NOTES): string {
+  const wanted = argument.trim();
+  if (wanted.toLowerCase() === 'all') return whatsNewAllMessage(notes);
+  if (wanted !== '') {
+    const found = noteByVersion(wanted, notes);
+    if (found !== undefined) return whatsNewMessage([found]);
+  }
+  return whatsNewMessage(latestNotes(3, notes));
 }
