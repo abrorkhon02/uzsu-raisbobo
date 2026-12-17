@@ -1,5 +1,12 @@
 import { describe, expect, it, vi } from 'vitest';
-import { patchNoteBlock, patchNoteMessage, whatsNewMessage, whatsNewParts } from '../../src/copy';
+import {
+  WHATS_NEW_PAGE_SIZE,
+  patchNoteBlock,
+  patchNoteMessage,
+  whatsNewMessage,
+  whatsNewPageFor,
+  whatsNewPageFromCallback,
+} from '../../src/copy';
 import { visibleLength } from '../../src/text';
 import { createLogger } from '../../src/logger';
 import { formatNoteDate, latestNotes, PATCH_NOTES, type PatchNote } from '../../src/patchNotes';
@@ -257,20 +264,61 @@ describe('the messages', () => {
     expect(html).toContain('<blockquote expandable>');
   });
 
-  it('shows every version newest first for plain, all and unknown arguments, and one version for an exact one', () => {
-    const all = whatsNewParts('', [N1, N2, N3]);
-    expect(all).toEqual([whatsNewMessage([N3, N2, N1])]);
-    expect(whatsNewParts('all', [N1, N2, N3])).toEqual(all);
-    expect(whatsNewParts('99', [N1, N2, N3])).toEqual(all);
-    expect(whatsNewParts('later', [N1, N2, N3])).toEqual(all);
-    expect(whatsNewParts('0.2', [N1, N2, N3])).toEqual([whatsNewMessage([N2])]);
+  it('shows newest first on one page for plain, all and unknown arguments, and one version for an exact one', () => {
+    const notes = [N1, N2, N3];
+    const plain = whatsNewPageFor('', notes)!;
+    expect(plain.html).toBe(whatsNewMessage([N3, N2, N1]));
+    expect(plain.keyboard).toEqual([]);
+    expect(plain.pages).toBe(1);
+    expect(whatsNewPageFor('all', notes)).toEqual(plain);
+    expect(whatsNewPageFor('99', notes)).toEqual(plain);
+    expect(whatsNewPageFor('later', notes)).toEqual(plain);
+    expect(whatsNewPageFor('0.2', notes)).toEqual({ html: whatsNewMessage([N2]), keyboard: [], page: 1, pages: 1 });
   });
 
-  it('returns no parts when there are no notes', () => {
-    expect(whatsNewParts('', [])).toEqual([]);
+  it('returns no page when there are no notes', () => {
+    expect(whatsNewPageFor('', [])).toBeNull();
+    expect(whatsNewPageFromCallback('wn:1')).not.toBeNull();
+    expect(whatsNewPageFromCallback('wn:1', [])).toBeNull();
   });
 
-  it('keeps the header attached to an oversized first note and splits them together', () => {
+  it('puts the 5 newest versions on page 1 and the rest on the next page, with only buttons that lead somewhere', () => {
+    const notes = Array.from({ length: 7 }, (_, i) => note(`2026-12-0${i + 1}-1`, `0.${i + 1}`, `2026-12-0${i + 1}`));
+    const first = whatsNewPageFor('', notes)!;
+    expect(WHATS_NEW_PAGE_SIZE).toBe(5);
+    expect(first.page).toBe(1);
+    expect(first.pages).toBe(2);
+    expect(first.html.startsWith("<b>What's new in Rais</b> · 1/2\n\n")).toBe(true);
+    for (const version of ['0.7', '0.6', '0.5', '0.4', '0.3']) expect(first.html).toContain(`Rais ${version}`);
+    expect(first.html).not.toContain('Rais 0.2');
+    expect(first.html).not.toContain('Rais 0.1');
+    expect(first.keyboard).toEqual([[{ text: 'Older ›', callback_data: 'wn:2' }]]);
+
+    const second = whatsNewPageFromCallback('wn:2', notes)!;
+    expect(second.page).toBe(2);
+    expect(second.pages).toBe(2);
+    expect(second.html.startsWith("<b>What's new in Rais</b> · 2/2\n\n")).toBe(true);
+    expect(second.html).toContain('Rais 0.2');
+    expect(second.html).toContain('Rais 0.1');
+    expect(second.html).not.toContain('Rais 0.7');
+    expect(second.keyboard).toEqual([[{ text: '‹ Newer', callback_data: 'wn:1' }]]);
+    expect(whatsNewPageFromCallback('wn:1', notes)!.html).toBe(first.html);
+  });
+
+  it('offers both directions on a middle page and refuses malformed or out-of-range callbacks', () => {
+    const notes = Array.from({ length: 11 }, (_, i) => note(`2026-12-${String(i + 1).padStart(2, '0')}-1`, `0.${i + 1}`, `2026-12-${String(i + 1).padStart(2, '0')}`));
+    const middle = whatsNewPageFromCallback('wn:2', notes)!;
+    expect(middle.pages).toBe(3);
+    expect(middle.keyboard).toEqual([
+      [
+        { text: '‹ Newer', callback_data: 'wn:1' },
+        { text: 'Older ›', callback_data: 'wn:3' },
+      ],
+    ]);
+    for (const data of ['wn:0', 'wn:01', 'wn:4', 'wn:99', 'wn:', 'wn:x', 'wx:1', '']) expect(whatsNewPageFromCallback(data, notes)).toBeNull();
+  });
+
+  it('keeps the header attached to an oversized first note across pages within the message limit', () => {
     const oversized: PatchNote = {
       id: '2026-12-17-9',
       version: '0.9',
@@ -278,50 +326,70 @@ describe('the messages', () => {
       title: 'Oversized',
       items: Array.from({ length: 120 }, (_, i) => `Item ${i + 1} ${'x'.repeat(40)}.`),
     };
-    const parts = whatsNewParts('', [oversized]);
-    expect(parts.length).toBeGreaterThan(1);
-    for (const part of parts) {
-      expect(htmlProblem(part)).toBeNull();
-      expect(visibleLength(part)).toBeLessThanOrEqual(4096);
-      expect(part).not.toBe("<b>What's new in Rais</b>");
+    const first = whatsNewPageFor('', [oversized])!;
+    expect(first.pages).toBeGreaterThan(1);
+    const pages = Array.from({ length: first.pages }, (_, i) => whatsNewPageFromCallback(`wn:${i + 1}`, [oversized])!);
+    for (const page of pages) {
+      expect(htmlProblem(page.html)).toBeNull();
+      expect(visibleLength(page.html)).toBeLessThanOrEqual(4096);
+      expect(page.html).not.toBe("<b>What's new in Rais</b>");
     }
-    expect(parts[0]!.startsWith("<b>What's new in Rais</b>\n\n<b>Rais 0.9</b>")).toBe(true);
-    expect(parts.join('\n')).toContain('Item 120');
-    const tiny = whatsNewParts('', [oversized], 30);
-    expect(tiny[0]).not.toBe("<b>What's new in Rais</b>");
-    expect(tiny[0]!.startsWith("<b>What's new in Rais</b>\n\n")).toBe(true);
-    for (const part of tiny) {
-      expect(htmlProblem(part)).toBeNull();
-      expect(visibleLength(part)).toBeLessThanOrEqual(30);
+    expect(pages[0]!.html.startsWith("<b>What's new in Rais</b> · 1/")).toBe(true);
+    expect(pages[0]!.html).toContain('<b>Rais 0.9</b>');
+    expect(pages.map((page) => page.html).join('\n')).toContain('Item 120');
+    expect(first.keyboard).toEqual([[{ text: 'Older ›', callback_data: 'wn:2' }]]);
+
+    const tinyFirst = whatsNewPageFor('', [oversized], 120)!;
+    expect(tinyFirst.pages).toBeGreaterThan(1);
+    const tiny = Array.from({ length: tinyFirst.pages }, (_, i) => whatsNewPageFromCallback(`wn:${i + 1}`, [oversized], 120)!);
+    expect(tiny[0]!.html).not.toBe("<b>What's new in Rais</b>");
+    expect(tiny[0]!.html.startsWith("<b>What's new in Rais</b> · 1/")).toBe(true);
+    for (const page of tiny) {
+      expect(htmlProblem(page.html)).toBeNull();
+      expect(visibleLength(page.html)).toBeLessThanOrEqual(120);
+    }
+    expect(tiny.map((page) => page.html).join('\n')).toContain('Item 120');
+  });
+
+  it('keeps every page body plus its label within a small limit', () => {
+    const notes: PatchNote[] = Array.from({ length: 8 }, (_, i) => ({
+      id: `2026-12-${String(i + 1).padStart(2, '0')}-1`,
+      version: `0.${i + 1}`,
+      date: '2026-12-10',
+      title: `Release ${i + 1}`,
+      items: [`Item one of release ${i + 1} with enough words to matter.`],
+    }));
+    const limit = 140;
+    const first = whatsNewPageFor('', notes, limit)!;
+    expect(first.pages).toBeGreaterThan(1);
+    const pages = Array.from({ length: first.pages }, (_, i) => whatsNewPageFromCallback(`wn:${i + 1}`, notes, limit)!);
+    for (const page of pages) {
+      expect(htmlProblem(page.html)).toBeNull();
+      expect(visibleLength(page.html)).toBeLessThanOrEqual(limit);
     }
   });
 
-  it('splits a long /whatsnew only between versions and keeps every quote whole', () => {
+  it('fits fewer than 5 versions on a page when 5 would pass the message limit, and splits only between versions when they fit', () => {
     const longNotes: PatchNote[] = Array.from({ length: 8 }, (_, i) => ({
       id: `2026-12-1${i}-1`,
       version: `0.${i + 1}`,
       date: '2026-12-10',
       title: `Release ${i + 1}`,
-      items: Array.from({ length: 6 }, (_, j) => `Item ${j + 1} of release ${i + 1} ${'x'.repeat(90)}.`),
+      items: Array.from({ length: 6 }, (_, j) => `Item ${j + 1} of release ${i + 1} ${'x'.repeat(180)}.`),
     }));
     const blocks = [...longNotes].reverse().map(patchNoteBlock);
-    const parts = whatsNewParts('', longNotes);
-    expect(parts.length).toBeGreaterThan(1);
-    const header = "<b>What's new in Rais</b>";
-    for (const part of parts) {
-      expect(htmlProblem(part)).toBeNull();
-      expect(visibleLength(part)).toBeLessThanOrEqual(4096);
-      expect(part.split('<blockquote expandable>')).toHaveLength(part.split('</blockquote>').length);
-    }
-    expect(parts[0]!.startsWith(`${header}\n\n`)).toBe(true);
-    const seen: string[] = [];
-    for (const [index, part] of parts.entries()) {
-      const body = index === 0 ? part.slice(header.length + 2) : part;
-      const partBlocks = body.split('\n\n');
-      for (const block of partBlocks) expect(blocks).toContain(block);
-      expect(partBlocks.join('\n\n')).toBe(body);
-      seen.push(...partBlocks);
-    }
-    expect(seen).toEqual(blocks);
+    const first = whatsNewPageFor('', longNotes)!;
+    expect(first.pages).toBeGreaterThan(1);
+    const pages = Array.from({ length: first.pages }, (_, i) => whatsNewPageFromCallback(`wn:${i + 1}`, longNotes)!);
+    const pageBlocks = pages.map((page) => {
+      expect(htmlProblem(page.html)).toBeNull();
+      expect(visibleLength(page.html)).toBeLessThanOrEqual(4096);
+      expect(page.html.split('<blockquote expandable>')).toHaveLength(page.html.split('</blockquote>').length);
+      const headerEnd = page.html.indexOf('\n\n');
+      return page.html.slice(headerEnd + 2).split('\n\n');
+    });
+    expect(Math.min(...pageBlocks.map((entries) => entries.length))).toBeLessThan(WHATS_NEW_PAGE_SIZE);
+    for (const entries of pageBlocks) for (const block of entries) expect(blocks).toContain(block);
+    expect(pageBlocks.flat()).toEqual(blocks);
   });
 });

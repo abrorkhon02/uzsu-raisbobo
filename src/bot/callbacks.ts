@@ -1,8 +1,8 @@
-import { Composer } from 'grammy';
-import { toast } from '../copy';
+import { Composer, GrammyError } from 'grammy';
+import { toast, WHATS_NEW_CALLBACK_PREFIX, whatsNewPageFromCallback } from '../copy';
 import type { Access } from '../access';
 import type { KeyedLock } from '../keyedLock';
-import { logError, type Logger } from '../logger';
+import { errorSummary, logError, type Logger } from '../logger';
 import { parseCallbackData, type ActionService, type PressResult } from '../services/actions';
 import type { BotContext } from './context';
 
@@ -71,13 +71,42 @@ export function callbackComposer(options: CallbackHandlerOptions): Composer<BotC
 const OLD_DETAILS_DATA = /^(?:dt:[\w-]{4,32}|dm:[\w-]{4,32}:\d{1,3})$/;
 
 /**
- * Presses on the old Details and More buttons. They open nothing any more, so
- * every press gets the stale toast whoever presses; nothing is revealed.
+ * Presses that come before the confirmation-card handlers: the Newer and Older
+ * buttons of /whatsnew, which anyone in the chat may press, and the old Details
+ * and More buttons, which open nothing any more so every press gets the stale
+ * toast. A /whatsnew press edits the page in place; malformed or out-of-range
+ * page data answers the press quietly and changes nothing.
  */
-export function oldDetailsComposer(logger: Logger): Composer<BotContext> {
+export function earlyCallbacksComposer(logger: Logger): Composer<BotContext> {
   const composer = new Composer<BotContext>();
   composer.on('callback_query:data', async (ctx, next) => {
-    if (!OLD_DETAILS_DATA.test(ctx.callbackQuery.data)) return next();
+    const data = ctx.callbackQuery.data;
+    if (data.startsWith(WHATS_NEW_CALLBACK_PREFIX)) {
+      const view = whatsNewPageFromCallback(data);
+      const message = ctx.callbackQuery.message;
+      if (view !== null && message !== undefined) {
+        try {
+          await ctx.api.editMessageText(message.chat.id, message.message_id, view.html, {
+            parse_mode: 'HTML',
+            link_preview_options: { is_disabled: true },
+            ...(view.keyboard.length > 0 ? { reply_markup: { inline_keyboard: view.keyboard } } : {}),
+          });
+        } catch (error) {
+          // A repeated press on the page already shown is refused as not modified; nothing is wrong.
+          const description = error instanceof GrammyError ? error.description : '';
+          if (!/message is not modified/i.test(description)) {
+            if (/message to edit not found/i.test(description)) {
+              logger.warn({ event: 'whatsnew_message_to_edit_not_found', err: errorSummary(error) }, 'whatsnew message to edit not found');
+            } else {
+              logger.warn({ event: 'whatsnew_edit_failed', err: errorSummary(error) }, 'whatsnew page edit failed');
+            }
+          }
+        }
+      }
+      await ctx.answerCallbackQuery().catch((error: unknown) => logError(logger, error, 'press_answer_failed'));
+      return;
+    }
+    if (!OLD_DETAILS_DATA.test(data)) return next();
     await ctx.answerCallbackQuery({ text: toast.stale }).catch((error: unknown) => logError(logger, error, 'press_answer_failed'));
   });
   return composer;

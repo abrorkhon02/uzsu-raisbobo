@@ -43,13 +43,14 @@ describe('private chats', () => {
     expect(sent.map((c) => c.payload.parse_mode)).toEqual(['HTML', 'HTML']);
   });
 
-  it('leaves /whatsnew to RaisBobo: every version collapsed as HTML, no model call', async () => {
+  it('leaves /whatsnew to RaisBobo: the newest versions collapsed as HTML with paging, no model call', async () => {
     await h.send(privateText(TG.amina, '/whatsnew'));
     expect(h.model.requests).toEqual([]);
     const sent = h.tg.messagesTo(TG.amina.id);
-    expect(sent.length).toBeGreaterThan(0);
+    expect(sent).toHaveLength(1);
     for (const message of sent) expect(message.payload.parse_mode).toBe('HTML');
-    expect(sent.map((message) => String(message.payload.text)).join('\n\n')).toContain("<b>What's new in Rais</b>\n\n<b>Rais 0.10</b> · 17 Dec 2026 · Folded release notes\n<blockquote expandable>• /whatsnew lists every version with its date and title, each folded so it opens with a tap.");
+    expect(String(sent[0]!.payload.text)).toContain("<b>What's new in Rais</b> · 1/2\n\n<b>Rais 0.10</b> · 17 Dec 2026 · Folded release notes\n<blockquote expandable>• /whatsnew lists every version with its date and title, each folded so it opens with a tap.");
+    expect(sent[0]!.payload.reply_markup).toEqual({ inline_keyboard: [[{ text: 'Older ›', callback_data: 'wn:2' }]] });
   });
 
   it('gives a stranger the polite line for the four commands, and keeps RaisBobo\'s silence for anything else', async () => {
