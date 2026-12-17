@@ -43,8 +43,9 @@ function roleGrants(role: AskerRole, target: Required<SummaryTarget>): boolean {
 }
 
 export function summaryScope(asker: SummaryAsker, target: SummaryTarget): SummaryScope {
-  if (target.branch === undefined || target.team === undefined) return { allowed: false, reason: 'untagged' };
   if (asker.roles.length === 0) return { allowed: false, reason: 'no_role' };
+  if (asker.roles.some((role) => !role.toConfirm && role.level === 'chairperson')) return { allowed: true };
+  if (target.branch === undefined || target.team === undefined) return { allowed: false, reason: 'untagged' };
   const tagged = { chatId: target.chatId, branch: target.branch, team: target.team };
   if (asker.roles.some((role) => roleGrants(role, tagged))) return { allowed: true };
   if (asker.memberOf.has(target.chatId)) return { allowed: true };

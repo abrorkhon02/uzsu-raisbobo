@@ -2,7 +2,6 @@ import { existsSync, readFileSync } from 'node:fs';
 import { z } from 'zod';
 import { ConfigError, describeIssues, EXEC_DEFAULT_MAX_TOKENS } from './config';
 import type { People } from './people';
-import { normalizeUsername, STORED_USERNAME_PATTERN } from './register/fields';
 import { STRUCTURE_ROLE_BRANCHES, STRUCTURE_ROLE_TEAMS } from './structure/roles';
 import { escapeHtml } from './text';
 
@@ -43,8 +42,7 @@ const DUPLICATE_EXCLUDE_RULE = 'exclude must not list the same chat twice';
 const BRANCH_RULE = `branch must be one of ${STRUCTURE_ROLE_BRANCHES.join(', ')}`;
 const TEAM_RULE = `team must be one of ${STRUCTURE_ROLE_TEAMS.join(', ')}`;
 const BRANCH_TEAM_RULE = 'branch and team must be set together';
-const GLOBAL_ROLE_ID_RULE = 'must give either telegramId or telegramUsername, not both';
-const GLOBAL_USERNAME_RULE = 'telegramUsername must be 4 to 32 letters, digits or underscores, with an optional leading @';
+const GLOBAL_ROLE_ID_RULE = 'telegramId is required and must be a Telegram id (a positive whole number)';
 const GLOBAL_LEVEL_RULE = 'level must be chairperson or executive';
 export const BRIEF_ENV_RULE =
   'BRIEF_TELEGRAM_ID must be unset while config/access.json exists: list the brief recipients in its brief field';
@@ -66,10 +64,9 @@ export interface AccessGroup {
   team?: GroupTeam;
 }
 
-/** A global role of the register; its branch is always Global. */
+/** A global role of the register; its branch is always Global and it is matched by Telegram id only. */
 export interface GlobalRole {
-  telegramId?: number;
-  telegramUsername?: string;
+  telegramId: number;
   level: GlobalRoleLevel;
   team: GroupTeam;
 }
@@ -111,7 +108,7 @@ export interface AccessRegister {
   members: MemberLimits | null;
   /** The discussion memory; absent means nothing is excluded. */
   memory?: MemorySettings;
-  /** Global roles for chat summaries, matched by Telegram id or username at request time. */
+  /** Global roles for chat summaries, matched by Telegram id at request time. */
   globalRoles?: readonly GlobalRole[];
 }
 
@@ -136,8 +133,7 @@ const groupSchema = z.strictObject({
 });
 
 const globalRoleSchema = z.strictObject({
-  telegramId: telegramId.optional(),
-  telegramUsername: z.string({ error: GLOBAL_USERNAME_RULE }).trim().max(33, GLOBAL_USERNAME_RULE).optional(),
+  telegramId: z.number({ error: GLOBAL_ROLE_ID_RULE }).int(GLOBAL_ROLE_ID_RULE).positive(GLOBAL_ROLE_ID_RULE),
   level: z.enum(['chairperson', 'executive'], { error: GLOBAL_LEVEL_RULE }),
   team: z.enum(STRUCTURE_ROLE_TEAMS, { error: TEAM_RULE }),
 });
@@ -220,27 +216,11 @@ export function parseAccessRegister(json: string, options: AccessRegisterOptions
     chats.add(group.chatId);
   });
 
-  const globalRoles: GlobalRole[] = [];
-  data.globalRoles.forEach((entry, index) => {
-    if ((entry.telegramId === undefined) === (entry.telegramUsername === undefined)) {
-      problem(`globalRoles.${index}: ${GLOBAL_ROLE_ID_RULE}`);
-      return;
-    }
-    let telegramUsername: string | undefined;
-    if (entry.telegramUsername !== undefined) {
-      telegramUsername = normalizeUsername(entry.telegramUsername);
-      if (!STORED_USERNAME_PATTERN.test(telegramUsername)) {
-        problem(`globalRoles.${index}: ${GLOBAL_USERNAME_RULE}`);
-        return;
-      }
-    }
-    globalRoles.push({
-      ...(entry.telegramId === undefined ? {} : { telegramId: entry.telegramId }),
-      ...(telegramUsername === undefined ? {} : { telegramUsername }),
-      level: entry.level,
-      team: entry.team,
-    });
-  });
+  const globalRoles: GlobalRole[] = data.globalRoles.map((entry) => ({
+    telegramId: entry.telegramId,
+    level: entry.level,
+    team: entry.team,
+  }));
   if (!data.groups.some((group) => group.kind === 'exec')) problem(`groups: ${EXEC_GROUP_RULE}`);
   const superheroes = data.groups.find((group) => group.chatId === options.groupChatId);
   if (!superheroes || superheroes.kind !== 'exec' || superheroes.country !== 'DE') problem(`groups: ${SUPERHEROES_RULE}`);

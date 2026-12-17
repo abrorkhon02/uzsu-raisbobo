@@ -6,7 +6,7 @@
     { "key": "uk-members", "chatId": -1001234567893, "country": "UK", "kind": "members", "branch": "UK", "team": "other" }
   ],
   "globalRoles": [
-    { "telegramUsername": "example_global", "level": "chairperson", "team": "leadership" }
+    { "telegramId": 100000001, "level": "chairperson", "team": "leadership" }
   ],
   "exec": [100000001, 100000002],
   "brief": [100000001],

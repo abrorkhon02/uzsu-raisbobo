@@ -61,10 +61,17 @@ describe('summaryScope', () => {
     expect(summaryScope(asker([], [-100]), DE_INFOCOM)).toEqual({ allowed: false, reason: 'no_role' });
   });
 
-  it('refuses an untagged chat for everyone', () => {
+  it('refuses an untagged chat to everyone but the Chairperson', () => {
     const chair = asker([role({ branch: 'Global', team: 'leadership', level: 'chairperson', role: 'Chairperson' })]);
-    expect(summaryScope(chair, { chatId: -400 })).toEqual({ allowed: false, reason: 'untagged' });
-    expect(summaryScope(chair, { chatId: -400, branch: 'DE' })).toEqual({ allowed: false, reason: 'untagged' });
+    const deLead = asker([role({ branch: 'DE', team: 'leadership', level: 'branch-leadership', role: 'Secretary General' })], [-400]);
+    expect(summaryScope(chair, { chatId: -400 })).toEqual({ allowed: true });
+    expect(summaryScope(deLead, { chatId: -400 })).toEqual({ allowed: false, reason: 'untagged' });
+    expect(summaryScope(deLead, { chatId: -400, branch: 'DE' })).toEqual({ allowed: false, reason: 'untagged' });
+  });
+
+  it('gives an unconfirmed Chairperson role no grant', () => {
+    const unconfirmed = asker([role({ branch: 'Global', team: 'leadership', level: 'chairperson', role: 'Chairperson', toConfirm: true })]);
+    expect(summaryScope(unconfirmed, DE_INFOCOM)).toEqual({ allowed: false, reason: 'out_of_scope' });
   });
 });
 

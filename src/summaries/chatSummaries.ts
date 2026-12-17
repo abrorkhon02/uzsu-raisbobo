@@ -6,6 +6,7 @@ import type { AccessGroup, AccessRegister } from '../accessRegister';
 import { berlinDate, berlinDateTime } from '../clock';
 import { BOT_LABEL } from '../memory/chatMemory';
 import { MEMORY_MS } from '../memory/constants';
+import { redactEmails } from '../notion/write';
 import type { Store } from '../store/types';
 import type { AskerRole, SummaryAsker, SummaryBranch, SummaryTarget, SummaryTeam } from './scope';
 
@@ -13,6 +14,8 @@ import type { AskerRole, SummaryAsker, SummaryBranch, SummaryTarget, SummaryTeam
 export const SUMMARY_MESSAGE_LIMIT = 30;
 /** The most saved facts of the target chat handed to the summary model. */
 export const SUMMARY_FACT_LIMIT = 50;
+/** The longest summary text delivered, leaving room for the notice line and link defanging under Telegram's limit. */
+export const SUMMARY_MAX_CHARS = 3800;
 
 /** One plain line for any refusal: no content and no hint of what the chat holds. */
 export const SUMMARY_DENIED = 'You cannot summarise that chat.';
@@ -20,7 +23,7 @@ export const SUMMARY_DENIED = 'You cannot summarise that chat.';
 export const SUMMARY_UNREACHABLE = 'I cannot reach that chat right now, so I cannot summarise it.';
 /** The fixed line in the asking chat when the summary went out privately. */
 export const SUMMARY_SENT = 'Sent you the summary privately.';
-/** The fixed line in the asking chat when the private message could not be sent. */
+/** The fixed line in the asking chat when the private message could not be sent because the asker has not started the bot. */
 export const SUMMARY_SEND_FAILED = 'Start a private chat with me first, then ask again.';
 
 /** The target chat a request named, with its key and stored title when known. */
@@ -87,27 +90,39 @@ function targetOf(group: AccessGroup, title?: string): ResolvedSummaryTarget {
 }
 
 /**
- * Resolves the chat a request names: by group key, then by branch and team
- * words, then by the stored chat title of a configured group. Several matches
- * at one step answer as ambiguous with their keys.
+ * Resolves the chat a request names among the groups the asker may summarise:
+ * by group key, then by branch and team words, then by the stored chat title
+ * of a configured group. Several matches at one step answer as ambiguous with
+ * their keys. Groups refused by `canSummarise` never match and never reach the
+ * ambiguous list or the title lookup.
  */
-export async function resolveSummaryTarget(query: string, register: AccessRegister, store: Store): Promise<TargetResolution> {
+export async function resolveSummaryTarget(
+  query: string,
+  register: AccessRegister,
+  store: Store,
+  canSummarise: (group: AccessGroup) => Promise<boolean> | boolean,
+): Promise<TargetResolution> {
+  const candidates: AccessGroup[] = [];
+  for (const group of register.groups) {
+    if (await canSummarise(group)) candidates.push(group);
+  }
+  if (candidates.length === 0) return { kind: 'none' };
   const trimmed = query.trim();
   const lower = trimmed.toLowerCase();
-  const keyMatches = register.groups.filter((group) => group.key === lower);
+  const keyMatches = candidates.filter((group) => group.key === lower);
   if (keyMatches.length === 1) return { kind: 'found', target: targetOf(keyMatches[0]!) };
   if (keyMatches.length > 1) return { kind: 'ambiguous', keys: keyMatches.map((group) => group.key) };
 
   const parsed = parseBranchTeam(trimmed);
   if (parsed !== null) {
-    const matches = register.groups.filter((group) => group.branch === parsed.branch && group.team === parsed.team);
+    const matches = candidates.filter((group) => group.branch === parsed.branch && group.team === parsed.team);
     if (matches.length > 1) return { kind: 'ambiguous', keys: matches.map((group) => group.key) };
     if (matches.length === 1) return { kind: 'found', target: targetOf(matches[0]!) };
   }
 
-  const titles = await store.chatTitles(register.groups.map((group) => group.chatId));
+  const titles = await store.chatTitles(candidates.map((group) => group.chatId));
   const titleMatchesFound: { group: AccessGroup; title: string }[] = [];
-  for (const group of register.groups) {
+  for (const group of candidates) {
     const title = titles.get(group.chatId);
     if (title !== undefined && titleMatches(title, trimmed)) titleMatchesFound.push({ group, title });
   }
@@ -121,14 +136,15 @@ export async function resolveSummaryTarget(query: string, register: AccessRegist
 
 /**
  * The asker's scope right now: stored Structure roles of their register entry,
- * global roles matched by Telegram id or register username, and their current
- * member row in the target chat.
+ * global roles matched by Telegram id, and a live Telegram membership check of
+ * the target chat. A missing or failed membership check denies membership.
  */
 export async function buildSummaryAsker(
   store: Store,
   register: AccessRegister,
   askerId: number,
   targetChatId: number,
+  probeMember?: (chatId: number, userId: number) => Promise<boolean>,
 ): Promise<SummaryAsker> {
   const person = await store.findRegisterPersonByContact({ telegramId: askerId });
   const roles: AskerRole[] = [];
@@ -139,14 +155,8 @@ export async function buildSummaryAsker(
       roles.push({ branch: role.branch, team: role.team, level: role.level, role: role.role, toConfirm: role.toConfirm });
     }
   }
-  const username = person?.telegramUsername ?? null;
   for (const entry of register.globalRoles ?? []) {
-    const byId = entry.telegramId !== undefined && entry.telegramId === askerId;
-    const byUsername =
-      entry.telegramUsername !== undefined &&
-      username !== null &&
-      entry.telegramUsername.trim().replace(/^@/, '').toLowerCase() === username.toLowerCase();
-    if (!byId && !byUsername) continue;
+    if (entry.telegramId !== askerId) continue;
     roles.push({
       branch: 'Global',
       team: entry.team,
@@ -155,21 +165,18 @@ export async function buildSummaryAsker(
       toConfirm: false,
     });
   }
-  const memberships = await store.listGroupMemberships(targetChatId);
   const memberOf = new Set<number>();
-  if (memberships.some((row) => row.chatId === targetChatId && row.telegramId === askerId && row.status === 'member')) {
-    memberOf.add(targetChatId);
-  }
+  const isMember = probeMember === undefined ? false : await probeMember(targetChatId, askerId).catch(() => false);
+  if (isMember) memberOf.add(targetChatId);
   return { roles, memberOf };
 }
 
-const EMAIL_PATTERN = /[\p{L}\p{N}._%+-]+@[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)+/gu;
 const PHONE_CANDIDATE = /(?<![\p{L}\p{N}+])(?:\+|00|0)[\d \t().-]{5,}\d(?![\p{L}\p{N}])/gu;
 const DATE_LIKE = /^\d{1,2}[./-]\d{1,2}[./-]\d{2,4}\b/;
 
-/** Removes email addresses and phone numbers from text. */
+/** Removes email addresses (canonical rule) and phone numbers from text. */
 export function redact(text: string): string {
-  return text.replace(EMAIL_PATTERN, '[redacted email]').replace(PHONE_CANDIDATE, (match) => {
+  return redactEmails(text).replace(PHONE_CANDIDATE, (match) => {
     const digits = match.replace(/\D/g, '');
     if (digits.length < 9 || digits.length > 15) return match;
     if (DATE_LIKE.test(match)) return match;
@@ -184,15 +191,15 @@ export interface SummaryMaterial {
 }
 
 /**
- * The material of one summary: the last 30 stored messages of the chat (exec
- * rows included only for an exec right now) and the saved facts of that chat
- * (members-visible ones unless the asker is an exec now), with emails and
- * phone numbers redacted.
+ * The material of one summary: the last 30 stored messages of the chat and
+ * the saved facts of that chat. Exec-only rows and facts are included only
+ * when the caller determined the delivery may carry them, with emails and
+ * phone numbers redacted from message text, sender names, the title and facts.
  */
 export async function collectSummaryMaterial(
   store: Store,
   target: ResolvedSummaryTarget,
-  isExec: boolean,
+  includeExec: boolean,
   now: Date,
   excludeMessageId?: number,
 ): Promise<SummaryMaterial> {
@@ -204,12 +211,12 @@ export async function collectSummaryMaterial(
       match: 'all',
       since,
       limit: excludeMessageId === undefined ? SUMMARY_MESSAGE_LIMIT : SUMMARY_MESSAGE_LIMIT + 1,
-      includeExecRows: isExec,
+      includeExecRows: includeExec,
     }),
     store.searchSavedFacts({
       terms: [],
       match: 'all',
-      membersOnly: !isExec,
+      membersOnly: !includeExec,
       limit: SUMMARY_FACT_LIMIT,
       sourceChatId: target.chatId,
     }),
@@ -219,7 +226,7 @@ export async function collectSummaryMaterial(
     .slice(0, SUMMARY_MESSAGE_LIMIT)
     .reverse();
   const lines = messages.map((row) => {
-    const sender = row.bot === true ? BOT_LABEL : row.senderName.trim() === '' ? 'unknown' : row.senderName.trim();
+    const sender = row.bot === true ? BOT_LABEL : row.senderName.trim() === '' ? 'unknown' : redact(row.senderName.trim());
     return `[${berlinDateTime(row.date)} ${sender}] ${redact(row.text)}`;
   });
   const factLines = facts.map((fact) => `[${berlinDate(fact.sourceDate)}] ${redact(fact.text)}`);

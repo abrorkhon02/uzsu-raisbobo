@@ -61,6 +61,32 @@ export function containsEmail(text: string): boolean {
   return true;
 }
 
+const REDACTED_EMAIL = '[redacted email]';
+const EMAIL_ALL = new RegExp(EMAIL.source, 'gu');
+const OBFUSCATED_ALL = new RegExp(OBFUSCATED.source, 'giu');
+
+/**
+ * Removes every email-like run from the text, plain or disguised, using the
+ * same normalisation and decode passes as containsEmail. The returned text is
+ * normalised the same way (compatibility forms, format characters, entities
+ * and percent-encoding decoded) with each matched run replaced.
+ */
+export function redactEmails(text: string): string {
+  let current = text;
+  for (let pass = 0; pass <= MAX_DECODE_PASSES; pass += 1) {
+    const normal = current.normalize('NFKC').replace(/\p{Cf}/gu, '');
+    const replaced = normal.replace(EMAIL_ALL, REDACTED_EMAIL).replace(OBFUSCATED_ALL, REDACTED_EMAIL);
+    const next = decodeEntities(decodePercent(replaced));
+    if (next === replaced) return replaced;
+    current = next;
+  }
+  return current
+    .normalize('NFKC')
+    .replace(/\p{Cf}/gu, '')
+    .replace(EMAIL_ALL, REDACTED_EMAIL)
+    .replace(OBFUSCATED_ALL, REDACTED_EMAIL);
+}
+
 /** The text as Notion rich-text items of at most 2000 characters, never cutting a surrogate pair. */
 export function richText(text: string): Record<string, unknown>[] {
   const items: Record<string, unknown>[] = [];
