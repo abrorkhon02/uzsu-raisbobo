@@ -1,5 +1,6 @@
 import { Composer } from 'grammy';
 import type { Clock } from '../clock';
+import { pollTotalsOf } from '../services/pollSnapshot';
 import { logError, type Logger } from '../logger';
 import type { Store } from '../store/types';
 import type { BotContext } from './context';
@@ -39,6 +40,7 @@ export function pollComposer(options: PollComposerOptions): Composer<BotContext>
         pollId: poll.id,
         telegramUserId: answer.user.id,
         optionIds: [...answer.option_ids],
+        optionPersistentIds: [...(answer.option_persistent_ids ?? [])],
         voterName: displayName(answer.user),
         answeredAt: options.clock(),
       });
@@ -55,7 +57,7 @@ export function pollComposer(options: PollComposerOptions): Composer<BotContext>
       if (!poll || (poll.closedAt !== null && !update.is_closed)) return;
       await options.store.updatePollTotals(
         poll.id,
-        { counts: update.options.map((option) => option.voter_count), voters: update.total_voter_count },
+        pollTotalsOf(update),
         update.is_closed ? options.clock() : null,
       );
     } catch (error) {

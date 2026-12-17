@@ -7,6 +7,7 @@ afterAll(async () => {
   if (usingPrisma()) await testPrisma().$disconnect();
 });
 
+const SEEDED = [{ persistentId: 'id-Pizza', text: 'Pizza', addedBy: null }, { persistentId: 'id-Sushi', text: 'Sushi', addedBy: null }, { persistentId: 'id-Soup', text: 'Soup', addedBy: null }];
 const CREATED = new Date('2026-11-08T12:00:00.000Z');
 
 async function seedPoll(h: Harness, telegramPollId = 'poll-1') {
@@ -35,10 +36,10 @@ describe('poll updates', () => {
     const stored = await seedPoll(h);
     h.now.value = new Date('2026-11-08T12:05:00.000Z');
 
-    await h.send(pollAnswer(TG.bek, 'poll-1', [0, 2]));
+    await h.send(pollAnswer(TG.bek, 'poll-1', [0, 2], ['id-Pizza', 'id-Soup']));
 
     expect(await h.rawStore.pollAnswers(stored.id)).toEqual([
-      { pollId: stored.id, telegramUserId: TG.bek.id, optionIds: [0, 2], voterName: TG.bek.first_name, answeredAt: h.now.value },
+      { pollId: stored.id, telegramUserId: TG.bek.id, optionIds: [0, 2], optionPersistentIds: ['id-Pizza', 'id-Soup'], voterName: TG.bek.first_name, answeredAt: h.now.value },
     ]);
   });
 
@@ -88,18 +89,37 @@ describe('poll updates', () => {
 
     await h.send(poll('poll-1', { texts: ['Pizza', 'Sushi', 'Soup'], counts: [2, 1, 0] }));
     let stored = (await h.rawStore.findPollByTelegramId('poll-1'))!;
-    expect(stored.totals).toEqual({ counts: [2, 1, 0], voters: 3 });
+    expect(stored.totals).toEqual({ counts: [2, 1, 0], voters: 3, options: SEEDED });
     expect(stored.closedAt).toBeNull();
 
     h.now.value = new Date('2026-11-08T13:00:00.000Z');
     await h.send(poll('poll-1', { texts: ['Pizza', 'Sushi', 'Soup'], counts: [3, 1, 0], closed: true }));
     stored = (await h.rawStore.findPollByTelegramId('poll-1'))!;
-    expect(stored.totals).toEqual({ counts: [3, 1, 0], voters: 4 });
+    expect(stored.totals).toEqual({ counts: [3, 1, 0], voters: 4, options: SEEDED });
     expect(stored.closedAt).toEqual(h.now.value);
 
     h.now.value = new Date('2026-11-08T14:00:00.000Z');
     await h.send(poll('poll-1', { texts: ['Pizza', 'Sushi', 'Soup'], counts: [3, 1, 0], closed: true }));
     expect((await h.rawStore.findPollByTelegramId('poll-1'))!.closedAt).toEqual(new Date('2026-11-08T13:00:00.000Z'));
+  });
+
+  it('replaces the stored options with the latest list when a member adds one or one is gone', async () => {
+    const h = await createHarness();
+    await seedPoll(h);
+
+    await h.send(poll('poll-1', { texts: ['Pizza', 'Sushi', 'Soup', 'Tacos'], counts: [1, 0, 0, 2], addedBy: { 3: 'Dilnoza' } }));
+    expect((await h.rawStore.findPollByTelegramId('poll-1'))!.totals).toEqual({
+      counts: [1, 0, 0, 2],
+      voters: 3,
+      options: [...SEEDED, { persistentId: 'id-Tacos', text: 'Tacos', addedBy: 'Dilnoza' }],
+    });
+
+    await h.send(poll('poll-1', { texts: ['Pizza', 'Soup', 'Tacos'], counts: [1, 0, 2], addedBy: { 2: 'Dilnoza' } }));
+    expect((await h.rawStore.findPollByTelegramId('poll-1'))!.totals).toEqual({
+      counts: [1, 0, 2],
+      voters: 3,
+      options: [{ persistentId: 'id-Pizza', text: 'Pizza', addedBy: null }, { persistentId: 'id-Soup', text: 'Soup', addedBy: null }, { persistentId: 'id-Tacos', text: 'Tacos', addedBy: 'Dilnoza' }],
+    });
   });
 
   it('writes no row for a vote on an anonymous poll', async () => {
@@ -118,10 +138,10 @@ describe('poll updates', () => {
     await h.send(poll('poll-1', { texts: ['Pizza', 'Sushi', 'Soup'], counts: [1, 0, 0] }));
 
     const stored = (await h.rawStore.findPollByTelegramId('poll-1'))!;
-    expect(stored.totals).toEqual({ counts: [3, 1, 0], voters: 4 });
+    expect(stored.totals).toEqual({ counts: [3, 1, 0], voters: 4, options: SEEDED });
     expect(stored.closedAt).not.toBeNull();
     await h.rawStore.updatePollTotals(stored.id, { counts: [0, 0, 0], voters: 0 }, null);
-    expect((await h.rawStore.findPollById(stored.id))!.totals).toEqual({ counts: [3, 1, 0], voters: 4 });
+    expect((await h.rawStore.findPollById(stored.id))!.totals).toEqual({ counts: [3, 1, 0], voters: 4, options: SEEDED });
   });
 
   it('deletes polls and their votes with the daily memory purge after 180 days', async () => {

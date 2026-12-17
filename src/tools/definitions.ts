@@ -44,7 +44,7 @@ export const MAX_NOTION_VALUE_CHARS = 2000;
 export const MAX_POLL_QUESTION_CHARS = 300;
 export const MAX_POLL_OPTION_CHARS = 100;
 export const MIN_POLL_OPTIONS = 2;
-export const MAX_POLL_OPTIONS = 10;
+export const MAX_POLL_OPTIONS = 12;
 
 export const MAX_REMINDER_TEXT_CHARS = 500;
 /** A reminder is set at most this many days ahead. */
@@ -256,11 +256,12 @@ export const inputSchemas = {
   create_poll: z.object({
     question: lineText('question', MAX_POLL_QUESTION_CHARS),
     options: z
-      .array(lineText('option', MAX_POLL_OPTION_CHARS), { error: 'options must be a list of 2 to 10 options' })
+      .array(lineText('option', MAX_POLL_OPTION_CHARS), { error: 'options must be a list of 2 to 12 options' })
       .min(MIN_POLL_OPTIONS, `a poll needs at least ${MIN_POLL_OPTIONS} options`)
       .max(MAX_POLL_OPTIONS, `a poll has at most ${MAX_POLL_OPTIONS} options`),
     anonymous: z.boolean({ error: 'anonymous must be true or false' }).optional(),
     multiple: z.boolean({ error: 'multiple must be true or false' }).optional(),
+    allow_adding_options: z.boolean({ error: 'allow_adding_options must be true or false' }).optional(),
   }),
   close_poll: z.object({ poll: z.string({ error: 'poll must be a string' }).trim().max(MAX_POLL_QUESTION_CHARS).optional() }),
   poll_results: z.object({ poll: z.string({ error: 'poll must be a string' }).trim().max(MAX_POLL_QUESTION_CHARS).optional() }),
@@ -682,7 +683,7 @@ const POLL_REF_PROPERTY = {
 export const POLL_TOOLS: Anthropic.Tool[] = [
   {
     name: 'create_poll',
-    description: `Propose a native Telegram poll in this chat (and topic). ${MIN_POLL_OPTIONS} to ${MAX_POLL_OPTIONS} options, question at most ${MAX_POLL_QUESTION_CHARS} characters, each option at most ${MAX_POLL_OPTION_CHARS}. Polls are named (who voted what is recorded) unless the person asks for an anonymous one; one answer each unless multiple answers are asked for. ${CONFIRM_NOTE}`,
+    description: `Propose a native Telegram poll in this chat (and topic). ${MIN_POLL_OPTIONS} to ${MAX_POLL_OPTIONS} options, question at most ${MAX_POLL_QUESTION_CHARS} characters, each option at most ${MAX_POLL_OPTION_CHARS}. Polls are named (who voted what is recorded) unless the person asks for an anonymous one; one answer each unless multiple answers are asked for. On a named poll members can add their own options by default (allow_adding_options false turns that off); an anonymous poll cannot allow it. A posted poll cannot be changed by Rais: to change it, close it and post a new one. ${CONFIRM_NOTE}`,
     input_schema: {
       type: 'object',
       properties: {
@@ -690,6 +691,7 @@ export const POLL_TOOLS: Anthropic.Tool[] = [
         options: { type: 'array', items: { type: 'string', maxLength: MAX_POLL_OPTION_CHARS }, minItems: MIN_POLL_OPTIONS, maxItems: MAX_POLL_OPTIONS },
         anonymous: { type: 'boolean', description: 'True only when the person asks for an anonymous poll. Default false.' },
         multiple: { type: 'boolean', description: 'True to allow several answers. Default false.' },
+        allow_adding_options: { type: 'boolean', description: 'Whether members can add options to the posted poll. Default true for a named poll; never allowed on an anonymous one.' },
       },
       required: ['question', 'options'],
     },
