@@ -807,7 +807,7 @@ export class MemoryStore extends MemoryReminderStore implements Store {
   savePoll(poll: NewPoll): Promise<Poll> {
     const existing = [...this.polls.values()].find((p) => p.telegramPollId === poll.telegramPollId);
     if (existing) return Promise.resolve(structuredClone(existing));
-    const saved: Poll = { id: randomUUID(), ...structuredClone(poll), closedAt: null, totals: null };
+    const saved: Poll = { id: randomUUID(), ...structuredClone(poll), closedAt: null, totals: structuredClone(poll.totals ?? null) };
     this.polls.set(saved.id, saved);
     return Promise.resolve(structuredClone(saved));
   }

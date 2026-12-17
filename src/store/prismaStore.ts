@@ -933,9 +933,9 @@ export class PrismaStore extends PrismaReminderStore implements Store {
   async savePoll(poll: NewPoll): Promise<Poll> {
     const id = randomUUID();
     await this.prisma.$executeRaw`
-      INSERT INTO "polls" ("id", "telegram_poll_id", "chat_id", "thread_id", "message_id", "question", "options", "anonymous", "multiple", "created_by", "created_at")
+      INSERT INTO "polls" ("id", "telegram_poll_id", "chat_id", "thread_id", "message_id", "question", "options", "anonymous", "multiple", "created_by", "created_at", "totals")
       VALUES (${id}::uuid, ${poll.telegramPollId}, ${BigInt(poll.chatId)}, ${poll.threadId}, ${poll.messageId}, ${poll.question}, ${JSON.stringify(poll.options)}::jsonb,
-        ${poll.anonymous}, ${poll.multiple}, ${BigInt(poll.createdBy)}, ${poll.createdAt})
+        ${poll.anonymous}, ${poll.multiple}, ${BigInt(poll.createdBy)}, ${poll.createdAt}, ${poll.totals ? JSON.stringify(poll.totals) : null}::jsonb)
       ON CONFLICT ("telegram_poll_id") DO NOTHING`;
     const stored = await this.findPollByTelegramId(poll.telegramPollId);
     if (!stored) throw new Error('poll not stored');

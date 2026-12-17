@@ -442,6 +442,7 @@ export class ActionService {
           multiple: payload.multiple,
           createdBy: row.telegramUserId,
           createdAt: clock(),
+          totals: pollTotalsOf(sent.poll),
         });
         return { identifier: null };
       }

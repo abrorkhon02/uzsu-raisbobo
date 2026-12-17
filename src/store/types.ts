@@ -314,7 +314,8 @@ export interface Poll {
   totals: PollTotals | null;
 }
 
-export type NewPoll = Omit<Poll, 'id' | 'closedAt' | 'totals'>;
+/** A new poll sent by the bot carries the option list Telegram returned when it was sent, so every poll has a snapshot from the start. */
+export type NewPoll = Omit<Poll, 'id' | 'closedAt' | 'totals'> & { totals?: PollTotals };
 
 /** One person's current vote on a poll; a retracted vote has no row. */
 export interface PollAnswer {
