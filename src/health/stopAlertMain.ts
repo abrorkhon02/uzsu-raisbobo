@@ -2,7 +2,8 @@
 //   node --env-file=.env dist/health/stopAlertMain.js
 // `--test` sends one test message and exits non-zero when it is not delivered.
 // Tells the owner on Telegram once when the bot stops and once when it is back.
-// The bot token is used only to call Telegram and is never printed.
+// The bot token is used only to call Telegram and is never printed; the script
+// refuses to start with Node diagnostics enabled, which can print request URLs.
 import { execFile } from 'node:child_process';
 import { readFileSync, statSync } from 'node:fs';
 import { promisify } from 'node:util';
@@ -10,6 +11,26 @@ import { ACCESS_PATH } from '../accessRegister';
 import { heartbeatPath, probePm2Online, readStateFile, runStopCheck, statePath, writeStateFile, type ExecFileFn } from './stopAlert';
 
 const run = promisify(execFile) as unknown as ExecFileFn;
+
+/** Exit code and fixed message when Node diagnostics could print the token. */
+export const DIAGNOSTICS_EXIT_CODE = 2;
+export const DIAGNOSTICS_MESSAGE = 'health-alert: refusing to run with Node diagnostics enabled (NODE_DEBUG or --trace in NODE_OPTIONS)\n';
+
+export function diagnosticsEnabled(env: Record<string, string | undefined>): boolean {
+  const debug = env.NODE_DEBUG;
+  return (debug !== undefined && debug.trim() !== '') || (env.NODE_OPTIONS ?? '').includes('--trace');
+}
+
+export type SendFn = (text: string) => Promise<void>;
+
+export interface MainIo {
+  env: Record<string, string | undefined>;
+  argv: string[];
+  stdout: (text: string) => void;
+  stderr: (text: string) => void;
+  /** Builds the Telegram sender; replaced in tests. */
+  makeSender?: (token: string, chatId: number) => SendFn;
+}
 
 function ownerFromRegister(): number | null {
   try {
@@ -29,16 +50,8 @@ function heartbeatMtime(file: string): number | null {
   }
 }
 
-async function main(): Promise<void> {
-  const token = process.env.BOT_TOKEN;
-  const configured = process.env.ALERT_TELEGRAM_ID?.trim();
-  const chatId = configured !== undefined && configured !== '' ? Number(configured) : ownerFromRegister();
-  if (token === undefined || token === '') throw new Error('BOT_TOKEN is not set');
-  if (chatId === null || !Number.isSafeInteger(chatId)) throw new Error('no alert chat: set ALERT_TELEGRAM_ID or an owner in config/access.json');
-  const beat = heartbeatPath(process.env);
-  const state = statePath(process.env);
-
-  const send = async (text: string): Promise<void> => {
+function telegramSender(token: string, chatId: number): SendFn {
+  return async (text) => {
     // Errors carry the status only: the request URL holds the token.
     let response: Response;
     try {
@@ -53,25 +66,56 @@ async function main(): Promise<void> {
     }
     if (!response.ok) throw new Error(`telegram answered ${response.status}`);
   };
-
-  if (process.argv.includes('--test')) {
-    await send('Rais stop alert test: delivery works.');
-    process.stdout.write('health-alert: test message sent\n');
-    return;
-  }
-
-  const action = await runStopCheck({
-    now: () => Date.now(),
-    pm2Online: () => probePm2Online(run, process.env),
-    heartbeatMtime: () => heartbeatMtime(beat),
-    readState: () => readStateFile(state, (reason) => process.stderr.write(`health-alert: ${reason}\n`)),
-    writeState: (next) => writeStateFile(state, next),
-    send,
-  });
-  process.stdout.write(`health-alert: ${action}\n`);
 }
 
-main().catch((error: unknown) => {
-  process.stderr.write(`health-alert failed: ${error instanceof Error ? error.message : 'unknown error'}\n`);
-  process.exit(1);
-});
+/** The whole command; returns the exit code. */
+export async function runMain(io: MainIo): Promise<number> {
+  const { env } = io;
+  if (diagnosticsEnabled(env)) {
+    io.stderr(DIAGNOSTICS_MESSAGE);
+    return DIAGNOSTICS_EXIT_CODE;
+  }
+  try {
+    const token = env.BOT_TOKEN;
+    const configured = env.ALERT_TELEGRAM_ID?.trim();
+    const chatId = configured !== undefined && configured !== '' ? Number(configured) : ownerFromRegister();
+    if (token === undefined || token === '') throw new Error('BOT_TOKEN is not set');
+    if (chatId === null || !Number.isSafeInteger(chatId)) throw new Error('no alert chat: set ALERT_TELEGRAM_ID or an owner in config/access.json');
+    const beat = heartbeatPath(env);
+    const state = statePath(env);
+    const send = (io.makeSender ?? telegramSender)(token, chatId);
+
+    if (io.argv.includes('--test')) {
+      await send('Rais stop alert test: delivery works.');
+      io.stdout('health-alert: test message sent\n');
+      return 0;
+    }
+
+    const log = (message: string): void => io.stderr(`health-alert: ${message}\n`);
+    const action = await runStopCheck({
+      now: () => Date.now(),
+      pm2Online: () => probePm2Online(run, env),
+      heartbeatMtime: () => heartbeatMtime(beat),
+      readState: () => readStateFile(state, log),
+      writeState: (next) => writeStateFile(state, next),
+      send,
+      log,
+    });
+    io.stdout(`health-alert: ${action}\n`);
+    return action === 'unrecorded' ? 1 : 0;
+  } catch (error) {
+    io.stderr(`health-alert failed: ${error instanceof Error ? error.message : 'unknown error'}\n`);
+    return 1;
+  }
+}
+
+if (typeof module !== 'undefined' && typeof require !== 'undefined' && require.main === module) {
+  void runMain({
+    env: process.env,
+    argv: process.argv,
+    stdout: (text) => void process.stdout.write(text),
+    stderr: (text) => void process.stderr.write(text),
+  }).then((code) => {
+    process.exitCode = code;
+  });
+}

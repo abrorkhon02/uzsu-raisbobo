@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -10,9 +10,14 @@ export const HEARTBEAT_INTERVAL_MS = 60 * 1000;
 /** A heartbeat older than this means the main loop is stuck. */
 export const HEARTBEAT_STALE_MS = 5 * 60 * 1000;
 
-export type StopState = 'ok' | 'down';
-/** The state read from disk; 'unknown' when the file could not be read or holds something else. */
-export type RecordedState = StopState | 'unknown';
+export type StopState = 'ok' | 'stopped';
+/** The recorded incident state; 'unknown' when the file could not be read or holds something else. */
+export type RecordedStateName = StopState | 'unknown';
+export interface RecordedState {
+  state: RecordedStateName;
+  /** ISO time the state was recorded. */
+  since: string;
+}
 export type StopAction = 'alert' | 'recover' | 'nothing';
 
 export interface StopObservation {
@@ -24,6 +29,8 @@ export interface StopObservation {
   online: boolean | null;
   /** Milliseconds since the heartbeat file was last written; null when the file is missing. */
   heartbeatAgeMs: number | null;
+  /** Heartbeat modification time in ms since the epoch; null when the file is missing. */
+  heartbeatMtimeMs: number | null;
   /** The state recorded by the previous run. */
   last: RecordedState;
 }
@@ -40,15 +47,19 @@ export function stopReason(observation: Pick<StopObservation, 'online' | 'heartb
 }
 
 /**
- * One alert per incident and one message on recovery; nothing while the state
- * is unchanged. With an unreadable record no recovery is announced, since the
- * earlier incident is not known to have been reported.
+ * Invariants: one alert and one recovery per incident; a recovery only when
+ * the bot is confirmed running after the recorded stop (PM2 online and a
+ * heartbeat newer than the stop); an unreadable record never yields a recovery.
  */
 export function decide(observation: StopObservation): StopAction {
   const down = stopReason(observation) !== null;
-  if (down && observation.last !== 'down') return 'alert';
-  if (!down && observation.last === 'down') return 'recover';
-  return 'nothing';
+  const { state, since } = observation.last;
+  if (down) return state === 'stopped' ? 'nothing' : 'alert';
+  if (state !== 'stopped') return 'nothing';
+  const stoppedAt = Date.parse(since);
+  const confirmed =
+    observation.online === true && observation.heartbeatMtimeMs !== null && Number.isFinite(stoppedAt) && observation.heartbeatMtimeMs > stoppedAt;
+  return confirmed ? 'recover' : 'nothing';
 }
 
 export function heartbeatPath(env: Record<string, string | undefined>): string {
@@ -68,29 +79,53 @@ export interface StopCheckDeps {
   /** Modification time of the heartbeat file in ms, or null when it does not exist. */
   heartbeatMtime: () => number | null;
   readState: () => RecordedState;
-  writeState: (state: StopState) => void;
+  /** Atomic; throws when the record cannot be stored. */
+  writeState: (record: RecordedState) => void;
   /** Sends one message to the owner; rejects when Telegram did not take it. */
   send: (text: string) => Promise<void>;
+  /** Reports a problem to the log; never receives secrets. */
+  log: (message: string) => void;
 }
 
+/** 'unrecorded' means the new state could not be stored, so nothing was sent. */
+export type StopRunResult = StopAction | 'unrecorded';
+
 /**
- * One cron run. The state is written only after the message was accepted, so
- * a failed send is tried again by the next run.
+ * One cron run. The new state is stored before the message goes out: when it
+ * cannot be stored nothing is sent (an unwritable state folder must not cause
+ * a message every run); when the send fails the previous state is restored so
+ * the next run tries again.
  */
-export async function runStopCheck(deps: StopCheckDeps): Promise<StopAction> {
+export async function runStopCheck(deps: StopCheckDeps): Promise<StopRunResult> {
   const mtime = deps.heartbeatMtime();
+  const now = deps.now();
+  const previous = deps.readState();
   const observation: StopObservation = {
     online: await deps.pm2Online(),
-    heartbeatAgeMs: mtime === null ? null : Math.max(0, deps.now() - mtime),
-    last: deps.readState(),
+    heartbeatAgeMs: mtime === null ? null : Math.max(0, now - mtime),
+    heartbeatMtimeMs: mtime,
+    last: previous,
   };
   const action = decide(observation);
-  if (action === 'alert') {
-    await deps.send(`Rais has stopped: ${stopReason(observation)}.`);
-    deps.writeState('down');
-  } else if (action === 'recover') {
-    await deps.send('Rais is back.');
-    deps.writeState('ok');
+  if (action === 'nothing') return action;
+  const next: RecordedState = { state: action === 'alert' ? 'stopped' : 'ok', since: new Date(now).toISOString() };
+  try {
+    deps.writeState(next);
+  } catch (error) {
+    deps.log(`state not stored (${(error as NodeJS.ErrnoException).code ?? 'error'}), nothing sent`);
+    return 'unrecorded';
+  }
+  try {
+    await deps.send(action === 'alert' ? `Rais has stopped: ${stopReason(observation)}.` : 'Rais is back.');
+  } catch (error) {
+    // An unreadable record is restored as "ok" so the next run can alert again.
+    const restore: RecordedState = previous.state === 'unknown' ? { state: 'ok', since: previous.since } : previous;
+    try {
+      deps.writeState(restore);
+    } catch {
+      deps.log('previous state not restored after a failed send');
+    }
+    throw error;
   }
   return action;
 }
@@ -125,28 +160,45 @@ export async function writeHeartbeat(file: string, now: () => number = Date.now,
   await io.writeFile(file, `${now()}\n`);
 }
 
+const EPOCH = new Date(0).toISOString();
+
 /** The state file: a missing file is the first run (ok); any other failure or content is 'unknown' and reported through `onError`. */
 export function readStateFile(file: string, onError: (reason: string) => void = () => {}): RecordedState {
   let text: string;
   try {
     text = readFileSync(file, 'utf8');
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return 'ok';
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { state: 'ok', since: EPOCH };
     onError(`state file unreadable (${(error as NodeJS.ErrnoException).code ?? 'error'})`);
-    return 'unknown';
+    return { state: 'unknown', since: EPOCH };
   }
-  const value = text.trim();
-  if (value === 'ok' || value === 'down') return value;
+  try {
+    const parsed = JSON.parse(text) as { state?: unknown; since?: unknown };
+    if ((parsed.state === 'ok' || parsed.state === 'stopped') && typeof parsed.since === 'string' && Number.isFinite(Date.parse(parsed.since))) {
+      return { state: parsed.state, since: parsed.since };
+    }
+  } catch {
+    // falls through to the unexpected-value report
+  }
   onError('state file holds an unexpected value');
-  return 'unknown';
+  return { state: 'unknown', since: EPOCH };
 }
 
-/** Writes the state through a temporary file and a rename, so a reader never sees half a write. */
-export function writeStateFile(file: string, state: StopState): void {
+/** Writes the record through a temporary file and a rename, so a reader never sees half a write. Throws on failure. */
+export function writeStateFile(file: string, record: RecordedState): void {
   mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
   const temporary = `${file}.${process.pid}.tmp`;
-  writeFileSync(temporary, `${state}\n`, { mode: 0o600 });
-  renameSync(temporary, file);
+  try {
+    writeFileSync(temporary, `${JSON.stringify({ state: record.state, since: record.since })}\n`, { mode: 0o600 });
+    renameSync(temporary, file);
+  } catch (error) {
+    try {
+      unlinkSync(temporary);
+    } catch {
+      // nothing to clean up
+    }
+    throw error;
+  }
 }
 
 /** The environment given to the `pm2` child: no secrets from `.env`, only what PM2 needs to find its daemon. */

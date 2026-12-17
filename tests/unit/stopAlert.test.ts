@@ -16,53 +16,67 @@ import {
   writeStateFile,
   type ExecFileFn,
   type RecordedState,
+  type RecordedStateName,
   type StopCheckDeps,
-  type StopState,
 } from '../../src/health/stopAlert';
 
 const MIN = 60 * 1000;
+const NOW = 1_000_000_000;
+const STOP_AT = NOW - 10 * MIN;
+const rec = (state: RecordedStateName, since = new Date(STOP_AT).toISOString()): RecordedState => ({ state, since });
+const obs = (online: boolean | null, ageMs: number | null, last: RecordedState, mtime?: number | null) => ({
+  online,
+  heartbeatAgeMs: ageMs,
+  heartbeatMtimeMs: mtime === undefined ? (ageMs === null ? null : NOW - ageMs) : mtime,
+  last,
+});
 
 describe('stop alert decision', () => {
   it('stays quiet while the bot runs', () => {
-    expect(decide({ online: true, heartbeatAgeMs: 30_000, last: 'ok' })).toBe('nothing');
+    expect(decide(obs(true, 30_000, rec('ok')))).toBe('nothing');
   });
   it('alerts when PM2 does not list the bot as online', () => {
-    expect(decide({ online: false, heartbeatAgeMs: 30_000, last: 'ok' })).toBe('alert');
+    expect(decide(obs(false, 30_000, rec('ok')))).toBe('alert');
   });
   it('treats a failed PM2 probe with a fresh heartbeat as healthy', () => {
-    expect(decide({ online: null, heartbeatAgeMs: 30_000, last: 'ok' })).toBe('nothing');
+    expect(decide(obs(null, 30_000, rec('ok')))).toBe('nothing');
   });
-  it('does not announce a recovery from a failed probe alone while no incident is recorded', () => {
-    expect(decide({ online: null, heartbeatAgeMs: 30_000, last: 'unknown' })).toBe('nothing');
+  it('does not announce a recovery without a recorded stop', () => {
+    expect(decide(obs(true, 30_000, rec('unknown')))).toBe('nothing');
   });
   it('alerts on a failed PM2 probe with a stale heartbeat', () => {
-    expect(decide({ online: null, heartbeatAgeMs: 6 * MIN, last: 'ok' })).toBe('alert');
+    expect(decide(obs(null, 6 * MIN, rec('ok')))).toBe('alert');
     expect(stopReason({ online: null, heartbeatAgeMs: 6 * MIN })).toBe('it has not responded for 6 minutes');
   });
   it('alerts on a failed PM2 probe with no heartbeat', () => {
-    expect(decide({ online: null, heartbeatAgeMs: null, last: 'ok' })).toBe('alert');
+    expect(decide(obs(null, null, rec('ok')))).toBe('alert');
     expect(stopReason({ online: null, heartbeatAgeMs: null })).toBe('it has written no heartbeat');
   });
-  it('announces recovery when the probe fails but the heartbeat is fresh after a recorded stop', () => {
-    expect(decide({ online: null, heartbeatAgeMs: 10_000, last: 'down' })).toBe('recover');
+  it('refuses a recovery when the probe failed, even with a fresh heartbeat written before the stop', () => {
+    expect(decide(obs(null, 10_000, rec('stopped'), STOP_AT - 1000))).toBe('nothing');
+    expect(decide(obs(null, 10_000, rec('stopped')))).toBe('nothing');
+  });
+  it('refuses a recovery when PM2 is online but the heartbeat predates the stop', () => {
+    expect(decide(obs(true, 10_000, rec('stopped'), STOP_AT - 1000))).toBe('nothing');
+    expect(decide(obs(true, 10_000, rec('stopped'), STOP_AT))).toBe('nothing');
+  });
+  it('recovers once PM2 is online and the heartbeat is newer than the stop', () => {
+    expect(decide(obs(true, 10_000, rec('stopped'), STOP_AT + 1))).toBe('recover');
   });
   it('alerts for a stop even when the record is unreadable', () => {
-    expect(decide({ online: false, heartbeatAgeMs: 10_000, last: 'unknown' })).toBe('alert');
+    expect(decide(obs(false, 10_000, rec('unknown')))).toBe('alert');
   });
   it('alerts when the process is up but the heartbeat is stale', () => {
-    expect(decide({ online: true, heartbeatAgeMs: 5 * MIN + 1, last: 'ok' })).toBe('alert');
+    expect(decide(obs(true, 5 * MIN + 1, rec('ok')))).toBe('alert');
   });
   it('treats a heartbeat of exactly 5 minutes as alive', () => {
-    expect(decide({ online: true, heartbeatAgeMs: 5 * MIN, last: 'ok' })).toBe('nothing');
+    expect(decide(obs(true, 5 * MIN, rec('ok')))).toBe('nothing');
   });
   it('alerts when the heartbeat file is missing', () => {
-    expect(decide({ online: true, heartbeatAgeMs: null, last: 'ok' })).toBe('alert');
+    expect(decide(obs(true, null, rec('ok')))).toBe('alert');
   });
   it('alerts once per incident', () => {
-    expect(decide({ online: false, heartbeatAgeMs: null, last: 'down' })).toBe('nothing');
-  });
-  it('reports the recovery once', () => {
-    expect(decide({ online: true, heartbeatAgeMs: 10_000, last: 'down' })).toBe('recover');
+    expect(decide(obs(false, null, rec('stopped')))).toBe('nothing');
   });
   it('names the reason in plain words', () => {
     expect(stopReason({ online: true, heartbeatAgeMs: 7 * MIN })).toBe('it has not responded for 7 minutes');
@@ -71,42 +85,80 @@ describe('stop alert decision', () => {
 });
 
 describe('stop alert run', () => {
-  function rig(over: { online: boolean | null; mtime: number | null; last: RecordedState; sendFails?: boolean }) {
+  function rig(over: { online: boolean | null; mtime: number | null; last: RecordedState; sendFails?: boolean; writeFails?: boolean }) {
     const sent: string[] = [];
-    const states: StopState[] = [];
+    const writes: RecordedState[] = [];
+    const logs: string[] = [];
+    let current = over.last;
     const deps: StopCheckDeps = {
-      now: () => 1_000_000_000,
+      now: () => NOW,
       pm2Online: () => Promise.resolve(over.online),
       heartbeatMtime: () => over.mtime,
-      readState: () => over.last,
-      writeState: (s) => states.push(s),
+      readState: () => current,
+      writeState: (r) => {
+        if (over.writeFails === true) throw Object.assign(new Error('read-only'), { code: 'EROFS' });
+        writes.push(r);
+        current = r;
+      },
       send: (text) => (over.sendFails === true ? Promise.reject(new Error('down')) : (sent.push(text), Promise.resolve())),
+      log: (m) => logs.push(m),
     };
-    return { deps, sent, states };
+    return { deps, sent, writes, logs, current: () => current };
   }
 
-  it('sends one message and records the incident', async () => {
-    const r = rig({ online: false, mtime: 1_000_000_000 - MIN, last: 'ok' });
+  it('records the incident, then sends one message', async () => {
+    const r = rig({ online: false, mtime: NOW - MIN, last: rec('ok') });
     expect(await runStopCheck(r.deps)).toBe('alert');
     expect(r.sent).toEqual(['Rais has stopped: its process is not online.']);
-    expect(r.states).toEqual(['down']);
+    expect(r.writes).toEqual([{ state: 'stopped', since: new Date(NOW).toISOString() }]);
   });
   it('sends nothing for a known incident', async () => {
-    const r = rig({ online: false, mtime: null, last: 'down' });
+    const r = rig({ online: false, mtime: null, last: rec('stopped') });
     expect(await runStopCheck(r.deps)).toBe('nothing');
     expect(r.sent).toEqual([]);
-    expect(r.states).toEqual([]);
+    expect(r.writes).toEqual([]);
   });
   it('sends the recovery and clears the incident', async () => {
-    const r = rig({ online: true, mtime: 1_000_000_000 - MIN, last: 'down' });
+    const r = rig({ online: true, mtime: NOW - MIN, last: rec('stopped') });
     expect(await runStopCheck(r.deps)).toBe('recover');
     expect(r.sent).toEqual(['Rais is back.']);
-    expect(r.states).toEqual(['ok']);
+    expect(r.current().state).toBe('ok');
   });
-  it('keeps the old state when the message was not accepted, so the next run retries', async () => {
-    const r = rig({ online: false, mtime: null, last: 'ok', sendFails: true });
-    await expect(runStopCheck(r.deps)).rejects.toThrow();
-    expect(r.states).toEqual([]);
+  it('sends nothing and logs when the state cannot be stored, on every run', async () => {
+    const r = rig({ online: false, mtime: null, last: rec('ok'), writeFails: true });
+    for (let i = 0; i < 3; i += 1) expect(await runStopCheck(r.deps)).toBe('unrecorded');
+    expect(r.sent).toEqual([]);
+    expect(r.logs).toEqual(Array(3).fill('state not stored (EROFS), nothing sent'));
+  });
+  it('restores the previous state after a failed send, and the next run sends once', async () => {
+    const r = rig({ online: false, mtime: null, last: rec('ok'), sendFails: true });
+    await expect(runStopCheck(r.deps)).rejects.toThrow('down');
+    expect(r.current()).toEqual(rec('ok'));
+    const retry = rig({ online: false, mtime: null, last: r.current() });
+    expect(await runStopCheck(retry.deps)).toBe('alert');
+    expect(await runStopCheck(retry.deps)).toBe('nothing');
+    expect(retry.sent).toEqual(['Rais has stopped: its process is not online.']);
+  });
+  it('restores an unreadable record as ok after a failed send, so the alert is retried', async () => {
+    const r = rig({ online: false, mtime: null, last: rec('unknown'), sendFails: true });
+    await expect(runStopCheck(r.deps)).rejects.toThrow('down');
+    expect(r.current().state).toBe('ok');
+  });
+  it('keeps the stop on record after a failed recovery send', async () => {
+    const r = rig({ online: true, mtime: NOW - MIN, last: rec('stopped'), sendFails: true });
+    await expect(runStopCheck(r.deps)).rejects.toThrow('down');
+    expect(r.current()).toEqual(rec('stopped'));
+  });
+  it('sends no recovery for a failed probe with a heartbeat from before the stop', async () => {
+    const r = rig({ online: null, mtime: STOP_AT - MIN, last: rec('stopped') });
+    expect(await runStopCheck(r.deps)).toBe('nothing');
+    expect(r.sent).toEqual([]);
+  });
+  it('sends one recovery when PM2 is online and the heartbeat is after the stop', async () => {
+    const r = rig({ online: true, mtime: NOW - MIN, last: rec('stopped') });
+    expect(await runStopCheck(r.deps)).toBe('recover');
+    expect(await runStopCheck(r.deps)).toBe('nothing');
+    expect(r.sent).toEqual(['Rais is back.']);
   });
 });
 
@@ -182,13 +234,13 @@ describe('state file', () => {
     }
   }
   it('treats a missing file as the first run', () => {
-    withDir((dir) => expect(readStateFile(join(dir, 'none'))).toBe('ok'));
+    withDir((dir) => expect(readStateFile(join(dir, 'none')).state).toBe('ok'));
   });
   it('reports an unreadable file as unknown and says why', () => {
     withDir((dir) => {
       const reasons: string[] = [];
       mkdirSync(join(dir, 'a-directory'));
-      expect(readStateFile(join(dir, 'a-directory'), (r) => reasons.push(r))).toBe('unknown');
+      expect(readStateFile(join(dir, 'a-directory'), (r) => reasons.push(r)).state).toBe('unknown');
       expect(reasons).toEqual(['state file unreadable (EISDIR)']);
     });
   });
@@ -196,16 +248,18 @@ describe('state file', () => {
     withDir((dir) => {
       const file = join(dir, 'state');
       writeFileSync(file, 'garbage\n');
-      expect(readStateFile(file)).toBe('unknown');
+      expect(readStateFile(file).state).toBe('unknown');
+      writeFileSync(file, JSON.stringify({ state: 'stopped', since: 'not a date' }));
+      expect(readStateFile(file).state).toBe('unknown');
     });
   });
   it('writes atomically and leaves no temporary file', () => {
     withDir((dir) => {
       const file = join(dir, 'sub', 'state');
-      writeStateFile(file, 'down');
-      expect(readFileSync(file, 'utf8')).toBe('down\n');
-      writeStateFile(file, 'ok');
-      expect(readStateFile(file)).toBe('ok');
+      writeStateFile(file, rec('stopped'));
+      expect(readStateFile(file)).toEqual(rec('stopped'));
+      writeStateFile(file, rec('ok'));
+      expect(readStateFile(file)).toEqual(rec('ok'));
       expect(readdirSync(join(dir, 'sub'))).toEqual(['state']);
     });
   });
@@ -213,19 +267,23 @@ describe('state file', () => {
     await withDirAsync(async (dir) => {
       const file = join(dir, 'state');
       const sent: string[] = [];
+      let clock = NOW;
       const run = (online: boolean | null, mtime: number | null) =>
         runStopCheck({
-          now: () => 1_000_000_000,
+          now: () => clock,
           pm2Online: () => Promise.resolve(online),
           heartbeatMtime: () => mtime,
           readState: () => readStateFile(file),
-          writeState: (s) => writeStateFile(file, s),
+          writeState: (r) => writeStateFile(file, r),
           send: (text) => (sent.push(text), Promise.resolve()),
+          log: () => {},
         });
       expect(await run(false, null)).toBe('alert');
+      clock += 5 * MIN;
       expect(await run(false, null)).toBe('nothing');
-      expect(await run(true, 1_000_000_000 - MIN)).toBe('recover');
-      expect(await run(true, 1_000_000_000 - MIN)).toBe('nothing');
+      clock += 5 * MIN;
+      expect(await run(true, clock - MIN)).toBe('recover');
+      expect(await run(true, clock - MIN)).toBe('nothing');
       expect(sent).toEqual(['Rais has stopped: its process is not online.', 'Rais is back.']);
     });
   });
@@ -235,15 +293,39 @@ describe('state file', () => {
       writeFileSync(file, 'garbage');
       const sent: string[] = [];
       const action = await runStopCheck({
-        now: () => 1_000_000_000,
+        now: () => NOW,
         pm2Online: () => Promise.resolve(true),
-        heartbeatMtime: () => 1_000_000_000 - MIN,
+        heartbeatMtime: () => NOW - MIN,
         readState: () => readStateFile(file),
-        writeState: (s) => writeStateFile(file, s),
+        writeState: (r) => writeStateFile(file, r),
         send: (text) => (sent.push(text), Promise.resolve()),
+        log: () => {},
       });
       expect(action).toBe('nothing');
       expect(sent).toEqual([]);
+    });
+  });
+  it('sends nothing across three runs when the state folder is unwritable, and logs each', async () => {
+    await withDirAsync(async (dir) => {
+      writeFileSync(join(dir, 'blocker'), 'a file where a folder is needed');
+      const file = join(dir, 'blocker', 'state');
+      const sent: string[] = [];
+      const logs: string[] = [];
+      for (let i = 0; i < 3; i += 1) {
+        const result = await runStopCheck({
+          now: () => NOW,
+          pm2Online: () => Promise.resolve(false),
+          heartbeatMtime: () => null,
+          readState: () => readStateFile(file),
+          writeState: (r) => writeStateFile(file, r),
+          send: (text) => (sent.push(text), Promise.resolve()),
+          log: (m) => logs.push(m),
+        });
+        expect(result).toBe('unrecorded');
+      }
+      expect(sent).toEqual([]);
+      expect(logs).toHaveLength(3);
+      expect(logs[0]).toMatch(/^state not stored \(/);
     });
   });
 });
