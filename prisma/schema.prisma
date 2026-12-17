@@ -15,7 +15,7 @@
 //   response, for the monthly budget guard.
 // - MemberDailyUsage: one row per member-tier Telegram id and Berlin date:
 //   the requests counted against the daily cap and whether the over-cap line
-//   was sent. Rows older than yesterday are deleted by the minute sweep.
+//   was sent, and the voice messages counted against the daily voice cap. Rows older than yesterday are deleted by the minute sweep.
 // - JobRun: one row per scheduled run, keyed by its run (`brief:<date>:<telegram id>`,
 //   one per recipient, and the legacy `brief:<date>` of a single brief for
 //   everyone, honoured only as a finished marker; `knowledge:<date>`,
@@ -203,6 +203,7 @@ model MemberDailyUsage {
   day            String  @db.VarChar(10)
   requests       Int
   cappedNotice   Boolean @default(false) @map("capped_notice")
+  voiceNotes     Int     @default(0) @map("voice_notes")
 
   @@id([telegramUserId, day])
   @@map("member_daily_usage")

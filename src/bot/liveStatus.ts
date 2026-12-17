@@ -1,5 +1,5 @@
 import type { Api } from 'grammy';
-import { statusIntro, statusStep } from '../copy';
+import { statusIntro, statusSpinner, statusToolVerbs, statusVerbs } from '../copy';
 import { logError, type Logger } from '../logger';
 import { placementOptions, type Placement } from '../services/actions';
 import type { Pick } from '../text';
@@ -13,10 +13,14 @@ export const STATUS_AFTER_MS = 4000;
 export const STATUS_EDIT_GAP_MS = 2000;
 /** The longest the answer waits for the status message to be removed. */
 export const STATUS_STOP_WAIT_MS = 1500;
+/** How often the posted status gets its next spinner frame and verb. */
+export const STATUS_ROTATE_MS = 4000;
+/** How long after the post the status keeps rotating; the last line stays after that. */
+export const STATUS_ROTATE_FOR_MS = 90000;
 
 /** What the model loop reports while it works: the start of a model call and each tool it runs. */
 export interface LiveStatus {
-  /** Starts the typing keep-alive and the status timer on the first call; later calls do nothing. Never waits for Telegram. */
+  /** Starts the typing keep-alive and the status timer on the first call; a later call marks a new model call, so the pending status text is replaced by a general verb. Never waits for Telegram. */
   begin(): void;
   /** A tool is about to run. Never throws. */
   step(tool: string): void;
@@ -56,7 +60,13 @@ export function createLiveStatus(options: LiveStatusOptions): LiveStatusHandle {
   let typingTimer: ReturnType<typeof setInterval> | undefined;
   let postTimer: ReturnType<typeof setTimeout> | undefined;
   let editTimer: ReturnType<typeof setTimeout> | undefined;
+  let rotateTimer: ReturnType<typeof setInterval> | undefined;
+  let rotations = 0;
+  let frame = 0;
+  let verb: string | undefined;
+  let verbs: readonly string[] = statusVerbs;
   let editQueued = false;
+  let floodLimited = false;
   let posted = false;
   let messageId: number | undefined;
   let shown = '';
@@ -66,6 +76,26 @@ export function createLiveStatus(options: LiveStatusOptions): LiveStatusHandle {
 
   const queue = (work: () => Promise<void>): void => {
     chain = chain.then(work).catch(() => undefined);
+  };
+
+  const nextVerb = (): string => {
+    const fresh = verbs.filter((candidate) => candidate !== verb);
+    verb = options.pick(fresh.length > 0 ? fresh : verbs);
+    return verb;
+  };
+
+  const compose = (): string => `${statusSpinner[frame % statusSpinner.length]} ${nextVerb()}`;
+
+  const rotate = (): void => {
+    if (stopped || floodLimited) return;
+    rotations += 1;
+    if (rotations >= Math.floor(STATUS_ROTATE_FOR_MS / STATUS_ROTATE_MS)) {
+      clearInterval(rotateTimer);
+      rotateTimer = undefined;
+    }
+    frame += 1;
+    wanted = compose();
+    scheduleEdit();
   };
 
   const typing = (): void => {
@@ -81,7 +111,7 @@ export function createLiveStatus(options: LiveStatusOptions): LiveStatusHandle {
   };
 
   const scheduleEdit = (): void => {
-    if (stopped || !posted || editTimer !== undefined || editQueued || wanted === null || wanted === shown) return;
+    if (stopped || floodLimited || !posted || editTimer !== undefined || editQueued || wanted === null || wanted === shown) return;
     const wait = Math.max(0, lastWriteAt + STATUS_EDIT_GAP_MS - Date.now());
     editTimer = setTimeout(() => {
       editTimer = undefined;
@@ -94,13 +124,19 @@ export function createLiveStatus(options: LiveStatusOptions): LiveStatusHandle {
   const dispatchEdit = async (): Promise<void> => {
     editQueued = false;
     const text = wanted;
-    if (stopped || messageId === undefined || text === null || text === shown) return;
+    if (stopped || floodLimited || messageId === undefined || text === null || text === shown) return;
     shown = text;
     lastWriteAt = Date.now();
     try {
       await api.editMessageText(placement.chatId, messageId, text, undefined, callSignal);
     } catch (error) {
       logError(logger, error, 'status_edit_failed');
+      if ((error as { error_code?: unknown } | null)?.error_code === 429) {
+        floodLimited = true;
+        clearInterval(rotateTimer);
+        clearTimeout(editTimer);
+        rotateTimer = editTimer = undefined;
+      }
     }
     scheduleEdit();
   };
@@ -120,6 +156,7 @@ export function createLiveStatus(options: LiveStatusOptions): LiveStatusHandle {
       );
       messageId = sent.message_id;
       logger.info({ event: 'status_posted' }, 'status posted');
+      if (!stopped) rotateTimer = setInterval(rotate, STATUS_ROTATE_MS);
     } catch (error) {
       logError(logger, error, 'status_post_failed');
     }
@@ -139,7 +176,14 @@ export function createLiveStatus(options: LiveStatusOptions): LiveStatusHandle {
 
   return {
     begin() {
-      if (started || stopped) return;
+      if (stopped) return;
+      if (started) {
+        verbs = statusVerbs;
+        verb = undefined;
+        wanted = compose();
+        scheduleEdit();
+        return;
+      }
       started = true;
       typing();
       typingTimer = setInterval(typing, TYPING_EVERY_MS);
@@ -152,7 +196,9 @@ export function createLiveStatus(options: LiveStatusOptions): LiveStatusHandle {
     },
     step(tool) {
       if (stopped) return;
-      wanted = statusStep(tool);
+      verbs = statusToolVerbs(tool);
+      verb = undefined;
+      wanted = compose();
       scheduleEdit();
     },
     async stop() {
@@ -161,7 +207,8 @@ export function createLiveStatus(options: LiveStatusOptions): LiveStatusHandle {
       clearInterval(typingTimer);
       clearTimeout(postTimer);
       clearTimeout(editTimer);
-      typingTimer = postTimer = editTimer = undefined;
+      clearInterval(rotateTimer);
+      typingTimer = postTimer = editTimer = rotateTimer = undefined;
       typingAbort.abort();
       if (posted) logger.info({ event: 'status_cleanup' }, 'status cleanup');
       // The delete follows any post or edit in flight; the answer waits for it only up to the bound.

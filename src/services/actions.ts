@@ -87,6 +87,21 @@ export const PENDING_TTL_MS = 10 * 60 * 1000;
 export const RESOLVED_RETENTION_MS = 24 * 60 * 60 * 1000;
 /** An action running this long was left behind by a stopped process. */
 export const STRANDED_AFTER_MS = 5 * 60 * 1000;
+/** Action log and usage rows older than this many calendar months are deleted by the sweep. */
+export const HISTORY_RETENTION_MONTHS = 24;
+
+/** The cut-off for the action log and usage rows: `now` minus 24 calendar months, in UTC, with the day of the month clamped to the target month's end. */
+export function historyCutoff(now: Date): Date {
+  const cutoff = new Date(now.getTime());
+  const day = cutoff.getUTCDate();
+  // Moving to day 1 first keeps the month change from rolling over; the day is then clamped to the target month's length.
+  cutoff.setUTCDate(1);
+  cutoff.setUTCMonth(cutoff.getUTCMonth() - HISTORY_RETENTION_MONTHS);
+  const monthLength = new Date(Date.UTC(cutoff.getUTCFullYear(), cutoff.getUTCMonth() + 1, 0)).getUTCDate();
+  cutoff.setUTCDate(Math.min(day, monthLength));
+  return cutoff;
+}
+
 /** Any action older than this is deleted, whatever its state. */
 export const MAX_ACTION_AGE_MS = 48 * 60 * 60 * 1000;
 
@@ -1157,7 +1172,10 @@ export class ActionService {
       new Date(now.getTime() - RESOLVED_RETENTION_MS),
       new Date(now.getTime() - MAX_ACTION_AGE_MS),
     );
-    if (expired > 0 || interrupted > 0 || purged > 0) logger.info({ event: 'sweep', expired, interrupted, purged }, 'sweep');
+    const history = await store.purgeHistory(historyCutoff(now));
+    if (expired > 0 || interrupted > 0 || purged > 0 || history.actionLog > 0 || history.usage > 0) {
+      logger.info({ event: 'sweep', expired, interrupted, purged, historyActionLog: history.actionLog, historyUsage: history.usage }, 'sweep');
+    }
   }
 
   /**

@@ -31,6 +31,7 @@ import type { MailClient } from './mail/types';
 import type { ModelClient } from './model/client';
 import { memberSystemBlocks, systemBlocks } from './model/prompt';
 import { SpendLedger } from './model/spend';
+import type { Transcriber } from './model/transcribe';
 import type { People } from './people';
 import { createReminders, type Reminders, type RemindersOptions } from './reminders/app';
 import { ActionService } from './services/actions';
@@ -118,6 +119,8 @@ export interface AppOptions {
   door?: DoorOptions;
   /** Downloads a file Telegram holds, by the path getFile gave; the default reads the Telegram file server. Tests pass a fake. */
   fetchFile?: FileFetcher;
+  /** Turns a voice message into text; absent without an ElevenLabs key, and then voice gets a fixed line. */
+  transcribe?: Transcriber;
 }
 
 export interface App {
@@ -318,6 +321,8 @@ export function createApp(options: AppOptions): App {
       answers,
       memory,
       fetchFile: options.fetchFile ?? telegramFetcher(options.token),
+      spend,
+      ...(options.transcribe ? { transcribe: options.transcribe } : {}),
       ...(memberVisible ? { memberVisible } : {}),
       actions,
     }),

@@ -57,7 +57,7 @@ export class MemoryStore extends MemoryReminderStore implements Store {
   readonly actionLog: ActionLogEntry[] = [];
   readonly usage: UsageEntry[] = [];
   /** Member requests by "<telegramUserId>:<day>". */
-  readonly memberUsage = new Map<string, { telegramUserId: number; day: string; requests: number; cappedNotice: boolean }>();
+  readonly memberUsage = new Map<string, { telegramUserId: number; day: string; requests: number; cappedNotice: boolean; voiceNotes: number }>();
   readonly members = new Map<number, MemberRecord>();
   readonly deletions = new Map<number, DueDeletion>();
   readonly register = new Map<string, RegisterPerson>();
@@ -232,6 +232,16 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     return Promise.resolve(count);
   }
 
+  purgeHistory(before: Date): Promise<{ actionLog: number; usage: number }> {
+    const actionLogBefore = this.actionLog.length;
+    const usageBefore = this.usage.length;
+    const keptLog = this.actionLog.filter((e) => e.at >= before);
+    const keptUsage = this.usage.filter((u) => u.at >= before);
+    this.actionLog.splice(0, this.actionLog.length, ...keptLog);
+    this.usage.splice(0, this.usage.length, ...keptUsage);
+    return Promise.resolve({ actionLog: actionLogBefore - keptLog.length, usage: usageBefore - keptUsage.length });
+  }
+
   logAction(entry: ActionLogEntry): Promise<void> {
     this.actionLog.push({ ...entry });
     return Promise.resolve();
@@ -250,7 +260,7 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     const key = `${telegramUserId}:${day}`;
     const row = this.memberUsage.get(key);
     if (!row) {
-      this.memberUsage.set(key, { telegramUserId, day, requests: 1, cappedNotice: false });
+      this.memberUsage.set(key, { telegramUserId, day, requests: 1, cappedNotice: false, voiceNotes: 0 });
       return Promise.resolve('counted');
     }
     if (row.requests < limit) {
@@ -264,6 +274,19 @@ export class MemoryStore extends MemoryReminderStore implements Store {
 
   memberRequestsUsed(telegramUserId: number, day: string): Promise<number> {
     return Promise.resolve(this.memberUsage.get(`${telegramUserId}:${day}`)?.requests ?? 0);
+  }
+
+  takeMemberVoice(telegramUserId: number, day: string, limit: number): Promise<boolean> {
+    const key = `${telegramUserId}:${day}`;
+    const row = this.memberUsage.get(key) ?? { telegramUserId, day, requests: 0, cappedNotice: false, voiceNotes: 0 };
+    this.memberUsage.set(key, row);
+    if (row.voiceNotes >= limit) return Promise.resolve(false);
+    row.voiceNotes += 1;
+    return Promise.resolve(true);
+  }
+
+  memberVoiceUsed(telegramUserId: number, day: string): Promise<number> {
+    return Promise.resolve(this.memberUsage.get(`${telegramUserId}:${day}`)?.voiceNotes ?? 0);
   }
 
   countMemberUsersOn(day: string): Promise<number> {

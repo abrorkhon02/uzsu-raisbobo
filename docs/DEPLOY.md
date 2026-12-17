@@ -43,7 +43,7 @@ REVOKE ALL ON DATABASE raisbobo FROM PUBLIC;
 \q
 ```
 
-The role owns its database and nothing else. The database holds chat message text (`chat_messages`, 180 days), saved facts and reminder text, and the text of a proposed comment or issue in `pending_actions` until the action resolves (rows older than 48 hours are deleted by the sweep, and a missed sweep can keep them longer), plus the action log and token usage.
+The role owns its database and nothing else. The database holds chat message text (`chat_messages`, 180 days), saved facts and reminder text, and the text of a proposed comment or issue in `pending_actions` until the action resolves (rows older than 48 hours are deleted by the sweep, and a missed sweep can keep them longer), plus the action log and token usage (both kept 24 months, then deleted by the sweep).
 
 ### Anthropic workspace
 
@@ -94,6 +94,7 @@ Set in `.env`:
 - `GROUP_CHAT_ID`: the chat id of the Superheroes group (section 5).
 - `MONTHLY_BUDGET_USD`: the exec pool in USD a month (exec answers, the morning brief, mail summaries and every other model call), optional, default `70`. A host that sets `32` or `50` from an earlier release keeps that value until it is changed: set `MONTHLY_BUDGET_USD=70` on such hosts when upgrading.
 - `MEMBER_MONTHLY_BUDGET_USD`: the member pool in USD a month (member answers only), optional, default `50`.
+- `ELEVENLABS_API_KEY`: optional, the ElevenLabs key for voice messages (Scribe speech to text, about USD 0.20 per hour of audio, counted against the pool of the sender). Unset: RaisBobo replies that he cannot listen to voice messages yet and downloads nothing.
 - `MODEL_DEFAULT`, `MODEL_STRONG`: optional, defaults `claude-haiku-5-5` and `claude-sonnet-5-5`. Only ids of the price table in `src/model/cost.ts` are accepted; another id stops the start, because its cost could not be counted.
 - `LOG_LEVEL`: `info`.
 - `BRIEF_TELEGRAM_ID`: fallback only, for a server without `config/access.json`: the Telegram user id that receives the morning brief and may ask for it with `/brief`. Optional; unset turns the brief off. With `config/access.json` present the start is refused while this is set: remove it and list the recipients in the register's `brief` field (section "Access register").
@@ -104,6 +105,9 @@ Set in `.env`:
 - `MAIL_WATCH_HOURS`: optional, comma-separated Berlin hours (0 to 23) at which the mail summary runs, at most four; default `7,18`.
 - `GITHUB_TOKEN` and `GITHUB_REPOS`: optional and both or neither. The token is a personal access token with read access; `GITHUB_REPOS` is a comma-separated `owner/repo` list, at most 20.
 - `HEALTH_URLS`: optional, comma-separated `https://` endpoints, at most 10.
+- `ALERT_TELEGRAM_ID`: optional, the Telegram user id that receives the stop alert (section 3, "Stop alert"); default is the `owner` of `config/access.json`.
+- `HEARTBEAT_FILE`: optional, the file the bot touches every minute; default `~/.raisbobo/heartbeat`, outside the app folder so the release `rsync --delete` leaves it alone. The stop alert reads the same variable.
+- `HEALTH_ALERT_STATE_FILE`: optional, where the stop alert keeps its last state; default `~/.raisbobo/health-alert-state`. Both folders are created on first write.
 - `HEALTH_FILES`: optional, comma-separated `<absolute path>@<max age in hours>` entries, at most 10 (for example `/var/backups/uzsu-postgres@26`).
 
 Leave `DEBUG` unset: the bot refuses to start when it is set, because the debug output of grammY and Prisma prints update payloads and query arguments, which contain identities and message text.
@@ -331,6 +335,7 @@ Every schema change is its own folder under `prisma/migrations`, and a migration
 - `20261216120000_discussion_memory`: `chat_messages` (every received chat message and the bot's own answers, with the columns that tie an answer to its question, asker, tier and card flag, and a generated text-search column) and `saved_facts`. Additive. Run `npx prisma migrate deploy` before the start. The tables are empty after the deploy; the bot stores what arrives from then on, nothing from before. The daily purge deletes messages older than 180 days; saved facts stay.
 - `20261217120000_polls`: `polls` (the polls Rais created, with their question and options) and `poll_answers` (one current vote per person and poll, with the Telegram display name at vote time; a retracted vote deletes the row). Additive; both tables are empty after the deploy. Run `npx prisma migrate deploy` before the start. The daily memory purge deletes polls, and their votes, created more than 180 days ago. Anonymous polls store counts only.
 - `20261217150000_chat_reminders`: `chat_reminders`, one row per reminder (chat id, topic, creator and tier, text up to 500 characters, due time, repeat `none`, `daily` or `weekly`, status `active`, `sent`, `canceled` or `missed`, send attempts, claim time). Additive; the table is empty after the deploy. Run `npx prisma migrate deploy` before the start. A private reminder is stored with the person's Telegram id as `chat_id`. The daily memory purge deletes `sent`, `canceled` and `missed` rows older than 180 days.
+- `20261218100000_member_voice_cap`: `voice_notes` (default 0) on `member_daily_usage`, the voice messages a member sent on a Berlin date. Additive; it holds no audio or text.
 - `20261215140000_knowledge_page_public`: `public_url` on `knowledge_pages` (nullable link, NULL when the page is not published). Additive; members read only pages that have a link and get that link, and existing rows stay hidden from them until the next sync reads it.
 
 Only `chat_messages` holds message text (the discussion memory, 180 days); no other table holds a message. `polls` and `poll_answers` hold poll texts and the votes of named polls for the same 180 days. `chat_reminders` holds the text of each reminder a person asked for.
@@ -419,6 +424,24 @@ Events worth knowing:
 | `mail_watch_delivery_failed` | Sending one summary failed for a reason other than a 403; carries the label and the error class. The summary is not retried. |
 | `mail_watch_failed` | A mail watch tick failed outside one mailbox's run; carries the error class. |
 | `tool_call` (debug) | One tool call; carries the tool name, or `unknown_tool` for a name that is not one of the bot's tools. |
+
+### Stop alert
+
+The bot writes the current time to its heartbeat file every minute, from the same event loop that serves Telegram, so a stuck loop stops the heartbeat; a failed write is logged and never stops the bot. `dist/health/stopAlertMain.js` runs outside the bot, from the `raisbobo` user's crontab every 5 minutes. It sends the owner one Telegram message when `pm2 jlist` does not show `uzsu-raisbobo` as online, or when the heartbeat is older than 5 minutes or missing, and one message when the bot is back. A `pm2` call that fails (missing executable, timeout, unreadable output) is not a stop on its own: a fresh heartbeat counts as healthy, a stale or missing one counts as a stop, but it never confirms a recovery. "Rais is back" is sent only when `pm2` lists the bot online and the heartbeat is newer than the recorded stop. The state (`ok` or `stopped`, with its time) is kept in a small file written atomically before the message is sent, so an incident is announced once; when the state cannot be written nothing is sent and the log shows the failure (exit code 1), and a message Telegram did not accept restores the previous state so the next run tries again. An unreadable state file prints a line to the log and sends no recovery message. The script exits with code 2 and a fixed message, before any request, when `NODE_DEBUG` is set or `NODE_OPTIONS` contains `--trace`, since those print request URLs, which hold the bot token. The `pm2` child gets only `PATH`, `HOME` and `PM2_HOME`, never the secrets of `.env`. The script reads `BOT_TOKEN` from `.env`, never prints it and prints only the action taken.
+
+Install once, after the release that contains the script is unpacked and built, as the `raisbobo` user:
+
+1. Find the absolute paths of `node` and `pm2` in the same login shell the cron job will use, and write them down: `sudo -u raisbobo -i`, then `command -v node` and `command -v pm2`.
+2. Open `crontab -e` and add the block below. `<node-dir>` is the directory of the `node` path from step 1 (for example `/home/raisbobo/.nvm/versions/node/v22.x.x/bin`): `pm2` starts with `#!/usr/bin/env node`, which cron's short `PATH` cannot resolve otherwise. `<node>` and `<pm2>` stay absolute paths.
+
+```
+PATH=<node-dir>:/usr/local/bin:/usr/bin:/bin
+*/5 * * * * cd /home/raisbobo/app && flock -n /home/raisbobo/stop-alert.lock env PM2_BIN=<pm2> <node> --env-file=.env dist/health/stopAlertMain.js >> /home/raisbobo/stop-alert.log 2>&1
+```
+
+3. Check delivery once, in `~/app`: `<node> --env-file=.env dist/health/stopAlertMain.js --test`. It sends "Rais stop alert test: delivery works." to the alert recipient and exits non-zero when Telegram does not accept it.
+
+`flock -n` skips a run while the previous one still holds the lock, so two runs never decide on the same state. The first bot start after the release creates the heartbeat file; install the cron line after that start, or the first run reports a missing heartbeat. Stop the alert by removing the cron line. A planned `pm2 stop` also alerts; remove the line or expect the two messages.
 
 ### Smoke check
 

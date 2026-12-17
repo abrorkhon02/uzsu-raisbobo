@@ -126,9 +126,22 @@ const MEMBER_BASE: GuideLine[] = [
   { group: 'uzsu', ability: 'How to use Linear (guidance only)', example: 'How do I create a task?' },
 ];
 
+/** What each section is called inside the one-line summary of the guide. */
+const SUMMARY_NAMES: Record<GuideGroup, string> = {
+  uzsu: 'UzSU facts',
+  people: 'people',
+  linear: 'Linear tasks',
+  changes: 'Linear changes',
+  knowledge: 'Notion knowledge',
+  memory: 'chat memory',
+  polls: 'polls',
+  reminders: 'reminders',
+  mail: 'mail',
+};
+
 /** The abilities in their sections, in display order; empty sections are left out. */
-function sections(tier: 'exec' | 'member', abilities: readonly GuideLine[]): { title: string; lines: GuideLine[] }[] {
-  return GROUP_ORDER.map((group) => ({ title: GROUP_TITLES[tier][group], lines: abilities.filter((line) => line.group === group) })).filter(
+function sections(tier: 'exec' | 'member', abilities: readonly GuideLine[]): { group: GuideGroup; title: string; lines: GuideLine[] }[] {
+  return GROUP_ORDER.map((group) => ({ group, title: GROUP_TITLES[tier][group], lines: abilities.filter((line) => line.group === group) })).filter(
     (section) => section.lines.length > 0,
   );
 }
@@ -152,7 +165,8 @@ const HOW_MEMBER = `- The pages I read are shown as sources.
 export function guideText(tier: 'exec' | 'member', config: GuideConfig): string {
   const abilities = tier === 'exec' ? [EXEC_BASE, FILE_LINE, ...guideLines('exec', config)] : [...MEMBER_BASE, ...guideLines('member', config)];
   const mailRule = tier === 'exec' && config.mail.length > 0 ? ' The mail abilities are for a private chat only: asked in a group, leave them out and say mail stays in private chats.' : '';
-  const lead = `Guide to yourself: when someone asks you to introduce yourself, what you can do or how you work, answer with a one-line summary in Rais's voice, then the line ---details---, then the guide below copied as written: every bold section title, one "- " line per ability with its example in italics, a blank line between sections, then the How it works section. Never shortened, never merged into paragraphs.${mailRule} The abilities and limits are exact; only the wording around them is yours. Offer nothing that is not in the guide.`;
+  const topics = sections(tier, abilities).map((section) => SUMMARY_NAMES[section.group]);
+  const lead = `Guide to yourself: when someone asks you to introduce yourself, what you can do or how you work, answer with a one-line summary in Rais's voice that names every one of these, none left out: ${topics.join(', ')}${tier === 'exec' ? ', and that changes wait on a card for a press' : ''}. Then the line ---details---, then the guide below copied as written: every bold section title, one "- " line per ability with its example in italics, a blank line between sections, then the How it works section. Never shortened, never merged into paragraphs.${mailRule} The abilities and limits are exact; only the wording around them is yours. Offer nothing that is not in the guide.`;
   return `${lead}\n\n${render(tier, abilities)}\n\n**⚙️ How it works**\n${tier === 'exec' ? HOW_EXEC : HOW_MEMBER}`;
 }
 

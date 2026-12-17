@@ -35,6 +35,24 @@ describe('scheduleEvery', () => {
     stop();
   });
 
+  it('logs a job that throws before returning a promise and keeps scheduling, so startup never throws', async () => {
+    vi.useFakeTimers();
+    let calls = 0;
+    const job = vi.fn((): Promise<unknown> => {
+      calls += 1;
+      if (calls === 1) throw new Error('ENOENT');
+      return Promise.resolve();
+    });
+
+    let stop: () => void = () => {};
+    expect(() => {
+      stop = scheduleEvery(silent, 'heartbeat', 1000, job, { runNow: true });
+    }).not.toThrow();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(job).toHaveBeenCalledTimes(2);
+    stop();
+  });
+
   it('waits for the interval when runNow is not set', async () => {
     vi.useFakeTimers();
     const job = vi.fn(() => Promise.resolve());

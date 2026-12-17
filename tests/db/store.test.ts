@@ -712,6 +712,22 @@ describe('PrismaStore usage and action log', () => {
   });
 });
 
+describe('PrismaStore history purge', () => {
+  it('deletes action log and usage rows before the cut-off and keeps the rest', async () => {
+    const cut = new Date('2024-11-08T12:00:00.000Z');
+    const usage = (at: Date) => ({ at, pool: 'exec' as const, telegramUserId: BIG_USER, model: 'm', inputTokens: 1, outputTokens: 1, cacheWriteTokens: 0, cacheReadTokens: 0, costMicroUsd: 5 });
+    const log = (at: Date) => ({ at, telegramUserId: BIG_USER, kind: 'add_comment' as const, linearIdentifier: null, outcome: 'done' as const });
+    await store.logAction(log(new Date(cut.getTime() - 1)));
+    await store.logAction(log(cut));
+    await store.recordUsage(usage(new Date(cut.getTime() - 1)));
+    await store.recordUsage(usage(cut));
+
+    expect(await store.purgeHistory(cut)).toEqual({ actionLog: 1, usage: 1 });
+    expect((await prisma.actionLog.findMany()).map((row) => row.at.toISOString())).toEqual([cut.toISOString()]);
+    expect((await prisma.usageRecord.findMany()).map((row) => row.at.toISOString())).toEqual([cut.toISOString()]);
+  });
+});
+
 describe('PrismaStore member daily cap', () => {
   const DAY = '2026-11-08';
 
@@ -747,6 +763,30 @@ describe('PrismaStore member daily cap', () => {
     const outcomes = await Promise.all(Array.from({ length: 10 }, () => store.takeMemberRequest(8001, DAY, 3)));
     expect(outcomes.filter((o) => o === 'capped')).toHaveLength(1);
     expect(outcomes.filter((o) => o === 'silent')).toHaveLength(9);
+  });
+});
+
+describe('PrismaStore member voice cap', () => {
+  const DAY = '2026-11-08';
+
+  it('counts voice messages up to the limit, then refuses', async () => {
+    for (let i = 0; i < 3; i += 1) expect(await store.takeMemberVoice(8001, DAY, 3)).toBe(true);
+    expect(await store.takeMemberVoice(8001, DAY, 3)).toBe(false);
+    expect(await store.memberVoiceUsed(8001, DAY)).toBe(3);
+  });
+
+  it('lets exactly one of two simultaneous claims at the last voice slot succeed', async () => {
+    for (let i = 0; i < 2; i += 1) await store.takeMemberVoice(8001, DAY, 3);
+    const outcomes = await Promise.all([store.takeMemberVoice(8001, DAY, 3), store.takeMemberVoice(8001, DAY, 3)]);
+    expect(outcomes.filter(Boolean)).toHaveLength(1);
+    expect(await store.memberVoiceUsed(8001, DAY)).toBe(3);
+  });
+
+  it('lets exactly one of two simultaneous claims at the last request slot be counted', async () => {
+    for (let i = 0; i < 2; i += 1) await store.takeMemberRequest(8001, DAY, 3);
+    const outcomes = await Promise.all([store.takeMemberRequest(8001, DAY, 3), store.takeMemberRequest(8001, DAY, 3)]);
+    expect(outcomes.filter((o) => o === 'counted')).toHaveLength(1);
+    expect(await store.memberRequestsUsed(8001, DAY)).toBe(3);
   });
 });
 
