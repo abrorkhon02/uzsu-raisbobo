@@ -22,6 +22,14 @@ export const PATCH_NOTES: readonly PatchNote[] = [
       'In Rais\'s answers, only links to Linear, Notion, studentsunion.uz and our own Telegram chats stay clickable; other links show as plain text.',
     ],
   },
+  {
+    id: '2026-12-17-2',
+    title: 'Notion links and a calmer status',
+    items: [
+      'Notion page links on app.notion.com stay clickable again.',
+      'The status line shows only Rais\'s rotating words; the typing dots at the top show he is working.',
+    ],
+  },
 ];
 
 /** The newest `count` notes, newest first. */
