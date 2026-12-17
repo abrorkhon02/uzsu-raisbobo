@@ -22,8 +22,8 @@ describe('trusted links', () => {
   });
 
   it('keep our own Telegram chats: configured chat ids, invite links, public usernames and the bot', () => {
-    expect(filtered('https://t.me/c/1234567890/55 · https://t.me/+InviteHash · t.me/uzsu_de · https://t.me/raisbobobot?start=x')).toBe(
-      'https://t.me/c/1234567890/55 · https://t.me/+InviteHash · t.me/uzsu_de · https://t.me/raisbobobot?start=x',
+    expect(filtered('https://t.me/c/1234567890/55 · https://t.me/+InviteHash · t.me/uzsu_de · https://t.me/raisbobobot')).toBe(
+      'https://t.me/c/1234567890/55 · https://t.me/+InviteHash · t.me/uzsu_de · https://t.me/raisbobobot',
     );
   });
 
@@ -88,13 +88,13 @@ describe('@handles', () => {
 });
 
 describe('what the asker wrote', () => {
-  it('passes unchanged, links and handles alike', () => {
+  it('keeps the handles live but opens no untrusted link, bare or in an anchor', () => {
     const asker = 'Summarise https://example.org/report?id=7 and ask @kamola about blog.example.com';
     expect(filtered('**Report**: https://example.org/report?id=7, see blog.example.com, cc @kamola', asker)).toBe(
-      '<b>Report</b>: https://example.org/report?id=7, see blog.example.com, cc @kamola',
+      '<b>Report</b>: https[:]//example[.]org/report?id=7, see blog[.]example[.]com, cc @kamola',
     );
     expect(filtered('[report](https://example.org/report?id=7) [blog](https://blog.example.com)', asker)).toBe(
-      '<a href="https://example.org/report?id=7">report</a> <a href="https://blog.example.com">blog</a>',
+      'report (https[:]//example[.]org/report?id=7) blog (https[:]//blog[.]example[.]com)',
     );
   });
 

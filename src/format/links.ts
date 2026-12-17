@@ -4,15 +4,16 @@ import { escapeText } from './html';
  * The one owner of the link rule for model text sent to Telegram. A link
  * stays clickable only when it points to a trusted site (linear.app; Notion:
  * notion.so, notion.site and their subdomains; studentsunion.uz and its
- * subdomains) or to one of our own Telegram chats, or when the asker wrote
- * that exact link in their own message. Every other link, in an `<a href>`
- * or written bare, becomes plain text Telegram does not link ("evil[.]com").
- * An @handle pings only when the asker wrote it; any other gets a zero-width
- * joiner after the @, so Telegram neither links nor notifies.
+ * subdomains) or to one of our own Telegram chats. Every other link, in an
+ * `<a href>` or written bare, becomes plain text Telegram does not link
+ * ("evil[.]com"), also when the asker wrote it. An @handle pings only when the
+ * asker wrote it; any other gets a zero-width joiner after the @, so Telegram
+ * neither links nor notifies.
  *
- * The rule works on the visible text, as Telegram reads it: entities decoded
- * and formatting tags ignored, so a link split by bold or written with
- * entities is still found.
+ * The rule works on the visible text, as Telegram reads it: entities decoded,
+ * formatting tags ignored, and the invisible characters Telegram drops before
+ * it looks for links removed first, so a link split by bold, written with
+ * entities or glued with format characters is still found.
  */
 
 /** Our own Telegram chats: t.me links to them stay clickable. */
@@ -27,13 +28,21 @@ export interface TelegramTargets {
 
 export interface LinkPolicy {
   telegram: TelegramTargets;
-  /** What the asker wrote for this turn; empty when no one asked (a mail summary). */
+  /** What the asker wrote for this turn, for its @handles; empty when no one asked (a card, a reminder, a mail summary). */
   asker: string;
+}
+
+const NO_TARGETS: TelegramTargets = { chatIds: [], usernames: [], invites: [] };
+
+/** The rule for model text sent outside an answer (cards, reminders): no asker, so no @handle pings. */
+export function unaskedPolicy(telegram: TelegramTargets = NO_TARGETS): LinkPolicy {
+  return { telegram, asker: '' };
 }
 
 const TRUSTED_DOMAINS = ['notion.so', 'notion.site', 'studentsunion.uz'];
 const TRUSTED_HOSTS = ['linear.app'];
 const TELEGRAM_HOST = 't.me';
+const TELEGRAM_USERNAME = /^[a-z0-9_]{4,32}$/i;
 
 /** Our Telegram targets from configuration: chat ids, configured t.me links and the bot's username. */
 export function telegramTargets(chatIds: readonly number[], links: readonly string[], botUsername?: string): TelegramTargets {
@@ -52,7 +61,8 @@ export function telegramTargets(chatIds: readonly number[], links: readonly stri
     if (first === undefined) continue;
     if (first.startsWith('+')) invites.add(`/${first}`);
     else if (first.toLowerCase() === 'joinchat' && second !== undefined) invites.add(`/joinchat/${second}`);
-    else if (/^[a-z0-9_]{4,32}$/i.test(first) && first.toLowerCase() !== 'c' && first.toLowerCase() !== 's') usernames.add(first.toLowerCase());
+    else if (first.toLowerCase() === 's' && second !== undefined && TELEGRAM_USERNAME.test(second)) usernames.add(second.toLowerCase());
+    else if (TELEGRAM_USERNAME.test(first)) usernames.add(first.toLowerCase());
   }
   return { chatIds: [...new Set(chatIds)], usernames: [...usernames], invites: [...invites] };
 }
@@ -64,31 +74,35 @@ export function withBotUsername(targets: TelegramTargets, botUsername: string | 
 }
 
 // A link candidate Telegram could resolve one way and the URL parser another is
-// never trusted: only plain ASCII hosts and a narrow set of path characters.
-const CLEAN_URL = /^(?:(https?):\/\/)?([a-z0-9-]+(?:\.[a-z0-9-]+)+)\.?(?::\d{1,5})?(?:[/?#][A-Za-z0-9\-._~%/=?&#+]*)?$/i;
+// never trusted: only plain ASCII hosts. Past the host, a trusted site's path
+// and query may hold any character but whitespace, <, >, " and the backslash.
+const CLEAN_URL = /^(?:(https?):\/\/)?([a-z0-9-]+(?:\.[a-z0-9-]+)+)\.?(:\d{1,5})?([/?#][^\s<>"\\]*)?$/i;
 
-function trustedTelegramPath(url: URL, targets: TelegramTargets): boolean {
-  const segments = url.pathname.split('/').filter((segment) => segment.length > 0);
-  const [first, second] = segments;
-  if (first === undefined) return false;
-  if (first === 'c') {
-    return second !== undefined && /^\d+$/.test(second) && targets.chatIds.some((id) => String(id) === `-100${second}`);
-  }
-  if (first.startsWith('+')) return targets.invites.includes(`/${first}`);
-  if (first.toLowerCase() === 'joinchat') return second !== undefined && targets.invites.includes(`/joinchat/${second}`);
-  const username = (first === 's' ? second : first)?.toLowerCase();
-  return username !== undefined && targets.usernames.includes(username);
+// The only t.me links that open one of our chats and nothing else: a chat, a
+// post in it, or an invite. No query and no fragment, so no start parameter
+// and no Mini App rides along.
+const TELEGRAM_PATH = /^\/(?:c\/(\d+)(?:\/\d+)?|(\+[A-Za-z0-9_-]+)|joinchat\/([A-Za-z0-9_-]+)|([A-Za-z0-9_]{4,32})(?:\/\d+)?)$/;
+
+function trustedTelegramPath(path: string, targets: TelegramTargets): boolean {
+  const match = TELEGRAM_PATH.exec(path);
+  if (match === null) return false;
+  const [, chat, invite, joinchat, username] = match;
+  if (chat !== undefined) return targets.chatIds.some((id) => String(id) === `-100${chat}`);
+  if (invite !== undefined) return targets.invites.includes(`/${invite}`);
+  if (joinchat !== undefined) return targets.invites.includes(`/joinchat/${joinchat}`);
+  return username !== undefined && targets.usernames.includes(username.toLowerCase());
 }
 
 /** Whether a URL, written as text or in an href, points to a trusted site or one of our chats. */
 function trustedUrl(candidate: string, targets: TelegramTargets, hrefOnly: boolean): boolean {
   const match = CLEAN_URL.exec(candidate);
   if (match === null) return false;
-  if (hrefOnly && match[1] === undefined) return false;
-  const host = match[2]!.toLowerCase();
+  const [, scheme, rawHost, port, rest = ''] = match;
+  if (hrefOnly && scheme === undefined) return false;
+  const host = rawHost!.toLowerCase();
   let url: URL;
   try {
-    url = new URL(match[1] === undefined ? `https://${candidate}` : candidate);
+    url = new URL(scheme === undefined ? `https://${candidate}` : candidate);
   } catch {
     return false;
   }
@@ -96,24 +110,61 @@ function trustedUrl(candidate: string, targets: TelegramTargets, hrefOnly: boole
   if (url.hostname.replace(/\.$/, '') !== host || url.username !== '' || url.password !== '') return false;
   if (TRUSTED_HOSTS.includes(host)) return true;
   if (TRUSTED_DOMAINS.some((domain) => host === domain || host.endsWith(`.${domain}`))) return true;
-  return host === TELEGRAM_HOST && trustedTelegramPath(url, targets);
+  return host === TELEGRAM_HOST && port === undefined && trustedTelegramPath(rest, targets);
 }
 
 const DOT = /[.。．｡]/;
 // Characters that end a link for this rule. A host never contains one, so a
 // link Telegram would find always sits whole inside one piece.
 const DELIMITER = /[\s\p{Z}<>"'`()[\]{}|\\^«»,;!]/u;
+// Characters that end a URL's path for Telegram: a trusted link is judged up to
+// one of these, so text glued after it with a comma or a quote is judged too.
+const URL_END = /[\s\p{Z}<>"\\«»]/u;
+// A host label character as Telegram reads it: letters, digits, marks, and any
+// character from U+00C0 on. A wider set only makes more text inert.
+const LABEL_CHAR = String.raw`(?:[\p{L}\p{N}\p{M}_\-]|[^\x00-\xBF])`;
 const LINK_LIKE = [
   /:\/\//,
-  new RegExp(`[\\p{L}\\p{N}_-]${DOT.source}(?:\\p{L}{2,}|xn--)`, 'iu'),
+  new RegExp(`${LABEL_CHAR}${DOT.source}(?:\\p{L}\\p{M}*\\p{L}|xn--)`, 'iu'),
   new RegExp(`\\d{1,3}(?:${DOT.source}\\d{1,3}){3}`, 'u'),
 ];
 const ZERO_WIDTH_JOINER = '‍';
 
-/** Whether Telegram could read the piece as a link. Invisible format characters do not hide one. */
+/** Whether Telegram could read the piece as a link. */
 function linkLike(piece: string): boolean {
-  const visible = piece.replace(/\p{Cf}/gu, '');
-  return LINK_LIKE.some((pattern) => pattern.test(visible));
+  return LINK_LIKE.some((pattern) => pattern.test(piece));
+}
+
+// Variation selectors, the keycap mark and tag characters: marks or format
+// characters that belong to an emoji, kept when they follow one.
+const EMOJI_PART = /^[\u{FE00}-\u{FE0F}\u{20E3}\u{E0020}-\u{E007F}]$/u;
+const EMOJI_BASE = /^[\p{Extended_Pictographic}\p{Emoji_Modifier}\u{FE00}-\u{FE0F}\u{20E3}\u{E0020}-\u{E007F}#*0-9]$/u;
+const PICTOGRAPHIC = /^\p{Extended_Pictographic}$/u;
+const FORMAT = /^\p{Cf}$/u;
+const MARK = /^\p{M}$/u;
+const LETTER = /^\p{L}$/u;
+
+/**
+ * The texts with the characters Telegram drops before it looks for links taken
+ * out: every format character (zero-width and bidi ones included) and every
+ * combining mark not on a letter. Emoji sequences keep their joiners, variation
+ * selectors, keycaps and tags. The texts are read as one, in order.
+ */
+function normalized(texts: readonly string[]): string[] {
+  let previous = '';
+  let onLetter = false;
+  return texts.map((text) => {
+    const chars = [...text];
+    let out = '';
+    for (const [index, char] of chars.entries()) {
+      const emoji = EMOJI_BASE.test(previous) && (EMOJI_PART.test(char) || (char === ZERO_WIDTH_JOINER && PICTOGRAPHIC.test(chars[index + 1] ?? '')));
+      if (!emoji && (FORMAT.test(char) || (MARK.test(char) && !onLetter))) continue;
+      if (!MARK.test(char)) onLetter = LETTER.test(char);
+      previous = char;
+      out += char;
+    }
+    return out;
+  });
 }
 
 /** The piece without the punctuation around a link: the part a URL parser should judge. */
@@ -139,25 +190,22 @@ function pieces(text: string): { at: number; text: string }[] {
   return found;
 }
 
-/** The link candidates and @handles the asker wrote, so they pass unchanged. */
-function askerWrote(asker: string): { links: Set<string>; handles: Set<string> } {
-  const links = new Set<string>();
-  for (const piece of pieces(asker)) {
-    if (!linkLike(piece.text)) continue;
-    const [start, end] = candidateRange(piece.text);
-    const candidate = piece.text.slice(start, end);
-    links.add(candidate);
-    if (!/^[a-z][a-z0-9+.-]*:/i.test(candidate)) {
-      links.add(`https://${candidate}`);
-      links.add(`http://${candidate}`);
-    }
-  }
-  const handles = new Set([...asker.matchAll(/@([A-Za-z0-9_]+)/g)].map((match) => match[1]!.toLowerCase()));
-  return { links, handles };
+/** The @handles the asker wrote, lowercase: only these may ping. */
+function askerHandles(asker: string): Set<string> {
+  const [visible] = normalized([asker]);
+  return new Set([...visible!.matchAll(/@([A-Za-z0-9_]+)/g)].map((match) => match[1]!.toLowerCase()));
+}
+
+/** Where a URL starting at `from` ends for Telegram, without the punctuation after it; never before `atLeast`. */
+function urlEnd(text: string, from: number, atLeast: number): number {
+  let end = from;
+  while (end < text.length && !URL_END.test(text[end]!)) end += 1;
+  while (end > atLeast && !/[\p{L}\p{N}/]/u.test(text[end - 1]!)) end -= 1;
+  return end;
 }
 
 /** The visible text with every link and @handle the rule refuses made inert. */
-function defangVisible(text: string, policy: LinkPolicy, wrote: ReturnType<typeof askerWrote>): string[] {
+function defangVisible(text: string, policy: LinkPolicy, handles: Set<string>): string[] {
   // Indexed by UTF-16 unit, like `text`; a replaced unit holds its new text.
   const chars = text.split('');
   const result = chars.slice();
@@ -165,7 +213,7 @@ function defangVisible(text: string, policy: LinkPolicy, wrote: ReturnType<typeo
     for (let i = from; i < to; i += 1) {
       if (chars[i] !== '@') continue;
       const handle = /^[A-Za-z0-9_]+/.exec(text.slice(i + 1, to))?.[0];
-      if (handle === undefined || wrote.handles.has(handle.toLowerCase())) continue;
+      if (handle === undefined || handles.has(handle.toLowerCase())) continue;
       result[i] = `@${ZERO_WIDTH_JOINER}`;
     }
   };
@@ -176,8 +224,8 @@ function defangVisible(text: string, policy: LinkPolicy, wrote: ReturnType<typeo
       continue;
     }
     const [start, stop] = candidateRange(piece.text);
-    const candidate = piece.text.slice(start, stop);
-    if (wrote.links.has(candidate) || trustedUrl(candidate, policy.telegram, false)) {
+    const candidate = text.slice(piece.at + start, urlEnd(text, piece.at + start, piece.at + stop));
+    if (trustedUrl(candidate, policy.telegram, false)) {
       defangMentions(piece.at, piece.at + start);
       defangMentions(piece.at + stop, end);
       continue;
@@ -213,7 +261,7 @@ type Token = { kind: 'tag'; html: string } | { kind: 'text'; text: string };
  * Everything else, tags and text, is kept.
  */
 export function filterLinks(html: string, policy: LinkPolicy): string {
-  const wrote = askerWrote(policy.asker);
+  const handles = askerHandles(policy.asker);
   const tokens: Token[] = [];
   let last = 0;
   for (const match of html.matchAll(TAG)) {
@@ -229,7 +277,7 @@ export function filterLinks(html: string, policy: LinkPolicy): string {
   for (const token of tokens) {
     if (token.kind === 'tag' && /^<a[\s>]/i.test(token.html)) {
       const href = decodeEntities(ANCHOR_OPEN.exec(token.html)?.[1] ?? '').trim();
-      const trusted = wrote.links.has(href) || trustedUrl(href, policy.telegram, true);
+      const trusted = trustedUrl(href, policy.telegram, true);
       if (trusted) {
         kept.push(token);
         open.push(null);
@@ -246,9 +294,10 @@ export function filterLinks(html: string, policy: LinkPolicy): string {
   }
 
   // The visible text is judged whole, across formatting tags, as Telegram reads it.
-  const texts = kept.flatMap((token, index) => (token.kind === 'text' ? [{ index, text: token.text }] : []));
+  const indexes = kept.flatMap((token, index) => (token.kind === 'text' ? [index] : []));
+  const texts = normalized(indexes.map((index) => (kept[index] as { text: string }).text)).map((text, at) => ({ index: indexes[at]!, text }));
   const visible = texts.map((entry) => entry.text).join('');
-  const shown = defangVisible(visible, policy, wrote);
+  const shown = defangVisible(visible, policy, handles);
   let offset = 0;
   for (const entry of texts) {
     const replaced = shown.slice(offset, offset + entry.text.length).join('');
