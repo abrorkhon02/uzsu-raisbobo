@@ -46,6 +46,8 @@ describe('untrusted links', () => {
 
   it('are made inert when written bare, with or without a scheme', () => {
     expect(filtered('Go to https://evil.example/x or evil.com now.')).toBe('Go to https[:]//evil[.]example/x or evil[.]com now.');
+    expect(filtered('I did not open core.telegram.org. Other sources agree.')).toBe('I did not open core[.]telegram[.]org. Other sources agree.');
+    expect(filtered('See (evil.com), or evil.com: it moved.')).toBe('See (evil[.]com), or evil[.]com: it moved.');
     expect(filtered('ftp://files.example tg://resolve?domain=evilbot 10.0.0.1/admin')).toBe('ftp[:]//files[.]example tg[:]//resolve?domain=evilbot 10[.]0[.]0[.]1/admin');
   });
 
