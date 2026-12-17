@@ -314,6 +314,11 @@ export class PrismaStore extends PrismaReminderStore implements Store {
     return flagged > 0 ? 'capped' : 'silent';
   }
 
+  async memberRequestsUsed(telegramUserId: number, day: string): Promise<number> {
+    const row = await this.prisma.memberDailyUsage.findUnique({ where: { telegramUserId_day: { telegramUserId: BigInt(telegramUserId), day } } });
+    return row?.requests ?? 0;
+  }
+
   countMemberUsersOn(day: string): Promise<number> {
     return this.prisma.memberDailyUsage.count({ where: { day } });
   }

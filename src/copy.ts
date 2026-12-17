@@ -61,6 +61,24 @@ export const lines = {
     "That one I won't answer. Ask me something else.",
     'Rais passes on that one. Ask me something else.',
   ],
+  imageTooBig: [
+    '🖼 That image is over 5 MB. Send a smaller one.',
+  ],
+  pdfTooBig: [
+    '📄 That PDF is over 10 MB. Send a smaller one.',
+  ],
+  pdfPagesUnknown: [
+    '📄 I could not count the pages of that PDF, so I cannot read it. Send a plainer one.',
+  ],
+  fileUnsupported: [
+    'I read photos, images (JPEG, PNG, GIF, WebP) and PDFs. That file is none of these.',
+  ],
+  fileFailed: [
+    '⚠️ I could not get that file from Telegram. Send it again.',
+  ],
+  fileRejected: [
+    '⚠️ I could not read that file. Try another one.',
+  ],
   cutOff: [
     '✂️ I ran out of room. Ask a narrower question.',
   ],
@@ -197,6 +215,11 @@ export function assistantHelp(withBrief: boolean): string {
 /** One fixed line, picked among its variants. */
 export function line(name: keyof typeof lines, pick: Pick): string {
   return pick(lines[name]);
+}
+
+/** The line for a PDF with more pages than the tier reads. */
+export function pdfTooLongLine(maxPages: number): string {
+  return `📄 That PDF has more than ${maxPages} pages. I read up to ${maxPages}.`;
 }
 
 /** The daily cap line of a member, with the configured limit in it. */

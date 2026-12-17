@@ -10,6 +10,7 @@ import { ContextBrief } from './memory/contextBrief';
 import type { MailAccess } from './mail/access';
 import type { ModelClient } from './model/client';
 import { costMicroUsd, tokenCounts } from './model/cost';
+import { fileBlock, type AttachedFile } from './model/files';
 import { SourceCollector, type AnswerSource } from './format/answer';
 import { BRIEF_BLOCK, currentMessageLabel, HISTORY_NOTICE, memberMessageLabel, memberPreamble, preamble, RECALL_BLOCK, RECENT_BLOCK } from './model/prompt';
 import { maxRequestCostMicroUsd, type SpendLedger } from './model/spend';
@@ -40,7 +41,8 @@ const HOUR_MS = 60 * 60 * 1000;
 const MAX_TOKENS = { default: 4096, strong: 8192 } as const;
 
 /** What goes back to the asker: a fixed line (plain text) or the model's answer with the pages it drew on. */
-export type Reply = { kind: 'fixed'; text: string } | { kind: 'model'; text: string; sources: AnswerSource[] };
+/** `record: false` keeps a fixed line out of chat memory. */
+export type Reply = { kind: 'fixed'; text: string; record?: false } | { kind: 'model'; text: string; sources: AnswerSource[] };
 
 export interface ModelChoice {
   model: string;
@@ -111,6 +113,8 @@ export interface Question {
   deep: boolean;
   /** The labelled text of the message this one replies to or quotes. */
   replyContext?: string;
+  /** The photo, image or PDF sent with the question. */
+  file?: AttachedFile;
   context: ExecToolContext;
   /** Shows the typing indicator; failures are ignored by the caller. */
   typing: () => Promise<void>;
@@ -121,6 +125,8 @@ export interface MemberQuestion {
   text: string;
   /** The labelled text of the message this one replies to or quotes. */
   replyContext?: string;
+  /** The photo, image or PDF sent with the question. */
+  file?: AttachedFile;
   context: MemberToolContext;
   /** Shows the typing indicator; failures are ignored by the caller. */
   typing: () => Promise<void>;
@@ -135,6 +141,8 @@ interface Turn {
   messageLabel: string;
   /** What the question replies to, sent between the preamble and the question. */
   replyContext?: string;
+  /** Sent right before the question; kept for every round of the loop. */
+  file?: AttachedFile;
   userId: number;
   /** The spend pool this turn draws from and is recorded against. */
   pool: SpendPool;
@@ -194,6 +202,7 @@ export class Assistant {
     return this.converse({
       text: question.text,
       ...(question.replyContext === undefined ? {} : { replyContext: question.replyContext }),
+      ...(question.file === undefined ? {} : { file: question.file }),
       preamble: preamble(berlinDate(now), berlinClockLabel(now), asker.name, this.options.random),
       messageLabel: currentMessageLabel(asker.name),
       userId,
@@ -206,6 +215,18 @@ export class Assistant {
       stillServed: async () => (await this.options.access.execIn(userId, question.context.chat.id)) !== null,
       typing: question.typing,
     });
+  }
+
+  /** Whether this member has used today's cap, so a file need not be downloaded; counts nothing. A store failure says no, and the counted take decides. */
+  async memberCapReached(userId: number): Promise<boolean> {
+    const { members, store, logger } = this.options;
+    if (!members) return false;
+    try {
+      return (await store.memberRequestsUsed(userId, berlinDate(this.options.clock()))) >= members.dailyRequests;
+    } catch (error) {
+      logError(logger, error, 'member_cap_peek_failed');
+      return false;
+    }
   }
 
   /**
@@ -237,6 +258,7 @@ export class Assistant {
     return this.converse({
       text: question.text,
       ...(question.replyContext === undefined ? {} : { replyContext: question.replyContext }),
+      ...(question.file === undefined ? {} : { file: question.file }),
       preamble: memberPreamble(berlinDate(now), berlinClockLabel(now), this.options.random),
       messageLabel: memberMessageLabel(),
       userId,
@@ -270,6 +292,7 @@ export class Assistant {
           ...context.map((block) => ({ type: 'text' as const, text: block })),
           ...(turn.replyContext === undefined ? [] : [{ type: 'text' as const, text: turn.replyContext }]),
           { type: 'text', text: turn.messageLabel },
+          ...(turn.file === undefined ? [] : [fileBlock(turn.file)]),
           { type: 'text', text: turn.text },
         ],
       },
@@ -295,7 +318,7 @@ export class Assistant {
         messages,
         output_config: { effort: turn.choice.effort },
       };
-      const reservation = await this.spend.reserve(turn.pool, maxRequestCostMicroUsd(request));
+      const reservation = await this.spend.reserve(turn.pool, maxRequestCostMicroUsd(request, turn.file === undefined ? [] : [turn.file]));
       // A pool held only by other calls in flight may fit again in a moment;
       // only a spent pool gets the month's budget line.
       if (reservation === 'held') return finish(this.fixed('budgetHeld'), false);
@@ -312,6 +335,8 @@ export class Assistant {
           response = await this.options.model.createMessage(request);
         } catch (error) {
           logError(logger, error, 'model_call_failed');
+          // A 400 on a request that carries a file is the model refusing the file itself (corrupt, protected, too many pages).
+          if (turn.file !== undefined && error instanceof Anthropic.BadRequestError) return { kind: 'fixed', text: this.fixed('fileRejected'), record: false };
           return finish(this.fixed(isBusyError(error) ? 'busy' : 'failed'), false);
         }
         if (!(await this.recordUsage(reservation.at, turn.pool, turn.userId, turn.choice.model, response.usage))) return finish(this.fixed('failed'), false);
@@ -392,7 +417,7 @@ export class Assistant {
       const outcome =
         call.name === 'ask_chat_history' && offered
           ? await this.askHistory(call.input, turn, historyCalls)
-          : await this.options.tools.run(call.name, call.input, turn.context);
+          : await this.options.tools.run(call.name, call.input, turn.file === undefined ? turn.context : { ...turn.context, fileTurn: true });
       if (!outcome.isError) sources.note(call.name, outcome.content, call.input);
       // A tool name is model output; only names of real tools reach the log.
       const tool = isToolName(call.name) ? call.name : 'unknown_tool';

@@ -4,6 +4,7 @@ import { KeyedLock } from '../keyedLock';
 import { logError, type Logger } from '../logger';
 import type { SpendPool, Store, UsageEntry } from '../store/types';
 import { priceFor } from './cost';
+import { fileTokenBound, type AttachedFile } from './files';
 
 /**
  * Input tokens the API may add around a request (tool framing, role
@@ -17,11 +18,18 @@ const REQUEST_OVERHEAD_TOKENS = 1000;
  * (no token is shorter than a byte), plus a fixed overhead, every token
  * priced at the dearest input rate; output is `max_tokens` at the output rate.
  */
-export function maxRequestCostMicroUsd(params: Anthropic.MessageCreateParamsNonStreaming): number {
-  const inputTokens = Buffer.byteLength(JSON.stringify(params), 'utf8') + REQUEST_OVERHEAD_TOKENS;
+export function maxRequestCostMicroUsd(params: Anthropic.MessageCreateParamsNonStreaming, files: readonly AttachedFile[] = []): number {
+  // The base64 of a file is priced by the file's pixels and pages, not by its size.
+  const text = JSON.stringify(params, (_key, value: unknown) => (isFileSource(value) ? { ...value, data: '' } : value));
+  const inputTokens = Buffer.byteLength(text, 'utf8') + REQUEST_OVERHEAD_TOKENS + files.reduce((sum, file) => sum + fileTokenBound(file), 0);
   const price = priceFor(params.model, inputTokens);
   const inputRate = Math.max(price.input, price.cacheWrite, price.cacheRead);
   return Math.ceil((inputTokens * inputRate + params.max_tokens * price.output) / 1000);
+}
+
+/** A base64 source of an image or document block. */
+function isFileSource(value: unknown): value is { type: 'base64'; data: string } {
+  return typeof value === 'object' && value !== null && (value as { type?: unknown }).type === 'base64' && typeof (value as { data?: unknown }).data === 'string';
 }
 
 /** A hold on part of a pool for one model call; release it once the call's usage is recorded or the call failed. */

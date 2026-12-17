@@ -118,8 +118,9 @@ export function guideLines(tier: 'exec' | 'member', config: GuideConfig): GuideL
 }
 
 const EXEC_BASE: GuideLine = { group: 'uzsu', ability: 'How UzSU works, from the fact sheet', example: 'How does UzSU work?' };
+const FILE_LINE: GuideLine = { group: 'uzsu', ability: 'Send a photo or PDF and ask about it', example: 'What does this say?' };
 const MEMBER_BASE: GuideLine[] = [
-  { group: 'uzsu', ability: 'Questions about UzSU', example: 'What is UzSU?' },
+  { group: 'uzsu', ability: 'Questions about UzSU, photos, PDFs', example: 'What is UzSU?' },
   { group: 'uzsu', ability: 'Life in Germany and the UK: visas, housing, banking, jobs', example: 'How do I register in Berlin?' },
   { group: 'uzsu', ability: 'Student life and events', example: 'How do I plan an event?' },
   { group: 'uzsu', ability: 'How to use Linear (guidance only)', example: 'How do I create a task?' },
@@ -143,13 +144,13 @@ const HOW_EXEC = `- Changes are never made by me alone: a request to change Line
 - The chats I am in are kept for ${MEMORY_DAYS} days, then deleted.
 - Limits: I cannot send email, post to other chats or reach any address, and I answer only in the chat I was asked in.`;
 
-const HOW_MEMBER = `- The pages I read are shown under the answer as sources.
+const HOW_MEMBER = `- The pages I read are shown as sources.
 - The chats I am in are kept for ${MEMORY_DAYS} days, then deleted.
 - Limits: no access to Linear, mail or the brief, the only changes I can make are to forget a message of yours and set your own private reminders, and I answer only in the chat I was asked in.`;
 
 /** The guide text for the system prompt of a tier. */
 export function guideText(tier: 'exec' | 'member', config: GuideConfig): string {
-  const abilities = tier === 'exec' ? [EXEC_BASE, ...guideLines('exec', config)] : [...MEMBER_BASE, ...guideLines('member', config)];
+  const abilities = tier === 'exec' ? [EXEC_BASE, FILE_LINE, ...guideLines('exec', config)] : [...MEMBER_BASE, ...guideLines('member', config)];
   const mailRule = tier === 'exec' && config.mail.length > 0 ? ' The mail abilities are for a private chat only: asked in a group, leave them out and say mail stays in private chats.' : '';
   const lead = `Guide to yourself: when someone asks you to introduce yourself, what you can do or how you work, answer with a one-line summary in Rais's voice, then the line ---details---, then the guide below copied as written: every bold section title, one "- " line per ability with its example in italics, a blank line between sections, then the How it works section. Never shortened, never merged into paragraphs.${mailRule} The abilities and limits are exact; only the wording around them is yours. Offer nothing that is not in the guide.`;
   return `${lead}\n\n${render(tier, abilities)}\n\n**⚙️ How it works**\n${tier === 'exec' ? HOW_EXEC : HOW_MEMBER}`;
@@ -162,7 +163,7 @@ export function guideText(tier: 'exec' | 'member', config: GuideConfig): string 
  */
 export function introDetails(tier: 'exec' | 'member', config: Pick<GuideConfig, 'notion'>): string {
   const groupConfig: GuideConfig = { notion: config.notion, mail: [] };
-  const abilities = tier === 'exec' ? [EXEC_BASE, ...guideLines('exec', groupConfig)] : [...MEMBER_BASE, ...guideLines('member', groupConfig)];
+  const abilities = tier === 'exec' ? [EXEC_BASE, FILE_LINE, ...guideLines('exec', groupConfig)] : [...MEMBER_BASE, ...guideLines('member', groupConfig)];
   const list = sections(tier, abilities)
     .map((section) => `<b>${escapeText(section.title)}</b>\n${section.lines.map((line) => `• ${escapeText(line.ability)}: <i>"${escapeText(line.example)}"</i>`).join('\n')}`)
     .join('\n\n');

@@ -149,6 +149,26 @@ export class TelegramStub {
   /** True for the reminder features: an edit that changes nothing is refused as not modified, as in Telegram (HTML messages of the door always are). */
   allowHtml = false;
 
+  /** Files Telegram holds, by file id: the bytes and the size getFile reports (the byte length unless set). */
+  private readonly files = new Map<string, { bytes: Uint8Array; reportedSize: number | undefined }>();
+  /** Paths of every file the bot downloaded, in order. */
+  readonly downloads: string[] = [];
+  /** Downloads fail while this is set. */
+  failDownloads = false;
+
+  /** Makes a file available to getFile and the download. */
+  addFile(fileId: string, bytes: Uint8Array | string, reportedSize?: number): void {
+    this.files.set(fileId, { bytes: typeof bytes === 'string' ? Buffer.from(bytes, 'latin1') : bytes, reportedSize });
+  }
+
+  /** The stand-in for the Telegram file server: the bytes behind a path getFile gave. */
+  readonly fetchFile = (path: string): Promise<Uint8Array> => {
+    this.downloads.push(path);
+    if (this.failDownloads) return Promise.reject(new Error('file server down'));
+    const file = this.files.get(path.replace(/^files\//, ''));
+    return file ? Promise.resolve(file.bytes) : Promise.reject(new Error('no such file'));
+  };
+
   /** The next call of `method` (to `chatId`, when given) fails with a Bot API error. */
   failNext(method: string, code: number, description: string, chatId?: number): void {
     this.failures.push({ method, code, description, ...(chatId === undefined ? {} : { chatId }) });
@@ -372,6 +392,12 @@ export class TelegramStub {
         }
         return { status, user };
       }
+      case 'getFile': {
+        const id = String(payload.file_id);
+        const file = this.files.get(id);
+        if (!file) return { file_id: id, file_unique_id: id };
+        return { file_id: id, file_unique_id: id, file_size: file.reportedSize ?? file.bytes.byteLength, file_path: `files/${id}` };
+      }
       case 'getMyCommands':
         return this.commands[scopeKey(payload.scope)] ?? [];
       case 'setMyCommands':
@@ -525,6 +551,53 @@ export function groupText(from: User, chatId: number, text: string, extra: Extra
 /** A message in a forum topic of the group. */
 export function topicText(from: User, chatId: number, threadId: number, text: string): Update {
   return groupText(from, chatId, text, { message_thread_id: threadId, is_topic_message: true });
+}
+
+/** A photo with its sizes, smallest first; the caption is optional. */
+export function photoMessage(from: User, chat: UserMessage['chat'], sizes: { id: string; size: number; width: number }[], caption?: string, extra: Extra = {}): Update {
+  const entities = caption === undefined ? [] : entitiesOf(caption);
+  return {
+    update_id: updateId++,
+    message: {
+      message_id: messageId++,
+      date: 0,
+      chat,
+      from,
+      photo: sizes.map((s) => ({ file_id: s.id, file_unique_id: s.id, file_size: s.size, width: s.width, height: s.width })),
+      ...(caption === undefined ? {} : { caption }),
+      ...(entities.length > 0 ? { caption_entities: entities } : {}),
+      ...extra,
+    },
+  };
+}
+
+/** A document (a PDF, an image file, anything else) with an optional caption. */
+export function documentMessage(
+  from: User,
+  chat: UserMessage['chat'],
+  file: { id: string; name: string; mime: string; size: number },
+  caption?: string,
+  extra: Extra = {},
+): Update {
+  const entities = caption === undefined ? [] : entitiesOf(caption);
+  return {
+    update_id: updateId++,
+    message: {
+      message_id: messageId++,
+      date: 0,
+      chat,
+      from,
+      document: { file_id: file.id, file_unique_id: file.id, file_name: file.name, mime_type: file.mime, file_size: file.size },
+      ...(caption === undefined ? {} : { caption }),
+      ...(entities.length > 0 ? { caption_entities: entities } : {}),
+      ...extra,
+    },
+  };
+}
+
+/** The private chat of a person. */
+export function privateChat(from: User): UserMessage['chat'] {
+  return { id: from.id, type: 'private', first_name: from.first_name };
 }
 
 /** A reply to a message the bot sent. */

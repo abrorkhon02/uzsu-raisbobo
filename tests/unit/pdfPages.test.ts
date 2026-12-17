@@ -1,0 +1,44 @@
+import { describe, expect, it } from 'vitest';
+import { countPdfPages, fileTokenBound, PDF_API_PAGES, PDF_PAGE_TOKEN_BOUND } from '../../src/model/files';
+import { maxRequestCostMicroUsd } from '../../src/model/spend';
+import type Anthropic from '@anthropic-ai/sdk';
+
+const bytes = (text: string) => Buffer.from(text, 'latin1');
+const params = (): Anthropic.MessageCreateParamsNonStreaming => ({
+  model: 'claude-sonnet-5-5',
+  max_tokens: 100,
+  messages: [{ role: 'user', content: [{ type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: 'QQ==' } }, { type: 'text', text: 'hi' }] }],
+});
+
+describe('countPdfPages', () => {
+  it('uses the largest /Count of a /Type /Pages object when visible', () => {
+    const pdf = '%PDF-1.4\n1 0 obj\n<< /Type /Pages /Count 30 /Kids [2 0 R] >>\nendobj\n2 0 obj\n<< /Type /Pages /Count 12 >>\nendobj\n3 0 obj\n<< /Type /Page >>\nendobj\n';
+    expect(countPdfPages(bytes(pdf))).toBe(30);
+  });
+
+  it('falls back to counting /Type /Page objects without a /Count', () => {
+    expect(countPdfPages(bytes('%PDF-1.4\n<< /Type /Pages >>\n<< /Type /Page >>\n<< /Type /Page >>\n'))).toBe(2);
+  });
+
+  it('trusts no count when the PDF has compressed object streams', () => {
+    expect(countPdfPages(bytes('%PDF-1.5\n<< /Type /Pages /Count 3 >>\n<< /Type /Page >>\n<< /Type /ObjStm /N 5 >>\n'))).toBe(0);
+  });
+
+  it('takes the page tally when it is larger than a stale /Count', () => {
+    const pdf = '%PDF-1.4\n1 0 obj\n<< /Type /Pages /Count 1 >>\nendobj\n2 0 obj\n<< /Type /Page >>\nendobj\n3 0 obj\n<< /Type /Page >>\nendobj\n4 0 obj\n<< /Type /Page >>\nendobj\n';
+    expect(countPdfPages(bytes(pdf))).toBe(3);
+  });
+
+  it('reports 0 when there is nothing to count', () => {
+    expect(countPdfPages(bytes('%PDF-1.4\n'))).toBe(0);
+  });
+});
+
+describe('spend admission of a PDF', () => {
+  it('prices a known page count by pages and an unknown one (0) as 100 pages', () => {
+    const file = (pages: number) => ({ kind: 'pdf' as const, data: 'QQ==', pages });
+    expect(fileTokenBound(file(5))).toBe(5 * PDF_PAGE_TOKEN_BOUND);
+    expect(fileTokenBound(file(0))).toBe(PDF_API_PAGES * PDF_PAGE_TOKEN_BOUND);
+    expect(maxRequestCostMicroUsd(params(), [file(0)])).toBeGreaterThan(maxRequestCostMicroUsd(params(), [file(5)]));
+  });
+});

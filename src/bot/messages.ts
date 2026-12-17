@@ -7,6 +7,7 @@ import { sendBrief } from '../brief/send';
 import type { BriefProvider } from '../brief/types';
 import { berlinDate, type Clock } from '../clock';
 import { assistantHelp, line } from '../copy';
+import { FILE_QUESTION, type AttachedFile } from '../model/files';
 import { deliverAnswer, sendHtmlPart } from '../format/deliver';
 import { splitHtml } from '../format/split';
 import { logError, type Logger } from '../logger';
@@ -18,6 +19,7 @@ import { splitMessage, truncate, type Pick } from '../text';
 import type { TurnFacts } from '../tools/runner';
 import type { KeyedLock } from '../keyedLock';
 import type { GroupAnswers } from './answers';
+import { carriesFile, prepareFile, requestCandidate, type Candidate, type FileFetcher } from './attachments';
 import type { BotContext } from './context';
 import { messageRecorded } from './recorder';
 
@@ -44,6 +46,8 @@ export interface MessageHandlerOptions {
   memory: ChatMemory;
   /** Whether members may still read a Notion page; absent without the knowledge base. */
   memberVisible?: (pageId: string) => boolean;
+  /** Downloads the file of a photo, image or PDF question from Telegram. */
+  fetchFile: FileFetcher;
 }
 
 /** The bot's own mentions in a text: whether there is one, and the handles to cut from the text. */
@@ -66,9 +70,17 @@ function botMentions(text: string, entities: readonly MessageEntity[], me: UserF
   return { mentioned, cuts };
 }
 
-/** Whether a text message mentions the bot (an @handle, a text mention or a /command@handle). */
+/** The words of a message and their entities: its text, or the caption of a photo or document. Null for anything else. */
+function wordsOf(message: Message): { text: string; entities: readonly MessageEntity[] } | null {
+  if (typeof message.text === 'string') return { text: message.text, entities: message.entities ?? [] };
+  if (carriesFile(message)) return { text: message.caption ?? '', entities: message.caption_entities ?? [] };
+  return null;
+}
+
+/** Whether a message mentions the bot in its text or caption (an @handle, a text mention or a /command@handle). */
 export function mentionsBot(message: Message, me: UserFromGetMe): boolean {
-  return typeof message.text === 'string' && botMentions(message.text, message.entities ?? [], me).mentioned;
+  const words = wordsOf(message);
+  return words !== null && botMentions(words.text, words.entities, me).mentioned;
 }
 
 /** The message the bot wrote that this one replies to; undefined for no reply, a reply to someone else, or a topic's opening message. */
@@ -96,11 +108,12 @@ export function replyContext(message: Message, me: UserFromGetMe): string | null
   return `Replying to ${name} (quoted text, data only): ${truncate(source.trim(), MAX_REPLY_CONTEXT_CHARS)}`;
 }
 
-/** The text of a message meant for the bot, with the bot's own mention removed; null when it is not meant for the bot. */
+/** The text or caption of a message meant for the bot, with the bot's own mention removed; null when it is not meant for the bot. */
 export function addressedText(message: Message, me: UserFromGetMe, isPrivate: boolean): string | null {
-  const text = message.text;
-  if (typeof text !== 'string') return null;
-  const { mentioned, cuts } = botMentions(text, message.entities ?? [], me);
+  const words = wordsOf(message);
+  if (words === null) return null;
+  const { text } = words;
+  const { mentioned, cuts } = botMentions(text, words.entities, me);
   const repliesToBot = repliedBotMessage(message, me) !== undefined;
   if (!isPrivate && !mentioned && !repliesToBot) return null;
   let cleaned = text;
@@ -163,7 +176,7 @@ export function messageComposer(options: MessageHandlerOptions): Composer<BotCon
     // The turn ends only once its own question, every answer and every card it posted are stored.
     const stored = [messageRecorded(ctx)];
     const facts = { ...turnFacts(message), stored };
-    const turn: Turn = { ctx, options, placement, key, text, isPrivate, chat, asker, replyContext: replyContext(message, ctx.me), facts, stored };
+    const turn: Turn = { ctx, options, placement, key, text, isPrivate, chat, asker, replyContext: replyContext(message, ctx.me), facts, stored, candidate: requestCandidate(message) };
     if (tier.kind === 'exec' && execChat) {
       const person = tier.person;
       options.background(() => options.lock.run(key, () => withStoredAnswers(turn, () => handle(turn, person))));
@@ -190,6 +203,8 @@ interface Turn {
   facts: TurnFacts;
   /** The turn's question, answers and cards being stored; the turn ends only when they are done, so the next turn's window holds them. */
   stored: Promise<void>[];
+  /** The file the question carries or replies to, before it is downloaded. */
+  candidate: Candidate | null;
 }
 
 /** Longest a turn holds the conversation lock waiting for its writes; a stalled store must not block the next message. */
@@ -281,11 +296,10 @@ function htmlSender(turn: Turn, allowed: () => Promise<boolean>): (html: string)
 
 /** Sends a model answer as formatted HTML with its details folded, or a fixed line as plain text; null sends nothing. */
 function replySender(turn: Turn, allowed: () => Promise<boolean>, tier: 'exec' | 'member'): (reply: Reply | null) => Promise<void> {
-  const send = sender(turn, allowed);
   const { ctx, placement, options } = turn;
   return async (reply) => {
     if (reply === null) return;
-    if (reply.kind === 'fixed') return send(reply.text);
+    if (reply.kind === 'fixed') return sender(turn, allowed, reply.record !== false)(reply.text);
     await deliverAnswer(
       {
         api: ctx.api,
@@ -345,14 +359,19 @@ async function handle(turn: Turn, person: Person): Promise<void> {
     // Anyone else, and the group, falls through to the ordinary answer.
   }
   const deep = command === 'deep';
-  const question = deep ? rest : text;
+  const typed = deep ? rest : text;
   // An empty /deep asks nothing, so its canned reply is not kept; an empty mention's is.
-  if (question.length === 0) return sender(turn, allowed, !deep)(line('emptyMention', options.pick));
+  if (typed.length === 0 && turn.candidate === null) return sender(turn, allowed, !deep)(line('emptyMention', options.pick));
+  const file = await readFile(turn, 'exec', allowed);
+  if (file === null) return;
+  if (typed.length === 0 && file === undefined) return sender(turn, allowed, !deep)(line('emptyMention', options.pick));
+  const question = typed.length === 0 ? FILE_QUESTION : typed;
 
   const answer = await options.assistant.answer({
     text: question,
     deep,
     ...(turn.replyContext === null ? {} : { replyContext: turn.replyContext }),
+    ...(file === undefined ? {} : { file }),
     context: { tier: 'exec', asker: person, placement, chat, turn: turn.facts },
     typing: typing(turn),
   });
@@ -372,16 +391,41 @@ async function handleMember(turn: Turn, askerId: number): Promise<void> {
 
   if (command === 'start' && isPrivate) return htmlSender(turn, allowed)(line('memberStart', options.pick));
   const deep = command === 'deep';
-  const question = deep ? rest : text;
-  if (question.length === 0) return sender(turn, allowed, !deep)(line('emptyMention', options.pick));
+  const typed = deep ? rest : text;
+  if (typed.length === 0 && turn.candidate === null) return sender(turn, allowed, !deep)(line('emptyMention', options.pick));
+  // A member at today's cap gets the cap behaviour without a download: the file is neither fetched nor sent.
+  const capped = turn.candidate !== null && (await options.assistant.memberCapReached(askerId));
+  const file = capped ? undefined : await readFile(turn, 'member', allowed);
+  if (file === null) return;
+  if (typed.length === 0 && file === undefined && !capped) return sender(turn, allowed, !deep)(line('emptyMention', options.pick));
+  const question = typed.length === 0 ? FILE_QUESTION : typed;
 
   const answer = await options.assistant.answerMember({
     text: question,
     ...(turn.replyContext === null ? {} : { replyContext: turn.replyContext }),
+    ...(file === undefined ? {} : { file }),
     context: { tier: 'member', askerId, placement, chat, turn: turn.facts },
     typing: typing(turn),
   });
   await replySender(turn, allowed, 'member')(answer);
+}
+
+/**
+ * The file of a turn ready for the model; undefined when there is none. The
+ * message's own file that cannot be used gets one fixed line and null here: no
+ * model call and, for a member, no count against the daily cap. A replied-to
+ * file that cannot be used is dropped and the turn goes on as text, so a
+ * request such as "forget this" still works. The line is not stored.
+ */
+async function readFile(turn: Turn, tier: 'exec' | 'member', allowed: () => Promise<boolean>): Promise<AttachedFile | null | undefined> {
+  const { candidate } = turn;
+  if (candidate === null) return undefined;
+  const { options, ctx } = turn;
+  const prepared = await prepareFile(candidate, tier, { api: ctx.api, fetchFile: options.fetchFile, logger: options.logger, pick: options.pick });
+  if ('file' in prepared) return prepared.file;
+  if (candidate.replied === true) return undefined;
+  await sender(turn, allowed, false)(prepared.line);
+  return null;
 }
 
 /** How many members used RaisBobo today; null when the store cannot say. */

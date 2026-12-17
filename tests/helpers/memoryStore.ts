@@ -182,6 +182,10 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     return Promise.resolve('capped');
   }
 
+  memberRequestsUsed(telegramUserId: number, day: string): Promise<number> {
+    return Promise.resolve(this.memberUsage.get(`${telegramUserId}:${day}`)?.requests ?? 0);
+  }
+
   countMemberUsersOn(day: string): Promise<number> {
     return Promise.resolve([...this.memberUsage.values()].filter((row) => row.day === day).length);
   }
