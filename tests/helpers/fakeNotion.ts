@@ -1,4 +1,4 @@
-import { NotionError, type NotionClient, type NotionPageSummary } from '../../src/notion/types';
+import { NotionError, type NotionBlockInput, type NotionPartialWriteError, type NotionClient, type NotionPageProperty, type NotionPageSummary } from '../../src/notion/types';
 import type { KnowledgePage } from '../../src/store/types';
 
 /** An in-memory Notion: the pages it lists and the text it returns by id. */
@@ -9,6 +9,8 @@ export class FakeNotion implements NotionClient {
   readonly failReads = new Set<string>();
   /** Ids whose read rejects with this exact error, for a 403 or 404 answer. */
   readonly readErrors = new Map<string, Error>();
+  /** Runs at the start of every property read, as something that happens while the read is in flight. */
+  onReadProperties: (() => void) | null = null;
   /** Every page read, in order. */
   readonly reads: string[] = [];
   /** When set, listing fails with it. */
@@ -44,6 +46,53 @@ export class FakeNotion implements NotionClient {
     this.probes.push(id);
     const mapped = this.probeErrors.get(id);
     return mapped ? Promise.reject(mapped) : Promise.resolve();
+  }
+
+  /** Every write this fake received, in order; nothing else records writes. */
+  readonly writes: (
+    | { kind: 'create'; parentId: string; title: string; blocks: readonly NotionBlockInput[] }
+    | { kind: 'append'; pageId: string; blocks: readonly NotionBlockInput[] }
+    | { kind: 'update'; pageId: string; properties: Record<string, unknown> }
+  )[] = [];
+  /** The properties getPageProperties returns, by page id. */
+  readonly properties = new Map<string, NotionPageProperty[]>();
+  /** Ids whose write rejects with this exact error, as a refused page would. */
+  readonly writeErrors = new Map<string, Error>();
+  /** Ids whose write lands and then rejects with this error, as a multi-request write cut off by a later failure. */
+  readonly partialErrors = new Map<string, NotionPartialWriteError>();
+  /** The id and url the next created page gets. */
+  createdPage = { id: 'created-page', url: 'https://www.notion.so/created-page' };
+
+  createPage(parentId: string, title: string, blocks: readonly NotionBlockInput[]): Promise<{ id: string; url: string }> {
+    const refused = this.writeErrors.get(parentId);
+    if (refused) return Promise.reject(refused);
+    this.writes.push({ kind: 'create', parentId, title, blocks });
+    const partial = this.partialErrors.get(parentId);
+    if (partial) return Promise.reject(partial);
+    return Promise.resolve({ ...this.createdPage });
+  }
+
+  appendBlocks(pageId: string, blocks: readonly NotionBlockInput[]): Promise<void> {
+    const refused = this.writeErrors.get(pageId);
+    if (refused) return Promise.reject(refused);
+    this.writes.push({ kind: 'append', pageId, blocks });
+    const partial = this.partialErrors.get(pageId);
+    if (partial) return Promise.reject(partial);
+    return Promise.resolve();
+  }
+
+  getPageProperties(pageId: string): Promise<NotionPageProperty[]> {
+    this.onReadProperties?.();
+    const mapped = this.readErrors.get(pageId);
+    if (mapped) return Promise.reject(mapped);
+    return Promise.resolve((this.properties.get(pageId) ?? []).map((property) => ({ ...property, options: [...property.options] })));
+  }
+
+  updateProperties(pageId: string, properties: Record<string, unknown>): Promise<void> {
+    const refused = this.writeErrors.get(pageId);
+    if (refused) return Promise.reject(refused);
+    this.writes.push({ kind: 'update', pageId, properties });
+    return Promise.resolve();
   }
 
   pageText(id: string): Promise<string> {

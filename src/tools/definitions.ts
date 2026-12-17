@@ -34,6 +34,13 @@ export const DEFAULT_MAIL_DAYS = 30;
 /** Longest fact one save card proposes. */
 export const MAX_FACT_CHARS = 1000;
 
+/**
+ * Longest text one Notion write proposes. The card shows it whole, and with
+ * the longest title and links the card stays under Telegram's 4096 characters.
+ */
+export const MAX_NOTION_TEXT_CHARS = 3000;
+export const MAX_NOTION_VALUE_CHARS = 2000;
+
 export const STATE_CHOICES = ['todo', 'in_progress', 'in_review', 'done', 'canceled'] as const;
 export const PRIORITY_CHOICES = ['urgent', 'high', 'medium', 'low', 'none'] as const satisfies readonly PriorityChoice[];
 export type StateChoice = (typeof STATE_CHOICES)[number];
@@ -191,6 +198,31 @@ export const inputSchemas = {
     .refine((value) => value.name !== undefined || value.telegram_username !== undefined || value.email !== undefined || value.country !== undefined || value.team !== undefined || value.role !== undefined, {
       message: 'give at least one field to set: name, telegram_username, email, country, team or role',
     }),
+  notion_create_page: z.object({
+    parent: z.string({ error: 'parent must be a string' }).trim().min(1, 'parent must not be empty').max(MAX_KNOWLEDGE_ID_CHARS, `parent must be at most ${MAX_KNOWLEDGE_ID_CHARS} characters`),
+    title: lineText('title', MAX_TITLE_CHARS),
+    text: z
+      .string({ error: 'text must be a string' })
+      .transform(textBlock)
+      .pipe(z.string().max(MAX_NOTION_TEXT_CHARS, `text must be at most ${MAX_NOTION_TEXT_CHARS} characters`))
+      .optional(),
+  }),
+  notion_append: z.object({
+    page: z.string({ error: 'page must be a string' }).trim().min(1, 'page must not be empty').max(MAX_KNOWLEDGE_ID_CHARS, `page must be at most ${MAX_KNOWLEDGE_ID_CHARS} characters`),
+    text: blockText('text', MAX_NOTION_TEXT_CHARS),
+  }),
+  notion_update_property: z.object({
+    page: z.string({ error: 'page must be a string' }).trim().min(1, 'page must not be empty').max(MAX_KNOWLEDGE_ID_CHARS, `page must be at most ${MAX_KNOWLEDGE_ID_CHARS} characters`),
+    property: lineText('property', 100),
+    value: z.union([
+      z
+        .string({ error: 'value must be a string, a number or true or false' })
+        .transform(textBlock)
+        .pipe(z.string().max(MAX_NOTION_VALUE_CHARS, `value must be at most ${MAX_NOTION_VALUE_CHARS} characters`)),
+      z.number({ error: 'value must be a string, a number or true or false' }),
+      z.boolean(),
+    ]),
+  }),
   set_due_date: z.object({ identifier, due_date: isoDate.nullable() }),
   set_state: z.object({
     identifier,
@@ -227,6 +259,9 @@ export type ToolName = keyof typeof inputSchemas;
 export type ToolInput<N extends ToolName> = z.infer<(typeof inputSchemas)[N]>;
 
 export const WRITE_TOOLS: ReadonlySet<ToolName> = new Set(['set_due_date', 'set_state', 'assign', 'update_issue', 'add_comment', 'create_issue', 'update_person']);
+
+/** The Notion write tools, exec tier only: each posts a card and writes on the press. */
+export const NOTION_WRITE_TOOLS: ReadonlySet<ToolName> = new Set(['notion_create_page', 'notion_append', 'notion_update_property']);
 
 export function isToolName(name: string): name is ToolName {
   return Object.prototype.hasOwnProperty.call(inputSchemas, name);
@@ -526,6 +561,48 @@ export const PEOPLE_TOOLS: Anthropic.Tool[] = [
   },
 ];
 
+/** The Notion editing tools, offered to executives when Notion is configured. */
+export const NOTION_EDIT_TOOLS: Anthropic.Tool[] = [
+  {
+    name: 'notion_create_page',
+    description: `Propose a new Notion page below an indexed page (parent: its id or link from search_knowledge). Plain text only, at most ${MAX_NOTION_TEXT_CHARS} characters: lines starting "# ", "## ", "### " become headings, "- " or "* " bullets, "1. " numbered items, "[ ] " or "[x] " to-dos; a blank line separates paragraphs. Never include an email address: Notion pages are public by link, so emails stay out. ${CONFIRM_NOTE}`,
+    input_schema: {
+      type: 'object',
+      properties: {
+        parent: { type: 'string', maxLength: MAX_KNOWLEDGE_ID_CHARS, description: 'Id or link of the indexed page the new page goes under; it also picks the workspace (DE or UK).' },
+        title: { type: 'string', maxLength: MAX_TITLE_CHARS },
+        text: { type: 'string', maxLength: MAX_NOTION_TEXT_CHARS, description: 'The body, as plain text with the line markers above.' },
+      },
+      required: ['parent', 'title'],
+    },
+  },
+  {
+    name: 'notion_append',
+    description: `Propose adding text at the end of an indexed Notion page. Same plain-text rules and ${MAX_NOTION_TEXT_CHARS} character limit as notion_create_page; no email addresses. ${CONFIRM_NOTE}`,
+    input_schema: {
+      type: 'object',
+      properties: {
+        page: { type: 'string', maxLength: MAX_KNOWLEDGE_ID_CHARS, description: 'Id or link of the indexed page.' },
+        text: { type: 'string', maxLength: MAX_NOTION_TEXT_CHARS },
+      },
+      required: ['page', 'text'],
+    },
+  },
+  {
+    name: 'notion_update_property',
+    description: `Propose changing one property of a Notion database row (an indexed page). Supported property types: title, text, select, status (an existing option name), date (YYYY-MM-DD), checkbox and number; any other type is refused. The card shows the current value and the new one. No email addresses. ${CONFIRM_NOTE}`,
+    input_schema: {
+      type: 'object',
+      properties: {
+        page: { type: 'string', maxLength: MAX_KNOWLEDGE_ID_CHARS, description: 'Id or link of the indexed database row.' },
+        property: { type: 'string', maxLength: 100, description: 'The property name as the database shows it, for example Status.' },
+        value: { type: ['string', 'number', 'boolean'], description: 'The new value: an option name, a YYYY-MM-DD date, text, a number, or true or false for a checkbox.' },
+      },
+      required: ['page', 'property', 'value'],
+    },
+  },
+];
+
 /** Most results one mail search returns. */
 export const MAX_MAIL_RESULTS = 10;
 /** Longest piece of mail text one get_mail result carries. */
@@ -590,6 +667,6 @@ function knowledgeTools(notion: boolean): Anthropic.Tool[] {
  * same order, so the tool block stays cacheable.
  */
 export function toolList(knowledge: boolean, mail: readonly string[] = []): Anthropic.Tool[] {
-  const base = [...TOOLS, ...knowledgeTools(knowledge), ...MEMORY_TOOLS, ...PEOPLE_TOOLS];
+  const base = [...TOOLS, ...knowledgeTools(knowledge), ...MEMORY_TOOLS, ...PEOPLE_TOOLS, ...(knowledge ? NOTION_EDIT_TOOLS : [])];
   return mail.length === 0 ? base : [...base, ...mailTools(mail)];
 }
