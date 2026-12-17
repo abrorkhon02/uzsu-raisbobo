@@ -35,8 +35,9 @@ export function fileBlock(file: AttachedFile): Anthropic.ImageBlockParam | Anthr
 /**
  * Pages of a PDF, 0 when the count cannot be trusted. A PDF with compressed
  * object streams (/ObjStm) hides page objects, so no count is trusted there.
- * Otherwise the largest /Count of a /Type /Pages object, else the number of
- * /Type /Page objects.
+ * Otherwise the larger of the largest /Count of a /Type /Pages object and the
+ * number of /Type /Page objects, so neither a stale page tree nor a short tally
+ * understates the PDF.
  */
 export function countPdfPages(bytes: Uint8Array): number {
   const text = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('latin1');
@@ -47,8 +48,8 @@ export function countPdfPages(bytes: Uint8Array): number {
     const count = /\/Count\s+(\d+)/.exec(object);
     if (count !== null) counted = Math.max(counted, Number(count[1]));
   }
-  if (counted > 0) return counted;
-  return text.match(/\/Type\s*\/Page(?![A-Za-z])/g)?.length ?? 0;
+  const tally = text.match(/\/Type\s*\/Page(?![A-Za-z])/g)?.length ?? 0;
+  return Math.max(counted, tally);
 }
 
 /** Whether the bytes start like a PDF. */

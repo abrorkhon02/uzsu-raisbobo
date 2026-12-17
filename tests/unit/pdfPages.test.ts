@@ -24,6 +24,11 @@ describe('countPdfPages', () => {
     expect(countPdfPages(bytes('%PDF-1.5\n<< /Type /Pages /Count 3 >>\n<< /Type /Page >>\n<< /Type /ObjStm /N 5 >>\n'))).toBe(0);
   });
 
+  it('takes the page tally when it is larger than a stale /Count', () => {
+    const pdf = '%PDF-1.4\n1 0 obj\n<< /Type /Pages /Count 1 >>\nendobj\n2 0 obj\n<< /Type /Page >>\nendobj\n3 0 obj\n<< /Type /Page >>\nendobj\n4 0 obj\n<< /Type /Page >>\nendobj\n';
+    expect(countPdfPages(bytes(pdf))).toBe(3);
+  });
+
   it('reports 0 when there is nothing to count', () => {
     expect(countPdfPages(bytes('%PDF-1.4\n'))).toBe(0);
   });
