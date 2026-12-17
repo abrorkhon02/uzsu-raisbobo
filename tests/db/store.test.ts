@@ -649,6 +649,30 @@ describe('PrismaStore member daily cap', () => {
   });
 });
 
+describe('PrismaStore member voice cap', () => {
+  const DAY = '2026-11-08';
+
+  it('counts voice messages up to the limit, then refuses', async () => {
+    for (let i = 0; i < 3; i += 1) expect(await store.takeMemberVoice(8001, DAY, 3)).toBe(true);
+    expect(await store.takeMemberVoice(8001, DAY, 3)).toBe(false);
+    expect(await store.memberVoiceUsed(8001, DAY)).toBe(3);
+  });
+
+  it('lets exactly one of two simultaneous claims at the last voice slot succeed', async () => {
+    for (let i = 0; i < 2; i += 1) await store.takeMemberVoice(8001, DAY, 3);
+    const outcomes = await Promise.all([store.takeMemberVoice(8001, DAY, 3), store.takeMemberVoice(8001, DAY, 3)]);
+    expect(outcomes.filter(Boolean)).toHaveLength(1);
+    expect(await store.memberVoiceUsed(8001, DAY)).toBe(3);
+  });
+
+  it('lets exactly one of two simultaneous claims at the last request slot be counted', async () => {
+    for (let i = 0; i < 2; i += 1) await store.takeMemberRequest(8001, DAY, 3);
+    const outcomes = await Promise.all([store.takeMemberRequest(8001, DAY, 3), store.takeMemberRequest(8001, DAY, 3)]);
+    expect(outcomes.filter((o) => o === 'counted')).toHaveLength(1);
+    expect(await store.memberRequestsUsed(8001, DAY)).toBe(3);
+  });
+});
+
 describe('PrismaStore poll totals', () => {
   it('keeps the closed totals and close time when a later update is not a close', async () => {
     const poll = await store.savePoll({ telegramPollId: 'tp-1', chatId: GROUP, threadId: null, messageId: 7, question: 'Lunch?', options: ['A', 'B'], anonymous: false, multiple: false, createdBy: BIG_USER, createdAt: T0 });

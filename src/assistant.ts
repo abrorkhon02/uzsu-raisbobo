@@ -128,6 +128,8 @@ export interface MemberQuestion {
   replyContext?: string;
   /** The photo, image or PDF sent with the question. */
   file?: AttachedFile;
+  /** The outcome of the daily request slot when the turn claimed it earlier (a recording is not transcribed without it); absent means answerMember claims it. */
+  slot?: MemberRequestOutcome | 'failed';
   context: MemberToolContext;
   /** Live state of the answer: typing and the status message; never throws. */
   live: LiveStatus;
@@ -231,6 +233,22 @@ export class Assistant {
   }
 
   /**
+   * Takes one of the member's daily requests; atomic in the store. A store
+   * failure is `failed`, which the caller answers with silence, so an outage
+   * never opens the cap.
+   */
+  async claimMemberRequest(userId: number): Promise<MemberRequestOutcome | 'failed'> {
+    const { members, logger } = this.options;
+    if (!members) return 'silent';
+    try {
+      return await this.options.store.takeMemberRequest(userId, berlinDate(this.options.clock()), members.dailyRequests);
+    } catch (error) {
+      logError(logger, error, 'member_cap_failed');
+      return 'failed';
+    }
+  }
+
+  /**
    * The text to send back to a member, or null for nothing at all. The daily
    * cap is taken before any model call: within it the member gets one short
    * answer from the default model with the knowledge tools only; the first
@@ -242,14 +260,8 @@ export class Assistant {
     if (!members || !memberSystem) return null;
     if (question.text.length > MAX_MESSAGE_CHARS) return { kind: 'fixed', text: this.fixed('tooLong') };
     const userId = question.context.askerId;
-    const today = berlinDate(this.options.clock());
-    let outcome: MemberRequestOutcome;
-    try {
-      outcome = await this.options.store.takeMemberRequest(userId, today, members.dailyRequests);
-    } catch (error) {
-      logError(logger, error, 'member_cap_failed');
-      return null;
-    }
+    const outcome = question.slot ?? (await this.claimMemberRequest(userId));
+    if (outcome === 'failed') return null;
     if (outcome === 'silent') return null;
     if (outcome === 'capped') {
       logger.info({ event: 'member_capped' }, 'member daily cap reached');

@@ -3,6 +3,7 @@ import type { ChatMember } from 'grammy/types';
 import type { BotContext } from '../bot/context';
 import type { GroupAnswers } from '../bot/answers';
 import { carriesFile } from '../bot/attachments';
+import { carriesVoice } from '../bot/voice';
 import { isIgnoredMessage, mentionsBot, repliedBotMessage } from '../bot/messages';
 import { logError, type Logger } from '../logger';
 import type { Store } from '../store/types';
@@ -142,7 +143,7 @@ export function doorComposer(options: DoorBotOptions): Composer<BotContext> {
   // welcome back or a reminder is talk with the newcomer, not a question.
   inMemberChat.use(async (ctx, next) => {
     const message = ctx.message;
-    if (!memberQuestions || message === undefined || (message.text === undefined && !carriesFile(message)) || isIgnoredMessage(message)) return;
+    if (!memberQuestions || message === undefined || (message.text === undefined && !carriesFile(message) && !carriesVoice(message)) || isIgnoredMessage(message)) return;
     const replied = repliedBotMessage(message, ctx.me);
     const repliesToAnswer = replied !== undefined && answers.has(memberChatId, replied.message_id);
     if (mentionsBot(message, ctx.me) || repliesToAnswer) await next();

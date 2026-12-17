@@ -8,6 +8,7 @@ import type { BriefMessage } from './brief/types';
 import { CHAT_REMINDER_TICK_MS, runChatReminderTick } from './chatReminders';
 import { systemClock } from './clock';
 import { ConfigError, parseEnv } from './config';
+import { elevenLabsTranscriber } from './model/transcribe';
 import { HttpGitHubClient } from './github/http';
 import { createHealthChecker } from './health/checks';
 import { HEARTBEAT_INTERVAL_MS, heartbeatPath, writeHeartbeat } from './health/stopAlert';
@@ -113,6 +114,7 @@ async function main(): Promise<void> {
     memberMonthlyBudgetUsd: env.MEMBER_MONTHLY_BUDGET_USD,
     brief,
     register,
+    ...(env.ELEVENLABS_API_KEY === undefined ? {} : { transcribe: elevenLabsTranscriber(env.ELEVENLABS_API_KEY) }),
     ...(mailboxes !== null ? { mailboxes, mailClientFor } : {}),
     ...(departments !== null
       ? { reminders: { departments, doneStateName: env.DONE_STATE_NAME, reminderHour: env.REMINDER_HOUR } }
