@@ -1,5 +1,5 @@
 import type { Api } from 'grammy';
-import { statusIntro, statusSpinner, statusToolVerbs, statusVerbs } from '../copy';
+import { statusIntro, statusToolVerbs, statusVerbs } from '../copy';
 import { logError, type Logger } from '../logger';
 import { placementOptions, type Placement } from '../services/actions';
 import type { Pick } from '../text';
@@ -13,7 +13,7 @@ export const STATUS_AFTER_MS = 4000;
 export const STATUS_EDIT_GAP_MS = 2000;
 /** The longest the answer waits for the status message to be removed. */
 export const STATUS_STOP_WAIT_MS = 1500;
-/** How often the posted status gets its next spinner frame and verb. */
+/** How often the posted status gets its next verb. */
 export const STATUS_ROTATE_MS = 4000;
 /** How long after the post the status keeps rotating; the last line stays after that. */
 export const STATUS_ROTATE_FOR_MS = 90000;
@@ -62,7 +62,6 @@ export function createLiveStatus(options: LiveStatusOptions): LiveStatusHandle {
   let editTimer: ReturnType<typeof setTimeout> | undefined;
   let rotateTimer: ReturnType<typeof setInterval> | undefined;
   let rotations = 0;
-  let frame = 0;
   let verb: string | undefined;
   let verbs: readonly string[] = statusVerbs;
   let editQueued = false;
@@ -84,7 +83,7 @@ export function createLiveStatus(options: LiveStatusOptions): LiveStatusHandle {
     return verb;
   };
 
-  const compose = (): string => `${statusSpinner[frame % statusSpinner.length]} ${nextVerb()}`;
+  const compose = (): string => nextVerb();
 
   const rotate = (): void => {
     if (stopped || floodLimited) return;
@@ -93,7 +92,6 @@ export function createLiveStatus(options: LiveStatusOptions): LiveStatusHandle {
       clearInterval(rotateTimer);
       rotateTimer = undefined;
     }
-    frame += 1;
     wanted = compose();
     scheduleEdit();
   };
