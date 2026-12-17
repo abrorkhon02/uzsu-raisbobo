@@ -8,6 +8,7 @@ const FULL = { notion: true, mail: ['IT'] };
 
 const EXEC_ABILITIES = [
   '- How UzSU works, from the fact sheet: _"How does UzSU work?"_',
+  '- Send a photo or PDF and ask about it: _"What does this say?"_',
   '- Look up people by name, team, role or country: _"Who is in the InfoCom team?"_',
   '- Add a person or change an entry, on a card you confirm: _"Add Malika to InfoCom as Head of InfoCom."_',
   '- Tasks and deadlines for you, a person or a team: _"What is due this week for me?"_',
@@ -44,7 +45,7 @@ const EXEC_ABILITIES = [
 const EXEC_SECTIONS = ['**🏛 UzSU**', '**👥 People**', '**📋 Linear**', '**✏️ Linear changes, each on a card you confirm**', '**📚 Knowledge**', '**💬 Chat memory**', '**🗳 Polls and pins**', '**⏰ Reminders, in this chat on a card you confirm, or private**', '**✉️ Mail, private chat only**', '**⚙️ How it works**'];
 
 const MEMBER_ABILITIES = [
-  '- Questions about UzSU: _"What is UzSU?"_',
+  '- Questions about UzSU, photos, PDFs: _"What is UzSU?"_',
   '- Life in Germany and the UK: visas, housing, banking, jobs: _"How do I register in Berlin?"_',
   '- Student life and events: _"How do I plan an event?"_',
   '- How to use Linear (guidance only): _"How do I create a task?"_',
@@ -129,7 +130,7 @@ describe('the RaisBobo guide', () => {
 describe('the introduction details', () => {
   it('lists the exec abilities with bullets, leaves mail out and keeps the heading once', () => {
     const html = introDetails('exec', { notion: true });
-    expect(html.startsWith('<b>🏛 UzSU</b>\n• How UzSU works, from the fact sheet: <i>"How does UzSU work?"</i>\n\n<b>👥 People</b>\n• Look up people by name, team, role or country: <i>"Who is in the InfoCom team?"</i>\n')).toBe(true);
+    expect(html.startsWith('<b>🏛 UzSU</b>\n• How UzSU works, from the fact sheet: <i>"How does UzSU work?"</i>\n• Send a photo or PDF and ask about it: <i>"What does this say?"</i>\n\n<b>👥 People</b>\n• Look up people by name, team, role or country: <i>"Who is in the InfoCom team?"</i>\n')).toBe(true);
     expect(html).toContain('<b>📋 Linear</b>\n');
     expect(html).toContain('<b>📚 Knowledge</b>\n• Search the UzSU Notion pages: <i>"Who handles sponsorship in UK?"</i>');
     expect(html).not.toContain('mailboxes');
@@ -140,7 +141,7 @@ describe('the introduction details', () => {
 
   it('lists the member abilities and leaves Notion out when it is off', () => {
     const html = introDetails('member', { notion: false });
-    expect(html).toContain('<b>🏛 UzSU and life abroad</b>\n• Questions about UzSU: <i>"What is UzSU?"</i>');
+    expect(html).toContain('<b>🏛 UzSU and life abroad</b>\n• Questions about UzSU, photos, PDFs: <i>"What is UzSU?"</i>');
     expect(html).not.toContain('Search the UzSU Notion pages');
     expect(html).not.toContain('Tasks and deadlines');
     expect(html).toContain('• Limits: no access to Linear, mail or the brief');

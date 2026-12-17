@@ -10,6 +10,7 @@ import { ContextBrief } from './memory/contextBrief';
 import type { MailAccess } from './mail/access';
 import type { ModelClient } from './model/client';
 import { costMicroUsd, tokenCounts } from './model/cost';
+import { fileBlock, type AttachedFile } from './model/files';
 import { SourceCollector, type AnswerSource } from './format/answer';
 import { BRIEF_BLOCK, currentMessageLabel, HISTORY_NOTICE, memberMessageLabel, memberPreamble, preamble, RECALL_BLOCK, RECENT_BLOCK } from './model/prompt';
 import { maxRequestCostMicroUsd, type SpendLedger } from './model/spend';
@@ -111,6 +112,8 @@ export interface Question {
   deep: boolean;
   /** The labelled text of the message this one replies to or quotes. */
   replyContext?: string;
+  /** The photo, image or PDF sent with the question. */
+  file?: AttachedFile;
   context: ExecToolContext;
   /** Shows the typing indicator; failures are ignored by the caller. */
   typing: () => Promise<void>;
@@ -121,6 +124,8 @@ export interface MemberQuestion {
   text: string;
   /** The labelled text of the message this one replies to or quotes. */
   replyContext?: string;
+  /** The photo, image or PDF sent with the question. */
+  file?: AttachedFile;
   context: MemberToolContext;
   /** Shows the typing indicator; failures are ignored by the caller. */
   typing: () => Promise<void>;
@@ -135,6 +140,8 @@ interface Turn {
   messageLabel: string;
   /** What the question replies to, sent between the preamble and the question. */
   replyContext?: string;
+  /** Sent right before the question; kept for every round of the loop. */
+  file?: AttachedFile;
   userId: number;
   /** The spend pool this turn draws from and is recorded against. */
   pool: SpendPool;
@@ -194,6 +201,7 @@ export class Assistant {
     return this.converse({
       text: question.text,
       ...(question.replyContext === undefined ? {} : { replyContext: question.replyContext }),
+      ...(question.file === undefined ? {} : { file: question.file }),
       preamble: preamble(berlinDate(now), berlinClockLabel(now), asker.name, this.options.random),
       messageLabel: currentMessageLabel(asker.name),
       userId,
@@ -237,6 +245,7 @@ export class Assistant {
     return this.converse({
       text: question.text,
       ...(question.replyContext === undefined ? {} : { replyContext: question.replyContext }),
+      ...(question.file === undefined ? {} : { file: question.file }),
       preamble: memberPreamble(berlinDate(now), berlinClockLabel(now), this.options.random),
       messageLabel: memberMessageLabel(),
       userId,
@@ -270,6 +279,7 @@ export class Assistant {
           ...context.map((block) => ({ type: 'text' as const, text: block })),
           ...(turn.replyContext === undefined ? [] : [{ type: 'text' as const, text: turn.replyContext }]),
           { type: 'text', text: turn.messageLabel },
+          ...(turn.file === undefined ? [] : [fileBlock(turn.file)]),
           { type: 'text', text: turn.text },
         ],
       },
@@ -312,6 +322,8 @@ export class Assistant {
           response = await this.options.model.createMessage(request);
         } catch (error) {
           logError(logger, error, 'model_call_failed');
+          // A 400 on a request that carries a file is the model refusing the file itself (corrupt, protected, too many pages).
+          if (turn.file !== undefined && error instanceof Anthropic.BadRequestError) return finish(this.fixed('fileRejected'), false);
           return finish(this.fixed(isBusyError(error) ? 'busy' : 'failed'), false);
         }
         if (!(await this.recordUsage(reservation.at, turn.pool, turn.userId, turn.choice.model, response.usage))) return finish(this.fixed('failed'), false);

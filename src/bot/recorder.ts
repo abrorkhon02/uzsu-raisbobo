@@ -1,6 +1,7 @@
 import type { Message } from 'grammy/types';
 import type { Middleware } from 'grammy';
 import type { ChatMemory } from '../memory/chatMemory';
+import { memoryText } from './attachments';
 import type { BotContext } from './context';
 
 export interface RecorderOptions {
@@ -22,7 +23,7 @@ export function messageRecorded(ctx: BotContext): Promise<void> {
 }
 
 function textOf(message: Message): string | undefined {
-  return message.text ?? message.caption;
+  return memoryText(message);
 }
 
 function senderName(message: Message): string {

@@ -256,6 +256,7 @@ export async function createHarness(options: HarnessOptions = {}): Promise<Harne
       return Promise.resolve();
     },
     transport: tg.transformer,
+    fetchFile: tg.fetchFile,
     pick: options.pick ?? ((variants) => variants[0]!),
     ...(options.brief ? { brief: options.brief } : {}),
     ...(options.briefTelegramId !== undefined ? { briefTelegramId: options.briefTelegramId } : {}),

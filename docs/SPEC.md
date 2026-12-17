@@ -597,6 +597,16 @@ Both tiers get three tools, `set_reminder`, `list_reminders` and `cancel_reminde
 - The per-turn context line carries the Berlin time of day and UTC offset (`Today is 2026-11-08, 13:00, UTC+01:00 (Europe/Berlin).`), so the model can resolve "in 2 hours" and "at 18:00". It sits in the user message, never in a cached system block.
 - Delivery: a one-minute tick sends due reminders (see DEPLOY.md, "Chat reminders tick").
 
+## Photos and PDFs
+
+A message that addresses RaisBobo (the text rules: private chat, mention, reply to him) and carries a photo, an image document (JPEG, PNG, GIF, WebP) or a PDF, or replies to one, sends that file to the model as an image block or a base64 document block, placed before the text. The caption or text is the question; without text the question is "What is this?" and the prompt answers in the asker's language. At most one file per request: the message's own file wins over the replied-to one. A caption counts as the message text only on a photo or document.
+
+- Limits: images up to 5 MB (the largest photo size within it), PDFs up to 10 MB and 20 pages for execs, 5 for members. Pages are counted as `/Type /Page` objects in the bytes; a PDF whose count cannot be read (0) is held to the size cap only, and the API's own error is handled.
+- Over a limit, an unsupported document (addressed only), a failed download or a file the model rejects (HTTP 400) gets one fixed line, never stored. Over-limit and unsupported files make no model call and, for a member, take nothing from the daily cap; an answered request with a file counts once.
+- Nothing is stored. Chat memory keeps the caption plus `[photo]`, `[PDF: name]` or `[image: name]`. Logs carry the kind, size and pages only, never a file name or caption.
+- The spend guard prices an image at a fixed 6,000-token bound and a PDF at 6,000 tokens a page (100 pages when unknown), not by base64 size.
+- Cost estimate (Anthropic docs, approximate): an image is about width x height / 750 tokens, at most roughly 1,600 after scaling; a PDF page is about 1,500 to 3,000 text tokens plus about 1,600 for its image. At Sonnet 5.5 input of $2 per million tokens one image is about $0.003 and one 20-page PDF about $0.06 to $0.18; at Haiku 5.5 ($0.10) a 5-page PDF is under $0.002.
+
 ## Prompt injection
 
 - Linear titles, descriptions and comments and member messages are data. The

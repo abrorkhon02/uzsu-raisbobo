@@ -13,6 +13,7 @@ import type { DoorLinks } from './config';
 import type { BotContext } from './bot/context';
 import { groupGuard } from './bot/groupGuard';
 import { introComposer } from './bot/intro';
+import { telegramFetcher, type FileFetcher } from './bot/attachments';
 import { messageComposer } from './bot/messages';
 import { pollComposer } from './bot/polls';
 import { recorder } from './bot/recorder';
@@ -115,6 +116,8 @@ export interface AppOptions {
   reminders?: RemindersOptions;
   /** The door of the member chat; absent when the door features are off. */
   door?: DoorOptions;
+  /** Downloads a file Telegram holds, by the path getFile gave; the default reads the Telegram file server. Tests pass a fake. */
+  fetchFile?: FileFetcher;
 }
 
 export interface App {
@@ -314,6 +317,7 @@ export function createApp(options: AppOptions): App {
       clock,
       answers,
       memory,
+      fetchFile: options.fetchFile ?? telegramFetcher(options.token),
       ...(memberVisible ? { memberVisible } : {}),
     }),
   );
