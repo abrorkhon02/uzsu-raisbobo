@@ -94,14 +94,27 @@ export function offeredToolNames(tier: 'exec' | 'member', config: GuideConfig): 
 /** search_knowledge without Notion: it searches only the facts saved from chats. */
 const SAVED_FACTS_LINE: GuideLine = { group: 'knowledge', ability: 'Search the facts saved from chats', example: 'What did we save about the spring event?' };
 
+/** The member guide names the three reminder tools in one line, to stay inside the member details cap. */
+const MEMBER_REMINDER_LINE: GuideLine = { group: 'reminders', ability: 'Set, list or cancel your private reminders', example: 'Remind me on Friday at 18:00 to send the poster.' };
+const MEMBER_REMINDER_TOOLS: readonly string[] = ['set_reminder', 'list_reminders', 'cancel_reminder'];
+
 /** The guide lines of a tier, one per offered tool; a tool with no line throws. */
 export function guideLines(tier: 'exec' | 'member', config: GuideConfig): GuideLine[] {
-  return offeredToolNames(tier, config).map((name) => {
-    if (name === 'search_knowledge' && !config.notion) return SAVED_FACTS_LINE;
+  const lines: GuideLine[] = [];
+  for (const name of offeredToolNames(tier, config)) {
+    if (name === 'search_knowledge' && !config.notion) {
+      lines.push(SAVED_FACTS_LINE);
+      continue;
+    }
+    if (tier === 'member' && MEMBER_REMINDER_TOOLS.includes(name)) {
+      if (name === 'set_reminder') lines.push(MEMBER_REMINDER_LINE);
+      continue;
+    }
     const entry = (GUIDE_LINES as Record<string, GuideLine | undefined>)[name];
     if (entry === undefined) throw new Error(`The RaisBobo guide has no line for the tool ${name}`);
-    return entry;
-  });
+    lines.push(entry);
+  }
+  return lines;
 }
 
 const EXEC_BASE: GuideLine = { group: 'uzsu', ability: 'How UzSU works, from the fact sheet', example: 'How does UzSU work?' };

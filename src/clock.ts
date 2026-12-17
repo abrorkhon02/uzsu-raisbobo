@@ -95,6 +95,16 @@ export function berlinDateTime(instant: Date): string {
   return `${p.year}-${two(p.month)}-${two(p.day)} ${two(p.hour)}:${two(p.minute)}`;
 }
 
+/** Berlin time of day and UTC offset of an instant, as "HH:MM, UTC+01:00". */
+export function berlinClockLabel(instant: Date): string {
+  const p = berlinParts(instant);
+  const two = (n: number): string => String(n).padStart(2, '0');
+  const offsetMinutes = Math.round(berlinOffsetMs(instant) / 60000);
+  const sign = offsetMinutes < 0 ? '-' : '+';
+  const abs = Math.abs(offsetMinutes);
+  return `${two(p.hour)}:${two(p.minute)}, UTC${sign}${two(Math.floor(abs / 60))}:${two(abs % 60)}`;
+}
+
 const ISO_DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
 
 /** True for a well-formed, real calendar date. */

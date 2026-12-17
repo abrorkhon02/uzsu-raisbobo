@@ -1,7 +1,7 @@
 import Anthropic from '@anthropic-ai/sdk';
 import type { Access } from './access';
 import type { MemberLimits } from './accessRegister';
-import { berlinDate, berlinDateTime, type Clock } from './clock';
+import { berlinClockLabel, berlinDate, berlinDateTime, type Clock } from './clock';
 import { DEFAULT_MODEL } from './config';
 import { line, memberCappedLine } from './copy';
 import { logError, type Logger } from './logger';
@@ -193,7 +193,7 @@ export class Assistant {
     return this.converse({
       text: question.text,
       ...(question.replyContext === undefined ? {} : { replyContext: question.replyContext }),
-      preamble: preamble(berlinDate(this.options.clock()), asker.name, this.options.random),
+      preamble: preamble(berlinDate(this.options.clock()), berlinClockLabel(this.options.clock()), asker.name, this.options.random),
       messageLabel: currentMessageLabel(asker.name),
       userId,
       pool: 'exec',
@@ -235,7 +235,7 @@ export class Assistant {
     return this.converse({
       text: question.text,
       ...(question.replyContext === undefined ? {} : { replyContext: question.replyContext }),
-      preamble: memberPreamble(today, this.options.random),
+      preamble: memberPreamble(today, berlinClockLabel(this.options.clock()), this.options.random),
       messageLabel: memberMessageLabel(),
       userId,
       pool: 'member',

@@ -169,14 +169,14 @@ export function modelJoke(random: () => number = Math.random): string {
   return `Model joke for this turn: ${MODEL_JOKES[Math.min(MODEL_JOKES.length - 1, Math.floor(random() * MODEL_JOKES.length))]!}.`;
 }
 
-/** The user-side preamble of each request. */
-export function preamble(today: string, askerName: string, random: () => number = Math.random): string {
-  return `Today is ${today} (Europe/Berlin). The person asking is ${askerName}. ${modelJoke(random)}`;
+/** The user-side preamble of each request; it is never part of a cached system block. */
+export function preamble(today: string, clockLabel: string, askerName: string, random: () => number = Math.random): string {
+  return `Today is ${today}, ${clockLabel} (Europe/Berlin). The person asking is ${askerName}. ${modelJoke(random)}`;
 }
 
 /** The user-side preamble of a member request: the date only, no name. */
-export function memberPreamble(today: string, random: () => number = Math.random): string {
-  return `Today is ${today} (Europe/Berlin). The person asking is a member of UzSU. ${modelJoke(random)}`;
+export function memberPreamble(today: string, clockLabel: string, random: () => number = Math.random): string {
+  return `Today is ${today}, ${clockLabel} (Europe/Berlin). The person asking is a member of UzSU. ${modelJoke(random)}`;
 }
 
 /**

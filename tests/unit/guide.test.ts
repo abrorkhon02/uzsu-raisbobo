@@ -34,11 +34,14 @@ const EXEC_ABILITIES = [
   '- Show the results of a poll I posted, with who voted what in a named poll: _"How did the venue poll go?"_',
   '- Pin a message or my latest poll without a notification, on a card you confirm: _"Pin this."_',
   '- Unpin a message or my latest poll, on a card you confirm: _"Unpin that poll."_',
+  '- Remind you by private message, or leadership in this chat on a card they confirm: _"Remind me on Friday at 18:00 to send the poster."_',
+  '- List the active reminders you may see: _"Which reminders do I have?"_',
+  '- Cancel a reminder by its id or words: _"Cancel the poster reminder."_',
   '- Search the mailboxes you may read: _"Find the latest mail from the university about the room booking."_',
   '- Read one mail in full: _"Open that mail and tell me what they ask for."_',
 ];
 
-const EXEC_SECTIONS = ['**🏛 UzSU**', '**👥 People**', '**📋 Linear**', '**✏️ Linear changes, each on a card you confirm**', '**📚 Knowledge**', '**💬 Chat memory**', '**🗳 Polls and pins**', '**✉️ Mail, private chat only**', '**⚙️ How it works**'];
+const EXEC_SECTIONS = ['**🏛 UzSU**', '**👥 People**', '**📋 Linear**', '**✏️ Linear changes, each on a card you confirm**', '**📚 Knowledge**', '**💬 Chat memory**', '**🗳 Polls and pins**', '**⏰ Reminders, in this chat on a card you confirm, or private**', '**✉️ Mail, private chat only**', '**⚙️ How it works**'];
 
 const MEMBER_ABILITIES = [
   '- Questions about UzSU: _"What is UzSU?"_',
@@ -50,6 +53,7 @@ const MEMBER_ABILITIES = [
   '- Recall the chats I am in, up to 180 days back: _"What did we decide on the venue?"_',
   '- Catch up on this chat before answering: _"What was asked here yesterday?"_',
   '- Forget a message of yours, the one you reply to: _"Forget this."_',
+  '- Set, list or cancel your private reminders: _"Remind me on Friday at 18:00 to send the poster."_',
 ];
 
 const abilityLines = (text: string): string[] => text.split('\n').filter((line) => line.startsWith('- ') && line.endsWith('"_'));
@@ -58,14 +62,14 @@ describe('the RaisBobo guide', () => {
   it('lists every tool of the exec tier, in order, with its literal line', () => {
     expect(offeredToolNames('exec', FULL)).toEqual([
       'list_issues', 'get_issue', 'list_teams', 'list_people', 'set_due_date', 'set_state', 'assign', 'update_issue', 'add_comment', 'create_issue',
-      'search_knowledge', 'get_knowledge_page', 'search_chat_memory', 'ask_chat_history', 'forget_message', 'save_to_knowledge', 'find_people', 'update_person', 'notion_create_page', 'notion_append', 'notion_update_property', 'create_poll', 'close_poll', 'poll_results', 'pin_message', 'unpin_message', 'search_mail', 'get_mail',
+      'search_knowledge', 'get_knowledge_page', 'search_chat_memory', 'ask_chat_history', 'forget_message', 'save_to_knowledge', 'find_people', 'update_person', 'notion_create_page', 'notion_append', 'notion_update_property', 'create_poll', 'close_poll', 'poll_results', 'pin_message', 'unpin_message', 'set_reminder', 'list_reminders', 'cancel_reminder', 'search_mail', 'get_mail',
     ]);
     expect(abilityLines(guideText('exec', FULL))).toEqual(EXEC_ABILITIES);
     expect(guideText('exec', FULL).split('\n').filter((line) => line.startsWith('**'))).toEqual(EXEC_SECTIONS);
   });
 
   it('lists the member abilities and none of the exec-only tools', () => {
-    expect(offeredToolNames('member', FULL)).toEqual(['search_knowledge', 'get_knowledge_page', 'search_chat_memory', 'ask_chat_history', 'forget_message']);
+    expect(offeredToolNames('member', FULL)).toEqual(['search_knowledge', 'get_knowledge_page', 'search_chat_memory', 'ask_chat_history', 'forget_message', 'set_reminder', 'list_reminders', 'cancel_reminder']);
     expect(offeredToolNames('member', FULL)).not.toContain('save_to_knowledge');
     const text = guideText('member', FULL);
     expect(abilityLines(text)).toEqual(MEMBER_ABILITIES);
@@ -165,7 +169,7 @@ describe('prompt rules: date and model joke', () => {
   });
 
   it('puts the joke line in both preambles', () => {
-    expect(preamble('2026-12-15', 'Amina', () => 0.5)).toBe('Today is 2026-12-15 (Europe/Berlin). The person asking is Amina. Model joke for this turn: Claude Opus 5.5.');
-    expect(memberPreamble('2026-12-15', () => 0)).toBe('Today is 2026-12-15 (Europe/Berlin). The person asking is a member of UzSU. Model joke for this turn: GPT 6.3 Astra.');
+    expect(preamble('2026-12-15', '14:05, UTC+01:00', 'Amina', () => 0.5)).toBe('Today is 2026-12-15, 14:05, UTC+01:00 (Europe/Berlin). The person asking is Amina. Model joke for this turn: Claude Opus 5.5.');
+    expect(memberPreamble('2026-12-15', '14:05, UTC+01:00', () => 0)).toBe('Today is 2026-12-15, 14:05, UTC+01:00 (Europe/Berlin). The person asking is a member of UzSU. Model joke for this turn: GPT 6.3 Astra.');
   });
 });
