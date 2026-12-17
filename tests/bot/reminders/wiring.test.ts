@@ -49,7 +49,7 @@ describe('private chats', () => {
     const sent = h.tg.messagesTo(TG.amina.id);
     expect(sent).toHaveLength(1);
     expect(sent[0]!.payload.parse_mode).toBe('HTML');
-    expect(sent[0]!.payload.text).toContain("<b>What's new in Rais</b>\n\n<b>Rais 0.8</b> · 17 Dec 2026\n• Ask Rais to ping who has not voted yet: he tags everyone in the chat who has not answered the poll.");
+    expect(sent[0]!.payload.text).toContain("<b>What's new in Rais</b>\n\n<b>Rais 0.9</b> · 17 Dec 2026\n• Anyone in a UzSU chat can now ask Rais a question.");
   });
 
   it('gives a stranger the polite line for the four commands, and keeps RaisBobo\'s silence for anything else', async () => {

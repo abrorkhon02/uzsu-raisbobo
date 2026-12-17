@@ -126,10 +126,18 @@ export const PATCH_NOTES: readonly PatchNote[] = [
     items: [
       'Ask Rais to ping who has not voted yet: he tags everyone in the chat who has not answered the poll.',
       'Ask Rais to ping anyone on the people register: he tags them, with or without a username.',
+    ],
+  },
+  {
+    id: '2026-12-17-6',
+    version: '0.9',
+    date: '2026-12-17',
+    title: 'Officers and open chats',
+    items: [
       'Anyone in a UzSU chat can now ask Rais a question.',
       'Members can ask up to 200 questions a day.',
       'Member answers are fuller, with room for more detail.',
-      'Members of the leadership chats can read Linear tasks, teams and people (read only).',
+      'Officers can read and change Linear tasks in the teams they belong to: due dates, status, assignee, priority, comments and new tasks, each on a confirmation card, up to 20 changes a day.',
     ],
   },
 ];

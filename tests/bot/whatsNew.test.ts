@@ -8,6 +8,12 @@ import { BOT_MENTION, groupText, privateText } from '../helpers/telegram';
 const LATEST_NOTE_HTML = [
   "<b>What's new in Rais</b>",
   '',
+  '<b>Rais 0.9</b> · 17 Dec 2026',
+  '• Anyone in a UzSU chat can now ask Rais a question.',
+  '• Members can ask up to 200 questions a day.',
+  '• Member answers are fuller, with room for more detail.',
+  '• Officers can read and change Linear tasks in the teams they belong to: due dates, status, assignee, priority, comments and new tasks, each on a confirmation card, up to 20 changes a day.',
+  '',
   '<b>Rais 0.8</b> · 17 Dec 2026',
   '• Ask Rais to ping who has not voted yet: he tags everyone in the chat who has not answered the poll.',
   '• Ask Rais to ping anyone on the people register: he tags them, with or without a username.',
@@ -17,16 +23,6 @@ const LATEST_NOTE_HTML = [
   '• Every update now has a version and a date: /whatsnew shows the latest three, /whatsnew all lists every version, and /whatsnew 0.7 opens one version.',
   '• Rais reads the same versioned release notes when asked what changed, and cites the version and date exactly.',
   '• The /whatsnew command appears in the menu for private chats and groups, and in the help text.',
-  '',
-  '<b>Rais 0.6</b> · 17 Dec 2026',
-  '• Rais keeps chat memory for 180 days and gives each answer the last 100 messages word for word plus a summary of the 100 before.',
-  '• Leadership can create, append to and change text on indexed Notion pages, each change on a confirmation card.',
-  '• Leadership can post polls, close them, see results and pin messages, all behind confirmation cards.',
-  '• Rais sets reminders: in a chat for leadership on a confirmation card, and private reminders for everyone.',
-  "• The summary of Rais's guide names every section it lists, and private reminders no longer tell people to press Start.",
-  '• Rais tells the owner what is new after each update, and answers /whatsnew with the latest notes.',
-  '• When Rais changes a Linear task, he leaves a comment on the issue with the old and new value.',
-  '• Rais can read his own release notes, so he can answer what changed.',
 ].join('\n');
 
 const VERSION_0_1_HTML = [
@@ -39,6 +35,7 @@ const VERSION_0_1_HTML = [
 const ALL_HTML = [
   "<b>What's new in Rais</b>",
   '',
+  '0.9 · 17 Dec 2026 · Officers and open chats',
   '0.8 · 17 Dec 2026 · Pings',
   '0.7 · 17 Dec 2026 · Release notes for everyone',
   '0.6 · 17 Dec 2026 · Reminders, polls, Notion editing and release notes',
@@ -162,7 +159,7 @@ describe('the whats_new tool', () => {
     expect(result.content).toContain('"version":"0.7"');
     expect(result.content).toContain('"date":"2026-12-17"');
     expect(result.json.notes!.map((note) => note.id)).toEqual(latestNotes(3).map((note) => note.id));
-    expect(result.json.notes!.map((note) => note.version)).toEqual(['0.8', '0.7', '0.6']);
+    expect(result.json.notes!.map((note) => note.version)).toEqual(['0.9', '0.8', '0.7']);
     expect(result.json.notes![0]!.version).toBe(PATCH_NOTES.at(-1)!.version);
     expect(result.json.notes![0]!.date).toBe(PATCH_NOTES.at(-1)!.date);
     expect(result.json.notes![0]).toMatchObject({ title: PATCH_NOTES.at(-1)!.title, items: PATCH_NOTES.at(-1)!.items });
