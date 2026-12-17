@@ -189,7 +189,7 @@ export function messageComposer(options: MessageHandlerOptions): Composer<BotCon
     const asker = { id: message.from.id, tier: tier.kind === 'exec' && execChat ? ('exec' as const) : ('member' as const) };
     // The turn ends only once its own question, every answer and every card it posted are stored.
     const stored = [messageRecorded(ctx)];
-    const facts = { ...turnFacts(message), stored, cards: { posted: 0 } };
+    const facts = { ...turnFacts(message), stored, cards: { posted: 0 }, pings: { handles: new Set<string>(), ids: new Set<number>() } };
     // A recording is the question itself; a photo or document in the same turn is dropped, and a replied-to recording gives way to the message's own file.
     const voice = requestVoice(message, candidateOf(message) !== null);
     const candidate = voice !== null && voice.replied !== true ? null : requestCandidate(message);
@@ -319,6 +319,7 @@ function replySender(turn: Turn, allowed: () => Promise<boolean>, tier: 'exec' |
   return async (reply) => {
     if (reply === null) return;
     if (reply.kind === 'fixed') return sender(turn, allowed, reply.record !== false)(reply.text);
+    const register = tier === 'exec' ? turn.facts.pings : undefined;
     await deliverAnswer(
       {
         api: ctx.api,
@@ -331,7 +332,7 @@ function replySender(turn: Turn, allowed: () => Promise<boolean>, tier: 'exec' |
           if (!turn.isPrivate) options.answers?.add(placement.chatId, messageId);
           recordAnswer(turn, messageId, shown);
         },
-        links: { telegram: withBotUsername(options.linkTargets, ctx.me.username), asker: turn.text, searchUrls: reply.searchUrls },
+        links: { telegram: withBotUsername(options.linkTargets, ctx.me.username), asker: turn.text, searchUrls: reply.searchUrls, ...(register ? { register } : {}) },
       },
       reply.text,
       reply.sources,

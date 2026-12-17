@@ -70,6 +70,8 @@ export const GUIDE_LINES: Record<ToolName, GuideLine> = {
   close_poll: { group: 'polls', ability: 'Close a poll I posted, on a card you confirm (a posted poll cannot be edited, only closed and replaced)', example: 'Close the venue poll.' },
   poll_results: { group: 'polls', ability: 'Show the results of a poll I posted, with who voted what in a named poll', example: 'How did the venue poll go?' },
   whats_new: { group: 'uzsu', ability: "Rais's updates", example: "What's new?" },
+  mention_people: { group: 'people', ability: 'Ping people on the register, only when you ask', example: 'Ping Madina about the poster.' },
+  poll_non_voters: { group: 'polls', ability: 'Ping the people in this chat who have not voted in a poll I posted', example: 'Ping the ones who did not vote on the venue poll.' },
   pin_message: { group: 'polls', ability: 'Pin a message or my latest poll without a notification, on a card you confirm', example: 'Pin this.' },
   unpin_message: { group: 'polls', ability: 'Unpin a message or my latest poll, on a card you confirm', example: 'Unpin that poll.' },
   set_reminder: { group: 'reminders', ability: 'Remind you by private message, or leadership in this chat on a card they confirm', example: 'Remind me on Friday at 18:00 to send the poster.' },

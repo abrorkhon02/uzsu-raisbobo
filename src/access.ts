@@ -142,6 +142,11 @@ export class Access {
     return (await this.memberOf(chatId, userId, options.fresh === true)) === 'allowed';
   }
 
+  /** Whether the user is in this chat right now, with a failed lookup (the bot cannot see the chat or its members) told apart from a refusal. */
+  async memberStatus(userId: number, chatId: number, options: { fresh?: boolean } = {}): Promise<AccessStatus> {
+    return this.memberOf(chatId, userId, options.fresh === true);
+  }
+
   private execPerson(userId: number): Person | undefined {
     if (!this.execIds.has(userId)) return undefined;
     return this.options.people.byTelegramId(userId);
