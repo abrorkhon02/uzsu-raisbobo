@@ -9,6 +9,7 @@ import type {
   ActionFactSave,
   ActionLogEntry,
   ApplicationCursor,
+  BatchEnd,
   ApplicationCursorPosition,
   ApplicationDelivery,
   ApplicationDeliveryStatus,
@@ -157,10 +158,16 @@ export class MemoryStore extends MemoryReminderStore implements Store {
   }
 
   /** All rows of the card change, or none: the memory twin of the store's batch transaction. */
-  private batchTransition(batchId: string, when: (row: PendingAction) => boolean, change: Partial<PendingAction>): Promise<boolean> {
+  private batchTransition(
+    batchId: string,
+    when: (row: PendingAction) => boolean,
+    change: Partial<PendingAction>,
+    audit: readonly ActionLogEntry[] = [],
+  ): Promise<boolean> {
     const rows = [...this.pending.values()].filter((r) => r.batchId === batchId);
     if (rows.length === 0 || !rows.every(when)) return Promise.resolve(false);
     for (const row of rows) Object.assign(row, change);
+    for (const entry of audit) this.actionLog.push({ ...entry });
     return Promise.resolve(true);
   }
 
@@ -168,12 +175,27 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     return this.batchTransition(batchId, (r) => r.state === 'pending' && r.expiresAt > now, { state: 'running', claimedAt: now });
   }
 
-  cancelBatch(batchId: string, now: Date): Promise<boolean> {
-    return this.batchTransition(batchId, (r) => r.state === 'pending' && r.expiresAt > now, { state: 'cancelled', resolvedAt: now, payload: {}, cardFinalAt: now });
+  cancelBatch(batchId: string, now: Date, audit: readonly ActionLogEntry[]): Promise<boolean> {
+    return this.batchTransition(batchId, (r) => r.state === 'pending' && r.expiresAt > now, { state: 'cancelled', resolvedAt: now }, audit);
   }
 
-  expireBatch(batchId: string, now: Date): Promise<boolean> {
-    return this.batchTransition(batchId, (r) => r.state === 'pending' && r.expiresAt <= now, { state: 'expired', resolvedAt: now, payload: {}, cardFinalAt: now });
+  expireBatch(batchId: string, now: Date, audit: readonly ActionLogEntry[]): Promise<boolean> {
+    return this.batchTransition(batchId, (r) => r.state === 'pending' && r.expiresAt <= now, { state: 'expired', resolvedAt: now }, audit);
+  }
+
+  endBatchAction(
+    id: string,
+    outcome: 'done' | 'failed' | 'cancelled' | 'interrupted',
+    now: Date,
+    end: BatchEnd,
+    claimedAt?: Date | null,
+  ): Promise<boolean> {
+    const row = this.pending.get(id);
+    if (!row || row.state !== 'running') return Promise.resolve(false);
+    if (claimedAt !== undefined && (row.claimedAt?.getTime() ?? null) !== (claimedAt?.getTime() ?? null)) return Promise.resolve(false);
+    Object.assign(row, { state: outcome, resolvedAt: now, ...(end.payload === undefined ? {} : { payload: structuredClone(end.payload) }) });
+    this.actionLog.push({ ...end.audit, outcome });
+    return Promise.resolve(true);
   }
 
   bindBatchCard(batchId: string, messageId: number): Promise<boolean> {
@@ -652,6 +674,11 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     return Promise.resolve({ ...saved });
   }
 
+  /** The payload a shared card's action ends with: the given one, or the stored one kept. */
+  private shownPayload(batch: BatchEnd | undefined): { payload?: unknown } {
+    return batch?.payload === undefined ? {} : { payload: structuredClone(batch.payload) };
+  }
+
   /** Checks everything before changing anything, so a refused save leaves the store as it was, like a rollback. */
   saveFactForAction(save: ActionFactSave): Promise<ActionFactOutcome> {
     const action = this.pending.get(save.actionId);
@@ -661,13 +688,15 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     }
     const source = this.chatMessages.get(`${save.fact.sourceChatId}:${save.fact.sourceMessageId}`);
     if (!source || (source.revision ?? 0) !== save.sourceRevision || source.date < save.sourceSince) {
-      Object.assign(action, { state: 'cancelled', resolvedAt: save.now });
+      Object.assign(action, { state: 'cancelled', resolvedAt: save.now, ...this.shownPayload(save.batch) });
+      if (save.batch) this.actionLog.push({ ...save.batch.audit, outcome: 'cancelled' });
       return Promise.resolve('source_gone');
     }
     const saved = { id: randomUUID(), ...save.fact };
     this.savedFacts.push(saved);
     this.factActions.set(saved.id, save.actionId);
-    Object.assign(action, { state: 'done', resolvedAt: save.now });
+    Object.assign(action, { state: 'done', resolvedAt: save.now, ...this.shownPayload(save.batch) });
+    if (save.batch) this.actionLog.push({ ...save.batch.audit, outcome: 'done' });
     return Promise.resolve('saved');
   }
 
@@ -787,7 +816,8 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     const action = this.pending.get(change.actionId);
     if (!action || action.state !== 'running') return Promise.resolve('not_running');
     const done = (): RegisterChangeOutcome => {
-      Object.assign(action, { state: 'done', resolvedAt: change.now });
+      Object.assign(action, { state: 'done', resolvedAt: change.now, ...this.shownPayload(change.batch) });
+      if (change.batch) this.actionLog.push({ ...change.batch.audit, outcome: 'done' });
       return 'done';
     };
     if (!fieldsAllowed(change.after)) return Promise.resolve('conflict');

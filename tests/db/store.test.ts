@@ -214,19 +214,63 @@ describe('PrismaStore pending actions', () => {
     expect((await store.getBatch(first.id)).map((row) => [row.state, row.claimedAt])).toEqual([['running', T0], ['running', T0]]);
   });
 
-  it('cancels or expires a shared card whole, clearing every payload', async () => {
+  it('cancels or expires a shared card whole with one audit row per action, keeping the payloads until the card is final', async () => {
     const first = action();
     const second = action({ id: randomUUID() });
     await store.createPending({ ...first, batchId: first.id, batchIndex: 0 });
     await store.createPending({ ...second, batchId: first.id, batchIndex: 1 });
     const late = new Date(T0.getTime() + 10 * MINUTE);
+    const audit = (outcome: 'cancelled' | 'expired') =>
+      [first, second].map(() => ({ at: late, telegramUserId: BIG_USER, kind: 'add_comment' as const, linearIdentifier: 'OPS-12', outcome }));
 
-    expect(await store.cancelBatch(first.id, late)).toBe(false);
-    expect(await store.expireBatch(first.id, T0)).toBe(false);
-    expect(await store.expireBatch(first.id, late)).toBe(true);
-    expect((await store.getBatch(first.id)).map((row) => [row.state, row.payload])).toEqual([['expired', {}], ['expired', {}]]);
-    expect(await store.cancelBatch(first.id, T0)).toBe(false);
+    expect(await store.cancelBatch(first.id, late, audit('cancelled'))).toBe(false);
+    expect(await store.expireBatch(first.id, T0, audit('expired'))).toBe(false);
+    expect(await prisma.actionLog.count()).toBe(0);
+    expect(await store.expireBatch(first.id, late, audit('expired'))).toBe(true);
+    expect((await store.getBatch(first.id)).map((row) => [row.state, row.payload, row.cardFinalAt])).toEqual([
+      ['expired', first.payload, null],
+      ['expired', second.payload, null],
+    ]);
+    expect((await prisma.actionLog.findMany()).map((r) => r.outcome)).toEqual(['expired', 'expired']);
+    expect(await store.cancelBatch(first.id, T0, audit('cancelled'))).toBe(false);
+    expect(await prisma.actionLog.count()).toBe(2);
     expect(await store.getBatch(randomUUID())).toEqual([]);
+  });
+
+  it('ends a running action of a shared card with its audit row, only while its claim time is the one given', async () => {
+    const first = action();
+    const second = action({ id: randomUUID() });
+    await store.createPending({ ...first, batchId: first.id, batchIndex: 0 });
+    await store.createPending({ ...second, batchId: first.id, batchIndex: 1 });
+    const audit = { at: T0, telegramUserId: BIG_USER, kind: 'add_comment' as const, linearIdentifier: 'OPS-12' };
+    expect(await store.endBatchAction(first.id, 'done', T0, { audit })).toBe(false);
+    await store.claimBatch(first.id, T0);
+    const later = new Date(T0.getTime() + MINUTE);
+    await store.stampClaim(second.id, later);
+
+    expect(await store.endBatchAction(second.id, 'interrupted', later, { audit }, T0)).toBe(false);
+    expect(await store.getPending(second.id)).toMatchObject({ state: 'running', claimedAt: later });
+    expect(await prisma.actionLog.count()).toBe(0);
+
+    const shown = { ...(first.payload as object), shown: { created: { url: 'u', identifier: 'OPS-1' } } };
+    expect(await store.endBatchAction(first.id, 'done', later, { audit, payload: shown }, T0)).toBe(true);
+    expect(await store.endBatchAction(second.id, 'interrupted', later, { audit }, later)).toBe(true);
+    expect(await store.endBatchAction(second.id, 'failed', later, { audit })).toBe(false);
+    expect(await store.getPending(first.id)).toMatchObject({ state: 'done', payload: shown, resolvedAt: later });
+    expect(await store.getPending(second.id)).toMatchObject({ state: 'interrupted', payload: second.payload });
+    expect((await prisma.actionLog.findMany({ orderBy: { id: 'asc' } })).map((r) => r.outcome)).toEqual(['done', 'interrupted']);
+  });
+
+  it('rolls an ended action back when its audit row cannot be written', async () => {
+    const first = action();
+    await store.createPending({ ...first, batchId: first.id, batchIndex: 0 });
+    await store.claimBatch(first.id, T0);
+    // A kind beyond the column's length makes the audit insert fail inside the transaction.
+    const audit = { at: T0, telegramUserId: BIG_USER, kind: 'x'.repeat(10_000) as 'add_comment', linearIdentifier: null };
+
+    await expect(store.endBatchAction(first.id, 'done', T0, { audit })).rejects.toThrow();
+    expect(await store.getPending(first.id)).toMatchObject({ state: 'running' });
+    expect(await prisma.actionLog.count()).toBe(0);
   });
 
   it('links a shared card to every action at once, and removes it after a failed post only while all still wait', async () => {
@@ -260,7 +304,7 @@ describe('PrismaStore pending actions', () => {
     expect(await store.getPending(second.id)).toMatchObject({ state: 'running', claimedAt: later });
 
     const shown = { ...(first.payload as object), shown: { created: { url: 'u', identifier: 'OPS-1' } } };
-    await store.finishPending(first.id, 'done', later, shown);
+    await store.endBatchAction(first.id, 'done', later, { audit: { at: later, telegramUserId: BIG_USER, kind: 'add_comment' as const, linearIdentifier: 'OPS-1' }, payload: shown });
     expect(await store.getPending(first.id)).toMatchObject({ state: 'done', payload: shown });
     expect(await store.unfinalizedBatches()).toEqual([first.id]);
 

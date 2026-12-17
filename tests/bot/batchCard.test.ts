@@ -284,7 +284,7 @@ describe('a shared card whose asker loses access mid-run', () => {
   it('stops before the next write, and the rest show as cancelled', async () => {
     const { card, ids } = await proposeTwo();
     // Access is lost while the first action is written, after the press and the run's first check.
-    h.onStore('finishPending', (call) => {
+    h.onStore('endBatchAction', (call) => {
       if (call === 1) h.revoke(TG.amina);
     });
 

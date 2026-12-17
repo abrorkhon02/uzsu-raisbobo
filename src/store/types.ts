@@ -86,6 +86,16 @@ export interface ActionLogEntry {
   outcome: ActionOutcome;
 }
 
+/**
+ * What an action of a shared card writes as it ends, in the same transaction as its new state: its audit row (whose
+ * outcome is the state it ends in) and, when given, the payload its card renders from until the card is final.
+ */
+export interface BatchEnd {
+  audit: Omit<ActionLogEntry, 'outcome'>;
+  /** Replaces the stored payload; absent keeps it. */
+  payload?: unknown;
+}
+
 /** The two monthly spend pools: member answers draw from `member`, every other model call from `exec`. */
 export type SpendPool = 'exec' | 'member';
 
@@ -272,6 +282,8 @@ export interface ActionFactSave {
   sourceRevision: number;
   sourceSince: Date;
   now: Date;
+  /** An action of a shared card: its audit row, and on a save the payload its card renders from, join the transaction. */
+  batch?: BatchEnd;
 }
 
 /** saved: the fact is in and the card done; source_gone: nothing saved, the card cancelled; not_running: nothing changed. */
@@ -414,6 +426,8 @@ export interface RegisterChange {
   before: Partial<RegisterFields>;
   updatedBy: number;
   now: Date;
+  /** An action of a shared card: on done, its audit row and payload join the transaction. */
+  batch?: BatchEnd;
 }
 
 /** The values a fill may set on an entry; `expectEmail` guards an identity attach against a concurrent email edit. */
@@ -458,10 +472,16 @@ export interface Store extends ReminderStore {
   getBatch(batchId: string): Promise<PendingAction[]>;
   /** Every action of a shared card pending -> running when none has expired at `now`, in one transaction; true only when every action changed. */
   claimBatch(batchId: string, now: Date): Promise<boolean>;
-  /** Every action of a shared card pending -> cancelled when none has expired at `now`, clearing the payloads and marking the card final; all or nothing. */
-  cancelBatch(batchId: string, now: Date): Promise<boolean>;
-  /** Every action of a shared card pending -> expired when expired at `now`, clearing the payloads and marking the card final; all or nothing. */
-  expireBatch(batchId: string, now: Date): Promise<boolean>;
+  /**
+   * Every action of a shared card pending -> cancelled when none has expired at `now`, with one audit row per action
+   * (`audit`), all or nothing. Payloads stay until the card is final.
+   */
+  cancelBatch(batchId: string, now: Date, audit: readonly ActionLogEntry[]): Promise<boolean>;
+  /**
+   * Every action of a shared card pending -> expired when expired at `now`, with one audit row per action (`audit`),
+   * all or nothing. Payloads stay until the card is final.
+   */
+  expireBatch(batchId: string, now: Date, audit: readonly ActionLogEntry[]): Promise<boolean>;
   /**
    * Links every action of a shared card to its posted message in one transaction; true only when every action was
    * linked. No action of the card can be pressed before.
@@ -469,6 +489,12 @@ export interface Store extends ReminderStore {
   bindBatchCard(batchId: string, messageId: number): Promise<boolean>;
   /** Removes a shared card whose post failed, only while every action of it is still pending; true when removed. */
   deleteBatchIfPending(batchId: string): Promise<boolean>;
+  /**
+   * running -> done | failed | cancelled | interrupted for an action of a shared card, with its audit row, in one
+   * transaction. With `claimedAt`, only while the claim time is still that value (null: no claim time). The payload
+   * is kept, or replaced by `end.payload`. True when this call changed it.
+   */
+  endBatchAction(id: string, outcome: 'done' | 'failed' | 'cancelled' | 'interrupted', now: Date, end: BatchEnd, claimedAt?: Date | null): Promise<boolean>;
   /** Marks a shared card final and clears the payloads of its actions, in one update. */
   finalizeBatch(batchId: string, now: Date): Promise<void>;
   /** Shared cards with an ended action whose card is not final yet; their other actions may still wait or run. */

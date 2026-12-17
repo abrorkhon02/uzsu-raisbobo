@@ -7,6 +7,7 @@ import { isUniqueViolation } from './uniqueViolation';
 import { REMINDER_CLAIM_LEASE_MS } from './types';
 import type {
   ActionLogEntry,
+  BatchEnd,
   ApplicationCursor,
   ApplicationCursorPosition,
   ApplicationDelivery,
@@ -77,6 +78,16 @@ function toPending(row: PendingRow): PendingAction {
     batchId: row.batchId,
     batchIndex: row.batchIndex,
     cardFinalAt: row.cardFinalAt,
+  };
+}
+
+function actionLogData(entry: ActionLogEntry): Prisma.ActionLogCreateManyInput {
+  return {
+    at: entry.at,
+    telegramUserId: BigInt(entry.telegramUserId),
+    kind: entry.kind,
+    linearIdentifier: entry.linearIdentifier,
+    outcome: entry.outcome,
   };
 }
 
@@ -279,12 +290,30 @@ export class PrismaStore extends PrismaReminderStore implements Store {
     return this.batchTransition(batchId, { state: 'pending', expiresAt: { gt: now } }, { state: 'running', claimedAt: now });
   }
 
-  async cancelBatch(batchId: string, now: Date): Promise<boolean> {
-    return this.batchTransition(batchId, { state: 'pending', expiresAt: { gt: now } }, { state: 'cancelled', resolvedAt: now, payload: CLEARED, cardFinalAt: now });
+  async cancelBatch(batchId: string, now: Date, audit: readonly ActionLogEntry[]): Promise<boolean> {
+    return this.batchTransition(batchId, { state: 'pending', expiresAt: { gt: now } }, { state: 'cancelled', resolvedAt: now }, audit);
   }
 
-  async expireBatch(batchId: string, now: Date): Promise<boolean> {
-    return this.batchTransition(batchId, { state: 'pending', expiresAt: { lte: now } }, { state: 'expired', resolvedAt: now, payload: CLEARED, cardFinalAt: now });
+  async expireBatch(batchId: string, now: Date, audit: readonly ActionLogEntry[]): Promise<boolean> {
+    return this.batchTransition(batchId, { state: 'pending', expiresAt: { lte: now } }, { state: 'expired', resolvedAt: now }, audit);
+  }
+
+  async endBatchAction(
+    id: string,
+    outcome: 'done' | 'failed' | 'cancelled' | 'interrupted',
+    now: Date,
+    end: BatchEnd,
+    claimedAt?: Date | null,
+  ): Promise<boolean> {
+    return this.prisma.$transaction(async (tx) => {
+      const changed = await tx.pendingAction.updateMany({
+        where: { id, state: 'running', ...(claimedAt === undefined ? {} : { claimedAt }) },
+        data: { state: outcome, resolvedAt: now, ...(end.payload === undefined ? {} : { payload: end.payload as Prisma.InputJsonValue }) },
+      });
+      if (changed.count !== 1) return false;
+      await tx.actionLog.create({ data: actionLogData({ ...end.audit, outcome }) });
+      return true;
+    });
   }
 
   async bindBatchCard(batchId: string, messageId: number): Promise<boolean> {
@@ -320,17 +349,19 @@ export class PrismaStore extends PrismaReminderStore implements Store {
     return rows.map((row) => row.batchId).filter((id): id is string => id !== null);
   }
 
-  /** Changes every action of a card in one transaction, or none: rolled back unless every row matched. */
+  /** Changes every action of a card in one transaction, with its audit rows, or none: rolled back unless every row matched. */
   private async batchTransition(
     batchId: string,
     where: Prisma.PendingActionWhereInput,
     data: Prisma.PendingActionUpdateManyMutationInput,
+    audit: readonly ActionLogEntry[] = [],
   ): Promise<boolean> {
     try {
       return await this.prisma.$transaction(async (tx) => {
         const total = await tx.pendingAction.count({ where: { batchId } });
         const changed = await tx.pendingAction.updateMany({ where: { ...where, batchId }, data });
         if (total === 0 || changed.count !== total) throw new PartialBatch();
+        if (audit.length > 0) await tx.actionLog.createMany({ data: audit.map(actionLogData) });
         return true;
       });
     } catch (error) {
@@ -347,15 +378,7 @@ export class PrismaStore extends PrismaReminderStore implements Store {
   }
 
   async logAction(entry: ActionLogEntry): Promise<void> {
-    await this.prisma.actionLog.create({
-      data: {
-        at: entry.at,
-        telegramUserId: BigInt(entry.telegramUserId),
-        kind: entry.kind,
-        linearIdentifier: entry.linearIdentifier,
-        outcome: entry.outcome,
-      },
-    });
+    await this.prisma.actionLog.create({ data: actionLogData(entry) });
   }
 
   async recordUsage(entry: UsageEntry): Promise<void> {
@@ -794,9 +817,10 @@ export class PrismaStore extends PrismaReminderStore implements Store {
   }
 
   async saveFactForAction(save: ActionFactSave): Promise<ActionFactOutcome> {
-    const { actionId, fact, sourceRevision, sourceSince, now } = save;
+    const { actionId, fact, sourceRevision, sourceSince, now, batch } = save;
     return this.prisma.$transaction(async (tx) => {
-      const finished = await tx.pendingAction.updateMany({ where: { id: actionId, state: 'running' }, data: { state: 'done', resolvedAt: now } });
+      const shown = batch?.payload === undefined ? {} : { payload: batch.payload as Prisma.InputJsonValue };
+      const finished = await tx.pendingAction.updateMany({ where: { id: actionId, state: 'running' }, data: { state: 'done', resolvedAt: now, ...shown } });
       if (finished.count !== 1) return 'not_running';
       // FOR SHARE holds the source row until the commit, so an edit or a forget racing the save either lands first
       // (and the revision check fails) or waits for the save.
@@ -809,8 +833,12 @@ export class PrismaStore extends PrismaReminderStore implements Store {
           WHERE "chat_id" = ${BigInt(fact.sourceChatId)} AND "message_id" = ${fact.sourceMessageId}
             AND "revision" = ${sourceRevision} AND "sent_at" >= ${sourceSince}
           FOR SHARE)`;
-      if (inserted === 1) return 'saved';
+      if (inserted === 1) {
+        if (batch) await tx.actionLog.create({ data: actionLogData({ ...batch.audit, outcome: 'done' }) });
+        return 'saved';
+      }
       await tx.pendingAction.updateMany({ where: { id: actionId }, data: { state: 'cancelled', resolvedAt: now } });
+      if (batch) await tx.actionLog.create({ data: actionLogData({ ...batch.audit, outcome: 'cancelled' }) });
       return 'source_gone';
     });
   }
@@ -943,8 +971,11 @@ export class PrismaStore extends PrismaReminderStore implements Store {
             return gone ? 'missing' : 'not_running';
           }
         }
-        const finished = await tx.pendingAction.updateMany({ where: { id: change.actionId, state: 'running' }, data: { state: 'done', resolvedAt: change.now } });
+        const shown = change.batch?.payload === undefined ? {} : { payload: change.batch.payload as Prisma.InputJsonValue };
+        const finished = await tx.pendingAction.updateMany({ where: { id: change.actionId, state: 'running' }, data: { state: 'done', resolvedAt: change.now, ...shown } });
         if (finished.count !== 1) return 'not_running';
+        // A rollback below takes the audit row with it.
+        if (change.batch) await tx.actionLog.create({ data: actionLogData({ ...change.batch.audit, outcome: 'done' }) });
         if (change.personId === null) {
           const name = change.after.name;
           if (name === undefined) throw new RegisterRollback('missing');

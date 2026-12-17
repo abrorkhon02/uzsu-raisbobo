@@ -128,6 +128,12 @@ export function batchTally(done: number, total: number): string {
 /** Added to an answer whose confirmation card could not be posted after the answer was written. */
 export const CARD_NOT_POSTED = 'The confirmation card could not be posted, so nothing will change. Ask again to get a new card.';
 
+/**
+ * Added to an answer whose confirmation card was posted but could not be confirmed as set up or removed after a
+ * failure: the card may still work, so nobody is told nothing will change or to ask again right away.
+ */
+export const CARD_STATE_UNKNOWN = 'Something went wrong while setting up the confirmation card above. Check whether it still has its buttons before asking again.';
+
 /** Added to an answer when only some of its separate confirmation cards could be posted. */
 export function cardsPartlyPosted(posted: readonly string[], missing: readonly string[]): string {
   return [

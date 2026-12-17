@@ -6,7 +6,7 @@ import type { Assistant, Reply } from '../assistant';
 import { sendBrief } from '../brief/send';
 import type { BriefProvider } from '../brief/types';
 import { berlinDate, type Clock } from '../clock';
-import { assistantHelp, CARD_NOT_POSTED, cardsPartlyPosted, line } from '../copy';
+import { assistantHelp, CARD_NOT_POSTED, CARD_STATE_UNKNOWN, cardsPartlyPosted, line } from '../copy';
 import { FILE_QUESTION, type AttachedFile } from '../model/files';
 import { deliverAnswer, sendHtmlPart } from '../format/deliver';
 import { splitHtml } from '../format/split';
@@ -386,9 +386,11 @@ async function handle(turn: Turn, person: Person): Promise<void> {
     throw error;
   }
   await live.stop();
-  const { posted, missing } = await postCards(turn, person, cards);
-  if (missing.length > 0 && answer !== null) {
-    const note = posted.length === 0 ? CARD_NOT_POSTED : cardsPartlyPosted(posted.map(actionLabel), missing.map(actionLabel));
+  const { posted, missing, unknown } = await postCards(turn, person, cards);
+  if ((unknown.length > 0 || missing.length > 0) && answer !== null) {
+    // A card that may still be live outweighs the missing ones: no line may suggest asking again for its actions.
+    const note =
+      unknown.length > 0 ? CARD_STATE_UNKNOWN : posted.length === 0 ? CARD_NOT_POSTED : cardsPartlyPosted(posted.map(actionLabel), missing.map(actionLabel));
     answer = { ...answer, text: `${answer.text}\n\n${note}` };
   }
   await replySender(turn, allowed, 'exec')(answer);
@@ -396,7 +398,7 @@ async function handle(turn: Turn, person: Person): Promise<void> {
 
 /** Posts the cards an exec turn proposed; says which actions got a card. Never throws. */
 async function postCards(turn: Turn, person: Person, cards: readonly ActionPayload[]): Promise<CardsPosted> {
-  if (cards.length === 0) return { posted: [], missing: [] };
+  if (cards.length === 0) return { posted: [], missing: [], unknown: [] };
   const { options, placement, facts } = turn;
   try {
     return await options.actions.proposeAll(cards, person.telegramId, placement, {
@@ -406,7 +408,7 @@ async function postCards(turn: Turn, person: Person, cards: readonly ActionPaylo
     });
   } catch (error) {
     logError(options.logger, error, 'card_post_failed');
-    return { posted: [], missing: [...cards] };
+    return { posted: [], missing: [...cards], unknown: [] };
   }
 }
 
