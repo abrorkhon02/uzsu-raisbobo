@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { elevenLabsTranscriber, sttCostMicroUsd, STT_MODEL, type HttpFetch } from '../../src/model/transcribe';
+import { elevenLabsTranscriber, sttCostMicroUsd, STT_MODEL, SttIndeterminate, voiceSecondsBound, type HttpFetch } from '../../src/model/transcribe';
 
 const audio = { bytes: new Uint8Array([1, 2, 3]), filename: 'voice.ogg', mimeType: 'audio/ogg' };
 
@@ -10,8 +10,8 @@ function json(body: unknown, status = 200): Response {
 describe('elevenLabsTranscriber', () => {
   it('posts the recording as multipart with the key header, the model and no language, and returns the trimmed text', async () => {
     const http = vi.fn<HttpFetch>(() => Promise.resolve(json({ text: ' salom dunyo ', language_code: 'uzb' })));
-    const text = await elevenLabsTranscriber('sk_test_key_value_000000', http)(audio);
-    expect(text).toBe('salom dunyo');
+    const heard = await elevenLabsTranscriber('sk_test_key_value_000000', http)(audio);
+    expect(heard).toEqual({ text: 'salom dunyo' });
     const [url, init] = http.mock.calls[0]!;
     expect(url).toBe('https://api.elevenlabs.io/v1/speech-to-text');
     expect(init.method).toBe('POST');
@@ -26,14 +26,35 @@ describe('elevenLabsTranscriber', () => {
     expect([...new Uint8Array(await file.arrayBuffer())]).toEqual([1, 2, 3]);
   });
 
-  it('tries once more after a server error and then gives up', async () => {
-    const http = vi.fn<HttpFetch>().mockResolvedValueOnce(json({}, 503)).mockResolvedValueOnce(json({ text: 'ok' }));
-    expect(await elevenLabsTranscriber('k'.repeat(20), http)(audio)).toBe('ok');
-    expect(http).toHaveBeenCalledTimes(2);
+  it('makes one attempt only: a server error fails at once without a second call', async () => {
+    const down = vi.fn<HttpFetch>(() => Promise.resolve(json({}, 503)));
+    await expect(elevenLabsTranscriber('k'.repeat(20), down)(audio)).rejects.toThrow('status 503');
+    expect(down).toHaveBeenCalledTimes(1);
+  });
 
-    const down = vi.fn<HttpFetch>(() => Promise.resolve(json({}, 500)));
-    await expect(elevenLabsTranscriber('k'.repeat(20), down)(audio)).rejects.toThrow('status 500');
-    expect(down).toHaveBeenCalledTimes(2);
+  it('reports the audio length when the API gives one', async () => {
+    const http = vi.fn<HttpFetch>(() => Promise.resolve(json({ text: 'hi', audio_duration_secs: 12.5 })));
+    expect(await elevenLabsTranscriber('k'.repeat(20), http)(audio)).toEqual({ text: 'hi', seconds: 12.5 });
+  });
+
+  it('calls a timeout after the upload indeterminate and does not retry it', async () => {
+    const http = vi.fn<HttpFetch>(() => Promise.reject(new DOMException('The operation timed out', 'TimeoutError')));
+    const error = await elevenLabsTranscriber('k'.repeat(20), http)(audio).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(SttIndeterminate);
+    expect(http).toHaveBeenCalledTimes(1);
+  });
+
+  it('calls a 2xx answer that cannot be read indeterminate', async () => {
+    const http = vi.fn<HttpFetch>(() => Promise.resolve(new Response('<html>', { status: 200 })));
+    const error = await elevenLabsTranscriber('k'.repeat(20), http)(audio).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(SttIndeterminate);
+    expect(http).toHaveBeenCalledTimes(1);
+  });
+
+  it('lets a network failure before any answer through as a plain failure', async () => {
+    const http = vi.fn<HttpFetch>(() => Promise.reject(new TypeError('fetch failed')));
+    const error = await elevenLabsTranscriber('k'.repeat(20), http)(audio).catch((e: unknown) => e);
+    expect(error).not.toBeInstanceOf(SttIndeterminate);
   });
 
   it('does not retry a client error, and the error carries the status only', async () => {
@@ -54,5 +75,16 @@ describe('sttCostMicroUsd', () => {
     expect(sttCostMicroUsd(3600)).toBe(200_000);
     expect(sttCostMicroUsd(1)).toBe(56);
     expect(sttCostMicroUsd(0)).toBe(0);
+  });
+});
+
+describe('voiceSecondsBound', () => {
+  it('takes the larger of the reported duration and what the size allows', () => {
+    expect(voiceSecondsBound(10, 1000)).toBe(10);
+    expect(voiceSecondsBound(3, 600_000)).toBe(300);
+    expect(voiceSecondsBound(0, 40_000)).toBe(20);
+    expect(voiceSecondsBound(undefined, 40_001)).toBe(21);
+    expect(voiceSecondsBound(0, undefined)).toBe(0);
+    expect(voiceSecondsBound(Number.NaN, 4000)).toBe(2);
   });
 });

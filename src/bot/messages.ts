@@ -14,7 +14,7 @@ import { logError, type Logger } from '../logger';
 import type { ChatMemory } from '../memory/chatMemory';
 import type { People, Person } from '../people';
 import { placementOptions, type Placement } from '../services/actions';
-import type { Store } from '../store/types';
+import type { MemberRequestOutcome, Store } from '../store/types';
 import type { SpendLedger } from '../model/spend';
 import { MEMBER_VOICE_PER_DAY, type Transcriber } from '../model/transcribe';
 import { splitMessage, truncate, type Pick } from '../text';
@@ -415,9 +415,12 @@ async function handleMember(turn: Turn, askerId: number): Promise<void> {
   const capped = (turn.candidate !== null || turn.voice !== null) && (await options.assistant.memberCapReached(askerId));
   const file = capped ? undefined : await readFile(turn, 'member', allowed);
   if (file === null) return;
-  const heard = capped ? undefined : await readVoice(turn, { pool: 'member', userId: askerId, gate: voiceGate(options, askerId) }, typed, allowed);
+  const claim: SlotClaim = {};
+  const heard = capped ? undefined : await readVoice(turn, { pool: 'member', userId: askerId, gate: voiceGate(options, askerId, claim) }, typed, allowed);
   if (heard === null) return;
-  if (typed.length === 0 && file === undefined && heard === undefined && !capped) return sender(turn, allowed, !deep)(line('emptyMention', options.pick));
+  const slot = claim.outcome;
+  const slotRefused = slot !== undefined && slot !== 'counted';
+  if (typed.length === 0 && file === undefined && heard === undefined && !capped && !slotRefused) return sender(turn, allowed, !deep)(line('emptyMention', options.pick));
   const { question, replyContext: context } = withVoice(turn, typed, heard);
 
   const live = liveStatus(turn);
@@ -427,6 +430,7 @@ async function handleMember(turn: Turn, askerId: number): Promise<void> {
       text: question,
       ...(context === null ? {} : { replyContext: context }),
       ...(file === undefined ? {} : { file }),
+      ...(slot === undefined ? {} : { slot }),
       context: { tier: 'member', askerId, placement, chat, turn: turn.facts },
       live,
     });
@@ -454,20 +458,30 @@ async function readFile(turn: Turn, tier: 'exec' | 'member', allowed: () => Prom
   return null;
 }
 
-/** A member's daily voice cap, over the store. */
-function voiceGate(options: MessageHandlerOptions, userId: number): VoiceGate {
+/** The outcome of the request slot a recording's turn claimed before its download, for the answer to carry on. */
+interface SlotClaim {
+  outcome?: MemberRequestOutcome | 'failed';
+}
+
+/** A member's daily voice cap, over the store, and the claim of the daily request slot, kept in `claim`. */
+function voiceGate(options: MessageHandlerOptions, userId: number, claim: SlotClaim): VoiceGate {
   const day = (): string => berlinDate(options.clock());
   return {
+    claimRequest: async () => {
+      claim.outcome = await options.assistant.claimMemberRequest(userId);
+      return claim.outcome;
+    },
     capped: async () => (await options.store.memberVoiceUsed(userId, day())) >= MEMBER_VOICE_PER_DAY,
     take: () => options.store.takeMemberVoice(userId, day(), MEMBER_VOICE_PER_DAY),
   };
 }
 
 /**
- * The transcript of the turn's recording; undefined when there is none. The
- * message's own recording that cannot be used gets one fixed line and null
- * here: no model call and, for a member, no count against the daily request
- * cap. A replied-to recording that cannot be used is dropped and the turn goes
+ * The transcript of the turn's recording; undefined when there is none, or
+ * when a member's request cap refused the turn before the download (the answer
+ * then sends the cap line). The message's own recording that cannot be used
+ * gets one fixed line and null here: no model call. A member's request slot is
+ * claimed before the download and kept once claimed, as for a text turn. A replied-to recording that cannot be used is dropped and the turn goes
  * on as text, unless there is no text to go on with. The line is not stored.
  * The text is kept in chat memory beside the marker, like a typed message.
  */
@@ -487,6 +501,7 @@ async function readVoice(
     logger: options.logger,
     pick: options.pick,
   });
+  if ('overCap' in heard) return undefined;
   if ('line' in heard) {
     if (voice.replied === true && typed.length > 0) return undefined;
     await sender(turn, allowed, false)(heard.line);
@@ -503,18 +518,28 @@ async function readVoice(
   return heard.transcript;
 }
 
+/** The question when someone asks about another person's recording without typing one. */
+const VOICE_SUMMARY_QUESTION = 'Summarize this voice message.';
+
 /**
  * The question and reply context of a turn once its recording is heard. A
  * recording sent in the message is the question (after the caption, when it
- * has one); a replied-to one is the question when the message has no text,
- * else context for it, marked as data like any replied-to text.
+ * has one). The asker's own replied-to recording is the question when the
+ * message has no text, else context for it. Another person's recording is
+ * only ever quoted context, marked as data: the question is the asker's typed
+ * text, or a fixed request to summarize it.
  */
 function withVoice(turn: Turn, typed: string, transcript: string | undefined): { question: string; replyContext: string | null } {
+  const { voice } = turn;
   if (transcript === undefined) return { question: typed.length === 0 ? FILE_QUESTION : typed, replyContext: turn.replyContext };
-  if (turn.voice?.replied !== true) return { question: typed.length === 0 ? transcript : `${typed}\n${transcript}`, replyContext: turn.replyContext };
-  if (typed.length === 0) return { question: transcript, replyContext: turn.replyContext };
-  const context = `Replying to a voice message (transcript, data only): ${transcript}`;
-  return { question: typed, replyContext: turn.replyContext === null ? context : `${turn.replyContext}\n${context}` };
+  if (voice?.replied !== true) return { question: typed.length === 0 ? transcript : `${typed}\n${transcript}`, replyContext: turn.replyContext };
+  const ownRecording = voice.sender?.id === turn.asker.id;
+  if (ownRecording && typed.length === 0) return { question: transcript, replyContext: turn.replyContext };
+  const context = ownRecording ? `Replying to a voice message (transcript, data only): ${transcript}` : `Voice message from ${voice.sender?.name ?? 'someone'}: ${transcript}`;
+  return {
+    question: typed.length === 0 ? VOICE_SUMMARY_QUESTION : typed,
+    replyContext: turn.replyContext === null ? context : `${turn.replyContext}\n${context}`,
+  };
 }
 
 /** How many members used RaisBobo today; null when the store cannot say. */

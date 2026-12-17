@@ -3,9 +3,9 @@ import type { Message } from 'grammy/types';
 import { line } from '../copy';
 import { MAX_MESSAGE_CHARS } from '../assistant';
 import { logError, type Logger } from '../logger';
-import { MAX_VOICE_BYTES, MAX_VOICE_SECONDS, STT_MODEL, sttCostMicroUsd, type Transcriber } from '../model/transcribe';
+import { MAX_VOICE_BYTES, MAX_VOICE_SECONDS, STT_MODEL, SttIndeterminate, sttCostMicroUsd, voiceSecondsBound, type Transcriber } from '../model/transcribe';
 import type { SpendLedger } from '../model/spend';
-import type { SpendPool } from '../store/types';
+import type { MemberRequestOutcome, SpendPool } from '../store/types';
 import { truncate, type Pick as PickLine } from '../text';
 import { DownloadTooLarge, type FileFetcher } from './attachments';
 
@@ -22,6 +22,8 @@ export interface VoiceCandidate {
   mimeType: string;
   /** The recording is in the message this one replies to, not in the message itself. */
   replied?: true;
+  /** For a replied-to recording: who sent it, as Telegram names them. */
+  sender?: { id: number; name: string };
 }
 
 /** The recording of a message: a voice message, an audio message or a round video note. Null for a message with none. */
@@ -56,11 +58,19 @@ export function requestVoice(message: Message, ownFile: boolean): VoiceCandidate
   if (own !== null) return own;
   if (ownFile || message.reply_to_message === undefined) return null;
   const replied = voiceOf(message.reply_to_message);
-  return replied === null ? null : { ...replied, replied: true };
+  if (replied === null) return null;
+  const from = message.reply_to_message.from;
+  return { ...replied, replied: true, ...(from === undefined ? {} : { sender: { id: from.id, name: from.first_name } }) };
 }
 
-/** The daily voice cap of a member; absent for an exec. */
+/** The daily voice and request caps of a member; absent for an exec. */
 export interface VoiceGate {
+  /**
+   * Claims the member's daily request slot for the turn before anything is
+   * downloaded, so a turn the cap refuses never pays for a transcription.
+   * The turn's answer then does not claim it again.
+   */
+  claimRequest(): Promise<MemberRequestOutcome | 'failed'>;
   /** Whether today's voice cap is used up; counts nothing. */
   capped(): Promise<boolean>;
   /** Counts one voice message; false when the cap is used up. */
@@ -78,12 +88,16 @@ export interface VoiceDeps {
 }
 
 /** The transcript of a recording, or the fixed line to send instead; no model call follows a line. */
-export type Heard = { transcript: string } | { line: string };
+export type Heard = { transcript: string } | { line: string } | { overCap: true };
 
 /**
- * Checks the limits, downloads the recording, has it transcribed and records
- * the cost. Everything that can be refused is refused before the download.
- * Logs carry the event, seconds and bytes only, never audio or text.
+ * Checks the limits, claims the member's request slot, downloads the
+ * recording, has it transcribed and records the cost. Everything that can be
+ * refused is refused before the download. The length judged is a bound that
+ * does not trust the sender-reported duration alone. `overCap` means the
+ * request slot was refused: the turn goes on to its answer, which sends the
+ * cap line (or nothing) without a model call. Logs carry the event, seconds
+ * and bytes only, never audio or text.
  */
 export async function hearVoice(
   candidate: VoiceCandidate,
@@ -96,15 +110,28 @@ export async function hearVoice(
     logger.info({ event: 'voice_refused', reason, ...extra }, 'voice refused');
     return { line: line(reason === 'duration' ? 'voiceTooLong' : reason === 'size' ? 'voiceTooBig' : 'voiceCapped', pick) };
   };
-  const seconds = Math.max(0, Math.ceil(candidate.duration));
-  if (seconds > MAX_VOICE_SECONDS) return refused('duration', { seconds });
+  let seconds = voiceSecondsBound(candidate.duration, candidate.size);
   if (candidate.size !== undefined && candidate.size > MAX_VOICE_BYTES) return refused('size', { bytes: candidate.size });
+  if (seconds > MAX_VOICE_SECONDS) return refused('duration', { seconds });
   if (who.gate !== undefined && (await peekCapped(who.gate, logger))) return refused('cap', { seconds });
+
+  if (who.gate !== undefined) {
+    let claimed: MemberRequestOutcome | 'failed';
+    try {
+      claimed = await who.gate.claimRequest();
+    } catch (error) {
+      logError(logger, error, 'member_cap_failed');
+      claimed = 'failed';
+    }
+    if (claimed !== 'counted') return { overCap: true };
+  }
 
   let bytes: Uint8Array;
   try {
     const info = await deps.api.getFile(candidate.fileId);
     if (info.file_size !== undefined && info.file_size > MAX_VOICE_BYTES) return refused('size', { bytes: info.file_size });
+    seconds = Math.max(seconds, voiceSecondsBound(0, info.file_size));
+    if (seconds > MAX_VOICE_SECONDS) return refused('duration', { seconds });
     if (info.file_path === undefined) throw new Error('getFile returned no path');
     bytes = await deps.fetchFile(info.file_path, MAX_VOICE_BYTES);
   } catch (error) {
@@ -114,6 +141,8 @@ export async function hearVoice(
   }
   if (bytes.byteLength > MAX_VOICE_BYTES) return refused('size', { bytes: bytes.byteLength });
   if (bytes.byteLength === 0) return { line: line('voiceFailed', pick) };
+  seconds = Math.max(seconds, voiceSecondsBound(0, bytes.byteLength));
+  if (seconds > MAX_VOICE_SECONDS) return refused('duration', { seconds });
 
   if (who.gate !== undefined) {
     let taken: boolean;
@@ -131,28 +160,33 @@ export async function hearVoice(
   const reservation = await spend.reserve(who.pool, maxCost);
   if (reservation === 'held') return { line: line('budgetHeld', pick) };
   if (reservation === 'spent') return { line: line(who.pool === 'member' ? 'memberBudgetReached' : 'budgetReached', pick) };
-  let transcript: string;
+  const book = (costMicroUsd: number): Promise<boolean> =>
+    spend.record({
+      at: reservation.at,
+      pool: who.pool,
+      telegramUserId: who.userId,
+      model: STT_MODEL,
+      inputTokens: 0,
+      outputTokens: 0,
+      cacheWriteTokens: 0,
+      cacheReadTokens: 0,
+      costMicroUsd,
+    });
+  let heard: { text: string; seconds?: number };
   try {
-    transcript = (await transcribe({ bytes, filename: candidate.filename, mimeType: candidate.mimeType })).trim();
+    heard = await transcribe({ bytes, filename: candidate.filename, mimeType: candidate.mimeType });
   } catch (error) {
+    // The call may have been billed without an answer: book the whole reservation rather than nothing.
+    if (error instanceof SttIndeterminate) await book(maxCost);
     reservation.release();
     logError(logger, error, 'voice_transcribe_failed');
     return { line: line('voiceFailed', pick) };
   }
-  // The audio is billed once it was read, whatever the text turned out to be.
-  await spend.record({
-    at: reservation.at,
-    pool: who.pool,
-    telegramUserId: who.userId,
-    model: STT_MODEL,
-    inputTokens: 0,
-    outputTokens: 0,
-    cacheWriteTokens: 0,
-    cacheReadTokens: 0,
-    costMicroUsd: maxCost,
-  });
+  // The audio is billed once it was read, whatever the text turned out to be: by the length the API reports, else by the bound.
+  await book(heard.seconds === undefined ? maxCost : sttCostMicroUsd(heard.seconds));
   reservation.release();
-  logger.info({ event: 'voice_read', seconds, bytes: bytes.byteLength }, 'voice read');
+  logger.info({ event: 'voice_read', seconds: heard.seconds ?? seconds, bytes: bytes.byteLength }, 'voice read');
+  const transcript = heard.text.trim();
   if (transcript === '') return { line: line('voiceEmpty', pick) };
   return { transcript: truncate(transcript, MAX_MESSAGE_CHARS) };
 }
