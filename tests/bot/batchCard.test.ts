@@ -908,3 +908,237 @@ describe('fault injection: a shared card converges whatever fails, with one outc
     });
   });
 });
+
+describe('B2: posting outcomes settle on one owner', () => {
+  const LONG = 'x'.repeat(1900);
+  const longTrip = { ...TRIP, description: LONG };
+  const longPoster = { ...POSTER, description: LONG };
+  const createLongTrip = { method: 'createIssue', args: [{ teamId: 'team-ops', title: TRIP.title, description: `${LONG}\n\nRequested by Amina through RaisBobo.` }] };
+  const PARTLY = `Cards are up.\n\n${cardsPartlyPosted(['Create issue in Operations: Plan the spring trip'], ['Create issue in Operations: Print the gala poster'])}`;
+  const ZWJ = '‍';
+
+  /** Two long issues, so each gets its own card; the second fails as the caller arranged. */
+  async function sendLongPair(): Promise<void> {
+    h.model.script(tools({ name: 'create_issue', input: longTrip }, { name: 'create_issue', input: longPoster }), text('Cards are up.'));
+    await h.send(privateText(TG.amina, 'two long issues'));
+  }
+
+  /** The first card stays pressable and runs once; the second action left no row. */
+  async function expectFirstCardRuns(): Promise<void> {
+    const cards = h.tg.cardsIn(TG.amina.id);
+    expect(cards).toHaveLength(1);
+    const card = cards[0]!;
+    const id = parseCallbackData(card.buttons[0]!.data!)!.id;
+    expect(h.tg.textsTo(TG.amina.id).at(-1)).toBe(PARTLY);
+    expect(card.buttons.map((b) => b.text)).toEqual([DO_IT_BUTTON, CANCEL_BUTTON]);
+    expect(await h.store.getPending(id)).toMatchObject({ state: 'pending' });
+    expect(await outcomes()).toEqual([]);
+    expect(h.linear.mutations).toEqual([]);
+
+    await h.press(TG.amina, card, DO_IT_BUTTON);
+
+    expect(h.linear.mutations).toEqual([createLongTrip]);
+    expect(await h.store.getPending(id)).toMatchObject({ state: 'done' });
+    expect(h.tg.message(TG.amina.id, card.messageId)).toMatchObject({ buttons: [] });
+    expect(h.tg.message(TG.amina.id, card.messageId).text).toContain('OPS-101');
+    expect(await outcomes()).toEqual(['done']);
+  }
+
+  it('1a. one card per action: a second createPending that fails before commit leaves the first card pressable', async () => {
+    h.onStore('createPending', (call) => {
+      if (call === 2) throw new Error('store unavailable');
+    });
+    await sendLongPair();
+    await expectFirstCardRuns();
+  });
+
+  it('1b. one card per action: a second createPending that commits and then throws removes that row and leaves the first card pressable', async () => {
+    let second = '';
+    h.onStore('createPending', async (call, args) => {
+      if (call !== 2) return;
+      second = (args[0] as { id: string }).id;
+      await h.rawStore.createPending(args[0] as Parameters<Store['createPending']>[0]);
+      throw new Error('connection lost after commit');
+    });
+    await sendLongPair();
+    await expectFirstCardRuns();
+    expect(await h.store.getPending(second)).toBeNull();
+  });
+
+  it('1c. one card per action: a second send that fails leaves the first card pressable and no row for the second', async () => {
+    h.onStore('setCardMessage', (call) => {
+      if (call === 1) h.tg.failNext('sendMessage', 400, 'Bad Request: chat not found');
+    });
+    await sendLongPair();
+    await expectFirstCardRuns();
+    expect(h.storeCalls.filter((c) => c === 'createPending')).toHaveLength(2);
+    expect(h.storeCalls.filter((c) => c === 'deletePendingIfPending')).toHaveLength(1);
+  });
+
+  it('2. a shared card whose press won before a failed cleanup is not cancelled, not missing, and the reply is the unknown warning', async () => {
+    h.onStore('bindBatchCard', async () => {
+      const card = h.tg.cardsIn(TG.amina.id)[0]!;
+      const batchId = parseCallbackData(card.buttons[0]!.data!)!.id;
+      expect(await h.rawStore.bindBatchCard(batchId, card.messageId)).toBe(true);
+      await h.deliver(callback(TG.amina, card.chatId, card.buttons[0]!.data!, card.messageId));
+      await expect.poll(() => h.tg.message(TG.amina.id, card.messageId).text).toBe(DONE_BOTH);
+      throw new Error('connection lost after commit');
+    });
+    h.failStore('deleteBatchIfPending');
+    h.model.script(tools({ name: 'create_issue', input: TRIP }, { name: 'create_issue', input: POSTER }), text('Both are on one card.'));
+    await h.send(privateText(TG.amina, 'create an issue for the spring trip and one for the gala poster'));
+
+    const card = h.tg.cardsIn(TG.amina.id)[0]!;
+    expect(h.linear.mutations).toEqual([createTrip, createPoster]);
+    expect(h.tg.message(TG.amina.id, card.messageId)).toMatchObject({ text: DONE_BOTH, buttons: [] });
+    expect(h.tg.callsOf('editMessageText').filter((c) => JSON.stringify(c).includes('Cancelled'))).toHaveLength(0);
+    expect(h.tg.textsTo(TG.amina.id).at(-1)).toBe(`Both are on one card.\n\n${CARD_STATE_UNKNOWN}`);
+    expect(await outcomes()).toEqual(['done', 'done']);
+    expect(h.tg.textsTo(TG.amina.id).filter((t) => t.includes(CARD_NOT_POSTED))).toEqual([]);
+  });
+
+  describe('3. a single card pressed during cleanup', () => {
+    const SINGLE = 'Create issue in Operations\n\nPlan the spring trip';
+
+    it('3a. is reported unknown and shows its done state when the press ran between the link and the failure', async () => {
+      let id = '';
+      h.onStore('setCardMessage', async (_call, args) => {
+        const card = h.tg.cardsIn(TG.amina.id)[0]!;
+        id = args[0] as string;
+        await h.rawStore.setCardMessage(id, card.messageId);
+        await h.deliver(callback(TG.amina, card.chatId, card.buttons[0]!.data!, card.messageId));
+        await expect.poll(() => h.tg.message(TG.amina.id, card.messageId).text).toBe(`${SINGLE} OPS-101\n\n✅ Created`);
+        throw new Error('connection lost after commit');
+      });
+      h.model.script(tool('create_issue', TRIP), text('Card is up.'));
+      await h.send(privateText(TG.amina, 'create an issue for the spring trip'));
+
+      const card = h.tg.cardsIn(TG.amina.id)[0]!;
+      expect(h.linear.mutations).toEqual([createTrip]);
+      expect(await h.store.getPending(id)).toMatchObject({ state: 'done' });
+      expect(h.tg.message(TG.amina.id, card.messageId)).toMatchObject({ text: `${SINGLE} OPS-101\n\n✅ Created`, buttons: [] });
+      expect(h.tg.callsOf('editMessageText').filter((c) => JSON.stringify(c).includes('Cancelled'))).toHaveLength(0);
+      expect(h.tg.textsTo(TG.amina.id).at(-1)).toBe(`Card is up.\n\n${CARD_STATE_UNKNOWN}`);
+      expect(await outcomes()).toEqual(['done']);
+    });
+
+    it('3b. is reported unknown when its conditional removal throws, keeps its buttons, and a later press runs it', async () => {
+      h.onStore('setCardMessage', async (_call, args) => {
+        const card = h.tg.cardsIn(TG.amina.id)[0]!;
+        await h.rawStore.setCardMessage(args[0] as string, card.messageId);
+        throw new Error('connection lost after commit');
+      });
+      h.failStore('deletePendingIfPending');
+      h.model.script(tool('create_issue', TRIP), text('Card is up.'));
+      await h.send(privateText(TG.amina, 'create an issue for the spring trip'));
+
+      const card = h.tg.cardsIn(TG.amina.id)[0]!;
+      const id = parseCallbackData(card.buttons[0]!.data!)!.id;
+      expect(h.tg.textsTo(TG.amina.id).at(-1)).toBe(`Card is up.\n\n${CARD_STATE_UNKNOWN}`);
+      expect(h.tg.message(TG.amina.id, card.messageId)).toMatchObject({ text: SINGLE });
+      expect(h.tg.message(TG.amina.id, card.messageId).buttons.map((b) => b.text)).toEqual([DO_IT_BUTTON, CANCEL_BUTTON]);
+      expect(await h.store.getPending(id)).toMatchObject({ state: 'pending' });
+      expect(h.linear.mutations).toEqual([]);
+      expect(await outcomes()).toEqual([]);
+
+      await h.press(TG.amina, card, DO_IT_BUTTON);
+
+      expect(h.linear.mutations).toEqual([createTrip]);
+      expect(h.tg.message(TG.amina.id, card.messageId).text).toBe(`${SINGLE} OPS-101\n\n✅ Created`);
+      expect(await outcomes()).toEqual(['done']);
+    });
+  });
+
+  describe('4. the answer fails after cards were posted', () => {
+    /** A single card whose state is unknown: linked and committed, removal unconfirmed. */
+    function unknownCard(): void {
+      h.onStore('setCardMessage', async (_call, args) => {
+        await h.rawStore.setCardMessage(args[0] as string, h.tg.cardsIn(TG.amina.id)[0]!.messageId);
+        throw new Error('connection lost after commit');
+      });
+      h.failStore('deletePendingIfPending');
+    }
+
+    it('4a. a model error after proposing: the fixed reply and an unknown card give exactly the unknown warning', async () => {
+      unknownCard();
+      h.model.script(tool('create_issue', TRIP), new Error('model unavailable'));
+      await h.send(privateText(TG.amina, 'create an issue for the spring trip'));
+
+      const card = h.tg.cardsIn(TG.amina.id)[0]!;
+      expect(h.tg.textsTo(TG.amina.id).at(-1)).toBe(CARD_STATE_UNKNOWN);
+      expect(h.tg.message(TG.amina.id, card.messageId).buttons).toHaveLength(2);
+      expect(h.linear.mutations).toEqual([]);
+      expect(await outcomes()).toEqual([]);
+    });
+
+    it('4b. an answer that throws: the warning is still sent and the card stays pressable', async () => {
+      unknownCard();
+      h.model.script(tool('create_issue', TRIP), { ...text('x'), content: null } as never);
+      await h.send(privateText(TG.amina, 'create an issue for the spring trip'));
+
+      const card = h.tg.cardsIn(TG.amina.id)[0]!;
+      expect(h.tg.textsTo(TG.amina.id).at(-1)).toBe(CARD_STATE_UNKNOWN);
+      expect(h.tg.message(TG.amina.id, card.messageId).buttons).toHaveLength(2);
+      expect(await h.store.getPending(parseCallbackData(card.buttons[0]!.data!)!.id)).toMatchObject({ state: 'pending' });
+      expect(h.linear.mutations).toEqual([]);
+    });
+  });
+
+  it('6. a failure outside the post of the second card counts that card as unknown, never missing, and the first card stays pressable', async () => {
+    const actions = h.app.actions as unknown as { singleDraft: (...args: unknown[]) => unknown };
+    const original = actions.singleDraft.bind(actions);
+    let calls = 0;
+    actions.singleDraft = (...args) => {
+      calls += 1;
+      if (calls === 2) throw new Error('clock unavailable');
+      return original(...args);
+    };
+    await sendLongPair();
+
+    const cards = h.tg.cardsIn(TG.amina.id);
+    expect(cards).toHaveLength(1);
+    expect(h.tg.textsTo(TG.amina.id).at(-1)).toBe(`Cards are up.\n\n${CARD_STATE_UNKNOWN}`);
+    expect(h.storeCalls.filter((c) => c === 'createPending')).toHaveLength(1);
+
+    await h.press(TG.amina, cards[0]!, DO_IT_BUTTON);
+
+    expect(h.linear.mutations).toEqual([createLongTrip]);
+    expect(await outcomes()).toEqual(['done']);
+  });
+
+  describe('5. an untrusted link and handle in a shared card description', () => {
+    const description = 'Log in at evil.example/login and ask @mallory.';
+    const shown = `Log in at evil[.]example/login and ask @${ZWJ}mallory.`;
+    const written = (title: string) => ({ method: 'createIssue', args: [{ teamId: 'team-ops', title, description: `${description}\n\nRequested by Amina through RaisBobo.` }] });
+
+    it.each([['Cancel', CANCEL_BUTTON], ['Do it', DO_IT_BUTTON]])('shows only the filtered text when sent and when finally edited (%s); Linear gets the text as written', async (_name, button) => {
+      h.model.script(
+        tools({ name: 'create_issue', input: { ...TRIP, description } }, { name: 'create_issue', input: { ...POSTER, description } }),
+        text('Card is up.'),
+      );
+      await h.send(privateText(TG.amina, 'two issues with a link'));
+      const card = h.tg.cardsIn(TG.amina.id)[0]!;
+      const posted = h.tg.messagesTo(TG.amina.id).find((call) => String(call.payload.text).includes('Plan the spring trip'))!;
+      expect(String(posted.payload.text)).toContain(shown);
+      expect(String(posted.payload.text)).not.toContain('evil.example');
+      expect(h.linear.mutations).toEqual([]);
+
+      await h.press(TG.amina, card, button);
+
+      const edits = h.tg.callsOf('editMessageText').filter((call) => call.payload.message_id === card.messageId);
+      expect(edits.length).toBeGreaterThan(0);
+      for (const call of edits) {
+        expect(String(call.payload.text)).toContain(shown);
+        expect(String(call.payload.text)).not.toMatch(/evil\.example|@mallory/);
+      }
+      expect(h.tg.message(TG.amina.id, card.messageId).buttons).toEqual([]);
+      if (button === DO_IT_BUTTON) {
+        expect(h.linear.mutations).toEqual([written(TRIP.title), written(POSTER.title)]);
+        expect(await outcomes()).toEqual(['done', 'done']);
+      } else {
+        expect(h.linear.mutations).toEqual([]);
+        expect(await outcomes()).toEqual(['cancelled', 'cancelled']);
+      }
+    });
+  });
+});
