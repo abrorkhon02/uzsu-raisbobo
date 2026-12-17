@@ -28,6 +28,7 @@ export const REDACT_PATHS = [
   'description',
   'BOT_TOKEN',
   'ANTHROPIC_API_KEY',
+  'ELEVENLABS_API_KEY',
   'LINEAR_API_KEY',
   'GITHUB_TOKEN',
   'NOTION_TOKEN',

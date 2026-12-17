@@ -201,6 +201,8 @@ export const envSchema = z.object({
     .optional()
     .default(8),
   /** Read-only Notion integration token; unset turns the sync and the knowledge tools off. */
+  /** ElevenLabs key for voice messages; unset means RaisBobo does not listen to voice. */
+  ELEVENLABS_API_KEY: z.string().regex(/^\S{20,}$/, 'must be an ElevenLabs API key without spaces').optional(),
   NOTION_TOKEN: z.string().regex(/^\S{20,}$/, NOTION_TOKEN_RULE).optional(),
   /** Read-only Notion token of the UzSU Germany workspace; the legacy NOTION_TOKEN means the same workspace. */
   NOTION_TOKEN_DE: z.string().regex(/^\S{20,}$/, NOTION_TOKEN_RULE).optional(),

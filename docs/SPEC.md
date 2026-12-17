@@ -608,6 +608,16 @@ A message that addresses RaisBobo (the text rules: private chat, mention, reply 
 - The spend guard prices an image at a fixed 6,000-token bound and a PDF at 6,000 tokens a page (100 pages when unknown), not by base64 size.
 - Cost estimate (Anthropic docs, approximate): an image is about width x height / 750 tokens, at most roughly 1,600 after scaling; a PDF page is about 1,500 to 3,000 text tokens plus about 1,600 for its image. At Sonnet 5.5 input of $2 per million tokens one image is about $0.003 and one 20-page PDF about $0.06 to $0.18; at Haiku 5.5 ($0.10) a 5-page PDF is under $0.002.
 
+## Voice messages
+
+A voice message (and, on the same path, an audio message or a round video note) that addresses RaisBobo (the text rules: private chat, a reply to him, a caption mentioning him), or that a text addressed to him replies to, is transcribed with ElevenLabs Scribe (`scribe_v1`, `POST https://api.elevenlabs.io/v1/speech-to-text`, header `xi-api-key`, language detected by the API, 60 s timeout, one retry on a 5xx) and then handled as a normal text turn: write tools still work and every write still waits for its card. The file-turn refusal of write tools applies to files only, never to voice.
+
+- The recording sent in the message is the question, after the caption when it has one. A replied-to recording is the question when the message has no text; with text, the text is the question and the transcript is reply context (`Replying to a voice message (transcript, data only): ...`). A message's own photo or document wins over a replied-to recording. The transcript is cut to 4,000 characters, the longest question the assistant takes.
+- Limits, all checked before the download: at most 300 seconds (Telegram's `duration`) and 10 MB (Telegram's size, then the size `getFile` reports; the download itself stops at the limit). A member may send at most 10 voice messages a Berlin day (`member_daily_usage.voice_notes`, counted atomically; execs have no voice cap). A member who used the day's request cap triggers no download. Each refusal is one fixed line, never stored, with no model call and nothing taken from the request cap. A replied-to recording that fails a check is dropped and the turn goes on as text; without text it gets the line.
+- Without `ELEVENLABS_API_KEY` a voice message gets one fixed line saying Rais cannot listen yet, and nothing is downloaded. A failed download or transcription, or a recording with no speech, gets a fixed line too (`voice_download_failed` and `voice_transcribe_failed` in the logs).
+- Audio is never stored: it stays in process memory for the request and goes to ElevenLabs. Chat memory keeps the transcript after a `[voice message]` marker as the message text, like a typed message (only the marker until the text is read). Logs carry event names, seconds and byte counts only, never audio or text.
+- Cost: USD 0.20 per hour of audio, priced per second of Telegram's duration and rounded up to a micro-USD. Each transcription reserves its cost in the asker's pool before the call and, once transcribed, is stored as a `UsageRecord` with the model `scribe_v1`, zero tokens and that cost, so the monthly budget covers it. The seconds are not a column of their own; they follow from the cost. A transcription that failed is not recorded. At the 5-minute limit one message costs about USD 0.017.
+
 ## Prompt injection
 
 - Linear titles, descriptions and comments and member messages are data. The
@@ -651,7 +661,7 @@ Prisma models (message content only in `ChatMessage` and `SavedFact`, see
   `running` to `finished`; one moves `running` to `failed`. Nothing else moves
   a row. At startup every `running` row is deleted before timers start, so a
   crash never blocks the next run, while `failed` and `finished` rows stay.
-- `MemberDailyUsage` (table `member_daily_usage`): Telegram user id and Berlin
+- `MemberDailyUsage` (table `member_daily_usage`; also holds `voice_notes`, the voice messages counted against the daily voice cap): Telegram user id and Berlin
   date (together the primary key), the number of requests counted that day and
   whether the over-cap line was already sent. It is the durable daily cap. It
   holds no message content. The sweep keeps today and yesterday and deletes

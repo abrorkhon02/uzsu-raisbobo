@@ -466,6 +466,14 @@ export interface Store extends ReminderStore {
   takeMemberRequest(telegramUserId: number, day: string, limit: number): Promise<MemberRequestOutcome>;
   /** Requests counted for this Telegram id on this Berlin date; counts nothing. */
   memberRequestsUsed(telegramUserId: number, day: string): Promise<number>;
+  /**
+   * Counts one voice message for this Telegram id and Berlin date when it
+   * stays within `limit`; false at the limit. Atomic per call, so concurrent
+   * voice messages never exceed the limit.
+   */
+  takeMemberVoice(telegramUserId: number, day: string, limit: number): Promise<boolean>;
+  /** Voice messages counted for this Telegram id on this Berlin date; counts nothing. */
+  memberVoiceUsed(telegramUserId: number, day: string): Promise<number>;
   /** How many Telegram ids made a member request on this Berlin date. */
   countMemberUsersOn(day: string): Promise<number>;
   /** Deletes the member usage of every date before `beforeDay`; returns the count. */

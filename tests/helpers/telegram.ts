@@ -595,6 +595,39 @@ export function documentMessage(
   };
 }
 
+/** A voice message, or with `kind` an audio message or a round video note; the caption is optional. */
+export function voiceMessage(
+  from: User,
+  chat: UserMessage['chat'],
+  file: { id: string; duration: number; size?: number },
+  caption?: string,
+  extra: Extra = {},
+  kind: 'voice' | 'audio' | 'video_note' = 'voice',
+): Update {
+  const entities = caption === undefined ? [] : entitiesOf(caption);
+  const media = {
+    file_id: file.id,
+    file_unique_id: file.id,
+    duration: file.duration,
+    ...(file.size === undefined ? {} : { file_size: file.size }),
+    ...(kind === 'voice' ? { mime_type: 'audio/ogg' } : {}),
+    ...(kind === 'video_note' ? { length: 240 } : {}),
+  };
+  return {
+    update_id: updateId++,
+    message: {
+      message_id: messageId++,
+      date: 0,
+      chat,
+      from,
+      [kind]: media,
+      ...(caption === undefined ? {} : { caption }),
+      ...(entities.length > 0 ? { caption_entities: entities } : {}),
+      ...extra,
+    },
+  };
+}
+
 /** The private chat of a person. */
 export function privateChat(from: User): UserMessage['chat'] {
   return { id: from.id, type: 'private', first_name: from.first_name };

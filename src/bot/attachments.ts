@@ -78,7 +78,11 @@ export function memoryText(message: Message): string | undefined {
   return message.caption === undefined || message.caption === '' ? marker : `${message.caption}\n${marker}`;
 }
 
+/** What chat memory keeps of a recording before it is read: a marker, never the audio. */
+export const VOICE_MARKER = '[voice message]';
+
 function markerOf(message: Message): string | undefined {
+  if (message.voice !== undefined || message.audio !== undefined || message.video_note !== undefined) return VOICE_MARKER;
   if (message.photo !== undefined && message.photo.length > 0) return '[photo]';
   const document = message.document;
   if (document === undefined) return undefined;

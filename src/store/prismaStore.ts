@@ -325,6 +325,23 @@ export class PrismaStore extends PrismaReminderStore implements Store {
     return row?.requests ?? 0;
   }
 
+  async takeMemberVoice(telegramUserId: number, day: string, limit: number): Promise<boolean> {
+    // A voice-only day starts a row with no requests; the request counter upserts over it.
+    const counted = await this.prisma.$queryRaw<{ voice_notes: number }[]>`
+      INSERT INTO "member_daily_usage" ("telegram_user_id", "day", "requests", "capped_notice", "voice_notes")
+      VALUES (${BigInt(telegramUserId)}, ${day}, 0, false, 1)
+      ON CONFLICT ("telegram_user_id", "day") DO UPDATE SET "voice_notes" = "member_daily_usage"."voice_notes" + 1
+      WHERE "member_daily_usage"."voice_notes" < ${limit}
+      RETURNING "voice_notes"`;
+    return counted.length > 0;
+  }
+
+  async memberVoiceUsed(telegramUserId: number, day: string): Promise<number> {
+    const rows = await this.prisma.$queryRaw<{ voice_notes: number }[]>`
+      SELECT "voice_notes" FROM "member_daily_usage" WHERE "telegram_user_id" = ${BigInt(telegramUserId)} AND "day" = ${day}`;
+    return rows[0]?.voice_notes ?? 0;
+  }
+
   countMemberUsersOn(day: string): Promise<number> {
     return this.prisma.memberDailyUsage.count({ where: { day } });
   }

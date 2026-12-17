@@ -103,7 +103,7 @@ const SMOKE_MAX_TOKENS = 256;
 const MAX_DETAIL = 200;
 const REQUIRED_VARIABLES = ['BOT_TOKEN', 'ANTHROPIC_API_KEY', 'DATABASE_URL', 'GROUP_CHAT_ID'] as const;
 /** The fixed variables whose values are secrets and never printed; every Linear key is added in secretsFrom. */
-const SECRET_VARIABLES = ['BOT_TOKEN', 'ANTHROPIC_API_KEY', 'DATABASE_URL', 'GITHUB_TOKEN', 'NOTION_TOKEN', 'NOTION_TOKEN_DE', 'NOTION_TOKEN_UK'] as const;
+const SECRET_VARIABLES = ['BOT_TOKEN', 'ANTHROPIC_API_KEY', 'ELEVENLABS_API_KEY', 'DATABASE_URL', 'GITHUB_TOKEN', 'NOTION_TOKEN', 'NOTION_TOKEN_DE', 'NOTION_TOKEN_UK'] as const;
 
 /**
  * Removes the given secrets, and anything shaped like a bot API URL, a bot

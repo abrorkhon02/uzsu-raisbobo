@@ -74,6 +74,24 @@ export const lines = {
   fileFailed: [
     '⚠️ I could not get that file from Telegram. Send it again.',
   ],
+  voiceOff: [
+    "Rais can't listen to voice messages yet, his ears are at the repair shop. Type it out for me.",
+  ],
+  voiceTooLong: [
+    '🎙 That voice message is over 5 minutes. Send a shorter one.',
+  ],
+  voiceTooBig: [
+    '🎙 That voice message is over 10 MB. Send a smaller one.',
+  ],
+  voiceCapped: [
+    "🎙 That's your 10 voice messages for today. Type it, or send more tomorrow.",
+  ],
+  voiceFailed: [
+    '⚠️ I could not listen to that voice message. Send it again, or type it.',
+  ],
+  voiceEmpty: [
+    '🎙 I heard nothing in that voice message. Send it again, or type it.',
+  ],
   fileRejected: [
     '⚠️ I could not read that file. Try another one.',
   ],

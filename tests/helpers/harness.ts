@@ -13,6 +13,7 @@ import type { LinearClient } from '../../src/linear/types';
 import { createLogger, type Logger } from '../../src/logger';
 import type { Mailbox } from '../../src/mail/config';
 import type { MailClient } from '../../src/mail/types';
+import type { Transcriber } from '../../src/model/transcribe';
 import { People } from '../../src/people';
 import { PrismaStore } from '../../src/store/prismaStore';
 import type { ActionLogEntry, Store } from '../../src/store/types';
@@ -202,6 +203,8 @@ export interface HarnessOptions {
   door?: DoorOptions;
   /** The access register; absent means the fallback without config/access.json. */
   register?: AccessRegister;
+  /** The speech-to-text of voice messages; absent means no ElevenLabs key. */
+  transcribe?: Transcriber;
 }
 
 /** A bot on the offline Telegram stub, the scripted model and the fake Linear. */
@@ -257,6 +260,7 @@ export async function createHarness(options: HarnessOptions = {}): Promise<Harne
     },
     transport: tg.transformer,
     fetchFile: tg.fetchFile,
+    ...(options.transcribe ? { transcribe: options.transcribe } : {}),
     pick: options.pick ?? ((variants) => variants[0]!),
     ...(options.brief ? { brief: options.brief } : {}),
     ...(options.briefTelegramId !== undefined ? { briefTelegramId: options.briefTelegramId } : {}),
