@@ -4,19 +4,24 @@ import { REGISTER_FIELDS, type RegisterField } from '../register/fields';
 import { berlinDateTime } from '../clock';
 import { priorityLabel, type IssueUpdate, type LinearClient, type LinearIssue } from '../linear/types';
 import { WRITABLE_PROPERTY_TYPES } from '../notion/types';
-import { MAX_POLL_OPTION_CHARS, MAX_POLL_OPTIONS, MAX_POLL_QUESTION_CHARS, MAX_REMINDER_TEXT_CHARS, MIN_POLL_OPTIONS, REMINDER_REPEATS } from './definitions';
-import { formatDayMonth } from '../reminders/dates';
+import { MAX_POLL_OPTION_CHARS, MAX_POLL_OPTIONS, MAX_POLL_QUESTION_CHARS, MAX_REMINDER_TEXT_CHARS, MAX_UPDATE_ISSUES, MIN_POLL_OPTIONS, MIN_UPDATE_ISSUES, REMINDER_REPEATS } from './definitions';
 import { safeUrl } from '../reminders/html';
 import { htmlToPlain } from '../format/html';
-import { escapeHtml, singleLine, textBlock, truncate } from '../text';
+import { escapeHtml, singleLine, textBlock } from '../text';
+import {
+  dayLabel,
+  issueDoneLines,
+  MAX_TITLE_ON_CARD,
+  sentence,
+  shown,
+  updateIssuesResultLinks,
+  updateIssuesResultText,
+  type IssueChangeFields,
+} from '../services/updateIssues';
 
 // A pending action holds the validated input of a write tool together with
 // the Linear ids it resolved to. The card text is built here from that
 // payload alone, never from model text, and execution reads only the ids.
-
-/** An existing issue's title only identifies it on a card, so it may be shortened. */
-const MAX_TITLE_ON_CARD = 120;
-const MAX_NAME_ON_CARD = 80;
 
 const issueRef = {
   issueId: z.string().min(1),
@@ -24,6 +29,18 @@ const issueRef = {
   title: z.string(),
   /** The issue page; absent on a card stored before links were shown. */
   url: z.string().optional(),
+};
+
+/** Each change of an issue update is present only when asked for; null clears a due date or the assignee. */
+const issueChangeFields = {
+  stateId: z.string().min(1).optional(),
+  stateName: z.string().optional(),
+  dueDate: z.string().nullable().optional(),
+  assigneeId: z.string().nullable().optional(),
+  assigneeName: z.string().nullable().optional(),
+  /** Linear priority number, 0 to 4, and the one the issue had when the card was proposed. */
+  priority: z.number().int().min(0).max(4).optional(),
+  priorityBefore: z.number().int().min(0).max(4).optional(),
 };
 
 /** The indexed Notion page a write is about (the parent, for a new page), with the workspace whose token writes. */
@@ -54,15 +71,12 @@ export const payloadSchema = z.discriminatedUnion('kind', [
     kind: z.literal('update_issue'),
     askerName: z.string(),
     ...issueRef,
-    /** Each change is present only when asked for; null clears a due date or the assignee. */
-    stateId: z.string().min(1).optional(),
-    stateName: z.string().optional(),
-    dueDate: z.string().nullable().optional(),
-    assigneeId: z.string().nullable().optional(),
-    assigneeName: z.string().nullable().optional(),
-    /** Linear priority number, 0 to 4, and the one the issue had when the card was proposed. */
-    priority: z.number().int().min(0).max(4).optional(),
-    priorityBefore: z.number().int().min(0).max(4).optional(),
+    ...issueChangeFields,
+  }),
+  z.object({
+    kind: z.literal('update_issues'),
+    askerName: z.string(),
+    items: z.array(z.object({ ...issueRef, ...issueChangeFields })).min(MIN_UPDATE_ISSUES).max(MAX_UPDATE_ISSUES),
   }),
   z.object({ kind: z.literal('add_comment'), askerName: z.string(), ...issueRef, body: z.string().min(1) }),
   z.object({
@@ -184,6 +198,16 @@ export const payloadSchema = z.discriminatedUnion('kind', [
 
 export type ActionPayload = z.infer<typeof payloadSchema>;
 
+/** One issue of an update_issues card, as the card and the press show it. */
+export type UpdateIssueItemPayload = Extract<ActionPayload, { kind: 'update_issues' }>['items'][number];
+
+/** What happened to one item of an update_issues card when the press ran it. */
+export interface IssuesItemResult {
+  state: 'done' | 'failed' | 'not_run';
+  /** Why an officer's item was refused at the press, when it was. */
+  note?: LinearNote;
+}
+
 /** A poll or pin: an action done in the chat of its card. */
 export type ChatActionPayload = Extract<ActionPayload, { kind: 'create_poll' | 'close_poll' | 'pin_message' | 'unpin_message' }>;
 
@@ -210,6 +234,7 @@ export function payloadIdentifier(payload: ActionPayload): string | null {
     case 'save_fact':
     case 'forget_message':
     case 'update_person':
+    case 'update_issues':
     case 'notion_create_page':
     case 'notion_append':
     case 'notion_update_property':
@@ -232,21 +257,6 @@ export function factSource(chatId: number, chatTitle: string | null, date: Date)
 
 export function commentBody(askerName: string, text: string): string {
   return `${commentPrefix(askerName)}\n\n${text}`;
-}
-
-/** A name or title from Linear or the config, as one card row may show it. */
-function shown(text: string, max: number = MAX_NAME_ON_CARD): string {
-  return truncate(singleLine(text), max);
-}
-
-/** A date as "18 Dec", with the year ("18 Dec 2027") when it is not `today`'s year; the text itself when it is not a calendar date. */
-function dayLabel(date: string, today?: string): string {
-  try {
-    const label = formatDayMonth(date);
-    return today !== undefined && date.slice(0, 4) !== today.slice(0, 4) ? `${label} ${date.slice(0, 4)}` : label;
-  } catch {
-    return singleLine(date);
-  }
 }
 
 /** The title of an existing issue as a link when its page is known, with its identifier in code. */
@@ -294,6 +304,16 @@ function priorityRow(before: number | undefined, after: number): string {
   return previous === null ? `Priority: ${next}` : `Priority: ${previous} → ${next}`;
 }
 
+/** The change rows of one issue update, in the order the card shows them. */
+function updateChangeLines(change: IssueChangeFields, today?: string): string[] {
+  const lines: string[] = [];
+  if (change.stateName !== undefined) lines.push(`Move to ${shown(change.stateName)}`);
+  if (change.dueDate !== undefined) lines.push(change.dueDate === null ? 'Remove due date' : `Move due date to ${dayLabel(change.dueDate, today)}`);
+  if (change.assigneeId !== undefined) lines.push(change.assigneeName == null ? 'Remove assignee' : `Assign to ${shown(change.assigneeName)}`);
+  if (change.priority !== undefined) lines.push(priorityRow(change.priorityBefore, change.priority));
+  return lines;
+}
+
 function cardParts(payload: ActionPayload, today?: string): CardParts {
   switch (payload.kind) {
     case 'set_due_date':
@@ -312,13 +332,11 @@ function cardParts(payload: ActionPayload, today?: string): CardParts {
         detail: null,
         block: null,
       };
-    case 'update_issue': {
-      const lines: string[] = [];
-      if (payload.stateName !== undefined) lines.push(`Move to ${shown(payload.stateName)}`);
-      if (payload.dueDate !== undefined) lines.push(payload.dueDate === null ? 'Remove due date' : `Move due date to ${dayLabel(payload.dueDate, today)}`);
-      if (payload.assigneeId !== undefined) lines.push(payload.assigneeName == null ? 'Remove assignee' : `Assign to ${shown(payload.assigneeName)}`);
-      if (payload.priority !== undefined) lines.push(priorityRow(payload.priorityBefore, payload.priority));
-      return { header: lines.join('\n'), issue: issueLine(payload), detail: null, block: null };
+    case 'update_issue':
+      return { header: updateChangeLines(payload, today).join('\n'), issue: issueLine(payload), detail: null, block: null };
+    case 'update_issues': {
+      const blocks = payload.items.map((item) => [issueLine(item), ...updateChangeLines(item, today).map((line) => escapeHtml(line))].join('\n'));
+      return { header: `Update ${payload.items.length} issues`, issue: blocks.join('\n\n'), detail: null, block: null };
     }
     case 'add_comment': {
       const prefix = `${commentPrefix(payload.askerName)}\n\n`;
@@ -454,16 +472,8 @@ function linearDoneLines(payload: ActionPayload, today: string | undefined): str
       return [`${id} moved to ${escapeHtml(shown(payload.stateName))}.`];
     case 'assign':
       return [payload.assigneeId === null ? `Assignee removed from ${id}.` : `${id} assigned to ${escapeHtml(shown(payload.assigneeName ?? 'someone'))}.`];
-    case 'update_issue': {
-      const lines: string[] = [];
-      if (payload.stateId !== undefined) lines.push(`${id} moved to ${escapeHtml(shown(payload.stateName ?? ''))}.`);
-      if (payload.dueDate !== undefined) lines.push(payload.dueDate === null ? `Due date of ${id} removed.` : `Due date of ${id} ${when(payload.dueDate)}.`);
-      if (payload.assigneeId !== undefined) {
-        lines.push(payload.assigneeId === null ? `Assignee removed from ${id}.` : `${id} assigned to ${escapeHtml(shown(payload.assigneeName ?? 'someone'))}.`);
-      }
-      if (payload.priority !== undefined) lines.push(`Priority of ${id} set to ${escapeHtml(priorityLabel(payload.priority) ?? String(payload.priority))}.`);
-      return lines;
-    }
+    case 'update_issue':
+      return issueDoneLines(payload, today);
     case 'add_comment':
       return [`Comment added to ${id}.`];
     default:
@@ -480,6 +490,8 @@ function resultTarget(payload: ActionPayload): string {
     case 'update_issue':
     case 'add_comment':
       return escapeHtml(shown(payload.identifier, 32));
+    case 'update_issues':
+      return escapeHtml(shown(`${payload.items.length} issues`, 32));
     case 'create_issue':
       return escapeHtml(shown(payload.title, MAX_TITLE_ON_CARD));
     case 'save_fact':
@@ -504,13 +516,16 @@ function resultTarget(payload: ActionPayload): string {
   }
 }
 
-/** Ends a short result with a period unless it already ends with punctuation. */
-function sentence(text: string): string {
-  return /[.!?]$/.test(text) ? text : `${text}.`;
-}
-
 /** The one- or few-line past-tense result a resolved card shows in place of the card. */
-export function cardResultText(payload: ActionPayload, state: CardState, created?: CreatedIssue, today?: string, note?: CardNote): string {
+export function cardResultText(
+  payload: ActionPayload,
+  state: CardState,
+  created?: CreatedIssue,
+  today?: string,
+  note?: CardNote,
+  results?: readonly IssuesItemResult[],
+): string {
+  if (payload.kind === 'update_issues') return updateIssuesResultText(payload, state, today, note, results);
   if (state === 'cancelled') return cardStatus.cancelled;
   if (state !== 'done') {
     const status = statusLine(payload, state, note) ?? cardStatus[state] ?? '';
@@ -558,8 +573,15 @@ export function cardResultText(payload: ActionPayload, state: CardState, created
 }
 
 /** The plain-text form of a resolved card's result. */
-export function cardResultPlain(payload: ActionPayload, state: CardState, created?: CreatedIssue, today?: string, note?: CardNote): string {
-  return htmlToPlain(cardResultText(payload, state, created, today, note));
+export function cardResultPlain(
+  payload: ActionPayload,
+  state: CardState,
+  created?: CreatedIssue,
+  today?: string,
+  note?: CardNote,
+  results?: readonly IssuesItemResult[],
+): string {
+  return htmlToPlain(cardResultText(payload, state, created, today, note, results));
 }
 
 /** The one URL button a done card carries when it affected a Linear issue or a Notion page. */
@@ -590,6 +612,21 @@ export function cardResultLink(payload: ActionPayload, state: CardState, created
   }
 }
 
+/**
+ * The URL buttons of a resolved card: one Open button per succeeded issue of an
+ * update_issues card, at most five in all; otherwise the single link.
+ */
+export function cardResultLinks(
+  payload: ActionPayload,
+  state: CardState,
+  created?: CreatedIssue,
+  results?: readonly IssuesItemResult[],
+): { label: string; url: string }[] {
+  if (payload.kind === 'update_issues') return updateIssuesResultLinks(payload, state, results);
+  const link = cardResultLink(payload, state, created);
+  return link === null ? [] : [link];
+}
+
 function cardSections(payload: ActionPayload, state: CardState, created: CreatedIssue | undefined, today: string | undefined, note?: CardNote): { header: string; body: string; status: string | null } {
   const parts = cardParts(payload, today);
   const issue = payload.kind === 'create_issue' && created ? issueLine({ identifier: created.identifier, title: payload.title, url: created.url }) : parts.issue;
@@ -601,6 +638,8 @@ function cardSections(payload: ActionPayload, state: CardState, created: Created
 /** The status line under a card: each kind has its own wording. */
 function statusLine(payload: ActionPayload, state: CardState, note: CardNote | undefined): string | null {
   switch (payload.kind) {
+    case 'update_issues':
+      return state === 'failed' && isLinearNote(note) ? linearStatus.rejected[note] : cardStatus[state];
     case 'save_fact':
       return saveCardStatus(payload.visibility, state);
     case 'forget_message':
@@ -806,6 +845,8 @@ export async function executeAction(linear: LinearClient, payload: ActionPayload
     case 'notion_append':
     case 'notion_update_property':
       throw new Error('a Notion write is run by the action service, never through Linear');
+    case 'update_issues':
+      throw new Error('a multi-issue card is run item by item by the action service, never through Linear');
     case 'create_poll':
     case 'close_poll':
     case 'pin_message':

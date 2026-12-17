@@ -41,7 +41,7 @@ export interface ApplicationScanResult {
   firstDelivered: string[];
 }
 
-export type PendingKind = 'set_due_date' | 'set_state' | 'assign' | 'add_comment' | 'create_issue' | 'update_issue' | 'save_fact' | 'forget_message' | 'update_person' | 'notion_create_page' | 'notion_append' | 'notion_update_property' | 'create_poll' | 'close_poll' | 'pin_message' | 'unpin_message' | 'chat_reminder';
+export type PendingKind = 'set_due_date' | 'set_state' | 'assign' | 'add_comment' | 'create_issue' | 'update_issue' | 'update_issues' | 'save_fact' | 'forget_message' | 'update_person' | 'notion_create_page' | 'notion_append' | 'notion_update_property' | 'create_poll' | 'close_poll' | 'pin_message' | 'unpin_message' | 'chat_reminder';
 
 /**
  * pending -> running -> done | failed | cancelled (the asker lost access) |
@@ -532,9 +532,10 @@ export interface Store extends ReminderStore {
   /**
    * The changes of one asker counted against a daily cap: action log rows of
    * these kinds with outcome done at or after `since`, plus actions of these
-   * kinds still running, except `excludeId`.
+   * kinds still running, except `excludeId`. With `countRunning` false the
+   * running rows are left out.
    */
-  countChanges(query: { telegramUserId: number; since: Date; kinds: readonly PendingKind[]; excludeId?: string }): Promise<number>;
+  countChanges(query: { telegramUserId: number; since: Date; kinds: readonly PendingKind[]; excludeId?: string; countRunning?: boolean }): Promise<number>;
   recordUsage(entry: UsageEntry): Promise<void>;
   /** Sum of `costMicroUsd` of the usage of one pool recorded at or after `since`. */
   costSince(since: Date, pool: SpendPool): Promise<number>;
