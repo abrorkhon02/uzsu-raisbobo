@@ -62,14 +62,14 @@ describe('card outcomes in the conversation history', () => {
     h.linear.updateIssue = () => Promise.reject(new LinearError('nope', 'REJECTED'));
     await h.press(TG.amina, card, '✅ Do it');
 
-    expect(await nextHistory()).toBe(`${question}\n${resolvedWithAnswer('⚠️ Linear did not confirm. Check the issue before retrying.')}`);
+    expect(await nextHistory()).toBe(`${question}\n${resolvedWithAnswer('OPS-12: ⚠️ Linear did not confirm. Check the issue before retrying.')}`);
   });
 
   it('records an expired card swept by the minute timer', async () => {
     await propose();
     await h.advance(10 * MINUTE);
 
-    expect(await nextHistory()).toBe(`${question}\n${resolvedWithAnswer('⏳ Expired')}`);
+    expect(await nextHistory()).toBe(`${question}\n${resolvedWithAnswer('OPS-12: ⏳ Expired')}`);
   });
 
   it('records an expired card found by a late press', async () => {
@@ -77,7 +77,7 @@ describe('card outcomes in the conversation history', () => {
     h.now.value = new Date(h.now.value.getTime() + 10 * MINUTE);
     await h.press(TG.amina, card, '✅ Do it');
 
-    expect(await nextHistory()).toBe(`${question}\n${resolvedWithAnswer('⏳ Expired')}`);
+    expect(await nextHistory()).toBe(`${question}\n${resolvedWithAnswer('OPS-12: ⏳ Expired')}`);
   });
 
   it('adds nothing for a press by another person or a second press', async () => {

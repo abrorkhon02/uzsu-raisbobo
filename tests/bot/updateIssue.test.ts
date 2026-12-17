@@ -104,7 +104,7 @@ describe('update_issue', () => {
 
     // The fake records the attempt: one call carrying both fields, never two separate ones.
     expect(h.linear.mutations).toEqual([{ method: 'updateIssue', args: ['issue-OPS-12', { stateId: 'ops-progress', dueDate: '2026-11-30' }] }]);
-    expect(h.tg.message(TG.amina.id, cards[0]!.messageId).text).toBe('⚠️ Linear did not confirm. Check the issue before retrying.');
+    expect(h.tg.message(TG.amina.id, cards[0]!.messageId).text).toBe('OPS-12: ⚠️ Linear did not confirm. Check the issue before retrying.');
     expect(h.tg.message(TG.amina.id, cards[0]!.messageId).buttons).toEqual([]);
     expect((await h.actionLog()).map((e) => e.outcome)).toEqual(['failed']);
   });

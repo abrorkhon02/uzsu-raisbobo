@@ -290,7 +290,7 @@ describe('sources', () => {
     expect(h.tg.message(TG.amina.id, answer.messageId!).buttons).toEqual([{ text: 'Board budget', url: 'https://www.notion.so/page-closed' }]);
   });
 
-  it('puts Three source buttons, one per row, on a long answer only on its last part', async () => {
+  it('puts three source buttons, one per row, on a long answer only on its last part', async () => {
     const pages = [
       knowledgePage({ id: 'p1', title: 'One', text: 'one', publicUrl: 'https://uzsu.notion.site/p1' }),
       knowledgePage({ id: 'p2', title: 'Two', text: 'two', publicUrl: 'https://uzsu.notion.site/p2' }),

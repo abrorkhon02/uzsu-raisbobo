@@ -18,7 +18,7 @@ const BUSY_DETAILS =
   '<blockquote expandable><b>Operations · Germany</b>\n<i>Overdue</i>\n• <a href="https://linear.app/uzsu/issue/DEOP-151">DEOP-151</a> Catering quote · Odil · 2 d late</blockquote>';
 const BUSY: BriefMessage = {
   summary: '<b>Morning, Tue 15 Dec.</b> Hello.\n\n<b>Linear</b> ⚠️ 1 overdue',
-  details: BUSY_DETAILS,
+  details: [BUSY_DETAILS],
   linearUrl: 'https://linear.app/uzsu',
 };
 const providerOf = (message: BriefMessage): BriefProvider => ({ build: () => Promise.resolve({ message, counts: COUNTS }) });
@@ -34,13 +34,13 @@ describe('the brief message', () => {
     const sent = h.tg.messagesTo(TG.amina.id);
     expect(sent).toHaveLength(1);
     const shown = h.tg.latestShown(TG.amina.id);
-    expect(shown.html).toBe(`${BUSY.summary}\n\n${BUSY.details}`);
+    expect(shown.html).toBe(`${BUSY.summary}\n\n${BUSY_DETAILS}`);
     expect(shown.buttons).toEqual([{ text: 'Open Linear', url: 'https://linear.app/uzsu' }]);
     expect(h.model.requests).toHaveLength(0);
   });
 
   it('has only the Open Linear button on a quiet day, and no keyboard without a workspace', async () => {
-    const quiet = { summary: '<b>Linear</b> · all quiet', details: null, linearUrl: 'https://linear.app/uzsu' };
+    const quiet = { summary: '<b>Linear</b> · all quiet', details: [], linearUrl: 'https://linear.app/uzsu' };
     const h = await createHarness({ brief: providerOf(quiet), briefTelegramId: TG.amina.id });
     await h.send(privateText(TG.amina, '/brief'));
     expect(buttons(h.tg.latestShown(TG.amina.id))).toEqual(['Open Linear']);
@@ -110,7 +110,7 @@ describe('the brief message', () => {
 
   it('leaves out the quote when the details are blank', async () => {
     const h = await createHarness();
-    await sendBrief({ api: h.app.bot.api, logger: h.logger }, TG.amina.id, { ...BUSY, details: '  \n ' });
+    await sendBrief({ api: h.app.bot.api, logger: h.logger }, TG.amina.id, { ...BUSY, details: ['  \n '] });
     expect(h.tg.messagesTo(TG.amina.id).map((message) => message.payload.text)).toEqual([BUSY.summary]);
   });
 });
@@ -124,7 +124,7 @@ describe('a long brief', () => {
       '</blockquote>',
     ].join('\n');
   const blocks = Array.from({ length: 30 }, (_, i) => teamBlock(i));
-  const long: BriefMessage = { summary: '<b>Linear</b> · all quiet', details: blocks.join('\n\n'), linearUrl: 'https://linear.app/uzsu' };
+  const long: BriefMessage = { summary: '<b>Linear</b> · all quiet', details: blocks, linearUrl: 'https://linear.app/uzsu' };
 
   it('packs whole team blocks per message, never cutting inside one, with the link button on the last', async () => {
     const h = await createHarness({ brief: providerOf(long), briefTelegramId: TG.amina.id });
@@ -151,7 +151,7 @@ describe('a long brief', () => {
   it('splits a single team block only when it alone is larger than the message limit', async () => {
     const huge = `<blockquote expandable><b>Huge</b>\n${Array.from({ length: 400 }, (_, i) => `• DEOP-${i} ${'t'.repeat(50)}`).join('\n')}</blockquote>`;
     const h = await createHarness();
-    await sendBrief({ api: h.app.bot.api, logger: h.logger }, TG.amina.id, { summary: '<b>Linear</b> · all quiet', details: huge, linearUrl: null });
+    await sendBrief({ api: h.app.bot.api, logger: h.logger }, TG.amina.id, { summary: '<b>Linear</b> · all quiet', details: [huge], linearUrl: null });
     const parts = h.tg.messagesTo(TG.amina.id);
     expect(parts.length).toBeGreaterThan(1);
     for (const part of parts) {
@@ -189,7 +189,7 @@ describe('a long brief', () => {
   it('is not sent again by the next tick when the first part went out as plain text and its next chunk failed', async () => {
     const h = await createHarness();
     const linked = Array.from({ length: 150 }, (_, i) => `<a href="https://linear.app/uzsu/issue/DEOP-${1000 + i}">DEOP-${1000 + i}</a> Catering quote`).join('\n');
-    const message: BriefMessage = { summary: linked, details: null, linearUrl: null };
+    const message: BriefMessage = { summary: linked, details: [], linearUrl: null };
     h.tg.failNext('sendMessage', 400, "Bad Request: can't parse entities: bad");
     let calls = 0;
     h.tg.onCall = (method) => {

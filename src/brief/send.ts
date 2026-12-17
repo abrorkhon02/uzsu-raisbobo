@@ -16,13 +16,12 @@ export interface BriefSendOptions {
 
 /**
  * Sends a brief to a private chat: the summary, then the folded detail blocks
- * (one per team, then Mail and GitHub), packed into messages of at most
- * Telegram's limit without ever cutting inside a team block, and the Linear
- * link buttons on the last message. Markup Telegram refuses goes out as plain text.
+ * (one per team), packed into messages of at most Telegram's limit without ever
+ * cutting inside a block, and the Linear link buttons on the last message.
+ * Markup Telegram refuses goes out as plain text.
  */
 export async function sendBrief(options: BriefSendOptions, chatId: number, message: BriefMessage): Promise<void> {
-  const details = message.details === null || message.details.trim() === '' ? null : message.details;
-  const blocks = details === null ? [] : details.split('\n\n').map((block) => block.trim()).filter((block) => block.length > 0);
+  const blocks = message.details.map((block) => block.trim()).filter((block) => block.length > 0);
   const parts = packBrief(message.summary, blocks);
   const url = message.linearUrl === null ? null : safeUrl(message.linearUrl);
   const links = (message.linearLinks ?? []).flatMap((entry) => {

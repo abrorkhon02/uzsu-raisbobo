@@ -141,7 +141,7 @@ describe('officer Linear changes', () => {
     await h.press(OFFICER, card, '✅ Do it');
 
     expect(linear.mutations).toEqual([]);
-    expect(h.tg.message(GROUP_ID, card.messageId).text).toBe(linearStatus.rejected.team);
+    expect(h.tg.message(GROUP_ID, card.messageId).text).toBe(`OPS-12: ${linearStatus.rejected.team}`);
     expect(await h.actionLog()).toEqual([{ telegramUserId: OFFICER.id, kind: 'set_due_date', linearIdentifier: 'OPS-12', outcome: 'failed' }]);
   });
 
@@ -190,7 +190,7 @@ describe('officer Linear changes', () => {
     await h.press(OFFICER, card, '✅ Do it');
 
     expect(linear.mutations).toEqual([]);
-    expect(h.tg.message(GROUP_ID, card.messageId).text).toBe(linearStatus.rejected.limit);
+    expect(h.tg.message(GROUP_ID, card.messageId).text).toBe(`OPS-12: ${linearStatus.rejected.limit}`);
   });
 
   it('lets an officer create an issue only in an own team', async () => {

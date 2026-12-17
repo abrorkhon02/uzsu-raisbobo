@@ -13,7 +13,7 @@ afterAll(async () => {
   if (usingPrisma()) await testPrisma().$disconnect();
 });
 
-const INTERRUPTED = '⚠️ Interrupted, nothing confirmed. Check Linear before asking again.';
+const INTERRUPTED = 'OPS-12: ⚠️ Interrupted, nothing confirmed. Check Linear before asking again.';
 
 /** Amina asks; the model proposes moving OPS-12. Returns the card, its action id and the card text above the footer. */
 async function proposeDueDate() {

@@ -36,7 +36,7 @@ export function formatBrief(data: BriefData, now: Date, pick: Pick): BriefMessag
   const sections = [head, rows.join('\n'), quietNames.length === 0 ? '' : `${quietNames.join(', ')}: ${briefText.quiet}`].filter((part) => part !== '');
   return {
     summary: sections.join('\n\n'),
-    details: detailsText(data),
+    details: teamDetails(data),
     linearUrl: data.linear?.url ?? null,
     ...(data.linear !== null && data.linear.countries.length > 1 ? { linearLinks: countryLinks(data.linear) } : {}),
   };
@@ -185,10 +185,9 @@ function teamBlock(team: TeamDetails): string {
 
 /**
  * The folded detail blocks: one per Linear team (most urgent first: overdue
- * count, due today, stuck, then name), then Mail and GitHub when they have
- * anything to show. Null when there is nothing to fold.
+ * count, due today, stuck, then name). Empty when there are no team blocks.
  */
-function detailsText(data: BriefData): string | null {
+function teamDetails(data: BriefData): string[] {
   const blocks: string[] = [];
   const section = data.linear;
   if (section !== null) {
@@ -217,11 +216,7 @@ function detailsText(data: BriefData): string | null {
     );
     for (const team of ordered) blocks.push(teamBlock(team));
   }
-  const mailLines = data.mail ? mailBlock(data.mail).lines : null;
-  if (mailLines !== null && mailLines.length > 0) blocks.push(expandableQuote(mailLines.join('\n')));
-  const github = githubBlock(data.github);
-  if (github !== null && github.lines !== null && github.lines.length > 0) blocks.push(expandableQuote(github.lines.join('\n')));
-  return blocks.length === 0 ? null : blocks.join('\n\n');
+  return blocks;
 }
 
 /** "Sun 8 Nov" in the Berlin calendar. */

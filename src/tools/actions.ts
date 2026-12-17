@@ -471,18 +471,61 @@ function linearDoneLines(payload: ActionPayload, today: string | undefined): str
   }
 }
 
-/** The one- or few-line past-tense result a resolved card shows in place of the card. */
-export function cardResultText(payload: ActionPayload, state: CardState, created?: CreatedIssue, today?: string, note?: CardNote): string {
-  if (state === 'cancelled') return cardStatus.cancelled;
-  if (state !== 'done') return statusLine(payload, state, created, note) ?? cardStatus[state] ?? '';
-  if (note === 'partial') return notionStatus.partial;
+/** What a resolved card's outcome is about: the issue, page, person, poll or reminder text. */
+function resultTarget(payload: ActionPayload): string {
   switch (payload.kind) {
     case 'set_due_date':
     case 'set_state':
     case 'assign':
     case 'update_issue':
     case 'add_comment':
-      return linearDoneLines(payload, today).join('\n');
+      return escapeHtml(shown(payload.identifier, 32));
+    case 'create_issue':
+      return escapeHtml(shown(payload.title, MAX_TITLE_ON_CARD));
+    case 'save_fact':
+      return escapeHtml(shown(payload.text, MAX_TITLE_ON_CARD));
+    case 'forget_message':
+      return escapeHtml(shown(`Message from ${payload.senderName}`));
+    case 'update_person':
+      return escapeHtml(shown(payload.personName));
+    case 'notion_create_page':
+      return escapeHtml(shown(payload.title, MAX_TITLE_ON_CARD));
+    case 'notion_append':
+    case 'notion_update_property':
+      return escapeHtml(shown(payload.targetTitle, MAX_TITLE_ON_CARD));
+    case 'create_poll':
+    case 'close_poll':
+      return escapeHtml(shown(payload.question, MAX_TITLE_ON_CARD));
+    case 'pin_message':
+    case 'unpin_message':
+      return payload.pollQuestion === null ? 'Message' : escapeHtml(shown(`Poll: ${payload.pollQuestion}`, MAX_TITLE_ON_CARD));
+    case 'chat_reminder':
+      return escapeHtml(shown(payload.text, MAX_TITLE_ON_CARD));
+  }
+}
+
+/** Ends a short result with a period unless it already ends with punctuation. */
+function sentence(text: string): string {
+  return /[.!?]$/.test(text) ? text : `${text}.`;
+}
+
+/** The one- or few-line past-tense result a resolved card shows in place of the card. */
+export function cardResultText(payload: ActionPayload, state: CardState, created?: CreatedIssue, today?: string, note?: CardNote): string {
+  if (state === 'cancelled') return cardStatus.cancelled;
+  if (state !== 'done') {
+    const status = statusLine(payload, state, note) ?? cardStatus[state] ?? '';
+    return status === '' ? '' : `${resultTarget(payload)}: ${status}`;
+  }
+  if (note === 'partial') return `${resultTarget(payload)}: ${notionStatus.partial}`;
+  switch (payload.kind) {
+    case 'set_due_date':
+    case 'set_state':
+    case 'assign':
+    case 'update_issue':
+    case 'add_comment': {
+      const lines = linearDoneLines(payload, today);
+      return lines.length === 0 ? sentence(`Updated ${escapeHtml(shown(payload.identifier, 32))}`) : lines.join('\n');
+    }
     case 'create_issue':
       return created === undefined ? 'Issue created.' : `Created ${escapeHtml(shown(created.identifier, 32))}.`;
     case 'save_fact':
@@ -492,12 +535,11 @@ export function cardResultText(payload: ActionPayload, state: CardState, created
     case 'update_person': {
       const name = escapeHtml(shown(payload.personName));
       if (payload.personId === null) return `Added ${name} to the register.`;
-      return payload.changes
-        .map((change) => {
-          const value = change.after === null ? 'cleared' : `set to ${escapeHtml(personValue(change.field, change.after))}`;
-          return `${name}: ${FIELD_LABELS[change.field]} ${value}.`;
-        })
-        .join('\n');
+      const lines = payload.changes.map((change) => {
+        const value = change.after === null ? 'cleared' : `set to ${escapeHtml(personValue(change.field, change.after))}`;
+        return `${name}: ${FIELD_LABELS[change.field]} ${value}.`;
+      });
+      return lines.length === 0 ? sentence(`Updated ${name}`) : lines.join('\n');
     }
     case 'notion_create_page':
       return `Created Notion page "${escapeHtml(singleLine(payload.title))}".`;
@@ -551,13 +593,13 @@ export function cardResultLink(payload: ActionPayload, state: CardState, created
 function cardSections(payload: ActionPayload, state: CardState, created: CreatedIssue | undefined, today: string | undefined, note?: CardNote): { header: string; body: string; status: string | null } {
   const parts = cardParts(payload, today);
   const issue = payload.kind === 'create_issue' && created ? issueLine({ identifier: created.identifier, title: payload.title, url: created.url }) : parts.issue;
-  const status = statusLine(payload, state, created, note);
+  const status = statusLine(payload, state, note);
   const body = [issue, ...(parts.detail === null ? [] : [parts.detail]), ...(parts.block === null ? [] : [parts.block])].join('\n');
   return { header: `<b>${escapeHtml(parts.header)}</b>`, body, status };
 }
 
 /** The status line under a card: each kind has its own wording. */
-function statusLine(payload: ActionPayload, state: CardState, created: CreatedIssue | undefined, note: CardNote | undefined): string | null {
+function statusLine(payload: ActionPayload, state: CardState, note: CardNote | undefined): string | null {
   switch (payload.kind) {
     case 'save_fact':
       return saveCardStatus(payload.visibility, state);
@@ -575,7 +617,7 @@ function statusLine(payload: ActionPayload, state: CardState, created: CreatedIs
     case 'notion_create_page':
     case 'notion_append':
     case 'notion_update_property':
-      return notionCardStatus(state, isNotionNote(note) ? note : undefined, created);
+      return notionCardStatus(state, isNotionNote(note) ? note : undefined);
     case 'create_issue':
       if (state === 'failed' && isLinearNote(note)) return linearStatus.rejected[note];
       return state === 'done' ? cardStatus.created : cardStatus[state];
@@ -645,7 +687,7 @@ function personCardStatus(state: CardState, note: PersonNote | undefined): strin
 }
 
 /** A Notion card names Notion in its outcome, and never points at Linear. */
-function notionCardStatus(state: CardState, note: NotionNote | undefined, _created: CreatedIssue | undefined): string | null {
+function notionCardStatus(state: CardState, note: NotionNote | undefined): string | null {
   if (state === 'done' && note === 'partial') return notionStatus.partial;
   if (state === 'failed' && note !== undefined && note !== 'partial') return notionStatus.rejected[note];
   if (state === 'done' || state === 'failed' || state === 'interrupted') return notionStatus[state];

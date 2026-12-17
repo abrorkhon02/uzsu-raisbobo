@@ -83,6 +83,11 @@ function alreadyClosed(error: unknown): boolean {
   return error instanceof GrammyError && error.error_code === 400 && /poll has already been closed/i.test(error.description);
 }
 
+/** Telegram's refusal of an edit that would leave the message as it already is. */
+function notModified(error: unknown): boolean {
+  return error instanceof GrammyError && error.error_code === 400 && /message is not modified/i.test(error.description);
+}
+
 /** A pending action can be confirmed for this long. */
 export const PENDING_TTL_MS = 10 * 60 * 1000;
 /** Resolved actions, and their payload, are deleted this long after they resolve. */
@@ -936,21 +941,32 @@ export class ActionService {
 
   private async editCard(row: PendingAction, payload: ActionPayload, state: CardState, created?: CreatedIssue, note?: CardNote): Promise<void> {
     if (row.cardMessageId === null) return;
-    try {
-      const today = berlinDate(this.options.clock());
-      if (state === 'pending') {
+    const today = berlinDate(this.options.clock());
+    if (state === 'pending') {
+      try {
         const card = this.shownCard(payload, state, today, created, note);
         const shown = await editHtmlMessage(this.options.api, this.options.logger, row.chatId, row.cardMessageId, card.html, card.plain);
         await this.options.memory?.recordEdit(row.chatId, row.cardMessageId, shown);
-        return;
+      } catch (error) {
+        logError(this.options.logger, error, 'card_edit_failed');
       }
-      const card = this.shownResult(payload, state, today, created, note);
-      const link = cardResultLink(payload, state, created);
-      const replyMarkup = link === null ? undefined : { reply_markup: new InlineKeyboard().url(link.label, link.url) };
+      return;
+    }
+    const card = this.shownResult(payload, state, today, created, note);
+    const link = cardResultLink(payload, state, created);
+    const replyMarkup = link === null ? undefined : { reply_markup: new InlineKeyboard().url(link.label, link.url) };
+    try {
       const shown = await editHtmlMessage(this.options.api, this.options.logger, row.chatId, row.cardMessageId, card.html, card.plain, replyMarkup);
       await this.options.memory?.recordEdit(row.chatId, row.cardMessageId, shown);
     } catch (error) {
+      if (notModified(error)) return;
       logError(this.options.logger, error, 'card_edit_failed');
+      try {
+        const sentId = await sendHtmlPart(this.options.api, this.options.logger, row.chatId, card.html, replyMarkup ?? {}, card.plain);
+        await this.options.memory?.recordEdit(row.chatId, sentId, card.plain);
+      } catch (sendError) {
+        logError(this.options.logger, sendError, 'card_result_send_failed');
+      }
     }
   }
 

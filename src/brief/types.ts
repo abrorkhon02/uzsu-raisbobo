@@ -103,10 +103,11 @@ export interface BriefCounts {
   healthDown: number;
 }
 
-/** The brief as Telegram HTML: the summary, the details when there is anything to list, and the button that opens Linear. */
+/** The brief as Telegram HTML: the summary, the folded detail blocks, and the button that opens Linear. */
 export interface BriefMessage {
   summary: string;
-  details: string | null;
+  /** One formatted block per Linear team; a block is never cut when packing the messages. */
+  details: readonly string[];
   linearUrl: string | null;
   /** One link per country (label and https URL); the keyboard uses it instead of linearUrl when it holds two or more. */
   linearLinks?: readonly BriefLink[];

@@ -12,7 +12,7 @@ import { MemoryStore } from '../helpers/memoryStore';
 const logger = createLogger('silent');
 
 const RESULT: BriefResult = {
-  message: { summary: 'brief', details: null, linearUrl: null },
+  message: { summary: 'brief', details: [], linearUrl: null },
   counts: { overdue: 0, dueToday: 0, stuck: 0, pulls: 0, failingCi: 0, healthDown: 0 },
 };
 

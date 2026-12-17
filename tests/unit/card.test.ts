@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { saveStatus } from '../../src/copy';
-import { cardText, type ActionPayload } from '../../src/tools/actions';
+import { cardResultLink, cardResultText, cardText, type ActionPayload } from '../../src/tools/actions';
 import { MAX_COMMENT_CHARS, MAX_NEW_DESCRIPTION_CHARS, MAX_TITLE_CHARS } from '../../src/tools/definitions';
 import { singleLine, TELEGRAM_MAX_TEXT, textBlock, visibleLength } from '../../src/text';
 
@@ -113,5 +113,41 @@ describe('save card status', () => {
     expect(shown).toContain('⚠️ Interrupted, save not confirmed. Check before saving again.');
     expect(saveStatus.interrupted).toBe('⚠️ Interrupted, save not confirmed. Check before saving again.');
     expect(shown).not.toContain('Linear');
+  });
+});
+
+describe('resolved card results', () => {
+  const base = { askerName: 'Amina', issueId: 'i', identifier: 'OPS-12', title: 'Book the hall', url: 'https://linear.app/x/issue/OPS-12' };
+
+  it('prefixes failed, expired and interrupted results with their target', () => {
+    const due: ActionPayload = { kind: 'set_due_date', ...base, dueDate: '2026-11-30' };
+    expect(cardResultText(due, 'failed')).toBe('OPS-12: ⚠️ Linear did not confirm. Check the issue before retrying.');
+    expect(cardResultText(due, 'expired')).toBe('OPS-12: ⏳ Expired');
+    expect(cardResultText(due, 'interrupted')).toBe('OPS-12: ⚠️ Interrupted, nothing confirmed. Check Linear before asking again.');
+    expect(cardResultText(due, 'done')).toBe('Due date of OPS-12 moved to 30 Nov.');
+  });
+
+  it('falls back to one line when an update carries no fields or changes', () => {
+    const emptyIssue: ActionPayload = { kind: 'update_issue', ...base };
+    expect(cardResultText(emptyIssue, 'done')).toBe('Updated OPS-12.');
+    const emptyPerson: ActionPayload = { kind: 'update_person', askerName: 'Amina', personId: 'person-1', personName: 'Amina K.', changes: [] };
+    expect(cardResultText(emptyPerson, 'done')).toBe('Updated Amina K.');
+  });
+
+  it('gives a partial Notion append its page name and Open page button', () => {
+    const append: ActionPayload = {
+      kind: 'notion_append',
+      askerName: 'Amina',
+      workspace: 'DE',
+      targetId: 'page-de',
+      targetTitle: 'Spring event',
+      targetUrl: 'https://www.notion.so/page-de',
+      text: 'Whole text',
+    };
+    const partial = { url: 'https://www.notion.so/page-de', identifier: 'page-de' };
+    expect(cardResultText(append, 'done', partial, undefined, 'partial')).toBe(
+      'Spring event: ⚠️ Partly written to Notion: a later part failed. Check the page before retrying.',
+    );
+    expect(cardResultLink(append, 'done', partial)).toEqual({ label: 'Open page', url: 'https://www.notion.so/page-de' });
   });
 });

@@ -113,7 +113,7 @@ describe('a write tool', () => {
 
     expect(h.linear.mutations).toEqual([]);
     expect(h.tg.toasts).toEqual([toast.expired]);
-    expect(h.tg.message(TG.amina.id, card.messageId).text).toBe('⏳ Expired');
+    expect(h.tg.message(TG.amina.id, card.messageId).text).toBe('OPS-12: ⏳ Expired');
     expect((await h.actionLog()).map((e) => e.outcome)).toEqual(['expired']);
   });
 
@@ -124,7 +124,7 @@ describe('a write tool', () => {
     expect(h.tg.message(TG.amina.id, card.messageId).buttons).toHaveLength(2);
     await h.advance(1 * MINUTE);
 
-    expect(h.tg.message(TG.amina.id, card.messageId)).toMatchObject({ text: '⏳ Expired', buttons: [] });
+    expect(h.tg.message(TG.amina.id, card.messageId)).toMatchObject({ text: 'OPS-12: ⏳ Expired', buttons: [] });
     await h.press(TG.amina, card, '✅ Do it');
     expect(h.linear.mutations).toEqual([]);
     expect(h.tg.toasts).toEqual([toast.expired]);
@@ -165,9 +165,33 @@ describe('a write tool', () => {
     await h.press(TG.amina, card, '✅ Do it');
 
     expect(h.linear.mutations).toEqual([DUE_UPDATE]);
-    expect(h.tg.message(TG.amina.id, card.messageId).text).toBe('⚠️ Linear did not confirm. Check the issue before retrying.');
+    expect(h.tg.message(TG.amina.id, card.messageId).text).toBe('OPS-12: ⚠️ Linear did not confirm. Check the issue before retrying.');
     expect(h.tg.message(TG.amina.id, card.messageId).buttons).toEqual([]);
     expect((await h.actionLog()).map((e) => e.outcome)).toEqual(['failed']);
+  });
+
+  it('sends the result as a new short message when the card can no longer be edited', async () => {
+    const card = await proposeDueDate();
+    h.tg.markGone(TG.amina.id, card.messageId);
+
+    await h.press(TG.amina, card, '✅ Do it');
+
+    expect(h.linear.mutations).toEqual([DUE_UPDATE, DUE_ATTRIBUTION]);
+    const shown = h.tg.latestShown(TG.amina.id);
+    expect(shown.text).toBe('Due date of OPS-12 moved to 30 Nov.');
+    expect(shown.buttons).toEqual([{ text: 'Open OPS-12', url: 'https://linear.app/example/issue/OPS-12' }]);
+    expect(h.logs.join('')).toContain('card_edit_failed');
+  });
+
+  it('sends no new message when the edit failed as not modified', async () => {
+    const card = await proposeDueDate();
+    const sent = h.tg.messagesTo(TG.amina.id).length;
+    h.tg.failNext('editMessageText', 400, 'Bad Request: message is not modified');
+
+    await h.press(TG.amina, card, '✅ Do it');
+
+    expect(h.linear.mutations).toEqual([DUE_UPDATE, DUE_ATTRIBUTION]);
+    expect(h.tg.messagesTo(TG.amina.id)).toHaveLength(sent);
   });
 
   it('keeps the action for 24 hours after it resolves, then deletes it', async () => {

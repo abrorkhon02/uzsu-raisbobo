@@ -444,7 +444,7 @@ describe('a Notion refusal on the press', () => {
     await h.press(TG.amina, card, DO_IT);
 
     expect(de.writes).toEqual([]);
-    expect(h.tg.message(card.chatId, card.messageId).text).toBe('⚠️ Notion did not confirm. Check the page before retrying.');
+    expect(h.tg.message(card.chatId, card.messageId).text).toBe('Spring event: ⚠️ Notion did not confirm. Check the page before retrying.');
     expect(h.tg.message(card.chatId, card.messageId).buttons).toEqual([]);
     expect(logLines(h, 'notion_write')).toMatchObject([{ kind: 'notion_append', pageId: 'page-de', outcome: 'failed' }]);
     expect(await h.actionLog()).toEqual([{ telegramUserId: TG.amina.id, kind: 'notion_append', linearIdentifier: null, outcome: 'failed' }]);
@@ -459,7 +459,7 @@ describe('a Notion refusal on the press', () => {
 
     await h.press(TG.amina, card, DO_IT);
 
-    expect(h.tg.message(card.chatId, card.messageId).text).toBe('⚠️ Notion did not confirm. Check the page before retrying.');
+    expect(h.tg.message(card.chatId, card.messageId).text).toBe('Lost: ⚠️ Notion did not confirm. Check the page before retrying.');
     expect(h.tg.message(card.chatId, card.messageId).buttons).toEqual([]);
   });
 });
@@ -638,7 +638,7 @@ describe('the target at the press', () => {
     await h.press(TG.amina, card, DO_IT);
 
     expect(de.writes).toEqual([]);
-    expect(h.tg.message(card.chatId, card.messageId).text).toBe('⚠️ Not written: the page is no longer in the knowledge index for that workspace. Nothing changed.');
+    expect(h.tg.message(card.chatId, card.messageId).text).toBe('Poster: ⚠️ Not written: the page is no longer in the knowledge index for that workspace. Nothing changed.');
   });
 
   it('writes nothing when the page left the knowledge index', async () => {
@@ -650,7 +650,7 @@ describe('the target at the press', () => {
     await h.press(TG.amina, card, DO_IT);
 
     expect(de.writes).toEqual([]);
-    expect(h.tg.message(card.chatId, card.messageId).text).toBe('⚠️ Not written: the page is no longer in the knowledge index for that workspace. Nothing changed.');
+    expect(h.tg.message(card.chatId, card.messageId).text).toBe('Spring event: ⚠️ Not written: the page is no longer in the knowledge index for that workspace. Nothing changed.');
     expect(await h.actionLog()).toEqual([{ telegramUserId: TG.amina.id, kind: 'notion_append', linearIdentifier: null, outcome: 'failed' }]);
     expect(logLines(h, 'notion_write')).toMatchObject([{ kind: 'notion_append', pageId: 'page-de', outcome: 'failed', reason: 'page' }]);
   });
@@ -665,7 +665,7 @@ describe('the target at the press', () => {
 
     expect(de.writes).toEqual([]);
     expect(uk.writes).toEqual([]);
-    expect(h.tg.message(card.chatId, card.messageId).text).toContain('⚠️ Not written: the page is no longer in the knowledge index');
+    expect(h.tg.message(card.chatId, card.messageId).text).toContain('Moved: ⚠️ Not written: the page is no longer in the knowledge index');
   });
 });
 
@@ -728,7 +728,7 @@ describe('a property that changed since the card', () => {
   }
   const expectRejected = ({ h, de, card }: { h: Harness; de: FakeNotion; card: ReturnType<typeof lastCard> }) => {
     expect(de.writes).toEqual([]);
-    expect(h.tg.message(card.chatId, card.messageId).text).toBe('⚠️ Not written: the field changed since this card was posted. Ask again.');
+    expect(h.tg.message(card.chatId, card.messageId).text).toBe('Poster: ⚠️ Not written: the field changed since this card was posted. Ask again.');
   };
 
   it('writes nothing when the current value differs from the one on the card', async () => {
@@ -768,7 +768,7 @@ describe('a write that landed in part', () => {
     await h.press(TG.amina, card, DO_IT);
 
     const shown = h.tg.message(card.chatId, card.messageId);
-    expect(shown.text).toBe('⚠️ Partly written to Notion: a later part failed. Check the page before retrying.');
+    expect(shown.text).toBe('Big page: ⚠️ Partly written to Notion: a later part failed. Check the page before retrying.');
     expect(shown.html).not.toContain('Open the page');
     expect(shown.buttons).toEqual([{ text: 'Open page', url: 'https://www.notion.so/created-page' }]);
     expect(logLines(h, 'notion_write')).toMatchObject([{ kind: 'notion_create_page', pageId: 'created-page', outcome: 'partial' }]);
@@ -788,7 +788,7 @@ describe('a write that landed in part', () => {
 
     expect(h.tg.message(card.chatId, card.messageId).html).not.toContain('Open the page');
     expect(h.tg.message(card.chatId, card.messageId).buttons).toEqual([{ text: 'Open page', url: 'https://www.notion.so/page-de' }]);
-    expect(h.tg.message(card.chatId, card.messageId).text).toContain('⚠️ Partly written to Notion');
+    expect(h.tg.message(card.chatId, card.messageId).text).toContain('Spring event: ⚠️ Partly written to Notion');
     expect(logLines(h, 'notion_write')).toMatchObject([{ kind: 'notion_append', pageId: 'page-de', outcome: 'partial' }]);
     expect(index.page('page-de', 'all')!.text).toBe('Half of the text');
   });
