@@ -4,6 +4,7 @@ import type { MailWatchState } from '../mail/types';
 import { PrismaReminderStore } from '../reminders/prismaReminderStore';
 import { fieldsAllowed, normalizeEmail, normalizeUsername } from '../register/fields';
 import { isUniqueViolation } from './uniqueViolation';
+import { REMINDER_CLAIM_LEASE_MS } from './types';
 import type {
   ActionLogEntry,
   ApplicationCursor,
@@ -13,6 +14,7 @@ import type {
   ApplicationScanResult,
   ActionFactOutcome,
   ActionFactSave,
+  ChatReminder,
   ChatMessageQuery,
   ChatContextQuery,
   ChatContextRow,
@@ -28,6 +30,11 @@ import type {
   NewPendingAction,
   NewRegisterPerson,
   NewPoll,
+  NewChatReminder,
+  ReminderFilter,
+  ReminderRepeat,
+  ReminderStatus,
+  ReminderTier,
   NewSavedFact,
   PendingAction,
   PendingKind,
@@ -961,6 +968,119 @@ export class PrismaStore extends PrismaReminderStore implements Store {
   purgePolls(before: Date): Promise<number> {
     return this.prisma.$executeRaw`DELETE FROM "polls" WHERE "created_at" < ${before}`;
   }
+
+  async createChatReminder(reminder: NewChatReminder): Promise<ChatReminder> {
+    const id = randomUUID();
+    const rows = await this.prisma.$queryRaw<ReminderRow[]>`
+      INSERT INTO "chat_reminders" ("id", "chat_id", "thread_id", "created_by", "created_by_tier", "text", "due_at", "repeat", "status", "created_at")
+      VALUES (${id}::uuid, ${BigInt(reminder.chatId)}, ${reminder.threadId}, ${BigInt(reminder.createdBy)}, ${reminder.createdByTier}, ${reminder.text},
+        ${reminder.dueAt}, ${reminder.repeat}, 'active', ${reminder.createdAt})
+      RETURNING ${REMINDER_COLUMNS}`;
+    return toReminder(rows[0]!);
+  }
+
+  async listActiveChatReminders(filter: ReminderFilter): Promise<ChatReminder[]> {
+    const chat = filter.chatId === undefined ? Prisma.empty : Prisma.sql`AND "chat_id" = ${BigInt(filter.chatId)}`;
+    const by = filter.createdBy === undefined ? Prisma.empty : Prisma.sql`AND "created_by" = ${BigInt(filter.createdBy)}`;
+    const rows = await this.prisma.$queryRaw<ReminderRow[]>`
+      SELECT ${REMINDER_COLUMNS} FROM "chat_reminders" WHERE "status" = 'active' ${chat} ${by} ORDER BY "due_at", "id"`;
+    return rows.map(toReminder);
+  }
+
+  async cancelChatReminder(id: string, by: number | null): Promise<boolean> {
+    const only = by === null ? Prisma.empty : Prisma.sql`AND "created_by" = ${BigInt(by)}`;
+    const count = await this.prisma.$executeRaw`
+      UPDATE "chat_reminders" SET "status" = 'canceled', "claimed_at" = NULL WHERE "id" = ${id}::uuid AND "status" = 'active' ${only}`;
+    return count > 0;
+  }
+
+  async claimDueChatReminders(now: Date, limit: number): Promise<ChatReminder[]> {
+    if (limit <= 0) return [];
+    const stale = new Date(now.getTime() - REMINDER_CLAIM_LEASE_MS);
+    const rows = await this.prisma.$queryRaw<ReminderRow[]>`
+      UPDATE "chat_reminders" SET "claimed_at" = ${now}, "attempts" = "attempts" + 1
+      WHERE "id" IN (
+        SELECT "id" FROM "chat_reminders"
+        WHERE "status" = 'active' AND "due_at" <= ${now} AND ("claimed_at" IS NULL OR "claimed_at" < ${stale})
+        ORDER BY "due_at", "id" LIMIT ${limit} FOR UPDATE SKIP LOCKED)
+      RETURNING ${REMINDER_COLUMNS}`;
+    return rows.map(toReminder).sort((a, b) => a.dueAt.getTime() - b.dueAt.getTime() || a.id.localeCompare(b.id));
+  }
+
+  async releaseChatReminder(id: string, claimedAt: Date): Promise<void> {
+    await this.prisma.$executeRaw`
+      UPDATE "chat_reminders" SET "claimed_at" = NULL WHERE "id" = ${id}::uuid AND "status" = 'active' AND "claimed_at" = ${claimedAt}`;
+  }
+
+  async markChatReminderSent(id: string, claimedAt: Date, now: Date, nextDueAt: Date | null): Promise<void> {
+    if (nextDueAt === null) {
+      await this.prisma.$executeRaw`
+        UPDATE "chat_reminders" SET "status" = 'sent', "sent_at" = ${now}, "claimed_at" = NULL
+        WHERE "id" = ${id}::uuid AND "status" = 'active' AND "claimed_at" = ${claimedAt}`;
+      return;
+    }
+    await this.prisma.$executeRaw`
+      UPDATE "chat_reminders" SET "sent_at" = ${now}, "due_at" = ${nextDueAt}, "attempts" = 0, "claimed_at" = NULL
+      WHERE "id" = ${id}::uuid AND "status" = 'active' AND "claimed_at" = ${claimedAt}`;
+  }
+
+  async rescheduleChatReminder(id: string, claimedAt: Date, nextDueAt: Date): Promise<void> {
+    await this.prisma.$executeRaw`
+      UPDATE "chat_reminders" SET "due_at" = ${nextDueAt}, "attempts" = 0, "claimed_at" = NULL
+      WHERE "id" = ${id}::uuid AND "status" = 'active' AND "claimed_at" = ${claimedAt}`;
+  }
+
+  async markChatReminderMissed(id: string, claimedAt: Date): Promise<void> {
+    await this.prisma.$executeRaw`
+      UPDATE "chat_reminders" SET "status" = 'missed', "claimed_at" = NULL
+      WHERE "id" = ${id}::uuid AND "status" = 'active' AND "claimed_at" = ${claimedAt}`;
+  }
+
+  async countActiveChatReminders(scope: { chatId: number } | { createdBy: number }): Promise<number> {
+    const where = 'chatId' in scope ? Prisma.sql`"chat_id" = ${BigInt(scope.chatId)}` : Prisma.sql`"created_by" = ${BigInt(scope.createdBy)}`;
+    const rows = await this.prisma.$queryRaw<{ n: bigint }[]>`SELECT count(*) AS "n" FROM "chat_reminders" WHERE "status" = 'active' AND ${where}`;
+    return Number(rows[0]?.n ?? 0);
+  }
+
+  purgeChatReminders(before: Date): Promise<number> {
+    return this.prisma.$executeRaw`DELETE FROM "chat_reminders" WHERE "status" <> 'active' AND "created_at" < ${before}`;
+  }
+}
+
+interface ReminderRow {
+  id: string;
+  chat_id: bigint;
+  thread_id: number | null;
+  created_by: bigint;
+  created_by_tier: string;
+  text: string;
+  due_at: Date;
+  repeat: string;
+  status: string;
+  attempts: number;
+  claimed_at: Date | null;
+  sent_at: Date | null;
+  created_at: Date;
+}
+
+const REMINDER_COLUMNS = Prisma.sql`"id"::text AS "id", "chat_id", "thread_id", "created_by", "created_by_tier", "text", "due_at", "repeat", "status", "attempts", "claimed_at", "sent_at", "created_at"`;
+
+function toReminder(row: ReminderRow): ChatReminder {
+  return {
+    id: row.id,
+    chatId: Number(row.chat_id),
+    threadId: row.thread_id,
+    createdBy: Number(row.created_by),
+    createdByTier: row.created_by_tier as ReminderTier,
+    text: row.text,
+    dueAt: row.due_at,
+    repeat: row.repeat as ReminderRepeat,
+    status: row.status as ReminderStatus,
+    attempts: row.attempts,
+    claimedAt: row.claimed_at,
+    sentAt: row.sent_at,
+    createdAt: row.created_at,
+  };
 }
 
 interface PollRow {

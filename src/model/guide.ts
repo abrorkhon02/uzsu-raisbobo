@@ -8,7 +8,7 @@ import { memberToolList, toolList, type ToolName } from '../tools/definitions';
 // the guide test, and a tool that is not offered never appears.
 
 /** The sections the guide is grouped into, in display order. */
-export type GuideGroup = 'uzsu' | 'people' | 'linear' | 'changes' | 'knowledge' | 'memory' | 'polls' | 'mail';
+export type GuideGroup = 'uzsu' | 'people' | 'linear' | 'changes' | 'knowledge' | 'memory' | 'polls' | 'reminders' | 'mail';
 
 /** One ability: its section, what it does for the person, and a request they could send. */
 export interface GuideLine {
@@ -17,7 +17,7 @@ export interface GuideLine {
   example: string;
 }
 
-const GROUP_ORDER: readonly GuideGroup[] = ['uzsu', 'people', 'linear', 'changes', 'knowledge', 'memory', 'polls', 'mail'];
+const GROUP_ORDER: readonly GuideGroup[] = ['uzsu', 'people', 'linear', 'changes', 'knowledge', 'memory', 'polls', 'reminders', 'mail'];
 
 const GROUP_TITLES: Record<'exec' | 'member', Record<GuideGroup, string>> = {
   exec: {
@@ -28,6 +28,7 @@ const GROUP_TITLES: Record<'exec' | 'member', Record<GuideGroup, string>> = {
     knowledge: '📚 Knowledge',
     memory: '💬 Chat memory',
     polls: '🗳 Polls and pins',
+    reminders: '⏰ Reminders, in this chat on a card you confirm, or private',
     mail: '✉️ Mail, private chat only',
   },
   member: {
@@ -38,6 +39,7 @@ const GROUP_TITLES: Record<'exec' | 'member', Record<GuideGroup, string>> = {
     knowledge: '📚 Knowledge',
     memory: '💬 Chat memory',
     polls: '🗳 Polls',
+    reminders: '⏰ Private reminders',
     mail: '✉️ Mail',
   },
 };
@@ -69,6 +71,9 @@ export const GUIDE_LINES: Record<ToolName, GuideLine> = {
   poll_results: { group: 'polls', ability: 'Show the results of a poll I posted, with who voted what in a named poll', example: 'How did the venue poll go?' },
   pin_message: { group: 'polls', ability: 'Pin a message or my latest poll without a notification, on a card you confirm', example: 'Pin this.' },
   unpin_message: { group: 'polls', ability: 'Unpin a message or my latest poll, on a card you confirm', example: 'Unpin that poll.' },
+  set_reminder: { group: 'reminders', ability: 'Remind you by private message, or leadership in this chat on a card they confirm', example: 'Remind me on Friday at 18:00 to send the poster.' },
+  list_reminders: { group: 'reminders', ability: 'List the active reminders you may see', example: 'Which reminders do I have?' },
+  cancel_reminder: { group: 'reminders', ability: 'Cancel a reminder by its id or words', example: 'Cancel the poster reminder.' },
   find_people: { group: 'people', ability: 'Look up people by name, team, role or country', example: 'Who is in the InfoCom team?' },
   update_person: { group: 'people', ability: 'Add a person or change an entry, on a card you confirm', example: 'Add Malika to InfoCom as Head of InfoCom.' },
 };
@@ -89,14 +94,27 @@ export function offeredToolNames(tier: 'exec' | 'member', config: GuideConfig): 
 /** search_knowledge without Notion: it searches only the facts saved from chats. */
 const SAVED_FACTS_LINE: GuideLine = { group: 'knowledge', ability: 'Search the facts saved from chats', example: 'What did we save about the spring event?' };
 
+/** The member guide names the three reminder tools in one line, to stay inside the member details cap. */
+const MEMBER_REMINDER_LINE: GuideLine = { group: 'reminders', ability: 'Set, list or cancel your private reminders', example: 'Remind me on Friday at 18:00 to send the poster.' };
+const MEMBER_REMINDER_TOOLS: readonly string[] = ['set_reminder', 'list_reminders', 'cancel_reminder'];
+
 /** The guide lines of a tier, one per offered tool; a tool with no line throws. */
 export function guideLines(tier: 'exec' | 'member', config: GuideConfig): GuideLine[] {
-  return offeredToolNames(tier, config).map((name) => {
-    if (name === 'search_knowledge' && !config.notion) return SAVED_FACTS_LINE;
+  const lines: GuideLine[] = [];
+  for (const name of offeredToolNames(tier, config)) {
+    if (name === 'search_knowledge' && !config.notion) {
+      lines.push(SAVED_FACTS_LINE);
+      continue;
+    }
+    if (tier === 'member' && MEMBER_REMINDER_TOOLS.includes(name)) {
+      if (name === 'set_reminder') lines.push(MEMBER_REMINDER_LINE);
+      continue;
+    }
     const entry = (GUIDE_LINES as Record<string, GuideLine | undefined>)[name];
     if (entry === undefined) throw new Error(`The RaisBobo guide has no line for the tool ${name}`);
-    return entry;
-  });
+    lines.push(entry);
+  }
+  return lines;
 }
 
 const EXEC_BASE: GuideLine = { group: 'uzsu', ability: 'How UzSU works, from the fact sheet', example: 'How does UzSU work?' };
@@ -120,14 +138,14 @@ const render = (tier: 'exec' | 'member', abilities: readonly GuideLine[]): strin
     .map((section) => `**${section.title}**\n${section.lines.map((line) => `- ${line.ability}: _"${line.example}"_`).join('\n')}`)
     .join('\n\n');
 
-const HOW_EXEC = `- Changes are never made by me alone: a request to change Linear or Notion, post a poll or pin a message posts a card, and the change happens only when you press "Do it" on it. Replying "yes" in text does not count.
+const HOW_EXEC = `- Changes are never made by me alone: a request to change Linear or Notion, post a poll, pin a message or set a reminder in this chat posts a card, and the change happens only when you press "Do it" on it. Replying "yes" in text does not count.
 - The pages I read for an answer are shown under it as sources.
 - The chats I am in are kept for ${MEMORY_DAYS} days, then deleted.
 - Limits: I cannot send email, post to other chats or reach any address, and I answer only in the chat I was asked in.`;
 
 const HOW_MEMBER = `- The pages I read are shown under the answer as sources.
 - The chats I am in are kept for ${MEMORY_DAYS} days, then deleted.
-- Limits: no access to Linear, mail or the brief, the only change I can make is to forget a message of yours, and I answer only in the chat I was asked in.`;
+- Limits: no access to Linear, mail or the brief, the only changes I can make are to forget a message of yours and set your own private reminders, and I answer only in the chat I was asked in.`;
 
 /** The guide text for the system prompt of a tier. */
 export function guideText(tier: 'exec' | 'member', config: GuideConfig): string {

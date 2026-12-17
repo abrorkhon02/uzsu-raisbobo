@@ -163,6 +163,18 @@ export const pollStatus = {
   },
 } as const;
 
+/** The status line of a reminder card that has ended. */
+export const reminderStatus = {
+  done: '✅ Reminder set',
+  failed: '⚠️ Not confirmed. Ask again.',
+  interrupted: '⚠️ Interrupted, nothing confirmed. Ask for the list of reminders before asking again.',
+  rejected: {
+    past: '⚠️ Not set: that time has already passed. Ask again with a later time.',
+    full: '⚠️ Not set: this chat already has too many active reminders. Cancel one first.',
+    excluded: '⚠️ Not set: this chat is excluded from memory, and a reminder keeps its text.',
+  },
+} as const;
+
 /** The status line of a forget card that has ended with a delete, or could not confirm one. */
 export const forgetStatus = {
   done: '✅ Forgotten',

@@ -584,6 +584,19 @@ the confirmation card is posted. A team, user or id error from the composite
 client comes back as a specific `is_error` result rather than a generic
 failure.
 
+## Chat reminders
+
+Both tiers get three tools, `set_reminder`, `list_reminders` and `cancel_reminder`.
+
+- `set_reminder` takes `text` (up to 500 characters), `due` (ISO 8601 with a UTC offset, in the future and at most 365 days ahead), `repeat` (`none`, `daily` or `weekly`, at the same Berlin time) and `target`.
+- `target` `me` stores a private reminder at once, with no card; Rais sends it by private message, so the person must have started him in private. It is stored with the asker's Telegram id as the chat. Caps: 10 active per exec, 3 per member.
+- `target` `here` is for execs in a group or topic. It posts a card ("Set a reminder"); nothing is stored until the asker presses "Do it", and the press stores one reminder with the topic. The press ends the card without a reminder when the time has passed meanwhile or the chat holds 20 active reminders. A member asking for `here` in a chat is refused. In a private chat `here` means `me`.
+- A chat excluded from memory (`memory.exclude`) refuses every reminder, because a reminder keeps its text.
+- `list_reminders` shows an exec the active reminders of this chat and their own private ones, and a member only their own private ones, each with a short id, text, Berlin time, repeat and place.
+- `cancel_reminder` takes the short id (at least 4 characters) or words of the text. A member cancels only their own; an exec also cancels any reminder of the group they ask in, and never another person's private one. Several matches cancel nothing and ask which.
+- The per-turn context line carries the Berlin time of day and UTC offset (`Today is 2026-11-08, 13:00, UTC+01:00 (Europe/Berlin).`), so the model can resolve "in 2 hours" and "at 18:00". It sits in the user message, never in a cached system block.
+- Delivery: a one-minute tick sends due reminders (see DEPLOY.md, "Chat reminders tick").
+
 ## Prompt injection
 
 - Linear titles, descriptions and comments and member messages are data. The

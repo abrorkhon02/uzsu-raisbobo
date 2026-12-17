@@ -95,6 +95,16 @@ export function berlinDateTime(instant: Date): string {
   return `${p.year}-${two(p.month)}-${two(p.day)} ${two(p.hour)}:${two(p.minute)}`;
 }
 
+/** Berlin time of day and UTC offset of an instant, as "HH:MM, UTC+01:00". */
+export function berlinClockLabel(instant: Date): string {
+  const p = berlinParts(instant);
+  const two = (n: number): string => String(n).padStart(2, '0');
+  const offsetMinutes = Math.round(berlinOffsetMs(instant) / 60000);
+  const sign = offsetMinutes < 0 ? '-' : '+';
+  const abs = Math.abs(offsetMinutes);
+  return `${two(p.hour)}:${two(p.minute)}, UTC${sign}${two(Math.floor(abs / 60))}:${two(abs % 60)}`;
+}
+
 const ISO_DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
 
 /** True for a well-formed, real calendar date. */
@@ -110,4 +120,19 @@ export function isIsoDate(value: string): boolean {
 export function addDays(date: IsoDate, days: number): IsoDate {
   const [y, m, d] = date.split('-').map(Number) as [number, number, number];
   return new Date(Date.UTC(y, m - 1, d + days)).toISOString().slice(0, 10);
+}
+
+/**
+ * The instant `days` Berlin calendar days after `instant`, at the same Berlin wall-clock time. A wall time the
+ * clocks skip (spring forward) lands an hour later; one they repeat (fall back) takes its first occurrence.
+ * Chaining from the result keeps the shifted time (a 02:30 repeat that crossed the gap stays 03:30 afterwards);
+ * callers that need the original wall time count from the first due time instead.
+ */
+export function addBerlinDays(instant: Date, days: number): Date {
+  const p = berlinParts(instant);
+  const wall = Date.UTC(p.year, p.month - 1, p.day + days, p.hour, p.minute, p.second) + (instant.getTime() % 1000);
+  const early = berlinOffsetMs(new Date(wall - 2 * 3600 * 1000));
+  const late = berlinOffsetMs(new Date(wall - early));
+  // early < late: the wall time falls in the skipped hour, so the earlier offset places it an hour later.
+  return new Date(wall - (early < late ? early : late));
 }

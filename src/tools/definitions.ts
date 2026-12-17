@@ -46,6 +46,31 @@ export const MAX_POLL_OPTION_CHARS = 100;
 export const MIN_POLL_OPTIONS = 2;
 export const MAX_POLL_OPTIONS = 10;
 
+export const MAX_REMINDER_TEXT_CHARS = 500;
+/** A reminder is set at most this many days ahead. */
+export const MAX_REMINDER_DAYS = 365;
+/** Active reminders at most: per chat, per person (private ones), and per member. */
+export const MAX_CHAT_REMINDERS = 20;
+export const MAX_PERSONAL_REMINDERS = 10;
+export const MAX_MEMBER_REMINDERS = 3;
+export const REMINDER_REPEATS = ['none', 'daily', 'weekly'] as const;
+export const REMINDER_TARGETS = ['here', 'me'] as const;
+
+/** ISO 8601 date and time with a UTC offset: 2026-12-18T18:00:00+01:00 or ...Z. */
+const REMINDER_DUE = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/;
+
+/** The instant of an ISO 8601 date-time with an offset; null when it is malformed or not a real date and time. */
+export function parseReminderDue(value: string): Date | null {
+  const match = REMINDER_DUE.exec(value);
+  if (!match) return null;
+  const [year, month, day, hour, minute, second] = [match[1], match[2], match[3], match[4], match[5], match[6] ?? '0'].map(Number) as [number, number, number, number, number, number];
+  const calendar = new Date(Date.UTC(year, month - 1, day));
+  if (calendar.getUTCFullYear() !== year || calendar.getUTCMonth() !== month - 1 || calendar.getUTCDate() !== day) return null;
+  if (hour > 23 || minute > 59 || second > 59) return null;
+  const instant = new Date(value);
+  return Number.isNaN(instant.getTime()) ? null : instant;
+}
+
 export const STATE_CHOICES = ['todo', 'in_progress', 'in_review', 'done', 'canceled'] as const;
 export const PRIORITY_CHOICES = ['urgent', 'high', 'medium', 'low', 'none'] as const satisfies readonly PriorityChoice[];
 export type StateChoice = (typeof STATE_CHOICES)[number];
@@ -241,6 +266,17 @@ export const inputSchemas = {
   poll_results: z.object({ poll: z.string({ error: 'poll must be a string' }).trim().max(MAX_POLL_QUESTION_CHARS).optional() }),
   pin_message: z.object({}),
   unpin_message: z.object({}),
+  set_reminder: z.object({
+    text: lineText('text', MAX_REMINDER_TEXT_CHARS),
+    due: z
+      .string({ error: 'due must be a string' })
+      .trim()
+      .refine((value) => parseReminderDue(value) !== null, 'due must be an ISO 8601 date and time with a UTC offset, such as 2026-12-18T18:00:00+01:00'),
+    repeat: z.enum(REMINDER_REPEATS, { error: `repeat must be one of ${REMINDER_REPEATS.join(', ')}` }).optional(),
+    target: z.enum(REMINDER_TARGETS, { error: `target must be one of ${REMINDER_TARGETS.join(', ')}` }),
+  }),
+  list_reminders: z.object({}),
+  cancel_reminder: z.object({ reminder: z.string({ error: 'reminder must be a string' }).trim().min(1, 'reminder must not be empty').max(MAX_REMINDER_TEXT_CHARS) }),
   set_due_date: z.object({ identifier, due_date: isoDate.nullable() }),
   set_state: z.object({
     identifier,
@@ -281,6 +317,9 @@ export const WRITE_TOOLS: ReadonlySet<ToolName> = new Set(['set_due_date', 'set_
 /** The poll and pin write tools, exec tier only: each posts a card and acts in the chat on the press. */
 export const POLL_WRITE_TOOLS: ReadonlySet<ToolName> = new Set(['create_poll', 'close_poll', 'pin_message', 'unpin_message']);
 
+/** The reminder tools, both tiers. */
+export const REMINDER_TOOL_NAMES: ReadonlySet<string> = new Set<ToolName>(['set_reminder', 'list_reminders', 'cancel_reminder']);
+
 /** The Notion write tools, exec tier only: each posts a card and writes on the press. */
 export const NOTION_WRITE_TOOLS: ReadonlySet<ToolName> = new Set(['notion_create_page', 'notion_append', 'notion_update_property']);
 
@@ -296,7 +335,16 @@ export const MEMORY_TOOL_NAMES: ReadonlySet<string> = new Set<ToolName>(['search
  * recall of chat messages, questions about this chat's history, and
  * forgetting their own messages. Never save.
  */
-export const MEMBER_TOOLS: ReadonlySet<string> = new Set<ToolName>(['search_knowledge', 'get_knowledge_page', 'search_chat_memory', 'ask_chat_history', 'forget_message']);
+export const MEMBER_TOOLS: ReadonlySet<string> = new Set<ToolName>([
+  'search_knowledge',
+  'get_knowledge_page',
+  'search_chat_memory',
+  'ask_chat_history',
+  'forget_message',
+  'set_reminder',
+  'list_reminders',
+  'cancel_reminder',
+]);
 
 /**
  * The tools offered to a member: the knowledge tools when Notion is
@@ -305,7 +353,7 @@ export const MEMBER_TOOLS: ReadonlySet<string> = new Set<ToolName>(['search_know
  */
 export function memberToolList(knowledge: boolean): Anthropic.Tool[] {
   const memory = MEMORY_TOOLS.filter((tool) => MEMBER_TOOLS.has(tool.name));
-  return [...knowledgeTools(knowledge).filter((tool) => MEMBER_TOOLS.has(tool.name)), ...memory];
+  return [...knowledgeTools(knowledge).filter((tool) => MEMBER_TOOLS.has(tool.name)), ...memory, ...REMINDER_TOOLS];
 }
 
 const identifierProperty = {
@@ -669,6 +717,38 @@ export const POLL_TOOLS: Anthropic.Tool[] = [
   },
 ];
 
+/** Reminders, both tiers. A reminder in the chat needs an exec and a card; a private one (target me) needs neither. */
+export const REMINDER_TOOLS: Anthropic.Tool[] = [
+  {
+    name: 'set_reminder',
+    description: `Set a reminder: Rais posts the text at the due time, and again on each repeat. target "me" sends it to the asker in a private message from Rais, with no card; the person must have started Rais in private, and in a group say that it will come by private message. target "here" posts it in this chat and topic, behind a confirmation card (nothing is set until the person who asked presses "Do it"), and is for leadership only. Convert the time the person gives to ISO 8601 with the Berlin UTC offset (+01:00 in winter, +02:00 in summer) from today's date in the context line; a time without a day means the next one. Not in the past and at most ${MAX_REMINDER_DAYS} days ahead. Text at most ${MAX_REMINDER_TEXT_CHARS} characters, written as it should read when it arrives. At most ${MAX_CHAT_REMINDERS} active per chat, ${MAX_PERSONAL_REMINDERS} private per person, ${MAX_MEMBER_REMINDERS} per member.`,
+    input_schema: {
+      type: 'object',
+      properties: {
+        text: { type: 'string', maxLength: MAX_REMINDER_TEXT_CHARS },
+        due: { type: 'string', description: 'ISO 8601 date and time with a UTC offset, for example 2026-12-18T18:00:00+01:00.' },
+        repeat: { type: 'string', enum: [...REMINDER_REPEATS], description: 'none (default), daily or weekly, at the same Berlin time.' },
+        target: { type: 'string', enum: [...REMINDER_TARGETS], description: 'me: a private message to the asker. here: this chat, leadership only.' },
+      },
+      required: ['text', 'due', 'target'],
+    },
+  },
+  {
+    name: 'list_reminders',
+    description: 'The active reminders the person may see: their own, and for leadership also those set in this chat. Each has a short id, text, Berlin time and repeat.',
+    input_schema: { type: 'object', properties: {} },
+  },
+  {
+    name: 'cancel_reminder',
+    description: 'Cancel an active reminder from list_reminders, by its short id or part of its text. A member cancels only their own; leadership also any reminder of this chat. Nothing is deleted from the chat.',
+    input_schema: {
+      type: 'object',
+      properties: { reminder: { type: 'string', maxLength: MAX_REMINDER_TEXT_CHARS, description: 'The short id, or part of the text.' } },
+      required: ['reminder'],
+    },
+  },
+];
+
 /** Most results one mail search returns. */
 export const MAX_MAIL_RESULTS = 10;
 /** Longest piece of mail text one get_mail result carries. */
@@ -733,6 +813,6 @@ function knowledgeTools(notion: boolean): Anthropic.Tool[] {
  * same order, so the tool block stays cacheable.
  */
 export function toolList(knowledge: boolean, mail: readonly string[] = []): Anthropic.Tool[] {
-  const base = [...TOOLS, ...knowledgeTools(knowledge), ...MEMORY_TOOLS, ...PEOPLE_TOOLS, ...(knowledge ? NOTION_EDIT_TOOLS : []), ...POLL_TOOLS];
+  const base = [...TOOLS, ...knowledgeTools(knowledge), ...MEMORY_TOOLS, ...PEOPLE_TOOLS, ...(knowledge ? NOTION_EDIT_TOOLS : []), ...POLL_TOOLS, ...REMINDER_TOOLS];
   return mail.length === 0 ? base : [...base, ...mailTools(mail)];
 }
