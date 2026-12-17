@@ -313,6 +313,39 @@ export interface PollAnswer {
   answeredAt: Date;
 }
 
+export type ReminderRepeat = 'none' | 'daily' | 'weekly';
+export type ReminderTier = 'exec' | 'member';
+export type ReminderStatus = 'active' | 'sent' | 'canceled' | 'missed';
+
+/** How long a claim on a due reminder holds before another tick may take the row again (a crashed tick). */
+export const REMINDER_CLAIM_LEASE_MS = 10 * 60 * 1000;
+
+/** A reminder set in a chat: Rais posts `text` there when `dueAt` comes, and again on each repeat. */
+export interface ChatReminder {
+  id: string;
+  chatId: number;
+  threadId: number | null;
+  createdBy: number;
+  createdByTier: ReminderTier;
+  text: string;
+  dueAt: Date;
+  repeat: ReminderRepeat;
+  status: ReminderStatus;
+  /** Claims taken for the current due time; reset when the reminder is sent or rescheduled. */
+  attempts: number;
+  claimedAt: Date | null;
+  sentAt: Date | null;
+  createdAt: Date;
+}
+
+export type NewChatReminder = Pick<ChatReminder, 'chatId' | 'threadId' | 'createdBy' | 'createdByTier' | 'text' | 'dueAt' | 'repeat' | 'createdAt'>;
+
+/** Filters of the active reminders; both given means both must match. */
+export interface ReminderFilter {
+  chatId?: number;
+  createdBy?: number;
+}
+
 /**
  * Persistence of the bot. Every state change of a pending action is a
  * conditional update, so a double press or a second process runs an action
@@ -603,4 +636,24 @@ export interface Store extends ReminderStore {
   registerNamesByTelegramId(telegramIds: readonly number[]): Promise<Map<number, string>>;
   /** Deletes polls created before the date, and their votes with them; returns the count of polls. */
   purgePolls(before: Date): Promise<number>;
+  createChatReminder(reminder: NewChatReminder): Promise<ChatReminder>;
+  /** Active reminders (claimed or not), soonest first. */
+  listActiveChatReminders(filter: ReminderFilter): Promise<ChatReminder[]>;
+  /** Cancels an active reminder; `by` limits it to the reminder's creator, null cancels any. True when it was active. */
+  cancelChatReminder(id: string, by: number | null): Promise<boolean>;
+  /**
+   * Atomically claims up to `limit` active reminders due at `now`, soonest first, and counts one more attempt on each.
+   * A row is claimed once: a claim younger than REMINDER_CLAIM_LEASE_MS keeps every other tick away.
+   */
+  claimDueChatReminders(now: Date, limit: number): Promise<ChatReminder[]>;
+  /** Gives a claimed reminder back for the next tick; its attempt count stays. */
+  releaseChatReminder(id: string): Promise<void>;
+  /** Records a send: a repeat stays active at `nextDueAt` with its attempts reset, a null `nextDueAt` ends it as sent. */
+  markChatReminderSent(id: string, now: Date, nextDueAt: Date | null): Promise<void>;
+  /** Moves an active repeat to its next due time without a send. */
+  rescheduleChatReminder(id: string, nextDueAt: Date): Promise<void>;
+  markChatReminderMissed(id: string): Promise<void>;
+  countActiveChatReminders(scope: { chatId: number } | { createdBy: number }): Promise<number>;
+  /** Deletes finished (sent, canceled, missed) reminders created before the date; returns the count. */
+  purgeChatReminders(before: Date): Promise<number>;
 }

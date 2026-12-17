@@ -111,3 +111,14 @@ export function addDays(date: IsoDate, days: number): IsoDate {
   const [y, m, d] = date.split('-').map(Number) as [number, number, number];
   return new Date(Date.UTC(y, m - 1, d + days)).toISOString().slice(0, 10);
 }
+
+/**
+ * The instant `days` Berlin calendar days after `instant`, at the same Berlin wall-clock time. A wall time the
+ * clocks skip (spring forward) lands an hour later; one they repeat (fall back) takes its first occurrence.
+ */
+export function addBerlinDays(instant: Date, days: number): Date {
+  const p = berlinParts(instant);
+  const wall = Date.UTC(p.year, p.month - 1, p.day + days, p.hour, p.minute, p.second) + (instant.getTime() % 1000);
+  const guess = wall - berlinOffsetMs(new Date(wall - 2 * 3600 * 1000));
+  return new Date(wall - berlinOffsetMs(new Date(guess)));
+}

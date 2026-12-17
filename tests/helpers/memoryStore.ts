@@ -3,6 +3,7 @@ import { MemoryReminderStore } from './memoryReminderStore';
 import { fieldsAllowed, normalizeEmail, normalizeUsername } from '../../src/register/fields';
 import { tokenize } from '../../src/knowledge/index';
 import type { MailWatchState } from '../../src/mail/types';
+import { REMINDER_CLAIM_LEASE_MS } from '../../src/store/types';
 import type {
   ActionFactOutcome,
   ActionFactSave,
@@ -28,6 +29,9 @@ import type {
   NewPendingAction,
   NewRegisterPerson,
   NewPoll,
+  NewChatReminder,
+  ChatReminder,
+  ReminderFilter,
   NewSavedFact,
   PendingAction,
   RegisterChange,
@@ -57,6 +61,7 @@ export class MemoryStore extends MemoryReminderStore implements Store {
   readonly deletions = new Map<number, DueDeletion>();
   readonly register = new Map<string, RegisterPerson>();
   readonly polls = new Map<string, Poll>();
+  readonly chatReminders = new Map<string, ChatReminder>();
   /** Current votes by "<poll id>:<telegram user id>". */
   readonly pollVotes = new Map<string, PollAnswer>();
 
@@ -836,6 +841,99 @@ export class MemoryStore extends MemoryReminderStore implements Store {
       if (poll.createdAt < before) {
         this.polls.delete(id);
         for (const key of [...this.pollVotes.keys()]) if (key.startsWith(`${id}:`)) this.pollVotes.delete(key);
+        purged += 1;
+      }
+    }
+    return Promise.resolve(purged);
+  }
+
+  createChatReminder(reminder: NewChatReminder): Promise<ChatReminder> {
+    const saved: ChatReminder = { id: randomUUID(), ...structuredClone(reminder), status: 'active', attempts: 0, claimedAt: null, sentAt: null };
+    this.chatReminders.set(saved.id, saved);
+    return Promise.resolve(structuredClone(saved));
+  }
+
+  listActiveChatReminders(filter: ReminderFilter): Promise<ChatReminder[]> {
+    const found = [...this.chatReminders.values()]
+      .filter((r) => r.status === 'active')
+      .filter((r) => filter.chatId === undefined || r.chatId === filter.chatId)
+      .filter((r) => filter.createdBy === undefined || r.createdBy === filter.createdBy)
+      .sort((a, b) => a.dueAt.getTime() - b.dueAt.getTime() || a.id.localeCompare(b.id));
+    return Promise.resolve(structuredClone(found));
+  }
+
+  cancelChatReminder(id: string, by: number | null): Promise<boolean> {
+    const r = this.chatReminders.get(id);
+    if (!r || r.status !== 'active' || (by !== null && r.createdBy !== by)) return Promise.resolve(false);
+    r.status = 'canceled';
+    r.claimedAt = null;
+    return Promise.resolve(true);
+  }
+
+  claimDueChatReminders(now: Date, limit: number): Promise<ChatReminder[]> {
+    const stale = now.getTime() - REMINDER_CLAIM_LEASE_MS;
+    const due = [...this.chatReminders.values()]
+      .filter((r) => r.status === 'active' && r.dueAt <= now && (r.claimedAt === null || r.claimedAt.getTime() < stale))
+      .sort((a, b) => a.dueAt.getTime() - b.dueAt.getTime() || a.id.localeCompare(b.id))
+      .slice(0, Math.max(0, limit));
+    for (const r of due) {
+      r.claimedAt = now;
+      r.attempts += 1;
+    }
+    return Promise.resolve(structuredClone(due));
+  }
+
+  releaseChatReminder(id: string): Promise<void> {
+    const r = this.chatReminders.get(id);
+    if (r && r.status === 'active') r.claimedAt = null;
+    return Promise.resolve();
+  }
+
+  markChatReminderSent(id: string, now: Date, nextDueAt: Date | null): Promise<void> {
+    const r = this.chatReminders.get(id);
+    if (r && r.status === 'active') {
+      r.sentAt = now;
+      r.claimedAt = null;
+      if (nextDueAt === null) r.status = 'sent';
+      else {
+        r.dueAt = nextDueAt;
+        r.attempts = 0;
+      }
+    }
+    return Promise.resolve();
+  }
+
+  rescheduleChatReminder(id: string, nextDueAt: Date): Promise<void> {
+    const r = this.chatReminders.get(id);
+    if (r && r.status === 'active') {
+      r.dueAt = nextDueAt;
+      r.attempts = 0;
+      r.claimedAt = null;
+    }
+    return Promise.resolve();
+  }
+
+  markChatReminderMissed(id: string): Promise<void> {
+    const r = this.chatReminders.get(id);
+    if (r && r.status === 'active') {
+      r.status = 'missed';
+      r.claimedAt = null;
+    }
+    return Promise.resolve();
+  }
+
+  countActiveChatReminders(scope: { chatId: number } | { createdBy: number }): Promise<number> {
+    const n = [...this.chatReminders.values()].filter(
+      (r) => r.status === 'active' && ('chatId' in scope ? r.chatId === scope.chatId : r.createdBy === scope.createdBy),
+    ).length;
+    return Promise.resolve(n);
+  }
+
+  purgeChatReminders(before: Date): Promise<number> {
+    let purged = 0;
+    for (const [id, r] of this.chatReminders) {
+      if (r.status !== 'active' && r.createdAt < before) {
+        this.chatReminders.delete(id);
         purged += 1;
       }
     }

@@ -5,6 +5,7 @@ import { createBriefBuilder } from './brief/build';
 import { BRIEF_INTERVAL_MS, createBriefTick } from './brief/schedule';
 import { sendBrief } from './brief/send';
 import type { BriefMessage } from './brief/types';
+import { CHAT_REMINDER_TICK_MS, runChatReminderTick } from './chatReminders';
 import { systemClock } from './clock';
 import { ConfigError, parseEnv } from './config';
 import { HttpGitHubClient } from './github/http';
@@ -257,6 +258,10 @@ async function main(): Promise<void> {
     app.reminders === null
       ? (): void => {}
       : scheduleEvery(logger, 'reminders', REMINDER_TICK_MS, () => app.reminders!.service.runIfDue(), { runNow: true });
+  const stopChatReminders = scheduleEvery(logger, 'chat_reminders', CHAT_REMINDER_TICK_MS, () =>
+    runChatReminderTick({ store, api: app.bot.api, logger, clock: systemClock }),
+    { runNow: true },
+  );
   const stopPoll =
     app.reminders === null
       ? (): void => {}
@@ -287,6 +292,7 @@ async function main(): Promise<void> {
     stopApplications();
     stopReminders();
     stopPoll();
+    stopChatReminders();
     void app
       .shutdown()
       .catch((error: unknown) => logError(logger, error, 'shutdown_failed'))

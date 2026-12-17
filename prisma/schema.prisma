@@ -505,3 +505,24 @@ model PollAnswer {
   @@id([pollId, telegramUserId])
   @@map("poll_answers")
 }
+
+// A reminder set in a chat; Rais posts the text there when it is due. Finished rows are deleted after 180 days.
+model ChatReminder {
+  id            String    @id @db.Uuid
+  chatId        BigInt    @map("chat_id")
+  threadId      Int?      @map("thread_id")
+  createdBy     BigInt    @map("created_by")
+  createdByTier String    @map("created_by_tier") @db.VarChar(8)
+  text          String    @db.VarChar(500)
+  dueAt         DateTime  @map("due_at") @db.Timestamptz(3)
+  repeat        String    @db.VarChar(8)
+  status        String    @db.VarChar(10)
+  attempts      Int       @default(0) @db.SmallInt
+  claimedAt     DateTime? @map("claimed_at") @db.Timestamptz(3)
+  sentAt        DateTime? @map("sent_at") @db.Timestamptz(3)
+  createdAt     DateTime  @map("created_at") @db.Timestamptz(3)
+
+  @@index([status, dueAt])
+  @@index([chatId, status])
+  @@map("chat_reminders")
+}
