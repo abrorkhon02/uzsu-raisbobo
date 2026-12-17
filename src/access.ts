@@ -10,7 +10,7 @@ export const MEMBERSHIP_TTL_MS = 60 * 1000;
 export const UNREACHABLE_LOG_MS = 60 * 60 * 1000;
 
 /** Telegram's answer when the bot is not in the chat or the chat id is wrong. */
-function chatNotFound(error: unknown): boolean {
+export function chatNotFound(error: unknown): boolean {
   const record = error as { error_code?: unknown; description?: unknown } | null;
   return record?.error_code === 400 && typeof record.description === 'string' && /chat not found/i.test(record.description);
 }

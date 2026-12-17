@@ -1,4 +1,5 @@
 import type { Api } from 'grammy';
+import { chatNotFound } from './access';
 import { logError, type Logger } from './logger';
 import { syncMenu, type Menu } from './reminders/profile';
 
@@ -37,7 +38,9 @@ export async function syncPrivateMenus(
     try {
       if (await syncMenu(api, { type: 'chat', chat_id: id }, execMenu(people.brief.includes(id), people.reminders))) written = true;
     } catch (error) {
-      logError(logger, error, 'command_menu_failed');
+      // An exec who never opened a private chat with the bot has no chat yet: expected, not a failure.
+      if (chatNotFound(error)) logger.info({ event: 'command_menu_skipped', reason: 'no_private_chat' }, 'command menu skipped');
+      else logError(logger, error, 'command_menu_failed');
     }
   }
   return written;
