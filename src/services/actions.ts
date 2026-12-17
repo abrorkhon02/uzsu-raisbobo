@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { InlineKeyboard, type Api } from 'grammy';
+import { GrammyError, InlineKeyboard, type Api } from 'grammy';
 import type { Access } from '../access';
 import { berlinDate, type Clock } from '../clock';
 import { CANCEL_BUTTON, DO_IT_BUTTON, SAVE_FOR_EXECS_BUTTON, SAVE_FOR_MEMBERS_BUTTON, toast } from '../copy';
@@ -27,6 +27,7 @@ import {
   type CardNote,
   type PersonNote,
   type NotionNote,
+  type PollNote,
 } from '../tools/actions';
 
 /** A Notion card the press refuses before writing: the page or the field is no longer what the card showed. */
@@ -34,6 +35,18 @@ class NotionRejection extends Error {
   constructor(readonly note: Exclude<NotionNote, 'partial'>) {
     super(`notion card rejected: ${note}`);
   }
+}
+
+/** A poll or pin card the press ends without a change, with the reason its card shows. */
+class PollRejection extends Error {
+  constructor(readonly note: PollNote) {
+    super(`poll card rejected: ${note}`);
+  }
+}
+
+/** Telegram's refusal of a pin or unpin by a bot without the right to. */
+function lacksPinRight(error: unknown): boolean {
+  return error instanceof GrammyError && error.error_code === 400 && /not enough rights|administrator rights|CHAT_ADMIN_REQUIRED/i.test(error.description);
 }
 
 /** A pending action can be confirmed for this long. */
@@ -306,7 +319,9 @@ export class ActionService {
             ? await this.forget(row, payload)
             : payload.kind === 'notion_create_page' || payload.kind === 'notion_append' || payload.kind === 'notion_update_property'
               ? await this.writeNotion(row, payload)
-              : await executeAction(linear, payload);
+              : payload.kind === 'create_poll' || payload.kind === 'close_poll' || payload.kind === 'pin_message' || payload.kind === 'unpin_message'
+                ? await this.actInChat(row, payload)
+                : await executeAction(linear, payload);
         identifier = result.identifier;
         if (result.url !== undefined && result.identifier !== null) created = { url: result.url, identifier: result.identifier };
         if (result.partial) {
@@ -315,7 +330,7 @@ export class ActionService {
         }
       } catch (error) {
         outcome = 'failed';
-        if (error instanceof NotionRejection) note = error.note;
+        if (error instanceof NotionRejection || error instanceof PollRejection) note = error.note;
         else logError(logger, error, 'action_failed');
       }
       try {
@@ -331,6 +346,54 @@ export class ActionService {
     }
     await this.log(row.telegramUserId, row, payload, outcome, identifier);
     logger.info({ event: `action_${outcome}`, kind: payload.kind }, `action ${outcome}`);
+  }
+
+  /**
+   * Runs a poll or pin in the chat of its card: a poll is sent where it was asked (same topic) and stored, a close
+   * stops a poll that is still open and stores Telegram's final counts, and a pin is silent. A pin refused for lack of
+   * the right ends the card with that reason.
+   */
+  private async actInChat(row: PendingAction, payload: Extract<ActionPayload, { kind: 'create_poll' | 'close_poll' | 'pin_message' | 'unpin_message' }>): Promise<ExecutionResult> {
+    const { api, store, clock } = this.options;
+    switch (payload.kind) {
+      case 'create_poll': {
+        const sent = await api.sendPoll(payload.chatId, payload.question, payload.options, {
+          is_anonymous: payload.anonymous,
+          allows_multiple_answers: payload.multiple,
+          ...placementOptions({ chatId: payload.chatId, ...(payload.threadId === undefined ? {} : { threadId: payload.threadId }), ...(payload.replyTo === undefined ? {} : { replyTo: payload.replyTo }) }),
+        });
+        await store.savePoll({
+          telegramPollId: sent.poll.id,
+          chatId: payload.chatId,
+          threadId: payload.threadId ?? null,
+          messageId: sent.message_id,
+          question: payload.question,
+          options: payload.options,
+          anonymous: payload.anonymous,
+          multiple: payload.multiple,
+          createdBy: row.telegramUserId,
+          createdAt: clock(),
+        });
+        return { identifier: null };
+      }
+      case 'close_poll': {
+        const poll = (await store.listPollsInChat(payload.chatId, 200)).find((candidate) => candidate.id === payload.pollId);
+        if (!poll || poll.closedAt !== null) throw new PollRejection('closed');
+        const stopped = await api.stopPoll(payload.chatId, poll.messageId);
+        await store.updatePollTotals(poll.id, { counts: stopped.options.map((option) => option.voter_count), voters: stopped.total_voter_count }, clock());
+        return { identifier: null };
+      }
+      case 'pin_message':
+      case 'unpin_message':
+        try {
+          if (payload.kind === 'pin_message') await api.pinChatMessage(payload.chatId, payload.messageId, { disable_notification: true });
+          else await api.unpinChatMessage(payload.chatId, payload.messageId);
+        } catch (error) {
+          if (lacksPinRight(error)) throw new PollRejection('rights');
+          throw error;
+        }
+        return { identifier: null };
+    }
   }
 
   /**

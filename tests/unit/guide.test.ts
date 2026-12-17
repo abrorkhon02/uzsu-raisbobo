@@ -29,11 +29,16 @@ const EXEC_ABILITIES = [
   '- Recall the chats I am in, up to 180 days back: _"What did we decide on the venue?"_',
   '- Catch up on this chat before answering: _"What was asked here yesterday?"_',
   '- Forget a message of yours, the one you reply to: _"Forget this."_',
+  '- Post a poll in this chat, named by default, on a card you confirm: _"Make a poll: venue for the spring event, Hall A or Hall B."_',
+  '- Close a poll I posted, on a card you confirm: _"Close the venue poll."_',
+  '- Show the results of a poll I posted, with who voted what in a named poll: _"How did the venue poll go?"_',
+  '- Pin a message or my latest poll without a notification, on a card you confirm: _"Pin this."_',
+  '- Unpin a message or my latest poll, on a card you confirm: _"Unpin that poll."_',
   '- Search the mailboxes you may read: _"Find the latest mail from the university about the room booking."_',
   '- Read one mail in full: _"Open that mail and tell me what they ask for."_',
 ];
 
-const EXEC_SECTIONS = ['**🏛 UzSU**', '**👥 People**', '**📋 Linear**', '**✏️ Linear changes, each on a card you confirm**', '**📚 Knowledge**', '**💬 Chat memory**', '**✉️ Mail, private chat only**', '**⚙️ How it works**'];
+const EXEC_SECTIONS = ['**🏛 UzSU**', '**👥 People**', '**📋 Linear**', '**✏️ Linear changes, each on a card you confirm**', '**📚 Knowledge**', '**💬 Chat memory**', '**🗳 Polls and pins, each on a card you confirm**', '**✉️ Mail, private chat only**', '**⚙️ How it works**'];
 
 const MEMBER_ABILITIES = [
   '- Questions about UzSU: _"What is UzSU?"_',
@@ -45,6 +50,7 @@ const MEMBER_ABILITIES = [
   '- Recall the chats I am in, up to 180 days back: _"What did we decide on the venue?"_',
   '- Catch up on this chat before answering: _"What was asked here yesterday?"_',
   '- Forget a message of yours, the one you reply to: _"Forget this."_',
+  '- Show the results of a poll I posted, with who voted what in a named poll: _"How did the venue poll go?"_',
 ];
 
 const abilityLines = (text: string): string[] => text.split('\n').filter((line) => line.startsWith('- ') && line.endsWith('"_'));
@@ -53,14 +59,14 @@ describe('the RaisBobo guide', () => {
   it('lists every tool of the exec tier, in order, with its literal line', () => {
     expect(offeredToolNames('exec', FULL)).toEqual([
       'list_issues', 'get_issue', 'list_teams', 'list_people', 'set_due_date', 'set_state', 'assign', 'update_issue', 'add_comment', 'create_issue',
-      'search_knowledge', 'get_knowledge_page', 'search_chat_memory', 'ask_chat_history', 'forget_message', 'save_to_knowledge', 'find_people', 'update_person', 'notion_create_page', 'notion_append', 'notion_update_property', 'search_mail', 'get_mail',
+      'search_knowledge', 'get_knowledge_page', 'search_chat_memory', 'ask_chat_history', 'forget_message', 'save_to_knowledge', 'find_people', 'update_person', 'notion_create_page', 'notion_append', 'notion_update_property', 'create_poll', 'close_poll', 'poll_results', 'pin_message', 'unpin_message', 'search_mail', 'get_mail',
     ]);
     expect(abilityLines(guideText('exec', FULL))).toEqual(EXEC_ABILITIES);
     expect(guideText('exec', FULL).split('\n').filter((line) => line.startsWith('**'))).toEqual(EXEC_SECTIONS);
   });
 
   it('lists the member abilities and none of the exec-only tools', () => {
-    expect(offeredToolNames('member', FULL)).toEqual(['search_knowledge', 'get_knowledge_page', 'search_chat_memory', 'ask_chat_history', 'forget_message']);
+    expect(offeredToolNames('member', FULL)).toEqual(['search_knowledge', 'get_knowledge_page', 'search_chat_memory', 'ask_chat_history', 'forget_message', 'poll_results']);
     expect(offeredToolNames('member', FULL)).not.toContain('save_to_knowledge');
     const text = guideText('member', FULL);
     expect(abilityLines(text)).toEqual(MEMBER_ABILITIES);

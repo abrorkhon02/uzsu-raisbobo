@@ -147,6 +147,22 @@ export const personStatus = {
   },
 } as const;
 
+/** The status line of a poll or pin card that has ended. */
+export const pollStatus = {
+  done: {
+    create_poll: '✅ Poll posted',
+    close_poll: '✅ Poll closed',
+    pin_message: '✅ Pinned',
+    unpin_message: '✅ Unpinned',
+  },
+  failed: '⚠️ Not confirmed. Check the chat before asking again.',
+  interrupted: '⚠️ Interrupted, nothing confirmed. Check the chat before asking again.',
+  rejected: {
+    rights: '⚠️ Not done: I have no right to pin messages here. Make me an admin who can pin, then ask again.',
+    closed: '⚠️ Not done: that poll is already closed.',
+  },
+} as const;
+
 /** The status line of a forget card that has ended with a delete, or could not confirm one. */
 export const forgetStatus = {
   done: '✅ Forgotten',
