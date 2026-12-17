@@ -200,8 +200,8 @@ describe('two Linear workspaces', () => {
     await h.send(privateText(TG.amina, 'make an issue in IT:OPS'));
 
     const sent = h.tg.textsTo(TG.amina.id);
+    expect(sent).toHaveLength(1);
     expect(sent[0]).toContain('Create issue in IT: Operations');
-    expect(sent.at(-1)).toBe('Proposed.');
   });
 
   it('refuses an assignee who is not in the target workspace before posting a card', async () => {

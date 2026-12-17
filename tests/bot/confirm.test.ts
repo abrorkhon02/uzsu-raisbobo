@@ -42,8 +42,39 @@ describe('a write tool', () => {
     expect(card.buttons.map((b) => parseCallbackData(b.data!)?.choice)).toEqual(['do', 'no']);
     expect(JSON.parse(h.model.toolResults(1)[0]!.content as string)).toEqual({ status: 'awaiting_confirmation' });
     expect(h.linear.mutations).toEqual([]);
-    // The model's own claim is sent as its answer, but the card says what will really happen.
-    expect(h.tg.textsTo(TG.amina.id).at(-1)).toBe('Done! I moved it to the 31st and told everyone.');
+    // The card is the whole answer: the model's own claim is never sent beside it.
+    expect(h.tg.textsTo(TG.amina.id)).not.toContain('Done! I moved it to the 31st and told everyone.');
+  });
+
+  it('sends an answer that carries more than the card beside it', async () => {
+    const answer = 'Overdue for you:\n• OPS-7: book the hall\n• OPS-9: send the invites';
+    h.model.script(tool('set_due_date', { identifier: 'OPS-12', due_date: '2026-11-30' }), text(answer));
+    await h.send(privateText(TG.amina, 'what is overdue for me, and move OPS-12 to the 30th'));
+    expect(h.tg.cardsIn(TG.amina.id)).toHaveLength(1);
+    expect(h.tg.textsTo(TG.amina.id).at(-1)).toContain('OPS-9: send the invites');
+  });
+
+  it('sends the model text beside a card only when it asks the person something', async () => {
+    h.model.script(
+      tool('set_due_date', { identifier: 'OPS-12', due_date: '2026-11-30' }),
+      text('Should I also move OPS-13?'),
+    );
+    await h.send(privateText(TG.amina, 'move OPS-12 to the 30th'));
+    expect(h.tg.cardsIn(TG.amina.id)).toHaveLength(1);
+    expect(h.tg.textsTo(TG.amina.id).at(-1)).toBe('Should I also move OPS-13?');
+  });
+
+  it('sends the model text beside a card when another write tool failed', async () => {
+    h.model.script(
+      tool('set_due_date', { identifier: 'OPS-12', due_date: '2026-11-30' }),
+      tool('set_state', { identifier: 'OPS-999', state: 'done' }),
+      text('OPS-999 was not found, so the due date card is ready to confirm.'),
+    );
+    await h.send(privateText(TG.amina, 'move OPS-12 to the 30th and close OPS-999'));
+    expect(h.tg.cardsIn(TG.amina.id)).toHaveLength(1);
+    expect(h.model.toolResults(1).map((result) => result.is_error === true)).toEqual([false]);
+    expect(h.model.toolResults(2).map((result) => result.is_error === true)).toEqual([true]);
+    expect(h.tg.textsTo(TG.amina.id).at(-1)).toBe('OPS-999 was not found, so the due date card is ready to confirm.');
   });
 
   it("runs once on the asker's press, and the card shows the outcome without buttons", async () => {
@@ -55,8 +86,8 @@ describe('a write tool', () => {
     const shown = h.tg.message(TG.amina.id, card.messageId);
     expect(shown.text).toBe('Due date of OPS-12 moved to 30 Nov.');
     expect(shown.buttons).toEqual([{ text: 'Open OPS-12', url: 'https://linear.app/example/issue/OPS-12' }]);
-    // The card was edited in place: no follow-up message was sent.
-    expect(h.tg.messagesTo(TG.amina.id)).toHaveLength(2);
+    // The card was the only message sent, and it was edited in place: no companion text and no follow-up message.
+    expect(h.tg.messagesTo(TG.amina.id)).toHaveLength(1);
     expect(await h.actionLog()).toEqual([{ telegramUserId: TG.amina.id, kind: 'set_due_date', linearIdentifier: 'OPS-12', outcome: 'done' }]);
   });
 

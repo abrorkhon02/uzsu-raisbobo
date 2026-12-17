@@ -265,9 +265,13 @@ describe('requests to the model', () => {
     await h.send(privateText(TG.amina, 'move OPS-12 to the 30th'));
     await h.send(privateText(TG.amina, 'yes'));
 
-    const recent = contextOf(h.model.requests[2]!).recent;
-    expect(recent[0]).toBe(chatLine('Amina', 'move OPS-12 to the 30th'));
-    expect(recent.join('\n')).toMatch(/\[2026-11-08 13:00 RaisBobo \(bot\)\] \[card\] Move due date to 30 Nov[\s\S]*\n\[2026-11-08 13:00 RaisBobo \(bot\)\] Card is up, press Do it\.$/);
+    const recent = contextOf(h.model.requests[2]!).recent.join('\n');
+    expect(recent).toBe(
+      `${chatLine('Amina', 'move OPS-12 to the 30th')}\n${chatLine(
+        'RaisBobo (bot)',
+        '[card] Move due date to 30 Nov\n\nBook the hall for the winter meetup (https://linear.app/example/issue/OPS-12) OPS-12',
+      )}`,
+    );
     expect(SYSTEM_PROMPT).toContain('The person confirms a change only with the "Do it" button on its card, never by replying in text');
     expect(h.tg.cardsIn(TG.amina.id)).toHaveLength(1);
   });

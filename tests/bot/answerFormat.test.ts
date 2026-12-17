@@ -280,13 +280,13 @@ describe('sources', () => {
     h.model.script(
       tool('get_knowledge_page', { id: 'page-closed' }),
       tool('set_due_date', { identifier: 'OPS-12', due_date: '2026-11-30' }),
-      text('Done.'),
+      text('Done?'),
     );
     await h.send(privateText(TG.amina, 'move it'));
     const sent = h.tg.messagesTo(TG.amina.id);
     const card = sent.find((message) => String(message.payload.text).includes('Move due date to 30 Nov'))!;
     expect(h.tg.message(TG.amina.id, card.messageId!).buttons.map((button) => button.text)).toEqual(['✅ Do it', 'Cancel']);
-    const answer = sent.find((message) => message.payload.text === 'Done.')!;
+    const answer = sent.find((message) => message.payload.text === 'Done?')!;
     expect(h.tg.message(TG.amina.id, answer.messageId!).buttons).toEqual([{ text: 'Board budget', url: 'https://www.notion.so/page-closed' }]);
   });
 
