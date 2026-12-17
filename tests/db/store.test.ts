@@ -265,6 +265,28 @@ describe('PrismaStore job runs, mail cursors and knowledge pages', () => {
     expect(await store.claimJobRun('knowledge:2026-11-08', T0)).toBe(false);
   });
 
+  it('keeps a running patch-note row at startup and deletes other running rows', async () => {
+    await store.claimJobRun('patch-note:2026-12-17-1', T0);
+    await store.claimJobRun('brief:2026-11-08', T0);
+
+    expect(await store.releaseInterruptedJobRuns()).toBe(1);
+    expect(await store.jobRunStatus('patch-note:2026-12-17-1')).toBe('running');
+    expect(await store.jobRunStatus('brief:2026-11-08')).toBeNull();
+  });
+
+  it('finishes many absent keys in one write and leaves existing rows alone', async () => {
+    await store.claimJobRun('patch-note:b', T0);
+    await store.failJobRun('patch-note:b');
+
+    await store.finishJobRuns(['patch-note:a', 'patch-note:b', 'patch-note:c'], T0);
+    await store.finishJobRuns([], T0);
+
+    expect(await store.jobRunStatus('patch-note:a')).toBe('finished');
+    expect(await store.jobRunStatus('patch-note:b')).toBe('failed');
+    expect(await store.jobRunStatus('patch-note:c')).toBe('finished');
+    expect(await store.claimJobRun('patch-note:a', T0)).toBe(false);
+  });
+
   it('round-trips a mail cursor with a bigint UIDVALIDITY', async () => {
     const cursor = { uidValidity: 9_007_199_254_740_993n, lastUid: 12_345n, failedUids: { "1": 2 }, owedAfter: 7n };
     await store.setMailCursor('IT', cursor);

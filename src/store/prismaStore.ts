@@ -376,6 +376,14 @@ export class PrismaStore extends PrismaReminderStore implements Store {
     });
   }
 
+  async finishJobRuns(keys: readonly string[], at: Date): Promise<void> {
+    if (keys.length === 0) return;
+    await this.prisma.jobRun.createMany({
+      data: keys.map((key) => ({ key, status: 'finished', claimedAt: at, finishedAt: at })),
+      skipDuplicates: true,
+    });
+  }
+
   async failJobRun(key: string): Promise<void> {
     await this.prisma.jobRun.updateMany({
       where: { key, status: 'running' },
@@ -391,7 +399,7 @@ export class PrismaStore extends PrismaReminderStore implements Store {
   }
 
   async releaseInterruptedJobRuns(): Promise<number> {
-    const result = await this.prisma.jobRun.deleteMany({ where: { status: 'running' } });
+    const result = await this.prisma.jobRun.deleteMany({ where: { status: 'running', NOT: { key: { startsWith: 'patch-note:' } } } });
     return result.count;
   }
 

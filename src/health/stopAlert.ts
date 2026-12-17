@@ -67,6 +67,19 @@ export function heartbeatPath(env: Record<string, string | undefined>): string {
   return set !== undefined && set !== '' ? set : join(homedir(), '.raisbobo', 'heartbeat');
 }
 
+/**
+ * The Telegram user id that receives the alerts: ALERT_TELEGRAM_ID when set,
+ * else the owner of config/access.json. A set value that is not a positive
+ * decimal id yields null; it never falls back to the owner.
+ */
+export function alertRecipient(env: Record<string, string | undefined>, owner: number | undefined): number | null {
+  const configured = env.ALERT_TELEGRAM_ID?.trim();
+  if (configured === undefined || configured === '') return owner ?? null;
+  if (!/^[1-9]\d*$/.test(configured)) return null;
+  const id = Number(configured);
+  return Number.isSafeInteger(id) ? id : null;
+}
+
 export function statePath(env: Record<string, string | undefined>): string {
   const set = env.HEALTH_ALERT_STATE_FILE?.trim();
   return set !== undefined && set !== '' ? set : join(homedir(), '.raisbobo', 'health-alert-state');

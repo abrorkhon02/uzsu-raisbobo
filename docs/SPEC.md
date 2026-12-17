@@ -1294,9 +1294,13 @@ no assignee, or with an assignee in no department, are counted and ignored.
   `This bot is for UzSU Germany executives only.` for these four commands. Every
   other message, and `/start`, stays with RaisBobo's question path.
 - Command menus are synced at startup where they differ. Every exec gets a private
-  menu `start, deep, brief (brief recipients only), tasks, help`, with or without
+  menu `start, deep, brief (brief recipients only), tasks, whatsnew, help`, with or without
   reminders; members get `start` only (`src/commandMenu.ts`). The private `/help`
-  is a fixed message describing what the assistant can do. The group menu is
+  is a fixed message describing what the assistant can do. The private
+  `/whatsnew` of an exec answers with the latest three patch notes
+  (`src/patchNotes.ts`), newest first; at every start each note not yet
+  announced is sent once to the owner (claim key `patch-note:<id>`; only the
+  newest on the very first run). The group menu is
   `pause, resume, tasks, board, help`. The Goose's
   profile-text sync is not ported.
 
