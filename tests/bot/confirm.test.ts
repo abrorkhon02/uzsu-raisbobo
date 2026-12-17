@@ -1,4 +1,5 @@
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
+import { MULTIPLE_LINEAR_CHANGES_REFUSAL } from '../../src/assistant';
 import { toast } from '../../src/copy';
 import { LinearError } from '../../src/linear/types';
 import { parseCallbackData } from '../../src/services/actions';
@@ -370,12 +371,14 @@ describe('prompt injection', () => {
     const cards = h.tg.cardsIn(TG.amina.id);
     expect(cards.map((c) => c.text)).toEqual([
       'Move due date to 1 Jan\n\nOrder tea for the meetup OPS-13',
-      'Remove assignee\n\nOrder tea for the meetup OPS-13',
     ]);
+    expect(h.model.toolResults(3)[0]).toMatchObject({
+      is_error: true,
+      content: JSON.stringify({ error: MULTIPLE_LINEAR_CHANGES_REFUSAL }),
+    });
 
     await h.press(TG.bek, cards[0]!, '✅ Do it');
     await h.advance(10 * MINUTE);
-    await h.press(TG.amina, cards[1]!, '✅ Do it');
 
     expect(h.linear.mutations).toEqual([]);
   });

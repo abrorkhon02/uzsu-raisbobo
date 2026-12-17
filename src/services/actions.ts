@@ -22,7 +22,7 @@ import {
   cardPlain,
   cardResultText,
   cardResultPlain,
-  cardResultLink,
+  cardResultLinks,
   executeAction,
   isChatAction,
   isNotionAction,
@@ -34,6 +34,7 @@ import {
   type CreatedIssue,
   type ExecutionResult,
   type CardNote,
+  type IssuesItemResult,
   type LinearNote,
   type PersonNote,
   type NotionNote,
@@ -119,6 +120,16 @@ export type PressChoice = 'do' | 'dm' | 'no';
 
 export function callbackData(choice: PressChoice, id: string): string {
   return `act:${choice}:${id}`;
+}
+
+/** The Open buttons of a resolved card, one per row. */
+function resultKeyboard(links: readonly { label: string; url: string }[]): InlineKeyboard {
+  const keyboard = new InlineKeyboard();
+  for (const [index, link] of links.entries()) {
+    keyboard.url(link.label, link.url);
+    if (index < links.length - 1) keyboard.row();
+  }
+  return keyboard;
 }
 
 export function parseCallbackData(data: string): { choice: PressChoice; id: string } | null {
@@ -388,6 +399,10 @@ export class ActionService {
     }
     if (payload.kind === 'update_person') {
       await this.runPerson(row, payload);
+      return;
+    }
+    if (payload.kind === 'update_issues') {
+      await this.runIssues(row, payload, role);
       return;
     }
     let outcome: 'done' | 'failed' = 'done';
@@ -776,6 +791,66 @@ export class ActionService {
     logger.info({ event: `action_${outcome}`, kind: payload.kind }, `action ${outcome}`);
   }
 
+  /**
+   * Applies a confirmed update_issues card item by item, in order. An item
+   * that fails does not stop the others; the card shows one line per issue
+   * and only the succeeded issues get an Open button. Each item's audit row is
+   * written right after it is applied or fails, so the officer daily cap stays
+   * exact when several cards run at once or the run is interrupted.
+   */
+  private async runIssues(row: PendingAction, payload: Extract<ActionPayload, { kind: 'update_issues' }>, role: AskerRole): Promise<void> {
+    const { store, clock, logger } = this.options;
+    const results: IssuesItemResult[] = [];
+    let outcome: 'done' | 'failed' = 'done';
+    this.dispatched.add(row.id);
+    try {
+      for (const item of payload.items) {
+        const change: ActionPayload = { kind: 'update_issue', askerName: payload.askerName, ...item };
+        try {
+          if (role === 'officer') await this.checkOfficer(row, change);
+          await executeAction(this.options.linear, change);
+          results.push({ state: 'done' });
+          await this.logIssue(row, item.identifier, 'done');
+        } catch (error) {
+          if (error instanceof LinearRejection) {
+            results.push({ state: 'failed', note: error.note });
+          } else {
+            logError(logger, error, 'action_failed');
+            results.push({ state: 'failed' });
+          }
+          await this.logIssue(row, item.identifier, 'failed');
+        }
+      }
+      outcome = results.every((result) => result.state === 'done') ? 'done' : 'failed';
+      try {
+        await store.finishPending(row.id, outcome, clock());
+      } catch (error) {
+        logError(logger, error, 'pending_finish_failed');
+      } finally {
+        await this.editCard(row, payload, outcome, undefined, undefined, results);
+      }
+      await this.quietly('payload_clear_failed', () => store.clearPayload(row.id));
+    } finally {
+      this.dispatched.delete(row.id);
+    }
+    logger.info({ event: `action_${outcome}`, kind: payload.kind }, `action ${outcome}`);
+  }
+
+  /** One issue's audit row: an officer's daily cap counts each item that was applied. */
+  private async logIssue(row: PendingAction, identifier: string, outcome: ActionOutcome): Promise<void> {
+    try {
+      await this.options.store.logAction({
+        at: this.options.clock(),
+        telegramUserId: row.telegramUserId,
+        kind: row.kind,
+        linearIdentifier: identifier,
+        outcome,
+      });
+    } catch (error) {
+      logError(this.options.logger, error, 'action_log_failed');
+    }
+  }
+
   /** Writes a confirmed save card through the fact sink, with the visibility its press chose; the card's outcome. */
   private async save(
     row: PendingAction,
@@ -900,7 +975,11 @@ export class ActionService {
     // A cleared payload means the run got as far as editing the card with its real outcome.
     const payload = parsePayload(row.payload);
     if (payload && (await this.ownerAllowed(row))) await this.editCard(row, payload, 'interrupted');
-    await this.log(row.telegramUserId, row, payload, 'interrupted');
+    if (payload?.kind === 'update_issues') {
+      for (const item of payload.items) await this.log(row.telegramUserId, row, payload, 'interrupted', item.identifier);
+    } else {
+      await this.log(row.telegramUserId, row, payload, 'interrupted');
+    }
     return true;
   }
 
@@ -931,15 +1010,29 @@ export class ActionService {
   }
 
   /** A resolved card's one-line result, HTML and plain, with the link rule applied. */
-  private shownResult(payload: ActionPayload, state: CardState, today: string, created?: CreatedIssue, note?: CardNote): { html: string; plain: string } {
+  private shownResult(
+    payload: ActionPayload,
+    state: CardState,
+    today: string,
+    created?: CreatedIssue,
+    note?: CardNote,
+    results?: readonly IssuesItemResult[],
+  ): { html: string; plain: string } {
     const links = unaskedPolicy(this.options.linkTargets);
     return {
-      html: filterLinks(cardResultText(payload, state, created, today, note), links),
-      plain: filterPlainLinks(truncate(cardResultPlain(payload, state, created, today, note), TELEGRAM_MAX_TEXT), links),
+      html: filterLinks(cardResultText(payload, state, created, today, note, results), links),
+      plain: filterPlainLinks(truncate(cardResultPlain(payload, state, created, today, note, results), TELEGRAM_MAX_TEXT), links),
     };
   }
 
-  private async editCard(row: PendingAction, payload: ActionPayload, state: CardState, created?: CreatedIssue, note?: CardNote): Promise<void> {
+  private async editCard(
+    row: PendingAction,
+    payload: ActionPayload,
+    state: CardState,
+    created?: CreatedIssue,
+    note?: CardNote,
+    results?: readonly IssuesItemResult[],
+  ): Promise<void> {
     if (row.cardMessageId === null) return;
     const today = berlinDate(this.options.clock());
     if (state === 'pending') {
@@ -952,9 +1045,9 @@ export class ActionService {
       }
       return;
     }
-    const card = this.shownResult(payload, state, today, created, note);
-    const link = cardResultLink(payload, state, created);
-    const replyMarkup = link === null ? undefined : { reply_markup: new InlineKeyboard().url(link.label, link.url) };
+    const card = this.shownResult(payload, state, today, created, note, results);
+    const links = cardResultLinks(payload, state, created, results);
+    const replyMarkup = links.length === 0 ? undefined : { reply_markup: resultKeyboard(links) };
     try {
       const shown = await editHtmlMessage(this.options.api, this.options.logger, row.chatId, row.cardMessageId, card.html, card.plain, replyMarkup);
       await this.options.memory?.recordEdit(row.chatId, row.cardMessageId, shown);

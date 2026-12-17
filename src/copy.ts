@@ -200,6 +200,11 @@ export const linearStatus = {
   },
 } as const;
 
+/** The result line of an interrupted update_issues card, followed by the issues it named. */
+export const updateIssuesStatus = {
+  interrupted: 'Interrupted: some of these changes may already be in Linear, check them:',
+} as const;
+
 /** The status line of a Notion card that has ended with a write, a failure or no outcome. */
 export const notionStatus = {
   done: 'Written to Notion.',

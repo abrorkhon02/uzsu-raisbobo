@@ -94,7 +94,7 @@ export interface TurnFacts {
   /** The turn's pending stores; a card posted in the turn adds its own, so the turn ends only once the card is stored. */
   stored?: Promise<void>[];
   /** Cards this turn posted; a turn with a posted card and an empty final model text sends nothing, not even the fixed no-answer line. */
-  cards?: { posted: number };
+  cards?: { posted: number; linearPosted?: boolean };
   /** The people a ping-granting tool returned this turn: only they may be pinged in the answer. */
   pings?: TurnPings;
 }
@@ -381,7 +381,8 @@ export class ToolRunner {
       return fail(OFFICER_UNLINKED);
     }
     if (!LINEAR_WRITE_TOOLS.has(name)) return ok(await this.readLinear(name, input, context.askerId, scope));
-    if ((await officerChangesToday(this.options.store, this.options.clock, context.askerId)) >= OFFICER_DAILY_CHANGES) {
+    const changes = name === 'update_issues' ? (input as ToolInput<'update_issues'>).items.length : 1;
+    if ((await officerChangesToday(this.options.store, this.options.clock, context.askerId)) + changes > OFFICER_DAILY_CHANGES) {
       this.options.logger.info({ event: 'officer_daily_limit', tool: name }, 'officer daily Linear limit reached');
       return fail(OFFICER_DAILY_LIMIT);
     }
@@ -1185,7 +1186,10 @@ export class ToolRunner {
         ? { messageId: context.turn.messageId, chatTitle: context.turn.chatTitle, ...(context.turn.stored ? { stored: context.turn.stored } : {}) }
         : undefined,
     );
-    if (posted && context.turn?.cards) context.turn.cards.posted += 1;
+    if (posted && context.turn?.cards) {
+      context.turn.cards.posted += 1;
+      if (LINEAR_WRITE_TOOLS.has(payload.kind)) context.turn.cards.linearPosted = true;
+    }
     if (!posted) return fail('The confirmation card could not be posted, so nothing will change. Tell the person to try again.');
     return ok({ status: 'awaiting_confirmation' });
   }
@@ -1196,13 +1200,48 @@ export class ToolRunner {
    * officer reaches only their own teams and assigns only members of the
    * target team.
    */
+  /** The assignee of a change: an officer's team member, or a people.json entry in the target workspace. */
+  private async assigneeFor(person: string, team: LinearTeam, scope: OfficerScope | null): Promise<{ id: string; name: string }> {
+    if (scope !== null) return this.officerMember(person, team, scope);
+    const known = this.person(person);
+    const user = await this.requireUserInWorkspace(known, team.id);
+    return { id: user.id, name: known.name };
+  }
+
+  /** The resolved payload of one issue update: the issue, its team state and any assignee, all read now. */
+  private async buildIssueUpdate(
+    askerName: string,
+    input: ToolInput<'update_issue'> | ToolInput<'update_issues'>['items'][number],
+    scope: OfficerScope | null,
+  ): Promise<Extract<ActionPayload, { kind: 'update_issue' }>> {
+    const { identifier, state, due_date, person, priority } = input;
+    const issue = await this.findIssue(identifier, scope);
+    const change: Partial<Extract<ActionPayload, { kind: 'update_issue' }>> = {};
+    if (state !== undefined) {
+      const target = resolveState(await this.options.linear.listTeamStates(issue.team.id), state);
+      if (!target) throw new ToolInputError(`team ${issue.team.name} has no workflow state for "${state}"`);
+      change.stateId = target.id;
+      change.stateName = target.name;
+    }
+    if (due_date !== undefined) change.dueDate = due_date;
+    if (priority !== undefined) {
+      change.priority = PRIORITY_VALUES[priority];
+      if (issue.priority !== undefined) change.priorityBefore = issue.priority;
+    }
+    if (person !== undefined) {
+      if (person.toLowerCase() === 'nobody') {
+        change.assigneeId = null;
+        change.assigneeName = null;
+      } else {
+        const user = await this.assigneeFor(person, issue.team, scope);
+        change.assigneeId = user.id;
+        change.assigneeName = user.name;
+      }
+    }
+    return { kind: 'update_issue', askerName, ...this.ref(issue), ...change };
+  }
+
   private async buildPayload(name: ToolName, input: unknown, askerName: string, scope: OfficerScope | null): Promise<ActionPayload> {
-    const assignee = async (person: string, team: LinearTeam): Promise<{ id: string; name: string }> => {
-      if (scope !== null) return this.officerMember(person, team, scope);
-      const known = this.person(person);
-      const user = await this.requireUserInWorkspace(known, team.id);
-      return { id: user.id, name: known.name };
-    };
     switch (name) {
       case 'set_due_date': {
         const { identifier, due_date } = input as ToolInput<'set_due_date'>;
@@ -1222,35 +1261,31 @@ export class ToolRunner {
         if (person.toLowerCase() === 'nobody') {
           return { kind: 'assign', askerName, ...this.ref(issue), assigneeId: null, assigneeName: null };
         }
-        const user = await assignee(person, issue.team);
+        const user = await this.assigneeFor(person, issue.team, scope);
         return { kind: 'assign', askerName, ...this.ref(issue), assigneeId: user.id, assigneeName: user.name };
       }
-      case 'update_issue': {
-        const { identifier, state, due_date, person, priority } = input as ToolInput<'update_issue'>;
-        const issue = await this.findIssue(identifier, scope);
-        const change: Partial<Extract<ActionPayload, { kind: 'update_issue' }>> = {};
-        if (state !== undefined) {
-          const target = resolveState(await this.options.linear.listTeamStates(issue.team.id), state);
-          if (!target) throw new ToolInputError(`team ${issue.team.name} has no workflow state for "${state}"`);
-          change.stateId = target.id;
-          change.stateName = target.name;
-        }
-        if (due_date !== undefined) change.dueDate = due_date;
-        if (priority !== undefined) {
-          change.priority = PRIORITY_VALUES[priority];
-          if (issue.priority !== undefined) change.priorityBefore = issue.priority;
-        }
-        if (person !== undefined) {
-          if (person.toLowerCase() === 'nobody') {
-            change.assigneeId = null;
-            change.assigneeName = null;
-          } else {
-            const user = await assignee(person, issue.team);
-            change.assigneeId = user.id;
-            change.assigneeName = user.name;
+      case 'update_issue':
+        return this.buildIssueUpdate(askerName, input as ToolInput<'update_issue'>, scope);
+      case 'update_issues': {
+        const { items } = input as ToolInput<'update_issues'>;
+        const resolved: Extract<ActionPayload, { kind: 'update_issues' }>['items'] = [];
+        for (const item of items) {
+          try {
+            const { kind: _kind, askerName: _askerName, ...change } = await this.buildIssueUpdate(askerName, item, scope);
+            resolved.push(change);
+          } catch (error) {
+            if (error instanceof ToolInputError) {
+              if (error.message.includes(item.identifier)) throw error;
+              throw new ToolInputError(`${item.identifier}: ${error.message}`);
+            }
+            if (error instanceof LinearError) {
+              const specific = workspaceProblem(error);
+              throw new ToolInputError(`${item.identifier}: ${specific ?? error.message}`);
+            }
+            throw error;
           }
         }
-        return { kind: 'update_issue', askerName, ...this.ref(issue), ...change };
+        return { kind: 'update_issues', askerName, items: resolved };
       }
       case 'add_comment': {
         const { identifier, text } = input as ToolInput<'add_comment'>;
@@ -1263,7 +1298,7 @@ export class ToolRunner {
         let assigneeId: string | null = null;
         let assigneeName: string | null = null;
         if (value.assignee !== undefined) {
-          const user = await assignee(value.assignee, choice.team);
+          const user = await this.assigneeFor(value.assignee, choice.team, scope);
           assigneeId = user.id;
           assigneeName = user.name;
         }

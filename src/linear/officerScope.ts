@@ -9,7 +9,7 @@ export const OFFICER_TEAMS_TTL_MS = 10 * 60 * 1000;
 export const OFFICER_DAILY_CHANGES = 20;
 
 /** The card kinds an officer may propose and run: the Linear changes, never an archive, poll, Notion or register card. */
-export const OFFICER_CHANGE_KINDS: readonly PendingKind[] = ['set_due_date', 'set_state', 'assign', 'update_issue', 'add_comment', 'create_issue'];
+export const OFFICER_CHANGE_KINDS: readonly PendingKind[] = ['set_due_date', 'set_state', 'assign', 'update_issue', 'update_issues', 'add_comment', 'create_issue'];
 
 /**
  * The officer's Linear changes counted against the daily cap: done today

@@ -18,7 +18,7 @@ import { BRIEF_BLOCK, currentMessageLabel, HISTORY_NOTICE, memberMessageLabel, m
 import { maxRequestCostMicroUsd, type SpendLedger } from './model/spend';
 import type { MemberRequestOutcome, SpendPool, Store } from './store/types';
 import type { Pick } from './text';
-import { inputSchemas, isToolName, mailTools, TOOLS } from './tools/definitions';
+import { inputSchemas, isToolName, LINEAR_WRITE_TOOLS, mailTools, TOOLS } from './tools/definitions';
 import { closePings, type ExecToolContext, type MemberToolContext, type ToolContext, type ToolRunner } from './tools/runner';
 
 export const MAX_TOOL_ROUNDS = 6;
@@ -32,6 +32,12 @@ export const TOOL_LIMIT_NOTICE = 'Tool limit reached for this round; the call wa
 /** ask_chat_history calls answered per turn; later calls get HISTORY_LIMIT_NOTICE. */
 export const MAX_HISTORY_CALLS = 2;
 export const HISTORY_LIMIT_NOTICE = 'ask_chat_history was already used twice for this answer; the call was not run. Answer from what you have.';
+/** The one answer to a Linear card-writing call that would spread one request over several cards. */
+export const MULTIPLE_LINEAR_CHANGES_REFUSAL =
+  'Several Linear changes in one message go on one card: call update_issues once with every change (or update_issue for one issue).';
+/** The refusal wording when the refused calls include creating an issue or adding a comment. */
+export const SEPARATE_LINEAR_MESSAGE_REFUSAL =
+  'One Linear card per message: put every change to existing issues on one update_issues card; creating an issue or adding a comment goes in a separate message.';
 /** Recalled messages attached to a turn automatically. */
 export const AUTO_RECALL_HITS = 5;
 /** A message with fewer words gets no automatic recall. */
@@ -545,6 +551,18 @@ export class Assistant {
   }
 
   /**
+   * The one place that refuses Linear card-writing calls that would spread one
+   * request over several cards: more than one such call in one model response,
+   * or any such call after this turn already posted a Linear card.
+   */
+  private refusedLinearWrites(calls: readonly Anthropic.ToolUseBlock[], turn: Turn): ReadonlySet<number> {
+    const indexes = calls.flatMap((call, index) => (LINEAR_WRITE_TOOLS.has(call.name) ? [index] : []));
+    if (indexes.length === 0) return new Set();
+    if (indexes.length > 1 || turn.context.turn?.cards?.linearPosted === true) return new Set(indexes);
+    return new Set();
+  }
+
+  /**
    * Runs one round of tool calls. The turn's access rule is checked again
    * right before each dispatch, so access lost during a model call or an
    * earlier tool never reaches Linear, mail or the knowledge base; null then,
@@ -558,7 +576,20 @@ export class Assistant {
     searched: boolean,
   ): Promise<Anthropic.ToolResultBlockParam[] | null> {
     const results: Anthropic.ToolResultBlockParam[] = [];
+    const refusedLinear = this.refusedLinearWrites(calls, turn);
+    const refusal = calls.some((call, index) => refusedLinear.has(index) && (call.name === 'create_issue' || call.name === 'add_comment'))
+      ? SEPARATE_LINEAR_MESSAGE_REFUSAL
+      : MULTIPLE_LINEAR_CHANGES_REFUSAL;
     for (const [index, call] of calls.entries()) {
+      if (refusedLinear.has(index)) {
+        results.push({
+          type: 'tool_result',
+          tool_use_id: call.id,
+          content: JSON.stringify({ error: refusal }),
+          is_error: true,
+        });
+        continue;
+      }
       if (turn.maxCallsPerRound !== undefined && index >= turn.maxCallsPerRound) {
         results.push({ type: 'tool_result', tool_use_id: call.id, content: TOOL_LIMIT_NOTICE, is_error: true });
         continue;

@@ -46,6 +46,10 @@ export const MAX_POLL_OPTION_CHARS = 100;
 export const MIN_POLL_OPTIONS = 2;
 export const MAX_POLL_OPTIONS = 12;
 
+/** Issues one update_issues call may change, on one card. */
+export const MIN_UPDATE_ISSUES = 2;
+export const MAX_UPDATE_ISSUES = 10;
+
 /** Release notes one whats_new call returns: 1 to 10, 3 by default. */
 export const MIN_WHATS_NEW_COUNT = 1;
 export const MAX_WHATS_NEW_COUNT = 10;
@@ -133,6 +137,16 @@ function blockText(field: string, max: number) {
     .transform(textBlock)
     .pipe(z.string().min(1, `${field} must not be empty`).max(max, `${field} must be at most ${max} characters`));
 }
+
+const ISSUE_CHANGE_FIELDS = {
+  state: z.enum(STATE_CHOICES, { error: `state must be one of ${STATE_CHOICES.join(', ')}` }).optional(),
+  due_date: isoDate.nullable().optional(),
+  person: personName.optional(),
+  priority: z.enum(PRIORITY_CHOICES, { error: `priority must be one of ${PRIORITY_CHOICES.join(', ')}` }).optional(),
+};
+
+const hasIssueChange = (value: { state?: unknown; due_date?: unknown; person?: unknown; priority?: unknown }): boolean =>
+  value.state !== undefined || value.due_date !== undefined || value.person !== undefined || value.priority !== undefined;
 
 export const inputSchemas = {
   list_issues: z.object({
@@ -305,13 +319,38 @@ export const inputSchemas = {
   update_issue: z
     .object({
       identifier,
-      state: z.enum(STATE_CHOICES, { error: `state must be one of ${STATE_CHOICES.join(', ')}` }).optional(),
-      due_date: isoDate.nullable().optional(),
-      person: personName.optional(),
-      priority: z.enum(PRIORITY_CHOICES, { error: `priority must be one of ${PRIORITY_CHOICES.join(', ')}` }).optional(),
+      ...ISSUE_CHANGE_FIELDS,
     })
-    .refine((value) => value.state !== undefined || value.due_date !== undefined || value.person !== undefined || value.priority !== undefined, {
+    .refine(hasIssueChange, {
       message: 'give at least one of state, due_date, person or priority',
+    }),
+  update_issues: z
+    .object({
+      items: z
+        .array(
+          z
+            .object({
+              identifier,
+              ...ISSUE_CHANGE_FIELDS,
+            })
+            .refine(hasIssueChange, { message: 'each item must give at least one of state, due_date, person or priority' }),
+          { error: 'items must be a list of 2 to 10 issue changes' },
+        )
+        .min(MIN_UPDATE_ISSUES, `give at least ${MIN_UPDATE_ISSUES} issues`)
+        .max(MAX_UPDATE_ISSUES, `give at most ${MAX_UPDATE_ISSUES} issues`),
+    })
+    .superRefine((value, ctx) => {
+      const seen = new Set<string>();
+      value.items.forEach((item, index) => {
+        if (seen.has(item.identifier)) {
+          ctx.addIssue({
+            code: 'custom',
+            path: ['items', index, 'identifier'],
+            message: `duplicate identifier ${item.identifier}: each issue may appear only once`,
+          });
+        }
+        seen.add(item.identifier);
+      });
     }),
   add_comment: z.object({ identifier, text: blockText('text', MAX_COMMENT_CHARS) }),
   create_issue: z.object({
@@ -331,7 +370,7 @@ export const inputSchemas = {
 export type ToolName = keyof typeof inputSchemas;
 export type ToolInput<N extends ToolName> = z.infer<(typeof inputSchemas)[N]>;
 
-export const WRITE_TOOLS: ReadonlySet<ToolName> = new Set(['set_due_date', 'set_state', 'assign', 'update_issue', 'add_comment', 'create_issue', 'update_person']);
+export const WRITE_TOOLS: ReadonlySet<ToolName> = new Set(['set_due_date', 'set_state', 'assign', 'update_issue', 'update_issues', 'add_comment', 'create_issue', 'update_person']);
 
 /** The poll and pin write tools, exec tier only: each posts a card and acts in the chat on the press. */
 export const POLL_WRITE_TOOLS: ReadonlySet<ToolName> = new Set(['create_poll', 'close_poll', 'pin_message', 'unpin_message']);
@@ -370,7 +409,7 @@ export const MEMBER_TOOLS: ReadonlySet<string> = new Set<ToolName>([
 export const LINEAR_READ_TOOLS: ReadonlySet<string> = new Set<ToolName>(['list_issues', 'get_issue', 'list_teams', 'list_people']);
 
 /** The Linear write tools; each posts a confirmation card and changes Linear only on the asker's press. */
-export const LINEAR_WRITE_TOOLS: ReadonlySet<string> = new Set<ToolName>(['set_due_date', 'set_state', 'assign', 'update_issue', 'add_comment', 'create_issue']);
+export const LINEAR_WRITE_TOOLS: ReadonlySet<string> = new Set<ToolName>(['set_due_date', 'set_state', 'assign', 'update_issue', 'update_issues', 'add_comment', 'create_issue']);
 
 /** The Linear tools of an officer: every read and write, scoped by the runner to the officer's own teams. */
 export const OFFICER_LINEAR_TOOLS: ReadonlySet<string> = new Set<string>([...LINEAR_READ_TOOLS, ...LINEAR_WRITE_TOOLS]);
@@ -496,6 +535,33 @@ export const TOOLS: Anthropic.Tool[] = [
         priority: { type: 'string', enum: [...PRIORITY_CHOICES], description: 'The new priority. Leave out to keep it.' },
       },
       required: ['identifier'],
+    },
+  },
+  {
+    name: 'update_issues',
+    description: `Propose changes to 2 to ${MAX_UPDATE_ISSUES} issues as ONE card: each item names an issue and the changes to it (a new state, a new or cleared due date, a new or removed assignee, a new priority). Use it whenever one message asks for changes to more than one issue: all changes go on this one card. Each item must give at least one change, and each issue appears at most once. ${CONFIRM_NOTE}`,
+    input_schema: {
+      type: 'object',
+      properties: {
+        items: {
+          type: 'array',
+          minItems: MIN_UPDATE_ISSUES,
+          maxItems: MAX_UPDATE_ISSUES,
+          description: 'The issues to change, each with its identifier and at least one change.',
+          items: {
+            type: 'object',
+            properties: {
+              identifier: identifierProperty,
+              state: { type: 'string', enum: [...STATE_CHOICES] },
+              due_date: { type: ['string', 'null'], description: 'YYYY-MM-DD, or null to clear the due date. Leave out to keep it.' },
+              person: { type: 'string', description: 'A person name from list_people, or "nobody" to remove the assignee. Leave out to keep it.' },
+              priority: { type: 'string', enum: [...PRIORITY_CHOICES], description: 'The new priority. Leave out to keep it.' },
+            },
+            required: ['identifier'],
+          },
+        },
+      },
+      required: ['items'],
     },
   },
   {
