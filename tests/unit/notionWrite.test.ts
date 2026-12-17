@@ -131,6 +131,20 @@ describe('containsEmail', () => {
   });
 
   it.each([
+    ['a malformed run after valid escapes', 'a%40b%2Eorg%ZZ'],
+    ['a truncated multibyte escape after the dot', 'a%40b.org%E0%A4'],
+    ['a bad byte inside the same run as the at', 'a%40%E0b.org'],
+    ['a bad byte inside the same run as the dot', 'a@b%2E%E0org'],
+  ])('finds an address next to a malformed percent run: %s', (_label, text) => {
+    expect(containsEmail(text)).toBe(true);
+  });
+
+  it('counts text that is still changing after the last decode pass as an email', () => {
+    expect(containsEmail(`Call%${'25'.repeat(8)}40now`)).toBe(true);
+    expect(containsEmail(`Call%${'25'.repeat(2)}40now`)).toBe(false);
+  });
+
+  it.each([
     '@channel',
     'ping @channel about the venue',
     'meet at the venue',

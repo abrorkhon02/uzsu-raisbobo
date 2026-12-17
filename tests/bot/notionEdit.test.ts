@@ -609,7 +609,33 @@ describe('a fresh exec check at proposal', () => {
   });
 });
 
+describe('exec access during the property read', () => {
+  it('posts no card when access is revoked while the property is read', async () => {
+    const { h, de } = await world();
+    de.onReadProperties = () => h.tg.setStatus(GROUP_ID, TG.amina.id, 'left');
+    h.model.script(tool('notion_update_property', { page: 'row-de', property: 'Status', value: 'Done' }), text('Done.'));
+
+    await h.send(privateText(TG.amina, 'please change Notion'));
+
+    expect(h.tg.cardsIn(TG.amina.id)).toEqual([]);
+    expect(de.writes).toEqual([]);
+    expect(logLines(h, 'notion_write_refused')).toMatchObject([{ kind: 'notion_update_property', reason: 'not_exec' }]);
+  });
+});
+
 describe('the target at the press', () => {
+  it('writes nothing when the page left the index during the property re-read', async () => {
+    const { h, de, index } = await world();
+    await ask(h, 'notion_update_property', { page: 'row-de', property: 'Status', value: 'Done' });
+    const card = lastCard(h);
+    de.onReadProperties = () => index.load(PAGES.filter((page) => page.id !== 'row-de'));
+
+    await h.press(TG.amina, card, DO_IT);
+
+    expect(de.writes).toEqual([]);
+    expect(h.tg.message(card.chatId, card.messageId).text).toBe(`${card.text}\n\n⚠️ Not written: the page is no longer in the knowledge index for that workspace. Nothing changed.`);
+  });
+
   it('writes nothing when the page left the knowledge index', async () => {
     const { h, de, index } = await world();
     await ask(h, 'notion_append', { page: 'page-de', text: 'Body' });
@@ -668,6 +694,21 @@ describe('the complete write on the card', () => {
     expect(h.tg.cardsIn(TG.amina.id)).toEqual([]);
     expect(de.writes).toEqual([]);
     expect(logLines(h, 'notion_write_refused')).toMatchObject([{ kind: 'notion_create_page', reason: 'too_long' }]);
+  });
+});
+
+describe('the plain fallback of the card', () => {
+  it('refuses a multiline text whose plain form passes the limit while the HTML stays under it', async () => {
+    const { h, de } = await world();
+    const text = Array.from({ length: 1500 }, () => 'x').join('\n');
+
+    const result = await ask(h, 'notion_append', { page: 'page-de', text });
+
+    expect(result.is_error).toBe(true);
+    expect(errorOf(result)).toContain('too long to show on a card');
+    expect(h.tg.cardsIn(TG.amina.id)).toEqual([]);
+    expect(de.writes).toEqual([]);
+    expect(logLines(h, 'notion_write_refused')).toMatchObject([{ kind: 'notion_append', reason: 'too_long' }]);
   });
 });
 

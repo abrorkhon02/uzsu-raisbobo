@@ -382,8 +382,7 @@ export class ActionService {
     try {
       const notion = this.options.notionSources?.find((source) => source.workspace === payload.workspace)?.notion;
       if (!notion) throw new Error('no Notion client for the workspace of this card');
-      const known = this.options.knowledge?.page(payload.targetId, 'all');
-      if (!known || known.workspace !== payload.workspace) throw new NotionRejection('page');
+      this.requireKnownTarget(payload);
       const outbound =
         payload.kind === 'notion_create_page'
           ? [payload.title, payload.text]
@@ -399,6 +398,7 @@ export class ActionService {
           await notion.appendBlocks(payload.targetId, textToBlocks(payload.text));
         } else {
           await this.requireFieldUnchanged(notion, payload);
+          this.requireKnownTarget(payload);
           await notion.updateProperties(payload.targetId, propertyBody(payload.property, payload.propertyType, payload.value));
         }
       } catch (error) {
@@ -417,6 +417,12 @@ export class ActionService {
     logger.info({ event: 'notion_write', kind: payload.kind, pageId, outcome }, `notion write ${outcome}`);
     await this.refreshNotionPage(payload.workspace, pageId);
     return partial === null ? { identifier: null } : { identifier: null, partial };
+  }
+
+  /** The target must be in the knowledge index with the card's workspace; checked again after every await, right before a dispatch. */
+  private requireKnownTarget(payload: { targetId: string; workspace: 'DE' | 'UK' }): void {
+    const known = this.options.knowledge?.page(payload.targetId, 'all');
+    if (!known || known.workspace !== payload.workspace) throw new NotionRejection('page');
   }
 
   /** Reads the property again and rejects the card when its type, its option or its current value is not what the card showed. */

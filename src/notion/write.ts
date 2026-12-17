@@ -29,13 +29,13 @@ function codePoint(value: number, whole: string): string {
   return Number.isInteger(value) && value >= 0 && value <= 0x10ffff ? String.fromCodePoint(value) : whole;
 }
 
-/** Percent-encoded runs decoded where they are valid UTF-8; a malformed run stays as it is. */
+/** Percent-encoded runs decoded where they are valid UTF-8; in a malformed run every escape that is one ASCII byte is still decoded, so "%40" and "%2E" never survive next to a bad byte. */
 function decodePercent(text: string): string {
   return text.replace(/(?:%[0-9a-f]{2})+/gi, (run) => {
     try {
       return decodeURIComponent(run);
     } catch {
-      return run;
+      return run.replace(/%([0-7][0-9a-f])/gi, (_whole, hex: string) => String.fromCharCode(Number.parseInt(hex, 16)));
     }
   });
 }
@@ -46,7 +46,8 @@ function decodePercent(text: string): string {
  * characters, percent-encoding, HTML numeric and named entities (decoded
  * repeatedly, so double encoding is caught) and "(at)", "[at]" or " at "
  * before a dotted domain. Notion pages are public by link, so emails stay
- * out of every write.
+ * out of every write. Fails closed: text that is still changing after the
+ * last decode pass counts as an email.
  */
 export function containsEmail(text: string): boolean {
   let current = text;
@@ -57,7 +58,7 @@ export function containsEmail(text: string): boolean {
     if (next === normal) return false;
     current = next;
   }
-  return false;
+  return true;
 }
 
 /** The text as Notion rich-text items of at most 2000 characters, never cutting a surrogate pair. */

@@ -9,6 +9,8 @@ export class FakeNotion implements NotionClient {
   readonly failReads = new Set<string>();
   /** Ids whose read rejects with this exact error, for a 403 or 404 answer. */
   readonly readErrors = new Map<string, Error>();
+  /** Runs at the start of every property read, as something that happens while the read is in flight. */
+  onReadProperties: (() => void) | null = null;
   /** Every page read, in order. */
   readonly reads: string[] = [];
   /** When set, listing fails with it. */
@@ -80,6 +82,7 @@ export class FakeNotion implements NotionClient {
   }
 
   getPageProperties(pageId: string): Promise<NotionPageProperty[]> {
+    this.onReadProperties?.();
     const mapped = this.readErrors.get(pageId);
     if (mapped) return Promise.reject(mapped);
     return Promise.resolve((this.properties.get(pageId) ?? []).map((property) => ({ ...property, options: [...property.options] })));

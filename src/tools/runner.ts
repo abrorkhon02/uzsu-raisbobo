@@ -17,7 +17,7 @@ import type { ActionService, Placement } from '../services/actions';
 import { fieldProblem, normalizeField, normalizeUsername, REGISTER_FIELDS, type RegisterField } from '../register/fields';
 import type { RegisterPerson, Store } from '../store/types';
 import { TELEGRAM_MAX_TEXT, truncate } from '../text';
-import { cardText, commentBody, factSource, type ActionPayload } from './actions';
+import { cardPlain, cardText, commentBody, factSource, type ActionPayload } from './actions';
 import {
   inputSchemas,
   isToolName,
@@ -602,9 +602,12 @@ export class ToolRunner {
 
   /** Posts a Notion card only when it shows the complete write within Telegram's limit, leaving room for the status line it gets. */
   private async postNotion(payload: ActionPayload, context: ExecToolContext, refuse: (reason: string, message: string) => never): Promise<ToolOutcome> {
-    if (cardText(payload, 'pending').length > TELEGRAM_MAX_TEXT - NOTION_CARD_MARGIN) {
+    const limit = TELEGRAM_MAX_TEXT - NOTION_CARD_MARGIN;
+    if (cardText(payload, 'pending').length > limit || cardPlain(payload, 'pending').length > limit) {
       refuse('too_long', 'That write is too long to show on a card, and a card must show the complete write. Shorten the text and ask again. Nothing was proposed.');
     }
+    // The last await before the card is posted: access revoked during the property read gets no card.
+    if (!(await this.options.actions.execNow(context.asker.telegramId, context.placement.chatId))) refuse('not_exec', 'You can no longer edit Notion from this chat. Nothing was proposed.');
     return this.post(payload, context);
   }
 
