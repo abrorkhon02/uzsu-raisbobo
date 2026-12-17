@@ -31,7 +31,9 @@ import {
   type PersonNote,
   type NotionNote,
   type PollNote,
+  type ReminderNote,
 } from '../tools/actions';
+import { MAX_CHAT_REMINDERS } from '../tools/definitions';
 
 /** A Notion card the press refuses before writing: the page or the field is no longer what the card showed. */
 class NotionRejection extends Error {
@@ -44,6 +46,13 @@ class NotionRejection extends Error {
 class PollRejection extends Error {
   constructor(readonly note: PollNote) {
     super(`poll card rejected: ${note}`);
+  }
+}
+
+/** A reminder card the press ends without a reminder, with the reason its card shows. */
+class ReminderRejection extends Error {
+  constructor(readonly note: ReminderNote) {
+    super(`reminder card rejected: ${note}`);
   }
 }
 
@@ -331,7 +340,7 @@ export class ActionService {
         }
       } catch (error) {
         outcome = 'failed';
-        if (error instanceof NotionRejection || error instanceof PollRejection) note = error.note;
+        if (error instanceof NotionRejection || error instanceof PollRejection || error instanceof ReminderRejection) note = error.note;
         else logError(logger, error, 'action_failed');
       }
       try {
@@ -353,7 +362,31 @@ export class ActionService {
     if (payload.kind === 'forget_message') return this.forget(row, payload);
     if (isNotionAction(payload)) return this.writeNotion(row, payload);
     if (isChatAction(payload)) return this.actInChat(row, payload);
+    if (payload.kind === 'chat_reminder') return this.storeReminder(row, payload);
     return executeAction(this.options.linear, payload);
+  }
+
+  /**
+   * Stores the reminder of a card in the chat of the card and its topic. A time that has passed while the card waited,
+   * or a chat that filled up, ends the card without a reminder.
+   */
+  private async storeReminder(row: PendingAction, payload: Extract<ActionPayload, { kind: 'chat_reminder' }>): Promise<ExecutionResult> {
+    const { store, clock } = this.options;
+    const now = clock();
+    const dueAt = new Date(payload.dueAt);
+    if (dueAt.getTime() <= now.getTime()) throw new ReminderRejection('past');
+    if ((await store.countActiveChatReminders({ chatId: row.chatId })) >= MAX_CHAT_REMINDERS) throw new ReminderRejection('full');
+    await store.createChatReminder({
+      chatId: row.chatId,
+      threadId: payload.threadId ?? null,
+      createdBy: row.telegramUserId,
+      createdByTier: 'exec',
+      text: payload.text,
+      dueAt,
+      repeat: payload.repeat,
+      createdAt: now,
+    });
+    return { identifier: null };
   }
 
   /**

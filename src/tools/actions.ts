@@ -1,10 +1,10 @@
 import { z } from 'zod';
-import { cardStatus, commentPrefix, forgetStatus, notionStatus, personStatus, pollStatus, SAVE_QUESTION, saveStatus } from '../copy';
+import { cardStatus, commentPrefix, forgetStatus, notionStatus, personStatus, pollStatus, reminderStatus, SAVE_QUESTION, saveStatus } from '../copy';
 import { REGISTER_FIELDS, type RegisterField } from '../register/fields';
 import { berlinDateTime } from '../clock';
 import { priorityLabel, type LinearClient } from '../linear/types';
 import { WRITABLE_PROPERTY_TYPES } from '../notion/types';
-import { MAX_POLL_OPTION_CHARS, MAX_POLL_OPTIONS, MAX_POLL_QUESTION_CHARS, MIN_POLL_OPTIONS } from './definitions';
+import { MAX_POLL_OPTION_CHARS, MAX_POLL_OPTIONS, MAX_POLL_QUESTION_CHARS, MAX_REMINDER_TEXT_CHARS, MIN_POLL_OPTIONS, REMINDER_REPEATS } from './definitions';
 import { formatDayMonth } from '../reminders/dates';
 import { safeUrl } from '../reminders/html';
 import { htmlToPlain } from '../format/html';
@@ -168,6 +168,17 @@ export const payloadSchema = z.discriminatedUnion('kind', [
     messageId: z.number().int(),
     pollQuestion: z.string().nullable(),
   }),
+  z.object({
+    kind: z.literal('chat_reminder'),
+    askerName: z.string(),
+    ...chatTarget,
+    /** The chat's title as the card shows it; absent in a chat without one. */
+    chatTitle: z.string().nullable().optional(),
+    text: z.string().min(1).max(MAX_REMINDER_TEXT_CHARS),
+    /** The due instant as an ISO UTC string. */
+    dueAt: z.string().min(1),
+    repeat: z.enum(REMINDER_REPEATS),
+  }),
 ]);
 
 export type ActionPayload = z.infer<typeof payloadSchema>;
@@ -205,6 +216,7 @@ export function payloadIdentifier(payload: ActionPayload): string | null {
     case 'close_poll':
     case 'pin_message':
     case 'unpin_message':
+    case 'chat_reminder':
       return null;
     default:
       return payload.identifier;
@@ -374,6 +386,17 @@ function cardParts(payload: ActionPayload, today?: string): CardParts {
         detail: payload.kind === 'pin_message' ? 'Without a notification' : null,
         block: null,
       };
+    case 'chat_reminder': {
+      const due = new Date(payload.dueAt);
+      const when = Number.isNaN(due.getTime()) ? 'unknown time' : `${berlinDateTime(due)} Berlin time`;
+      const title = payload.chatTitle === null || payload.chatTitle === undefined ? 'this chat' : shown(payload.chatTitle);
+      return {
+        header: 'Set a reminder',
+        issue: escapeHtml(singleLine(payload.text)),
+        detail: escapeHtml([when, ...(payload.repeat === 'none' ? [] : [`Repeats ${payload.repeat}`]), `In ${title}`].join('\n')),
+        block: null,
+      };
+    }
     case 'create_issue': {
       const facts = [payload.assigneeName === null ? null : shown(payload.assigneeName), payload.dueDate === null ? null : `due ${dayLabel(payload.dueDate, today)}`].filter(
         (fact): fact is string => fact !== null,
@@ -441,6 +464,8 @@ function statusLine(payload: ActionPayload, state: CardState, created: CreatedIs
     case 'pin_message':
     case 'unpin_message':
       return pollCardStatus(payload.kind, state, isPollNote(note) ? note : undefined);
+    case 'chat_reminder':
+      return reminderCardStatus(state, isReminderNote(note) ? note : undefined);
     case 'notion_create_page':
     case 'notion_append':
     case 'notion_update_property':
@@ -468,7 +493,9 @@ export type PersonNote = keyof typeof personStatus.rejected;
 export type NotionNote = 'partial' | keyof typeof notionStatus.rejected;
 /** Why a poll or pin card ended without its change: the bot may not pin here, or the poll was already closed. */
 export type PollNote = keyof typeof pollStatus.rejected;
-export type CardNote = PersonNote | NotionNote | PollNote;
+/** Why a reminder card ended without a reminder: its time passed, or the chat is full. */
+export type ReminderNote = keyof typeof reminderStatus.rejected;
+export type CardNote = PersonNote | NotionNote | PollNote | ReminderNote;
 
 const NOTION_NOTES: readonly string[] = ['partial', ...Object.keys(notionStatus.rejected)];
 const isNotionNote = (note: CardNote | undefined): note is NotionNote => note !== undefined && NOTION_NOTES.includes(note);
@@ -476,6 +503,17 @@ const PERSON_NOTES: readonly string[] = Object.keys(personStatus.rejected);
 const isPersonNote = (note: CardNote | undefined): note is PersonNote => note !== undefined && PERSON_NOTES.includes(note);
 const POLL_NOTES: readonly string[] = Object.keys(pollStatus.rejected);
 const isPollNote = (note: CardNote | undefined): note is PollNote => note !== undefined && POLL_NOTES.includes(note);
+
+const REMINDER_NOTES: readonly string[] = Object.keys(reminderStatus.rejected);
+const isReminderNote = (note: CardNote | undefined): note is ReminderNote => note !== undefined && REMINDER_NOTES.includes(note);
+
+/** A reminder card says it is set, or in plain words why not. */
+function reminderCardStatus(state: CardState, note: ReminderNote | undefined): string | null {
+  if (state === 'done') return reminderStatus.done;
+  if (state === 'failed') return note === undefined ? reminderStatus.failed : reminderStatus.rejected[note];
+  if (state === 'interrupted') return reminderStatus.interrupted;
+  return cardStatus[state];
+}
 
 /** A poll or pin card says what happened in the chat, or in plain words why nothing did. */
 function pollCardStatus(kind: 'create_poll' | 'close_poll' | 'pin_message' | 'unpin_message', state: CardState, note: PollNote | undefined): string | null {
@@ -568,5 +606,7 @@ export async function executeAction(linear: LinearClient, payload: ActionPayload
     case 'pin_message':
     case 'unpin_message':
       throw new Error('a poll or pin is run by the action service, never through Linear');
+    case 'chat_reminder':
+      throw new Error('a reminder is stored by the action service, never through Linear');
   }
 }

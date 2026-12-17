@@ -8,7 +8,7 @@ import { memberToolList, toolList, type ToolName } from '../tools/definitions';
 // the guide test, and a tool that is not offered never appears.
 
 /** The sections the guide is grouped into, in display order. */
-export type GuideGroup = 'uzsu' | 'people' | 'linear' | 'changes' | 'knowledge' | 'memory' | 'polls' | 'mail';
+export type GuideGroup = 'uzsu' | 'people' | 'linear' | 'changes' | 'knowledge' | 'memory' | 'polls' | 'reminders' | 'mail';
 
 /** One ability: its section, what it does for the person, and a request they could send. */
 export interface GuideLine {
@@ -17,7 +17,7 @@ export interface GuideLine {
   example: string;
 }
 
-const GROUP_ORDER: readonly GuideGroup[] = ['uzsu', 'people', 'linear', 'changes', 'knowledge', 'memory', 'polls', 'mail'];
+const GROUP_ORDER: readonly GuideGroup[] = ['uzsu', 'people', 'linear', 'changes', 'knowledge', 'memory', 'polls', 'reminders', 'mail'];
 
 const GROUP_TITLES: Record<'exec' | 'member', Record<GuideGroup, string>> = {
   exec: {
@@ -28,6 +28,7 @@ const GROUP_TITLES: Record<'exec' | 'member', Record<GuideGroup, string>> = {
     knowledge: '📚 Knowledge',
     memory: '💬 Chat memory',
     polls: '🗳 Polls and pins',
+    reminders: '⏰ Reminders, in this chat on a card you confirm, or private',
     mail: '✉️ Mail, private chat only',
   },
   member: {
@@ -38,6 +39,7 @@ const GROUP_TITLES: Record<'exec' | 'member', Record<GuideGroup, string>> = {
     knowledge: '📚 Knowledge',
     memory: '💬 Chat memory',
     polls: '🗳 Polls',
+    reminders: '⏰ Private reminders',
     mail: '✉️ Mail',
   },
 };
@@ -69,6 +71,9 @@ export const GUIDE_LINES: Record<ToolName, GuideLine> = {
   poll_results: { group: 'polls', ability: 'Show the results of a poll I posted, with who voted what in a named poll', example: 'How did the venue poll go?' },
   pin_message: { group: 'polls', ability: 'Pin a message or my latest poll without a notification, on a card you confirm', example: 'Pin this.' },
   unpin_message: { group: 'polls', ability: 'Unpin a message or my latest poll, on a card you confirm', example: 'Unpin that poll.' },
+  set_reminder: { group: 'reminders', ability: 'Remind you by private message, or leadership in this chat on a card they confirm', example: 'Remind me on Friday at 18:00 to send the poster.' },
+  list_reminders: { group: 'reminders', ability: 'List the active reminders you may see', example: 'Which reminders do I have?' },
+  cancel_reminder: { group: 'reminders', ability: 'Cancel a reminder by its id or words', example: 'Cancel the poster reminder.' },
   find_people: { group: 'people', ability: 'Look up people by name, team, role or country', example: 'Who is in the InfoCom team?' },
   update_person: { group: 'people', ability: 'Add a person or change an entry, on a card you confirm', example: 'Add Malika to InfoCom as Head of InfoCom.' },
 };
