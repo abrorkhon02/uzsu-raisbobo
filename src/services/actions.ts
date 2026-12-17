@@ -131,6 +131,36 @@ function shownState(state: PendingAction['state']): CardState {
   return state === 'running' || state === 'pending' ? 'interrupted' : state;
 }
 
+/** What became of a turn's cards: the actions that got a card, and those that did not, each in turn order. */
+export interface CardsPosted {
+  posted: ActionPayload[];
+  missing: ActionPayload[];
+}
+
+/** What a shared card shows of an action's outcome beyond its state, kept in the action's payload until the card is final. */
+interface ShownOutcome {
+  created?: CreatedIssue;
+  note?: CardNote;
+}
+
+/** The payload of an ended action of a shared card, carrying what its card shows; undefined when the state says it all. */
+function withShown(payload: ActionPayload, shown: ShownOutcome): unknown {
+  return shown.created === undefined && shown.note === undefined ? undefined : { ...payload, shown };
+}
+
+/** What a stored payload carries of its action's outcome; nothing when absent or malformed. */
+function shownOf(stored: unknown): ShownOutcome {
+  if (typeof stored !== 'object' || stored === null || !('shown' in stored)) return {};
+  const shown = stored.shown;
+  if (typeof shown !== 'object' || shown === null) return {};
+  const { created, note } = shown as { created?: unknown; note?: unknown };
+  const issue =
+    typeof created === 'object' && created !== null && typeof (created as CreatedIssue).url === 'string' && typeof (created as CreatedIssue).identifier === 'string'
+      ? { url: (created as CreatedIssue).url, identifier: (created as CreatedIssue).identifier }
+      : undefined;
+  return { ...(issue ? { created: issue } : {}), ...(typeof note === 'string' ? { note: note as CardNote } : {}) };
+}
+
 export interface PressInput {
   fromId: number;
   chatId: number;
@@ -193,6 +223,8 @@ export class ActionService {
   private readonly dispatched = new Set<string>();
   /** Shared cards this process is running; recovery ends their stranded actions but leaves the card edit to the run. */
   private readonly runningBatches = new Set<string>();
+  /** Actions of a shared card this process is running that wait for an earlier one; recovery leaves them alone. */
+  private readonly queued = new Set<string>();
   private readonly saveFact: FactSink;
 
   constructor(private readonly options: ActionServiceOptions) {
@@ -272,20 +304,22 @@ export class ActionService {
    * posts it; several share one card listing each in order, with one row per
    * action linked by the first action's id, so each keeps its own claim,
    * outcome and audit row. A shared card that would not fit Telegram's limit
-   * falls back to one card per action. True when every action got its card.
+   * falls back to one card per action, and then some may get a card while
+   * others do not. Says which actions got a card.
    */
-  async proposeAll(payloads: readonly ActionPayload[], telegramUserId: number, placement: Placement, question?: CardQuestion): Promise<boolean> {
-    if (payloads.length === 0) return true;
-    if (payloads.length === 1) return this.propose(payloads[0]!, telegramUserId, placement, question);
+  async proposeAll(payloads: readonly ActionPayload[], telegramUserId: number, placement: Placement, question?: CardQuestion): Promise<CardsPosted> {
+    const all = (posted: boolean): CardsPosted => (posted ? { posted: [...payloads], missing: [] } : { posted: [], missing: [...payloads] });
+    if (payloads.length === 0) return all(true);
+    if (payloads.length === 1) return all(await this.propose(payloads[0]!, telegramUserId, placement, question));
     const today = berlinDate(this.options.clock());
     const pending: BatchItem[] = payloads.map((payload) => ({ payload, state: 'pending' }));
     const limit = TELEGRAM_MAX_TEXT - BATCH_CARD_MARGIN - BATCH_STATUS_ROOM * payloads.length;
     if (batchCardText(pending, today).length > limit || batchCardPlain(pending, today).length > limit) {
-      let all = true;
-      for (const payload of payloads) all = (await this.propose(payload, telegramUserId, placement, question)) && all;
-      return all;
+      const result: CardsPosted = { posted: [], missing: [] };
+      for (const payload of payloads) result[(await this.propose(payload, telegramUserId, placement, question)) ? 'posted' : 'missing'].push(payload);
+      return result;
     }
-    return this.proposeBatch(payloads, telegramUserId, placement, question);
+    return all(await this.proposeBatch(payloads, telegramUserId, placement, question));
   }
 
   private async proposeBatch(payloads: readonly ActionPayload[], telegramUserId: number, placement: Placement, question?: CardQuestion): Promise<boolean> {
@@ -295,9 +329,6 @@ export class ActionService {
     const ids = payloads.map(() => this.newId());
     const batchId = ids[0]!;
     const items: BatchItem[] = payloads.map((payload) => ({ payload, state: 'pending' }));
-    const dropRows = async (): Promise<void> => {
-      for (const id of ids) await store.deletePending(id).catch((e: unknown) => logError(logger, e, 'pending_delete_failed'));
-    };
     let postedId: number | null = null;
     try {
       for (const [index, payload] of payloads.entries()) {
@@ -320,7 +351,8 @@ export class ActionService {
         reply_markup: cardKeyboard(payloads.some((payload) => payload.kind === 'save_fact'), batchId),
       }, truncate(batchCardPlain(items, today), TELEGRAM_MAX_TEXT), { onSent: (_id, text) => (shown = text) });
       postedId = messageId;
-      for (const id of ids) await store.setCardMessage(id, messageId);
+      // Every action is linked to the card at once: none can be pressed before all are.
+      if (!(await store.bindBatchCard(batchId, messageId))) throw new Error('shared card not linked to its actions');
       if (question && this.options.memory) {
         // As for a single card: the turn awaits the store before it ends, and the card is recorded once.
         const recorded = this.options.memory.recordAnswer({
@@ -340,7 +372,7 @@ export class ActionService {
       return true;
     } catch (error) {
       logError(logger, error, 'card_post_failed');
-      await dropRows();
+      if (!(await this.dropBatch(batchId))) return true;
       if (postedId !== null) {
         const today = berlinDate(clock());
         const cancelled = items.map((item) => ({ ...item, state: 'cancelled' as const }));
@@ -350,6 +382,28 @@ export class ActionService {
         );
       }
       return false;
+    }
+  }
+
+  /**
+   * Removes the actions of a shared card whose post failed, only while every
+   * one is still pending. False when a press claimed the card meanwhile: the
+   * card is live then and its run shows the outcome. A store that fails here
+   * leaves the actions to expire.
+   */
+  private async dropBatch(batchId: string): Promise<boolean> {
+    const { store, logger } = this.options;
+    try {
+      if (await store.deleteBatchIfPending(batchId)) return true;
+    } catch (error) {
+      logError(logger, error, 'pending_delete_failed');
+      return true;
+    }
+    try {
+      return (await store.getBatch(batchId)).every((row) => row.state === 'pending');
+    } catch (error) {
+      logError(logger, error, 'pending_read_failed');
+      return true;
     }
   }
 
@@ -402,7 +456,7 @@ export class ActionService {
     const { store, clock } = this.options;
     const rows = await store.getBatch(batchId);
     const first = rows[0];
-    if (!first || first.id !== input.id) return { toast: toast.stale };
+    if (!first || first.id !== input.id || rows.some((row) => row.cardMessageId !== input.messageId)) return { toast: toast.stale };
     const payloads = rows.map((row) => parsePayload(row.payload));
     if (first.telegramUserId !== input.fromId) {
       for (const [index, row] of rows.entries()) await this.log(input.fromId, row, payloads[index] ?? null, 'refused');
@@ -450,30 +504,49 @@ export class ActionService {
   }
 
   /**
-   * Runs a claimed shared card. The asker is checked once, as for one action;
+   * Runs a claimed shared card. The asker is checked first, as for one action;
    * one who lost access gets every action cancelled and nothing shown. Then
    * each action runs in order through the same step as a single card, with the
    * same checks right before its write; a failure never stops the next one.
-   * The card is edited once at the end with every outcome, each action is
-   * logged, and the payloads are cleared only after the whole card.
+   * The asker is checked again before each later action: one who lost access
+   * meanwhile stops the rest, which end cancelled. An action waiting its turn
+   * gets its claim time when it starts, so a slow earlier action never makes
+   * it look stranded. Each action is logged and its outcome stored as it ends;
+   * the card is edited once at the end, then marked final with the payloads
+   * cleared.
    */
   private async runBatch(rows: readonly PendingAction[], payloads: readonly ActionPayload[]): Promise<void> {
-    const { store, clock, logger, access } = this.options;
+    const { store, clock, logger } = this.options;
     const first = rows[0]!;
     const batchId = first.batchId!;
-    if (!(await access.execIn(first.telegramUserId, first.chatId, { fresh: true }))) {
+    if (!(await this.execNow(first.telegramUserId, first.chatId))) {
       for (const row of rows) await this.quietly('pending_finish_failed', () => store.finishPending(row.id, 'cancelled', clock()));
-      for (const row of rows) await this.quietly('payload_clear_failed', () => store.clearPayload(row.id));
+      await this.quietly('batch_finalize_failed', () => store.finalizeBatch(batchId, clock()));
       for (const [index, row] of rows.entries()) await this.log(row.telegramUserId, row, payloads[index]!, 'cancelled');
       logger.info({ event: 'action_dropped_access_lost', batch: rows.length }, 'actions dropped, access lost');
       return;
     }
     const items: BatchItem[] = [];
-    const logs: { row: PendingAction; payload: ActionPayload; result: StepResult }[] = [];
     this.runningBatches.add(batchId);
+    for (const row of rows) this.queued.add(row.id);
     try {
+      let allowed = true;
       for (const [index, row] of rows.entries()) {
         const payload = payloads[index]!;
+        this.queued.delete(row.id);
+        if (allowed && index > 0) allowed = await this.stillAllowed(row);
+        if (!allowed) {
+          await this.quietly('pending_finish_failed', () => store.finishPending(row.id, 'cancelled', clock()));
+          items.push({ payload, state: 'cancelled' });
+          await this.log(row.telegramUserId, row, payload, 'cancelled');
+          logger.info({ event: 'action_dropped_access_lost', kind: payload.kind, batch: rows.length }, 'action dropped, access lost');
+          continue;
+        }
+        if (!(await this.startQueued(row))) {
+          // Ended meanwhile by recovery, which logged it: the card shows what the store holds.
+          items.push({ payload, state: await this.storedState(row.id) });
+          continue;
+        }
         let result: StepResult | null;
         try {
           result = await this.step(row, payload);
@@ -484,22 +557,45 @@ export class ActionService {
           continue;
         }
         if (result === null) {
-          // Ended meanwhile by recovery, which logged it: the card shows what the store holds.
           items.push({ payload, state: await this.storedState(row.id) });
           continue;
         }
         items.push({ payload, state: result.outcome, ...(result.created ? { created: result.created } : {}), ...(result.note ? { note: result.note } : {}) });
-        logs.push({ row, payload, result });
+        await this.log(row.telegramUserId, row, payload, result.outcome, result.identifier);
+        logger.info({ event: `action_${result.outcome}`, kind: payload.kind, batch: rows.length }, `action ${result.outcome}`);
       }
       await this.editBatchCard(first, items);
-      for (const row of rows) await this.quietly('payload_clear_failed', () => store.clearPayload(row.id));
+      await this.quietly('batch_finalize_failed', () => store.finalizeBatch(batchId, clock()));
     } finally {
-      for (const row of rows) this.dispatched.delete(row.id);
+      for (const row of rows) {
+        this.dispatched.delete(row.id);
+        this.queued.delete(row.id);
+      }
       this.runningBatches.delete(batchId);
     }
-    for (const { row, payload, result } of logs) {
-      await this.log(row.telegramUserId, row, payload, result.outcome, result.identifier);
-      logger.info({ event: `action_${result.outcome}`, kind: payload.kind, batch: rows.length }, `action ${result.outcome}`);
+  }
+
+  /** Whether the asker of a shared card is still an exec in its chat; a check that fails counts as no. */
+  private async stillAllowed(row: PendingAction): Promise<boolean> {
+    try {
+      return await this.execNow(row.telegramUserId, row.chatId);
+    } catch (error) {
+      logError(this.options.logger, error, 'access_check_failed');
+      return false;
+    }
+  }
+
+  /**
+   * Gives a queued action of a shared card its own claim time as it starts;
+   * false when it is no longer running. A store that fails here leaves the old
+   * claim time, which the step then judges as it would any other.
+   */
+  private async startQueued(row: PendingAction): Promise<boolean> {
+    try {
+      return await this.options.store.stampClaim(row.id, this.options.clock());
+    } catch (error) {
+      logError(this.options.logger, error, 'claim_stamp_failed');
+      return true;
     }
   }
 
@@ -601,7 +697,8 @@ export class ActionService {
       if (error instanceof NotionRejection || error instanceof PollRejection || error instanceof ReminderRejection) note = error.note;
       else logError(logger, error, 'action_failed');
     }
-    await this.quietly('pending_finish_failed', () => store.finishPending(row.id, outcome, clock()));
+    const shown = row.batchId === null ? undefined : withShown(payload, { ...(created ? { created } : {}), ...(note ? { note } : {}) });
+    await this.quietly('pending_finish_failed', () => store.finishPending(row.id, outcome, clock(), shown));
     return { outcome, identifier, ...(created ? { created } : {}), ...(note ? { note } : {}) };
   }
 
@@ -890,7 +987,8 @@ export class ActionService {
       else if (state === null) outcome = 'interrupted';
       else if (state !== 'running') return null;
     }
-    if (outcome === 'failed') await this.quietly('pending_finish_failed', () => store.finishPending(row.id, 'failed', clock()));
+    const shown = row.batchId === null || !note ? undefined : withShown(payload, { note });
+    if (outcome === 'failed') await this.quietly('pending_finish_failed', () => store.finishPending(row.id, 'failed', clock(), shown));
     return { outcome, identifier: null, ...(note ? { note } : {}) };
   }
 
@@ -1026,7 +1124,9 @@ export class ActionService {
    * one claimed here but not yet dispatched is interrupted like any other,
    * and its run then makes no Linear call. At startup the cutoff is now,
    * since nothing can be running yet. An action on a shared card is read with
-   * the rest of its card first, and the card is edited once. Returns the count.
+   * the rest of its card first, and the card is edited once. A shared card
+   * whose actions all ended but whose card never got its last edit is edited
+   * then. Returns the count interrupted.
    */
   async interruptStranded(cutoff: Date): Promise<number> {
     let count = 0;
@@ -1041,39 +1141,59 @@ export class ActionService {
       if (this.dispatched.has(row.id)) continue;
       if (await this.interrupt(row, this.options.clock())) count += 1;
     }
+    for (const batchId of await this.options.store.unfinalizedBatches()) {
+      if (this.runningBatches.has(batchId)) continue;
+      await this.finishBatchCard(await this.options.store.getBatch(batchId));
+    }
     return count;
   }
 
   /**
    * Interrupts the stranded actions of one shared card: each running action
-   * this process has not dispatched whose claim is at or before `cutoff`.
-   * Actions that already ended keep their outcome. The card is edited once,
-   * only when something was interrupted here, no run of this process holds the
-   * card (that run edits it at its end), every payload is still there and the
-   * owner is still allowed. Returns the count interrupted.
+   * this process has neither dispatched nor queued whose claim is at or before
+   * `cutoff`. Actions that already ended keep their outcome. Unless a run of
+   * this process holds the card (that run edits it at its end), the card then
+   * gets its last edit once every action has ended. Returns the count interrupted.
    */
   private async interruptBatch(batchId: string, cutoff: Date): Promise<number> {
     const { store, clock } = this.options;
     const rows = await store.getBatch(batchId);
-    const first = rows[0];
-    if (!first) return 0;
     const now = clock();
     const interrupted = new Set<string>();
     for (const row of rows) {
-      if (row.state !== 'running' || this.dispatched.has(row.id)) continue;
+      if (row.state !== 'running' || this.dispatched.has(row.id) || this.queued.has(row.id)) continue;
       if (row.claimedAt !== null && row.claimedAt > cutoff) continue;
       if (!(await store.interruptPending(row.id, now))) continue;
       interrupted.add(row.id);
       await this.log(row.telegramUserId, row, parsePayload(row.payload), 'interrupted');
     }
-    if (interrupted.size === 0 || this.runningBatches.has(batchId)) return interrupted.size;
-    const payloads = rows.map((row) => parsePayload(row.payload));
-    if (payloads.some((payload) => payload === null) || !(await this.ownerAllowed(first))) return interrupted.size;
-    await this.editBatchCard(
-      first,
-      rows.map((row, index) => ({ payload: payloads[index]!, state: interrupted.has(row.id) ? 'interrupted' : shownState(row.state) })),
-    );
+    if (!this.runningBatches.has(batchId)) await this.finishBatchCard(rows, interrupted);
     return interrupted.size;
+  }
+
+  /**
+   * The last edit of a shared card whose actions have all ended, from the
+   * stored rows read before any was interrupted here (`interrupted`): each
+   * action's stored outcome, with what its card shows. The card is edited only
+   * while every payload is there and the owner is still allowed; it is marked
+   * final either way, so it is never edited twice. A card already final, or
+   * with an action still waiting or running, is left alone.
+   */
+  private async finishBatchCard(rows: readonly PendingAction[], interrupted: ReadonlySet<string> = new Set()): Promise<void> {
+    const { store, clock } = this.options;
+    const first = rows[0];
+    if (!first || first.batchId === null || rows.some((row) => row.cardFinalAt !== null)) return;
+    const states = rows.map((row) => (interrupted.has(row.id) ? 'interrupted' : row.state));
+    if (states.some((state) => state === 'pending' || state === 'running')) return;
+    const payloads = rows.map((row) => parsePayload(row.payload));
+    if (payloads.every((payload) => payload !== null) && (await this.ownerAllowed(first))) {
+      await this.editBatchCard(
+        first,
+        rows.map((row, index) => ({ payload: payloads[index]!, state: shownState(states[index]!), ...shownOf(row.payload) })),
+      );
+    }
+    const batchId = first.batchId;
+    await this.quietly('batch_finalize_failed', () => store.finalizeBatch(batchId, clock()));
   }
 
   /** running -> interrupted, with the card edit and the audit row; false when the row was no longer running. */

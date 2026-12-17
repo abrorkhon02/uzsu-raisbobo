@@ -1,5 +1,5 @@
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
-import { CANCEL_BUTTON, DO_IT_BUTTON, SAVE_FOR_EXECS_BUTTON, SAVE_FOR_MEMBERS_BUTTON, toast } from '../../src/copy';
+import { CANCEL_BUTTON, CARD_NOT_POSTED, cardsPartlyPosted, DO_IT_BUTTON, SAVE_FOR_EXECS_BUTTON, SAVE_FOR_MEMBERS_BUTTON, toast } from '../../src/copy';
 import { LinearError } from '../../src/linear/types';
 import { parseCallbackData } from '../../src/services/actions';
 import { createHarness, GROUP_ID, MINUTE, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
@@ -224,7 +224,7 @@ describe('a shared card left running by a stopped process', () => {
     expect(h.tg.toasts).toEqual([toast.handled]);
   });
 
-  it('leaves a running Linear call alone in the sweep and never starts the action interrupted meanwhile', async () => {
+  it('leaves a slow Linear call and the action queued behind it alone in the sweep, and then runs the queued action', async () => {
     const { card, ids } = await proposeTwo();
     let releaseLinear: () => void = () => undefined;
     h.linear.gate = new Promise<void>((resolve) => {
@@ -234,20 +234,107 @@ describe('a shared card left running by a stopped process', () => {
     await h.deliver(callback(TG.amina, card.chatId, card.buttons[0]!.data!, card.messageId));
     await expect.poll(() => h.linear.mutations.length).toBe(1);
     const edits = h.tg.callsOf('editMessageText').length;
-    await h.advance(5 * MINUTE);
-    // The first action's call is still out: it stays running; the second, claimed as long ago and not started, is ended.
+    await h.advance(6 * MINUTE);
     expect(await h.store.getPending(ids[0]!)).toMatchObject({ state: 'running' });
-    expect(await h.store.getPending(ids[1]!)).toMatchObject({ state: 'interrupted' });
-    // The run holds the card, so the sweep leaves the edit to it.
+    expect(await h.store.getPending(ids[1]!)).toMatchObject({ state: 'running' });
     expect(h.tg.callsOf('editMessageText')).toHaveLength(edits);
+    h.linear.gate = null;
     releaseLinear();
     await h.app.idle();
 
-    expect(h.linear.mutations).toEqual([createTrip]);
-    expect(await h.store.getPending(ids[0]!)).toMatchObject({ state: 'done', payload: {} });
+    expect(h.linear.mutations).toEqual([createTrip, createPoster]);
+    for (const id of ids) expect(await h.store.getPending(id)).toMatchObject({ state: 'done', payload: {} });
+    expect(h.tg.message(TG.amina.id, card.messageId).text).toBe(
+      'Create issue in Operations\nPlan the spring trip OPS-101\n✅ Created\n\nCreate issue in Operations\nPrint the gala poster OPS-102\n✅ Created\n\n2 of 2 done',
+    );
+    expect((await h.actionLog()).map((e) => e.outcome)).toEqual(['done', 'done']);
+  });
+
+  it('keeps a finished action and its issue link through a restart mid-card', async () => {
+    const { card, batchId, ids } = await proposeTwo();
+    expect(await h.store.claimBatch(batchId, h.now.value)).toBe(true);
+    const payload = (await h.store.getPending(ids[0]!))!.payload as object;
+    await h.store.finishPending(ids[0]!, 'done', h.now.value, { ...payload, shown: { created: { url: 'https://linear.app/o/issue/OPS-101', identifier: 'OPS-101' } } });
+
+    await h.app.recover();
+
     expect(h.tg.message(TG.amina.id, card.messageId).text).toBe(
       `Create issue in Operations\nPlan the spring trip OPS-101\n✅ Created\n\nCreate issue in Operations\nPrint the gala poster\n${INTERRUPTED}\n\n1 of 2 done`,
     );
-    expect((await h.actionLog()).map((e) => e.outcome).sort()).toEqual(['done', 'interrupted']);
+    for (const id of ids) expect((await h.store.getPending(id))?.payload).toEqual({});
+  });
+
+  it('gets its last edit at recovery when every action ended but the card was never edited', async () => {
+    const { card, batchId, ids } = await proposeTwo();
+    expect(await h.store.claimBatch(batchId, h.now.value)).toBe(true);
+    for (const id of ids) await h.store.finishPending(id, 'failed', h.now.value);
+    const edits = h.tg.callsOf('editMessageText').length;
+
+    await h.app.recover();
+    await h.app.recover();
+
+    expect(h.tg.callsOf('editMessageText')).toHaveLength(edits + 1);
+    expect(h.tg.message(TG.amina.id, card.messageId)).toMatchObject({ buttons: [] });
+    expect(h.tg.message(TG.amina.id, card.messageId).text.endsWith('0 of 2 done')).toBe(true);
+    for (const id of ids) expect((await h.store.getPending(id))?.cardFinalAt).not.toBeNull();
+  });
+});
+
+describe('a shared card whose asker loses access mid-run', () => {
+  it('stops before the next write, and the rest show as cancelled', async () => {
+    const { card, ids } = await proposeTwo();
+    // Access is lost while the first action is written, after the press and the run's first check.
+    h.onStore('finishPending', (call) => {
+      if (call === 1) h.revoke(TG.amina);
+    });
+
+    await h.press(TG.amina, card, DO_IT_BUTTON);
+
+    expect(h.linear.mutations).toEqual([createTrip]);
+    expect(await h.store.getPending(ids[1]!)).toMatchObject({ state: 'cancelled' });
+    expect(h.tg.message(TG.amina.id, card.messageId).text).toBe(
+      'Create issue in Operations\nPlan the spring trip OPS-101\n✅ Created\n\nCreate issue in Operations\nPrint the gala poster\n✖️ Cancelled\n\n1 of 2 done',
+    );
+    expect((await h.actionLog()).map((e) => e.outcome)).toEqual(['done', 'cancelled']);
+  });
+});
+
+describe('posting a shared card', () => {
+  it('cannot be pressed before every action is linked, and a failed link removes the pending actions', async () => {
+    let batchId = '';
+    h.onStore('bindBatchCard', async () => {
+      const card = h.tg.cardsIn(TG.amina.id)[0]!;
+      batchId = parseCallbackData(card.buttons[0]!.data!)!.id;
+      void h.deliver(callback(TG.amina, card.chatId, card.buttons[0]!.data!, card.messageId));
+      await expect.poll(() => h.tg.toasts.length).toBe(1);
+      throw new Error('store unavailable');
+    });
+    h.model.script(tools({ name: 'create_issue', input: TRIP }, { name: 'create_issue', input: POSTER }), text('Both are on one card.'));
+    await h.send(privateText(TG.amina, 'create an issue for the spring trip and one for the gala poster'));
+
+    expect(h.linear.mutations).toEqual([]);
+    expect(h.tg.toasts).toEqual([toast.stale]);
+    expect(await h.store.getBatch(batchId)).toEqual([]);
+    expect(h.tg.textsTo(TG.amina.id).at(-1)).toBe(`Both are on one card.\n\n${CARD_NOT_POSTED}`);
+  });
+});
+
+describe('cards too long to share one', () => {
+  it('names which actions got a card when a later one fails to post', async () => {
+    const long = 'x'.repeat(1900);
+    h.onStore('setCardMessage', (call) => {
+      if (call === 1) h.tg.failNext('sendMessage', 400, 'Bad Request: chat not found');
+    });
+    h.model.script(
+      tools({ name: 'create_issue', input: { ...TRIP, description: long } }, { name: 'create_issue', input: { ...POSTER, description: long } }),
+      text('Cards are up.'),
+    );
+    await h.send(privateText(TG.amina, 'two long issues'));
+
+    expect(h.tg.cardsIn(TG.amina.id)).toHaveLength(1);
+    expect(h.tg.textsTo(TG.amina.id).at(-1)).toBe(
+      'Cards are up.\n\n' +
+        cardsPartlyPosted(['Create issue in Operations: Plan the spring trip'], ['Create issue in Operations: Print the gala poster']),
+    );
   });
 });

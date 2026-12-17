@@ -6,17 +6,17 @@ import type { Assistant, Reply } from '../assistant';
 import { sendBrief } from '../brief/send';
 import type { BriefProvider } from '../brief/types';
 import { berlinDate, type Clock } from '../clock';
-import { assistantHelp, CARD_NOT_POSTED, line } from '../copy';
+import { assistantHelp, CARD_NOT_POSTED, cardsPartlyPosted, line } from '../copy';
 import { FILE_QUESTION, type AttachedFile } from '../model/files';
 import { deliverAnswer, sendHtmlPart } from '../format/deliver';
 import { splitHtml } from '../format/split';
 import { logError, type Logger } from '../logger';
 import type { ChatMemory } from '../memory/chatMemory';
 import type { People, Person } from '../people';
-import { placementOptions, type ActionService, type Placement } from '../services/actions';
+import { placementOptions, type ActionService, type CardsPosted, type Placement } from '../services/actions';
 import type { Store } from '../store/types';
 import { splitMessage, truncate, type Pick } from '../text';
-import type { ActionPayload } from '../tools/actions';
+import { actionLabel, type ActionPayload } from '../tools/actions';
 import type { TurnFacts } from '../tools/runner';
 import type { KeyedLock } from '../keyedLock';
 import { createLiveStatus, type LiveStatusHandle } from './liveStatus';
@@ -386,13 +386,17 @@ async function handle(turn: Turn, person: Person): Promise<void> {
     throw error;
   }
   await live.stop();
-  if (!(await postCards(turn, person, cards)) && answer !== null) answer = { ...answer, text: `${answer.text}\n\n${CARD_NOT_POSTED}` };
+  const { posted, missing } = await postCards(turn, person, cards);
+  if (missing.length > 0 && answer !== null) {
+    const note = posted.length === 0 ? CARD_NOT_POSTED : cardsPartlyPosted(posted.map(actionLabel), missing.map(actionLabel));
+    answer = { ...answer, text: `${answer.text}\n\n${note}` };
+  }
   await replySender(turn, allowed, 'exec')(answer);
 }
 
-/** Posts the cards an exec turn proposed; true when every one was posted. Never throws. */
-async function postCards(turn: Turn, person: Person, cards: readonly ActionPayload[]): Promise<boolean> {
-  if (cards.length === 0) return true;
+/** Posts the cards an exec turn proposed; says which actions got a card. Never throws. */
+async function postCards(turn: Turn, person: Person, cards: readonly ActionPayload[]): Promise<CardsPosted> {
+  if (cards.length === 0) return { posted: [], missing: [] };
   const { options, placement, facts } = turn;
   try {
     return await options.actions.proposeAll(cards, person.telegramId, placement, {
@@ -402,7 +406,7 @@ async function postCards(turn: Turn, person: Person, cards: readonly ActionPaylo
     });
   } catch (error) {
     logError(options.logger, error, 'card_post_failed');
-    return false;
+    return { posted: [], missing: [...cards] };
   }
 }
 

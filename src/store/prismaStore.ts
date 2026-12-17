@@ -76,6 +76,7 @@ function toPending(row: PendingRow): PendingAction {
     resolvedAt: row.resolvedAt,
     batchId: row.batchId,
     batchIndex: row.batchIndex,
+    cardFinalAt: row.cardFinalAt,
   };
 }
 
@@ -228,11 +229,16 @@ export class PrismaStore extends PrismaReminderStore implements Store {
     return rows.map(toPending);
   }
 
-  async finishPending(id: string, outcome: 'done' | 'failed' | 'cancelled', now: Date): Promise<void> {
+  async finishPending(id: string, outcome: 'done' | 'failed' | 'cancelled', now: Date, payload?: unknown): Promise<void> {
     await this.prisma.pendingAction.updateMany({
       where: { id, state: 'running' },
-      data: { state: outcome, resolvedAt: now },
+      data: { state: outcome, resolvedAt: now, ...(payload === undefined ? {} : { payload: payload as Prisma.InputJsonValue }) },
     });
+  }
+
+  async stampClaim(id: string, now: Date): Promise<boolean> {
+    const result = await this.prisma.pendingAction.updateMany({ where: { id, state: 'running' }, data: { claimedAt: now } });
+    return result.count === 1;
   }
 
   async clearPayload(id: string): Promise<void> {
@@ -274,11 +280,44 @@ export class PrismaStore extends PrismaReminderStore implements Store {
   }
 
   async cancelBatch(batchId: string, now: Date): Promise<boolean> {
-    return this.batchTransition(batchId, { state: 'pending', expiresAt: { gt: now } }, { state: 'cancelled', resolvedAt: now, payload: CLEARED });
+    return this.batchTransition(batchId, { state: 'pending', expiresAt: { gt: now } }, { state: 'cancelled', resolvedAt: now, payload: CLEARED, cardFinalAt: now });
   }
 
   async expireBatch(batchId: string, now: Date): Promise<boolean> {
-    return this.batchTransition(batchId, { state: 'pending', expiresAt: { lte: now } }, { state: 'expired', resolvedAt: now, payload: CLEARED });
+    return this.batchTransition(batchId, { state: 'pending', expiresAt: { lte: now } }, { state: 'expired', resolvedAt: now, payload: CLEARED, cardFinalAt: now });
+  }
+
+  async bindBatchCard(batchId: string, messageId: number): Promise<boolean> {
+    return this.batchTransition(batchId, { cardMessageId: null }, { cardMessageId: messageId });
+  }
+
+  async deleteBatchIfPending(batchId: string): Promise<boolean> {
+    try {
+      return await this.prisma.$transaction(async (tx) => {
+        const total = await tx.pendingAction.count({ where: { batchId } });
+        const removed = await tx.pendingAction.deleteMany({ where: { batchId, state: 'pending' } });
+        if (total === 0 || removed.count !== total) throw new PartialBatch();
+        return true;
+      });
+    } catch (error) {
+      if (error instanceof PartialBatch) return false;
+      throw error;
+    }
+  }
+
+  async finalizeBatch(batchId: string, now: Date): Promise<void> {
+    await this.prisma.pendingAction.updateMany({ where: { batchId }, data: { cardFinalAt: now, payload: CLEARED } });
+  }
+
+  async unfinalizedBatches(): Promise<string[]> {
+    const rows = await this.prisma.pendingAction.findMany({
+      where: { batchId: { not: null }, cardFinalAt: null, state: { in: ['done', 'failed', 'cancelled', 'interrupted', 'expired'] } },
+      distinct: ['batchId'],
+      select: { batchId: true },
+      orderBy: { batchId: 'asc' },
+      take: 100,
+    });
+    return rows.map((row) => row.batchId).filter((id): id is string => id !== null);
   }
 
   /** Changes every action of a card in one transaction, or none: rolled back unless every row matched. */

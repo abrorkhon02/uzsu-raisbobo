@@ -470,6 +470,12 @@ export function batchCardPlain(items: readonly BatchItem[], today?: string): str
   return [...blocks, ...(last === null ? [] : [htmlToPlain(last)])].join('\n\n');
 }
 
+/** One action named in plain text by its card header and subject, for a reply that lists actions. */
+export function actionLabel(payload: ActionPayload): string {
+  const parts = cardParts(payload);
+  return `${parts.header}: ${htmlToPlain(parts.issue)}`;
+}
+
 /** Whether every action of the card is in one state that ends or holds the card as a whole. */
 function wholeCard(items: readonly BatchItem[]): 'pending' | 'cancelled' | 'expired' | null {
   for (const state of ['pending', 'cancelled', 'expired'] as const) if (items.every((item) => item.state === state)) return state;

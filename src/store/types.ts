@@ -71,9 +71,11 @@ export interface PendingAction {
   batchId: string | null;
   /** The place of the action on its shared card, from 0; null for an action on a card of its own. */
   batchIndex: number | null;
+  /** When a shared card got its last edit, or ended without one; null while it waits or runs, and for a card of its own. */
+  cardFinalAt: Date | null;
 }
 
-export type NewPendingAction = Omit<PendingAction, 'cardMessageId' | 'state' | 'claimedAt' | 'resolvedAt' | 'batchId' | 'batchIndex'> &
+export type NewPendingAction = Omit<PendingAction, 'cardMessageId' | 'state' | 'claimedAt' | 'resolvedAt' | 'batchId' | 'batchIndex' | 'cardFinalAt'> &
   Partial<Pick<PendingAction, 'batchId' | 'batchIndex'>>;
 
 export interface ActionLogEntry {
@@ -433,8 +435,13 @@ export interface Store extends ReminderStore {
   getPending(id: string): Promise<PendingAction | null>;
   /** pending -> running when not expired at `now`, stamping the claim time; true when this call won the claim. */
   claimPending(id: string, now: Date): Promise<boolean>;
-  /** running -> done | failed | cancelled. The payload is cleared by `clearPayload`, in its own step. */
-  finishPending(id: string, outcome: 'done' | 'failed' | 'cancelled', now: Date): Promise<void>;
+  /**
+   * running -> done | failed | cancelled. The payload is cleared by `clearPayload`, in its own step; with `payload`,
+   * the stored payload is replaced in the same update, so what the card shows of the outcome survives a restart.
+   */
+  finishPending(id: string, outcome: 'done' | 'failed' | 'cancelled', now: Date, payload?: unknown): Promise<void>;
+  /** running -> running with a new claim time, as a queued action of a shared card starts; true when it was still running. */
+  stampClaim(id: string, now: Date): Promise<boolean>;
   /** running -> interrupted, clearing the payload; true when this call changed it. */
   interruptPending(id: string, now: Date): Promise<boolean>;
   /** Running actions claimed at or before `cutoff`, or with no stored claim time. */
@@ -451,10 +458,21 @@ export interface Store extends ReminderStore {
   getBatch(batchId: string): Promise<PendingAction[]>;
   /** Every action of a shared card pending -> running when none has expired at `now`, in one transaction; true only when every action changed. */
   claimBatch(batchId: string, now: Date): Promise<boolean>;
-  /** Every action of a shared card pending -> cancelled when none has expired at `now`, clearing the payloads; all or nothing. */
+  /** Every action of a shared card pending -> cancelled when none has expired at `now`, clearing the payloads and marking the card final; all or nothing. */
   cancelBatch(batchId: string, now: Date): Promise<boolean>;
-  /** Every action of a shared card pending -> expired when expired at `now`, clearing the payloads; all or nothing. */
+  /** Every action of a shared card pending -> expired when expired at `now`, clearing the payloads and marking the card final; all or nothing. */
   expireBatch(batchId: string, now: Date): Promise<boolean>;
+  /**
+   * Links every action of a shared card to its posted message in one transaction; true only when every action was
+   * linked. No action of the card can be pressed before.
+   */
+  bindBatchCard(batchId: string, messageId: number): Promise<boolean>;
+  /** Removes a shared card whose post failed, only while every action of it is still pending; true when removed. */
+  deleteBatchIfPending(batchId: string): Promise<boolean>;
+  /** Marks a shared card final and clears the payloads of its actions, in one update. */
+  finalizeBatch(batchId: string, now: Date): Promise<void>;
+  /** Shared cards with an ended action whose card is not final yet; their other actions may still wait or run. */
+  unfinalizedBatches(): Promise<string[]>;
   /**
    * Deletes actions resolved on or before `resolvedBefore`, and any action
    * created on or before `createdBefore` whatever its state. Returns the count.

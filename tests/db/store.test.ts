@@ -54,7 +54,7 @@ describe('PrismaStore pending actions', () => {
     await store.createPending(a);
     await store.setCardMessage(a.id, 5001);
 
-    expect(await store.getPending(a.id)).toEqual({ ...a, cardMessageId: 5001, state: 'pending', resolvedAt: null, claimedAt: null, batchId: null, batchIndex: null });
+    expect(await store.getPending(a.id)).toEqual({ ...a, cardMessageId: 5001, state: 'pending', resolvedAt: null, claimedAt: null, batchId: null, batchIndex: null, cardFinalAt: null });
     expect(await store.getPending(randomUUID())).toBeNull();
   });
 
@@ -227,6 +227,46 @@ describe('PrismaStore pending actions', () => {
     expect((await store.getBatch(first.id)).map((row) => [row.state, row.payload])).toEqual([['expired', {}], ['expired', {}]]);
     expect(await store.cancelBatch(first.id, T0)).toBe(false);
     expect(await store.getBatch(randomUUID())).toEqual([]);
+  });
+
+  it('links a shared card to every action at once, and removes it after a failed post only while all still wait', async () => {
+    const first = action();
+    const second = action({ id: randomUUID() });
+    await store.createPending({ ...first, batchId: first.id, batchIndex: 0 });
+    await store.createPending({ ...second, batchId: first.id, batchIndex: 1 });
+
+    expect(await store.bindBatchCard(first.id, 77)).toBe(true);
+    expect((await store.getBatch(first.id)).map((row) => row.cardMessageId)).toEqual([77, 77]);
+    expect(await store.bindBatchCard(first.id, 78)).toBe(false);
+    expect(await store.claimBatch(first.id, T0)).toBe(true);
+    expect(await store.deleteBatchIfPending(first.id)).toBe(false);
+    expect(await store.getBatch(first.id)).toHaveLength(2);
+
+    const other = action({ id: randomUUID() });
+    await store.createPending({ ...other, batchId: other.id, batchIndex: 0 });
+    expect(await store.deleteBatchIfPending(other.id)).toBe(true);
+    expect(await store.getBatch(other.id)).toEqual([]);
+  });
+
+  it('stamps a queued claim, keeps a shown outcome, and finds and finalizes an ended card', async () => {
+    const first = action();
+    const second = action({ id: randomUUID() });
+    await store.createPending({ ...first, batchId: first.id, batchIndex: 0 });
+    await store.createPending({ ...second, batchId: first.id, batchIndex: 1 });
+    expect(await store.stampClaim(second.id, T0)).toBe(false);
+    await store.claimBatch(first.id, T0);
+    const later = new Date(T0.getTime() + MINUTE);
+    expect(await store.stampClaim(second.id, later)).toBe(true);
+    expect(await store.getPending(second.id)).toMatchObject({ state: 'running', claimedAt: later });
+
+    const shown = { ...(first.payload as object), shown: { created: { url: 'u', identifier: 'OPS-1' } } };
+    await store.finishPending(first.id, 'done', later, shown);
+    expect(await store.getPending(first.id)).toMatchObject({ state: 'done', payload: shown });
+    expect(await store.unfinalizedBatches()).toEqual([first.id]);
+
+    await store.finalizeBatch(first.id, later);
+    expect((await store.getBatch(first.id)).map((row) => [row.cardFinalAt, row.payload])).toEqual([[later, {}], [later, {}]]);
+    expect(await store.unfinalizedBatches()).toEqual([]);
   });
 
   it('deletes an action whose card could not be posted', async () => {

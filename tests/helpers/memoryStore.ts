@@ -76,6 +76,7 @@ export class MemoryStore extends MemoryReminderStore implements Store {
       resolvedAt: null,
       batchId: action.batchId ?? null,
       batchIndex: action.batchIndex ?? null,
+      cardFinalAt: null,
     });
     return Promise.resolve();
   }
@@ -119,8 +120,12 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     return Promise.resolve(rows);
   }
 
-  async finishPending(id: string, outcome: 'done' | 'failed' | 'cancelled', now: Date): Promise<void> {
-    await this.transition(id, (r) => r.state === 'running', { state: outcome, resolvedAt: now });
+  async finishPending(id: string, outcome: 'done' | 'failed' | 'cancelled', now: Date, payload?: unknown): Promise<void> {
+    await this.transition(id, (r) => r.state === 'running', { state: outcome, resolvedAt: now, ...(payload === undefined ? {} : { payload: structuredClone(payload) }) });
+  }
+
+  stampClaim(id: string, now: Date): Promise<boolean> {
+    return this.transition(id, (r) => r.state === 'running', { claimedAt: now });
   }
 
   async clearPayload(id: string): Promise<void> {
@@ -164,11 +169,34 @@ export class MemoryStore extends MemoryReminderStore implements Store {
   }
 
   cancelBatch(batchId: string, now: Date): Promise<boolean> {
-    return this.batchTransition(batchId, (r) => r.state === 'pending' && r.expiresAt > now, { state: 'cancelled', resolvedAt: now, payload: {} });
+    return this.batchTransition(batchId, (r) => r.state === 'pending' && r.expiresAt > now, { state: 'cancelled', resolvedAt: now, payload: {}, cardFinalAt: now });
   }
 
   expireBatch(batchId: string, now: Date): Promise<boolean> {
-    return this.batchTransition(batchId, (r) => r.state === 'pending' && r.expiresAt <= now, { state: 'expired', resolvedAt: now, payload: {} });
+    return this.batchTransition(batchId, (r) => r.state === 'pending' && r.expiresAt <= now, { state: 'expired', resolvedAt: now, payload: {}, cardFinalAt: now });
+  }
+
+  bindBatchCard(batchId: string, messageId: number): Promise<boolean> {
+    return this.batchTransition(batchId, (r) => r.cardMessageId === null, { cardMessageId: messageId });
+  }
+
+  deleteBatchIfPending(batchId: string): Promise<boolean> {
+    const rows = [...this.pending.values()].filter((r) => r.batchId === batchId);
+    if (rows.length === 0 || !rows.every((r) => r.state === 'pending')) return Promise.resolve(false);
+    for (const row of rows) this.pending.delete(row.id);
+    return Promise.resolve(true);
+  }
+
+  finalizeBatch(batchId: string, now: Date): Promise<void> {
+    for (const row of this.pending.values()) if (row.batchId === batchId) Object.assign(row, { cardFinalAt: now, payload: {} });
+    return Promise.resolve();
+  }
+
+  unfinalizedBatches(): Promise<string[]> {
+    const ended = new Set(['done', 'failed', 'cancelled', 'interrupted', 'expired']);
+    const ids = new Set<string>();
+    for (const row of this.pending.values()) if (row.batchId !== null && row.cardFinalAt === null && ended.has(row.state)) ids.add(row.batchId);
+    return Promise.resolve([...ids]);
   }
 
   purgePending(resolvedBefore: Date, createdBefore: Date): Promise<number> {

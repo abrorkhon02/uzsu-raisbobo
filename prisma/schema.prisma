@@ -101,6 +101,7 @@ model PendingAction {
   resolvedAt     DateTime?    @map("resolved_at") @db.Timestamptz(3)
   batchId        String?      @map("batch_id") @db.Uuid
   batchIndex     Int?         @map("batch_index")
+  cardFinalAt    DateTime?    @map("card_final_at") @db.Timestamptz(3)
 
   @@index([state, expiresAt])
   @@index([state, claimedAt])

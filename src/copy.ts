@@ -128,6 +128,16 @@ export function batchTally(done: number, total: number): string {
 /** Added to an answer whose confirmation card could not be posted after the answer was written. */
 export const CARD_NOT_POSTED = 'The confirmation card could not be posted, so nothing will change. Ask again to get a new card.';
 
+/** Added to an answer when only some of its separate confirmation cards could be posted. */
+export function cardsPartlyPosted(posted: readonly string[], missing: readonly string[]): string {
+  return [
+    'Only some confirmation cards could be posted.',
+    `Card posted: ${posted.join('; ')}.`,
+    `No card: ${missing.join('; ')}.`,
+    'Confirm the posted cards above, and ask again only for the ones without a card.',
+  ].join('\n');
+}
+
 /** The status line of a card that has ended; a card still waiting has none. */
 export const cardStatus = {
   pending: null,
