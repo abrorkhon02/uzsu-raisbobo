@@ -1313,10 +1313,13 @@ no assignee, or with an assignee in no department, are counted and ignored.
   (`src/commandMenu.ts`). The private `/help`
   is a fixed message describing what the assistant can do. `/whatsnew`
   (`src/patchNotes.ts`) works for everyone in private chats and in every group,
-  also as `/whatsnew@botname`, with no tier gate: it answers with the latest
-  three versions (`<b>Rais 0.7</b> · 17 Dec 2026` headings), `/whatsnew all`
-  lists every version as one line, and `/whatsnew 0.1` shows one version; an
-  unknown argument falls back to the latest three. Each note carries a version
+  also as `/whatsnew@botname`, with no tier gate: it answers with every
+  version newest first, each as a heading (`<b>Rais 0.8</b> · 17 Dec 2026 · Pings`)
+  with its items inside one expandable quote. `/whatsnew all` is the same, and
+  `/whatsnew 0.1` shows one version the same way; an unknown argument falls
+  back to the full list. A reply longer than one message splits only between
+  versions, never inside a quote, and the owner's announcement of a new note
+  uses the same collapsed format. Each note carries a version
   and a date; at every start each note not yet
   announced is sent once to the owner (claim key `patch-note:<id>`; only the
   newest on the very first run). The `whats_new` tool returns version and date

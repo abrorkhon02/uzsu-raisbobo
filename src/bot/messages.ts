@@ -6,7 +6,7 @@ import type { Assistant, Reply } from '../assistant';
 import { sendBrief } from '../brief/send';
 import type { BriefProvider } from '../brief/types';
 import { berlinDate, type Clock } from '../clock';
-import { assistantHelp, line, whatsNewReply } from '../copy';
+import { assistantHelp, line, whatsNewParts } from '../copy';
 import { FILE_QUESTION, type AttachedFile } from '../model/files';
 import { deliverAnswer, sendHtmlPart } from '../format/deliver';
 import { withBotUsername, type TelegramTargets } from '../format/links';
@@ -199,8 +199,7 @@ export function messageComposer(options: MessageHandlerOptions): Composer<BotCon
         ...(message.is_topic_message && message.message_thread_id !== undefined ? { threadId: message.message_thread_id } : {}),
         ...(isPrivate ? {} : { replyTo: message.message_id }),
       };
-      const html = whatsNewReply(whatsNew);
-      for (const [index, part] of splitHtml(html).entries()) {
+      for (const [index, part] of whatsNewParts(whatsNew).entries()) {
         await sendHtmlPart(
           ctx.api,
           options.logger,

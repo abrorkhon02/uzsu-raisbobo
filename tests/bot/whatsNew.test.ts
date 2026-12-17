@@ -1,49 +1,26 @@
 import { afterAll, describe, expect, it } from 'vitest';
 import type { AccessRegister } from '../../src/accessRegister';
+import { whatsNewMessage } from '../../src/copy';
 import { latestNotes, PATCH_NOTES } from '../../src/patchNotes';
 import { text, tool } from '../helpers/fakeModel';
 import { createHarness, GROUP_ID, testPrisma, TG, usingPrisma } from '../helpers/harness';
 import { BOT_MENTION, groupText, privateText } from '../helpers/telegram';
 
-const LATEST_NOTE_HTML = [
-  "<b>What's new in Rais</b>",
+const HEADER = "<b>What's new in Rais</b>";
+const FULL_HTML = whatsNewMessage([...PATCH_NOTES].reverse());
+const NEWEST_NOTE_HTML = [
+  `${HEADER}`,
   '',
-  '<b>Rais 0.9</b> · 17 Dec 2026',
-  '• Anyone in a UzSU chat can now ask Rais a question.',
-  '• Members can ask up to 200 questions a day.',
-  '• Member answers are fuller, with room for more detail.',
-  '• Officers can read and change Linear tasks in the teams they belong to: due dates, status, assignee, priority, comments and new tasks, each on a confirmation card, up to 20 changes a day.',
-  '',
-  '<b>Rais 0.8</b> · 17 Dec 2026',
-  '• Ask Rais to ping who has not voted yet: he tags everyone in the chat who has not answered the poll.',
-  '• Ask Rais to ping anyone on the people register: he tags them, with or without a username.',
-  '',
-  '<b>Rais 0.7</b> · 17 Dec 2026',
-  '• Anyone can read what is new in Rais: /whatsnew works in private chats and in every group, with no special access needed.',
-  '• Every update now has a version and a date: /whatsnew shows the latest three, /whatsnew all lists every version, and /whatsnew 0.7 opens one version.',
-  '• Rais reads the same versioned release notes when asked what changed, and cites the version and date exactly.',
-  '• The /whatsnew command appears in the menu for private chats and groups, and in the help text.',
+  '<b>Rais 0.8</b> · 17 Dec 2026 · Pings',
+  '<blockquote expandable>• Ask Rais to ping who has not voted yet: he tags everyone in the chat who has not answered the poll.',
+  '• Ask Rais to ping anyone on the people register: he tags them, with or without a username.</blockquote>',
 ].join('\n');
 
 const VERSION_0_1_HTML = [
-  "<b>What's new in Rais</b>",
+  HEADER,
   '',
-  '<b>Rais 0.1</b> · 9 Dec 2026',
-  '• Rais now minds the UzSU Germany member chat door: he welcomes new members, takes their Done button, sends the 48 hour reminder and tidies up his messages.',
-].join('\n');
-
-const ALL_HTML = [
-  "<b>What's new in Rais</b>",
-  '',
-  '0.9 · 17 Dec 2026 · Officers and open chats',
-  '0.8 · 17 Dec 2026 · Pings',
-  '0.7 · 17 Dec 2026 · Release notes for everyone',
-  '0.6 · 17 Dec 2026 · Reminders, polls, Notion editing and release notes',
-  '0.5 · 17 Dec 2026 · Notion links and a calmer status',
-  '0.4 · 17 Dec 2026 · Voice, live status and safer history',
-  '0.3 · 16 Dec 2026 · Chat memory, people and priorities',
-  '0.2 · 15 Dec 2026 · Wider answers, one Notion index and a clearer brief',
-  '0.1 · 9 Dec 2026 · The member chat door',
+  '<b>Rais 0.1</b> · 9 Dec 2026 · The member chat door',
+  '<blockquote expandable>• Rais now minds the UzSU Germany member chat door: he welcomes new members, takes their Done button, sends the 48 hour reminder and tidies up his messages.</blockquote>',
 ].join('\n');
 
 afterAll(async () => {
@@ -63,41 +40,44 @@ const REGISTER: AccessRegister = {
   members: { dailyRequests: 5, maxAnswerTokens: 400 },
 };
 
+const sentTexts = (h: Awaited<ReturnType<typeof createHarness>>, chatId: number): string[] =>
+  h.tg.messagesTo(chatId).map((message) => String(message.payload.text));
+
 describe('/whatsnew', () => {
-  it('answers an exec in a private chat with the three newest versions, newest first, without a model call', async () => {
+  it('answers an exec in a private chat with every version collapsed and newest first, without a model call', async () => {
     const h = await createHarness();
     await h.send(privateText(TG.amina, '/whatsnew'));
     const sent = h.tg.messagesTo(TG.amina.id);
-    expect(sent).toHaveLength(1);
-    expect(sent[0]!.payload.text).toBe(LATEST_NOTE_HTML);
-    expect(sent[0]!.payload.parse_mode).toBe('HTML');
+    expect(sent.length).toBeGreaterThan(1);
+    for (const message of sent) expect(message.payload.parse_mode).toBe('HTML');
+    expect(sentTexts(h, TG.amina.id).join('\n\n')).toBe(FULL_HTML);
+    expect(String(sent[0]!.payload.text).startsWith(`${NEWEST_NOTE_HTML}\n\n`)).toBe(true);
+    expect(String(sent.at(-1)!.payload.text).endsWith('</blockquote>')).toBe(true);
     expect(h.model.requests).toHaveLength(0);
   });
 
-  it('answers a non-exec member in a group with the newest version and date, also as a plain command', async () => {
+  it('answers a non-exec member in a group with every version, also as a plain command', async () => {
     const h = await createHarness({ register: REGISTER });
     h.tg.setStatus(DE_MEMBERS, TG.member.id, 'member');
     await h.send(groupText(TG.member, DE_MEMBERS, '/whatsnew'));
     const sent = h.tg.messagesTo(DE_MEMBERS);
-    expect(sent).toHaveLength(1);
-    expect(sent[0]!.payload.text).toBe(LATEST_NOTE_HTML);
-    expect(sent[0]!.payload.parse_mode).toBe('HTML');
+    expect(sent.length).toBeGreaterThan(1);
+    for (const message of sent) expect(message.payload.parse_mode).toBe('HTML');
+    expect(sentTexts(h, DE_MEMBERS).join('\n\n')).toBe(FULL_HTML);
     expect(h.model.requests).toHaveLength(0);
   });
 
   it('answers /whatsnew@botname in an exec group without a model call', async () => {
     const h = await createHarness();
     await h.send(groupText(TG.amina, GROUP_ID, '/whatsnew@raisbobo_test_bot'));
-    const sent = h.tg.messagesTo(GROUP_ID);
-    expect(sent).toHaveLength(1);
-    expect(sent[0]!.payload.text).toBe(LATEST_NOTE_HTML);
+    expect(sentTexts(h, GROUP_ID).join('\n\n')).toBe(FULL_HTML);
     expect(h.model.requests).toHaveLength(0);
   });
 
   it('answers a mention followed by /whatsnew in an exec group', async () => {
     const h = await createHarness();
     await h.send(groupText(TG.amina, GROUP_ID, `${BOT_MENTION} /whatsnew`));
-    expect(h.tg.messagesTo(GROUP_ID)[0]!.payload.text).toBe(LATEST_NOTE_HTML);
+    expect(sentTexts(h, GROUP_ID).join('\n\n')).toBe(FULL_HTML);
     expect(h.model.requests).toHaveLength(0);
   });
 
@@ -105,32 +85,32 @@ describe('/whatsnew', () => {
     const h = await createHarness();
     await h.send(privateText(TG.stranger, '/whatsnew'));
     const sent = h.tg.messagesTo(TG.stranger.id);
-    expect(sent).toHaveLength(1);
-    expect(sent[0]!.payload.text).toBe(LATEST_NOTE_HTML);
-    expect(sent[0]!.payload.parse_mode).toBe('HTML');
+    expect(sent.length).toBeGreaterThan(1);
+    for (const message of sent) expect(message.payload.parse_mode).toBe('HTML');
+    expect(sentTexts(h, TG.stranger.id).join('\n\n')).toBe(FULL_HTML);
     expect(h.model.requests).toHaveLength(0);
   });
 
-  it('lists every version as one line each with /whatsnew all', async () => {
+  it('answers /whatsnew all with every version, the same as a plain /whatsnew', async () => {
     const h = await createHarness();
     await h.send(privateText(TG.amina, '/whatsnew all'));
-    const sent = h.tg.messagesTo(TG.amina.id);
-    expect(sent).toHaveLength(1);
-    expect(sent[0]!.payload.text).toBe(ALL_HTML);
-    expect(sent[0]!.payload.text).toContain('0.1 · 9 Dec 2026 · The member chat door');
+    expect(sentTexts(h, TG.amina.id).join('\n\n')).toBe(FULL_HTML);
+    expect(sentTexts(h, TG.amina.id).join('\n\n')).toContain('<b>Rais 0.1</b> · 9 Dec 2026 · The member chat door');
     expect(h.model.requests).toHaveLength(0);
   });
 
-  it('shows one version with /whatsnew 0.1 and falls back to the latest three for an unknown version', async () => {
+  it('shows one version collapsed with /whatsnew 0.1 and falls back to the full list for an unknown version', async () => {
     const h = await createHarness();
     await h.send(privateText(TG.amina, '/whatsnew 0.1'));
+    const one = sentTexts(h, TG.amina.id);
+    expect(one).toEqual([VERSION_0_1_HTML]);
+    expect(h.tg.messagesTo(TG.amina.id)[0]!.payload.parse_mode).toBe('HTML');
+    h.tg.reset();
     await h.send(privateText(TG.amina, '/whatsnew 99'));
+    expect(sentTexts(h, TG.amina.id).join('\n\n')).toBe(FULL_HTML);
+    h.tg.reset();
     await h.send(privateText(TG.amina, '/whatsnew later'));
-    const sent = h.tg.messagesTo(TG.amina.id);
-    expect(sent).toHaveLength(3);
-    expect(sent[0]!.payload.text).toBe(VERSION_0_1_HTML);
-    expect(sent[1]!.payload.text).toBe(LATEST_NOTE_HTML);
-    expect(sent[2]!.payload.text).toBe(LATEST_NOTE_HTML);
+    expect(sentTexts(h, TG.amina.id).join('\n\n')).toBe(FULL_HTML);
     expect(h.model.requests).toHaveLength(0);
   });
 
@@ -138,7 +118,7 @@ describe('/whatsnew', () => {
     const h = await createHarness({ door: { memberChatId: DE_MEMBERS, reminderHours: 48, links: { form: 'https://example.org/form', notion: 'https://example.org/notion', infocomTeam: 'https://example.org/ic', operationsTeam: 'https://example.org/ops', infocomContent: 'https://example.org/ic-content', itTeam: 'https://example.org/it' } } });
     h.tg.setStatus(DE_MEMBERS, TG.member.id, 'member');
     await h.send(groupText(TG.member, DE_MEMBERS, '/whatsnew'));
-    expect(h.tg.messagesTo(DE_MEMBERS)[0]!.payload.text).toBe(LATEST_NOTE_HTML);
+    expect(sentTexts(h, DE_MEMBERS).join('\n\n')).toBe(FULL_HTML);
     expect(h.model.requests).toHaveLength(0);
   });
 });
@@ -159,7 +139,7 @@ describe('the whats_new tool', () => {
     expect(result.content).toContain('"version":"0.7"');
     expect(result.content).toContain('"date":"2026-12-17"');
     expect(result.json.notes!.map((note) => note.id)).toEqual(latestNotes(3).map((note) => note.id));
-    expect(result.json.notes!.map((note) => note.version)).toEqual(['0.9', '0.8', '0.7']);
+    expect(result.json.notes!.map((note) => note.version)).toEqual(['0.8', '0.7', '0.6']);
     expect(result.json.notes![0]!.version).toBe(PATCH_NOTES.at(-1)!.version);
     expect(result.json.notes![0]!.date).toBe(PATCH_NOTES.at(-1)!.date);
     expect(result.json.notes![0]).toMatchObject({ title: PATCH_NOTES.at(-1)!.title, items: PATCH_NOTES.at(-1)!.items });
