@@ -1,0 +1,119 @@
+import { describe, expect, it } from 'vitest';
+import { importMembers, parseImportEntries } from '../../src/import/members';
+import type { ChatMessageRecord } from '../../src/store/types';
+import { MemoryStore } from '../helpers/memoryStore';
+
+const GROUP_ONE = -1001000000501;
+const GROUP_TWO = -1001000000502;
+const EXCLUDED = -1001000000503;
+const NOW = new Date('2026-12-18T10:00:00.000Z');
+
+function message(chatId: number, messageId: number, chatTitle: string, date: string): ChatMessageRecord {
+  return {
+    chatId,
+    threadId: null,
+    messageId,
+    senderId: 1,
+    senderName: 'Sender',
+    chatTitle,
+    date: new Date(date),
+    text: 'text',
+  };
+}
+
+async function seededStore(): Promise<MemoryStore> {
+  const store = new MemoryStore();
+  await store.recordChatMessage(message(GROUP_ONE, 1, 'Old One', '2026-11-01T10:00:00.000Z'));
+  await store.recordChatMessage(message(GROUP_ONE, 2, 'Group One', '2026-11-10T10:00:00.000Z'));
+  await store.recordChatMessage(message(GROUP_TWO, 1, 'Group Two', '2026-11-10T10:00:00.000Z'));
+  await store.recordChatMessage(message(EXCLUDED, 1, 'Excluded Group', '2026-11-10T10:00:00.000Z'));
+  return store;
+}
+
+const ENTRIES = [
+  { id: 9101, name: 'Rowan Fields', username: '@rowan_f', groups: ['Group One', 'Group Two'] },
+  { id: 9102, name: 'Tessa Vale', username: null, groups: ['Group One'] },
+  { id: 9103, name: 'Milo Harrow', username: 'milo_h', groups: ['Old Group'] },
+  { id: 9104, name: 'Nora Pine', username: 'nora_p', groups: ['Excluded Group'] },
+];
+
+const options = (store: MemoryStore, dryRun: boolean, now = NOW) => ({
+  store,
+  entries: ENTRIES,
+  knownChats: [GROUP_ONE, GROUP_TWO, EXCLUDED],
+  excluded: [EXCLUDED],
+  now,
+  dryRun,
+});
+
+describe('importMembers', () => {
+  it('is a dry run by default: counts only, nothing written', async () => {
+    const store = await seededStore();
+
+    const result = await importMembers(options(store, true));
+
+    expect(result).toEqual({
+      dryRun: true,
+      entries: 4,
+      people: 4,
+      newPeople: 4,
+      mappedEntries: 2,
+      memberships: 3,
+      newMemberships: 3,
+      updatedMemberships: 0,
+      unmappedTitles: ['Excluded Group', 'Old Group'],
+    });
+    expect(await store.listGroupMemberships()).toEqual([]);
+    expect(await store.findRegisterPeople({ limit: 20 })).toEqual([]);
+  });
+
+  it('maps titles to known groups, writes import memberships and upserts people', async () => {
+    const store = await seededStore();
+
+    const result = await importMembers(options(store, false));
+
+    expect(result.dryRun).toBe(false);
+    expect(result.memberships).toBe(3);
+    expect(result.newMemberships).toBe(3);
+    expect(result.unmappedTitles).toEqual(['Excluded Group', 'Old Group']);
+    const rows = await store.listGroupMemberships();
+    expect(rows.map((row) => [row.chatId, row.telegramId, row.status, row.source])).toEqual([
+      [GROUP_TWO, 9101, 'member', 'import'],
+      [GROUP_ONE, 9101, 'member', 'import'],
+      [GROUP_ONE, 9102, 'member', 'import'],
+    ]);
+    for (const row of rows) {
+      expect(row).toMatchObject({ firstSeenAt: NOW, lastSeenAt: NOW, leftAt: null });
+    }
+    const people = await store.findRegisterPeople({ limit: 20 });
+    expect(people.map((p) => [p.telegramId, p.name, p.telegramUsername, p.source])).toEqual([
+      [9101, 'Rowan Fields', 'rowan_f', 'telegram'],
+      [9102, 'Tessa Vale', null, 'telegram'],
+    ]);
+    expect(await store.findRegisterPersonByContact({ telegramId: 9103 })).toBeNull();
+    expect(await store.findRegisterPersonByContact({ telegramId: 9104 })).toBeNull();
+  });
+
+  it('is idempotent when applied again', async () => {
+    const store = await seededStore();
+    await importMembers(options(store, false));
+    const before = await store.listGroupMemberships();
+    const peopleBefore = await store.findRegisterPeople({ limit: 20 });
+
+    const later = new Date('2026-12-19T10:00:00.000Z');
+    const second = await importMembers(options(store, false, later));
+
+    expect(second).toMatchObject({ memberships: 3, newMemberships: 0, updatedMemberships: 3 });
+    const after = await store.listGroupMemberships();
+    expect(after).toHaveLength(3);
+    expect(after.map((row) => [row.chatId, row.telegramId, row.status, row.source, row.firstSeenAt])).toEqual(
+      before.map((row) => [row.chatId, row.telegramId, row.status, row.source, row.firstSeenAt]),
+    );
+    expect((await store.findRegisterPeople({ limit: 20 })).map((p) => p.id)).toEqual(peopleBefore.map((p) => p.id));
+  });
+
+  it('validates the file shape without echoing values', () => {
+    expect(() => parseImportEntries([{ id: 'secret-name', name: 'x', groups: [] }])).toThrow(/import file: 0\.id/);
+    expect(parseImportEntries([{ id: 1, name: 'A', groups: ['G'] }])).toHaveLength(1);
+  });
+});

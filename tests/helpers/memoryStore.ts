@@ -1,5 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { MemoryReminderStore } from './memoryReminderStore';
+import { profileName, profileUsername } from '../../src/membership/profile';
+import { normalizeName } from '../../src/people';
 import { fieldsAllowed, normalizeEmail, normalizeUsername } from '../../src/register/fields';
 import { tokenize } from '../../src/knowledge/index';
 import type { MailWatchState } from '../../src/mail/types';
@@ -20,11 +22,14 @@ import type {
   ChatContextQuery,
   ChatContextRow,
   DueDeletion,
+  GroupMembership,
+  GroupMembershipEvent,
   JobRunStatus,
   KnowledgePage,
   KnowledgeWorkspace,
   MemberRecord,
   MemberRequestOutcome,
+  MembershipProfile,
   NewApplicationDelivery,
   NewMemberJoin,
   NewPendingAction,
@@ -48,6 +53,8 @@ import type {
   SavedFactQuery,
   Store,
   SpendPool,
+  StructureRole,
+  StructureRoleInput,
   UsageEntry,
 } from '../../src/store/types';
 
@@ -66,6 +73,9 @@ export class MemoryStore extends MemoryReminderStore implements Store {
   readonly chatReminders = new Map<string, ChatReminder>();
   /** Current votes by "<poll id>:<telegram user id>". */
   readonly pollVotes = new Map<string, PollAnswer>();
+  /** Group memberships by "<chat id>:<telegram user id>". */
+  readonly groupMemberships = new Map<string, GroupMembership>();
+  readonly structureRoles: StructureRole[] = [];
 
   createPending(action: NewPendingAction): Promise<void> {
     if (this.pending.has(action.id)) return Promise.reject(new Error('duplicate id'));
@@ -903,6 +913,132 @@ export class MemoryStore extends MemoryReminderStore implements Store {
       if (person.telegramId !== null && telegramIds.includes(person.telegramId)) names.set(person.telegramId, person.name);
     }
     return Promise.resolve(names);
+  }
+
+  recordGroupMembership(event: GroupMembershipEvent): Promise<void> {
+    const key = `${event.chatId}:${event.telegramId}`;
+    const existing = this.groupMemberships.get(key);
+    if (!existing) {
+      this.groupMemberships.set(key, {
+        chatId: event.chatId,
+        telegramId: event.telegramId,
+        status: event.status,
+        firstSeenAt: event.at,
+        lastSeenAt: event.at,
+        leftAt: event.status === 'left' ? event.at : null,
+        source: event.source,
+      });
+    } else {
+      const wasLeft = existing.status === 'left';
+      existing.status = event.status;
+      if (event.at > existing.lastSeenAt) existing.lastSeenAt = event.at;
+      if (event.status === 'member') existing.leftAt = null;
+      else existing.leftAt = wasLeft ? (existing.leftAt ?? event.at) : event.at;
+      existing.source = event.source;
+    }
+    if (event.profile !== undefined) this.syncRegisterFromProfile(event.telegramId, event.profile, event.at, event.allowNewPerson);
+    return Promise.resolve();
+  }
+
+  /**
+   * Fills the register entry of this Telegram id from a profile, as the database transaction does.
+   * Creates an entry only when allowed; otherwise refreshes an existing one and ignores an unknown id.
+   */
+  private syncRegisterFromProfile(telegramId: number, profile: MembershipProfile, now: Date, allowNewPerson: boolean): void {
+    const name = profileName(profile);
+    const username = profileUsername(profile);
+    const existing = [...this.register.values()].find((p) => p.telegramId === telegramId);
+    const nameTaken = (excludeId?: string): boolean =>
+      name !== null && [...this.register.values()].some((p) => p.id !== excludeId && p.name.trim().toLowerCase() === name.trim().toLowerCase());
+    if (existing) {
+      let changed = false;
+      if (existing.source === 'telegram' && name !== null && name !== existing.name && !nameTaken(existing.id)) {
+        existing.name = name;
+        changed = true;
+      }
+      if (username !== null && username !== existing.telegramUsername) {
+        for (const person of this.register.values()) {
+          if (person.id !== existing.id && person.telegramUsername === username) {
+            person.telegramUsername = null;
+            person.updatedAt = now;
+          }
+        }
+        existing.telegramUsername = username;
+        changed = true;
+      }
+      if (changed) existing.updatedAt = now;
+      return;
+    }
+    if (!allowNewPerson || name === null || nameTaken()) return;
+    if (username !== null) {
+      for (const person of this.register.values()) {
+        if (person.telegramUsername === username) {
+          person.telegramUsername = null;
+          person.updatedAt = now;
+        }
+      }
+    }
+    const row: RegisterPerson = {
+      id: randomUUID(),
+      name,
+      telegramId,
+      telegramUsername: username,
+      email: null,
+      linearId: null,
+      country: null,
+      team: null,
+      role: null,
+      source: 'telegram',
+      updatedBy: null,
+      createdAt: now,
+      updatedAt: now,
+    };
+    this.register.set(row.id, row);
+  }
+
+  listGroupMemberships(chatId?: number): Promise<GroupMembership[]> {
+    const rows = [...this.groupMemberships.values()]
+      .filter((row) => chatId === undefined || row.chatId === chatId)
+      .sort((a, b) => a.chatId - b.chatId || a.telegramId - b.telegramId)
+      .map((row) => ({ ...row }));
+    return Promise.resolve(rows);
+  }
+
+  chatTitles(chatIds: readonly number[]): Promise<Map<number, string>> {
+    const latest = new Map<number, { title: string; at: number; messageId: number }>();
+    for (const message of this.chatMessages.values()) {
+      if (!chatIds.includes(message.chatId) || message.chatTitle === null || message.chatTitle === '') continue;
+      const current = latest.get(message.chatId);
+      const at = message.date.getTime();
+      if (current === undefined || at > current.at || (at === current.at && message.messageId > current.messageId)) {
+        latest.set(message.chatId, { title: message.chatTitle, at, messageId: message.messageId });
+      }
+    }
+    return Promise.resolve(new Map([...latest.entries()].map(([id, entry]) => [id, entry.title])));
+  }
+
+  listStructureRoles(workspace?: KnowledgeWorkspace): Promise<StructureRole[]> {
+    const rows = this.structureRoles
+      .filter((row) => workspace === undefined || row.workspace === workspace)
+      .sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id))
+      .map((row) => ({ ...row }));
+    return Promise.resolve(rows);
+  }
+
+  replaceStructureRoles(workspace: KnowledgeWorkspace, roles: readonly StructureRoleInput[], pageEditedAt: Date, extractedAt: Date): Promise<StructureRole[]> {
+    for (let i = this.structureRoles.length - 1; i >= 0; i -= 1) {
+      if (this.structureRoles[i]!.workspace === workspace) this.structureRoles.splice(i, 1);
+    }
+    const written: StructureRole[] = [];
+    for (const input of roles) {
+      const key = normalizeName(input.name);
+      const matches = [...this.register.values()].filter((person) => normalizeName(person.name) === key);
+      const registerPersonId = matches.length === 1 ? matches[0]!.id : null;
+      const row: StructureRole = { ...input, id: randomUUID(), workspace, registerPersonId, extractedAt, pageEditedAt };
+      this.structureRoles.push(row);
+      written.push({ ...row });
+    }
+    return Promise.resolve(written);
   }
 
   purgePolls(before: Date): Promise<number> {

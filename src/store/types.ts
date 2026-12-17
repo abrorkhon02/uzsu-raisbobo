@@ -369,8 +369,68 @@ export interface ReminderFilter {
  */
 export type RegisterCountry = 'DE' | 'UK' | 'Global';
 export const REGISTER_COUNTRIES: readonly RegisterCountry[] = ['DE', 'UK', 'Global'];
-/** How a register entry first came in: config/people.json, the Linear users, or a confirmation card. */
-export type RegisterSource = 'people' | 'linear' | 'card';
+/** How a register entry first came in: config/people.json, the Linear users, a confirmation card or Telegram. */
+export type RegisterSource = 'people' | 'linear' | 'card' | 'telegram';
+
+export type GroupMembershipStatus = 'member' | 'left';
+export type GroupMembershipSource = 'join' | 'leave' | 'message' | 'import';
+
+/** One person's membership of one known group. */
+export interface GroupMembership {
+  chatId: number;
+  telegramId: number;
+  status: GroupMembershipStatus;
+  firstSeenAt: Date;
+  lastSeenAt: Date;
+  leftAt: Date | null;
+  source: GroupMembershipSource;
+}
+
+/** Profile details Telegram or the import gives; only name and username are ever taken from them. */
+export interface MembershipProfile {
+  name?: string;
+  firstName?: string;
+  lastName?: string;
+  username?: string | null;
+}
+
+/** One membership change or presence refresh. */
+export interface GroupMembershipEvent {
+  chatId: number;
+  telegramId: number;
+  status: GroupMembershipStatus;
+  source: GroupMembershipSource;
+  at: Date;
+  profile?: MembershipProfile;
+  /**
+   * Whether a new register entry may be created when none exists for the Telegram id. Team (exec) group events
+   * and the import set it; members groups and the door chat only refresh an existing entry.
+   */
+  allowNewPerson: boolean;
+}
+
+export type StructureRoleBranch = 'DE' | 'UK' | 'Global';
+export type StructureRoleTeam = 'leadership' | 'operations' | 'infocom' | 'finance-coop' | 'it' | 'strategy' | 'other';
+export type StructureRoleLevel = 'chairperson' | 'branch-leadership' | 'executive' | 'head-of-office' | 'officer';
+
+/** One role as the structure extraction found it, before it is stored. */
+export interface StructureRoleInput {
+  name: string;
+  branch: StructureRoleBranch;
+  team: StructureRoleTeam;
+  role: string;
+  level: StructureRoleLevel;
+  toConfirm: boolean;
+}
+
+/** One stored role of a workspace's Structure page. */
+export interface StructureRole extends StructureRoleInput {
+  id: string;
+  workspace: KnowledgeWorkspace;
+  registerPersonId: string | null;
+  extractedAt: Date;
+  pageEditedAt: Date;
+}
 
 /** The fields of a register entry a card may change. Email and username are stored lowercased. */
 export interface RegisterFields {
@@ -683,6 +743,29 @@ export interface Store extends ReminderStore {
   pollAnswers(pollId: string): Promise<PollAnswer[]>;
   /** Register names by Telegram id, one lookup for any number of ids; ids with no entry are absent. */
   registerNamesByTelegramId(telegramIds: readonly number[]): Promise<Map<number, string>>;
+  /**
+   * Records one membership event and upserts the person in the register by Telegram id in the same transaction:
+   * name and username follow the profile given, never email, Linear id, country, team or role; a username held by
+   * another entry is cleared there first. A new entry is created only when the event allows it; otherwise an
+   * existing entry is refreshed and an unknown Telegram id leaves the register unchanged.
+   */
+  recordGroupMembership(event: GroupMembershipEvent): Promise<void>;
+  /** Membership rows, all or of one chat. */
+  listGroupMemberships(chatId?: number): Promise<GroupMembership[]>;
+  /** Latest stored chat title of each given chat id that has messages stored; absent when none. */
+  chatTitles(chatIds: readonly number[]): Promise<Map<number, string>>;
+  /** Roles stored for one workspace, or all when absent. */
+  listStructureRoles(workspace?: KnowledgeWorkspace): Promise<StructureRole[]>;
+  /**
+   * In one transaction replaces the workspace's roles with these and matches each to a RegisterPerson by
+   * normalized name (unique match only). Returns the rows written.
+   */
+  replaceStructureRoles(
+    workspace: KnowledgeWorkspace,
+    roles: readonly StructureRoleInput[],
+    pageEditedAt: Date,
+    extractedAt: Date,
+  ): Promise<StructureRole[]>;
   /** Deletes polls created before the date, and their votes with them; returns the count of polls. */
   purgePolls(before: Date): Promise<number>;
   createChatReminder(reminder: NewChatReminder): Promise<ChatReminder>;

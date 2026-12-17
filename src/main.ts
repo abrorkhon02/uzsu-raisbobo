@@ -26,6 +26,7 @@ import { PrismaApplicationReader } from './applications/reader';
 import { anthropicModelClient } from './model/client';
 import { HttpNotionClient } from './notion/http';
 import { KNOWLEDGE_SYNC_INTERVAL_MS, runKnowledgeTicks } from './notion/sync';
+import { runStructureRolesTick } from './structure/roles';
 import { seedRegisterFromPeople, syncRegisterFromLinear } from './register/seed';
 import { announcePatchNotes } from './patchNotesAnnounce';
 import { loadRuntimeConfig } from './runtimeConfig';
@@ -211,11 +212,17 @@ async function main(): Promise<void> {
           ...(alertCopy === null ? {} : { copy: alertCopy }),
         });
   // The workspaces run one after the other inside this one tick, each with
-  // its own claim key, so one failing workspace never blocks the other.
-  const knowledgeTick = (): Promise<boolean> =>
-    notion
-      ? runKnowledgeTicks({ store, clock: systemClock, logger, index: knowledgeIndex }, notionSources)
-      : Promise.resolve(false);
+  // its own claim key, so one failing workspace never blocks the other. The
+  // Structure roles extraction runs right after, so a changed Structure page
+  // is picked up in the same tick and every workspace runs once a day.
+  const knowledgeTick = async (): Promise<boolean> => {
+    if (!notion) return false;
+    const ran = await runKnowledgeTicks({ store, clock: systemClock, logger, index: knowledgeIndex }, notionSources);
+    await runStructureRolesTick({ store, model, spend: app.spend, clock: systemClock, logger }).catch(
+      (error: unknown) => logError(logger, error, 'structure_roles_failed'),
+    );
+    return ran;
+  };
   await prisma.$connect();
   // No job can still be running in this process, so every `running` claim
   // belongs to a crash and is deleted; `failed` and `finished` stay.
@@ -338,11 +345,12 @@ async function main(): Promise<void> {
     'config files loaded',
   );
   await app.bot.start({
-    // message: questions; callback_query: card buttons; my_chat_member: the
-    // bot learns it was added to another chat, and leaves; poll and poll_answer:
-    // the counts and votes of the polls it created; chat_member (door
-    // only): joins and leaves of the member chat, which needs administrator rights.
-    allowed_updates: [...allowedUpdates(env.door !== null)],
+    // message: questions and membership presence; callback_query: card buttons;
+    // my_chat_member: the bot learns it was added to another chat, and leaves;
+    // poll and poll_answer: the counts and votes of the polls it created;
+    // chat_member: joins and leaves of the known groups (the door's own chat
+    // needs administrator rights for them).
+    allowed_updates: [...allowedUpdates()],
     onStart: () => logger.info('bot started'),
   });
 }

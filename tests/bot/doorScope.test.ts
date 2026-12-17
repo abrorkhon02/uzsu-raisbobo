@@ -11,8 +11,8 @@ afterAll(async () => {
 });
 
 describe('with the door off (MEMBER_GROUP_CHAT_ID unset)', () => {
-  it('asks Telegram for no chat_member updates and for them only with the door on', () => {
-    expect(allowedUpdates(false)).toEqual(['message', 'edited_message', 'callback_query', 'my_chat_member', 'poll', 'poll_answer']);
+  it('always asks Telegram for chat_member updates, with the door on or off', () => {
+    expect(allowedUpdates(false)).toEqual(['message', 'edited_message', 'callback_query', 'my_chat_member', 'poll', 'poll_answer', 'chat_member']);
     expect(allowedUpdates(true)).toEqual(['message', 'edited_message', 'callback_query', 'my_chat_member', 'poll', 'poll_answer', 'chat_member']);
   });
 
