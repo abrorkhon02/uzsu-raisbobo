@@ -1,4 +1,5 @@
 import type { PatchNote } from './patchNotes';
+import { priorityLabel } from './linear/types';
 import { escapeHtml, type Pick } from './text';
 
 // Every fixed word the bot says, in one place. The start lines, the card
@@ -17,8 +18,44 @@ export const SAVE_QUESTION = 'Confidential for leadership, or shareable with mem
 export const DETAILS_TITLE = 'Detailed answer';
 export const OPEN_IN_ADMIN = 'Open in admin';
 
-/** First line of every comment the bot writes in Linear. */
+/** First line of every comment the bot writes in Linear for an add_comment action. */
 export const commentPrefix = (name: string): string => `RaisBobo, for ${name}:`;
+
+/** The log comment left in Linear after an issue change: what the asker requested, and that it is done. */
+export const actionLog = (name: string, clauses: readonly string[]): string => {
+  const sentence = `Log: ${name} asked to ${joinClauses(clauses)}`;
+  return `${sentence}${sentence.endsWith('.') ? ' Done.' : '. Done.'}`;
+};
+
+/** The log comment left in Linear on a newly created issue. */
+export const createIssueLog = (name: string): string => `Log: ${name} asked to create this issue. Done.`;
+
+function joinClauses(clauses: readonly string[]): string {
+  if (clauses.length <= 1) return clauses.join('');
+  return `${clauses.slice(0, -1).join(', ')} and ${clauses[clauses.length - 1]!}`;
+}
+
+/** The wording of each change clause in an action log, with the value before the change when Linear gave it. */
+export const actionLogClauses = {
+  deadline: (before: string | null | undefined, after: string | null): string => {
+    if (after === null) return before == null ? 'remove the deadline' : `remove the deadline ${before}`;
+    return before == null || before === after ? `set the deadline to ${after}` : `update deadline from ${before} to ${after}`;
+  },
+  status: (before: string | null | undefined, after: string | undefined): string => {
+    if (after === undefined || after === '') return 'change the status';
+    return before == null || before === after ? `move the status to ${after}` : `move the status from ${before} to ${after}`;
+  },
+  assignee: (before: string | null | undefined, afterId: string | null, afterName: string | null | undefined): string => {
+    if (afterId === null) return before == null ? 'remove the assignee' : `remove the assignee ${before}`;
+    if (afterName == null) return 'change the assignee';
+    return before == null || before === afterName ? `assign ${afterName}` : `reassign from ${before} to ${afterName}`;
+  },
+  priority: (before: number | undefined, after: number): string => {
+    const next = priorityLabel(after) ?? 'none';
+    const previous = before === undefined ? null : priorityLabel(before);
+    return previous === null || previous === next ? `change the priority to ${next}` : `change the priority from ${previous} to ${next}`;
+  },
+};
 
 export const lines = {
   start: [

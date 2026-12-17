@@ -196,6 +196,6 @@ export class FakeLinear implements LinearClient {
     const team = this.teams.find((t) => t.id === input.teamId)!;
     this.nextNumber += 1;
     const identifier = `${team.key}-${this.nextNumber}`;
-    return { identifier, url: `https://linear.app/example/issue/${identifier}` };
+    return { id: `issue-${identifier}`, identifier, url: `https://linear.app/example/issue/${identifier}` };
   }
 }

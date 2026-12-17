@@ -52,7 +52,7 @@ describe('card outcomes in the conversation history', () => {
 
   it('records a failed card when Linear refuses', async () => {
     const card = await propose();
-    h.linear.failNext = new LinearError('nope', 'REJECTED');
+    h.linear.updateIssue = () => Promise.reject(new LinearError('nope', 'REJECTED'));
     await h.press(TG.amina, card, '✅ Do it');
 
     expect(await nextHistory()).toBe(`${question}\n${cardLines('⚠️ Linear did not confirm. Check the issue before retrying.')}`);

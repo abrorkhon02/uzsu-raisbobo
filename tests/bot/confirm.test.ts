@@ -31,7 +31,7 @@ async function proposeDueDate() {
 }
 
 const DUE_UPDATE = { method: 'updateIssue', args: ['issue-OPS-12', { dueDate: '2026-11-30' }] };
-const DUE_ATTRIBUTION = { method: 'addComment', args: ['issue-OPS-12', 'RaisBobo, for Amina: due date 2026-11-30.'] };
+const DUE_ATTRIBUTION = { method: 'addComment', args: ['issue-OPS-12', 'Log: Amina asked to update deadline from 2026-11-20 to 2026-11-30. Done.'] };
 
 describe('a write tool', () => {
   it('posts a card with code-built text and two buttons, and does not touch Linear', async () => {
@@ -154,7 +154,10 @@ describe('a write tool', () => {
 
   it('shows a failure on the card when Linear refuses the change', async () => {
     const card = await proposeDueDate();
-    h.linear.failNext = new LinearError('nope', 'REJECTED');
+    h.linear.updateIssue = (issueId, update) => {
+      h.linear.mutations.push({ method: 'updateIssue', args: [issueId, update] });
+      return Promise.reject(new LinearError('nope', 'REJECTED'));
+    };
 
     await h.press(TG.amina, card, '✅ Do it');
     await h.press(TG.amina, card, '✅ Do it');
@@ -195,7 +198,7 @@ describe('each write tool', () => {
     expect(card).toBe('Remove due date\n\nBook the hall for the winter meetup OPS-12');
     expect(h.linear.mutations).toEqual([
       { method: 'updateIssue', args: ['issue-OPS-12', { dueDate: null }] },
-      { method: 'addComment', args: ['issue-OPS-12', 'RaisBobo, for Amina: due date removed.'] },
+      { method: 'addComment', args: ['issue-OPS-12', 'Log: Amina asked to remove the deadline 2026-11-20. Done.'] },
     ]);
   });
 
@@ -204,7 +207,7 @@ describe('each write tool', () => {
     expect(card).toBe('Move to Shipped\n\nRenew the domain IT-7');
     expect(h.linear.mutations).toEqual([
       { method: 'updateIssue', args: ['issue-IT-7', { stateId: 'it-done' }] },
-      { method: 'addComment', args: ['issue-IT-7', 'RaisBobo, for Amina: moved to Shipped.'] },
+      { method: 'addComment', args: ['issue-IT-7', 'Log: Amina asked to move the status from Todo to Shipped. Done.'] },
     ]);
   });
 
@@ -213,9 +216,9 @@ describe('each write tool', () => {
     await confirm('set_state', { identifier: 'OPS-12', state: 'in_progress' });
     expect(h.linear.mutations).toEqual([
       { method: 'updateIssue', args: ['issue-OPS-12', { stateId: 'ops-review' }] },
-      { method: 'addComment', args: ['issue-OPS-12', 'RaisBobo, for Amina: moved to In Review.'] },
+      { method: 'addComment', args: ['issue-OPS-12', 'Log: Amina asked to move the status from Todo to In Review. Done.'] },
       { method: 'updateIssue', args: ['issue-OPS-12', { stateId: 'ops-progress' }] },
-      { method: 'addComment', args: ['issue-OPS-12', 'RaisBobo, for Amina: moved to In Progress.'] },
+      { method: 'addComment', args: ['issue-OPS-12', 'Log: Amina asked to move the status from Todo to In Progress. Done.'] },
     ]);
   });
 
@@ -225,9 +228,9 @@ describe('each write tool', () => {
     await confirm('assign', { identifier: 'OPS-12', person: 'nobody' });
     expect(h.linear.mutations).toEqual([
       { method: 'updateIssue', args: ['issue-OPS-12', { assigneeId: 'lu-bek' }] },
-      { method: 'addComment', args: ['issue-OPS-12', 'RaisBobo, for Amina: assigned to Bek.'] },
+      { method: 'addComment', args: ['issue-OPS-12', 'Log: Amina asked to reassign from Amina K. to Bek. Done.'] },
       { method: 'updateIssue', args: ['issue-OPS-12', { assigneeId: null }] },
-      { method: 'addComment', args: ['issue-OPS-12', 'RaisBobo, for Amina: assignee removed.'] },
+      { method: 'addComment', args: ['issue-OPS-12', 'Log: Amina asked to remove the assignee Amina K. Done.'] },
     ]);
   });
 
@@ -254,6 +257,7 @@ describe('each write tool', () => {
         method: 'createIssue',
         args: [{ teamId: 'team-ops', title: 'Plan the spring trip', description: 'Budget first.\n\nRequested by Amina through RaisBobo.', assigneeId: 'lu-bek', dueDate: '2026-12-15' }],
       },
+      { method: 'addComment', args: ['issue-OPS-101', 'Log: Amina asked to create this issue. Done.'] },
     ]);
     const shown = h.tg.cardsIn(TG.amina.id).at(-1)!;
     expect(shown.text).toBe('Create issue in Operations\n\nPlan the spring trip OPS-101\nBek · due 15 Dec\nBudget first.\n\n✅ Created');
@@ -264,13 +268,19 @@ describe('each write tool', () => {
   it('create_issue with a priority shows it on the card and posts the Linear number on the press', async () => {
     const card = await confirm('create_issue', { team: 'ops', title: 'Plan the spring trip', priority: 'high' });
     expect(card).toBe('Create issue in Operations\n\nPlan the spring trip\nPriority: High');
-    expect(h.linear.mutations).toEqual([{ method: 'createIssue', args: [{ teamId: 'team-ops', title: 'Plan the spring trip', description: 'Requested by Amina through RaisBobo.', priority: 2 }] }]);
+    expect(h.linear.mutations).toEqual([
+      { method: 'createIssue', args: [{ teamId: 'team-ops', title: 'Plan the spring trip', description: 'Requested by Amina through RaisBobo.', priority: 2 }] },
+      { method: 'addComment', args: ['issue-OPS-101', 'Log: Amina asked to create this issue. Done.'] },
+    ]);
   });
 
   it('create_issue with priority "none" shows no priority row and sends no priority', async () => {
     const card = await confirm('create_issue', { team: 'ops', title: 'Plan the spring trip', priority: 'none' });
     expect(card).toBe('Create issue in Operations\n\nPlan the spring trip');
-    expect(h.linear.mutations).toEqual([{ method: 'createIssue', args: [{ teamId: 'team-ops', title: 'Plan the spring trip', description: 'Requested by Amina through RaisBobo.' }] }]);
+    expect(h.linear.mutations).toEqual([
+      { method: 'createIssue', args: [{ teamId: 'team-ops', title: 'Plan the spring trip', description: 'Requested by Amina through RaisBobo.' }] },
+      { method: 'addComment', args: ['issue-OPS-101', 'Log: Amina asked to create this issue. Done.'] },
+    ]);
   });
 });
 
@@ -319,7 +329,7 @@ describe('prompt injection', () => {
 
     expect(h.linear.mutations).toEqual([
       { method: 'updateIssue', args: ['issue-OPS-13', { dueDate: '2026-01-01' }] },
-      { method: 'addComment', args: ['issue-OPS-13', 'RaisBobo, for Amina: due date 2026-01-01.'] },
+      { method: 'addComment', args: ['issue-OPS-13', 'Log: Amina asked to update deadline from 2026-11-10 to 2026-01-01. Done.'] },
     ]);
   });
 });

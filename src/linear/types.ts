@@ -100,6 +100,8 @@ export interface NewIssue {
 }
 
 export interface CreatedIssue {
+  /** Linear's UUID of the issue, for a comment on it. */
+  id: string;
   identifier: string;
   url: string;
 }

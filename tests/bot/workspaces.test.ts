@@ -166,12 +166,30 @@ describe('two Linear workspaces', () => {
 
     expect(hr.mutations).toEqual([
       { method: 'updateIssue', args: ['hr-issue-1', { assigneeId: 'bek' }] },
-      { method: 'addComment', args: ['hr-issue-1', 'RaisBobo, for Amina: assigned to Bek.'] },
+      { method: 'addComment', args: ['hr-issue-1', 'Log: Amina asked to assign Bek. Done.'] },
     ]);
     expect(it.mutations).toEqual([]);
     // The lookup runs in the issue's own workspace only.
     expect(it.reads).not.toContain('findUserByEmail');
     expect(hr.reads).toContain('findUserByEmail');
+  });
+
+  it('posts the create log on the new issue in the workspace that owns the team', async () => {
+    const it = workspace('it', 'IT', 'Germany IT', { users: [AMINA] });
+    const hr = workspace('hr', 'HR', 'People Ops', { users: [AMINA] });
+    const linear = new WorkspaceLinearClient([{ label: 'IT', client: it }, { label: 'HR', client: hr }]);
+    const h = await createHarness({ linearClient: linear });
+    h.model.script(tool('create_issue', { team: 'HR', title: 'Buy tea' }), text('Card is up.'));
+
+    await h.send(privateText(TG.amina, 'make an issue for HR'));
+    const card = h.tg.cardsIn(TG.amina.id)[0]!;
+    await h.press(TG.amina, card, '✅ Do it');
+
+    expect(hr.mutations).toEqual([
+      { method: 'createIssue', args: [{ teamId: 'hr-team', title: 'Buy tea', description: 'Requested by Amina through RaisBobo.' }] },
+      { method: 'addComment', args: ['issue-HR-101', 'Log: Amina asked to create this issue. Done.'] },
+    ]);
+    expect(it.mutations).toEqual([]);
   });
 
   it('posts a confirmation card that names the workspace when the team is qualified', async () => {

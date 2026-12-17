@@ -133,6 +133,8 @@ describe('WorkspaceLinearClient', () => {
       assigneeId: 'email:bek@uzsu.example',
     });
     expect(created.identifier).toBe('OPS-101');
+    // The id carries the workspace label, so a comment on the new issue reaches the same workspace.
+    expect(created.id).toBe('OPS:issue-OPS-101');
     expect(ops.mutations[1]).toEqual({
       method: 'createIssue',
       args: [{ teamId: 'ops-team', title: 'New issue', assigneeId: 'ops-bek' }],

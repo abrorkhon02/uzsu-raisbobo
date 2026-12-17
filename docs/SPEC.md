@@ -575,8 +575,9 @@ expires after 10 minutes, and the card is edited to the outcome (done, failed,
 cancelled, expired, interrupted). An action still running at startup, or
 running for more than 5 minutes, is `interrupted`: its payload is cleared and
 the card reads "Interrupted, nothing confirmed. Check Linear before asking
-again." Comments RaisBobo writes start with "RaisBobo, for
-<Name>:". Changes appear in Linear as the dedicated RaisBobo Linear user
+again." A comment RaisBobo writes on someone's behalf starts with "RaisBobo,
+for <Name>:"; every issue change and every created issue gets a log comment
+("Log: <Name> asked to update deadline from X to Y. Done."). Changes appear in Linear as the dedicated RaisBobo Linear user
 (`LINEAR_API_KEY`).
 
 RaisBobo can serve several Linear workspaces, one API key each. Issue, team
