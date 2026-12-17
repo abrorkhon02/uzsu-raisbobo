@@ -852,6 +852,7 @@ export class MemoryStore extends MemoryReminderStore implements Store {
 
   searchSavedFacts(query: SavedFactQuery): Promise<SavedFact[]> {
     const found = this.savedFacts
+      .filter((f) => query.sourceChatId === undefined || f.sourceChatId === query.sourceChatId)
       .filter((f) => !query.membersOnly || f.visibility === 'members')
       .filter((f) => textMatches(f.text, query.terms, query.match))
       .sort((a, b) => b.sourceDate.getTime() - a.sourceDate.getTime() || b.savedAt.getTime() - a.savedAt.getTime())

@@ -80,6 +80,7 @@ export const GUIDE_LINES: Record<ToolName, GuideLine> = {
   get_mail: { group: 'mail', ability: 'Read one mail in full', example: 'Open that mail and tell me what they ask for.' },
   search_chat_memory: { group: 'memory', ability: `Recall the chats I am in, up to ${MEMORY_DAYS} days back`, example: 'What did we decide on the venue?' },
   ask_chat_history: { group: 'memory', ability: 'Catch up on this chat before answering', example: 'What was asked here yesterday?' },
+  summarize_chat: { group: 'memory', ability: 'Summarise another UzSU chat you may read', example: 'What happened in DE Infocom lately?' },
   forget_message: { group: 'memory', ability: 'Forget a message of yours, the one you reply to', example: 'Forget this.' },
   create_poll: { group: 'polls', ability: 'Post a poll in this chat, named by default and open to options added by members, on a card you confirm', example: 'Make a poll: venue for the spring event, Hall A or Hall B.' },
   close_poll: { group: 'polls', ability: 'Close a poll I posted, on a card you confirm (a posted poll cannot be edited, only closed and replaced)', example: 'Close the venue poll.' },
@@ -116,6 +117,14 @@ const SAVED_FACTS_LINE: GuideLine = { group: 'knowledge', ability: 'Search the f
 const MEMBER_REMINDER_LINE: GuideLine = { group: 'reminders', ability: 'Set, list, cancel reminders', example: 'Remind me Friday at 18:00.' };
 const MEMBER_REMINDER_TOOLS: readonly string[] = ['set_reminder', 'list_reminders', 'cancel_reminder'];
 
+/** The member guide names the history and summary tools in one line, to stay inside the member details cap. */
+const MEMBER_HISTORY_LINE: GuideLine = {
+  group: 'memory',
+  ability: 'Catch up here or summarise another chat',
+  example: 'What happened in DE InfoCom?',
+};
+const MEMBER_HISTORY_TOOLS: readonly string[] = ['ask_chat_history', 'summarize_chat'];
+
 /** The guide lines of a tier, one per offered tool; a tool with no line throws. */
 export function guideLines(tier: GuideTier, config: GuideConfig): GuideLine[] {
   const lines: GuideLine[] = [];
@@ -126,6 +135,10 @@ export function guideLines(tier: GuideTier, config: GuideConfig): GuideLine[] {
     }
     if (tier !== 'exec' && MEMBER_REMINDER_TOOLS.includes(name)) {
       if (name === 'set_reminder') lines.push(MEMBER_REMINDER_LINE);
+      continue;
+    }
+    if (tier !== 'exec' && MEMBER_HISTORY_TOOLS.includes(name)) {
+      if (name === 'ask_chat_history') lines.push(MEMBER_HISTORY_LINE);
       continue;
     }
     const entry = (GUIDE_LINES as Record<string, GuideLine | undefined>)[name];

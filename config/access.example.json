@@ -1,9 +1,12 @@
 {
   "groups": [
-    { "key": "superheroes", "chatId": -1001234567890, "country": "DE", "kind": "exec" },
-    { "key": "uk-exec", "chatId": -1001234567891, "country": "UK", "kind": "exec" },
-    { "key": "de-members", "chatId": -1001234567892, "country": "DE", "kind": "members" },
-    { "key": "uk-members", "chatId": -1001234567893, "country": "UK", "kind": "members" }
+    { "key": "superheroes", "chatId": -1001234567890, "country": "DE", "kind": "exec", "branch": "DE", "team": "leadership" },
+    { "key": "uk-exec", "chatId": -1001234567891, "country": "UK", "kind": "exec", "branch": "UK", "team": "leadership" },
+    { "key": "de-members", "chatId": -1001234567892, "country": "DE", "kind": "members", "branch": "DE", "team": "operations" },
+    { "key": "uk-members", "chatId": -1001234567893, "country": "UK", "kind": "members", "branch": "UK", "team": "other" }
+  ],
+  "globalRoles": [
+    { "telegramUsername": "example_global", "level": "chairperson", "team": "leadership" }
   ],
   "exec": [100000001, 100000002],
   "brief": [100000001],

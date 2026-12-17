@@ -140,6 +140,36 @@ describe('the access register file', () => {
     );
     expect(register?.on).toBe(true);
   });
+
+  it('accepts branch and team tags on a group, and global roles by id or username', () => {
+    const register = parse({
+      ...VALID,
+      groups: [{ ...VALID.groups[0], branch: 'DE', team: 'infocom' }, VALID.groups[1], VALID.groups[2]],
+      globalRoles: [
+        { telegramId: 7001, level: 'chairperson', team: 'leadership' },
+        { telegramUsername: '@Some_User', level: 'executive', team: 'infocom' },
+      ],
+    });
+    expect(register.groups[0]).toMatchObject({ branch: 'DE', team: 'infocom' });
+    expect(register.globalRoles).toEqual([
+      { telegramId: 7001, level: 'chairperson', team: 'leadership' },
+      { telegramUsername: 'some_user', level: 'executive', team: 'infocom' },
+    ]);
+  });
+
+  it.each([
+    ['a branch without a team', { ...VALID, groups: [{ ...VALID.groups[0], branch: 'DE' }, VALID.groups[1], VALID.groups[2]] }, /groups\.0: branch and team must be set together/],
+    ['a team without a branch', { ...VALID, groups: [{ ...VALID.groups[0], team: 'infocom' }, VALID.groups[1], VALID.groups[2]] }, /groups\.0: branch and team must be set together/],
+    ['an unknown branch', { ...VALID, groups: [{ ...VALID.groups[0], branch: 'FR', team: 'infocom' }, VALID.groups[1], VALID.groups[2]] }, /groups\.0\.branch: branch must be one of DE, UK, Global/],
+    ['an unknown team', { ...VALID, groups: [{ ...VALID.groups[0], branch: 'DE', team: 'events' }, VALID.groups[1], VALID.groups[2]] }, /groups\.0\.team: team must be one of leadership/],
+    ['a global role with both identifiers', { ...VALID, globalRoles: [{ telegramId: 7001, telegramUsername: 'aminak', level: 'executive', team: 'infocom' }] }, /globalRoles\.0: must give either telegramId or telegramUsername, not both/],
+    ['a global role with neither identifier', { ...VALID, globalRoles: [{ level: 'executive', team: 'infocom' }] }, /globalRoles\.0: must give either telegramId or telegramUsername, not both/],
+    ['a global role with a bad username', { ...VALID, globalRoles: [{ telegramUsername: 'a b', level: 'executive', team: 'infocom' }] }, /globalRoles\.0: telegramUsername must be 4 to 32/],
+    ['a global role with a bad level', { ...VALID, globalRoles: [{ telegramId: 7001, level: 'officer', team: 'infocom' }] }, /globalRoles\.0\.level/],
+    ['a global role with an unknown key', { ...VALID, globalRoles: [{ telegramId: 7001, level: 'executive', team: 'infocom', branch: 'Global' }] }, /globalRoles\.0/],
+  ])('refuses %s', (_name, value, message) => {
+    expect(() => parse(value)).toThrow(message);
+  });
 });
 
 describe('without config/access.json (invariant 6: behaviour equals main)', () => {

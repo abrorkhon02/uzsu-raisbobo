@@ -40,7 +40,7 @@ import { ActionService } from './services/actions';
 import { ChatMemory } from './memory/chatMemory';
 import { membershipTracker } from './membership/tracker';
 import type { Store } from './store/types';
-import { randomPick, realSleep, type Pick, type Sleep } from './text';
+import { randomPick, realSleep, splitMessage, type Pick, type Sleep } from './text';
 import { memberToolList, officerToolList, toolList } from './tools/definitions';
 import { ToolRunner } from './tools/runner';
 
@@ -265,6 +265,19 @@ export function createApp(options: AppOptions): App {
     officerUnlinkedTools: officerToolList(notion, false),
     officerLinked: (telegramId) => officers.linked(telegramId),
     labelSources: options.knowledgeIndex?.multiWorkspace === true,
+    register,
+    probeChat: (chatId) => bot.api.getChat(chatId).then(() => true, () => false),
+    sendPrivate: async (userId, text) => {
+      try {
+        for (const part of splitMessage(text)) {
+          await bot.api.sendMessage(userId, part, { link_preview_options: { is_disabled: true } });
+        }
+        return true;
+      } catch (error) {
+        logError(logger, error, 'summary_send_failed');
+        return false;
+      }
+    },
   });
 
   // Answers and Linear changes run outside the update loop, so one slow

@@ -1,6 +1,6 @@
 import Anthropic from '@anthropic-ai/sdk';
 import type { Access } from './access';
-import type { MemberLimits } from './accessRegister';
+import type { AccessRegister, MemberLimits } from './accessRegister';
 import type { LiveStatus } from './bot/liveStatus';
 import { berlinClockLabel, berlinDate, berlinDateTime, type Clock } from './clock';
 import { DEFAULT_MODEL, EXEC_DEFAULT_MAX_TOKENS } from './config';
@@ -14,9 +14,11 @@ import { costMicroUsd, tokenCounts, webSearchRequests } from './model/cost';
 import { fileBlock, type AttachedFile } from './model/files';
 import { SourceCollector, type AnswerSource } from './format/answer';
 import { normalizeSearchUrl } from './format/links';
-import { BRIEF_BLOCK, currentMessageLabel, HISTORY_NOTICE, memberMessageLabel, memberPreamble, preamble, RECALL_BLOCK, RECENT_BLOCK } from './model/prompt';
+import { BRIEF_BLOCK, currentMessageLabel, HISTORY_NOTICE, memberMessageLabel, memberPreamble, preamble, RECALL_BLOCK, RECENT_BLOCK, SUMMARY_NOTICE } from './model/prompt';
 import { maxRequestCostMicroUsd, type SpendLedger } from './model/spend';
 import type { MemberRequestOutcome, SpendPool, Store } from './store/types';
+import { buildSummaryAsker, collectSummaryMaterial, redact, resolveSummaryTarget, SUMMARY_DENIED, SUMMARY_SEND_FAILED, SUMMARY_SENT, SUMMARY_UNREACHABLE, type SummaryMaterial, type TargetResolution } from './summaries/chatSummaries';
+import { summaryPlacement, summaryScope, type SummaryAsker } from './summaries/scope';
 import type { Pick } from './text';
 import { inputSchemas, isToolName, mailTools, TOOLS } from './tools/definitions';
 import { closePings, type ExecToolContext, type MemberToolContext, type ToolContext, type ToolRunner } from './tools/runner';
@@ -121,6 +123,12 @@ export interface AssistantOptions {
   officerLinked?: (telegramId: number) => Promise<boolean>;
   /** True when more than one Notion workspace is configured: sources then name their country. */
   labelSources?: boolean;
+  /** The access register: summary targets, global roles and memory exclusions. */
+  register: AccessRegister;
+  /** Whether the bot can reach a chat right now (Telegram getChat). */
+  probeChat?: (chatId: number) => Promise<boolean>;
+  /** Sends a plain-text private message to a person; false on any error. */
+  sendPrivate?: (userId: number, text: string) => Promise<boolean>;
 }
 
 export interface Question {
@@ -453,6 +461,7 @@ export class Assistant {
               logger.info({ event: 'access_lost' }, 'access lost while answering');
               return null;
             }
+            if (!Array.isArray(results)) return finish(results.final, false);
             failedTools += results.filter((result) => result.is_error === true).length;
             messages.push({ role: 'assistant', content: response.content });
             messages.push({ role: 'user', content: results });
@@ -556,7 +565,7 @@ export class Assistant {
     sources: SourceCollector,
     historyCalls: { count: number },
     searched: boolean,
-  ): Promise<Anthropic.ToolResultBlockParam[] | null> {
+  ): Promise<Anthropic.ToolResultBlockParam[] | { final: string } | null> {
     const results: Anthropic.ToolResultBlockParam[] = [];
     for (const [index, call] of calls.entries()) {
       if (turn.maxCallsPerRound !== undefined && index >= turn.maxCallsPerRound) {
@@ -566,10 +575,14 @@ export class Assistant {
       if (!(await turn.stillServed())) return null;
       turn.live.step(call.name);
       const offered = turn.tools.some((tool) => tool.name === 'ask_chat_history');
+      const summaryOffered = turn.tools.some((tool) => tool.name === 'summarize_chat');
       const outcome =
         call.name === 'ask_chat_history' && offered
           ? await this.askHistory(call.input, turn, historyCalls)
-          : await this.options.tools.run(call.name, call.input, turn.file === undefined && !searched ? turn.context : { ...turn.context, fileTurn: true });
+          : call.name === 'summarize_chat' && summaryOffered
+            ? await this.askSummary(call.input, turn)
+            : await this.options.tools.run(call.name, call.input, turn.file === undefined && !searched ? turn.context : { ...turn.context, fileTurn: true });
+      if ('final' in outcome) return { final: outcome.final };
       if (!outcome.isError) sources.note(call.name, outcome.content, call.input);
       // A tool name is model output; only names of real tools reach the log.
       const tool = isToolName(call.name) ? call.name : 'unknown_tool';
@@ -656,6 +669,65 @@ export class Assistant {
     const answer = await this.brief.ask(transcript(lines), question, { pool: turn.pool, userId: turn.userId });
     if (answer === null) return fail('The chat history could not be read right now. Answer from what you have.');
     return { content: JSON.stringify({ notice: HISTORY_NOTICE, range, answer }), isError: false };
+  }
+
+  /**
+   * One summarize_chat call, in order: parse, resolve the target chat, check
+   * the access rule and memory exclusions, probe reachability, read and redact
+   * the material, count the hourly slot, write one summary and redact it.
+   * In the target chat or the asker's private chat it goes back as a quoted
+   * tool result; anywhere else it goes to the asker privately and the turn
+   * ends with one fixed line.
+   */
+  private async askSummary(input: unknown, turn: Turn): Promise<{ content: string; isError: boolean } | { final: string }> {
+    const fail = (error: string) => ({ content: JSON.stringify({ error }), isError: true });
+    const parsed = inputSchemas.summarize_chat.safeParse(input ?? {});
+    if (!parsed.success) return fail(`invalid input: ${parsed.error.issues.map((issue) => issue.message).join('; ')}`);
+    const { register, store, logger, clock } = this.options;
+    const askerId = turn.context.tier === 'exec' ? turn.context.asker.telegramId : turn.context.askerId;
+    const isExec = turn.context.tier === 'exec';
+    let resolution: TargetResolution;
+    try {
+      resolution = await resolveSummaryTarget(parsed.data.chat, register, store);
+    } catch (error) {
+      logError(logger, error, 'summary_resolve_failed');
+      return { final: this.fixed('failed') };
+    }
+    if (resolution.kind === 'none') return { final: `I could not find a chat named "${parsed.data.chat}".` };
+    if (resolution.kind === 'ambiguous') {
+      return { final: `That matches more than one chat: ${resolution.keys.join(', ')}. Name the one you mean by its key.` };
+    }
+    const target = resolution.target;
+    let asker: SummaryAsker;
+    try {
+      asker = await buildSummaryAsker(store, register, askerId, target.chatId);
+    } catch (error) {
+      logError(logger, error, 'summary_scope_failed');
+      return { final: this.fixed('failed') };
+    }
+    if (!summaryScope(asker, target).allowed) return { final: SUMMARY_DENIED };
+    if ((register.memory?.exclude ?? []).includes(target.chatId)) return { final: SUMMARY_DENIED };
+    const reachable = this.options.probeChat === undefined ? true : await this.options.probeChat(target.chatId).catch(() => false);
+    if (!reachable) return { final: SUMMARY_UNREACHABLE };
+    let material: SummaryMaterial;
+    try {
+      const currentChatId = turn.context.placement.chatId;
+      const excludeMessageId = currentChatId === target.chatId ? turn.context.turn?.messageId : undefined;
+      material = await collectSummaryMaterial(store, target, isExec, clock(), excludeMessageId);
+    } catch (error) {
+      logError(logger, error, 'summary_material_failed');
+      return { final: this.fixed('failed') };
+    }
+    if (!this.limiter.take(turn.userId, clock().getTime(), 1)) return { final: this.fixed('rateLimited') };
+    const raw = await this.brief.summarize(material.text, { pool: turn.pool, userId: turn.userId });
+    if (raw === null) return { final: this.fixed('failed') };
+    const summary = redact(raw);
+    const placement = summaryPlacement({ currentChatId: turn.context.placement.chatId, askerId, targetChatId: target.chatId });
+    if (placement === 'here') {
+      return { content: JSON.stringify({ notice: SUMMARY_NOTICE, chat: target.key, summary }), isError: false };
+    }
+    const sent = this.options.sendPrivate === undefined ? false : await this.options.sendPrivate(askerId, summary).catch(() => false);
+    return { final: sent ? SUMMARY_SENT : SUMMARY_SEND_FAILED };
   }
 
   /**

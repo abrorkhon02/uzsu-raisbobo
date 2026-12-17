@@ -31,6 +31,7 @@ const EXEC_ABILITIES = [
   '- Change a Notion database property, on a card you confirm: _"Set the status of the poster row to Done."_',
   '- Recall the chats I am in, up to 180 days back: _"What did we decide on the venue?"_',
   '- Catch up on this chat before answering: _"What was asked here yesterday?"_',
+  '- Summarise another UzSU chat you may read: _"What happened in DE Infocom lately?"_',
   '- Forget a message of yours, the one you reply to: _"Forget this."_',
   '- Post a poll in this chat, named by default and open to options added by members, on a card you confirm: _"Make a poll: venue for the spring event, Hall A or Hall B."_',
   '- Close a poll I posted, on a card you confirm (a posted poll cannot be edited, only closed and replaced): _"Close the venue poll."_',
@@ -56,7 +57,7 @@ const MEMBER_ABILITIES = [
   '- Search the UzSU Notion pages: _"Who handles sponsorship in UK?"_',
   '- Answer from one page: _"What does the onboarding page say?"_',
   '- Recall the chats I am in, up to 180 days back: _"What did we decide on the venue?"_',
-  '- Catch up on this chat before answering: _"What was asked here yesterday?"_',
+  '- Catch up here or summarise another chat: _"What happened in DE InfoCom?"_',
   '- Forget a message of yours, the one you reply to: _"Forget this."_',
   '- Set, list, cancel reminders: _"Remind me Friday at 18:00."_',
 ];
@@ -67,14 +68,14 @@ describe('the RaisBobo guide', () => {
   it('lists every tool of the exec tier, in order, with its literal line', () => {
     expect(offeredToolNames('exec', FULL)).toEqual([
       'list_issues', 'get_issue', 'list_teams', 'list_people', 'set_due_date', 'set_state', 'assign', 'update_issue', 'add_comment', 'create_issue',
-      'search_knowledge', 'get_knowledge_page', 'search_chat_memory', 'ask_chat_history', 'forget_message', 'save_to_knowledge', 'find_people', 'mention_people', 'update_person', 'notion_create_page', 'notion_append', 'notion_update_property', 'create_poll', 'close_poll', 'poll_results', 'poll_non_voters', 'pin_message', 'unpin_message', 'set_reminder', 'list_reminders', 'cancel_reminder', 'whats_new', 'search_mail', 'get_mail',
+      'search_knowledge', 'get_knowledge_page', 'search_chat_memory', 'ask_chat_history', 'summarize_chat', 'forget_message', 'save_to_knowledge', 'find_people', 'mention_people', 'update_person', 'notion_create_page', 'notion_append', 'notion_update_property', 'create_poll', 'close_poll', 'poll_results', 'poll_non_voters', 'pin_message', 'unpin_message', 'set_reminder', 'list_reminders', 'cancel_reminder', 'whats_new', 'search_mail', 'get_mail',
     ]);
     expect(abilityLines(guideText('exec', FULL))).toEqual(EXEC_ABILITIES);
     expect(guideText('exec', FULL).split('\n').filter((line) => line.startsWith('**'))).toEqual(EXEC_SECTIONS);
   });
 
   it('lists the member abilities and none of the exec-only tools', () => {
-    expect(offeredToolNames('member', FULL)).toEqual(['search_knowledge', 'get_knowledge_page', 'search_chat_memory', 'ask_chat_history', 'forget_message', 'set_reminder', 'list_reminders', 'cancel_reminder', 'whats_new']);
+    expect(offeredToolNames('member', FULL)).toEqual(['search_knowledge', 'get_knowledge_page', 'search_chat_memory', 'ask_chat_history', 'summarize_chat', 'forget_message', 'set_reminder', 'list_reminders', 'cancel_reminder', 'whats_new']);
     expect(offeredToolNames('member', FULL)).not.toContain('save_to_knowledge');
     const text = guideText('member', FULL);
     expect(abilityLines(text)).toEqual(MEMBER_ABILITIES);

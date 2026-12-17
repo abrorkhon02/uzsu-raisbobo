@@ -970,10 +970,11 @@ export class PrismaStore extends PrismaReminderStore implements Store {
   async searchSavedFacts(query: SavedFactQuery): Promise<SavedFact[]> {
     if (query.limit <= 0) return [];
     const visibility = query.membersOnly ? Prisma.sql`AND "visibility" = 'members'` : Prisma.empty;
+    const source = query.sourceChatId === undefined ? Prisma.empty : Prisma.sql`AND "source_chat_id" = ${BigInt(query.sourceChatId)}`;
     const rows = await this.prisma.$queryRaw<SavedFactRow[]>`
       SELECT "id"::text AS "id", "text", "saved_by", "source_chat_id", "source_message_id", "source_chat_title", "source_date", "saved_at", "visibility"
       FROM "saved_facts"
-      WHERE true ${visibility} ${textCondition(query.terms, query.match)}
+      WHERE true ${visibility} ${source} ${textCondition(query.terms, query.match)}
       ORDER BY "source_date" DESC, "saved_at" DESC
       LIMIT ${query.limit}`;
     return rows.map(toSavedFact);
