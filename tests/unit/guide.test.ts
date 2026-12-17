@@ -9,6 +9,7 @@ const FULL = { notion: true, mail: ['IT'] };
 const EXEC_ABILITIES = [
   '- How UzSU works, from the fact sheet: _"How does UzSU work?"_',
   '- Send a photo or PDF and ask about it: _"What does this say?"_',
+  '- Rais\'s updates: _"What\'s new?"_',
   '- Look up people by name, team, role or country: _"Who is in the InfoCom team?"_',
   '- Add a person or change an entry, on a card you confirm: _"Add Malika to InfoCom as Head of InfoCom."_',
   '- Tasks and deadlines for you, a person or a team: _"What is due this week for me?"_',
@@ -49,12 +50,13 @@ const MEMBER_ABILITIES = [
   '- Life in Germany and the UK: visas, housing, banking, jobs: _"How do I register in Berlin?"_',
   '- Student life and events: _"How do I plan an event?"_',
   '- How to use Linear (guidance only): _"How do I create a task?"_',
+  '- Rais\'s updates: _"What\'s new?"_',
   '- Search the UzSU Notion pages: _"Who handles sponsorship in UK?"_',
   '- Answer from one page: _"What does the onboarding page say?"_',
   '- Recall the chats I am in, up to 180 days back: _"What did we decide on the venue?"_',
   '- Catch up on this chat before answering: _"What was asked here yesterday?"_',
   '- Forget a message of yours, the one you reply to: _"Forget this."_',
-  '- Set, list or cancel your private reminders: _"Remind me on Friday at 18:00 to send the poster."_',
+  '- Set, list, cancel reminders: _"Remind me Friday at 18:00."_',
 ];
 
 const abilityLines = (text: string): string[] => text.split('\n').filter((line) => line.startsWith('- ') && line.endsWith('"_'));
@@ -63,14 +65,14 @@ describe('the RaisBobo guide', () => {
   it('lists every tool of the exec tier, in order, with its literal line', () => {
     expect(offeredToolNames('exec', FULL)).toEqual([
       'list_issues', 'get_issue', 'list_teams', 'list_people', 'set_due_date', 'set_state', 'assign', 'update_issue', 'add_comment', 'create_issue',
-      'search_knowledge', 'get_knowledge_page', 'search_chat_memory', 'ask_chat_history', 'forget_message', 'save_to_knowledge', 'find_people', 'update_person', 'notion_create_page', 'notion_append', 'notion_update_property', 'create_poll', 'close_poll', 'poll_results', 'pin_message', 'unpin_message', 'set_reminder', 'list_reminders', 'cancel_reminder', 'search_mail', 'get_mail',
+      'search_knowledge', 'get_knowledge_page', 'search_chat_memory', 'ask_chat_history', 'forget_message', 'save_to_knowledge', 'find_people', 'update_person', 'notion_create_page', 'notion_append', 'notion_update_property', 'create_poll', 'close_poll', 'poll_results', 'pin_message', 'unpin_message', 'set_reminder', 'list_reminders', 'cancel_reminder', 'whats_new', 'search_mail', 'get_mail',
     ]);
     expect(abilityLines(guideText('exec', FULL))).toEqual(EXEC_ABILITIES);
     expect(guideText('exec', FULL).split('\n').filter((line) => line.startsWith('**'))).toEqual(EXEC_SECTIONS);
   });
 
   it('lists the member abilities and none of the exec-only tools', () => {
-    expect(offeredToolNames('member', FULL)).toEqual(['search_knowledge', 'get_knowledge_page', 'search_chat_memory', 'ask_chat_history', 'forget_message', 'set_reminder', 'list_reminders', 'cancel_reminder']);
+    expect(offeredToolNames('member', FULL)).toEqual(['search_knowledge', 'get_knowledge_page', 'search_chat_memory', 'ask_chat_history', 'forget_message', 'set_reminder', 'list_reminders', 'cancel_reminder', 'whats_new']);
     expect(offeredToolNames('member', FULL)).not.toContain('save_to_knowledge');
     const text = guideText('member', FULL);
     expect(abilityLines(text)).toEqual(MEMBER_ABILITIES);
@@ -138,7 +140,7 @@ describe('the RaisBobo guide', () => {
 describe('the introduction details', () => {
   it('lists the exec abilities with bullets, leaves mail out and keeps the heading once', () => {
     const html = introDetails('exec', { notion: true });
-    expect(html.startsWith('<b>🏛 UzSU</b>\n• How UzSU works, from the fact sheet: <i>"How does UzSU work?"</i>\n• Send a photo or PDF and ask about it: <i>"What does this say?"</i>\n\n<b>👥 People</b>\n• Look up people by name, team, role or country: <i>"Who is in the InfoCom team?"</i>\n')).toBe(true);
+    expect(html.startsWith('<b>🏛 UzSU</b>\n• How UzSU works, from the fact sheet: <i>"How does UzSU work?"</i>\n• Send a photo or PDF and ask about it: <i>"What does this say?"</i>\n• Rais\'s updates: <i>"What\'s new?"</i>\n\n<b>👥 People</b>\n• Look up people by name, team, role or country: <i>"Who is in the InfoCom team?"</i>\n')).toBe(true);
     expect(html).toContain('<b>📋 Linear</b>\n');
     expect(html).toContain('<b>📚 Knowledge</b>\n• Search the UzSU Notion pages: <i>"Who handles sponsorship in UK?"</i>');
     expect(html).not.toContain('mailboxes');

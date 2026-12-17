@@ -69,6 +69,7 @@ export const GUIDE_LINES: Record<ToolName, GuideLine> = {
   create_poll: { group: 'polls', ability: 'Post a poll in this chat, named by default and open to options added by members, on a card you confirm', example: 'Make a poll: venue for the spring event, Hall A or Hall B.' },
   close_poll: { group: 'polls', ability: 'Close a poll I posted, on a card you confirm (a posted poll cannot be edited, only closed and replaced)', example: 'Close the venue poll.' },
   poll_results: { group: 'polls', ability: 'Show the results of a poll I posted, with who voted what in a named poll', example: 'How did the venue poll go?' },
+  whats_new: { group: 'uzsu', ability: "Rais's updates", example: "What's new?" },
   pin_message: { group: 'polls', ability: 'Pin a message or my latest poll without a notification, on a card you confirm', example: 'Pin this.' },
   unpin_message: { group: 'polls', ability: 'Unpin a message or my latest poll, on a card you confirm', example: 'Unpin that poll.' },
   set_reminder: { group: 'reminders', ability: 'Remind you by private message, or leadership in this chat on a card they confirm', example: 'Remind me on Friday at 18:00 to send the poster.' },
@@ -95,7 +96,7 @@ export function offeredToolNames(tier: 'exec' | 'member', config: GuideConfig): 
 const SAVED_FACTS_LINE: GuideLine = { group: 'knowledge', ability: 'Search the facts saved from chats', example: 'What did we save about the spring event?' };
 
 /** The member guide names the three reminder tools in one line, to stay inside the member details cap. */
-const MEMBER_REMINDER_LINE: GuideLine = { group: 'reminders', ability: 'Set, list or cancel your private reminders', example: 'Remind me on Friday at 18:00 to send the poster.' };
+const MEMBER_REMINDER_LINE: GuideLine = { group: 'reminders', ability: 'Set, list, cancel reminders', example: 'Remind me Friday at 18:00.' };
 const MEMBER_REMINDER_TOOLS: readonly string[] = ['set_reminder', 'list_reminders', 'cancel_reminder'];
 
 /** The guide lines of a tier, one per offered tool; a tool with no line throws. */
