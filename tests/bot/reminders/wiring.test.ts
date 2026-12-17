@@ -98,6 +98,6 @@ describe('without config/departments.json', () => {
     plain.tg.setStatus(-1001000000777, PLAIN_TG.amina.id, 'member');
     await plain.send(privateText(PLAIN_TG.amina, '/help'));
     expect(plain.model.requests).toHaveLength(0);
-    expect(plain.tg.textsTo(PLAIN_TG.amina.id)).toEqual(['What I can do\nAsk me about UzSU or your Linear tasks, here or with @ in a group. I propose, you press Do it.\n\n/deep: think harder, slower\n/tasks: your open tasks\n/help: this message']);
+    expect(plain.tg.textsTo(PLAIN_TG.amina.id)).toEqual(['What I can do\nAsk me about UzSU or your Linear tasks, here or with @ in a group. I propose, you press Do it.\n\n/deep: think harder, slower\n/tasks: your open tasks\n/whatsnew: what is new in Rais\n/help: this message']);
   });
 });

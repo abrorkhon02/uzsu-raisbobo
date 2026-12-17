@@ -1,4 +1,5 @@
-import type { Pick } from './text';
+import type { PatchNote } from './patchNotes';
+import { escapeHtml, type Pick } from './text';
 
 // Every fixed word the bot says, in one place. The start lines, the card
 // states and the brief are Telegram HTML (written here, so nothing in them
@@ -224,6 +225,7 @@ export function assistantHelp(withBrief: boolean): string {
     '/deep: think harder, slower',
     ...(withBrief ? ['/brief: the morning brief now'] : []),
     '/tasks: your open tasks',
+    '/whatsnew: what is new in Rais',
     '/help: this message',
   ].join('\n');
 }
@@ -371,3 +373,18 @@ export const intro = {
   doorOnlyLead: "👴 Assalomu alaykum. I'm Rais Bobo, Rais for short. I mind the door here, and I'm watching.",
   howToAsk: "In here, mention me or reply to one of my messages, otherwise I assume you're talking to someone younger.",
 };
+
+/** One patch note as Telegram HTML: the header, the note's title and one bullet line per item. */
+export function patchNoteBlock(note: PatchNote): string {
+  return [`<b>${escapeHtml(note.title)}</b>`, ...note.items.map((item) => `• ${escapeHtml(item)}`)].join('\n');
+}
+
+/** The message sent to the owner after an update. */
+export function patchNoteMessage(note: PatchNote): string {
+  return [`<b>What's new in Rais</b>`, '', patchNoteBlock(note)].join('\n');
+}
+
+/** The reply of /whatsnew: the given notes, newest first. */
+export function whatsNewMessage(notes: readonly PatchNote[]): string {
+  return [`<b>What's new in Rais</b>`, ...notes.flatMap((note) => ['', patchNoteBlock(note)])].join('\n');
+}

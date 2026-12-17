@@ -212,6 +212,7 @@ describe('start, help and the fixed lines', () => {
         '/deep: think harder, slower',
         '/brief: the morning brief now',
         '/tasks: your open tasks',
+        '/whatsnew: what is new in Rais',
         '/help: this message',
       ].join('\n'),
     );
@@ -274,22 +275,23 @@ describe('the private command menus', () => {
 
     expect(written).toBe(true);
     expect(h.tg.commands.all_private_chats).toEqual([{ command: 'start', description: 'Meet RaisBobo' }]);
-    expect(h.tg.commands[`chat:${TG.amina.id}`]!.map((c) => c.command)).toEqual(['start', 'deep', 'brief', 'tasks', 'help']);
-    expect(h.tg.commands[`chat:${TG.bek.id}`]!.map((c) => c.command)).toEqual(['start', 'deep', 'tasks', 'help']);
+    expect(h.tg.commands[`chat:${TG.amina.id}`]!.map((c) => c.command)).toEqual(['start', 'deep', 'brief', 'tasks', 'whatsnew', 'help']);
+    expect(h.tg.commands[`chat:${TG.bek.id}`]!.map((c) => c.command)).toEqual(['start', 'deep', 'tasks', 'whatsnew', 'help']);
     expect(h.tg.commands[`chat:${TG.amina.id}`]).toEqual([
       { command: 'start', description: 'Meet RaisBobo' },
       { command: 'deep', description: 'Think harder, slower' },
       { command: 'brief', description: 'Morning brief now' },
       { command: 'tasks', description: 'Your open tasks' },
+      { command: 'whatsnew', description: 'What is new in Rais' },
       { command: 'help', description: 'What I can do' },
     ]);
     expect(await syncPrivateMenus(h.app.bot.api, createLogger('silent'), { exec: [TG.amina.id, TG.bek.id], brief: [TG.amina.id], reminders: true })).toBe(false);
     expect(memberMenu).toHaveLength(1);
-    expect(execMenu(false, true)).toHaveLength(4);
+    expect(execMenu(false, true)).toHaveLength(5);
   });
 
   it('leaves /tasks out of the exec menu when reminders are not configured', () => {
-    expect(execMenu(true, false).map((c) => c.command)).toEqual(['start', 'deep', 'brief', 'help']);
+    expect(execMenu(true, false).map((c) => c.command)).toEqual(['start', 'deep', 'brief', 'whatsnew', 'help']);
   });
 
   it('logs an exec chat it cannot set and goes on with the rest', async () => {

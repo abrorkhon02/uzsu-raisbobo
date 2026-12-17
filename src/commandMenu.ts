@@ -13,6 +13,7 @@ export function execMenu(withBrief: boolean, withTasks: boolean): Menu {
     { command: 'deep', description: 'Think harder, slower' },
     ...(withBrief ? [{ command: 'brief', description: 'Morning brief now' }] : []),
     ...(withTasks ? [{ command: 'tasks', description: 'Your open tasks' }] : []),
+    { command: 'whatsnew', description: 'What is new in Rais' },
     { command: 'help', description: 'What I can do' },
   ];
 }

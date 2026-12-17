@@ -6,7 +6,8 @@ import type { Assistant, Reply } from '../assistant';
 import { sendBrief } from '../brief/send';
 import type { BriefProvider } from '../brief/types';
 import { berlinDate, type Clock } from '../clock';
-import { assistantHelp, line } from '../copy';
+import { assistantHelp, line, whatsNewMessage } from '../copy';
+import { latestNotes } from '../patchNotes';
 import { FILE_QUESTION, type AttachedFile } from '../model/files';
 import { deliverAnswer, sendHtmlPart } from '../format/deliver';
 import { splitHtml } from '../format/split';
@@ -348,6 +349,7 @@ async function handle(turn: Turn, person: Person): Promise<void> {
   const sendHtml = htmlSender(turn, allowed);
   if (command === 'start' && isPrivate) return sendHtml(line('start', options.pick));
   if (command === 'help' && isPrivate) return sendHtml(assistantHelp(options.briefRecipients.includes(person.telegramId)));
+  if (command === 'whatsnew' && isPrivate) return sendHtml(whatsNewMessage(latestNotes(3)));
   if (command === 'access' && isPrivate && person.telegramId === options.access.register.owner) {
     return sendHtml(accessSummary(options.access.register, options.people, await membersToday(options)));
   }
