@@ -466,7 +466,11 @@ hour (and at startup), so a restart or a failed run is retried the same day.
   (USD per million tokens: Haiku 5.5 0.10 in / 0.50 out, and 0.50 / 2.50 for
   a request above 100,000 input tokens counting uncached, cache read and
   cache write tokens together; Sonnet 5.5 2.00 / 10.00; cache reads 0.1x
-  input, cache writes 1.25x input, at the tier of the request).
+  input on Haiku and 0.05x on Sonnet, cache writes 1.25x input for the
+  5 minute TTL and 2x for the 1 hour TTL, at the tier of the request).
+- The system prompt is cached for 1 hour; the conversation of a reply is
+  cached for 5 minutes, so each tool round reads the earlier rounds from
+  cache.
 - Two monthly spend pools, each counted over the current calendar month
   (Europe/Berlin) from the stored usage, whose rows carry a `pool`. The member
   pool (`MEMBER_MONTHLY_BUDGET_USD`, default 50) takes member answers only. The

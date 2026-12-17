@@ -405,6 +405,8 @@ export class Assistant {
       const request: Anthropic.MessageCreateParamsNonStreaming = {
         model: turn.choice.model,
         max_tokens: turn.choice.maxTokens,
+        // A 1 hour system cache entry, then the default 5 minute automatic cache on the conversation tail.
+        cache_control: { type: 'ephemeral' },
         system: turn.system,
         ...(tools.length > 0 ? { tools } : {}),
         messages,

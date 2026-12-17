@@ -80,13 +80,13 @@ describe('usage records', () => {
 
     await h.send(privateText(TG.amina, 'teams?'));
 
-    // Haiku 5.5: 0.10 USD in, 0.50 out per million; cache write 0.125, read 0.01.
-    // First: 1200*0.10 + 300*0.50 + 2000*0.125 = 120 + 150 + 250 = 520 micro-USD.
+    // Haiku 5.5: 0.10 USD in, 0.50 out per million; 1h cache write without a TTL breakdown 0.20, read 0.01.
+    // First: 1200*0.10 + 300*0.50 + 2000*0.20 = 120 + 150 + 400 = 670 micro-USD.
     // Second: 150*0.10 + 40*0.50 + 2000*0.01 = 15 + 20 + 20 = 55 micro-USD.
-    expect(await h.store.costSince(new Date(0), 'exec')).toBe(575);
+    expect(await h.store.costSince(new Date(0), 'exec')).toBe(725);
     if (h.store instanceof MemoryStore) {
       expect(h.store.usage.map(({ at: _at, ...rest }) => rest)).toEqual([
-        { pool: 'exec', telegramUserId: TG.amina.id, model: 'claude-haiku-5-5', inputTokens: 1200, outputTokens: 300, cacheWriteTokens: 2000, cacheReadTokens: 0, costMicroUsd: 520 },
+        { pool: 'exec', telegramUserId: TG.amina.id, model: 'claude-haiku-5-5', inputTokens: 1200, outputTokens: 300, cacheWriteTokens: 2000, cacheReadTokens: 0, costMicroUsd: 670 },
         { pool: 'exec', telegramUserId: TG.amina.id, model: 'claude-haiku-5-5', inputTokens: 150, outputTokens: 40, cacheWriteTokens: 0, cacheReadTokens: 2000, costMicroUsd: 55 },
       ]);
     }
