@@ -284,6 +284,18 @@ describe('poll_results', () => {
     expect(result).toMatchObject({ voters: 0, options: [{ n: 1, votes: 0 }, { n: 2, votes: 0 }] });
   });
 
+  it('flags the names as possibly outdated when a stored named vote disagrees with the counts', async () => {
+    const h = await createHarness();
+    const pollId = await votedPoll(h, false);
+    await h.send(pollAnswer(TG.bek, pollId, [0], ['id-Pizza']));
+    await h.send(pollAnswer(TG.member, pollId, [1]));
+    await h.send(pollUpdate(pollId, { texts: ['Pizza', 'Sushi'], counts: [0, 1] }));
+
+    const result = parsed(await ask(h, 'poll_results', {}));
+
+    expect(result).toMatchObject({ voters: 1, unattributed: null, namesMayBeOutdated: true, options: [{ n: 1, votes: 0 }, { n: 2, votes: 1 }] });
+  });
+
   it('never places a vote stored without persistent ids, and counts it as unattributed', async () => {
     const h = await createHarness();
     await postPoll(h);

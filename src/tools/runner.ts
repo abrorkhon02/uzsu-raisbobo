@@ -868,6 +868,11 @@ export class ToolRunner {
     const mapped = (await store.pollAnswers(poll.id)).map((answer) => ({ answer, choices: placedChoices(answer) })).filter((entry) => entry.choices.length > 0);
     const options = listed.map((option, index) => ({ n: index + 1, ...label(option), votes: totals[index] ?? 0 }));
     const voters = poll.totals?.voters ?? 0;
+    // Stored answers and Telegram's counts arrive in separate updates: when the named votes disagree with the counts
+    // (more names under an option than it has votes, or more names than voters), the names may be out of date and the
+    // number of unnamed votes is unknown.
+    const placedPerOption = options.map((_, index) => mapped.filter((entry) => entry.choices.includes(index)).length);
+    const consistent = mapped.length <= voters && placedPerOption.every((placed, index) => placed <= (totals[index] ?? 0));
     const shownAnswers = mapped.slice(0, MAX_POLL_VOTES);
     const registered = await store.registerNamesByTelegramId(shownAnswers.map((entry) => entry.answer.telegramUserId));
     const votes = shownAnswers.map((entry) => ({
@@ -879,7 +884,7 @@ export class ToolRunner {
       ...base,
       options,
       voters,
-      unattributed: Math.max(0, voters - mapped.length),
+      ...(consistent ? { unattributed: voters - mapped.length } : { unattributed: null, namesMayBeOutdated: true }),
       shown: votes.length,
       truncated: mapped.length > votes.length,
       votes,
