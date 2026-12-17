@@ -220,7 +220,7 @@ describe('notion_update_property', () => {
 
     expect(JSON.parse(result.content as string)).toEqual({ status: 'awaiting_confirmation' });
     const card = lastCard(h);
-    expect(card.text).toBe('Change a Notion page property\n\nPoster\nDE\nStatus: Doing → Done');
+    expect(card.text).toBe('Change a Notion page property\n\nPoster\nDE\nStatus: "Doing" → "Done"');
     expect(de.writes).toEqual([]);
 
     await h.press(TG.amina, card, DO_IT);
@@ -230,13 +230,13 @@ describe('notion_update_property', () => {
   });
 
   it.each([
-    ['title', { property: 'Name', value: 'Poster v2' }, 'Name: Poster → Poster v2', { Name: { title: rt('Poster v2') } }],
-    ['rich_text', { property: 'Notes', value: 'Final copy' }, 'Notes: Draft → Final copy', { Notes: { rich_text: rt('Final copy') } }],
-    ['select', { property: 'Area', value: 'media' }, 'Area: (empty) → Media', { Area: { select: { name: 'Media' } } }],
-    ['status', { property: 'Status', value: 'Todo' }, 'Status: Doing → Todo', { Status: { status: { name: 'Todo' } } }],
-    ['date', { property: 'Due', value: '2026-12-24' }, 'Due: 2026-12-01 → 2026-12-24', { Due: { date: { start: '2026-12-24' } } }],
-    ['checkbox', { property: 'Approved', value: true }, 'Approved: unchecked → checked', { Approved: { checkbox: true } }],
-    ['number', { property: 'Budget', value: 300 }, 'Budget: 250 → 300', { Budget: { number: 300 } }],
+    ['title', { property: 'Name', value: 'Poster v2' }, 'Name: "Poster" → "Poster v2"', { Name: { title: rt('Poster v2') } }],
+    ['rich_text', { property: 'Notes', value: 'Final copy' }, 'Notes: "Draft" → "Final copy"', { Notes: { rich_text: rt('Final copy') } }],
+    ['select', { property: 'Area', value: 'media' }, 'Area: (empty) → "Media"', { Area: { select: { name: 'Media' } } }],
+    ['status', { property: 'Status', value: 'Todo' }, 'Status: "Doing" → "Todo"', { Status: { status: { name: 'Todo' } } }],
+    ['date', { property: 'Due', value: '2026-12-24' }, 'Due: "2026-12-01" → "2026-12-24"', { Due: { date: { start: '2026-12-24' } } }],
+    ['checkbox', { property: 'Approved', value: true }, 'Approved: "unchecked" → "checked"', { Approved: { checkbox: true } }],
+    ['number', { property: 'Budget', value: 300 }, 'Budget: "250" → "300"', { Budget: { number: 300 } }],
   ])('changes a %s property with the exact request body', async (_type, input, line, body) => {
     const { h, de } = await world();
 
@@ -673,7 +673,7 @@ describe('the complete write on the card', () => {
 
     const value = `${'v'.repeat(1500)}END`;
     await ask(h, 'notion_update_property', { page: 'row-de', property: 'Notes', value });
-    expect(lastCard(h).text).toBe(`Change a Notion page property\n\nPoster\nDE\nNotes: Draft → ${value}`);
+    expect(lastCard(h).text).toBe(`Change a Notion page property\n\nPoster\nDE\nNotes: "Draft" → ${JSON.stringify(value)}`);
   });
 
   it('shows a long current value whole as the before side', async () => {
@@ -681,7 +681,7 @@ describe('the complete write on the card', () => {
     const before = `${'b'.repeat(900)}TAIL`;
     de.properties.set('row-de', [{ name: 'Notes', type: 'rich_text', current: before, options: [] }]);
     await ask(h, 'notion_update_property', { page: 'row-de', property: 'Notes', value: 'short' });
-    expect(lastCard(h).text).toBe(`Change a Notion page property\n\nPoster\nDE\nNotes: ${before} → short`);
+    expect(lastCard(h).text).toBe(`Change a Notion page property\n\nPoster\nDE\nNotes: ${JSON.stringify(before)} → "short"`);
   });
 
   it('refuses at proposal a write whose full card would pass the Telegram limit, and posts nothing', async () => {

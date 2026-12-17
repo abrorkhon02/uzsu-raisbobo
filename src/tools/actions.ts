@@ -297,7 +297,7 @@ function cardParts(payload: ActionPayload, today?: string): CardParts {
       return {
         header: 'Change a Notion page property',
         issue: notionLine(payload),
-        detail: `${escapeHtml(payload.workspace)}\n${escapeHtml(`${singleLine(payload.property)}: ${payload.before === null ? '(empty)' : payload.before} → ${payload.after}`)}`,
+        detail: `${escapeHtml(payload.workspace)}\n${escapeHtml(`${singleLine(payload.property)}: ${payload.before === null ? '(empty)' : JSON.stringify(payload.before)} → ${JSON.stringify(payload.after)}`)}`,
         block: null,
       };
     case 'create_issue': {

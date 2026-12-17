@@ -195,3 +195,11 @@ describe('propertyBody', () => {
     expect(propertyBody('Notes', 'rich_text', 'c'.repeat(2001))).toEqual({ Notes: { rich_text: [...rt('c'.repeat(2000)), ...rt('c')] } });
   });
 });
+
+describe('containsEmail with zero-padded numeric references', () => {
+  it('decodes hex and decimal references with long leading zeros', () => {
+    expect(containsEmail('a&#x0000000040;b.org')).toBe(true);
+    expect(containsEmail('a&#000000000064;b&#0000000046;org')).toBe(true);
+  });
+});
+

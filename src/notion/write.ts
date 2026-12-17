@@ -20,8 +20,8 @@ const MAX_DECODE_PASSES = 4;
 
 function decodeEntities(text: string): string {
   return text
-    .replace(/&#x([0-9a-f]{1,6});?/gi, (whole, hex: string) => codePoint(Number.parseInt(hex, 16), whole))
-    .replace(/&#(\d{1,7});?/g, (whole, dec: string) => codePoint(Number.parseInt(dec, 10), whole))
+    .replace(/&#x0*([0-9a-f]{1,6});?/gi, (whole, hex: string) => codePoint(Number.parseInt(hex, 16), whole))
+    .replace(/&#0*(\d{1,7});?/g, (whole, dec: string) => codePoint(Number.parseInt(dec, 10), whole))
     .replace(/&([a-z]+);/gi, (whole, name: string) => NAMED_ENTITIES[name.toLowerCase()] ?? whole);
 }
 
