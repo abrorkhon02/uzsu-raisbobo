@@ -1,6 +1,7 @@
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { CANCEL_BUTTON, CARD_NOT_POSTED, CARD_STATE_UNKNOWN, cardsPartlyPosted, DO_IT_BUTTON, SAVE_FOR_EXECS_BUTTON, SAVE_FOR_MEMBERS_BUTTON, saveStatus, toast } from '../../src/copy';
 import { LinearError } from '../../src/linear/types';
+import type { Store } from '../../src/store/types';
 import { parseCallbackData } from '../../src/services/actions';
 import { createHarness, GROUP_ID, MINUTE, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
 import { text, tool, tools } from '../helpers/fakeModel';
@@ -662,5 +663,248 @@ describe('uncertain store and Telegram outcomes', () => {
     expect(first).toContain('✅ Created');
     expect(first).not.toContain('Cancelled');
     expect(h.tg.textsTo(TG.amina.id).at(-1)).toBe(`Cards are up.\n\n${CARD_STATE_UNKNOWN}`);
+  });
+});
+
+const EXPIRED_CARD = `${PENDING_CARD}\n\n⏳ Expired`;
+const CANCELLED_CARD = `${PENDING_CARD}\n\n✖️ Cancelled`;
+const BOTH_INTERRUPTED = `Create issue in Operations\nPlan the spring trip\n${INTERRUPTED}\n\nCreate issue in Operations\nPrint the gala poster\n${INTERRUPTED}\n\n0 of 2 done`;
+
+/** Every row of a shared card: its state, whether it is final and whether its render data is still held. */
+async function rowsOf(ids: readonly string[]): Promise<{ state: string; final: boolean; held: boolean }[]> {
+  return Promise.all(
+    ids.map(async (id) => {
+      const row = (await h.store.getPending(id))!;
+      return { state: row.state, final: row.cardFinalAt !== null, held: JSON.stringify(row.payload) !== '{}' };
+    }),
+  );
+}
+const outcomes = async (): Promise<string[]> => (await h.actionLog()).map((e) => e.outcome);
+const lastArgs = <M extends keyof Store>(args: unknown[]): Parameters<Store[M]> => args as Parameters<Store[M]>;
+
+describe('fault injection: a shared card converges whatever fails, with one outcome and one audit row per action', () => {
+  it('1. edits and finalises on a later sweep when the final edit after an expiry fails', async () => {
+    const { card, ids } = await proposeTwo();
+    // The sweep tries the edit twice, at the expiry and again for unfinalised cards.
+    h.tg.failNext('editMessageText', 500, 'Internal Server Error');
+    h.tg.failNext('editMessageText', 500, 'Internal Server Error');
+
+    await h.advance(10 * MINUTE);
+
+    expect(h.tg.message(TG.amina.id, card.messageId)).toMatchObject({ text: PENDING_CARD, buttons: [{}, {}] });
+    expect(await rowsOf(ids)).toEqual([{ state: 'expired', final: false, held: true }, { state: 'expired', final: false, held: true }]);
+    expect(await outcomes()).toEqual(['expired', 'expired']);
+
+    await h.advance(MINUTE);
+    await h.advance(MINUTE);
+
+    expect(h.tg.message(TG.amina.id, card.messageId)).toMatchObject({ text: EXPIRED_CARD, buttons: [] });
+    expect(await rowsOf(ids)).toEqual([{ state: 'expired', final: true, held: false }, { state: 'expired', final: true, held: false }]);
+    expect(await outcomes()).toEqual(['expired', 'expired']);
+    expect(h.linear.mutations).toEqual([]);
+  });
+
+  it('2. settles once after a crash that followed a committed interruption, over two restarts', async () => {
+    const { card, batchId, ids } = await proposeTwo();
+    expect(await h.store.claimBatch(batchId, h.now.value)).toBe(true);
+    h.tg.failNext('editMessageText', 500, 'Internal Server Error');
+
+    await h.app.recover();
+
+    expect(await rowsOf(ids)).toEqual([{ state: 'interrupted', final: false, held: true }, { state: 'interrupted', final: false, held: true }]);
+    expect(h.tg.message(TG.amina.id, card.messageId).text).toBe(PENDING_CARD);
+
+    const h2 = await createHarness({ store: h.rawStore, clock: h.now, world: h.tg.world });
+    await h2.app.recover();
+    await h2.app.recover();
+    await h2.advance(MINUTE);
+
+    expect(h2.linear.mutations).toEqual([]);
+    expect(h.linear.mutations).toEqual([]);
+    expect(h2.tg.message(TG.amina.id, card.messageId)).toMatchObject({ text: BOTH_INTERRUPTED, buttons: [] });
+    expect(h2.tg.callsOf('editMessageText')).toHaveLength(1);
+    expect(await Promise.all(ids.map(async (id) => (await h2.store.getPending(id))!.state))).toEqual(['interrupted', 'interrupted']);
+    expect(await h2.actionLog()).toEqual([
+      { telegramUserId: TG.amina.id, kind: 'create_issue', linearIdentifier: null, outcome: 'interrupted' },
+      { telegramUserId: TG.amina.id, kind: 'create_issue', linearIdentifier: null, outcome: 'interrupted' },
+    ]);
+    for (const id of ids) expect((await h2.store.getPending(id))?.cardFinalAt).not.toBeNull();
+    await h2.press(TG.amina, card, DO_IT_BUTTON);
+    expect(h2.linear.mutations).toEqual([]);
+  });
+
+  it('3. keeps the stored success, its link and its single audit row when the acknowledgment of the outcome is lost', async () => {
+    const { card, ids } = await proposeTwo();
+    h.onStore('endBatchAction', async (call, args) => {
+      if (call !== 1) return;
+      expect(await h.rawStore.endBatchAction(...lastArgs<'endBatchAction'>(args))).toBe(true);
+      throw new Error('connection lost after commit');
+    });
+    h.tg.failNext('editMessageText', 500, 'Internal Server Error');
+
+    await h.press(TG.amina, card, DO_IT_BUTTON);
+
+    expect(h.linear.mutations).toEqual([createTrip, createPoster]);
+    expect(await h.store.getPending(ids[0]!)).toMatchObject({ state: 'done', cardFinalAt: null, payload: { shown: { created: { identifier: 'OPS-101' } } } });
+    expect(await outcomes()).toEqual(['done', 'done']);
+    expect(h.tg.message(TG.amina.id, card.messageId).text).toBe(PENDING_CARD);
+
+    await h.advance(6 * MINUTE);
+    await h.advance(MINUTE);
+
+    expect(h.tg.message(TG.amina.id, card.messageId)).toMatchObject({ text: DONE_BOTH, buttons: [] });
+    expect(await rowsOf(ids)).toEqual([{ state: 'done', final: true, held: false }, { state: 'done', final: true, held: false }]);
+    expect(await outcomes()).toEqual(['done', 'done']);
+    expect(h.linear.mutations).toEqual([createTrip, createPoster]);
+  });
+
+  it('4. keeps a claim stamp that committed but was not acknowledged: no interruption at once, one after it is old, no second write', async () => {
+    const { card, ids } = await proposeTwo();
+    h.onStore('stampClaim', async (call, args) => {
+      if (call !== 2) return;
+      expect(await h.rawStore.stampClaim(...lastArgs<'stampClaim'>(args))).toBe(true);
+      throw new Error('connection lost after commit');
+    });
+
+    await h.press(TG.amina, card, DO_IT_BUTTON);
+
+    expect(h.linear.mutations).toEqual([createTrip]);
+    await h.advance(MINUTE);
+    expect(await rowsOf(ids)).toEqual([{ state: 'done', final: false, held: true }, { state: 'running', final: false, held: true }]);
+    expect(h.tg.message(TG.amina.id, card.messageId).text).toBe(PENDING_CARD);
+    expect(await outcomes()).toEqual(['done']);
+
+    await h.advance(5 * MINUTE);
+
+    expect(await rowsOf(ids)).toEqual([{ state: 'done', final: true, held: false }, { state: 'interrupted', final: true, held: false }]);
+    expect(h.tg.message(TG.amina.id, card.messageId)).toMatchObject({
+      text: `Create issue in Operations\nPlan the spring trip OPS-101\n✅ Created\n\nCreate issue in Operations\nPrint the gala poster\n${INTERRUPTED}\n\n1 of 2 done`,
+      buttons: [],
+    });
+    expect(await outcomes()).toEqual(['done', 'interrupted']);
+    expect(h.linear.mutations).toEqual([createTrip]);
+  });
+
+  it('5. finalises on the next sweep when the edit landed but finalisation failed, and the retry is told the message is not modified', async () => {
+    const { card, ids } = await proposeTwo();
+    h.failStore('finalizeBatch');
+
+    await h.press(TG.amina, card, DO_IT_BUTTON);
+
+    expect(h.tg.message(TG.amina.id, card.messageId)).toMatchObject({ text: DONE_BOTH, buttons: [] });
+    expect(await rowsOf(ids)).toEqual([{ state: 'done', final: false, held: true }, { state: 'done', final: false, held: true }]);
+    expect(h.tg.notModified).toEqual([]);
+
+    await h.advance(MINUTE);
+
+    expect(h.tg.notModified).toHaveLength(1);
+    expect(h.tg.message(TG.amina.id, card.messageId)).toMatchObject({ text: DONE_BOTH, buttons: [] });
+    expect(await rowsOf(ids)).toEqual([{ state: 'done', final: true, held: false }, { state: 'done', final: true, held: false }]);
+    expect(await outcomes()).toEqual(['done', 'done']);
+    expect(h.linear.mutations).toEqual([createTrip, createPoster]);
+  });
+
+  it('6a. converges when finalisation throws before it commits: payloads are kept until it lands', async () => {
+    const { card, ids } = await proposeTwo();
+    h.failStore('finalizeBatch', 2);
+
+    await h.press(TG.amina, card, DO_IT_BUTTON);
+    await h.advance(MINUTE);
+
+    expect(await rowsOf(ids)).toEqual([{ state: 'done', final: false, held: true }, { state: 'done', final: false, held: true }]);
+    expect(await h.store.getPending(ids[0]!)).toMatchObject({ payload: { shown: { created: { identifier: 'OPS-101' } } } });
+
+    await h.advance(MINUTE);
+    await h.advance(MINUTE);
+    await h.app.recover();
+
+    expect(h.tg.message(TG.amina.id, card.messageId)).toMatchObject({ text: DONE_BOTH, buttons: [] });
+    expect(await rowsOf(ids)).toEqual([{ state: 'done', final: true, held: false }, { state: 'done', final: true, held: false }]);
+    expect(await outcomes()).toEqual(['done', 'done']);
+    expect(h.linear.mutations).toEqual([createTrip, createPoster]);
+  });
+
+  it('6b. converges when finalisation commits and then throws: nothing is edited or logged again', async () => {
+    const { card, ids } = await proposeTwo();
+    h.onStore('finalizeBatch', async (call, args) => {
+      if (call !== 1) return;
+      expect(await h.rawStore.finalizeBatch(...lastArgs<'finalizeBatch'>(args))).toBe(true);
+      throw new Error('connection lost after commit');
+    });
+
+    await h.press(TG.amina, card, DO_IT_BUTTON);
+    const edits = h.tg.callsOf('editMessageText').length;
+    await h.advance(MINUTE);
+    await h.advance(MINUTE);
+    await h.app.recover();
+
+    expect(h.tg.callsOf('editMessageText')).toHaveLength(edits);
+    expect(h.tg.message(TG.amina.id, card.messageId)).toMatchObject({ text: DONE_BOTH, buttons: [] });
+    expect(await rowsOf(ids)).toEqual([{ state: 'done', final: true, held: false }, { state: 'done', final: true, held: false }]);
+    expect(await outcomes()).toEqual(['done', 'done']);
+    expect(h.linear.mutations).toEqual([createTrip, createPoster]);
+  });
+
+  it('7. refuses to finalise a card with a running action and keeps every payload', async () => {
+    const { card, batchId, ids } = await proposeTwo();
+    expect(await h.store.claimBatch(batchId, h.now.value)).toBe(true);
+    await h.store.finishPending(ids[0]!, 'done', h.now.value);
+
+    expect(await h.rawStore.finalizeBatch(batchId, ids, h.now.value)).toBe(false);
+
+    expect(await rowsOf(ids)).toEqual([{ state: 'done', final: false, held: true }, { state: 'running', final: false, held: true }]);
+    expect(h.tg.message(TG.amina.id, card.messageId).text).toBe(PENDING_CARD);
+    expect(h.linear.mutations).toEqual([]);
+    expect(await outcomes()).toEqual([]);
+  });
+
+  describe('8. confirm, cancel and a sweep at once: exactly one transition wins', () => {
+    const orders: ['do' | 'no', 'do' | 'no'][] = [['do', 'no'], ['no', 'do']];
+
+    it.each(orders)('before expiry, presses %s then %s', async (first, second) => {
+      const { card, ids } = await proposeTwo();
+      const data = (choice: 'do' | 'no') => card.buttons.find((b) => b.text === (choice === 'do' ? DO_IT_BUTTON : CANCEL_BUTTON))!.data!;
+
+      await Promise.all([
+        h.deliver(callback(TG.amina, card.chatId, data(first), card.messageId)),
+        h.deliver(callback(TG.amina, card.chatId, data(second), card.messageId)),
+        h.app.sweep(),
+      ]);
+      await h.app.idle();
+
+      const log = await outcomes();
+      const shown = h.tg.message(TG.amina.id, card.messageId);
+      const state = (await h.store.getPending(ids[0]!))!.state;
+      expect(['done', 'cancelled']).toContain(state);
+      expect(await rowsOf(ids)).toEqual([{ state, final: true, held: false }, { state, final: true, held: false }]);
+      expect(log).toEqual([state, state]);
+      expect(shown.buttons).toEqual([]);
+      if (state === 'done') {
+        expect(h.linear.mutations).toEqual([createTrip, createPoster]);
+        expect(shown.text).toBe(DONE_BOTH);
+      } else {
+        expect(h.linear.mutations).toEqual([]);
+        expect(shown.text).toBe(CANCELLED_CARD);
+      }
+      expect(h.tg.toasts.filter((t) => t === toast.handled)).toHaveLength(1);
+    });
+
+    it('after expiry, a confirm, a cancel and a sweep together expire the card once', async () => {
+      const { card, ids } = await proposeTwo();
+      h.now.value = new Date(h.now.value.getTime() + 10 * MINUTE);
+
+      await Promise.all([
+        h.deliver(callback(TG.amina, card.chatId, card.buttons[0]!.data!, card.messageId)),
+        h.deliver(callback(TG.amina, card.chatId, card.buttons[1]!.data!, card.messageId)),
+        h.app.sweep(),
+      ]);
+      await h.app.idle();
+
+      expect(h.linear.mutations).toEqual([]);
+      expect(await rowsOf(ids)).toEqual([{ state: 'expired', final: true, held: false }, { state: 'expired', final: true, held: false }]);
+      expect(await outcomes()).toEqual(['expired', 'expired']);
+      expect(h.tg.message(TG.amina.id, card.messageId)).toMatchObject({ text: EXPIRED_CARD, buttons: [] });
+      expect(h.tg.callsOf('editMessageText').filter((c) => JSON.stringify(c).includes('Expired'))).toHaveLength(1);
+    });
   });
 });
