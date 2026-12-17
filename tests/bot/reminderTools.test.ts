@@ -385,8 +385,8 @@ describe('cancel_reminder', () => {
 
 describe('the tool lists and the context line', () => {
   it('offers the three reminder tools to members and execs', () => {
-    expect(memberToolList(false).map((t) => t.name)).toEqual(['search_knowledge', 'search_chat_memory', 'ask_chat_history', 'forget_message', 'set_reminder', 'list_reminders', 'cancel_reminder']);
-    expect(toolList(false).map((t) => t.name).slice(-3)).toEqual(['set_reminder', 'list_reminders', 'cancel_reminder']);
+    expect(memberToolList(false).map((t) => t.name)).toEqual(['search_knowledge', 'search_chat_memory', 'ask_chat_history', 'forget_message', 'set_reminder', 'list_reminders', 'cancel_reminder', 'whats_new']);
+    expect(toolList(false).map((t) => t.name).filter((name) => /reminder/.test(name))).toEqual(['set_reminder', 'list_reminders', 'cancel_reminder']);
   });
 
   it('names the Berlin time of day and offset, in winter and in summer', () => {

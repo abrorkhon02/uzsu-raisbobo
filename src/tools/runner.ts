@@ -12,6 +12,7 @@ import type { Mailbox } from '../mail/config';
 import type { MailClient } from '../mail/types';
 import { MEMORY_DAYS, MEMORY_MS, type ChatMemory, type RecalledMessage } from '../memory/chatMemory';
 import type { MemoryAsker } from '../memory/memoryAccess';
+import { latestNotes } from '../patchNotes';
 import type { People, Person } from '../people';
 import type { ActionService, Placement } from '../services/actions';
 import { fieldProblem, normalizeField, normalizeUsername, REGISTER_FIELDS, type RegisterField } from '../register/fields';
@@ -31,6 +32,7 @@ import {
   MAX_PERSONAL_REMINDERS,
   MAX_REMINDER_DAYS,
   MEMBER_TOOLS,
+  DEFAULT_WHATS_NEW_COUNT,
   MAX_PEOPLE_RESULTS,
   MEMORY_TOOL_NAMES,
   NOTION_WRITE_TOOLS,
@@ -230,6 +232,7 @@ export class ToolRunner {
     if (MEMORY_TOOL_NAMES.has(name)) return this.memoryTool(name, parsed.data, context);
     try {
       if (REMINDER_TOOL_NAMES.has(name)) return await this.reminderTool(name, parsed.data, context);
+      if (name === 'whats_new') return this.whatsNew(parsed.data as ToolInput<'whats_new'>);
       // Members read only the pages published to the web in Notion.
       if (context.tier === 'member') return ok(await this.readKnowledge(name, parsed.data, 'public'));
       if (name === 'poll_results') return await this.pollResults(parsed.data as ToolInput<'poll_results'>, context);
@@ -827,6 +830,11 @@ export class ToolRunner {
     }
     const pollQuestion = polls.find((candidate) => candidate.messageId === target)?.question ?? null;
     return this.post({ kind: name === 'pin_message' ? 'pin_message' : 'unpin_message', askerName, ...where, messageId: target, pollQuestion }, context);
+  }
+
+  /** The newest release notes of Rais, newest first; the same for execs and members, and allowed in file turns. */
+  private whatsNew(input: ToolInput<'whats_new'>): ToolOutcome {
+    return ok({ notes: latestNotes(input.count ?? DEFAULT_WHATS_NEW_COUNT) });
   }
 
   /**

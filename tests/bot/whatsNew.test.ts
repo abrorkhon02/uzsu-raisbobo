@@ -1,6 +1,7 @@
 import { afterAll, describe, expect, it } from 'vitest';
 import type { AccessRegister } from '../../src/accessRegister';
-import { text } from '../helpers/fakeModel';
+import { latestNotes, PATCH_NOTES } from '../../src/patchNotes';
+import { text, tool } from '../helpers/fakeModel';
 import { createHarness, GROUP_ID, testPrisma, TG, usingPrisma } from '../helpers/harness';
 import { BOT_MENTION, groupText, privateText } from '../helpers/telegram';
 
@@ -57,5 +58,64 @@ describe('/whatsnew', () => {
     const h = await createHarness();
     await h.send(privateText(TG.stranger, '/whatsnew'));
     expect(h.tg.messagesTo(TG.stranger.id)).toHaveLength(0);
+  });
+});
+
+describe('the whats_new tool', () => {
+  const toolResult = (h: Awaited<ReturnType<typeof createHarness>>, index: number) => {
+    const block = h.model.toolResults(index)[0]!;
+    return { isError: block.is_error === true, content: block.content as string, json: JSON.parse(block.content as string) as { notes?: { id: string; title: string; items: string[] }[]; error?: string } };
+  };
+
+  it('gives an exec the latest notes newest first when asked what is new', async () => {
+    const h = await createHarness();
+    h.model.script(tool('whats_new', {}), text('Rais got an update.'));
+    await h.send(groupText(TG.amina, GROUP_ID, `${BOT_MENTION} what's new?`));
+
+    const result = toolResult(h, 1);
+    expect(result.isError).toBe(false);
+    expect(result.content).toContain(latestNotes(1)[0]!.id);
+    expect(result.json.notes!.map((note) => note.id)).toEqual(latestNotes(3).map((note) => note.id));
+    expect(result.json.notes![0]!.id).toBe(PATCH_NOTES.at(-1)!.id);
+    expect(result.json.notes![0]).toMatchObject({ title: PATCH_NOTES.at(-1)!.title, items: PATCH_NOTES.at(-1)!.items });
+  });
+
+  it('returns the requested count newest first, and names the notes as id, title and items only', async () => {
+    const h = await createHarness();
+    h.model.script(tool('whats_new', { count: 2 }), text('Two notes.'));
+    await h.send(privateText(TG.amina, 'what changed lately?'));
+
+    const result = toolResult(h, 1);
+    expect(result.isError).toBe(false);
+    expect(result.json.notes!.map((note) => note.id)).toEqual(latestNotes(2).map((note) => note.id));
+    expect(Object.keys(result.json.notes![0]!).sort()).toEqual(['id', 'items', 'title']);
+    for (let i = 1; i < result.json.notes!.length; i += 1) expect(result.json.notes![i - 1]!.id > result.json.notes![i]!.id).toBe(true);
+  });
+
+  it('rejects count 0 and 11 as invalid input', async () => {
+    const h = await createHarness();
+    h.model.script(tool('whats_new', { count: 0 }), tool('whats_new', { count: 11 }), text('No.'));
+    await h.send(privateText(TG.amina, 'everything you ever changed'));
+
+    const zero = toolResult(h, 1);
+    expect(zero.isError).toBe(true);
+    expect(zero.json.error).toContain('count must be at least 1');
+    const eleven = toolResult(h, 2);
+    expect(eleven.isError).toBe(true);
+    expect(eleven.json.error).toContain('count must be at most 10');
+  });
+
+  it('is offered to members, and runs for a member with the same notes', async () => {
+    const h = await createHarness({ register: REGISTER });
+    h.tg.setStatus(DE_MEMBERS, TG.member.id, 'member');
+    h.model.script(tool('whats_new', {}), text('Rais got an update.'));
+    await h.send(groupText(TG.member, DE_MEMBERS, `${BOT_MENTION} what is new?`));
+
+    const offered = ((h.model.requests[0]!.tools ?? []) as { name: string }[]).map((entry) => entry.name);
+    expect(offered).toContain('whats_new');
+    const result = toolResult(h, 1);
+    expect(result.isError).toBe(false);
+    expect(result.content).toContain(latestNotes(1)[0]!.id);
+    expect(result.json.notes!.map((note) => note.id)).toEqual(latestNotes(3).map((note) => note.id));
   });
 });

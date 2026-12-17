@@ -46,6 +46,11 @@ export const MAX_POLL_OPTION_CHARS = 100;
 export const MIN_POLL_OPTIONS = 2;
 export const MAX_POLL_OPTIONS = 12;
 
+/** Release notes one whats_new call returns: 1 to 10, 3 by default. */
+export const MIN_WHATS_NEW_COUNT = 1;
+export const MAX_WHATS_NEW_COUNT = 10;
+export const DEFAULT_WHATS_NEW_COUNT = 3;
+
 export const MAX_REMINDER_TEXT_CHARS = 500;
 /** A reminder is set at most this many days ahead. */
 export const MAX_REMINDER_DAYS = 365;
@@ -265,6 +270,14 @@ export const inputSchemas = {
   }),
   close_poll: z.object({ poll: z.string({ error: 'poll must be a string' }).trim().max(MAX_POLL_QUESTION_CHARS).optional() }),
   poll_results: z.object({ poll: z.string({ error: 'poll must be a string' }).trim().max(MAX_POLL_QUESTION_CHARS).optional() }),
+  whats_new: z.object({
+    count: z
+      .number({ error: 'count must be a number' })
+      .int('count must be an integer')
+      .min(MIN_WHATS_NEW_COUNT, `count must be at least ${MIN_WHATS_NEW_COUNT}`)
+      .max(MAX_WHATS_NEW_COUNT, `count must be at most ${MAX_WHATS_NEW_COUNT}`)
+      .optional(),
+  }),
   pin_message: z.object({}),
   unpin_message: z.object({}),
   set_reminder: z.object({
@@ -345,6 +358,7 @@ export const MEMBER_TOOLS: ReadonlySet<string> = new Set<ToolName>([
   'set_reminder',
   'list_reminders',
   'cancel_reminder',
+  'whats_new',
 ]);
 
 /**
@@ -354,7 +368,7 @@ export const MEMBER_TOOLS: ReadonlySet<string> = new Set<ToolName>([
  */
 export function memberToolList(knowledge: boolean): Anthropic.Tool[] {
   const memory = MEMORY_TOOLS.filter((tool) => MEMBER_TOOLS.has(tool.name));
-  return [...knowledgeTools(knowledge).filter((tool) => MEMBER_TOOLS.has(tool.name)), ...memory, ...REMINDER_TOOLS];
+  return [...knowledgeTools(knowledge).filter((tool) => MEMBER_TOOLS.has(tool.name)), ...memory, ...REMINDER_TOOLS, ...WHATS_NEW_TOOLS];
 }
 
 const identifierProperty = {
@@ -719,6 +733,25 @@ export const POLL_TOOLS: Anthropic.Tool[] = [
   },
 ];
 
+/** Release notes of Rais, read-only and offered to both tiers. */
+export const WHATS_NEW_TOOLS: Anthropic.Tool[] = [
+  {
+    name: 'whats_new',
+    description: `The latest release notes of Rais: what he can do after each update, newest first. Call this when asked what is new, what changed, his updates or release notes. Each note has an id, a title and a list of items.`,
+    input_schema: {
+      type: 'object',
+      properties: {
+        count: {
+          type: 'integer',
+          minimum: MIN_WHATS_NEW_COUNT,
+          maximum: MAX_WHATS_NEW_COUNT,
+          description: `How many notes to return, ${MIN_WHATS_NEW_COUNT} to ${MAX_WHATS_NEW_COUNT}. Default ${DEFAULT_WHATS_NEW_COUNT}.`,
+        },
+      },
+    },
+  },
+];
+
 /** Reminders, both tiers. A reminder in the chat needs an exec and a card; a private one (target me) needs neither. */
 export const REMINDER_TOOLS: Anthropic.Tool[] = [
   {
@@ -815,6 +848,6 @@ function knowledgeTools(notion: boolean): Anthropic.Tool[] {
  * same order, so the tool block stays cacheable.
  */
 export function toolList(knowledge: boolean, mail: readonly string[] = []): Anthropic.Tool[] {
-  const base = [...TOOLS, ...knowledgeTools(knowledge), ...MEMORY_TOOLS, ...PEOPLE_TOOLS, ...(knowledge ? NOTION_EDIT_TOOLS : []), ...POLL_TOOLS, ...REMINDER_TOOLS];
+  const base = [...TOOLS, ...knowledgeTools(knowledge), ...MEMORY_TOOLS, ...PEOPLE_TOOLS, ...(knowledge ? NOTION_EDIT_TOOLS : []), ...POLL_TOOLS, ...REMINDER_TOOLS, ...WHATS_NEW_TOOLS];
   return mail.length === 0 ? base : [...base, ...mailTools(mail)];
 }
