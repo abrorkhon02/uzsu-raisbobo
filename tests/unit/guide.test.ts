@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { MAX_DETAILS_CHARS } from '../../src/format/answer';
 import { guideText, introDetails, offeredToolNames } from '../../src/model/guide';
-import { MEMBER_PROMPT, SYSTEM_PROMPT, memberPreamble, memberSystemBlocks, modelJoke, preamble, systemBlocks } from '../../src/model/prompt';
+import { MEMBER_PROMPT, MEMBER_REMINDER_PROMPT, REMINDER_PROMPT, SYSTEM_PROMPT, memberPreamble, memberSystemBlocks, modelJoke, preamble, systemBlocks } from '../../src/model/prompt';
 
 
 const FULL = { notion: true, mail: ['IT'] };
@@ -105,6 +105,14 @@ describe('the RaisBobo guide', () => {
     expect(guideText('member', FULL)).not.toContain('The mail abilities');
   });
 
+  it('makes the one-line summary name every section of the guide', () => {
+    expect(guideText('exec', FULL)).toContain(
+      "one-line summary in Rais's voice that names every one of these, none left out: UzSU facts, people, Linear tasks, Linear changes, Notion knowledge, chat memory, polls, reminders, mail, and that changes wait on a card for a press.",
+    );
+    expect(guideText('member', FULL)).toMatch(/names every one of these, none left out: UzSU facts, [^.]*\. Then/);
+    expect(guideText('member', FULL)).not.toContain('changes wait on a card');
+  });
+
   it('explains cards, sources and limits for execs', () => {
     const text = guideText('exec', FULL);
     expect(text).toContain('press "Do it" on it');
@@ -148,6 +156,14 @@ describe('the introduction details', () => {
     expect(html).toContain('• Recall the chats I am in, up to 180 days back: <i>"What did we decide on the venue?"</i>');
     expect(html).toContain('• Forget a message of yours, the one you reply to: <i>"Forget this."</i>');
     expect(html).not.toContain('Save a decision or fact');
+  });
+});
+
+describe('prompt rules: reminders in a private chat', () => {
+  it('tells both tiers to say nothing about pressing Start when asked in a private chat', () => {
+    for (const prompt of [REMINDER_PROMPT, MEMBER_REMINDER_PROMPT]) {
+      expect(prompt).toContain('so say nothing about starting or pressing Start; asked in a group, say it will come by private message');
+    }
   });
 });
 
