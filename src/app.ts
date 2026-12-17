@@ -47,7 +47,7 @@ import { ToolRunner } from './tools/runner';
 /** The update types the bot asks Telegram for. `chat_member` always arrives: joins and leaves feed the membership register and the door. */
 export const ALLOWED_UPDATES = ['message', 'edited_message', 'callback_query', 'my_chat_member', 'poll', 'poll_answer', 'chat_member'] as const;
 
-export function allowedUpdates(_doorOn?: boolean): readonly (typeof ALLOWED_UPDATES)[number][] {
+export function allowedUpdates(): readonly (typeof ALLOWED_UPDATES)[number][] {
   return [...ALLOWED_UPDATES];
 }
 

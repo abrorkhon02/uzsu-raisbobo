@@ -594,8 +594,11 @@ export interface Store extends ReminderStore {
    * last stop; `failed` and `finished` rows are state and stay. Returns the count.
    */
   releaseInterruptedJobRuns(): Promise<number>;
-  /** Every synced knowledge page, for the search index. */
-  listKnowledgePages(): Promise<KnowledgePage[]>;
+  /**
+   * Every synced knowledge page, for the search index; with `title`, only the
+   * pages whose title equals it exactly.
+   */
+  listKnowledgePages(options?: { title?: string }): Promise<KnowledgePage[]>;
   /**
    * Inserts or replaces one page and its text. A row with the same id in the
    * other workspace is never touched: the call writes nothing and returns

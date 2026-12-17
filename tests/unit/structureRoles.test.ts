@@ -77,6 +77,7 @@ describe('structure roles extraction', () => {
     const request = model.requests[0]!;
     expect(request.model).toBe(DEFAULT_MODEL);
     expect(request.model).toBe('claude-haiku-5-5');
+    expect(request.max_tokens).toBe(8000);
     expect(request.tools).toHaveLength(1);
     expect(request.tools![0]).toMatchObject({ name: STRUCTURE_ROLES_TOOL });
     expect(JSON.stringify(request.messages)).toContain('Operations Executive:<br/>Jane Doe');
@@ -196,6 +197,68 @@ describe('structure roles extraction', () => {
     await runStructureRolesTick({ store, model, spend, clock: () => state.now, logger });
     expect(await store.listStructureRoles('DE')).toEqual(old);
     expect(logs.join('')).toContain('structure_roles_failed');
+  });
+
+  it('keeps the old rows and logs structure_roles_truncated when the answer stops on max_tokens', async () => {
+    const { store, model, state, logs, logger, spend } = setup();
+    addStructurePage(store, 'DE', DE_EDITED, MERMAID);
+    model.script(tools({ name: STRUCTURE_ROLES_TOOL, input: { roles: [role()] } }));
+    await runStructureRolesTick({ store, model, spend, clock: () => state.now, logger });
+    const old = await store.listStructureRoles('DE');
+    expect(old).toHaveLength(1);
+
+    const secondEdit = new Date('2026-12-17T09:00:00.000Z');
+    addStructurePage(store, 'DE', secondEdit, `${MERMAID}\nchanged`);
+    const truncated = tools({ name: STRUCTURE_ROLES_TOOL, input: { roles: [role({ name: 'Cut Off' })] } });
+    truncated.stop_reason = 'max_tokens';
+    model.script(truncated);
+
+    await runStructureRolesTick({ store, model, spend, clock: () => state.now, logger });
+
+    expect(await store.listStructureRoles('DE')).toEqual(old);
+    const log = logs.join('');
+    expect(log).toContain('"event":"structure_roles_truncated"');
+    expect(log).not.toContain('Cut Off');
+  });
+
+  it('skips a workspace when two pages are titled Structure and logs structure_roles_ambiguous', async () => {
+    const { store, model, state, logs, logger, spend } = setup();
+    addStructurePage(store, 'DE', DE_EDITED, MERMAID);
+    await store.upsertKnowledgePage(
+      knowledgePage({
+        id: 'de-structure-2',
+        workspace: 'DE',
+        title: 'Structure',
+        text: 'Second page.',
+        editedAt: DE_EDITED,
+        syncedAt: DE_EDITED,
+      }),
+    );
+
+    await runStructureRolesTick({ store, model, spend, clock: () => state.now, logger });
+
+    expect(model.requests).toHaveLength(0);
+    expect(await store.listStructureRoles('DE')).toEqual([]);
+    expect(logs.join('')).toContain('"event":"structure_roles_ambiguous"');
+  });
+
+  it('accepts only a page titled exactly Structure', async () => {
+    const { store, model, state, logs, logger, spend } = setup();
+    await store.upsertKnowledgePage(
+      knowledgePage({
+        id: 'de-lower-structure',
+        workspace: 'DE',
+        title: 'structure',
+        text: MERMAID,
+        editedAt: DE_EDITED,
+        syncedAt: DE_EDITED,
+      }),
+    );
+
+    await runStructureRolesTick({ store, model, spend, clock: () => state.now, logger });
+
+    expect(model.requests).toHaveLength(0);
+    expect(logs.join('')).not.toContain('structure_roles_ambiguous');
   });
 
   it('runs again when the Structure page changes and once a day regardless', async () => {

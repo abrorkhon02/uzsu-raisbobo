@@ -1,8 +1,5 @@
-import { isValidName, normalizeUsername, STORED_USERNAME_PATTERN } from '../register/fields';
+import { isValidName, MAX_NAME, normalizeUsername, STORED_USERNAME_PATTERN } from '../register/fields';
 import type { MembershipProfile } from '../store/types';
-
-/** Longest name the register holds, as in the register seed. */
-export const MAX_PROFILE_NAME = 64;
 
 /**
  * The name a profile gives, trimmed and with runs of spaces collapsed, or null
@@ -15,7 +12,7 @@ export function profileName(profile: MembershipProfile): string | null {
     [profile.firstName, profile.lastName].filter((part): part is string => typeof part === 'string' && part.trim() !== '').join(' ');
   const normalized = raw.trim().replace(/\s+/g, ' ');
   if (normalized.length === 0 || !isValidName(normalized)) return null;
-  const cut = normalized.slice(0, MAX_PROFILE_NAME).trim();
+  const cut = normalized.slice(0, MAX_NAME).trim();
   return cut.length > 0 && isValidName(cut) ? cut : null;
 }
 

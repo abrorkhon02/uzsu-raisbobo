@@ -5,6 +5,7 @@ import { profileName, profileUsername } from '../membership/profile';
 import { normalizeName } from '../people';
 import { PrismaReminderStore } from '../reminders/prismaReminderStore';
 import { fieldsAllowed, normalizeEmail, normalizeUsername } from '../register/fields';
+import { planRegisterSync, type RegisterSyncPerson } from '../register/sync';
 import { isUniqueViolation } from './uniqueViolation';
 import { REMINDER_CLAIM_LEASE_MS } from './types';
 import type {
@@ -443,8 +444,8 @@ export class PrismaStore extends PrismaReminderStore implements Store {
     return result.count;
   }
 
-  async listKnowledgePages(): Promise<KnowledgePage[]> {
-    const rows = await this.prisma.knowledgePage.findMany();
+  async listKnowledgePages(options?: { title?: string }): Promise<KnowledgePage[]> {
+    const rows = await this.prisma.knowledgePage.findMany(options?.title === undefined ? undefined : { where: { title: options.title } });
     return rows.map((row) => ({
       id: row.id,
       workspace: row.workspace === 'UK' ? 'UK' : 'DE',
@@ -1126,20 +1127,31 @@ export class PrismaStore extends PrismaReminderStore implements Store {
     await this.prisma.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(${REGISTER_LOCK_KEY})`;
       const leftAt = event.status === 'left' ? event.at : null;
-      await tx.$executeRaw`
-        INSERT INTO "group_memberships" ("chat_id", "telegram_id", "status", "first_seen_at", "last_seen_at", "left_at", "source")
-        VALUES (${BigInt(event.chatId)}, ${BigInt(event.telegramId)}, ${event.status}, ${event.at}, ${event.at}, ${leftAt}, ${event.source})
-        ON CONFLICT ("chat_id", "telegram_id") DO UPDATE SET
-          "status" = EXCLUDED."status",
-          "last_seen_at" = GREATEST("group_memberships"."last_seen_at", EXCLUDED."last_seen_at"),
-          "left_at" = CASE
-            WHEN EXCLUDED."status" = 'member' THEN NULL
-            WHEN "group_memberships"."status" = 'left' THEN COALESCE("group_memberships"."left_at", EXCLUDED."left_at")
-            ELSE EXCLUDED."left_at"
-          END,
-          "source" = EXCLUDED."source"`;
+      if (event.source === 'import') {
+        // The import only inserts missing rows and refreshes rows already 'member';
+        // a 'left' row and an earlier last_seen_at stay as they are.
+        await tx.$executeRaw`
+          INSERT INTO "group_memberships" ("chat_id", "telegram_id", "status", "first_seen_at", "last_seen_at", "left_at", "source")
+          VALUES (${BigInt(event.chatId)}, ${BigInt(event.telegramId)}, ${event.status}, ${event.at}, ${event.at}, ${leftAt}, ${event.source})
+          ON CONFLICT ("chat_id", "telegram_id") DO UPDATE SET
+            "last_seen_at" = GREATEST("group_memberships"."last_seen_at", EXCLUDED."last_seen_at")
+          WHERE "group_memberships"."status" = 'member'`;
+      } else {
+        await tx.$executeRaw`
+          INSERT INTO "group_memberships" ("chat_id", "telegram_id", "status", "first_seen_at", "last_seen_at", "left_at", "source")
+          VALUES (${BigInt(event.chatId)}, ${BigInt(event.telegramId)}, ${event.status}, ${event.at}, ${event.at}, ${leftAt}, ${event.source})
+          ON CONFLICT ("chat_id", "telegram_id") DO UPDATE SET
+            "status" = EXCLUDED."status",
+            "last_seen_at" = GREATEST("group_memberships"."last_seen_at", EXCLUDED."last_seen_at"),
+            "left_at" = CASE
+              WHEN EXCLUDED."status" = 'member' THEN NULL
+              WHEN "group_memberships"."status" = 'left' THEN COALESCE("group_memberships"."left_at", EXCLUDED."left_at")
+              ELSE EXCLUDED."left_at"
+            END,
+            "source" = EXCLUDED."source"`;
+      }
       if (event.profile !== undefined) {
-        await this.upsertRegisterFromProfile(tx, event.telegramId, event.profile, event.at, event.allowNewPerson);
+        await this.upsertRegisterFromProfile(tx, event.telegramId, event.profile, event.at, event.allowNewPerson && event.status === 'member');
       }
     });
   }
@@ -1157,39 +1169,71 @@ export class PrismaStore extends PrismaReminderStore implements Store {
   ): Promise<void> {
     const name = profileName(profile);
     const username = profileUsername(profile);
-    const existing = await tx.registerPerson.findUnique({ where: { telegramId: BigInt(telegramId) } });
-    const nameTaken = async (excludeId?: string): Promise<boolean> => {
-      if (name === null) return false;
+    const syncPerson = (row: RegisterRow): RegisterSyncPerson => ({
+      id: row.id,
+      name: row.name,
+      telegramId: row.telegramId === null ? null : Number(row.telegramId),
+      telegramUsername: row.telegramUsername,
+      source: row.source,
+    });
+    const existingRow = await tx.registerPerson.findUnique({ where: { telegramId: BigInt(telegramId) } });
+    const holderRow = username === null ? null : await tx.registerPerson.findUnique({ where: { telegramUsername: username } });
+    const existing = existingRow === null ? null : syncPerson(existingRow);
+    const usernameHolder = holderRow === null ? null : syncPerson(holderRow);
+    const targetId = existing?.id ?? (username !== null && usernameHolder !== null && usernameHolder.telegramId === null ? usernameHolder.id : undefined);
+    let nameTaken = false;
+    if (name !== null) {
       const rows = await tx.$queryRaw<{ id: string }[]>`
         SELECT "id"::text AS "id" FROM "register_people"
         WHERE lower(btrim("name")) = lower(btrim(${name}))
-          ${excludeId === undefined ? Prisma.empty : Prisma.sql`AND "id" <> ${excludeId}::uuid`}
+          ${targetId === undefined ? Prisma.empty : Prisma.sql`AND "id" <> ${targetId}::uuid`}
         LIMIT 1`;
-      return rows.length > 0;
-    };
-    if (existing) {
-      const data: Prisma.RegisterPersonUncheckedUpdateInput = {};
-      if (existing.source === 'telegram' && name !== null && name !== existing.name && !(await nameTaken(existing.id))) data.name = name;
-      if (username !== null && username !== existing.telegramUsername) {
-        // Usernames move between accounts: the previous holder gives it up first, in this transaction.
-        await tx.registerPerson.updateMany({ where: { telegramUsername: username, NOT: { id: existing.id } }, data: { telegramUsername: null, updatedAt: now } });
-        data.telegramUsername = username;
+      nameTaken = rows.length > 0;
+    }
+    const action = planRegisterSync({ telegramId, profile, allowNewPerson, existing, usernameHolder, nameTaken });
+    if (action.action === 'none') return;
+    if (action.action === 'create') {
+      if (action.clearUsernameId !== null) {
+        await tx.registerPerson.updateMany({
+          where: { id: action.clearUsernameId, telegramId: { not: null } },
+          data: { telegramUsername: null, updatedAt: now },
+        });
       }
-      if (Object.keys(data).length > 0) await tx.registerPerson.update({ where: { id: existing.id }, data: { ...data, updatedAt: now } });
+      await tx.registerPerson.create({
+        data: {
+          id: randomUUID(),
+          name: action.name,
+          telegramId: BigInt(telegramId),
+          telegramUsername: action.username,
+          source: 'telegram',
+          createdAt: now,
+          updatedAt: now,
+        },
+      });
       return;
     }
-    if (!allowNewPerson || name === null || (await nameTaken())) return;
-    if (username !== null) {
-      await tx.registerPerson.updateMany({ where: { telegramUsername: username }, data: { telegramUsername: null, updatedAt: now } });
+    if (action.action === 'attach') {
+      await tx.registerPerson.update({
+        where: { id: action.targetId },
+        data: {
+          telegramId: BigInt(telegramId),
+          ...(action.name === null ? {} : { name: action.name }),
+          updatedAt: now,
+        },
+      });
+      return;
     }
-    await tx.registerPerson.create({
+    if (action.clearUsernameId !== null) {
+      await tx.registerPerson.updateMany({
+        where: { id: action.clearUsernameId, telegramId: { not: null } },
+        data: { telegramUsername: null, updatedAt: now },
+      });
+    }
+    await tx.registerPerson.update({
+      where: { id: action.targetId },
       data: {
-        id: randomUUID(),
-        name,
-        telegramId: BigInt(telegramId),
-        telegramUsername: username,
-        source: 'telegram',
-        createdAt: now,
+        ...(action.name === null ? {} : { name: action.name }),
+        ...(action.username === null ? {} : { telegramUsername: action.username }),
         updatedAt: now,
       },
     });

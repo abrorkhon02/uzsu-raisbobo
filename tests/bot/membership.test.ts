@@ -45,8 +45,8 @@ const personOf = (h: Harness, telegramId: number) => h.rawStore.findRegisterPers
 
 describe('group membership recording', () => {
   it('asks Telegram for chat_member updates always', () => {
-    expect(allowedUpdates(false)).toContain('chat_member');
-    expect(allowedUpdates(true)).toContain('chat_member');
+    expect(allowedUpdates()).toContain('chat_member');
+    expect(allowedUpdates()).toContain('chat_member');
   });
 
   it('records a join from a chat_member update and upserts the person without touching other fields', async () => {
@@ -262,6 +262,95 @@ describe('group membership recording', () => {
 
     expect((await h.rawStore.getRegisterPerson(oldHolder.id))!.telegramUsername).toBeNull();
     expect(await personOf(h, newHolder.id)).toMatchObject({ name: 'Second Holder', telegramUsername: 'travel_handle' });
+  });
+
+  it('attaches a team chat message to a card entry holding its username and no Telegram id', async () => {
+    const h = await createHarness();
+    const card = (await h.rawStore.insertRegisterPerson({
+      name: 'Curated Name',
+      telegramUsername: 'curated_handle',
+      team: 'InfoCom',
+      role: 'Head of InfoCom',
+      source: 'card',
+      now: new Date('2026-11-01T10:00:00.000Z'),
+    }))!;
+    const sender = user(9701, 'Different Display', 'Curated_Handle');
+
+    await h.send(groupText(sender, GROUP_ID, 'hello from the team chat'));
+
+    const people = await h.rawStore.findRegisterPeople({ limit: 10 });
+    expect(people).toHaveLength(1);
+    expect(people[0]).toMatchObject({
+      id: card.id,
+      name: 'Curated Name',
+      telegramId: sender.id,
+      telegramUsername: 'curated_handle',
+      team: 'InfoCom',
+      role: 'Head of InfoCom',
+      source: 'card',
+    });
+  });
+
+  it('attaches an exact display name match to the card entry holding its username', async () => {
+    const h = await createHarness();
+    const card = (await h.rawStore.insertRegisterPerson({
+      name: 'Matched Name',
+      telegramUsername: 'matched_handle',
+      team: 'Operations',
+      role: 'Officer',
+      source: 'card',
+      now: new Date('2026-11-01T10:00:00.000Z'),
+    }))!;
+    const sender = user(9702, 'Matched Name', 'matched_handle');
+
+    await h.send(chatMemberUpdate(GROUP_ID, sender, 'left', 'member'));
+
+    const people = await h.rawStore.findRegisterPeople({ limit: 10 });
+    expect(people).toHaveLength(1);
+    expect(people[0]).toMatchObject({
+      id: card.id,
+      name: 'Matched Name',
+      telegramId: sender.id,
+      telegramUsername: 'matched_handle',
+      team: 'Operations',
+      role: 'Officer',
+      source: 'card',
+    });
+  });
+
+  it('leaves a username holder with no Telegram id alone when the Telegram person differs', async () => {
+    const h = await createHarness();
+    const holder = (await h.rawStore.insertRegisterPerson({
+      name: 'Curated Holder',
+      telegramUsername: 'shared_handle',
+      source: 'card',
+      now: new Date('2026-11-01T10:00:00.000Z'),
+    }))!;
+    const existing = (await h.rawStore.insertRegisterPerson({
+      name: 'Telegram Person',
+      telegramId: 9703,
+      source: 'telegram',
+      now: new Date('2026-11-01T10:00:00.000Z'),
+    }))!;
+
+    await h.send(groupText(user(9703, 'Telegram Person', 'shared_handle'), GROUP_ID, 'hello'));
+
+    expect((await h.rawStore.getRegisterPerson(holder.id))!.telegramUsername).toBe('shared_handle');
+    expect((await h.rawStore.getRegisterPerson(existing.id))).toMatchObject({ telegramUsername: null });
+    expect(await h.rawStore.findRegisterPeople({ limit: 10 })).toHaveLength(2);
+  });
+
+  it('never creates a register person when an unknown person leaves the team chat', async () => {
+    const h = await createHarness();
+    const leaver = user(9704, 'Leaver', 'leaver_x');
+    await h.send(chatMemberUpdate(GROUP_ID, leaver, 'member', 'left'));
+    expect(await personOf(h, leaver.id)).toBeNull();
+    expect((await rowsIn(h)).find((row) => row.telegramId === leaver.id)).toMatchObject({ status: 'left', source: 'leave' });
+
+    const serviceLeaver = user(9705, 'Service Leaver', 'service_leaver');
+    await h.send(leftMemberMessage(GROUP_ID, serviceLeaver));
+    expect(await personOf(h, serviceLeaver.id)).toBeNull();
+    expect((await rowsIn(h)).find((row) => row.telegramId === serviceLeaver.id)).toMatchObject({ status: 'left', source: 'leave' });
   });
 
   it('still runs the door handler for joins and leaves in the member chat', async () => {

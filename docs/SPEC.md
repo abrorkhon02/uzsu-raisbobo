@@ -1339,8 +1339,9 @@ now RaisBobo's. Decision 150(a) is the basis.
 ### Scope and switch
 
 - The door is off unless `MEMBER_GROUP_CHAT_ID` is set (a negative chat id other than `GROUP_CHAT_ID`).
-  Off means nothing changes: no `chat_member` updates are requested, no member table is read and groups
-  other than the groups of the access register are still left silently.
+  Off means the door does nothing: no member table is read and groups other than the groups of the access
+  register are still left silently. `chat_member` updates are requested regardless of the door, for the
+  group membership register.
 - On, RaisBobo is an administrator of the member chat with only the right to delete messages (the door's cleanup; it does not pin there). The group guard
   keeps the groups of the access register (the Superheroes group alone without the register) and the member chat. In the
   member chat RaisBobo does the door work, and one more thing: when that chat is a `members` group of the

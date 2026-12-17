@@ -4,13 +4,11 @@ import { logError, type Logger } from '../logger';
 import type { People } from '../people';
 import type { Store } from '../store/types';
 import { isUniqueViolation } from '../store/uniqueViolation';
-import { isValidName, normalizeEmail, normalizeUsername } from './fields';
+import { isValidName, MAX_NAME, normalizeEmail, normalizeUsername } from './fields';
 
 // The first roster of the people register: the people of config/people.json at
 // startup, and the active Linear users once a day. Both only fill gaps: an entry
 // that exists keeps every value it holds, so a field a card set is never undone.
-
-const MAX_NAME = 64;
 
 /** The JobRun key of the Linear roster sync of one Berlin day. */
 export function peopleLinearJobKey(date: string): string {

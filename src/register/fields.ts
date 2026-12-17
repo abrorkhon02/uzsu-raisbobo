@@ -1,5 +1,8 @@
 import type { RegisterFields } from '../store/types';
 
+/** Longest name the register holds. */
+export const MAX_NAME = 64;
+
 /** The register fields a card may change, in the order a card lists them. */
 export const REGISTER_FIELDS = ['name', 'telegramUsername', 'email', 'country', 'team', 'role'] as const satisfies readonly (keyof RegisterFields)[];
 export type RegisterField = (typeof REGISTER_FIELDS)[number];

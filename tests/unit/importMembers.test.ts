@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { formatResult } from '../../src/cli/importMembers';
 import { importMembers, parseImportEntries } from '../../src/import/members';
 import type { ChatMessageRecord } from '../../src/store/types';
 import { MemoryStore } from '../helpers/memoryStore';
@@ -41,6 +42,7 @@ const options = (store: MemoryStore, dryRun: boolean, now = NOW) => ({
   store,
   entries: ENTRIES,
   knownChats: [GROUP_ONE, GROUP_TWO, EXCLUDED],
+  execChats: [GROUP_ONE, GROUP_TWO],
   excluded: [EXCLUDED],
   now,
   dryRun,
@@ -56,7 +58,7 @@ describe('importMembers', () => {
       dryRun: true,
       entries: 4,
       people: 4,
-      newPeople: 4,
+      newPeople: 2,
       mappedEntries: 2,
       memberships: 3,
       newMemberships: 3,
@@ -110,6 +112,91 @@ describe('importMembers', () => {
       before.map((row) => [row.chatId, row.telegramId, row.status, row.source, row.firstSeenAt]),
     );
     expect((await store.findRegisterPeople({ limit: 20 })).map((p) => p.id)).toEqual(peopleBefore.map((p) => p.id));
+  });
+
+  it('creates membership rows but no register person for a members group', async () => {
+    const store = await seededStore();
+    const entries = [{ id: 9201, name: 'Member Person', username: 'member_p', groups: ['Group Two'] }];
+
+    const result = await importMembers({ ...options(store, false), entries, execChats: [GROUP_ONE] });
+
+    expect(result).toMatchObject({ newPeople: 0, memberships: 1, newMemberships: 1 });
+    expect((await store.listGroupMemberships()).map((row) => [row.chatId, row.telegramId, row.status, row.source])).toEqual([
+      [GROUP_TWO, 9201, 'member', 'import'],
+    ]);
+    expect(await store.findRegisterPersonByContact({ telegramId: 9201 })).toBeNull();
+    expect(await store.findRegisterPeople({ limit: 10 })).toEqual([]);
+  });
+
+  it('treats two chats with the same exact title as ambiguous', async () => {
+    const store = new MemoryStore();
+    await store.recordChatMessage(message(GROUP_ONE, 1, 'Twin Group', '2026-11-10T10:00:00.000Z'));
+    await store.recordChatMessage(message(GROUP_TWO, 1, 'Twin Group', '2026-11-10T10:00:00.000Z'));
+    const entries = [{ id: 9202, name: 'Ambiguous Person', username: null, groups: ['Twin Group'] }];
+
+    const result = await importMembers({ ...options(store, false), entries, knownChats: [GROUP_ONE, GROUP_TWO] });
+
+    expect(result).toMatchObject({ memberships: 0, newMemberships: 0, unmappedTitles: ['Twin Group'] });
+    expect(await store.listGroupMemberships()).toEqual([]);
+    expect(await store.findRegisterPeople({ limit: 10 })).toEqual([]);
+  });
+
+  it('never turns a left row back to member and never moves last_seen_at backwards', async () => {
+    const store = await seededStore();
+    const leftAt = new Date('2026-11-01T10:00:00.000Z');
+    await store.recordGroupMembership({
+      chatId: GROUP_ONE,
+      telegramId: 9101,
+      status: 'left',
+      source: 'leave',
+      at: leftAt,
+      allowNewPerson: false,
+    });
+    await store.recordGroupMembership({
+      chatId: GROUP_ONE,
+      telegramId: 9102,
+      status: 'member',
+      source: 'message',
+      at: new Date('2027-01-05T10:00:00.000Z'),
+      allowNewPerson: false,
+    });
+    const entries = [
+      { id: 9101, name: 'Rowan Fields', username: '@rowan_f', groups: ['Group One'] },
+      { id: 9102, name: 'Tessa Vale', username: null, groups: ['Group One'] },
+    ];
+
+    await importMembers({ ...options(store, false), entries });
+
+    const rows = await store.listGroupMemberships(GROUP_ONE);
+    expect(rows.find((row) => row.telegramId === 9101)).toMatchObject({
+      status: 'left',
+      source: 'leave',
+      lastSeenAt: leftAt,
+      leftAt,
+    });
+    expect(rows.find((row) => row.telegramId === 9102)).toMatchObject({
+      status: 'member',
+      source: 'message',
+      lastSeenAt: new Date('2027-01-05T10:00:00.000Z'),
+    });
+  });
+
+  it('prints only the count of unmapped titles', () => {
+    const output = formatResult({
+      dryRun: true,
+      entries: 4,
+      people: 4,
+      newPeople: 2,
+      mappedEntries: 2,
+      memberships: 3,
+      newMemberships: 3,
+      updatedMemberships: 0,
+      unmappedTitles: ['Secret Group Title', 'Other Secret Title'],
+    });
+
+    expect(output).toContain('unmapped titles: 2');
+    expect(output).not.toContain('Secret Group Title');
+    expect(output).not.toContain('Other Secret Title');
   });
 
   it('validates the file shape without echoing values', () => {

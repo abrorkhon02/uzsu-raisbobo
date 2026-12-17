@@ -3,6 +3,7 @@ import { MemoryReminderStore } from './memoryReminderStore';
 import { profileName, profileUsername } from '../../src/membership/profile';
 import { normalizeName } from '../../src/people';
 import { fieldsAllowed, normalizeEmail, normalizeUsername } from '../../src/register/fields';
+import { planRegisterSync, type RegisterSyncPerson } from '../../src/register/sync';
 import { tokenize } from '../../src/knowledge/index';
 import type { MailWatchState } from '../../src/mail/types';
 import { REMINDER_CLAIM_LEASE_MS } from '../../src/store/types';
@@ -326,8 +327,10 @@ export class MemoryStore extends MemoryReminderStore implements Store {
 
   readonly knowledgePages = new Map<string, KnowledgePage>();
 
-  listKnowledgePages(): Promise<KnowledgePage[]> {
-    return Promise.resolve([...this.knowledgePages.values()].map((page) => ({ ...page })));
+  listKnowledgePages(options?: { title?: string }): Promise<KnowledgePage[]> {
+    return Promise.resolve(
+      [...this.knowledgePages.values()].filter((page) => options?.title === undefined || page.title === options.title).map((page) => ({ ...page })),
+    );
   }
 
   upsertKnowledgePage(page: KnowledgePage): Promise<boolean> {
@@ -928,6 +931,10 @@ export class MemoryStore extends MemoryReminderStore implements Store {
         leftAt: event.status === 'left' ? event.at : null,
         source: event.source,
       });
+    } else if (event.source === 'import') {
+      // The import only inserts missing rows and refreshes rows already 'member';
+      // a 'left' row and an earlier last_seen_at stay as they are.
+      if (existing.status === 'member' && event.at > existing.lastSeenAt) existing.lastSeenAt = event.at;
     } else {
       const wasLeft = existing.status === 'left';
       existing.status = event.status;
@@ -936,7 +943,9 @@ export class MemoryStore extends MemoryReminderStore implements Store {
       else existing.leftAt = wasLeft ? (existing.leftAt ?? event.at) : event.at;
       existing.source = event.source;
     }
-    if (event.profile !== undefined) this.syncRegisterFromProfile(event.telegramId, event.profile, event.at, event.allowNewPerson);
+    if (event.profile !== undefined) {
+      this.syncRegisterFromProfile(event.telegramId, event.profile, event.at, event.allowNewPerson && event.status === 'member');
+    }
     return Promise.resolve();
   }
 
@@ -947,53 +956,69 @@ export class MemoryStore extends MemoryReminderStore implements Store {
   private syncRegisterFromProfile(telegramId: number, profile: MembershipProfile, now: Date, allowNewPerson: boolean): void {
     const name = profileName(profile);
     const username = profileUsername(profile);
-    const existing = [...this.register.values()].find((p) => p.telegramId === telegramId);
-    const nameTaken = (excludeId?: string): boolean =>
-      name !== null && [...this.register.values()].some((p) => p.id !== excludeId && p.name.trim().toLowerCase() === name.trim().toLowerCase());
-    if (existing) {
-      let changed = false;
-      if (existing.source === 'telegram' && name !== null && name !== existing.name && !nameTaken(existing.id)) {
-        existing.name = name;
-        changed = true;
-      }
-      if (username !== null && username !== existing.telegramUsername) {
-        for (const person of this.register.values()) {
-          if (person.id !== existing.id && person.telegramUsername === username) {
-            person.telegramUsername = null;
-            person.updatedAt = now;
-          }
+    const toSyncPerson = (person: RegisterPerson): RegisterSyncPerson => ({
+      id: person.id,
+      name: person.name,
+      telegramId: person.telegramId,
+      telegramUsername: person.telegramUsername,
+      source: person.source,
+    });
+    const existingRow = [...this.register.values()].find((p) => p.telegramId === telegramId);
+    const holderRow = username === null ? undefined : [...this.register.values()].find((p) => p.telegramUsername === username);
+    const existing = existingRow === undefined ? null : toSyncPerson(existingRow);
+    const usernameHolder = holderRow === undefined ? null : toSyncPerson(holderRow);
+    const targetId = existing?.id ?? (username !== null && usernameHolder !== null && usernameHolder.telegramId === null ? usernameHolder.id : undefined);
+    const nameTaken =
+      name !== null &&
+      [...this.register.values()].some((p) => p.id !== targetId && p.name.trim().toLowerCase() === name.trim().toLowerCase());
+    const action = planRegisterSync({ telegramId, profile, allowNewPerson, existing, usernameHolder, nameTaken });
+    if (action.action === 'none') return;
+    if (action.action === 'create') {
+      if (action.clearUsernameId !== null) {
+        const holder = this.register.get(action.clearUsernameId);
+        if (holder !== undefined && holder.telegramId !== null) {
+          holder.telegramUsername = null;
+          holder.updatedAt = now;
         }
-        existing.telegramUsername = username;
-        changed = true;
       }
-      if (changed) existing.updatedAt = now;
+      const row: RegisterPerson = {
+        id: randomUUID(),
+        name: action.name,
+        telegramId,
+        telegramUsername: action.username,
+        email: null,
+        linearId: null,
+        country: null,
+        team: null,
+        role: null,
+        source: 'telegram',
+        updatedBy: null,
+        createdAt: now,
+        updatedAt: now,
+      };
+      this.register.set(row.id, row);
       return;
     }
-    if (!allowNewPerson || name === null || nameTaken()) return;
-    if (username !== null) {
-      for (const person of this.register.values()) {
-        if (person.telegramUsername === username) {
-          person.telegramUsername = null;
-          person.updatedAt = now;
-        }
+    if (action.action === 'attach') {
+      const target = this.register.get(action.targetId);
+      if (target === undefined) return;
+      target.telegramId = telegramId;
+      if (action.name !== null) target.name = action.name;
+      target.updatedAt = now;
+      return;
+    }
+    if (action.clearUsernameId !== null) {
+      const holder = this.register.get(action.clearUsernameId);
+      if (holder !== undefined && holder.telegramId !== null) {
+        holder.telegramUsername = null;
+        holder.updatedAt = now;
       }
     }
-    const row: RegisterPerson = {
-      id: randomUUID(),
-      name,
-      telegramId,
-      telegramUsername: username,
-      email: null,
-      linearId: null,
-      country: null,
-      team: null,
-      role: null,
-      source: 'telegram',
-      updatedBy: null,
-      createdAt: now,
-      updatedAt: now,
-    };
-    this.register.set(row.id, row);
+    const target = this.register.get(action.targetId);
+    if (target === undefined) return;
+    if (action.name !== null) target.name = action.name;
+    if (action.username !== null) target.telegramUsername = action.username;
+    target.updatedAt = now;
   }
 
   listGroupMemberships(chatId?: number): Promise<GroupMembership[]> {

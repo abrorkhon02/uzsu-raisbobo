@@ -78,7 +78,7 @@ export function membershipTracker(options: MembershipTrackerOptions): Composer<B
       await record({ chatId: chat.id, telegramId: user.id, status: 'member', source: 'join', at: now, profile: profileOf(user), allowNewPerson });
     } else if (wasInside && !nowInside) {
       lastMessageRefresh.delete(key);
-      await record({ chatId: chat.id, telegramId: user.id, status: 'left', source: 'leave', at: now, profile: profileOf(user), allowNewPerson });
+      await record({ chatId: chat.id, telegramId: user.id, status: 'left', source: 'leave', at: now, profile: profileOf(user), allowNewPerson: false });
     }
   };
 
@@ -99,7 +99,7 @@ export function membershipTracker(options: MembershipTrackerOptions): Composer<B
       const user = message.left_chat_member;
       if (isBot(ctx, user)) return;
       lastMessageRefresh.delete(`${chat.id}:${user.id}`);
-      await record({ chatId: chat.id, telegramId: user.id, status: 'left', source: 'leave', at: now, profile: profileOf(user), allowNewPerson });
+      await record({ chatId: chat.id, telegramId: user.id, status: 'left', source: 'leave', at: now, profile: profileOf(user), allowNewPerson: false });
       return;
     }
     const from = message.from;

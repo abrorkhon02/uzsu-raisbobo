@@ -11,8 +11,9 @@ import type { KnowledgePage, KnowledgeWorkspace, Store, StructureRoleInput } fro
 // Roles come only from each branch's Notion page titled "Structure". A run
 // reads the stored page text, asks the default model for the roles through one
 // tool schema, validates the answer, and replaces that workspace's rows in one
-// transaction only when the extraction parsed and is not empty. A failed or
-// empty extraction keeps the old rows. Logs carry counts only, never a name.
+// transaction only when the extraction parsed, is not empty and stopped on the
+// tool call. A failed, truncated or empty extraction keeps the old rows. Logs
+// carry counts only, never a name.
 
 export const STRUCTURE_ROLE_BRANCHES = ['DE', 'UK', 'Global'] as const;
 export const STRUCTURE_ROLE_TEAMS = ['leadership', 'operations', 'infocom', 'finance-coop', 'it', 'strategy', 'other'] as const;
@@ -20,7 +21,7 @@ export const STRUCTURE_ROLE_LEVELS = ['chairperson', 'branch-leadership', 'execu
 
 export const STRUCTURE_ROLES_TOOL = 'record_structure_roles';
 /** Longest answer of one extraction, in tokens. */
-export const STRUCTURE_ROLES_MAX_TOKENS = 2000;
+export const STRUCTURE_ROLES_MAX_TOKENS = 8000;
 
 /** The workspaces whose Structure pages are read. */
 export const STRUCTURE_ROLES_WORKSPACES: readonly KnowledgeWorkspace[] = ['DE', 'UK'];
@@ -125,6 +126,7 @@ export function structureRolesRequest(options: StructureRolesRequestOptions): An
  * managed-by entries produce no row).
  */
 export function parseStructureRoles(response: Anthropic.Message): StructureRoleInput[] | null {
+  if (response.stop_reason !== 'tool_use') return null;
   const block = response.content.find((item): item is Anthropic.ToolUseBlock => item.type === 'tool_use' && item.name === STRUCTURE_ROLES_TOOL);
   if (!block) return null;
   const parsed = extractionSchema.safeParse(block.input);
@@ -153,18 +155,26 @@ export interface ExtractStructureRolesOptions {
   modelId?: string;
 }
 
+/** The outcome of one model call for a page's roles; counts only, never text. */
+export interface StructureRolesExtraction {
+  /** The parsed roles; null when failed, truncated, empty or skipped for the pool. */
+  roles: StructureRoleInput[] | null;
+  /** True when the model stopped for any reason other than a tool call, for example max_tokens. */
+  truncated: boolean;
+  inputTokens: number;
+  outputTokens: number;
+}
+
 /**
  * One model call for a page's roles, with its usage booked in the exec pool
- * like the other model calls. Returns null when the extraction is empty or
- * invalid, or when the pool cannot take the call right now; model errors are
- * thrown for the tick to log.
+ * like the other model calls. Model errors are thrown for the tick to log.
  */
-export async function extractStructureRoles(pageText: string, options: ExtractStructureRolesOptions): Promise<StructureRoleInput[] | null> {
+export async function extractStructureRolesResult(pageText: string, options: ExtractStructureRolesOptions): Promise<StructureRolesExtraction> {
   const modelId = options.modelId ?? DEFAULT_MODEL;
   const request = structureRolesRequest({ modelId, pageText });
-  if (!(await options.spend.flush('exec'))) return null;
+  if (!(await options.spend.flush('exec'))) return { roles: null, truncated: false, inputTokens: 0, outputTokens: 0 };
   const reservation = await options.spend.reserve('exec', maxRequestCostMicroUsd(request));
-  if (reservation === 'held' || reservation === 'spent') return null;
+  if (reservation === 'held' || reservation === 'spent') return { roles: null, truncated: false, inputTokens: 0, outputTokens: 0 };
   let response: Anthropic.Message;
   try {
     response = await options.model.createMessage(request);
@@ -180,7 +190,23 @@ export async function extractStructureRoles(pageText: string, options: ExtractSt
   } finally {
     reservation.release();
   }
-  return parseStructureRoles(response);
+  const counts = tokenCounts(response.usage);
+  const hasToolCall = response.content.some((item) => item.type === 'tool_use' && item.name === STRUCTURE_ROLES_TOOL);
+  return {
+    roles: parseStructureRoles(response),
+    truncated: response.stop_reason !== 'tool_use' && (response.stop_reason === 'max_tokens' || hasToolCall),
+    inputTokens: counts.inputTokens,
+    outputTokens: counts.outputTokens,
+  };
+}
+
+/**
+ * One model call for a page's roles. Returns null when the extraction is
+ * truncated, empty or invalid, or when the pool cannot take the call right now;
+ * model errors are thrown for the tick to log.
+ */
+export async function extractStructureRoles(pageText: string, options: ExtractStructureRolesOptions): Promise<StructureRoleInput[] | null> {
+  return (await extractStructureRolesResult(pageText, options)).roles;
 }
 
 export interface StructureRolesTickOptions {
@@ -191,12 +217,11 @@ export interface StructureRolesTickOptions {
   logger: Logger;
 }
 
-/** The workspace's stored page titled Structure, newest edit first; null when none. */
-function structurePageOf(pages: readonly KnowledgePage[], workspace: KnowledgeWorkspace): KnowledgePage | null {
-  const matches = pages
-    .filter((page) => page.workspace === workspace && page.title.trim().toLowerCase() === 'structure')
+/** The workspace's stored pages titled exactly "Structure", newest edit first. */
+function structurePagesOf(pages: readonly KnowledgePage[], workspace: KnowledgeWorkspace): KnowledgePage[] {
+  return pages
+    .filter((page) => page.workspace === workspace && page.title === 'Structure')
     .sort((a, b) => b.editedAt.getTime() - a.editedAt.getTime() || a.id.localeCompare(b.id));
-  return matches[0] ?? null;
 }
 
 /**
@@ -211,7 +236,7 @@ export async function runStructureRolesTick(options: StructureRolesTickOptions):
   const now = clock();
   let pages: KnowledgePage[];
   try {
-    pages = await store.listKnowledgePages();
+    pages = await store.listKnowledgePages({ title: 'Structure' });
   } catch (error) {
     logError(logger, error, 'structure_roles_failed');
     return;
@@ -227,8 +252,16 @@ export async function runStructureRolesTick(options: StructureRolesTickOptions):
 
 async function runWorkspace(options: StructureRolesTickOptions, workspace: KnowledgeWorkspace, pages: readonly KnowledgePage[], now: Date): Promise<void> {
   const { store, logger, spend, model } = options;
-  const page = structurePageOf(pages, workspace);
-  if (page === null) return;
+  const matches = structurePagesOf(pages, workspace);
+  if (matches.length === 0) return;
+  if (matches.length > 1) {
+    logger.warn(
+      { event: 'structure_roles_ambiguous', workspace, pages: matches.length },
+      'structure roles skipped: more than one Structure page',
+    );
+    return;
+  }
+  const page = matches[0]!;
   const existing = await store.listStructureRoles(workspace);
   const pageChanged = existing.length === 0 || existing.some((row) => row.pageEditedAt.getTime() !== page.editedAt.getTime());
   const pageKey = structureRolesPageKey(workspace, page.id, page.editedAt);
@@ -251,7 +284,22 @@ async function runWorkspace(options: StructureRolesTickOptions, workspace: Knowl
   }
 
   try {
-    const roles = await extractStructureRoles(page.text, { model, spend });
+    const extraction = await extractStructureRolesResult(page.text, { model, spend });
+    if (extraction.truncated) {
+      logger.warn(
+        {
+          event: 'structure_roles_truncated',
+          workspace,
+          inputTokens: extraction.inputTokens,
+          outputTokens: extraction.outputTokens,
+          maxTokens: STRUCTURE_ROLES_MAX_TOKENS,
+        },
+        'structure roles extraction truncated',
+      );
+      await store.failJobRun(claimedKey).catch((error: unknown) => logError(logger, error, 'structure_roles_failed'));
+      return;
+    }
+    const roles = extraction.roles;
     if (roles === null) {
       logger.warn({ event: 'structure_roles_failed', workspace }, 'structure roles extraction failed');
       await store.failJobRun(claimedKey).catch((error: unknown) => logError(logger, error, 'structure_roles_failed'));
