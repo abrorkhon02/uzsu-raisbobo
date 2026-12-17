@@ -1,6 +1,9 @@
 // Data model of RaisBobo. Chat messages are stored word for word in ChatMessage
 // for 180 days; no other table holds message content.
 //
+// Polls Rais created and the votes cast on them live in Poll and PollAnswer and are
+// deleted after the same 180 days as the messages.
+//
 // - PendingAction: a Linear change the model proposed, waiting for the
 //   asker's "Do it" on its confirmation card. The payload holds the
 //   validated input until the action resolves; the row is deleted 24 hours
@@ -463,4 +466,42 @@ model RegisterPerson {
   updatedAt        DateTime @map("updated_at") @db.Timestamptz(3)
 
   @@map("register_people")
+}
+
+model Poll {
+  id             String       @id @db.Uuid
+  // Telegram's poll id: the key of poll and poll_answer updates.
+  telegramPollId String       @unique @map("telegram_poll_id") @db.VarChar(64)
+  chatId         BigInt       @map("chat_id")
+  threadId       Int?         @map("thread_id")
+  messageId      Int          @map("message_id")
+  question       String       @db.VarChar(300)
+  // The option texts, in order; an answer's option ids index into this array.
+  options        Json
+  anonymous      Boolean
+  multiple       Boolean
+  createdBy      BigInt       @map("created_by")
+  createdAt      DateTime     @map("created_at") @db.Timestamptz(3)
+  closedAt       DateTime?    @map("closed_at") @db.Timestamptz(3)
+  // The latest per-option voter counts Telegram reported: {"counts": [..], "voters": n}.
+  totals         Json?
+  answers        PollAnswer[]
+
+  @@index([chatId, createdAt])
+  @@map("polls")
+}
+
+model PollAnswer {
+  pollId         String   @map("poll_id") @db.Uuid
+  telegramUserId BigInt   @map("telegram_user_id")
+  // Never empty: a retracted vote deletes the row (CHECK in the migration).
+  optionIds      Int[]    @map("option_ids")
+  // The Telegram display name at vote time, shown to execs in poll results.
+  voterName      String?  @map("voter_name") @db.VarChar(256)
+  answeredAt     DateTime @map("answered_at") @db.Timestamptz(3)
+
+  poll Poll @relation(fields: [pollId], references: [id], onDelete: Cascade)
+
+  @@id([pollId, telegramUserId])
+  @@map("poll_answers")
 }

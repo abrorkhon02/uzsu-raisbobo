@@ -41,7 +41,7 @@ export interface ApplicationScanResult {
   firstDelivered: string[];
 }
 
-export type PendingKind = 'set_due_date' | 'set_state' | 'assign' | 'add_comment' | 'create_issue' | 'update_issue' | 'save_fact' | 'forget_message' | 'update_person' | 'notion_create_page' | 'notion_append' | 'notion_update_property';
+export type PendingKind = 'set_due_date' | 'set_state' | 'assign' | 'add_comment' | 'create_issue' | 'update_issue' | 'save_fact' | 'forget_message' | 'update_person' | 'notion_create_page' | 'notion_append' | 'notion_update_property' | 'create_poll' | 'close_poll' | 'pin_message' | 'unpin_message';
 
 /**
  * pending -> running -> done | failed | cancelled (the asker lost access) |
@@ -276,6 +276,41 @@ export interface SavedFactQuery {
   match: TextMatch;
   membersOnly: boolean;
   limit: number;
+}
+
+/** Per-option voter counts of a poll, as Telegram last reported them, and the total of distinct voters. */
+export interface PollTotals {
+  counts: number[];
+  voters: number;
+}
+
+/** A poll Rais created. `telegramPollId` is Telegram's poll id, the key of poll and poll_answer updates. */
+export interface Poll {
+  id: string;
+  telegramPollId: string;
+  chatId: number;
+  threadId: number | null;
+  messageId: number;
+  question: string;
+  options: string[];
+  anonymous: boolean;
+  multiple: boolean;
+  createdBy: number;
+  createdAt: Date;
+  closedAt: Date | null;
+  totals: PollTotals | null;
+}
+
+export type NewPoll = Omit<Poll, 'id' | 'closedAt' | 'totals'>;
+
+/** One person's current vote on a poll; a retracted vote has no row. */
+export interface PollAnswer {
+  pollId: string;
+  telegramUserId: number;
+  optionIds: number[];
+  /** The Telegram display name at vote time. */
+  voterName: string | null;
+  answeredAt: Date;
 }
 
 /**
@@ -549,4 +584,23 @@ export interface Store extends ReminderStore {
    * held by another entry, and any clash, is 'conflict'.
    */
   applyRegisterChange(change: RegisterChange): Promise<RegisterChangeOutcome>;
+  /** Stores a poll Rais created; a repeated Telegram poll id returns the stored poll unchanged. */
+  savePoll(poll: NewPoll): Promise<Poll>;
+  findPollByTelegramId(telegramPollId: string): Promise<Poll | null>;
+  findPollById(id: string): Promise<Poll | null>;
+  /** Polls created in the chat, newest first; at most `limit`. */
+  listPollsInChat(chatId: number, limit: number): Promise<Poll[]>;
+  /** Stores a vote, replacing the person's earlier one; an empty `optionIds` deletes it (a retracted vote). */
+  recordPollAnswer(answer: PollAnswer): Promise<void>;
+  /**
+   * Stores Telegram's latest per-option counts; `closedAt` marks the poll closed, and an already closed poll keeps its
+   * first closing time. An update that does not close the poll never changes a closed poll.
+   */
+  updatePollTotals(pollId: string, totals: PollTotals, closedAt: Date | null): Promise<void>;
+  /** The current votes of a poll, oldest first. */
+  pollAnswers(pollId: string): Promise<PollAnswer[]>;
+  /** Register names by Telegram id, one lookup for any number of ids; ids with no entry are absent. */
+  registerNamesByTelegramId(telegramIds: readonly number[]): Promise<Map<number, string>>;
+  /** Deletes polls created before the date, and their votes with them; returns the count of polls. */
+  purgePolls(before: Date): Promise<number>;
 }

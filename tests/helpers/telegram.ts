@@ -276,7 +276,7 @@ export class TelegramStub {
       } as never);
     }
     const result = this.result(method, plain);
-    if (method === 'sendMessage') {
+    if (method === 'sendMessage' || method === 'sendPoll') {
       call.messageId = (result as { message_id: number }).message_id;
       if (this.clock !== null) this.sentAt.set(`${plain.chat_id as number}:${call.messageId}`, this.clock().getTime());
     }
@@ -311,6 +311,22 @@ export class TelegramStub {
     });
   }
 
+  /** Polls the bot sent, by "<chatId>:<messageId>", and the per-option counts a stopPoll reports for them. */
+  private readonly polls = new Map<string, { id: string; question: unknown; options: { text: string; voter_count: number }[] }>();
+  private readonly pollCounts = new Map<string, number[]>();
+
+  /** Sets the per-option voter counts the stub reports when the poll in a message is stopped. */
+  setPollCounts(chatId: number, messageId: number, counts: number[]): void {
+    this.pollCounts.set(`${chatId}:${messageId}`, counts);
+  }
+
+  /** The Telegram poll id of a poll the bot sent in a message. */
+  pollIdOf(chatId: number, messageId: number): string {
+    const poll = this.polls.get(`${chatId}:${messageId}`);
+    if (!poll) throw new Error(`no poll in message ${messageId} of chat ${chatId}`);
+    return poll.id;
+  }
+
   private result(method: string, payload: Record<string, unknown>): unknown {
     const chatId = payload.chat_id as number;
     const chat = { id: chatId, type: chatId < 0 ? 'supergroup' : 'private' };
@@ -320,6 +336,34 @@ export class TelegramStub {
         return { message_id: this.world.nextMessageId, date: 0, chat, from: BOT_INFO, text: payload.text };
       case 'editMessageText':
         return { message_id: payload.message_id, date: 0, chat, from: BOT_INFO, text: payload.text };
+      case 'sendPoll': {
+        this.world.nextMessageId += 1;
+        const options = (payload.options as unknown[]).map((option) => (typeof option === 'string' ? option : (option as { text: string }).text));
+        const poll = {
+          id: `poll-${this.world.nextMessageId}`,
+          question: payload.question,
+          options: options.map((text) => ({ text, voter_count: 0 })),
+          total_voter_count: 0,
+          is_closed: false,
+          is_anonymous: payload.is_anonymous ?? true,
+          type: 'regular',
+          allows_multiple_answers: payload.allows_multiple_answers ?? false,
+        };
+        this.polls.set(`${chatId}:${this.world.nextMessageId}`, poll);
+        return { message_id: this.world.nextMessageId, date: 0, chat, from: BOT_INFO, poll };
+      }
+      case 'stopPoll': {
+        const key = `${chatId}:${payload.message_id as number}`;
+        const poll = this.polls.get(key);
+        if (!poll) return { id: 'unknown', question: '', options: [], total_voter_count: 0, is_closed: true, is_anonymous: true, type: 'regular', allows_multiple_answers: false };
+        const counts = this.pollCounts.get(key) ?? poll.options.map(() => 0);
+        return {
+          ...poll,
+          options: poll.options.map((option, index) => ({ ...option, voter_count: counts[index] ?? 0 })),
+          total_voter_count: counts.reduce((sum, count) => sum + count, 0),
+          is_closed: true,
+        };
+      }
       case 'getChatMember': {
         const status = this.statuses.get(`${chatId}:${payload.user_id as number}`) ?? 'left';
         const user = { id: payload.user_id, is_bot: false, first_name: 'Someone' };
@@ -533,6 +577,33 @@ export function callback(from: User, chatId: number, data: string, onMessage: nu
       },
     },
   } as Update;
+}
+
+/** Per-option voter counts and state of a poll, as a `poll` update carries them. */
+export function poll(
+  pollId: string,
+  options: { question?: string; texts?: string[]; counts?: number[]; closed?: boolean; anonymous?: boolean; multiple?: boolean } = {},
+): Update {
+  const texts = options.texts ?? ['Yes', 'No'];
+  const counts = options.counts ?? texts.map(() => 0);
+  return {
+    update_id: updateId++,
+    poll: {
+      id: pollId,
+      question: options.question ?? 'Question',
+      options: texts.map((text, index) => ({ text, voter_count: counts[index] ?? 0 })),
+      total_voter_count: counts.reduce((sum, count) => sum + count, 0),
+      is_closed: options.closed ?? false,
+      is_anonymous: options.anonymous ?? false,
+      type: 'regular',
+      allows_multiple_answers: options.multiple ?? false,
+    },
+  } as Update;
+}
+
+/** One person's vote on a non-anonymous poll; empty `optionIds` retracts it. */
+export function pollAnswer(from: User, pollId: string, optionIds: number[]): Update {
+  return { update_id: updateId++, poll_answer: { poll_id: pollId, user: from, option_ids: optionIds } } as Update;
 }
 
 /** The bot's own membership changed in a chat, for example it was added to a group. */

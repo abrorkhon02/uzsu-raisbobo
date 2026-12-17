@@ -27,6 +27,7 @@ import type {
   NewMemberJoin,
   NewPendingAction,
   NewRegisterPerson,
+  NewPoll,
   NewSavedFact,
   PendingAction,
   RegisterChange,
@@ -35,6 +36,9 @@ import type {
   RegisterFields,
   RegisterPerson,
   RegisterQuery,
+  Poll,
+  PollAnswer,
+  PollTotals,
   SavedFact,
   SavedFactQuery,
   Store,
@@ -52,6 +56,9 @@ export class MemoryStore extends MemoryReminderStore implements Store {
   readonly members = new Map<number, MemberRecord>();
   readonly deletions = new Map<number, DueDeletion>();
   readonly register = new Map<string, RegisterPerson>();
+  readonly polls = new Map<string, Poll>();
+  /** Current votes by "<poll id>:<telegram user id>". */
+  readonly pollVotes = new Map<string, PollAnswer>();
 
   createPending(action: NewPendingAction): Promise<void> {
     if (this.pending.has(action.id)) return Promise.reject(new Error('duplicate id'));
@@ -763,6 +770,76 @@ export class MemoryStore extends MemoryReminderStore implements Store {
       .slice(0, Math.max(0, query.limit))
       .map((f) => ({ ...f }));
     return Promise.resolve(found);
+  }
+
+  savePoll(poll: NewPoll): Promise<Poll> {
+    const existing = [...this.polls.values()].find((p) => p.telegramPollId === poll.telegramPollId);
+    if (existing) return Promise.resolve(structuredClone(existing));
+    const saved: Poll = { id: randomUUID(), ...structuredClone(poll), closedAt: null, totals: null };
+    this.polls.set(saved.id, saved);
+    return Promise.resolve(structuredClone(saved));
+  }
+
+  findPollByTelegramId(telegramPollId: string): Promise<Poll | null> {
+    const found = [...this.polls.values()].find((p) => p.telegramPollId === telegramPollId);
+    return Promise.resolve(found ? structuredClone(found) : null);
+  }
+
+  findPollById(id: string): Promise<Poll | null> {
+    const found = this.polls.get(id);
+    return Promise.resolve(found ? structuredClone(found) : null);
+  }
+
+  listPollsInChat(chatId: number, limit: number): Promise<Poll[]> {
+    const found = [...this.polls.values()]
+      .filter((p) => p.chatId === chatId)
+      .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime() || a.id.localeCompare(b.id))
+      .slice(0, Math.max(0, limit));
+    return Promise.resolve(structuredClone(found));
+  }
+
+  recordPollAnswer(answer: PollAnswer): Promise<void> {
+    const key = `${answer.pollId}:${answer.telegramUserId}`;
+    if (answer.optionIds.length === 0) this.pollVotes.delete(key);
+    else this.pollVotes.set(key, { ...answer, optionIds: [...answer.optionIds] });
+    return Promise.resolve();
+  }
+
+  updatePollTotals(pollId: string, totals: PollTotals, closedAt: Date | null): Promise<void> {
+    const poll = this.polls.get(pollId);
+    if (poll && (poll.closedAt === null || closedAt !== null)) {
+      poll.totals = structuredClone(totals);
+      poll.closedAt = poll.closedAt ?? closedAt;
+    }
+    return Promise.resolve();
+  }
+
+  pollAnswers(pollId: string): Promise<PollAnswer[]> {
+    const found = [...this.pollVotes.values()]
+      .filter((a) => a.pollId === pollId)
+      .sort((a, b) => a.answeredAt.getTime() - b.answeredAt.getTime() || a.telegramUserId - b.telegramUserId)
+      .map((a) => ({ ...a, optionIds: [...a.optionIds] }));
+    return Promise.resolve(found);
+  }
+
+  registerNamesByTelegramId(telegramIds: readonly number[]): Promise<Map<number, string>> {
+    const names = new Map<number, string>();
+    for (const person of this.register.values()) {
+      if (person.telegramId !== null && telegramIds.includes(person.telegramId)) names.set(person.telegramId, person.name);
+    }
+    return Promise.resolve(names);
+  }
+
+  purgePolls(before: Date): Promise<number> {
+    let purged = 0;
+    for (const [id, poll] of this.polls) {
+      if (poll.createdAt < before) {
+        this.polls.delete(id);
+        for (const key of [...this.pollVotes.keys()]) if (key.startsWith(`${id}:`)) this.pollVotes.delete(key);
+        purged += 1;
+      }
+    }
+    return Promise.resolve(purged);
   }
 }
 

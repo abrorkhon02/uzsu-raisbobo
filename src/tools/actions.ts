@@ -1,9 +1,10 @@
 import { z } from 'zod';
-import { cardStatus, commentPrefix, forgetStatus, notionStatus, personStatus, SAVE_QUESTION, saveStatus } from '../copy';
+import { cardStatus, commentPrefix, forgetStatus, notionStatus, personStatus, pollStatus, SAVE_QUESTION, saveStatus } from '../copy';
 import { REGISTER_FIELDS, type RegisterField } from '../register/fields';
 import { berlinDateTime } from '../clock';
 import { priorityLabel, type LinearClient } from '../linear/types';
 import { WRITABLE_PROPERTY_TYPES } from '../notion/types';
+import { MAX_POLL_OPTION_CHARS, MAX_POLL_OPTIONS, MAX_POLL_QUESTION_CHARS, MIN_POLL_OPTIONS } from './definitions';
 import { formatDayMonth } from '../reminders/dates';
 import { safeUrl } from '../reminders/html';
 import { htmlToPlain } from '../format/html';
@@ -31,6 +32,12 @@ const notionTarget = {
   targetId: z.string().min(1),
   targetTitle: z.string(),
   targetUrl: z.string(),
+};
+
+/** Where a poll or pin goes: its forum topic and the message the asker answered. The chat is the card's own. */
+const chatTarget = {
+  threadId: z.number().int().optional(),
+  replyTo: z.number().int().optional(),
 };
 
 export const payloadSchema = z.discriminatedUnion('kind', [
@@ -129,9 +136,55 @@ export const payloadSchema = z.discriminatedUnion('kind', [
     before: z.string().nullable(),
     after: z.string(),
   }),
+  z.object({
+    kind: z.literal('create_poll'),
+    askerName: z.string(),
+    ...chatTarget,
+    question: z.string().min(1).max(MAX_POLL_QUESTION_CHARS),
+    options: z.array(z.string().min(1).max(MAX_POLL_OPTION_CHARS)).min(MIN_POLL_OPTIONS).max(MAX_POLL_OPTIONS),
+    anonymous: z.boolean(),
+    multiple: z.boolean(),
+  }),
+  z.object({
+    kind: z.literal('close_poll'),
+    askerName: z.string(),
+    ...chatTarget,
+    /** The stored poll, and its question as the card shows it. */
+    pollId: z.string().min(1),
+    question: z.string(),
+  }),
+  z.object({
+    kind: z.literal('pin_message'),
+    askerName: z.string(),
+    ...chatTarget,
+    messageId: z.number().int(),
+    /** The question when the message is one of Rais's polls; null for a message the asker replied to. */
+    pollQuestion: z.string().nullable(),
+  }),
+  z.object({
+    kind: z.literal('unpin_message'),
+    askerName: z.string(),
+    ...chatTarget,
+    messageId: z.number().int(),
+    pollQuestion: z.string().nullable(),
+  }),
 ]);
 
 export type ActionPayload = z.infer<typeof payloadSchema>;
+
+/** A poll or pin: an action done in the chat of its card. */
+export type ChatActionPayload = Extract<ActionPayload, { kind: 'create_poll' | 'close_poll' | 'pin_message' | 'unpin_message' }>;
+
+export function isChatAction(payload: ActionPayload): payload is ChatActionPayload {
+  return payload.kind === 'create_poll' || payload.kind === 'close_poll' || payload.kind === 'pin_message' || payload.kind === 'unpin_message';
+}
+
+/** A Notion write. */
+export type NotionActionPayload = Extract<ActionPayload, { kind: 'notion_create_page' | 'notion_append' | 'notion_update_property' }>;
+
+export function isNotionAction(payload: ActionPayload): payload is NotionActionPayload {
+  return payload.kind === 'notion_create_page' || payload.kind === 'notion_append' || payload.kind === 'notion_update_property';
+}
 
 export function parsePayload(value: unknown): ActionPayload | null {
   const result = payloadSchema.safeParse(value);
@@ -148,6 +201,10 @@ export function payloadIdentifier(payload: ActionPayload): string | null {
     case 'notion_create_page':
     case 'notion_append':
     case 'notion_update_property':
+    case 'create_poll':
+    case 'close_poll':
+    case 'pin_message':
+    case 'unpin_message':
       return null;
     default:
       return payload.identifier;
@@ -300,6 +357,23 @@ function cardParts(payload: ActionPayload, today?: string): CardParts {
         detail: `${escapeHtml(payload.workspace)}\n${escapeHtml(`${singleLine(payload.property)}: ${payload.before === null ? '(empty)' : JSON.stringify(payload.before)} → ${JSON.stringify(payload.after)}`)}`,
         block: null,
       };
+    case 'create_poll':
+      return {
+        header: payload.anonymous ? 'Post an anonymous poll' : 'Post a poll',
+        issue: escapeHtml(singleLine(payload.question)),
+        detail: escapeHtml([...payload.options.map((option, index) => `${index + 1}. ${singleLine(option)}`), ...(payload.multiple ? ['Several answers allowed'] : [])].join('\n')),
+        block: null,
+      };
+    case 'close_poll':
+      return { header: 'Close a poll', issue: escapeHtml(singleLine(payload.question)), detail: null, block: null };
+    case 'pin_message':
+    case 'unpin_message':
+      return {
+        header: payload.kind === 'pin_message' ? 'Pin a message' : 'Unpin a message',
+        issue: escapeHtml(payload.pollQuestion === null ? 'The message you replied to' : `Poll: ${singleLine(payload.pollQuestion)}`),
+        detail: payload.kind === 'pin_message' ? 'Without a notification' : null,
+        block: null,
+      };
     case 'create_issue': {
       const facts = [payload.assigneeName === null ? null : shown(payload.assigneeName), payload.dueDate === null ? null : `due ${dayLabel(payload.dueDate, today)}`].filter(
         (fact): fact is string => fact !== null,
@@ -348,20 +422,34 @@ export function cardPlain(payload: ActionPayload, state: CardState, created?: Cr
 function cardSections(payload: ActionPayload, state: CardState, created: CreatedIssue | undefined, today: string | undefined, note?: CardNote): { header: string; body: string; status: string | null } {
   const parts = cardParts(payload, today);
   const issue = payload.kind === 'create_issue' && created ? issueLine({ identifier: created.identifier, title: payload.title, url: created.url }) : parts.issue;
-  const status =
-    payload.kind === 'save_fact'
-      ? saveCardStatus(payload.visibility, state)
-      : payload.kind === 'forget_message'
-        ? forgetCardStatus(state)
-        : payload.kind === 'update_person'
-          ? personCardStatus(state, isNotionNote(note) ? undefined : note)
-          : payload.kind === 'notion_create_page' || payload.kind === 'notion_append' || payload.kind === 'notion_update_property'
-            ? notionCardStatus(state, isNotionNote(note) ? note : undefined, created)
-            : state === 'done' && payload.kind === 'create_issue'
-          ? cardStatus.created
-          : cardStatus[state];
+  const status = statusLine(payload, state, created, note);
   const body = [issue, ...(parts.detail === null ? [] : [parts.detail]), ...(parts.block === null ? [] : [parts.block])].join('\n');
   return { header: `<b>${escapeHtml(parts.header)}</b>`, body, status };
+}
+
+/** The status line under a card: each kind has its own wording. */
+function statusLine(payload: ActionPayload, state: CardState, created: CreatedIssue | undefined, note: CardNote | undefined): string | null {
+  switch (payload.kind) {
+    case 'save_fact':
+      return saveCardStatus(payload.visibility, state);
+    case 'forget_message':
+      return forgetCardStatus(state);
+    case 'update_person':
+      return personCardStatus(state, isPersonNote(note) ? note : undefined);
+    case 'create_poll':
+    case 'close_poll':
+    case 'pin_message':
+    case 'unpin_message':
+      return pollCardStatus(payload.kind, state, isPollNote(note) ? note : undefined);
+    case 'notion_create_page':
+    case 'notion_append':
+    case 'notion_update_property':
+      return notionCardStatus(state, isNotionNote(note) ? note : undefined, created);
+    case 'create_issue':
+      return state === 'done' ? cardStatus.created : cardStatus[state];
+    default:
+      return cardStatus[state];
+  }
 }
 
 /** A save card asks its question while it waits, and says who reads the fact once saved. */
@@ -378,10 +466,24 @@ export type PersonNote = keyof typeof personStatus.rejected;
 
 /** What a Notion card adds to its outcome: written in part, or refused at the press and why. */
 export type NotionNote = 'partial' | keyof typeof notionStatus.rejected;
-export type CardNote = PersonNote | NotionNote;
+/** Why a poll or pin card ended without its change: the bot may not pin here, or the poll was already closed. */
+export type PollNote = keyof typeof pollStatus.rejected;
+export type CardNote = PersonNote | NotionNote | PollNote;
 
 const NOTION_NOTES: readonly string[] = ['partial', ...Object.keys(notionStatus.rejected)];
 const isNotionNote = (note: CardNote | undefined): note is NotionNote => note !== undefined && NOTION_NOTES.includes(note);
+const PERSON_NOTES: readonly string[] = Object.keys(personStatus.rejected);
+const isPersonNote = (note: CardNote | undefined): note is PersonNote => note !== undefined && PERSON_NOTES.includes(note);
+const POLL_NOTES: readonly string[] = Object.keys(pollStatus.rejected);
+const isPollNote = (note: CardNote | undefined): note is PollNote => note !== undefined && POLL_NOTES.includes(note);
+
+/** A poll or pin card says what happened in the chat, or in plain words why nothing did. */
+function pollCardStatus(kind: 'create_poll' | 'close_poll' | 'pin_message' | 'unpin_message', state: CardState, note: PollNote | undefined): string | null {
+  if (state === 'done') return pollStatus.done[kind];
+  if (state === 'failed') return note === undefined ? pollStatus.failed : pollStatus.rejected[note];
+  if (state === 'interrupted') return pollStatus.interrupted;
+  return cardStatus[state];
+}
 
 /** A register card says what was written, or in plain words why nothing was. */
 function personCardStatus(state: CardState, note: PersonNote | undefined): string | null {
@@ -461,5 +563,10 @@ export async function executeAction(linear: LinearClient, payload: ActionPayload
     case 'notion_append':
     case 'notion_update_property':
       throw new Error('a Notion write is run by the action service, never through Linear');
+    case 'create_poll':
+    case 'close_poll':
+    case 'pin_message':
+    case 'unpin_message':
+      throw new Error('a poll or pin is run by the action service, never through Linear');
   }
 }

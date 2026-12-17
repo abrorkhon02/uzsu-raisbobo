@@ -8,7 +8,7 @@ import { memberToolList, toolList, type ToolName } from '../tools/definitions';
 // the guide test, and a tool that is not offered never appears.
 
 /** The sections the guide is grouped into, in display order. */
-export type GuideGroup = 'uzsu' | 'people' | 'linear' | 'changes' | 'knowledge' | 'memory' | 'mail';
+export type GuideGroup = 'uzsu' | 'people' | 'linear' | 'changes' | 'knowledge' | 'memory' | 'polls' | 'mail';
 
 /** One ability: its section, what it does for the person, and a request they could send. */
 export interface GuideLine {
@@ -17,7 +17,7 @@ export interface GuideLine {
   example: string;
 }
 
-const GROUP_ORDER: readonly GuideGroup[] = ['uzsu', 'people', 'linear', 'changes', 'knowledge', 'memory', 'mail'];
+const GROUP_ORDER: readonly GuideGroup[] = ['uzsu', 'people', 'linear', 'changes', 'knowledge', 'memory', 'polls', 'mail'];
 
 const GROUP_TITLES: Record<'exec' | 'member', Record<GuideGroup, string>> = {
   exec: {
@@ -27,6 +27,7 @@ const GROUP_TITLES: Record<'exec' | 'member', Record<GuideGroup, string>> = {
     changes: '✏️ Linear changes, each on a card you confirm',
     knowledge: '📚 Knowledge',
     memory: '💬 Chat memory',
+    polls: '🗳 Polls and pins',
     mail: '✉️ Mail, private chat only',
   },
   member: {
@@ -36,6 +37,7 @@ const GROUP_TITLES: Record<'exec' | 'member', Record<GuideGroup, string>> = {
     changes: '✏️ Linear changes',
     knowledge: '📚 Knowledge',
     memory: '💬 Chat memory',
+    polls: '🗳 Polls',
     mail: '✉️ Mail',
   },
 };
@@ -62,6 +64,11 @@ export const GUIDE_LINES: Record<ToolName, GuideLine> = {
   search_chat_memory: { group: 'memory', ability: `Recall the chats I am in, up to ${MEMORY_DAYS} days back`, example: 'What did we decide on the venue?' },
   ask_chat_history: { group: 'memory', ability: 'Catch up on this chat before answering', example: 'What was asked here yesterday?' },
   forget_message: { group: 'memory', ability: 'Forget a message of yours, the one you reply to', example: 'Forget this.' },
+  create_poll: { group: 'polls', ability: 'Post a poll in this chat, named by default, on a card you confirm', example: 'Make a poll: venue for the spring event, Hall A or Hall B.' },
+  close_poll: { group: 'polls', ability: 'Close a poll I posted, on a card you confirm', example: 'Close the venue poll.' },
+  poll_results: { group: 'polls', ability: 'Show the results of a poll I posted, with who voted what in a named poll', example: 'How did the venue poll go?' },
+  pin_message: { group: 'polls', ability: 'Pin a message or my latest poll without a notification, on a card you confirm', example: 'Pin this.' },
+  unpin_message: { group: 'polls', ability: 'Unpin a message or my latest poll, on a card you confirm', example: 'Unpin that poll.' },
   find_people: { group: 'people', ability: 'Look up people by name, team, role or country', example: 'Who is in the InfoCom team?' },
   update_person: { group: 'people', ability: 'Add a person or change an entry, on a card you confirm', example: 'Add Malika to InfoCom as Head of InfoCom.' },
 };
@@ -113,7 +120,7 @@ const render = (tier: 'exec' | 'member', abilities: readonly GuideLine[]): strin
     .map((section) => `**${section.title}**\n${section.lines.map((line) => `- ${line.ability}: _"${line.example}"_`).join('\n')}`)
     .join('\n\n');
 
-const HOW_EXEC = `- Changes are never made by me alone: a request to change Linear or Notion posts a card, and the change happens only when you press "Do it" on it. Replying "yes" in text does not count.
+const HOW_EXEC = `- Changes are never made by me alone: a request to change Linear or Notion, post a poll or pin a message posts a card, and the change happens only when you press "Do it" on it. Replying "yes" in text does not count.
 - The pages I read for an answer are shown under it as sources.
 - The chats I am in are kept for ${MEMORY_DAYS} days, then deleted.
 - Limits: I cannot send email, post to other chats or reach any address, and I answer only in the chat I was asked in.`;

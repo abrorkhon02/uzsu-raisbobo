@@ -328,9 +328,10 @@ Every schema change is its own folder under `prisma/migrations`, and a migration
 - `20261215120000_member_daily_usage`: `member_daily_usage`, one row per member Telegram id and Berlin date with the requests counted and whether the over-cap line was sent. Additive; it holds no message content.
 - `20261215130000_usage_pool`: `pool` on `usage_records` (`exec` or `member`, default `exec`) and an index on `(pool, at)`. Additive; existing rows count as `exec`.
 - `20261216120000_discussion_memory`: `chat_messages` (every received chat message and the bot's own answers, with the columns that tie an answer to its question, asker, tier and card flag, and a generated text-search column) and `saved_facts`. Additive. Run `npx prisma migrate deploy` before the start. The tables are empty after the deploy; the bot stores what arrives from then on, nothing from before. The daily purge deletes messages older than 180 days; saved facts stay.
+- `20261217120000_polls`: `polls` (the polls Rais created, with their question and options) and `poll_answers` (one current vote per person and poll, with the Telegram display name at vote time; a retracted vote deletes the row). Additive; both tables are empty after the deploy. Run `npx prisma migrate deploy` before the start. The daily memory purge deletes polls, and their votes, created more than 180 days ago. Anonymous polls store counts only.
 - `20261215140000_knowledge_page_public`: `public_url` on `knowledge_pages` (nullable link, NULL when the page is not published). Additive; members read only pages that have a link and get that link, and existing rows stay hidden from them until the next sync reads it.
 
-Only `chat_messages` holds message text (the discussion memory, 180 days); no other table holds a message.
+Only `chat_messages` holds message text (the discussion memory, 180 days); no other table holds a message. `polls` and `poll_answers` hold poll texts and the votes of named polls for the same 180 days.
 
 ## 3. Start and update with PM2
 
@@ -351,7 +352,7 @@ pm2 restart uzsu-raisbobo
 
 Run exactly one instance. Two processes polling the same token conflict, and the rate limits live in the memory of one process. Conversation history is read from the stored messages (last 7 days per person, chat and topic), so a restart keeps it; pending actions survive in the database.
 
-The bot asks Telegram for `message`, `edited_message`, `callback_query` and `my_chat_member` updates only (`allowed_updates` is passed on every start). An edited message only updates the stored text of the message and is never answered. Channel posts, inline queries and business messages are never delivered, so they are never answered.
+The bot asks Telegram for `message`, `edited_message`, `callback_query`, `my_chat_member`, `poll` and `poll_answer` updates only (`allowed_updates` is passed on every start). An edited message only updates the stored text of the message and is never answered. Channel posts, inline queries and business messages are never delivered, so they are never answered.
 
 At startup, before polling begins, every action still marked running is left over from a stopped process (rows with no claim time, from before the second migration, included): it is marked `interrupted`, its payload is cleared, and its card shows "Interrupted, nothing confirmed. Check Linear before asking again." The Linear change may or may not have happened, so the asker checks Linear before asking again. Every `job_runs` row still `running` is deleted at the same point, so a claim cut off by the stop never blocks the next run; `failed` and `finished` rows stay: a failed mail slot is retried only inside its own Berlin hour, a failed brief or Notion sync only on the same day, and a finished run never runs again. The scheduled timers start only after the database is connected, the recovery above is done and the bot is initialised; each job's startup tick runs under the same in-flight guard as its interval ticks, so a slow startup run turns the next interval tick into a no-op.
 

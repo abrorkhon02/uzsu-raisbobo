@@ -311,7 +311,8 @@ async function main(): Promise<void> {
   );
   await app.bot.start({
     // message: questions; callback_query: card buttons; my_chat_member: the
-    // bot learns it was added to another chat, and leaves; chat_member (door
+    // bot learns it was added to another chat, and leaves; poll and poll_answer:
+    // the counts and votes of the polls it created; chat_member (door
     // only): joins and leaves of the member chat, which needs administrator rights.
     allowed_updates: [...allowedUpdates(env.door !== null)],
     onStart: () => logger.info('bot started'),
