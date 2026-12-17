@@ -1,6 +1,6 @@
 import { notionPageIdFromLink } from '../notion/link';
 import { escapeHtml, truncate } from '../text';
-import { DETAILS_MARKER } from './html';
+import { DETAILS_MARKER, hasOpenFence } from './html';
 
 /** The summary of an answer and, when there is more to say, its details; both still Markdown. */
 export interface AnswerParts {
@@ -25,7 +25,10 @@ export function capDetails(text: string, max: number): string {
   if (at <= 0) return /^\s*\|\|(?!\|)/.test(text) ? '…' : `${truncate(text, max).slice(0, -1).trimEnd()}…`;
   const kept = room.slice(0, at).trimEnd();
   // A last line that is a spoiler stays intact: the ellipsis goes on a line of its own.
-  return /\|\|\s*$/.test(kept) ? `${kept}\n…` : `${kept}…`;
+  if (/\|\|\s*$/.test(kept)) return `${kept}\n…`;
+  // A cut inside a fenced block closes the fence first, so the ellipsis stays outside the pre.
+  if (hasOpenFence(kept)) return `${kept}\n\`\`\`\n…`;
+  return `${kept}…`;
 }
 
 /**

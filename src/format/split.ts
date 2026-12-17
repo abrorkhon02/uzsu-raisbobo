@@ -35,9 +35,20 @@ export function splitHtml(html: string, limit = TELEGRAM_MAX_TEXT): string[] {
     }
   };
 
+  // Whitespace at the start of a part goes, except inside a pre, which keeps its indentation.
+  const skipBreak = (afterCut: boolean): void => {
+    while (start < tokens.length && /^\s$/.test(tokens[start]!)) {
+      if (stack.at(-1) === '<pre>') {
+        // Inside a pre only the newline that made the cut goes; spaces and indentation stay.
+        if (afterCut && tokens[start] === '\n') start += 1;
+        return;
+      }
+      start += 1;
+    }
+  };
+
   while (start < tokens.length) {
-    // Skip whitespace at the start of a part.
-    while (start < tokens.length && /^\s$/.test(tokens[start]!)) start += 1;
+    skipBreak(false);
     const partStack = [...stack];
     let visible = 0;
     const current = [...stack];
@@ -78,7 +89,7 @@ export function splitHtml(html: string, limit = TELEGRAM_MAX_TEXT): string[] {
     stack = cut.stack;
     // Tags that close right at the cut need not be reopened.
     for (;;) {
-      while (start < tokens.length && /^\s$/.test(tokens[start]!)) start += 1;
+      skipBreak(true);
       const next = tokens[start];
       if (next !== undefined && next.startsWith('</') && stack.length > 0 && closing(stack[stack.length - 1]!) === next) {
         stack.pop();

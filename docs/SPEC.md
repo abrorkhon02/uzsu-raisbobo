@@ -200,15 +200,18 @@ Answers and Sources, option A). Code: `src/format/`.
 
 - Output contract (in the system prompts): a small Markdown subset (`**bold**`,
   `_italic_`, `` `code` ``, `[title](https://url)`, lines starting with `- `, blank
-  lines between paragraphs; no headings, no tables). Summary first, at most three
-  short lines for an exec and one or two sentences for a member, key fact bold,
-  then a line holding exactly `---details---`, then the details. A short answer
-  omits the marker.
+  lines between paragraphs; no headings, no tables in normal text). A chart, tree
+  or table goes only in a fenced code block (three backticks alone on their own
+  lines), at most 32 characters wide. Summary first, at most three short lines for
+  an exec and one or two sentences for a member, key fact bold, then a line holding
+  exactly `---details---`, then the details. A short answer omits the marker.
 - `toTelegramHtml` escapes everything first (`&`, `<`, `>`, and `"` inside an href),
-  then produces only `<b>`, `<i>`, `<code>` and `<a href>`, always balanced. Links
-  are `https://` and `http://` only; any other scheme stays escaped text. A heading
-  becomes a bold line, a table row a `•` line with cells joined by ` · `, a `- `
-  item a `• ` line. Markers without a partner stay literal.
+  then produces only `<b>`, `<i>`, `<code>`, `<pre>` and `<a href>`, always balanced.
+  Links are `https://` and `http://` only; any other scheme stays escaped text. A
+  heading becomes a bold line, a table row a `•` line with cells joined by ` · `, a
+  `- ` item a `• ` line. A fenced code block becomes one `<pre>` with its spaces,
+  indentation and pipes unchanged; an unclosed fence closes at the end of the text.
+  Markers without a partner stay literal.
 - `splitHtml` cuts under 4096 visible characters at a paragraph, then a line, then
   a space break, never inside a tag or entity; tags open at a cut are closed at the
   end of the part and reopened at the start of the next.

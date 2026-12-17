@@ -275,7 +275,7 @@ export function assistantHelp(withBrief: boolean): string {
     '/deep: think harder, slower',
     ...(withBrief ? ['/brief: the morning brief now'] : []),
     '/tasks: your open tasks',
-    '/whatsnew: what is new in Rais (also all, or a version such as 0.1)',
+    '/whatsnew: what is new in Rais (or a version such as 0.1)',
     '/help: this message',
   ].join('\n');
 }
@@ -431,17 +431,17 @@ export function patchNoteBlock(note: PatchNote): string {
   return `${heading}\n${expandableQuote(items)}`;
 }
 
+const WHATS_NEW_HEADER = `<b>What's new in Rais</b>`;
+
 /** The message sent to the owner after an update. */
 export function patchNoteMessage(note: PatchNote): string {
-  return [`<b>What's new in Rais</b>`, '', patchNoteBlock(note)].join('\n');
+  return [WHATS_NEW_HEADER, '', patchNoteBlock(note)].join('\n');
 }
 
 /** The reply of /whatsnew: the given notes, newest first. */
 export function whatsNewMessage(notes: readonly PatchNote[]): string {
-  return [`<b>What's new in Rais</b>`, ...notes.flatMap((note) => ['', patchNoteBlock(note)])].join('\n');
+  return [WHATS_NEW_HEADER, ...notes.flatMap((note) => ['', patchNoteBlock(note)])].join('\n');
 }
-
-const WHATS_NEW_HEADER = `<b>What's new in Rais</b>`;
 
 /** The notes a /whatsnew argument selects, newest first. */
 function whatsNewNotes(argument: string, notes: readonly PatchNote[]): readonly PatchNote[] {
@@ -463,6 +463,7 @@ function whatsNewNotes(argument: string, notes: readonly PatchNote[]): readonly 
  */
 export function whatsNewParts(argument: string, notes: readonly PatchNote[] = PATCH_NOTES, limit = TELEGRAM_MAX_TEXT): string[] {
   const blocks = whatsNewNotes(argument, notes).map(patchNoteBlock);
+  if (blocks.length === 0) return [];
   const parts: string[] = [];
   let current: string | null = WHATS_NEW_HEADER;
   const flush = (): void => {
@@ -471,7 +472,20 @@ export function whatsNewParts(argument: string, notes: readonly PatchNote[] = PA
       current = null;
     }
   };
-  for (const block of blocks) {
+  for (const [index, block] of blocks.entries()) {
+    // The header stays attached to the first note: when they do not fit together, the split starts with them as one text.
+    if (index === 0 && current === WHATS_NEW_HEADER && visibleLength(`${current}\n\n${block}`) > limit) {
+      let split = splitHtml(`${current}\n\n${block}`, limit);
+      if (split[0] === WHATS_NEW_HEADER) {
+        // A tiny limit would leave the header alone; attach as much of the note as fits instead.
+        const room = limit - visibleLength(WHATS_NEW_HEADER) - 2;
+        const [head, ...rest] = room > 0 ? splitHtml(block, room) : [];
+        if (head !== undefined) split = [`${WHATS_NEW_HEADER}\n\n${head}`, ...rest];
+      }
+      parts.push(...split);
+      current = null;
+      continue;
+    }
     if (visibleLength(block) > limit) {
       flush();
       parts.push(...splitHtml(block, limit));
@@ -486,9 +500,4 @@ export function whatsNewParts(argument: string, notes: readonly PatchNote[] = PA
   }
   flush();
   return parts;
-}
-
-/** The reply of /whatsnew as one HTML string, its parts joined. */
-export function whatsNewReply(argument: string, notes: readonly PatchNote[] = PATCH_NOTES): string {
-  return whatsNewParts(argument, notes).join('\n\n');
 }

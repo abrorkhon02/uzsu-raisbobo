@@ -148,7 +148,7 @@ export const PATCH_NOTES: readonly PatchNote[] = [
     items: [
       '/whatsnew lists every version with its date and title, each folded so it opens with a tap.',
       'Questions about structure and roles start from the Structure page, and a role without a confirmed holder shows as not named.',
-      'Charts and trees fit a phone screen.',
+      'Charts, trees and tables fit a phone screen.',
       'When Rais gets something wrong and is corrected, he gives the fixed answer straight away.',
     ],
   },

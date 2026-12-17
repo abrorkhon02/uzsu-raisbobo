@@ -8,6 +8,28 @@ function index(pages: Parameters<KnowledgeIndex['load']>[0]): KnowledgeIndex {
   return built;
 }
 
+function multiWorkspaceIndex(pages: Parameters<KnowledgeIndex['load']>[0]): KnowledgeIndex {
+  const built = new KnowledgeIndex(['DE', 'UK']);
+  built.load(pages);
+  return built;
+}
+
+const STRUCTURE_BODY = 'Country team meets weekly and runs events for students. '.repeat(110);
+
+function workspaceFixture(): KnowledgeIndex {
+  return multiWorkspaceIndex([
+    knowledgePage({ id: 'uk-structure', workspace: 'UK', title: 'Structure', text: STRUCTURE_BODY }),
+    knowledgePage({ id: 'uk-uzsu', workspace: 'UK', title: 'UzSU UK', text: 'Overview of the country team and its projects.' }),
+    knowledgePage({ id: 'uk-leadership', workspace: 'UK', title: 'Leadership', text: 'The leadership team sets the plan for the country.' }),
+    knowledgePage({ id: 'uk-onboarding', workspace: 'UK', title: 'Onboarding: leadership', text: 'How new officers join and meet the leadership.' }),
+    knowledgePage({ id: 'uk-it', workspace: 'UK', title: 'IT and Digital', text: 'Tools and accounts the team uses.' }),
+    knowledgePage({ id: 'uk-how-we-work', workspace: 'UK', title: 'How we work', text: 'The team meets weekly, shares updates and reviews the structure and leadership of each project.' }),
+    knowledgePage({ id: 'de-structure', workspace: 'DE', title: 'Structure', text: STRUCTURE_BODY }),
+    knowledgePage({ id: 'de-uzsu', workspace: 'DE', title: 'UzSU Germany', text: 'Overview of the German country team and its projects.' }),
+    knowledgePage({ id: 'de-onboarding', workspace: 'DE', title: 'Onboarding: leadership', text: 'How new officers join and meet the leadership in Germany.' }),
+  ]);
+}
+
 describe('tokenize', () => {
   it('keeps Unicode letters and digits and drops single characters', () => {
     expect(tokenize("Dars jadvali o'zgardi, 12-oktabr!")).toEqual(['dars', 'jadvali', 'zgardi', '12', 'oktabr']);
@@ -50,6 +72,29 @@ describe('KnowledgeIndex', () => {
 
     expect(built.search('zebra', 'all')).toEqual([]);
     expect(built.search('a', 'all')).toEqual([]);
+  });
+
+  it('ranks the page whose whole title is in the query first, in the workspace the query names', () => {
+    const built = workspaceFixture();
+
+    expect(built.search('UzSU UK structure', 'all').map((hit) => hit.id)[0]).toBe('uk-structure');
+    expect(built.search('current structure of UzSU UK', 'all').map((hit) => hit.id)[0]).toBe('uk-structure');
+    expect(built.search('UK structure leadership', 'all').map((hit) => hit.id).slice(0, 2)).toContain('uk-structure');
+    expect(built.search('Germany structure', 'all').map((hit) => hit.id)[0]).toBe('de-structure');
+  });
+
+  it('matches every workspace name without showing it in the title or excerpt', () => {
+    const built = multiWorkspaceIndex([
+      knowledgePage({ id: 'de', workspace: 'DE', title: 'Structure', text: 'Team chart.' }),
+      knowledgePage({ id: 'uk', workspace: 'UK', title: 'Structure', text: 'Team chart.' }),
+    ]);
+
+    for (const query of ['de', 'germany', 'deutschland']) {
+      expect(built.search(query, 'all')[0]).toMatchObject({ id: 'de', title: 'Structure', excerpt: 'Team chart.' });
+    }
+    for (const query of ['uk', 'britain', 'england']) {
+      expect(built.search(query, 'all')[0]).toMatchObject({ id: 'uk', title: 'Structure', excerpt: 'Team chart.' });
+    }
   });
 
   it('returns whole pages by id and nothing for an unknown id', () => {

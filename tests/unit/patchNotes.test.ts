@@ -71,10 +71,7 @@ describe('the patch note list', () => {
 
   it('starts at version 0.1 on 2026-12-09 and ends with the newest release', () => {
     expect(PATCH_NOTES[0]).toMatchObject({ version: '0.1', date: '2026-12-09' });
-    const parts = (version: string): number[] => version.split('.').map(Number);
-    const [newMajor, newMinor] = parts(PATCH_NOTES.at(-1)!.version);
-    const [oldMajor, oldMinor] = parts(PATCH_NOTES.at(-2)!.version);
-    expect(newMajor! > oldMajor! || (newMajor === oldMajor && newMinor! > oldMinor!)).toBe(true);
+    expect(after(versionKey(PATCH_NOTES.at(-1)!.version), versionKey(PATCH_NOTES.at(-2)!.version))).toBe(true);
   });
 
   it('has a title and short items without em dashes in every note', () => {
@@ -267,6 +264,36 @@ describe('the messages', () => {
     expect(whatsNewParts('99', [N1, N2, N3])).toEqual(all);
     expect(whatsNewParts('later', [N1, N2, N3])).toEqual(all);
     expect(whatsNewParts('0.2', [N1, N2, N3])).toEqual([whatsNewMessage([N2])]);
+  });
+
+  it('returns no parts when there are no notes', () => {
+    expect(whatsNewParts('', [])).toEqual([]);
+  });
+
+  it('keeps the header attached to an oversized first note and splits them together', () => {
+    const oversized: PatchNote = {
+      id: '2026-12-17-9',
+      version: '0.9',
+      date: '2026-12-17',
+      title: 'Oversized',
+      items: Array.from({ length: 120 }, (_, i) => `Item ${i + 1} ${'x'.repeat(40)}.`),
+    };
+    const parts = whatsNewParts('', [oversized]);
+    expect(parts.length).toBeGreaterThan(1);
+    for (const part of parts) {
+      expect(htmlProblem(part)).toBeNull();
+      expect(visibleLength(part)).toBeLessThanOrEqual(4096);
+      expect(part).not.toBe("<b>What's new in Rais</b>");
+    }
+    expect(parts[0]!.startsWith("<b>What's new in Rais</b>\n\n<b>Rais 0.9</b>")).toBe(true);
+    expect(parts.join('\n')).toContain('Item 120');
+    const tiny = whatsNewParts('', [oversized], 30);
+    expect(tiny[0]).not.toBe("<b>What's new in Rais</b>");
+    expect(tiny[0]!.startsWith("<b>What's new in Rais</b>\n\n")).toBe(true);
+    for (const part of tiny) {
+      expect(htmlProblem(part)).toBeNull();
+      expect(visibleLength(part)).toBeLessThanOrEqual(30);
+    }
   });
 
   it('splits a long /whatsnew only between versions and keeps every quote whole', () => {

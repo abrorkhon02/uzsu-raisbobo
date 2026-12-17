@@ -1,9 +1,9 @@
 /**
  * Converts the small Markdown subset the model is asked to write into
- * Telegram HTML. Everything is escaped first; only `<b>`, `<i>`, `<code>` and
- * `<a href>` (https and http links only) are ever produced, always balanced,
- * so model text can never inject another tag or attribute. Markers without a
- * partner stay literal text.
+ * Telegram HTML. Everything is escaped first; only `<b>`, `<i>`, `<code>`,
+ * `<pre>` and `<a href>` (https and http links only) are ever produced, always
+ * balanced, so model text can never inject another tag or attribute. Markers
+ * without a partner stay literal text.
  */
 
 /** Escapes text for Telegram HTML; quotes only matter inside an attribute. */
@@ -92,6 +92,36 @@ const TABLE_ROW = /^\s*\|(?!\|).*\|\s*$/;
 const TABLE_RULE = /^[\s|:-]+$/;
 const LIST_ITEM = /^\s*(?:-|•)\s+(.*)$/;
 
+// A fenced code block opens on a line holding three backticks, optionally
+// followed by a language word, and closes on the next line holding exactly
+// three backticks. Inside, nothing is converted: spaces, indentation, pipes
+// and markers stay as written, only HTML-escaped.
+const FENCE_OPEN = /^```(?:[ \t]*[A-Za-z0-9_+#.-]+)?$/;
+const FENCE_CLOSE = '```';
+
+function isOpeningFence(line: string): boolean {
+  return FENCE_OPEN.test(line.trimEnd());
+}
+
+function isClosingFence(line: string): boolean {
+  return line.trimEnd() === FENCE_CLOSE;
+}
+
+function preBlock(lines: readonly string[]): string {
+  return `<pre>${lines.map(escapeText).join('\n')}</pre>`;
+}
+
+/** Whether a fenced block opened in `text` is still open at its end. */
+export function hasOpenFence(text: string): boolean {
+  let open = false;
+  for (const line of text.replace(/\r\n?/g, '\n').split('\n')) {
+    if (open) {
+      if (isClosingFence(line)) open = false;
+    } else if (isOpeningFence(line)) open = true;
+  }
+  return open;
+}
+
 // A spoiler is a whole line wrapped in two bars, nothing else on the line:
 // `||(am I?)||`. Its text neither starts nor ends with a bar, nor holds two in
 // a row. Bars anywhere else stay literal text.
@@ -130,10 +160,26 @@ function convertLine(line: string): string | null {
 /** Telegram HTML for a piece of model Markdown. */
 export function toTelegramHtml(markdown: string): string {
   const lines: string[] = [];
+  let fence: string[] | null = null;
   for (const line of markdown.replace(/\r\n?/g, '\n').split('\n')) {
+    if (fence !== null) {
+      if (isClosingFence(line)) {
+        lines.push(preBlock(fence));
+        fence = null;
+      } else {
+        fence.push(line);
+      }
+      continue;
+    }
+    if (isOpeningFence(line)) {
+      fence = [];
+      continue;
+    }
     const converted = convertLine(line.trimEnd());
     if (converted !== null) lines.push(converted);
   }
+  // An unclosed fence closes at the end of the text.
+  if (fence !== null) lines.push(preBlock(fence));
   const html = lines.join('\n').trim();
   // Input with text that renders to nothing visible (a lone table rule) is shown as written, never dropped.
   if (markdown.trim().length > 0 && html.replace(/<[^>]*>/g, '').trim().length === 0) return escapeText(markdown.trim());
@@ -150,20 +196,32 @@ export function expandableQuote(html: string): string {
 
 /** The same text without markers, for a message Telegram refused as HTML. */
 export function toPlainText(markdown: string): string {
-  return markdown
-    .replace(/\r\n?/g, '\n')
-    .split('\n')
-    .filter((line) => line.trim() !== DETAILS_MARKER)
-    .map((line) =>
+  const lines: string[] = [];
+  let fence = false;
+  for (const line of markdown.replace(/\r\n?/g, '\n').split('\n')) {
+    if (fence) {
+      if (isClosingFence(line)) {
+        fence = false;
+        continue;
+      }
+      lines.push(line);
+      continue;
+    }
+    if (isOpeningFence(line)) {
+      fence = true;
+      continue;
+    }
+    if (line.trim() === DETAILS_MARKER) continue;
+    lines.push(
       (spoilerLine(line) ?? line)
         .replace(/^\s{0,3}#{1,6}\s+/, '')
         .replace(/\[([^\][\n]+)\]\((https?:\/\/[^\s()<>]+)\)/g, '$1 ($2)')
         .replace(/\*\*([^\n]+?)\*\*/g, '$1')
         .replace(/`([^`\n]+)`/g, '$1')
         .replace(/(^|[^\p{L}\p{N}])_([^_\n\s](?:[^_\n]*[^_\n\s])?)_(?![\p{L}\p{N}])/gu, '$1$2'),
-    )
-    .join('\n')
-    .trim();
+    );
+  }
+  return lines.join('\n').trim();
 }
 
 /** The line that ends the summary of an answer. */
@@ -172,6 +230,8 @@ export const DETAILS_MARKER = '---details---';
 /** Visible text of a piece of our own HTML, links kept as "title (url)"; for the plain fallback. */
 export function htmlToPlain(html: string): string {
   return html
+    // A pre keeps its line breaks, indentation and spaces; only its tags come off with the rest.
+    .replace(/<pre>(.*?)<\/pre>/gs, (_whole, pre: string) => pre)
     .replace(/<blockquote(?: expandable)?>(.*?)<\/blockquote>/gs, (_whole, quoted: string) => quoted.split('\n').map((line) => `> ${line}`).join('\n'))
     .replace(/<a href="([^"]*)">(.*?)<\/a>/gs, (_whole, url: string, title: string) => `${title} (${url})`)
     .replace(/<[^>]*>/g, '')
