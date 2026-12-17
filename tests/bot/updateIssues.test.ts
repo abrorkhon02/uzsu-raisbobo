@@ -729,7 +729,7 @@ describe('update_issues for an officer', () => {
     expect(JSON.stringify(target.tg.messagesTo(GROUP_ID))).not.toContain('Renew the domain');
   });
 
-  it('serialises two single cards pressed at once for one officer, so only one applies at 19/20', async () => {
+  it('applies the first of two single cards pressed at once for one officer and refuses the second at 19/20', async () => {
     const { h: target, linear } = await officerHarness();
     for (let i = 0; i < 19; i += 1) {
       await target.rawStore.logAction({ at: target.now.value, telegramUserId: OFFICER.id, kind: 'set_state', linearIdentifier: 'OPS-14', outcome: 'done' });
@@ -744,11 +744,16 @@ describe('update_issues for an officer', () => {
 
     await Promise.all([target.press(OFFICER, cards[0]!, '✅ Do it'), target.press(OFFICER, cards[1]!, '✅ Do it')]);
 
-    expect(linear.mutations.filter((mutation) => mutation.method === 'updateIssue')).toHaveLength(1);
+    expect(linear.mutations.filter((mutation) => mutation.method === 'updateIssue')).toEqual([
+      { method: 'updateIssue', args: ['issue-OPS-12', { dueDate: '2026-11-30' }] },
+    ]);
+    expect(target.tg.message(GROUP_ID, cards[0]!.messageId).text).toBe('Due date of OPS-12 moved to 30 Nov.');
+    expect(target.tg.message(GROUP_ID, cards[1]!.messageId).text).toBe(`OPS-13: ${linearStatus.rejected.limit}`);
     const outcomes = (await target.actionLog()).filter((entry) => entry.kind === 'set_due_date');
-    expect(outcomes.map((entry) => entry.outcome).sort()).toEqual(['done', 'failed']);
-    const texts = cards.map((card) => target.tg.message(GROUP_ID, card.messageId).text);
-    expect(texts.some((text) => text.includes(linearStatus.rejected.limit))).toBe(true);
+    expect(outcomes).toEqual([
+      { telegramUserId: OFFICER.id, kind: 'set_due_date', linearIdentifier: 'OPS-12', outcome: 'done' },
+      { telegramUserId: OFFICER.id, kind: 'set_due_date', linearIdentifier: 'OPS-13', outcome: 'failed' },
+    ]);
   });
 
   it('drops a queued card silently as cancelled when its officer leaves the group while it waits', async () => {
@@ -913,6 +918,40 @@ describe('update_issues for an officer', () => {
     await askOfficer(target, { name: 'set_due_date', input: { identifier: 'OPS-12', due_date: '2026-12-01' } });
     expect(target.model.toolResults(5)[0]).toMatchObject({ is_error: true, content: JSON.stringify({ error: OFFICER_DAILY_LIMIT }) });
     expect(target.tg.cardsIn(GROUP_ID)).toHaveLength(2);
+  });
+
+  it('counts an update_issues item whose audit row failed toward the cap, refusing the next card', async () => {
+    const { h: target, linear } = await officerHarness();
+    for (let i = 0; i < 18; i += 1) {
+      await target.rawStore.logAction({ at: target.now.value, telegramUserId: OFFICER.id, kind: 'set_state', linearIdentifier: 'OPS-14', outcome: 'done' });
+    }
+    await askOfficer(target, {
+      name: 'update_issues',
+      input: {
+        items: [
+          { identifier: 'OPS-12', due_date: '2026-11-30' },
+          { identifier: 'OPS-13', due_date: '2026-11-30' },
+        ],
+      },
+    });
+    const card = target.tg.cardsIn(GROUP_ID)[0]!;
+    await target.rawStore.logAction({ at: target.now.value, telegramUserId: OFFICER.id, kind: 'set_state', linearIdentifier: 'OPS-14', outcome: 'done' });
+    target.failStore('logAction', 1);
+
+    await target.press(OFFICER, card, '✅ Do it');
+
+    expect(linear.mutations).toEqual([
+      { method: 'updateIssue', args: ['issue-OPS-12', { dueDate: '2026-11-30' }] },
+      { method: 'addComment', args: ['issue-OPS-12', 'Log: Olim asked to update deadline from 2026-11-20 to 2026-11-30. Done.'] },
+    ]);
+    expect(target.tg.message(GROUP_ID, card.messageId).text).toBe(
+      `Due date of OPS-12 moved to 30 Nov.\n${updateIssuesStatus.notChanged} OPS-13`,
+    );
+    expect(await target.store.getPending(cardId(card))).toMatchObject({ state: 'interrupted', payload: {} });
+
+    await askOfficer(target, { name: 'set_due_date', input: { identifier: 'OPS-14', due_date: '2026-11-30' } });
+    expect(target.model.toolResults(3)[0]).toMatchObject({ is_error: true, content: JSON.stringify({ error: OFFICER_DAILY_LIMIT }) });
+    expect(target.tg.cardsIn(GROUP_ID)).toHaveLength(1);
   });
 
   it('gives a guard-refused round no round cost and withholds the restatement after update_issues', async () => {

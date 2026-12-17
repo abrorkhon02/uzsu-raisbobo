@@ -177,7 +177,7 @@ export async function checkOfficer(deps: OfficerCheckDeps, row: PendingAction, p
     if (officers === undefined || !OFFICER_CHANGE_KINDS.includes(payload.kind)) throw new LinearRejection('team');
     const scope = await officers.forTelegram(row.telegramUserId, { fresh: true });
     if (scope === null) throw new LinearRejection('unlinked');
-    if ((await officerChangesToday(store, clock, row.telegramUserId, row.id)) >= OFFICER_DAILY_CHANGES) throw new LinearRejection('limit');
+    if ((await officerChangesToday(store, clock, row.telegramUserId, { excludeId: row.id, countRunning: false })) >= OFFICER_DAILY_CHANGES) throw new LinearRejection('limit');
     let teamId: string;
     let assigneeId: string | null | undefined;
     if (payload.kind === 'create_issue') {

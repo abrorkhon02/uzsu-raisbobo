@@ -34,17 +34,31 @@ export function unloggedOfficerSuccesses(store: Store, clock: Clock, telegramUse
   return unloggedSuccesses.get(store)?.get(unloggedKey(clock, telegramUserId)) ?? 0;
 }
 
+/** Options for counting an officer's Linear changes today against the daily cap. */
+export interface OfficerChangesOptions {
+  /** The pending action being checked, its own running row left out. */
+  excludeId?: string;
+  /** Whether other running rows count. Defaults to true; the check inside the officer lock sets false. */
+  countRunning?: boolean;
+}
+
 /**
  * The officer's Linear changes counted against the daily cap: done today
- * (Berlin day), including unlogged in-process successes, plus still running,
- * except the action `excludeId`.
+ * (Berlin day), including unlogged in-process successes, plus still running
+ * rows unless `countRunning` is false, except the action `excludeId`.
  */
-export async function officerChangesToday(store: Store, clock: Clock, telegramUserId: number, excludeId?: string): Promise<number> {
+export async function officerChangesToday(
+  store: Store,
+  clock: Clock,
+  telegramUserId: number,
+  options: OfficerChangesOptions = {},
+): Promise<number> {
   const logged = await store.countChanges({
     telegramUserId,
     since: berlinDayStart(berlinDate(clock())),
     kinds: OFFICER_CHANGE_KINDS,
-    ...(excludeId === undefined ? {} : { excludeId }),
+    ...(options.excludeId === undefined ? {} : { excludeId: options.excludeId }),
+    ...(options.countRunning === undefined ? {} : { countRunning: options.countRunning }),
   });
   return logged + unloggedOfficerSuccesses(store, clock, telegramUserId);
 }
