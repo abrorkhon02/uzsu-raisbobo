@@ -1,5 +1,6 @@
 // Data model of RaisBobo. Chat messages are stored word for word in ChatMessage
-// for 180 days; no other table holds message content.
+// for 180 days; no other table holds message content, except the text a person asked
+// Rais to remind them of, kept in ChatReminder until the reminder is finished plus 180 days.
 //
 // Polls Rais created and the votes cast on them live in Poll and PollAnswer and are
 // deleted after the same 180 days as the messages.

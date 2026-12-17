@@ -73,7 +73,7 @@ describe('the RaisBobo guide', () => {
     expect(offeredToolNames('member', FULL)).not.toContain('save_to_knowledge');
     const text = guideText('member', FULL);
     expect(abilityLines(text)).toEqual(MEMBER_ABILITIES);
-    expect(text).toContain('- Limits: no access to Linear, mail or the brief, the only change I can make is to forget a message of yours, and I answer only in the chat I was asked in.');
+    expect(text).toContain('- Limits: no access to Linear, mail or the brief, the only changes I can make are to forget a message of yours and set your own private reminders, and I answer only in the chat I was asked in.');
     expect(text).not.toContain('I change nothing');
     expect(text).toContain('- The chats I am in are kept for 180 days, then deleted.');
     expect(text).not.toContain('Do it');

@@ -125,10 +125,14 @@ export function addDays(date: IsoDate, days: number): IsoDate {
 /**
  * The instant `days` Berlin calendar days after `instant`, at the same Berlin wall-clock time. A wall time the
  * clocks skip (spring forward) lands an hour later; one they repeat (fall back) takes its first occurrence.
+ * Chaining from the result keeps the shifted time (a 02:30 repeat that crossed the gap stays 03:30 afterwards);
+ * callers that need the original wall time count from the first due time instead.
  */
 export function addBerlinDays(instant: Date, days: number): Date {
   const p = berlinParts(instant);
   const wall = Date.UTC(p.year, p.month - 1, p.day + days, p.hour, p.minute, p.second) + (instant.getTime() % 1000);
-  const guess = wall - berlinOffsetMs(new Date(wall - 2 * 3600 * 1000));
-  return new Date(wall - berlinOffsetMs(new Date(guess)));
+  const early = berlinOffsetMs(new Date(wall - 2 * 3600 * 1000));
+  const late = berlinOffsetMs(new Date(wall - early));
+  // early < late: the wall time falls in the skipped hour, so the earlier offset places it an hour later.
+  return new Date(wall - (early < late ? early : late));
 }

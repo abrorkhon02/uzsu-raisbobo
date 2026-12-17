@@ -389,7 +389,7 @@ function cardParts(payload: ActionPayload, today?: string): CardParts {
     case 'chat_reminder': {
       const due = new Date(payload.dueAt);
       const when = Number.isNaN(due.getTime()) ? 'unknown time' : `${berlinDateTime(due)} Berlin time`;
-      const title = payload.chatTitle === null || payload.chatTitle === undefined ? 'this chat' : shown(payload.chatTitle);
+      const title = (payload.chatTitle === null || payload.chatTitle === undefined ? '' : shown(payload.chatTitle)) || 'this chat';
       return {
         header: 'Set a reminder',
         issue: escapeHtml(singleLine(payload.text)),

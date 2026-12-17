@@ -2,7 +2,7 @@ import { GrammyError, type Api } from 'grammy';
 import { addBerlinDays, type Clock } from './clock';
 import { sendHtmlText } from './htmlSend';
 import { logError, type Logger } from './logger';
-import type { ChatReminder, ReminderRepeat, Store } from './store/types';
+import { REMINDER_CLAIM_LEASE_MS, type ChatReminder, type ReminderRepeat, type Store } from './store/types';
 import { escapeHtml } from './text';
 
 export const CHAT_REMINDER_TICK_MS = 60 * 1000;
@@ -32,7 +32,7 @@ export function nextReminderDue(dueAt: Date, repeat: ReminderRepeat, now: Date):
 
 /** Telegram says the chat is gone or the bot may no longer write there: sending will never work. */
 function chatUnreachable(error: unknown): boolean {
-  return error instanceof GrammyError && (error.error_code === 403 || (error.error_code === 400 && /chat not found/i.test(error.description)));
+  return error instanceof GrammyError && (error.error_code === 403 || (error.error_code === 400 && /chat not found|message thread not found|group chat was upgraded/i.test(error.description)));
 }
 
 export interface ChatReminderDeps {
@@ -51,35 +51,45 @@ export interface ChatReminderTickResult {
 
 /**
  * One tick: claims the due reminders and posts each as `⏰ text` in its chat and topic. Logs carry ids and the
- * outcome, never the text.
+ * outcome, never the text. Every claim completion is fenced with the claim time this tick holds.
  */
 export async function runChatReminderTick(deps: ChatReminderDeps): Promise<ChatReminderTickResult> {
   const { store, logger, clock } = deps;
   const result: ChatReminderTickResult = { sent: 0, missed: 0, canceled: 0, retried: 0 };
-  const now = clock();
-  const claimed = await store.claimDueChatReminders(now, BATCH);
+  const claimed = await store.claimDueChatReminders(clock(), BATCH);
   for (const reminder of claimed) {
     try {
-      await deliver(deps, reminder, now, result);
+      await deliver(deps, reminder, result);
     } catch (error) {
       logError(logger, error, 'chat_reminder_failed');
-      await store.releaseChatReminder(reminder.id).catch((releaseError: unknown) => logError(logger, releaseError, 'chat_reminder_release_failed'));
+      if (reminder.claimedAt) {
+        await store
+          .releaseChatReminder(reminder.id, reminder.claimedAt)
+          .catch((releaseError: unknown) => logError(logger, releaseError, 'chat_reminder_release_failed'));
+      }
     }
   }
   return result;
 }
 
-async function deliver(deps: ChatReminderDeps, reminder: ChatReminder, now: Date, result: ChatReminderTickResult): Promise<void> {
-  const { store, api, logger } = deps;
+async function deliver(deps: ChatReminderDeps, reminder: ChatReminder, result: ChatReminderTickResult): Promise<void> {
+  const { store, api, logger, clock } = deps;
   const log = (outcome: string): void => logger.info({ event: 'chat_reminder', id: reminder.id, outcome, attempts: reminder.attempts }, 'chat reminder');
+  const claimedAt = reminder.claimedAt;
+  if (claimedAt === null) return;
+  let now = clock();
+  if (now.getTime() - claimedAt.getTime() >= REMINDER_CLAIM_LEASE_MS) {
+    log('lease_expired');
+    return;
+  }
   if (now.getTime() - reminder.dueAt.getTime() > REMINDER_OVERDUE_MS) {
     const next = nextReminderDue(reminder.dueAt, reminder.repeat, now);
     if (next === null) {
-      await store.markChatReminderMissed(reminder.id);
+      await store.markChatReminderMissed(reminder.id, claimedAt);
       result.missed += 1;
       log('missed_overdue');
     } else {
-      await store.rescheduleChatReminder(reminder.id, next);
+      await store.rescheduleChatReminder(reminder.id, claimedAt, next);
       result.missed += 1;
       log('skipped_overdue');
     }
@@ -88,6 +98,7 @@ async function deliver(deps: ChatReminderDeps, reminder: ChatReminder, now: Date
   try {
     await sendHtmlText(api, logger, reminder.chatId, reminder.threadId ?? undefined, `⏰ ${escapeHtml(reminder.text)}`);
   } catch (error) {
+    now = clock();
     if (chatUnreachable(error)) {
       await store.cancelChatReminder(reminder.id, null);
       result.canceled += 1;
@@ -95,17 +106,30 @@ async function deliver(deps: ChatReminderDeps, reminder: ChatReminder, now: Date
       return;
     }
     if (reminder.attempts >= REMINDER_MAX_ATTEMPTS) {
-      await store.markChatReminderMissed(reminder.id);
+      const next = nextReminderDue(reminder.dueAt, reminder.repeat, now);
+      if (next === null) {
+        await store.markChatReminderMissed(reminder.id, claimedAt);
+        log('missed_send_failed');
+      } else {
+        await store.rescheduleChatReminder(reminder.id, claimedAt, next);
+        log('skipped_send_failed');
+      }
       result.missed += 1;
-      log('missed_send_failed');
       return;
     }
-    await store.releaseChatReminder(reminder.id);
+    await store.releaseChatReminder(reminder.id, claimedAt);
     result.retried += 1;
     log('retry');
     return;
   }
-  await store.markChatReminderSent(reminder.id, now, nextReminderDue(reminder.dueAt, reminder.repeat, now));
+  // The message is out: from here the claim is never released, so a failed bookkeeping write cannot cause a resend
+  // before the lease runs out.
   result.sent += 1;
-  log('sent');
+  now = clock();
+  try {
+    await store.markChatReminderSent(reminder.id, claimedAt, now, nextReminderDue(reminder.dueAt, reminder.repeat, now));
+    log('sent');
+  } catch (error) {
+    logError(logger, error, 'chat_reminder_mark_sent_failed');
+  }
 }

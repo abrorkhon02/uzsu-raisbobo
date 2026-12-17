@@ -202,6 +202,56 @@ describe('chat reminder delivery', () => {
     expect(api.calls).toBe(3);
   });
 
+  it('cancels a reminder whose forum topic was deleted (400 message thread not found)', async () => {
+    await store.createChatReminder(reminder({ repeat: 'daily' }));
+    api.failures = [grammy(400, 'Bad Request: message thread not found')];
+    const result = await tick();
+    expect(result.canceled).toBe(1);
+    expect(await active()).toEqual([]);
+  });
+
+  it('moves a repeating reminder to its next occurrence after three failed tries instead of ending it', async () => {
+    await store.createChatReminder(reminder({ repeat: 'daily' }));
+    api.failures = [new Error('down'), new Error('down'), new Error('down')];
+    for (let i = 0; i < 3; i += 1) {
+      await tick();
+      now = new Date(now.getTime() + 60_000);
+    }
+    const [next] = await active();
+    expect(next?.dueAt.toISOString()).toBe(new Date(T0.getTime() + DAY).toISOString());
+    expect(next?.attempts).toBe(0);
+    expect(next?.claimedAt).toBeNull();
+    now = new Date(T0.getTime() + DAY);
+    await tick();
+    expect(api.sent).toHaveLength(1);
+  });
+
+  it('does not resend within the lease when the send went out but recording it failed', async () => {
+    await store.createChatReminder(reminder());
+    const original = store.markChatReminderSent.bind(store);
+    store.markChatReminderSent = () => Promise.reject(new Error('db down'));
+    await tick();
+    expect(api.sent).toHaveLength(1);
+    now = new Date(now.getTime() + 60_000);
+    await tick();
+    now = new Date(now.getTime() + 60_000);
+    await tick();
+    expect(api.sent).toHaveLength(1);
+    expect(logs.join('')).toContain('chat_reminder_mark_sent_failed');
+    store.markChatReminderSent = original;
+  });
+
+  it('sends nothing when the claim lease ran out before the send', async () => {
+    await store.createChatReminder(reminder());
+    let reads = 0;
+    const clock = (): Date => {
+      reads += 1;
+      return reads === 1 ? T0 : new Date(T0.getTime() + REMINDER_CLAIM_LEASE_MS);
+    };
+    await runChatReminderTick({ store, api: api as never, logger: createLogger('silent', new Writable({ write: (_c, _e, cb) => cb() })), clock });
+    expect(api.calls).toBe(0);
+  });
+
   it('sends once when two ticks run at the same time', async () => {
     await store.createChatReminder(reminder());
     await Promise.all([tick(), tick()]);
@@ -243,8 +293,9 @@ describe('chat reminder store', () => {
     const oldSent = await store.createChatReminder(reminder({ createdAt: old }));
     const oldActive = await store.createChatReminder(reminder({ createdAt: old, repeat: 'daily', dueAt: new Date(T0.getTime() + DAY) }));
     const recentSent = await store.createChatReminder(reminder());
-    await store.markChatReminderSent(oldSent.id, T0, null);
-    await store.markChatReminderSent(recentSent.id, T0, null);
+    for (const claim of await store.claimDueChatReminders(T0, 5)) {
+      if (claim.id === oldSent.id || claim.id === recentSent.id) await store.markChatReminderSent(claim.id, T0, T0, null);
+    }
 
     expect(await store.purgeChatReminders(new Date(T0.getTime() - 180 * DAY))).toBe(1);
     expect((await active()).map((r) => r.id)).toEqual([oldActive.id]);
@@ -252,7 +303,40 @@ describe('chat reminder store', () => {
   });
 });
 
+describe('claim fencing', () => {
+  it('lets a completion with a stale claim time change nothing', async () => {
+    const created = await store.createChatReminder(reminder({ repeat: 'daily' }));
+    const [first] = await store.claimDueChatReminders(T0, 5);
+    const later = new Date(T0.getTime() + REMINDER_CLAIM_LEASE_MS + 1);
+    const [second] = await store.claimDueChatReminders(later, 5);
+    expect(first?.id).toBe(created.id);
+    expect(second?.claimedAt?.getTime()).toBe(later.getTime());
+
+    await store.releaseChatReminder(created.id, T0);
+    await store.markChatReminderSent(created.id, T0, later, null);
+    await store.rescheduleChatReminder(created.id, T0, new Date(later.getTime() + DAY));
+    await store.markChatReminderMissed(created.id, T0);
+
+    const [row] = await active();
+    expect(row?.claimedAt?.getTime()).toBe(later.getTime());
+    expect(row?.dueAt.getTime()).toBe(T0.getTime());
+    expect(row?.status).toBe('active');
+  });
+});
+
 describe('Berlin day arithmetic', () => {
+  it('moves a wall time the spring change skips an hour later', () => {
+    // 2027-03-27 02:30 Berlin (01:30Z) plus one day: 02:30 does not exist on the 28th, 03:30 CEST does.
+    expect(addBerlinDays(new Date('2027-03-27T01:30:00.000Z'), 1).toISOString()).toBe('2027-03-28T01:30:00.000Z');
+    expect(addBerlinDays(new Date('2027-03-27T01:00:00.000Z'), 1).toISOString()).toBe('2027-03-28T01:00:00.000Z');
+    expect(addBerlinDays(new Date('2027-03-27T02:30:00.000Z'), 1).toISOString()).toBe('2027-03-28T01:30:00.000Z');
+  });
+
+  it('takes the first occurrence of a wall time the autumn change repeats', () => {
+    // 2026-10-24 02:30 Berlin (00:30Z) plus one day: 02:30 occurs twice on the 25th, the CEST one is first.
+    expect(addBerlinDays(new Date('2026-10-24T00:30:00.000Z'), 1).toISOString()).toBe('2026-10-25T00:30:00.000Z');
+  });
+
   it('adds calendar days at the same wall time across both changes', () => {
     expect(addBerlinDays(new Date('2027-03-27T07:00:00.000Z'), 1).toISOString()).toBe('2027-03-28T06:00:00.000Z');
     expect(addBerlinDays(new Date('2026-10-24T06:00:00.000Z'), 1).toISOString()).toBe('2026-10-25T07:00:00.000Z');

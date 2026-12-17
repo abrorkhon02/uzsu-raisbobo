@@ -883,15 +883,20 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     return Promise.resolve(structuredClone(due));
   }
 
-  releaseChatReminder(id: string): Promise<void> {
+  private heldClaim(id: string, claimedAt: Date): ChatReminder | null {
     const r = this.chatReminders.get(id);
-    if (r && r.status === 'active') r.claimedAt = null;
+    return r && r.status === 'active' && r.claimedAt !== null && r.claimedAt.getTime() === claimedAt.getTime() ? r : null;
+  }
+
+  releaseChatReminder(id: string, claimedAt: Date): Promise<void> {
+    const r = this.heldClaim(id, claimedAt);
+    if (r) r.claimedAt = null;
     return Promise.resolve();
   }
 
-  markChatReminderSent(id: string, now: Date, nextDueAt: Date | null): Promise<void> {
-    const r = this.chatReminders.get(id);
-    if (r && r.status === 'active') {
+  markChatReminderSent(id: string, claimedAt: Date, now: Date, nextDueAt: Date | null): Promise<void> {
+    const r = this.heldClaim(id, claimedAt);
+    if (r) {
       r.sentAt = now;
       r.claimedAt = null;
       if (nextDueAt === null) r.status = 'sent';
@@ -903,9 +908,9 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     return Promise.resolve();
   }
 
-  rescheduleChatReminder(id: string, nextDueAt: Date): Promise<void> {
-    const r = this.chatReminders.get(id);
-    if (r && r.status === 'active') {
+  rescheduleChatReminder(id: string, claimedAt: Date, nextDueAt: Date): Promise<void> {
+    const r = this.heldClaim(id, claimedAt);
+    if (r) {
       r.dueAt = nextDueAt;
       r.attempts = 0;
       r.claimedAt = null;
@@ -913,9 +918,9 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     return Promise.resolve();
   }
 
-  markChatReminderMissed(id: string): Promise<void> {
-    const r = this.chatReminders.get(id);
-    if (r && r.status === 'active') {
+  markChatReminderMissed(id: string, claimedAt: Date): Promise<void> {
+    const r = this.heldClaim(id, claimedAt);
+    if (r) {
       r.status = 'missed';
       r.claimedAt = null;
     }

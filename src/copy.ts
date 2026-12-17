@@ -171,6 +171,7 @@ export const reminderStatus = {
   rejected: {
     past: '⚠️ Not set: that time has already passed. Ask again with a later time.',
     full: '⚠️ Not set: this chat already has too many active reminders. Cancel one first.',
+    excluded: '⚠️ Not set: this chat is excluded from memory, and a reminder keeps its text.',
   },
 } as const;
 

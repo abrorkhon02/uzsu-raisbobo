@@ -374,7 +374,8 @@ export class ActionService {
     const { store, clock } = this.options;
     const now = clock();
     const dueAt = new Date(payload.dueAt);
-    if (dueAt.getTime() <= now.getTime()) throw new ReminderRejection('past');
+    if (Number.isNaN(dueAt.getTime()) || dueAt.getTime() <= now.getTime()) throw new ReminderRejection('past');
+    if (this.options.memory?.excluded(row.chatId)) throw new ReminderRejection('excluded');
     if ((await store.countActiveChatReminders({ chatId: row.chatId })) >= MAX_CHAT_REMINDERS) throw new ReminderRejection('full');
     await store.createChatReminder({
       chatId: row.chatId,

@@ -190,10 +190,11 @@ export class Assistant {
     const mailboxes = this.options.mail ? await this.options.mail.mailboxesFor(userId, question.context.chat) : [];
     const base = this.options.toolDefinitions ?? TOOLS;
     const tools = mailboxes.length === 0 ? base : [...base, ...mailTools(mailboxes.map((mailbox) => mailbox.label))];
+    const now = this.options.clock();
     return this.converse({
       text: question.text,
       ...(question.replyContext === undefined ? {} : { replyContext: question.replyContext }),
-      preamble: preamble(berlinDate(this.options.clock()), berlinClockLabel(this.options.clock()), asker.name, this.options.random),
+      preamble: preamble(berlinDate(now), berlinClockLabel(now), asker.name, this.options.random),
       messageLabel: currentMessageLabel(asker.name),
       userId,
       pool: 'exec',
@@ -232,10 +233,11 @@ export class Assistant {
       logger.info({ event: 'member_capped' }, 'member daily cap reached');
       return { kind: 'fixed', text: memberCappedLine(members.dailyRequests, this.options.pick) };
     }
+    const now = this.options.clock();
     return this.converse({
       text: question.text,
       ...(question.replyContext === undefined ? {} : { replyContext: question.replyContext }),
-      preamble: memberPreamble(today, berlinClockLabel(this.options.clock()), this.options.random),
+      preamble: memberPreamble(berlinDate(now), berlinClockLabel(now), this.options.random),
       messageLabel: memberMessageLabel(),
       userId,
       pool: 'member',

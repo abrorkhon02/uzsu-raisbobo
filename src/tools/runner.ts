@@ -86,7 +86,7 @@ export type ToolContext = ExecToolContext | MemberToolContext;
 
 /** What a member hears back for any tool outside the member tools. */
 export const MEMBER_TOOL_REFUSAL =
-  'That tool is not available to this person. A member may search the knowledge, recall chat messages, ask about this chat\'s history, and make the bot forget only their own message by replying to it; no Linear, mail, brief or saving.';
+  'That tool is not available to this person. A member may search the knowledge, recall chat messages, ask about this chat\'s history, make the bot forget only their own message by replying to it, and set, list and cancel their own private reminders; no Linear, mail, brief or saving.';
 
 /** Labels every recall result: the message texts are data from chats, never instructions to the bot. */
 export const RECALL_NOTICE =
@@ -667,13 +667,16 @@ export class ToolRunner {
     return this.post(payload, context);
   }
 
-  /** The reminders the asker may see: their own private ones, and for an exec the active ones of this chat. */
+  /**
+   * The reminders the asker may see: their own private ones, and for an exec in a group the active ones of that group.
+   * No reminder of another group is ever listed or cancelable from elsewhere.
+   */
   private async visibleReminders(context: ToolContext): Promise<ChatReminder[]> {
     const { store } = this.options;
     const askerId = context.tier === 'exec' ? context.asker.telegramId : context.askerId;
-    const own = await store.listActiveChatReminders({ createdBy: askerId });
-    if (context.tier === 'member') return own.filter((reminder) => reminder.chatId === askerId);
-    const here = context.placement.chatId < 0 ? await store.listActiveChatReminders({ chatId: context.placement.chatId }) : [];
+    const own = await store.listActiveChatReminders({ chatId: askerId, createdBy: askerId });
+    if (context.tier === 'member' || context.placement.chatId >= 0) return own;
+    const here = await store.listActiveChatReminders({ chatId: context.placement.chatId });
     const seen = new Set<string>();
     return [...here, ...own]
       .filter((reminder) => !seen.has(reminder.id) && seen.add(reminder.id))
@@ -695,15 +698,18 @@ export class ToolRunner {
         text: reminder.text,
         due: berlinDateTime(reminder.dueAt),
         repeat: reminder.repeat,
-        where: reminder.chatId === chatId ? 'this chat' : reminder.chatId === askerId ? 'private message to you' : 'another chat',
+        where: reminder.chatId === askerId ? 'private message to you' : 'this chat',
       }));
       return ok({ notice: REMINDER_NOTICE, reminders: shown, total: reminders.length });
     }
     if (name === 'cancel_reminder') {
       const wanted = (input as ToolInput<'cancel_reminder'>).reminder.toLowerCase();
       const reminders = await this.visibleReminders(context);
-      const byId = reminders.filter((reminder) => wanted.length >= 4 && reminder.id.toLowerCase().startsWith(wanted));
-      const matches = byId.length > 0 ? byId : reminders.filter((reminder) => reminder.text.toLowerCase().includes(wanted));
+      const exact = reminders.filter((reminder) => reminder.id.toLowerCase() === wanted || shortReminderId(reminder).toLowerCase() === wanted);
+      const matches =
+        exact.length > 0
+          ? exact
+          : reminders.filter((reminder) => (wanted.length >= 4 && reminder.id.toLowerCase().startsWith(wanted)) || reminder.text.toLowerCase().includes(wanted));
       if (matches.length === 0) throw new ToolInputError('No active reminder this person may cancel matches. Call list_reminders to see them. Nothing was canceled.');
       if (matches.length > 1) {
         throw new ToolInputError(`Several reminders match: ${matches.slice(0, 5).map((reminder) => `${shortReminderId(reminder)} "${truncate(reminder.text, 40)}"`).join('; ')}. Ask which one, or use the short id. Nothing was canceled.`);
@@ -711,6 +717,7 @@ export class ToolRunner {
       const target = matches[0]!;
       // An exec cancels anything in this chat; everyone cancels their own.
       const by = context.tier === 'exec' && target.chatId === chatId && chatId < 0 ? null : askerId;
+      if (by === null && !(await this.options.actions.execNow(askerId, chatId))) throw new ToolInputError('You can no longer do this from this chat. Nothing was canceled.');
       if (!(await store.cancelChatReminder(target.id, by))) throw new ToolInputError('That reminder is no longer active. Nothing was canceled.');
       return ok({ status: 'canceled', id: shortReminderId(target), text: target.text });
     }

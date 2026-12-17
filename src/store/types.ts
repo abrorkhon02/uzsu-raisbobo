@@ -646,13 +646,17 @@ export interface Store extends ReminderStore {
    * A row is claimed once: a claim younger than REMINDER_CLAIM_LEASE_MS keeps every other tick away.
    */
   claimDueChatReminders(now: Date, limit: number): Promise<ChatReminder[]>;
-  /** Gives a claimed reminder back for the next tick; its attempt count stays. */
-  releaseChatReminder(id: string): Promise<void>;
+  /**
+   * The four claim completions below act only while the row is still active and still holds the claim taken at
+   * `claimedAt`, so a tick that lost its lease never touches a newer claim or a rescheduled row.
+   * Gives a claimed reminder back for the next tick; its attempt count stays.
+   */
+  releaseChatReminder(id: string, claimedAt: Date): Promise<void>;
   /** Records a send: a repeat stays active at `nextDueAt` with its attempts reset, a null `nextDueAt` ends it as sent. */
-  markChatReminderSent(id: string, now: Date, nextDueAt: Date | null): Promise<void>;
+  markChatReminderSent(id: string, claimedAt: Date, now: Date, nextDueAt: Date | null): Promise<void>;
   /** Moves an active repeat to its next due time without a send. */
-  rescheduleChatReminder(id: string, nextDueAt: Date): Promise<void>;
-  markChatReminderMissed(id: string): Promise<void>;
+  rescheduleChatReminder(id: string, claimedAt: Date, nextDueAt: Date): Promise<void>;
+  markChatReminderMissed(id: string, claimedAt: Date): Promise<void>;
   countActiveChatReminders(scope: { chatId: number } | { createdBy: number }): Promise<number>;
   /** Deletes finished (sent, canceled, missed) reminders created before the date; returns the count. */
   purgeChatReminders(before: Date): Promise<number>;

@@ -246,6 +246,24 @@ describe('list_reminders', () => {
     expect(content.total).toBe(2);
   });
 
+  it('never lists another group reminder, even one the exec created, and shows them in no other chat', async () => {
+    const h = await harness();
+    await seed(h, { chatId: OTHER_CHAT, createdBy: TG.amina.id, text: 'Amina in the other group' });
+    const inGroup = parsed(await ask(h, 'list_reminders', {})) as { reminders: unknown[]; total: number };
+    const inPrivate = parsed(await ask(h, 'list_reminders', {}, () => privateText(TG.amina, 'please'))) as { reminders: unknown[]; total: number };
+
+    expect(inGroup).toMatchObject({ reminders: [], total: 0 });
+    expect(inPrivate).toMatchObject({ reminders: [], total: 0 });
+  });
+
+  it('never lists a reminder a member created in a chat', async () => {
+    const h = await harness();
+    await seed(h, { chatId: OTHER_CHAT, createdBy: TG.member.id, createdByTier: 'member', text: 'Member in a group' });
+    const content = parsed(await asMember(h, 'list_reminders', {})) as { total: number };
+
+    expect(content.total).toBe(0);
+  });
+
   it('shows a member only their own private reminders', async () => {
     const h = await harness();
     await seed(h, { chatId: TG.member.id, createdBy: TG.member.id, createdByTier: 'member', text: 'Member own' });
@@ -287,6 +305,49 @@ describe('cancel_reminder', () => {
     expect(secret.is_error).toBe(true);
     expect(elsewhere.is_error).toBe(true);
     expect(await h.rawStore.listActiveChatReminders({})).toHaveLength(2);
+  });
+
+  it('does not let an exec cancel their own reminder of another group, from this group or from private', async () => {
+    const h = await harness();
+    const saved = await seed(h, { chatId: OTHER_CHAT, createdBy: TG.amina.id, text: 'Amina elsewhere' });
+    const byWords = await ask(h, 'cancel_reminder', { reminder: 'elsewhere' });
+    const byId = await ask(h, 'cancel_reminder', { reminder: saved.id.slice(0, 8) });
+    const fromPrivate = await ask(h, 'cancel_reminder', { reminder: saved.id.slice(0, 8) }, () => privateText(TG.amina, 'please'));
+
+    for (const result of [byWords, byId, fromPrivate]) expect(result.is_error).toBe(true);
+    expect(await h.rawStore.listActiveChatReminders({})).toHaveLength(1);
+  });
+
+  it('does not let a member cancel their own reminder of a chat, by words or short id', async () => {
+    const h = await harness();
+    const saved = await seed(h, { chatId: OTHER_CHAT, createdBy: TG.member.id, createdByTier: 'member', text: 'Member elsewhere' });
+    const byWords = await asMember(h, 'cancel_reminder', { reminder: 'elsewhere' });
+    const byId = await asMember(h, 'cancel_reminder', { reminder: saved.id.slice(0, 8) });
+
+    expect(byWords.is_error).toBe(true);
+    expect(byId.is_error).toBe(true);
+    expect(await h.rawStore.listActiveChatReminders({})).toHaveLength(1);
+  });
+
+  it('takes an exact short id over reminders whose text contains it', async () => {
+    const h = await harness();
+    const target = await seed(h, { text: 'Poster' });
+    await seed(h, { text: `Ref ${target.id.slice(0, 8)} notes` });
+    const result = parsed(await ask(h, 'cancel_reminder', { reminder: target.id.slice(0, 8) }));
+
+    expect(result).toMatchObject({ status: 'canceled', text: 'Poster' });
+    expect(await activeIn(h, GROUP_ID)).toHaveLength(1);
+  });
+
+  it('asks which one when an id prefix and a text match are different reminders', async () => {
+    const h = await harness();
+    const byPrefix = await seed(h, { text: 'Poster' });
+    await seed(h, { text: `Ref ${byPrefix.id.slice(0, 5)} notes` });
+    const result = await ask(h, 'cancel_reminder', { reminder: byPrefix.id.slice(0, 5) });
+
+    expect(result.is_error).toBe(true);
+    expect(parsed(result).error).toContain('Several reminders match');
+    expect(await activeIn(h, GROUP_ID)).toHaveLength(2);
   });
 
   it('does not let a member cancel the reminder of another person or of a chat', async () => {

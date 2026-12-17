@@ -1007,28 +1007,33 @@ export class PrismaStore extends PrismaReminderStore implements Store {
     return rows.map(toReminder).sort((a, b) => a.dueAt.getTime() - b.dueAt.getTime() || a.id.localeCompare(b.id));
   }
 
-  async releaseChatReminder(id: string): Promise<void> {
-    await this.prisma.$executeRaw`UPDATE "chat_reminders" SET "claimed_at" = NULL WHERE "id" = ${id}::uuid AND "status" = 'active'`;
+  async releaseChatReminder(id: string, claimedAt: Date): Promise<void> {
+    await this.prisma.$executeRaw`
+      UPDATE "chat_reminders" SET "claimed_at" = NULL WHERE "id" = ${id}::uuid AND "status" = 'active' AND "claimed_at" = ${claimedAt}`;
   }
 
-  async markChatReminderSent(id: string, now: Date, nextDueAt: Date | null): Promise<void> {
+  async markChatReminderSent(id: string, claimedAt: Date, now: Date, nextDueAt: Date | null): Promise<void> {
     if (nextDueAt === null) {
       await this.prisma.$executeRaw`
-        UPDATE "chat_reminders" SET "status" = 'sent', "sent_at" = ${now}, "claimed_at" = NULL WHERE "id" = ${id}::uuid AND "status" = 'active'`;
+        UPDATE "chat_reminders" SET "status" = 'sent', "sent_at" = ${now}, "claimed_at" = NULL
+        WHERE "id" = ${id}::uuid AND "status" = 'active' AND "claimed_at" = ${claimedAt}`;
       return;
     }
     await this.prisma.$executeRaw`
       UPDATE "chat_reminders" SET "sent_at" = ${now}, "due_at" = ${nextDueAt}, "attempts" = 0, "claimed_at" = NULL
-      WHERE "id" = ${id}::uuid AND "status" = 'active'`;
+      WHERE "id" = ${id}::uuid AND "status" = 'active' AND "claimed_at" = ${claimedAt}`;
   }
 
-  async rescheduleChatReminder(id: string, nextDueAt: Date): Promise<void> {
+  async rescheduleChatReminder(id: string, claimedAt: Date, nextDueAt: Date): Promise<void> {
     await this.prisma.$executeRaw`
-      UPDATE "chat_reminders" SET "due_at" = ${nextDueAt}, "attempts" = 0, "claimed_at" = NULL WHERE "id" = ${id}::uuid AND "status" = 'active'`;
+      UPDATE "chat_reminders" SET "due_at" = ${nextDueAt}, "attempts" = 0, "claimed_at" = NULL
+      WHERE "id" = ${id}::uuid AND "status" = 'active' AND "claimed_at" = ${claimedAt}`;
   }
 
-  async markChatReminderMissed(id: string): Promise<void> {
-    await this.prisma.$executeRaw`UPDATE "chat_reminders" SET "status" = 'missed', "claimed_at" = NULL WHERE "id" = ${id}::uuid AND "status" = 'active'`;
+  async markChatReminderMissed(id: string, claimedAt: Date): Promise<void> {
+    await this.prisma.$executeRaw`
+      UPDATE "chat_reminders" SET "status" = 'missed', "claimed_at" = NULL
+      WHERE "id" = ${id}::uuid AND "status" = 'active' AND "claimed_at" = ${claimedAt}`;
   }
 
   async countActiveChatReminders(scope: { chatId: number } | { createdBy: number }): Promise<number> {
