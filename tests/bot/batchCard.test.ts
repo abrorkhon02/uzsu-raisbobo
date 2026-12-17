@@ -281,7 +281,7 @@ describe('a shared card left running by a stopped process', () => {
 });
 
 describe('a shared card whose asker loses access mid-run', () => {
-  it('stops before the next write, and the rest show as cancelled', async () => {
+  it('stops before the next write, ends the rest cancelled, and closes the card without an edit', async () => {
     const { card, ids } = await proposeTwo();
     // Access is lost while the first action is written, after the press and the run's first check.
     h.onStore('endBatchAction', (call) => {
@@ -292,9 +292,10 @@ describe('a shared card whose asker loses access mid-run', () => {
 
     expect(h.linear.mutations).toEqual([createTrip]);
     expect(await h.store.getPending(ids[1]!)).toMatchObject({ state: 'cancelled' });
-    expect(h.tg.message(TG.amina.id, card.messageId).text).toBe(
-      'Create issue in Operations\nPlan the spring trip OPS-101\n✅ Created\n\nCreate issue in Operations\nPrint the gala poster\n✖️ Cancelled\n\n1 of 2 done',
-    );
+    // Someone who lost access is shown nothing more: the card keeps its text and is final, its render data cleared.
+    expect(h.tg.message(TG.amina.id, card.messageId).text).toBe(PENDING_CARD);
+    for (const id of ids) expect((await h.store.getPending(id))?.cardFinalAt).not.toBeNull();
+    for (const id of ids) expect((await h.store.getPending(id))?.payload).toEqual({});
     expect((await h.actionLog()).map((e) => e.outcome)).toEqual(['done', 'cancelled']);
   });
 });

@@ -308,9 +308,52 @@ describe('PrismaStore pending actions', () => {
     expect(await store.getPending(first.id)).toMatchObject({ state: 'done', payload: shown });
     expect(await store.unfinalizedBatches()).toEqual([first.id]);
 
-    await store.finalizeBatch(first.id, later);
+    // The second action is still running: the whole finalisation is refused and every payload kept.
+    const ids = [first.id, second.id];
+    expect(await store.finalizeBatch(first.id, ids, later)).toBe(false);
+    expect((await store.getBatch(first.id)).map((row) => [row.cardFinalAt, row.payload])).toEqual([[null, shown], [null, second.payload]]);
+    expect(await store.unfinalizedBatches()).toEqual([first.id]);
+  });
+
+  it('finalizes a shared card only when its actions are exactly the ones given, all ended and none final', async () => {
+    const first = action();
+    const second = action({ id: randomUUID() });
+    await store.createPending({ ...first, batchId: first.id, batchIndex: 0 });
+    await store.createPending({ ...second, batchId: first.id, batchIndex: 1 });
+    const audit = { at: T0, telegramUserId: BIG_USER, kind: 'add_comment' as const, linearIdentifier: null, outcome: 'cancelled' as const };
+    expect(await store.cancelBatch(first.id, T0, [audit, audit])).toBe(true);
+    const later = new Date(T0.getTime() + MINUTE);
+
+    expect(await store.finalizeBatch(first.id, [first.id], later)).toBe(false);
+    expect(await store.finalizeBatch(randomUUID(), [], later)).toBe(false);
+    expect((await store.getBatch(first.id)).map((row) => row.cardFinalAt)).toEqual([null, null]);
+
+    expect(await store.finalizeBatch(first.id, [first.id, second.id], later)).toBe(true);
     expect((await store.getBatch(first.id)).map((row) => [row.cardFinalAt, row.payload])).toEqual([[later, {}], [later, {}]]);
     expect(await store.unfinalizedBatches()).toEqual([]);
+    // Finalising again changes nothing.
+    expect(await store.finalizeBatch(first.id, [first.id, second.id], new Date(later.getTime() + MINUTE))).toBe(false);
+    expect((await store.getBatch(first.id)).map((row) => row.cardFinalAt)).toEqual([later, later]);
+  });
+
+  it('never ends an ended action again, and rolls the outcome back when its audit row cannot be written', async () => {
+    const first = action();
+    const second = action({ id: randomUUID() });
+    await store.createPending({ ...first, batchId: first.id, batchIndex: 0 });
+    await store.createPending({ ...second, batchId: first.id, batchIndex: 1 });
+    await store.claimBatch(first.id, T0);
+    const audit = { at: T0, telegramUserId: BIG_USER, kind: 'add_comment' as const, linearIdentifier: 'OPS-1' };
+
+    expect(await store.endBatchAction(first.id, 'done', T0, { audit })).toBe(true);
+    expect(await store.endBatchAction(first.id, 'interrupted', T0, { audit })).toBe(false);
+    expect(await store.endBatchAction(first.id, 'failed', T0, { audit }, T0)).toBe(false);
+    expect(await store.getPending(first.id)).toMatchObject({ state: 'done' });
+    expect((await prisma.actionLog.findMany()).map((r) => r.outcome)).toEqual(['done']);
+
+    // An audit row that cannot be stored fails inside the transaction, after the state change.
+    await expect(store.endBatchAction(second.id, 'done', T0, { audit: { ...audit, telegramUserId: 1.5 }, payload: { shown: true } })).rejects.toThrow();
+    expect(await store.getPending(second.id)).toMatchObject({ state: 'running', payload: second.payload });
+    expect(await prisma.actionLog.count()).toBe(1);
   });
 
   it('deletes an action whose card could not be posted', async () => {

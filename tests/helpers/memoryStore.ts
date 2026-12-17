@@ -215,9 +215,14 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     return Promise.resolve(true);
   }
 
-  finalizeBatch(batchId: string, now: Date): Promise<void> {
-    for (const row of this.pending.values()) if (row.batchId === batchId) Object.assign(row, { cardFinalAt: now, payload: {} });
-    return Promise.resolve();
+  finalizeBatch(batchId: string, ids: readonly string[], now: Date): Promise<boolean> {
+    const ended = new Set(['done', 'failed', 'cancelled', 'interrupted', 'expired']);
+    const rows = [...this.pending.values()].filter((r) => r.batchId === batchId);
+    const expected = new Set(ids);
+    const finalisable = rows.length > 0 && rows.length === expected.size && rows.every((r) => expected.has(r.id) && ended.has(r.state) && r.cardFinalAt === null);
+    if (!finalisable) return Promise.resolve(false);
+    for (const row of rows) Object.assign(row, { cardFinalAt: now, payload: {} });
+    return Promise.resolve(true);
   }
 
   unfinalizedBatches(): Promise<string[]> {

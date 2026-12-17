@@ -83,7 +83,8 @@ export async function truncateAll(prisma: PrismaClient): Promise<void> {
  * Wraps a store so a test can make its next call of one method fail, as a
  * database outage would. Every other call goes to the store unchanged.
  */
-export type StoreHook = (call: number) => void | Promise<void>;
+/** Runs before a store call, with its call count and arguments; a throw fails the call before the store sees it. */
+export type StoreHook = (call: number, args: unknown[]) => void | Promise<void>;
 
 function failableStore(store: Store): {
   store: Store;
@@ -113,7 +114,7 @@ function failableStore(store: Store): {
           return (value as (...a: unknown[]) => unknown).apply(target, args);
         };
         const hook = hooks.get(name);
-        return hook ? Promise.resolve().then(() => hook(call)).then(proceed) : proceed();
+        return hook ? Promise.resolve().then(() => hook(call, args)).then(proceed) : proceed();
       };
     },
   });

@@ -22,3 +22,27 @@ export class KeyedLock {
     return this.tails.size;
   }
 }
+
+/**
+ * A non-blocking claim per key inside this process: `tryAcquire` takes the key
+ * when it is free and returns its release, or null while another holder has
+ * it. A release only frees the hold it was returned for, so a late or repeated
+ * call never frees a later holder's claim.
+ */
+export class KeyGuard {
+  private readonly held = new Map<string, symbol>();
+
+  tryAcquire(key: string): (() => void) | null {
+    if (this.held.has(key)) return null;
+    const token = Symbol(key);
+    this.held.set(key, token);
+    return () => {
+      if (this.held.get(key) === token) this.held.delete(key);
+    };
+  }
+
+  /** Keys held now. Exposed for tests. */
+  get size(): number {
+    return this.held.size;
+  }
+}

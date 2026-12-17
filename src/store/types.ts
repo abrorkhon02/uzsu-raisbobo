@@ -497,8 +497,12 @@ export interface Store extends ReminderStore {
    * is kept, or replaced by `end.payload`. True when this call changed it.
    */
   endBatchAction(id: string, outcome: 'done' | 'failed' | 'cancelled' | 'interrupted', now: Date, end: BatchEnd, claimedAt?: Date | null): Promise<boolean>;
-  /** Marks a shared card final and clears the payloads of its actions, in one update. */
-  finalizeBatch(batchId: string, now: Date): Promise<void>;
+  /**
+   * Marks a shared card final and clears the payloads of its actions, in one transaction, only while the card's
+   * actions are exactly `ids`, every one has ended and none is final yet; otherwise nothing changes. True when this
+   * call finalised the card.
+   */
+  finalizeBatch(batchId: string, ids: readonly string[], now: Date): Promise<boolean>;
   /** Shared cards with an ended action whose card is not final yet; their other actions may still wait or run. */
   unfinalizedBatches(): Promise<string[]>;
   /**

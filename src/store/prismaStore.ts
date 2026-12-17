@@ -94,6 +94,9 @@ function actionLogData(entry: ActionLogEntry): Prisma.ActionLogCreateManyInput {
 /** Thrown inside a batch transaction to roll it back when not every action of the card changed state. */
 class PartialBatch extends Error {}
 
+/** The states an action never leaves. */
+const ENDED_STATES = ['done', 'failed', 'cancelled', 'interrupted', 'expired'] as const;
+
 type RegisterRow = Prisma.RegisterPersonGetPayload<object>;
 
 function toRegisterPerson(row: RegisterRow): RegisterPerson {
@@ -339,13 +342,26 @@ export class PrismaStore extends PrismaReminderStore implements Store {
     }
   }
 
-  async finalizeBatch(batchId: string, now: Date): Promise<void> {
-    await this.prisma.pendingAction.updateMany({ where: { batchId }, data: { cardFinalAt: now, payload: CLEARED } });
+  async finalizeBatch(batchId: string, ids: readonly string[], now: Date): Promise<boolean> {
+    try {
+      return await this.prisma.$transaction(async (tx) => {
+        const total = await tx.pendingAction.count({ where: { batchId } });
+        const changed = await tx.pendingAction.updateMany({
+          where: { batchId, id: { in: [...ids] }, cardFinalAt: null, state: { in: [...ENDED_STATES] } },
+          data: { cardFinalAt: now, payload: CLEARED },
+        });
+        if (total === 0 || total !== ids.length || changed.count !== total) throw new PartialBatch();
+        return true;
+      });
+    } catch (error) {
+      if (error instanceof PartialBatch) return false;
+      throw error;
+    }
   }
 
   async unfinalizedBatches(): Promise<string[]> {
     const rows = await this.prisma.pendingAction.findMany({
-      where: { batchId: { not: null }, cardFinalAt: null, state: { in: ['done', 'failed', 'cancelled', 'interrupted', 'expired'] } },
+      where: { batchId: { not: null }, cardFinalAt: null, state: { in: [...ENDED_STATES] } },
       distinct: ['batchId'],
       select: { batchId: true },
       orderBy: { batchId: 'asc' },

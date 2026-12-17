@@ -138,6 +138,9 @@ export const toast = {
   stale: 'This button no longer works.',
 } as const;
 
+/** The status of a card of several actions whose stored details can no longer be read; the tally follows it. */
+export const BATCH_CARD_UNREADABLE = 'These actions have ended. Their details could not be shown.';
+
 /** The last line of a card of several actions once it has run. */
 export function batchTally(done: number, total: number): string {
   return `${done} of ${total} done`;
