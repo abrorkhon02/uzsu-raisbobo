@@ -43,7 +43,7 @@ REVOKE ALL ON DATABASE raisbobo FROM PUBLIC;
 \q
 ```
 
-The role owns its database and nothing else. The database holds chat message text (`chat_messages`, 180 days), saved facts and reminder text, and the text of a proposed comment or issue in `pending_actions` until the action resolves (at most 48 hours, then cleared), plus the action log and token usage.
+The role owns its database and nothing else. The database holds chat message text (`chat_messages`, 180 days), saved facts and reminder text, and the text of a proposed comment or issue in `pending_actions` until the action resolves (rows older than 48 hours are deleted by the sweep, and a missed sweep can keep them longer), plus the action log and token usage.
 
 ### Anthropic workspace
 
@@ -613,7 +613,15 @@ SELECT at, kind, linear_identifier, outcome FROM action_log ORDER BY at DESC LIM
 
 **Raise the budget for the rest of the month.** Set `MONTHLY_BUDGET_USD` (exec pool) or `MEMBER_MONTHLY_BUDGET_USD` (member pool) in `.env`, whichever ran out, raise the Anthropic workspace limit to match, and `pm2 restart uzsu-raisbobo`.
 
-**Add or remove a person.** Edit `config/people.json` and restart. To revoke access, remove the person from the Superheroes group first: that cuts them off within a minute (membership answers are cached for 60 seconds, and a person added to the group may wait as long), without a restart. Removing them from `people.json` takes effect only at the restart, so do both.
+**Add or remove a person.** Edit `config/people.json` (and, with `config/access.json`, the register) and restart. Membership answers are cached for 60 seconds, so a Telegram membership change takes effect within a minute without a restart, and a person added to a group may wait as long.
+
+- Without `config/access.json` (fallback): add or remove the person in `people.json` and in the Superheroes group. Removing them from the Superheroes group cuts access within a minute; removing them from `people.json` takes effect only at the restart, so do both.
+- With `config/access.json`: access is not tied to the Superheroes group alone. A listed exec stays an exec while they are in any group of `kind` `exec`, and anyone in any listed group who is not an exec is served at the member tier, so membership in another exec group or in a members group keeps access. To revoke:
+  1. Remove the person from every group the register lists, `exec` and `members` kinds alike (Superheroes, the other exec groups and every members group). This cuts access within 60 seconds.
+  2. Remove their Telegram id from the register's `exec` list, and from `brief`, every `mail` reader list and `owner` if present (the start is refused while any of those names a person who is not an exec). Remove their id from the `telegramIds` of every route in `config/application-routes.json` too (the start is refused while a route names a non-exec).
+  3. Remove them from `people.json` last: the start is refused while an id in `exec` has no entry there.
+  4. `pm2 restart uzsu-raisbobo`.
+  To add a person: add the `people.json` entry, add their id to the register's `exec` list, add them to an exec group, restart.
 
 **Rotate a key, the token or a mailbox password.** Replace the value in `.env`, `pm2 restart uzsu-raisbobo`, run `npm run smoke`.
 

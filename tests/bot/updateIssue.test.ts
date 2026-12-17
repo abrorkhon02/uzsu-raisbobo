@@ -34,11 +34,14 @@ describe('update_issue', () => {
     const cards = await proposeBoth();
     expect(cards).toHaveLength(1);
     expect(cards[0]!.text).toBe(`Move to In Progress\nMove due date to 30 Nov\n\n${ISSUE}`);
-    expect(h.linear.changes).toEqual([]);
+    expect(h.linear.mutations).toEqual([]);
 
     await h.press(TG.amina, cards[0]!, '✅ Do it');
 
-    expect(h.linear.changes).toEqual([{ method: 'updateIssue', args: ['issue-OPS-12', { stateId: 'ops-progress', dueDate: '2026-11-30' }] }]);
+    expect(h.linear.mutations).toEqual([
+      { method: 'updateIssue', args: ['issue-OPS-12', { stateId: 'ops-progress', dueDate: '2026-11-30' }] },
+      { method: 'addComment', args: ['issue-OPS-12', 'RaisBobo, for Amina: moved to In Progress, due date 2026-11-30.'] },
+    ]);
     expect(h.tg.message(TG.amina.id, cards[0]!.messageId).text).toBe(`Move to In Progress\nMove due date to 30 Nov\n\n${ISSUE}\n\n✅ Done`);
   });
 
@@ -49,15 +52,20 @@ describe('update_issue', () => {
     expect(card.text).toBe(`Move to In Progress\nRemove due date\nRemove assignee\n\n${ISSUE}`);
 
     await h.press(TG.amina, card, '✅ Do it');
-    expect(h.linear.changes.map((m) => m.args)).toEqual([['issue-OPS-12', { stateId: 'ops-progress', dueDate: null, assigneeId: null }]]);
+    expect(h.linear.mutations).toEqual([
+      { method: 'updateIssue', args: ['issue-OPS-12', { stateId: 'ops-progress', dueDate: null, assigneeId: null }] },
+      { method: 'addComment', args: ['issue-OPS-12', 'RaisBobo, for Amina: moved to In Progress, due date removed, assignee removed.'] },
+    ]);
   });
 
   it('names the asker in a comment after the change, so Linear shows who requested it', async () => {
     const cards = await proposeBoth();
     await h.press(TG.amina, cards[0]!, '✅ Do it');
 
-    expect(h.linear.mutations.map((m) => m.method)).toEqual(['updateIssue', 'addComment']);
-    expect(h.linear.mutations[1]!.args).toEqual(['issue-OPS-12', 'RaisBobo, for Amina: moved to In Progress, due date 2026-11-30.']);
+    expect(h.linear.mutations).toEqual([
+      { method: 'updateIssue', args: ['issue-OPS-12', { stateId: 'ops-progress', dueDate: '2026-11-30' }] },
+      { method: 'addComment', args: ['issue-OPS-12', 'RaisBobo, for Amina: moved to In Progress, due date 2026-11-30.'] },
+    ]);
   });
 
   it('keeps the change done when the comment naming the asker cannot be posted', async () => {
@@ -65,6 +73,8 @@ describe('update_issue', () => {
     const cards = await proposeBoth();
     await h.press(TG.amina, cards[0]!, '✅ Do it');
 
+    // The override replaces the recording method, so only the applied change is logged.
+    expect(h.linear.mutations).toEqual([{ method: 'updateIssue', args: ['issue-OPS-12', { stateId: 'ops-progress', dueDate: '2026-11-30' }] }]);
     expect(h.tg.message(TG.amina.id, cards[0]!.messageId).text).toContain('✅ Done');
     expect((await h.actionLog()).map((e) => e.outcome)).toEqual(['done']);
   });
@@ -85,7 +95,7 @@ describe('update_issue', () => {
     await h.press(TG.amina, cards[0]!, '✅ Do it');
 
     // The fake records the attempt: one call carrying both fields, never two separate ones.
-    expect(h.linear.changes).toEqual([{ method: 'updateIssue', args: ['issue-OPS-12', { stateId: 'ops-progress', dueDate: '2026-11-30' }] }]);
+    expect(h.linear.mutations).toEqual([{ method: 'updateIssue', args: ['issue-OPS-12', { stateId: 'ops-progress', dueDate: '2026-11-30' }] }]);
     expect(h.tg.message(TG.amina.id, cards[0]!.messageId).text).toBe(
       `Move to In Progress\nMove due date to 30 Nov\n\n${ISSUE}\n\n⚠️ Linear did not confirm. Check the issue before retrying.`,
     );
@@ -100,7 +110,10 @@ describe('update_issue', () => {
     expect(card.text).toBe(`Priority: Medium → High\n\n${ISSUE}`);
 
     await h.press(TG.amina, card, '✅ Do it');
-    expect(h.linear.changes).toEqual([{ method: 'updateIssue', args: ['issue-OPS-12', { priority: 2 }] }]);
+    expect(h.linear.mutations).toEqual([
+      { method: 'updateIssue', args: ['issue-OPS-12', { priority: 2 }] },
+      { method: 'addComment', args: ['issue-OPS-12', 'RaisBobo, for Amina: priority High.'] },
+    ]);
   });
 
   it('shows High → None and posts priority 0 for "none"', async () => {
@@ -111,7 +124,10 @@ describe('update_issue', () => {
     expect(card.text).toBe(`Priority: High → None\n\n${ISSUE}`);
 
     await h.press(TG.amina, card, '✅ Do it');
-    expect(h.linear.changes).toEqual([{ method: 'updateIssue', args: ['issue-OPS-12', { priority: 0 }] }]);
+    expect(h.linear.mutations).toEqual([
+      { method: 'updateIssue', args: ['issue-OPS-12', { priority: 0 }] },
+      { method: 'addComment', args: ['issue-OPS-12', 'RaisBobo, for Amina: priority None.'] },
+    ]);
   });
 
   it('shows no arrow when the issue had no priority', async () => {
@@ -140,7 +156,10 @@ describe('update_issue', () => {
 
     await h.press(TG.amina, card, '✅ Do it');
 
-    expect(h.linear.changes).toEqual([{ method: 'updateIssue', args: ['issue-OPS-12', { dueDate: '2026-11-30' }] }]);
+    expect(h.linear.mutations).toEqual([
+      { method: 'updateIssue', args: ['issue-OPS-12', { dueDate: '2026-11-30' }] },
+      { method: 'addComment', args: ['issue-OPS-12', 'RaisBobo, for Amina: due date 2026-11-30.'] },
+    ]);
   });
 });
 

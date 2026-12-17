@@ -92,7 +92,7 @@ describe('two Linear workspaces', () => {
     const result = h.model.toolResults(1)[0]!;
     expect(result.is_error).toBe(true);
     expect(errorOf(result)).toMatch(/IT:OPS or OPS:OPS/);
-    expect(it.changes).toEqual([]);
+    expect(it.mutations).toEqual([]);
     expect(ops.mutations).toEqual([]);
   });
 
@@ -164,8 +164,11 @@ describe('two Linear workspaces', () => {
     const card = h.tg.cardsIn(TG.amina.id)[0]!;
     await h.press(TG.amina, card, '✅ Do it');
 
-    expect(hr.changes).toEqual([{ method: 'updateIssue', args: ['hr-issue-1', { assigneeId: 'bek' }] }]);
-    expect(it.changes).toEqual([]);
+    expect(hr.mutations).toEqual([
+      { method: 'updateIssue', args: ['hr-issue-1', { assigneeId: 'bek' }] },
+      { method: 'addComment', args: ['hr-issue-1', 'RaisBobo, for Amina: assigned to Bek.'] },
+    ]);
+    expect(it.mutations).toEqual([]);
     // The lookup runs in the issue's own workspace only.
     expect(it.reads).not.toContain('findUserByEmail');
     expect(hr.reads).toContain('findUserByEmail');
@@ -195,8 +198,8 @@ describe('two Linear workspaces', () => {
     const result = h.model.toolResults(1)[0]!;
     expect(result.is_error).toBe(true);
     expect(errorOf(result)).toMatch(/Bek is not in that Linear workspace/);
-    expect(it.changes).toEqual([]);
-    expect(hr.changes).toEqual([]);
+    expect(it.mutations).toEqual([]);
+    expect(hr.mutations).toEqual([]);
     expect(h.tg.textsTo(TG.amina.id)).toEqual(['Bek is not there.']);
   });
 });

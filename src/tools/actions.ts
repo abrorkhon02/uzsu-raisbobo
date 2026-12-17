@@ -558,24 +558,26 @@ export interface ExecutionResult {
 }
 
 /** One line saying what a change did, for the comment that names who asked for it in Linear. */
-function changeSummary(payload: ActionPayload): string | null {
+export function changeSummary(payload: ActionPayload): string | null {
   const parts: string[] = [];
   const due = (value: string | null): string => (value === null ? 'due date removed' : `due date ${value}`);
-  const assignee = (name: string | null | undefined): string => (name == null ? 'assignee removed' : `assigned to ${name}`);
+  const assignee = (id: string | null, name: string | null | undefined): string =>
+    id === null ? 'assignee removed' : name == null ? 'assignee changed' : `assigned to ${name}`;
+  const moved = (name: string | undefined): string => (name === undefined || name === '' ? 'state changed' : `moved to ${name}`);
   switch (payload.kind) {
     case 'set_due_date':
       parts.push(due(payload.dueDate));
       break;
     case 'set_state':
-      parts.push(`moved to ${payload.stateName}`);
+      parts.push(moved(payload.stateName));
       break;
     case 'assign':
-      parts.push(assignee(payload.assigneeName));
+      parts.push(assignee(payload.assigneeId, payload.assigneeName));
       break;
     case 'update_issue':
-      if (payload.stateName !== undefined) parts.push(`moved to ${payload.stateName}`);
+      if (payload.stateId !== undefined) parts.push(moved(payload.stateName));
       if (payload.dueDate !== undefined) parts.push(due(payload.dueDate));
-      if (payload.assigneeId !== undefined) parts.push(assignee(payload.assigneeName));
+      if (payload.assigneeId !== undefined) parts.push(assignee(payload.assigneeId, payload.assigneeName));
       if (payload.priority !== undefined) parts.push(`priority ${priorityLabel(payload.priority) ?? 'none'}`);
       break;
     default:
