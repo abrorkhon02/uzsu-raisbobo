@@ -9,6 +9,7 @@ import {
   type LinearTeam,
   type LinearUser,
   type NewIssue,
+  type UserTeams,
 } from './types';
 
 /** One workspace and the client that reaches it. */
@@ -188,6 +189,50 @@ export class WorkspaceLinearClient implements LinearClient {
     const target = this.decode(teamId);
     const states = await target.workspace.client.listTeamStates(target.rawId);
     return states.map((state) => ({ ...state, id: prefixId(target.workspace.label, state.id) }));
+  }
+
+  /**
+   * The teams of one person across every workspace. A prefixed user id is
+   * read in its own workspace first, which gives the email; an `email:` id
+   * starts from the email. The same email is then looked up in every other
+   * workspace. A failure in any workspace rejects the whole call, so a
+   * partial answer is never taken for a complete one.
+   */
+  async userTeams(userId: string): Promise<UserTeams | null> {
+    let email: string;
+    let home: { label: string; found: UserTeams } | null = null;
+    if (userId.startsWith(EMAIL_PREFIX)) {
+      email = userId.slice(EMAIL_PREFIX.length);
+    } else {
+      const decoded = this.decode(userId);
+      const found = await decoded.workspace.client.userTeams(decoded.rawId);
+      if (found === null) return null;
+      home = { label: decoded.workspace.label, found };
+      email = found.user.email;
+    }
+    const lists = await Promise.all(
+      this.workspaces.map(async (workspace): Promise<UserTeams | null> => {
+        if (home !== null && workspace.label === home.label) return home.found;
+        const user = await this.resolveEmail(workspace, email);
+        return user === null ? null : workspace.client.userTeams(user.id);
+      }),
+    );
+    let user: LinearUser | null = null;
+    const teamIds: string[] = [];
+    for (const [index, found] of lists.entries()) {
+      if (found === null) continue;
+      user ??= found.user;
+      const label = this.workspaces[index]!.label;
+      teamIds.push(...found.teamIds.map((id) => prefixId(label, id)));
+    }
+    if (user === null) return null;
+    return { user: { id: emailId(user.email), name: user.name, email: user.email }, teamIds };
+  }
+
+  async teamMembers(teamId: string): Promise<LinearUser[]> {
+    const target = this.decode(teamId);
+    const members = await target.workspace.client.teamMembers(target.rawId);
+    return members.map((member) => ({ ...member, id: prefixId(target.workspace.label, member.id) }));
   }
 
   async updateIssue(issueId: string, update: IssueUpdate): Promise<void> {

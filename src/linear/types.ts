@@ -99,6 +99,12 @@ export interface NewIssue {
   priority?: number;
 }
 
+/** A Linear user with the ids of the teams they are a member of. */
+export interface UserTeams {
+  user: LinearUser;
+  teamIds: string[];
+}
+
 export interface CreatedIssue {
   /** Linear's UUID of the issue, for a comment on it. */
   id: string;
@@ -133,6 +139,14 @@ export interface LinearClient {
   workspaceLabels?(): readonly string[];
   /** The workflow states of one team. */
   listTeamStates(teamId: string): Promise<LinearState[]>;
+  /**
+   * The active user with this id and the ids of the teams they are a member
+   * of; null when there is no such active user. A composite client adds the
+   * teams of the same email in every other workspace.
+   */
+  userTeams(userId: string): Promise<UserTeams | null>;
+  /** The active members of one team. */
+  teamMembers(teamId: string): Promise<LinearUser[]>;
   updateIssue(issueId: string, update: IssueUpdate): Promise<void>;
   addComment(issueId: string, body: string): Promise<void>;
   createIssue(issue: NewIssue): Promise<CreatedIssue>;

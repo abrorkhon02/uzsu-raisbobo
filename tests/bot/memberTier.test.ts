@@ -2,7 +2,7 @@ import { afterAll, describe, expect, it } from 'vitest';
 import type { AccessRegister } from '../../src/accessRegister';
 import { TOOL_LIMIT_NOTICE } from '../../src/assistant';
 import { KnowledgeIndex } from '../../src/knowledge/index';
-import { MEMBER_TOOL_REFUSAL, OFFICER_TOOL_REFUSAL } from '../../src/tools/runner';
+import { MEMBER_TOOL_REFUSAL, OFFICER_TOOL_REFUSAL, OFFICER_UNLINKED } from '../../src/tools/runner';
 import { aMailbox, FakeMailClient } from '../helpers/fakeMail';
 import { knowledgePage } from '../helpers/fakeNotion';
 import { text, tool, tools } from '../helpers/fakeModel';
@@ -349,7 +349,7 @@ describe('in-chat access and officers', () => {
     expect(h.tg.textsTo(DE_MEMBERS)).toEqual(['Group member answer.']);
     expect(h.model.requests).toHaveLength(1);
     expect(h.tg.callsOf('getChatMember')).toEqual([]);
-    expect(toolNames(h, 0)).toEqual(['search_knowledge', 'search_chat_memory', 'ask_chat_history', 'forget_message', 'set_reminder', 'list_reminders', 'cancel_reminder']);
+    expect(toolNames(h, 0)).toEqual(['search_knowledge', 'search_chat_memory', 'ask_chat_history', 'forget_message', 'set_reminder', 'list_reminders', 'cancel_reminder', 'whats_new']);
     expect(h.model.requests[0]!.max_tokens).toBe(400);
     expect(await h.store.memberRequestsUsed(TG.member.id, '2026-11-08')).toBe(1);
   });
@@ -365,30 +365,21 @@ describe('in-chat access and officers', () => {
     expect(h.tg.textsTo(TG.member.id)).toEqual([]);
   });
 
-  it('makes a non-exec writing in an exec-kind group an officer: Linear read tools offered, a write refused, no web search', async () => {
+  it('makes a non-exec writing in an exec-kind group an officer: without a Linear link no Linear tools, a forbidden tool refused, no web search', async () => {
     const h = await memberHarness({}, { webSearchDailyPerUser: 5 });
-    h.model.script(
-      tools({ name: 'list_teams', input: {} }, { name: 'set_due_date', input: { identifier: 'OPS-12', due_date: '2026-12-31' } }),
-      text('Read only.'),
-    );
+    h.model.script(tools({ name: 'list_teams', input: {} }, { name: 'create_poll', input: { question: 'Tea?', options: ['Yes', 'No'] } }), text('No Linear.'));
 
     await h.send(groupText(TG.member, GROUP_ID, `${BOT_MENTION} what teams are there?`));
 
-    const names = toolNames(h, 0);
-    expect(names).toEqual(
-      expect.arrayContaining(['list_issues', 'get_issue', 'list_teams', 'list_people', 'search_knowledge', 'search_chat_memory', 'ask_chat_history', 'forget_message', 'set_reminder', 'list_reminders', 'cancel_reminder']),
-    );
-    for (const forbidden of ['set_due_date', 'set_state', 'assign', 'update_issue', 'add_comment', 'create_issue', 'create_poll', 'pin_message', 'save_to_knowledge', 'find_people', 'update_person', 'mention_people']) {
-      expect(names).not.toContain(forbidden);
-    }
+    expect(toolNames(h, 0)).toEqual(['search_knowledge', 'search_chat_memory', 'ask_chat_history', 'forget_message', 'set_reminder', 'list_reminders', 'cancel_reminder', 'whats_new']);
     expect((h.model.requests[0]!.tools ?? []).some((entry) => (entry as { type?: string }).type === 'web_search_20250305')).toBe(false);
-    expect(JSON.stringify(h.model.requests[0]!.system)).toContain('Linear is read only for you');
+    expect(JSON.stringify(h.model.requests[0]!.system)).toContain('tell them to ask leadership to link their Linear account');
     const results = h.model.toolResults(1);
-    expect(results[0]!.is_error).not.toBe(true);
-    expect(JSON.parse(results[0]!.content as string)).toMatchObject({ teams: [{ key: 'OPS', name: 'Operations' }, { key: 'IT', name: 'Germany IT' }] });
+    expect(results[0]).toMatchObject({ is_error: true, content: JSON.stringify({ error: OFFICER_UNLINKED }) });
     expect(results[1]).toMatchObject({ is_error: true, content: JSON.stringify({ error: OFFICER_TOOL_REFUSAL }) });
+    expect(h.linear.reads).toEqual([]);
     expect(h.linear.mutations).toEqual([]);
-    expect(h.tg.textsTo(GROUP_ID)).toEqual(['Read only.']);
+    expect(h.tg.textsTo(GROUP_ID)).toEqual(['No Linear.']);
     expect(h.model.requests[0]!.max_tokens).toBe(400);
     expect(await h.store.memberRequestsUsed(TG.member.id, '2026-11-08')).toBe(1);
   });
@@ -404,7 +395,7 @@ describe('in-chat access and officers', () => {
     expect(names).not.toContain('get_issue');
     expect(names).not.toContain('list_teams');
     expect(names).not.toContain('list_people');
-    expect(names).toEqual(['search_knowledge', 'search_chat_memory', 'ask_chat_history', 'forget_message', 'set_reminder', 'list_reminders', 'cancel_reminder']);
+    expect(names).toEqual(['search_knowledge', 'search_chat_memory', 'ask_chat_history', 'forget_message', 'set_reminder', 'list_reminders', 'cancel_reminder', 'whats_new']);
   });
 
   it('answers nothing for a message in a chat the register does not list', async () => {

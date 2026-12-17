@@ -13,6 +13,7 @@ import {
   type LinearTeam,
   type LinearUser,
   type NewIssue,
+  type UserTeams,
 } from './types';
 
 export const LINEAR_ENDPOINT = 'https://api.linear.app/graphql';
@@ -190,6 +191,50 @@ export class HttpLinearClient implements LinearClient {
       const state = parseState(node);
       return state ? [state] : [];
     });
+  }
+
+  async userTeams(userId: string): Promise<UserTeams | null> {
+    try {
+      const data = await this.request<{ user?: unknown }>(
+        `query UserTeams($id: String!) {
+           user(id: $id) { id name email active teams(first: 100) { nodes { id } } }
+         }`,
+        { id: userId },
+      );
+      const node = asObject(data.user);
+      const user = parseUser(node);
+      if (!node || !user || node.active === false) return null;
+      const nodes = asObject(node.teams)?.nodes;
+      const teamIds = (Array.isArray(nodes) ? nodes : []).flatMap((team) => {
+        const id = str(asObject(team)?.id);
+        return id ? [id] : [];
+      });
+      return { user, teamIds };
+    } catch (error) {
+      if (error instanceof LinearError && error.code === 'NOT_FOUND') return null;
+      throw error;
+    }
+  }
+
+  async teamMembers(teamId: string): Promise<LinearUser[]> {
+    const users: LinearUser[] = [];
+    let after: string | null = null;
+    for (;;) {
+      const data: { team?: { members?: { nodes?: unknown[]; pageInfo?: unknown } } } = await this.request(
+        `query TeamMembers($id: String!, $after: String) {
+           team(id: $id) { members(first: 100, after: $after) { nodes { id name email active } pageInfo { hasNextPage endCursor } } }
+         }`,
+        { id: teamId, after },
+      );
+      for (const node of data.team?.members?.nodes ?? []) {
+        const user = parseUser(node);
+        if (user && (node as { active?: unknown }).active !== false) users.push(user);
+      }
+      const info = asObject(data.team?.members?.pageInfo);
+      const next = str(info?.endCursor);
+      if (info?.hasNextPage !== true || next === null) return users;
+      after = next;
+    }
   }
 
   async updateIssue(issueId: string, update: IssueUpdate): Promise<void> {

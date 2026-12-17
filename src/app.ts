@@ -24,6 +24,7 @@ import { DEFAULT_MEMBER_MONTHLY_BUDGET_USD, DEFAULT_MODEL, DEFAULT_MONTHLY_BUDGE
 import { KeyedLock } from './keyedLock';
 import type { KnowledgeIndex } from './knowledge/index';
 import type { KnowledgeSource } from './notion/sync';
+import { OfficerScopes } from './linear/officerScope';
 import type { LinearClient } from './linear/types';
 import { logError, type Logger } from './logger';
 import { MailAccess } from './mail/access';
@@ -193,9 +194,11 @@ export function createApp(options: AppOptions): App {
     [options.groupChatId, ...register.groups.map((group) => group.chatId), ...(options.door ? [options.door.memberChatId] : [])],
     options.door ? Object.values(options.door.links) : [],
   );
+  const officers = new OfficerScopes({ store: options.store, linear: options.linear, clock });
   const actions = new ActionService({
     store: options.store,
     linear: options.linear,
+    officers,
     api: bot.api,
     access,
     clock,
@@ -218,6 +221,7 @@ export function createApp(options: AppOptions): App {
     logger,
     memory,
     membership: (userId, chatId) => access.probeMember(userId, chatId),
+    officers,
     ...(options.knowledgeIndex ? { knowledge: options.knowledgeIndex } : {}),
     ...(options.notionSources ? { notionSources: options.notionSources } : {}),
     ...(mail ? { mail: { access: mail.access, clientFor: mail.clientFor } } : {}),
@@ -257,6 +261,9 @@ export function createApp(options: AppOptions): App {
     memberTools: memberToolList(notion),
     officerSystem: officerSystemBlocks(options.memberKnowledge ?? null, notion),
     officerTools: officerToolList(notion),
+    officerUnlinkedSystem: officerSystemBlocks(options.memberKnowledge ?? null, notion, false),
+    officerUnlinkedTools: officerToolList(notion, false),
+    officerLinked: (telegramId) => officers.linked(telegramId),
     labelSources: options.knowledgeIndex?.multiWorkspace === true,
   });
 

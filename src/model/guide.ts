@@ -1,4 +1,5 @@
 import { escapeText } from '../format/html';
+import { OFFICER_DAILY_CHANGES } from '../linear/officerScope';
 import { MEMORY_DAYS } from '../memory/constants';
 import { memberToolList, officerToolList, toolList, type ToolName } from '../tools/definitions';
 
@@ -48,8 +49,8 @@ const GROUP_TITLES: Record<GuideTier, Record<GuideGroup, string>> = {
   officer: {
     uzsu: '🏛 UzSU and life abroad',
     people: '👥 People',
-    linear: '📋 Linear, read only',
-    changes: '✏️ Linear changes',
+    linear: '📋 Linear, your teams only',
+    changes: '✏️ Linear changes in your teams, each on a card you confirm',
     knowledge: '📚 Knowledge',
     memory: '💬 Chat memory',
     polls: '🗳 Polls',
@@ -143,7 +144,7 @@ const MEMBER_BASE: GuideLine[] = [
   { group: 'uzsu', ability: 'How to use Linear (guidance only)', example: 'How do I create a task?' },
 ];
 
-/** An officer already has Linear read tools, so the guidance-only line is left out. */
+/** An officer already has Linear tools, so the guidance-only line is left out. */
 const OFFICER_BASE: GuideLine[] = MEMBER_BASE.filter((line) => !line.ability.startsWith('How to use Linear'));
 
 /** What each section is called inside the one-line summary of the guide. */
@@ -181,9 +182,11 @@ const HOW_MEMBER = `- The pages I read are shown as sources.
 - The chats I am in are kept for ${MEMORY_DAYS} days, then deleted.
 - Limits: no access to Linear, mail or the brief, the only changes I can make are to forget a message of yours and set your own private reminders, and I answer only in the chat I was asked in.`;
 
-const HOW_OFFICER = `- The pages I read are shown as sources.
+const HOW_OFFICER = `- A Linear change posts a card and happens only when you press "Do it" on it, at most ${OFFICER_DAILY_CHANGES} a day.
+- I see and change only issues of the Linear teams you are a member of.
+- The pages I read are shown as sources.
 - The chats I am in are kept for ${MEMORY_DAYS} days, then deleted.
-- Limits: Linear is read only for me: I cannot change issues or comment. No access to mail or the brief, the only changes I can make are to forget a message of yours and set your own private reminders, and I answer only in the chat I was asked in.`;
+- Limits: no access to mail or the brief, no archiving, polls, pins or Notion edits, and I answer only in the chat I was asked in.`;
 
 function baseAbilities(tier: GuideTier): GuideLine[] {
   if (tier === 'exec') return [EXEC_BASE, FILE_LINE];

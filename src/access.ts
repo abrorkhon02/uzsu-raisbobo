@@ -131,6 +131,20 @@ export class Access {
   }
 
   /**
+   * The officer rule in one chat: the member tier is on, the user is not an
+   * exec person, and they are in this configured exec group right now, or,
+   * in a private chat (positive id), in any exec group. A failed lookup
+   * denies. With `fresh`, Telegram is asked again past the cache.
+   */
+  async officerIn(userId: number, chatId: number, options: { fresh?: boolean } = {}): Promise<boolean> {
+    if (this.options.register.members === null || this.execPerson(userId)) return false;
+    const fresh = options.fresh === true;
+    if (chatId > 0) return (await this.membershipStatus(this.execGroups, userId, fresh)) === 'allowed';
+    if (this.group(chatId)?.kind !== 'exec') return false;
+    return (await this.memberOf(chatId, userId, fresh)) === 'allowed';
+  }
+
+  /**
    * The tier of a user. With `chatId` (a group message), the message proves the
    * sender is in that configured group, so no membership lookup is made for
    * the member or officer tier there; a chat the register does not list grants

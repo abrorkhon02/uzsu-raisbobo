@@ -5,6 +5,7 @@ import { tokenize } from '../../src/knowledge/index';
 import type { MailWatchState } from '../../src/mail/types';
 import { REMINDER_CLAIM_LEASE_MS } from '../../src/store/types';
 import type {
+  PendingKind,
   ActionFactOutcome,
   ActionFactSave,
   ActionLogEntry,
@@ -166,6 +167,16 @@ export class MemoryStore extends MemoryReminderStore implements Store {
   logAction(entry: ActionLogEntry): Promise<void> {
     this.actionLog.push({ ...entry });
     return Promise.resolve();
+  }
+
+  countChanges(query: { telegramUserId: number; since: Date; kinds: readonly PendingKind[]; excludeId?: string }): Promise<number> {
+    const done = this.actionLog.filter(
+      (e) => e.telegramUserId === query.telegramUserId && query.kinds.includes(e.kind) && e.outcome === 'done' && e.at >= query.since,
+    ).length;
+    const running = [...this.pending.values()].filter(
+      (p) => p.telegramUserId === query.telegramUserId && query.kinds.includes(p.kind) && p.state === 'running' && p.id !== query.excludeId,
+    ).length;
+    return Promise.resolve(done + running);
   }
 
   recordUsage(entry: UsageEntry): Promise<void> {

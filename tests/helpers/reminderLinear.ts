@@ -9,6 +9,7 @@ import {
   type LinearTeam,
   type LinearUser,
   type NewIssue,
+  type UserTeams,
 } from '../../src/linear/types';
 
 // In-memory Linear workspace for the reminder tests. It is wrapped in a
@@ -170,6 +171,16 @@ export class FakeLinear implements LinearClient {
   listTeamStates(teamId: string): Promise<LinearState[]> {
     this.enter('listTeamStates', [teamId]);
     return Promise.resolve([...(this.teamStates.get(teamId) ?? [])]);
+  }
+
+  /** Not used by the reminder features: every known user is in every team. */
+  userTeams(userId: string): Promise<UserTeams | null> {
+    const user = this.users.find((u) => u.id === userId);
+    return Promise.resolve(user ? { user, teamIds: [TEAMS.ops.id, TEAMS.design.id] } : null);
+  }
+
+  teamMembers(_teamId: string): Promise<LinearUser[]> {
+    return Promise.resolve([...this.users]);
   }
 
   updateIssue(issueId: string, update: IssueUpdate): Promise<void> {

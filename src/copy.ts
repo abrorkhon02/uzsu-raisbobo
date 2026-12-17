@@ -187,6 +187,17 @@ export const cardStatus = {
   interrupted: '⚠️ Interrupted, nothing confirmed. Check Linear before asking again.',
 } as const;
 
+/** The status line of an officer's Linear card refused at the press, before any change. */
+export const linearStatus = {
+  rejected: {
+    team: '⚠️ Not changed: that issue or team is not one of your Linear teams now.',
+    assignee: "⚠️ Not changed: the new assignee is not a member of the issue's team.",
+    limit: '⚠️ Not changed: daily limit of 20 Linear changes reached.',
+    unlinked: '⚠️ Not changed: your account is no longer linked to Linear.',
+    unchecked: '⚠️ Not changed: your Linear teams could not be checked. Try again later.',
+  },
+} as const;
+
 /** The status line of a Notion card that has ended with a write, a failure or no outcome. */
 export const notionStatus = {
   done: '✅ Written to Notion',

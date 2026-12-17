@@ -469,6 +469,12 @@ export interface Store extends ReminderStore {
    */
   purgeHistory(before: Date): Promise<{ actionLog: number; usage: number }>;
   logAction(entry: ActionLogEntry): Promise<void>;
+  /**
+   * The changes of one asker counted against a daily cap: action log rows of
+   * these kinds with outcome done at or after `since`, plus actions of these
+   * kinds still running, except `excludeId`.
+   */
+  countChanges(query: { telegramUserId: number; since: Date; kinds: readonly PendingKind[]; excludeId?: string }): Promise<number>;
   recordUsage(entry: UsageEntry): Promise<void>;
   /** Sum of `costMicroUsd` of the usage of one pool recorded at or after `since`. */
   costSince(since: Date, pool: SpendPool): Promise<number>;
