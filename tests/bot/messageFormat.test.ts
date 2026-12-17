@@ -14,9 +14,11 @@ afterAll(async () => {
 });
 
 const COUNTS = { overdue: 1, dueToday: 0, stuck: 0, pulls: 0, failingCi: 0, healthDown: 0 };
+const BUSY_DETAILS =
+  '<blockquote expandable><b>Operations · Germany</b>\n<i>Overdue</i>\n• <a href="https://linear.app/uzsu/issue/DEOP-151">DEOP-151</a> Catering quote · Odil · 2 d late</blockquote>';
 const BUSY: BriefMessage = {
   summary: '<b>Morning, Tue 15 Dec.</b> Hello.\n\n<b>Linear</b> ⚠️ 1 overdue',
-  details: '<i>Overdue</i>\n• <a href="https://linear.app/uzsu/issue/DEOP-151">DEOP-151</a> Catering quote · Odil · 2 d',
+  details: BUSY_DETAILS,
   linearUrl: 'https://linear.app/uzsu',
 };
 const providerOf = (message: BriefMessage): BriefProvider => ({ build: () => Promise.resolve({ message, counts: COUNTS }) });
@@ -32,7 +34,7 @@ describe('the brief message', () => {
     const sent = h.tg.messagesTo(TG.amina.id);
     expect(sent).toHaveLength(1);
     const shown = h.tg.latestShown(TG.amina.id);
-    expect(shown.html).toBe(`${BUSY.summary}\n\n<blockquote expandable>${BUSY.details}</blockquote>`);
+    expect(shown.html).toBe(`${BUSY.summary}\n\n${BUSY.details}`);
     expect(shown.buttons).toEqual([{ text: 'Open Linear', url: 'https://linear.app/uzsu' }]);
     expect(h.model.requests).toHaveLength(0);
   });
@@ -101,7 +103,7 @@ describe('the brief message', () => {
     expect(ran).toBe(true);
     const shown = h.tg.latestShown(TG.amina.id);
     expect(shown.text).toBe(
-      'Morning, Tue 15 Dec. Hello.\n\nLinear ⚠️ 1 overdue\n\n> Overdue\n> • DEOP-151 (https://linear.app/uzsu/issue/DEOP-151) Catering quote · Odil · 2 d',
+      'Morning, Tue 15 Dec. Hello.\n\nLinear ⚠️ 1 overdue\n\n> Operations · Germany\n> Overdue\n> • DEOP-151 (https://linear.app/uzsu/issue/DEOP-151) Catering quote · Odil · 2 d late',
     );
     expect(buttons(shown)).toEqual(['Open Linear']);
   });
@@ -114,10 +116,17 @@ describe('the brief message', () => {
 });
 
 describe('a long brief', () => {
-  const rows = Array.from({ length: 200 }, (_, i) => `• DEOP-${i} ${'t'.repeat(40)} · Odil · 2 d`);
-  const long: BriefMessage = { summary: '<b>Linear</b> · all quiet', details: `<b>⚠️ Overdue · 200</b>\n${rows.join('\n')}`, linearUrl: 'https://linear.app/uzsu' };
+  const teamBlock = (team: number): string =>
+    [
+      `<blockquote expandable><b>Team ${team} · Germany</b>`,
+      '<i>Overdue</i>',
+      ...Array.from({ length: 10 }, (_, i) => `• <a href="https://linear.app/uzsu/issue/DEOP-${team}-${i}">DEOP-${team}-${i}</a> ${'t'.repeat(40)} · Odil · 2 d late`),
+      '</blockquote>',
+    ].join('\n');
+  const blocks = Array.from({ length: 30 }, (_, i) => teamBlock(i));
+  const long: BriefMessage = { summary: '<b>Linear</b> · all quiet', details: blocks.join('\n\n'), linearUrl: 'https://linear.app/uzsu' };
 
-  it('keeps every part valid and under 4096 characters, the quote closed and reopened, the link button on the last', async () => {
+  it('packs whole team blocks per message, never cutting inside one, with the link button on the last', async () => {
     const h = await createHarness({ brief: providerOf(long), briefTelegramId: TG.amina.id });
     await h.send(privateText(TG.amina, '/brief'));
 
@@ -127,11 +136,29 @@ describe('a long brief', () => {
       const html = String(part.payload.text);
       expect(htmlProblem(html)).toBeNull();
       expect(html.replace(/<[^>]*>/g, '').length).toBeLessThanOrEqual(4096);
-      expect(html.startsWith(index === 0 ? '<b>Linear</b> · all quiet\n\n<blockquote expandable><b>⚠️ Overdue · 200</b>\n' : '<blockquote expandable>')).toBe(true);
+      if (index === 0) expect(html.startsWith('<b>Linear</b> · all quiet\n\n<blockquote expandable><b>Team 0 · Germany</b>')).toBe(true);
+      else expect(html.startsWith('<blockquote expandable><b>Team ')).toBe(true);
       expect(html.endsWith('</blockquote>')).toBe(true);
+      expect(html.split('<blockquote').length).toBe(html.split('</blockquote>').length);
+      // Every message holds only whole blocks: splitting it on the blank line gives back known blocks.
+      const pieces = index === 0 ? html.slice('<b>Linear</b> · all quiet\n\n'.length).split('\n\n') : html.split('\n\n');
+      for (const piece of pieces) expect(blocks).toContain(piece);
     }
     expect(parts.slice(0, -1).every((part) => part.payload.reply_markup === undefined)).toBe(true);
     expect(buttons(h.tg.latestShown(TG.amina.id))).toEqual(['Open Linear']);
+  });
+
+  it('splits a single team block only when it alone is larger than the message limit', async () => {
+    const huge = `<blockquote expandable><b>Huge</b>\n${Array.from({ length: 400 }, (_, i) => `• DEOP-${i} ${'t'.repeat(50)}`).join('\n')}</blockquote>`;
+    const h = await createHarness();
+    await sendBrief({ api: h.app.bot.api, logger: h.logger }, TG.amina.id, { summary: '<b>Linear</b> · all quiet', details: huge, linearUrl: null });
+    const parts = h.tg.messagesTo(TG.amina.id);
+    expect(parts.length).toBeGreaterThan(1);
+    for (const part of parts) {
+      const html = String(part.payload.text);
+      expect(htmlProblem(html)).toBeNull();
+      expect(html.replace(/<[^>]*>/g, '').length).toBeLessThanOrEqual(4096);
+    }
   });
 
   it('is not sent again by the next tick when a later part failed after the first went out', async () => {

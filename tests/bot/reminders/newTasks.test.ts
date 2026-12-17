@@ -115,7 +115,7 @@ describe('the first poll', () => {
 });
 
 describe('a new assignment', () => {
-  it('is posted in the department topic with the mention, the task, its team, its due date, four buttons and silently', async () => {
+  it('is posted in the department topic with the mention, the task, its team, its due date, the task buttons and an Open in Linear button, silently', async () => {
     await seeded();
     assign({ id: 'new1', identifier: 'OPS-9', title: 'Order the banners', dueDate: '2026-11-03', url: 'https://linear.app/example/issue/OPS-9' });
 
@@ -131,6 +131,7 @@ describe('a new assignment', () => {
       { text: '👍 Got it', data: `g:${qid('new1')}` },
       { text: '💤 Tomorrow', data: `z:${qid('new1')}` },
       { text: '🔕 Stop for this task', data: `m:${qid('new1')}` },
+      { text: 'Open in Linear', url: 'https://linear.app/example/issue/OPS-9' },
     ]);
   });
 

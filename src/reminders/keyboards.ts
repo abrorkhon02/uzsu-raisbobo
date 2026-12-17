@@ -1,5 +1,6 @@
 import { InlineKeyboard } from 'grammy';
 import { button } from './copy';
+import { safeUrl } from './html';
 
 /**
  * Callback data is limited to 64 bytes: a prefix and the issue id of the
@@ -16,12 +17,15 @@ export const stopData = (issueId: string): string => `${STOP_PREFIX}${issueId}`;
 export const gotItData = (issueId: string): string => `${GOT_IT_PREFIX}${issueId}`;
 export const snoozeData = (issueId: string): string => `${SNOOZE_PREFIX}${issueId}`;
 
-/** The four buttons under a reminder or a new-task message, in two rows. The title in the text is the link to the task. */
-export function reminderKeyboard(issueId: string): InlineKeyboard {
-  return new InlineKeyboard()
+/** The four buttons under a reminder or a new-task message, in two rows, and an Open in Linear button when the task has an https link. */
+export function reminderKeyboard(issueId: string, issueUrl?: string): InlineKeyboard {
+  const keyboard = new InlineKeyboard()
     .text(button.done, doneData(issueId))
     .text(button.gotIt, gotItData(issueId))
     .row()
     .text(button.tomorrow, snoozeData(issueId))
     .text(button.stop, stopData(issueId));
+  const url = issueUrl === undefined ? null : safeUrl(issueUrl);
+  if (url !== null) keyboard.row().url(button.openInLinear, url);
+  return keyboard;
 }

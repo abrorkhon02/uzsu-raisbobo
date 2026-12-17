@@ -272,7 +272,7 @@ export class ReminderService {
         ...HTML_OPTIONS,
         message_thread_id: department.topicId,
         disable_notification: true,
-        reply_markup: reminderKeyboard(issue.id),
+        reply_markup: reminderKeyboard(issue.id, snapshot.url),
       });
       messageId = sent.message_id;
     } catch (error) {

@@ -153,14 +153,22 @@ describe('the brief text', () => {
     );
     expect(result.message.details).toBe(
       [
-        '<i>Overdue</i>',
-        `• ${issueLink('IT-7')} Renew the domain · nobody · 10 d`,
-        `• ${issueLink('OPS-12')} Book the hall · Amina · 3 d`,
-        '<i>Due today</i>',
-        `• ${issueLink('OPS-13')} Order tea · Bek`,
-        '<i>Stuck</i>',
-        `• ${issueLink('OPS-14')} Archive the old budget files · Amina`,
-      ].join('\n'),
+        [
+          '<blockquote expandable><b>Operations</b>',
+          '<i>Overdue</i>',
+          `• ${issueLink('OPS-12')} Book the hall · Amina · 3 d late`,
+          '<i>Due today</i>',
+          `• ${issueLink('OPS-13')} Order tea · Bek`,
+          '<i>Stuck</i>',
+          `• ${issueLink('OPS-14')} Archive the old budget files · Amina · 19 d stuck</blockquote>`,
+        ].join('\n'),
+        [
+          '<blockquote expandable><b>Germany IT</b>',
+          '<i>Overdue</i>',
+          `• ${issueLink('IT-7')} Renew the domain · nobody · 10 d late</blockquote>`,
+        ].join('\n'),
+        '<blockquote expandable><b>GitHub</b> <code>owner/repo</code> 3 open · 1 draft · oldest 9 d · ⚠️ CI failing on main\n<code>owner/broken</code> could not be read</blockquote>',
+      ].join('\n\n'),
     );
     expect(result.message.linearUrl).toBe('https://linear.app/example');
     expect(result.message.linearLinks).toBeUndefined();
@@ -180,7 +188,7 @@ describe('the brief text', () => {
     );
 
     expect(message.summary).toBe([GREETING, '', '<b>Mail</b> 4 unread', '', 'Linear, GitHub, Health: all quiet'].join('\n'));
-    expect(message.details).toBeNull();
+    expect(message.details).toBe('<blockquote expandable><b>Mail</b> 4 unread</blockquote>');
     expect(message.linearUrl).toBeNull();
   });
 
@@ -255,18 +263,26 @@ describe('the brief text', () => {
     );
     expect(message.details).toBe(
       [
-        '<b>Germany</b>',
-        '<i>Overdue</i>',
-        `• ${issueLink('OPS-144')} Flyer print · Jasurbek · 6 d`,
-        `• ${issueLink('OPS-151')} Catering quote · Odil · 2 d`,
-        '<i>Stuck</i>',
-        `• ${issueLink('IT-118')} Alumni list · Umid`,
-        '',
-        '<b>UK</b>',
-        '<i>Stuck</i>',
-        `• <a href="https://linear.app/uzsu-uk/issue/UKOP-77">UKOP-77</a> Society forms · Oyatullo`,
-        `• <a href="https://linear.app/uzsu-uk/issue/UKOP-80">UKOP-80</a> Budget sheet · Oyatullo`,
-      ].join('\n'),
+        [
+          '<blockquote expandable><b>Operations · Germany</b>',
+          '<i>Overdue</i>',
+          `• ${issueLink('OPS-144')} Flyer print · Jasurbek · 6 d late`,
+          `• ${issueLink('OPS-151')} Catering quote · Odil · 2 d late</blockquote>`,
+        ].join('\n'),
+        [
+          '<blockquote expandable><b>UK Operations · UK</b>',
+          '<i>Stuck</i>',
+          `• <a href="https://linear.app/uzsu-uk/issue/UKOP-77">UKOP-77</a> Society forms · Oyatullo · 18 d stuck`,
+          `• <a href="https://linear.app/uzsu-uk/issue/UKOP-80">UKOP-80</a> Budget sheet · Oyatullo · 17 d stuck</blockquote>`,
+        ].join('\n'),
+        [
+          '<blockquote expandable><b>Germany IT · Germany</b>',
+          '<i>Stuck</i>',
+          `• ${issueLink('IT-118')} Alumni list · Umid · 19 d stuck</blockquote>`,
+        ].join('\n'),
+        '<blockquote expandable><b>Mail</b> 12 unread · 2 waiting 2 d+</blockquote>',
+        '<blockquote expandable><b>GitHub</b> <code>uzsu_web</code> 3 open · oldest 5 d</blockquote>',
+      ].join('\n\n'),
     );
     expect(message.linearLinks).toEqual([
       { label: 'Linear DE', url: 'https://linear.app/example' },
@@ -274,7 +290,7 @@ describe('the brief text', () => {
     ]);
   });
 
-  it('keeps one Linear line and no country headings when any workspace names no country', () => {
+  it('keeps one Linear line in the summary while each team block shows its own country when known', () => {
     const team = (key: string, name: string): LinearTeam => ({ id: `${key}:t`, key, name });
     const de = inWorkspace('DE_OPS', anIssue(1, team('DEOP', 'Alpha'), 'Late', opsState('ops-todo'), 'Odil R.', '2026-11-05', '2026-11-06T10:00:00.000Z'));
     const uk = inWorkspace('UK_OPS', anIssue(3, team('UKOP', 'Beta'), 'Idle', opsState('ops-progress'), 'Amina K.', null, '2026-10-20T10:00:00.000Z'));
@@ -285,18 +301,28 @@ describe('the brief text', () => {
     expect(message.summary).toBe([GREETING, '', '<b>Linear</b> ⚠️ 1 overdue · 2 stuck', '', 'Health: all quiet'].join('\n'));
     expect(message.details).toBe(
       [
-        '<i>Overdue</i>',
-        `• ${issueLink('DEOP-1')} Late · Odil · 3 d`,
-        '<i>Stuck</i>',
-        `• ${issueLink('UKOP-3')} Idle · Amina`,
-        `• ${issueLink('MAIN-2')} Stale · Bek`,
-      ].join('\n'),
+        [
+          '<blockquote expandable><b>Alpha · Germany</b>',
+          '<i>Overdue</i>',
+          `• ${issueLink('DEOP-1')} Late · Odil · 3 d late</blockquote>`,
+        ].join('\n'),
+        [
+          '<blockquote expandable><b>Beta · UK</b>',
+          '<i>Stuck</i>',
+          `• ${issueLink('UKOP-3')} Idle · Amina · 19 d stuck</blockquote>`,
+        ].join('\n'),
+        [
+          '<blockquote expandable><b>Gamma</b>',
+          '<i>Stuck</i>',
+          `• ${issueLink('MAIN-2')} Stale · Bek · 18 d stuck</blockquote>`,
+        ].join('\n'),
+      ].join('\n\n'),
     );
     expect(message.linearLinks).toBeUndefined();
 
     const onlyDe = formatBrief({ linear: collectLinear([de], TODAY, NOW), github: NO_GITHUB, health: [] }, NOW, pick);
     expect(onlyDe.summary).toContain('<b>Linear</b> ⚠️ 1 overdue');
-    expect(onlyDe.details).toBe(['<i>Overdue</i>', `• ${issueLink('DEOP-1')} Late · Odil · 3 d`].join('\n'));
+    expect(onlyDe.details).toBe(['<blockquote expandable><b>Alpha · Germany</b>', '<i>Overdue</i>', `• ${issueLink('DEOP-1')} Late · Odil · 3 d late</blockquote>`].join('\n'));
   });
 
   it('keeps same-named teams of different workspaces apart, each with its own cap and country', () => {
@@ -314,15 +340,18 @@ describe('the brief text', () => {
     expect(summary).toContain('<b>Linear DE</b> ⚠️ 10 overdue\n<b>Linear UK</b> ⚠️ 1 overdue');
     expect(details).toBe(
       [
-        '<b>Germany</b>',
-        '<i>Overdue</i>',
-        ...[1, 10, 2, 3, 4, 5, 6, 7].map((n) => `• ${issueLink(`DEEV-${n}`)} Task ${n} · Odil · 3 d`),
-        '+2 more',
-        '',
-        '<b>UK</b>',
-        '<i>Overdue</i>',
-        `• ${issueLink('UKEV-1')} Society forms · Oyatullo · 2 d`,
-      ].join('\n'),
+        [
+          '<blockquote expandable><b>Events · Germany</b>',
+          '<i>Overdue</i>',
+          ...[1, 10, 2, 3, 4, 5, 6, 7].map((n) => `• ${issueLink(`DEEV-${n}`)} Task ${n} · Odil · 3 d late`),
+          '+2 more</blockquote>',
+        ].join('\n'),
+        [
+          '<blockquote expandable><b>Events · UK</b>',
+          '<i>Overdue</i>',
+          `• ${issueLink('UKEV-1')} Society forms · Oyatullo · 2 d late</blockquote>`,
+        ].join('\n'),
+      ].join('\n\n'),
     );
   });
 
@@ -355,7 +384,7 @@ describe('the brief text', () => {
       NOW,
     );
     const { details } = formatBrief({ linear: section, github: NO_GITHUB, health: [] }, NOW, pick);
-    expect(details).toContain('Fix &lt;b&gt;bold&lt;/b&gt; &amp; &quot;q&quot; · &lt;a&gt;Eve&lt;/a&gt; · 3 d');
+    expect(details).toContain('Fix &lt;b&gt;bold&lt;/b&gt; &amp; &quot;q&quot; · &lt;a&gt;Eve&lt;/a&gt; · 3 d late');
     expect(details).not.toContain('<b>bold</b>');
   });
 
@@ -395,7 +424,7 @@ describe('the brief text', () => {
     expect(result.message.summary).toContain('<b>Linear</b> could not be read');
     expect(result.message.summary).toContain('<b>GitHub</b> <code>owner/broken</code> could not be read');
     expect(result.message.summary).toContain('<b>Health</b> could not be read');
-    expect(result.message.details).toBeNull();
+    expect(result.message.details).toBe('<blockquote expandable><b>GitHub</b> <code>owner/broken</code> could not be read</blockquote>');
   });
 
   it('cuts a long title at 60 characters', () => {

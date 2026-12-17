@@ -43,6 +43,7 @@ export const button = {
   tomorrow: '💤 Tomorrow',
   stop: '🔕 Stop for this task',
   openInGroup: 'Open in group',
+  openInLinear: 'Open in Linear',
 };
 
 export const notForYou = 'This bot is for UzSU executives only.';

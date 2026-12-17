@@ -71,7 +71,7 @@ describe('create_poll', () => {
     expect(stored.map((p) => [p.question, p.options, p.anonymous, p.multiple, p.messageId, p.createdBy])).toEqual([
       ['Lunch?', ['Pizza', 'Sushi'], false, false, sent[0]!.messageId, TG.amina.id],
     ]);
-    expect(lastCard(h).text).toContain('✅ Poll posted');
+    expect(lastCard(h).text).toBe('Poll posted.');
   });
 
   it('sends an anonymous multiple-answer poll when asked, in the topic it was asked in', async () => {
@@ -166,7 +166,7 @@ describe('close_poll', () => {
     const stored = (await h.rawStore.listPollsInChat(GROUP_ID, 10))[0]!;
     expect(stored.closedAt).not.toBeNull();
     expect(stored.totals).toEqual({ counts: [3, 1], voters: 4, options: [{ persistentId: 'id-Pizza', text: 'Pizza', addedBy: null }, { persistentId: 'id-Sushi', text: 'Sushi', addedBy: null }] });
-    expect(lastCard(h).text).toContain('✅ Poll closed');
+    expect(lastCard(h).text).toBe('Poll closed.');
 
     const again = await ask(h, 'close_poll', {});
     expect(again.is_error).toBe(true);
@@ -377,7 +377,7 @@ describe('pin_message and unpin_message', () => {
     await h.press(TG.amina, lastCard(h), '✅ Do it');
 
     expect(h.tg.callsOf('pinChatMessage').map((c) => c.payload)).toEqual([{ chat_id: GROUP_ID, message_id: 4242, disable_notification: true }]);
-    expect(lastCard(h).text).toContain('✅ Pinned');
+    expect(lastCard(h).text).toBe('Message pinned.');
   });
 
   it('pins and unpins the latest poll when there is no reply', async () => {
@@ -393,7 +393,7 @@ describe('pin_message and unpin_message', () => {
     await ask(h, 'unpin_message', {});
     await h.press(TG.amina, lastCard(h), '✅ Do it');
     expect(h.tg.callsOf('unpinChatMessage').map((c) => c.payload)).toEqual([{ chat_id: GROUP_ID, message_id: messageId }]);
-    expect(lastCard(h).text).toContain('✅ Unpinned');
+    expect(lastCard(h).text).toBe('Message unpinned.');
   });
 
   it('has nothing to pin without a reply or a poll', async () => {

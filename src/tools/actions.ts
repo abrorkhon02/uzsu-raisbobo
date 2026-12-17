@@ -443,6 +443,111 @@ export function cardPlain(payload: ActionPayload, state: CardState, created?: Cr
   return [header, ...(status === null ? [] : [status]), body].map(htmlToPlain).join('\n\n');
 }
 
+/** The past-tense line of each change of a done Linear action. */
+function linearDoneLines(payload: ActionPayload, today: string | undefined): string[] {
+  const id = 'identifier' in payload ? escapeHtml(payload.identifier) : '';
+  const when = (date: string | null): string => (date === null ? 'removed' : `moved to ${escapeHtml(dayLabel(date, today))}`);
+  switch (payload.kind) {
+    case 'set_due_date':
+      return [payload.dueDate === null ? `Due date of ${id} removed.` : `Due date of ${id} ${when(payload.dueDate)}.`];
+    case 'set_state':
+      return [`${id} moved to ${escapeHtml(shown(payload.stateName))}.`];
+    case 'assign':
+      return [payload.assigneeId === null ? `Assignee removed from ${id}.` : `${id} assigned to ${escapeHtml(shown(payload.assigneeName ?? 'someone'))}.`];
+    case 'update_issue': {
+      const lines: string[] = [];
+      if (payload.stateId !== undefined) lines.push(`${id} moved to ${escapeHtml(shown(payload.stateName ?? ''))}.`);
+      if (payload.dueDate !== undefined) lines.push(payload.dueDate === null ? `Due date of ${id} removed.` : `Due date of ${id} ${when(payload.dueDate)}.`);
+      if (payload.assigneeId !== undefined) {
+        lines.push(payload.assigneeId === null ? `Assignee removed from ${id}.` : `${id} assigned to ${escapeHtml(shown(payload.assigneeName ?? 'someone'))}.`);
+      }
+      if (payload.priority !== undefined) lines.push(`Priority of ${id} set to ${escapeHtml(priorityLabel(payload.priority) ?? String(payload.priority))}.`);
+      return lines;
+    }
+    case 'add_comment':
+      return [`Comment added to ${id}.`];
+    default:
+      return [];
+  }
+}
+
+/** The one- or few-line past-tense result a resolved card shows in place of the card. */
+export function cardResultText(payload: ActionPayload, state: CardState, created?: CreatedIssue, today?: string, note?: CardNote): string {
+  if (state === 'cancelled') return cardStatus.cancelled;
+  if (state !== 'done') return statusLine(payload, state, created, note) ?? cardStatus[state] ?? '';
+  if (note === 'partial') return notionStatus.partial;
+  switch (payload.kind) {
+    case 'set_due_date':
+    case 'set_state':
+    case 'assign':
+    case 'update_issue':
+    case 'add_comment':
+      return linearDoneLines(payload, today).join('\n');
+    case 'create_issue':
+      return created === undefined ? 'Issue created.' : `Created ${escapeHtml(shown(created.identifier, 32))}.`;
+    case 'save_fact':
+      return saveCardStatus(payload.visibility, state) ?? saveStatus.exec;
+    case 'forget_message':
+      return forgetStatus.done;
+    case 'update_person': {
+      const name = escapeHtml(shown(payload.personName));
+      if (payload.personId === null) return `Added ${name} to the register.`;
+      return payload.changes
+        .map((change) => {
+          const value = change.after === null ? 'cleared' : `set to ${escapeHtml(personValue(change.field, change.after))}`;
+          return `${name}: ${FIELD_LABELS[change.field]} ${value}.`;
+        })
+        .join('\n');
+    }
+    case 'notion_create_page':
+      return `Created Notion page "${escapeHtml(singleLine(payload.title))}".`;
+    case 'notion_append':
+      return `Added text to Notion page "${escapeHtml(singleLine(payload.targetTitle))}".`;
+    case 'notion_update_property':
+      return `Changed ${escapeHtml(singleLine(payload.property))} on Notion page "${escapeHtml(singleLine(payload.targetTitle))}".`;
+    case 'create_poll':
+    case 'close_poll':
+    case 'pin_message':
+    case 'unpin_message':
+      return pollStatus.done[payload.kind];
+    case 'chat_reminder':
+      return reminderStatus.done;
+  }
+}
+
+/** The plain-text form of a resolved card's result. */
+export function cardResultPlain(payload: ActionPayload, state: CardState, created?: CreatedIssue, today?: string, note?: CardNote): string {
+  return htmlToPlain(cardResultText(payload, state, created, today, note));
+}
+
+/** The one URL button a done card carries when it affected a Linear issue or a Notion page. */
+export function cardResultLink(payload: ActionPayload, state: CardState, created?: CreatedIssue): { label: string; url: string } | null {
+  if (state !== 'done') return null;
+  switch (payload.kind) {
+    case 'set_due_date':
+    case 'set_state':
+    case 'assign':
+    case 'update_issue':
+    case 'add_comment': {
+      const url = payload.url === undefined ? null : safeUrl(payload.url);
+      return url === null ? null : { label: `Open ${shown(payload.identifier, 32)}`, url };
+    }
+    case 'create_issue': {
+      const url = created === undefined ? null : safeUrl(created.url);
+      return url === null || created === undefined ? null : { label: `Open ${shown(created.identifier, 32)}`, url };
+    }
+    case 'notion_create_page':
+    case 'notion_append':
+    case 'notion_update_property': {
+      const raw = payload.kind === 'notion_create_page' ? created?.url : payload.targetUrl;
+      const url = raw === undefined ? null : safeUrl(raw);
+      return url === null ? null : { label: 'Open page', url };
+    }
+    default:
+      return null;
+  }
+}
+
 function cardSections(payload: ActionPayload, state: CardState, created: CreatedIssue | undefined, today: string | undefined, note?: CardNote): { header: string; body: string; status: string | null } {
   const parts = cardParts(payload, today);
   const issue = payload.kind === 'create_issue' && created ? issueLine({ identifier: created.identifier, title: payload.title, url: created.url }) : parts.issue;
@@ -540,11 +645,8 @@ function personCardStatus(state: CardState, note: PersonNote | undefined): strin
 }
 
 /** A Notion card names Notion in its outcome, and never points at Linear. */
-function notionCardStatus(state: CardState, note: NotionNote | undefined, created: CreatedIssue | undefined): string | null {
-  if (state === 'done' && note === 'partial') {
-    const url = created === undefined ? null : safeUrl(created.url);
-    return url === null ? notionStatus.partial : `${notionStatus.partial}\n<a href="${escapeHtml(url)}">Open the page</a>`;
-  }
+function notionCardStatus(state: CardState, note: NotionNote | undefined, _created: CreatedIssue | undefined): string | null {
+  if (state === 'done' && note === 'partial') return notionStatus.partial;
   if (state === 'failed' && note !== undefined && note !== 'partial') return notionStatus.rejected[note];
   if (state === 'done' || state === 'failed' || state === 'interrupted') return notionStatus[state];
   return cardStatus[state];

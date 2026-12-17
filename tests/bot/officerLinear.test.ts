@@ -118,7 +118,8 @@ describe('officer Linear changes', () => {
       { method: 'updateIssue', args: ['issue-OPS-12', { dueDate: '2026-11-30' }] },
       { method: 'addComment', args: ['issue-OPS-12', 'Log: Olim asked to update deadline from 2026-11-20 to 2026-11-30. Done.'] },
     ]);
-    expect(h.tg.message(GROUP_ID, card.messageId).text).toBe(`${CARD}\n\n✅ Done`);
+    expect(h.tg.message(GROUP_ID, card.messageId).text).toBe('Due date of OPS-12 moved to 30 Nov.');
+    expect(h.tg.message(GROUP_ID, card.messageId).buttons).toEqual([{ text: 'Open OPS-12', url: 'https://linear.app/example/issue/OPS-12' }]);
     expect(await h.actionLog()).toEqual([{ telegramUserId: OFFICER.id, kind: 'set_due_date', linearIdentifier: 'OPS-12', outcome: 'done' }]);
   });
 
@@ -140,7 +141,7 @@ describe('officer Linear changes', () => {
     await h.press(OFFICER, card, '✅ Do it');
 
     expect(linear.mutations).toEqual([]);
-    expect(h.tg.message(GROUP_ID, card.messageId).text).toBe(`${CARD}\n\n${linearStatus.rejected.team}`);
+    expect(h.tg.message(GROUP_ID, card.messageId).text).toBe(linearStatus.rejected.team);
     expect(await h.actionLog()).toEqual([{ telegramUserId: OFFICER.id, kind: 'set_due_date', linearIdentifier: 'OPS-12', outcome: 'failed' }]);
   });
 
@@ -189,7 +190,7 @@ describe('officer Linear changes', () => {
     await h.press(OFFICER, card, '✅ Do it');
 
     expect(linear.mutations).toEqual([]);
-    expect(h.tg.message(GROUP_ID, card.messageId).text).toBe(`${CARD}\n\n${linearStatus.rejected.limit}`);
+    expect(h.tg.message(GROUP_ID, card.messageId).text).toBe(linearStatus.rejected.limit);
   });
 
   it('lets an officer create an issue only in an own team', async () => {

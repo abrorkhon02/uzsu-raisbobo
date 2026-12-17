@@ -9,6 +9,8 @@ export interface BriefIssueLine {
   assignee: string;
   /** Days past the due date; only overdue lines carry it. */
   daysLate?: number;
+  /** Whole days since the issue last changed; only stuck lines carry it. */
+  daysStuck?: number;
   /** The issue page in Linear. */
   url: string;
 }
@@ -18,7 +20,11 @@ export type BriefCountry = 'DE' | 'UK';
 
 /** The lines of one team in one section, plus the overflow count. */
 export interface BriefTeamGroup {
-  /** Set only when the brief splits by country; null otherwise. */
+  /** The workspace-prefixed Linear team id. */
+  teamId: string;
+  /** The Linear team's name. */
+  team: string;
+  /** The country of the team's workspace, or null when the issue names none. */
   country: BriefCountry | null;
   lines: BriefIssueLine[];
   /** Lines past the 8-line cap. */

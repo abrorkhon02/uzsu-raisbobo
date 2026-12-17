@@ -20,6 +20,9 @@ import { REGISTER_COUNTRIES, type ActionOutcome, type PendingAction, type Pendin
 import {
   cardText,
   cardPlain,
+  cardResultText,
+  cardResultPlain,
+  cardResultLink,
   executeAction,
   isChatAction,
   isNotionAction,
@@ -278,7 +281,7 @@ export class ActionService {
       logError(logger, error, 'card_post_failed');
       await store.deletePending(id).catch((e: unknown) => logError(logger, e, 'pending_delete_failed'));
       if (postedId !== null) {
-        const card = this.shownCard(payload, 'cancelled', berlinDate(clock()));
+        const card = this.shownResult(payload, 'cancelled', berlinDate(clock()));
         // The card is posted but its row is gone: its buttons would answer "stale" for good, so the card is closed.
         await editHtmlMessage(api, logger, placement.chatId, postedId, card.html, card.plain).catch(
           (e: unknown) => logError(logger, e, 'card_edit_failed'),
@@ -391,7 +394,7 @@ export class ActionService {
       try {
         const result = await this.dispatch(row, payload, role);
         identifier = result.identifier;
-        if (result.url !== undefined && result.identifier !== null) created = { url: result.url, identifier: result.identifier };
+        if (result.url !== undefined) created = { url: result.url, identifier: result.identifier ?? '' };
         if (result.partial) {
           note = 'partial';
           created = { url: result.partial.url, identifier: result.partial.id };
@@ -595,6 +598,7 @@ export class ActionService {
   ): Promise<ExecutionResult> {
     const { logger } = this.options;
     let pageId = payload.targetId;
+    let pageUrl = payload.targetUrl;
     let partial: { id: string; url: string } | null = null;
     try {
       const notion = this.options.notionSources?.find((source) => source.workspace === payload.workspace)?.notion;
@@ -611,6 +615,7 @@ export class ActionService {
         if (payload.kind === 'notion_create_page') {
           const created = await notion.createPage(payload.targetId, payload.title, textToBlocks(payload.text));
           pageId = created.id;
+          pageUrl = created.url;
         } else if (payload.kind === 'notion_append') {
           await notion.appendBlocks(payload.targetId, textToBlocks(payload.text));
         } else {
@@ -633,7 +638,7 @@ export class ActionService {
     const outcome = partial === null ? 'done' : 'partial';
     logger.info({ event: 'notion_write', kind: payload.kind, pageId, outcome }, `notion write ${outcome}`);
     await this.refreshNotionPage(payload.workspace, pageId);
-    return partial === null ? { identifier: null } : { identifier: null, partial };
+    return partial === null ? { identifier: null, url: pageUrl } : { identifier: null, partial };
   }
 
   /** The target must be in the knowledge index with the card's workspace; checked again after every await, right before a dispatch. */
@@ -920,11 +925,29 @@ export class ActionService {
     };
   }
 
+  /** A resolved card's one-line result, HTML and plain, with the link rule applied. */
+  private shownResult(payload: ActionPayload, state: CardState, today: string, created?: CreatedIssue, note?: CardNote): { html: string; plain: string } {
+    const links = unaskedPolicy(this.options.linkTargets);
+    return {
+      html: filterLinks(cardResultText(payload, state, created, today, note), links),
+      plain: filterPlainLinks(truncate(cardResultPlain(payload, state, created, today, note), TELEGRAM_MAX_TEXT), links),
+    };
+  }
+
   private async editCard(row: PendingAction, payload: ActionPayload, state: CardState, created?: CreatedIssue, note?: CardNote): Promise<void> {
     if (row.cardMessageId === null) return;
     try {
-      const card = this.shownCard(payload, state, berlinDate(this.options.clock()), created, note);
-      const shown = await editHtmlMessage(this.options.api, this.options.logger, row.chatId, row.cardMessageId, card.html, card.plain);
+      const today = berlinDate(this.options.clock());
+      if (state === 'pending') {
+        const card = this.shownCard(payload, state, today, created, note);
+        const shown = await editHtmlMessage(this.options.api, this.options.logger, row.chatId, row.cardMessageId, card.html, card.plain);
+        await this.options.memory?.recordEdit(row.chatId, row.cardMessageId, shown);
+        return;
+      }
+      const card = this.shownResult(payload, state, today, created, note);
+      const link = cardResultLink(payload, state, created);
+      const replyMarkup = link === null ? undefined : { reply_markup: new InlineKeyboard().url(link.label, link.url) };
+      const shown = await editHtmlMessage(this.options.api, this.options.logger, row.chatId, row.cardMessageId, card.html, card.plain, replyMarkup);
       await this.options.memory?.recordEdit(row.chatId, row.cardMessageId, shown);
     } catch (error) {
       logError(this.options.logger, error, 'card_edit_failed');

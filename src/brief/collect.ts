@@ -43,14 +43,12 @@ export function collectLinear(issues: readonly LinearIssue[], today: IsoDate, no
   dueToday.sort((a, b) => compareText(a.identifier, b.identifier));
   stuck.sort((a, b) => compareText(a.updatedAt, b.updatedAt) || compareText(a.identifier, b.identifier));
   const countries = summarizeCountries(issues, overdue, dueToday, stuck);
-  // One rule for the summary lines and the details: countries only when the split holds.
-  const split = countries.length > 1;
   return {
-    overdue: groupByTeam(overdue, split, (issue) => issueLine(issue, daysBetween(issue.dueDate ?? today, today))),
+    overdue: groupByTeam(overdue, (issue) => issueLine(issue, daysBetween(issue.dueDate ?? today, today))),
     overdueCount: overdue.length,
-    dueToday: groupByTeam(dueToday, split, (issue) => issueLine(issue)),
+    dueToday: groupByTeam(dueToday, (issue) => issueLine(issue)),
     dueTodayCount: dueToday.length,
-    stuck: groupByTeam(stuck, split, (issue) => issueLine(issue)),
+    stuck: groupByTeam(stuck, (issue) => issueLine(issue, undefined, stuckDays(issue, now))),
     stuckCount: stuck.length,
     url: firstWorkspaceUrl([...overdue, ...dueToday, ...stuck, ...issues]),
     countries,
@@ -155,7 +153,7 @@ export async function readHealth(checker: HealthChecker, now: Date): Promise<Hea
 }
 
 /** Groups the issues by team (the workspace-prefixed team id), sorts the teams by name and caps each at 8 lines. */
-function groupByTeam(issues: readonly LinearIssue[], split: boolean, toLine: (issue: LinearIssue) => BriefIssueLine): BriefTeamGroup[] {
+function groupByTeam(issues: readonly LinearIssue[], toLine: (issue: LinearIssue) => BriefIssueLine): BriefTeamGroup[] {
   const byTeam = new Map<string, LinearIssue[]>();
   for (const issue of issues) {
     const list = byTeam.get(issue.team.id);
@@ -166,18 +164,30 @@ function groupByTeam(issues: readonly LinearIssue[], split: boolean, toLine: (is
     .sort(([idA, a], [idB, b]) => compareText(a[0]!.team.name, b[0]!.team.name) || compareText(idA, idB))
     .map(([, list]) => {
       const shown = list.slice(0, MAX_LINES_PER_TEAM);
-      return { country: split ? issueCountry(list[0]!) : null, lines: shown.map(toLine), more: Math.max(0, list.length - shown.length) };
+      return {
+        teamId: list[0]!.team.id,
+        team: list[0]!.team.name,
+        country: issueCountry(list[0]!),
+        lines: shown.map(toLine),
+        more: Math.max(0, list.length - shown.length),
+      };
     });
 }
 
-function issueLine(issue: LinearIssue, daysLate?: number): BriefIssueLine {
+function issueLine(issue: LinearIssue, daysLate?: number, daysStuck?: number): BriefIssueLine {
   return {
     identifier: issue.identifier,
     title: truncate(singleLine(issue.title), MAX_TITLE_LENGTH),
     assignee: firstName(issue.assigneeName),
     url: issue.url,
     ...(daysLate === undefined ? {} : { daysLate }),
+    ...(daysStuck === undefined ? {} : { daysStuck }),
   };
+}
+
+function stuckDays(issue: LinearIssue, now: Date): number | undefined {
+  const updated = Date.parse(issue.updatedAt);
+  return Number.isFinite(updated) ? Math.max(0, Math.floor((now.getTime() - updated) / DAY_MS)) : undefined;
 }
 
 function firstName(name: string | null): string {

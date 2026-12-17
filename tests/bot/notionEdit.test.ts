@@ -108,7 +108,8 @@ describe('notion_create_page', () => {
       },
     ]);
     expect(uk.writes).toEqual([]);
-    expect(h.tg.message(card.chatId, card.messageId).text).toBe(`${card.text}\n\n✅ Written to Notion`);
+    expect(h.tg.message(card.chatId, card.messageId).text).toBe('Created Notion page "Sponsor checklist".');
+    expect(h.tg.message(card.chatId, card.messageId).buttons).toEqual([{ text: 'Open page', url: 'https://www.notion.so/created-page' }]);
   });
 
   it('creates a page with no body from a card that shows no text', async () => {
@@ -443,7 +444,8 @@ describe('a Notion refusal on the press', () => {
     await h.press(TG.amina, card, DO_IT);
 
     expect(de.writes).toEqual([]);
-    expect(h.tg.message(card.chatId, card.messageId).text).toBe(`${card.text}\n\n⚠️ Notion did not confirm. Check the page before retrying.`);
+    expect(h.tg.message(card.chatId, card.messageId).text).toBe('⚠️ Notion did not confirm. Check the page before retrying.');
+    expect(h.tg.message(card.chatId, card.messageId).buttons).toEqual([]);
     expect(logLines(h, 'notion_write')).toMatchObject([{ kind: 'notion_append', pageId: 'page-de', outcome: 'failed' }]);
     expect(await h.actionLog()).toEqual([{ telegramUserId: TG.amina.id, kind: 'notion_append', linearIdentifier: null, outcome: 'failed' }]);
     expect(h.logs.join('')).not.toContain(SECRET);
@@ -457,7 +459,8 @@ describe('a Notion refusal on the press', () => {
 
     await h.press(TG.amina, card, DO_IT);
 
-    expect(h.tg.message(card.chatId, card.messageId).text).toBe(`${card.text}\n\n⚠️ Notion did not confirm. Check the page before retrying.`);
+    expect(h.tg.message(card.chatId, card.messageId).text).toBe('⚠️ Notion did not confirm. Check the page before retrying.');
+    expect(h.tg.message(card.chatId, card.messageId).buttons).toEqual([]);
   });
 });
 
@@ -512,7 +515,8 @@ describe('after a write', () => {
     await h.press(TG.amina, card, DO_IT);
 
     expect(de.writes).toHaveLength(1);
-    expect(h.tg.message(card.chatId, card.messageId).text).toBe(`${card.text}\n\n✅ Written to Notion`);
+    expect(h.tg.message(card.chatId, card.messageId).text).toBe('Added text to Notion page "Spring event".');
+    expect(h.tg.message(card.chatId, card.messageId).buttons).toEqual([{ text: 'Open page', url: 'https://www.notion.so/page-de' }]);
     const failures = h.logs.map((line) => JSON.parse(line) as Record<string, unknown>).filter((line) => line.msg === 'notion_refresh_failed');
     expect(failures).toMatchObject([{ level: 50, err: { name: 'NotionError', status: 404, code: 'object_not_found' } }]);
     expect((await h.rawStore.listKnowledgePages()).find((page) => page.id === 'page-de')!.text).toBe('The spring event is on 20 March.');
@@ -634,7 +638,7 @@ describe('the target at the press', () => {
     await h.press(TG.amina, card, DO_IT);
 
     expect(de.writes).toEqual([]);
-    expect(h.tg.message(card.chatId, card.messageId).text).toBe(`${card.text}\n\n⚠️ Not written: the page is no longer in the knowledge index for that workspace. Nothing changed.`);
+    expect(h.tg.message(card.chatId, card.messageId).text).toBe('⚠️ Not written: the page is no longer in the knowledge index for that workspace. Nothing changed.');
   });
 
   it('writes nothing when the page left the knowledge index', async () => {
@@ -646,7 +650,7 @@ describe('the target at the press', () => {
     await h.press(TG.amina, card, DO_IT);
 
     expect(de.writes).toEqual([]);
-    expect(h.tg.message(card.chatId, card.messageId).text).toBe(`${card.text}\n\n⚠️ Not written: the page is no longer in the knowledge index for that workspace. Nothing changed.`);
+    expect(h.tg.message(card.chatId, card.messageId).text).toBe('⚠️ Not written: the page is no longer in the knowledge index for that workspace. Nothing changed.');
     expect(await h.actionLog()).toEqual([{ telegramUserId: TG.amina.id, kind: 'notion_append', linearIdentifier: null, outcome: 'failed' }]);
     expect(logLines(h, 'notion_write')).toMatchObject([{ kind: 'notion_append', pageId: 'page-de', outcome: 'failed', reason: 'page' }]);
   });
@@ -724,7 +728,7 @@ describe('a property that changed since the card', () => {
   }
   const expectRejected = ({ h, de, card }: { h: Harness; de: FakeNotion; card: ReturnType<typeof lastCard> }) => {
     expect(de.writes).toEqual([]);
-    expect(h.tg.message(card.chatId, card.messageId).text).toBe(`${card.text}\n\n⚠️ Not written: the field changed since this card was posted. Ask again.`);
+    expect(h.tg.message(card.chatId, card.messageId).text).toBe('⚠️ Not written: the field changed since this card was posted. Ask again.');
   };
 
   it('writes nothing when the current value differs from the one on the card', async () => {
@@ -764,8 +768,9 @@ describe('a write that landed in part', () => {
     await h.press(TG.amina, card, DO_IT);
 
     const shown = h.tg.message(card.chatId, card.messageId);
-    expect(shown.text).toBe(`${card.text}\n\n⚠️ Partly written to Notion: a later part failed. Check the page before retrying.\nOpen the page`);
-    expect(shown.html).toContain('<a href="https://www.notion.so/created-page">Open the page</a>');
+    expect(shown.text).toBe('⚠️ Partly written to Notion: a later part failed. Check the page before retrying.');
+    expect(shown.html).not.toContain('Open the page');
+    expect(shown.buttons).toEqual([{ text: 'Open page', url: 'https://www.notion.so/created-page' }]);
     expect(logLines(h, 'notion_write')).toMatchObject([{ kind: 'notion_create_page', pageId: 'created-page', outcome: 'partial' }]);
     expect(index.page('created-page', 'all')).toMatchObject({ title: 'Big page', text: 'First batch only' });
     expect(await h.actionLog()).toEqual([{ telegramUserId: TG.amina.id, kind: 'notion_create_page', linearIdentifier: null, outcome: 'done' }]);
@@ -781,7 +786,8 @@ describe('a write that landed in part', () => {
 
     await h.press(TG.amina, card, DO_IT);
 
-    expect(h.tg.message(card.chatId, card.messageId).html).toContain('<a href="https://www.notion.so/page-de">Open the page</a>');
+    expect(h.tg.message(card.chatId, card.messageId).html).not.toContain('Open the page');
+    expect(h.tg.message(card.chatId, card.messageId).buttons).toEqual([{ text: 'Open page', url: 'https://www.notion.so/page-de' }]);
     expect(h.tg.message(card.chatId, card.messageId).text).toContain('⚠️ Partly written to Notion');
     expect(logLines(h, 'notion_write')).toMatchObject([{ kind: 'notion_append', pageId: 'page-de', outcome: 'partial' }]);
     expect(index.page('page-de', 'all')!.text).toBe('Half of the text');

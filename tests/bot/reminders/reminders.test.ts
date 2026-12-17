@@ -196,7 +196,7 @@ describe('which tasks are reminded', () => {
 });
 
 describe('where reminders are posted', () => {
-  it('puts a reminder in the topic of the assignee\'s department, with the mention, four buttons in two rows, silently', async () => {
+  it('puts a reminder in the topic of the assignee\'s department, with the mention, the task buttons and an Open in Linear button, silently', async () => {
     assign({ id: 'i1', identifier: 'OPS-1', title: 'Book the hall', dueDate: DUE_TODAY, url: 'https://linear.app/example/issue/OPS-1' });
     h.linear.setIssue(makeIssue({ id: 'f1', identifier: 'FIN-1', title: 'Close the books', dueDate: DUE_TODAY, assigneeId: LINEAR_IDS.dilnoza }));
 
@@ -209,13 +209,14 @@ describe('where reminders are posted', () => {
     expect(String(finance[0]!.payload.text)).toContain('FIN-1 Close the books');
     // Silent for the group; the mention is in the text.
     expect(ops[0]!.payload.disable_notification).toBe(true);
-    expect(rows(ops[0]!.payload.reply_markup)).toEqual([['✅ Done', '👍 Got it'], ['💤 Tomorrow', '🔕 Stop for this task']]);
+    expect(rows(ops[0]!.payload.reply_markup)).toEqual([['✅ Done', '👍 Got it'], ['💤 Tomorrow', '🔕 Stop for this task'], ['Open in Linear']]);
     const shown = h.tg.message(GROUP.chatId, ops[0]!.messageId!);
     expect(shown.buttons).toEqual([
       { text: '✅ Done', data: `d:${qid('i1')}` },
       { text: '👍 Got it', data: `g:${qid('i1')}` },
       { text: '💤 Tomorrow', data: `z:${qid('i1')}` },
       { text: '🔕 Stop for this task', data: `m:${qid('i1')}` },
+      { text: 'Open in Linear', url: 'https://linear.app/example/issue/OPS-1' },
     ]);
   });
 

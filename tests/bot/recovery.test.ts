@@ -21,8 +21,7 @@ async function proposeDueDate() {
   await h.send(privateText(TG.amina, 'move OPS-12 to the 30th'));
   const card = h.tg.cardsIn(TG.amina.id)[0]!;
   const id = parseCallbackData(card.buttons[0]!.data!)!.id;
-  const body = `${card.text}\n\n`;
-  return { card, id, body };
+  return { card, id };
 }
 
 const DUE_MUTATIONS = [
@@ -32,20 +31,20 @@ const DUE_MUTATIONS = [
 
 describe('an action left running by a stopped process', () => {
   it('is interrupted at startup: card footer, no buttons, payload cleared, audit row', async () => {
-    const { card, id, body } = await proposeDueDate();
+    const { card, id } = await proposeDueDate();
     // The process claimed the action and stopped before Linear answered.
     expect(await h.store.claimPending(id, h.now.value)).toBe(true);
 
     await h.app.recover();
 
-    expect(h.tg.message(TG.amina.id, card.messageId)).toMatchObject({ text: `${body}${INTERRUPTED}`, buttons: [] });
+    expect(h.tg.message(TG.amina.id, card.messageId)).toMatchObject({ text: INTERRUPTED, buttons: [] });
     expect(await h.store.getPending(id)).toMatchObject({ state: 'interrupted', payload: {} });
     expect((await h.actionLog()).map((e) => e.outcome)).toEqual(['interrupted']);
     expect(h.linear.mutations).toEqual([]);
   });
 
   it('is interrupted by the minute sweep once it has run for 5 minutes, not before', async () => {
-    const { card, id, body } = await proposeDueDate();
+    const { card, id } = await proposeDueDate();
     await h.store.claimPending(id, h.now.value);
 
     await h.advance(4 * MINUTE);
@@ -53,22 +52,22 @@ describe('an action left running by a stopped process', () => {
 
     await h.advance(1 * MINUTE);
     expect(await h.store.getPending(id)).toMatchObject({ state: 'interrupted', payload: {} });
-    expect(h.tg.message(TG.amina.id, card.messageId)).toMatchObject({ text: `${body}${INTERRUPTED}`, buttons: [] });
+    expect(h.tg.message(TG.amina.id, card.messageId)).toMatchObject({ text: INTERRUPTED, buttons: [] });
     expect((await h.actionLog()).map((e) => e.outcome)).toEqual(['interrupted']);
   });
 
   it('keeps the real outcome on the card when the run edited it but could not store its final state', async () => {
-    const { card, id, body } = await proposeDueDate();
+    const { card, id } = await proposeDueDate();
     h.failStore('finishPending');
 
     await h.press(TG.amina, card, '✅ Do it');
-    expect(h.tg.message(TG.amina.id, card.messageId).text).toBe(`${body}✅ Done`);
+    expect(h.tg.message(TG.amina.id, card.messageId).text).toBe('Due date of OPS-12 moved to 30 Nov.');
     expect(await h.store.getPending(id)).toMatchObject({ state: 'running', payload: {} });
 
     await h.advance(5 * MINUTE);
 
     expect(await h.store.getPending(id)).toMatchObject({ state: 'interrupted', payload: {} });
-    expect(h.tg.message(TG.amina.id, card.messageId).text).toBe(`${body}✅ Done`);
+    expect(h.tg.message(TG.amina.id, card.messageId).text).toBe('Due date of OPS-12 moved to 30 Nov.');
     expect((await h.actionLog()).map((e) => e.outcome)).toEqual(['done', 'interrupted']);
   });
 
@@ -88,7 +87,7 @@ describe('an action left running by a stopped process', () => {
 
 describe('an action this process is still running', () => {
   it('runs at once, without waiting for a press answer that stalls past 5 minutes', async () => {
-    const { card, id, body } = await proposeDueDate();
+    const { card, id } = await proposeDueDate();
     let releaseAnswer: () => void = () => undefined;
     let answerReached: () => void = () => undefined;
     const reached = new Promise<void>((resolve) => {
@@ -114,7 +113,7 @@ describe('an action this process is still running', () => {
 
     expect(h.linear.mutations).toEqual(DUE_MUTATIONS);
     expect(await h.store.getPending(id)).toMatchObject({ state: 'done', payload: {} });
-    expect(h.tg.message(TG.amina.id, card.messageId).text).toBe(`${body}✅ Done`);
+    expect(h.tg.message(TG.amina.id, card.messageId).text).toBe('Due date of OPS-12 moved to 30 Nov.');
     expect((await h.actionLog()).map((e) => e.outcome)).toEqual(['done']);
   });
 
@@ -137,7 +136,7 @@ describe('an action this process is still running', () => {
   }
 
   it('never starts the Linear call of a claim that grew older than 5 minutes before dispatch', async () => {
-    const { card, id, body } = await proposeDueDate();
+    const { card, id } = await proposeDueDate();
     const gate = holdBeforeDispatch(id);
 
     await h.deliver(callback(TG.amina, card.chatId, card.buttons[0]!.data!, card.messageId));
@@ -149,12 +148,12 @@ describe('an action this process is still running', () => {
 
     expect(h.linear.mutations).toEqual([]);
     expect(await h.store.getPending(id)).toMatchObject({ state: 'interrupted', payload: {} });
-    expect(h.tg.message(TG.amina.id, card.messageId)).toMatchObject({ text: `${body}${INTERRUPTED}`, buttons: [] });
+    expect(h.tg.message(TG.amina.id, card.messageId)).toMatchObject({ text: INTERRUPTED, buttons: [] });
     expect((await h.actionLog()).map((e) => e.outcome)).toEqual(['interrupted']);
   });
 
   it('lets the sweep interrupt a claim that is held before dispatch, and its run then calls no Linear', async () => {
-    const { card, id, body } = await proposeDueDate();
+    const { card, id } = await proposeDueDate();
     const gate = holdBeforeDispatch(id);
 
     await h.deliver(callback(TG.amina, card.chatId, card.buttons[0]!.data!, card.messageId));
@@ -166,12 +165,12 @@ describe('an action this process is still running', () => {
     await h.app.idle();
 
     expect(h.linear.mutations).toEqual([]);
-    expect(h.tg.message(TG.amina.id, card.messageId)).toMatchObject({ text: `${body}${INTERRUPTED}`, buttons: [] });
+    expect(h.tg.message(TG.amina.id, card.messageId)).toMatchObject({ text: INTERRUPTED, buttons: [] });
     expect((await h.actionLog()).map((e) => e.outcome)).toEqual(['interrupted']);
   });
 
   it('is not taken for stranded while its dispatched Linear call takes longer than 5 minutes', async () => {
-    const { card, id, body } = await proposeDueDate();
+    const { card, id } = await proposeDueDate();
     let releaseLinear: () => void = () => undefined;
     h.linear.gate = new Promise<void>((resolve) => {
       releaseLinear = resolve;
@@ -186,7 +185,7 @@ describe('an action this process is still running', () => {
 
     expect(h.linear.mutations).toEqual(DUE_MUTATIONS);
     expect(await h.store.getPending(id)).toMatchObject({ state: 'done', payload: {} });
-    expect(h.tg.message(TG.amina.id, card.messageId).text).toBe(`${body}✅ Done`);
+    expect(h.tg.message(TG.amina.id, card.messageId).text).toBe('Due date of OPS-12 moved to 30 Nov.');
     expect((await h.actionLog()).map((e) => e.outcome)).toEqual(['done']);
   });
 
@@ -210,7 +209,7 @@ describe('an action this process is still running', () => {
 
 describe('a running row from before the claim time was stored', () => {
   it('counts as stranded: recovery interrupts it', async () => {
-    const { card, id, body } = await proposeDueDate();
+    const { card, id } = await proposeDueDate();
     if (usingPrisma()) {
       await testPrisma().pendingAction.update({ where: { id }, data: { state: 'running', claimedAt: null } });
     } else {
@@ -222,6 +221,6 @@ describe('a running row from before the claim time was stored', () => {
     await h.app.recover();
 
     expect(await h.store.getPending(id)).toMatchObject({ state: 'interrupted', payload: {} });
-    expect(h.tg.message(TG.amina.id, card.messageId)).toMatchObject({ text: `${body}${INTERRUPTED}`, buttons: [] });
+    expect(h.tg.message(TG.amina.id, card.messageId)).toMatchObject({ text: INTERRUPTED, buttons: [] });
   });
 });

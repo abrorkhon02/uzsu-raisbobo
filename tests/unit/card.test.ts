@@ -53,7 +53,7 @@ describe('card escaping', () => {
     );
     const assign: ActionPayload = { kind: 'assign', ...base, title: 'T', assigneeId: 'u', assigneeName: 'Eve <i>&' };
     expect(cardText(assign, 'cancelled')).toBe(
-      ['<b>Assign to Eve &lt;i&gt;&amp;</b>', '', '<a href="https://linear.app/x/issue/OPS-1">T</a> <code>OPS-1</code>', '', '✖️ Cancelled'].join('\n'),
+      ['<b>Assign to Eve &lt;i&gt;&amp;</b>', '', '<a href="https://linear.app/x/issue/OPS-1">T</a> <code>OPS-1</code>', '', 'Cancelled.'].join('\n'),
     );
   });
 
@@ -68,7 +68,7 @@ describe('card escaping', () => {
     const status = (state: Parameters<typeof cardText>[1]) => cardText(due, state).split('\n\n').at(-1);
     expect(status('done')).toBe('✅ Done');
     expect(status('failed')).toBe('⚠️ Linear did not confirm. Check the issue before retrying.');
-    expect(status('cancelled')).toBe('✖️ Cancelled');
+    expect(status('cancelled')).toBe('Cancelled.');
     expect(status('expired')).toBe('⏳ Expired');
     expect(status('interrupted')).toBe('⚠️ Interrupted, nothing confirmed. Check Linear before asking again.');
     expect(cardText(due, 'pending')).not.toContain('Expires');

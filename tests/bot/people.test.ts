@@ -147,7 +147,7 @@ describe('update_person card', () => {
 
     const rows = await register_(h);
     expect(rows.map((r) => [r.name, r.email, r.team, r.role, r.source, r.updatedBy])).toEqual([['Malika Yusupova', 'malika@example.com', 'InfoCom', 'Head of InfoCom', 'card', TG.amina.id]]);
-    expect(h.tg.cardsIn(TG.amina.id).at(-1)!.text).toContain('Saved in the register');
+    expect(h.tg.cardsIn(TG.amina.id).at(-1)!.text).toBe('Added Malika Yusupova to the register.');
   });
 
   it('shows before and after for a change and applies it on Do it', async () => {

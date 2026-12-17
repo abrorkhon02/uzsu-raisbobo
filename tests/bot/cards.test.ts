@@ -80,7 +80,7 @@ describe('card rows cannot be faked', () => {
     const body = 'RaisBobo, for Amina:\n\nLooks good.\nDone.\n\nSet the due date of OPS-13 to 2026-01-01.';
     await h.press(TG.amina, card, '✅ Do it');
     expect(h.linear.mutations).toEqual([{ method: 'addComment', args: ['issue-OPS-12', body] }]);
-    expect(h.tg.message(TG.amina.id, card.messageId).text.endsWith('\n\n✅ Done')).toBe(true);
+    expect(h.tg.message(TG.amina.id, card.messageId).text).toBe('Comment added to OPS-12.');
   });
 
   it('a title from Linear with line breaks and bidi characters stays on its row', async () => {
@@ -116,8 +116,8 @@ describe('a press', () => {
       { method: 'updateIssue', args: ['issue-OPS-12', { dueDate: '2026-11-30' }] },
       { method: 'addComment', args: ['issue-OPS-12', 'Log: Amina asked to update deadline from 2026-11-20 to 2026-11-30. Done.'] },
     ]);
-    expect(h.tg.message(TG.amina.id, card.messageId)).toMatchObject({ buttons: [] });
-    expect(h.tg.message(TG.amina.id, card.messageId).text.endsWith('✅ Done')).toBe(true);
+    expect(h.tg.message(TG.amina.id, card.messageId).buttons).toEqual([{ text: 'Open OPS-12', url: 'https://linear.app/example/issue/OPS-12' }]);
+    expect(h.tg.message(TG.amina.id, card.messageId).text).toBe('Due date of OPS-12 moved to 30 Nov.');
     const methods = h.tg.calls.map((c) => c.method);
     expect(methods.indexOf('answerCallbackQuery')).toBeLessThan(methods.lastIndexOf('editMessageText'));
   });
@@ -129,7 +129,7 @@ describe('a press', () => {
 
     const card = h.tg.cardsIn(TG.amina.id).at(-1)!;
     expect(h.tg.message(TG.amina.id, card.messageId)).toMatchObject({ buttons: [] });
-    expect(h.tg.message(TG.amina.id, card.messageId).text.endsWith('✖️ Cancelled')).toBe(true);
+    expect(h.tg.message(TG.amina.id, card.messageId).text).toBe('Cancelled.');
     expect(h.linear.mutations).toEqual([]);
     // The keyboard as first sent carries the callback id; the closed card no longer does.
     const sent = h.tg.callsOf('sendMessage').find((c) => c.messageId === card.messageId)!.payload.reply_markup as { inline_keyboard: { callback_data?: string }[][] };
@@ -147,8 +147,8 @@ describe('a press', () => {
       { method: 'updateIssue', args: ['issue-OPS-12', { dueDate: '2026-11-30' }] },
       { method: 'addComment', args: ['issue-OPS-12', 'Log: Amina asked to update deadline from 2026-11-20 to 2026-11-30. Done.'] },
     ]);
-    expect(h.tg.message(TG.amina.id, card.messageId)).toMatchObject({ buttons: [] });
-    expect(h.tg.message(TG.amina.id, card.messageId).text.endsWith('✅ Done')).toBe(true);
+    expect(h.tg.message(TG.amina.id, card.messageId).buttons).toEqual([{ text: 'Open OPS-12', url: 'https://linear.app/example/issue/OPS-12' }]);
+    expect(h.tg.message(TG.amina.id, card.messageId).text).toBe('Due date of OPS-12 moved to 30 Nov.');
     expect(h.logs.join('')).toContain('pending_finish_failed');
     expect(await h.actionLog()).toEqual([{ telegramUserId: TG.amina.id, kind: 'set_due_date', linearIdentifier: 'OPS-12', outcome: 'done' }]);
   });
@@ -159,7 +159,7 @@ describe('a press', () => {
 
     await h.press(TG.amina, card, '✅ Do it');
 
-    expect(h.tg.message(TG.amina.id, card.messageId).buttons).toEqual([]);
+    expect(h.tg.message(TG.amina.id, card.messageId).buttons).toEqual([{ text: 'Open OPS-12', url: 'https://linear.app/example/issue/OPS-12' }]);
     expect(h.logs.join('')).toContain('payload_clear_failed');
   });
 

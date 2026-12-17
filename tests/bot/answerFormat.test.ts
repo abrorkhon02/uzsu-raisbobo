@@ -72,13 +72,14 @@ describe('summary and expandable details', () => {
     expect(buttons(h.tg.latestShown(TG.amina.id))).toEqual([]);
   });
 
-  it('puts the sources line between the summary and the quote', async () => {
+  it('puts the sources as URL buttons under the answer, with no sources text', async () => {
     const h = await harness({ notion: true, knowledgeIndex: index() });
     h.model.script(tool('get_knowledge_page', { id: 'page-closed' }), text(WITH_DETAILS));
     await h.send(privateText(TG.amina, 'q'));
     expect(h.tg.messagesTo(TG.amina.id)[0]!.payload.text).toBe(
-      `${SUMMARY_HTML}\n\n📄 <a href="https://www.notion.so/page-closed">Board budget</a>\n\n<blockquote expandable><b>Detailed answer</b>\n${DETAILS_HTML}</blockquote>`,
+      `${SUMMARY_HTML}\n\n<blockquote expandable><b>Detailed answer</b>\n${DETAILS_HTML}</blockquote>`,
     );
+    expect(h.tg.latestShown(TG.amina.id).buttons).toEqual([{ text: 'Board budget', url: 'https://www.notion.so/page-closed' }]);
   });
 
   it('sends an answer of 300 characters or less whole, with no quote', async () => {
@@ -215,45 +216,114 @@ describe('old Details and More buttons', () => {
 });
 
 describe('sources', () => {
-  it('shows the opened pages as one quiet line under the summary, with the exec link', async () => {
+  it('shows the opened pages as URL buttons under the summary, with the exec link and no sources text', async () => {
     const h = await harness({ notion: true, knowledgeIndex: index() });
     h.model.script(tool('get_knowledge_page', { id: 'page-closed' }), text('**900 EUR** for the board.'));
 
     await h.send(privateText(TG.amina, 'board budget?'));
 
-    expect(h.tg.textsTo(TG.amina.id)).toEqual(['900 EUR for the board.\n\n📄 Board budget']);
-    expect(h.tg.messagesTo(TG.amina.id)[0]!.payload.text).toBe(
-      '<b>900 EUR</b> for the board.\n\n📄 <a href="https://www.notion.so/page-closed">Board budget</a>',
-    );
+    expect(h.tg.textsTo(TG.amina.id)).toEqual(['900 EUR for the board.']);
+    expect(h.tg.messagesTo(TG.amina.id)[0]!.payload.text).toBe('<b>900 EUR</b> for the board.');
+    expect(h.tg.messagesTo(TG.amina.id)[0]!.payload.reply_markup).toEqual({
+      inline_keyboard: [[{ text: 'Board budget', url: 'https://www.notion.so/page-closed' }]],
+    });
   });
 
-  it('falls back to the top search hits and keeps the line when the model linked the page itself', async () => {
+  it('falls back to the top search hits as buttons, keeping the model link in the text', async () => {
     const h = await harness({ notion: true, knowledgeIndex: index() });
     h.model.script(tool('search_knowledge', { query: 'sign in' }), text('Open [Member guide](https://www.notion.so/page-open).'));
 
     await h.send(privateText(TG.amina, 'how do I sign in?'));
 
     expect(h.tg.messagesTo(TG.amina.id)[0]!.payload.text).toBe(
-      'Open <a href="https://www.notion.so/page-open">Member guide</a>.\n\n📄 <a href="https://www.notion.so/page-closed">Board budget</a> · 📄 <a href="https://www.notion.so/page-open">Member guide</a>',
+      'Open <a href="https://www.notion.so/page-open">Member guide</a>.',
     );
+    expect(h.tg.latestShown(TG.amina.id).buttons).toEqual([
+      { text: 'Board budget', url: 'https://www.notion.so/page-closed' },
+      { text: 'Member guide', url: 'https://www.notion.so/page-open' },
+    ]);
   });
 
-  it('gives a member only a page the member could read, with its published link', async () => {
+  it('gives a member only a page the member could read, with its published link as a button', async () => {
     const h = await harness({ notion: true, knowledgeIndex: index() });
     h.model.script(tools({ name: 'get_knowledge_page', input: { id: 'page-closed' } }, { name: 'get_knowledge_page', input: { id: 'page-open' } }), text('Sign in and open **My card**.'));
 
     await h.send(privateText(TG.member, 'how do I sign in?'));
 
-    expect(h.tg.messagesTo(TG.member.id)[0]!.payload.text).toBe(
-      'Sign in and open <b>My card</b>.\n\n📄 <a href="https://uzsu.notion.site/page-open">Member guide</a>',
-    );
+    expect(h.tg.messagesTo(TG.member.id)[0]!.payload.text).toBe('Sign in and open <b>My card</b>.');
+    expect(h.tg.messagesTo(TG.member.id)[0]!.payload.reply_markup).toEqual({
+      inline_keyboard: [[{ text: 'Member guide', url: 'https://uzsu.notion.site/page-open' }]],
+    });
   });
 
-  it('shows no line when a member only reached a closed page', async () => {
+  it('shows no buttons when a member only reached a closed page', async () => {
     const h = await harness({ notion: true, knowledgeIndex: index() });
     h.model.script(tool('get_knowledge_page', { id: 'page-closed' }), text('I do not have that.'));
     await h.send(privateText(TG.member, 'board budget?'));
     expect(h.tg.messagesTo(TG.member.id)[0]!.payload.text).toBe('I do not have that.');
+    expect(h.tg.messagesTo(TG.member.id)[0]!.payload.reply_markup).toBeUndefined();
+  });
+
+  it('keeps the source buttons when Telegram refuses the markup and the answer goes out as plain text', async () => {
+    const h = await harness({ notion: true, knowledgeIndex: index() });
+    h.model.script(tool('get_knowledge_page', { id: 'page-closed' }), text('**Bold** answer.'));
+    h.tg.failNext('sendMessage', 400, "Bad Request: can't parse entities: bad");
+    await h.send(privateText(TG.amina, 'q'));
+    const shown = h.tg.latestShown(TG.amina.id);
+    expect(shown.text).toBe('Bold answer.');
+    expect(shown.html).not.toContain('<b>');
+    expect(shown.buttons).toEqual([{ text: 'Board budget', url: 'https://www.notion.so/page-closed' }]);
+  });
+
+  it('leaves a confirmation card with its own buttons and adds no source buttons to it', async () => {
+    const h = await harness({ notion: true, knowledgeIndex: index() });
+    h.model.script(
+      tool('get_knowledge_page', { id: 'page-closed' }),
+      tool('set_due_date', { identifier: 'OPS-12', due_date: '2026-11-30' }),
+      text('Done.'),
+    );
+    await h.send(privateText(TG.amina, 'move it'));
+    const sent = h.tg.messagesTo(TG.amina.id);
+    const card = sent.find((message) => String(message.payload.text).includes('Move due date to 30 Nov'))!;
+    expect(h.tg.message(TG.amina.id, card.messageId!).buttons.map((button) => button.text)).toEqual(['✅ Do it', 'Cancel']);
+    const answer = sent.find((message) => message.payload.text === 'Done.')!;
+    expect(h.tg.message(TG.amina.id, answer.messageId!).buttons).toEqual([{ text: 'Board budget', url: 'https://www.notion.so/page-closed' }]);
+  });
+
+  it('puts Three source buttons, one per row, on a long answer only on its last part', async () => {
+    const pages = [
+      knowledgePage({ id: 'p1', title: 'One', text: 'one', publicUrl: 'https://uzsu.notion.site/p1' }),
+      knowledgePage({ id: 'p2', title: 'Two', text: 'two', publicUrl: 'https://uzsu.notion.site/p2' }),
+      knowledgePage({ id: 'p3', title: 'Three', text: 'three', publicUrl: 'https://uzsu.notion.site/p3' }),
+    ];
+    const built = new KnowledgeIndex();
+    built.load(pages);
+    built.applyListing('DE', pages.map((page) => ({ id: page.id, publicUrl: page.publicUrl })));
+    const h = await harness({ notion: true, knowledgeIndex: built });
+    const summary = Array.from({ length: 40 }, (_, i) => `Summary line ${String(i).padStart(2, '0')} with enough words to fill the room`).join('\n');
+    const details = Array.from({ length: 40 }, (_, i) => `- Detail ${String(i).padStart(2, '0')}: ${'padding '.repeat(10)}`).join('\n');
+    h.model.script(
+      tools(
+        { name: 'get_knowledge_page', input: { id: 'p1' } },
+        { name: 'get_knowledge_page', input: { id: 'p2' } },
+        { name: 'get_knowledge_page', input: { id: 'p3' } },
+      ),
+      text(`${summary}\n---details---\n${details}`),
+    );
+
+    await h.send(privateText(TG.amina, 'q'));
+
+    const sent = h.tg.messagesTo(TG.amina.id);
+    expect(sent.length).toBeGreaterThan(1);
+    expect(sent.slice(0, -1).every((message) => message.payload.reply_markup === undefined)).toBe(true);
+    const keyboard = (sent.at(-1)!.payload.reply_markup as { inline_keyboard: unknown[][] }).inline_keyboard;
+    expect(keyboard).toHaveLength(3);
+    expect(keyboard.map((row) => row[0])).toEqual([
+      { text: 'One', url: 'https://www.notion.so/p1' },
+      { text: 'Two', url: 'https://www.notion.so/p2' },
+      { text: 'Three', url: 'https://www.notion.so/p3' },
+    ]);
+    for (const message of sent) expect(String(message.payload.text)).not.toContain('📄');
   });
 });
 
