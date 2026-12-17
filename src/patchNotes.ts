@@ -18,6 +18,8 @@ export const PATCH_NOTES: readonly PatchNote[] = [
       'Rais reads photos, images and PDFs you send or reply to.',
       'Rais deletes his record of past actions and usage after 24 months.',
       'If Rais stops running, the owner gets an alert within about ten minutes.',
+      'Polls Rais makes with names shown let members add their own options, up to 12 in all.',
+      'In Rais\'s answers, only links to Linear, Notion, studentsunion.uz and our own Telegram chats stay clickable; other links show as plain text.',
     ],
   },
 ];
