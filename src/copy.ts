@@ -219,25 +219,109 @@ export const statusIntro = [
   'Rais is rolling up his sleeves. Slowly.',
 ] as const;
 
-/** The live status line of a tool step, by what the tool does. */
-export function statusStep(tool: string): string {
+/** The frames of the status spinner, shown before the verb; plain Unicode that renders in every Telegram client. */
+export const statusSpinner = ['\u25D0', '\u25D3', '\u25D1', '\u25D2'] as const;
+
+/** Rotating status verbs while Rais works and no tool is running. */
+export const statusVerbs = [
+  'Raisonating...',
+  'Combobulating...',
+  'Consulting the elders...',
+  'Stroking the beard...',
+  'Brewing chai...',
+  'Polishing the glasses...',
+  'Overthinking it, wisely...',
+  'Pondering gravely...',
+  'Adjusting the cushions...',
+  'Clearing the throat...',
+  'Recalling the old days...',
+  'Sipping tea thoughtfully...',
+  'Smoothing the robe...',
+  'Humming a wise tune...',
+  'Bamboozling the bureaucracy...',
+  'Dusting off wisdom...',
+  'Squinting meaningfully...',
+  'Nodding slowly...',
+  'Wisdomizing...',
+  'Unfolding the map...',
+  'Plov-thinking...',
+  'Flipping through memories...',
+  'Warming up the brain...',
+  'Fact-marinating...',
+  'Pacing the corridor...',
+  'Discombobulating, then recombobulating...',
+  'Rehearsing the answer...',
+  'Elder-brewing...',
+  'Consulting a very old notebook...',
+  'Overcomplicating, gracefully...',
+  'Untangling the thoughts...',
+  'Summoning the committee in my head...',
+  'Dunking a biscuit...',
+  'Cracking the knuckles...',
+  'Rolling the thoughts around...',
+  'Pretending this was easy...',
+  'Ruminating like a professor...',
+  'Negotiating with the Wi-Fi...',
+  'Cooking up wisdom...',
+  'Marinating the idea...',
+] as const;
+
+const knowledgeVerbs = [
+  'Dusting off the archives...',
+  'Flipping through the handbook...',
+  'Consulting the scrolls...',
+  'Rummaging in the library...',
+] as const;
+const linearVerbs = [
+  'Interrogating Linear...',
+  'Herding Linear issues...',
+  'Counting the tickets...',
+  'Shaking the task board...',
+] as const;
+const chatVerbs = [
+  'Scrolling back through the chat...',
+  'Eavesdropping on the past...',
+  'Digging through old messages...',
+  'Rewinding the conversation...',
+] as const;
+const mailVerbs = [
+  'Opening the mailbag...',
+  'Sniffing the inbox...',
+  'Reading between the lines...',
+  'Sorting the letters...',
+] as const;
+const peopleVerbs = [
+  'Flipping the address book...',
+  'Asking around the office...',
+  'Tracking someone down...',
+  'Checking the guest list...',
+] as const;
+const notionVerbs = [
+  'Rummaging through Notion...',
+  'Untangling Notion...',
+  'Exploring the Notion maze...',
+  'Opening yet another page...',
+] as const;
+
+/** The verbs of the live status while a tool runs, by what the tool does. */
+export function statusToolVerbs(tool: string): readonly string[] {
   switch (tool) {
     case 'search_knowledge':
     case 'get_knowledge_page':
-      return 'Reading the knowledge base';
+      return knowledgeVerbs;
     case 'list_issues':
     case 'get_issue':
-      return 'Checking Linear';
+      return linearVerbs;
     case 'search_chat_memory':
     case 'ask_chat_history':
-      return 'Looking through the chat';
+      return chatVerbs;
     case 'search_mail':
     case 'get_mail':
-      return 'Reading mail';
+      return mailVerbs;
     case 'find_people':
-      return 'Looking someone up';
+      return peopleVerbs;
     default:
-      return tool.startsWith('notion_') ? 'Looking at Notion' : 'Working on it';
+      return tool.startsWith('notion_') ? notionVerbs : statusVerbs;
   }
 }
 
