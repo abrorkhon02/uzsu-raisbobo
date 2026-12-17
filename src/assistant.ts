@@ -346,7 +346,13 @@ export class Assistant {
         messages,
         output_config: { effort: turn.choice.effort },
       };
-      const reservation = await this.spend.reserve(turn.pool, maxRequestCostMicroUsd(request, turn.file === undefined ? [] : [turn.file]));
+      let reservation: Awaited<ReturnType<SpendLedger['reserve']>>;
+      try {
+        reservation = await this.spend.reserve(turn.pool, maxRequestCostMicroUsd(request, turn.file === undefined ? [] : [turn.file]));
+      } catch (error) {
+        releaseSearches();
+        throw error;
+      }
       // A pool held only by other calls in flight may fit again in a moment;
       // only a spent pool gets the month's budget line.
       if (reservation === 'held') {

@@ -246,6 +246,25 @@ describe('the daily cap across turns in flight', () => {
     expect(searchTool(h.model.requests[1]!)).toEqual({ type: 'web_search_20250305', name: 'web_search', max_uses: 2 });
   });
 
+  it('gives the held searches back when the spend check fails', async () => {
+    const h = await harness(5);
+    const costSince = h.store.costSince.bind(h.store);
+    let fail = true;
+    h.store.costSince = async (...args: Parameters<typeof costSince>) => {
+      if (fail) {
+        fail = false;
+        throw new Error('db down');
+      }
+      return costSince(...args);
+    };
+    h.model.script(text('two'));
+
+    await h.send(privateText(TG.amina, 'one'));
+    await h.send(privateText(TG.amina, 'two'));
+
+    expect(searchTool(h.model.requests.at(-1)!)).toEqual({ type: 'web_search_20250305', name: 'web_search', max_uses: 5 });
+  });
+
   it('gives the held searches back once a call is over', async () => {
     const h = await harness(7);
     h.model.script(text('one'), text('two'));
@@ -258,6 +277,16 @@ describe('the daily cap across turns in flight', () => {
 });
 
 describe('links to Telegram and bare text after a web search', () => {
+  it('defangs a search result on a Telegram subdomain written with a trailing dot', async () => {
+    const h = await harness();
+    h.model.script(searched(['https://sub.t.me./+AbCdEfGh12'], 1), text('[a](https://sub.t.me./+AbCdEfGh12)'));
+
+    await h.send(privateText(TG.amina, 'search for it'));
+
+    const sent = h.tg.messagesTo(TG.amina.id).map((m) => m.payload.text);
+    expect(sent).toEqual(['a (https[:]//sub[.]t[.]me[.]/+AbCdEfGh12)']);
+  });
+
   it('defangs a search result on t.me, telegram.me and telegram.dog', async () => {
     const h = await harness();
     h.model.script(
