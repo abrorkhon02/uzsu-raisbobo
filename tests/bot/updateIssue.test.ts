@@ -69,12 +69,17 @@ describe('update_issue', () => {
   });
 
   it('keeps the change done when the comment naming the asker cannot be posted', async () => {
-    h.linear.addComment = () => Promise.reject(new Error('comment refused'));
+    const commentCalls: unknown[][] = [];
+    h.linear.addComment = (...args: unknown[]) => {
+      commentCalls.push(args);
+      return Promise.reject(new Error('comment refused'));
+    };
     const cards = await proposeBoth();
     await h.press(TG.amina, cards[0]!, '✅ Do it');
 
     // The override replaces the recording method, so only the applied change is logged.
     expect(h.linear.mutations).toEqual([{ method: 'updateIssue', args: ['issue-OPS-12', { stateId: 'ops-progress', dueDate: '2026-11-30' }] }]);
+    expect(commentCalls).toEqual([['issue-OPS-12', 'RaisBobo, for Amina: moved to In Progress, due date 2026-11-30.']]);
     expect(h.tg.message(TG.amina.id, cards[0]!.messageId).text).toContain('✅ Done');
     expect((await h.actionLog()).map((e) => e.outcome)).toEqual(['done']);
   });

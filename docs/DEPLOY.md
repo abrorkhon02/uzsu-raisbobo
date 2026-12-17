@@ -385,7 +385,7 @@ Events worth knowing:
 | `model_call_failed` | The Messages API failed; the line carries the error class and status. 429 and 5xx get a friendly retry line. |
 | `membership_check_failed` | `getChatMember` failed; the person was treated as not allowed (fail closed). |
 | `card_post_failed`, `card_edit_failed` | A confirmation card could not be posted (the action was dropped) or edited. |
-| `pending_finish_failed`, `payload_clear_failed` | After a Linear change the outcome or the payload clearing could not be stored. The card still shows the outcome; a row left running is marked `interrupted` by the sweep after 5 minutes and deleted 48 hours after it was created. |
+| `pending_finish_failed`, `payload_clear_failed` | After a Linear change the outcome or the payload clearing could not be stored. The card still shows the outcome; a row left running is marked `interrupted` by the sweep after 5 minutes, and rows older than 48 hours are deleted by the sweep (a missed sweep keeps them longer). |
 | `access_lost` | The asker lost access while a question was being answered; the answer stopped with no further model call, typing or reply. |
 | `action_dropped_access_lost` | The asker pressed Do it but lost access before the change ran; no Linear call, the action is `cancelled` and the card is left as it was. |
 | `actions_interrupted` | At startup, actions left running by a stopped process were marked `interrupted`; carries the count. |
@@ -615,11 +615,12 @@ SELECT at, kind, linear_identifier, outcome FROM action_log ORDER BY at DESC LIM
 
 **Add or remove a person.** Edit `config/people.json` (and, with `config/access.json`, the register) and restart. Membership answers are cached for 60 seconds, so a Telegram membership change takes effect within a minute without a restart, and a person added to a group may wait as long.
 
-- Without `config/access.json` (fallback): add or remove the person in `people.json` and in the Superheroes group. Removing them from the Superheroes group cuts access within a minute; removing them from `people.json` takes effect only at the restart, so do both.
+- Without `config/access.json` (fallback): remove the person from the Superheroes group, which cuts access within a minute. Then, before the restart, clear every other reference to their id: `BRIEF_TELEGRAM_ID` in `.env` (the brief otherwise keeps going to them), their entry in the `readers` of every mailbox in `config/mailboxes.json` and in the `telegramIds` of every route in `config/application-routes.json` (the start is refused while either names someone missing from `people.json`). Remove them from `people.json` last and restart. To add a person: add the `people.json` entry, add them to the Superheroes group, restart.
 - With `config/access.json`: access is not tied to the Superheroes group alone. A listed exec stays an exec while they are in any group of `kind` `exec`, and anyone in any listed group who is not an exec is served at the member tier, so membership in another exec group or in a members group keeps access. To revoke:
   1. Remove the person from every group the register lists, `exec` and `members` kinds alike (Superheroes, the other exec groups and every members group). This cuts access within 60 seconds.
   2. Remove their Telegram id from the register's `exec` list, and from `brief`, every `mail` reader list and `owner` if present (the start is refused while any of those names a person who is not an exec). Remove their id from the `telegramIds` of every route in `config/application-routes.json` too (the start is refused while a route names a non-exec).
   3. Remove them from `people.json` last: the start is refused while an id in `exec` has no entry there.
+  If the person is the only exec, the only reader of a mailbox or the only recipient of an application route, add the replacement first: an empty `exec` list, mailbox reader list or route recipient list also refuses the start. To retire the mailbox or route instead, remove it from `config/mailboxes.json` or `config/application-routes.json` and from the register's `mail`.
   4. `pm2 restart uzsu-raisbobo`.
   To add a person: add the `people.json` entry, add their id to the register's `exec` list, add them to an exec group, restart.
 
