@@ -93,14 +93,14 @@ describe('live status while Rais answers', () => {
     // The edit waits for the 2 s gap counted from the post.
     expect(edits()).toEqual([]);
     await vi.advanceTimersByTimeAsync(2100);
-    expect(edits()).toEqual([`${frame(0)} ${statusToolVerbs('search_knowledge')[0]}`]);
+    expect(edits()).toEqual([`${frame(0)} ${statusVerbs[0]}`]);
     expect(calls('deleteMessage')).toEqual([]);
 
     second.release();
     await third.entered;
     await vi.advanceTimersByTimeAsync(2100);
     expect(edits()).toHaveLength(2);
-    expect([...statusVerbs, ...statusToolVerbs('get_issue')]).toContain(verbOf(edits()[1]));
+    expect(statusVerbs).toContain(verbOf(edits()[1]));
 
     third.release();
     await done;
@@ -131,12 +131,12 @@ describe('live status while Rais answers', () => {
     await last.entered;
     await vi.advanceTimersByTimeAsync(2100);
 
-    expect(edits()).toEqual([`${frame(0)} ${statusToolVerbs('search_mail')[0]}`]);
+    expect(edits()).toEqual([`${frame(0)} ${statusVerbs[0]}`]);
     last.release();
     await done;
   });
 
-  it('shows the tool step directly when a tool already ran by the time the status appears, and skips an unchanged edit', async () => {
+  it('posts the general verb when a tool already finished by the time the status appears, and skips an unchanged edit', async () => {
     const tools = gated(tool('search_mail', { query: 'x' }));
     const again = gated(tool('get_mail', { id: 'y' }));
     const last = gated(text('Done.'));
@@ -147,7 +147,7 @@ describe('live status while Rais answers', () => {
     tools.release();
     await again.entered;
     await vi.advanceTimersByTimeAsync(4100);
-    expect(sends().map((c) => c.payload.text)).toEqual([`${frame(0)} ${statusToolVerbs('get_mail')[0]}`]);
+    expect(sends().map((c) => c.payload.text)).toEqual([`${frame(0)} ${statusVerbs[0]}`]);
     again.release();
     await last.entered;
     await vi.advanceTimersByTimeAsync(2500);
@@ -297,6 +297,8 @@ describe('live status while Rais answers', () => {
     await slow.entered;
 
     await vi.advanceTimersByTimeAsync(4100);
+    await vi.advanceTimersByTimeAsync(STATUS_ROTATE_MS * 3);
+    expect(calls('editMessageText')).toEqual([]);
     slow.release();
     await done;
 
@@ -417,24 +419,85 @@ describe('live status while Rais answers', () => {
       await done;
     });
 
-    it('a tool step switches to the list of that tool, and the next model call goes back to the general verbs', async () => {
-      const first = gated(tool('get_issue', { identifier: 'OPS-12' }));
+    it('a running tool shows the list of that tool, and the next model call goes back to the general verbs', async () => {
+      let releaseTool: () => void = () => undefined;
+      let toolHeld = false;
+      h.onStore('searchSavedFacts', () => {
+        toolHeld = true;
+        return new Promise<void>((resolve) => {
+          releaseTool = resolve;
+        });
+      });
+      const first = gated(tool('search_knowledge', { query: 'gala' }));
       const last = gated(text('Done.'));
       h.model.script(first.step, last.step);
-      const done = h.send(privateText(TG.amina, 'linear'));
+      const done = h.send(privateText(TG.amina, 'gala?'));
       await first.entered;
-      await vi.advanceTimersByTimeAsync(4100);
       first.release();
-      await last.entered;
-      await vi.advanceTimersByTimeAsync(STATUS_ROTATE_MS * 3);
+      for (let turn = 0; turn < 200000 && !toolHeld; turn += 1) await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(toolHeld).toBe(true);
+      await vi.advanceTimersByTimeAsync(4100);
+      expect(statusToolVerbs('search_knowledge')).toContain(verbOf(sends()[0]!.payload.text));
+      await vi.advanceTimersByTimeAsync(STATUS_ROTATE_MS * 2);
+      for (const line of edits()) expect(statusToolVerbs('search_knowledge')).toContain(verbOf(line));
 
-      const linear = statusToolVerbs('get_issue');
-      const [toolLine, ...later] = edits();
-      expect(linear).toContain(verbOf(toolLine));
-      expect(later.length).toBeGreaterThanOrEqual(2);
+      const before = edits().length;
+      releaseTool();
+      await last.entered;
+      await vi.advanceTimersByTimeAsync(STATUS_ROTATE_MS * 2);
+      const later = edits().slice(before);
+      expect(later.length).toBeGreaterThanOrEqual(1);
       for (const line of later) expect(statusVerbs).toContain(verbOf(line));
       last.release();
       await done;
+    });
+
+    it('the next model call replaces the finished tool text even after rotation has expired', async () => {
+      let releaseTool: () => void = () => undefined;
+      let toolHeld = false;
+      h.onStore('searchSavedFacts', () => {
+        toolHeld = true;
+        return new Promise<void>((resolve) => {
+          releaseTool = resolve;
+        });
+      });
+      const first = gated(tool('search_knowledge', { query: 'gala' }));
+      const last = gated(text('Done.'));
+      h.model.script(first.step, last.step);
+      const done = h.send(privateText(TG.amina, 'gala?'));
+      await first.entered;
+      first.release();
+      for (let turn = 0; turn < 200000 && !toolHeld; turn += 1) await new Promise<void>((resolve) => setImmediate(resolve));
+      await vi.advanceTimersByTimeAsync(4100 + 100000);
+      const total = edits().length;
+      await vi.advanceTimersByTimeAsync(10000);
+      expect(edits()).toHaveLength(total);
+      expect(statusToolVerbs('search_knowledge')).toContain(verbOf(edits().at(-1)));
+
+      releaseTool();
+      await last.entered;
+      await vi.advanceTimersByTimeAsync(STATUS_ROTATE_MS);
+      expect(edits()).toHaveLength(total + 1);
+      expect(statusVerbs).toContain(verbOf(edits().at(-1)));
+      last.release();
+      await done;
+    });
+
+    it('stops every edit after a 429 on an edit, whatever retry_after says', async () => {
+      h.tg.rateLimitNext('editMessageText', 30);
+      const slow = gated(text('Answer.'));
+      h.model.script(slow.step);
+      const done = h.send(privateText(TG.amina, 'slow'));
+      await slow.entered;
+      await vi.advanceTimersByTimeAsync(4100 + STATUS_ROTATE_MS);
+      expect(calls('editMessageText')).toHaveLength(1);
+
+      await vi.advanceTimersByTimeAsync(120000);
+      expect(calls('editMessageText')).toHaveLength(1);
+      slow.release();
+      await done;
+      expect(calls('deleteMessage')).toHaveLength(1);
+      expect(timers()).toBe(0);
     });
 
     it('stops rotating 90 s after the post and keeps the last line', async () => {

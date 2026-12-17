@@ -20,7 +20,7 @@ export const STATUS_ROTATE_FOR_MS = 90000;
 
 /** What the model loop reports while it works: the start of a model call and each tool it runs. */
 export interface LiveStatus {
-  /** Starts the typing keep-alive and the status timer on the first call; a later call marks a new model call, so the status goes back to the general verbs. Never waits for Telegram. */
+  /** Starts the typing keep-alive and the status timer on the first call; a later call marks a new model call, so the pending status text is replaced by a general verb. Never waits for Telegram. */
   begin(): void;
   /** A tool is about to run. Never throws. */
   step(tool: string): void;
@@ -66,6 +66,7 @@ export function createLiveStatus(options: LiveStatusOptions): LiveStatusHandle {
   let verb: string | undefined;
   let verbs: readonly string[] = statusVerbs;
   let editQueued = false;
+  let floodLimited = false;
   let posted = false;
   let messageId: number | undefined;
   let shown = '';
@@ -86,7 +87,7 @@ export function createLiveStatus(options: LiveStatusOptions): LiveStatusHandle {
   const compose = (): string => `${statusSpinner[frame % statusSpinner.length]} ${nextVerb()}`;
 
   const rotate = (): void => {
-    if (stopped) return;
+    if (stopped || floodLimited) return;
     rotations += 1;
     if (rotations >= Math.floor(STATUS_ROTATE_FOR_MS / STATUS_ROTATE_MS)) {
       clearInterval(rotateTimer);
@@ -110,7 +111,7 @@ export function createLiveStatus(options: LiveStatusOptions): LiveStatusHandle {
   };
 
   const scheduleEdit = (): void => {
-    if (stopped || !posted || editTimer !== undefined || editQueued || wanted === null || wanted === shown) return;
+    if (stopped || floodLimited || !posted || editTimer !== undefined || editQueued || wanted === null || wanted === shown) return;
     const wait = Math.max(0, lastWriteAt + STATUS_EDIT_GAP_MS - Date.now());
     editTimer = setTimeout(() => {
       editTimer = undefined;
@@ -123,13 +124,19 @@ export function createLiveStatus(options: LiveStatusOptions): LiveStatusHandle {
   const dispatchEdit = async (): Promise<void> => {
     editQueued = false;
     const text = wanted;
-    if (stopped || messageId === undefined || text === null || text === shown) return;
+    if (stopped || floodLimited || messageId === undefined || text === null || text === shown) return;
     shown = text;
     lastWriteAt = Date.now();
     try {
       await api.editMessageText(placement.chatId, messageId, text, undefined, callSignal);
     } catch (error) {
       logError(logger, error, 'status_edit_failed');
+      if ((error as { error_code?: unknown } | null)?.error_code === 429) {
+        floodLimited = true;
+        clearInterval(rotateTimer);
+        clearTimeout(editTimer);
+        rotateTimer = editTimer = undefined;
+      }
     }
     scheduleEdit();
   };
@@ -172,6 +179,9 @@ export function createLiveStatus(options: LiveStatusOptions): LiveStatusHandle {
       if (stopped) return;
       if (started) {
         verbs = statusVerbs;
+        verb = undefined;
+        wanted = compose();
+        scheduleEdit();
         return;
       }
       started = true;
