@@ -632,3 +632,16 @@ describe('PrismaStore member daily cap', () => {
     expect(outcomes.filter((o) => o === 'silent')).toHaveLength(9);
   });
 });
+
+describe('PrismaStore poll totals', () => {
+  it('keeps the closed totals and close time when a later update is not a close', async () => {
+    const poll = await store.savePoll({ telegramPollId: 'tp-1', chatId: GROUP, threadId: null, messageId: 7, question: 'Lunch?', options: ['A', 'B'], anonymous: false, multiple: false, createdBy: BIG_USER, createdAt: T0 });
+    const closedAt = new Date(T0.getTime() + MINUTE);
+    await store.updatePollTotals(poll.id, { counts: [3, 1], voters: 4 }, closedAt);
+    await store.updatePollTotals(poll.id, { counts: [1, 0], voters: 1 }, null);
+
+    const stored = (await store.findPollById(poll.id))!;
+    expect(stored.totals).toEqual({ counts: [3, 1], voters: 4 });
+    expect(stored.closedAt).toEqual(closedAt);
+  });
+});

@@ -1,4 +1,4 @@
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it, vi } from 'vitest';
 import type { AccessRegister } from '../../src/accessRegister';
 import { memberToolList } from '../../src/tools/definitions';
 import { MEMBER_TOOL_REFUSAL } from '../../src/tools/runner';
@@ -295,15 +295,82 @@ describe('poll tool hardening', () => {
     expect(lastCard(h).text).toContain('already closed');
   });
 
-  it('refuses a press by someone other than the asker, and by an exec whose access was revoked', async () => {
+  it('refuses a press by someone other than the asker', async () => {
     const h = await createHarness();
     await ask(h, 'create_poll', { question: 'Q', options: ['a', 'b'] });
     await h.press(TG.bek, lastCard(h), '✅ Do it');
+
     expect(h.tg.callsOf('sendPoll')).toEqual([]);
-    h.tg.setStatus(GROUP_ID, TG.amina.id, 'left');
+  });
+
+  it('refuses a press by an exec whose access was revoked', async () => {
+    const h = await createHarness();
+    await ask(h, 'create_poll', { question: 'Q', options: ['a', 'b'] });
     h.revoke(TG.amina);
     await h.press(TG.amina, lastCard(h), '✅ Do it');
+
     expect(h.tg.callsOf('sendPoll')).toEqual([]);
+  });
+
+  it('refuses a close card whose poll belongs to another chat, with no stopPoll call', async () => {
+    const h = await createHarness();
+    const elsewhere = await h.rawStore.savePoll({ telegramPollId: 'other', chatId: DE_MEMBERS, threadId: null, messageId: 91, question: 'Elsewhere?', options: ['A', 'B'], anonymous: false, multiple: false, createdBy: TG.amina.id, createdAt: new Date('2026-11-08T12:00:00.000Z') });
+    const listing = vi.spyOn(h.rawStore, 'listPollsInChat').mockResolvedValueOnce([elsewhere]);
+    await ask(h, 'close_poll', {});
+    listing.mockRestore();
+    expect(lastCard(h).text).toBe('Close a poll\n\nElsewhere?');
+    await h.press(TG.amina, lastCard(h), '✅ Do it');
+
+    expect(h.tg.callsOf('stopPoll')).toEqual([]);
+    expect(lastCard(h).text).toContain('already closed');
+    expect((await h.rawStore.findPollById(elsewhere.id))!.closedAt).toBeNull();
+  });
+
+  it('says there is nothing to unpin without a reply or a poll', async () => {
+    const h = await createHarness();
+    const result = await ask(h, 'unpin_message', {});
+
+    expect(result.is_error).toBe(true);
+    expect(result.content).toBe(JSON.stringify({ error: 'Nothing to unpin: ask the person to reply to the pinned message, or create a poll first. Nothing was proposed.' }));
+    expect(h.tg.cardsIn(GROUP_ID)).toEqual([]);
+  });
+
+  it('closes the poll of the topic it was asked in over a newer poll of another topic', async () => {
+    const h = await createHarness();
+    const base = { chatId: GROUP_ID, options: ['A', 'B'], anonymous: false, multiple: false, createdBy: TG.amina.id };
+    await h.rawStore.savePoll({ ...base, telegramPollId: 'p5', threadId: 5, messageId: 51, question: 'Topic five?', createdAt: new Date('2026-11-08T12:00:00.000Z') });
+    await h.rawStore.savePoll({ ...base, telegramPollId: 'p6', threadId: 6, messageId: 61, question: 'Topic six?', createdAt: new Date('2026-11-08T13:00:00.000Z') });
+    await ask(h, 'close_poll', {}, () => topicText(TG.amina, GROUP_ID, 5, `${BOT_MENTION} please`));
+
+    expect(lastCard(h).text).toBe('Close a poll\n\nTopic five?');
+  });
+
+  it('lists the 5 newest poll questions when poll_results finds no match', async () => {
+    const h = await createHarness();
+    for (let i = 1; i <= 6; i += 1) {
+      await h.rawStore.savePoll({ telegramPollId: `r${i}`, chatId: GROUP_ID, threadId: null, messageId: 100 + i, question: `Question ${i}?`, options: ['A', 'B'], anonymous: false, multiple: false, createdBy: TG.amina.id, createdAt: new Date(2026, 10, 8, 12, i) });
+    }
+    const result = await ask(h, 'poll_results', { poll: 'nomatch' });
+
+    expect(result.is_error).toBe(true);
+    expect(result.content).toBe(
+      JSON.stringify({ error: 'No poll created by Rais in the chats this person may read matches. Recent polls: "Question 6?"; "Question 5?"; "Question 4?"; "Question 3?"; "Question 2?". Say so; do not guess.' }),
+    );
+  });
+
+  it('gives the poll-specific message, not the Linear one, when the store fails in a poll tool', async () => {
+    const h = await createHarness();
+    const expected = JSON.stringify({ error: 'Polls could not be read or stored just now. Tell the person to try again later.' });
+
+    h.failStore('listPollsInChat');
+    const closing = await ask(h, 'close_poll', {});
+    expect(closing.is_error).toBe(true);
+    expect(closing.content).toBe(expected);
+
+    h.failStore('listPollsInChat');
+    const results = await ask(h, 'poll_results', {});
+    expect(results.is_error).toBe(true);
+    expect(results.content).toBe(expected);
   });
 
   it('says the unpin has no right when the bot may not unpin', async () => {
