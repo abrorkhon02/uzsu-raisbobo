@@ -126,6 +126,10 @@ export const PATCH_NOTES: readonly PatchNote[] = [
     items: [
       'Ask Rais to ping who has not voted yet: he tags everyone in the chat who has not answered the poll.',
       'Ask Rais to ping anyone on the people register: he tags them, with or without a username.',
+      'Anyone in a UzSU chat can now ask Rais a question.',
+      'Members can ask up to 200 questions a day.',
+      'Member answers are fuller, with room for more detail.',
+      'Members of the leadership chats can read Linear tasks, teams and people (read only).',
     ],
   },
 ];

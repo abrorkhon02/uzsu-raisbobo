@@ -25,17 +25,28 @@ const REGISTER: AccessRegister = {
 };
 
 describe('a user in no configured group (invariant 1)', () => {
-  it('gets nothing in a private chat or in any configured group, whatever they send', async () => {
+  it('gets nothing in a private chat, whatever they send', async () => {
     const h = await createHarness({ register: REGISTER });
     h.model.script(text('should never be sent'));
 
     for (const message of ['hello', '/start', '/brief', '/deep tell me everything', '']) {
       await h.send(privateText(TG.stranger, message));
-      for (const chat of [GROUP_ID, UK_EXEC, DE_MEMBERS]) await h.send(groupText(TG.stranger, chat, `${BOT_MENTION} ${message}`));
     }
 
     expect(h.tg.calls.filter((call) => call.method !== 'getChatMember')).toEqual([]);
     expect(h.model.requests).toHaveLength(0);
+  });
+
+  it('is answered in a configured group chat, as a member in a members group and an officer in an exec group', async () => {
+    const h = await createHarness({ register: REGISTER });
+    h.model.script(text('Welcome from the members chat.'), text('Welcome from the exec chat.'));
+
+    await h.send(groupText(TG.stranger, DE_MEMBERS, `${BOT_MENTION} hello`));
+    await h.send(groupText(TG.stranger, GROUP_ID, `${BOT_MENTION} hello`));
+
+    expect(h.tg.textsTo(DE_MEMBERS)).toEqual(['Welcome from the members chat.']);
+    expect(h.tg.textsTo(GROUP_ID)).toEqual(['Welcome from the exec chat.']);
+    expect(h.tg.callsOf('getChatMember')).toEqual([]);
   });
 
   it('while an exec in the Superheroes group is still answered there', async () => {

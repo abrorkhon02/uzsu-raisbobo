@@ -30,7 +30,7 @@ import { MailAccess } from './mail/access';
 import type { Mailbox } from './mail/config';
 import type { MailClient } from './mail/types';
 import type { ModelClient } from './model/client';
-import { memberSystemBlocks, systemBlocks } from './model/prompt';
+import { memberSystemBlocks, officerSystemBlocks, systemBlocks } from './model/prompt';
 import { SpendLedger } from './model/spend';
 import type { Transcriber } from './model/transcribe';
 import type { People } from './people';
@@ -39,7 +39,7 @@ import { ActionService } from './services/actions';
 import { ChatMemory } from './memory/chatMemory';
 import type { Store } from './store/types';
 import { randomPick, realSleep, type Pick, type Sleep } from './text';
-import { memberToolList, toolList } from './tools/definitions';
+import { memberToolList, officerToolList, toolList } from './tools/definitions';
 import { ToolRunner } from './tools/runner';
 
 /** The update types the bot asks Telegram for. */
@@ -255,6 +255,8 @@ export function createApp(options: AppOptions): App {
     members: register.members,
     memberSystem: memberSystemBlocks(options.memberKnowledge ?? null, notion, webSearchOn),
     memberTools: memberToolList(notion),
+    officerSystem: officerSystemBlocks(options.memberKnowledge ?? null, notion),
+    officerTools: officerToolList(notion),
     labelSources: options.knowledgeIndex?.multiWorkspace === true,
   });
 

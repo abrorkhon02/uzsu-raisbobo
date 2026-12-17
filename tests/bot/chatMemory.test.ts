@@ -759,6 +759,7 @@ describe('a saved fact without Notion', () => {
 
   it('is found by search_knowledge for a member, which sees only the member facts', async () => {
     const h = await harness();
+    h.tg.setStatus(GROUP_ID, TG.member.id, 'left');
     await seed(h);
     await saveTwoFacts(h);
 

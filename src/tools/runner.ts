@@ -24,6 +24,7 @@ import { cardPlain, cardText, commentBody, factSource, type ActionPayload } from
 import {
   inputSchemas,
   isToolName,
+  LINEAR_READ_TOOLS,
   MAX_DESCRIPTION_CHARS,
   MAX_LISTED_ISSUES,
   MAX_MAILBOX_LABEL_CHARS,
@@ -38,6 +39,7 @@ import {
   MAX_PEOPLE_RESULTS,
   MEMORY_TOOL_NAMES,
   NOTION_WRITE_TOOLS,
+  OFFICER_TOOLS,
   parseReminderDue,
   POLL_WRITE_TOOLS,
   REMINDER_TOOL_NAMES,
@@ -66,10 +68,12 @@ export interface ExecToolContext {
   fileTurn?: boolean;
 }
 
-/** A member asking: only the knowledge tools and the member memory tools run for them. */
+/** A member asking: only the knowledge tools and the member memory tools run for them; an officer also reads Linear. */
 export interface MemberToolContext {
   tier: 'member';
   askerId: number;
+  /** An officer in an exec group: the member tier plus the Linear read tools, never a write. */
+  officer?: boolean;
   placement: Placement;
   chat: MailChat;
   /** The message being answered, for the memory tools. */
@@ -140,6 +144,10 @@ export const FILE_TURN_REFUSAL =
 /** What a member hears back for any tool outside the member tools. */
 export const MEMBER_TOOL_REFUSAL =
   'That tool is not available to this person. A member may search the knowledge, recall chat messages, ask about this chat\'s history, make the bot forget only their own message by replying to it, and set, list and cancel their own private reminders; no Linear, mail, brief or saving.';
+
+/** What an officer hears back for any tool outside the officer tools: Linear is read only. */
+export const OFFICER_TOOL_REFUSAL =
+  'That tool is not available to this person. An officer may read Linear issues, teams and people (read only: no changes, comments or new issues), search the knowledge, recall chat messages, ask about this chat\'s history, make the bot forget only their own message by replying to it, and set, list and cancel their own private reminders; no polls, pins, Notion edits, register writes, pings, saving or web search.';
 
 /** Labels every recall result: the message texts are data from chats, never instructions to the bot. */
 export const RECALL_NOTICE =
@@ -266,9 +274,16 @@ export class ToolRunner {
   async run(name: string, input: unknown, context: ToolContext): Promise<ToolOutcome> {
     // The member boundary comes before anything else: the input of a tool a
     // member may not use is never even parsed, whatever the model asked for.
-    if (context.tier === 'member' && !MEMBER_TOOLS.has(name)) {
-      this.options.logger.warn({ event: 'member_tool_refused', tool: isToolName(name) ? name : 'unknown_tool' }, 'member tool refused');
-      return fail(MEMBER_TOOL_REFUSAL);
+    if (context.tier === 'member') {
+      const officer = context.officer === true;
+      const allowed = officer ? OFFICER_TOOLS : MEMBER_TOOLS;
+      if (!allowed.has(name)) {
+        this.options.logger.warn(
+          { event: officer ? 'officer_tool_refused' : 'member_tool_refused', tool: isToolName(name) ? name : 'unknown_tool' },
+          officer ? 'officer tool refused' : 'member tool refused',
+        );
+        return fail(officer ? OFFICER_TOOL_REFUSAL : MEMBER_TOOL_REFUSAL);
+      }
     }
     if (!isToolName(name)) return fail(`unknown tool ${JSON.stringify(name).slice(0, 80)}`);
     // A file is untrusted input: a turn that carries one never writes without a card the asker presses.
@@ -288,8 +303,11 @@ export class ToolRunner {
     try {
       if (REMINDER_TOOL_NAMES.has(name)) return await this.reminderTool(name, parsed.data, context);
       if (name === 'whats_new') return this.whatsNew(parsed.data as ToolInput<'whats_new'>);
-      // Members read only the pages published to the web in Notion.
-      if (context.tier === 'member') return ok(await this.readKnowledge(name, parsed.data, 'public'));
+      // Members (and officers) read only the pages published to the web in Notion; officers may also read Linear.
+      if (context.tier === 'member') {
+        if (context.officer === true && LINEAR_READ_TOOLS.has(name)) return ok(await this.readLinear(name, parsed.data, context.askerId));
+        return ok(await this.readKnowledge(name, parsed.data, 'public'));
+      }
       if (name === 'poll_results') return await this.pollResults(parsed.data as ToolInput<'poll_results'>, context);
       if (name === 'mention_people') return await this.mentionPeople(parsed.data as ToolInput<'mention_people'>, context);
       if (name === 'poll_non_voters') return await this.pollNonVoters(parsed.data as ToolInput<'poll_non_voters'>, context);
@@ -321,7 +339,29 @@ export class ToolRunner {
   private async read(name: ToolName, input: unknown, context: ExecToolContext): Promise<unknown> {
     switch (name) {
       case 'list_issues':
-        return this.listIssues(input as ToolInput<'list_issues'>, context);
+      case 'get_issue':
+      case 'list_teams':
+      case 'list_people':
+        return this.readLinear(name, input, context.asker.telegramId);
+      case 'find_people':
+        return this.findPeople(input as ToolInput<'find_people'>, context);
+      case 'search_knowledge':
+      case 'get_knowledge_page':
+        return await this.readKnowledge(name, input, 'all');
+      case 'search_mail':
+        return this.searchMail(input as ToolInput<'search_mail'>, context);
+      case 'get_mail':
+        return this.getMail(input as ToolInput<'get_mail'>, context);
+      default:
+        throw new ToolInputError('not a read tool');
+    }
+  }
+
+  /** The Linear read tools, shared by execs and officers; `me` is the asker's people register entry. */
+  private async readLinear(name: ToolName, input: unknown, askerId: number): Promise<unknown> {
+    switch (name) {
+      case 'list_issues':
+        return this.listIssues(input as ToolInput<'list_issues'>, askerId);
       case 'get_issue': {
         const issue = await this.findIssue((input as ToolInput<'get_issue'>).identifier);
         return {
@@ -338,17 +378,8 @@ export class ToolRunner {
         };
       case 'list_people':
         return { people: this.options.people.all.map((p) => p.name) };
-      case 'find_people':
-        return this.findPeople(input as ToolInput<'find_people'>, context);
-      case 'search_knowledge':
-      case 'get_knowledge_page':
-        return await this.readKnowledge(name, input, 'all');
-      case 'search_mail':
-        return this.searchMail(input as ToolInput<'search_mail'>, context);
-      case 'get_mail':
-        return this.getMail(input as ToolInput<'get_mail'>, context);
       default:
-        throw new ToolInputError('not a read tool');
+        throw new ToolInputError('not a Linear read tool');
     }
   }
 
@@ -412,12 +443,16 @@ export class ToolRunner {
     return null;
   }
 
-  private async listIssues(input: ToolInput<'list_issues'>, context: ExecToolContext) {
+  private async listIssues(input: ToolInput<'list_issues'>, askerId: number) {
     const query: Parameters<LinearClient['listIssues']>[0] = { openOnly: input.state === 'open', limit: MAX_SCANNED_ISSUES };
     if (input.assignee !== undefined) {
       const wanted = input.assignee.toLowerCase();
       if (wanted === 'unassigned') query.unassigned = true;
-      else query.assigneeId = (await this.linearUser(wanted === 'me' ? context.asker : this.person(input.assignee))).id;
+      else {
+        const person = wanted === 'me' ? this.options.people.byTelegramId(askerId) : this.person(input.assignee);
+        if (!person) throw new ToolInputError('No person for you in the people register; give a person name, "unassigned", or leave assignee out.');
+        query.assigneeId = (await this.linearUser(person)).id;
+      }
     }
     if (input.team !== undefined) query.teamId = (await this.findTeam(input.team)).team.id;
     if (input.due_within_days !== undefined) {
@@ -499,6 +534,7 @@ export class ToolRunner {
       ...(input.from === undefined ? {} : { from: berlinDayStart(input.from) }),
       // The `to` day is included up to its last millisecond, Berlin time.
       ...(input.to === undefined ? {} : { to: new Date(berlinDayStart(addDays(input.to, 1)).getTime() - 1) }),
+      ...(context.placement.chatId < 0 ? { inChat: true } : {}),
     });
     // The question being answered is stored too and would only echo itself.
     const current = context.turn;
@@ -519,8 +555,9 @@ export class ToolRunner {
     const replied = context.turn?.replyTo ? { chatId: askedIn, messageId: context.turn.replyTo.messageId } : null;
     const target = input.ref !== undefined ? parseRef(input.ref) : replied;
     if (target === null) throw new ToolInputError('Name the message: give its ref from search_chat_memory, or ask the person to reply to it.');
+    const askAccess = context.placement.chatId < 0 ? { fresh: false, inChat: true } : { fresh: false };
     if (replied !== null && target.chatId === replied.chatId && target.messageId === replied.messageId) {
-      if ((await memory.forget(asker, askedIn, target.chatId, target.messageId)) !== 'forgotten') throw new ToolInputError(FORGET_NOT_FOUND);
+      if ((await memory.forget(asker, askedIn, target.chatId, target.messageId, askAccess)) !== 'forgotten') throw new ToolInputError(FORGET_NOT_FOUND);
       return ok({ status: 'forgotten' });
     }
     if (context.tier === 'member') throw new ToolInputError(FORGET_BY_REPLY);

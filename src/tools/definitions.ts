@@ -366,6 +366,12 @@ export const MEMBER_TOOLS: ReadonlySet<string> = new Set<ToolName>([
   'whats_new',
 ]);
 
+/** The Linear read tools, the only Linear tools an officer may use. */
+export const LINEAR_READ_TOOLS: ReadonlySet<string> = new Set<ToolName>(['list_issues', 'get_issue', 'list_teams', 'list_people']);
+
+/** The only tools an officer may run: the member tools plus the Linear read tools. */
+export const OFFICER_TOOLS: ReadonlySet<string> = new Set<string>([...MEMBER_TOOLS, ...LINEAR_READ_TOOLS]);
+
 /**
  * The tools offered to a member: the knowledge tools when Notion is
  * configured, otherwise search_knowledge over the saved facts alone, then the
@@ -374,6 +380,17 @@ export const MEMBER_TOOLS: ReadonlySet<string> = new Set<ToolName>([
 export function memberToolList(knowledge: boolean): Anthropic.Tool[] {
   const memory = MEMORY_TOOLS.filter((tool) => MEMBER_TOOLS.has(tool.name));
   return [...knowledgeTools(knowledge).filter((tool) => MEMBER_TOOLS.has(tool.name)), ...memory, ...REMINDER_TOOLS, ...WHATS_NEW_TOOLS];
+}
+
+/**
+ * The tools offered to an officer: the Linear read tools, then the member
+ * knowledge tools, memory tools and reminders. Never a Linear write, poll,
+ * pin, Notion edit, register write, ping or save.
+ */
+export function officerToolList(knowledge: boolean): Anthropic.Tool[] {
+  const linear = TOOLS.filter((tool) => LINEAR_READ_TOOLS.has(tool.name));
+  const memory = MEMORY_TOOLS.filter((tool) => MEMBER_TOOLS.has(tool.name));
+  return [...linear, ...knowledgeTools(knowledge).filter((tool) => MEMBER_TOOLS.has(tool.name)), ...memory, ...REMINDER_TOOLS];
 }
 
 const identifierProperty = {

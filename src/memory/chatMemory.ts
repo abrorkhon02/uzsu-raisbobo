@@ -60,6 +60,8 @@ export interface RecallQuery {
   exclude?: ReadonlySet<string>;
   /** Tops the every-word matches up with any-word matches, newest first, instead of falling back only when none match. */
   fill?: boolean;
+  /** Asked from a message sent in the group: the sender is proven to be in that configured group. */
+  inChat?: boolean;
 }
 
 /** The facts the forget rule decides on, gathered by `ChatMemory.forget` at the time of the request. */
@@ -94,6 +96,8 @@ export interface WindowKey {
   tier: 'exec' | 'member';
   /** The message being answered right now; it is left out. */
   messageId: number;
+  /** The turn is a message sent in this group: its sender is in that configured group. */
+  inChat?: boolean;
 }
 
 /** One stored message of the window, from a person or the bot. */
@@ -287,7 +291,10 @@ export class ChatMemory {
    */
   recordAnswer(row: AnswerRow): Promise<void> {
     return this.inOrder(row.chatId, row.messageId, async () => {
-      const chats = await this.policy.readableChats({ id: row.askerId, tier: row.tier }, row.chatId, { fresh: false });
+      const chats = await this.policy.readableChats({ id: row.askerId, tier: row.tier }, row.chatId, {
+        fresh: false,
+        ...(row.chatId < 0 ? { inChat: true } : {}),
+      });
       if (!chats.includes(row.chatId)) return;
       await this.insert({
         chatId: row.chatId,
@@ -349,7 +356,7 @@ export class ChatMemory {
     if (transcript(lines).length <= DEEP_MAX_CHARS) return lines.reverse();
     let found: RecalledMessage[] = [];
     try {
-      found = await this.recall({ id: key.askerId, tier: key.tier }, key.chatId, { query: question });
+      found = await this.recall({ id: key.askerId, tier: key.tier }, key.chatId, { query: question, ...(key.inChat === true ? { inChat: true } : {}) });
     } catch (error) {
       logError(this.options.logger, error, 'memory_window_failed');
     }
@@ -376,7 +383,10 @@ export class ChatMemory {
   private async rows(key: WindowKey, spanMs: number, limit: number): Promise<ChatContextRow[] | null> {
     const { store, clock, logger } = this.options;
     try {
-      const { chats, execRows } = await this.policy.scope({ id: key.askerId, tier: key.tier }, key.chatId, { fresh: false });
+      const { chats, execRows } = await this.policy.scope({ id: key.askerId, tier: key.tier }, key.chatId, {
+        fresh: false,
+        ...(key.inChat === true ? { inChat: true } : {}),
+      });
       if (!chats.includes(key.chatId)) return null;
       return await store.chatContext({
         chatId: key.chatId,
@@ -419,7 +429,7 @@ export class ChatMemory {
     const terms = [...new Set(tokenize(query.query))].slice(0, MAX_TERMS);
     const named = this.namedPeople(query.query);
     if (terms.length === 0 && named.length === 0) return [];
-    const { chats, execRows } = await this.policy.scope(asker, askedIn, { fresh: false });
+    const { chats, execRows } = await this.policy.scope(asker, askedIn, { fresh: false, ...(query.inChat === true ? { inChat: true } : {}) });
     if (chats.length === 0) return [];
     const floor = new Date(this.options.clock().getTime() - MEMORY_MS);
     const since = query.from !== undefined && query.from > floor ? query.from : floor;

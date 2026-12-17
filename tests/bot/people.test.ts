@@ -506,6 +506,7 @@ describe('member tier', () => {
       members: { dailyRequests: 3, maxAnswerTokens: 400 },
     };
     const h = await createHarness({ register });
+    h.tg.setStatus(GROUP_ID, TG.member.id, 'left');
     h.tg.setStatus(DE_MEMBERS, TG.member.id, 'member');
     await addCard(h, { name: 'Malika', email: 'malika@example.com', team: 'InfoCom' });
     h.model.script(tools({ name: 'find_people', input: { team: 'InfoCom' } }, { name: 'update_person', input: { name: 'Evil', team: 'X' } }), text('No.'));
