@@ -266,7 +266,7 @@ async function main(): Promise<void> {
       ? (): void => {}
       : scheduleEvery(logger, 'reminders', REMINDER_TICK_MS, () => app.reminders!.service.runIfDue(), { runNow: true });
   const stopChatReminders = scheduleEvery(logger, 'chat_reminders', CHAT_REMINDER_TICK_MS, () =>
-    runChatReminderTick({ store, api: app.bot.api, logger, clock: systemClock }),
+    runChatReminderTick({ store, api: app.bot.api, logger, clock: systemClock, linkTargets: app.linkTargets }),
     { runNow: true },
   );
   const stopPoll =

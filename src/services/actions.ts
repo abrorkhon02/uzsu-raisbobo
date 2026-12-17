@@ -4,6 +4,7 @@ import type { Access } from '../access';
 import { berlinDate, type Clock } from '../clock';
 import { CANCEL_BUTTON, DO_IT_BUTTON, SAVE_FOR_EXECS_BUTTON, SAVE_FOR_MEMBERS_BUTTON, toast } from '../copy';
 import { editHtmlMessage, sendHtmlPart } from '../format/deliver';
+import { filterLinks, filterPlainLinks, unaskedPolicy, type TelegramTargets } from '../format/links';
 import { truncate, TELEGRAM_MAX_TEXT } from '../text';
 import type { LinearClient } from '../linear/types';
 import type { KnowledgeIndex } from '../knowledge/index';
@@ -161,6 +162,8 @@ export interface ActionServiceOptions {
   notionSources?: readonly KnowledgeSource[];
   /** The search index a written Notion page is reloaded into; the stored row is refreshed either way. */
   knowledge?: Pick<KnowledgeIndex, 'load' | 'page'>;
+  /** Our own Telegram chats: t.me links to them stay clickable on a card. */
+  linkTargets?: TelegramTargets;
 }
 
 /**
@@ -219,10 +222,11 @@ export class ActionService {
     let postedId: number | null = null;
     try {
       let shown = '';
-      const messageId = await sendHtmlPart(api, logger, placement.chatId, cardText(payload, 'pending', undefined, berlinDate(now)), {
+      const card = this.shownCard(payload, 'pending', berlinDate(now));
+      const messageId = await sendHtmlPart(api, logger, placement.chatId, card.html, {
         ...placementOptions(placement),
         reply_markup: keyboard,
-      }, truncate(cardPlain(payload, 'pending', undefined, berlinDate(now)), TELEGRAM_MAX_TEXT), { onSent: (_id, text) => (shown = text) });
+      }, card.plain, { onSent: (_id, text) => (shown = text), plainPiece: card.plainPiece });
       postedId = messageId;
       await store.setCardMessage(id, messageId);
       if (question && this.options.memory) {
@@ -247,9 +251,9 @@ export class ActionService {
       logError(logger, error, 'card_post_failed');
       await store.deletePending(id).catch((e: unknown) => logError(logger, e, 'pending_delete_failed'));
       if (postedId !== null) {
-        const today = berlinDate(clock());
+        const card = this.shownCard(payload, 'cancelled', berlinDate(clock()));
         // The card is posted but its row is gone: its buttons would answer "stale" for good, so the card is closed.
-        await editHtmlMessage(api, logger, placement.chatId, postedId, cardText(payload, 'cancelled', undefined, today), cardPlain(payload, 'cancelled', undefined, today)).catch(
+        await editHtmlMessage(api, logger, placement.chatId, postedId, card.html, card.plain).catch(
           (e: unknown) => logError(logger, e, 'card_edit_failed'),
         );
       }
@@ -828,11 +832,25 @@ export class ActionService {
     }
   }
 
+  /**
+   * A card as Telegram shows it, HTML and plain, with the link rule applied:
+   * no asker, so only trusted links stay clickable and no @handle pings. Only
+   * the display text is filtered; the payload that runs is never changed.
+   */
+  private shownCard(payload: ActionPayload, state: CardState, today: string, created?: CreatedIssue, note?: CardNote): { html: string; plain: string; plainPiece: (piece: string) => string } {
+    const links = unaskedPolicy(this.options.linkTargets);
+    return {
+      html: filterLinks(cardText(payload, state, created, today, note), links),
+      plain: filterPlainLinks(truncate(cardPlain(payload, state, created, today, note), TELEGRAM_MAX_TEXT), links),
+      plainPiece: (piece) => filterPlainLinks(piece, links),
+    };
+  }
+
   private async editCard(row: PendingAction, payload: ActionPayload, state: CardState, created?: CreatedIssue, note?: CardNote): Promise<void> {
     if (row.cardMessageId === null) return;
     try {
-      const today = berlinDate(this.options.clock());
-      const shown = await editHtmlMessage(this.options.api, this.options.logger, row.chatId, row.cardMessageId, cardText(payload, state, created, today, note), cardPlain(payload, state, created, today, note));
+      const card = this.shownCard(payload, state, berlinDate(this.options.clock()), created, note);
+      const shown = await editHtmlMessage(this.options.api, this.options.logger, row.chatId, row.cardMessageId, card.html, card.plain);
       await this.options.memory?.recordEdit(row.chatId, row.cardMessageId, shown);
     } catch (error) {
       logError(this.options.logger, error, 'card_edit_failed');

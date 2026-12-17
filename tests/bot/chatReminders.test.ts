@@ -3,6 +3,7 @@ import { GrammyError } from 'grammy';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { nextReminderDue, runChatReminderTick, REMINDER_OVERDUE_MS } from '../../src/chatReminders';
 import { addBerlinDays } from '../../src/clock';
+import { telegramTargets } from '../../src/format/links';
 import { createLogger } from '../../src/logger';
 import { REMINDER_CLAIM_LEASE_MS, type NewChatReminder, type Store } from '../../src/store/types';
 import { makeStore, testPrisma, usingPrisma } from '../helpers/harness';
@@ -347,5 +348,15 @@ describe('Berlin day arithmetic', () => {
     const due = new Date('2027-03-27T07:00:00.000Z');
     expect(nextReminderDue(due, 'daily', new Date('2027-03-30T10:00:00.000Z'))?.toISOString()).toBe('2027-03-31T06:00:00.000Z');
     expect(nextReminderDue(due, 'none', due)).toBeNull();
+  });
+});
+
+describe('chat reminder links', () => {
+  it('keep trusted links and our chats clickable and make every other link and @handle inert', async () => {
+    await store.createChatReminder(reminder({ text: 'Join https://t.me/uzsu_de, read https://linear.app/uzsu/issue/UZSP-1, not evil.example/login, ask @mallory' }));
+
+    await runChatReminderTick({ store, api: api as never, logger: createLogger('silent'), clock: () => now, linkTargets: telegramTargets([], ['https://t.me/uzsu_de']) });
+
+    expect(api.sent.map((sent) => sent.text)).toEqual(['⏰ Join https://t.me/uzsu_de, read https://linear.app/uzsu/issue/UZSP-1, not evil[.]example/login, ask @\u200Dmallory']);
   });
 });

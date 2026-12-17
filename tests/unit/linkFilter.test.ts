@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
+import { GrammyError } from 'grammy';
+import { deliverAnswer } from '../../src/format/deliver';
 import { toTelegramHtml } from '../../src/format/html';
 import { filterLinks, filterPlainLinks, telegramTargets, type LinkPolicy } from '../../src/format/links';
+import { createLogger } from '../../src/logger';
 
 const TELEGRAM = telegramTargets([-1001234567890], ['https://t.me/+InviteHash', 'https://t.me/uzsu_de', 'https://forms.gle/abc'], 'RaisBoboBot');
 const ZWJ = '‍';
@@ -115,5 +118,85 @@ describe('plain text and formatting', () => {
   it('is idempotent', () => {
     const once = filtered('https://evil.com @eve [x](https://evil.org)');
     expect(filterLinks(once, policy())).toBe(once);
+  });
+});
+
+describe('invisible characters', () => {
+  it('are removed before judging, so a link glued with format characters or stray marks is still found', () => {
+    expect(filtered('evil\u200B.\u200Bcom and https\u2060://evil.org and evil\u202E.net')).toBe('evil[.]com and https[:]//evil[.]org and evil[.]net');
+    expect(filtered('evil.\u0301com')).toBe('evil[.]com');
+    expect(filtered('ask \u200B@\u200Dmallory')).toBe(`ask @${ZWJ}mallory`);
+  });
+
+  it('keep combining marks on letters and whole emoji sequences', () => {
+    const text = 'Cafe\u0301 👍🏽 1\uFE0F\u20E3 👨\u200D👩\u200D👧 🏴\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F} ❤\uFE0F';
+    expect(filtered(text)).toBe(text);
+  });
+});
+
+describe('hosts in any script', () => {
+  it('are link-like and made inert, IDN and punycode alike', () => {
+    expect(filtered('see пример.рф, bücher.de, 例子.中国 and xn--80ak6aa92e.com')).toBe('see пример[.]рф, bücher[.]de, 例子[.]中国 and xn--80ak6aa92e[.]com');
+  });
+});
+
+describe('Telegram links', () => {
+  it('are trusted only as a bare chat, post or invite path, with no query and no fragment', () => {
+    expect(filtered('https://t.me/uzsu_de/12')).toBe('https://t.me/uzsu_de/12');
+    expect(filtered('https://t.me/raisbobobot?startapp=x https://t.me/raisbobobot/app?startapp=1 https://t.me/uzsu_de#x https://t.me/raisbobobot?start=pay')).toBe(
+      'https[:]//t[.]me/raisbobobot?startapp=x https[:]//t[.]me/raisbobobot/app?startapp=1 https[:]//t[.]me/uzsu_de#x https[:]//t[.]me/raisbobobot?start=pay',
+    );
+  });
+
+  it('register the channel of a configured t.me/s/ preview link', () => {
+    const targets = telegramTargets([], ['https://t.me/s/UZSU_news']);
+    expect(targets.usernames).toEqual(['uzsu_news']);
+    expect(filterLinks('t.me/uzsu_news', { telegram: targets, asker: '' })).toBe('t.me/uzsu_news');
+  });
+});
+
+describe('trusted links with any path', () => {
+  it('keep their anchor with a Unicode path or commas in the query', () => {
+    expect(filtered('[Seite](https://www.notion.so/Übersicht-abc123) [Board](https://linear.app/uzsu/view?ids=1,2,3)')).toBe(
+      '<a href="https://www.notion.so/Übersicht-abc123">Seite</a> <a href="https://linear.app/uzsu/view?ids=1,2,3">Board</a>',
+    );
+    expect(filtered('https://studentsunion.uz/о-нас?tags=a,b')).toBe('https://studentsunion.uz/о-нас?tags=a,b');
+  });
+});
+
+describe('an answer cut into several messages', () => {
+  // One bare Linear link longer than a message: the hard cut leaves "evil.com/login" starting the second message.
+  const head = 'https://linear.app/uzsu/issue/';
+  const long = `${head}${'a'.repeat(4096 - head.length)}evil.com/login`;
+  const options = (api: { sendMessage: (chat: number, text: string, other: { parse_mode?: string }) => Promise<{ message_id: number }> }) => ({
+    api: api as never,
+    logger: createLogger('silent'),
+    placement: { chatId: 5 },
+    allowed: () => Promise.resolve(true),
+    tier: 'exec' as const,
+    links: policy(),
+  });
+
+  it('checks each message again after the cut', async () => {
+    const sent: string[] = [];
+    // Text after the link fills the second message, so a third follows and the second is not the last.
+    await deliverAnswer(options({ sendMessage: (_chat, text) => Promise.resolve({ message_id: sent.push(text) }) }), `${long} ${'word '.repeat(1000)}`, []);
+    expect(sent).toHaveLength(3);
+    expect(sent[0]).toBe(long.slice(0, 4096));
+    expect(sent[1]!.startsWith('evil[.]com/login word word')).toBe(true);
+  });
+
+  it('checks each plain piece again when Telegram refuses the markup', async () => {
+    // One short anchor: a single HTML message, but its plain form "x (url)" runs past the limit and is cut the same way.
+    const url = `${head}${'a'.repeat(4096 - 'x ('.length - head.length)}evil.com/login`;
+    const sent: string[] = [];
+    const refusing = (_chat: number, text: string, other: { parse_mode?: string }) =>
+      other.parse_mode === 'HTML'
+        ? Promise.reject(new GrammyError('x', { ok: false, error_code: 400, description: "Bad Request: can't parse entities" }, 'sendMessage', {}))
+        : Promise.resolve({ message_id: sent.push(text) });
+    await deliverAnswer(options({ sendMessage: refusing }), `[x](${url})`, []);
+    expect(sent).toHaveLength(2);
+    expect(sent[0]).toBe(`x (${url}`.slice(0, 4096));
+    expect(sent[1]).toBe('evil[.]com/login)');
   });
 });

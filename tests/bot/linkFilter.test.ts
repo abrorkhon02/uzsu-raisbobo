@@ -1,6 +1,6 @@
 import { afterAll, describe, expect, it } from 'vitest';
 import type { AccessRegister } from '../../src/accessRegister';
-import { text } from '../helpers/fakeModel';
+import { text, tool } from '../helpers/fakeModel';
 import { createHarness, GROUP_ID, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
 import { BOT_MENTION, groupText, htmlProblem, privateText } from '../helpers/telegram';
 
@@ -76,5 +76,28 @@ describe('links and mentions in an answer', () => {
     expect(h.tg.messagesTo(GROUP_ID)[0]!.payload.text).toBe(
       `Ping @${ZWJ}odil about <a href="https://linear.app/uzsu/issue/UZSP-88/poster">UZSP-88</a>.`,
     );
+  });
+});
+
+describe('links and mentions on a card', () => {
+  const description = 'Log in at evil.example/login, see https://linear.app/uzsu/issue/UZSP-88 and ask @mallory.';
+  const shown = `Log in at evil[.]example/login, see https://linear.app/uzsu/issue/UZSP-88 and ask @${ZWJ}mallory.`;
+
+  it('show only trusted links and ping nobody, when sent and when edited; the issue gets the text as written', async () => {
+    const h = await harness();
+    h.model.script(tool('create_issue', { team: 'OPS', title: 'Poster', description }), text('Card is waiting.'));
+
+    await h.send(privateText(TG.amina, 'file the poster issue'));
+
+    const posted = h.tg.messagesTo(TG.amina.id).find((call) => String(call.payload.text).includes('Poster'))!;
+    expect(posted.payload.text).toContain(`<blockquote>${shown}</blockquote>`);
+    const card = h.tg.cardsIn(TG.amina.id).at(-1)!;
+
+    await h.press(TG.amina, card, '✅ Do it');
+
+    expect((h.linear.mutations[0]!.args[0] as { description: string }).description).toBe(`${description}\n\nRequested by Amina through RaisBobo.`);
+    const edited = h.tg.callsOf('editMessageText').filter((call) => call.payload.message_id === posted.messageId);
+    expect(edited.length).toBeGreaterThan(0);
+    for (const call of edited) expect(String(call.payload.text)).toContain(shown);
   });
 });

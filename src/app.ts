@@ -186,6 +186,11 @@ export function createApp(options: AppOptions): App {
     people: options.people,
     ...(options.door === undefined ? {} : { doorChatId: options.door.memberChatId }),
   });
+  // Our own chats for the link rule: every configured chat id and the configured t.me links.
+  const linkTargets = telegramTargets(
+    [options.groupChatId, ...register.groups.map((group) => group.chatId), ...(options.door ? [options.door.memberChatId] : [])],
+    options.door ? Object.values(options.door.links) : [],
+  );
   const actions = new ActionService({
     store: options.store,
     linear: options.linear,
@@ -194,6 +199,7 @@ export function createApp(options: AppOptions): App {
     clock,
     logger,
     memory,
+    linkTargets,
     ...(options.knowledgeIndex ? { knowledge: options.knowledgeIndex } : {}),
     ...(options.notionSources ? { notionSources: options.notionSources } : {}),
     ...(options.newId ? { newId: options.newId } : {}),
@@ -292,11 +298,6 @@ export function createApp(options: AppOptions): App {
       })
     : null;
   const answers = new GroupAnswers();
-  // Our own chats for the link rule: every configured chat id and the configured t.me links.
-  const linkTargets = telegramTargets(
-    [options.groupChatId, ...register.groups.map((group) => group.chatId), ...(doorOptions ? [doorOptions.memberChatId] : [])],
-    doorOptions ? Object.values(doorOptions.links) : [],
-  );
   bot.use(groupGuard(logger, register.groups.map((group) => group.chatId), doorOptions ? { memberChatId: doorOptions.memberChatId, wrongDoor } : undefined));
   // When the member chat is also a registered members group, addressed text there reaches member Q&A.
   const memberQuestions = doorOptions !== undefined && register.on && register.groups.find((group) => group.chatId === doorOptions.memberChatId)?.kind === 'members';
