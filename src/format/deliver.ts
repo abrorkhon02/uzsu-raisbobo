@@ -5,6 +5,7 @@ import { parseAnswer, sourcesLine, type AnswerSource, type AnswerTier } from './
 import { DETAILS_TITLE } from '../copy';
 import { expandableQuote, htmlToPlain, toPlainText, toTelegramHtml } from './html';
 import { splitMessage, truncate, TELEGRAM_MAX_TEXT } from '../text';
+import { filterLinks, filterPlainLinks, type LinkPolicy } from './links';
 import { splitHtml } from './split';
 
 type SendApi = Pick<Api, 'sendMessage'>;
@@ -98,6 +99,8 @@ export interface DeliverOptions {
   memberVisible?: (pageId: string) => boolean;
   /** Called with the id and the plain text of every message sent, every plain chunk included. */
   sent?: (messageId: number, text: string) => void;
+  /** The link rule of this answer: every part sent, HTML and plain, passes it. */
+  links: LinkPolicy;
 }
 
 /**
@@ -108,14 +111,14 @@ export interface DeliverOptions {
  * left out of it.
  */
 export async function deliverAnswer(options: DeliverOptions, text: string, sources: readonly AnswerSource[]): Promise<void> {
-  const { api, logger, placement, allowed, tier } = options;
+  const { api, logger, placement, allowed, tier, links } = options;
   const { summary, details } = parseAnswer(text, tier);
   // A member answer shows only pages members can still read.
   const readable = (list: readonly AnswerSource[]): AnswerSource[] =>
     tier === 'member' && options.memberVisible
       ? list.filter((source) => source.pageId === undefined || options.memberVisible!(source.pageId))
       : [...list];
-  const summaryParts = splitHtml(toTelegramHtml(summary));
+  const summaryParts = splitHtml(filterLinks(toTelegramHtml(summary), links));
   const detailsHtml = details === null ? '' : toTelegramHtml(details);
   const quote = detailsHtml.length === 0 ? '' : expandableQuote(`<b>${DETAILS_TITLE}</b>\n${detailsHtml}`);
   const lead = summaryParts.slice(0, -1);
@@ -134,9 +137,9 @@ export async function deliverAnswer(options: DeliverOptions, text: string, sourc
   // The rest of the answer is built as it goes out: the last piece of the summary, the sources line
   // as it stands now (a page that closed meanwhile is left out) and the quote, cut at the limit.
   const current = readable(sources);
-  const rest = splitHtml([tail, sourcesLine(current), quote].filter((piece) => piece.length > 0).join('\n\n'));
+  const rest = splitHtml(filterLinks([tail, sourcesLine(current), quote].filter((piece) => piece.length > 0).join('\n\n'), links));
   const single = lead.length === 0 && rest.length === 1;
-  for (const part of rest) if (!(await send(part, single ? plainOf(summary, details, current) : undefined))) return;
+  for (const part of rest) if (!(await send(part, single ? filterPlainLinks(plainOf(summary, details, current), links) : undefined))) return;
 }
 
 /** Plain text of a whole one-message answer, from the model's own text. */

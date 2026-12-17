@@ -174,6 +174,7 @@ async function main(): Promise<void> {
           clientFor: mailClientFor,
           access: mailAccess,
           send: sendMail,
+          linkTargets: app.linkTargets,
           hours: env.MAIL_WATCH_HOURS,
         });
   // The knowledge sync runs at most once per Berlin two-hour slot, claimed in the

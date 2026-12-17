@@ -15,6 +15,7 @@ import { groupGuard } from './bot/groupGuard';
 import { introComposer } from './bot/intro';
 import { telegramFetcher, type FileFetcher } from './bot/attachments';
 import { messageComposer } from './bot/messages';
+import { telegramTargets, type TelegramTargets } from './format/links';
 import { pollComposer } from './bot/polls';
 import { recorder } from './bot/recorder';
 import { MAX_RETRY_ATTEMPTS, MAX_RETRY_DELAY_SECONDS, rateLimitRetry } from './bot/rateLimitRetry';
@@ -146,6 +147,8 @@ export interface App {
   reminders: Reminders | null;
   /** The door of the member chat; null when the door features are off. */
   door: DoorService | null;
+  /** Our own Telegram chats for the link rule, without the bot's username. */
+  linkTargets: TelegramTargets;
 }
 
 export function createApp(options: AppOptions): App {
@@ -289,6 +292,11 @@ export function createApp(options: AppOptions): App {
       })
     : null;
   const answers = new GroupAnswers();
+  // Our own chats for the link rule: every configured chat id and the configured t.me links.
+  const linkTargets = telegramTargets(
+    [options.groupChatId, ...register.groups.map((group) => group.chatId), ...(doorOptions ? [doorOptions.memberChatId] : [])],
+    doorOptions ? Object.values(doorOptions.links) : [],
+  );
   bot.use(groupGuard(logger, register.groups.map((group) => group.chatId), doorOptions ? { memberChatId: doorOptions.memberChatId, wrongDoor } : undefined));
   // When the member chat is also a registered members group, addressed text there reaches member Q&A.
   const memberQuestions = doorOptions !== undefined && register.on && register.groups.find((group) => group.chatId === doorOptions.memberChatId)?.kind === 'members';
@@ -323,6 +331,7 @@ export function createApp(options: AppOptions): App {
       fetchFile: options.fetchFile ?? telegramFetcher(options.token),
       spend,
       ...(options.transcribe ? { transcribe: options.transcribe } : {}),
+      linkTargets,
       ...(memberVisible ? { memberVisible } : {}),
     }),
   );
@@ -356,5 +365,5 @@ export function createApp(options: AppOptions): App {
     if (interrupted > 0) logger.info({ event: 'actions_interrupted', count: interrupted }, 'stranded actions interrupted');
   };
 
-  return { bot, actions, recover, sweep, idle, shutdown, mailAccess: mail?.access ?? null, spend, access, memory, reminders, door: doorService };
+  return { bot, actions, recover, sweep, idle, shutdown, mailAccess: mail?.access ?? null, spend, access, memory, reminders, door: doorService, linkTargets };
 }

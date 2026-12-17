@@ -32,7 +32,7 @@ describe('text that renders to nothing', () => {
     const sent: string[] = [];
     const api = { sendMessage: (_chat: number, text: string) => Promise.resolve({ message_id: sent.push(text) }) };
     await deliverAnswer(
-      { api: api as never, logger: createLogger('silent'), placement: { chatId: 5 }, allowed: () => Promise.resolve(true), tier: 'exec' },
+      { api: api as never, logger: createLogger('silent'), placement: { chatId: 5 }, allowed: () => Promise.resolve(true), tier: 'exec', links: { telegram: { chatIds: [], usernames: [], invites: [] }, asker: '' } },
       '|---|---|',
       [],
     );
@@ -40,7 +40,7 @@ describe('text that renders to nothing', () => {
   });
 
   it('never leaves a mail message as a count alone', () => {
-    expect(summaryMessage('IT', 2, 0, '|---|')).toBe('<b>IT inbox</b> · 2 new\n\n|---|');
+    expect(summaryMessage('IT', 2, 0, '|---|', { chatIds: [], usernames: [], invites: [] })).toBe('<b>IT inbox</b> · 2 new\n\n|---|');
   });
 });
 
