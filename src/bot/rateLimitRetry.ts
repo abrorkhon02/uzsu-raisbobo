@@ -6,6 +6,14 @@ export const MAX_RETRY_ATTEMPTS = 3;
 /** A 429 asking to wait longer than this is passed on at once. */
 export const MAX_RETRY_DELAY_SECONDS = 30;
 
+const noRetry = new WeakSet<object>();
+
+/** Marks a signal so that calls made with it are never retried after a 429: best-effort calls must not hold a turn. */
+export function withoutRetry<T extends object>(signal: T): T {
+  noRetry.add(signal);
+  return signal;
+}
+
 interface RateLimitOptions {
   maxRetryAttempts: number;
   maxDelaySeconds: number;
@@ -23,7 +31,7 @@ export function rateLimitRetry(options: RateLimitOptions): Transformer {
   return async (prev, method, payload, signal) => {
     let result = await prev(method, payload, signal);
     for (let attempt = 0; attempt < options.maxRetryAttempts; attempt += 1) {
-      if (result.ok || result.error_code !== 429) return result;
+      if (result.ok || result.error_code !== 429 || (signal !== undefined && noRetry.has(signal))) return result;
       const wait = result.parameters?.retry_after;
       if (wait === undefined || wait > options.maxDelaySeconds) return result;
       await options.sleep(wait * 1000);

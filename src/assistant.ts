@@ -331,7 +331,7 @@ export class Assistant {
           logger.info({ event: 'rate_limited' }, 'rate limited');
           return finish(this.fixed('rateLimited'), false);
         }
-        await turn.live.begin();
+        turn.live.begin();
         try {
           response = await this.options.model.createMessage(request);
         } catch (error) {

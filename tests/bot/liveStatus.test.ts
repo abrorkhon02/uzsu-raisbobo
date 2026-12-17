@@ -19,17 +19,43 @@ afterAll(async () => {
 
 const chatId = TG.amina.id;
 const DE_MEMBERS = -1001000000400;
+const timers = () => vi.getTimerCount();
 const calls = (method: string) => h.tg.calls.filter((c) => c.method === method);
 const sends = () => calls('sendMessage');
 const edits = () => calls('editMessageText').map((c) => c.payload.text);
 
-/** A model step that waits for the returned release function, then answers with `message`. */
-function gated<T>(message: T): { step: () => Promise<T>; release: () => void } {
+/**
+ * A model step that reports when the bot reached it (`entered`) and answers once
+ * released. Fake time is advanced only after `entered`, so the timers the bot armed
+ * on its way to the model call exist whatever the store's speed.
+ */
+function gated<T>(message: T | Error): { step: () => Promise<T>; release: () => void; entered: Promise<void> } {
   let release: () => void = () => undefined;
+  let enter: () => void = () => undefined;
   const wait = new Promise<void>((resolve) => {
     release = resolve;
   });
-  return { step: async () => (await wait, message), release };
+  const entered = new Promise<void>((resolve) => {
+    enter = resolve;
+  });
+  return {
+    step: async () => {
+      enter();
+      await wait;
+      if (message instanceof Error) throw message;
+      return message;
+    },
+    release,
+    entered,
+  };
+}
+
+/** Waits in real time (fake timers stay put) until the bot has begun removing its status message. */
+async function cleanupStarted(): Promise<void> {
+  for (let turn = 0; turn < 200000 && !h.logs.join('').includes('status_cleanup'); turn += 1) {
+    await new Promise<void>((resolve) => setImmediate(resolve));
+  }
+  expect(h.logs.join('')).toContain('status_cleanup');
 }
 
 describe('live status while Rais answers', () => {
@@ -42,14 +68,16 @@ describe('live status while Rais answers', () => {
     expect(sends().map((c) => c.payload.text)).toEqual(['Quick.']);
     expect(calls('editMessageText')).toEqual([]);
     expect(calls('deleteMessage')).toEqual([]);
+    expect(timers()).toBe(0);
   });
 
-  it('a slow answer posts one status after 4 s, edits it per tool step with a 2 s gap, deletes it before the answer', async () => {
+  it('a slow answer posts one status after 4 s, edits per tool step with a 2 s gap, deletes it before the answer', async () => {
     const first = gated(tool('search_knowledge', { query: 'gala' }));
     const second = gated(tool('get_issue', { identifier: 'OPS-12' }));
     const third = gated(text('Here it is.'));
     h.model.script(first.step, second.step, third.step);
     const done = h.send(privateText(TG.amina, 'what about the gala?'));
+    await first.entered;
 
     await vi.advanceTimersByTimeAsync(3900);
     expect(sends()).toEqual([]);
@@ -58,15 +86,17 @@ describe('live status while Rais answers', () => {
     expect(sends()[0]!.payload).toMatchObject({ chat_id: chatId });
 
     first.release();
-    await vi.advanceTimersByTimeAsync(10);
-    // The first edit waits for the 2 s gap counted from the post.
-    expect(edits()).toEqual([]);
-    second.release();
-    await vi.advanceTimersByTimeAsync(10);
+    await second.entered;
+    // The edit waits for the 2 s gap counted from the post.
     expect(edits()).toEqual([]);
     await vi.advanceTimersByTimeAsync(2100);
-    expect(edits()).toEqual(['Checking Linear']);
+    expect(edits()).toEqual(['Reading the knowledge base']);
     expect(calls('deleteMessage')).toEqual([]);
+
+    second.release();
+    await third.entered;
+    await vi.advanceTimersByTimeAsync(2100);
+    expect(edits()).toEqual(['Reading the knowledge base', 'Checking Linear']);
 
     third.release();
     await done;
@@ -74,8 +104,32 @@ describe('live status while Rais answers', () => {
     const statusId = h.tg.callsOf('sendMessage')[0]!.messageId;
     expect(calls('deleteMessage').map((c) => c.payload.message_id)).toEqual([statusId]);
     expect(sends().map((c) => c.payload.text)).toEqual([statusIntro[0], 'Here it is.']);
-    const order = h.tg.calls.filter((c) => ['sendMessage', 'deleteMessage'].includes(c.method)).map((c) => c.method);
-    expect(order).toEqual(['sendMessage', 'deleteMessage', 'sendMessage']);
+    const order = h.tg.calls.filter((c) => ['sendMessage', 'editMessageText', 'deleteMessage'].includes(c.method)).map((c) => c.method);
+    expect(order).toEqual(['sendMessage', 'editMessageText', 'editMessageText', 'deleteMessage', 'sendMessage']);
+    expect(timers()).toBe(0);
+  });
+
+  it('edits only to the latest step when several tools run inside one gap', async () => {
+    const first = gated(tool('search_knowledge', { query: 'gala' }));
+    const second = gated(tool('get_issue', { identifier: 'OPS-12' }));
+    const third = gated(tool('search_mail', { query: 'x' }));
+    const last = gated(text('Done.'));
+    h.model.script(first.step, second.step, third.step, last.step);
+    const done = h.send(privateText(TG.amina, 'many'));
+    await first.entered;
+    await vi.advanceTimersByTimeAsync(4100);
+
+    first.release();
+    await second.entered;
+    second.release();
+    await third.entered;
+    third.release();
+    await last.entered;
+    await vi.advanceTimersByTimeAsync(2100);
+
+    expect(edits()).toEqual(['Reading mail']);
+    last.release();
+    await done;
   });
 
   it('shows the tool step directly when a tool already ran by the time the status appears, and skips an unchanged edit', async () => {
@@ -84,11 +138,14 @@ describe('live status while Rais answers', () => {
     const last = gated(text('Done.'));
     h.model.script(tools.step, again.step, last.step);
     const done = h.send(privateText(TG.amina, 'mail?'));
+    await tools.entered;
 
     tools.release();
+    await again.entered;
     await vi.advanceTimersByTimeAsync(4100);
     expect(sends().map((c) => c.payload.text)).toEqual(['Reading mail']);
     again.release();
+    await last.entered;
     await vi.advanceTimersByTimeAsync(2500);
     expect(edits()).toEqual([]);
     last.release();
@@ -100,6 +157,7 @@ describe('live status while Rais answers', () => {
     const slow = gated(text('Late.'));
     h.model.script(slow.step);
     const done = h.send(privateText(TG.amina, 'slow'));
+    await slow.entered;
 
     await vi.advanceTimersByTimeAsync(9100);
     expect(calls('sendChatAction')).toHaveLength(3);
@@ -108,16 +166,33 @@ describe('live status while Rais answers', () => {
     const after = calls('sendChatAction').length;
     await vi.advanceTimersByTimeAsync(20000);
     expect(calls('sendChatAction')).toHaveLength(after);
-    expect(vi.getTimerCount()).toBe(0);
+    expect(timers()).toBe(0);
+  });
+
+  it('never marks a typing request for retry beyond the status calls, and does not wait for typing before the model call', async () => {
+    let releaseTyping: () => void = () => undefined;
+    h.tg.onCall = (method) =>
+      method === 'sendChatAction'
+        ? new Promise<void>((resolve) => {
+            releaseTyping = resolve;
+          })
+        : undefined;
+    const slow = gated(text('Not held by typing.'));
+    h.model.script(slow.step);
+    const done = h.send(privateText(TG.amina, 'typing hangs'));
+
+    await slow.entered;
+    slow.release();
+    await done;
+    releaseTyping();
+    expect(sends().map((c) => c.payload.text)).toEqual(['Not held by typing.']);
   });
 
   it('deletes the status and stops typing when the turn fails', async () => {
-    const slow = gated(new Error('model down'));
-    h.model.script(async () => {
-      await slow.step();
-      throw new Error('model down');
-    });
+    const slow = gated<never>(new Error('model down'));
+    h.model.script(slow.step);
     const done = h.send(privateText(TG.amina, 'doomed'));
+    await slow.entered;
 
     await vi.advanceTimersByTimeAsync(4100);
     expect(sends()).toHaveLength(1);
@@ -129,6 +204,7 @@ describe('live status while Rais answers', () => {
     await vi.advanceTimersByTimeAsync(20000);
     expect(calls('sendChatAction')).toHaveLength(typed);
     expect(sends()).toHaveLength(2);
+    expect(timers()).toBe(0);
   });
 
   it('a member gets the same status, posted as a reply in the member chat', async () => {
@@ -152,6 +228,7 @@ describe('live status while Rais answers', () => {
     member.model.script(slow.step);
     const asked = groupText(TG.member, DE_MEMBERS, `${BOT_MENTION} what is UzSU?`);
     const done = member.send(asked);
+    await slow.entered;
 
     await vi.advanceTimersByTimeAsync(4100);
     const posted = member.tg.calls.filter((c) => c.method === 'sendMessage');
@@ -169,10 +246,12 @@ describe('live status while Rais answers', () => {
     const last = gated(text('Answer.'));
     h.model.script(first.step, last.step);
     const done = h.send(privateText(TG.amina, 'gala?'));
+    await first.entered;
 
     await vi.advanceTimersByTimeAsync(4100);
     const statusId = h.tg.callsOf('sendMessage')[0]!.messageId!;
     first.release();
+    await last.entered;
     await vi.advanceTimersByTimeAsync(2100);
     last.release();
     await done;
@@ -191,9 +270,11 @@ describe('live status while Rais answers', () => {
     const last = gated(text('Still answered.'));
     h.model.script(first.step, last.step);
     const done = h.send(privateText(TG.amina, 'gala?'));
+    await first.entered;
 
     await vi.advanceTimersByTimeAsync(4100);
     first.release();
+    await last.entered;
     await vi.advanceTimersByTimeAsync(2100);
     expect(calls('editMessageText')).toHaveLength(1);
     last.release();
@@ -209,6 +290,7 @@ describe('live status while Rais answers', () => {
     const slow = gated(text('Fine.'));
     h.model.script(slow.step);
     const done = h.send(privateText(TG.amina, 'x'));
+    await slow.entered;
 
     await vi.advanceTimersByTimeAsync(4100);
     slow.release();
@@ -216,5 +298,99 @@ describe('live status while Rais answers', () => {
 
     expect(calls('deleteMessage')).toEqual([]);
     expect(h.tg.callsOf('sendMessage').map((c) => c.payload.text)).toEqual(['Fine.']);
+    expect(timers()).toBe(0);
+  });
+
+  it('a status post held across cleanup does not delay the answer past 1.5 s, and is deleted when it lands', async () => {
+    let releasePost: () => void = () => undefined;
+    let held = false;
+    h.tg.onCall = (method) => {
+      if (method !== 'sendMessage' || held) return undefined;
+      held = true;
+      return new Promise<void>((resolve) => {
+        releasePost = resolve;
+      });
+    };
+    const slow = gated(text('Answer.'));
+    h.model.script(slow.step);
+    const done = h.send(privateText(TG.amina, 'hold the post'));
+    await slow.entered;
+    await vi.advanceTimersByTimeAsync(4100);
+    expect(held).toBe(true);
+
+    slow.release();
+    await cleanupStarted();
+    await vi.advanceTimersByTimeAsync(1400);
+    expect(sends()).toEqual([]);
+    await vi.advanceTimersByTimeAsync(200);
+    await done;
+    expect(sends().map((c) => c.payload.text)).toEqual(['Answer.']);
+    expect(calls('deleteMessage')).toEqual([]);
+
+    releasePost();
+    await vi.advanceTimersByTimeAsync(10);
+    const statusId = h.tg.calls.find((c) => c.method === 'sendMessage' && c.payload.text !== 'Answer.')!.messageId;
+    expect(calls('deleteMessage').map((c) => c.payload.message_id)).toEqual([statusId]);
+    expect(calls('editMessageText')).toEqual([]);
+    expect(timers()).toBe(0);
+  });
+
+  it('an edit held across cleanup lands before the delete, and nothing is edited after the delete', async () => {
+    let releaseEdit: () => void = () => undefined;
+    let editsStarted = 0;
+    h.tg.onCall = (method) => {
+      if (method !== 'editMessageText') return undefined;
+      editsStarted += 1;
+      return new Promise<void>((resolve) => {
+        releaseEdit = resolve;
+      });
+    };
+    const first = gated(tool('search_knowledge', { query: 'gala' }));
+    const second = gated(tool('get_issue', { identifier: 'OPS-12' }));
+    const last = gated(text('Answer.'));
+    h.model.script(first.step, second.step, last.step);
+    const done = h.send(privateText(TG.amina, 'hold the edit'));
+    await first.entered;
+    await vi.advanceTimersByTimeAsync(4100);
+    first.release();
+    await second.entered;
+    await vi.advanceTimersByTimeAsync(2100);
+    second.release();
+    await last.entered;
+    expect(editsStarted).toBe(1);
+
+    last.release();
+    await cleanupStarted();
+    await vi.advanceTimersByTimeAsync(1600);
+    await done;
+    expect(sends().at(-1)!.payload.text).toBe('Answer.');
+    expect(calls('deleteMessage')).toEqual([]);
+
+    releaseEdit();
+    await vi.advanceTimersByTimeAsync(10);
+    const order = h.tg.calls.filter((c) => ['editMessageText', 'deleteMessage'].includes(c.method)).map((c) => c.method);
+    expect(order).toEqual(['editMessageText', 'deleteMessage']);
+    await vi.advanceTimersByTimeAsync(10000);
+    expect(editsStarted).toBe(1);
+    expect(calls('editMessageText')).toHaveLength(1);
+    expect(timers()).toBe(0);
+  });
+
+  it('a hanging delete holds the answer for 1.5 s at most', async () => {
+    h.tg.onCall = (method) => (method === 'deleteMessage' ? new Promise<void>(() => undefined) : undefined);
+    const slow = gated(text('Answer anyway.'));
+    h.model.script(slow.step);
+    const done = h.send(privateText(TG.amina, 'delete hangs'));
+    await slow.entered;
+    await vi.advanceTimersByTimeAsync(4100);
+
+    slow.release();
+    await cleanupStarted();
+    await vi.advanceTimersByTimeAsync(1400);
+    expect(sends().map((c) => c.payload.text)).toEqual([statusIntro[0]]);
+    await vi.advanceTimersByTimeAsync(200);
+    await done;
+    expect(sends().map((c) => c.payload.text)).toEqual([statusIntro[0], 'Answer anyway.']);
+    expect(timers()).toBe(0);
   });
 });
