@@ -129,6 +129,7 @@ export async function importMembers(options: ImportMembersOptions): Promise<Impo
     name: row.name,
     telegramId: row.telegramId,
     telegramUsername: row.telegramUsername,
+    linearId: row.linearId,
     source: row.source,
   });
   let newPeople = 0;

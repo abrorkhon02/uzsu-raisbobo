@@ -5,6 +5,7 @@ const person = (over: Partial<RegisterSyncPerson> & { id: string }): RegisterSyn
   name: 'Curated Name',
   telegramId: null,
   telegramUsername: null,
+  linearId: null,
   source: 'card',
   ...over,
 });
@@ -25,8 +26,23 @@ describe('planRegisterSync', () => {
     expect(action).toEqual({ action: 'attach', targetId: 'card-1', name: null });
   });
 
-  it('attaches even an exact display name match, without changing the curated name', () => {
-    const holder = person({ id: 'linear-1', name: 'Curated Name', telegramUsername: 'curated_handle', source: 'linear' });
+  it('never attaches a username to an entry linked to Linear', () => {
+    const holder = person({ id: 'linear-1', name: 'Curated Name', telegramUsername: 'curated_handle', linearId: 'lin-7', source: 'linear' });
+
+    const action = planRegisterSync({
+      telegramId: 5001,
+      profile: { firstName: 'Curated', lastName: 'Name', username: 'curated_handle' },
+      allowNewPerson: true,
+      existing: null,
+      usernameHolder: holder,
+      nameTaken: false,
+    });
+
+    expect(action).toEqual({ action: 'none' });
+  });
+
+  it('never attaches from a member chat, the door or a leave', () => {
+    const holder = person({ id: 'card-1', name: 'Curated Name', telegramUsername: 'curated_handle', source: 'card' });
 
     const action = planRegisterSync({
       telegramId: 5001,
@@ -37,22 +53,7 @@ describe('planRegisterSync', () => {
       nameTaken: false,
     });
 
-    expect(action).toEqual({ action: 'attach', targetId: 'linear-1', name: null });
-  });
-
-  it('refreshes the name of a telegram-source holder it attaches to when the name is free', () => {
-    const holder = person({ id: 'tg-1', name: 'Old Name', telegramUsername: 'tg_handle', source: 'telegram' });
-
-    const action = planRegisterSync({
-      telegramId: 5001,
-      profile: { firstName: 'New', lastName: 'Name', username: 'tg_handle' },
-      allowNewPerson: true,
-      existing: null,
-      usernameHolder: holder,
-      nameTaken: false,
-    });
-
-    expect(action).toEqual({ action: 'attach', targetId: 'tg-1', name: 'New Name' });
+    expect(action).toEqual({ action: 'none' });
   });
 
   it('clears a username from another entry only when it has a different non-null Telegram id', () => {

@@ -961,6 +961,7 @@ export class MemoryStore extends MemoryReminderStore implements Store {
       name: person.name,
       telegramId: person.telegramId,
       telegramUsername: person.telegramUsername,
+      linearId: person.linearId,
       source: person.source,
     });
     const existingRow = [...this.register.values()].find((p) => p.telegramId === telegramId);

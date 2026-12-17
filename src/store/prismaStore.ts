@@ -1174,6 +1174,7 @@ export class PrismaStore extends PrismaReminderStore implements Store {
       name: row.name,
       telegramId: row.telegramId === null ? null : Number(row.telegramId),
       telegramUsername: row.telegramUsername,
+      linearId: row.linearId,
       source: row.source,
     });
     const existingRow = await tx.registerPerson.findUnique({ where: { telegramId: BigInt(telegramId) } });

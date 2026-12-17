@@ -15,6 +15,8 @@ export interface RegisterSyncPerson {
   name: string;
   telegramId: number | null;
   telegramUsername: string | null;
+  /** A Linear link: the register entry then decides an officer's Linear scope, so a username alone never claims it. */
+  linearId: string | null;
   source: string;
 }
 
@@ -68,9 +70,10 @@ export function planRegisterSync(input: RegisterSyncInput): RegisterSyncAction {
   }
 
   if (username !== null && usernameHolder !== null && usernameHolder.telegramId === null) {
-    const attachName =
-      usernameHolder.source === 'telegram' && name !== null && name !== usernameHolder.name && !nameTaken ? name : null;
-    return { action: 'attach', targetId: usernameHolder.id, name: attachName };
+    // A username can be claimed by anyone once it is free, so it attaches a Telegram id only inside a team chat
+    // and never to an entry linked to Linear, whose Telegram id decides an officer's Linear scope.
+    if (!allowNewPerson || usernameHolder.linearId !== null) return { action: 'none' };
+    return { action: 'attach', targetId: usernameHolder.id, name: null };
   }
 
   if (!allowNewPerson || name === null || nameTaken) return { action: 'none' };
