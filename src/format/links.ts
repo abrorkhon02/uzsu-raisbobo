@@ -227,7 +227,8 @@ function defangVisible(text: string, policy: LinkPolicy, handles: Set<string>): 
     }
     const [start, stop] = candidateRange(piece.text);
     const candidate = text.slice(piece.at + start, urlEnd(text, piece.at + start, piece.at + stop));
-    if (trustedUrl(candidate, policy.telegram, false)) {
+    // Telegram reads an @ right before a host as a mention, so the rest is plain text, not one trusted link.
+    if (chars[piece.at + start - 1] !== '@' && trustedUrl(candidate, policy.telegram, false)) {
       defangMentions(piece.at, piece.at + start, end);
       defangMentions(piece.at + stop, end);
       continue;

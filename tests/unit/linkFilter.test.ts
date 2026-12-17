@@ -91,11 +91,13 @@ describe('@handles', () => {
     expect(filtered('(@admin)https://linear.app/x')).toBe(`(@${ZWJ}admin)https://linear.app/x`);
   });
 
-  it('right before a trusted link are judged by the handle Telegram would read', () => {
-    for (const text of ['@linear.app', '@x.studentsunion.uz', '@durov.notion.site', '@x.notion.so/page', '@https://linear.app/x', '@t.me/uzsu_de', '"@x.studentsunion.uz"']) {
-      expect(filtered(text)).toBe(text.replace('@', `@${ZWJ}`));
-    }
-    expect(filtered('@linear.app', 'ask @linear')).toBe('@linear.app');
+  it('right before a trusted link make the whole piece inert, since Telegram reads a mention there, not a link', () => {
+    expect(filtered('@linear.app')).toBe('[@]linear[.]app');
+    expect(filtered('"@x.studentsunion.uz"')).toBe('"[@]x[.]studentsunion[.]uz"');
+    expect(filtered('@https://linear.app/x')).toBe('[@]https[:]//linear[.]app/x');
+    expect(filtered('@t.me/uzsu_de')).toBe('[@]t[.]me/uzsu_de');
+    expect(filtered('@linear.app/?https://evil.com', 'ask @linear')).toBe('[@]linear[.]app/?https[:]//evil[.]com');
+    expect(filtered('@alice.studentsunion.uz/@mallory', 'ask @alice')).toBe('[@]alice[.]studentsunion[.]uz/[@]mallory');
   });
 });
 
