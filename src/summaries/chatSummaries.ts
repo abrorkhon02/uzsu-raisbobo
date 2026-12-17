@@ -8,7 +8,7 @@ import { BOT_LABEL } from '../memory/chatMemory';
 import { MEMORY_MS } from '../memory/constants';
 import { redactEmails } from '../notion/write';
 import type { Store } from '../store/types';
-import { summaryScope, type AskerRole, type SummaryAsker, type SummaryBranch, type SummaryTarget, type SummaryTeam } from './scope';
+import { summaryScope, type AskerRole, type SummaryBranch, type SummaryTarget, type SummaryTeam } from './scope';
 
 /** The newest stored messages handed to the summary model. */
 export const SUMMARY_MESSAGE_LIMIT = 30;
@@ -21,10 +21,8 @@ export const SUMMARY_MAX_CHARS = 3800;
 export const SUMMARY_DENIED = 'You cannot summarise that chat.';
 /** One plain line when Telegram cannot reach the target chat right now. */
 export const SUMMARY_UNREACHABLE = 'I cannot reach that chat right now, so I cannot summarise it.';
-/** The fixed line in the asking chat when the summary went out privately. */
-export const SUMMARY_SENT = 'Sent you the summary privately.';
-/** The fixed line in a group when a name matched several chats and the keys went privately. */
-export const SUMMARY_AMBIGUOUS_SENT = 'That name matches more than one chat. I sent you the options privately.';
+/** The one line posted in a third group for every outcome, whose real answer goes to the asker privately. */
+export const SUMMARY_PRIVATELY = 'I replied to you privately.';
 /** The fixed line in the asking chat when the private message could not be sent because the asker has not started the bot. */
 export const SUMMARY_SEND_FAILED = 'Start a private chat with me first, then ask again.';
 
@@ -191,25 +189,6 @@ export async function canSummariseGroup(
   const isMember = await probeMember(group.chatId, askerId).catch(() => false);
   if (!isMember) return false;
   return summaryScope({ roles, memberOf: new Set([group.chatId]) }, target).allowed;
-}
-
-/**
- * The asker's scope right now: stored Structure roles of their register entry,
- * global roles matched by Telegram id, and a live Telegram membership check of
- * the target chat. A missing or failed membership check denies membership.
- */
-export async function buildSummaryAsker(
-  store: Store,
-  register: AccessRegister,
-  askerId: number,
-  targetChatId: number,
-  probeMember?: (chatId: number, userId: number) => Promise<boolean>,
-): Promise<SummaryAsker> {
-  const roles = await loadSummaryRoles(store, register, askerId);
-  const memberOf = new Set<number>();
-  const isMember = probeMember === undefined ? false : await probeMember(targetChatId, askerId).catch(() => false);
-  if (isMember) memberOf.add(targetChatId);
-  return { roles, memberOf };
 }
 
 const PHONE_CANDIDATE = /(?<![\p{L}\p{N}+])(?:\+|00|0)[\d \t().-]{5,}\d(?![\p{L}\p{N}])/gu;

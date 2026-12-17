@@ -18,7 +18,7 @@ import { BRIEF_BLOCK, currentMessageLabel, HISTORY_NOTICE, memberMessageLabel, m
 import { maxRequestCostMicroUsd, type SpendLedger } from './model/spend';
 import { containsEmail } from './notion/write';
 import type { MemberRequestOutcome, SpendPool, Store } from './store/types';
-import { canSummariseGroup, collectSummaryMaterial, loadSummaryRoles, redact, resolveSummaryTarget, SUMMARY_AMBIGUOUS_SENT, SUMMARY_DENIED, SUMMARY_MAX_CHARS, SUMMARY_SEND_FAILED, SUMMARY_SENT, SUMMARY_UNREACHABLE, type ResolvedSummaryTarget, type SummaryMaterial, type TargetResolution } from './summaries/chatSummaries';
+import { canSummariseGroup, collectSummaryMaterial, loadSummaryRoles, redact, resolveSummaryTarget, SUMMARY_DENIED, SUMMARY_MAX_CHARS, SUMMARY_PRIVATELY, SUMMARY_SEND_FAILED, SUMMARY_UNREACHABLE, type ResolvedSummaryTarget, type SummaryMaterial, type TargetResolution } from './summaries/chatSummaries';
 import { summaryPlacement } from './summaries/scope';
 import { truncate, type Pick } from './text';
 import { inputSchemas, isToolName, mailTools, TOOLS } from './tools/definitions';
@@ -133,7 +133,7 @@ export interface AssistantOptions {
   /** Sends a plain-text private message to a person; distinguishes a blocked or unstarted chat from other failures. */
   sendPrivate?: (userId: number, text: string) => Promise<PrivateSendOutcome>;
   /** Applies the plain-text link filter to delivered summaries, on the in-place and private paths alike. */
-  filterSummary?: (text: string) => string;
+  filterSummary: (text: string) => string;
 }
 
 /** The outcome of one private send: delivered, refused with 403 (blocked or chat not started), or any other failure. */
@@ -377,8 +377,12 @@ export class Assistant {
     const search = { unrecorded: 0 };
     // Set once a web search result has appeared: its text is untrusted input, like a file.
     let searchedInTurn = false;
-    const finish = (reply: string, fromModel: boolean): Reply =>
-      fromModel ? { kind: 'model', text: reply, sources: sources.sources(), searchUrls } : { kind: 'fixed', text: reply };
+    const finish = (reply: string, fromModel: boolean, record?: false): Reply =>
+      fromModel
+        ? { kind: 'model', text: reply, sources: sources.sources(), searchUrls }
+        : record === false
+          ? { kind: 'fixed', text: reply, record: false }
+          : { kind: 'fixed', text: reply };
 
     let rounds = 0;
     let failedTools = 0;
@@ -469,7 +473,7 @@ export class Assistant {
               logger.info({ event: 'access_lost' }, 'access lost while answering');
               return null;
             }
-            if (!Array.isArray(results)) return finish(results.final, false);
+            if (!Array.isArray(results)) return finish(results.final, false, results.record);
             failedTools += results.filter((result) => result.is_error === true).length;
             messages.push({ role: 'assistant', content: response.content });
             messages.push({ role: 'user', content: results });
@@ -573,7 +577,7 @@ export class Assistant {
     sources: SourceCollector,
     historyCalls: { count: number },
     searched: boolean,
-  ): Promise<Anthropic.ToolResultBlockParam[] | { final: string } | null> {
+  ): Promise<Anthropic.ToolResultBlockParam[] | { final: string; record?: false } | null> {
     const results: Anthropic.ToolResultBlockParam[] = [];
     for (const [index, call] of calls.entries()) {
       if (turn.maxCallsPerRound !== undefined && index >= turn.maxCallsPerRound) {
@@ -591,7 +595,7 @@ export class Assistant {
             ? await this.askSummary(call.input, turn)
             : await this.options.tools.run(call.name, call.input, turn.file === undefined && !searched ? turn.context : { ...turn.context, fileTurn: true });
       if (outcome === null) return null;
-      if ('final' in outcome) return { final: outcome.final };
+      if ('final' in outcome) return { final: outcome.final, ...(outcome.record === false ? { record: false } : {}) };
       if (!outcome.isError) sources.note(call.name, outcome.content, call.input);
       // A tool name is model output; only names of real tools reach the log.
       const tool = isToolName(call.name) ? call.name : 'unknown_tool';
@@ -687,12 +691,13 @@ export class Assistant {
    * material for that audience, take the hourly slot, write and redact the
    * summary, recheck live access, the email rule and the roles, then deliver
    * it. In the target chat or the asker's private chat the redacted summary is
-   * the final answer of the turn; anywhere else it goes to the asker privately
-   * and the turn ends with one fixed line. Ambiguous keys go privately when the
-   * asking chat is a group. Lost access at the final check returns null for
-   * silence. No model round ever reads the summary.
+   * the final answer of the turn, kept out of chat memory. In any other group
+   * every outcome goes to the asker privately and the group gets one fixed
+   * line; a name matching several chats goes privately when asked in a group.
+   * Lost access at the final check returns null for silence. No model round
+   * ever reads the summary.
    */
-  private async askSummary(input: unknown, turn: Turn): Promise<{ content: string; isError: boolean } | { final: string } | null> {
+  private async askSummary(input: unknown, turn: Turn): Promise<{ content: string; isError: boolean } | { final: string; record?: false } | null> {
     const fail = (error: string) => ({ content: JSON.stringify({ error }), isError: true });
     const parsed = inputSchemas.summarize_chat.safeParse(input ?? {});
     if (!parsed.success) return fail(`invalid input: ${parsed.error.issues.map((issue) => issue.message).join('; ')}`);
@@ -700,12 +705,23 @@ export class Assistant {
     const askerId = turn.context.tier === 'exec' ? turn.context.asker.telegramId : turn.context.askerId;
     const isExec = turn.context.tier === 'exec';
     const currentChatId = turn.context.placement.chatId;
+    const failedText = this.fixed('failed');
+    // Sends one outcome to the asker privately; the asking group gets the generic line or why the send failed.
+    const privately = async (text: string): Promise<string> => {
+      const sent: PrivateSendOutcome =
+        this.options.sendPrivate === undefined
+          ? 'failed'
+          : await this.options.sendPrivate(askerId, text).catch((): PrivateSendOutcome => 'failed');
+      return sent === 'sent' ? SUMMARY_PRIVATELY : sent === 'blocked' ? SUMMARY_SEND_FAILED : failedText;
+    };
+    const outcome = async (text: string, elsewhere: boolean): Promise<{ final: string }> =>
+      elsewhere ? { final: await privately(text) } : { final: text };
     let roles: Awaited<ReturnType<typeof loadSummaryRoles>>;
     try {
       roles = await loadSummaryRoles(store, register, askerId);
     } catch (error) {
       logError(logger, error, 'summary_scope_failed');
-      return { final: this.fixed('failed') };
+      return outcome(failedText, await this.askInOtherGroup(parsed.data.chat, currentChatId));
     }
     const decisions = new Map<number, Promise<boolean>>();
     const canSummarise = (group: AccessGroup): Promise<boolean> => {
@@ -725,26 +741,26 @@ export class Assistant {
       resolution = await resolveSummaryTarget(parsed.data.chat, register, store, canSummarise);
     } catch (error) {
       logError(logger, error, 'summary_resolve_failed');
-      return { final: this.fixed('failed') };
+      return outcome(failedText, await this.askInOtherGroup(parsed.data.chat, currentChatId));
     }
-    if (resolution.kind === 'none') return { final: SUMMARY_DENIED };
+    if (resolution.kind === 'none') {
+      return outcome(SUMMARY_DENIED, await this.askInOtherGroup(parsed.data.chat, currentChatId));
+    }
     if (resolution.kind === 'ambiguous') {
-      const list = `That matches more than one chat you can summarise: ${resolution.keys.join(', ')}. Name the one you mean by its key.`;
+      const list = this.summaryFilter(
+        `That matches more than one chat you can summarise: ${resolution.keys.join(', ')}. Name the one you mean by its key.`,
+      );
       if (currentChatId >= 0) return { final: list };
-      const options = this.summaryFilter(list);
-      const sent: PrivateSendOutcome =
-        this.options.sendPrivate === undefined
-          ? 'failed'
-          : await this.options.sendPrivate(askerId, options).catch((): PrivateSendOutcome => 'failed');
-      return { final: sent === 'sent' ? SUMMARY_AMBIGUOUS_SENT : sent === 'blocked' ? SUMMARY_SEND_FAILED : this.fixed('failed') };
+      return { final: await privately(list) };
     }
     const target = resolution.target;
-    const targetGroup = register.groups.find((group) => group.chatId === target.chatId);
-    if (targetGroup === undefined || !(await canSummarise(targetGroup))) return { final: SUMMARY_DENIED };
-    if ((register.memory?.exclude ?? []).includes(target.chatId)) return { final: SUMMARY_DENIED };
-    const reachable = this.options.probeChat === undefined ? true : await this.options.probeChat(target.chatId).catch(() => false);
-    if (!reachable) return { final: SUMMARY_UNREACHABLE };
     const placement = summaryPlacement({ currentChatId, askerId, targetChatId: target.chatId });
+    const elsewhere = placement === 'private';
+    const targetGroup = register.groups.find((group) => group.chatId === target.chatId);
+    if (targetGroup === undefined || !(await canSummarise(targetGroup))) return outcome(SUMMARY_DENIED, elsewhere);
+    if ((register.memory?.exclude ?? []).includes(target.chatId)) return outcome(SUMMARY_DENIED, elsewhere);
+    const reachable = this.options.probeChat === undefined ? true : await this.options.probeChat(target.chatId).catch(() => false);
+    if (!reachable) return outcome(SUMMARY_UNREACHABLE, elsewhere);
     const includeExec = isExec && (placement === 'private' || currentChatId === askerId);
     let material: SummaryMaterial;
     try {
@@ -752,40 +768,52 @@ export class Assistant {
       material = await collectSummaryMaterial(store, target, includeExec, clock(), excludeMessageId);
     } catch (error) {
       logError(logger, error, 'summary_material_failed');
-      return { final: this.fixed('failed') };
+      return outcome(failedText, elsewhere);
     }
-    if (!this.limiter.take(turn.userId, clock().getTime(), 1)) return { final: this.fixed('rateLimited') };
+    if (!this.limiter.take(turn.userId, clock().getTime(), 1)) return outcome(this.fixed('rateLimited'), elsewhere);
     const raw = await this.brief.summarize(material.text, { pool: turn.pool, userId: turn.userId });
-    if (raw === null) return { final: this.fixed('failed') };
+    if (raw === null) return outcome(failedText, elsewhere);
     const summary = truncate(redact(raw).trim(), SUMMARY_MAX_CHARS);
     if (!(await this.summaryAccessStillValid(turn, askerId, currentChatId))) return null;
-    if (containsEmail(summary)) return { final: this.fixed('failed') };
     let freshRoles: Awaited<ReturnType<typeof loadSummaryRoles>>;
     try {
       freshRoles = await loadSummaryRoles(store, register, askerId);
     } catch (error) {
       logError(logger, error, 'summary_scope_failed');
-      return { final: this.fixed('failed') };
+      return outcome(failedText, elsewhere);
     }
-    if (!(await canSummariseGroup(freshRoles, targetGroup, askerId, this.options.probeMember))) return { final: SUMMARY_DENIED };
-    if ((register.memory?.exclude ?? []).includes(target.chatId)) return { final: SUMMARY_DENIED };
+    if (!(await canSummariseGroup(freshRoles, targetGroup, askerId, this.options.probeMember))) {
+      return outcome(SUMMARY_DENIED, elsewhere);
+    }
+    if ((register.memory?.exclude ?? []).includes(target.chatId)) return outcome(SUMMARY_DENIED, elsewhere);
     const text = this.summaryText(target, summary);
-    if (placement === 'here') return { final: text };
-    const sent: PrivateSendOutcome =
-      this.options.sendPrivate === undefined
-        ? 'failed'
-        : await this.options.sendPrivate(askerId, text).catch((): PrivateSendOutcome => 'failed');
-    return { final: sent === 'sent' ? SUMMARY_SENT : sent === 'blocked' ? SUMMARY_SEND_FAILED : this.fixed('failed') };
+    if (containsEmail(text)) return outcome(failedText, elsewhere);
+    if (placement === 'here') return { final: text, record: false };
+    return { final: await privately(text) };
+  }
+
+  /**
+   * Whether the asking chat is a group other than the chat the query names.
+   * Without a resolved target the query is matched against the asking chat
+   * alone, so a refusal asked in the target chat itself stays in that chat.
+   */
+  private async askInOtherGroup(query: string, currentChatId: number): Promise<boolean> {
+    if (currentChatId >= 0) return false;
+    const current = this.options.register.groups.find((group) => group.chatId === currentChatId);
+    if (current === undefined) return true;
+    const single: AccessRegister = { ...this.options.register, groups: [current] };
+    const resolution = await resolveSummaryTarget(query, single, this.options.store, () => true).catch((): TargetResolution => ({ kind: 'none' }));
+    return resolution.kind !== 'found' || resolution.target.chatId !== currentChatId;
   }
 
   /** Applies the plain-text link filter every delivered summary goes through, in place or privately. */
   private summaryFilter(text: string): string {
-    return this.options.filterSummary === undefined ? text : this.options.filterSummary(text);
+    return this.options.filterSummary(text);
   }
 
   /** The delivered summary text: one plain first line naming the chat, then the summary, through the link filter. */
   private summaryText(target: ResolvedSummaryTarget, summary: string): string {
-    return this.summaryFilter(`Summary of ${target.title ?? target.key}:\n\n${summary}`);
+    return this.summaryFilter(`Summary of ${redact(target.title ?? target.key)}:\n\n${summary}`);
   }
 
   /**

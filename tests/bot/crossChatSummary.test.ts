@@ -7,10 +7,9 @@ import {
   canSummariseGroup,
   loadSummaryRoles,
   resolveSummaryTarget,
-  SUMMARY_AMBIGUOUS_SENT,
   SUMMARY_DENIED,
+  SUMMARY_PRIVATELY,
   SUMMARY_SEND_FAILED,
-  SUMMARY_SENT,
   SUMMARY_UNREACHABLE,
 } from '../../src/summaries/chatSummaries';
 import { TELEGRAM_MAX_TEXT } from '../../src/text';
@@ -184,7 +183,8 @@ describe('summaries of other chats: access', () => {
 
     expect(summaryRequests(h)).toHaveLength(0);
     expect(h.model.requests).toHaveLength(1);
-    expect(h.tg.textsTo(DE_OPS).at(-1)).toBe(SUMMARY_DENIED);
+    expect(h.tg.textsTo(DE_OPS).at(-1)).toBe(SUMMARY_PRIVATELY);
+    expect(h.tg.textsTo(TG.bek.id)).toEqual([SUMMARY_DENIED]);
     expect(JSON.stringify(h.model.requests)).not.toContain('secret infocom plan');
   });
 
@@ -235,7 +235,8 @@ describe('summaries of other chats: access', () => {
 
     expect(summaryRequests(h)).toHaveLength(0);
     expect(h.model.requests).toHaveLength(1);
-    expect(h.tg.textsTo(DE_OPS).at(-1)).toBe(SUMMARY_DENIED);
+    expect(h.tg.textsTo(DE_OPS).at(-1)).toBe(SUMMARY_PRIVATELY);
+    expect(h.tg.textsTo(TG.member.id)).toEqual([SUMMARY_DENIED]);
     expect(h.tg.textsTo(DE_OPS).join('\n')).not.toContain('secret infocom plan');
   });
 
@@ -247,7 +248,8 @@ describe('summaries of other chats: access', () => {
     await askGroup(h, TG.member, UNTAGGED, 'what happened in DE Infocom?');
 
     expect(summaryRequests(h)).toHaveLength(0);
-    expect(h.tg.textsTo(UNTAGGED).at(-1)).toBe(SUMMARY_DENIED);
+    expect(h.tg.textsTo(UNTAGGED).at(-1)).toBe(SUMMARY_PRIVATELY);
+    expect(h.tg.textsTo(TG.member.id)).toEqual([SUMMARY_DENIED]);
     expect(h.tg.textsTo(UNTAGGED).join('\n')).not.toContain('secret infocom plan');
   });
 
@@ -266,7 +268,8 @@ describe('summaries of other chats: access', () => {
     h.model.script(tool('summarize_chat', { chat: 'DE Operations' }));
     await askGroup(h, TG.amina, GROUP_ID, 'what happened in DE Operations?');
     expect(summaryRequests(h)).toHaveLength(1);
-    expect(h.tg.textsTo(GROUP_ID).at(-1)).toBe(SUMMARY_DENIED);
+    expect(h.tg.textsTo(GROUP_ID).at(-1)).toBe(SUMMARY_PRIVATELY);
+    expect(h.tg.textsTo(TG.amina.id)).toEqual([SUMMARY_DENIED]);
   });
 
   it('matches a global role only by the asker Telegram id, not by another id or a username', async () => {
@@ -280,7 +283,8 @@ describe('summaries of other chats: access', () => {
     await askGroup(h, TG.amina, DE_OPS, 'what happened in DE Infocom?');
 
     expect(summaryRequests(h)).toHaveLength(0);
-    expect(h.tg.textsTo(DE_OPS).at(-1)).toBe(SUMMARY_DENIED);
+    expect(h.tg.textsTo(DE_OPS).at(-1)).toBe(SUMMARY_PRIVATELY);
+    expect(h.tg.textsTo(TG.amina.id)).toEqual([SUMMARY_DENIED]);
   });
 
   it('denies a DE Secretary-General asking about a UK chat', async () => {
@@ -293,7 +297,8 @@ describe('summaries of other chats: access', () => {
     await askGroup(h, TG.amina, GROUP_ID, 'what happened in UK Infocom?');
 
     expect(summaryRequests(h)).toHaveLength(0);
-    expect(h.tg.textsTo(GROUP_ID).at(-1)).toBe(SUMMARY_DENIED);
+    expect(h.tg.textsTo(GROUP_ID).at(-1)).toBe(SUMMARY_PRIVATELY);
+    expect(h.tg.textsTo(TG.amina.id)).toEqual([SUMMARY_DENIED]);
   });
 
   it('lets the Global Chairperson summarise an untagged chat and denies a non-chairperson', async () => {
@@ -315,7 +320,8 @@ describe('summaries of other chats: access', () => {
     await askGroup(denied, TG.amina, DE_OPS, 'what happened in untagged?');
 
     expect(summaryRequests(denied)).toHaveLength(0);
-    expect(denied.tg.textsTo(DE_OPS).at(-1)).toBe(SUMMARY_DENIED);
+    expect(denied.tg.textsTo(DE_OPS).at(-1)).toBe(SUMMARY_PRIVATELY);
+    expect(denied.tg.textsTo(TG.amina.id)).toEqual([SUMMARY_DENIED]);
   });
 
   it('denies the next request once the Structure role is removed', async () => {
@@ -341,16 +347,20 @@ describe('summaries of other chats: access', () => {
     h.model.script(tool('summarize_chat', { chat: 'DE Infocom' }));
 
     await askGroup(h, TG.amina, DE_OPS, 'what happened in DE Infocom?');
-    const excluded = h.tg.textsTo(DE_OPS).at(-1)!;
+    const excludedGroup = h.tg.textsTo(DE_OPS).at(-1)!;
+    const excludedPrivate = h.tg.textsTo(TG.amina.id).at(-1)!;
 
     h.model.script(tool('summarize_chat', { chat: 'No Such Chat' }));
     await askGroup(h, TG.amina, DE_OPS, 'what happened in No Such Chat?');
-    const unknown = h.tg.textsTo(DE_OPS).at(-1)!;
+    const unknownGroup = h.tg.textsTo(DE_OPS).at(-1)!;
+    const unknownPrivate = h.tg.textsTo(TG.amina.id).at(-1)!;
 
     expect(summaryRequests(h)).toHaveLength(0);
-    expect(excluded).toBe(SUMMARY_DENIED);
-    expect(unknown).toBe(SUMMARY_DENIED);
-    expect(excluded).toBe(unknown);
+    expect(excludedGroup).toBe(SUMMARY_PRIVATELY);
+    expect(unknownGroup).toBe(SUMMARY_PRIVATELY);
+    expect(excludedPrivate).toBe(SUMMARY_DENIED);
+    expect(unknownPrivate).toBe(SUMMARY_DENIED);
+    expect(excludedPrivate).toBe(unknownPrivate);
   });
 });
 
@@ -375,16 +385,22 @@ describe('summaries of other chats: target resolution', () => {
     h.model.script(tool('summarize_chat', { chat: 'Weekly Sync' }));
 
     await askGroup(h, TG.amina, DE_INFOCOM, 'what happened in Weekly Sync?');
-    const denied = h.tg.textsTo(DE_INFOCOM).at(-1)!;
+    const deniedGroup = h.tg.textsTo(DE_INFOCOM).at(-1)!;
+    const deniedPrivate = h.tg.textsTo(TG.amina.id).at(-1)!;
 
     h.model.script(tool('summarize_chat', { chat: 'No Such Chat' }));
     await askGroup(h, TG.amina, DE_INFOCOM, 'what happened in No Such Chat?');
-    const unknown = h.tg.textsTo(DE_INFOCOM).at(-1)!;
+    const unknownGroup = h.tg.textsTo(DE_INFOCOM).at(-1)!;
+    const unknownPrivate = h.tg.textsTo(TG.amina.id).at(-1)!;
 
     expect(summaryRequests(h)).toHaveLength(0);
-    expect(denied).toBe(unknown);
-    expect(denied).toBe(SUMMARY_DENIED);
-    for (const key of ['de-ops', 'uk-infocom', 'Weekly Sync', 'No Such Chat']) expect(denied).not.toContain(key);
+    expect(deniedGroup).toBe(SUMMARY_PRIVATELY);
+    expect(unknownGroup).toBe(SUMMARY_PRIVATELY);
+    expect(deniedPrivate).toBe(SUMMARY_DENIED);
+    expect(unknownPrivate).toBe(SUMMARY_DENIED);
+    for (const answer of [deniedGroup, unknownGroup, deniedPrivate]) {
+      for (const key of ['de-ops', 'uk-infocom', 'Weekly Sync', 'No Such Chat']) expect(answer).not.toContain(key);
+    }
   });
 
   it('sends ambiguous keys privately and posts no key in any group message', async () => {
@@ -399,7 +415,7 @@ describe('summaries of other chats: target resolution', () => {
     await askGroup(h, TG.amina, DE_INFOCOM, 'what happened in Weekly Sync?');
 
     expect(summaryRequests(h)).toHaveLength(0);
-    expect(h.tg.textsTo(DE_INFOCOM).at(-1)).toBe(SUMMARY_AMBIGUOUS_SENT);
+    expect(h.tg.textsTo(DE_INFOCOM).at(-1)).toBe(SUMMARY_PRIVATELY);
     const privateMessages = h.tg.textsTo(TG.amina.id);
     expect(privateMessages).toHaveLength(1);
     expect(privateMessages[0]).toContain('de-infocom');
@@ -469,6 +485,26 @@ describe('summaries of other chats: placement', () => {
     expect(h.tg.textsTo(TG.amina.id).at(-1)).toBe('Summary of de-infocom:\n\nAnswer in private.');
   });
 
+  it('keeps an in-place summary out of chat memory', async () => {
+    const h = await createHarness({ register: register() });
+    await aminaInfocomExec(h);
+    await seedMessage(h, DE_INFOCOM, 'the infocom plan');
+    h.model.script(tool('summarize_chat', { chat: 'DE Infocom' }), text('The zebrasummary was agreed.'));
+
+    await askGroup(h, TG.amina, DE_INFOCOM, 'what happened in DE Infocom?');
+
+    expect(h.tg.textsTo(DE_INFOCOM).at(-1)).toBe('Summary of de-infocom:\n\nThe zebrasummary was agreed.');
+    const rows = await h.rawStore.searchChatMessages({
+      chatIds: [DE_INFOCOM],
+      terms: ['zebrasummary'],
+      match: 'all',
+      since: new Date(0),
+      limit: 10,
+      includeExecRows: true,
+    });
+    expect(rows).toEqual([]);
+  });
+
   it('filters links and mentions in the summary delivered in place', async () => {
     const h = await createHarness({ register: register() });
     await aminaInfocomExec(h);
@@ -496,7 +532,7 @@ describe('summaries of other chats: placement', () => {
     await askGroup(h, TG.amina, DE_OPS, 'what happened in DE Infocom?');
 
     expect(h.tg.textsTo(TG.amina.id)).toEqual(['Summary of de-infocom:\n\nPRIVATE-SUMMARY-TEXT']);
-    expect(h.tg.textsTo(DE_OPS).at(-1)).toBe(SUMMARY_SENT);
+    expect(h.tg.textsTo(DE_OPS).at(-1)).toBe(SUMMARY_PRIVATELY);
     expect(summaryRequests(h)).toHaveLength(1);
     expect(h.model.requests).toHaveLength(2);
     for (const chatId of [GROUP_ID, DE_INFOCOM, UK_INFOCOM, DE_OPS, UNTAGGED, TG.amina.id]) {
@@ -550,7 +586,7 @@ describe('summaries of other chats: placement', () => {
     expect(sent.length).toBeLessThanOrEqual(TELEGRAM_MAX_TEXT);
     expect(sent).not.toContain('https://evil.example');
     expect(sent).not.toContain('@someone');
-    expect(h.tg.textsTo(DE_OPS).at(-1)).toBe(SUMMARY_SENT);
+    expect(h.tg.textsTo(DE_OPS).at(-1)).toBe(SUMMARY_PRIVATELY);
   });
 
   it('answers one plain line when the target chat cannot be reached', async () => {
@@ -563,8 +599,49 @@ describe('summaries of other chats: placement', () => {
     await askGroup(h, TG.amina, DE_OPS, 'what happened in DE Infocom?');
 
     expect(summaryRequests(h)).toHaveLength(0);
-    expect(h.tg.textsTo(DE_OPS).at(-1)).toBe(SUMMARY_UNREACHABLE);
+    expect(h.tg.textsTo(DE_OPS).at(-1)).toBe(SUMMARY_PRIVATELY);
+    expect(h.tg.textsTo(TG.amina.id)).toEqual([SUMMARY_UNREACHABLE]);
     expect(h.tg.textsTo(DE_OPS).join('\n')).not.toContain('the infocom plan');
+  });
+
+  it('posts the same single line in a third group for denied, ambiguous, unreachable and success asks', async () => {
+    const denied = await createHarness({ register: register() });
+    await addPerson(denied, 'Bek', TG.bek.id);
+    await setRoles(denied, 'DE', [{ name: 'Bek', branch: 'DE', team: 'operations', role: 'Operations Executive', level: 'executive', toConfirm: false }]);
+    await seedMessage(denied, DE_INFOCOM, 'secret infocom plan');
+    denied.model.script(tool('summarize_chat', { chat: 'DE Infocom' }));
+    await askGroup(denied, TG.bek, DE_OPS, 'what happened in DE Infocom?');
+    expect(denied.tg.textsTo(DE_OPS)).toEqual([SUMMARY_PRIVATELY]);
+    expect(denied.tg.textsTo(TG.bek.id)).toEqual([SUMMARY_DENIED]);
+
+    const ambiguous = await createHarness({ register: register() });
+    await aminaInfocomExec(ambiguous);
+    ambiguous.tg.setStatus(UK_INFOCOM, TG.amina.id, 'member');
+    await seedMessage(ambiguous, DE_INFOCOM, 'de plan', { chatTitle: 'Weekly Sync' });
+    await seedMessage(ambiguous, UK_INFOCOM, 'uk plan', { chatTitle: 'Weekly Sync' });
+    ambiguous.model.script(tool('summarize_chat', { chat: 'Weekly Sync' }));
+    await askGroup(ambiguous, TG.amina, DE_OPS, 'what happened in Weekly Sync?');
+    expect(ambiguous.tg.textsTo(DE_OPS)).toEqual([SUMMARY_PRIVATELY]);
+    expect(ambiguous.tg.textsTo(TG.amina.id)).toHaveLength(1);
+    expect(ambiguous.tg.textsTo(TG.amina.id)[0]).toContain('de-infocom');
+    expect(ambiguous.tg.textsTo(TG.amina.id)[0]).toContain('uk-infocom');
+
+    const unreachable = await createHarness({ register: register() });
+    await aminaInfocomExec(unreachable);
+    await seedMessage(unreachable, DE_INFOCOM, 'the infocom plan');
+    unreachable.tg.failNext('getChat', 400, 'Bad Request: chat not found', DE_INFOCOM);
+    unreachable.model.script(tool('summarize_chat', { chat: 'DE Infocom' }));
+    await askGroup(unreachable, TG.amina, DE_OPS, 'what happened in DE Infocom?');
+    expect(unreachable.tg.textsTo(DE_OPS)).toEqual([SUMMARY_PRIVATELY]);
+    expect(unreachable.tg.textsTo(TG.amina.id)).toEqual([SUMMARY_UNREACHABLE]);
+
+    const success = await createHarness({ register: register() });
+    await aminaInfocomExec(success);
+    await seedMessage(success, DE_INFOCOM, 'the infocom plan');
+    success.model.script(tool('summarize_chat', { chat: 'DE Infocom' }), text('The third group plan.'));
+    await askGroup(success, TG.amina, DE_OPS, 'what happened in DE Infocom?');
+    expect(success.tg.textsTo(DE_OPS)).toEqual([SUMMARY_PRIVATELY]);
+    expect(success.tg.textsTo(TG.amina.id)).toEqual(['Summary of de-infocom:\n\nThe third group plan.']);
   });
 });
 
@@ -596,6 +673,36 @@ describe('summaries of other chats: material and redaction', () => {
     expect(delivered).not.toContain('+49 30 98765432');
     expect(delivered).toContain('[redacted email]');
     expect(delivered).toContain('[redacted phone]');
+  });
+
+  it('redacts an email and a phone number in the chat title of the delivered summary header', async () => {
+    const h = await createHarness({ register: register() });
+    await aminaInfocomExec(h);
+    await seedMessage(h, DE_INFOCOM, 'the infocom plan', { chatTitle: 'InfoCom +49 170 1234567 boss@uzsu.example' });
+    h.model.script(tool('summarize_chat', { chat: 'InfoCom' }), text('The plan.'));
+
+    await askGroup(h, TG.amina, DE_INFOCOM, 'what happened in InfoCom?');
+
+    expect(summaryInput(h)).not.toContain('boss@uzsu.example');
+    expect(summaryInput(h)).not.toContain('+49 170 1234567');
+    const delivered = h.tg.textsTo(DE_INFOCOM).at(-1)!;
+    expect(delivered).toContain('Summary of InfoCom');
+    expect(delivered).toContain('[redacted email]');
+    expect(delivered).toContain('[redacted phone]');
+    expect(delivered).not.toContain('boss@uzsu.example');
+    expect(delivered).not.toContain('+49 170 1234567');
+  });
+
+  it('answers the generic failure line when the chat title still holds an email after redaction', async () => {
+    const h = await createHarness({ register: register() });
+    await aminaInfocomExec(h);
+    const encoded = `person%${'25'.repeat(8)}40example.org`;
+    await seedMessage(h, DE_INFOCOM, 'the infocom plan', { chatTitle: `InfoCom ${encoded}` });
+    h.model.script(tool('summarize_chat', { chat: 'InfoCom' }), text('The plan.'));
+
+    await askGroup(h, TG.amina, DE_INFOCOM, 'what happened in InfoCom?');
+
+    expect(h.tg.textsTo(DE_INFOCOM).at(-1)).toBe(line('failed', (variants) => variants[0]!));
   });
 
   it('removes an email in a sender name, a message and the model output before Telegram', async () => {
@@ -632,8 +739,8 @@ describe('summaries of other chats: material and redaction', () => {
     await askGroup(h, TG.amina, DE_OPS, 'what happened in DE Infocom?');
 
     expect(summaryRequests(h)).toHaveLength(1);
-    expect(h.tg.textsTo(DE_OPS).at(-1)).toBe(line('failed', (variants) => variants[0]!));
-    expect(h.tg.textsTo(TG.amina.id)).toEqual([]);
+    expect(h.tg.textsTo(DE_OPS).at(-1)).toBe(SUMMARY_PRIVATELY);
+    expect(h.tg.textsTo(TG.amina.id)).toEqual([line('failed', (variants) => variants[0]!)]);
   });
 
   it('keeps exec-only rows and facts out of a group delivery and includes them in the exec DM', async () => {
@@ -748,8 +855,8 @@ describe('summaries of other chats: material and redaction', () => {
     await askGroup(h, TG.amina, DE_OPS, 'what happened in DE Infocom?');
 
     expect(summaryRequests(h)).toHaveLength(1);
-    expect(h.tg.textsTo(DE_OPS).at(-1)).toBe(SUMMARY_DENIED);
-    expect(h.tg.textsTo(TG.amina.id)).toEqual([]);
+    expect(h.tg.textsTo(DE_OPS).at(-1)).toBe(SUMMARY_PRIVATELY);
+    expect(h.tg.textsTo(TG.amina.id)).toEqual([SUMMARY_DENIED]);
     for (const chatId of [GROUP_ID, DE_INFOCOM, UK_INFOCOM, DE_OPS, UNTAGGED, TG.amina.id]) {
       expect(h.tg.textsTo(chatId).join('\n')).not.toContain('SHOULD-NOT-REACH');
     }
@@ -803,7 +910,8 @@ describe('summaries of other chats: resolution cost', () => {
 
     await askGroup(h, TG.member, UNTAGGED, 'what happened in DE Infocom?');
 
-    expect(h.tg.textsTo(UNTAGGED).at(-1)).toBe(SUMMARY_DENIED);
+    expect(h.tg.textsTo(UNTAGGED).at(-1)).toBe(SUMMARY_PRIVATELY);
+    expect(h.tg.textsTo(TG.member.id)).toEqual([SUMMARY_DENIED]);
     expect(h.tg.callsOf('getChatMember')).toEqual([]);
     expect(h.storeCalls.filter((call) => call === 'findRegisterPersonByContact')).toHaveLength(1);
     expect(h.storeCalls.filter((call) => call === 'listStructureRoles')).toHaveLength(1);
