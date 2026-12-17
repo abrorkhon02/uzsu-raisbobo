@@ -1,9 +1,10 @@
 import { afterAll, describe, expect, it } from 'vitest';
 import type { AccessRegister } from '../../src/accessRegister';
 import { MEMBER_TOOL_REFUSAL, PING_TURN_REFUSAL } from '../../src/tools/runner';
-import { text, tool } from '../helpers/fakeModel';
+import type Anthropic from '@anthropic-ai/sdk';
+import { message, text, tool } from '../helpers/fakeModel';
 import { createHarness, GROUP_ID, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
-import { BOT_MENTION, groupText, htmlProblem, poll as pollUpdate, pollAnswer, photoMessage, privateChat, privateText } from '../helpers/telegram';
+import { BOT_MENTION, groupChat, groupText, htmlProblem, poll as pollUpdate, pollAnswer, photoMessage, privateChat, privateText } from '../helpers/telegram';
 
 afterAll(async () => {
   if (usingPrisma()) await testPrisma().$disconnect();
@@ -176,5 +177,152 @@ describe('poll_non_voters grants the ping', () => {
 
     const html = h.tg.messagesTo(GROUP_ID).at(-1)!.payload.text as string;
     expect(html).toBe(`@plain_member <a href="tg://user?id=${TG.hidden.id}">Hidden Person</a> @${ZWJ}aminak please vote`);
+  });
+});
+
+/** A model response that searched once and got one result address, then stopped for the host to continue. */
+function searchedOnce(): Anthropic.Message {
+  return message(
+    [
+      { type: 'server_tool_use', id: 'srvtoolu_1', name: 'web_search', input: { query: 'q' }, caller: { type: 'direct' } },
+      {
+        type: 'web_search_tool_result',
+        tool_use_id: 'srvtoolu_1',
+        caller: { type: 'direct' },
+        content: [{ type: 'web_search_result', url: 'https://example.org/a', title: 'A page', page_age: null, encrypted_content: 'opaque' }],
+      },
+    ],
+    'pause_turn',
+    { server_tool_use: { web_fetch_requests: 0, web_search_requests: 1 } },
+  );
+}
+
+async function postedPoll(h: Harness): Promise<void> {
+  h.model.script(tool('create_poll', { question: 'Call?', options: ['Yes', 'No'] }), text('Done.'));
+  await h.send(groupText(TG.amina, GROUP_ID, `${BOT_MENTION} poll please`));
+  await h.press(TG.amina, h.tg.cardsIn(GROUP_ID).at(-1)!, '✅ Do it');
+}
+
+const askNonVoters = async (h: Harness): Promise<Record<string, unknown>> => {
+  h.model.script(tool('poll_non_voters', {}), text('Done.'));
+  await h.send(groupText(TG.amina, GROUP_ID, `${BOT_MENTION} ping the ones who did not vote`));
+  return JSON.parse(h.model.toolResults(h.model.requests.length - 1)[0]!.content as string) as Record<string, unknown>;
+};
+
+describe('a search later in the turn', () => {
+  it('drops the grants of an earlier ping tool: the handle stays inert', async () => {
+    const h = await harness();
+    await person(h, 'Plain Member', TG.member.id, 'plain_member');
+    h.model.script(tool('mention_people', { names: ['Plain Member'] }), searchedOnce(), text('Ping @plain_member.'));
+
+    await h.send(privateText(TG.amina, 'ping Plain Member and search the web'));
+
+    expect(h.tg.messagesTo(TG.amina.id).at(-1)!.payload.text).toBe(`Ping @${ZWJ}plain_member.`);
+  });
+
+  it('drops the grants of poll_non_voters the same way', async () => {
+    const h = await harness();
+    await person(h, 'Plain Member', TG.member.id, 'plain_member');
+    await postedPoll(h);
+    h.model.script(tool('poll_non_voters', {}), searchedOnce(), text('Ping @plain_member.'));
+
+    await h.send(groupText(TG.amina, GROUP_ID, `${BOT_MENTION} ping non voters and search`));
+
+    expect(h.tg.messagesTo(GROUP_ID).at(-1)!.payload.text).toBe(`Ping @${ZWJ}plain_member.`);
+  });
+});
+
+describe('poll_non_voters probing', () => {
+  const crowd = async (h: Harness, count: number, inChat: boolean): Promise<void> => {
+    for (let i = 0; i < count; i += 1) {
+      const id = 20000 + i;
+      await person(h, `N${String(i).padStart(3, '0')}`, id);
+      if (inChat) h.tg.setStatus(GROUP_ID, id, 'member');
+    }
+  };
+
+  it('stops probing once 50 non-voters are found', async () => {
+    const h = await harness();
+    await crowd(h, 120, true);
+    await postedPoll(h);
+    const before = h.tg.callsOf('getChatMember').length;
+
+    const result = await askNonVoters(h);
+
+    expect(result).toMatchObject({ checked: true, count: 50, truncated: true });
+    expect(h.tg.callsOf('getChatMember').length - before).toBeLessThanOrEqual(50);
+  });
+
+  it('checks at most 150 candidates in one call', async () => {
+    const h = await harness();
+    await crowd(h, 200, false);
+    await postedPoll(h);
+    const before = h.tg.callsOf('getChatMember').length;
+
+    const result = await askNonVoters(h);
+
+    expect(result).toMatchObject({ checked: true, count: 0, truncated: true });
+    expect(h.tg.callsOf('getChatMember').length - before).toBeLessThanOrEqual(150);
+  });
+
+  it('counts a user-not-found refusal as not in the chat', async () => {
+    const h = await harness();
+    await person(h, 'Gone Person', 20001);
+    await person(h, 'Plain Member', TG.member.id, 'plain_member');
+    await postedPoll(h);
+    h.tg.failNext('getChatMember', 400, 'Bad Request: user not found', GROUP_ID);
+
+    const result = await askNonVoters(h);
+
+    expect(result).toMatchObject({ checked: true, count: 1, people: [{ name: 'Plain Member', mention: '@plain_member' }] });
+  });
+
+  it('gives checked false on a 429 without waiting', async () => {
+    const h = await harness();
+    await person(h, 'Plain Member', TG.member.id, 'plain_member');
+    await postedPoll(h);
+    h.tg.rateLimitNext('getChatMember', 5);
+    const slept = h.sleeps.length;
+
+    const result = await askNonVoters(h);
+
+    expect(result).toMatchObject({ checked: false, people: [] });
+    expect(h.sleeps.length).toBe(slept);
+  });
+});
+
+describe('ping limits and untrusted audio', () => {
+  it('grants at most 20 people through mention_people in one turn, across calls', async () => {
+    const h = await harness();
+    const names = Array.from({ length: 30 }, (_, i) => `Person ${String(i).padStart(2, '0')}`);
+    for (const [i, name] of names.entries()) await person(h, name, 30000 + i, `user_${String(i).padStart(2, '0')}`);
+    h.model.script(
+      tool('mention_people', { names: names.slice(0, 10) }),
+      tool('mention_people', { names: names.slice(10, 20) }),
+      tool('mention_people', { names: names.slice(20, 30) }),
+      text('@user_19 @user_20'),
+    );
+
+    await h.send(privateText(TG.amina, 'ping all of them'));
+
+    const last = h.model.toolResults(h.model.requests.length - 1)[0]!;
+    expect(last).toMatchObject({ is_error: true });
+    expect(h.tg.messagesTo(TG.amina.id).at(-1)!.payload.text).toBe(`@user_19 @${ZWJ}user_20`);
+  });
+
+  it('refuses mention_people in a turn that replies to another person\'s voice note', async () => {
+    const h = await harness();
+    h.tg.addFile('vn', JPEG);
+    await person(h, 'Plain Member', TG.member.id, 'plain_member');
+    h.model.script(tool('mention_people', { names: ['Plain Member'] }), text('Ping @plain_member.'));
+
+    await h.send(
+      groupText(TG.amina, GROUP_ID, `${BOT_MENTION} ping Plain Member`, {
+        reply_to_message: { message_id: 1, date: 0, chat: groupChat(GROUP_ID), from: TG.bek, voice: { file_id: 'vn', file_unique_id: 'vn', duration: 3, file_size: JPEG.length } },
+      }),
+    );
+
+    expect(h.model.toolResults(h.model.requests.length - 1)[0]).toMatchObject({ is_error: true, content: JSON.stringify({ error: PING_TURN_REFUSAL }) });
+    expect(h.tg.messagesTo(GROUP_ID).at(-1)!.payload.text).toBe(`Ping @${ZWJ}plain_member.`);
   });
 });

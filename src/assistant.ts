@@ -19,7 +19,7 @@ import { maxRequestCostMicroUsd, type SpendLedger } from './model/spend';
 import type { MemberRequestOutcome, SpendPool, Store } from './store/types';
 import type { Pick } from './text';
 import { inputSchemas, isToolName, mailTools, TOOLS } from './tools/definitions';
-import type { ExecToolContext, MemberToolContext, ToolContext, ToolRunner } from './tools/runner';
+import { closePings, type ExecToolContext, type MemberToolContext, type ToolContext, type ToolRunner } from './tools/runner';
 
 export const MAX_TOOL_ROUNDS = 6;
 /** Searches one model call may make; lowered to what the asker has left today. */
@@ -387,7 +387,11 @@ export class Assistant {
         releaseSearches();
       }
 
-      if (response.content.some(isSearchBlock)) searchedInTurn = true;
+      if (response.content.some(isSearchBlock)) {
+        searchedInTurn = true;
+        // Search results are untrusted: earlier grants are dropped and no more are given in this turn.
+        closePings(turn.context.turn?.pings);
+      }
 
       switch (response.stop_reason) {
         case 'refusal':

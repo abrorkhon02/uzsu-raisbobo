@@ -217,7 +217,7 @@ export function createApp(options: AppOptions): App {
     clock,
     logger,
     memory,
-    membership: (userId, chatId) => access.memberStatus(userId, chatId),
+    membership: (userId, chatId) => access.probeMember(userId, chatId),
     ...(options.knowledgeIndex ? { knowledge: options.knowledgeIndex } : {}),
     ...(options.notionSources ? { notionSources: options.notionSources } : {}),
     ...(mail ? { mail: { access: mail.access, clientFor: mail.clientFor } } : {}),

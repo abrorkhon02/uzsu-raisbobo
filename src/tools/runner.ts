@@ -90,7 +90,35 @@ export interface TurnFacts {
   /** Cards this turn posted; a turn with a posted card and an empty final model text sends nothing, not even the fixed no-answer line. */
   cards?: { posted: number };
   /** The people a ping-granting tool returned this turn: only they may be pinged in the answer. */
-  pings?: { handles: Set<string>; ids: Set<number> };
+  pings?: TurnPings;
+}
+
+/**
+ * What this turn's answer may ping: the people ping tools returned, at most MAX_TURN_PINGS in all, `mention_people`
+ * at most MAX_MENTIONED of them. `closed` ends pinging for the turn (search results or another person's audio in it).
+ */
+export interface TurnPings {
+  handles: Set<string>;
+  ids: Set<number>;
+  /** Register ids of the people granted. */
+  people: Set<string>;
+  /** People granted through mention_people. */
+  mentioned: number;
+  closed: boolean;
+}
+
+/** A fresh, open grant set for one turn. */
+export function newTurnPings(): TurnPings {
+  return { handles: new Set(), ids: new Set(), people: new Set(), mentioned: 0, closed: false };
+}
+
+/** Ends pinging for the turn and drops every grant made so far. */
+export function closePings(pings: TurnPings | undefined): void {
+  if (!pings) return;
+  pings.closed = true;
+  pings.handles.clear();
+  pings.ids.clear();
+  pings.people.clear();
 }
 
 /** The person asking, by tier, and where their answer goes. */
@@ -156,6 +184,12 @@ const MAX_POLL_HINTS = 5;
 
 /** People one poll_non_voters call lists. */
 const MAX_NON_VOTERS = 50;
+/** Register people one poll_non_voters call checks against the chat. */
+const MAX_NON_VOTER_CHECKS = 150;
+/** People one answer may ping in all, and how many of them mention_people may name. */
+const MAX_TURN_PINGS = 50;
+const MAX_MENTIONED = 20;
+const PING_LIMIT_NOTICE = 'Ping limit for this message reached. Nobody more can be pinged in this answer. Say so.';
 /** Register entries read to find the people with a Telegram id: far above the register's size. */
 const REGISTER_SCAN = 1000;
 
@@ -242,7 +276,7 @@ export class ToolRunner {
       this.options.logger.warn({ event: 'file_turn_tool_refused', tool: name }, 'tool refused in a file turn');
       return fail(FILE_TURN_REFUSAL);
     }
-    if (context.fileTurn === true && PING_TOOLS.has(name)) {
+    if ((context.fileTurn === true || (context.tier === 'exec' && context.turn?.pings?.closed === true)) && PING_TOOLS.has(name)) {
       this.options.logger.warn({ event: 'file_turn_tool_refused', tool: name }, 'ping tool refused in a file turn');
       return fail(PING_TURN_REFUSAL);
     }
@@ -919,17 +953,26 @@ export class ToolRunner {
   }
 
   /** Lets the answer of this turn ping the person: their handle and Telegram id join the turn's set. */
-  private grantPing(person: RegisterPerson, context: ExecToolContext): void {
+  private grantPing(person: RegisterPerson, context: ExecToolContext, viaMention: boolean): boolean {
     const pings = context.turn?.pings;
-    if (!pings) return;
+    if (!pings || pings.closed) return false;
+    if (!pings.people.has(person.id)) {
+      if (pings.people.size >= MAX_TURN_PINGS || (viaMention && pings.mentioned >= MAX_MENTIONED)) return false;
+      pings.people.add(person.id);
+      if (viaMention) pings.mentioned += 1;
+    }
     if (person.telegramUsername !== null) pings.handles.add(person.telegramUsername);
     if (person.telegramId !== null) pings.ids.add(person.telegramId);
+    return true;
   }
 
   /** Resolves register people by exact name or handle for a ping the asker requested; a name with no single match or no way to mention is listed as not found. */
   private async mentionPeople(input: ToolInput<'mention_people'>, context: ExecToolContext): Promise<ToolOutcome> {
+    const pings = context.turn?.pings;
+    if (pings && (pings.mentioned >= MAX_MENTIONED || pings.people.size >= MAX_TURN_PINGS)) return fail(PING_LIMIT_NOTICE);
     const people: { name: string; mention: string }[] = [];
     const notFound: string[] = [];
+    let limited = false;
     for (const wanted of input.names) {
       const matches = await this.options.store.matchRegisterPeople(wanted, { email: false });
       const mention = matches.length === 1 ? mentionToken(matches[0]!) : null;
@@ -937,10 +980,13 @@ export class ToolRunner {
         notFound.push(wanted);
         continue;
       }
-      this.grantPing(matches[0]!, context);
+      if (pings && !this.grantPing(matches[0]!, context, true)) {
+        limited = true;
+        continue;
+      }
       people.push({ name: matches[0]!.name, mention });
     }
-    return ok({ notice: RECALL_NOTICE_POLL, people, notFound });
+    return ok({ notice: RECALL_NOTICE_POLL, people, notFound, ...(limited ? { note: PING_LIMIT_NOTICE } : {}) });
   }
 
   /** The poll a tool call names (else the latest) among the polls Rais created in the chats the asker may read, or the refusal to give. */
@@ -977,9 +1023,17 @@ export class ToolRunner {
       (person): person is RegisterPerson & { telegramId: number } => person.telegramId !== null && !voted.has(person.telegramId),
     );
     const listed: { name: string; mention: string; person: RegisterPerson }[] = [];
+    const room = MAX_TURN_PINGS - (context.turn?.pings?.people.size ?? 0);
+    const wanted = Math.max(0, Math.min(MAX_NON_VOTERS, room));
+    const checkable = candidates.slice(0, MAX_NON_VOTER_CHECKS);
     let unchecked = membership === undefined;
+    let stoppedEarly = candidates.length > checkable.length;
     if (membership !== undefined) {
-      for (const person of candidates) {
+      for (const person of checkable) {
+        if (listed.length >= wanted) {
+          stoppedEarly = true;
+          break;
+        }
         const status = await membership(person.telegramId, poll.chatId);
         if (status === 'unknown') {
           unchecked = true;
@@ -992,8 +1046,8 @@ export class ToolRunner {
     if (unchecked) {
       return ok({ notice: RECALL_NOTICE_POLL, question, checked: false, note: 'Who is in the chat could not be checked (the bot may not be an admin there). Nobody is listed. Say so; do not guess or ping anyone.', people: [] });
     }
-    for (const entry of listed.slice(0, MAX_NON_VOTERS)) this.grantPing(entry.person, context);
-    return ok({ notice: RECALL_NOTICE_POLL, question, checked: true, count: listed.length, truncated: listed.length > MAX_NON_VOTERS, people: listed.slice(0, MAX_NON_VOTERS).map(({ name, mention }) => ({ name, mention })) });
+    for (const entry of listed) this.grantPing(entry.person, context, false);
+    return ok({ notice: RECALL_NOTICE_POLL, question, checked: true, count: listed.length, truncated: stoppedEarly, people: listed.map(({ name, mention }) => ({ name, mention })) });
   }
 
   private async propose(name: ToolName, input: unknown, context: ExecToolContext): Promise<ToolOutcome> {

@@ -20,7 +20,7 @@ import type { MemberRequestOutcome, Store } from '../store/types';
 import type { SpendLedger } from '../model/spend';
 import { MEMBER_VOICE_PER_DAY, type Transcriber } from '../model/transcribe';
 import { splitMessage, truncate, type Pick } from '../text';
-import type { TurnFacts } from '../tools/runner';
+import { closePings, newTurnPings, type TurnFacts } from '../tools/runner';
 import type { KeyedLock } from '../keyedLock';
 import { createLiveStatus, type LiveStatusHandle } from './liveStatus';
 import type { GroupAnswers } from './answers';
@@ -189,10 +189,12 @@ export function messageComposer(options: MessageHandlerOptions): Composer<BotCon
     const asker = { id: message.from.id, tier: tier.kind === 'exec' && execChat ? ('exec' as const) : ('member' as const) };
     // The turn ends only once its own question, every answer and every card it posted are stored.
     const stored = [messageRecorded(ctx)];
-    const facts = { ...turnFacts(message), stored, cards: { posted: 0 }, pings: { handles: new Set<string>(), ids: new Set<number>() } };
+    const facts = { ...turnFacts(message), stored, cards: { posted: 0 }, pings: newTurnPings() };
     // A recording is the question itself; a photo or document in the same turn is dropped, and a replied-to recording gives way to the message's own file.
     const voice = requestVoice(message, candidateOf(message) !== null);
     const candidate = voice !== null && voice.replied !== true ? null : requestCandidate(message);
+    // Another person's recording, or an uploaded audio file, is untrusted input like a file: no pinging in that turn.
+    if (voice !== null && (voice.replied === true ? voice.forwarded === true || voice.sender?.id !== message.from.id || message.reply_to_message?.audio !== undefined : message.audio !== undefined)) closePings(facts.pings);
     const turn: Turn = { ctx, options, placement, key, text, isPrivate, chat, asker, replyContext: replyContext(message, ctx.me), facts, stored, candidate, voice };
     if (tier.kind === 'exec' && execChat) {
       const person = tier.person;
@@ -319,7 +321,7 @@ function replySender(turn: Turn, allowed: () => Promise<boolean>, tier: 'exec' |
   return async (reply) => {
     if (reply === null) return;
     if (reply.kind === 'fixed') return sender(turn, allowed, reply.record !== false)(reply.text);
-    const register = tier === 'exec' ? turn.facts.pings : undefined;
+    const register = tier === 'exec' && turn.facts.pings?.closed !== true ? turn.facts.pings : undefined;
     await deliverAnswer(
       {
         api: ctx.api,
