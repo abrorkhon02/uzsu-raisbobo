@@ -34,11 +34,11 @@ describe('update_issue', () => {
     const cards = await proposeBoth();
     expect(cards).toHaveLength(1);
     expect(cards[0]!.text).toBe(`Move to In Progress\nMove due date to 30 Nov\n\n${ISSUE}`);
-    expect(h.linear.mutations).toEqual([]);
+    expect(h.linear.changes).toEqual([]);
 
     await h.press(TG.amina, cards[0]!, '✅ Do it');
 
-    expect(h.linear.mutations).toEqual([{ method: 'updateIssue', args: ['issue-OPS-12', { stateId: 'ops-progress', dueDate: '2026-11-30' }] }]);
+    expect(h.linear.changes).toEqual([{ method: 'updateIssue', args: ['issue-OPS-12', { stateId: 'ops-progress', dueDate: '2026-11-30' }] }]);
     expect(h.tg.message(TG.amina.id, cards[0]!.messageId).text).toBe(`Move to In Progress\nMove due date to 30 Nov\n\n${ISSUE}\n\n✅ Done`);
   });
 
@@ -49,7 +49,24 @@ describe('update_issue', () => {
     expect(card.text).toBe(`Move to In Progress\nRemove due date\nRemove assignee\n\n${ISSUE}`);
 
     await h.press(TG.amina, card, '✅ Do it');
-    expect(h.linear.mutations.map((m) => m.args)).toEqual([['issue-OPS-12', { stateId: 'ops-progress', dueDate: null, assigneeId: null }]]);
+    expect(h.linear.changes.map((m) => m.args)).toEqual([['issue-OPS-12', { stateId: 'ops-progress', dueDate: null, assigneeId: null }]]);
+  });
+
+  it('names the asker in a comment after the change, so Linear shows who requested it', async () => {
+    const cards = await proposeBoth();
+    await h.press(TG.amina, cards[0]!, '✅ Do it');
+
+    expect(h.linear.mutations.map((m) => m.method)).toEqual(['updateIssue', 'addComment']);
+    expect(h.linear.mutations[1]!.args).toEqual(['issue-OPS-12', 'RaisBobo, for Amina: moved to In Progress, due date 2026-11-30.']);
+  });
+
+  it('keeps the change done when the comment naming the asker cannot be posted', async () => {
+    h.linear.addComment = () => Promise.reject(new Error('comment refused'));
+    const cards = await proposeBoth();
+    await h.press(TG.amina, cards[0]!, '✅ Do it');
+
+    expect(h.tg.message(TG.amina.id, cards[0]!.messageId).text).toContain('✅ Done');
+    expect((await h.actionLog()).map((e) => e.outcome)).toEqual(['done']);
   });
 
   it('shows the card with every changed field and its outcome in the history', async () => {
@@ -68,7 +85,7 @@ describe('update_issue', () => {
     await h.press(TG.amina, cards[0]!, '✅ Do it');
 
     // The fake records the attempt: one call carrying both fields, never two separate ones.
-    expect(h.linear.mutations).toEqual([{ method: 'updateIssue', args: ['issue-OPS-12', { stateId: 'ops-progress', dueDate: '2026-11-30' }] }]);
+    expect(h.linear.changes).toEqual([{ method: 'updateIssue', args: ['issue-OPS-12', { stateId: 'ops-progress', dueDate: '2026-11-30' }] }]);
     expect(h.tg.message(TG.amina.id, cards[0]!.messageId).text).toBe(
       `Move to In Progress\nMove due date to 30 Nov\n\n${ISSUE}\n\n⚠️ Linear did not confirm. Check the issue before retrying.`,
     );
@@ -83,7 +100,7 @@ describe('update_issue', () => {
     expect(card.text).toBe(`Priority: Medium → High\n\n${ISSUE}`);
 
     await h.press(TG.amina, card, '✅ Do it');
-    expect(h.linear.mutations).toEqual([{ method: 'updateIssue', args: ['issue-OPS-12', { priority: 2 }] }]);
+    expect(h.linear.changes).toEqual([{ method: 'updateIssue', args: ['issue-OPS-12', { priority: 2 }] }]);
   });
 
   it('shows High → None and posts priority 0 for "none"', async () => {
@@ -94,7 +111,7 @@ describe('update_issue', () => {
     expect(card.text).toBe(`Priority: High → None\n\n${ISSUE}`);
 
     await h.press(TG.amina, card, '✅ Do it');
-    expect(h.linear.mutations).toEqual([{ method: 'updateIssue', args: ['issue-OPS-12', { priority: 0 }] }]);
+    expect(h.linear.changes).toEqual([{ method: 'updateIssue', args: ['issue-OPS-12', { priority: 0 }] }]);
   });
 
   it('shows no arrow when the issue had no priority', async () => {
@@ -123,7 +140,7 @@ describe('update_issue', () => {
 
     await h.press(TG.amina, card, '✅ Do it');
 
-    expect(h.linear.mutations).toEqual([{ method: 'updateIssue', args: ['issue-OPS-12', { dueDate: '2026-11-30' }] }]);
+    expect(h.linear.changes).toEqual([{ method: 'updateIssue', args: ['issue-OPS-12', { dueDate: '2026-11-30' }] }]);
   });
 });
 

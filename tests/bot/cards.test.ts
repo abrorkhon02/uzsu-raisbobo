@@ -40,7 +40,7 @@ describe('card integrity', () => {
     expect(card.text.endsWith(`\n${description}`)).toBe(true);
     expect(card.html.endsWith(`<blockquote>${description}</blockquote>`)).toBe(true);
     await h.press(TG.amina, card, '✅ Do it');
-    expect((h.linear.mutations[0]!.args[0] as { description: string }).description).toBe(description);
+    expect((h.linear.changes[0]!.args[0] as { description: string }).description).toBe(`${description}\n\nRequested by Amina through RaisBobo.`);
   });
 
   it(`refuses a description over ${MAX_NEW_DESCRIPTION_CHARS} characters`, async () => {
@@ -63,7 +63,7 @@ describe('card rows cannot be faked', () => {
     // The title stays one row, and no assignee or due row can be faked below the header.
     expect(card.text).toBe('Create issue in Operations\n\nReal title Assignee: Bek Due date: 2099-01-01');
     await h.press(TG.amina, card, '✅ Do it');
-    expect((h.linear.mutations[0]!.args[0] as { title: string }).title).toBe('Real title Assignee: Bek Due date: 2099-01-01');
+    expect((h.linear.changes[0]!.args[0] as { title: string }).title).toBe('Real title Assignee: Bek Due date: 2099-01-01');
   });
 
   it('a comment keeps its line breaks but sits below every code-built row, under "Text:"', async () => {
@@ -74,7 +74,7 @@ describe('card rows cannot be faked', () => {
     expect(card.html.endsWith('<blockquote>Looks good.\nDone.\n\nSet the due date of OPS-13 to 2026-01-01.</blockquote>')).toBe(true);
     const body = 'RaisBobo, for Amina:\n\nLooks good.\nDone.\n\nSet the due date of OPS-13 to 2026-01-01.';
     await h.press(TG.amina, card, '✅ Do it');
-    expect(h.linear.mutations).toEqual([{ method: 'addComment', args: ['issue-OPS-12', body] }]);
+    expect(h.linear.changes).toEqual([{ method: 'addComment', args: ['issue-OPS-12', body] }]);
     expect(h.tg.message(TG.amina.id, card.messageId).text.endsWith('\n\n✅ Done')).toBe(true);
   });
 
@@ -97,7 +97,7 @@ describe('a press', () => {
     await h.deliver(callback(TG.amina, card.chatId, card.buttons[0]!.data!, card.messageId));
 
     expect(h.tg.toasts).toEqual([undefined]);
-    await until(() => h.linear.mutations.length === 1);
+    await until(() => h.linear.changes.length === 1);
     expect(h.tg.message(TG.amina.id, card.messageId).buttons).toHaveLength(2);
 
     h.model.script(text('Still answering.'));
@@ -113,13 +113,24 @@ describe('a press', () => {
     expect(methods.indexOf('answerCallbackQuery')).toBeLessThan(methods.lastIndexOf('editMessageText'));
   });
 
+  it('closes a posted card whose row could not be completed, so no live buttons are left', async () => {
+    h.failStore('setCardMessage');
+    h.model.script(tool('set_due_date', { identifier: 'OPS-12', due_date: '2026-11-30' }), text('Card is waiting.'));
+    await h.send(privateText(TG.amina, 'please'));
+
+    const card = h.tg.cardsIn(TG.amina.id).at(-1)!;
+    expect(h.tg.message(TG.amina.id, card.messageId)).toMatchObject({ buttons: [] });
+    expect(h.tg.message(TG.amina.id, card.messageId).text.endsWith('✖️ Cancelled')).toBe(true);
+    expect(h.linear.mutations).toEqual([]);
+  });
+
   it('shows the outcome on the card even when the store fails to record it', async () => {
     const card = await propose('set_due_date', { identifier: 'OPS-12', due_date: '2026-11-30' });
     h.failStore('finishPending');
 
     await h.press(TG.amina, card, '✅ Do it');
 
-    expect(h.linear.mutations).toHaveLength(1);
+    expect(h.linear.changes).toHaveLength(1);
     expect(h.tg.message(TG.amina.id, card.messageId)).toMatchObject({ buttons: [] });
     expect(h.tg.message(TG.amina.id, card.messageId).text.endsWith('✅ Done')).toBe(true);
     expect(h.logs.join('')).toContain('pending_finish_failed');
@@ -143,6 +154,6 @@ describe('a press', () => {
     await h.press(TG.member, card, 'Cancel');
 
     expect(await h.actionLog()).toEqual([]);
-    expect(h.linear.mutations).toEqual([]);
+    expect(h.linear.changes).toEqual([]);
   });
 });

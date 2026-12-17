@@ -116,7 +116,7 @@ describe('a card whose chat is not an exec chat (invariant 1)', () => {
     }
 
     expect(await h.rawStore.getPending(id)).toMatchObject({ state: 'pending' });
-    expect(h.linear.mutations).toEqual([]);
+    expect(h.linear.changes).toEqual([]);
     expect(await h.actionLog()).toEqual([]);
     expect(editCalls(h)).toEqual([]);
   });
@@ -128,7 +128,7 @@ describe('a card whose chat is not an exec chat (invariant 1)', () => {
     const result = await h.app.actions.press({ fromId: TG.amina.id, chatId: GROUP_ID, messageId, choice: 'do', id });
     await result.after?.();
 
-    expect(h.linear.mutations).toHaveLength(1);
+    expect(h.linear.changes).toHaveLength(1);
     expect(await h.rawStore.getPending(id)).toMatchObject({ state: 'done' });
   });
 
@@ -141,7 +141,7 @@ describe('a card whose chat is not an exec chat (invariant 1)', () => {
 
     await run(row, PAYLOAD);
 
-    expect(h.linear.mutations).toEqual([]);
+    expect(h.linear.changes).toEqual([]);
     expect(await h.rawStore.getPending(id)).toMatchObject({ state: 'cancelled', payload: {} });
     expect(editCalls(h)).toEqual([]);
     expect(messageId).toBeGreaterThan(0);
@@ -155,7 +155,7 @@ describe('a card whose chat is not an exec chat (invariant 1)', () => {
     const result = await h.app.actions.press({ fromId: TG.amina.id, chatId: GROUP_ID, messageId, choice: 'do', id });
     await result.after?.();
 
-    expect(h.linear.mutations).toEqual([]);
+    expect(h.linear.changes).toEqual([]);
     expect(await h.rawStore.getPending(id)).toMatchObject({ state: 'cancelled', payload: {} });
     expect(editCalls(h)).toEqual([]);
   });
@@ -244,7 +244,7 @@ describe('access lost between the model call and the tool dispatch (invariant 1)
       await h.send(privateText(TG.amina, 'move OPS-12 to the 30th'));
 
       expect(h.linear.reads).toEqual([]);
-      expect(h.linear.mutations).toEqual([]);
+      expect(h.linear.changes).toEqual([]);
       expect(h.storeCalls).not.toContain('createPending');
       expect(sentCalls(h)).toEqual([]);
     });

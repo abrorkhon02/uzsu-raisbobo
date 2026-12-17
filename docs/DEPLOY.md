@@ -28,21 +28,22 @@ If PM2 is not installed for this user, install it for the user only (`npm instal
 
 ### Database and role
 
-Generate the password on the server (hex, so it needs no URL encoding) and keep it only in the `.env` file.
+Generate the password on the server (hex, so it needs no URL encoding) and keep it only in the `.env` file. Set it with `\password`, which hashes it in the client, so the clear text never reaches the server log or a statement in `~postgres/.psql_history`.
 
 ```sh
-openssl rand -hex 32          # copy the output into the statements below
-sudo -u postgres psql
+openssl rand -hex 32          # copy the output into the `\password` prompt below
+sudo -u postgres env PSQL_HISTORY=/dev/null psql
 ```
 
 ```sql
-CREATE ROLE raisbobo LOGIN PASSWORD '<generated password>';
+CREATE ROLE raisbobo LOGIN;
+\password raisbobo
 CREATE DATABASE raisbobo OWNER raisbobo;
 REVOKE ALL ON DATABASE raisbobo FROM PUBLIC;
 \q
 ```
 
-The role owns its database and nothing else. The database holds no message content: pending actions (deleted 24 hours after they resolve), the action log and token usage.
+The role owns its database and nothing else. The database holds chat message text (`chat_messages`, 180 days), saved facts and reminder text, and the text of a proposed comment or issue in `pending_actions` until the action resolves (at most 48 hours, then cleared), plus the action log and token usage.
 
 ### Anthropic workspace
 
@@ -434,7 +435,7 @@ It reads `.env` as the bot does, prints one `PASS` or `FAIL` line per check, plu
 | `environment` | every required variable is set and well-formed; a failure names the variables, never values |
 | `config files` | the files load through the same loader the bot starts with: `config/people.json` is present and valid, `config/knowledge.md` and `config/knowledge.members.md`, when present, are within their size limit, `config/access.json`, when present, is valid, and `config/mailboxes.json`, when present, is valid for the register in force; the detail line says `mailboxes off` or `mailboxes N configured`, and `access register on` or `access register off (fallback)` |
 | `telegram getMe` | Telegram accepts the token |
-| `group membership` | the bot is in `GROUP_CHAT_ID` (as a member, an administrator or the owner; it should be an administrator, see section 5) |
+| `group membership` | the bot is an administrator (or the owner) in `GROUP_CHAT_ID`; a plain member fails, because Telegram answers `getChatMember` about other people only to administrators (see section 5) |
 | `database reachable` | `SELECT 1` answers |
 | `database migrations` | every directory of `prisma/migrations` is finished in `_prisma_migrations` |
 | `linear viewer` | Linear accepts the API key |
@@ -449,7 +450,7 @@ A `FAIL` on the migrations line means `npx prisma migrate deploy` has not run fo
 
 ## 4. Backups
 
-The database holds no conversation content and no mail content. It does hold state that cannot be rebuilt from Telegram or Linear: the usage rows feed the monthly budget, the action log is an audit trail, the reminder tables hold the reminder, mute and snooze state, and with the member chat door on, `members` (who got a welcome, who pressed Done, pending reminders) and `scheduled_deletions` (messages the sweep still has to delete). Rows of members who left are purged after 90 days. Restoring an old dump brings back old Done states and deletions, so restore the newest one. A daily `pg_dump --dbname=raisbobo` into a mode-600 file, with the same rotation as the sibling bots, is enough. Losing the usage rows of the current month only resets the budget guard; the Anthropic workspace limit still holds. Losing `mail_cursors` only makes the next mail run read the last 24 hours again, and a slot already sent stays claimed in `job_runs`. Losing `sent_reminders` or `issue_mutes` makes reminders that already went out, and tasks people stopped or finished, come back.
+The database holds no mail content. It holds the stored chat messages and saved facts (see the privacy note in the README) and state that cannot be rebuilt from Telegram or Linear: the usage rows feed the monthly budget, the action log is an audit trail, the reminder tables hold the reminder, mute and snooze state, and with the member chat door on, `members` (who got a welcome, who pressed Done, pending reminders) and `scheduled_deletions` (messages the sweep still has to delete). Rows of members who left are purged after 90 days. Restoring an old dump brings back old Done states and deletions, so restore the newest one. A daily `pg_dump --dbname=raisbobo` into a mode-600 file, with the same rotation as the sibling bots, is enough. Losing the usage rows of the current month only resets the budget guard; the Anthropic workspace limit still holds. Losing `mail_cursors` only makes the next mail run read the last 24 hours again, and a slot already sent stays claimed in `job_runs`. Losing `sent_reminders` or `issue_mutes` makes reminders that already went out, and tasks people stopped or finished, come back.
 
 ## 5. Telegram setup
 
@@ -612,7 +613,7 @@ SELECT at, kind, linear_identifier, outcome FROM action_log ORDER BY at DESC LIM
 
 **Raise the budget for the rest of the month.** Set `MONTHLY_BUDGET_USD` (exec pool) or `MEMBER_MONTHLY_BUDGET_USD` (member pool) in `.env`, whichever ran out, raise the Anthropic workspace limit to match, and `pm2 restart uzsu-raisbobo`.
 
-**Add or remove a person.** Edit `config/people.json` and restart. Removing someone from the Superheroes group also cuts them off within a minute, without an edit.
+**Add or remove a person.** Edit `config/people.json` and restart. To revoke access, remove the person from the Superheroes group first: that cuts them off within a minute (membership answers are cached for 60 seconds, and a person added to the group may wait as long), without a restart. Removing them from `people.json` takes effect only at the restart, so do both.
 
 **Rotate a key, the token or a mailbox password.** Replace the value in `.env`, `pm2 restart uzsu-raisbobo`, run `npm run smoke`.
 

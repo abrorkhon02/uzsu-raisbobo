@@ -20,6 +20,9 @@ export interface Mutation {
   args: unknown[];
 }
 
+/** The note the bot leaves after a change: the comment prefix and one line, with no body paragraph. */
+export const isAttribution = (body: string): boolean => /^RaisBobo, for [^\n:]+: [^\n]+\.$/.test(body);
+
 export const TEAMS: LinearTeam[] = [
   { id: 'team-ops', key: 'OPS', name: 'Operations' },
   { id: 'team-it', key: 'IT', name: 'Germany IT' },
@@ -93,6 +96,10 @@ export interface FakeLinearOptions {
 
 export class FakeLinear implements LinearClient {
   readonly mutations: Mutation[] = [];
+  /** `mutations` without the one-line comments that name the requester after a change to an issue. */
+  get changes(): Mutation[] {
+    return this.mutations.filter((m) => !(m.method === 'addComment' && isAttribution(String(m.args[1]))));
+  }
   /** Names of every read call, in order. */
   readonly reads: string[] = [];
   /** The next call of any method rejects with this error. */

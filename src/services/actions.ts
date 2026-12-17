@@ -201,12 +201,14 @@ export class ActionService {
             .row()
             .text(CANCEL_BUTTON, callbackData('no', id))
         : new InlineKeyboard().text(DO_IT_BUTTON, callbackData('do', id)).text(CANCEL_BUTTON, callbackData('no', id));
+    let postedId: number | null = null;
     try {
       let shown = '';
       const messageId = await sendHtmlPart(api, logger, placement.chatId, cardText(payload, 'pending', undefined, berlinDate(now)), {
         ...placementOptions(placement),
         reply_markup: keyboard,
       }, truncate(cardPlain(payload, 'pending', undefined, berlinDate(now)), TELEGRAM_MAX_TEXT), { onSent: (_id, text) => (shown = text) });
+      postedId = messageId;
       await store.setCardMessage(id, messageId);
       if (question && this.options.memory) {
         // Not awaited here: the turn awaits it before it ends, and the memory's per-message order keeps a later card
@@ -229,6 +231,13 @@ export class ActionService {
     } catch (error) {
       logError(logger, error, 'card_post_failed');
       await store.deletePending(id).catch((e: unknown) => logError(logger, e, 'pending_delete_failed'));
+      if (postedId !== null) {
+        const today = berlinDate(clock());
+        // The card is posted but its row is gone: its buttons would answer "stale" for good, so the card is closed.
+        await editHtmlMessage(api, logger, placement.chatId, postedId, cardText(payload, 'cancelled', undefined, today), cardPlain(payload, 'cancelled', undefined, today)).catch(
+          (e: unknown) => logError(logger, e, 'card_edit_failed'),
+        );
+      }
       return false;
     }
   }

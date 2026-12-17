@@ -557,17 +557,58 @@ export interface ExecutionResult {
   partial?: { id: string; url: string };
 }
 
+/** One line saying what a change did, for the comment that names who asked for it in Linear. */
+function changeSummary(payload: ActionPayload): string | null {
+  const parts: string[] = [];
+  const due = (value: string | null): string => (value === null ? 'due date removed' : `due date ${value}`);
+  const assignee = (name: string | null | undefined): string => (name == null ? 'assignee removed' : `assigned to ${name}`);
+  switch (payload.kind) {
+    case 'set_due_date':
+      parts.push(due(payload.dueDate));
+      break;
+    case 'set_state':
+      parts.push(`moved to ${payload.stateName}`);
+      break;
+    case 'assign':
+      parts.push(assignee(payload.assigneeName));
+      break;
+    case 'update_issue':
+      if (payload.stateName !== undefined) parts.push(`moved to ${payload.stateName}`);
+      if (payload.dueDate !== undefined) parts.push(due(payload.dueDate));
+      if (payload.assigneeId !== undefined) parts.push(assignee(payload.assigneeName));
+      if (payload.priority !== undefined) parts.push(`priority ${priorityLabel(payload.priority) ?? 'none'}`);
+      break;
+    default:
+      return null;
+  }
+  return parts.join(', ');
+}
+
+/** The bot is the Linear author of every change, so a change to an issue is followed by a comment naming the asker. */
+async function attributeChange(linear: LinearClient, payload: ActionPayload): Promise<void> {
+  const summary = changeSummary(payload);
+  if (summary === null || !('issueId' in payload)) return;
+  try {
+    await linear.addComment(payload.issueId, `${commentPrefix(payload.askerName)} ${summary}.`);
+  } catch {
+    // The change is already applied, so a failed note must not turn the action into a failure.
+  }
+}
+
 /** Runs the change in Linear with the ids resolved at validation time. */
 export async function executeAction(linear: LinearClient, payload: ActionPayload): Promise<ExecutionResult> {
   switch (payload.kind) {
     case 'set_due_date':
       await linear.updateIssue(payload.issueId, { dueDate: payload.dueDate });
+      await attributeChange(linear, payload);
       return { identifier: payload.identifier };
     case 'set_state':
       await linear.updateIssue(payload.issueId, { stateId: payload.stateId });
+      await attributeChange(linear, payload);
       return { identifier: payload.identifier };
     case 'assign':
       await linear.updateIssue(payload.issueId, { assigneeId: payload.assigneeId });
+      await attributeChange(linear, payload);
       return { identifier: payload.identifier };
     case 'update_issue':
       await linear.updateIssue(payload.issueId, {
@@ -576,6 +617,7 @@ export async function executeAction(linear: LinearClient, payload: ActionPayload
         ...(payload.assigneeId === undefined ? {} : { assigneeId: payload.assigneeId }),
         ...(payload.priority === undefined ? {} : { priority: payload.priority }),
       });
+      await attributeChange(linear, payload);
       return { identifier: payload.identifier };
     case 'add_comment':
       await linear.addComment(payload.issueId, payload.body);
@@ -584,7 +626,7 @@ export async function executeAction(linear: LinearClient, payload: ActionPayload
       const created = await linear.createIssue({
         teamId: payload.teamId,
         title: payload.title,
-        ...(payload.description ? { description: payload.description } : {}),
+        description: [payload.description, `Requested by ${payload.askerName} through RaisBobo.`].filter(Boolean).join('\n\n'),
         ...(payload.assigneeId ? { assigneeId: payload.assigneeId } : {}),
         ...(payload.dueDate ? { dueDate: payload.dueDate } : {}),
         ...(payload.priority ? { priority: payload.priority } : {}),
