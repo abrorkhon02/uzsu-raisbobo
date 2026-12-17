@@ -342,6 +342,25 @@ export class PrismaStore extends PrismaReminderStore implements Store {
     return rows[0]?.voice_notes ?? 0;
   }
 
+  async webSearchesUsed(telegramUserId: number, day: string): Promise<number> {
+    const row = await this.prisma.webSearchDailyUsage.findUnique({ where: { telegramUserId_day: { telegramUserId: BigInt(telegramUserId), day } } });
+    return row?.searches ?? 0;
+  }
+
+  async addWebSearches(telegramUserId: number, day: string, count: number): Promise<void> {
+    if (count <= 0) return;
+    const id = BigInt(telegramUserId);
+    await this.prisma.webSearchDailyUsage.upsert({
+      where: { telegramUserId_day: { telegramUserId: id, day } },
+      create: { telegramUserId: id, day, searches: count },
+      update: { searches: { increment: count } },
+    });
+  }
+
+  async pruneWebSearchUsage(beforeDay: string): Promise<number> {
+    return (await this.prisma.webSearchDailyUsage.deleteMany({ where: { day: { lt: beforeDay } } })).count;
+  }
+
   countMemberUsersOn(day: string): Promise<number> {
     return this.prisma.memberDailyUsage.count({ where: { day } });
   }

@@ -10,9 +10,10 @@ import { transcript, type ChatMemory, type ContextLine, type WindowKey } from '.
 import { ContextBrief } from './memory/contextBrief';
 import type { MailAccess } from './mail/access';
 import type { ModelClient } from './model/client';
-import { costMicroUsd, tokenCounts } from './model/cost';
+import { costMicroUsd, tokenCounts, webSearchRequests } from './model/cost';
 import { fileBlock, type AttachedFile } from './model/files';
 import { SourceCollector, type AnswerSource } from './format/answer';
+import { normalizeSearchUrl } from './format/links';
 import { BRIEF_BLOCK, currentMessageLabel, HISTORY_NOTICE, memberMessageLabel, memberPreamble, preamble, RECALL_BLOCK, RECENT_BLOCK } from './model/prompt';
 import { maxRequestCostMicroUsd, type SpendLedger } from './model/spend';
 import type { MemberRequestOutcome, SpendPool, Store } from './store/types';
@@ -21,6 +22,8 @@ import { inputSchemas, isToolName, mailTools, TOOLS } from './tools/definitions'
 import type { ExecToolContext, MemberToolContext, ToolContext, ToolRunner } from './tools/runner';
 
 export const MAX_TOOL_ROUNDS = 6;
+/** Searches one model call may make; lowered to what the asker has left today. */
+export const WEB_SEARCH_MAX_USES = 5;
 /** Tool rounds of one member answer: at most three answering model calls per counted request, besides the context brief. */
 export const MAX_MEMBER_TOOL_ROUNDS = 2;
 /** Tool calls dispatched per round of a member answer; further calls of the same response get a limit notice. */
@@ -43,7 +46,7 @@ const MAX_TOKENS = { default: 4096, strong: 8192 } as const;
 
 /** What goes back to the asker: a fixed line (plain text) or the model's answer with the pages it drew on. */
 /** `record: false` keeps a fixed line out of chat memory. */
-export type Reply = { kind: 'fixed'; text: string; record?: false } | { kind: 'model'; text: string; sources: AnswerSource[] };
+export type Reply = { kind: 'fixed'; text: string; record?: false } | { kind: 'model'; text: string; sources: AnswerSource[]; searchUrls: ReadonlySet<string> };
 
 export interface ModelChoice {
   model: string;
@@ -98,6 +101,8 @@ export interface AssistantOptions {
   strongModel: string;
   /** The spend guard shared with every other model caller of the process; it holds both monthly pools. */
   spend: SpendLedger;
+  /** Web searches per Telegram user and Berlin day; 0 or absent offers no web search. */
+  webSearchDailyPerUser?: number;
   /** The limits of the member tier from the register; null or absent means the tier is off. */
   members?: MemberLimits | null;
   /** The system blocks of the member tier; required for the tier to answer. */
@@ -312,8 +317,12 @@ export class Assistant {
     ];
 
     const sources = new SourceCollector(this.options.labelSources === true);
+    // The addresses the web search returned in this turn, normalized: the only search links that stay clickable in the answer.
+    const searchUrls = new Set<string>();
+    // Searches of this turn the store did not take; they still count against the cap in the turn's later rounds.
+    const search = { unrecorded: 0 };
     const finish = (reply: string, fromModel: boolean): Reply =>
-      fromModel ? { kind: 'model', text: reply, sources: sources.sources() } : { kind: 'fixed', text: reply };
+      fromModel ? { kind: 'model', text: reply, sources: sources.sources(), searchUrls } : { kind: 'fixed', text: reply };
 
     let rounds = 0;
     for (;;) {
@@ -323,11 +332,12 @@ export class Assistant {
       }
       // Usage of this pool that could not be stored blocks further calls until it is written.
       if (!(await this.spend.flush(turn.pool))) return finish(this.fixed('failed'), false);
+      const tools = await this.offeredTools(turn, search.unrecorded);
       const request: Anthropic.MessageCreateParamsNonStreaming = {
         model: turn.choice.model,
         max_tokens: turn.choice.maxTokens,
         system: turn.system,
-        ...(turn.tools.length > 0 ? { tools: turn.tools } : {}),
+        ...(tools.length > 0 ? { tools } : {}),
         messages,
         output_config: { effort: turn.choice.effort },
       };
@@ -352,6 +362,7 @@ export class Assistant {
           if (turn.file !== undefined && error instanceof Anthropic.BadRequestError) return { kind: 'fixed', text: this.fixed('fileRejected'), record: false };
           return finish(this.fixed(isBusyError(error) ? 'busy' : 'failed'), false);
         }
+        await this.countSearches(turn.userId, response, searchUrls, search);
         if (!(await this.recordUsage(reservation.at, turn.pool, turn.userId, turn.choice.model, response.usage))) return finish(this.fixed('failed'), false);
       } finally {
         // The usage, once recorded, is counted as unrecorded or stored spend, so the hold can go.
@@ -400,6 +411,52 @@ export class Assistant {
       logger.info({ event: 'answered', tier: turn.context.tier, model: turn.choice.model, rounds }, 'answered');
       return finish(text, true);
     }
+  }
+
+  /**
+   * The tools of one model call: the turn's own, plus Anthropic's web search
+   * while the asker has searches left today. `max_uses` is lowered to what is
+   * left, so a turn never passes the daily cap by more than the searches that
+   * went uncounted (`unrecorded`, a store failure). A store that cannot be read
+   * offers no search.
+   */
+  private async offeredTools(turn: Turn, unrecorded: number): Promise<Anthropic.ToolUnion[]> {
+    const cap = this.options.webSearchDailyPerUser ?? 0;
+    if (cap <= 0) return turn.tools;
+    let used: number;
+    try {
+      used = await this.options.store.webSearchesUsed(turn.userId, berlinDate(this.options.clock()));
+    } catch (error) {
+      logError(this.options.logger, error, 'web_search_cap_failed');
+      return turn.tools;
+    }
+    const left = cap - used - unrecorded;
+    if (left <= 0) return turn.tools;
+    return [...turn.tools, { type: 'web_search_20250305', name: 'web_search', max_uses: Math.min(WEB_SEARCH_MAX_USES, left) }];
+  }
+
+  /**
+   * Counts the searches one response made against the asker's day, and keeps
+   * the addresses it returned, from its result blocks and from the citations of
+   * its text. Only counts reach the log, never a query or a result.
+   */
+  private async countSearches(userId: number, response: Anthropic.Message, urls: Set<string>, search: { unrecorded: number }): Promise<void> {
+    for (const block of response.content) {
+      if (block.type === 'web_search_tool_result' && Array.isArray(block.content)) {
+        for (const result of block.content) addSearchUrl(urls, result.url);
+      } else if (block.type === 'text') {
+        for (const citation of block.citations ?? []) if (citation.type === 'web_search_result_location') addSearchUrl(urls, citation.url);
+      }
+    }
+    const count = webSearchRequests(response.usage);
+    if (count <= 0) return;
+    try {
+      await this.options.store.addWebSearches(userId, berlinDate(this.options.clock()), count);
+    } catch (error) {
+      logError(this.options.logger, error, 'web_search_count_failed');
+      search.unrecorded += count;
+    }
+    this.options.logger.info({ event: 'web_search', count }, 'web search used');
   }
 
   private tooManySteps(rounds: number): string {
@@ -521,8 +578,13 @@ export class Assistant {
    */
   private recordUsage(at: Date, pool: SpendPool, telegramUserId: number, model: string, usage: Anthropic.Usage): Promise<boolean> {
     const counts = tokenCounts(usage);
-    return this.spend.record({ at, pool, telegramUserId, model, ...counts, costMicroUsd: costMicroUsd(model, counts) });
+    return this.spend.record({ at, pool, telegramUserId, model, ...counts, costMicroUsd: costMicroUsd(model, counts, webSearchRequests(usage)) });
   }
+}
+
+function addSearchUrl(urls: Set<string>, raw: string): void {
+  const normalized = normalizeSearchUrl(raw);
+  if (normalized !== null) urls.add(normalized);
 }
 
 /** Where the short-term window of a turn is read: this chat and thread, for the asker at the turn's tier. */

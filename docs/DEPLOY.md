@@ -94,6 +94,7 @@ Set in `.env`:
 - `GROUP_CHAT_ID`: the chat id of the Superheroes group (section 5).
 - `MONTHLY_BUDGET_USD`: the exec pool in USD a month (exec answers, the morning brief, mail summaries and every other model call), optional, default `70`. A host that sets `32` or `50` from an earlier release keeps that value until it is changed: set `MONTHLY_BUDGET_USD=70` on such hosts when upgrading.
 - `MEMBER_MONTHLY_BUDGET_USD`: the member pool in USD a month (member answers only), optional, default `50`.
+- `WEB_SEARCH_DAILY_PER_USER`: web searches one Telegram user may make per Berlin day, optional, default `50`, at most `1000`; `0` turns web search off. Each search costs USD 0.01 and counts against the pool of the asker. Migration `20261218110000_web_search_daily_usage` adds the counter table.
 - `ELEVENLABS_API_KEY`: optional, the ElevenLabs key for voice messages (Scribe speech to text, about USD 0.20 per hour of audio, counted against the pool of the sender). Unset: RaisBobo replies that he cannot listen to voice messages yet and downloads nothing.
 - `MODEL_DEFAULT`, `MODEL_STRONG`: optional, defaults `claude-haiku-5-5` and `claude-sonnet-5-5`. Only ids of the price table in `src/model/cost.ts` are accepted; another id stops the start, because its cost could not be counted.
 - `LOG_LEVEL`: `info`.

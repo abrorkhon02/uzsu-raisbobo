@@ -3,7 +3,7 @@ import { berlinMonthStart, type Clock } from '../clock';
 import { KeyedLock } from '../keyedLock';
 import { logError, type Logger } from '../logger';
 import type { SpendPool, Store, UsageEntry } from '../store/types';
-import { priceFor } from './cost';
+import { priceFor, WEB_SEARCH_MICRO_USD } from './cost';
 import { fileTokenBound, type AttachedFile } from './files';
 
 /**
@@ -24,7 +24,12 @@ export function maxRequestCostMicroUsd(params: Anthropic.MessageCreateParamsNonS
   const inputTokens = Buffer.byteLength(text, 'utf8') + REQUEST_OVERHEAD_TOKENS + files.reduce((sum, file) => sum + fileTokenBound(file), 0);
   const price = priceFor(params.model, inputTokens);
   const inputRate = Math.max(price.input, price.cacheWrite, price.cacheRead);
-  return Math.ceil((inputTokens * inputRate + params.max_tokens * price.output) / 1000);
+  return Math.ceil((inputTokens * inputRate + params.max_tokens * price.output) / 1000) + maxSearches(params) * WEB_SEARCH_MICRO_USD;
+}
+
+/** The searches a request may make: the `max_uses` of its web search tool. */
+function maxSearches(params: Anthropic.MessageCreateParamsNonStreaming): number {
+  return (params.tools ?? []).reduce((sum, tool) => (tool.type === 'web_search_20250305' ? sum + (tool.max_uses ?? 0) : sum), 0);
 }
 
 /** A base64 source of an image or document block. */

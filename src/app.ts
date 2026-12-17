@@ -20,7 +20,7 @@ import { pollComposer } from './bot/polls';
 import { recorder } from './bot/recorder';
 import { MAX_RETRY_ATTEMPTS, MAX_RETRY_DELAY_SECONDS, rateLimitRetry } from './bot/rateLimitRetry';
 import { addDays, berlinDate, systemClock, type Clock } from './clock';
-import { DEFAULT_MEMBER_MONTHLY_BUDGET_USD, DEFAULT_MODEL, DEFAULT_MONTHLY_BUDGET_USD, STRONG_MODEL } from './config';
+import { DEFAULT_MEMBER_MONTHLY_BUDGET_USD, DEFAULT_MODEL, DEFAULT_MONTHLY_BUDGET_USD, DEFAULT_WEB_SEARCH_DAILY_PER_USER, STRONG_MODEL } from './config';
 import { KeyedLock } from './keyedLock';
 import type { KnowledgeIndex } from './knowledge/index';
 import type { KnowledgeSource } from './notion/sync';
@@ -88,6 +88,8 @@ export interface AppOptions {
   briefTimeoutMs?: number;
   /** The member pool in USD a month. */
   memberMonthlyBudgetUsd?: number;
+  /** Web searches per Telegram user and Berlin day; 0 turns web search off. */
+  webSearchDailyPerUser?: number;
   clock?: Clock;
   /** Random source for the model joke of each preamble; Math.random when absent. */
   random?: () => number;
@@ -229,6 +231,8 @@ export function createApp(options: AppOptions): App {
       member: options.memberMonthlyBudgetUsd ?? DEFAULT_MEMBER_MONTHLY_BUDGET_USD,
     },
   });
+  const webSearchDailyPerUser = options.webSearchDailyPerUser ?? DEFAULT_WEB_SEARCH_DAILY_PER_USER;
+  const webSearchOn = webSearchDailyPerUser > 0;
   const assistant = new Assistant({
     ...(options.briefTimeoutMs === undefined ? {} : { briefTimeoutMs: options.briefTimeoutMs }),
     access,
@@ -240,14 +244,15 @@ export function createApp(options: AppOptions): App {
     ...(options.random ? { random: options.random } : {}),
     logger,
     pick,
-    system: systemBlocks(options.knowledge, notion, mail !== null),
+    system: systemBlocks(options.knowledge, notion, mail !== null, webSearchOn),
     toolDefinitions: toolList(notion),
     ...(mail ? { mail: mail.access } : {}),
     defaultModel: options.defaultModel ?? DEFAULT_MODEL,
     strongModel: options.strongModel ?? STRONG_MODEL,
     spend,
+    webSearchDailyPerUser,
     members: register.members,
-    memberSystem: memberSystemBlocks(options.memberKnowledge ?? null, notion),
+    memberSystem: memberSystemBlocks(options.memberKnowledge ?? null, notion, webSearchOn),
     memberTools: memberToolList(notion),
     labelSources: options.knowledgeIndex?.multiWorkspace === true,
   });
@@ -347,6 +352,7 @@ export function createApp(options: AppOptions): App {
         actions.sweep(),
         doorService?.sweep(),
         register.members === null ? undefined : options.store.pruneMemberUsage(addDays(berlinDate(clock()), -1)),
+        options.store.pruneWebSearchUsage(addDays(berlinDate(clock()), -1)),
       ]);
       for (const outcome of outcomes) if (outcome.status === 'rejected') throw outcome.reason;
     });
