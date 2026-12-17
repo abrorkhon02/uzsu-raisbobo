@@ -1,10 +1,7 @@
 import type Anthropic from '@anthropic-ai/sdk';
 import { describe, expect, it } from 'vitest';
 import { costMicroUsd } from '../../src/model/cost';
-import { maxRequestCostMicroUsd } from '../../src/model/spend';
-
-/** The request bound the spend guard takes: UTF-8 bytes of the request plus 1,000 tokens of overhead. */
-const OVERHEAD_TOKENS = 1_000;
+import { maxRequestCostMicroUsd, REQUEST_OVERHEAD_TOKENS } from '../../src/model/spend';
 
 const request = (model: string): Anthropic.MessageCreateParamsNonStreaming => ({
   model,
@@ -26,7 +23,7 @@ describe('maxRequestCostMicroUsd', () => {
   for (const model of ['claude-sonnet-5-5', 'claude-haiku-5-5']) {
     it(`is at least the cost of the same request billed fully as 1h cache writes on ${model}`, () => {
       const params = request(model);
-      const inputTokens = Buffer.byteLength(JSON.stringify(params), 'utf8') + OVERHEAD_TOKENS;
+      const inputTokens = Buffer.byteLength(JSON.stringify(params), 'utf8') + REQUEST_OVERHEAD_TOKENS;
       const billedAs1hWrites = costMicroUsd(model, {
         inputTokens: 0,
         outputTokens: params.max_tokens,

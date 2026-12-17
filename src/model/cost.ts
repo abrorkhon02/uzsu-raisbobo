@@ -4,7 +4,7 @@ import type Anthropic from '@anthropic-ai/sdk';
 // tokens, so every rate stays a whole number. Source: USD per million tokens
 // as set in docs/SPEC.md. Cache reads cost 0.1x the input rate (0.05x on
 // Sonnet 5.5). Cache writes cost 1.25x input for the 5 minute TTL and 2x for
-// the 1 hour TTL; `cacheWrite` is the 5 minute rate. A request whose input
+// the 1 hour TTL; `cacheWrite5m` is the 5 minute rate. A request whose input
 // (uncached, cache read and cache write together) is above a model's
 // long-input threshold is priced at the long tier on every category.
 
@@ -12,8 +12,13 @@ export interface Price {
   input: number;
   output: number;
   cacheRead: number;
-  cacheWrite: number;
+  cacheWrite5m: number;
   cacheWrite1h: number;
+}
+
+/** The dearest rate a model charges per input token, cache writes and reads included. */
+export function maxInputRate(price: Price): number {
+  return Math.max(price.input, price.cacheWrite5m, price.cacheWrite1h, price.cacheRead);
 }
 
 function price(inputUsdPerMillion: number, outputUsdPerMillion: number, cacheReadMultiplier = 0.1): Price {
@@ -22,7 +27,7 @@ function price(inputUsdPerMillion: number, outputUsdPerMillion: number, cacheRea
     input,
     output: Math.round(outputUsdPerMillion * 1000),
     cacheRead: Math.round(input * cacheReadMultiplier),
-    cacheWrite: Math.round(input * 1.25),
+    cacheWrite5m: Math.round(input * 1.25),
     cacheWrite1h: Math.round(input * 2),
   };
 }
@@ -68,19 +73,16 @@ export interface TokenCounts {
   /** Total cache writes of both TTLs. */
   cacheWriteTokens: number;
   cacheReadTokens: number;
-  /** Cache writes by TTL; absent when the usage carried no breakdown and all writes are priced at the 1 hour rate. */
-  cacheWrite5mTokens?: number;
-  cacheWrite1hTokens?: number;
 }
 
 export function tokenCounts(usage: Anthropic.Usage): TokenCounts {
-  const breakdown = usage.cache_creation;
+  const split = usage.cache_creation;
+  const fromSplit = split ? split.ephemeral_5m_input_tokens + split.ephemeral_1h_input_tokens : 0;
   return {
     inputTokens: usage.input_tokens,
     outputTokens: usage.output_tokens,
-    cacheWriteTokens: usage.cache_creation_input_tokens ?? (breakdown ? breakdown.ephemeral_5m_input_tokens + breakdown.ephemeral_1h_input_tokens : 0),
+    cacheWriteTokens: Math.max(usage.cache_creation_input_tokens ?? 0, fromSplit),
     cacheReadTokens: usage.cache_read_input_tokens ?? 0,
-    ...(breakdown ? { cacheWrite5mTokens: breakdown.ephemeral_5m_input_tokens, cacheWrite1hTokens: breakdown.ephemeral_1h_input_tokens } : {}),
   };
 }
 
@@ -97,17 +99,25 @@ export function webSearchRequests(usage: Anthropic.Usage): number {
   return usage.server_tool_use?.web_search_requests ?? 0;
 }
 
-/** Cost of one response in micro-USD, rounded up to the next whole micro-USD; `searches` is the web searches it made. */
-export function costMicroUsd(model: string, counts: TokenCounts, searches = 0): number {
+function costWithSplit(model: string, counts: TokenCounts, split: Anthropic.Usage['cache_creation'], searches: number): number {
   const p = priceFor(model, totalInputTokens(counts));
-  const writeCost =
-    counts.cacheWrite5mTokens === undefined && counts.cacheWrite1hTokens === undefined
-      ? counts.cacheWriteTokens * p.cacheWrite1h
-      : (counts.cacheWrite5mTokens ?? 0) * p.cacheWrite + (counts.cacheWrite1hTokens ?? 0) * p.cacheWrite1h;
+  const writes5m = split?.ephemeral_5m_input_tokens ?? 0;
+  const writeCost = writes5m * p.cacheWrite5m + (counts.cacheWriteTokens - writes5m) * p.cacheWrite1h;
   const nano =
     counts.inputTokens * p.input +
     counts.outputTokens * p.output +
     writeCost +
     counts.cacheReadTokens * p.cacheRead;
   return Math.ceil(nano / 1000) + searches * WEB_SEARCH_MICRO_USD;
+}
+
+/** Cost of one response in micro-USD, rounded up to the next whole micro-USD; `searches` is the web searches it made. Counts carry no TTL split, so every write is priced at the 1 hour rate. */
+export function costMicroUsd(model: string, counts: TokenCounts, searches = 0): number {
+  return costWithSplit(model, counts, null, searches);
+}
+
+/** The four stored token counts of one response and its cost in micro-USD, pricing cache writes by the TTL split the usage carries. */
+export function usageCost(model: string, usage: Anthropic.Usage, searches = 0): { counts: TokenCounts; costMicroUsd: number } {
+  const counts = tokenCounts(usage);
+  return { counts, costMicroUsd: costWithSplit(model, counts, usage.cache_creation ?? null, searches) };
 }

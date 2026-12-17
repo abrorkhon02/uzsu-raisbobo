@@ -3,14 +3,14 @@ import { berlinMonthStart, type Clock } from '../clock';
 import { KeyedLock } from '../keyedLock';
 import { logError, type Logger } from '../logger';
 import type { SpendPool, Store, UsageEntry } from '../store/types';
-import { priceFor, WEB_SEARCH_MICRO_USD } from './cost';
+import { maxInputRate, priceFor, WEB_SEARCH_MICRO_USD } from './cost';
 import { fileTokenBound, type AttachedFile } from './files';
 
 /**
  * Input tokens the API may add around a request (tool framing, role
  * markers), on top of the bound taken from the request's own size.
  */
-const REQUEST_OVERHEAD_TOKENS = 1000;
+export const REQUEST_OVERHEAD_TOKENS = 1000;
 
 /** Input tokens one web search may add: its results are re-read on every server-side iteration of the call. */
 export const WEB_SEARCH_RESULT_TOKENS = 25_000;
@@ -30,7 +30,7 @@ export function maxRequestCostMicroUsd(params: Anthropic.MessageCreateParamsNonS
   const inputTokens =
     Buffer.byteLength(text, 'utf8') + REQUEST_OVERHEAD_TOKENS + files.reduce((sum, file) => sum + fileTokenBound(file), 0) + searches * WEB_SEARCH_RESULT_TOKENS;
   const price = priceFor(params.model, inputTokens);
-  const inputRate = Math.max(price.input, price.cacheWrite, price.cacheWrite1h, price.cacheRead);
+  const inputRate = maxInputRate(price);
   return Math.ceil((inputTokens * inputRate + params.max_tokens * price.output) / 1000) + searches * WEB_SEARCH_MICRO_USD;
 }
 

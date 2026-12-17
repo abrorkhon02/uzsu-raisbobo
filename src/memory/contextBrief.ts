@@ -2,7 +2,7 @@ import type Anthropic from '@anthropic-ai/sdk';
 import { DEFAULT_MODEL } from '../config';
 import { logError, type Logger } from '../logger';
 import type { ModelClient } from '../model/client';
-import { costMicroUsd, tokenCounts } from '../model/cost';
+import { usageCost } from '../model/cost';
 import { maxRequestCostMicroUsd, type SpendLedger } from '../model/spend';
 import type { SpendPool } from '../store/types';
 
@@ -113,14 +113,14 @@ export class ContextBrief {
     const call = (async () => {
       try {
         const response = await model.createMessage(request);
-        const counts = tokenCounts(response.usage);
+        const { counts, costMicroUsd } = usageCost(request.model, response.usage);
         await spend.record({
           at: reservation.at,
           pool: payer.pool,
           telegramUserId: payer.userId,
           model: request.model,
           ...counts,
-          costMicroUsd: costMicroUsd(request.model, counts),
+          costMicroUsd,
         });
         return response;
       } finally {
