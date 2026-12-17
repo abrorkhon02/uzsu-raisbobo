@@ -74,3 +74,27 @@ describe('the membership cache', () => {
     expect(lines.map((l) => (JSON.parse(l) as { msg: string }).msg)).toEqual(['membership_check_failed', 'membership_check_failed']);
   });
 });
+
+describe('probeMember', () => {
+  it('allows a restricted member only when is_member is true', async () => {
+    let answer: Record<string, unknown> = { status: 'restricted', is_member: true };
+    const api = { getChatMember: () => Promise.resolve(answer) } as unknown as Api;
+    const access = new Access({
+      api,
+      people,
+      register: fallbackRegister({ people, groupChatId: GROUP }),
+      clock: () => new Date(Date.UTC(2026, 11, 15, 12)),
+      logger: createLogger('silent'),
+    });
+
+    expect(await access.probeMember(7001, GROUP)).toBe('allowed');
+    answer = { status: 'restricted', is_member: false };
+    expect(await access.probeMember(7001, GROUP)).toBe('denied');
+    answer = { status: 'restricted' };
+    expect(await access.probeMember(7001, GROUP)).toBe('denied');
+    answer = { status: 'member' };
+    expect(await access.probeMember(7001, GROUP)).toBe('allowed');
+    answer = { status: 'left' };
+    expect(await access.probeMember(7001, GROUP)).toBe('denied');
+  });
+});

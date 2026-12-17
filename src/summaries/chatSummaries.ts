@@ -8,13 +8,13 @@ import { BOT_LABEL } from '../memory/chatMemory';
 import { MEMORY_MS } from '../memory/constants';
 import { redactEmails } from '../notion/write';
 import type { Store } from '../store/types';
-import type { AskerRole, SummaryAsker, SummaryBranch, SummaryTarget, SummaryTeam } from './scope';
+import { summaryScope, type AskerRole, type SummaryAsker, type SummaryBranch, type SummaryTarget, type SummaryTeam } from './scope';
 
 /** The newest stored messages handed to the summary model. */
 export const SUMMARY_MESSAGE_LIMIT = 30;
 /** The most saved facts of the target chat handed to the summary model. */
 export const SUMMARY_FACT_LIMIT = 50;
-/** The longest summary text delivered, leaving room for the notice line and link defanging under Telegram's limit. */
+/** The longest summary text delivered, leaving room for the first line and link defanging under Telegram's limit. */
 export const SUMMARY_MAX_CHARS = 3800;
 
 /** One plain line for any refusal: no content and no hint of what the chat holds. */
@@ -23,6 +23,8 @@ export const SUMMARY_DENIED = 'You cannot summarise that chat.';
 export const SUMMARY_UNREACHABLE = 'I cannot reach that chat right now, so I cannot summarise it.';
 /** The fixed line in the asking chat when the summary went out privately. */
 export const SUMMARY_SENT = 'Sent you the summary privately.';
+/** The fixed line in a group when a name matched several chats and the keys went privately. */
+export const SUMMARY_AMBIGUOUS_SENT = 'That name matches more than one chat. I sent you the options privately.';
 /** The fixed line in the asking chat when the private message could not be sent because the asker has not started the bot. */
 export const SUMMARY_SEND_FAILED = 'Start a private chat with me first, then ask again.';
 
@@ -92,9 +94,11 @@ function targetOf(group: AccessGroup, title?: string): ResolvedSummaryTarget {
 /**
  * Resolves the chat a request names among the groups the asker may summarise:
  * by group key, then by branch and team words, then by the stored chat title
- * of a configured group. Several matches at one step answer as ambiguous with
- * their keys. Groups refused by `canSummarise` never match and never reach the
- * ambiguous list or the title lookup.
+ * of a configured group. Each step matches across all configured groups first
+ * and then keeps only the matches the asker may summarise, so the result is
+ * the same as filtering first while only matched groups reach `canSummarise`.
+ * Several allowed matches at one step answer as ambiguous with their keys;
+ * refused groups never reach the ambiguous list or the title lookup result.
  */
 export async function resolveSummaryTarget(
   query: string,
@@ -102,29 +106,32 @@ export async function resolveSummaryTarget(
   store: Store,
   canSummarise: (group: AccessGroup) => Promise<boolean> | boolean,
 ): Promise<TargetResolution> {
-  const candidates: AccessGroup[] = [];
-  for (const group of register.groups) {
-    if (await canSummarise(group)) candidates.push(group);
-  }
-  if (candidates.length === 0) return { kind: 'none' };
+  const allowed = async (matches: readonly AccessGroup[]): Promise<AccessGroup[]> => {
+    const kept: AccessGroup[] = [];
+    for (const group of matches) {
+      if (await canSummarise(group)) kept.push(group);
+    }
+    return kept;
+  };
   const trimmed = query.trim();
   const lower = trimmed.toLowerCase();
-  const keyMatches = candidates.filter((group) => group.key === lower);
+  const keyMatches = await allowed(register.groups.filter((group) => group.key === lower));
   if (keyMatches.length === 1) return { kind: 'found', target: targetOf(keyMatches[0]!) };
   if (keyMatches.length > 1) return { kind: 'ambiguous', keys: keyMatches.map((group) => group.key) };
 
   const parsed = parseBranchTeam(trimmed);
   if (parsed !== null) {
-    const matches = candidates.filter((group) => group.branch === parsed.branch && group.team === parsed.team);
+    const matches = await allowed(register.groups.filter((group) => group.branch === parsed.branch && group.team === parsed.team));
     if (matches.length > 1) return { kind: 'ambiguous', keys: matches.map((group) => group.key) };
     if (matches.length === 1) return { kind: 'found', target: targetOf(matches[0]!) };
   }
 
-  const titles = await store.chatTitles(candidates.map((group) => group.chatId));
+  const titles = await store.chatTitles(register.groups.map((group) => group.chatId));
   const titleMatchesFound: { group: AccessGroup; title: string }[] = [];
-  for (const group of candidates) {
+  for (const group of register.groups) {
     const title = titles.get(group.chatId);
-    if (title !== undefined && titleMatches(title, trimmed)) titleMatchesFound.push({ group, title });
+    if (title === undefined || !titleMatches(title, trimmed)) continue;
+    if (await canSummarise(group)) titleMatchesFound.push({ group, title });
   }
   if (titleMatchesFound.length > 1) return { kind: 'ambiguous', keys: titleMatchesFound.map((entry) => entry.group.key) };
   if (titleMatchesFound.length === 1) {
@@ -135,17 +142,10 @@ export async function resolveSummaryTarget(
 }
 
 /**
- * The asker's scope right now: stored Structure roles of their register entry,
- * global roles matched by Telegram id, and a live Telegram membership check of
- * the target chat. A missing or failed membership check denies membership.
+ * The asker's roles right now: stored Structure roles of their register entry
+ * and global roles matched by Telegram id. Loaded once for a resolution.
  */
-export async function buildSummaryAsker(
-  store: Store,
-  register: AccessRegister,
-  askerId: number,
-  targetChatId: number,
-  probeMember?: (chatId: number, userId: number) => Promise<boolean>,
-): Promise<SummaryAsker> {
+export async function loadSummaryRoles(store: Store, register: AccessRegister, askerId: number): Promise<AskerRole[]> {
   const person = await store.findRegisterPersonByContact({ telegramId: askerId });
   const roles: AskerRole[] = [];
   if (person !== null) {
@@ -165,6 +165,47 @@ export async function buildSummaryAsker(
       toConfirm: false,
     });
   }
+  return roles;
+}
+
+/**
+ * Whether the asker may summarise one group right now. summaryScope is the
+ * only access decision. Telegram membership of the group is probed only when
+ * the group is tagged, the asker has a role and no role grants the group; an
+ * asker with no role is refused without a probe.
+ */
+export async function canSummariseGroup(
+  roles: readonly AskerRole[],
+  group: AccessGroup,
+  askerId: number,
+  probeMember?: (chatId: number, userId: number) => Promise<boolean>,
+): Promise<boolean> {
+  const target: SummaryTarget = {
+    chatId: group.chatId,
+    ...(group.branch === undefined ? {} : { branch: group.branch }),
+    ...(group.team === undefined ? {} : { team: group.team }),
+  };
+  const base = summaryScope({ roles, memberOf: new Set() }, target);
+  if (base.allowed) return true;
+  if (base.reason !== 'out_of_scope' || probeMember === undefined) return false;
+  const isMember = await probeMember(group.chatId, askerId).catch(() => false);
+  if (!isMember) return false;
+  return summaryScope({ roles, memberOf: new Set([group.chatId]) }, target).allowed;
+}
+
+/**
+ * The asker's scope right now: stored Structure roles of their register entry,
+ * global roles matched by Telegram id, and a live Telegram membership check of
+ * the target chat. A missing or failed membership check denies membership.
+ */
+export async function buildSummaryAsker(
+  store: Store,
+  register: AccessRegister,
+  askerId: number,
+  targetChatId: number,
+  probeMember?: (chatId: number, userId: number) => Promise<boolean>,
+): Promise<SummaryAsker> {
+  const roles = await loadSummaryRoles(store, register, askerId);
   const memberOf = new Set<number>();
   const isMember = probeMember === undefined ? false : await probeMember(targetChatId, askerId).catch(() => false);
   if (isMember) memberOf.add(targetChatId);

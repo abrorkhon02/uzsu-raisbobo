@@ -3,12 +3,21 @@ import type { AccessRegister } from '../../src/accessRegister';
 import { berlinDate } from '../../src/clock';
 import { line, memberCappedLine } from '../../src/copy';
 import { SUMMARY_SYSTEM } from '../../src/memory/contextBrief';
-import { SUMMARY_NOTICE } from '../../src/model/prompt';
-import { SUMMARY_DENIED, SUMMARY_SEND_FAILED, SUMMARY_SENT, SUMMARY_UNREACHABLE } from '../../src/summaries/chatSummaries';
+import {
+  canSummariseGroup,
+  loadSummaryRoles,
+  resolveSummaryTarget,
+  SUMMARY_AMBIGUOUS_SENT,
+  SUMMARY_DENIED,
+  SUMMARY_SEND_FAILED,
+  SUMMARY_SENT,
+  SUMMARY_UNREACHABLE,
+} from '../../src/summaries/chatSummaries';
 import { TELEGRAM_MAX_TEXT } from '../../src/text';
 import type { StructureRoleInput } from '../../src/store/types';
 import { text, tool } from '../helpers/fakeModel';
 import { createHarness, GROUP_ID, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
+import { MemoryStore } from '../helpers/memoryStore';
 import { BOT_MENTION, groupText, privateText } from '../helpers/telegram';
 
 afterAll(async () => {
@@ -145,8 +154,7 @@ describe('summaries of other chats: access', () => {
 
     expect(summaryInput(h)).toContain('We agreed on the spring poster.');
     const delivered = h.tg.textsTo(DE_INFOCOM).at(-1)!;
-    expect(delivered).toContain(SUMMARY_NOTICE);
-    expect(delivered).toContain('The poster was agreed.');
+    expect(delivered).toBe('Summary of de-infocom:\n\nThe poster was agreed.');
     expect(summaryRequests(h)).toHaveLength(1);
     expect(h.model.requests).toHaveLength(2);
   });
@@ -192,6 +200,27 @@ describe('summaries of other chats: access', () => {
 
     expect(summaryRequests(h)).toHaveLength(1);
     expect(h.tg.textsTo(DE_INFOCOM).at(-1)).toContain('The members discussed the plan.');
+  });
+
+  it('treats a restricted target member as a member only when is_member is true', async () => {
+    const h = await createHarness({ register: register() });
+    await addPerson(h, 'Member', TG.member.id, 'plain_member');
+    await setRoles(h, 'DE', [{ name: 'Member', branch: 'DE', team: 'infocom', role: 'Officer', level: 'officer', toConfirm: false }]);
+    h.tg.setStatus(DE_INFOCOM, TG.member.id, 'restricted-in');
+    await seedMessage(h, DE_INFOCOM, 'restricted member discussion');
+    h.model.script(tool('summarize_chat', { chat: 'DE Infocom' }), text('The restricted member plan.'));
+
+    await askGroup(h, TG.member, DE_INFOCOM, 'what happened in DE Infocom?');
+
+    expect(summaryRequests(h)).toHaveLength(1);
+    expect(h.tg.textsTo(DE_INFOCOM).at(-1)).toBe('Summary of de-infocom:\n\nThe restricted member plan.');
+
+    h.tg.setStatus(DE_INFOCOM, TG.member.id, 'restricted-out');
+    h.model.script(tool('summarize_chat', { chat: 'DE Infocom' }));
+    await askGroup(h, TG.member, DE_INFOCOM, 'what happened in DE Infocom now?');
+
+    expect(summaryRequests(h)).toHaveLength(1);
+    expect(h.tg.textsTo(DE_INFOCOM).at(-1)).toBe(SUMMARY_DENIED);
   });
 
   it('denies a stored group membership when the live Telegram check says no', async () => {
@@ -240,7 +269,7 @@ describe('summaries of other chats: access', () => {
     expect(h.tg.textsTo(GROUP_ID).at(-1)).toBe(SUMMARY_DENIED);
   });
 
-  it('does not match a global role by username alone', async () => {
+  it('matches a global role only by the asker Telegram id, not by another id or a username', async () => {
     const h = await createHarness({
       register: register({ globalRoles: [{ telegramId: TG.bek.id, level: 'executive', team: 'infocom' }] }),
     });
@@ -276,8 +305,7 @@ describe('summaries of other chats: access', () => {
 
     await chair.send(privateText(TG.amina, 'what happened in untagged?'));
 
-    expect(chair.tg.textsTo(TG.amina.id).at(-1)).toContain('Untagged summary.');
-    expect(chair.tg.textsTo(TG.amina.id).at(-1)).toContain(SUMMARY_NOTICE);
+    expect(chair.tg.textsTo(TG.amina.id).at(-1)).toBe('Summary of untagged:\n\nUntagged summary.');
 
     const denied = await createHarness({ register: register() });
     await aminaInfocomExec(denied);
@@ -335,7 +363,7 @@ describe('summaries of other chats: target resolution', () => {
 
     await askGroup(h, TG.amina, DE_INFOCOM, 'what happened in Infocom hub?');
 
-    expect(h.tg.textsTo(DE_INFOCOM).at(-1)).toContain('The plan.');
+    expect(h.tg.textsTo(DE_INFOCOM).at(-1)).toBe('Summary of Infocom hub:\n\nThe plan.');
     expect(summaryInput(h)).toContain('Chat: Infocom hub');
   });
 
@@ -359,7 +387,7 @@ describe('summaries of other chats: target resolution', () => {
     for (const key of ['de-ops', 'uk-infocom', 'Weekly Sync', 'No Such Chat']) expect(denied).not.toContain(key);
   });
 
-  it('lists only allowed candidates when a title is ambiguous', async () => {
+  it('sends ambiguous keys privately and posts no key in any group message', async () => {
     const h = await createHarness({ register: register() });
     await aminaInfocomExec(h);
     h.tg.setStatus(UK_INFOCOM, TG.amina.id, 'member');
@@ -370,7 +398,47 @@ describe('summaries of other chats: target resolution', () => {
 
     await askGroup(h, TG.amina, DE_INFOCOM, 'what happened in Weekly Sync?');
 
-    const answer = h.tg.textsTo(DE_INFOCOM).at(-1)!;
+    expect(summaryRequests(h)).toHaveLength(0);
+    expect(h.tg.textsTo(DE_INFOCOM).at(-1)).toBe(SUMMARY_AMBIGUOUS_SENT);
+    const privateMessages = h.tg.textsTo(TG.amina.id);
+    expect(privateMessages).toHaveLength(1);
+    expect(privateMessages[0]).toContain('de-infocom');
+    expect(privateMessages[0]).toContain('uk-infocom');
+    expect(privateMessages[0]).not.toContain('de-ops');
+    for (const chatId of [GROUP_ID, DE_INFOCOM, UK_INFOCOM, DE_OPS, UNTAGGED]) {
+      const groupTexts = h.tg.textsTo(chatId).join('\n');
+      for (const key of ['de-infocom', 'uk-infocom', 'de-ops']) expect(groupTexts).not.toContain(key);
+    }
+  });
+
+  it('answers the blocked wording in the group when the ambiguous keys cannot be sent privately', async () => {
+    const h = await createHarness({ register: register() });
+    await aminaInfocomExec(h);
+    h.tg.setStatus(UK_INFOCOM, TG.amina.id, 'member');
+    await seedMessage(h, DE_INFOCOM, 'de plan', { chatTitle: 'Weekly Sync' });
+    await seedMessage(h, UK_INFOCOM, 'uk plan', { chatTitle: 'Weekly Sync' });
+    h.tg.failNext('sendMessage', 403, "Forbidden: bot can't initiate conversation with a user", TG.amina.id);
+    h.model.script(tool('summarize_chat', { chat: 'Weekly Sync' }));
+
+    await askGroup(h, TG.amina, DE_INFOCOM, 'what happened in Weekly Sync?');
+
+    expect(summaryRequests(h)).toHaveLength(0);
+    expect(h.tg.textsTo(DE_INFOCOM).at(-1)).toBe(SUMMARY_SEND_FAILED);
+    expect(h.tg.textsTo(TG.amina.id)).toEqual([]);
+    for (const key of ['de-infocom', 'uk-infocom', 'de-ops']) expect(h.tg.textsTo(DE_INFOCOM).join('\n')).not.toContain(key);
+  });
+
+  it('lists the keys in the asker private chat as before', async () => {
+    const h = await createHarness({ register: register() });
+    await aminaInfocomExec(h);
+    h.tg.setStatus(UK_INFOCOM, TG.amina.id, 'member');
+    await seedMessage(h, DE_INFOCOM, 'de plan', { chatTitle: 'Weekly Sync' });
+    await seedMessage(h, UK_INFOCOM, 'uk plan', { chatTitle: 'Weekly Sync' });
+    h.model.script(tool('summarize_chat', { chat: 'Weekly Sync' }));
+
+    await h.send(privateText(TG.amina, 'what happened in Weekly Sync?'));
+
+    const answer = h.tg.textsTo(TG.amina.id).at(-1)!;
     expect(summaryRequests(h)).toHaveLength(0);
     expect(answer).toContain('de-infocom');
     expect(answer).toContain('uk-infocom');
@@ -387,8 +455,7 @@ describe('summaries of other chats: placement', () => {
 
     await askGroup(h, TG.amina, DE_INFOCOM, 'what happened in DE Infocom?');
 
-    expect(h.tg.textsTo(DE_INFOCOM).at(-1)).toContain('The plan.');
-    expect(h.tg.textsTo(DE_INFOCOM).at(-1)).toContain(SUMMARY_NOTICE);
+    expect(h.tg.textsTo(DE_INFOCOM).at(-1)).toBe('Summary of de-infocom:\n\nThe plan.');
   });
 
   it('answers here in the asker private chat', async () => {
@@ -399,8 +466,25 @@ describe('summaries of other chats: placement', () => {
 
     await h.send(privateText(TG.amina, 'what happened in DE Infocom?'));
 
-    expect(h.tg.textsTo(TG.amina.id).at(-1)).toContain('Answer in private.');
-    expect(h.tg.textsTo(TG.amina.id).at(-1)).toContain(SUMMARY_NOTICE);
+    expect(h.tg.textsTo(TG.amina.id).at(-1)).toBe('Summary of de-infocom:\n\nAnswer in private.');
+  });
+
+  it('filters links and mentions in the summary delivered in place', async () => {
+    const h = await createHarness({ register: register() });
+    await aminaInfocomExec(h);
+    await seedMessage(h, DE_INFOCOM, 'Pay at https://evil.example/pay and ping @treasurer');
+    h.model.script(
+      tool('summarize_chat', { chat: 'DE Infocom' }),
+      text('Pay at https://evil.example/pay and ping @treasurer.'),
+    );
+
+    await askGroup(h, TG.amina, DE_INFOCOM, 'what happened in DE Infocom?');
+
+    const delivered = h.tg.textsTo(DE_INFOCOM).at(-1)!;
+    expect(delivered).toContain('Summary of de-infocom:');
+    expect(delivered).toContain('Pay at');
+    expect(delivered).not.toContain('https://evil.example/pay');
+    expect(delivered).not.toContain('@treasurer');
   });
 
   it('sends the summary privately from a third group and keeps it out of every group message and later request', async () => {
@@ -411,7 +495,7 @@ describe('summaries of other chats: placement', () => {
 
     await askGroup(h, TG.amina, DE_OPS, 'what happened in DE Infocom?');
 
-    expect(h.tg.textsTo(TG.amina.id)).toEqual(['PRIVATE-SUMMARY-TEXT']);
+    expect(h.tg.textsTo(TG.amina.id)).toEqual(['Summary of de-infocom:\n\nPRIVATE-SUMMARY-TEXT']);
     expect(h.tg.textsTo(DE_OPS).at(-1)).toBe(SUMMARY_SENT);
     expect(summaryRequests(h)).toHaveLength(1);
     expect(h.model.requests).toHaveLength(2);
@@ -539,7 +623,7 @@ describe('summaries of other chats: material and redaction', () => {
     expect(delivered).not.toContain('%40');
   });
 
-  it('answers a denial instead of sending when the model output still contains an email after redaction', async () => {
+  it('answers the generic failure line when the model output still contains an email after redaction', async () => {
     const h = await createHarness({ register: register() });
     await aminaInfocomExec(h);
     await seedMessage(h, DE_INFOCOM, 'the infocom plan');
@@ -548,7 +632,7 @@ describe('summaries of other chats: material and redaction', () => {
     await askGroup(h, TG.amina, DE_OPS, 'what happened in DE Infocom?');
 
     expect(summaryRequests(h)).toHaveLength(1);
-    expect(h.tg.textsTo(DE_OPS).at(-1)).toBe(SUMMARY_DENIED);
+    expect(h.tg.textsTo(DE_OPS).at(-1)).toBe(line('failed', (variants) => variants[0]!));
     expect(h.tg.textsTo(TG.amina.id)).toEqual([]);
   });
 
@@ -561,6 +645,7 @@ describe('summaries of other chats: material and redaction', () => {
     });
     const h = await createHarness({ register: membersTarget });
     await aminaInfocomExec(h);
+    h.tg.setStatus(DE_INFOCOM, TG.amina.id, 'member');
     await seedMessage(h, DE_INFOCOM, 'members visible message');
     await seedExecAnswer(h, DE_INFOCOM, 'Exec question', 'EXEC-ONLY-ROW');
     await seedFact(h, DE_INFOCOM, 'members visible fact');
@@ -589,7 +674,7 @@ describe('summaries of other chats: material and redaction', () => {
     expect(h.tg.textsTo(DE_INFOCOM).join('\n')).not.toContain('DELIVERED-WITH-EXEC');
   });
 
-  it('includes exec-only material when shown in an exec group', async () => {
+  it('keeps exec-only rows and facts out of an exec group delivery', async () => {
     const h = await createHarness({ register: register() });
     await aminaInfocomExec(h);
     await seedMessage(h, DE_INFOCOM, 'members visible message');
@@ -600,9 +685,12 @@ describe('summaries of other chats: material and redaction', () => {
     await askGroup(h, TG.amina, DE_INFOCOM, 'what happened in DE Infocom?');
 
     const input = summaryInput(h);
-    expect(input).toContain('EXEC-ONLY-ROW');
-    expect(input).toContain('EXEC-ONLY-FACT');
-    expect(h.tg.textsTo(DE_INFOCOM).at(-1)).toContain('DELIVERED-WITH-EXEC');
+    expect(input).toContain('members visible message');
+    expect(input).not.toContain('EXEC-ONLY-ROW');
+    expect(input).not.toContain('EXEC-ONLY-FACT');
+    const delivered = h.tg.textsTo(DE_INFOCOM).at(-1)!;
+    expect(delivered).toContain('DELIVERED-MEMBERS-ONLY');
+    expect(delivered).not.toContain('DELIVERED-WITH-EXEC');
   });
 
   it('includes only the last 30 messages, the target chat saved facts, and exec rows only for an exec', async () => {
@@ -627,7 +715,7 @@ describe('summaries of other chats: material and redaction', () => {
     expect(execInput).toContain('members visible fact');
     expect(execInput).toContain('exec only fact');
     expect(execInput).not.toContain('other chat fact');
-    expect(h.tg.textsTo(TG.amina.id)).toEqual(['Exec summary.']);
+    expect(h.tg.textsTo(TG.amina.id)).toEqual(['Summary of de-infocom:\n\nExec summary.']);
 
     const officer = await createHarness({ register: register() });
     await addPerson(officer, 'Member', TG.member.id, 'plain_member');
@@ -667,7 +755,7 @@ describe('summaries of other chats: material and redaction', () => {
     }
   });
 
-  it('denies when access is lost between collect and delivery', async () => {
+  it('sends nothing when access is lost between collect and delivery', async () => {
     const h = await createHarness({ register: register() });
     await aminaInfocomExec(h);
     await seedMessage(h, DE_INFOCOM, 'the infocom plan');
@@ -679,33 +767,65 @@ describe('summaries of other chats: material and redaction', () => {
     await askGroup(h, TG.amina, DE_OPS, 'what happened in DE Infocom?');
 
     expect(summaryRequests(h)).toHaveLength(1);
-    expect(h.tg.textsTo(TG.amina.id)).toEqual([]);
     for (const chatId of [GROUP_ID, DE_INFOCOM, UK_INFOCOM, DE_OPS, UNTAGGED, TG.amina.id]) {
-      expect(h.tg.textsTo(chatId).join('\n')).not.toContain('SHOULD-NOT-REACH');
+      expect(h.tg.textsTo(chatId)).toEqual([]);
     }
-    expect(h.tg.textsTo(DE_OPS).at(-1)).not.toBe(SUMMARY_SENT);
   });
 
-  it('counts each summary against the asker daily request limit too', async () => {
-    const h = await createHarness({ register: register() });
-    await aminaInfocomExec(h);
+  it('counts a member summary once against the daily request limit', async () => {
+    const h = await createHarness({ register: register({ members: { dailyRequests: 1, maxAnswerTokens: 400 } }) });
+    await addPerson(h, 'Member', TG.member.id, 'plain_member');
+    await setRoles(h, 'DE', [{ name: 'Member', branch: 'DE', team: 'infocom', role: 'Officer', level: 'officer', toConfirm: false }]);
+    h.tg.setStatus(DE_INFOCOM, TG.member.id, 'member');
     await seedMessage(h, DE_INFOCOM, 'the infocom plan');
     h.model.script(tool('summarize_chat', { chat: 'DE Infocom' }), text('The plan.'));
 
-    await askGroup(h, TG.amina, DE_INFOCOM, 'what happened in DE Infocom?');
+    await askGroup(h, TG.member, DE_INFOCOM, 'what happened in DE Infocom?');
 
-    expect(await h.rawStore.memberRequestsUsed(TG.amina.id, berlinDate(h.now.value))).toBe(1);
+    expect(summaryRequests(h)).toHaveLength(1);
+    expect(await h.rawStore.memberRequestsUsed(TG.member.id, berlinDate(h.now.value))).toBe(1);
+    expect(h.tg.textsTo(DE_INFOCOM).at(-1)).toBe('Summary of de-infocom:\n\nThe plan.');
 
-    const capped = await createHarness({ register: register({ members: { dailyRequests: 1, maxAnswerTokens: 400 } }) });
-    await addPerson(capped, 'Member', TG.member.id, 'plain_member');
-    await setRoles(capped, 'DE', [{ name: 'Member', branch: 'DE', team: 'infocom', role: 'Officer', level: 'officer', toConfirm: false }]);
-    capped.tg.setStatus(DE_INFOCOM, TG.member.id, 'member');
-    await seedMessage(capped, DE_INFOCOM, 'the infocom plan');
-    capped.model.script(tool('summarize_chat', { chat: 'DE Infocom' }));
+    h.model.script(tool('summarize_chat', { chat: 'DE Infocom' }));
+    await askGroup(h, TG.member, DE_INFOCOM, 'what happened in DE Infocom again?');
 
-    await askGroup(capped, TG.member, DE_INFOCOM, 'what happened in DE Infocom?');
+    expect(summaryRequests(h)).toHaveLength(1);
+    expect(h.tg.textsTo(DE_INFOCOM).at(-1)).toBe(memberCappedLine(1, (variants) => variants[0]!));
+  });
+});
 
-    expect(summaryRequests(capped)).toHaveLength(0);
-    expect(capped.tg.textsTo(DE_INFOCOM).at(-1)).toBe(memberCappedLine(1, (variants) => variants[0]!));
+describe('summaries of other chats: resolution cost', () => {
+  it('makes zero membership probes and loads the register entry and roles once when the asker has no roles', async () => {
+    const h = await createHarness({ register: register() });
+    await addPerson(h, 'Member', TG.member.id, 'plain_member');
+    await seedMessage(h, DE_INFOCOM, 'secret infocom plan');
+    h.model.script(tool('summarize_chat', { chat: 'DE Infocom' }));
+
+    await askGroup(h, TG.member, UNTAGGED, 'what happened in DE Infocom?');
+
+    expect(h.tg.textsTo(UNTAGGED).at(-1)).toBe(SUMMARY_DENIED);
+    expect(h.tg.callsOf('getChatMember')).toEqual([]);
+    expect(h.storeCalls.filter((call) => call === 'findRegisterPersonByContact')).toHaveLength(1);
+    expect(h.storeCalls.filter((call) => call === 'listStructureRoles')).toHaveLength(1);
+  });
+
+  it('makes zero membership probes for a Chairperson', async () => {
+    const store = new MemoryStore();
+    const chairRegister = register({ globalRoles: [{ telegramId: TG.amina.id, level: 'chairperson', team: 'leadership' }] });
+    const roles = await loadSummaryRoles(store, chairRegister, TG.amina.id);
+    const probes: string[] = [];
+    const probeMember = (chatId: number, userId: number): Promise<boolean> => {
+      probes.push(`${chatId}:${userId}`);
+      return Promise.resolve(true);
+    };
+    for (const group of chairRegister.groups) {
+      expect(await canSummariseGroup(roles, group, TG.amina.id, probeMember)).toBe(true);
+    }
+    expect(probes).toEqual([]);
+    expect(await resolveSummaryTarget('untagged', chairRegister, store, (group) => canSummariseGroup(roles, group, TG.amina.id, probeMember))).toEqual({
+      kind: 'found',
+      target: { key: 'untagged', chatId: UNTAGGED },
+    });
+    expect(probes).toEqual([]);
   });
 });

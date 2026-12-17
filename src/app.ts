@@ -238,6 +238,18 @@ export function createApp(options: AppOptions): App {
   });
   const webSearchDailyPerUser = options.webSearchDailyPerUser ?? DEFAULT_WEB_SEARCH_DAILY_PER_USER;
   const webSearchOn = webSearchDailyPerUser > 0;
+  const filterSummaryText = (text: string): string => {
+    let botUsername = options.botInfo?.username;
+    if (botUsername === undefined) {
+      try {
+        botUsername = bot.botInfo.username;
+      } catch {
+        botUsername = undefined;
+      }
+    }
+    const links = unaskedPolicy(withBotUsername(linkTargets, botUsername));
+    return truncate(filterPlainLinks(text, links), TELEGRAM_MAX_TEXT);
+  };
   const assistant = new Assistant({
     ...(options.briefTimeoutMs === undefined ? {} : { briefTimeoutMs: options.briefTimeoutMs }),
     access,
@@ -281,18 +293,8 @@ export function createApp(options: AppOptions): App {
       }
     },
     sendPrivate: async (userId, text) => {
-      let botUsername = options.botInfo?.username;
-      if (botUsername === undefined) {
-        try {
-          botUsername = bot.botInfo.username;
-        } catch {
-          botUsername = undefined;
-        }
-      }
-      const links = unaskedPolicy(withBotUsername(linkTargets, botUsername));
-      const part = truncate(filterPlainLinks(text, links), TELEGRAM_MAX_TEXT);
       try {
-        await bot.api.sendMessage(userId, part, { link_preview_options: { is_disabled: true } });
+        await bot.api.sendMessage(userId, text, { link_preview_options: { is_disabled: true } });
         return 'sent';
       } catch (error) {
         logError(logger, error, 'summary_send_failed');
@@ -302,6 +304,7 @@ export function createApp(options: AppOptions): App {
         return forbidden ? 'blocked' : 'failed';
       }
     },
+    filterSummary: filterSummaryText,
   });
 
   // Answers and Linear changes run outside the update loop, so one slow
