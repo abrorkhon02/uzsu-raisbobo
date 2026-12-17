@@ -164,7 +164,10 @@ describe('two Linear workspaces', () => {
     const card = h.tg.cardsIn(TG.amina.id)[0]!;
     await h.press(TG.amina, card, '✅ Do it');
 
-    expect(hr.mutations).toEqual([{ method: 'updateIssue', args: ['hr-issue-1', { assigneeId: 'bek' }] }]);
+    expect(hr.mutations).toEqual([
+      { method: 'updateIssue', args: ['hr-issue-1', { assigneeId: 'bek' }] },
+      { method: 'addComment', args: ['hr-issue-1', 'RaisBobo, for Amina: assigned to Bek.'] },
+    ]);
     expect(it.mutations).toEqual([]);
     // The lookup runs in the issue's own workspace only.
     expect(it.reads).not.toContain('findUserByEmail');

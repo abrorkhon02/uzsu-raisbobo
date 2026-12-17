@@ -28,21 +28,22 @@ If PM2 is not installed for this user, install it for the user only (`npm instal
 
 ### Database and role
 
-Generate the password on the server (hex, so it needs no URL encoding) and keep it only in the `.env` file.
+Generate the password on the server (hex, so it needs no URL encoding) and keep it only in the `.env` file. Set it with `\password`, which hashes it in the client, so the clear text never reaches the server log or a statement in `~postgres/.psql_history`.
 
 ```sh
-openssl rand -hex 32          # copy the output into the statements below
-sudo -u postgres psql
+openssl rand -hex 32          # copy the output into the `\password` prompt below
+sudo -u postgres env PSQL_HISTORY=/dev/null psql
 ```
 
 ```sql
-CREATE ROLE raisbobo LOGIN PASSWORD '<generated password>';
+CREATE ROLE raisbobo LOGIN;
+\password raisbobo
 CREATE DATABASE raisbobo OWNER raisbobo;
 REVOKE ALL ON DATABASE raisbobo FROM PUBLIC;
 \q
 ```
 
-The role owns its database and nothing else. The database holds no message content: pending actions (deleted 24 hours after they resolve), the action log and token usage.
+The role owns its database and nothing else. The database holds chat message text (`chat_messages`, 180 days), saved facts and reminder text, and the text of a proposed comment or issue in `pending_actions` until the action resolves (rows older than 48 hours are deleted by the sweep, and a missed sweep can keep them longer), plus the action log and token usage.
 
 ### Anthropic workspace
 
@@ -384,7 +385,7 @@ Events worth knowing:
 | `model_call_failed` | The Messages API failed; the line carries the error class and status. 429 and 5xx get a friendly retry line. |
 | `membership_check_failed` | `getChatMember` failed; the person was treated as not allowed (fail closed). |
 | `card_post_failed`, `card_edit_failed` | A confirmation card could not be posted (the action was dropped) or edited. |
-| `pending_finish_failed`, `payload_clear_failed` | After a Linear change the outcome or the payload clearing could not be stored. The card still shows the outcome; a row left running is marked `interrupted` by the sweep after 5 minutes and deleted 48 hours after it was created. |
+| `pending_finish_failed`, `payload_clear_failed` | After a Linear change the outcome or the payload clearing could not be stored. The card still shows the outcome; a row left running is marked `interrupted` by the sweep after 5 minutes, and rows older than 48 hours are deleted by the sweep (a missed sweep keeps them longer). |
 | `access_lost` | The asker lost access while a question was being answered; the answer stopped with no further model call, typing or reply. |
 | `action_dropped_access_lost` | The asker pressed Do it but lost access before the change ran; no Linear call, the action is `cancelled` and the card is left as it was. |
 | `actions_interrupted` | At startup, actions left running by a stopped process were marked `interrupted`; carries the count. |
@@ -434,7 +435,7 @@ It reads `.env` as the bot does, prints one `PASS` or `FAIL` line per check, plu
 | `environment` | every required variable is set and well-formed; a failure names the variables, never values |
 | `config files` | the files load through the same loader the bot starts with: `config/people.json` is present and valid, `config/knowledge.md` and `config/knowledge.members.md`, when present, are within their size limit, `config/access.json`, when present, is valid, and `config/mailboxes.json`, when present, is valid for the register in force; the detail line says `mailboxes off` or `mailboxes N configured`, and `access register on` or `access register off (fallback)` |
 | `telegram getMe` | Telegram accepts the token |
-| `group membership` | the bot is in `GROUP_CHAT_ID` (as a member, an administrator or the owner; it should be an administrator, see section 5) |
+| `group membership` | the bot is an administrator (or the owner) in `GROUP_CHAT_ID`; a plain member fails, because Telegram answers `getChatMember` about other people only to administrators (see section 5) |
 | `database reachable` | `SELECT 1` answers |
 | `database migrations` | every directory of `prisma/migrations` is finished in `_prisma_migrations` |
 | `linear viewer` | Linear accepts the API key |
@@ -449,7 +450,7 @@ A `FAIL` on the migrations line means `npx prisma migrate deploy` has not run fo
 
 ## 4. Backups
 
-The database holds no conversation content and no mail content. It does hold state that cannot be rebuilt from Telegram or Linear: the usage rows feed the monthly budget, the action log is an audit trail, the reminder tables hold the reminder, mute and snooze state, and with the member chat door on, `members` (who got a welcome, who pressed Done, pending reminders) and `scheduled_deletions` (messages the sweep still has to delete). Rows of members who left are purged after 90 days. Restoring an old dump brings back old Done states and deletions, so restore the newest one. A daily `pg_dump --dbname=raisbobo` into a mode-600 file, with the same rotation as the sibling bots, is enough. Losing the usage rows of the current month only resets the budget guard; the Anthropic workspace limit still holds. Losing `mail_cursors` only makes the next mail run read the last 24 hours again, and a slot already sent stays claimed in `job_runs`. Losing `sent_reminders` or `issue_mutes` makes reminders that already went out, and tasks people stopped or finished, come back.
+The database holds no mail content. It holds the stored chat messages and saved facts (see the privacy note in the README) and state that cannot be rebuilt from Telegram or Linear: the usage rows feed the monthly budget, the action log is an audit trail, the reminder tables hold the reminder, mute and snooze state, and with the member chat door on, `members` (who got a welcome, who pressed Done, pending reminders) and `scheduled_deletions` (messages the sweep still has to delete). Rows of members who left are purged after 90 days. Restoring an old dump brings back old Done states and deletions, so restore the newest one. A daily `pg_dump --dbname=raisbobo` into a mode-600 file, with the same rotation as the sibling bots, is enough. Losing the usage rows of the current month only resets the budget guard; the Anthropic workspace limit still holds. Losing `mail_cursors` only makes the next mail run read the last 24 hours again, and a slot already sent stays claimed in `job_runs`. Losing `sent_reminders` or `issue_mutes` makes reminders that already went out, and tasks people stopped or finished, come back.
 
 ## 5. Telegram setup
 
@@ -612,7 +613,17 @@ SELECT at, kind, linear_identifier, outcome FROM action_log ORDER BY at DESC LIM
 
 **Raise the budget for the rest of the month.** Set `MONTHLY_BUDGET_USD` (exec pool) or `MEMBER_MONTHLY_BUDGET_USD` (member pool) in `.env`, whichever ran out, raise the Anthropic workspace limit to match, and `pm2 restart uzsu-raisbobo`.
 
-**Add or remove a person.** Edit `config/people.json` and restart. Removing someone from the Superheroes group also cuts them off within a minute, without an edit.
+**Add or remove a person.** Edit `config/people.json` (and, with `config/access.json`, the register) and restart. Membership answers are cached for 60 seconds, so a Telegram membership change takes effect within a minute without a restart, and a person added to a group may wait as long.
+
+- Without `config/access.json` (fallback): remove the person from the Superheroes group, which cuts access within a minute. Then, before the restart, clear every other reference to their id: `BRIEF_TELEGRAM_ID` in `.env` (the brief otherwise keeps going to them), their entry in the `readers` of every mailbox in `config/mailboxes.json` and in the `telegramIds` of every route in `config/application-routes.json` (the start is refused while either names someone missing from `people.json`). Remove them from `people.json` last and restart. To add a person: add the `people.json` entry, add them to the Superheroes group, restart.
+- With `config/access.json`: access is not tied to the Superheroes group alone. A listed exec stays an exec while they are in any group of `kind` `exec`, and anyone in any listed group who is not an exec is served at the member tier, so membership in another exec group or in a members group keeps access. To revoke:
+  1. Remove the person from every group the register lists, `exec` and `members` kinds alike (Superheroes, the other exec groups and every members group). This cuts access within 60 seconds.
+  2. Remove their Telegram id from the register's `exec` list, and from `brief`, every `mail` reader list and `owner` if present (the start is refused while any of those names a person who is not an exec). Remove their id from the `telegramIds` of every route in `config/application-routes.json` too (the start is refused while a route names a non-exec).
+  3. Remove them from `people.json` last: the start is refused while an id in `exec` has no entry there.
+  4. `pm2 restart uzsu-raisbobo`.
+  To add a person: add the `people.json` entry, add their id to the register's `exec` list, add them to an exec group, restart.
+
+In both modes, a list may never be left empty: an empty `exec` list, mailbox reader list or route recipient list refuses the start. If the person is the only exec, the only reader of a mailbox or the only recipient of a route, add the replacement first. To retire that mailbox or route instead, remove its entry from `config/mailboxes.json` or `config/application-routes.json` (and, with the register, the mailbox label from `mail`); if it is the last entry, delete the file, since both files are optional and an empty one is refused.
 
 **Rotate a key, the token or a mailbox password.** Replace the value in `.env`, `pm2 restart uzsu-raisbobo`, run `npm run smoke`.
 

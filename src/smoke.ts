@@ -203,11 +203,11 @@ export function listMigrationDirs(path: string): string[] {
     .sort();
 }
 
-/** The bot must be in the Superheroes group to check its members and answer there. */
+/** The bot must be an administrator of the Superheroes group: Telegram answers `getChatMember` about other people only to administrators, and the access check depends on it. */
 export function checkGroupMember(member: BotMember): CheckResult {
   const name = 'group membership';
-  if (['creator', 'administrator', 'member'].includes(member.status)) return { name, ok: true, detail: `the bot is "${member.status}" in the group` };
-  return { name, ok: false, detail: `the bot is "${member.status}" in the group` };
+  if (['creator', 'administrator'].includes(member.status)) return { name, ok: true, detail: `the bot is "${member.status}" in the group` };
+  return { name, ok: false, detail: `the bot is "${member.status}" in the group${member.status === 'member' ? ', and it must be an administrator' : ''}` };
 }
 
 /**

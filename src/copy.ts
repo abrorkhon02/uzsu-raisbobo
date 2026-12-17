@@ -6,8 +6,6 @@ import type { Pick } from './text';
 // several variants is an array; the caller picks one through the injected
 // `Pick`. Jokes land on situations and on RaisBobo himself, never on a person.
 
-export const BOT_NAME = 'RaisBobo';
-
 export const DO_IT_BUTTON = '✅ Do it';
 export const CANCEL_BUTTON = 'Cancel';
 export const SAVE_FOR_EXECS_BUTTON = 'Leadership only';

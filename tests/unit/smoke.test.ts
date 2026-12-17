@@ -28,7 +28,7 @@ function deps(over: Partial<SmokeDeps> & { services?: Partial<SmokeServices> } =
   const services: SmokeServices = {
     telegram: {
       getMe: () => Promise.resolve({ id: 4242, username: 'raisbobo_test_bot' }),
-      getChatMember: () => Promise.resolve({ status: 'member' }),
+      getChatMember: () => Promise.resolve({ status: 'administrator' }),
     },
     ping: () => Promise.resolve(),
     readApplied: () => Promise.resolve([{ name: '20261108120000_init', ...finished }]),
@@ -52,7 +52,7 @@ describe('runSmoke', () => {
       'PASS environment: all required variables are set and well-formed',
       'PASS config files: 3 people listed, knowledge file absent',
       'PASS telegram getMe: @raisbobo_test_bot',
-      'PASS group membership: the bot is "member" in the group',
+      'PASS group membership: the bot is "administrator" in the group',
       'PASS database reachable: answered',
       'PASS database migrations: 1 applied, none pending',
       'PASS linear viewer MAIN: the API key works',
@@ -209,7 +209,7 @@ describe('runSmoke', () => {
         services: {
           telegram: {
             getMe: () => Promise.reject(new Error(`request to https://api.telegram.org/bot${ENV.BOT_TOKEN}/getMe failed`)),
-            getChatMember: () => Promise.resolve({ status: 'member' }),
+            getChatMember: () => Promise.resolve({ status: 'administrator' }),
           },
           ping: () => Promise.reject(new Error(`cannot reach ${ENV.DATABASE_URL}`)),
           linearViewers: [{ label: 'MAIN', viewer: () => Promise.reject(new Error(`bad key ${ENV.LINEAR_API_KEY}`)) }],
@@ -246,8 +246,13 @@ describe('helpers', () => {
     expect(output).not.toContain('lin_api_ops_secret');
   });
 
-  it('checkGroupMember accepts members, administrators and the owner', () => {
-    expect(['member', 'administrator', 'creator', 'kicked'].map((status) => checkGroupMember({ status }).ok)).toEqual([true, true, true, false]);
+  it('names the missing administrator right when the bot is a plain member', () => {
+    expect(checkGroupMember({ status: 'member' })).toMatchObject({ ok: false });
+    expect(checkGroupMember({ status: 'member' }).detail).toContain('must be an administrator');
+  });
+
+  it('checkGroupMember accepts administrators and the owner, and fails a plain member', () => {
+    expect(['member', 'administrator', 'creator', 'kicked'].map((status) => checkGroupMember({ status }).ok)).toEqual([false, true, true, false]);
   });
 });
 

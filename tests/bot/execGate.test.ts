@@ -128,7 +128,8 @@ describe('a card whose chat is not an exec chat (invariant 1)', () => {
     const result = await h.app.actions.press({ fromId: TG.amina.id, chatId: GROUP_ID, messageId, choice: 'do', id });
     await result.after?.();
 
-    expect(h.linear.mutations).toHaveLength(1);
+    expect(h.linear.mutations.map((m) => m.method)).toEqual(['updateIssue', 'addComment']);
+    expect(h.linear.mutations[1]!.args[1]).toMatch(/^RaisBobo, for Amina: /);
     expect(await h.rawStore.getPending(id)).toMatchObject({ state: 'done' });
   });
 

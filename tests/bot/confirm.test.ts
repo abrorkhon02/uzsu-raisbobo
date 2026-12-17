@@ -30,6 +30,9 @@ async function proposeDueDate() {
   return cards[0]!;
 }
 
+const DUE_UPDATE = { method: 'updateIssue', args: ['issue-OPS-12', { dueDate: '2026-11-30' }] };
+const DUE_ATTRIBUTION = { method: 'addComment', args: ['issue-OPS-12', 'RaisBobo, for Amina: due date 2026-11-30.'] };
+
 describe('a write tool', () => {
   it('posts a card with code-built text and two buttons, and does not touch Linear', async () => {
     const card = await proposeDueDate();
@@ -48,7 +51,7 @@ describe('a write tool', () => {
 
     await h.press(TG.amina, card, '✅ Do it');
 
-    expect(h.linear.mutations).toEqual([{ method: 'updateIssue', args: ['issue-OPS-12', { dueDate: '2026-11-30' }] }]);
+    expect(h.linear.mutations).toEqual([DUE_UPDATE, DUE_ATTRIBUTION]);
     const shown = h.tg.message(TG.amina.id, card.messageId);
     expect(shown.text).toBe(`${DUE_CARD}\n\n✅ Done`);
     expect(shown.buttons).toEqual([]);
@@ -63,7 +66,7 @@ describe('a write tool', () => {
     await h.press(TG.amina, card, '✅ Do it');
     await h.press(TG.amina, card, 'Cancel');
 
-    expect(h.linear.mutations).toHaveLength(1);
+    expect(h.linear.mutations).toEqual([DUE_UPDATE, DUE_ATTRIBUTION]);
     expect(h.tg.callsOf('editMessageText')).toHaveLength(edits);
     expect(h.tg.toasts.slice(-2)).toEqual([toast.handled, toast.handled]);
   });
@@ -77,7 +80,7 @@ describe('a write tool', () => {
       h.send(callback(TG.amina, card.chatId, data, card.messageId)),
     ]);
 
-    expect(h.linear.mutations).toHaveLength(1);
+    expect(h.linear.mutations).toEqual([DUE_UPDATE, DUE_ATTRIBUTION]);
   });
 
   it("refuses another person's press with a toast and changes nothing", async () => {
@@ -97,7 +100,7 @@ describe('a write tool', () => {
     expect((await h.actionLog()).map((e) => [e.telegramUserId, e.outcome])).toEqual([[TG.bek.id, 'refused']]);
 
     await h.press(TG.amina, card, '✅ Do it');
-    expect(h.linear.mutations).toHaveLength(1);
+    expect(h.linear.mutations).toEqual([DUE_UPDATE, DUE_ATTRIBUTION]);
   });
 
   it('cannot run once the card has expired, and the card says so', async () => {
@@ -156,7 +159,7 @@ describe('a write tool', () => {
     await h.press(TG.amina, card, '✅ Do it');
     await h.press(TG.amina, card, '✅ Do it');
 
-    expect(h.linear.mutations).toHaveLength(1);
+    expect(h.linear.mutations).toEqual([DUE_UPDATE]);
     expect(h.tg.message(TG.amina.id, card.messageId).text).toBe(
       `${DUE_CARD}\n\n⚠️ Linear did not confirm. Check the issue before retrying.`,
     );
@@ -190,28 +193,41 @@ describe('each write tool', () => {
   it('set_due_date with null clears the date', async () => {
     const card = await confirm('set_due_date', { identifier: 'OPS-12', due_date: null });
     expect(card).toBe('Remove due date\n\nBook the hall for the winter meetup OPS-12');
-    expect(h.linear.mutations).toEqual([{ method: 'updateIssue', args: ['issue-OPS-12', { dueDate: null }] }]);
+    expect(h.linear.mutations).toEqual([
+      { method: 'updateIssue', args: ['issue-OPS-12', { dueDate: null }] },
+      { method: 'addComment', args: ['issue-OPS-12', 'RaisBobo, for Amina: due date removed.'] },
+    ]);
   });
 
   it("set_state maps the choice to the team's workflow state", async () => {
     const card = await confirm('set_state', { identifier: 'IT-7', state: 'done' });
     expect(card).toBe('Move to Shipped\n\nRenew the domain IT-7');
-    expect(h.linear.mutations).toEqual([{ method: 'updateIssue', args: ['issue-IT-7', { stateId: 'it-done' }] }]);
+    expect(h.linear.mutations).toEqual([
+      { method: 'updateIssue', args: ['issue-IT-7', { stateId: 'it-done' }] },
+      { method: 'addComment', args: ['issue-IT-7', 'RaisBobo, for Amina: moved to Shipped.'] },
+    ]);
   });
 
   it('set_state finds In Review and In Progress by name', async () => {
     await confirm('set_state', { identifier: 'OPS-12', state: 'in_review' });
     await confirm('set_state', { identifier: 'OPS-12', state: 'in_progress' });
-    expect(h.linear.mutations.map((m) => m.args[1])).toEqual([{ stateId: 'ops-review' }, { stateId: 'ops-progress' }]);
+    expect(h.linear.mutations).toEqual([
+      { method: 'updateIssue', args: ['issue-OPS-12', { stateId: 'ops-review' }] },
+      { method: 'addComment', args: ['issue-OPS-12', 'RaisBobo, for Amina: moved to In Review.'] },
+      { method: 'updateIssue', args: ['issue-OPS-12', { stateId: 'ops-progress' }] },
+      { method: 'addComment', args: ['issue-OPS-12', 'RaisBobo, for Amina: moved to In Progress.'] },
+    ]);
   });
 
   it('assign resolves the person to their Linear user, and "nobody" removes the assignee', async () => {
     const card = await confirm('assign', { identifier: 'OPS-12', person: 'bek' });
     expect(card).toBe('Assign to Bek\n\nBook the hall for the winter meetup OPS-12');
     await confirm('assign', { identifier: 'OPS-12', person: 'nobody' });
-    expect(h.linear.mutations.map((m) => m.args)).toEqual([
-      ['issue-OPS-12', { assigneeId: 'lu-bek' }],
-      ['issue-OPS-12', { assigneeId: null }],
+    expect(h.linear.mutations).toEqual([
+      { method: 'updateIssue', args: ['issue-OPS-12', { assigneeId: 'lu-bek' }] },
+      { method: 'addComment', args: ['issue-OPS-12', 'RaisBobo, for Amina: assigned to Bek.'] },
+      { method: 'updateIssue', args: ['issue-OPS-12', { assigneeId: null }] },
+      { method: 'addComment', args: ['issue-OPS-12', 'RaisBobo, for Amina: assignee removed.'] },
     ]);
   });
 
@@ -236,7 +252,7 @@ describe('each write tool', () => {
     expect(h.linear.mutations).toEqual([
       {
         method: 'createIssue',
-        args: [{ teamId: 'team-ops', title: 'Plan the spring trip', description: 'Budget first.', assigneeId: 'lu-bek', dueDate: '2026-12-15' }],
+        args: [{ teamId: 'team-ops', title: 'Plan the spring trip', description: 'Budget first.\n\nRequested by Amina through RaisBobo.', assigneeId: 'lu-bek', dueDate: '2026-12-15' }],
       },
     ]);
     const shown = h.tg.cardsIn(TG.amina.id).at(-1)!;
@@ -248,13 +264,13 @@ describe('each write tool', () => {
   it('create_issue with a priority shows it on the card and posts the Linear number on the press', async () => {
     const card = await confirm('create_issue', { team: 'ops', title: 'Plan the spring trip', priority: 'high' });
     expect(card).toBe('Create issue in Operations\n\nPlan the spring trip\nPriority: High');
-    expect(h.linear.mutations).toEqual([{ method: 'createIssue', args: [{ teamId: 'team-ops', title: 'Plan the spring trip', priority: 2 }] }]);
+    expect(h.linear.mutations).toEqual([{ method: 'createIssue', args: [{ teamId: 'team-ops', title: 'Plan the spring trip', description: 'Requested by Amina through RaisBobo.', priority: 2 }] }]);
   });
 
   it('create_issue with priority "none" shows no priority row and sends no priority', async () => {
     const card = await confirm('create_issue', { team: 'ops', title: 'Plan the spring trip', priority: 'none' });
     expect(card).toBe('Create issue in Operations\n\nPlan the spring trip');
-    expect(h.linear.mutations).toEqual([{ method: 'createIssue', args: [{ teamId: 'team-ops', title: 'Plan the spring trip' }] }]);
+    expect(h.linear.mutations).toEqual([{ method: 'createIssue', args: [{ teamId: 'team-ops', title: 'Plan the spring trip', description: 'Requested by Amina through RaisBobo.' }] }]);
   });
 });
 
@@ -301,6 +317,9 @@ describe('prompt injection', () => {
 
     await h.press(TG.amina, h.tg.cardsIn(TG.amina.id)[0]!, '✅ Do it');
 
-    expect(h.linear.mutations).toEqual([{ method: 'updateIssue', args: ['issue-OPS-13', { dueDate: '2026-01-01' }] }]);
+    expect(h.linear.mutations).toEqual([
+      { method: 'updateIssue', args: ['issue-OPS-13', { dueDate: '2026-01-01' }] },
+      { method: 'addComment', args: ['issue-OPS-13', 'RaisBobo, for Amina: due date 2026-01-01.'] },
+    ]);
   });
 });

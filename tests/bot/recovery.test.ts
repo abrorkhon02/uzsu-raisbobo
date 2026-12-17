@@ -25,6 +25,11 @@ async function proposeDueDate() {
   return { card, id, body };
 }
 
+const DUE_MUTATIONS = [
+  { method: 'updateIssue', args: ['issue-OPS-12', { dueDate: '2026-11-30' }] },
+  { method: 'addComment', args: ['issue-OPS-12', 'RaisBobo, for Amina: due date 2026-11-30.'] },
+];
+
 describe('an action left running by a stopped process', () => {
   it('is interrupted at startup: card footer, no buttons, payload cleared, audit row', async () => {
     const { card, id, body } = await proposeDueDate();
@@ -100,14 +105,14 @@ describe('an action this process is still running', () => {
     const delivering = h.deliver(callback(TG.amina, card.chatId, card.buttons[0]!.data!, card.messageId));
     await reached;
     await h.app.idle();
-    expect(h.linear.mutations).toHaveLength(1);
+    expect(h.linear.mutations).toEqual(DUE_MUTATIONS);
 
     await h.advance(5 * MINUTE);
     releaseAnswer();
     await delivering;
     await h.app.idle();
 
-    expect(h.linear.mutations).toHaveLength(1);
+    expect(h.linear.mutations).toEqual(DUE_MUTATIONS);
     expect(await h.store.getPending(id)).toMatchObject({ state: 'done', payload: {} });
     expect(h.tg.message(TG.amina.id, card.messageId).text).toBe(`${body}✅ Done`);
     expect((await h.actionLog()).map((e) => e.outcome)).toEqual(['done']);
@@ -179,6 +184,7 @@ describe('an action this process is still running', () => {
     releaseLinear();
     await h.app.idle();
 
+    expect(h.linear.mutations).toEqual(DUE_MUTATIONS);
     expect(await h.store.getPending(id)).toMatchObject({ state: 'done', payload: {} });
     expect(h.tg.message(TG.amina.id, card.messageId).text).toBe(`${body}✅ Done`);
     expect((await h.actionLog()).map((e) => e.outcome)).toEqual(['done']);
