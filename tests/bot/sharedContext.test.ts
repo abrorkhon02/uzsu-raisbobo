@@ -174,6 +174,18 @@ describe('the context of an answer in a group', () => {
     expect(h.tg.textsTo(GROUP_ID).filter((reply) => reply.includes('30 questions this hour'))).toEqual([]);
   });
 
+  it('runs no brief and no answer for a question over the hourly limit', async () => {
+    const h = await createHarness();
+    await seedBek(h, 110, small);
+    h.model.repeat(text('ok'));
+
+    for (let i = 0; i < 31; i += 1) await ask(h, TG.amina, `question number ${i}`);
+
+    expect(h.model.requests.filter((request) => systemOf(request) === BRIEF_SYSTEM)).toHaveLength(30);
+    expect(answering(h)).toHaveLength(30);
+    expect(h.tg.textsTo(GROUP_ID).filter((reply) => reply.includes('30 questions this hour'))).toHaveLength(1);
+  });
+
   it('answers without the brief when the spend guard skips it', async () => {
     const h = await createHarness();
     const seeded = await seedBek(h, 110, small);

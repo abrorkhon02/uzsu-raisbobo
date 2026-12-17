@@ -157,7 +157,7 @@ is an ordinary question, a member's too.
 ## Conversation
 
 - Context is the shared chat context of the discussion memory (next section):
-  every participant's messages in the same chat and topic over the last 14
+  every participant's messages in the same chat and topic over the last 30
   days, read from the stored messages, so a restart keeps it. Logs never carry
   message text.
 - Per-user rate limit: 30 model requests per rolling hour, for both tiers
@@ -308,7 +308,7 @@ charged to the asker's tier pool and spend log. Each turn logs `context_built`
 with counts only. Telegram's own search is not used: bots cannot search chat
 history, and the stored messages already hold everything the bot received.
 
-**Recall.** `search_chat_memory` (both tiers) searches stored messages up to 90
+**Recall.** `search_chat_memory` (both tiers) searches stored messages up to 180
 days back with prefix matching over the simple text-search configuration (no
 stemmer, since the chats mix Uzbek, Russian and English), newest first, at most
 20 results of at most 500 characters. A person reads only the chats they may

@@ -65,6 +65,11 @@ export class RateLimiter {
     this.byUser.set(userId, recent);
     return true;
   }
+
+  /** Whether the user has a free slot this hour, without counting one. */
+  hasRoom(userId: number, now: number): boolean {
+    return (this.byUser.get(userId) ?? []).filter((at) => now - at < HOUR_MS).length < this.limit;
+  }
 }
 
 export interface AssistantOptions {
@@ -412,8 +417,8 @@ export class Assistant {
     const key = windowKey(turn.context);
     const { recent, older } = await memory.context(key);
     const olderText = transcript(older);
-    // The brief is not a question: it takes no slot of the hourly limit and is guarded by the spend ledger alone.
-    const briefed = older.length > 0;
+    // The brief is not a question and takes no slot of the hourly limit, but a person already at the limit gets no brief: the turn ends without a model call.
+    const briefed = older.length > 0 && this.limiter.hasRoom(turn.userId, this.options.clock().getTime());
     const [brief, recalled] = await Promise.all([
       briefed ? this.brief.brief(olderText, turn.text, { pool: turn.pool, userId: turn.userId }) : Promise.resolve(null),
       this.autoRecall(key, turn.text, recent),
