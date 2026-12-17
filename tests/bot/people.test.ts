@@ -140,7 +140,7 @@ describe('update_person card', () => {
     const result = await ask(h, 'update_person', { name: 'Malika Yusupova', team: 'InfoCom', role: 'Head of InfoCom', email: 'Malika@Example.com' });
     expect(JSON.parse(result.content as string)).toEqual({ status: 'awaiting_confirmation' });
     const card = h.tg.cardsIn(TG.amina.id).at(-1)!;
-    expect(card.text).toBe('Add to the people register\n\nMalika Yusupova\nName: Malika Yusupova\nEmail: malika@example.com\nTeam: InfoCom\nRole: Head of InfoCom');
+    expect(card.text).toBe('Add to the people register\n\nMalika Yusupova\nName: Malika Yusupova\nEmail: malika[@]example[.]com\nTeam: InfoCom\nRole: Head of InfoCom');
     expect(await register_(h)).toEqual([]);
 
     await h.press(TG.amina, card, '✅ Do it');

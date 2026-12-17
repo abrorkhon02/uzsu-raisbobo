@@ -498,6 +498,8 @@ model PollAnswer {
   telegramUserId BigInt   @map("telegram_user_id")
   // Never empty: a retracted vote deletes the row (CHECK in the migration).
   optionIds      Int[]    @map("option_ids")
+  // Telegram's persistent option ids of the same choice; they keep the vote on its option when options are added or removed. Empty on a vote stored before they were kept.
+  optionPersistentIds String[] @default([]) @map("option_persistent_ids")
   // The Telegram display name at vote time, shown to execs in poll results.
   voterName      String?  @map("voter_name") @db.VarChar(256)
   answeredAt     DateTime @map("answered_at") @db.Timestamptz(3)

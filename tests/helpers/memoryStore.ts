@@ -814,7 +814,7 @@ export class MemoryStore extends MemoryReminderStore implements Store {
   savePoll(poll: NewPoll): Promise<Poll> {
     const existing = [...this.polls.values()].find((p) => p.telegramPollId === poll.telegramPollId);
     if (existing) return Promise.resolve(structuredClone(existing));
-    const saved: Poll = { id: randomUUID(), ...structuredClone(poll), closedAt: null, totals: null };
+    const saved: Poll = { id: randomUUID(), ...structuredClone(poll), closedAt: null, totals: structuredClone(poll.totals ?? null) };
     this.polls.set(saved.id, saved);
     return Promise.resolve(structuredClone(saved));
   }
@@ -840,7 +840,7 @@ export class MemoryStore extends MemoryReminderStore implements Store {
   recordPollAnswer(answer: PollAnswer): Promise<void> {
     const key = `${answer.pollId}:${answer.telegramUserId}`;
     if (answer.optionIds.length === 0) this.pollVotes.delete(key);
-    else this.pollVotes.set(key, { ...answer, optionIds: [...answer.optionIds] });
+    else this.pollVotes.set(key, { ...answer, optionIds: [...answer.optionIds], optionPersistentIds: [...answer.optionPersistentIds] });
     return Promise.resolve();
   }
 
@@ -857,7 +857,7 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     const found = [...this.pollVotes.values()]
       .filter((a) => a.pollId === pollId)
       .sort((a, b) => a.answeredAt.getTime() - b.answeredAt.getTime() || a.telegramUserId - b.telegramUserId)
-      .map((a) => ({ ...a, optionIds: [...a.optionIds] }));
+      .map((a) => ({ ...a, optionIds: [...a.optionIds], optionPersistentIds: [...a.optionPersistentIds] }));
     return Promise.resolve(found);
   }
 

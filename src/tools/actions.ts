@@ -144,6 +144,7 @@ export const payloadSchema = z.discriminatedUnion('kind', [
     options: z.array(z.string().min(1).max(MAX_POLL_OPTION_CHARS)).min(MIN_POLL_OPTIONS).max(MAX_POLL_OPTIONS),
     anonymous: z.boolean(),
     multiple: z.boolean(),
+    allowAddingOptions: z.boolean().optional(),
   }),
   z.object({
     kind: z.literal('close_poll'),
@@ -373,7 +374,7 @@ function cardParts(payload: ActionPayload, today?: string): CardParts {
       return {
         header: payload.anonymous ? 'Post an anonymous poll' : 'Post a poll',
         issue: escapeHtml(singleLine(payload.question)),
-        detail: escapeHtml([...payload.options.map((option, index) => `${index + 1}. ${singleLine(option)}`), ...(payload.multiple ? ['Several answers allowed'] : [])].join('\n')),
+        detail: escapeHtml([...payload.options.map((option, index) => `${index + 1}. ${singleLine(option)}`), ...(payload.multiple ? ['Several answers allowed'] : []), ...(payload.allowAddingOptions ? ['Members can add options'] : [])].join('\n')),
         block: null,
       };
     case 'close_poll':

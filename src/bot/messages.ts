@@ -10,6 +10,7 @@ import { assistantHelp, line, whatsNewMessage } from '../copy';
 import { latestNotes } from '../patchNotes';
 import { FILE_QUESTION, type AttachedFile } from '../model/files';
 import { deliverAnswer, sendHtmlPart } from '../format/deliver';
+import { withBotUsername, type TelegramTargets } from '../format/links';
 import { splitHtml } from '../format/split';
 import { logError, type Logger } from '../logger';
 import type { ChatMemory } from '../memory/chatMemory';
@@ -57,6 +58,8 @@ export interface MessageHandlerOptions {
   spend: SpendLedger;
   /** Turns a voice message into text; absent without an ElevenLabs key. */
   transcribe?: Transcriber;
+  /** Our own Telegram chats from configuration; the bot's username is added per turn. */
+  linkTargets: TelegramTargets;
 }
 
 type StoreSlice<T, K extends keyof T> = { [P in K]: T[P] };
@@ -328,6 +331,7 @@ function replySender(turn: Turn, allowed: () => Promise<boolean>, tier: 'exec' |
           if (!turn.isPrivate) options.answers?.add(placement.chatId, messageId);
           recordAnswer(turn, messageId, shown);
         },
+        links: { telegram: withBotUsername(options.linkTargets, ctx.me.username), asker: turn.text },
       },
       reply.text,
       reply.sources,

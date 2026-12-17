@@ -941,9 +941,9 @@ export class PrismaStore extends PrismaReminderStore implements Store {
   async savePoll(poll: NewPoll): Promise<Poll> {
     const id = randomUUID();
     await this.prisma.$executeRaw`
-      INSERT INTO "polls" ("id", "telegram_poll_id", "chat_id", "thread_id", "message_id", "question", "options", "anonymous", "multiple", "created_by", "created_at")
+      INSERT INTO "polls" ("id", "telegram_poll_id", "chat_id", "thread_id", "message_id", "question", "options", "anonymous", "multiple", "created_by", "created_at", "totals")
       VALUES (${id}::uuid, ${poll.telegramPollId}, ${BigInt(poll.chatId)}, ${poll.threadId}, ${poll.messageId}, ${poll.question}, ${JSON.stringify(poll.options)}::jsonb,
-        ${poll.anonymous}, ${poll.multiple}, ${BigInt(poll.createdBy)}, ${poll.createdAt})
+        ${poll.anonymous}, ${poll.multiple}, ${BigInt(poll.createdBy)}, ${poll.createdAt}, ${poll.totals ? JSON.stringify(poll.totals) : null}::jsonb)
       ON CONFLICT ("telegram_poll_id") DO NOTHING`;
     const stored = await this.findPollByTelegramId(poll.telegramPollId);
     if (!stored) throw new Error('poll not stored');
@@ -973,10 +973,10 @@ export class PrismaStore extends PrismaReminderStore implements Store {
       return;
     }
     await this.prisma.$executeRaw`
-      INSERT INTO "poll_answers" ("poll_id", "telegram_user_id", "option_ids", "voter_name", "answered_at")
-      VALUES (${answer.pollId}::uuid, ${BigInt(answer.telegramUserId)}, ${answer.optionIds}::int[], ${answer.voterName}, ${answer.answeredAt})
+      INSERT INTO "poll_answers" ("poll_id", "telegram_user_id", "option_ids", "option_persistent_ids", "voter_name", "answered_at")
+      VALUES (${answer.pollId}::uuid, ${BigInt(answer.telegramUserId)}, ${answer.optionIds}::int[], ${answer.optionPersistentIds}::text[], ${answer.voterName}, ${answer.answeredAt})
       ON CONFLICT ("poll_id", "telegram_user_id") DO UPDATE SET
-        "option_ids" = EXCLUDED."option_ids", "voter_name" = EXCLUDED."voter_name", "answered_at" = EXCLUDED."answered_at"`;
+        "option_ids" = EXCLUDED."option_ids", "option_persistent_ids" = EXCLUDED."option_persistent_ids", "voter_name" = EXCLUDED."voter_name", "answered_at" = EXCLUDED."answered_at"`;
   }
 
   async updatePollTotals(pollId: string, totals: PollTotals, closedAt: Date | null): Promise<void> {
@@ -987,9 +987,9 @@ export class PrismaStore extends PrismaReminderStore implements Store {
 
   async pollAnswers(pollId: string): Promise<PollAnswer[]> {
     const rows = await this.prisma.$queryRaw<PollAnswerRow[]>`
-      SELECT "poll_id"::text AS "poll_id", "telegram_user_id", "option_ids", "voter_name", "answered_at" FROM "poll_answers"
+      SELECT "poll_id"::text AS "poll_id", "telegram_user_id", "option_ids", "option_persistent_ids", "voter_name", "answered_at" FROM "poll_answers"
       WHERE "poll_id" = ${pollId}::uuid ORDER BY "answered_at", "telegram_user_id"`;
-    return rows.map((row) => ({ pollId: row.poll_id, telegramUserId: Number(row.telegram_user_id), optionIds: row.option_ids, voterName: row.voter_name, answeredAt: row.answered_at }));
+    return rows.map((row) => ({ pollId: row.poll_id, telegramUserId: Number(row.telegram_user_id), optionIds: row.option_ids, optionPersistentIds: row.option_persistent_ids, voterName: row.voter_name, answeredAt: row.answered_at }));
   }
 
   async registerNamesByTelegramId(telegramIds: readonly number[]): Promise<Map<number, string>> {
@@ -1139,6 +1139,7 @@ interface PollAnswerRow {
   poll_id: string;
   telegram_user_id: bigint;
   option_ids: number[];
+  option_persistent_ids: string[];
   voter_name: string | null;
   answered_at: Date;
 }

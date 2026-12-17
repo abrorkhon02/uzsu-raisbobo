@@ -6,6 +6,7 @@ import { maxRequestCostMicroUsd, type SpendLedger } from '../model/spend';
 import type { Store } from '../store/types';
 import type { Mailbox } from './config';
 import type { MailAccess } from './access';
+import type { TelegramTargets } from '../format/links';
 import { budgetSummary, summariseMail, summaryItems, summaryMessage, summaryRequest, type SummaryResult } from './summarise';
 import { decideMailRun, planMailReads } from './cursor';
 import { MAX_WATCH_MESSAGES, type MailBodies, type MailBody, type MailClient, type MailText } from './types';
@@ -39,6 +40,8 @@ export interface MailWatchOptions {
   /** The one mail access rule; a reader gets a summary only while it lets them read this mailbox. */
   access: Pick<MailAccess, 'mailboxesFor' | 'readerStatus'>;
   send: (chatId: number, threadId: number | undefined, text: string) => Promise<void>;
+  /** Our own Telegram chats for the link rule of the summaries. */
+  linkTargets: TelegramTargets;
   /** The Berlin hours the watch runs at; defaults to 7 and 18. */
   hours?: readonly number[];
 }
@@ -167,7 +170,7 @@ async function watchMailbox(options: MailWatchOptions, mailbox: Mailbox, now: Da
     delivery = await deliver(
       options,
       mailbox,
-      summaryMessage(mailbox.label, plan.covered.length, plan.unreadable + plan.skipped, summary),
+      summaryMessage(mailbox.label, plan.covered.length, plan.unreadable + plan.skipped, summary, options.linkTargets),
     );
   }
   // The one cursor write of the run.

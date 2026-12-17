@@ -1,5 +1,6 @@
 import type Anthropic from '@anthropic-ai/sdk';
 import { toTelegramHtml } from '../format/html';
+import { filterLinks, type TelegramTargets } from '../format/links';
 import type { ModelClient } from '../model/client';
 import { escapeHtml, textBlock, truncate } from '../text';
 import { MAX_SUMMARY_CHARS, MAX_SUMMARY_MESSAGE_CHARS, type MailText } from './types';
@@ -77,11 +78,12 @@ export function budgetSummary(): string {
 /**
  * The message one mailbox's readers receive, as Telegram HTML: a bold title
  * with the count, then the model's lines converted by the one Markdown
- * converter. `unread` counts messages whose body could not be read.
+ * converter, under the link rule with no asker. `unread` counts messages
+ * whose body could not be read.
  */
-export function summaryMessage(label: string, count: number, unread: number, summary: string | null): string {
+export function summaryMessage(label: string, count: number, unread: number, summary: string | null, telegram: TelegramTargets): string {
   const head = `<b>${escapeHtml(label)} inbox</b> · ${count} new${unread > 0 ? ` · ${unread} could not be read` : ''}`;
   if (summary === null) return head;
-  const body = toTelegramHtml(summary);
+  const body = filterLinks(toTelegramHtml(summary), { telegram, asker: '' });
   return body.length === 0 ? head : `${head}\n\n${body}`;
 }
