@@ -1,5 +1,5 @@
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
-import { CANCEL_BUTTON, CARD_NOT_POSTED, cardsPartlyPosted, DO_IT_BUTTON, SAVE_FOR_EXECS_BUTTON, SAVE_FOR_MEMBERS_BUTTON, toast } from '../../src/copy';
+import { CANCEL_BUTTON, CARD_NOT_POSTED, CARD_STATE_UNKNOWN, cardsPartlyPosted, DO_IT_BUTTON, SAVE_FOR_EXECS_BUTTON, SAVE_FOR_MEMBERS_BUTTON, saveStatus, toast } from '../../src/copy';
 import { LinearError } from '../../src/linear/types';
 import { parseCallbackData } from '../../src/services/actions';
 import { createHarness, GROUP_ID, MINUTE, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
@@ -336,5 +336,204 @@ describe('cards too long to share one', () => {
       'Cards are up.\n\n' +
         cardsPartlyPosted(['Create issue in Operations: Plan the spring trip'], ['Create issue in Operations: Print the gala poster']),
     );
+  });
+});
+
+const DONE_BOTH =
+  'Create issue in Operations\nPlan the spring trip OPS-101\n✅ Created\n\nCreate issue in Operations\nPrint the gala poster OPS-102\n✅ Created\n\n2 of 2 done';
+
+describe('invariant: the sweep never interrupts a row of a batch this process is running', () => {
+  it('lets the second action write after the first, though the sweep runs while its access check is held', async () => {
+    const { card, ids } = await proposeTwo();
+    let armed = false;
+    let release: () => void = () => undefined;
+    // The first access check after the first Linear write is held: the second action sits queued, claimed at the press time.
+    h.tg.onCall = (method) => {
+      if (method !== 'getChatMember' || armed || h.linear.mutations.length !== 1) return undefined;
+      armed = true;
+      return new Promise<void>((resolve) => {
+        release = resolve;
+      });
+    };
+
+    await h.deliver(callback(TG.amina, card.chatId, card.buttons[0]!.data!, card.messageId));
+    await expect.poll(() => armed).toBe(true);
+    await h.advance(6 * MINUTE);
+    expect(await h.store.getPending(ids[1]!)).toMatchObject({ state: 'running' });
+    h.tg.onCall = null;
+    release();
+    await h.app.idle();
+
+    expect(h.linear.mutations).toEqual([createTrip, createPoster]);
+    for (const id of ids) expect((await h.store.getPending(id))?.state).toBe('done');
+    expect(h.tg.message(TG.amina.id, card.messageId).text).toBe(DONE_BOTH);
+    expect((await h.actionLog()).map((e) => e.outcome)).toEqual(['done', 'done']);
+  });
+
+  it('leaves a row alone that was re-stamped between recovery reading it and ending it', async () => {
+    const { batchId, ids } = await proposeTwo();
+    expect(await h.store.claimBatch(batchId, h.now.value)).toBe(true);
+    const later = new Date(h.now.value.getTime() + 1000);
+    h.onStore('endBatchAction', async (call) => {
+      if (call === 1) await h.rawStore.stampClaim(ids[0]!, later);
+    });
+
+    await h.app.recover();
+
+    expect(await h.store.getPending(ids[0]!)).toMatchObject({ state: 'running', claimedAt: later });
+    expect(await h.store.getPending(ids[1]!)).toMatchObject({ state: 'interrupted' });
+    expect((await h.actionLog()).map((e) => e.outcome)).toEqual(['interrupted']);
+  });
+});
+
+describe('invariant: render data is cleared only once the card edit is accepted', () => {
+  it('leaves the card unfinalised after a transient final-edit failure, and the next sweep edits it', async () => {
+    const { card, ids } = await proposeTwo();
+    h.tg.failNext('editMessageText', 500, 'Internal Server Error');
+
+    await h.press(TG.amina, card, DO_IT_BUTTON);
+
+    expect(h.tg.message(TG.amina.id, card.messageId).text).toBe(PENDING_CARD);
+    for (const id of ids) {
+      const row = await h.store.getPending(id);
+      expect(row).toMatchObject({ state: 'done', cardFinalAt: null });
+      expect(row?.payload).not.toEqual({});
+    }
+
+    await h.advance(MINUTE);
+
+    expect(h.tg.message(TG.amina.id, card.messageId)).toMatchObject({ text: DONE_BOTH, buttons: [] });
+    for (const id of ids) expect(await h.store.getPending(id)).toMatchObject({ payload: {} });
+    for (const id of ids) expect((await h.store.getPending(id))?.cardFinalAt).not.toBeNull();
+  });
+
+  it('finalises without a further edit when Telegram says the message to edit is not found', async () => {
+    const { card, ids } = await proposeTwo();
+    h.tg.failNext('editMessageText', 400, 'Bad Request: message to edit not found');
+    const edits = h.tg.callsOf('editMessageText').length;
+
+    await h.press(TG.amina, card, DO_IT_BUTTON);
+    await h.advance(MINUTE);
+    await h.app.recover();
+
+    expect(h.tg.callsOf('editMessageText')).toHaveLength(edits);
+    for (const id of ids) {
+      const row = await h.store.getPending(id);
+      expect(row?.cardFinalAt).not.toBeNull();
+      expect(row?.payload).toEqual({});
+    }
+  });
+
+  it('retries a failed cancel edit later', async () => {
+    const { card, ids } = await proposeTwo();
+    h.tg.failNext('editMessageText', 500, 'Internal Server Error');
+
+    await h.press(TG.amina, card, CANCEL_BUTTON);
+
+    for (const id of ids) {
+      const row = await h.store.getPending(id);
+      expect(row).toMatchObject({ state: 'cancelled', cardFinalAt: null });
+      expect(row?.payload).not.toEqual({});
+    }
+    expect(h.tg.message(TG.amina.id, card.messageId).buttons).toHaveLength(2);
+
+    await h.advance(MINUTE);
+
+    expect(h.tg.message(TG.amina.id, card.messageId)).toMatchObject({ text: `${PENDING_CARD}\n\n✖️ Cancelled`, buttons: [] });
+    for (const id of ids) expect((await h.store.getPending(id))?.cardFinalAt).not.toBeNull();
+  });
+
+  it('keeps the interrupted rows payloads after a failed recovery edit, and the next recovery renders the card with them', async () => {
+    const { card, batchId, ids } = await proposeTwo();
+    expect(await h.store.claimBatch(batchId, h.now.value)).toBe(true);
+    await h.store.finishPending(ids[0]!, 'done', h.now.value);
+    h.tg.failNext('editMessageText', 500, 'Internal Server Error');
+
+    await h.app.recover();
+
+    expect(await h.store.getPending(ids[1]!)).toMatchObject({ state: 'interrupted', cardFinalAt: null });
+    expect((await h.store.getPending(ids[1]!))?.payload).not.toEqual({});
+    expect(h.tg.message(TG.amina.id, card.messageId).text).toBe(PENDING_CARD);
+
+    await h.app.recover();
+
+    expect(h.tg.message(TG.amina.id, card.messageId).text).toBe(
+      `Create issue in Operations\nPlan the spring trip\n✅ Created\n\nCreate issue in Operations\nPrint the gala poster\n${INTERRUPTED}\n\n1 of 2 done`,
+    );
+    for (const id of ids) expect((await h.store.getPending(id))?.cardFinalAt).not.toBeNull();
+  });
+});
+
+describe('invariant: an outcome and its audit row are written together, and the card shows what was executed', () => {
+  it('never ends an action as done without its audit row when the store write fails', async () => {
+    const { card, ids } = await proposeTwo();
+    h.failStore('endBatchAction');
+
+    await h.press(TG.amina, card, DO_IT_BUTTON);
+
+    const states = await Promise.all(ids.map(async (id) => (await h.store.getPending(id))?.state));
+    const log = await h.actionLog();
+    expect(states.filter((state) => state === 'done')).toHaveLength(log.filter((e) => e.outcome === 'done').length);
+    expect(states[0]).not.toBe('done');
+    expect(h.storeCalls).not.toContain('logAction');
+    expect(h.storeCalls).not.toContain('finishPending');
+  });
+
+  it('shows a fact saved for members as saved for leadership and members after a recovery re-render', async () => {
+    h.model.script(
+      tools({ name: 'create_issue', input: TRIP }, { name: 'save_to_knowledge', input: { text: 'The spring trip budget is 900 EUR.' } }),
+      text('Card is up.'),
+    );
+    await h.send(privateText(TG.amina, 'the spring trip budget is 900 EUR: create the issue and save that'));
+    const card = h.tg.cardsIn(TG.amina.id)[0]!;
+    h.tg.failNext('editMessageText', 500, 'Internal Server Error');
+
+    await h.press(TG.amina, card, SAVE_FOR_MEMBERS_BUTTON);
+    expect(h.tg.message(TG.amina.id, card.messageId).text).not.toContain(saveStatus.members);
+    await h.app.recover();
+
+    const shown = h.tg.message(TG.amina.id, card.messageId);
+    expect(shown.text).toContain(saveStatus.members);
+    expect(shown.buttons).toEqual([]);
+  });
+});
+
+describe('invariant: proposing several actions never throws past a posted card', () => {
+  it('gives the partly posted reply when a later createPending rejects in the one-card-per-action path', async () => {
+    const long = 'x'.repeat(1900);
+    h.onStore('createPending', (call) => {
+      if (call === 2) throw new Error('store unavailable');
+    });
+    h.model.script(
+      tools({ name: 'create_issue', input: { ...TRIP, description: long } }, { name: 'create_issue', input: { ...POSTER, description: long } }),
+      text('Cards are up.'),
+    );
+    await h.send(privateText(TG.amina, 'two long issues'));
+
+    expect(h.tg.cardsIn(TG.amina.id)).toHaveLength(1);
+    expect(h.tg.textsTo(TG.amina.id).at(-1)).toBe(
+      'Cards are up.\n\n' +
+        cardsPartlyPosted(['Create issue in Operations: Plan the spring trip'], ['Create issue in Operations: Print the gala poster']),
+    );
+  });
+
+  it('says the card state is unknown when the bind committed and the cleanup throws, leaves the card pressable, and a press runs both', async () => {
+    h.onStore('bindBatchCard', async () => {
+      const card = h.tg.cardsIn(TG.amina.id)[0]!;
+      const batchId = parseCallbackData(card.buttons[0]!.data!)!.id;
+      expect(await h.rawStore.bindBatchCard(batchId, card.messageId)).toBe(true);
+      throw new Error('connection lost after commit');
+    });
+    h.failStore('deleteBatchIfPending');
+    h.model.script(tools({ name: 'create_issue', input: TRIP }, { name: 'create_issue', input: POSTER }), text('Both are on one card.'));
+    await h.send(privateText(TG.amina, 'create an issue for the spring trip and one for the gala poster'));
+
+    expect(h.tg.textsTo(TG.amina.id).at(-1)).toBe(`Both are on one card.\n\n${CARD_STATE_UNKNOWN}`);
+    const card = h.tg.cardsIn(TG.amina.id)[0]!;
+    expect(h.tg.message(TG.amina.id, card.messageId).buttons).toHaveLength(2);
+
+    await h.press(TG.amina, card, DO_IT_BUTTON);
+
+    expect(h.linear.mutations).toEqual([createTrip, createPoster]);
   });
 });
