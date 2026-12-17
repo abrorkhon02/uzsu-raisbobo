@@ -74,13 +74,33 @@ describe('KnowledgeIndex', () => {
     expect(built.search('a', 'all')).toEqual([]);
   });
 
-  it('ranks the page whose whole title is in the query first, in the workspace the query names', () => {
+  it('ranks a whole-title match above a body match and the named workspace Structure page above the other', () => {
     const built = workspaceFixture();
+    const ids = (query: string): string[] => built.search(query, 'all').map((hit) => hit.id);
 
-    expect(built.search('UzSU UK structure', 'all').map((hit) => hit.id)[0]).toBe('uk-structure');
-    expect(built.search('current structure of UzSU UK', 'all').map((hit) => hit.id)[0]).toBe('uk-structure');
-    expect(built.search('UK structure leadership', 'all').map((hit) => hit.id).slice(0, 2)).toContain('uk-structure');
-    expect(built.search('Germany structure', 'all').map((hit) => hit.id)[0]).toBe('de-structure');
+    // The multiplicative full-title boost lifts Leadership above How we work, which matches all three terms in its body.
+    expect(ids('UK structure leadership')[0]).toBe('uk-leadership');
+    // The UzSU overview page is itself a whole-title match with a higher BM25 score, so the named Structure page is
+    // checked against the other workspace's Structure page rather than for first place.
+
+    for (const query of ['UzSU UK structure', 'current structure of UzSU UK', 'UK structure leadership']) {
+      expect(ids(query)).toContain('uk-structure');
+      expect(ids(query).indexOf('uk-structure')).toBeLessThan(ids(query).indexOf('de-structure'));
+    }
+    expect(ids('Germany structure')[0]).toBe('de-structure');
+  });
+
+  it('does not let a one-word title match beat a page matching several query terms', () => {
+    const built = index([
+      knowledgePage({ id: 'team', title: 'Team', text: 'Team overview and contacts.' }),
+      knowledgePage({
+        id: 'leadership',
+        title: 'Leadership',
+        text: 'Amina leads the team in Germany. She decides who joins and what the team does in Germany.',
+      }),
+    ]);
+
+    expect(built.search('who leads the team in Germany', 'all').map((hit) => hit.id)[0]).toBe('leadership');
   });
 
   it('matches every workspace name without showing it in the title or excerpt', () => {

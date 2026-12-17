@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { capDetails, parseAnswer, FOLD_DETAILS_CHARS, SourceCollector, sourcesLine } from '../../src/format/answer';
+import { toTelegramHtml } from '../../src/format/html';
 
 describe('parseAnswer', () => {
   const LONG = 'Detail line.\n'.repeat(100).trim();
@@ -31,6 +32,56 @@ describe('parseAnswer', () => {
   it('turns a long markerless answer into first paragraph and details', () => {
     expect(parseAnswer(`First.\n\n${LONG}`, 'exec')).toEqual({ summary: 'First.', details: LONG });
     expect(parseAnswer(`L1\nL2\nL3\nL4\n\n${LONG}`, 'member').summary).toBe('L1\nL2\nL3');
+  });
+
+  describe('fences', () => {
+    const ROWS = ['  Root', '  ├─ DE', '  ├─ UK', '  ├─ FR', '  ├─ IT', '  ├─ ES', '  ├─ PL', '  └─ US'];
+    const CHART = ['```', ...ROWS, '```'].join('\n');
+    const TAIL = 'Follow-up sentence about the team and its work. '.repeat(10).trim();
+    const PRE = `<pre>${ROWS.join('\n')}</pre>`;
+
+    it('keeps an eight-line chart whole when it lands in the details', () => {
+      const parts = parseAnswer(`**Org**\n${CHART}\n\n${TAIL}`, 'exec');
+      expect(parts.summary).toBe('**Org**');
+      expect(parts.details).toContain(CHART);
+      expect(toTelegramHtml(parts.summary)).not.toContain('<pre>');
+      const html = toTelegramHtml(parts.details!);
+      expect(html).toContain(PRE);
+      expect(html.match(/<pre>/g)).toHaveLength(1);
+    });
+
+    it('keeps an eight-line chart whole when it lands in the summary', () => {
+      const parts = parseAnswer(`${CHART}\n\n${TAIL}`, 'exec');
+      expect(parts.details).toBe(TAIL);
+      const html = toTelegramHtml(parts.summary);
+      expect(html).toBe(PRE);
+      expect(toTelegramHtml(parts.details!)).not.toContain('<pre>');
+    });
+
+    it('moves a cut before the opening fence line when text precedes the chart in the same paragraph', () => {
+      const parts = parseAnswer(`**Org**\n${CHART}\n${TAIL}`, 'exec');
+      expect(parts.summary).toBe('**Org**');
+      const html = toTelegramHtml(parts.details!);
+      expect(html).toContain(PRE);
+      expect(html.match(/<pre>/g)).toHaveLength(1);
+      expect(html).toContain('Follow-up sentence');
+    });
+
+    it('does not cut at a blank line inside a fence', () => {
+      const rows = ['  Root', '', '  ├─ DE', '  └─ UK', ''];
+      const chart = ['```', ...rows, '```'].join('\n');
+      const parts = parseAnswer(`**Org**\n${chart}\n\n${TAIL}`, 'exec');
+      expect(parts.summary).toBe('**Org**');
+      expect(toTelegramHtml(parts.details!)).toContain(`<pre>${rows.join('\n')}</pre>`);
+    });
+
+    it('ignores a details marker inside a fence', () => {
+      const inner = ['  Root', '---details---', '  └─ UK'];
+      const chart = ['```', ...inner, '```'].join('\n');
+      const parts = parseAnswer(`${chart}\n\n${TAIL}`, 'exec');
+      expect(parts.details).toBe(TAIL);
+      expect(toTelegramHtml(parts.summary)).toBe(`<pre>${inner.join('\n')}</pre>`);
+    });
   });
 
   it('has no details for a long answer that is one short paragraph', () => {

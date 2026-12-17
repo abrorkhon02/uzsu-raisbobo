@@ -66,6 +66,14 @@ describe('toTelegramHtml', () => {
     expect(toTelegramHtml('Intro\n```\n  a | b')).toBe('Intro\n<pre>  a | b</pre>');
   });
 
+  it('accepts opening and closing fences indented by up to three spaces', () => {
+    const chart = '  a | b';
+    expect(toTelegramHtml(`   \`\`\`\n${chart}\n   \`\`\``)).toBe(`<pre>${chart}</pre>`);
+    expect(toTelegramHtml(`  \`\`\`text\n${chart}\n  \`\`\``)).toBe(`<pre>${chart}</pre>`);
+    expect(toPlainText(`Intro\n  \`\`\`\n${chart}\n  \`\`\``)).toBe(`Intro\n${chart}`);
+    expect(toTelegramHtml(`    \`\`\`\n${chart}`)).not.toContain('<pre>');
+  });
+
   it('turns a heading into a bold line', () => {
     expect(toTelegramHtml('## Open items\ntext')).toBe('<b>Open items</b>\ntext');
     expect(toTelegramHtml('# **Already** bold')).toBe('<b>Already bold</b>');

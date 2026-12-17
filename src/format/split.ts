@@ -39,8 +39,11 @@ export function splitHtml(html: string, limit = TELEGRAM_MAX_TEXT): string[] {
   const skipBreak = (afterCut: boolean): void => {
     while (start < tokens.length && /^\s$/.test(tokens[start]!)) {
       if (stack.at(-1) === '<pre>') {
-        // Inside a pre only the newline that made the cut goes; spaces and indentation stay.
-        if (afterCut && tokens[start] === '\n') start += 1;
+        // Inside a pre only newlines that made the cut go (both of a blank-line break); spaces and indentation stay.
+        if (afterCut && tokens[start] === '\n') {
+          start += 1;
+          continue;
+        }
         return;
       }
       start += 1;

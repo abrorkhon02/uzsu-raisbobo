@@ -26,8 +26,8 @@ export const MAX_SEARCH_RESULTS = 5;
 export const MAX_EXCERPT_CHARS = 600;
 /** A match in the title counts this many times a match in the text. */
 export const TITLE_WEIGHT = 3;
-/** A page whose whole title appears in the query gets this score, shared across its title tokens. */
-export const TITLE_MATCH_BOOST = 10;
+/** A page whose whole title appears in the query multiplies its BM25 score by this factor plus one. */
+export const TITLE_MATCH_FACTOR = 1;
 
 /** The workspace's own names, indexed as title tokens so a query can name it without the page text doing so. */
 const WORKSPACE_TITLE_TOKENS: Record<KnowledgeWorkspace, readonly string[]> = {
@@ -234,7 +234,7 @@ export class KnowledgeIndex {
         score += idf * ((tf * (K1 + 1)) / (tf + K1 * (1 - B + (B * doc.length) / averageLength)));
       }
       if (doc.titleTokens.length > 0 && doc.titleTokens.every((token) => queryTerms.has(token))) {
-        score += TITLE_MATCH_BOOST / doc.titleTokens.length;
+        score *= 1 + TITLE_MATCH_FACTOR;
       }
       return { doc, score };
     });

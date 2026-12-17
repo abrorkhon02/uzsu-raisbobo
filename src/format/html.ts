@@ -94,17 +94,24 @@ const LIST_ITEM = /^\s*(?:-|•)\s+(.*)$/;
 
 // A fenced code block opens on a line holding three backticks, optionally
 // followed by a language word, and closes on the next line holding exactly
-// three backticks. Inside, nothing is converted: spaces, indentation, pipes
-// and markers stay as written, only HTML-escaped.
+// three backticks. Both lines may be indented by up to three spaces. Inside,
+// nothing is converted: spaces, indentation, pipes and markers stay as
+// written, only HTML-escaped.
 const FENCE_OPEN = /^```(?:[ \t]*[A-Za-z0-9_+#.-]+)?$/;
 const FENCE_CLOSE = '```';
 
-function isOpeningFence(line: string): boolean {
-  return FENCE_OPEN.test(line.trimEnd());
+/** The trimmed line when its indentation is at most three spaces, else null. */
+function fenceLine(line: string): string | null {
+  return line.length - line.trimStart().length <= 3 ? line.trim() : null;
 }
 
-function isClosingFence(line: string): boolean {
-  return line.trimEnd() === FENCE_CLOSE;
+export function isOpeningFence(line: string): boolean {
+  const trimmed = fenceLine(line);
+  return trimmed !== null && FENCE_OPEN.test(trimmed);
+}
+
+export function isClosingFence(line: string): boolean {
+  return fenceLine(line) === FENCE_CLOSE;
 }
 
 function preBlock(lines: readonly string[]): string {
