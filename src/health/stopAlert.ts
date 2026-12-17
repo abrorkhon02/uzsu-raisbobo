@@ -58,7 +58,7 @@ export function decide(observation: StopObservation): StopAction {
   if (state !== 'stopped') return 'nothing';
   const stoppedAt = Date.parse(since);
   const confirmed =
-    observation.online === true && observation.heartbeatMtimeMs !== null && Number.isFinite(stoppedAt) && observation.heartbeatMtimeMs > stoppedAt;
+    observation.online === true && observation.heartbeatMtimeMs !== null && Number.isFinite(stoppedAt) && Math.floor(observation.heartbeatMtimeMs) > stoppedAt;
   return confirmed ? 'recover' : 'nothing';
 }
 

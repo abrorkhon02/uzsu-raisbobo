@@ -434,7 +434,7 @@ Install once, after the release that contains the script is unpacked and built, 
 
 ```
 PATH=<node-dir>:/usr/local/bin:/usr/bin:/bin
-*/5 * * * * cd /home/raisbobo/app && flock -n /home/raisbobo/.raisbobo/stop-alert.lock env PM2_BIN=<pm2> <node> --env-file=.env dist/health/stopAlertMain.js >> /home/raisbobo/stop-alert.log 2>&1
+*/5 * * * * cd /home/raisbobo/app && flock -n /home/raisbobo/stop-alert.lock env PM2_BIN=<pm2> <node> --env-file=.env dist/health/stopAlertMain.js >> /home/raisbobo/stop-alert.log 2>&1
 ```
 
 3. Check delivery once, in `~/app`: `<node> --env-file=.env dist/health/stopAlertMain.js --test`. It sends "Rais stop alert test: delivery works." to the alert recipient and exits non-zero when Telegram does not accept it.

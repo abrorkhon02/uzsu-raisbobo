@@ -130,6 +130,11 @@ describe('stop alert run', () => {
     expect(await runStopCheck(r.deps)).toBe('nothing');
     expect(r.sent).toEqual(['Rais has stopped: its process is not online.']);
   });
+  it('never counts a heartbeat from earlier in the same millisecond as newer than the stop', async () => {
+    const r = rig({ online: true, mtime: NOW + 0.4, last: { state: 'stopped', since: new Date(NOW).toISOString() } });
+    expect(await runStopCheck(r.deps)).toBe('nothing');
+    expect(r.sent).toEqual([]);
+  });
   it('sends nothing for a known incident', async () => {
     const r = rig({ online: false, mtime: null, last: rec('stopped') });
     expect(await runStopCheck(r.deps)).toBe('nothing');
