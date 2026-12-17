@@ -40,7 +40,7 @@ describe('update_issue', () => {
 
     expect(h.linear.mutations).toEqual([
       { method: 'updateIssue', args: ['issue-OPS-12', { stateId: 'ops-progress', dueDate: '2026-11-30' }] },
-      { method: 'addComment', args: ['issue-OPS-12', 'RaisBobo, for Amina: moved to In Progress, due date 2026-11-30.'] },
+      { method: 'addComment', args: ['issue-OPS-12', 'Log: Amina asked to move the status from Todo to In Progress and update deadline from 2026-11-20 to 2026-11-30. Done.'] },
     ]);
     expect(h.tg.message(TG.amina.id, cards[0]!.messageId).text).toBe(`Move to In Progress\nMove due date to 30 Nov\n\n${ISSUE}\n\n✅ Done`);
   });
@@ -54,7 +54,7 @@ describe('update_issue', () => {
     await h.press(TG.amina, card, '✅ Do it');
     expect(h.linear.mutations).toEqual([
       { method: 'updateIssue', args: ['issue-OPS-12', { stateId: 'ops-progress', dueDate: null, assigneeId: null }] },
-      { method: 'addComment', args: ['issue-OPS-12', 'RaisBobo, for Amina: moved to In Progress, due date removed, assignee removed.'] },
+      { method: 'addComment', args: ['issue-OPS-12', 'Log: Amina asked to move the status from Todo to In Progress, remove the deadline 2026-11-20 and remove the assignee Amina K. Done.'] },
     ]);
   });
 
@@ -64,7 +64,7 @@ describe('update_issue', () => {
 
     expect(h.linear.mutations).toEqual([
       { method: 'updateIssue', args: ['issue-OPS-12', { stateId: 'ops-progress', dueDate: '2026-11-30' }] },
-      { method: 'addComment', args: ['issue-OPS-12', 'RaisBobo, for Amina: moved to In Progress, due date 2026-11-30.'] },
+      { method: 'addComment', args: ['issue-OPS-12', 'Log: Amina asked to move the status from Todo to In Progress and update deadline from 2026-11-20 to 2026-11-30. Done.'] },
     ]);
   });
 
@@ -79,7 +79,7 @@ describe('update_issue', () => {
 
     // The override replaces the recording method, so only the applied change is logged.
     expect(h.linear.mutations).toEqual([{ method: 'updateIssue', args: ['issue-OPS-12', { stateId: 'ops-progress', dueDate: '2026-11-30' }] }]);
-    expect(commentCalls).toEqual([['issue-OPS-12', 'RaisBobo, for Amina: moved to In Progress, due date 2026-11-30.']]);
+    expect(commentCalls).toEqual([['issue-OPS-12', 'Log: Amina asked to move the status from Todo to In Progress and update deadline from 2026-11-20 to 2026-11-30. Done.']]);
     expect(h.tg.message(TG.amina.id, cards[0]!.messageId).text).toContain('✅ Done');
     expect((await h.actionLog()).map((e) => e.outcome)).toEqual(['done']);
   });
@@ -95,7 +95,10 @@ describe('update_issue', () => {
 
   it('fails as a whole: one call, nothing half applied, a failed card', async () => {
     const cards = await proposeBoth();
-    h.linear.failNext = new LinearError('nope', 'REJECTED');
+    h.linear.updateIssue = (issueId, update) => {
+      h.linear.mutations.push({ method: 'updateIssue', args: [issueId, update] });
+      return Promise.reject(new LinearError('nope', 'REJECTED'));
+    };
 
     await h.press(TG.amina, cards[0]!, '✅ Do it');
 
@@ -117,7 +120,7 @@ describe('update_issue', () => {
     await h.press(TG.amina, card, '✅ Do it');
     expect(h.linear.mutations).toEqual([
       { method: 'updateIssue', args: ['issue-OPS-12', { priority: 2 }] },
-      { method: 'addComment', args: ['issue-OPS-12', 'RaisBobo, for Amina: priority High.'] },
+      { method: 'addComment', args: ['issue-OPS-12', 'Log: Amina asked to change the priority from Medium to High. Done.'] },
     ]);
   });
 
@@ -131,7 +134,7 @@ describe('update_issue', () => {
     await h.press(TG.amina, card, '✅ Do it');
     expect(h.linear.mutations).toEqual([
       { method: 'updateIssue', args: ['issue-OPS-12', { priority: 0 }] },
-      { method: 'addComment', args: ['issue-OPS-12', 'RaisBobo, for Amina: priority None.'] },
+      { method: 'addComment', args: ['issue-OPS-12', 'Log: Amina asked to change the priority from High to None. Done.'] },
     ]);
   });
 
@@ -163,7 +166,7 @@ describe('update_issue', () => {
 
     expect(h.linear.mutations).toEqual([
       { method: 'updateIssue', args: ['issue-OPS-12', { dueDate: '2026-11-30' }] },
-      { method: 'addComment', args: ['issue-OPS-12', 'RaisBobo, for Amina: due date 2026-11-30.'] },
+      { method: 'addComment', args: ['issue-OPS-12', 'Log: Amina asked to update deadline from 2026-11-20 to 2026-11-30. Done.'] },
     ]);
   });
 });

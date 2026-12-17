@@ -225,17 +225,18 @@ export class HttpLinearClient implements LinearClient {
     if (issue.priority !== undefined) input.priority = issue.priority;
     const data = await this.request<{ issueCreate?: { success?: boolean; issue?: unknown } }>(
       `mutation CreateIssue($input: IssueCreateInput!) {
-         issueCreate(input: $input) { success issue { identifier url } }
+         issueCreate(input: $input) { success issue { id identifier url } }
        }`,
       { input },
     );
     const created = asObject(data.issueCreate?.issue);
+    const id = str(created?.id);
     const identifier = str(created?.identifier);
     const url = str(created?.url);
-    if (data.issueCreate?.success !== true || !identifier || !url) {
+    if (data.issueCreate?.success !== true || !id || !identifier || !url) {
       throw new LinearError('issueCreate was not successful', 'REJECTED');
     }
-    return { identifier, url };
+    return { id, identifier, url };
   }
 
   /**

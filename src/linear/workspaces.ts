@@ -215,7 +215,8 @@ export class WorkspaceLinearClient implements LinearClient {
       if (resolved === null) throw userNotInWorkspace(target.workspace);
       scoped.assigneeId = resolved;
     }
-    return target.workspace.client.createIssue(scoped);
+    const created = await target.workspace.client.createIssue(scoped);
+    return { ...created, id: prefixId(target.workspace.label, created.id) };
   }
 
   /** Splits a prefixed id and rejects a prefix that names no configured workspace. */

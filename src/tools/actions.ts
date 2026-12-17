@@ -1,8 +1,8 @@
 import { z } from 'zod';
-import { cardStatus, commentPrefix, forgetStatus, notionStatus, personStatus, pollStatus, reminderStatus, SAVE_QUESTION, saveStatus } from '../copy';
+import { actionLog, actionLogClauses, cardStatus, commentPrefix, createIssueLog, forgetStatus, notionStatus, personStatus, pollStatus, reminderStatus, SAVE_QUESTION, saveStatus } from '../copy';
 import { REGISTER_FIELDS, type RegisterField } from '../register/fields';
 import { berlinDateTime } from '../clock';
-import { priorityLabel, type LinearClient } from '../linear/types';
+import { priorityLabel, type IssueUpdate, type LinearClient, type LinearIssue } from '../linear/types';
 import { WRITABLE_PROPERTY_TYPES } from '../notion/types';
 import { MAX_POLL_OPTION_CHARS, MAX_POLL_OPTIONS, MAX_POLL_QUESTION_CHARS, MAX_REMINDER_TEXT_CHARS, MIN_POLL_OPTIONS, REMINDER_REPEATS } from './definitions';
 import { formatDayMonth } from '../reminders/dates';
@@ -558,70 +558,74 @@ export interface ExecutionResult {
   partial?: { id: string; url: string };
 }
 
-/** One line saying what a change did, for the comment that names who asked for it in Linear. */
-export function changeSummary(payload: ActionPayload): string | null {
-  const parts: string[] = [];
-  const due = (value: string | null): string => (value === null ? 'due date removed' : `due date ${value}`);
-  const assignee = (id: string | null, name: string | null | undefined): string =>
-    id === null ? 'assignee removed' : name == null ? 'assignee changed' : `assigned to ${name}`;
-  const moved = (name: string | undefined): string => (name === undefined || name === '' ? 'state changed' : `moved to ${name}`);
+type ChangePayload = Extract<ActionPayload, { kind: 'set_due_date' | 'set_state' | 'assign' | 'update_issue' }>;
+
+/** The change clauses for the log comment, with each old value when the issue could be read. */
+function changeClauses(payload: ChangePayload, before: LinearIssue | null): string[] {
+  const clauses: string[] = [];
   switch (payload.kind) {
     case 'set_due_date':
-      parts.push(due(payload.dueDate));
+      clauses.push(actionLogClauses.deadline(before?.dueDate, payload.dueDate));
       break;
     case 'set_state':
-      parts.push(moved(payload.stateName));
+      clauses.push(actionLogClauses.status(before?.state.name, payload.stateName));
       break;
     case 'assign':
-      parts.push(assignee(payload.assigneeId, payload.assigneeName));
+      clauses.push(actionLogClauses.assignee(before?.assigneeName, payload.assigneeId, payload.assigneeName));
       break;
     case 'update_issue':
-      if (payload.stateId !== undefined) parts.push(moved(payload.stateName));
-      if (payload.dueDate !== undefined) parts.push(due(payload.dueDate));
-      if (payload.assigneeId !== undefined) parts.push(assignee(payload.assigneeId, payload.assigneeName));
-      if (payload.priority !== undefined) parts.push(`priority ${priorityLabel(payload.priority) ?? 'none'}`);
+      if (payload.stateId !== undefined) clauses.push(actionLogClauses.status(before?.state.name, payload.stateName));
+      if (payload.dueDate !== undefined) clauses.push(actionLogClauses.deadline(before?.dueDate, payload.dueDate));
+      if (payload.assigneeId !== undefined) clauses.push(actionLogClauses.assignee(before?.assigneeName, payload.assigneeId, payload.assigneeName));
+      if (payload.priority !== undefined) clauses.push(actionLogClauses.priority(before?.priority, payload.priority));
       break;
-    default:
-      return null;
   }
-  return parts.join(', ');
+  return clauses;
 }
 
-/** The bot is the Linear author of every change, so a change to an issue is followed by a comment naming the asker. */
-async function attributeChange(linear: LinearClient, payload: ActionPayload): Promise<void> {
-  const summary = changeSummary(payload);
-  if (summary === null || !('issueId' in payload)) return;
+/** The issue before the change; a failed read is the same as none, so the log simply leaves out "from". */
+async function readIssueBefore(linear: LinearClient, issueId: string): Promise<LinearIssue | null> {
   try {
-    await linear.addComment(payload.issueId, `${commentPrefix(payload.askerName)} ${summary}.`);
+    return await linear.getIssue(issueId);
   } catch {
-    // The change is already applied, so a failed note must not turn the action into a failure.
+    return null;
   }
+}
+
+/** The bot is the Linear author of every change, so every change leaves a log comment of what was asked and done. */
+async function logChange(linear: LinearClient, payload: ChangePayload, before: LinearIssue | null): Promise<void> {
+  const clauses = changeClauses(payload, before);
+  if (clauses.length === 0) return;
+  try {
+    await linear.addComment(payload.issueId, actionLog(payload.askerName, clauses));
+  } catch {
+    // The change is already applied, so a failed log must not turn the action into a failure.
+  }
+}
+
+async function applyChange(linear: LinearClient, payload: ChangePayload, update: IssueUpdate): Promise<ExecutionResult> {
+  const before = await readIssueBefore(linear, payload.issueId);
+  await linear.updateIssue(payload.issueId, update);
+  await logChange(linear, payload, before);
+  return { identifier: payload.identifier };
 }
 
 /** Runs the change in Linear with the ids resolved at validation time. */
 export async function executeAction(linear: LinearClient, payload: ActionPayload): Promise<ExecutionResult> {
   switch (payload.kind) {
     case 'set_due_date':
-      await linear.updateIssue(payload.issueId, { dueDate: payload.dueDate });
-      await attributeChange(linear, payload);
-      return { identifier: payload.identifier };
+      return applyChange(linear, payload, { dueDate: payload.dueDate });
     case 'set_state':
-      await linear.updateIssue(payload.issueId, { stateId: payload.stateId });
-      await attributeChange(linear, payload);
-      return { identifier: payload.identifier };
+      return applyChange(linear, payload, { stateId: payload.stateId });
     case 'assign':
-      await linear.updateIssue(payload.issueId, { assigneeId: payload.assigneeId });
-      await attributeChange(linear, payload);
-      return { identifier: payload.identifier };
+      return applyChange(linear, payload, { assigneeId: payload.assigneeId });
     case 'update_issue':
-      await linear.updateIssue(payload.issueId, {
+      return applyChange(linear, payload, {
         ...(payload.stateId === undefined ? {} : { stateId: payload.stateId }),
         ...(payload.dueDate === undefined ? {} : { dueDate: payload.dueDate }),
         ...(payload.assigneeId === undefined ? {} : { assigneeId: payload.assigneeId }),
         ...(payload.priority === undefined ? {} : { priority: payload.priority }),
       });
-      await attributeChange(linear, payload);
-      return { identifier: payload.identifier };
     case 'add_comment':
       await linear.addComment(payload.issueId, payload.body);
       return { identifier: payload.identifier };
@@ -634,6 +638,11 @@ export async function executeAction(linear: LinearClient, payload: ActionPayload
         ...(payload.dueDate ? { dueDate: payload.dueDate } : {}),
         ...(payload.priority ? { priority: payload.priority } : {}),
       });
+      try {
+        await linear.addComment(created.id, createIssueLog(payload.askerName));
+      } catch {
+        // The issue exists already, so a failed log must not turn creation into a failure.
+      }
       return { identifier: created.identifier, url: created.url };
     }
     case 'save_fact':

@@ -159,7 +159,7 @@ describe('HttpLinearClient', () => {
   });
 
   it('sends the priority of a new issue', async () => {
-    const { linear, sent } = client([json({ data: { issueCreate: { success: true, issue: { identifier: 'OPS-99', url: 'https://linear.app/x/issue/OPS-99' } } } })]);
+    const { linear, sent } = client([json({ data: { issueCreate: { success: true, issue: { id: 'uuid-99', identifier: 'OPS-99', url: 'https://linear.app/x/issue/OPS-99' } } } })]);
 
     await linear.createIssue({ teamId: 't1', title: 'New', priority: 2 });
 
@@ -168,11 +168,12 @@ describe('HttpLinearClient', () => {
 
   it('creates an issue and comments', async () => {
     const { linear, sent } = client([
-      json({ data: { issueCreate: { success: true, issue: { identifier: 'OPS-99', url: 'https://linear.app/x/issue/OPS-99' } } } }),
+      json({ data: { issueCreate: { success: true, issue: { id: 'uuid-99', identifier: 'OPS-99', url: 'https://linear.app/x/issue/OPS-99' } } } }),
       json({ data: { commentCreate: { success: true } } }),
     ]);
 
     expect(await linear.createIssue({ teamId: 't1', title: 'New', dueDate: '2026-12-01' })).toEqual({
+      id: 'uuid-99',
       identifier: 'OPS-99',
       url: 'https://linear.app/x/issue/OPS-99',
     });

@@ -129,7 +129,7 @@ describe('a card whose chat is not an exec chat (invariant 1)', () => {
     await result.after?.();
 
     expect(h.linear.mutations.map((m) => m.method)).toEqual(['updateIssue', 'addComment']);
-    expect(h.linear.mutations[1]!.args[1]).toMatch(/^RaisBobo, for Amina: /);
+    expect(h.linear.mutations[1]!.args[1]).toMatch(/^Log: Amina asked to set the deadline to 2026-11-30\. Done\.$/);
     expect(await h.rawStore.getPending(id)).toMatchObject({ state: 'done' });
   });
 

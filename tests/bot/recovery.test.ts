@@ -27,7 +27,7 @@ async function proposeDueDate() {
 
 const DUE_MUTATIONS = [
   { method: 'updateIssue', args: ['issue-OPS-12', { dueDate: '2026-11-30' }] },
-  { method: 'addComment', args: ['issue-OPS-12', 'RaisBobo, for Amina: due date 2026-11-30.'] },
+  { method: 'addComment', args: ['issue-OPS-12', 'Log: Amina asked to update deadline from 2026-11-20 to 2026-11-30. Done.'] },
 ];
 
 describe('an action left running by a stopped process', () => {

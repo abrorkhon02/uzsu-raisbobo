@@ -41,8 +41,9 @@ describe('card integrity', () => {
     expect(card.text.endsWith(`\n${description}`)).toBe(true);
     expect(card.html.endsWith(`<blockquote>${description}</blockquote>`)).toBe(true);
     await h.press(TG.amina, card, '✅ Do it');
-    expect(h.linear.mutations).toHaveLength(1);
+    expect(h.linear.mutations.map((m) => m.method)).toEqual(['createIssue', 'addComment']);
     expect((h.linear.mutations[0]!.args[0] as { description: string }).description).toBe(`${description}\n\nRequested by Amina through RaisBobo.`);
+    expect(h.linear.mutations[1]!.args).toEqual(['issue-OPS-101', 'Log: Amina asked to create this issue. Done.']);
   });
 
   it(`refuses a description over ${MAX_NEW_DESCRIPTION_CHARS} characters`, async () => {
@@ -65,8 +66,9 @@ describe('card rows cannot be faked', () => {
     // The title stays one row, and no assignee or due row can be faked below the header.
     expect(card.text).toBe('Create issue in Operations\n\nReal title Assignee: Bek Due date: 2099-01-01');
     await h.press(TG.amina, card, '✅ Do it');
-    expect(h.linear.mutations).toHaveLength(1);
+    expect(h.linear.mutations.map((m) => m.method)).toEqual(['createIssue', 'addComment']);
     expect((h.linear.mutations[0]!.args[0] as { title: string }).title).toBe('Real title Assignee: Bek Due date: 2099-01-01');
+    expect(h.linear.mutations[1]!.args).toEqual(['issue-OPS-101', 'Log: Amina asked to create this issue. Done.']);
   });
 
   it('a comment keeps its line breaks but sits below every code-built row, under "Text:"', async () => {
@@ -112,7 +114,7 @@ describe('a press', () => {
     await h.app.idle();
     expect(h.linear.mutations).toEqual([
       { method: 'updateIssue', args: ['issue-OPS-12', { dueDate: '2026-11-30' }] },
-      { method: 'addComment', args: ['issue-OPS-12', 'RaisBobo, for Amina: due date 2026-11-30.'] },
+      { method: 'addComment', args: ['issue-OPS-12', 'Log: Amina asked to update deadline from 2026-11-20 to 2026-11-30. Done.'] },
     ]);
     expect(h.tg.message(TG.amina.id, card.messageId)).toMatchObject({ buttons: [] });
     expect(h.tg.message(TG.amina.id, card.messageId).text.endsWith('✅ Done')).toBe(true);
@@ -143,7 +145,7 @@ describe('a press', () => {
 
     expect(h.linear.mutations).toEqual([
       { method: 'updateIssue', args: ['issue-OPS-12', { dueDate: '2026-11-30' }] },
-      { method: 'addComment', args: ['issue-OPS-12', 'RaisBobo, for Amina: due date 2026-11-30.'] },
+      { method: 'addComment', args: ['issue-OPS-12', 'Log: Amina asked to update deadline from 2026-11-20 to 2026-11-30. Done.'] },
     ]);
     expect(h.tg.message(TG.amina.id, card.messageId)).toMatchObject({ buttons: [] });
     expect(h.tg.message(TG.amina.id, card.messageId).text.endsWith('✅ Done')).toBe(true);
