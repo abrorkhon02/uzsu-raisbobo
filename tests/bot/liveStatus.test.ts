@@ -100,7 +100,7 @@ describe('live status while Rais answers', () => {
     await third.entered;
     await vi.advanceTimersByTimeAsync(2100);
     expect(edits()).toHaveLength(2);
-    expect(statusToolVerbs('get_issue')).toContain(verbOf(edits()[1]));
+    expect([...statusVerbs, ...statusToolVerbs('get_issue')]).toContain(verbOf(edits()[1]));
 
     third.release();
     await done;
@@ -417,7 +417,7 @@ describe('live status while Rais answers', () => {
       await done;
     });
 
-    it('a tool step switches to the list of that tool and keeps rotating inside it', async () => {
+    it('a tool step switches to the list of that tool, and the next model call goes back to the general verbs', async () => {
       const first = gated(tool('get_issue', { identifier: 'OPS-12' }));
       const last = gated(text('Done.'));
       h.model.script(first.step, last.step);
@@ -429,9 +429,10 @@ describe('live status while Rais answers', () => {
       await vi.advanceTimersByTimeAsync(STATUS_ROTATE_MS * 3);
 
       const linear = statusToolVerbs('get_issue');
-      expect(edits().length).toBeGreaterThanOrEqual(3);
-      for (const line of edits()) expect(linear).toContain(verbOf(line));
-      expect(new Set(edits().map(verbOf)).size).toBeGreaterThan(1);
+      const [toolLine, ...later] = edits();
+      expect(linear).toContain(verbOf(toolLine!));
+      expect(later.length).toBeGreaterThanOrEqual(2);
+      for (const line of later) expect(statusVerbs).toContain(verbOf(line));
       last.release();
       await done;
     });

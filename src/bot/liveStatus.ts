@@ -20,7 +20,7 @@ export const STATUS_ROTATE_FOR_MS = 90000;
 
 /** What the model loop reports while it works: the start of a model call and each tool it runs. */
 export interface LiveStatus {
-  /** Starts the typing keep-alive and the status timer on the first call; later calls do nothing. Never waits for Telegram. */
+  /** Starts the typing keep-alive and the status timer on the first call; a later call marks a new model call, so the status goes back to the general verbs. Never waits for Telegram. */
   begin(): void;
   /** A tool is about to run. Never throws. */
   step(tool: string): void;
@@ -140,7 +140,6 @@ export function createLiveStatus(options: LiveStatusOptions): LiveStatusHandle {
     wanted = text;
     shown = text;
     lastWriteAt = Date.now();
-    rotateTimer = setInterval(rotate, STATUS_ROTATE_MS);
     try {
       const sent = await api.sendMessage(
         placement.chatId,
@@ -150,6 +149,7 @@ export function createLiveStatus(options: LiveStatusOptions): LiveStatusHandle {
       );
       messageId = sent.message_id;
       logger.info({ event: 'status_posted' }, 'status posted');
+      if (!stopped) rotateTimer = setInterval(rotate, STATUS_ROTATE_MS);
     } catch (error) {
       logError(logger, error, 'status_post_failed');
     }
@@ -169,7 +169,11 @@ export function createLiveStatus(options: LiveStatusOptions): LiveStatusHandle {
 
   return {
     begin() {
-      if (started || stopped) return;
+      if (stopped) return;
+      if (started) {
+        verbs = statusVerbs;
+        return;
+      }
       started = true;
       typing();
       typingTimer = setInterval(typing, TYPING_EVERY_MS);
