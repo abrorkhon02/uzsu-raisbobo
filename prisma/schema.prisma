@@ -464,3 +464,38 @@ model RegisterPerson {
 
   @@map("register_people")
 }
+
+model Poll {
+  id             String       @id @db.Uuid
+  // Telegram's poll id: the key of poll and poll_answer updates.
+  telegramPollId String       @unique @map("telegram_poll_id") @db.VarChar(32)
+  chatId         BigInt       @map("chat_id")
+  threadId       Int?         @map("thread_id")
+  messageId      Int          @map("message_id")
+  question       String       @db.VarChar(300)
+  // The option texts, in order; an answer's option ids index into this array.
+  options        Json
+  anonymous      Boolean
+  multiple       Boolean
+  createdBy      BigInt       @map("created_by")
+  createdAt      DateTime     @map("created_at") @db.Timestamptz(3)
+  closedAt       DateTime?    @map("closed_at") @db.Timestamptz(3)
+  // The latest per-option voter counts Telegram reported: {"counts": [..], "voters": n}.
+  totals         Json?
+  answers        PollAnswer[]
+
+  @@index([chatId, createdAt])
+  @@map("polls")
+}
+
+model PollAnswer {
+  pollId         String   @map("poll_id") @db.Uuid
+  telegramUserId BigInt   @map("telegram_user_id")
+  optionIds      Int[]    @map("option_ids")
+  answeredAt     DateTime @map("answered_at") @db.Timestamptz(3)
+
+  poll Poll @relation(fields: [pollId], references: [id], onDelete: Cascade)
+
+  @@id([pollId, telegramUserId])
+  @@map("poll_answers")
+}

@@ -535,6 +535,33 @@ export function callback(from: User, chatId: number, data: string, onMessage: nu
   } as Update;
 }
 
+/** Per-option voter counts and state of a poll, as a `poll` update carries them. */
+export function poll(
+  pollId: string,
+  options: { question?: string; texts?: string[]; counts?: number[]; closed?: boolean; anonymous?: boolean; multiple?: boolean } = {},
+): Update {
+  const texts = options.texts ?? ['Yes', 'No'];
+  const counts = options.counts ?? texts.map(() => 0);
+  return {
+    update_id: updateId++,
+    poll: {
+      id: pollId,
+      question: options.question ?? 'Question',
+      options: texts.map((text, index) => ({ text, voter_count: counts[index] ?? 0 })),
+      total_voter_count: counts.reduce((sum, count) => sum + count, 0),
+      is_closed: options.closed ?? false,
+      is_anonymous: options.anonymous ?? false,
+      type: 'regular',
+      allows_multiple_answers: options.multiple ?? false,
+    },
+  } as Update;
+}
+
+/** One person's vote on a non-anonymous poll; empty `optionIds` retracts it. */
+export function pollAnswer(from: User, pollId: string, optionIds: number[]): Update {
+  return { update_id: updateId++, poll_answer: { poll_id: pollId, user: from, option_ids: optionIds } } as Update;
+}
+
 /** The bot's own membership changed in a chat, for example it was added to a group. */
 export function botMembership(
   chat: { id: number; type: 'group' | 'supergroup' | 'channel' },

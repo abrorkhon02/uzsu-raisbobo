@@ -14,6 +14,7 @@ import type { BotContext } from './bot/context';
 import { groupGuard } from './bot/groupGuard';
 import { introComposer } from './bot/intro';
 import { messageComposer } from './bot/messages';
+import { pollComposer } from './bot/polls';
 import { recorder } from './bot/recorder';
 import { MAX_RETRY_ATTEMPTS, MAX_RETRY_DELAY_SECONDS, rateLimitRetry } from './bot/rateLimitRetry';
 import { addDays, berlinDate, systemClock, type Clock } from './clock';
@@ -39,7 +40,7 @@ import { memberToolList, toolList } from './tools/definitions';
 import { ToolRunner } from './tools/runner';
 
 /** The update types the bot asks Telegram for. */
-export const ALLOWED_UPDATES = ['message', 'edited_message', 'callback_query', 'my_chat_member'] as const;
+export const ALLOWED_UPDATES = ['message', 'edited_message', 'callback_query', 'my_chat_member', 'poll', 'poll_answer'] as const;
 
 /** With the door on, joins and leaves of the member chat arrive as `chat_member` updates too. */
 export function allowedUpdates(doorOn: boolean): readonly (typeof ALLOWED_UPDATES[number] | 'chat_member')[] {
@@ -297,6 +298,7 @@ export function createApp(options: AppOptions): App {
   // Reminder buttons and commands come before RaisBobo's own handlers; the door handles the member chat first.
   if (reminders) bot.use(reminders.composer);
   bot.use(callbackComposer({ access, actions, logger, lock, background }));
+  bot.use(pollComposer({ store: options.store, logger, clock }));
   bot.use(
     messageComposer({
       access,
