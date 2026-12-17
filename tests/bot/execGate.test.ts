@@ -84,7 +84,7 @@ describe('a card whose chat is not an exec chat (invariant 1)', () => {
 
     const proposed = await h.app.actions.propose(PAYLOAD, TG.amina.id, { chatId });
 
-    expect(proposed).toBe(false);
+    expect(proposed).toBe('missing');
     expect(h.storeCalls).not.toContain('createPending');
     expect(sentCalls(h)).toEqual([]);
   });
@@ -93,13 +93,13 @@ describe('a card whose chat is not an exec chat (invariant 1)', () => {
     const h = await registered();
     failLookups(h);
 
-    expect(await h.app.actions.propose(PAYLOAD, TG.amina.id, { chatId: GROUP_ID })).toBe(false);
-    expect(await h.app.actions.propose(PAYLOAD, TG.amina.id, { chatId: TG.amina.id })).toBe(false);
+    expect(await h.app.actions.propose(PAYLOAD, TG.amina.id, { chatId: GROUP_ID })).toBe('missing');
+    expect(await h.app.actions.propose(PAYLOAD, TG.amina.id, { chatId: TG.amina.id })).toBe('missing');
     expect(h.storeCalls).not.toContain('createPending');
     expect(sentCalls(h)).toEqual([]);
 
     h.tg.onCall = null;
-    expect(await h.app.actions.propose(PAYLOAD, TG.amina.id, { chatId: TG.amina.id })).toBe(true);
+    expect(await h.app.actions.propose(PAYLOAD, TG.amina.id, { chatId: TG.amina.id })).toBe('posted');
     expect(h.tg.cardsIn(TG.amina.id)).toHaveLength(1);
   });
 

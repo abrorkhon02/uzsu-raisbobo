@@ -911,7 +911,10 @@ export class ToolRunner {
         ? { messageId: context.turn.messageId, chatTitle: context.turn.chatTitle, ...(context.turn.stored ? { stored: context.turn.stored } : {}) }
         : undefined,
     );
-    if (!posted) return fail('The confirmation card could not be posted, so nothing will change. Tell the person to try again.');
+    if (posted === 'missing') return fail('The confirmation card could not be posted, so nothing will change. Tell the person to try again.');
+    if (posted === 'unknown') {
+      return fail('The confirmation card was posted, but whether it still works could not be confirmed. Tell the person to check whether it still has its buttons before asking again.');
+    }
     return ok({ status: 'awaiting_confirmation' });
   }
 

@@ -16,7 +16,7 @@ import { containsEmail, propertyBody, textToBlocks } from '../notion/write';
 import { MEMORY_MS, type ChatMemory } from '../memory/chatMemory';
 import { pollTotalsOf } from './pollSnapshot';
 import { storeFactSink, type FactSink } from '../memory/factSink';
-import { REGISTER_COUNTRIES, type ActionLogEntry, type BatchEnd, type ActionOutcome, type PendingAction, type RegisterFields, type SavedFactVisibility, type Store } from '../store/types';
+import { REGISTER_COUNTRIES, type ActionLogEntry, type BatchEnd, type ActionOutcome, type NewPendingAction, type PendingAction, type RegisterFields, type SavedFactVisibility, type Store } from '../store/types';
 import {
   batchCardPlain,
   batchCardText,
@@ -171,8 +171,29 @@ export interface CardsPosted {
   unknown: ActionPayload[];
 }
 
-/** What became of a shared card's post; see CardsPosted. */
-type CardPost = 'posted' | 'missing' | 'unknown';
+/** What became of a card's post; see CardsPosted. */
+export type CardPost = 'posted' | 'missing' | 'unknown';
+
+/** A card's text as Telegram shows it, with the link rule applied. */
+interface ShownText {
+  html: string;
+  plain: string;
+  plainPiece: (piece: string) => string;
+}
+
+/** One card to post: its rows, its text, and how its rows are linked to the sent message and removed again. */
+interface CardDraft {
+  rows: NewPendingAction[];
+  card: ShownText;
+  keyboard: InlineKeyboard;
+  /** Links every row to the sent message; false when the store refused. */
+  bind: (messageId: number) => Promise<boolean>;
+  /** Removes the rows only while every one is still pending; live when a press is seen to have claimed the card. */
+  drop: () => Promise<'removed' | 'live' | 'unknown'>;
+  /** The card as shown once its rows are removed. */
+  closed: () => ShownText;
+  kinds: PendingAction['kind'][];
+}
 
 /** What a shared card shows of an action's outcome beyond its state, kept in the action's payload until the card is final. */
 interface ShownOutcome {
@@ -301,45 +322,127 @@ export class ActionService {
   }
 
   /**
-   * Stores the action and posts its card. False when the asker is no longer
-   * allowed or the card could not be posted; nothing is kept then. The card
-   * is also stored in the asker's short-term window, under the question it
-   * answers.
+   * Stores the action and posts its card; says what became of the post (see
+   * `postCard`). Missing when the asker is no longer allowed or the card could
+   * not be posted, and nothing then runs. The card is also stored in the
+   * asker's short-term window, under the question it answers.
    */
-  async propose(payload: ActionPayload, telegramUserId: number, placement: Placement, question?: CardQuestion): Promise<boolean> {
-    return (await this.postCard(payload, telegramUserId, placement, false, question)) === 'posted';
+  async propose(payload: ActionPayload, telegramUserId: number, placement: Placement, question?: CardQuestion): Promise<CardPost> {
+    return this.postCard(this.singleDraft(payload, telegramUserId, placement), telegramUserId, placement, question);
   }
 
   /**
-   * Posts one action's own card; see `propose`. With `guarded` (a card of a turn of several actions), a card whose
-   * link to its row may have committed is removed only while its row is still pending; when the row was claimed
-   * meanwhile, or the store cannot tell, the card is left as it is and its post is unknown.
+   * Posts the cards of one turn. One action gets its own card as `propose`
+   * posts it; several share one card listing each in order, with one row per
+   * action linked by the first action's id, so each keeps its own claim,
+   * outcome and audit row. A shared card that would not fit Telegram's limit
+   * falls back to one card per action, and then some may get a card while
+   * others do not. Says which actions got a card, which did not, and which may
+   * have a live card; never throws, and a proposal whose post did not settle
+   * counts as unknown, never as missing.
    */
-  private async postCard(payload: ActionPayload, telegramUserId: number, placement: Placement, guarded: boolean, question?: CardQuestion): Promise<CardPost> {
-    const { store, api, clock, logger, access } = this.options;
-    if (!(await access.execIn(telegramUserId, placement.chatId))) return 'missing';
+  async proposeAll(payloads: readonly ActionPayload[], telegramUserId: number, placement: Placement, question?: CardQuestion): Promise<CardsPosted> {
+    const result: CardsPosted = { posted: [], missing: [], unknown: [] };
+    let settled = 0;
+    try {
+      if (payloads.length === 0) return result;
+      const today = berlinDate(this.options.clock());
+      const pending = this.shownBatch(payloads.map((payload) => ({ payload, state: 'pending' })), today);
+      const limit = TELEGRAM_MAX_TEXT - BATCH_CARD_MARGIN - BATCH_STATUS_ROOM * payloads.length;
+      if (payloads.length === 1 || pending.html.length > limit || pending.plain.length > limit) {
+        for (const payload of payloads) {
+          result[await this.postCard(this.singleDraft(payload, telegramUserId, placement), telegramUserId, placement, question)].push(payload);
+          settled += 1;
+        }
+        return result;
+      }
+      result[await this.postCard(this.batchDraft(payloads, telegramUserId, placement), telegramUserId, placement, question)].push(...payloads);
+      settled = payloads.length;
+      return result;
+    } catch (error) {
+      logError(this.options.logger, error, 'card_post_failed');
+      result.unknown.push(...payloads.slice(settled));
+      return result;
+    }
+  }
+
+  /** The draft of one action's own card: its row is linked to the message alone, and removed only while still pending. */
+  private singleDraft(payload: ActionPayload, telegramUserId: number, placement: Placement): CardDraft {
+    const { store, clock } = this.options;
     const now = clock();
     const id = this.newId();
-    await store.createPending({
-      id,
-      telegramUserId,
-      chatId: placement.chatId,
-      kind: payload.kind,
-      payload,
-      createdAt: now,
-      expiresAt: new Date(now.getTime() + PENDING_TTL_MS),
-    });
-    const keyboard = cardKeyboard(payload.kind === 'save_fact', id);
+    return {
+      rows: [{ id, telegramUserId, chatId: placement.chatId, kind: payload.kind, payload, createdAt: now, expiresAt: new Date(now.getTime() + PENDING_TTL_MS) }],
+      card: this.shownCard(payload, 'pending', berlinDate(now)),
+      keyboard: cardKeyboard(payload.kind === 'save_fact', id),
+      bind: async (messageId) => {
+        await store.setCardMessage(id, messageId);
+        return true;
+      },
+      // A row that is no longer pending was claimed or cannot be read: either way its card may be live.
+      drop: async () => ((await store.deletePendingIfPending(id)) ? 'removed' : 'unknown'),
+      closed: () => this.shownCard(payload, 'cancelled', berlinDate(clock())),
+      kinds: [payload.kind],
+    };
+  }
+
+  /** The draft of a shared card: every row is linked to the message at once, and removed only while every one is pending. */
+  private batchDraft(payloads: readonly ActionPayload[], telegramUserId: number, placement: Placement): CardDraft {
+    const { store, clock } = this.options;
+    const now = clock();
+    const ids = payloads.map(() => this.newId());
+    const batchId = ids[0]!;
+    const items: BatchItem[] = payloads.map((payload) => ({ payload, state: 'pending' }));
+    return {
+      rows: payloads.map((payload, index) => ({
+        id: ids[index]!,
+        telegramUserId,
+        chatId: placement.chatId,
+        kind: payload.kind,
+        payload,
+        createdAt: now,
+        expiresAt: new Date(now.getTime() + PENDING_TTL_MS),
+        batchId,
+        batchIndex: index,
+      })),
+      card: this.shownBatch(items, berlinDate(now)),
+      keyboard: cardKeyboard(payloads.some((payload) => payload.kind === 'save_fact'), batchId),
+      // Every action is linked to the card at once: none can be pressed before all are.
+      bind: (messageId) => store.bindBatchCard(batchId, messageId),
+      drop: () => this.dropBatch(batchId),
+      closed: () => this.shownBatch(items.map((item) => ({ ...item, state: 'cancelled' as const })), berlinDate(clock())),
+      kinds: payloads.map((payload) => payload.kind),
+    };
+  }
+
+  /**
+   * The one owner of what became of a card's post, for a card of one action
+   * and a shared card alike. The asker is checked, the rows are stored, the
+   * card is sent and the rows are linked to its message, in that order. A
+   * failure is settled by how far the post got: before a row was stored, or
+   * before Telegram returned the message, the post is missing (a row never
+   * linked to a message cannot be pressed; it is removed while still pending,
+   * or expires). Once the card is sent its link may have committed and a press
+   * may have claimed it: the rows are removed only while every one is still
+   * pending, and only then is the card closed and the post missing. A shared
+   * card a press is seen to have claimed is posted; every other outcome is
+   * unknown, and the card is left as it is. Never throws.
+   */
+  private async postCard(draft: CardDraft, telegramUserId: number, placement: Placement, question?: CardQuestion): Promise<CardPost> {
+    const { store, api, logger, access } = this.options;
+    let stored = false;
     let postedId: number | null = null;
     try {
+      if (!(await access.execIn(telegramUserId, placement.chatId))) return 'missing';
+      stored = true;
+      for (const row of draft.rows) await store.createPending(row);
       let shown = '';
-      const card = this.shownCard(payload, 'pending', berlinDate(now));
-      const messageId = await sendHtmlPart(api, logger, placement.chatId, card.html, {
+      const messageId = await sendHtmlPart(api, logger, placement.chatId, draft.card.html, {
         ...placementOptions(placement),
-        reply_markup: keyboard,
-      }, card.plain, { onSent: (_id, text) => (shown = text), plainPiece: card.plainPiece });
+        reply_markup: draft.keyboard,
+      }, draft.card.plain, { onSent: (_id, text) => (shown = text), plainPiece: draft.card.plainPiece });
       postedId = messageId;
-      await store.setCardMessage(id, messageId);
+      if (!(await draft.bind(messageId))) throw new Error('card not linked to its actions');
       if (question && this.options.memory) {
         // Not awaited here: the turn awaits it before it ends, and the memory's per-message order keeps a later card
         // edit behind this insert. It never rejects.
@@ -356,141 +459,31 @@ export class ActionService {
         });
         question.stored?.push(recorded);
       }
-      logger.info({ event: 'action_proposed', kind: payload.kind }, 'action proposed');
+      const batch = draft.kinds.length > 1 ? { batch: draft.kinds.length } : {};
+      for (const kind of draft.kinds) logger.info({ event: 'action_proposed', kind, ...batch }, 'action proposed');
       return 'posted';
     } catch (error) {
       logError(logger, error, 'card_post_failed');
-      if (guarded && postedId !== null) {
-        // A press may have claimed the card if its link committed: it is closed only once its pending row is gone.
-        if (!(await this.dropCard(id))) return 'unknown';
-      } else {
-        await store.deletePending(id).catch((e: unknown) => logError(logger, e, 'pending_delete_failed'));
-      }
-      if (postedId !== null) {
-        const card = this.shownCard(payload, 'cancelled', berlinDate(clock()));
-        // The card is posted but its row is gone: its buttons would answer "stale" for good, so the card is closed.
-        await editHtmlMessage(api, logger, placement.chatId, postedId, card.html, card.plain).catch(
-          (e: unknown) => logError(logger, e, 'card_edit_failed'),
-        );
-      }
+      if (!stored) return 'missing';
+      const dropped = await this.settleDrop(draft);
+      if (postedId === null) return 'missing';
+      if (dropped === 'live') return 'posted';
+      // A posted card may be linked and pressable: without a confirmed removal it is left as it is, and nobody is told to ask again.
+      if (dropped === 'unknown') return 'unknown';
+      const closed = draft.closed();
+      // The card is posted but its rows are gone: its buttons would answer "stale" for good, so the card is closed.
+      await editHtmlMessage(api, logger, placement.chatId, postedId, closed.html, closed.plain).catch((e: unknown) => logError(logger, e, 'card_edit_failed'));
       return 'missing';
     }
   }
 
-  /** Removes the action of a card whose post failed, only while it is still pending; false when claimed or unknown. */
-  private async dropCard(id: string): Promise<boolean> {
+  /** A draft's conditional removal, with a failed call counted as unknown. */
+  private async settleDrop(draft: CardDraft): Promise<'removed' | 'live' | 'unknown'> {
     try {
-      return await this.options.store.deletePendingIfPending(id);
+      return await draft.drop();
     } catch (error) {
       logError(this.options.logger, error, 'pending_delete_failed');
-      return false;
-    }
-  }
-
-  /**
-   * Posts the cards of one turn. One action gets its own card as `propose`
-   * posts it; several share one card listing each in order, with one row per
-   * action linked by the first action's id, so each keeps its own claim,
-   * outcome and audit row. A shared card that would not fit Telegram's limit
-   * falls back to one card per action, and then some may get a card while
-   * others do not. Says which actions got a card.
-   */
-  async proposeAll(payloads: readonly ActionPayload[], telegramUserId: number, placement: Placement, question?: CardQuestion): Promise<CardsPosted> {
-    const result: CardsPosted = { posted: [], missing: [], unknown: [] };
-    if (payloads.length === 0) return result;
-    const today = berlinDate(this.options.clock());
-    const pending: BatchItem[] = payloads.map((payload) => ({ payload, state: 'pending' }));
-    const limit = TELEGRAM_MAX_TEXT - BATCH_CARD_MARGIN - BATCH_STATUS_ROOM * payloads.length;
-    if (payloads.length === 1 || batchCardText(pending, today).length > limit || batchCardPlain(pending, today).length > limit) {
-      // One action keeps the single card as it always was; the cards of several actions guard their cleanup.
-      const guarded = payloads.length > 1;
-      for (const payload of payloads) result[await this.proposeOne(payload, telegramUserId, placement, guarded, question)].push(payload);
-      return result;
-    }
-    let card: CardPost;
-    try {
-      card = await this.proposeBatch(payloads, telegramUserId, placement, question);
-    } catch (error) {
-      logError(this.options.logger, error, 'card_post_failed');
-      card = 'missing';
-    }
-    result[card].push(...payloads);
-    return result;
-  }
-
-  /** One card, a failure before its post counted as no card, so the cards already posted of the turn are kept. */
-  private async proposeOne(payload: ActionPayload, telegramUserId: number, placement: Placement, guarded: boolean, question?: CardQuestion): Promise<CardPost> {
-    try {
-      return await this.postCard(payload, telegramUserId, placement, guarded, question);
-    } catch (error) {
-      logError(this.options.logger, error, 'card_post_failed');
-      return 'missing';
-    }
-  }
-
-  private async proposeBatch(payloads: readonly ActionPayload[], telegramUserId: number, placement: Placement, question?: CardQuestion): Promise<CardPost> {
-    const { store, api, clock, logger, access } = this.options;
-    if (!(await access.execIn(telegramUserId, placement.chatId))) return 'missing';
-    const now = clock();
-    const ids = payloads.map(() => this.newId());
-    const batchId = ids[0]!;
-    const items: BatchItem[] = payloads.map((payload) => ({ payload, state: 'pending' }));
-    let postedId: number | null = null;
-    try {
-      for (const [index, payload] of payloads.entries()) {
-        await store.createPending({
-          id: ids[index]!,
-          telegramUserId,
-          chatId: placement.chatId,
-          kind: payload.kind,
-          payload,
-          createdAt: now,
-          expiresAt: new Date(now.getTime() + PENDING_TTL_MS),
-          batchId,
-          batchIndex: index,
-        });
-      }
-      const today = berlinDate(now);
-      let shown = '';
-      const messageId = await sendHtmlPart(api, logger, placement.chatId, batchCardText(items, today), {
-        ...placementOptions(placement),
-        reply_markup: cardKeyboard(payloads.some((payload) => payload.kind === 'save_fact'), batchId),
-      }, truncate(batchCardPlain(items, today), TELEGRAM_MAX_TEXT), { onSent: (_id, text) => (shown = text) });
-      postedId = messageId;
-      // Every action is linked to the card at once: none can be pressed before all are.
-      if (!(await store.bindBatchCard(batchId, messageId))) throw new Error('shared card not linked to its actions');
-      if (question && this.options.memory) {
-        // As for a single card: the turn awaits the store before it ends, and the card is recorded once.
-        const recorded = this.options.memory.recordAnswer({
-          chatId: placement.chatId,
-          threadId: placement.threadId ?? null,
-          messageId,
-          chatTitle: question.chatTitle,
-          text: shown,
-          replyTo: question.messageId,
-          askerId: telegramUserId,
-          tier: 'exec',
-          card: true,
-        });
-        question.stored?.push(recorded);
-      }
-      for (const payload of payloads) logger.info({ event: 'action_proposed', kind: payload.kind, batch: payloads.length }, 'action proposed');
-      return 'posted';
-    } catch (error) {
-      logError(logger, error, 'card_post_failed');
-      const dropped = await this.dropBatch(batchId);
-      if (dropped === 'live') return 'posted';
-      // A posted card may be linked and pressable: without a confirmed cleanup it is left as it is, and nobody is told to ask again.
-      if (dropped === 'unknown' && postedId !== null) return 'unknown';
-      if (postedId !== null) {
-        const today = berlinDate(clock());
-        const cancelled = items.map((item) => ({ ...item, state: 'cancelled' as const }));
-        // The card is posted but its rows are gone: its buttons would answer "stale" for good, so the card is closed.
-        await editHtmlMessage(api, logger, placement.chatId, postedId, batchCardText(cancelled, today), batchCardPlain(cancelled, today)).catch((e: unknown) =>
-          logError(logger, e, 'card_edit_failed'),
-        );
-      }
-      return 'missing';
+      return 'unknown';
     }
   }
 
@@ -501,16 +494,11 @@ export class ActionService {
    * confirm either; the actions then expire unless the card is pressed.
    */
   private async dropBatch(batchId: string): Promise<'removed' | 'live' | 'unknown'> {
-    const { store, logger } = this.options;
-    try {
-      if (await store.deleteBatchIfPending(batchId)) return 'removed';
-      const rows = await store.getBatch(batchId);
-      if (rows.length === 0) return 'removed';
-      return rows.some((row) => row.state !== 'pending') ? 'live' : 'unknown';
-    } catch (error) {
-      logError(logger, error, 'pending_delete_failed');
-      return 'unknown';
-    }
+    const { store } = this.options;
+    if (await store.deleteBatchIfPending(batchId)) return 'removed';
+    const rows = await store.getBatch(batchId);
+    if (rows.length === 0) return 'removed';
+    return rows.some((row) => row.state !== 'pending') ? 'live' : 'unknown';
   }
 
   /**
@@ -1358,9 +1346,7 @@ export class ActionService {
     let html: string;
     let plain: string;
     if (items.every((item): item is BatchItem => item !== null)) {
-      const today = berlinDate(clock());
-      html = batchCardText(items, today);
-      plain = batchCardPlain(items, today);
+      ({ html, plain } = this.shownBatch(items, berlinDate(clock())));
     } else {
       logger.warn({ event: 'batch_render_data_unreadable', batch: rows.length }, 'shared card render data unreadable');
       html = plain = `${BATCH_CARD_UNREADABLE}\n\n${batchTally(rows.filter((row) => row.state === 'done').length, rows.length)}`;
@@ -1431,11 +1417,21 @@ export class ActionService {
    * no asker, so only trusted links stay clickable and no @handle pings. Only
    * the display text is filtered; the payload that runs is never changed.
    */
-  private shownCard(payload: ActionPayload, state: CardState, today: string, created?: CreatedIssue, note?: CardNote): { html: string; plain: string; plainPiece: (piece: string) => string } {
+  private shownCard(payload: ActionPayload, state: CardState, today: string, created?: CreatedIssue, note?: CardNote): ShownText {
     const links = unaskedPolicy(this.options.linkTargets);
     return {
       html: filterLinks(cardText(payload, state, created, today, note), links),
       plain: filterPlainLinks(truncate(cardPlain(payload, state, created, today, note), TELEGRAM_MAX_TEXT), links),
+      plainPiece: (piece) => filterPlainLinks(piece, links),
+    };
+  }
+
+  /** A shared card as Telegram shows it, under the same link rule as `shownCard`; the payloads that run are never changed. */
+  private shownBatch(items: readonly BatchItem[], today: string): ShownText {
+    const links = unaskedPolicy(this.options.linkTargets);
+    return {
+      html: filterLinks(batchCardText(items, today), links),
+      plain: filterPlainLinks(truncate(batchCardPlain(items, today), TELEGRAM_MAX_TEXT), links),
       plainPiece: (piece) => filterPlainLinks(piece, links),
     };
   }

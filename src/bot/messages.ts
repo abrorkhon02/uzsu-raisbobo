@@ -403,35 +403,37 @@ async function handle(turn: Turn, person: Person): Promise<void> {
     });
   } catch (error) {
     await live.stop();
-    // The cards proposed before the failure are still posted, so the asker can confirm them.
-    await postCards(turn, person, cards);
+    // The cards proposed before the failure are still posted, so the asker can confirm them; a card that may still be
+    // live is named, as no answer follows.
+    const { unknown } = await postCards(turn, person, cards);
+    if (unknown.length > 0) await replySender(turn, allowed, 'exec')({ kind: 'fixed', text: CARD_STATE_UNKNOWN });
     throw error;
   }
   await live.stop();
-  const { posted, missing, unknown } = await postCards(turn, person, cards);
-  if ((unknown.length > 0 || missing.length > 0) && answer !== null) {
-    // A card that may still be live outweighs the missing ones: no line may suggest asking again for its actions.
-    const note =
-      unknown.length > 0 ? CARD_STATE_UNKNOWN : posted.length === 0 ? CARD_NOT_POSTED : cardsPartlyPosted(posted.map(actionLabel), missing.map(actionLabel));
-    answer = { ...answer, text: `${answer.text}\n\n${note}` };
-  }
-  await replySender(turn, allowed, 'exec')(answer);
+  const posted = await postCards(turn, person, cards);
+  await replySender(turn, allowed, 'exec')(answer === null ? null : withCardNote(answer, posted));
 }
 
-/** Posts the cards an exec turn proposed; says which actions got a card. Never throws. */
+/** Posts the cards an exec turn proposed; says what became of each (see `ActionService.proposeAll`, which never throws). */
 async function postCards(turn: Turn, person: Person, cards: readonly ActionPayload[]): Promise<CardsPosted> {
-  if (cards.length === 0) return { posted: [], missing: [], unknown: [] };
   const { options, placement, facts } = turn;
-  try {
-    return await options.actions.proposeAll(cards, person.telegramId, placement, {
-      messageId: facts.messageId,
-      chatTitle: facts.chatTitle,
-      ...(facts.stored ? { stored: facts.stored } : {}),
-    });
-  } catch (error) {
-    logError(options.logger, error, 'card_post_failed');
-    return { posted: [], missing: [...cards], unknown: [] };
-  }
+  return options.actions.proposeAll(cards, person.telegramId, placement, {
+    messageId: facts.messageId,
+    chatTitle: facts.chatTitle,
+    ...(facts.stored ? { stored: facts.stored } : {}),
+  });
+}
+
+/**
+ * The answer with what became of its cards. A card that may still be live outweighs the missing ones, and no line may
+ * suggest asking again for its actions: its warning follows a model answer and replaces a fixed line, every one of
+ * which is a status such as "try again in a bit". Otherwise the cards without one are named after the answer.
+ */
+function withCardNote(answer: Reply, { posted, missing, unknown }: CardsPosted): Reply {
+  if (unknown.length > 0) return { ...answer, text: answer.kind === 'fixed' ? CARD_STATE_UNKNOWN : `${answer.text}\n\n${CARD_STATE_UNKNOWN}` };
+  if (missing.length === 0) return answer;
+  const note = posted.length === 0 ? CARD_NOT_POSTED : cardsPartlyPosted(posted.map(actionLabel), missing.map(actionLabel));
+  return { ...answer, text: `${answer.text}\n\n${note}` };
 }
 
 /**

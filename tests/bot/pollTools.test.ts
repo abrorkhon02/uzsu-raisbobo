@@ -109,7 +109,7 @@ describe('create_poll', () => {
   it('sends allow_adding_options false for a stored create_poll card that predates the option', async () => {
     const h = await createHarness();
     const legacy = { kind: 'create_poll', askerName: 'Amina', question: 'Old?', options: ['a', 'b'], anonymous: false, multiple: false } satisfies ActionPayload;
-    expect(await h.app.actions.propose(legacy, TG.amina.id, { chatId: GROUP_ID })).toBe(true);
+    expect(await h.app.actions.propose(legacy, TG.amina.id, { chatId: GROUP_ID })).toBe('posted');
     await h.press(TG.amina, lastCard(h), '✅ Do it');
 
     expect(h.tg.callsOf('sendPoll')[0]!.payload).toMatchObject({ allow_adding_options: false });

@@ -156,7 +156,7 @@ describe('update_issue', () => {
       TG.amina.id,
       { chatId: TG.amina.id },
     );
-    expect(posted).toBe(true);
+    expect(posted).toBe('posted');
     const card = h.tg.cardsIn(TG.amina.id)[0]!;
 
     await h.press(TG.amina, card, '✅ Do it');
