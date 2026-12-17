@@ -135,6 +135,6 @@ describe('Linear action log comments', () => {
     expect(h.linear.mutations).toEqual([
       { method: 'createIssue', args: [{ teamId: 'team-ops', title: 'Plan the spring trip', description: 'Requested by Amina through RaisBobo.' }] },
     ]);
-    expect(h.tg.message(TG.amina.id, card.messageId).text.endsWith('✅ Created')).toBe(true);
+    expect(h.tg.message(TG.amina.id, card.messageId).text).toBe('Created OPS-101.');
   });
 });

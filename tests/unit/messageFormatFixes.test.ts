@@ -124,8 +124,8 @@ describe('the plain card', () => {
 
   it('puts the status above a quoted comment line "Done"', () => {
     const plain = cardPlain(payload, 'cancelled');
-    expect(plain).toContain('✖️ Cancelled\n\n');
-    expect(plain.indexOf('✖️ Cancelled')).toBeLessThan(plain.indexOf('> Done'));
+    expect(plain).toContain('Cancelled.\n\n');
+    expect(plain.indexOf('Cancelled.')).toBeLessThan(plain.indexOf('> Done'));
     expect(plain.split('\n').filter((line) => line === 'Done')).toEqual([]);
   });
 });

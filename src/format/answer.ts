@@ -1,5 +1,6 @@
 import { notionPageIdFromLink } from '../notion/link';
-import { escapeHtml, truncate } from '../text';
+import { safeUrl } from '../reminders/html';
+import { truncate } from '../text';
 import { DETAILS_MARKER, hasOpenFence, isClosingFence, isOpeningFence } from './html';
 
 /** The summary of an answer and, when there is more to say, its details; both still Markdown. */
@@ -116,7 +117,8 @@ export interface AnswerSource {
 }
 
 export const MAX_SOURCES = 3;
-const MAX_TITLE_CHARS = 60;
+/** Longest source button label. */
+export const MAX_SOURCE_BUTTON_CHARS = 30;
 
 /**
  * The pages the knowledge tools returned during one answer. Pages opened with
@@ -166,14 +168,26 @@ export class SourceCollector {
   }
 }
 
-/** The quiet line under a summary: `📄 <a>Title</a> · 📄 <a>Title</a>`, `📄 UK · <a>Title</a>` with a workspace; empty for no sources. */
-export function sourcesLine(sources: readonly AnswerSource[]): string {
-  return sources
-    .slice(0, MAX_SOURCES)
-    .map((source) => {
-      const title = truncate(source.title.replace(/\s+/g, ' ').trim(), MAX_TITLE_CHARS) || source.url;
-      const country = source.workspace === undefined ? '' : `${escapeHtml(source.workspace)} · `;
-      return `📄 ${country}<a href="${escapeHtml(source.url)}">${escapeHtml(title)}</a>`;
-    })
-    .join(' · ');
+/** One URL button of the sources keyboard. */
+export interface SourceButton {
+  text: string;
+  url: string;
+}
+
+/**
+ * The source buttons under an answer: one per source, its page title with the
+ * DE/UK prefix when present, cut to about 30 characters, and its https URL. A
+ * source without a safe URL is dropped; at most MAX_SOURCES buttons.
+ */
+export function sourceButtons(sources: readonly AnswerSource[]): SourceButton[] {
+  const buttons: SourceButton[] = [];
+  for (const source of sources) {
+    if (buttons.length >= MAX_SOURCES) break;
+    const url = safeUrl(source.url);
+    if (url === null) continue;
+    const title = source.title.replace(/[\p{Cc}\p{Cf}]/gu, ' ').replace(/\s+/g, ' ').trim();
+    const country = source.workspace === undefined ? '' : `${source.workspace} · `;
+    buttons.push({ text: truncate(`${country}${title || url}`, MAX_SOURCE_BUTTON_CHARS), url });
+  }
+  return buttons;
 }

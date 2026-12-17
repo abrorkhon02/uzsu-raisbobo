@@ -1,7 +1,7 @@
-import { GrammyError, type Api } from 'grammy';
+import { GrammyError, InlineKeyboard, type Api } from 'grammy';
 import type { Logger } from '../logger';
 import { placementOptions, type Placement } from '../services/actions';
-import { parseAnswer, sourcesLine, type AnswerSource, type AnswerTier } from './answer';
+import { parseAnswer, sourceButtons, type AnswerSource, type AnswerTier } from './answer';
 import { DETAILS_TITLE } from '../copy';
 import { expandableQuote, htmlToPlain, toPlainText, toTelegramHtml } from './html';
 import { splitMessage, truncate, visibleLength, TELEGRAM_MAX_TEXT } from '../text';
@@ -69,7 +69,8 @@ export async function sendHtmlPart(
 /**
  * Edits a message to HTML; when Telegram refuses the markup, the same edit goes
  * out once as plain text and `answer_html_rejected` is logged. The keyboard is
- * dropped, as with any edit that names none. Returns the plain text the edit shows.
+ * dropped, as with any edit that names none, unless `reply_markup` is given.
+ * Returns the plain text the edit shows.
  */
 export async function editHtmlMessage(
   api: Pick<Api, 'editMessageText'>,
@@ -78,15 +79,16 @@ export async function editHtmlMessage(
   messageId: number,
   html: string,
   plain: string = htmlToPlain(html),
+  replyMarkup?: { reply_markup: InlineKeyboard },
 ): Promise<string> {
   try {
-    await api.editMessageText(chatId, messageId, html, { parse_mode: 'HTML', link_preview_options: { is_disabled: true } });
+    await api.editMessageText(chatId, messageId, html, { parse_mode: 'HTML', link_preview_options: { is_disabled: true }, ...replyMarkup });
     return plain;
   } catch (error) {
     if (!rejectedHtml(error)) throw error;
     logger.warn({ event: 'answer_html_rejected' }, 'telegram rejected the answer markup, sent as plain text');
     const shown = truncate(plain, TELEGRAM_MAX_TEXT);
-    await api.editMessageText(chatId, messageId, shown, { link_preview_options: { is_disabled: true } });
+    await api.editMessageText(chatId, messageId, shown, { link_preview_options: { is_disabled: true }, ...replyMarkup });
     return shown;
   }
 }
@@ -127,23 +129,47 @@ export async function deliverAnswer(options: DeliverOptions, text: string, sourc
   const lead = summaryParts.slice(0, -1);
   const tail = summaryParts.at(-1) ?? '';
   let first = true;
-  const send = async (html: string, plain?: string): Promise<boolean> => {
+  const send = async (html: string, plain?: string, replyMarkup?: InlineKeyboard): Promise<boolean> => {
     if (!(await allowed())) return false;
-    await sendHtmlPart(api, logger, placement.chatId, html, placementOptions(first ? placement : { ...placement, replyTo: undefined }), plain, {
-      onSent: (id, shown) => options.sent?.(id, shown),
-      allowed,
-      plainPiece: (piece) => filterPlainLinks(piece, links),
-    });
+    await sendHtmlPart(
+      api,
+      logger,
+      placement.chatId,
+      html,
+      { ...placementOptions(first ? placement : { ...placement, replyTo: undefined }), ...(replyMarkup === undefined ? {} : { reply_markup: replyMarkup }) },
+      plain,
+      {
+        onSent: (id, shown) => options.sent?.(id, shown),
+        allowed,
+        plainPiece: (piece) => filterPlainLinks(piece, links),
+      },
+    );
     first = false;
     return true;
   };
   for (const part of lead) if (!(await send(part))) return;
-  // The rest of the answer is built as it goes out: the last piece of the summary, the sources line
-  // as it stands now (a page that closed meanwhile is left out) and the quote, cut at the limit.
+  // The rest of the answer is built as it goes out: the last piece of the summary and the quote, cut at
+  // the limit, with the sources buttons built now (a page that closed meanwhile is left out) on the last part.
   const current = readable(sources);
-  const rest = filteredParts([tail, sourcesLine(current), quote].filter((piece) => piece.length > 0).join('\n\n'), links);
+  const rest = filteredParts([tail, quote].filter((piece) => piece.length > 0).join('\n\n'), links);
+  const sourcesKeyboard = sourceKeyboard(current);
   const single = lead.length === 0 && rest.length === 1;
-  for (const part of rest) if (!(await send(part, single ? filterPlainLinks(plainOf(summary, details, current), links) : undefined))) return;
+  for (const [index, part] of rest.entries()) {
+    const last = index === rest.length - 1;
+    if (!(await send(part, single ? filterPlainLinks(plainOf(summary, details), links) : undefined, last ? sourcesKeyboard : undefined))) return;
+  }
+}
+
+/** The inline keyboard of source links, one button per row; undefined when there are none. */
+function sourceKeyboard(sources: readonly AnswerSource[]): InlineKeyboard | undefined {
+  const buttons = sourceButtons(sources);
+  if (buttons.length === 0) return undefined;
+  const keyboard = new InlineKeyboard();
+  for (const [index, button] of buttons.entries()) {
+    keyboard.url(button.text, button.url);
+    if (index < buttons.length - 1) keyboard.row();
+  }
+  return keyboard;
 }
 
 /**
@@ -165,7 +191,6 @@ function filteredParts(html: string, links: LinkPolicy): string[] {
 }
 
 /** Plain text of a whole one-message answer, from the model's own text. */
-function plainOf(summary: string, details: string | null, sources: readonly AnswerSource[]): string {
-  const links = sources.slice(0, 3).map((source) => `📄 ${source.workspace === undefined ? '' : `${source.workspace} · `}${source.title} (${source.url})`);
-  return [toPlainText(summary), links.join(' · '), details === null ? '' : toPlainText(details)].filter((piece) => piece.length > 0).join('\n\n');
+function plainOf(summary: string, details: string | null): string {
+  return [toPlainText(summary), details === null ? '' : toPlainText(details)].filter((piece) => piece.length > 0).join('\n\n');
 }

@@ -82,7 +82,8 @@ describe('get_knowledge_page with a pasted Notion link', () => {
     await h.send(privateText(TG.member, 'what does this say?'));
 
     expect(lastResult().content).toMatchObject({ title: 'Member guide', url: 'https://uzsu.notion.site/guide' });
-    expect(h.tg.messagesTo(TG.member.id)[0]!.payload.text).toContain('📄 DE · <a href="https://uzsu.notion.site/guide">Member guide</a>');
+    expect(h.tg.messagesTo(TG.member.id)[0]!.payload.text).not.toContain('📄');
+    expect(h.tg.latestShown(TG.member.id).buttons).toEqual([{ text: 'DE · Member guide', url: 'https://uzsu.notion.site/guide' }]);
     expect(de.pageReads).toEqual([]);
   });
 
@@ -121,7 +122,8 @@ describe('get_knowledge_page with a pasted Notion link', () => {
       content: { workspace: 'DE', title: 'Fresh page', url: created.url, text: 'Written this morning.', truncated: false },
       isError: false,
     });
-    expect(h.tg.messagesTo(TG.amina.id)[0]!.payload.text).toContain(`📄 DE · <a href="${created.url}">Fresh page</a>`);
+    expect(h.tg.messagesTo(TG.amina.id)[0]!.payload.text).not.toContain('📄');
+    expect(h.tg.latestShown(TG.amina.id).buttons).toEqual([{ text: 'DE · Fresh page', url: created.url }]);
     expect(await h.store.listKnowledgePages()).toEqual([]);
   });
 

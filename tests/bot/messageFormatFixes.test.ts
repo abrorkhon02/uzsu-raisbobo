@@ -76,14 +76,14 @@ describe('/access', () => {
 });
 
 describe('member answers and Notion visibility', () => {
-  it('shows the line while the page is still member-visible, with the details in the quote', async () => {
+  it('shows the source as a URL button while the page is still member-visible, with the details in the quote', async () => {
     const h = await harness({ notion: true, knowledgeIndex: index() });
     h.model.script(tool('get_knowledge_page', { id: 'page-open' }), text(WITH_DETAILS));
     await h.send(privateText(TG.member, 'how do I sign in?'));
-    const html = h.tg.latestShown(TG.member.id).html;
-    expect(html).toContain('📄 <a href="https://uzsu.notion.site/page-open">Member guide</a>');
-    expect(html).toContain('<blockquote expandable>');
-    expect(h.tg.latestShown(TG.member.id).buttons).toEqual([]);
+    const shown = h.tg.latestShown(TG.member.id);
+    expect(shown.html).toContain('<blockquote expandable>');
+    expect(shown.html).not.toContain('📄');
+    expect(shown.buttons).toEqual([{ text: 'Member guide', url: 'https://uzsu.notion.site/page-open' }]);
   });
 
   it('drops a source that closed before the line was sent', async () => {

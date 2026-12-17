@@ -89,13 +89,14 @@ describe('/help', () => {
 });
 
 describe('the reminder message', () => {
-  it('carries four buttons: Done, Got it, Tomorrow and Stop for this task, and no link button', async () => {
+  it('carries the four task buttons and one Open in Linear link button', async () => {
     const message = await remindedAmina({ url: 'https://linear.app/example/issue/OPS-1/pay-the-invoice' });
     expect(message.buttons).toEqual([
       { text: '✅ Done', data: `d:${qid('i1')}` },
       { text: '👍 Got it', data: `g:${qid('i1')}` },
       { text: '💤 Tomorrow', data: `z:${qid('i1')}` },
       { text: '🔕 Stop for this task', data: `m:${qid('i1')}` },
+      { text: 'Open in Linear', url: 'https://linear.app/example/issue/OPS-1/pay-the-invoice' },
     ]);
     expect(message.html).toContain('<a href="https://linear.app/example/issue/OPS-1/pay-the-invoice">OPS-1 Pay the invoice</a>');
   });
@@ -350,7 +351,7 @@ describe('Done', () => {
     expect(h.linear.issues.get('i1')!.state.name).toBe('In Progress');
     expect(h.tg.answers).toEqual([{ text: 'The team Design has no state named In Review. Nothing was changed.', alert: true }]);
     expect(h.tg.callsOf('editMessageText')).toEqual([]);
-    expect(h.tg.message(message.chatId, message.messageId).buttons).toHaveLength(4);
+    expect(h.tg.message(message.chatId, message.messageId).buttons).toHaveLength(5);
     const person = (await personOf(h, TG.amina));
     expect(await h.store.mutedIssueIds(person.id)).toEqual(new Set());
   });
@@ -488,7 +489,7 @@ describe('Stop reminding', () => {
     expect(await h.store.mutedIssueIds(amina.id)).toEqual(new Set());
     const bek = (await personOf(h, TG.bek));
     expect(await h.store.mutedIssueIds(bek.id)).toEqual(new Set());
-    expect(h.tg.message(message.chatId, message.messageId).buttons).toHaveLength(4);
+    expect(h.tg.message(message.chatId, message.messageId).buttons).toHaveLength(5);
   });
 
   it('says the button is out of date when the bot has no record of the message', async () => {

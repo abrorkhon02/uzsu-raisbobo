@@ -29,9 +29,14 @@ async function nextHistory(who = TG.amina): Promise<string> {
 
 const HALL = 'Book the hall for the winter meetup (https://linear.app/example/issue/OPS-12) OPS-12';
 const question = chatLine('Amina', 'move OPS-12 to the 30th');
-/** The card as the context holds it, with its outcome line when it has one, then the bot's own line. */
-const cardLines = (status?: string): string =>
-  `${chatLine('RaisBobo (bot)', `[card] Move due date to 30 Nov\n\n${status === undefined ? '' : `${status}\n\n`}${HALL}`)}\n${chatLine('RaisBobo (bot)', 'Card is up.')}`;
+/** The pending card as the context holds it on its own line. */
+const pendingLine = chatLine('RaisBobo (bot)', `[card] Move due date to 30 Nov\n\n${HALL}`);
+/** A resolved card shows only its one-line result. */
+const resolvedLine = (result: string): string => chatLine('RaisBobo (bot)', `[card] ${result}`);
+/** The pending card and then the bot's own line after the question. */
+const answerLine = chatLine('RaisBobo (bot)', 'Card is up.');
+const cardLines = (): string => `${pendingLine}\n${answerLine}`;
+const resolvedWithAnswer = (result: string): string => `${resolvedLine(result)}\n${answerLine}`;
 const waiting = cardLines();
 
 describe('card outcomes in the conversation history', () => {
@@ -40,14 +45,16 @@ describe('card outcomes in the conversation history', () => {
     expect(await nextHistory()).toBe(`${question}\n${waiting}`);
 
     await h.press(TG.amina, card, '✅ Do it');
-    expect(await nextHistory()).toContain(cardLines('✅ Done'));
+    const history = await nextHistory();
+    expect(history).toContain(resolvedLine('Due date of OPS-12 moved to 30 Nov.'));
+    expect(history).not.toContain('Move due date to 30 Nov');
   });
 
   it('records a cancelled card', async () => {
     const card = await propose();
     await h.press(TG.amina, card, 'Cancel');
 
-    expect(await nextHistory()).toBe(`${question}\n${cardLines('✖️ Cancelled')}`);
+    expect(await nextHistory()).toBe(`${question}\n${resolvedWithAnswer('Cancelled.')}`);
   });
 
   it('records a failed card when Linear refuses', async () => {
@@ -55,14 +62,14 @@ describe('card outcomes in the conversation history', () => {
     h.linear.updateIssue = () => Promise.reject(new LinearError('nope', 'REJECTED'));
     await h.press(TG.amina, card, '✅ Do it');
 
-    expect(await nextHistory()).toBe(`${question}\n${cardLines('⚠️ Linear did not confirm. Check the issue before retrying.')}`);
+    expect(await nextHistory()).toBe(`${question}\n${resolvedWithAnswer('OPS-12: ⚠️ Linear did not confirm. Check the issue before retrying.')}`);
   });
 
   it('records an expired card swept by the minute timer', async () => {
     await propose();
     await h.advance(10 * MINUTE);
 
-    expect(await nextHistory()).toBe(`${question}\n${cardLines('⏳ Expired')}`);
+    expect(await nextHistory()).toBe(`${question}\n${resolvedWithAnswer('OPS-12: ⏳ Expired')}`);
   });
 
   it('records an expired card found by a late press', async () => {
@@ -70,7 +77,7 @@ describe('card outcomes in the conversation history', () => {
     h.now.value = new Date(h.now.value.getTime() + 10 * MINUTE);
     await h.press(TG.amina, card, '✅ Do it');
 
-    expect(await nextHistory()).toBe(`${question}\n${cardLines('⏳ Expired')}`);
+    expect(await nextHistory()).toBe(`${question}\n${resolvedWithAnswer('OPS-12: ⏳ Expired')}`);
   });
 
   it('adds nothing for a press by another person or a second press', async () => {
@@ -92,7 +99,7 @@ describe('card outcomes in the conversation history', () => {
     h.model.script(text('ok'));
     await h.send(topicText(TG.amina, GROUP_ID, 7, `${BOT_MENTION} again?`));
     const after = contextOf(h.model.requests.at(-1)!).recent.join('\n');
-    expect(after).toContain(cardLines('✅ Done'));
+    expect(after).toContain(resolvedLine('Due date of OPS-12 moved to 30 Nov.'));
     expect(after).not.toContain('Cancelled');
     expect(after.split('[card]')).toHaveLength(2);
   });
@@ -110,7 +117,7 @@ describe('card outcomes in the conversation history', () => {
     expect(history).toContain(chatLine('Bek', `${BOT_MENTION} hello`));
     expect(history).toContain(chatLine('RaisBobo (bot)', 'Bek answer.'));
     expect(history).toContain(chatLine('Amina', `${BOT_MENTION} move OPS-12 to the 30th`));
-    expect(history.join('\n')).toContain(cardLines('✅ Done'));
+    expect(history.join('\n')).toContain(resolvedLine('Due date of OPS-12 moved to 30 Nov.'));
     expect(history.join('\n').split('[card]')).toHaveLength(2);
   });
 
@@ -130,6 +137,6 @@ describe('card outcomes in the conversation history', () => {
     expect(history).toContain(chatLine('Amina', `${BOT_MENTION} move OPS-12 to the 30th`));
     expect(history).toContain(chatLine('Amina', `${BOT_MENTION} hello`));
     expect(history).toContain(chatLine('RaisBobo (bot)', 'Plain answer.'));
-    expect(history.join('\n')).toContain(cardLines('✅ Done'));
+    expect(history.join('\n')).toContain(resolvedLine('Due date of OPS-12 moved to 30 Nov.'));
   });
 });

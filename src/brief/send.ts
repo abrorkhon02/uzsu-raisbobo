@@ -1,8 +1,8 @@
 import { InlineKeyboard, type Api } from 'grammy';
 import { briefText } from '../copy';
 import { sendHtmlPart } from '../format/deliver';
-import { expandableQuote } from '../format/html';
 import { splitHtml } from '../format/split';
+import { TELEGRAM_MAX_TEXT, visibleLength } from '../text';
 import { logError, type Logger } from '../logger';
 import { safeUrl } from '../reminders/html';
 import type { BriefMessage } from './types';
@@ -15,13 +15,14 @@ export interface BriefSendOptions {
 }
 
 /**
- * Sends a brief to a private chat: the summary, with the team lists in an
- * expandable quote when there are any, and an "Open Linear" button when the
- * workspace is known. Markup Telegram refuses goes out as plain text.
+ * Sends a brief to a private chat: the summary, then the folded detail blocks
+ * (one per team), packed into messages of at most Telegram's limit without ever
+ * cutting inside a block, and the Linear link buttons on the last message.
+ * Markup Telegram refuses goes out as plain text.
  */
 export async function sendBrief(options: BriefSendOptions, chatId: number, message: BriefMessage): Promise<void> {
-  const details = message.details === null || message.details.trim() === '' ? null : message.details;
-  const parts = splitHtml(details === null ? message.summary : `${message.summary}\n\n${expandableQuote(details)}`);
+  const blocks = message.details.map((block) => block.trim()).filter((block) => block.length > 0);
+  const parts = packBrief(message.summary, blocks);
   const url = message.linearUrl === null ? null : safeUrl(message.linearUrl);
   const links = (message.linearLinks ?? []).flatMap((entry) => {
     const safe = safeUrl(entry.url);
@@ -50,4 +51,25 @@ export async function sendBrief(options: BriefSendOptions, chatId: number, messa
       return;
     }
   }
+}
+
+/**
+ * Packs the summary and the whole detail blocks into messages of at most
+ * `limit` visible characters. Blocks are never cut: a block that does not fit
+ * starts the next message. Only a single block larger than the limit is split.
+ */
+function packBrief(summary: string, blocks: readonly string[], limit = TELEGRAM_MAX_TEXT): string[] {
+  const pieces = [...splitHtml(summary, limit), ...blocks.flatMap((block) => (visibleLength(block) > limit ? splitHtml(block, limit) : [block]))];
+  const parts: string[] = [];
+  let current = '';
+  for (const piece of pieces) {
+    if (current === '') current = piece;
+    else if (visibleLength(current) + 2 + visibleLength(piece) <= limit) current = `${current}\n\n${piece}`;
+    else {
+      parts.push(current);
+      current = piece;
+    }
+  }
+  if (current !== '') parts.push(current);
+  return parts;
 }

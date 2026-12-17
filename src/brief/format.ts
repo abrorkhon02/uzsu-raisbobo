@@ -1,6 +1,7 @@
 import { TIME_ZONE } from '../clock';
 import { briefText, line } from '../copy';
 import type { HealthLine } from '../health/checks';
+import { expandableQuote } from '../format/html';
 import { safeUrl } from '../reminders/html';
 import { escapeHtml, type Pick } from '../text';
 import type { BriefCountry, BriefData, BriefGitHubSection, BriefIssueLine, BriefLink, BriefLinearSection, BriefMailSection, BriefMessage } from './types';
@@ -35,7 +36,7 @@ export function formatBrief(data: BriefData, now: Date, pick: Pick): BriefMessag
   const sections = [head, rows.join('\n'), quietNames.length === 0 ? '' : `${quietNames.join(', ')}: ${briefText.quiet}`].filter((part) => part !== '');
   return {
     summary: sections.join('\n\n'),
-    details: data.linear === null ? null : detailsText(data.linear),
+    details: teamDetails(data),
     linearUrl: data.linear?.url ?? null,
     ...(data.linear !== null && data.linear.countries.length > 1 ? { linearLinks: countryLinks(data.linear) } : {}),
   };
@@ -63,12 +64,14 @@ function link(item: BriefIssueLine): string {
   return url === null ? id : `<a href="${escapeHtml(url)}">${id}</a>`;
 }
 
-function lateLabel(item: BriefIssueLine): string {
-  return item.daysLate === undefined ? '' : ` · ${item.daysLate} d`;
+function ageLabel(item: BriefIssueLine): string {
+  if (item.daysLate !== undefined) return ` · ${item.daysLate} d late`;
+  if (item.daysStuck !== undefined) return ` · ${item.daysStuck} d stuck`;
+  return '';
 }
 
 function itemText(item: BriefIssueLine): string {
-  return `${link(item)} ${escapeHtml(item.title)} · ${escapeHtml(item.assignee)}${lateLabel(item)}`;
+  return `${link(item)} ${escapeHtml(item.title)} · ${escapeHtml(item.assignee)}${ageLabel(item)}`;
 }
 
 /** "⚠️ 3 overdue · 4 stuck"; the warning only when something is overdue. Null when every count is zero. */
@@ -142,30 +145,78 @@ function healthBlock(health: readonly HealthLine[] | null): { lines: Block; quie
   return { lines: [serviceLine(name, down.map((entry) => `⚠️ ${escapeHtml(entry.label)} ${escapeHtml(entry.detail)}`).join(' · '))], quiet: false };
 }
 
+/** One team across the Linear states, with its lines and overflow counts. */
+interface TeamDetails {
+  id: string;
+  name: string;
+  country: BriefCountry | null;
+  overdue: BriefIssueLine[];
+  overdueMore: number;
+  dueToday: BriefIssueLine[];
+  dueTodayMore: number;
+  stuck: BriefIssueLine[];
+  stuckMore: number;
+}
+
+function teamTotal(lines: readonly BriefIssueLine[], more: number): number {
+  return lines.length + more;
+}
+
+function compareId(a: BriefIssueLine, b: BriefIssueLine): number {
+  return a.identifier < b.identifier ? -1 : a.identifier > b.identifier ? 1 : 0;
+}
+
+/** One team as a folded block: heading with the country, then overdue, due today and stuck lines. */
+function teamBlock(team: TeamDetails): string {
+  const heading = team.country === null ? escapeHtml(team.name) : `${escapeHtml(team.name)} · ${escapeHtml(briefText.countries[team.country])}`;
+  const rows: string[] = [bold(heading)];
+  const section = (name: string, lines: readonly BriefIssueLine[], more: number): void => {
+    if (lines.length === 0) return;
+    rows.push(italic(name), ...lines.map((item) => `• ${itemText(item)}`), ...(more > 0 ? [`+${more} more`] : []));
+  };
+  const overdue = [...team.overdue].sort((a, b) => (b.daysLate ?? 0) - (a.daysLate ?? 0) || compareId(a, b));
+  const dueToday = [...team.dueToday].sort(compareId);
+  const stuck = [...team.stuck].sort((a, b) => (b.daysStuck ?? 0) - (a.daysStuck ?? 0) || compareId(a, b));
+  section(briefText.headings.overdue, overdue, team.overdueMore);
+  section(briefText.headings.dueToday, dueToday, team.dueTodayMore);
+  section(briefText.headings.stuck, stuck, team.stuckMore);
+  return expandableQuote(rows.join('\n'));
+}
+
 /**
- * The full team lists of every Linear state that has items, grouped by
- * country when both countries have items; null when there are none.
+ * The folded detail blocks: one per Linear team (most urgent first: overdue
+ * count, due today, stuck, then name). Empty when there are no team blocks.
  */
-function detailsText(section: BriefLinearSection): string | null {
-  const states = [
-    { name: briefText.headings.overdue, count: section.overdueCount, groups: section.overdue },
-    { name: briefText.headings.dueToday, count: section.dueTodayCount, groups: section.dueToday },
-    { name: briefText.headings.stuck, count: section.stuckCount, groups: section.stuck },
-  ].filter((state) => state.count > 0 && state.groups.length > 0);
-  if (states.length === 0) return null;
-  const buckets: (BriefCountry | null)[] = ['DE', 'UK', null];
-  const present = buckets.filter((country) => states.some((state) => state.groups.some((group) => group.country === country)));
-  const headed = present.includes('DE') && present.includes('UK');
-  const blocks = present.map((country) => {
-    const rows = states.flatMap((state) => {
-      const groups = state.groups.filter((group) => group.country === country);
-      if (groups.length === 0) return [];
-      const more = groups.reduce((sum, group) => sum + group.more, 0);
-      return [italic(state.name), ...groups.flatMap((group) => group.lines.map((item) => `• ${itemText(item)}`)), ...(more > 0 ? [`+${more} more`] : [])];
-    });
-    return [...(headed && country !== null ? [bold(briefText.countries[country])] : []), ...rows].join('\n');
-  });
-  return blocks.join('\n\n');
+function teamDetails(data: BriefData): string[] {
+  const blocks: string[] = [];
+  const section = data.linear;
+  if (section !== null) {
+    const teams = new Map<string, TeamDetails>();
+    const add = (groups: readonly { teamId: string; team: string; country: BriefCountry | null; lines: BriefIssueLine[]; more: number }[], key: 'overdue' | 'dueToday' | 'stuck'): void => {
+      for (const group of groups) {
+        let team = teams.get(group.teamId);
+        if (!team) {
+          team = { id: group.teamId, name: group.team, country: group.country, overdue: [], overdueMore: 0, dueToday: [], dueTodayMore: 0, stuck: [], stuckMore: 0 };
+          teams.set(group.teamId, team);
+        }
+        team[key].push(...group.lines);
+        team[`${key}More`] += group.more;
+      }
+    };
+    add(section.overdue, 'overdue');
+    add(section.dueToday, 'dueToday');
+    add(section.stuck, 'stuck');
+    const ordered = [...teams.values()].sort(
+      (a, b) =>
+        teamTotal(b.overdue, b.overdueMore) - teamTotal(a.overdue, a.overdueMore) ||
+        teamTotal(b.dueToday, b.dueTodayMore) - teamTotal(a.dueToday, a.dueTodayMore) ||
+        teamTotal(b.stuck, b.stuckMore) - teamTotal(a.stuck, a.stuckMore) ||
+        (a.name < b.name ? -1 : a.name > b.name ? 1 : 0) ||
+        (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
+    );
+    for (const team of ordered) blocks.push(teamBlock(team));
+  }
+  return blocks;
 }
 
 /** "Sun 8 Nov" in the Berlin calendar. */

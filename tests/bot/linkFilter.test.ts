@@ -98,6 +98,8 @@ describe('links and mentions on a card', () => {
     expect((h.linear.mutations[0]!.args[0] as { description: string }).description).toBe(`${description}\n\nRequested by Amina through RaisBobo.`);
     const edited = h.tg.callsOf('editMessageText').filter((call) => call.payload.message_id === posted.messageId);
     expect(edited.length).toBeGreaterThan(0);
-    for (const call of edited) expect(String(call.payload.text)).toContain(shown);
+    // The edited card is the one-line result: no model text, no link and no ping leaks into it.
+    for (const call of edited) expect(String(call.payload.text)).toBe('Created OPS-101.');
+    expect(h.tg.message(TG.amina.id, posted.messageId!).buttons).toEqual([{ text: 'Open OPS-101', url: 'https://linear.app/example/issue/OPS-101' }]);
   });
 });

@@ -7,7 +7,7 @@ import { BOT_MENTION, groupText, privateText } from '../helpers/telegram';
 const BRIEF: BriefProvider = {
   build: () =>
     Promise.resolve({
-      message: { summary: '<b>MORNING BRIEF</b>', details: null, linearUrl: null },
+      message: { summary: '<b>MORNING BRIEF</b>', details: [], linearUrl: null },
       counts: { overdue: 0, dueToday: 0, stuck: 0, pulls: 0, failingCi: 0, healthDown: 0 },
     }),
 };

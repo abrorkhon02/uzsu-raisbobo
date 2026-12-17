@@ -173,7 +173,7 @@ export class NewTaskService {
         ...HTML_OPTIONS,
         message_thread_id: department.topicId,
         disable_notification: true,
-        reply_markup: reminderKeyboard(issue.id),
+        reply_markup: reminderKeyboard(issue.id, snapshot.url),
       });
       summary.announced += 1;
       // The buttons under the message find their person through this record.

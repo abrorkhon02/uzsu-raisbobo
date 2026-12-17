@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { capDetails, parseAnswer, FOLD_DETAILS_CHARS, SourceCollector, sourcesLine } from '../../src/format/answer';
+import { capDetails, parseAnswer, FOLD_DETAILS_CHARS, SourceCollector, sourceButtons } from '../../src/format/answer';
 import { toTelegramHtml } from '../../src/format/html';
 
 describe('parseAnswer', () => {
@@ -156,14 +156,31 @@ describe('sources', () => {
     expect(sources.sources()).toEqual([]);
   });
 
-  it('renders one quiet line with escaped titles', () => {
-    expect(sourcesLine([])).toBe('');
+  it('builds one URL button per source and drops unsafe urls', () => {
+    expect(sourceButtons([])).toEqual([]);
     expect(
-      sourcesLine([
+      sourceButtons([
         { title: 'Event rules', url: 'https://n.example/r?a=1&b=2' },
         { title: 'Q&A <guide>', url: 'https://n.example/g' },
+        { title: 'Bad', url: 'javascript:alert(1)' },
+        { title: 'Insecure', url: 'http://n.example/i' },
       ]),
-    ).toBe('📄 <a href="https://n.example/r?a=1&amp;b=2">Event rules</a> · 📄 <a href="https://n.example/g">Q&amp;A &lt;guide&gt;</a>');
+    ).toEqual([
+      { text: 'Event rules', url: 'https://n.example/r?a=1&b=2' },
+      { text: 'Q&A <guide>', url: 'https://n.example/g' },
+    ]);
+  });
+
+  it('cuts a button label to about 30 characters and keeps at most three', () => {
+    const buttons = sourceButtons([
+      { title: 'A very long page title that keeps going on and on', url: 'https://n.example/1' },
+      { title: 'Two', url: 'https://n.example/2' },
+      { title: 'Three', url: 'https://n.example/3' },
+      { title: 'Four', url: 'https://n.example/4' },
+    ]);
+    expect(buttons).toHaveLength(3);
+    expect(buttons[0]!.text).toBe('A very long page title that k…');
+    expect(buttons[0]!.text.length).toBeLessThanOrEqual(30);
   });
 });
 
@@ -174,21 +191,22 @@ describe('sources with two workspaces', () => {
   it('shows the country before the title when both workspaces are configured', () => {
     const sources = new SourceCollector(true);
     sources.note('search_knowledge', hitsOf(['Hall rules', 'https://n.example/1', 'DE'], ['Visa guide', 'https://n.example/2', 'UK']));
-    expect(sourcesLine(sources.sources())).toBe(
-      '📄 DE · <a href="https://n.example/1">Hall rules</a> · 📄 UK · <a href="https://n.example/2">Visa guide</a>',
-    );
+    expect(sourceButtons(sources.sources())).toEqual([
+      { text: 'DE · Hall rules', url: 'https://n.example/1' },
+      { text: 'UK · Visa guide', url: 'https://n.example/2' },
+    ]);
   });
 
-  it('leaves the line unchanged with one workspace, even though the hits carry a label', () => {
+  it('leaves the label without a country with one workspace, even though the hits carry a label', () => {
     const sources = new SourceCollector(false);
     sources.note('search_knowledge', hitsOf(['Hall rules', 'https://n.example/1', 'DE']));
-    expect(sourcesLine(sources.sources())).toBe('📄 <a href="https://n.example/1">Hall rules</a>');
+    expect(sourceButtons(sources.sources())).toEqual([{ text: 'Hall rules', url: 'https://n.example/1' }]);
   });
 
-  it('labels an opened page and still escapes and filters links', () => {
+  it('labels an opened page and drops an unsafe source', () => {
     const sources = new SourceCollector(true);
     sources.note('get_knowledge_page', JSON.stringify({ workspace: 'UK', title: 'A <b>', url: 'https://n.example/a', text: 't', truncated: false }));
     sources.note('get_knowledge_page', JSON.stringify({ workspace: 'UK', title: 'Bad', url: 'javascript:alert(1)', text: 't', truncated: false }));
-    expect(sourcesLine(sources.sources())).toBe('📄 UK · <a href="https://n.example/a">A &lt;b&gt;</a>');
+    expect(sourceButtons(sources.sources())).toEqual([{ text: 'UK · A <b>', url: 'https://n.example/a' }]);
   });
 });

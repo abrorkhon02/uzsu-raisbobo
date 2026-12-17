@@ -42,7 +42,7 @@ describe('update_issue', () => {
       { method: 'updateIssue', args: ['issue-OPS-12', { stateId: 'ops-progress', dueDate: '2026-11-30' }] },
       { method: 'addComment', args: ['issue-OPS-12', 'Log: Amina asked to move the status from Todo to In Progress and update deadline from 2026-11-20 to 2026-11-30. Done.'] },
     ]);
-    expect(h.tg.message(TG.amina.id, cards[0]!.messageId).text).toBe(`Move to In Progress\nMove due date to 30 Nov\n\n${ISSUE}\n\n✅ Done`);
+    expect(h.tg.message(TG.amina.id, cards[0]!.messageId).text).toBe('OPS-12 moved to In Progress.\nDue date of OPS-12 moved to 30 Nov.');
   });
 
   it('lists a state, a cleared due date and an unassign as three lines of one card', async () => {
@@ -80,7 +80,7 @@ describe('update_issue', () => {
     // The override replaces the recording method, so only the applied change is logged.
     expect(h.linear.mutations).toEqual([{ method: 'updateIssue', args: ['issue-OPS-12', { stateId: 'ops-progress', dueDate: '2026-11-30' }] }]);
     expect(commentCalls).toEqual([['issue-OPS-12', 'Log: Amina asked to move the status from Todo to In Progress and update deadline from 2026-11-20 to 2026-11-30. Done.']]);
-    expect(h.tg.message(TG.amina.id, cards[0]!.messageId).text).toContain('✅ Done');
+    expect(h.tg.message(TG.amina.id, cards[0]!.messageId).text).toBe('OPS-12 moved to In Progress.\nDue date of OPS-12 moved to 30 Nov.');
     expect((await h.actionLog()).map((e) => e.outcome)).toEqual(['done']);
   });
 
@@ -90,7 +90,7 @@ describe('update_issue', () => {
 
     const history = await nextHistory();
     expect(history).toContain(chatLine('Amina', 'move OPS-12 to in progress and set the due date to the 30th'));
-    expect(history).toMatch(/\[2026-11-08 13:00 RaisBobo \(bot\)\] \[card\] Move to In Progress\nMove due date to 30 Nov\n\n[\s\S]*✅ Done[\s\S]*\n\[2026-11-08 13:00 RaisBobo \(bot\)\] Card is waiting\./);
+    expect(history).toMatch(/\[2026-11-08 13:00 RaisBobo \(bot\)\] \[card\] OPS-12 moved to In Progress\.\nDue date of OPS-12 moved to 30 Nov\.\n\[2026-11-08 13:00 RaisBobo \(bot\)\] Card is waiting\./);
   });
 
   it('fails as a whole: one call, nothing half applied, a failed card', async () => {
@@ -104,9 +104,8 @@ describe('update_issue', () => {
 
     // The fake records the attempt: one call carrying both fields, never two separate ones.
     expect(h.linear.mutations).toEqual([{ method: 'updateIssue', args: ['issue-OPS-12', { stateId: 'ops-progress', dueDate: '2026-11-30' }] }]);
-    expect(h.tg.message(TG.amina.id, cards[0]!.messageId).text).toBe(
-      `Move to In Progress\nMove due date to 30 Nov\n\n${ISSUE}\n\n⚠️ Linear did not confirm. Check the issue before retrying.`,
-    );
+    expect(h.tg.message(TG.amina.id, cards[0]!.messageId).text).toBe('OPS-12: ⚠️ Linear did not confirm. Check the issue before retrying.');
+    expect(h.tg.message(TG.amina.id, cards[0]!.messageId).buttons).toEqual([]);
     expect((await h.actionLog()).map((e) => e.outcome)).toEqual(['failed']);
   });
 
@@ -118,6 +117,7 @@ describe('update_issue', () => {
     expect(card.text).toBe(`Priority: Medium → High\n\n${ISSUE}`);
 
     await h.press(TG.amina, card, '✅ Do it');
+    expect(h.tg.message(TG.amina.id, card.messageId).text).toBe('Priority of OPS-12 set to High.');
     expect(h.linear.mutations).toEqual([
       { method: 'updateIssue', args: ['issue-OPS-12', { priority: 2 }] },
       { method: 'addComment', args: ['issue-OPS-12', 'Log: Amina asked to change the priority from Medium to High. Done.'] },

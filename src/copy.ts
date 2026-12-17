@@ -184,7 +184,7 @@ export const cardStatus = {
   done: '✅ Done',
   created: '✅ Created',
   failed: '⚠️ Linear did not confirm. Check the issue before retrying.',
-  cancelled: '✖️ Cancelled',
+  cancelled: 'Cancelled.',
   expired: '⏳ Expired',
   interrupted: '⚠️ Interrupted, nothing confirmed. Check Linear before asking again.',
 } as const;
@@ -202,7 +202,7 @@ export const linearStatus = {
 
 /** The status line of a Notion card that has ended with a write, a failure or no outcome. */
 export const notionStatus = {
-  done: '✅ Written to Notion',
+  done: 'Written to Notion.',
   failed: '⚠️ Notion did not confirm. Check the page before retrying.',
   interrupted: '⚠️ Interrupted, nothing confirmed. Check the Notion page before asking again.',
   partial: '⚠️ Partly written to Notion: a later part failed. Check the page before retrying.',
@@ -214,15 +214,15 @@ export const notionStatus = {
 
 /** The status line of a save card that has ended with a save, failed to save, or stopped without an outcome. */
 export const saveStatus = {
-  exec: '✅ Saved for leadership',
-  members: '✅ Saved for leadership and members',
+  exec: 'Saved for leadership.',
+  members: 'Saved for leadership and members.',
   failed: '⚠️ Not saved. Ask again.',
   interrupted: '⚠️ Interrupted, save not confirmed. Check before saving again.',
 } as const;
 
 /** The status line of a people register card that has ended. */
 export const personStatus = {
-  done: '✅ Saved in the register',
+  done: 'Saved in the register.',
   failed: '⚠️ Not saved. Ask again.',
   interrupted: '⚠️ Interrupted, save not confirmed. Check the register before asking again.',
   rejected: {
@@ -235,10 +235,10 @@ export const personStatus = {
 /** The status line of a poll or pin card that has ended. */
 export const pollStatus = {
   done: {
-    create_poll: '✅ Poll posted',
-    close_poll: '✅ Poll closed',
-    pin_message: '✅ Pinned',
-    unpin_message: '✅ Unpinned',
+    create_poll: 'Poll posted.',
+    close_poll: 'Poll closed.',
+    pin_message: 'Message pinned.',
+    unpin_message: 'Message unpinned.',
   },
   failed: '⚠️ Not confirmed. Check the chat before asking again.',
   interrupted: '⚠️ Interrupted, nothing confirmed. Check the chat before asking again.',
@@ -250,7 +250,7 @@ export const pollStatus = {
 
 /** The status line of a reminder card that has ended. */
 export const reminderStatus = {
-  done: '✅ Reminder set',
+  done: 'Reminder set.',
   failed: '⚠️ Not confirmed. Ask again.',
   interrupted: '⚠️ Interrupted, nothing confirmed. Ask for the list of reminders before asking again.',
   rejected: {
@@ -262,7 +262,7 @@ export const reminderStatus = {
 
 /** The status line of a forget card that has ended with a delete, or could not confirm one. */
 export const forgetStatus = {
-  done: '✅ Forgotten',
+  done: 'Message forgotten.',
   failed: '⚠️ Not confirmed. Ask again.',
 } as const;
 

@@ -83,7 +83,7 @@ describe('set_reminder for a chat, by an exec', () => {
     expect(stored.map((r) => [r.chatId, r.threadId, r.createdBy, r.createdByTier, r.text, r.dueAt.toISOString(), r.repeat])).toEqual([
       [GROUP_ID, 9, TG.amina.id, 'exec', 'Send the poster', '2026-11-08T17:00:00.000Z', 'weekly'],
     ]);
-    expect(lastCard(h).text).toContain('✅ Reminder set');
+    expect(lastCard(h).text).toBe('Reminder set.');
   });
 
   it('refuses a past time and a time more than 365 days ahead, with no card', async () => {
