@@ -1,6 +1,7 @@
 import Anthropic from '@anthropic-ai/sdk';
 import type { Access } from './access';
 import type { MemberLimits } from './accessRegister';
+import type { LiveStatus } from './bot/liveStatus';
 import { berlinClockLabel, berlinDate, berlinDateTime, type Clock } from './clock';
 import { DEFAULT_MODEL } from './config';
 import { line, memberCappedLine } from './copy';
@@ -116,8 +117,8 @@ export interface Question {
   /** The photo, image or PDF sent with the question. */
   file?: AttachedFile;
   context: ExecToolContext;
-  /** Shows the typing indicator; failures are ignored by the caller. */
-  typing: () => Promise<void>;
+  /** Live state of the answer: typing and the status message; never throws. */
+  live: LiveStatus;
 }
 
 /** A question of the member tier: no /deep, no person, its own window. */
@@ -128,8 +129,8 @@ export interface MemberQuestion {
   /** The photo, image or PDF sent with the question. */
   file?: AttachedFile;
   context: MemberToolContext;
-  /** Shows the typing indicator; failures are ignored by the caller. */
-  typing: () => Promise<void>;
+  /** Live state of the answer: typing and the status message; never throws. */
+  live: LiveStatus;
 }
 
 /** One run of the model loop, as answer() and answerMember() set it up. */
@@ -156,7 +157,7 @@ interface Turn {
   context: ToolContext;
   /** The access rule of this tier, checked again before every model call and every tool dispatch. */
   stillServed: () => Promise<boolean>;
-  typing: () => Promise<void>;
+  live: LiveStatus;
 }
 
 /**
@@ -213,7 +214,7 @@ export class Assistant {
       maxRounds: MAX_TOOL_ROUNDS,
       context: question.context,
       stillServed: async () => (await this.options.access.execIn(userId, question.context.chat.id)) !== null,
-      typing: question.typing,
+      live: question.live,
     });
   }
 
@@ -271,7 +272,7 @@ export class Assistant {
       maxCallsPerRound: MAX_MEMBER_TOOLS_PER_ROUND,
       context: question.context,
       stillServed: async () => (await this.options.access.tier(userId)).kind !== 'none',
-      typing: question.typing,
+      live: question.live,
     });
   }
 
@@ -330,7 +331,7 @@ export class Assistant {
           logger.info({ event: 'rate_limited' }, 'rate limited');
           return finish(this.fixed('rateLimited'), false);
         }
-        await turn.typing();
+        turn.live.begin();
         try {
           response = await this.options.model.createMessage(request);
         } catch (error) {
@@ -413,6 +414,7 @@ export class Assistant {
         continue;
       }
       if (!(await turn.stillServed())) return null;
+      turn.live.step(call.name);
       const offered = turn.tools.some((tool) => tool.name === 'ask_chat_history');
       const outcome =
         call.name === 'ask_chat_history' && offered
