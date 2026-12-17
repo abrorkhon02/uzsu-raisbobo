@@ -5,7 +5,7 @@ import { fallbackRegister, type AccessRegister } from './accessRegister';
 import { Assistant } from './assistant';
 import type { BriefProvider } from './brief/types';
 import { GroupAnswers } from './bot/answers';
-import { callbackComposer, oldDetailsComposer } from './bot/callbacks';
+import { callbackComposer, earlyCallbacksComposer } from './bot/callbacks';
 import { doorComposer } from './door/bot';
 import { wrongDoor } from './door/copy';
 import { DoorService } from './door/service';
@@ -319,8 +319,8 @@ export function createApp(options: AppOptions): App {
   // Before every handler that answers or swallows an update: the door drops edits in the member chat, so storing comes first.
   bot.use(recorder({ memory, background }));
   bot.use(introComposer({ access, logger, guide: { notion }, answers, memberQuestions, ...(doorOptions ? { memberChatId: doorOptions.memberChatId } : {}) }));
-  // Buttons of answers sent before details became a quote are stale for everyone, ahead of the door and the exec gate.
-  bot.use(oldDetailsComposer(logger));
+  // /whatsnew paging works for anyone in the chat, and buttons of answers sent before details became a quote are stale for everyone, ahead of the door and the exec gate.
+  bot.use(earlyCallbacksComposer(logger));
   const memberVisible = options.knowledgeIndex ? (pageId: string): boolean => options.knowledgeIndex!.memberVisibleId(pageId) : undefined;
   if (doorOptions && doorService) {
     bot.use(doorComposer({ service: doorService, store: options.store, logger, memberChatId: doorOptions.memberChatId, pick, memberQuestions, answers }));

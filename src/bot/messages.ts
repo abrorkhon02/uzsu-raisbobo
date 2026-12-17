@@ -6,7 +6,7 @@ import type { Assistant, Reply } from '../assistant';
 import { sendBrief } from '../brief/send';
 import type { BriefProvider } from '../brief/types';
 import { berlinDate, type Clock } from '../clock';
-import { assistantHelp, line, whatsNewParts } from '../copy';
+import { assistantHelp, line, whatsNewPageFor } from '../copy';
 import { FILE_QUESTION, type AttachedFile } from '../model/files';
 import { deliverAnswer, sendHtmlPart } from '../format/deliver';
 import { withBotUsername, type TelegramTargets } from '../format/links';
@@ -194,18 +194,22 @@ export function messageComposer(options: MessageHandlerOptions): Composer<BotCon
           ? whatsNewArgument(message.text, ctx.me)
           : null;
     if (whatsNew !== null) {
-      const placement: Placement = {
-        chatId: message.chat.id,
-        ...(message.is_topic_message && message.message_thread_id !== undefined ? { threadId: message.message_thread_id } : {}),
-        ...(isPrivate ? {} : { replyTo: message.message_id }),
-      };
-      for (const [index, part] of whatsNewParts(whatsNew).entries()) {
+      const page = whatsNewPageFor(whatsNew);
+      if (page !== null) {
+        const placement: Placement = {
+          chatId: message.chat.id,
+          ...(message.is_topic_message && message.message_thread_id !== undefined ? { threadId: message.message_thread_id } : {}),
+          ...(isPrivate ? {} : { replyTo: message.message_id }),
+        };
         await sendHtmlPart(
           ctx.api,
           options.logger,
           placement.chatId,
-          part,
-          placementOptions(index === 0 ? placement : { ...placement, replyTo: undefined }),
+          page.html,
+          {
+            ...placementOptions(placement),
+            ...(page.keyboard.length > 0 ? { reply_markup: { inline_keyboard: page.keyboard } } : {}),
+          },
           undefined,
           { onSent: (id) => (isPrivate ? undefined : options.answers?.add(placement.chatId, id)) },
         );

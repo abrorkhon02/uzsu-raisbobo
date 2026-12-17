@@ -443,7 +443,29 @@ export function whatsNewMessage(notes: readonly PatchNote[]): string {
   return [WHATS_NEW_HEADER, ...notes.flatMap((note) => ['', patchNoteBlock(note)])].join('\n');
 }
 
-/** The notes a /whatsnew argument selects, newest first. */
+/** How many versions one /whatsnew page holds, unless the page would pass Telegram's message limit. */
+export const WHATS_NEW_PAGE_SIZE = 5;
+/** Prefix of the callback data of the /whatsnew page buttons: `wn:<page>`, one-based. */
+export const WHATS_NEW_CALLBACK_PREFIX = 'wn:';
+const WHATS_NEW_CALLBACK = /^wn:([1-9]\d{0,3})$/;
+
+/** One inline button of a /whatsnew page. */
+export interface WhatsNewButton {
+  text: string;
+  callback_data: string;
+}
+
+/** One page of /whatsnew: its HTML, its keyboard, and where it sits between the pages. */
+export interface WhatsNewPage {
+  html: string;
+  /** Empty when everything fits on one page. */
+  keyboard: WhatsNewButton[][];
+  /** One-based page number. */
+  page: number;
+  pages: number;
+}
+
+/** The notes a /whatsnew argument selects, newest first: one exact version, or every version for plain, `all` or an unknown argument. */
 function whatsNewNotes(argument: string, notes: readonly PatchNote[]): readonly PatchNote[] {
   const wanted = argument.trim();
   if (wanted !== '' && wanted.toLowerCase() !== 'all') {
@@ -454,50 +476,100 @@ function whatsNewNotes(argument: string, notes: readonly PatchNote[]): readonly 
 }
 
 /**
- * The reply of /whatsnew split between versions: every version newest first
- * for an empty, `all` or unknown argument, one version for an exact version
- * such as `0.1`. Versions are packed into parts of at most `limit` visible
- * characters, so a cut lands only between versions and never inside an
- * expandable quote. A single version larger than one message falls back to
- * splitHtml, which closes and reopens its tags.
+ * Packs whole version blocks into page bodies of at most `WHATS_NEW_PAGE_SIZE`
+ * versions and `limit` visible characters, with `labelReserve` characters kept
+ * free in the header line for the page label. A version too large for a page
+ * of its own is split by splitHtml into chunks, each on its own page.
  */
-export function whatsNewParts(argument: string, notes: readonly PatchNote[] = PATCH_NOTES, limit = TELEGRAM_MAX_TEXT): string[] {
-  const blocks = whatsNewNotes(argument, notes).map(patchNoteBlock);
-  if (blocks.length === 0) return [];
-  const parts: string[] = [];
-  let current: string | null = WHATS_NEW_HEADER;
+function packWhatsNewPages(blocks: readonly string[], limit: number, labelReserve: number): string[] {
+  const headerLength = visibleLength(WHATS_NEW_HEADER) + labelReserve;
+  const pages: string[] = [];
+  let current: string[] = [];
+  let used = headerLength;
   const flush = (): void => {
-    if (current !== null) {
-      parts.push(current);
-      current = null;
+    if (current.length > 0) {
+      pages.push(current.join('\n\n'));
+      current = [];
+      used = headerLength;
     }
   };
-  for (const [index, block] of blocks.entries()) {
-    // The header stays attached to the first note: when they do not fit together, the split starts with them as one text.
-    if (index === 0 && current === WHATS_NEW_HEADER && visibleLength(`${current}\n\n${block}`) > limit) {
-      let split = splitHtml(`${current}\n\n${block}`, limit);
-      if (split[0] === WHATS_NEW_HEADER) {
-        // A tiny limit would leave the header alone; attach as much of the note as fits instead.
-        const room = limit - visibleLength(WHATS_NEW_HEADER) - 2;
-        const [head, ...rest] = room > 0 ? splitHtml(block, room) : [];
-        if (head !== undefined) split = [`${WHATS_NEW_HEADER}\n\n${head}`, ...rest];
-      }
-      parts.push(...split);
-      current = null;
+  for (const block of blocks) {
+    if (current.length >= WHATS_NEW_PAGE_SIZE) flush();
+    const addition = 2 + visibleLength(block);
+    if (used + addition <= limit) {
+      current.push(block);
+      used += addition;
       continue;
     }
-    if (visibleLength(block) > limit) {
+    if (current.length > 0) {
       flush();
-      parts.push(...splitHtml(block, limit));
-      continue;
+      if (used + addition <= limit) {
+        current.push(block);
+        used += addition;
+        continue;
+      }
     }
-    if (current !== null && visibleLength(`${current}\n\n${block}`) <= limit) {
-      current = `${current}\n\n${block}`;
-      continue;
+    const room = limit - headerLength - 2;
+    const chunks = splitHtml(block, Math.max(1, room));
+    for (const [index, chunk] of chunks.entries()) {
+      if (index === chunks.length - 1) {
+        current.push(chunk);
+        used = headerLength + 2 + visibleLength(chunk);
+      } else {
+        pages.push(chunk);
+      }
     }
-    flush();
-    current = block;
   }
   flush();
-  return parts;
+  return pages;
+}
+
+/** The page bodies with room for their own page label once the page count is known. */
+function whatsNewPageBodies(blocks: readonly string[], limit: number): string[] {
+  if (blocks.length === 0) return [];
+  let bodies = packWhatsNewPages(blocks, limit, 0);
+  for (let round = 0; bodies.length > 1 && round <= blocks.length + 8; round += 1) {
+    const total = bodies.length;
+    const next = packWhatsNewPages(blocks, limit, visibleLength(` · ${total}/${total}`));
+    bodies = next;
+    if (next.length === total) break;
+  }
+  return bodies;
+}
+
+/** The pages of a run of blocks, with their labels and their Newer and Older buttons. */
+function whatsNewPages(blocks: readonly string[], limit: number): WhatsNewPage[] {
+  const bodies = whatsNewPageBodies(blocks, limit);
+  const pages = bodies.length;
+  return bodies.map((body, index) => {
+    const page = index + 1;
+    const label = pages > 1 ? ` · ${page}/${pages}` : '';
+    const buttons: WhatsNewButton[] = [];
+    if (page > 1) buttons.push({ text: '‹ Newer', callback_data: `${WHATS_NEW_CALLBACK_PREFIX}${page - 1}` });
+    if (page < pages) buttons.push({ text: 'Older ›', callback_data: `${WHATS_NEW_CALLBACK_PREFIX}${page + 1}` });
+    return {
+      html: `${WHATS_NEW_HEADER}${label}\n\n${body}`,
+      keyboard: buttons.length > 0 ? [buttons] : [],
+      page,
+      pages,
+    };
+  });
+}
+
+/**
+ * The first page of /whatsnew for an argument: the newest `WHATS_NEW_PAGE_SIZE`
+ * versions on each page for an empty, `all` or unknown argument, one version
+ * for an exact version such as `0.1`. Null when there are no notes.
+ */
+export function whatsNewPageFor(argument: string, notes: readonly PatchNote[] = PATCH_NOTES, limit = TELEGRAM_MAX_TEXT): WhatsNewPage | null {
+  const blocks = whatsNewNotes(argument, notes).map(patchNoteBlock);
+  return whatsNewPages(blocks, limit)[0] ?? null;
+}
+
+/** The page a `wn:<page>` callback asks for; null for malformed data or a page out of range. */
+export function whatsNewPageFromCallback(data: string, notes: readonly PatchNote[] = PATCH_NOTES, limit = TELEGRAM_MAX_TEXT): WhatsNewPage | null {
+  const match = WHATS_NEW_CALLBACK.exec(data);
+  if (!match) return null;
+  const blocks = [...notes].reverse().map(patchNoteBlock);
+  return whatsNewPages(blocks, limit)[Number(match[1]) - 1] ?? null;
 }

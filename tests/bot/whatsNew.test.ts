@@ -1,16 +1,17 @@
 import { afterAll, describe, expect, it } from 'vitest';
 import type { AccessRegister } from '../../src/accessRegister';
-import { whatsNewMessage } from '../../src/copy';
+import { whatsNewPageFor, whatsNewPageFromCallback } from '../../src/copy';
 import { latestNotes, PATCH_NOTES } from '../../src/patchNotes';
 import { text, tool } from '../helpers/fakeModel';
-import { createHarness, GROUP_ID, testPrisma, TG, usingPrisma } from '../helpers/harness';
-import { BOT_MENTION, groupText, privateText } from '../helpers/telegram';
+import { createHarness, GROUP_ID, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
+import { BOT_MENTION, callback, groupText, privateText } from '../helpers/telegram';
 
 const HEADER = "<b>What's new in Rais</b>";
-const FULL_HTML = whatsNewMessage([...PATCH_NOTES].reverse());
+const FIRST_PAGE = whatsNewPageFor('')!;
+const SECOND_PAGE = whatsNewPageFromCallback('wn:2')!;
+const FIRST_HTML = FIRST_PAGE.html;
+const SECOND_HTML = SECOND_PAGE.html;
 const NEWEST_NOTE_HTML = [
-  `${HEADER}`,
-  '',
   '<b>Rais 0.10</b> · 17 Dec 2026 · Folded release notes',
   '<blockquote expandable>• /whatsnew lists every version with its date and title, each folded so it opens with a tap.',
   '• Questions about structure and roles start from the Structure page, and a role without a confirmed holder shows as not named.',
@@ -42,44 +43,49 @@ const REGISTER: AccessRegister = {
   members: { dailyRequests: 5, maxAnswerTokens: 400 },
 };
 
-const sentTexts = (h: Awaited<ReturnType<typeof createHarness>>, chatId: number): string[] =>
+const sentTexts = (h: Harness, chatId: number): string[] =>
   h.tg.messagesTo(chatId).map((message) => String(message.payload.text));
 
+const buttonsOf = (h: Harness, chatId: number, messageId: number) => h.tg.message(chatId, messageId).buttons;
+
 describe('/whatsnew', () => {
-  it('answers an exec in a private chat with every version collapsed and newest first, without a model call', async () => {
+  it('answers an exec in a private chat with the 5 newest versions collapsed and a page button, without a model call', async () => {
     const h = await createHarness();
     await h.send(privateText(TG.amina, '/whatsnew'));
     const sent = h.tg.messagesTo(TG.amina.id);
-    expect(sent.length).toBeGreaterThan(1);
-    for (const message of sent) expect(message.payload.parse_mode).toBe('HTML');
-    expect(sentTexts(h, TG.amina.id).join('\n\n')).toBe(FULL_HTML);
-    expect(String(sent[0]!.payload.text).startsWith(`${NEWEST_NOTE_HTML}\n\n`)).toBe(true);
-    expect(String(sent.at(-1)!.payload.text).endsWith('</blockquote>')).toBe(true);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.payload.parse_mode).toBe('HTML');
+    expect(String(sent[0]!.payload.text)).toBe(FIRST_HTML);
+    expect(FIRST_HTML.startsWith(`${HEADER} · 1/2\n\n`)).toBe(true);
+    expect(FIRST_HTML).toContain(NEWEST_NOTE_HTML);
+    expect(FIRST_HTML.split('<blockquote expandable>')).toHaveLength(6);
+    expect(buttonsOf(h, TG.amina.id, sent[0]!.messageId!)).toEqual([{ text: 'Older ›', data: 'wn:2' }]);
     expect(h.model.requests).toHaveLength(0);
   });
 
-  it('answers a non-exec member in a group with every version, also as a plain command', async () => {
+  it('answers a non-exec member in a group with the first page, also as a plain command', async () => {
     const h = await createHarness({ register: REGISTER });
     h.tg.setStatus(DE_MEMBERS, TG.member.id, 'member');
     await h.send(groupText(TG.member, DE_MEMBERS, '/whatsnew'));
     const sent = h.tg.messagesTo(DE_MEMBERS);
-    expect(sent.length).toBeGreaterThan(1);
-    for (const message of sent) expect(message.payload.parse_mode).toBe('HTML');
-    expect(sentTexts(h, DE_MEMBERS).join('\n\n')).toBe(FULL_HTML);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.payload.parse_mode).toBe('HTML');
+    expect(String(sent[0]!.payload.text)).toBe(FIRST_HTML);
+    expect(buttonsOf(h, DE_MEMBERS, sent[0]!.messageId!)).toEqual([{ text: 'Older ›', data: 'wn:2' }]);
     expect(h.model.requests).toHaveLength(0);
   });
 
   it('answers /whatsnew@botname in an exec group without a model call', async () => {
     const h = await createHarness();
     await h.send(groupText(TG.amina, GROUP_ID, '/whatsnew@raisbobo_test_bot'));
-    expect(sentTexts(h, GROUP_ID).join('\n\n')).toBe(FULL_HTML);
+    expect(sentTexts(h, GROUP_ID)).toEqual([FIRST_HTML]);
     expect(h.model.requests).toHaveLength(0);
   });
 
   it('answers a mention followed by /whatsnew in an exec group', async () => {
     const h = await createHarness();
     await h.send(groupText(TG.amina, GROUP_ID, `${BOT_MENTION} /whatsnew`));
-    expect(sentTexts(h, GROUP_ID).join('\n\n')).toBe(FULL_HTML);
+    expect(sentTexts(h, GROUP_ID)).toEqual([FIRST_HTML]);
     expect(h.model.requests).toHaveLength(0);
   });
 
@@ -87,40 +93,83 @@ describe('/whatsnew', () => {
     const h = await createHarness();
     await h.send(privateText(TG.stranger, '/whatsnew'));
     const sent = h.tg.messagesTo(TG.stranger.id);
-    expect(sent.length).toBeGreaterThan(1);
-    for (const message of sent) expect(message.payload.parse_mode).toBe('HTML');
-    expect(sentTexts(h, TG.stranger.id).join('\n\n')).toBe(FULL_HTML);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.payload.parse_mode).toBe('HTML');
+    expect(String(sent[0]!.payload.text)).toBe(FIRST_HTML);
     expect(h.model.requests).toHaveLength(0);
   });
 
-  it('answers /whatsnew all with every version, the same as a plain /whatsnew', async () => {
+  it('answers /whatsnew all with the first page, the same as a plain /whatsnew', async () => {
     const h = await createHarness();
     await h.send(privateText(TG.amina, '/whatsnew all'));
-    expect(sentTexts(h, TG.amina.id).join('\n\n')).toBe(FULL_HTML);
-    expect(sentTexts(h, TG.amina.id).join('\n\n')).toContain('<b>Rais 0.1</b> · 9 Dec 2026 · The member chat door');
+    expect(sentTexts(h, TG.amina.id)).toEqual([FIRST_HTML]);
     expect(h.model.requests).toHaveLength(0);
   });
 
-  it('shows one version collapsed with /whatsnew 0.1 and falls back to the full list for an unknown version', async () => {
+  it('shows one version collapsed with /whatsnew 0.1 and no buttons, and falls back to the first page for an unknown version', async () => {
     const h = await createHarness();
     await h.send(privateText(TG.amina, '/whatsnew 0.1'));
-    const one = sentTexts(h, TG.amina.id);
-    expect(one).toEqual([VERSION_0_1_HTML]);
-    expect(h.tg.messagesTo(TG.amina.id)[0]!.payload.parse_mode).toBe('HTML');
+    const one = h.tg.messagesTo(TG.amina.id);
+    expect(one.map((message) => String(message.payload.text))).toEqual([VERSION_0_1_HTML]);
+    expect(one[0]!.payload.parse_mode).toBe('HTML');
+    expect(one[0]!.payload.reply_markup).toBeUndefined();
     h.tg.reset();
     await h.send(privateText(TG.amina, '/whatsnew 99'));
-    expect(sentTexts(h, TG.amina.id).join('\n\n')).toBe(FULL_HTML);
+    expect(sentTexts(h, TG.amina.id)).toEqual([FIRST_HTML]);
     h.tg.reset();
     await h.send(privateText(TG.amina, '/whatsnew later'));
-    expect(sentTexts(h, TG.amina.id).join('\n\n')).toBe(FULL_HTML);
+    expect(sentTexts(h, TG.amina.id)).toEqual([FIRST_HTML]);
     expect(h.model.requests).toHaveLength(0);
   });
 
-  it('answers in a door member chat where the bot only minds the door', async () => {
+  it('edits the same message to page 2 on Older and back to page 1 on Newer, for any member in the chat', async () => {
+    const h = await createHarness({ register: REGISTER });
+    h.tg.setStatus(DE_MEMBERS, TG.member.id, 'member');
+    await h.send(groupText(TG.member, DE_MEMBERS, '/whatsnew'));
+    const sent = h.tg.messagesTo(DE_MEMBERS);
+    expect(sent).toHaveLength(1);
+    const messageId = sent[0]!.messageId!;
+
+    await h.send(callback(TG.member, DE_MEMBERS, 'wn:2', messageId));
+    expect(h.tg.messagesTo(DE_MEMBERS)).toHaveLength(1);
+    expect(h.tg.message(DE_MEMBERS, messageId).html).toBe(SECOND_HTML);
+    expect(h.tg.message(DE_MEMBERS, messageId).html.startsWith(`${HEADER} · 2/2\n\n`)).toBe(true);
+    expect(h.tg.message(DE_MEMBERS, messageId).html).toContain('Rais 0.5');
+    expect(h.tg.message(DE_MEMBERS, messageId).html).toContain('Rais 0.1');
+    expect(h.tg.message(DE_MEMBERS, messageId).html).not.toContain('Rais 0.10');
+    expect(buttonsOf(h, DE_MEMBERS, messageId)).toEqual([{ text: '‹ Newer', data: 'wn:1' }]);
+    expect(h.tg.answers.at(-1)).toEqual({ text: undefined, alert: false });
+
+    await h.send(callback(TG.member, DE_MEMBERS, 'wn:1', messageId));
+    expect(h.tg.message(DE_MEMBERS, messageId).html).toBe(FIRST_HTML);
+    expect(buttonsOf(h, DE_MEMBERS, messageId)).toEqual([{ text: 'Older ›', data: 'wn:2' }]);
+    expect(h.tg.answers.at(-1)).toEqual({ text: undefined, alert: false });
+    expect(h.model.requests).toHaveLength(0);
+  });
+
+  it('answers an invalid or out-of-range page quietly and changes nothing', async () => {
+    const h = await createHarness();
+    await h.send(privateText(TG.amina, '/whatsnew'));
+    const messageId = h.tg.messagesTo(TG.amina.id)[0]!.messageId!;
+    for (const data of ['wn:99', 'wn:0', 'wn:01', 'wn:bad', 'wn:']) {
+      await h.send(callback(TG.amina, TG.amina.id, data, messageId));
+      expect(h.tg.answers.at(-1)).toEqual({ text: undefined, alert: false });
+    }
+    expect(h.tg.callsOf('editMessageText')).toEqual([]);
+    expect(h.tg.messagesTo(TG.amina.id)).toHaveLength(1);
+    expect(h.tg.message(TG.amina.id, messageId).html).toBe(FIRST_HTML);
+    expect(buttonsOf(h, TG.amina.id, messageId)).toEqual([{ text: 'Older ›', data: 'wn:2' }]);
+    expect(h.model.requests).toHaveLength(0);
+  });
+
+  it('answers in a door member chat where the bot only minds the door, and its pages work there too', async () => {
     const h = await createHarness({ door: { memberChatId: DE_MEMBERS, reminderHours: 48, links: { form: 'https://example.org/form', notion: 'https://example.org/notion', infocomTeam: 'https://example.org/ic', operationsTeam: 'https://example.org/ops', infocomContent: 'https://example.org/ic-content', itTeam: 'https://example.org/it' } } });
     h.tg.setStatus(DE_MEMBERS, TG.member.id, 'member');
     await h.send(groupText(TG.member, DE_MEMBERS, '/whatsnew'));
-    expect(sentTexts(h, DE_MEMBERS).join('\n\n')).toBe(FULL_HTML);
+    expect(sentTexts(h, DE_MEMBERS)).toEqual([FIRST_HTML]);
+    const messageId = h.tg.messagesTo(DE_MEMBERS)[0]!.messageId!;
+    await h.send(callback(TG.member, DE_MEMBERS, 'wn:2', messageId));
+    expect(h.tg.message(DE_MEMBERS, messageId).html).toBe(SECOND_HTML);
     expect(h.model.requests).toHaveLength(0);
   });
 });
