@@ -1,4 +1,4 @@
-import { Bot, type BotConfig, type Transformer } from 'grammy';
+import { Bot, GrammyError, type BotConfig, type Transformer } from 'grammy';
 import type { UserFromGetMe } from 'grammy/types';
 import { Access } from './access';
 import { fallbackRegister, type AccessRegister } from './accessRegister';
@@ -15,7 +15,7 @@ import { groupGuard } from './bot/groupGuard';
 import { introComposer } from './bot/intro';
 import { telegramFetcher, type FileFetcher } from './bot/attachments';
 import { messageComposer } from './bot/messages';
-import { telegramTargets, type TelegramTargets } from './format/links';
+import { filterPlainLinks, telegramTargets, unaskedPolicy, withBotUsername, type TelegramTargets } from './format/links';
 import { pollComposer } from './bot/polls';
 import { recorder } from './bot/recorder';
 import { MAX_RETRY_ATTEMPTS, MAX_RETRY_DELAY_SECONDS, rateLimitRetry } from './bot/rateLimitRetry';
@@ -40,7 +40,7 @@ import { ActionService } from './services/actions';
 import { ChatMemory } from './memory/chatMemory';
 import { membershipTracker } from './membership/tracker';
 import type { Store } from './store/types';
-import { randomPick, realSleep, type Pick, type Sleep } from './text';
+import { randomPick, realSleep, TELEGRAM_MAX_TEXT, truncate, type Pick, type Sleep } from './text';
 import { memberToolList, officerToolList, toolList } from './tools/definitions';
 import { ToolRunner } from './tools/runner';
 
@@ -238,6 +238,18 @@ export function createApp(options: AppOptions): App {
   });
   const webSearchDailyPerUser = options.webSearchDailyPerUser ?? DEFAULT_WEB_SEARCH_DAILY_PER_USER;
   const webSearchOn = webSearchDailyPerUser > 0;
+  const filterSummaryText = (text: string): string => {
+    let botUsername = options.botInfo?.username;
+    if (botUsername === undefined) {
+      try {
+        botUsername = bot.botInfo.username;
+      } catch {
+        botUsername = undefined;
+      }
+    }
+    const links = unaskedPolicy(withBotUsername(linkTargets, botUsername));
+    return truncate(filterPlainLinks(text, links), TELEGRAM_MAX_TEXT);
+  };
   const assistant = new Assistant({
     ...(options.briefTimeoutMs === undefined ? {} : { briefTimeoutMs: options.briefTimeoutMs }),
     access,
@@ -265,6 +277,34 @@ export function createApp(options: AppOptions): App {
     officerUnlinkedTools: officerToolList(notion, false),
     officerLinked: (telegramId) => officers.linked(telegramId),
     labelSources: options.knowledgeIndex?.multiWorkspace === true,
+    register,
+    probeChat: (chatId) => bot.api.getChat(chatId).then(() => true, () => false),
+    probeMember: async (chatId, userId) => {
+      try {
+        const answer = await bot.api.getChatMember(chatId, userId);
+        return (
+          answer.status === 'member' ||
+          answer.status === 'administrator' ||
+          answer.status === 'creator' ||
+          (answer.status === 'restricted' && (answer as { is_member?: boolean }).is_member === true)
+        );
+      } catch {
+        return false;
+      }
+    },
+    sendPrivate: async (userId, text) => {
+      try {
+        await bot.api.sendMessage(userId, text, { link_preview_options: { is_disabled: true } });
+        return 'sent';
+      } catch (error) {
+        logError(logger, error, 'summary_send_failed');
+        const record = error as { error_code?: unknown; status?: unknown; code?: unknown } | null;
+        const forbidden =
+          error instanceof GrammyError ? error.error_code === 403 : record?.error_code === 403 || record?.status === 403 || record?.code === 403;
+        return forbidden ? 'blocked' : 'failed';
+      }
+    },
+    filterSummary: filterSummaryText,
   });
 
   // Answers and Linear changes run outside the update loop, so one slow

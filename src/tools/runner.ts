@@ -308,8 +308,9 @@ export class ToolRunner {
     }
     const parsed = inputSchemas[name].safeParse(input ?? {});
     if (!parsed.success) return fail(`invalid input: ${parsed.error.issues.map((i) => i.message).join('; ')}`);
-    // The assistant answers ask_chat_history inside the turn, where its model calls are counted and paid for.
+    // The assistant answers ask_chat_history and summarize_chat inside the turn, where their model calls are counted and paid for.
     if (name === 'ask_chat_history') return fail('Chat history is not available here.');
+    if (name === 'summarize_chat') return fail('Chat summaries are not available here.');
     if (MEMORY_TOOL_NAMES.has(name)) return this.memoryTool(name, parsed.data, context);
     try {
       if (REMINDER_TOOL_NAMES.has(name)) return await this.reminderTool(name, parsed.data, context);

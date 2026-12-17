@@ -1,0 +1,259 @@
+// Cross-chat summaries: resolving the chat asked about, building the
+// asker's scope at request time, collecting and redacting the material, and
+// removing emails and phone numbers. Access decisions stay in scope.ts.
+
+import type { AccessGroup, AccessRegister } from '../accessRegister';
+import { berlinDate, berlinDateTime } from '../clock';
+import { BOT_LABEL } from '../memory/chatMemory';
+import { MEMORY_MS } from '../memory/constants';
+import { redactEmails } from '../notion/write';
+import type { Store } from '../store/types';
+import { summaryScope, type AskerRole, type SummaryBranch, type SummaryTarget, type SummaryTeam } from './scope';
+
+/** The newest stored messages handed to the summary model. */
+export const SUMMARY_MESSAGE_LIMIT = 30;
+/** The most saved facts of the target chat handed to the summary model. */
+export const SUMMARY_FACT_LIMIT = 50;
+/** The longest summary text delivered, leaving room for the first line and link defanging under Telegram's limit. */
+export const SUMMARY_MAX_CHARS = 3800;
+
+/** One plain line for any refusal: no content and no hint of what the chat holds. */
+export const SUMMARY_DENIED = 'You cannot summarise that chat.';
+/** One plain line when Telegram cannot reach the target chat right now. */
+export const SUMMARY_UNREACHABLE = 'I cannot reach that chat right now, so I cannot summarise it.';
+/** The one line posted in a third group for every outcome, whose real answer goes to the asker privately. */
+export const SUMMARY_PRIVATELY = 'I replied to you privately.';
+/** The fixed line in the asking chat when the private message could not be sent because the asker has not started the bot. */
+export const SUMMARY_SEND_FAILED = 'Start a private chat with me first, then ask again.';
+
+/** The target chat a request named, with its key and stored title when known. */
+export interface ResolvedSummaryTarget extends SummaryTarget {
+  key: string;
+  title?: string;
+}
+
+export type TargetResolution =
+  | { kind: 'found'; target: ResolvedSummaryTarget }
+  | { kind: 'ambiguous'; keys: string[] }
+  | { kind: 'none' };
+
+/** Lowercase letters and digits only, separated by single spaces. */
+function normalizePhrase(text: string): string {
+  return text
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .trim();
+}
+
+const BRANCH_WORDS: readonly { branch: SummaryBranch; pattern: RegExp }[] = [
+  { branch: 'DE', pattern: /\b(?:de|germany|german)\b/ },
+  { branch: 'UK', pattern: /\b(?:uk|united kingdom|britain|british)\b/ },
+  { branch: 'Global', pattern: /\bglobal\b/ },
+];
+
+const TEAM_WORDS: readonly { team: SummaryTeam; pattern: RegExp }[] = [
+  { team: 'finance-coop', pattern: /\bfinance\s*coop(?:eration)?\b/ },
+  { team: 'leadership', pattern: /\bleadership\b/ },
+  { team: 'operations', pattern: /\boperations?\b|\bops\b/ },
+  { team: 'infocom', pattern: /\binfocom\b|\binfo\s+com\b/ },
+  { team: 'it', pattern: /\bit\b|\btech\b/ },
+  { team: 'strategy', pattern: /\bstrategy\b|\bdevelopment\b/ },
+  { team: 'other', pattern: /\bother\b/ },
+];
+
+function parseBranchTeam(query: string): { branch: SummaryBranch; team: SummaryTeam } | null {
+  const phrase = normalizePhrase(query);
+  if (phrase === '') return null;
+  const branch = BRANCH_WORDS.find((entry) => entry.pattern.test(phrase))?.branch;
+  const team = TEAM_WORDS.find((entry) => entry.pattern.test(phrase))?.team;
+  if (branch === undefined || team === undefined) return null;
+  return { branch, team };
+}
+
+function titleMatches(title: string, query: string): boolean {
+  const q = normalizePhrase(query);
+  const t = normalizePhrase(title);
+  if (q === '' || t === '') return false;
+  if (t === q || t.includes(q) || q.includes(t)) return true;
+  const titleTokens = new Set(t.split(' '));
+  const queryTokens = q.split(' ').filter((token) => token !== '');
+  return queryTokens.length > 0 && queryTokens.every((token) => titleTokens.has(token));
+}
+
+function targetOf(group: AccessGroup, title?: string): ResolvedSummaryTarget {
+  return {
+    key: group.key,
+    chatId: group.chatId,
+    ...(group.branch !== undefined && group.team !== undefined ? { branch: group.branch, team: group.team } : {}),
+    ...(title === undefined || title.trim() === '' ? {} : { title: title.trim() }),
+  };
+}
+
+/**
+ * Resolves the chat a request names among the groups the asker may summarise:
+ * by group key, then by branch and team words, then by the stored chat title
+ * of a configured group. Each step matches across all configured groups first
+ * and then keeps only the matches the asker may summarise, so the result is
+ * the same as filtering first while only matched groups reach `canSummarise`.
+ * Several allowed matches at one step answer as ambiguous with their keys;
+ * refused groups never reach the ambiguous list or the title lookup result.
+ */
+export async function resolveSummaryTarget(
+  query: string,
+  register: AccessRegister,
+  store: Store,
+  canSummarise: (group: AccessGroup) => Promise<boolean> | boolean,
+): Promise<TargetResolution> {
+  const allowed = async (matches: readonly AccessGroup[]): Promise<AccessGroup[]> => {
+    const kept: AccessGroup[] = [];
+    for (const group of matches) {
+      if (await canSummarise(group)) kept.push(group);
+    }
+    return kept;
+  };
+  const trimmed = query.trim();
+  const lower = trimmed.toLowerCase();
+  const keyMatches = await allowed(register.groups.filter((group) => group.key === lower));
+  if (keyMatches.length === 1) return { kind: 'found', target: targetOf(keyMatches[0]!) };
+  if (keyMatches.length > 1) return { kind: 'ambiguous', keys: keyMatches.map((group) => group.key) };
+
+  const parsed = parseBranchTeam(trimmed);
+  if (parsed !== null) {
+    const matches = await allowed(register.groups.filter((group) => group.branch === parsed.branch && group.team === parsed.team));
+    if (matches.length > 1) return { kind: 'ambiguous', keys: matches.map((group) => group.key) };
+    if (matches.length === 1) return { kind: 'found', target: targetOf(matches[0]!) };
+  }
+
+  const titles = await store.chatTitles(register.groups.map((group) => group.chatId));
+  const titleMatchesFound: { group: AccessGroup; title: string }[] = [];
+  for (const group of register.groups) {
+    const title = titles.get(group.chatId);
+    if (title === undefined || !titleMatches(title, trimmed)) continue;
+    if (await canSummarise(group)) titleMatchesFound.push({ group, title });
+  }
+  if (titleMatchesFound.length > 1) return { kind: 'ambiguous', keys: titleMatchesFound.map((entry) => entry.group.key) };
+  if (titleMatchesFound.length === 1) {
+    const found = titleMatchesFound[0]!;
+    return { kind: 'found', target: targetOf(found.group, found.title) };
+  }
+  return { kind: 'none' };
+}
+
+/**
+ * The asker's roles right now: stored Structure roles of their register entry
+ * and global roles matched by Telegram id. Loaded once for a resolution.
+ */
+export async function loadSummaryRoles(store: Store, register: AccessRegister, askerId: number): Promise<AskerRole[]> {
+  const person = await store.findRegisterPersonByContact({ telegramId: askerId });
+  const roles: AskerRole[] = [];
+  if (person !== null) {
+    const stored = await store.listStructureRoles();
+    for (const role of stored) {
+      if (role.registerPersonId !== person.id) continue;
+      roles.push({ branch: role.branch, team: role.team, level: role.level, role: role.role, toConfirm: role.toConfirm });
+    }
+  }
+  for (const entry of register.globalRoles ?? []) {
+    if (entry.telegramId !== askerId) continue;
+    roles.push({
+      branch: 'Global',
+      team: entry.team,
+      level: entry.level,
+      role: entry.level === 'chairperson' ? 'Global Chairperson' : 'Global Executive',
+      toConfirm: false,
+    });
+  }
+  return roles;
+}
+
+/**
+ * Whether the asker may summarise one group right now. summaryScope is the
+ * only access decision. Telegram membership of the group is probed only when
+ * the group is tagged, the asker has a role and no role grants the group; an
+ * asker with no role is refused without a probe.
+ */
+export async function canSummariseGroup(
+  roles: readonly AskerRole[],
+  group: AccessGroup,
+  askerId: number,
+  probeMember?: (chatId: number, userId: number) => Promise<boolean>,
+): Promise<boolean> {
+  const target: SummaryTarget = {
+    chatId: group.chatId,
+    ...(group.branch === undefined ? {} : { branch: group.branch }),
+    ...(group.team === undefined ? {} : { team: group.team }),
+  };
+  const base = summaryScope({ roles, memberOf: new Set() }, target);
+  if (base.allowed) return true;
+  if (base.reason !== 'out_of_scope' || probeMember === undefined) return false;
+  const isMember = await probeMember(group.chatId, askerId).catch(() => false);
+  if (!isMember) return false;
+  return summaryScope({ roles, memberOf: new Set([group.chatId]) }, target).allowed;
+}
+
+const PHONE_CANDIDATE = /(?<![\p{L}\p{N}+])(?:\+|00|0)[\d \t().-]{5,}\d(?![\p{L}\p{N}])/gu;
+const DATE_LIKE = /^\d{1,2}[./-]\d{1,2}[./-]\d{2,4}\b/;
+
+/** Removes email addresses (canonical rule) and phone numbers from text. */
+export function redact(text: string): string {
+  return redactEmails(text).replace(PHONE_CANDIDATE, (match) => {
+    const digits = match.replace(/\D/g, '');
+    if (digits.length < 9 || digits.length > 15) return match;
+    if (DATE_LIKE.test(match)) return match;
+    return '[redacted phone]';
+  });
+}
+
+export interface SummaryMaterial {
+  messages: number;
+  facts: number;
+  text: string;
+}
+
+/**
+ * The material of one summary: the last 30 stored messages of the chat and
+ * the saved facts of that chat. Exec-only rows and facts are included only
+ * when the caller determined the delivery may carry them, with emails and
+ * phone numbers redacted from message text, sender names, the title and facts.
+ */
+export async function collectSummaryMaterial(
+  store: Store,
+  target: ResolvedSummaryTarget,
+  includeExec: boolean,
+  now: Date,
+  excludeMessageId?: number,
+): Promise<SummaryMaterial> {
+  const since = new Date(now.getTime() - MEMORY_MS);
+  const [rows, facts] = await Promise.all([
+    store.searchChatMessages({
+      chatIds: [target.chatId],
+      terms: [],
+      match: 'all',
+      since,
+      limit: excludeMessageId === undefined ? SUMMARY_MESSAGE_LIMIT : SUMMARY_MESSAGE_LIMIT + 1,
+      includeExecRows: includeExec,
+    }),
+    store.searchSavedFacts({
+      terms: [],
+      match: 'all',
+      membersOnly: !includeExec,
+      limit: SUMMARY_FACT_LIMIT,
+      sourceChatId: target.chatId,
+    }),
+  ]);
+  const messages = rows
+    .filter((row) => row.messageId !== excludeMessageId && row.text.trim() !== '')
+    .slice(0, SUMMARY_MESSAGE_LIMIT)
+    .reverse();
+  const lines = messages.map((row) => {
+    const sender = row.bot === true ? BOT_LABEL : row.senderName.trim() === '' ? 'unknown' : redact(row.senderName.trim());
+    return `[${berlinDateTime(row.date)} ${sender}] ${redact(row.text)}`;
+  });
+  const factLines = facts.map((fact) => `[${berlinDate(fact.sourceDate)}] ${redact(fact.text)}`);
+  const blocks = [
+    `Chat: ${redact(target.title ?? target.key)}`,
+    lines.length === 0 ? 'Stored messages: none' : `Stored messages (oldest first):\n${lines.join('\n')}`,
+    factLines.length === 0 ? 'Saved facts: none' : `Saved facts of this chat:\n${factLines.join('\n')}`,
+  ];
+  return { messages: messages.length, facts: facts.length, text: blocks.join('\n\n') };
+}

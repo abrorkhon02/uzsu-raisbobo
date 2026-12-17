@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { containsEmail, displayValue, propertyBody, richText, textToBlocks } from '../../src/notion/write';
+import { containsEmail, displayValue, propertyBody, redactEmails, richText, textToBlocks } from '../../src/notion/write';
 
 const rt = (content: string) => [{ type: 'text', text: { content } }];
 
@@ -200,6 +200,19 @@ describe('containsEmail with zero-padded numeric references', () => {
   it('decodes hex and decimal references with long leading zeros', () => {
     expect(containsEmail('a&#x0000000040;b.org')).toBe(true);
     expect(containsEmail('a&#000000000064;b&#0000000046;org')).toBe(true);
+  });
+});
+
+describe('redactEmails', () => {
+  it('repeats replacement until no chained address leaves an @domain behind', () => {
+    const redacted = redactEmails('a@b.com@c.com');
+    expect(redacted).not.toMatch(/@[^\s]*[.]/);
+    expect(redacted).not.toContain('@');
+    expect(containsEmail(redacted)).toBe(false);
+  });
+
+  it('removes a plain address and leaves other text', () => {
+    expect(redactEmails('mail malika@example.com today')).toBe('mail [redacted email] today');
   });
 });
 

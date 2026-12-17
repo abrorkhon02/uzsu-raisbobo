@@ -387,6 +387,7 @@ export function statusToolVerbs(tool: string): readonly string[] {
       return linearVerbs;
     case 'search_chat_memory':
     case 'ask_chat_history':
+    case 'summarize_chat':
       return chatVerbs;
     case 'search_mail':
     case 'get_mail':

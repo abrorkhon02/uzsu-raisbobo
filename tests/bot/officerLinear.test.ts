@@ -92,7 +92,7 @@ describe('an officer without a Linear link', () => {
     const { h, linear } = await officerHarness({ linked: false });
     await ask(h, { name: 'list_issues', input: {} });
 
-    expect(toolNames(h, 0)).toEqual(['search_knowledge', 'search_chat_memory', 'ask_chat_history', 'forget_message', 'set_reminder', 'list_reminders', 'cancel_reminder', 'whats_new']);
+    expect(toolNames(h, 0)).toEqual(['search_knowledge', 'search_chat_memory', 'ask_chat_history', 'summarize_chat', 'forget_message', 'set_reminder', 'list_reminders', 'cancel_reminder', 'whats_new']);
     expect(JSON.stringify(h.model.requests[0]!.system)).toContain('ask leadership to link their Linear account');
     expect(h.model.toolResults(1)[0]).toMatchObject({ is_error: true, content: JSON.stringify({ error: OFFICER_UNLINKED }) });
     expect(linear.reads).toEqual([]);

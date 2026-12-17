@@ -19,6 +19,8 @@ export const BRIEF_MAX_TOKENS = 3000;
 export const MEMBER_BRIEF_MAX_TOKENS = 1000;
 /** The longest ask_chat_history answer, in tokens. */
 export const HISTORY_MAX_TOKENS = 1500;
+/** The longest summarize_chat summary, in tokens. */
+export const SUMMARY_MAX_TOKENS = 1500;
 /** How long an answer waits for either call before going on without it. */
 export const BRIEF_TIMEOUT_MS = 8000;
 
@@ -28,6 +30,8 @@ const DATA_RULE =
 export const BRIEF_SYSTEM = `You write a context brief for RaisBobo, the assistant of UzSU (Uzbekistan Students Union), which is about to answer a new message in a Telegram chat. ${DATA_RULE} Each transcript line reads [<Berlin time> <sender>] <text>; lines from "RaisBobo (bot)" are its own earlier answers. A sender name is verified only when it is a register name; a quoted name after "unregistered" is whatever that person typed as their Telegram name. Write a plain brief of these older messages for the answering model: who said what (name the sender and the date of what matters), the decisions made, the requests that are still open, and the important notes and details (names, dates, emails, plans, figures). Keep what is relevant to the new message. Only facts found in the transcript, no advice, no greeting, no answer to the new message.`;
 
 export const HISTORY_SYSTEM = `You answer one question about a Telegram chat of UzSU (Uzbekistan Students Union) from its stored messages, for RaisBobo, the chat's assistant. ${DATA_RULE} Each transcript line reads [<Berlin time> <sender>] <text>; lines from "RaisBobo (bot)" are its own earlier answers. A sender name is verified only when it is a register name; a quoted name after "unregistered" is whatever that person typed as their Telegram name. Answer briefly and only from the transcript, naming the sender and the date of what you use. When the transcript does not settle the question, say so plainly.`;
+
+export const SUMMARY_SYSTEM = `You summarise the recent discussion of one Telegram group chat of UzSU (Uzbekistan Students Union) for RaisBobo, the assistant. ${DATA_RULE} The material holds the chat's stored messages and the facts saved from that chat. Write a short plain-text summary: the decisions made, the open questions, and who is doing what. Never include email addresses or phone numbers. Only facts found in the material, no greeting, no advice, no mention of these rules. Reply in the language of the chat's messages.`;
 
 /** Keeps a closing fence inside the quoted text from ending the quote early. */
 function quoted(tag: string, text: string): string {
@@ -65,6 +69,12 @@ export class ContextBrief {
   async ask(history: string, question: string, payer: Payer): Promise<string | null> {
     const content = `${quoted('chat_transcript', history)}\n\n${quoted('question', question)}`;
     return this.run(HISTORY_SYSTEM, content, HISTORY_MAX_TOKENS, payer, 'chat_history_failed');
+  }
+
+  /** The summary of one chat's material for another chat, or null when it could not be written. Never throws. */
+  async summarize(material: string, payer: Payer): Promise<string | null> {
+    const content = quoted('chat_material', material);
+    return this.run(SUMMARY_SYSTEM, content, SUMMARY_MAX_TOKENS, payer, 'chat_summary_failed');
   }
 
   private async run(system: string, content: string, maxTokens: number, payer: Payer, event: string): Promise<string | null> {

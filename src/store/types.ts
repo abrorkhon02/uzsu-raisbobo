@@ -276,6 +276,8 @@ export interface SavedFactQuery {
   match: TextMatch;
   membersOnly: boolean;
   limit: number;
+  /** When given, only facts saved from this chat. */
+  sourceChatId?: number;
 }
 
 /** One option of a poll as Telegram last listed it; `addedBy` is the first name of a member who added it after creation. */
