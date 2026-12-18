@@ -10,6 +10,7 @@ import { STATE_COOKIE, startWebServer, type WebServer } from '../../src/web/serv
 import { text } from '../helpers/fakeModel';
 import { createHarness, GROUP_ID, HOUR, MINUTE, TG, type Harness } from '../helpers/harness';
 import { ACCOUNT_EMAIL, FakeGoogle, idToken, rawRequest, testSettings, type RawResponse } from '../helpers/fakeGoogle';
+import { HOME_PAGE } from '../helpers/homePage';
 import { groupText, privateText } from '../helpers/telegram';
 
 interface Rig {
@@ -29,7 +30,7 @@ async function rig(): Promise<Rig> {
   const google = new FakeGoogle();
   const settings = testSettings();
   const h = await createHarness({ calendar: { settings, fetch: google.fetch } });
-  const web = await startWebServer({ port: 0, logger: h.logger, calendar: h.app.calendar });
+  const web = await startWebServer({ port: 0, home: HOME_PAGE, logger: h.logger, calendar: h.app.calendar });
   const made = { h, google, settings, web };
   rigs.push(made);
   return made;
@@ -277,7 +278,7 @@ describe('calendar callback', () => {
     const google = new FakeGoogle();
     const settings = testSettings();
     const h = await createHarness({ calendar: { settings, fetch: google.fetch } });
-    const web = await startWebServer({ port: 0, logger: h.logger, calendar: h.app.calendar });
+    const web = await startWebServer({ port: 0, home: HOME_PAGE, logger: h.logger, calendar: h.app.calendar });
     const made = { h, google, settings, web };
     rigs.push(made);
     const { state } = await opened(made, await connectLink(made));

@@ -9,6 +9,7 @@ import { CHAT_REMINDER_TICK_MS, runChatReminderTick } from './chatReminders';
 import { systemClock } from './clock';
 import { loadCalendarConfig } from './calendar/config';
 import { ConfigError, parseEnv } from './config';
+import { HomePageError } from './web/home';
 import { startWebServer, type WebServer } from './web/server';
 import { elevenLabsTranscriber } from './model/transcribe';
 import { HttpGitHubClient } from './github/http';
@@ -308,12 +309,13 @@ async function main(): Promise<void> {
     logger.info({ event: 'access_register_off' }, 'access register off: people.json and Superheroes only');
   }
   if (app.reminders === null) logger.info({ event: 'reminders_off' }, 'reminders off: no config/departments.json');
-  // The web server serves the home and privacy pages and the Google sign-in; it runs only with the calendar on.
+  // The web server serves the home page (built into dist/site), the privacy notice and the Google sign-in; it runs only with the calendar on.
   let web: WebServer | null = null;
   if (calendarConfig.on && app.calendar !== null) {
     // A port that cannot be bound leaves the calendar's web routes down, never the bot.
     web = await startWebServer({ port: calendarConfig.settings.port, logger, calendar: app.calendar }).catch((error: unknown) => {
-      logError(logger, error, 'http_listen_failed');
+      if (error instanceof HomePageError) logger.error({ event: 'home_page_missing', file: error.file }, error.message);
+      else logError(logger, error, 'http_listen_failed');
       return null;
     });
     if (web !== null) logger.info({ event: 'calendar_on', port: web.port }, 'calendar on');

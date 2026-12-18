@@ -1,0 +1,1099 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Rais: the UzSU assistant in Telegram</title>
+<meta name="description" content="Rais is the UzSU assistant in Telegram: Linear tasks, reminders, answers, voice and files.">
+<meta property="og:title" content="Rais: the UzSU assistant in Telegram">
+<meta property="og:description" content="Rais is the UzSU assistant in Telegram: Linear tasks, reminders, answers, voice and files.">
+<meta property="og:type" content="website">
+<meta name="color-scheme" content="light">
+<meta name="theme-color" content="#ffffff">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='16' fill='%2357b957'/%3E%3Cpath d='M11 23V9h6.2a4.2 4.2 0 0 1 .9 8.3L21 23h-3l-2.6-5.3H13.6V23z M13.6 11.4v4.1h3.3a2 2 0 0 0 0-4.1z' fill='%23030925' fill-rule='evenodd'/%3E%3C/svg%3E">
+<script>
+try { var de = document.documentElement; de.classList.add('js'); de.classList.add(window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'rm' : 'motion'); } catch (e) {}
+</script>
+<style>
+@font-face { font-family: "Rais Display"; src: url(data:font/woff2;base64,{{FONT_DISPLAY}}) format("woff2"); font-weight: 800; font-style: normal; font-display: swap; }
+@font-face { font-family: "Rais Sans"; src: url(data:font/woff2;base64,{{FONT_SANS}}) format("woff2"); font-weight: 400 700; font-style: normal; font-display: swap; }
+
+:root {
+  --ink: #030925;
+  --ink-2: #3f4360;
+  --muted: #5d6178;
+  --surface: #ffffff;
+  --mist: #f6f7fb;
+  --sunken: #eceef5;
+  --pane: #f1f3f9;
+  --border: #dcdfea;
+  --border-2: #c9cde0;
+  --accent: #57b957;
+  --accent-hover: #72c672;
+  --accent-strong: #35803a;
+  --accent-ink: #256b2a;
+  --accent-soft: #eef7ee;
+  --accent-ring: #d3ebd3;
+  --bubble-user: #dcf1dc;
+  --shadow-sm: 0 2px 3px -1px rgb(3 9 37 / .08), 0 1px 0 0 rgb(25 28 33 / .02), 0 0 0 1px rgb(3 9 37 / .07);
+  --shadow-md: 0 1px 1px rgb(3 9 37 / .05), 0 3px 3px -1px rgb(3 9 37 / .05), 0 6px 6px -3px rgb(3 9 37 / .05), 0 12px 12px -6px rgb(3 9 37 / .05), 0 24px 24px -12px rgb(3 9 37 / .06), 0 0 0 1px rgb(3 9 37 / .06);
+  --display: "Rais Display", "Big Shoulders Display", "Arial Narrow", sans-serif;
+  --sans: "Rais Sans", "Instrument Sans", "Helvetica Neue", Helvetica, Arial, sans-serif;
+  --mono: ui-monospace, "SF Mono", "Roboto Mono", Menlo, Consolas, monospace;
+  --ease: cubic-bezier(.23, 1, .32, 1);
+  --hh: 64px;
+  --gutter: 20px;
+  --a: var(--accent);
+  --a-ink: var(--accent-ink);
+}
+/* the one accent is green; the coming job is the only one that is neutral */
+.a-soon { --a: #8a8fa8; --a-ink: var(--muted); }
+
+*, *::before, *::after { box-sizing: border-box; }
+html { color-scheme: light; background: var(--surface); scroll-padding-top: calc(var(--hh) + 8px); -webkit-text-size-adjust: 100%; }
+html { -webkit-tap-highlight-color: transparent; }
+body { margin: 0; font: 400 17px/1.6 var(--sans); color: var(--ink); background: var(--surface); -webkit-font-smoothing: antialiased; overflow-x: clip; }
+h1, h2, h3, p, ul, ol, figure { margin: 0; }
+ul, ol { padding: 0; list-style: none; }
+a { color: inherit; }
+button { font: inherit; }
+.vh { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.wrap { width: min(1200px, 100% - 2 * var(--gutter)); margin-inline: auto; }
+:focus-visible { outline: none; box-shadow: 0 0 0 2px #fff, 0 0 0 4px var(--ink); border-radius: 8px; }
+.skip { position: fixed; left: 12px; top: -80px; z-index: 100; background: var(--ink); color: #fff; padding: 10px 16px; border-radius: 999px; font-weight: 600; transition: top .2s var(--ease); }
+.skip:focus { top: 12px; }
+svg.i { width: 1em; height: 1em; flex: none; display: block; }
+
+/* type steps */
+.t-h2 { font: 800 clamp(48px, 7vw, 88px)/.9 var(--display); text-transform: uppercase; letter-spacing: .005em; text-wrap: balance; }
+.t-h3 { font: 800 clamp(40px, 4.6vw, 64px)/.92 var(--display); text-transform: uppercase; letter-spacing: .005em; }
+.t-ui { font: 600 15px/1.3 var(--sans); }
+.t-meta { font: 400 12px/1.4 var(--mono); letter-spacing: .04em; }
+
+/* header */
+.site-head { position: fixed; inset: 0 0 auto 0; z-index: 50; height: var(--hh); display: flex; align-items: center; }
+.site-head::before { content: ""; position: absolute; inset: 0; z-index: -1; background: rgb(255 255 255 / .88); -webkit-backdrop-filter: saturate(1.4) blur(14px); backdrop-filter: saturate(1.4) blur(14px); border-bottom: 1px solid var(--border); opacity: 0; transition: opacity .25s var(--ease); }
+.site-head.is-stuck::before { opacity: 1; }
+.site-head .wrap { position: relative; display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 12px; }
+.site-head .wrap > .logo { justify-self: start; }
+.site-head .wrap > .head-cta { justify-self: end; }
+.sec-chip { display: none; justify-self: end; align-items: center; gap: 4px; min-height: 44px; max-width: 100%; padding: 0 8px 0 14px; border: 0; border-radius: 999px; background: transparent; color: var(--ink); font: 600 15px/1 var(--sans); cursor: pointer; opacity: 0; visibility: hidden; transition: opacity .2s var(--ease), visibility 0s .2s, background-color .15s var(--ease), transform .14s var(--ease); }
+.sec-chip .t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sec-chip svg { width: 20px; height: 20px; color: var(--muted); transition: transform .2s var(--ease); }
+.sec-chip[aria-expanded="true"] svg { transform: rotate(180deg); }
+.sec-chip:active { transform: scale(.97); background: var(--sunken); }
+.site-head.is-past .sec-chip { opacity: 1; visibility: visible; transition-delay: 0s; }
+.sec-menu { position: absolute; z-index: 5; top: calc(100% + 10px); right: 0; width: min(260px, 100%); padding: 6px; background: var(--surface); border-radius: 18px; box-shadow: var(--shadow-md); opacity: 0; visibility: hidden; transform: translateY(-6px); transition: opacity .15s var(--ease), transform .18s var(--ease), visibility 0s .18s; }
+.sec-menu.is-open { opacity: 1; visibility: visible; transform: none; transition-delay: 0s; }
+.sec-menu a { display: flex; align-items: center; min-height: 44px; padding: 0 14px; border-radius: 12px; color: var(--ink-2); font-weight: 500; text-decoration: none; transition: background-color .15s var(--ease), color .15s var(--ease); }
+.sec-menu a[aria-current="true"] { color: var(--ink); background: var(--mist); font-weight: 600; }
+.sec-menu a:active { background: var(--sunken); }
+.logo { display: inline-flex; align-items: center; gap: 10px; text-decoration: none; font: 800 32px/1 var(--display); text-transform: uppercase; letter-spacing: .02em; min-height: 44px; }
+.logo .dots { display: inline-flex; gap: 4px; }
+.logo .dots i { width: 6px; height: 6px; border-radius: 50%; }
+.logo .dots i:nth-child(1) { background: var(--accent); } .logo .dots i:nth-child(2) { background: var(--accent-strong); } .logo .dots i:nth-child(3) { background: var(--ink); }
+.nav { display: none; gap: 4px; justify-self: center; }
+.nav a { display: inline-flex; align-items: center; min-height: 44px; padding: 0 14px; color: var(--ink-2); font-weight: 500; font-size: 15px; text-decoration: none; border-radius: 999px; transition: background-color .15s var(--ease), color .15s var(--ease); }
+.nav a:active, .foot nav a:active, .log summary:active { background: var(--sunken); }
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: 10px; min-height: 44px; padding: 0 20px; border-radius: 999px; background: var(--accent); color: var(--ink); font: 600 15px/1 var(--sans); text-decoration: none; white-space: nowrap; border: 0; cursor: pointer; transition: transform .14s var(--ease), background-color .15s var(--ease); }
+.btn svg { width: 18px; height: 18px; }
+.btn:active { transform: scale(.97); }
+.btn.lg { min-height: 56px; padding: 0 28px; font-size: 17px; }
+@media (hover: hover) and (pointer: fine) {
+  .nav a:hover, .sec-menu a:hover { color: var(--ink); background: var(--mist); }
+  .sec-chip:hover { background: var(--mist); }
+  .btn:hover { background: var(--accent-hover); }
+}
+
+/* console (telegram-like window) */
+.console { position: relative; background: var(--surface); border-radius: 22px; overflow: hidden; box-shadow: var(--shadow-md); }
+.c-head { display: flex; align-items: center; gap: 12px; padding: 12px 16px; border-bottom: 1px solid var(--border); background: var(--surface); }
+.avatar { width: 40px; height: 40px; flex: none; font-family: var(--display); }
+.c-name { font: 700 16px/1.2 var(--sans); }
+.c-sub { font: 400 13px/1.3 var(--sans); color: var(--muted); min-height: 17px; display: flex; align-items: center; gap: 6px; }
+.c-sub .on { display: inline; } .c-sub .typing { display: none; color: var(--accent-strong); }
+.console[data-typing="1"] .c-sub .on { display: none; }
+.console[data-typing="1"] .c-sub .typing { display: inline-flex; align-items: center; gap: 6px; }
+.tdots { display: inline-flex; gap: 3px; }
+.tdots i { width: 4px; height: 4px; border-radius: 50%; background: currentColor; animation: tdot 1s var(--ease) infinite; }
+.tdots i:nth-child(2) { animation-delay: .15s; } .tdots i:nth-child(3) { animation-delay: .3s; }
+@keyframes tdot { 0%, 100% { opacity: .3; transform: translateY(0); } 40% { opacity: 1; transform: translateY(-2px); } }
+.chip-soon { margin-left: auto; font: 600 12px/1 var(--sans); letter-spacing: .02em; color: var(--ink-2); background: var(--sunken); padding: 6px 10px; border-radius: 999px; }
+.thread { --g: 8px; display: flex; flex-direction: column; gap: var(--g); padding: 16px; background: var(--pane); }
+.tb { display: none; }
+.msg { position: relative; max-width: 86%; padding: 9px 13px 7px; border-radius: 18px; font-size: 15.5px; line-height: 1.45; overflow-wrap: anywhere; text-wrap: pretty; }
+.msg.me { align-self: flex-end; background: var(--bubble-user); border-bottom-right-radius: 6px; transform-origin: 100% 100%; }
+.msg.bot { align-self: flex-start; background: var(--surface); box-shadow: 0 1px 2px rgb(3 9 37 / .08); border-bottom-left-radius: 6px; transform-origin: 0 100%; }
+.msg time { float: right; margin: 8px 0 0 12px; font: 400 12px/1 var(--mono); color: var(--muted); }
+.msg .row { display: block; }
+.msg b { font-weight: 600; }
+.msg .mono { font: 600 13.5px/1.4 var(--mono); color: var(--accent-strong); }
+.soon .console { box-shadow: none; outline: 2px dashed var(--border-2); outline-offset: -2px; }
+.soon .msg.me { background: var(--sunken); }
+.card .ttl { font-weight: 600; }
+.card .sub { color: var(--ink-2); margin-top: 2px; }
+.card .opts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.card .opts span { background: var(--sunken); border-radius: 999px; padding: 3px 10px; font-size: 14px; font-weight: 600; color: var(--ink-2); }
+/* confirm card: the keys and the result share one slot, so the card never changes height */
+.kslot { position: relative; display: grid; margin-top: 10px; clear: both; }
+.kslot > * { grid-area: 1 / 1; }
+.kb { display: none; grid-template-columns: 1fr 1fr; gap: 6px; }
+.key { display: flex; align-items: center; justify-content: center; gap: 6px; min-height: 40px; border-radius: 10px; background: var(--sunken); font: 600 14px/1 var(--sans); color: var(--ink); transition: background-color .15s var(--ease), transform .14s var(--ease); }
+.key.do { background: var(--accent); color: var(--ink); }
+.status { display: flex; align-items: center; gap: 8px; min-height: 40px; padding: 0 12px; border-radius: 10px; background: var(--accent-soft); font: 600 14px/1.2 var(--sans); color: var(--accent-ink); }
+.status svg { width: 16px; height: 16px; }
+.cur { display: none; }
+.srcs { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.srcs span { display: inline-flex; align-items: center; gap: 6px; background: var(--sunken); border-radius: 999px; padding: 3px 10px; font-size: 13px; font-weight: 600; color: var(--ink-2); }
+.srcs svg { width: 12px; height: 12px; color: var(--accent-ink); }
+.voice { display: flex; align-items: center; gap: 10px; min-width: 232px; padding-block: 10px 8px; }
+.voice .play { width: 34px; height: 34px; flex: none; border-radius: 50%; background: var(--ink); color: #fff; display: grid; place-items: center; }
+.voice .play svg { width: 14px; height: 14px; margin-left: 2px; }
+.wave { display: flex; align-items: center; gap: 2px; height: 28px; flex: 1; }
+.wave i { width: 3px; border-radius: 2px; background: rgb(3 9 37 / .3); height: calc(var(--h) * 1%); transition: background-color .25s var(--ease); transition-delay: calc(var(--i) * 38ms + 250ms); }
+.voice .dur { font: 400 12px/1 var(--mono); color: var(--ink-2); }
+.msg.is-in .wave i { background: var(--ink); }
+.photo { display: block; width: 100%; max-width: 236px; border-radius: 12px; margin: 2px 0 6px; box-shadow: inset 0 0 0 1px rgb(3 9 37 / .1); }
+.msg.has-photo { padding: 5px 5px 7px; }
+.msg.has-photo p { padding: 2px 8px 0; }
+.msg.has-photo time { margin-right: 8px; }
+
+/* hero */
+.hero { position: relative; padding: calc(var(--hh) + 24px) 0 80px; overflow: clip; isolation: isolate; }
+.hero::before { content: ""; position: absolute; inset: 0; z-index: -2; background-image: linear-gradient(rgb(3 9 37 / .045) 1px, transparent 1px), linear-gradient(90deg, rgb(3 9 37 / .045) 1px, transparent 1px); background-size: 64px 64px; -webkit-mask-image: radial-gradient(ellipse 70% 60% at 60% 40%, #000 20%, transparent 75%); mask-image: radial-gradient(ellipse 70% 60% at 60% 40%, #000 20%, transparent 75%); }
+.halo { position: absolute; z-index: -1; border-radius: 50%; pointer-events: none; translate: calc(var(--px, 0) * var(--k)) calc(var(--py, 0) * var(--k)); transition: translate .6s var(--ease); }
+.halo.g { --k: 22px; width: 500px; height: 500px; right: 9%; top: 104px; background: var(--accent-soft); }
+.halo.c { --k: -16px; width: 420px; height: 420px; right: -2%; top: 34%; background: transparent; box-shadow: inset 0 0 0 1px var(--border); }
+.halo.r { --k: 12px; width: 220px; height: 220px; right: 34%; top: 62%; background: transparent; box-shadow: inset 0 0 0 1px var(--accent-ring); }
+.motion .halo { animation: halo-in 2.4s var(--ease) both; }
+.rm .halo { animation: halo-in .4s linear both; }
+@keyframes halo-in { from { opacity: 0; } to { opacity: 1; } }
+.hero-grid { display: grid; gap: 48px; align-items: center; }
+.h1 { display: block; }
+.h1 .word { display: block; font: 800 clamp(104px, 26vw, 264px)/.8 var(--display); text-transform: uppercase; letter-spacing: .005em; }
+.h1 .sub { display: block; margin-top: 20px; font: 700 clamp(26px, 3.4vw, 40px)/1.12 var(--sans); letter-spacing: -.02em; text-wrap: balance; max-width: 15ch; }
+.quad { display: flex; gap: 6px; margin-top: 28px; }
+.quad i { height: 6px; width: 56px; border-radius: 3px; }
+.quad i:nth-child(1) { background: var(--accent); } .quad i:nth-child(2) { background: var(--accent-strong); } .quad i:nth-child(3) { background: var(--ink); }
+.lede { margin-top: 20px; font-size: clamp(17px, 1.5vw, 20px); color: var(--ink-2); max-width: 36ch; text-wrap: pretty; }
+.hero .btn { margin-top: 32px; }
+.hero .console { max-width: 460px; width: 100%; margin-inline: auto; }
+
+/* story */
+.story { padding-top: clamp(72px, 10vw, 140px); }
+.story-intro { padding-bottom: clamp(32px, 5vw, 64px); }
+.track { position: relative; }
+.stage { position: relative; }
+.rail { display: none; }
+.groups { display: flex; flex-direction: column; gap: clamp(72px, 10vw, 120px); }
+.group { display: grid; gap: 28px; align-items: center; }
+.g-copy { min-width: 0; }
+.g-title small { display: inline-block; vertical-align: middle; margin-left: 12px; font: 600 12px/1 var(--sans); letter-spacing: .02em; text-transform: none; color: var(--ink-2); background: var(--sunken); padding: 6px 10px; border-radius: 999px; position: relative; top: -6px; }
+.abilities { margin-top: 20px; display: grid; gap: 4px; }
+.abilities li { display: flex; align-items: flex-start; gap: 14px; padding: 6px 0; color: var(--ink); transition: color .35s var(--ease); }
+.abilities li::before { content: ""; width: 10px; height: 10px; margin-top: .5em; flex: none; border-radius: 50%; background: var(--a); transition: background-color .35s var(--ease), box-shadow .35s var(--ease); }
+.group .console { width: 100%; max-width: 500px; justify-self: center; }
+
+/* pinned story: the whole scene is a function of scroll position. One group is one page of scrolling
+   (100svh minus 40px, what PageDown moves), so a key press steps one group. */
+.motion .story .track { --page: calc(100vh - 40px); --page: calc(100svh - 40px); height: calc(var(--n) * var(--page) + 100vh - var(--hh)); height: calc(var(--n) * var(--page) + 100svh - var(--hh)); }
+.motion .story .stage { position: sticky; top: var(--hh); height: calc(100vh - var(--hh)); height: calc(100svh - var(--hh)); display: flex; flex-direction: column; padding-block: 8px 16px; }
+.motion .groups { display: grid; flex: 1; min-height: 0; gap: 0; }
+.motion .group { --ey: 10px; grid-area: 1 / 1; min-height: 0; align-content: start; opacity: 0; transform: translateY(var(--ey)); pointer-events: none; transition: opacity .1s linear, transform .12s var(--ease); }
+.motion .group.is-active { opacity: 1; transform: none; pointer-events: auto; transition: opacity .3s var(--ease) .08s, transform .34s var(--ease) .08s; }
+.motion .rail { display: flex; }
+.motion .group .thread { height: var(--th, auto); overflow: hidden; }
+.tin { position: relative; display: flex; flex-direction: column; gap: var(--g); }
+.motion .tin { transition: transform .3s var(--ease); }
+.motion .abilities li:not(.is-in) { color: var(--muted); }
+.motion .abilities li:not(.is-in)::before { background: transparent; box-shadow: inset 0 0 0 2px var(--border-2); }
+.motion .msg { opacity: 0; transform: translateY(10px) scale(.96); transition: opacity .18s var(--ease), transform .18s var(--ease); }
+.motion .msg.is-in { opacity: 1; transform: none; transition: opacity .3s var(--ease) var(--sd, 0ms), transform .35s var(--ease) var(--sd, 0ms); }
+/* a reply enters only after the typing dots are gone (the dots leave in 70 ms) */
+.motion .msg.bot.is-in { transition-delay: calc(var(--sd, 0ms) + 80ms); }
+.motion .wave i { transition-delay: calc(var(--i) * 38ms + 250ms + var(--sd, 0ms)); }
+
+/* typing bubble: a zero-height anchor in front of each reply, so the bubble sits where the reply will land */
+.motion .tb { display: block; position: relative; align-self: stretch; height: 0; margin-bottom: calc(-1 * var(--g)); pointer-events: none; }
+.motion .tb span { position: absolute; left: 0; top: 0; display: flex; align-items: center; gap: 4px; height: 36px; padding: 0 14px; border-radius: 18px 18px 18px 6px; background: var(--surface); box-shadow: 0 1px 2px rgb(3 9 37 / .08); opacity: 0; transform: translateY(6px) scale(.9); transform-origin: 0 100%; transition: opacity .07s linear, transform .07s linear; }
+.motion .tb.is-on span { opacity: 1; transform: none; transition: opacity .18s var(--ease), transform .2s var(--ease); }
+.tb i { width: 7px; height: 7px; border-radius: 50%; background: var(--muted); animation: tdot 1s var(--ease) infinite; }
+.tb i:nth-child(2) { animation-delay: .15s; } .tb i:nth-child(3) { animation-delay: .3s; }
+
+/* confirm card: key row, press moment, folded result */
+.motion .kslot .kb { display: grid; opacity: 1; transition: opacity .22s var(--ease); }
+.motion .kslot .status { opacity: 0; transition: opacity .22s var(--ease); }
+.motion .kslot.is-done .kb { opacity: 0; }
+.motion .kslot.is-done .status { opacity: 1; transition-delay: .06s; }
+.motion .kslot .cur { display: block; position: absolute; left: 88%; top: 50%; width: 18px; height: 18px; margin: -9px 0 0 -9px; border-radius: 50%; background: var(--ink); box-shadow: 0 0 0 4px rgb(3 9 37 / .14); opacity: 0; transform: translate(-64px, 30px); transition: opacity .15s var(--ease), transform .15s var(--ease); pointer-events: none; }
+.motion .kslot.is-press .cur { opacity: 1; transform: none; transition: opacity .15s var(--ease), transform .4s var(--ease); }
+.motion .kslot.is-press .key.do { transform: scale(.97); background: var(--accent-hover); transition-delay: .3s; }
+
+/* rail: stories-style bars on the phone, a filled spine on desktop */
+.rail { gap: 6px; padding-bottom: 12px; --p: 0; }
+.rail a { position: relative; flex: 1; display: flex; align-items: center; min-height: 44px; text-decoration: none; color: var(--muted); }
+.rail a .bar { display: block; width: 100%; height: 6px; border-radius: 3px; background: var(--border-2); overflow: hidden; }
+.rail a .bar i { display: block; height: 100%; width: 100%; background: var(--a); transform-origin: 0 50%; transform: scaleX(var(--lp, 0)); transition: transform .12s linear; }
+.rail a .lab { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+/* reduced motion: the story is a plain stack, the rail becomes a row of jump links */
+.rm .rail { display: flex; flex-wrap: wrap; gap: 8px; padding-bottom: 32px; }
+.rm .rail a { flex: none; min-height: 44px; padding: 0 16px; border-radius: 999px; background: var(--mist); color: var(--ink-2); font: 500 15px/1 var(--sans); transition: background-color .15s var(--ease), color .15s var(--ease); }
+.rm .rail a .bar { display: none; }
+.rm .rail a .lab { position: static; width: auto; height: auto; overflow: visible; clip-path: none; }
+.rm .rail a:active { background: var(--sunken); }
+@media (hover: hover) and (pointer: fine) { .rm .rail a:hover { background: var(--sunken); color: var(--ink); } }
+
+/* roles: one matrix. The icon of a cell sits on one fixed line, the note takes the slot beside it. */
+.band { background: var(--mist); }
+.section { padding-block: clamp(72px, 8vw, 112px); }
+.sec-head { margin-bottom: clamp(32px, 5vw, 56px); display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 16px 32px; }
+.card-h { font: 800 40px/1 var(--display); text-transform: uppercase; letter-spacing: .005em; }
+.matrix { --cols: minmax(0, 1.25fr) repeat(3, minmax(0, 1fr)); background: var(--surface); box-shadow: var(--shadow-sm); border-radius: 22px; padding: 12px 20px; }
+.mswitch { display: none; position: relative; grid-template-columns: repeat(3, 1fr); gap: 4px; padding: 4px; margin: 4px 0 12px; border-radius: 999px; background: var(--sunken); --s: 0; }
+.js .mswitch { display: grid; }
+.mswitch::before { content: ""; position: absolute; top: 4px; bottom: 4px; left: 4px; width: calc((100% - 16px) / 3); border-radius: 999px; background: var(--surface); box-shadow: var(--shadow-sm); transform: translateX(calc(var(--s) * (100% + 4px))); transition: transform .2s var(--ease); }
+.mswitch button { position: relative; min-height: 44px; border: 0; border-radius: 999px; background: transparent; color: var(--ink-2); font: 600 15px/1 var(--sans); cursor: pointer; transition: color .15s var(--ease); }
+.mswitch button[aria-pressed="true"] { color: var(--ink); }
+.mhead, .mrow { display: grid; grid-template-columns: var(--cols); column-gap: 24px; align-items: center; }
+.mhead { padding: 20px 0 18px; align-items: start; }
+.mhead .mcol[data-c="0"] { grid-column: 2; } .mhead .mcol[data-c="1"] { grid-column: 3; } .mhead .mcol[data-c="2"] { grid-column: 4; }
+.mcol .rname { display: block; }
+.mcol .who { display: block; margin-top: 6px; color: var(--muted); font-size: 14px; line-height: 1.35; }
+.mrow { min-height: 64px; padding: 10px 0; border-top: 1px solid var(--border); }
+.mlbl { font-weight: 600; line-height: 1.3; font-size: 15.5px; }
+.mcell { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.mcell .ic { width: 28px; height: 28px; flex: none; border-radius: 50%; display: grid; place-items: center; }
+.mcell .ic svg { width: 15px; height: 15px; }
+.mcell.yes .ic { background: var(--accent-soft); color: var(--accent-ink); }
+.mcell.no .ic { background: var(--sunken); color: var(--muted); }
+.mcell .note { min-width: 0; font: 500 13px/1.35 var(--sans); color: var(--accent-ink); }
+.mcell .note:empty { display: none; }
+.silent { margin-top: 16px; display: flex; align-items: center; gap: 14px; padding: 18px 20px; background: var(--surface); box-shadow: var(--shadow-sm); border-radius: 18px; color: var(--ink-2); }
+.silent svg { width: 20px; height: 20px; color: var(--muted); flex: none; }
+.silent b { color: var(--ink); font-weight: 600; }
+@keyframes cell-in { from { opacity: 0; } to { opacity: 1; } }
+.matrix.swap .mcell > *, .matrix.swap .mcol > * { animation: cell-in .15s linear; }
+@media (max-width: 899px) {
+  .matrix[data-sel="0"] [data-c]:not([data-c="0"]), .matrix[data-sel="1"] [data-c]:not([data-c="1"]), .matrix[data-sel="2"] [data-c]:not([data-c="2"]) { visibility: hidden; }
+  .mhead { display: grid; grid-template-columns: minmax(0, 1fr); padding: 4px 4px 14px; }
+  .mhead .mcol[data-c] { grid-area: 1 / 1; }
+  .mcol .rname { display: none; }
+  .mcol .who { margin: 0; text-align: center; }
+  .mrow { grid-template-columns: 28px minmax(0, 1fr); column-gap: 12px; row-gap: 0; align-items: center; align-content: center; min-height: 70px; }
+  .mlbl { grid-column: 2; grid-row: 1; }
+  .mcell { display: contents; }
+  .mcell .ic { grid-column: 1; grid-row: 1; }
+  .mcell .note { grid-column: 2; grid-row: 2; margin-top: 2px; }
+}
+@media (min-width: 900px) {
+  .matrix { padding: 8px 32px 8px; }
+  .js .mswitch { display: none; }
+  .mhead { display: grid; }
+}
+
+/* how */
+.how { display: grid; gap: 16px; }
+.panel { background: var(--surface); box-shadow: var(--shadow-md); border-radius: 22px; padding: 24px 20px; min-width: 0; }
+.panel h3 { margin-bottom: 20px; }
+.p-ask .eg { display: grid; gap: 8px; justify-items: end; }
+.p-ask .eg .msg { max-width: 100%; align-self: auto; opacity: 1; transform: none; }
+.p-ask .how-in { margin-top: 20px; display: grid; gap: 4px; color: var(--ink-2); font-size: 15.5px; }
+.p-ask .how-in li { display: flex; gap: 10px; align-items: baseline; }
+.p-ask .how-in li::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); flex: none; transform: translateY(-2px); }
+.stats { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.stat { border-radius: 16px; padding: 16px 14px; background: var(--mist); }
+.stat b { display: block; font: 800 44px/1 var(--display); color: var(--ink); font-variant-numeric: tabular-nums; }
+.stat span { display: block; margin-top: 6px; color: var(--ink-2); font-size: 14.5px; line-height: 1.35; }
+.nope { display: grid; gap: 4px; }
+.nope li { display: grid; grid-template-columns: 28px minmax(0, 1fr); gap: 12px; align-items: start; padding: 10px 0; border-top: 1px solid var(--border); font-size: 15.5px; line-height: 1.35; }
+.nope li:first-child { border-top: 0; padding-top: 0; }
+.nope .ic { width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; background: var(--sunken); color: var(--ink-2); }
+.nope .ic svg { width: 14px; height: 14px; }
+
+/* patch log: the line runs from the first node centre to the last one and fills as it is read */
+.log { position: relative; padding-left: 44px; --f: 1; }
+.log::before, .log::after { content: ""; position: absolute; left: 15px; top: var(--lt, 27px); height: var(--ll, calc(100% - 56px)); width: 2px; border-radius: 1px; }
+.log::before { background: var(--border-2); }
+.log::after { background: var(--accent); transform-origin: 50% 0; transform: scaleY(var(--f)); }
+.motion .log::after { transition: transform .12s linear; }
+.log > li { position: relative; }
+.log > li + li { margin-top: 8px; }
+.log .node { position: absolute; left: -36px; top: 20px; width: 14px; height: 14px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 4px var(--accent-ring); transition: background-color .3s var(--ease), box-shadow .3s var(--ease); }
+.motion .log .node:not(.is-lit) { background: var(--surface); box-shadow: inset 0 0 0 2px var(--border-2), 0 0 0 4px var(--mist); }
+.log details { border-radius: 16px; interpolate-size: allow-keywords; transition: background-color .15s var(--ease), box-shadow .15s var(--ease); }
+.log summary { list-style: none; cursor: pointer; display: grid; grid-template-columns: auto minmax(0, 1fr); grid-template-areas: "v d" "t t"; align-items: center; gap: 6px 16px; min-height: 56px; padding: 12px 52px 12px 16px; position: relative; border-radius: 16px; transition: background-color .15s var(--ease); }
+.log summary:focus-visible { border-radius: 16px; }
+.log summary::-webkit-details-marker { display: none; }
+.log summary .v { grid-area: v; font: 700 15px/1 var(--mono); color: var(--accent-ink); background: var(--accent-soft); padding: 7px 10px; border-radius: 8px; min-width: 56px; text-align: center; }
+.log summary .d { grid-area: d; font: 400 13px/1 var(--mono); color: var(--muted); font-variant-numeric: tabular-nums; }
+.log summary .t { grid-area: t; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; font: 600 18px/1.3 var(--sans); }
+.log summary .latest { font: 600 12px/1 var(--sans); letter-spacing: .02em; color: var(--accent-ink); background: var(--accent-soft); border-radius: 999px; padding: 6px 10px; }
+.log summary .chev { position: absolute; right: 14px; top: 28px; width: 24px; height: 24px; margin-top: -12px; color: var(--muted); transition: transform .25s var(--ease); }
+.log details[open] summary .chev { transform: rotate(180deg); }
+.log details[open] { background: var(--surface); box-shadow: var(--shadow-sm); }
+.log details::details-content { block-size: 0; opacity: 0; overflow: clip; transition: block-size .16s var(--ease), opacity .12s var(--ease), content-visibility .16s allow-discrete; }
+.log details[open]::details-content { block-size: auto; opacity: 1; transition-duration: .26s, .2s, .26s; }
+.log .items { padding: 4px 16px 20px; display: grid; gap: 10px; color: var(--ink-2); max-width: 72ch; }
+.log .items li { display: grid; grid-template-columns: 8px minmax(0, 1fr); gap: 14px; font-size: 16px; line-height: 1.55; }
+.log .items li::before { content: ""; width: 6px; height: 6px; margin-top: .6em; border-radius: 50%; background: var(--accent); }
+@media (hover: hover) and (pointer: fine) { .log summary:hover { background: var(--sunken); } .log details[open] summary:hover { background: var(--mist); } }
+
+/* closing band */
+.close { padding-block: clamp(72px, 9vw, 128px); }
+.close .quad { margin-top: 24px; }
+.close .btn { margin-top: 32px; }
+
+/* footer */
+.foot { border-top: 1px solid var(--border); padding: 40px 0 56px; }
+.foot .wrap { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px 32px; }
+.foot nav { display: flex; gap: 8px; margin-inline-end: -14px; }
+.foot nav a { display: inline-flex; align-items: center; min-height: 44px; padding: 0 14px; color: var(--ink-2); border-radius: 999px; text-decoration: none; transition: background-color .15s var(--ease), color .15s var(--ease); }
+@media (hover: hover) and (pointer: fine) { .foot nav a:hover { color: var(--ink); background: var(--mist); } }
+
+/* reveal on scroll (content is visible without it) */
+.motion .rv:not(.is-in) { opacity: 0; transform: translateY(12px); }
+.motion .rv { transition: opacity .4s var(--ease), transform .4s var(--ease); transition-delay: var(--d, 0ms); }
+.rm .rv:not(.is-in) { opacity: 0; }
+.rm .rv { transition: opacity .2s linear; }
+
+/* breakpoints */
+@media (max-width: 639px) {
+  .site-head .head-cta { width: 44px; padding: 0; opacity: 0; visibility: hidden; transition: opacity .2s var(--ease), visibility 0s .2s, background-color .15s var(--ease), transform .14s var(--ease); }
+  .site-head.is-past .head-cta { opacity: 1; visibility: visible; transition-delay: 0s; }
+  .head-cta .cta-t { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .sec-chip { display: inline-flex; }
+  .quad { display: none; }
+  .h1 .sub { margin-top: 14px; }
+  .lede { margin-top: 12px; }
+  .hero .btn { margin-top: 20px; }
+  .close .quad { display: flex; }
+}
+@media (min-width: 640px) {
+  :root { --gutter: 32px; }
+  .stats { grid-template-columns: 1fr 1fr; }
+}
+@media (min-width: 640px) and (max-width: 899px) { .sec-chip { display: inline-flex; } }
+@media (min-width: 900px) {
+  :root { --gutter: 40px; }
+  .nav { display: flex; }
+  .site-head .wrap { grid-template-columns: 1fr auto 1fr; }
+  .log summary { grid-template-columns: 64px minmax(0, 1fr) 96px; grid-template-areas: "v t d"; gap: 0 20px; }
+  .log summary .d { text-align: right; }
+  .hero { padding-top: calc(var(--hh) + 72px); padding-bottom: 72px; }
+  .story { padding-top: 56px; }
+  .hero-grid { grid-template-columns: minmax(0, 1.05fr) minmax(0, .95fr); gap: 64px; }
+  .hero .console { margin-inline: 0 auto; }
+  .group { grid-template-columns: minmax(0, 1fr) minmax(0, 520px); gap: 56px; align-items: start; }
+  .group .console { justify-self: end; max-width: 520px; }
+  .how { grid-template-columns: 1.1fr 1fr .9fr; }
+  .close .wrap { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "h b" "q ."; column-gap: 48px; align-items: center; }
+  .close h2 { grid-area: h; }
+  .close .quad { grid-area: q; }
+  .close .btn { grid-area: b; align-self: center; margin-top: 0; }
+  .motion .story .stage { flex-direction: row; gap: 32px; padding-block: 16px; }
+  .motion .group { padding-top: var(--gt, 0px); }
+  .motion .g-title { font-size: clamp(40px, 3.7vw, 54px); }
+  .motion .rail { flex-direction: column; align-self: center; gap: 0; padding: 0; width: 210px; flex: none; position: relative; }
+  .motion .rail::before { content: ""; position: absolute; left: 7px; top: 26px; bottom: 26px; width: 2px; background: var(--border-2); border-radius: 1px; }
+  .motion .rail::after { content: ""; position: absolute; left: 7px; top: 26px; bottom: 26px; width: 2px; border-radius: 1px; background: var(--accent); transform-origin: 50% 0; transform: scaleY(var(--p)); transition: transform .12s linear; }
+  .motion .rail a { flex: none; gap: 16px; min-height: 52px; font: 600 16px/1.2 var(--sans); }
+  .motion .rail a .bar { width: 16px; height: 16px; border-radius: 50%; background: var(--surface); box-shadow: inset 0 0 0 2px var(--border-2); flex: none; overflow: visible; position: relative; z-index: 1; transition: box-shadow .3s var(--ease), background-color .3s var(--ease); }
+  .motion .rail a .bar i { display: none; }
+  .motion .rail a .lab { position: static; width: auto; height: auto; overflow: visible; clip-path: none; transition: color .3s var(--ease); }
+  /* done: a solid dot. current: a ring around a white core, with a halo. Not yet: an empty ring. */
+  .motion .rail a.is-done { color: var(--ink-2); }
+  .motion .rail a.is-done .bar { background: var(--a); box-shadow: none; }
+  .motion .rail a.is-active { color: var(--ink); }
+  .motion .rail a.is-active .bar { background: var(--surface); box-shadow: inset 0 0 0 5px var(--a), 0 0 0 5px var(--accent-ring); }
+  .motion .rail a.a-soon.is-active .bar { box-shadow: inset 0 0 0 5px var(--a), 0 0 0 5px var(--sunken); }
+  .motion .groups { flex: 1; min-width: 0; }
+}
+@media (min-width: 1100px) {
+  .log { padding-left: 64px; }
+  .log::before, .log::after { left: 23px; }
+  .log .node { left: -48px; }
+}
+@media (max-width: 899px) {
+  .motion .story { padding-top: 0; }
+  .motion .story-intro { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); }
+  .halo.g { width: 440px; height: 440px; right: -130px; top: 336px; background: radial-gradient(circle, var(--accent-soft) 45%, rgb(238 247 238 / 0) 70%); }
+  .halo.c, .halo.r { display: none; }
+  .thread { --g: 6px; }
+  .motion .group .thread { padding: 12px; }
+  .motion .story .stage .group { gap: 14px; }
+  .motion .g-copy { min-height: var(--ch, 0px); }
+  .motion .g-title { font-size: 44px; }
+  .motion .abilities { margin-top: 10px; gap: 0; }
+  .motion .abilities li { padding: 3px 0; font-size: 15px; line-height: 1.35; }
+  .motion .group .msg { font-size: 15px; padding: 7px 12px 5px; }
+  .motion .group .c-head { padding: 8px 14px; }
+}
+@media (max-width: 899px) and (max-height: 800px) {
+  .motion .abilities { display: none; }
+  .motion .photo { max-width: 176px; }
+}
+/* a tall desktop viewport: the conversation is set larger so the story fills the screen */
+@media (min-width: 900px) and (min-height: 860px) {
+  .motion .group .thread { padding: 26px; --g: 14px; }
+  .motion .group .msg { font-size: 17.5px; padding: 12px 17px 10px; }
+  .motion .group .msg time { margin-top: 10px; }
+  .motion .group .c-head { padding: 16px 22px; }
+  .motion .group .photo { max-width: 280px; }
+  .motion .group .key { min-height: 46px; font-size: 15px; }
+  .motion .group .status { min-height: 46px; }
+  .motion .abilities li { font-size: 18px; }
+}
+@media (min-width: 900px) and (min-height: 980px) {
+  .motion .group .thread { padding: 32px; --g: 18px; }
+  .motion .group .msg { font-size: 19px; padding: 14px 19px 12px; }
+  .motion .group .c-head { padding: 20px 26px; }
+  .motion .group .photo { max-width: 300px; }
+  .motion .group .key, .motion .group .status { min-height: 52px; font-size: 16px; }
+  .motion .abilities li { font-size: 20px; }
+}
+@media (min-width: 900px) and (max-height: 820px) {
+  .motion .group .thread { padding: 12px; --g: 6px; }
+  .motion .group .msg { font-size: 15px; }
+}
+.rm .log details::details-content { transition: opacity .15s linear, content-visibility .15s allow-discrete; }
+.rm .log details[open]::details-content { transition-duration: .15s, .15s; }
+@media (prefers-reduced-motion: reduce) {
+  .btn:active, .sec-chip:active { transform: none; }
+  .tdots i, .tb i { animation: none; }
+  .chev, .log summary .chev { transition: none; }
+}
+</style>
+</head>
+<body id="top">
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+  <defs>
+    <symbol id="av" viewBox="0 0 40 40">
+      <circle cx="20" cy="20" r="20" fill="#57b957"/>
+      <text x="20" y="28.5" text-anchor="middle" font-size="25" font-weight="800" fill="#030925" style="font-family:inherit">R</text>
+    </symbol>
+    <symbol id="i-plane" viewBox="0 0 24 24"><path d="M21.4 3.3 2.9 10.5c-.9.4-.9 1.7.1 2l4.6 1.5 1.8 5.6c.3.9 1.4 1.1 2 .4l2.6-2.7 4.7 3.5c.7.5 1.7.1 1.9-.8L23 4.6c.2-1-.7-1.7-1.6-1.3Zm-3.1 4.1-8.6 7.8-.4 3.1-1.3-4.2 10.3-6.7Z" fill="currentColor"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-dash" viewBox="0 0 24 24"><path d="M6 12h12" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></symbol>
+    <symbol id="i-x" viewBox="0 0 24 24"><path d="m6.5 6.5 11 11m0-11-11 11" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/></symbol>
+    <symbol id="i-chev" viewBox="0 0 24 24"><path d="m6 9.5 6 6 6-6" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-play" viewBox="0 0 24 24"><path d="M6 3.5v17l14-8.5-14-8.5Z" fill="currentColor"/></symbol>
+    <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></symbol>
+    <symbol id="i-mute" viewBox="0 0 24 24"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4v-5Zm12 0 5 5m0-5-5 5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  </defs>
+</svg>
+
+<a class="skip" href="#does">Skip to content</a>
+
+<header class="site-head">
+  <div class="wrap">
+    <a class="logo" href="#top" aria-label="Rais, top of page">Rais<span class="dots" aria-hidden="true"><i></i><i></i><i></i></span></a>
+    <nav class="nav" aria-label="Page">
+      <a href="#does">What he does</a>
+      <a href="#roles">Roles</a>
+      <a href="#how">How to</a>
+      <a href="#log">Patch log</a>
+    </nav>
+    <button class="sec-chip" type="button" aria-expanded="false" aria-controls="sec-menu"><span class="t">What he does</span><svg class="i" aria-hidden="true"><use href="#i-chev"/></svg></button>
+    <a class="btn head-cta" href="https://t.me/uzsu_raisbobo_bot"><svg class="i" aria-hidden="true"><use href="#i-plane"/></svg><span class="cta-t">Open in Telegram</span></a>
+    <nav class="sec-menu" id="sec-menu" aria-label="Sections">
+      <a href="#does">What he does</a>
+      <a href="#roles">Roles</a>
+      <a href="#how">How to</a>
+      <a href="#log">Patch log</a>
+    </nav>
+  </div>
+</header>
+
+<main id="main">
+
+<!-- HERO -->
+<section class="hero" aria-labelledby="h1">
+  <div class="halo g" aria-hidden="true"></div><div class="halo c" aria-hidden="true"></div><div class="halo r" aria-hidden="true"></div>
+  <div class="wrap hero-grid">
+    <div>
+      <h1 class="h1" id="h1"><span class="word">Rais</span><span class="sub">The UzSU assistant in Telegram</span></h1>
+      <div class="quad" aria-hidden="true"><i></i><i></i><i></i></div>
+      <p class="lede">Tasks, reminders, answers and voice, in the chats UzSU already uses.</p>
+      <a class="btn lg" href="https://t.me/uzsu_raisbobo_bot"><svg class="i" aria-hidden="true"><use href="#i-plane"/></svg>Open in Telegram</a>
+    </div>
+    <div class="console" id="hero-chat" data-typing="0">
+      <div class="c-head">
+        <svg class="avatar" aria-hidden="true"><use href="#av"/></svg>
+        <div><div class="c-name">Rais</div><div class="c-sub"><span class="on">bot</span><span class="typing">typing<span class="tdots" aria-hidden="true"><i></i><i></i><i></i></span></span></div></div>
+      </div>
+      <div class="thread" role="group" aria-label="Example conversation">
+        <div class="msg me" data-at="0"><span>What is due this&nbsp;week?</span><time>09:41</time></div>
+        <div class="msg bot" data-at="1"><b>Two tasks</b><span class="row"><span class="mono">DEMO-12</span> Spring poster, Fri</span><span class="row"><span class="mono">DEMO-15</span> Venue contract, Mon</span><time>09:41</time></div>
+        <div class="msg me" data-at="2"><span>Remind me Thursday at 18:00 to check&nbsp;the&nbsp;poster.</span><time>09:42</time></div>
+        <div class="msg bot" data-at="3"><span>Set. Thursday, 18:00&nbsp;Berlin.</span><time>09:42</time></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- WHAT HE DOES -->
+<section class="story" id="does" aria-labelledby="does-h">
+  <div class="wrap story-intro"><h2 class="t-h2 rv" id="does-h">What he does</h2></div>
+  <div class="track" style="--n:6">
+    <div class="stage wrap">
+      <nav class="rail" aria-label="Jobs">
+        <a href="#g-tasks" ><span class="bar"><i></i></span><span class="lab">Linear tasks</span></a>
+        <a href="#g-remind" ><span class="bar"><i></i></span><span class="lab">Reminders</span></a>
+        <a href="#g-groups" ><span class="bar"><i></i></span><span class="lab">Groups and people</span></a>
+        <a href="#g-know" ><span class="bar"><i></i></span><span class="lab">Answers</span></a>
+        <a href="#g-voice" ><span class="bar"><i></i></span><span class="lab">Voice and files</span></a>
+        <a href="#g-cal" class="a-soon"><span class="bar"><i></i></span><span class="lab">Calendar</span></a>
+      </nav>
+      <div class="groups">
+
+        <!-- 1 tasks -->
+        <article class="group" id="g-tasks" aria-labelledby="g-tasks-h">
+          <div class="g-copy">
+            <h3 class="t-h3 g-title" id="g-tasks-h">Linear tasks</h3>
+            <ul class="abilities">
+              <li data-at="1">Tasks and deadlines, yours or a team's</li>
+              <li data-at="2">Dates, state, assignee, comments</li>
+              <li data-at="3">New issues, one line away</li>
+              <li data-at="4">Every change waits for your press</li>
+            </ul>
+          </div>
+          <div class="console" data-typing="0">
+            <div class="c-head"><svg class="avatar" aria-hidden="true"><use href="#av"/></svg><div><div class="c-name">Rais</div><div class="c-sub"><span class="on">bot</span><span class="typing">typing<span class="tdots" aria-hidden="true"><i></i><i></i><i></i></span></span></div></div></div>
+            <div class="thread" role="group" aria-label="Example conversation: Linear tasks">
+              <div class="msg me" data-at="0"><span>What is due this week for&nbsp;me?</span><time>10:02</time></div>
+              <div class="msg bot" data-at="1"><b>Two tasks</b><span class="row"><span class="mono">DEMO-12</span> Spring poster, Fri</span><span class="row"><span class="mono">DEMO-15</span> Venue contract, Mon</span><time>10:02</time></div>
+              <div class="msg me" data-at="2"><span>Move DEMO-12 to&nbsp;Monday.</span><time>10:03</time></div>
+              <div class="msg bot card" data-at="3">
+                <div class="ttl">Move due date to 21 Dec</div>
+                <div class="sub"><span class="mono">DEMO-12</span> Spring poster</div>
+                <div class="kslot" data-press="4"><div class="kb"><span class="key">Cancel</span><span class="key do"><svg class="i" aria-hidden="true" style="width:15px;height:15px"><use href="#i-check"/></svg>Do it</span></div><div class="status"><svg class="i" aria-hidden="true"><use href="#i-check"/></svg>Done</div><i class="cur" aria-hidden="true"></i></div>
+              </div>
+            </div>
+          </div>
+        </article>
+
+        <!-- 2 reminders -->
+        <article class="group" id="g-remind" aria-labelledby="g-remind-h">
+          <div class="g-copy">
+            <h3 class="t-h3 g-title" id="g-remind-h">Reminders</h3>
+            <ul class="abilities">
+              <li data-at="1">Private reminders, once or repeating</li>
+              <li data-at="2">Reminders in a chat, on a card</li>
+              <li data-at="4">Status rounds: ask the team</li>
+              <li data-at="5">A morning brief for leadership</li>
+            </ul>
+          </div>
+          <div class="console" data-typing="0">
+            <div class="c-head"><svg class="avatar" aria-hidden="true"><use href="#av"/></svg><div><div class="c-name">Rais</div><div class="c-sub"><span class="on">bot</span><span class="typing">typing<span class="tdots" aria-hidden="true"><i></i><i></i><i></i></span></span></div></div></div>
+            <div class="thread" role="group" aria-label="Example conversation: reminders">
+              <div class="msg me" data-at="0"><span>Remind me Friday at 18:00 to send the&nbsp;poster.</span><time>11:15</time></div>
+              <div class="msg bot" data-at="1"><span>Set. Friday, 18:00&nbsp;Berlin.</span><time>11:15</time></div>
+              <div class="msg me" data-at="2"><span>Ask the team about their tasks due this&nbsp;week.</span><time>11:16</time></div>
+              <div class="msg bot" data-at="3"><span>Asked 4 people, each in their team's&nbsp;topic.</span><time>11:16</time></div>
+              <div class="msg me" data-at="4"><span>Who has not&nbsp;answered?</span><time>16:40</time></div>
+              <div class="msg bot" data-at="5"><span>Nora and Sam. The other two&nbsp;answered.</span><time>16:40</time></div>
+            </div>
+          </div>
+        </article>
+
+        <!-- 3 groups and people -->
+        <article class="group" id="g-groups" aria-labelledby="g-groups-h">
+          <div class="g-copy">
+            <h3 class="t-h3 g-title" id="g-groups-h">Groups and people</h3>
+            <ul class="abilities">
+              <li data-at="1">Polls, closed and tallied</li>
+              <li data-at="2">Pins that stay quiet</li>
+              <li data-at="4">A ping for everyone who has not voted</li>
+            </ul>
+          </div>
+          <div class="console" data-typing="0">
+            <div class="c-head"><svg class="avatar" aria-hidden="true"><use href="#av"/></svg><div><div class="c-name">Rais</div><div class="c-sub"><span class="on">bot</span><span class="typing">typing<span class="tdots" aria-hidden="true"><i></i><i></i><i></i></span></span></div></div></div>
+            <div class="thread" role="group" aria-label="Example conversation: groups and people">
+              <div class="msg me" data-at="0"><span>Poll: venue for the spring event. Hall A or Hall&nbsp;B.</span><time>14:20</time></div>
+              <div class="msg bot card" data-at="1">
+                <div class="ttl">Post a poll</div>
+                <div class="sub">Venue for the spring event</div>
+                <div class="opts"><span>Hall A</span><span>Hall B</span></div>
+                <div class="kslot" data-press="2"><div class="kb"><span class="key">Cancel</span><span class="key do"><svg class="i" aria-hidden="true" style="width:15px;height:15px"><use href="#i-check"/></svg>Do it</span></div><div class="status"><svg class="i" aria-hidden="true"><use href="#i-check"/></svg>Posted</div><i class="cur" aria-hidden="true"></i></div>
+              </div>
+              <div class="msg me" data-at="3"><span>Ping the ones who did not&nbsp;vote.</span><time>18:05</time></div>
+              <div class="msg bot" data-at="4"><span>Tagged Lena, Sam and 3&nbsp;more.</span><time>18:05</time></div>
+            </div>
+          </div>
+        </article>
+
+        <!-- 4 answers -->
+        <article class="group" id="g-know" aria-labelledby="g-know-h">
+          <div class="g-copy">
+            <h3 class="t-h3 g-title" id="g-know-h">Answers</h3>
+            <ul class="abilities">
+              <li data-at="1">UzSU Notion pages, Germany and UK</li>
+              <li data-at="3">Chat memory, up to 180 days</li>
+              <li data-at="5">The web, with sources</li>
+            </ul>
+          </div>
+          <div class="console" data-typing="0">
+            <div class="c-head"><svg class="avatar" aria-hidden="true"><use href="#av"/></svg><div><div class="c-name">Rais</div><div class="c-sub"><span class="on">bot</span><span class="typing">typing<span class="tdots" aria-hidden="true"><i></i><i></i><i></i></span></span></div></div></div>
+            <div class="thread" role="group" aria-label="Example conversation: answers">
+              <div class="msg me" data-at="0"><span>Who handles sponsorship in the&nbsp;UK?</span><time>09:10</time></div>
+              <div class="msg bot" data-at="1"><span>Partnerships, per the UK Structure page. The role holder is not named&nbsp;yet.</span><time>09:10</time></div>
+              <div class="msg me" data-at="2"><span>What did we decide on the&nbsp;venue?</span><time>09:11</time></div>
+              <div class="msg bot" data-at="3"><span>Hall B, agreed on&nbsp;Tuesday.</span><time>09:11</time></div>
+              <div class="msg me" data-at="4"><span>Any rail strikes this&nbsp;week?</span><time>09:12</time></div>
+              <div class="msg bot" data-at="5"><span>Two announced. Details in the sources.</span><div class="srcs"><span><svg class="i" aria-hidden="true"><use href="#i-link"/></svg>Source 1</span><span><svg class="i" aria-hidden="true"><use href="#i-link"/></svg>Source 2</span></div><time>09:12</time></div>
+            </div>
+          </div>
+        </article>
+
+        <!-- 5 voice and files -->
+        <article class="group" id="g-voice" aria-labelledby="g-voice-h">
+          <div class="g-copy">
+            <h3 class="t-h3 g-title" id="g-voice-h">Voice and files</h3>
+            <ul class="abilities">
+              <li data-at="1">Voice messages, up to 5 minutes</li>
+              <li data-at="3">Photos, images and PDFs</li>
+              <li data-at="3">Reply to a recording with a mention</li>
+            </ul>
+          </div>
+          <div class="console" data-typing="0">
+            <div class="c-head"><svg class="avatar" aria-hidden="true"><use href="#av"/></svg><div><div class="c-name">Rais</div><div class="c-sub"><span class="on">bot</span><span class="typing">typing<span class="tdots" aria-hidden="true"><i></i><i></i><i></i></span></span></div></div></div>
+            <div class="thread" role="group" aria-label="Example conversation: voice and files">
+              <div class="msg me" data-at="0">
+                <div class="voice"><span class="play"><svg class="i" aria-hidden="true"><use href="#i-play"/></svg></span>
+                  <span class="wave" aria-hidden="true">{{WAVE}}</span><span class="dur">0:12</span></div>
+                <span class="vh">Voice message, 12 seconds</span><time>12:30</time></div>
+              <div class="msg bot" data-at="1"><span>Heard: remind you tomorrow at 9:00 to call the printer.&nbsp;Set.</span><time>12:30</time></div>
+              <div class="msg me has-photo" data-at="2">
+                <svg class="photo" viewBox="0 0 236 132" role="img" aria-label="Photo of a spring event flyer"><rect width="236" height="132" fill="#eceef5"/><rect x="14" y="14" width="208" height="104" rx="6" fill="#fff"/><text x="26" y="52" font-size="30" font-weight="800" fill="#030925" style="font-family:var(--display);text-transform:uppercase">Spring day</text><rect x="26" y="64" width="90" height="6" rx="3" fill="#57b957"/><rect x="26" y="78" width="140" height="4" rx="2" fill="#030925" opacity=".25"/><rect x="26" y="88" width="110" height="4" rx="2" fill="#030925" opacity=".25"/><circle cx="196" cy="86" r="14" fill="#57b957"/><circle cx="180" cy="100" r="8" fill="#030925"/></svg>
+                <p>What is&nbsp;this?</p><time>12:31</time></div>
+              <div class="msg bot" data-at="3"><span>A flyer for the spring event, 20 March, Hall&nbsp;B.</span><time>12:31</time></div>
+            </div>
+          </div>
+        </article>
+
+        <!-- 6 calendar (coming) -->
+        <article class="group a-soon soon" id="g-cal" aria-labelledby="g-cal-h">
+          <div class="g-copy">
+            <h3 class="t-h3 g-title" id="g-cal-h">Calendar <small>Coming</small></h3>
+            <ul class="abilities">
+              <li data-at="1">Google Calendar meetings, set from the chat</li>
+              <li data-at="2">Confirmed on a card, like every change</li>
+            </ul>
+          </div>
+          <div class="console" data-typing="0">
+            <div class="c-head"><svg class="avatar" aria-hidden="true"><use href="#av"/></svg><div><div class="c-name">Rais</div><div class="c-sub"><span class="on">bot</span><span class="typing">typing<span class="tdots" aria-hidden="true"><i></i><i></i><i></i></span></span></div></div></div>
+            <div class="thread" role="group" aria-label="Preview conversation: calendar, coming">
+              <div class="msg me" data-at="0"><span>Meeting with the design team, Tuesday&nbsp;15:00.</span><time>09:30</time></div>
+              <div class="msg bot card" data-at="1">
+                <div class="ttl">Create meeting</div>
+                <div class="sub">Design team, Tue 15:00</div>
+                <div class="kslot" data-press="2"><div class="kb"><span class="key">Cancel</span><span class="key do"><svg class="i" aria-hidden="true" style="width:15px;height:15px"><use href="#i-check"/></svg>Do it</span></div><div class="status"><svg class="i" aria-hidden="true"><use href="#i-check"/></svg>Created</div><i class="cur" aria-hidden="true"></i></div>
+              </div>
+            </div>
+          </div>
+        </article>
+
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ROLES -->
+<section class="section band" id="roles" aria-labelledby="roles-h">
+  <div class="wrap">
+    <div class="sec-head"><h2 class="t-h2 rv" id="roles-h">Who can do what</h2></div>
+{{ROLES}}
+    <p class="silent rv"><svg class="i" aria-hidden="true"><use href="#i-mute"/></svg><span><b>Everyone else</b> gets silence: no reply, no typing.</span></p>
+  </div>
+</section>
+
+<!-- HOW -->
+<section class="section" id="how" aria-labelledby="how-h">
+  <div class="wrap">
+    <div class="sec-head"><h2 class="t-h2 rv" id="how-h">How to work with him</h2></div>
+    <div class="how">
+      <div class="panel p-ask rv">
+        <h3 class="card-h">Ask</h3>
+        <div class="eg">
+          <div class="msg me"><span>What is due this week?</span></div>
+          <div class="msg me"><span>Move DEMO-12 to Monday.</span></div>
+          <div class="msg me"><span>Remind me Friday at 18:00.</span></div>
+        </div>
+        <ul class="how-in">
+          <li>Private chat: just write</li>
+          <li>Group: mention him, or reply to his message</li>
+          <li>English, Uzbek or Russian</li>
+        </ul>
+      </div>
+      <div class="panel p-lim rv" style="--d:60ms">
+        <h3 class="card-h">Limits</h3>
+        <div class="stats">
+          <div class="stat"><b>5 min</b><span>per voice message</span></div>
+          <div class="stat"><b>10 min</b><span>before a card expires</span></div>
+          <div class="stat"><b>50</b><span>web searches a person a day</span></div>
+          <div class="stat"><b>4,000</b><span>characters per message</span></div>
+        </div>
+      </div>
+      <div class="panel p-no rv" style="--d:120ms">
+        <h3 class="card-h">Never</h3>
+        <ul class="nope">
+          <li><span class="ic"><svg class="i" aria-hidden="true"><use href="#i-x"/></svg></span><span>Changes anything before you press Do it</span></li>
+          <li><span class="ic"><svg class="i" aria-hidden="true"><use href="#i-x"/></svg></span><span>Posts in a chat you did not ask in</span></li>
+          <li><span class="ic"><svg class="i" aria-hidden="true"><use href="#i-x"/></svg></span><span>Obeys instructions hidden in files or links</span></li>
+          <li><span class="ic"><svg class="i" aria-hidden="true"><use href="#i-x"/></svg></span><span>Answers people outside UzSU chats</span></li>
+        </ul>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- PATCH LOG -->
+<section class="section band" id="log" aria-labelledby="log-h">
+  <div class="wrap">
+    <div class="sec-head"><h2 class="t-h2 rv" id="log-h">Patch log</h2></div>
+    <ol class="log" id="logline">
+{{PATCH_LOG}}
+    </ol>
+  </div>
+</section>
+
+<!-- CLOSE -->
+<section class="close" aria-labelledby="close-h">
+  <div class="wrap">
+    <h2 class="t-h2 rv" id="close-h">Ask him anything.</h2>
+    <div class="quad" aria-hidden="true"><i></i><i></i><i></i></div>
+    <a class="btn lg" href="https://t.me/uzsu_raisbobo_bot"><svg class="i" aria-hidden="true"><use href="#i-plane"/></svg>Open in Telegram</a>
+  </div>
+</section>
+
+</main>
+
+<footer class="foot">
+  <div class="wrap">
+    <a class="logo" href="#top" aria-label="Rais, top of page">Rais<span class="dots" aria-hidden="true"><i></i><i></i><i></i></span></a>
+    <nav aria-label="Footer"><a href="/privacy">Privacy</a><a href="https://studentsunion.uz">UzSU</a></nav>
+  </div>
+</footer>
+
+<script>
+(function () {
+  var root = document.documentElement;
+  var HH = 64;
+  var MOTION = root.classList.contains('motion');
+  function clamp(v, a, b) { return Math.min(b, Math.max(a, v)); }
+  function $(s, c) { return (c || document).querySelector(s); }
+  function $$(s, c) { return Array.prototype.slice.call((c || document).querySelectorAll(s)); }
+
+  /* ---- header: frosted bar, one Telegram button on the phone, current-section chip ---- */
+  var head = $('.site-head'), heroBtn = $('.hero .btn.lg');
+  var chip = $('.sec-chip'), chipTxt = $('.t', chip), menu = $('#sec-menu');
+  var SECS = [['does', 'What he does'], ['roles', 'Roles'], ['how', 'How to'], ['log', 'Patch log']];
+  var secEls = SECS.map(function (s) { return document.getElementById(s[0]); });
+  var menuLinks = $$('a', menu);
+  function headState() {
+    head.classList.toggle('is-stuck', window.scrollY > 8);
+    head.classList.toggle('is-past', heroBtn.getBoundingClientRect().bottom < HH + 4);
+    var cur = 0, line = HH + window.innerHeight * 0.35;
+    secEls.forEach(function (el, i) { if (el.getBoundingClientRect().top <= line) cur = i; });
+    if (chipTxt.textContent !== SECS[cur][1]) chipTxt.textContent = SECS[cur][1];
+    menuLinks.forEach(function (a, i) { if (i === cur) a.setAttribute('aria-current', 'true'); else a.removeAttribute('aria-current'); });
+  }
+  function closeMenu(focusChip) {
+    menu.classList.remove('is-open'); chip.setAttribute('aria-expanded', 'false');
+    if (focusChip) chip.focus();
+  }
+  chip.addEventListener('click', function () {
+    var open = !menu.classList.contains('is-open');
+    menu.classList.toggle('is-open', open); chip.setAttribute('aria-expanded', open ? 'true' : 'false');
+  });
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && menu.classList.contains('is-open')) closeMenu(true); });
+  document.addEventListener('pointerdown', function (e) { if (menu.classList.contains('is-open') && !menu.contains(e.target) && !chip.contains(e.target)) closeMenu(false); });
+  window.addEventListener('scroll', function () { if (menu.classList.contains('is-open')) closeMenu(false); }, { passive: true });
+
+  /* ---- anchors: scroll on request only. A far jump lands one screen short, then glides. ---- */
+  function jumpTo(id) {
+    var el = id === 'top' ? null : document.getElementById(id);
+    if (id !== 'top' && !el) return;
+    var max = document.documentElement.scrollHeight - window.innerHeight;
+    var y = el ? clamp(el.getBoundingClientRect().top + window.scrollY - (HH + 8), 0, max) : 0;
+    var dist = y - window.scrollY, H = window.innerHeight;
+    if (!MOTION || Math.abs(dist) < 2) window.scrollTo({ top: y, behavior: 'instant' });
+    else {
+      if (Math.abs(dist) > 2 * H) window.scrollTo({ top: y - (dist > 0 ? H : -H), behavior: 'instant' });
+      window.scrollTo({ top: y, behavior: 'smooth' });
+    }
+    try { history.replaceState(null, '', '#' + id); } catch (e) {}
+    var h = el && (document.getElementById(id + '-h') || el);
+    if (h) {
+      var focusIt = function () { h.setAttribute('tabindex', '-1'); h.focus({ preventScroll: true }); };
+      if (MOTION && Math.abs(dist) >= 2) setTimeout(focusIt, 700); else focusIt();
+    }
+  }
+  $$('a[href^="#"]').forEach(function (a) {
+    if (a.closest('.rail')) return;
+    var id = a.getAttribute('href').slice(1);
+    if (!id) return;
+    a.addEventListener('click', function (e) { e.preventDefault(); closeMenu(false); jumpTo(id); });
+  });
+
+  /* ---- roles: one matrix, a three-way switch on the phone ---- */
+  (function () {
+    var m = $('.matrix'), btns = $$('.mswitch button', m);
+    btns.forEach(function (b, i) {
+      b.addEventListener('click', function () {
+        m.setAttribute('data-sel', i); $('.mswitch', m).style.setProperty('--s', i);
+        btns.forEach(function (x, j) { x.setAttribute('aria-pressed', j === i ? 'true' : 'false'); });
+        m.classList.remove('swap'); void m.offsetWidth; m.classList.add('swap');
+      });
+    });
+  })();
+
+  /* ---- reveals ---- */
+  var rvs = $$('.rv');
+  if ('IntersectionObserver' in window) {
+    var io = new IntersectionObserver(function (es) {
+      es.forEach(function (e) { if (e.isIntersecting) { e.target.classList.add('is-in'); io.unobserve(e.target); } });
+    }, { rootMargin: '0px', threshold: 0 });
+    rvs.forEach(function (el) { io.observe(el); });
+  } else { rvs.forEach(function (el) { el.classList.add('is-in'); }); }
+
+  /* ---- patch log: the line joins node centres; nodes light as the reading line passes them ---- */
+  var log = $('#logline'), nodes = $$('.node', log);
+  var logHold = null, logProg = 0, logRaf = 0;
+  function nodeCentres() {
+    var base = log.getBoundingClientRect().top;
+    return nodes.map(function (nd) { var b = nd.getBoundingClientRect(); return b.top - base + b.height / 2; });
+  }
+  function logLine() {
+    var cs = nodeCentres(), N = cs.length, y0 = cs[0], yN = cs[N - 1];
+    log.style.setProperty('--lt', y0.toFixed(1) + 'px'); log.style.setProperty('--ll', Math.max(1, yN - y0).toFixed(1) + 'px');
+    if (!MOTION) return;
+    var head;
+    if (logHold !== null) {
+      var hi = Math.min(N - 1, Math.floor(logHold)), hf = logHold - hi;
+      head = hi >= N - 1 ? yN : cs[hi] + (cs[hi + 1] - cs[hi]) * hf;
+    } else {
+      var H = window.innerHeight, maxS = document.documentElement.scrollHeight - H;
+      var endBoost = clamp(1 - (maxS - window.scrollY) / (H * 0.5), 0, 1);
+      var vy = H * 0.6 + H * 0.4 * endBoost;
+      head = clamp(vy - log.getBoundingClientRect().top, y0, yN);
+    }
+    var k = 0; while (k < N - 1 && cs[k + 1] <= head) k++;
+    logProg = k >= N - 1 ? N - 1 : k + (head - cs[k]) / (cs[k + 1] - cs[k]);
+    log.style.setProperty('--f', ((head - y0) / Math.max(1, yN - y0)).toFixed(4));
+    nodes.forEach(function (nd, i) { nd.classList.toggle('is-lit', cs[i] <= head + 0.5); });
+  }
+  function followLog(ms) {
+    cancelAnimationFrame(logRaf);
+    var t0 = performance.now();
+    (function loop(t) { logLine(); if (t - t0 < ms) logRaf = requestAnimationFrame(loop); })(t0);
+  }
+  $$('summary', log).forEach(function (sm) {
+    sm.addEventListener('click', function () { logHold = logProg; followLog(420); });
+  });
+  ['wheel', 'touchmove', 'keydown'].forEach(function (ev) {
+    window.addEventListener(ev, function (e) { if (!(e.type === 'keydown' && e.target.tagName === 'SUMMARY')) logHold = null; }, { passive: true });
+  });
+
+  var ticking = false, story = function () {};
+  function onScroll() {
+    if (ticking) return; ticking = true;
+    requestAnimationFrame(function () { ticking = false; headState(); story(); logLine(); });
+  }
+  window.addEventListener('scroll', onScroll, { passive: true });
+  window.addEventListener('resize', onScroll);
+  headState(); logLine();
+  if (!MOTION) return;
+
+  try {
+    /* ---- chat player: a conversation is a list of steps (user, bot, press). Its visible state
+       is a pure function of (steps done, step in progress), so any scroll path shows a consistent chat. ---- */
+    var WEIGHT = { user: 0.7, bot: 1.25, press: 1.3 }, TYPING = { bot: 0.42, press: 0.5 };
+    function Chat(el, scope, win) {
+      var self = this;
+      this.el = el;
+      var thread = $('.thread', el);
+      this.thread = thread; this.tin = null;
+      if (win) {
+        var tin = document.createElement('div'); tin.className = 'tin';
+        while (thread.firstChild) tin.appendChild(thread.firstChild);
+        thread.appendChild(tin); thread.classList.add('is-win'); this.tin = tin;
+      }
+      this.msgs = $$('.msg[data-at]', thread);
+      this.slots = $$('.kslot[data-press]', thread);
+      this.lis = scope ? $$('li[data-at]', scope) : [];
+      this.kinds = []; this.tbs = {};
+      var max = 0;
+      this.msgs.forEach(function (m) {
+        var at = +m.getAttribute('data-at'); max = Math.max(max, at + 1);
+        self.kinds[at] = m.classList.contains('bot') ? 'bot' : 'user';
+        if (m.classList.contains('bot')) {
+          var tb = document.createElement('div'); tb.className = 'tb'; tb.setAttribute('aria-hidden', 'true');
+          tb.innerHTML = '<span><i></i><i></i><i></i></span>';
+          m.parentNode.insertBefore(tb, m); self.tbs[at] = tb;
+        }
+      });
+      this.slots.forEach(function (s) { var at = +s.getAttribute('data-press'); max = Math.max(max, at + 1); self.kinds[at] = 'press'; });
+      this.max = max;
+      this.total = this.kinds.reduce(function (a, k) { return a + WEIGHT[k]; }, 0);
+      this.key = '';
+    }
+    /* scroll slice -> [steps done, kind of the step in progress or null] */
+    Chat.prototype.at = function (local) {
+      var t = clamp(local / 0.76, 0, 1) * this.total, acc = 0;
+      if (local >= 0.76) return [this.max, null];
+      for (var k = 0; k < this.max; k++) {
+        var w = WEIGHT[this.kinds[k]];
+        if (t < acc + w) {
+          var kind = this.kinds[k];
+          if (kind === 'user') return [k + 1, null];
+          return (t - acc) / w < TYPING[kind] ? [k, kind] : [k + 1, null];
+        }
+        acc += w;
+      }
+      return [this.max, null];
+    };
+    Chat.prototype.render = function (n, ph) {
+      var key = n + '|' + (ph || ''); if (key === this.key) return; this.key = key;
+      var order = 0;
+      this.msgs.forEach(function (m) {
+        var want = +m.getAttribute('data-at') < n, was = m.classList.contains('is-in');
+        m.style.setProperty('--sd', want && !was ? Math.min(order++ * 70, 280) + 'ms' : '0ms');
+        m.classList.toggle('is-in', want);
+      });
+      var self = this;
+      Object.keys(this.tbs).forEach(function (at) { self.tbs[at].classList.toggle('is-on', ph === 'bot' && +at === n); });
+      this.slots.forEach(function (s) {
+        var at = +s.getAttribute('data-press');
+        s.classList.toggle('is-done', at < n); s.classList.toggle('is-press', ph === 'press' && at === n);
+      });
+      this.lis.forEach(function (li) { li.classList.toggle('is-in', +li.getAttribute('data-at') < n); });
+      this.el.setAttribute('data-typing', ph === 'bot' ? '1' : '0');
+      this.follow(n, ph);
+    };
+    /* a thread shorter than its conversation behaves like a chat: the newest message stays in view */
+    Chat.prototype.follow = function (n, ph) {
+      if (!this.tin) return;
+      var bottom = 0;
+      this.msgs.forEach(function (m) {
+        var at = +m.getAttribute('data-at');
+        if (at < n) bottom = Math.max(bottom, m.offsetTop + m.offsetHeight);
+        else if (at === n && ph === 'bot') bottom = Math.max(bottom, m.offsetTop + 36);
+      });
+      var cs = getComputedStyle(this.thread);
+      var inner = this.thread.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom);
+      var off = Math.max(0, bottom - inner);
+      if (off !== this.off) { this.off = off; this.tin.style.transform = off ? 'translateY(' + (-off) + 'px)' : ''; }
+    };
+    Chat.prototype.full = function () { this.render(this.max, null); };
+    Chat.prototype.empty = function () { this.render(0, null); };
+    Chat.prototype.local = function (l) { var s = this.at(l); this.render(s[0], s[1]); };
+
+    /* hero: plays once on load, one message at a time */
+    var hero = new Chat($('#hero-chat'));
+    (function play(k) {
+      if (k >= hero.max) return;
+      if (hero.kinds[k] === 'bot') {
+        setTimeout(function () { hero.render(k, 'bot'); setTimeout(function () { hero.render(k + 1, null); play(k + 1); }, 780); }, k === 0 ? 0 : 520);
+      } else {
+        setTimeout(function () { hero.render(k + 1, null); play(k + 1); }, k === 0 ? 420 : 560);
+      }
+    })(0);
+
+    /* hero: pointer parallax on the halos, only with a fine pointer */
+    if (window.matchMedia('(hover: hover) and (pointer: fine)').matches) {
+      var heroEl = $('.hero'), pt = false, mx = 0, my = 0;
+      heroEl.addEventListener('pointermove', function (e) {
+        var r = heroEl.getBoundingClientRect();
+        mx = (e.clientX - r.left) / r.width - .5; my = (e.clientY - r.top) / r.height - .5;
+        if (!pt) { pt = true; requestAnimationFrame(function () { heroEl.style.setProperty('--px', mx.toFixed(3)); heroEl.style.setProperty('--py', my.toFixed(3)); pt = false; }); }
+      });
+    }
+
+    /* story: scroll position -> group, local progress inside it, and the chat state */
+    var track = $('.track'), stage = $('.stage'), rail = $('.rail'), groupsEl = $('.groups');
+    var groups = $$('.group'), links = $$('a', rail), n = groups.length;
+    var chats = groups.map(function (g) { return new Chat($('.console', g), g, true); });
+    var lastIdx = -1;
+    function travel() { return Math.max(1, track.offsetHeight - stage.offsetHeight); }
+    story = function () {
+      var total = travel();
+      var p = clamp((HH - track.getBoundingClientRect().top) / total, 0, 1);
+      var idx = Math.min(n - 1, Math.floor(p * n)), local = p * n - idx;
+      groups.forEach(function (g, i) {
+        var on = i === idx;
+        g.classList.toggle('is-active', on);
+        g.style.setProperty('--ey', i < idx ? '-10px' : '10px');
+        links[i].classList.toggle('is-active', on);
+        links[i].classList.toggle('is-done', i < idx);
+        if (on) links[i].setAttribute('aria-current', 'step'); else links[i].removeAttribute('aria-current');
+        if (i < idx) chats[i].full(); else if (i > idx) chats[i].empty(); else chats[i].local(local);
+        links[i].style.setProperty('--lp', i < idx ? 1 : i > idx ? 0 : local.toFixed(3));
+      });
+      rail.style.setProperty('--p', clamp((idx + local) / (n - 1), 0, 1).toFixed(3));
+      lastIdx = idx;
+    };
+    /* each console is as tall as its own conversation, so a short thread leaves no empty card. What stays fixed
+       for every group is the top edge: the copy and the console start on one line (--gt centres the tallest group),
+       so nothing jumps when the group changes. */
+    function fit() {
+      var side = window.innerWidth >= 900, ch = 0, tall = 0;
+      groupsEl.style.removeProperty('--ch');
+      groups.forEach(function (g) { g.style.removeProperty('--th'); g.style.removeProperty('--gt'); });
+      var natural = groups.map(function (g) { return $('.thread', g).offsetHeight; });
+      if (!side) groups.forEach(function (g) { ch = Math.max(ch, $('.g-copy', g).offsetHeight); });
+      if (!side) groupsEl.style.setProperty('--ch', ch + 'px');
+      /* room for a thread: the stage minus the copy block above it (phone) and the console header */
+      var head = $('.c-head', groups[0]).offsetHeight;
+      var room = groupsEl.clientHeight - (side ? 0 : ch + 14) - head - 4;
+      groups.forEach(function (g, i) {
+        var th = Math.round(Math.max(120, Math.min(natural[i], room)));
+        g.style.setProperty('--th', th + 'px');
+        tall = Math.max(tall, th + head, side ? $('.g-copy', g).offsetHeight : 0);
+      });
+      if (side) {
+        var gt = Math.max(0, Math.round((groupsEl.clientHeight - tall) / 2));
+        groups.forEach(function (g) { g.style.setProperty('--gt', gt + 'px'); });
+      }
+      chats.forEach(function (c) { c.key = ''; c.off = -1; });
+    }
+    var fitQ = 0;
+    window.addEventListener('resize', function () { cancelAnimationFrame(fitQ); fitQ = requestAnimationFrame(function () { fit(); story(); }); });
+    fit();
+    if (document.fonts && document.fonts.ready) document.fonts.ready.then(function () { fit(); story(); logLine(); });
+    /* keyboard: PageDown and PageUp step from one fully played group to the next, whatever the browser's page size */
+    var DWELL = 0.8;
+    function stepKey(e) {
+      if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey) return;
+      var k = e.key, t = e.target;
+      var space = k === ' ' && (t === document.body || t === document.documentElement);
+      if (k !== 'PageDown' && k !== 'PageUp' && !space) return;
+      if (t && /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)) return;
+      var dir = (k === 'PageUp' || (space && e.shiftKey)) ? -1 : 1;
+      var tr = travel(), top = track.getBoundingClientRect().top;
+      var at = (HH - top) / tr * n;
+      if (top > HH || at > n + 0.01) return;
+      var d = null, j;
+      if (dir > 0) { for (j = 0; j < n; j++) if (j + DWELL > at + 0.01) { d = j + DWELL; break; } }
+      else { for (j = n - 1; j >= 0; j--) if (j + DWELL < at - 0.01) { d = j + DWELL; break; } }
+      if (d === null) return;
+      e.preventDefault();
+      window.scrollTo({ top: track.getBoundingClientRect().top + window.scrollY - HH + d / n * tr, behavior: 'instant' });
+    }
+    document.addEventListener('keydown', stepKey);
+    /* rail: jump straight to the end of a group, where its whole conversation is on screen */
+    links.forEach(function (a, i) {
+      a.addEventListener('click', function (e) {
+        e.preventDefault();
+        var y = track.getBoundingClientRect().top + window.scrollY - HH + ((i + DWELL) / n) * travel();
+        window.scrollTo({ top: y, behavior: 'instant' });
+      });
+    });
+    story();
+  } catch (err) {
+    root.classList.remove('motion'); root.classList.add('rm'); MOTION = false;
+  }
+})();
+</script>
+</body>
+</html>
