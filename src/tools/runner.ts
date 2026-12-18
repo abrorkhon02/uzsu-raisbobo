@@ -65,6 +65,7 @@ import {
   type ToolInput,
   type ToolName,
 } from './definitions';
+import { ERROR_NOTICE, NOT_PUBLIC_NOTICE, REFUSED_NOTICE, readPublicGoogleFile, type PublicFetch } from '../google/publicFiles';
 
 /** What a tool call returns to the model: JSON text, flagged when it is an error. */
 export interface ToolOutcome {
@@ -120,6 +121,8 @@ export interface TurnFacts {
   statusAnswered?: () => Promise<void>;
   /** Set once the turn's status_round started sending; a second call in the turn is refused. */
   statusRoundSent?: boolean;
+  /** Set once untrusted text (a public Google file) came back in the turn: later tools run as in a file turn. */
+  untrusted?: boolean;
 }
 
 /**
@@ -174,7 +177,7 @@ export const FILE_TURN_REFUSAL =
 
 /** What a member hears back for any tool outside the member tools. */
 export const MEMBER_TOOL_REFUSAL =
-  'That tool is not available to this person. A member may search the knowledge, recall chat messages, ask about this chat\'s history, make the bot forget only their own message by replying to it, and set, list and cancel their own private reminders; no Linear, mail, brief or saving.';
+  'That tool is not available to this person. A member may search the knowledge, recall chat messages, ask about this chat\'s history, read public Google files, make the bot forget only their own message by replying to it, and set, list and cancel their own private reminders; no Linear, mail, brief or saving.';
 
 /** What an officer hears back for any tool outside the officer tools. */
 export const OFFICER_TOOL_REFUSAL =
@@ -317,6 +320,8 @@ export interface ToolRunnerOptions {
   membership?: (userId: number, chatId: number) => Promise<AccessStatus>;
   /** The Linear teams of officers; absent, no officer reaches Linear. */
   officers?: OfficerScopes;
+  /** Reaches Google for read_google_file; tests pass a fake. Default: the global fetch. */
+  googleFetch?: PublicFetch;
 }
 
 /** Room a card keeps below Telegram's limit for the status line, links and result lines it gets once pressed. */
@@ -347,7 +352,8 @@ export class ToolRunner {
     }
     if (!isToolName(name)) return fail(`unknown tool ${JSON.stringify(name).slice(0, 80)}`);
     // A file is untrusted input: a turn that carries one never writes without a card the asker presses.
-    if (context.fileTurn === true && FILE_TURN_REFUSED.has(name)) {
+    const fileTurn = context.fileTurn === true || context.turn?.untrusted === true;
+    if (fileTurn && FILE_TURN_REFUSED.has(name)) {
       this.options.logger.warn({ event: 'file_turn_tool_refused', tool: name }, 'tool refused in a file turn');
       return fail(FILE_TURN_REFUSAL);
     }
@@ -355,7 +361,7 @@ export class ToolRunner {
       this.options.logger.warn({ event: 'file_turn_tool_refused', tool: name }, 'status round refused in a closed turn');
       return fail(STATUS_ROUND_TURN_REFUSAL);
     }
-    if ((context.fileTurn === true || (context.tier === 'exec' && context.turn?.pings?.closed === true)) && PING_TOOLS.has(name)) {
+    if ((fileTurn || (context.tier === 'exec' && context.turn?.pings?.closed === true)) && PING_TOOLS.has(name)) {
       this.options.logger.warn({ event: 'file_turn_tool_refused', tool: name }, 'ping tool refused in a file turn');
       return fail(PING_TURN_REFUSAL);
     }
@@ -368,6 +374,7 @@ export class ToolRunner {
     try {
       if (REMINDER_TOOL_NAMES.has(name)) return await this.reminderTool(name, parsed.data, context);
       if (name === 'whats_new') return this.whatsNew(parsed.data as ToolInput<'whats_new'>);
+      if (name === 'read_google_file') return await this.readGoogleFile(parsed.data as ToolInput<'read_google_file'>, context);
       // Members (and officers) read only the pages published to the web in Notion; officers also use Linear, in their own teams.
       if (context.tier === 'member') {
         if (context.officer === true && OFFICER_LINEAR_TOOLS.has(name)) return await this.officerLinear(name, parsed.data, context);
@@ -1072,6 +1079,27 @@ export class ToolRunner {
     }
     const pollQuestion = polls.find((candidate) => candidate.messageId === target)?.question ?? null;
     return this.post({ kind: name === 'pin_message' ? 'pin_message' : 'unpin_message', askerName, ...where, messageId: target, pollQuestion }, context);
+  }
+
+  /**
+   * A public Google file: read-only and allowed in file turns. Its content is untrusted, so a turn in which it came back
+   * closes pings like search results and files do. The log carries kind, outcome and byte count, never the link or text.
+   */
+  private async readGoogleFile(input: ToolInput<'read_google_file'>, context: ToolContext): Promise<ToolOutcome> {
+    const result = await readPublicGoogleFile(input.url, this.options.googleFetch ? { fetch: this.options.googleFetch } : {});
+    this.options.logger.info({ event: 'google_file', kind: result.kind ?? 'unknown', outcome: result.outcome, bytes: result.bytes }, 'google file read');
+    switch (result.outcome) {
+      case 'refused':
+        return ok({ result: 'refused', message: REFUSED_NOTICE });
+      case 'not_public':
+        return ok({ result: 'not_public', message: NOT_PUBLIC_NOTICE });
+      case 'error':
+        return fail(ERROR_NOTICE);
+      default:
+        closePings(context.turn?.pings);
+        if (context.turn) context.turn.untrusted = true;
+        return ok({ result: result.outcome, content: result.text ?? '' });
+    }
   }
 
   /** The newest release notes of Rais, or one exact version; the same for execs and members, and allowed in file turns. */

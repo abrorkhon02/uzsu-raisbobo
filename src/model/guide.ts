@@ -89,6 +89,7 @@ export const GUIDE_LINES: Record<ToolName, GuideLine> = {
   close_poll: { group: 'polls', ability: 'Close a poll I posted, on a card you confirm (a posted poll cannot be edited, only closed and replaced)', example: 'Close the venue poll.' },
   poll_results: { group: 'polls', ability: 'Show the results of a poll I posted, with who voted what in a named poll', example: 'How did the venue poll go?' },
   whats_new: { group: 'uzsu', ability: "Rais's updates", example: "What's new?" },
+  read_google_file: { group: 'knowledge', ability: 'Read a Google Doc, Sheet or Slides deck shared by link', example: 'Summarise this doc: <link>' },
   mention_people: { group: 'people', ability: 'Ping people on the register, only when you ask', example: 'Ping Madina about the poster.' },
   poll_non_voters: { group: 'polls', ability: 'Ping the people in this chat who have not voted in a poll I posted', example: 'Ping the ones who did not vote on the venue poll.' },
   pin_message: { group: 'polls', ability: 'Pin a message or my latest poll without a notification, on a card you confirm', example: 'Pin this.' },
@@ -140,6 +141,8 @@ export function guideLines(tier: GuideTier, config: GuideConfig): GuideLine[] {
       if (name === 'set_reminder') lines.push(MEMBER_REMINDER_LINE);
       continue;
     }
+    // The member and officer guides leave this line out: the member details cap has no room for it.
+    if (tier !== 'exec' && name === 'read_google_file') continue;
     if (tier !== 'exec' && MEMBER_HISTORY_TOOLS.includes(name)) {
       if (name === 'ask_chat_history') lines.push(MEMBER_HISTORY_LINE);
       continue;
