@@ -56,7 +56,7 @@ export interface RecallQuery {
   from?: Date;
   /** Latest date to search. */
   to?: Date;
-  /** Messages never returned, such as the one being answered and those already given word for word; left out before the any-word fallback decides. */
+  /** Messages never returned, such as the one being answered and those already given word for word; left out before the any-word fallback decides, and they never shorten the result. */
   exclude?: ReadonlySet<string>;
   /** Tops the every-word matches up with any-word matches, newest first, instead of falling back only when none match. */
   fill?: boolean;
@@ -442,7 +442,8 @@ export class ChatMemory {
       chatIds: chats,
       terms,
       since,
-      limit: RECALL_LIMIT,
+      // Excluded rows can take slots of the limit, so each query reads that many more and the result is still full.
+      limit: RECALL_LIMIT + (query.exclude?.size ?? 0),
       includeExecRows: execRows,
       ...(query.to === undefined ? {} : { until: query.to }),
     };
