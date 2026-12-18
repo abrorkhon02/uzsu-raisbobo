@@ -23,8 +23,9 @@ import { closePings, newTurnPings, type TurnFacts } from '../tools/runner';
 import type { KeyedLock } from '../keyedLock';
 import { createLiveStatus, type LiveStatusHandle } from './liveStatus';
 import type { GroupAnswers } from './answers';
-import { candidateOf, carriesFile, prepareFile, requestCandidate, VOICE_MARKER, type Candidate, type FileFetcher } from './attachments';
+import { albumMemoryText, candidateOf, carriesFile, prepareFile, requestCandidate, VOICE_MARKER, type Candidate, type FileFetcher } from './attachments';
 import { carriesVoice, hearVoice, requestVoice, type VoiceCandidate, type VoiceGate } from './voice';
+import { ALBUM_MAX_FILES, AlbumCollector, type Album } from './albums';
 import type { BotContext } from './context';
 import { messageRecorded } from './recorder';
 
@@ -180,11 +181,18 @@ function splitCommand(text: string): { command: string | null; rest: string } {
  */
 export function messageComposer(options: MessageHandlerOptions): Composer<BotContext> {
   const composer = new Composer<BotContext>();
+  const albums = new AlbumCollector({ background: options.background, flush: (album) => answerAlbum(album) });
   composer.on('message', async (ctx) => {
     const message = ctx.message;
     if (isIgnoredMessage(message)) return;
     const isPrivate = message.chat.type === 'private';
     const addressed = addressedText(message, ctx.me, isPrivate);
+    const owner = conversationKey(message);
+    // The messages of an album are answered together once it is quiet; the update returns at once.
+    if (message.media_group_id !== undefined && carriesFile(message)) {
+      albums.addPart(owner, message.media_group_id, { ctx, message, addressed });
+      return;
+    }
     // /whatsnew answers everyone in the chats the bot is in, with no tier gate,
     // also as a plain command in a group or addressed to the bot by name.
     const whatsNew =
@@ -217,10 +225,22 @@ export function messageComposer(options: MessageHandlerOptions): Composer<BotCon
       return;
     }
     if (addressed === null) return;
-    const text = addressed;
+    // A text typed while an album is being collected is its question.
+    if (typeof message.text === 'string' && albums.addText(owner, { ctx, message, addressed })) return;
+    const voice = requestVoice(message, candidateOf(message) !== null);
+    // A recording is the question itself; a photo or document in the same turn is dropped, and a replied-to recording gives way to the message's own file.
+    const own = voice !== null && voice.replied !== true ? null : requestCandidate(message);
+    await startTurn(ctx, message, addressed, own === null ? [] : [own], voice, []);
+  });
+
+  /** Checks access for the sender of a request and starts its turn in the background. */
+  async function startTurn(ctx: BotContext, message: Message, text: string, candidates: Candidate[], voice: VoiceCandidate | null, alsoStored: Promise<void>[]): Promise<void> {
+    const from = message.from;
+    if (from === undefined) return;
+    const isPrivate = message.chat.type === 'private';
     const group = isPrivate ? undefined : options.access.group(message.chat.id);
     if (!isPrivate && group === undefined) return;
-    const tier = await options.access.tier(message.from.id, isPrivate ? {} : { chatId: message.chat.id });
+    const tier = await options.access.tier(from.id, isPrivate ? {} : { chatId: message.chat.id });
     if (tier.kind === 'none') return;
 
     const placement: Placement = {
@@ -228,29 +248,51 @@ export function messageComposer(options: MessageHandlerOptions): Composer<BotCon
       ...(message.is_topic_message && message.message_thread_id !== undefined ? { threadId: message.message_thread_id } : {}),
       ...(isPrivate ? {} : { replyTo: message.message_id }),
     };
-    const key = `${placement.chatId}:${placement.threadId ?? 0}:${message.from.id}`;
+    const key = `${placement.chatId}:${placement.threadId ?? 0}:${from.id}`;
     const chat = { id: message.chat.id, type: message.chat.type };
     const execChat = isPrivate || group?.kind === 'exec';
-    const asker = { id: message.from.id, tier: tier.kind === 'exec' && execChat ? ('exec' as const) : ('member' as const) };
+    const asker = { id: from.id, tier: tier.kind === 'exec' && execChat ? ('exec' as const) : ('member' as const) };
     // The turn ends only once its own question, every answer and every card it posted are stored.
-    const stored = [messageRecorded(ctx)];
+    const stored = [messageRecorded(ctx), ...alsoStored];
     const facts = { ...turnFacts(message), stored, cards: { posted: 0 }, pings: newTurnPings() };
-    // A recording is the question itself; a photo or document in the same turn is dropped, and a replied-to recording gives way to the message's own file.
-    const voice = requestVoice(message, candidateOf(message) !== null);
-    const candidate = voice !== null && voice.replied !== true ? null : requestCandidate(message);
     // Another person's recording, or an uploaded audio file, is untrusted input like a file: no pinging in that turn.
-    if (voice !== null && (voice.replied === true ? voice.forwarded === true || voice.sender?.id !== message.from.id || message.reply_to_message?.audio !== undefined : message.audio !== undefined)) closePings(facts.pings);
-    const turn: Turn = { ctx, options, placement, key, text, isPrivate, chat, asker, replyContext: replyContext(message, ctx.me), facts, stored, candidate, voice };
+    if (voice !== null && (voice.replied === true ? voice.forwarded === true || voice.sender?.id !== from.id || message.reply_to_message?.audio !== undefined : message.audio !== undefined)) closePings(facts.pings);
+    const turn: Turn = { ctx, options, placement, key, text, isPrivate, chat, asker, replyContext: replyContext(message, ctx.me), facts, stored, candidates, voice };
     if (tier.kind === 'exec' && execChat) {
       const person = tier.person;
       options.background(() => options.lock.run(key, () => withStoredAnswers(turn, () => handle(turn, person))));
     } else {
-      const askerId = message.from.id;
+      const askerId = from.id;
       const officer = tier.kind === 'officer';
       options.background(() => options.lock.run(key, () => withStoredAnswers(turn, () => handleMember(turn, askerId, officer))));
     }
-  });
+  }
+
+  /**
+   * The one request of a finished album: its captions and the texts that
+   * joined it are the question, its files the attachments. The album is stored
+   * in chat memory once, in place of its first message. In a group it is
+   * answered only when a caption or a joined text is addressed to the bot.
+   */
+  async function answerAlbum(album: Album): Promise<void> {
+    const first = album.parts[0]!;
+    const { chat, message_id: firstId } = first.message;
+    const rewritten = messageRecorded(first.ctx)
+      .then(() => options.memory.recordEdit(chat.id, firstId, albumMemoryText(album.parts.map((part) => part.message))))
+      .catch((error: unknown) => logError(options.logger, error, 'memory_record_failed'));
+    options.background(() => rewritten);
+    const anchor = [...album.parts, ...album.texts].find((part) => part.addressed !== null);
+    if (anchor === undefined) return;
+    const words = [...album.parts, ...album.texts].flatMap((part) => (part.addressed === null || part.addressed === '' ? [] : [part.addressed]));
+    const candidates = album.parts.flatMap((part) => candidateOf(part.message) ?? []).slice(0, ALBUM_MAX_FILES);
+    await startTurn(anchor.ctx, anchor.message, words.join('\n'), candidates, null, [rewritten]);
+  }
   return composer;
+}
+
+/** The sender in one conversation, which one album and the text typed beside it share. */
+function conversationKey(message: Message): string {
+  return `${message.chat.id}:${message.is_topic_message && message.message_thread_id !== undefined ? message.message_thread_id : 0}:${message.from?.id}`;
 }
 
 /** One addressed message and where its answer goes. */
@@ -268,8 +310,8 @@ interface Turn {
   facts: TurnFacts;
   /** The turn's question, answers and cards being stored; the turn ends only when they are done, so the next turn's window holds them. */
   stored: Promise<void>[];
-  /** The file the question carries or replies to, before it is downloaded. */
-  candidate: Candidate | null;
+  /** The files the question carries or replies to, before they are downloaded; one for a single message, several for an album. */
+  candidates: Candidate[];
   /** The recording the question carries or replies to, before it is downloaded. */
   voice: VoiceCandidate | null;
 }
@@ -425,12 +467,12 @@ async function handle(turn: Turn, person: Person): Promise<void> {
   const deep = command === 'deep';
   const typed = deep ? rest : text;
   // An empty /deep asks nothing, so its canned reply is not kept; an empty mention's is.
-  if (typed.length === 0 && turn.candidate === null && turn.voice === null) return sender(turn, allowed, !deep)(line('emptyMention', options.pick));
-  const file = await readFile(turn, 'exec', allowed);
-  if (file === null) return;
+  if (typed.length === 0 && turn.candidates.length === 0 && turn.voice === null) return sender(turn, allowed, !deep)(line('emptyMention', options.pick));
+  const files = await readFiles(turn, 'exec', allowed);
+  if (files === null) return;
   const heard = await readVoice(turn, { pool: 'exec', userId: person.telegramId }, typed, allowed);
   if (heard === null) return;
-  if (typed.length === 0 && file === undefined && heard === undefined) return sender(turn, allowed, !deep)(line('emptyMention', options.pick));
+  if (typed.length === 0 && files.length === 0 && heard === undefined) return sender(turn, allowed, !deep)(line('emptyMention', options.pick));
   const { question, replyContext: context } = withVoice(turn, typed, heard);
 
   const live = liveStatus(turn);
@@ -440,7 +482,7 @@ async function handle(turn: Turn, person: Person): Promise<void> {
       text: question,
       deep,
       ...(context === null ? {} : { replyContext: context }),
-      ...(file === undefined ? {} : { file }),
+      files,
       context: { tier: 'exec', asker: person, placement, chat, turn: turn.facts },
       live,
     });
@@ -468,17 +510,17 @@ async function handleMember(turn: Turn, askerId: number, officer: boolean): Prom
   if (command === 'start' && isPrivate) return htmlSender(turn, allowed)(line('memberStart', options.pick));
   const deep = command === 'deep';
   const typed = deep ? rest : text;
-  if (typed.length === 0 && turn.candidate === null && turn.voice === null) return sender(turn, allowed, !deep)(line('emptyMention', options.pick));
+  if (typed.length === 0 && turn.candidates.length === 0 && turn.voice === null) return sender(turn, allowed, !deep)(line('emptyMention', options.pick));
   // A member at today's cap gets the cap behaviour without a download: the file or recording is neither fetched nor sent.
-  const capped = (turn.candidate !== null || turn.voice !== null) && (await options.assistant.memberCapReached(askerId));
-  const file = capped ? undefined : await readFile(turn, 'member', allowed);
-  if (file === null) return;
+  const capped = (turn.candidates.length > 0 || turn.voice !== null) && (await options.assistant.memberCapReached(askerId));
+  const files = capped ? [] : await readFiles(turn, 'member', allowed);
+  if (files === null) return;
   const claim: SlotClaim = {};
   const heard = capped ? undefined : await readVoice(turn, { pool: 'member', userId: askerId, gate: voiceGate(options, askerId, claim) }, typed, allowed);
   if (heard === null) return;
   const slot = claim.outcome;
   const slotRefused = slot !== undefined && slot !== 'counted';
-  if (typed.length === 0 && file === undefined && heard === undefined && !capped && !slotRefused) return sender(turn, allowed, !deep)(line('emptyMention', options.pick));
+  if (typed.length === 0 && files.length === 0 && heard === undefined && !capped && !slotRefused) return sender(turn, allowed, !deep)(line('emptyMention', options.pick));
   const { question, replyContext: context } = withVoice(turn, typed, heard);
 
   const live = liveStatus(turn);
@@ -487,7 +529,7 @@ async function handleMember(turn: Turn, askerId: number, officer: boolean): Prom
     answer = await options.assistant.answerMember({
       text: question,
       ...(context === null ? {} : { replyContext: context }),
-      ...(file === undefined ? {} : { file }),
+      files,
       ...(slot === undefined ? {} : { slot }),
       context: { tier: 'member', askerId, ...(officer ? { officer: true } : {}), placement, chat, turn: turn.facts },
       live,
@@ -499,21 +541,26 @@ async function handleMember(turn: Turn, askerId: number, officer: boolean): Prom
 }
 
 /**
- * The file of a turn ready for the model; undefined when there is none. The
- * message's own file that cannot be used gets one fixed line and null here: no
- * model call and, for a member, no count against the daily cap. A replied-to
- * file that cannot be used is dropped and the turn goes on as text, so a
- * request such as "forget this" still works. The line is not stored.
+ * The files of a turn ready for the model; empty when there are none. A file
+ * of the message itself that cannot be used gets one fixed line and null here:
+ * no model call and, for a member, no count against the daily cap. A
+ * replied-to file that cannot be used is dropped and the turn goes on as text,
+ * so a request such as "forget this" still works. The line is not stored.
  */
-async function readFile(turn: Turn, tier: 'exec' | 'member', allowed: () => Promise<boolean>): Promise<AttachedFile | null | undefined> {
-  const { candidate } = turn;
-  if (candidate === null) return undefined;
+async function readFiles(turn: Turn, tier: 'exec' | 'member', allowed: () => Promise<boolean>): Promise<AttachedFile[] | null> {
   const { options, ctx } = turn;
-  const prepared = await prepareFile(candidate, tier, { api: ctx.api, fetchFile: options.fetchFile, logger: options.logger, pick: options.pick });
-  if ('file' in prepared) return prepared.file;
-  if (candidate.replied === true) return undefined;
-  await sender(turn, allowed, false)(prepared.line);
-  return null;
+  const deps = { api: ctx.api, fetchFile: options.fetchFile, logger: options.logger, pick: options.pick };
+  const prepared = await Promise.all(turn.candidates.map((candidate) => prepareFile(candidate, tier, deps)));
+  const files: AttachedFile[] = [];
+  for (const [index, result] of prepared.entries()) {
+    if ('file' in result) {
+      files.push(result.file);
+    } else if (turn.candidates[index]!.replied !== true) {
+      await sender(turn, allowed, false)(result.line);
+      return null;
+    }
+  }
+  return files;
 }
 
 /** The outcome of the request slot a recording's turn claimed before its download, for the answer to carry on. */

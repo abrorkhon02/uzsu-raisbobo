@@ -78,6 +78,18 @@ export function memoryText(message: Message): string | undefined {
   return message.caption === undefined || message.caption === '' ? marker : `${message.caption}\n${marker}`;
 }
 
+/**
+ * What chat memory keeps of a whole album: the captions plus one marker for
+ * the photos together ("[2 photos]") and one for each other file.
+ */
+export function albumMemoryText(messages: readonly Message[]): string {
+  const photos = messages.filter((message) => message.photo !== undefined && message.photo.length > 0).length;
+  const markers = messages.flatMap((message) => (message.photo !== undefined && message.photo.length > 0 ? [] : [markerOf(message)])).filter((marker): marker is string => marker !== undefined);
+  const photoMarker = photos === 0 ? [] : [photos === 1 ? '[photo]' : `[${photos} photos]`];
+  const captions = messages.map((message) => message.caption).filter((caption): caption is string => caption !== undefined && caption !== '');
+  return [...captions, [...photoMarker, ...markers].join(' ')].filter((part) => part !== '').join('\n');
+}
+
 /** What chat memory keeps of a recording before it is read: a marker, never the audio. */
 export const VOICE_MARKER = '[voice message]';
 

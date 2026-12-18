@@ -151,8 +151,8 @@ export interface Question {
   deep: boolean;
   /** The labelled text of the message this one replies to or quotes. */
   replyContext?: string;
-  /** The photo, image or PDF sent with the question. */
-  file?: AttachedFile;
+  /** The photos, images or PDFs sent with the question. */
+  files?: AttachedFile[];
   context: ExecToolContext;
   /** Live state of the answer: typing and the status message; never throws. */
   live: LiveStatus;
@@ -163,8 +163,8 @@ export interface MemberQuestion {
   text: string;
   /** The labelled text of the message this one replies to or quotes. */
   replyContext?: string;
-  /** The photo, image or PDF sent with the question. */
-  file?: AttachedFile;
+  /** The photos, images or PDFs sent with the question. */
+  files?: AttachedFile[];
   /** The outcome of the daily request slot when the turn claimed it earlier (a recording is not transcribed without it); absent means answerMember claims it. */
   slot?: MemberRequestOutcome | 'failed';
   context: MemberToolContext;
@@ -182,7 +182,7 @@ interface Turn {
   /** What the question replies to, sent between the preamble and the question. */
   replyContext?: string;
   /** Sent right before the question; kept for every round of the loop. */
-  file?: AttachedFile;
+  files: AttachedFile[];
   userId: number;
   /** The spend pool this turn draws from and is recorded against. */
   pool: SpendPool;
@@ -249,7 +249,7 @@ export class Assistant {
     return this.converse({
       text: question.text,
       ...(question.replyContext === undefined ? {} : { replyContext: question.replyContext }),
-      ...(question.file === undefined ? {} : { file: question.file }),
+      files: question.files ?? [],
       preamble: preamble(berlinDate(now), berlinClockLabel(now), asker.name, this.options.random),
       messageLabel: currentMessageLabel(asker.name),
       userId,
@@ -322,7 +322,7 @@ export class Assistant {
     return this.converse({
       text: question.text,
       ...(question.replyContext === undefined ? {} : { replyContext: question.replyContext }),
-      ...(question.file === undefined ? {} : { file: question.file }),
+      files: question.files ?? [],
       preamble: memberPreamble(berlinDate(now), berlinClockLabel(now), this.options.random),
       messageLabel: memberMessageLabel(),
       userId,
@@ -370,7 +370,7 @@ export class Assistant {
           ...context.map((block) => ({ type: 'text' as const, text: block })),
           ...(turn.replyContext === undefined ? [] : [{ type: 'text' as const, text: turn.replyContext }]),
           { type: 'text', text: turn.messageLabel },
-          ...(turn.file === undefined ? [] : [fileBlock(turn.file)]),
+          ...turn.files.map(fileBlock),
           { type: 'text', text: turn.text },
         ],
       },
@@ -414,7 +414,7 @@ export class Assistant {
       };
       let reservation: Awaited<ReturnType<SpendLedger['reserve']>>;
       try {
-        reservation = await this.spend.reserve(turn.pool, maxRequestCostMicroUsd(request, turn.file === undefined ? [] : [turn.file]));
+        reservation = await this.spend.reserve(turn.pool, maxRequestCostMicroUsd(request, turn.files));
       } catch (error) {
         releaseSearches();
         throw error;
@@ -442,7 +442,7 @@ export class Assistant {
         } catch (error) {
           logError(logger, error, 'model_call_failed');
           // A 400 on a request that carries a file is the model refusing the file itself (corrupt, protected, too many pages).
-          if (turn.file !== undefined && error instanceof Anthropic.BadRequestError) return { kind: 'fixed', text: this.fixed('fileRejected'), record: false };
+          if (turn.files.length > 0 && error instanceof Anthropic.BadRequestError) return { kind: 'fixed', text: this.fixed('fileRejected'), record: false };
           return finish(this.fixed(isBusyError(error) ? 'busy' : 'failed'), false);
         }
         await this.countSearches(turn.userId, response, searchUrls, search);
@@ -642,7 +642,7 @@ export class Assistant {
           ? await this.askHistory(call.input, turn, historyCalls)
           : call.name === 'summarize_chat' && summaryOffered
             ? await this.askSummary(call.input, turn)
-            : await this.options.tools.run(call.name, call.input, turn.file === undefined && !searched ? turn.context : { ...turn.context, fileTurn: true });
+            : await this.options.tools.run(call.name, call.input, turn.files.length === 0 && !searched ? turn.context : { ...turn.context, fileTurn: true });
       if (outcome === null) return null;
       if ('final' in outcome) return { final: outcome.final, ...(outcome.record === false ? { record: false } : {}) };
       if (!outcome.isError) sources.note(call.name, outcome.content, call.input);
