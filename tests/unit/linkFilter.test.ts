@@ -26,6 +26,13 @@ describe('trusted links', () => {
     expect(filtered('see verify.studentsunion.uz and https://studentsunion.uz/about')).toBe('see verify.studentsunion.uz and https://studentsunion.uz/about');
   });
 
+  it('keep Google Meet links clickable, bare or as a link, but no other Google host', () => {
+    expect(filtered('Meet link: https://meet.google.com/atg-dzzt-vem')).toBe('Meet link: https://meet.google.com/atg-dzzt-vem');
+    expect(filtered('[Join](https://meet.google.com/atg-dzzt-vem)')).toBe('<a href="https://meet.google.com/atg-dzzt-vem">Join</a>');
+    expect(filtered('https://meet.google.com.evil.org/x')).toBe('https[:]//meet[.]google[.]com[.]evil[.]org/x');
+    expect(filtered('https://google.com/x')).toBe('https[:]//google[.]com/x');
+  });
+
   it('keep our own Telegram chats: configured chat ids, invite links, public usernames and the bot', () => {
     expect(filtered('https://t.me/c/1234567890/55 · https://t.me/+InviteHash · t.me/uzsu_de · https://t.me/raisbobobot')).toBe(
       'https://t.me/c/1234567890/55 · https://t.me/+InviteHash · t.me/uzsu_de · https://t.me/raisbobobot',
