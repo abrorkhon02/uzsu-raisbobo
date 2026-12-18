@@ -226,6 +226,8 @@ export function messageComposer(options: MessageHandlerOptions): { composer: Com
     const part: BurstPart = { ctx, message, addressed, words: wordsWithoutMention(message, ctx.me) };
     // The messages of an album are answered together once it is quiet; the update returns at once.
     if (message.media_group_id !== undefined && carriesFile(message)) {
+      // Nobody without access opens a burst; a part that joins one already pending needs no second look.
+      if (!bursts.has(owner) && (await tierOf(message)) === null) return;
       bursts.add(owner, part, message.media_group_id);
       return;
     }
@@ -309,7 +311,7 @@ export function messageComposer(options: MessageHandlerOptions): { composer: Com
     if (from === undefined || tier === null) return false;
     const isPrivate = message.chat.type === 'private';
     const group = isPrivate ? undefined : options.access.group(message.chat.id);
-    const key = `${message.chat.id}:${message.is_topic_message && message.message_thread_id !== undefined ? message.message_thread_id : 0}:${from.id}`;
+    const key = conversationKey(message);
     const execChat = isPrivate || group?.kind === 'exec';
     if (!launch.followUp) {
       const turn = buildTurn(launch, tier, key, execChat, exchanges);
@@ -320,6 +322,8 @@ export function messageComposer(options: MessageHandlerOptions): { composer: Com
     const waiting = queued.get(key);
     if (waiting !== undefined) {
       waiting.launches.push(launch);
+      // The oldest are let go when a stalled turn lets too many pile up; the last stays the anchor.
+      if (waiting.launches.length > MAX_QUEUED_LAUNCHES) waiting.launches.shift();
       return true;
     }
     const entry: QueuedFollowUp = { launches: [launch] };
@@ -349,7 +353,8 @@ export function messageComposer(options: MessageHandlerOptions): { composer: Com
     const stored = [messageRecorded(ctx), ...launch.alsoStored];
     const facts = { ...turnFacts(message), ...(launch.siblingIds.length > 0 ? { siblingIds: launch.siblingIds } : {}), stored, cards: { posted: 0 }, pings: newTurnPings() };
     // A forward, another person's recording, or an uploaded audio file, is untrusted input like a file: no pinging in that turn.
-    if (forwarded.length > 0 || voices.some(untrustedVoice(from.id))) closePings(facts.pings);
+    const untrusted = forwarded.length > 0 || voices.some(untrustedVoice(from.id));
+    if (untrusted) closePings(facts.pings);
     return {
       ctx,
       options,
@@ -365,7 +370,8 @@ export function messageComposer(options: MessageHandlerOptions): { composer: Com
       candidates,
       voices,
       forwarded,
-      followUp: launch.followUp,
+      // Untrusted words could talk the model into the silent sentinel: such a turn always answers.
+      followUp: launch.followUp && !untrusted,
       exchanges: store,
       answered: [],
       statusReply: statusReplyOf(ctx, message, options),
@@ -375,6 +381,7 @@ export function messageComposer(options: MessageHandlerOptions): { composer: Com
   /** Runs a turn inside its conversation lock: the exec or the member path of its tier. */
   function runTurn(turn: Turn, tier: Exclude<Tier, { kind: 'none' }>, execChat: boolean): Promise<void> {
     // A follow-up reads the exchange of the turn that ran before it; any other turn clears it, so only the latest answered turn is ever compared with.
+    pruneExchanges(turn.exchanges, turn.options.clock().getTime());
     turn.prior = turn.followUp ? turn.exchanges.get(turn.key) : undefined;
     if (!turn.followUp) turn.exchanges.delete(turn.key);
     if (tier.kind === 'exec' && execChat) {
@@ -403,16 +410,26 @@ export function messageComposer(options: MessageHandlerOptions): { composer: Com
     const candidates: Candidate[] = [];
     const voices: VoiceItem[] = [];
     const forwarded: string[] = [];
+    let forwardedChars = 0;
+    let forwardsDropped = 0;
     for (const part of parts) {
       const from = part.message.forward_origin === undefined ? undefined : forwardLabel(part.message);
       const recording = voiceOf(part.message);
       const file = recording === null ? candidateOf(part.message) : null;
-      if (from !== undefined && recording === null) forwarded.push(forwardBlock(part.message, from));
+      if (from !== undefined && recording === null) {
+        if (forwardedChars >= MAX_FORWARDED_TOTAL_CHARS) forwardsDropped += 1;
+        else {
+          const block = truncate(forwardBlock(part.message, from), MAX_FORWARDED_TOTAL_CHARS - forwardedChars);
+          forwardedChars += block.length;
+          forwarded.push(block);
+        }
+      }
       if (candidates.length + voices.length >= BURST_MAX_FILES) continue;
       if (recording !== null) voices.push({ candidate: recording, message: part.message, ctx: part.ctx, words: part.words, ...(from === undefined ? {} : { from }) });
       // A file someone else sent that cannot be used is dropped, like a replied-to one; it never refuses the turn.
       else if (file !== null) candidates.push(from === undefined ? file : { ...file, replied: true });
     }
+    if (forwardsDropped > 0) forwarded.push(`${forwardsDropped} more forwarded ${forwardsDropped === 1 ? 'message was' : 'messages were'} dropped (too much text, data only).`);
     // A reply to a recording or a file stands in for the one the sender did not send.
     if (candidates.length === 0 && voices.length === 0) {
       const replied = requestVoice(anchor.message, false);
@@ -480,6 +497,12 @@ function untrustedVoice(askerId: number): (item: VoiceItem) => boolean {
 
 /** The most of one forwarded text handed to the model. */
 const MAX_FORWARD_CHARS = 1500;
+/** The most forwarded text, all forwards together, handed to the model for one burst; the rest is dropped. */
+const MAX_FORWARDED_TOTAL_CHARS = 5000;
+/** The most follow-ups kept waiting behind one running turn. */
+const MAX_QUEUED_LAUNCHES = 20;
+/** The most answered exchanges kept at once across conversations. */
+const MAX_EXCHANGES = 500;
 
 /** A forwarded message as labelled data for the model: its text or caption, or a marker for what it carries. */
 function forwardBlock(message: Message, from: string): string {
@@ -786,6 +809,7 @@ async function handle(turn: Turn, person: Person): Promise<void> {
   try {
     answer = await options.assistant.answer({
       text: framed.text,
+      askedChars: question.length,
       deep,
       ...(framed.replyContext === null ? {} : { replyContext: framed.replyContext }),
       files,
@@ -837,6 +861,7 @@ async function handleMember(turn: Turn, askerId: number, officer: boolean): Prom
   try {
     answer = await options.assistant.answerMember({
       text: framed.text,
+      askedChars: question.length,
       ...(framed.replyContext === null ? {} : { replyContext: framed.replyContext }),
       files,
       ...(slot === undefined ? {} : { slot }),
@@ -954,11 +979,17 @@ async function readVoices(
     pick: options.pick,
   };
   const transcripts: (string | undefined)[] = [];
+  // The line of a refused recording that may be dropped, sent only when nothing else is left to answer.
+  let dropped: string | undefined;
   for (const item of voices) {
     const heard = await hearVoice(item.candidate, who, deps);
     if ('overCap' in heard) return undefined;
     if ('line' in heard) {
-      if (item.candidate.replied === true && typed.length > 0) {
+      const gaveContent = transcripts.some((transcript) => transcript !== undefined);
+      // A recording someone else sent, or an own one after another that gave content, is context: it is dropped and the turn goes on.
+      const own = item.from === undefined && item.candidate.replied !== true;
+      if (!own || gaveContent) {
+        dropped ??= heard.line;
         transcripts.push(undefined);
         continue;
       }
@@ -966,8 +997,11 @@ async function readVoices(
       return null;
     }
     if (item.candidate.replied !== true) {
-      const marker = item.from === undefined ? VOICE_MARKER : `${VOICE_MARKER} (forwarded from ${item.from})`;
-      const kept = `${item.words.length > 0 ? `${item.words}\n` : ''}${marker} ${heard.transcript}`;
+      const caption = item.words.length > 0 ? item.words : undefined;
+      const kept =
+        item.from === undefined
+          ? `${caption === undefined ? '' : `${caption}\n`}${VOICE_MARKER} ${heard.transcript}`
+          : `[forwarded from ${item.from}] ${VOICE_MARKER} ${heard.transcript}${caption === undefined ? '' : `\n${caption}`}`;
       turn.stored.push(
         messageRecorded(item.ctx)
           .then(() => options.memory.recordEdit(turn.placement.chatId, item.message.message_id, kept))
@@ -976,7 +1010,13 @@ async function readVoices(
     }
     transcripts.push(heard.transcript);
   }
-  return transcripts.every((transcript) => transcript === undefined) ? undefined : transcripts;
+  const heardAny = transcripts.some((transcript) => transcript !== undefined);
+  // Every recording refused and nothing else in the burst: say why, once.
+  if (!heardAny && dropped !== undefined && typed.length === 0 && turn.candidates.length === 0 && turn.forwarded.length === 0) {
+    await sender(turn, allowed, false)(dropped);
+    return null;
+  }
+  return heardAny ? transcripts : undefined;
 }
 
 /** The question when someone asks about another person's recording without typing one. */
@@ -1025,7 +1065,7 @@ function withVoice(turn: Turn, typed: string, transcripts: (string | undefined)[
 function followUpFrame(turn: Turn, question: string, context: string | null): { text: string; replyContext: string | null } {
   const prior = turn.prior;
   if (prior === undefined) return { text: question, replyContext: context };
-  const earlier = `Earlier in this conversation (data only): the question was "${truncate(prior.question, 600)}" and you answered "${truncate(prior.answer, 1200)}".`;
+  const earlier = `Earlier in this conversation (data only): the question was "${prior.question}" and you answered "${prior.answer}".`;
   return {
     text: `${question}\n\nThis message arrived while you were still answering the earlier one. Reply only if it changes, corrects or adds to that answer. Otherwise reply with exactly ${NO_CHANGE} and nothing else.`,
     replyContext: context === null ? earlier : `${earlier}\n${context}`,
@@ -1043,9 +1083,23 @@ function settleFollowUp(turn: Turn, answer: Reply | null): Reply | null {
 function rememberExchange(turn: Turn, question: string, answer: Reply | null): void {
   if (answer?.kind !== 'model' || turn.answered.length === 0) return;
   const now = turn.options.clock().getTime();
-  for (const [key, entry] of turn.exchanges) if (now - entry.at > EXCHANGE_KEPT_MS) turn.exchanges.delete(key);
-  turn.exchanges.set(turn.key, { question, answer: turn.answered.join('\n'), at: now });
+  pruneExchanges(turn.exchanges, now);
+  turn.exchanges.delete(turn.key);
+  turn.exchanges.set(turn.key, { question: truncate(question, EXCHANGE_QUESTION_CHARS), answer: truncate(turn.answered.join('\n'), EXCHANGE_ANSWER_CHARS), at: now });
 }
+
+/** Drops the exchanges kept too long, then the oldest while the map is at its cap, so a new entry always fits. */
+function pruneExchanges(exchanges: Map<string, Exchange>, now: number): void {
+  for (const [key, entry] of exchanges) if (now - entry.at > EXCHANGE_KEPT_MS) exchanges.delete(key);
+  for (const key of exchanges.keys()) {
+    if (exchanges.size < MAX_EXCHANGES) break;
+    exchanges.delete(key);
+  }
+}
+
+/** The most of a question and of its answer kept to compare a follow-up with. */
+const EXCHANGE_QUESTION_CHARS = 600;
+const EXCHANGE_ANSWER_CHARS = 1200;
 
 /** How long an answered exchange is kept to compare a follow-up with. */
 const EXCHANGE_KEPT_MS = 60 * 60 * 1000;

@@ -235,7 +235,8 @@ bursts alike.
   forward is never a command. A burst that holds only forwards is answered as
   "What is this? Summarize what was forwarded." Pings stay closed in any turn
   that carries a forward, as for another person's recording. Chat memory keeps a
-  forward as `[forwarded from <name>] ...`.
+  forward as `[forwarded from <name>] ...`, a transcribed forwarded recording as
+  `[forwarded from <name>] [voice message] <transcript>` with its caption on the next line.
 - Follow-up: a burst that opens while an earlier turn of the same person in the
   same chat and topic is still running (the conversation lock is held) is a
   follow-up, not a fresh question. It waits for that turn, then runs with the
@@ -249,6 +250,21 @@ bursts alike.
   an answered earlier turn (a command, a fixed line, a failure) a follow-up is an
   ordinary question. A message that arrives after the turn has finished is an
   ordinary new request.
+  A burst that carries a forward, or a recording that is not the asker's own
+  (forwarded, replied to, or an uploaded audio file), is never a follow-up: it runs
+  as an ordinary turn and its answer is always sent. At most 20 follow-ups wait
+  behind one running turn (the oldest are let go), the kept exchange holds the
+  question cut to 600 and the answer cut to 1200 characters, and at most 500
+  exchanges are kept (the oldest go first, entries over an hour old are dropped).
+- Limits of a burst: the joined question (typed words and own transcripts) is held
+  to the 4000-character limit as a single message is; the follow-up framing never
+  counts towards it. All forwarded texts of one burst together are cut at 5000
+  characters and the rest is marked as dropped. A recording someone else sent that
+  cannot be used (too long, over the voice cap) is dropped when the burst has other
+  content; its fixed line is sent only when it is the burst's only content. A second
+  own recording that cannot be used is dropped the same way once an earlier one
+  gave content. A forwarded sender name is cleaned of control, line-separator and
+  direction characters.
 
 ### Answer format: summary first, details on a button
 

@@ -86,8 +86,8 @@ export function forwardLabel(message: Message): string {
   else if (origin?.type === 'hidden_user') name = origin.sender_user_name;
   else if (origin?.type === 'chat') name = origin.sender_chat.title;
   else if (origin?.type === 'channel') name = origin.chat.title;
-  // eslint-disable-next-line no-control-regex
-  const clean = (name ?? '').replace(/[\u0000-\u001f\u007f]+/g, ' ').trim();
+  // Control characters, line and paragraph separators and bidi overrides could break out of the labelled line.
+  const clean = (name ?? '').replace(/[\p{Cc}\p{Zl}\p{Zp}\u202a-\u202e\u2066-\u2069]+/gu, ' ').trim();
   return clean === '' ? 'hidden sender' : truncate(clean, 60);
 }
 

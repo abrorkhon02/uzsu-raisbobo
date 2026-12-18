@@ -147,6 +147,8 @@ export type PrivateSendOutcome = 'sent' | 'blocked' | 'failed';
 
 export interface Question {
   text: string;
+  /** The length of the asker's own words when `text` has framing added after them; the length limit applies to those. */
+  askedChars?: number;
   /** The message started with /deep. */
   deep: boolean;
   /** The labelled text of the message this one replies to or quotes. */
@@ -161,6 +163,8 @@ export interface Question {
 /** A question of the member tier: no /deep, no person, its own window. */
 export interface MemberQuestion {
   text: string;
+  /** The length of the asker's own words when `text` has framing added after them; the length limit applies to those. */
+  askedChars?: number;
   /** The labelled text of the message this one replies to or quotes. */
   replyContext?: string;
   /** The photos, images or PDFs sent with the question. */
@@ -245,7 +249,7 @@ export class Assistant {
    * is sent then.
    */
   async answer(question: Question): Promise<Reply | null> {
-    if (question.text.length > MAX_MESSAGE_CHARS) return { kind: 'fixed', text: this.fixed('tooLong') };
+    if ((question.askedChars ?? question.text.length) > MAX_MESSAGE_CHARS) return { kind: 'fixed', text: this.fixed('tooLong') };
     const asker = question.context.asker;
     const userId = asker.telegramId;
     // The tool list is chosen per asker and chat: the mail tools exist only
@@ -312,7 +316,7 @@ export class Assistant {
     const { members, memberSystem, logger } = this.options;
     const officer = question.context.officer === true;
     if (!members || !memberSystem) return null;
-    if (question.text.length > MAX_MESSAGE_CHARS) return { kind: 'fixed', text: this.fixed('tooLong') };
+    if ((question.askedChars ?? question.text.length) > MAX_MESSAGE_CHARS) return { kind: 'fixed', text: this.fixed('tooLong') };
     const userId = question.context.askerId;
     const outcome = question.slot ?? (await this.claimMemberRequest(userId));
     if (outcome === 'failed') return null;

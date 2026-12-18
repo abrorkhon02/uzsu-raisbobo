@@ -73,12 +73,10 @@ export class BurstCollector {
     this.push(key, burst, part);
   }
 
-  /** Joins a message of the same sender to the burst pending for `key`; false when none is pending. */
-  join(key: string, part: BurstPart): boolean {
+  /** Joins a message of the same sender to the burst pending for `key`; nothing happens when none is pending. */
+  join(key: string, part: BurstPart): void {
     const burst = this.pending.get(key);
-    if (burst === undefined) return false;
-    this.push(key, burst, part);
-    return true;
+    if (burst !== undefined) this.push(key, burst, part);
   }
 
   /** Whether a burst is pending for `key`. */

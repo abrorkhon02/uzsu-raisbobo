@@ -12,11 +12,10 @@ const SECOND_PAGE = whatsNewPageFromCallback('wn:2')!;
 const FIRST_HTML = FIRST_PAGE.html;
 const SECOND_HTML = SECOND_PAGE.html;
 const NEWEST_NOTE_HTML = [
-  '<b>Rais 0.10</b> · 17 Dec 2026 · Folded release notes',
-  '<blockquote expandable>• /whatsnew lists every version with its date and title, each folded so it opens with a tap.',
-  '• Questions about structure and roles start from the Structure page, and a role without a confirmed holder shows as not named.',
-  '• Charts, trees and tables fit a phone screen.',
-  '• When Rais gets something wrong and is corrected, he gives the fixed answer straight away.</blockquote>',
+  '<b>Rais 0.11</b> · 19 Dec 2026 · Messages in a row',
+  '<blockquote expandable>• Several messages sent together get one answer.',
+  "• Rais reads forwarded messages as someone else's words.",
+  '• A message sent while he is still answering gets a reply only when it changes the answer.</blockquote>',
 ].join('\n');
 
 const VERSION_0_1_HTML = [
@@ -56,7 +55,7 @@ describe('/whatsnew', () => {
     expect(sent).toHaveLength(1);
     expect(sent[0]!.payload.parse_mode).toBe('HTML');
     expect(String(sent[0]!.payload.text)).toBe(FIRST_HTML);
-    expect(FIRST_HTML.startsWith(`${HEADER} · 1/2\n\n`)).toBe(true);
+    expect(FIRST_HTML.startsWith(`${HEADER} · 1/3\n\n`)).toBe(true);
     expect(FIRST_HTML).toContain(NEWEST_NOTE_HTML);
     expect(FIRST_HTML.split('<blockquote expandable>')).toHaveLength(6);
     expect(buttonsOf(h, TG.amina.id, sent[0]!.messageId!)).toEqual([{ text: 'Older ›', data: 'wn:2' }]);
@@ -133,11 +132,15 @@ describe('/whatsnew', () => {
     await h.send(callback(TG.member, DE_MEMBERS, 'wn:2', messageId));
     expect(h.tg.messagesTo(DE_MEMBERS)).toHaveLength(1);
     expect(h.tg.message(DE_MEMBERS, messageId).html).toBe(SECOND_HTML);
-    expect(h.tg.message(DE_MEMBERS, messageId).html.startsWith(`${HEADER} · 2/2\n\n`)).toBe(true);
-    expect(h.tg.message(DE_MEMBERS, messageId).html).toContain('Rais 0.5');
-    expect(h.tg.message(DE_MEMBERS, messageId).html).toContain('Rais 0.1');
+    expect(h.tg.message(DE_MEMBERS, messageId).html.startsWith(`${HEADER} · 2/3\n\n`)).toBe(true);
+    expect(h.tg.message(DE_MEMBERS, messageId).html).toContain('Rais 0.6');
+    expect(h.tg.message(DE_MEMBERS, messageId).html).toContain('Rais 0.3');
     expect(h.tg.message(DE_MEMBERS, messageId).html).not.toContain('Rais 0.10');
-    expect(buttonsOf(h, DE_MEMBERS, messageId)).toEqual([{ text: '‹ Newer', data: 'wn:1' }]);
+    expect(h.tg.message(DE_MEMBERS, messageId).html).not.toContain('Rais 0.1<');
+    expect(buttonsOf(h, DE_MEMBERS, messageId)).toEqual([
+      { text: '‹ Newer', data: 'wn:1' },
+      { text: 'Older ›', data: 'wn:3' },
+    ]);
     expect(h.tg.answers.at(-1)).toEqual({ text: undefined, alert: false });
 
     await h.send(callback(TG.member, DE_MEMBERS, 'wn:1', messageId));
@@ -214,10 +217,10 @@ describe('the whats_new tool', () => {
 
     const result = toolResult(h, 1);
     expect(result.isError).toBe(false);
-    expect(result.content).toContain('"version":"0.8"');
+    expect(result.content).toContain('"version":"0.9"');
     expect(result.content).toContain('"date":"2026-12-17"');
     expect(result.json.notes!.map((note) => note.id)).toEqual(latestNotes(3).map((note) => note.id));
-    expect(result.json.notes!.map((note) => note.version)).toEqual(['0.10', '0.9', '0.8']);
+    expect(result.json.notes!.map((note) => note.version)).toEqual(['0.11', '0.10', '0.9']);
     expect(result.json.notes![0]!.version).toBe(PATCH_NOTES.at(-1)!.version);
     expect(result.json.notes![0]!.date).toBe(PATCH_NOTES.at(-1)!.date);
     expect(result.json.notes![0]).toMatchObject({ title: PATCH_NOTES.at(-1)!.title, items: PATCH_NOTES.at(-1)!.items });
@@ -272,7 +275,7 @@ describe('the whats_new tool', () => {
     expect(offered).toContain('whats_new');
     const result = toolResult(h, 1);
     expect(result.isError).toBe(false);
-    expect(result.content).toContain('"version":"0.8"');
+    expect(result.content).toContain('"version":"0.9"');
     expect(result.content).toContain('"date":"2026-12-17"');
     expect(result.json.notes!.map((note) => note.id)).toEqual(latestNotes(3).map((note) => note.id));
   });
