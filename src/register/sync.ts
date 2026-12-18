@@ -30,53 +30,71 @@ export interface RegisterSyncInput {
   /** The entry holding the normalized profile username, or null when none does. */
   usernameHolder: RegisterSyncPerson | null;
   /**
-   * Whether the profile name already belongs to another entry: any entry for
-   * a create, every entry except the target entry (existing, or the username
-   * holder being attached) otherwise.
+   * The ids of the entries whose name matches the profile name ignoring case
+   * and surrounding spaces. The planner excludes the entry being updated when
+   * deciding whether the name is taken.
    */
-  nameTaken: boolean;
+  nameHolderIds: readonly string[];
 }
 
 export type RegisterSyncAction =
   | { action: 'none' }
   | { action: 'create'; name: string; username: string | null; clearUsernameId: string | null }
-  | { action: 'attach'; targetId: string; name: string | null }
-  | { action: 'update'; targetId: string; name: string | null; username: string | null; clearUsernameId: string | null };
+  | { action: 'attach'; targetId: string }
+  | {
+      action: 'update';
+      targetId: string;
+      name: string | null;
+      username: string | null;
+      clearUsernameId: string | null;
+      /** True when the Telegram entry dropped its old username because a curated entry holds the new one. */
+      clearOwnUsername?: true;
+    };
 
 /** Decides what one profile event does to the register, without touching any store. */
 export function planRegisterSync(input: RegisterSyncInput): RegisterSyncAction {
-  const { telegramId, profile, allowNewPerson, existing, usernameHolder, nameTaken } = input;
+  const { telegramId, profile, allowNewPerson, existing, usernameHolder, nameHolderIds } = input;
   const name = profileName(profile);
   const username = profileUsername(profile);
 
   if (existing !== null) {
+    const nameTaken = nameHolderIds.some((id) => id !== existing.id);
     const updateName = existing.source === 'telegram' && name !== null && name !== existing.name && !nameTaken ? name : null;
     let updateUsername: string | null = null;
     let clearUsernameId: string | null = null;
+    let clearOwnUsername = false;
     if (username !== null && username !== existing.telegramUsername) {
       if (usernameHolder === null) {
         updateUsername = username;
       } else if (usernameHolder.id !== existing.id) {
         if (usernameHolder.telegramId === null) {
-          // A curated entry without a Telegram id owns this username: leave both entries as they are.
+          // A curated entry without a Telegram id owns this username: the Telegram entry drops its old one, if any.
+          if (existing.telegramUsername !== null) clearOwnUsername = true;
         } else if (usernameHolder.telegramId !== telegramId) {
           clearUsernameId = usernameHolder.id;
           updateUsername = username;
         }
       }
     }
-    if (updateName === null && updateUsername === null && clearUsernameId === null) return { action: 'none' };
-    return { action: 'update', targetId: existing.id, name: updateName, username: updateUsername, clearUsernameId };
+    if (updateName === null && updateUsername === null && clearUsernameId === null && !clearOwnUsername) return { action: 'none' };
+    return {
+      action: 'update',
+      targetId: existing.id,
+      name: updateName,
+      username: updateUsername,
+      clearUsernameId,
+      ...(clearOwnUsername ? { clearOwnUsername: true as const } : {}),
+    };
   }
 
   if (username !== null && usernameHolder !== null && usernameHolder.telegramId === null) {
     // A username can be claimed by anyone once it is free, so it attaches a Telegram id only inside a team chat
     // and never to an entry linked to Linear, whose Telegram id decides an officer's Linear scope.
     if (!allowNewPerson || usernameHolder.linearId !== null) return { action: 'none' };
-    return { action: 'attach', targetId: usernameHolder.id, name: null };
+    return { action: 'attach', targetId: usernameHolder.id };
   }
 
-  if (!allowNewPerson || name === null || nameTaken) return { action: 'none' };
+  if (!allowNewPerson || name === null || nameHolderIds.length > 0) return { action: 'none' };
   const clearUsernameId =
     username !== null && usernameHolder !== null && usernameHolder.telegramId !== null && usernameHolder.telegramId !== telegramId
       ? usernameHolder.id

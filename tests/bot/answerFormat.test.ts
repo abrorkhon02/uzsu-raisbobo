@@ -285,7 +285,7 @@ describe('sources', () => {
     await h.send(privateText(TG.amina, 'move it'));
     const sent = h.tg.messagesTo(TG.amina.id);
     const card = sent.find((message) => String(message.payload.text).includes('Move due date to 30 Nov'))!;
-    expect(h.tg.message(TG.amina.id, card.messageId!).buttons.map((button) => button.text)).toEqual(['✅ Do it', 'Cancel']);
+    expect(h.tg.message(TG.amina.id, card.messageId!).buttons.map((button) => button.text)).toEqual(['✅ Do it', 'Cancel', 'Open OPS-12']);
     const answer = sent.find((message) => message.payload.text === 'Done?')!;
     expect(h.tg.message(TG.amina.id, answer.messageId!).buttons).toEqual([{ text: 'Board budget', url: 'https://www.notion.so/page-closed' }]);
   });

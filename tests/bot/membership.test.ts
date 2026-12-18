@@ -340,6 +340,36 @@ describe('group membership recording', () => {
     expect(await h.rawStore.findRegisterPeople({ limit: 10 })).toHaveLength(2);
   });
 
+  it('clears an old username from a Telegram entry when a curated entry holds the new one, counting only', async () => {
+    const h = await createHarness();
+    const holder = (await h.rawStore.insertRegisterPerson({
+      name: 'Curated Holder',
+      telegramUsername: 'shared_handle',
+      source: 'card',
+      now: new Date('2026-11-01T10:00:00.000Z'),
+    }))!;
+    const existing = (await h.rawStore.insertRegisterPerson({
+      name: 'Telegram Person',
+      telegramId: 9703,
+      telegramUsername: 'old_handle',
+      source: 'telegram',
+      now: new Date('2026-11-01T10:00:00.000Z'),
+    }))!;
+
+    await h.send(groupText(user(9703, 'Telegram Person', 'shared_handle'), GROUP_ID, 'hello'));
+
+    expect((await h.rawStore.getRegisterPerson(holder.id))!.telegramUsername).toBe('shared_handle');
+    expect((await h.rawStore.getRegisterPerson(existing.id))!.telegramUsername).toBeNull();
+    expect(await h.rawStore.findRegisterPeople({ limit: 10 })).toHaveLength(2);
+    const log = h.logs.join('');
+    expect(log).toContain('"event":"register_username_duplicate"');
+    expect(log).toContain('"count":1');
+    expect(log).not.toContain('shared_handle');
+    expect(log).not.toContain('old_handle');
+    expect(log).not.toContain('Curated Holder');
+    expect(log).not.toContain('Telegram Person');
+  });
+
   it('never creates a register person when an unknown person leaves the team chat', async () => {
     const h = await createHarness();
     const leaver = user(9704, 'Leaver', 'leaver_x');

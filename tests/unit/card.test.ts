@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { saveStatus } from '../../src/copy';
-import { cardResultLink, cardResultText, cardText, type ActionPayload } from '../../src/tools/actions';
+import { cardResultLink, cardResultText, cardText, singleIssueLink, type ActionPayload } from '../../src/tools/actions';
 import { MAX_COMMENT_CHARS, MAX_NEW_DESCRIPTION_CHARS, MAX_TITLE_CHARS } from '../../src/tools/definitions';
 import { singleLine, TELEGRAM_MAX_TEXT, textBlock, visibleLength } from '../../src/text';
 
@@ -149,5 +149,41 @@ describe('resolved card results', () => {
       'Spring event: ⚠️ Partly written to Notion: a later part failed. Check the page before retrying.',
     );
     expect(cardResultLink(append, 'done', partial)).toEqual({ label: 'Open page', url: 'https://www.notion.so/page-de' });
+  });
+});
+
+describe('the Open button of a pending card', () => {
+  const ref = { issueId: 'i', identifier: 'OPS-1', title: 'T', url: 'https://linear.app/x/issue/OPS-1' };
+
+  it('opens the one existing issue of a single-issue card when its link is safe', () => {
+    expect(singleIssueLink({ kind: 'set_due_date', askerName: 'Amina', ...ref, dueDate: '2026-12-18' })).toEqual({
+      label: 'Open OPS-1',
+      url: 'https://linear.app/x/issue/OPS-1',
+    });
+    expect(singleIssueLink({ kind: 'update_issues', askerName: 'Amina', items: [{ ...ref, stateId: 's' }] })).toEqual({
+      label: 'Open OPS-1',
+      url: 'https://linear.app/x/issue/OPS-1',
+    });
+  });
+
+  it('gives no Open button without a safe link, for several issues, a new issue or another kind', () => {
+    expect(singleIssueLink({ kind: 'set_due_date', askerName: 'Amina', ...ref, url: undefined, dueDate: null })).toBeNull();
+    expect(singleIssueLink({ kind: 'set_due_date', askerName: 'Amina', ...ref, url: 'javascript:alert(1)', dueDate: null })).toBeNull();
+    expect(singleIssueLink({ kind: 'update_issues', askerName: 'Amina', items: [{ ...ref, stateId: 's' }, { ...ref, issueId: 'i2', identifier: 'OPS-2', stateId: 's' }] })).toBeNull();
+    expect(
+      singleIssueLink({ kind: 'create_issue', askerName: 'Amina', teamId: 't', teamName: 'T', title: 'New', description: null, assigneeId: null, assigneeName: null, dueDate: null }),
+    ).toBeNull();
+    expect(
+      singleIssueLink({
+        kind: 'save_fact',
+        askerName: 'Amina',
+        text: 'Fact',
+        sourceChatId: 1,
+        sourceChatTitle: null,
+        sourceMessageId: 2,
+        sourceRevision: 0,
+        sourceDate: '2026-12-18T10:00:00.000Z',
+      }),
+    ).toBeNull();
   });
 });

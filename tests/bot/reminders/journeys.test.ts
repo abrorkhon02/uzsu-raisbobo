@@ -568,6 +568,18 @@ describe('/tasks', () => {
     expect(lines[1]).toContain('OPS-1 ');
     expect(lines[15]).toContain('OPS-15 ');
     expect(lines[16]).toBe('and 3 more in Linear');
+    const rows = (h.tg.callsOf('sendMessage').at(-1)!.payload.reply_markup as { inline_keyboard: { text: string; url: string }[][] }).inline_keyboard;
+    expect(rows.map((row) => row.map((button) => button.text))).toEqual([
+      ['Open OPS-1', 'Open OPS-2', 'Open OPS-3', 'Open OPS-4'],
+      ['Open OPS-5', 'Open OPS-6', 'Open OPS-7', 'Open OPS-8'],
+    ]);
+    expect(rows[0]![0]!.url).toBe('https://linear.app/example/issue/OPS-1');
+    expect(h.tg.latestShown(TG.amina.id).text).toContain('OPS-15 ');
+  });
+
+  it('sends no keyboard when there are no open tasks', async () => {
+    await h.send(privateText(TG.amina, '/tasks'));
+    expect(h.tg.callsOf('sendMessage').at(-1)!.payload).not.toHaveProperty('reply_markup');
   });
 
   it('says so when there is nothing open', async () => {

@@ -35,12 +35,13 @@ const DUE_UPDATE = { method: 'updateIssue', args: ['issue-OPS-12', { dueDate: '2
 const DUE_ATTRIBUTION = { method: 'addComment', args: ['issue-OPS-12', 'Log: Amina asked to update deadline from 2026-11-20 to 2026-11-30. Done.'] };
 
 describe('a write tool', () => {
-  it('posts a card with code-built text and two buttons, and does not touch Linear', async () => {
+  it('posts a card with code-built text and its buttons, and does not touch Linear', async () => {
     const card = await proposeDueDate();
 
     expect(card.text).toBe(`${DUE_CARD}`);
-    expect(card.buttons.map((b) => b.text)).toEqual(['✅ Do it', 'Cancel']);
-    expect(card.buttons.map((b) => parseCallbackData(b.data!)?.choice)).toEqual(['do', 'no']);
+    expect(card.buttons.map((b) => b.text)).toEqual(['✅ Do it', 'Cancel', 'Open OPS-12']);
+    expect(card.buttons.slice(0, 2).map((b) => parseCallbackData(b.data!)?.choice)).toEqual(['do', 'no']);
+    expect(card.buttons[2]).toMatchObject({ text: 'Open OPS-12', url: 'https://linear.app/example/issue/OPS-12' });
     expect(JSON.parse(h.model.toolResults(1)[0]!.content as string)).toEqual({ status: 'awaiting_confirmation' });
     expect(h.linear.mutations).toEqual([]);
     // The card is the whole answer: the model's own claim is never sent beside it.
@@ -129,7 +130,7 @@ describe('a write tool', () => {
     // Bek is allowed and gets the toast; the stranger gets an empty answer.
     expect(h.tg.toasts).toEqual([toast.notYours, undefined]);
     expect(h.linear.mutations).toEqual([]);
-    expect(h.tg.message(GROUP_ID, card.messageId).buttons).toHaveLength(2);
+    expect(h.tg.message(GROUP_ID, card.messageId).buttons).toHaveLength(3);
     // Bek is on the list, so his press is logged; the stranger's press writes nothing.
     expect((await h.actionLog()).map((e) => [e.telegramUserId, e.outcome])).toEqual([[TG.bek.id, 'refused']]);
 
@@ -153,7 +154,7 @@ describe('a write tool', () => {
     const card = await proposeDueDate();
 
     await h.advance(9 * MINUTE);
-    expect(h.tg.message(TG.amina.id, card.messageId).buttons).toHaveLength(2);
+    expect(h.tg.message(TG.amina.id, card.messageId).buttons).toHaveLength(3);
     await h.advance(1 * MINUTE);
 
     expect(h.tg.message(TG.amina.id, card.messageId)).toMatchObject({ text: 'OPS-12: ⏳ Expired', buttons: [] });
@@ -183,7 +184,7 @@ describe('a write tool', () => {
 
     expect(h.linear.mutations).toEqual([]);
     expect(h.tg.toasts).toEqual([undefined]);
-    expect(h.tg.message(TG.amina.id, card.messageId).buttons).toHaveLength(2);
+    expect(h.tg.message(TG.amina.id, card.messageId).buttons).toHaveLength(3);
   });
 
   it('shows a failure on the card when Linear refuses the change', async () => {

@@ -96,7 +96,7 @@ describe('access is checked again at every step of an answer', () => {
 
     expect(await h.store.getPending(id)).toMatchObject({ state: 'expired' });
     expect(h.tg.calls.filter((c) => c.method === 'editMessageText')).toEqual([]);
-    expect(h.tg.message(TG.amina.id, card.messageId).buttons).toHaveLength(2);
+    expect(h.tg.message(TG.amina.id, card.messageId).buttons).toHaveLength(3);
   });
 });
 
@@ -126,7 +126,7 @@ describe('a press by someone who is not allowed', () => {
     expect(h.tg.toasts.at(-1)).toBeUndefined();
     expect(h.storeCalls).toEqual([]);
     expect(await h.actionLog()).toEqual([]);
-    expect(h.tg.message(TG.amina.id, card.messageId).buttons).toHaveLength(2);
+    expect(h.tg.message(TG.amina.id, card.messageId).buttons).toHaveLength(3);
   });
 
   it('differs from an allowed non-asker, who gets the toast and an audit row', async () => {

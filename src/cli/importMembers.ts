@@ -39,7 +39,7 @@ export function formatResult(result: ImportMembersResult): string {
   const lines = [
     result.dryRun ? 'dry run (nothing written; pass --apply to write)' : 'applied',
     `entries: ${result.entries}`,
-    `people: ${result.people} (new: ${result.newPeople})`,
+    `people: ${result.people} (new: ${result.newPeople}, updated: ${result.updatedPeople}, attached: ${result.attachedPeople})`,
     `memberships: ${result.memberships} (new: ${result.newMemberships}, existing: ${result.updatedMemberships})`,
     `entries with a mapped group: ${result.mappedEntries}`,
     `unmapped titles: ${result.unmappedTitles.length}`,

@@ -1,4 +1,5 @@
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Update } from 'grammy/types';
 import type { AccessRegister } from '../../src/accessRegister';
 import { berlinDate } from '../../src/clock';
 import { line, memberCappedLine } from '../../src/copy';
@@ -17,7 +18,7 @@ import type { StructureRoleInput } from '../../src/store/types';
 import { text, tool } from '../helpers/fakeModel';
 import { createHarness, GROUP_ID, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
 import { MemoryStore } from '../helpers/memoryStore';
-import { BOT_MENTION, groupText, privateText } from '../helpers/telegram';
+import { BOT_MENTION, groupChat, groupText, photoMessage, privateText } from '../helpers/telegram';
 
 afterAll(async () => {
   if (usingPrisma()) await testPrisma().$disconnect();
@@ -898,6 +899,45 @@ describe('summaries of other chats: material and redaction', () => {
 
     expect(summaryRequests(h)).toHaveLength(1);
     expect(h.tg.textsTo(DE_INFOCOM).at(-1)).toBe(memberCappedLine(1, (variants) => variants[0]!));
+  });
+});
+
+describe('summaries of other chats: the asking turn is left out of the material', () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  const dated = (h: Harness, update: Update): Update => ({
+    ...update,
+    message: { ...update.message!, date: Math.floor(h.now.value.getTime() / 1000) },
+  });
+
+  it('leaves out every part of an asking album and the text sent with it', async () => {
+    const h = await createHarness({ register: register() });
+    await aminaInfocomExec(h);
+    await seedMessage(h, DE_INFOCOM, 'the infocom plan');
+    h.tg.addFile('a1', Buffer.from('fake-jpeg-1'));
+    h.tg.addFile('a2', Buffer.from('fake-jpeg-2'));
+    h.tg.addFile('a3', Buffer.from('fake-jpeg-3'));
+    h.model.script(tool('summarize_chat', { chat: 'DE Infocom' }), text('The plan.'));
+    const chat = groupChat(DE_INFOCOM);
+    const sizes = (id: string) => [{ id, size: 11, width: 800 }];
+    await h.deliver(dated(h, photoMessage(TG.amina, chat, sizes('a1'), 'ALBUM-SIBLING-ONE', { media_group_id: 'album-ask' })));
+    await h.deliver(dated(h, photoMessage(TG.amina, chat, sizes('a2'), 'ALBUM-SIBLING-TWO', { media_group_id: 'album-ask' })));
+    await h.deliver(dated(h, photoMessage(TG.amina, chat, sizes('a3'), `${BOT_MENTION} what happened in DE Infocom? ALBUM-ASKING-CAPTION`, { media_group_id: 'album-ask' })));
+    await vi.advanceTimersByTimeAsync(1500);
+    await h.app.idle();
+
+    expect(summaryRequests(h)).toHaveLength(1);
+    const input = summaryInput(h);
+    expect(input).toContain('the infocom plan');
+    expect(input).not.toContain('ALBUM-SIBLING-ONE');
+    expect(input).not.toContain('ALBUM-SIBLING-TWO');
+    expect(input).not.toContain('ALBUM-ASKING-CAPTION');
+    expect(h.tg.textsTo(DE_INFOCOM).at(-1)).toBe('Summary of de-infocom:\n\nThe plan.');
   });
 });
 

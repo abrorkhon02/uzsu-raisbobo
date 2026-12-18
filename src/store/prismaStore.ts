@@ -25,6 +25,7 @@ import type {
   DueDeletion,
   GroupMembership,
   GroupMembershipEvent,
+  GroupMembershipResult,
   GroupMembershipSource,
   GroupMembershipStatus,
   JobRunStatus,
@@ -446,8 +447,8 @@ export class PrismaStore extends PrismaReminderStore implements Store {
     return result.count;
   }
 
-  async listKnowledgePages(options?: { title?: string }): Promise<KnowledgePage[]> {
-    const rows = await this.prisma.knowledgePage.findMany(options?.title === undefined ? undefined : { where: { title: options.title } });
+  async listKnowledgePages(): Promise<KnowledgePage[]> {
+    const rows = await this.prisma.knowledgePage.findMany();
     return rows.map((row) => ({
       id: row.id,
       workspace: row.workspace === 'UK' ? 'UK' : 'DE',
@@ -863,6 +864,15 @@ export class PrismaStore extends PrismaReminderStore implements Store {
     return rows.map(toRegisterPerson);
   }
 
+  async findRegisterPeopleByName(name: string): Promise<RegisterPerson[]> {
+    const rows = await this.prisma.$queryRaw<{ id: string }[]>`
+      SELECT "id"::text AS "id" FROM "register_people"
+      WHERE lower(btrim("name")) = lower(btrim(${name}))`;
+    if (rows.length === 0) return [];
+    const full = await this.prisma.registerPerson.findMany({ where: { id: { in: rows.map((row) => row.id) } } });
+    return full.map(toRegisterPerson);
+  }
+
   async insertRegisterPerson(person: NewRegisterPerson): Promise<RegisterPerson | null> {
     if (!fieldsAllowed({ name: person.name, telegramUsername: person.telegramUsername ?? null, team: person.team ?? null, role: person.role ?? null })) return null;
     try {
@@ -1126,8 +1136,8 @@ export class PrismaStore extends PrismaReminderStore implements Store {
     return this.prisma.$executeRaw`DELETE FROM "chat_reminders" WHERE "status" <> 'active' AND "created_at" < ${before}`;
   }
 
-  async recordGroupMembership(event: GroupMembershipEvent): Promise<void> {
-    await this.prisma.$transaction(async (tx) => {
+  async recordGroupMembership(event: GroupMembershipEvent): Promise<GroupMembershipResult> {
+    const duplicateUsernames = await this.prisma.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(${REGISTER_LOCK_KEY})`;
       const leftAt = event.status === 'left' ? event.at : null;
       if (event.source === 'import') {
@@ -1154,14 +1164,17 @@ export class PrismaStore extends PrismaReminderStore implements Store {
             "source" = EXCLUDED."source"`;
       }
       if (event.profile !== undefined) {
-        await this.upsertRegisterFromProfile(tx, event.telegramId, event.profile, event.at, event.allowNewPerson && event.status === 'member');
+        return this.upsertRegisterFromProfile(tx, event.telegramId, event.profile, event.at, event.allowNewPerson && event.status === 'member');
       }
+      return 0;
     });
+    return { duplicateUsernames };
   }
 
   /**
    * Fills the register entry of this Telegram id from a profile, in the caller's transaction.
    * Creates an entry only when allowed; otherwise refreshes an existing one and ignores an unknown id.
+   * Returns how many Telegram entries dropped a duplicate username.
    */
   private async upsertRegisterFromProfile(
     tx: Prisma.TransactionClient,
@@ -1169,7 +1182,7 @@ export class PrismaStore extends PrismaReminderStore implements Store {
     profile: MembershipProfile,
     now: Date,
     allowNewPerson: boolean,
-  ): Promise<void> {
+  ): Promise<number> {
     const name = profileName(profile);
     const username = profileUsername(profile);
     const syncPerson = (row: RegisterRow): RegisterSyncPerson => ({
@@ -1184,18 +1197,15 @@ export class PrismaStore extends PrismaReminderStore implements Store {
     const holderRow = username === null ? null : await tx.registerPerson.findUnique({ where: { telegramUsername: username } });
     const existing = existingRow === null ? null : syncPerson(existingRow);
     const usernameHolder = holderRow === null ? null : syncPerson(holderRow);
-    const targetId = existing?.id ?? (username !== null && usernameHolder !== null && usernameHolder.telegramId === null ? usernameHolder.id : undefined);
-    let nameTaken = false;
+    let nameHolderIds: string[] = [];
     if (name !== null) {
       const rows = await tx.$queryRaw<{ id: string }[]>`
         SELECT "id"::text AS "id" FROM "register_people"
-        WHERE lower(btrim("name")) = lower(btrim(${name}))
-          ${targetId === undefined ? Prisma.empty : Prisma.sql`AND "id" <> ${targetId}::uuid`}
-        LIMIT 1`;
-      nameTaken = rows.length > 0;
+        WHERE lower(btrim("name")) = lower(btrim(${name}))`;
+      nameHolderIds = rows.map((row) => row.id);
     }
-    const action = planRegisterSync({ telegramId, profile, allowNewPerson, existing, usernameHolder, nameTaken });
-    if (action.action === 'none') return;
+    const action = planRegisterSync({ telegramId, profile, allowNewPerson, existing, usernameHolder, nameHolderIds });
+    if (action.action === 'none') return 0;
     if (action.action === 'create') {
       if (action.clearUsernameId !== null) {
         await tx.registerPerson.updateMany({
@@ -1214,18 +1224,17 @@ export class PrismaStore extends PrismaReminderStore implements Store {
           updatedAt: now,
         },
       });
-      return;
+      return 0;
     }
     if (action.action === 'attach') {
       await tx.registerPerson.update({
         where: { id: action.targetId },
         data: {
           telegramId: BigInt(telegramId),
-          ...(action.name === null ? {} : { name: action.name }),
           updatedAt: now,
         },
       });
-      return;
+      return 0;
     }
     if (action.clearUsernameId !== null) {
       await tx.registerPerson.updateMany({
@@ -1238,9 +1247,11 @@ export class PrismaStore extends PrismaReminderStore implements Store {
       data: {
         ...(action.name === null ? {} : { name: action.name }),
         ...(action.username === null ? {} : { telegramUsername: action.username }),
+        ...(action.clearOwnUsername ? { telegramUsername: null } : {}),
         updatedAt: now,
       },
     });
+    return action.clearOwnUsername ? 1 : 0;
   }
 
   async listGroupMemberships(chatId?: number): Promise<GroupMembership[]> {

@@ -28,6 +28,7 @@ import {
   isNotionAction,
   parsePayload,
   payloadIdentifier,
+  singleIssueLink,
   type ActionPayload,
   type CardState,
   type ChatActionPayload,
@@ -255,6 +256,8 @@ export class ActionService {
             .row()
             .text(CANCEL_BUTTON, callbackData('no', id))
         : new InlineKeyboard().text(DO_IT_BUTTON, callbackData('do', id)).text(CANCEL_BUTTON, callbackData('no', id));
+    const issueLink = singleIssueLink(payload);
+    if (issueLink !== null) keyboard.row().url(issueLink.label, issueLink.url);
     let postedId: number | null = null;
     try {
       let shown = '';

@@ -56,7 +56,10 @@ export function membershipTracker(options: MembershipTrackerOptions): Composer<B
   /** Writes one event; returns false when the store failed, so the caller can skip the throttle. */
   const record = async (event: GroupMembershipEvent): Promise<boolean> => {
     try {
-      await store.recordGroupMembership(event);
+      const result = await store.recordGroupMembership(event);
+      if (result.duplicateUsernames > 0) {
+        logger.warn({ event: 'register_username_duplicate', count: result.duplicateUsernames }, 'Telegram username already held by a curated entry');
+      }
       return true;
     } catch (error) {
       logError(logger, error, 'membership_record_failed');

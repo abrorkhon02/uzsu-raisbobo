@@ -411,6 +411,12 @@ export interface GroupMembershipEvent {
   allowNewPerson: boolean;
 }
 
+/** What one membership event did to the register beyond the membership row; counts only. */
+export interface GroupMembershipResult {
+  /** Telegram entries that dropped their old username because a curated entry holds the profile's new one. */
+  duplicateUsernames: number;
+}
+
 export type StructureRoleBranch = 'DE' | 'UK' | 'Global';
 export type StructureRoleTeam = 'leadership' | 'operations' | 'infocom' | 'finance-coop' | 'it' | 'strategy' | 'other';
 export type StructureRoleLevel = 'chairperson' | 'branch-leadership' | 'executive' | 'head-of-office' | 'officer';
@@ -597,11 +603,8 @@ export interface Store extends ReminderStore {
    * last stop; `failed` and `finished` rows are state and stay. Returns the count.
    */
   releaseInterruptedJobRuns(): Promise<number>;
-  /**
-   * Every synced knowledge page, for the search index; with `title`, only the
-   * pages whose title equals it exactly.
-   */
-  listKnowledgePages(options?: { title?: string }): Promise<KnowledgePage[]>;
+  /** Every synced knowledge page, for the search index. */
+  listKnowledgePages(): Promise<KnowledgePage[]>;
   /**
    * Inserts or replaces one page and its text. A row with the same id in the
    * other workspace is never touched: the call writes nothing and returns
@@ -714,6 +717,8 @@ export interface Store extends ReminderStore {
    * is ignored. A group lookup passes `email: false` so an address never selects an entry there.
    */
   matchRegisterPeople(key: string, options?: { email?: boolean }): Promise<RegisterPerson[]>;
+  /** Entries whose name equals `name` ignoring case and surrounding spaces (lower(btrim(name))), the register's name rule. */
+  findRegisterPeopleByName(name: string): Promise<RegisterPerson[]>;
   /**
    * Inserts an entry under the register lock; null when its email, Telegram id, username, Linear id or name
    * (ignoring case and surrounding spaces) already belongs to another entry, or a field breaks the register rules
@@ -753,9 +758,10 @@ export interface Store extends ReminderStore {
    * Records one membership event and upserts the person in the register by Telegram id in the same transaction:
    * name and username follow the profile given, never email, Linear id, country, team or role; a username held by
    * another entry is cleared there first. A new entry is created only when the event allows it; otherwise an
-   * existing entry is refreshed and an unknown Telegram id leaves the register unchanged.
+   * existing entry is refreshed and an unknown Telegram id leaves the register unchanged. Returns the counts of
+   * duplicate usernames dropped.
    */
-  recordGroupMembership(event: GroupMembershipEvent): Promise<void>;
+  recordGroupMembership(event: GroupMembershipEvent): Promise<GroupMembershipResult>;
   /** Membership rows, all or of one chat. */
   listGroupMemberships(chatId?: number): Promise<GroupMembership[]>;
   /** Latest stored chat title of each given chat id that has messages stored; absent when none. */

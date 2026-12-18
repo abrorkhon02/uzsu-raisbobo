@@ -103,7 +103,7 @@ describe('a press', () => {
 
     expect(h.tg.toasts).toEqual([undefined]);
     await until(() => h.linear.mutations.length === 1);
-    expect(h.tg.message(TG.amina.id, card.messageId).buttons).toHaveLength(2);
+    expect(h.tg.message(TG.amina.id, card.messageId).buttons).toHaveLength(3);
 
     h.model.script(text('Still answering.'));
     await h.deliver(privateText(TG.bek, 'are you there?'));

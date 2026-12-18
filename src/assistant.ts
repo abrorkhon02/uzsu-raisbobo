@@ -526,11 +526,14 @@ export class Assistant {
 
   /**
    * The tools of one model call: the turn's own, plus Anthropic's web search
-   * while the asker has searches left today. `max_uses` is lowered to what is
-   * left, so a turn never passes the daily cap by more than the searches that
-   * went uncounted (`unrecorded`, a store failure) and to the searches other
-   * calls of the same asker hold in flight. A store that cannot be read offers
-   * no search.
+   * while the asker has searches left today. `max_uses` is always
+   * WEB_SEARCH_MAX_USES while any search is left, so the tools array (the
+   * first part of the cached prompt prefix) stays byte-identical from call to
+   * call. `searchesInFlight` still holds only what is left, so the offer
+   * stops once concurrent calls and uncounted searches (`unrecorded`, a store
+   * failure) use the day up. A turn may therefore pass the daily cap by at
+   * most WEB_SEARCH_MAX_USES - 1 searches: the accepted price of a stable
+   * cached prefix. A store that cannot be read offers no search.
    */
   private async offeredTools(turn: Turn, unrecorded: number): Promise<{ tools: Anthropic.ToolUnion[]; held: number }> {
     if (!turn.webSearch) return { tools: turn.tools, held: 0 };
@@ -548,7 +551,7 @@ export class Assistant {
     if (left <= 0) return { tools: turn.tools, held: 0 };
     const held = Math.min(WEB_SEARCH_MAX_USES, left);
     this.searchesInFlight.set(turn.userId, (this.searchesInFlight.get(turn.userId) ?? 0) + held);
-    return { tools: [...turn.tools, { type: 'web_search_20250305', name: 'web_search', max_uses: held }], held };
+    return { tools: [...turn.tools, { type: 'web_search_20250305', name: 'web_search', max_uses: WEB_SEARCH_MAX_USES }], held };
   }
 
   /** Gives back the searches one model call held, once they are counted in the store or the call is over. */
@@ -813,8 +816,10 @@ export class Assistant {
     const includeExec = isExec && (placement === 'private' || currentChatId === askerId);
     let material: SummaryMaterial;
     try {
-      const excludeMessageId = currentChatId === target.chatId ? turn.context.turn?.messageId : undefined;
-      material = await collectSummaryMaterial(store, target, includeExec, clock(), excludeMessageId);
+      const current = turn.context.turn;
+      const excludeMessageIds =
+        currentChatId === target.chatId && current !== undefined ? [current.messageId, ...(current.siblingIds ?? [])] : [];
+      material = await collectSummaryMaterial(store, target, includeExec, clock(), excludeMessageIds);
     } catch (error) {
       logError(logger, error, 'summary_material_failed');
       return outcome(failedText, elsewhere);

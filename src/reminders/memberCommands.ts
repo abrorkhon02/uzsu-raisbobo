@@ -1,3 +1,4 @@
+import type { InlineKeyboard } from 'grammy';
 import type { BotContext } from '../bot/context';
 import type { Clock } from '../clock';
 import type { LinearClient, LinearIssue } from '../linear/types';
@@ -8,6 +9,7 @@ import * as copy from './copy';
 import { addDays, berlinDate, berlinInstant } from './dates';
 import type { DepartmentsConfig } from './departments';
 import { isOpen, listAssigned, orderTasks } from './issues';
+import { tasksKeyboard } from './keyboards';
 import { identify, type Member } from './members';
 import { mentionOf, postInTopic } from './pauses';
 
@@ -75,18 +77,23 @@ export function createMemberCommands(options: MemberCommandOptions) {
     return { answer: copy.resumeConfirmed, lineTopic };
   }
 
-  /** The member's open tasks, soonest deadline first. */
-  async function tasks(member: Member): Promise<string> {
+  /** The member's open tasks, soonest deadline first, with the URL buttons of the listed ones. */
+  async function tasks(member: Member): Promise<{ text: string; keyboard?: InlineKeyboard }> {
     let issues: LinearIssue[];
     try {
       issues = await listAssigned(linear, member.person.email);
     } catch (error) {
       logError(logger, error, 'tasks_fetch_failed');
-      return copy.tasksLinearDown;
+      return { text: copy.tasksLinearDown };
     }
     const open = orderTasks(issues.filter((issue) => isOpen(issue, doneStateName)));
-    if (open.length === 0) return copy.tasksNone;
-    return copy.tasksList(open.slice(0, copy.MAX_TASKS_LISTED), open.length, berlinDate(clock()));
+    if (open.length === 0) return { text: copy.tasksNone };
+    const listed = open.slice(0, copy.MAX_TASKS_LISTED);
+    const keyboard = tasksKeyboard(listed);
+    return {
+      text: copy.tasksList(listed, open.length, berlinDate(clock())),
+      ...(keyboard === undefined ? {} : { keyboard }),
+    };
   }
 
   return { connect, pause, resume, tasks };
