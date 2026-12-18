@@ -5,7 +5,7 @@ import type { CalendarSettings } from './config';
 import { START_PATH } from './config';
 import * as copy from './copy';
 import { decryptForUser, encryptForUser, pkceChallenge, randomSecret, sha256Hex } from './crypto';
-import { emailFromIdToken, GoogleError, missingScopes, shortScopeNames, type GoogleClient } from './google';
+import { emailFromIdToken, GoogleError, missingScopes, shortScopeNames, type GoogleClient, type RevokeOutcome } from './google';
 
 /** How long a /calendar connect link works, from the command to the callback. */
 export const LINK_TTL_MS = 15 * 60 * 1000;
@@ -143,20 +143,24 @@ export class CalendarService {
     return { kind: 'connected' };
   }
 
-  /** Revokes the account's token at Google (best effort) and deletes it. */
-  async disconnect(): Promise<'disconnected' | 'not_connected'> {
+  /**
+   * Cancels every pending sign-in link, revokes the account's token at Google and deletes it. The local token is
+   * deleted even when Google does not confirm the revocation; that case is reported as 'revoke_failed'.
+   */
+  async disconnect(): Promise<'disconnected' | 'revoke_failed' | 'not_connected'> {
     const account = await this.options.store.getCalendarAccount();
     if (account === null) return 'not_connected';
-    await this.revokeStored(account, 'disconnect');
+    await this.options.store.revokeOpenCalendarLinkRequests(this.options.clock());
+    const outcome = await this.revokeStored(account, 'disconnect');
     await this.options.store.deleteCalendarAccount();
     this.options.google.forget();
-    this.options.logger.info({ event: 'calendar_disconnected' }, 'calendar disconnected');
-    return 'disconnected';
+    this.options.logger.info({ event: 'calendar_disconnected', revoke: outcome }, 'calendar disconnected');
+    return outcome === 'failed' ? 'revoke_failed' : 'disconnected';
   }
 
   async status(): Promise<CalendarStatus> {
     const account = await this.options.store.getCalendarAccount();
-    return account === null
+    return account === null || account.googleEmail.toLowerCase() !== this.options.settings.accountEmail.toLowerCase()
       ? { connected: false }
       : { connected: true, email: account.googleEmail, scopes: shortScopeNames(account.scopes), since: berlinDateTime(account.connectedAt) };
   }
@@ -172,20 +176,22 @@ export class CalendarService {
     return result;
   }
 
-  private async revoke(token: string, reason: string): Promise<void> {
+  private async revoke(token: string, reason: string): Promise<RevokeOutcome> {
     const outcome = await this.options.google.revoke(token);
     this.options.logger.info({ event: 'calendar_token_revoked', reason, outcome }, 'calendar token revoked');
+    return outcome;
   }
 
-  private async revokeStored(account: CalendarAccount, reason: string): Promise<void> {
+  private async revokeStored(account: CalendarAccount, reason: string): Promise<RevokeOutcome> {
     let token: string;
     try {
       token = decryptForUser(this.options.settings.key, account.telegramUserId, account.refreshTokenEnc);
     } catch {
       this.options.logger.warn({ event: 'calendar_token_revoked', reason, outcome: 'unreadable' }, 'stored calendar token does not decrypt');
-      return;
+      // Google cannot be asked to revoke a token that cannot be read: not confirmed.
+      return 'failed';
     }
-    await this.revoke(token, reason);
+    return this.revoke(token, reason);
   }
 
   private async tell(telegramUserId: number, text: string): Promise<void> {

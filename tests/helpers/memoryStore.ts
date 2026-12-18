@@ -1274,6 +1274,17 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     return Promise.resolve(structuredClone(saved));
   }
 
+  revokeOpenCalendarLinkRequests(now: Date): Promise<number> {
+    let revoked = 0;
+    for (const row of this.calendarLinkRequests.values()) {
+      if (row.consumedAt === null && row.revokedAt === null) {
+        row.revokedAt = now;
+        revoked += 1;
+      }
+    }
+    return Promise.resolve(revoked);
+  }
+
   private openLinkRequest(row: CalendarLinkRequest, now: Date): boolean {
     return row.consumedAt === null && row.revokedAt === null && row.expiresAt > now;
   }

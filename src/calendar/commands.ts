@@ -42,7 +42,8 @@ async function answer(ctx: BotContext, action: string, options: CalendarCommandO
       const url = await service.createLink(message.from!.id);
       await ctx.reply(copy.connectPrompt, { reply_markup: { inline_keyboard: [[{ text: copy.connectButton, url }]] } });
     } else if (action === 'disconnect') {
-      await ctx.reply((await service.disconnect()) === 'disconnected' ? copy.disconnected : copy.notConnected);
+      const result = await service.disconnect();
+      await ctx.reply(result === 'disconnected' ? copy.disconnected : result === 'revoke_failed' ? copy.disconnectedRevokeFailed : copy.notConnected);
     } else if (action === 'status') {
       const status = await service.status();
       await ctx.reply(status.connected ? copy.statusConnected(status.email, status.scopes, status.since) : copy.notConnected);

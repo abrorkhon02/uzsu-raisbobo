@@ -20,7 +20,7 @@ async function setup() {
     connectedAt: NOW,
     updatedAt: NOW,
   });
-  const client = new GoogleClient({ client: settings.client, fetch: google.fetch, store, key: settings.key, clock: () => NOW, logger: createLogger('silent') });
+  const client = new GoogleClient({ client: settings.client, fetch: google.fetch, store, key: settings.key, accountEmail: settings.accountEmail, clock: () => NOW, logger: createLogger('silent') });
   const lines: string[] = [];
   const sleeps: number[] = [];
   const run = () =>
@@ -47,7 +47,7 @@ describe('calendar probe', () => {
   it('creates an attendee-free event, sets the call to OPEN, reads it back and deletes the event', async () => {
     const { google, lines, run } = await setup();
     const result = await run();
-    expect(result).toEqual({ open: true });
+    expect(result).toEqual({ open: true, cleaned: true });
     expect(probeExitCode(result)).toBe(0);
 
     const create = google.calls.find((call) => call.method === 'POST' && call.url.includes('/calendars/primary/events'))!;
@@ -64,6 +64,7 @@ describe('calendar probe', () => {
       'step=read_space status=200',
       'step=read_space accessType=OPEN',
       'step=delete_event status=204',
+      'step=delete_event ok',
     ]);
     expectQuiet(lines);
   });
@@ -86,23 +87,42 @@ describe('calendar probe', () => {
     const { google, lines, run } = await setup();
     google.forceAccessType = 'TRUSTED';
     const result = await run();
-    expect(result).toEqual({ open: false });
+    expect(result).toEqual({ open: false, cleaned: true });
     expect(probeExitCode(result)).toBe(1);
     expect(lines).toContain('step=read_space accessType=TRUSTED');
     expect(google.deletedEvents).toEqual(['event1']);
     expectQuiet(lines);
   });
 
-  it('deletes the event when a step fails and prints only Google status and message', async () => {
+  it('deletes the event when a step fails and prints only Google status and error status', async () => {
     const { google, lines, run } = await setup();
     google.failMeetPatchWith = 403;
     const result = await run();
     expect(probeExitCode(result)).toBe(1);
-    expect(lines).toContain('step=set_open status=403 google_status=PERMISSION_DENIED message="The caller does not have permission"');
+    expect(lines).toContain('step=set_open status=403 google_status=PERMISSION_DENIED');
     expect(lines).not.toContain('step=read_space accessType=OPEN');
     expect(google.deletedEvents).toEqual(['event1']);
-    expect(lines.at(-1)).toBe('step=delete_event status=204');
+    expect(lines.at(-1)).toBe('step=delete_event ok');
     expectQuiet(lines);
+  });
+
+  it('prints no Google error text, not even a meeting code inside it', async () => {
+    const { google, lines, run } = await setup();
+    google.failMeetPatchWith = 403;
+    google.meetErrorMessage = 'No access to meeting abc-defg-hij for someone@example.org';
+    await run();
+    expect(lines.join('\n')).not.toMatch(/abc-defg-hij|someone|message=/);
+    expect(lines).toContain('step=set_open status=403 google_status=PERMISSION_DENIED');
+  });
+
+  it('exits 1 when the call is OPEN but the throwaway event could not be deleted', async () => {
+    const { google, lines, run } = await setup();
+    google.failDeleteWith = 500;
+    const result = await run();
+    expect(result).toEqual({ open: true, cleaned: false });
+    expect(probeExitCode(result)).toBe(1);
+    expect(lines).toContain('step=delete_event status=500 google_status=INTERNAL');
+    expect(lines).not.toContain('step=delete_event ok');
   });
 
   it('waits one second between reads while the conference is pending', async () => {

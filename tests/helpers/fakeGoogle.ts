@@ -83,6 +83,12 @@ export class FakeGoogle {
   forceAccessType: string | null = null;
   /** Makes the next Meet PATCH fail with this HTTP status. */
   failMeetPatchWith: number | null = null;
+  /** Makes the next event DELETE fail with this HTTP status. */
+  failDeleteWith: number | null = null;
+  /** The message of every Meet error body. */
+  meetErrorMessage = 'The caller does not have permission';
+  /** Makes the revoke endpoint answer this HTTP status, or throw for 'throw'. */
+  revokeAnswer: number | 'throw' | null = null;
   private eventCount = 0;
   private pendingLeft = 0;
   private accessCount = 0;
@@ -130,6 +136,8 @@ export class FakeGoogle {
     }
     if (input === REVOKE_URL && method === 'POST' && body !== null) {
       this.revoked.push(body.get('token') ?? '');
+      if (this.revokeAnswer === 'throw') return Promise.reject(new Error('network down'));
+      if (this.revokeAnswer !== null) return Promise.resolve(new Response('', { status: this.revokeAnswer }));
       return Promise.resolve(new Response('', { status: 200 }));
     }
     if (input.startsWith(`${CALENDAR_API_BASE}/`)) {
@@ -159,6 +167,7 @@ export class FakeGoogle {
     const event = id === undefined ? undefined : this.events.get(id);
     if (id === undefined || event === undefined) return json(404, { error: { code: 404, status: 'NOT_FOUND', message: 'Not Found' } });
     if (method === 'DELETE') {
+      if (this.failDeleteWith !== null) return json(this.failDeleteWith, { error: { code: this.failDeleteWith, status: 'INTERNAL', message: 'delete failed' } });
       this.events.delete(id);
       this.deletedEvents.push(id);
       return Promise.resolve(new Response(null, { status: 204 }));
@@ -187,7 +196,7 @@ export class FakeGoogle {
     if (method === 'GET') return json(200, { name: 'spaces/abc123', config: { accessType: access } });
     if (method === 'PATCH' && code === name && query === 'updateMask=config.accessType') {
       if (this.failMeetPatchWith !== null) {
-        return json(this.failMeetPatchWith, { error: { code: this.failMeetPatchWith, status: 'PERMISSION_DENIED', message: 'The caller does not have permission' } });
+        return json(this.failMeetPatchWith, { error: { code: this.failMeetPatchWith, status: 'PERMISSION_DENIED', message: this.meetErrorMessage } });
       }
       const sent = JSON.parse(typeof init?.body === 'string' ? init.body : '{}') as { config?: { accessType?: string } };
       this.spaces.set(code, this.forceAccessType ?? sent.config?.accessType ?? access);

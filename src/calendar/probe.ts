@@ -5,7 +5,7 @@ import type { GoogleApi, GoogleClient } from './google';
 // as the connected account, can open the Meet call of an event it created.
 // It creates a throwaway event, switches the call to OPEN access and deletes
 // the event again. It prints the step, the HTTP status, the access type and
-// Google's error status or message, never a token, a meeting link, a code or
+// Google's error status, never a token, a meeting link, a code or
 // an email.
 
 export const PROBE_TITLE = 'Rais open access probe';
@@ -24,14 +24,16 @@ export interface ProbeOptions {
   requestId?: () => string;
 }
 
-/** The process exit code of a probe: 0 only when the call is OPEN. */
+/** The process exit code of a probe: 0 only when the call is OPEN and the throwaway event is deleted. */
 export function probeExitCode(result: ProbeResult): 0 | 1 {
-  return result.open ? 0 : 1;
+  return result.open && result.cleaned ? 0 : 1;
 }
 
 export interface ProbeResult {
   /** True only when Google reports the call as OPEN after the change. */
   open: boolean;
+  /** True when the throwaway event is deleted (or none was created). */
+  cleaned: boolean;
 }
 
 /** A step that ended the probe; it was already printed. */
@@ -47,7 +49,7 @@ export async function runProbe(options: ProbeOptions): Promise<ProbeResult> {
   const sleep = options.sleep ?? ((ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms)));
   const requestId = options.requestId ?? randomUUID;
 
-  /** One Google call: prints the step and status, and the error status or message when Google refused. */
+  /** One Google call: prints the step and status, and the error status when Google refused. */
   const call = async (step: string, api: GoogleApi, path: string, init: RequestInit = {}): Promise<{ status: number; body: Record<string, unknown> | null }> => {
     const result = await google.accountFetch(api, path, init);
     if (result.kind === 'not_connected') {
@@ -69,6 +71,7 @@ export async function runProbe(options: ProbeOptions): Promise<ProbeResult> {
 
   let eventId: string | null = null;
   let open = false;
+  let cleaned = true;
   try {
     const start = new Date(now().getTime() + START_OFFSET_MS);
     const created = await call('create_event', 'calendar', '/calendars/primary/events?conferenceDataVersion=1', {
@@ -120,14 +123,17 @@ export async function runProbe(options: ProbeOptions): Promise<ProbeResult> {
     }
   } finally {
     if (eventId !== null) {
+      cleaned = false;
       try {
         await call('delete_event', 'calendar', `/calendars/primary/events/${encodeURIComponent(eventId)}`, { method: 'DELETE' });
+        cleaned = true;
+        out('step=delete_event ok');
       } catch {
-        // The failure was printed by the step; the probe result is unchanged.
+        // The failure was printed by the step; the probe then exits 1.
       }
     }
   }
-  return { open };
+  return { open, cleaned };
 }
 
 function conferenceStatus(event: Record<string, unknown> | null): string | null {
@@ -135,10 +141,9 @@ function conferenceStatus(event: Record<string, unknown> | null): string | null 
   return typeof status === 'string' ? status : null;
 }
 
-/** Google's error status and message, as ` google_status=X message="Y"`; empty when the body has neither. */
+/** Google's error status as ` google_status=X`; empty when the body has none. Never the message: it may carry a meeting code. */
 function errorDetail(body: Record<string, unknown> | null): string {
   const error = record(body?.error);
-  const status = typeof error?.status === 'string' ? ` google_status=${error.status}` : '';
-  const message = typeof error?.message === 'string' ? ` message=${JSON.stringify(error.message.slice(0, 200))}` : '';
-  return `${status}${message}`;
+  const status = typeof error?.status === 'string' && /^[A-Z_]{1,64}$/.test(error.status) ? ` google_status=${error.status}` : '';
+  return status;
 }

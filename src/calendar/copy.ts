@@ -5,6 +5,8 @@ export const connectPrompt = 'Open the link to connect the Rais Google account. 
 export const connectButton = 'Connect Google account';
 export const notConnected = 'Google Calendar is not connected.';
 export const disconnected = 'Google Calendar disconnected.';
+export const disconnectedRevokeFailed =
+  'Google Calendar disconnected here, but Google did not confirm the access was removed. Remove Rais at myaccount.google.com/permissions.';
 export const failed = 'Something went wrong. Try again in a minute.';
 export const declined = 'Google Calendar was not connected.';
 

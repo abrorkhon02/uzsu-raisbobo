@@ -1158,6 +1158,12 @@ export class PrismaStore extends PrismaReminderStore implements Store {
     return toLinkRequest(rows[0]!);
   }
 
+  revokeOpenCalendarLinkRequests(now: Date): Promise<number> {
+    return this.prisma.$executeRaw`
+      UPDATE "calendar_link_requests" SET "revoked_at" = ${now}
+      WHERE "consumed_at" IS NULL AND "revoked_at" IS NULL`;
+  }
+
   async findOpenCalendarLinkRequest(secretHash: string, now: Date): Promise<CalendarLinkRequest | null> {
     const rows = await this.prisma.$queryRaw<LinkRequestRow[]>`
       SELECT ${LINK_REQUEST_COLUMNS} FROM "calendar_link_requests"

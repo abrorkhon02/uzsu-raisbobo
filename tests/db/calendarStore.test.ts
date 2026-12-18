@@ -61,6 +61,19 @@ describe('calendar link requests', () => {
     expect(await store.findOpenCalendarLinkRequest(hash('o'), at(1))).not.toBeNull();
   });
 
+  it('revokes every open request of every user, opened or not, and leaves consumed ones alone', async () => {
+    const mine = await store.createCalendarLinkRequest(request('a'));
+    await store.createCalendarLinkRequest(request('o', USER + 1));
+    const done = await store.createCalendarLinkRequest(request('d', USER + 2));
+    await store.openCalendarLinkRequest(mine.id, hash('s'), 'v1:verifier', at(1));
+    await store.openCalendarLinkRequest(done.id, hash('t'), 'v1:verifier', at(1));
+    await store.consumeCalendarLinkRequest(hash('t'), at(2));
+    expect(await store.revokeOpenCalendarLinkRequests(at(3))).toBe(2);
+    expect(await store.findOpenCalendarLinkRequest(hash('o'), at(4))).toBeNull();
+    expect(await store.consumeCalendarLinkRequest(hash('s'), at(4))).toBeNull();
+    expect(await store.revokeOpenCalendarLinkRequests(at(5))).toBe(0);
+  });
+
   it('runs concurrent consumes of one state to exactly one winner', async () => {
     const created = await store.createCalendarLinkRequest(request('a'));
     await store.openCalendarLinkRequest(created.id, hash('s'), 'v1:verifier', at(1));

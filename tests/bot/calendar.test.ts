@@ -309,6 +309,47 @@ describe('calendar commands', () => {
     expect(r.h.model.requests).toHaveLength(0);
   });
 
+  it('cancels pending sign-in links on disconnect, so an issued link cannot connect afterwards', async () => {
+    const r = await rig();
+    r.google.grant('code-1');
+    r.google.grant('code-2');
+    await connect(r, 'code-1');
+    const unopened = await connectLink(r);
+    const { state } = await opened(r, await connectLink(r));
+    await r.h.send(privateText(TG.amina, '/calendar disconnect'));
+    expect(lastIn(r.h, TG.amina.id)!.text).toBe('Google Calendar disconnected.');
+    expect((await start(r, unopened)).status).toBe(400);
+    const late = await callback(r, `state=${state}&code=code-2`, state);
+    expect(late.status).toBe(400);
+    expect(late.body).toContain('This link has expired or was already used.');
+    expect(await r.h.store.getCalendarAccount()).toBeNull();
+    expect(r.google.codes.has('code-2')).toBe(true);
+  });
+
+  it('reports a failed revocation: the local token is deleted, the reply says Google did not confirm', async () => {
+    const message =
+      'Google Calendar disconnected here, but Google did not confirm the access was removed. Remove Rais at myaccount.google.com/permissions.';
+    for (const answer of [500, 'throw'] as const) {
+      const r = await rig();
+      r.google.grant('code-1');
+      await connect(r, 'code-1');
+      r.google.revokeAnswer = answer;
+      await r.h.send(privateText(TG.amina, '/calendar disconnect'));
+      expect(lastIn(r.h, TG.amina.id)!.text).toBe(message);
+      expect(await r.h.store.getCalendarAccount()).toBeNull();
+    }
+  });
+
+  it('treats a stored grant of another account as not connected', async () => {
+    const r = await rig();
+    r.google.grant('code-1');
+    await connect(r, 'code-1');
+    const account = (await r.h.store.getCalendarAccount())!;
+    await r.h.store.saveCalendarAccount({ ...account, googleEmail: 'someone.else@example.org' });
+    await r.h.send(privateText(TG.amina, '/calendar status'));
+    expect(lastIn(r.h, TG.amina.id)!.text).toBe('Google Calendar is not connected.');
+  });
+
   it('answers the bare command with the help line', async () => {
     const r = await rig();
     await r.h.send(privateText(TG.amina, '/calendar'));

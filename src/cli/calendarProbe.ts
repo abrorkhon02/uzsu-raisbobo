@@ -12,8 +12,8 @@ import { PrismaStore } from '../store/prismaStore';
 //   npm run calendar:probe
 //
 // Creates a throwaway event on the primary calendar, sets its Meet call to
-// OPEN access and deletes the event. Exits 0 only when Google reports OPEN.
-// Prints steps, statuses and Google's error text; never a token, link, code or email.
+// OPEN access and deletes the event. Exits 0 only when Google reports OPEN and the event is deleted.
+// Prints steps, statuses and Google's error status; never a token, link, code or email.
 
 async function main(): Promise<number> {
   const env = parseEnv(process.env);
@@ -32,6 +32,7 @@ async function main(): Promise<number> {
       fetch: (input, init) => fetch(input, init),
       store: new PrismaStore(prisma),
       key: config.settings.key,
+      accountEmail: config.settings.accountEmail,
       clock: systemClock,
       logger: createLogger('silent'),
     });

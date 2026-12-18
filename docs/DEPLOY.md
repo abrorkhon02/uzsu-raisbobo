@@ -305,13 +305,22 @@ server {
         proxy_set_header Host $host;
         proxy_read_timeout 20s;
     }
+    location /oauth/ {
+        access_log off;
+        limit_except GET { deny all; }
+        proxy_pass http://127.0.0.1:3390;
+        proxy_set_header Host $host;
+        proxy_read_timeout 20s;
+    }
 }
 server {
     listen 80;
     server_name rais.studentsunion.uz;
-    return 301 https://$host$request_uri;
+    return 301 https://rais.studentsunion.uz$request_uri;
 }
 ```
+
+Access logging is off for `/oauth/` because its query strings carry the one-time start secret, the authorization code and the state.
 
 Restart the bot (`pm2 restart uzsu-raisbobo`) and check `https://rais.studentsunion.uz/privacy` in a browser. The admin then sends `/calendar connect` and signs in with the Rais account; `/calendar status` shows the account, the granted access and the connection time, and `/calendar disconnect` revokes the token.
 

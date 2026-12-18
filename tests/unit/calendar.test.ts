@@ -201,7 +201,7 @@ describe('Google client', () => {
     const now = { value: NOW };
     const logs: string[] = [];
     const logger = createLogger('info', { write: (line: string) => logs.push(line) });
-    const client = new GoogleClient({ client: settings.client, fetch: google.fetch, store, key: settings.key, clock: () => now.value, logger });
+    const client = new GoogleClient({ client: settings.client, fetch: google.fetch, store, key: settings.key, accountEmail: settings.accountEmail, clock: () => now.value, logger });
     const link = async (refreshToken: string): Promise<void> =>
       store.saveCalendarAccount({
         telegramUserId: USER,
@@ -240,6 +240,27 @@ describe('Google client', () => {
     expect(await store.getCalendarAccount()).toBeNull();
     expect(await client.accountFetch('calendar', '/users/me/calendarList')).toEqual({ kind: 'not_connected' });
     expect(logs.join('')).not.toContain('refresh-dead');
+  });
+
+  it('answers not connected, without calling Google, when the stored account is not the configured one', async () => {
+    const { store, google, client } = setup();
+    await store.saveCalendarAccount({
+      telegramUserId: USER,
+      googleEmail: 'someone.else@example.org',
+      refreshTokenEnc: encryptForUser(testSettings().key, USER, 'refresh-other'),
+      scopes: 'x',
+      connectedAt: NOW,
+      updatedAt: NOW,
+    });
+    expect(await client.accountFetch('calendar', '/users/me/calendarList')).toEqual({ kind: 'not_connected' });
+    expect(google.calls).toHaveLength(0);
+  });
+
+  it('matches the configured account case-insensitively', async () => {
+    const { google, client, link } = setup();
+    await link('refresh-live');
+    expect((await client.accountFetch('calendar', '/users/me/calendarList')).kind).toBe('response');
+    expect(google.calls.length).toBeGreaterThan(0);
   });
 
   it('calls the Meet API under its own base', async () => {

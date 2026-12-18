@@ -92,6 +92,30 @@ describe('web server', () => {
     expect(page.body).not.toContain('@');
   });
 
+  it('answers a stray callback 400 without clearing the state cookie, and never reaches the service', async () => {
+    let reached = false;
+    const calendar = {
+      callback: () => {
+        reached = true;
+        return Promise.resolve({ kind: 'link_invalid' });
+      },
+    } as unknown as CalendarService;
+    server = await startWebServer({ port: 0, logger, calendar });
+    for (const [query, headers] of [
+      ['code=c1', {}],
+      ['state=s1&code=c1', {}],
+      ['state=s1&code=c1', { cookie: `${STATE_COOKIE}=other` }],
+    ] as const) {
+      const page = await rawRequest(server.port, 'GET', `/oauth/google/callback?${query}`, { ...headers });
+      expect(page.status).toBe(400);
+      expect(page.headers['set-cookie']).toBeUndefined();
+    }
+    expect(reached).toBe(false);
+    const reachedService = await rawRequest(server.port, 'GET', '/oauth/google/callback?state=s1&code=c1', { cookie: `${STATE_COOKIE}=s1` });
+    expect(reachedService.headers['set-cookie']).toContain(`${STATE_COOKIE}=; Path=/; Max-Age=0`);
+    expect(reached).toBe(true);
+  });
+
   it('turns the OAuth routes away while the calendar is off', async () => {
     server = await startWebServer({ port: 0, logger, calendar: null });
     expect((await rawRequest(server.port, 'GET', '/oauth/google/start?t=x')).status).toBe(404);

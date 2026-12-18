@@ -63,6 +63,8 @@ export interface GoogleClientOptions {
   client: GoogleOAuthClient;
   fetch: FetchLike;
   store: Pick<Store, 'getCalendarAccount' | 'deleteCalendarAccount'>;
+  /** CALENDAR_ACCOUNT_EMAIL: a stored grant of any other account is treated as not connected. */
+  accountEmail: string;
   /** The token key; decrypts the stored refresh tokens. */
   key: Buffer;
   clock: Clock;
@@ -221,7 +223,7 @@ export class GoogleClient {
   async accountFetch(api: GoogleApi, path: string, init: RequestInit = {}): Promise<AccountFetchResult> {
     if (!safeApiPath(path)) throw new TypeError('api path must be an absolute path under the API base');
     const account = await this.options.store.getCalendarAccount();
-    if (account === null) return { kind: 'not_connected' };
+    if (account === null || account.googleEmail.toLowerCase() !== this.options.accountEmail.toLowerCase()) return { kind: 'not_connected' };
     const call = (accessToken: string): Promise<Response> => {
       const headers = new Headers(init.headers);
       headers.set('authorization', `Bearer ${accessToken}`);

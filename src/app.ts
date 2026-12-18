@@ -380,6 +380,7 @@ export function createApp(options: AppOptions): App {
         fetch: calendarOptions.fetch ?? ((input, init) => fetch(input, init)),
         store: options.store,
         key: calendarOptions.settings.key,
+        accountEmail: calendarOptions.settings.accountEmail,
         clock,
         logger,
       })

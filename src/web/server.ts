@@ -93,7 +93,8 @@ async function routeReply(route: Route, url: URL, request: IncomingMessage, cale
   const state = url.searchParams.get('state');
   const clear = { 'set-cookie': stateCookie('', 0) };
   // A state this browser did not start is refused before the link is touched.
-  if (state === null || cookieValue(request, STATE_COOKIE) !== state) return { status: 400, body: PAGES.linkInvalid(), headers: clear };
+  // It does not clear the cookie: a stray request must not wipe the state of a sign-in in progress.
+  if (state === null || cookieValue(request, STATE_COOKIE) !== state) return { status: 400, body: PAGES.linkInvalid() };
   const outcome = await calendar.callback({ state, code: url.searchParams.get('code'), error: url.searchParams.get('error') });
   return { ...callbackReply(outcome), headers: clear };
 }

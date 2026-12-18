@@ -891,6 +891,8 @@ export interface Store extends ReminderStore {
    * Returns the stored row.
    */
   createCalendarLinkRequest(request: NewCalendarLinkRequest): Promise<CalendarLinkRequest>;
+  /** Revokes every unconsumed, unrevoked link request of every user, as of `now`; returns the count. */
+  revokeOpenCalendarLinkRequests(now: Date): Promise<number>;
   /** The request with this secret hash while it is open: not opened, consumed or revoked, and not expired at `now`. */
   findOpenCalendarLinkRequest(secretHash: string, now: Date): Promise<CalendarLinkRequest | null>;
   /**
