@@ -141,6 +141,7 @@ describe('update_person card', () => {
     expect(JSON.parse(result.content as string)).toEqual({ status: 'awaiting_confirmation' });
     const card = h.tg.cardsIn(TG.amina.id).at(-1)!;
     expect(card.text).toBe('Add to the people register\n\nMalika Yusupova\nName: Malika Yusupova\nEmail: malika@example.com\nTeam: InfoCom\nRole: Head of InfoCom');
+    expect(card.html).toContain('Email: <code>malika@example.com</code>\n');
     expect(await register_(h)).toEqual([]);
 
     await h.press(TG.amina, card, '✅ Do it');

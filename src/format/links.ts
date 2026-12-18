@@ -14,8 +14,7 @@ import { escapeText } from './html';
  * web links this rule keeps.
  *
  * A plain email address that Telegram's own detector reads as an email and as
- * nothing wider stays as written, since Telegram makes it a mailto link, not a
- * web link.
+ * nothing wider is shown in a code span, where Telegram makes no link.
  *
  * The rule works on the visible text, as Telegram reads it: entities decoded,
  * formatting tags ignored, and the invisible characters Telegram drops before
@@ -281,19 +280,31 @@ const EMAIL = /^(?:[a-z0-9_-]{0,26}[.+]){0,10}[a-z0-9_-]{0,34}[a-z0-9_]@(?:(?:[a
 const EMAIL_BEFORE = /^[ \n()[\]{}<>"'`«»]$/;
 
 /**
- * Whether a piece is one plain email address, optionally followed by a
- * sentence's closing dots, that Telegram reads as that address and nothing
- * wider. The piece ends at a delimiter, none of which Telegram reads as part of
- * a host, port or path, so a `:`, `/`, `?`, `#` or any other character after the
- * address keeps the piece out.
+ * The end of the address when a piece is one plain email address, optionally
+ * followed by a sentence's closing dots, that Telegram reads as that address
+ * and nothing wider; null otherwise. The piece ends at a delimiter, none of
+ * which Telegram reads as part of a host, port or path, so a `:`, `/`, `?`, `#`
+ * or any other character after the address keeps the piece out.
  */
-function plainEmail(text: string, piece: { at: number; text: string }): boolean {
-  if (piece.at > 0 && !EMAIL_BEFORE.test(text[piece.at - 1]!)) return false;
-  return EMAIL.test(piece.text.replace(/\.+$/, ''));
+function plainEmail(text: string, piece: { at: number; text: string }): number | null {
+  if (piece.at > 0 && !EMAIL_BEFORE.test(text[piece.at - 1]!)) return null;
+  const address = piece.text.replace(/\.+$/, '');
+  return EMAIL.test(address) ? piece.at + address.length : null;
 }
 
-/** The visible text with every link and @handle the rule refuses made inert. */
-function defangVisible(text: string, policy: LinkPolicy, handles: Set<string>): string[] {
+/** A character of a refused link as shown: dots and colons inert inside the address, every @ inert. */
+function inertChar(char: string, inside: boolean): string {
+  if (inside && DOT.test(char)) return '[.]';
+  if (inside && char === ':') return '[:]';
+  return char === '@' ? '[@]' : char;
+}
+
+/**
+ * The visible text with every link and @handle the rule refuses made inert.
+ * `keepAddress` is asked about each plain email address by its range; an
+ * address it keeps stays as written, any other is made inert like a link.
+ */
+function defangVisible(text: string, policy: LinkPolicy, handles: Set<string>, keepAddress?: (from: number, to: number) => boolean): string[] {
   // Indexed by UTF-16 unit, like `text`; a replaced unit holds its new text.
   const chars = text.split('');
   const result = chars.slice();
@@ -312,7 +323,8 @@ function defangVisible(text: string, policy: LinkPolicy, handles: Set<string>): 
       defangMentions(piece.at, end);
       continue;
     }
-    if (plainEmail(text, piece)) continue;
+    const address = keepAddress === undefined ? null : plainEmail(text, piece);
+    if (address !== null && keepAddress!(piece.at, address)) continue;
     const [start, stop] = candidateRange(piece.text);
     const candidate = text.slice(piece.at + start, urlEnd(text, piece.at + start, piece.at + stop));
     // Telegram reads an @ right before a host as a mention, so the rest is plain text, not one trusted link.
@@ -322,13 +334,7 @@ function defangVisible(text: string, policy: LinkPolicy, handles: Set<string>): 
       continue;
     }
     // Dots and colons are made inert only inside the address, so a sentence's closing dot stays as written.
-    for (let i = piece.at; i < end; i += 1) {
-      const char = chars[i]!;
-      const inside = i >= piece.at + start && i < piece.at + stop;
-      if (inside && DOT.test(char)) result[i] = '[.]';
-      else if (inside && char === ':') result[i] = '[:]';
-      else if (char === '@') result[i] = '[@]';
-    }
+    for (let i = piece.at; i < end; i += 1) result[i] = inertChar(chars[i]!, i >= piece.at + start && i < piece.at + stop);
   }
   return result;
 }
@@ -343,17 +349,78 @@ function decodeEntities(text: string): string {
 }
 
 const TAG = /<[^>]*>/g;
+const TAG_NAME = /^<(\/?)([a-z][a-z0-9-]*)/i;
 const ANCHOR_OPEN = /^<a\s[^>]*?href\s*=\s*"([^"]*)"[^>]*>$/i;
 
-type Token = { kind: 'tag'; html: string } | { kind: 'text'; text: string };
+/** A generated tag is one the code span of an address added: an empty pair it leaves is dropped. */
+type Token = { kind: 'tag'; html: string; generated?: boolean } | { kind: 'text'; text: string };
+interface OpenTag {
+  name: string;
+  html: string;
+}
+
+// Formatting Telegram does not hold code in: closed before an address's code
+// span and reopened after it. A blockquote may hold code and stays open.
+const AROUND_CODE = new Set(['b', 'i', 'u', 's', 'tg-spoiler']);
+const CODE = new Set(['code', 'pre']);
+
+function tagName(html: string): { name: string; closing: boolean } | null {
+  const match = TAG_NAME.exec(html);
+  return match === null ? null : { name: match[2]!.toLowerCase(), closing: match[1] === '/' };
+}
+
+/**
+ * How a plain email address in text under these open tags is shown: `code`
+ * when it already sits in a code span, `wrap` when only formatting is open and
+ * a code span can be put around it, null when neither (a kept link, a tag
+ * outside the set, or formatting outside a blockquote), so it is made inert.
+ */
+function addressContext(open: readonly OpenTag[]): 'code' | 'wrap' | null {
+  if (open.some((tag) => tag.name === 'a')) return null;
+  if (open.some((tag) => CODE.has(tag.name))) return 'code';
+  let formatting = false;
+  for (const tag of open) {
+    if (AROUND_CODE.has(tag.name)) formatting = true;
+    else if (tag.name !== 'blockquote' || formatting) return null;
+  }
+  return 'wrap';
+}
+
+/**
+ * The tokens with every adjacent opening and closing tag of the same name
+ * dropped when either was generated, and empty text dropped, so a code span
+ * leaves no empty formatting behind.
+ */
+function withoutEmptyPairs(tokens: readonly Token[]): Token[] {
+  const out: Token[] = [];
+  for (const token of tokens) {
+    if (token.kind === 'text') {
+      if (token.text.length > 0) out.push(token);
+      continue;
+    }
+    const previous = out.at(-1);
+    if (previous?.kind === 'tag' && (token.generated === true || previous.generated === true)) {
+      const opening = tagName(previous.html);
+      const closing = tagName(token.html);
+      if (opening?.closing === false && closing?.closing === true && opening.name === closing.name) {
+        out.pop();
+        continue;
+      }
+    }
+    out.push(token);
+  }
+  return out;
+}
 
 /**
  * Applies the link rule to Telegram HTML. An `<a>` to a link the rule refuses
  * loses its tags and keeps its text, followed by the address made inert when it
  * was a web link; bare links and @handles in the text are made inert in place.
- * Everything else, tags and text, is kept.
+ * With `codeSpans`, a plain email address is shown in a code span (kept in one
+ * it already sits in), else it is made inert too. Everything else, tags and
+ * text, is kept.
  */
-export function filterLinks(html: string, policy: LinkPolicy): string {
+function applyLinkRule(html: string, policy: LinkPolicy, codeSpans: boolean): string {
   const handles = askerHandles(policy.asker);
   for (const handle of policy.register?.handles ?? []) handles.add(handle);
   const tokens: Token[] = [];
@@ -388,21 +455,83 @@ export function filterLinks(html: string, policy: LinkPolicy): string {
     kept.push(token);
   }
 
+  // Each text token with the tags open around it, as the kept tags nest.
+  const stack: OpenTag[] = [];
+  const opened = new Map<number, OpenTag[]>();
+  for (const [index, token] of kept.entries()) {
+    if (token.kind === 'text') {
+      opened.set(index, [...stack]);
+      continue;
+    }
+    const tag = tagName(token.html);
+    if (tag === null) continue;
+    if (!tag.closing) stack.push({ name: tag.name, html: token.html });
+    else {
+      const at = stack.map((entry) => entry.name).lastIndexOf(tag.name);
+      if (at >= 0) stack.length = at;
+    }
+  }
+
   // The visible text is judged whole, across formatting tags, as Telegram reads it.
   const indexes = kept.flatMap((token, index) => (token.kind === 'text' ? [index] : []));
-  const texts = normalized(indexes.map((index) => (kept[index] as { text: string }).text)).map((text, at) => ({ index: indexes[at]!, text }));
+  let start = 0;
+  const texts = normalized(indexes.map((index) => (kept[index] as { text: string }).text)).map((text, at) => {
+    const entry = { index: indexes[at]!, text, start, end: start + text.length, wraps: [] as [number, number][] };
+    start = entry.end;
+    return entry;
+  });
   const visible = texts.map((entry) => entry.text).join('');
-  const shown = defangVisible(visible, policy, handles);
-  let offset = 0;
+  // An address is kept only whole inside one text token: one split by a tag is made inert.
+  const keepAddress = (from: number, to: number): boolean => {
+    const entry = texts.find((candidate) => candidate.start <= from && to <= candidate.end);
+    const context = entry === undefined ? null : addressContext(opened.get(entry.index)!);
+    if (context === 'wrap') entry!.wraps.push([from, to]);
+    return context !== null;
+  };
+  const shown = defangVisible(visible, policy, handles, codeSpans ? keepAddress : undefined);
+  const rebuilt = new Map<number, Token[]>();
   for (const entry of texts) {
-    const replaced = shown.slice(offset, offset + entry.text.length).join('');
-    offset += entry.text.length;
-    kept[entry.index] = { kind: 'text', text: replaced };
+    const around = opened.get(entry.index)!.filter((tag) => AROUND_CODE.has(tag.name));
+    const parts: Token[] = [];
+    let at = entry.start;
+    for (const [from, to] of entry.wraps) {
+      parts.push({ kind: 'text', text: shown.slice(at, from).join('') });
+      for (const tag of [...around].reverse()) parts.push({ kind: 'tag', html: `</${tag.name}>`, generated: true });
+      parts.push({ kind: 'tag', html: '<code>', generated: true }, { kind: 'text', text: shown.slice(from, to).join('') }, { kind: 'tag', html: '</code>', generated: true });
+      for (const tag of around) parts.push({ kind: 'tag', html: tag.html, generated: true });
+      at = to;
+    }
+    parts.push({ kind: 'text', text: shown.slice(at, entry.end).join('') });
+    rebuilt.set(entry.index, parts);
   }
-  return kept.map((token) => (token.kind === 'tag' ? token.html : escapeText(token.text))).join('');
+  const out = withoutEmptyPairs(kept.flatMap((token, index) => rebuilt.get(index) ?? [token]));
+  return out.map((token) => (token.kind === 'tag' ? token.html : escapeText(token.text))).join('');
 }
 
-/** The link rule for plain text, as sent when Telegram refuses the HTML. */
+/** Applies the link rule to Telegram HTML; see `applyLinkRule`. */
+export function filterLinks(html: string, policy: LinkPolicy): string {
+  return applyLinkRule(html, policy, true);
+}
+
+/** The link rule for plain text, as sent when Telegram refuses the HTML: an email address is made inert too. */
 export function filterPlainLinks(text: string, policy: LinkPolicy): string {
-  return decodeEntities(filterLinks(escapeText(text), policy));
+  return decodeEntities(applyLinkRule(escapeText(text), policy, false));
+}
+
+/**
+ * Plain text made from HTML the link rule already filtered, with every email
+ * address made inert as the plain rule makes it, whatever the policy: the HTML
+ * keeps an address only in a code span, which plain text loses. Everything
+ * else the rule already judged and is left as it is.
+ */
+export function inertAddresses(text: string): string {
+  let out = '';
+  let last = 0;
+  for (const piece of pieces(text)) {
+    if (!EMAIL.test(piece.text.replace(/\.+$/, ''))) continue;
+    const [start, stop] = candidateRange(piece.text);
+    out += text.slice(last, piece.at) + [...piece.text.split('').entries()].map(([i, char]) => inertChar(char, i >= start && i < stop)).join('');
+    last = piece.at + piece.text.length;
+  }
+  return out + text.slice(last);
 }

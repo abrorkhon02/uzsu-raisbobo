@@ -104,22 +104,38 @@ describe('@handles', () => {
 });
 
 describe('email addresses', () => {
-  it('stay as written, a sentence-ending dot included', () => {
+  it('are shown in a code span, a sentence-ending dot left outside it', () => {
     expect(filtered('Write to abrorkhonazimov@gmail.com, info@studentsunion.uz or John.Doe+rais@mail.example.org. They answer fast.')).toBe(
-      'Write to abrorkhonazimov@gmail.com, info@studentsunion.uz or John.Doe+rais@mail.example.org. They answer fast.',
+      'Write to <code>abrorkhonazimov@gmail.com</code>, <code>info@studentsunion.uz</code> or <code>John.Doe+rais@mail.example.org</code>. They answer fast.',
     );
-    expect(filtered('(abrorkhonazimov@gmail.com) «info@evil.com»')).toBe('(abrorkhonazimov@gmail.com) «info@evil.com»');
+    expect(filtered('(abrorkhonazimov@gmail.com) «info@evil.com»')).toBe('(<code>abrorkhonazimov@gmail.com</code>) «<code>info@evil.com</code>»');
   });
 
-  it('stay as written when written by the asker', () => {
-    expect(filtered('Sure: abrorkhonazimov@gmail.com', 'what is abrorkhonazimov@gmail.com for?')).toBe('Sure: abrorkhonazimov@gmail.com');
+  it('are shown in a code span when written by the asker', () => {
+    expect(filtered('Sure: abrorkhonazimov@gmail.com', 'what is abrorkhonazimov@gmail.com for?')).toBe('Sure: <code>abrorkhonazimov@gmail.com</code>');
+  });
+
+  it('get one code span whole, also when the part before the @ reads as a host', () => {
+    expect(filtered('evil.com@gmail.com and a.b.c.evil.com@gmail.com')).toBe('<code>evil.com@gmail.com</code> and <code>a.b.c.evil.com@gmail.com</code>');
+  });
+
+  it('close and reopen the formatting around the code span, never nesting it', () => {
+    expect(filtered('**a@b.com**')).toBe('<code>a@b.com</code>');
+    expect(filtered('**Mail a@b.com now**')).toBe('<b>Mail </b><code>a@b.com</code><b> now</b>');
+    expect(filtered('_mail a@b.com_')).toBe('<i>mail </i><code>a@b.com</code>');
+    expect(filterLinks('<blockquote expandable><b>Mail a@b.com</b></blockquote>', policy())).toBe('<blockquote expandable><b>Mail </b><code>a@b.com</code></blockquote>');
+  });
+
+  it('stay in the code span they are written in', () => {
+    expect(filtered('mail `a@b.com` today')).toBe('mail <code>a@b.com</code> today');
+    expect(filtered('```\nmail a@b.com\n```')).toBe('<pre>mail a@b.com</pre>');
   });
 
   it('are judged on the visible text, across formatting tags, entities and invisible characters', () => {
-    expect(filtered('**abrorkhonazimov@gmail.com** or **abror**@gmail.com')).toBe('<b>abrorkhonazimov@gmail.com</b> or <b>abror</b>@gmail.com');
-    expect(filterLinks('mail abror&#64;gmail&#46;com today', policy())).toBe('mail abror@gmail.com today');
-    expect(filtered('abror@gmail​.com')).toBe('abror@gmail.com');
-    expect(filtered('abror​@evil.com/login and a@evil.com⁠/x')).toBe('abror[@]evil[.]com/login and a[@]evil[.]com/x');
+    expect(filtered('**abror**@gmail.com')).toBe('<b>abror</b>[@]gmail[.]com');
+    expect(filterLinks('mail abror&#64;gmail&#46;com today', policy())).toBe('mail <code>abror@gmail.com</code> today');
+    expect(filtered('abror@gmail\u200b.com')).toBe('<code>abror@gmail.com</code>');
+    expect(filtered('abror\u200b@evil.com/login and a@evil.com\u2060/x')).toBe('abror[@]evil[.]com/login and a[@]evil[.]com/x');
   });
 
   it('are made inert when Telegram would read a web link: a scheme, a path, a query, a fragment or a port', () => {
@@ -142,13 +158,24 @@ describe('email addresses', () => {
     );
   });
 
-  it('keep the anchor rule: a mailto or web anchor loses its tags, a web href is made inert', () => {
-    expect(filterLinks('<a href="mailto:a@evil.com">write</a> <a href="mailto:a@evil.com">a@evil.com</a>', policy())).toBe('write a@evil.com');
-    expect(filterLinks('<a href="http://user@evil.com">a@evil.com</a>', policy())).toBe('a@evil.com (http[:]//user[@]evil[.]com)');
+  it('keep the anchor rule: a refused anchor loses its tags, a web href is made inert, a kept link holds no code span', () => {
+    expect(filterLinks('<a href="mailto:a@evil.com">write</a> <a href="mailto:a@evil.com">a@evil.com</a>', policy())).toBe('write <code>a@evil.com</code>');
+    expect(filterLinks('<a href="http://user@evil.com">a@evil.com</a>', policy())).toBe('<code>a@evil.com</code> (http[:]//user[@]evil[.]com)');
+    expect(filterLinks('<a href="https://linear.app/x">a@b.com</a>', policy())).toBe('<a href="https://linear.app/x">a[@]b[.]com</a>');
   });
 
   it('leave the @handle rule for real handles', () => {
-    expect(filtered('Mail a@b.com or ask @mallory', 'ask @alice')).toBe(`Mail a@b.com or ask @${ZWJ}mallory`);
+    expect(filtered('Mail a@b.com or ask @mallory', 'ask @alice')).toBe(`Mail <code>a@b.com</code> or ask @${ZWJ}mallory`);
+  });
+
+  it('are made inert in plain text', () => {
+    expect(filterPlainLinks('Mail a@b.com or evil.com@gmail.com.', policy())).toBe('Mail a[@]b[.]com or evil[.]com[@]gmail[.]com.');
+  });
+
+  it('give the same output when filtered twice', () => {
+    const once = filtered('**Mail a@b.com now**, `c@d.org`, **e@f.net** and **abror**@gmail.com');
+    expect(once).toBe('<b>Mail </b><code>a@b.com</code><b> now</b>, <code>c@d.org</code>, <code>e@f.net</code> and <b>abror</b>[@]gmail[.]com');
+    expect(filterLinks(once, policy())).toBe(once);
   });
 });
 
