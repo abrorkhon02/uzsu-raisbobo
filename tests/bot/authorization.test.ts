@@ -34,7 +34,9 @@ describe('access is checked again at every step of an answer', () => {
     });
 
     await h.deliver(privateText(TG.amina, 'first'));
+    h.app.flushBursts();
     await h.deliver(privateText(TG.amina, 'second'));
+    h.app.flushBursts();
     await vi.waitFor(() => expect(h.model.requests).toHaveLength(1));
     // Both passed the entry check; access is lost while the first is being answered.
     h.revoke(TG.amina);

@@ -107,6 +107,7 @@ describe('a press', () => {
 
     h.model.script(text('Still answering.'));
     await h.deliver(privateText(TG.bek, 'are you there?'));
+    h.app.flushBursts();
     await until(() => h.tg.textsTo(TG.bek.id).length === 1);
     expect(h.tg.textsTo(TG.bek.id)).toEqual(['Still answering.']);
 

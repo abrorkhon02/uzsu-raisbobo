@@ -295,6 +295,8 @@ export async function createHarness(options: HarnessOptions = {}): Promise<Harne
   };
   const send = async (update: Update): Promise<void> => {
     await deliver(dated(update));
+    // A message waits for its burst to go quiet; a test that sends one message at a time lets the window pass at once.
+    app.flushBursts();
     await app.idle();
     expect(tg.payloadErrors).toEqual([]);
   };

@@ -153,7 +153,9 @@ export interface App {
   sweep: () => Promise<void>;
   /** Resolves when every answer in progress has finished. */
   idle: () => Promise<void>;
-  /** Stops polling Telegram, answers albums still being collected, then waits for answers and the sweep in progress. */
+  /** Answers the bursts of messages still waiting for their quiet time, without waiting for it. */
+  flushBursts: () => void;
+  /** Stops polling Telegram, answers bursts still being collected, then waits for answers and the sweep in progress. */
   shutdown: () => Promise<void>;
   /** The mail access rule; null when mail is not configured. */
   mailAccess: MailAccess | null;
@@ -476,8 +478,8 @@ export function createApp(options: AppOptions): App {
 
   const shutdown = async (): Promise<void> => {
     await bot.stop().catch((error: unknown) => logError(logger, error, 'bot_stop_failed'));
-    // An album still waiting for its quiet time is answered now, not lost.
-    messages.flushAlbums();
+    // A burst still waiting for its quiet time is answered now, not lost.
+    messages.flushBursts();
     await idle();
     await sweeping;
     await reminders?.idle();
@@ -488,5 +490,5 @@ export function createApp(options: AppOptions): App {
     if (interrupted > 0) logger.info({ event: 'actions_interrupted', count: interrupted }, 'stranded actions interrupted');
   };
 
-  return { bot, actions, recover, sweep, idle, shutdown, mailAccess: mail?.access ?? null, spend, access, memory, reminders, door: doorService, linkTargets, calendar, google };
+  return { bot, actions, recover, sweep, idle, flushBursts: messages.flushBursts, shutdown, mailAccess: mail?.access ?? null, spend, access, memory, reminders, door: doorService, linkTargets, calendar, google };
 }

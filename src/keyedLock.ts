@@ -17,6 +17,11 @@ export class KeyedLock {
     return result;
   }
 
+  /** Whether work for `key` is queued or running. */
+  busy(key: string): boolean {
+    return this.tails.has(key);
+  }
+
   /** Keys with work queued or running. Exposed for tests. */
   get size(): number {
     return this.tails.size;

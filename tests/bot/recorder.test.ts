@@ -491,7 +491,9 @@ describe('the order of the writes of one message', () => {
     });
     h.model.script(text('first answer'), text('second answer'));
     await h.deliver(stamped(h, privateText(TG.amina, 'first question')));
+    h.app.flushBursts();
     await h.deliver(stamped(h, privateText(TG.amina, 'second question')));
+    h.app.flushBursts();
     await h.app.idle();
 
     expect(h.model.requests).toHaveLength(2);
@@ -506,7 +508,9 @@ describe('the order of the writes of one message', () => {
     h.onStore('recordChatMessage', (call) => (call === 1 ? delay(40) : undefined));
     h.model.script(text('first answer'), text('second answer'));
     await h.deliver(stamped(h, privateText(TG.amina, 'first question')));
+    h.app.flushBursts();
     await h.deliver(stamped(h, privateText(TG.amina, 'second question')));
+    h.app.flushBursts();
     await h.app.idle();
 
     expect(h.model.requests).toHaveLength(2);
@@ -522,7 +526,9 @@ describe('the order of the writes of one message', () => {
     h.onStore('recordChatMessage', (call) => (call === 1 ? delay(40) : undefined));
     h.model.script(tool('save_to_knowledge', { text: 'The gala is on the 5th.' }), text('Card is up.'), text('second answer'));
     await h.deliver(stamped(h, privateText(TG.amina, 'save that the gala is on the 5th')));
+    h.app.flushBursts();
     await h.deliver(stamped(h, privateText(TG.amina, 'second question')));
+    h.app.flushBursts();
     await h.app.idle();
 
     expect(h.model.requests).toHaveLength(3);

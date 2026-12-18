@@ -152,6 +152,19 @@ export const PATCH_NOTES: readonly PatchNote[] = [
       'When Rais gets something wrong and is corrected, he gives the fixed answer straight away.',
     ],
   },
+  {
+    id: '2026-12-19-8',
+    version: '0.11',
+    date: '2026-12-19',
+    title: 'Messages in a row',
+    items: [
+      'Several messages sent together get one answer.',
+      'Rais reads forwarded messages as someone else\'s words.',
+      'A message sent while he is still answering gets a reply only when it changes the answer.',
+      'Rais reads public Google Docs, Sheets and Slides from a link.',
+      'Email addresses in his answers show in full and stay copyable.',
+    ],
+  },
 ];
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'] as const;
