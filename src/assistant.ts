@@ -898,6 +898,10 @@ function restatesCard(text: string, failedTools: number): boolean {
   return failedTools === 0 && !text.includes('?') && !text.includes('\n') && text.length <= CARD_NOTE_MAX_CHARS;
 }
 
+/** "Not done:" with its bold or underscore closing marker before the colon. */
+const NOT_DONE_BOLD = `${NOT_DONE_PREFIX.slice(0, -1)}**:`;
+const NOT_DONE_UNDERSCORE = `${NOT_DONE_PREFIX.slice(0, -1)}__:`;
+
 /**
  * The answer split into its "Not done:" lines and the rest. A line counts when, trimmed and without a leading
  * list marker or surrounding bold markers, it starts with "Not done:". Not-done lines are kept as written.
@@ -908,8 +912,7 @@ function splitNotDone(text: string): { notDone: string; rest: string } {
   for (const raw of text.split('\n')) {
     const line = raw.trim();
     const bare = line.replace(/^[-*]\s+/, '').replace(/^(\*\*|__)/, '');
-    const label = NOT_DONE_PREFIX.slice(0, -1);
-    const isNotDone = bare.startsWith(NOT_DONE_PREFIX) || new RegExp(`^${label}(\\*\\*|__):`).test(bare);
+    const isNotDone = bare.startsWith(NOT_DONE_PREFIX) || bare.startsWith(NOT_DONE_BOLD) || bare.startsWith(NOT_DONE_UNDERSCORE);
     (isNotDone ? notDone : rest).push(line);
   }
   return { notDone: notDone.join('\n'), rest: rest.join('\n').trim() };

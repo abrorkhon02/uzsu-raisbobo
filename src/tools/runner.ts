@@ -289,7 +289,7 @@ export interface ToolRunnerOptions {
   officers?: OfficerScopes;
 }
 
-/** Room a Notion card keeps for the status line and link it gets once it ends. */
+/** Room a card keeps below Telegram's limit for the status line, links and result lines it gets once pressed. */
 const CARD_MARGIN = 300;
 
 /**
