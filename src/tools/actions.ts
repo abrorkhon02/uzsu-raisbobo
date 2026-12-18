@@ -271,6 +271,8 @@ export const payloadSchema = z.discriminatedUnion('kind', [
     invitees: z.array(z.string()).max(MAX_MEETING_INVITEES * 2),
     /** Set when the card is posted outside the meeting's own chat and the asker's private chat: it shows a count only. */
     hideInvitees: z.literal(true).optional(),
+    /** Set when Google did not return the whole guest list: the card then names no one and says everyone invited is told. */
+    partialInvitees: z.literal(true).optional(),
   }),
 ]);
 
@@ -552,7 +554,7 @@ function cardParts(payload: ActionPayload, today?: string): CardParts {
         header: 'Cancel a meeting',
         issue: escapeHtml(singleLine(payload.title)),
         detail: escapeHtml(
-          [meetingWhen(payload.startAt, payload.durationMin), `Invitees: ${payload.hideInvitees === true ? inviteeTally(payload.invitees.length) : emailList(payload.invitees)}`].join('\n'),
+          [meetingWhen(payload.startAt, payload.durationMin), payload.partialInvitees === true ? 'Everyone invited is told.' : `Invitees: ${payload.hideInvitees === true ? inviteeTally(payload.invitees.length) : emailList(payload.invitees)}`].join('\n'),
         ),
         block: null,
       };

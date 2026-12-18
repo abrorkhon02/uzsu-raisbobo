@@ -773,6 +773,8 @@ describe('invariant 2: a confirmed change acts only on the Google version its ca
     expect(r.google.events.get(row.eventId)!.summary).toBe('Renamed');
     r.google.breakNextRead = 'bad_attendee';
     await ask(r.h, TG.member, 'cancel_meeting', { meeting: 'Renamed' });
+    expect(lastText(r.h, TG.member)).toContain('Everyone invited is told.');
+    expect(lastText(r.h, TG.member)).not.toContain('Invitees: none');
     await r.h.press(TG.member, lastCard(r.h, TG.member), DO_IT);
     expect(r.google.events.has(row.eventId)).toBe(false);
   });

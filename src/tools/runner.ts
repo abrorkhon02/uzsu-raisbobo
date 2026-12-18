@@ -1144,7 +1144,7 @@ export class ToolRunner {
       if (error instanceof MeetingError && error.code === 'unreadable') throw new ToolInputError(EVENT_UNREADABLE);
       throw error;
     }
-    const { attendees, etag } = snapshot;
+    const { attendees, complete, etag } = snapshot;
     const invitees = attendees.map((attendee) => attendee.email);
     if (name === 'cancel_meeting') {
       return this.postMeeting(
@@ -1160,6 +1160,7 @@ export class ToolRunner {
           etag,
           invitees,
           ...(disclosed(target) ? {} : { hideInvitees: true as const }),
+          ...(complete ? {} : { partialInvitees: true as const }),
         },
         context,
       );

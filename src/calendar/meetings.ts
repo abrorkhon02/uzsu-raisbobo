@@ -271,9 +271,11 @@ export class Meetings {
         return false;
       }
     }
+    // The age is taken before the look, so a 404 counts as final only when the look itself started past the window.
+    const settled = clock().getTime() - meeting.createdAt.getTime() >= LATE_INSERT_MS;
     try {
       const removed = await this.removeUnconfirmedEvent(meeting.eventId);
-      if (removed === 'missing' && clock().getTime() - meeting.createdAt.getTime() < LATE_INSERT_MS) return false;
+      if (removed === 'missing' && !settled) return false;
     } catch (error) {
       logError(logger, error, 'meeting_cleanup_failed');
       return false;

@@ -1262,7 +1262,10 @@ domain passes.
 An invitee change is refused when Google reports a shortened attendee list or an attendee without an address,
 because the list is rewritten whole; renaming, moving and cancelling still work. Cleanup counts a missing event as
 removed only 30 minutes after the reservation, since an insert still on its way could land after the look; until
-then the row stays `discarding` and every sweep tries again. The press whose insert lands after cleanup took its row
+then the row stays `discarding` and every sweep tries again. The window starts at the reservation and is judged before each look; an insert is aborted on
+our side after the Google request timeout, so only an insert Google itself holds for half an hour could still land
+after the row closes (accepted residual). A cancel card for a meeting whose guest list Google shortened names no one
+and says everyone invited is told. The press whose insert lands after cleanup took its row
 also deletes that event at once.
 
 If Google refuses the account at the press (revoked or expired grant), the card says to ask leadership to
