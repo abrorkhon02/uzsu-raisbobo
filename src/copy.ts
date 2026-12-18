@@ -52,6 +52,9 @@ export const actionLogClauses = {
     if (afterName == null) return 'change the assignee';
     return before == null || before === afterName ? `assign ${afterName}` : `reassign from ${before} to ${afterName}`;
   },
+  title: (before: string | undefined, after: string): string => (before === undefined || before === after ? `rename the issue to "${after}"` : `rename the issue from "${before}" to "${after}"`),
+  labelsAdded: (names: readonly string[]): string => `add ${names.length === 1 ? 'the label' : 'the labels'} ${names.join(', ')}`,
+  labelsRemoved: (names: readonly string[]): string => `remove ${names.length === 1 ? 'the label' : 'the labels'} ${names.join(', ')}`,
   priority: (before: number | undefined, after: number): string => {
     const next = priorityLabel(after) ?? 'none';
     const previous = before === undefined ? null : priorityLabel(before);

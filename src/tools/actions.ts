@@ -4,7 +4,7 @@ import { REGISTER_FIELDS, type RegisterField } from '../register/fields';
 import { berlinDateTime } from '../clock';
 import { priorityLabel, type IssueUpdate, type LinearClient, type LinearIssue } from '../linear/types';
 import { WRITABLE_PROPERTY_TYPES } from '../notion/types';
-import { MAX_POLL_OPTION_CHARS, MAX_POLL_OPTIONS, MAX_POLL_QUESTION_CHARS, MAX_REMINDER_TEXT_CHARS, MAX_UPDATE_ISSUES, MIN_POLL_OPTIONS, MIN_UPDATE_ISSUES, REMINDER_REPEATS } from './definitions';
+import { MAX_LABEL_NAME_CHARS, MAX_LABELS, MAX_POLL_OPTION_CHARS, MAX_POLL_OPTIONS, MAX_POLL_QUESTION_CHARS, MAX_REMINDER_TEXT_CHARS, MAX_TITLE_CHARS, MAX_UPDATE_ISSUES, MIN_POLL_OPTIONS, MIN_UPDATE_ISSUES, REMINDER_REPEATS } from './definitions';
 import { safeUrl } from '../reminders/html';
 import { htmlToPlain } from '../format/html';
 import { escapeHtml, singleLine, textBlock } from '../text';
@@ -31,8 +31,23 @@ const issueRef = {
   url: z.string().optional(),
 };
 
+const labelIdList = z.array(z.string().min(1)).min(1).max(MAX_LABELS);
+const labelNameList = z.array(z.string().min(1).max(MAX_LABEL_NAME_CHARS)).min(1).max(MAX_LABELS);
+
+/** Label ids and the names the card shows are written together: both present with the same length, or both absent. */
+function pairedLabels(ids: readonly string[] | undefined, names: readonly string[] | undefined): boolean {
+  return (ids === undefined) === (names === undefined) && (ids === undefined || names === undefined || ids.length === names.length);
+}
+
 /** Each change of an issue update is present only when asked for; null clears a due date or the assignee. */
 const issueChangeFields = {
+  /** The new title; `title` of the reference stays the current one. */
+  newTitle: z.string().min(1).max(MAX_TITLE_CHARS).optional(),
+  /** The label ids to add and to remove, and their names as the card shows them; the rest of the issue's labels stay as they are. */
+  addedLabelIds: labelIdList.optional(),
+  removedLabelIds: labelIdList.optional(),
+  addedLabelNames: labelNameList.optional(),
+  removedLabelNames: labelNameList.optional(),
   stateId: z.string().min(1).optional(),
   stateName: z.string().optional(),
   dueDate: z.string().nullable().optional(),
@@ -42,6 +57,16 @@ const issueChangeFields = {
   priority: z.number().int().min(0).max(4).optional(),
   priorityBefore: z.number().int().min(0).max(4).optional(),
 };
+
+/** Checks that the label ids and names of a change, or of a new issue, are paired. */
+function checkLabels(
+  value: { addedLabelIds?: string[] | undefined; addedLabelNames?: string[] | undefined; removedLabelIds?: string[] | undefined; removedLabelNames?: string[] | undefined; labelIds?: string[] | undefined; labelNames?: string[] | undefined },
+  context: z.RefinementCtx,
+): void {
+  if (!pairedLabels(value.addedLabelIds, value.addedLabelNames)) context.addIssue({ code: 'custom', message: 'added label ids and names must come together with equal lengths' });
+  if (!pairedLabels(value.removedLabelIds, value.removedLabelNames)) context.addIssue({ code: 'custom', message: 'removed label ids and names must come together with equal lengths' });
+  if (!pairedLabels(value.labelIds, value.labelNames)) context.addIssue({ code: 'custom', message: 'label ids and names must come together with equal lengths' });
+}
 
 /** The indexed Notion page a write is about (the parent, for a new page), with the workspace whose token writes. */
 const notionTarget = {
@@ -67,16 +92,18 @@ export const payloadSchema = z.discriminatedUnion('kind', [
     assigneeId: z.string().nullable(),
     assigneeName: z.string().nullable(),
   }),
-  z.object({
-    kind: z.literal('update_issue'),
-    askerName: z.string(),
-    ...issueRef,
-    ...issueChangeFields,
-  }),
+  z
+    .object({
+      kind: z.literal('update_issue'),
+      askerName: z.string(),
+      ...issueRef,
+      ...issueChangeFields,
+    })
+    .superRefine(checkLabels),
   z.object({
     kind: z.literal('update_issues'),
     askerName: z.string(),
-    items: z.array(z.object({ ...issueRef, ...issueChangeFields })).min(MIN_UPDATE_ISSUES).max(MAX_UPDATE_ISSUES),
+    items: z.array(z.object({ ...issueRef, ...issueChangeFields }).superRefine(checkLabels)).min(MIN_UPDATE_ISSUES).max(MAX_UPDATE_ISSUES),
   }),
   z.object({ kind: z.literal('add_comment'), askerName: z.string(), ...issueRef, body: z.string().min(1) }),
   z.object({
@@ -93,7 +120,9 @@ export const payloadSchema = z.discriminatedUnion('kind', [
     dueDate: z.string().nullable(),
     /** Linear priority number, 0 to 4; absent or 0 means none. */
     priority: z.number().int().min(0).max(4).optional(),
-  }),
+    labelIds: labelIdList.optional(),
+    labelNames: labelNameList.optional(),
+  }).superRefine(checkLabels),
   z.object({
     kind: z.literal('save_fact'),
     askerName: z.string(),
@@ -304,9 +333,14 @@ function priorityRow(before: number | undefined, after: number): string {
   return previous === null ? `Priority: ${next}` : `Priority: ${previous} → ${next}`;
 }
 
+const labelWord = (names: readonly string[]): string => (names.length === 1 ? 'label' : 'labels');
+
 /** The change rows of one issue update, in the order the card shows them. */
 function updateChangeLines(change: IssueChangeFields, today?: string): string[] {
   const lines: string[] = [];
+  if (change.newTitle !== undefined) lines.push(`Rename to ${shown(change.newTitle, MAX_TITLE_CHARS)}`);
+  if (change.addedLabelNames && change.addedLabelNames.length > 0) lines.push(`Add ${labelWord(change.addedLabelNames)} ${change.addedLabelNames.map((name) => shown(name, MAX_LABEL_NAME_CHARS)).join(', ')}`);
+  if (change.removedLabelNames && change.removedLabelNames.length > 0) lines.push(`Remove ${labelWord(change.removedLabelNames)} ${change.removedLabelNames.map((name) => shown(name, MAX_LABEL_NAME_CHARS)).join(', ')}`);
   if (change.stateName !== undefined) lines.push(`Move to ${shown(change.stateName)}`);
   if (change.dueDate !== undefined) lines.push(change.dueDate === null ? 'Remove due date' : `Move due date to ${dayLabel(change.dueDate, today)}`);
   if (change.assigneeId !== undefined) lines.push(change.assigneeName == null ? 'Remove assignee' : `Assign to ${shown(change.assigneeName)}`);
@@ -421,10 +455,14 @@ function cardParts(payload: ActionPayload, today?: string): CardParts {
         (fact): fact is string => fact !== null,
       );
       const priority = payload.priority ? priorityLabel(payload.priority) : null;
+      const labels = payload.labelNames && payload.labelNames.length > 0 ? `Labels: ${payload.labelNames.map((name) => shown(name, MAX_LABEL_NAME_CHARS)).join(', ')}` : null;
       return {
         header: `Create issue in ${payload.teamWorkspace ? `${shown(payload.teamWorkspace, 32)}: ` : ''}${shown(payload.teamName)}`,
         issue: escapeHtml(singleLine(payload.title)),
-        detail: facts.length === 0 && !priority ? null : escapeHtml([facts.join(' · '), priority ? `Priority: ${priority}` : ''].filter((row) => row !== '').join('\n')),
+        detail:
+          facts.length === 0 && !priority && labels === null
+            ? null
+            : escapeHtml([facts.join(' · '), priority ? `Priority: ${priority}` : '', labels ?? ''].filter((row) => row !== '').join('\n')),
         block: payload.description ? quote(payload.description) : null,
       };
     }
@@ -764,6 +802,9 @@ function changeClauses(payload: ChangePayload, before: LinearIssue | null): stri
       clauses.push(actionLogClauses.assignee(before?.assigneeName, payload.assigneeId, payload.assigneeName));
       break;
     case 'update_issue':
+      if (payload.newTitle !== undefined) clauses.push(actionLogClauses.title(before?.title, payload.newTitle));
+      if (payload.addedLabelNames && payload.addedLabelNames.length > 0) clauses.push(actionLogClauses.labelsAdded(payload.addedLabelNames));
+      if (payload.removedLabelNames && payload.removedLabelNames.length > 0) clauses.push(actionLogClauses.labelsRemoved(payload.removedLabelNames));
       if (payload.stateId !== undefined) clauses.push(actionLogClauses.status(before?.state.name, payload.stateName));
       if (payload.dueDate !== undefined) clauses.push(actionLogClauses.deadline(before?.dueDate, payload.dueDate));
       if (payload.assigneeId !== undefined) clauses.push(actionLogClauses.assignee(before?.assigneeName, payload.assigneeId, payload.assigneeName));
@@ -811,6 +852,9 @@ export async function executeAction(linear: LinearClient, payload: ActionPayload
       return applyChange(linear, payload, { assigneeId: payload.assigneeId });
     case 'update_issue':
       return applyChange(linear, payload, {
+        ...(payload.newTitle === undefined ? {} : { title: payload.newTitle }),
+        ...(payload.addedLabelIds === undefined ? {} : { addedLabelIds: payload.addedLabelIds }),
+        ...(payload.removedLabelIds === undefined ? {} : { removedLabelIds: payload.removedLabelIds }),
         ...(payload.stateId === undefined ? {} : { stateId: payload.stateId }),
         ...(payload.dueDate === undefined ? {} : { dueDate: payload.dueDate }),
         ...(payload.assigneeId === undefined ? {} : { assigneeId: payload.assigneeId }),
@@ -823,6 +867,7 @@ export async function executeAction(linear: LinearClient, payload: ActionPayload
       const created = await linear.createIssue({
         teamId: payload.teamId,
         title: payload.title,
+        ...(payload.labelIds && payload.labelIds.length > 0 ? { labelIds: payload.labelIds } : {}),
         description: [payload.description, `Requested by ${payload.askerName} through RaisBobo.`].filter(Boolean).join('\n\n'),
         ...(payload.assigneeId ? { assigneeId: payload.assigneeId } : {}),
         ...(payload.dueDate ? { dueDate: payload.dueDate } : {}),

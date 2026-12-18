@@ -14,7 +14,7 @@ import { usageCost, webSearchRequests } from './model/cost';
 import { fileBlock, type AttachedFile } from './model/files';
 import { SourceCollector, type AnswerSource } from './format/answer';
 import { normalizeSearchUrl } from './format/links';
-import { BRIEF_BLOCK, currentMessageLabel, HISTORY_NOTICE, memberMessageLabel, memberPreamble, preamble, RECALL_BLOCK, RECENT_BLOCK } from './model/prompt';
+import { BRIEF_BLOCK, currentMessageLabel, HISTORY_NOTICE, memberMessageLabel, memberPreamble, preamble, NOT_DONE_PREFIX, RECALL_BLOCK, RECENT_BLOCK } from './model/prompt';
 import { maxRequestCostMicroUsd, type SpendLedger } from './model/spend';
 import { containsEmail } from './notion/write';
 import type { MemberRequestOutcome, SpendPool, Store } from './store/types';
@@ -505,7 +505,15 @@ export class Assistant {
       // A short one-paragraph note beside it only restates the card and is withheld; text is sent when a tool failed,
       // the model asks the person something, or the answer carries more than the card (several paragraphs or a long text).
       const cardsPosted = turn.context.turn?.cards?.posted ?? 0;
-      const onlyRestatesCard = failedTools === 0 && !text.includes('?') && !text.includes('\n') && text.length <= CARD_NOTE_MAX_CHARS;
+      const onlyRestatesCard = restatesCard(text, failedTools);
+      if (cardsPosted > 0) {
+        const { notDone, rest } = splitNotDone(text);
+        const restWithheld = rest.length === 0 || restatesCard(rest, failedTools);
+        if (notDone.length > 0 && restWithheld) {
+          logger.info({ event: 'answer_not_done', cards: cardsPosted }, 'not-done lines after a posted card');
+          return finish(notDone, true);
+        }
+      }
       if (cardsPosted > 0 && (text.length === 0 || onlyRestatesCard)) {
         logger.info({ event: 'answer_withheld', cards: cardsPosted }, 'no text after a posted card');
         return null;
@@ -883,6 +891,31 @@ export class Assistant {
 /** A block of the model's own web search: the search call or its results. */
 function isSearchBlock(block: Anthropic.ContentBlock): boolean {
   return block.type === 'server_tool_use' || block.type === 'web_search_tool_result';
+}
+
+/** A short one-paragraph note with no question and no failed tool: it only restates the posted card. */
+function restatesCard(text: string, failedTools: number): boolean {
+  return failedTools === 0 && !text.includes('?') && !text.includes('\n') && text.length <= CARD_NOTE_MAX_CHARS;
+}
+
+/** "Not done:" with its bold or underscore closing marker before the colon. */
+const NOT_DONE_BOLD = `${NOT_DONE_PREFIX.slice(0, -1)}**:`;
+const NOT_DONE_UNDERSCORE = `${NOT_DONE_PREFIX.slice(0, -1)}__:`;
+
+/**
+ * The answer split into its "Not done:" lines and the rest. A line counts when, trimmed and without a leading
+ * list marker or surrounding bold markers, it starts with "Not done:". Not-done lines are kept as written.
+ */
+function splitNotDone(text: string): { notDone: string; rest: string } {
+  const notDone: string[] = [];
+  const rest: string[] = [];
+  for (const raw of text.split('\n')) {
+    const line = raw.trim();
+    const bare = line.replace(/^[-*]\s+/, '').replace(/^(\*\*|__)/, '');
+    const isNotDone = bare.startsWith(NOT_DONE_PREFIX) || bare.startsWith(NOT_DONE_BOLD) || bare.startsWith(NOT_DONE_UNDERSCORE);
+    (isNotDone ? notDone : rest).push(line);
+  }
+  return { notDone: notDone.join('\n'), rest: rest.join('\n').trim() };
 }
 
 /**

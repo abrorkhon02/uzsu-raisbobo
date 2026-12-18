@@ -5,6 +5,7 @@ import {
   type IssueUpdate,
   type LinearClient,
   type LinearIssue,
+  type LinearLabel,
   type LinearState,
   type LinearTeam,
   type LinearUser,
@@ -171,6 +172,11 @@ export class FakeLinear implements LinearClient {
   listTeamStates(teamId: string): Promise<LinearState[]> {
     this.enter('listTeamStates', [teamId]);
     return Promise.resolve([...(this.teamStates.get(teamId) ?? [])]);
+  }
+
+  /** Not used by the reminder features. */
+  listTeamLabels(): Promise<LinearLabel[]> {
+    return Promise.resolve([]);
   }
 
   /** Not used by the reminder features: every known user is in every team. */

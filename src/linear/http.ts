@@ -9,6 +9,7 @@ import {
   type IssueUpdate,
   type LinearClient,
   type LinearIssue,
+  type LinearLabel,
   type LinearState,
   type LinearTeam,
   type LinearUser,
@@ -49,6 +50,7 @@ const ISSUE_FIELDS = `
   team { id key name }
   state { id name type position }
   assignee { id name email }
+  labels(first: 20) { nodes { id name } }
   trashed
   archivedAt
 `;
@@ -120,6 +122,7 @@ export class HttpLinearClient implements LinearClient {
     if (query.assigneeId) filter.assignee = { id: { eq: query.assigneeId } };
     else if (query.unassigned) filter.assignee = { null: true };
     if (query.teamId) filter.team = { id: { eq: query.teamId } };
+    if (query.titleContains) filter.title = { containsIgnoreCase: query.titleContains };
     if (query.stateTypes) filter.state = { type: { in: [...query.stateTypes] } };
     else if (query.openOnly) filter.state = { type: { nin: CLOSED_STATE_TYPES } };
     if (query.dueOnOrBefore) filter.dueDate = { lte: query.dueOnOrBefore };
@@ -193,6 +196,31 @@ export class HttpLinearClient implements LinearClient {
     });
   }
 
+  async listTeamLabels(teamId: string): Promise<LinearLabel[]> {
+    const labels: LinearLabel[] = [];
+    let after: string | null = null;
+    for (;;) {
+      const data: { issueLabels?: { nodes?: unknown[]; pageInfo?: unknown } } = await this.request(
+        `query TeamLabels($team: ID, $after: String) {
+           issueLabels(filter: { or: [{ team: { id: { eq: $team } } }, { team: { null: true } }] }, first: 100, after: $after) {
+             nodes { id name isGroup }
+             pageInfo { hasNextPage endCursor }
+           }
+         }`,
+        { team: teamId, after },
+      );
+      for (const node of data.issueLabels?.nodes ?? []) {
+        if (asObject(node)?.isGroup === true) continue;
+        const label = parseLabel(node);
+        if (label) labels.push(label);
+      }
+      const info = asObject(data.issueLabels?.pageInfo);
+      const next = str(info?.endCursor);
+      if (info?.hasNextPage !== true || next === null) return labels;
+      after = next;
+    }
+  }
+
   async userTeams(userId: string): Promise<UserTeams | null> {
     try {
       const data = await this.request<{ user?: unknown }>(
@@ -239,6 +267,9 @@ export class HttpLinearClient implements LinearClient {
 
   async updateIssue(issueId: string, update: IssueUpdate): Promise<void> {
     const input: Record<string, unknown> = {};
+    if (update.title !== undefined) input.title = update.title;
+    if (update.addedLabelIds !== undefined) input.addedLabelIds = update.addedLabelIds;
+    if (update.removedLabelIds !== undefined) input.removedLabelIds = update.removedLabelIds;
     if (update.dueDate !== undefined) input.dueDate = update.dueDate;
     if (update.stateId !== undefined) input.stateId = update.stateId;
     if (update.assigneeId !== undefined) input.assigneeId = update.assigneeId;
@@ -265,6 +296,7 @@ export class HttpLinearClient implements LinearClient {
   async createIssue(issue: NewIssue): Promise<CreatedIssue> {
     const input: Record<string, unknown> = { teamId: issue.teamId, title: issue.title };
     if (issue.description !== undefined) input.description = issue.description;
+    if (issue.labelIds !== undefined) input.labelIds = issue.labelIds;
     if (issue.assigneeId !== undefined) input.assigneeId = issue.assigneeId;
     if (issue.dueDate !== undefined) input.dueDate = issue.dueDate;
     if (issue.priority !== undefined) input.priority = issue.priority;
@@ -389,6 +421,13 @@ function parseTeam(value: unknown): LinearTeam | null {
   return node && id && key && name ? { id, key, name } : null;
 }
 
+function parseLabel(value: unknown): LinearLabel | null {
+  const node = asObject(value);
+  const id = str(node?.id);
+  const name = str(node?.name);
+  return node && id && name ? { id, name } : null;
+}
+
 function parseState(value: unknown): LinearState | null {
   const node = asObject(value);
   const id = str(node?.id);
@@ -423,9 +462,20 @@ function parseIssue(value: unknown): LinearIssue | null {
     assigneeId: str(assignee?.id),
     assigneeName: str(assignee?.name),
     assigneeEmail: str(assignee?.email),
+    ...parseLabels(node.labels),
     description: typeof node.description === 'string' ? node.description : null,
     ...(typeof node.priority === 'number' && Number.isInteger(node.priority) && node.priority >= 0 && node.priority <= 4 ? { priority: node.priority } : {}),
     ...(node.trashed === true ? { trashed: true } : {}),
     ...(str(node.archivedAt) ? { archivedAt: str(node.archivedAt) } : {}),
   };
+}
+
+function parseLabels(value: unknown): { labels: string[]; labelIds: string[] } | Record<string, never> {
+  const nodes = asObject(value)?.nodes;
+  if (!Array.isArray(nodes)) return {};
+  const parsed = nodes.flatMap((node) => {
+    const label = parseLabel(node);
+    return label ? [label] : [];
+  });
+  return { labels: parsed.map((label) => label.name), labelIds: parsed.map((label) => label.id) };
 }
