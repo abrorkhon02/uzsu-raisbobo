@@ -15,7 +15,9 @@ const NEWEST_NOTE_HTML = [
   '<b>Rais 0.11</b> · 19 Dec 2026 · Messages in a row',
   '<blockquote expandable>• Several messages sent together get one answer.',
   "• Rais reads forwarded messages as someone else's words.",
-  '• A message sent while he is still answering gets a reply only when it changes the answer.</blockquote>',
+  '• A message sent while he is still answering gets a reply only when it changes the answer.',
+  '• Rais reads public Google Docs, Sheets and Slides from a link.',
+  '• Email addresses in his answers show in full and stay copyable.</blockquote>',
 ].join('\n');
 
 const VERSION_0_1_HTML = [

@@ -161,6 +161,8 @@ export const PATCH_NOTES: readonly PatchNote[] = [
       'Several messages sent together get one answer.',
       'Rais reads forwarded messages as someone else\'s words.',
       'A message sent while he is still answering gets a reply only when it changes the answer.',
+      'Rais reads public Google Docs, Sheets and Slides from a link.',
+      'Email addresses in his answers show in full and stay copyable.',
     ],
   },
 ];
