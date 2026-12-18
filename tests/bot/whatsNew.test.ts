@@ -12,12 +12,10 @@ const SECOND_PAGE = whatsNewPageFromCallback('wn:2')!;
 const FIRST_HTML = FIRST_PAGE.html;
 const SECOND_HTML = SECOND_PAGE.html;
 const NEWEST_NOTE_HTML = [
-  '<b>Rais 0.11</b> · 19 Dec 2026 · Messages in a row',
-  '<blockquote expandable>• Several messages sent together get one answer.',
-  "• Rais reads forwarded messages as someone else's words.",
-  '• A message sent while he is still answering gets a reply only when it changes the answer.',
-  '• Rais reads public Google Docs, Sheets and Slides from a link.',
-  '• Email addresses in his answers show in full and stay copyable.</blockquote>',
+  '<b>Rais 0.12</b> · 19 Dec 2026 · Meetings from chat',
+  "<blockquote expandable>• Ask Rais to schedule a meeting and he sets it up in Google Calendar with an open Meet link, after you press Do it.",
+  "• He can also list your meetings, move them, add or remove people, and cancel them; invitees get Google's own emails.",
+  '• Only the person who asked for a meeting, or leadership, can change or cancel it.</blockquote>',
 ].join('\n');
 
 const VERSION_0_1_HTML = [

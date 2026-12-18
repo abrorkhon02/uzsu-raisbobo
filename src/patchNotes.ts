@@ -165,6 +165,17 @@ export const PATCH_NOTES: readonly PatchNote[] = [
       'Email addresses in his answers show in full and stay copyable.',
     ],
   },
+  {
+    id: '2026-12-19-9',
+    version: '0.12',
+    date: '2026-12-19',
+    title: 'Meetings from chat',
+    items: [
+      'Ask Rais to schedule a meeting and he sets it up in Google Calendar with an open Meet link, after you press Do it.',
+      'He can also list your meetings, move them, add or remove people, and cancel them; invitees get Google\'s own emails.',
+      'Only the person who asked for a meeting, or leadership, can change or cancel it.',
+    ],
+  },
 ];
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'] as const;

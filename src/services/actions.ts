@@ -4,12 +4,14 @@ import type { Access } from '../access';
 import { berlinDate, type Clock } from '../clock';
 import { CANCEL_BUTTON, DO_IT_BUTTON, SAVE_FOR_EXECS_BUTTON, SAVE_FOR_MEMBERS_BUTTON, toast } from '../copy';
 import { editHtmlMessage, sendHtmlPart } from '../format/deliver';
-import { filterLinks, filterPlainLinks, unaskedPolicy, type TelegramTargets } from '../format/links';
+import { filterLinks, filterPlainLinks, searchLinkSet, unaskedPolicy, type LinkPolicy, type TelegramTargets } from '../format/links';
 import { truncate, TELEGRAM_MAX_TEXT } from '../text';
 import type { LinearClient } from '../linear/types';
 import { OFFICER_CHANGE_KINDS, recordUnloggedOfficerSuccess, type OfficerScopes } from '../linear/officerScope';
 import type { KnowledgeIndex } from '../knowledge/index';
 import { logError, type Logger } from '../logger';
+import { applyInvitees, MeetingError, mayManage, startProblem, titleProblem, type Meetings } from '../calendar/meetings';
+import { KeyedLock } from '../keyedLock';
 import type { KnowledgeSource } from '../notion/sync';
 import { NotionPartialWriteError, type NotionClient } from '../notion/types';
 import { containsEmail, propertyBody, textToBlocks } from '../notion/write';
@@ -25,13 +27,17 @@ import {
   cardResultLinks,
   executeAction,
   isChatAction,
+  isMeetingAction,
   isNotionAction,
+  MEETING_KINDS,
   parsePayload,
   payloadIdentifier,
   singleIssueLink,
   type ActionPayload,
   type CardState,
   type ChatActionPayload,
+  type MeetingActionPayload,
+  type MeetingNote,
   type CreatedIssue,
   type ExecutionResult,
   type CardNote,
@@ -41,7 +47,7 @@ import {
   type PollNote,
   type ReminderNote,
 } from '../tools/actions';
-import { MAX_CHAT_REMINDERS } from '../tools/definitions';
+import { MAX_CHAT_REMINDERS, MAX_MEETING_INVITEES, MAX_MEMBER_MEETINGS_PER_DAY } from '../tools/definitions';
 import { checkOfficer, dropCancelled, LinearRejection, runIssues, withOfficerLock, type AskerRole } from './updateIssues';
 
 /** A Notion card the press refuses before writing: the page or the field is no longer what the card showed. */
@@ -64,6 +70,20 @@ class ReminderRejection extends Error {
     super(`reminder card rejected: ${note}`);
   }
 }
+
+/** A meeting card the press ends without a change, with the reason its card shows. */
+class MeetingRejection extends Error {
+  constructor(readonly note: Exclude<MeetingNote, 'not_open' | 'late'>) {
+    super(`meeting card rejected: ${note}`);
+  }
+}
+
+/** Changes and cancels of one meeting run one at a time, so two cards pressed together cannot both pass the revision check. */
+const meetingLock = new KeyedLock();
+
+/** Emails in a card's text, plain or as the link rule made them inert (`a[@]b[.]c`), which never go into the chat memory. */
+const EMAIL_IN_TEXT = /[^\s<>(),;:"\\@]+(?:@|\[@\])[^\s<>(),;:"\\@]+/g;
+const redactEmails = (text: string): string => text.replace(EMAIL_IN_TEXT, '[email]');
 
 /** Telegram's refusal of a pin or unpin by a bot without the right to. */
 function lacksPinRight(error: unknown): boolean {
@@ -189,6 +209,8 @@ export interface ActionServiceOptions {
   linkTargets?: TelegramTargets;
   /** The Linear teams of officers; absent, no officer card is proposed or run. */
   officers?: OfficerScopes;
+  /** Google Calendar meetings; absent while the calendar is off, and then no meeting card is proposed or run. */
+  meetings?: Meetings;
 }
 
 /**
@@ -222,8 +244,21 @@ export class ActionService {
   private async role(telegramUserId: number, chatId: number, kind: PendingKind, fresh: boolean): Promise<AskerRole | null> {
     const { access, officers } = this.options;
     if ((await access.execIn(telegramUserId, chatId, { fresh })) !== null) return 'exec';
+    if (MEETING_KINDS.includes(kind)) return (await this.meetingMember(telegramUserId, chatId, fresh)) ? 'member' : null;
     if (officers === undefined || !OFFICER_CHANGE_KINDS.includes(kind)) return null;
     return (await access.officerIn(telegramUserId, chatId, { fresh })) ? 'officer' : null;
+  }
+
+  /**
+   * Whether a person who is not an exec may act on a meeting card in this chat: the calendar is on, they hold a tier of
+   * Rais here (member, or officer in an exec group), and in a group they are in it right now.
+   */
+  private async meetingMember(telegramUserId: number, chatId: number, fresh: boolean): Promise<boolean> {
+    const { access, meetings } = this.options;
+    if (meetings === undefined) return false;
+    const tier = await access.tier(telegramUserId, { fresh, ...(chatId < 0 ? { chatId } : {}) });
+    if (tier.kind === 'none') return false;
+    return chatId > 0 || (await access.inGroup(telegramUserId, chatId, { fresh }));
   }
 
   /**
@@ -276,7 +311,7 @@ export class ActionService {
           threadId: placement.threadId ?? null,
           messageId,
           chatTitle: question.chatTitle,
-          text: shown,
+          text: isMeetingAction(payload) ? redactEmails(shown) : shown,
           replyTo: question.messageId,
           askerId: telegramUserId,
           tier: role === 'exec' ? 'exec' : 'member',
@@ -311,9 +346,12 @@ export class ActionService {
     // Nobody who is not an exec (or, for a Linear card, an officer) in the card's chat learns anything, and leaves no
     // trace. Asked of Telegram past the cache, so access revoked a moment ago counts.
     const exec = (await access.execIn(input.fromId, input.chatId, { fresh: true })) !== null;
-    if (!exec && (officers === undefined || !(await access.officerIn(input.fromId, input.chatId, { fresh: true })))) return {};
+    const officer = !exec && officers !== undefined && (await access.officerIn(input.fromId, input.chatId, { fresh: true }));
+    // A meeting card may also be pressed by a member: the one who asked, checked below like everyone else.
+    const member = !exec && this.options.meetings !== undefined && (await this.meetingMember(input.fromId, input.chatId, true));
+    if (!exec && !officer && !member) return {};
     const row = await store.getPending(input.id);
-    if (!exec && row && !OFFICER_CHANGE_KINDS.includes(row.kind)) return {};
+    if (!exec && row && !(officer && OFFICER_CHANGE_KINDS.includes(row.kind)) && !(member && MEETING_KINDS.includes(row.kind))) return {};
     if (!row || row.chatId !== input.chatId || row.cardMessageId !== input.messageId) return { toast: toast.stale };
     const payload = parsePayload(row.payload);
     if (row.telegramUserId !== input.fromId) {
@@ -429,13 +467,14 @@ export class ActionService {
         const result = await this.dispatch(row, payload, role);
         identifier = result.identifier;
         if (result.url !== undefined) created = { url: result.url, identifier: result.identifier ?? '' };
+        if (result.note !== undefined) note = result.note;
         if (result.partial) {
           note = 'partial';
           created = { url: result.partial.url, identifier: result.partial.id };
         }
       } catch (error) {
         outcome = 'failed';
-        if (error instanceof NotionRejection || error instanceof PollRejection || error instanceof ReminderRejection || error instanceof LinearRejection) note = error.note;
+        if (error instanceof NotionRejection || error instanceof PollRejection || error instanceof ReminderRejection || error instanceof LinearRejection || error instanceof MeetingRejection) note = error.note;
         else logError(logger, error, 'action_failed');
       }
       try {
@@ -466,6 +505,7 @@ export class ActionService {
     if (isNotionAction(payload)) return this.writeNotion(row, payload);
     if (isChatAction(payload)) return this.actInChat(row, payload);
     if (payload.kind === 'chat_reminder') return this.storeReminder(row, payload);
+    if (isMeetingAction(payload)) return this.runMeeting(row, payload, role);
     if (role === 'officer') await checkOfficer(this.options, row, payload);
     return executeAction(this.options.linear, payload);
   }
@@ -492,6 +532,129 @@ export class ActionService {
       createdAt: now,
     });
     return { identifier: null };
+  }
+
+  /**
+   * Runs a confirmed meeting card against Google. Everything is checked again here, past the proposal: the calendar must
+   * still be connected, a title must hold no email address or link, a schedule must find the time still ahead and
+   * reserve its row under the member's daily limit before Google is called, and a change or cancel must find the stored
+   * meeting active at the revision the card was posted with and the asker still its creator (by the stored id) or an
+   * exec right now. A schedule takes one clock reading for both its quota day and its row. A schedule that fails after
+   * its reservation discards the event by the id it was given. Google's own failures end the card as not confirmed; a
+   * refused auth asks for a reconnect.
+   *
+   * A change or cancel claims the row first (its revision rises, so every other card of the meeting is stale), then
+   * writes to Google with If-Match set to the etag the card was proposed with: only the version the card showed is
+   * changed, and a refused If-Match ends the card as changed. A card without an etag, or an event read that cannot be
+   * understood, is refused before any write. When Google confirmed but the row cannot be written, the card says the
+   * change went through and the list may lag.
+   */
+  private async runMeeting(row: PendingAction, payload: MeetingActionPayload, role: AskerRole): Promise<ExecutionResult> {
+    const { store, clock } = this.options;
+    const meetings = this.options.meetings;
+    if (meetings === undefined || !(await meetings.connected())) throw new MeetingRejection('not_connected');
+    const exec = role === 'exec';
+    const now = clock();
+    try {
+      if (payload.kind === 'meeting_create') {
+        if (titleProblem(payload.title) !== null) throw new MeetingRejection('title');
+        const startAt = new Date(payload.startAt);
+        const problem = startProblem(startAt, now);
+        if (problem !== null) throw new MeetingRejection(problem);
+        const meeting = {
+          id: meetings.newMeetingId(),
+          eventId: meetings.newEventId(),
+          title: payload.title,
+          startAt,
+          endAt: new Date(startAt.getTime() + payload.durationMin * 60_000),
+          inviteeCount: payload.invitees.length,
+          creatorTelegramId: row.telegramUserId,
+          chatId: row.chatId,
+          threadId: payload.threadId ?? null,
+          createdAt: now,
+        };
+        // The row is reserved first, counted and inserted under one lock, so two presses cannot both pass the limit.
+        const reserved = await store.reserveCalendarMeeting(meeting, exec ? null : { limit: MAX_MEMBER_MEETINGS_PER_DAY, since: meetings.dayStart(now) });
+        if (!reserved) throw new MeetingRejection('limit');
+        try {
+          const created = await meetings.createEvent({ eventId: meeting.eventId, title: meeting.title, description: payload.description, startAt, endAt: meeting.endAt, invitees: payload.invitees });
+          // Activation and cleanup each need the row still pending: whichever conditional update wins decides.
+          if (!(await store.activateCalendarMeeting(meeting.id, created.meetLink))) throw new Error('meeting row is no longer pending');
+          return { identifier: null, url: created.meetLink, ...(created.open ? {} : { note: 'not_open' as const }) };
+        } catch (error) {
+          // An event nobody can change or list again must not stay in the calendar: removed now, or by the sweep.
+          await meetings.discard({ ...meeting, state: 'pending' });
+          throw error;
+        }
+      }
+      const meetingId = payload.meetingId;
+      return await meetingLock.run(meetingId, async () => {
+        // A change or a cancel works on the stored meeting only: the row says who created it and which event it is.
+        const meeting = await store.getCalendarMeeting(meetingId);
+        if (meeting === null || meeting.state === 'cancelled') throw new MeetingRejection('gone');
+        if (!mayManage(meeting, row.telegramUserId, exec)) throw new MeetingRejection('not_yours');
+        if (meeting.state !== 'active' || meeting.revision !== payload.revision) throw new MeetingRejection('changed');
+        const etag = payload.etag;
+        if (etag === undefined) throw new MeetingRejection('unavailable');
+        if (payload.kind === 'meeting_update' && payload.newTitle !== undefined && titleProblem(payload.newTitle) !== null) throw new MeetingRejection('title');
+        const startAt = payload.kind === 'meeting_update' && payload.newStartAt !== undefined ? new Date(payload.newStartAt) : meeting.startAt;
+        if (payload.kind === 'meeting_update' && payload.newStartAt !== undefined) {
+          const problem = startProblem(startAt, now);
+          if (problem !== null) throw new MeetingRejection(problem);
+        }
+        // The claim makes every other card of this meeting stale before Google hears of this one.
+        if (!(await store.claimCalendarMeeting(meeting.id, meeting.revision))) throw new MeetingRejection('changed');
+        const claimed = meeting.revision + 1;
+        if (payload.kind === 'meeting_cancel') {
+          await meetings.deleteEvent(meeting.eventId, etag);
+          const recorded = await store.cancelCalendarMeeting(meeting.id, now).catch(() => false);
+          return recorded ? { identifier: null } : this.rowLost();
+        }
+        const durationMin = payload.newDurationMin ?? payload.durationMin;
+        const endAt = new Date(startAt.getTime() + durationMin * 60_000);
+        let attendees;
+        let inviteeCount = meeting.inviteeCount;
+        if (payload.addInvitees.length > 0 || payload.removeInvitees.length > 0) {
+          // The attendee list is rewritten whole, so it is built from the version the card showed and no other.
+          const current = await meetings.event(meeting.eventId);
+          if (current.etag !== etag) throw new MeetingRejection('changed');
+          attendees = applyInvitees(current.attendees, payload.addInvitees, payload.removeInvitees);
+          if (attendees.length > MAX_MEETING_INVITEES) throw new MeetingRejection('too_many');
+          inviteeCount = attendees.length;
+        }
+        const title = payload.newTitle ?? meeting.title;
+        await meetings.updateEvent(
+          meeting.eventId,
+          {
+            ...(payload.newTitle === undefined ? {} : { title }),
+            ...(payload.newStartAt === undefined && payload.newDurationMin === undefined ? {} : { startAt, endAt }),
+            ...(attendees === undefined ? {} : { attendees }),
+          },
+          etag,
+        );
+        const recorded = await store.updateCalendarMeeting(meeting.id, claimed, { title, startAt, endAt, inviteeCount }).catch(() => false);
+        return recorded ? { identifier: null } : this.rowLost();
+      });
+    } catch (error) {
+      if (error instanceof MeetingError) {
+        if (error.code === 'not_connected' || (error.code === 'google' && error.status === 401)) throw new MeetingRejection('not_connected');
+        // Google refused the If-Match: the event is no longer the version the card showed.
+        if (error.code === 'changed') throw new MeetingRejection('changed');
+        if (error.code === 'unreadable') throw new MeetingRejection('unavailable');
+        // The event is gone from Google while the row lives: the row stops listing it.
+        if (error.code === 'gone' && payload.kind !== 'meeting_create') {
+          await this.quietly('meeting_mark_cancelled_failed', () => store.cancelCalendarMeeting(payload.meetingId, now));
+          throw new MeetingRejection('gone');
+        }
+      }
+      throw error;
+    }
+  }
+
+  /** Google has the change but its row could not be written: logged without details, and the card says the list may lag. */
+  private rowLost(): ExecutionResult {
+    this.options.logger.warn({ event: 'meeting_row_update_lost' }, 'meeting row not written after a confirmed change');
+    return { identifier: null, note: 'late' };
   }
 
   /**
@@ -930,6 +1093,13 @@ export class ActionService {
     };
   }
 
+  /** The link rule for a resolved card: a created meeting's own Meet link, returned by Google, stays as written. */
+  private resultPolicy(payload: ActionPayload, created?: CreatedIssue): LinkPolicy {
+    const policy = unaskedPolicy(this.options.linkTargets);
+    if (payload.kind !== 'meeting_create' || created === undefined) return policy;
+    return { ...policy, searchUrls: searchLinkSet([created.url]) };
+  }
+
   /** A resolved card's one-line result, HTML and plain, with the link rule applied. */
   private shownResult(
     payload: ActionPayload,
@@ -939,7 +1109,7 @@ export class ActionService {
     note?: CardNote,
     results?: readonly IssuesItemResult[],
   ): { html: string; plain: string } {
-    const links = unaskedPolicy(this.options.linkTargets);
+    const links = this.resultPolicy(payload, created);
     return {
       html: filterLinks(cardResultText(payload, state, created, today, note, results), links),
       plain: filterPlainLinks(truncate(cardResultPlain(payload, state, created, today, note, results), TELEGRAM_MAX_TEXT), links),

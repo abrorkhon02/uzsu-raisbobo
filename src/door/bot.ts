@@ -6,6 +6,7 @@ import { carriesFile, isForwarded } from '../bot/attachments';
 import { carriesVoice } from '../bot/voice';
 import { isIgnoredMessage, mentionsBot, passUnaddressed, repliedBotMessage, whatsNewArgument } from '../bot/messages';
 import { logError, type Logger } from '../logger';
+import { parseCallbackData } from '../services/actions';
 import type { Store } from '../store/types';
 import { visibleLength, type Pick } from '../text';
 import * as copy from './copy';
@@ -132,8 +133,11 @@ export function doorComposer(options: DoorBotOptions): Composer<BotContext> {
     await service.leave(ctx.message.left_chat_member, ctx.message.from?.id === ctx.message.left_chat_member.id);
   });
 
-  // Any other button press in the member chat, for example one on a very old message.
-  inMemberChat.on('callback_query', async (ctx) => {
+  // A confirmation card press goes on to the action service while the chat is a registered members group, where
+  // Rais posts meeting cards. Any other button press in the member chat, for example one on a very old message, is stale.
+  inMemberChat.on('callback_query', async (ctx, next) => {
+    const data = ctx.callbackQuery.data;
+    if (memberQuestions && data !== undefined && parseCallbackData(data) !== null) return next();
     await ctx.answerCallbackQuery({ text: copy.toast.stale });
   });
 
@@ -142,6 +146,8 @@ export function doorComposer(options: DoorBotOptions): Composer<BotContext> {
   // RaisBobo, or a reply to one of its answers. A reply to the welcome, the
   // welcome back or a reminder is talk with the newcomer, not a question.
   inMemberChat.use(async (ctx, next) => {
+    // Only a confirmation card press passed on by the handler above reaches this point as a button press.
+    if (ctx.callbackQuery !== undefined) return next();
     const message = ctx.message;
     if (message === undefined || isIgnoredMessage(message)) return;
     if (typeof message.text === 'string' && whatsNewArgument(message.text, ctx.me) !== null) return next();

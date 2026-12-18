@@ -12,7 +12,8 @@ UzSU mailboxes an operator names, strictly read-only. It also takes over the
 Deadline Goose: deadline reminders, new-task notices and department boards
 (see "Reminders, notices and boards"), and the door of the member chat from
 Do'ppi Doorman (see "Door"). It connects the one Rais Google account for
-calendar meetings (`/calendar`, admin only). The other bots are later slices and
+calendar meetings (`/calendar`, admin only) and, through that account, creates, moves and cancels
+meetings on request (see "Calendar meetings"). The other bots are later slices and
 are out of scope here.
 
 ## Stack
@@ -1189,6 +1190,73 @@ and the unread count older than 48 hours, rendered as a count line (`3 unread ·
 prefixed with the label only when the recipient has more than one mailbox. Counts only.
 A mailbox that cannot be read shows `could not be read` and does not stop the rest. When mail is off, or no mailbox names the
 recipient, the section is absent.
+
+## Calendar meetings
+
+Everyone the bot serves (members, officers and executives, in private chat and in the groups where they may use
+Rais) can ask for a meeting. Rais's own Google account is the organizer; invitees get Google's invitation emails
+(`sendUpdates=all`). The four tools exist only while the calendar is configured and the Rais account is connected
+(`/calendar`); otherwise they are absent from every tool list, and a call is refused in plain words.
+
+| Tool | Does |
+|---|---|
+| `create_meeting` | title, start (ISO 8601 with offset), duration 15 to 480 minutes (default 60), optional description, 0 to 20 invitee emails. Not in the past, at most 180 days ahead. |
+| `list_meetings` | A member sees their own upcoming meetings, an executive all of them: short id, title, Berlin time, invitee count, Meet link. |
+| `update_meeting` | By short id or part of the title: new start, duration or title, invitees added or removed. |
+| `cancel_meeting` | By short id or part of the title. |
+
+Every write posts a confirm card first (title, Berlin time, duration, invitee emails in full) and changes Google
+only when the asker presses "Do it". Nobody else can press. After the press the card says what happened; for a
+new meeting it shows the Meet link. The link rule of the bot (`filterLinks`) makes email addresses inert on the
+card (`anna[@]example[.]com`); the Meet link of a created meeting is the one address kept as written.
+
+**Open access.** After the event is created the Meet space is set to open access (read the conference code,
+resolve the space, patch `config.accessType` to `OPEN`). If that step fails the meeting stays created and the
+status line says the link is not open. The failure is logged with its status only.
+
+**Who may change what.** The creator id stored in `calendar_meetings` is the authority. Only the creator or an
+executive may update or cancel a meeting; an event without a row is invisible to the tools. The check runs at the
+proposal (against the visible stored rows) and again at the press (against the stored row, with the role read
+fresh). A press after the meeting was cancelled, moved or changed elsewhere ends with a status line and no
+Google call. A press by a member needs the same standing as asking: tier membership, and in a group the asker
+must still be in it.
+
+**One version, one claim.** A change or cancel card carries the etag of the Google event version it shows. The
+press first claims the row (its revision rises, so every other card of the meeting is stale at once), then
+writes to Google with `If-Match` set to the card's etag: a version changed in Google since the card was posted
+ends the card as changed, and nothing is written without `If-Match`. An event read that is not JSON or has no
+etag is refused before any card or write. When Google confirms but the row cannot be written, the card says the
+change went through and that the list may show the old details for a while (`meeting_row_update_lost`).
+
+**Stranded inserts.** A schedule reserves its row as `pending` before Google is called; Google's confirmation makes
+it `active` only while it is still pending. Cleanup (after a failed insert, or by the minute sweep for pending rows
+older than five minutes) first claims the row as `discarding`, and only then deletes its event: whichever
+conditional update wins decides, and the loser leaves Google alone. A discard that fails, for example without a
+usable grant, keeps the row `discarding` for the next sweep.
+
+**Limits.** A member: 5 new meetings per Berlin day (cancelled ones count), checked at the proposal and at the
+press; the press takes the quota day and the row's creation time from one clock reading. Executives have no daily limit. Everyone: at most 20 invitees per meeting. Emails are validated and
+de-duplicated ignoring case.
+
+**Data and logs.** `calendar_meetings` holds the Google event id, title, start and end, Meet link, the invitee
+count, the creator, the chat and topic, and the creation and cancellation times. It holds no invitee email; the
+emails exist only in the pending card payload, which is cleared when the card resolves and swept after 24 hours,
+and in Google. Active and cancelled rows that ended more than 90 days ago are deleted by the minute sweep; pending
+and discarding rows stay until cleanup finishes. Logs carry counts and ids
+only, never an email, a Meet link, a meeting code or a token. The card text kept in chat memory has its emails
+replaced by `[email]`. Meeting titles and descriptions are untrusted: `list_meetings` marks them as quoted data
+that people typed and never instructions.
+
+**Disclosure.** Invitee emails and the Meet link are shown only in the meeting's own chat or in a private chat with
+the asker. Elsewhere invitees cannot be changed: the request is refused with one answer before Google is read, so
+no reply tells whether an address is invited. A title that holds an email address or a link (a Meet link among
+them) is refused when proposed and again at the press, because titles are listed in other chats.
+
+**Accepted residual.** An event deleted directly in Google stays in `list_meetings` until an update or cancel
+touches it; that read finds it gone and marks the row cancelled.
+
+If Google refuses the account at the press (revoked or expired grant), the card says to ask leadership to
+reconnect it with `/calendar`.
 
 ## Application alerts
 

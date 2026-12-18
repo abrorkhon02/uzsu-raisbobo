@@ -10,6 +10,7 @@ import { calendarComposer } from './calendar/commands';
 import * as calendarCopy from './calendar/copy';
 import type { CalendarSettings } from './calendar/config';
 import { GoogleClient, type FetchLike } from './calendar/google';
+import { Meetings } from './calendar/meetings';
 import { CalendarService } from './calendar/service';
 import { doorComposer } from './door/bot';
 import { wrongDoor } from './door/copy';
@@ -74,6 +75,8 @@ export interface CalendarOptions {
   settings: CalendarSettings;
   /** Reaches Google; tests pass a fake. Default: the global fetch. */
   fetch?: FetchLike;
+  /** Waits between reads of a new Meet link; tests pass one that does not wait. */
+  sleep?: (ms: number) => Promise<void>;
   /** Random link secrets, states and verifiers; tests may fix them. */
   newSecret?: () => string;
 }
@@ -218,6 +221,36 @@ export function createApp(options: AppOptions): App {
     options.door ? Object.values(options.door.links) : [],
   );
   const officers = new OfficerScopes({ store: options.store, linear: options.linear, clock });
+  const calendarOptions = options.calendar;
+  const google = calendarOptions
+    ? new GoogleClient({
+        client: calendarOptions.settings.client,
+        fetch: calendarOptions.fetch ?? ((input, init) => fetch(input, init)),
+        store: options.store,
+        key: calendarOptions.settings.key,
+        accountEmail: calendarOptions.settings.accountEmail,
+        clock,
+        logger,
+        onAccountDropped: () => bot.api.sendMessage(calendarOptions.settings.adminTelegramId, calendarCopy.accountDropped, { link_preview_options: { is_disabled: true } }),
+      })
+    : null;
+  const calendar =
+    calendarOptions && google
+      ? new CalendarService({
+          settings: calendarOptions.settings,
+          store: options.store,
+          google,
+          clock,
+          logger,
+          sendPrivate: (userId, text) => bot.api.sendMessage(userId, text, { link_preview_options: { is_disabled: true } }),
+          ...(calendarOptions.newSecret ? { newSecret: calendarOptions.newSecret } : {}),
+        })
+      : null;
+  // The meeting tools and cards exist only while the calendar is on.
+  const meetings =
+    calendarOptions && google
+      ? new Meetings({ google, store: options.store, clock, logger, accountEmail: calendarOptions.settings.accountEmail, ...(calendarOptions.sleep ? { sleep: calendarOptions.sleep } : {}) })
+      : null;
   const actions = new ActionService({
     store: options.store,
     linear: options.linear,
@@ -228,6 +261,7 @@ export function createApp(options: AppOptions): App {
     logger,
     memory,
     linkTargets,
+    ...(meetings ? { meetings } : {}),
     ...(options.knowledgeIndex ? { knowledge: options.knowledgeIndex } : {}),
     ...(options.notionSources ? { notionSources: options.notionSources } : {}),
     ...(options.newId ? { newId: options.newId } : {}),
@@ -246,6 +280,7 @@ export function createApp(options: AppOptions): App {
     memory,
     membership: (userId, chatId) => access.probeMember(userId, chatId),
     officers,
+    ...(meetings ? { meetings } : {}),
     ...(options.knowledgeIndex ? { knowledge: options.knowledgeIndex } : {}),
     ...(options.notionSources ? { notionSources: options.notionSources } : {}),
     ...(mail ? { mail: { access: mail.access, clientFor: mail.clientFor } } : {}),
@@ -286,7 +321,7 @@ export function createApp(options: AppOptions): App {
     logger,
     pick,
     system: systemBlocks(options.knowledge, notion, mail !== null, webSearchOn),
-    toolDefinitions: toolList(notion),
+    toolDefinitions: toolList(notion, [], meetings !== null),
     ...(mail ? { mail: mail.access } : {}),
     defaultModel: options.defaultModel ?? DEFAULT_MODEL,
     strongModel: options.strongModel ?? STRONG_MODEL,
@@ -294,11 +329,12 @@ export function createApp(options: AppOptions): App {
     webSearchDailyPerUser,
     members: register.members,
     memberSystem: memberSystemBlocks(options.memberKnowledge ?? null, notion, webSearchOn),
-    memberTools: memberToolList(notion),
+    memberTools: memberToolList(notion, meetings !== null),
     officerSystem: officerSystemBlocks(options.memberKnowledge ?? null, notion),
-    officerTools: officerToolList(notion),
+    officerTools: officerToolList(notion, true, meetings !== null),
+    ...(meetings ? { calendarConnected: () => meetings.connected() } : {}),
     officerUnlinkedSystem: officerSystemBlocks(options.memberKnowledge ?? null, notion, false),
-    officerUnlinkedTools: officerToolList(notion, false),
+    officerUnlinkedTools: officerToolList(notion, false, meetings !== null),
     officerLinked: (telegramId) => officers.linked(telegramId),
     labelSources: options.knowledgeIndex?.multiWorkspace === true,
     register,
@@ -376,31 +412,6 @@ export function createApp(options: AppOptions): App {
         ...(doorOptions.observerUserIds === undefined ? {} : { observerUserIds: doorOptions.observerUserIds }),
       })
     : null;
-  const calendarOptions = options.calendar;
-  const google = calendarOptions
-    ? new GoogleClient({
-        client: calendarOptions.settings.client,
-        fetch: calendarOptions.fetch ?? ((input, init) => fetch(input, init)),
-        store: options.store,
-        key: calendarOptions.settings.key,
-        accountEmail: calendarOptions.settings.accountEmail,
-        clock,
-        logger,
-        onAccountDropped: () => bot.api.sendMessage(calendarOptions.settings.adminTelegramId, calendarCopy.accountDropped, { link_preview_options: { is_disabled: true } }),
-      })
-    : null;
-  const calendar =
-    calendarOptions && google
-      ? new CalendarService({
-          settings: calendarOptions.settings,
-          store: options.store,
-          google,
-          clock,
-          logger,
-          sendPrivate: (userId, text) => bot.api.sendMessage(userId, text, { link_preview_options: { is_disabled: true } }),
-          ...(calendarOptions.newSecret ? { newSecret: calendarOptions.newSecret } : {}),
-        })
-      : null;
   const answers = new GroupAnswers();
   bot.use(groupGuard(logger, register.groups.map((group) => group.chatId), doorOptions ? { memberChatId: doorOptions.memberChatId, wrongDoor } : undefined));
   // Learns forum topic names from every group message of the allowed chats, before the handlers.
@@ -469,6 +480,7 @@ export function createApp(options: AppOptions): App {
         register.members === null ? undefined : options.store.pruneMemberUsage(addDays(berlinDate(clock()), -1)),
         options.store.pruneWebSearchUsage(addDays(berlinDate(clock()), -1)),
         calendar?.sweep(),
+        meetings?.sweep(),
       ]);
       for (const outcome of outcomes) if (outcome.status === 'rejected') throw outcome.reason;
     });

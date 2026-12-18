@@ -12,6 +12,10 @@ import type {
   ActionLogEntry,
   CalendarAccount,
   CalendarLinkRequest,
+  CalendarMeeting,
+  CalendarMeetingChange,
+  CalendarMeetingState,
+  NewCalendarMeeting,
   NewCalendarLinkRequest,
   ApplicationCursor,
   ApplicationCursorPosition,
@@ -132,6 +136,9 @@ function registerData(fields: Partial<RegisterFields>): Partial<RegisterFields> 
  * attach (Telegram id, Linear id, email) and a card apply. A write re-checks its match condition after taking it.
  */
 const REGISTER_LOCK_KEY = 7_204_116_001;
+
+/** The first half of the two-key advisory lock that serialises one creator's meeting reservations for one day. */
+const MEETING_QUOTA_LOCK_KEY = 720_411_602;
 
 /** Thrown inside the apply transaction to roll it back with a named outcome. */
 class RegisterRollback extends Error {
@@ -1228,6 +1235,91 @@ export class PrismaStore extends PrismaReminderStore implements Store {
     return count > 0;
   }
 
+  async reserveCalendarMeeting(meeting: NewCalendarMeeting, quota: { limit: number; since: Date } | null): Promise<boolean> {
+    return this.prisma.$transaction(async (tx) => {
+      if (quota !== null) {
+        // One creator's reservations for one Berlin day run one after another, so two presses cannot both see room.
+        const key = `${meeting.creatorTelegramId}:${quota.since.toISOString()}`;
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(${MEETING_QUOTA_LOCK_KEY}::int, hashtext(${key}))`;
+        const rows = await tx.$queryRaw<{ n: bigint }[]>`
+          SELECT count(*) AS "n" FROM "calendar_meetings" WHERE "creator_telegram_id" = ${BigInt(meeting.creatorTelegramId)} AND "created_at" >= ${quota.since}`;
+        if (Number(rows[0]?.n ?? 0) >= quota.limit) return false;
+      }
+      await tx.$executeRaw`
+        INSERT INTO "calendar_meetings" ("id", "event_id", "title", "start_at", "end_at", "invitee_count", "creator_telegram_id", "chat_id", "thread_id", "created_at", "state")
+        VALUES (${meeting.id}::uuid, ${meeting.eventId}, ${meeting.title}, ${meeting.startAt}, ${meeting.endAt}, ${meeting.inviteeCount},
+          ${BigInt(meeting.creatorTelegramId)}, ${BigInt(meeting.chatId)}, ${meeting.threadId}, ${meeting.createdAt}, 'pending')`;
+      return true;
+    });
+  }
+
+  async activateCalendarMeeting(id: string, meetLink: string): Promise<boolean> {
+    const count = await this.prisma.$executeRaw`
+      UPDATE "calendar_meetings" SET "state" = 'active', "meet_link" = ${meetLink} WHERE "id" = ${id}::uuid AND "state" = 'pending'`;
+    return count === 1;
+  }
+
+  async claimCalendarMeetingDiscard(id: string): Promise<boolean> {
+    const count = await this.prisma.$executeRaw`
+      UPDATE "calendar_meetings" SET "state" = 'discarding' WHERE "id" = ${id}::uuid AND "state" = 'pending'`;
+    return count === 1;
+  }
+
+  async finishCalendarMeetingDiscard(id: string, now: Date): Promise<boolean> {
+    const count = await this.prisma.$executeRaw`
+      UPDATE "calendar_meetings" SET "state" = 'cancelled', "cancelled_at" = ${now} WHERE "id" = ${id}::uuid AND "state" = 'discarding'`;
+    return count === 1;
+  }
+
+  async getCalendarMeeting(id: string): Promise<CalendarMeeting | null> {
+    const rows = await this.prisma.$queryRaw<MeetingRow[]>`SELECT ${MEETING_COLUMNS} FROM "calendar_meetings" WHERE "id" = ${id}::uuid`;
+    return rows[0] === undefined ? null : toMeeting(rows[0]);
+  }
+
+  async listCalendarMeetings(query: { endsAfter: Date; creatorTelegramId?: number }): Promise<CalendarMeeting[]> {
+    const by = query.creatorTelegramId === undefined ? Prisma.empty : Prisma.sql`AND "creator_telegram_id" = ${BigInt(query.creatorTelegramId)}`;
+    const rows = await this.prisma.$queryRaw<MeetingRow[]>`
+      SELECT ${MEETING_COLUMNS} FROM "calendar_meetings"
+      WHERE "state" = 'active' AND "end_at" > ${query.endsAfter} ${by} ORDER BY "start_at", "id"`;
+    return rows.map(toMeeting);
+  }
+
+  async listStrandedCalendarMeetings(createdBefore: Date): Promise<CalendarMeeting[]> {
+    const rows = await this.prisma.$queryRaw<MeetingRow[]>`
+      SELECT ${MEETING_COLUMNS} FROM "calendar_meetings" WHERE "state" IN ('pending', 'discarding') AND "created_at" < ${createdBefore} ORDER BY "created_at", "id"`;
+    return rows.map(toMeeting);
+  }
+
+  async claimCalendarMeeting(id: string, revision: number): Promise<boolean> {
+    const count = await this.prisma.$executeRaw`
+      UPDATE "calendar_meetings" SET "revision" = "revision" + 1 WHERE "id" = ${id}::uuid AND "state" = 'active' AND "revision" = ${revision}`;
+    return count === 1;
+  }
+
+  async updateCalendarMeeting(id: string, revision: number, change: CalendarMeetingChange): Promise<boolean> {
+    const count = await this.prisma.$executeRaw`
+      UPDATE "calendar_meetings" SET "title" = ${change.title}, "start_at" = ${change.startAt}, "end_at" = ${change.endAt}, "invitee_count" = ${change.inviteeCount},
+        "revision" = "revision" + 1
+      WHERE "id" = ${id}::uuid AND "state" = 'active' AND "revision" = ${revision}`;
+    return count === 1;
+  }
+
+  async cancelCalendarMeeting(id: string, now: Date): Promise<boolean> {
+    const count = await this.prisma.$executeRaw`
+      UPDATE "calendar_meetings" SET "state" = 'cancelled', "cancelled_at" = ${now} WHERE "id" = ${id}::uuid AND "state" = 'active'`;
+    return count === 1;
+  }
+
+  async countCalendarMeetingsCreatedSince(creatorTelegramId: number, since: Date): Promise<number> {
+    const rows = await this.prisma.$queryRaw<{ n: bigint }[]>`
+      SELECT count(*) AS "n" FROM "calendar_meetings" WHERE "creator_telegram_id" = ${BigInt(creatorTelegramId)} AND "created_at" >= ${since}`;
+    return Number(rows[0]?.n ?? 0);
+  }
+
+  pruneCalendarMeetings(before: Date): Promise<number> {
+    return this.prisma.$executeRaw`DELETE FROM "calendar_meetings" WHERE "end_at" < ${before} AND "state" IN ('active', 'cancelled')`;
+  }
+
   async recordGroupMembership(event: GroupMembershipEvent): Promise<GroupMembershipResult> {
     const duplicateUsernames = await this.prisma.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(${REGISTER_LOCK_KEY})`;
@@ -1698,6 +1790,44 @@ function deliveryRow(item: NewApplicationDelivery, now: Date, status: 'pending' 
     nextAttemptAt: now,
     createdAt: now,
     updatedAt: now,
+  };
+}
+
+interface MeetingRow {
+  id: string;
+  event_id: string;
+  title: string;
+  start_at: Date;
+  end_at: Date;
+  meet_link: string | null;
+  invitee_count: number;
+  creator_telegram_id: bigint;
+  chat_id: bigint;
+  thread_id: number | null;
+  created_at: Date;
+  state: CalendarMeetingState;
+  revision: number;
+  cancelled_at: Date | null;
+}
+
+const MEETING_COLUMNS = Prisma.sql`"id"::text AS "id", "event_id", "title", "start_at", "end_at", "meet_link", "invitee_count", "creator_telegram_id", "chat_id", "thread_id", "created_at", "state", "revision", "cancelled_at"`;
+
+function toMeeting(row: MeetingRow): CalendarMeeting {
+  return {
+    id: row.id,
+    eventId: row.event_id,
+    title: row.title,
+    startAt: row.start_at,
+    endAt: row.end_at,
+    meetLink: row.meet_link,
+    inviteeCount: row.invitee_count,
+    creatorTelegramId: Number(row.creator_telegram_id),
+    chatId: Number(row.chat_id),
+    threadId: row.thread_id,
+    createdAt: row.created_at,
+    state: row.state,
+    revision: row.revision,
+    cancelledAt: row.cancelled_at,
   };
 }
 

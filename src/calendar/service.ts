@@ -11,6 +11,8 @@ import { emailFromIdToken, GoogleError, missingScopes, shortScopeNames, type Goo
 export const LINK_TTL_MS = 15 * 60 * 1000;
 /** Link requests older than this are deleted by the sweep. */
 export const LINK_RETENTION_MS = 24 * 60 * 60 * 1000;
+/** Meetings that ended longer ago than this are deleted by the sweep. */
+export const MEETING_RETENTION_MS = 90 * 24 * 60 * 60 * 1000;
 
 export type StartOutcome = { kind: 'redirect'; location: string; state: string } | { kind: 'link_invalid' };
 
@@ -169,10 +171,11 @@ export class CalendarService {
       : { connected: true, email: account.googleEmail, scopes: shortScopeNames(account.scopes), since: berlinDateTime(account.connectedAt) };
   }
 
-  /** Deletes link requests older than a day. */
+  /** Deletes link requests older than a day and meetings that ended more than 90 days ago. */
   async sweep(): Promise<void> {
-    const before = new Date(this.options.clock().getTime() - LINK_RETENTION_MS);
-    await this.options.store.pruneCalendarLinkRequests(before);
+    const now = this.options.clock().getTime();
+    await this.options.store.pruneCalendarLinkRequests(new Date(now - LINK_RETENTION_MS));
+    await this.options.store.pruneCalendarMeetings(new Date(now - MEETING_RETENTION_MS));
   }
 
   private outcome<T extends CallbackOutcome>(result: T): T {

@@ -19,7 +19,7 @@ export const MAX_NAME_ON_CARD = 80;
 export const MAX_RESULT_LINKS = 5;
 
 /** Who may run a card: an exec, or an officer for a Linear change only. */
-export type AskerRole = 'exec' | 'officer';
+export type AskerRole = 'exec' | 'officer' | 'member';
 
 /** An officer's Linear card the press refuses before any change, with the reason its card shows. */
 export class LinearRejection extends Error {

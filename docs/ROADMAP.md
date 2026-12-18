@@ -42,7 +42,7 @@ independent test runs, owner's word per merge.
 | 3 | Application alerts also to the exec circle topic in Superheroes | pro-run Sonnet, small | 1 |
 | 4 | Notion write tools (create page, append, update a property) behind the confirm card | pro-run Sonnet, Sol review | 2 |
 | 5 | Mail drafts in UzSU style, sent by RaisBobo only after the asker presses Send | Opus high: leaves UzSU | 1 |
-| 6 | Calendar: events and invites behind the confirm card | pro-run Sonnet | decided: the Rais account |
+| 6 | **Built, on branch `feat/calendar-meetings`, not merged.** Calendar: create, list, move and cancel Google Calendar meetings from chat, each write behind the confirm card, with an open Meet link, for every member; the asker or leadership may change or cancel (see "Calendar meetings" in SPEC.md) | pro-run Sonnet | decided: the Rais account |
 | 7 | Feedback intake front door; confidential cases stay in the Toaster | design first (Fable or Opus), then build | owner: Toaster hand-off rules |
 | 8 | KPI nudges and monthly summaries on the scheduler | pro-run Sonnet | owner: which KPIs |
 | 9 | 17 low findings of the 2026-12-07 audit | ds-run, bulk | none |

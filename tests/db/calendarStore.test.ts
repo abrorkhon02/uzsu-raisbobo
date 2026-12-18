@@ -1,6 +1,6 @@
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { PrismaStore } from '../../src/store/prismaStore';
-import type { CalendarAccount, NewCalendarLinkRequest } from '../../src/store/types';
+import type { CalendarAccount, NewCalendarLinkRequest, NewCalendarMeeting } from '../../src/store/types';
 import { testPrisma, truncateAll } from '../helpers/harness';
 
 const prisma = testPrisma();
@@ -148,5 +148,180 @@ describe('calendar account', () => {
     expect(await store.deleteCalendarAccount()).toBe(true);
     expect(await store.getCalendarAccount()).toBeNull();
     expect(await store.deleteCalendarAccount()).toBe(false);
+  });
+});
+
+describe('calendar meetings', () => {
+  const ID = '3f2b8c1e-4d5a-4b6c-8d7e-9f0a1b2c3d4e';
+  const LINK = 'https://meet.google.com/abc-defg-hij';
+  function meeting(over: Partial<NewCalendarMeeting> = {}): NewCalendarMeeting {
+    return {
+      id: ID,
+      eventId: 'event-one',
+      title: 'Planning',
+      startAt: at(60),
+      endAt: at(120),
+      inviteeCount: 3,
+      creatorTelegramId: USER,
+      chatId: USER,
+      threadId: null,
+      createdAt: T0,
+      ...over,
+    };
+  }
+  /** A meeting Google confirmed: reserved without a quota, then activated. */
+  async function active(over: Partial<NewCalendarMeeting> = {}): Promise<NewCalendarMeeting> {
+    const row = meeting(over);
+    expect(await store.reserveCalendarMeeting(row, null)).toBe(true);
+    expect(await store.activateCalendarMeeting(row.id, LINK)).toBe(true);
+    return row;
+  }
+  const rowId = (n: number): string => `b0000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+
+  it('reserves a pending meeting, activates it once with its Meet link and refuses a second row for the same event', async () => {
+    expect(await store.reserveCalendarMeeting(meeting(), null)).toBe(true);
+    expect(await store.getCalendarMeeting(ID)).toEqual({ ...meeting(), meetLink: null, state: 'pending', revision: 0, cancelledAt: null });
+    expect(await store.listCalendarMeetings({ endsAfter: T0 })).toEqual([]);
+    expect(await store.activateCalendarMeeting(ID, LINK)).toBe(true);
+    expect(await store.activateCalendarMeeting(ID, 'https://meet.google.com/zzz-zzzz-zzz')).toBe(false);
+    expect(await store.getCalendarMeeting(ID)).toEqual({ ...meeting(), meetLink: LINK, state: 'active', revision: 0, cancelledAt: null });
+    expect(await store.getCalendarMeeting('00000000-0000-4000-8000-000000000000')).toBeNull();
+    await expect(store.reserveCalendarMeeting(meeting({ id: '11111111-1111-4111-8111-111111111111' }), null)).rejects.toThrow();
+  });
+
+  it('refuses a reservation at the limit, counting every state, and reserves without a quota whatever the count', async () => {
+    for (let n = 1; n <= 3; n += 1) expect(await store.reserveCalendarMeeting(meeting({ id: rowId(n), eventId: `q${n}`, createdAt: at(n) }), { limit: 3, since: T0 })).toBe(true);
+    await store.activateCalendarMeeting(rowId(1), LINK);
+    await store.claimCalendarMeetingDiscard(rowId(2));
+    await store.finishCalendarMeetingDiscard(rowId(2), at(5));
+    expect(await store.reserveCalendarMeeting(meeting({ id: rowId(4), eventId: 'q4', createdAt: at(6) }), { limit: 3, since: T0 })).toBe(false);
+    expect(await store.getCalendarMeeting(rowId(4))).toBeNull();
+    // Meetings created before the day start do not count.
+    expect(await store.reserveCalendarMeeting(meeting({ id: rowId(5), eventId: 'q5', createdAt: at(6) }), { limit: 3, since: at(2) })).toBe(true);
+    expect(await store.reserveCalendarMeeting(meeting({ id: rowId(6), eventId: 'q6', createdAt: at(7) }), null)).toBe(true);
+  });
+
+  it('lets exactly one of two concurrent reservations take the last place of the day', async () => {
+    for (let n = 1; n <= 4; n += 1) await store.reserveCalendarMeeting(meeting({ id: rowId(n), eventId: `r${n}`, createdAt: at(n) }), null);
+    const quota = { limit: 5, since: T0 };
+    const results = await Promise.all([
+      store.reserveCalendarMeeting(meeting({ id: rowId(5), eventId: 'r5', createdAt: at(10) }), quota),
+      store.reserveCalendarMeeting(meeting({ id: rowId(6), eventId: 'r6', createdAt: at(10) }), quota),
+    ]);
+    expect(results.filter(Boolean)).toHaveLength(1);
+    expect(await store.countCalendarMeetingsCreatedSince(USER, T0)).toBe(5);
+  });
+
+  it('lists active meetings that have not ended, soonest first, of one creator when asked', async () => {
+    await active({ id: 'a0000000-0000-4000-8000-000000000001', eventId: 'e1', startAt: at(300), endAt: at(360) });
+    await active({ id: 'a0000000-0000-4000-8000-000000000002', eventId: 'e2', startAt: at(60), endAt: at(120), creatorTelegramId: USER + 1 });
+    await active({ id: 'a0000000-0000-4000-8000-000000000003', eventId: 'e3', startAt: at(-120), endAt: at(-60) });
+    await active({ id: 'a0000000-0000-4000-8000-000000000004', eventId: 'e4', startAt: at(90), endAt: at(150) });
+    await store.cancelCalendarMeeting('a0000000-0000-4000-8000-000000000004', at(1));
+    await store.reserveCalendarMeeting(meeting({ id: 'a0000000-0000-4000-8000-000000000005', eventId: 'e5', startAt: at(70), endAt: at(80) }), null);
+
+    const all = await store.listCalendarMeetings({ endsAfter: T0 });
+    expect(all.map((m) => m.eventId)).toEqual(['e2', 'e1']);
+    const mine = await store.listCalendarMeetings({ endsAfter: T0, creatorTelegramId: USER });
+    expect(mine.map((m) => m.eventId)).toEqual(['e1']);
+  });
+
+  it('lists pending and discarding meetings created before a time, oldest first', async () => {
+    await store.reserveCalendarMeeting(meeting({ id: rowId(1), eventId: 'p1', createdAt: at(-10) }), null);
+    await store.reserveCalendarMeeting(meeting({ id: rowId(2), eventId: 'p2', createdAt: at(-20) }), null);
+    await store.reserveCalendarMeeting(meeting({ id: rowId(3), eventId: 'p3', createdAt: at(0) }), null);
+    await active({ id: rowId(4), eventId: 'p4', createdAt: at(-30) });
+    await store.reserveCalendarMeeting(meeting({ id: rowId(5), eventId: 'p5', createdAt: at(-40) }), null);
+    await store.claimCalendarMeetingDiscard(rowId(5));
+    await store.finishCalendarMeetingDiscard(rowId(5), at(1));
+    await store.reserveCalendarMeeting(meeting({ id: rowId(6), eventId: 'p6', createdAt: at(-15) }), null);
+    await store.claimCalendarMeetingDiscard(rowId(6));
+
+    expect((await store.listStrandedCalendarMeetings(at(-5))).map((m) => [m.eventId, m.state])).toEqual([
+      ['p2', 'pending'],
+      ['p6', 'discarding'],
+      ['p1', 'pending'],
+    ]);
+  });
+
+  it('lets exactly one of activation and the cleanup claim take a pending meeting', async () => {
+    await store.reserveCalendarMeeting(meeting({ id: rowId(1), eventId: 'x1' }), null);
+    await store.reserveCalendarMeeting(meeting({ id: rowId(2), eventId: 'x2' }), null);
+    expect(await store.activateCalendarMeeting(rowId(1), LINK)).toBe(true);
+    expect(await store.claimCalendarMeetingDiscard(rowId(1))).toBe(false);
+    expect(await store.claimCalendarMeetingDiscard(rowId(2))).toBe(true);
+    expect(await store.activateCalendarMeeting(rowId(2), LINK)).toBe(false);
+    expect(await store.claimCalendarMeetingDiscard(rowId(2))).toBe(false);
+    expect(await store.cancelCalendarMeeting(rowId(2), at(1))).toBe(false);
+    expect(await store.finishCalendarMeetingDiscard(rowId(1), at(1))).toBe(false);
+    expect(await store.finishCalendarMeetingDiscard(rowId(2), at(1))).toBe(true);
+    expect(await store.getCalendarMeeting(rowId(2))).toMatchObject({ state: 'cancelled', cancelledAt: at(1), meetLink: null });
+    await store.reserveCalendarMeeting(meeting({ id: rowId(4), eventId: 'x4' }), null);
+    const both = await Promise.all([store.activateCalendarMeeting(rowId(4), LINK), store.claimCalendarMeetingDiscard(rowId(4))]);
+    expect(both.filter(Boolean)).toHaveLength(1);
+  });
+
+  it('claims an active meeting at its revision once, raising the revision before any change is written', async () => {
+    await store.reserveCalendarMeeting(meeting(), null);
+    expect(await store.claimCalendarMeeting(ID, 0)).toBe(false);
+    await store.activateCalendarMeeting(ID, LINK);
+    const claims = await Promise.all([store.claimCalendarMeeting(ID, 0), store.claimCalendarMeeting(ID, 0)]);
+    expect(claims.filter(Boolean)).toHaveLength(1);
+    expect(await store.getCalendarMeeting(ID)).toMatchObject({ title: 'Planning', revision: 1, state: 'active' });
+    expect(await store.updateCalendarMeeting(ID, 0, { title: 'Stale', startAt: at(200), endAt: at(230), inviteeCount: 1 })).toBe(false);
+    expect(await store.updateCalendarMeeting(ID, 1, { title: 'Claimed', startAt: at(200), endAt: at(230), inviteeCount: 1 })).toBe(true);
+    expect(await store.getCalendarMeeting(ID)).toMatchObject({ title: 'Claimed', revision: 2 });
+  });
+
+  it('rewrites an active meeting at its revision only, raising the revision, and nothing else of it', async () => {
+    await store.reserveCalendarMeeting(meeting(), null);
+    expect(await store.updateCalendarMeeting(ID, 0, { title: 'Early', startAt: at(200), endAt: at(230), inviteeCount: 5 })).toBe(false);
+    await store.activateCalendarMeeting(ID, LINK);
+    expect(await store.updateCalendarMeeting(ID, 0, { title: 'Moved', startAt: at(200), endAt: at(230), inviteeCount: 5 })).toBe(true);
+    expect(await store.getCalendarMeeting(ID)).toMatchObject({ title: 'Moved', startAt: at(200), endAt: at(230), inviteeCount: 5, eventId: 'event-one', creatorTelegramId: USER, revision: 1 });
+    expect(await store.updateCalendarMeeting(ID, 0, { title: 'Stale', startAt: at(200), endAt: at(230), inviteeCount: 1 })).toBe(false);
+    await store.cancelCalendarMeeting(ID, at(5));
+    expect(await store.updateCalendarMeeting(ID, 1, { title: 'Late', startAt: at(200), endAt: at(230), inviteeCount: 1 })).toBe(false);
+    expect((await store.getCalendarMeeting(ID))!.title).toBe('Moved');
+    expect(await store.updateCalendarMeeting('00000000-0000-4000-8000-000000000000', 0, { title: 'x', startAt: at(1), endAt: at(2), inviteeCount: 0 })).toBe(false);
+  });
+
+  it('cancels an active meeting once and keeps the first cancellation time, and leaves a pending one to cleanup', async () => {
+    await active();
+    expect(await store.cancelCalendarMeeting(ID, at(5))).toBe(true);
+    expect(await store.cancelCalendarMeeting(ID, at(9))).toBe(false);
+    expect(await store.getCalendarMeeting(ID)).toMatchObject({ state: 'cancelled', cancelledAt: at(5) });
+    await store.reserveCalendarMeeting(meeting({ id: rowId(1), eventId: 'pending-one' }), null);
+    expect(await store.cancelCalendarMeeting(rowId(1), at(6))).toBe(false);
+    expect(await store.getCalendarMeeting(rowId(1))).toMatchObject({ state: 'pending' });
+  });
+
+  it('counts what one person created since a time, whatever the state', async () => {
+    await active({ id: rowId(1), eventId: 'c1', createdAt: at(-60) });
+    await active({ id: rowId(2), eventId: 'c2', createdAt: at(10) });
+    await active({ id: rowId(3), eventId: 'c3', createdAt: at(20) });
+    await active({ id: rowId(4), eventId: 'c4', createdAt: at(20), creatorTelegramId: USER + 1 });
+    await store.reserveCalendarMeeting(meeting({ id: rowId(5), eventId: 'c5', createdAt: at(25) }), null);
+    await store.cancelCalendarMeeting(rowId(3), at(30));
+
+    expect(await store.countCalendarMeetingsCreatedSince(USER, T0)).toBe(3);
+    expect(await store.countCalendarMeetingsCreatedSince(USER, at(-120))).toBe(4);
+    expect(await store.countCalendarMeetingsCreatedSince(USER + 2, at(-120))).toBe(0);
+  });
+
+  it('prunes active and cancelled meetings that ended before the date, and never a pending or discarding one', async () => {
+    await active({ id: 'c0000000-0000-4000-8000-000000000001', eventId: 'p1', startAt: at(-300), endAt: at(-240) });
+    await active({ id: 'c0000000-0000-4000-8000-000000000002', eventId: 'p2', startAt: at(-100), endAt: at(-50) });
+    await store.reserveCalendarMeeting(meeting({ id: 'c0000000-0000-4000-8000-000000000003', eventId: 'p3', startAt: at(-300), endAt: at(-240) }), null);
+    await store.reserveCalendarMeeting(meeting({ id: 'c0000000-0000-4000-8000-000000000004', eventId: 'p4', startAt: at(-300), endAt: at(-240) }), null);
+    await store.claimCalendarMeetingDiscard('c0000000-0000-4000-8000-000000000004');
+    await active({ id: 'c0000000-0000-4000-8000-000000000005', eventId: 'p5', startAt: at(-300), endAt: at(-240) });
+    await store.cancelCalendarMeeting('c0000000-0000-4000-8000-000000000005', at(-200));
+    expect(await store.pruneCalendarMeetings(at(-100))).toBe(2);
+    expect(await store.getCalendarMeeting('c0000000-0000-4000-8000-000000000003')).toMatchObject({ state: 'pending' });
+    expect(await store.getCalendarMeeting('c0000000-0000-4000-8000-000000000004')).toMatchObject({ state: 'discarding' });
+    expect(await store.getCalendarMeeting('c0000000-0000-4000-8000-000000000005')).toBeNull();
+    expect(await store.getCalendarMeeting('c0000000-0000-4000-8000-000000000001')).toBeNull();
+    expect(await store.getCalendarMeeting('c0000000-0000-4000-8000-000000000002')).not.toBeNull();
   });
 });

@@ -1,10 +1,10 @@
 import { z } from 'zod';
-import { actionLog, actionLogClauses, cardStatus, commentPrefix, createIssueLog, forgetStatus, linearStatus, notionStatus, personStatus, pollStatus, reminderStatus, SAVE_QUESTION, saveStatus } from '../copy';
+import { actionLog, actionLogClauses, cardStatus, commentPrefix, createIssueLog, forgetStatus, linearStatus, meetingDone, meetingStatus, notionStatus, personStatus, pollStatus, reminderStatus, SAVE_QUESTION, saveStatus } from '../copy';
 import { REGISTER_FIELDS, type RegisterField } from '../register/fields';
 import { berlinDateTime } from '../clock';
 import { priorityLabel, type IssueUpdate, type LinearClient, type LinearIssue } from '../linear/types';
 import { WRITABLE_PROPERTY_TYPES } from '../notion/types';
-import { MAX_LABEL_NAME_CHARS, MAX_LABELS, MAX_POLL_OPTION_CHARS, MAX_POLL_OPTIONS, MAX_POLL_QUESTION_CHARS, MAX_REMINDER_TEXT_CHARS, MAX_TITLE_CHARS, MAX_UPDATE_ISSUES, MIN_POLL_OPTIONS, MIN_UPDATE_ISSUES, REMINDER_REPEATS } from './definitions';
+import { MAX_LABEL_NAME_CHARS, MAX_MEETING_DESCRIPTION_CHARS, MAX_MEETING_INVITEES, MAX_MEETING_TITLE_CHARS, MAX_MEETING_MINUTES, MIN_MEETING_MINUTES, MAX_LABELS, MAX_POLL_OPTION_CHARS, MAX_POLL_OPTIONS, MAX_POLL_QUESTION_CHARS, MAX_REMINDER_TEXT_CHARS, MAX_TITLE_CHARS, MAX_UPDATE_ISSUES, MIN_POLL_OPTIONS, MIN_UPDATE_ISSUES, REMINDER_REPEATS } from './definitions';
 import { safeUrl } from '../reminders/html';
 import { htmlToPlain } from '../format/html';
 import { escapeHtml, singleLine, textBlock } from '../text';
@@ -75,6 +75,8 @@ const notionTarget = {
   targetTitle: z.string(),
   targetUrl: z.string(),
 };
+
+const meetingMinutes = z.number().int().min(MIN_MEETING_MINUTES).max(MAX_MEETING_MINUTES);
 
 /** Where a poll or pin goes: its forum topic and the message the asker answered. The chat is the card's own. */
 const chatTarget = {
@@ -223,6 +225,53 @@ export const payloadSchema = z.discriminatedUnion('kind', [
     dueAt: z.string().min(1),
     repeat: z.enum(REMINDER_REPEATS),
   }),
+  z.object({
+    kind: z.literal('meeting_create'),
+    askerName: z.string(),
+    ...chatTarget,
+    title: z.string().min(1).max(MAX_MEETING_TITLE_CHARS),
+    description: z.string().max(MAX_MEETING_DESCRIPTION_CHARS).nullable(),
+    /** The start as an ISO UTC string. */
+    startAt: z.string().min(1),
+    durationMin: meetingMinutes,
+    invitees: z.array(z.string().min(1)).max(MAX_MEETING_INVITEES),
+  }),
+  z.object({
+    kind: z.literal('meeting_update'),
+    askerName: z.string(),
+    ...chatTarget,
+    /** The stored meeting; the press reads it again and takes the event id and the creator from the row, never from here. */
+    meetingId: z.string().min(1),
+    title: z.string(),
+    /** The start and length the card was posted with, shown on the card. */
+    startAt: z.string().min(1),
+    durationMin: z.number().int().min(1),
+    /** The row's revision when the card was posted: a press finds the meeting changed when the row moved on. */
+    revision: z.number().int().min(0),
+    /** The Google version of the event the card shows; the press sends it as If-Match. A card without one is refused. */
+    etag: z.string().min(1).optional(),
+    newTitle: z.string().min(1).max(MAX_MEETING_TITLE_CHARS).optional(),
+    newStartAt: z.string().min(1).optional(),
+    newDurationMin: meetingMinutes.optional(),
+    addInvitees: z.array(z.string().min(1)).max(MAX_MEETING_INVITEES),
+    removeInvitees: z.array(z.string().min(1)).max(MAX_MEETING_INVITEES),
+  }),
+  z.object({
+    kind: z.literal('meeting_cancel'),
+    askerName: z.string(),
+    ...chatTarget,
+    meetingId: z.string().min(1),
+    title: z.string(),
+    startAt: z.string().min(1),
+    durationMin: z.number().int().min(1),
+    revision: z.number().int().min(0),
+    /** The Google version of the event the card shows; the press sends it as If-Match. A card without one is refused. */
+    etag: z.string().min(1).optional(),
+    /** The invitees Google held when the card was posted, as the card shows them. */
+    invitees: z.array(z.string()).max(MAX_MEETING_INVITEES * 2),
+    /** Set when the card is posted outside the meeting's own chat and the asker's private chat: it shows a count only. */
+    hideInvitees: z.literal(true).optional(),
+  }),
 ]);
 
 export type ActionPayload = z.infer<typeof payloadSchema>;
@@ -251,6 +300,15 @@ export function isNotionAction(payload: ActionPayload): payload is NotionActionP
   return payload.kind === 'notion_create_page' || payload.kind === 'notion_append' || payload.kind === 'notion_update_property';
 }
 
+/** A meeting card: schedule, change or cancel. */
+export type MeetingActionPayload = Extract<ActionPayload, { kind: 'meeting_create' | 'meeting_update' | 'meeting_cancel' }>;
+
+export const MEETING_KINDS: readonly string[] = ['meeting_create', 'meeting_update', 'meeting_cancel'];
+
+export function isMeetingAction(payload: ActionPayload): payload is MeetingActionPayload {
+  return MEETING_KINDS.includes(payload.kind);
+}
+
 export function parsePayload(value: unknown): ActionPayload | null {
   const result = payloadSchema.safeParse(value);
   return result.success ? result.data : null;
@@ -272,6 +330,9 @@ export function payloadIdentifier(payload: ActionPayload): string | null {
     case 'pin_message':
     case 'unpin_message':
     case 'chat_reminder':
+    case 'meeting_create':
+    case 'meeting_update':
+    case 'meeting_cancel':
       return null;
     default:
       return payload.identifier;
@@ -311,6 +372,26 @@ interface CardParts {
   /** Extra one-line facts under a new issue's title, escaped HTML. */
   detail: string | null;
   block: string | null;
+}
+
+/** A meeting start as the card shows it: Berlin date and time, or a marker when the stored instant is unreadable. */
+function meetingStart(iso: string): string {
+  const start = new Date(iso);
+  return Number.isNaN(start.getTime()) ? 'unknown time' : berlinDateTime(start);
+}
+
+function meetingWhen(startAt: string, durationMin: number): string {
+  return `${meetingStart(startAt)} Berlin time · ${durationMin} minutes`;
+}
+
+/** Invitee emails in full, or a plain none. */
+function emailList(emails: readonly string[]): string {
+  return emails.length === 0 ? 'none' : emails.join(', ');
+}
+
+/** How many people are invited, for a card that must not show their emails. */
+function inviteeTally(count: number): string {
+  return count === 0 ? 'none' : `${count} ${count === 1 ? 'person' : 'people'}`;
 }
 
 function quote(text: string): string {
@@ -450,6 +531,31 @@ function cardParts(payload: ActionPayload, today?: string): CardParts {
         block: null,
       };
     }
+    case 'meeting_create':
+      return {
+        header: 'Schedule a meeting',
+        issue: escapeHtml(singleLine(payload.title)),
+        detail: escapeHtml([meetingWhen(payload.startAt, payload.durationMin), `Invitees: ${emailList(payload.invitees)}`].join('\n')),
+        block: payload.description === null || payload.description === '' ? null : quote(payload.description),
+      };
+    case 'meeting_update': {
+      const rows: string[] = [];
+      if (payload.newTitle !== undefined) rows.push(`Title: ${singleLine(payload.title)} → ${singleLine(payload.newTitle)}`);
+      if (payload.newStartAt !== undefined) rows.push(`Start: ${meetingStart(payload.startAt)} → ${meetingStart(payload.newStartAt)} Berlin time`);
+      if (payload.newDurationMin !== undefined) rows.push(`Duration: ${payload.durationMin} → ${payload.newDurationMin} minutes`);
+      if (payload.addInvitees.length > 0) rows.push(`Add: ${emailList(payload.addInvitees)}`);
+      if (payload.removeInvitees.length > 0) rows.push(`Remove: ${emailList(payload.removeInvitees)}`);
+      return { header: 'Change a meeting', issue: escapeHtml(singleLine(payload.title)), detail: escapeHtml(rows.join('\n')), block: null };
+    }
+    case 'meeting_cancel':
+      return {
+        header: 'Cancel a meeting',
+        issue: escapeHtml(singleLine(payload.title)),
+        detail: escapeHtml(
+          [meetingWhen(payload.startAt, payload.durationMin), `Invitees: ${payload.hideInvitees === true ? inviteeTally(payload.invitees.length) : emailList(payload.invitees)}`].join('\n'),
+        ),
+        block: null,
+      };
     case 'create_issue': {
       const facts = [payload.assigneeName === null ? null : shown(payload.assigneeName), payload.dueDate === null ? null : `due ${dayLabel(payload.dueDate, today)}`].filter(
         (fact): fact is string => fact !== null,
@@ -551,6 +657,10 @@ function resultTarget(payload: ActionPayload): string {
       return payload.pollQuestion === null ? 'Message' : escapeHtml(shown(`Poll: ${payload.pollQuestion}`, MAX_TITLE_ON_CARD));
     case 'chat_reminder':
       return escapeHtml(shown(payload.text, MAX_TITLE_ON_CARD));
+    case 'meeting_create':
+    case 'meeting_update':
+    case 'meeting_cancel':
+      return escapeHtml(shown(payload.title, MAX_TITLE_ON_CARD));
   }
 }
 
@@ -607,6 +717,15 @@ export function cardResultText(
       return pollStatus.done[payload.kind];
     case 'chat_reminder':
       return reminderStatus.done;
+    case 'meeting_create': {
+      const link = created === undefined ? null : safeUrl(created.url);
+      const done = meetingDone.create(escapeHtml(singleLine(payload.title)));
+      return [done, ...(link === null ? [] : [`Meet link: ${escapeHtml(link)}`]), ...(note === 'not_open' ? [meetingStatus.notOpen] : [])].join('\n');
+    }
+    case 'meeting_update':
+      return [meetingDone.update(escapeHtml(singleLine(payload.newTitle ?? payload.title))), ...(note === 'late' ? [meetingStatus.late] : [])].join('\n');
+    case 'meeting_cancel':
+      return [meetingDone.cancel(escapeHtml(singleLine(payload.title))), ...(note === 'late' ? [meetingStatus.late] : [])].join('\n');
   }
 }
 
@@ -640,6 +759,10 @@ export function cardResultLink(payload: ActionPayload, state: CardState, created
       return openIssueLink(payload);
     case 'create_issue':
       return created === undefined ? null : openIssueLink(created);
+    case 'meeting_create': {
+      const url = created === undefined ? null : safeUrl(created.url);
+      return url === null ? null : { label: 'Open Meet', url };
+    }
     case 'notion_create_page':
     case 'notion_append':
     case 'notion_update_property': {
@@ -718,6 +841,10 @@ function statusLine(payload: ActionPayload, state: CardState, note: CardNote | u
       return pollCardStatus(payload.kind, state, isPollNote(note) ? note : undefined);
     case 'chat_reminder':
       return reminderCardStatus(state, isReminderNote(note) ? note : undefined);
+    case 'meeting_create':
+    case 'meeting_update':
+    case 'meeting_cancel':
+      return meetingCardStatus(state, isMeetingNote(note) ? note : undefined);
     case 'notion_create_page':
     case 'notion_append':
     case 'notion_update_property':
@@ -751,7 +878,9 @@ export type PollNote = keyof typeof pollStatus.rejected;
 export type ReminderNote = keyof typeof reminderStatus.rejected;
 /** Why an officer's Linear card ended without a change at the press. */
 export type LinearNote = keyof typeof linearStatus.rejected;
-export type CardNote = PersonNote | NotionNote | PollNote | ReminderNote | LinearNote;
+/** Why a meeting card ended without its change, or that a scheduled meeting's Meet link is not open. */
+export type MeetingNote = keyof typeof meetingStatus.rejected | 'not_open' | 'late';
+export type CardNote = PersonNote | NotionNote | PollNote | ReminderNote | LinearNote | MeetingNote;
 
 const LINEAR_NOTES: readonly string[] = Object.keys(linearStatus.rejected);
 const isLinearNote = (note: CardNote | undefined): note is LinearNote => note !== undefined && LINEAR_NOTES.includes(note);
@@ -765,6 +894,17 @@ const isPollNote = (note: CardNote | undefined): note is PollNote => note !== un
 
 const REMINDER_NOTES: readonly string[] = Object.keys(reminderStatus.rejected);
 const isReminderNote = (note: CardNote | undefined): note is ReminderNote => note !== undefined && REMINDER_NOTES.includes(note);
+
+const MEETING_NOTES: readonly string[] = [...Object.keys(meetingStatus.rejected), 'not_open', 'late'];
+const isMeetingNote = (note: CardNote | undefined): note is MeetingNote => note !== undefined && MEETING_NOTES.includes(note);
+
+/** A meeting card says what happened in the calendar, or in plain words why nothing did. A pending card has no status line. */
+function meetingCardStatus(state: CardState, note: MeetingNote | undefined): string | null {
+  if (state === 'done') return note === 'not_open' ? meetingStatus.notOpen : note === 'late' ? meetingStatus.late : null;
+  if (state === 'failed') return note === undefined || note === 'not_open' || note === 'late' ? meetingStatus.failed : meetingStatus.rejected[note];
+  if (state === 'interrupted') return meetingStatus.interrupted;
+  return cardStatus[state];
+}
 
 /** A reminder card says it is set, or in plain words why not. */
 function reminderCardStatus(state: CardState, note: ReminderNote | undefined): string | null {
@@ -811,6 +951,8 @@ export interface ExecutionResult {
   url?: string;
   /** A Notion write that landed in part: the page to check (the created page, or the target of an append). */
   partial?: { id: string; url: string };
+  /** What the done card adds to its outcome, when the action finished with a caveat. */
+  note?: CardNote;
 }
 
 type ChangePayload = Extract<ActionPayload, { kind: 'set_due_date' | 'set_state' | 'assign' | 'update_issue' }>;
@@ -926,5 +1068,9 @@ export async function executeAction(linear: LinearClient, payload: ActionPayload
       throw new Error('a poll or pin is run by the action service, never through Linear');
     case 'chat_reminder':
       throw new Error('a reminder is stored by the action service, never through Linear');
+    case 'meeting_create':
+    case 'meeting_update':
+    case 'meeting_cancel':
+      throw new Error('a meeting is changed by the action service, never through Linear');
   }
 }

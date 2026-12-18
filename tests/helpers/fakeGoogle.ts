@@ -60,6 +60,8 @@ export interface FetchCall {
   /** The body as sent, for JSON requests. */
   rawBody: string | null;
   authorization: string | null;
+  /** The If-Match header, when one was sent. */
+  ifMatch: string | null;
 }
 
 /** Google's token, revoke and Calendar endpoints, scripted per test. Unknown URLs fail the call. */
@@ -91,6 +93,12 @@ export class FakeGoogle {
   failMeetPatchWith: number | null = null;
   /** Makes the next event DELETE fail with this HTTP status, or throw for 'throw'. */
   failDeleteWith: number | 'throw' | null = null;
+  /** Makes the next event insert succeed at Google while its answer is lost (the request throws). */
+  loseNextInsertAnswer = false;
+  /** Makes the next event read answer a body that is not JSON, or an event without its etag. */
+  breakNextRead: 'json' | 'no_etag' | null = null;
+  /** Runs before an event PATCH or DELETE is applied, for looking at the database at that moment. */
+  beforeWrite: (() => Promise<void>) | null = null;
   /** The message of every Meet error body. */
   meetErrorMessage = 'The caller does not have permission';
   meetErrorStatus = 'PERMISSION_DENIED';
@@ -99,6 +107,7 @@ export class FakeGoogle {
   /** The body sent with `revokeAnswer`. */
   revokeBody = '';
   private eventCount = 0;
+  private etagCount = 0;
   private pendingLeft = 0;
   private accessCount = 0;
   expiresIn = 3600;
@@ -115,6 +124,18 @@ export class FakeGoogle {
 
   private onExchange: () => void = () => undefined;
 
+  /** A change made in Google outside Rais, for example an attendee added in the calendar: the event's etag moves on. */
+  touch(id: string, change: Record<string, unknown>): void {
+    const event = this.events.get(id);
+    if (event === undefined) throw new Error(`no event ${id}`);
+    this.events.set(id, { ...event, ...change, etag: this.nextEtag() });
+  }
+
+  private nextEtag(): string {
+    this.etagCount += 1;
+    return `"etag-${this.etagCount}"`;
+  }
+
   grant(code: string, grant: CodeGrant = {}): void {
     this.codes.set(code, { refresh_token: `refresh-${code}`, scope: FULL_SCOPE, id_token: idToken(), ...grant });
   }
@@ -123,7 +144,8 @@ export class FakeGoogle {
     const method = init?.method ?? 'GET';
     const body = typeof init?.body === 'string' ? new URLSearchParams(init.body) : null;
     const authorization = new Headers(init?.headers).get('authorization');
-    this.calls.push({ url: input, method, body, rawBody: typeof init?.body === 'string' ? init.body : null, authorization });
+    const ifMatch = new Headers(init?.headers).get('if-match');
+    this.calls.push({ url: input, method, body, rawBody: typeof init?.body === 'string' ? init.body : null, authorization, ifMatch });
     const json = (status: number, value: unknown): Promise<Response> =>
       Promise.resolve(new Response(JSON.stringify(value), { status, headers: { 'content-type': 'application/json' } }));
     if (input === TEST_CLIENT.tokenUri && method === 'POST' && body !== null) {
@@ -183,17 +205,32 @@ export class FakeGoogle {
     const [pathname = ''] = path.split('?');
     if (method === 'POST' && pathname === '/calendars/primary/events') {
       this.eventCount += 1;
-      const id = `event${this.eventCount}`;
       const sent = JSON.parse(typeof init?.body === 'string' ? init.body : '{}') as Record<string, unknown>;
-      const event = { ...sent, id, conferenceData: { createRequest: { status: { statusCode: 'pending' } } } };
+      // A client-chosen id is honoured, as Calendar does; a second insert under the same id is refused.
+      const id = typeof sent.id === 'string' ? sent.id : `event${this.eventCount}`;
+      if (this.events.has(id) || this.deletedEvents.includes(id)) return json(409, { error: { code: 409, status: 'ALREADY_EXISTS', message: 'The requested identifier already exists.' } });
+      const event = { ...sent, id, etag: this.nextEtag(), conferenceData: { createRequest: { status: { statusCode: 'pending' } } } };
       this.events.set(id, event);
       this.pendingLeft = this.pendingReads;
+      if (this.loseNextInsertAnswer) {
+        this.loseNextInsertAnswer = false;
+        return Promise.reject(new TypeError('socket hang up'));
+      }
       return json(200, this.pendingLeft > 0 ? event : this.ready(event));
     }
     const match = pathname.match(/^\/calendars\/primary\/events\/([^/]+)$/);
     const id = match?.[1];
     const event = id === undefined ? undefined : this.events.get(id);
     if (id === undefined || event === undefined) return json(404, { error: { code: 404, status: 'NOT_FOUND', message: 'Not Found' } });
+    const ifMatch = new Headers(init?.headers).get('if-match');
+    if ((method === 'PATCH' || method === 'DELETE') && this.beforeWrite !== null) {
+      const hook = this.beforeWrite;
+      this.beforeWrite = null;
+      return hook().then(() => this.calendar(method, path, init, json));
+    }
+    if ((method === 'PATCH' || method === 'DELETE') && ifMatch !== null && ifMatch !== event.etag) {
+      return json(412, { error: { code: 412, status: 'FAILED_PRECONDITION', message: 'Precondition Failed' } });
+    }
     if (method === 'DELETE') {
       if (this.failDeleteWith === 'throw') return Promise.reject(new TypeError('socket hang up at abc-defg-hij'));
       if (this.failDeleteWith !== null) return json(this.failDeleteWith, { error: { code: this.failDeleteWith, status: 'INTERNAL', message: 'delete failed' } });
@@ -202,11 +239,21 @@ export class FakeGoogle {
       return Promise.resolve(new Response(null, { status: 204 }));
     }
     if (method === 'GET') {
+      const broken = this.breakNextRead;
+      this.breakNextRead = null;
+      if (broken === 'json') return Promise.resolve(new Response('<html>busy</html>', { status: 200, headers: { 'content-type': 'text/html' } }));
+      if (broken === 'no_etag') return json(200, Object.fromEntries(Object.entries(this.ready(event)).filter(([key]) => key !== 'etag')));
       if (this.pendingLeft > 0) {
         this.pendingLeft -= 1;
         if (this.pendingLeft > 0) return json(200, event);
       }
       return json(200, this.ready(event));
+    }
+    if (method === 'PATCH') {
+      const sent = JSON.parse(typeof init?.body === 'string' ? init.body : '{}') as Record<string, unknown>;
+      const merged = { ...event, ...sent, etag: this.nextEtag() };
+      this.events.set(id, merged);
+      return json(200, this.ready(merged));
     }
     return json(200, { items: [] });
   }

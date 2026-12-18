@@ -21,7 +21,7 @@ import type { MemberRequestOutcome, SpendPool, Store } from './store/types';
 import { canSummariseGroup, collectSummaryMaterial, loadSummaryRoles, redact, resolveSummaryTarget, SUMMARY_DENIED, SUMMARY_MAX_CHARS, SUMMARY_PRIVATELY, SUMMARY_SEND_FAILED, SUMMARY_UNREACHABLE, type ResolvedSummaryTarget, type SummaryMaterial, type TargetResolution } from './summaries/chatSummaries';
 import { summaryPlacement } from './summaries/scope';
 import { truncate, type Pick } from './text';
-import { inputSchemas, isToolName, LINEAR_WRITE_TOOLS, mailTools, TOOLS } from './tools/definitions';
+import { CALENDAR_TOOL_NAMES, inputSchemas, isToolName, LINEAR_WRITE_TOOLS, mailTools, TOOLS } from './tools/definitions';
 import { closePings, type ExecToolContext, type MemberToolContext, type ToolContext, type ToolRunner, type TurnFacts } from './tools/runner';
 
 export const MAX_TOOL_ROUNDS = 6;
@@ -122,6 +122,8 @@ export interface AssistantOptions {
   officerSystem?: Anthropic.TextBlockParam[];
   /** The tools offered to an officer linked to Linear: the member tools plus the Linear tools of their own teams. */
   officerTools?: Anthropic.Tool[];
+  /** Whether the Rais Google account is connected; absent, the tool lists are used as given. */
+  calendarConnected?: () => Promise<boolean>;
   /** The system blocks of an officer not linked to Linear in the register; absent falls back to the member blocks. */
   officerUnlinkedSystem?: Anthropic.TextBlockParam[];
   /** The tools offered to an officer not linked to Linear: the member tools, no Linear. */
@@ -258,7 +260,7 @@ export class Assistant {
     // when the access rule returns a mailbox here, which is never a group.
     const mailboxes = this.options.mail ? await this.options.mail.mailboxesFor(userId, question.context.chat) : [];
     const base = this.options.toolDefinitions ?? TOOLS;
-    const tools = mailboxes.length === 0 ? base : [...base, ...mailTools(mailboxes.map((mailbox) => mailbox.label))];
+    const tools = await this.withCalendar(mailboxes.length === 0 ? base : [...base, ...mailTools(mailboxes.map((mailbox) => mailbox.label))]);
     const now = this.options.clock();
     return this.converse({
       text: question.text,
@@ -278,6 +280,19 @@ export class Assistant {
       stillServed: async () => (await this.options.access.execIn(userId, question.context.chat.id)) !== null,
       live: question.live,
     });
+  }
+
+  /** The tools, without the meeting tools while no Google account is connected (or the check fails): they are offered only when they can work. */
+  private async withCalendar(tools: Anthropic.Tool[]): Promise<Anthropic.Tool[]> {
+    const connected = this.options.calendarConnected;
+    if (connected === undefined || !tools.some((tool) => CALENDAR_TOOL_NAMES.has(tool.name))) return tools;
+    let on = false;
+    try {
+      on = await connected();
+    } catch (error) {
+      logError(this.options.logger, error, 'calendar_state_failed');
+    }
+    return on ? tools : tools.filter((tool) => !CALENDAR_TOOL_NAMES.has(tool.name));
   }
 
   /** Whether this member has used today's cap, so a file need not be downloaded; counts nothing. A store failure says no, and the counted take decides. */
@@ -331,7 +346,7 @@ export class Assistant {
     // An officer gets Linear only when the register links them to a Linear user; a failed lookup offers no Linear.
     const linked = officer && (await this.officerLinked(userId));
     const system = officer ? ((linked ? this.options.officerSystem : this.options.officerUnlinkedSystem) ?? memberSystem) : memberSystem;
-    const tools = officer ? ((linked ? this.options.officerTools : this.options.officerUnlinkedTools) ?? []) : (this.options.memberTools ?? []);
+    const tools = await this.withCalendar(officer ? ((linked ? this.options.officerTools : this.options.officerUnlinkedTools) ?? []) : (this.options.memberTools ?? []));
     const now = this.options.clock();
     const chatAccess = question.context.placement.chatId < 0 ? { chatId: question.context.placement.chatId } : {};
     return this.converse({

@@ -18,7 +18,7 @@ export interface CallbackHandlerOptions {
 /**
  * Presses on confirmation cards. A presser who is not an exec in the card's
  * chat (a private chat or an exec group) gets an empty answer and nothing else: no lookup, no
- * toast, no audit row. Only the asker's press counts; other allowed people
+ * toast, no audit row; a member of Rais reaches the press only for a card button, and the press answers them only on a meeting card. Only the asker's press counts; other allowed people
  * get a short toast. The Linear change and the card edit start at once,
  * outside the update loop and one at a time per action, without waiting for
  * the press to be answered: a stalled answer must not hold a claimed action
@@ -35,6 +35,8 @@ export function callbackComposer(options: CallbackHandlerOptions): Composer<BotC
         ? await options.access.allowedPerson(ctx.from.id)
         : (await options.access.execIn(ctx.from.id, chatId)) || (await options.access.officerIn(ctx.from.id, chatId));
     if (allowed) return next();
+    // A member passes only on a card button: ActionService lets them press only their own meeting cards, and says nothing else.
+    if (chatId !== undefined && parseCallbackData(ctx.callbackQuery.data ?? '') !== null && (await options.access.tier(ctx.from.id, chatId < 0 ? { chatId } : {})).kind !== 'none') return next();
     await ctx.answerCallbackQuery().catch((error: unknown) => logError(options.logger, error, 'press_answer_failed'));
   });
   composer.on('callback_query:data', async (ctx) => {
