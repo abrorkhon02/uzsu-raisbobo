@@ -50,7 +50,7 @@ const ISSUE_FIELDS = `
   team { id key name }
   state { id name type position }
   assignee { id name email }
-  labels { nodes { id name } }
+  labels(first: 20) { nodes { id name } }
   trashed
   archivedAt
 `;
@@ -203,13 +203,14 @@ export class HttpLinearClient implements LinearClient {
       const data: { issueLabels?: { nodes?: unknown[]; pageInfo?: unknown } } = await this.request(
         `query TeamLabels($team: ID, $after: String) {
            issueLabels(filter: { or: [{ team: { id: { eq: $team } } }, { team: { null: true } }] }, first: 100, after: $after) {
-             nodes { id name }
+             nodes { id name isGroup }
              pageInfo { hasNextPage endCursor }
            }
          }`,
         { team: teamId, after },
       );
       for (const node of data.issueLabels?.nodes ?? []) {
+        if (asObject(node)?.isGroup === true) continue;
         const label = parseLabel(node);
         if (label) labels.push(label);
       }

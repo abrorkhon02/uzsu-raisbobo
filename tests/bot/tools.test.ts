@@ -37,12 +37,9 @@ describe('read tools', () => {
           identifier: 'OPS-12',
           title: 'Book the hall for the winter meetup',
           team: 'Operations',
-          workspace: null,
           state: 'Todo',
           assignee: 'Amina',
           due_date: '2026-11-20',
-          labels: [],
-          priority: null,
           url: 'https://linear.app/example/issue/OPS-12',
         },
       ],
@@ -60,7 +57,7 @@ describe('read tools', () => {
     for (let n = 1; n <= 130; n += 1) {
       h.linear.issues.push({ ...template, id: `i${n}`, identifier: `OPS-${100 + n}`, title: n <= 4 ? `Weihnachtsmarkt Stadt ${n} - Report` : `Other task ${n}` });
     }
-    h.model.script(tool('list_issues', { query: 'weihnachtsmarkt' }), tool('list_issues', {}), text('Done.'));
+    h.model.script(tool('list_issues', { query: '  weihnachtsmarkt ' }), tool('list_issues', {}), text('Done.'));
 
     await h.send(privateText(TG.amina, 'who organised the Weihnachtsmarkt?'));
 
@@ -72,13 +69,21 @@ describe('read tools', () => {
     expect(all).toMatchObject({ total: 130, truncated: true });
   });
 
-  it('list_issues rejects a query that is too short or too long', async () => {
-    h.model.script(tool('list_issues', { query: 'a' }), tool('list_issues', { query: 'x'.repeat(65) }), text('Done.'));
+  it('list_issues rejects a query that is too short or too long and accepts the bounds', async () => {
+    h.model.script(
+      tool('list_issues', { query: 'a' }),
+      tool('list_issues', { query: 'x'.repeat(65) }),
+      tool('list_issues', { query: 'ab' }),
+      tool('list_issues', { query: 'x'.repeat(64) }),
+      text('Done.'),
+    );
 
     await h.send(privateText(TG.amina, 'find it'));
 
     expect(h.model.toolResults(1)[0]).toMatchObject({ is_error: true });
     expect(h.model.toolResults(2)[0]).toMatchObject({ is_error: true });
+    expect(h.model.toolResults(3)[0]).not.toMatchObject({ is_error: true });
+    expect(h.model.toolResults(4)[0]).not.toMatchObject({ is_error: true });
   });
 
   it('list_issues and get_issue return the priority as a word', async () => {
@@ -125,7 +130,7 @@ describe('read tools', () => {
     const issues = (resultJson(1) as { issues: { identifier: string; due_date: string }[] }).issues;
     expect(issues).toHaveLength(100);
     expect(issues[0]).toMatchObject({ identifier: 'IT-101', due_date: '2026-12-01' });
-    expect(Object.keys(issues[0]!).sort()).toEqual(['assignee', 'due_date', 'identifier', 'labels', 'priority', 'state', 'team', 'title', 'url', 'workspace']);
+    expect(Object.keys(issues[0]!).sort()).toEqual(['due_date', 'identifier', 'state', 'team', 'title', 'url']);
   });
 
   it('list_issues never drops the soonest-due issue behind many recently updated ones', async () => {

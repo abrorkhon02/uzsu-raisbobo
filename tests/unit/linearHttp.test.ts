@@ -191,6 +191,60 @@ describe('HttpLinearClient', () => {
     expect(sent[1]!.variables).toEqual({ issueId: 'uuid-1', body: 'RaisBobo, for Amina:\n\nhi' });
   });
 
+  it('lists a team\'s labels with the team filter, pages with the cursor and skips group labels', async () => {
+    const { linear, sent } = client([
+      json({
+        data: {
+          issueLabels: {
+            nodes: [
+              { id: 'l1', name: 'Event', isGroup: false },
+              { id: 'l2', name: 'Priority', isGroup: true },
+              { id: 'bad', name: '' },
+            ],
+            pageInfo: { hasNextPage: true, endCursor: 'c1' },
+          },
+        },
+      }),
+      json({ data: { issueLabels: { nodes: [{ id: 'l3', name: 'design', isGroup: false }], pageInfo: { hasNextPage: false, endCursor: null } } } }),
+    ]);
+
+    expect(await linear.listTeamLabels('t1')).toEqual([
+      { id: 'l1', name: 'Event' },
+      { id: 'l3', name: 'design' },
+    ]);
+
+    expect(sent.map((s) => s.variables)).toEqual([
+      { team: 't1', after: null },
+      { team: 't1', after: 'c1' },
+    ]);
+    expect(sent[0]!.query).toContain('filter: { or: [{ team: { id: { eq: $team } } }, { team: { null: true } }] }');
+    expect(sent[0]!.query).toContain('isGroup');
+  });
+
+  it('reads the labels of an issue and bounds the nested connection', async () => {
+    const { linear, sent } = client([json({ data: { issue: { ...ISSUE, labels: { nodes: [{ id: 'l1', name: 'Event' }, { id: 'l3', name: 'design' }, { name: 'bad' }] } } } }), json({ data: { issue: ISSUE } })]);
+
+    const issue = await linear.getIssue('OPS-12');
+    const plain = await linear.getIssue('OPS-12');
+
+    expect(issue).toMatchObject({ labels: ['Event', 'design'], labelIds: ['l1', 'l3'] });
+    expect(plain).not.toHaveProperty('labels');
+    expect(sent[0]!.query).toContain('labels(first: 20) { nodes { id name } }');
+  });
+
+  it('sends the title and the label delta of an update, and the labels of a new issue', async () => {
+    const { linear, sent } = client([
+      json({ data: { issueUpdate: { success: true } } }),
+      json({ data: { issueCreate: { success: true, issue: { id: 'uuid-99', identifier: 'OPS-99', url: 'https://linear.app/x/issue/OPS-99' } } } }),
+    ]);
+
+    await linear.updateIssue('uuid-1', { title: 'Hall booked', addedLabelIds: ['l1'], removedLabelIds: ['l2'] });
+    await linear.createIssue({ teamId: 't1', title: 'New', labelIds: ['l1', 'l3'] });
+
+    expect(sent[0]!.variables).toEqual({ id: 'uuid-1', input: { title: 'Hall booked', addedLabelIds: ['l1'], removedLabelIds: ['l2'] } });
+    expect(sent[1]!.variables).toEqual({ input: { teamId: 't1', title: 'New', labelIds: ['l1', 'l3'] } });
+  });
+
   it('rejects an unsuccessful mutation', async () => {
     const { linear } = client([json({ data: { issueUpdate: { success: false } } })]);
 

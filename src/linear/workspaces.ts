@@ -245,7 +245,7 @@ export class WorkspaceLinearClient implements LinearClient {
   async updateIssue(issueId: string, update: IssueUpdate): Promise<void> {
     const target = this.decode(issueId);
     const scoped: IssueUpdate = { ...update };
-    if (update.stateId !== undefined) scoped.stateId = this.stateIn(target.workspace, update.stateId);
+    if (update.stateId !== undefined) scoped.stateId = this.inWorkspace(target.workspace, update.stateId, 'state');
     if (update.assigneeId !== undefined && update.assigneeId !== null) {
       const resolved = await this.resolveAssignee(target.workspace, update.assigneeId);
       if (resolved === null) throw userNotInWorkspace(target.workspace);
@@ -284,11 +284,7 @@ export class WorkspaceLinearClient implements LinearClient {
     return { workspace, rawId };
   }
 
-  /** A state id must belong to the workspace the issue lives in. */
-  private stateIn(workspace: WorkspaceEntry, stateId: string): string {
-    return this.inWorkspace(workspace, stateId, 'state');
-  }
-
+  /** An id of another resource (state, label) must belong to the workspace the issue lives in. */
   private inWorkspace(workspace: WorkspaceEntry, id: string, what: string): string {
     const decoded = this.decode(id);
     if (decoded.workspace.label !== workspace.label) {

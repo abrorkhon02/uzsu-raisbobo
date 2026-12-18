@@ -140,9 +140,10 @@ function blockText(field: string, max: number) {
 }
 
 export const MAX_LABELS = 5;
+export const MAX_LABEL_NAME_CHARS = 64;
 const labelNames = (field: string) =>
   z
-    .array(lineText(field, 64), { error: `${field} must be a list of 1 to ${MAX_LABELS} label names` })
+    .array(lineText(field, MAX_LABEL_NAME_CHARS), { error: `${field} must be a list of 1 to ${MAX_LABELS} label names` })
     .min(1, `${field} must name at least one label`)
     .max(MAX_LABELS, `${field} may name at most ${MAX_LABELS} labels`);
 
@@ -494,7 +495,7 @@ const CONFIRM_NOTE =
 export const TOOLS: Anthropic.Tool[] = [
   {
     name: 'list_issues',
-    description: `List Linear issues, at most ${MAX_LISTED_ISSUES}. Call this when the person asks about tasks, deadlines or who works on what. Use query to find issues by words in their title. When truncated is true the list is incomplete, so narrow it (query, team, assignee) before saying something does not exist.`,
+    description: `List Linear issues, at most ${MAX_LISTED_ISSUES}. Call this when the person asks about tasks, deadlines or who works on what. Use query to find issues by words in their title. When truncated is true the list is incomplete, so narrow it (query, team, assignee) before saying something does not exist. total is null when there were more than can be counted. Issues leave out fields that are empty: no labels, priority, due_date, assignee or workspace means none.`,
     input_schema: {
       type: 'object',
       properties: {
@@ -506,7 +507,12 @@ export const TOOLS: Anthropic.Tool[] = [
           type: 'string',
           description: 'Team key or name from list_teams, or WORKSPACE:KEY such as IT:OPS. Leave out for all teams.',
         },
-        query: { type: 'string', description: 'Words to look for in issue titles, case-insensitive.' },
+        query: {
+          type: 'string',
+          minLength: MIN_SEARCH_QUERY_CHARS,
+          maxLength: MAX_ISSUE_QUERY_CHARS,
+          description: 'One word or a contiguous phrase matched inside issue titles, case-insensitive. Several separate words match only when they appear together in that order.',
+        },
         state: { type: 'string', enum: ['open', 'all'], description: '"open" (default) leaves out done and canceled issues.' },
         due_within_days: {
           type: 'integer',
@@ -573,8 +579,8 @@ export const TOOLS: Anthropic.Tool[] = [
       properties: {
         identifier: identifierProperty,
         title: { type: 'string', maxLength: MAX_TITLE_CHARS, description: 'The new title. Leave out to keep it.' },
-        add_labels: { type: 'array', minItems: 1, maxItems: MAX_LABELS, items: { type: 'string' }, description: 'Label names to add, as Linear has them.' },
-        remove_labels: { type: 'array', minItems: 1, maxItems: MAX_LABELS, items: { type: 'string' }, description: 'Label names to remove.' },
+        add_labels: { type: 'array', minItems: 1, maxItems: MAX_LABELS, items: { type: 'string', maxLength: MAX_LABEL_NAME_CHARS }, description: 'Label names to add, as Linear has them.' },
+        remove_labels: { type: 'array', minItems: 1, maxItems: MAX_LABELS, items: { type: 'string', maxLength: MAX_LABEL_NAME_CHARS }, description: 'Label names to remove.' },
         state: { type: 'string', enum: [...STATE_CHOICES] },
         due_date: { type: ['string', 'null'], description: 'YYYY-MM-DD, or null to clear the due date. Leave out to keep it.' },
         person: { type: 'string', description: 'A person name from list_people, or "nobody" to remove the assignee. Leave out to keep it.' },
@@ -599,8 +605,8 @@ export const TOOLS: Anthropic.Tool[] = [
             properties: {
               identifier: identifierProperty,
               title: { type: 'string', maxLength: MAX_TITLE_CHARS, description: 'The new title. Leave out to keep it.' },
-              add_labels: { type: 'array', minItems: 1, maxItems: MAX_LABELS, items: { type: 'string' }, description: 'Label names to add, as Linear has them.' },
-              remove_labels: { type: 'array', minItems: 1, maxItems: MAX_LABELS, items: { type: 'string' }, description: 'Label names to remove.' },
+              add_labels: { type: 'array', minItems: 1, maxItems: MAX_LABELS, items: { type: 'string', maxLength: MAX_LABEL_NAME_CHARS }, description: 'Label names to add, as Linear has them.' },
+              remove_labels: { type: 'array', minItems: 1, maxItems: MAX_LABELS, items: { type: 'string', maxLength: MAX_LABEL_NAME_CHARS }, description: 'Label names to remove.' },
               state: { type: 'string', enum: [...STATE_CHOICES] },
               due_date: { type: ['string', 'null'], description: 'YYYY-MM-DD, or null to clear the due date. Leave out to keep it.' },
               person: { type: 'string', description: 'A person name from list_people, or "nobody" to remove the assignee. Leave out to keep it.' },
@@ -637,7 +643,7 @@ export const TOOLS: Anthropic.Tool[] = [
         assignee: { type: 'string', description: 'A person name from list_people. Leave out for nobody.' },
         due_date: { type: 'string', description: 'YYYY-MM-DD.' },
         priority: { type: 'string', enum: [...PRIORITY_CHOICES], description: 'Leave out for no priority.' },
-        labels: { type: 'array', minItems: 1, maxItems: MAX_LABELS, items: { type: 'string' }, description: 'Label names, as Linear has them. Leave out for none.' },
+        labels: { type: 'array', minItems: 1, maxItems: MAX_LABELS, items: { type: 'string', maxLength: MAX_LABEL_NAME_CHARS }, description: 'Label names, as Linear has them. Leave out for none.' },
       },
       required: ['team', 'title'],
     },

@@ -507,8 +507,9 @@ export class Assistant {
       const cardsPosted = turn.context.turn?.cards?.posted ?? 0;
       const onlyRestatesCard = failedTools === 0 && !text.includes('?') && !text.includes('\n') && text.length <= CARD_NOTE_MAX_CHARS;
       if (cardsPosted > 0) {
-        const notDone = notDoneLines(text);
-        if (notDone.length > 0) {
+        const { notDone, rest } = splitNotDone(text);
+        const restWithheld = rest.length === 0 || (failedTools === 0 && !rest.includes('?') && !rest.includes('\n') && rest.length <= CARD_NOTE_MAX_CHARS);
+        if (notDone.length > 0 && restWithheld) {
           logger.info({ event: 'answer_not_done', cards: cardsPosted }, 'not-done lines after a posted card');
           return finish(notDone, true);
         }
@@ -892,13 +893,19 @@ function isSearchBlock(block: Anthropic.ContentBlock): boolean {
   return block.type === 'server_tool_use' || block.type === 'web_search_tool_result';
 }
 
-/** The lines of a model answer that start with "Not done:", the only text sent beside a posted card. */
-function notDoneLines(text: string): string {
-  return text
-    .split('\n')
-    .map((line) => line.trim())
-    .filter((line) => line.startsWith(NOT_DONE_PREFIX))
-    .join('\n');
+/**
+ * The answer split into its "Not done:" lines and the rest. A line counts when, trimmed and without a leading
+ * list marker or surrounding bold markers, it starts with "Not done:". Not-done lines are kept as written.
+ */
+function splitNotDone(text: string): { notDone: string; rest: string } {
+  const notDone: string[] = [];
+  const rest: string[] = [];
+  for (const raw of text.split('\n')) {
+    const line = raw.trim();
+    const bare = line.replace(/^[-*]\s+/, '').replace(/^(\*\*|__)/, '');
+    (bare.startsWith(NOT_DONE_PREFIX) ? notDone : rest).push(line);
+  }
+  return { notDone: notDone.join('\n'), rest: rest.join('\n').trim() };
 }
 
 /**

@@ -152,9 +152,104 @@ describe('Not done lines', () => {
     expect(h.tg.textsTo(TG.amina.id)).not.toContain('Done.');
   });
 
+  it('sends a bold Not done line alone', async () => {
+    h.model.script(tool('set_due_date', { identifier: 'OPS-12', due_date: '2026-11-30' }), text('**Not done:** the description, no tool can edit it.'));
+    await h.send(privateText(TG.amina, 'move the date and rewrite the description'));
+    expect(h.tg.textsTo(TG.amina.id)).toContain('Not done: the description, no tool can edit it.');
+  });
+
+  it('sends only the bold Not done line when the rest is a short note', async () => {
+    h.model.script(tool('set_due_date', { identifier: 'OPS-12', due_date: '2026-11-30' }), text('Done.\n**Not done:** the description, no tool can edit it.'));
+    await h.send(privateText(TG.amina, 'move the date and rewrite the description'));
+    expect(h.tg.textsTo(TG.amina.id)).toContain('Not done: the description, no tool can edit it.');
+    expect(h.tg.textsTo(TG.amina.id)).not.toContain('Done.');
+  });
+
+  it('sends the full text when the rest asks a question', async () => {
+    h.model.script(tool('set_due_date', { identifier: 'OPS-12', due_date: '2026-11-30' }), text('What time tomorrow?\nNot done: the description, no tool can edit it.'));
+    await h.send(privateText(TG.amina, 'move the date and rewrite the description'));
+    expect(h.tg.textsTo(TG.amina.id)).toContain('What time tomorrow?\nNot done: the description, no tool can edit it.');
+  });
+
   it('still withholds an answer without it', async () => {
     h.model.script(tool('set_due_date', { identifier: 'OPS-12', due_date: '2026-11-30' }), text('Card is up.'));
     await h.send(privateText(TG.amina, 'move the date'));
     expect(h.tg.textsTo(TG.amina.id)).not.toContain('Card is up.');
+  });
+});
+
+describe('rename and label change', () => {
+  it('says what changed on the done line and in the Linear log comment', async () => {
+    labelOps12();
+    h.model.script(tool('update_issue', { identifier: 'OPS-12', title: 'Hall booked', add_labels: ['high prio'], remove_labels: ['EVENT'] }), text('Done.'));
+    await h.send(privateText(TG.amina, 'rename and relabel'));
+    const card = h.tg.cardsIn(TG.amina.id)[0]!;
+    await h.press(TG.amina, card, '✅ Do it');
+
+    const comment = h.linear.mutations.find((mutation) => mutation.method === 'addComment')!;
+    expect(comment.args[1]).toBe(
+      'Log: Amina asked to rename the issue from "Book the hall for the winter meetup" to "Hall booked", add the label High Prio and remove the label Event. Done.',
+    );
+    const done = h.tg.message(TG.amina.id, card.messageId).text;
+    expect(done).toContain('OPS-12 renamed to Hall booked.');
+    expect(done).toContain('OPS-12 labelled High Prio.');
+    expect(done).toContain('Removed Event from OPS-12.');
+  });
+});
+
+describe('label rules', () => {
+  it('refuses the same label in add and remove', async () => {
+    labelOps12();
+    h.model.script(tool('update_issue', { identifier: 'OPS-12', add_labels: ['event'], remove_labels: ['Event'] }), text('No card.'));
+    await h.send(privateText(TG.amina, 'relabel'));
+    expect(h.tg.cardsIn(TG.amina.id)).toEqual([]);
+    expect(h.model.toolResults(1)[0]).toMatchObject({ is_error: true });
+  });
+
+  it('skips an added label the issue already has and refuses when nothing would change', async () => {
+    labelOps12();
+    h.model.script(tool('update_issue', { identifier: 'OPS-12', add_labels: ['event'] }), text('No card.'));
+    await h.send(privateText(TG.amina, 'relabel'));
+    expect(h.tg.cardsIn(TG.amina.id)).toEqual([]);
+    expect(h.model.toolResults(1)[0]!.content as string).toContain('nothing would change');
+  });
+
+  it('lists the unknown-label choices sorted', async () => {
+    h.model.script(tool('create_issue', { team: 'OPS', title: 'Print posters', labels: ['Nonsense'] }), text('No card.'));
+    await h.send(privateText(TG.amina, 'new issue'));
+    const message = h.model.toolResults(1)[0]!.content as string;
+    expect(message.indexOf('design')).toBeLessThan(message.indexOf('Event'));
+    expect(message.indexOf('Event')).toBeLessThan(message.indexOf('High Prio'));
+  });
+});
+
+describe('limits', () => {
+  it('reports total as null when the scan cap was hit', async () => {
+    const template = h.linear.issues[0]!;
+    for (let n = 1000; n < 1520; n += 1) {
+      h.linear.issues.push({ ...template, id: `issue-OPS-${n}`, identifier: `OPS-${n}`, title: `Extra ${n}`, url: `https://linear.app/example/issue/OPS-${n}` });
+    }
+    h.model.script(tool('list_issues', { state: 'all', team: 'OPS' }), text('Listed.'));
+    await h.send(privateText(TG.amina, 'list everything'));
+
+    const body = JSON.parse(h.model.toolResults(1)[0]!.content as string) as { issues: unknown[]; total: number | null; truncated: boolean };
+    expect(body).toMatchObject({ total: null, truncated: true });
+    expect(body.issues).toHaveLength(100);
+  });
+
+  it('refuses an update_issues card too long for Telegram and asks to split', async () => {
+    const template = h.linear.issues[0]!;
+    const items = Array.from({ length: 10 }, (_, n) => {
+      const identifier = `OPS-${2000 + n}`;
+      h.linear.issues.push({ ...template, id: `issue-${identifier}`, identifier, title: 'y'.repeat(190), url: `https://linear.app/example/issue/${identifier}` });
+      return { identifier, title: 'x'.repeat(199) + n, state: 'in_progress', due_date: '2026-12-31', priority: 'urgent', person: 'bek' };
+    });
+    h.model.script(tool('update_issues', { items }), text('No card.'));
+    await h.send(privateText(TG.amina, 'rename all'));
+
+    expect(h.tg.cardsIn(TG.amina.id)).toEqual([]);
+    const result = h.model.toolResults(1)[0]!;
+    expect(result.is_error).toBe(true);
+    expect(result.content as string).toContain('Split');
   });
 });

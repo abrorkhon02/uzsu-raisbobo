@@ -20,7 +20,7 @@ import type { ActionService, Placement } from '../services/actions';
 import { fieldProblem, normalizeField, normalizeUsername, REGISTER_FIELDS, type RegisterField } from '../register/fields';
 import type { ChatReminder, Poll, PollOptionSnapshot, RegisterPerson, Store } from '../store/types';
 import { mentionToken } from '../format/links';
-import { TELEGRAM_MAX_TEXT, truncate } from '../text';
+import { TELEGRAM_MAX_TEXT, truncate, visibleLength } from '../text';
 import { cardPlain, cardText, commentBody, factSource, type ActionPayload } from './actions';
 import {
   inputSchemas,
@@ -46,6 +46,7 @@ import {
   POLL_WRITE_TOOLS,
   REMINDER_TOOL_NAMES,
   WRITE_TOOLS,
+  MAX_LABEL_NAME_CHARS,
   type StateChoice,
   type ToolInput,
   type ToolName,
@@ -243,8 +244,10 @@ function resolveLabels(available: readonly LinearLabel[], names: readonly string
   for (const name of names) {
     const label = available.find((candidate) => candidate.name.trim().toLowerCase() === name.trim().toLowerCase());
     if (!label) {
-      const list = available.slice(0, MAX_LABEL_NAMES_SHOWN).map((candidate) => candidate.name).join(', ');
-      throw new ToolInputError(`no label "${truncate(name, 64)}" exists for this team; ${list === '' ? 'it has no labels' : `use one of: ${list}`}`);
+      const names = available.map((candidate) => candidate.name).sort((a, b) => a.localeCompare(b));
+      const more = names.length > MAX_LABEL_NAMES_SHOWN ? ` (+${names.length - MAX_LABEL_NAMES_SHOWN} more)` : '';
+      const list = names.slice(0, MAX_LABEL_NAMES_SHOWN).join(', ');
+      throw new ToolInputError(`no label "${truncate(name, MAX_LABEL_NAME_CHARS)}" exists for this team; ${list === '' ? 'it has no labels' : `use one of: ${list}${more}`}`);
     }
     if (!found.some((known) => known.id === label.id)) found.push(label);
   }
@@ -526,7 +529,7 @@ export class ToolRunner {
     if (scope !== null) issues = issues.filter((issue) => scope.teamIds.has(issue.team.id));
     issues.sort((a, b) => (a.dueDate ?? '9999-12-31').localeCompare(b.dueDate ?? '9999-12-31') || a.identifier.localeCompare(b.identifier));
     const listed = issues.slice(0, MAX_LISTED_ISSUES);
-    return { issues: listed.map((issue) => this.issueFields(issue)), total: issues.length, truncated: scanCapped || issues.length > listed.length };
+    return { issues: listed.map((issue) => this.issueFields(issue)), total: scanCapped ? null : issues.length, truncated: scanCapped || issues.length > listed.length };
   }
 
   /** The assignee id of an officer's issue list: "me" by the officer's Linear email, anyone else among the members of their teams. */
@@ -565,18 +568,22 @@ export class ToolRunner {
     return { id: member.id, name: this.memberName(member) };
   }
 
+  /** An issue as the model reads it; empty or unknown fields are left out. */
   private issueFields(issue: LinearIssue) {
     const known = issue.assigneeEmail ? this.options.people.byEmail(issue.assigneeEmail) : undefined;
+    const workspace = workspaceOf(issue.id);
+    const assignee = known?.name ?? issue.assigneeName;
+    const priority = issue.priority === undefined ? null : (priorityLabel(issue.priority)?.toLowerCase() ?? null);
     return {
       identifier: issue.identifier,
       title: issue.title,
       team: issue.team.name,
-      workspace: workspaceOf(issue.id),
+      ...(workspace ? { workspace } : {}),
       state: issue.state.name,
-      assignee: known?.name ?? issue.assigneeName,
-      due_date: issue.dueDate,
-      labels: issue.labels ?? [],
-      priority: issue.priority === undefined ? null : (priorityLabel(issue.priority)?.toLowerCase() ?? null),
+      ...(assignee ? { assignee } : {}),
+      ...(issue.dueDate ? { due_date: issue.dueDate } : {}),
+      ...(issue.labels && issue.labels.length > 0 ? { labels: issue.labels } : {}),
+      ...(priority ? { priority } : {}),
       url: issue.url,
     };
   }
@@ -1236,27 +1243,35 @@ export class ToolRunner {
     askerName: string,
     input: ToolInput<'update_issue'> | ToolInput<'update_issues'>['items'][number],
     scope: OfficerScope | null,
+    labelCache: Map<string, Promise<LinearLabel[]>> = new Map(),
   ): Promise<Extract<ActionPayload, { kind: 'update_issue' }>> {
     const { identifier, state, due_date, person, priority, title, add_labels, remove_labels } = input;
     const issue = await this.findIssue(identifier, scope);
     const change: Partial<Extract<ActionPayload, { kind: 'update_issue' }>> = {};
     if (title !== undefined) change.newTitle = title;
     if (add_labels !== undefined || remove_labels !== undefined) {
-      const available = await this.options.linear.listTeamLabels(issue.team.id);
-      const added = add_labels === undefined ? [] : resolveLabels(available, add_labels);
+      let pending = labelCache.get(issue.team.id);
+      if (pending === undefined) {
+        pending = this.options.linear.listTeamLabels(issue.team.id);
+        labelCache.set(issue.team.id, pending);
+      }
+      const available = await pending;
       const carried = new Set(issue.labelIds ?? []);
+      const added = add_labels === undefined ? [] : resolveLabels(available, add_labels);
       const removedAll = remove_labels === undefined ? [] : resolveLabels(available, remove_labels);
       const removedIds = new Set(removedAll.map((label) => label.id));
-      const adding = added.filter((label) => !removedIds.has(label.id));
+      const both = added.find((label) => removedIds.has(label.id));
+      if (both) throw new ToolInputError(`label "${truncate(both.name, MAX_LABEL_NAME_CHARS)}" is in both add_labels and remove_labels on ${issue.identifier}; ask for one of them`);
+      const adding = added.filter((label) => !carried.has(label.id));
       const removing = removedAll.filter((label) => carried.has(label.id));
       // Only the delta travels, so a label changed in Linear before the press survives it.
       if (adding.length > 0) {
         change.addedLabelIds = adding.map((label) => label.id);
-        change.labelsAdded = adding.map((label) => label.name);
+        change.addedLabelNames = adding.map((label) => label.name);
       }
       if (removing.length > 0) {
         change.removedLabelIds = removing.map((label) => label.id);
-        change.labelsRemoved = removing.map((label) => label.name);
+        change.removedLabelNames = removing.map((label) => label.name);
       }
     }
     if (state !== undefined) {
@@ -1280,7 +1295,7 @@ export class ToolRunner {
         change.assigneeName = user.name;
       }
     }
-    if (Object.keys(change).length === 0) throw new ToolInputError(`${issue.identifier} already matches: none of the asked labels are on it, so nothing would change`);
+    if (Object.keys(change).length === 0) throw new ToolInputError(`${issue.identifier} already matches: the labels to add are already on it and the labels to remove are not, so nothing would change`);
     return { kind: 'update_issue', askerName, ...this.ref(issue), ...change };
   }
 
@@ -1312,9 +1327,10 @@ export class ToolRunner {
       case 'update_issues': {
         const { items } = input as ToolInput<'update_issues'>;
         const resolved: Extract<ActionPayload, { kind: 'update_issues' }>['items'] = [];
+        const labelCache = new Map<string, Promise<LinearLabel[]>>();
         for (const item of items) {
           try {
-            const { kind: _kind, askerName: _askerName, ...change } = await this.buildIssueUpdate(askerName, item, scope);
+            const { kind: _kind, askerName: _askerName, ...change } = await this.buildIssueUpdate(askerName, item, scope, labelCache);
             resolved.push(change);
           } catch (error) {
             if (error instanceof ToolInputError) {
@@ -1329,7 +1345,11 @@ export class ToolRunner {
             throw error;
           }
         }
-        return { kind: 'update_issues', askerName, items: resolved };
+        const payload: ActionPayload = { kind: 'update_issues', askerName, items: resolved };
+        if (visibleLength(cardText(payload, 'pending')) > TELEGRAM_MAX_TEXT - NOTION_CARD_MARGIN) {
+          throw new ToolInputError('These changes are too long for one card. Split them into smaller batches and propose each again. Nothing was proposed.');
+        }
+        return payload;
       }
       case 'add_comment': {
         const { identifier, text } = input as ToolInput<'add_comment'>;

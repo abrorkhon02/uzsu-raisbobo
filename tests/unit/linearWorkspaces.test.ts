@@ -407,4 +407,58 @@ describe('WorkspaceLinearClient', () => {
     expect((await aFirst.listUsers()).map((u) => u.id)).toEqual(['A:it-amina']);
     expect((await bFirst.listUsers()).map((u) => u.id)).toEqual(['A:it-amina']);
   });
+
+  describe('labels', () => {
+    const ITL = [{ id: 'it-label-event', name: 'Event' }];
+    const OPSL = [{ id: 'ops-label-bug', name: 'Bug' }];
+
+    function labelled() {
+      const it = new FakeLinear({
+        teams: [IT_TEAM],
+        states: { [IT_TEAM.id]: IT_STATES },
+        users: [AMINA],
+        labels: { [IT_TEAM.id]: ITL },
+        issues: [anIssue(IT_TEAM, IT_STATES[0]!, 7, AMINA, { labels: ['Event'], labelIds: ['it-label-event'] })],
+      });
+      const ops = new FakeLinear({
+        teams: [OPS_TEAM],
+        states: { [OPS_TEAM.id]: OPS_STATES },
+        users: [BEK],
+        labels: { [OPS_TEAM.id]: OPSL },
+        issues: [anIssue(OPS_TEAM, OPS_STATES[0]!, 12, BEK)],
+      });
+      const linear = new WorkspaceLinearClient([
+        { label: 'IT', client: it },
+        { label: 'OPS', client: ops },
+      ]);
+      return { it, ops, linear };
+    }
+
+    it('prefixes label ids of a team list and of an issue', async () => {
+      const { linear } = labelled();
+
+      expect(await linear.listTeamLabels('IT:it-team')).toEqual([{ id: 'IT:it-label-event', name: 'Event' }]);
+      expect((await linear.getIssue('IT-7'))?.labelIds).toEqual(['IT:it-label-event']);
+    });
+
+    it('strips the prefix of label ids on update and create', async () => {
+      const { it, linear } = labelled();
+
+      await linear.updateIssue('IT:it-uuid-7', { addedLabelIds: ['IT:it-label-event'], removedLabelIds: ['IT:it-label-old'] });
+      await linear.createIssue({ teamId: 'IT:it-team', title: 'New', labelIds: ['IT:it-label-event'] });
+
+      expect(it.mutations[0]).toEqual({ method: 'updateIssue', args: ['it-uuid-7', { addedLabelIds: ['it-label-event'], removedLabelIds: ['it-label-old'] }] });
+      expect(it.mutations[1]!.args[0]).toMatchObject({ teamId: 'it-team', labelIds: ['it-label-event'] });
+    });
+
+    it('refuses a label id of another workspace', async () => {
+      const { it, ops, linear } = labelled();
+
+      await expect(linear.updateIssue('IT:it-uuid-7', { addedLabelIds: ['OPS:ops-label-bug'] })).rejects.toMatchObject({ code: 'workspace_mismatch' });
+      await expect(linear.updateIssue('IT:it-uuid-7', { removedLabelIds: ['OPS:ops-label-bug'] })).rejects.toMatchObject({ code: 'workspace_mismatch' });
+      await expect(linear.createIssue({ teamId: 'IT:it-team', title: 'New', labelIds: ['OPS:ops-label-bug'] })).rejects.toMatchObject({ code: 'workspace_mismatch' });
+      expect(it.mutations).toEqual([]);
+      expect(ops.mutations).toEqual([]);
+    });
+  });
 });
