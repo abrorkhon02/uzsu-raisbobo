@@ -112,9 +112,11 @@ export class CalendarService {
       if (!(failure instanceof GoogleError)) logError(this.options.logger, failure, 'calendar_exchange_failed');
       return this.outcome({ kind: 'failed' });
     }
-    // Only the configured account may connect: any other grant is revoked at Google and nothing is stored.
+    // Only the configured account may connect. A grant verified as another account is revoked at Google; a grant whose
+    // account cannot be verified may be the Rais account itself, so it is dropped, never revoked. Nothing is stored.
     const email = tokens.idToken === null ? null : emailFromIdToken(tokens.idToken, client.clientId, now);
-    if (email === null || email.toLowerCase() !== accountEmail) {
+    if (email === null) return this.outcome({ kind: 'wrong_account' });
+    if (email.toLowerCase() !== accountEmail) {
       await this.revoke(tokens.refreshToken ?? tokens.accessToken, 'wrong_account');
       return this.outcome({ kind: 'wrong_account' });
     }

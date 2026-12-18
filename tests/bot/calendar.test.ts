@@ -229,13 +229,13 @@ describe('calendar callback', () => {
     expect(decryptForUser(r.settings.key, TG.amina.id, account!.refreshTokenEnc)).toBe('refresh-code-1');
   });
 
-  it('refuses an id_token of another client or with an unverified email like a wrong account and revokes the token', async () => {
+  it('refuses an id_token of another client or with an unverified email like a wrong account and leaves the grant alone', async () => {
     const r = await rig();
     r.google.grant('code-1', { id_token: idToken({ aud: 'other-client.apps.googleusercontent.com' }) });
     expect((await connect(r, 'code-1')).status).toBe(403);
     r.google.grant('code-2', { id_token: idToken({ email_verified: false }) });
     expect((await connect(r, 'code-2')).status).toBe(403);
-    expect(r.google.revoked).toEqual(['refresh-code-1', 'refresh-code-2']);
+    expect(r.google.revoked).toEqual([]);
     expect(await r.h.store.getCalendarAccount()).toBeNull();
   });
 
