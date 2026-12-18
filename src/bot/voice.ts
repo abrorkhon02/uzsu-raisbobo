@@ -7,7 +7,7 @@ import { MAX_VOICE_BYTES, MAX_VOICE_SECONDS, STT_MODEL, SttIndeterminate, sttCos
 import type { SpendLedger } from '../model/spend';
 import type { MemberRequestOutcome, SpendPool } from '../store/types';
 import { truncate, type Pick as PickLine } from '../text';
-import { DownloadTooLarge, type FileFetcher } from './attachments';
+import { DownloadTooLarge, isForwarded, type FileFetcher } from './attachments';
 
 /** The parts of a message that can carry a voice recording. */
 type VoiceBearer = Partial<Pick<Message, 'voice' | 'audio' | 'video_note'>>;
@@ -61,8 +61,8 @@ export function requestVoice(message: Message, ownFile: boolean): VoiceCandidate
   if (ownFile || message.reply_to_message === undefined) return null;
   const replied = voiceOf(message.reply_to_message);
   if (replied === null) return null;
-  const reply = message.reply_to_message as Message & { forward_from?: unknown };
-  const forwarded = reply.forward_origin !== undefined || reply.forward_from !== undefined;
+  const reply = message.reply_to_message;
+  const forwarded = isForwarded(reply);
   const from = reply.from;
   return { ...replied, replied: true, ...(forwarded ? { forwarded: true as const } : {}), ...(from === undefined ? {} : { sender: { id: from.id, name: from.first_name } }) };
 }

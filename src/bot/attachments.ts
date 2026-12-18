@@ -78,14 +78,21 @@ export function memoryText(message: Message): string | undefined {
   return message.caption === undefined || message.caption === '' ? marker : `${message.caption}\n${marker}`;
 }
 
+/** Whether a message was forwarded, by the current field or the deprecated forward_from older clients still send. */
+export function isForwarded(message: Message): boolean {
+  return message.forward_origin !== undefined || (message as { forward_from?: unknown }).forward_from !== undefined;
+}
+
 /** Who a forwarded message came from, as one short line safe to put in a prompt. */
 export function forwardLabel(message: Message): string {
   const origin = message.forward_origin;
+  const legacy = (message as { forward_from?: { first_name?: string; last_name?: string; username?: string } }).forward_from;
   let name: string | undefined;
   if (origin?.type === 'user') name = [origin.sender_user.first_name, origin.sender_user.last_name].filter((part): part is string => part !== undefined && part !== '').join(' ');
   else if (origin?.type === 'hidden_user') name = origin.sender_user_name;
   else if (origin?.type === 'chat') name = origin.sender_chat.title;
   else if (origin?.type === 'channel') name = origin.chat.title;
+  else if (legacy !== undefined) name = [legacy.first_name, legacy.last_name].filter((part): part is string => part !== undefined && part !== '').join(' ') || legacy.username;
   // Control characters, line and paragraph separators and bidi overrides could break out of the labelled line.
   const clean = (name ?? '').replace(/[\p{Cc}\p{Zl}\p{Zp}\u202a-\u202e\u2066-\u2069]+/gu, ' ').trim();
   return clean === '' ? 'hidden sender' : truncate(clean, 60);

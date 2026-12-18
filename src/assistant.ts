@@ -147,8 +147,8 @@ export type PrivateSendOutcome = 'sent' | 'blocked' | 'failed';
 
 export interface Question {
   text: string;
-  /** The length of the asker's own words when `text` has framing added after them; the length limit applies to those. */
-  askedChars?: number;
+  /** Instruction appended to the asker's words for the model only; length limits, model choice, brief and recall see only `text`. */
+  followUpInstruction?: string;
   /** The message started with /deep. */
   deep: boolean;
   /** The labelled text of the message this one replies to or quotes. */
@@ -163,8 +163,8 @@ export interface Question {
 /** A question of the member tier: no /deep, no person, its own window. */
 export interface MemberQuestion {
   text: string;
-  /** The length of the asker's own words when `text` has framing added after them; the length limit applies to those. */
-  askedChars?: number;
+  /** Instruction appended to the asker's words for the model only; length limits, model choice, brief and recall see only `text`. */
+  followUpInstruction?: string;
   /** The labelled text of the message this one replies to or quotes. */
   replyContext?: string;
   /** The photos, images or PDFs sent with the question. */
@@ -179,6 +179,8 @@ export interface MemberQuestion {
 /** One run of the model loop, as answer() and answerMember() set it up. */
 interface Turn {
   text: string;
+  /** Follow-up instruction appended to the user's message for the model only. */
+  followUpInstruction?: string;
   /** The user-side preamble sent before the question. */
   preamble: string;
   /** Marks the text as written by the asker, sent right before it. */
@@ -249,7 +251,7 @@ export class Assistant {
    * is sent then.
    */
   async answer(question: Question): Promise<Reply | null> {
-    if ((question.askedChars ?? question.text.length) > MAX_MESSAGE_CHARS) return { kind: 'fixed', text: this.fixed('tooLong') };
+    if (question.text.length > MAX_MESSAGE_CHARS) return { kind: 'fixed', text: this.fixed('tooLong') };
     const asker = question.context.asker;
     const userId = asker.telegramId;
     // The tool list is chosen per asker and chat: the mail tools exist only
@@ -260,6 +262,7 @@ export class Assistant {
     const now = this.options.clock();
     return this.converse({
       text: question.text,
+      ...(question.followUpInstruction === undefined ? {} : { followUpInstruction: question.followUpInstruction }),
       ...(question.replyContext === undefined ? {} : { replyContext: question.replyContext }),
       files: question.files ?? [],
       preamble: preamble(berlinDate(now), berlinClockLabel(now), asker.name, this.options.random),
@@ -316,7 +319,7 @@ export class Assistant {
     const { members, memberSystem, logger } = this.options;
     const officer = question.context.officer === true;
     if (!members || !memberSystem) return null;
-    if ((question.askedChars ?? question.text.length) > MAX_MESSAGE_CHARS) return { kind: 'fixed', text: this.fixed('tooLong') };
+    if (question.text.length > MAX_MESSAGE_CHARS) return { kind: 'fixed', text: this.fixed('tooLong') };
     const userId = question.context.askerId;
     const outcome = question.slot ?? (await this.claimMemberRequest(userId));
     if (outcome === 'failed') return null;
@@ -333,6 +336,7 @@ export class Assistant {
     const chatAccess = question.context.placement.chatId < 0 ? { chatId: question.context.placement.chatId } : {};
     return this.converse({
       text: question.text,
+      ...(question.followUpInstruction === undefined ? {} : { followUpInstruction: question.followUpInstruction }),
       ...(question.replyContext === undefined ? {} : { replyContext: question.replyContext }),
       files: question.files ?? [],
       preamble: memberPreamble(berlinDate(now), berlinClockLabel(now), this.options.random),
@@ -384,7 +388,7 @@ export class Assistant {
           ...(turn.context.turn?.statusContext === undefined ? [] : [{ type: 'text' as const, text: turn.context.turn.statusContext }]),
           { type: 'text', text: turn.messageLabel },
           ...turn.files.map(fileBlock),
-          { type: 'text', text: turn.text },
+          { type: 'text', text: turn.followUpInstruction === undefined ? turn.text : `${turn.text}\n\n${turn.followUpInstruction}` },
         ],
       },
     ];

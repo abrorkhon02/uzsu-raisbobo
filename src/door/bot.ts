@@ -2,7 +2,7 @@ import { Composer, type Api } from 'grammy';
 import type { ChatMember } from 'grammy/types';
 import type { BotContext } from '../bot/context';
 import type { GroupAnswers } from '../bot/answers';
-import { carriesFile } from '../bot/attachments';
+import { carriesFile, isForwarded } from '../bot/attachments';
 import { carriesVoice } from '../bot/voice';
 import { isIgnoredMessage, mentionsBot, passUnaddressed, repliedBotMessage, whatsNewArgument } from '../bot/messages';
 import { logError, type Logger } from '../logger';
@@ -147,10 +147,10 @@ export function doorComposer(options: DoorBotOptions): Composer<BotContext> {
     if (typeof message.text === 'string' && whatsNewArgument(message.text, ctx.me) !== null) return next();
     if (!memberQuestions || (message.text === undefined && !carriesFile(message) && !carriesVoice(message))) return;
     const replied = repliedBotMessage(message, ctx.me);
-    const repliesToAnswer = replied !== undefined && message.forward_origin === undefined && answers.has(memberChatId, replied.message_id);
+    const repliesToAnswer = replied !== undefined && !isForwarded(message) && answers.has(memberChatId, replied.message_id);
     if (mentionsBot(message, ctx.me) || repliesToAnswer) return next();
     // Every file part of an album, and every forward, file or recording that could join a burst of its sender, goes on; unaddressed on its own it is not answered.
-    if ((message.media_group_id !== undefined && carriesFile(message)) || message.forward_origin !== undefined || carriesFile(message) || carriesVoice(message)) {
+    if ((message.media_group_id !== undefined && carriesFile(message)) || isForwarded(message) || carriesFile(message) || carriesVoice(message)) {
       passUnaddressed(ctx);
       await next();
     }
