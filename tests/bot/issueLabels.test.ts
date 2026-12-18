@@ -158,6 +158,17 @@ describe('Not done lines', () => {
     expect(h.tg.textsTo(TG.amina.id)).toContain('Not done: the description, no tool can edit it.');
   });
 
+  it.each([
+    ['**Not done**: the description.', 'Not done: the description.'],
+    ['__Not done__: the description.', '_Not done_: the description.'],
+    ['- Not done: the description.', '• Not done: the description.'],
+    ['- **Not done**: the description.', '• Not done: the description.'],
+  ])('sends %s alone', async (line, sent) => {
+    h.model.script(tool('set_due_date', { identifier: 'OPS-12', due_date: '2026-11-30' }), text(line));
+    await h.send(privateText(TG.amina, 'move the date and rewrite the description'));
+    expect(h.tg.textsTo(TG.amina.id).at(-1)).toBe(sent);
+  });
+
   it('sends only the bold Not done line when the rest is a short note', async () => {
     h.model.script(tool('set_due_date', { identifier: 'OPS-12', due_date: '2026-11-30' }), text('Done.\n**Not done:** the description, no tool can edit it.'));
     await h.send(privateText(TG.amina, 'move the date and rewrite the description'));

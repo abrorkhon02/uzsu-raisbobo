@@ -86,6 +86,16 @@ describe('read tools', () => {
     expect(h.model.toolResults(4)[0]).not.toMatchObject({ is_error: true });
   });
 
+  it('leaves out priority 0, which Linear uses for no priority', async () => {
+    h.linear.issues[0]!.priority = 0;
+    h.model.script(tool('list_issues', { assignee: 'me' }), tool('get_issue', { identifier: 'OPS-12' }), text('Done.'));
+
+    await h.send(privateText(TG.amina, 'what are my tasks?'));
+
+    expect((resultJson(1) as { issues: unknown[] }).issues[0]).not.toHaveProperty('priority');
+    expect(resultJson(2)).not.toHaveProperty('priority');
+  });
+
   it('list_issues and get_issue return the priority as a word', async () => {
     h.linear.issues[0]!.priority = 2;
     h.model.script(tool('list_issues', { assignee: 'me' }), tool('get_issue', { identifier: 'OPS-12' }), text('Done.'));

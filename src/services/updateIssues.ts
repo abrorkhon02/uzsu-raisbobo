@@ -1,5 +1,5 @@
 import type { Clock } from '../clock';
-import { MAX_LABEL_NAME_CHARS } from '../tools/definitions';
+import { MAX_LABEL_NAME_CHARS, MAX_TITLE_CHARS } from '../tools/definitions';
 import { cardStatus, linearStatus, updateIssuesStatus } from '../copy';
 import { KeyedLock } from '../keyedLock';
 import { OFFICER_CHANGE_KINDS, OFFICER_DAILY_CHANGES, officerChangesToday, recordUnloggedOfficerSuccess, type OfficerScopes } from '../linear/officerScope';
@@ -61,7 +61,7 @@ export function issueDoneLines(item: IssueChangeFields & { identifier: string; s
   const id = escapeHtml(item.identifier);
   const when = (date: string | null): string => (date === null ? 'removed' : `moved to ${escapeHtml(dayLabel(date, today))}`);
   const lines: string[] = [];
-  if (item.newTitle !== undefined) lines.push(`${id} renamed to ${escapeHtml(shown(item.newTitle, 200))}.`);
+  if (item.newTitle !== undefined) lines.push(`${id} renamed to ${escapeHtml(shown(item.newTitle, MAX_TITLE_CHARS))}.`);
   if (item.addedLabelNames && item.addedLabelNames.length > 0) lines.push(`${id} labelled ${item.addedLabelNames.map((name) => escapeHtml(shown(name, MAX_LABEL_NAME_CHARS))).join(', ')}.`);
   if (item.removedLabelNames && item.removedLabelNames.length > 0) lines.push(`Removed ${item.removedLabelNames.map((name) => escapeHtml(shown(name, MAX_LABEL_NAME_CHARS))).join(', ')} from ${id}.`);
   if (item.stateId !== undefined) lines.push(`${id} moved to ${escapeHtml(shown(item.stateName ?? ''))}.`);

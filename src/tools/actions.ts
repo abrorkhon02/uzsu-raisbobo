@@ -338,7 +338,7 @@ const labelWord = (names: readonly string[]): string => (names.length === 1 ? 'l
 /** The change rows of one issue update, in the order the card shows them. */
 function updateChangeLines(change: IssueChangeFields, today?: string): string[] {
   const lines: string[] = [];
-  if (change.newTitle !== undefined) lines.push(`Rename to ${shown(change.newTitle, 200)}`);
+  if (change.newTitle !== undefined) lines.push(`Rename to ${shown(change.newTitle, MAX_TITLE_CHARS)}`);
   if (change.addedLabelNames && change.addedLabelNames.length > 0) lines.push(`Add ${labelWord(change.addedLabelNames)} ${change.addedLabelNames.map((name) => shown(name, MAX_LABEL_NAME_CHARS)).join(', ')}`);
   if (change.removedLabelNames && change.removedLabelNames.length > 0) lines.push(`Remove ${labelWord(change.removedLabelNames)} ${change.removedLabelNames.map((name) => shown(name, MAX_LABEL_NAME_CHARS)).join(', ')}`);
   if (change.stateName !== undefined) lines.push(`Move to ${shown(change.stateName)}`);

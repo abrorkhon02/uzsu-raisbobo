@@ -505,10 +505,10 @@ export class Assistant {
       // A short one-paragraph note beside it only restates the card and is withheld; text is sent when a tool failed,
       // the model asks the person something, or the answer carries more than the card (several paragraphs or a long text).
       const cardsPosted = turn.context.turn?.cards?.posted ?? 0;
-      const onlyRestatesCard = failedTools === 0 && !text.includes('?') && !text.includes('\n') && text.length <= CARD_NOTE_MAX_CHARS;
+      const onlyRestatesCard = restatesCard(text, failedTools);
       if (cardsPosted > 0) {
         const { notDone, rest } = splitNotDone(text);
-        const restWithheld = rest.length === 0 || (failedTools === 0 && !rest.includes('?') && !rest.includes('\n') && rest.length <= CARD_NOTE_MAX_CHARS);
+        const restWithheld = rest.length === 0 || restatesCard(rest, failedTools);
         if (notDone.length > 0 && restWithheld) {
           logger.info({ event: 'answer_not_done', cards: cardsPosted }, 'not-done lines after a posted card');
           return finish(notDone, true);
@@ -893,6 +893,11 @@ function isSearchBlock(block: Anthropic.ContentBlock): boolean {
   return block.type === 'server_tool_use' || block.type === 'web_search_tool_result';
 }
 
+/** A short one-paragraph note with no question and no failed tool: it only restates the posted card. */
+function restatesCard(text: string, failedTools: number): boolean {
+  return failedTools === 0 && !text.includes('?') && !text.includes('\n') && text.length <= CARD_NOTE_MAX_CHARS;
+}
+
 /**
  * The answer split into its "Not done:" lines and the rest. A line counts when, trimmed and without a leading
  * list marker or surrounding bold markers, it starts with "Not done:". Not-done lines are kept as written.
@@ -903,7 +908,9 @@ function splitNotDone(text: string): { notDone: string; rest: string } {
   for (const raw of text.split('\n')) {
     const line = raw.trim();
     const bare = line.replace(/^[-*]\s+/, '').replace(/^(\*\*|__)/, '');
-    (bare.startsWith(NOT_DONE_PREFIX) ? notDone : rest).push(line);
+    const label = NOT_DONE_PREFIX.slice(0, -1);
+    const isNotDone = bare.startsWith(NOT_DONE_PREFIX) || new RegExp(`^${label}(\\*\\*|__):`).test(bare);
+    (isNotDone ? notDone : rest).push(line);
   }
   return { notDone: notDone.join('\n'), rest: rest.join('\n').trim() };
 }

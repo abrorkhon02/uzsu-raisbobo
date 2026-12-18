@@ -286,6 +286,22 @@ describe('update_issues', () => {
     ]);
   });
 
+  it('refuses a batch whose pending card fits but whose done card would not', async () => {
+    const identifiers = Array.from({ length: 10 }, (_, index) => `UZSP-${200 + index}`);
+    for (const identifier of identifiers) {
+      addIssue(h, identifier, 't', 'ops-todo', null);
+      h.linear.issues.find((issue) => issue.identifier === identifier)!.labelIds = ['label-event'];
+    }
+    const title = 'y'.repeat(200);
+    const items = identifiers.map((identifier) => ({ identifier, title, state: 'done', due_date: '2026-12-31', person: 'Bek', priority: 'urgent', add_labels: ['design', 'High Prio'], remove_labels: ['Event'] }));
+    h.model.script(tool('update_issues', { items }), text('No card.'));
+    await h.send(privateText(TG.amina, 'change all ten'));
+
+    expect(h.tg.cardsIn(TG.amina.id)).toEqual([]);
+    expect(h.model.toolResults(1)[0]!.is_error).toBe(true);
+    expect(h.model.toolResults(1)[0]!.content as string).toContain('Split them into smaller batches');
+  });
+
   it('is cancelled by Cancel without touching Linear', async () => {
     addOwnerIssues();
     h.model.script(tool('update_issues', { items: OWNER_ITEMS }), text('Card is waiting.'));

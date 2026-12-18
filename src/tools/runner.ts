@@ -21,7 +21,7 @@ import { fieldProblem, normalizeField, normalizeUsername, REGISTER_FIELDS, type 
 import type { ChatReminder, Poll, PollOptionSnapshot, RegisterPerson, Store } from '../store/types';
 import { mentionToken } from '../format/links';
 import { TELEGRAM_MAX_TEXT, truncate, visibleLength } from '../text';
-import { cardPlain, cardText, commentBody, factSource, type ActionPayload } from './actions';
+import { cardPlain, cardResultText, cardText, commentBody, factSource, type ActionPayload } from './actions';
 import {
   inputSchemas,
   isToolName,
@@ -290,7 +290,7 @@ export interface ToolRunnerOptions {
 }
 
 /** Room a Notion card keeps for the status line and link it gets once it ends. */
-const NOTION_CARD_MARGIN = 300;
+const CARD_MARGIN = 300;
 
 /**
  * Runs the model's tool calls for the person asking. Every input is
@@ -573,7 +573,7 @@ export class ToolRunner {
     const known = issue.assigneeEmail ? this.options.people.byEmail(issue.assigneeEmail) : undefined;
     const workspace = workspaceOf(issue.id);
     const assignee = known?.name ?? issue.assigneeName;
-    const priority = issue.priority === undefined ? null : (priorityLabel(issue.priority)?.toLowerCase() ?? null);
+    const priority = issue.priority === undefined || issue.priority === 0 ? null : (priorityLabel(issue.priority)?.toLowerCase() ?? null);
     return {
       identifier: issue.identifier,
       title: issue.title,
@@ -884,7 +884,7 @@ export class ToolRunner {
 
   /** Posts a Notion card only when it shows the complete write within Telegram's limit, leaving room for the status line it gets. */
   private async postNotion(payload: ActionPayload, context: ExecToolContext, refuse: (reason: string, message: string) => never): Promise<ToolOutcome> {
-    const limit = TELEGRAM_MAX_TEXT - NOTION_CARD_MARGIN;
+    const limit = TELEGRAM_MAX_TEXT - CARD_MARGIN;
     if (cardText(payload, 'pending').length > limit || cardPlain(payload, 'pending').length > limit) {
       refuse('too_long', 'That write is too long to show on a card, and a card must show the complete write. Shorten the text and ask again. Nothing was proposed.');
     }
@@ -1346,7 +1346,9 @@ export class ToolRunner {
           }
         }
         const payload: ActionPayload = { kind: 'update_issues', askerName, items: resolved };
-        if (visibleLength(cardText(payload, 'pending')) > TELEGRAM_MAX_TEXT - NOTION_CARD_MARGIN) {
+        const today = berlinDate(this.options.clock());
+        const limit = TELEGRAM_MAX_TEXT - CARD_MARGIN;
+        if (visibleLength(cardText(payload, 'pending', undefined, today)) > limit || visibleLength(cardResultText(payload, 'done', undefined, today)) > limit) {
           throw new ToolInputError('These changes are too long for one card. Split them into smaller batches and propose each again. Nothing was proposed.');
         }
         return payload;
