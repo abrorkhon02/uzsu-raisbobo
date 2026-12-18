@@ -96,7 +96,9 @@ export class FakeGoogle {
   /** Makes the next event insert succeed at Google while its answer is lost (the request throws). */
   loseNextInsertAnswer = false;
   /** Makes the next event read answer a body that is not JSON, or an event without its etag. */
-  breakNextRead: 'json' | 'no_etag' | null = null;
+  breakNextRead: 'json' | 'no_etag' | 'omitted' | 'bad_attendee' | null = null;
+  /** Runs before an event insert is applied, for running cleanup while the event does not exist yet. */
+  beforeInsert: (() => Promise<void>) | null = null;
   /** Runs before an event PATCH or DELETE is applied, for looking at the database at that moment. */
   beforeWrite: (() => Promise<void>) | null = null;
   /** The message of every Meet error body. */
@@ -203,6 +205,11 @@ export class FakeGoogle {
 
   private calendar(method: string, path: string, init: RequestInit | undefined, json: (status: number, value: unknown) => Promise<Response>): Promise<Response> {
     const [pathname = ''] = path.split('?');
+    if (method === 'POST' && pathname === '/calendars/primary/events' && this.beforeInsert !== null) {
+      const hook = this.beforeInsert;
+      this.beforeInsert = null;
+      return hook().then(() => this.calendar(method, path, init, json));
+    }
     if (method === 'POST' && pathname === '/calendars/primary/events') {
       this.eventCount += 1;
       const sent = JSON.parse(typeof init?.body === 'string' ? init.body : '{}') as Record<string, unknown>;
@@ -242,6 +249,8 @@ export class FakeGoogle {
       const broken = this.breakNextRead;
       this.breakNextRead = null;
       if (broken === 'json') return Promise.resolve(new Response('<html>busy</html>', { status: 200, headers: { 'content-type': 'text/html' } }));
+      if (broken === 'omitted') return json(200, { ...this.ready(event), attendeesOmitted: true });
+      if (broken === 'bad_attendee') return json(200, { ...this.ready(event), attendees: [...((event.attendees as unknown[] | undefined) ?? []), { displayName: 'No address' }] });
       if (broken === 'no_etag') return json(200, Object.fromEntries(Object.entries(this.ready(event)).filter(([key]) => key !== 'etag')));
       if (this.pendingLeft > 0) {
         this.pendingLeft -= 1;

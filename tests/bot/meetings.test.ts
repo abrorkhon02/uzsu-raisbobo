@@ -115,7 +115,7 @@ describe('create_meeting', () => {
 
     expect(parsed(result)).toEqual({ status: 'awaiting_confirmation' });
     expect(lastCard(h, TG.member).text).toBe(
-      'Schedule a meeting\n\nPlanning\n2026-11-09 10:00 Berlin time · 90 minutes\nInvitees: anna[@]example[.]com, ben[@]uzsu[.]example\nAgenda: posters',
+      'Schedule a meeting\n\nPlanning\n2026-11-09 10:00 Berlin time · 90 minutes\nInvitees: anna@example.com, ben@uzsu.example\nAgenda: posters',
     );
     expect(google.calls).toEqual([]);
     expect(await upcoming(h)).toEqual([]);
@@ -232,7 +232,7 @@ describe('create_meeting', () => {
 
     const dup = await ask(h, TG.member, 'create_meeting', { title: 'Dup', start: START, invitees: ['Anna@Example.com', 'anna@example.com', 'ben@example.com'] });
     expect(parsed(dup)).toEqual({ status: 'awaiting_confirmation' });
-    expect(lastCard(h, TG.member).text).toContain('Invitees: Anna[@]Example[.]com, ben[@]example[.]com');
+    expect(lastCard(h, TG.member).text).toContain('Invitees: Anna@Example.com, ben@example.com');
     expect(google.calls).toEqual([]);
   });
 
@@ -308,7 +308,7 @@ describe('update_meeting', () => {
     });
     expect(parsed(result)).toEqual({ status: 'awaiting_confirmation' });
     expect(lastCard(r.h, TG.member).text).toBe(
-      'Change a meeting\n\nPlanning\nStart: 2026-11-09 10:00 → 2026-11-09 14:30 Berlin time\nDuration: 60 → 45 minutes\nAdd: Cara[@]example[.]com\nRemove: ben[@]example[.]com',
+      'Change a meeting\n\nPlanning\nStart: 2026-11-09 10:00 → 2026-11-09 14:30 Berlin time\nDuration: 60 → 45 minutes\nAdd: Cara@example.com\nRemove: ben@example.com',
     );
     expect(callsTo(r.google, 'PATCH', CALENDAR_API_BASE)).toEqual([]);
 
@@ -409,7 +409,7 @@ describe('cancel_meeting', () => {
     const r = await rig();
     const row = await schedule(r, TG.member);
     await ask(r.h, TG.member, 'cancel_meeting', { meeting: 'Planning' });
-    expect(lastCard(r.h, TG.member).text).toBe('Cancel a meeting\n\nPlanning\n2026-11-09 10:00 Berlin time · 60 minutes\nInvitees: anna[@]example[.]com');
+    expect(lastCard(r.h, TG.member).text).toBe('Cancel a meeting\n\nPlanning\n2026-11-09 10:00 Berlin time · 60 minutes\nInvitees: anna@example.com');
     expect(r.google.deletedEvents).toEqual([]);
     await r.h.press(TG.member, lastCard(r.h, TG.member), DO_IT);
 
@@ -750,6 +750,20 @@ describe('invariant 2: a confirmed change acts only on the Google version its ca
     expect(r.google.events.get(row.eventId)!.attendees).toEqual([{ email: 'anna@example.com' }]);
   });
 
+  it('refuses an invitee change when Google shortened the attendee list or holds an entry without an address', async () => {
+    const r = await rig();
+    const row = await schedule(r, TG.member);
+    for (const broken of ['omitted', 'bad_attendee'] as const) {
+      await ask(r.h, TG.member, 'update_meeting', { meeting: 'Planning', add_invitees: ['cara@example.com'] });
+      r.google.breakNextRead = broken;
+      r.google.calls.length = 0;
+      await r.h.press(TG.member, lastCard(r.h, TG.member), DO_IT);
+      expect(lastText(r.h, TG.member)).toBe('Planning: ⚠️ Not done: Google did not answer clearly about this meeting. Ask again.');
+      expect(eventWrites(r.google)).toEqual([]);
+    }
+    expect(r.google.events.get(row.eventId)!.attendees).toEqual([{ email: 'anna@example.com' }]);
+  });
+
   it('refuses a change or cancel card that carries no etag, before any Google call', async () => {
     const r = await rig();
     await schedule(r, TG.member);
@@ -821,7 +835,7 @@ describe('invariant 3: a confirmation claims the row before Google is called', (
 });
 
 describe('invariant 4: activation and cleanup exclude each other', () => {
-  it('lets a sweep that claimed a slow insert delete its event once, and the late activation touches nothing', async () => {
+  it('lets a sweep that claimed a slow insert delete its event, and the late activation only repeats that delete', async () => {
     const r = await rig();
     await ask(r.h, TG.member, 'create_meeting', { title: 'Planning', start: START, invitees: ['anna@example.com'] });
     const sweeper = sideMeetings(r);
@@ -832,7 +846,24 @@ describe('invariant 4: activation and cleanup exclude each other', () => {
     });
     await r.h.press(TG.member, lastCard(r.h, TG.member), DO_IT);
 
-    expect(callsTo(r.google, 'DELETE', CALENDAR_API_BASE)).toHaveLength(1);
+    expect(callsTo(r.google, 'DELETE', CALENDAR_API_BASE)).toHaveLength(2);
+    expect(r.google.events.size).toBe(0);
+    expect(await upcoming(r.h)).toEqual([]);
+    expect(await r.h.rawStore.listStrandedCalendarMeetings(FAR_AHEAD)).toEqual([]);
+    expect(lastText(r.h, TG.member)).toBe('Planning: ⚠️ Google did not confirm. Check the calendar before asking again.');
+  });
+
+  it('removes the event of an insert that lands after the sweep already found nothing and closed the row', async () => {
+    const r = await rig();
+    await ask(r.h, TG.member, 'create_meeting', { title: 'Planning', start: START, invitees: ['anna@example.com'] });
+    const sweeper = sideMeetings(r);
+    // The sweep runs while the insert is still on its way: Google has no event yet, so its delete answers 404.
+    r.google.beforeInsert = async () => {
+      r.h.now.value = new Date(r.h.now.value.getTime() + 6 * 60_000);
+      await sweeper.sweep();
+    };
+    await r.h.press(TG.member, lastCard(r.h, TG.member), DO_IT);
+
     expect(r.google.events.size).toBe(0);
     expect(await upcoming(r.h)).toEqual([]);
     expect(await r.h.rawStore.listStrandedCalendarMeetings(FAR_AHEAD)).toEqual([]);

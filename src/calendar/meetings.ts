@@ -321,12 +321,14 @@ export class Meetings {
     const body = read.body;
     if (body === null || typeof body.etag !== 'string' || body.etag === '') throw new MeetingError('unreadable');
     if (body.attendees !== undefined && !Array.isArray(body.attendees)) throw new MeetingError('unreadable');
+    // A list Google shortened, or an entry without an address, cannot be rewritten whole without losing someone.
+    if (body.attendeesOmitted === true) throw new MeetingError('unreadable');
     const etag = body.etag;
     const list = (body.attendees as unknown[] | undefined) ?? [];
     const attendees: Attendee[] = [];
     for (const entry of list) {
       const item = record(entry);
-      if (item === null || typeof item.email !== 'string' || item.email === '') continue;
+      if (item === null || typeof item.email !== 'string' || item.email === '') throw new MeetingError('unreadable');
       if (item.organizer === true || item.self === true) continue;
       attendees.push({ ...item, email: item.email });
     }
@@ -357,7 +359,7 @@ export class Meetings {
    * Deletes an event whose insert was never confirmed, so no version of it was ever shown to anyone and there is no
    * etag to match. An event that is already gone counts as deleted.
    */
-  private async removeUnconfirmedEvent(eventId: string): Promise<void> {
+  async removeUnconfirmedEvent(eventId: string): Promise<void> {
     try {
       await this.call('delete_event', 'calendar', `/calendars/primary/events/${encodeURIComponent(eventId)}?sendUpdates=all`, { method: 'DELETE' });
     } catch (error) {

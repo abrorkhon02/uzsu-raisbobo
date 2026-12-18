@@ -1253,7 +1253,15 @@ no reply tells whether an address is invited. A title that holds an email addres
 them) is refused when proposed and again at the press, because titles are listed in other chats.
 
 **Accepted residual.** An event deleted directly in Google stays in `list_meetings` until an update or cancel
-touches it; that read finds it gone and marks the row cancelled.
+touches it; that read finds it gone and marks the row cancelled. Only the Rais account can edit its events, so
+a title, start or length changed directly in Google is not shown on a change or cancel card, which shows the stored
+details; the card's etag still makes Google refuse the write if the event changed after the card. The title check
+catches email addresses, `scheme://` and `www.` links and dotted hosts on common domains; a bare host on another
+domain passes.
+
+An invitee change is refused when Google reports a shortened attendee list or an attendee without an address,
+because the list is rewritten whole. An insert that lands after the stranded sweep has already closed its row is
+deleted by the press that made it.
 
 If Google refuses the account at the press (revoked or expired grant), the card says to ask leadership to
 reconnect it with `/calendar`.

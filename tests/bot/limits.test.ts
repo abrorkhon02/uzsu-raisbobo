@@ -155,8 +155,13 @@ describe('usage that could not be stored', () => {
     const both = new Promise<void>((resolve) => {
       releaseBoth = resolve;
     });
+    let firstArrived: () => void = () => undefined;
+    const first = new Promise<void>((resolve) => {
+      firstArrived = resolve;
+    });
     const held = (answer: string, input: number) => async () => {
       arrived += 1;
+      if (arrived === 1) firstArrived();
       if (arrived === 2) releaseBoth();
       await both;
       return text(answer, tokens(input));
@@ -169,6 +174,8 @@ describe('usage that could not be stored', () => {
     });
 
     await h.deliver(privateText(TG.amina, 'a'));
+    // The scripted answers go out in the order the calls arrive, so the second chat starts once the first call is held.
+    await first;
     await h.deliver(privateText(TG.bek, 'b'));
     await h.app.idle();
     expect(h.tg.textsTo(TG.amina.id)).toEqual(['for amina']);

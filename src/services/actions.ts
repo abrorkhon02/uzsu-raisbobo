@@ -576,16 +576,24 @@ export class ActionService {
         // The row is reserved first, counted and inserted under one lock, so two presses cannot both pass the limit.
         const reserved = await store.reserveCalendarMeeting(meeting, exec ? null : { limit: MAX_MEMBER_MEETINGS_PER_DAY, since: meetings.dayStart(now) });
         if (!reserved) throw new MeetingRejection('limit');
+        let created;
+        let activated;
         try {
-          const created = await meetings.createEvent({ eventId: meeting.eventId, title: meeting.title, description: payload.description, startAt, endAt: meeting.endAt, invitees: payload.invitees });
+          created = await meetings.createEvent({ eventId: meeting.eventId, title: meeting.title, description: payload.description, startAt, endAt: meeting.endAt, invitees: payload.invitees });
           // Activation and cleanup each need the row still pending: whichever conditional update wins decides.
-          if (!(await store.activateCalendarMeeting(meeting.id, created.meetLink))) throw new Error('meeting row is no longer pending');
-          return { identifier: null, url: created.meetLink, ...(created.open ? {} : { note: 'not_open' as const }) };
+          activated = await store.activateCalendarMeeting(meeting.id, created.meetLink);
         } catch (error) {
           // An event nobody can change or list again must not stay in the calendar: removed now, or by the sweep.
           await meetings.discard({ ...meeting, state: 'pending' });
           throw error;
         }
+        if (!activated) {
+          // Cleanup took the row, possibly before this insert landed and while the event was still missing at Google.
+          // This insert is known to have succeeded, so its event is removed here whatever state the row is in.
+          await meetings.removeUnconfirmedEvent(meeting.eventId).catch((error: unknown) => logError(this.options.logger, error, 'meeting_cleanup_failed'));
+          throw new Error('meeting row is no longer pending');
+        }
+        return { identifier: null, url: created.meetLink, ...(created.open ? {} : { note: 'not_open' as const }) };
       }
       const meetingId = payload.meetingId;
       return await meetingLock.run(meetingId, async () => {
