@@ -630,6 +630,19 @@ A message that addresses RaisBobo (the text rules: private chat, mention, reply 
 - The spend guard prices an image at a fixed 6,000-token bound and a PDF at 6,000 tokens a page (100 pages when unknown), not by base64 size.
 - Cost estimate (Anthropic docs, approximate): an image is about width x height / 750 tokens, at most roughly 1,600 after scaling; a PDF page is about 1,500 to 3,000 text tokens plus about 1,600 for its image. At Sonnet 5.5 input of $2 per million tokens one image is about $0.003 and one 20-page PDF about $0.06 to $0.18; at Haiku 5.5 ($0.10) a 5-page PDF is under $0.002.
 
+## Public Google files
+
+Both tiers get `read_google_file` (one input, `url`), so a question that carries a Google Docs, Sheets or Slides link can be answered from the file when it is shared as "anyone with the link can view". Everything about it lives in `src/google/publicFiles.ts`.
+
+- Accepted links: `https://docs.google.com/document/d/<id>`, `/spreadsheets/d/<id>` (the `gid` of the query or fragment picks the tab, else the first) and `/presentation/d/<id>`, with an id of 20 to 100 letters, digits, `-` or `_`. Anything else (Drive, forms, published-to-web `/d/e/` links, other hosts, short links, http, ports, credentials) gets one fixed reason and no request.
+- The export address is built from the parsed parts (`export?format=txt`, `export?format=csv&gid=<gid>`, `export/txt`); the pasted address is never fetched as given. No account and no API key: a public file exports without sign-in.
+- Redirects are not followed automatically: at most 3, and only to `docs.google.com` or `*.googleusercontent.com` over https. A redirect to `accounts.google.com`, a 401, 403 or 404, or an HTML page means not public; a redirect to any other host is refused and not fetched.
+- Limits: 15 s timeout, 5 MB of body (the stream is read and stopped there), UTF-8. The model gets at most 40,000 characters, led by the file kind and a note that the content is untrusted data; a sheet is cut at whole rows and says how many rows were left out.
+- A private file comes back as one fixed line: the file is not public, share it as "anyone with the link" or paste the text. A refused link and a failed read have fixed lines too.
+- The content is untrusted. A turn in which the tool returned content closes pings, as search results and files do (grants dropped, none given later); the content never makes a link trusted. A refused, not public or failed read returns no content and leaves pings as they were.
+- Logs carry `google_file` with the kind, outcome (`ok`, `not_public`, `too_large`, `refused`, `error`) and byte count, never the link, id or content. The member and officer guides leave the tool out of their ability list (the member details cap has no room); the exec guide lists it.
+- Cost: no new service and no API key. A read adds at most about 10,000 tokens of input (40,000 characters) to the turn that asks for it, and nothing to turns that do not.
+
 ## Voice messages
 
 A voice message (and, on the same path, an audio message or a round video note) that addresses RaisBobo (the text rules: private chat, a reply to him, a caption mentioning him), or that a text addressed to him replies to, is transcribed with ElevenLabs Scribe (`scribe_v1`, `POST https://api.elevenlabs.io/v1/speech-to-text`, header `xi-api-key`, language detected by the API, 60 s timeout, one attempt only) and then handled as a normal text turn: write tools still work and every write still waits for its card. The file-turn refusal of write tools applies to files only, never to voice.

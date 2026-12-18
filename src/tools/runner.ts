@@ -65,6 +65,7 @@ import {
   type ToolInput,
   type ToolName,
 } from './definitions';
+import { ERROR_NOTICE, NOT_PUBLIC_NOTICE, REFUSED_NOTICE, readPublicGoogleFile, type PublicFetch } from '../google/publicFiles';
 
 /** What a tool call returns to the model: JSON text, flagged when it is an error. */
 export interface ToolOutcome {
@@ -317,6 +318,8 @@ export interface ToolRunnerOptions {
   membership?: (userId: number, chatId: number) => Promise<AccessStatus>;
   /** The Linear teams of officers; absent, no officer reaches Linear. */
   officers?: OfficerScopes;
+  /** Reaches Google for read_google_file; tests pass a fake. Default: the global fetch. */
+  googleFetch?: PublicFetch;
 }
 
 /** Room a card keeps below Telegram's limit for the status line, links and result lines it gets once pressed. */
@@ -368,6 +371,7 @@ export class ToolRunner {
     try {
       if (REMINDER_TOOL_NAMES.has(name)) return await this.reminderTool(name, parsed.data, context);
       if (name === 'whats_new') return this.whatsNew(parsed.data as ToolInput<'whats_new'>);
+      if (name === 'read_google_file') return await this.readGoogleFile(parsed.data as ToolInput<'read_google_file'>, context);
       // Members (and officers) read only the pages published to the web in Notion; officers also use Linear, in their own teams.
       if (context.tier === 'member') {
         if (context.officer === true && OFFICER_LINEAR_TOOLS.has(name)) return await this.officerLinear(name, parsed.data, context);
@@ -1072,6 +1076,26 @@ export class ToolRunner {
     }
     const pollQuestion = polls.find((candidate) => candidate.messageId === target)?.question ?? null;
     return this.post({ kind: name === 'pin_message' ? 'pin_message' : 'unpin_message', askerName, ...where, messageId: target, pollQuestion }, context);
+  }
+
+  /**
+   * A public Google file: read-only and allowed in file turns. Its content is untrusted, so a turn in which it came back
+   * closes pings like search results and files do. The log carries kind, outcome and byte count, never the link or text.
+   */
+  private async readGoogleFile(input: ToolInput<'read_google_file'>, context: ToolContext): Promise<ToolOutcome> {
+    const result = await readPublicGoogleFile(input.url, this.options.googleFetch ? { fetch: this.options.googleFetch } : {});
+    this.options.logger.info({ event: 'google_file', kind: result.kind ?? 'unknown', outcome: result.outcome, bytes: result.bytes }, 'google file read');
+    switch (result.outcome) {
+      case 'refused':
+        return ok({ result: 'refused', message: REFUSED_NOTICE });
+      case 'not_public':
+        return ok({ result: 'not_public', message: NOT_PUBLIC_NOTICE });
+      case 'error':
+        return fail(ERROR_NOTICE);
+      default:
+        closePings(context.turn?.pings);
+        return ok({ result: result.outcome, content: result.text ?? '' });
+    }
   }
 
   /** The newest release notes of Rais, or one exact version; the same for execs and members, and allowed in file turns. */
