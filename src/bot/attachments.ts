@@ -12,7 +12,7 @@ import {
   type ImageType,
 } from '../model/files';
 import { logError, type Logger } from '../logger';
-import type { Pick as PickLine } from '../text';
+import { truncate, type Pick as PickLine } from '../text';
 
 /** The parts of a message that can carry a file. */
 type FileBearer = Partial<Pick<Message, 'photo' | 'document' | 'animation'>>;
@@ -76,6 +76,19 @@ export function memoryText(message: Message): string | undefined {
   const marker = markerOf(message);
   if (marker === undefined) return message.caption;
   return message.caption === undefined || message.caption === '' ? marker : `${message.caption}\n${marker}`;
+}
+
+/** Who a forwarded message came from, as one short line safe to put in a prompt. */
+export function forwardLabel(message: Message): string {
+  const origin = message.forward_origin;
+  let name: string | undefined;
+  if (origin?.type === 'user') name = [origin.sender_user.first_name, origin.sender_user.last_name].filter((part): part is string => part !== undefined && part !== '').join(' ');
+  else if (origin?.type === 'hidden_user') name = origin.sender_user_name;
+  else if (origin?.type === 'chat') name = origin.sender_chat.title;
+  else if (origin?.type === 'channel') name = origin.chat.title;
+  // eslint-disable-next-line no-control-regex
+  const clean = (name ?? '').replace(/[\u0000-\u001f\u007f]+/g, ' ').trim();
+  return clean === '' ? 'hidden sender' : truncate(clean, 60);
 }
 
 /** What chat memory keeps of a recording before it is read: a marker, never the audio. */

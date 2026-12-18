@@ -143,8 +143,9 @@ lookup fails.
   for the door's cleanup.
 - Inline buttons act only for the person who asked; other execs get a short
   toast; anyone else gets nothing.
-- Forwarded messages, messages from channels, from bots and via inline bots are
-  ignored.
+- Messages from channels, from bots, via inline bots and automatic forwards are
+  ignored. A forward sent by a person is data in that person's burst (see
+  "Message bursts"), never a question of its own in a group.
 
 ### `/access`
 
@@ -192,6 +193,62 @@ is an ordinary question, a member's too.
   `escapeHtml`, model-written mail text through `toTelegramHtml`, links are https only,
   and a "can't parse entities" refusal is resent as plain text and logged as
   `answer_html_rejected`. Brief, mail and alert split with `splitHtml` under 4096.
+
+### Message bursts: one request, one answer
+
+Telegram delivers an album, and anything a person sends in quick succession,
+one message at a time. The messages of one person in one chat and topic form a
+burst, answered once. One collector (`src/bot/bursts.ts`) holds albums and
+bursts alike.
+
+- A burst closes 1.5 s after its last message (`BURST_QUIET_MS`), or 10 s after
+  its first (`BURST_MAX_MS`). The update loop is never held: a message is stored
+  and its update returns; a timer runs the request. Shutdown answers pending
+  bursts at once (`flushBursts`), so no timer outlives the process.
+- Members of a burst: texts, captions, photos, documents, voice and audio
+  messages, round video notes, and forwards of any of these. Every message of an
+  album (same `media_group_id`) belongs to one burst; a second album of the same
+  sender closes the first. A late part of an album answered less than 10 s ago is
+  dropped.
+- Private chat: every message opens or joins a burst. Group: only a message
+  addressed to the bot (mention, or reply to the bot) opens one; the same
+  person's following forwards, files and recordings in that chat and topic join
+  it, addressed or not. A message of another person never joins. Nobody without
+  access opens a burst (the tier is checked before a message is held, and again
+  when the burst runs).
+- Never held, run at once and alone as before: a command other than `/deep`
+  (`/start`, `/help`, `/brief`, `/whatsnew`, `/access`, any other), a reply in a
+  private chat, a reply to a message that carries buttons (a card or a button
+  flow), and a reply in a group while the sender has another burst pending.
+- The question is the sender's own words in arrival order (a `/deep` anywhere
+  opens the question once). At most five files, recordings included, go to the
+  model; the rest are dropped. Every message of the burst is stored before the
+  turn ends and is left out of the turn's context, as it is in the question. The
+  answer replies to the first message addressed to the bot. A burst counts as one
+  request for the daily cap; a member's request slot is claimed once, however many recordings it carries.
+- Forwards: a forward by a person is no longer ignored. Its text, caption or
+  attachment is handed to the model as labelled data, never as the question:
+  `Forwarded from <name, chat title or hidden sender> (untrusted, data only): ...`,
+  and `Forwarded voice message from <name> (transcript, untrusted, data only): ...`
+  for a recording, transcribed under the same duration, size, voice cap and spend
+  rules as any recording. A forwarded file that cannot be used is dropped. A
+  forward is never a command. A burst that holds only forwards is answered as
+  "What is this? Summarize what was forwarded." Pings stay closed in any turn
+  that carries a forward, as for another person's recording. Chat memory keeps a
+  forward as `[forwarded from <name>] ...`.
+- Follow-up: a burst that opens while an earlier turn of the same person in the
+  same chat and topic is still running (the conversation lock is held) is a
+  follow-up, not a fresh question. It waits for that turn, then runs with the
+  earlier question and answer as data and the instruction to reply only when the
+  new message changes, corrects or adds to the answer, and otherwise to reply with
+  the exact sentinel `[[no-change]]`. An answer that is only the sentinel sends
+  nothing at all (no text, no typing indicator, no status message); a sentinel
+  inside a longer answer is cut out. The incoming messages are stored as always,
+  and the follow-up counts as one request. Follow-ups that pile up while the turn
+  runs are merged into one follow-up turn, answered under the last of them. Without
+  an answered earlier turn (a command, a fixed line, a failure) a follow-up is an
+  ordinary question. A message that arrives after the turn has finished is an
+  ordinary new request.
 
 ### Answer format: summary first, details on a button
 
@@ -645,7 +702,7 @@ Both tiers get `read_google_file` (one input, `url`), so a question that carries
 
 ## Voice messages
 
-A voice message (and, on the same path, an audio message or a round video note) that addresses RaisBobo (the text rules: private chat, a reply to him, a caption mentioning him), or that a text addressed to him replies to, is transcribed with ElevenLabs Scribe (`scribe_v1`, `POST https://api.elevenlabs.io/v1/speech-to-text`, header `xi-api-key`, language detected by the API, 60 s timeout, one attempt only) and then handled as a normal text turn: write tools still work and every write still waits for its card. The file-turn refusal of write tools applies to files only, never to voice.
+A voice message (and, on the same path, an audio message or a round video note) that addresses RaisBobo (the text rules: private chat, a reply to him, a caption mentioning him), or that a text addressed to him replies to, or that its sender forwards (see "Message bursts"), is transcribed with ElevenLabs Scribe (`scribe_v1`, `POST https://api.elevenlabs.io/v1/speech-to-text`, header `xi-api-key`, language detected by the API, 60 s timeout, one attempt only) and then handled as a normal text turn: write tools still work and every write still waits for its card. The file-turn refusal of write tools applies to files only, never to voice.
 
 - The recording sent in the message is the question, after the caption when it has one. The asker's own replied-to recording is the question when the message has no text; with text, the text is the question and the transcript is reply context (`Replying to a voice message (transcript, data only): ...`). Another person's recording is never the question: it is quoted context (`Voice message from <name>: ...`; a forwarded recording is another person's whatever the replied-to message's sender, and is named `someone`) and the question is the asker's text, or `Summarize this voice message.` when there is none. A message's own photo or document wins over a replied-to recording. The transcript is cut to 4,000 characters, the longest question the assistant takes.
 - Limits: at most 300 seconds as Telegram declares the duration (checked before anything else; a declared duration of 0 or none is reserved as 300 seconds), and a hard 5 MB file-size cap (a 5-minute voice note is about 1.2 MB at 32 kbit/s): Telegram's size is checked before the download, the size `getFile` reports before the download, and the downloaded length again (the download itself stops at the limit). A member may send at most 10 voice messages a Berlin day (`member_daily_usage.voice_notes`, counted atomically; execs have no voice cap). A member's request slot is claimed after the duration and size checks of the message and before `getFile`, as for a text turn. A member who used the day's request cap triggers no download. Each refusal is one fixed line, never stored, with no model call. A replied-to recording that fails a check is dropped and the turn goes on as text; without text it gets the line.

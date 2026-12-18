@@ -1,7 +1,7 @@
 import type { Message } from 'grammy/types';
 import type { Middleware } from 'grammy';
 import type { ChatMemory } from '../memory/chatMemory';
-import { memoryText } from './attachments';
+import { forwardLabel, memoryText } from './attachments';
 import type { BotContext } from './context';
 
 export interface RecorderOptions {
@@ -22,8 +22,10 @@ export function messageRecorded(ctx: BotContext): Promise<void> {
   return recordings.get(ctx) ?? Promise.resolve();
 }
 
+/** What memory keeps of a message; a forward is marked with where it came from, so it never reads as the sender's own words. */
 function textOf(message: Message): string | undefined {
-  return memoryText(message);
+  const text = memoryText(message);
+  return text !== undefined && message.forward_origin !== undefined ? `[forwarded from ${forwardLabel(message)}] ${text}` : text;
 }
 
 function senderName(message: Message): string {

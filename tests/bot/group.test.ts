@@ -108,13 +108,12 @@ describe('in the Superheroes group', () => {
 describe('messages that are never answered', () => {
   const mention = `${BOT_MENTION} change the due date of OPS-12`;
 
-  it('a forwarded message', async () => {
+  it('a forwarded message in a group, even one that mentions the bot', async () => {
     await h.send(
       groupText(TG.amina, GROUP_ID, mention, { forward_origin: { type: 'hidden_user', sender_user_name: 'X', date: 0 } }),
     );
-    await h.send(privateText(TG.amina, 'forwarded', { forward_origin: { type: 'user', sender_user: TG.bek, date: 0 } }));
 
-    // Storing the private message looks up the sender's membership; nothing is sent.
+    // Storing the message looks up the sender's membership; nothing is sent. A forward in a private chat is answered (see bursts.test.ts).
     expect(h.tg.visibleCalls()).toEqual([]);
   });
 

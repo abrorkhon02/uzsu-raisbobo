@@ -2,7 +2,7 @@ import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vites
 import type Anthropic from '@anthropic-ai/sdk';
 import type { Update } from 'grammy/types';
 import type { AccessRegister } from '../../src/accessRegister';
-import { ALBUM_MAX_FILES, AlbumCollector, type AlbumPart } from '../../src/bot/albums';
+import { BURST_MAX_FILES, BurstCollector, type BurstPart } from '../../src/bot/bursts';
 import { contextOf } from '../helpers/context';
 import { text } from '../helpers/fakeModel';
 import { createHarness as createDoor } from '../helpers/doorHarness';
@@ -103,7 +103,7 @@ describe('albums', () => {
     await vi.advanceTimersByTimeAsync(1500);
     await h.app.idle();
     expect(h.model.requests).toHaveLength(1);
-    expect(imageBlocks(h)).toHaveLength(ALBUM_MAX_FILES);
+    expect(imageBlocks(h)).toHaveLength(BURST_MAX_FILES);
     expect(h.tg.textsTo(TG.amina.id)).toEqual(['Seven.']);
   });
 
@@ -421,20 +421,21 @@ describe('album details', () => {
   });
 });
 
-describe('AlbumCollector', () => {
-  const fakePart = {} as AlbumPart;
+describe('BurstCollector', () => {
+  const fakePart = {} as BurstPart;
 
   /** A collector whose background records how each task ends, as the app's logs a rejection. */
   function collect(flush: () => Promise<boolean>) {
     const failures: unknown[] = [];
     let settled = 0;
-    const collector = new AlbumCollector({
+    const collector = new BurstCollector({
       background: (work) => void work().then(
         () => void (settled += 1),
         (error: unknown) => void (failures.push(error), (settled += 1)),
       ),
       flush,
       now: () => Date.now(),
+      busy: () => false,
     });
     return { collector, failures, settled: () => settled };
   }
@@ -444,7 +445,7 @@ describe('AlbumCollector', () => {
     const { collector, failures, settled } = collect(() => {
       throw new Error('boom');
     });
-    collector.addPart('k', 'g', fakePart);
+    collector.add('k', fakePart, 'g');
     await vi.advanceTimersByTimeAsync(1500);
     expect(failures).toEqual([new Error('boom')]);
     expect(settled()).toBe(1);
@@ -453,7 +454,7 @@ describe('AlbumCollector', () => {
   it('hands a rejected flush to the background as a rejection and settles', async () => {
     vi.useFakeTimers();
     const { collector, failures, settled } = collect(() => Promise.reject<boolean>(new Error('nope')));
-    collector.addPart('k', 'g', fakePart);
+    collector.add('k', fakePart, 'g');
     await vi.advanceTimersByTimeAsync(1500);
     expect(failures).toEqual([new Error('nope')]);
     expect(settled()).toBe(1);

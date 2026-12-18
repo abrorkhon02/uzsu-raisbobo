@@ -147,10 +147,10 @@ export function doorComposer(options: DoorBotOptions): Composer<BotContext> {
     if (typeof message.text === 'string' && whatsNewArgument(message.text, ctx.me) !== null) return next();
     if (!memberQuestions || (message.text === undefined && !carriesFile(message) && !carriesVoice(message))) return;
     const replied = repliedBotMessage(message, ctx.me);
-    const repliesToAnswer = replied !== undefined && answers.has(memberChatId, replied.message_id);
+    const repliesToAnswer = replied !== undefined && message.forward_origin === undefined && answers.has(memberChatId, replied.message_id);
     if (mentionsBot(message, ctx.me) || repliesToAnswer) return next();
-    // Every file part of an album goes on, so an album addressed by one part is whole; unaddressed on its own it is not answered.
-    if (message.media_group_id !== undefined && carriesFile(message)) {
+    // Every file part of an album, and every forward, file or recording that could join a burst of its sender, goes on; unaddressed on its own it is not answered.
+    if ((message.media_group_id !== undefined && carriesFile(message)) || message.forward_origin !== undefined || carriesFile(message) || carriesVoice(message)) {
       passUnaddressed(ctx);
       await next();
     }
