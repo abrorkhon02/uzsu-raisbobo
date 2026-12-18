@@ -2,9 +2,9 @@ import { escapeText } from './html';
 
 /**
  * The one owner of the link rule for model text sent to Telegram. A link
- * stays clickable only when it points to a trusted site (linear.app; Notion:
- * notion.so, notion.com, notion.site and their subdomains; studentsunion.uz and its
- * subdomains) or to one of our own Telegram chats. Every other link, in an
+ * stays clickable only when it points to a trusted site (linear.app; Google Meet:
+ * meet.google.com; Notion: notion.so, notion.com, notion.site and their subdomains;
+ * studentsunion.uz and its subdomains) or to one of our own Telegram chats. Every other link, in an
  * `<a href>` or written bare, becomes plain text Telegram does not link
  * ("evil[.]com"), also when the asker wrote it. An @handle pings only when the
  * asker wrote it, or, in an answer to an exec, when it names a person a
@@ -96,7 +96,7 @@ export function unaskedPolicy(telegram: TelegramTargets = NO_TARGETS): LinkPolic
 }
 
 const TRUSTED_DOMAINS = ['notion.so', 'notion.com', 'notion.site', 'studentsunion.uz'];
-const TRUSTED_HOSTS = ['linear.app'];
+const TRUSTED_HOSTS = ['linear.app', 'meet.google.com'];
 const TELEGRAM_HOST = 't.me';
 const TELEGRAM_HOSTS = ['t.me', 'telegram.me', 'telegram.dog'];
 /** t.me, telegram.me, telegram.dog or any subdomain of them, with or without a trailing dot. */
