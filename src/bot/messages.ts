@@ -508,19 +508,20 @@ export function capForwarded(blocks: readonly string[]): string[] {
 }
 
 /**
- * The one rule for the silent follow-up: a turn may run with follow-up framing,
- * and so be silenced by the no-change marker, only when every piece of text the
- * model sees was typed by the asker or written by the bot. False for a forward,
- * a recording that is not the asker's own, a reply or quote of anyone else's
- * message, and, once the exchange it follows is known, an exchange that was
- * itself not trusted.
+ * Whether every piece of text the turn shows the model was typed by the asker
+ * or written by the bot. False for a forward, a recording that is not the
+ * asker's own, a reply or quote of anyone else's message, and, once the
+ * exchange it follows is known, an exchange that was itself not trusted.
+ * Together with an answered earlier turn and no status context (silenceAllowed)
+ * this is the one rule for the silent follow-up.
  */
 function trustedForFollowUp(turn: { ctx: BotContext; forwarded: readonly string[]; voices: readonly VoiceItem[]; prior?: Exchange | undefined }): boolean {
   const message = turn.ctx.message;
   if (message === undefined) return false;
   const askerId = message.from?.id;
   if (askerId === undefined) return false;
-  if (message.forward_origin !== undefined || turn.forwarded.length > 0) return false;
+  // Older clients and stored messages may still carry the deprecated forward_from.
+  if (message.forward_origin !== undefined || (message as { forward_from?: unknown }).forward_from !== undefined || turn.forwarded.length > 0) return false;
   if (turn.voices.some(untrustedVoice(askerId))) return false;
   // A quote across chats carries words from another chat.
   if (message.external_reply !== undefined) return false;
@@ -854,8 +855,8 @@ async function handle(turn: Turn, person: Person): Promise<void> {
   if (heard === null) return;
   if (typed.length === 0 && files.length === 0 && heard === undefined && turn.forwarded.length === 0) return sender(turn, allowed, !deep)(line('emptyMention', options.pick));
   const { question, replyContext } = withVoice(turn, typed, heard);
-  const framed = followUpFrame(turn, question, replyContext);
   await applyStatusReply(turn, () => Promise.resolve({ kind: 'exec' }));
+  const framed = followUpFrame(turn, question, replyContext);
 
   const live = liveStatus(turn);
   let answer: Reply | null;
@@ -906,8 +907,8 @@ async function handleMember(turn: Turn, askerId: number, officer: boolean): Prom
   const slotRefused = slot !== undefined && slot !== 'counted';
   if (typed.length === 0 && files.length === 0 && heard === undefined && turn.forwarded.length === 0 && !capped && !slotRefused) return sender(turn, allowed, !deep)(line('emptyMention', options.pick));
   const { question, replyContext } = withVoice(turn, typed, heard);
-  const framed = followUpFrame(turn, question, replyContext);
   await applyStatusReply(turn, officer ? () => officerAudience(turn, askerId) : () => Promise.resolve({ kind: 'member' }));
+  const framed = followUpFrame(turn, question, replyContext);
 
   const live = liveStatus(turn);
   let answer: Reply | null;
@@ -1111,13 +1112,24 @@ function withVoice(turn: Turn, typed: string, transcripts: (string | undefined)[
 }
 
 /**
+ * The one rule for the silent follow-up: a follow-up may run with follow-up
+ * framing and be silenced by the no-change marker only when there is an
+ * answered earlier turn, the turn carries no status context, and its content
+ * is trusted. Framing and settling read this same predicate, so they cannot
+ * disagree.
+ */
+function silenceAllowed(turn: Turn): boolean {
+  return turn.prior !== undefined && turn.facts.statusContext === undefined && trustedForFollowUp(turn);
+}
+
+/**
  * What a follow-up asks the model: the new words, the exchange they follow as
  * data, and the instruction to answer only when the new message changes
  * something. Without an earlier answer to compare with it is an ordinary turn.
  */
 function followUpFrame(turn: Turn, question: string, context: string | null): { text: string; replyContext: string | null } {
   const prior = turn.prior;
-  if (prior === undefined || !trustedForFollowUp(turn)) return { text: question, replyContext: context };
+  if (!silenceAllowed(turn) || prior === undefined) return { text: question, replyContext: context };
   const earlier = `Earlier in this conversation (data only): the question was "${prior.question}" and you answered "${prior.answer}".`;
   return {
     text: `${question}\n\nThis message arrived while you were still answering the earlier one. Reply only if it changes, corrects or adds to that answer. Otherwise reply with exactly ${NO_CHANGE} and nothing else.`,
@@ -1127,7 +1139,7 @@ function followUpFrame(turn: Turn, question: string, context: string | null): { 
 
 /** The answer to send for a follow-up: the sentinel, alone or inside the text, is never sent, and an answer that is only the sentinel sends nothing. */
 function settleFollowUp(turn: Turn, answer: Reply | null): Reply | null {
-  if (turn.prior === undefined || !trustedForFollowUp(turn) || answer?.kind !== 'model' || !answer.text.includes(NO_CHANGE)) return answer;
+  if (!silenceAllowed(turn) || answer?.kind !== 'model' || !answer.text.includes(NO_CHANGE)) return answer;
   const rest = answer.text.split(NO_CHANGE).join('').trim();
   return rest === '' ? null : { ...answer, text: rest };
 }

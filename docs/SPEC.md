@@ -250,9 +250,12 @@ bursts alike.
   an answered earlier turn (a command, a fixed line, a failure) a follow-up is an
   ordinary question. A message that arrives after the turn has finished is an
   ordinary new request.
-  A burst that carries a forward, or a recording that is not the asker's own
-  (forwarded, replied to, or an uploaded audio file), is never a follow-up: it runs
-  as an ordinary turn and its answer is always sent. At most 20 follow-ups wait
+  A follow-up runs as an ordinary turn, and its answer is always sent, when it
+  carries a forward, a recording or file that is not the asker's own, a reply or
+  quote of anyone other than the asker or Rais, a quote from another chat, a
+  status reply, or when the earlier exchange itself was not trusted. Earlier chat
+  history and tool results are not checked, so at worst one follow-up goes
+  unanswered. At most 20 follow-ups wait
   behind one running turn (the oldest are let go), the kept exchange holds the
   question cut to 600 and the answer cut to 1200 characters, and at most 500
   exchanges are kept (the oldest go first, entries over an hour old are dropped).

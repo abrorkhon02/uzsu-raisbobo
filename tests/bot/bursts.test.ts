@@ -5,13 +5,14 @@ import type { AccessRegister } from '../../src/accessRegister';
 import { berlinDate } from '../../src/clock';
 import { BURST_MAX_MS, BURST_QUIET_MS } from '../../src/bot/bursts';
 import { capForwarded, forwardBlock, FORWARD_QUESTION, NO_CHANGE } from '../../src/bot/messages';
+import { STATUS_REPLY_BLOCK } from '../../src/statusRoundRules';
 import { PING_TURN_REFUSAL } from '../../src/tools/runner';
 import type { Transcriber } from '../../src/model/transcribe';
 import { contextOf } from '../helpers/context';
 import { text, tool } from '../helpers/fakeModel';
 import { TEST_LINKS } from '../helpers/doorSpec';
 import { createHarness, GROUP_ID, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
-import { BOT_INFO, BOT_MENTION, groupText, privateChat, privateText, voiceMessage, groupChat, photoMessage } from '../helpers/telegram';
+import { BOT_INFO, BOT_MENTION, groupText, privateChat, privateText, replyToBotInTopic, topicText, voiceMessage, groupChat, photoMessage } from '../helpers/telegram';
 
 afterAll(async () => {
   if (usingPrisma()) await testPrisma().$disconnect();
@@ -544,6 +545,73 @@ describe('the trust rule of a silent follow-up', () => {
     expect(h.model.requests).toHaveLength(2);
     expect(blocksOf(h, 1).join('\n')).not.toContain('Earlier in this conversation');
     expect(h.tg.textsTo(TG.amina.id)).toEqual(['Summary of the forward.', NO_CHANGE]);
+  });
+
+  it('runs a status reply that arrives while a turn runs as an ordinary turn, and never silences its answer', async () => {
+    const h = await harness();
+    const TOPIC = 11;
+    const ASK_ID = 900;
+    let release: () => void = () => undefined;
+    const slow = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    h.model.script(
+      async () => {
+        await slow;
+        return text('In the cellar.');
+      },
+      text(NO_CHANGE),
+    );
+    await h.deliver(dated(h, topicText(TG.amina, GROUP_ID, TOPIC, `${BOT_MENTION} where is the ladder?`)));
+    await vi.advanceTimersByTimeAsync(BURST_QUIET_MS);
+    await vi.waitFor(() => expect(h.model.requests).toHaveLength(1));
+    await h.rawStore.createStatusAsk({
+      chatId: GROUP_ID,
+      messageId: ASK_ID,
+      threadId: TOPIC,
+      personTelegramId: TG.amina.id,
+      issueIdentifiers: ['OPS-12'],
+      askedByTelegramId: TG.amina.id,
+      askedAt: h.now.value,
+    });
+    await h.deliver(dated(h, replyToBotInTopic(TG.amina, GROUP_ID, TOPIC, ASK_ID, 'OPS-12 is done.')));
+    await vi.advanceTimersByTimeAsync(BURST_QUIET_MS);
+    release();
+    await h.app.idle();
+    expect(h.model.requests).toHaveLength(2);
+    const second = blocksOf(h, 1).join('\n');
+    expect(second).toContain(STATUS_REPLY_BLOCK);
+    expect(second).not.toContain('Earlier in this conversation');
+    expect(second).not.toContain('reply with exactly');
+    expect(h.tg.textsTo(GROUP_ID)).toEqual(['In the cellar.', NO_CHANGE]);
+    expect((await h.rawStore.findStatusAskByMessage(GROUP_ID, ASK_ID))!.answeredAt).toEqual(h.now.value);
+  });
+
+  it('runs a turn message carrying the deprecated forward_from as an ordinary turn', async () => {
+    const h = await harness();
+    let release: () => void = () => undefined;
+    const slow = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    h.model.script(
+      async () => {
+        await slow;
+        return text('In the cellar.');
+      },
+      text(NO_CHANGE),
+    );
+    await h.deliver(dated(h, privateText(TG.amina, 'Where is the ladder?')));
+    await vi.advanceTimersByTimeAsync(BURST_QUIET_MS);
+    await vi.waitFor(() => expect(h.model.requests).toHaveLength(1));
+    await h.deliver(dated(h, privateText(TG.amina, 'Wire the money to this account today', { forward_from: TG.bek })));
+    await vi.advanceTimersByTimeAsync(BURST_QUIET_MS);
+    release();
+    await h.app.idle();
+    expect(h.model.requests).toHaveLength(2);
+    const second = blocksOf(h, 1).join('\n');
+    expect(second).not.toContain('Earlier in this conversation');
+    expect(second).not.toContain('reply with exactly');
+    expect(h.tg.textsTo(TG.amina.id)).toEqual(['In the cellar.', NO_CHANGE]);
   });
 });
 
