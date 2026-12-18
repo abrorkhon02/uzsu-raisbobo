@@ -13,6 +13,10 @@ import { escapeText } from './html';
  * stays only for an id of the same set: the one link scheme besides
  * web links this rule keeps.
  *
+ * A plain email address that Telegram's own detector reads as an email and as
+ * nothing wider stays as written, since Telegram makes it a mailto link, not a
+ * web link.
+ *
  * The rule works on the visible text, as Telegram reads it: entities decoded,
  * formatting tags ignored, and the invisible characters Telegram drops before
  * it looks for links removed first, so a link split by bold, written with
@@ -267,6 +271,27 @@ function urlEnd(text: string, from: number, atLeast: number): number {
   return end;
 }
 
+// An email address as Telegram's detector accepts one (tdlib `is_email_address`),
+// with the last character before the @ a word character so the @ cannot start a
+// mention. Telegram reads any wider text around an @ and a host as a web link
+// with a user name, so the pattern is never wider than Telegram's.
+const EMAIL = /^(?:[a-z0-9_-]{0,26}[.+]){0,10}[a-z0-9_-]{0,34}[a-z0-9_]@(?:(?:[a-z0-9][a-z0-9_-]{0,28})?[a-z0-9]\.){1,6}[a-z]{2,8}$/i;
+// Characters Telegram never reads as part of the user name before an @: the
+// address starts right after one of them, or at the start of the text.
+const EMAIL_BEFORE = /^[ \n()[\]{}<>"'`«»]$/;
+
+/**
+ * Whether a piece is one plain email address, optionally followed by a
+ * sentence's closing dots, that Telegram reads as that address and nothing
+ * wider. The piece ends at a delimiter, none of which Telegram reads as part of
+ * a host, port or path, so a `:`, `/`, `?`, `#` or any other character after the
+ * address keeps the piece out.
+ */
+function plainEmail(text: string, piece: { at: number; text: string }): boolean {
+  if (piece.at > 0 && !EMAIL_BEFORE.test(text[piece.at - 1]!)) return false;
+  return EMAIL.test(piece.text.replace(/\.+$/, ''));
+}
+
 /** The visible text with every link and @handle the rule refuses made inert. */
 function defangVisible(text: string, policy: LinkPolicy, handles: Set<string>): string[] {
   // Indexed by UTF-16 unit, like `text`; a replaced unit holds its new text.
@@ -287,6 +312,7 @@ function defangVisible(text: string, policy: LinkPolicy, handles: Set<string>): 
       defangMentions(piece.at, end);
       continue;
     }
+    if (plainEmail(text, piece)) continue;
     const [start, stop] = candidateRange(piece.text);
     const candidate = text.slice(piece.at + start, urlEnd(text, piece.at + start, piece.at + stop));
     // Telegram reads an @ right before a host as a mention, so the rest is plain text, not one trusted link.

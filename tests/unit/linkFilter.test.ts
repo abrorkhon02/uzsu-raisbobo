@@ -103,6 +103,55 @@ describe('@handles', () => {
   });
 });
 
+describe('email addresses', () => {
+  it('stay as written, a sentence-ending dot included', () => {
+    expect(filtered('Write to abrorkhonazimov@gmail.com, info@studentsunion.uz or John.Doe+rais@mail.example.org. They answer fast.')).toBe(
+      'Write to abrorkhonazimov@gmail.com, info@studentsunion.uz or John.Doe+rais@mail.example.org. They answer fast.',
+    );
+    expect(filtered('(abrorkhonazimov@gmail.com) «info@evil.com»')).toBe('(abrorkhonazimov@gmail.com) «info@evil.com»');
+  });
+
+  it('stay as written when written by the asker', () => {
+    expect(filtered('Sure: abrorkhonazimov@gmail.com', 'what is abrorkhonazimov@gmail.com for?')).toBe('Sure: abrorkhonazimov@gmail.com');
+  });
+
+  it('are judged on the visible text, across formatting tags, entities and invisible characters', () => {
+    expect(filtered('**abrorkhonazimov@gmail.com** or **abror**@gmail.com')).toBe('<b>abrorkhonazimov@gmail.com</b> or <b>abror</b>@gmail.com');
+    expect(filterLinks('mail abror&#64;gmail&#46;com today', policy())).toBe('mail abror@gmail.com today');
+    expect(filtered('abror@gmail​.com')).toBe('abror@gmail.com');
+    expect(filtered('abror​@evil.com/login and a@evil.com⁠/x')).toBe('abror[@]evil[.]com/login and a[@]evil[.]com/x');
+  });
+
+  it('are made inert when Telegram would read a web link: a scheme, a path, a query, a fragment or a port', () => {
+    expect(filtered('http://user@evil.com https://evil.com evil.com/path')).toBe('http[:]//user[@]evil[.]com https[:]//evil[.]com evil[.]com/path');
+    expect(filtered('user@evil.com/path user@evil.com?x=1 user@evil.com#x user@evil.com:8080')).toBe(
+      'user[@]evil[.]com/path user[@]evil[.]com?x=1 user[@]evil[.]com#x user[@]evil[.]com[:]8080',
+    );
+    expect(filtered('a@b.com.evil.com/x')).toBe('a[@]b[.]com[.]evil[.]com/x');
+  });
+
+  it('are made inert when the text around them makes Telegram read more than the address', () => {
+    expect(filtered('mailto:a@evil.com x,a@evil.com /a@evil.com a@evil.com&evil.org')).toBe(
+      'mailto[:]a[@]evil[.]com x,a[@]evil[.]com /a[@]evil[.]com a[@]evil[.]com&amp;evil[.]org',
+    );
+  });
+
+  it('are made inert when Telegram would not read them as an email address', () => {
+    expect(filtered('a%b@evil.com a@evil.photography пример@evil.com a-@evil.com')).toBe(
+      'a%b[@]evil[.]com a[@]evil[.]photography пример[@]evil[.]com a-[@]evil[.]com',
+    );
+  });
+
+  it('keep the anchor rule: a mailto or web anchor loses its tags, a web href is made inert', () => {
+    expect(filterLinks('<a href="mailto:a@evil.com">write</a> <a href="mailto:a@evil.com">a@evil.com</a>', policy())).toBe('write a@evil.com');
+    expect(filterLinks('<a href="http://user@evil.com">a@evil.com</a>', policy())).toBe('a@evil.com (http[:]//user[@]evil[.]com)');
+  });
+
+  it('leave the @handle rule for real handles', () => {
+    expect(filtered('Mail a@b.com or ask @mallory', 'ask @alice')).toBe(`Mail a@b.com or ask @${ZWJ}mallory`);
+  });
+});
+
 describe('what the asker wrote', () => {
   it('keeps the handles live but opens no untrusted link, bare or in an anchor', () => {
     const asker = 'Summarise https://example.org/report?id=7 and ask @kamola about blog.example.com';
