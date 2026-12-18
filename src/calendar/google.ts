@@ -206,7 +206,11 @@ export class GoogleClient {
         body: new URLSearchParams({ token }).toString(),
       });
       if (response.ok) return 'revoked';
-      return response.status === 400 ? 'invalid_token' : 'failed';
+      if (response.status !== 400) return 'failed';
+      // Only Google's explicit answer that the token is already invalid counts as removed.
+      const body: unknown = await response.json().catch(() => null);
+      const error = typeof body === 'object' && body !== null ? (body as { error?: unknown }).error : undefined;
+      return error === 'invalid_token' ? 'invalid_token' : 'failed';
     } catch {
       return 'failed';
     }

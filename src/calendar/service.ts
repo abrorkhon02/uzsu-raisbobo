@@ -148,9 +148,9 @@ export class CalendarService {
    * deleted even when Google does not confirm the revocation; that case is reported as 'revoke_failed'.
    */
   async disconnect(): Promise<'disconnected' | 'revoke_failed' | 'not_connected'> {
+    await this.options.store.revokeOpenCalendarLinkRequests(this.options.clock());
     const account = await this.options.store.getCalendarAccount();
     if (account === null) return 'not_connected';
-    await this.options.store.revokeOpenCalendarLinkRequests(this.options.clock());
     const outcome = await this.revokeStored(account, 'disconnect');
     await this.options.store.deleteCalendarAccount();
     this.options.google.forget();

@@ -87,8 +87,11 @@ export class FakeGoogle {
   failDeleteWith: number | null = null;
   /** The message of every Meet error body. */
   meetErrorMessage = 'The caller does not have permission';
+  meetErrorStatus = 'PERMISSION_DENIED';
   /** Makes the revoke endpoint answer this HTTP status, or throw for 'throw'. */
   revokeAnswer: number | 'throw' | null = null;
+  /** The body sent with `revokeAnswer`. */
+  revokeBody = '';
   private eventCount = 0;
   private pendingLeft = 0;
   private accessCount = 0;
@@ -137,7 +140,7 @@ export class FakeGoogle {
     if (input === REVOKE_URL && method === 'POST' && body !== null) {
       this.revoked.push(body.get('token') ?? '');
       if (this.revokeAnswer === 'throw') return Promise.reject(new Error('network down'));
-      if (this.revokeAnswer !== null) return Promise.resolve(new Response('', { status: this.revokeAnswer }));
+      if (this.revokeAnswer !== null) return Promise.resolve(new Response(this.revokeBody, { status: this.revokeAnswer }));
       return Promise.resolve(new Response('', { status: 200 }));
     }
     if (input.startsWith(`${CALENDAR_API_BASE}/`)) {
@@ -196,7 +199,7 @@ export class FakeGoogle {
     if (method === 'GET') return json(200, { name: 'spaces/abc123', config: { accessType: access } });
     if (method === 'PATCH' && code === name && query === 'updateMask=config.accessType') {
       if (this.failMeetPatchWith !== null) {
-        return json(this.failMeetPatchWith, { error: { code: this.failMeetPatchWith, status: 'PERMISSION_DENIED', message: this.meetErrorMessage } });
+        return json(this.failMeetPatchWith, { error: { code: this.failMeetPatchWith, status: this.meetErrorStatus, message: this.meetErrorMessage } });
       }
       const sent = JSON.parse(typeof init?.body === 'string' ? init.body : '{}') as { config?: { accessType?: string } };
       this.spaces.set(code, this.forceAccessType ?? sent.config?.accessType ?? access);

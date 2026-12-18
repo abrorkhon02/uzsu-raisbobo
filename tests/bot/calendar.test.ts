@@ -309,6 +309,16 @@ describe('calendar commands', () => {
     expect(r.h.model.requests).toHaveLength(0);
   });
 
+  it('cancels pending sign-in links on disconnect even when nothing is connected', async () => {
+    const r = await rig();
+    r.google.grant('code-1');
+    const { state } = await opened(r, await connectLink(r));
+    await r.h.send(privateText(TG.amina, '/calendar disconnect'));
+    expect(lastIn(r.h, TG.amina.id)!.text).toBe('Google Calendar is not connected.');
+    expect((await callback(r, `state=${state}&code=code-1`, state)).status).toBe(400);
+    expect(await r.h.store.getCalendarAccount()).toBeNull();
+  });
+
   it('cancels pending sign-in links on disconnect, so an issued link cannot connect afterwards', async () => {
     const r = await rig();
     r.google.grant('code-1');
@@ -336,6 +346,21 @@ describe('calendar commands', () => {
       r.google.revokeAnswer = answer;
       await r.h.send(privateText(TG.amina, '/calendar disconnect'));
       expect(lastIn(r.h, TG.amina.id)!.text).toBe(message);
+      expect(await r.h.store.getCalendarAccount()).toBeNull();
+    }
+  });
+
+  it('reports a bare 400 from Google as not confirmed and an explicit invalid_token as disconnected', async () => {
+    const failedMessage =
+      'Google Calendar disconnected here, but Google did not confirm the access was removed. Remove Rais at myaccount.google.com/permissions.';
+    for (const [body, expected] of [['', failedMessage], ['{"error":"invalid_request"}', failedMessage], ['{"error":"invalid_token"}', 'Google Calendar disconnected.']] as const) {
+      const r = await rig();
+      r.google.grant('code-1');
+      await connect(r, 'code-1');
+      r.google.revokeAnswer = 400;
+      r.google.revokeBody = body;
+      await r.h.send(privateText(TG.amina, '/calendar disconnect'));
+      expect(lastIn(r.h, TG.amina.id)!.text).toBe(expected);
       expect(await r.h.store.getCalendarAccount()).toBeNull();
     }
   });

@@ -142,8 +142,15 @@ function conferenceStatus(event: Record<string, unknown> | null): string | null 
 }
 
 /** Google's error status as ` google_status=X`; empty when the body has none. Never the message: it may carry a meeting code. */
+/** Google's canonical error status names; anything else is not printed. */
+const GOOGLE_STATUSES = new Set([
+  'CANCELLED', 'UNKNOWN', 'INVALID_ARGUMENT', 'DEADLINE_EXCEEDED', 'NOT_FOUND', 'ALREADY_EXISTS', 'PERMISSION_DENIED',
+  'UNAUTHENTICATED', 'RESOURCE_EXHAUSTED', 'FAILED_PRECONDITION', 'ABORTED', 'OUT_OF_RANGE', 'UNIMPLEMENTED',
+  'INTERNAL', 'UNAVAILABLE', 'DATA_LOSS',
+]);
+
 function errorDetail(body: Record<string, unknown> | null): string {
   const error = record(body?.error);
-  const status = typeof error?.status === 'string' && /^[A-Z_]{1,64}$/.test(error.status) ? ` google_status=${error.status}` : '';
+  const status = typeof error?.status === 'string' && GOOGLE_STATUSES.has(error.status) ? ` google_status=${error.status}` : '';
   return status;
 }

@@ -307,6 +307,7 @@ server {
     }
     location /oauth/ {
         access_log off;
+        error_log /dev/null crit;
         limit_except GET { deny all; }
         proxy_pass http://127.0.0.1:3390;
         proxy_set_header Host $host;
@@ -316,11 +317,12 @@ server {
 server {
     listen 80;
     server_name rais.studentsunion.uz;
-    return 301 https://rais.studentsunion.uz$request_uri;
+    access_log off;
+    return 301 https://rais.studentsunion.uz$uri;
 }
 ```
 
-Access logging is off for `/oauth/` because its query strings carry the one-time start secret, the authorization code and the state.
+Access and error logging are off for `/oauth/`, and the plain-HTTP redirect logs nothing and drops the query string, because OAuth query strings carry the one-time start secret, the authorization code and the state.
 
 Restart the bot (`pm2 restart uzsu-raisbobo`) and check `https://rais.studentsunion.uz/privacy` in a browser. The admin then sends `/calendar connect` and signs in with the Rais account; `/calendar status` shows the account, the granted access and the connection time, and `/calendar disconnect` revokes the token.
 
@@ -331,7 +333,7 @@ cd ~/app
 npm run calendar:probe
 ```
 
-The probe creates a 30-minute event with no attendees on the primary calendar, sets its Meet call to open access, reads the setting back and deletes the event. It prints only each step, its HTTP status, the access type and Google's error status or message, never a token, a link, a meeting code or an email, and exits 0 only when Google reports `OPEN`.
+The probe creates a 30-minute event with no attendees on the primary calendar, sets its Meet call to open access, reads the setting back and deletes the event. It prints only each step, its HTTP status, the access type and Google's canonical error status, never Google's error message, a token, a link, a meeting code or an email. It exits 0 only when Google reports `OPEN` and the throwaway event is deleted.
 
 ## 2. Release
 

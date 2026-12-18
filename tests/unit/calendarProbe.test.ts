@@ -115,6 +115,15 @@ describe('calendar probe', () => {
     expect(lines).toContain('step=set_open status=403 google_status=PERMISSION_DENIED');
   });
 
+  it('prints no Google status outside the canonical names', async () => {
+    const { google, lines, run } = await setup();
+    google.failMeetPatchWith = 403;
+    google.meetErrorStatus = 'ABC_DEFG_HIJ';
+    await run();
+    expect(lines.join('\n')).not.toContain('ABC_DEFG_HIJ');
+    expect(lines).toContain('step=set_open status=403');
+  });
+
   it('exits 1 when the call is OPEN but the throwaway event could not be deleted', async () => {
     const { google, lines, run } = await setup();
     google.failDeleteWith = 500;
