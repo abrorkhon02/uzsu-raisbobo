@@ -56,7 +56,7 @@ export interface RecallQuery {
   from?: Date;
   /** Latest date to search. */
   to?: Date;
-  /** Messages never returned, such as the one being answered and those already given word for word; left out before the any-word fallback decides. */
+  /** Messages never returned, such as the one being answered and those already given word for word; left out before the any-word fallback decides, and they never shorten the result. */
   exclude?: ReadonlySet<string>;
   /** Tops the every-word matches up with any-word matches, newest first, instead of falling back only when none match. */
   fill?: boolean;
@@ -96,6 +96,8 @@ export interface WindowKey {
   tier: 'exec' | 'member';
   /** The message being answered right now; it is left out. */
   messageId: number;
+  /** The other messages of the same turn, as for an album; they are left out too. */
+  siblingIds?: readonly number[];
   /** The turn is a message sent in this group: its sender is in that configured group. */
   inChat?: boolean;
 }
@@ -388,14 +390,16 @@ export class ChatMemory {
         ...(key.inChat === true ? { inChat: true } : {}),
       });
       if (!chats.includes(key.chatId)) return null;
-      return await store.chatContext({
+      const siblings = new Set(key.siblingIds ?? []);
+      const found = await store.chatContext({
         chatId: key.chatId,
         threadId: key.threadId,
         since: new Date(clock().getTime() - spanMs),
         excludeMessageId: key.messageId,
-        limit,
+        limit: limit + siblings.size,
         includeExecRows: execRows,
       });
+      return siblings.size === 0 ? found : found.filter((row) => !siblings.has(row.messageId)).slice(0, limit);
     } catch (error) {
       logError(logger, error, 'memory_window_failed');
       return null;
@@ -438,7 +442,8 @@ export class ChatMemory {
       chatIds: chats,
       terms,
       since,
-      limit: RECALL_LIMIT,
+      // Excluded rows can take slots of the limit, so each query reads that many more and the result is still full.
+      limit: RECALL_LIMIT + (query.exclude?.size ?? 0),
       includeExecRows: execRows,
       ...(query.to === undefined ? {} : { until: query.to }),
     };

@@ -629,6 +629,17 @@ describe('recall by person', () => {
     expect(excluded).toEqual([]);
   });
 
+  it('still returns RECALL_LIMIT messages when excluded ones are the newest matches', async () => {
+    const { store, memory } = setup({ statuses: { [`${EXEC_GROUP}:${AMINA}`]: 'member' } });
+    const rows = Array.from({ length: RECALL_LIMIT + 5 }, (_, i) => message(EXEC_GROUP, RUKH, `сообщение ${i}`, DAY + i * 1000, { senderName: 'Р' }));
+    await seed(store, ...rows);
+    const newest = await memory.recall(exec(AMINA), EXEC_GROUP, { query: 'rukhshona' });
+    const exclude = new Set(newest.slice(0, 3).map((r) => `${EXEC_GROUP}:${r.messageId}`));
+    const results = await memory.recall(exec(AMINA), EXEC_GROUP, { query: 'rukhshona', exclude });
+    expect(results).toHaveLength(RECALL_LIMIT);
+    expect(results.some((r) => exclude.has(`${EXEC_GROUP}:${r.messageId}`))).toBe(false);
+  });
+
   it('caps the merged result at RECALL_LIMIT and respects the 180-day floor', async () => {
     const { store, memory } = setup({ statuses: { [`${EXEC_GROUP}:${AMINA}`]: 'member' } });
     const rows = Array.from({ length: RECALL_LIMIT + 5 }, (_, i) => message(EXEC_GROUP, RUKH, `сообщение ${i}`, DAY + i * 1000, { senderName: 'Р' }));

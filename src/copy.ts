@@ -108,6 +108,9 @@ export const lines = {
   pdfTooBig: [
     '📄 That PDF is over 10 MB. Send a smaller one.',
   ],
+  filesTooBig: [
+    '📎 Those files are too big together. Send fewer or smaller ones.',
+  ],
   pdfPagesUnknown: [
     '📄 I could not count the pages of that PDF, so I cannot read it. Send a plainer one.',
   ],

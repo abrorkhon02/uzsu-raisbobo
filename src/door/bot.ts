@@ -4,7 +4,7 @@ import type { BotContext } from '../bot/context';
 import type { GroupAnswers } from '../bot/answers';
 import { carriesFile } from '../bot/attachments';
 import { carriesVoice } from '../bot/voice';
-import { isIgnoredMessage, mentionsBot, repliedBotMessage, whatsNewArgument } from '../bot/messages';
+import { isIgnoredMessage, mentionsBot, passUnaddressed, repliedBotMessage, whatsNewArgument } from '../bot/messages';
 import { logError, type Logger } from '../logger';
 import type { Store } from '../store/types';
 import { visibleLength, type Pick } from '../text';
@@ -148,7 +148,12 @@ export function doorComposer(options: DoorBotOptions): Composer<BotContext> {
     if (!memberQuestions || (message.text === undefined && !carriesFile(message) && !carriesVoice(message))) return;
     const replied = repliedBotMessage(message, ctx.me);
     const repliesToAnswer = replied !== undefined && answers.has(memberChatId, replied.message_id);
-    if (mentionsBot(message, ctx.me) || repliesToAnswer) await next();
+    if (mentionsBot(message, ctx.me) || repliesToAnswer) return next();
+    // Every file part of an album goes on, so an album addressed by one part is whole; unaddressed on its own it is not answered.
+    if (message.media_group_id !== undefined && carriesFile(message)) {
+      passUnaddressed(ctx);
+      await next();
+    }
   });
 
   composer.filter((ctx) => ctx.chat?.id === memberChatId, inMemberChat);

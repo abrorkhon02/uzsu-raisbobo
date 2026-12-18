@@ -92,6 +92,8 @@ export interface TurnFacts {
   chatTitle: string | null;
   /** The message it replies to in the same chat, if any. */
   replyTo?: { messageId: number; date: Date };
+  /** The other messages of the album this turn answers: part of the question, so left out of its context. */
+  siblingIds?: readonly number[];
   /** The turn's pending stores; a card posted in the turn adds its own, so the turn ends only once the card is stored. */
   stored?: Promise<void>[];
   /** Cards this turn posted; a turn with a posted card and an empty final model text sends nothing, not even the fixed no-answer line. */
@@ -639,17 +641,18 @@ export class ToolRunner {
   }
 
   private async searchMemory(memory: ChatMemory, asker: MemoryAsker, input: ToolInput<'search_chat_memory'>, context: ToolContext) {
+    // The question being answered, and the other messages of its album, are stored too and would only echo themselves.
+    const current = context.turn;
+    const own = new Set(current === undefined ? [] : [current.messageId, ...(current.siblingIds ?? [])].map((id) => `${context.chat.id}:${id}`));
     const found = await memory.recall(asker, context.chat.id, {
       query: input.query,
+      ...(own.size > 0 ? { exclude: own } : {}),
       ...(input.from === undefined ? {} : { from: berlinDayStart(input.from) }),
       // The `to` day is included up to its last millisecond, Berlin time.
       ...(input.to === undefined ? {} : { to: new Date(berlinDayStart(addDays(input.to, 1)).getTime() - 1) }),
       ...(context.placement.chatId < 0 ? { inChat: true } : {}),
     });
-    // The question being answered is stored too and would only echo itself.
-    const current = context.turn;
-    const others = current === undefined ? found : found.filter((message) => message.chatId !== context.chat.id || message.messageId !== current.messageId);
-    return { notice: RECALL_NOTICE, messages: others.map(recalledFields) };
+    return { notice: RECALL_NOTICE, messages: found.map(recalledFields) };
   }
 
   /**
