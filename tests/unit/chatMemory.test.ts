@@ -330,6 +330,23 @@ describe('nothing older than 180 days (invariant 3)', () => {
     expect(store.jobRuns.get('memory-purge:2026-12-16')?.status).toBe('finished');
   });
 
+  it('the daily purge deletes status asks older than 30 days and keeps newer ones', async () => {
+    const { store, memory } = setup();
+    const ask = (messageId: number, ageDays: number) => ({
+      chatId: EXEC_GROUP,
+      messageId,
+      threadId: 1,
+      personTelegramId: AMINA,
+      issueIdentifiers: ['OPS-12'],
+      askedByTelegramId: BEK,
+      askedAt: new Date(NOW.getTime() - ageDays * DAY),
+    });
+    await store.createStatusAsk(ask(1, 31));
+    await store.createStatusAsk(ask(2, 29));
+    await memory.purge();
+    expect([...store.statusAsks.values()].map((row) => row.messageId)).toEqual([2]);
+  });
+
   it('retries a failed purge on a later tick of the same day', async () => {
     const { store, memory } = setup();
     await seed(store, message(EXEC_GROUP, BEK, 'old', MEMORY_MS + 1));

@@ -1,10 +1,13 @@
+import type { Api } from 'grammy';
 import { addDays, berlinDate, berlinDateTime, berlinDayStart, isIsoDate, type Clock } from '../clock';
+import { sendHtmlPart } from '../format/deliver';
 import { pageLink, type KnowledgeIndex, type KnowledgeScope } from '../knowledge/index';
 import { notionPageIdFromLink } from '../notion/link';
 import { containsEmail, displayValue } from '../notion/write';
 import { NotionError, WRITABLE_PROPERTY_TYPES, type WritablePropertyType } from '../notion/types';
 import type { KnowledgeSource } from '../notion/sync';
 import { LinearError, PRIORITY_VALUES, priorityLabel, type LinearClient, type LinearIssue, type LinearLabel, type LinearState, type LinearTeam, type LinearUser } from '../linear/types';
+import { decodeIdentifier, idWorkspacePrefix, teamHoldsIdentifier } from '../linear/identifier';
 import { OFFICER_DAILY_CHANGES, officerChangesToday, type OfficerScope, type OfficerScopes } from '../linear/officerScope';
 import { logError, type Logger } from '../logger';
 import type { AccessStatus } from '../access';
@@ -19,6 +22,15 @@ import type { People, Person } from '../people';
 import type { ActionService, Placement } from '../services/actions';
 import { fieldProblem, normalizeField, normalizeUsername, REGISTER_FIELDS, type RegisterField } from '../register/fields';
 import type { ChatReminder, Poll, PollOptionSnapshot, RegisterPerson, Store } from '../store/types';
+import { GENERAL_TOPIC_ID, GENERAL_TOPIC_NAME, MAX_STATUS_ROUND_ISSUES, STATUS_ROUND_REPORT_DAYS, normalizeThreadId } from '../statusRoundRules';
+import {
+  displayIdentifier,
+  statusAskMessages,
+  statusReportSince,
+  storedIdentifier,
+  teamOfPerson,
+  topicForTeam,
+} from '../statusRound';
 import { mentionToken } from '../format/links';
 import { TELEGRAM_MAX_TEXT, truncate, visibleLength } from '../text';
 import { cardPlain, cardResultText, cardText, commentBody, factSource, type ActionPayload } from './actions';
@@ -45,6 +57,8 @@ import {
   parseReminderDue,
   POLL_WRITE_TOOLS,
   REMINDER_TOOL_NAMES,
+  STATE_TYPES,
+  STATUS_TOOL_NAMES,
   WRITE_TOOLS,
   MAX_LABEL_NAME_CHARS,
   type StateChoice,
@@ -100,6 +114,12 @@ export interface TurnFacts {
   cards?: { posted: number; linearPosted?: boolean };
   /** The people a ping-granting tool returned this turn: only they may be pinged in the answer. */
   pings?: TurnPings;
+  /** The status ask reply context of this message, when it replies to a status ask or a later Rais message in its topic. */
+  statusContext?: string;
+  /** Marks the status ask this message answered; the model loop runs it once, when the turn is admitted (after the quota and rate checks). */
+  statusAnswered?: () => Promise<void>;
+  /** Set once the turn's status_round started sending; a second call in the turn is refused. */
+  statusRoundSent?: boolean;
 }
 
 /**
@@ -134,10 +154,16 @@ export function closePings(pings: TurnPings | undefined): void {
 export type ToolContext = ExecToolContext | MemberToolContext;
 
 /** Tools that write at once, without a confirmation card. */
-const FILE_TURN_REFUSED: ReadonlySet<string> = new Set(['set_reminder', 'cancel_reminder', 'forget_message']);
+const FILE_TURN_REFUSED: ReadonlySet<string> = new Set(['set_reminder', 'cancel_reminder', 'forget_message', 'status_round']);
 
 /** The tools that let the answer ping people; refused in a turn with a file or search results. */
 const PING_TOOLS: ReadonlySet<string> = new Set(['poll_non_voters', 'mention_people']);
+
+/** What the model hears back for status_round refused in a turn with a file, search results or another person's recording. */
+export const STATUS_ROUND_TURN_REFUSAL = 'Status rounds are not available in a turn with a file, search results or another person\'s recording. Nothing was sent.';
+
+/** What the model hears back for a second status_round in one turn. */
+export const STATUS_ROUND_ONCE_REFUSAL = 'status_round already ran in this turn. Nothing was sent.';
 
 /** What the model hears back for a ping tool refused in a turn with a file or search results. */
 export const PING_TURN_REFUSAL = 'Pinging is not available in a turn with a file or search results. Nothing was pinged.';
@@ -275,6 +301,8 @@ export interface ToolRunnerOptions {
   actions: ActionService;
   /** The people register behind find_people and update_person. */
   store: Store;
+  /** Telegram API for the status round messages posted into topics. */
+  api: Pick<Api, 'sendMessage'>;
   clock: Clock;
   logger: Logger;
   /** The synced Notion pages; absent when Notion is not configured. */
@@ -323,6 +351,10 @@ export class ToolRunner {
       this.options.logger.warn({ event: 'file_turn_tool_refused', tool: name }, 'tool refused in a file turn');
       return fail(FILE_TURN_REFUSAL);
     }
+    if (name === 'status_round' && context.turn?.pings?.closed === true) {
+      this.options.logger.warn({ event: 'file_turn_tool_refused', tool: name }, 'status round refused in a closed turn');
+      return fail(STATUS_ROUND_TURN_REFUSAL);
+    }
     if ((context.fileTurn === true || (context.tier === 'exec' && context.turn?.pings?.closed === true)) && PING_TOOLS.has(name)) {
       this.options.logger.warn({ event: 'file_turn_tool_refused', tool: name }, 'ping tool refused in a file turn');
       return fail(PING_TURN_REFUSAL);
@@ -341,6 +373,7 @@ export class ToolRunner {
         if (context.officer === true && OFFICER_LINEAR_TOOLS.has(name)) return await this.officerLinear(name, parsed.data, context);
         return ok(await this.readKnowledge(name, parsed.data, 'public'));
       }
+      if (STATUS_TOOL_NAMES.has(name)) return await this.statusTool(name, parsed.data, context, null);
       if (name === 'poll_results') return await this.pollResults(parsed.data as ToolInput<'poll_results'>, context);
       if (name === 'mention_people') return await this.mentionPeople(parsed.data as ToolInput<'mention_people'>, context);
       if (name === 'poll_non_voters') return await this.pollNonVoters(parsed.data as ToolInput<'poll_non_voters'>, context);
@@ -402,6 +435,7 @@ export class ToolRunner {
       this.options.logger.info({ event: 'officer_linear_unlinked', tool: name }, 'officer has no linked Linear account');
       return fail(OFFICER_UNLINKED);
     }
+    if (STATUS_TOOL_NAMES.has(name)) return this.statusTool(name, input, context, scope);
     if (!LINEAR_WRITE_TOOLS.has(name)) return ok(await this.readLinear(name, input, context.askerId, scope));
     const changes = name === 'update_issues' ? (input as ToolInput<'update_issues'>).items.length : 1;
     if ((await officerChangesToday(this.options.store, this.options.clock, context.askerId)) + changes > OFFICER_DAILY_CHANGES) {
@@ -1205,6 +1239,208 @@ export class ToolRunner {
     return ok({ notice: RECALL_NOTICE_POLL, question, checked: true, count: listed.length, truncated: stoppedEarly, people: listed.map(({ name, mention }) => ({ name, mention })) });
   }
 
+  /** The status round tools: execs, and officers for their own teams only. */
+  private async statusTool(name: ToolName, input: unknown, context: ToolContext, scope: OfficerScope | null): Promise<ToolOutcome> {
+    const chatId = context.placement.chatId;
+    if (chatId >= 0) return fail('Status rounds are asked in a group chat, not in a private chat. Nothing was sent.');
+    if (name === 'status_round_report') return this.statusRoundReport(chatId, scope);
+    const askerId = context.tier === 'exec' ? context.asker.telegramId : context.askerId;
+    return this.statusRound(input as ToolInput<'status_round'>, context, scope, chatId, askerId);
+  }
+
+  /**
+   * One ask per assignee: a plain message in the topic of their team, or in
+   * the topic the round was asked in when no team topic matches. Unassigned
+   * issues and assignees without a Telegram handle in the register are skipped
+   * and reported back. Every posted ask is recorded for replies and reports.
+   */
+  private async statusRound(
+    input: ToolInput<'status_round'>,
+    context: ToolContext,
+    scope: OfficerScope | null,
+    chatId: number,
+    askerId: number,
+  ): Promise<ToolOutcome> {
+    const { store, linear, logger, clock } = this.options;
+    const askedThread = normalizeThreadId(context.placement.threadId);
+    let issues: LinearIssue[];
+    let truncated = 0;
+    if (input.issues !== undefined) {
+      issues = [];
+      for (const identifier of [...new Set(input.issues)]) issues.push(await this.findIssue(identifier, scope));
+    } else {
+      const filter = input.filter;
+      if (filter === undefined) throw new ToolInputError('give either issues or filter');
+      const query: Parameters<LinearClient['listIssues']>[0] = {
+        openOnly: filter.states === undefined,
+        limit: MAX_SCANNED_ISSUES,
+        ...(filter.states === undefined ? {} : { stateTypes: [...new Set(filter.states.map((choice) => STATE_TYPES[choice]))] }),
+      };
+      if (filter.team !== undefined) query.teamId = (await this.findTeam(filter.team, scope)).team.id;
+      if (filter.due_within_days !== undefined) query.dueOnOrBefore = addDays(berlinDate(clock()), filter.due_within_days);
+      let found: LinearIssue[];
+      if (scope === null || query.teamId !== undefined) found = await linear.listIssues(query);
+      else found = (await Promise.all([...scope.teamIds].map((teamId) => linear.listIssues({ ...query, teamId })))).flat();
+      if (scope !== null) found = found.filter((issue) => scope.teamIds.has(issue.team.id));
+      if (filter.states !== undefined) {
+        const states = new Map<string, LinearState[]>();
+        for (const teamId of new Set(found.map((issue) => issue.team.id))) states.set(teamId, await linear.listTeamStates(teamId));
+        const choices = filter.states;
+        found = found.filter((issue) => choices.some((choice) => resolveState(states.get(issue.team.id) ?? [], choice)?.id === issue.state.id));
+      }
+      found.sort((a, b) => (a.dueDate ?? '9999-12-31').localeCompare(b.dueDate ?? '9999-12-31') || a.identifier.localeCompare(b.identifier));
+      truncated = Math.max(0, found.length - MAX_STATUS_ROUND_ISSUES);
+      issues = [];
+      for (const basic of found.slice(0, MAX_STATUS_ROUND_ISSUES)) {
+        const full = await linear.getIssue(basic.id);
+        issues.push(full ?? basic);
+      }
+    }
+    const roles = await store.listStructureRoles();
+    const topics = await store.listForumTopics(chatId);
+    const fallbackTopicName = topics.find((topic) => topic.threadId === askedThread)?.name ?? (askedThread === GENERAL_TOPIC_ID ? GENERAL_TOPIC_NAME : `topic ${askedThread}`);
+    const skipped: { identifier: string; assignee: string | null; reason: string }[] = [];
+    const groups = new Map<number, { person: RegisterPerson; telegramId: number; issues: LinearIssue[] }>();
+    for (const issue of issues) {
+      if (issue.assigneeId === null) {
+        skipped.push({ identifier: issue.identifier, assignee: issue.assigneeName, reason: 'unassigned' });
+        continue;
+      }
+      const person = await this.registerForAssignee(issue);
+      if (person === null) {
+        skipped.push({ identifier: issue.identifier, assignee: issue.assigneeName ?? null, reason: 'no Telegram handle in the register' });
+        continue;
+      }
+      const telegramId = person.telegramId;
+      if (telegramId === null) {
+        skipped.push({ identifier: issue.identifier, assignee: issue.assigneeName ?? person.name, reason: 'no Telegram handle in the register' });
+        continue;
+      }
+      const group = groups.get(telegramId);
+      if (group === undefined) groups.set(telegramId, { person, telegramId, issues: [issue] });
+      else group.issues.push(issue);
+    }
+    if (context.turn?.statusRoundSent === true) return fail(STATUS_ROUND_ONCE_REFUSAL);
+    if (context.turn !== undefined) context.turn.statusRoundSent = true;
+    const asked: { name: string; topic: string; threadId: number; messageId: number; issues: string[] }[] = [];
+    // One timestamp for the whole round: the messages of a split ask share it, which is how they are read as one round.
+    const askedAt = clock();
+    for (const { person, telegramId, issues: personIssues } of groups.values()) {
+      const matched = topicForTeam(topics, teamOfPerson(person, roles));
+      let target = { threadId: matched?.threadId ?? askedThread, topicName: matched?.name ?? fallbackTopicName };
+      for (const message of statusAskMessages(person, personIssues)) {
+        const labels = this.options.linear.workspaceLabels?.() ?? [];
+        const identifiers = message.issues.map((issue) => storedIdentifier(issue, labels));
+        let messageId: number;
+        try {
+          try {
+            messageId = await this.sendAsk(chatId, message.html, target.threadId);
+          } catch (error) {
+            // A mapped topic that is gone: the ask goes to the topic the round was asked in.
+            if (target.threadId === askedThread || !threadNotFound(error)) throw error;
+            logger.warn({ event: 'status_round_topic_gone' }, 'status ask topic not found, asked in the asking topic');
+            target = { threadId: askedThread, topicName: fallbackTopicName };
+            messageId = await this.sendAsk(chatId, message.html, target.threadId);
+          }
+        } catch (error) {
+          logError(logger, error, 'status_round_send_failed');
+          for (const identifier of identifiers) skipped.push({ identifier, assignee: person.name, reason: 'the status ask could not be sent' });
+          continue;
+        }
+        try {
+          await store.createStatusAsk({
+            chatId,
+            messageId,
+            threadId: target.threadId,
+            personTelegramId: telegramId,
+            issueIdentifiers: identifiers,
+            askedByTelegramId: askerId,
+            askedAt,
+          });
+        } catch (error) {
+          logError(logger, error, 'status_ask_store_failed');
+        }
+        asked.push({ name: person.name, topic: target.topicName, threadId: target.threadId, messageId, issues: message.issues.map((issue) => issue.identifier) });
+      }
+    }
+    return ok({
+      asked,
+      skipped,
+      ...(truncated > 0 ? { truncated: `${truncated} more issues matched and were not asked (at most ${MAX_STATUS_ROUND_ISSUES} per round).` } : {}),
+    });
+  }
+
+  private sendAsk(chatId: number, html: string, threadId: number): Promise<number> {
+    return sendHtmlPart(this.options.api, this.options.logger, chatId, html, threadId === GENERAL_TOPIC_ID ? {} : { message_thread_id: threadId });
+  }
+
+  /** Who was asked in this chat in the report window, whether each has answered, and the issues asked about. */
+  private async statusRoundReport(chatId: number, scope: OfficerScope | null): Promise<ToolOutcome> {
+    const { store } = this.options;
+    let asks = await store.listStatusAsksSince(chatId, statusReportSince(this.options.clock));
+    if (scope !== null) {
+      // A WORKSPACE:IDENT stays when a team of the officer's scope has that workspace and key; only a bare legacy
+      // identifier is read from Linear. A Linear read failure fails the report instead of dropping issues.
+      const { linear } = this.options;
+      const labels = linear.workspaceLabels?.() ?? [];
+      let teamsRead: Promise<LinearTeam[]> | null = null;
+      const ownTeams = (): Promise<LinearTeam[]> => {
+        teamsRead ??= linear.listTeams().then((teams) => teams.filter((team) => scope.teamIds.has(team.id)));
+        return teamsRead;
+      };
+      const inScope = new Map<string, Promise<boolean>>();
+      const visible = (stored: string): Promise<boolean> => {
+        let known = inScope.get(stored);
+        if (known === undefined) {
+          const { workspace, identifier } = decodeIdentifier(stored, labels);
+          if (workspace === null) {
+            known = linear.getIssue(identifier).then((issue) => issue !== null && scope.teamIds.has(issue.team.id));
+          } else {
+            known = ownTeams().then((teams) => teams.some((team) => teamHoldsIdentifier(team, workspace, identifier)));
+          }
+          inScope.set(stored, known);
+        }
+        return known;
+      };
+      const cut: typeof asks = [];
+      for (const ask of asks) {
+        const kept: string[] = [];
+        for (const identifier of ask.issueIdentifiers) if (await visible(identifier)) kept.push(identifier);
+        if (kept.length > 0) cut.push({ ...ask, issueIdentifiers: kept });
+      }
+      asks = cut;
+    }
+    const topics = await store.listForumTopics(chatId);
+    const names = await store.registerNamesByTelegramId(asks.map((ask) => ask.personTelegramId));
+    const entries = asks.map((ask) => ({
+      name: names.get(ask.personTelegramId) ?? this.options.people.byTelegramId(ask.personTelegramId)?.name ?? 'Unknown',
+      asked_at: berlinDateTime(ask.askedAt),
+      answered: ask.answeredAt !== null,
+      answered_at: ask.answeredAt === null ? null : berlinDateTime(ask.answeredAt),
+      topic: topics.find((topic) => topic.threadId === ask.threadId)?.name ?? (ask.threadId === GENERAL_TOPIC_ID ? GENERAL_TOPIC_NAME : `topic ${ask.threadId}`),
+      issues: ask.issueIdentifiers.map(displayIdentifier),
+    }));
+    return ok({
+      notice: `Status asks in this chat in the last ${STATUS_ROUND_REPORT_DAYS} days, oldest first. answered false means the person has not replied to the ask yet.`,
+      asks: entries,
+      unanswered: entries.filter((entry) => !entry.answered).map((entry) => ({ name: entry.name, issues: entry.issues })),
+    });
+  }
+
+  /** The register entry of an issue's assignee, by Linear id first and email second; null when the register has none. */
+  private async registerForAssignee(issue: LinearIssue): Promise<RegisterPerson | null> {
+    const { store } = this.options;
+    if (issue.assigneeId !== null) {
+      const byLinear = await store.findRegisterPersonByContact({ linearId: issue.assigneeId });
+      if (byLinear !== null) return byLinear;
+    }
+    if (issue.assigneeEmail !== null) {
+      const byEmail = await store.findRegisterPersonByContact({ email: issue.assigneeEmail });
+      if (byEmail !== null) return byEmail;
+    }
+    return null;
+  }
+
   private async propose(name: ToolName, input: unknown, context: ExecToolContext): Promise<ToolOutcome> {
     return this.post(await this.buildPayload(name, input, context.asker.name, null), context);
   }
@@ -1468,9 +1704,7 @@ export class ToolRunner {
   /** The issue an officer names, read only from a team of theirs when the identifier names a team key; null when none of their teams has the key. */
   private async officerIssue(identifier: string, scope: OfficerScope): Promise<LinearIssue | null> {
     const { linear } = this.options;
-    const at = identifier.indexOf(':');
-    const labels = new Set((linear.workspaceLabels?.() ?? []).map((label) => label.toLowerCase()));
-    if (at > 0 && labels.has(identifier.slice(0, at).toLowerCase())) return linear.getIssue(identifier);
+    if (decodeIdentifier(identifier, linear.workspaceLabels?.() ?? []).workspace !== null) return linear.getIssue(identifier);
     const parsed = /^([A-Za-z0-9]+)-\d+$/.exec(identifier);
     if (!parsed) return linear.getIssue(identifier);
     const key = parsed[1]!.toUpperCase();
@@ -1561,6 +1795,12 @@ export class ToolRunner {
   }
 }
 
+/** Whether Telegram refused a send because the topic no longer exists. */
+function threadNotFound(error: unknown): boolean {
+  const record = error as { error_code?: unknown; description?: unknown } | null;
+  return record?.error_code === 400 && typeof record.description === 'string' && /thread not found/i.test(record.description);
+}
+
 /**
  * The member an officer names: "me" by the officer's Linear email, a
  * people.json name by its email, else one member by Linear name, else by
@@ -1598,8 +1838,7 @@ function recalledFields(message: RecalledMessage) {
 
 /** The workspace label of a composite id, or null when the id is not prefixed. */
 function workspaceOf(id: string): string | null {
-  const at = id.indexOf(':');
-  return at > 0 ? id.slice(0, at) : null;
+  return idWorkspacePrefix(id);
 }
 
 /** The specific answer for a multi-workspace Linear error; null for everything else. */

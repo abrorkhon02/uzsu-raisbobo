@@ -22,7 +22,7 @@ import { canSummariseGroup, collectSummaryMaterial, loadSummaryRoles, redact, re
 import { summaryPlacement } from './summaries/scope';
 import { truncate, type Pick } from './text';
 import { inputSchemas, isToolName, LINEAR_WRITE_TOOLS, mailTools, TOOLS } from './tools/definitions';
-import { closePings, type ExecToolContext, type MemberToolContext, type ToolContext, type ToolRunner } from './tools/runner';
+import { closePings, type ExecToolContext, type MemberToolContext, type ToolContext, type ToolRunner, type TurnFacts } from './tools/runner';
 
 export const MAX_TOOL_ROUNDS = 6;
 /** Searches one model call may make; lowered to what the asker has left today. */
@@ -208,6 +208,14 @@ interface Turn {
 /** The longest single-paragraph note beside a posted card that is treated as restating the card. */
 const CARD_NOTE_MAX_CHARS = 280;
 
+/** Runs the turn's status answered mark once, when the turn is admitted to the model. */
+async function markStatusAnswered(facts: TurnFacts | undefined): Promise<void> {
+  const mark = facts?.statusAnswered;
+  if (facts === undefined || mark === undefined) return;
+  delete facts.statusAnswered;
+  await mark();
+}
+
 export class Assistant {
   private readonly limiter = new RateLimiter();
   /** Per asker: the searches the model calls in flight may still make, held until counted so concurrent turns share the daily cap. */
@@ -369,6 +377,7 @@ export class Assistant {
           { type: 'text', text: turn.preamble },
           ...context.map((block) => ({ type: 'text' as const, text: block })),
           ...(turn.replyContext === undefined ? [] : [{ type: 'text' as const, text: turn.replyContext }]),
+          ...(turn.context.turn?.statusContext === undefined ? [] : [{ type: 'text' as const, text: turn.context.turn.statusContext }]),
           { type: 'text', text: turn.messageLabel },
           ...turn.files.map(fileBlock),
           { type: 'text', text: turn.text },
@@ -436,6 +445,7 @@ export class Assistant {
           logger.info({ event: 'rate_limited' }, 'rate limited');
           return finish(this.fixed('rateLimited'), false);
         }
+        await markStatusAnswered(turn.context.turn);
         turn.live.begin();
         try {
           response = await this.options.model.createMessage(request);

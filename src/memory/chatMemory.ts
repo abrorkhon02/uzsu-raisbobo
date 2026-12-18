@@ -5,6 +5,7 @@ import { tokenize } from '../knowledge/index';
 import { logError, type Logger } from '../logger';
 import { normalizeName, type People } from '../people';
 import type { ChatContextRow, ChatMessageRecord, SavedFact, Store } from '../store/types';
+import { STATUS_ASK_RETENTION_DAYS } from '../statusRoundRules';
 import { truncate } from '../text';
 import { MEMORY_DAYS, MEMORY_MS, OLDER_MESSAGES, RECENT_MAX_CHARS, RECENT_MESSAGES, WINDOW_DAYS, WINDOW_MAX_CHARS, WINDOW_MS } from './constants';
 import { MemoryAccess, type AccessCheck, type MemoryAsker } from './memoryAccess';
@@ -571,8 +572,9 @@ export class ChatMemory {
       // Polls and their votes follow the same retention as the messages.
       const polls = await store.purgePolls(before);
       const reminders = await store.purgeChatReminders(before);
+      const statusAsks = await store.purgeStatusAsks(new Date(now.getTime() - STATUS_ASK_RETENTION_DAYS * 24 * 60 * 60 * 1000));
       await store.finishJobRun(key, now);
-      logger.info({ event: 'memory_purged', count, polls, reminders }, 'chat memory purged');
+      logger.info({ event: 'memory_purged', count, polls, reminders, statusAsks }, 'chat memory purged');
       return count;
     } catch (error) {
       await store.failJobRun(key).catch((failError: unknown) => logError(logger, failError, 'memory_purge_failed'));

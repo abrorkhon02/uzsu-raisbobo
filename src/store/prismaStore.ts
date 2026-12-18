@@ -45,6 +45,10 @@ import type {
   ReminderStatus,
   ReminderTier,
   NewSavedFact,
+  NewStatusAsk,
+  ForumTopic,
+  SaveForumTopic,
+  StatusAsk,
   PendingAction,
   PendingKind,
   RegisterChange,
@@ -1329,6 +1333,84 @@ export class PrismaStore extends PrismaReminderStore implements Store {
       return written;
     });
   }
+
+  async saveForumTopic(topic: SaveForumTopic): Promise<void> {
+    await this.prisma.forumTopic.upsert({
+      where: { chatId_threadId: { chatId: BigInt(topic.chatId), threadId: topic.threadId } },
+      create: { chatId: BigInt(topic.chatId), threadId: topic.threadId, name: topic.name, updatedAt: topic.now },
+      update: topic.keepExisting === true ? {} : { name: topic.name, updatedAt: topic.now },
+    });
+  }
+
+  async listForumTopics(chatId: number): Promise<ForumTopic[]> {
+    const rows = await this.prisma.forumTopic.findMany({ where: { chatId: BigInt(chatId) }, orderBy: { threadId: 'asc' } });
+    return rows.map((row) => ({ chatId: Number(row.chatId), threadId: row.threadId, name: row.name, updatedAt: row.updatedAt }));
+  }
+
+  async createStatusAsk(ask: NewStatusAsk): Promise<StatusAsk> {
+    const row = await this.prisma.statusAsk.create({
+      data: {
+        chatId: BigInt(ask.chatId),
+        messageId: ask.messageId,
+        threadId: ask.threadId,
+        personTelegramId: BigInt(ask.personTelegramId),
+        issueIdentifiers: [...ask.issueIdentifiers],
+        askedByTelegramId: BigInt(ask.askedByTelegramId),
+        askedAt: ask.askedAt,
+      },
+    });
+    return toStatusAsk(row);
+  }
+
+  async findStatusAskByMessage(chatId: number, messageId: number): Promise<StatusAsk | null> {
+    const row = await this.prisma.statusAsk.findUnique({
+      where: { chatId_messageId: { chatId: BigInt(chatId), messageId } },
+    });
+    return row ? toStatusAsk(row) : null;
+  }
+
+  async listStatusAsksInThread(chatId: number, threadId: number): Promise<StatusAsk[]> {
+    const rows = await this.prisma.statusAsk.findMany({
+      where: { chatId: BigInt(chatId), threadId },
+      orderBy: { messageId: 'desc' },
+    });
+    return rows.map(toStatusAsk);
+  }
+
+  async markStatusAskAnswered(chatId: number, messageId: number, personTelegramId: number, at: Date): Promise<boolean> {
+    const result = await this.prisma.statusAsk.updateMany({
+      where: { chatId: BigInt(chatId), messageId, personTelegramId: BigInt(personTelegramId), answeredAt: null },
+      data: { answeredAt: at },
+    });
+    return result.count === 1;
+  }
+
+  async listStatusAsksSince(chatId: number, since: Date): Promise<StatusAsk[]> {
+    const rows = await this.prisma.statusAsk.findMany({
+      where: { chatId: BigInt(chatId), askedAt: { gte: since } },
+      orderBy: [{ askedAt: 'asc' }, { messageId: 'asc' }],
+    });
+    return rows.map(toStatusAsk);
+  }
+
+  purgeStatusAsks(before: Date): Promise<number> {
+    return this.prisma.$executeRaw`DELETE FROM "status_asks" WHERE "asked_at" < ${before}`;
+  }
+}
+
+type StatusAskRow = Prisma.StatusAskGetPayload<object>;
+
+function toStatusAsk(row: StatusAskRow): StatusAsk {
+  return {
+    chatId: Number(row.chatId),
+    messageId: row.messageId,
+    threadId: row.threadId,
+    personTelegramId: Number(row.personTelegramId),
+    issueIdentifiers: [...row.issueIdentifiers],
+    askedByTelegramId: Number(row.askedByTelegramId),
+    askedAt: row.askedAt,
+    answeredAt: row.answeredAt,
+  };
 }
 
 type StructureRoleRow = Prisma.StructureRoleGetPayload<object>;

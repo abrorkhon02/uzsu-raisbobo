@@ -18,6 +18,7 @@ import { messageComposer } from './bot/messages';
 import { filterPlainLinks, telegramTargets, unaskedPolicy, withBotUsername, type TelegramTargets } from './format/links';
 import { pollComposer } from './bot/polls';
 import { recorder } from './bot/recorder';
+import { topicRecorder } from './bot/topics';
 import { MAX_RETRY_ATTEMPTS, MAX_RETRY_DELAY_SECONDS, rateLimitRetry } from './bot/rateLimitRetry';
 import { addDays, berlinDate, systemClock, type Clock } from './clock';
 import { DEFAULT_MEMBER_MONTHLY_BUDGET_USD, DEFAULT_MODEL, DEFAULT_MONTHLY_BUDGET_USD, DEFAULT_WEB_SEARCH_DAILY_PER_USER, STRONG_MODEL } from './config';
@@ -217,6 +218,7 @@ export function createApp(options: AppOptions): App {
     people: options.people,
     actions,
     store: options.store,
+    api: bot.api,
     clock,
     logger,
     memory,
@@ -354,6 +356,8 @@ export function createApp(options: AppOptions): App {
     : null;
   const answers = new GroupAnswers();
   bot.use(groupGuard(logger, register.groups.map((group) => group.chatId), doorOptions ? { memberChatId: doorOptions.memberChatId, wrongDoor } : undefined));
+  // Learns forum topic names from every group message of the allowed chats, before the handlers.
+  bot.use(topicRecorder({ store: options.store, clock, logger, background }));
   // Before the door and the recorder: records joins, leaves and message presence of known groups.
   bot.use(
     membershipTracker({
@@ -390,6 +394,8 @@ export function createApp(options: AppOptions): App {
     briefRecipients: register.brief,
     people: options.people,
     store: options.store,
+    linear: options.linear,
+    officers,
     clock,
     answers,
     memory,

@@ -64,6 +64,8 @@ export const GUIDE_LINES: Record<ToolName, GuideLine> = {
   get_issue: { group: 'linear', ability: 'One issue in full', example: 'What is the status of OPS-12?' },
   list_teams: { group: 'linear', ability: 'The Linear teams', example: 'Which teams do we have?' },
   list_people: { group: 'linear', ability: 'The people I know by name', example: 'Who can I assign tasks to?' },
+  status_round: { group: 'linear', ability: 'Ask assignees in their topic for a status on their issues', example: 'Ask everyone about their tasks due this week.' },
+  status_round_report: { group: 'linear', ability: 'See who has answered a status round in this chat', example: 'Who has not answered the status round?' },
   set_due_date: { group: 'changes', ability: 'Move or clear a due date', example: 'Move OPS-12 to Friday.' },
   set_state: { group: 'changes', ability: "Change an issue's state", example: 'Mark OPS-12 as done.' },
   assign: { group: 'changes', ability: 'Assign an issue, or unassign it', example: 'Give OPS-12 to Malika.' },

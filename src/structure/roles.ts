@@ -7,6 +7,7 @@ import type { ModelClient } from '../model/client';
 import { usageCost } from '../model/cost';
 import { maxRequestCostMicroUsd, type SpendLedger } from '../model/spend';
 import type { KnowledgePage, KnowledgeWorkspace, Store, StructureRoleInput } from '../store/types';
+import { STRUCTURE_ROLE_LEVELS } from './levels';
 
 // Roles come only from each branch's Notion page titled "Structure". A run
 // reads the stored page text, asks the default model for the roles through one
@@ -17,7 +18,7 @@ import type { KnowledgePage, KnowledgeWorkspace, Store, StructureRoleInput } fro
 
 export const STRUCTURE_ROLE_BRANCHES = ['DE', 'UK', 'Global'] as const;
 export const STRUCTURE_ROLE_TEAMS = ['leadership', 'operations', 'infocom', 'finance-coop', 'it', 'strategy', 'other'] as const;
-export const STRUCTURE_ROLE_LEVELS = ['chairperson', 'branch-leadership', 'executive', 'head-of-office', 'officer'] as const;
+export { STRUCTURE_ROLE_LEVELS };
 
 export const STRUCTURE_ROLES_TOOL = 'record_structure_roles';
 /** Longest answer of one extraction, in tokens. */

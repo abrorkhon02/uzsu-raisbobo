@@ -4,6 +4,7 @@ import { isIsoDate } from '../clock';
 import { MEMORY_DAYS, WINDOW_DAYS } from '../memory/constants';
 import type { PriorityChoice } from '../linear/types';
 import { hasNoAt, STORED_USERNAME_PATTERN } from '../register/fields';
+import { MAX_STATUS_ROUND_ISSUES, STATUS_ROUND_REPORT_DAYS } from '../statusRoundRules';
 import { REGISTER_COUNTRIES } from '../store/types';
 import { singleLine, textBlock } from '../text';
 
@@ -84,6 +85,15 @@ export function parseReminderDue(value: string): Date | null {
 export const STATE_CHOICES = ['todo', 'in_progress', 'in_review', 'done', 'canceled'] as const;
 export const PRIORITY_CHOICES = ['urgent', 'high', 'medium', 'low', 'none'] as const satisfies readonly PriorityChoice[];
 export type StateChoice = (typeof STATE_CHOICES)[number];
+
+/** The Linear workflow state type of each state choice, for filtering issues by state. */
+export const STATE_TYPES: Record<StateChoice, string> = {
+  todo: 'unstarted',
+  in_progress: 'started',
+  in_review: 'started',
+  done: 'completed',
+  canceled: 'canceled',
+};
 
 const identifier = z
   .string({ error: 'identifier must be a string' })
@@ -407,6 +417,47 @@ export const inputSchemas = {
     priority: z.enum(PRIORITY_CHOICES, { error: `priority must be one of ${PRIORITY_CHOICES.join(', ')}` }).optional(),
     labels: labelNames('labels').optional(),
   }),
+  status_round: z
+    .object({
+      issues: z
+        .array(identifier, { error: 'issues must be a list of issue identifiers' })
+        .min(1, 'give at least 1 issue')
+        .max(MAX_STATUS_ROUND_ISSUES, `give at most ${MAX_STATUS_ROUND_ISSUES} issues`)
+        .optional(),
+      filter: z
+        .object({
+          team: z.string({ error: 'team must be a string' }).trim().min(1, 'team must not be empty').max(64).optional(),
+          due_within_days: z
+            .number({ error: 'due_within_days must be a number' })
+            .int('due_within_days must be a whole number')
+            .min(0, `due_within_days must be between 0 and ${MAX_DUE_WITHIN_DAYS}`)
+            .max(MAX_DUE_WITHIN_DAYS, `due_within_days must be between 0 and ${MAX_DUE_WITHIN_DAYS}`)
+            .optional(),
+          states: z
+            .array(z.enum(STATE_CHOICES, { error: `states must be one of ${STATE_CHOICES.join(', ')}` }), { error: 'states must be a list' })
+            .min(1, 'states must not be empty')
+            .optional(),
+        })
+        .refine((value) => value.team !== undefined || value.due_within_days !== undefined || value.states !== undefined, {
+          message: 'filter needs at least one of team, due_within_days or states',
+        })
+        .optional(),
+    })
+    .superRefine((value, ctx) => {
+      if ((value.issues === undefined) === (value.filter === undefined)) {
+        ctx.addIssue({ code: 'custom', message: 'give either issues or filter, not both and not neither' });
+      }
+      if (value.issues !== undefined) {
+        const seen = new Set<string>();
+        value.issues.forEach((id, index) => {
+          if (seen.has(id)) {
+            ctx.addIssue({ code: 'custom', path: ['issues', index], message: `duplicate identifier ${id}: each issue may appear only once` });
+          }
+          seen.add(id);
+        });
+      }
+    }),
+  status_round_report: z.object({}),
 } as const;
 
 export type ToolName = keyof typeof inputSchemas;
@@ -454,8 +505,11 @@ export const LINEAR_READ_TOOLS: ReadonlySet<string> = new Set<ToolName>(['list_i
 /** The Linear write tools; each posts a confirmation card and changes Linear only on the asker's press. */
 export const LINEAR_WRITE_TOOLS: ReadonlySet<string> = new Set<ToolName>(['set_due_date', 'set_state', 'assign', 'update_issue', 'update_issues', 'add_comment', 'create_issue']);
 
-/** The Linear tools of an officer: every read and write, scoped by the runner to the officer's own teams. */
-export const OFFICER_LINEAR_TOOLS: ReadonlySet<string> = new Set<string>([...LINEAR_READ_TOOLS, ...LINEAR_WRITE_TOOLS]);
+/** Status round tools: execs, and officers for their own teams only; never members. */
+export const STATUS_TOOL_NAMES: ReadonlySet<string> = new Set<ToolName>(['status_round', 'status_round_report']);
+
+/** The Linear tools of an officer: every read and write and the status round tools, scoped by the runner to the officer's own teams. */
+export const OFFICER_LINEAR_TOOLS: ReadonlySet<string> = new Set<string>([...LINEAR_READ_TOOLS, ...LINEAR_WRITE_TOOLS, ...STATUS_TOOL_NAMES]);
 
 /** The only tools an officer may run: the member tools plus the Linear tools of their own teams. */
 export const OFFICER_TOOLS: ReadonlySet<string> = new Set<string>([...MEMBER_TOOLS, ...OFFICER_LINEAR_TOOLS]);
@@ -474,8 +528,8 @@ export function memberToolList(knowledge: boolean): Anthropic.Tool[] {
  * The tools offered to an officer. Linked to Linear in the register: the
  * Linear read and write tools (the runner scopes them to the officer's own
  * teams), then the member knowledge tools, memory tools and reminders. Not
- * linked: the member tools alone. Never a poll, pin, Notion edit, register
- * write, ping or save.
+ * linked: the member tools alone. Linked officers can ask people about their
+ * issues (status rounds); never a poll, pin, Notion edit, register write or save.
  */
 export function officerToolList(knowledge: boolean, linked = true): Anthropic.Tool[] {
   if (!linked) return memberToolList(knowledge);
@@ -647,6 +701,45 @@ export const TOOLS: Anthropic.Tool[] = [
       },
       required: ['team', 'title'],
     },
+  },
+  {
+    name: 'status_round',
+    description: `Ask assignees about their Linear issues: one plain message per person, posted in the topic of their team, or in the topic the request came from when no team topic matches. Give either issues (up to ${MAX_STATUS_ROUND_ISSUES} identifiers) or a filter (team, due_within_days, states). Unassigned issues and assignees with no Telegram handle in the register are skipped and listed in the result. The result says who was asked where and what was skipped; after calling it, reply with one short line naming who was asked where. Called once per turn.`,
+    input_schema: {
+      type: 'object',
+      properties: {
+        issues: {
+          type: 'array',
+          items: identifierProperty,
+          minItems: 1,
+          maxItems: MAX_STATUS_ROUND_ISSUES,
+          description: 'The issues to ask about, by identifier.',
+        },
+        filter: {
+          type: 'object',
+          description: 'Select issues by team, due date or state instead of naming them.',
+          properties: {
+            team: { type: 'string', description: 'Team key or name from list_teams, or WORKSPACE:KEY such as IT:OPS.' },
+            due_within_days: {
+              type: 'integer',
+              minimum: 0,
+              maximum: MAX_DUE_WITHIN_DAYS,
+              description: 'Only issues due within this many days from today, overdue ones included.',
+            },
+            states: {
+              type: 'array',
+              items: { type: 'string', enum: [...STATE_CHOICES] },
+              description: 'Only issues in these workflow states; leave out for open issues.',
+            },
+          },
+        },
+      },
+    },
+  },
+  {
+    name: 'status_round_report',
+    description: `Status asks posted in this chat in the last ${STATUS_ROUND_REPORT_DAYS} days: who was asked in which topic, whether they have answered, and the issues each was asked about. Call it when asked who has not answered.`,
+    input_schema: { type: 'object', properties: {} },
   },
 ];
 
