@@ -23,6 +23,7 @@ export const MAX_NEW_DESCRIPTION_CHARS = 2500;
 export const MAX_DUE_WITHIN_DAYS = 60;
 export const MIN_SEARCH_QUERY_CHARS = 2;
 export const MAX_SEARCH_QUERY_CHARS = 200;
+const MAX_ISSUE_QUERY_CHARS = 64;
 export const MAX_KNOWLEDGE_ID_CHARS = 300;
 export const MAX_HISTORY_QUESTION_CHARS = 500;
 export const MAX_MAILBOX_LABEL_CHARS = 20;
@@ -153,6 +154,12 @@ export const inputSchemas = {
     assignee: personName.optional(),
     team: z.string().trim().min(1).max(64).optional(),
     state: z.enum(['open', 'all'], { error: 'state must be "open" or "all"' }).default('open'),
+    query: z
+      .string({ error: 'query must be a string' })
+      .trim()
+      .min(MIN_SEARCH_QUERY_CHARS, `query must be at least ${MIN_SEARCH_QUERY_CHARS} characters`)
+      .max(MAX_ISSUE_QUERY_CHARS, `query must be at most ${MAX_ISSUE_QUERY_CHARS} characters`)
+      .optional(),
     due_within_days: z
       .number({ error: 'due_within_days must be a number' })
       .int('due_within_days must be a whole number')
@@ -460,7 +467,7 @@ const CONFIRM_NOTE =
 export const TOOLS: Anthropic.Tool[] = [
   {
     name: 'list_issues',
-    description: `List Linear issues, at most ${MAX_LISTED_ISSUES}. Call this when the person asks about tasks, deadlines or who works on what.`,
+    description: `List Linear issues, at most ${MAX_LISTED_ISSUES}. Call this when the person asks about tasks, deadlines or who works on what. Use query to find issues by words in their title. When truncated is true the list is incomplete, so narrow it (query, team, assignee) before saying something does not exist.`,
     input_schema: {
       type: 'object',
       properties: {
@@ -472,6 +479,7 @@ export const TOOLS: Anthropic.Tool[] = [
           type: 'string',
           description: 'Team key or name from list_teams, or WORKSPACE:KEY such as IT:OPS. Leave out for all teams.',
         },
+        query: { type: 'string', description: 'Words to look for in issue titles, case-insensitive.' },
         state: { type: 'string', enum: ['open', 'all'], description: '"open" (default) leaves out done and canceled issues.' },
         due_within_days: {
           type: 'integer',

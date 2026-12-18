@@ -66,6 +66,17 @@ describe('officer Linear reads are scoped to their own teams', () => {
     expect(h.model.toolResults(3)[0]).toMatchObject({ is_error: true, content: JSON.stringify({ error: '"IT" is not one of your teams; yours: OPS' }) });
   });
 
+  it('keeps the team scope when list_issues searches by title', async () => {
+    const { h } = await officerHarness();
+    await ask(h, { name: 'list_issues', input: { query: 'domain' } });
+    expect((result(h, 1) as { issues: unknown[]; total: number }).issues).toEqual([]);
+
+    await ask(h, { name: 'list_issues', input: { query: 'meetup' } });
+    const listed = result(h, 3) as { issues: { identifier: string }[]; total: number };
+    expect(listed.issues.map((issue) => issue.identifier)).toEqual(['OPS-13', 'OPS-12']);
+    expect(listed.total).toBe(2);
+  });
+
   it('answers a get_issue of another team exactly like a missing issue, without asking Linear for it', async () => {
     const { h, linear } = await officerHarness();
     await ask(h, { name: 'get_issue', input: { identifier: 'IT-7' } });

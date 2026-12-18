@@ -496,16 +496,21 @@ export class ToolRunner {
       }
     }
     if (input.team !== undefined) query.teamId = (await this.findTeam(input.team, scope)).team.id;
+    if (input.query !== undefined) query.titleContains = input.query;
     if (input.due_within_days !== undefined) {
       query.dueOnOrBefore = addDays(berlinDate(this.options.clock()), input.due_within_days);
     }
-    let issues: LinearIssue[];
-    if (scope === null || query.teamId !== undefined) issues = await this.options.linear.listIssues(query);
-    else issues = (await Promise.all([...scope.teamIds].map((teamId) => this.options.linear.listIssues({ ...query, teamId })))).flat();
+    const fetched =
+      scope === null || query.teamId !== undefined
+        ? [await this.options.linear.listIssues(query)]
+        : await Promise.all([...scope.teamIds].map((teamId) => this.options.linear.listIssues({ ...query, teamId })));
+    const scanCapped = fetched.some((list) => list.length >= MAX_SCANNED_ISSUES);
+    let issues = fetched.flat();
     // An officer sees only issues of their own teams, whatever Linear answered.
     if (scope !== null) issues = issues.filter((issue) => scope.teamIds.has(issue.team.id));
     issues.sort((a, b) => (a.dueDate ?? '9999-12-31').localeCompare(b.dueDate ?? '9999-12-31') || a.identifier.localeCompare(b.identifier));
-    return { issues: issues.slice(0, MAX_LISTED_ISSUES).map((issue) => this.issueFields(issue)) };
+    const listed = issues.slice(0, MAX_LISTED_ISSUES);
+    return { issues: listed.map((issue) => this.issueFields(issue)), total: issues.length, truncated: scanCapped || issues.length > listed.length };
   }
 
   /** The assignee id of an officer's issue list: "me" by the officer's Linear email, anyone else among the members of their teams. */

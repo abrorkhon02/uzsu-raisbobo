@@ -68,6 +68,8 @@ export interface IssueQuery {
   /** Only issues without an assignee. */
   unassigned?: boolean;
   teamId?: string;
+  /** Only issues whose title contains this text, ignoring case. */
+  titleContains?: string;
   /** Leave out completed and canceled issues. */
   openOnly: boolean;
   /** Only issues whose state type is one of these; replaces `openOnly` when set (for example the board query). */

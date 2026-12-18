@@ -94,6 +94,14 @@ describe('HttpLinearClient', () => {
     expect(sent[1]!.variables).toEqual({ first: 10, after: null, filter: { assignee: { null: true } } });
   });
 
+  it('filters titles case-insensitively when the query has titleContains', async () => {
+    const { linear, sent } = client([json({ data: { issues: { nodes: [] } } })]);
+
+    await linear.listIssues({ titleContains: 'Weihnachtsmarkt', openOnly: false, limit: 10 });
+
+    expect(sent[0]!.variables).toMatchObject({ filter: { title: { containsIgnoreCase: 'Weihnachtsmarkt' } } });
+  });
+
   it('pages through the matches with the cursor until there are no more, up to the limit', async () => {
     const page = (identifiers: string[], next: string | null) =>
       json({

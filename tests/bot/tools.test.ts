@@ -30,6 +30,8 @@ describe('read tools', () => {
     expect(h.model.requests).toHaveLength(2);
     expect(h.model.toolResults(1)[0]!.is_error).toBeUndefined();
     expect(resultJson(1)).toEqual({
+      total: 1,
+      truncated: false,
       issues: [
         {
           identifier: 'OPS-12',
@@ -49,6 +51,33 @@ describe('read tools', () => {
     expect(sent[0]!.payload.text).toBe('You have one open task: OPS-12, due 20 November. *No pressure.*');
     expect(sent[0]!.payload.parse_mode).toBe('HTML');
     expect(h.linear.mutations).toEqual([]);
+  });
+
+  it('list_issues finds issues by title and says when the list is cut short', async () => {
+    const template = { ...h.linear.issues[0]!, dueDate: null };
+    h.linear.issues.length = 0;
+    for (let n = 1; n <= 30; n += 1) {
+      h.linear.issues.push({ ...template, id: `i${n}`, identifier: `OPS-${100 + n}`, title: n <= 4 ? `Weihnachtsmarkt Stadt ${n} - Report` : `Other task ${n}` });
+    }
+    h.model.script(tool('list_issues', { query: 'weihnachtsmarkt' }), tool('list_issues', {}), text('Done.'));
+
+    await h.send(privateText(TG.amina, 'who organised the Weihnachtsmarkt?'));
+
+    const found = resultJson(1) as { issues: { title: string }[]; total: number; truncated: boolean };
+    expect(found.issues.map((i) => i.title).sort()).toEqual([1, 2, 3, 4].map((n) => `Weihnachtsmarkt Stadt ${n} - Report`));
+    expect(found).toMatchObject({ total: 4, truncated: false });
+    const all = resultJson(2) as { issues: unknown[]; total: number; truncated: boolean };
+    expect(all.issues).toHaveLength(25);
+    expect(all).toMatchObject({ total: 30, truncated: true });
+  });
+
+  it('list_issues rejects a query that is too short or too long', async () => {
+    h.model.script(tool('list_issues', { query: 'a' }), tool('list_issues', { query: 'x'.repeat(65) }), text('Done.'));
+
+    await h.send(privateText(TG.amina, 'find it'));
+
+    expect(h.model.toolResults(1)[0]).toMatchObject({ is_error: true });
+    expect(h.model.toolResults(2)[0]).toMatchObject({ is_error: true });
   });
 
   it('list_issues and get_issue return the priority as a word', async () => {
