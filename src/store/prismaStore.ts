@@ -10,6 +10,9 @@ import { isUniqueViolation } from './uniqueViolation';
 import { REMINDER_CLAIM_LEASE_MS } from './types';
 import type {
   ActionLogEntry,
+  CalendarAccount,
+  CalendarLinkRequest,
+  NewCalendarLinkRequest,
   ApplicationCursor,
   ApplicationCursorPosition,
   ApplicationDelivery,
@@ -1140,6 +1143,91 @@ export class PrismaStore extends PrismaReminderStore implements Store {
     return this.prisma.$executeRaw`DELETE FROM "chat_reminders" WHERE "status" <> 'active' AND "created_at" < ${before}`;
   }
 
+  async createCalendarLinkRequest(request: NewCalendarLinkRequest): Promise<CalendarLinkRequest> {
+    const id = randomUUID();
+    const user = BigInt(request.telegramUserId);
+    const rows = await this.prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`
+        UPDATE "calendar_link_requests" SET "revoked_at" = ${request.createdAt}
+        WHERE "telegram_user_id" = ${user} AND "consumed_at" IS NULL AND "revoked_at" IS NULL`;
+      return tx.$queryRaw<LinkRequestRow[]>`
+        INSERT INTO "calendar_link_requests" ("id", "telegram_user_id", "secret_hash", "created_at", "expires_at")
+        VALUES (${id}::uuid, ${user}, ${request.secretHash}, ${request.createdAt}, ${request.expiresAt})
+        RETURNING ${LINK_REQUEST_COLUMNS}`;
+    });
+    return toLinkRequest(rows[0]!);
+  }
+
+  revokeCalendarLinkRequests(now: Date): Promise<number> {
+    return this.prisma.$executeRaw`UPDATE "calendar_link_requests" SET "revoked_at" = ${now} WHERE "revoked_at" IS NULL`;
+  }
+
+  async findOpenCalendarLinkRequest(secretHash: string, now: Date): Promise<CalendarLinkRequest | null> {
+    const rows = await this.prisma.$queryRaw<LinkRequestRow[]>`
+      SELECT ${LINK_REQUEST_COLUMNS} FROM "calendar_link_requests"
+      WHERE "secret_hash" = ${secretHash} AND "state_hash" IS NULL AND "consumed_at" IS NULL AND "revoked_at" IS NULL AND "expires_at" > ${now}`;
+    return rows[0] === undefined ? null : toLinkRequest(rows[0]);
+  }
+
+  async openCalendarLinkRequest(id: string, stateHash: string, pkceVerifierEnc: string, now: Date): Promise<boolean> {
+    const count = await this.prisma.$executeRaw`
+      UPDATE "calendar_link_requests" SET "state_hash" = ${stateHash}, "pkce_verifier_enc" = ${pkceVerifierEnc}
+      WHERE "id" = ${id}::uuid AND "state_hash" IS NULL AND "consumed_at" IS NULL AND "revoked_at" IS NULL AND "expires_at" > ${now}`;
+    return count > 0;
+  }
+
+  async consumeCalendarLinkRequest(stateHash: string, now: Date): Promise<CalendarLinkRequest | null> {
+    const rows = await this.prisma.$queryRaw<LinkRequestRow[]>`
+      UPDATE "calendar_link_requests" SET "consumed_at" = ${now}
+      WHERE "state_hash" = ${stateHash} AND "consumed_at" IS NULL AND "revoked_at" IS NULL AND "expires_at" > ${now}
+      RETURNING ${LINK_REQUEST_COLUMNS}`;
+    return rows[0] === undefined ? null : toLinkRequest(rows[0]);
+  }
+
+  pruneCalendarLinkRequests(before: Date): Promise<number> {
+    return this.prisma.$executeRaw`DELETE FROM "calendar_link_requests" WHERE "created_at" < ${before}`;
+  }
+
+  async getCalendarAccount(): Promise<CalendarAccount | null> {
+    const rows = await this.prisma.$queryRaw<CalendarAccountRow[]>`
+      SELECT "telegram_user_id", "google_email", "refresh_token_enc", "scopes", "connected_at", "updated_at"
+      FROM "calendar_links"`;
+    const row = rows[0];
+    return row === undefined
+      ? null
+      : {
+          telegramUserId: Number(row.telegram_user_id),
+          googleEmail: row.google_email,
+          refreshTokenEnc: row.refresh_token_enc,
+          scopes: row.scopes,
+          connectedAt: row.connected_at,
+          updatedAt: row.updated_at,
+        };
+  }
+
+  async saveCalendarAccount(account: CalendarAccount): Promise<void> {
+    await this.prisma.$executeRaw(upsertCalendarAccount(account));
+  }
+
+  async saveCalendarAccountFromLink(requestId: string, account: CalendarAccount): Promise<boolean> {
+    return this.prisma.$transaction(async (tx) => {
+      // The row lock orders this save against a disconnect's revoke of the same request.
+      const rows = await tx.$queryRaw<{ revoked: boolean }[]>`
+        SELECT "revoked_at" IS NOT NULL AS "revoked" FROM "calendar_link_requests" WHERE "id" = ${requestId}::uuid FOR UPDATE`;
+      if (rows[0] === undefined || rows[0].revoked) return false;
+      await tx.$executeRaw(upsertCalendarAccount(account));
+      return true;
+    });
+  }
+
+  async deleteCalendarAccount(onlyIfToken?: string): Promise<boolean> {
+    const count =
+      onlyIfToken === undefined
+        ? await this.prisma.$executeRaw`DELETE FROM "calendar_links"`
+        : await this.prisma.$executeRaw`DELETE FROM "calendar_links" WHERE "refresh_token_enc" = ${onlyIfToken}`;
+    return count > 0;
+  }
+
   async recordGroupMembership(event: GroupMembershipEvent): Promise<GroupMembershipResult> {
     const duplicateUsernames = await this.prisma.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(${REGISTER_LOCK_KEY})`;
@@ -1613,3 +1701,49 @@ function deliveryRow(item: NewApplicationDelivery, now: Date, status: 'pending' 
   };
 }
 
+interface LinkRequestRow {
+  id: string;
+  telegram_user_id: bigint;
+  secret_hash: string;
+  state_hash: string | null;
+  pkce_verifier_enc: string | null;
+  created_at: Date;
+  expires_at: Date;
+  consumed_at: Date | null;
+  revoked_at: Date | null;
+}
+
+const LINK_REQUEST_COLUMNS = Prisma.sql`"id"::text AS "id", "telegram_user_id", "secret_hash", "state_hash", "pkce_verifier_enc", "created_at", "expires_at", "consumed_at", "revoked_at"`;
+
+function toLinkRequest(row: LinkRequestRow): CalendarLinkRequest {
+  return {
+    id: row.id,
+    telegramUserId: Number(row.telegram_user_id),
+    secretHash: row.secret_hash,
+    stateHash: row.state_hash,
+    pkceVerifierEnc: row.pkce_verifier_enc,
+    createdAt: row.created_at,
+    expiresAt: row.expires_at,
+    consumedAt: row.consumed_at,
+    revokedAt: row.revoked_at,
+  };
+}
+
+/** Inserts the account as the one row of calendar_links, or replaces that row. */
+function upsertCalendarAccount(account: CalendarAccount): Prisma.Sql {
+  return Prisma.sql`
+    INSERT INTO "calendar_links" ("id", "telegram_user_id", "google_email", "refresh_token_enc", "scopes", "connected_at", "updated_at")
+    VALUES (true, ${BigInt(account.telegramUserId)}, ${account.googleEmail}, ${account.refreshTokenEnc}, ${account.scopes}, ${account.connectedAt}, ${account.updatedAt})
+    ON CONFLICT ("id") DO UPDATE SET
+      "telegram_user_id" = EXCLUDED."telegram_user_id", "google_email" = EXCLUDED."google_email", "refresh_token_enc" = EXCLUDED."refresh_token_enc",
+      "scopes" = EXCLUDED."scopes", "connected_at" = EXCLUDED."connected_at", "updated_at" = EXCLUDED."updated_at"`;
+}
+
+interface CalendarAccountRow {
+  telegram_user_id: bigint;
+  google_email: string;
+  refresh_token_enc: string;
+  scopes: string;
+  connected_at: Date;
+  updated_at: Date;
+}

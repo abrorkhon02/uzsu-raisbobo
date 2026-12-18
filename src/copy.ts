@@ -279,7 +279,7 @@ export const forgetStatus = {
 } as const;
 
 /** The private /help of an exec: what the assistant does and its commands (Telegram HTML). */
-export function assistantHelp(withBrief: boolean): string {
+export function assistantHelp(withBrief: boolean, withCalendar = false): string {
   return [
     '<b>What I can do</b>',
     'Ask me about UzSU or your Linear tasks, here or with @ in a group. I propose, you press <b>Do it</b>.',
@@ -287,6 +287,7 @@ export function assistantHelp(withBrief: boolean): string {
     '/deep: think harder, slower',
     ...(withBrief ? ['/brief: the morning brief now'] : []),
     '/tasks: your open tasks',
+    ...(withCalendar ? ['/calendar: connect or check the Rais Google account'] : []),
     '/whatsnew: what is new in Rais (or a version such as 0.1)',
     '/help: this message',
   ].join('\n');

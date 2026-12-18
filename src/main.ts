@@ -7,7 +7,9 @@ import { sendBrief } from './brief/send';
 import type { BriefMessage } from './brief/types';
 import { CHAT_REMINDER_TICK_MS, runChatReminderTick } from './chatReminders';
 import { systemClock } from './clock';
+import { loadCalendarConfig } from './calendar/config';
 import { ConfigError, parseEnv } from './config';
+import { startWebServer, type WebServer } from './web/server';
 import { elevenLabsTranscriber } from './model/transcribe';
 import { HttpGitHubClient } from './github/http';
 import { createHealthChecker } from './health/checks';
@@ -55,6 +57,8 @@ async function main(): Promise<void> {
   // (checked in loadRuntimeConfig, where every team lead must be an exec with the register).
   // A missing departments file turns the reminders, notices and boards off; a malformed one, or one for another group, stops the start.
   const departments = loadDepartments(env.GROUP_CHAT_ID);
+  // The calendar needs all three settings; a missing one turns it off, a malformed one stops the start.
+  const calendarConfig = loadCalendarConfig(env);
 
   // No query or parameter logging. Errors surface as exceptions and are
   // logged by class and code.
@@ -122,6 +126,7 @@ async function main(): Promise<void> {
     ...(departments !== null
       ? { reminders: { departments, doneStateName: env.DONE_STATE_NAME, reminderHour: env.REMINDER_HOUR } }
       : {}),
+    ...(calendarConfig.on ? { calendar: { settings: calendarConfig.settings } } : {}),
     ...(env.door === null
       ? {}
       : {
@@ -239,7 +244,7 @@ async function main(): Promise<void> {
   await app.bot.init();
   // The command menus run in the background: a hung Telegram request must not hold back polling or the timers.
   app.reminders?.syncProfile().catch((error: unknown) => logError(logger, error, 'command_sync_failed'));
-  syncPrivateMenus(app.bot.api, logger, { exec: register.exec, brief: register.brief, reminders: app.reminders !== null }).catch((error: unknown) => logError(logger, error, 'command_sync_failed'));
+  syncPrivateMenus(app.bot.api, logger, { exec: register.exec, brief: register.brief, reminders: app.reminders !== null, ...(calendarConfig.on ? { calendarAdmin: calendarConfig.settings.adminTelegramId } : {}) }).catch((error: unknown) => logError(logger, error, 'command_sync_failed'));
   // Patch notes go out in the background too; a failed send is logged, retried at the next start, and never holds back polling.
   const ownerChat = alertRecipient(process.env, register.owner);
   if (ownerChat === null && (process.env.ALERT_TELEGRAM_ID?.trim() ?? '') !== '') {
@@ -303,6 +308,18 @@ async function main(): Promise<void> {
     logger.info({ event: 'access_register_off' }, 'access register off: people.json and Superheroes only');
   }
   if (app.reminders === null) logger.info({ event: 'reminders_off' }, 'reminders off: no config/departments.json');
+  // The web server serves the home and privacy pages and the Google sign-in; it runs only with the calendar on.
+  let web: WebServer | null = null;
+  if (calendarConfig.on && app.calendar !== null) {
+    // A port that cannot be bound leaves the calendar's web routes down, never the bot.
+    web = await startWebServer({ port: calendarConfig.settings.port, logger, calendar: app.calendar }).catch((error: unknown) => {
+      logError(logger, error, 'http_listen_failed');
+      return null;
+    });
+    if (web !== null) logger.info({ event: 'calendar_on', port: web.port }, 'calendar on');
+  } else {
+    logger.info({ event: 'calendar_off', reason: calendarConfig.on ? 'not_wired' : calendarConfig.reason }, 'calendar off');
+  }
   if (alertsOff !== null) logger.info({ event: 'application_alerts_off', reason: alertsOff }, 'application alerts off');
   else logger.info({ event: 'application_alerts_on', routes: applicationRoutes?.length ?? 0 }, 'application alerts on');
 
@@ -322,6 +339,7 @@ async function main(): Promise<void> {
     stopReminders();
     stopPoll();
     stopChatReminders();
+    void web?.close().catch((error: unknown) => logError(logger, error, 'http_close_failed'));
     // A patch note in flight gets a short bound to record its send before the store closes.
     const announceSettled = Promise.race([announced, new Promise<void>((resolve) => setTimeout(resolve, 5000))]);
     void Promise.all([app.shutdown().catch((error: unknown) => logError(logger, error, 'shutdown_failed')), announceSettled])
