@@ -134,6 +134,24 @@ describe('calendar probe', () => {
     expect(lines).not.toContain('step=delete_event ok');
   });
 
+  it('prints only the error class when the delete step throws', async () => {
+    const { google, lines, run } = await setup();
+    google.failDeleteWith = 'throw';
+    const result = await run();
+    expect(result).toEqual({ open: true, cleaned: false });
+    expect(lines.at(-1)).toBe('step=delete_event error=TypeError');
+    expectQuiet(lines);
+  });
+
+  it('prints an access type outside OPEN, TRUSTED and RESTRICTED as unknown', async () => {
+    const { google, lines, run } = await setup();
+    google.forceAccessType = 'ACCESS_TYPE_abc-defg-hij';
+    const result = await run();
+    expect(result.open).toBe(false);
+    expect(lines).toContain('step=read_space accessType=unknown');
+    expectQuiet(lines);
+  });
+
   it('waits one second between reads while the conference is pending', async () => {
     const { google, lines, sleeps, run } = await setup();
     google.pendingReads = 3;

@@ -1274,10 +1274,10 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     return Promise.resolve(structuredClone(saved));
   }
 
-  revokeOpenCalendarLinkRequests(now: Date): Promise<number> {
+  revokeCalendarLinkRequests(now: Date): Promise<number> {
     let revoked = 0;
     for (const row of this.calendarLinkRequests.values()) {
-      if (row.consumedAt === null && row.revokedAt === null) {
+      if (row.revokedAt === null) {
         row.revokedAt = now;
         revoked += 1;
       }
@@ -1328,6 +1328,13 @@ export class MemoryStore extends MemoryReminderStore implements Store {
   saveCalendarAccount(account: CalendarAccount): Promise<void> {
     this.calendarAccount = structuredClone(account);
     return Promise.resolve();
+  }
+
+  saveCalendarAccountFromLink(requestId: string, account: CalendarAccount): Promise<boolean> {
+    const request = this.calendarLinkRequests.get(requestId);
+    if (request === undefined || request.revokedAt !== null) return Promise.resolve(false);
+    this.calendarAccount = structuredClone(account);
+    return Promise.resolve(true);
   }
 
   deleteCalendarAccount(onlyIfToken?: string): Promise<boolean> {

@@ -277,7 +277,7 @@ Rais owns every calendar event: one UzSU Google account creates the meetings and
 
 The calendar is off until all five settings are present: `RAIS_HTTP_PORT` (default 3390; `0` turns it off), `CALENDAR_TOKEN_KEY`, `CALENDAR_ADMIN_TELEGRAM_ID` (the Telegram user id of the admin, the only person `/calendar` answers; for everyone else and in groups the command is an ordinary message), `CALENDAR_ACCOUNT_EMAIL` (the Rais Google account, the only one the sign-in accepts; a grant from any other account is revoked and not stored) and the OAuth client file `GOOGLE_OAUTH_CLIENT_FILE` (default `config/google-oauth.json`). A missing setting logs `calendar_off` with the reason and `/calendar` is not installed; a malformed value stops the start with the variable name, never the value. With the calendar on, the bot serves `/`, `/privacy` and the Google sign-in on `127.0.0.1:<RAIS_HTTP_PORT>` only, and logs `calendar_on`.
 
-The client file is the Google Cloud "Web application" client JSON of the "Rais" project, copied to the server and never committed (gitignored, excluded from the release `rsync`). Its first redirect URI must be `https://rais.studentsunion.uz/oauth/google/callback`.
+The client file is the Google Cloud "Web application" client JSON of the "Rais" project, copied to the server and never committed (gitignored, excluded from the release `rsync`). Its first redirect URI must be `https://rais.studentsunion.uz/oauth/google/callback`. The project's OAuth consent screen must be "In production": in "Testing" Google expires refresh tokens after 7 days.
 
 ```sh
 sudo -u raisbobo -i
@@ -298,6 +298,7 @@ server {
     listen 443 ssl http2;
     server_name rais.studentsunion.uz;
     # ssl_certificate and ssl_certificate_key from certbot
+    add_header Strict-Transport-Security "max-age=31536000" always;
     client_max_body_size 1k;
     location / {
         limit_except GET { deny all; }
@@ -318,6 +319,7 @@ server {
     listen 80;
     server_name rais.studentsunion.uz;
     access_log off;
+    error_log /dev/null crit;
     return 301 https://rais.studentsunion.uz$uri;
 }
 ```

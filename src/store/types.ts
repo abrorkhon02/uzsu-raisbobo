@@ -566,7 +566,7 @@ export interface CalendarLinkRequest extends NewCalendarLinkRequest {
   /** The PKCE verifier, encrypted like a refresh token. */
   pkceVerifierEnc: string | null;
   consumedAt: Date | null;
-  /** Set when a newer link of the same user replaced this one before it was consumed. */
+  /** Set when a newer link of the same user replaced this one before it was consumed, or a disconnect cancelled it. */
   revokedAt: Date | null;
 }
 
@@ -891,8 +891,11 @@ export interface Store extends ReminderStore {
    * Returns the stored row.
    */
   createCalendarLinkRequest(request: NewCalendarLinkRequest): Promise<CalendarLinkRequest>;
-  /** Revokes every unconsumed, unrevoked link request of every user, as of `now`; returns the count. */
-  revokeOpenCalendarLinkRequests(now: Date): Promise<number>;
+  /**
+   * Revokes every link request of every user that is not revoked yet, consumed ones included, as of `now`; returns the
+   * count. A sign-in already past its callback then cannot save its account (see saveCalendarAccountFromLink).
+   */
+  revokeCalendarLinkRequests(now: Date): Promise<number>;
   /** The request with this secret hash while it is open: not opened, consumed or revoked, and not expired at `now`. */
   findOpenCalendarLinkRequest(secretHash: string, now: Date): Promise<CalendarLinkRequest | null>;
   /**
@@ -909,8 +912,13 @@ export interface Store extends ReminderStore {
   pruneCalendarLinkRequests(before: Date): Promise<number>;
   /** The connected Google account, or null. */
   getCalendarAccount(): Promise<CalendarAccount | null>;
-  /** Stores the account as the only one, in one transaction: any other row is deleted. */
+  /** Stores the account as the only one: the table holds one row at most, and this replaces it. */
   saveCalendarAccount(account: CalendarAccount): Promise<void>;
+  /**
+   * Stores the account from the sign-in of link request `requestId`, in one transaction that locks the request row:
+   * false, and nothing stored, when the request is revoked (or gone) at that moment; true when the account was stored.
+   */
+  saveCalendarAccountFromLink(requestId: string, account: CalendarAccount): Promise<boolean>;
   /** Deletes the account; with `onlyIfToken`, only while it still holds that encrypted token. True when a row was deleted. */
   deleteCalendarAccount(onlyIfToken?: string): Promise<boolean>;
 }

@@ -1158,10 +1158,8 @@ export class PrismaStore extends PrismaReminderStore implements Store {
     return toLinkRequest(rows[0]!);
   }
 
-  revokeOpenCalendarLinkRequests(now: Date): Promise<number> {
-    return this.prisma.$executeRaw`
-      UPDATE "calendar_link_requests" SET "revoked_at" = ${now}
-      WHERE "consumed_at" IS NULL AND "revoked_at" IS NULL`;
+  revokeCalendarLinkRequests(now: Date): Promise<number> {
+    return this.prisma.$executeRaw`UPDATE "calendar_link_requests" SET "revoked_at" = ${now} WHERE "revoked_at" IS NULL`;
   }
 
   async findOpenCalendarLinkRequest(secretHash: string, now: Date): Promise<CalendarLinkRequest | null> {
@@ -1193,7 +1191,7 @@ export class PrismaStore extends PrismaReminderStore implements Store {
   async getCalendarAccount(): Promise<CalendarAccount | null> {
     const rows = await this.prisma.$queryRaw<CalendarAccountRow[]>`
       SELECT "telegram_user_id", "google_email", "refresh_token_enc", "scopes", "connected_at", "updated_at"
-      FROM "calendar_links" ORDER BY "updated_at" DESC LIMIT 1`;
+      FROM "calendar_links"`;
     const row = rows[0];
     return row === undefined
       ? null
@@ -1208,17 +1206,17 @@ export class PrismaStore extends PrismaReminderStore implements Store {
   }
 
   async saveCalendarAccount(account: CalendarAccount): Promise<void> {
-    const user = BigInt(account.telegramUserId);
-    await this.prisma.$transaction(async (tx) => {
-      // Two saves at once must not leave two rows: the lock orders them, and each deletes every other row.
-      await tx.$executeRaw`LOCK TABLE "calendar_links" IN EXCLUSIVE MODE`;
-      await tx.$executeRaw`DELETE FROM "calendar_links" WHERE "telegram_user_id" <> ${user}`;
-      await tx.$executeRaw`
-        INSERT INTO "calendar_links" ("telegram_user_id", "google_email", "refresh_token_enc", "scopes", "connected_at", "updated_at")
-        VALUES (${user}, ${account.googleEmail}, ${account.refreshTokenEnc}, ${account.scopes}, ${account.connectedAt}, ${account.updatedAt})
-        ON CONFLICT ("telegram_user_id") DO UPDATE SET
-          "google_email" = EXCLUDED."google_email", "refresh_token_enc" = EXCLUDED."refresh_token_enc", "scopes" = EXCLUDED."scopes",
-          "connected_at" = EXCLUDED."connected_at", "updated_at" = EXCLUDED."updated_at"`;
+    await this.prisma.$executeRaw(upsertCalendarAccount(account));
+  }
+
+  async saveCalendarAccountFromLink(requestId: string, account: CalendarAccount): Promise<boolean> {
+    return this.prisma.$transaction(async (tx) => {
+      // The row lock orders this save against a disconnect's revoke of the same request.
+      const rows = await tx.$queryRaw<{ revoked: boolean }[]>`
+        SELECT "revoked_at" IS NOT NULL AS "revoked" FROM "calendar_link_requests" WHERE "id" = ${requestId}::uuid FOR UPDATE`;
+      if (rows[0] === undefined || rows[0].revoked) return false;
+      await tx.$executeRaw(upsertCalendarAccount(account));
+      return true;
     });
   }
 
@@ -1729,6 +1727,16 @@ function toLinkRequest(row: LinkRequestRow): CalendarLinkRequest {
     consumedAt: row.consumed_at,
     revokedAt: row.revoked_at,
   };
+}
+
+/** Inserts the account as the one row of calendar_links, or replaces that row. */
+function upsertCalendarAccount(account: CalendarAccount): Prisma.Sql {
+  return Prisma.sql`
+    INSERT INTO "calendar_links" ("id", "telegram_user_id", "google_email", "refresh_token_enc", "scopes", "connected_at", "updated_at")
+    VALUES (true, ${BigInt(account.telegramUserId)}, ${account.googleEmail}, ${account.refreshTokenEnc}, ${account.scopes}, ${account.connectedAt}, ${account.updatedAt})
+    ON CONFLICT ("id") DO UPDATE SET
+      "telegram_user_id" = EXCLUDED."telegram_user_id", "google_email" = EXCLUDED."google_email", "refresh_token_enc" = EXCLUDED."refresh_token_enc",
+      "scopes" = EXCLUDED."scopes", "connected_at" = EXCLUDED."connected_at", "updated_at" = EXCLUDED."updated_at"`;
 }
 
 interface CalendarAccountRow {

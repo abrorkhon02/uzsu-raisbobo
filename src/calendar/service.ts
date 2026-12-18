@@ -136,7 +136,11 @@ export class CalendarService {
       connectedAt: now,
       updatedAt: now,
     };
-    await this.options.store.saveCalendarAccount(account);
+    // A disconnect since the link was consumed revoked it: the fresh grant is revoked at Google and nothing is stored.
+    if (!(await this.options.store.saveCalendarAccountFromLink(request.id, account))) {
+      await this.revoke(refreshToken, 'link_revoked');
+      return this.outcome({ kind: 'link_invalid' });
+    }
     google.forget();
     this.options.logger.info({ event: 'calendar_connected' }, 'calendar connected');
     await this.tell(userId, copy.connectedAs(accountEmail));
@@ -144,11 +148,12 @@ export class CalendarService {
   }
 
   /**
-   * Cancels every pending sign-in link, revokes the account's token at Google and deletes it. The local token is
-   * deleted even when Google does not confirm the revocation; that case is reported as 'revoke_failed'.
+   * Cancels every sign-in link, a sign-in already past Google's redirect included, revokes the account's token at
+   * Google and deletes it. The local token is deleted even when Google does not confirm the revocation; that case is
+   * reported as 'revoke_failed'.
    */
   async disconnect(): Promise<'disconnected' | 'revoke_failed' | 'not_connected'> {
-    await this.options.store.revokeOpenCalendarLinkRequests(this.options.clock());
+    await this.options.store.revokeCalendarLinkRequests(this.options.clock());
     const account = await this.options.store.getCalendarAccount();
     if (account === null) return 'not_connected';
     const outcome = await this.revokeStored(account, 'disconnect');
@@ -160,7 +165,7 @@ export class CalendarService {
 
   async status(): Promise<CalendarStatus> {
     const account = await this.options.store.getCalendarAccount();
-    return account === null || account.googleEmail.toLowerCase() !== this.options.settings.accountEmail.toLowerCase()
+    return account === null || account.googleEmail !== this.options.settings.accountEmail
       ? { connected: false }
       : { connected: true, email: account.googleEmail, scopes: shortScopeNames(account.scopes), since: berlinDateTime(account.connectedAt) };
   }

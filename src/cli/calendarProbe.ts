@@ -35,6 +35,8 @@ async function main(): Promise<number> {
       accountEmail: config.settings.accountEmail,
       clock: systemClock,
       logger: createLogger('silent'),
+      // The probe tells nobody in Telegram; the dropped account shows as step=... not_connected.
+      onAccountDropped: () => Promise.resolve(),
     });
     const result = await runProbe({ google, out: (line) => process.stdout.write(`${line}\n`) });
     return probeExitCode(result);

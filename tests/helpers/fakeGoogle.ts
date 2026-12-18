@@ -69,6 +69,12 @@ export class FakeGoogle {
   readonly codes = new Map<string, CodeGrant>();
   /** The PKCE verifier each exchanged code arrived with. */
   readonly verifiers = new Map<string, string>();
+  /** Access tokens the Calendar and Meet APIs refuse with 401, once each. */
+  readonly refuseAccessTokens = new Set<string>();
+  /** While set, the authorization-code exchange waits for this promise before it answers. */
+  holdExchange: Promise<void> | null = null;
+  /** Resolves when an authorization-code exchange arrives; replaced by each `holdNextExchange`. */
+  exchangeArrived: Promise<void> = Promise.resolve();
   /** Refresh tokens Google refuses with invalid_grant. */
   readonly deadRefreshTokens = new Set<string>();
   readonly revoked: string[] = [];
@@ -83,8 +89,8 @@ export class FakeGoogle {
   forceAccessType: string | null = null;
   /** Makes the next Meet PATCH fail with this HTTP status. */
   failMeetPatchWith: number | null = null;
-  /** Makes the next event DELETE fail with this HTTP status. */
-  failDeleteWith: number | null = null;
+  /** Makes the next event DELETE fail with this HTTP status, or throw for 'throw'. */
+  failDeleteWith: number | 'throw' | null = null;
   /** The message of every Meet error body. */
   meetErrorMessage = 'The caller does not have permission';
   meetErrorStatus = 'PERMISSION_DENIED';
@@ -96,6 +102,18 @@ export class FakeGoogle {
   private pendingLeft = 0;
   private accessCount = 0;
   expiresIn = 3600;
+
+  /** Holds the next code exchange until the returned release is called; `arrived` resolves when it reaches Google. */
+  holdNextExchange(): { arrived: Promise<void>; release: () => void } {
+    let release = (): void => undefined;
+    let arrive = (): void => undefined;
+    this.holdExchange = new Promise((resolve) => (release = resolve));
+    this.exchangeArrived = new Promise((resolve) => (arrive = resolve));
+    this.onExchange = arrive;
+    return { arrived: this.exchangeArrived, release };
+  }
+
+  private onExchange: () => void = () => undefined;
 
   grant(code: string, grant: CodeGrant = {}): void {
     this.codes.set(code, { refresh_token: `refresh-${code}`, scope: FULL_SCOPE, id_token: idToken(), ...grant });
@@ -121,14 +139,19 @@ export class FakeGoogle {
         this.codes.delete(code);
         this.verifiers.set(code, body.get('code_verifier') ?? '');
         this.accessCount += 1;
-        return json(200, {
-          access_token: `access-${this.accessCount}`,
+        const accessToken = `access-${this.accessCount}`;
+        const held = this.holdExchange;
+        this.holdExchange = null;
+        this.onExchange();
+        const answer = (): Promise<Response> => json(200, {
+          access_token: accessToken,
           expires_in: this.expiresIn,
           token_type: 'Bearer',
           ...(grant.scope === undefined ? {} : { scope: grant.scope }),
           ...(grant.refresh_token === undefined ? {} : { refresh_token: grant.refresh_token }),
           ...(grant.id_token === undefined ? {} : { id_token: grant.id_token }),
         });
+        return held === null ? answer() : held.then(answer);
       }
       if (body.get('grant_type') === 'refresh_token') {
         const token = body.get('refresh_token') ?? '';
@@ -143,6 +166,8 @@ export class FakeGoogle {
       if (this.revokeAnswer !== null) return Promise.resolve(new Response(this.revokeBody, { status: this.revokeAnswer }));
       return Promise.resolve(new Response('', { status: 200 }));
     }
+    const refused = authorization?.startsWith('Bearer ') === true && this.refuseAccessTokens.delete(authorization.slice('Bearer '.length));
+    if (refused) return json(401, { error: { code: 401, status: 'UNAUTHENTICATED' } });
     if (input.startsWith(`${CALENDAR_API_BASE}/`)) {
       if (authorization === null) return json(401, { error: { code: 401 } });
       return this.calendar(method, input.slice(CALENDAR_API_BASE.length), init, json);
@@ -170,6 +195,7 @@ export class FakeGoogle {
     const event = id === undefined ? undefined : this.events.get(id);
     if (id === undefined || event === undefined) return json(404, { error: { code: 404, status: 'NOT_FOUND', message: 'Not Found' } });
     if (method === 'DELETE') {
+      if (this.failDeleteWith === 'throw') return Promise.reject(new TypeError('socket hang up at abc-defg-hij'));
       if (this.failDeleteWith !== null) return json(this.failDeleteWith, { error: { code: this.failDeleteWith, status: 'INTERNAL', message: 'delete failed' } });
       this.events.delete(id);
       this.deletedEvents.push(id);

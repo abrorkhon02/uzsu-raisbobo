@@ -11,7 +11,8 @@ the UzSU Germany and UzSU UK Notion pages through read-only integrations, and re
 UzSU mailboxes an operator names, strictly read-only. It also takes over the
 Deadline Goose: deadline reminders, new-task notices and department boards
 (see "Reminders, notices and boards"), and the door of the member chat from
-Do'ppi Doorman (see "Door"). Calendar and the other bots are later slices and
+Do'ppi Doorman (see "Door"). It connects the one Rais Google account for
+calendar meetings (`/calendar`, admin only). The other bots are later slices and
 are out of scope here.
 
 ## Stack
@@ -1628,7 +1629,10 @@ in hours>` entries), `DONE_STATE_NAME` (default `In Review`, 1 to 64
 characters) and `REMINDER_HOUR` (default 9). Door: `MEMBER_GROUP_CHAT_ID` (unset turns the door off),
 `LINK_FORM`, `LINK_NOTION`, `LINK_INFOCOM_TEAM`, `LINK_OPERATIONS_TEAM`,
 `LINK_INFOCOM_CONTENT`, `LINK_IT_TEAM` (https URLs, required with the door),
-`REMINDER_HOURS` (48 only, default 48), `WACHTER_USER_ID`, `OBSERVER_USER_IDS`. Files in `config/` (all server-only and gitignored, examples committed):
+`REMINDER_HOURS` (48 only, default 48), `WACHTER_USER_ID`, `OBSERVER_USER_IDS`. Calendar (all five
+or the calendar is off): `RAIS_HTTP_PORT` (default 3390, `0` turns it off), `CALENDAR_TOKEN_KEY`
+(32 bytes, standard base64), `GOOGLE_OAUTH_CLIENT_FILE` (default `config/google-oauth.json`),
+`CALENDAR_ADMIN_TELEGRAM_ID`, `CALENDAR_ACCOUNT_EMAIL`. Files in `config/` (all server-only and gitignored, examples committed):
 `people.json`, `access.json` (the register; optional, see Access),
 `knowledge.md`, `knowledge.members.md` (the member fact sheet), `mailboxes.json`,
 `application-routes.json` and `departments.json`. When `config/mailboxes.json` exists, every

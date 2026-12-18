@@ -7,6 +7,7 @@ import type { BriefProvider } from './brief/types';
 import { GroupAnswers } from './bot/answers';
 import { callbackComposer, earlyCallbacksComposer } from './bot/callbacks';
 import { calendarComposer } from './calendar/commands';
+import * as calendarCopy from './calendar/copy';
 import type { CalendarSettings } from './calendar/config';
 import { GoogleClient, type FetchLike } from './calendar/google';
 import { CalendarService } from './calendar/service';
@@ -383,6 +384,7 @@ export function createApp(options: AppOptions): App {
         accountEmail: calendarOptions.settings.accountEmail,
         clock,
         logger,
+        onAccountDropped: () => bot.api.sendMessage(calendarOptions.settings.adminTelegramId, calendarCopy.accountDropped, { link_preview_options: { is_disabled: true } }),
       })
     : null;
   const calendar =

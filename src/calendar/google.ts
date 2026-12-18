@@ -70,6 +70,8 @@ export interface GoogleClientOptions {
   clock: Clock;
   logger: Logger;
   timeoutMs?: number;
+  /** Called once each time Google refuses the stored refresh token and the account is deleted; a failure is logged. */
+  onAccountDropped?: () => Promise<unknown>;
 }
 
 function record(value: unknown): Record<string, unknown> | null {
@@ -157,6 +159,7 @@ export class GoogleClient {
       state,
       code_challenge: codeChallenge,
       code_challenge_method: 'S256',
+      login_hint: this.options.accountEmail,
     };
     for (const [name, value] of Object.entries(params)) url.searchParams.set(name, value);
     return url.toString();
@@ -227,7 +230,7 @@ export class GoogleClient {
   async accountFetch(api: GoogleApi, path: string, init: RequestInit = {}): Promise<AccountFetchResult> {
     if (!safeApiPath(path)) throw new TypeError('api path must be an absolute path under the API base');
     const account = await this.options.store.getCalendarAccount();
-    if (account === null || account.googleEmail.toLowerCase() !== this.options.accountEmail.toLowerCase()) return { kind: 'not_connected' };
+    if (account === null || account.googleEmail !== this.options.accountEmail) return { kind: 'not_connected' };
     const call = (accessToken: string): Promise<Response> => {
       const headers = new Headers(init.headers);
       headers.set('authorization', `Bearer ${accessToken}`);
@@ -254,8 +257,11 @@ export class GoogleClient {
     } catch (error) {
       if (!(error instanceof GoogleError) || error.code !== 'invalid_grant') throw error;
       this.cache = null;
-      await this.options.store.deleteCalendarAccount(account.refreshTokenEnc);
-      this.options.logger.info({ event: 'calendar_account_dropped', reason: 'invalid_grant' }, 'calendar account dropped');
+      const dropped = await this.options.store.deleteCalendarAccount(account.refreshTokenEnc);
+      if (dropped) {
+        this.options.logger.info({ event: 'calendar_account_dropped', reason: 'invalid_grant' }, 'calendar account dropped');
+        await this.options.onAccountDropped?.().catch((failure: unknown) => logError(this.options.logger, failure, 'calendar_dropped_notice_failed'));
+      }
       return { kind: 'not_connected' };
     }
     this.cache = { ...fresh, tokenEnc: account.refreshTokenEnc };

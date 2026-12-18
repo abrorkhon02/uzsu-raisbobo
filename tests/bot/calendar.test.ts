@@ -102,6 +102,7 @@ describe('calendar start', () => {
       state,
       code_challenge: params.code_challenge,
       code_challenge_method: 'S256',
+      login_hint: 'rais.account@studentsunion.uz',
     });
     expect(state).toMatch(/^[A-Za-z0-9_-]{43}$/);
     // The verifier Google receives at the exchange matches the challenge of the redirect.
@@ -334,6 +335,24 @@ describe('calendar commands', () => {
     expect(late.body).toContain('This link has expired or was already used.');
     expect(await r.h.store.getCalendarAccount()).toBeNull();
     expect(r.google.codes.has('code-2')).toBe(true);
+  });
+
+  it('stores nothing and revokes the grant when a disconnect lands while the code exchange is in flight', async () => {
+    const r = await rig();
+    r.google.grant('code-1');
+    const { state } = await opened(r, await connectLink(r));
+    const hold = r.google.holdNextExchange();
+    const page = callback(r, `state=${state}&code=code-1`, state);
+    await hold.arrived;
+    await r.h.send(privateText(TG.amina, '/calendar disconnect'));
+    expect(lastIn(r.h, TG.amina.id)!.text).toBe('Google Calendar is not connected.');
+    hold.release();
+    const answer = await page;
+    expect(answer.status).toBe(400);
+    expect(answer.body).toContain('This link has expired or was already used.');
+    expect(await r.h.store.getCalendarAccount()).toBeNull();
+    expect(r.google.revoked).toEqual(['refresh-code-1']);
+    expect(r.h.tg.textsTo(TG.amina.id)).not.toContain(`Google Calendar connected as ${ACCOUNT_EMAIL}.`);
   });
 
   it('reports a failed revocation: the local token is deleted, the reply says Google did not confirm', async () => {

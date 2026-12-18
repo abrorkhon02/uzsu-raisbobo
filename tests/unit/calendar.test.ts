@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { loadCalendarConfig, type CalendarFiles } from '../../src/calendar/config';
 import { CalendarCryptoError, decryptForUser, encryptForUser, parseTokenKey, pkceChallenge, sha256Hex } from '../../src/calendar/crypto';
 import { emailFromIdToken, GoogleClient, missingScopes, SCOPE_EVENTS, SCOPE_MEET_SETTINGS, shortScopeNames } from '../../src/calendar/google';
+import * as calendarCopy from '../../src/calendar/copy';
 import { ConfigError, parseEnv } from '../../src/config';
 import { createLogger } from '../../src/logger';
 import { MemoryStore } from '../helpers/memoryStore';
@@ -211,7 +212,7 @@ describe('Google client', () => {
         connectedAt: NOW,
         updatedAt: NOW,
       });
-    return { store, google, now, client, link, logs };
+    return { store, google, now, client, link, logs, settings };
   }
 
   it('caches the access token until a minute before it expires', async () => {
@@ -256,11 +257,35 @@ describe('Google client', () => {
     expect(google.calls).toHaveLength(0);
   });
 
-  it('matches the configured account case-insensitively', async () => {
+  it('refreshes and retries once when Google refuses the cached access token with 401', async () => {
     const { google, client, link } = setup();
     await link('refresh-live');
-    expect((await client.accountFetch('calendar', '/users/me/calendarList')).kind).toBe('response');
-    expect(google.calls.length).toBeGreaterThan(0);
+    await client.accountFetch('calendar', '/users/me/calendarList');
+    google.refuseAccessTokens.add('access-1');
+    const result = await client.accountFetch('calendar', '/users/me/calendarList');
+    // The retried call gets the fake's own answer for this path (404), not the 401.
+    expect(result.kind === 'response' && result.response.status).toBe(404);
+    const apiCalls = google.calls.filter((call) => call.url.startsWith('https://www.googleapis.com/calendar/v3/'));
+    expect(apiCalls.map((call) => call.authorization)).toEqual(['Bearer access-1', 'Bearer access-1', 'Bearer access-2']);
+    expect(google.calls.filter((call) => call.body?.get('grant_type') === 'refresh_token')).toHaveLength(2);
+  });
+
+  it('tells the admin once when Google drops the account', async () => {
+    const { store, google, link, settings, now, logs } = setup();
+    const notices: string[] = [];
+    const logger = createLogger('info', { write: (line: string) => logs.push(line) });
+    const client = new GoogleClient({
+      client: settings.client, fetch: google.fetch, store, key: settings.key, accountEmail: settings.accountEmail, clock: () => now.value, logger,
+      onAccountDropped: () => {
+        notices.push(calendarCopy.accountDropped);
+        return Promise.resolve();
+      },
+    });
+    await link('refresh-dead');
+    google.deadRefreshTokens.add('refresh-dead');
+    expect(await client.accountFetch('calendar', '/users/me/calendarList')).toEqual({ kind: 'not_connected' });
+    expect(await client.accountFetch('calendar', '/users/me/calendarList')).toEqual({ kind: 'not_connected' });
+    expect(notices).toEqual(['Google Calendar disconnected: Google no longer accepts the Rais sign-in. Send /calendar connect to connect it again.']);
   });
 
   it('calls the Meet API under its own base', async () => {

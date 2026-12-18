@@ -10,6 +10,8 @@ import type { GoogleApi, GoogleClient } from './google';
 
 export const PROBE_TITLE = 'Rais open access probe';
 const MEETING_CODE = /^[a-z]{3}-[a-z]{4}-[a-z]{3}$/;
+/** The Meet access types the probe prints; anything else prints as `unknown`. */
+const ACCESS_TYPES = new Set(['OPEN', 'TRUSTED', 'RESTRICTED']);
 const PENDING_READS = 5;
 const PENDING_WAIT_MS = 1000;
 const START_OFFSET_MS = 2 * 60 * 60 * 1000;
@@ -115,7 +117,7 @@ export async function runProbe(options: ProbeOptions): Promise<ProbeResult> {
     });
     const after = await call('read_space', 'meet', `/${name}`);
     const accessType = record(after.body?.config)?.accessType;
-    out(`step=read_space accessType=${typeof accessType === 'string' ? accessType : 'unknown'}`);
+    out(`step=read_space accessType=${typeof accessType === 'string' && ACCESS_TYPES.has(accessType) ? accessType : 'unknown'}`);
     open = accessType === 'OPEN';
   } catch (error) {
     if (!(error instanceof StepFailed)) {
@@ -128,8 +130,9 @@ export async function runProbe(options: ProbeOptions): Promise<ProbeResult> {
         await call('delete_event', 'calendar', `/calendars/primary/events/${encodeURIComponent(eventId)}`, { method: 'DELETE' });
         cleaned = true;
         out('step=delete_event ok');
-      } catch {
-        // The failure was printed by the step; the probe then exits 1.
+      } catch (error) {
+        // A refused step was printed by the step; anything else is printed by class only. The probe then exits 1.
+        if (!(error instanceof StepFailed)) out(`step=delete_event error=${error instanceof Error ? error.name : typeof error}`);
       }
     }
   }
@@ -141,7 +144,6 @@ function conferenceStatus(event: Record<string, unknown> | null): string | null 
   return typeof status === 'string' ? status : null;
 }
 
-/** Google's error status as ` google_status=X`; empty when the body has none. Never the message: it may carry a meeting code. */
 /** Google's canonical error status names; anything else is not printed. */
 const GOOGLE_STATUSES = new Set([
   'CANCELLED', 'UNKNOWN', 'INVALID_ARGUMENT', 'DEADLINE_EXCEEDED', 'NOT_FOUND', 'ALREADY_EXISTS', 'PERMISSION_DENIED',
@@ -149,8 +151,8 @@ const GOOGLE_STATUSES = new Set([
   'INTERNAL', 'UNAVAILABLE', 'DATA_LOSS',
 ]);
 
+/** Google's error status as ` google_status=X`; empty when the body has none. Never the message: it may carry a meeting code. */
 function errorDetail(body: Record<string, unknown> | null): string {
   const error = record(body?.error);
-  const status = typeof error?.status === 'string' && GOOGLE_STATUSES.has(error.status) ? ` google_status=${error.status}` : '';
-  return status;
+  return typeof error?.status === 'string' && GOOGLE_STATUSES.has(error.status) ? ` google_status=${error.status}` : '';
 }

@@ -607,9 +607,11 @@ model StructureRole {
   @@map("structure_roles")
 }
 
-// The one connected Rais Google account (a single row; telegram_user_id is the admin who connected it); the refresh token is AES-256-GCM encrypted and bound to the user id.
+// The one connected Rais Google account: one row at most (the key is always true, a CHECK in the migration enforces it),
+// with the admin who connected it; the refresh token is AES-256-GCM encrypted and bound to that admin's id.
 model CalendarLink {
-  telegramUserId  BigInt   @id @map("telegram_user_id")
+  id              Boolean  @id @default(true)
+  telegramUserId  BigInt   @map("telegram_user_id")
   googleEmail     String   @map("google_email") @db.VarChar(320)
   refreshTokenEnc String   @map("refresh_token_enc")
   scopes          String

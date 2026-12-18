@@ -61,17 +61,17 @@ describe('calendar link requests', () => {
     expect(await store.findOpenCalendarLinkRequest(hash('o'), at(1))).not.toBeNull();
   });
 
-  it('revokes every open request of every user, opened or not, and leaves consumed ones alone', async () => {
+  it('revokes every request not yet revoked, of every user, consumed ones included', async () => {
     const mine = await store.createCalendarLinkRequest(request('a'));
     await store.createCalendarLinkRequest(request('o', USER + 1));
     const done = await store.createCalendarLinkRequest(request('d', USER + 2));
     await store.openCalendarLinkRequest(mine.id, hash('s'), 'v1:verifier', at(1));
     await store.openCalendarLinkRequest(done.id, hash('t'), 'v1:verifier', at(1));
     await store.consumeCalendarLinkRequest(hash('t'), at(2));
-    expect(await store.revokeOpenCalendarLinkRequests(at(3))).toBe(2);
+    expect(await store.revokeCalendarLinkRequests(at(3))).toBe(3);
     expect(await store.findOpenCalendarLinkRequest(hash('o'), at(4))).toBeNull();
     expect(await store.consumeCalendarLinkRequest(hash('s'), at(4))).toBeNull();
-    expect(await store.revokeOpenCalendarLinkRequests(at(5))).toBe(0);
+    expect(await store.revokeCalendarLinkRequests(at(5))).toBe(0);
   });
 
   it('runs concurrent consumes of one state to exactly one winner', async () => {
@@ -110,6 +110,31 @@ describe('calendar account', () => {
 
   it('leaves exactly one row after concurrent saves', async () => {
     await Promise.all(Array.from({ length: 6 }, (_, i) => store.saveCalendarAccount(account({ telegramUserId: USER + i, refreshTokenEnc: `v1:iv:tag:${i}` }))));
+    expect(await rows()).toBe(1);
+  });
+
+  it('saves from a link only while the link is not revoked', async () => {
+    const live = await store.createCalendarLinkRequest(request('a'));
+    await store.openCalendarLinkRequest(live.id, hash('s'), 'v1:verifier', at(1));
+    await store.consumeCalendarLinkRequest(hash('s'), at(2));
+    expect(await store.saveCalendarAccountFromLink(live.id, account())).toBe(true);
+    expect(await store.getCalendarAccount()).toEqual(account());
+
+    await store.deleteCalendarAccount();
+    await store.revokeCalendarLinkRequests(at(3));
+    expect(await store.saveCalendarAccountFromLink(live.id, account({ refreshTokenEnc: 'v1:iv:tag:late' }))).toBe(false);
+    expect(await store.getCalendarAccount()).toBeNull();
+    expect(await store.saveCalendarAccountFromLink('00000000-0000-4000-8000-000000000000', account())).toBe(false);
+    expect(await rows()).toBe(0);
+  });
+
+  it('rejects a second row in the table itself', async () => {
+    await store.saveCalendarAccount(account());
+    await expect(
+      prisma.$executeRaw`
+        INSERT INTO "calendar_links" ("id", "telegram_user_id", "google_email", "refresh_token_enc", "scopes", "connected_at", "updated_at")
+        VALUES (false, ${BigInt(USER + 1)}, 'second@example.org', 'v1:iv:tag:two', 'x', ${T0}, ${T0})`,
+    ).rejects.toThrow(/calendar_links_single_row/);
     expect(await rows()).toBe(1);
   });
 

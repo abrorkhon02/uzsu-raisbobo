@@ -1,8 +1,10 @@
--- Additive. Google Calendar connections: one row per Telegram user with the refresh token
--- encrypted (AES-256-GCM, bound to the user id), and the one-time links of /calendar connect.
+-- Additive. Google Calendar: the one connected Rais account, at most one row (the boolean key
+-- can only be true), with the admin who connected it and the refresh token encrypted
+-- (AES-256-GCM, bound to that admin's Telegram id); and the one-time links of /calendar connect.
 -- Link secrets and OAuth states are stored only as SHA-256 hashes; requests older than a day
 -- are deleted by the minute sweep.
 CREATE TABLE "calendar_links" (
+    "id" BOOLEAN NOT NULL DEFAULT true,
     "telegram_user_id" BIGINT NOT NULL,
     "google_email" VARCHAR(320) NOT NULL,
     "refresh_token_enc" TEXT NOT NULL,
@@ -10,7 +12,8 @@ CREATE TABLE "calendar_links" (
     "connected_at" TIMESTAMPTZ(3) NOT NULL,
     "updated_at" TIMESTAMPTZ(3) NOT NULL,
 
-    CONSTRAINT "calendar_links_pkey" PRIMARY KEY ("telegram_user_id")
+    CONSTRAINT "calendar_links_pkey" PRIMARY KEY ("id"),
+    CONSTRAINT "calendar_links_single_row" CHECK ("id")
 );
 
 CREATE TABLE "calendar_link_requests" (

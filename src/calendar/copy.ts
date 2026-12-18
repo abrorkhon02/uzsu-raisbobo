@@ -9,6 +9,7 @@ export const disconnectedRevokeFailed =
   'Google Calendar disconnected here, but Google did not confirm the access was removed. Remove Rais at myaccount.google.com/permissions.';
 export const failed = 'Something went wrong. Try again in a minute.';
 export const declined = 'Google Calendar was not connected.';
+export const accountDropped = 'Google Calendar disconnected: Google no longer accepts the Rais sign-in. Send /calendar connect to connect it again.';
 
 export function connectedAs(email: string): string {
   return `Google Calendar connected as ${email}.`;
