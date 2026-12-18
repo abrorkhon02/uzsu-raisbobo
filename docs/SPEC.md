@@ -1260,8 +1260,10 @@ catches email addresses, `scheme://` and `www.` links and dotted hosts on common
 domain passes.
 
 An invitee change is refused when Google reports a shortened attendee list or an attendee without an address,
-because the list is rewritten whole. An insert that lands after the stranded sweep has already closed its row is
-deleted by the press that made it.
+because the list is rewritten whole; renaming, moving and cancelling still work. Cleanup counts a missing event as
+removed only 30 minutes after the reservation, since an insert still on its way could land after the look; until
+then the row stays `discarding` and every sweep tries again. The press whose insert lands after cleanup took its row
+also deletes that event at once.
 
 If Google refuses the account at the press (revoked or expired grant), the card says to ask leadership to
 reconnect it with `/calendar`.

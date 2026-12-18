@@ -764,6 +764,19 @@ describe('invariant 2: a confirmed change acts only on the Google version its ca
     expect(r.google.events.get(row.eventId)!.attendees).toEqual([{ email: 'anna@example.com' }]);
   });
 
+  it('still renames or cancels a meeting whose attendee list Google shortened', async () => {
+    const r = await rig();
+    const row = await schedule(r, TG.member);
+    r.google.breakNextRead = 'omitted';
+    await ask(r.h, TG.member, 'update_meeting', { meeting: 'Planning', title: 'Renamed' });
+    await r.h.press(TG.member, lastCard(r.h, TG.member), DO_IT);
+    expect(r.google.events.get(row.eventId)!.summary).toBe('Renamed');
+    r.google.breakNextRead = 'bad_attendee';
+    await ask(r.h, TG.member, 'cancel_meeting', { meeting: 'Renamed' });
+    await r.h.press(TG.member, lastCard(r.h, TG.member), DO_IT);
+    expect(r.google.events.has(row.eventId)).toBe(false);
+  });
+
   it('refuses a change or cancel card that carries no etag, before any Google call', async () => {
     const r = await rig();
     await schedule(r, TG.member);
@@ -853,7 +866,7 @@ describe('invariant 4: activation and cleanup exclude each other', () => {
     expect(lastText(r.h, TG.member)).toBe('Planning: ⚠️ Google did not confirm. Check the calendar before asking again.');
   });
 
-  it('removes the event of an insert that lands after the sweep already found nothing and closed the row', async () => {
+  it('keeps cleaning up an insert that lands after the sweep found no event, until no insert can land any more', async () => {
     const r = await rig();
     await ask(r.h, TG.member, 'create_meeting', { title: 'Planning', start: START, invitees: ['anna@example.com'] });
     const sweeper = sideMeetings(r);
@@ -862,12 +875,33 @@ describe('invariant 4: activation and cleanup exclude each other', () => {
       r.h.now.value = new Date(r.h.now.value.getTime() + 6 * 60_000);
       await sweeper.sweep();
     };
+    // The press's own delete of the event it made fails, so only a later sweep can remove it.
+    r.google.failDeleteWith = 500;
     await r.h.press(TG.member, lastCard(r.h, TG.member), DO_IT);
-
-    expect(r.google.events.size).toBe(0);
-    expect(await upcoming(r.h)).toEqual([]);
-    expect(await r.h.rawStore.listStrandedCalendarMeetings(FAR_AHEAD)).toEqual([]);
     expect(lastText(r.h, TG.member)).toBe('Planning: ⚠️ Google did not confirm. Check the calendar before asking again.');
+    expect(r.google.events.size).toBe(1);
+    expect(await r.h.rawStore.listStrandedCalendarMeetings(FAR_AHEAD)).toHaveLength(1);
+
+    r.google.failDeleteWith = null;
+    await sweeper.sweep();
+    expect(r.google.events.size).toBe(0);
+    expect(await r.h.rawStore.listStrandedCalendarMeetings(FAR_AHEAD)).toEqual([]);
+    expect(await upcoming(r.h)).toEqual([]);
+  });
+
+  it('closes a row whose event is still missing only after an insert could no longer land', async () => {
+    const r = await rig();
+    await ask(r.h, TG.member, 'create_meeting', { title: 'Planning', start: START, invitees: ['anna@example.com'] });
+    // The insert never reaches Google, so every look finds no event.
+    r.google.beforeInsert = () => Promise.reject(new TypeError('socket hang up'));
+    await r.h.press(TG.member, lastCard(r.h, TG.member), DO_IT);
+    const sweeper = sideMeetings(r);
+    r.h.now.value = new Date(r.h.now.value.getTime() + 10 * 60_000);
+    await sweeper.sweep();
+    expect(await r.h.rawStore.listStrandedCalendarMeetings(FAR_AHEAD)).toHaveLength(1);
+    r.h.now.value = new Date(r.h.now.value.getTime() + 25 * 60_000);
+    await sweeper.sweep();
+    expect(await r.h.rawStore.listStrandedCalendarMeetings(FAR_AHEAD)).toEqual([]);
   });
 
   it('leaves a meeting alone when its activation lands between the sweep listing it and claiming it', async () => {

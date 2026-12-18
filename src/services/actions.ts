@@ -626,6 +626,7 @@ export class ActionService {
           // The attendee list is rewritten whole, so it is built from the version the card showed and no other.
           const current = await meetings.event(meeting.eventId);
           if (current.etag !== etag) throw new MeetingRejection('changed');
+          if (!current.complete) throw new MeetingRejection('unavailable');
           attendees = applyInvitees(current.attendees, payload.addInvitees, payload.removeInvitees);
           if (attendees.length > MAX_MEETING_INVITEES) throw new MeetingRejection('too_many');
           inviteeCount = attendees.length;

@@ -15,7 +15,8 @@ const NEWEST_NOTE_HTML = [
   '<b>Rais 0.12</b> · 19 Dec 2026 · Meetings from chat',
   "<blockquote expandable>• Ask Rais to schedule a meeting and he sets it up in Google Calendar with an open Meet link, after you press Do it.",
   "• He can also list your meetings, move them, add or remove people, and cancel them; invitees get Google's own emails.",
-  '• Only the person who asked for a meeting, or leadership, can change or cancel it.</blockquote>',
+  '• Only the person who asked for a meeting, or leadership, can change or cancel it.',
+  '• Opinions open with TL;DR and Actual opinion, and folded details are titled Details.</blockquote>',
 ].join('\n');
 
 const VERSION_0_1_HTML = [

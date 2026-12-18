@@ -16,6 +16,8 @@ const PENDING_READS = 5;
 const PENDING_WAIT_MS = 1000;
 /** A pending row older than this is an insert whose outcome nobody recorded: the sweep removes its event. */
 const STRANDED_AFTER_MS = 5 * 60 * 1000;
+/** How long after its reservation an insert may still land at Google: until then a missing event is not proof of cleanup. */
+const LATE_INSERT_MS = 30 * 60 * 1000;
 const BASE32HEX = '0123456789abcdefghijklmnopqrstuv';
 
 /**
@@ -62,6 +64,8 @@ export interface CreatedEvent {
 /** An event as read before a change: its attendees without Rais itself, and the etag a change must match. */
 export interface EventSnapshot {
   attendees: Attendee[];
+  /** False when Google shortened the list or holds an entry without an address: the list must not be rewritten whole. */
+  complete: boolean;
   etag: string;
 }
 
@@ -252,11 +256,12 @@ export class Meetings {
   /**
    * Removes a meeting that never became usable. A pending row is first claimed for cleanup (pending to discarding) by a
    * conditional update: when its activation won instead, nothing else happens and Google is not touched. A row already
-   * discarding belongs to cleanup. Then the event is deleted (one already gone counts as deleted) and the row marked
-   * cancelled. When the delete fails, for example without a usable grant, the row stays discarding for the next sweep.
+   * discarding belongs to cleanup. Then the event is deleted and the row marked cancelled. An event already missing
+   * counts as deleted only once LATE_INSERT_MS have passed since the reservation, because an insert still on its way
+   * could land after this look. Until then, and when the delete fails, the row stays discarding for the next sweep.
    * Never throws; true when done.
    */
-  async discard(meeting: Pick<CalendarMeeting, 'id' | 'eventId' | 'state'>): Promise<boolean> {
+  async discard(meeting: Pick<CalendarMeeting, 'id' | 'eventId' | 'state' | 'createdAt'>): Promise<boolean> {
     const { store, logger, clock } = this.options;
     if (meeting.state !== 'discarding') {
       try {
@@ -267,7 +272,8 @@ export class Meetings {
       }
     }
     try {
-      await this.removeUnconfirmedEvent(meeting.eventId);
+      const removed = await this.removeUnconfirmedEvent(meeting.eventId);
+      if (removed === 'missing' && clock().getTime() - meeting.createdAt.getTime() < LATE_INSERT_MS) return false;
     } catch (error) {
       logError(logger, error, 'meeting_cleanup_failed');
       return false;
@@ -322,17 +328,20 @@ export class Meetings {
     if (body === null || typeof body.etag !== 'string' || body.etag === '') throw new MeetingError('unreadable');
     if (body.attendees !== undefined && !Array.isArray(body.attendees)) throw new MeetingError('unreadable');
     // A list Google shortened, or an entry without an address, cannot be rewritten whole without losing someone.
-    if (body.attendeesOmitted === true) throw new MeetingError('unreadable');
+    let complete = body.attendeesOmitted !== true;
     const etag = body.etag;
     const list = (body.attendees as unknown[] | undefined) ?? [];
     const attendees: Attendee[] = [];
     for (const entry of list) {
       const item = record(entry);
-      if (item === null || typeof item.email !== 'string' || item.email === '') throw new MeetingError('unreadable');
+      if (item === null || typeof item.email !== 'string' || item.email === '') {
+        complete = false;
+        continue;
+      }
       if (item.organizer === true || item.self === true) continue;
       attendees.push({ ...item, email: item.email });
     }
-    return { attendees, etag };
+    return { attendees, complete, etag };
   }
 
   /** Applies a change to the event version `etag` names and tells the attendees; Google refuses (`changed`) any other version. */
@@ -359,11 +368,12 @@ export class Meetings {
    * Deletes an event whose insert was never confirmed, so no version of it was ever shown to anyone and there is no
    * etag to match. An event that is already gone counts as deleted.
    */
-  async removeUnconfirmedEvent(eventId: string): Promise<void> {
+  async removeUnconfirmedEvent(eventId: string): Promise<'deleted' | 'missing'> {
     try {
       await this.call('delete_event', 'calendar', `/calendars/primary/events/${encodeURIComponent(eventId)}?sendUpdates=all`, { method: 'DELETE' });
+      return 'deleted';
     } catch (error) {
-      if (error instanceof MeetingError && error.code === 'gone') return;
+      if (error instanceof MeetingError && error.code === 'gone') return 'missing';
       throw error;
     }
   }
