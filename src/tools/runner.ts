@@ -92,6 +92,8 @@ export interface TurnFacts {
   chatTitle: string | null;
   /** The message it replies to in the same chat, if any. */
   replyTo?: { messageId: number; date: Date };
+  /** The other messages of the album this turn answers: part of the question, so left out of its context. */
+  siblingIds?: readonly number[];
   /** The turn's pending stores; a card posted in the turn adds its own, so the turn ends only once the card is stored. */
   stored?: Promise<void>[];
   /** Cards this turn posted; a turn with a posted card and an empty final model text sends nothing, not even the fixed no-answer line. */

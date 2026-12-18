@@ -96,6 +96,8 @@ export interface WindowKey {
   tier: 'exec' | 'member';
   /** The message being answered right now; it is left out. */
   messageId: number;
+  /** The other messages of the same turn, as for an album; they are left out too. */
+  siblingIds?: readonly number[];
   /** The turn is a message sent in this group: its sender is in that configured group. */
   inChat?: boolean;
 }
@@ -388,14 +390,16 @@ export class ChatMemory {
         ...(key.inChat === true ? { inChat: true } : {}),
       });
       if (!chats.includes(key.chatId)) return null;
-      return await store.chatContext({
+      const siblings = new Set(key.siblingIds ?? []);
+      const found = await store.chatContext({
         chatId: key.chatId,
         threadId: key.threadId,
         since: new Date(clock().getTime() - spanMs),
         excludeMessageId: key.messageId,
-        limit,
+        limit: limit + siblings.size,
         includeExecRows: execRows,
       });
+      return siblings.size === 0 ? found : found.filter((row) => !siblings.has(row.messageId)).slice(0, limit);
     } catch (error) {
       logError(logger, error, 'memory_window_failed');
       return null;

@@ -23,7 +23,7 @@ import { closePings, newTurnPings, type TurnFacts } from '../tools/runner';
 import type { KeyedLock } from '../keyedLock';
 import { createLiveStatus, type LiveStatusHandle } from './liveStatus';
 import type { GroupAnswers } from './answers';
-import { candidateOf, carriesFile, precheck, prepareFile, requestCandidate, turnBytesRefusal, VOICE_MARKER, type Candidate, type FileFetcher } from './attachments';
+import { candidateOf, carriesFile, precheck, prepareFile, requestCandidate, totalBytesRefusal, turnBytesRefusal, VOICE_MARKER, type Candidate, type FileFetcher } from './attachments';
 import { carriesVoice, hearVoice, requestVoice, type VoiceCandidate, type VoiceGate } from './voice';
 import { ALBUM_MAX_FILES, AlbumCollector, type Album } from './albums';
 import type { BotContext } from './context';
@@ -202,7 +202,7 @@ function splitCommand(text: string): { command: string | null; rest: string } {
  */
 export function messageComposer(options: MessageHandlerOptions): { composer: Composer<BotContext>; flushAlbums: () => void } {
   const composer = new Composer<BotContext>();
-  const albums = new AlbumCollector({ background: options.background, flush: (album) => answerAlbum(album) });
+  const albums = new AlbumCollector({ background: options.background, flush: (album) => answerAlbum(album), now: () => options.clock().getTime() });
   composer.on('message', async (ctx) => {
     const message = ctx.message;
     if (isIgnoredMessage(message)) return;
@@ -256,14 +256,14 @@ export function messageComposer(options: MessageHandlerOptions): { composer: Com
   });
 
   /** Checks access for the sender of a request and starts its turn in the background. */
-  async function startTurn(ctx: BotContext, message: Message, text: string, candidates: Candidate[], voice: VoiceCandidate | null, alsoStored: Promise<void>[]): Promise<void> {
+  async function startTurn(ctx: BotContext, message: Message, text: string, candidates: Candidate[], voice: VoiceCandidate | null, alsoStored: Promise<void>[], siblingIds: number[] = []): Promise<boolean> {
     const from = message.from;
-    if (from === undefined) return;
+    if (from === undefined) return false;
     const isPrivate = message.chat.type === 'private';
     const group = isPrivate ? undefined : options.access.group(message.chat.id);
-    if (!isPrivate && group === undefined) return;
+    if (!isPrivate && group === undefined) return false;
     const tier = await options.access.tier(from.id, isPrivate ? {} : { chatId: message.chat.id });
-    if (tier.kind === 'none') return;
+    if (tier.kind === 'none') return false;
 
     const placement: Placement = {
       chatId: message.chat.id,
@@ -276,7 +276,7 @@ export function messageComposer(options: MessageHandlerOptions): { composer: Com
     const asker = { id: from.id, tier: tier.kind === 'exec' && execChat ? ('exec' as const) : ('member' as const) };
     // The turn ends only once its own question, every answer and every card it posted are stored.
     const stored = [messageRecorded(ctx), ...alsoStored];
-    const facts = { ...turnFacts(message), stored, cards: { posted: 0 }, pings: newTurnPings() };
+    const facts = { ...turnFacts(message), ...(siblingIds.length > 0 ? { siblingIds } : {}), stored, cards: { posted: 0 }, pings: newTurnPings() };
     // Another person's recording, or an uploaded audio file, is untrusted input like a file: no pinging in that turn.
     if (voice !== null && (voice.replied === true ? voice.forwarded === true || voice.sender?.id !== from.id || message.reply_to_message?.audio !== undefined : message.audio !== undefined)) closePings(facts.pings);
     const turn: Turn = { ctx, options, placement, key, text, isPrivate, chat, asker, replyContext: replyContext(message, ctx.me), facts, stored, candidates, voice };
@@ -288,6 +288,7 @@ export function messageComposer(options: MessageHandlerOptions): { composer: Com
       const officer = tier.kind === 'officer';
       options.background(() => options.lock.run(key, () => withStoredAnswers(turn, () => handleMember(turn, askerId, officer))));
     }
+    return true;
   }
 
   /**
@@ -297,15 +298,22 @@ export function messageComposer(options: MessageHandlerOptions): { composer: Com
    * and replies to; every part and text must be stored before the turn ends.
    * In a group it is answered only when some part or text is addressed to the bot.
    */
-  async function answerAlbum(album: Album): Promise<void> {
+  async function answerAlbum(album: Album): Promise<boolean> {
     const all = [...album.parts, ...album.texts];
     const anchor = all.find((part) => part.addressed !== null);
-    if (anchor === undefined) return;
-    // A /deep text leads, as the command must open the question.
-    const texts = [...album.texts.filter((part) => /^\/deep\b/i.test(part.words)), ...album.texts.filter((part) => !/^\/deep\b/i.test(part.words))];
-    const words = [...texts, ...album.parts].flatMap((part) => (part.words === '' ? [] : [part.words]));
+    if (anchor === undefined) return false;
+    // Words keep their arrival order; a /deep command anywhere opens the question once and leaves the place it was typed in.
+    let deep = false;
+    const words = all.flatMap((part) => {
+      const { command, rest } = splitCommand(part.words);
+      if (command !== 'deep') return part.words === '' ? [] : [part.words];
+      deep = true;
+      return rest === '' ? [] : [rest];
+    });
+    const question = words.join('\n');
     const candidates = album.parts.flatMap((part) => candidateOf(part.message) ?? []).slice(0, ALBUM_MAX_FILES);
-    await startTurn(anchor.ctx, anchor.message, words.join('\n'), candidates, null, all.map((part) => messageRecorded(part.ctx)));
+    const ids = [...new Set(all.map((part) => part.message.message_id))].filter((id) => id !== anchor.message.message_id);
+    return startTurn(anchor.ctx, anchor.message, deep ? (question === '' ? '/deep' : `/deep ${question}`) : question, candidates, null, all.map((part) => messageRecorded(part.ctx)), ids);
   }
 
   /** Whether a text typed beside a pending album belongs to it: not a command other than /deep, not a reply to another message. */
@@ -585,24 +593,32 @@ async function readFiles(turn: Turn, tier: 'exec' | 'member', allowed: () => Pro
     const refused = precheck(candidate, deps);
     if (refused === null) usable.push(candidate);
     else if (candidate.replied !== true) {
-      if ('line' in refused) await sender(turn, allowed, false)(refused.line);
+      await sender(turn, allowed, false)(refused.line);
       return null;
     }
   }
   const tooMany = turnBytesRefusal(usable, deps);
-  if (tooMany !== null && 'line' in tooMany) {
+  if (tooMany !== null) {
     await sender(turn, allowed, false)(tooMany.line);
     return null;
   }
   const prepared = await Promise.all(usable.map((candidate) => prepareFile(candidate, tier, deps)));
   const files: AttachedFile[] = [];
+  let bytes = 0;
   for (const [index, result] of prepared.entries()) {
     if ('file' in result) {
       files.push(result.file);
+      bytes += result.bytes;
     } else if (usable[index]!.replied !== true) {
       await sender(turn, allowed, false)(result.line);
       return null;
     }
+  }
+  // The declared sizes can be missing or wrong: the files that came in must fit one turn too.
+  const heavy = totalBytesRefusal(bytes, deps);
+  if (heavy !== null) {
+    await sender(turn, allowed, false)(heavy.line);
+    return null;
   }
   const pages = files.reduce((sum, file) => sum + (file.kind === 'pdf' ? file.pages : 0), 0);
   if (pages > MAX_PDF_PAGES[tier]) {

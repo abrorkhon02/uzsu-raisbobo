@@ -312,11 +312,120 @@ describe('albums', () => {
   });
 });
 
+describe('album details', () => {
+  const pdf = (bytes: number): Buffer => Buffer.concat([Buffer.from('%PDF-1.4\n/Type /Pages\n/Type /Page\n%%EOF', 'latin1'), Buffer.alloc(bytes)]);
+
+  it('refuses an album of files with no declared size whose downloads together pass one turn, with its own line and no model call', async () => {
+    const h = await withFiles(0);
+    const chat = privateChat(TG.amina);
+    for (const id of ['d1', 'd2', 'd3']) {
+      h.tg.addFile(id, pdf(7.5 * 1024 * 1024));
+      const update = documentMessage(TG.amina, chat, { id, name: `${id}.pdf`, mime: 'application/pdf', size: 0 }, 'read', { media_group_id: 'album-1' });
+      delete (update.message!.document as { file_size?: number }).file_size;
+      await h.deliver(dated(h, update));
+    }
+    await vi.advanceTimersByTimeAsync(1500);
+    await h.app.idle();
+    expect(h.model.requests).toHaveLength(0);
+    expect(h.tg.textsTo(TG.amina.id)).toEqual(['📎 Those files are too big together. Send fewer or smaller ones.']);
+  });
+
+  it('refuses an album whose declared sizes add up past one turn with the same line', async () => {
+    const h = await withFiles(0);
+    const chat = privateChat(TG.amina);
+    for (const id of ['d1', 'd2', 'd3']) {
+      await h.deliver(dated(h, documentMessage(TG.amina, chat, { id, name: `${id}.pdf`, mime: 'application/pdf', size: 9 * 1024 * 1024 }, 'read', { media_group_id: 'album-1' })));
+    }
+    await vi.advanceTimersByTimeAsync(1500);
+    await h.app.idle();
+    expect(h.tg.textsTo(TG.amina.id)).toEqual(['📎 Those files are too big together. Send fewer or smaller ones.']);
+  });
+
+  it('runs the deep model for a /deep caption and a joined text, with the command first and once', async () => {
+    const h = await withFiles(2);
+    h.model.script(text('Deep.'), text('Plain.'));
+    const chat = privateChat(TG.amina);
+    await h.deliver(dated(h, part(TG.amina, chat, 'p1', '/deep analyze')));
+    await h.deliver(dated(h, part(TG.amina, chat, 'p2')));
+    await h.deliver(dated(h, privateText(TG.amina, 'and compare')));
+    await vi.advanceTimersByTimeAsync(1500);
+    await h.app.idle();
+    const deepModel = h.model.requests[0]!.model;
+    expect(question(h)).toBe('analyze\nand compare');
+    await h.deliver(dated(h, part(TG.amina, chat, 'p1', 'plain', 'album-2')));
+    await vi.advanceTimersByTimeAsync(1500);
+    await h.app.idle();
+    expect(h.model.requests[1]!.model).not.toBe(deepModel);
+  });
+
+  it('keeps arrival order: captions first, then the joined text', async () => {
+    const h = await withFiles(2);
+    h.model.script(text('Compared.'));
+    const chat = privateChat(TG.amina);
+    await h.deliver(dated(h, part(TG.amina, chat, 'p1', 'first')));
+    await h.deliver(dated(h, part(TG.amina, chat, 'p2', 'second')));
+    await h.deliver(dated(h, privateText(TG.amina, 'compare them')));
+    await vi.advanceTimersByTimeAsync(1500);
+    await h.app.idle();
+    expect(question(h)).toBe('first\nsecond\ncompare them');
+  });
+
+  it('answers a group album once when its first part is not addressed and the mention comes two seconds later', async () => {
+    const h = await withFiles(2);
+    h.model.script(text('Seen.'), text('Never.'));
+    const chat = groupChat(GROUP_ID);
+    await h.deliver(dated(h, part(TG.amina, chat, 'p1', 'the poster')));
+    await vi.advanceTimersByTimeAsync(1500);
+    await h.app.idle();
+    expect(h.model.requests).toHaveLength(0);
+    h.now.value = new Date(h.now.value.getTime() + 2000);
+    await h.deliver(dated(h, part(TG.amina, chat, 'p2', `${BOT_MENTION} is it fine?`)));
+    await vi.advanceTimersByTimeAsync(1500);
+    await h.app.idle();
+    expect(h.model.requests).toHaveLength(1);
+    expect(h.tg.textsTo(GROUP_ID)).toEqual(['Seen.']);
+  });
+
+  it('drops a late part within ten seconds of the answer and starts a new turn for one after that', async () => {
+    const h = await withFiles(3);
+    h.model.script(text('Once.'), text('Again.'));
+    const chat = privateChat(TG.amina);
+    await h.deliver(dated(h, part(TG.amina, chat, 'p1', 'look')));
+    await vi.advanceTimersByTimeAsync(1500);
+    await h.app.idle();
+    h.now.value = new Date(h.now.value.getTime() + 9000);
+    await h.deliver(dated(h, part(TG.amina, chat, 'p2')));
+    await vi.advanceTimersByTimeAsync(1500);
+    await h.app.idle();
+    expect(h.model.requests).toHaveLength(1);
+    h.now.value = new Date(h.now.value.getTime() + 2000);
+    await h.deliver(dated(h, part(TG.amina, chat, 'p3', 'again')));
+    await vi.advanceTimersByTimeAsync(1500);
+    await h.app.idle();
+    expect(h.model.requests).toHaveLength(2);
+  });
+
+  it('leaves every message of the album out of the turn context', async () => {
+    const h = await withFiles(2);
+    h.model.script(text('Two photos.'));
+    const chat = privateChat(TG.amina);
+    await h.deliver(dated(h, part(TG.amina, chat, 'p1', 'first one')));
+    await h.deliver(dated(h, part(TG.amina, chat, 'p2', 'second one')));
+    await h.deliver(dated(h, privateText(TG.amina, 'compare them')));
+    await vi.advanceTimersByTimeAsync(1500);
+    await h.app.idle();
+    const recent = recentOf(h);
+    expect(recent).not.toContain('first one');
+    expect(recent).not.toContain('second one');
+    expect(recent).not.toContain('compare them');
+  });
+});
+
 describe('AlbumCollector', () => {
   const fakePart = {} as AlbumPart;
 
   /** A collector whose background records how each task ends, as the app's logs a rejection. */
-  function collect(flush: () => Promise<void>) {
+  function collect(flush: () => Promise<boolean>) {
     const failures: unknown[] = [];
     let settled = 0;
     const collector = new AlbumCollector({
@@ -325,6 +434,7 @@ describe('AlbumCollector', () => {
         (error: unknown) => void (failures.push(error), (settled += 1)),
       ),
       flush,
+      now: () => Date.now(),
     });
     return { collector, failures, settled: () => settled };
   }
@@ -342,7 +452,7 @@ describe('AlbumCollector', () => {
 
   it('hands a rejected flush to the background as a rejection and settles', async () => {
     vi.useFakeTimers();
-    const { collector, failures, settled } = collect(() => Promise.reject(new Error('nope')));
+    const { collector, failures, settled } = collect(() => Promise.reject<boolean>(new Error('nope')));
     collector.addPart('k', 'g', fakePart);
     await vi.advanceTimersByTimeAsync(1500);
     expect(failures).toEqual([new Error('nope')]);

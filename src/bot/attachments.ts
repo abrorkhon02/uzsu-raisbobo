@@ -148,16 +148,21 @@ export interface PrepareDeps {
 }
 
 /** The file ready for the model, or the fixed line to send instead; no model call follows a line. */
-export type Prepared = { file: AttachedFile } | { line: string };
+export type Prepared = { file: AttachedFile; bytes: number } | { line: string };
+
+/** A fixed line to send instead of going on. */
+export interface Refusal {
+  line: string;
+}
 
 /** The fixed line for a file over its size limit, logged with the kind and size only. */
-function tooBigLine(kind: 'image' | 'pdf', bytes: number, deps: Pick<PrepareDeps, 'logger' | 'pick'>): Prepared {
+function tooBigLine(kind: 'image' | 'pdf', bytes: number, deps: Pick<PrepareDeps, 'logger' | 'pick'>): Refusal {
   deps.logger.info({ event: 'file_refused', kind, reason: 'size', bytes }, 'file refused');
   return { line: line(kind === 'image' ? 'imageTooBig' : 'pdfTooBig', deps.pick) };
 }
 
 /** The refusal a file earns before any download: an unsupported kind, or a declared size over its limit; null when it may be downloaded. */
-export function precheck(candidate: Candidate, deps: Pick<PrepareDeps, 'logger' | 'pick'>): Prepared | null {
+export function precheck(candidate: Candidate, deps: Pick<PrepareDeps, 'logger' | 'pick'>): Refusal | null {
   if (candidate.kind === 'unsupported') return { line: line('fileUnsupported', deps.pick) };
   const limit = candidate.kind === 'image' ? MAX_IMAGE_BYTES : MAX_PDF_BYTES;
   return candidate.size !== undefined && candidate.size > limit ? tooBigLine(candidate.kind, candidate.size, deps) : null;
@@ -167,10 +172,16 @@ export function precheck(candidate: Candidate, deps: Pick<PrepareDeps, 'logger' 
 export const MAX_TURN_BYTES = 2 * MAX_PDF_BYTES;
 
 /** The refusal line when the declared sizes of one turn's files add up past the turn's limit; null otherwise. */
-export function turnBytesRefusal(candidates: readonly Candidate[], deps: Pick<PrepareDeps, 'logger' | 'pick'>): Prepared | null {
+export function turnBytesRefusal(candidates: readonly Candidate[], deps: Pick<PrepareDeps, 'logger' | 'pick'>): Refusal | null {
   const total = candidates.reduce((sum, candidate) => sum + ('size' in candidate ? (candidate.size ?? 0) : 0), 0);
+  return totalBytesRefusal(total, deps);
+}
+
+/** The refusal line when the bytes of one turn's files, declared or real, add up past the turn's limit; null otherwise. */
+export function totalBytesRefusal(total: number, deps: Pick<PrepareDeps, 'logger' | 'pick'>): Refusal | null {
   if (total <= MAX_TURN_BYTES) return null;
-  return tooBigLine(candidates.some((candidate) => candidate.kind === 'pdf') ? 'pdf' : 'image', total, deps);
+  deps.logger.info({ event: 'file_refused', reason: 'turn_size', bytes: total }, 'file refused');
+  return { line: line('filesTooBig', deps.pick) };
 }
 
 /**
@@ -181,7 +192,8 @@ export async function prepareFile(candidate: Candidate, tier: 'exec' | 'member',
   const { logger, pick } = deps;
   const refused = precheck(candidate, deps);
   if (refused !== null) return refused;
-  if (candidate.kind === 'unsupported') return { line: line('fileUnsupported', pick) };
+  // The precheck refuses an unsupported file; this narrows the type for the rest.
+  if (candidate.kind === 'unsupported') throw new Error('unsupported file reached download');
   const limit = candidate.kind === 'image' ? MAX_IMAGE_BYTES : MAX_PDF_BYTES;
   const tooBig = (bytes: number): Prepared => tooBigLine(candidate.kind, bytes, deps);
 
@@ -201,7 +213,7 @@ export async function prepareFile(candidate: Candidate, tier: 'exec' | 'member',
 
   if (candidate.kind === 'image') {
     logger.info({ event: 'file_read', kind: 'image', bytes: bytes.byteLength }, 'file read');
-    return { file: { kind: 'image', mediaType: candidate.mediaType, data: Buffer.from(bytes).toString('base64') } };
+    return { file: { kind: 'image', mediaType: candidate.mediaType, data: Buffer.from(bytes).toString('base64') }, bytes: bytes.byteLength };
   }
   if (!looksLikePdf(bytes)) return { line: line('fileUnsupported', pick) };
   const pages = countPdfPages(bytes);
@@ -215,5 +227,5 @@ export async function prepareFile(candidate: Candidate, tier: 'exec' | 'member',
     return { line: pdfTooLongLine(maxPages) };
   }
   logger.info({ event: 'file_read', kind: 'pdf', bytes: bytes.byteLength, pages }, 'file read');
-  return { file: { kind: 'pdf', data: Buffer.from(bytes).toString('base64'), pages } };
+  return { file: { kind: 'pdf', data: Buffer.from(bytes).toString('base64'), pages }, bytes: bytes.byteLength };
 }

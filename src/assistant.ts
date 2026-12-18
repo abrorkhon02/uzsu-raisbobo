@@ -697,7 +697,7 @@ export class Assistant {
   private async autoRecall(key: WindowKey, text: string, given: readonly ContextLine[]): Promise<string[]> {
     if (text.trim().split(/\s+/).filter((word) => word.length > 0).length < AUTO_RECALL_MIN_WORDS) return [];
     try {
-      const exclude = new Set([key.messageId, ...given.map((line) => line.messageId)].map((id) => `${key.chatId}:${id}`));
+      const exclude = new Set([key.messageId, ...(key.siblingIds ?? []), ...given.map((line) => line.messageId)].map((id) => `${key.chatId}:${id}`));
       const found = await this.options.memory.recall({ id: key.askerId, tier: key.tier }, key.chatId, {
         query: text,
         exclude,
@@ -942,6 +942,7 @@ function windowKey(context: ToolContext): WindowKey {
     askerId: context.tier === 'exec' ? context.asker.telegramId : context.askerId,
     tier: context.tier,
     messageId: context.turn?.messageId ?? 0,
+    ...(context.turn?.siblingIds !== undefined ? { siblingIds: context.turn.siblingIds } : {}),
     inChat: context.placement.chatId < 0,
   };
 }
