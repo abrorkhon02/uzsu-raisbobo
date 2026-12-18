@@ -4,7 +4,7 @@ import { notionPageIdFromLink } from '../notion/link';
 import { containsEmail, displayValue } from '../notion/write';
 import { NotionError, WRITABLE_PROPERTY_TYPES, type WritablePropertyType } from '../notion/types';
 import type { KnowledgeSource } from '../notion/sync';
-import { LinearError, PRIORITY_VALUES, priorityLabel, type LinearClient, type LinearIssue, type LinearState, type LinearTeam, type LinearUser } from '../linear/types';
+import { LinearError, PRIORITY_VALUES, priorityLabel, type LinearClient, type LinearIssue, type LinearLabel, type LinearState, type LinearTeam, type LinearUser } from '../linear/types';
 import { OFFICER_DAILY_CHANGES, officerChangesToday, type OfficerScope, type OfficerScopes } from '../linear/officerScope';
 import { logError, type Logger } from '../logger';
 import type { AccessStatus } from '../access';
@@ -233,6 +233,22 @@ function pollHints(polls: readonly Poll[]): string {
 /** Newest first, the id breaking a tie, as the store lists them. */
 function newestFirst(a: Poll, b: Poll): number {
   return b.createdAt.getTime() - a.createdAt.getTime() || a.id.localeCompare(b.id);
+}
+
+const MAX_LABEL_NAMES_SHOWN = 20;
+
+/** The labels these names stand for, ignoring case; an unknown name lists what the team can use. */
+function resolveLabels(available: readonly LinearLabel[], names: readonly string[]): LinearLabel[] {
+  const found: LinearLabel[] = [];
+  for (const name of names) {
+    const label = available.find((candidate) => candidate.name.trim().toLowerCase() === name.trim().toLowerCase());
+    if (!label) {
+      const list = available.slice(0, MAX_LABEL_NAMES_SHOWN).map((candidate) => candidate.name).join(', ');
+      throw new ToolInputError(`no label "${truncate(name, 64)}" exists for this team; ${list === '' ? 'it has no labels' : `use one of: ${list}`}`);
+    }
+    if (!found.some((known) => known.id === label.id)) found.push(label);
+  }
+  return found;
 }
 
 class ToolInputError extends Error {
@@ -559,6 +575,7 @@ export class ToolRunner {
       state: issue.state.name,
       assignee: known?.name ?? issue.assigneeName,
       due_date: issue.dueDate,
+      labels: issue.labels ?? [],
       priority: issue.priority === undefined ? null : (priorityLabel(issue.priority)?.toLowerCase() ?? null),
       url: issue.url,
     };
@@ -1220,9 +1237,28 @@ export class ToolRunner {
     input: ToolInput<'update_issue'> | ToolInput<'update_issues'>['items'][number],
     scope: OfficerScope | null,
   ): Promise<Extract<ActionPayload, { kind: 'update_issue' }>> {
-    const { identifier, state, due_date, person, priority } = input;
+    const { identifier, state, due_date, person, priority, title, add_labels, remove_labels } = input;
     const issue = await this.findIssue(identifier, scope);
     const change: Partial<Extract<ActionPayload, { kind: 'update_issue' }>> = {};
+    if (title !== undefined) change.newTitle = title;
+    if (add_labels !== undefined || remove_labels !== undefined) {
+      const available = await this.options.linear.listTeamLabels(issue.team.id);
+      const added = add_labels === undefined ? [] : resolveLabels(available, add_labels);
+      const carried = new Set(issue.labelIds ?? []);
+      const removedAll = remove_labels === undefined ? [] : resolveLabels(available, remove_labels);
+      const removedIds = new Set(removedAll.map((label) => label.id));
+      const adding = added.filter((label) => !removedIds.has(label.id));
+      const removing = removedAll.filter((label) => carried.has(label.id));
+      // Only the delta travels, so a label changed in Linear before the press survives it.
+      if (adding.length > 0) {
+        change.addedLabelIds = adding.map((label) => label.id);
+        change.labelsAdded = adding.map((label) => label.name);
+      }
+      if (removing.length > 0) {
+        change.removedLabelIds = removing.map((label) => label.id);
+        change.labelsRemoved = removing.map((label) => label.name);
+      }
+    }
     if (state !== undefined) {
       const target = resolveState(await this.options.linear.listTeamStates(issue.team.id), state);
       if (!target) throw new ToolInputError(`team ${issue.team.name} has no workflow state for "${state}"`);
@@ -1244,6 +1280,7 @@ export class ToolRunner {
         change.assigneeName = user.name;
       }
     }
+    if (Object.keys(change).length === 0) throw new ToolInputError(`${issue.identifier} already matches: none of the asked labels are on it, so nothing would change`);
     return { kind: 'update_issue', askerName, ...this.ref(issue), ...change };
   }
 
@@ -1309,6 +1346,7 @@ export class ToolRunner {
           assigneeId = user.id;
           assigneeName = user.name;
         }
+        const labels = value.labels === undefined ? [] : resolveLabels(await this.options.linear.listTeamLabels(choice.team.id), value.labels);
         return {
           kind: 'create_issue',
           askerName,
@@ -1321,6 +1359,7 @@ export class ToolRunner {
           assigneeName,
           dueDate: value.due_date ?? null,
           ...(value.priority === undefined || value.priority === 'none' ? {} : { priority: PRIORITY_VALUES[value.priority] }),
+          ...(labels.length === 0 ? {} : { labelIds: labels.map((label) => label.id), labelNames: labels.map((label) => label.name) }),
         };
       }
       default:

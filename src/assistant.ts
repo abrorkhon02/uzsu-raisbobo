@@ -14,7 +14,7 @@ import { usageCost, webSearchRequests } from './model/cost';
 import { fileBlock, type AttachedFile } from './model/files';
 import { SourceCollector, type AnswerSource } from './format/answer';
 import { normalizeSearchUrl } from './format/links';
-import { BRIEF_BLOCK, currentMessageLabel, HISTORY_NOTICE, memberMessageLabel, memberPreamble, preamble, RECALL_BLOCK, RECENT_BLOCK } from './model/prompt';
+import { BRIEF_BLOCK, currentMessageLabel, HISTORY_NOTICE, memberMessageLabel, memberPreamble, preamble, NOT_DONE_PREFIX, RECALL_BLOCK, RECENT_BLOCK } from './model/prompt';
 import { maxRequestCostMicroUsd, type SpendLedger } from './model/spend';
 import { containsEmail } from './notion/write';
 import type { MemberRequestOutcome, SpendPool, Store } from './store/types';
@@ -506,6 +506,13 @@ export class Assistant {
       // the model asks the person something, or the answer carries more than the card (several paragraphs or a long text).
       const cardsPosted = turn.context.turn?.cards?.posted ?? 0;
       const onlyRestatesCard = failedTools === 0 && !text.includes('?') && !text.includes('\n') && text.length <= CARD_NOTE_MAX_CHARS;
+      if (cardsPosted > 0) {
+        const notDone = notDoneLines(text);
+        if (notDone.length > 0) {
+          logger.info({ event: 'answer_not_done', cards: cardsPosted }, 'not-done lines after a posted card');
+          return finish(notDone, true);
+        }
+      }
       if (cardsPosted > 0 && (text.length === 0 || onlyRestatesCard)) {
         logger.info({ event: 'answer_withheld', cards: cardsPosted }, 'no text after a posted card');
         return null;
@@ -883,6 +890,15 @@ export class Assistant {
 /** A block of the model's own web search: the search call or its results. */
 function isSearchBlock(block: Anthropic.ContentBlock): boolean {
   return block.type === 'server_tool_use' || block.type === 'web_search_tool_result';
+}
+
+/** The lines of a model answer that start with "Not done:", the only text sent beside a posted card. */
+function notDoneLines(text: string): string {
+  return text
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => line.startsWith(NOT_DONE_PREFIX))
+    .join('\n');
 }
 
 /**

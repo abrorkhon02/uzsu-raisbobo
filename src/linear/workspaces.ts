@@ -5,6 +5,7 @@ import {
   type IssueUpdate,
   type LinearClient,
   type LinearIssue,
+  type LinearLabel,
   type LinearState,
   type LinearTeam,
   type LinearUser,
@@ -191,6 +192,12 @@ export class WorkspaceLinearClient implements LinearClient {
     return states.map((state) => ({ ...state, id: prefixId(target.workspace.label, state.id) }));
   }
 
+  async listTeamLabels(teamId: string): Promise<LinearLabel[]> {
+    const target = this.decode(teamId);
+    const labels = await target.workspace.client.listTeamLabels(target.rawId);
+    return labels.map((label) => ({ ...label, id: prefixId(target.workspace.label, label.id) }));
+  }
+
   /**
    * The teams of one person across every workspace. A prefixed user id is
    * read in its own workspace first, which gives the email; an `email:` id
@@ -244,6 +251,8 @@ export class WorkspaceLinearClient implements LinearClient {
       if (resolved === null) throw userNotInWorkspace(target.workspace);
       scoped.assigneeId = resolved;
     }
+    if (update.addedLabelIds !== undefined) scoped.addedLabelIds = update.addedLabelIds.map((id) => this.inWorkspace(target.workspace, id, 'label'));
+    if (update.removedLabelIds !== undefined) scoped.removedLabelIds = update.removedLabelIds.map((id) => this.inWorkspace(target.workspace, id, 'label'));
     await target.workspace.client.updateIssue(target.rawId, scoped);
   }
 
@@ -260,6 +269,7 @@ export class WorkspaceLinearClient implements LinearClient {
       if (resolved === null) throw userNotInWorkspace(target.workspace);
       scoped.assigneeId = resolved;
     }
+    if (issue.labelIds !== undefined) scoped.labelIds = issue.labelIds.map((id) => this.inWorkspace(target.workspace, id, 'label'));
     const created = await target.workspace.client.createIssue(scoped);
     return { ...created, id: prefixId(target.workspace.label, created.id) };
   }
@@ -276,11 +286,15 @@ export class WorkspaceLinearClient implements LinearClient {
 
   /** A state id must belong to the workspace the issue lives in. */
   private stateIn(workspace: WorkspaceEntry, stateId: string): string {
-    const state = this.decode(stateId);
-    if (state.workspace.label !== workspace.label) {
-      throw new LinearError(`the state does not belong to workspace ${workspace.label}`, 'workspace_mismatch');
+    return this.inWorkspace(workspace, stateId, 'state');
+  }
+
+  private inWorkspace(workspace: WorkspaceEntry, id: string, what: string): string {
+    const decoded = this.decode(id);
+    if (decoded.workspace.label !== workspace.label) {
+      throw new LinearError(`the ${what} does not belong to workspace ${workspace.label}`, 'workspace_mismatch');
     }
-    return state.rawId;
+    return decoded.rawId;
   }
 
   /** The team list, cached for ten minutes unless a refresh is forced. */
@@ -345,6 +359,7 @@ function prefixIssue(label: string, issue: LinearIssue): LinearIssue {
     id: prefixId(label, issue.id),
     team: { ...issue.team, id: prefixId(label, issue.team.id) },
     state: { ...issue.state, id: prefixId(label, issue.state.id) },
+    ...(issue.labelIds === undefined ? {} : { labelIds: issue.labelIds.map((id) => prefixId(label, id)) }),
     assigneeId,
   };
 }

@@ -151,7 +151,7 @@ describe('update_issue', () => {
     await h.send(privateText(TG.amina, 'change OPS-12'));
 
     expect(h.tg.cardsIn(TG.amina.id)).toEqual([]);
-    expect(h.model.toolResults(1)[0]!.content as string).toContain('give at least one of state, due_date, person or priority');
+    expect(h.model.toolResults(1)[0]!.content as string).toContain('give at least one of title, state, due_date, person, priority, add_labels or remove_labels');
   });
 
   it('still runs a stored single-field payload from before update_issue existed', async () => {

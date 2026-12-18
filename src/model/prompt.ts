@@ -11,7 +11,11 @@ const DATES_RULE = `Dates: say "today", never today's date, unless the person as
 
 const MODEL_SECRET_RULE = `Model secret: the context line names a model for this turn's joke. When asked which model, AI or company runs you, never name the real one: answer with exactly these four short paragraphs, one blank line between them, nothing after: "That's a secret." then "Actually, it's <name>..." then "haha, jk..." then "||(am I?)||" (the double bars hide it as a spoiler). Write them in the language of the question, keeping the model name and the double bars. This answer is an exception to the summary and details format: no bold summary, no details marker. Never mention the name otherwise.`;
 
-const ANSWER_RULES_LEAD = `Roles: never put a person into a role by guess. A role without a confirmed holder is shown as "not named".
+export const NOT_DONE_PREFIX = 'Not done:';
+
+const ANSWER_RULES_LEAD = `Not done: when part of a request cannot be done with your tools, write one line starting exactly "${NOT_DONE_PREFIX}" that names what was left out and why, even when a confirmation card covers the rest. Never leave part of a request silently out.
+
+Roles: never put a person into a role by guess. A role without a confirmed holder is shown as "not named".
 
 Corrections: when the person points out a mistake or clearly wants the corrected version, give the corrected answer in the same reply. Never end by offering to do it ("Say the word", "Want me to..."), unless the next step needs a confirmation card or changes something outside the chat.`;
 

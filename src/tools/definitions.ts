@@ -11,7 +11,7 @@ import { singleLine, textBlock } from '../text';
 // that validate every input before anything runs. The list and its order
 // never change at runtime, so the tool block of the prompt stays cacheable.
 
-export const MAX_LISTED_ISSUES = 25;
+export const MAX_LISTED_ISSUES = 100;
 export const MAX_DESCRIPTION_CHARS = 1500;
 export const MAX_COMMENT_CHARS = 2000;
 export const MAX_TITLE_CHARS = 200;
@@ -139,15 +139,41 @@ function blockText(field: string, max: number) {
     .pipe(z.string().min(1, `${field} must not be empty`).max(max, `${field} must be at most ${max} characters`));
 }
 
+export const MAX_LABELS = 5;
+const labelNames = (field: string) =>
+  z
+    .array(lineText(field, 64), { error: `${field} must be a list of 1 to ${MAX_LABELS} label names` })
+    .min(1, `${field} must name at least one label`)
+    .max(MAX_LABELS, `${field} may name at most ${MAX_LABELS} labels`);
+
 const ISSUE_CHANGE_FIELDS = {
+  title: lineText('title', MAX_TITLE_CHARS).optional(),
+  add_labels: labelNames('add_labels').optional(),
+  remove_labels: labelNames('remove_labels').optional(),
   state: z.enum(STATE_CHOICES, { error: `state must be one of ${STATE_CHOICES.join(', ')}` }).optional(),
   due_date: isoDate.nullable().optional(),
   person: personName.optional(),
   priority: z.enum(PRIORITY_CHOICES, { error: `priority must be one of ${PRIORITY_CHOICES.join(', ')}` }).optional(),
 };
 
-const hasIssueChange = (value: { state?: unknown; due_date?: unknown; person?: unknown; priority?: unknown }): boolean =>
-  value.state !== undefined || value.due_date !== undefined || value.person !== undefined || value.priority !== undefined;
+const hasIssueChange = (value: {
+  title?: unknown;
+  add_labels?: unknown;
+  remove_labels?: unknown;
+  state?: unknown;
+  due_date?: unknown;
+  person?: unknown;
+  priority?: unknown;
+}): boolean =>
+  value.title !== undefined ||
+  value.add_labels !== undefined ||
+  value.remove_labels !== undefined ||
+  value.state !== undefined ||
+  value.due_date !== undefined ||
+  value.person !== undefined ||
+  value.priority !== undefined;
+
+const CHANGE_LIST = 'title, state, due_date, person, priority, add_labels or remove_labels';
 
 export const inputSchemas = {
   list_issues: z.object({
@@ -336,7 +362,7 @@ export const inputSchemas = {
       ...ISSUE_CHANGE_FIELDS,
     })
     .refine(hasIssueChange, {
-      message: 'give at least one of state, due_date, person or priority',
+      message: `give at least one of ${CHANGE_LIST}`,
     }),
   update_issues: z
     .object({
@@ -347,7 +373,7 @@ export const inputSchemas = {
               identifier,
               ...ISSUE_CHANGE_FIELDS,
             })
-            .refine(hasIssueChange, { message: 'each item must give at least one of state, due_date, person or priority' }),
+            .refine(hasIssueChange, { message: `each item must give at least one of ${CHANGE_LIST}` }),
           { error: 'items must be a list of 2 to 10 issue changes' },
         )
         .min(MIN_UPDATE_ISSUES, `give at least ${MIN_UPDATE_ISSUES} issues`)
@@ -378,6 +404,7 @@ export const inputSchemas = {
     assignee: personName.optional(),
     due_date: isoDate.optional(),
     priority: z.enum(PRIORITY_CHOICES, { error: `priority must be one of ${PRIORITY_CHOICES.join(', ')}` }).optional(),
+    labels: labelNames('labels').optional(),
   }),
 } as const;
 
@@ -540,11 +567,14 @@ export const TOOLS: Anthropic.Tool[] = [
   },
   {
     name: 'update_issue',
-    description: `Propose several changes to one issue as ONE card: a new state, a new or cleared due date, a new or removed assignee, a new priority. Use it whenever the person asks for two or more of these on the same issue in one message, and for any priority change. Give at least one field. ${CONFIRM_NOTE}`,
+    description: `Propose several changes to one issue as ONE card: a new title, labels to add or remove, a new state, a new or cleared due date, a new or removed assignee, a new priority. Use it whenever the person asks for two or more of these on the same issue in one message, and for any title, label or priority change. Give at least one field. ${CONFIRM_NOTE}`,
     input_schema: {
       type: 'object',
       properties: {
         identifier: identifierProperty,
+        title: { type: 'string', maxLength: MAX_TITLE_CHARS, description: 'The new title. Leave out to keep it.' },
+        add_labels: { type: 'array', minItems: 1, maxItems: MAX_LABELS, items: { type: 'string' }, description: 'Label names to add, as Linear has them.' },
+        remove_labels: { type: 'array', minItems: 1, maxItems: MAX_LABELS, items: { type: 'string' }, description: 'Label names to remove.' },
         state: { type: 'string', enum: [...STATE_CHOICES] },
         due_date: { type: ['string', 'null'], description: 'YYYY-MM-DD, or null to clear the due date. Leave out to keep it.' },
         person: { type: 'string', description: 'A person name from list_people, or "nobody" to remove the assignee. Leave out to keep it.' },
@@ -555,7 +585,7 @@ export const TOOLS: Anthropic.Tool[] = [
   },
   {
     name: 'update_issues',
-    description: `Propose changes to 2 to ${MAX_UPDATE_ISSUES} issues as ONE card: each item names an issue and the changes to it (a new state, a new or cleared due date, a new or removed assignee, a new priority). Use it whenever one message asks for changes to more than one issue: all changes go on this one card. Each item must give at least one change, and each issue appears at most once. ${CONFIRM_NOTE}`,
+    description: `Propose changes to 2 to ${MAX_UPDATE_ISSUES} issues as ONE card: each item names an issue and the changes to it (a new title, labels to add or remove, a new state, a new or cleared due date, a new or removed assignee, a new priority). Use it whenever one message asks for changes to more than one issue: all changes go on this one card. Each item must give at least one change, and each issue appears at most once. ${CONFIRM_NOTE}`,
     input_schema: {
       type: 'object',
       properties: {
@@ -568,6 +598,9 @@ export const TOOLS: Anthropic.Tool[] = [
             type: 'object',
             properties: {
               identifier: identifierProperty,
+              title: { type: 'string', maxLength: MAX_TITLE_CHARS, description: 'The new title. Leave out to keep it.' },
+              add_labels: { type: 'array', minItems: 1, maxItems: MAX_LABELS, items: { type: 'string' }, description: 'Label names to add, as Linear has them.' },
+              remove_labels: { type: 'array', minItems: 1, maxItems: MAX_LABELS, items: { type: 'string' }, description: 'Label names to remove.' },
               state: { type: 'string', enum: [...STATE_CHOICES] },
               due_date: { type: ['string', 'null'], description: 'YYYY-MM-DD, or null to clear the due date. Leave out to keep it.' },
               person: { type: 'string', description: 'A person name from list_people, or "nobody" to remove the assignee. Leave out to keep it.' },
@@ -604,6 +637,7 @@ export const TOOLS: Anthropic.Tool[] = [
         assignee: { type: 'string', description: 'A person name from list_people. Leave out for nobody.' },
         due_date: { type: 'string', description: 'YYYY-MM-DD.' },
         priority: { type: 'string', enum: [...PRIORITY_CHOICES], description: 'Leave out for no priority.' },
+        labels: { type: 'array', minItems: 1, maxItems: MAX_LABELS, items: { type: 'string' }, description: 'Label names, as Linear has them. Leave out for none.' },
       },
       required: ['team', 'title'],
     },

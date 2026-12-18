@@ -33,6 +33,13 @@ const issueRef = {
 
 /** Each change of an issue update is present only when asked for; null clears a due date or the assignee. */
 const issueChangeFields = {
+  /** The new title; `title` of the reference stays the current one. */
+  newTitle: z.string().min(1).optional(),
+  /** The label ids to add and to remove, and their names as the card shows them; the rest of the issue's labels stay as they are. */
+  addedLabelIds: z.array(z.string().min(1)).optional(),
+  removedLabelIds: z.array(z.string().min(1)).optional(),
+  labelsAdded: z.array(z.string()).optional(),
+  labelsRemoved: z.array(z.string()).optional(),
   stateId: z.string().min(1).optional(),
   stateName: z.string().optional(),
   dueDate: z.string().nullable().optional(),
@@ -93,6 +100,8 @@ export const payloadSchema = z.discriminatedUnion('kind', [
     dueDate: z.string().nullable(),
     /** Linear priority number, 0 to 4; absent or 0 means none. */
     priority: z.number().int().min(0).max(4).optional(),
+    labelIds: z.array(z.string().min(1)).optional(),
+    labelNames: z.array(z.string()).optional(),
   }),
   z.object({
     kind: z.literal('save_fact'),
@@ -304,9 +313,14 @@ function priorityRow(before: number | undefined, after: number): string {
   return previous === null ? `Priority: ${next}` : `Priority: ${previous} → ${next}`;
 }
 
+const labelWord = (names: readonly string[]): string => (names.length === 1 ? 'label' : 'labels');
+
 /** The change rows of one issue update, in the order the card shows them. */
 function updateChangeLines(change: IssueChangeFields, today?: string): string[] {
   const lines: string[] = [];
+  if (change.newTitle !== undefined) lines.push(`Rename to ${shown(change.newTitle, 200)}`);
+  if (change.labelsAdded && change.labelsAdded.length > 0) lines.push(`Add ${labelWord(change.labelsAdded)} ${change.labelsAdded.map((name) => shown(name, 64)).join(', ')}`);
+  if (change.labelsRemoved && change.labelsRemoved.length > 0) lines.push(`Remove ${labelWord(change.labelsRemoved)} ${change.labelsRemoved.map((name) => shown(name, 64)).join(', ')}`);
   if (change.stateName !== undefined) lines.push(`Move to ${shown(change.stateName)}`);
   if (change.dueDate !== undefined) lines.push(change.dueDate === null ? 'Remove due date' : `Move due date to ${dayLabel(change.dueDate, today)}`);
   if (change.assigneeId !== undefined) lines.push(change.assigneeName == null ? 'Remove assignee' : `Assign to ${shown(change.assigneeName)}`);
@@ -421,10 +435,14 @@ function cardParts(payload: ActionPayload, today?: string): CardParts {
         (fact): fact is string => fact !== null,
       );
       const priority = payload.priority ? priorityLabel(payload.priority) : null;
+      const labels = payload.labelNames && payload.labelNames.length > 0 ? `Labels: ${payload.labelNames.map((name) => shown(name, 64)).join(', ')}` : null;
       return {
         header: `Create issue in ${payload.teamWorkspace ? `${shown(payload.teamWorkspace, 32)}: ` : ''}${shown(payload.teamName)}`,
         issue: escapeHtml(singleLine(payload.title)),
-        detail: facts.length === 0 && !priority ? null : escapeHtml([facts.join(' · '), priority ? `Priority: ${priority}` : ''].filter((row) => row !== '').join('\n')),
+        detail:
+          facts.length === 0 && !priority && labels === null
+            ? null
+            : escapeHtml([facts.join(' · '), priority ? `Priority: ${priority}` : '', labels ?? ''].filter((row) => row !== '').join('\n')),
         block: payload.description ? quote(payload.description) : null,
       };
     }
@@ -764,6 +782,9 @@ function changeClauses(payload: ChangePayload, before: LinearIssue | null): stri
       clauses.push(actionLogClauses.assignee(before?.assigneeName, payload.assigneeId, payload.assigneeName));
       break;
     case 'update_issue':
+      if (payload.newTitle !== undefined) clauses.push(actionLogClauses.title(before?.title, payload.newTitle));
+      if (payload.labelsAdded && payload.labelsAdded.length > 0) clauses.push(actionLogClauses.labelsAdded(payload.labelsAdded));
+      if (payload.labelsRemoved && payload.labelsRemoved.length > 0) clauses.push(actionLogClauses.labelsRemoved(payload.labelsRemoved));
       if (payload.stateId !== undefined) clauses.push(actionLogClauses.status(before?.state.name, payload.stateName));
       if (payload.dueDate !== undefined) clauses.push(actionLogClauses.deadline(before?.dueDate, payload.dueDate));
       if (payload.assigneeId !== undefined) clauses.push(actionLogClauses.assignee(before?.assigneeName, payload.assigneeId, payload.assigneeName));
@@ -811,6 +832,9 @@ export async function executeAction(linear: LinearClient, payload: ActionPayload
       return applyChange(linear, payload, { assigneeId: payload.assigneeId });
     case 'update_issue':
       return applyChange(linear, payload, {
+        ...(payload.newTitle === undefined ? {} : { title: payload.newTitle }),
+        ...(payload.addedLabelIds === undefined ? {} : { addedLabelIds: payload.addedLabelIds }),
+        ...(payload.removedLabelIds === undefined ? {} : { removedLabelIds: payload.removedLabelIds }),
         ...(payload.stateId === undefined ? {} : { stateId: payload.stateId }),
         ...(payload.dueDate === undefined ? {} : { dueDate: payload.dueDate }),
         ...(payload.assigneeId === undefined ? {} : { assigneeId: payload.assigneeId }),
@@ -823,6 +847,7 @@ export async function executeAction(linear: LinearClient, payload: ActionPayload
       const created = await linear.createIssue({
         teamId: payload.teamId,
         title: payload.title,
+        ...(payload.labelIds && payload.labelIds.length > 0 ? { labelIds: payload.labelIds } : {}),
         description: [payload.description, `Requested by ${payload.askerName} through RaisBobo.`].filter(Boolean).join('\n\n'),
         ...(payload.assigneeId ? { assigneeId: payload.assigneeId } : {}),
         ...(payload.dueDate ? { dueDate: payload.dueDate } : {}),

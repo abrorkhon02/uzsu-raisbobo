@@ -237,7 +237,7 @@ describe('update_issues', () => {
 
     expect(h.tg.cardsIn(TG.amina.id)).toEqual([]);
     expect(h.model.toolResults(1)[0]!.is_error).toBe(true);
-    expect(h.model.toolResults(1)[0]!.content as string).toContain('each item must give at least one of state, due_date, person or priority');
+    expect(h.model.toolResults(1)[0]!.content as string).toContain('each item must give at least one of title, state, due_date, person, priority, add_labels or remove_labels');
   });
 
   it('applies an item with a new assignee and one with a priority change', async () => {

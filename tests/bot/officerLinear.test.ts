@@ -225,6 +225,17 @@ describe('officer Linear changes', () => {
     expect(h.tg.cardsIn(GROUP_ID)).toHaveLength(1);
   });
 
+  it('refuses labelling an issue outside the officer teams and allows one inside', async () => {
+    const { h, linear } = await officerHarness();
+    await ask(h, { name: 'update_issue', input: { identifier: 'IT-7', add_labels: ['Bug'] } });
+    expect(h.model.toolResults(1)[0]).toMatchObject({ is_error: true });
+    expect(h.tg.cardsIn(GROUP_ID)).toEqual([]);
+
+    await ask(h, { name: 'update_issue', input: { identifier: 'OPS-12', add_labels: ['Event'] } });
+    expect(h.tg.cardsIn(GROUP_ID)).toHaveLength(1);
+    expect(linear.mutations).toEqual([]);
+  });
+
   it('does not let an officer press a card of someone else', async () => {
     const { h, linear } = await officerHarness();
     h.model.script(tool('set_due_date', { identifier: 'OPS-12', due_date: '2026-11-30' }), text('Card is up.'));

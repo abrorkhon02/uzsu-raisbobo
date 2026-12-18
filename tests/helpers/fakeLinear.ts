@@ -5,6 +5,7 @@ import {
   type IssueUpdate,
   type LinearClient,
   type LinearIssue,
+  type LinearLabel,
   type LinearState,
   type LinearTeam,
   type LinearUser,
@@ -41,6 +42,15 @@ export const STATES: Record<string, LinearState[]> = {
     { id: 'it-done', name: 'Shipped', type: 'completed', position: 3 },
     { id: 'it-canceled', name: 'Dropped', type: 'canceled', position: 4 },
   ],
+};
+
+export const LABELS: Record<string, LinearLabel[]> = {
+  '*': [{ id: 'label-design', name: 'design' }],
+  'team-ops': [
+    { id: 'label-high-prio', name: 'High Prio' },
+    { id: 'label-event', name: 'Event' },
+  ],
+  'team-it': [{ id: 'label-bug', name: 'Bug' }],
 };
 
 export const USERS: LinearUser[] = [
@@ -92,6 +102,8 @@ export interface FakeLinearOptions {
   issues?: LinearIssue[];
   /** Team id to the ids of its members; every user is in every team when left out. */
   members?: Record<string, string[]>;
+  /** Team id to the labels of that team; the key `*` holds the workspace labels every team may use. */
+  labels?: Record<string, LinearLabel[]>;
 }
 
 export class FakeLinear implements LinearClient {
@@ -108,6 +120,8 @@ export class FakeLinear implements LinearClient {
   readonly issues: LinearIssue[];
   /** Team id to the ids of its members; a test changes it to move people between teams. */
   readonly members: Record<string, string[]>;
+  /** Team id to the labels of that team; the key `*` holds the workspace labels. */
+  readonly labels: Record<string, LinearLabel[]>;
   private nextNumber = 100;
 
   constructor(options: FakeLinearOptions = {}) {
@@ -115,6 +129,7 @@ export class FakeLinear implements LinearClient {
     this.states = options.states ?? STATES;
     this.users = options.users ?? [...USERS];
     this.issues = options.issues ?? defaultIssues();
+    this.labels = options.labels ?? LABELS;
     this.members = options.members ?? Object.fromEntries(this.teams.map((team) => [team.id, this.users.map((user) => user.id)]));
   }
 
@@ -184,6 +199,12 @@ export class FakeLinear implements LinearClient {
     return Promise.resolve([...(this.states[teamId] ?? [])]);
   }
 
+  listTeamLabels(teamId: string): Promise<LinearLabel[]> {
+    this.reads.push('listTeamLabels');
+    this.check();
+    return Promise.resolve([...(this.labels['*'] ?? []), ...(this.labels[teamId] ?? [])]);
+  }
+
   userTeams(userId: string): Promise<UserTeams | null> {
     this.reads.push('userTeams');
     this.check();
@@ -204,6 +225,13 @@ export class FakeLinear implements LinearClient {
     this.mutations.push({ method: 'updateIssue', args: [issueId, update] });
     this.check();
     await this.gate;
+    const issue = this.issues.find((candidate) => candidate.id === issueId);
+    if (issue && (update.addedLabelIds || update.removedLabelIds)) {
+      const known = Object.values(this.labels).flat();
+      const ids = [...(issue.labelIds ?? []), ...(update.addedLabelIds ?? [])].filter((id, at, all) => all.indexOf(id) === at && !(update.removedLabelIds ?? []).includes(id));
+      issue.labelIds = ids;
+      issue.labels = ids.map((id) => known.find((label) => label.id === id)?.name ?? id);
+    }
   }
 
   async addComment(issueId: string, body: string): Promise<void> {

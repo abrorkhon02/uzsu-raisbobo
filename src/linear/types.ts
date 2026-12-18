@@ -52,6 +52,10 @@ export interface LinearIssue {
   assigneeId: string | null;
   assigneeName: string | null;
   assigneeEmail: string | null;
+  /** Names of the labels on the issue. */
+  labels?: string[];
+  /** Ids of the labels on the issue, for an update that adds or removes some. */
+  labelIds?: string[];
   /** Markdown description; null when there is none. Only `getIssue` loads it. */
   description: string | null;
   /** Linear priority: 0 none, 1 urgent, 2 high, 3 medium, 4 low. Absent when the source did not say. */
@@ -82,6 +86,11 @@ export interface IssueQuery {
 
 /** Fields an issue update may change; a field left out stays as it is. */
 export interface IssueUpdate {
+  title?: string;
+  /** Labels to add; the issue's other labels stay as they are. */
+  addedLabelIds?: string[];
+  /** Labels to remove; the issue's other labels stay as they are. */
+  removedLabelIds?: string[];
   /** Null clears the due date. */
   dueDate?: IsoDate | null;
   stateId?: string;
@@ -95,10 +104,16 @@ export interface NewIssue {
   teamId: string;
   title: string;
   description?: string;
+  labelIds?: string[];
   assigneeId?: string;
   dueDate?: IsoDate;
   /** Linear priority: 0 none, 1 urgent, 2 high, 3 medium, 4 low. */
   priority?: number;
+}
+
+export interface LinearLabel {
+  id: string;
+  name: string;
 }
 
 /** A Linear user with the ids of the teams they are a member of. */
@@ -141,6 +156,8 @@ export interface LinearClient {
   workspaceLabels?(): readonly string[];
   /** The workflow states of one team. */
   listTeamStates(teamId: string): Promise<LinearState[]>;
+  /** The labels an issue of this team may carry: the team's own and the workspace's. */
+  listTeamLabels(teamId: string): Promise<LinearLabel[]>;
   /**
    * The active user with this id and the ids of the teams they are a member
    * of; null when there is no such active user. A composite client adds the

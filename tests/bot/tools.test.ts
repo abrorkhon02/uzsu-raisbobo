@@ -41,6 +41,7 @@ describe('read tools', () => {
           state: 'Todo',
           assignee: 'Amina',
           due_date: '2026-11-20',
+          labels: [],
           priority: null,
           url: 'https://linear.app/example/issue/OPS-12',
         },
@@ -56,7 +57,7 @@ describe('read tools', () => {
   it('list_issues finds issues by title and says when the list is cut short', async () => {
     const template = { ...h.linear.issues[0]!, dueDate: null };
     h.linear.issues.length = 0;
-    for (let n = 1; n <= 30; n += 1) {
+    for (let n = 1; n <= 130; n += 1) {
       h.linear.issues.push({ ...template, id: `i${n}`, identifier: `OPS-${100 + n}`, title: n <= 4 ? `Weihnachtsmarkt Stadt ${n} - Report` : `Other task ${n}` });
     }
     h.model.script(tool('list_issues', { query: 'weihnachtsmarkt' }), tool('list_issues', {}), text('Done.'));
@@ -67,8 +68,8 @@ describe('read tools', () => {
     expect(found.issues.map((i) => i.title).sort()).toEqual([1, 2, 3, 4].map((n) => `Weihnachtsmarkt Stadt ${n} - Report`));
     expect(found).toMatchObject({ total: 4, truncated: false });
     const all = resultJson(2) as { issues: unknown[]; total: number; truncated: boolean };
-    expect(all.issues).toHaveLength(25);
-    expect(all).toMatchObject({ total: 30, truncated: true });
+    expect(all.issues).toHaveLength(100);
+    expect(all).toMatchObject({ total: 130, truncated: true });
   });
 
   it('list_issues rejects a query that is too short or too long', async () => {
@@ -109,20 +110,22 @@ describe('read tools', () => {
     expect(ids(2)).toEqual(['OPS-13']);
   });
 
-  it('list_issues returns at most 25 issues, soonest due first', async () => {
+  it('list_issues returns at most 100 issues, soonest due first', async () => {
     const template = h.linear.issues[3]!;
-    for (let i = 1; i <= 30; i += 1) {
-      const day = String(i).padStart(2, '0');
-      h.linear.issues.push({ ...template, id: `extra-${i}`, identifier: `IT-${100 + i}`, dueDate: `2026-12-${day}` });
+    for (let i = 1; i <= 110; i += 1) {
+      const day = String(((i - 1) % 28) + 1).padStart(2, '0');
+      const month = i <= 28 ? '12' : i <= 56 ? '01' : i <= 84 ? '02' : '03';
+      const year = i <= 28 ? 2026 : 2027;
+      h.linear.issues.push({ ...template, id: `extra-${i}`, identifier: `IT-${100 + i}`, dueDate: `${year}-${month}-${day}` });
     }
     h.model.script(tool('list_issues', { team: 'IT' }), text('Plenty.'));
 
     await h.send(privateText(TG.amina, 'IT tasks?'));
 
     const issues = (resultJson(1) as { issues: { identifier: string; due_date: string }[] }).issues;
-    expect(issues).toHaveLength(25);
+    expect(issues).toHaveLength(100);
     expect(issues[0]).toMatchObject({ identifier: 'IT-101', due_date: '2026-12-01' });
-    expect(Object.keys(issues[0]!).sort()).toEqual(['assignee', 'due_date', 'identifier', 'priority', 'state', 'team', 'title', 'url', 'workspace']);
+    expect(Object.keys(issues[0]!).sort()).toEqual(['assignee', 'due_date', 'identifier', 'labels', 'priority', 'state', 'team', 'title', 'url', 'workspace']);
   });
 
   it('list_issues never drops the soonest-due issue behind many recently updated ones', async () => {

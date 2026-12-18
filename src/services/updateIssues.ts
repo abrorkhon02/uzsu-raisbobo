@@ -44,6 +44,9 @@ export function dayLabel(date: string, today?: string): string {
 
 /** The change fields of one issue update as the card and its result show them. */
 export interface IssueChangeFields {
+  newTitle?: string | undefined;
+  labelsAdded?: string[] | undefined;
+  labelsRemoved?: string[] | undefined;
   stateName?: string | undefined;
   dueDate?: string | null | undefined;
   assigneeId?: string | null | undefined;
@@ -57,6 +60,9 @@ export function issueDoneLines(item: IssueChangeFields & { identifier: string; s
   const id = escapeHtml(item.identifier);
   const when = (date: string | null): string => (date === null ? 'removed' : `moved to ${escapeHtml(dayLabel(date, today))}`);
   const lines: string[] = [];
+  if (item.newTitle !== undefined) lines.push(`${id} renamed to ${escapeHtml(shown(item.newTitle, 200))}.`);
+  if (item.labelsAdded && item.labelsAdded.length > 0) lines.push(`${id} labelled ${item.labelsAdded.map((name) => escapeHtml(shown(name, 64))).join(', ')}.`);
+  if (item.labelsRemoved && item.labelsRemoved.length > 0) lines.push(`Removed ${item.labelsRemoved.map((name) => escapeHtml(shown(name, 64))).join(', ')} from ${id}.`);
   if (item.stateId !== undefined) lines.push(`${id} moved to ${escapeHtml(shown(item.stateName ?? ''))}.`);
   if (item.dueDate !== undefined) lines.push(item.dueDate === null ? `Due date of ${id} removed.` : `Due date of ${id} ${when(item.dueDate)}.`);
   if (item.assigneeId !== undefined) {
