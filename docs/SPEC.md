@@ -177,8 +177,9 @@ is an ordinary question, a member's too.
   checked again before every message sent, so access lost meanwhile ends the
   answer silently. Bot answers given at the exec tier never reach a member's
   context, and the member tier gets no context in an exec group.
-- Daily cap: a member message over 4000 characters gets the fixed too-long line
-  and is not counted; every other question is counted per Telegram id and
+- Daily cap: a member message whose typed text is over 4000 characters gets the
+  fixed too-long line before any file or recording is read and is not counted (a
+  question that only goes over the limit once a transcript is joined is counted); every other question is counted per Telegram id and
   Berlin date before any model call. Over `dailyRequests`, the first request of the day gets one fixed
   sarcastic line from `copy.ts` with the configured limit in it and no model call, and every later one that day
   gets silence until the Berlin date turns. If the store cannot count, the
@@ -255,14 +256,18 @@ bursts alike.
   quote of anyone other than the asker or Rais, a quote from another chat, a
   status reply, or when the earlier exchange itself was not trusted. Earlier chat
   history and tool results are not checked, so at worst one follow-up goes
-  unanswered. At most 20 follow-ups wait
+  unanswered. A follow-up that replies to a message is its own turn and is never
+  merged with the follow-ups around it; an ordinary turn that arrives while
+  follow-ups wait runs after them, and later follow-ups wait behind it. At most 20 follow-ups wait
   behind one running turn (the oldest are let go), the kept exchange holds the
   question cut to 600 and the answer cut to 1200 characters, and at most 500
   exchanges are kept (the oldest go first, entries over an hour old are dropped).
 - Limits of a burst: the joined question (typed words and own transcripts) is held
   to the 4000-character limit as a single message is; the follow-up framing never
   counts towards it. All forwarded texts of one burst together are cut at 5000
-  characters and the rest is marked as dropped. A recording someone else sent that
+  characters and the rest is marked as dropped. The caption of a forwarded
+  recording is handed over as labelled forwarded text, also when the recording
+  itself is refused or dropped. A recording someone else sent that
   cannot be used (too long, over the voice cap) is dropped when the burst has other
   content; its fixed line is sent only when it is the burst's only content. A second
   own recording that cannot be used is dropped the same way once an earlier one
