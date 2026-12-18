@@ -78,18 +78,6 @@ export function memoryText(message: Message): string | undefined {
   return message.caption === undefined || message.caption === '' ? marker : `${message.caption}\n${marker}`;
 }
 
-/**
- * What chat memory keeps of a whole album: the captions plus one marker for
- * the photos together ("[2 photos]") and one for each other file.
- */
-export function albumMemoryText(messages: readonly Message[]): string {
-  const photos = messages.filter((message) => message.photo !== undefined && message.photo.length > 0).length;
-  const markers = messages.flatMap((message) => (message.photo !== undefined && message.photo.length > 0 ? [] : [markerOf(message)])).filter((marker): marker is string => marker !== undefined);
-  const photoMarker = photos === 0 ? [] : [photos === 1 ? '[photo]' : `[${photos} photos]`];
-  const captions = messages.map((message) => message.caption).filter((caption): caption is string => caption !== undefined && caption !== '');
-  return [...captions, [...photoMarker, ...markers].join(' ')].filter((part) => part !== '').join('\n');
-}
-
 /** What chat memory keeps of a recording before it is read: a marker, never the audio. */
 export const VOICE_MARKER = '[voice message]';
 
@@ -162,19 +150,40 @@ export interface PrepareDeps {
 /** The file ready for the model, or the fixed line to send instead; no model call follows a line. */
 export type Prepared = { file: AttachedFile } | { line: string };
 
+/** The fixed line for a file over its size limit, logged with the kind and size only. */
+function tooBigLine(kind: 'image' | 'pdf', bytes: number, deps: Pick<PrepareDeps, 'logger' | 'pick'>): Prepared {
+  deps.logger.info({ event: 'file_refused', kind, reason: 'size', bytes }, 'file refused');
+  return { line: line(kind === 'image' ? 'imageTooBig' : 'pdfTooBig', deps.pick) };
+}
+
+/** The refusal a file earns before any download: an unsupported kind, or a declared size over its limit; null when it may be downloaded. */
+export function precheck(candidate: Candidate, deps: Pick<PrepareDeps, 'logger' | 'pick'>): Prepared | null {
+  if (candidate.kind === 'unsupported') return { line: line('fileUnsupported', deps.pick) };
+  const limit = candidate.kind === 'image' ? MAX_IMAGE_BYTES : MAX_PDF_BYTES;
+  return candidate.size !== undefined && candidate.size > limit ? tooBigLine(candidate.kind, candidate.size, deps) : null;
+}
+
+/** Most declared bytes the files of one turn may add up to. */
+export const MAX_TURN_BYTES = 2 * MAX_PDF_BYTES;
+
+/** The refusal line when the declared sizes of one turn's files add up past the turn's limit; null otherwise. */
+export function turnBytesRefusal(candidates: readonly Candidate[], deps: Pick<PrepareDeps, 'logger' | 'pick'>): Prepared | null {
+  const total = candidates.reduce((sum, candidate) => sum + ('size' in candidate ? (candidate.size ?? 0) : 0), 0);
+  if (total <= MAX_TURN_BYTES) return null;
+  return tooBigLine(candidates.some((candidate) => candidate.kind === 'pdf') ? 'pdf' : 'image', total, deps);
+}
+
 /**
  * Checks the limits, downloads the file and checks them again on the real
  * bytes. Logs carry the kind, size and pages only, never a name or a caption.
  */
 export async function prepareFile(candidate: Candidate, tier: 'exec' | 'member', deps: PrepareDeps): Promise<Prepared> {
   const { logger, pick } = deps;
+  const refused = precheck(candidate, deps);
+  if (refused !== null) return refused;
   if (candidate.kind === 'unsupported') return { line: line('fileUnsupported', pick) };
   const limit = candidate.kind === 'image' ? MAX_IMAGE_BYTES : MAX_PDF_BYTES;
-  const tooBig = (bytes: number): Prepared => {
-    logger.info({ event: 'file_refused', kind: candidate.kind, reason: 'size', bytes }, 'file refused');
-    return { line: line(candidate.kind === 'image' ? 'imageTooBig' : 'pdfTooBig', pick) };
-  };
-  if (candidate.size !== undefined && candidate.size > limit) return tooBig(candidate.size);
+  const tooBig = (bytes: number): Prepared => tooBigLine(candidate.kind, bytes, deps);
 
   let bytes: Uint8Array;
   try {

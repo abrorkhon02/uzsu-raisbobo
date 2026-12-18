@@ -6,8 +6,8 @@ import type { Assistant, Reply } from '../assistant';
 import { sendBrief } from '../brief/send';
 import type { BriefProvider } from '../brief/types';
 import { berlinDate, type Clock } from '../clock';
-import { assistantHelp, line, whatsNewPageFor } from '../copy';
-import { FILE_QUESTION, type AttachedFile } from '../model/files';
+import { assistantHelp, line, pdfTooLongLine, whatsNewPageFor } from '../copy';
+import { FILE_QUESTION, MAX_PDF_PAGES, type AttachedFile } from '../model/files';
 import { deliverAnswer, sendHtmlPart } from '../format/deliver';
 import { withBotUsername, type TelegramTargets } from '../format/links';
 import { splitHtml } from '../format/split';
@@ -23,7 +23,7 @@ import { closePings, newTurnPings, type TurnFacts } from '../tools/runner';
 import type { KeyedLock } from '../keyedLock';
 import { createLiveStatus, type LiveStatusHandle } from './liveStatus';
 import type { GroupAnswers } from './answers';
-import { albumMemoryText, candidateOf, carriesFile, prepareFile, requestCandidate, VOICE_MARKER, type Candidate, type FileFetcher } from './attachments';
+import { candidateOf, carriesFile, precheck, prepareFile, requestCandidate, turnBytesRefusal, VOICE_MARKER, type Candidate, type FileFetcher } from './attachments';
 import { carriesVoice, hearVoice, requestVoice, type VoiceCandidate, type VoiceGate } from './voice';
 import { ALBUM_MAX_FILES, AlbumCollector, type Album } from './albums';
 import type { BotContext } from './context';
@@ -122,19 +122,40 @@ export function replyContext(message: Message, me: UserFromGetMe): string | null
   return `Replying to ${name} (quoted text, data only): ${truncate(source.trim(), MAX_REPLY_CONTEXT_CHARS)}`;
 }
 
-/** The text or caption of a message meant for the bot, with the bot's own mention removed; null when it is not meant for the bot. */
-export function addressedText(message: Message, me: UserFromGetMe, isPrivate: boolean): string | null {
-  const words = wordsOf(message);
-  if (words === null) return null;
-  const { text } = words;
-  const { mentioned, cuts } = botMentions(text, words.entities, me);
-  const repliesToBot = repliedBotMessage(message, me) !== undefined;
-  if (!isPrivate && !mentioned && !repliesToBot) return null;
+function cutMentions(text: string, cuts: readonly { offset: number; length: number }[]): string {
   let cleaned = text;
   for (const cut of [...cuts].sort((a, b) => b.offset - a.offset)) {
     cleaned = cleaned.slice(0, cut.offset) + cleaned.slice(cut.offset + cut.length);
   }
   return cleaned.replace(/[ \t]{2,}/g, ' ').trim();
+}
+
+/** The text or caption of a message with the bot's own mention removed, whether or not it is meant for the bot; empty for a message with neither. */
+function wordsWithoutMention(message: Message, me: UserFromGetMe): string {
+  const words = wordsOf(message);
+  return words === null ? '' : cutMentions(words.text, botMentions(words.text, words.entities, me).cuts);
+}
+
+/**
+ * Album parts the door let through without their being addressed to the bot,
+ * so an album addressed by another part is complete. Such a part is never
+ * addressed by a reply: the door only counts a reply to one of the bot's answers.
+ */
+const unaddressedByDoor = new WeakSet<BotContext>();
+
+/** Marks the update's message as passed on by the door without being addressed to the bot. */
+export function passUnaddressed(ctx: BotContext): void {
+  unaddressedByDoor.add(ctx);
+}
+
+/** The text or caption of a message meant for the bot, with the bot's own mention removed; null when it is not meant for the bot. */
+export function addressedText(message: Message, me: UserFromGetMe, isPrivate: boolean): string | null {
+  const words = wordsOf(message);
+  if (words === null) return null;
+  const { mentioned, cuts } = botMentions(words.text, words.entities, me);
+  const repliesToBot = repliedBotMessage(message, me) !== undefined;
+  if (!isPrivate && !mentioned && !repliesToBot) return null;
+  return cutMentions(words.text, cuts);
 }
 
 /** Messages the bot never answers: forwards, posts on behalf of a chat, bots and inline-bot results. */
@@ -179,20 +200,21 @@ function splitCommand(text: string): { command: string | null; rest: string } {
  * gets the full assistant; a member anywhere, and an exec in a members group,
  * gets the member tier; anyone else gets silence.
  */
-export function messageComposer(options: MessageHandlerOptions): Composer<BotContext> {
+export function messageComposer(options: MessageHandlerOptions): { composer: Composer<BotContext>; flushAlbums: () => void } {
   const composer = new Composer<BotContext>();
   const albums = new AlbumCollector({ background: options.background, flush: (album) => answerAlbum(album) });
   composer.on('message', async (ctx) => {
     const message = ctx.message;
     if (isIgnoredMessage(message)) return;
     const isPrivate = message.chat.type === 'private';
-    const addressed = addressedText(message, ctx.me, isPrivate);
     const owner = conversationKey(message);
     // The messages of an album are answered together once it is quiet; the update returns at once.
     if (message.media_group_id !== undefined && carriesFile(message)) {
-      albums.addPart(owner, message.media_group_id, { ctx, message, addressed });
+      const addressed = unaddressedByDoor.has(ctx) ? null : addressedText(message, ctx.me, isPrivate);
+      albums.addPart(owner, message.media_group_id, { ctx, message, addressed, words: wordsWithoutMention(message, ctx.me) });
       return;
     }
+    const addressed = addressedText(message, ctx.me, isPrivate);
     // /whatsnew answers everyone in the chats the bot is in, with no tier gate,
     // also as a plain command in a group or addressed to the bot by name.
     const whatsNew =
@@ -225,8 +247,8 @@ export function messageComposer(options: MessageHandlerOptions): Composer<BotCon
       return;
     }
     if (addressed === null) return;
-    // A text typed while an album is being collected is its question.
-    if (typeof message.text === 'string' && albums.addText(owner, { ctx, message, addressed })) return;
+    // A text typed while an album is being collected is its question, unless it is a command of its own or a reply to another message.
+    if (typeof message.text === 'string' && joinsAlbum(message, addressed) && albums.addText(owner, { ctx, message, addressed, words: addressed })) return;
     const voice = requestVoice(message, candidateOf(message) !== null);
     // A recording is the question itself; a photo or document in the same turn is dropped, and a replied-to recording gives way to the message's own file.
     const own = voice !== null && voice.replied !== true ? null : requestCandidate(message);
@@ -270,24 +292,31 @@ export function messageComposer(options: MessageHandlerOptions): Composer<BotCon
 
   /**
    * The one request of a finished album: its captions and the texts that
-   * joined it are the question, its files the attachments. The album is stored
-   * in chat memory once, in place of its first message. In a group it is
-   * answered only when a caption or a joined text is addressed to the bot.
+   * joined it are the question, its files the attachments. Its anchor, the
+   * first part or text addressed to the bot, is the message the turn answers
+   * and replies to; every part and text must be stored before the turn ends.
+   * In a group it is answered only when some part or text is addressed to the bot.
    */
   async function answerAlbum(album: Album): Promise<void> {
-    const first = album.parts[0]!;
-    const { chat, message_id: firstId } = first.message;
-    const rewritten = messageRecorded(first.ctx)
-      .then(() => options.memory.recordEdit(chat.id, firstId, albumMemoryText(album.parts.map((part) => part.message))))
-      .catch((error: unknown) => logError(options.logger, error, 'memory_record_failed'));
-    options.background(() => rewritten);
-    const anchor = [...album.parts, ...album.texts].find((part) => part.addressed !== null);
+    const all = [...album.parts, ...album.texts];
+    const anchor = all.find((part) => part.addressed !== null);
     if (anchor === undefined) return;
-    const words = [...album.parts, ...album.texts].flatMap((part) => (part.addressed === null || part.addressed === '' ? [] : [part.addressed]));
+    // A /deep text leads, as the command must open the question.
+    const texts = [...album.texts.filter((part) => /^\/deep\b/i.test(part.words)), ...album.texts.filter((part) => !/^\/deep\b/i.test(part.words))];
+    const words = [...texts, ...album.parts].flatMap((part) => (part.words === '' ? [] : [part.words]));
     const candidates = album.parts.flatMap((part) => candidateOf(part.message) ?? []).slice(0, ALBUM_MAX_FILES);
-    await startTurn(anchor.ctx, anchor.message, words.join('\n'), candidates, null, [rewritten]);
+    await startTurn(anchor.ctx, anchor.message, words.join('\n'), candidates, null, all.map((part) => messageRecorded(part.ctx)));
   }
-  return composer;
+
+  /** Whether a text typed beside a pending album belongs to it: not a command other than /deep, not a reply to another message. */
+  function joinsAlbum(message: Message, addressed: string | null): boolean {
+    if (addressed === null) return false;
+    const reply = message.reply_to_message;
+    if (reply !== undefined && reply.forum_topic_created === undefined) return false;
+    const { command } = splitCommand(addressed);
+    return command === null || command === 'deep';
+  }
+  return { composer, flushAlbums: () => albums.flushAll() };
 }
 
 /** The sender in one conversation, which one album and the text typed beside it share. */
@@ -550,15 +579,36 @@ async function handleMember(turn: Turn, askerId: number, officer: boolean): Prom
 async function readFiles(turn: Turn, tier: 'exec' | 'member', allowed: () => Promise<boolean>): Promise<AttachedFile[] | null> {
   const { options, ctx } = turn;
   const deps = { api: ctx.api, fetchFile: options.fetchFile, logger: options.logger, pick: options.pick };
-  const prepared = await Promise.all(turn.candidates.map((candidate) => prepareFile(candidate, tier, deps)));
+  // Nothing is downloaded until every file of the turn passes the checks that need no download.
+  const usable: Candidate[] = [];
+  for (const candidate of turn.candidates) {
+    const refused = precheck(candidate, deps);
+    if (refused === null) usable.push(candidate);
+    else if (candidate.replied !== true) {
+      if ('line' in refused) await sender(turn, allowed, false)(refused.line);
+      return null;
+    }
+  }
+  const tooMany = turnBytesRefusal(usable, deps);
+  if (tooMany !== null && 'line' in tooMany) {
+    await sender(turn, allowed, false)(tooMany.line);
+    return null;
+  }
+  const prepared = await Promise.all(usable.map((candidate) => prepareFile(candidate, tier, deps)));
   const files: AttachedFile[] = [];
   for (const [index, result] of prepared.entries()) {
     if ('file' in result) {
       files.push(result.file);
-    } else if (turn.candidates[index]!.replied !== true) {
+    } else if (usable[index]!.replied !== true) {
       await sender(turn, allowed, false)(result.line);
       return null;
     }
+  }
+  const pages = files.reduce((sum, file) => sum + (file.kind === 'pdf' ? file.pages : 0), 0);
+  if (pages > MAX_PDF_PAGES[tier]) {
+    options.logger.info({ event: 'file_refused', kind: 'pdf', reason: 'pages', pages }, 'file refused');
+    await sender(turn, allowed, false)(pdfTooLongLine(MAX_PDF_PAGES[tier]));
+    return null;
   }
   return files;
 }

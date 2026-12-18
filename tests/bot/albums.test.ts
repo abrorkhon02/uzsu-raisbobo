@@ -1,9 +1,13 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type Anthropic from '@anthropic-ai/sdk';
-import { ALBUM_MAX_FILES } from '../../src/bot/albums';
+import type { Update } from 'grammy/types';
+import type { AccessRegister } from '../../src/accessRegister';
+import { ALBUM_MAX_FILES, AlbumCollector, type AlbumPart } from '../../src/bot/albums';
+import { contextOf } from '../helpers/context';
 import { text } from '../helpers/fakeModel';
-import { createHarness, GROUP_ID, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
-import { BOT_MENTION, groupChat, photoMessage, privateChat, privateText } from '../helpers/telegram';
+import { createHarness as createDoor } from '../helpers/doorHarness';
+import { createHarness, GROUP_ID, MEMBER_GROUP_ID, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
+import { BOT_MENTION, documentMessage, groupChat, groupText, photoMessage, privateChat, privateText, replyToBot } from '../helpers/telegram';
 
 afterAll(async () => {
   if (usingPrisma()) await testPrisma().$disconnect();
@@ -28,6 +32,13 @@ const question = (h: Harness) => (blocks(h).filter((b): b is Anthropic.TextBlock
 function part(who: typeof TG.amina, chat: ReturnType<typeof privateChat>, id: string, caption?: string, album = 'album-1') {
   return photoMessage(who, chat, [{ id, size: JPEG.length, width: 800 }], caption, { media_group_id: album });
 }
+
+/** Gives an album part the date a delivered message carries, as `h.send` does. */
+function dated(h: Harness, update: Update): Update {
+  return { ...update, message: { ...update.message!, date: Math.floor(h.now.value.getTime() / 1000) } };
+}
+
+const recentOf = (h: Harness): string => contextOf(h.model.requests.at(-1)!).recent.join('\n');
 
 async function withFiles(count: number): Promise<Harness> {
   const h = await createHarness();
@@ -118,5 +129,223 @@ describe('albums', () => {
     expect(h.model.requests).toHaveLength(1);
     expect(imageBlocks(h)).toHaveLength(2);
     expect(h.tg.textsTo(GROUP_ID)).toEqual(['Seen.']);
+  });
+
+  it('stores every part of a private album and the joined text, and the answer, in the next turn', async () => {
+    const h = await withFiles(2);
+    h.model.script(text('Two photos.'), text('Seen before.'));
+    const chat = privateChat(TG.amina);
+    await h.deliver(dated(h, part(TG.amina, chat, 'p1', 'first one')));
+    await h.deliver(dated(h, part(TG.amina, chat, 'p2', 'second one')));
+    await h.deliver(dated(h, privateText(TG.amina, 'compare them')));
+    await vi.advanceTimersByTimeAsync(1500);
+    await h.app.idle();
+    expect(h.model.requests).toHaveLength(1);
+    expect(h.tg.textsTo(TG.amina.id)).toEqual(['Two photos.']);
+    await h.send(privateText(TG.amina, 'and now?'));
+    const recent = recentOf(h);
+    expect(recent).toContain('first one\n[photo]');
+    expect(recent).toContain('second one\n[photo]');
+    expect(recent).toContain('compare them');
+    expect(recent).toContain('Two photos.');
+  });
+
+  it('answers a group album addressed by its second part to that part, with the first caption known', async () => {
+    const h = await withFiles(2);
+    h.model.script(text('Seen.'), text('Again.'));
+    const chat = groupChat(GROUP_ID);
+    const first = dated(h, part(TG.amina, chat, 'p1', 'the poster'));
+    const second = dated(h, part(TG.amina, chat, 'p2', `${BOT_MENTION} is it fine?`));
+    await h.deliver(first);
+    await h.deliver(second);
+    await vi.advanceTimersByTimeAsync(1500);
+    await h.app.idle();
+    expect(h.model.requests).toHaveLength(1);
+    expect(imageBlocks(h)).toHaveLength(2);
+    expect(question(h)).toBe('the poster\nis it fine?');
+    const sent = h.tg.messagesTo(GROUP_ID);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.payload.reply_parameters).toMatchObject({ message_id: second.message!.message_id });
+    await h.send(groupText(TG.amina, GROUP_ID, `${BOT_MENTION} what did you say?`));
+    expect(recentOf(h)).toContain('Seen.');
+  });
+
+  it('answers a member chat album once when one part mentions the bot, and only records an unaddressed one', async () => {
+    const register: AccessRegister = {
+      on: true,
+      groups: [
+        { key: 'superheroes', chatId: GROUP_ID, country: 'DE', kind: 'exec' },
+        { key: 'de-members', chatId: MEMBER_GROUP_ID, country: 'DE', kind: 'members' },
+      ],
+      exec: [TG.amina.id, TG.bek.id],
+      brief: [],
+      mail: new Map(),
+      owner: TG.amina.id,
+      members: { dailyRequests: 3, maxAnswerTokens: 400 },
+    };
+    const h = await createDoor({ register });
+    for (let i = 1; i <= 3; i++) h.tg.addFile(`p${i}`, JPEG);
+    h.tg.setStatus(MEMBER_GROUP_ID, TG.member.id, 'member');
+    h.model.script(text('Three photos.'));
+    const chat = groupChat(MEMBER_GROUP_ID);
+    await h.deliver(dated(h, part(TG.member, chat, 'p1', `${BOT_MENTION} what are these?`, 'm-1')));
+    await h.deliver(dated(h, part(TG.member, chat, 'p2', 'two', 'm-1')));
+    await h.deliver(dated(h, part(TG.member, chat, 'p3', undefined, 'm-1')));
+    await vi.advanceTimersByTimeAsync(1500);
+    await h.app.idle();
+    expect(h.model.requests).toHaveLength(1);
+    expect(imageBlocks(h)).toHaveLength(3);
+    expect(h.tg.textsTo(MEMBER_GROUP_ID)).toEqual(['Three photos.']);
+
+    await h.deliver(dated(h, part(TG.member, chat, 'p1', 'holiday', 'm-2')));
+    await h.deliver(dated(h, part(TG.member, chat, 'p2', 'more holiday', 'm-2')));
+    await vi.advanceTimersByTimeAsync(1500);
+    await h.app.idle();
+    expect(h.model.requests).toHaveLength(1);
+    h.model.script(text('Asked.'));
+    await h.send(groupText(TG.member, MEMBER_GROUP_ID, `${BOT_MENTION} what did I post?`));
+    expect(recentOf(h)).toContain('holiday\n[photo]');
+    expect(recentOf(h)).toContain('more holiday\n[photo]');
+  });
+
+  it('does not answer a member chat album that replies to a door message', async () => {
+    const register: AccessRegister = {
+      on: true,
+      groups: [{ key: 'de-members', chatId: MEMBER_GROUP_ID, country: 'DE', kind: 'members' }],
+      exec: [TG.amina.id],
+      brief: [],
+      mail: new Map(),
+      owner: TG.amina.id,
+      members: { dailyRequests: 3, maxAnswerTokens: 400 },
+    };
+    const h = await createDoor({ register });
+    h.tg.addFile('p1', JPEG);
+    h.tg.addFile('p2', JPEG);
+    h.tg.setStatus(MEMBER_GROUP_ID, TG.member.id, 'member');
+    const reply = replyToBot(TG.member, MEMBER_GROUP_ID, 9999, 'welcome');
+    const replyTo = reply.message!.reply_to_message!;
+    const chat = groupChat(MEMBER_GROUP_ID);
+    await h.deliver(dated(h, part(TG.member, chat, 'p1', 'hello', 'm-3')));
+    await h.deliver(dated(h, photoMessage(TG.member, chat, [{ id: 'p2', size: JPEG.length, width: 800 }], undefined, { media_group_id: 'm-3', reply_to_message: replyTo })));
+    await vi.advanceTimersByTimeAsync(1500);
+    await h.app.idle();
+    expect(h.model.requests).toHaveLength(0);
+  });
+
+  it('logs a failing album turn and lets the app go idle', async () => {
+    const h = await withFiles(2);
+    h.tg.failNext('sendMessage', 500, 'Internal Server Error');
+    h.model.script(text('Never delivered.'));
+    const chat = privateChat(TG.amina);
+    await h.deliver(dated(h, part(TG.amina, chat, 'p1', 'look')));
+    await h.deliver(dated(h, part(TG.amina, chat, 'p2')));
+    await vi.advanceTimersByTimeAsync(1500);
+    await h.app.idle();
+    expect(h.logs.join('')).toContain('answer_failed');
+  });
+
+  it('answers a pending album at shutdown without waiting for its quiet time', async () => {
+    const h = await withFiles(2);
+    h.model.script(text('At the door.'));
+    const chat = privateChat(TG.amina);
+    await h.deliver(dated(h, part(TG.amina, chat, 'p1', 'look')));
+    await h.deliver(dated(h, part(TG.amina, chat, 'p2')));
+    expect(h.model.requests).toHaveLength(0);
+    await h.app.shutdown();
+    expect(h.model.requests).toHaveLength(1);
+    expect(h.tg.textsTo(TG.amina.id)).toEqual(['At the door.']);
+  });
+
+  it('starts no second turn for a part that arrives after the album was answered', async () => {
+    const h = await withFiles(3);
+    h.model.script(text('Once.'), text('Never.'));
+    const chat = privateChat(TG.amina);
+    await h.deliver(dated(h, part(TG.amina, chat, 'p1', 'look')));
+    await h.deliver(dated(h, part(TG.amina, chat, 'p2')));
+    await vi.advanceTimersByTimeAsync(1500);
+    await h.app.idle();
+    await h.deliver(dated(h, part(TG.amina, chat, 'p3', 'late')));
+    await vi.advanceTimersByTimeAsync(1500);
+    await h.app.idle();
+    expect(h.model.requests).toHaveLength(1);
+    expect(h.tg.textsTo(TG.amina.id)).toEqual(['Once.']);
+  });
+
+  it('handles /help sent beside a pending album as the command, and still answers the album once', async () => {
+    const h = await withFiles(2);
+    h.model.script(text('The album.'));
+    const chat = privateChat(TG.amina);
+    await h.deliver(dated(h, part(TG.amina, chat, 'p1', 'look')));
+    await h.deliver(dated(h, part(TG.amina, chat, 'p2')));
+    await h.deliver(dated(h, privateText(TG.amina, '/help')));
+    await vi.advanceTimersByTimeAsync(1500);
+    await h.app.idle();
+    expect(h.model.requests).toHaveLength(1);
+    expect(h.tg.textsTo(TG.amina.id)).toHaveLength(2);
+    expect(question(h)).toBe('look');
+  });
+
+  it('refuses an album whose declared sizes add up past one turn before downloading anything', async () => {
+    const h = await withFiles(0);
+    const chat = privateChat(TG.amina);
+    for (const id of ['d1', 'd2', 'd3']) {
+      await h.deliver(dated(h, documentMessage(TG.amina, chat, { id, name: `${id}.pdf`, mime: 'application/pdf', size: 9 * 1024 * 1024 }, 'read', { media_group_id: 'album-1' })));
+    }
+    await vi.advanceTimersByTimeAsync(1500);
+    await h.app.idle();
+    expect(h.model.requests).toHaveLength(0);
+    expect(h.tg.downloads).toEqual([]);
+    expect(h.tg.textsTo(TG.amina.id)).toHaveLength(1);
+  });
+
+  it('refuses an album with an unsupported file before downloading any of its files', async () => {
+    const h = await withFiles(2);
+    const chat = privateChat(TG.amina);
+    await h.deliver(dated(h, part(TG.amina, chat, 'p1', 'look')));
+    await h.deliver(dated(h, documentMessage(TG.amina, chat, { id: 'z1', name: 'a.zip', mime: 'application/zip', size: 100 }, undefined, { media_group_id: 'album-1' })));
+    await h.deliver(dated(h, part(TG.amina, chat, 'p2')));
+    await vi.advanceTimersByTimeAsync(1500);
+    await h.app.idle();
+    expect(h.model.requests).toHaveLength(0);
+    expect(h.tg.downloads).toEqual([]);
+    expect(h.tg.textsTo(TG.amina.id)).toHaveLength(1);
+  });
+});
+
+describe('AlbumCollector', () => {
+  const fakePart = {} as AlbumPart;
+
+  /** A collector whose background records how each task ends, as the app's logs a rejection. */
+  function collect(flush: () => Promise<void>) {
+    const failures: unknown[] = [];
+    let settled = 0;
+    const collector = new AlbumCollector({
+      background: (work) => void work().then(
+        () => void (settled += 1),
+        (error: unknown) => void (failures.push(error), (settled += 1)),
+      ),
+      flush,
+    });
+    return { collector, failures, settled: () => settled };
+  }
+
+  it('hands a synchronous throw of the flush to the background as a rejection and settles', async () => {
+    vi.useFakeTimers();
+    const { collector, failures, settled } = collect(() => {
+      throw new Error('boom');
+    });
+    collector.addPart('k', 'g', fakePart);
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(failures).toEqual([new Error('boom')]);
+    expect(settled()).toBe(1);
+  });
+
+  it('hands a rejected flush to the background as a rejection and settles', async () => {
+    vi.useFakeTimers();
+    const { collector, failures, settled } = collect(() => Promise.reject(new Error('nope')));
+    collector.addPart('k', 'g', fakePart);
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(failures).toEqual([new Error('nope')]);
+    expect(settled()).toBe(1);
   });
 });

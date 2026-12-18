@@ -5,12 +5,17 @@ import type { BotContext } from './context';
 export const ALBUM_QUIET_MS = 1500;
 /** Most files of one album handed to the model; the rest are dropped. */
 export const ALBUM_MAX_FILES = 5;
+/** How long after its answer started a part of an album is still taken for a late part of it. */
+export const ALBUM_LATE_MS = 10_000;
 
-/** One message of an album, or the text that joins it, with its words once the bot's own mention is cut (null when not addressed to the bot). */
+/** One message of an album, or the text that joins it. */
 export interface AlbumPart {
   ctx: BotContext;
   message: Message;
+  /** Its words once the bot's own mention is cut, or null when it is not addressed to the bot. */
   addressed: string | null;
+  /** Its caption or text once the bot's own mention is cut, addressed or not. */
+  words: string;
 }
 
 /** What an album came to when it went quiet: its files in arrival order, and the texts that joined it. */
@@ -21,18 +26,16 @@ export interface Album {
 
 interface Pending extends Album {
   groupId: string;
-  timer: ReturnType<typeof setTimeout>;
+  timer?: ReturnType<typeof setTimeout>;
   settle: () => void;
+  fail: (error: unknown) => void;
 }
 
 export interface AlbumCollectorOptions {
-  /** Starts work that outlives the update; the collector keeps one task open per pending album, so the app's idle waits for it. */
+  /** Starts work that outlives the update; the collector keeps one task open per pending album, and it rejects when the album's request fails. */
   background: (work: () => Promise<void>) => void;
-  /** Runs the request of a finished album; its failure is the caller's to log. */
+  /** Runs the request of a finished album. */
   flush: (album: Album) => Promise<void>;
-  quietMs?: number;
-  setTimer?: (run: () => void, ms: number) => ReturnType<typeof setTimeout>;
-  clearTimer?: (timer: ReturnType<typeof setTimeout>) => void;
 }
 
 /**
@@ -43,24 +46,21 @@ export interface AlbumCollectorOptions {
  */
 export class AlbumCollector {
   private readonly pending = new Map<string, Pending>();
-  private readonly quietMs: number;
-  private readonly setTimer: NonNullable<AlbumCollectorOptions['setTimer']>;
-  private readonly clearTimer: NonNullable<AlbumCollectorOptions['clearTimer']>;
+  /** The album each conversation last had answered, and until when its late parts are ignored. */
+  private readonly flushed = new Map<string, { groupId: string; until: number }>();
 
-  constructor(private readonly options: AlbumCollectorOptions) {
-    this.quietMs = options.quietMs ?? ALBUM_QUIET_MS;
-    this.setTimer = options.setTimer ?? ((run, ms) => setTimeout(run, ms));
-    this.clearTimer = options.clearTimer ?? ((timer) => clearTimeout(timer));
-  }
+  constructor(private readonly options: AlbumCollectorOptions) {}
 
-  /** Adds a file message of album `groupId`; an album of the same sender still pending under another id is run first. */
+  /** Adds a file message of album `groupId`; an album of the same sender still pending under another id is run first. A late part of an album answered a moment ago is dropped. */
   addPart(key: string, groupId: string, part: AlbumPart): void {
+    const late = this.flushed.get(key);
+    if (late !== undefined && late.groupId === groupId && Date.now() <= late.until) return;
     const current = this.pending.get(key);
     if (current !== undefined && current.groupId !== groupId) this.run(key, current);
     const album = this.pending.get(key) ?? this.open(key, groupId);
     album.parts.push(part);
-    this.clearTimer(album.timer);
-    album.timer = this.setTimer(() => this.run(key, album), this.quietMs);
+    clearTimeout(album.timer);
+    album.timer = setTimeout(() => this.run(key, album), ALBUM_QUIET_MS);
   }
 
   /** Joins a text of the same sender to the album pending for `key`; false when none is pending. */
@@ -71,18 +71,31 @@ export class AlbumCollector {
     return true;
   }
 
+  /** Runs every pending album at once, as at shutdown, when no timer may be waited for. */
+  flushAll(): void {
+    for (const [key, album] of [...this.pending]) this.run(key, album);
+  }
+
   private open(key: string, groupId: string): Pending {
     let settle!: () => void;
-    const open = new Promise<void>((resolve) => (settle = resolve));
+    let fail!: (error: unknown) => void;
+    const open = new Promise<void>((resolve, reject) => {
+      settle = resolve;
+      fail = reject;
+    });
     this.options.background(() => open);
-    const album: Pending = { groupId, parts: [], texts: [], timer: undefined as unknown as ReturnType<typeof setTimeout>, settle };
+    const album: Pending = { groupId, parts: [], texts: [], settle, fail };
     this.pending.set(key, album);
     return album;
   }
 
   private run(key: string, album: Pending): void {
-    this.clearTimer(album.timer);
+    clearTimeout(album.timer);
     if (this.pending.get(key) === album) this.pending.delete(key);
-    void this.options.flush(album).then(album.settle, album.settle);
+    const now = Date.now();
+    for (const [other, entry] of this.flushed) if (entry.until < now) this.flushed.delete(other);
+    this.flushed.set(key, { groupId: album.groupId, until: now + ALBUM_LATE_MS });
+    // An async wrapper turns a synchronous throw into the same rejection as a failed request.
+    void (async () => this.options.flush(album))().then(album.settle, album.fail);
   }
 }

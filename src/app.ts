@@ -136,7 +136,7 @@ export interface App {
   sweep: () => Promise<void>;
   /** Resolves when every answer in progress has finished. */
   idle: () => Promise<void>;
-  /** Stops polling Telegram, then waits for answers and the sweep in progress. */
+  /** Stops polling Telegram, answers albums still being collected, then waits for answers and the sweep in progress. */
   shutdown: () => Promise<void>;
   /** The mail access rule; null when mail is not configured. */
   mailAccess: MailAccess | null;
@@ -379,28 +379,27 @@ export function createApp(options: AppOptions): App {
   if (reminders) bot.use(reminders.composer);
   bot.use(callbackComposer({ access, actions, logger, lock, background }));
   bot.use(pollComposer({ store: options.store, logger, clock }));
-  bot.use(
-    messageComposer({
-      access,
-      assistant,
-      lock,
-      logger,
-      pick,
-      background,
-      ...(options.brief ? { brief: options.brief } : {}),
-      briefRecipients: register.brief,
-      people: options.people,
-      store: options.store,
-      clock,
-      answers,
-      memory,
-      fetchFile: options.fetchFile ?? telegramFetcher(options.token),
-      spend,
-      ...(options.transcribe ? { transcribe: options.transcribe } : {}),
-      linkTargets,
-      ...(memberVisible ? { memberVisible } : {}),
-    }),
-  );
+  const messages = messageComposer({
+    access,
+    assistant,
+    lock,
+    logger,
+    pick,
+    background,
+    ...(options.brief ? { brief: options.brief } : {}),
+    briefRecipients: register.brief,
+    people: options.people,
+    store: options.store,
+    clock,
+    answers,
+    memory,
+    fetchFile: options.fetchFile ?? telegramFetcher(options.token),
+    spend,
+    ...(options.transcribe ? { transcribe: options.transcribe } : {}),
+    linkTargets,
+    ...(memberVisible ? { memberVisible } : {}),
+  });
+  bot.use(messages.composer);
 
   let sweeping: Promise<unknown> = Promise.resolve();
   const sweep = (): Promise<void> => {
@@ -422,6 +421,8 @@ export function createApp(options: AppOptions): App {
 
   const shutdown = async (): Promise<void> => {
     await bot.stop().catch((error: unknown) => logError(logger, error, 'bot_stop_failed'));
+    // An album still waiting for its quiet time is answered now, not lost.
+    messages.flushAlbums();
     await idle();
     await sweeping;
     await reminders?.idle();

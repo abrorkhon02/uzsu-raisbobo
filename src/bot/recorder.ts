@@ -1,11 +1,8 @@
 import type { Message } from 'grammy/types';
 import type { Middleware } from 'grammy';
 import type { ChatMemory } from '../memory/chatMemory';
-import { carriesFile, memoryText } from './attachments';
+import { memoryText } from './attachments';
 import type { BotContext } from './context';
-
-/** Albums whose first message was stored, kept to skip their other parts. */
-const ALBUMS_REMEMBERED = 500;
 
 export interface RecorderOptions {
   memory: ChatMemory;
@@ -48,8 +45,6 @@ function senderName(message: Message): string {
  */
 export function recorder(options: RecorderOptions): Middleware<BotContext> {
   const { memory, background } = options;
-  // An album arrives as several messages; only its first file message is stored, and the album handler rewrites it as the whole album.
-  const albums = new Set<string>();
   return async (ctx, next) => {
     if (ctx.chat?.type === 'private') {
       let settle!: (recorded: Promise<void>) => void;
@@ -70,12 +65,6 @@ export function recorder(options: RecorderOptions): Middleware<BotContext> {
     const message = ctx.message;
     const edited = ctx.editedMessage;
     let recorded: Promise<void> | null = null;
-    if (message !== undefined && message.media_group_id !== undefined && carriesFile(message)) {
-      const album = `${message.chat.id}:${message.media_group_id}`;
-      if (albums.has(album)) return Promise.resolve();
-      albums.add(album);
-      if (albums.size > ALBUMS_REMEMBERED) albums.delete(albums.values().next().value!);
-    }
     if (message !== undefined) {
       const text = textOf(message);
       if (text !== undefined) {
