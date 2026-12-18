@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { GrammyError } from 'grammy';
 import { deliverAnswer } from '../../src/format/deliver';
 import { toTelegramHtml } from '../../src/format/html';
-import { filterLinks, filterPlainLinks, telegramTargets, type LinkPolicy } from '../../src/format/links';
+import { filterLinks, filterPlainLinks, inertAddresses, telegramTargets, type LinkPolicy } from '../../src/format/links';
 import { createLogger } from '../../src/logger';
 
 const TELEGRAM = telegramTargets([-1001234567890], ['https://t.me/+InviteHash', 'https://t.me/uzsu_de', 'https://forms.gle/abc'], 'RaisBoboBot');
@@ -164,6 +164,18 @@ describe('email addresses', () => {
     expect(filterLinks('<a href="https://linear.app/x">a@b.com</a>', policy())).toBe('<a href="https://linear.app/x">a[@]b[.]com</a>');
   });
 
+  it('are made inert inside a spoiler, which stays whole around the text', () => {
+    expect(filtered('||Contact person@example.com||')).toBe('<tg-spoiler>Contact person[@]example[.]com</tg-spoiler>');
+    expect(filterLinks('<tg-spoiler>a@b.com</tg-spoiler> and a@b.com', policy())).toBe('<tg-spoiler>a[@]b[.]com</tg-spoiler> and <code>a@b.com</code>');
+    expect(filterLinks('<blockquote><tg-spoiler>x a@b.com y</tg-spoiler></blockquote>', policy())).toBe('<blockquote><tg-spoiler>x a[@]b[.]com y</tg-spoiler></blockquote>');
+  });
+
+  it('are made inert, not rewritten, when the tags do not nest', () => {
+    expect(filterLinks('<b>a@example.com', policy())).toBe('<b>a[@]example[.]com');
+    expect(filterLinks('<b><i>a@example.com</b></i>', policy())).toBe('<b><i>a[@]example[.]com</b></i>');
+    expect(filterLinks('a@example.com</b>', policy())).toBe('a[@]example[.]com</b>');
+  });
+
   it('leave the @handle rule for real handles', () => {
     expect(filtered('Mail a@b.com or ask @mallory', 'ask @alice')).toBe(`Mail <code>a@b.com</code> or ask @${ZWJ}mallory`);
   });
@@ -290,5 +302,21 @@ describe('an answer cut into several messages', () => {
     expect(sent).toHaveLength(2);
     expect(sent[0]).toBe(`x (${url}`.slice(0, 4096));
     expect(sent[1]).toBe('evil[.]com/login)');
+  });
+});
+
+describe('inertAddresses', () => {
+  it('makes plain addresses inert', () => {
+    expect(inertAddresses('Mail a@b.com or evil.com@gmail.com.')).toBe('Mail a[@]b[.]com or evil[.]com[@]gmail[.]com.');
+  });
+
+  it('finds an address split by invisible characters and keeps those characters', () => {
+    expect(inertAddresses('a@exam\u200Bple.com')).toBe('a[@]exam\u200Bple[.]com');
+    expect(inertAddresses('a\u2060@b.com')).toBe('a\u2060[@]b[.]com');
+  });
+
+  it('keeps the joiner after a refused @handle', () => {
+    expect(inertAddresses(`ping @${ZWJ}mallory and a@b.com`)).toBe(`ping @${ZWJ}mallory and a[@]b[.]com`);
+    expect(inertAddresses(`a@${ZWJ}b.com`)).toBe(`a[@]${ZWJ}b[.]com`);
   });
 });

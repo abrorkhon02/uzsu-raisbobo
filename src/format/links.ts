@@ -217,20 +217,27 @@ const LETTER = /^\p{L}$/u;
  * selectors, keycaps and tags. The texts are read as one, in order.
  */
 function normalized(texts: readonly string[]): string[] {
-  let previous = '';
-  let onLetter = false;
-  return texts.map((text) => {
-    const chars = [...text];
-    let out = '';
-    for (const [index, char] of chars.entries()) {
-      const emoji = EMOJI_BASE.test(previous) && (EMOJI_PART.test(char) || (char === ZERO_WIDTH_JOINER && PICTOGRAPHIC.test(chars[index + 1] ?? '')));
-      if (!emoji && (FORMAT.test(char) || (MARK.test(char) && !onLetter))) continue;
-      if (!MARK.test(char)) onLetter = LETTER.test(char);
-      previous = char;
+  const state = { previous: '', onLetter: false };
+  return texts.map((text) => normalizeText(text, state).text);
+}
+
+/** One text normalized as `normalized` does, with the UTF-16 offset in `text` of every unit kept. */
+function normalizeText(text: string, state: { previous: string; onLetter: boolean }): { text: string; offsets: number[] } {
+  const chars = [...text];
+  let out = '';
+  let offset = 0;
+  const offsets: number[] = [];
+  for (const [index, char] of chars.entries()) {
+    const emoji = EMOJI_BASE.test(state.previous) && (EMOJI_PART.test(char) || (char === ZERO_WIDTH_JOINER && PICTOGRAPHIC.test(chars[index + 1] ?? '')));
+    if (emoji || !(FORMAT.test(char) || (MARK.test(char) && !state.onLetter))) {
+      if (!MARK.test(char)) state.onLetter = LETTER.test(char);
+      state.previous = char;
       out += char;
+      for (let unit = 0; unit < char.length; unit += 1) offsets.push(offset + unit);
     }
-    return out;
-  });
+    offset += char.length;
+  }
+  return { text: out, offsets };
 }
 
 /** The piece without the punctuation around a link: the part a URL parser should judge. */
@@ -372,12 +379,14 @@ function tagName(html: string): { name: string; closing: boolean } | null {
 /**
  * How a plain email address in text under these open tags is shown: `code`
  * when it already sits in a code span, `wrap` when only formatting is open and
- * a code span can be put around it, null when neither (a kept link, a tag
- * outside the set, or formatting outside a blockquote), so it is made inert.
+ * a code span can be put around it, null when neither (a kept link, a spoiler,
+ * a tag outside the set, or formatting outside a blockquote), so it is made inert.
  */
 function addressContext(open: readonly OpenTag[]): 'code' | 'wrap' | null {
   if (open.some((tag) => tag.name === 'a')) return null;
   if (open.some((tag) => CODE.has(tag.name))) return 'code';
+  // A spoiler hides its text: an address in it is made inert there, never lifted out into a code span.
+  if (open.some((tag) => tag.name === 'tg-spoiler')) return null;
   let formatting = false;
   for (const tag of open) {
     if (AROUND_CODE.has(tag.name)) formatting = true;
@@ -410,6 +419,19 @@ function withoutEmptyPairs(tokens: readonly Token[]): Token[] {
     out.push(token);
   }
   return out;
+}
+
+/** Whether the tags nest properly: every closing tag closes the innermost open one, and none stays open. */
+function balanced(tokens: readonly Token[]): boolean {
+  const stack: string[] = [];
+  for (const token of tokens) {
+    if (token.kind !== 'tag') continue;
+    const tag = tagName(token.html);
+    if (tag === null) continue;
+    if (!tag.closing) stack.push(tag.name);
+    else if (stack.pop() !== tag.name) return false;
+  }
+  return stack.length === 0;
 }
 
 /**
@@ -454,6 +476,9 @@ function applyLinkRule(html: string, policy: LinkPolicy, codeSpans: boolean): st
     }
     kept.push(token);
   }
+
+  // Tags that do not nest cannot be rewritten safely: every address is made inert instead.
+  if (!balanced(kept)) codeSpans = false;
 
   // Each text token with the tags open around it, as the kept tags nest.
   const stack: OpenTag[] = [];
@@ -525,13 +550,14 @@ export function filterPlainLinks(text: string, policy: LinkPolicy): string {
  * else the rule already judged and is left as it is.
  */
 export function inertAddresses(text: string): string {
-  let out = '';
-  let last = 0;
-  for (const piece of pieces(text)) {
+  // Pieces are found in the text Telegram reads (invisible characters removed) and the
+  // replacements land on the original, so a joiner after a refused @handle stays.
+  const { text: visible, offsets } = normalizeText(text, { previous: '', onLetter: false });
+  const result = text.split('');
+  for (const piece of pieces(visible)) {
     if (!EMAIL.test(piece.text.replace(/\.+$/, ''))) continue;
     const [start, stop] = candidateRange(piece.text);
-    out += text.slice(last, piece.at) + [...piece.text.split('').entries()].map(([i, char]) => inertChar(char, i >= start && i < stop)).join('');
-    last = piece.at + piece.text.length;
+    for (let i = 0; i < piece.text.length; i += 1) result[offsets[piece.at + i]!] = inertChar(piece.text[i]!, i >= start && i < stop);
   }
-  return out + text.slice(last);
+  return result.join('');
 }
