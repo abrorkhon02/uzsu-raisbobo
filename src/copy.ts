@@ -17,7 +17,7 @@ export const SAVE_FOR_MEMBERS_BUTTON = 'Members too';
 /** The last line of a save card while it waits: nothing is saved until one of the two save buttons is pressed. */
 export const SAVE_QUESTION = 'Confidential for leadership, or shareable with members?';
 /** First line inside the collapsed details of an answer. */
-export const DETAILS_TITLE = 'Detailed answer';
+export const DETAILS_TITLE = 'Details';
 export const OPEN_IN_ADMIN = 'Open in admin';
 
 /** First line of every comment the bot writes in Linear for an add_comment action. */

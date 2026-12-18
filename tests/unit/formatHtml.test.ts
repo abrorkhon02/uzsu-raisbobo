@@ -130,7 +130,7 @@ describe('plain fallbacks', () => {
 
   it('keeps a pre as its text, spaces, pipes and line breaks included', () => {
     expect(htmlToPlain('<pre>  a | b\n  c | d</pre>')).toBe('  a | b\n  c | d');
-    expect(htmlToPlain('<blockquote expandable><b>Detailed answer</b>\n<pre>  a | b</pre></blockquote>')).toBe('> Detailed answer\n>   a | b');
+    expect(htmlToPlain('<blockquote expandable><b>Details</b>\n<pre>  a | b</pre></blockquote>')).toBe('> Details\n>   a | b');
   });
 
   it('drops fence lines in toPlainText and leaves the chart text unchanged', () => {
