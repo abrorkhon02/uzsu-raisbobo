@@ -121,6 +121,8 @@ export interface TurnFacts {
   statusAnswered?: () => Promise<void>;
   /** Set once the turn's status_round started sending; a second call in the turn is refused. */
   statusRoundSent?: boolean;
+  /** Set once untrusted text (a public Google file) came back in the turn: later tools run as in a file turn. */
+  untrusted?: boolean;
 }
 
 /**
@@ -175,7 +177,7 @@ export const FILE_TURN_REFUSAL =
 
 /** What a member hears back for any tool outside the member tools. */
 export const MEMBER_TOOL_REFUSAL =
-  'That tool is not available to this person. A member may search the knowledge, recall chat messages, ask about this chat\'s history, make the bot forget only their own message by replying to it, and set, list and cancel their own private reminders; no Linear, mail, brief or saving.';
+  'That tool is not available to this person. A member may search the knowledge, recall chat messages, ask about this chat\'s history, read public Google files, make the bot forget only their own message by replying to it, and set, list and cancel their own private reminders; no Linear, mail, brief or saving.';
 
 /** What an officer hears back for any tool outside the officer tools. */
 export const OFFICER_TOOL_REFUSAL =
@@ -350,7 +352,8 @@ export class ToolRunner {
     }
     if (!isToolName(name)) return fail(`unknown tool ${JSON.stringify(name).slice(0, 80)}`);
     // A file is untrusted input: a turn that carries one never writes without a card the asker presses.
-    if (context.fileTurn === true && FILE_TURN_REFUSED.has(name)) {
+    const fileTurn = context.fileTurn === true || context.turn?.untrusted === true;
+    if (fileTurn && FILE_TURN_REFUSED.has(name)) {
       this.options.logger.warn({ event: 'file_turn_tool_refused', tool: name }, 'tool refused in a file turn');
       return fail(FILE_TURN_REFUSAL);
     }
@@ -358,7 +361,7 @@ export class ToolRunner {
       this.options.logger.warn({ event: 'file_turn_tool_refused', tool: name }, 'status round refused in a closed turn');
       return fail(STATUS_ROUND_TURN_REFUSAL);
     }
-    if ((context.fileTurn === true || (context.tier === 'exec' && context.turn?.pings?.closed === true)) && PING_TOOLS.has(name)) {
+    if ((fileTurn || (context.tier === 'exec' && context.turn?.pings?.closed === true)) && PING_TOOLS.has(name)) {
       this.options.logger.warn({ event: 'file_turn_tool_refused', tool: name }, 'ping tool refused in a file turn');
       return fail(PING_TURN_REFUSAL);
     }
@@ -1094,6 +1097,7 @@ export class ToolRunner {
         return fail(ERROR_NOTICE);
       default:
         closePings(context.turn?.pings);
+        if (context.turn) context.turn.untrusted = true;
         return ok({ result: result.outcome, content: result.text ?? '' });
     }
   }

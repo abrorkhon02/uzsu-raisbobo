@@ -33,12 +33,12 @@ function scripted(...responses: (Response | (() => Response))[]): { fetch: Publi
 
 describe('parseGoogleLink', () => {
   it('accepts Docs, Sheets and Slides links', () => {
-    expect(parseGoogleLink(doc())).toEqual({ kind: 'document', id: ID, gid: '0' });
-    expect(parseGoogleLink(doc('view'))).toEqual({ kind: 'document', id: ID, gid: '0' });
-    expect(parseGoogleLink(`https://docs.google.com/document/d/${ID}`)).toEqual({ kind: 'document', id: ID, gid: '0' });
-    expect(parseGoogleLink(`https://docs.google.com/document/u/1/d/${ID}/edit?usp=sharing`)).toEqual({ kind: 'document', id: ID, gid: '0' });
-    expect(parseGoogleLink(sheet())).toEqual({ kind: 'spreadsheet', id: ID, gid: '0' });
-    expect(parseGoogleLink(slides)).toEqual({ kind: 'presentation', id: ID, gid: '0' });
+    expect(parseGoogleLink(doc())).toEqual({ kind: 'document', id: ID });
+    expect(parseGoogleLink(doc('view'))).toEqual({ kind: 'document', id: ID });
+    expect(parseGoogleLink(`https://docs.google.com/document/d/${ID}`)).toEqual({ kind: 'document', id: ID });
+    expect(parseGoogleLink(`https://docs.google.com/document/u/1/d/${ID}/edit?usp=sharing`)).toEqual({ kind: 'document', id: ID });
+    expect(parseGoogleLink(sheet())).toEqual({ kind: 'spreadsheet', id: ID });
+    expect(parseGoogleLink(slides)).toEqual({ kind: 'presentation', id: ID });
     expect(parseGoogleLink(`  ${doc()}  `)?.id).toBe(ID);
   });
 
@@ -75,9 +75,9 @@ describe('parseGoogleLink', () => {
 
 describe('exportUrl', () => {
   it('builds the export address from the parts only', () => {
-    expect(exportUrl({ kind: 'document', id: ID, gid: '0' })).toBe(`https://docs.google.com/document/d/${ID}/export?format=txt`);
+    expect(exportUrl({ kind: 'document', id: ID })).toBe(`https://docs.google.com/document/d/${ID}/export?format=txt`);
     expect(exportUrl({ kind: 'spreadsheet', id: ID, gid: '77' })).toBe(`https://docs.google.com/spreadsheets/d/${ID}/export?format=csv&gid=77`);
-    expect(exportUrl({ kind: 'presentation', id: ID, gid: '0' })).toBe(`https://docs.google.com/presentation/d/${ID}/export/txt`);
+    expect(exportUrl({ kind: 'presentation', id: ID })).toBe(`https://docs.google.com/presentation/d/${ID}/export/txt`);
   });
 });
 
@@ -105,7 +105,7 @@ describe('readPublicGoogleFile', () => {
   it('reads the first tab of a sheet without a gid', async () => {
     const s = scripted(text('a,b\n'));
     await readPublicGoogleFile(sheet(), { fetch: s.fetch });
-    expect(s.urls[0]).toContain('&gid=0');
+    expect(s.urls).toEqual([`https://docs.google.com/spreadsheets/d/${ID}/export?format=csv`]);
   });
 
   it('reads a slides deck', async () => {
@@ -200,6 +200,21 @@ describe('readPublicGoogleFile', () => {
     expect(Number(note[2])).toBe(rows);
     expect(Number(note[1])).toBe(rows - kept);
     expect(out.split('\n').filter((line) => line.startsWith('ccc')).every((line) => line === `${'c'.repeat(98)},1`)).toBe(true);
+  });
+
+  it('keeps the readable prefix of a first row over the budget and says so', async () => {
+    const result = await readPublicGoogleFile(sheet(), { fetch: scripted(text(`${'z'.repeat(MAX_RETURN_CHARS * 2)},1\nnext,2\n`)).fetch });
+    const out = result.text!;
+    expect(out.length).toBeLessThanOrEqual(MAX_RETURN_CHARS);
+    expect(out).toContain('zzzzzzzzzz');
+    expect(out).toContain('[Row 1 cut: it is longer than can be read. 1 more rows cut.]');
+  });
+
+  it('returns an error for a response without a body stream', async () => {
+    const bodyless = { status: 200, headers: new Headers({ 'content-type': 'text/plain' }), body: null, arrayBuffer: () => Promise.reject(new Error('must not buffer')) } as unknown as Response;
+    const result = await readPublicGoogleFile(doc(), { fetch: scripted(bodyless).fetch });
+    expect(result.outcome).toBe('error');
+    expect(result.text).toBeUndefined();
   });
 
   it('keeps a quoted cell with a line break inside its row', async () => {

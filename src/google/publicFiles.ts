@@ -18,8 +18,8 @@ export interface PublicFileResult {
 export interface ParsedGoogleLink {
   kind: PublicFileKind;
   id: string;
-  /** Sheets only: the tab, digits. */
-  gid: string;
+  /** Sheets only: the tab, digits, when the link named one; otherwise Google gives the first tab. */
+  gid?: string;
 }
 
 export type PublicFetch = (url: string, init: { redirect: 'manual'; signal: AbortSignal; headers: Record<string, string> }) => Promise<Response>;
@@ -59,7 +59,7 @@ export function parseGoogleLink(input: string): ParsedGoogleLink | null {
   const match = PATH.exec(url.pathname);
   if (!match) return null;
   const kind = KINDS[match[1]!]!;
-  let gid = '0';
+  let gid: string | undefined;
   if (kind === 'spreadsheet') {
     const fragment = /(?:^#|&)gid=([^&]*)/.exec(url.hash)?.[1];
     const given = url.searchParams.get('gid') ?? fragment;
@@ -68,7 +68,7 @@ export function parseGoogleLink(input: string): ParsedGoogleLink | null {
       gid = given;
     }
   }
-  return { kind, id: match[2]!, gid };
+  return gid === undefined ? { kind, id: match[2]! } : { kind, id: match[2]!, gid };
 }
 
 /** The export address of a parsed link, built from its parts only. */
@@ -77,7 +77,7 @@ export function exportUrl(link: ParsedGoogleLink): string {
     case 'document':
       return `https://${DOCS_HOST}/document/d/${link.id}/export?format=txt`;
     case 'spreadsheet':
-      return `https://${DOCS_HOST}/spreadsheets/d/${link.id}/export?format=csv&gid=${link.gid}`;
+      return `https://${DOCS_HOST}/spreadsheets/d/${link.id}/export?format=csv${link.gid === undefined ? '' : `&gid=${link.gid}`}`;
     case 'presentation':
       return `https://${DOCS_HOST}/presentation/d/${link.id}/export/txt`;
   }
@@ -94,10 +94,7 @@ function redirectTarget(url: URL): Target {
 }
 
 async function readBody(response: Response): Promise<{ bytes: Uint8Array; cut: boolean }> {
-  if (!response.body) {
-    const all = new Uint8Array(await response.arrayBuffer());
-    return all.length > MAX_BODY_BYTES ? { bytes: all.subarray(0, MAX_BODY_BYTES), cut: true } : { bytes: all, cut: false };
-  }
+  if (!response.body) throw new Error('response has no body stream');
   const reader: ReadableStreamDefaultReader<Uint8Array> = response.body.getReader();
   const chunks: Uint8Array[] = [];
   let total = 0;
@@ -150,13 +147,21 @@ export function frame(kind: PublicFileKind, content: string, bodyCut: boolean): 
     const rows = csvRows(content);
     const kept: string[] = [];
     let size = 0;
+    let rowCut = false;
     for (const row of rows) {
-      if (size + row.length > budget) break;
+      if (size + row.length > budget) {
+        // A first row over the budget keeps its readable prefix.
+        if (kept.length === 0) {
+          kept.push(row.slice(0, budget));
+          rowCut = true;
+        }
+        break;
+      }
       kept.push(row);
       size += row.length;
     }
     const cutRows = rows.length - kept.length;
-    const note = cutRows > 0 ? `\n[${cutRows} of ${rows.length} rows cut: the sheet is longer than can be read.]` : bodyCut ? '\n[The file is larger than can be read: the rest was cut.]' : '';
+    const note = rowCut ? `\n[Row 1 cut: it is longer than can be read.${rows.length > 1 ? ` ${rows.length - 1} more rows cut.` : ''}]` : cutRows > 0 ? `\n[${cutRows} of ${rows.length} rows cut: the sheet is longer than can be read.]` : bodyCut ? '\n[The file is larger than can be read: the rest was cut.]' : '';
     return `${header}${kept.join('')}${note}`;
   }
   if (content.length <= budget && !bodyCut) return `${header}${content}`;
