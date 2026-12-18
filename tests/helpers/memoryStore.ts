@@ -8,6 +8,9 @@ import { tokenize } from '../../src/knowledge/index';
 import type { MailWatchState } from '../../src/mail/types';
 import { REMINDER_CLAIM_LEASE_MS } from '../../src/store/types';
 import type {
+  CalendarAccount,
+  CalendarLinkRequest,
+  NewCalendarLinkRequest,
   PendingKind,
   ActionFactOutcome,
   ActionFactSave,
@@ -86,6 +89,10 @@ export class MemoryStore extends MemoryReminderStore implements Store {
   readonly forumTopics = new Map<string, ForumTopic>();
   /** Status asks by "<chat id>:<message id>". */
   readonly statusAsks = new Map<string, StatusAsk>();
+  /** The connected Google account of the calendar. */
+  calendarAccount: CalendarAccount | null = null;
+  /** Calendar link requests by id. */
+  readonly calendarLinkRequests = new Map<string, CalendarLinkRequest>();
 
   createPending(action: NewPendingAction): Promise<void> {
     if (this.pending.has(action.id)) return Promise.reject(new Error('duplicate id'));
@@ -1253,6 +1260,70 @@ export class MemoryStore extends MemoryReminderStore implements Store {
       }
     }
     return Promise.resolve(purged);
+  }
+
+  createCalendarLinkRequest(request: NewCalendarLinkRequest): Promise<CalendarLinkRequest> {
+    if ([...this.calendarLinkRequests.values()].some((row) => row.secretHash === request.secretHash)) {
+      return Promise.reject(new Error('unique violation: secret_hash'));
+    }
+    for (const row of this.calendarLinkRequests.values()) {
+      if (row.telegramUserId === request.telegramUserId && row.consumedAt === null && row.revokedAt === null) row.revokedAt = request.createdAt;
+    }
+    const saved: CalendarLinkRequest = { id: randomUUID(), ...structuredClone(request), stateHash: null, pkceVerifierEnc: null, consumedAt: null, revokedAt: null };
+    this.calendarLinkRequests.set(saved.id, saved);
+    return Promise.resolve(structuredClone(saved));
+  }
+
+  private openLinkRequest(row: CalendarLinkRequest, now: Date): boolean {
+    return row.consumedAt === null && row.revokedAt === null && row.expiresAt > now;
+  }
+
+  findOpenCalendarLinkRequest(secretHash: string, now: Date): Promise<CalendarLinkRequest | null> {
+    const row = [...this.calendarLinkRequests.values()].find((r) => r.secretHash === secretHash && r.stateHash === null && this.openLinkRequest(r, now));
+    return Promise.resolve(row === undefined ? null : structuredClone(row));
+  }
+
+  openCalendarLinkRequest(id: string, stateHash: string, pkceVerifierEnc: string, now: Date): Promise<boolean> {
+    const row = this.calendarLinkRequests.get(id);
+    if (row === undefined || row.stateHash !== null || !this.openLinkRequest(row, now)) return Promise.resolve(false);
+    if ([...this.calendarLinkRequests.values()].some((r) => r.stateHash === stateHash)) return Promise.reject(new Error('unique violation: state_hash'));
+    row.stateHash = stateHash;
+    row.pkceVerifierEnc = pkceVerifierEnc;
+    return Promise.resolve(true);
+  }
+
+  consumeCalendarLinkRequest(stateHash: string, now: Date): Promise<CalendarLinkRequest | null> {
+    const row = [...this.calendarLinkRequests.values()].find((r) => r.stateHash === stateHash && this.openLinkRequest(r, now));
+    if (row === undefined) return Promise.resolve(null);
+    row.consumedAt = now;
+    return Promise.resolve(structuredClone(row));
+  }
+
+  pruneCalendarLinkRequests(before: Date): Promise<number> {
+    let pruned = 0;
+    for (const [id, row] of this.calendarLinkRequests) {
+      if (row.createdAt < before) {
+        this.calendarLinkRequests.delete(id);
+        pruned += 1;
+      }
+    }
+    return Promise.resolve(pruned);
+  }
+
+  getCalendarAccount(): Promise<CalendarAccount | null> {
+    return Promise.resolve(this.calendarAccount === null ? null : structuredClone(this.calendarAccount));
+  }
+
+  saveCalendarAccount(account: CalendarAccount): Promise<void> {
+    this.calendarAccount = structuredClone(account);
+    return Promise.resolve();
+  }
+
+  deleteCalendarAccount(onlyIfToken?: string): Promise<boolean> {
+    const account = this.calendarAccount;
+    if (account === null || (onlyIfToken !== undefined && account.refreshTokenEnc !== onlyIfToken)) return Promise.resolve(false);
+    this.calendarAccount = null;
+    return Promise.resolve(true);
   }
 }
 

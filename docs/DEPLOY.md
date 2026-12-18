@@ -271,6 +271,59 @@ APPLICATION_BASELINE_LIMIT=1000
 
 `VERIFY_ADMIN_BASE_URL` is optional and must be an https URL without credentials, query or fragment; with it, each alert ends with `<base>/applications`, the admin applications list, where the reference can be searched. Delivery state lives in the bot's own table `application_alert_deliveries` (created by `prisma migrate deploy`): a failed send is retried with backoff for about 8 hours, then logged as `application_alert_gave_up` and left as `failed_permanent`. Restart the bot (`pm2 restart uzsu-raisbobo`). The start is one read of the Verify database plus one transaction in the bot's database that stores the cursor and records the applications read (the newest one and those up to 10 minutes before it, for routed recipients) as already sent; alerts begin with applications that commit after that read. A failed start leaves nothing behind and is retried on the next tick. Afterwards each tick alerts every routed recipient that has no delivery row yet for an application in the scan range (the applications after the cursor and those up to 10 minutes before it), so a recipient routed later is alerted once for applications still in that range, and never for older ones. A start that would suppress more than `APPLICATION_BASELINE_LIMIT` applications (optional, a whole number from 1 to 100000, default 1000) is refused: nothing is written or sent and `application_alert_baseline_too_large` is logged on every tick. Raise `APPLICATION_BASELINE_LIMIT` above the number of applications in the Verify table window and restart; the start then goes through the same single transaction. There is no manual SQL start: it would skip the suppression rows and replay old alerts. The scan after the start reads at most 1000 older rows of the lookback window per tick, so a recipient routed later can be missed for a pair when more than 1000 older applications sit in the window while fresher ones advance the cursor; the same cap can delay or hide a late-committing (backdated) application when more than 1000 earlier rows sit in the lookback window. A malformed routes file or a recipient missing from `people.json` stops the start with the entry index and the rule, never a value.
 
+### Google Calendar connection
+
+Rais owns every calendar event: one UzSU Google account creates the meetings and sends the invitations. Members connect nothing. The account is connected once, by one admin, with `/calendar connect` in a private chat with the bot.
+
+The calendar is off until all five settings are present: `RAIS_HTTP_PORT` (default 3390; `0` turns it off), `CALENDAR_TOKEN_KEY`, `CALENDAR_ADMIN_TELEGRAM_ID` (the Telegram user id of the admin, the only person `/calendar` answers; for everyone else and in groups the command is an ordinary message), `CALENDAR_ACCOUNT_EMAIL` (the Rais Google account, the only one the sign-in accepts; a grant from any other account is revoked and not stored) and the OAuth client file `GOOGLE_OAUTH_CLIENT_FILE` (default `config/google-oauth.json`). A missing setting logs `calendar_off` with the reason and `/calendar` is not installed; a malformed value stops the start with the variable name, never the value. With the calendar on, the bot serves `/`, `/privacy` and the Google sign-in on `127.0.0.1:<RAIS_HTTP_PORT>` only, and logs `calendar_on`.
+
+The client file is the Google Cloud "Web application" client JSON of the "Rais" project, copied to the server and never committed (gitignored, excluded from the release `rsync`). Its first redirect URI must be `https://rais.studentsunion.uz/oauth/google/callback`.
+
+```sh
+sudo -u raisbobo -i
+cd ~/app
+chmod 600 config/google-oauth.json
+# Append a fresh 32-byte key to .env without printing it.
+umask 077
+printf 'CALENDAR_TOKEN_KEY=%s\n' "$(openssl rand -base64 32)" >> .env
+grep -c '^CALENDAR_TOKEN_KEY=' .env   # must print 1
+```
+
+The key encrypts the stored Google refresh token. Keep it across releases: a new key makes the stored token unreadable, and the admin then has to connect again. Add the admin and the account to `.env` the same way, for example `CALENDAR_ADMIN_TELEGRAM_ID=123456789` and `CALENDAR_ACCOUNT_EMAIL=rais@example.org`. `prisma migrate deploy` creates the tables `calendar_links` and `calendar_link_requests`.
+
+nginx terminates TLS for `rais.studentsunion.uz` and proxies to the bot (one hop; the bot reads no proxy header):
+
+```nginx
+server {
+    listen 443 ssl http2;
+    server_name rais.studentsunion.uz;
+    # ssl_certificate and ssl_certificate_key from certbot
+    client_max_body_size 1k;
+    location / {
+        limit_except GET { deny all; }
+        proxy_pass http://127.0.0.1:3390;
+        proxy_set_header Host $host;
+        proxy_read_timeout 20s;
+    }
+}
+server {
+    listen 80;
+    server_name rais.studentsunion.uz;
+    return 301 https://$host$request_uri;
+}
+```
+
+Restart the bot (`pm2 restart uzsu-raisbobo`) and check `https://rais.studentsunion.uz/privacy` in a browser. The admin then sends `/calendar connect` and signs in with the Rais account; `/calendar status` shows the account, the granted access and the connection time, and `/calendar disconnect` revokes the token.
+
+After connecting, check that the account can open the Meet calls it creates:
+
+```sh
+cd ~/app
+npm run calendar:probe
+```
+
+The probe creates a 30-minute event with no attendees on the primary calendar, sets its Meet call to open access, reads the setting back and deletes the event. It prints only each step, its HTTP status, the access type and Google's error status or message, never a token, a link, a meeting code or an email, and exits 0 only when Google reports `OPEN`.
+
 ## 2. Release
 
 A release that changes what Rais can do adds a patch note to `src/patchNotes.ts` with its version and date; the bot sends it to the owner at the next start (the alert recipient: `ALERT_TELEGRAM_ID`, else the `owner` of `config/access.json`), and anyone can read every version with `/whatsnew` (the same as `/whatsnew all`, one version with `/whatsnew 0.1`) in private chats and in every group.
@@ -293,12 +346,13 @@ rsync -rlptv --delete \
   --exclude config/mailboxes.json \
   --exclude config/application-routes.json \
   --exclude config/departments.json \
+  --exclude config/google-oauth.json \
   /tmp/raisbobo-release/ <host>:/home/raisbobo/app
 ```
 
 Notes on the `rsync` call:
 
-- `--delete` removes files that left the repository. The excludes protect the server-only `.env`, `config/people.json`, `config/knowledge.md`, `config/knowledge.members.md`, `config/access.json`, `config/mailboxes.json`, `config/application-routes.json`, `config/departments.json` and the build output. Write each exclude without a trailing slash.
+- `--delete` removes files that left the repository. The excludes protect the server-only `.env`, `config/people.json`, `config/knowledge.md`, `config/knowledge.members.md`, `config/access.json`, `config/mailboxes.json`, `config/application-routes.json`, `config/departments.json`, `config/google-oauth.json` and the build output. Write each exclude without a trailing slash.
 - rsync from macOS keeps the local uid. Fix ownership afterwards:
 
 ```sh

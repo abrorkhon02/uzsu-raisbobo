@@ -45,6 +45,8 @@ export interface MessageHandlerOptions {
   brief?: BriefProvider;
   /** The register's brief recipients: the Telegram ids allowed to ask for the brief with /brief. */
   briefRecipients: readonly number[];
+  /** The Telegram id of the calendar admin; absent while the calendar is off. /help lists /calendar for this person only. */
+  calendarAdmin?: number;
   /** Names the execs in the /access summary. */
   people: People;
   /** Register, status asks and the other stores the handler reads. */
@@ -532,7 +534,7 @@ async function handle(turn: Turn, person: Person): Promise<void> {
   const { command, rest } = splitCommand(text);
   const sendHtml = htmlSender(turn, allowed);
   if (command === 'start' && isPrivate) return sendHtml(line('start', options.pick));
-  if (command === 'help' && isPrivate) return sendHtml(assistantHelp(options.briefRecipients.includes(person.telegramId)));
+  if (command === 'help' && isPrivate) return sendHtml(assistantHelp(options.briefRecipients.includes(person.telegramId), options.calendarAdmin === person.telegramId));
   if (command === 'access' && isPrivate && person.telegramId === options.access.register.owner) {
     return sendHtml(accessSummary(options.access.register, options.people, await membersToday(options)));
   }

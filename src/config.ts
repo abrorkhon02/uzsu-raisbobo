@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { parseTokenKey } from './calendar/crypto';
 import { PRICED_MODELS } from './model/cost';
 
 // Environment configuration, validated at boot. A failed validation stops
@@ -57,6 +58,15 @@ const HEALTH_URL_RULE = 'must be an https:// URL without spaces';
 const HEALTH_URL_LIST_RULE = 'must list at most 10 https:// URLs';
 const HEALTH_FILE_RULE = 'must be an absolute path, then @, then the max age in whole hours';
 const HEALTH_FILE_LIST_RULE = 'must list at most 10 entries';
+const HTTP_PORT_RULE = 'must be a whole number from 0 to 65535 (0 turns the calendar off)';
+const CALENDAR_KEY_RULE = 'must be exactly 32 bytes in standard base64, as printed by openssl rand -base64 32';
+const OAUTH_FILE_RULE = 'must be a file path without spaces';
+const CALENDAR_EMAIL_RULE = 'must be one email address, at most 320 characters';
+
+/** The port of the local web server; 0 turns the calendar feature off. */
+export const DEFAULT_HTTP_PORT = 3390;
+/** Where the Google OAuth web client JSON lives, relative to the app folder. */
+export const DEFAULT_GOOGLE_OAUTH_CLIENT_FILE = 'config/google-oauth.json';
 
 /** The door reminder text says 48 hours, so no other delay is accepted. */
 export const REMINDER_HOURS_VALUE = 48;
@@ -314,6 +324,34 @@ export const envSchema = z.object({
     )
     .optional()
     .default([]),
+  /** Port of the web server on 127.0.0.1 (home page, privacy page, Google sign-in); 0 turns the calendar off. */
+  RAIS_HTTP_PORT: z
+    .string()
+    .regex(/^\d{1,5}$/, HTTP_PORT_RULE)
+    .transform(Number)
+    .refine((port) => port <= 65535, HTTP_PORT_RULE)
+    .optional()
+    .default(DEFAULT_HTTP_PORT),
+  /** Key that encrypts the stored Google refresh tokens; unset turns the calendar off. Never log or print it. */
+  CALENDAR_TOKEN_KEY: z
+    .string()
+    .refine((value) => parseTokenKey(value) !== null, CALENDAR_KEY_RULE)
+    .optional(),
+  /** The Google OAuth web client JSON; a missing file turns the calendar off. */
+  GOOGLE_OAUTH_CLIENT_FILE: z.string().regex(/^\S+$/, OAUTH_FILE_RULE).optional().default(DEFAULT_GOOGLE_OAUTH_CLIENT_FILE),
+  /** The one person who may connect, check and disconnect the Rais Google account; unset turns the calendar off. */
+  CALENDAR_ADMIN_TELEGRAM_ID: z
+    .string()
+    .regex(/^[1-9]\d*$/, BRIEF_ID_RULE)
+    .transform(Number)
+    .optional(),
+  /** The only Google account the calendar may connect, lower-cased; unset turns the calendar off. */
+  CALENDAR_ACCOUNT_EMAIL: z
+    .string()
+    .max(320, CALENDAR_EMAIL_RULE)
+    .regex(/^[^\s@]+@[^\s@]+\.[^\s@]+$/, CALENDAR_EMAIL_RULE)
+    .transform((email) => email.toLowerCase())
+    .optional(),
 });
 
 /** One file or directory the brief checks for freshness. */

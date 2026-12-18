@@ -537,6 +537,39 @@ export type RegisterFill = Partial<RegisterFields> & { telegramId?: number; line
  */
 export type RegisterChangeOutcome = 'done' | 'not_running' | 'conflict' | 'missing' | 'stale';
 
+/** The one connected Google account of Rais (CALENDAR_ACCOUNT_EMAIL). The refresh token is stored only encrypted. */
+export interface CalendarAccount {
+  /** The admin who connected it; the encrypted token is bound to this id. */
+  telegramUserId: number;
+  googleEmail: string;
+  /** `v1:<iv>:<tag>:<ciphertext>`, bound to `telegramUserId`. */
+  refreshTokenEnc: string;
+  /** The granted scopes, space-separated, as Google returned them. */
+  scopes: string;
+  connectedAt: Date;
+  updatedAt: Date;
+}
+
+export interface NewCalendarLinkRequest {
+  telegramUserId: number;
+  /** Hex SHA-256 of the link secret; the secret itself is never stored. */
+  secretHash: string;
+  createdAt: Date;
+  expiresAt: Date;
+}
+
+/** One `/calendar connect` link: opened once at the start route, consumed once at the callback. */
+export interface CalendarLinkRequest extends NewCalendarLinkRequest {
+  id: string;
+  /** Hex SHA-256 of the OAuth state, set when the link is opened. */
+  stateHash: string | null;
+  /** The PKCE verifier, encrypted like a refresh token. */
+  pkceVerifierEnc: string | null;
+  consumedAt: Date | null;
+  /** Set when a newer link of the same user replaced this one before it was consumed. */
+  revokedAt: Date | null;
+}
+
 export interface Store extends ReminderStore {
   createPending(action: NewPendingAction): Promise<void>;
   setCardMessage(id: string, messageId: number): Promise<void>;
@@ -853,4 +886,29 @@ export interface Store extends ReminderStore {
   listStatusAsksSince(chatId: number, since: Date): Promise<StatusAsk[]>;
   /** Deletes the status asks asked before `before`; returns how many. */
   purgeStatusAsks(before: Date): Promise<number>;
+  /**
+   * In one transaction revokes every unconsumed, unrevoked link request of the user and stores this one.
+   * Returns the stored row.
+   */
+  createCalendarLinkRequest(request: NewCalendarLinkRequest): Promise<CalendarLinkRequest>;
+  /** The request with this secret hash while it is open: not opened, consumed or revoked, and not expired at `now`. */
+  findOpenCalendarLinkRequest(secretHash: string, now: Date): Promise<CalendarLinkRequest | null>;
+  /**
+   * Marks an open request as opened by setting its state hash and encrypted verifier, once: a conditional update that
+   * fails when the row was opened, consumed or revoked meanwhile, or has expired at `now`. True when it was set.
+   */
+  openCalendarLinkRequest(id: string, stateHash: string, pkceVerifierEnc: string, now: Date): Promise<boolean>;
+  /**
+   * Consumes the opened request with this state hash, atomically: a conditional update that succeeds once, while the row
+   * is unconsumed, unrevoked and not expired at `now`. Returns the row as consumed, or null.
+   */
+  consumeCalendarLinkRequest(stateHash: string, now: Date): Promise<CalendarLinkRequest | null>;
+  /** Deletes link requests created before the date; returns the count. */
+  pruneCalendarLinkRequests(before: Date): Promise<number>;
+  /** The connected Google account, or null. */
+  getCalendarAccount(): Promise<CalendarAccount | null>;
+  /** Stores the account as the only one, in one transaction: any other row is deleted. */
+  saveCalendarAccount(account: CalendarAccount): Promise<void>;
+  /** Deletes the account; with `onlyIfToken`, only while it still holds that encrypted token. True when a row was deleted. */
+  deleteCalendarAccount(onlyIfToken?: string): Promise<boolean>;
 }

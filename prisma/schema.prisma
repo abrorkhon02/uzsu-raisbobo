@@ -606,3 +606,32 @@ model StructureRole {
   @@index([workspace])
   @@map("structure_roles")
 }
+
+// The one connected Rais Google account (a single row; telegram_user_id is the admin who connected it); the refresh token is AES-256-GCM encrypted and bound to the user id.
+model CalendarLink {
+  telegramUserId  BigInt   @id @map("telegram_user_id")
+  googleEmail     String   @map("google_email") @db.VarChar(320)
+  refreshTokenEnc String   @map("refresh_token_enc")
+  scopes          String
+  connectedAt     DateTime @map("connected_at") @db.Timestamptz(3)
+  updatedAt       DateTime @map("updated_at") @db.Timestamptz(3)
+
+  @@map("calendar_links")
+}
+
+// One /calendar connect link; the secret and the OAuth state are stored only as SHA-256 hashes.
+model CalendarLinkRequest {
+  id              String    @id @db.Uuid
+  telegramUserId  BigInt    @map("telegram_user_id")
+  secretHash      String    @unique @map("secret_hash") @db.Char(64)
+  stateHash       String?   @unique @map("state_hash") @db.Char(64)
+  pkceVerifierEnc String?   @map("pkce_verifier_enc")
+  createdAt       DateTime  @map("created_at") @db.Timestamptz(3)
+  expiresAt       DateTime  @map("expires_at") @db.Timestamptz(3)
+  consumedAt      DateTime? @map("consumed_at") @db.Timestamptz(3)
+  revokedAt       DateTime? @map("revoked_at") @db.Timestamptz(3)
+
+  @@index([telegramUserId])
+  @@index([createdAt])
+  @@map("calendar_link_requests")
+}

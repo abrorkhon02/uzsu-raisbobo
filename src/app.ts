@@ -6,6 +6,10 @@ import { Assistant } from './assistant';
 import type { BriefProvider } from './brief/types';
 import { GroupAnswers } from './bot/answers';
 import { callbackComposer, earlyCallbacksComposer } from './bot/callbacks';
+import { calendarComposer } from './calendar/commands';
+import type { CalendarSettings } from './calendar/config';
+import { GoogleClient, type FetchLike } from './calendar/google';
+import { CalendarService } from './calendar/service';
 import { doorComposer } from './door/bot';
 import { wrongDoor } from './door/copy';
 import { DoorService } from './door/service';
@@ -62,6 +66,15 @@ export interface DoorOptions {
   wachterUserId?: number;
   /** Accounts the door ignores completely. */
   observerUserIds?: readonly number[];
+}
+
+/** The Google Calendar connection; absent means the calendar is off. */
+export interface CalendarOptions {
+  settings: CalendarSettings;
+  /** Reaches Google; tests pass a fake. Default: the global fetch. */
+  fetch?: FetchLike;
+  /** Random link secrets, states and verifiers; tests may fix them. */
+  newSecret?: () => string;
 }
 
 export interface AppOptions {
@@ -126,6 +139,8 @@ export interface AppOptions {
   fetchFile?: FileFetcher;
   /** Turns a voice message into text; absent without an ElevenLabs key, and then voice gets a fixed line. */
   transcribe?: Transcriber;
+  /** The Google Calendar connection; absent when the calendar is off. */
+  calendar?: CalendarOptions;
 }
 
 export interface App {
@@ -153,6 +168,10 @@ export interface App {
   door: DoorService | null;
   /** Our own Telegram chats for the link rule, without the bot's username. */
   linkTargets: TelegramTargets;
+  /** The Google Calendar connection; null when the calendar is off. main.ts serves its web routes. */
+  calendar: CalendarService | null;
+  /** Google OAuth and the Calendar API; null when the calendar is off. */
+  google: GoogleClient | null;
 }
 
 export function createApp(options: AppOptions): App {
@@ -354,6 +373,29 @@ export function createApp(options: AppOptions): App {
         ...(doorOptions.observerUserIds === undefined ? {} : { observerUserIds: doorOptions.observerUserIds }),
       })
     : null;
+  const calendarOptions = options.calendar;
+  const google = calendarOptions
+    ? new GoogleClient({
+        client: calendarOptions.settings.client,
+        fetch: calendarOptions.fetch ?? ((input, init) => fetch(input, init)),
+        store: options.store,
+        key: calendarOptions.settings.key,
+        clock,
+        logger,
+      })
+    : null;
+  const calendar =
+    calendarOptions && google
+      ? new CalendarService({
+          settings: calendarOptions.settings,
+          store: options.store,
+          google,
+          clock,
+          logger,
+          sendPrivate: (userId, text) => bot.api.sendMessage(userId, text, { link_preview_options: { is_disabled: true } }),
+          ...(calendarOptions.newSecret ? { newSecret: calendarOptions.newSecret } : {}),
+        })
+      : null;
   const answers = new GroupAnswers();
   bot.use(groupGuard(logger, register.groups.map((group) => group.chatId), doorOptions ? { memberChatId: doorOptions.memberChatId, wrongDoor } : undefined));
   // Learns forum topic names from every group message of the allowed chats, before the handlers.
@@ -381,6 +423,8 @@ export function createApp(options: AppOptions): App {
   }
   // Reminder buttons and commands come before RaisBobo's own handlers; the door handles the member chat first.
   if (reminders) bot.use(reminders.composer);
+  // /calendar answers the admin's private chat before the question path; installed only while the calendar is on.
+  if (calendarOptions && calendar) bot.use(calendarComposer({ adminTelegramId: calendarOptions.settings.adminTelegramId, logger, service: calendar }));
   bot.use(callbackComposer({ access, actions, logger, lock, background }));
   bot.use(pollComposer({ store: options.store, logger, clock }));
   const messages = messageComposer({
@@ -392,6 +436,7 @@ export function createApp(options: AppOptions): App {
     background,
     ...(options.brief ? { brief: options.brief } : {}),
     briefRecipients: register.brief,
+    ...(calendarOptions ? { calendarAdmin: calendarOptions.settings.adminTelegramId } : {}),
     people: options.people,
     store: options.store,
     linear: options.linear,
@@ -418,6 +463,7 @@ export function createApp(options: AppOptions): App {
         doorService?.sweep(),
         register.members === null ? undefined : options.store.pruneMemberUsage(addDays(berlinDate(clock()), -1)),
         options.store.pruneWebSearchUsage(addDays(berlinDate(clock()), -1)),
+        calendar?.sweep(),
       ]);
       for (const outcome of outcomes) if (outcome.status === 'rejected') throw outcome.reason;
     });
@@ -439,5 +485,5 @@ export function createApp(options: AppOptions): App {
     if (interrupted > 0) logger.info({ event: 'actions_interrupted', count: interrupted }, 'stranded actions interrupted');
   };
 
-  return { bot, actions, recover, sweep, idle, shutdown, mailAccess: mail?.access ?? null, spend, access, memory, reminders, door: doorService, linkTargets };
+  return { bot, actions, recover, sweep, idle, shutdown, mailAccess: mail?.access ?? null, spend, access, memory, reminders, door: doorService, linkTargets, calendar, google };
 }

@@ -9,16 +9,19 @@ export const memberMenu: Menu = [
   { command: 'whatsnew', description: 'What is new in Rais' },
 ];
 
+const calendarEntry = { command: 'calendar', description: 'Rais Google account' };
+
 /** The menu of every group Rais is in: /whatsnew, the one command for everyone there. */
 export const groupMenu: Menu = [{ command: 'whatsnew', description: 'What is new in Rais' }];
 
 /** The menu of a private chat with an exec; /brief is listed for the brief recipients only, /tasks only when reminders are configured. */
-export function execMenu(withBrief: boolean, withTasks: boolean): Menu {
+export function execMenu(withBrief: boolean, withTasks: boolean, withCalendar = false): Menu {
   return [
     { command: 'start', description: 'Meet RaisBobo' },
     { command: 'deep', description: 'Think harder, slower' },
     ...(withBrief ? [{ command: 'brief', description: 'Morning brief now' }] : []),
     ...(withTasks ? [{ command: 'tasks', description: 'Your open tasks' }] : []),
+    ...(withCalendar ? [calendarEntry] : []),
     { command: 'whatsnew', description: 'What is new in Rais' },
     { command: 'help', description: 'What I can do' },
   ];
@@ -34,7 +37,7 @@ export function execMenu(withBrief: boolean, withTasks: boolean): Menu {
 export async function syncPrivateMenus(
   api: Pick<Api, 'getMyCommands' | 'setMyCommands'>,
   logger: Logger,
-  people: { exec: readonly number[]; brief: readonly number[]; reminders: boolean },
+  people: { exec: readonly number[]; brief: readonly number[]; reminders: boolean; calendarAdmin?: number },
 ): Promise<boolean> {
   let written = false;
   try {
@@ -49,9 +52,19 @@ export async function syncPrivateMenus(
   }
   for (const id of people.exec) {
     try {
-      if (await syncMenu(api, { type: 'chat', chat_id: id }, execMenu(people.brief.includes(id), people.reminders))) written = true;
+      if (await syncMenu(api, { type: 'chat', chat_id: id }, execMenu(people.brief.includes(id), people.reminders, people.calendarAdmin === id))) written = true;
     } catch (error) {
       // An exec who never opened a private chat with the bot has no chat yet: expected, not a failure.
+      if (chatNotFound(error)) logger.info({ event: 'command_menu_skipped', reason: 'no_private_chat' }, 'command menu skipped');
+      else logError(logger, error, 'command_menu_failed');
+    }
+  }
+  // A calendar admin who is not an exec gets the member menu plus /calendar.
+  const admin = people.calendarAdmin;
+  if (admin !== undefined && !people.exec.includes(admin)) {
+    try {
+      if (await syncMenu(api, { type: 'chat', chat_id: admin }, [...memberMenu, calendarEntry])) written = true;
+    } catch (error) {
       if (chatNotFound(error)) logger.info({ event: 'command_menu_skipped', reason: 'no_private_chat' }, 'command menu skipped');
       else logError(logger, error, 'command_menu_failed');
     }
