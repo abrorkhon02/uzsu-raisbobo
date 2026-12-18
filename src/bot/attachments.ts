@@ -168,7 +168,7 @@ export function precheck(candidate: Candidate, deps: Pick<PrepareDeps, 'logger' 
   return candidate.size !== undefined && candidate.size > limit ? tooBigLine(candidate.kind, candidate.size, deps) : null;
 }
 
-/** Most declared bytes the files of one turn may add up to. */
+/** Most bytes the files of one turn may add up to, declared before the downloads and real after them. */
 export const MAX_TURN_BYTES = 2 * MAX_PDF_BYTES;
 
 /** The refusal line when the declared sizes of one turn's files add up past the turn's limit; null otherwise. */

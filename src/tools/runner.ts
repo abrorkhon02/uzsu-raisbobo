@@ -648,9 +648,10 @@ export class ToolRunner {
       ...(input.to === undefined ? {} : { to: new Date(berlinDayStart(addDays(input.to, 1)).getTime() - 1) }),
       ...(context.placement.chatId < 0 ? { inChat: true } : {}),
     });
-    // The question being answered is stored too and would only echo itself.
+    // The question being answered, and the other messages of its album, are stored too and would only echo themselves.
     const current = context.turn;
-    const others = current === undefined ? found : found.filter((message) => message.chatId !== context.chat.id || message.messageId !== current.messageId);
+    const own = new Set(current === undefined ? [] : [current.messageId, ...(current.siblingIds ?? [])]);
+    const others = found.filter((message) => message.chatId !== context.chat.id || !own.has(message.messageId));
     return { notice: RECALL_NOTICE, messages: others.map(recalledFields) };
   }
 

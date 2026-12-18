@@ -96,7 +96,7 @@ export class AlbumCollector {
     if (this.pending.get(key) === album) this.pending.delete(key);
     const now = this.options.now();
     for (const [other, entry] of this.flushed) if (entry.until < now) this.flushed.delete(other);
-    // Late parts are dropped from the moment the flush starts, and only while it has started a turn.
+    // Late parts are dropped from the moment the flush starts, and only while it has started a turn that did not fail.
     const record = { groupId: album.groupId, until: now + ALBUM_LATE_MS };
     this.flushed.set(key, record);
     // An async wrapper turns a synchronous throw into the same rejection as a failed request.
@@ -105,7 +105,10 @@ export class AlbumCollector {
         if (!started && this.flushed.get(key) === record) this.flushed.delete(key);
         album.settle();
       },
-      album.fail,
+      (error: unknown) => {
+        if (this.flushed.get(key) === record) this.flushed.delete(key);
+        album.fail(error);
+      },
     );
   }
 }
