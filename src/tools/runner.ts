@@ -641,18 +641,18 @@ export class ToolRunner {
   }
 
   private async searchMemory(memory: ChatMemory, asker: MemoryAsker, input: ToolInput<'search_chat_memory'>, context: ToolContext) {
+    // The question being answered, and the other messages of its album, are stored too and would only echo themselves.
+    const current = context.turn;
+    const own = new Set(current === undefined ? [] : [current.messageId, ...(current.siblingIds ?? [])].map((id) => `${context.chat.id}:${id}`));
     const found = await memory.recall(asker, context.chat.id, {
       query: input.query,
+      ...(own.size > 0 ? { exclude: own } : {}),
       ...(input.from === undefined ? {} : { from: berlinDayStart(input.from) }),
       // The `to` day is included up to its last millisecond, Berlin time.
       ...(input.to === undefined ? {} : { to: new Date(berlinDayStart(addDays(input.to, 1)).getTime() - 1) }),
       ...(context.placement.chatId < 0 ? { inChat: true } : {}),
     });
-    // The question being answered, and the other messages of its album, are stored too and would only echo themselves.
-    const current = context.turn;
-    const own = new Set(current === undefined ? [] : [current.messageId, ...(current.siblingIds ?? [])]);
-    const others = found.filter((message) => message.chatId !== context.chat.id || !own.has(message.messageId));
-    return { notice: RECALL_NOTICE, messages: others.map(recalledFields) };
+    return { notice: RECALL_NOTICE, messages: found.map(recalledFields) };
   }
 
   /**
