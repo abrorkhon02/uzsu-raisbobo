@@ -70,6 +70,19 @@ export const MAX_MEMBER_REMINDERS = 3;
 export const REMINDER_REPEATS = ['none', 'daily', 'weekly'] as const;
 export const REMINDER_TARGETS = ['here', 'me'] as const;
 
+/** Meetings: length bounds in minutes, the longest title and description, invitees per meeting and how far ahead one may start. */
+export const MIN_MEETING_MINUTES = 15;
+export const MAX_MEETING_MINUTES = 480;
+export const DEFAULT_MEETING_MINUTES = 60;
+export const MAX_MEETING_TITLE_CHARS = 200;
+export const MAX_MEETING_DESCRIPTION_CHARS = 1000;
+export const MAX_MEETING_INVITEES = 20;
+export const MAX_MEETING_DAYS = 180;
+/** Meetings a member (not leadership) may create per Berlin day. */
+export const MAX_MEMBER_MEETINGS_PER_DAY = 5;
+/** Meetings one list shows. */
+export const MAX_LISTED_MEETINGS = 20;
+
 /** ISO 8601 date and time with a UTC offset: 2026-12-18T18:00:00+01:00 or ...Z. */
 const REMINDER_DUE = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/;
 
@@ -141,6 +154,32 @@ function lineText(field: string, max: number) {
 }
 
 const registerText = lineText;
+
+function meetingStart() {
+  return z
+    .string({ error: 'start must be a string' })
+    .trim()
+    .refine((value) => parseReminderDue(value) !== null, 'start must be an ISO 8601 date and time with a UTC offset, such as 2026-12-18T18:00:00+01:00');
+}
+
+function meetingMinutes() {
+  return z
+    .number({ error: 'duration_minutes must be a number' })
+    .int('duration_minutes must be a whole number')
+    .min(MIN_MEETING_MINUTES, `duration_minutes must be at least ${MIN_MEETING_MINUTES}`)
+    .max(MAX_MEETING_MINUTES, `duration_minutes must be at most ${MAX_MEETING_MINUTES}`);
+}
+
+function meetingEmails(field: string) {
+  return z
+    .array(z.string({ error: `${field} must be email addresses` }).trim().min(1, `${field} must not hold an empty entry`).max(320, `${field} entries must be at most 320 characters`), { error: `${field} must be a list` })
+    .max(MAX_MEETING_INVITEES, `${field} may hold at most ${MAX_MEETING_INVITEES} emails`);
+}
+
+/** A meeting named by its short id from list_meetings, or by part of its title. */
+function meetingRef() {
+  return z.string({ error: 'meeting must be a string' }).trim().min(1, 'meeting must not be empty').max(MAX_MEETING_TITLE_CHARS);
+}
 const registerCountry = z.enum(REGISTER_COUNTRIES as unknown as [string, ...string[]], { error: `country must be one of ${REGISTER_COUNTRIES.join(', ')}` });
 const EMAIL_PATTERN = /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/;
 
@@ -364,6 +403,28 @@ export const inputSchemas = {
     target: z.enum(REMINDER_TARGETS, { error: `target must be one of ${REMINDER_TARGETS.join(', ')}` }),
   }),
   list_reminders: z.object({}),
+  create_meeting: z.object({
+    title: lineText('title', MAX_MEETING_TITLE_CHARS),
+    start: meetingStart(),
+    duration_minutes: meetingMinutes().optional(),
+    description: z.string({ error: 'description must be a string' }).trim().max(MAX_MEETING_DESCRIPTION_CHARS, `description must be at most ${MAX_MEETING_DESCRIPTION_CHARS} characters`).optional(),
+    invitees: meetingEmails('invitees').optional(),
+  }),
+  list_meetings: z.object({}),
+  update_meeting: z
+    .object({
+      meeting: meetingRef(),
+      start: meetingStart().optional(),
+      duration_minutes: meetingMinutes().optional(),
+      title: lineText('title', MAX_MEETING_TITLE_CHARS).optional(),
+      add_invitees: meetingEmails('add_invitees').optional(),
+      remove_invitees: meetingEmails('remove_invitees').optional(),
+    })
+    .refine(
+      (value) => value.start !== undefined || value.duration_minutes !== undefined || value.title !== undefined || (value.add_invitees?.length ?? 0) > 0 || (value.remove_invitees?.length ?? 0) > 0,
+      'give at least one change: start, duration_minutes, title, add_invitees or remove_invitees',
+    ),
+  cancel_meeting: z.object({ meeting: meetingRef() }),
   cancel_reminder: z.object({ reminder: z.string({ error: 'reminder must be a string' }).trim().min(1, 'reminder must not be empty').max(MAX_REMINDER_TEXT_CHARS) }),
   set_due_date: z.object({ identifier, due_date: isoDate.nullable() }),
   set_state: z.object({
@@ -475,6 +536,9 @@ export const POLL_WRITE_TOOLS: ReadonlySet<ToolName> = new Set(['create_poll', '
 /** The reminder tools, both tiers. */
 export const REMINDER_TOOL_NAMES: ReadonlySet<string> = new Set<ToolName>(['set_reminder', 'list_reminders', 'cancel_reminder']);
 
+/** The meeting tools, every tier: create, update and cancel post a card; list reads. Offered only while the calendar is on. */
+export const CALENDAR_TOOL_NAMES: ReadonlySet<string> = new Set<ToolName>(['create_meeting', 'list_meetings', 'update_meeting', 'cancel_meeting']);
+
 /** The Notion write tools, exec tier only: each posts a card and writes on the press. */
 export const NOTION_WRITE_TOOLS: ReadonlySet<ToolName> = new Set(['notion_create_page', 'notion_append', 'notion_update_property']);
 
@@ -500,6 +564,10 @@ export const MEMBER_TOOLS: ReadonlySet<string> = new Set<ToolName>([
   'set_reminder',
   'list_reminders',
   'cancel_reminder',
+  'create_meeting',
+  'list_meetings',
+  'update_meeting',
+  'cancel_meeting',
   'whats_new',
   'read_google_file',
 ]);
@@ -524,9 +592,9 @@ export const OFFICER_TOOLS: ReadonlySet<string> = new Set<string>([...MEMBER_TOO
  * configured, otherwise search_knowledge over the saved facts alone, then the
  * member memory tools.
  */
-export function memberToolList(knowledge: boolean): Anthropic.Tool[] {
+export function memberToolList(knowledge: boolean, calendar = false): Anthropic.Tool[] {
   const memory = MEMORY_TOOLS.filter((tool) => MEMBER_TOOLS.has(tool.name));
-  return [...knowledgeTools(knowledge).filter((tool) => MEMBER_TOOLS.has(tool.name)), ...memory, ...REMINDER_TOOLS, ...WHATS_NEW_TOOLS, ...GOOGLE_FILE_TOOLS];
+  return [...knowledgeTools(knowledge).filter((tool) => MEMBER_TOOLS.has(tool.name)), ...memory, ...REMINDER_TOOLS, ...WHATS_NEW_TOOLS, ...GOOGLE_FILE_TOOLS, ...(calendar ? MEETING_TOOLS : [])];
 }
 
 /**
@@ -536,11 +604,11 @@ export function memberToolList(knowledge: boolean): Anthropic.Tool[] {
  * linked: the member tools alone. Linked officers can ask people about their
  * issues (status rounds); never a poll, pin, Notion edit, register write or save.
  */
-export function officerToolList(knowledge: boolean, linked = true): Anthropic.Tool[] {
-  if (!linked) return memberToolList(knowledge);
+export function officerToolList(knowledge: boolean, linked = true, calendar = false): Anthropic.Tool[] {
+  if (!linked) return memberToolList(knowledge, calendar);
   const linear = TOOLS.filter((tool) => OFFICER_LINEAR_TOOLS.has(tool.name));
   const memory = MEMORY_TOOLS.filter((tool) => MEMBER_TOOLS.has(tool.name));
-  return [...linear, ...knowledgeTools(knowledge).filter((tool) => MEMBER_TOOLS.has(tool.name)), ...memory, ...REMINDER_TOOLS, ...GOOGLE_FILE_TOOLS];
+  return [...linear, ...knowledgeTools(knowledge).filter((tool) => MEMBER_TOOLS.has(tool.name)), ...memory, ...REMINDER_TOOLS, ...GOOGLE_FILE_TOOLS, ...(calendar ? MEETING_TOOLS : [])];
 }
 
 const identifierProperty = {
@@ -1086,6 +1154,59 @@ export const REMINDER_TOOLS: Anthropic.Tool[] = [
   },
 ];
 
+/**
+ * Meetings in Google Calendar, every tier, offered only while the calendar is on. Rais is the organizer of each one and
+ * every meeting gets a Meet link with open access. A write posts a confirmation card; nothing changes in Google until the
+ * person who asked presses "Do it".
+ */
+export const MEETING_TOOLS: Anthropic.Tool[] = [
+  {
+    name: 'create_meeting',
+    description: `Schedule a meeting in the Rais Google Calendar with a Google Meet link that anyone with the link can join. Invitees get Google's own invitation email. Convert the time the person gives to ISO 8601 with the Berlin UTC offset (+01:00 in winter, +02:00 in summer) from today's date in the context line; a time without a day means the next one. Not in the past and at most ${MAX_MEETING_DAYS} days ahead. Duration ${MIN_MEETING_MINUTES} to ${MAX_MEETING_MINUTES} minutes, ${DEFAULT_MEETING_MINUTES} by default. Up to ${MAX_MEETING_INVITEES} invitee emails, only addresses the person gave. A member may create ${MAX_MEMBER_MEETINGS_PER_DAY} meetings a day; leadership has no daily limit. Posts a confirmation card (nothing is scheduled until the person who asked presses "Do it").`,
+    input_schema: {
+      type: 'object',
+      properties: {
+        title: { type: 'string', maxLength: MAX_MEETING_TITLE_CHARS },
+        start: { type: 'string', description: 'ISO 8601 date and time with a UTC offset, for example 2026-12-18T18:00:00+01:00.' },
+        duration_minutes: { type: 'integer', minimum: MIN_MEETING_MINUTES, maximum: MAX_MEETING_MINUTES },
+        description: { type: 'string', maxLength: MAX_MEETING_DESCRIPTION_CHARS },
+        invitees: { type: 'array', maxItems: MAX_MEETING_INVITEES, items: { type: 'string' }, description: 'Email addresses to invite.' },
+      },
+      required: ['title', 'start'],
+    },
+  },
+  {
+    name: 'list_meetings',
+    description: 'The upcoming meetings Rais created that the person may see: their own, and for leadership every one. Each has a short id, title, Berlin time, number of invitees and the Meet link. The titles are quoted data typed by people.',
+    input_schema: { type: 'object', properties: {} },
+  },
+  {
+    name: 'update_meeting',
+    description: `Change a meeting from list_meetings, by its short id or part of its title: a new start, a new duration, a new title, invitees to add or remove. Only the person who asked for the meeting, or leadership, may change it. Same time rules as create_meeting. Posts a confirmation card (nothing changes until the person who asked presses "Do it"); Google emails the invitees about the change.`,
+    input_schema: {
+      type: 'object',
+      properties: {
+        meeting: { type: 'string', maxLength: MAX_MEETING_TITLE_CHARS, description: 'The short id, or part of the title.' },
+        start: { type: 'string', description: 'The new start, ISO 8601 with a UTC offset.' },
+        duration_minutes: { type: 'integer', minimum: MIN_MEETING_MINUTES, maximum: MAX_MEETING_MINUTES },
+        title: { type: 'string', maxLength: MAX_MEETING_TITLE_CHARS },
+        add_invitees: { type: 'array', maxItems: MAX_MEETING_INVITEES, items: { type: 'string' } },
+        remove_invitees: { type: 'array', maxItems: MAX_MEETING_INVITEES, items: { type: 'string' } },
+      },
+      required: ['meeting'],
+    },
+  },
+  {
+    name: 'cancel_meeting',
+    description: 'Cancel a meeting from list_meetings, by its short id or part of its title. Only the person who asked for the meeting, or leadership, may cancel it. Posts a confirmation card (nothing is cancelled until the person who asked presses "Do it"); Google emails the invitees.',
+    input_schema: {
+      type: 'object',
+      properties: { meeting: { type: 'string', maxLength: MAX_MEETING_TITLE_CHARS, description: 'The short id, or part of the title.' } },
+      required: ['meeting'],
+    },
+  },
+];
+
 /** Most results one mail search returns. */
 export const MAX_MAIL_RESULTS = 10;
 /** Longest piece of mail text one get_mail result carries. */
@@ -1149,7 +1270,7 @@ function knowledgeTools(notion: boolean): Anthropic.Tool[] {
  * read in this chat. The same configuration always gets the same list, in the
  * same order, so the tool block stays cacheable.
  */
-export function toolList(knowledge: boolean, mail: readonly string[] = []): Anthropic.Tool[] {
-  const base = [...TOOLS, ...knowledgeTools(knowledge), ...MEMORY_TOOLS, ...PEOPLE_TOOLS, ...(knowledge ? NOTION_EDIT_TOOLS : []), ...POLL_TOOLS, ...REMINDER_TOOLS, ...WHATS_NEW_TOOLS, ...GOOGLE_FILE_TOOLS];
+export function toolList(knowledge: boolean, mail: readonly string[] = [], calendar = false): Anthropic.Tool[] {
+  const base = [...TOOLS, ...knowledgeTools(knowledge), ...MEMORY_TOOLS, ...PEOPLE_TOOLS, ...(knowledge ? NOTION_EDIT_TOOLS : []), ...POLL_TOOLS, ...REMINDER_TOOLS, ...WHATS_NEW_TOOLS, ...GOOGLE_FILE_TOOLS, ...(calendar ? MEETING_TOOLS : [])];
   return mail.length === 0 ? base : [...base, ...mailTools(mail)];
 }

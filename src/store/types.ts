@@ -41,7 +41,7 @@ export interface ApplicationScanResult {
   firstDelivered: string[];
 }
 
-export type PendingKind = 'set_due_date' | 'set_state' | 'assign' | 'add_comment' | 'create_issue' | 'update_issue' | 'update_issues' | 'save_fact' | 'forget_message' | 'update_person' | 'notion_create_page' | 'notion_append' | 'notion_update_property' | 'create_poll' | 'close_poll' | 'pin_message' | 'unpin_message' | 'chat_reminder';
+export type PendingKind = 'set_due_date' | 'set_state' | 'assign' | 'add_comment' | 'create_issue' | 'update_issue' | 'update_issues' | 'save_fact' | 'forget_message' | 'update_person' | 'notion_create_page' | 'notion_append' | 'notion_update_property' | 'create_poll' | 'close_poll' | 'pin_message' | 'unpin_message' | 'chat_reminder' | 'meeting_create' | 'meeting_update' | 'meeting_cancel';
 
 /**
  * pending -> running -> done | failed | cancelled (the asker lost access) |
@@ -550,6 +550,49 @@ export interface CalendarAccount {
   updatedAt: Date;
 }
 
+/**
+ * Pending: inserted before Google is called. Active: Google confirmed the event. Discarding: claimed by cleanup, whose
+ * event delete has not been confirmed yet. Cancelled: deleted or never made.
+ */
+export type CalendarMeetingState = 'pending' | 'active' | 'discarding' | 'cancelled';
+
+/**
+ * A meeting Rais created in Google Calendar. Only these events are visible to the meeting tools, and the creator id is
+ * the authority for who may change or cancel. No invitee email is stored: Google holds them.
+ */
+export interface CalendarMeeting {
+  id: string;
+  /** The Google event id, chosen by Rais before the insert so a lost answer can still be cleaned up. */
+  eventId: string;
+  title: string;
+  startAt: Date;
+  endAt: Date;
+  /** Null until Google confirms the event. */
+  meetLink: string | null;
+  /** How many people were invited. */
+  inviteeCount: number;
+  creatorTelegramId: number;
+  /** Where it was asked. */
+  chatId: number;
+  threadId: number | null;
+  createdAt: Date;
+  state: CalendarMeetingState;
+  /** Rises with every change; a card carries the revision it was posted with. */
+  revision: number;
+  cancelledAt: Date | null;
+}
+
+/** A meeting as it is reserved, before Google is called. */
+export type NewCalendarMeeting = Omit<CalendarMeeting, 'meetLink' | 'state' | 'revision' | 'cancelledAt'>;
+
+/** What a change of a meeting rewrites. */
+export interface CalendarMeetingChange {
+  title: string;
+  startAt: Date;
+  endAt: Date;
+  inviteeCount: number;
+}
+
 export interface NewCalendarLinkRequest {
   telegramUserId: number;
   /** Hex SHA-256 of the link secret; the secret itself is never stored. */
@@ -921,4 +964,39 @@ export interface Store extends ReminderStore {
   saveCalendarAccountFromLink(requestId: string, account: CalendarAccount): Promise<boolean>;
   /** Deletes the account; with `onlyIfToken`, only while it still holds that encrypted token. True when a row was deleted. */
   deleteCalendarAccount(onlyIfToken?: string): Promise<boolean>;
+  /**
+   * Inserts a meeting as pending. With a quota, in one transaction locked per creator and day start: false, and nothing
+   * inserted, when the creator already has `limit` meetings created at or after `since`, whatever their state.
+   */
+  reserveCalendarMeeting(meeting: NewCalendarMeeting, quota: { limit: number; since: Date } | null): Promise<boolean>;
+  /** Makes a pending meeting active with its Meet link; false when it is not pending (cleanup may have claimed it). */
+  activateCalendarMeeting(id: string, meetLink: string): Promise<boolean>;
+  /** Claims a pending meeting for cleanup (pending to discarding); false when it is not pending (activation won). */
+  claimCalendarMeetingDiscard(id: string): Promise<boolean>;
+  /** Marks a discarding meeting cancelled once its event is gone; false when it is not discarding. */
+  finishCalendarMeetingDiscard(id: string, now: Date): Promise<boolean>;
+  getCalendarMeeting(id: string): Promise<CalendarMeeting | null>;
+  /** Active meetings ending after `endsAfter`, soonest first; of one creator when given. */
+  listCalendarMeetings(query: { endsAfter: Date; creatorTelegramId?: number }): Promise<CalendarMeeting[]>;
+  /**
+   * Pending and discarding meetings created before the date, oldest first: inserts whose outcome nobody recorded, and
+   * cleanups that did not finish.
+   */
+  listStrandedCalendarMeetings(createdBefore: Date): Promise<CalendarMeeting[]>;
+  /**
+   * Claims an active meeting still at `revision` for one confirmed change or cancel by raising its revision, before
+   * Google is called: every other card of the meeting is stale from then on. False when it moved on or is not active.
+   */
+  claimCalendarMeeting(id: string, revision: number): Promise<boolean>;
+  /** Rewrites an active meeting still at `revision` and raises its revision; false otherwise. */
+  updateCalendarMeeting(id: string, revision: number, change: CalendarMeetingChange): Promise<boolean>;
+  /** Marks an active meeting cancelled once; false when it is gone, not active or was already cancelled. */
+  cancelCalendarMeeting(id: string, now: Date): Promise<boolean>;
+  /** Meetings one person created at or after `since`, whatever their state. */
+  countCalendarMeetingsCreatedSince(creatorTelegramId: number, since: Date): Promise<number>;
+  /**
+   * Deletes active and cancelled meetings that ended before the date; returns the count. Pending and discarding rows
+   * are kept whatever their age: they name an event cleanup may still have to delete.
+   */
+  pruneCalendarMeetings(before: Date): Promise<number>;
 }

@@ -10,6 +10,9 @@ import { REMINDER_CLAIM_LEASE_MS } from '../../src/store/types';
 import type {
   CalendarAccount,
   CalendarLinkRequest,
+  CalendarMeeting,
+  CalendarMeetingChange,
+  NewCalendarMeeting,
   NewCalendarLinkRequest,
   PendingKind,
   ActionFactOutcome,
@@ -93,6 +96,8 @@ export class MemoryStore extends MemoryReminderStore implements Store {
   calendarAccount: CalendarAccount | null = null;
   /** Calendar link requests by id. */
   readonly calendarLinkRequests = new Map<string, CalendarLinkRequest>();
+  /** Meetings Rais created, by id. */
+  readonly calendarMeetings = new Map<string, CalendarMeeting>();
 
   createPending(action: NewPendingAction): Promise<void> {
     if (this.pending.has(action.id)) return Promise.reject(new Error('duplicate id'));
@@ -1342,6 +1347,92 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     if (account === null || (onlyIfToken !== undefined && account.refreshTokenEnc !== onlyIfToken)) return Promise.resolve(false);
     this.calendarAccount = null;
     return Promise.resolve(true);
+  }
+
+  reserveCalendarMeeting(meeting: NewCalendarMeeting, quota: { limit: number; since: Date } | null): Promise<boolean> {
+    const rows = [...this.calendarMeetings.values()];
+    if (rows.some((row) => row.eventId === meeting.eventId || row.id === meeting.id)) return Promise.reject(new Error('unique violation: calendar_meetings'));
+    if (quota !== null && rows.filter((row) => row.creatorTelegramId === meeting.creatorTelegramId && row.createdAt >= quota.since).length >= quota.limit) {
+      return Promise.resolve(false);
+    }
+    this.calendarMeetings.set(meeting.id, { ...structuredClone(meeting), meetLink: null, state: 'pending', revision: 0, cancelledAt: null });
+    return Promise.resolve(true);
+  }
+
+  activateCalendarMeeting(id: string, meetLink: string): Promise<boolean> {
+    const row = this.calendarMeetings.get(id);
+    if (row === undefined || row.state !== 'pending') return Promise.resolve(false);
+    Object.assign(row, { state: 'active', meetLink });
+    return Promise.resolve(true);
+  }
+
+  claimCalendarMeetingDiscard(id: string): Promise<boolean> {
+    const row = this.calendarMeetings.get(id);
+    if (row === undefined || row.state !== 'pending') return Promise.resolve(false);
+    row.state = 'discarding';
+    return Promise.resolve(true);
+  }
+
+  finishCalendarMeetingDiscard(id: string, now: Date): Promise<boolean> {
+    const row = this.calendarMeetings.get(id);
+    if (row === undefined || row.state !== 'discarding') return Promise.resolve(false);
+    Object.assign(row, { state: 'cancelled', cancelledAt: now });
+    return Promise.resolve(true);
+  }
+
+  getCalendarMeeting(id: string): Promise<CalendarMeeting | null> {
+    const row = this.calendarMeetings.get(id);
+    return Promise.resolve(row === undefined ? null : structuredClone(row));
+  }
+
+  listCalendarMeetings(query: { endsAfter: Date; creatorTelegramId?: number }): Promise<CalendarMeeting[]> {
+    const rows = [...this.calendarMeetings.values()]
+      .filter((row) => row.state === 'active' && row.endAt > query.endsAfter && (query.creatorTelegramId === undefined || row.creatorTelegramId === query.creatorTelegramId))
+      .sort((a, b) => a.startAt.getTime() - b.startAt.getTime() || a.id.localeCompare(b.id));
+    return Promise.resolve(structuredClone(rows));
+  }
+
+  listStrandedCalendarMeetings(createdBefore: Date): Promise<CalendarMeeting[]> {
+    const rows = [...this.calendarMeetings.values()]
+      .filter((row) => (row.state === 'pending' || row.state === 'discarding') && row.createdAt < createdBefore)
+      .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime() || a.id.localeCompare(b.id));
+    return Promise.resolve(structuredClone(rows));
+  }
+
+  claimCalendarMeeting(id: string, revision: number): Promise<boolean> {
+    const row = this.calendarMeetings.get(id);
+    if (row === undefined || row.state !== 'active' || row.revision !== revision) return Promise.resolve(false);
+    row.revision = revision + 1;
+    return Promise.resolve(true);
+  }
+
+  updateCalendarMeeting(id: string, revision: number, change: CalendarMeetingChange): Promise<boolean> {
+    const row = this.calendarMeetings.get(id);
+    if (row === undefined || row.state !== 'active' || row.revision !== revision) return Promise.resolve(false);
+    Object.assign(row, structuredClone(change), { revision: revision + 1 });
+    return Promise.resolve(true);
+  }
+
+  cancelCalendarMeeting(id: string, now: Date): Promise<boolean> {
+    const row = this.calendarMeetings.get(id);
+    if (row === undefined || row.state !== 'active') return Promise.resolve(false);
+    Object.assign(row, { state: 'cancelled', cancelledAt: now });
+    return Promise.resolve(true);
+  }
+
+  countCalendarMeetingsCreatedSince(creatorTelegramId: number, since: Date): Promise<number> {
+    return Promise.resolve([...this.calendarMeetings.values()].filter((row) => row.creatorTelegramId === creatorTelegramId && row.createdAt >= since).length);
+  }
+
+  pruneCalendarMeetings(before: Date): Promise<number> {
+    let count = 0;
+    for (const [id, row] of this.calendarMeetings) {
+      if (row.endAt < before && (row.state === 'active' || row.state === 'cancelled')) {
+        this.calendarMeetings.delete(id);
+        count += 1;
+      }
+    }
+    return Promise.resolve(count);
   }
 }
 

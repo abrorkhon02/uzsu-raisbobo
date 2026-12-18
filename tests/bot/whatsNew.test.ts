@@ -12,12 +12,11 @@ const SECOND_PAGE = whatsNewPageFromCallback('wn:2')!;
 const FIRST_HTML = FIRST_PAGE.html;
 const SECOND_HTML = SECOND_PAGE.html;
 const NEWEST_NOTE_HTML = [
-  '<b>Rais 0.11</b> · 19 Dec 2026 · Messages in a row',
-  '<blockquote expandable>• Several messages sent together get one answer.',
-  "• Rais reads forwarded messages as someone else's words.",
-  '• A message sent while he is still answering gets a reply only when it changes the answer.',
-  '• Rais reads public Google Docs, Sheets and Slides from a link.',
-  '• Email addresses in his answers show in full and stay copyable.</blockquote>',
+  '<b>Rais 0.12</b> · 19 Dec 2026 · Meetings from chat',
+  "<blockquote expandable>• Ask Rais to schedule a meeting and he sets it up in Google Calendar with an open Meet link, after you press Do it.",
+  "• He can also list your meetings, move them, add or remove people, and cancel them; invitees get Google's own emails.",
+  '• Only the person who asked for a meeting, or leadership, can change or cancel it.',
+  '• Opinions open with TL;DR and Actual opinion, and folded details are titled Details.</blockquote>',
 ].join('\n');
 
 const VERSION_0_1_HTML = [
@@ -219,10 +218,10 @@ describe('the whats_new tool', () => {
 
     const result = toolResult(h, 1);
     expect(result.isError).toBe(false);
-    expect(result.content).toContain('"version":"0.9"');
+    expect(result.content).toContain('"version":"0.10"');
     expect(result.content).toContain('"date":"2026-12-17"');
     expect(result.json.notes!.map((note) => note.id)).toEqual(latestNotes(3).map((note) => note.id));
-    expect(result.json.notes!.map((note) => note.version)).toEqual(['0.11', '0.10', '0.9']);
+    expect(result.json.notes!.map((note) => note.version)).toEqual(['0.12', '0.11', '0.10']);
     expect(result.json.notes![0]!.version).toBe(PATCH_NOTES.at(-1)!.version);
     expect(result.json.notes![0]!.date).toBe(PATCH_NOTES.at(-1)!.date);
     expect(result.json.notes![0]).toMatchObject({ title: PATCH_NOTES.at(-1)!.title, items: PATCH_NOTES.at(-1)!.items });
@@ -277,7 +276,7 @@ describe('the whats_new tool', () => {
     expect(offered).toContain('whats_new');
     const result = toolResult(h, 1);
     expect(result.isError).toBe(false);
-    expect(result.content).toContain('"version":"0.9"');
+    expect(result.content).toContain('"version":"0.10"');
     expect(result.content).toContain('"date":"2026-12-17"');
     expect(result.json.notes!.map((note) => note.id)).toEqual(latestNotes(3).map((note) => note.id));
   });

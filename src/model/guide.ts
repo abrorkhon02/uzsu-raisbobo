@@ -9,7 +9,7 @@ import { memberToolList, officerToolList, toolList, type ToolName } from '../too
 // the guide test, and a tool that is not offered never appears.
 
 /** The sections the guide is grouped into, in display order. */
-export type GuideGroup = 'uzsu' | 'people' | 'linear' | 'changes' | 'knowledge' | 'memory' | 'polls' | 'reminders' | 'mail';
+export type GuideGroup = 'uzsu' | 'people' | 'linear' | 'changes' | 'knowledge' | 'memory' | 'polls' | 'reminders' | 'meetings' | 'mail';
 
 /** The tiers that get a guide: executives, ordinary members and officers (members in exec groups). */
 export type GuideTier = 'exec' | 'member' | 'officer';
@@ -21,7 +21,7 @@ export interface GuideLine {
   example: string;
 }
 
-const GROUP_ORDER: readonly GuideGroup[] = ['uzsu', 'people', 'linear', 'changes', 'knowledge', 'memory', 'polls', 'reminders', 'mail'];
+const GROUP_ORDER: readonly GuideGroup[] = ['uzsu', 'people', 'linear', 'changes', 'knowledge', 'memory', 'polls', 'reminders', 'meetings', 'mail'];
 
 const GROUP_TITLES: Record<GuideTier, Record<GuideGroup, string>> = {
   exec: {
@@ -33,6 +33,7 @@ const GROUP_TITLES: Record<GuideTier, Record<GuideGroup, string>> = {
     memory: '💬 Chat memory',
     polls: '🗳 Polls and pins',
     reminders: '⏰ Reminders, in this chat on a card you confirm, or private',
+    meetings: '📅 Meetings with a Meet link, each on a card you confirm',
     mail: '✉️ Mail, private chat only',
   },
   member: {
@@ -44,6 +45,7 @@ const GROUP_TITLES: Record<GuideTier, Record<GuideGroup, string>> = {
     memory: '💬 Chat memory',
     polls: '🗳 Polls',
     reminders: '⏰ Private reminders',
+    meetings: '📅 Meetings with a Meet link, each on a card you confirm',
     mail: '✉️ Mail',
   },
   officer: {
@@ -55,6 +57,7 @@ const GROUP_TITLES: Record<GuideTier, Record<GuideGroup, string>> = {
     memory: '💬 Chat memory',
     polls: '🗳 Polls',
     reminders: '⏰ Private reminders',
+    meetings: '📅 Meetings with a Meet link, each on a card you confirm',
     mail: '✉️ Mail',
   },
 };
@@ -97,6 +100,10 @@ export const GUIDE_LINES: Record<ToolName, GuideLine> = {
   set_reminder: { group: 'reminders', ability: 'Remind you by private message, or leadership in this chat on a card they confirm', example: 'Remind me on Friday at 18:00 to send the poster.' },
   list_reminders: { group: 'reminders', ability: 'List the active reminders you may see', example: 'Which reminders do I have?' },
   cancel_reminder: { group: 'reminders', ability: 'Cancel a reminder by its id or words', example: 'Cancel the poster reminder.' },
+  create_meeting: { group: 'meetings', ability: 'Schedule a meeting with a Google Meet link and invite people by email', example: 'Schedule a meeting on Friday at 18:00 with anna@example.com.' },
+  list_meetings: { group: 'meetings', ability: 'List the upcoming meetings you asked for', example: 'Which meetings do I have?' },
+  update_meeting: { group: 'meetings', ability: 'Move a meeting or change its invitees', example: 'Move the planning meeting to 19:00.' },
+  cancel_meeting: { group: 'meetings', ability: 'Cancel a meeting', example: 'Cancel the planning meeting.' },
   find_people: { group: 'people', ability: 'Look up people by name, team, role or country', example: 'Who is in the InfoCom team?' },
   update_person: { group: 'people', ability: 'Add a person or change an entry, on a card you confirm', example: 'Add Malika to InfoCom as Head of InfoCom.' },
 };
@@ -176,6 +183,7 @@ const SUMMARY_NAMES: Record<GuideGroup, string> = {
   memory: 'chat memory',
   polls: 'polls',
   reminders: 'reminders',
+  meetings: 'meetings',
   mail: 'mail',
 };
 

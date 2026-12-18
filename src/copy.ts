@@ -272,6 +272,35 @@ export const reminderStatus = {
   },
 } as const;
 
+/** The status line of a meeting card (schedule, change or cancel) that has ended, and the result lines of a done one. */
+export const meetingStatus = {
+  failed: '⚠️ Google did not confirm. Check the calendar before asking again.',
+  interrupted: '⚠️ Interrupted, nothing confirmed. Ask for the list of meetings before asking again.',
+  /** A scheduled meeting whose Meet link could not be switched to open access. */
+  notOpen: '⚠️ The meeting is scheduled, but its Meet link is not open: people may have to ask to join. Open the call settings in Google Meet.',
+  /** A change or cancel Google confirmed whose record in Rais could not be written: the list may lag behind. */
+  late: '⚠️ Google Calendar has the change, but Rais could not record it yet: the list of meetings may show the old details for a while.',
+  rejected: {
+    not_connected: '⚠️ Not done: Google Calendar is not connected. Ask leadership to reconnect it with /calendar.',
+    past: '⚠️ Not done: that time has already passed. Ask again with a later time.',
+    far: '⚠️ Not done: that time is too far ahead. Ask again with an earlier time.',
+    limit: '⚠️ Not done: the limit of meetings per day is reached. Try again tomorrow.',
+    not_yours: '⚠️ Not done: only the person who asked for this meeting, or leadership, can change it.',
+    gone: '⚠️ Not done: this meeting is already cancelled or gone from the calendar.',
+    changed: '⚠️ Not done: this meeting changed since the card was posted. Ask again.',
+    too_many: '⚠️ Not done: a meeting can have at most 20 invitees.',
+    unavailable: '⚠️ Not done: Google did not answer clearly about this meeting. Ask again.',
+    title: '⚠️ Not done: a meeting title cannot hold an email address or a link.',
+  },
+} as const;
+
+/** The result line of a done meeting card; the title is already escaped. */
+export const meetingDone = {
+  create: (title: string): string => `Meeting scheduled: "${title}".`,
+  update: (title: string): string => `Meeting changed: "${title}".`,
+  cancel: (title: string): string => `Meeting cancelled: "${title}".`,
+} as const;
+
 /** The status line of a forget card that has ended with a delete, or could not confirm one. */
 export const forgetStatus = {
   done: 'Message forgotten.',

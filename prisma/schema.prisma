@@ -637,3 +637,28 @@ model CalendarLinkRequest {
   @@index([createdAt])
   @@map("calendar_link_requests")
 }
+
+// A meeting Rais created in Google Calendar. Only these events are visible to the meeting tools; the creator id is the
+// authority for who may change or cancel. No invitee email is stored: Google holds them, the row keeps only a count.
+model CalendarMeeting {
+  id                String    @id @db.Uuid
+  eventId           String    @unique @map("event_id") @db.VarChar(256)
+  title             String    @db.VarChar(200)
+  startAt           DateTime  @map("start_at") @db.Timestamptz(3)
+  endAt             DateTime  @map("end_at") @db.Timestamptz(3)
+  meetLink          String?   @map("meet_link") @db.VarChar(128)
+  inviteeCount      Int       @map("invitee_count") @db.SmallInt
+  creatorTelegramId BigInt    @map("creator_telegram_id")
+  chatId            BigInt    @map("chat_id")
+  threadId          Int?      @map("thread_id")
+  createdAt         DateTime  @map("created_at") @db.Timestamptz(3)
+  // pending, active, discarding or cancelled (CHECK in the migration).
+  state             String    @default("pending") @db.VarChar(16)
+  revision          Int       @default(0)
+  cancelledAt       DateTime? @map("cancelled_at") @db.Timestamptz(3)
+
+  @@index([creatorTelegramId, createdAt])
+  @@index([startAt])
+  @@index([state, createdAt])
+  @@map("calendar_meetings")
+}
