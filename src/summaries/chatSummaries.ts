@@ -221,16 +221,17 @@ export async function collectSummaryMaterial(
   target: ResolvedSummaryTarget,
   includeExec: boolean,
   now: Date,
-  excludeMessageId?: number,
+  excludeMessageIds: readonly number[] = [],
 ): Promise<SummaryMaterial> {
   const since = new Date(now.getTime() - MEMORY_MS);
+  const excluded = new Set(excludeMessageIds);
   const [rows, facts] = await Promise.all([
     store.searchChatMessages({
       chatIds: [target.chatId],
       terms: [],
       match: 'all',
       since,
-      limit: excludeMessageId === undefined ? SUMMARY_MESSAGE_LIMIT : SUMMARY_MESSAGE_LIMIT + 1,
+      limit: SUMMARY_MESSAGE_LIMIT + excluded.size,
       includeExecRows: includeExec,
     }),
     store.searchSavedFacts({
@@ -242,7 +243,7 @@ export async function collectSummaryMaterial(
     }),
   ]);
   const messages = rows
-    .filter((row) => row.messageId !== excludeMessageId && row.text.trim() !== '')
+    .filter((row) => !excluded.has(row.messageId) && row.text.trim() !== '')
     .slice(0, SUMMARY_MESSAGE_LIMIT)
     .reverse();
   const lines = messages.map((row) => {

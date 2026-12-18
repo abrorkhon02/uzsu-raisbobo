@@ -1,4 +1,4 @@
-import { Composer } from 'grammy';
+import { Composer, type InlineKeyboard } from 'grammy';
 import type { BotContext } from '../bot/context';
 import { logError, type Logger } from '../logger';
 import type { BoardService } from './boards';
@@ -39,13 +39,14 @@ export function groupCommands(options: GroupCommandOptions): Composer<BotContext
   const group = composer.chatType(['group', 'supergroup']).filter((ctx) => ctx.chat?.id === config.chatId);
 
   /** Answers silently in the topic of the command and removes the answer after `lifetimeMs`. */
-  async function answer(ctx: BotContext, text: string, lifetimeMs: number): Promise<void> {
+  async function answer(ctx: BotContext, text: string, lifetimeMs: number, replyMarkup?: InlineKeyboard): Promise<void> {
     const chatId = config.chatId;
     try {
       const sent = await ctx.api.sendMessage(chatId, text, {
         ...HTML_OPTIONS,
         disable_notification: true,
         ...(ctx.message?.message_thread_id === undefined ? {} : { message_thread_id: ctx.message.message_thread_id }),
+        ...(replyMarkup === undefined ? {} : { reply_markup: replyMarkup }),
       });
       const timer = setTimeout(() => {
         ctx.api.deleteMessage(chatId, sent.message_id).catch(() => undefined);
@@ -94,7 +95,10 @@ export function groupCommands(options: GroupCommandOptions): Composer<BotContext
     answerPauseCommand(ctx, await members.pause(ctx, member, typeof ctx.match === 'string' ? ctx.match : '')),
   );
   command('resume', async (ctx, member) => answerPauseCommand(ctx, await members.resume(ctx, member)));
-  command('tasks', async (ctx, member) => answer(ctx, await members.tasks(member), LIST_LIFETIME_MS));
+  command('tasks', async (ctx, member) => {
+    const reply = await members.tasks(member);
+    await answer(ctx, reply.text, LIST_LIFETIME_MS, reply.keyboard);
+  });
   command('help', async (ctx) => answer(ctx, copy.groupHelp, LIST_LIFETIME_MS));
   command('board', async (ctx) => {
     const topicId = ctx.message?.message_thread_id;

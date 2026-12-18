@@ -46,6 +46,8 @@ export interface ImportMembersResult {
   entries: number;
   people: number;
   newPeople: number;
+  updatedPeople: number;
+  attachedPeople: number;
   mappedEntries: number;
   memberships: number;
   newMemberships: number;
@@ -122,8 +124,6 @@ export async function importMembers(options: ImportMembersOptions): Promise<Impo
 
   const uniquePeople = new Map<number, ImportMemberEntry>();
   for (const entry of entries) if (!uniquePeople.has(entry.id)) uniquePeople.set(entry.id, entry);
-  const execPersonIds = new Set<number>();
-  for (const { chatId, entry } of planned.values()) if (execChats.has(chatId)) execPersonIds.add(entry.id);
   const syncPerson = (row: RegisterPerson): RegisterSyncPerson => ({
     id: row.id,
     name: row.name,
@@ -132,29 +132,93 @@ export async function importMembers(options: ImportMembersOptions): Promise<Impo
     linearId: row.linearId,
     source: row.source,
   });
+  // A private snapshot of the register entries the preview touches, so later rows see what earlier ones did.
+  const simulated = new Map<string, RegisterSyncPerson>();
+  const track = (person: RegisterSyncPerson): RegisterSyncPerson => {
+    const current = simulated.get(person.id);
+    if (current !== undefined) return current;
+    const copy = { ...person };
+    simulated.set(copy.id, copy);
+    return copy;
+  };
+  const existingOf = async (telegramId: number): Promise<RegisterSyncPerson | null> => {
+    for (const person of simulated.values()) if (person.telegramId === telegramId) return person;
+    const row = await store.findRegisterPersonByContact({ telegramId });
+    return row === null ? null : track(syncPerson(row));
+  };
+  const usernameHolderOf = async (username: string | null): Promise<RegisterSyncPerson | null> => {
+    if (username === null) return null;
+    for (const person of simulated.values()) if (person.telegramUsername === username) return person;
+    const row = await store.findRegisterPersonByContact({ telegramUsername: username });
+    if (row === null) return null;
+    if (simulated.has(row.id)) {
+      const person = simulated.get(row.id)!;
+      return person.telegramUsername === username ? person : null;
+    }
+    return track(syncPerson(row));
+  };
+  const nameHolderIdsOf = async (name: string | null): Promise<string[]> => {
+    if (name === null) return [];
+    const key = name.trim().toLowerCase();
+    const ids = new Set<string>();
+    for (const person of simulated.values()) if (person.name.trim().toLowerCase() === key) ids.add(person.id);
+    for (const row of await store.findRegisterPeopleByName(name)) {
+      const person = simulated.get(row.id);
+      if (person === undefined || person.name.trim().toLowerCase() === key) ids.add(row.id);
+    }
+    return [...ids];
+  };
   let newPeople = 0;
-  for (const entry of uniquePeople.values()) {
-    if (!execPersonIds.has(entry.id)) continue;
+  let updatedPeople = 0;
+  let attachedPeople = 0;
+  for (const { chatId, entry } of planned.values()) {
     const profile = { name: entry.name, username: entry.username ?? null };
-    const name = profileName({ name: entry.name });
-    if (name === null) continue;
-    const existingRow = await store.findRegisterPersonByContact({ telegramId: entry.id });
-    const holderRow = profileUsername(profile) === null ? null : await store.findRegisterPersonByContact({ telegramUsername: entry.username ?? undefined });
-    const existing = existingRow === null ? null : syncPerson(existingRow);
-    const usernameHolder = holderRow === null ? null : syncPerson(holderRow);
-    const targetId = existing?.id ?? (usernameHolder !== null && usernameHolder.telegramId === null ? usernameHolder.id : undefined);
-    const nameTaken = (await store.matchRegisterPeople(name, { email: false })).some(
-      (person) => person.id !== targetId && person.name.trim().toLowerCase() === name.toLowerCase(),
-    );
+    const name = profileName(profile);
+    const username = profileUsername(profile);
+    const existing = await existingOf(entry.id);
+    const usernameHolder = await usernameHolderOf(username);
+    const nameHolderIds = await nameHolderIdsOf(name);
     const action = planRegisterSync({
       telegramId: entry.id,
       profile,
-      allowNewPerson: true,
+      allowNewPerson: execChats.has(chatId),
       existing,
       usernameHolder,
-      nameTaken,
+      nameHolderIds,
     });
-    if (action.action === 'create') newPeople += 1;
+    if (action.action === 'none') continue;
+    if (action.action === 'create') {
+      newPeople += 1;
+      if (action.clearUsernameId !== null) {
+        const holder = simulated.get(action.clearUsernameId);
+        if (holder !== undefined) holder.telegramUsername = null;
+      }
+      const id = `preview-${entry.id}-${newPeople}`;
+      simulated.set(id, {
+        id,
+        name: action.name,
+        telegramId: entry.id,
+        telegramUsername: action.username,
+        linearId: null,
+        source: 'telegram',
+      });
+    } else if (action.action === 'attach') {
+      const target = simulated.get(action.targetId);
+      if (target === undefined) continue;
+      target.telegramId = entry.id;
+      attachedPeople += 1;
+    } else {
+      updatedPeople += 1;
+      if (action.clearUsernameId !== null) {
+        const holder = simulated.get(action.clearUsernameId);
+        if (holder !== undefined) holder.telegramUsername = null;
+      }
+      const target = simulated.get(action.targetId);
+      if (target === undefined) continue;
+      if (action.name !== null) target.name = action.name;
+      if (action.username !== null) target.telegramUsername = action.username;
+      if (action.clearOwnUsername) target.telegramUsername = null;
+    }
   }
 
   let newMemberships = 0;
@@ -184,6 +248,8 @@ export async function importMembers(options: ImportMembersOptions): Promise<Impo
     entries: entries.length,
     people: uniquePeople.size,
     newPeople,
+    updatedPeople,
+    attachedPeople,
     mappedEntries,
     memberships: planned.size,
     newMemberships,

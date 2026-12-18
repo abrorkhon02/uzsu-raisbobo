@@ -29,3 +29,26 @@ export function reminderKeyboard(issueId: string, issueUrl?: string): InlineKeyb
   if (url !== null) keyboard.row().url(button.openInLinear, url);
   return keyboard;
 }
+
+/** At most this many tasks get a URL button under the /tasks answer. */
+export const TASKS_KEYBOARD_LIMIT = 8;
+/** Buttons per row in the /tasks keyboard. */
+export const TASKS_KEYBOARD_ROW = 4;
+
+/** One URL button per shown task, labelled with its identifier, at most eight in rows of four. Undefined when none has a safe link. */
+export function tasksKeyboard(tasks: readonly { identifier: string; url: string }[]): InlineKeyboard | undefined {
+  const entries: { label: string; url: string }[] = [];
+  for (const task of tasks) {
+    const url = safeUrl(task.url);
+    if (url === null) continue;
+    entries.push({ label: `Open ${task.identifier}`, url });
+    if (entries.length === TASKS_KEYBOARD_LIMIT) break;
+  }
+  if (entries.length === 0) return undefined;
+  const keyboard = new InlineKeyboard();
+  for (const [index, entry] of entries.entries()) {
+    keyboard.url(entry.label, entry.url);
+    if ((index + 1) % TASKS_KEYBOARD_ROW === 0 && index < entries.length - 1) keyboard.row();
+  }
+  return keyboard;
+}

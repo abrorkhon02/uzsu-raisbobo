@@ -179,6 +179,9 @@ describe('/tasks in the group', () => {
     expect(text).not.toContain('Bek task');
     expect(text).not.toContain('Finished');
     expect(list!.payload).toMatchObject({ message_thread_id: GROUP.financeTopic, disable_notification: true });
+    expect(list!.payload.reply_markup).toEqual({
+      inline_keyboard: [[{ text: 'Open OPS-1', url: 'https://linear.app/example/issue/OPS-1' }]],
+    });
     expect(deleted()).toEqual([commandId]);
     await vi.advanceTimersByTimeAsync(LIST_LIFETIME_MS - 1);
     expect(deleted()).toEqual([commandId]);
@@ -189,6 +192,7 @@ describe('/tasks in the group', () => {
   it('says so when there is nothing open', async () => {
     await say(TG.bek, '/tasks', GROUP.opsTopic);
     expect(sent().map((c) => c.payload.text)).toEqual(['You have no open tasks in Linear.']);
+    expect(sent()[0]!.payload).not.toHaveProperty('reply_markup');
   });
 });
 

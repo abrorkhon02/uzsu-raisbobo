@@ -60,14 +60,31 @@ describe('web search offer and daily cap', () => {
     expect(searchTool(h.model.requests[0]!)).toBeUndefined();
   });
 
-  it('lowers max_uses to what is left near the cap', async () => {
+  it('keeps max_uses 5 near the cap while at least one search is left', async () => {
     const h = await harness();
     await h.rawStore.addWebSearches(TG.amina.id, DAY, 47);
     h.model.script(text('hello'));
 
     await h.send(privateText(TG.amina, 'what is new'));
 
-    expect(searchTool(h.model.requests[0]!)).toEqual({ type: 'web_search_20250305', name: 'web_search', max_uses: 3 });
+    expect(searchTool(h.model.requests[0]!)).toEqual({ type: 'web_search_20250305', name: 'web_search', max_uses: 5 });
+  });
+
+  it('keeps the search tool entries byte-identical as the day runs down, and omits the tool at 0 left', async () => {
+    const h = await harness();
+    h.model.script(text('first'), text('second'), text('third'));
+
+    await h.send(privateText(TG.amina, 'one'));
+    await h.rawStore.addWebSearches(TG.amina.id, DAY, 48);
+    await h.send(privateText(TG.amina, 'two'));
+    await h.rawStore.addWebSearches(TG.amina.id, DAY, 2);
+    await h.send(privateText(TG.amina, 'three'));
+
+    const first = searchTool(h.model.requests[0]!);
+    const second = searchTool(h.model.requests[1]!);
+    expect(first).toEqual({ type: 'web_search_20250305', name: 'web_search', max_uses: 5 });
+    expect(JSON.stringify(second)).toBe(JSON.stringify(first));
+    expect(searchTool(h.model.requests[2]!)).toBeUndefined();
   });
 
   it('offers no search tool when the cap is 0', async () => {
@@ -104,8 +121,8 @@ describe('web search counting', () => {
 
     expect(h.model.requests).toHaveLength(2);
     expect(searchTool(h.model.requests[0]!)).toEqual({ type: 'web_search_20250305', name: 'web_search', max_uses: 5 });
-    // 6 allowed, 2 used in round one: round two may use 4.
-    expect(searchTool(h.model.requests[1]!)).toEqual({ type: 'web_search_20250305', name: 'web_search', max_uses: 4 });
+    // 6 allowed, 2 used in round one: round two still offers the stable tool entry.
+    expect(searchTool(h.model.requests[1]!)).toEqual({ type: 'web_search_20250305', name: 'web_search', max_uses: 5 });
     expect(await h.rawStore.webSearchesUsed(TG.amina.id, DAY)).toBe(5);
     expect(await h.rawStore.webSearchesUsed(TG.bek.id, DAY)).toBe(0);
   });
@@ -243,7 +260,7 @@ describe('the daily cap across turns in flight', () => {
     await Promise.all([first, second]);
 
     expect(searchTool(h.model.requests[0]!)).toEqual({ type: 'web_search_20250305', name: 'web_search', max_uses: 5 });
-    expect(searchTool(h.model.requests[1]!)).toEqual({ type: 'web_search_20250305', name: 'web_search', max_uses: 2 });
+    expect(searchTool(h.model.requests[1]!)).toEqual({ type: 'web_search_20250305', name: 'web_search', max_uses: 5 });
   });
 
   it('gives the held searches back when the spend check fails', async () => {

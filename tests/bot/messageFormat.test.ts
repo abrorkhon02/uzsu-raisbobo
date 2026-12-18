@@ -290,7 +290,7 @@ describe('a confirmation card that Telegram refuses as HTML', () => {
     const card = h.tg.cardsIn(TG.amina.id)[0]!;
     expect(card.text).toBe('Move due date to 30 Nov\n\nBook the hall for the winter meetup (https://linear.app/example/issue/OPS-12) OPS-12');
     expect(card.html).toBe('Move due date to 30 Nov\n\nBook the hall for the winter meetup (https://linear.app/example/issue/OPS-12) OPS-12');
-    expect(card.buttons.map((b) => b.text)).toEqual(['✅ Do it', 'Cancel']);
+    expect(card.buttons.map((b) => b.text)).toEqual(['✅ Do it', 'Cancel', 'Open OPS-12']);
     expect(h.logs.some((entry) => entry.includes('answer_html_rejected'))).toBe(true);
   });
 });

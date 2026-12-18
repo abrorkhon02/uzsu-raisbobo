@@ -302,6 +302,22 @@ describe('update_issues', () => {
     expect(h.model.toolResults(1)[0]!.content as string).toContain('Split them into smaller batches');
   });
 
+  it('shows at most 20 team labels when one is unknown and appends the count left out', async () => {
+    addOwnerIssues();
+    h.linear.labels['team-ops'] = Array.from({ length: 24 }, (_, index) => ({ id: `label-extra-${index}`, name: `label ${String(index).padStart(2, '0')}` }));
+    h.model.script(tool('update_issue', { identifier: 'UZSP-112', add_labels: ['Missing'] }), text('No card.'));
+
+    await h.send(privateText(TG.amina, 'label it'));
+
+    const result = h.model.toolResults(1)[0]!;
+    expect(result.is_error).toBe(true);
+    const content = result.content as string;
+    expect(content).toContain('design');
+    expect(content).toContain('label 18');
+    expect(content).not.toContain('label 19');
+    expect(content).toContain('(+5 more)');
+  });
+
   it('is cancelled by Cancel without touching Linear', async () => {
     addOwnerIssues();
     h.model.script(tool('update_issues', { items: OWNER_ITEMS }), text('Card is waiting.'));

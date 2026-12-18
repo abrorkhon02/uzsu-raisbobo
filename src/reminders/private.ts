@@ -1,4 +1,4 @@
-import { Composer } from 'grammy';
+import { Composer, type InlineKeyboard } from 'grammy';
 import type { BotContext } from '../bot/context';
 import type { Clock } from '../clock';
 import type { LinearClient } from '../linear/types';
@@ -42,7 +42,8 @@ export function privateComposer(options: PrivateOptions): Composer<BotContext> {
   const priv = composer.chatType('private');
 
   const commandsFor = createMemberCommands(options);
-  const say = (ctx: BotContext, text: string): Promise<unknown> => ctx.reply(text, HTML_OPTIONS);
+  const say = (ctx: BotContext, text: string, keyboard?: InlineKeyboard): Promise<unknown> =>
+    ctx.reply(text, { ...HTML_OPTIONS, ...(keyboard === undefined ? {} : { reply_markup: keyboard }) });
 
   priv.command('pause', async (ctx) => {
     const connected = await commandsFor.connect(ctx);
@@ -72,7 +73,12 @@ export function privateComposer(options: PrivateOptions): Composer<BotContext> {
 
   priv.command('tasks', async (ctx) => {
     const member = await identify(ctx, store, people);
-    await say(ctx, member ? await commandsFor.tasks(member) : copy.notForYou);
+    if (!member) {
+      await say(ctx, copy.notForYou);
+      return;
+    }
+    const reply = await commandsFor.tasks(member);
+    await say(ctx, reply.text, reply.keyboard);
   });
 
   const execGate = options.execGate;

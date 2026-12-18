@@ -4,7 +4,7 @@ import { berlinDate, type Clock } from '../clock';
 import { DEFAULT_MODEL } from '../config';
 import { logError, type Logger } from '../logger';
 import type { ModelClient } from '../model/client';
-import { tokenCounts, usageCost } from '../model/cost';
+import { usageCost } from '../model/cost';
 import { maxRequestCostMicroUsd, type SpendLedger } from '../model/spend';
 import type { KnowledgePage, KnowledgeWorkspace, Store, StructureRoleInput } from '../store/types';
 
@@ -176,21 +176,22 @@ export async function extractStructureRolesResult(pageText: string, options: Ext
   const reservation = await options.spend.reserve('exec', maxRequestCostMicroUsd(request));
   if (reservation === 'held' || reservation === 'spent') return { roles: null, truncated: false, inputTokens: 0, outputTokens: 0 };
   let response: Anthropic.Message;
+  let counts = { inputTokens: 0, outputTokens: 0 };
   try {
     response = await options.model.createMessage(request);
-    const { counts, costMicroUsd } = usageCost(modelId, response.usage);
+    const priced = usageCost(modelId, response.usage);
+    counts = priced.counts;
     await options.spend.record({
       at: reservation.at,
       pool: 'exec',
       telegramUserId: 0,
       model: modelId,
-      ...counts,
-      costMicroUsd,
+      ...priced.counts,
+      costMicroUsd: priced.costMicroUsd,
     });
   } finally {
     reservation.release();
   }
-  const counts = tokenCounts(response.usage);
   const hasToolCall = response.content.some((item) => item.type === 'tool_use' && item.name === STRUCTURE_ROLES_TOOL);
   return {
     roles: parseStructureRoles(response),
@@ -198,15 +199,6 @@ export async function extractStructureRolesResult(pageText: string, options: Ext
     inputTokens: counts.inputTokens,
     outputTokens: counts.outputTokens,
   };
-}
-
-/**
- * One model call for a page's roles. Returns null when the extraction is
- * truncated, empty or invalid, or when the pool cannot take the call right now;
- * model errors are thrown for the tick to log.
- */
-export async function extractStructureRoles(pageText: string, options: ExtractStructureRolesOptions): Promise<StructureRoleInput[] | null> {
-  return (await extractStructureRolesResult(pageText, options)).roles;
 }
 
 export interface StructureRolesTickOptions {
@@ -217,10 +209,10 @@ export interface StructureRolesTickOptions {
   logger: Logger;
 }
 
-/** The workspace's stored pages titled exactly "Structure", newest edit first. */
+/** The workspace's stored pages titled "Structure" (ignoring case and surrounding spaces), newest edit first. */
 function structurePagesOf(pages: readonly KnowledgePage[], workspace: KnowledgeWorkspace): KnowledgePage[] {
   return pages
-    .filter((page) => page.workspace === workspace && page.title === 'Structure')
+    .filter((page) => page.workspace === workspace && page.title.trim().toLowerCase() === 'structure')
     .sort((a, b) => b.editedAt.getTime() - a.editedAt.getTime() || a.id.localeCompare(b.id));
 }
 
@@ -236,7 +228,7 @@ export async function runStructureRolesTick(options: StructureRolesTickOptions):
   const now = clock();
   let pages: KnowledgePage[];
   try {
-    pages = await store.listKnowledgePages({ title: 'Structure' });
+    pages = await store.listKnowledgePages();
   } catch (error) {
     logError(logger, error, 'structure_roles_failed');
     return;

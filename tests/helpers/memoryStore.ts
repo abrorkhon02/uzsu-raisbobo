@@ -25,6 +25,7 @@ import type {
   DueDeletion,
   GroupMembership,
   GroupMembershipEvent,
+  GroupMembershipResult,
   JobRunStatus,
   KnowledgePage,
   KnowledgeWorkspace,
@@ -330,10 +331,8 @@ export class MemoryStore extends MemoryReminderStore implements Store {
 
   readonly knowledgePages = new Map<string, KnowledgePage>();
 
-  listKnowledgePages(options?: { title?: string }): Promise<KnowledgePage[]> {
-    return Promise.resolve(
-      [...this.knowledgePages.values()].filter((page) => options?.title === undefined || page.title === options.title).map((page) => ({ ...page })),
-    );
+  listKnowledgePages(): Promise<KnowledgePage[]> {
+    return Promise.resolve([...this.knowledgePages.values()].map((page) => ({ ...page })));
   }
 
   upsertKnowledgePage(page: KnowledgePage): Promise<boolean> {
@@ -731,6 +730,12 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     return Promise.resolve(found.map((p) => ({ ...p })));
   }
 
+  findRegisterPeopleByName(name: string): Promise<RegisterPerson[]> {
+    const text = name.trim().toLowerCase();
+    const found = [...this.register.values()].filter((p) => p.name.trim().toLowerCase() === text);
+    return Promise.resolve(found.map((p) => ({ ...p })));
+  }
+
   /** The unique rules of the table: a Telegram id, username or email held by another entry. */
   private registerClash(other: string | null, fields: { name?: string | null; telegramId?: number | null; linearId?: string | null; telegramUsername?: string | null; email?: string | null }): boolean {
     return [...this.register.values()].some(
@@ -922,7 +927,7 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     return Promise.resolve(names);
   }
 
-  recordGroupMembership(event: GroupMembershipEvent): Promise<void> {
+  recordGroupMembership(event: GroupMembershipEvent): Promise<GroupMembershipResult> {
     const key = `${event.chatId}:${event.telegramId}`;
     const existing = this.groupMemberships.get(key);
     if (!existing) {
@@ -947,17 +952,19 @@ export class MemoryStore extends MemoryReminderStore implements Store {
       else existing.leftAt = wasLeft ? (existing.leftAt ?? event.at) : event.at;
       existing.source = event.source;
     }
-    if (event.profile !== undefined) {
-      this.syncRegisterFromProfile(event.telegramId, event.profile, event.at, event.allowNewPerson && event.status === 'member');
-    }
-    return Promise.resolve();
+    const duplicateUsernames =
+      event.profile === undefined
+        ? 0
+        : this.syncRegisterFromProfile(event.telegramId, event.profile, event.at, event.allowNewPerson && event.status === 'member');
+    return Promise.resolve({ duplicateUsernames });
   }
 
   /**
    * Fills the register entry of this Telegram id from a profile, as the database transaction does.
    * Creates an entry only when allowed; otherwise refreshes an existing one and ignores an unknown id.
+   * Returns how many Telegram entries dropped a duplicate username.
    */
-  private syncRegisterFromProfile(telegramId: number, profile: MembershipProfile, now: Date, allowNewPerson: boolean): void {
+  private syncRegisterFromProfile(telegramId: number, profile: MembershipProfile, now: Date, allowNewPerson: boolean): number {
     const name = profileName(profile);
     const username = profileUsername(profile);
     const toSyncPerson = (person: RegisterPerson): RegisterSyncPerson => ({
@@ -972,12 +979,12 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     const holderRow = username === null ? undefined : [...this.register.values()].find((p) => p.telegramUsername === username);
     const existing = existingRow === undefined ? null : toSyncPerson(existingRow);
     const usernameHolder = holderRow === undefined ? null : toSyncPerson(holderRow);
-    const targetId = existing?.id ?? (username !== null && usernameHolder !== null && usernameHolder.telegramId === null ? usernameHolder.id : undefined);
-    const nameTaken =
-      name !== null &&
-      [...this.register.values()].some((p) => p.id !== targetId && p.name.trim().toLowerCase() === name.trim().toLowerCase());
-    const action = planRegisterSync({ telegramId, profile, allowNewPerson, existing, usernameHolder, nameTaken });
-    if (action.action === 'none') return;
+    const nameHolderIds =
+      name === null
+        ? []
+        : [...this.register.values()].filter((p) => p.name.trim().toLowerCase() === name.trim().toLowerCase()).map((p) => p.id);
+    const action = planRegisterSync({ telegramId, profile, allowNewPerson, existing, usernameHolder, nameHolderIds });
+    if (action.action === 'none') return 0;
     if (action.action === 'create') {
       if (action.clearUsernameId !== null) {
         const holder = this.register.get(action.clearUsernameId);
@@ -1002,15 +1009,14 @@ export class MemoryStore extends MemoryReminderStore implements Store {
         updatedAt: now,
       };
       this.register.set(row.id, row);
-      return;
+      return 0;
     }
     if (action.action === 'attach') {
       const target = this.register.get(action.targetId);
-      if (target === undefined) return;
+      if (target === undefined) return 0;
       target.telegramId = telegramId;
-      if (action.name !== null) target.name = action.name;
       target.updatedAt = now;
-      return;
+      return 0;
     }
     if (action.clearUsernameId !== null) {
       const holder = this.register.get(action.clearUsernameId);
@@ -1020,10 +1026,12 @@ export class MemoryStore extends MemoryReminderStore implements Store {
       }
     }
     const target = this.register.get(action.targetId);
-    if (target === undefined) return;
+    if (target === undefined) return 0;
     if (action.name !== null) target.name = action.name;
     if (action.username !== null) target.telegramUsername = action.username;
+    if (action.clearOwnUsername) target.telegramUsername = null;
     target.updatedAt = now;
+    return action.clearOwnUsername ? 1 : 0;
   }
 
   listGroupMemberships(chatId?: number): Promise<GroupMembership[]> {

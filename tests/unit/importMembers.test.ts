@@ -59,6 +59,8 @@ describe('importMembers', () => {
       entries: 4,
       people: 4,
       newPeople: 2,
+      updatedPeople: 0,
+      attachedPeople: 0,
       mappedEntries: 2,
       memberships: 3,
       newMemberships: 3,
@@ -120,7 +122,7 @@ describe('importMembers', () => {
 
     const result = await importMembers({ ...options(store, false), entries, execChats: [GROUP_ONE] });
 
-    expect(result).toMatchObject({ newPeople: 0, memberships: 1, newMemberships: 1 });
+    expect(result).toMatchObject({ newPeople: 0, updatedPeople: 0, attachedPeople: 0, memberships: 1, newMemberships: 1 });
     expect((await store.listGroupMemberships()).map((row) => [row.chatId, row.telegramId, row.status, row.source])).toEqual([
       [GROUP_TWO, 9201, 'member', 'import'],
     ]);
@@ -187,6 +189,8 @@ describe('importMembers', () => {
       entries: 4,
       people: 4,
       newPeople: 2,
+      updatedPeople: 0,
+      attachedPeople: 0,
       mappedEntries: 2,
       memberships: 3,
       newMemberships: 3,
@@ -202,5 +206,47 @@ describe('importMembers', () => {
   it('validates the file shape without echoing values', () => {
     expect(() => parseImportEntries([{ id: 'secret-name', name: 'x', groups: [] }])).toThrow(/import file: 0\.id/);
     expect(parseImportEntries([{ id: 1, name: 'A', groups: ['G'] }])).toHaveLength(1);
+  });
+
+  it('compares names trimmed and lowercased like the store, so a spaced holder blocks a create', async () => {
+    const store = await seededStore();
+    await store.insertRegisterPerson({ name: '  ROWAN FIELDS ', source: 'card', now: NOW });
+    const entries = [{ id: 9401, name: 'rowan fields', username: null, groups: ['Group One'] }];
+
+    const preview = await importMembers({ ...options(store, true), entries });
+    expect(preview).toMatchObject({ newPeople: 0, updatedPeople: 0, attachedPeople: 0 });
+    expect(await store.findRegisterPeople({ limit: 10 })).toHaveLength(1);
+  });
+
+  it('simulates earlier rows of the same run: two rows for one person and name count as one new and one update', async () => {
+    const store = await seededStore();
+    const entries = [
+      { id: 9402, name: 'Same Name', username: null, groups: ['Group One'] },
+      { id: 9402, name: 'Same Name', username: 'same_h', groups: ['Group Two'] },
+    ];
+
+    const preview = await importMembers({ ...options(store, true), entries });
+
+    expect(preview).toMatchObject({ newPeople: 1, updatedPeople: 1, attachedPeople: 0 });
+    expect(await store.findRegisterPeople({ limit: 10 })).toEqual([]);
+    const applied = await importMembers({ ...options(store, false), entries });
+    expect(applied).toMatchObject({ newPeople: 1, updatedPeople: 1, attachedPeople: 0 });
+    expect((await store.findRegisterPeople({ limit: 10 })).map((p) => [p.name, p.telegramId, p.telegramUsername])).toEqual([
+      ['Same Name', 9402, 'same_h'],
+    ]);
+  });
+
+  it('counts an attach to a curated username holder in the preview and the apply', async () => {
+    const store = await seededStore();
+    const holder = (await store.insertRegisterPerson({ name: 'Curated Holder', telegramUsername: 'curated_h', source: 'card', now: NOW }))!;
+    const entries = [{ id: 9403, name: 'Different Name', username: 'Curated_H', groups: ['Group One'] }];
+
+    const preview = await importMembers({ ...options(store, true), entries });
+
+    expect(preview).toMatchObject({ newPeople: 0, updatedPeople: 0, attachedPeople: 1 });
+    expect((await store.findRegisterPersonByContact({ telegramId: 9403 }))).toBeNull();
+    const applied = await importMembers({ ...options(store, false), entries });
+    expect(applied).toMatchObject({ newPeople: 0, updatedPeople: 0, attachedPeople: 1 });
+    expect((await store.getRegisterPerson(holder.id))!.telegramId).toBe(9403);
   });
 });

@@ -242,8 +242,29 @@ describe('structure roles extraction', () => {
     expect(logs.join('')).toContain('"event":"structure_roles_ambiguous"');
   });
 
-  it('accepts only a page titled exactly Structure', async () => {
+  it('matches the Structure title ignoring case and surrounding spaces', async () => {
     const { store, model, state, logs, logger, spend } = setup();
+    await store.upsertKnowledgePage(
+      knowledgePage({
+        id: 'de-lower-structure',
+        workspace: 'DE',
+        title: '  STRUCTURE ',
+        text: MERMAID,
+        editedAt: DE_EDITED,
+        syncedAt: DE_EDITED,
+      }),
+    );
+    model.script(tools({ name: STRUCTURE_ROLES_TOOL, input: { roles: [role()] } }));
+
+    await runStructureRolesTick({ store, model, spend, clock: () => state.now, logger });
+
+    expect(model.requests).toHaveLength(1);
+    expect(logs.join('')).not.toContain('structure_roles_ambiguous');
+  });
+
+  it('treats differently cased Structure titles in one workspace as ambiguous', async () => {
+    const { store, model, state, logs, logger, spend } = setup();
+    addStructurePage(store, 'DE', DE_EDITED, MERMAID);
     await store.upsertKnowledgePage(
       knowledgePage({
         id: 'de-lower-structure',
@@ -258,7 +279,7 @@ describe('structure roles extraction', () => {
     await runStructureRolesTick({ store, model, spend, clock: () => state.now, logger });
 
     expect(model.requests).toHaveLength(0);
-    expect(logs.join('')).not.toContain('structure_roles_ambiguous');
+    expect(logs.join('')).toContain('"event":"structure_roles_ambiguous"');
   });
 
   it('runs again when the Structure page changes and once a day regardless', async () => {

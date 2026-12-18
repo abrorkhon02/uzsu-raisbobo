@@ -20,10 +20,10 @@ describe('planRegisterSync', () => {
       allowNewPerson: true,
       existing: null,
       usernameHolder: holder,
-      nameTaken: false,
+      nameHolderIds: [],
     });
 
-    expect(action).toEqual({ action: 'attach', targetId: 'card-1', name: null });
+    expect(action).toEqual({ action: 'attach', targetId: 'card-1' });
   });
 
   it('never attaches a username to an entry linked to Linear', () => {
@@ -35,7 +35,7 @@ describe('planRegisterSync', () => {
       allowNewPerson: true,
       existing: null,
       usernameHolder: holder,
-      nameTaken: false,
+      nameHolderIds: [],
     });
 
     expect(action).toEqual({ action: 'none' });
@@ -50,7 +50,7 @@ describe('planRegisterSync', () => {
       allowNewPerson: false,
       existing: null,
       usernameHolder: holder,
-      nameTaken: false,
+      nameHolderIds: [],
     });
 
     expect(action).toEqual({ action: 'none' });
@@ -65,7 +65,7 @@ describe('planRegisterSync', () => {
       allowNewPerson: true,
       existing: null,
       usernameHolder: holder,
-      nameTaken: false,
+      nameHolderIds: [],
     });
 
     expect(action).toEqual({ action: 'create', name: 'New Holder', username: 'moving_handle', clearUsernameId: 'other-1' });
@@ -78,7 +78,7 @@ describe('planRegisterSync', () => {
       allowNewPerson: true,
       existing: null,
       usernameHolder: null,
-      nameTaken: false,
+      nameHolderIds: [],
     });
 
     expect(action).toEqual({ action: 'create', name: 'Fresh Person', username: 'fresh_handle', clearUsernameId: null });
@@ -92,7 +92,7 @@ describe('planRegisterSync', () => {
       allowNewPerson: false,
       existing: null,
       usernameHolder: holder,
-      nameTaken: false,
+      nameHolderIds: [],
     } as const;
 
     expect(planRegisterSync(input)).toEqual({ action: 'none' });
@@ -111,9 +111,9 @@ describe('planRegisterSync', () => {
       allowNewPerson: true,
       existing: null,
       usernameHolder: null,
-      nameTaken: false,
+      nameHolderIds: [],
     };
-    expect(planRegisterSync({ ...base, nameTaken: true })).toEqual({ action: 'none' });
+    expect(planRegisterSync({ ...base, nameHolderIds: ['other-1'] })).toEqual({ action: 'none' });
     expect(planRegisterSync({ ...base, profile: { firstName: 'a@b.example' } })).toEqual({ action: 'none' });
   });
 
@@ -127,7 +127,7 @@ describe('planRegisterSync', () => {
       allowNewPerson: false,
       existing,
       usernameHolder: holder,
-      nameTaken: false,
+      nameHolderIds: [],
     });
 
     expect(action).toEqual({ action: 'update', targetId: 'mine-1', name: 'Renamed Mine', username: 'new_handle', clearUsernameId: 'other-1' });
@@ -142,7 +142,7 @@ describe('planRegisterSync', () => {
       allowNewPerson: false,
       existing,
       usernameHolder: null,
-      nameTaken: false,
+      nameHolderIds: [],
     });
 
     expect(action).toEqual({ action: 'update', targetId: 'mine-1', name: null, username: 'new_handle', clearUsernameId: null });
@@ -158,10 +158,45 @@ describe('planRegisterSync', () => {
       allowNewPerson: true,
       existing,
       usernameHolder: holder,
-      nameTaken: false,
+      nameHolderIds: [],
     });
 
     expect(action).toEqual({ action: 'update', targetId: 'mine-1', name: 'Renamed Mine', username: null, clearUsernameId: null });
+  });
+
+  it('clears the old username of a Telegram entry when a curated entry holds its new one', () => {
+    const existing = person({ id: 'mine-1', name: 'Mine', telegramId: 5001, telegramUsername: 'old_handle', source: 'telegram' });
+    const holder = person({ id: 'card-1', name: 'Curated', telegramUsername: 'curated_handle', source: 'card' });
+
+    const action = planRegisterSync({
+      telegramId: 5001,
+      profile: { firstName: 'Mine', username: 'curated_handle' },
+      allowNewPerson: true,
+      existing,
+      usernameHolder: holder,
+      nameHolderIds: ['mine-1'],
+    });
+
+    expect(action).toEqual({ action: 'update', targetId: 'mine-1', name: null, username: null, clearUsernameId: null, clearOwnUsername: true });
+  });
+
+  it('chooses which name holder to exclude: the entry being updated, not other holders', () => {
+    const existing = person({ id: 'mine-1', name: 'Mine', telegramId: 5001, source: 'telegram' });
+    const input = {
+      telegramId: 5001,
+      profile: { firstName: 'Renamed', lastName: 'Mine' },
+      allowNewPerson: true,
+      existing,
+      usernameHolder: null,
+    };
+    expect(planRegisterSync({ ...input, nameHolderIds: ['mine-1'] })).toEqual({
+      action: 'update',
+      targetId: 'mine-1',
+      name: 'Renamed Mine',
+      username: null,
+      clearUsernameId: null,
+    });
+    expect(planRegisterSync({ ...input, nameHolderIds: ['mine-1', 'other-1'] })).toEqual({ action: 'none' });
   });
 
   it('returns none when an existing entry has nothing to change', () => {
@@ -173,7 +208,7 @@ describe('planRegisterSync', () => {
       allowNewPerson: false,
       existing,
       usernameHolder: existing,
-      nameTaken: false,
+      nameHolderIds: [],
     });
 
     expect(action).toEqual({ action: 'none' });

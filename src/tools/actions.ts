@@ -622,6 +622,12 @@ export function cardResultPlain(
   return htmlToPlain(cardResultText(payload, state, created, today, note, results));
 }
 
+/** The Open button for an existing issue when its page link is safe. */
+function openIssueLink(ref: { identifier: string; url?: string | undefined }): { label: string; url: string } | null {
+  const url = ref.url === undefined ? null : safeUrl(ref.url);
+  return url === null ? null : { label: `Open ${shown(ref.identifier, 32)}`, url };
+}
+
 /** The one URL button a done card carries when it affected a Linear issue or a Notion page. */
 export function cardResultLink(payload: ActionPayload, state: CardState, created?: CreatedIssue): { label: string; url: string } | null {
   if (state !== 'done') return null;
@@ -630,14 +636,10 @@ export function cardResultLink(payload: ActionPayload, state: CardState, created
     case 'set_state':
     case 'assign':
     case 'update_issue':
-    case 'add_comment': {
-      const url = payload.url === undefined ? null : safeUrl(payload.url);
-      return url === null ? null : { label: `Open ${shown(payload.identifier, 32)}`, url };
-    }
-    case 'create_issue': {
-      const url = created === undefined ? null : safeUrl(created.url);
-      return url === null || created === undefined ? null : { label: `Open ${shown(created.identifier, 32)}`, url };
-    }
+    case 'add_comment':
+      return openIssueLink(payload);
+    case 'create_issue':
+      return created === undefined ? null : openIssueLink(created);
     case 'notion_create_page':
     case 'notion_append':
     case 'notion_update_property': {
@@ -648,6 +650,31 @@ export function cardResultLink(payload: ActionPayload, state: CardState, created
     default:
       return null;
   }
+}
+
+/**
+ * The Open button of a pending card: the issue page when the card concerns
+ * exactly one existing issue (a single Linear change, or a one-item batch)
+ * and its link is safe. Null for a new issue, several issues or any other kind.
+ */
+export function singleIssueLink(payload: ActionPayload): { label: string; url: string } | null {
+  let ref: { identifier: string; url?: string | undefined } | null = null;
+  switch (payload.kind) {
+    case 'set_due_date':
+    case 'set_state':
+    case 'assign':
+    case 'update_issue':
+    case 'add_comment':
+      ref = payload;
+      break;
+    case 'update_issues':
+      if (payload.items.length === 1) ref = payload.items[0] ?? null;
+      break;
+    default:
+      break;
+  }
+  if (ref === null) return null;
+  return openIssueLink(ref);
 }
 
 /**
