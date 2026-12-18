@@ -197,25 +197,36 @@ describe('calendar callback', () => {
     expect(r.google.codes.has('code-2')).toBe(true);
   });
 
-  it('refuses a grant without a refresh token and revokes the access token', async () => {
+  it('refuses a grant without a refresh token and leaves the grant alone', async () => {
     const r = await rig();
     r.google.grant('code-1', { refresh_token: undefined });
     r.google.codes.set('code-1', { scope: r.google.codes.get('code-1')!.scope, id_token: idToken() });
     const page = await connect(r, 'code-1');
     expect(page.status).toBe(400);
     expect(page.body).toContain('Google did not grant lasting access.');
-    expect(r.google.revoked).toEqual(['access-1']);
+    expect(r.google.revoked).toEqual([]);
     expect(await r.h.store.getCalendarAccount()).toBeNull();
   });
 
-  it('refuses a grant without the Meet settings scope, names it and revokes the token', async () => {
+  it('refuses a grant without the Meet settings scope, names it and leaves the grant alone', async () => {
     const r = await rig();
     r.google.grant('code-1', { scope: `openid email ${SCOPE_EVENTS}` });
     const page = await connect(r, 'code-1');
     expect(page.status).toBe(400);
     expect(page.body).toContain('Rais needs this permission to connect: Edit and view settings for Google Meet calls Rais creates.');
-    expect(r.google.revoked).toEqual(['refresh-code-1']);
+    expect(r.google.revoked).toEqual([]);
     expect(await r.h.store.getCalendarAccount()).toBeNull();
+  });
+
+  it('keeps the existing connection when a later sign-in of the same account is refused for a missing scope', async () => {
+    const r = await rig();
+    r.google.grant('code-1');
+    expect((await connect(r, 'code-1')).status).toBe(200);
+    r.google.grant('code-2', { scope: `openid email ${SCOPE_EVENTS}` });
+    expect((await connect(r, 'code-2')).status).toBe(400);
+    expect(r.google.revoked).toEqual([]);
+    const account = await r.h.store.getCalendarAccount();
+    expect(decryptForUser(r.settings.key, TG.amina.id, account!.refreshTokenEnc)).toBe('refresh-code-1');
   });
 
   it('refuses an id_token of another client or with an unverified email like a wrong account and revokes the token', async () => {
@@ -337,7 +348,7 @@ describe('calendar commands', () => {
     expect(r.google.codes.has('code-2')).toBe(true);
   });
 
-  it('stores nothing and revokes the grant when a disconnect lands while the code exchange is in flight', async () => {
+  it('stores nothing and leaves the grant alone when a disconnect lands while the code exchange is in flight', async () => {
     const r = await rig();
     r.google.grant('code-1');
     const { state } = await opened(r, await connectLink(r));
@@ -351,7 +362,7 @@ describe('calendar commands', () => {
     expect(answer.status).toBe(400);
     expect(answer.body).toContain('This link has expired or was already used.');
     expect(await r.h.store.getCalendarAccount()).toBeNull();
-    expect(r.google.revoked).toEqual(['refresh-code-1']);
+    expect(r.google.revoked).toEqual([]);
     expect(r.h.tg.textsTo(TG.amina.id)).not.toContain(`Google Calendar connected as ${ACCOUNT_EMAIL}.`);
   });
 

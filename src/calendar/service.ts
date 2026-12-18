@@ -118,16 +118,12 @@ export class CalendarService {
       await this.revoke(tokens.refreshToken ?? tokens.accessToken, 'wrong_account');
       return this.outcome({ kind: 'wrong_account' });
     }
-    if (tokens.refreshToken === null) {
-      await this.revoke(tokens.accessToken, 'no_refresh_token');
-      return this.outcome({ kind: 'no_refresh_token' });
-    }
+    // From here the grant belongs to the Rais account. A refused grant is dropped, never revoked: Google revokes the
+    // whole grant of the account, which would also end the connection Rais already holds.
+    if (tokens.refreshToken === null) return this.outcome({ kind: 'no_refresh_token' });
     const refreshToken = tokens.refreshToken;
     const missing = missingScopes(tokens.scope);
-    if (missing.length > 0) {
-      await this.revoke(refreshToken, 'missing_scope');
-      return this.outcome({ kind: 'missing_scopes', missing });
-    }
+    if (missing.length > 0) return this.outcome({ kind: 'missing_scopes', missing });
     const account: CalendarAccount = {
       telegramUserId: userId,
       googleEmail: accountEmail,
@@ -136,9 +132,10 @@ export class CalendarService {
       connectedAt: now,
       updatedAt: now,
     };
-    // A disconnect since the link was consumed revoked it: the fresh grant is revoked at Google and nothing is stored.
+    // A disconnect since the link was consumed revoked it: nothing is stored and the token is dropped, for the same
+    // reason a newer connection made while this exchange was in flight stays alive.
     if (!(await this.options.store.saveCalendarAccountFromLink(request.id, account))) {
-      await this.revoke(refreshToken, 'link_revoked');
+      this.options.logger.info({ event: 'calendar_link_revoked_in_flight' }, 'calendar sign-in cancelled by a disconnect');
       return this.outcome({ kind: 'link_invalid' });
     }
     google.forget();
