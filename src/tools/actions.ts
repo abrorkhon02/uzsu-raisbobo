@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { actionLog, actionLogClauses, cardStatus, commentPrefix, createIssueLog, forgetStatus, inviteStatus, linearStatus, meetingDone, meetingStatus, notionStatus, personStatus, pollStatus, reminderStatus, SAVE_QUESTION, saveStatus } from '../copy';
 import { REGISTER_FIELDS, type RegisterField } from '../register/fields';
 import { berlinDateTime } from '../clock';
+import { ambiguousFailure } from '../linear/http';
 import { LinearError, priorityLabel, type IssueUpdate, type LinearClient, type LinearIssue } from '../linear/types';
 import { WRITABLE_PROPERTY_TYPES } from '../notion/types';
 import { MAX_LABEL_NAME_CHARS, MAX_MEETING_DESCRIPTION_CHARS, MAX_MEETING_INVITEES, MAX_MEETING_TITLE_CHARS, MAX_MEETING_MINUTES, MIN_MEETING_MINUTES, MAX_LABELS, MAX_POLL_OPTION_CHARS, MAX_POLL_OPTIONS, MAX_POLL_QUESTION_CHARS, MAX_REMINDER_TEXT_CHARS, MAX_BATCH_CARD_STEPS, MAX_TITLE_CHARS, MIN_POLL_OPTIONS, REMINDER_REPEATS } from './definitions';
@@ -1224,17 +1225,22 @@ async function runInvite(linear: LinearClient, payload: Extract<ActionPayload, {
   }
   const targets: InviteTargetResult[] = [];
   let firstError: unknown = null;
+  // An earlier target was added, or its answer was lost and it may have landed.
+  let mayHaveWritten = false;
   for (const [index, attempt] of attempts.entries()) {
     try {
       const { outcome, dropped } = await attempt.add(attempt.id);
+      if (outcome === 'added') mayHaveWritten = true;
       targets.push({ target: attempt.target, name: attempt.name, outcome, ...(dropped.length > 0 ? { dropped } : {}) });
     } catch (error) {
       if (error instanceof LinearError && error.code === 'ACCESS_LAPSED') {
-        // Access ended before this write: with nothing added yet the card ends as lapsed; otherwise no later target is tried.
-        if (!targets.some((target) => target.outcome === 'added')) throw error;
+        // Access ended before this write: with nothing written yet the card ends as lapsed; otherwise the card reports
+        // every target and no later one is tried.
+        if (!mayHaveWritten) throw error;
         targets.push(...attempts.slice(index).map((rest) => ({ target: rest.target, name: rest.name, outcome: 'failed' as const })));
-        return { identifier: null, targets };
+        break;
       }
+      if (ambiguousFailure(error)) mayHaveWritten = true;
       firstError ??= error;
       targets.push({ target: attempt.target, name: attempt.name, outcome: 'failed' });
     }

@@ -12,7 +12,8 @@ interface Sent {
   authorization: string;
 }
 
-function client(answers: (Response | Error)[]) {
+/** An answer is a response, a network error, or a function that builds the response when the request is sent. */
+function client(answers: (Response | Error | (() => Response))[]) {
   const sent: Sent[] = [];
   const logs: string[] = [];
   const logger = createLogger(
@@ -29,7 +30,8 @@ function client(answers: (Response | Error)[]) {
     sent.push({ ...body, authorization: String((init?.headers as Record<string, string>).Authorization) });
     const next = answers.shift();
     if (!next) return Promise.reject(new Error('no answer'));
-    return next instanceof Error ? Promise.reject(next) : Promise.resolve(next);
+    if (next instanceof Error) return Promise.reject(next);
+    return Promise.resolve(typeof next === 'function' ? next() : next);
   };
   const linear = new HttpLinearClient({ apiKey: KEY, logger, fetch: fetchStub, sleep: () => Promise.resolve(), now: () => new Date('2026-12-01T12:00:00.000Z') });
   return { linear, sent, logs };
@@ -353,13 +355,44 @@ describe('HttpLinearClient', () => {
     expect(sent.map((request) => request.query.includes('teamMembershipCreate'))).toEqual([false]);
   });
 
-  it('sends no project write when authorize answers false after the member list is read', async () => {
+  it('reads no member list and sends no project write when authorize answers false', async () => {
     const page = (nodes: { id: string; name: string }[]) => json({ data: { project: { members: { nodes, pageInfo: { hasNextPage: false, endCursor: null } } } } });
     const { linear, sent } = client([page([{ id: 'u1', name: 'Dilnoza R.' }]), json({ data: { projectUpdate: { success: true } } })]);
 
     const error = (await linear.addProjectMember('p1', 'u3', () => Promise.resolve(false)).catch((e: unknown) => e)) as LinearError;
     expect(error.code).toBe('ACCESS_LAPSED');
-    expect(sent.map((request) => request.query.includes('projectUpdate'))).toEqual([false]);
+    expect(sent).toEqual([]);
+  });
+
+  it('ends a project add as lapsed when authorize answers false, even for a user who is a member already', async () => {
+    const page = (nodes: { id: string; name: string }[]) => json({ data: { project: { members: { nodes, pageInfo: { hasNextPage: false, endCursor: null } } } } });
+    const { linear } = client([page([{ id: 'u1', name: 'Dilnoza R.' }, { id: 'u3', name: 'Laylo Q.' }])]);
+
+    const result = await linear.addProjectMember('p1', 'u3', () => Promise.resolve(false)).catch((e: unknown) => e);
+    expect(result).toBeInstanceOf(LinearError);
+    expect((result as LinearError).code).toBe('ACCESS_LAPSED');
+  });
+
+  it('writes the member list read after the exec check, so a member removed while the check runs stays removed', async () => {
+    const a = { id: 'u1', name: 'Dilnoza R.' };
+    const b = { id: 'u2', name: 'Timur S.' };
+    const c = { id: 'u3', name: 'Laylo Q.' };
+    // The project as Linear holds it at the moment each request arrives.
+    let members = [a, b];
+    const page = () => json({ data: { project: { members: { nodes: members, pageInfo: { hasNextPage: false, endCursor: null } } } } });
+    const write = () => {
+      members = [...members, c];
+      return json({ data: { projectUpdate: { success: true } } });
+    };
+    const { linear, sent } = client([page, write, page]);
+    // Someone removes Timur in Linear while the exec check is still running.
+    const authorize = (): Promise<boolean> => {
+      members = [a];
+      return Promise.resolve(true);
+    };
+
+    expect(await linear.addProjectMember('p1', 'u3', authorize)).toEqual({ outcome: 'added', dropped: [] });
+    expect(sent.find((request) => request.query.includes('projectUpdate'))!.variables).toEqual({ id: 'p1', input: { memberIds: ['u1', 'u3'] } });
   });
 
   it('writes the member list read after a rate-limit wait, so a member removed meanwhile stays removed', async () => {

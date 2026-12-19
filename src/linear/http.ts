@@ -72,7 +72,7 @@ class AlreadyMember extends Error {
 }
 
 /** Failures where Linear may have applied a mutation before the answer was lost. */
-function ambiguousFailure(error: unknown): boolean {
+export function ambiguousFailure(error: unknown): boolean {
   return error instanceof LinearError && (error.code === 'NETWORK' || error.code === 'BAD_RESPONSE' || /^HTTP_5\d\d$/.test(error.code));
 }
 
@@ -475,7 +475,8 @@ export class HttpLinearClient implements LinearClient {
   async addProjectMember(projectId: string, userId: string, authorize?: Authorize): Promise<ProjectAddResult> {
     return projectLock.run(projectId, async () => {
       // projectUpdate replaces the whole member list and Linear has no add-only input, so every current member is read
-      // right before every send (a retry after a rate limit included) and the write is that list plus the one user.
+      // after the exec check and right before every send (a retry after a rate limit included), and the write is that
+      // list plus the one user. A lapsed check therefore wins over a user who is a member already.
       let before: { id: string; name: string }[] = [];
       const memberList = async (): Promise<Record<string, unknown>> => {
         before = await this.projectMembers(projectId);
@@ -653,13 +654,15 @@ export class HttpLinearClient implements LinearClient {
   /**
    * One GraphQL call. A rate-limited answer (HTTP 429, or a GraphQL error
    * coded RATELIMITED) is waited out once and repeated; a second refusal is
-   * thrown for the caller to handle. Variables given as a function are built
-   * again for every send; `beforeSend` runs after them, right before the send.
+   * thrown for the caller to handle. On every attempt `beforeSend` runs
+   * first, then variables given as a function are built, then the call is
+   * sent with nothing awaited in between: a list read for the variables is
+   * never older than the check.
    */
   private async request<T>(query: string, variables: Record<string, unknown> | (() => Promise<Record<string, unknown>>), beforeSend?: () => Promise<void>): Promise<T> {
     for (let attempt = 0; ; attempt += 1) {
-      const sent = typeof variables === 'function' ? await variables() : variables;
       if (beforeSend !== undefined) await beforeSend();
+      const sent = typeof variables === 'function' ? await variables() : variables;
       const outcome = await this.send(query, sent);
       if (outcome.kind === 'ok') return outcome.data as T;
       if (outcome.kind === 'rate_limited') {

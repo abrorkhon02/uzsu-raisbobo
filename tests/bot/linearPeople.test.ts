@@ -88,7 +88,7 @@ async function setup(options: { linearTeams?: string[] | null; transcribe?: Tran
     members: { 'team-ops': ['lu-amina', 'lu-olim', 'lu-gone'], 'team-it': ['lu-bek', 'lu-bot'] },
     projects: [...PROJECTS],
     projectMembers: { 'proj-hall': ['lu-amina', 'lu-olim'] },
-    views: VIEWS,
+    views: [...VIEWS],
     inactive: ['lu-gone'],
   });
   const h = await createHarness({ register: register(options.linearTeams === undefined ? ['OPS', 'IT'] : options.linearTeams), linearClient: linear, ...(options.transcribe ? { transcribe: options.transcribe } : {}) });
@@ -901,6 +901,26 @@ describe('team and project grants check exec access again right before each writ
     expect(linear.projectMembers['proj-hall']).toEqual(['lu-amina', 'lu-olim']);
     expect(await h.actionLog()).toEqual([{ telegramUserId: TG.amina.id, kind: 'linear_invite', linearIdentifier: null, outcome: 'cancelled' }]);
   });
+  it('reports both targets as failed instead of cancelling when the team answer was lost and access lapses before the project add', async () => {
+    const { h, linear } = await setup();
+    await say(h, 'execPrivate', `add ${MALIKA.email} to OPS and Winter hall`, { name: 'linear_invite', input: { person: MALIKA.email, team: 'OPS', project: 'Winter hall' } });
+    const card = h.tg.cardsIn(TG.amina.id)[0]!;
+    // The team add may have landed: Linear's answer was lost.
+    linear.failNext = new LinearError('Linear answered HTTP 502', 'HTTP_502');
+    const write = linear.addProjectMember.bind(linear);
+    linear.addProjectMember = async (projectId, userId, authorize) => {
+      h.revoke(TG.amina);
+      return write(projectId, userId, authorize);
+    };
+    await h.press(TG.amina, card, '✅ Do it');
+
+    expect(linear.projectMembers['proj-hall']).toEqual(['lu-amina', 'lu-olim']);
+    expect(h.tg.message(TG.amina.id, card.messageId).text).toBe(`Could not add Malika Yusupova (${MALIKA.email}) to team Operations.\nCould not add Malika Yusupova (${MALIKA.email}) to project Winter hall.`);
+    expect(await h.actionLog()).toEqual([
+      { telegramUserId: TG.amina.id, kind: 'linear_invite', linearIdentifier: 'team:Operations', outcome: 'failed' },
+      { telegramUserId: TG.amina.id, kind: 'linear_invite', linearIdentifier: 'project:Winter hall', outcome: 'failed' },
+    ]);
+  });
 });
 
 describe('a group sees only shared Linear views', () => {
@@ -915,6 +935,27 @@ describe('a group sees only shared Linear views', () => {
 
     await ask(h, 'execPrivate', { name: 'list_views', input: { team: 'OPS' } });
     expect(names(3, 0)).toEqual(['Ops board', 'My drafts']);
+  });
+
+  it('still shows a shared view in a group when more than 50 unshared views of the team come before it', async () => {
+    const { h, linear } = await setup({ linearTeams: ['OPS'] });
+    const drafts = Array.from({ length: 60 }, (_, n) => ({ id: `view-draft-${n}`, name: `Draft ${n}`, description: null, ownerName: 'Amina K.', shared: false, teamId: 'team-ops', url: `https://linear.app/example/view/draft-${n}` }));
+    linear.views.unshift(...drafts);
+    await ask(h, 'exec', { name: 'list_views', input: { team: 'OPS' } });
+
+    expect((JSON.parse(h.model.toolResults(1)[0]!.content as string) as { views: { name: string }[] }).views.map((view) => view.name)).toEqual(['Ops board']);
+  });
+
+  it('hides an unshared view of an officer\'s own team from the officer in a private chat and shows it to an exec there', async () => {
+    const { h, linear } = await setup();
+    linear.views.push({ id: 'view-mine', name: 'My drafts', description: 'Personal', ownerName: 'Amina K.', shared: false, teamId: 'team-ops', url: 'https://linear.app/example/view/my-drafts' });
+    h.model.script(tool('list_views', { team: 'OPS' }), text('Done.'));
+    await h.send(privateText(OFFICER, 'which views do we have?'));
+    await ask(h, 'execPrivate', { name: 'list_views', input: { team: 'OPS' } });
+
+    const names = (request: number): string[] => (JSON.parse(h.model.toolResults(request)[0]!.content as string) as { views: { name: string }[] }).views.map((view) => view.name);
+    expect(names(1)).toEqual(['Ops board']);
+    expect(names(3)).toEqual(['Ops board', 'My drafts']);
   });
 });
 

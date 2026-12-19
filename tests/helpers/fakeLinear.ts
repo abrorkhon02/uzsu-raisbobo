@@ -311,7 +311,8 @@ export class FakeLinear implements LinearClient {
   }
 
   async addProjectMember(projectId: string, userId: string, authorize?: Authorize): Promise<ProjectAddResult> {
-    if (!(this.projectMembers[projectId] ?? []).includes(userId) && authorize !== undefined && !(await authorize())) throw new LinearError('the asker is no longer an exec', 'ACCESS_LAPSED');
+    // Like the HTTP client, the exec check runs before the member list is read, so a lapse wins over a member already in.
+    if (authorize !== undefined && !(await authorize())) throw new LinearError('the asker is no longer an exec', 'ACCESS_LAPSED');
     this.mutations.push({ method: 'addProjectMember', args: [projectId, userId] });
     this.check('addProjectMember');
     await this.gate;
