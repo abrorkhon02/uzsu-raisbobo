@@ -1,10 +1,12 @@
 import { isIsoDate } from '../clock';
+import { KeyedLock } from '../keyedLock';
 import { logError, type Logger } from '../logger';
 import { realSleep, type Sleep } from '../text';
 import {
   CLOSED_STATE_TYPES,
   LinearError,
   type CreatedIssue,
+  type InviteOutcome,
   type IssueQuery,
   type IssueUpdate,
   type LinearClient,
@@ -17,6 +19,7 @@ import {
   type LinearUser,
   type LinearView,
   type NewIssue,
+  type ProjectAddResult,
   type ProjectQuery,
   type UserTeams,
   type WorkspaceInvite,
@@ -39,6 +42,21 @@ export interface HttpLinearOptions {
   /** Waits out a rate limit; tests pass one that does not wait. */
   sleep?: Sleep;
   endpoint?: string;
+  /** The current time, to tell an open invite from an expired one; tests pass a fixed one. */
+  now?: () => Date;
+}
+
+/**
+ * Serialises read, write and read-back of one project's member list inside
+ * this process. Linear has no atomic add (projectUpdate.memberIds replaces the
+ * list), so two adds to one project from this bot must not interleave. Writes
+ * by other Linear clients are not covered; the read-back reports them.
+ */
+const projectLock = new KeyedLock();
+
+/** Failures where Linear may have applied a mutation before the answer was lost. */
+function ambiguousFailure(error: unknown): boolean {
+  return error instanceof LinearError && (error.code === 'NETWORK' || /^HTTP_5\d\d$/.test(error.code));
 }
 
 interface GraphQlResponse {
@@ -84,6 +102,7 @@ export class HttpLinearClient implements LinearClient {
   private readonly fetchImpl: typeof fetch | undefined;
   private readonly sleep: Sleep;
   private readonly endpoint: string;
+  private readonly now: () => Date;
 
   constructor(options: HttpLinearOptions) {
     this.apiKey = options.apiKey;
@@ -91,6 +110,7 @@ export class HttpLinearClient implements LinearClient {
     this.fetchImpl = options.fetch;
     this.sleep = options.sleep ?? realSleep;
     this.endpoint = options.endpoint ?? LINEAR_ENDPOINT;
+    this.now = options.now ?? (() => new Date());
   }
 
   async viewer(): Promise<LinearUser> {
@@ -434,48 +454,102 @@ export class HttpLinearClient implements LinearClient {
     return 'added';
   }
 
-  async addProjectMember(projectId: string, userId: string): Promise<'added' | 'already'> {
-    // Every current member is read first: projectUpdate replaces the whole member list, so a partial read would drop people.
-    const ids: string[] = [];
+  async addProjectMember(projectId: string, userId: string): Promise<ProjectAddResult> {
+    return projectLock.run(projectId, async () => {
+      // Every current member is read first: projectUpdate replaces the whole member list, so a partial read would drop people.
+      const before = await this.projectMembers(projectId);
+      if (before.some((member) => member.id === userId)) return { outcome: 'already', dropped: [] };
+      const data = await this.request<{ projectUpdate?: { success?: boolean } }>(
+        `mutation AddProjectMember($id: String!, $input: ProjectUpdateInput!) {
+           projectUpdate(id: $id, input: $input) { success }
+         }`,
+        { id: projectId, input: { memberIds: [...before.map((member) => member.id), userId] } },
+      );
+      if (data.projectUpdate?.success !== true) throw new LinearError('projectUpdate was not successful', 'REJECTED');
+      const after = new Set((await this.projectMembers(projectId)).map((member) => member.id));
+      if (!after.has(userId)) throw new LinearError('project member not confirmed', 'REJECTED');
+      return { outcome: 'added', dropped: before.filter((member) => !after.has(member.id)).map((member) => member.name) };
+    });
+  }
+
+  /** Every member of one project, all pages, id and name. */
+  private async projectMembers(projectId: string): Promise<{ id: string; name: string }[]> {
+    const members: { id: string; name: string }[] = [];
     let after: string | null = null;
     for (;;) {
       const data: { project?: { members?: { nodes?: unknown[]; pageInfo?: unknown } } } = await this.request(
-        `query ProjectMemberIds($id: String!, $after: String) {
-           project(id: $id) { members(first: 100, after: $after) { nodes { id } pageInfo { hasNextPage endCursor } } }
+        `query ProjectMembers($id: String!, $after: String) {
+           project(id: $id) { members(first: 100, after: $after) { nodes { id name } pageInfo { hasNextPage endCursor } } }
          }`,
         { id: projectId, after },
       );
       if (!data.project) throw new LinearError('project not found', 'NOT_FOUND');
       for (const node of data.project.members?.nodes ?? []) {
-        const id = str(asObject(node)?.id);
-        if (id) ids.push(id);
+        const object = asObject(node);
+        const id = str(object?.id);
+        if (id) members.push({ id, name: str(object?.name) ?? id });
       }
       const info = asObject(data.project.members?.pageInfo);
       const next = str(info?.endCursor);
       if (info?.hasNextPage !== true || next === null) break;
       after = next;
     }
-    if (ids.includes(userId)) return 'already';
-    const data = await this.request<{ projectUpdate?: { success?: boolean } }>(
-      `mutation AddProjectMember($id: String!, $input: ProjectUpdateInput!) {
-         projectUpdate(id: $id, input: $input) { success }
-       }`,
-      { id: projectId, input: { memberIds: [...ids, userId] } },
-    );
-    if (data.projectUpdate?.success !== true) throw new LinearError('projectUpdate was not successful', 'REJECTED');
-    return 'added';
+    return members;
   }
 
-  async inviteToWorkspace(invite: WorkspaceInvite): Promise<void> {
+  async inviteToWorkspace(invite: WorkspaceInvite): Promise<InviteOutcome> {
+    const known = await this.knownAddress(invite.email);
+    if (known !== null) return known;
     const input: Record<string, unknown> = { email: invite.email, role: invite.role === 'guest' ? 'guest' : 'user' };
     if (invite.teamId !== undefined) input.teamIds = [invite.teamId];
-    const data = await this.request<{ organizationInviteCreate?: { success?: boolean } }>(
-      `mutation InviteToWorkspace($input: OrganizationInviteCreateInput!) {
-         organizationInviteCreate(input: $input) { success }
-       }`,
-      { input },
-    );
+    let data: { organizationInviteCreate?: { success?: boolean } };
+    try {
+      data = await this.request(
+        `mutation InviteToWorkspace($input: OrganizationInviteCreateInput!) {
+           organizationInviteCreate(input: $input) { success }
+         }`,
+        { input },
+      );
+    } catch (error) {
+      // The answer was lost, not refused: the invite may exist. The same check decides before anyone retries.
+      if (ambiguousFailure(error) && (await this.knownAddress(invite.email)) !== null) return 'invited';
+      throw error;
+    }
     if (data.organizationInviteCreate?.success !== true) throw new LinearError('organizationInviteCreate was not successful', 'REJECTED');
+    return 'invited';
+  }
+
+  /** 'existing' when a user (active or not) has the address, 'pending' when an open invite does, else null. */
+  private async knownAddress(email: string): Promise<'existing' | 'pending' | null> {
+    const wanted = email.toLowerCase();
+    const users = await this.request<{ users?: { nodes?: unknown[] } }>(
+      `query InviteUser($email: String!) {
+         users(filter: { email: { eqIgnoreCase: $email } }, includeDisabled: true, first: 5) { nodes { id email } }
+       }`,
+      { email },
+    );
+    if ((users.users?.nodes ?? []).some((node) => str(asObject(node)?.email)?.toLowerCase() === wanted)) return 'existing';
+    const now = this.now().getTime();
+    let after: string | null = null;
+    for (;;) {
+      const data: { organizationInvites?: { nodes?: unknown[]; pageInfo?: unknown } } = await this.request(
+        `query OpenInvites($after: String) {
+           organizationInvites(first: 100, after: $after) { nodes { email acceptedAt expiresAt } pageInfo { hasNextPage endCursor } }
+         }`,
+        { after },
+      );
+      for (const node of data.organizationInvites?.nodes ?? []) {
+        const object = asObject(node);
+        if (str(object?.email)?.toLowerCase() !== wanted || str(object?.acceptedAt) !== null) continue;
+        const expires = str(object?.expiresAt);
+        if (expires === null || Date.parse(expires) > now) return 'pending';
+      }
+      const info = asObject(data.organizationInvites?.pageInfo);
+      const next = str(info?.endCursor);
+      if (info?.hasNextPage !== true || next === null) break;
+      after = next;
+    }
+    return null;
   }
 
   async updateIssue(issueId: string, update: IssueUpdate): Promise<void> {

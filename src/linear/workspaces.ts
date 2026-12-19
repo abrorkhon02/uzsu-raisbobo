@@ -16,6 +16,8 @@ import {
   type ProjectQuery,
   type UserTeams,
   type WorkspaceInvite,
+  type InviteOutcome,
+  type ProjectAddResult,
 } from './types';
 
 /** One workspace and the client that reaches it. */
@@ -294,22 +296,21 @@ export class WorkspaceLinearClient implements LinearClient {
     return target.workspace.client.addTeamMember(target.rawId, resolved);
   }
 
-  async addProjectMember(projectId: string, userId: string): Promise<'added' | 'already'> {
+  async addProjectMember(projectId: string, userId: string): Promise<ProjectAddResult> {
     const target = this.decode(projectId);
     const resolved = await this.resolveAssignee(target.workspace, userId);
     if (resolved === null) throw userNotInWorkspace(target.workspace);
     return target.workspace.client.addProjectMember(target.rawId, resolved);
   }
 
-  async inviteToWorkspace(invite: WorkspaceInvite): Promise<void> {
+  async inviteToWorkspace(invite: WorkspaceInvite): Promise<InviteOutcome> {
     if (invite.teamId !== undefined) {
       const target = this.decode(invite.teamId);
-      await target.workspace.client.inviteToWorkspace({ email: invite.email, role: invite.role, teamId: target.rawId });
-      return;
+      return target.workspace.client.inviteToWorkspace({ email: invite.email, role: invite.role, teamId: target.rawId });
     }
     const workspace = invite.workspace === undefined ? (this.workspaces.length === 1 ? this.workspaces[0] : undefined) : this.byLabelLower.get(invite.workspace.toLowerCase());
     if (workspace === undefined) throw unknownWorkspace(invite.workspace ?? '');
-    await workspace.client.inviteToWorkspace({ email: invite.email, role: invite.role });
+    return workspace.client.inviteToWorkspace({ email: invite.email, role: invite.role });
   }
 
   async updateIssue(issueId: string, update: IssueUpdate): Promise<void> {

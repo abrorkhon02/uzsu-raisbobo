@@ -767,7 +767,17 @@ Read tools (run immediately):
   Scope: execs read every team; an officer reads only their own teams (an out-of-scope team is
   refused like `list_issues`; a project is visible when any of its teams is theirs, a view only
   when it belongs to one of their teams, so a workspace-wide view is hidden; an out-of-scope project
-  answers `no project "<name>"; call list_projects for the names`). A member gets none of them
+  answers `no project "<name>"; call list_projects for the names`).
+  Group audience: in a group chat these four lists never show more than the narrowest reader of
+  that group may see. The access register may give a group `linearTeams` (Linear team keys or
+  names, up to 20); in that group an exec sees only those teams and an officer only those of them
+  that are also theirs. A team outside that set answers `"<team>" is not one of this chat's
+  Linear teams; this chat's: <keys>`, and a workspace-wide view is hidden. A group without
+  `linearTeams` answers each of the four with one fixed line asking the person to ask in a private
+  chat, and reads nothing. A private chat keeps the reader's own scope (all teams for an exec).
+  `list_teams`, `list_people` and the issue tools are not affected. A name Linear gives that is
+  shaped like an address (Linear falls back to the email when the name is empty) is masked to its
+  first letter and domain in rosters, project members and leads, and view owners. A member gets none of them
   (`member_tool_refused`).
 - `search_knowledge` (only when a Notion token is set; query 2 to 200
   characters): the best 5 synced Notion pages by BM25, with id, workspace (`DE`
@@ -822,7 +832,41 @@ Write tools (never run by the model; they create a pending action):
   refusal ends the card with the fixed line "Rais's Linear key in <workspace> cannot invite
   people. A workspace admin needs to give Rais an admin key."; no Linear error text reaches the
   chat. Logs carry the event, the workspace label and whether the person was an existing user,
-  never an address. The card is stored in the chat memory with addresses redacted.
+  never an address. The card is stored in the chat memory with addresses redacted, and so is
+  every later text of the card: the pending edit, the result edit and the fallback result message.
+  Trusted recipient: the address, or the register name or `@username`, must be written in the
+  asker's own text of the turn (case ignored, as a whole: a longer address that contains it does
+  not count); a quoted message, a forward, a file or a tool result never names the recipient, and
+  a turn with a file or untrusted tool text refuses the tool. The resolved team (by key or name)
+  and the full project name must also be written there; a workspace invite as guest needs a guest
+  word (guest, Gast, mehmon, гость and their forms), and a member invite is refused when the text
+  asks for a guest. In a group, an address that is not in the register is refused with a line
+  asking to send the invite in a private chat. The card names the person as the register name, or
+  the Linear name unless Linear gave the address as the name, followed by the address in brackets:
+  masked in a group, in full in a private chat. Exec is checked fresh at the start and again right
+  before the card is posted, after the Linear lookups.
+
+  A project add holds an in-process lock per project across its read, write and read-back, so
+  two adds from Rais to one project never interleave. Members are read again under the lock
+  right before the write, and after the write the member list is read back: the add counts only
+  when the person is in it, and members present before the write but missing after it are named
+  on the result ("Also no longer in project <name>: <names>.", a name shaped like an address
+  masked). Linear has no atomic add, so a concurrent write by another Linear client can still
+  remove or be removed by this one; the read-back reports it but cannot prevent it.
+
+  Before a workspace invite, the users of the workspace (deactivated included) and every page of
+  open invites are checked for the address, case ignored. An existing user ends the card with
+  "<person> already has a Linear account. Nothing changed." and an open invite (not accepted, not
+  expired) with "<person> already has a pending Linear invite. Nothing changed."; neither sends
+  an invite. When the invite call fails without a clear answer (Linear unreachable or HTTP 5xx),
+  the same check runs before anything else: an invite found counts as sent, none found fails
+  the card, and no retry is made.
+
+  A card for a person with an account reports each target on its own line ("Added <person> to
+  team <T>.", "<person> is already in project <P>.", "Could not add <person> to project <P>.")
+  and writes one `action_log` row per target with identifier `team:<name>` or `project:<name>`
+  cut to 32 characters and that target's outcome. The card fails only when every target failed.
+  A workspace invite keeps one row without an identifier.
 
 A write tool validates the target (issue exists, person known, team known,
 state resolvable), stores a pending action and returns

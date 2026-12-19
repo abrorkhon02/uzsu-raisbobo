@@ -1,6 +1,7 @@
 import {
   CLOSED_STATE_TYPES,
   type CreatedIssue,
+  type InviteOutcome,
   type IssueQuery,
   type IssueUpdate,
   type LinearClient,
@@ -14,6 +15,7 @@ import {
   type LinearError,
   type LinearView,
   type NewIssue,
+  type ProjectAddResult,
   type ProjectQuery,
   type UserTeams,
   type WorkspaceInvite,
@@ -115,6 +117,8 @@ export interface FakeLinearOptions {
   views?: LinearView[];
   /** Ids of users whose account is deactivated: listed by `teamMembersWithState` only. */
   inactive?: string[];
+  /** Addresses with an open workspace invite: inviting one sends nothing and answers 'pending'. */
+  pendingInvites?: string[];
 }
 
 export class FakeLinear implements LinearClient {
@@ -123,6 +127,8 @@ export class FakeLinear implements LinearClient {
   readonly reads: string[] = [];
   /** The next call of any method rejects with this error. */
   failNext: LinearError | null = null;
+  /** The next call of the named mutation rejects with the error; other calls are unaffected. */
+  failOn: Partial<Record<Mutation['method'], LinearError>> = {};
   /** While set, every mutation waits for this promise before it answers, like a slow Linear. */
   gate: Promise<void> | null = null;
   readonly teams: LinearTeam[];
@@ -138,6 +144,7 @@ export class FakeLinear implements LinearClient {
   readonly projectMembers: Record<string, string[]>;
   readonly views: LinearView[];
   readonly inactive: string[];
+  readonly pendingInvites: string[];
   private nextNumber = 100;
 
   constructor(options: FakeLinearOptions = {}) {
@@ -150,10 +157,16 @@ export class FakeLinear implements LinearClient {
     this.projectMembers = options.projectMembers ?? {};
     this.views = options.views ?? [];
     this.inactive = options.inactive ?? [];
+    this.pendingInvites = options.pendingInvites ?? [];
     this.members = options.members ?? Object.fromEntries(this.teams.map((team) => [team.id, this.users.map((user) => user.id)]));
   }
 
-  private check(): void {
+  private check(method?: Mutation['method']): void {
+    const targeted = method === undefined ? undefined : this.failOn[method];
+    if (method !== undefined && targeted !== undefined) {
+      delete this.failOn[method];
+      throw targeted;
+    }
     const error = this.failNext;
     if (error) {
       this.failNext = null;
@@ -295,20 +308,25 @@ export class FakeLinear implements LinearClient {
     return 'added';
   }
 
-  async addProjectMember(projectId: string, userId: string): Promise<'added' | 'already'> {
+  async addProjectMember(projectId: string, userId: string): Promise<ProjectAddResult> {
     this.mutations.push({ method: 'addProjectMember', args: [projectId, userId] });
-    this.check();
+    this.check('addProjectMember');
     await this.gate;
     const ids = (this.projectMembers[projectId] ??= []);
-    if (ids.includes(userId)) return 'already';
+    if (ids.includes(userId)) return { outcome: 'already', dropped: [] };
     ids.push(userId);
-    return 'added';
+    return { outcome: 'added', dropped: [] };
   }
 
-  async inviteToWorkspace(invite: WorkspaceInvite): Promise<void> {
+  async inviteToWorkspace(invite: WorkspaceInvite): Promise<InviteOutcome> {
+    const wanted = invite.email.toLowerCase();
+    if (this.users.some((user) => user.email?.toLowerCase() === wanted)) return 'existing';
+    if (this.pendingInvites.some((email) => email.toLowerCase() === wanted)) return 'pending';
     this.mutations.push({ method: 'inviteToWorkspace', args: [invite] });
-    this.check();
+    this.check('inviteToWorkspace');
     await this.gate;
+    this.pendingInvites.push(invite.email);
+    return 'invited';
   }
 
   async updateIssue(issueId: string, update: IssueUpdate): Promise<void> {

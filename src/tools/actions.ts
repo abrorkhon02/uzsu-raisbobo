@@ -711,6 +711,7 @@ export function cardResultText(
   today?: string,
   note?: CardNote,
   results?: readonly IssuesItemResult[],
+  targets?: readonly InviteTargetResult[],
 ): string {
   if (payload.kind === 'update_issues') return updateIssuesResultText(payload, state, today, note, results);
   if (state === 'cancelled') return cardStatus.cancelled;
@@ -735,6 +736,9 @@ export function cardResultText(
       const where = [payload.teamName === null ? null : `team ${shown(payload.teamName)}`, payload.projectName === null ? null : `project ${shown(payload.projectName)}`].filter((part): part is string => part !== null);
       const place = escapeHtml(where.length === 0 ? (payload.workspace === null ? 'Linear' : `${shown(payload.workspace, 32)} in Linear`) : where.join(' and '));
       if (note === 'already') return `${person} is already in ${place}. Nothing changed.`;
+      if (note === 'pending') return inviteStatus.pending(person);
+      if (note === 'existing') return inviteStatus.existing(person);
+      if (targets !== undefined && targets.length > 0) return targets.flatMap((target) => inviteTargetLines(person, target)).join('\n');
       return payload.userId === null ? `Invited ${person} to ${place}.` : `Added ${person} to ${place}.`;
     }
     case 'save_fact':
@@ -783,8 +787,24 @@ export function cardResultPlain(
   today?: string,
   note?: CardNote,
   results?: readonly IssuesItemResult[],
+  targets?: readonly InviteTargetResult[],
 ): string {
-  return htmlToPlain(cardResultText(payload, state, created, today, note, results));
+  return htmlToPlain(cardResultText(payload, state, created, today, note, results, targets));
+}
+
+/** A Linear member name as a result line shows it: a name shaped like an address keeps only its first letter and domain. */
+function shownMemberName(name: string): string {
+  const at = name.indexOf('@');
+  if (at < 0) return name;
+  return at === 0 ? '***' : `${name[0]}***${name.slice(at)}`;
+}
+
+/** The result lines of one invite target, `person` already escaped. */
+function inviteTargetLines(person: string, target: InviteTargetResult): string[] {
+  const place = escapeHtml(`${target.target} ${shown(target.name)}`);
+  const line = target.outcome === 'added' ? `Added ${person} to ${place}.` : target.outcome === 'already' ? `${person} is already in ${place}.` : `Could not add ${person} to ${place}.`;
+  if (target.dropped === undefined || target.dropped.length === 0) return [line];
+  return [line, `Also no longer in ${place}: ${escapeHtml(target.dropped.map((name) => shownMemberName(shown(name))).join(', '))}.`];
 }
 
 /** The Open button for an existing issue when its page link is safe. */
@@ -929,8 +949,20 @@ export type ReminderNote = keyof typeof reminderStatus.rejected;
 export type LinearNote = keyof typeof linearStatus.rejected;
 /** Why a meeting card ended without its change, or that a scheduled meeting's Meet link is not open. */
 export type MeetingNote = keyof typeof meetingStatus.rejected | 'not_open' | 'late';
-/** Why a Linear invite card ended: the key cannot invite, or the person was in already and nothing changed. */
-export type InviteNote = 'no_admin' | 'already';
+/**
+ * Why a Linear invite card ended: the key cannot invite, the person was in already and nothing changed, or a new
+ * address already had an open invite or an account, so no invite was sent.
+ */
+export type InviteNote = 'no_admin' | 'already' | 'pending' | 'existing';
+
+/** The outcome of one target (the team or the project) of an invite card for a person with an account. */
+export interface InviteTargetResult {
+  target: 'team' | 'project';
+  name: string;
+  outcome: 'added' | 'already' | 'failed';
+  /** Project members missing from the read-back after the write, by name. */
+  dropped?: string[];
+}
 export type CardNote = InviteNote | PersonNote | NotionNote | PollNote | ReminderNote | LinearNote | MeetingNote;
 
 const LINEAR_NOTES: readonly string[] = Object.keys(linearStatus.rejected);
@@ -1004,6 +1036,8 @@ export interface ExecutionResult {
   partial?: { id: string; url: string };
   /** What the done card adds to its outcome, when the action finished with a caveat. */
   note?: CardNote;
+  /** An invite card's outcome per target, when the person has an account; each target is reported and audited alone. */
+  targets?: InviteTargetResult[];
 }
 
 type ChangePayload = Extract<ActionPayload, { kind: 'set_due_date' | 'set_state' | 'assign' | 'update_issue' }>;
@@ -1063,23 +1097,42 @@ async function applyChange(linear: LinearClient, payload: ChangePayload, update:
 
 /**
  * An invite: an existing user joins the team and/or project (each a no-op when they are in already), a new email gets
- * a workspace invite. 'already' only when nothing changed at all.
+ * a workspace invite unless the address already has an open invite or an account. Each target is tried on its own, so
+ * a failed project add still reports a team add that landed; only when every target failed does the card fail.
  */
 async function runInvite(linear: LinearClient, payload: Extract<ActionPayload, { kind: 'linear_invite' }>): Promise<ExecutionResult> {
   if (payload.userId === null) {
     if (payload.projectId !== null) throw new Error('a project takes only a user who has an account');
-    await linear.inviteToWorkspace({
+    const outcome = await linear.inviteToWorkspace({
       email: payload.email,
       role: payload.role,
       ...(payload.teamId === null ? {} : { teamId: payload.teamId }),
       ...(payload.workspace === null ? {} : { workspace: payload.workspace }),
     });
-    return { identifier: null };
+    return outcome === 'invited' ? { identifier: null } : { identifier: null, note: outcome };
   }
-  const outcomes: ('added' | 'already')[] = [];
-  if (payload.teamId !== null) outcomes.push(await linear.addTeamMember(payload.teamId, payload.userId));
-  if (payload.projectId !== null) outcomes.push(await linear.addProjectMember(payload.projectId, payload.userId));
-  return outcomes.length > 0 && outcomes.every((outcome) => outcome === 'already') ? { identifier: null, note: 'already' } : { identifier: null };
+  const userId = payload.userId;
+  const attempts: { target: InviteTargetResult['target']; id: string; name: string; add: (id: string) => Promise<{ outcome: 'added' | 'already'; dropped: string[] }> }[] = [];
+  if (payload.teamId !== null) {
+    attempts.push({ target: 'team', id: payload.teamId, name: payload.teamName ?? payload.teamId, add: async (id) => ({ outcome: await linear.addTeamMember(id, userId), dropped: [] }) });
+  }
+  if (payload.projectId !== null) {
+    attempts.push({ target: 'project', id: payload.projectId, name: payload.projectName ?? payload.projectId, add: (id) => linear.addProjectMember(id, userId) });
+  }
+  const targets: InviteTargetResult[] = [];
+  let firstError: unknown = null;
+  for (const attempt of attempts) {
+    try {
+      const { outcome, dropped } = await attempt.add(attempt.id);
+      targets.push({ target: attempt.target, name: attempt.name, outcome, ...(dropped.length > 0 ? { dropped } : {}) });
+    } catch (error) {
+      firstError ??= error;
+      targets.push({ target: attempt.target, name: attempt.name, outcome: 'failed' });
+    }
+  }
+  if (targets.length > 0 && targets.every((target) => target.outcome === 'failed')) throw firstError;
+  if (targets.length > 0 && targets.every((target) => target.outcome === 'already')) return { identifier: null, note: 'already', targets };
+  return { identifier: null, targets };
 }
 
 /** Runs the change in Linear with the ids resolved at validation time. */

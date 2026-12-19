@@ -20,7 +20,7 @@ describe('the composite client routes the people tools by workspace', () => {
     expect(projects.map((project) => [project.id, project.teams[0]!.id])).toEqual([['DE:p-1', 'DE:team-1']]);
 
     expect(await composite.addTeamMember('DE:team-1', 'email:amina@example.test')).toBe('added');
-    expect(await composite.addProjectMember('DE:p-1', 'email:amina@example.test')).toBe('added');
+    expect(await composite.addProjectMember('DE:p-1', 'email:amina@example.test')).toEqual({ outcome: 'added', dropped: [] });
     expect(de.mutations.map((mutation) => [mutation.method, mutation.args])).toEqual([
       ['addTeamMember', ['team-1', 'u-1']],
       ['addProjectMember', ['p-1', 'u-1']],

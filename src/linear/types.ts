@@ -182,6 +182,20 @@ export interface WorkspaceInvite {
   workspace?: string;
 }
 
+/**
+ * The outcome of adding a user to a project. `dropped` names members who were
+ * on the project before the write and are missing from the read-back after
+ * it: projectUpdate replaces the whole list, so another client's concurrent
+ * write can remove or be removed by this one.
+ */
+export interface ProjectAddResult {
+  outcome: 'added' | 'already';
+  dropped: string[];
+}
+
+/** 'pending': an open invite for the address exists; 'existing': a user with the address exists. Neither sends a new invite. */
+export type InviteOutcome = 'invited' | 'pending' | 'existing';
+
 export interface CreatedIssue {
   /** Linear's UUID of the issue, for a comment on it. */
   id: string;
@@ -236,10 +250,16 @@ export interface LinearClient {
   listViews(query: { teamId?: string; limit: number }): Promise<LinearView[]>;
   /** Adds an existing user to a team; 'already' and no change when they are a member. */
   addTeamMember(teamId: string, userId: string): Promise<'added' | 'already'>;
-  /** Adds an existing user to a project's members, keeping the others; 'already' when they are one. */
-  addProjectMember(projectId: string, userId: string): Promise<'added' | 'already'>;
-  /** Invites an email address to the workspace, into a team when one is given. */
-  inviteToWorkspace(invite: WorkspaceInvite): Promise<void>;
+  /**
+   * Adds an existing user to a project's members, keeping the others; 'already' when they are one.
+   * Succeeds only when a read-back after the write shows the user as a member.
+   */
+  addProjectMember(projectId: string, userId: string): Promise<ProjectAddResult>;
+  /**
+   * Invites an email address to the workspace, into a team when one is given.
+   * No invite is sent when the address already has a pending invite or a user.
+   */
+  inviteToWorkspace(invite: WorkspaceInvite): Promise<InviteOutcome>;
   updateIssue(issueId: string, update: IssueUpdate): Promise<void>;
   addComment(issueId: string, body: string): Promise<void>;
   createIssue(issue: NewIssue): Promise<CreatedIssue>;

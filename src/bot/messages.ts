@@ -891,6 +891,8 @@ async function handle(turn: Turn, person: Person): Promise<void> {
   }
   const deep = command === 'deep';
   const typed = deep ? rest : text;
+  // The asker's own words of this turn, without quotes or forwards: what an invite's recipient must be named in.
+  turn.facts.askerText = typed;
   // An empty /deep asks nothing, so its canned reply is not kept; an empty mention's is.
   if (nothingAsked(turn, typed)) return sender(turn, allowed, !deep)(line('emptyMention', options.pick));
   // Too long is refused before any file or recording is downloaded, transcribed or counted against a quota.
