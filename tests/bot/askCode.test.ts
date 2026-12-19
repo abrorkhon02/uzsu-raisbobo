@@ -1,7 +1,9 @@
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it, vi } from 'vitest';
 import type { AccessRegister } from '../../src/accessRegister';
+import { CODE_BUSY_NOTICE, CODE_FAILED_NOTICE, CODE_LIMIT_NOTICE, MAX_CODE_CALLS_PER_DAY } from '../../src/code/agent';
+import { PLAIN_FALLBACK } from '../../src/code/mode';
 import type { CodeSource } from '../../src/github/code';
-import { text, tool } from '../helpers/fakeModel';
+import { text, tool, tools, type Step } from '../helpers/fakeModel';
 import { createHarness, GROUP_ID, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
 import { BOT_MENTION, groupText, privateText } from '../helpers/telegram';
 
@@ -64,19 +66,27 @@ async function harness(source: CodeSource, chat: 'it' | 'exec' | 'none' = 'none'
 const toolNames = (h: Harness, index = 0): string[] => ((h.model.requests[index]!.tools ?? []) as { name: string }[]).map((entry) => entry.name);
 const subSystem = (h: Harness): string => JSON.stringify(h.model.requests[1]!.system);
 const contentOf = (h: Harness, request: number): string => h.model.toolResults(request)[0]!.content as string;
-const answerOf = (h: Harness, index: number): string => (JSON.parse(h.model.toolResults(index)[0]!.content as string) as { answer: string }).answer;
+/** The requests the main model got: the only ones that carry ask_code among their tools. */
+const mainRequests = (h: Harness): number => h.model.requests.filter((request) => ((request.tools ?? []) as { name: string }[]).some((entry) => entry.name === 'ask_code')).length;
+const PRIVATE_AMINA = TG.amina.id;
+/** The delivery path defangs a file name so chat clients do not link it. */
+const PATH_SHOWN = PATH_MARK.replace('.ts', '[.]ts');
 
-/** The main model asks, the sub-agent reads one file and answers `final`, the main model closes. */
-function script(h: Harness, final: string): void {
+/**
+ * The main model asks, the sub-agent reads one file and answers `final`. A plain run adds the rewrite step. The main
+ * model has no step after the ask: the answer is the reply.
+ */
+function script(h: Harness, final: string, rewrite?: string): void {
   h.model.script(
     tool('ask_code', { question: `How does the scan work? ${QUESTION_MARK}` }),
     tool('code_read', { repo: 'verifier-app', path: PATH_MARK }),
     text(final),
-    text('Done.'),
+    ...(rewrite === undefined ? [] : [text(rewrite)]),
   );
 }
 
-const PLAINTXT = `The pass is checked at the door and the door opens when it is valid. It is in ${PATH_MARK}.`;
+const DRAFT = `The pass is checked against the list in ${PATH_MARK} by scan() and makeSignedPass. DRAFT_ONLY_PHRASE_9921`;
+const REWRITE = 'Members show their pass at the door and the door opens when the pass is valid.';
 
 describe('ask_code', () => {
   it('is offered to every tier when code access is configured, and to nobody otherwise', async () => {
@@ -98,76 +108,172 @@ describe('ask_code', () => {
     expect(toolNames(off)).not.toContain('ask_code');
   });
 
-  it('gives a member a sanitized plain answer and never shows the main model what the sub-agent read', async () => {
+  it('gives a member a plain rewrite, and the main model never sees what the sub-agent read or wrote (I1, I4)', async () => {
     const source = fakeSource();
     const h = await harness(source);
-    script(h, `When a member shows their pass at the door, the pass is checked against the member list and the door opens if it is valid. The check is done by scan() in ${PATH_MARK} and by makeSignedPass.`);
+    script(h, DRAFT, REWRITE);
 
     await h.send(privateText(TG.member, `how does the scan work? ${QUESTION_MARK}`));
 
     expect(source.calls).toBe(1);
     expect(subSystem(h)).toContain('outside the IT team');
-    // The sub-agent saw the file; the main conversation did not.
+    // The sub-agent saw the file; the main conversation did not, and made no request after the ask.
     expect(JSON.stringify(h.model.requests[2]!.messages)).toContain(FILE_MARK);
-    const mainRequest = JSON.stringify(h.model.requests[3]!.messages);
-    expect(mainRequest).not.toContain(FILE_MARK);
-    expect(mainRequest).not.toContain('code_read');
-    const answer = answerOf(h, 3);
-    expect(answer).toContain('the pass is checked against the member list');
-    expect(answer).not.toContain(PATH_MARK);
-    expect(answer).not.toContain('makeSignedPass');
-    expect(answer).not.toContain('scan()');
+    expect(mainRequests(h)).toBe(1);
+    expect(h.model.requests).toHaveLength(4);
+    const main = JSON.stringify(h.model.requests[0]!.messages);
+    expect(main).not.toContain(FILE_MARK);
+    expect(main).not.toContain('code_read');
+    // The rewrite call has no tools and holds only the question and the draft.
+    const rewrite = h.model.requests[3]!;
+    expect(rewrite.tools).toBeUndefined();
+    expect(JSON.stringify(rewrite.messages)).not.toContain(FILE_MARK);
+    // The reply is the rewrite, never the investigation.
+    const reply = h.tg.lastTextTo(TG.member.id);
+    expect(reply).toBe(REWRITE);
+    expect(reply).not.toContain('DRAFT_ONLY_PHRASE_9921');
+    expect(reply).not.toContain(PATH_MARK);
   });
 
-  it('gives leadership in a private chat a technical answer with the path kept', async () => {
+  it('sanitizes a rewrite that still carries a file name', async () => {
     const h = await harness(fakeSource());
-    script(h, `The scan is in ${PATH_MARK}.`);
+    script(h, DRAFT, `${REWRITE} It is handled in ${PATH_MARK} and by makeSignedPass for each member.`);
+
+    await h.send(privateText(TG.member, 'how does the scan work?'));
+
+    const reply = h.tg.lastTextTo(TG.member.id);
+    expect(reply).toContain('Members show their pass at the door');
+    expect(reply).not.toContain(PATH_MARK);
+    expect(reply).not.toContain('makeSignedPass');
+  });
+
+  it('gives the fixed plain line when the rewrite is NEEDS_IT', async () => {
+    const h = await harness(fakeSource());
+    script(h, DRAFT, 'NEEDS_IT');
+
+    await h.send(privateText(TG.member, 'how does the scan work?'));
+
+    expect(h.tg.lastTextTo(TG.member.id)).toBe(PLAIN_FALLBACK);
+  });
+
+  it('gives leadership in a private chat a technical answer with the path kept, as the reply itself (I1)', async () => {
+    const h = await harness(fakeSource());
+    const answer = `The scan is in ${PATH_MARK}.`;
+    const shown = `The scan is in ${PATH_SHOWN}.`;
+    script(h, answer);
 
     await h.send(privateText(TG.amina, `how does the scan work? ${QUESTION_MARK}`));
 
     expect(subSystem(h)).toContain('leadership or the IT team');
-    expect(answerOf(h, 3)).toContain(PATH_MARK);
+    expect(mainRequests(h)).toBe(1);
+    expect(h.model.requests).toHaveLength(3);
+    expect(h.tg.lastTextTo(PRIVATE_AMINA)).toBe(shown);
+  });
+
+  it('runs no other tool of the same model response after ask_code (I1)', async () => {
+    const source = fakeSource();
+    const h = await harness(source);
+    const answer = `The scan is in ${PATH_MARK}.`;
+    const shown = `The scan is in ${PATH_SHOWN}.`;
+    h.model.script(
+      tools({ name: 'ask_code', input: { question: 'How does the scan work?' } }, { name: 'web_search', input: { query: 'scan' } }, { name: 'ask_code', input: { question: 'Again?' } }),
+      tool('code_read', { repo: 'verifier-app', path: PATH_MARK }),
+      text(answer),
+    );
+
+    await h.send(privateText(TG.amina, 'how does the scan work?'));
+
+    expect(mainRequests(h)).toBe(1);
+    expect(h.model.requests).toHaveLength(3);
+    expect(source.calls).toBe(1);
+    expect(h.tg.lastTextTo(PRIVATE_AMINA)).toBe(shown);
   });
 
   it('gives a member of an IT exec group a technical answer in a private chat', async () => {
     const h = await harness(fakeSource(), 'it');
-    script(h, `The scan is in ${PATH_MARK}.`);
+    const answer = `The scan is in ${PATH_MARK}.`;
+    const shown = `The scan is in ${PATH_SHOWN}.`;
+    script(h, answer);
 
     await h.send(privateText(TG.member, 'how does the scan work?'));
 
     expect(subSystem(h)).toContain('leadership or the IT team');
-    expect(answerOf(h, 3)).toContain(PATH_MARK);
+    expect(h.tg.lastTextTo(TG.member.id)).toBe(shown);
+  });
+
+  it('gives leadership a technical answer in an IT exec group', async () => {
+    const h = await harness(fakeSource());
+    h.tg.setStatus(IT_GROUP, TG.amina.id, 'member');
+    const answer = `The scan is in ${PATH_MARK}.`;
+    const shown = `The scan is in ${PATH_SHOWN}.`;
+    script(h, answer);
+
+    await h.send(groupText(TG.amina, IT_GROUP, `${BOT_MENTION} how does the scan work?`));
+
+    expect(subSystem(h)).toContain('leadership or the IT team');
+    expect(h.tg.lastTextTo(IT_GROUP)).toBe(shown);
   });
 
   it('gives a member of an IT exec group a plain answer in a member group', async () => {
     const h = await harness(fakeSource(), 'it');
-    script(h, PLAINTXT);
+    script(h, DRAFT, REWRITE);
 
     await h.send(groupText(TG.member, MEMBERS, `${BOT_MENTION} how does the scan work?`));
 
     expect(subSystem(h)).toContain('outside the IT team');
-    expect(answerOf(h, 3)).not.toContain(PATH_MARK);
+    expect(h.tg.lastTextTo(MEMBERS)).toBe(REWRITE);
   });
 
   it('gives leadership a plain answer in a member group', async () => {
     const h = await harness(fakeSource());
     h.tg.setStatus(MEMBERS, TG.amina.id, 'member');
-    script(h, PLAINTXT);
+    script(h, DRAFT, REWRITE);
 
     await h.send(groupText(TG.amina, MEMBERS, `${BOT_MENTION} how does the scan work?`));
 
     expect(subSystem(h)).toContain('outside the IT team');
-    expect(answerOf(h, 3)).not.toContain(PATH_MARK);
+    expect(h.tg.lastTextTo(MEMBERS)).toBe(REWRITE);
+  });
+
+  it('gives leadership a plain answer in a leadership exec group, which is not an IT group (I2)', async () => {
+    const h = await harness(fakeSource());
+    script(h, DRAFT, REWRITE);
+
+    await h.send(groupText(TG.amina, GROUP_ID, `${BOT_MENTION} how does the scan work?`));
+
+    expect(subSystem(h)).toContain('outside the IT team');
+    expect(h.tg.lastTextTo(GROUP_ID)).toBe(REWRITE);
+    expect(h.tg.lastTextTo(GROUP_ID)).not.toContain(PATH_MARK);
   });
 
   it('gives an officer of a non-IT exec group a plain answer', async () => {
     const h = await harness(fakeSource(), 'exec');
-    script(h, PLAINTXT);
+    script(h, DRAFT, REWRITE);
 
     await h.send(privateText(TG.member, 'how does the scan work?'));
 
     expect(subSystem(h)).toContain('outside the IT team');
-    expect(answerOf(h, 3)).not.toContain(PATH_MARK);
+    expect(h.tg.lastTextTo(TG.member.id)).toBe(REWRITE);
+  });
+
+  it('replaces a technical answer with the plain line when IT membership is lost during the run (I3)', async () => {
+    const h = await harness(fakeSource(), 'it');
+    h.tg.setStatus(GROUP_ID, TG.member.id, 'member');
+    h.model.script(
+      tool('ask_code', { question: `How does the scan work? ${QUESTION_MARK}` }),
+      () => {
+        h.tg.setStatus(IT_GROUP, TG.member.id, 'left');
+        return tool('code_read', { repo: 'verifier-app', path: PATH_MARK });
+      },
+      text(`The scan is in ${PATH_MARK}.`),
+    );
+
+    await h.send(privateText(TG.member, 'how does the scan work?'));
+
+    expect(subSystem(h)).toContain('leadership or the IT team');
+    expect(h.model.requests).toHaveLength(3);
+    expect(h.tg.lastTextTo(TG.member.id)).toBe(PLAIN_FALLBACK);
+    expect(h.tg.textsTo(TG.member.id).join('\n')).not.toContain(PATH_MARK);
   });
 
   it('refuses a repository that is not configured before any sub-agent call', async () => {
@@ -188,12 +294,12 @@ describe('ask_code', () => {
       tool('ask_code', { question: 'How does the scan work?', repo: 'verifier-app' }),
       tool('code_read', { repo: 'rais', path: 'src/x.ts' }),
       text('Nothing found.'),
-      text('Done.'),
     );
 
     await h.send(privateText(TG.amina, 'how does the scan work?'));
 
     expect(contentOf(h, 2)).toContain('unknown repository');
+    expect(h.tg.lastTextTo(PRIVATE_AMINA)).toBe('Nothing found.');
   });
 
   it('logs counts, mode, repo and duration, never the question, a path, file text or the answer', async () => {
@@ -209,14 +315,63 @@ describe('ask_code', () => {
     for (const secret of [QUESTION_MARK, PATH_MARK, FILE_MARK, 'pass is checked']) expect(logs).not.toContain(secret);
   });
 
-  it('answers a failed sub-agent run with a plain notice and no detail', async () => {
+  it('answers a failed sub-agent run with the plain failure line as the reply and no detail (I1)', async () => {
     const h = await harness(fakeSource());
-    h.model.script(tool('ask_code', { question: 'How does the scan work?' }), new Error('boom'), text('Done.'));
+    h.model.script(tool('ask_code', { question: 'How does the scan work?' }), new Error('boom'));
 
     await h.send(privateText(TG.amina, 'how does the scan work?'));
 
-    const result = h.model.toolResults(2)[0]!;
-    expect(result.is_error).toBe(true);
-    expect((result.content as string)).not.toContain('boom');
+    expect(mainRequests(h)).toBe(1);
+    expect(h.tg.lastTextTo(PRIVATE_AMINA)).toBe(CODE_FAILED_NOTICE);
+    expect(h.tg.textsTo(PRIVATE_AMINA).join('\n')).not.toContain('boom');
+  });
+
+  it('delivers the daily-limit line as the reply once the day is used up (I1, I8)', async () => {
+    const h = await harness(fakeSource());
+    for (let index = 0; index < MAX_CODE_CALLS_PER_DAY; index += 1) {
+      h.model.script(tool('ask_code', { question: `Question ${index}?` }), text(`Answer ${index}.`));
+      await h.send(privateText(TG.amina, `question ${index}?`));
+    }
+    expect(h.tg.lastTextTo(PRIVATE_AMINA)).toBe(`Answer ${MAX_CODE_CALLS_PER_DAY - 1}.`);
+    const before = h.model.requests.length;
+    h.model.script(tool('ask_code', { question: 'One more?' }));
+
+    await h.send(privateText(TG.amina, 'one more?'));
+
+    expect(h.model.requests.length - before).toBe(1);
+    expect(h.tg.lastTextTo(PRIVATE_AMINA)).toBe(CODE_LIMIT_NOTICE);
+  });
+
+  it('delivers the busy line as the reply while another ask of the same person runs, and keeps the quota (I8)', async () => {
+    const h = await harness(fakeSource());
+    h.tg.setStatus(IT_GROUP, TG.amina.id, 'member');
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const gated: Step = async () => {
+      await gate;
+      return text('First answer.');
+    };
+    h.model.script(tool('ask_code', { question: 'First?' }), gated);
+    const first = h.send(privateText(TG.amina, 'first?'));
+    await vi.waitFor(() => expect(h.model.requests).toHaveLength(2));
+
+    h.model.script(tool('ask_code', { question: 'Second?' }));
+    const secondDate = Math.floor(NOW.getTime() / 1000);
+    await h.deliver(groupText(TG.amina, IT_GROUP, `${BOT_MENTION} second?`, { date: secondDate }));
+    h.app.flushBursts();
+    await vi.waitFor(() => expect(h.tg.lastTextTo(IT_GROUP)).toBe(CODE_BUSY_NOTICE));
+    expect(h.model.requests).toHaveLength(3);
+
+    release();
+    await first;
+    expect(h.tg.lastTextTo(PRIVATE_AMINA)).toBe('First answer.');
+    // The refused ask did not use a question of the day: 20 more still pass.
+    for (let index = 0; index < MAX_CODE_CALLS_PER_DAY - 1; index += 1) {
+      h.model.script(tool('ask_code', { question: `Q${index}?` }), text(`A${index}.`));
+      await h.send(privateText(TG.amina, `q${index}?`));
+    }
+    expect(h.tg.lastTextTo(PRIVATE_AMINA)).toBe(`A${MAX_CODE_CALLS_PER_DAY - 2}.`);
   });
 });

@@ -8,6 +8,7 @@ const REPOS = new CodeRepos(['example-org/verifier-app', 'example-owner/botrepo-
 const VERIFIER = REPOS.resolve('verifier-app') as CodeRepo;
 const RAIS = REPOS.resolve('rais') as CodeRepo;
 
+const IN_REPO = { full_name: 'example-org/verifier-app' };
 const json = (body: unknown, status = 200): Response => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 const file = (text: string): Response => json({ type: 'file', encoding: 'base64', content: Buffer.from(text).toString('base64') });
 
@@ -37,6 +38,63 @@ describe('isDeniedPath', () => {
 
   it('lets ordinary code through', () => {
     expect(isDeniedPath(VERIFIER, 'src/pass/scan.ts')).toBe(false);
+  });
+});
+
+describe('isDeniedPath, credential files (I7)', () => {
+  it('holds back kube, docker, git, aws, vpn and keepass credential files', () => {
+    for (const path of ['.kube/config', 'ops/.kube/dev.yaml', 'ops/kubeconfig', 'ops/kubeconfig-prod.yaml', '.docker/config.json', 'home/.docker/config.json', '.git-credentials', 'home/.git-credentials', '.aws/config', 'home/.aws/profile', 'vpn/office.ovpn', 'vault/team.kdbx', 'ops/credentials']) {
+      expect(isDeniedPath(VERIFIER, path), path).toBe(true);
+    }
+  });
+
+  it('lets look-alike ordinary paths through', () => {
+    for (const path of ['docs/config.json', 'src/kube/pods.ts', 'src/docker/config.json.md', 'src/aws-notes.md', 'docs/vpn.md']) {
+      expect(isDeniedPath(VERIFIER, path), path).toBe(false);
+    }
+  });
+});
+
+describe('maskSecrets, new patterns (I7)', () => {
+  it('masks a Telegram bot token, built from parts', () => {
+    const token = ['123456789', 'AAFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE12'].join(':');
+    const out = maskSecrets(`bot = "${token}"; other`);
+    expect(out).not.toContain('AAFAKE');
+    expect(out).toContain('[masked]');
+  });
+
+  it('masks a JSON web token, built from parts', () => {
+    const jwt = ['eyJ' + 'hbGciOiJIUzI1NiJ9', 'eyJ' + 'zdWIiOiJmYWtlIn0', 'FAKESIGNATUREFAKE'].join('.');
+    expect(maskSecrets(`Bearer ${jwt}`)).toBe('Bearer [masked]');
+  });
+
+  it('masks the password of a URL and keeps the rest', () => {
+    expect(maskSecrets('url = postgres://appuser:pw-fake-1234@db.example.com:5432/app')).toBe('url = postgres://appuser:[masked]@db.example.com:5432/app');
+  });
+
+  it('masks assigned values of password, passwd, pwd, secret, token and api_key names', () => {
+    expect(maskSecrets('password = "fake-pass-1"')).toBe('password = "[masked]"');
+    expect(maskSecrets("passwd: 'fake-pass-2'")).toBe("passwd: '[masked]'");
+    expect(maskSecrets('DB_PWD=fakepass3value')).toBe('DB_PWD=[masked]');
+    expect(maskSecrets('client_secret: fakesecretvalue4')).toBe('client_secret: [masked]');
+    expect(maskSecrets('const token = "fake-token-5"')).toBe('const token = "[masked]"');
+    expect(maskSecrets('api_key=fakekeyvalue6')).toBe('api_key=[masked]');
+  });
+
+  it('leaves type annotations and code references alone', () => {
+    for (const code of ['token: string', 'password: Readonly<Credentials>', 'const secret = process.env.APP_VALUE', 'password: string | null', 'token = getToken(user)']) {
+      expect(maskSecrets(code), code).toBe(code);
+    }
+  });
+
+  it('masks inside a search fragment as well', async () => {
+    const secret = ['ghp_', 'FAKEFAKEFAKEFAKEFAKE0123456789'].join('');
+    const fetchStub = (): Promise<Response> => Promise.resolve(json({ items: [{ path: 'src/a.ts', repository: IN_REPO, text_matches: [{ fragment: `const t = "${secret}"; password = "fake-pass-1"` }] }] }));
+    const source = new HttpCodeSource({ tokens: { 'example-org': 'test-token-for-org-00000000' }, fetch: fetchStub });
+    const hit = (await source.search(VERIFIER, 'scan')).hits[0]!;
+    expect(hit.fragment).not.toContain('FAKEFAKE');
+    expect(hit.fragment).not.toContain('fake-pass-1');
+    expect(hit.fragment).toContain('[masked]');
   });
 });
 
@@ -101,7 +159,7 @@ describe('HttpCodeSource', () => {
   it('leaves denied paths out of the tree and the search hits', async () => {
     const fetchStub = (url: string): Promise<Response> => {
       if (url.includes('/git/trees/')) return Promise.resolve(json({ tree: [{ type: 'blob', path: 'src/a.ts' }, { type: 'blob', path: '.env' }, { type: 'blob', path: 'ops/backups/x.sql' }] }));
-      if (url.includes('/search/code')) return Promise.resolve(json({ items: [{ path: 'src/a.ts', text_matches: [{ fragment: 'x' }] }, { path: 'lib/secrets.ts', text_matches: [{ fragment: 'y' }] }] }));
+      if (url.includes('/search/code')) return Promise.resolve(json({ items: [{ path: 'src/a.ts', repository: IN_REPO, text_matches: [{ fragment: 'x' }] }, { path: 'lib/secrets.ts', repository: IN_REPO, text_matches: [{ fragment: 'y' }] }] }));
       return Promise.resolve(json({ default_branch: 'main' }));
     };
     const source = new HttpCodeSource({ tokens, fetch: fetchStub as unknown as typeof fetch });
@@ -118,6 +176,94 @@ describe('HttpCodeSource', () => {
     const source = new HttpCodeSource({ tokens, fetch: fetchStub as unknown as typeof fetch });
     const result = await source.search(VERIFIER, 'scan');
     expect(result).toEqual({ hits: [{ path: 'src/pass/scan.ts', fragment: '' }], fallback: true });
+  });
+});
+
+describe('paths (I5)', () => {
+  const tokens = { 'example-org': 'test-token-for-org-00000000', 'example-owner': 'test-token-for-owner-0000000' };
+
+  it('refuses every path that is not normalized, without a request', async () => {
+    const stub = vi.fn();
+    const source = new HttpCodeSource({ tokens, fetch: stub });
+    const bad = ['src/../.env', 'a/./b', '%2e%2e/x', 'a\\b', '/abs/file.ts', 'a//b', 'a/b/', '', '..', '.', 'src/a\u0000b.ts', `${'a/'.repeat(150)}b.ts`, 'a'.repeat(301)];
+    for (const path of bad) {
+      expect(await source.read(VERIFIER, path), JSON.stringify(path)).toBeNull();
+      expect(await source.recent(VERIFIER, path === '' ? 'x/../y' : path), JSON.stringify(path)).toEqual([]);
+    }
+    expect(stub).not.toHaveBeenCalled();
+  });
+
+  it('refuses a tree prefix that is not normalized and accepts one with a trailing slash', async () => {
+    const calls: string[] = [];
+    const fetchStub = (url: string): Promise<Response> => {
+      calls.push(url);
+      if (url.includes('/git/trees/')) return Promise.resolve(json({ tree: [{ type: 'blob', path: 'src/a.ts' }, { type: 'blob', path: 'lib/b.ts' }] }));
+      return Promise.resolve(json({ default_branch: 'main' }));
+    };
+    const source = new HttpCodeSource({ tokens, fetch: fetchStub as unknown as typeof fetch });
+    for (const prefix of ['src/../.env', 'a/./b', '%2e%2e/', 'a\\b', '/src', 'a//b']) {
+      expect(await source.tree(VERIFIER, prefix), prefix).toEqual({ paths: [], truncated: false });
+    }
+    expect(calls).toEqual([]);
+    expect((await source.tree(VERIFIER, 'src/')).paths).toEqual(['src/a.ts']);
+    expect(calls.length).toBeGreaterThan(0);
+  });
+
+  it('accepts a path of exactly 300 characters and encodes each segment', async () => {
+    const urls: string[] = [];
+    const fetchStub = (url: string): Promise<Response> => {
+      urls.push(url);
+      return Promise.resolve(file('one'));
+    };
+    const source = new HttpCodeSource({ tokens, fetch: fetchStub as unknown as typeof fetch });
+    expect((await source.read(VERIFIER, 'src/my dir/a#b.ts'))?.text).toBe('one');
+    expect(urls[0]).toBe('https://api.github.com/repos/example-org/verifier-app/contents/src/my%20dir/a%23b.ts');
+    expect(await source.read(VERIFIER, 'a'.repeat(300))).not.toBeNull();
+  });
+
+  it('keeps an owner or repository of another shape out of the configuration', () => {
+    for (const bad of ['a/b/c', 'owner/re po', 'owner/..', '../repo', 'owner/re%2fpo', 'solo']) expect(() => new CodeRepos([bad]), bad).toThrow();
+  });
+});
+
+describe('search scope (I6)', () => {
+  const tokens = { 'example-org': 'test-token-for-org-00000000' };
+
+  it('sends only literal words and the configured repository qualifier', async () => {
+    const urls: string[] = [];
+    const fetchStub = (url: string): Promise<Response> => {
+      urls.push(url);
+      return Promise.resolve(json({ items: [] }));
+    };
+    const source = new HttpCodeSource({ tokens, fetch: fetchStub as unknown as typeof fetch });
+    await source.search(VERIFIER, 'x repo:other/repo -y "z" AND w OR NOT v org:evil path:src user:me');
+    const q = new URL(urls[0]!).searchParams.get('q');
+    expect(q).toBe('x w v repo:example-org/verifier-app');
+  });
+
+  it('sends no request when no literal word is left', async () => {
+    const stub = vi.fn();
+    const source = new HttpCodeSource({ tokens, fetch: stub });
+    expect(await source.search(VERIFIER, 'repo:other/repo -y AND "z"')).toEqual({ hits: [], fallback: false });
+    expect(stub).not.toHaveBeenCalled();
+  });
+
+  it('keeps at most 8 words', async () => {
+    const urls: string[] = [];
+    const source = new HttpCodeSource({ tokens, fetch: ((url: string) => { urls.push(url); return Promise.resolve(json({ items: [] })); }) as unknown as typeof fetch });
+    await source.search(VERIFIER, 'a1 b2 c3 d4 e5 f6 g7 h8 i9 j10');
+    expect(new URL(urls[0]!).searchParams.get('q')).toBe('a1 b2 c3 d4 e5 f6 g7 h8 repo:example-org/verifier-app');
+  });
+
+  it('drops a hit of another repository, or one without a repository, and a hit with a bad path', async () => {
+    const items = [
+      { path: 'src/ok.ts', repository: { full_name: 'Example-Org/Verifier-App' }, text_matches: [{ fragment: 'ok' }] },
+      { path: 'src/foreign.ts', repository: { full_name: 'other/repo' }, text_matches: [{ fragment: 'no' }] },
+      { path: 'src/none.ts', text_matches: [{ fragment: 'no' }] },
+      { path: 'src/../.env', repository: IN_REPO, text_matches: [{ fragment: 'no' }] },
+    ];
+    const source = new HttpCodeSource({ tokens, fetch: () => Promise.resolve(json({ items })) });
+    expect((await source.search(VERIFIER, 'scan')).hits).toEqual([{ path: 'src/ok.ts', fragment: 'ok' }]);
   });
 });
 

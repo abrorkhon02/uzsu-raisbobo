@@ -13,8 +13,8 @@ import { logError, type Logger } from '../logger';
 import type { AccessStatus } from '../access';
 import type { MailAccess, MailChat } from '../mail/access';
 import { MailError } from '../mail/client';
-import { CODE_LIMIT_NOTICE, type CodeAgent } from '../code/agent';
-import { codeMode } from '../code/mode';
+import { CODE_BUSY_NOTICE, CODE_LIMIT_NOTICE, type CodeAgent } from '../code/agent';
+import { codeMode, PLAIN_FALLBACK } from '../code/mode';
 import { GoogleError } from '../calendar/google';
 import { applyInvitees, checkEmails, findMeeting, mayManage, MeetingError, shortMeetingId, startProblem, titleProblem, type EventSnapshot, type Meetings } from '../calendar/meetings';
 import type { Mailbox } from '../mail/config';
@@ -88,6 +88,11 @@ export interface ToolOutcome {
    * Meet link): the turn's answer may link them. Each tool opts in by naming its fields; never taken from text a person wrote.
    */
   links?: readonly string[];
+  /**
+   * The turn's reply as is, set only by ask_code: the assistant sends this text and makes no further model call or tool
+   * call in the turn, so the main model never reads it.
+   */
+  final?: string;
 }
 
 /** An executive asking, and where their answer goes. */
@@ -178,6 +183,15 @@ export function closePings(pings: TurnPings | undefined): void {
 
 /** The person asking, by tier, and where their answer goes. */
 export type ToolContext = ExecToolContext | MemberToolContext;
+
+/** An entitlement lookup where a thrown error says no. */
+async function entitledNow(lookup: () => Promise<boolean>): Promise<boolean> {
+  try {
+    return await lookup();
+  } catch {
+    return false;
+  }
+}
 
 /** Tools that write at once, without a confirmation card. */
 const FILE_TURN_REFUSED: ReadonlySet<string> = new Set(['set_reminder', 'cancel_reminder', 'forget_message', 'status_round']);
@@ -356,13 +370,15 @@ export interface ToolRunnerOptions {
   code?: CodeToolOptions;
 }
 
-/** What ask_code needs: the sub-agent, the IT-group membership check, and the exec-group check. */
+/** What ask_code needs: the sub-agent and the entitlement checks, the two lookups past every cache. */
 export interface CodeToolOptions {
   agent: CodeAgent;
-  /** Whether the user is a member of an IT exec group right now; a failed lookup says no. */
+  /** Whether the user is a member of an IT exec group right now, asked of Telegram past the cache; a failed lookup says no. */
   isItMember: (userId: number) => Promise<boolean>;
-  /** Whether a chat is a configured exec group. */
-  isExecGroup: (chatId: number) => boolean;
+  /** Whether the user is an exec right now, asked of Telegram past the cache; a failed lookup says no. */
+  isExec: (userId: number) => Promise<boolean>;
+  /** Whether a chat is a configured exec group of the IT team; from configuration, no lookup. */
+  isItGroup: (chatId: number) => boolean;
 }
 
 /** Room a card keeps below Telegram's limit for the status line, links and result lines it gets once pressed. */
@@ -1348,8 +1364,11 @@ export class ToolRunner {
 
   /**
    * A question about how an UzSU product works, answered by the isolated code sub-agent. The depth of the answer is decided
-   * once, here, from the asker and the chat. What comes back is model text written from code, so the turn closes pings and
-   * runs later tools as in a file turn. The log carries counts, mode and repo, never the question or the answer.
+   * once, here, from the asker and the chat, with IT membership read past the cache. Once a run starts, what comes back
+   * (the answer, or the busy, limit or failure line) is `final`: the turn's reply as is, never read by the main model. A
+   * technical answer is released only if the asker is still an exec or in IT, read past the cache again; otherwise the
+   * fixed plain line replaces it. The turn closes pings and runs as in a file turn. The log carries counts, mode and
+   * repo, never the question or the answer.
    */
   private async askCode(input: ToolInput<'ask_code'>, context: ToolContext): Promise<ToolOutcome> {
     const code = this.options.code;
@@ -1359,13 +1378,34 @@ export class ToolRunner {
     const exec = context.tier === 'exec';
     const userId = exec ? context.asker.telegramId : context.askerId;
     const chatId = context.placement.chatId;
-    const itMember = exec ? false : await code.isItMember(userId);
-    const mode = codeMode({ exec, itMember, privateChat: chatId > 0, execGroup: chatId < 0 && code.isExecGroup(chatId) });
-    if (!code.agent.take(userId)) return fail(CODE_LIMIT_NOTICE);
-    const outcome = await code.agent.answer({ question: input.question, ...(repo === undefined ? {} : { repo }), mode, userId, pool: exec ? 'exec' : 'member' });
-    closePings(context.turn?.pings);
-    if (context.turn) context.turn.untrusted = true;
-    return outcome.ok ? ok({ answer: outcome.text }) : fail(outcome.text);
+    const privateChat = chatId > 0;
+    const itGroup = chatId < 0 && code.isItGroup(chatId);
+    // IT membership matters only where everyone reading is IT; elsewhere the answer is plain without a lookup.
+    const itMember = !exec && (privateChat || itGroup) ? await entitledNow(() => code.isItMember(userId)) : false;
+    const mode = codeMode({ exec, itMember, privateChat, itGroup });
+    const closeTurn = (text: string, isError: boolean): ToolOutcome => {
+      closePings(context.turn?.pings);
+      if (context.turn) context.turn.untrusted = true;
+      return { content: JSON.stringify(isError ? { error: text } : { answer: text }), isError, final: text };
+    };
+    // The slot comes first, so a busy ask does not use one of the day's questions.
+    const release = code.agent.begin(userId);
+    if (release === null) return closeTurn(CODE_BUSY_NOTICE, true);
+    try {
+      if (!code.agent.take(userId)) return closeTurn(CODE_LIMIT_NOTICE, true);
+      const outcome = await code.agent.answer({ question: input.question, ...(repo === undefined ? {} : { repo }), mode, userId, pool: exec ? 'exec' : 'member' });
+      if (!outcome.ok) return closeTurn(outcome.text, true);
+      if (mode === 'technical') {
+        const stillEntitled = (await entitledNow(() => code.isExec(userId))) || (await entitledNow(() => code.isItMember(userId)));
+        if (!stillEntitled) {
+          this.options.logger.info({ event: 'code_answer_withheld' }, 'technical code answer withheld: entitlement gone');
+          return closeTurn(PLAIN_FALLBACK, false);
+        }
+      }
+      return closeTurn(outcome.text, false);
+    } finally {
+      release();
+    }
   }
 
   /** The newest release notes of Rais, or one exact version; the same for execs and members, and allowed in file turns. */

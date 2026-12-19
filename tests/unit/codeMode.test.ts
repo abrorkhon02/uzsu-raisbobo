@@ -1,33 +1,41 @@
 import { describe, expect, it } from 'vitest';
 import { codeMode, PLAIN_FALLBACK, sanitizePlain, type CodeModeInput } from '../../src/code/mode';
 
-const base: CodeModeInput = { exec: false, itMember: false, privateChat: false, execGroup: false };
+const base: CodeModeInput = { exec: false, itMember: false, privateChat: false, itGroup: false };
 
 describe('codeMode', () => {
   it('gives leadership a technical answer in a private chat', () => {
     expect(codeMode({ ...base, exec: true, privateChat: true })).toBe('technical');
   });
 
-  it('gives leadership a technical answer in an exec group', () => {
-    expect(codeMode({ ...base, exec: true, execGroup: true })).toBe('technical');
+  it('gives leadership a technical answer in an IT exec group', () => {
+    expect(codeMode({ ...base, exec: true, itGroup: true })).toBe('technical');
+  });
+
+  it('gives leadership a plain answer in a leadership exec group, where officers read the reply', () => {
+    expect(codeMode({ ...base, exec: true, itGroup: false })).toBe('plain');
   });
 
   it('gives leadership a plain answer in a member group', () => {
     expect(codeMode({ ...base, exec: true })).toBe('plain');
   });
 
-  it('gives an IT-group member a technical answer in a private chat and in an exec group', () => {
+  it('gives an IT-group member a technical answer in a private chat and in an IT exec group', () => {
     expect(codeMode({ ...base, itMember: true, privateChat: true })).toBe('technical');
-    expect(codeMode({ ...base, itMember: true, execGroup: true })).toBe('technical');
+    expect(codeMode({ ...base, itMember: true, itGroup: true })).toBe('technical');
+  });
+
+  it('gives an IT-group member a plain answer in a leadership exec group', () => {
+    expect(codeMode({ ...base, itMember: true, itGroup: false })).toBe('plain');
   });
 
   it('gives an IT-group member a plain answer in a member group', () => {
     expect(codeMode({ ...base, itMember: true })).toBe('plain');
   });
 
-  it('gives an officer outside the IT groups a plain answer everywhere', () => {
+  it('gives a person outside leadership and the IT groups a plain answer everywhere', () => {
     expect(codeMode({ ...base, privateChat: true })).toBe('plain');
-    expect(codeMode({ ...base, execGroup: true })).toBe('plain');
+    expect(codeMode({ ...base, itGroup: true })).toBe('plain');
   });
 });
 

@@ -305,7 +305,14 @@ export function createApp(options: AppOptions): App {
     membership: (userId, chatId) => access.probeMember(userId, chatId),
     officers,
     ...(codeAgent && options.code
-      ? { code: { agent: codeAgent, isItMember: (userId: number) => access.inTeamGroups(userId, 'it'), isExecGroup: (chatId: number) => access.group(chatId)?.kind === 'exec' } }
+      ? {
+          code: {
+            agent: codeAgent,
+            isItMember: (userId: number) => access.inTeamGroups(userId, 'it', { fresh: true }),
+            isExec: async (userId: number) => (await access.status(userId, { fresh: true })) === 'allowed',
+            isItGroup: (chatId: number) => access.isTeamGroup(chatId, 'it'),
+          },
+        }
       : {}),
     ...(meetings ? { meetings } : {}),
     ...(options.knowledgeIndex ? { knowledge: options.knowledgeIndex } : {}),

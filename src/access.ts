@@ -191,6 +191,12 @@ export class Access {
     return (await this.membershipStatus(groups, userId, options.fresh === true)) === 'allowed';
   }
 
+  /** Whether a chat is a configured exec group of this team (matched ignoring case); read from the register, no lookup. */
+  isTeamGroup(chatId: number, team: string): boolean {
+    const wanted = team.trim().toLowerCase();
+    return this.execGroups.some((group) => group.chatId === chatId && group.team?.toLowerCase() === wanted);
+  }
+
   /** Whether the user is in this chat right now; `fresh` asks Telegram again past the cache. */
   async inGroup(userId: number, chatId: number, options: { fresh?: boolean } = {}): Promise<boolean> {
     return (await this.memberOf(chatId, userId, options.fresh === true)) === 'allowed';

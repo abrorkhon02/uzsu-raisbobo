@@ -6,23 +6,25 @@ export type CodeMode = 'technical' | 'plain';
 export interface CodeModeInput {
   /** The asker is exec tier. */
   exec: boolean;
-  /** The asker is a member of an IT exec group right now. */
+  /** The asker is a member of an IT exec group right now, read past the membership cache. */
   itMember: boolean;
   /** The chat is a private chat. */
   privateChat: boolean;
-  /** The chat is a configured exec group. */
-  execGroup: boolean;
+  /** The chat is a configured exec group whose team is `it`. */
+  itGroup: boolean;
 }
 
 /**
  * The one decision of the answer's depth, made once before the sub-agent
- * starts. Technical needs leadership or a member of an IT exec group, in a private chat
- * or an exec group. Everywhere else, and in every member group, plain: the
- * members of the group read the answer.
+ * starts. Technical needs leadership or a member of an IT exec group, asking
+ * in a private chat or in an IT exec group, where everyone who reads the reply
+ * is IT. Everywhere else plain, leadership exec groups and member groups
+ * included: people outside IT read the answer there.
  */
 export function codeMode(input: CodeModeInput): CodeMode {
-  const technical = input.exec || input.itMember;
-  return technical && (input.privateChat || input.execGroup) ? 'technical' : 'plain';
+  const entitled = input.exec || input.itMember;
+  const itAudience = input.privateChat || input.itGroup;
+  return entitled && itAudience ? 'technical' : 'plain';
 }
 
 /** The fixed answer when a plain answer cannot be given without technical detail. */

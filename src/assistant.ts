@@ -521,7 +521,11 @@ export class Assistant {
               logger.info({ event: 'access_lost' }, 'access lost while answering');
               return null;
             }
-            if (!Array.isArray(results)) return finish(results.final, false, results.record);
+            if (!Array.isArray(results)) {
+              if (results.fromTool !== true) return finish(results.final, false, results.record);
+              logger.info({ event: 'answered', tier: turn.context.tier, model: turn.choice.model, rounds }, 'answered');
+              return finish(results.final, true);
+            }
             failedTools += results.filter((result, index) => result.is_error === true && (!refusedLinear.has(index) || guardRefusalCounts)).length;
             messages.push({ role: 'assistant', content: response.content });
             messages.push({ role: 'user', content: results });
@@ -641,7 +645,9 @@ export class Assistant {
    * Runs one round of tool calls. The turn's access rule is checked again
    * right before each dispatch, so access lost during a model call or an
    * earlier tool never reaches Linear, mail or the knowledge base; null then,
-   * and nothing more runs.
+   * and nothing more runs. A tool outcome with `final` (ask_code) ends the
+   * round with that text as the turn's answer (`fromTool`): the later calls of
+   * the same model response are not run and the main model never reads it.
    */
   private async runTools(
     calls: Anthropic.ToolUseBlock[],
@@ -651,7 +657,7 @@ export class Assistant {
     searched: boolean,
     refusedLinear: ReadonlySet<number>,
     turnUrls: Set<string>,
-  ): Promise<Anthropic.ToolResultBlockParam[] | { final: string; record?: false } | null> {
+  ): Promise<Anthropic.ToolResultBlockParam[] | { final: string; record?: false; fromTool?: true } | null> {
     const results: Anthropic.ToolResultBlockParam[] = [];
     const refusal = calls.some((call, index) => refusedLinear.has(index) && (call.name === 'create_issue' || call.name === 'add_comment'))
       ? SEPARATE_LINEAR_MESSAGE_REFUSAL
@@ -681,7 +687,10 @@ export class Assistant {
             ? await this.askSummary(call.input, turn)
             : await this.options.tools.run(call.name, call.input, turn.files.length === 0 && !searched ? turn.context : { ...turn.context, fileTurn: true });
       if (outcome === null) return null;
-      if ('final' in outcome) return { final: outcome.final, ...(outcome.record === false ? { record: false } : {}) };
+      // A summary's own result is a fixed line and carries no `content`.
+      if (!('content' in outcome)) return { final: outcome.final, ...(outcome.record === false ? { record: false } : {}) };
+      // The terminal answer of ask_code; the calls after it in this response are not run.
+      if (outcome.final !== undefined) return { final: outcome.final, fromTool: true };
       if (!outcome.isError) sources.note(call.name, outcome.content, call.input);
       // Only the structured addresses a tool opted in; never anything read from its text.
       if (!outcome.isError) for (const url of outcome.links ?? []) addTurnUrl(turnUrls, url);
