@@ -13,6 +13,8 @@ import { logError, type Logger } from '../logger';
 import type { AccessStatus } from '../access';
 import type { MailAccess, MailChat } from '../mail/access';
 import { MailError } from '../mail/client';
+import { CODE_LIMIT_NOTICE, type CodeAgent } from '../code/agent';
+import { codeMode } from '../code/mode';
 import { GoogleError } from '../calendar/google';
 import { applyInvitees, checkEmails, findMeeting, mayManage, MeetingError, shortMeetingId, startProblem, titleProblem, type EventSnapshot, type Meetings } from '../calendar/meetings';
 import type { Mailbox } from '../mail/config';
@@ -350,6 +352,17 @@ export interface ToolRunnerOptions {
   googleFetch?: PublicFetch;
   /** Google Calendar meetings; absent while the calendar is off, and then the meeting tools answer that they are off. */
   meetings?: Meetings;
+  /** The code questions; absent while no repository is configured, and then ask_code answers that it is off. */
+  code?: CodeToolOptions;
+}
+
+/** What ask_code needs: the sub-agent, the register teams that get technical answers, and the exec-group check. */
+export interface CodeToolOptions {
+  agent: CodeAgent;
+  /** Lowercase, trimmed register teams. */
+  techTeams: readonly string[];
+  /** Whether a chat is a configured exec group. */
+  isExecGroup: (chatId: number) => boolean;
 }
 
 /** Room a card keeps below Telegram's limit for the status line, links and result lines it gets once pressed. */
@@ -403,6 +416,7 @@ export class ToolRunner {
       if (REMINDER_TOOL_NAMES.has(name)) return await this.reminderTool(name, parsed.data, context);
       if (CALENDAR_TOOL_NAMES.has(name)) return await this.meetingTool(name, parsed.data, context);
       if (name === 'whats_new') return this.whatsNew(parsed.data as ToolInput<'whats_new'>);
+      if (name === 'ask_code') return await this.askCode(parsed.data as ToolInput<'ask_code'>, context);
       if (name === 'read_google_file') return await this.readGoogleFile(parsed.data as ToolInput<'read_google_file'>, context);
       // Members (and officers) read only the pages published to the web in Notion; officers also use Linear, in their own teams.
       if (context.tier === 'member') {
@@ -1330,6 +1344,28 @@ export class ToolRunner {
         if (context.turn) context.turn.untrusted = true;
         return ok({ result: result.outcome, content: result.text ?? '' });
     }
+  }
+
+  /**
+   * A question about how an UzSU product works, answered by the isolated code sub-agent. The depth of the answer is decided
+   * once, here, from the asker and the chat. What comes back is model text written from code, so the turn closes pings and
+   * runs later tools as in a file turn. The log carries counts, mode and repo, never the question or the answer.
+   */
+  private async askCode(input: ToolInput<'ask_code'>, context: ToolContext): Promise<ToolOutcome> {
+    const code = this.options.code;
+    if (!code) return fail('Code questions are not available here.');
+    const repo = input.repo === undefined || input.repo === '' ? undefined : code.agent.repos.resolve(input.repo);
+    if (repo === null) return fail(`Unknown repository. Use one of: ${code.agent.repos.shortNames.join(', ')}, rais.`);
+    const exec = context.tier === 'exec';
+    const userId = exec ? context.asker.telegramId : context.askerId;
+    const team = exec ? null : ((await this.options.store.findRegisterPersonByContact({ telegramId: userId }))?.team ?? null);
+    const chatId = context.placement.chatId;
+    const mode = codeMode({ exec, team, techTeams: code.techTeams, privateChat: chatId > 0, execGroup: chatId < 0 && code.isExecGroup(chatId) });
+    if (!code.agent.take(userId)) return fail(CODE_LIMIT_NOTICE);
+    const outcome = await code.agent.answer({ question: input.question, ...(repo === undefined ? {} : { repo }), mode, userId, pool: exec ? 'exec' : 'member' });
+    closePings(context.turn?.pings);
+    if (context.turn) context.turn.untrusted = true;
+    return outcome.ok ? ok({ answer: outcome.text }) : fail(outcome.text);
   }
 
   /** The newest release notes of Rais, or one exact version; the same for execs and members, and allowed in file turns. */

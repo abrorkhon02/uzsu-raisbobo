@@ -143,7 +143,7 @@ person gets no tier.
   effort `low` with the member `maxAnswerTokens`, the member daily request
   cap and the member monthly pool, at most 2 tool rounds and 3 tool calls per
   round. Web search is not offered to an officer.
-- Tools: the member knowledge, memory, reminder, Google file and meeting tools
+- Tools: the member knowledge, memory, reminder, Google file, code question (when configured) and meeting tools
   (not `whats_new`), plus the Linear read tools, the Linear write tools and
   the status round tools only when the person's register entry carries a
   Linear id (`linearId`). An officer with no register entry or no Linear id
@@ -913,6 +913,18 @@ A message that addresses RaisBobo (the text rules: private chat, mention, reply 
 - A turn that carries a file (its own or a replied-to one) refuses `set_reminder`, `cancel_reminder` and `forget_message` at tool dispatch; the model is told to ask for that change in a plain text message. Read tools and card tools stay available, because the asker presses the card.
 - The spend guard prices an image at a fixed 6,000-token bound and a PDF at 6,000 tokens a page (100 pages when unknown), not by base64 size.
 - Cost estimate (Anthropic docs, approximate): an image is about width x height / 750 tokens, at most roughly 1,600 after scaling; a PDF page is about 1,500 to 3,000 text tokens plus about 1,600 for its image. At Sonnet 5.5 input of $2 per million tokens one image is about $0.003 and one 20-page PDF about $0.06 to $0.18; at Haiku 5.5 ($0.10) a 5-page PDF is under $0.002.
+
+## Code questions
+
+Every tier gets `ask_code` (inputs `question`, at most 500 characters, and optional `repo`, a short name such as `uzsu-verifier-app` or `rais`) when `CODE_REPOS` is set; without it the tool is not offered. The tool answers questions about how the UzSU products (Verify/Portal, ORZU, the ORZU landing page, Rais) work or behave, from their GitHub code, read-only. Code: `src/code/` (sub-agent, mode, spend) and `src/github/code.ts` (client, denylist, masking).
+
+- Isolated sub-agent: the runner starts a separate model call loop (the default model, effort low, at most 6 tool rounds, `max_tokens` 2000, paid from the asker's spend pool) whose only tools are `code_tree`, `code_read`, `code_search` and `code_recent` over the configured repositories. Its tool results never reach the main conversation; only its final text comes back as the `ask_code` result. A turn that used `ask_code` closes pings and runs later tools as in a file turn, because the text derives from file content.
+- Tool limits: `code_tree` at most 300 paths of the default branch (optional prefix); `code_read` at most 400 lines or 40 KB per call (`from_line`, `to_line` page through a file); `code_search` at most 20 hits with a fragment, and when GitHub refuses the search (403, 422) it falls back to path-name matching and says so in the result; `code_recent` the last 15 commits (short sha, date, first line), optional path.
+- Mode, decided once in `codeMode` before the sub-agent starts: `technical` when the asker is exec tier, or their register entry has a team in `CODE_TECH_TEAMS` (default `IT`, case-insensitive exact match on the trimmed team), and the chat is a private chat or an exec group; `plain` otherwise, including leadership in a member group, because members read the answer.
+- Technical answers carry file paths and at most 3 excerpts of at most 15 lines. Plain answers are written without paths, code, identifiers, library or framework names, infrastructure, hosts, database or table names, environment variable names or security mechanisms; a question that needs such detail is answered with a pointer to the IT team. A deterministic sanitizer (`sanitizePlain`) then removes fenced and inline code, file paths and file names, URLs, host names, IPs, UPPER_SNAKE names, camelCase and PascalCase identifiers (UzSU and RaisBobo stay), dotted calls such as `foo.bar()` and token-like strings. When more than 30% of the text had to go, a fixed line says the IT team can answer.
+- Hard guards in the client layer, both modes: paths `.env*`, `*.pem`, `*.key`, `*.p12`, `id_rsa*`, anything with `secret` or `credential` in the file name, `*.sqlite*`, `*.db`, `**/backups/**` and, in the Rais repository, `config/*.json` read as "not available" and are left out of tree and search results; token-like strings (`ghp_`, `github_pat_`, `sk-`, `sk_live_`, `rk_live_`, `xox`, `AKIA...`, `-----BEGIN`, 40 or more character base64 or hex runs) become `[masked]` in every file text before the sub-agent sees it, and in its final answer. A repository argument must resolve to a configured repository; the sub-agent is refused any other (`rais` stands for `uzsu-raisbobo`).
+- Limits: the question counts as one request of the asker's daily budget; `ask_code` is also capped at 20 calls per person and Berlin day (in memory, a restart resets it).
+- Logs carry the mode, the repository short name, round and tool call counts, and the duration only; never the question, a path, file text or the answer. Tokens (one fine-grained token per repo owner, `CODE_TOKEN_<OWNER>`) travel only in the Authorization header.
 
 ## Public Google files
 
