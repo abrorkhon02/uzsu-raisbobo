@@ -81,6 +81,7 @@ describe('read tools', () => {
         { name: 'list_issues', input: { query: 'venue' } },
         { name: 'list_issues', input: { query: 'poster autumn' } },
         { name: 'list_issues', input: { query: '  SPRING   poster  spring ' } },
+        { name: 'list_issues', input: { query: 'room venue' } },
       ),
       text('Done.'),
     );
@@ -92,6 +93,7 @@ describe('read tools', () => {
     expect(settled(1, 1)).toEqual(['OPS-21']);
     expect(settled(1, 2)).toEqual([]);
     expect(settled(1, 3)).toEqual(['OPS-20']);
+    expect(settled(1, 4)).toEqual(['OPS-21']);
   });
 
   it('list_issues rejects a query that is too short or too long and accepts the bounds', async () => {

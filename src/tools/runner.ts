@@ -72,6 +72,7 @@ import {
   type StateChoice,
   type ToolInput,
   type ToolName,
+  queryWords,
 } from './definitions';
 import { ERROR_NOTICE, NOT_PUBLIC_NOTICE, REFUSED_NOTICE, readPublicGoogleFile, type PublicFetch } from '../google/publicFiles';
 
@@ -591,20 +592,7 @@ export class ToolRunner {
       }
     }
     if (input.team !== undefined) query.teamId = (await this.findTeam(input.team, scope)).team.id;
-    if (input.query !== undefined) {
-      const words: string[] = [];
-      const seen = new Set<string>();
-      for (const part of input.query.split(/\s+/)) {
-        if (part === '') continue;
-        const word = part.slice(0, 64);
-        const key = word.toLowerCase();
-        if (seen.has(key)) continue;
-        seen.add(key);
-        words.push(word);
-        if (words.length === 6) break;
-      }
-      if (words.length > 0) query.words = words;
-    }
+    if (input.query !== undefined) query.words = queryWords(input.query);
     if (input.due_within_days !== undefined) {
       query.dueOnOrBefore = addDays(berlinDate(this.options.clock()), input.due_within_days);
     }

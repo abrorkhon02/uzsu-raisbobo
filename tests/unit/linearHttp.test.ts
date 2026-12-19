@@ -111,6 +111,21 @@ describe('HttpLinearClient', () => {
     });
   });
 
+  it('keeps the team filter beside the word filter', async () => {
+    const { linear, sent } = client([json({ data: { issues: { nodes: [] } } })]);
+
+    await linear.listIssues({ words: ['venue'], teamId: 'team-ops', openOnly: false, limit: 10 });
+
+    expect(sent[0]!.variables).toEqual({
+      first: 10,
+      after: null,
+      filter: {
+        team: { id: { eq: 'team-ops' } },
+        and: [{ or: [{ title: { containsIgnoreCase: 'venue' } }, { description: { containsIgnoreCase: 'venue' } }] }],
+      },
+    });
+  });
+
   it('pages through the matches with the cursor until there are no more, up to the limit', async () => {
     const page = (identifiers: string[], next: string | null) =>
       json({
