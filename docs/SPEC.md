@@ -742,9 +742,12 @@ Read tools (run immediately):
   `unassigned`), `team` (team key, team name, or `WORKSPACE:KEY`), `state`
   (`open` default, or `all`), `due_within_days` (0 to 60), `query` (2 to 64
   characters, at most 6 distinct words; every word must appear in the title or
-  the description, in any order). Scans up to 500 matches and returns at most
-  100 issues with `total` and `truncated`: identifier, title, team, state,
-  assignee name, due date, url.
+  the description, in any order). Scans up to 500 matches. The first 100
+  come with full fields (identifier, title, team, state, assignee name, due
+  date, url); the rest, up to 500 and 20,000 characters, come as one-line rows
+  in `more` (`IDENT | title | state | assignee | due`, with a `WORKSPACE:`
+  prefix where a workspace applies). `more_omitted` counts rows left out,
+  `truncated` is true when the scan cap was hit or rows were left out.
 - `get_issue`: by identifier (`ABC-123`). Same fields plus the description cut
   to 1500 characters.
 - `list_teams`: key and name of each Linear team, with the workspace label the

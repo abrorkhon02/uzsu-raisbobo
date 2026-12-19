@@ -619,7 +619,8 @@ export class ToolRunner {
       more.push(row);
       chars += row.length;
     }
-    const omitted = rows.length - more.length;
+    // Rows past the scan cap (merged officer teams) and rows past the size cap both count as omitted.
+    const omitted = issues.length - listed.length - more.length;
     return {
       issues: listed.map((issue) => this.issueFields(issue)),
       ...(more.length > 0 ? { more } : {}),
