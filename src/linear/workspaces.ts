@@ -6,11 +6,16 @@ import {
   type LinearClient,
   type LinearIssue,
   type LinearLabel,
+  type LinearMember,
+  type LinearProject,
   type LinearState,
   type LinearTeam,
   type LinearUser,
+  type LinearView,
   type NewIssue,
+  type ProjectQuery,
   type UserTeams,
+  type WorkspaceInvite,
 } from './types';
 
 /** One workspace and the client that reaches it. */
@@ -242,6 +247,71 @@ export class WorkspaceLinearClient implements LinearClient {
     return members.map((member) => ({ ...member, id: prefixId(target.workspace.label, member.id) }));
   }
 
+  async teamMembersWithState(teamId: string): Promise<LinearMember[]> {
+    const target = this.decode(teamId);
+    const members = await target.workspace.client.teamMembersWithState(target.rawId);
+    return members.map((member) => ({ ...member, id: prefixId(target.workspace.label, member.id) }));
+  }
+
+  async listProjects(query: ProjectQuery): Promise<LinearProject[]> {
+    if (query.teamId !== undefined) {
+      const target = this.decode(query.teamId);
+      const projects = await target.workspace.client.listProjects({ ...query, teamId: target.rawId });
+      return projects.map((project) => prefixProject(target.workspace.label, project));
+    }
+    // A failure in one workspace rejects the whole call, so a partial list is never taken for a complete one.
+    const lists = await Promise.all(
+      this.workspaces.map(async (workspace) => (await workspace.client.listProjects(query)).map((project) => prefixProject(workspace.label, project))),
+    );
+    return lists.flat().slice(0, query.limit);
+  }
+
+  async getProject(projectId: string): Promise<LinearProject | null> {
+    const target = this.decode(projectId);
+    const project = await target.workspace.client.getProject(target.rawId);
+    return project ? prefixProject(target.workspace.label, project) : null;
+  }
+
+  async listViews(query: { teamId?: string; limit: number }): Promise<LinearView[]> {
+    const prefixView = (label: string, view: LinearView): LinearView => ({
+      ...view,
+      id: prefixId(label, view.id),
+      teamId: view.teamId === null ? null : prefixId(label, view.teamId),
+    });
+    if (query.teamId !== undefined) {
+      const target = this.decode(query.teamId);
+      const views = await target.workspace.client.listViews({ ...query, teamId: target.rawId });
+      return views.map((view) => prefixView(target.workspace.label, view));
+    }
+    const lists = await Promise.all(this.workspaces.map(async (workspace) => (await workspace.client.listViews(query)).map((view) => prefixView(workspace.label, view))));
+    return lists.flat().slice(0, query.limit);
+  }
+
+  async addTeamMember(teamId: string, userId: string): Promise<'added' | 'already'> {
+    const target = this.decode(teamId);
+    const resolved = await this.resolveAssignee(target.workspace, userId);
+    if (resolved === null) throw userNotInWorkspace(target.workspace);
+    return target.workspace.client.addTeamMember(target.rawId, resolved);
+  }
+
+  async addProjectMember(projectId: string, userId: string): Promise<'added' | 'already'> {
+    const target = this.decode(projectId);
+    const resolved = await this.resolveAssignee(target.workspace, userId);
+    if (resolved === null) throw userNotInWorkspace(target.workspace);
+    return target.workspace.client.addProjectMember(target.rawId, resolved);
+  }
+
+  async inviteToWorkspace(invite: WorkspaceInvite): Promise<void> {
+    if (invite.teamId !== undefined) {
+      const target = this.decode(invite.teamId);
+      await target.workspace.client.inviteToWorkspace({ email: invite.email, role: invite.role, teamId: target.rawId });
+      return;
+    }
+    const workspace = invite.workspace === undefined ? (this.workspaces.length === 1 ? this.workspaces[0] : undefined) : this.byLabelLower.get(invite.workspace.toLowerCase());
+    if (workspace === undefined) throw unknownWorkspace(invite.workspace ?? '');
+    await workspace.client.inviteToWorkspace({ email: invite.email, role: invite.role });
+  }
+
   async updateIssue(issueId: string, update: IssueUpdate): Promise<void> {
     const target = this.decode(issueId);
     const scoped: IssueUpdate = { ...update };
@@ -357,6 +427,16 @@ function prefixIssue(label: string, issue: LinearIssue): LinearIssue {
     state: { ...issue.state, id: prefixId(label, issue.state.id) },
     ...(issue.labelIds === undefined ? {} : { labelIds: issue.labelIds.map((id) => prefixId(label, id)) }),
     assigneeId,
+  };
+}
+
+/** The composite view of one project: its id and its teams' ids named with the workspace. */
+function prefixProject(label: string, project: LinearProject): LinearProject {
+  return {
+    ...project,
+    id: prefixId(label, project.id),
+    teams: project.teams.map((team) => ({ ...team, id: prefixId(label, team.id) })),
+    ...(project.members === undefined ? {} : { members: project.members.map((member) => ({ ...member, id: prefixId(label, member.id) })) }),
   };
 }
 

@@ -10,11 +10,16 @@ import {
   type LinearClient,
   type LinearIssue,
   type LinearLabel,
+  type LinearMember,
+  type LinearProject,
   type LinearState,
   type LinearTeam,
   type LinearUser,
+  type LinearView,
   type NewIssue,
+  type ProjectQuery,
   type UserTeams,
+  type WorkspaceInvite,
 } from './types';
 
 export const LINEAR_ENDPOINT = 'https://api.linear.app/graphql';
@@ -23,6 +28,8 @@ const REQUEST_TIMEOUT_MS = 15_000;
 const DEFAULT_RETRY_AFTER_SECONDS = 2;
 const MAX_RETRY_AFTER_SECONDS = 30;
 const PAGE_SIZE = 100;
+/** Pages read for a list that is filtered after Linear answered (views, projects by status). */
+const MAX_FILTER_PAGES = 5;
 
 export interface HttpLinearOptions {
   apiKey: string;
@@ -53,6 +60,17 @@ const ISSUE_FIELDS = `
   labels(first: 20) { nodes { id name } }
   trashed
   archivedAt
+`;
+
+const PROJECT_FIELDS = `
+  id
+  name
+  url
+  targetDate
+  progress
+  status { name type }
+  lead { name }
+  teams(first: 20) { nodes { id key name } }
 `;
 
 /**
@@ -269,6 +287,197 @@ export class HttpLinearClient implements LinearClient {
     }
   }
 
+  async teamMembersWithState(teamId: string): Promise<LinearMember[]> {
+    const members: LinearMember[] = [];
+    let after: string | null = null;
+    for (;;) {
+      const data: { team?: { members?: { nodes?: unknown[]; pageInfo?: unknown } } } = await this.request(
+        `query TeamMembersAll($id: String!, $after: String) {
+           team(id: $id) { members(first: 100, after: $after, includeDisabled: true) { nodes { id name email active } pageInfo { hasNextPage endCursor } } }
+         }`,
+        { id: teamId, after },
+      );
+      for (const node of data.team?.members?.nodes ?? []) {
+        const member = parseMember(node);
+        if (member) members.push(member);
+      }
+      const info = asObject(data.team?.members?.pageInfo);
+      const next = str(info?.endCursor);
+      if (info?.hasNextPage !== true || next === null) return members;
+      after = next;
+    }
+  }
+
+  async listProjects(query: ProjectQuery): Promise<LinearProject[]> {
+    const filter: Record<string, unknown> = {};
+    if (query.query) filter.name = { containsIgnoreCase: query.query };
+    const wantedState = query.state?.trim().toLowerCase();
+    const projects: LinearProject[] = [];
+    let after: string | null = null;
+    for (let page = 0; page < MAX_FILTER_PAGES && projects.length < query.limit; page += 1) {
+      let connection: unknown;
+      if (query.teamId !== undefined) {
+        const data: { team?: { projects?: unknown } } = await this.request(
+          `query TeamProjects($id: String!, $first: Int!, $after: String, $filter: ProjectFilter) {
+             team(id: $id) { projects(first: $first, after: $after, filter: $filter, orderBy: updatedAt) { nodes { ${PROJECT_FIELDS} } pageInfo { hasNextPage endCursor } } }
+           }`,
+          { id: query.teamId, first: PAGE_SIZE, after, filter },
+        );
+        connection = data.team?.projects;
+      } else {
+        const data: { projects?: unknown } = await this.request(
+          `query Projects($first: Int!, $after: String, $filter: ProjectFilter) {
+             projects(first: $first, after: $after, filter: $filter, orderBy: updatedAt) { nodes { ${PROJECT_FIELDS} } pageInfo { hasNextPage endCursor } }
+           }`,
+          { first: PAGE_SIZE, after, filter },
+        );
+        connection = data.projects;
+      }
+      const nodes = asObject(connection)?.nodes;
+      for (const node of Array.isArray(nodes) ? nodes : []) {
+        const project = parseProject(node);
+        if (!project) continue;
+        if (wantedState && !`${project.status} ${project.statusType ?? ''}`.toLowerCase().includes(wantedState)) continue;
+        projects.push(project);
+      }
+      const info = asObject(asObject(connection)?.pageInfo);
+      const next = str(info?.endCursor);
+      if (info?.hasNextPage !== true || next === null) break;
+      after = next;
+    }
+    return projects.slice(0, query.limit);
+  }
+
+  async getProject(projectId: string): Promise<LinearProject | null> {
+    try {
+      const data = await this.request<{ project?: unknown }>(
+        `query Project($id: String!) {
+           project(id: $id) {
+             ${PROJECT_FIELDS}
+             description
+             members(first: 100) { nodes { id name email active } }
+             projectMilestones(first: 50) { nodes { name targetDate } }
+           }
+         }`,
+        { id: projectId },
+      );
+      const node = asObject(data.project);
+      const project = parseProject(node);
+      if (!node || !project) return null;
+      const members = asObject(node.members)?.nodes;
+      const milestones = asObject(node.projectMilestones)?.nodes;
+      return {
+        ...project,
+        description: typeof node.description === 'string' ? node.description : null,
+        members: (Array.isArray(members) ? members : []).flatMap((member) => {
+          const parsed = parseMember(member);
+          return parsed ? [parsed] : [];
+        }),
+        milestones: (Array.isArray(milestones) ? milestones : []).flatMap((milestone) => {
+          const name = str(asObject(milestone)?.name);
+          return name ? [{ name, targetDate: parseDate(asObject(milestone)?.targetDate) }] : [];
+        }),
+      };
+    } catch (error) {
+      if (error instanceof LinearError && error.code === 'NOT_FOUND') return null;
+      throw error;
+    }
+  }
+
+  async listViews(query: { teamId?: string; limit: number }): Promise<LinearView[]> {
+    const views: LinearView[] = [];
+    let after: string | null = null;
+    for (let page = 0; page < MAX_FILTER_PAGES && views.length < query.limit; page += 1) {
+      const data: { organization?: { urlKey?: unknown }; customViews?: { nodes?: unknown[]; pageInfo?: unknown } } = await this.request(
+        `query Views($first: Int!, $after: String) {
+           organization { urlKey }
+           customViews(first: $first, after: $after) { nodes { id name description shared slugId team { id } owner { name } } pageInfo { hasNextPage endCursor } }
+         }`,
+        { first: PAGE_SIZE, after },
+      );
+      const urlKey = str(data.organization?.urlKey);
+      for (const node of data.customViews?.nodes ?? []) {
+        const view = asObject(node);
+        const id = str(view?.id);
+        const name = str(view?.name);
+        const slug = str(view?.slugId);
+        if (!view || !id || !name) continue;
+        const teamId = str(asObject(view.team)?.id);
+        if (query.teamId !== undefined && teamId !== query.teamId) continue;
+        views.push({
+          id,
+          name,
+          description: str(view.description),
+          ownerName: str(asObject(view.owner)?.name),
+          shared: view.shared === true,
+          teamId,
+          url: urlKey && slug ? `https://linear.app/${urlKey}/view/${slug}` : 'https://linear.app',
+        });
+      }
+      const info = asObject(data.customViews?.pageInfo);
+      const next = str(info?.endCursor);
+      if (info?.hasNextPage !== true || next === null) break;
+      after = next;
+    }
+    return views.slice(0, query.limit);
+  }
+
+  async addTeamMember(teamId: string, userId: string): Promise<'added' | 'already'> {
+    if ((await this.teamMembersWithState(teamId)).some((member) => member.id === userId)) return 'already';
+    const data = await this.request<{ teamMembershipCreate?: { success?: boolean } }>(
+      `mutation AddTeamMember($input: TeamMembershipCreateInput!) {
+         teamMembershipCreate(input: $input) { success }
+       }`,
+      { input: { teamId, userId } },
+    );
+    if (data.teamMembershipCreate?.success !== true) throw new LinearError('teamMembershipCreate was not successful', 'REJECTED');
+    return 'added';
+  }
+
+  async addProjectMember(projectId: string, userId: string): Promise<'added' | 'already'> {
+    // Every current member is read first: projectUpdate replaces the whole member list, so a partial read would drop people.
+    const ids: string[] = [];
+    let after: string | null = null;
+    for (;;) {
+      const data: { project?: { members?: { nodes?: unknown[]; pageInfo?: unknown } } } = await this.request(
+        `query ProjectMemberIds($id: String!, $after: String) {
+           project(id: $id) { members(first: 100, after: $after) { nodes { id } pageInfo { hasNextPage endCursor } } }
+         }`,
+        { id: projectId, after },
+      );
+      if (!data.project) throw new LinearError('project not found', 'NOT_FOUND');
+      for (const node of data.project.members?.nodes ?? []) {
+        const id = str(asObject(node)?.id);
+        if (id) ids.push(id);
+      }
+      const info = asObject(data.project.members?.pageInfo);
+      const next = str(info?.endCursor);
+      if (info?.hasNextPage !== true || next === null) break;
+      after = next;
+    }
+    if (ids.includes(userId)) return 'already';
+    const data = await this.request<{ projectUpdate?: { success?: boolean } }>(
+      `mutation AddProjectMember($id: String!, $input: ProjectUpdateInput!) {
+         projectUpdate(id: $id, input: $input) { success }
+       }`,
+      { id: projectId, input: { memberIds: [...ids, userId] } },
+    );
+    if (data.projectUpdate?.success !== true) throw new LinearError('projectUpdate was not successful', 'REJECTED');
+    return 'added';
+  }
+
+  async inviteToWorkspace(invite: WorkspaceInvite): Promise<void> {
+    const input: Record<string, unknown> = { email: invite.email, role: invite.role === 'guest' ? 'guest' : 'user' };
+    if (invite.teamId !== undefined) input.teamIds = [invite.teamId];
+    const data = await this.request<{ organizationInviteCreate?: { success?: boolean } }>(
+      `mutation InviteToWorkspace($input: OrganizationInviteCreateInput!) {
+         organizationInviteCreate(input: $input) { success }
+       }`,
+      { input },
+    );
+    if (data.organizationInviteCreate?.success !== true) throw new LinearError('organizationInviteCreate was not successful', 'REJECTED');
+  }
+
   async updateIssue(issueId: string, update: IssueUpdate): Promise<void> {
     const input: Record<string, unknown> = {};
     if (update.title !== undefined) input.title = update.title;
@@ -376,9 +585,11 @@ export class HttpLinearClient implements LinearClient {
     if (body?.errors && body.errors.length > 0) {
       // A missing id is answered with HTTP 200, data null and this error.
       const notFound = codes.includes('INPUT_ERROR') && /^entity not found/i.test(firstMessage(body));
+      // A key without the rights for a call is answered with a permission error; one code lets callers tell it apart.
+      const forbidden = codes.includes('FORBIDDEN') || /forbidden|not authori[sz]ed|insufficient permission|admin(istrator)? (access|rights|role|privileges)|requires admin/i.test(firstMessage(body));
       return {
         kind: 'failed',
-        error: new LinearError('Linear returned GraphQL errors', notFound ? 'NOT_FOUND' : (codes[0] || 'GRAPHQL')),
+        error: new LinearError('Linear returned GraphQL errors', notFound ? 'NOT_FOUND' : forbidden ? 'FORBIDDEN' : (codes[0] || 'GRAPHQL')),
       };
     }
     if (!body || body.data === undefined || body.data === null) {
@@ -415,6 +626,41 @@ function parseUser(value: unknown): LinearUser | null {
   const email = str(node?.email);
   if (!node || !id || !email) return null;
   return { id, name: str(node.name) ?? email, email };
+}
+
+function parseMember(value: unknown): LinearMember | null {
+  const user = parseUser(value);
+  return user ? { ...user, active: asObject(value)?.active !== false } : null;
+}
+
+function parseDate(value: unknown): string | null {
+  return typeof value === 'string' && isIsoDate(value.slice(0, 10)) ? value.slice(0, 10) : null;
+}
+
+function parseProject(value: unknown): LinearProject | null {
+  const node = asObject(value);
+  const id = str(node?.id);
+  const name = str(node?.name);
+  const url = str(node?.url);
+  if (!node || !id || !name || !url) return null;
+  const status = asObject(node.status);
+  const teams = asObject(node.teams)?.nodes;
+  const progress = typeof node.progress === 'number' && Number.isFinite(node.progress) ? Math.round(Math.min(1, Math.max(0, node.progress)) * 100) : 0;
+  return {
+    id,
+    name,
+    status: str(status?.name) ?? 'Unknown',
+    statusType: str(status?.type),
+    leadName: str(asObject(node.lead)?.name),
+    targetDate: parseDate(node.targetDate),
+    progress,
+    teams: (Array.isArray(teams) ? teams : []).flatMap((team) => {
+      const parsed = parseTeam(team);
+      return parsed ? [parsed] : [];
+    }),
+    url,
+    description: null,
+  };
 }
 
 function parseTeam(value: unknown): LinearTeam | null {

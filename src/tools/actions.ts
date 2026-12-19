@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { actionLog, actionLogClauses, cardStatus, commentPrefix, createIssueLog, forgetStatus, linearStatus, meetingDone, meetingStatus, notionStatus, personStatus, pollStatus, reminderStatus, SAVE_QUESTION, saveStatus } from '../copy';
+import { actionLog, actionLogClauses, cardStatus, commentPrefix, createIssueLog, forgetStatus, inviteStatus, linearStatus, meetingDone, meetingStatus, notionStatus, personStatus, pollStatus, reminderStatus, SAVE_QUESTION, saveStatus } from '../copy';
 import { REGISTER_FIELDS, type RegisterField } from '../register/fields';
 import { berlinDateTime } from '../clock';
 import { priorityLabel, type IssueUpdate, type LinearClient, type LinearIssue } from '../linear/types';
@@ -127,6 +127,23 @@ export const payloadSchema = z.discriminatedUnion('kind', [
     labelIds: labelIdList.optional(),
     labelNames: labelNameList.optional(),
   }).superRefine(checkLabels),
+  z.object({
+    kind: z.literal('linear_invite'),
+    askerName: z.string(),
+    /** The address a press invites; it never appears on a card. */
+    email: z.string().min(3),
+    /** The person's Linear user id (as the client names it) when they already have an account; null for a new invite. */
+    userId: z.string().min(1).nullable(),
+    /** The person as the card shows them: a name, or an address masked outside a private chat. */
+    personLabel: z.string().min(1),
+    /** The workspace label, shown when one is known. */
+    workspace: z.string().nullable(),
+    teamId: z.string().min(1).nullable(),
+    teamName: z.string().nullable(),
+    projectId: z.string().min(1).nullable(),
+    projectName: z.string().nullable(),
+    role: z.enum(['member', 'guest']),
+  }),
   z.object({
     kind: z.literal('save_fact'),
     askerName: z.string(),
@@ -322,6 +339,7 @@ export function parsePayload(value: unknown): ActionPayload | null {
 export function payloadIdentifier(payload: ActionPayload): string | null {
   switch (payload.kind) {
     case 'create_issue':
+    case 'linear_invite':
     case 'save_fact':
     case 'forget_message':
     case 'update_person':
@@ -464,6 +482,20 @@ function cardParts(payload: ActionPayload, today?: string): CardParts {
         issue: issueLine(payload),
         detail: null,
         block: quote(payload.body.startsWith(prefix) ? payload.body.slice(prefix.length) : payload.body),
+      };
+    }
+    case 'linear_invite': {
+      const rows = [
+        payload.workspace === null ? null : `Workspace: ${shown(payload.workspace, 32)}`,
+        payload.teamName === null ? null : `Team: ${shown(payload.teamName)}`,
+        payload.projectName === null ? null : `Project: ${shown(payload.projectName)}`,
+        payload.userId === null ? `Role: ${payload.role}` : null,
+      ].filter((row): row is string => row !== null);
+      return {
+        header: payload.userId === null ? 'Invite to Linear' : 'Add in Linear',
+        issue: escapeHtml(shown(payload.personLabel, 120)),
+        detail: rows.length === 0 ? null : escapeHtml(rows.join('\n')),
+        block: null,
       };
     }
     case 'save_fact':
@@ -643,6 +675,8 @@ function resultTarget(payload: ActionPayload): string {
       return escapeHtml(shown(`${payload.items.length} issues`, 32));
     case 'create_issue':
       return escapeHtml(shown(payload.title, MAX_TITLE_ON_CARD));
+    case 'linear_invite':
+      return escapeHtml(shown(payload.personLabel, MAX_TITLE_ON_CARD));
     case 'save_fact':
       return escapeHtml(shown(payload.text, MAX_TITLE_ON_CARD));
     case 'forget_message':
@@ -696,6 +730,13 @@ export function cardResultText(
     }
     case 'create_issue':
       return created === undefined ? 'Issue created.' : `Created ${escapeHtml(shown(created.identifier, 32))}.`;
+    case 'linear_invite': {
+      const person = escapeHtml(shown(payload.personLabel, MAX_TITLE_ON_CARD));
+      const where = [payload.teamName === null ? null : `team ${shown(payload.teamName)}`, payload.projectName === null ? null : `project ${shown(payload.projectName)}`].filter((part): part is string => part !== null);
+      const place = escapeHtml(where.length === 0 ? (payload.workspace === null ? 'Linear' : `${shown(payload.workspace, 32)} in Linear`) : where.join(' and '));
+      if (note === 'already') return `${person} is already in ${place}. Nothing changed.`;
+      return payload.userId === null ? `Invited ${person} to ${place}.` : `Added ${person} to ${place}.`;
+    }
     case 'save_fact':
       return saveCardStatus(payload.visibility, state) ?? saveStatus.exec;
     case 'forget_message':
@@ -833,6 +874,9 @@ function statusLine(payload: ActionPayload, state: CardState, note: CardNote | u
   switch (payload.kind) {
     case 'update_issues':
       return state === 'failed' && isLinearNote(note) ? linearStatus.rejected[note] : cardStatus[state];
+    case 'linear_invite':
+      if (state === 'failed') return note === 'no_admin' ? inviteStatus.noAdmin(payload.workspace) : inviteStatus.failed;
+      return cardStatus[state];
     case 'save_fact':
       return saveCardStatus(payload.visibility, state);
     case 'forget_message':
@@ -885,7 +929,9 @@ export type ReminderNote = keyof typeof reminderStatus.rejected;
 export type LinearNote = keyof typeof linearStatus.rejected;
 /** Why a meeting card ended without its change, or that a scheduled meeting's Meet link is not open. */
 export type MeetingNote = keyof typeof meetingStatus.rejected | 'not_open' | 'late';
-export type CardNote = PersonNote | NotionNote | PollNote | ReminderNote | LinearNote | MeetingNote;
+/** Why a Linear invite card ended: the key cannot invite, or the person was in already and nothing changed. */
+export type InviteNote = 'no_admin' | 'already';
+export type CardNote = InviteNote | PersonNote | NotionNote | PollNote | ReminderNote | LinearNote | MeetingNote;
 
 const LINEAR_NOTES: readonly string[] = Object.keys(linearStatus.rejected);
 const isLinearNote = (note: CardNote | undefined): note is LinearNote => note !== undefined && LINEAR_NOTES.includes(note);
@@ -1015,6 +1061,27 @@ async function applyChange(linear: LinearClient, payload: ChangePayload, update:
   return { identifier: payload.identifier };
 }
 
+/**
+ * An invite: an existing user joins the team and/or project (each a no-op when they are in already), a new email gets
+ * a workspace invite. 'already' only when nothing changed at all.
+ */
+async function runInvite(linear: LinearClient, payload: Extract<ActionPayload, { kind: 'linear_invite' }>): Promise<ExecutionResult> {
+  if (payload.userId === null) {
+    if (payload.projectId !== null) throw new Error('a project takes only a user who has an account');
+    await linear.inviteToWorkspace({
+      email: payload.email,
+      role: payload.role,
+      ...(payload.teamId === null ? {} : { teamId: payload.teamId }),
+      ...(payload.workspace === null ? {} : { workspace: payload.workspace }),
+    });
+    return { identifier: null };
+  }
+  const outcomes: ('added' | 'already')[] = [];
+  if (payload.teamId !== null) outcomes.push(await linear.addTeamMember(payload.teamId, payload.userId));
+  if (payload.projectId !== null) outcomes.push(await linear.addProjectMember(payload.projectId, payload.userId));
+  return outcomes.length > 0 && outcomes.every((outcome) => outcome === 'already') ? { identifier: null, note: 'already' } : { identifier: null };
+}
+
 /** Runs the change in Linear with the ids resolved at validation time. */
 export async function executeAction(linear: LinearClient, payload: ActionPayload): Promise<ExecutionResult> {
   switch (payload.kind) {
@@ -1054,6 +1121,8 @@ export async function executeAction(linear: LinearClient, payload: ActionPayload
       }
       return { identifier: created.identifier, url: created.url };
     }
+    case 'linear_invite':
+      return runInvite(linear, payload);
     case 'save_fact':
       throw new Error('a saved fact is written by the action service, never through Linear');
     case 'forget_message':

@@ -32,6 +32,11 @@ export const MIN_SEARCH_QUERY_CHARS = 2;
 export const MAX_SEARCH_QUERY_CHARS = 200;
 const MAX_ISSUE_QUERY_CHARS = 64;
 export const MAX_ISSUE_QUERY_WORDS = 6;
+/** Most projects or views one list tool returns. */
+export const MAX_LISTED_PROJECTS = 50;
+export const MAX_LISTED_VIEWS = 50;
+const MAX_PROJECT_NAME_CHARS = 120;
+const INVITE_ROLES = ['member', 'guest'] as const;
 
 /** The distinct words of an issue query, case ignored, in the order given. */
 export function queryWords(query: string): string[] {
@@ -268,6 +273,20 @@ export const inputSchemas = {
   get_issue: z.object({ identifier }),
   list_teams: z.object({}),
   list_people: z.object({}),
+  list_team_members: z.object({ team: z.string({ error: 'team must be a string' }).trim().min(1, 'team must not be empty').max(64) }),
+  list_projects: z.object({
+    team: z.string({ error: 'team must be a string' }).trim().min(1, 'team must not be empty').max(64).optional(),
+    query: z.string({ error: 'query must be a string' }).trim().min(1, 'query must not be empty').max(MAX_ISSUE_QUERY_CHARS).optional(),
+    state: z.string({ error: 'state must be a string' }).trim().min(1, 'state must not be empty').max(32).optional(),
+  }),
+  get_project: z.object({ project: z.string({ error: 'project must be a string' }).trim().min(1, 'project must not be empty').max(MAX_PROJECT_NAME_CHARS) }),
+  list_views: z.object({ team: z.string({ error: 'team must be a string' }).trim().min(1, 'team must not be empty').max(64).optional() }),
+  linear_invite: z.object({
+    person: z.string({ error: 'person must be a string' }).trim().min(1, 'person must not be empty').max(200),
+    team: z.string({ error: 'team must be a string' }).trim().min(1, 'team must not be empty').max(64).optional(),
+    project: z.string({ error: 'project must be a string' }).trim().min(1, 'project must not be empty').max(MAX_PROJECT_NAME_CHARS).optional(),
+    role: z.enum(INVITE_ROLES, { error: `role must be one of ${INVITE_ROLES.join(', ')}` }).optional(),
+  }),
   search_knowledge: z.object({
     query: z
       .string({ error: 'query must be a string' })
@@ -593,7 +612,10 @@ export const MEMBER_TOOLS: ReadonlySet<string> = new Set<ToolName>([
 ]);
 
 /** The Linear read tools. */
-export const LINEAR_READ_TOOLS: ReadonlySet<string> = new Set<ToolName>(['list_issues', 'get_issue', 'list_teams', 'list_people']);
+export const LINEAR_READ_TOOLS: ReadonlySet<string> = new Set<ToolName>(['list_issues', 'get_issue', 'list_teams', 'list_people', 'list_team_members', 'list_projects', 'get_project', 'list_views']);
+
+/** The Linear invite tool, exec tier only: it posts a card and invites or adds the person on the press. Never offered to officers or members. */
+export const LINEAR_INVITE_TOOLS: ReadonlySet<string> = new Set<ToolName>(['linear_invite']);
 
 /** The Linear write tools; each posts a confirmation card and changes Linear only on the asker's press. */
 export const LINEAR_WRITE_TOOLS: ReadonlySet<string> = new Set<ToolName>(['set_due_date', 'set_state', 'assign', 'update_issue', 'update_issues', 'add_comment', 'create_issue']);
@@ -684,6 +706,54 @@ export const TOOLS: Anthropic.Tool[] = [
     name: 'list_people',
     description: 'Names of the UzSU people the bot knows. Use these names for assignee and person fields.',
     input_schema: { type: 'object', properties: {} },
+  },
+  {
+    name: 'list_team_members',
+    description: 'The members of one Linear team: name and whether the account is active. No emails.',
+    input_schema: {
+      type: 'object',
+      properties: { team: { type: 'string', description: 'Team key or name from list_teams, or WORKSPACE:KEY such as IT:OPS.' } },
+      required: ['team'],
+    },
+  },
+  {
+    name: 'list_projects',
+    description: `Linear projects: name, status, lead, target date, progress percent, teams and url; at most ${MAX_LISTED_PROJECTS}. Filter by team, by words of the name, or by status (for example started, planned, completed).`,
+    input_schema: {
+      type: 'object',
+      properties: {
+        team: { type: 'string', description: 'Team key or name from list_teams, or WORKSPACE:KEY such as IT:OPS. Leave out for all teams.' },
+        query: { type: 'string', maxLength: MAX_ISSUE_QUERY_CHARS, description: 'Words of the project name.' },
+        state: { type: 'string', maxLength: 32, description: 'Part of the status name or type, for example started or completed.' },
+      },
+    },
+  },
+  {
+    name: 'get_project',
+    description: `One Linear project by name (from list_projects): status, lead, target date, progress, teams, url, its members, milestones and its description (cut to ${MAX_DESCRIPTION_CHARS} characters).`,
+    input_schema: { type: 'object', properties: { project: { type: 'string', maxLength: MAX_PROJECT_NAME_CHARS, description: 'The project name.' } }, required: ['project'] },
+  },
+  {
+    name: 'list_views',
+    description: `The saved custom views of Linear: name, description, owner, whether it is shared and url; at most ${MAX_LISTED_VIEWS}. Read only: a view's filter is never run.`,
+    input_schema: {
+      type: 'object',
+      properties: { team: { type: 'string', description: 'Team key or name from list_teams, or WORKSPACE:KEY. Leave out for all teams.' } },
+    },
+  },
+  {
+    name: 'linear_invite',
+    description: `Propose adding a person to a Linear team or project, or inviting a new one to the workspace. person is an email address, or a name or @username from the people register. Someone who already has a Linear account in that workspace is added to the team and/or project; a new email gets a workspace invite (into the team when one is given), and a project cannot take a person who has no account yet (invite first). Without a team or project, a new email is invited to the workspace when only one exists. role is member (default) or guest, for a workspace invite. ${CONFIRM_NOTE} Leadership only.`,
+    input_schema: {
+      type: 'object',
+      properties: {
+        person: { type: 'string', maxLength: 200, description: 'An email address, or a register name or @username.' },
+        team: { type: 'string', description: 'Team key or name from list_teams, or WORKSPACE:KEY such as IT:OPS.' },
+        project: { type: 'string', maxLength: MAX_PROJECT_NAME_CHARS, description: 'A project name from list_projects.' },
+        role: { type: 'string', enum: [...INVITE_ROLES], description: 'The workspace role of a new invite. Default member.' },
+      },
+      required: ['person'],
+    },
   },
   {
     name: 'set_due_date',

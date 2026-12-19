@@ -122,6 +122,66 @@ export interface UserTeams {
   teamIds: string[];
 }
 
+/** A team member with the active flag; an inactive (deactivated) user stays listed with it off. */
+export interface LinearMember extends LinearUser {
+  active: boolean;
+}
+
+/** A Linear project as the read tools show it. Ids are the client's own; a composite client prefixes them. */
+export interface LinearProject {
+  id: string;
+  name: string;
+  /** The project status name, for example "In Progress". */
+  status: string;
+  /** The status type (backlog, planned, started, paused, completed, canceled) when Linear gave one. */
+  statusType: string | null;
+  leadName: string | null;
+  /** YYYY-MM-DD; null when there is none. */
+  targetDate: string | null;
+  /** Share of the project done, 0 to 100. */
+  progress: number;
+  teams: LinearTeam[];
+  url: string;
+  /** Markdown description; only `getProject` loads it. */
+  description: string | null;
+  /** Names of the project's members; only `getProject` loads them. */
+  members?: LinearMember[];
+  milestones?: { name: string; targetDate: string | null }[];
+}
+
+export interface ProjectQuery {
+  teamId?: string;
+  /** Words of the name, case ignored. */
+  query?: string;
+  /** Part of the status name or the status type, case ignored. */
+  state?: string;
+  limit: number;
+}
+
+/** A saved custom view; its filter is never run. */
+export interface LinearView {
+  id: string;
+  name: string;
+  description: string | null;
+  ownerName: string | null;
+  shared: boolean;
+  /** The team the view belongs to; null for a workspace-wide view. */
+  teamId: string | null;
+  url: string;
+}
+
+/** The workspace roles an invite may give; guests see only what they are added to. */
+export type InviteRole = 'member' | 'guest';
+
+export interface WorkspaceInvite {
+  email: string;
+  role: InviteRole;
+  /** A team of the target workspace the new user joins; in a composite client it also names the workspace. */
+  teamId?: string;
+  /** The workspace label, for a composite client when no team is given. */
+  workspace?: string;
+}
+
 export interface CreatedIssue {
   /** Linear's UUID of the issue, for a comment on it. */
   id: string;
@@ -166,6 +226,20 @@ export interface LinearClient {
   userTeams(userId: string): Promise<UserTeams | null>;
   /** The active members of one team. */
   teamMembers(teamId: string): Promise<LinearUser[]>;
+  /** Every member of one team with the active flag. */
+  teamMembersWithState(teamId: string): Promise<LinearMember[]>;
+  /** Projects, newest update first, at most `limit`. */
+  listProjects(query: ProjectQuery): Promise<LinearProject[]>;
+  /** One project with its members, milestones and description; null when there is none. */
+  getProject(projectId: string): Promise<LinearProject | null>;
+  /** Saved custom views the key can see, of one team or of all, at most `limit`. */
+  listViews(query: { teamId?: string; limit: number }): Promise<LinearView[]>;
+  /** Adds an existing user to a team; 'already' and no change when they are a member. */
+  addTeamMember(teamId: string, userId: string): Promise<'added' | 'already'>;
+  /** Adds an existing user to a project's members, keeping the others; 'already' when they are one. */
+  addProjectMember(projectId: string, userId: string): Promise<'added' | 'already'>;
+  /** Invites an email address to the workspace, into a team when one is given. */
+  inviteToWorkspace(invite: WorkspaceInvite): Promise<void>;
   updateIssue(issueId: string, update: IssueUpdate): Promise<void>;
   addComment(issueId: string, body: string): Promise<void>;
   createIssue(issue: NewIssue): Promise<CreatedIssue>;

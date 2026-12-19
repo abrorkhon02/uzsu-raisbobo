@@ -753,6 +753,22 @@ Read tools (run immediately):
 - `list_teams`: key and name of each Linear team, with the workspace label the
   composite client gives its ids.
 - `list_people`: names from `people.json` (no ids, no emails).
+- `list_team_members(team)`: the members of one team (team key or name, `WORKSPACE:KEY`
+  as elsewhere): name and `active` flag, deactivated users included. No emails. A name is the
+  people.json name when the email is known there, else the Linear name.
+- `list_projects(team?, query?, state?)`: at most 50 projects with name, status, lead, target
+  date, progress percent, team names, workspace and url. `query` matches words of the name,
+  `state` matches the status name or type (for example `started`, `completed`).
+- `get_project(project)`: one project by name (an exact name first, else the one project whose
+  name contains the words; several matches are refused with their names). The list fields plus
+  active members (names), milestones (name, target date) and the description cut to 1500 characters.
+- `list_views(team?)`: at most 50 saved custom views the key can see: name, description (cut
+  to 300), owner, shared flag, team and url. A view's filter is never run.
+  Scope: execs read every team; an officer reads only their own teams (an out-of-scope team is
+  refused like `list_issues`; a project is visible when any of its teams is theirs, a view only
+  when it belongs to one of their teams, so a workspace-wide view is hidden; an out-of-scope project
+  answers `no project "<name>"; call list_projects for the names`). A member gets none of them
+  (`member_tool_refused`).
 - `search_knowledge` (only when a Notion token is set; query 2 to 200
   characters): the best 5 synced Notion pages by BM25, with id, workspace (`DE`
   or `UK`), title, url and an excerpt of up to 600 characters around the first match. No match returns
@@ -786,6 +802,27 @@ Write tools (never run by the model; they create a pending action):
 - `create_issue` (team, title up to 200 characters, optional description up to
   2500 (shown whole on the card, which stays under Telegram's 4096 limit),
   optional assignee, optional due date)
+
+- `linear_invite` (exec only; never offered to officers or members, an officer's call is
+  refused with `officer_tool_refused`): `person` (an email, or a register name or `@username`
+  resolved through the people register to the register email), optional `team`, `project` (by
+  name) and `role` (`member` default, or `guest`, for a workspace invite). A person who already has
+  an active Linear account in the target workspace is added to the team
+  (`teamMembershipCreate`) and/or the project (`projectUpdate` with the existing member ids plus
+  the new one); a membership that already holds is left off the card, and when every target
+  already holds the tool answers `already_member` with no card. An email without an account gets
+  a workspace invite (`organizationInviteCreate` with email, role and the team when one is
+  given); a project cannot take a person without an account (refused: invite to the team first).
+  With several workspaces a team or project must be named. The card ("Add in Linear" or "Invite to
+  Linear") shows the person, the workspace, the team and the project. A register name is shown
+  as that name; an address is shown only in a private chat and, outside it, masked to its first
+  letter and domain. The stored payload keeps the address for the press, which runs only after a
+  fresh exec check of the asker in the card's chat. A press on an already-satisfied membership
+  ends with "<person> is already in <place>. Nothing changed." and no change. A Linear permission
+  refusal ends the card with the fixed line "Rais's Linear key in <workspace> cannot invite
+  people. A workspace admin needs to give Rais an admin key."; no Linear error text reaches the
+  chat. Logs carry the event, the workspace label and whether the person was an existing user,
+  never an address. The card is stored in the chat memory with addresses redacted.
 
 A write tool validates the target (issue exists, person known, team known,
 state resolvable), stores a pending action and returns

@@ -6,19 +6,24 @@ import {
   type LinearClient,
   type LinearIssue,
   type LinearLabel,
+  type LinearMember,
+  type LinearProject,
   type LinearState,
   type LinearTeam,
   type LinearUser,
   type LinearError,
+  type LinearView,
   type NewIssue,
+  type ProjectQuery,
   type UserTeams,
+  type WorkspaceInvite,
 } from '../../src/linear/types';
 
 // In-memory Linear workspace. Mutations are recorded in `mutations`, so a
 // test can prove that nothing was written.
 
 export interface Mutation {
-  method: 'updateIssue' | 'addComment' | 'createIssue';
+  method: 'updateIssue' | 'addComment' | 'createIssue' | 'addTeamMember' | 'addProjectMember' | 'inviteToWorkspace';
   args: unknown[];
 }
 
@@ -104,6 +109,12 @@ export interface FakeLinearOptions {
   members?: Record<string, string[]>;
   /** Team id to the labels of that team; the key `*` holds the workspace labels every team may use. */
   labels?: Record<string, LinearLabel[]>;
+  projects?: LinearProject[];
+  /** Project id to the ids of its members. */
+  projectMembers?: Record<string, string[]>;
+  views?: LinearView[];
+  /** Ids of users whose account is deactivated: listed by `teamMembersWithState` only. */
+  inactive?: string[];
 }
 
 export class FakeLinear implements LinearClient {
@@ -122,6 +133,11 @@ export class FakeLinear implements LinearClient {
   readonly members: Record<string, string[]>;
   /** Team id to the labels of that team; the key `*` holds the workspace labels. */
   readonly labels: Record<string, LinearLabel[]>;
+  readonly projects: LinearProject[];
+  /** Project id to the ids of its members; a mutation changes it. */
+  readonly projectMembers: Record<string, string[]>;
+  readonly views: LinearView[];
+  readonly inactive: string[];
   private nextNumber = 100;
 
   constructor(options: FakeLinearOptions = {}) {
@@ -130,6 +146,10 @@ export class FakeLinear implements LinearClient {
     this.users = options.users ?? [...USERS];
     this.issues = options.issues ?? defaultIssues();
     this.labels = options.labels ?? LABELS;
+    this.projects = options.projects ?? [];
+    this.projectMembers = options.projectMembers ?? {};
+    this.views = options.views ?? [];
+    this.inactive = options.inactive ?? [];
     this.members = options.members ?? Object.fromEntries(this.teams.map((team) => [team.id, this.users.map((user) => user.id)]));
   }
 
@@ -226,6 +246,69 @@ export class FakeLinear implements LinearClient {
     this.check();
     const ids = this.members[teamId] ?? [];
     return Promise.resolve(this.users.filter((u) => ids.includes(u.id)).map((u) => ({ ...u })));
+  }
+
+  teamMembersWithState(teamId: string): Promise<LinearMember[]> {
+    this.reads.push('teamMembersWithState');
+    this.check();
+    const ids = this.members[teamId] ?? [];
+    return Promise.resolve(this.users.filter((u) => ids.includes(u.id)).map((u) => ({ ...u, active: !this.inactive.includes(u.id) })));
+  }
+
+  listProjects(query: ProjectQuery): Promise<LinearProject[]> {
+    this.reads.push('listProjects');
+    this.check();
+    const state = query.state?.toLowerCase();
+    const words = query.query?.toLowerCase();
+    return Promise.resolve(
+      this.projects
+        .filter((p) => (query.teamId ? p.teams.some((t) => t.id === query.teamId) : true))
+        .filter((p) => (words ? p.name.toLowerCase().includes(words) : true))
+        .filter((p) => (state ? `${p.status} ${p.statusType ?? ''}`.toLowerCase().includes(state) : true))
+        .slice(0, query.limit)
+        .map((p) => ({ ...p, description: null })),
+    );
+  }
+
+  getProject(projectId: string): Promise<LinearProject | null> {
+    this.reads.push('getProject');
+    this.check();
+    const project = this.projects.find((p) => p.id === projectId);
+    if (!project) return Promise.resolve(null);
+    const ids = this.projectMembers[projectId] ?? [];
+    return Promise.resolve({ ...project, members: this.users.filter((u) => ids.includes(u.id)).map((u) => ({ ...u, active: !this.inactive.includes(u.id) })) });
+  }
+
+  listViews(query: { teamId?: string; limit: number }): Promise<LinearView[]> {
+    this.reads.push('listViews');
+    this.check();
+    return Promise.resolve(this.views.filter((v) => (query.teamId ? v.teamId === query.teamId : true)).slice(0, query.limit));
+  }
+
+  async addTeamMember(teamId: string, userId: string): Promise<'added' | 'already'> {
+    this.mutations.push({ method: 'addTeamMember', args: [teamId, userId] });
+    this.check();
+    await this.gate;
+    const ids = (this.members[teamId] ??= []);
+    if (ids.includes(userId)) return 'already';
+    ids.push(userId);
+    return 'added';
+  }
+
+  async addProjectMember(projectId: string, userId: string): Promise<'added' | 'already'> {
+    this.mutations.push({ method: 'addProjectMember', args: [projectId, userId] });
+    this.check();
+    await this.gate;
+    const ids = (this.projectMembers[projectId] ??= []);
+    if (ids.includes(userId)) return 'already';
+    ids.push(userId);
+    return 'added';
+  }
+
+  async inviteToWorkspace(invite: WorkspaceInvite): Promise<void> {
+    this.mutations.push({ method: 'inviteToWorkspace', args: [invite] });
+    this.check();
+    await this.gate;
   }
 
   async updateIssue(issueId: string, update: IssueUpdate): Promise<void> {

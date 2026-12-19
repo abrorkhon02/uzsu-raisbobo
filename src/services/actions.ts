@@ -6,7 +6,7 @@ import { CANCEL_BUTTON, DO_IT_BUTTON, SAVE_FOR_EXECS_BUTTON, SAVE_FOR_MEMBERS_BU
 import { editHtmlMessage, sendHtmlPart } from '../format/deliver';
 import { filterLinks, filterPlainLinks, turnLinkSet, unaskedPolicy, type LinkPolicy, type TelegramTargets } from '../format/links';
 import { truncate, TELEGRAM_MAX_TEXT } from '../text';
-import type { LinearClient } from '../linear/types';
+import { LinearError, type LinearClient } from '../linear/types';
 import { OFFICER_CHANGE_KINDS, recordUnloggedOfficerSuccess, type OfficerScopes } from '../linear/officerScope';
 import type { KnowledgeIndex } from '../knowledge/index';
 import { logError, type Logger } from '../logger';
@@ -75,6 +75,13 @@ class ReminderRejection extends Error {
 class MeetingRejection extends Error {
   constructor(readonly note: Exclude<MeetingNote, 'not_open' | 'late'>) {
     super(`meeting card rejected: ${note}`);
+  }
+}
+
+/** A Linear invite card the press ends without a change: the workspace key is not an admin key. */
+class InviteRejection extends Error {
+  constructor(readonly note: 'no_admin') {
+    super(`invite card rejected: ${note}`);
   }
 }
 
@@ -311,7 +318,7 @@ export class ActionService {
           threadId: placement.threadId ?? null,
           messageId,
           chatTitle: question.chatTitle,
-          text: isMeetingAction(payload) ? redactEmails(shown) : shown,
+          text: isMeetingAction(payload) || payload.kind === 'linear_invite' ? redactEmails(shown) : shown,
           replyTo: question.messageId,
           askerId: telegramUserId,
           tier: role === 'exec' ? 'exec' : 'member',
@@ -474,7 +481,7 @@ export class ActionService {
         }
       } catch (error) {
         outcome = 'failed';
-        if (error instanceof NotionRejection || error instanceof PollRejection || error instanceof ReminderRejection || error instanceof LinearRejection || error instanceof MeetingRejection) note = error.note;
+        if (error instanceof NotionRejection || error instanceof PollRejection || error instanceof ReminderRejection || error instanceof LinearRejection || error instanceof MeetingRejection || error instanceof InviteRejection) note = error.note;
         else logError(logger, error, 'action_failed');
       }
       try {
@@ -506,8 +513,26 @@ export class ActionService {
     if (isChatAction(payload)) return this.actInChat(row, payload);
     if (payload.kind === 'chat_reminder') return this.storeReminder(row, payload);
     if (isMeetingAction(payload)) return this.runMeeting(row, payload, role);
+    if (payload.kind === 'linear_invite') return this.runInvite(payload, role);
     if (role === 'officer') await checkOfficer(this.options, row, payload);
     return executeAction(this.options.linear, payload);
+  }
+
+  /**
+   * Runs a confirmed Linear invite. Only an exec runs it (the role was read fresh just before). A key without the
+   * rights for it ends the card with the fixed no-admin line; no Linear error text reaches the chat.
+   */
+  private async runInvite(payload: Extract<ActionPayload, { kind: 'linear_invite' }>, role: AskerRole): Promise<ExecutionResult> {
+    if (role !== 'exec') throw new Error('a Linear invite is run only for an exec');
+    try {
+      return await executeAction(this.options.linear, payload);
+    } catch (error) {
+      if (error instanceof LinearError && (error.code === 'FORBIDDEN' || error.code === 'UNAUTHORIZED')) {
+        this.options.logger.info({ event: 'linear_invite_refused', reason: 'no_admin', workspace: payload.workspace }, 'linear invite refused by Linear');
+        throw new InviteRejection('no_admin');
+      }
+      throw error;
+    }
   }
 
   /**

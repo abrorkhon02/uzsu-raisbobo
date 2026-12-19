@@ -189,6 +189,35 @@ export class FakeLinear implements LinearClient {
     return Promise.resolve([...this.users]);
   }
 
+  /** Not used by the reminder features. */
+  teamMembersWithState(): Promise<never[]> {
+    return Promise.resolve([]);
+  }
+
+  listProjects(): Promise<never[]> {
+    return Promise.resolve([]);
+  }
+
+  getProject(): Promise<null> {
+    return Promise.resolve(null);
+  }
+
+  listViews(): Promise<never[]> {
+    return Promise.resolve([]);
+  }
+
+  addTeamMember(): Promise<'added'> {
+    return Promise.resolve('added');
+  }
+
+  addProjectMember(): Promise<'added'> {
+    return Promise.resolve('added');
+  }
+
+  inviteToWorkspace(): Promise<void> {
+    return Promise.resolve();
+  }
+
   updateIssue(issueId: string, update: IssueUpdate): Promise<void> {
     this.enter('updateIssue', [issueId, update]);
     const issue = this.issues.get(issueId);

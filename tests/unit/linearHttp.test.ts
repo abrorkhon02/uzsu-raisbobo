@@ -310,4 +310,70 @@ describe('HttpLinearClient', () => {
     ]);
     expect(sent.map((request) => request.variables)).toEqual([{ after: null }, { after: 'c1' }]);
   });
+  it('adds a user to a team only when they are not a member, and sends the membership input', async () => {
+    const empty = { data: { team: { members: { nodes: [{ id: 'u1', name: 'A', email: 'a@example.test', active: true }], pageInfo: { hasNextPage: false, endCursor: null } } } } };
+    const { linear, sent } = client([json(empty), json(empty), json({ data: { teamMembershipCreate: { success: true } } })]);
+
+    expect(await linear.addTeamMember('t1', 'u1')).toBe('already');
+    expect(await linear.addTeamMember('t1', 'u2')).toBe('added');
+    expect(sent.map((request) => request.variables)).toEqual([{ id: 't1', after: null }, { id: 't1', after: null }, { input: { teamId: 't1', userId: 'u2' } }]);
+    expect(sent[2]!.query).toContain('teamMembershipCreate');
+  });
+
+  it('adds a project member by sending the whole member list, and reports an existing member without a mutation', async () => {
+    const members = { data: { project: { members: { nodes: [{ id: 'u1' }, { id: 'u2' }], pageInfo: { hasNextPage: false, endCursor: null } } } } };
+    const { linear, sent } = client([json(members), json({ data: { projectUpdate: { success: true } } }), json(members)]);
+
+    expect(await linear.addProjectMember('p1', 'u3')).toBe('added');
+    expect(await linear.addProjectMember('p1', 'u2')).toBe('already');
+    expect(sent[1]!.variables).toEqual({ id: 'p1', input: { memberIds: ['u1', 'u2', 'u3'] } });
+    expect(sent).toHaveLength(3);
+  });
+
+  it('sends a workspace invite with the role and team, and maps a permission refusal to FORBIDDEN without its text', async () => {
+    const { linear, sent } = client([
+      json({ data: { organizationInviteCreate: { success: true } } }),
+      json({ errors: [{ message: 'Forbidden: you need admin access to invite users', extensions: { code: 'FORBIDDEN' } }], data: null }),
+    ]);
+
+    await linear.inviteToWorkspace({ email: 'new@example.test', role: 'member', teamId: 't1' });
+    expect(sent[0]!.variables).toEqual({ input: { email: 'new@example.test', role: 'user', teamIds: ['t1'] } });
+    const error = await linear.inviteToWorkspace({ email: 'new@example.test', role: 'guest' }).catch((e: unknown) => e as LinearError);
+    expect(error).toBeInstanceOf(LinearError);
+    expect((error as LinearError).code).toBe('FORBIDDEN');
+    expect((error as LinearError).message).not.toContain('admin access');
+    expect(sent[1]!.variables).toEqual({ input: { email: 'new@example.test', role: 'guest' } });
+  });
+
+  it('reads projects with status, lead, teams and percent, filters by status, and reads one with members and milestones', async () => {
+    const node = (id: string, name: string, status: string) => ({
+      id,
+      name,
+      url: `https://linear.app/x/project/${id}`,
+      targetDate: '2026-12-20',
+      progress: 0.456,
+      status: { name: status, type: status === 'Done' ? 'completed' : 'started' },
+      lead: { name: 'Lead' },
+      teams: { nodes: [{ id: 't1', key: 'OPS', name: 'Operations' }] },
+    });
+    const { linear, sent } = client([
+      json({ data: { projects: { nodes: [node('p1', 'One', 'In Progress'), node('p2', 'Two', 'Done')], pageInfo: { hasNextPage: false, endCursor: null } } } }),
+      json({ data: { project: { ...node('p1', 'One', 'In Progress'), description: 'Text', members: { nodes: [{ id: 'u1', name: 'A', email: 'a@example.test', active: true }] }, projectMilestones: { nodes: [{ name: 'M1', targetDate: '2026-11-30' }] } } } }),
+    ]);
+
+    const projects = await linear.listProjects({ state: 'started', query: 'o', limit: 50 });
+    expect(projects.map((project) => [project.name, project.status, project.progress, project.leadName, project.teams[0]!.key])).toEqual([['One', 'In Progress', 46, 'Lead', 'OPS']]);
+    expect(sent[0]!.variables).toMatchObject({ filter: { name: { containsIgnoreCase: 'o' } } });
+    const detail = await linear.getProject('p1');
+    expect(detail).toMatchObject({ description: 'Text', milestones: [{ name: 'M1', targetDate: '2026-11-30' }], members: [{ id: 'u1', name: 'A', active: true }] });
+  });
+
+  it('lists views with their team, owner and link, keeping only the asked team', async () => {
+    const view = (id: string, team: string | null) => ({ id, name: id, description: null, shared: true, slugId: `slug-${id}`, team: team === null ? null : { id: team }, owner: { name: 'Owner' } });
+    const { linear } = client([json({ data: { organization: { urlKey: 'example' }, customViews: { nodes: [view('v1', 't1'), view('v2', 't2'), view('v3', null)], pageInfo: { hasNextPage: false, endCursor: null } } } })]);
+
+    expect(await linear.listViews({ teamId: 't1', limit: 50 })).toEqual([
+      { id: 'v1', name: 'v1', description: null, ownerName: 'Owner', shared: true, teamId: 't1', url: 'https://linear.app/example/view/slug-v1' },
+    ]);
+  });
 });
