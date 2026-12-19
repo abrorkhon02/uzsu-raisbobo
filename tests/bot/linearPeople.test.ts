@@ -10,7 +10,7 @@ import { FakeLinear, TEAMS, USERS } from '../helpers/fakeLinear';
 import { text, tool, tools } from '../helpers/fakeModel';
 import { createHarness, GROUP_ID, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
 import type { MemoryStore } from '../helpers/memoryStore';
-import { BOT_INFO, BOT_MENTION, documentMessage, groupText, photoMessage, privateChat, privateText, voiceMessage } from '../helpers/telegram';
+import { BOT_INFO, BOT_MENTION, documentMessage, groupText, photoMessage, privateChat, privateText, videoMessage, voiceMessage } from '../helpers/telegram';
 
 afterAll(async () => {
   if (usingPrisma()) await testPrisma().$disconnect();
@@ -574,6 +574,16 @@ describe('linear_invite takes the recipient only from the asker\'s own words', (
     h.tg.addFile('list1', bytes);
     h.model.script(tool('linear_invite', { person: NEW_EMAIL }), text('Done.'));
     await h.send(documentMessage(TG.amina, privateChat(TG.amina), { id: 'list1', name: 'list.pdf', mime: 'application/pdf', size: bytes.length }, `invite ${NEW_EMAIL}`));
+
+    expect(errorOf(h, 1)).toBe(INVITE_UNTRUSTED_TURN);
+    expect(h.tg.cardsIn(TG.amina.id)).toEqual([]);
+  });
+
+  it('refuses a video whose caption holds the address', async () => {
+    const { h } = await setup({ transcribe: () => Promise.resolve({ text: 'invite someone' }) });
+    h.tg.addFile('vid1', Buffer.from('ftyp-video'));
+    h.model.script(tool('linear_invite', { person: NEW_EMAIL }), text('Done.'));
+    await h.send(videoMessage(TG.amina, privateChat(TG.amina), { id: 'vid1', duration: 3, size: 11 }, `invite ${NEW_EMAIL}`));
 
     expect(errorOf(h, 1)).toBe(INVITE_UNTRUSTED_TURN);
     expect(h.tg.cardsIn(TG.amina.id)).toEqual([]);

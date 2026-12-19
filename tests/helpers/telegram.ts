@@ -675,6 +675,39 @@ export function voiceMessage(
   };
 }
 
+/** A video message with its duration and optional MIME type and file name; the caption is optional. */
+export function videoMessage(
+  from: User,
+  chat: UserMessage['chat'],
+  file: { id: string; duration: number; size?: number; mime?: string; name?: string },
+  caption?: string,
+  extra: Extra = {},
+): Update {
+  const entities = caption === undefined ? [] : entitiesOf(caption);
+  return {
+    update_id: updateId++,
+    message: {
+      message_id: messageId++,
+      date: 0,
+      chat,
+      from,
+      video: {
+        file_id: file.id,
+        file_unique_id: file.id,
+        width: 640,
+        height: 360,
+        duration: file.duration,
+        ...(file.size === undefined ? {} : { file_size: file.size }),
+        ...(file.mime === undefined ? {} : { mime_type: file.mime }),
+        ...(file.name === undefined ? {} : { file_name: file.name }),
+      },
+      ...(caption === undefined ? {} : { caption }),
+      ...(entities.length > 0 ? { caption_entities: entities } : {}),
+      ...extra,
+    },
+  };
+}
+
 /** The private chat of a person. */
 export function privateChat(from: User): UserMessage['chat'] {
   return { id: from.id, type: 'private', first_name: from.first_name };

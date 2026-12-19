@@ -28,7 +28,7 @@ import { closePings, newTurnPings, type TurnFacts } from '../tools/runner';
 import type { KeyedLock } from '../keyedLock';
 import { createLiveStatus, type LiveStatusHandle } from './liveStatus';
 import type { GroupAnswers } from './answers';
-import { candidateOf, carriesFile, precheck, prepareFile, requestCandidate, totalBytesRefusal, turnBytesRefusal, VOICE_MARKER, memoryText, forwardLabel, isForwarded, type Candidate, type FileFetcher } from './attachments';
+import { candidateOf, carriesFile, precheck, prepareFile, requestCandidate, totalBytesRefusal, turnBytesRefusal, VOICE_MARKER, memoryText, forwardLabel, isForwarded, isVideoType, type Candidate, type FileFetcher } from './attachments';
 import { carriesVoice, hearVoice, requestVoice, voiceOf, type VoiceCandidate, type VoiceGate } from './voice';
 import { BURST_MAX_FILES, BurstCollector, type Burst, type BurstPart } from './bursts';
 import type { BotContext } from './context';
@@ -244,7 +244,7 @@ export function messageComposer(options: MessageHandlerOptions): { composer: Com
     const addressed = unaddressedByDoor.has(ctx) || (forwarded && !isPrivate) ? null : addressedText(message, ctx.me, isPrivate);
     const part: BurstPart = { ctx, message, addressed, words: wordsWithoutMention(message, ctx.me) };
     // The messages of an album are answered together once it is quiet; the update returns at once.
-    if (message.media_group_id !== undefined && carriesFile(message)) {
+    if (message.media_group_id !== undefined && (carriesFile(message) || carriesVoice(message))) {
       // Nobody without access opens a burst; a part that joins one already pending needs no second look.
       if (!bursts.has(owner) && (await tierOf(message)) === null) return;
       bursts.add(owner, part, message.media_group_id);
@@ -376,7 +376,7 @@ export function messageComposer(options: MessageHandlerOptions): { composer: Com
     // The turn ends only once its own question, every answer and every card it posted are stored.
     const stored = [messageRecorded(ctx), ...launch.alsoStored];
     const facts = { ...turnFacts(message), ...(launch.siblingIds.length > 0 ? { siblingIds: launch.siblingIds } : {}), stored, cards: { posted: 0 }, pings: newTurnPings(), inviteEligible: launch.inviteEligible };
-    // A forward, another person's recording, or an uploaded audio file, is untrusted input like a file: no pinging in that turn.
+    // A forward, another person's recording, or an uploaded audio or video file, is untrusted input like a file: no pinging in that turn.
     const untrusted = forwarded.length > 0 || voices.some(untrustedVoice(from.id));
     if (untrusted) closePings(facts.pings);
     return {
@@ -518,8 +518,8 @@ function joinWords(words: readonly string[]): string {
 /**
  * Whether a message may carry a Linear invite: a text message its sender typed, or the sender's own voice message
  * (whose transcript then counts as their words), not forwarded, not edited, quoting nothing, and replying to nothing
- * but one of the bot's own text messages. Anything else (a photo, document, audio file or video note, another
- * person's message) may carry somebody else's words, a caption or a file.
+ * but one of the bot's own text messages. Anything else (a photo, document, audio file, video note, video or video
+ * file, another person's message) may carry somebody else's words, a caption or a file.
  */
 export function inviteSource(message: Message, botId: number): boolean {
   const reply = message.reply_to_message;
@@ -590,12 +590,20 @@ function trustedForFollowUp(turn: { ctx: BotContext; forwarded: readonly string[
   return turn.prior === undefined || turn.prior.trusted;
 }
 
-/** Whether a recording is untrusted input: another person's, forwarded, or an uploaded audio file. */
+/** Whether a message carries an uploaded video or video file: untrusted input like an uploaded audio file. */
+function hasUploadedVideo(message: Message | undefined): boolean {
+  return message !== undefined && (message.video !== undefined || isVideoType(message.document?.mime_type));
+}
+
+/** Whether a recording is untrusted input: another person's, forwarded, or an uploaded audio or video file. */
 function untrustedVoice(askerId: number): (item: VoiceItem) => boolean {
   return ({ candidate, from, message: own }) => {
     if (from !== undefined) return true;
-    if (candidate.replied === true) return candidate.forwarded === true || candidate.sender?.id !== askerId || own.reply_to_message?.audio !== undefined;
-    return own.audio !== undefined;
+    if (candidate.replied === true) {
+      const replied = own.reply_to_message;
+      return candidate.forwarded === true || candidate.sender?.id !== askerId || replied?.audio !== undefined || hasUploadedVideo(replied);
+    }
+    return own.audio !== undefined || hasUploadedVideo(own);
   };
 }
 

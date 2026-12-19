@@ -129,6 +129,12 @@ export const lines = {
   voiceTooBig: [
     '🎙 That voice message is over 5 MB. Send a smaller one.',
   ],
+  videoTooLong: [
+    '🎬 That video is over 5 minutes. Send a shorter one.',
+  ],
+  videoTooBig: [
+    '🎬 That video is over 20 MB. Send a shorter one.',
+  ],
   voiceCapped: [
     "🎙 That's your 10 voice messages for today. Type it, or send more tomorrow.",
   ],

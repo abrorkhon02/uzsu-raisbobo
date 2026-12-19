@@ -3,23 +3,25 @@ import type { Message } from 'grammy/types';
 import { line } from '../copy';
 import { MAX_MESSAGE_CHARS } from '../assistant';
 import { logError, type Logger } from '../logger';
-import { MAX_VOICE_BYTES, MAX_VOICE_SECONDS, STT_MODEL, SttIndeterminate, sttCostMicroUsd, voiceReservationSeconds, type Transcriber } from '../model/transcribe';
+import { MAX_VIDEO_BYTES, MAX_VOICE_BYTES, MAX_VOICE_SECONDS, STT_MODEL, SttIndeterminate, sttCostMicroUsd, voiceReservationSeconds, type Transcriber } from '../model/transcribe';
 import type { SpendLedger } from '../model/spend';
 import type { MemberRequestOutcome, SpendPool } from '../store/types';
 import { truncate, type Pick as PickLine } from '../text';
-import { DownloadTooLarge, isForwarded, type FileFetcher } from './attachments';
+import { DownloadTooLarge, isForwarded, isVideoType, type FileFetcher } from './attachments';
 
 /** The parts of a message that can carry a voice recording. */
-type VoiceBearer = Partial<Pick<Message, 'voice' | 'audio' | 'video_note'>>;
+type VoiceBearer = Partial<Pick<Message, 'voice' | 'audio' | 'video_note' | 'video' | 'document' | 'animation'>>;
 
 /** A recording a message carries, before it is downloaded. `size` is Telegram's own figure, when it gives one. */
 export interface VoiceCandidate {
   fileId: string;
   size: number | undefined;
-  /** Length in seconds, as Telegram reports it. */
-  duration: number;
+  /** Length in seconds, as Telegram reports it; undefined when unknown (a video sent as a file). */
+  duration: number | undefined;
   filename: string;
   mimeType: string;
+  /** Largest file accepted, in bytes: 5 MB for voice, audio and round video notes, 20 MB for videos. */
+  maxBytes: number;
   /** The recording is in the message this one replies to, not in the message itself. */
   replied?: true;
   /** The replied-to message is a forward: the recording is another person's whatever `from` says. */
@@ -28,19 +30,29 @@ export interface VoiceCandidate {
   sender?: { id: number; name: string };
 }
 
-/** The recording of a message: a voice message, an audio message or a round video note. Null for a message with none. */
+/** The recording of a message: a voice message, an audio message, a round video note, a video or a video file. Null for a message with none. */
 export function voiceOf(message: VoiceBearer): VoiceCandidate | null {
+  // Telegram sends an animation with a document field too; it is not a recording.
+  if (message.animation !== undefined) return null;
   if (message.voice !== undefined) {
     const { file_id, file_size, duration, mime_type } = message.voice;
-    return { fileId: file_id, size: file_size, duration, filename: 'voice.ogg', mimeType: mime_type ?? 'audio/ogg' };
+    return { fileId: file_id, size: file_size, duration, filename: 'voice.ogg', mimeType: mime_type ?? 'audio/ogg', maxBytes: MAX_VOICE_BYTES };
   }
   if (message.audio !== undefined) {
     const { file_id, file_size, duration, mime_type, file_name } = message.audio;
-    return { fileId: file_id, size: file_size, duration, filename: file_name ?? 'audio.mp3', mimeType: mime_type ?? 'audio/mpeg' };
+    return { fileId: file_id, size: file_size, duration, filename: file_name ?? 'audio.mp3', mimeType: mime_type ?? 'audio/mpeg', maxBytes: MAX_VOICE_BYTES };
   }
   if (message.video_note !== undefined) {
     const { file_id, file_size, duration } = message.video_note;
-    return { fileId: file_id, size: file_size, duration, filename: 'video.mp4', mimeType: 'video/mp4' };
+    return { fileId: file_id, size: file_size, duration, filename: 'video.mp4', mimeType: 'video/mp4', maxBytes: MAX_VOICE_BYTES };
+  }
+  if (message.video !== undefined) {
+    const { file_id, file_size, duration, mime_type, file_name } = message.video;
+    return { fileId: file_id, size: file_size, duration, filename: file_name ?? 'video.mp4', mimeType: mime_type ?? 'video/mp4', maxBytes: MAX_VIDEO_BYTES };
+  }
+  if (message.document !== undefined && isVideoType(message.document.mime_type)) {
+    const { file_id, file_size, mime_type, file_name } = message.document;
+    return { fileId: file_id, size: file_size, duration: undefined, filename: file_name ?? 'video.mp4', mimeType: mime_type ?? 'video/mp4', maxBytes: MAX_VIDEO_BYTES };
   }
   return null;
 }
@@ -112,10 +124,11 @@ export async function hearVoice(
   if (transcribe === undefined) return { line: line('voiceOff', pick) };
   const refused = (reason: 'duration' | 'size' | 'cap', extra: Record<string, number>): Heard => {
     logger.info({ event: 'voice_refused', reason, ...extra }, 'voice refused');
-    return { line: line(reason === 'duration' ? 'voiceTooLong' : reason === 'size' ? 'voiceTooBig' : 'voiceCapped', pick) };
+    return { line: line(reason === 'cap' ? 'voiceCapped' : candidate.maxBytes === MAX_VIDEO_BYTES ? (reason === 'duration' ? 'videoTooLong' : 'videoTooBig') : reason === 'duration' ? 'voiceTooLong' : 'voiceTooBig', pick) };
   };
   const seconds = voiceReservationSeconds(candidate.duration);
-  if (candidate.size !== undefined && candidate.size > MAX_VOICE_BYTES) return refused('size', { bytes: candidate.size });
+  const limit = candidate.maxBytes;
+  if (candidate.size !== undefined && candidate.size > limit) return refused('size', { bytes: candidate.size });
   if (seconds > MAX_VOICE_SECONDS) return refused('duration', { seconds });
   if (who.gate !== undefined && (await peekCapped(who.gate, logger))) return refused('cap', { seconds });
 
@@ -133,15 +146,15 @@ export async function hearVoice(
   let bytes: Uint8Array;
   try {
     const info = await deps.api.getFile(candidate.fileId);
-    if (info.file_size !== undefined && info.file_size > MAX_VOICE_BYTES) return refused('size', { bytes: info.file_size });
+    if (info.file_size !== undefined && info.file_size > limit) return refused('size', { bytes: info.file_size });
     if (info.file_path === undefined) throw new Error('getFile returned no path');
-    bytes = await deps.fetchFile(info.file_path, MAX_VOICE_BYTES);
+    bytes = await deps.fetchFile(info.file_path, limit);
   } catch (error) {
-    if (error instanceof DownloadTooLarge) return refused('size', { bytes: MAX_VOICE_BYTES + 1 });
+    if (error instanceof DownloadTooLarge) return refused('size', { bytes: limit + 1 });
     logError(logger, error, 'voice_download_failed');
     return { line: line('voiceFailed', pick) };
   }
-  if (bytes.byteLength > MAX_VOICE_BYTES) return refused('size', { bytes: bytes.byteLength });
+  if (bytes.byteLength > limit) return refused('size', { bytes: bytes.byteLength });
   if (bytes.byteLength === 0) return { line: line('voiceFailed', pick) };
 
   if (who.gate !== undefined) {
