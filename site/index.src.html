@@ -39,7 +39,14 @@ try { var de = document.documentElement; de.classList.add('js'); de.classList.ad
   --shadow-md: 0 1px 1px rgb(3 9 37 / .05), 0 3px 3px -1px rgb(3 9 37 / .05), 0 6px 6px -3px rgb(3 9 37 / .05), 0 12px 12px -6px rgb(3 9 37 / .05), 0 24px 24px -12px rgb(3 9 37 / .06), 0 0 0 1px rgb(3 9 37 / .06);
   --display: "Rais Display", "Big Shoulders Display", "Arial Narrow", sans-serif;
   --sans: "Rais Sans", "Instrument Sans", "Helvetica Neue", Helvetica, Arial, sans-serif;
+  --sys: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
   --mono: ui-monospace, "SF Mono", "Roboto Mono", Menlo, Consolas, monospace;
+  --tg-out: #effedd;
+  --tg-in: #ffffff;
+  --tg-blue: #2481cc;
+  --tg-tail-r: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 13'%3E%3Cpath d='M0 0C3 0 5.5 5 8 12C6 12.8 3 13 0 13Z'/%3E%3C/svg%3E");
+  --tg-tail-l: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 13'%3E%3Cpath d='M8 0C5 0 2.5 5 0 12C2 12.8 5 13 8 13Z'/%3E%3C/svg%3E");
+  --tg-wall: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='240' viewBox='0 0 240 240'%3E%3Cg fill='none' stroke='%23ffffff' stroke-opacity='.5' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath transform='translate(28 24) rotate(-14)' d='M9 15C4 11 1 8 1 5a4 4 0 0 1 8-1 4 4 0 0 1 8 1c0 3-3 6-8 10z'/%3E%3Cpath transform='translate(184 30) rotate(9)' d='M8 1l2.2 4.8L15 6.5l-3.6 3.3.9 5.2L8 12.5 3.7 15l.9-5.2L1 6.5l4.8-.7z'/%3E%3Cpath transform='translate(88 26) rotate(12)' d='M0 8L22 0 15 20l-5-8zM10 12L22 0'/%3E%3Cpath transform='translate(148 104)' d='M2 2h20a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3H9l-5 4v-4H2a3 3 0 0 1-3-3V5a3 3 0 0 1 3-3z'/%3E%3Cpath transform='translate(44 100)' d='M0-10C3-7 3-4 0-3 4-3 7 0 7 3 4 4 1 4 0 3-1 4-4 4-7 3-7 0-4-3 0-3-3-4-3-7 0-10z'/%3E%3Ccircle transform='translate(44 100)' cx='0' cy='0' r='2.4'/%3E%3Cpath transform='translate(198 174)' d='M-11-4l-2-9 7 4M11-4l2-9-7 4M-9 4c0 6 4 9 9 9s9-3 9-9'/%3E%3Cpath transform='translate(198 174)' d='M-6 0v3m12-3v3M-10 6l-5 2m24-2l5 2M-2 8h4'/%3E%3Cpath transform='translate(108 186) rotate(-12)' d='M0 14V0M0 8C-6 8-10 4-10 1-4 1-1 4 0 8zM0 12C6 12 10 8 10 5 4 5 1 8 0 12z'/%3E%3Ccircle transform='translate(90 132)' cx='0' cy='0' r='10'/%3E%3Cpath transform='translate(90 132)' d='M-4-2v1m8-1v1M-4 4c2 2 6 2 8 0'/%3E%3Cpath transform='translate(164 196) rotate(-8)' d='M0 0v14m0-14l8-2v4l-8 2'/%3E%3Ccircle transform='translate(164 196)' cx='-3' cy='15' r='2.6'/%3E%3Cpath transform='translate(20 170) rotate(8)' d='M0 0v12m0-12l7-2v4l-7 2'/%3E%3Ccircle transform='translate(20 170)' cx='-2.5' cy='13' r='2.4'/%3E%3Cpath transform='translate(214 84)' d='M0-6l1.6 3.4L5-2l-3.4 1.6L0 3-1.6-.4-5-2l3.4-.6z'/%3E%3Cpath transform='translate(126 58)' d='M-8 0h16M0-8v16'/%3E%3C/g%3E%3Cg fill='%23ffffff' fill-opacity='.5'%3E%3Ccircle transform='translate(152 104)' cx='0' cy='0' r='1.6'/%3E%3Ccircle transform='translate(159 104)' cx='0' cy='0' r='1.6'/%3E%3Ccircle transform='translate(166 104)' cx='0' cy='0' r='1.6'/%3E%3C/g%3E%3C/svg%3E") center / 240px 240px repeat, linear-gradient(135deg, #cfe3b4 0%, #bddba1 48%, #a9cf8f 100%);
   --ease: cubic-bezier(.23, 1, .32, 1);
   --hh: 64px;
   --gutter: 20px;
@@ -105,13 +112,14 @@ svg.i { width: 1em; height: 1em; flex: none; display: block; }
   .btn:hover { background: var(--accent-hover); }
 }
 
-/* console (telegram-like window) */
-.console { position: relative; background: var(--surface); border-radius: 22px; overflow: hidden; box-shadow: var(--shadow-md); }
-.c-head { display: flex; align-items: center; gap: 12px; padding: 12px 16px; border-bottom: 1px solid var(--border); background: var(--surface); }
+/* console (telegram light window) */
+.console { position: relative; --bar: 52px; background: var(--tg-in); border-radius: 22px; overflow: hidden; box-shadow: var(--shadow-md); }
+.c-head { position: relative; display: flex; align-items: center; gap: 10px; padding: 10px 14px 10px 10px; border-bottom: 1px solid rgb(0 0 0 / .08); background: #fff; }
+.c-head::before { content: ""; width: 10px; height: 18px; flex: none; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 20'%3E%3Cpath d='M10.5 1.5 2 10l8.5 8.5' fill='none' stroke='%232481cc' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / contain no-repeat; }
 .avatar { width: 40px; height: 40px; flex: none; font-family: var(--display); }
-.c-name { font: 700 16px/1.2 var(--sans); }
-.c-sub { font: 400 13px/1.3 var(--sans); color: var(--muted); min-height: 17px; display: flex; align-items: center; gap: 6px; }
-.c-sub .on { display: inline; } .c-sub .typing { display: none; color: var(--accent-strong); }
+.c-name { font: 700 16px/1.2 var(--sans); color: #000; }
+.c-sub { font: 400 13px/1.3 var(--sans); color: #8a939c; min-height: 17px; display: flex; align-items: center; gap: 6px; }
+.c-sub .on { display: inline; } .c-sub .typing { display: none; color: var(--tg-blue); }
 .console[data-typing="1"] .c-sub .on { display: none; }
 .console[data-typing="1"] .c-sub .typing { display: inline-flex; align-items: center; gap: 6px; }
 .tdots { display: inline-flex; gap: 3px; }
@@ -119,44 +127,63 @@ svg.i { width: 1em; height: 1em; flex: none; display: block; }
 .tdots i:nth-child(2) { animation-delay: .15s; } .tdots i:nth-child(3) { animation-delay: .3s; }
 @keyframes tdot { 0%, 100% { opacity: .3; transform: translateY(0); } 40% { opacity: 1; transform: translateY(-2px); } }
 .chip-soon { margin-left: auto; font: 600 12px/1 var(--sans); letter-spacing: .02em; color: var(--ink-2); background: var(--sunken); padding: 6px 10px; border-radius: 999px; }
-.thread { --g: 8px; display: flex; flex-direction: column; gap: var(--g); padding: 16px; background: var(--pane); }
+.thread { --g: 8px; display: flex; flex-direction: column; gap: var(--g); padding: 16px 16px calc(16px + var(--bar)); background: var(--tg-wall); }
 .tb { display: none; }
-.msg { position: relative; max-width: 86%; padding: 9px 13px 7px; border-radius: 18px; font-size: 15.5px; line-height: 1.45; overflow-wrap: anywhere; text-wrap: pretty; }
-.msg.me { align-self: flex-end; background: var(--bubble-user); border-bottom-right-radius: 6px; transform-origin: 100% 100%; }
-.msg.bot { align-self: flex-start; background: var(--surface); box-shadow: 0 1px 2px rgb(3 9 37 / .08); border-bottom-left-radius: 6px; transform-origin: 0 100%; }
-.msg time { float: right; margin: 8px 0 0 12px; font: 400 12px/1 var(--mono); color: var(--muted); }
+.msg { position: relative; max-width: 86%; padding: 8px 12px 7px; border-radius: 16px; font-size: 15.5px; line-height: 1.42; color: #000; overflow-wrap: anywhere; text-wrap: pretty; }
+.msg.me { align-self: flex-end; background: var(--tg-out); border-bottom-right-radius: 4px; transform-origin: 100% 100%; }
+.msg.bot { align-self: flex-start; background: var(--tg-in); box-shadow: 0 1px 1px rgb(0 0 0 / .13); border-bottom-left-radius: 4px; transform-origin: 0 100%; }
+.msg.me + .msg.me { border-top-right-radius: 4px; }
+.msg.bot + .msg.bot { border-top-left-radius: 4px; }
+.msg.me:not(:has(+ .msg.me)) { border-bottom-right-radius: 0; }
+.msg.bot:not(.card):not(:has(+ .msg.bot)) { border-bottom-left-radius: 0; }
+.msg.me:not(:has(+ .msg.me))::after,
+.msg.bot:not(.card):not(:has(+ .msg.bot))::after { content: ""; position: absolute; bottom: 0; width: 8px; height: 13px; background: var(--tg-in); -webkit-mask: var(--tg-tail-l) center / 100% 100% no-repeat; mask: var(--tg-tail-l) center / 100% 100% no-repeat; }
+.msg.me:not(:has(+ .msg.me))::after { right: -7px; background: var(--tg-out); -webkit-mask: var(--tg-tail-r) center / 100% 100% no-repeat; mask: var(--tg-tail-r) center / 100% 100% no-repeat; }
+.msg.bot:not(.card):not(:has(+ .msg.bot))::after { left: -7px; }
+.msg time { float: right; margin: 7px 0 0 10px; font: 400 12px/1 var(--sys); color: #a1aab3; letter-spacing: 0; font-variant-numeric: tabular-nums; }
+.msg.me time { color: #5aaa58; }
+.msg.me time::after { content: ""; display: inline-block; width: 17px; height: 11px; margin-left: 3px; vertical-align: -1px; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 18 12'%3E%3Cpath d='M1.2 6.4 4.4 9.6 10.9 3.1M6.9 6.6 9.8 9.6 16.6 2.8' fill='none' stroke='%235aaa58' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / contain no-repeat; }
 .msg .row { display: block; }
 .msg b { font-weight: 600; }
 .msg .mono { font: 600 13.5px/1.4 var(--mono); color: var(--accent-strong); }
+.msg.bot .mono { color: var(--tg-blue); }
 .soon .console { box-shadow: none; outline: 2px dashed var(--border-2); outline-offset: -2px; }
-.soon .msg.me { background: var(--sunken); }
-.card .ttl { font-weight: 600; }
-.card .sub { color: var(--ink-2); margin-top: 2px; }
-.card .opts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
-.card .opts span { background: var(--sunken); border-radius: 999px; padding: 3px 10px; font-size: 14px; font-weight: 600; color: var(--ink-2); }
+.thread .msg.bot.card { background: transparent; box-shadow: none; border-radius: 0; padding: 0; max-width: 86%; }
+.msg.bot.card > .ttl { padding: 8px 12px 0; background: var(--tg-in); border-radius: 16px 16px 0 0; font-weight: 600; }
+.msg.bot.card > .sub { position: relative; padding: 2px 12px 8px; margin-top: 0; background: var(--tg-in); border-radius: 0 0 16px 16px; border-bottom-left-radius: 0; color: var(--ink-2); box-shadow: 0 1px 1px rgb(0 0 0 / .13); }
+.msg.bot.card:not(:has(> .opts)) > .sub::after,
+.msg.bot.card > .opts::after { content: ""; position: absolute; left: -7px; bottom: 0; width: 8px; height: 13px; background: var(--tg-in); -webkit-mask: var(--tg-tail-l) center / 100% 100% no-repeat; mask: var(--tg-tail-l) center / 100% 100% no-repeat; }
+.msg.bot.card > .opts { position: relative; display: flex; flex-wrap: wrap; gap: 6px; margin-top: 0; padding: 8px 12px 10px; background: var(--tg-in); border-radius: 0 0 16px 16px; border-bottom-left-radius: 0; box-shadow: 0 1px 1px rgb(0 0 0 / .13); }
+.msg.bot.card:has(> .opts) > .sub { padding-bottom: 2px; border-radius: 0; box-shadow: none; }
+.msg.bot.card > .opts span { background: rgb(36 129 204 / .1); border-radius: 10px; padding: 5px 12px; font: 600 14px/1.2 var(--sans); color: var(--tg-blue); }
 /* confirm card: the keys and the result share one slot, so the card never changes height */
 .kslot { position: relative; display: grid; margin-top: 10px; clear: both; }
+.msg.bot.card > .kslot { margin-top: 3px; }
 .kslot > * { grid-area: 1 / 1; }
-.kb { display: none; grid-template-columns: 1fr 1fr; gap: 6px; }
-.key { display: flex; align-items: center; justify-content: center; gap: 6px; min-height: 40px; border-radius: 10px; background: var(--sunken); font: 600 14px/1 var(--sans); color: var(--ink); transition: background-color .15s var(--ease), transform .14s var(--ease); }
-.key.do { background: var(--accent); color: var(--ink); }
-.status { display: flex; align-items: center; gap: 8px; min-height: 40px; padding: 0 12px; border-radius: 10px; background: var(--accent-soft); font: 600 14px/1.2 var(--sans); color: var(--accent-ink); }
+.kb { display: none; grid-template-columns: 1fr 1fr; gap: 3px; }
+.key { display: flex; align-items: center; justify-content: center; gap: 6px; min-height: 40px; border-radius: 8px; background: rgb(0 0 0 / .42); font: 600 14px/1 var(--sans); color: #fff; transition: background-color .15s var(--ease), transform .14s var(--ease); }
+.key.do { background: rgb(0 0 0 / .5); color: #fff; }
+.status { display: flex; align-items: center; gap: 8px; min-height: 40px; padding: 0 12px; border-radius: 8px; background: rgb(255 255 255 / .88); font: 600 14px/1.2 var(--sans); color: var(--accent-ink); }
 .status svg { width: 16px; height: 16px; }
 .cur { display: none; }
 .srcs { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
-.srcs span { display: inline-flex; align-items: center; gap: 6px; background: var(--sunken); border-radius: 999px; padding: 3px 10px; font-size: 13px; font-weight: 600; color: var(--ink-2); }
-.srcs svg { width: 12px; height: 12px; color: var(--accent-ink); }
-.voice { display: flex; align-items: center; gap: 10px; min-width: 232px; padding-block: 10px 8px; }
-.voice .play { width: 34px; height: 34px; flex: none; border-radius: 50%; background: var(--ink); color: #fff; display: grid; place-items: center; }
+.srcs span { display: inline-flex; align-items: center; gap: 6px; background: rgb(36 129 204 / .1); border-radius: 10px; padding: 4px 10px; font-size: 13px; font-weight: 600; color: var(--tg-blue); }
+.srcs svg { width: 12px; height: 12px; color: var(--tg-blue); }
+.voice { display: flex; align-items: center; gap: 10px; min-width: 232px; padding-block: 8px 6px; }
+.voice .play { width: 34px; height: 34px; flex: none; border-radius: 50%; background: var(--tg-blue); color: #fff; display: grid; place-items: center; }
 .voice .play svg { width: 14px; height: 14px; margin-left: 2px; }
 .wave { display: flex; align-items: center; gap: 2px; height: 28px; flex: 1; }
-.wave i { width: 3px; border-radius: 2px; background: rgb(3 9 37 / .3); height: calc(var(--h) * 1%); transition: background-color .25s var(--ease); transition-delay: calc(var(--i) * 38ms + 250ms); }
-.voice .dur { font: 400 12px/1 var(--mono); color: var(--ink-2); }
-.msg.is-in .wave i { background: var(--ink); }
-.photo { display: block; width: 100%; max-width: 236px; border-radius: 12px; margin: 2px 0 6px; box-shadow: inset 0 0 0 1px rgb(3 9 37 / .1); }
-.msg.has-photo { padding: 5px 5px 7px; }
-.msg.has-photo p { padding: 2px 8px 0; }
-.msg.has-photo time { margin-right: 8px; }
+.wave i { width: 3px; border-radius: 2px; background: rgb(36 129 204 / .3); height: calc(var(--h) * 1%); transition: background-color .25s var(--ease); transition-delay: calc(var(--i) * 38ms + 250ms); }
+.voice .dur { font: 400 12px/1 var(--sys); color: #5aaa58; font-variant-numeric: tabular-nums; }
+.msg.is-in .wave i { background: var(--tg-blue); }
+.photo { display: block; width: 100%; max-width: 236px; border-radius: 12px; margin: 0 0 4px; box-shadow: inset 0 0 0 1px rgb(0 0 0 / .1); }
+.console .thread .msg.has-photo { padding: 3px 3px 6px; }
+.msg.has-photo p { padding: 0 8px; }
+.msg.has-photo time { margin-right: 8px; margin-top: 2px; }
+.c-input { position: absolute; left: 0; right: 0; bottom: 0; height: var(--bar); display: flex; align-items: center; padding: 0 10px; background: #fff; border-top: 1px solid rgb(0 0 0 / .08); pointer-events: none; }
+.c-field { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; height: 36px; padding: 0 10px 0 12px; border-radius: 18px; background: #f1f2f4; }
+.c-field svg { width: 20px; height: 20px; flex: none; color: #8a939c; }
+.c-field span { flex: 1; min-width: 0; font: 400 15px/1 var(--sys); color: #9aa2ab; }
 
 /* hero */
 .hero { position: relative; padding: calc(var(--hh) + 24px) 0 80px; overflow: clip; isolation: isolate; }
@@ -215,9 +242,10 @@ svg.i { width: 1em; height: 1em; flex: none; display: block; }
 
 /* typing bubble: a zero-height anchor in front of each reply, so the bubble sits where the reply will land */
 .motion .tb { display: block; position: relative; align-self: stretch; height: 0; margin-bottom: calc(-1 * var(--g)); pointer-events: none; }
-.motion .tb span { position: absolute; left: 0; top: 0; display: flex; align-items: center; gap: 4px; height: 36px; padding: 0 14px; border-radius: 18px 18px 18px 6px; background: var(--surface); box-shadow: 0 1px 2px rgb(3 9 37 / .08); opacity: 0; transform: translateY(6px) scale(.9); transform-origin: 0 100%; transition: opacity .07s linear, transform .07s linear; }
+.motion .tb span { position: absolute; left: 0; top: 0; display: flex; align-items: center; gap: 4px; height: 36px; padding: 0 14px; border-radius: 16px 16px 16px 0; background: var(--tg-in); box-shadow: 0 1px 1px rgb(0 0 0 / .13); opacity: 0; transform: translateY(6px) scale(.9); transform-origin: 0 100%; transition: opacity .07s linear, transform .07s linear; }
+.motion .tb span::after { content: ""; position: absolute; left: -7px; bottom: 0; width: 8px; height: 13px; background: var(--tg-in); -webkit-mask: var(--tg-tail-l) center / 100% 100% no-repeat; mask: var(--tg-tail-l) center / 100% 100% no-repeat; }
 .motion .tb.is-on span { opacity: 1; transform: none; transition: opacity .18s var(--ease), transform .2s var(--ease); }
-.tb i { width: 7px; height: 7px; border-radius: 50%; background: var(--muted); animation: tdot 1s var(--ease) infinite; }
+.tb i { width: 7px; height: 7px; border-radius: 50%; background: #8b98a5; animation: tdot 1s var(--ease) infinite; }
 .tb i:nth-child(2) { animation-delay: .15s; } .tb i:nth-child(3) { animation-delay: .3s; }
 
 /* confirm card: key row, press moment, folded result */
@@ -295,7 +323,7 @@ svg.i { width: 1em; height: 1em; flex: none; display: block; }
 .how { display: grid; gap: 16px; }
 .panel { background: var(--surface); box-shadow: var(--shadow-md); border-radius: 22px; padding: 24px 20px; min-width: 0; }
 .panel h3 { margin-bottom: 20px; }
-.p-ask .eg { display: grid; gap: 8px; justify-items: end; }
+.p-ask .eg { display: grid; gap: 8px; justify-items: end; padding: 12px; border-radius: 16px; background: var(--tg-wall); }
 .p-ask .eg .msg { max-width: 100%; align-self: auto; opacity: 1; transform: none; }
 .p-ask .how-in { margin-top: 20px; display: grid; gap: 4px; color: var(--ink-2); font-size: 15.5px; }
 .p-ask .how-in li { display: flex; gap: 10px; align-items: baseline; }
@@ -419,7 +447,7 @@ svg.i { width: 1em; height: 1em; flex: none; display: block; }
   .halo.g { width: 440px; height: 440px; right: -130px; top: 336px; background: radial-gradient(circle, var(--accent-soft) 45%, rgb(238 247 238 / 0) 70%); }
   .halo.c, .halo.r { display: none; }
   .thread { --g: 6px; }
-  .motion .group .thread { padding: 12px; }
+  .motion .group .thread { padding: 12px 12px calc(12px + var(--bar)); }
   .motion .story .stage .group { gap: 14px; }
   .motion .g-copy { min-height: var(--ch, 0px); }
   .motion .g-title { font-size: 44px; }
@@ -434,7 +462,7 @@ svg.i { width: 1em; height: 1em; flex: none; display: block; }
 }
 /* a tall desktop viewport: the conversation is set larger so the story fills the screen */
 @media (min-width: 900px) and (min-height: 860px) {
-  .motion .group .thread { padding: 26px; --g: 14px; }
+  .motion .group .thread { padding: 26px 26px calc(26px + var(--bar)); --g: 14px; }
   .motion .group .msg { font-size: 17.5px; padding: 12px 17px 10px; }
   .motion .group .msg time { margin-top: 10px; }
   .motion .group .c-head { padding: 16px 22px; }
@@ -444,7 +472,7 @@ svg.i { width: 1em; height: 1em; flex: none; display: block; }
   .motion .abilities li { font-size: 18px; }
 }
 @media (min-width: 900px) and (min-height: 980px) {
-  .motion .group .thread { padding: 32px; --g: 18px; }
+  .motion .group .thread { padding: 32px 32px calc(32px + var(--bar)); --g: 18px; }
   .motion .group .msg { font-size: 19px; padding: 14px 19px 12px; }
   .motion .group .c-head { padding: 20px 26px; }
   .motion .group .photo { max-width: 300px; }
@@ -452,7 +480,7 @@ svg.i { width: 1em; height: 1em; flex: none; display: block; }
   .motion .abilities li { font-size: 20px; }
 }
 @media (min-width: 900px) and (max-height: 820px) {
-  .motion .group .thread { padding: 12px; --g: 6px; }
+  .motion .group .thread { padding: 12px 12px calc(12px + var(--bar)); --g: 6px; }
   .motion .group .msg { font-size: 15px; }
 }
 .rm .log details::details-content { transition: opacity .15s linear, content-visibility .15s allow-discrete; }
@@ -479,6 +507,8 @@ svg.i { width: 1em; height: 1em; flex: none; display: block; }
     <symbol id="i-play" viewBox="0 0 24 24"><path d="M6 3.5v17l14-8.5-14-8.5Z" fill="currentColor"/></symbol>
     <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></symbol>
     <symbol id="i-mute" viewBox="0 0 24 24"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4v-5Zm12 0 5 5m0-5-5 5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-clip" viewBox="0 0 24 24"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-mic" viewBox="0 0 24 24"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z M19 10v2a7 7 0 0 1-14 0v-2 M12 19v3" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></symbol>
   </defs>
 </svg>
 
@@ -527,6 +557,7 @@ svg.i { width: 1em; height: 1em; flex: none; display: block; }
         <div class="msg me" data-at="2"><span>Remind me Thursday at 18:00 to check&nbsp;the&nbsp;poster.</span><time>09:42</time></div>
         <div class="msg bot" data-at="3"><span>Set. Thursday, 18:00&nbsp;Berlin.</span><time>09:42</time></div>
       </div>
+      <div class="c-input" aria-hidden="true"><div class="c-field"><svg class="i" aria-hidden="true"><use href="#i-clip"/></svg><span>Message</span><svg class="i" aria-hidden="true"><use href="#i-mic"/></svg></div></div>
     </div>
   </div>
 </section>
@@ -569,6 +600,7 @@ svg.i { width: 1em; height: 1em; flex: none; display: block; }
                 <div class="kslot" data-press="4"><div class="kb"><span class="key">Cancel</span><span class="key do"><svg class="i" aria-hidden="true" style="width:15px;height:15px"><use href="#i-check"/></svg>Do it</span></div><div class="status"><svg class="i" aria-hidden="true"><use href="#i-check"/></svg>Done</div><i class="cur" aria-hidden="true"></i></div>
               </div>
             </div>
+            <div class="c-input" aria-hidden="true"><div class="c-field"><svg class="i" aria-hidden="true"><use href="#i-clip"/></svg><span>Message</span><svg class="i" aria-hidden="true"><use href="#i-mic"/></svg></div></div>
           </div>
         </article>
 
@@ -593,6 +625,7 @@ svg.i { width: 1em; height: 1em; flex: none; display: block; }
               <div class="msg me" data-at="4"><span>Who has not&nbsp;answered?</span><time>16:40</time></div>
               <div class="msg bot" data-at="5"><span>Nora and Sam. The other two&nbsp;answered.</span><time>16:40</time></div>
             </div>
+            <div class="c-input" aria-hidden="true"><div class="c-field"><svg class="i" aria-hidden="true"><use href="#i-clip"/></svg><span>Message</span><svg class="i" aria-hidden="true"><use href="#i-mic"/></svg></div></div>
           </div>
         </article>
 
@@ -619,6 +652,7 @@ svg.i { width: 1em; height: 1em; flex: none; display: block; }
               <div class="msg me" data-at="3"><span>Ping the ones who did not&nbsp;vote.</span><time>18:05</time></div>
               <div class="msg bot" data-at="4"><span>Tagged Lena, Sam and 3&nbsp;more.</span><time>18:05</time></div>
             </div>
+            <div class="c-input" aria-hidden="true"><div class="c-field"><svg class="i" aria-hidden="true"><use href="#i-clip"/></svg><span>Message</span><svg class="i" aria-hidden="true"><use href="#i-mic"/></svg></div></div>
           </div>
         </article>
 
@@ -642,6 +676,7 @@ svg.i { width: 1em; height: 1em; flex: none; display: block; }
               <div class="msg me" data-at="4"><span>Any rail strikes this&nbsp;week?</span><time>09:12</time></div>
               <div class="msg bot" data-at="5"><span>Two announced. Details in the sources.</span><div class="srcs"><span><svg class="i" aria-hidden="true"><use href="#i-link"/></svg>Source 1</span><span><svg class="i" aria-hidden="true"><use href="#i-link"/></svg>Source 2</span></div><time>09:12</time></div>
             </div>
+            <div class="c-input" aria-hidden="true"><div class="c-field"><svg class="i" aria-hidden="true"><use href="#i-clip"/></svg><span>Message</span><svg class="i" aria-hidden="true"><use href="#i-mic"/></svg></div></div>
           </div>
         </article>
 
@@ -668,6 +703,7 @@ svg.i { width: 1em; height: 1em; flex: none; display: block; }
                 <p>What is&nbsp;this?</p><time>12:31</time></div>
               <div class="msg bot" data-at="3"><span>A flyer for the spring event, 20 March, Hall&nbsp;B.</span><time>12:31</time></div>
             </div>
+            <div class="c-input" aria-hidden="true"><div class="c-field"><svg class="i" aria-hidden="true"><use href="#i-clip"/></svg><span>Message</span><svg class="i" aria-hidden="true"><use href="#i-mic"/></svg></div></div>
           </div>
         </article>
 
@@ -690,6 +726,7 @@ svg.i { width: 1em; height: 1em; flex: none; display: block; }
                 <div class="kslot" data-press="2"><div class="kb"><span class="key">Cancel</span><span class="key do"><svg class="i" aria-hidden="true" style="width:15px;height:15px"><use href="#i-check"/></svg>Do it</span></div><div class="status"><svg class="i" aria-hidden="true"><use href="#i-check"/></svg>Created</div><i class="cur" aria-hidden="true"></i></div>
               </div>
             </div>
+            <div class="c-input" aria-hidden="true"><div class="c-field"><svg class="i" aria-hidden="true"><use href="#i-clip"/></svg><span>Message</span><svg class="i" aria-hidden="true"><use href="#i-mic"/></svg></div></div>
           </div>
         </article>
 
