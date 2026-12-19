@@ -8,6 +8,7 @@ import type { BriefProvider } from '../brief/types';
 import { berlinDate, type Clock } from '../clock';
 import { assistantHelp, line, pdfTooLongLine, whatsNewPageFor } from '../copy';
 import { FILE_QUESTION, MAX_PDF_PAGES, type AttachedFile } from '../model/files';
+import { CODE_WITHHELD_NOTICE, withholdAnswer } from '../code/agent';
 import { deliverAnswer, sendHtmlPart } from '../format/deliver';
 import { askerLinkSet, withBotUsername, type TelegramTargets } from '../format/links';
 import { splitHtml } from '../format/split';
@@ -856,6 +857,8 @@ function replySender(turn: Turn, allowed: () => Promise<boolean>, tier: 'exec' |
         allowed,
         tier,
         ...(options.memberVisible ? { memberVisible: options.memberVisible } : {}),
+        // A code answer is judged on the text that goes out and is recorded; the one owner of the rule is `withholdAnswer`.
+        ...(reply.code === true ? { screen: { refuses: withholdAnswer, withheld: CODE_WITHHELD_NOTICE } } : {}),
         sent: (messageId, shown) => {
           if (!turn.isPrivate) options.answers?.add(placement.chatId, messageId);
           recordAnswer(turn, messageId, shown);
@@ -1218,13 +1221,19 @@ function settleFollowUp(turn: Turn, answer: Reply | null): Reply | null {
   return rest === '' ? null : { ...answer, text: rest };
 }
 
-/** Keeps a sent model answer with its question, for the next follow-up to compare with. */
+/**
+ * Keeps a sent model answer with its question, for the next follow-up to compare with. The cut can end a code answer
+ * in a token shape its full text did not show, so a code answer is judged by `withholdAnswer` after the cut and kept
+ * as CODE_WITHHELD_NOTICE when refused.
+ */
 function rememberExchange(turn: Turn, question: string, answer: Reply | null): void {
   if (answer?.kind !== 'model' || turn.answered.length === 0) return;
   const now = turn.options.clock().getTime();
   pruneExchanges(turn.exchanges, now);
   turn.exchanges.delete(turn.key);
-  turn.exchanges.set(turn.key, { question: truncate(question, EXCHANGE_QUESTION_CHARS), answer: truncate(turn.answered.join('\n'), EXCHANGE_ANSWER_CHARS), at: now, trusted: trustedForFollowUp(turn) });
+  const kept = truncate(turn.answered.join('\n'), EXCHANGE_ANSWER_CHARS);
+  const screened = answer.code === true && withholdAnswer(kept) ? CODE_WITHHELD_NOTICE : kept;
+  turn.exchanges.set(turn.key, { question: truncate(question, EXCHANGE_QUESTION_CHARS), answer: screened, at: now, trusted: trustedForFollowUp(turn) });
 }
 
 /** Drops the exchanges kept too long, then the oldest while the map is at its cap, so a new entry always fits. */

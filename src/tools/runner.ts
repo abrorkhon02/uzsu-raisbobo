@@ -13,6 +13,7 @@ import { logError, type Logger } from '../logger';
 import type { AccessStatus } from '../access';
 import type { MailAccess, MailChat } from '../mail/access';
 import { MailError } from '../mail/client';
+import { CODE_BUSY_NOTICE, CODE_LIMIT_NOTICE, type CodeAgent } from '../code/agent';
 import { GoogleError } from '../calendar/google';
 import { applyInvitees, checkEmails, findMeeting, mayManage, MeetingError, shortMeetingId, startProblem, titleProblem, type EventSnapshot, type Meetings } from '../calendar/meetings';
 import type { Mailbox } from '../mail/config';
@@ -89,6 +90,11 @@ export interface ToolOutcome {
    * Meet link): the turn's answer may link them. Each tool opts in by naming its fields; never taken from text a person wrote.
    */
   links?: readonly string[];
+  /**
+   * The turn's reply as is, set only by ask_code: the assistant makes no further model call or tool call in the turn,
+   * so the main model never reads it, and it goes out as an ordinary answer.
+   */
+  codeAnswer?: string;
   /** A fixed line that ends the turn as the whole reply, bypassing the model's wording of the refusal. */
   fixedReply?: string;
 }
@@ -374,6 +380,8 @@ export interface ToolRunnerOptions {
   googleFetch?: PublicFetch;
   /** Google Calendar meetings; absent while the calendar is off, and then the meeting tools answer that they are off. */
   meetings?: Meetings;
+  /** The code questions sub-agent; absent while no repository is configured, and then ask_code answers that it is off. */
+  code?: CodeAgent;
 }
 
 /** Room a card keeps below Telegram's limit for the status line, links and result lines it gets once pressed. */
@@ -427,6 +435,7 @@ export class ToolRunner {
       if (REMINDER_TOOL_NAMES.has(name)) return await this.reminderTool(name, parsed.data, context);
       if (CALENDAR_TOOL_NAMES.has(name)) return await this.meetingTool(name, parsed.data, context);
       if (name === 'whats_new') return this.whatsNew(parsed.data as ToolInput<'whats_new'>);
+      if (name === 'ask_code') return await this.askCode(parsed.data as ToolInput<'ask_code'>, context);
       if (name === 'read_google_file') return await this.readGoogleFile(parsed.data as ToolInput<'read_google_file'>, context);
       // Members (and officers) read only the pages published to the web in Notion; officers also use Linear, in their own teams.
       if (context.tier === 'member') {
@@ -1591,6 +1600,35 @@ export class ToolRunner {
           context.turn.inviteEligible = false;
         }
         return ok({ result: result.outcome, content: result.text ?? '' });
+    }
+  }
+
+  /**
+   * A question about how an UzSU product works, answered by the isolated code sub-agent in plain words, the same
+   * answer for everyone. Once a run starts, what comes back (the answer, or the busy, limit or failure line) is the
+   * turn's reply, never read by the main model. The turn closes pings and runs as in a file turn. The log carries
+   * counts and repo, never the question or the answer.
+   */
+  private async askCode(input: ToolInput<'ask_code'>, context: ToolContext): Promise<ToolOutcome> {
+    const agent = this.options.code;
+    if (!agent) return fail('Code questions are not available here.');
+    const repo = input.repo === undefined || input.repo === '' ? undefined : agent.repos.resolve(input.repo);
+    if (repo === null) return fail(`Unknown repository. Use one of: ${agent.repos.shortNames.join(', ')}, rais.`);
+    const userId = context.tier === 'exec' ? context.asker.telegramId : context.askerId;
+    const closeTurn = (text: string, isError: boolean): ToolOutcome => {
+      closePings(context.turn?.pings);
+      if (context.turn) context.turn.untrusted = true;
+      return { content: JSON.stringify(isError ? { error: text } : { answer: text }), isError, codeAnswer: text };
+    };
+    // The slot comes first, so a busy ask does not use one of the day's questions.
+    const release = agent.begin(userId);
+    if (release === null) return closeTurn(CODE_BUSY_NOTICE, true);
+    try {
+      if (!agent.take(userId)) return closeTurn(CODE_LIMIT_NOTICE, true);
+      const outcome = await agent.answer({ question: input.question, ...(repo === undefined ? {} : { repo }), userId, pool: context.tier === 'exec' ? 'exec' : 'member' });
+      return closeTurn(outcome.text, !outcome.ok);
+    } finally {
+      release();
     }
   }
 

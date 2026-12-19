@@ -405,7 +405,7 @@ function defangVisible(text: string, policy: LinkPolicy, handles: Set<string>, k
 }
 
 /** Decodes the entities Telegram decodes: the four named ones and every numeric one. */
-function decodeEntities(text: string): string {
+export function decodeEntities(text: string): string {
   return text.replace(/&(?:(amp|lt|gt|quot)|#(\d{1,7})|#[xX]([0-9a-fA-F]{1,6}));/g, (whole, name: string | undefined, decimal: string | undefined, hex: string | undefined) => {
     if (name !== undefined) return ({ amp: '&', lt: '<', gt: '>', quot: '"' } as Record<string, string>)[name]!;
     const code = decimal !== undefined ? Number(decimal) : parseInt(hex!, 16);
