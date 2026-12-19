@@ -258,16 +258,16 @@ describe('status_round', () => {
 });
 
 describe('reply to a status ask', () => {
-  it('turns a reply moving two issues into exactly one update_issues card for the replier and marks the ask answered', async () => {
+  it('turns a reply moving two issues into exactly one linear_batch card for the replier and marks the ask answered', async () => {
     await setupTwoTeams(h);
     const round = await runRound(h, { issues: ['OPS-12', 'OPS-13'] });
     const askId = round.asked[0]!.messageId;
     const before = h.model.requests.length;
     h.model.script(
-      tool('update_issues', {
-        items: [
-          { identifier: 'OPS-12', state: 'done' },
-          { identifier: 'OPS-13', state: 'in_review', due_date: '2026-11-13' },
+      tool('linear_batch', {
+        steps: [
+          { action: 'update', identifier: 'OPS-12', state: 'done' },
+          { action: 'update', identifier: 'OPS-13', state: 'in_review', due_date: '2026-11-13' },
         ],
       }),
       text('Card is waiting.'),
@@ -287,14 +287,10 @@ describe('reply to a status ask', () => {
     expect(cards[0]!.threadId).toBe(OPS_TOPIC);
     expect(cards[0]!.text).toBe(
       [
-        'Update 2 issues',
+        '2 Linear changes',
         '',
-        'Book the hall for the winter meetup OPS-12',
-        'Move to Done',
-        '',
-        'Order tea for the meetup OPS-13',
-        'Move to In Review',
-        'Move due date to 13 Nov',
+        '1. OPS-12: move to Done',
+        '2. OPS-13: move to In Review, move due date to 13 Nov',
       ].join('\n'),
     );
     expect(cards[0]!.buttons.map((button) => button.text)).toEqual(['✅ Do it', 'Cancel']);

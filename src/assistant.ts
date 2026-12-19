@@ -37,10 +37,10 @@ export const MAX_HISTORY_CALLS = 2;
 export const HISTORY_LIMIT_NOTICE = 'ask_chat_history was already used twice for this answer; the call was not run. Answer from what you have.';
 /** The one answer to a Linear card-writing call that would spread one request over several cards. */
 export const MULTIPLE_LINEAR_CHANGES_REFUSAL =
-  'Several Linear changes in one message go on one card: call update_issues once with every change (or update_issue for one issue).';
+  'All Linear changes of one message go on one card: call linear_batch once with every step (update_issue when only one issue changes). A second Linear card in the same answer is never posted.';
 /** The refusal wording when the refused calls include creating an issue or adding a comment. */
 export const SEPARATE_LINEAR_MESSAGE_REFUSAL =
-  'One Linear card per message: put every change to existing issues on one update_issues card; creating an issue or adding a comment goes in a separate message.';
+  'All Linear changes of one message go on one card, new issues and comments included: call linear_batch once with every step, each a create, update or comment step. A second Linear card in the same answer is never posted.';
 /** Recalled messages attached to a turn automatically. */
 export const AUTO_RECALL_HITS = 5;
 /** A message with fewer words gets no automatic recall. */
@@ -545,21 +545,28 @@ export class Assistant {
       // the model asks the person something, or the answer carries more than the card (several paragraphs or a long text).
       const cardsPosted = turn.context.turn?.cards?.posted ?? 0;
       const onlyRestatesCard = restatesCard(text, failedTools);
+      // Steps a linear_batch card left off are named by code, first, so the reply is never silent about them.
+      const cardNotes = turn.context.turn?.cards?.notes ?? [];
+      const withNotes = (reply: string): string => [...cardNotes, ...(reply.length === 0 ? [] : [reply])].join('\n');
       if (cardsPosted > 0) {
         const { notDone, rest } = splitNotDone(text);
         const restWithheld = rest.length === 0 || restatesCard(rest, failedTools);
         if (notDone.length > 0 && restWithheld) {
           logger.info({ event: 'answer_not_done', cards: cardsPosted }, 'not-done lines after a posted card');
-          return finish(notDone, true);
+          return finish(withNotes(notDone), true);
         }
       }
       if (cardsPosted > 0 && (text.length === 0 || onlyRestatesCard)) {
+        if (cardNotes.length > 0) {
+          logger.info({ event: 'answer_card_notes', cards: cardsPosted, notes: cardNotes.length }, 'card notes after a posted card');
+          return finish(withNotes(''), true);
+        }
         logger.info({ event: 'answer_withheld', cards: cardsPosted }, 'no text after a posted card');
         return null;
       }
-      if (text.length === 0) return finish(this.fixed('noAnswer'), false);
+      if (text.length === 0) return finish(cardNotes.length > 0 ? withNotes('') : this.fixed('noAnswer'), cardNotes.length > 0);
       logger.info({ event: 'answered', tier: turn.context.tier, model: turn.choice.model, rounds }, 'answered');
-      return finish(text, true);
+      return finish(withNotes(text), true);
     }
   }
 

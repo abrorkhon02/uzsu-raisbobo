@@ -255,6 +255,11 @@ export class ActionService {
   }
 
   /** Whether the person is an exec in the chat right now, asked of Telegram past the membership cache. */
+  /** The link rule a posted card is shown with, so a size check can measure the card as Telegram receives it. */
+  cardLinkPolicy(): LinkPolicy {
+    return unaskedPolicy(this.options.linkTargets);
+  }
+
   async execNow(telegramUserId: number, chatId: number): Promise<boolean> {
     return (await this.options.access.execIn(telegramUserId, chatId, { fresh: true })) !== null;
   }
@@ -451,7 +456,7 @@ export class ActionService {
       await this.runPerson(row, payload);
       return;
     }
-    if (payload.kind === 'update_issues') {
+    if (payload.kind === 'linear_batch') {
       await runIssues(
         {
           store,
@@ -1129,8 +1134,8 @@ export class ActionService {
     // A cleared payload means the run got as far as editing the card with its real outcome.
     const payload = parsePayload(row.payload);
     if (payload && (await this.ownerAllowed(row))) await this.editCard(row, payload, 'interrupted');
-    if (payload?.kind === 'update_issues') {
-      for (const item of payload.items) await this.log(row.telegramUserId, row, payload, 'interrupted', item.identifier);
+    if (payload?.kind === 'linear_batch') {
+      for (const step of payload.steps) await this.log(row.telegramUserId, row, payload, 'interrupted', step.action === 'create' ? null : step.identifier);
     } else {
       await this.log(row.telegramUserId, row, payload, 'interrupted');
     }

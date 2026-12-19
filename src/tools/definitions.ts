@@ -71,9 +71,10 @@ export const MAX_POLL_OPTION_CHARS = 100;
 export const MIN_POLL_OPTIONS = 2;
 export const MAX_POLL_OPTIONS = 12;
 
-/** Issues one update_issues call may change, on one card. */
-export const MIN_UPDATE_ISSUES = 2;
-export const MAX_UPDATE_ISSUES = 10;
+/** Steps one linear_batch call may give, and how many of them go on its one card; the rest wait for the next message. */
+export const MIN_BATCH_STEPS = 2;
+export const MAX_BATCH_STEPS = 30;
+export const MAX_BATCH_CARD_STEPS = 10;
 
 /** Release notes one whats_new call returns: 1 to 10, 3 by default. */
 export const MIN_WHATS_NEW_COUNT = 1;
@@ -253,6 +254,22 @@ const hasIssueChange = (value: {
   value.priority !== undefined;
 
 const CHANGE_LIST = 'title, state, due_date, person, priority, add_labels or remove_labels';
+
+/** The fields of a new issue, for create_issue and a create step of linear_batch. */
+const CREATE_ISSUE_FIELDS = {
+  team: z.string({ error: 'team must be a string' }).trim().min(1, 'team must not be empty').max(64),
+  title: lineText('title', MAX_TITLE_CHARS),
+  description: z
+    .string({ error: 'description must be a string' })
+    .transform(textBlock)
+    .pipe(z.string().max(MAX_NEW_DESCRIPTION_CHARS, `description must be at most ${MAX_NEW_DESCRIPTION_CHARS} characters`))
+    .optional(),
+  assignee: personName.optional(),
+  due_date: isoDate.optional(),
+  priority: z.enum(PRIORITY_CHOICES, { error: `priority must be one of ${PRIORITY_CHOICES.join(', ')}` }).optional(),
+  labels: labelNames('labels').optional(),
+  from_reply: z.boolean({ error: 'from_reply must be true or false' }).optional(),
+};
 
 export const inputSchemas = {
   list_issues: z.object({
@@ -485,49 +502,42 @@ export const inputSchemas = {
     .refine(hasIssueChange, {
       message: `give at least one of ${CHANGE_LIST}`,
     }),
-  update_issues: z
+  linear_batch: z
     .object({
-      items: z
+      steps: z
         .array(
-          z
-            .object({
-              identifier,
-              ...ISSUE_CHANGE_FIELDS,
-            })
-            .refine(hasIssueChange, { message: `each item must give at least one of ${CHANGE_LIST}` }),
-          { error: 'items must be a list of 2 to 10 issue changes' },
+          z.discriminatedUnion(
+            'action',
+            [
+              z.object({ action: z.literal('create'), ...CREATE_ISSUE_FIELDS }),
+              z
+                .object({ action: z.literal('update'), identifier, ...ISSUE_CHANGE_FIELDS })
+                .refine(hasIssueChange, { message: `each update step must give at least one of ${CHANGE_LIST}` }),
+              z.object({ action: z.literal('comment'), identifier, text: blockText('text', MAX_COMMENT_CHARS) }),
+            ],
+            { error: 'each step needs action "create", "update" or "comment"' },
+          ),
+          { error: `steps must be a list of ${MIN_BATCH_STEPS} to ${MAX_BATCH_STEPS} Linear changes` },
         )
-        .min(MIN_UPDATE_ISSUES, `give at least ${MIN_UPDATE_ISSUES} issues`)
-        .max(MAX_UPDATE_ISSUES, `give at most ${MAX_UPDATE_ISSUES} issues`),
+        .min(MIN_BATCH_STEPS, `give at least ${MIN_BATCH_STEPS} steps; use the single tool for one change`)
+        .max(MAX_BATCH_STEPS, `give at most ${MAX_BATCH_STEPS} steps`),
     })
     .superRefine((value, ctx) => {
       const seen = new Set<string>();
-      value.items.forEach((item, index) => {
-        if (seen.has(item.identifier)) {
+      value.steps.forEach((step, index) => {
+        if (step.action !== 'update') return;
+        if (seen.has(step.identifier)) {
           ctx.addIssue({
             code: 'custom',
-            path: ['items', index, 'identifier'],
-            message: `duplicate identifier ${item.identifier}: each issue may appear only once`,
+            path: ['steps', index, 'identifier'],
+            message: `duplicate identifier ${step.identifier}: put every change to one issue in one update step`,
           });
         }
-        seen.add(item.identifier);
+        seen.add(step.identifier);
       });
     }),
   add_comment: z.object({ identifier, text: blockText('text', MAX_COMMENT_CHARS) }),
-  create_issue: z.object({
-    team: z.string({ error: 'team must be a string' }).trim().min(1, 'team must not be empty').max(64),
-    title: lineText('title', MAX_TITLE_CHARS),
-    description: z
-      .string({ error: 'description must be a string' })
-      .transform(textBlock)
-      .pipe(z.string().max(MAX_NEW_DESCRIPTION_CHARS, `description must be at most ${MAX_NEW_DESCRIPTION_CHARS} characters`))
-      .optional(),
-    assignee: personName.optional(),
-    due_date: isoDate.optional(),
-    priority: z.enum(PRIORITY_CHOICES, { error: `priority must be one of ${PRIORITY_CHOICES.join(', ')}` }).optional(),
-    labels: labelNames('labels').optional(),
-    from_reply: z.boolean({ error: 'from_reply must be true or false' }).optional(),
-  }),
+  create_issue: z.object(CREATE_ISSUE_FIELDS),
   status_round: z
     .object({
       issues: z
@@ -574,7 +584,7 @@ export const inputSchemas = {
 export type ToolName = keyof typeof inputSchemas;
 export type ToolInput<N extends ToolName> = z.infer<(typeof inputSchemas)[N]>;
 
-export const WRITE_TOOLS: ReadonlySet<ToolName> = new Set(['set_due_date', 'set_state', 'assign', 'update_issue', 'update_issues', 'add_comment', 'create_issue', 'update_person']);
+export const WRITE_TOOLS: ReadonlySet<ToolName> = new Set(['set_due_date', 'set_state', 'assign', 'update_issue', 'linear_batch', 'add_comment', 'create_issue', 'update_person']);
 
 /** The poll and pin write tools, exec tier only: each posts a card and acts in the chat on the press. */
 export const POLL_WRITE_TOOLS: ReadonlySet<ToolName> = new Set(['create_poll', 'close_poll', 'pin_message', 'unpin_message']);
@@ -626,7 +636,7 @@ export const LINEAR_READ_TOOLS: ReadonlySet<string> = new Set<ToolName>(['list_i
 export const LINEAR_INVITE_TOOLS: ReadonlySet<string> = new Set<ToolName>(['linear_invite']);
 
 /** The Linear write tools; each posts a confirmation card and changes Linear only on the asker's press. */
-export const LINEAR_WRITE_TOOLS: ReadonlySet<string> = new Set<ToolName>(['set_due_date', 'set_state', 'assign', 'update_issue', 'update_issues', 'add_comment', 'create_issue']);
+export const LINEAR_WRITE_TOOLS: ReadonlySet<string> = new Set<ToolName>(['set_due_date', 'set_state', 'assign', 'update_issue', 'linear_batch', 'add_comment', 'create_issue']);
 
 /** Status round tools: execs, and officers for their own teams only; never members. */
 export const STATUS_TOOL_NAMES: ReadonlySet<string> = new Set<ToolName>(['status_round', 'status_round_report']);
@@ -798,7 +808,7 @@ export const TOOLS: Anthropic.Tool[] = [
   },
   {
     name: 'update_issue',
-    description: `Propose several changes to one issue as ONE card: a new title, labels to add or remove, a new state, a new or cleared due date, a new or removed assignee, a new priority. Use it whenever the person asks for two or more of these on the same issue in one message, and for any title, label or priority change. Give at least one field. ${CONFIRM_NOTE}`,
+    description: `Propose several changes to one issue as ONE card: a new title, labels to add or remove, a new state, a new or cleared due date, a new or removed assignee, a new priority. Use it whenever the person asks for two or more of these on the same issue in one message, and for any title, label or priority change. Give at least one field. For changes to several issues, or a mix with new issues and comments, use linear_batch. ${CONFIRM_NOTE}`,
     input_schema: {
       type: 'object',
       properties: {
@@ -815,33 +825,40 @@ export const TOOLS: Anthropic.Tool[] = [
     },
   },
   {
-    name: 'update_issues',
-    description: `Propose changes to 2 to ${MAX_UPDATE_ISSUES} issues as ONE card: each item names an issue and the changes to it (a new title, labels to add or remove, a new state, a new or cleared due date, a new or removed assignee, a new priority). Use it whenever one message asks for changes to more than one issue: all changes go on this one card. Each item must give at least one change, and each issue appears at most once. ${CONFIRM_NOTE}`,
+    name: 'linear_batch',
+    description: `Propose several Linear changes as ONE card: each step creates an issue, changes an existing issue (a new title, labels to add or remove, a new state, a new or cleared due date, a new or removed assignee, a new priority) or comments on one. Use it whenever one message asks for two or more Linear changes of any mix, for example one new issue per person: call it once with every step, never one card per change. The card holds the first ${MAX_BATCH_CARD_STEPS} steps; the reply names any step that could not be resolved or did not fit, so write nothing about them. Each update step gives at least one change, and each issue has at most one update step. Invites are never steps. ${CONFIRM_NOTE}`,
     input_schema: {
       type: 'object',
       properties: {
-        items: {
+        steps: {
           type: 'array',
-          minItems: MIN_UPDATE_ISSUES,
-          maxItems: MAX_UPDATE_ISSUES,
-          description: 'The issues to change, each with its identifier and at least one change.',
+          minItems: MIN_BATCH_STEPS,
+          maxItems: MAX_BATCH_STEPS,
+          description: 'The changes in the order they run. action "create" takes the create_issue fields, "update" an identifier and the update_issue fields, "comment" an identifier and text.',
           items: {
             type: 'object',
             properties: {
-              identifier: identifierProperty,
-              title: { type: 'string', maxLength: MAX_TITLE_CHARS, description: 'The new title. Leave out to keep it.' },
-              add_labels: { type: 'array', minItems: 1, maxItems: MAX_LABELS, items: { type: 'string', maxLength: MAX_LABEL_NAME_CHARS }, description: 'Label names to add, as Linear has them.' },
-              remove_labels: { type: 'array', minItems: 1, maxItems: MAX_LABELS, items: { type: 'string', maxLength: MAX_LABEL_NAME_CHARS }, description: 'Label names to remove.' },
-              state: { type: 'string', enum: [...STATE_CHOICES] },
-              due_date: { type: ['string', 'null'], description: 'YYYY-MM-DD, or null to clear the due date. Leave out to keep it.' },
-              person: { type: 'string', description: 'A person name from list_people, or "nobody" to remove the assignee. Leave out to keep it.' },
-              priority: { type: 'string', enum: [...PRIORITY_CHOICES], description: 'The new priority. Leave out to keep it.' },
+              action: { type: 'string', enum: ['create', 'update', 'comment'] },
+              identifier: { ...identifierProperty, description: 'The issue an update or comment step is about.' },
+              team: { type: 'string', description: 'For create: team key or name from list_teams, or WORKSPACE:KEY such as IT:OPS.' },
+              title: { type: 'string', maxLength: MAX_TITLE_CHARS, description: 'For create: the title. For update: the new title; leave out to keep it.' },
+              description: { type: 'string', maxLength: MAX_NEW_DESCRIPTION_CHARS, description: 'For create only.' },
+              assignee: { type: 'string', description: 'For create: a person name from list_people, or an @username of a registered person. Leave out for nobody.' },
+              from_reply: { type: 'boolean', description: 'For create: true only when the issue is made from the message the person replied to.' },
+              labels: { type: 'array', minItems: 1, maxItems: MAX_LABELS, items: { type: 'string', maxLength: MAX_LABEL_NAME_CHARS }, description: 'For create: label names, as Linear has them.' },
+              add_labels: { type: 'array', minItems: 1, maxItems: MAX_LABELS, items: { type: 'string', maxLength: MAX_LABEL_NAME_CHARS }, description: 'For update: label names to add.' },
+              remove_labels: { type: 'array', minItems: 1, maxItems: MAX_LABELS, items: { type: 'string', maxLength: MAX_LABEL_NAME_CHARS }, description: 'For update: label names to remove.' },
+              state: { type: 'string', enum: [...STATE_CHOICES], description: 'For update.' },
+              due_date: { type: ['string', 'null'], description: 'YYYY-MM-DD. For update, null clears the due date; leave out to keep it.' },
+              person: { type: 'string', description: 'For update: a person name from list_people, or "nobody" to remove the assignee.' },
+              priority: { type: 'string', enum: [...PRIORITY_CHOICES], description: 'For create or update.' },
+              text: { type: 'string', maxLength: MAX_COMMENT_CHARS, description: 'For comment: the comment text.' },
             },
-            required: ['identifier'],
+            required: ['action'],
           },
         },
       },
-      required: ['items'],
+      required: ['steps'],
     },
   },
   {

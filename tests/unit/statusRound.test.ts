@@ -10,7 +10,7 @@ import type { RegisterPerson, StatusAsk, StructureRole, StructureRoleLevel, Stru
 import { TOOLS } from '../../src/tools/definitions';
 
 const INSTRUCTION =
-  'Put every change the reply implies into ONE update_issues card (update_issue when only one issue changes) for the replier to press; post no card when nothing changes; never several cards.';
+  'Put every change the reply implies into ONE linear_batch card (update_issue when only one issue changes) for the replier to press; post no card when nothing changes; never several cards.';
 
 function description(name: string): string {
   return (TOOLS.find((tool) => tool.name === name) as { description: string }).description;
