@@ -626,6 +626,30 @@ describe('linear_invite takes the recipient only from the asker\'s own words', (
     expect(h.tg.cardsIn(TG.amina.id)).toEqual([]);
   });
 
+  it('refuses a turn whose burst drops a voice message past the recording cap', async () => {
+    let calls = 0;
+    const { h } = await setup({
+      transcribe: () => {
+        calls += 1;
+        return Promise.resolve({ text: calls === 1 ? 'add Malika Yusupova to OPS' : 'more notes' });
+      },
+    });
+    const ids = ['v1', 'v2', 'v3', 'v4', 'v5', 'v6'];
+    for (const id of ids) h.tg.addFile(id, Buffer.from('OggS'));
+    h.model.script(tool('linear_invite', { person: 'Malika Yusupova', team: 'OPS' }), text('Done.'));
+    const at = Math.floor(h.now.value.getTime() / 1000);
+    for (const id of ids) {
+      const update = voiceMessage(TG.amina, privateChat(TG.amina), { id, duration: 3, size: 4 });
+      await h.deliver({ ...update, message: { ...update.message!, date: at } });
+    }
+    h.app.flushBursts();
+    await h.app.idle();
+
+    expect(calls).toBe(5);
+    expect(errorOf(h, 1)).toBe(INVITE_UNTRUSTED_TURN);
+    expect(h.tg.cardsIn(TG.amina.id)).toEqual([]);
+  });
+
   it('refuses a turn that quotes part of one of its own messages', async () => {
     const { h } = await setup();
     const mine = { message_id: 901, date: 0, chat: privateChat(TG.amina), from: BOT_INFO, text: `Shall I invite ${NEW_EMAIL}?` };

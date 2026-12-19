@@ -440,6 +440,7 @@ export function messageComposer(options: MessageHandlerOptions): { composer: Com
     const forwarded: string[] = [];
     let forwardedChars = 0;
     let forwardsDropped = 0;
+    let mediaDropped = false;
     for (const part of parts) {
       const from = isForwarded(part.message) ? forwardLabel(part.message) : undefined;
       const recording = voiceOf(part.message);
@@ -462,7 +463,10 @@ export function messageComposer(options: MessageHandlerOptions): { composer: Com
           }
         }
       }
-      if (candidates.length + voices.length >= BURST_MAX_FILES) continue;
+      if (candidates.length + voices.length >= BURST_MAX_FILES) {
+        if (recording !== null || file !== null) mediaDropped = true;
+        continue;
+      }
       if (recording !== null) voices.push({ candidate: recording, message: part.message, ctx: part.ctx, words: part.words, ...(from === undefined ? {} : { from }) });
       // A file someone else sent that cannot be used is dropped, like a replied-to one; it never refuses the turn.
       else if (file !== null) candidates.push(from === undefined ? file : { ...file, replied: true });
@@ -479,7 +483,8 @@ export function messageComposer(options: MessageHandlerOptions): { composer: Com
     }
     const ids = [...new Set(parts.map((part) => part.message.message_id))].filter((id) => id !== anchor.message.message_id);
     // Decided from the raw messages, before any attachment is filtered; an own voice message stays eligible only once heard (`heardOwnWords`).
-    const inviteEligible = parts.every((part) => inviteSource(part.message, part.ctx.me.id));
+    // A recording or file dropped at the cap may hold words the turn never hears, so no invite runs on it.
+    const inviteEligible = !mediaDropped && parts.every((part) => inviteSource(part.message, part.ctx.me.id));
     return startTurn({
       ctx: anchor.ctx,
       message: anchor.message,
@@ -538,8 +543,11 @@ function hasReplyAnchor(message: Message): boolean {
 /** Joins the launches of follow-ups that piled up behind a running turn into one: their words, files and recordings together, answered under the last message. */
 function mergeLaunches(launches: readonly Launch[]): Launch {
   const last = launches.at(-1)!;
-  const candidates = launches.flatMap((launch) => launch.candidates).slice(0, BURST_MAX_FILES);
-  const voices = launches.flatMap((launch) => launch.voices).slice(0, Math.max(0, BURST_MAX_FILES - candidates.length));
+  const allCandidates = launches.flatMap((launch) => launch.candidates);
+  const allVoices = launches.flatMap((launch) => launch.voices);
+  const candidates = allCandidates.slice(0, BURST_MAX_FILES);
+  const voices = allVoices.slice(0, Math.max(0, BURST_MAX_FILES - candidates.length));
+  const mediaDropped = candidates.length + voices.length < allCandidates.length + allVoices.length;
   const ids = new Set(launches.flatMap((launch) => [launch.message.message_id, ...launch.siblingIds]));
   ids.delete(last.message.message_id);
   return {
@@ -552,7 +560,7 @@ function mergeLaunches(launches: readonly Launch[]): Launch {
     forwarded: [],
     alsoStored: launches.flatMap((launch) => launch.alsoStored),
     siblingIds: [...ids],
-    inviteEligible: launches.every((launch) => launch.inviteEligible),
+    inviteEligible: !mediaDropped && launches.every((launch) => launch.inviteEligible),
   };
 }
 
