@@ -141,6 +141,8 @@ export interface LinearProject {
   /** Share of the project done, 0 to 100. */
   progress: number;
   teams: LinearTeam[];
+  /** True when the team list is a first page of a longer one, or its completeness is unknown. */
+  teamsIncomplete?: true;
   url: string;
   /** Markdown description; only `getProject` loads it. */
   description: string | null;
@@ -180,6 +182,8 @@ export interface WorkspaceInvite {
   teamId?: string;
   /** The workspace label, for a composite client when no team is given. */
   workspace?: string;
+  /** Asked inside the address lock right before the mutation; false stops it with a LinearError of code ACCESS_LAPSED. */
+  authorize?: () => Promise<boolean>;
 }
 
 /**

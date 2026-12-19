@@ -521,7 +521,8 @@ export function typedOnly(message: Message): boolean {
     message.edit_date === undefined &&
     !hasReplyAnchor(message) &&
     message.external_reply === undefined &&
-    message.quote === undefined
+    message.quote === undefined &&
+    !(message.entities ?? []).some((entity) => entity.type === 'blockquote' || entity.type === 'expandable_blockquote')
   );
 }
 

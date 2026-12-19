@@ -91,7 +91,7 @@ const PROJECT_FIELDS = `
   progress
   status { name type }
   lead { name }
-  teams(first: 20) { nodes { id key name } }
+  teams(first: 50) { pageInfo { hasNextPage } nodes { id key name } }
 `;
 
 /**
@@ -512,6 +512,8 @@ export class HttpLinearClient implements LinearClient {
     if (known !== null) return known;
     const input: Record<string, unknown> = { email: invite.email, role: invite.role === 'guest' ? 'guest' : 'user' };
     if (invite.teamId !== undefined) input.teamIds = [invite.teamId];
+    // The press was authorized before this call waited for the lock: ask again right before the mutation.
+    if (invite.authorize !== undefined && !(await invite.authorize())) throw new LinearError('the asker is no longer an exec', 'ACCESS_LAPSED');
     let data: { organizationInviteCreate?: { success?: boolean } };
     try {
       data = await this.request(
@@ -747,6 +749,8 @@ function parseProject(value: unknown): LinearProject | null {
       const parsed = parseTeam(team);
       return parsed ? [parsed] : [];
     }),
+    // Whether Linear holds more teams than this page shows; a group never shows a project whose team list is cut short.
+    ...(asObject(asObject(node.teams)?.pageInfo)?.hasNextPage === false ? {} : { teamsIncomplete: true as const }),
     url,
     description: null,
   };

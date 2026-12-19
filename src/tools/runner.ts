@@ -89,6 +89,8 @@ export interface ToolOutcome {
    * Meet link): the turn's answer may link them. Each tool opts in by naming its fields; never taken from text a person wrote.
    */
   links?: readonly string[];
+  /** A fixed line that ends the turn as the whole reply, bypassing the model's wording of the refusal. */
+  fixedReply?: string;
 }
 
 /** An executive asking, and where their answer goes. */
@@ -684,7 +686,10 @@ export class ToolRunner {
       logger.info({ event: 'linear_invite_refused', reason }, 'linear invite refused');
       throw new ToolInputError(message);
     };
-    if (context.chat.type !== 'private') refuse('group', INVITE_PRIVATE_ONLY);
+    if (context.chat.type !== 'private') {
+      logger.info({ event: 'linear_invite_refused', reason: 'group' }, 'linear invite refused');
+      return { ...fail(INVITE_PRIVATE_ONLY), fixedReply: INVITE_PRIVATE_ONLY };
+    }
     // The same fresh check the press runs, past the membership cache: access revoked a moment ago gets no card.
     const stillExec = async (): Promise<void> => {
       if (!(await this.options.actions.execNow(context.asker.telegramId, context.placement.chatId))) refuse('not_exec', 'You can no longer invite people to Linear from this chat. Nothing was proposed.');
@@ -2339,15 +2344,18 @@ const NEGATION_REACH = 3;
  * there is no guest word or every one is negated, `unclear` when both a plain and a negated guest word are written.
  */
 export function guestAsked(text: string): 'guest' | 'member' | 'unclear' {
-  const words = text.toLowerCase().replace(/[\u2018\u2019`]/g, "'").match(/[\p{L}\p{N}']+/gu) ?? [];
   let plain = false;
   let negated = false;
-  words.forEach((word, at) => {
-    if (!GUEST_WORDS.has(word)) return;
-    const near = [...words.slice(Math.max(0, at - NEGATION_REACH), at), ...words.slice(at + 1, at + 2)];
-    if (near.some((other) => NEGATION_WORDS.has(other))) negated = true;
-    else plain = true;
-  });
+  // A negation counts only inside the sentence of the guest word it stands next to.
+  for (const sentence of text.toLowerCase().replace(/[\u2018\u2019`]/g, "'").split(/[.!?;\n\r]+/u)) {
+    const words = sentence.match(/[\p{L}\p{N}']+/gu) ?? [];
+    words.forEach((word, at) => {
+      if (!GUEST_WORDS.has(word)) return;
+      const near = [...words.slice(Math.max(0, at - NEGATION_REACH), at), ...words.slice(at + 1, at + 2)];
+      if (near.some((other) => NEGATION_WORDS.has(other))) negated = true;
+      else plain = true;
+    });
+  }
   if (plain && negated) return 'unclear';
   return plain ? 'guest' : 'member';
 }
@@ -2366,7 +2374,7 @@ function teamNamedIn(typed: string, team: LinearTeam, all: readonly LinearTeam[]
   };
   const writtenQualified = (candidate: LinearTeam): boolean => {
     const written = qualified(candidate);
-    return written !== null && writtenIn(typed, written, false);
+    return written !== null && writtenQualifier(typed, written);
   };
   const shared = sameKey.length > 1;
   const unclear = { kind: 'unclear' as const, workspaces: sameKey.map((candidate) => workspaceOf(candidate.id) ?? '?') };
@@ -2377,6 +2385,21 @@ function teamNamedIn(typed: string, team: LinearTeam, all: readonly LinearTeam[]
   }
   if (!writtenIn(typed, team.key, false)) return { kind: 'missing', as: `${shared ? (qualified(team) ?? team.key) : team.key} or ${team.name}` };
   return shared ? unclear : { kind: 'named' };
+}
+
+/**
+ * Whether `WORKSPACE:KEY` is written in `text`: the whole qualifier before the colon is one token of letters, digits,
+ * underscore and hyphen, equal (case ignored) to the workspace, so ARCHIVE_EU:OPS is not EU:OPS.
+ */
+function writtenQualifier(text: string, wanted: string): boolean {
+  const [workspace = '', key = ''] = wanted.toLowerCase().split(/:(.*)/su);
+  const haystack = text.toLowerCase();
+  for (const match of haystack.matchAll(/(?<![\p{L}\p{N}_-])([\p{L}\p{N}_-]+):/gu)) {
+    if (match[1] !== workspace) continue;
+    const rest = haystack.slice(match.index + match[0].length);
+    if (rest.startsWith(key) && !/^[\p{L}\p{N}]/u.test(rest.slice(key.length))) return true;
+  }
+  return false;
 }
 
 /**
@@ -2422,7 +2445,7 @@ function maskEmail(email: string): string {
  * group's list, so no off-list team name or detail is shown; an officer's own reach needs one of their teams.
  */
 function projectInScope(project: LinearProject, scope: TeamScope): boolean {
-  if (scope.chat === true) return project.teams.length > 0 && project.teams.every((team) => scope.teamIds.has(team.id));
+  if (scope.chat === true) return project.teamsIncomplete !== true && project.teams.length > 0 && project.teams.every((team) => scope.teamIds.has(team.id));
   return project.teams.some((team) => scope.teamIds.has(team.id));
 }
 

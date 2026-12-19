@@ -488,7 +488,7 @@ describe('HttpLinearClient', () => {
       progress: 0.456,
       status: { name: status, type: status === 'Done' ? 'completed' : 'started' },
       lead: { name: 'Lead' },
-      teams: { nodes: [{ id: 't1', key: 'OPS', name: 'Operations' }] },
+      teams: { pageInfo: { hasNextPage: false }, nodes: [{ id: 't1', key: 'OPS', name: 'Operations' }] },
     });
     const { linear, sent } = client([
       json({ data: { projects: { nodes: [node('p1', 'One', 'In Progress'), node('p2', 'Two', 'Done')], pageInfo: { hasNextPage: false, endCursor: null } } } }),
@@ -500,6 +500,36 @@ describe('HttpLinearClient', () => {
     expect(sent[0]!.variables).toMatchObject({ filter: { name: { containsIgnoreCase: 'o' } } });
     const detail = await linear.getProject('p1');
     expect(detail).toMatchObject({ description: 'Text', milestones: [{ name: 'M1', targetDate: '2026-11-30' }], members: [{ id: 'u1', name: 'A', active: true }] });
+  });
+
+  it('marks a project whose team list has a further page, or no page info, as incomplete', async () => {
+    const node = (id: string, teams: unknown) => ({ id, name: id, url: `https://linear.app/x/project/${id}`, targetDate: null, progress: 0, status: { name: 'Planned', type: 'planned' }, lead: null, teams });
+    const one = [{ id: 't1', key: 'OPS', name: 'Operations' }];
+    const { linear, sent } = client([
+      json({ data: { projects: { nodes: [node('whole', { pageInfo: { hasNextPage: false }, nodes: one }), node('cut', { pageInfo: { hasNextPage: true }, nodes: one }), node('blind', { nodes: one })], pageInfo: { hasNextPage: false, endCursor: null } } } }),
+    ]);
+
+    const projects = await linear.listProjects({ limit: 50 });
+    expect(projects.map((project) => [project.id, project.teamsIncomplete === true])).toEqual([['whole', false], ['cut', true], ['blind', true]]);
+    expect(sent[0]!.query).toContain('teams(first: 50) { pageInfo { hasNextPage }');
+  });
+
+  it('sends no invite when access lapses while the invite waits behind another one for the same address', async () => {
+    const address = 'queued' + '@' + 'example.test';
+    const noUser = () => json({ data: { users: { nodes: [] } } });
+    const noInvite = () => json({ data: { organizationInvites: { nodes: [], pageInfo: { hasNextPage: false, endCursor: null } } } });
+    const { linear, sent } = client([noUser(), noInvite(), json({ errors: [{ message: 'Forbidden', extensions: { code: 'FORBIDDEN' } }], data: null }), noUser(), noInvite()]);
+    // Access is still there for the first invite and gone by the time the queued one is asked.
+    let exec = true;
+    const authorize = (): Promise<boolean> => Promise.resolve(exec);
+    const first = linear.inviteToWorkspace({ email: address, role: 'member', authorize: () => { exec = false; return Promise.resolve(true); } }).catch((e: unknown) => e as LinearError);
+    const second = linear.inviteToWorkspace({ email: address.toUpperCase(), role: 'member', authorize }).catch((e: unknown) => e as LinearError);
+    expect(((await first) as LinearError).code).toBe('FORBIDDEN');
+    const error = (await second) as LinearError;
+
+    expect(error).toBeInstanceOf(LinearError);
+    expect(error.code).toBe('ACCESS_LAPSED');
+    expect(sent.filter((request) => request.query.includes('organizationInviteCreate'))).toHaveLength(1);
   });
 
   it('lists views with their team, owner and link, keeping only the asked team', async () => {

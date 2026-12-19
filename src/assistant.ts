@@ -683,6 +683,7 @@ export class Assistant {
             : await this.options.tools.run(call.name, call.input, turn.files.length === 0 && !searched ? turn.context : { ...turn.context, fileTurn: true });
       if (outcome === null) return null;
       if ('final' in outcome) return { final: outcome.final, ...(outcome.record === false ? { record: false } : {}) };
+      if (outcome.fixedReply !== undefined) return { final: outcome.fixedReply, record: false };
       if (!outcome.isError) sources.note(call.name, outcome.content, call.input);
       // Only the structured addresses a tool opted in; never anything read from its text.
       if (!outcome.isError) for (const url of outcome.links ?? []) addTurnUrl(turnUrls, url);

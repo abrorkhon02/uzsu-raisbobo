@@ -306,11 +306,11 @@ export class WorkspaceLinearClient implements LinearClient {
   async inviteToWorkspace(invite: WorkspaceInvite): Promise<InviteOutcome> {
     if (invite.teamId !== undefined) {
       const target = this.decode(invite.teamId);
-      return target.workspace.client.inviteToWorkspace({ email: invite.email, role: invite.role, teamId: target.rawId });
+      return target.workspace.client.inviteToWorkspace({ email: invite.email, role: invite.role, teamId: target.rawId, ...(invite.authorize === undefined ? {} : { authorize: invite.authorize }) });
     }
     const workspace = invite.workspace === undefined ? (this.workspaces.length === 1 ? this.workspaces[0] : undefined) : this.byLabelLower.get(invite.workspace.toLowerCase());
     if (workspace === undefined) throw unknownWorkspace(invite.workspace ?? '');
-    return workspace.client.inviteToWorkspace({ email: invite.email, role: invite.role });
+    return workspace.client.inviteToWorkspace({ email: invite.email, role: invite.role, ...(invite.authorize === undefined ? {} : { authorize: invite.authorize }) });
   }
 
   async updateIssue(issueId: string, update: IssueUpdate): Promise<void> {

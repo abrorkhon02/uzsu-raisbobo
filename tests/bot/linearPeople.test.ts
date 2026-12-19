@@ -447,6 +447,21 @@ describe('linear_invite', () => {
   });
 });
 
+describe('a group never shows a project whose team list is incomplete', () => {
+  it('hides it in the list and the detail of a group and shows it in a private chat', async () => {
+    const { h, linear } = await setup({ linearTeams: ['OPS'] });
+    const teams = Array.from({ length: 20 }, () => OPS);
+    linear.projects.push({ ...PROJECTS[0]!, id: 'proj-wide', name: 'Wide project', teams, teamsIncomplete: true });
+    await ask(h, 'exec', { name: 'list_projects', input: {} }, { name: 'get_project', input: { project: 'Wide project' } });
+
+    expect((result(h, 1) as { projects: { name: string }[] }).projects.map((project) => project.name)).toEqual(['Winter hall']);
+    expect(JSON.parse(h.model.toolResults(1)[1]!.content as string)).toEqual({ error: 'no project "Wide project"; call list_projects for the names' });
+
+    await ask(h, 'execPrivate', { name: 'list_projects', input: {} });
+    expect((result(h, 3) as { projects: { name: string }[] }).projects.map((project) => project.name)).toContain('Wide project');
+  });
+});
+
 describe('the Linear lists in a group show only the teams the access register names for that group', () => {
   it('shows an exec in a group listing OPS only the OPS projects, views and roster, and everything in a private chat', async () => {
     const { h } = await setup({ linearTeams: ['OPS'] });
@@ -491,8 +506,10 @@ describe('linear_invite runs only in a private chat', () => {
     const { h, linear } = await setup();
     await say(h, 'exec', `invite ${NEW_EMAIL} to OPS`, { name: 'linear_invite', input: { person: NEW_EMAIL, team: 'OPS' } });
 
-    expect(errorOf(h, 1)).toBe('Invites work in a private chat with me.');
-    expect(errorOf(h, 1)).toBe(INVITE_PRIVATE_ONLY);
+    expect(INVITE_PRIVATE_ONLY).toBe('Invites work in a private chat with me.');
+    // The fixed line ends the turn: the model is not asked again and the group reads exactly it.
+    expect(h.model.requests).toHaveLength(1);
+    expect(h.tg.lastTextTo(GROUP_ID)).toBe(INVITE_PRIVATE_ONLY);
     expect(linear.reads).toEqual([]);
     expect(linear.mutations).toEqual([]);
     expect(h.tg.cardsIn(GROUP_ID)).toEqual([]);
@@ -500,6 +517,17 @@ describe('linear_invite runs only in a private chat', () => {
 });
 
 describe('linear_invite takes the recipient only from the asker\'s own words', () => {
+  it.each(['blockquote', 'expandable_blockquote'])('refuses a turn whose text carries a %s entity', async (type) => {
+    const { h, linear } = await setup();
+    const said = `invite ${NEW_EMAIL} to OPS`;
+    h.model.script(tool('linear_invite', { person: NEW_EMAIL, team: 'OPS' }), text('Done.'));
+    await h.send(privateText(TG.amina, said, { entities: [{ type, offset: 0, length: said.length }] }));
+
+    expect(errorOf(h, 1)).toBe(INVITE_UNTRUSTED_TURN);
+    expect(h.tg.cardsIn(TG.amina.id)).toEqual([]);
+    expect(linear.mutations).toEqual([]);
+  });
+
   it('refuses a turn that replies to a message holding the address', async () => {
     const { h, linear } = await setup();
     const quoted = { message_id: 900, date: 0, chat: privateChat(TG.amina), from: TG.bek, text: `please invite ${NEW_EMAIL}` };
@@ -610,6 +638,32 @@ describe('linear_invite needs the destination and the role in the asker\'s own w
     expect(h.tg.cardsIn(TG.amina.id)[0]!.text).toBe(`Invite to Linear\n\n${NEW_EMAIL}\nWorkspace: DE\nTeam: Operations\nRole: member`);
   });
 
+  it('asks which workspace when the typed qualifier only ends in the proposed one (ARCHIVE_EU:OPS is not EU:OPS)', async () => {
+    const eu = new FakeLinear({ teams: [{ id: 'team-ops', key: 'OPS', name: 'Operations' }], users: [], members: {} });
+    const archive = new FakeLinear({ teams: [{ id: 'team-ops', key: 'OPS', name: 'Archive Operations' }], users: [], members: {} });
+    const composite = new WorkspaceLinearClient([
+      { label: 'EU', client: eu },
+      { label: 'ARCHIVE_EU', client: archive },
+    ]);
+    const h = await createHarness({ register: register(['OPS']), linearClient: composite });
+    await say(h, 'execPrivate', `invite ${NEW_EMAIL} to ARCHIVE_EU:OPS`, { name: 'linear_invite', input: { person: NEW_EMAIL, team: 'EU:OPS' } });
+
+    expect(errorOf(h, 1)).toContain('Nothing was proposed.');
+    expect(h.tg.cardsIn(TG.amina.id)).toEqual([]);
+    expect(eu.mutations).toEqual([]);
+    expect(archive.mutations).toEqual([]);
+
+    await say(h, 'execPrivate', `invite ${NEW_EMAIL} to eu:ops`, { name: 'linear_invite', input: { person: NEW_EMAIL, team: 'EU:OPS' } });
+    expect(h.tg.cardsIn(TG.amina.id)[0]!.text).toContain('Workspace: EU');
+  });
+
+  it('keeps a negation to the sentence of its guest word', () => {
+    expect(guestAsked('invite him as a guest. No team.')).toBe('guest');
+    expect(guestAsked('invite him as a guest\nnot to OPS')).toBe('guest');
+    expect(guestAsked('no rush! invite him as a guest')).toBe('guest');
+    expect(guestAsked('invite him, not as a guest')).toBe('member');
+  });
+
   it('asks back on a guest the asker negated, and on contradictory words', () => {
     expect(guestAsked('invite him as a guest')).toBe('guest');
     expect(guestAsked('invite him not as a guest')).toBe('member');
@@ -642,6 +696,24 @@ describe('linear_invite checks exec again right before the card is posted', () =
     expect(h.tg.cardsIn(TG.amina.id)).toEqual([]);
     expect(h.logs.join('')).toContain('"reason":"not_exec"');
     expect(linear.mutations).toEqual([]);
+  });
+});
+
+describe('linear_invite recheck of exec access inside the invite lock', () => {
+  it('runs no mutation and ends the card when access lapses after the press check, right before Linear is written to', async () => {
+    const { h, linear } = await setup();
+    await say(h, 'execPrivate', `invite ${NEW_EMAIL} to OPS`, { name: 'linear_invite', input: { person: NEW_EMAIL, team: 'OPS' } });
+    const card = h.tg.cardsIn(TG.amina.id)[0]!;
+    const write = linear.inviteToWorkspace.bind(linear);
+    linear.inviteToWorkspace = async (invite) => {
+      h.revoke(TG.amina);
+      return write(invite);
+    };
+    await h.press(TG.amina, card, '✅ Do it');
+
+    expect(linear.mutations).toEqual([]);
+    expect(h.logs.join('')).toContain('action_dropped_access_lost');
+    expect(h.logs.join('')).not.toContain(NEW_EMAIL);
   });
 });
 

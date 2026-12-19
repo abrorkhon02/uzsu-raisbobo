@@ -834,30 +834,40 @@ Write tools (never run by the model; they create a pending action):
   never an address. The card is stored in the chat memory with addresses redacted, and so is
   every later text of the card: the pending edit, the result edit and the fallback result message.
   Invites are private-only (R1): in a group the tool answers "Invites work in a private chat with
-  me." before any Linear lookup, whoever asks and whatever the register holds.
+  me." before any Linear lookup, whoever asks and whatever the register holds. The line is a fixed
+  final reply: it ends the turn and is sent as is, the model is not asked to word it.
 
   Typed-only turns (R2): `inviteEligible` is set once at the start of message handling, from the
   raw messages of the turn, before attachments are filtered or audio is transcribed. It holds only
   when every message of the turn is a plain text message the asker typed: no photo, document,
   audio, voice or video note (caption or transcript included), no forward, no reply or quote, no
-  edited message. A public Google file read or search results in the turn clear it. The tool
+  edited message, no `blockquote` or `expandable_blockquote` entity. A public Google file read or search results in the turn clear it. The tool
   checks only that flag (and exec); any other turn is refused with a line asking for the invite as
   a plain message of its own. On top of it the address, or the register name or `@username`, must
   be written in the asker's text (case ignored, as a whole: a longer address that contains it does
   not count), and so must the resolved team and the full project name.
 
   Destination and role (R3): a team named by a key that exists in more than one workspace counts
-  only when written as WORKSPACE:KEY (naming another workspace's team of that key is unclear, and
+  only when written as WORKSPACE:KEY (the whole qualifier before the colon is one token of letters,
+  digits, `_` and `-`, equal to the workspace label ignoring case, so ARCHIVE_EU:OPS is not EU:OPS; naming another workspace's team of that key is unclear, and
   so is a team name shared by teams of several workspaces); otherwise the answer asks which
   workspace. A workspace invite as guest needs a guest word (guest, Gast, mehmon, гость and their
-  forms) with no negation word next to it (not, no, kein, nicht, emas, не and the like, up to
-  three words before or one after); a negated guest word reads as member, a text with both a plain
+  forms) with no negation word next to it in the same sentence (sentences end at . ! ? ; or a
+  newline; not, no, kein, nicht, emas, не and the like, up to three words before or one after), so
+  "as a guest. No team." is a guest; a negated guest word reads as member, a text with both a plain
   and a negated guest word is asked back, and so is a member invite whose text asks for a guest.
 
   Group reads (R4): in a group a project is listed or read only when every one of its teams is in
   the group's `linearTeams`; a project with any other team is left out, as if it did not exist.
   The invite path never runs in a group, so no invite or lookup error echoes a name outside the
-  list there.
+  list there. The project's team list is read with `teams(first: 50)` and its `pageInfo`: a project
+  whose list has a further page, or whose completeness is not stated, is withheld in a group (list
+  and detail) and shown in a private chat.
+
+  The press of a workspace invite asks the exec check again inside the per-address invite lock,
+  right before `organizationInviteCreate`: an invite queued behind another one for the same
+  address whose asker lost access meanwhile sends nothing, and the card ends like any press by an
+  asker who lost access (cancelled, nothing run).
 
   A project add holds an in-process lock per project across its read, write and read-back, so
   two adds from Rais to one project never interleave. Members are read again under the lock

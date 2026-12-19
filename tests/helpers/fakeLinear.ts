@@ -12,7 +12,7 @@ import {
   type LinearState,
   type LinearTeam,
   type LinearUser,
-  type LinearError,
+  LinearError,
   type LinearView,
   type NewIssue,
   type ProjectAddResult,
@@ -322,7 +322,9 @@ export class FakeLinear implements LinearClient {
     const wanted = invite.email.toLowerCase();
     if (this.users.some((user) => user.email?.toLowerCase() === wanted)) return 'existing';
     if (this.pendingInvites.some((email) => email.toLowerCase() === wanted)) return 'pending';
-    this.mutations.push({ method: 'inviteToWorkspace', args: [invite] });
+    if (invite.authorize !== undefined && !(await invite.authorize())) throw new LinearError('the asker is no longer an exec', 'ACCESS_LAPSED');
+    const { authorize: _authorize, ...recorded } = invite;
+    this.mutations.push({ method: 'inviteToWorkspace', args: [recorded] });
     this.check('inviteToWorkspace');
     await this.gate;
     this.pendingInvites.push(invite.email);

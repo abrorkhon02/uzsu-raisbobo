@@ -81,6 +81,11 @@ class MeetingRejection extends Error {
 }
 
 /** A Linear invite card the press ends without a change: the workspace key is not an admin key. */
+/** The asker stopped being an exec after the card was pressed and before Linear was written to. */
+class AccessLapsed extends Error {
+  override readonly name = 'AccessLapsed';
+}
+
 class InviteRejection extends Error {
   constructor(
     readonly note: 'no_admin',
@@ -481,6 +486,7 @@ export class ActionService {
           return;
         }
       }
+      let lapsed = false;
       try {
         const result = await this.dispatch(row, payload, role);
         identifier = result.identifier;
@@ -493,7 +499,8 @@ export class ActionService {
         }
       } catch (error) {
         outcome = 'failed';
-        if (error instanceof InviteTargetsFailed) {
+        if (error instanceof AccessLapsed) lapsed = true;
+        else if (error instanceof InviteTargetsFailed) {
           targets = error.targets;
           logError(logger, error.first, 'action_failed');
         } else if (error instanceof InviteRejection) {
@@ -501,6 +508,11 @@ export class ActionService {
           if (error.targets !== undefined) targets = error.targets;
         } else if (error instanceof NotionRejection || error instanceof PollRejection || error instanceof ReminderRejection || error instanceof LinearRejection || error instanceof MeetingRejection) note = error.note;
         else logError(logger, error, 'action_failed');
+      }
+      // Access ended while the invite waited behind another one: nothing ran, and it ends like any other lapsed press.
+      if (lapsed) {
+        await dropCancelled(this.options, row, identifier);
+        return;
       }
       try {
         await store.finishPending(row.id, outcome, clock());
@@ -547,9 +559,10 @@ export class ActionService {
     // Invites are proposed only in a private chat, whose id is positive; a card of any other chat never runs.
     if (row.chatId <= 0) throw new Error('a Linear invite is run only from a private chat');
     try {
-      return await executeAction(this.options.linear, payload);
+      return await executeAction(this.options.linear, payload, async () => (await this.role(row.telegramUserId, row.chatId, row.kind, true)) === 'exec');
     } catch (error) {
       const cause = error instanceof InviteTargetsFailed ? error.first : error;
+      if (cause instanceof LinearError && cause.code === 'ACCESS_LAPSED') throw new AccessLapsed();
       if (cause instanceof LinearError && (cause.code === 'FORBIDDEN' || cause.code === 'UNAUTHORIZED')) {
         this.options.logger.info({ event: 'linear_invite_refused', reason: 'no_admin', workspace: payload.workspace }, 'linear invite refused by Linear');
         throw new InviteRejection('no_admin', error instanceof InviteTargetsFailed ? error.targets : undefined);

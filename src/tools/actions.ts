@@ -1116,7 +1116,7 @@ async function applyChange(linear: LinearClient, payload: ChangePayload, update:
  * a workspace invite unless the address already has an open invite or an account. Each target is tried on its own, so
  * a failed project add still reports a team add that landed; only when every target failed does the card fail.
  */
-async function runInvite(linear: LinearClient, payload: Extract<ActionPayload, { kind: 'linear_invite' }>): Promise<ExecutionResult> {
+async function runInvite(linear: LinearClient, payload: Extract<ActionPayload, { kind: 'linear_invite' }>, authorize?: () => Promise<boolean>): Promise<ExecutionResult> {
   if (payload.userId === null) {
     if (payload.projectId !== null) throw new Error('a project takes only a user who has an account');
     const outcome = await linear.inviteToWorkspace({
@@ -1124,6 +1124,7 @@ async function runInvite(linear: LinearClient, payload: Extract<ActionPayload, {
       role: payload.role,
       ...(payload.teamId === null ? {} : { teamId: payload.teamId }),
       ...(payload.workspace === null ? {} : { workspace: payload.workspace }),
+      ...(authorize === undefined ? {} : { authorize }),
     });
     return outcome === 'invited' ? { identifier: null } : { identifier: null, note: outcome };
   }
@@ -1152,7 +1153,7 @@ async function runInvite(linear: LinearClient, payload: Extract<ActionPayload, {
 }
 
 /** Runs the change in Linear with the ids resolved at validation time. */
-export async function executeAction(linear: LinearClient, payload: ActionPayload): Promise<ExecutionResult> {
+export async function executeAction(linear: LinearClient, payload: ActionPayload, authorize?: () => Promise<boolean>): Promise<ExecutionResult> {
   switch (payload.kind) {
     case 'set_due_date':
       return applyChange(linear, payload, { dueDate: payload.dueDate });
@@ -1191,7 +1192,7 @@ export async function executeAction(linear: LinearClient, payload: ActionPayload
       return { identifier: created.identifier, url: created.url };
     }
     case 'linear_invite':
-      return runInvite(linear, payload);
+      return runInvite(linear, payload, authorize);
     case 'save_fact':
       throw new Error('a saved fact is written by the action service, never through Linear');
     case 'forget_message':
