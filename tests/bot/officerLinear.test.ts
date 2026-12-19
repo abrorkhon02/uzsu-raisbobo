@@ -3,7 +3,7 @@ import type { AccessRegister } from '../../src/accessRegister';
 import { linearStatus } from '../../src/copy';
 import type { LinearUser } from '../../src/linear/types';
 import { OFFICER_DAILY_LIMIT, OFFICER_UNLINKED } from '../../src/tools/runner';
-import { FakeLinear, USERS } from '../helpers/fakeLinear';
+import { FakeLinear, STATES, TEAMS, USERS } from '../helpers/fakeLinear';
 import { text, tool } from '../helpers/fakeModel';
 import { createHarness, GROUP_ID, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
 import { BOT_MENTION, groupChat, groupText, topicText } from '../helpers/telegram';
@@ -95,6 +95,36 @@ describe('officer Linear reads are scoped to their own teams', () => {
 
     expect(result(h, 1)).toEqual({ teams: [{ key: 'OPS', name: 'Operations' }] });
     expect(result(h, 3)).toEqual({ people: ['Amina', 'Olim Linear'] });
+  });
+});
+
+describe('officer compact rows', () => {
+  it('lists the rows past 100 for an officer of two teams, without the issues of a third team', async () => {
+    const hr = { id: 'team-hr', key: 'HR', name: 'People' };
+    const linear = new FakeLinear({
+      teams: [...TEAMS, hr],
+      states: { ...STATES, 'team-hr': STATES['team-it']! },
+      users: [...USERS, OFFICER_USER],
+      members: { 'team-ops': ['lu-amina', 'lu-olim'], 'team-it': ['lu-bek', 'lu-olim'], 'team-hr': ['lu-bek'] },
+    });
+    const template = { ...linear.issues[0]!, dueDate: null, assigneeName: null, assigneeEmail: null, assigneeId: null };
+    linear.issues.length = 0;
+    const teamOf = { OPS: TEAMS[0]!, IT: TEAMS[1]!, HR: hr };
+    for (const [key, count] of [['OPS', 60], ['IT', 60], ['HR', 30]] as const) {
+      for (let n = 1; n <= count; n += 1) {
+        linear.issues.push({ ...template, id: `${key}-id-${n}`, identifier: `${key}-${n}`, title: `${key} task ${n}`, team: teamOf[key], state: { ...template.state } });
+      }
+    }
+    const h = await createHarness({ register: register(), linearClient: linear });
+    await h.rawStore.insertRegisterPerson({ name: 'Olim', telegramId: OFFICER.id, linearId: OFFICER_USER.id, source: 'card', now: h.now.value });
+
+    await ask(h, { name: 'list_issues', input: {} });
+
+    const listed = result(h, 1) as { issues: { identifier: string }[]; more: string[]; total: number };
+    expect(listed.total).toBe(120);
+    expect(listed.issues).toHaveLength(100);
+    expect(listed.more).toHaveLength(20);
+    expect([...listed.issues.map((issue) => issue.identifier), ...listed.more.map((row) => row.split(' | ')[0]!)].some((id) => id.startsWith('HR-'))).toBe(false);
   });
 });
 
