@@ -1,5 +1,5 @@
 // The small pages of rais.studentsunion.uz (privacy notice, sign-in results, errors): plain static HTML, no scripts,
-// no external assets. The home page is built from site/ (see siteBuild.ts).
+// no external assets. The home page is built from site/ (see home.ts).
 
 import { escapeText as escapeHtml } from '../format/html';
 

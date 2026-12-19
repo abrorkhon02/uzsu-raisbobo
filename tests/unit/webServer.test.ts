@@ -3,7 +3,6 @@ import type { CalendarService } from '../../src/calendar/service';
 import { createLogger } from '../../src/logger';
 import { SECURITY_HEADERS, STATE_COOKIE, startWebServer, type WebServer } from '../../src/web/server';
 import { rawRequest } from '../helpers/fakeGoogle';
-import { HOME_PAGE } from '../helpers/homePage';
 
 const CSP = "default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
@@ -26,7 +25,7 @@ function expectSecurityHeaders(headers: Record<string, string>): void {
 
 describe('web server', () => {
   it('serves the privacy page with the security headers and no scripts', async () => {
-    server = await startWebServer({ port: 0, home: HOME_PAGE, logger, calendar: null });
+    server = await startWebServer({ port: 0, logger, calendar: null });
     const privacy = await rawRequest(server.port, 'GET', '/privacy');
     expect(privacy.status).toBe(200);
     expectSecurityHeaders(privacy.headers);
@@ -44,7 +43,7 @@ describe('web server', () => {
   });
 
   it('answers 404 for an unknown route and 405 with Allow for another method', async () => {
-    server = await startWebServer({ port: 0, home: HOME_PAGE, logger, calendar: null });
+    server = await startWebServer({ port: 0, logger, calendar: null });
     const missing = await rawRequest(server.port, 'GET', '/admin');
     expect(missing.status).toBe(404);
     expectSecurityHeaders(missing.headers);
@@ -59,7 +58,7 @@ describe('web server', () => {
 
   it('gives the error page when a handler throws and keeps serving', async () => {
     const failing = { start: () => Promise.reject(new Error('boom with secret detail')) } as unknown as CalendarService;
-    server = await startWebServer({ port: 0, home: HOME_PAGE, logger, calendar: failing });
+    server = await startWebServer({ port: 0, logger, calendar: failing });
     const broken = await rawRequest(server.port, 'GET', '/oauth/google/start?t=abc');
     expect(broken.status).toBe(500);
     expect(broken.headers['cache-control']).toBe('no-store');
@@ -74,7 +73,7 @@ describe('web server', () => {
 
   it('answers 403 for a wrong Google account without naming any account', async () => {
     const wrong = { callback: () => Promise.resolve({ kind: 'wrong_account' }) } as unknown as CalendarService;
-    server = await startWebServer({ port: 0, home: HOME_PAGE, logger, calendar: wrong });
+    server = await startWebServer({ port: 0, logger, calendar: wrong });
     const page = await rawRequest(server.port, 'GET', '/oauth/google/callback?state=s1&code=c1', { cookie: `${STATE_COOKIE}=s1` });
     expect(page.status).toBe(403);
     expect(page.headers['cache-control']).toBe('no-store');
@@ -91,7 +90,7 @@ describe('web server', () => {
         return Promise.resolve({ kind: 'link_invalid' });
       },
     } as unknown as CalendarService;
-    server = await startWebServer({ port: 0, home: HOME_PAGE, logger, calendar });
+    server = await startWebServer({ port: 0, logger, calendar });
     for (const [query, headers] of [
       ['code=c1', {}],
       ['state=s1&code=c1', {}],
@@ -108,7 +107,7 @@ describe('web server', () => {
   });
 
   it('turns the OAuth routes away while the calendar is off', async () => {
-    server = await startWebServer({ port: 0, home: HOME_PAGE, logger, calendar: null });
+    server = await startWebServer({ port: 0, logger, calendar: null });
     expect((await rawRequest(server.port, 'GET', '/oauth/google/start?t=x')).status).toBe(404);
   });
 

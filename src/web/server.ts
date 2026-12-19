@@ -4,9 +4,8 @@ import { CALLBACK_PATH, START_PATH } from '../calendar/config';
 import { SCOPE_EVENTS, SCOPE_MEET_SETTINGS } from '../calendar/google';
 import type { CalendarService, CallbackOutcome } from '../calendar/service';
 import { logError, type Logger } from '../logger';
-import { homeCsp, loadHomePage } from './home';
+import { homePage, type HomePage } from './home';
 import { PAGES, privacyPage } from './pages';
-import type { HomePage } from './siteBuild';
 
 /** Headers on every response. */
 export const SECURITY_HEADERS: Readonly<Record<string, string>> = {
@@ -42,18 +41,15 @@ export interface WebOptions {
   logger: Logger;
   /** Null while the calendar is off; the server does not start then, and tests may still use the handler. */
   calendar: CalendarService | null;
-  /** The built home page; when absent it is read from dist/site, and a missing file fails the start. */
-  home?: HomePage;
+  /** Directory holding the site source (index.src.html and fonts); defaults to the repository's site/. */
+  siteDir?: string;
 }
 
 interface Reply {
   status: number;
   body: string;
   headers?: Record<string, string>;
-}
-
-interface Home extends HomePage {
-  csp: string;
+  contentType?: string;
 }
 
 function stateCookie(state: string, maxAgeSec: number): string {
@@ -89,8 +85,13 @@ function callbackReply(outcome: CallbackOutcome): Reply {
   }
 }
 
-async function routeReply(route: Route, url: URL, request: IncomingMessage, calendar: CalendarService | null, home: Home): Promise<Reply> {
-  if (route === 'home') return { status: 200, body: home.html, headers: { 'content-security-policy': home.csp } };
+async function routeReply(route: Route, url: URL, request: IncomingMessage, calendar: CalendarService | null, home: HomePage | null): Promise<Reply> {
+  if (route === 'home') {
+    if (home === null) {
+      return { status: 503, body: 'The home page is temporarily unavailable.\n', contentType: 'text/plain; charset=utf-8' };
+    }
+    return { status: 200, body: home.html, headers: { 'content-security-policy': home.csp } };
+  }
   if (route === 'privacy') return { status: 200, body: privacyPage() };
   if (calendar === null) return { status: 404, body: PAGES.notFound() };
   if (route === 'start') {
@@ -114,9 +115,11 @@ async function routeReply(route: Route, url: URL, request: IncomingMessage, cale
  * line with the error class only; the request URL, query, headers and client
  * address are never logged, and no proxy header is read.
  */
-export function createWebHandler(options: WebOptions & { home: HomePage }): (request: IncomingMessage, response: ServerResponse) => void {
+export function createWebHandler(
+  options: WebOptions,
+  home: HomePage | null,
+): (request: IncomingMessage, response: ServerResponse) => void {
   const { logger } = options;
-  const home: Home = { ...options.home, csp: homeCsp(options.home.scriptHashes) };
   const handle = async (request: IncomingMessage, response: ServerResponse): Promise<void> => {
     let route: Route | undefined;
     let reply: Reply;
@@ -138,7 +141,7 @@ export function createWebHandler(options: WebOptions & { home: HomePage }): (req
     for (const [name, value] of Object.entries(SECURITY_HEADERS)) response.setHeader(name, value);
     if (route === 'start' || route === 'callback') response.setHeader('cache-control', 'no-store');
     for (const [name, value] of Object.entries(reply.headers ?? {})) response.setHeader(name, value);
-    response.setHeader('content-type', 'text/html; charset=utf-8');
+    response.setHeader('content-type', reply.contentType ?? 'text/html; charset=utf-8');
     response.end(reply.body);
     logger.info({ event: 'http_request', route: route ?? 'unknown', status: reply.status }, 'http request');
   };
@@ -157,7 +160,16 @@ export interface WebServer {
 
 /** Starts the server on 127.0.0.1 only; nginx with TLS is the one proxy in front of it. */
 export async function startWebServer(options: WebOptions & { port: number }): Promise<WebServer> {
-  const server: Server = createServer(createWebHandler({ ...options, home: options.home ?? loadHomePage() }));
+  // A home page that cannot be built leaves the rest of the site up; the failure is logged once here, not per request.
+  let home: HomePage | null;
+  try {
+    home = homePage(options.siteDir);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    options.logger.error({ event: 'home_page_unavailable' }, message);
+    home = null;
+  }
+  const server: Server = createServer(createWebHandler(options, home));
   server.requestTimeout = 15_000;
   server.headersTimeout = 10_000;
   server.on('clientError', (_error, socket) => {
