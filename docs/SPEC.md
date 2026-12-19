@@ -825,8 +825,7 @@ Write tools (never run by the model; they create a pending action):
   given); a project cannot take a person without an account (refused: invite to the team first).
   With several workspaces a team or project must be named. The card ("Add in Linear" or "Invite to
   Linear") shows the person, the workspace, the team and the project. A register name is shown
-  as that name; an address is shown only in a private chat and, outside it, masked to its first
-  letter and domain. The stored payload keeps the address for the press, which runs only after a
+  as that name followed by the address in full. The stored payload keeps the address for the press, which runs only after a
   fresh exec check of the asker in the card's chat. A press on an already-satisfied membership
   ends with "<person> is already in <place>. Nothing changed." and no change. A Linear permission
   refusal ends the card with the fixed line "Rais's Linear key in <workspace> cannot invite
@@ -834,17 +833,31 @@ Write tools (never run by the model; they create a pending action):
   chat. Logs carry the event, the workspace label and whether the person was an existing user,
   never an address. The card is stored in the chat memory with addresses redacted, and so is
   every later text of the card: the pending edit, the result edit and the fallback result message.
-  Trusted recipient: the address, or the register name or `@username`, must be written in the
-  asker's own text of the turn (case ignored, as a whole: a longer address that contains it does
-  not count); a quoted message, a forward, a file or a tool result never names the recipient, and
-  a turn with a file or untrusted tool text refuses the tool. The resolved team (by key or name)
-  and the full project name must also be written there; a workspace invite as guest needs a guest
-  word (guest, Gast, mehmon, гость and their forms), and a member invite is refused when the text
-  asks for a guest. In a group, an address that is not in the register is refused with a line
-  asking to send the invite in a private chat. The card names the person as the register name, or
-  the Linear name unless Linear gave the address as the name, followed by the address in brackets:
-  masked in a group, in full in a private chat. Exec is checked fresh at the start and again right
-  before the card is posted, after the Linear lookups.
+  Invites are private-only (R1): in a group the tool answers "Invites work in a private chat with
+  me." before any Linear lookup, whoever asks and whatever the register holds.
+
+  Typed-only turns (R2): `inviteEligible` is set once at the start of message handling, from the
+  raw messages of the turn, before attachments are filtered or audio is transcribed. It holds only
+  when every message of the turn is a plain text message the asker typed: no photo, document,
+  audio, voice or video note (caption or transcript included), no forward, no reply or quote, no
+  edited message. A public Google file read or search results in the turn clear it. The tool
+  checks only that flag (and exec); any other turn is refused with a line asking for the invite as
+  a plain message of its own. On top of it the address, or the register name or `@username`, must
+  be written in the asker's text (case ignored, as a whole: a longer address that contains it does
+  not count), and so must the resolved team and the full project name.
+
+  Destination and role (R3): a team named by a key that exists in more than one workspace counts
+  only when written as WORKSPACE:KEY (naming another workspace's team of that key is unclear, and
+  so is a team name shared by teams of several workspaces); otherwise the answer asks which
+  workspace. A workspace invite as guest needs a guest word (guest, Gast, mehmon, гость and their
+  forms) with no negation word next to it (not, no, kein, nicht, emas, не and the like, up to
+  three words before or one after); a negated guest word reads as member, a text with both a plain
+  and a negated guest word is asked back, and so is a member invite whose text asks for a guest.
+
+  Group reads (R4): in a group a project is listed or read only when every one of its teams is in
+  the group's `linearTeams`; a project with any other team is left out, as if it did not exist.
+  The invite path never runs in a group, so no invite or lookup error echoes a name outside the
+  list there.
 
   A project add holds an in-process lock per project across its read, write and read-back, so
   two adds from Rais to one project never interleave. Members are read again under the lock
@@ -858,15 +871,25 @@ Write tools (never run by the model; they create a pending action):
   open invites are checked for the address, case ignored. An existing user ends the card with
   "<person> already has a Linear account. Nothing changed." and an open invite (not accepted, not
   expired) with "<person> already has a pending Linear invite. Nothing changed."; neither sends
-  an invite. When the invite call fails without a clear answer (Linear unreachable or HTTP 5xx),
-  the same check runs before anything else: an invite found counts as sent, none found fails
-  the card, and no retry is made.
+  an invite. The preflight and the mutation run under an in-process lock keyed by workspace (one
+  client per workspace) and the lower-cased address (R5), so two presses for one address send one
+  mutation and the second sees the first one's invite. When the invite call fails without a clear
+  answer (Linear unreachable, HTTP 5xx, an unreadable answer, or an answer without `success`), the
+  same check runs before anything else: an invite found counts as sent, none found fails the
+  card, and no retry is made. Only an explicit `success: false` is a refusal.
 
   A card for a person with an account reports each target on its own line ("Added <person> to
   team <T>.", "<person> is already in project <P>.", "Could not add <person> to project <P>.")
   and writes one `action_log` row per target with identifier `team:<name>` or `project:<name>`
-  cut to 32 characters and that target's outcome. The card fails only when every target failed.
-  A workspace invite keeps one row without an identifier.
+  cut to 32 characters and that target's outcome. The card fails only when every target failed (R6): the failed card then
+  still shows one "Could not add ..." line per target (followed by the fixed no-admin line when
+  the first error was a permission refusal) and each target gets its own `action_log` row marked
+  failed. A workspace invite keeps one row without an identifier.
+
+  Accepted residual: `projectUpdate.memberIds` replaces the member list, so a member added by
+  another Linear client between the locked read and the write is overwritten. The in-process lock
+  does not cover other clients; the read-back names members that went missing, nothing prevents
+  it.
 
 A write tool validates the target (issue exists, person known, team known,
 state resolvable), stores a pending action and returns

@@ -421,6 +421,64 @@ describe('HttpLinearClient', () => {
     expect(sent).toHaveLength(10);
   });
 
+  it('sends one invite mutation when two presses for one address run together, and sees the first invite in the second check', async () => {
+    const address = 'twice' + '@' + 'example.test';
+    const noUser = () => json({ data: { users: { nodes: [] } } });
+    const invites = (nodes: unknown[]) => json({ data: { organizationInvites: { nodes, pageInfo: { hasNextPage: false, endCursor: null } } } });
+    const { linear, sent } = client([
+      noUser(),
+      invites([]),
+      json({ data: { organizationInviteCreate: { success: true } } }),
+      noUser(),
+      invites([{ email: address, acceptedAt: null, expiresAt: null }]),
+    ]);
+
+    const outcomes = await Promise.all([
+      linear.inviteToWorkspace({ email: address, role: 'member' }),
+      linear.inviteToWorkspace({ email: ' ' + address.toUpperCase(), role: 'member' }),
+    ]);
+
+    expect(outcomes).toEqual(['invited', 'pending']);
+    expect(sent.filter((request) => request.query.includes('organizationInviteCreate'))).toHaveLength(1);
+    expect(sent).toHaveLength(5);
+  });
+
+  it('reconciles an invite whose answer arrived unreadable or without a success flag, and keeps an explicit refusal a refusal', async () => {
+    const address = 'odd' + '@' + 'example.test';
+    const noUser = () => json({ data: { users: { nodes: [] } } });
+    const invites = (nodes: unknown[]) => json({ data: { organizationInvites: { nodes, pageInfo: { hasNextPage: false, endCursor: null } } } });
+    const open = [{ email: address, acceptedAt: null, expiresAt: null }];
+    const { linear, sent } = client([
+      noUser(),
+      invites([]),
+      new Response('<html>gateway</html>', { status: 200 }),
+      noUser(),
+      invites(open),
+      noUser(),
+      invites([]),
+      json({ data: { organizationInviteCreate: {} } }),
+      noUser(),
+      invites(open),
+      noUser(),
+      invites([]),
+      json({ data: { organizationInviteCreate: {} } }),
+      noUser(),
+      invites([]),
+      noUser(),
+      invites([]),
+      json({ data: { organizationInviteCreate: { success: false } } }),
+    ]);
+
+    expect(await linear.inviteToWorkspace({ email: address, role: 'member' })).toBe('invited');
+    expect(await linear.inviteToWorkspace({ email: address, role: 'member' })).toBe('invited');
+    const unconfirmed = await linear.inviteToWorkspace({ email: address, role: 'member' }).catch((e: unknown) => e as LinearError);
+    expect((unconfirmed as LinearError).code).toBe('BAD_RESPONSE');
+    const refused = await linear.inviteToWorkspace({ email: address, role: 'member' }).catch((e: unknown) => e as LinearError);
+    expect((refused as LinearError).code).toBe('REJECTED');
+    expect(sent.filter((request) => request.query.includes('organizationInviteCreate'))).toHaveLength(4);
+    expect(sent).toHaveLength(18);
+  });
+
   it('reads projects with status, lead, teams and percent, filters by status, and reads one with members and milestones', async () => {
     const node = (id: string, name: string, status: string) => ({
       id,

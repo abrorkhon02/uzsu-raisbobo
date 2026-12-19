@@ -488,8 +488,9 @@ export class Assistant {
 
       if (response.content.some(isSearchBlock)) {
         searchedInTurn = true;
-        // Search results are untrusted: earlier grants are dropped and no more are given in this turn.
+        // Search results are untrusted: earlier grants are dropped and no more are given in this turn, and no invite either.
         closePings(turn.context.turn?.pings);
+        if (turn.context.turn) turn.context.turn.inviteEligible = false;
       }
 
       switch (response.stop_reason) {

@@ -143,6 +143,12 @@ export interface TurnFacts {
   untrusted?: boolean;
   /** The text the asker typed in this turn, without the replied-to message, forwards, files or tool results. */
   askerText?: string;
+  /**
+   * Set once, when the turn is built from the raw messages: every message is plain text the asker typed, with no
+   * attachment, forward, reply, quote or edit. Cleared when untrusted text (search results, a public file) enters the
+   * turn. The only fact the invite tool trusts.
+   */
+  inviteEligible?: boolean;
 }
 
 /**
@@ -665,11 +671,12 @@ export class ToolRunner {
   }
 
   /**
-   * Builds the card of a Linear invite. The person is an email or a register entry; an existing Linear user is added to
-   * the team and/or project, a new email gets a workspace invite. Nothing is written until an exec presses the card; an
-   * address is shown in full only in a private chat. The address or register name, the team, the project and a guest
-   * role must each be written in the asker's own text of this turn: a quote, forward, file or tool result never names
-   * the recipient. Exec is checked again right before the card is posted.
+   * Builds the card of a Linear invite. Invites run only in a private chat with an exec, from a turn whose every message
+   * is plain text the asker typed (`inviteEligible`); a group gets INVITE_PRIVATE_ONLY before anything is looked up.
+   * The person is an email or a register entry; an existing Linear user is added to the team and/or project, a new
+   * email gets a workspace invite. The address or register name, the team (with its workspace when its key is in more
+   * than one), the project and the role must each follow from the asker's own words; anything unclear is asked back.
+   * Nothing is written until the exec presses the card, and exec is checked again right before the card is posted.
    */
   private async proposeInvite(input: ToolInput<'linear_invite'>, context: ExecToolContext): Promise<ToolOutcome> {
     const { store, linear, logger } = this.options;
@@ -677,22 +684,21 @@ export class ToolRunner {
       logger.info({ event: 'linear_invite_refused', reason }, 'linear invite refused');
       throw new ToolInputError(message);
     };
+    if (context.chat.type !== 'private') refuse('group', INVITE_PRIVATE_ONLY);
     // The same fresh check the press runs, past the membership cache: access revoked a moment ago gets no card.
     const stillExec = async (): Promise<void> => {
       if (!(await this.options.actions.execNow(context.asker.telegramId, context.placement.chatId))) refuse('not_exec', 'You can no longer invite people to Linear from this chat. Nothing was proposed.');
     };
     await stillExec();
-    if (context.fileTurn === true || context.turn?.untrusted === true) refuse('untrusted_turn', INVITE_UNTRUSTED_TURN);
+    if (context.turn?.inviteEligible !== true) refuse('untrusted_turn', INVITE_UNTRUSTED_TURN);
     const typed = context.turn?.askerText ?? '';
     const role = input.role ?? 'member';
-    const group = context.chat.type !== 'private';
     let email: string;
     let registerName: string | null = null;
     if (INVITE_EMAIL.test(input.person)) {
       if (!writtenIn(typed, input.person, true)) refuse('address_not_typed', INVITE_NOT_TYPED);
       email = input.person.toLowerCase();
       registerName = (await store.findRegisterPersonByContact({ email }))?.name ?? null;
-      if (group && registerName === null) refuse('unregistered_in_group', INVITE_UNREGISTERED_IN_GROUP);
     } else {
       if (!writtenIn(typed, input.person, false)) refuse('name_not_typed', INVITE_NOT_TYPED);
       const matches = await store.matchRegisterPeople(input.person, { email: false });
@@ -705,7 +711,11 @@ export class ToolRunner {
     }
     const team = input.team === undefined ? null : (await this.findTeam(input.team, null)).team;
     const project = input.project === undefined ? null : await this.findProject(input.project, null);
-    if (team !== null && !writtenIn(typed, team.key, false) && !writtenIn(typed, team.name, false)) refuse('team_not_typed', `The team must be named in the person's own message, as ${team.key} or ${team.name}. Nothing was proposed.`);
+    if (team !== null) {
+      const named = teamNamedIn(typed, team, await linear.listTeams());
+      if (named.kind === 'missing') refuse('team_not_typed', `The team must be named in the person's own message, as ${named.as}. Nothing was proposed.`);
+      if (named.kind === 'unclear') refuse('team_unclear', `Team ${team.key} is in more than one Linear workspace (${named.workspaces.join(', ')}). Ask which one, written as WORKSPACE:KEY, for example ${named.workspaces[0]}:${team.key}. Nothing was proposed.`);
+    }
     if (project !== null && !writtenIn(typed, project.name, false)) refuse('project_not_typed', `The project must be named in full in the person's own message: ${project.name}. Nothing was proposed.`);
     if (team !== null && project !== null && workspaceOf(team.id) !== workspaceOf(project.id)) refuse('workspace_mismatch', 'That team and that project are in different Linear workspaces. Nothing was proposed.');
     const labels = linear.workspaceLabels?.() ?? [];
@@ -721,17 +731,13 @@ export class ToolRunner {
       workspace,
       role,
     };
-    // A card names the person by the register name, else their Linear name unless Linear gave the address as the name;
-    // the address is masked outside a private chat.
-    const labelOf = (name: string | null): string => {
-      const address = group ? maskEmail(email) : email;
-      return name === null ? address : `${name} (${address})`;
-    };
+    // A card names the person by the register name, else their Linear name unless Linear gave the address as the name.
+    const labelOf = (name: string | null): string => (name === null ? email : `${name} (${email})`);
     if (user === null) {
-      // The role applies only to a workspace invite: it must be the one the asker's own words ask for.
-      if ((role === 'guest') !== GUEST_WORDS.some((word) => writtenIn(typed, word, false))) {
-        refuse('role_not_typed', role === 'guest' ? 'A guest invite needs the word guest in the person\'s own message. Nothing was proposed.' : 'The person\'s message asks for a guest: propose the invite with role guest. Nothing was proposed.');
-      }
+      // The role applies only to a workspace invite: it must be the one the asker's own words ask for, else it is asked back.
+      const asked = guestAsked(typed);
+      if (role === 'guest' && asked === 'member') refuse('role_not_typed', INVITE_GUEST_NOT_TYPED);
+      if (asked === 'unclear' || (role === 'member' && asked === 'guest')) refuse('role_unclear', INVITE_ROLE_UNCLEAR);
       if (project !== null) refuse('project_needs_user', `${registerName ?? 'That person'} has no Linear account in ${workspace ?? 'that workspace'} yet. Invite them to the team first; a project takes only people who have an account.`);
       logger.info({ event: 'linear_invite_proposed', workspace, existing: false }, 'linear invite proposed');
       await stillExec();
@@ -1573,7 +1579,10 @@ export class ToolRunner {
         return fail(ERROR_NOTICE);
       default:
         closePings(context.turn?.pings);
-        if (context.turn) context.turn.untrusted = true;
+        if (context.turn) {
+          context.turn.untrusted = true;
+          context.turn.inviteEligible = false;
+        }
         return ok({ result: result.outcome, content: result.text ?? '' });
     }
   }
@@ -2312,11 +2321,63 @@ export class ToolRunner {
 /** The Linear lists a group sees only for the teams the access register names for it. */
 const AUDIENCE_READS: ReadonlySet<ToolName> = new Set<ToolName>(['list_team_members', 'list_projects', 'get_project', 'list_views']);
 
-export const INVITE_UNTRUSTED_TURN = 'Linear invites are not proposed in a turn that read a file or other untrusted text. Tell the person to send the invite in a message of its own. Nothing was proposed.';
-export const INVITE_NOT_TYPED = 'The person to invite must be written in the asker\'s own message, not in a quote, forward or file. Tell them to type the address or register name. Nothing was proposed.';
-export const INVITE_UNREGISTERED_IN_GROUP = 'That address is not in the register. Tell the person to send this invite in a private chat with Rais. Nothing was proposed.';
+/** The fixed answer of the invite tool in any chat but a private one; nothing is looked up first. */
+export const INVITE_PRIVATE_ONLY = 'Invites work in a private chat with me.';
+export const INVITE_UNTRUSTED_TURN = 'Linear invites are proposed only from a message the person typed themselves: no file, photo, recording, forward, reply, quote, edit or search in the turn. Tell them to send the invite as a plain message of its own. Nothing was proposed.';
+export const INVITE_NOT_TYPED = 'The person to invite must be written in the asker\'s own message. Tell them to type the address or register name. Nothing was proposed.';
+export const INVITE_GUEST_NOT_TYPED = 'A guest invite needs the word guest in the person\'s own message. Nothing was proposed.';
+export const INVITE_ROLE_UNCLEAR = 'Ask whether the person should join as a guest or as a member. Nothing was proposed.';
 /** Words that ask for a guest invite, in the languages the bot is written to in. */
-const GUEST_WORDS: readonly string[] = ['guest', 'guests', 'gast', 'gäste', 'mehmon', 'гость', 'гостя', 'гостем', 'гостю'];
+const GUEST_WORDS: ReadonlySet<string> = new Set(['guest', 'guests', 'gast', 'gäste', 'mehmon', 'гость', 'гостя', 'гостем', 'гостю']);
+/** Words that turn a guest word next to them into its opposite ("not as a guest", "kein Gast", "mehmon emas", "не гость"). */
+const NEGATION_WORDS: ReadonlySet<string> = new Set(['not', 'no', 'never', 'without', "don't", 'dont', "isn't", 'non', 'nicht', 'kein', 'keine', 'keinen', 'keiner', 'ohne', 'emas', "yo'q", 'yoq', 'не', 'нет', 'без']);
+/** How many words before a guest word a negation still reaches ("not as a guest"); one word after it ("mehmon emas"). */
+const NEGATION_REACH = 3;
+
+/**
+ * The role the asker's own words ask for: `guest` when a guest word stands with no negation next to it, `member` when
+ * there is no guest word or every one is negated, `unclear` when both a plain and a negated guest word are written.
+ */
+export function guestAsked(text: string): 'guest' | 'member' | 'unclear' {
+  const words = text.toLowerCase().replace(/[\u2018\u2019`]/g, "'").match(/[\p{L}\p{N}']+/gu) ?? [];
+  let plain = false;
+  let negated = false;
+  words.forEach((word, at) => {
+    if (!GUEST_WORDS.has(word)) return;
+    const near = [...words.slice(Math.max(0, at - NEGATION_REACH), at), ...words.slice(at + 1, at + 2)];
+    if (near.some((other) => NEGATION_WORDS.has(other))) negated = true;
+    else plain = true;
+  });
+  if (plain && negated) return 'unclear';
+  return plain ? 'guest' : 'member';
+}
+
+/**
+ * Whether the asker's own words name `team`. A key shared by teams of several workspaces counts only written as
+ * WORKSPACE:KEY, and naming another workspace's team of that key makes it unclear; a team name counts when no other
+ * team has it.
+ */
+function teamNamedIn(typed: string, team: LinearTeam, all: readonly LinearTeam[]): { kind: 'named' } | { kind: 'missing'; as: string } | { kind: 'unclear'; workspaces: string[] } {
+  const key = team.key.toLowerCase();
+  const sameKey = all.filter((candidate) => candidate.key.toLowerCase() === key);
+  const qualified = (candidate: LinearTeam): string | null => {
+    const workspace = workspaceOf(candidate.id);
+    return workspace === null ? null : `${workspace}:${candidate.key}`;
+  };
+  const writtenQualified = (candidate: LinearTeam): boolean => {
+    const written = qualified(candidate);
+    return written !== null && writtenIn(typed, written, false);
+  };
+  const shared = sameKey.length > 1;
+  const unclear = { kind: 'unclear' as const, workspaces: sameKey.map((candidate) => workspaceOf(candidate.id) ?? '?') };
+  if (sameKey.some((candidate) => candidate.id !== team.id && writtenQualified(candidate))) return unclear;
+  if (writtenQualified(team)) return { kind: 'named' };
+  if (writtenIn(typed, team.name, false)) {
+    return all.filter((candidate) => candidate.name.toLowerCase() === team.name.toLowerCase()).length > 1 ? unclear : { kind: 'named' };
+  }
+  if (!writtenIn(typed, team.key, false)) return { kind: 'missing', as: `${shared ? (qualified(team) ?? team.key) : team.key} or ${team.name}` };
+  return shared ? unclear : { kind: 'named' };
+}
 
 /**
  * Whether `wanted` is written in `text` as a whole, case ignored. A name may not run on into a letter or digit; an
@@ -2356,8 +2417,12 @@ function maskEmail(email: string): string {
   return at <= 0 ? '***' : `${email[0]}***${email.slice(at)}`;
 }
 
-/** Whether a project belongs to one of the reachable teams. */
+/**
+ * Whether a project may be shown to a reader of `scope`. In a group (`chat`) every one of its teams must be on the
+ * group's list, so no off-list team name or detail is shown; an officer's own reach needs one of their teams.
+ */
 function projectInScope(project: LinearProject, scope: TeamScope): boolean {
+  if (scope.chat === true) return project.teams.length > 0 && project.teams.every((team) => scope.teamIds.has(team.id));
   return project.teams.some((team) => scope.teamIds.has(team.id));
 }
 

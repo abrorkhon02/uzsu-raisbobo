@@ -374,7 +374,7 @@ export function messageComposer(options: MessageHandlerOptions): { composer: Com
     const asker = { id: from.id, tier: tier.kind === 'exec' && execChat ? ('exec' as const) : ('member' as const) };
     // The turn ends only once its own question, every answer and every card it posted are stored.
     const stored = [messageRecorded(ctx), ...launch.alsoStored];
-    const facts = { ...turnFacts(message), ...(launch.siblingIds.length > 0 ? { siblingIds: launch.siblingIds } : {}), stored, cards: { posted: 0 }, pings: newTurnPings() };
+    const facts = { ...turnFacts(message), ...(launch.siblingIds.length > 0 ? { siblingIds: launch.siblingIds } : {}), stored, cards: { posted: 0 }, pings: newTurnPings(), inviteEligible: launch.inviteEligible };
     // A forward, another person's recording, or an uploaded audio file, is untrusted input like a file: no pinging in that turn.
     const untrusted = forwarded.length > 0 || voices.some(untrustedVoice(from.id));
     if (untrusted) closePings(facts.pings);
@@ -477,6 +477,8 @@ export function messageComposer(options: MessageHandlerOptions): { composer: Com
       }
     }
     const ids = [...new Set(parts.map((part) => part.message.message_id))].filter((id) => id !== anchor.message.message_id);
+    // Decided from the raw messages, before any attachment is filtered or any recording transcribed.
+    const inviteEligible = parts.every((part) => typedOnly(part.message));
     return startTurn({
       ctx: anchor.ctx,
       message: anchor.message,
@@ -488,6 +490,7 @@ export function messageComposer(options: MessageHandlerOptions): { composer: Com
       alsoStored: parts.map((part) => messageRecorded(part.ctx)),
       siblingIds: ids,
       followUp: burst.followUp,
+      inviteEligible,
     });
   }
   return { composer, flushBursts: () => bursts.flushAll() };
@@ -504,6 +507,22 @@ function joinWords(words: readonly string[]): string {
   });
   const question = kept.join('\n');
   return deep ? (question === '' ? '/deep' : `/deep ${question}`) : question;
+}
+
+/**
+ * Whether a message is only words its sender typed: a text message (so no photo, document, audio, voice or other
+ * attachment), not forwarded, not edited, not replying to or quoting any message. Anything else may carry somebody
+ * else's words, a caption or a transcript.
+ */
+export function typedOnly(message: Message): boolean {
+  return (
+    typeof message.text === 'string' &&
+    !isForwarded(message) &&
+    message.edit_date === undefined &&
+    !hasReplyAnchor(message) &&
+    message.external_reply === undefined &&
+    message.quote === undefined
+  );
 }
 
 /** Whether a message carries a real reply (not a topic's opening message), which anchors a turn of its own. */
@@ -529,6 +548,7 @@ function mergeLaunches(launches: readonly Launch[]): Launch {
     forwarded: [],
     alsoStored: launches.flatMap((launch) => launch.alsoStored),
     siblingIds: [...ids],
+    inviteEligible: launches.every((launch) => launch.inviteEligible),
   };
 }
 
@@ -612,6 +632,8 @@ interface Launch {
   siblingIds: number[];
   /** The burst began while an earlier turn of the sender in this conversation was still running. */
   followUp: boolean;
+  /** Every message of the launch is plain text the sender typed (`typedOnly`): the one fact a Linear invite may run on. */
+  inviteEligible: boolean;
 }
 
 /** A recording of a turn, before it is downloaded. */

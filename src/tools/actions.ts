@@ -715,6 +715,12 @@ export function cardResultText(
 ): string {
   if (payload.kind === 'update_issues') return updateIssuesResultText(payload, state, today, note, results);
   if (state === 'cancelled') return cardStatus.cancelled;
+  if (state === 'failed' && payload.kind === 'linear_invite' && targets !== undefined && targets.length > 0) {
+    const person = escapeHtml(shown(payload.personLabel, MAX_TITLE_ON_CARD));
+    const lines = targets.flatMap((target) => inviteTargetLines(person, target));
+    if (note === 'no_admin') lines.push(inviteStatus.noAdmin(payload.workspace));
+    return lines.join('\n');
+  }
   if (state !== 'done') {
     const status = statusLine(payload, state, note) ?? cardStatus[state] ?? '';
     return status === '' ? '' : `${resultTarget(payload)}: ${status}`;
@@ -1028,6 +1034,16 @@ function forgetCardStatus(state: CardState): string | null {
   return cardStatus[state];
 }
 
+/** Every target of an invite failed: the first Linear error, with the outcome of each target for the card and the audit. */
+export class InviteTargetsFailed extends Error {
+  constructor(
+    readonly targets: InviteTargetResult[],
+    readonly first: unknown,
+  ) {
+    super('every invite target failed');
+  }
+}
+
 export interface ExecutionResult {
   identifier: string | null;
   /** Link to a created issue. */
@@ -1130,7 +1146,7 @@ async function runInvite(linear: LinearClient, payload: Extract<ActionPayload, {
       targets.push({ target: attempt.target, name: attempt.name, outcome: 'failed' });
     }
   }
-  if (targets.length > 0 && targets.every((target) => target.outcome === 'failed')) throw firstError;
+  if (targets.length > 0 && targets.every((target) => target.outcome === 'failed')) throw new InviteTargetsFailed(targets, firstError);
   if (targets.length > 0 && targets.every((target) => target.outcome === 'already')) return { identifier: null, note: 'already', targets };
   return { identifier: null, targets };
 }

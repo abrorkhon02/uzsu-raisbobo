@@ -54,9 +54,12 @@ export interface HttpLinearOptions {
  */
 const projectLock = new KeyedLock();
 
+/** Serialises the preflight and the mutation of workspace invites per address inside this process. */
+const inviteLock = new KeyedLock();
+
 /** Failures where Linear may have applied a mutation before the answer was lost. */
 function ambiguousFailure(error: unknown): boolean {
-  return error instanceof LinearError && (error.code === 'NETWORK' || /^HTTP_5\d\d$/.test(error.code));
+  return error instanceof LinearError && (error.code === 'NETWORK' || error.code === 'BAD_RESPONSE' || /^HTTP_5\d\d$/.test(error.code));
 }
 
 interface GraphQlResponse {
@@ -498,6 +501,13 @@ export class HttpLinearClient implements LinearClient {
   }
 
   async inviteToWorkspace(invite: WorkspaceInvite): Promise<InviteOutcome> {
+    // One client serves one workspace, so the address alone keys the lock: preflight and mutation of two presses for
+    // one address cannot interleave, and the second sees the first one's invite.
+    const email = invite.email.trim();
+    return inviteLock.run(email.toLowerCase(), () => this.inviteLocked({ ...invite, email }));
+  }
+
+  private async inviteLocked(invite: WorkspaceInvite): Promise<InviteOutcome> {
     const known = await this.knownAddress(invite.email);
     if (known !== null) return known;
     const input: Record<string, unknown> = { email: invite.email, role: invite.role === 'guest' ? 'guest' : 'user' };
@@ -511,11 +521,16 @@ export class HttpLinearClient implements LinearClient {
         { input },
       );
     } catch (error) {
-      // The answer was lost, not refused: the invite may exist. The same check decides before anyone retries.
+      // The answer was lost or unreadable, not refused: the invite may exist. The same check decides before anyone retries.
       if (ambiguousFailure(error) && (await this.knownAddress(invite.email)) !== null) return 'invited';
       throw error;
     }
-    if (data.organizationInviteCreate?.success !== true) throw new LinearError('organizationInviteCreate was not successful', 'REJECTED');
+    // Only an explicit false is a refusal; a missing flag is an unreadable answer and is checked like a lost one.
+    if (data.organizationInviteCreate?.success === false) throw new LinearError('organizationInviteCreate was not successful', 'REJECTED');
+    if (data.organizationInviteCreate?.success !== true) {
+      if ((await this.knownAddress(invite.email)) !== null) return 'invited';
+      throw new LinearError('organizationInviteCreate was not confirmed', 'BAD_RESPONSE');
+    }
     return 'invited';
   }
 
