@@ -1,15 +1,13 @@
 import type Anthropic from '@anthropic-ai/sdk';
 import { describe, expect, it } from 'vitest';
-import { CODE_REQUESTS_SPENT, CodeAgent, MAX_CODE_CALLS_PER_DAY, MAX_GITHUB_CALLS_PER_ASK, MAX_PLAIN_CHARS, MAX_RUNNING_ASKS, type CodeAsk } from '../../src/code/agent';
-import { PLAIN_FALLBACK } from '../../src/code/mode';
-import { CodeRepos, HttpCodeSource, type CodeRepo } from '../../src/github/code';
+import { CODE_REQUESTS_SPENT, CODE_WITHHELD_NOTICE, CodeAgent, MAX_CODE_CALLS_PER_DAY, MAX_GITHUB_CALLS_PER_ASK, MAX_RUNNING_ASKS, type CodeAsk } from '../../src/code/agent';
+import { CodeRepos, HttpCodeSource, SKIPPED_FILE, type CodeRepo } from '../../src/github/code';
 import { createLogger } from '../../src/logger';
-import { message, text, tools, type Step } from '../helpers/fakeModel';
+import { text, tools, type Step } from '../helpers/fakeModel';
 
 const REPOS = new CodeRepos(['example-org/verifier-app']);
 const VERIFIER = REPOS.resolve('verifier-app') as CodeRepo;
 const NOW = new Date('2026-12-17T10:00:00.000Z');
-const DRAFT_MARK = 'DRAFT_BODY_MARKER_5512';
 const QUESTION = 'How does the door check work?';
 
 const json = (body: unknown): Response => new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } });
@@ -36,7 +34,7 @@ function build(steps: Step[], source?: HttpCodeSource): { agent: CodeAgent; requ
   return { agent, requests };
 }
 
-const ask = (mode: CodeAsk['mode']): CodeAsk => ({ question: QUESTION, repo: VERIFIER, mode, userId: 7, pool: 'member' });
+const ask = (): CodeAsk => ({ question: QUESTION, repo: VERIFIER, userId: 7, pool: 'member' });
 
 describe('request caps (I8)', () => {
   it('makes at most 24 GitHub calls in one ask and gives the rest the limit result', async () => {
@@ -51,7 +49,7 @@ describe('request caps (I8)', () => {
     const reads = Array.from({ length: 30 }, (_, index) => ({ name: 'code_read', input: { repo: 'verifier-app', path: `src/file${index}.ts` } }));
     const { agent, requests } = build([tools(...reads), text('Draft answer.')], source);
 
-    const outcome = await agent.answer(ask('technical'));
+    const outcome = await agent.answer(ask());
 
     expect(outcome).toEqual({ text: 'Draft answer.', ok: true });
     expect(MAX_GITHUB_CALLS_PER_ASK).toBe(24);
@@ -89,80 +87,71 @@ describe('request caps (I8)', () => {
   });
 });
 
-describe('plain rewrite (I4)', () => {
-  const investigation = (): Step[] => [text(`${DRAFT_MARK} The door check reads src/pass/scan.ts and compares the member list.`)];
+describe('plain answers only (P1)', () => {
+  it('runs one sub-agent whose prompt forbids code, paths, line numbers and file values, with no rewrite call', async () => {
+    const { agent, requests } = build([text('Members show their pass at the door and it opens when the pass is valid.')]);
 
-  it('sends the rewrite call no tools and only the question and the draft, and uses its output', async () => {
-    const { agent, requests } = build([...investigation(), text('Members show their pass at the door and it opens when the pass is valid.')]);
-
-    const outcome = await agent.answer(ask('plain'));
+    const outcome = await agent.answer(ask());
 
     expect(outcome).toEqual({ text: 'Members show their pass at the door and it opens when the pass is valid.', ok: true });
-    expect(requests).toHaveLength(2);
-    const rewrite = requests[1]!;
-    expect(rewrite.tools).toBeUndefined();
-    expect(JSON.stringify(rewrite.system)).toContain('NEEDS_IT');
-    const user = JSON.stringify(rewrite.messages);
-    expect(rewrite.messages).toHaveLength(1);
-    expect(user).toContain(QUESTION);
-    expect(user).toContain(DRAFT_MARK);
+    expect(requests).toHaveLength(1);
+    const system = JSON.stringify(requests[0]!.system);
+    for (const rule of ['plain human words only', 'Never write code, a code block, a snippet, file contents, a file path, a line number', 'any value read from a file']) {
+      expect(system).toContain(rule);
+    }
   });
 
-  it('never returns the investigation draft', async () => {
-    const { agent } = build([...investigation(), text('Members show their pass at the door and it opens when the pass is valid.')]);
-    const outcome = await agent.answer(ask('plain'));
-    expect(outcome.text).not.toContain(DRAFT_MARK);
-    expect(outcome.text).not.toContain('scan.ts');
+  it('turns a failed run into the failure line, with no detail', async () => {
+    const { agent } = build([new Error('boom')]);
+    const outcome = await agent.answer(ask());
+    expect(outcome.ok).toBe(false);
+    expect(outcome.text).not.toContain('boom');
   });
+});
 
-  const fallbacks: [string, Step][] = [
-    ['a failed rewrite call', new Error('boom')],
-    ['a rewrite cut off at the token limit', message([{ type: 'text', text: 'Members show their pass at the door and', citations: null }], 'max_tokens')],
-    ['NEEDS_IT', text('NEEDS_IT')],
-    ['an empty rewrite', text('   ')],
-    ['a rewrite over 500 characters', text(`${'Members get a pass at the door. '.repeat(20)}`)],
+describe('file reads (P3)', () => {
+  it('tells the sub-agent a file with a credential literal was skipped and never shows its text', async () => {
+    const source = new HttpCodeSource({
+      tokens: { 'example-org': 'test-token-for-org-00000000' },
+      fetch: ((url: string) => Promise.resolve(file('const SKIP_BODY_MARK = 1;\nconst dbPassword = "fake-pass-value-1";', url.split('/contents/')[1]!))) as unknown as typeof fetch,
+    });
+    const { agent, requests } = build([tools({ name: 'code_read', input: { repo: 'verifier-app', path: 'src/db.ts' } }), text('The database login is set up at start.')], source);
+
+    await agent.answer(ask());
+
+    const result = JSON.stringify(requests[1]!.messages.at(-1)!.content);
+    expect(result).toContain(SKIPPED_FILE);
+    expect(result).not.toContain('SKIP_BODY_MARK');
+  });
+});
+
+describe('answer guard (P4)', () => {
+  const withheld: [string, string][] = [
+    ['a token-shaped string', `The bot uses ${['ghp', 'abcdefghijklmnopqrstuvwxyz0123456789'].join('_')} to read.`],
+    ['a key-like long run', `The value is ${'Ab1'.repeat(15)} in production.`],
+    ['a PEM marker', `It signs with -----BEGIN ${'PRIVATE'} KEY----- material.`],
+    ['a URL with a password', `It connects to ${'postgres'}://app:${'hunter2pass'}@db.internal/verify.`],
+    ['a fenced code block', 'It works like this:\n```\nscan(pass)\n```'],
+    ['a fenced block with tildes', 'It works like this:\n~~~\nscan(pass)\n~~~'],
   ];
-  for (const [label, step] of fallbacks) {
-    it(`gives the fixed plain line for ${label}`, async () => {
-      const { agent } = build([...investigation(), step]);
-      const outcome = await agent.answer(ask('plain'));
-      expect(outcome).toEqual({ text: PLAIN_FALLBACK, ok: true });
+  for (const [label, answer] of withheld) {
+    it(`withholds an answer with ${label} and gives the fixed IT line`, async () => {
+      const { agent } = build([text(answer)]);
+      const outcome = await agent.answer(ask());
+      expect(outcome).toEqual({ text: CODE_WITHHELD_NOTICE, ok: true });
+      expect(CODE_WITHHELD_NOTICE).toContain('IT team of your branch');
     });
   }
 
-  it('accepts a rewrite of exactly 500 characters', async () => {
-    const exact = `${'Members get a pass. '.repeat(30)}`.slice(0, MAX_PLAIN_CHARS).trimEnd();
-    const { agent } = build([...investigation(), text(exact)]);
-    const outcome = await agent.answer(ask('plain'));
-    expect(outcome.text).toBe(exact);
+  it('withholds a token that only the length cut would expose', async () => {
+    const answer = `${'a'.repeat(5979)} AKIA${'B'.repeat(16)}C trailing`;
+    const { agent } = build([text(answer)]);
+    expect((await agent.answer(ask())).text).toBe(CODE_WITHHELD_NOTICE);
   });
 
-  it('masks and sanitizes the rewrite output', async () => {
-    const leaked = 'Members get a pass at the door and it is checked in src/pass/scan.ts every time a member shows it.';
-    const { agent } = build([...investigation(), text(leaked)]);
-    const outcome = await agent.answer(ask('plain'));
-    expect(outcome.text).not.toContain('src/pass');
-    expect(outcome.text).toContain('Members get a pass at the door');
-  });
-
-  it('gives the fixed plain line when the investigation has no text, without a rewrite call', async () => {
-    const { agent, requests } = build([text('')]);
-    const outcome = await agent.answer(ask('plain'));
-    expect(outcome.text).toBe(PLAIN_FALLBACK);
-    expect(requests).toHaveLength(1);
-  });
-
-  it('keeps the technical answer as the investigation text, with no rewrite call', async () => {
-    const { agent, requests } = build([text('The check is in src/pass/scan.ts.')]);
-    const outcome = await agent.answer(ask('technical'));
-    expect(outcome.text).toBe('The check is in src/pass/scan.ts.');
-    expect(requests).toHaveLength(1);
-  });
-
-  it('turns a failed investigation into the failure line', async () => {
-    const { agent } = build([new Error('boom')]);
-    const outcome = await agent.answer(ask('plain'));
-    expect(outcome.ok).toBe(false);
-    expect(outcome.text).not.toContain('boom');
+  it('lets a plain technical explanation in words through', async () => {
+    const answer = 'Verify keeps members in a database and checks a signed pass when it is scanned; the token is never shown.';
+    const { agent } = build([text(answer)]);
+    expect((await agent.answer(ask())).text).toBe(answer);
   });
 });

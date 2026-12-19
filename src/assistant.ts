@@ -22,7 +22,7 @@ import { canSummariseGroup, collectSummaryMaterial, loadSummaryRoles, redact, re
 import { summaryPlacement } from './summaries/scope';
 import { truncate, type Pick } from './text';
 import { CALENDAR_TOOL_NAMES, inputSchemas, isToolName, LINEAR_WRITE_TOOLS, mailTools, TOOLS } from './tools/definitions';
-import { closePings, type CodeReply, type ExecToolContext, type MemberToolContext, type ToolContext, type ToolOutcome, type ToolRunner, type TurnFacts } from './tools/runner';
+import { closePings, type ExecToolContext, type MemberToolContext, type ToolContext, type ToolOutcome, type ToolRunner, type TurnFacts } from './tools/runner';
 
 export const MAX_TOOL_ROUNDS = 6;
 /** Searches one model call may make; lowered to what the asker has left today. */
@@ -53,15 +53,9 @@ export const ESCALATION_CHARS = 800;
 const HOUR_MS = 60 * 60 * 1000;
 const MAX_TOKENS = { default: EXEC_DEFAULT_MAX_TOKENS, strong: 8192 } as const;
 
-/**
- * What goes back to the asker: a fixed line (plain text), the model's answer with the pages it drew on, or the code
- * reply of ask_code (see CodeReply: sent verbatim, never stored or given to a later turn). `record: false` keeps a
- * fixed line out of chat memory.
- */
-export type Reply =
-  | { kind: 'fixed'; text: string; record?: false }
-  | { kind: 'model'; text: string; sources: AnswerSource[]; turnUrls: ReadonlySet<string> }
-  | ({ kind: 'code' } & CodeReply);
+/** What goes back to the asker: a fixed line (plain text) or the model's answer with the pages it drew on. */
+/** `record: false` keeps a fixed line out of chat memory. */
+export type Reply = { kind: 'fixed'; text: string; record?: false } | { kind: 'model'; text: string; sources: AnswerSource[]; turnUrls: ReadonlySet<string> };
 
 export interface ModelChoice {
   model: string;
@@ -530,7 +524,8 @@ export class Assistant {
             if (!Array.isArray(results)) {
               if ('final' in results) return finish(results.final, false, results.record);
               logger.info({ event: 'answered', tier: turn.context.tier, model: turn.choice.model, rounds }, 'answered');
-              return { kind: 'code', ...results.code };
+              // The code answer goes out like any answer, with no sources and no link the turn vouched for.
+              return { kind: 'model', text: results.code, sources: [], turnUrls: new Set<string>() };
             }
             failedTools += results.filter((result, index) => result.is_error === true && (!refusedLinear.has(index) || guardRefusalCounts)).length;
             messages.push({ role: 'assistant', content: response.content });
@@ -667,7 +662,7 @@ export class Assistant {
     searched: boolean,
     refusedLinear: ReadonlySet<number>,
     turnUrls: Set<string>,
-  ): Promise<Anthropic.ToolResultBlockParam[] | { final: string; record?: false } | { code: CodeReply } | null> {
+  ): Promise<Anthropic.ToolResultBlockParam[] | { final: string; record?: false } | { code: string } | null> {
     const results: Anthropic.ToolResultBlockParam[] = [];
     const toolContext = turn.files.length === 0 && !searched ? turn.context : { ...turn.context, fileTurn: true };
     const askedCode = new Map<number, ToolOutcome>();
@@ -678,7 +673,7 @@ export class Assistant {
       turn.live.step(call.name);
       const outcome = await this.options.tools.run(call.name, call.input, toolContext);
       if (outcome === null) return null;
-      if (outcome.codeReply !== undefined) return { code: outcome.codeReply };
+      if (outcome.codeAnswer !== undefined) return { code: outcome.codeAnswer };
       askedCode.set(index, outcome);
     }
     const refusal = calls.some((call, index) => refusedLinear.has(index) && (call.name === 'create_issue' || call.name === 'add_comment'))

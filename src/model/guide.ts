@@ -93,7 +93,7 @@ export const GUIDE_LINES: Record<ToolName, GuideLine> = {
   poll_results: { group: 'polls', ability: 'Show the results of a poll I posted, with who voted what in a named poll', example: 'How did the venue poll go?' },
   whats_new: { group: 'uzsu', ability: "Rais's updates", example: "What's new?" },
   read_google_file: { group: 'knowledge', ability: 'Read a Google Doc, Sheet or Slides deck shared by link', example: 'Summarise this doc: <link>' },
-  ask_code: { group: 'uzsu', ability: 'Explain how the UzSU products work, from their code', example: 'How does Verify check a membership?' },
+  ask_code: { group: 'uzsu', ability: 'Explain in plain words how the UzSU products work, from their code (never the code itself)', example: 'How does Verify check a membership?' },
   mention_people: { group: 'people', ability: 'Ping people on the register, only when you ask', example: 'Ping Madina about the poster.' },
   poll_non_voters: { group: 'polls', ability: 'Ping the people in this chat who have not voted in a poll I posted', example: 'Ping the ones who did not vote on the venue poll.' },
   pin_message: { group: 'polls', ability: 'Pin a message or my latest poll without a notification, on a card you confirm', example: 'Pin this.' },

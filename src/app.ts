@@ -148,7 +148,7 @@ export interface AppOptions {
   transcribe?: Transcriber;
   /** The Google Calendar connection; absent when the calendar is off. */
   calendar?: CalendarOptions;
-  /** The code questions: the GitHub reader, the configured repositories and the register teams with technical answers; absent when off. */
+  /** The code questions: the GitHub reader and the configured repositories; absent when off. */
   code?: { source: CodeSource; repos: readonly string[] };
 }
 
@@ -304,16 +304,7 @@ export function createApp(options: AppOptions): App {
     memory,
     membership: (userId, chatId) => access.probeMember(userId, chatId),
     officers,
-    ...(codeAgent && options.code
-      ? {
-          code: {
-            agent: codeAgent,
-            isItMember: (userId: number) => access.inTeamGroups(userId, 'it', { fresh: true }),
-            isExec: async (userId: number) => (await access.status(userId, { fresh: true })) === 'allowed',
-            isItGroup: (chatId: number) => access.isTeamGroup(chatId, 'it'),
-          },
-        }
-      : {}),
+    ...(codeAgent ? { code: codeAgent } : {}),
     ...(meetings ? { meetings } : {}),
     ...(options.knowledgeIndex ? { knowledge: options.knowledgeIndex } : {}),
     ...(options.notionSources ? { notionSources: options.notionSources } : {}),
@@ -483,7 +474,6 @@ export function createApp(options: AppOptions): App {
     linear: options.linear,
     officers,
     clock,
-    sleep: options.sleep ?? realSleep,
     answers,
     memory,
     fetchFile: options.fetchFile ?? telegramFetcher(options.token),

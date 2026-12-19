@@ -1,7 +1,7 @@
 import type { Api } from 'grammy';
 import { describe, expect, it } from 'vitest';
 import { Access, MEMBERSHIP_TTL_MS, UNREACHABLE_LOG_MS } from '../../src/access';
-import { fallbackRegister, type AccessRegister } from '../../src/accessRegister';
+import { fallbackRegister } from '../../src/accessRegister';
 import { createLogger } from '../../src/logger';
 import { parsePeople } from '../../src/people';
 
@@ -96,48 +96,5 @@ describe('probeMember', () => {
     expect(await access.probeMember(7001, GROUP)).toBe('allowed');
     answer = { status: 'left' };
     expect(await access.probeMember(7001, GROUP)).toBe('denied');
-  });
-});
-
-describe('inTeamGroups', () => {
-  const IT_DE = -1001000000501;
-  const IT_GLOBAL = -1001000000502;
-  const OPS = -1001000000503;
-  const MEMBERS = -1001000000504;
-  const register: AccessRegister = {
-    ...fallbackRegister({ people, groupChatId: GROUP }),
-    groups: [
-      { key: 'de-it', chatId: IT_DE, country: 'DE', kind: 'exec', branch: 'DE', team: 'it' },
-      { key: 'global-it', chatId: IT_GLOBAL, country: 'DE', kind: 'exec', branch: 'Global', team: 'it' },
-      { key: 'de-ops', chatId: OPS, country: 'DE', kind: 'exec', branch: 'DE', team: 'operations' },
-      { key: 'members', chatId: MEMBERS, country: 'DE', kind: 'members' },
-    ],
-  };
-  const build = (statuses: Record<number, string>): Access => {
-    const api = {
-      getChatMember: (chatId: number) => (statuses[chatId] === 'fail' ? Promise.reject(new Error('boom')) : Promise.resolve({ status: statuses[chatId] ?? 'left' })),
-    } as unknown as Api;
-    return new Access({ api, people, register, clock: () => new Date(Date.UTC(2026, 11, 15, 12, 0, 0)), logger: createLogger('silent') });
-  };
-
-  it('allows a member of any IT exec group, any branch, ignoring case', async () => {
-    expect(await build({ [IT_DE]: 'member' }).inTeamGroups(9001, 'it')).toBe(true);
-    expect(await build({ [IT_GLOBAL]: 'administrator' }).inTeamGroups(9001, 'IT')).toBe(true);
-  });
-
-  it('denies a member of a group of another team or of a members group only', async () => {
-    expect(await build({ [OPS]: 'member', [MEMBERS]: 'member' }).inTeamGroups(9001, 'it')).toBe(false);
-  });
-
-  it('denies when the lookup failed everywhere', async () => {
-    expect(await build({ [IT_DE]: 'fail', [IT_GLOBAL]: 'fail' }).inTeamGroups(9001, 'it')).toBe(false);
-  });
-
-  it('allows when one group answers member though another lookup failed', async () => {
-    expect(await build({ [IT_DE]: 'fail', [IT_GLOBAL]: 'member' }).inTeamGroups(9001, 'it')).toBe(true);
-  });
-
-  it('denies a team no configured exec group covers', async () => {
-    expect(await build({ [IT_DE]: 'member' }).inTeamGroups(9001, 'finance-coop')).toBe(false);
   });
 });

@@ -107,88 +107,74 @@ export function isDeniedPath(repo: CodeRepo, path: string): boolean {
   return false;
 }
 
-const MASK = '[masked]';
-
-/** Token shapes replaced in every file text before any model sees it. */
-const MASK_PATTERNS: readonly RegExp[] = [
-  /-----BEGIN[\s\S]*?(?:-----END[^\n]*|$)/g,
-  /\bgithub_pat_[A-Za-z0-9_]+/g,
-  /\bghp_[A-Za-z0-9_]+/g,
-  /\bsk_live_[A-Za-z0-9_]+/g,
-  /\brk_live_[A-Za-z0-9_]+/g,
-  /\bsk-[A-Za-z0-9_-]{8,}/g,
-  /\bxox[A-Za-z]?-?[A-Za-z0-9-]{8,}/g,
-  /\bAKIA[0-9A-Z]{16}\b/g,
-  // Telegram bot tokens and JSON web tokens.
-  /\b\d{6,12}:[A-Za-z0-9_-]{30,}\b/g,
-  /\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/g,
-];
 /** The shortest bare search-fragment token that is taken for a value without its assignment. */
 const MIN_BARE_SECRET = 8;
-/** A run of 40 or more base64 or hex characters that holds a digit. */
+/** Token shapes: named key prefixes, Telegram bot tokens, JSON web tokens. Not global, so `test` holds no state. */
+const TOKEN_PATTERNS: readonly RegExp[] = [
+  /\bgithub_pat_[A-Za-z0-9_]+/,
+  /\bghp_[A-Za-z0-9_]+/,
+  /\bsk_live_[A-Za-z0-9_]+/,
+  /\brk_live_[A-Za-z0-9_]+/,
+  /\bsk-[A-Za-z0-9_-]{8,}/,
+  /\bxox[A-Za-z]?-?[A-Za-z0-9-]{8,}/,
+  /\bAKIA[0-9A-Z]{16}\b/,
+  /\b\d{6,12}:[A-Za-z0-9_-]{30,}\b/,
+  /\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/,
+];
+/** The start of a PEM block. */
+const PEM_MARKER = /-----BEGIN/;
+/** A run of 40 or more base64 or hex characters. */
 const LONG_RUN = /[A-Za-z0-9+/]{40,}={0,2}/g;
-/** The password of the user info in a URL: scheme://user:PASSWORD@host. */
-const URL_PASSWORD = /\b([a-z][a-z0-9+.-]*:\/\/[^\s:@/]*:)([^\s@/]+)@/gi;
-/** A credential-like name anywhere in a line, inside a longer identifier too (`DB_PWD`, `client_secret`, `privateKey`). */
-const CREDENTIAL_KEY = /password|passwd|pwd|secret|token|api_?key|auth|credential|private_?key|access_?key/i;
-/** A line of text without its line break; `\r` alone counts as a break as well. */
-const LINE = /[^\r\n]+/g;
+/** A URL that carries a password in its user info: scheme://user:PASSWORD@host. */
+const URL_PASSWORD = /\b[a-z][a-z0-9+.-]*:\/\/[^\s:@/]*:[^\s@/]+@/i;
+/** A credential-like name, inside a longer identifier too (`DB_PWD`, `client_secret`, `privateKey`). */
+const CREDENTIAL_NAME = String.raw`[A-Za-z0-9_.-]*(?:password|passwd|pwd|secret|token|api_?key|auth|credential|private_?key|access_?key)[A-Za-z0-9_.-]*`;
+/** A credential-like name assigned a quoted string of 8 or more characters, anywhere in a line (code, JSON, YAML). */
+const QUOTED_LITERAL = new RegExp(String.raw`${CREDENTIAL_NAME}["']?\s*[:=]\s*(["'` + '`' + String.raw`])([^"'` + '`' + String.raw`\r\n]{8,})\1`, 'gi');
+/** A `KEY=value` or `key: value` line (env, YAML, ini) whose name is credential-like, with the unquoted value that follows. */
+const ENV_LINE = new RegExp(String.raw`^\s*(?:export\s+)?${CREDENTIAL_NAME}\s*[:=]\s*(\S+)\s*$`, 'i');
+/** Whether a long base64 or hex run reads as a key: letters and digits, and mixed case when it holds a slash. */
+function keyLikeRun(run: string): boolean {
+  return /\d/.test(run) && /[A-Za-z]/.test(run) && (!run.includes('/') || (/[A-Z]/.test(run) && /[a-z]/.test(run)));
+}
 
-/** Whether `text` holds an odd number of backticks that no backslash escapes. */
-function opensBacktick(text: string): boolean {
-  let open = false;
-  let escaped = false;
-  for (const char of text) {
-    if (escaped) escaped = false;
-    else if (char === '\\') escaped = true;
-    else if (char === '`') open = !open;
-  }
-  return open;
+/** Whether the text holds a secret by its shape alone: a token shape, a key-like long run, a PEM marker or a URL password. */
+export function hasSecretShape(text: string): boolean {
+  if (PEM_MARKER.test(text) || URL_PASSWORD.test(text)) return true;
+  if (TOKEN_PATTERNS.some((pattern) => pattern.test(text))) return true;
+  return (text.match(LONG_RUN) ?? []).some(keyLikeRun);
 }
 
 /**
- * Line-level masking, one pass over each line with no look at the text after it. In a line that holds a credential-like
- * name, everything after the first `=` or `:` that follows the name is masked to the end of the line, with no
- * exemption: a type name or code reference on such a line is masked too. An escaped `\n` or `\r` never ends the mask,
- * as a literal backslash sequence can sit inside a value; a later name on the same line is inside the mask already.
- * A masked value that leaves a backtick open is a template literal over several lines: each following line is masked
- * whole until a line closes it.
+ * Whether an unquoted value is a literal of 8 or more characters, not code: a reference (`$VAR`, `${...}`), a call,
+ * a property access, a list or object, or a value that ends a code statement (`,`, `;`) does not count.
  */
-function maskCredentialLines(text: string): string {
-  let template = false;
-  return text.replace(LINE, (line) => {
-    if (template) {
-      if (opensBacktick(line)) template = false;
-      return line.trim().length === 0 ? line : MASK;
-    }
-    const key = CREDENTIAL_KEY.exec(line);
-    if (key === null) return line;
-    const afterKey = key.index + key[0].length;
-    const separator = line.slice(afterKey).search(/[=:]/);
-    if (separator < 0) return line;
-    const valueAt = afterKey + separator + 1;
-    const value = line.slice(valueAt);
-    const valueText = value.trimStart();
-    if (valueText.length === 0) return line;
-    template = opensBacktick(value);
-    return `${line.slice(0, valueAt)}${value.slice(0, value.length - valueText.length)}${MASK}`;
-  });
+function unquotedLiteral(value: string): boolean {
+  if (value.length < 8 || /^[$({[<]/.test(value) || /[,;(){}]$/.test(value) || value.includes('(')) return false;
+  return !/^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)+$/.test(value);
 }
 
-/** The text with every token-like string, URL password and value on a credential line replaced by [masked]. */
-export function maskSecrets(text: string): string {
-  let out = text;
-  for (const pattern of MASK_PATTERNS) out = out.replace(pattern, MASK);
-  out = out.replace(URL_PASSWORD, (_match, head: string) => `${head}${MASK}@`);
-  out = maskCredentialLines(out);
-  return out.replace(LONG_RUN, (run) => (/\d/.test(run) && /[A-Za-z]/.test(run) && (!run.includes('/') || (/[A-Z]/.test(run) && /[a-z]/.test(run))) ? MASK : run));
+/** Whether a line assigns a literal value to a credential-like name; a name, a type, a call or a lookup alone does not count. */
+function credentialLine(line: string): boolean {
+  // A template string with an interpolation is built at run time, not a literal.
+  for (const match of line.matchAll(QUOTED_LITERAL)) if (match[1] !== '`' || !match[2]!.includes('${')) return true;
+  const env = ENV_LINE.exec(line);
+  return env !== null && unquotedLiteral(env[1]!);
+}
+
+/**
+ * Whether a text shows any credential signal: a secret shape (`hasSecretShape`) or a line that assigns a literal value
+ * to a credential-like name (`credentialLine`). Such text is never given to the sub-agent.
+ */
+export function hasCredentialSignal(text: string): boolean {
+  return hasSecretShape(text) || text.split(/\r\n|\r|\n/).some(credentialLine);
 }
 
 /**
  * Whether a search fragment can be screened on its own. GitHub cuts a fragment out of its file, so a value may stand
- * without the name it is assigned to (`password:` on a line outside the fragment, then `"value"`): the mask cannot
- * judge it. A fragment with a line that starts with a quoted value that is not itself a quoted key, or that is one
- * bare token of MIN_BARE_SECRET or more characters, holds no assignment context, and the hit is sent as its path only.
+ * without the name it is assigned to (`password:` on a line outside the fragment, then `"value"`): no signal can judge
+ * it. A fragment with a line that starts with a quoted value that is not itself a quoted key, or that is one bare token
+ * of MIN_BARE_SECRET or more characters, holds no assignment context, and the hit is sent as its path only.
  */
 export function screenableFragment(fragment: string): boolean {
   for (const raw of fragment.split('\n')) {
@@ -226,6 +212,16 @@ export interface CodeTreeResult {
   truncated: boolean;
 }
 
+/** What the sub-agent is told in place of a file that shows a credential signal. */
+export const SKIPPED_FILE = 'skipped: this file may hold credentials, so it was not read';
+/** What the sub-agent is told in place of a commit message that shows a credential signal. */
+export const SKIPPED_MESSAGE = 'skipped: this message may hold credentials';
+
+/** A file left out whole because its text shows a credential signal. */
+export interface CodeReadSkipped {
+  skipped: typeof SKIPPED_FILE;
+}
+
 export interface CodeReadResult {
   text: string;
   /** First and last line returned, 1-based. */
@@ -254,13 +250,13 @@ export interface CodeCommit {
 
 /**
  * What the sub-agent's tools need from GitHub. Every method refuses a path that is not normalized (`validPath`) or is
- * denied, and masks file text. With a budget, each GitHub request takes one from it, and a spent budget throws
+ * denied, and never returns text that shows a credential signal (`hasCredentialSignal`). With a budget, each GitHub request takes one from it, and a spent budget throws
  * CodeBudgetSpent before the request.
  */
 export interface CodeSource {
   tree(repo: CodeRepo, prefix?: string, budget?: RequestBudget): Promise<CodeTreeResult>;
-  /** null when the path is invalid, denied or missing. */
-  read(repo: CodeRepo, path: string, fromLine?: number, toLine?: number, budget?: RequestBudget): Promise<CodeReadResult | null>;
+  /** null when the path is invalid, denied or missing; SKIPPED_FILE when any of the file shows a credential signal. */
+  read(repo: CodeRepo, path: string, fromLine?: number, toLine?: number, budget?: RequestBudget): Promise<CodeReadResult | CodeReadSkipped | null>;
   search(repo: CodeRepo, query: string, budget?: RequestBudget): Promise<CodeSearchResult>;
   recent(repo: CodeRepo, path?: string, budget?: RequestBudget): Promise<CodeCommit[]>;
 }
@@ -307,7 +303,7 @@ export class HttpCodeSource implements CodeSource {
     return { paths: matching.slice(0, MAX_TREE_PATHS), truncated: matching.length > MAX_TREE_PATHS };
   }
 
-  async read(repo: CodeRepo, path: string, fromLine = 1, toLine?: number, budget?: RequestBudget): Promise<CodeReadResult | null> {
+  async read(repo: CodeRepo, path: string, fromLine = 1, toLine?: number, budget?: RequestBudget): Promise<CodeReadResult | CodeReadSkipped | null> {
     const valid = validPath(path);
     if (valid === null || isDeniedPath(repo, valid)) return null;
     let body: unknown;
@@ -322,7 +318,9 @@ export class HttpCodeSource implements CodeSource {
     // A symlink the Contents endpoint followed comes back as its target: only the requested regular file is read.
     const returned = typeof file.path === 'string' ? validPath(file.path) : null;
     if (returned === null || returned !== valid || isDeniedPath(repo, returned)) return null;
-    const text = maskSecrets(Buffer.from(file.content, 'base64').toString('utf8'));
+    const text = Buffer.from(file.content, 'base64').toString('utf8');
+    // The whole file is judged, not the page asked for: a file with any credential signal is never read.
+    if (hasCredentialSignal(text)) return { skipped: SKIPPED_FILE };
     const lines = text.split('\n');
     const start = Math.max(1, Math.floor(fromLine));
     const end = Math.min(lines.length, Math.max(start, Math.floor(toLine ?? start + MAX_READ_LINES - 1)), start + MAX_READ_LINES - 1);
@@ -356,7 +354,8 @@ export class HttpCodeSource implements CodeSource {
         if (path === null || isDeniedPath(repo, path)) continue;
         const matches = Array.isArray(entry?.text_matches) ? entry.text_matches : [];
         const fragment = asObject(matches[0])?.fragment;
-        hits.push({ path, fragment: typeof fragment === 'string' && screenableFragment(fragment) ? maskSecrets(fragment).slice(0, 400) : '' });
+        const shown = typeof fragment === 'string' && screenableFragment(fragment) && !hasCredentialSignal(fragment);
+        hits.push({ path, fragment: shown ? fragment.slice(0, 400) : '' });
         if (hits.length >= MAX_SEARCH_HITS) break;
       }
       return { hits, fallback: false };
@@ -388,7 +387,8 @@ export class HttpCodeSource implements CodeSource {
       const sha = typeof item?.sha === 'string' ? item.sha : null;
       if (message === null || sha === null) return [];
       const date = typeof asObject(commit?.author)?.date === 'string' ? (asObject(commit?.author)!.date as string).slice(0, 10) : '';
-      return [{ sha: sha.slice(0, 7), date, message: maskSecrets(message.split('\n')[0] ?? '').slice(0, 200) }];
+      const first = message.split('\n')[0] ?? '';
+      return [{ sha: sha.slice(0, 7), date, message: hasCredentialSignal(first) ? SKIPPED_MESSAGE : first.slice(0, 200) }];
     });
   }
 
