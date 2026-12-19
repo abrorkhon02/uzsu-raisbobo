@@ -494,6 +494,7 @@ export const inputSchemas = {
     due_date: isoDate.optional(),
     priority: z.enum(PRIORITY_CHOICES, { error: `priority must be one of ${PRIORITY_CHOICES.join(', ')}` }).optional(),
     labels: labelNames('labels').optional(),
+    from_reply: z.boolean({ error: 'from_reply must be true or false' }).optional(),
   }),
   status_round: z
     .object({
@@ -780,10 +781,11 @@ export const TOOLS: Anthropic.Tool[] = [
         team: { type: 'string', description: 'Team key or name from list_teams, or WORKSPACE:KEY such as IT:OPS.' },
         title: { type: 'string', maxLength: MAX_TITLE_CHARS },
         description: { type: 'string', maxLength: MAX_NEW_DESCRIPTION_CHARS },
-        assignee: { type: 'string', description: 'A person name from list_people. Leave out for nobody.' },
+        assignee: { type: 'string', description: 'A person name from list_people, or an @username of a registered person. Leave out for nobody.' },
         due_date: { type: 'string', description: 'YYYY-MM-DD.' },
         priority: { type: 'string', enum: [...PRIORITY_CHOICES], description: 'Leave out for no priority.' },
         labels: { type: 'array', minItems: 1, maxItems: MAX_LABELS, items: { type: 'string', maxLength: MAX_LABEL_NAME_CHARS }, description: 'Label names, as Linear has them. Leave out for none.' },
+        from_reply: { type: 'boolean', description: 'true only when the issue is made from the message the person replied to.' },
       },
       required: ['team', 'title'],
     },

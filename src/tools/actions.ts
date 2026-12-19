@@ -117,6 +117,8 @@ export const payloadSchema = z.discriminatedUnion('kind', [
     teamWorkspace: z.string().nullable().optional(),
     title: z.string().min(1),
     description: z.string().nullable(),
+    /** Link to the Telegram message the issue was made from, built by code; written to the issue description, not shown on the card. */
+    sourceUrl: z.string().optional(),
     assigneeId: z.string().nullable(),
     assigneeName: z.string().nullable(),
     dueDate: z.string().nullable(),
@@ -564,13 +566,14 @@ function cardParts(payload: ActionPayload, today?: string): CardParts {
       );
       const priority = payload.priority ? priorityLabel(payload.priority) : null;
       const labels = payload.labelNames && payload.labelNames.length > 0 ? `Labels: ${payload.labelNames.map((name) => shown(name, MAX_LABEL_NAME_CHARS)).join(', ')}` : null;
+      const fromReply = payload.sourceUrl ? 'From the replied message' : null;
       return {
         header: `Create issue in ${payload.teamWorkspace ? `${shown(payload.teamWorkspace, 32)}: ` : ''}${shown(payload.teamName)}`,
         issue: escapeHtml(singleLine(payload.title)),
         detail:
-          facts.length === 0 && !priority && labels === null
+          facts.length === 0 && !priority && labels === null && fromReply === null
             ? null
-            : escapeHtml([facts.join(' · '), priority ? `Priority: ${priority}` : '', labels ?? ''].filter((row) => row !== '').join('\n')),
+            : escapeHtml([facts.join(' · '), priority ? `Priority: ${priority}` : '', labels ?? '', fromReply ?? ''].filter((row) => row !== '').join('\n')),
         block: payload.description ? quote(payload.description) : null,
       };
     }
@@ -1039,7 +1042,7 @@ export async function executeAction(linear: LinearClient, payload: ActionPayload
         teamId: payload.teamId,
         title: payload.title,
         ...(payload.labelIds && payload.labelIds.length > 0 ? { labelIds: payload.labelIds } : {}),
-        description: [payload.description, `Requested by ${payload.askerName} through RaisBobo.`].filter(Boolean).join('\n\n'),
+        description: [payload.description, payload.sourceUrl ? `Source: ${payload.sourceUrl}` : null, `Requested by ${payload.askerName} through RaisBobo.`].filter(Boolean).join('\n\n'),
         ...(payload.assigneeId ? { assigneeId: payload.assigneeId } : {}),
         ...(payload.dueDate ? { dueDate: payload.dueDate } : {}),
         ...(payload.priority ? { priority: payload.priority } : {}),

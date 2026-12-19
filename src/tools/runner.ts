@@ -33,7 +33,7 @@ import {
   teamOfPerson,
   topicForTeam,
 } from '../statusRound';
-import { mentionToken } from '../format/links';
+import { groupMessageUrl, mentionToken } from '../format/links';
 import { TELEGRAM_MAX_TEXT, truncate, visibleLength } from '../text';
 import { cardPlain, cardResultText, cardText, commentBody, factSource, type ActionPayload } from './actions';
 import {
@@ -120,7 +120,7 @@ export interface TurnFacts {
   date: Date;
   chatTitle: string | null;
   /** The message it replies to in the same chat, if any. */
-  replyTo?: { messageId: number; date: Date };
+  replyTo?: { messageId: number; date: Date; /** The topic of the replied message, null outside a topic. */ topicId?: number | null; /** The replied message was written by a bot (Rais itself included). */ fromBot?: boolean };
   /** The other messages of the album this turn answers: part of the question, so left out of its context. */
   siblingIds?: readonly number[];
   /** The turn's pending stores; a card posted in the turn adds its own, so the turn ends only once the card is stored. */
@@ -151,6 +151,12 @@ export interface TurnPings {
   /** People granted through mention_people. */
   mentioned: number;
   closed: boolean;
+}
+
+/** The link to the message the turn replies to, built from the chat and message ids; null in a private chat, a plain group, a turn without a reply or a reply to a bot's message. */
+function sourceLink(context: ToolContext): string | null {
+  const reply = context.turn?.replyTo;
+  return reply === undefined || reply.fromBot === true ? null : groupMessageUrl(context.chat.id, reply.topicId ?? null, reply.messageId);
 }
 
 /** A fresh, open grant set for one turn. */
@@ -476,7 +482,7 @@ export class ToolRunner {
       this.options.logger.info({ event: 'officer_daily_limit', tool: name }, 'officer daily Linear limit reached');
       return fail(OFFICER_DAILY_LIMIT);
     }
-    return this.post(await this.buildPayload(name, input, scope.name, scope), context);
+    return this.post(await this.buildPayload(name, input, scope.name, scope, context), context);
   }
 
   /**
@@ -1667,7 +1673,7 @@ export class ToolRunner {
   }
 
   private async propose(name: ToolName, input: unknown, context: ExecToolContext): Promise<ToolOutcome> {
-    return this.post(await this.buildPayload(name, input, context.asker.name, null), context);
+    return this.post(await this.buildPayload(name, input, context.asker.name, null, context), context);
   }
 
   /** Posts the confirmation card of a payload; nothing changes until the asker presses. */
@@ -1697,7 +1703,8 @@ export class ToolRunner {
   /** The assignee of a change: an officer's team member, or a people.json entry in the target workspace. */
   private async assigneeFor(person: string, team: LinearTeam, scope: OfficerScope | null): Promise<{ id: string; name: string }> {
     if (scope !== null) return this.officerMember(person, team, scope);
-    const known = this.person(person);
+    const handle = handleOf(person);
+    const known = handle === null ? this.person(person) : this.personByUsername(person, handle);
     const user = await this.requireUserInWorkspace(known, team.id);
     return { id: user.id, name: known.name };
   }
@@ -1763,7 +1770,7 @@ export class ToolRunner {
     return { kind: 'update_issue', askerName, ...this.ref(issue), ...change };
   }
 
-  private async buildPayload(name: ToolName, input: unknown, askerName: string, scope: OfficerScope | null): Promise<ActionPayload> {
+  private async buildPayload(name: ToolName, input: unknown, askerName: string, scope: OfficerScope | null, context: ToolContext | null = null): Promise<ActionPayload> {
     switch (name) {
       case 'set_due_date': {
         const { identifier, due_date } = input as ToolInput<'set_due_date'>;
@@ -1825,6 +1832,7 @@ export class ToolRunner {
       case 'create_issue': {
         const value = input as ToolInput<'create_issue'>;
         const choice = await this.findTeam(value.team, scope);
+        const source = value.from_reply === true && context !== null ? sourceLink(context) : null;
         let assigneeId: string | null = null;
         let assigneeName: string | null = null;
         if (value.assignee !== undefined) {
@@ -1841,6 +1849,7 @@ export class ToolRunner {
           teamWorkspace: choice.workspaceCount > 1 ? choice.workspace : null,
           title: value.title,
           description: value.description && value.description.length > 0 ? value.description : null,
+          ...(source === null ? {} : { sourceUrl: source }),
           assigneeId,
           assigneeName,
           dueDate: value.due_date ?? null,
@@ -2013,6 +2022,12 @@ export class ToolRunner {
     return person;
   }
 
+  private personByUsername(written: string, handle: string): Person {
+    const person = personWithHandle(this.options.people, handle);
+    if (!person) throw new ToolInputError(`no person "${truncate(written, 64)}"; call list_people for the names`);
+    return person;
+  }
+
   private async linearUser(person: Person): Promise<LinearUser> {
     const user = await this.options.linear.findUserByEmail(person.linearEmail);
     if (!user) throw new ToolInputError(`${person.name} has no active Linear account`);
@@ -2026,6 +2041,17 @@ function threadNotFound(error: unknown): boolean {
   return record?.error_code === 400 && typeof record.description === 'string' && /thread not found/i.test(record.description);
 }
 
+/** The lower-case username of a written `@handle`, else null. */
+function handleOf(written: string): string | null {
+  const trimmed = written.trim();
+  return trimmed.startsWith('@') ? trimmed.slice(1).toLowerCase() : null;
+}
+
+/** The people.json entry whose Telegram username is this handle. */
+function personWithHandle(people: People, handle: string): Person | undefined {
+  return people.all.find((p) => p.telegramUsername?.replace(/^@/, '').toLowerCase() === handle);
+}
+
 /**
  * The member an officer names: "me" by the officer's Linear email, a
  * people.json name by its email, else one member by Linear name, else by
@@ -2036,7 +2062,9 @@ function pickMember(members: readonly LinearUser[], name: string, scope: Officer
   const wanted = name.trim().toLowerCase();
   const sameEmail = (member: LinearUser, email: string): boolean => member.email.toLowerCase() === email.toLowerCase();
   if (wanted === 'me') return members.find((member) => sameEmail(member, scope.email));
-  const known = people.byPersonName(name);
+  const handle = handleOf(name);
+  const known = handle === null ? people.byPersonName(name) : personWithHandle(people, handle);
+  if (handle !== null) return known === undefined ? undefined : members.find((member) => sameEmail(member, known.linearEmail));
   const byKnown = known === undefined ? undefined : members.find((member) => sameEmail(member, known.linearEmail));
   if (byKnown) return byKnown;
   const byName = members.filter((member) => member.name.toLowerCase() === wanted || people.byEmail(member.email)?.name.toLowerCase() === wanted);

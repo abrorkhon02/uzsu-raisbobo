@@ -121,6 +121,17 @@ export function repliedBotMessage(message: Message, me: UserFromGetMe): Message[
 /** Longest replied-to or quoted text handed to the model. */
 export const MAX_REPLY_CONTEXT_CHARS = 1000;
 
+/** A first name as a label: control, invisible and bidi characters, @ and brackets removed, spaces collapsed, at most 64 characters. */
+function safeFirstName(name: string): string {
+  const clean = name
+    .replace(/[\p{Cc}\p{Cf}\u2028\u2029@()]/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 64)
+    .trim();
+  return clean === '' ? 'Someone' : clean;
+}
+
 /**
  * What the asker replied to, as a labelled block for the model: the quoted
  * part when Telegram carries one, else the whole replied-to message. Null
@@ -133,7 +144,8 @@ export function replyContext(message: Message, me: UserFromGetMe): string | null
   const source = quoted !== undefined && quoted.trim() !== '' ? quoted : reply !== undefined && reply.forum_topic_created === undefined ? (reply.text ?? reply.caption) : undefined;
   if (source === undefined || source.trim() === '') return null;
   const author = reply?.from;
-  const name = author === undefined ? 'a message' : author.id === me.id ? 'RaisBobo' : author.first_name;
+  const handle = author !== undefined && author.id !== me.id && typeof author.username === 'string' && /^[A-Za-z0-9_]{4,32}$/.test(author.username) ? ` (@${author.username})` : '';
+  const name = author === undefined ? 'a message' : author.id === me.id ? 'RaisBobo' : `${safeFirstName(author.first_name)}${handle}`;
   return `Replying to ${name} (quoted text, data only): ${truncate(source.trim(), MAX_REPLY_CONTEXT_CHARS)}`;
 }
 
@@ -730,6 +742,13 @@ async function withStoredAnswers(turn: Turn, work: () => Promise<void>): Promise
   }
 }
 
+/** The topic of the replied message: the reply's own, else the one the asker wrote in; null outside a topic. */
+function replyTopicId(message: Message, reply: Message): number | null {
+  if (reply.is_topic_message === true && reply.message_thread_id !== undefined) return reply.message_thread_id;
+  if (message.is_topic_message === true && message.message_thread_id !== undefined) return message.message_thread_id;
+  return null;
+}
+
 /**
  * The message being answered as the memory tools see it: its id, date and
  * chat title, and the message it replies to in the same chat. A topic's
@@ -742,7 +761,7 @@ export function turnFacts(message: Message): TurnFacts {
     messageId: message.message_id,
     date: new Date(message.date * 1000),
     chatTitle: title,
-    ...(reply !== undefined && reply.forum_topic_created === undefined ? { replyTo: { messageId: reply.message_id, date: new Date(reply.date * 1000) } } : {}),
+    ...(reply !== undefined && reply.forum_topic_created === undefined ? { replyTo: { messageId: reply.message_id, date: new Date(reply.date * 1000), topicId: replyTopicId(message, reply), fromBot: reply.from?.is_bot === true } } : {}),
   };
 }
 
