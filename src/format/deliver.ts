@@ -3,7 +3,7 @@ import type { Logger } from '../logger';
 import { placementOptions, type Placement } from '../services/actions';
 import { parseAnswer, sourceButtons, type AnswerSource, type AnswerTier } from './answer';
 import { DETAILS_TITLE } from '../copy';
-import { expandableQuote, htmlToPlain, toPlainText, toTelegramHtml } from './html';
+import { escapeText, expandableQuote, htmlToPlain, toPlainText, toTelegramHtml } from './html';
 import { splitMessage, truncate, visibleLength, TELEGRAM_MAX_TEXT } from '../text';
 import { filterLinks, filterPlainLinks, inertAddresses, type LinkPolicy } from './links';
 import { splitHtml } from './split';
@@ -47,11 +47,7 @@ export async function sendHtmlPart(
     if (!rejectedHtml(error)) throw error;
     logger.warn({ event: 'answer_html_rejected' }, 'telegram rejected the answer markup, sent as plain text');
   }
-  // The plain text can be longer than the HTML (links become "title (url)"), so it may need several messages.
-  const fallback = inertAddresses(plain);
-  const cut = splitMessage(fallback);
-  if (cut.length === 0) cut.push(fallback);
-  const pieces = hooks.plainPiece === undefined ? cut : checkedPieces(cut, hooks.plainPiece, splitMessage, (piece) => piece.length);
+  const pieces = plainPieces(plain, hooks.plainPiece);
   const { reply_markup: keyboard, reply_parameters: replyTo, ...rest } = options;
   let lastId = 0;
   for (const [index, piece] of pieces.entries()) {
@@ -67,6 +63,14 @@ export async function sendHtmlPart(
     hooks.onSent?.(lastId, piece);
   }
   return lastId;
+}
+
+/** The plain messages sent for a part Telegram refused as HTML; the plain text can be longer than the HTML (links become "title (url)"), so it may need several. */
+function plainPieces(plain: string, rule?: (piece: string) => string): string[] {
+  const fallback = inertAddresses(plain);
+  const cut = splitMessage(fallback);
+  if (cut.length === 0) cut.push(fallback);
+  return rule === undefined ? cut : checkedPieces(cut, rule, splitMessage, (piece) => piece.length);
 }
 
 /**
@@ -110,6 +114,14 @@ export interface DeliverOptions {
   sent?: (messageId: number, text: string) => void;
   /** The link rule of this answer: every part sent, HTML and plain, passes it. */
   links: LinkPolicy;
+  /** The output screen of this answer, when it has one; see `deliverAnswer`. */
+  screen?: OutputScreen;
+}
+
+/** A check on the final text of an answer: `refuses` judges one text, and `withheld` is sent and recorded in place of a refused answer. */
+export interface OutputScreen {
+  refuses: (text: string) => boolean;
+  withheld: string;
 }
 
 /**
@@ -118,6 +130,11 @@ export interface DeliverOptions {
  * Telegram's limit is split, the quote closed and reopened at each cut. The
  * sources line is built when it is sent, so a page that closed meanwhile is
  * left out of it.
+ *
+ * With a `screen`, every text the answer would send or record is built first,
+ * after every transform (formatting, the link rule, the cut, the plain
+ * fallback), and judged before anything goes out: when the screen refuses any
+ * of them, only its `withheld` line is sent and recorded.
  */
 export async function deliverAnswer(options: DeliverOptions, text: string, sources: readonly AnswerSource[]): Promise<void> {
   const { api, logger, placement, allowed, tier, links } = options;
@@ -151,16 +168,28 @@ export async function deliverAnswer(options: DeliverOptions, text: string, sourc
     first = false;
     return true;
   };
-  for (const part of lead) if (!(await send(part))) return;
-  // The rest of the answer is built as it goes out: the last piece of the summary and the quote, cut at
-  // the limit, with the sources buttons built now (a page that closed meanwhile is left out) on the last part.
-  const current = readable(sources);
+  // The last piece of the summary and the quote, cut at the limit.
   const rest = filteredParts([tail, quote].filter((piece) => piece.length > 0).join('\n\n'), links);
-  const sourcesKeyboard = sourceKeyboard(current);
   const single = lead.length === 0 && rest.length === 1;
+  const singlePlain = single ? filterPlainLinks(plainOf(summary, details), links) : undefined;
+  if (options.screen !== undefined) {
+    const { refuses, withheld } = options.screen;
+    const outgoing = [...lead, ...rest].flatMap((html) => {
+      const plain = singlePlain ?? htmlToPlain(html);
+      return [html, plain, ...plainPieces(plain, (piece) => filterPlainLinks(piece, links))];
+    });
+    if (outgoing.some(refuses)) {
+      logger.info({ event: 'answer_output_withheld' }, 'answer withheld by its output screen');
+      await send(escapeText(withheld), withheld);
+      return;
+    }
+  }
+  for (const part of lead) if (!(await send(part))) return;
+  // The sources buttons are built now (a page that closed meanwhile is left out), on the last part.
+  const sourcesKeyboard = sourceKeyboard(readable(sources));
   for (const [index, part] of rest.entries()) {
     const last = index === rest.length - 1;
-    if (!(await send(part, single ? filterPlainLinks(plainOf(summary, details), links) : undefined, last ? sourcesKeyboard : undefined))) return;
+    if (!(await send(part, singlePlain, last ? sourcesKeyboard : undefined))) return;
   }
 }
 

@@ -2,6 +2,7 @@ import type Anthropic from '@anthropic-ai/sdk';
 import { berlinDate, type Clock } from '../clock';
 import { GitHubError } from '../github/types';
 import { CodeBudgetSpent, hasSecretShape, NOT_AVAILABLE, SKIPPED_FILE, RequestBudget, type CodeRepo, type CodeRepos, type CodeSource } from '../github/code';
+import { decodeEntities } from '../format/links';
 import type { Logger } from '../logger';
 import type { SpendPool } from '../store/types';
 
@@ -122,8 +123,10 @@ export class CodeAgent {
   }
 
   /**
-   * The reply text of the ask; never throws. The sub-agent's answer passes the answer guard (`withholdAnswer`) and is
-   * cut at MAX_ANSWER_CHARS; a withheld answer gives CODE_WITHHELD_NOTICE. The log carries counts, repo and duration only.
+   * The reply text of the ask; never throws. The sub-agent's answer is cut at MAX_ANSWER_CHARS. The draft is judged by
+   * the output guard (`withholdAnswer`) before the cut only, so the cut cannot shorten a token into a shape the guard
+   * misses; the guard on the final sent text runs in delivery (`deliverAnswer` with its `screen`). A withheld answer
+   * gives CODE_WITHHELD_NOTICE. The log carries counts, repo and duration only.
    */
   async answer(ask: CodeAsk): Promise<{ text: string; ok: boolean }> {
     const { logger, clock } = this.options;
@@ -135,8 +138,7 @@ export class CodeAgent {
     try {
       const draft = await this.loop(ask, stats, new RequestBudget(MAX_GITHUB_CALLS_PER_ASK));
       const cut = draft.slice(0, MAX_ANSWER_CHARS);
-      // Judged whole and as cut, so a cut can never turn a longer string into a shorter token shape.
-      withheld = withholdAnswer(draft) || withholdAnswer(cut);
+      withheld = withholdAnswer(draft);
       text = withheld ? CODE_WITHHELD_NOTICE : cut.trim().length === 0 ? CODE_EMPTY_NOTICE : cut;
     } catch {
       ok = false;
@@ -267,16 +269,35 @@ function guardMatch(text: string): boolean {
   return hasSecretShape(text) || FILE_WITH_LINE.test(text) || LINE_OF_FILE.test(text) || FILE_AT_LINE.test(text);
 }
 
-/**
- * The answer guard: whether a final code answer is withheld. It is when it holds a fenced code block, an inline code
- * span longer than MAX_CODE_SPAN, a token-shaped string, a PEM marker, a URL with a password (`hasSecretShape`) or a
- * file with a line number. The shapes are judged on the answer as written and again on copies with the markdown
- * markers removed and whitespace collapsed, so formatting cannot join a token after the check.
- */
-export function withholdAnswer(text: string): boolean {
+/** A Telegram HTML code block, and an inline code span with its content. */
+const HTML_PRE = /<pre[\s>]/i;
+const HTML_CODE = /<code(?:\s[^>]*)?>([\s\S]*?)<\/code>/gi;
+const HTML_TAG = /<[^>]*>/g;
+/** Characters a reader does not see: format characters (zero-width spaces, joiners, direction marks) and combining marks. */
+const INVISIBLE = /[\p{Cf}\p{M}]/gu;
+
+/** Whether a text, as written, holds a fence, a long inline code span or a guarded shape, also with the markdown markers removed. */
+function screened(text: string): boolean {
   if (FENCE.test(text) || longCodeSpan(text) || guardMatch(text)) return true;
   const plain = (markers: RegExp): string => text.replace(markers, '').replace(/\s+/g, ' ');
   return guardMatch(plain(MARKERS)) || guardMatch(plain(MARKERS_BUT_UNDERSCORE));
+}
+
+/**
+ * The output guard of a code answer, its single owner: whether a text is withheld. Delivery applies it to every text
+ * that would be sent to Telegram or recorded in chat memory, after link rewriting, invisible-character removal,
+ * formatting and splitting, so markdown, HTML or plain text are all judged as they go out. A text is withheld when it
+ * holds a code block (a fence, or `<pre>`), an inline code span longer than MAX_CODE_SPAN (backticks or `<code>`), a
+ * token shape, a PEM marker, a URL with a password (`hasSecretShape`) or a file with a line number. The shapes are
+ * judged on the text with entities decoded and invisible characters removed, once with tags kept (so a link target is
+ * judged) and once with tags removed (so formatting cannot split a token), each also with markdown markers removed.
+ */
+export function withholdAnswer(text: string): boolean {
+  if (HTML_PRE.test(text)) return true;
+  for (const match of text.matchAll(HTML_CODE)) if (decodeEntities(match[1]!.replace(HTML_TAG, '')).replace(INVISIBLE, '').length > MAX_CODE_SPAN) return true;
+  const tagged = decodeEntities(text).replace(INVISIBLE, '');
+  const shown = decodeEntities(text.replace(HTML_TAG, '')).replace(INVISIBLE, '');
+  return screened(tagged) || screened(shown);
 }
 
 /** The text blocks of a reply, joined and trimmed. */

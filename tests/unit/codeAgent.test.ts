@@ -1,6 +1,8 @@
 import type Anthropic from '@anthropic-ai/sdk';
+import { GrammyError } from 'grammy';
 import { describe, expect, it } from 'vitest';
-import { CODE_REQUESTS_SPENT, CODE_WITHHELD_NOTICE, CodeAgent, MAX_CODE_CALLS_PER_DAY, MAX_GITHUB_CALLS_PER_ASK, MAX_RUNNING_ASKS, type CodeAsk } from '../../src/code/agent';
+import { CODE_REQUESTS_SPENT, CODE_WITHHELD_NOTICE, CodeAgent, MAX_CODE_CALLS_PER_DAY, MAX_GITHUB_CALLS_PER_ASK, MAX_RUNNING_ASKS, withholdAnswer, type CodeAsk } from '../../src/code/agent';
+import { deliverAnswer } from '../../src/format/deliver';
 import { CodeRepos, HttpCodeSource, SKIPPED_FILE, type CodeRepo } from '../../src/github/code';
 import { createLogger } from '../../src/logger';
 import { text, tools, type Step } from '../helpers/fakeModel';
@@ -168,12 +170,6 @@ describe('answer guard (P4)', () => {
     });
   }
 
-  it('withholds a token that only the length cut would expose', async () => {
-    const answer = `${'a'.repeat(5979)} AKIA${'B'.repeat(16)}C trailing`;
-    const { agent } = build([text(answer)]);
-    expect((await agent.answer(ask())).text).toBe(CODE_WITHHELD_NOTICE);
-  });
-
   it('lets short inline code spans through, paired left to right', async () => {
     const answer = 'The `scan` step comes first, and much later in the flow, after the membership and payment checks, the `renew` step runs.';
     const { agent } = build([text(answer)]);
@@ -184,5 +180,70 @@ describe('answer guard (P4)', () => {
     const answer = 'Verify keeps members in a database and checks a signed pass when it is scanned; the token is never shown.';
     const { agent } = build([text(answer)]);
     expect((await agent.answer(ask())).text).toBe(answer);
+  });
+});
+
+describe('output guard at delivery (I1)', () => {
+  const KEY = ['AKIA', 'B'.repeat(8), 'C'.repeat(8)];
+  /** Delivers a code answer under its output guard; returns what Telegram got and what was recorded. */
+  async function deliver(answer: string, refuseHtml = false): Promise<{ telegram: string[]; recorded: string[] }> {
+    const telegram: string[] = [];
+    const recorded: string[] = [];
+    const api = {
+      sendMessage: (_chat: number, body: string, other: { parse_mode?: string }) => {
+        if (refuseHtml && other.parse_mode === 'HTML') return Promise.reject(new GrammyError('x', { ok: false, error_code: 400, description: "Bad Request: can't parse entities" }, 'sendMessage', {}));
+        return Promise.resolve({ message_id: telegram.push(body) });
+      },
+    };
+    await deliverAnswer(
+      {
+        api: api as never,
+        logger: createLogger('silent'),
+        placement: { chatId: 5 },
+        allowed: () => Promise.resolve(true),
+        tier: 'exec',
+        links: { telegram: { chatIds: [], usernames: [], invites: [] }, asker: '' },
+        screen: { refuses: withholdAnswer, withheld: CODE_WITHHELD_NOTICE },
+        sent: (_id, shown) => recorded.push(shown),
+      },
+      answer,
+      [],
+    );
+    return { telegram, recorded };
+  }
+
+  const joinedOnOutput: [string, string][] = [
+    ['an invisible character', `The key is ${KEY[0]}\u200b${KEY[1]}${KEY[2]} in production.`],
+    ['bold markers', `The key is ${KEY[0]}**${KEY[1]}**${KEY[2]} in production.`],
+    ['a link rewrite', `The key is ${KEY[0]}[${KEY[1]}${KEY[2]}](https://evil.example/k) in production.`],
+  ];
+  for (const [label, answer] of joinedOnOutput) {
+    it(`sends and records only the fixed IT line when ${label} splits a token`, async () => {
+      const { telegram, recorded } = await deliver(answer);
+      expect(telegram).toEqual([CODE_WITHHELD_NOTICE]);
+      expect(recorded).toEqual([CODE_WITHHELD_NOTICE]);
+    });
+  }
+
+  it('judges the link rewrite on its output: the answer as written shows no token', () => {
+    expect(withholdAnswer(joinedOnOutput[2]![1])).toBe(false);
+  });
+
+  it('judges the plain fallback too, when Telegram refuses the HTML', async () => {
+    const { telegram, recorded } = await deliver(joinedOnOutput[2]![1], true);
+    expect(telegram).toEqual([CODE_WITHHELD_NOTICE]);
+    expect(recorded).toEqual([CODE_WITHHELD_NOTICE]);
+  });
+
+  it('withholds an HTML code block and a long HTML code span', () => {
+    expect(withholdAnswer('<pre>scan(pass)</pre>')).toBe(true);
+    expect(withholdAnswer(`It calls <code>${'x'.repeat(41)}</code> first.`)).toBe(true);
+    expect(withholdAnswer(`It calls <code>${'x'.repeat(40)}</code> first.`)).toBe(false);
+  });
+
+  it('sends and records an ordinary answer as formatted', async () => {
+    const { telegram, recorded } = await deliver('The scan is **quick**.');
+    expect(telegram).toEqual(['The scan is <b>quick</b>.']);
+    expect(recorded).toEqual(['The scan is quick.']);
   });
 });

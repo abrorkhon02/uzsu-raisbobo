@@ -148,6 +148,30 @@ describe('ask_code', () => {
     expect(h.tg.textsTo(PRIVATE_AMINA)).toEqual([CODE_WITHHELD_NOTICE]);
   });
 
+  describe('I1: the output guard judges what goes to Telegram and to chat memory', () => {
+    const KEY = ['AKIA', 'B'.repeat(8), 'C'.repeat(8)];
+    const cases: [string, string][] = [
+      ['an invisible character', `The key is ${KEY[0]}\u200b${KEY[1]}${KEY[2]} in production.`],
+      ['bold markers', `The key is ${KEY[0]}**${KEY[1]}**${KEY[2]} in production.`],
+      ['a link rewrite', `The key is ${KEY[0]}[${KEY[1]}${KEY[2]}](https://evil.example/k) in production.`],
+      ['the length cut', `${'a'.repeat(5979)} ${KEY[0]}${KEY[1]}${KEY[2]}C trailing`],
+    ];
+    for (const [label, answer] of cases) {
+      it(`sends and records only the fixed IT line when ${label} would show a token`, async () => {
+        const h = await harness(fakeSource());
+        h.tg.setStatus(IT_GROUP, TG.amina.id, 'member');
+        const stored = vi.spyOn(h.rawStore, 'recordChatMessage');
+        script(h, answer);
+
+        await h.send(groupText(TG.amina, IT_GROUP, `${BOT_MENTION} how does the scan work?`));
+
+        expect(h.tg.textsTo(IT_GROUP)).toEqual([CODE_WITHHELD_NOTICE]);
+        const answers = stored.mock.calls.map(([row]) => row).filter((row) => row.answer !== undefined).map((row) => row.text);
+        expect(answers).toEqual([CODE_WITHHELD_NOTICE]);
+      });
+    }
+  });
+
   it('runs no other tool of the same model response after ask_code', async () => {
     const source = fakeSource();
     const h = await harness(source);

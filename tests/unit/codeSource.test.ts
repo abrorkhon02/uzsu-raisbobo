@@ -32,10 +32,10 @@ describe('isDeniedPath', () => {
     }
   });
 
-  it('holds back config/*.json only in the bot repository', () => {
+  it('holds back config/*.json in every repository and lets other files in config/ through', () => {
     expect(isDeniedPath(RAIS, 'config/access.json')).toBe(true);
     expect(isDeniedPath(RAIS, 'config/knowledge.md')).toBe(false);
-    expect(isDeniedPath(VERIFIER, 'config/app.json')).toBe(false);
+    expect(isDeniedPath(VERIFIER, 'config/app.json')).toBe(true);
   });
 
   it('lets ordinary code through', () => {
@@ -51,9 +51,56 @@ describe('isDeniedPath, credential files (I7)', () => {
   });
 
   it('lets look-alike ordinary paths through', () => {
-    for (const path of ['docs/config.json', 'src/kube/pods.ts', 'src/docker/config.json.md', 'src/aws-notes.md', 'docs/vpn.md']) {
+    for (const path of ['src/kube/pods.ts', 'src/docker/config.json.md', 'src/aws-notes.md', 'docs/vpn.md']) {
       expect(isDeniedPath(VERIFIER, path), path).toBe(false);
     }
+  });
+});
+
+describe('isDeniedPath, config-format files (I2)', () => {
+  const CONFIG_KINDS = [
+    '.env',
+    'apps/api/.env.local',
+    'deploy/app.yml',
+    'deploy/app.yaml',
+    'src/settings.json',
+    'setup.ini',
+    'pyproject.toml',
+    'nginx/site.conf',
+    'setup.cfg',
+    'src/main/resources/application.properties',
+    'certs/site.pem',
+    'deploy/server.key',
+    'certs/client.p12',
+    'certs/client.pfx',
+    'certs/ca.crt',
+    'infra/prod.tfvars',
+    'web/.npmrc',
+    'home/.netrc',
+    'ops/credentials.txt',
+    'ops/secrets.md',
+    'Deploy/App.YML',
+  ];
+
+  it('holds back every listed config kind, by extension or name', () => {
+    for (const path of CONFIG_KINDS) expect(isDeniedPath(VERIFIER, path), path).toBe(true);
+  });
+
+  it('keeps the package manifest, TypeScript configs and lockfiles readable', () => {
+    for (const path of ['package.json', 'web/package.json', 'tsconfig.json', 'web/tsconfig.app.json', 'package-lock.json', 'npm-shrinkwrap.json', 'pnpm-lock.yaml']) {
+      expect(isDeniedPath(VERIFIER, path), path).toBe(false);
+    }
+  });
+
+  it('reads no config file at all, whatever its content, and reads package.json', async () => {
+    const harmless = 'name: scan\nport: 5432';
+    const stub = vi.fn((url: string) => Promise.resolve(file(harmless, askedPath(url))));
+    const source = new HttpCodeSource({ tokens: { 'example-org': 'test-token-for-org-00000000' }, fetch: stub as unknown as typeof fetch });
+    for (const path of CONFIG_KINDS) expect(await source.read(VERIFIER, path), path).toBeNull();
+    expect(stub).not.toHaveBeenCalled();
+    const read = await source.read(VERIFIER, 'package.json');
+    expect(stub).toHaveBeenCalledTimes(1);
+    expect(read).toMatchObject({ text: harmless });
   });
 });
 
@@ -141,7 +188,7 @@ describe('hasCredentialSignal (P3)', () => {
   it('F3: skips the whole file when a credential line carries an inline comment or an apostrophe', async () => {
     for (const body of ['service: scan\npassword: hunter2hunter2 # prod\nport: 5432', 'export const db = {\n  password: "it\'s-a-long-secret",\n};']) {
       const source = new HttpCodeSource({ tokens: { 'example-org': 'test-token-for-org-00000000' }, fetch: ((url: string) => Promise.resolve(file(body, askedPath(url)))) as unknown as typeof fetch });
-      expect(await source.read(VERIFIER, 'deploy/app.yml'), body).toEqual({ skipped: SKIPPED_FILE });
+      expect(await source.read(VERIFIER, 'deploy/notes.txt'), body).toEqual({ skipped: SKIPPED_FILE });
     }
   });
 
@@ -377,7 +424,7 @@ describe('round 4 source guards', () => {
     const value = ['frag-', 'value-', '0001'].join('');
     const items = [
       { path: 'src/config.ts', repository: IN_REPO, text_matches: [{ fragment: `    "${value}",\n    port: 5432` }] },
-      { path: 'src/keyed.json', repository: IN_REPO, text_matches: [{ fragment: `  "password": "${value}"` }] },
+      { path: 'src/keyed.ts', repository: IN_REPO, text_matches: [{ fragment: `  "password": "${value}"` }] },
       { path: 'src/ok.ts', repository: IN_REPO, text_matches: [{ fragment: 'const FRAGMENT_MARK = scan(pass);' }] },
     ];
     const accepts: string[] = [];
@@ -387,7 +434,7 @@ describe('round 4 source guards', () => {
     };
     const source = new HttpCodeSource({ tokens, fetch: fetchStub as unknown as typeof fetch });
     const result = await source.search(VERIFIER, 'scan');
-    expect(result).toEqual({ hits: [{ path: 'src/config.ts' }, { path: 'src/keyed.json' }, { path: 'src/ok.ts' }], fallback: false });
+    expect(result).toEqual({ hits: [{ path: 'src/config.ts' }, { path: 'src/keyed.ts' }, { path: 'src/ok.ts' }], fallback: false });
     expect(JSON.stringify(result)).not.toContain('FRAGMENT_MARK');
     expect(JSON.stringify(result)).not.toContain(value);
     expect(accepts).toEqual(['application/vnd.github+json']);

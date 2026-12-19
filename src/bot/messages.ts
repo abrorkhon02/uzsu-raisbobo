@@ -8,6 +8,7 @@ import type { BriefProvider } from '../brief/types';
 import { berlinDate, type Clock } from '../clock';
 import { assistantHelp, line, pdfTooLongLine, whatsNewPageFor } from '../copy';
 import { FILE_QUESTION, MAX_PDF_PAGES, type AttachedFile } from '../model/files';
+import { CODE_WITHHELD_NOTICE, withholdAnswer } from '../code/agent';
 import { deliverAnswer, sendHtmlPart } from '../format/deliver';
 import { askerLinkSet, withBotUsername, type TelegramTargets } from '../format/links';
 import { splitHtml } from '../format/split';
@@ -856,6 +857,8 @@ function replySender(turn: Turn, allowed: () => Promise<boolean>, tier: 'exec' |
         allowed,
         tier,
         ...(options.memberVisible ? { memberVisible: options.memberVisible } : {}),
+        // A code answer is judged on the text that goes out and is recorded; the one owner of the rule is `withholdAnswer`.
+        ...(reply.code === true ? { screen: { refuses: withholdAnswer, withheld: CODE_WITHHELD_NOTICE } } : {}),
         sent: (messageId, shown) => {
           if (!turn.isPrivate) options.answers?.add(placement.chatId, messageId);
           recordAnswer(turn, messageId, shown);

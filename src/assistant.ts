@@ -54,8 +54,8 @@ const HOUR_MS = 60 * 60 * 1000;
 const MAX_TOKENS = { default: EXEC_DEFAULT_MAX_TOKENS, strong: 8192 } as const;
 
 /** What goes back to the asker: a fixed line (plain text) or the model's answer with the pages it drew on. */
-/** `record: false` keeps a fixed line out of chat memory. */
-export type Reply = { kind: 'fixed'; text: string; record?: false } | { kind: 'model'; text: string; sources: AnswerSource[]; turnUrls: ReadonlySet<string> };
+/** `record: false` keeps a fixed line out of chat memory. `code: true` marks the answer of `ask_code`, delivered under its output guard. */
+export type Reply = { kind: 'fixed'; text: string; record?: false } | { kind: 'model'; text: string; sources: AnswerSource[]; turnUrls: ReadonlySet<string>; code?: true };
 
 export interface ModelChoice {
   model: string;
@@ -525,8 +525,8 @@ export class Assistant {
             if (!Array.isArray(results)) {
               if ('final' in results) return finish(results.final, false, results.record);
               logger.info({ event: 'answered', tier: turn.context.tier, model: turn.choice.model, rounds }, 'answered');
-              // The code answer goes out like any answer, with no sources and no link the turn vouched for.
-              return { kind: 'model', text: results.code, sources: [], turnUrls: new Set<string>() };
+              // The code answer goes out like any answer, with no sources and no link the turn vouched for, and under its output guard.
+              return { kind: 'model', text: results.code, sources: [], turnUrls: new Set<string>(), code: true };
             }
             failedTools += results.filter((result, index) => result.is_error === true && (!refusedLinear.has(index) || guardRefusalCounts)).length;
             messages.push({ role: 'assistant', content: response.content });

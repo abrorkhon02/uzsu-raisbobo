@@ -85,19 +85,25 @@ export function validPath(path: string): string | null {
   return path;
 }
 
-/** Whether a repository path is held back: secrets, keys, credentials, databases, backups, and the bot's own config files. */
+/**
+ * Config-format files, never read whatever their content (I2): env files, YAML, JSON, ini, TOML, conf, cfg,
+ * properties, keys and certificates, Terraform variables and npm settings. `CONFIG_READABLE` names the exceptions.
+ */
+const CONFIG_FILE = /^\.env|\.(?:ya?ml|json|ini|toml|conf|cfg|properties|pem|key|p12|pfx|crt|tfvars)$|\.npmrc$|^\.netrc$|^credentials|^secrets/;
+/** The config-format files that stay readable: the package manifest, TypeScript configs and lockfiles. */
+const CONFIG_READABLE = /^(?:package\.json|tsconfig[^/]*\.json|package-lock\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml)$/;
+
+/** Whether a repository path is held back: config-format files (`CONFIG_FILE`), secrets, keys, credentials, databases and backups. */
 export function isDeniedPath(repo: CodeRepo, path: string): boolean {
   const normal = path.replace(/^\/+/, '').toLowerCase();
   const segments = normal.split('/');
   const base = segments[segments.length - 1] ?? '';
   const folders = segments.slice(0, -1);
-  if (base.startsWith('.env')) return true;
-  if (/\.(pem|key|p12)$/.test(base)) return true;
+  if (CONFIG_FILE.test(base) && !CONFIG_READABLE.test(base)) return true;
   if (base.startsWith('id_rsa') || base.startsWith('id_ed25519')) return true;
   if (['.npmrc', '.netrc', '.pgpass', '.htpasswd', '.git-credentials'].includes(base)) return true;
   if (segments.includes('.kube') || base.startsWith('kubeconfig')) return true;
   if (folders.includes('.aws')) return true;
-  if (base === 'config.json' && folders.at(-1) === '.docker') return true;
   if (/\.(ovpn|kdbx)$/.test(base)) return true;
   if (/\.(tfvars|keystore|jks|pfx)$/.test(base) || base.startsWith('service-account') || base.startsWith('serviceaccount')) return true;
   if (base.includes('secret') || base.includes('credential')) return true;
