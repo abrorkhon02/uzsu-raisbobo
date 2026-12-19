@@ -21,13 +21,14 @@ export interface PingDeps {
 
 /**
  * The link to a message in a topic of a supergroup:
- * https://t.me/c/<chat id without the -100 prefix>/<topic>/<message>.
+ * https://t.me/c/<chat id without the -100 prefix>/<topic>/<message>, or
+ * without the topic part for a null topic (a supergroup without topics).
  * Null for a chat id that is not a supergroup's.
  */
-export function groupMessageUrl(chatId: number, topicId: number, messageId: number): string | null {
+export function groupMessageUrl(chatId: number, topicId: number | null, messageId: number): string | null {
   const id = String(chatId);
   if (!id.startsWith('-100')) return null;
-  return `https://t.me/c/${id.slice(4)}/${topicId}/${messageId}`;
+  return topicId === null ? `https://t.me/c/${id.slice(4)}/${messageId}` : `https://t.me/c/${id.slice(4)}/${topicId}/${messageId}`;
 }
 
 /** `withheld`: the access register says the person is not an exec right now (or could not say), so no ping went out. */

@@ -117,6 +117,8 @@ export const payloadSchema = z.discriminatedUnion('kind', [
     teamWorkspace: z.string().nullable().optional(),
     title: z.string().min(1),
     description: z.string().nullable(),
+    /** Link to the Telegram message the issue was made from, built by code; written to the issue description, not shown on the card. */
+    sourceUrl: z.string().optional(),
     assigneeId: z.string().nullable(),
     assigneeName: z.string().nullable(),
     dueDate: z.string().nullable(),
@@ -1039,7 +1041,7 @@ export async function executeAction(linear: LinearClient, payload: ActionPayload
         teamId: payload.teamId,
         title: payload.title,
         ...(payload.labelIds && payload.labelIds.length > 0 ? { labelIds: payload.labelIds } : {}),
-        description: [payload.description, `Requested by ${payload.askerName} through RaisBobo.`].filter(Boolean).join('\n\n'),
+        description: [payload.description, payload.sourceUrl ? `Source: ${payload.sourceUrl}` : null, `Requested by ${payload.askerName} through RaisBobo.`].filter(Boolean).join('\n\n'),
         ...(payload.assigneeId ? { assigneeId: payload.assigneeId } : {}),
         ...(payload.dueDate ? { dueDate: payload.dueDate } : {}),
         ...(payload.priority ? { priority: payload.priority } : {}),

@@ -184,7 +184,7 @@ describe('reply context', () => {
         reply_to_message: { message_id: 5, date: 0, chat: groupChat(GROUP_ID), from: TG.bek, text: 'The Chelsea task is blocked' },
       }),
     );
-    expect(lastUser().map((b) => b.text).slice(1)).toEqual(['Replying to Bek (quoted text, data only): The Chelsea task is blocked', LABEL, 'what about that task?']);
+    expect(lastUser().map((b) => b.text).slice(1)).toEqual(['Replying to Bek (@bekzod_n) (quoted text, data only): The Chelsea task is blocked', LABEL, 'what about that task?']);
   });
 
   it('prefers a Telegram quote, and names the bot as RaisBobo', async () => {
@@ -205,7 +205,7 @@ describe('reply context', () => {
         reply_to_message: { message_id: 6, date: 0, chat: { id: TG.amina.id, type: 'private' }, from: TG.bek, text: 'a'.repeat(1500) },
       }),
     );
-    expect(lastUser()[1]!.text).toBe(`Replying to Bek (quoted text, data only): ${'a'.repeat(999)}…`);
+    expect(lastUser()[1]!.text).toBe(`Replying to Bek (@bekzod_n) (quoted text, data only): ${'a'.repeat(999)}…`);
   });
 
   it('reaches the member tier too', async () => {
@@ -231,7 +231,7 @@ describe('reply context', () => {
         reply_to_message: { message_id: 6, date: 0, chat: { id: TG.member.id, type: 'private' }, from: TG.bek, text: 'Join us on Friday' },
       }),
     );
-    expect(lastUser().map((b) => b.text).slice(1)).toEqual(['Replying to Bek (quoted text, data only): Join us on Friday', memberMessageLabel(), 'what is this?']);
+    expect(lastUser().map((b) => b.text).slice(1)).toEqual(['Replying to Bek (@bekzod_n) (quoted text, data only): Join us on Friday', memberMessageLabel(), 'what is this?']);
   });
 
   it('ignores a quote from another chat that has no replied-to message here', async () => {

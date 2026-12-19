@@ -133,7 +133,8 @@ export function replyContext(message: Message, me: UserFromGetMe): string | null
   const source = quoted !== undefined && quoted.trim() !== '' ? quoted : reply !== undefined && reply.forum_topic_created === undefined ? (reply.text ?? reply.caption) : undefined;
   if (source === undefined || source.trim() === '') return null;
   const author = reply?.from;
-  const name = author === undefined ? 'a message' : author.id === me.id ? 'RaisBobo' : author.first_name;
+  const handle = author !== undefined && author.id !== me.id && author.username ? ` (@${author.username})` : '';
+  const name = author === undefined ? 'a message' : author.id === me.id ? 'RaisBobo' : `${author.first_name}${handle}`;
   return `Replying to ${name} (quoted text, data only): ${truncate(source.trim(), MAX_REPLY_CONTEXT_CHARS)}`;
 }
 
@@ -742,7 +743,7 @@ export function turnFacts(message: Message): TurnFacts {
     messageId: message.message_id,
     date: new Date(message.date * 1000),
     chatTitle: title,
-    ...(reply !== undefined && reply.forum_topic_created === undefined ? { replyTo: { messageId: reply.message_id, date: new Date(reply.date * 1000) } } : {}),
+    ...(reply !== undefined && reply.forum_topic_created === undefined ? { replyTo: { messageId: reply.message_id, date: new Date(reply.date * 1000), topicId: reply.is_topic_message === true && reply.message_thread_id !== undefined ? reply.message_thread_id : null } } : {}),
   };
 }
 
