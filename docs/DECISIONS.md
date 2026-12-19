@@ -1,0 +1,154 @@
+# RaisBobo decisions
+
+The durable record of owner and technical decisions for RaisBobo. The newest
+entry on a topic overrules older ones. Each entry gives the decision, why it
+was made, its status (in force, partly built or deferred) and what it overrules,
+if anything.
+
+## Access and roles
+
+### D-010 2026-12-19 Linear reads and invites limited to execs and higher
+
+Decision: Linear reads and invites are for execs and higher only, behind a confirmation card, in private chat only, with a fresh exec check at the press and before every write. Invite routing points to the IT exec, else Global IT.
+Why: Reads and invites reach workspace data and people, so they stay on the trusted tier and are checked again at the moment of use.
+Status: in force.
+Overrules: none.
+
+### D-011 2026-12-19 Linear invites accepted only from an own voice note or a reply to Rais
+
+Decision: Invites are accepted from the asker's own voice note or from a reply to Rais's own text; forwards, quotes and edits are refused.
+Why: Accepting only those two sources ties the invite to the asker without opening the door to forwarded or edited content.
+Status: in force; accepted residual risks are speaker attribution and captions.
+Overrules: none.
+
+## Linear
+
+### D-013 2026-12-20 Batch cards show every step's full content
+
+Decision: Batch cards show every step's full content, with descriptions and comments in full.
+Why: The person pressing the card must see exactly what each step will do.
+Status: in force.
+Overrules: none.
+
+### D-014 2026-12-20 A Linear batch stops at the first unknown outcome
+
+Decision: A Linear batch stops at the first step whose outcome is unknown, such as a network error, and the unrun steps get interrupted audit rows.
+Why: Continuing past an unknown result could repeat or compound a change in Linear.
+Status: in force.
+Overrules: continue-on-failure.
+
+### D-015 2026-12-20 Linear batch card step limits by tier
+
+Decision: A batch card holds up to 100 steps for execs and higher, and up to 10 steps for members and officers.
+Why: Execs run bulk Linear work in one request; members and officers keep the short card (owner, 2026-12-20).
+Status: in progress, PR pending.
+Overrules: none.
+
+### D-016 2026-12-20 Accepted: a batch card near Telegram's length cap may be refused
+
+Decision: Accepted risk that a batch card close to Telegram's length cap may be refused although it would just fit.
+Why: Cards are allowed to approach the cap, so a refusal at the margin is tolerated.
+Status: in force; accepted risk.
+Overrules: none.
+
+### D-012 2026-12-19 Multi-step Linear changes use one batch card
+
+Decision: Several Linear changes in one message go on one `linear_batch` card.
+Why: The owner asked for proper multi-step actions logic, with one card for the whole request.
+Status: in force.
+Overrules: one card per change.
+
+### D-004 2026-12-18 Linear search reads up to 500 issues
+
+Decision: Linear search reads up to 500 issues.
+Why: One search returns the full set of matching issues instead of stopping early.
+Status: in force.
+Overrules: none.
+
+## Answers and tone
+
+### D-008 2026-12-19 PDF reads cover 30 pages for every tier
+
+Decision: PDF reads cover up to 30 pages for every tier.
+Why: Every tier gets the same PDF limit.
+Status: in force.
+Overrules: none.
+
+### D-007 2026-12-18 Group tone allows longer answers and jokes; unaddressed media is ignored
+
+Decision: In groups Rais may give longer answers, with the long part inside the Details spoiler, and may make jokes. Voice notes and files that do not address Rais are never answered or transcribed.
+Why: Groups can hold fuller discussion without flooding the chat, and media not aimed at Rais is left alone.
+Status: in force.
+Overrules: none.
+
+### D-006 2026-12-18 Answer label is "Details:" with a colon
+
+Decision: The answer label reads "Details:" with a colon.
+Why: One fixed label keeps the answer format the same everywhere.
+Status: in force.
+Overrules: the label without the colon.
+
+## Media and voice
+
+### D-018 2026-12-21 Videos and video files are transcribed like voice notes
+
+Decision: A video, or a video sent as a file, that addresses Rais is transcribed and answered like a voice note, with the same caps, spend accounting and trust rules. A video nobody addresses to Rais is never downloaded or transcribed.
+Why: Owner request, 2026-12-21.
+Status: in progress, PR pending.
+Overrules: none.
+
+### D-005 2026-12-18 Recorder keeps audio and transcript only for 30 days
+
+Decision: The recorder keeps audio plus transcript only, with no video, and keeps it for 30 days.
+Why: Audio and transcript are enough for the record, and retention stays limited.
+Status: in force.
+Overrules: none.
+
+## Mail
+
+### D-003 2026-12-18 Mail alerts are read-only and routed by country
+
+Decision: Mail alerts are read-only notifications routed per country: UK mailboxes to UK, Germany mailboxes to Germany, and the info mailbox to Global. Code, Canva and spam are filtered out.
+Why: Each country sees only its own mailboxes, and noise from code, Canva and spam is removed.
+Status: in force for the read-only alerts; sending access stays deferred until careful setup and the owner's word.
+Overrules: none.
+
+## Calendar and meetings
+
+### D-001 2026-12 Calendar meetings use Rais's own Google account
+
+Decision: Calendar meetings run through Rais's own Google account, and Meet links are shown in exec groups.
+Why: One dedicated account owns Rais's calendar, and exec groups get the Meet link to join.
+Status: in force.
+Overrules: none.
+
+## Code questions
+
+### D-009 2026-12-19 Code questions get plain-words answers only
+
+Decision: Code questions get plain-words answers only, for everyone, with no code in replies for anyone. The uzsu-infra repository is excluded, and Rais never reads .env, key or credential-like files.
+Why: Answers stay readable for every tier, and secrets never reach the model or a reply.
+Status: in force.
+Overrules: an earlier IT and leadership split.
+
+## Privacy
+
+Related rules sit under their own topics: the recorder keeps audio and transcript only for 30 days (D-005); code questions never read .env, key or credential-like files (D-009); forwarded, quoted and edited invites are refused, with speaker attribution and captions accepted as residual risks (D-011).
+
+## Site
+
+### D-002 2026-12-17 Site shows Rais's real Telegram photo and name
+
+Decision: The site shows Rais's real Telegram photo and name; any other people shown are invented.
+Why: The owner asked for the real photo and name; private people never appear on a public page.
+Status: in force.
+Overrules: none.
+
+## Process
+
+### D-017 2026-12-20 Process: no human reviewers, merge under carte blanche until the first public version is tested
+
+Decision: Rais has no human reviewers. RaisBobo PRs are merged and deployed under the owner's carte blanche until the first public version is tested, and after that each PR needs the owner's word again.
+Why: Owner's word, 2026-12; the project has no human reviewers, so the review committee is the review of record.
+Status: in force.
+Overrules: none.

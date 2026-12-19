@@ -1,5 +1,7 @@
 # RaisBobo: slice 1 specification
 
+Standing owner and technical decisions are recorded in `docs/DECISIONS.md`, where the newest entry on a topic overrules older ones.
+
 RaisBobo is the UzSU Germany AI assistant in Telegram. Concept and decisions:
 the "UzSU RaisBobo" concept doc (claude.ai artifact 47sV18eM44mT7kH2gr7Uag) and
 decision entries 65, 78, 79 and 80 in `~/develop/_checkpoints/verify_uzsu-decisions.md`.
