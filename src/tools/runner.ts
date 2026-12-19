@@ -716,6 +716,8 @@ export class ToolRunner {
     }
     const team = input.team === undefined ? null : (await this.findTeam(input.team, null)).team;
     const project = input.project === undefined ? null : await this.findProject(input.project, null);
+    // A written WORKSPACE:KEY is the asker's destination: an invite proposed without a team cannot ignore it.
+    if (team === null && anyQualifierWritten(typed)) refuse('destination_unclear', INVITE_DESTINATION_UNCLEAR);
     if (team !== null) {
       const named = teamNamedIn(typed, team, await linear.listTeams());
       if (named.kind === 'missing') refuse('team_not_typed', `The team must be named in the person's own message, as ${named.as}. Nothing was proposed.`);
@@ -2331,6 +2333,7 @@ export const INVITE_PRIVATE_ONLY = 'Invites work in a private chat with me.';
 export const INVITE_UNTRUSTED_TURN = 'Linear invites are proposed only from a message the person typed themselves: no file, photo, recording, forward, reply, quote, edit or search in the turn. Tell them to send the invite as a plain message of its own. Nothing was proposed.';
 export const INVITE_NOT_TYPED = 'The person to invite must be written in the asker\'s own message. Tell them to type the address or register name. Nothing was proposed.';
 export const INVITE_GUEST_NOT_TYPED = 'A guest invite needs the word guest in the person\'s own message. Nothing was proposed.';
+export const INVITE_DESTINATION_UNCLEAR = 'The message names a WORKSPACE:KEY destination but no team was proposed. Ask which team the person should join, written as WORKSPACE:KEY. Nothing was proposed.';
 export const INVITE_ROLE_UNCLEAR = 'Ask whether the person should join as a guest or as a member. Nothing was proposed.';
 /** Words that ask for a guest invite, in the languages the bot is written to in. */
 const GUEST_WORDS: ReadonlySet<string> = new Set(['guest', 'guests', 'gast', 'gäste', 'mehmon', 'гость', 'гостя', 'гостем', 'гостю']);
@@ -2377,6 +2380,11 @@ function teamNamedIn(typed: string, team: LinearTeam, all: readonly LinearTeam[]
   }
   if (!writtenIn(typed, team.key, false)) return { kind: 'missing', as: `${shared ? (qualified(team) ?? team.key) : team.key} or ${team.name}` };
   return shared ? unclear : { kind: 'named' };
+}
+
+/** Whether `text` holds any whole-token `WORKSPACE:KEY` qualifier (the key starts with a letter, so times and ports do not count). */
+function anyQualifierWritten(text: string): boolean {
+  return /(?<![\p{L}\p{N}_-])[\p{L}\p{N}_-]+:\p{L}/u.test(text);
 }
 
 /** Whether any `WORKSPACE:KEY` token with this key (case ignored) is written in `text`, whatever its workspace. */

@@ -858,6 +858,7 @@ Write tools (never run by the model; they create a pending action):
   their forms), M = it has a member word, N = it has any negation word (not, no, kein, nicht, emas,
   не and the like), G without M and without N is a guest, no G is a member, and anything else (G with
   M, or G with N) is asked back, as is a member invite whose text asks for a guest.
+  A written WORKSPACE:KEY token with no team proposed is asked back before any card: the written destination always binds.
 
   Group reads (R4): in a group a project is listed or read only when every one of its teams is in
   the group's `linearTeams`; a project with any other team is left out, as if it did not exist.

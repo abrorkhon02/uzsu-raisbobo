@@ -668,6 +668,26 @@ describe('linear_invite needs the destination and the role in the asker\'s own w
     expect(eu.mutations).toEqual([]);
   });
 
+  it('asks back when a WORKSPACE:KEY is written and the model proposes no team', async () => {
+    const eu = new FakeLinear({ teams: [{ id: 'team-ops', key: 'OPS', name: 'Operations' }], users: [], members: {} });
+    const composite = new WorkspaceLinearClient([{ label: 'EU', client: eu }]);
+    const h = await createHarness({ register: register(['OPS']), linearClient: composite });
+    await say(h, 'execPrivate', `invite ${NEW_EMAIL} to ARCHIVE_EU:OPS`, { name: 'linear_invite', input: { person: NEW_EMAIL } });
+
+    expect(errorOf(h, 1)).toContain('names a WORKSPACE:KEY destination');
+    expect(h.tg.cardsIn(TG.amina.id)).toEqual([]);
+    expect(eu.mutations).toEqual([]);
+  });
+
+  it('still proposes a workspace-wide invite when no qualifier is written and no team is given', async () => {
+    const eu = new FakeLinear({ teams: [{ id: 'team-ops', key: 'OPS', name: 'Operations' }], users: [], members: {} });
+    const composite = new WorkspaceLinearClient([{ label: 'EU', client: eu }]);
+    const h = await createHarness({ register: register(['OPS']), linearClient: composite });
+    await say(h, 'execPrivate', `invite ${NEW_EMAIL}`, { name: 'linear_invite', input: { person: NEW_EMAIL } });
+
+    expect(h.tg.cardsIn(TG.amina.id)[0]!.text).toContain('Workspace: EU');
+  });
+
   it('reads a guest only from a guest word with no member word and no negation', () => {
     expect(guestAsked('invite him as a guest')).toBe('guest');
     expect(guestAsked('add him')).toBe('member');
