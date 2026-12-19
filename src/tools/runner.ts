@@ -34,7 +34,7 @@ import {
   teamOfPerson,
   topicForTeam,
 } from '../statusRound';
-import { groupMessageUrl, mentionToken } from '../format/links';
+import { filterLinks, filterPlainLinks, groupMessageUrl, mentionToken, unaskedPolicy } from '../format/links';
 import { singleLine, TELEGRAM_MAX_TEXT, truncate, visibleLength } from '../text';
 import { cardPlain, cardResultText, cardText, commentBody, factSource, type ActionPayload, type BatchStep } from './actions';
 import {
@@ -2248,10 +2248,12 @@ export class ToolRunner {
     const payload: ActionPayload = { kind: 'linear_batch', askerName, steps };
     const today = berlinDate(this.options.clock());
     const limit = TELEGRAM_MAX_TEXT - CARD_MARGIN;
+    // Measured as shown: the link rule can lengthen untrusted links, and the strictest policy gives the longest card.
+    const links = unaskedPolicy();
     if (
-      visibleLength(cardText(payload, 'pending', undefined, today)) > limit ||
-      cardPlain(payload, 'pending', undefined, today).length > limit ||
-      visibleLength(cardResultText(payload, 'done', undefined, today)) > limit
+      visibleLength(filterLinks(cardText(payload, 'pending', undefined, today), links)) > limit ||
+      filterPlainLinks(cardPlain(payload, 'pending', undefined, today), links).length > limit ||
+      visibleLength(filterLinks(cardResultText(payload, 'done', undefined, today), links)) > limit
     ) {
       throw new ToolInputError('These changes are too long for one card. Split them into smaller batches and propose each again. Nothing was proposed.');
     }

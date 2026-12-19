@@ -240,6 +240,29 @@ describe('linear_batch for an exec', () => {
     expect(h.tg.textsTo(TG.amina.id)[1]).toBe('2 more steps are not on this card; send them in your next message.');
   });
 
+  it('refuses a batch whose comments fit before the link rule but not after it, with no card and no Linear write', async () => {
+    addIssue(h, 'OPS-12', 'Book the hall', null);
+    addIssue(h, 'OPS-13', 'Order tea', null);
+    const comment = Array.from({ length: 82 }, () => 'https://example.org/x').join(' ');
+    h.model.script(
+      tool('linear_batch', {
+        steps: [
+          { action: 'comment', identifier: 'OPS-12', text: comment },
+          { action: 'comment', identifier: 'OPS-13', text: comment },
+        ],
+      }),
+      text('No card.'),
+    );
+    await h.send(privateText(TG.amina, 'Post the two link lists.'));
+
+    expect(h.tg.cardsIn(TG.amina.id)).toEqual([]);
+    expect(h.model.toolResults(1)[0]!.is_error).toBe(true);
+    expect(JSON.parse(h.model.toolResults(1)[0]!.content as string)).toEqual({
+      error: 'These changes are too long for one card. Split them into smaller batches and propose each again. Nothing was proposed.',
+    });
+    expect(h.linear.mutations).toEqual([]);
+  });
+
   it('rejects an invite step in a batch without a card or a Linear write', async () => {
     h.linear.users.push({ id: 'lu-malika', name: 'Malika Linear', email: 'malika@example.test' });
     h.model.script(
