@@ -1221,13 +1221,19 @@ function settleFollowUp(turn: Turn, answer: Reply | null): Reply | null {
   return rest === '' ? null : { ...answer, text: rest };
 }
 
-/** Keeps a sent model answer with its question, for the next follow-up to compare with. */
+/**
+ * Keeps a sent model answer with its question, for the next follow-up to compare with. The cut can end a code answer
+ * in a token shape its full text did not show, so a code answer is judged by `withholdAnswer` after the cut and kept
+ * as CODE_WITHHELD_NOTICE when refused.
+ */
 function rememberExchange(turn: Turn, question: string, answer: Reply | null): void {
   if (answer?.kind !== 'model' || turn.answered.length === 0) return;
   const now = turn.options.clock().getTime();
   pruneExchanges(turn.exchanges, now);
   turn.exchanges.delete(turn.key);
-  turn.exchanges.set(turn.key, { question: truncate(question, EXCHANGE_QUESTION_CHARS), answer: truncate(turn.answered.join('\n'), EXCHANGE_ANSWER_CHARS), at: now, trusted: trustedForFollowUp(turn) });
+  const kept = truncate(turn.answered.join('\n'), EXCHANGE_ANSWER_CHARS);
+  const screened = answer.code === true && withholdAnswer(kept) ? CODE_WITHHELD_NOTICE : kept;
+  turn.exchanges.set(turn.key, { question: truncate(question, EXCHANGE_QUESTION_CHARS), answer: screened, at: now, trusted: trustedForFollowUp(turn) });
 }
 
 /** Drops the exchanges kept too long, then the oldest while the map is at its cap, so a new entry always fits. */

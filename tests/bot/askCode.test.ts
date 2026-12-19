@@ -1,4 +1,5 @@
 import { afterAll, describe, expect, it, vi } from 'vitest';
+import type { Update } from 'grammy/types';
 import type { AccessRegister } from '../../src/accessRegister';
 import { CODE_BUSY_NOTICE, CODE_FAILED_NOTICE, CODE_LIMIT_NOTICE, CODE_WITHHELD_NOTICE, MAX_CODE_CALLS_PER_DAY } from '../../src/code/agent';
 import type { CodeSource } from '../../src/github/code';
@@ -170,6 +171,43 @@ describe('ask_code', () => {
         expect(answers).toEqual([CODE_WITHHELD_NOTICE]);
       });
     }
+  });
+
+  it('I1: keeps the fixed IT line in follow-up memory when the cut of a long answer would form a token shape', async () => {
+    const h = await harness(fakeSource());
+    // The answer as sent shows no token: after AKIA come 20 capitals. The memory cut at 1200 characters keeps AKIA and 16 capitals before its ellipsis.
+    const filler = 'The scan checks the pass at the door and lets the member in. '.repeat(30);
+    const answer = `${filler.slice(0, 1178)} AKIA${'B'.repeat(16)}${'C'.repeat(4)} and the rest of the answer follows here.`;
+    let release: () => void = () => undefined;
+    const slow = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    h.model.script(
+      async () => {
+        await slow;
+        return tool('ask_code', { question: `How does the scan work? ${QUESTION_MARK}` });
+      },
+      tool('code_read', { repo: 'verifier-app', path: PATH_MARK }),
+      text(answer),
+      text('Noted.'),
+    );
+    const now = (): number => Math.floor(h.now.value.getTime() / 1000);
+    const at = (update: Update): Update => ({ ...update, message: { ...update.message!, date: now() } });
+
+    await h.deliver(at(privateText(TG.amina, 'how does the scan work?')));
+    h.app.flushBursts();
+    await vi.waitFor(() => expect(h.model.requests).toHaveLength(1));
+    await h.deliver(at(privateText(TG.amina, 'and at the side door?')));
+    h.app.flushBursts();
+    release();
+    await h.app.idle();
+
+    expect(h.tg.textsTo(PRIVATE_AMINA)[0]).toBe(answer);
+    expect(h.model.requests).toHaveLength(4);
+    const followUp = JSON.stringify(h.model.requests[3]!.messages);
+    expect(followUp).toContain(`you answered \\"${CODE_WITHHELD_NOTICE}\\"`);
+    // The full answer stays in the recent history as sent; only the memory cut is judged here.
+    expect(followUp).not.toContain(`AKIA${'B'.repeat(16)}…`);
   });
 
   it('runs no other tool of the same model response after ask_code', async () => {

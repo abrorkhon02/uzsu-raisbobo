@@ -186,7 +186,7 @@ describe('answer guard (P4)', () => {
 describe('output guard at delivery (I1)', () => {
   const KEY = ['AKIA', 'B'.repeat(8), 'C'.repeat(8)];
   /** Delivers a code answer under its output guard; returns what Telegram got and what was recorded. */
-  async function deliver(answer: string, refuseHtml = false): Promise<{ telegram: string[]; recorded: string[] }> {
+  async function deliver(answer: string, refuseHtml = false, { refuses = withholdAnswer }: { refuses?: (text: string) => boolean } = {}): Promise<{ telegram: string[]; recorded: string[] }> {
     const telegram: string[] = [];
     const recorded: string[] = [];
     const api = {
@@ -203,7 +203,7 @@ describe('output guard at delivery (I1)', () => {
         allowed: () => Promise.resolve(true),
         tier: 'exec',
         links: { telegram: { chatIds: [], usernames: [], invites: [] }, asker: '' },
-        screen: { refuses: withholdAnswer, withheld: CODE_WITHHELD_NOTICE },
+        screen: { refuses, withheld: CODE_WITHHELD_NOTICE },
         sent: (_id, shown) => recorded.push(shown),
       },
       answer,
@@ -231,6 +231,32 @@ describe('output guard at delivery (I1)', () => {
 
   it('judges the plain fallback too, when Telegram refuses the HTML', async () => {
     const { telegram, recorded } = await deliver(joinedOnOutput[2]![1], true);
+    expect(telegram).toEqual([CODE_WITHHELD_NOTICE]);
+    expect(recorded).toEqual([CODE_WITHHELD_NOTICE]);
+  });
+
+  it('judges the text as sent too: a combining mark before a token prefix keeps the boundary only there', async () => {
+    const answer = `The key is e\u0301${['ghp', 'abcdefghijklmnopqrstuvwxyz0123'].join('_')} in production.`;
+    expect(withholdAnswer(answer.replace(/\p{M}/gu, ''))).toBe(false);
+    expect(withholdAnswer(answer)).toBe(true);
+    const { telegram, recorded } = await deliver(answer);
+    expect(telegram).toEqual([CODE_WITHHELD_NOTICE]);
+    expect(recorded).toEqual([CODE_WITHHELD_NOTICE]);
+  });
+
+  it('sends and records only the fixed IT line when the HTML passes the screen and only the plain fallback fails it', async () => {
+    const judged: [string, boolean][] = [];
+    // A screen that refuses only text without markup: the HTML part passes, its plain fallback does not.
+    const plainOnly = (text: string): boolean => {
+      const refused = !text.includes('<');
+      judged.push([text, refused]);
+      return refused;
+    };
+    const { telegram, recorded } = await deliver('The scan is **quick**.', false, { refuses: plainOnly });
+    expect(judged).toEqual([
+      ['The scan is <b>quick</b>.', false],
+      ['The scan is quick.', true],
+    ]);
     expect(telegram).toEqual([CODE_WITHHELD_NOTICE]);
     expect(recorded).toEqual([CODE_WITHHELD_NOTICE]);
   });

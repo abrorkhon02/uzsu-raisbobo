@@ -289,15 +289,16 @@ function screened(text: string): boolean {
  * formatting and splitting, so markdown, HTML or plain text are all judged as they go out. A text is withheld when it
  * holds a code block (a fence, or `<pre>`), an inline code span longer than MAX_CODE_SPAN (backticks or `<code>`), a
  * token shape, a PEM marker, a URL with a password (`hasSecretShape`) or a file with a line number. The shapes are
- * judged on the text with entities decoded and invisible characters removed, once with tags kept (so a link target is
- * judged) and once with tags removed (so formatting cannot split a token), each also with markdown markers removed.
+ * judged on the text exactly as sent, and on copies with entities decoded and invisible characters removed, once with
+ * tags kept (so a link target is judged) and once with tags removed (so formatting cannot split a token), each also with
+ * markdown markers removed. Any match withholds, so a normalized copy can only add to what the text as sent shows.
  */
 export function withholdAnswer(text: string): boolean {
   if (HTML_PRE.test(text)) return true;
   for (const match of text.matchAll(HTML_CODE)) if (decodeEntities(match[1]!.replace(HTML_TAG, '')).replace(INVISIBLE, '').length > MAX_CODE_SPAN) return true;
   const tagged = decodeEntities(text).replace(INVISIBLE, '');
   const shown = decodeEntities(text.replace(HTML_TAG, '')).replace(INVISIBLE, '');
-  return screened(tagged) || screened(shown);
+  return screened(text) || screened(tagged) || screened(shown);
 }
 
 /** The text blocks of a reply, joined and trimmed. */
