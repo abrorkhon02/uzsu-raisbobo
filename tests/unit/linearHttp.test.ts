@@ -514,6 +514,30 @@ describe('HttpLinearClient', () => {
     expect(sent[0]!.query).toContain('teams(first: 50) { pageInfo { hasNextPage }');
   });
 
+  it('marks a project whose team node was discarded as incomplete even when hasNextPage is false', async () => {
+    const node = (id: string, teams: unknown) => ({ id, name: id, url: `https://linear.app/x/project/${id}`, targetDate: null, progress: 0, status: { name: 'Planned', type: 'planned' }, lead: null, teams });
+    const { linear } = client([
+      json({ data: { projects: { nodes: [node('torn', { pageInfo: { hasNextPage: false }, nodes: [{ id: 't1', key: 'OPS', name: 'Operations' }, { id: 't2', key: 'IT' }] })], pageInfo: { hasNextPage: false, endCursor: null } } } }),
+    ]);
+
+    const [project] = await linear.listProjects({ limit: 50 });
+    expect(project!.teams).toHaveLength(1);
+    expect(project!.teamsIncomplete).toBe(true);
+  });
+
+  it('asks the exec check again before the retry of a rate-limited invite and sends no second mutation', async () => {
+    const address = 'retry' + '@' + 'example.test';
+    const noUser = () => json({ data: { users: { nodes: [] } } });
+    const noInvite = () => json({ data: { organizationInvites: { nodes: [], pageInfo: { hasNextPage: false, endCursor: null } } } });
+    const { linear, sent } = client([noUser(), noInvite(), new Response('', { status: 429, headers: { 'retry-after': '1' } }), json({ data: { organizationInviteCreate: { success: true } } })]);
+    let calls = 0;
+    const error = (await linear.inviteToWorkspace({ email: address, role: 'member', authorize: () => Promise.resolve(++calls === 1) }).catch((e: unknown) => e)) as LinearError;
+
+    expect(error.code).toBe('ACCESS_LAPSED');
+    expect(calls).toBe(2);
+    expect(sent.filter((request) => request.query.includes('organizationInviteCreate'))).toHaveLength(1);
+  });
+
   it('sends no invite when access lapses while the invite waits behind another one for the same address', async () => {
     const address = 'queued' + '@' + 'example.test';
     const noUser = () => json({ data: { users: { nodes: [] } } });

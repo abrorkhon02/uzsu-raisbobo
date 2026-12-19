@@ -512,8 +512,11 @@ export class HttpLinearClient implements LinearClient {
     if (known !== null) return known;
     const input: Record<string, unknown> = { email: invite.email, role: invite.role === 'guest' ? 'guest' : 'user' };
     if (invite.teamId !== undefined) input.teamIds = [invite.teamId];
-    // The press was authorized before this call waited for the lock: ask again right before the mutation.
-    if (invite.authorize !== undefined && !(await invite.authorize())) throw new LinearError('the asker is no longer an exec', 'ACCESS_LAPSED');
+    // The press was authorized before this call waited for the lock: ask again right before every send of the mutation,
+    // a retry after a rate limit included.
+    const beforeSend = async (): Promise<void> => {
+      if (invite.authorize !== undefined && !(await invite.authorize())) throw new LinearError('the asker is no longer an exec', 'ACCESS_LAPSED');
+    };
     let data: { organizationInviteCreate?: { success?: boolean } };
     try {
       data = await this.request(
@@ -521,8 +524,10 @@ export class HttpLinearClient implements LinearClient {
            organizationInviteCreate(input: $input) { success }
          }`,
         { input },
+        beforeSend,
       );
     } catch (error) {
+      if (error instanceof LinearError && error.code === 'ACCESS_LAPSED') throw error;
       // The answer was lost or unreadable, not refused: the invite may exist. The same check decides before anyone retries.
       if (ambiguousFailure(error) && (await this.knownAddress(invite.email)) !== null) return 'invited';
       throw error;
@@ -625,8 +630,9 @@ export class HttpLinearClient implements LinearClient {
    * coded RATELIMITED) is waited out once and repeated; a second refusal is
    * thrown for the caller to handle.
    */
-  private async request<T>(query: string, variables: Record<string, unknown>): Promise<T> {
+  private async request<T>(query: string, variables: Record<string, unknown>, beforeSend?: () => Promise<void>): Promise<T> {
     for (let attempt = 0; ; attempt += 1) {
+      if (beforeSend !== undefined) await beforeSend();
       const outcome = await this.send(query, variables);
       if (outcome.kind === 'ok') return outcome.data as T;
       if (outcome.kind === 'rate_limited') {
@@ -736,6 +742,11 @@ function parseProject(value: unknown): LinearProject | null {
   if (!node || !id || !name || !url) return null;
   const status = asObject(node.status);
   const teams = asObject(node.teams)?.nodes;
+  const rawTeams: unknown[] = Array.isArray(teams) ? teams : [];
+  const parsedTeams = rawTeams.flatMap((team) => {
+    const parsed = parseTeam(team);
+    return parsed ? [parsed] : [];
+  });
   const progress = typeof node.progress === 'number' && Number.isFinite(node.progress) ? Math.round(Math.min(1, Math.max(0, node.progress)) * 100) : 0;
   return {
     id,
@@ -745,12 +756,9 @@ function parseProject(value: unknown): LinearProject | null {
     leadName: str(asObject(node.lead)?.name),
     targetDate: parseDate(node.targetDate),
     progress,
-    teams: (Array.isArray(teams) ? teams : []).flatMap((team) => {
-      const parsed = parseTeam(team);
-      return parsed ? [parsed] : [];
-    }),
-    // Whether Linear holds more teams than this page shows; a group never shows a project whose team list is cut short.
-    ...(asObject(asObject(node.teams)?.pageInfo)?.hasNextPage === false ? {} : { teamsIncomplete: true as const }),
+    teams: parsedTeams,
+    // Whether the list is cut short (more pages, or a team node discarded); a group never shows such a project.
+    ...(asObject(asObject(node.teams)?.pageInfo)?.hasNextPage === false && parsedTeams.length === rawTeams.length ? {} : { teamsIncomplete: true as const }),
     url,
     description: null,
   };

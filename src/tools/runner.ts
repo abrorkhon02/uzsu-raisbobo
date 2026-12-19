@@ -2334,30 +2334,20 @@ export const INVITE_GUEST_NOT_TYPED = 'A guest invite needs the word guest in th
 export const INVITE_ROLE_UNCLEAR = 'Ask whether the person should join as a guest or as a member. Nothing was proposed.';
 /** Words that ask for a guest invite, in the languages the bot is written to in. */
 const GUEST_WORDS: ReadonlySet<string> = new Set(['guest', 'guests', 'gast', 'gäste', 'mehmon', 'гость', 'гостя', 'гостем', 'гостю']);
-/** Words that turn a guest word next to them into its opposite ("not as a guest", "kein Gast", "mehmon emas", "не гость"). */
+/** Words that ask for a member invite. */
+const MEMBER_WORDS: ReadonlySet<string> = new Set(['member', 'members', 'mitglied', 'mitglieder', "a'zo", 'azo', 'участник', 'участником', 'член', 'членом']);
+/** Any negation; with a guest word it makes the role unclear rather than being parsed. */
 const NEGATION_WORDS: ReadonlySet<string> = new Set(['not', 'no', 'never', 'without', "don't", 'dont', "isn't", 'non', 'nicht', 'kein', 'keine', 'keinen', 'keiner', 'ohne', 'emas', "yo'q", 'yoq', 'не', 'нет', 'без']);
-/** How many words before a guest word a negation still reaches ("not as a guest"); one word after it ("mehmon emas"). */
-const NEGATION_REACH = 3;
 
 /**
- * The role the asker's own words ask for: `guest` when a guest word stands with no negation next to it, `member` when
- * there is no guest word or every one is negated, `unclear` when both a plain and a negated guest word are written.
+ * The role the asker's own words ask for, by a conservative rule: a guest word with no member word and no negation is
+ * `guest`; no guest word is `member`; anything else (a guest word with a member word or a negation) is `unclear`.
  */
 export function guestAsked(text: string): 'guest' | 'member' | 'unclear' {
-  let plain = false;
-  let negated = false;
-  // A negation counts only inside the sentence of the guest word it stands next to.
-  for (const sentence of text.toLowerCase().replace(/[\u2018\u2019`]/g, "'").split(/[.!?;\n\r]+/u)) {
-    const words = sentence.match(/[\p{L}\p{N}']+/gu) ?? [];
-    words.forEach((word, at) => {
-      if (!GUEST_WORDS.has(word)) return;
-      const near = [...words.slice(Math.max(0, at - NEGATION_REACH), at), ...words.slice(at + 1, at + 2)];
-      if (near.some((other) => NEGATION_WORDS.has(other))) negated = true;
-      else plain = true;
-    });
-  }
-  if (plain && negated) return 'unclear';
-  return plain ? 'guest' : 'member';
+  const words = text.toLowerCase().replace(/[\u2018\u2019`]/g, "'").match(/[\p{L}\p{N}']+/gu) ?? [];
+  if (!words.some((word) => GUEST_WORDS.has(word))) return 'member';
+  if (words.some((word) => MEMBER_WORDS.has(word) || NEGATION_WORDS.has(word))) return 'unclear';
+  return 'guest';
 }
 
 /**
@@ -2379,12 +2369,24 @@ function teamNamedIn(typed: string, team: LinearTeam, all: readonly LinearTeam[]
   const shared = sameKey.length > 1;
   const unclear = { kind: 'unclear' as const, workspaces: sameKey.map((candidate) => workspaceOf(candidate.id) ?? '?') };
   if (sameKey.some((candidate) => candidate.id !== team.id && writtenQualified(candidate))) return unclear;
+  // A written WORKSPACE:KEY for this key is binding: it must name this team's workspace, else it is asked back.
   if (writtenQualified(team)) return { kind: 'named' };
+  if (anyQualifierFor(typed, key)) return unclear;
   if (writtenIn(typed, team.name, false)) {
     return all.filter((candidate) => candidate.name.toLowerCase() === team.name.toLowerCase()).length > 1 ? unclear : { kind: 'named' };
   }
   if (!writtenIn(typed, team.key, false)) return { kind: 'missing', as: `${shared ? (qualified(team) ?? team.key) : team.key} or ${team.name}` };
   return shared ? unclear : { kind: 'named' };
+}
+
+/** Whether any `WORKSPACE:KEY` token with this key (case ignored) is written in `text`, whatever its workspace. */
+function anyQualifierFor(text: string, key: string): boolean {
+  const haystack = text.toLowerCase();
+  for (const match of haystack.matchAll(/(?<![\p{L}\p{N}_-])[\p{L}\p{N}_-]+:/gu)) {
+    const rest = haystack.slice(match.index + match[0].length);
+    if (rest.startsWith(key) && !/^[\p{L}\p{N}]/u.test(rest.slice(key.length))) return true;
+  }
+  return false;
 }
 
 /**

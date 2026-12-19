@@ -849,23 +849,25 @@ Write tools (never run by the model; they create a pending action):
 
   Destination and role (R3): a team named by a key that exists in more than one workspace counts
   only when written as WORKSPACE:KEY (the whole qualifier before the colon is one token of letters,
-  digits, `_` and `-`, equal to the workspace label ignoring case, so ARCHIVE_EU:OPS is not EU:OPS; naming another workspace's team of that key is unclear, and
-  so is a team name shared by teams of several workspaces); otherwise the answer asks which
-  workspace. A workspace invite as guest needs a guest word (guest, Gast, mehmon, гость and their
-  forms) with no negation word next to it in the same sentence (sentences end at . ! ? ; or a
-  newline; not, no, kein, nicht, emas, не and the like, up to three words before or one after), so
-  "as a guest. No team." is a guest; a negated guest word reads as member, a text with both a plain
-  and a negated guest word is asked back, and so is a member invite whose text asks for a guest.
+  digits, `_` and `-`, equal to the workspace label ignoring case, so ARCHIVE_EU:OPS is not EU:OPS).
+  A written WORKSPACE:KEY for the proposed team's key is binding: when no such token names the
+  proposed workspace, the answer asks back, and the bare-key fallback never applies. Naming another
+  workspace's team of that key is unclear, and so is a team name shared by teams of several
+  workspaces; otherwise the answer asks which workspace. The role is read by a conservative rule,
+  with no negation parsing: with G = the typed text has a guest word (guest, Gast, mehmon, гость and
+  their forms), M = it has a member word, N = it has any negation word (not, no, kein, nicht, emas,
+  не and the like), G without M and without N is a guest, no G is a member, and anything else (G with
+  M, or G with N) is asked back, as is a member invite whose text asks for a guest.
 
   Group reads (R4): in a group a project is listed or read only when every one of its teams is in
   the group's `linearTeams`; a project with any other team is left out, as if it did not exist.
   The invite path never runs in a group, so no invite or lookup error echoes a name outside the
   list there. The project's team list is read with `teams(first: 50)` and its `pageInfo`: a project
-  whose list has a further page, or whose completeness is not stated, is withheld in a group (list
-  and detail) and shown in a private chat.
+  whose list has a further page, whose completeness is not stated, or from which any team node was
+  discarded while parsing, is withheld in a group (list and detail) and shown in a private chat.
 
   The press of a workspace invite asks the exec check again inside the per-address invite lock,
-  right before `organizationInviteCreate`: an invite queued behind another one for the same
+  right before every send of `organizationInviteCreate`, the retry after a rate limit included: an invite queued behind another one for the same
   address whose asker lost access meanwhile sends nothing, and the card ends like any press by an
   asker who lost access (cancelled, nothing run).
 

@@ -657,27 +657,38 @@ describe('linear_invite needs the destination and the role in the asker\'s own w
     expect(h.tg.cardsIn(TG.amina.id)[0]!.text).toContain('Workspace: EU');
   });
 
-  it('keeps a negation to the sentence of its guest word', () => {
-    expect(guestAsked('invite him as a guest. No team.')).toBe('guest');
-    expect(guestAsked('invite him as a guest\nnot to OPS')).toBe('guest');
-    expect(guestAsked('no rush! invite him as a guest')).toBe('guest');
-    expect(guestAsked('invite him, not as a guest')).toBe('member');
+  it('treats a written qualifier as binding: ARCHIVE_EU:OPS with only EU:OPS present asks back', async () => {
+    const eu = new FakeLinear({ teams: [{ id: 'team-ops', key: 'OPS', name: 'Operations' }], users: [], members: {} });
+    const composite = new WorkspaceLinearClient([{ label: 'EU', client: eu }]);
+    const h = await createHarness({ register: register(['OPS']), linearClient: composite });
+    await say(h, 'execPrivate', `invite ${NEW_EMAIL} to ARCHIVE_EU:OPS`, { name: 'linear_invite', input: { person: NEW_EMAIL, team: 'EU:OPS' } });
+
+    expect(errorOf(h, 1)).toContain('Nothing was proposed.');
+    expect(h.tg.cardsIn(TG.amina.id)).toEqual([]);
+    expect(eu.mutations).toEqual([]);
   });
 
-  it('asks back on a guest the asker negated, and on contradictory words', () => {
+  it('reads a guest only from a guest word with no member word and no negation', () => {
     expect(guestAsked('invite him as a guest')).toBe('guest');
-    expect(guestAsked('invite him not as a guest')).toBe('member');
-    expect(guestAsked('lade ihn ein, kein Gast')).toBe('member');
-    expect(guestAsked('mehmon emas, a\'zo sifatida')).toBe('member');
-    expect(guestAsked('make him a guest. Later: he is not a guest')).toBe('unclear');
+    expect(guestAsked('add him')).toBe('member');
     expect(guestAsked('invite him')).toBe('member');
+  });
+
+  it('asks back when a guest word stands with a negation or a member word', () => {
+    expect(guestAsked('invite him as a guest, no team')).toBe('unclear');
+    expect(guestAsked('invite him as a guest. No team.')).toBe('unclear');
+    expect(guestAsked('as a guest? No, as a member')).toBe('unclear');
+    expect(guestAsked('invite him as a guest, not a member')).toBe('unclear');
+    expect(guestAsked('not a guest')).toBe('unclear');
+    expect(guestAsked('lade ihn ein, kein Gast')).toBe('unclear');
+    expect(guestAsked('mehmon emas, a\'zo sifatida')).toBe('unclear');
   });
 
   it('does not make a guest invite out of a negated guest word', async () => {
     const { h } = await setup();
     await say(h, 'execPrivate', `invite ${NEW_EMAIL}, not as a guest`, { name: 'linear_invite', input: { person: NEW_EMAIL, role: 'guest' } });
 
-    expect(errorOf(h, 1)).toBe('A guest invite needs the word guest in the person\'s own message. Nothing was proposed.');
+    expect(errorOf(h, 1)).toBe('Ask whether the person should join as a guest or as a member. Nothing was proposed.');
     expect(h.tg.cardsIn(TG.amina.id)).toEqual([]);
   });
 });
