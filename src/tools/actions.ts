@@ -566,13 +566,14 @@ function cardParts(payload: ActionPayload, today?: string): CardParts {
       );
       const priority = payload.priority ? priorityLabel(payload.priority) : null;
       const labels = payload.labelNames && payload.labelNames.length > 0 ? `Labels: ${payload.labelNames.map((name) => shown(name, MAX_LABEL_NAME_CHARS)).join(', ')}` : null;
+      const fromReply = payload.sourceUrl ? 'From the replied message' : null;
       return {
         header: `Create issue in ${payload.teamWorkspace ? `${shown(payload.teamWorkspace, 32)}: ` : ''}${shown(payload.teamName)}`,
         issue: escapeHtml(singleLine(payload.title)),
         detail:
-          facts.length === 0 && !priority && labels === null
+          facts.length === 0 && !priority && labels === null && fromReply === null
             ? null
-            : escapeHtml([facts.join(' · '), priority ? `Priority: ${priority}` : '', labels ?? ''].filter((row) => row !== '').join('\n')),
+            : escapeHtml([facts.join(' · '), priority ? `Priority: ${priority}` : '', labels ?? '', fromReply ?? ''].filter((row) => row !== '').join('\n')),
         block: payload.description ? quote(payload.description) : null,
       };
     }

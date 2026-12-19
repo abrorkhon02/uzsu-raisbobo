@@ -619,3 +619,14 @@ export function inertAddresses(text: string): string {
   }
   return result.join('');
 }
+
+/**
+ * The link to a message in a supergroup: https://t.me/c/<chat id without the
+ * -100 prefix>/<topic>/<message>, or without the topic part for a null topic
+ * (a supergroup without topics). Null for a chat id that is not a supergroup's.
+ */
+export function groupMessageUrl(chatId: number, topicId: number | null, messageId: number): string | null {
+  const id = String(chatId);
+  if (!/^-100\d+$/.test(id)) return null;
+  return topicId === null ? `https://t.me/c/${id.slice(4)}/${messageId}` : `https://t.me/c/${id.slice(4)}/${topicId}/${messageId}`;
+}

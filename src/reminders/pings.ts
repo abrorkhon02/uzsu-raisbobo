@@ -6,6 +6,7 @@ import type { Store } from '../store/types';
 import { berlinDate, berlinInstant } from './dates';
 import { button, pingText } from './copy';
 import { HTML_OPTIONS } from './html';
+import { groupMessageUrl } from '../format/links';
 import type { ExecGate } from './members';
 import type { IssueSnapshot } from './types';
 
@@ -19,17 +20,7 @@ export interface PingDeps {
   execGate?: ExecGate;
 }
 
-/**
- * The link to a message in a topic of a supergroup:
- * https://t.me/c/<chat id without the -100 prefix>/<topic>/<message>, or
- * without the topic part for a null topic (a supergroup without topics).
- * Null for a chat id that is not a supergroup's.
- */
-export function groupMessageUrl(chatId: number, topicId: number | null, messageId: number): string | null {
-  const id = String(chatId);
-  if (!id.startsWith('-100')) return null;
-  return topicId === null ? `https://t.me/c/${id.slice(4)}/${messageId}` : `https://t.me/c/${id.slice(4)}/${topicId}/${messageId}`;
-}
+export { groupMessageUrl };
 
 /** `withheld`: the access register says the person is not an exec right now (or could not say), so no ping went out. */
 export type PingOutcome = 'sent' | 'failed' | 'withheld';
