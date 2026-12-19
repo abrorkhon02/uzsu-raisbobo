@@ -56,7 +56,7 @@ function buttons(message: ShownMessage): string[] {
   return message.buttons.map((button) => button.text);
 }
 
-const QUOTE_HTML = `${SUMMARY_HTML}\n\n<blockquote expandable><b>Details</b>\n${DETAILS_HTML}</blockquote>`;
+const QUOTE_HTML = `${SUMMARY_HTML}\n\n<blockquote expandable><b>Details:</b>\n${DETAILS_HTML}</blockquote>`;
 
 describe('summary and expandable details', () => {
   it('sends the summary and the details in one message, the details in an expandable quote, with no button', async () => {
@@ -77,7 +77,7 @@ describe('summary and expandable details', () => {
     h.model.script(tool('get_knowledge_page', { id: 'page-closed' }), text(WITH_DETAILS));
     await h.send(privateText(TG.amina, 'q'));
     expect(h.tg.messagesTo(TG.amina.id)[0]!.payload.text).toBe(
-      `${SUMMARY_HTML}\n\n<blockquote expandable><b>Details</b>\n${DETAILS_HTML}</blockquote>`,
+      `${SUMMARY_HTML}\n\n<blockquote expandable><b>Details:</b>\n${DETAILS_HTML}</blockquote>`,
     );
     expect(h.tg.latestShown(TG.amina.id).buttons).toEqual([{ text: 'Board budget', url: 'https://www.notion.so/page-closed' }]);
   });
@@ -96,7 +96,7 @@ describe('summary and expandable details', () => {
     h.model.script(text(`First paragraph.\n\n${'Second paragraph. '.repeat(80)}`));
     await h.send(privateText(TG.amina, 'q'));
     const html = h.tg.messagesTo(TG.amina.id)[0]!.payload.text as string;
-    expect(html.startsWith('First paragraph.\n\n<blockquote expandable><b>Details</b>\nSecond paragraph.')).toBe(true);
+    expect(html.startsWith('First paragraph.\n\n<blockquote expandable><b>Details:</b>\nSecond paragraph.')).toBe(true);
     expect(html.endsWith('</blockquote>')).toBe(true);
   });
 
@@ -135,7 +135,7 @@ describe('summary and expandable details', () => {
     expect(sent).toHaveLength(1);
     const html = sent[0]!.payload.text as string;
     expect(htmlProblem(html)).toBeNull();
-    expect(html).toContain(`<blockquote expandable><b>Details</b>\n<b>Org chart</b>\n<pre>${chart}</pre>`);
+    expect(html).toContain(`<blockquote expandable><b>Details:</b>\n<b>Org chart</b>\n<pre>${chart}</pre>`);
     expect(html.endsWith('</blockquote>')).toBe(true);
   });
 
