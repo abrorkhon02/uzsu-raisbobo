@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { CodeAgent, MAX_CODE_CALLS_PER_DAY } from '../../src/code/agent';
 import { ConfigError, parseEnv } from '../../src/config';
-import { CodeRepos, HttpCodeSource, isDeniedPath, maskSecrets, type CodeRepo } from '../../src/github/code';
+import { CodeRepos, HttpCodeSource, isDeniedPath, maskSecrets, validPath, type CodeRepo } from '../../src/github/code';
 import { createLogger } from '../../src/logger';
 
 const REPOS = new CodeRepos(['example-org/verifier-app', 'example-owner/botrepo-x', 'example-owner/uzsu-raisbobo']);
@@ -10,7 +10,9 @@ const RAIS = REPOS.resolve('rais') as CodeRepo;
 
 const IN_REPO = { full_name: 'example-org/verifier-app' };
 const json = (body: unknown, status = 200): Response => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
-const file = (text: string): Response => json({ type: 'file', encoding: 'base64', content: Buffer.from(text).toString('base64') });
+const file = (text: string, path: string): Response => json({ type: 'file', path, encoding: 'base64', content: Buffer.from(text).toString('base64') });
+/** The repository path a Contents request asked for. */
+const askedPath = (url: string): string => url.split('/contents/')[1]!.split('/').map(decodeURIComponent).join('/');
 
 describe('CodeRepos', () => {
   it('resolves a short name, the rais alias and owner/name, and refuses anything else', () => {
@@ -137,7 +139,7 @@ describe('HttpCodeSource', () => {
   });
 
   it('masks a token inside a file', async () => {
-    const stub = vi.fn((_url: string, _init?: RequestInit) => Promise.resolve(file('const t = "ghp_FAKEFAKEFAKEFAKEFAKE0123456789";\nconst ok = 1;')));
+    const stub = vi.fn((url: string, _init?: RequestInit) => Promise.resolve(file('const t = "ghp_FAKEFAKEFAKEFAKEFAKE0123456789";\nconst ok = 1;', askedPath(url))));
     const source = new HttpCodeSource({ tokens, fetch: stub as unknown as typeof fetch });
     const result = await source.read(VERIFIER, 'src/token.ts');
     expect(result?.text).toContain('[masked]');
@@ -149,7 +151,7 @@ describe('HttpCodeSource', () => {
 
   it('pages a long file at 400 lines', async () => {
     const lines = Array.from({ length: 900 }, (_, index) => `line ${index + 1}`).join('\n');
-    const source = new HttpCodeSource({ tokens, fetch: () => Promise.resolve(file(lines)) });
+    const source = new HttpCodeSource({ tokens, fetch: ((url: string) => Promise.resolve(file(lines, askedPath(url)))) as unknown as typeof fetch });
     const first = await source.read(VERIFIER, 'src/long.ts');
     expect(first).toMatchObject({ fromLine: 1, toLine: 400, totalLines: 900, truncated: true });
     const next = await source.read(VERIFIER, 'src/long.ts', 401, 500);
@@ -213,7 +215,7 @@ describe('paths (I5)', () => {
     const urls: string[] = [];
     const fetchStub = (url: string): Promise<Response> => {
       urls.push(url);
-      return Promise.resolve(file('one'));
+      return Promise.resolve(file('one', askedPath(url)));
     };
     const source = new HttpCodeSource({ tokens, fetch: fetchStub as unknown as typeof fetch });
     expect((await source.read(VERIFIER, 'src/my dir/a#b.ts'))?.text).toBe('one');
@@ -314,5 +316,70 @@ describe('code config', () => {
 
   it('refuses the infrastructure repository', () => {
     expect(() => parseEnv({ ...VALID, CODE_REPOS: 'example-org/uzsu-infra', CODE_TOKEN_EXAMPLE_ORG: 'test-token-org-0000000000000' })).toThrow(ConfigError);
+  });
+});
+
+describe('round 4 source guards', () => {
+  const tokens = { 'example-org': 'test-token-for-org-00000000' };
+
+  it('I5/I7 symlinks: refuses a Contents answer for another path or of another type, and checks the returned path against the denylist', async () => {
+    const secret = ['DB_PASS=', 'sym', 'link-value-42'].join('');
+    const answers: Record<string, Response> = {
+      'src/alias.ts': file(secret, 'deploy/server.key'),
+      'src/other.ts': file(secret, 'src/elsewhere.ts'),
+      'src/link.ts': json({ type: 'symlink', path: 'src/link.ts', target: '../.env', encoding: 'base64', content: Buffer.from(secret).toString('base64') }),
+      'src/plain.ts': file('export const a = 1;', 'src/plain.ts'),
+    };
+    const source = new HttpCodeSource({ tokens, fetch: ((url: string) => Promise.resolve(answers[askedPath(url)]!.clone())) as unknown as typeof fetch });
+    expect(await source.read(VERIFIER, 'src/alias.ts')).toBeNull();
+    expect(await source.read(VERIFIER, 'src/other.ts')).toBeNull();
+    expect(await source.read(VERIFIER, 'src/link.ts')).toBeNull();
+    expect((await source.read(VERIFIER, 'src/plain.ts'))?.text).toBe('export const a = 1;');
+  });
+
+  it('I7 masks: masks template-literal and escaped-string values assigned to sensitive names', () => {
+    const tplValue = ['tpl-', 'value-', '123'].join('');
+    const escValue = ['esc-', 'value-', '456'].join('');
+    const tail = ['cd-', 'secret-', '789'].join('');
+    expect(maskSecrets(`const dbPassword = \`${tplValue}\`;`)).toBe('const dbPassword = `[masked]`;');
+    expect(maskSecrets(`const secret = \`line-one\n${tplValue}\`;`)).toBe('const secret = `[masked]`;');
+    expect(maskSecrets(`{\\"apiToken\\":\\"${escValue}\\"}`)).toBe('{\\"apiToken\\":\\"[masked]\\"}');
+    expect(maskSecrets(`password = "ab\\"${tail}"`)).toBe('password = "[masked]"');
+  });
+
+  it('I7 masks: sends a search hit as its path only when the fragment holds a value without its assignment', async () => {
+    const value = ['frag-', 'value-', '0001'].join('');
+    const items = [
+      { path: 'src/config.ts', repository: IN_REPO, text_matches: [{ fragment: `    "${value}",\n    port: 5432` }] },
+      { path: 'src/list.ts', repository: IN_REPO, text_matches: [{ fragment: `  ${value}\n` }] },
+      { path: 'src/keyed.json', repository: IN_REPO, text_matches: [{ fragment: `  "password": "${value}"` }] },
+      { path: 'src/ok.ts', repository: IN_REPO, text_matches: [{ fragment: 'const ok = scan(pass);' }] },
+    ];
+    const source = new HttpCodeSource({ tokens, fetch: () => Promise.resolve(json({ items })) });
+    expect((await source.search(VERIFIER, 'scan')).hits).toEqual([
+      { path: 'src/config.ts', fragment: '' },
+      { path: 'src/list.ts', fragment: '' },
+      { path: 'src/keyed.json', fragment: '  "password": "[masked]"' },
+      { path: 'src/ok.ts', fragment: 'const ok = scan(pass);' },
+    ]);
+  });
+
+  it('I8 redirects: fetches with redirect manual and turns a 3xx into an error without following it', async () => {
+    const stub = vi.fn((_url: string, _init?: RequestInit) => Promise.resolve(new Response(null, { status: 301, headers: { location: 'https://api.github.com/repositories/1/contents/src/a.ts' } })));
+    const source = new HttpCodeSource({ tokens, fetch: stub as unknown as typeof fetch });
+    await expect(source.read(VERIFIER, 'src/a.ts')).rejects.toThrow('GitHub answered with a redirect (HTTP 301)');
+    expect(stub).toHaveBeenCalledTimes(1);
+    expect(stub.mock.calls[0]![1]!.redirect).toBe('manual');
+  });
+
+  it('I5 controls: refuses a path with any Unicode control character, C1 included, without a request', async () => {
+    const stub = vi.fn();
+    const source = new HttpCodeSource({ tokens, fetch: stub });
+    for (const path of ['src/a\u0085b.ts', 'src/a\u009bb.ts', 'src/a\u0080.ts', 'src/a\u001fb.ts', 'src/a\u007fb.ts']) {
+      expect(validPath(path), JSON.stringify(path)).toBeNull();
+      expect(await source.read(VERIFIER, path), JSON.stringify(path)).toBeNull();
+    }
+    expect(validPath('src/caf\u00e9.ts')).toBe('src/caf\u00e9.ts');
+    expect(stub).not.toHaveBeenCalled();
   });
 });

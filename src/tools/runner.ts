@@ -14,7 +14,7 @@ import type { AccessStatus } from '../access';
 import type { MailAccess, MailChat } from '../mail/access';
 import { MailError } from '../mail/client';
 import { CODE_BUSY_NOTICE, CODE_LIMIT_NOTICE, type CodeAgent } from '../code/agent';
-import { codeMode, PLAIN_FALLBACK } from '../code/mode';
+import { codeMode } from '../code/mode';
 import { GoogleError } from '../calendar/google';
 import { applyInvitees, checkEmails, findMeeting, mayManage, MeetingError, shortMeetingId, startProblem, titleProblem, type EventSnapshot, type Meetings } from '../calendar/meetings';
 import type { Mailbox } from '../mail/config';
@@ -89,10 +89,23 @@ export interface ToolOutcome {
    */
   links?: readonly string[];
   /**
-   * The turn's reply as is, set only by ask_code: the assistant sends this text and makes no further model call or tool
-   * call in the turn, so the main model never reads it.
+   * The turn's reply as is, set only by ask_code: the assistant makes no further model call or tool call in the turn,
+   * so the main model never reads it, and delivery sends it as a code reply (see CodeReply).
    */
-  final?: string;
+  codeReply?: CodeReply;
+}
+
+/**
+ * The reply of ask_code, carried to delivery as its own kind: sent verbatim, never stored in chat memory or kept for a
+ * follow-up, and its message ids are held so a later reply that quotes it gets a fixed placeholder instead of its text.
+ */
+export interface CodeReply {
+  text: string;
+  /**
+   * Set for a technical answer only: whether the asker is still leadership or in IT, read past the cache. Delivery
+   * calls it after the live status stops and before each part; lapsed before the first part, PLAIN_FALLBACK is sent.
+   */
+  release?: () => Promise<boolean>;
 }
 
 /** An executive asking, and where their answer goes. */
@@ -1364,45 +1377,42 @@ export class ToolRunner {
 
   /**
    * A question about how an UzSU product works, answered by the isolated code sub-agent. The depth of the answer is decided
-   * once, here, from the asker and the chat, with IT membership read past the cache. Once a run starts, what comes back
-   * (the answer, or the busy, limit or failure line) is `final`: the turn's reply as is, never read by the main model. A
-   * technical answer is released only if the asker is still an exec or in IT, read past the cache again; otherwise the
-   * fixed plain line replaces it. The turn closes pings and runs as in a file turn. The log carries counts, mode and
-   * repo, never the question or the answer.
+   * once, here, from the asker and the chat, with leadership and IT membership both read past the cache (never the
+   * turn's cached tier). Once a run starts, what comes back (the answer, or the busy, limit or failure line) is the
+   * turn's code reply, never read by the main model. A technical answer carries a release check, read past the cache
+   * again by delivery right before it is sent; lapsed, the fixed plain line replaces it. The turn closes pings and runs
+   * as in a file turn. The log carries counts, mode and repo, never the question or the answer.
    */
   private async askCode(input: ToolInput<'ask_code'>, context: ToolContext): Promise<ToolOutcome> {
     const code = this.options.code;
     if (!code) return fail('Code questions are not available here.');
     const repo = input.repo === undefined || input.repo === '' ? undefined : code.agent.repos.resolve(input.repo);
     if (repo === null) return fail(`Unknown repository. Use one of: ${code.agent.repos.shortNames.join(', ')}, rais.`);
-    const exec = context.tier === 'exec';
-    const userId = exec ? context.asker.telegramId : context.askerId;
+    const execTier = context.tier === 'exec';
+    const userId = execTier ? context.asker.telegramId : context.askerId;
     const chatId = context.placement.chatId;
     const privateChat = chatId > 0;
     const itGroup = chatId < 0 && code.isItGroup(chatId);
-    // IT membership matters only where everyone reading is IT; elsewhere the answer is plain without a lookup.
-    const itMember = !exec && (privateChat || itGroup) ? await entitledNow(() => code.isItMember(userId)) : false;
+    const itAudience = privateChat || itGroup;
+    // Entitlement matters only where everyone reading is IT; elsewhere the answer is plain without a lookup.
+    const exec = itAudience ? await entitledNow(() => code.isExec(userId)) : false;
+    const itMember = !exec && itAudience ? await entitledNow(() => code.isItMember(userId)) : false;
     const mode = codeMode({ exec, itMember, privateChat, itGroup });
-    const closeTurn = (text: string, isError: boolean): ToolOutcome => {
+    const closeTurn = (text: string, isError: boolean, release?: () => Promise<boolean>): ToolOutcome => {
       closePings(context.turn?.pings);
       if (context.turn) context.turn.untrusted = true;
-      return { content: JSON.stringify(isError ? { error: text } : { answer: text }), isError, final: text };
+      return { content: JSON.stringify(isError ? { error: text } : { answer: text }), isError, codeReply: { text, ...(release ? { release } : {}) } };
     };
     // The slot comes first, so a busy ask does not use one of the day's questions.
     const release = code.agent.begin(userId);
     if (release === null) return closeTurn(CODE_BUSY_NOTICE, true);
     try {
       if (!code.agent.take(userId)) return closeTurn(CODE_LIMIT_NOTICE, true);
-      const outcome = await code.agent.answer({ question: input.question, ...(repo === undefined ? {} : { repo }), mode, userId, pool: exec ? 'exec' : 'member' });
+      const outcome = await code.agent.answer({ question: input.question, ...(repo === undefined ? {} : { repo }), mode, userId, pool: execTier ? 'exec' : 'member' });
       if (!outcome.ok) return closeTurn(outcome.text, true);
-      if (mode === 'technical') {
-        const stillEntitled = (await entitledNow(() => code.isExec(userId))) || (await entitledNow(() => code.isItMember(userId)));
-        if (!stillEntitled) {
-          this.options.logger.info({ event: 'code_answer_withheld' }, 'technical code answer withheld: entitlement gone');
-          return closeTurn(PLAIN_FALLBACK, false);
-        }
-      }
-      return closeTurn(outcome.text, false);
+      if (mode !== 'technical') return closeTurn(outcome.text, false);
+      const release = async (): Promise<boolean> => (await entitledNow(() => code.isExec(userId))) || (await entitledNow(() => code.isItMember(userId)));
+      return closeTurn(outcome.text, false, release);
     } finally {
       release();
     }

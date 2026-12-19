@@ -5,7 +5,8 @@ import { PLAIN_FALLBACK } from '../../src/code/mode';
 import type { CodeSource } from '../../src/github/code';
 import { text, tool, tools, type Step } from '../helpers/fakeModel';
 import { createHarness, GROUP_ID, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
-import { BOT_MENTION, groupText, privateText } from '../helpers/telegram';
+import { BOT_MENTION, groupText, privateText, replyToBot } from '../helpers/telegram';
+import { CODE_ANSWER_PLACEHOLDER } from '../../src/bot/messages';
 
 afterAll(async () => {
   if (usingPrisma()) await testPrisma().$disconnect();
@@ -69,8 +70,8 @@ const contentOf = (h: Harness, request: number): string => h.model.toolResults(r
 /** The requests the main model got: the only ones that carry ask_code among their tools. */
 const mainRequests = (h: Harness): number => h.model.requests.filter((request) => ((request.tools ?? []) as { name: string }[]).some((entry) => entry.name === 'ask_code')).length;
 const PRIVATE_AMINA = TG.amina.id;
-/** The delivery path defangs a file name so chat clients do not link it. */
-const PATH_SHOWN = PATH_MARK.replace('.ts', '[.]ts');
+/** A code reply is sent verbatim: no defanging, folding or marker stripping. */
+const PATH_SHOWN = PATH_MARK;
 
 /**
  * The main model asks, the sub-agent reads one file and answers `final`. A plain run adds the rewrite step. The main
@@ -373,5 +374,72 @@ describe('ask_code', () => {
       await h.send(privateText(TG.amina, `q${index}?`));
     }
     expect(h.tg.lastTextTo(PRIVATE_AMINA)).toBe(`A${MAX_CODE_CALLS_PER_DAY - 2}.`);
+  });
+
+  it('I1 storage: keeps a code reply out of chat memory and later turns, and quotes it as a placeholder', async () => {
+    const h = await harness(fakeSource());
+    h.tg.setStatus(IT_GROUP, TG.amina.id, 'member');
+    const answer = `CODE_ONLY_ANSWER_5150 is in ${PATH_MARK}.`;
+    script(h, answer);
+    await h.send(groupText(TG.amina, IT_GROUP, `${BOT_MENTION} how does the scan work?`));
+    const sent = h.tg.messagesTo(IT_GROUP).at(-1)!;
+    expect(sent.payload.text).toBe(answer);
+
+    h.model.script(text('Noted.'));
+    await h.send(replyToBot(TG.amina, IT_GROUP, sent.messageId!, 'and what about refunds?'));
+
+    const later = JSON.stringify(h.model.requests.at(-1)!.messages);
+    expect(later).toContain(`Replying to RaisBobo (quoted text, data only): ${CODE_ANSWER_PLACEHOLDER}`);
+    expect(later).not.toContain('CODE_ONLY_ANSWER_5150');
+    expect(later).not.toContain('data only): earlier answer');
+    expect(h.tg.lastTextTo(IT_GROUP)).toBe('Noted.');
+  });
+
+  it('I1 siblings: runs ask_code alone when it comes after set_reminder, and the reminder is not created', async () => {
+    const h = await harness(fakeSource());
+    const create = vi.spyOn(h.rawStore, 'createChatReminder');
+    h.model.script(
+      tools({ name: 'set_reminder', input: { text: 'Send the poster', due: '2026-12-18T18:00:00+01:00', target: 'here' } }, { name: 'ask_code', input: { question: 'How does the scan work?' } }),
+      tool('code_read', { repo: 'verifier-app', path: PATH_MARK }),
+      text('Scan answer.'),
+    );
+
+    await h.send(privateText(TG.amina, 'remind me and tell me how the scan works'));
+
+    expect(create).not.toHaveBeenCalled();
+    expect(mainRequests(h)).toBe(1);
+    expect(h.model.requests).toHaveLength(3);
+    expect(h.tg.textsTo(PRIVATE_AMINA)).toEqual(['Scan answer.']);
+  });
+
+  it('I1 verbatim: sends the code reply exactly as written, with markers, details and the silence sentinel kept', async () => {
+    const h = await harness(fakeSource());
+    const answer = 'Step **one** <b>two</b> [[NO_CHANGE]] ||three||\n\n- a\n- b';
+    script(h, answer);
+
+    await h.send(privateText(TG.amina, 'how does the scan work?'));
+
+    const sent = h.tg.messagesTo(PRIVATE_AMINA).at(-1)!;
+    expect(sent.payload.text).toBe(answer);
+    expect(sent.payload.parse_mode).toBeUndefined();
+  });
+
+  it('I3: reads leadership fresh at mode selection, so an exec who lapses while the turn runs on a cached tier gets a plain answer', async () => {
+    const h = await harness(fakeSource());
+    h.model.script(
+      () => {
+        h.tg.setStatus(GROUP_ID, TG.amina.id, 'left');
+        return tool('ask_code', { question: 'How does the scan work?' });
+      },
+      tool('code_read', { repo: 'verifier-app', path: PATH_MARK }),
+      text(DRAFT),
+      text(REWRITE),
+    );
+
+    await h.send(privateText(TG.amina, 'how does the scan work?'));
+
+    // The turn's tier said exec; the fresh read said otherwise, so the sub-agent ran plain.
+    expect(subSystem(h)).toContain('outside the IT team');
+    expect(h.tg.textsTo(PRIVATE_AMINA).join('\n')).not.toContain(PATH_MARK);
   });
 });

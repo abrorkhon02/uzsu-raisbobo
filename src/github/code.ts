@@ -73,14 +73,13 @@ export class CodeRepos {
 
 /**
  * The path when it is a normalized repository path, otherwise null: not empty, at most MAX_PATH_CHARS characters, no
- * leading `/`, no empty, `.` or `..` segment, no backslash, no `%` and no control character. Every read, tree prefix,
- * commit path and search hit passes here before the denylist, so URL normalization can never turn an allowed path
- * into another one.
+ * leading `/`, no empty, `.` or `..` segment, no backslash, no `%` and no Unicode control character (`\p{Cc}`: C0, DEL
+ * and C1). Every read, tree prefix, commit path, search hit and path GitHub returns for a read passes here before the
+ * denylist, so URL normalization can never turn an allowed path into another one.
  */
 export function validPath(path: string): string | null {
   if (path.length === 0 || path.length > MAX_PATH_CHARS) return null;
-  // eslint-disable-next-line no-control-regex
-  if (/[\\%\u0000-\u001f\u007f]/.test(path)) return null;
+  if (/[\\%]|\p{Cc}/u.test(path)) return null;
   if (path.startsWith('/')) return null;
   for (const segment of path.split('/')) if (segment === '' || segment === '.' || segment === '..') return null;
   return path;
@@ -129,10 +128,12 @@ const LONG_RUN = /[A-Za-z0-9+/]{40,}={0,2}/g;
 /** The password of the user info in a URL: scheme://user:PASSWORD@host. */
 const URL_PASSWORD = /\b([a-z][a-z0-9+.-]*:\/\/[^\s:@/]*:)([^\s@/]+)@/gi;
 /**
- * A value assigned to a name holding password, passwd, pwd, secret, token or api_key: quoted, or up to the next space
- * or separator.
+ * A value assigned to a name holding password, passwd, pwd, secret, token or api_key, the name quoted, escaped-quoted
+ * or bare: an escaped-quoted value (`\"...\"` in serialized JSON), a double- or single-quoted value with its escapes,
+ * a template literal (over several lines too), or a bare value up to the next space or separator.
  */
-const SECRET_ASSIGNMENT = /\b(\w*(?:password|passwd|pwd|secret|token|api_key|apikey)\w*["']?\s*[:=]\s*)(?:"([^"\n]*)"|'([^'\n]*)'|([^\s"'`,;)}\]]+))/gi;
+const SECRET_ASSIGNMENT =
+  /\b(\w*(?:password|passwd|pwd|secret|token|api_key|apikey)\w*(?:\\?["'])?\s*[:=]\s*)(?:(\\["'])((?:(?!\2).)*?)\2|"((?:\\.|[^"\\\n])*)"|'((?:\\.|[^'\\\n])*)'|`((?:\\[\s\S]|[^`\\])*)`|([^\s"'`,;)}\]\\]+))/gi;
 /** Values after such a name that are type names or literals in code, not secrets. */
 const NOT_A_SECRET = new Set(['string', 'number', 'boolean', 'null', 'undefined', 'true', 'false', 'any', 'unknown', 'never', 'optional', 'await', 'new', 'this', 'typeof']);
 /** The shortest unquoted value that is masked; shorter ones are type names and keywords in code. */
@@ -148,13 +149,33 @@ export function maskSecrets(text: string): string {
   let out = text;
   for (const pattern of MASK_PATTERNS) out = out.replace(pattern, MASK);
   out = out.replace(URL_PASSWORD, (_match, head: string) => `${head}${MASK}@`);
-  out = out.replace(SECRET_ASSIGNMENT, (match, head: string, doubleQuoted?: string, singleQuoted?: string, bare?: string) => {
-    if (doubleQuoted !== undefined) return doubleQuoted.length === 0 ? match : `${head}"${MASK}"`;
-    if (singleQuoted !== undefined) return singleQuoted.length === 0 ? match : `${head}'${MASK}'`;
-    if (bare === undefined || bare.length < MIN_BARE_SECRET || bare.startsWith('[') || NOT_A_SECRET.has(bare.toLowerCase().replace(/[?!]$/, '')) || CODE_REFERENCE.test(bare)) return match;
-    return `${head}${MASK}`;
-  });
+  out = out.replace(
+    SECRET_ASSIGNMENT,
+    (match, head: string, escapedQuote?: string, escaped?: string, doubleQuoted?: string, singleQuoted?: string, template?: string, bare?: string) => {
+      if (escapedQuote !== undefined) return escaped === undefined || escaped.length === 0 ? match : `${head}${escapedQuote}${MASK}${escapedQuote}`;
+      if (doubleQuoted !== undefined) return doubleQuoted.length === 0 ? match : `${head}"${MASK}"`;
+      if (singleQuoted !== undefined) return singleQuoted.length === 0 ? match : `${head}'${MASK}'`;
+      if (template !== undefined) return template.length === 0 ? match : `${head}\`${MASK}\``;
+      if (bare === undefined || bare.length < MIN_BARE_SECRET || bare.startsWith('[') || NOT_A_SECRET.has(bare.toLowerCase().replace(/[?!]$/, '')) || CODE_REFERENCE.test(bare)) return match;
+      return `${head}${MASK}`;
+    },
+  );
   return out.replace(LONG_RUN, (run) => (/\d/.test(run) && /[A-Za-z]/.test(run) && (!run.includes('/') || (/[A-Z]/.test(run) && /[a-z]/.test(run))) ? MASK : run));
+}
+
+/**
+ * Whether a search fragment can be screened on its own. GitHub cuts a fragment out of its file, so a value may stand
+ * without the name it is assigned to (`password:` on a line outside the fragment, then `"value"`): the mask cannot
+ * judge it. A fragment with a line that starts with a quoted value that is not itself a quoted key, or that is one
+ * bare token of MIN_BARE_SECRET or more characters, holds no assignment context, and the hit is sent as its path only.
+ */
+export function screenableFragment(fragment: string): boolean {
+  for (const raw of fragment.split('\n')) {
+    const line = raw.trim();
+    if (/^["'`]/.test(line) && !/^(["'`])[^"'`\n]*\1\s*:/.test(line)) return false;
+    if (/^[^\s=:(){}[\]<>]+,?;?$/.test(line) && line.replace(/[,;]$/, '').length >= MIN_BARE_SECRET) return false;
+  }
+  return true;
 }
 
 /** Thrown when an ask has used its GitHub requests; the sub-agent then gets a fixed limit result. */
@@ -277,6 +298,9 @@ export class HttpCodeSource implements CodeSource {
     }
     const file = asObject(body);
     if (!file || file.type !== 'file' || file.encoding !== 'base64' || typeof file.content !== 'string') return null;
+    // A symlink the Contents endpoint followed comes back as its target: only the requested regular file is read.
+    const returned = typeof file.path === 'string' ? validPath(file.path) : null;
+    if (returned === null || returned !== valid || isDeniedPath(repo, returned)) return null;
     const text = maskSecrets(Buffer.from(file.content, 'base64').toString('utf8'));
     const lines = text.split('\n');
     const start = Math.max(1, Math.floor(fromLine));
@@ -311,7 +335,7 @@ export class HttpCodeSource implements CodeSource {
         if (path === null || isDeniedPath(repo, path)) continue;
         const matches = Array.isArray(entry?.text_matches) ? entry.text_matches : [];
         const fragment = asObject(matches[0])?.fragment;
-        hits.push({ path, fragment: typeof fragment === 'string' ? maskSecrets(fragment).slice(0, 400) : '' });
+        hits.push({ path, fragment: typeof fragment === 'string' && screenableFragment(fragment) ? maskSecrets(fragment).slice(0, 400) : '' });
         if (hits.length >= MAX_SEARCH_HITS) break;
       }
       return { hits, fallback: false };
@@ -377,10 +401,13 @@ export class HttpCodeSource implements CodeSource {
         method: 'GET',
         headers: { Authorization: `Bearer ${token}`, Accept: accept, 'X-GitHub-Api-Version': '2022-11-28' },
         signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+        // A redirect would be a second request under one budget debit: it is an error, never followed.
+        redirect: 'manual',
       });
     } catch {
       throw new GitHubError('GitHub could not be reached', 0);
     }
+    if (response.type === 'opaqueredirect' || (response.status >= 300 && response.status < 400)) throw new GitHubError(`GitHub answered with a redirect (HTTP ${response.status})`, response.status);
     if (!response.ok) throw new GitHubError(`GitHub answered HTTP ${response.status}`, response.status);
     try {
       return await response.json();

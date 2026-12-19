@@ -23,10 +23,11 @@ import type { MemberRequestOutcome, Store } from '../store/types';
 import type { SpendLedger } from '../model/spend';
 import { MEMBER_VOICE_PER_DAY, type Transcriber } from '../model/transcribe';
 import { splitMessage, truncate, type Pick } from '../text';
-import { closePings, newTurnPings, type TurnFacts } from '../tools/runner';
+import { closePings, newTurnPings, type CodeReply, type TurnFacts } from '../tools/runner';
+import { PLAIN_FALLBACK } from '../code/mode';
 import type { KeyedLock } from '../keyedLock';
 import { createLiveStatus, type LiveStatusHandle } from './liveStatus';
-import type { GroupAnswers } from './answers';
+import { GroupAnswers } from './answers';
 import { candidateOf, carriesFile, precheck, prepareFile, requestCandidate, totalBytesRefusal, turnBytesRefusal, VOICE_MARKER, memoryText, forwardLabel, isForwarded, type Candidate, type FileFetcher } from './attachments';
 import { carriesVoice, hearVoice, requestVoice, voiceOf, type VoiceCandidate, type VoiceGate } from './voice';
 import { BURST_MAX_FILES, BurstCollector, type Burst, type BurstPart } from './bursts';
@@ -121,6 +122,14 @@ export function repliedBotMessage(message: Message, me: UserFromGetMe): Message[
 /** Longest replied-to or quoted text handed to the model. */
 export const MAX_REPLY_CONTEXT_CHARS = 1000;
 
+/** What a later turn sees in place of the text of a code reply it replies to or quotes. */
+export const CODE_ANSWER_PLACEHOLDER = '[code answer]';
+
+/** The message ids of the bot's code replies (chat and message), the only record of them a later turn can reach. */
+export interface CodeReplyIds {
+  has(chatId: number, messageId: number): boolean;
+}
+
 /** A first name as a label: control, invisible and bidi characters, @ and brackets removed, spaces collapsed, at most 64 characters. */
 function safeFirstName(name: string): string {
   const clean = name
@@ -134,14 +143,23 @@ function safeFirstName(name: string): string {
 
 /**
  * What the asker replied to, as a labelled block for the model: the quoted
- * part when Telegram carries one, else the whole replied-to message. Null
- * when the message replies to nothing with text, or only to a topic's
- * opening message. The label marks the text as data.
+ * part when Telegram carries one, else the whole replied-to message. A reply
+ * to one of the bot's code replies, or a quote of one, carries the fixed
+ * CODE_ANSWER_PLACEHOLDER instead of its text. Null when the message replies
+ * to nothing with text, or only to a topic's opening message. The label marks
+ * the text as data.
  */
-export function replyContext(message: Message, me: UserFromGetMe): string | null {
+export function replyContext(message: Message, me: UserFromGetMe, codeReplies?: CodeReplyIds): string | null {
   const reply = message.reply_to_message;
   const quoted = reply === undefined ? undefined : message.quote?.text;
-  const source = quoted !== undefined && quoted.trim() !== '' ? quoted : reply !== undefined && reply.forum_topic_created === undefined ? (reply.text ?? reply.caption) : undefined;
+  const codeAnswer = reply !== undefined && reply.from?.id === me.id && codeReplies?.has(message.chat.id, reply.message_id) === true;
+  const source = codeAnswer
+    ? CODE_ANSWER_PLACEHOLDER
+    : quoted !== undefined && quoted.trim() !== ''
+      ? quoted
+      : reply !== undefined && reply.forum_topic_created === undefined
+        ? (reply.text ?? reply.caption)
+        : undefined;
   if (source === undefined || source.trim() === '') return null;
   const author = reply?.from;
   const handle = author !== undefined && author.id !== me.id && typeof author.username === 'string' && /^[A-Za-z0-9_]{4,32}$/.test(author.username) ? ` (@${author.username})` : '';
@@ -231,6 +249,8 @@ export function messageComposer(options: MessageHandlerOptions): { composer: Com
   const bursts = new BurstCollector({ background: options.background, flush: (burst) => answerBurst(burst), now: () => options.clock().getTime(), busy: (key) => options.lock.busy(key) });
   /** The last answered exchange of each conversation, for a follow-up that arrives while the next turn runs. */
   const exchanges = new Map<string, Exchange>();
+  /** The bot's code replies in every chat, private ones included, so a reply quoting one never hands its text to a turn. */
+  const codeReplies = new GroupAnswers();
   /** The follow-up turn of each conversation that waits for the running turn, and takes the follow-ups that pile up behind it. */
   const queued = new Map<string, QueuedFollowUp>();
   composer.on('message', async (ctx) => {
@@ -388,7 +408,8 @@ export function messageComposer(options: MessageHandlerOptions): { composer: Com
       isPrivate,
       chat,
       asker,
-      replyContext: replyContext(message, ctx.me),
+      replyContext: replyContext(message, ctx.me, codeReplies),
+      codeReplies,
       facts,
       stored,
       candidates,
@@ -672,6 +693,8 @@ interface Turn {
   followUp: boolean;
   /** The answered exchanges of the conversations, shared by all turns. */
   exchanges: Map<string, Exchange>;
+  /** The message ids of the bot's code replies, shared by all turns. */
+  codeReplies: GroupAnswers;
   /** The question and answer of the turn this follow-up is compared with; set when the turn runs. */
   prior?: Exchange | undefined;
   /** What the turn's model answer showed, part by part. */
@@ -818,12 +841,40 @@ function htmlSender(turn: Turn, allowed: () => Promise<boolean>): (html: string)
   };
 }
 
-/** Sends a model answer as formatted HTML with its details folded, or a fixed line as plain text; null sends nothing. */
+/**
+ * Sends the code reply of ask_code verbatim: split to Telegram's limit and sent as plain text with no parse mode, so
+ * no marker stripping, folding, truncation or silence sentinel touches it. It is never stored in chat memory, never
+ * added to the turn's answered parts (so no follow-up exchange holds it), and its message ids are kept so a later
+ * reply quoting it gets CODE_ANSWER_PLACEHOLDER. Runs after the live status stopped. A technical answer's release is
+ * checked right before every part: lapsed before the first, the fixed plain line is sent instead; later, the rest is
+ * not sent.
+ */
+function codeSender(turn: Turn, allowed: () => Promise<boolean>): (reply: CodeReply) => Promise<void> {
+  const { ctx, placement, options } = turn;
+  return async (reply) => {
+    for (const [index, part] of splitMessage(reply.text).entries()) {
+      if (!(await allowed())) return;
+      const released = reply.release === undefined || (await reply.release());
+      if (!released) options.logger.info({ event: 'code_answer_withheld', part: index }, 'technical code answer withheld: entitlement gone');
+      if (!released && index > 0) return;
+      const sent = await ctx.api.sendMessage(placement.chatId, released ? part : PLAIN_FALLBACK, {
+        ...placementOptions(index === 0 ? placement : { ...placement, replyTo: undefined }),
+        link_preview_options: { is_disabled: true },
+      });
+      turn.codeReplies.add(placement.chatId, sent.message_id);
+      if (!turn.isPrivate) options.answers?.add(placement.chatId, sent.message_id);
+      if (!released) return;
+    }
+  };
+}
+
+/** Sends a model answer as formatted HTML with its details folded, a fixed line as plain text, or a code reply verbatim; null sends nothing. */
 function replySender(turn: Turn, allowed: () => Promise<boolean>, tier: 'exec' | 'member'): (reply: Reply | null) => Promise<void> {
   const { ctx, placement, options } = turn;
   return async (reply) => {
     if (reply === null) return;
     if (reply.kind === 'fixed') return sender(turn, allowed, reply.record !== false)(reply.text);
+    if (reply.kind === 'code') return codeSender(turn, allowed)(reply);
     const register = tier === 'exec' && turn.facts.pings?.closed !== true ? turn.facts.pings : undefined;
     await deliverAnswer(
       {

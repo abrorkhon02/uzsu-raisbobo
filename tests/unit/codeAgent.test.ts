@@ -13,7 +13,7 @@ const DRAFT_MARK = 'DRAFT_BODY_MARKER_5512';
 const QUESTION = 'How does the door check work?';
 
 const json = (body: unknown): Response => new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } });
-const file = (body: string): Response => json({ type: 'file', encoding: 'base64', content: Buffer.from(body).toString('base64') });
+const file = (body: string, path: string): Response => json({ type: 'file', path, encoding: 'base64', content: Buffer.from(body).toString('base64') });
 
 /** An agent whose model is a list of steps; every request is kept. */
 function build(steps: Step[], source?: HttpCodeSource): { agent: CodeAgent; requests: Anthropic.MessageCreateParamsNonStreaming[] } {
@@ -43,10 +43,10 @@ describe('request caps (I8)', () => {
     let fetches = 0;
     const source = new HttpCodeSource({
       tokens: { 'example-org': 'test-token-for-org-00000000' },
-      fetch: () => {
+      fetch: ((url: string) => {
         fetches += 1;
-        return Promise.resolve(file('export const a = 1;'));
-      },
+        return Promise.resolve(file('export const a = 1;', url.split('/contents/')[1]!));
+      }) as unknown as typeof fetch,
     });
     const reads = Array.from({ length: 30 }, (_, index) => ({ name: 'code_read', input: { repo: 'verifier-app', path: `src/file${index}.ts` } }));
     const { agent, requests } = build([tools(...reads), text('Draft answer.')], source);
