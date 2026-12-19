@@ -656,7 +656,8 @@ export class Assistant {
    * with it, the other calls of that response are not run and get no result,
    * and the main model never reads it. An ask_code call refused before it
    * starts (bad input, unknown repository) is an ordinary error result, and
-   * the rest of the response then runs in order.
+   * the rest of the response then runs in order. The round's call cap is
+   * applied first: an ask_code past it is not run and gets the limit notice.
    */
   private async runTools(
     calls: Anthropic.ToolUseBlock[],
@@ -671,7 +672,8 @@ export class Assistant {
     const toolContext = turn.files.length === 0 && !searched ? turn.context : { ...turn.context, fileTurn: true };
     const askedCode = new Map<number, ToolOutcome>();
     for (const [index, call] of calls.entries()) {
-      if (call.name !== 'ask_code') continue;
+      // The round's cap admits calls by position first; an ask_code past it gets the limit notice below like any call.
+      if (call.name !== 'ask_code' || (turn.maxCallsPerRound !== undefined && index >= turn.maxCallsPerRound)) continue;
       if (!(await turn.stillServed())) return null;
       turn.live.step(call.name);
       const outcome = await this.options.tools.run(call.name, call.input, toolContext);

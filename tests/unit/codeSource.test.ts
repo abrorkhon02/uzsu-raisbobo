@@ -347,6 +347,13 @@ describe('round 4 source guards', () => {
     expect(maskSecrets(`password = "ab\\"${tail}"`)).toBe('password = "[masked]"');
   });
 
+  it('I7 masks: masks a bare value with a backslash inside it whole', () => {
+    const value = ['bare-', 'part\\', 'rest-', '4242'].join('');
+    const tail = ['cdef', 'ghij', '99'].join('');
+    expect(maskSecrets(`password=${value} next`)).toBe('password=[masked] next');
+    expect(maskSecrets(`token: ab\\${tail}`)).toBe('token: [masked]');
+  });
+
   it('I7 masks: sends a search hit as its path only when the fragment holds a value without its assignment', async () => {
     const value = ['frag-', 'value-', '0001'].join('');
     const items = [

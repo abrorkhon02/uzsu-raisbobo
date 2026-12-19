@@ -130,10 +130,11 @@ const URL_PASSWORD = /\b([a-z][a-z0-9+.-]*:\/\/[^\s:@/]*:)([^\s@/]+)@/gi;
 /**
  * A value assigned to a name holding password, passwd, pwd, secret, token or api_key, the name quoted, escaped-quoted
  * or bare: an escaped-quoted value (`\"...\"` in serialized JSON), a double- or single-quoted value with its escapes,
- * a template literal (over several lines too), or a bare value up to the next space or separator.
+ * a template literal (over several lines too), or a bare value up to the next space or separator, a backslash inside it
+ * included (the escaped-quoted branch comes first, so only a value that does not open with an escaped quote is bare).
  */
 const SECRET_ASSIGNMENT =
-  /\b(\w*(?:password|passwd|pwd|secret|token|api_key|apikey)\w*(?:\\?["'])?\s*[:=]\s*)(?:(\\["'])((?:(?!\2).)*?)\2|"((?:\\.|[^"\\\n])*)"|'((?:\\.|[^'\\\n])*)'|`((?:\\[\s\S]|[^`\\])*)`|([^\s"'`,;)}\]\\]+))/gi;
+  /\b(\w*(?:password|passwd|pwd|secret|token|api_key|apikey)\w*(?:\\?["'])?\s*[:=]\s*)(?:(\\["'])((?:(?!\2).)*?)\2|"((?:\\.|[^"\\\n])*)"|'((?:\\.|[^'\\\n])*)'|`((?:\\[\s\S]|[^`\\])*)`|([^\s"'`,;)}\]]+))/gi;
 /** Values after such a name that are type names or literals in code, not secrets. */
 const NOT_A_SECRET = new Set(['string', 'number', 'boolean', 'null', 'undefined', 'true', 'false', 'any', 'unknown', 'never', 'optional', 'await', 'new', 'this', 'typeof']);
 /** The shortest unquoted value that is masked; shorter ones are type names and keywords in code. */

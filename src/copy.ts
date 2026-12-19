@@ -19,6 +19,11 @@ export const SAVE_QUESTION = 'Confidential for leadership, or shareable with mem
 /** First line inside the collapsed details of an answer. */
 export const DETAILS_TITLE = 'Details:';
 export const OPEN_IN_ADMIN = 'Open in admin';
+/**
+ * First line of every message of a code reply (an ask_code answer). A later turn that replies to or quotes a bot message
+ * starting with it gets a placeholder instead of its text, whether or not the message id is still known.
+ */
+export const CODE_ANSWER_MARKER = 'Code answer';
 
 /** First line of every comment the bot writes in Linear for an add_comment action. */
 export const commentPrefix = (name: string): string => `RaisBobo, for ${name}:`;

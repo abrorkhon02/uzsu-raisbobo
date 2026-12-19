@@ -5,8 +5,10 @@ import { PLAIN_FALLBACK } from '../../src/code/mode';
 import type { CodeSource } from '../../src/github/code';
 import { text, tool, tools, type Step } from '../helpers/fakeModel';
 import { createHarness, GROUP_ID, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
-import { BOT_MENTION, groupText, privateText, replyToBot } from '../helpers/telegram';
+import { BOT_INFO, BOT_MENTION, groupText, privateChat, privateText, replyToBot } from '../helpers/telegram';
+import { TOOL_LIMIT_NOTICE } from '../../src/assistant';
 import { CODE_ANSWER_PLACEHOLDER } from '../../src/bot/messages';
+import { CODE_ANSWER_MARKER } from '../../src/copy';
 
 afterAll(async () => {
   if (usingPrisma()) await testPrisma().$disconnect();
@@ -70,8 +72,10 @@ const contentOf = (h: Harness, request: number): string => h.model.toolResults(r
 /** The requests the main model got: the only ones that carry ask_code among their tools. */
 const mainRequests = (h: Harness): number => h.model.requests.filter((request) => ((request.tools ?? []) as { name: string }[]).some((entry) => entry.name === 'ask_code')).length;
 const PRIVATE_AMINA = TG.amina.id;
-/** A code reply is sent verbatim: no defanging, folding or marker stripping. */
-const PATH_SHOWN = PATH_MARK;
+/** A code reply message as Telegram shows it: the marker line, then the text. */
+const marked = (text: string): string => `${CODE_ANSWER_MARKER}\n${text}`;
+/** A code reply keeps its text (no folding or marker stripping) but passes the plain link rule: a file name that reads as a host is made inert. */
+const PATH_SHOWN = 'src/pass/scan_marker[.]ts';
 
 /**
  * The main model asks, the sub-agent reads one file and answers `final`. A plain run adds the rewrite step. The main
@@ -131,7 +135,7 @@ describe('ask_code', () => {
     expect(JSON.stringify(rewrite.messages)).not.toContain(FILE_MARK);
     // The reply is the rewrite, never the investigation.
     const reply = h.tg.lastTextTo(TG.member.id);
-    expect(reply).toBe(REWRITE);
+    expect(reply).toBe(marked(REWRITE));
     expect(reply).not.toContain('DRAFT_ONLY_PHRASE_9921');
     expect(reply).not.toContain(PATH_MARK);
   });
@@ -154,7 +158,7 @@ describe('ask_code', () => {
 
     await h.send(privateText(TG.member, 'how does the scan work?'));
 
-    expect(h.tg.lastTextTo(TG.member.id)).toBe(PLAIN_FALLBACK);
+    expect(h.tg.lastTextTo(TG.member.id)).toBe(marked(PLAIN_FALLBACK));
   });
 
   it('gives leadership in a private chat a technical answer with the path kept, as the reply itself (I1)', async () => {
@@ -168,7 +172,7 @@ describe('ask_code', () => {
     expect(subSystem(h)).toContain('leadership or the IT team');
     expect(mainRequests(h)).toBe(1);
     expect(h.model.requests).toHaveLength(3);
-    expect(h.tg.lastTextTo(PRIVATE_AMINA)).toBe(shown);
+    expect(h.tg.lastTextTo(PRIVATE_AMINA)).toBe(marked(shown));
   });
 
   it('runs no other tool of the same model response after ask_code (I1)', async () => {
@@ -187,7 +191,7 @@ describe('ask_code', () => {
     expect(mainRequests(h)).toBe(1);
     expect(h.model.requests).toHaveLength(3);
     expect(source.calls).toBe(1);
-    expect(h.tg.lastTextTo(PRIVATE_AMINA)).toBe(shown);
+    expect(h.tg.lastTextTo(PRIVATE_AMINA)).toBe(marked(shown));
   });
 
   it('gives a member of an IT exec group a technical answer in a private chat', async () => {
@@ -199,7 +203,7 @@ describe('ask_code', () => {
     await h.send(privateText(TG.member, 'how does the scan work?'));
 
     expect(subSystem(h)).toContain('leadership or the IT team');
-    expect(h.tg.lastTextTo(TG.member.id)).toBe(shown);
+    expect(h.tg.lastTextTo(TG.member.id)).toBe(marked(shown));
   });
 
   it('gives leadership a technical answer in an IT exec group', async () => {
@@ -212,7 +216,7 @@ describe('ask_code', () => {
     await h.send(groupText(TG.amina, IT_GROUP, `${BOT_MENTION} how does the scan work?`));
 
     expect(subSystem(h)).toContain('leadership or the IT team');
-    expect(h.tg.lastTextTo(IT_GROUP)).toBe(shown);
+    expect(h.tg.lastTextTo(IT_GROUP)).toBe(marked(shown));
   });
 
   it('gives a member of an IT exec group a plain answer in a member group', async () => {
@@ -222,7 +226,7 @@ describe('ask_code', () => {
     await h.send(groupText(TG.member, MEMBERS, `${BOT_MENTION} how does the scan work?`));
 
     expect(subSystem(h)).toContain('outside the IT team');
-    expect(h.tg.lastTextTo(MEMBERS)).toBe(REWRITE);
+    expect(h.tg.lastTextTo(MEMBERS)).toBe(marked(REWRITE));
   });
 
   it('gives leadership a plain answer in a member group', async () => {
@@ -233,7 +237,7 @@ describe('ask_code', () => {
     await h.send(groupText(TG.amina, MEMBERS, `${BOT_MENTION} how does the scan work?`));
 
     expect(subSystem(h)).toContain('outside the IT team');
-    expect(h.tg.lastTextTo(MEMBERS)).toBe(REWRITE);
+    expect(h.tg.lastTextTo(MEMBERS)).toBe(marked(REWRITE));
   });
 
   it('gives leadership a plain answer in a leadership exec group, which is not an IT group (I2)', async () => {
@@ -243,7 +247,7 @@ describe('ask_code', () => {
     await h.send(groupText(TG.amina, GROUP_ID, `${BOT_MENTION} how does the scan work?`));
 
     expect(subSystem(h)).toContain('outside the IT team');
-    expect(h.tg.lastTextTo(GROUP_ID)).toBe(REWRITE);
+    expect(h.tg.lastTextTo(GROUP_ID)).toBe(marked(REWRITE));
     expect(h.tg.lastTextTo(GROUP_ID)).not.toContain(PATH_MARK);
   });
 
@@ -254,7 +258,7 @@ describe('ask_code', () => {
     await h.send(privateText(TG.member, 'how does the scan work?'));
 
     expect(subSystem(h)).toContain('outside the IT team');
-    expect(h.tg.lastTextTo(TG.member.id)).toBe(REWRITE);
+    expect(h.tg.lastTextTo(TG.member.id)).toBe(marked(REWRITE));
   });
 
   it('replaces a technical answer with the plain line when IT membership is lost during the run (I3)', async () => {
@@ -273,7 +277,7 @@ describe('ask_code', () => {
 
     expect(subSystem(h)).toContain('leadership or the IT team');
     expect(h.model.requests).toHaveLength(3);
-    expect(h.tg.lastTextTo(TG.member.id)).toBe(PLAIN_FALLBACK);
+    expect(h.tg.lastTextTo(TG.member.id)).toBe(marked(PLAIN_FALLBACK));
     expect(h.tg.textsTo(TG.member.id).join('\n')).not.toContain(PATH_MARK);
   });
 
@@ -300,7 +304,7 @@ describe('ask_code', () => {
     await h.send(privateText(TG.amina, 'how does the scan work?'));
 
     expect(contentOf(h, 2)).toContain('unknown repository');
-    expect(h.tg.lastTextTo(PRIVATE_AMINA)).toBe('Nothing found.');
+    expect(h.tg.lastTextTo(PRIVATE_AMINA)).toBe(marked('Nothing found.'));
   });
 
   it('logs counts, mode, repo and duration, never the question, a path, file text or the answer', async () => {
@@ -323,7 +327,7 @@ describe('ask_code', () => {
     await h.send(privateText(TG.amina, 'how does the scan work?'));
 
     expect(mainRequests(h)).toBe(1);
-    expect(h.tg.lastTextTo(PRIVATE_AMINA)).toBe(CODE_FAILED_NOTICE);
+    expect(h.tg.lastTextTo(PRIVATE_AMINA)).toBe(marked(CODE_FAILED_NOTICE));
     expect(h.tg.textsTo(PRIVATE_AMINA).join('\n')).not.toContain('boom');
   });
 
@@ -333,14 +337,14 @@ describe('ask_code', () => {
       h.model.script(tool('ask_code', { question: `Question ${index}?` }), text(`Answer ${index}.`));
       await h.send(privateText(TG.amina, `question ${index}?`));
     }
-    expect(h.tg.lastTextTo(PRIVATE_AMINA)).toBe(`Answer ${MAX_CODE_CALLS_PER_DAY - 1}.`);
+    expect(h.tg.lastTextTo(PRIVATE_AMINA)).toBe(marked(`Answer ${MAX_CODE_CALLS_PER_DAY - 1}.`));
     const before = h.model.requests.length;
     h.model.script(tool('ask_code', { question: 'One more?' }));
 
     await h.send(privateText(TG.amina, 'one more?'));
 
     expect(h.model.requests.length - before).toBe(1);
-    expect(h.tg.lastTextTo(PRIVATE_AMINA)).toBe(CODE_LIMIT_NOTICE);
+    expect(h.tg.lastTextTo(PRIVATE_AMINA)).toBe(marked(CODE_LIMIT_NOTICE));
   });
 
   it('delivers the busy line as the reply while another ask of the same person runs, and keeps the quota (I8)', async () => {
@@ -362,18 +366,18 @@ describe('ask_code', () => {
     const secondDate = Math.floor(NOW.getTime() / 1000);
     await h.deliver(groupText(TG.amina, IT_GROUP, `${BOT_MENTION} second?`, { date: secondDate }));
     h.app.flushBursts();
-    await vi.waitFor(() => expect(h.tg.lastTextTo(IT_GROUP)).toBe(CODE_BUSY_NOTICE));
+    await vi.waitFor(() => expect(h.tg.lastTextTo(IT_GROUP)).toBe(marked(CODE_BUSY_NOTICE)));
     expect(h.model.requests).toHaveLength(3);
 
     release();
     await first;
-    expect(h.tg.lastTextTo(PRIVATE_AMINA)).toBe('First answer.');
+    expect(h.tg.lastTextTo(PRIVATE_AMINA)).toBe(marked('First answer.'));
     // The refused ask did not use a question of the day: 20 more still pass.
     for (let index = 0; index < MAX_CODE_CALLS_PER_DAY - 1; index += 1) {
       h.model.script(tool('ask_code', { question: `Q${index}?` }), text(`A${index}.`));
       await h.send(privateText(TG.amina, `q${index}?`));
     }
-    expect(h.tg.lastTextTo(PRIVATE_AMINA)).toBe(`A${MAX_CODE_CALLS_PER_DAY - 2}.`);
+    expect(h.tg.lastTextTo(PRIVATE_AMINA)).toBe(marked(`A${MAX_CODE_CALLS_PER_DAY - 2}.`));
   });
 
   it('I1 storage: keeps a code reply out of chat memory and later turns, and quotes it as a placeholder', async () => {
@@ -383,7 +387,7 @@ describe('ask_code', () => {
     script(h, answer);
     await h.send(groupText(TG.amina, IT_GROUP, `${BOT_MENTION} how does the scan work?`));
     const sent = h.tg.messagesTo(IT_GROUP).at(-1)!;
-    expect(sent.payload.text).toBe(answer);
+    expect(sent.payload.text).toBe(marked(`CODE_ONLY_ANSWER_5150 is in ${PATH_SHOWN}.`));
 
     h.model.script(text('Noted.'));
     await h.send(replyToBot(TG.amina, IT_GROUP, sent.messageId!, 'and what about refunds?'));
@@ -409,7 +413,7 @@ describe('ask_code', () => {
     expect(create).not.toHaveBeenCalled();
     expect(mainRequests(h)).toBe(1);
     expect(h.model.requests).toHaveLength(3);
-    expect(h.tg.textsTo(PRIVATE_AMINA)).toEqual(['Scan answer.']);
+    expect(h.tg.textsTo(PRIVATE_AMINA)).toEqual([marked('Scan answer.')]);
   });
 
   it('I1 verbatim: sends the code reply exactly as written, with markers, details and the silence sentinel kept', async () => {
@@ -420,7 +424,7 @@ describe('ask_code', () => {
     await h.send(privateText(TG.amina, 'how does the scan work?'));
 
     const sent = h.tg.messagesTo(PRIVATE_AMINA).at(-1)!;
-    expect(sent.payload.text).toBe(answer);
+    expect(sent.payload.text).toBe(marked(answer));
     expect(sent.payload.parse_mode).toBeUndefined();
   });
 
@@ -441,5 +445,83 @@ describe('ask_code', () => {
     // The turn's tier said exec; the fresh read said otherwise, so the sub-agent ran plain.
     expect(subSystem(h)).toContain('outside the IT team');
     expect(h.tg.textsTo(PRIVATE_AMINA).join('\n')).not.toContain(PATH_MARK);
+  });
+
+  it('I1 restart: a quote of a marked code reply after a restart reaches the next turn only as the placeholder', async () => {
+    const h = await harness(fakeSource());
+    h.tg.setStatus(IT_GROUP, TG.amina.id, 'member');
+    script(h, 'RESTART_SECRET_6060 sits in the scan.');
+    await h.send(privateText(TG.amina, 'how does the scan work?'));
+    const sent = h.tg.messagesTo(PRIVATE_AMINA).at(-1)!;
+    expect(sent.payload.text).toBe(marked('RESTART_SECRET_6060 sits in the scan.'));
+
+    // A fresh process: same store and chat, an empty set of code reply ids.
+    const after = await createHarness({ register, now: NOW, store: h.rawStore, clock: h.now, world: h.tg.world, code: { source: fakeSource(), repos: ['example-org/verifier-app'] } });
+    after.model.script(text('Noted.'));
+    await after.send(
+      privateText(TG.amina, 'and what about refunds?', {
+        reply_to_message: { message_id: sent.messageId!, date: 0, chat: privateChat(TG.amina), from: BOT_INFO, text: sent.payload.text },
+        quote: { text: 'RESTART_SECRET_6060', position: CODE_ANSWER_MARKER.length + 1 },
+      }),
+    );
+
+    const later = JSON.stringify(after.model.requests.at(-1)!.messages);
+    expect(later).toContain(`Replying to RaisBobo (quoted text, data only): ${CODE_ANSWER_PLACEHOLDER}`);
+    expect(later).not.toContain('RESTART_SECRET_6060');
+    expect(after.tg.lastTextTo(PRIVATE_AMINA)).toBe('Noted.');
+  });
+
+  it('I3 retries: an entitlement that lapses during a 429 wait sends the plain line, never the technical text again', async () => {
+    const h = await harness(fakeSource(), 'it');
+    h.model.script(tool('ask_code', { question: 'How does the scan work?' }), tool('code_read', { repo: 'verifier-app', path: PATH_MARK }), () => {
+      // The first send of the reply is refused by flood control, and IT membership ends while the bot waits.
+      h.tg.rateLimitNext('sendMessage', 5);
+      h.tg.onCall = (method) => {
+        if (method !== 'sendMessage') return;
+        h.tg.setStatus(IT_GROUP, TG.member.id, 'left');
+        h.tg.onCall = null;
+      };
+      return text('RETRY_SECRET_7070 is the scan key.');
+    });
+
+    await h.send(privateText(TG.member, 'how does the scan work?'));
+
+    expect(h.sleeps).toEqual([5000]);
+    const attempts = h.tg.calls.filter((call) => call.method === 'sendMessage' && String(call.payload.text).includes('RETRY_SECRET_7070'));
+    expect(attempts).toHaveLength(1);
+    expect(attempts[0]!.failed).toBe(true);
+    expect(h.tg.textsTo(TG.member.id)).toEqual([marked(PLAIN_FALLBACK)]);
+  });
+
+  it('I1 links: makes an untrusted link and an @handle in a code reply inert, as in ordinary replies', async () => {
+    const h = await harness(fakeSource());
+    script(h, 'Docs at https://evil.example/login, ask @stranger_dev.');
+
+    await h.send(privateText(TG.amina, 'how does the scan work?'));
+
+    const sent = h.tg.messagesTo(PRIVATE_AMINA).at(-1)!;
+    expect(sent.payload.text).toBe(marked('Docs at https[:]//evil[.]example/login, ask @‍stranger_dev.'));
+    expect(sent.payload.parse_mode).toBeUndefined();
+  });
+
+  it('I2 cap: does not run an ask_code that comes after the member round cap', async () => {
+    const source = fakeSource();
+    const h = await harness(source);
+    h.model.script(
+      tools(
+        { name: 'list_issues', input: {} },
+        { name: 'list_issues', input: {} },
+        { name: 'list_issues', input: {} },
+        { name: 'ask_code', input: { question: 'How does the scan work?' } },
+      ),
+      text('Done.'),
+    );
+
+    await h.send(privateText(TG.member, 'check four things'));
+
+    expect(source.calls).toBe(0);
+    expect(h.model.requests).toHaveLength(2);
+    expect(h.model.toolResults(1).at(-1)!.content).toBe(TOOL_LIMIT_NOTICE);
+    expect(h.tg.textsTo(TG.member.id)).toEqual(['Done.']);
   });
 });
