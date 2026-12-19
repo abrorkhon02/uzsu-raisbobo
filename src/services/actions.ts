@@ -255,6 +255,11 @@ export class ActionService {
   }
 
   /** Whether the person is an exec in the chat right now, asked of Telegram past the membership cache. */
+  /** The link rule a posted card is shown with, so a size check can measure the card as Telegram receives it. */
+  cardLinkPolicy(): LinkPolicy {
+    return unaskedPolicy(this.options.linkTargets);
+  }
+
   async execNow(telegramUserId: number, chatId: number): Promise<boolean> {
     return (await this.options.access.execIn(telegramUserId, chatId, { fresh: true })) !== null;
   }

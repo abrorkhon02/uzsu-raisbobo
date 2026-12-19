@@ -34,7 +34,7 @@ import {
   teamOfPerson,
   topicForTeam,
 } from '../statusRound';
-import { filterLinks, filterPlainLinks, groupMessageUrl, mentionToken, unaskedPolicy } from '../format/links';
+import { filterLinks, filterPlainLinks, groupMessageUrl, mentionToken } from '../format/links';
 import { singleLine, TELEGRAM_MAX_TEXT, truncate, visibleLength } from '../text';
 import { cardPlain, cardResultText, cardText, commentBody, factSource, type ActionPayload, type BatchStep } from './actions';
 import {
@@ -2248,12 +2248,16 @@ export class ToolRunner {
     const payload: ActionPayload = { kind: 'linear_batch', askerName, steps };
     const today = berlinDate(this.options.clock());
     const limit = TELEGRAM_MAX_TEXT - CARD_MARGIN;
-    // Measured as shown: the link rule can lengthen untrusted links, and the strictest policy gives the longest card.
-    const links = unaskedPolicy();
+    // Measured both raw and as shown with the delivery link rule: the plain fallback is cut
+    // before the rule runs, and the rule can lengthen untrusted links, so both must fit.
+    const links = this.options.actions.cardLinkPolicy();
+    const pending = cardText(payload, 'pending', undefined, today);
+    const plain = cardPlain(payload, 'pending', undefined, today);
+    const done = cardResultText(payload, 'done', undefined, today);
     if (
-      visibleLength(filterLinks(cardText(payload, 'pending', undefined, today), links)) > limit ||
-      filterPlainLinks(cardPlain(payload, 'pending', undefined, today), links).length > limit ||
-      visibleLength(filterLinks(cardResultText(payload, 'done', undefined, today), links)) > limit
+      Math.max(visibleLength(pending), visibleLength(filterLinks(pending, links))) > limit ||
+      Math.max(plain.length, filterPlainLinks(plain, links).length) > limit ||
+      Math.max(visibleLength(done), visibleLength(filterLinks(done, links))) > limit
     ) {
       throw new ToolInputError('These changes are too long for one card. Split them into smaller batches and propose each again. Nothing was proposed.');
     }
