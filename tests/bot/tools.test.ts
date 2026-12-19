@@ -66,7 +66,45 @@ describe('read tools', () => {
     expect(found).toMatchObject({ total: 4, truncated: false });
     const all = resultJson(2) as { issues: unknown[]; total: number; truncated: boolean };
     expect(all.issues).toHaveLength(100);
-    expect(all).toMatchObject({ total: 130, truncated: true });
+    expect(all).toMatchObject({ total: 130, truncated: false });
+  });
+
+  it('list_issues lists issues past the first 100 as compact rows, in the same order', async () => {
+    const template = { ...h.linear.issues[0]!, dueDate: null, assigneeName: null, assigneeEmail: null, assigneeId: null };
+    h.linear.issues.length = 0;
+    for (let n = 1; n <= 250; n += 1) {
+      const title = n === 150 ? `Print the programme ${'x'.repeat(100)}` : `Task ${n}`;
+      h.linear.issues.push({ ...template, id: `i${n}`, identifier: `OPS-${1000 + n}`, title, dueDate: null });
+    }
+    h.linear.issues.push({ ...template, id: 'i80', identifier: 'OPS-99', title: 'Earliest', dueDate: '2026-01-05' });
+    h.model.script(tool('list_issues', {}), tool('list_issues', { query: 'task 5' }), text('Done.'));
+
+    await h.send(privateText(TG.amina, 'list everything'));
+
+    const all = resultJson(1) as { issues: { identifier: string }[]; more: string[]; total: number; truncated: boolean };
+    expect(all.issues).toHaveLength(100);
+    expect(all.more).toHaveLength(151);
+    expect(all).toMatchObject({ total: 251, truncated: false });
+    expect(all.issues[0]!.identifier).toBe('OPS-99');
+    expect(all.more.find((row) => row.startsWith('OPS-1150 | '))).toBe('OPS-1150 | Print the programme ' + 'x'.repeat(80 - 'Print the programme '.length - 1) + '… | Todo | - | -');
+    expect(all.more).toContain('OPS-1250 | Task 250 | Todo | - | -');
+    expect(all.more.some((row) => row.startsWith('OPS-1001 | '))).toBe(false);
+    const few = resultJson(2) as Record<string, unknown>;
+    expect(few).not.toHaveProperty('more');
+  });
+
+  it('list_issues says truncated only when the scan cap of 500 is hit', async () => {
+    const template = { ...h.linear.issues[0]!, dueDate: null };
+    h.linear.issues.length = 0;
+    for (let n = 1; n <= 520; n += 1) h.linear.issues.push({ ...template, id: `i${n}`, identifier: `OPS-${1000 + n}`, title: `Task ${n}` });
+    h.model.script(tool('list_issues', {}), text('Done.'));
+
+    await h.send(privateText(TG.amina, 'list everything'));
+
+    const all = resultJson(1) as { issues: unknown[]; more: string[]; total: number | null; truncated: boolean };
+    expect(all.issues).toHaveLength(100);
+    expect(all.more).toHaveLength(400);
+    expect(all).toMatchObject({ total: null, truncated: true });
   });
 
   it('list_issues finds issues by every query word in title or description, in any order', async () => {

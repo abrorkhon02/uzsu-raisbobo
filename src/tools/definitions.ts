@@ -636,7 +636,7 @@ const CONFIRM_NOTE =
 export const TOOLS: Anthropic.Tool[] = [
   {
     name: 'list_issues',
-    description: `List Linear issues, at most ${MAX_LISTED_ISSUES}. Call this when the person asks about tasks, deadlines or who works on what. Use query to find issues by words in their title or description; every word must match, in any order; at most ${MAX_ISSUE_QUERY_WORDS} words. When truncated is true the list is incomplete, so narrow it (query, team, assignee) before saying something does not exist. total is null when there were more than can be counted. Issues leave out fields that are empty: no labels, priority, due_date, assignee or workspace means none.`,
+    description: `List Linear issues. The first ${MAX_LISTED_ISSUES} come with full fields; the rest, up to 500, come as compact rows in more, each "IDENTIFIER | title | state | assignee | due date" with - for empty, in the same order. Use get_issue for the url and details of a row. Call this when the person asks about tasks, deadlines or who works on what. Use query to find issues by words in their title or description; every word must match, in any order; at most ${MAX_ISSUE_QUERY_WORDS} words. When truncated is true more than 500 issues matched and the list is incomplete, so narrow it (query, team, assignee) before saying something does not exist. total is null when there were more than can be counted. Issues leave out fields that are empty: no labels, priority, due_date, assignee or workspace means none.`,
     input_schema: {
       type: 'object',
       properties: {

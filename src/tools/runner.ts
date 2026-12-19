@@ -34,7 +34,7 @@ import {
   topicForTeam,
 } from '../statusRound';
 import { groupMessageUrl, mentionToken } from '../format/links';
-import { TELEGRAM_MAX_TEXT, truncate, visibleLength } from '../text';
+import { singleLine, TELEGRAM_MAX_TEXT, truncate, visibleLength } from '../text';
 import { cardPlain, cardResultText, cardText, commentBody, factSource, type ActionPayload } from './actions';
 import {
   inputSchemas,
@@ -229,6 +229,7 @@ export const MEMORY_FAILED = 'The chat memory could not be reached. Tell the per
  * cap is read, page by page.
  */
 export const MAX_SCANNED_ISSUES = 500;
+const MAX_COMPACT_TITLE_CHARS = 80;
 /** Longest page text one tool result carries. */
 export const MAX_KNOWLEDGE_TEXT_CHARS = 6000;
 
@@ -612,7 +613,21 @@ export class ToolRunner {
     if (scope !== null) issues = issues.filter((issue) => scope.teamIds.has(issue.team.id));
     issues.sort((a, b) => (a.dueDate ?? '9999-12-31').localeCompare(b.dueDate ?? '9999-12-31') || a.identifier.localeCompare(b.identifier));
     const listed = issues.slice(0, MAX_LISTED_ISSUES);
-    return { issues: listed.map((issue) => this.issueFields(issue)), total: scanCapped ? null : issues.length, truncated: scanCapped || issues.length > listed.length };
+    // Several officer teams are scanned one by one, so the merged list can pass the cap; the rows stop at it.
+    const rest = issues.slice(MAX_LISTED_ISSUES, MAX_SCANNED_ISSUES);
+    return {
+      issues: listed.map((issue) => this.issueFields(issue)),
+      ...(rest.length > 0 ? { more: rest.map((issue) => this.compactRow(issue)) } : {}),
+      total: scanCapped ? null : issues.length,
+      truncated: scanCapped || issues.length > MAX_SCANNED_ISSUES,
+    };
+  }
+
+  /** An issue past the full-field limit as one line: identifier, title, state, assignee, due date. */
+  private compactRow(issue: LinearIssue): string {
+    const known = issue.assigneeEmail ? this.options.people.byEmail(issue.assigneeEmail) : undefined;
+    const assignee = known?.name ?? issue.assigneeName;
+    return [issue.identifier, truncate(singleLine(issue.title), MAX_COMPACT_TITLE_CHARS), issue.state.name, assignee || '-', issue.dueDate || '-'].join(' | ');
   }
 
   /** The assignee id of an officer's issue list: "me" by the officer's Linear email, anyone else among the members of their teams. */
