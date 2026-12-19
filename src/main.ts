@@ -37,7 +37,7 @@ import { scheduleEvery } from './scheduler';
 import { loadDepartments } from './reminders/departments';
 import { PrismaStore } from './store/prismaStore';
 import { sendHtmlText, type LinkButton } from './htmlSend';
-import { escapeHtml, randomPick } from './text';
+import { randomPick } from './text';
 
 /** How often the daily reminder run checks whether it is due. */
 const REMINDER_TICK_MS = 60 * 1000;
@@ -187,7 +187,7 @@ async function main(): Promise<void> {
           hours: env.MAIL_WATCH_HOURS,
         });
   // Mailboxes with an alerts setting post their important mail every 15 minutes,
-  // as plain text (escaped here for the HTML sender). The cursor is the guard.
+  // as HTML that the alerts module escapes itself. The cursor and a per-slot claim are the guard.
   const mailAlertsTick = (): Promise<boolean> =>
     mailboxes === null
       ? Promise.resolve(false)
@@ -200,7 +200,7 @@ async function main(): Promise<void> {
           clock: systemClock,
           logger,
           clientFor: mailClientFor,
-          send: (chatId, threadId, text) => sendMail(chatId, threadId, escapeHtml(text)),
+          send: sendMail,
         });
   // The knowledge sync runs at most once per Berlin two-hour slot, claimed in the
   // database. Every Notion listing and every sync runs inside this tick, so

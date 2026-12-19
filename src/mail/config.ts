@@ -43,11 +43,14 @@ export interface Mailbox {
   };
   /** Telegram ids of the people who may read this mailbox: the access register's list when it exists, otherwise the file's. */
   readers: readonly number[];
-  /** Confidential (the default) mailboxes are never posted to the group. */
+  /**
+   * Confidential (the default) mailboxes get no Superheroes digest topic. It does not limit `alerts`: pointing a
+   * confidential mailbox's alerts at a chat (the HR example) is the owner's deliberate choice.
+   */
   confidential: boolean;
   /** Forum topic (2 or higher) of the Superheroes group that also receives the summary. */
   groupTopicId?: number;
-  /** When set, important mail is posted to this chat as it arrives, instead of the twice-daily digest. */
+  /** When set, important mail is posted to this chat every 15 minutes, instead of the twice-daily digest. */
   alerts?: MailAlerts;
 }
 
