@@ -107,8 +107,6 @@ export function isDeniedPath(repo: CodeRepo, path: string): boolean {
   return false;
 }
 
-/** The shortest bare search-fragment token that is taken for a value without its assignment. */
-const MIN_BARE_SECRET = 8;
 /** Token shapes: named key prefixes, Telegram bot tokens, JSON web tokens. Not global, so `test` holds no state. */
 const TOKEN_PATTERNS: readonly RegExp[] = [
   /\bgithub_pat_[A-Za-z0-9_]+/,
@@ -129,10 +127,20 @@ const LONG_RUN = /[A-Za-z0-9+/]{40,}={0,2}/g;
 const URL_PASSWORD = /\b[a-z][a-z0-9+.-]*:\/\/[^\s:@/]*:[^\s@/]+@/i;
 /** A credential-like name, inside a longer identifier too (`DB_PWD`, `client_secret`, `privateKey`). */
 const CREDENTIAL_NAME = String.raw`[A-Za-z0-9_.-]*(?:password|passwd|pwd|secret|token|api_?key|auth|credential|private_?key|access_?key)[A-Za-z0-9_.-]*`;
-/** A credential-like name assigned a quoted string of 8 or more characters, anywhere in a line (code, JSON, YAML). */
-const QUOTED_LITERAL = new RegExp(String.raw`${CREDENTIAL_NAME}["']?\s*[:=]\s*(["'` + '`' + String.raw`])([^"'` + '`' + String.raw`\r\n]{8,})\1`, 'gi');
-/** A `KEY=value` or `key: value` line (env, YAML, ini) whose name is credential-like, with the unquoted value that follows. */
-const ENV_LINE = new RegExp(String.raw`^\s*(?:export\s+)?${CREDENTIAL_NAME}\s*[:=]\s*(\S+)\s*$`, 'i');
+const BACKTICK = '`';
+/**
+ * A credential-like name assigned a quoted string of 8 or more characters, anywhere in a line (code, JSON, YAML). A
+ * value ends only at its own quote kind, so a double-quoted value may hold apostrophes and a single-quoted one double
+ * quotes. Group 3 is a template string.
+ */
+const QUOTED_LITERAL = new RegExp(
+  String.raw`${CREDENTIAL_NAME}["']?\s*[:=]\s*(?:"([^"\r\n]{8,})"|'([^'\r\n]{8,})'|${BACKTICK}([^${BACKTICK}\r\n]{8,})${BACKTICK})`,
+  'gi',
+);
+/** A `KEY=value` or `key: value` line (env, YAML, ini) whose name is credential-like, with everything after the separator. */
+const ENV_LINE = new RegExp(String.raw`^\s*(?:export\s+)?${CREDENTIAL_NAME}\s*[:=]\s*(.*)$`, 'i');
+/** A trailing inline comment of an env, YAML or ini value: `#` or `;` at the start of the value or after whitespace. */
+const INLINE_COMMENT = /(?:^|\s)[#;].*$/;
 /** Whether a long base64 or hex run reads as a key: letters and digits, and mixed case when it holds a slash. */
 function keyLikeRun(run: string): boolean {
   return /\d/.test(run) && /[A-Za-z]/.test(run) && (!run.includes('/') || (/[A-Z]/.test(run) && /[a-z]/.test(run)));
@@ -146,20 +154,38 @@ export function hasSecretShape(text: string): boolean {
 }
 
 /**
- * Whether an unquoted value is a literal of 8 or more characters, not code: a reference (`$VAR`, `${...}`), a call,
- * a property access, a list or object, or a value that ends a code statement (`,`, `;`) does not count.
+ * Whether a value is code, not a literal: a reference (`$VAR`, `${...}`), a call, a list, an object, a type
+ * argument, an operator (`==`, `=>`), a property access, or a value whose first word ends a code statement (`,`, `;`),
+ * with or without a code comment after it.
  */
-function unquotedLiteral(value: string): boolean {
-  if (value.length < 8 || /^[$({[<]/.test(value) || /[,;(){}]$/.test(value) || value.includes('(')) return false;
-  return !/^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)+$/.test(value);
+function codeValue(value: string): boolean {
+  if (/^[$({[<=>]/.test(value) || value.includes('(')) return true;
+  if (/[,;(){}]$/.test(value) || /^\S*[,;]\s/.test(value)) return true;
+  return /^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)+$/.test(value);
+}
+
+/**
+ * Whether the value after the separator of a credential-named env, YAML or ini line is taken for a literal. A trailing
+ * inline comment is cut first. A value wholly in one kind of quotes counts when it holds 8 or more characters (a
+ * template string with an interpolation is built at run time and does not). Any other value is ambiguous and counts
+ * when it is 8 or more characters and not code (`codeValue`), spaces included.
+ */
+function literalValue(raw: string): boolean {
+  const value = raw.replace(INLINE_COMMENT, '').trim();
+  const quote = value[0];
+  if ((quote === '"' || quote === "'" || quote === BACKTICK) && value.length > 1 && value.indexOf(quote, 1) === value.length - 1) {
+    const inner = value.slice(1, -1);
+    return inner.length >= 8 && !(quote === BACKTICK && inner.includes('${'));
+  }
+  return value.length >= 8 && !codeValue(value);
 }
 
 /** Whether a line assigns a literal value to a credential-like name; a name, a type, a call or a lookup alone does not count. */
 function credentialLine(line: string): boolean {
   // A template string with an interpolation is built at run time, not a literal.
-  for (const match of line.matchAll(QUOTED_LITERAL)) if (match[1] !== '`' || !match[2]!.includes('${')) return true;
+  for (const match of line.matchAll(QUOTED_LITERAL)) if (match[3] === undefined || !match[3].includes('${')) return true;
   const env = ENV_LINE.exec(line);
-  return env !== null && unquotedLiteral(env[1]!);
+  return env !== null && literalValue(env[1]!);
 }
 
 /**
@@ -168,21 +194,6 @@ function credentialLine(line: string): boolean {
  */
 export function hasCredentialSignal(text: string): boolean {
   return hasSecretShape(text) || text.split(/\r\n|\r|\n/).some(credentialLine);
-}
-
-/**
- * Whether a search fragment can be screened on its own. GitHub cuts a fragment out of its file, so a value may stand
- * without the name it is assigned to (`password:` on a line outside the fragment, then `"value"`): no signal can judge
- * it. A fragment with a line that starts with a quoted value that is not itself a quoted key, or that is one bare token
- * of MIN_BARE_SECRET or more characters, holds no assignment context, and the hit is sent as its path only.
- */
-export function screenableFragment(fragment: string): boolean {
-  for (const raw of fragment.split('\n')) {
-    const line = raw.trim();
-    if (/^["'`]/.test(line) && !/^(["'`])[^"'`\n]*\1\s*:/.test(line)) return false;
-    if (/^[^\s=:(){}[\]<>]+,?;?$/.test(line) && line.replace(/[,;]$/, '').length >= MIN_BARE_SECRET) return false;
-  }
-  return true;
 }
 
 /** Thrown when an ask has used its GitHub requests; the sub-agent then gets a fixed limit result. */
@@ -231,9 +242,9 @@ export interface CodeReadResult {
   truncated: boolean;
 }
 
+/** A search hit is its path only: file text reaches the sub-agent through the screened read alone. */
 export interface CodeSearchHit {
   path: string;
-  fragment: string;
 }
 
 export interface CodeSearchResult {
@@ -250,8 +261,9 @@ export interface CodeCommit {
 
 /**
  * What the sub-agent's tools need from GitHub. Every method refuses a path that is not normalized (`validPath`) or is
- * denied, and never returns text that shows a credential signal (`hasCredentialSignal`). With a budget, each GitHub request takes one from it, and a spent budget throws
- * CodeBudgetSpent before the request.
+ * denied, and never returns text that shows a credential signal (`hasCredentialSignal`); file text comes only from
+ * `read`, which judges the whole file, and `search` returns paths only. With a budget, each GitHub request takes one
+ * from it, and a spent budget throws CodeBudgetSpent before the request.
  */
 export interface CodeSource {
   tree(repo: CodeRepo, prefix?: string, budget?: RequestBudget): Promise<CodeTreeResult>;
@@ -335,15 +347,17 @@ export class HttpCodeSource implements CodeSource {
     return { text: slice, fromLine: start, toLine: lastLine, totalLines: lines.length, truncated };
   }
 
-  /** Only the literal words of the query are sent; the repository qualifier is added here, and every hit must come from that repository. */
+  /**
+   * Only the literal words of the query are sent; the repository qualifier is added here, and every hit must come from
+   * that repository. A hit is its path only, never a fragment: a fragment could show a credential that the whole-file
+   * screen of `read` would hold back.
+   */
   async search(repo: CodeRepo, query: string, budget?: RequestBudget): Promise<CodeSearchResult> {
     const words = searchWords(query);
     if (words.length === 0) return { hits: [], fallback: false };
     const q = `${words.join(' ')} repo:${repo.full}`;
     try {
-      const body = asObject(
-        await this.get(`/search/code?q=${encodeURIComponent(q)}&per_page=${MAX_SEARCH_HITS}`, repo, 'application/vnd.github.text-match+json', budget),
-      );
+      const body = asObject(await this.get(`/search/code?q=${encodeURIComponent(q)}&per_page=${MAX_SEARCH_HITS}`, repo, undefined, budget));
       const items = Array.isArray(body?.items) ? body.items : [];
       const hits: CodeSearchHit[] = [];
       for (const item of items) {
@@ -352,10 +366,7 @@ export class HttpCodeSource implements CodeSource {
         if (typeof fullName !== 'string' || fullName.toLowerCase() !== repo.full.toLowerCase()) continue;
         const path = typeof entry?.path === 'string' ? validPath(entry.path) : null;
         if (path === null || isDeniedPath(repo, path)) continue;
-        const matches = Array.isArray(entry?.text_matches) ? entry.text_matches : [];
-        const fragment = asObject(matches[0])?.fragment;
-        const shown = typeof fragment === 'string' && screenableFragment(fragment) && !hasCredentialSignal(fragment);
-        hits.push({ path, fragment: shown ? fragment.slice(0, 400) : '' });
+        hits.push({ path });
         if (hits.length >= MAX_SEARCH_HITS) break;
       }
       return { hits, fallback: false };
@@ -367,7 +378,7 @@ export class HttpCodeSource implements CodeSource {
     const hits = all
       .filter((path) => lower.some((word) => path.toLowerCase().includes(word)))
       .slice(0, MAX_SEARCH_HITS)
-      .map((path) => ({ path, fragment: '' }));
+      .map((path) => ({ path }));
     return { hits, fallback: true };
   }
 

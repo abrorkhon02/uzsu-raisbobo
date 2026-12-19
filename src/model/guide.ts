@@ -114,14 +114,11 @@ export interface GuideConfig {
   notion: boolean;
   /** Mailbox labels offered in a private chat; empty without mail. */
   mail: readonly string[];
-  /** The code questions are offered. */
-  code?: boolean;
 }
 
 /** The tool names offered to a tier in a configuration. */
 export function offeredToolNames(tier: GuideTier, config: GuideConfig): string[] {
-  const code = config.code === true;
-  const tools = tier === 'exec' ? toolList(config.notion, config.mail, false, code) : tier === 'officer' ? officerToolList(config.notion, true, false, code) : memberToolList(config.notion, false, code);
+  const tools = tier === 'exec' ? toolList(config.notion, config.mail) : tier === 'officer' ? officerToolList(config.notion) : memberToolList(config.notion);
   return tools.map((tool) => tool.name);
 }
 
@@ -153,7 +150,7 @@ export function guideLines(tier: GuideTier, config: GuideConfig): GuideLine[] {
       continue;
     }
     // The member and officer guides leave this line out: the member details cap has no room for it.
-    if (tier !== 'exec' && (name === 'read_google_file' || name === 'ask_code')) continue;
+    if (tier !== 'exec' && name === 'read_google_file') continue;
     if (tier !== 'exec' && MEMBER_HISTORY_TOOLS.includes(name)) {
       if (name === 'ask_chat_history') lines.push(MEMBER_HISTORY_LINE);
       continue;

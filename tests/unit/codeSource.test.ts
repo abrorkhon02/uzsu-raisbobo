@@ -108,8 +108,40 @@ describe('hasCredentialSignal (P3)', () => {
       'headers: { Authorization: `Bearer ${token}` }',
       'password = "short"',
       'password=x',
+      'password: short # set by the deploy script',
+      "password: 'short' ; ini comment after it",
+      'password: # set by the deploy script',
+      'token: string; // the session token of the member',
+      '  auth: AuthService, // injected by the module',
+      'token = token.trim() # strip spaces',
+      'password === confirmation',
     ]) {
       expect(hasCredentialSignal(code), code).toBe(false);
+    }
+  });
+
+  it('F3: cuts a trailing inline comment before measuring an env, YAML or ini value', () => {
+    for (const line of ['password: hunter2hunter2 # prod', 'DB_PASSWORD=fakepass3value #staging', 'smtp.password = fakepass5value ; old', '  api_key: fake-key-value-9 # rotated']) {
+      expect(hasCredentialSignal(line), line).toBe(true);
+    }
+  });
+
+  it('F3: finds a double-quoted value with an apostrophe and a single-quoted value with double quotes', () => {
+    for (const line of ['password: "it\'s-a-long-secret"', 'const dbPassword = "it\'s-a-long-secret";', 'api_key: \'say "hi" twice\'', '  "client_secret": "it\'s-fake-77"']) {
+      expect(hasCredentialSignal(line), line).toBe(true);
+    }
+  });
+
+  it('F3: takes an ambiguous value of 8 or more characters after a credential name for a literal', () => {
+    for (const line of ['password: correct horse battery', 'secret = fake value 12 # note', 'token: "abc" + suffixvalue']) {
+      expect(hasCredentialSignal(line), line).toBe(true);
+    }
+  });
+
+  it('F3: skips the whole file when a credential line carries an inline comment or an apostrophe', async () => {
+    for (const body of ['service: scan\npassword: hunter2hunter2 # prod\nport: 5432', 'export const db = {\n  password: "it\'s-a-long-secret",\n};']) {
+      const source = new HttpCodeSource({ tokens: { 'example-org': 'test-token-for-org-00000000' }, fetch: ((url: string) => Promise.resolve(file(body, askedPath(url)))) as unknown as typeof fetch });
+      expect(await source.read(VERIFIER, 'deploy/app.yml'), body).toEqual({ skipped: SKIPPED_FILE });
     }
   });
 
@@ -170,7 +202,7 @@ describe('HttpCodeSource', () => {
     };
     const source = new HttpCodeSource({ tokens, fetch: fetchStub as unknown as typeof fetch });
     const result = await source.search(VERIFIER, 'scan');
-    expect(result).toEqual({ hits: [{ path: 'src/pass/scan.ts', fragment: '' }], fallback: true });
+    expect(result).toEqual({ hits: [{ path: 'src/pass/scan.ts' }], fallback: true });
   });
 });
 
@@ -258,7 +290,7 @@ describe('search scope (I6)', () => {
       { path: 'src/../.env', repository: IN_REPO, text_matches: [{ fragment: 'no' }] },
     ];
     const source = new HttpCodeSource({ tokens, fetch: () => Promise.resolve(json({ items })) });
-    expect((await source.search(VERIFIER, 'scan')).hits).toEqual([{ path: 'src/ok.ts', fragment: 'ok' }]);
+    expect((await source.search(VERIFIER, 'scan')).hits).toEqual([{ path: 'src/ok.ts' }]);
   });
 });
 
@@ -341,21 +373,24 @@ describe('round 4 source guards', () => {
     expect(((await source.read(VERIFIER, 'src/plain.ts')) as CodeReadResult).text).toBe('export const a = 1;');
   });
 
-  it('P3: sends a search hit as its path only when the fragment holds a value without its assignment or a credential signal', async () => {
+  it('F2: returns every search hit as its path only and never asks GitHub for fragments', async () => {
     const value = ['frag-', 'value-', '0001'].join('');
     const items = [
       { path: 'src/config.ts', repository: IN_REPO, text_matches: [{ fragment: `    "${value}",\n    port: 5432` }] },
-      { path: 'src/list.ts', repository: IN_REPO, text_matches: [{ fragment: `  ${value}\n` }] },
       { path: 'src/keyed.json', repository: IN_REPO, text_matches: [{ fragment: `  "password": "${value}"` }] },
-      { path: 'src/ok.ts', repository: IN_REPO, text_matches: [{ fragment: 'const ok = scan(pass);' }] },
+      { path: 'src/ok.ts', repository: IN_REPO, text_matches: [{ fragment: 'const FRAGMENT_MARK = scan(pass);' }] },
     ];
-    const source = new HttpCodeSource({ tokens, fetch: () => Promise.resolve(json({ items })) });
-    expect((await source.search(VERIFIER, 'scan')).hits).toEqual([
-      { path: 'src/config.ts', fragment: '' },
-      { path: 'src/list.ts', fragment: '' },
-      { path: 'src/keyed.json', fragment: '' },
-      { path: 'src/ok.ts', fragment: 'const ok = scan(pass);' },
-    ]);
+    const accepts: string[] = [];
+    const fetchStub = (_url: string, init?: RequestInit): Promise<Response> => {
+      accepts.push(new Headers(init?.headers).get('accept') ?? '');
+      return Promise.resolve(json({ items }));
+    };
+    const source = new HttpCodeSource({ tokens, fetch: fetchStub as unknown as typeof fetch });
+    const result = await source.search(VERIFIER, 'scan');
+    expect(result).toEqual({ hits: [{ path: 'src/config.ts' }, { path: 'src/keyed.json' }, { path: 'src/ok.ts' }], fallback: false });
+    expect(JSON.stringify(result)).not.toContain('FRAGMENT_MARK');
+    expect(JSON.stringify(result)).not.toContain(value);
+    expect(accepts).toEqual(['application/vnd.github+json']);
   });
 
   it('I8 redirects: fetches with redirect manual and turns a 3xx into an error without following it', async () => {

@@ -109,6 +109,23 @@ describe('plain answers only (P1)', () => {
   });
 });
 
+describe('code search (F2)', () => {
+  it('gives the sub-agent matching paths only, never fragment text', async () => {
+    const item = { path: 'src/scan.ts', repository: { full_name: 'example-org/verifier-app' }, text_matches: [{ fragment: 'const SEARCH_BODY_MARK = 1;' }] };
+    const source = new HttpCodeSource({
+      tokens: { 'example-org': 'test-token-for-org-00000000' },
+      fetch: () => Promise.resolve(json({ items: [item] })),
+    });
+    const { agent, requests } = build([tools({ name: 'code_search', input: { repo: 'verifier-app', query: 'scan' } }), text('The scan is checked on the server.')], source);
+
+    await agent.answer(ask());
+
+    const result = JSON.stringify(requests[1]!.messages.at(-1)!.content);
+    expect(result).toContain('src/scan.ts');
+    expect(result).not.toContain('SEARCH_BODY_MARK');
+  });
+});
+
 describe('file reads (P3)', () => {
   it('tells the sub-agent a file with a credential literal was skipped and never shows its text', async () => {
     const source = new HttpCodeSource({
@@ -133,6 +150,14 @@ describe('answer guard (P4)', () => {
     ['a URL with a password', `It connects to ${'postgres'}://app:${'hunter2pass'}@db.internal/verify.`],
     ['a fenced code block', 'It works like this:\n```\nscan(pass)\n```'],
     ['a fenced block with tildes', 'It works like this:\n~~~\nscan(pass)\n~~~'],
+    ['a file path with a line number', 'The check lives in src/pass/scan.service.ts:42 and runs on every scan.'],
+    ['a file path with a GitHub line anchor', 'See scan.service.ts#L42 for the rule.'],
+    ['a line number of a file', 'The rule is on line 12 of verify.ts and nowhere else.'],
+    ['a file with its line', 'It is in verify.ts, line 12.'],
+    ['an inline code span longer than 40 characters', 'It calls `const membership = await members.findActive(id)` first.'],
+    ['a token joined by bold markers', `The key is AKIA**${'B'.repeat(8)}**${'C'.repeat(8)} in production.`],
+    ['a token joined by a heading and italics', `## AKIA_${'B'.repeat(8)}_${'C'.repeat(8)}`],
+    ['a file and line joined by inline code', 'The rule is in `verify.ts`:12.'],
   ];
   for (const [label, answer] of withheld) {
     it(`withholds an answer with ${label} and gives the fixed IT line`, async () => {
@@ -147,6 +172,12 @@ describe('answer guard (P4)', () => {
     const answer = `${'a'.repeat(5979)} AKIA${'B'.repeat(16)}C trailing`;
     const { agent } = build([text(answer)]);
     expect((await agent.answer(ask())).text).toBe(CODE_WITHHELD_NOTICE);
+  });
+
+  it('lets short inline code spans through, paired left to right', async () => {
+    const answer = 'The `scan` step comes first, and much later in the flow, after the membership and payment checks, the `renew` step runs.';
+    const { agent } = build([text(answer)]);
+    expect((await agent.answer(ask())).text).toBe(answer);
   });
 
   it('lets a plain technical explanation in words through', async () => {
