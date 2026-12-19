@@ -1,4 +1,4 @@
-import { Composer } from 'grammy';
+import { Composer, GrammyError } from 'grammy';
 import type { Message, MessageEntity, UserFromGetMe } from 'grammy/types';
 import type { Access, Tier } from '../access';
 import { accessSummary } from '../accessRegister';
@@ -6,9 +6,9 @@ import { MAX_MESSAGE_CHARS, type Assistant, type Reply } from '../assistant';
 import { sendBrief } from '../brief/send';
 import type { BriefProvider } from '../brief/types';
 import { berlinDate, type Clock } from '../clock';
-import { assistantHelp, line, pdfTooLongLine, whatsNewPageFor } from '../copy';
+import { assistantHelp, CODE_ANSWER_MARKER, line, pdfTooLongLine, whatsNewPageFor } from '../copy';
 import { FILE_QUESTION, MAX_PDF_PAGES, type AttachedFile } from '../model/files';
-import { deliverAnswer, sendHtmlPart } from '../format/deliver';
+import { deliverAnswer, sendHtmlPart, startsWithCodeMarker, withoutMarkerLine } from '../format/deliver';
 import { askerLinkSet, withBotUsername, type TelegramTargets } from '../format/links';
 import { splitHtml } from '../format/split';
 import { logError, type Logger } from '../logger';
@@ -22,11 +22,13 @@ import { resolveStatusReply, type StatusAudience, type StatusReply } from '../st
 import type { MemberRequestOutcome, Store } from '../store/types';
 import type { SpendLedger } from '../model/spend';
 import { MEMBER_VOICE_PER_DAY, type Transcriber } from '../model/transcribe';
-import { splitMessage, truncate, type Pick } from '../text';
-import { closePings, newTurnPings, type TurnFacts } from '../tools/runner';
+import { splitMessage, truncate, type Pick, type Sleep } from '../text';
+import { closePings, newTurnPings, type CodeReply, type TurnFacts } from '../tools/runner';
+import { PLAIN_FALLBACK } from '../code/mode';
 import type { KeyedLock } from '../keyedLock';
 import { createLiveStatus, type LiveStatusHandle } from './liveStatus';
-import type { GroupAnswers } from './answers';
+import { GroupAnswers } from './answers';
+import { MAX_RETRY_ATTEMPTS, MAX_RETRY_DELAY_SECONDS, withoutRetry } from './rateLimitRetry';
 import { candidateOf, carriesFile, precheck, prepareFile, requestCandidate, totalBytesRefusal, turnBytesRefusal, VOICE_MARKER, memoryText, forwardLabel, isForwarded, type Candidate, type FileFetcher } from './attachments';
 import { carriesVoice, hearVoice, requestVoice, voiceOf, type VoiceCandidate, type VoiceGate } from './voice';
 import { BURST_MAX_FILES, BurstCollector, type Burst, type BurstPart } from './bursts';
@@ -56,6 +58,8 @@ export interface MessageHandlerOptions {
   /** The Linear teams of officers, for scoping the status reply context; absent, an officer's reply carries none. */
   officers?: OfficerScopes;
   clock: Clock;
+  /** Waits out Telegram's flood control before a code reply part is checked and sent again. */
+  sleep: Sleep;
   /** Records every answer sent in a group, so the door can tell a reply to an answer from a reply to its own messages. */
   answers?: GroupAnswers;
   /** Stores every answer the bot sends, so the asker's short-term window can be read back from it. */
@@ -121,6 +125,14 @@ export function repliedBotMessage(message: Message, me: UserFromGetMe): Message[
 /** Longest replied-to or quoted text handed to the model. */
 export const MAX_REPLY_CONTEXT_CHARS = 1000;
 
+/** What a later turn sees in place of the text of a code reply it replies to or quotes. */
+export const CODE_ANSWER_PLACEHOLDER = '[code answer]';
+
+/** The message ids of the bot's code replies (chat and message), the only record of them a later turn can reach. */
+export interface CodeReplyIds {
+  has(chatId: number, messageId: number): boolean;
+}
+
 /** A first name as a label: control, invisible and bidi characters, @ and brackets removed, spaces collapsed, at most 64 characters. */
 function safeFirstName(name: string): string {
   const clean = name
@@ -134,14 +146,29 @@ function safeFirstName(name: string): string {
 
 /**
  * What the asker replied to, as a labelled block for the model: the quoted
- * part when Telegram carries one, else the whole replied-to message. Null
- * when the message replies to nothing with text, or only to a topic's
- * opening message. The label marks the text as data.
+ * part when Telegram carries one, else the whole replied-to message. A reply
+ * to one of the bot's code replies, or a quote of one, carries the fixed
+ * CODE_ANSWER_PLACEHOLDER instead of its text: a bot message is one when its
+ * id is in `codeReplies` or, with no state needed (after a restart or once the
+ * id is forgotten), when CODE_ANSWER_MARKER is the whole first line of its text
+ * (`startsWithCodeMarker`; no ordinary reply opens with that line). Null when the
+ * message replies to nothing with text, or only to a topic's opening message.
+ * The label marks the text as data.
  */
-export function replyContext(message: Message, me: UserFromGetMe): string | null {
+export function replyContext(message: Message, me: UserFromGetMe, codeReplies?: CodeReplyIds): string | null {
   const reply = message.reply_to_message;
   const quoted = reply === undefined ? undefined : message.quote?.text;
-  const source = quoted !== undefined && quoted.trim() !== '' ? quoted : reply !== undefined && reply.forum_topic_created === undefined ? (reply.text ?? reply.caption) : undefined;
+  const codeAnswer =
+    reply !== undefined &&
+    reply.from?.id === me.id &&
+    (codeReplies?.has(message.chat.id, reply.message_id) === true || startsWithCodeMarker(reply.text ?? reply.caption ?? ''));
+  const source = codeAnswer
+    ? CODE_ANSWER_PLACEHOLDER
+    : quoted !== undefined && quoted.trim() !== ''
+      ? quoted
+      : reply !== undefined && reply.forum_topic_created === undefined
+        ? (reply.text ?? reply.caption)
+        : undefined;
   if (source === undefined || source.trim() === '') return null;
   const author = reply?.from;
   const handle = author !== undefined && author.id !== me.id && typeof author.username === 'string' && /^[A-Za-z0-9_]{4,32}$/.test(author.username) ? ` (@${author.username})` : '';
@@ -231,6 +258,8 @@ export function messageComposer(options: MessageHandlerOptions): { composer: Com
   const bursts = new BurstCollector({ background: options.background, flush: (burst) => answerBurst(burst), now: () => options.clock().getTime(), busy: (key) => options.lock.busy(key) });
   /** The last answered exchange of each conversation, for a follow-up that arrives while the next turn runs. */
   const exchanges = new Map<string, Exchange>();
+  /** The bot's code replies in every chat, private ones included, so a reply quoting one never hands its text to a turn. */
+  const codeReplies = new GroupAnswers();
   /** The follow-up turn of each conversation that waits for the running turn, and takes the follow-ups that pile up behind it. */
   const queued = new Map<string, QueuedFollowUp>();
   composer.on('message', async (ctx) => {
@@ -388,7 +417,8 @@ export function messageComposer(options: MessageHandlerOptions): { composer: Com
       isPrivate,
       chat,
       asker,
-      replyContext: replyContext(message, ctx.me),
+      replyContext: replyContext(message, ctx.me, codeReplies),
+      codeReplies,
       facts,
       stored,
       candidates,
@@ -672,6 +702,8 @@ interface Turn {
   followUp: boolean;
   /** The answered exchanges of the conversations, shared by all turns. */
   exchanges: Map<string, Exchange>;
+  /** The message ids of the bot's code replies, shared by all turns. */
+  codeReplies: GroupAnswers;
   /** The question and answer of the turn this follow-up is compared with; set when the turn runs. */
   prior?: Exchange | undefined;
   /** What the turn's model answer showed, part by part. */
@@ -794,7 +826,10 @@ function sender(turn: Turn, allowed: () => Promise<boolean>, record = true): (re
   return async (reply) => {
     if (reply === null) return;
     const parts = splitMessage(reply);
-    for (const [index, part] of parts.entries()) {
+    for (const [index, piece] of parts.entries()) {
+      // No ordinary message opens with the code-reply marker line.
+      const part = withoutMarkerLine(piece);
+      if (part.trim().length === 0) continue;
       if (!(await allowed())) return;
       const sent = await ctx.api.sendMessage(placement.chatId, part, {
         ...placementOptions(index === 0 ? placement : { ...placement, replyTo: undefined }),
@@ -818,12 +853,76 @@ function htmlSender(turn: Turn, allowed: () => Promise<boolean>): (html: string)
   };
 }
 
-/** Sends a model answer as formatted HTML with its details folded, or a fixed line as plain text; null sends nothing. */
+/**
+ * Sends the code reply of ask_code through the ordinary answer pipeline (`deliverAnswer`) with `record` false and
+ * `verbatim` true: plain text with no parse mode, the link rule on every part, credentials masked last on the exact
+ * text sent, and no marker stripping, folding, truncation or silence sentinel. Every message sent, the plain line
+ * included, starts with CODE_ANSWER_MARKER as its own line.
+ * It is never stored in chat memory, never added to the turn's answered parts (so no follow-up exchange holds it), and
+ * a later reply quoting it gets CODE_ANSWER_PLACEHOLDER (by its kept id, or by the marker once the id is gone). Runs
+ * after the live status stopped. The hooks keep a technical answer's release check right before every send, a send
+ * repeated after flood control included (lapsed before the first part, the fixed plain line is sent instead; later,
+ * the rest is not sent), and Telegram's own retry off so that flood control is waited out here, checked.
+ */
+function codeSender(turn: Turn, allowed: () => Promise<boolean>, tier: 'exec' | 'member'): (reply: CodeReply) => Promise<void> {
+  const { ctx, placement, options } = turn;
+  return (reply) =>
+    deliverAnswer(
+      {
+        api: ctx.api,
+        logger: options.logger,
+        placement,
+        allowed,
+        tier,
+        record: false,
+        verbatim: true,
+        links: { telegram: withBotUsername(options.linkTargets, ctx.me.username), asker: turn.text, turnUrls: new Set(turn.askerLinks) },
+        delivered: (messageId) => {
+          turn.codeReplies.add(placement.chatId, messageId);
+          if (!turn.isPrivate) options.answers?.add(placement.chatId, messageId);
+        },
+        hooks: {
+          heading: CODE_ANSWER_MARKER,
+          withheld: PLAIN_FALLBACK,
+          ...(reply.release === undefined
+            ? {}
+            : {
+                released: async (part: number) => {
+                  const released = await reply.release!();
+                  if (!released) options.logger.info({ event: 'code_answer_withheld', part }, 'technical code answer withheld: entitlement gone');
+                  return released;
+                },
+              }),
+          send: async (text, extra) =>
+            (await ctx.api.sendMessage(placement.chatId, text, extra, withoutRetry(new AbortController().signal) as unknown as SendSignal)).message_id,
+          retryAfter: (error, attempt) => {
+            const wait = floodWait(error);
+            return wait === null || attempt >= MAX_RETRY_ATTEMPTS ? null : wait * 1000;
+          },
+          sleep: options.sleep,
+        },
+      },
+      reply.text,
+      [],
+    );
+}
+
+type SendSignal = Parameters<BotContext['api']['sendMessage']>[3];
+
+/** The seconds a 429 asks to wait, when the wait is one the bot waits out; null for any other error. */
+function floodWait(error: unknown): number | null {
+  if (!(error instanceof GrammyError) || error.error_code !== 429) return null;
+  const wait = error.parameters.retry_after;
+  return wait === undefined || wait > MAX_RETRY_DELAY_SECONDS ? null : wait;
+}
+
+/** Sends a model answer as formatted HTML with its details folded, a fixed line as plain text, or a code reply verbatim; null sends nothing. */
 function replySender(turn: Turn, allowed: () => Promise<boolean>, tier: 'exec' | 'member'): (reply: Reply | null) => Promise<void> {
   const { ctx, placement, options } = turn;
   return async (reply) => {
     if (reply === null) return;
     if (reply.kind === 'fixed') return sender(turn, allowed, reply.record !== false)(reply.text);
+    if (reply.kind === 'code') return codeSender(turn, allowed, tier)(reply);
     const register = tier === 'exec' && turn.facts.pings?.closed !== true ? turn.facts.pings : undefined;
     await deliverAnswer(
       {

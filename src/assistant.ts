@@ -22,7 +22,7 @@ import { canSummariseGroup, collectSummaryMaterial, loadSummaryRoles, redact, re
 import { summaryPlacement } from './summaries/scope';
 import { truncate, type Pick } from './text';
 import { CALENDAR_TOOL_NAMES, inputSchemas, isToolName, LINEAR_WRITE_TOOLS, mailTools, TOOLS } from './tools/definitions';
-import { closePings, type ExecToolContext, type MemberToolContext, type ToolContext, type ToolOutcome, type ToolRunner, type TurnFacts } from './tools/runner';
+import { closePings, type CodeReply, type ExecToolContext, type MemberToolContext, type ToolContext, type ToolOutcome, type ToolRunner, type TurnFacts } from './tools/runner';
 
 export const MAX_TOOL_ROUNDS = 6;
 /** Searches one model call may make; lowered to what the asker has left today. */
@@ -53,9 +53,15 @@ export const ESCALATION_CHARS = 800;
 const HOUR_MS = 60 * 60 * 1000;
 const MAX_TOKENS = { default: EXEC_DEFAULT_MAX_TOKENS, strong: 8192 } as const;
 
-/** What goes back to the asker: a fixed line (plain text) or the model's answer with the pages it drew on. */
-/** `record: false` keeps a fixed line out of chat memory. */
-export type Reply = { kind: 'fixed'; text: string; record?: false } | { kind: 'model'; text: string; sources: AnswerSource[]; turnUrls: ReadonlySet<string> };
+/**
+ * What goes back to the asker: a fixed line (plain text), the model's answer with the pages it drew on, or the code
+ * reply of ask_code (see CodeReply: sent verbatim, never stored or given to a later turn). `record: false` keeps a
+ * fixed line out of chat memory.
+ */
+export type Reply =
+  | { kind: 'fixed'; text: string; record?: false }
+  | { kind: 'model'; text: string; sources: AnswerSource[]; turnUrls: ReadonlySet<string> }
+  | ({ kind: 'code' } & CodeReply);
 
 export interface ModelChoice {
   model: string;
@@ -521,7 +527,11 @@ export class Assistant {
               logger.info({ event: 'access_lost' }, 'access lost while answering');
               return null;
             }
-            if (!Array.isArray(results)) return finish(results.final, false, results.record);
+            if (!Array.isArray(results)) {
+              if ('final' in results) return finish(results.final, false, results.record);
+              logger.info({ event: 'answered', tier: turn.context.tier, model: turn.choice.model, rounds }, 'answered');
+              return { kind: 'code', ...results.code };
+            }
             failedTools += results.filter((result, index) => result.is_error === true && (!refusedLinear.has(index) || guardRefusalCounts)).length;
             messages.push({ role: 'assistant', content: response.content });
             messages.push({ role: 'user', content: results });
@@ -641,7 +651,13 @@ export class Assistant {
    * Runs one round of tool calls. The turn's access rule is checked again
    * right before each dispatch, so access lost during a model call or an
    * earlier tool never reaches Linear, mail or the knowledge base; null then,
-   * and nothing more runs.
+   * and nothing more runs. A response that calls ask_code runs its ask_code
+   * calls first and alone: the first that returns a code reply ends the turn
+   * with it, the other calls of that response are not run and get no result,
+   * and the main model never reads it. An ask_code call refused before it
+   * starts (bad input, unknown repository) is an ordinary error result, and
+   * the rest of the response then runs in order. The round's call cap is
+   * applied first: an ask_code past it is not run and gets the limit notice.
    */
   private async runTools(
     calls: Anthropic.ToolUseBlock[],
@@ -651,12 +667,29 @@ export class Assistant {
     searched: boolean,
     refusedLinear: ReadonlySet<number>,
     turnUrls: Set<string>,
-  ): Promise<Anthropic.ToolResultBlockParam[] | { final: string; record?: false } | null> {
+  ): Promise<Anthropic.ToolResultBlockParam[] | { final: string; record?: false } | { code: CodeReply } | null> {
     const results: Anthropic.ToolResultBlockParam[] = [];
+    const toolContext = turn.files.length === 0 && !searched ? turn.context : { ...turn.context, fileTurn: true };
+    const askedCode = new Map<number, ToolOutcome>();
+    for (const [index, call] of calls.entries()) {
+      // The round's cap admits calls by position first; an ask_code past it gets the limit notice below like any call.
+      if (call.name !== 'ask_code' || (turn.maxCallsPerRound !== undefined && index >= turn.maxCallsPerRound)) continue;
+      if (!(await turn.stillServed())) return null;
+      turn.live.step(call.name);
+      const outcome = await this.options.tools.run(call.name, call.input, toolContext);
+      if (outcome === null) return null;
+      if (outcome.codeReply !== undefined) return { code: outcome.codeReply };
+      askedCode.set(index, outcome);
+    }
     const refusal = calls.some((call, index) => refusedLinear.has(index) && (call.name === 'create_issue' || call.name === 'add_comment'))
       ? SEPARATE_LINEAR_MESSAGE_REFUSAL
       : MULTIPLE_LINEAR_CHANGES_REFUSAL;
     for (const [index, call] of calls.entries()) {
+      const asked = askedCode.get(index);
+      if (asked !== undefined) {
+        results.push({ type: 'tool_result', tool_use_id: call.id, content: asked.content, ...(asked.isError ? { is_error: true } : {}) });
+        continue;
+      }
       if (refusedLinear.has(index)) {
         results.push({
           type: 'tool_result',
@@ -679,9 +712,10 @@ export class Assistant {
           ? await this.askHistory(call.input, turn, historyCalls)
           : call.name === 'summarize_chat' && summaryOffered
             ? await this.askSummary(call.input, turn)
-            : await this.options.tools.run(call.name, call.input, turn.files.length === 0 && !searched ? turn.context : { ...turn.context, fileTurn: true });
+            : await this.options.tools.run(call.name, call.input, toolContext);
       if (outcome === null) return null;
-      if ('final' in outcome) return { final: outcome.final, ...(outcome.record === false ? { record: false } : {}) };
+      // A summary's own result is a fixed line and carries no `content`.
+      if (!('content' in outcome)) return { final: outcome.final, ...(outcome.record === false ? { record: false } : {}) };
       if (!outcome.isError) sources.note(call.name, outcome.content, call.input);
       // Only the structured addresses a tool opted in; never anything read from its text.
       if (!outcome.isError) for (const url of outcome.links ?? []) addTurnUrl(turnUrls, url);

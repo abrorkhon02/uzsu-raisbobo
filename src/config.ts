@@ -388,7 +388,55 @@ export interface NotionWorkspaceConfig {
   token: string;
 }
 
+/** The GitHub code access of the code questions; present only when CODE_REPOS is set. Tokens are secrets: never log or print them. */
+export interface CodeEnv {
+  /** owner/repo entries the code questions may read. */
+  repos: string[];
+  /** One fine-grained token per repo owner, keyed by the lowercase owner login. */
+  tokens: Record<string, string>;
+}
+
+/** The environment variable that holds the token of a repo owner: CODE_TOKEN_ plus the upper snake case login. */
+export function codeTokenVariable(owner: string): string {
+  return `CODE_TOKEN_${owner.toUpperCase().replace(/[^A-Z0-9]+/g, '_')}`;
+}
+
+const CODE_REPO_PATTERN = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
+const CODE_TOKEN_PATTERN = /^\S{20,}$/;
+/** The infrastructure repository is never offered to the code questions. */
+const CODE_FORBIDDEN_REPOS: readonly string[] = ['uzsu-infra'];
+
+/** The code access settings, or null when CODE_REPOS is unset. Names rules and variables only, never values. */
+function readCode(source: Record<string, string | undefined>): CodeEnv | null {
+  const raw = source.CODE_REPOS;
+  if (raw === undefined) return null;
+  const repos = (csvList(raw) as string[]).filter((repo, index, all) => all.indexOf(repo) === index);
+  const problems: string[] = [];
+  if (repos.length === 0 || repos.length > 20) problems.push('CODE_REPOS: must list 1 to 20 owner/repo entries');
+  const tokens: Record<string, string> = {};
+  for (const repo of repos) {
+    if (!CODE_REPO_PATTERN.test(repo)) {
+      problems.push(`CODE_REPOS: ${REPO_RULE}`);
+      continue;
+    }
+    const [owner = '', name = ''] = repo.split('/');
+    if (CODE_FORBIDDEN_REPOS.includes(name.toLowerCase())) {
+      problems.push('CODE_REPOS: a listed repository is not allowed for code questions');
+      continue;
+    }
+    const variable = codeTokenVariable(owner);
+    const token = source[variable];
+    if (token === undefined) problems.push(`${variable}: required because CODE_REPOS lists a repository of this owner`);
+    else if (!CODE_TOKEN_PATTERN.test(token)) problems.push(`${variable}: ${GITHUB_TOKEN_RULE}`);
+    else tokens[owner.toLowerCase()] = token;
+  }
+  if (problems.length > 0) throw new ConfigError(`invalid environment: ${[...new Set(problems)].join('; ')}`);
+  return { repos, tokens };
+}
+
 export type Env = z.infer<typeof envSchema> & {
+  /** The code question access, or null when CODE_REPOS is unset. */
+  code: CodeEnv | null;
   /** Every configured Notion workspace, DE first. Empty turns the Notion features off. */
   notionWorkspaces: NotionWorkspaceConfig[];
   /** Every configured Linear workspace, sorted by label. At least one. */
@@ -456,5 +504,5 @@ export function parseEnv(source: Record<string, string | undefined>): Env {
   const germany = result.data.NOTION_TOKEN_DE ?? result.data.NOTION_TOKEN;
   if (germany !== undefined) notionWorkspaces.push({ workspace: 'DE', token: germany });
   if (result.data.NOTION_TOKEN_UK !== undefined) notionWorkspaces.push({ workspace: 'UK', token: result.data.NOTION_TOKEN_UK });
-  return { ...result.data, linearWorkspaces: workspaces, notionWorkspaces, door: readDoor(result.data) };
+  return { ...result.data, linearWorkspaces: workspaces, notionWorkspaces, door: readDoor(result.data), code: readCode(cleaned) };
 }

@@ -13,6 +13,8 @@ import { logError, type Logger } from '../logger';
 import type { AccessStatus } from '../access';
 import type { MailAccess, MailChat } from '../mail/access';
 import { MailError } from '../mail/client';
+import { CODE_BUSY_NOTICE, CODE_LIMIT_NOTICE, type CodeAgent } from '../code/agent';
+import { codeMode } from '../code/mode';
 import { GoogleError } from '../calendar/google';
 import { applyInvitees, checkEmails, findMeeting, mayManage, MeetingError, shortMeetingId, startProblem, titleProblem, type EventSnapshot, type Meetings } from '../calendar/meetings';
 import type { Mailbox } from '../mail/config';
@@ -86,6 +88,24 @@ export interface ToolOutcome {
    * Meet link): the turn's answer may link them. Each tool opts in by naming its fields; never taken from text a person wrote.
    */
   links?: readonly string[];
+  /**
+   * The turn's reply as is, set only by ask_code: the assistant makes no further model call or tool call in the turn,
+   * so the main model never reads it, and delivery sends it as a code reply (see CodeReply).
+   */
+  codeReply?: CodeReply;
+}
+
+/**
+ * The reply of ask_code, carried to delivery as its own kind: sent verbatim, never stored in chat memory or kept for a
+ * follow-up, and its message ids are held so a later reply that quotes it gets a fixed placeholder instead of its text.
+ */
+export interface CodeReply {
+  text: string;
+  /**
+   * Set for a technical answer only: whether the asker is still leadership or in IT, read past the cache. Delivery
+   * calls it after the live status stops and before each part; lapsed before the first part, PLAIN_FALLBACK is sent.
+   */
+  release?: () => Promise<boolean>;
 }
 
 /** An executive asking, and where their answer goes. */
@@ -176,6 +196,15 @@ export function closePings(pings: TurnPings | undefined): void {
 
 /** The person asking, by tier, and where their answer goes. */
 export type ToolContext = ExecToolContext | MemberToolContext;
+
+/** An entitlement lookup where a thrown error says no. */
+async function entitledNow(lookup: () => Promise<boolean>): Promise<boolean> {
+  try {
+    return await lookup();
+  } catch {
+    return false;
+  }
+}
 
 /** Tools that write at once, without a confirmation card. */
 const FILE_TURN_REFUSED: ReadonlySet<string> = new Set(['set_reminder', 'cancel_reminder', 'forget_message', 'status_round']);
@@ -350,6 +379,19 @@ export interface ToolRunnerOptions {
   googleFetch?: PublicFetch;
   /** Google Calendar meetings; absent while the calendar is off, and then the meeting tools answer that they are off. */
   meetings?: Meetings;
+  /** The code questions; absent while no repository is configured, and then ask_code answers that it is off. */
+  code?: CodeToolOptions;
+}
+
+/** What ask_code needs: the sub-agent and the entitlement checks, the two lookups past every cache. */
+export interface CodeToolOptions {
+  agent: CodeAgent;
+  /** Whether the user is a member of an IT exec group right now, asked of Telegram past the cache; a failed lookup says no. */
+  isItMember: (userId: number) => Promise<boolean>;
+  /** Whether the user is an exec right now, asked of Telegram past the cache; a failed lookup says no. */
+  isExec: (userId: number) => Promise<boolean>;
+  /** Whether a chat is a configured exec group of the IT team; from configuration, no lookup. */
+  isItGroup: (chatId: number) => boolean;
 }
 
 /** Room a card keeps below Telegram's limit for the status line, links and result lines it gets once pressed. */
@@ -403,6 +445,7 @@ export class ToolRunner {
       if (REMINDER_TOOL_NAMES.has(name)) return await this.reminderTool(name, parsed.data, context);
       if (CALENDAR_TOOL_NAMES.has(name)) return await this.meetingTool(name, parsed.data, context);
       if (name === 'whats_new') return this.whatsNew(parsed.data as ToolInput<'whats_new'>);
+      if (name === 'ask_code') return await this.askCode(parsed.data as ToolInput<'ask_code'>, context);
       if (name === 'read_google_file') return await this.readGoogleFile(parsed.data as ToolInput<'read_google_file'>, context);
       // Members (and officers) read only the pages published to the web in Notion; officers also use Linear, in their own teams.
       if (context.tier === 'member') {
@@ -1331,6 +1374,49 @@ export class ToolRunner {
         closePings(context.turn?.pings);
         if (context.turn) context.turn.untrusted = true;
         return ok({ result: result.outcome, content: result.text ?? '' });
+    }
+  }
+
+  /**
+   * A question about how an UzSU product works, answered by the isolated code sub-agent. The depth of the answer is decided
+   * once, here, from the asker and the chat, with leadership and IT membership both read past the cache (never the
+   * turn's cached tier). Once a run starts, what comes back (the answer, or the busy, limit or failure line) is the
+   * turn's code reply, never read by the main model. A technical answer carries a release check, read past the cache
+   * again by delivery right before it is sent; lapsed, the fixed plain line replaces it. The turn closes pings and runs
+   * as in a file turn. The log carries counts, mode and repo, never the question or the answer.
+   */
+  private async askCode(input: ToolInput<'ask_code'>, context: ToolContext): Promise<ToolOutcome> {
+    const code = this.options.code;
+    if (!code) return fail('Code questions are not available here.');
+    const repo = input.repo === undefined || input.repo === '' ? undefined : code.agent.repos.resolve(input.repo);
+    if (repo === null) return fail(`Unknown repository. Use one of: ${code.agent.repos.shortNames.join(', ')}, rais.`);
+    const execTier = context.tier === 'exec';
+    const userId = execTier ? context.asker.telegramId : context.askerId;
+    const chatId = context.placement.chatId;
+    const privateChat = chatId > 0;
+    const itGroup = chatId < 0 && code.isItGroup(chatId);
+    const itAudience = privateChat || itGroup;
+    // Entitlement matters only where everyone reading is IT; elsewhere the answer is plain without a lookup.
+    const exec = itAudience ? await entitledNow(() => code.isExec(userId)) : false;
+    const itMember = !exec && itAudience ? await entitledNow(() => code.isItMember(userId)) : false;
+    const mode = codeMode({ exec, itMember, privateChat, itGroup });
+    const closeTurn = (text: string, isError: boolean, release?: () => Promise<boolean>): ToolOutcome => {
+      closePings(context.turn?.pings);
+      if (context.turn) context.turn.untrusted = true;
+      return { content: JSON.stringify(isError ? { error: text } : { answer: text }), isError, codeReply: { text, ...(release ? { release } : {}) } };
+    };
+    // The slot comes first, so a busy ask does not use one of the day's questions.
+    const release = code.agent.begin(userId);
+    if (release === null) return closeTurn(CODE_BUSY_NOTICE, true);
+    try {
+      if (!code.agent.take(userId)) return closeTurn(CODE_LIMIT_NOTICE, true);
+      const outcome = await code.agent.answer({ question: input.question, ...(repo === undefined ? {} : { repo }), mode, userId, pool: execTier ? 'exec' : 'member' });
+      if (!outcome.ok) return closeTurn(outcome.text, true);
+      if (mode !== 'technical') return closeTurn(outcome.text, false);
+      const release = async (): Promise<boolean> => (await entitledNow(() => code.isExec(userId))) || (await entitledNow(() => code.isItMember(userId)));
+      return closeTurn(outcome.text, false, release);
+    } finally {
+      release();
     }
   }
 

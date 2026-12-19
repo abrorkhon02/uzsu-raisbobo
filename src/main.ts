@@ -11,6 +11,7 @@ import { loadCalendarConfig } from './calendar/config';
 import { ConfigError, parseEnv } from './config';
 import { startWebServer, type WebServer } from './web/server';
 import { elevenLabsTranscriber } from './model/transcribe';
+import { HttpCodeSource } from './github/code';
 import { HttpGitHubClient } from './github/http';
 import { createHealthChecker } from './health/checks';
 import { alertRecipient, HEARTBEAT_INTERVAL_MS, heartbeatPath, writeHeartbeat } from './health/stopAlert';
@@ -115,6 +116,7 @@ async function main(): Promise<void> {
     ...(notion ? { knowledgeIndex, notionSources } : {}),
     model,
     linear,
+    ...(env.code === null ? {} : { code: { source: new HttpCodeSource({ tokens: env.code.tokens }), repos: env.code.repos } }),
     defaultModel: env.MODEL_DEFAULT,
     strongModel: env.MODEL_STRONG,
     monthlyBudgetUsd: env.MONTHLY_BUDGET_USD,

@@ -10,6 +10,7 @@ import type { BotContext } from '../../src/bot/context';
 import type { KnowledgeIndex } from '../../src/knowledge/index';
 import type { KnowledgeSource } from '../../src/notion/sync';
 import type { LinearClient } from '../../src/linear/types';
+import type { CodeSource } from '../../src/github/code';
 import { createLogger, type Logger } from '../../src/logger';
 import type { Mailbox } from '../../src/mail/config';
 import type { MailClient } from '../../src/mail/types';
@@ -209,6 +210,8 @@ export interface HarnessOptions {
   transcribe?: Transcriber;
   /** Turns the Google Calendar connection on, with a fake Google. */
   calendar?: CalendarOptions;
+  /** Turns the code questions on, with a fake GitHub reader. */
+  code?: { source: CodeSource; repos: readonly string[] };
 }
 
 /** A bot on the offline Telegram stub, the scripted model and the fake Linear. */
@@ -274,6 +277,7 @@ export async function createHarness(options: HarnessOptions = {}): Promise<Harne
     ...(options.door ? { door: options.door } : {}),
     ...(options.register ? { register: options.register } : {}),
     ...(options.calendar ? { calendar: options.calendar } : {}),
+    ...(options.code ? { code: options.code } : {}),
   });
   // bot.handleUpdate rethrows middleware errors; the polling loop of
   // bot.start() hands them to the installed error handler instead. The

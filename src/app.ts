@@ -16,6 +16,9 @@ import { doorComposer } from './door/bot';
 import { wrongDoor } from './door/copy';
 import { DoorService } from './door/service';
 import type { DoorLinks } from './config';
+import { CodeAgent } from './code/agent';
+import { spentModelCall } from './code/model';
+import { CodeRepos, type CodeSource } from './github/code';
 import type { BotContext } from './bot/context';
 import { groupGuard } from './bot/groupGuard';
 import { introComposer } from './bot/intro';
@@ -145,6 +148,8 @@ export interface AppOptions {
   transcribe?: Transcriber;
   /** The Google Calendar connection; absent when the calendar is off. */
   calendar?: CalendarOptions;
+  /** The code questions: the GitHub reader, the configured repositories and the register teams with technical answers; absent when off. */
+  code?: { source: CodeSource; repos: readonly string[] };
 }
 
 export interface App {
@@ -269,6 +274,25 @@ export function createApp(options: AppOptions): App {
   const mailboxes = options.mailboxes ?? [];
   const mailClientFor = options.mailClientFor;
   const mail = mailboxes.length > 0 && mailClientFor ? { access: new MailAccess({ access, mailboxes }), mailboxes, clientFor: mailClientFor } : null;
+  const spend = new SpendLedger({
+    store: options.store,
+    clock,
+    logger,
+    budgetsUsd: {
+      exec: options.monthlyBudgetUsd ?? DEFAULT_MONTHLY_BUDGET_USD,
+      member: options.memberMonthlyBudgetUsd ?? DEFAULT_MEMBER_MONTHLY_BUDGET_USD,
+    },
+  });
+  const codeAgent = options.code
+    ? new CodeAgent({
+        repos: new CodeRepos(options.code.repos),
+        source: options.code.source,
+        call: spentModelCall(options.model, spend),
+        model: options.defaultModel ?? DEFAULT_MODEL,
+        clock,
+        logger,
+      })
+    : null;
   const tools = new ToolRunner({
     linear: options.linear,
     people: options.people,
@@ -280,21 +304,22 @@ export function createApp(options: AppOptions): App {
     memory,
     membership: (userId, chatId) => access.probeMember(userId, chatId),
     officers,
+    ...(codeAgent && options.code
+      ? {
+          code: {
+            agent: codeAgent,
+            isItMember: (userId: number) => access.inTeamGroups(userId, 'it', { fresh: true }),
+            isExec: async (userId: number) => (await access.status(userId, { fresh: true })) === 'allowed',
+            isItGroup: (chatId: number) => access.isTeamGroup(chatId, 'it'),
+          },
+        }
+      : {}),
     ...(meetings ? { meetings } : {}),
     ...(options.knowledgeIndex ? { knowledge: options.knowledgeIndex } : {}),
     ...(options.notionSources ? { notionSources: options.notionSources } : {}),
     ...(mail ? { mail: { access: mail.access, clientFor: mail.clientFor } } : {}),
   });
   const notion = options.notion === true;
-  const spend = new SpendLedger({
-    store: options.store,
-    clock,
-    logger,
-    budgetsUsd: {
-      exec: options.monthlyBudgetUsd ?? DEFAULT_MONTHLY_BUDGET_USD,
-      member: options.memberMonthlyBudgetUsd ?? DEFAULT_MEMBER_MONTHLY_BUDGET_USD,
-    },
-  });
   const webSearchDailyPerUser = options.webSearchDailyPerUser ?? DEFAULT_WEB_SEARCH_DAILY_PER_USER;
   const webSearchOn = webSearchDailyPerUser > 0;
   const filterSummaryText = (text: string): string => {
@@ -321,7 +346,7 @@ export function createApp(options: AppOptions): App {
     logger,
     pick,
     system: systemBlocks(options.knowledge, notion, mail !== null, webSearchOn),
-    toolDefinitions: toolList(notion, [], meetings !== null),
+    toolDefinitions: toolList(notion, [], meetings !== null, codeAgent !== null),
     ...(mail ? { mail: mail.access } : {}),
     defaultModel: options.defaultModel ?? DEFAULT_MODEL,
     strongModel: options.strongModel ?? STRONG_MODEL,
@@ -329,12 +354,12 @@ export function createApp(options: AppOptions): App {
     webSearchDailyPerUser,
     members: register.members,
     memberSystem: memberSystemBlocks(options.memberKnowledge ?? null, notion, webSearchOn),
-    memberTools: memberToolList(notion, meetings !== null),
+    memberTools: memberToolList(notion, meetings !== null, codeAgent !== null),
     officerSystem: officerSystemBlocks(options.memberKnowledge ?? null, notion),
-    officerTools: officerToolList(notion, true, meetings !== null),
+    officerTools: officerToolList(notion, true, meetings !== null, codeAgent !== null),
     ...(meetings ? { calendarConnected: () => meetings.connected() } : {}),
     officerUnlinkedSystem: officerSystemBlocks(options.memberKnowledge ?? null, notion, false),
-    officerUnlinkedTools: officerToolList(notion, false, meetings !== null),
+    officerUnlinkedTools: officerToolList(notion, false, meetings !== null, codeAgent !== null),
     officerLinked: (telegramId) => officers.linked(telegramId),
     labelSources: options.knowledgeIndex?.multiWorkspace === true,
     register,
@@ -458,6 +483,7 @@ export function createApp(options: AppOptions): App {
     linear: options.linear,
     officers,
     clock,
+    sleep: options.sleep ?? realSleep,
     answers,
     memory,
     fetchFile: options.fetchFile ?? telegramFetcher(options.token),

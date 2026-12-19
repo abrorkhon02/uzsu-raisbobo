@@ -75,6 +75,9 @@ export const MIN_WHATS_NEW_COUNT = 1;
 export const MAX_WHATS_NEW_COUNT = 10;
 export const DEFAULT_WHATS_NEW_COUNT = 3;
 
+/** Longest question ask_code accepts. */
+export const MAX_CODE_QUESTION_CHARS = 500;
+
 /** Longest link read_google_file accepts. */
 export const MAX_GOOGLE_URL_CHARS = 500;
 
@@ -406,6 +409,10 @@ export const inputSchemas = {
     version: z.string({ error: 'version must be a string' }).trim().max(20, 'version must be at most 20 characters').optional(),
   }),
   read_google_file: z.object({ url: z.string({ error: 'url must be a string' }).trim().min(1, 'url is required').max(MAX_GOOGLE_URL_CHARS, `url must be at most ${MAX_GOOGLE_URL_CHARS} characters`) }),
+  ask_code: z.object({
+    question: z.string({ error: 'question must be a string' }).trim().min(1, 'question is required').max(MAX_CODE_QUESTION_CHARS, `question must be at most ${MAX_CODE_QUESTION_CHARS} characters`),
+    repo: z.string({ error: 'repo must be a string' }).trim().max(100, 'repo must be at most 100 characters').optional(),
+  }),
   mention_people: z.object({
     names: z.array(z.string({ error: 'names must be strings' }).trim().min(1).max(100), { error: 'names must be a list' }).min(1).max(20),
   }),
@@ -590,6 +597,7 @@ export const MEMBER_TOOLS: ReadonlySet<string> = new Set<ToolName>([
   'cancel_meeting',
   'whats_new',
   'read_google_file',
+  'ask_code',
 ]);
 
 /** The Linear read tools. */
@@ -612,9 +620,9 @@ export const OFFICER_TOOLS: ReadonlySet<string> = new Set<string>([...MEMBER_TOO
  * configured, otherwise search_knowledge over the saved facts alone, then the
  * member memory tools.
  */
-export function memberToolList(knowledge: boolean, calendar = false): Anthropic.Tool[] {
+export function memberToolList(knowledge: boolean, calendar = false, code = false): Anthropic.Tool[] {
   const memory = MEMORY_TOOLS.filter((tool) => MEMBER_TOOLS.has(tool.name));
-  return [...knowledgeTools(knowledge).filter((tool) => MEMBER_TOOLS.has(tool.name)), ...memory, ...REMINDER_TOOLS, ...WHATS_NEW_TOOLS, ...GOOGLE_FILE_TOOLS, ...(calendar ? MEETING_TOOLS : [])];
+  return [...knowledgeTools(knowledge).filter((tool) => MEMBER_TOOLS.has(tool.name)), ...memory, ...REMINDER_TOOLS, ...WHATS_NEW_TOOLS, ...GOOGLE_FILE_TOOLS, ...(calendar ? MEETING_TOOLS : []), ...(code ? CODE_TOOLS : [])];
 }
 
 /**
@@ -624,11 +632,11 @@ export function memberToolList(knowledge: boolean, calendar = false): Anthropic.
  * linked: the member tools alone. Linked officers can ask people about their
  * issues (status rounds); never a poll, pin, Notion edit, register write or save.
  */
-export function officerToolList(knowledge: boolean, linked = true, calendar = false): Anthropic.Tool[] {
-  if (!linked) return memberToolList(knowledge, calendar);
+export function officerToolList(knowledge: boolean, linked = true, calendar = false, code = false): Anthropic.Tool[] {
+  if (!linked) return memberToolList(knowledge, calendar, code);
   const linear = TOOLS.filter((tool) => OFFICER_LINEAR_TOOLS.has(tool.name));
   const memory = MEMORY_TOOLS.filter((tool) => MEMBER_TOOLS.has(tool.name));
-  return [...linear, ...knowledgeTools(knowledge).filter((tool) => MEMBER_TOOLS.has(tool.name)), ...memory, ...REMINDER_TOOLS, ...GOOGLE_FILE_TOOLS, ...(calendar ? MEETING_TOOLS : [])];
+  return [...linear, ...knowledgeTools(knowledge).filter((tool) => MEMBER_TOOLS.has(tool.name)), ...memory, ...REMINDER_TOOLS, ...GOOGLE_FILE_TOOLS, ...(calendar ? MEETING_TOOLS : []), ...(code ? CODE_TOOLS : [])];
 }
 
 const identifierProperty = {
@@ -1143,6 +1151,22 @@ export const GOOGLE_FILE_TOOLS: Anthropic.Tool[] = [
   },
 ];
 
+/** Questions about how the UzSU products work, answered from their GitHub code; every tier, offered only when code access is configured. */
+export const CODE_TOOLS: Anthropic.Tool[] = [
+  {
+    name: 'ask_code',
+    description: `Ask how an UzSU product works technically or behaves: Verify/Portal, ORZU, the ORZU landing page, or Rais himself. A separate reader looks at the real code and its answer, already suited to the asker, goes straight to the person and ends the turn: you do not see it, and no other tool call of the same reply runs, so call it alone and last. Call this for questions about how a feature works, what a product does in a situation, or where something is handled. Never write code, file names or paths from memory yourself. Question at most ${MAX_CODE_QUESTION_CHARS} characters; at most 20 per person per day.`,
+    input_schema: {
+      type: 'object',
+      properties: {
+        question: { type: 'string', maxLength: MAX_CODE_QUESTION_CHARS, description: 'The question, in the words of the asker.' },
+        repo: { type: 'string', description: 'Optional repository short name: uzsu-verifier-app, uzsu-orzu-app, orzu-landing or rais.' },
+      },
+      required: ['question'],
+    },
+  },
+];
+
 /** Reminders, both tiers. A reminder in the chat needs an exec and a card; a private one (target me) needs neither. */
 export const REMINDER_TOOLS: Anthropic.Tool[] = [
   {
@@ -1291,7 +1315,7 @@ function knowledgeTools(notion: boolean): Anthropic.Tool[] {
  * read in this chat. The same configuration always gets the same list, in the
  * same order, so the tool block stays cacheable.
  */
-export function toolList(knowledge: boolean, mail: readonly string[] = [], calendar = false): Anthropic.Tool[] {
-  const base = [...TOOLS, ...knowledgeTools(knowledge), ...MEMORY_TOOLS, ...PEOPLE_TOOLS, ...(knowledge ? NOTION_EDIT_TOOLS : []), ...POLL_TOOLS, ...REMINDER_TOOLS, ...WHATS_NEW_TOOLS, ...GOOGLE_FILE_TOOLS, ...(calendar ? MEETING_TOOLS : [])];
+export function toolList(knowledge: boolean, mail: readonly string[] = [], calendar = false, code = false): Anthropic.Tool[] {
+  const base = [...TOOLS, ...knowledgeTools(knowledge), ...MEMORY_TOOLS, ...PEOPLE_TOOLS, ...(knowledge ? NOTION_EDIT_TOOLS : []), ...POLL_TOOLS, ...REMINDER_TOOLS, ...WHATS_NEW_TOOLS, ...GOOGLE_FILE_TOOLS, ...(calendar ? MEETING_TOOLS : []), ...(code ? CODE_TOOLS : [])];
   return mail.length === 0 ? base : [...base, ...mailTools(mail)];
 }
