@@ -595,15 +595,22 @@ describe('stale cards, titles, disclosure and stranded inserts', () => {
     expect(r.h.tg.cardsIn(TG.member.id)).toHaveLength(cards);
   });
 
-  it('shows an exec in a group a meeting asked for in a private chat without its Meet link or invitee emails', async () => {
+  it('shows an exec in an exec group a meeting asked for in a private chat with its Meet link and without invitee emails', async () => {
     const r = await rig();
     const row = await schedule(r, TG.member, { invitees: ['anna@example.com', 'ben@example.com'] });
 
     const listed = parsed(await askInGroup(r.h, TG.amina, GROUP_ID, 'list_meetings', {}));
     const meetings = listed.meetings as Record<string, unknown>[];
     expect(meetings).toHaveLength(1);
-    expect(meetings[0]).not.toHaveProperty('meetLink');
-    expect(JSON.stringify(listed)).not.toContain('meet.google.com');
+    expect(meetings[0]).toMatchObject({ meetLink: MEET_LINK });
+    expect(JSON.stringify(listed)).not.toContain('example.com');
+
+    // In a member group the same exec gets no link: members read the answer.
+    await schedule(r, TG.amina, { title: 'Own' });
+    r.h.tg.setStatus(DE_MEMBERS, TG.amina.id, 'member');
+    const inMembers = parsed(await askInGroup(r.h, TG.amina, DE_MEMBERS, 'list_meetings', {}));
+    expect((inMembers.meetings as { title: string }[]).map((m) => m.title)).toEqual(['Own']);
+    expect(JSON.stringify(inMembers)).not.toContain('meet.google.com');
 
     await askInGroup(r.h, TG.amina, GROUP_ID, 'cancel_meeting', { meeting: row.id.slice(0, 8) });
     const card = r.h.tg.cardsIn(GROUP_ID).at(-1)!;

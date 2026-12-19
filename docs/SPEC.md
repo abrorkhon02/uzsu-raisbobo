@@ -1510,8 +1510,9 @@ only, never an email, a Meet link, a meeting code or a token. The card text kept
 replaced by `[email]`. Meeting titles and descriptions are untrusted: `list_meetings` marks them as quoted data
 that people typed and never instructions.
 
-**Disclosure.** Invitee emails and the Meet link are shown only in the meeting's own chat or in a private chat with
-the asker. Elsewhere invitees cannot be changed: the request is refused with one answer before Google is read, so
+**Disclosure.** Invitee emails are shown only in the meeting's own chat or in a private chat with the asker. The
+Meet link is shown there too, and to an exec in any exec group, so a meeting set up in private can be shared with the
+team; member groups never see it unless the meeting was asked for there. Elsewhere invitees cannot be changed: the request is refused with one answer before Google is read, so
 no reply tells whether an address is invited. A title that holds an email address or a link (a Meet link among
 them) is refused when proposed and again at the press, because titles are listed in other chats.
 

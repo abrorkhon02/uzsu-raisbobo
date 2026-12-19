@@ -1107,8 +1107,8 @@ export class ToolRunner {
    * create_meeting, list_meetings, update_meeting and cancel_meeting, every tier. A member sees and changes the meetings
    * they asked for; an exec (fresh check) all of them. A write only posts a card: Google changes on the press, and a
    * change or cancel card carries the etag of the event version it shows. A meeting that has no stored row is not found,
-   * whoever asks. Invitee emails and the Meet link are shown only in the meeting's own chat or in a private chat with
-   * the asker; elsewhere a meeting shows without them, and its invitees cannot be changed there, so no answer tells
+   * whoever asks. Invitee emails are shown only in the meeting's own chat or in a private chat with the asker; the Meet
+   * link also to an exec in an exec group, where only the team reads it. Elsewhere a meeting shows without them, and its invitees cannot be changed there, so no answer tells
    * whether an address is invited. Titles never hold an email address or a link.
    */
   private async meetingTool(name: ToolName, input: unknown, context: ToolContext): Promise<ToolOutcome> {
@@ -1122,6 +1122,8 @@ export class ToolRunner {
     const now = clock();
     const visible = (): Promise<CalendarMeeting[]> => store.listCalendarMeetings({ endsAfter: now, ...(exec ? {} : { creatorTelegramId: askerId }) });
     const disclosed = (meeting: CalendarMeeting): boolean => context.chat.type === 'private' || meeting.chatId === chatId;
+    // An exec in an exec group (exec is false in member groups) gets the link so they can send it to the team there.
+    const linkShown = (meeting: CalendarMeeting): boolean => exec || disclosed(meeting);
     if (name === 'list_meetings') {
       const rows = await visible();
       const shown = rows.slice(0, MAX_LISTED_MEETINGS).map((meeting) => ({
@@ -1130,7 +1132,7 @@ export class ToolRunner {
         start: berlinDateTime(meeting.startAt),
         minutes: Math.round((meeting.endAt.getTime() - meeting.startAt.getTime()) / 60_000),
         invitees: meeting.inviteeCount,
-        ...(disclosed(meeting) ? { meetLink: meeting.meetLink } : {}),
+        ...(linkShown(meeting) ? { meetLink: meeting.meetLink } : {}),
         ...(exec ? { asked_by_you: meeting.creatorTelegramId === askerId } : {}),
       }));
       // The Meet links Google returned for the meetings shown; never a link from a title or description.
