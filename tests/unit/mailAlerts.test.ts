@@ -1,11 +1,11 @@
 import { Writable } from 'node:stream';
 import { describe, expect, it } from 'vitest';
-import { ALERT_MAX_TOKENS, alertMessage, mailAlertsJobKey, maskContacts, parseVerdicts, runMailAlertsTick, type MailAlertsOptions } from '../../src/mail/alerts';
+import { ALERT_MAX_TOKENS, alertMessage, alertRequest, mailAlertsJobKey, maskContacts, parseVerdicts, runMailAlertsTick, type MailAlertsOptions } from '../../src/mail/alerts';
 import { runMailWatchTick } from '../../src/mail/watch';
 import type { MailAccess } from '../../src/mail/access';
-import type { MailBodies, MailClient, MailEnvelope, MailText } from '../../src/mail/types';
+import type { MailBodies, MailBody, MailClient, MailEnvelope, MailText } from '../../src/mail/types';
 import { createLogger } from '../../src/logger';
-import { SpendLedger } from '../../src/model/spend';
+import { maxRequestCostMicroUsd, SpendLedger } from '../../src/model/spend';
 import { MemoryStore } from '../helpers/memoryStore';
 import { message, ScriptedModel, text } from '../helpers/fakeModel';
 import { aMailbox, FakeMailClient } from '../helpers/fakeMail';
@@ -392,17 +392,102 @@ describe('mail alerts', () => {
     expect(subjects(sent)).toEqual(['Subject: New']);
   });
 
-  it('says once that the budget is spent, passes the batch and posts nothing else', async () => {
+  it('says once that the budget is spent and leaves the batch waiting for the budget to return', async () => {
     const { tick, store, model, sent } = setup({ 1: mail({ subject: 'One' }), 2: mail({ subject: 'Two' }) }, { execBudgetUsd: 0 });
 
     await tick();
 
     expect(model.requests).toEqual([]);
     expect(sent.map((entry) => entry.text)).toEqual(['Correspondence · INFO_DE: Summary skipped, the budget is spent.']);
-    expect((await store.getMailCursor('INFO_DE'))!.lastUid).toBe(2n);
+    expect((await store.getMailCursor('INFO_DE'))!.lastUid).toBe(0n);
 
     await tick();
     expect(sent).toHaveLength(1);
+    expect((await store.getMailCursor('INFO_DE'))!.lastUid).toBe(0n);
+  });
+
+  it('keeps the verdicts of chunks classified before the budget ran out and leaves only the unclassified rest waiting', async () => {
+    const mails: Record<number, MailText> = {};
+    for (let uid = 1; uid <= 9; uid += 1) mails[uid] = mail({ subject: `S${uid}` });
+    const firstChunk = [1, 2, 3, 4, 5, 6, 7, 8].map((id) => ({
+      id,
+      from: 'Jane Roe <jane@example.org>',
+      subject: `S${id}`,
+      date: NOW.toISOString(),
+      text: 'Hi',
+      attachments: [],
+    }));
+    // Just over the maximum cost of the first chunk of 8; the first response's
+    // recorded usage then leaves too little for the second chunk of 1.
+    const budgetUsd = (maxRequestCostMicroUsd(alertRequest('claude-haiku-5-5', firstChunk)) + 100) / 1_000_000;
+    const { tick, store, model, sent, options } = setup(mails, { execBudgetUsd: budgetUsd });
+    model.script(
+      text(
+        verdicts(
+          { id: 1, kind: 'application' },
+          ...[2, 3, 4, 5, 6, 7, 8].map((id) => ({ id, kind: 'drop' })),
+        ),
+        { input_tokens: 2000, output_tokens: 1000 },
+      ),
+    );
+
+    await tick();
+
+    expect(model.requests).toHaveLength(1);
+    expect(sent).toHaveLength(2);
+    expect(sent[0]!.text).toContain('Subject: S1');
+    expect(sent[1]!.text).toBe('Correspondence · INFO_DE: Summary skipped, the budget is spent.');
+    expect((await store.getMailCursor('INFO_DE'))!.lastUid).toBe(8n);
+
+    // While the pool is still spent, the waiting message is not retried and the line is not repeated.
+    await tick();
+    expect(sent).toHaveLength(2);
+    expect((await store.getMailCursor('INFO_DE'))!.lastUid).toBe(8n);
+
+    // Once the budget can pay for it, the waiting message is classified and posted.
+    options.spend = new SpendLedger({
+      store,
+      clock: options.clock,
+      logger: options.logger,
+      budgetsUsd: { exec: 70, member: 50 },
+    });
+    model.script(text(verdicts({ id: 9, kind: 'application' })));
+    await tick();
+    expect(sent).toHaveLength(3);
+    expect(sent[2]!.text).toContain('Subject: S9');
+    expect((await store.getMailCursor('INFO_DE'))!.lastUid).toBe(9n);
+  });
+
+  it('counts a message given up after repeated failed reads in the could not be read line', async () => {
+    const mails: Record<number, MailText> = { 10: mail({ subject: 'Stuck' }), 13: mail({ subject: 'Other' }) };
+    const { tick, store, model, sent } = setup(mails, {
+      baselined: false,
+      fetchTexts: () => new Map<number, MailBody>([[10, 'failed'], [13, mails[13]!]]),
+    });
+    await store.setMailCursor('INFO_DE', { uidValidity: 5n, lastUid: 12n, failedUids: { '10': 2 }, owedAfter: 0n });
+    model.script(text(verdicts({ id: 13, kind: 'drop' })));
+
+    await tick();
+
+    expect(sent.map((entry) => entry.text)).toEqual(['Correspondence · INFO_DE: 1 message could not be read, check the mailbox']);
+    expect(await store.getMailCursor('INFO_DE')).toEqual({ uidValidity: 5n, lastUid: 13n, failedUids: {}, owedAfter: 10n });
+  });
+
+  it('prunes mail-alerts job rows older than 30 days and keeps recent and other job rows', async () => {
+    const { tick, store } = setup({});
+    const old = new Date(NOW.getTime() - 31 * 24 * 60 * 60 * 1000);
+    const recent = new Date(NOW.getTime() - 29 * 24 * 60 * 60 * 1000);
+    await store.claimJobRun('mail-alerts:INFO_DE:1000', old);
+    await store.claimJobRun('mail-alerts:INFO_DE:2000', recent);
+    await store.claimJobRun('brief:2026-10-08:7001', old);
+    await store.claimJobRun('mail-alert-budget:INFO_DE:2026-10', old);
+
+    await tick();
+
+    expect(store.jobRuns.has('mail-alerts:INFO_DE:1000')).toBe(false);
+    expect(store.jobRuns.has('mail-alerts:INFO_DE:2000')).toBe(true);
+    expect(store.jobRuns.has('brief:2026-10-08:7001')).toBe(true);
+    expect(store.jobRuns.has('mail-alert-budget:INFO_DE:2026-10')).toBe(false);
   });
 
   it('posts one line for a message that could not be read and moves on without a model call', async () => {
