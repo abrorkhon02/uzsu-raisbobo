@@ -34,7 +34,7 @@ import {
   topicForTeam,
 } from '../statusRound';
 import { groupMessageUrl, mentionToken } from '../format/links';
-import { TELEGRAM_MAX_TEXT, truncate, visibleLength } from '../text';
+import { singleLine, TELEGRAM_MAX_TEXT, truncate, visibleLength } from '../text';
 import { cardPlain, cardResultText, cardText, commentBody, factSource, type ActionPayload } from './actions';
 import {
   inputSchemas,
@@ -47,6 +47,7 @@ import {
   MAX_MEETING_INVITEES,
   MAX_MEMBER_MEETINGS_PER_DAY,
   MAX_LISTED_ISSUES,
+  MAX_SCANNED_ISSUES,
   MAX_MAILBOX_LABEL_CHARS,
   MAX_MAIL_BODY_CHARS,
   MAX_CHAT_REMINDERS,
@@ -223,12 +224,9 @@ export const FORGET_BY_REPLY = 'Members make the bot forget a message only by re
 /** The answer when the chat memory store fails. */
 export const MEMORY_FAILED = 'The chat memory could not be reached. Tell the person to try again later.';
 
-/**
- * Most matching issues read before sorting by due date and cutting to the
- * listed maximum. Linear cannot sort by due date, so every match up to this
- * cap is read, page by page.
- */
-export const MAX_SCANNED_ISSUES = 500;
+const MAX_COMPACT_TITLE_CHARS = 80;
+/** Most characters the compact rows of one list_issues result carry in total. */
+export const MAX_COMPACT_ROWS_CHARS = 20000;
 /** Longest page text one tool result carries. */
 export const MAX_KNOWLEDGE_TEXT_CHARS = 6000;
 
@@ -612,7 +610,37 @@ export class ToolRunner {
     if (scope !== null) issues = issues.filter((issue) => scope.teamIds.has(issue.team.id));
     issues.sort((a, b) => (a.dueDate ?? '9999-12-31').localeCompare(b.dueDate ?? '9999-12-31') || a.identifier.localeCompare(b.identifier));
     const listed = issues.slice(0, MAX_LISTED_ISSUES);
-    return { issues: listed.map((issue) => this.issueFields(issue)), total: scanCapped ? null : issues.length, truncated: scanCapped || issues.length > listed.length };
+    // Several officer teams are scanned one by one, so the merged list can pass the cap; the rows stop at it.
+    const rows = issues.slice(MAX_LISTED_ISSUES, MAX_SCANNED_ISSUES).map((issue) => this.compactRow(issue));
+    const more: string[] = [];
+    let chars = 0;
+    for (const row of rows) {
+      if (chars + row.length > MAX_COMPACT_ROWS_CHARS) break;
+      more.push(row);
+      chars += row.length;
+    }
+    // Rows past the scan cap (merged officer teams) and rows past the size cap both count as omitted.
+    const omitted = issues.length - listed.length - more.length;
+    return {
+      issues: listed.map((issue) => this.issueFields(issue)),
+      ...(more.length > 0 ? { more } : {}),
+      ...(omitted > 0 ? { more_omitted: omitted } : {}),
+      total: scanCapped ? null : issues.length,
+      truncated: scanCapped || issues.length > MAX_SCANNED_ISSUES || omitted > 0,
+    };
+  }
+
+  /** An issue past the full-field limit as one line: identifier (WORKSPACE:IDENT when issueFields names a workspace), title, state, assignee, due date. */
+  private compactRow(issue: LinearIssue): string {
+    const workspace = workspaceOf(issue.id);
+    const title = truncate(singleLine(issue.title), MAX_COMPACT_TITLE_CHARS).replaceAll('|', '/');
+    return [workspace ? `${workspace}:${issue.identifier}` : issue.identifier, title, issue.state.name, this.assigneeName(issue) || '-', issue.dueDate || '-'].join(' | ');
+  }
+
+  /** The assignee as the bot names them: the people.json name when the email is known there, else the Linear name. */
+  private assigneeName(issue: LinearIssue): string | null {
+    const known = issue.assigneeEmail ? this.options.people.byEmail(issue.assigneeEmail) : undefined;
+    return known?.name ?? issue.assigneeName;
   }
 
   /** The assignee id of an officer's issue list: "me" by the officer's Linear email, anyone else among the members of their teams. */
@@ -653,9 +681,8 @@ export class ToolRunner {
 
   /** An issue as the model reads it; empty or unknown fields are left out. */
   private issueFields(issue: LinearIssue) {
-    const known = issue.assigneeEmail ? this.options.people.byEmail(issue.assigneeEmail) : undefined;
     const workspace = workspaceOf(issue.id);
-    const assignee = known?.name ?? issue.assigneeName;
+    const assignee = this.assigneeName(issue);
     const priority = issue.priority === undefined || issue.priority === 0 ? null : (priorityLabel(issue.priority)?.toLowerCase() ?? null);
     return {
       identifier: issue.identifier,

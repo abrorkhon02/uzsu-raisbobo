@@ -138,7 +138,7 @@ describe('list_issues', () => {
 
     const body = JSON.parse(h.model.toolResults(1)[0]!.content as string) as { issues: { identifier: string; labels: string[] }[]; truncated: boolean };
     expect(body.issues).toHaveLength(100);
-    expect(body.truncated).toBe(true);
+    expect(body.truncated).toBe(false);
     expect(body.issues.find((issue) => issue.identifier === 'OPS-12')!.labels).toEqual(['Event', 'design']);
   });
 });
