@@ -6,7 +6,7 @@ import { escapeText } from './html';
  * meet.google.com; Notion: notion.so, notion.com, notion.site and their subdomains;
  * studentsunion.uz and its subdomains) or to one of our own Telegram chats. Every other link, in an
  * `<a href>` or written bare, becomes plain text Telegram does not link
- * ("evil[.]com"), also when the asker wrote it. An @handle pings only when the
+ * ("evil[.]com"), unless the turn vouches for that exact address (below). An @handle pings only when the
  * asker wrote it, or, in an answer to an exec, when it names a person a
  * ping-granting tool returned in the turn (`LinkPolicy.register`); any other gets a zero-width joiner
  * after the @, so Telegram neither links nor notifies. A `tg://user?id=` link
@@ -21,8 +21,13 @@ import { escapeText } from './html';
  * it looks for links removed first, so a link split by bold, written with
  * entities or glued with format characters is still found.
  *
- * One more kind of link stays clickable: an address the model's web search
- * returned in the same turn (`LinkPolicy.searchUrls`), compared whole.
+ * One more kind of link stays clickable: an address the turn vouches for
+ * (`LinkPolicy.turnUrls`), compared whole and written with its scheme. A turn
+ * vouches for its web search results, the links the asker typed in their own
+ * messages, as Telegram's own entities mark them (`askerLinkSet`; never
+ * forwarded text, quote blocks, files or transcripts), and the addresses
+ * Rais's own tools returned as structured fields (`ToolOutcome.links`), never
+ * addresses found in text a tool read.
  */
 
 /** Our own Telegram chats: t.me links to them stay clickable. */
@@ -40,10 +45,10 @@ export interface LinkPolicy {
   /** What the asker wrote for this turn, for its @handles; empty when no one asked (a card, a reminder, a mail summary). */
   asker: string;
   /**
-   * The exact web addresses the model's web search returned this turn, as `searchLinkSet` normalizes them. A link whose normalized
-   * address is in the set stays clickable; absent or empty for every text outside an answer.
+   * The exact web addresses the turn vouches for, as `turnLinkSet` normalizes them: web search results, the asker's typed links
+   * and structured tool links. A link whose normalized address is in the set stays clickable; absent outside an answer or a card result.
    */
-  searchUrls?: ReadonlySet<string>;
+  turnUrls?: ReadonlySet<string>;
   /**
    * People an exec's answer may ping: those a ping-granting tool returned in this turn. Lowercase usernames without the @,
    * and Telegram user ids for `tg://user?id=` mentions. Absent for members and for every text outside an answer.
@@ -64,8 +69,8 @@ export function mentionToken(person: { name: string; telegramUsername: string | 
   return `[${person.name.replace(/[[\]\n]/g, ' ').trim() || 'person'}](tg://user?id=${person.telegramId})`;
 }
 
-/** A web address as the search link rule compares it: http(s) only, scheme and host lowercased, path, query and fragment as written. Null for anything else. */
-export function normalizeSearchUrl(raw: string): string | null {
+/** A web address as the turn link rule compares it: http(s) only, scheme and host lowercased, path, query and fragment as written. Null for anything else. */
+export function normalizeTurnUrl(raw: string): string | null {
   let url: URL;
   try {
     url = new URL(raw);
@@ -73,24 +78,57 @@ export function normalizeSearchUrl(raw: string): string | null {
     return null;
   }
   if (url.protocol !== 'http:' && url.protocol !== 'https:') return null;
-  // A Telegram link opens chats, invites and bots whatever a search returned: only the Telegram rule may trust it.
+  // A Telegram link opens chats, invites and bots whoever vouched for it: only the Telegram rule may trust it.
   if (isTelegramHost(url.hostname)) return null;
   return url.href;
 }
 
-/** The set of normalized addresses of the web search results of one turn. */
-export function searchLinkSet(urls: Iterable<string>): Set<string> {
+/** The set of normalized addresses one turn vouches for. */
+export function turnLinkSet(urls: Iterable<string>): Set<string> {
   const set = new Set<string>();
   for (const raw of urls) {
-    const normalized = normalizeSearchUrl(raw);
+    const normalized = normalizeTurnUrl(raw);
     if (normalized !== null) set.add(normalized);
   }
   return set;
 }
 
+/** A Telegram message entity as the asker link rule reads it: the fields of the Bot API `MessageEntity` it needs. */
+export interface MessageEntityLike {
+  type: string;
+  /** In UTF-16 code units, as Telegram gives it. */
+  offset: number;
+  length: number;
+  url?: string;
+}
+
+const QUOTE_ENTITIES = new Set(['blockquote', 'expandable_blockquote']);
+const WRITTEN_SCHEME = /^https?:\/\//i;
+
+/**
+ * The web addresses the asker linked in one of their own messages, normalized as `turnLinkSet` does: the text of each
+ * `url` entity written with an http(s) scheme, and the address of each `text_link` entity. Telegram's own entities are
+ * the only source, so an address written inside a longer link, or a link cut short, is never vouched for on its own.
+ * An entity that overlaps a quote block is someone else's words and is skipped. `text` and `entities` are one original
+ * message's text or caption, before any mention is cut, never a forward's.
+ */
+export function askerLinkSet(text: string, entities: readonly MessageEntityLike[]): Set<string> {
+  const quotes = entities.filter((entity) => QUOTE_ENTITIES.has(entity.type));
+  const quoted = (entity: MessageEntityLike): boolean => quotes.some((quote) => entity.offset < quote.offset + quote.length && quote.offset < entity.offset + entity.length);
+  const urls: string[] = [];
+  for (const entity of entities) {
+    if (quoted(entity)) continue;
+    if (entity.type === 'url') {
+      const written = text.slice(entity.offset, entity.offset + entity.length);
+      if (WRITTEN_SCHEME.test(written)) urls.push(written);
+    } else if (entity.type === 'text_link' && entity.url !== undefined) urls.push(entity.url);
+  }
+  return turnLinkSet(urls);
+}
+
 const NO_TARGETS: TelegramTargets = { chatIds: [], usernames: [], invites: [] };
 
-/** The rule for model text sent outside an answer (cards, reminders): no asker, so no @handle pings, and no search results. */
+/** The rule for model text sent outside an answer (cards, reminders): no asker, so no @handle pings, and no vouched addresses. */
 export function unaskedPolicy(telegram: TelegramTargets = NO_TARGETS): LinkPolicy {
   return { telegram, asker: '' };
 }
@@ -155,27 +193,36 @@ function trustedTelegramPath(path: string, targets: TelegramTargets): boolean {
   return username !== undefined && targets.usernames.includes(username.toLowerCase());
 }
 
-/** Whether a URL, written as text or in an href, points to a trusted site or one of our chats. */
-function trustedUrl(candidate: string, policy: LinkPolicy, hrefOnly: boolean): boolean {
-  const targets = policy.telegram;
+/** A link candidate as the rule reads it: plain ASCII host, no userinfo, and the URL parser reading the same host. Null for anything else. */
+function parsedCandidate(candidate: string): { url: URL; scheme: string | undefined; host: string; port: string | undefined; rest: string } | null {
   const match = CLEAN_URL.exec(candidate);
-  if (match === null) return false;
+  if (match === null) return null;
   const [, scheme, rawHost, port, rest = ''] = match;
-  if (hrefOnly && scheme === undefined) return false;
   const host = rawHost!.toLowerCase();
   let url: URL;
   try {
     url = new URL(scheme === undefined ? `https://${candidate}` : candidate);
   } catch {
-    return false;
+    return null;
   }
   // The URL parser must read the same host the pattern did, with no userinfo.
-  if (url.hostname.replace(/\.$/, '') !== host || url.username !== '' || url.password !== '') return false;
-  // Only a candidate written with its scheme: Telegram links bare text as http, which is another address.
-  if (scheme !== undefined && !isTelegramHost(host) && policy.searchUrls?.has(url.href)) return true;
+  if (url.hostname.replace(/\.$/, '') !== host || url.username !== '' || url.password !== '') return null;
+  return { url, scheme, host, port, rest };
+}
+
+/** Whether a URL, written as text or in an href, points to a trusted site or one of our chats. */
+function trustedUrl(candidate: string, policy: LinkPolicy, hrefOnly: boolean, cutTail = ''): boolean {
+  const parsed = parsedCandidate(candidate);
+  if (parsed === null) return false;
+  const { url, scheme, host, port, rest } = parsed;
+  if (hrefOnly && scheme === undefined) return false;
+  // Only a candidate written with its scheme: Telegram links bare text as http, which is another address. A bare
+  // address is vouched only when what was cut after it is sentence punctuation Telegram never links, so the address
+  // Telegram opens is the vouched one and not a longer path such as a trailing hyphen or underscore.
+  if (scheme !== undefined && !isTelegramHost(host) && SENTENCE_TAIL.test(cutTail) && policy.turnUrls?.has(url.href)) return true;
   if (TRUSTED_HOSTS.includes(host)) return true;
   if (TRUSTED_DOMAINS.some((domain) => host === domain || host.endsWith(`.${domain}`))) return true;
-  return host === TELEGRAM_HOST && port === undefined && trustedTelegramPath(rest, targets);
+  return host === TELEGRAM_HOST && port === undefined && trustedTelegramPath(rest, policy.telegram);
 }
 
 const DOT = /[.。．｡]/;
@@ -270,9 +317,18 @@ function askerHandles(asker: string): Set<string> {
 }
 
 /** Where a URL starting at `from` ends for Telegram, without the punctuation after it; never before `atLeast`. */
-function urlEnd(text: string, from: number, atLeast: number): number {
+/** Where a URL starting at `from` runs to before any trailing punctuation is cut. */
+function rawUrlEnd(text: string, from: number): number {
   let end = from;
   while (end < text.length && !URL_END.test(text[end]!)) end += 1;
+  return end;
+}
+
+/** What may follow a vouched bare address and still be cut off: only punctuation that ends a sentence. */
+const SENTENCE_TAIL = /^[.,;:!?]*$/;
+
+function urlEnd(text: string, from: number, atLeast: number): number {
+  let end = rawUrlEnd(text, from);
   while (end > atLeast && !/[\p{L}\p{N}/]/u.test(text[end - 1]!)) end -= 1;
   return end;
 }
@@ -333,9 +389,11 @@ function defangVisible(text: string, policy: LinkPolicy, handles: Set<string>, k
     const address = keepAddress === undefined ? null : plainEmail(text, piece);
     if (address !== null && keepAddress!(piece.at, address)) continue;
     const [start, stop] = candidateRange(piece.text);
-    const candidate = text.slice(piece.at + start, urlEnd(text, piece.at + start, piece.at + stop));
+    const candidateEnd = urlEnd(text, piece.at + start, piece.at + stop);
+    const candidate = text.slice(piece.at + start, candidateEnd);
+    const cutTail = text.slice(candidateEnd, rawUrlEnd(text, piece.at + start));
     // Telegram reads an @ right before a host as a mention, so the rest is plain text, not one trusted link.
-    if (chars[piece.at + start - 1] !== '@' && trustedUrl(candidate, policy, false)) {
+    if (chars[piece.at + start - 1] !== '@' && trustedUrl(candidate, policy, false, cutTail)) {
       defangMentions(piece.at, piece.at + start, end);
       defangMentions(piece.at + stop, end);
       continue;

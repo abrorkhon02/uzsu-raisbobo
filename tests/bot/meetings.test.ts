@@ -261,6 +261,15 @@ describe('create_meeting', () => {
 });
 
 describe('list_meetings', () => {
+  it('leaves the Meet link it returned clickable when the answer repeats it', async () => {
+    const r = await rig();
+    await schedule(r, TG.amina, { title: 'Leadership meeting' });
+    r.h.model.script(tool('list_meetings', {}), text(`Join at ${MEET_LINK}`));
+    await r.h.send(privateText(TG.amina, 'which meetings are coming?'));
+
+    expect(String(r.h.tg.messagesTo(TG.amina.id).at(-1)!.payload.text)).toBe(`Join at ${MEET_LINK}`);
+  });
+
   it('lists a member only their own meetings and an exec every upcoming one', async () => {
     const r = await rig();
     await schedule(r, TG.member, { title: 'Member meeting', invitees: [] });

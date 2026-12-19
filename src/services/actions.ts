@@ -4,7 +4,7 @@ import type { Access } from '../access';
 import { berlinDate, type Clock } from '../clock';
 import { CANCEL_BUTTON, DO_IT_BUTTON, SAVE_FOR_EXECS_BUTTON, SAVE_FOR_MEMBERS_BUTTON, toast } from '../copy';
 import { editHtmlMessage, sendHtmlPart } from '../format/deliver';
-import { filterLinks, filterPlainLinks, searchLinkSet, unaskedPolicy, type LinkPolicy, type TelegramTargets } from '../format/links';
+import { filterLinks, filterPlainLinks, turnLinkSet, unaskedPolicy, type LinkPolicy, type TelegramTargets } from '../format/links';
 import { truncate, TELEGRAM_MAX_TEXT } from '../text';
 import type { LinearClient } from '../linear/types';
 import { OFFICER_CHANGE_KINDS, recordUnloggedOfficerSuccess, type OfficerScopes } from '../linear/officerScope';
@@ -1106,7 +1106,7 @@ export class ActionService {
   private resultPolicy(payload: ActionPayload, created?: CreatedIssue): LinkPolicy {
     const policy = unaskedPolicy(this.options.linkTargets);
     if (payload.kind !== 'meeting_create' || created === undefined) return policy;
-    return { ...policy, searchUrls: searchLinkSet([created.url]) };
+    return { ...policy, turnUrls: turnLinkSet([created.url]) };
   }
 
   /** A resolved card's one-line result, HTML and plain, with the link rule applied. */

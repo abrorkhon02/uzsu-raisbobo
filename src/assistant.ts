@@ -13,7 +13,7 @@ import type { ModelClient } from './model/client';
 import { usageCost, webSearchRequests } from './model/cost';
 import { fileBlock, type AttachedFile } from './model/files';
 import { SourceCollector, type AnswerSource } from './format/answer';
-import { normalizeSearchUrl } from './format/links';
+import { normalizeTurnUrl } from './format/links';
 import { BRIEF_BLOCK, currentMessageLabel, HISTORY_NOTICE, memberMessageLabel, memberPreamble, preamble, NOT_DONE_PREFIX, RECALL_BLOCK, RECENT_BLOCK } from './model/prompt';
 import { maxRequestCostMicroUsd, type SpendLedger } from './model/spend';
 import { containsEmail } from './notion/write';
@@ -22,7 +22,7 @@ import { canSummariseGroup, collectSummaryMaterial, loadSummaryRoles, redact, re
 import { summaryPlacement } from './summaries/scope';
 import { truncate, type Pick } from './text';
 import { CALENDAR_TOOL_NAMES, inputSchemas, isToolName, LINEAR_WRITE_TOOLS, mailTools, TOOLS } from './tools/definitions';
-import { closePings, type ExecToolContext, type MemberToolContext, type ToolContext, type ToolRunner, type TurnFacts } from './tools/runner';
+import { closePings, type ExecToolContext, type MemberToolContext, type ToolContext, type ToolOutcome, type ToolRunner, type TurnFacts } from './tools/runner';
 
 export const MAX_TOOL_ROUNDS = 6;
 /** Searches one model call may make; lowered to what the asker has left today. */
@@ -55,7 +55,7 @@ const MAX_TOKENS = { default: EXEC_DEFAULT_MAX_TOKENS, strong: 8192 } as const;
 
 /** What goes back to the asker: a fixed line (plain text) or the model's answer with the pages it drew on. */
 /** `record: false` keeps a fixed line out of chat memory. */
-export type Reply = { kind: 'fixed'; text: string; record?: false } | { kind: 'model'; text: string; sources: AnswerSource[]; searchUrls: ReadonlySet<string> };
+export type Reply = { kind: 'fixed'; text: string; record?: false } | { kind: 'model'; text: string; sources: AnswerSource[]; turnUrls: ReadonlySet<string> };
 
 export interface ModelChoice {
   model: string;
@@ -409,15 +409,15 @@ export class Assistant {
     ];
 
     const sources = new SourceCollector(this.options.labelSources === true);
-    // The addresses the web search returned in this turn, normalized: the only search links that stay clickable in the answer.
-    const searchUrls = new Set<string>();
+    // The addresses the turn vouches for, normalized: its web search results and the structured links its tools returned.
+    const turnUrls = new Set<string>();
     // Searches of this turn the store did not take; they still count against the cap in the turn's later rounds.
     const search = { unrecorded: 0 };
     // Set once a web search result has appeared: its text is untrusted input, like a file.
     let searchedInTurn = false;
     const finish = (reply: string, fromModel: boolean, record?: false): Reply =>
       fromModel
-        ? { kind: 'model', text: reply, sources: sources.sources(), searchUrls }
+        ? { kind: 'model', text: reply, sources: sources.sources(), turnUrls }
         : record === false
           ? { kind: 'fixed', text: reply, record: false }
           : { kind: 'fixed', text: reply };
@@ -478,7 +478,7 @@ export class Assistant {
           if (turn.files.length > 0 && error instanceof Anthropic.BadRequestError) return { kind: 'fixed', text: this.fixed('fileRejected'), record: false };
           return finish(this.fixed(isBusyError(error) ? 'busy' : 'failed'), false);
         }
-        await this.countSearches(turn.userId, response, searchUrls, search);
+        await this.countSearches(turn.userId, response, turnUrls, search);
         if (!(await this.recordUsage(reservation.at, turn.pool, turn.userId, turn.choice.model, response.usage))) return finish(this.fixed('failed'), false);
       } finally {
         // The usage, once recorded, is counted as unrecorded or stored spend, so the hold can go.
@@ -516,7 +516,7 @@ export class Assistant {
               rounds += 1;
             }
             const guardRefusalCounts = turn.context.turn?.cards?.linearPosted === true;
-            const results = await this.runTools(calls, turn, sources, historyCalls, searchedInTurn, refusedLinear);
+            const results = await this.runTools(calls, turn, sources, historyCalls, searchedInTurn, refusedLinear, turnUrls);
             if (results === null) {
               logger.info({ event: 'access_lost' }, 'access lost while answering');
               return null;
@@ -603,9 +603,9 @@ export class Assistant {
   private async countSearches(userId: number, response: Anthropic.Message, urls: Set<string>, search: { unrecorded: number }): Promise<void> {
     for (const block of response.content) {
       if (block.type === 'web_search_tool_result' && Array.isArray(block.content)) {
-        for (const result of block.content) addSearchUrl(urls, result.url);
+        for (const result of block.content) addTurnUrl(urls, result.url);
       } else if (block.type === 'text') {
-        for (const citation of block.citations ?? []) if (citation.type === 'web_search_result_location') addSearchUrl(urls, citation.url);
+        for (const citation of block.citations ?? []) if (citation.type === 'web_search_result_location') addTurnUrl(urls, citation.url);
       }
     }
     const count = webSearchRequests(response.usage);
@@ -650,6 +650,7 @@ export class Assistant {
     historyCalls: { count: number },
     searched: boolean,
     refusedLinear: ReadonlySet<number>,
+    turnUrls: Set<string>,
   ): Promise<Anthropic.ToolResultBlockParam[] | { final: string; record?: false } | null> {
     const results: Anthropic.ToolResultBlockParam[] = [];
     const refusal = calls.some((call, index) => refusedLinear.has(index) && (call.name === 'create_issue' || call.name === 'add_comment'))
@@ -682,6 +683,8 @@ export class Assistant {
       if (outcome === null) return null;
       if ('final' in outcome) return { final: outcome.final, ...(outcome.record === false ? { record: false } : {}) };
       if (!outcome.isError) sources.note(call.name, outcome.content, call.input);
+      // Only the structured addresses a tool opted in; never anything read from its text.
+      if (!outcome.isError) for (const url of outcome.links ?? []) addTurnUrl(turnUrls, url);
       // A tool name is model output; only names of real tools reach the log.
       const tool = isToolName(call.name) ? call.name : 'unknown_tool';
       this.options.logger.debug({ event: 'tool_call', tool, isError: outcome.isError }, 'tool call');
@@ -754,7 +757,7 @@ export class Assistant {
    * chat's stored messages in the range, read under the window's access rule.
    * At most MAX_HISTORY_CALLS per turn; later calls are not run.
    */
-  private async askHistory(input: unknown, turn: Turn, historyCalls: { count: number }): Promise<{ content: string; isError: boolean }> {
+  private async askHistory(input: unknown, turn: Turn, historyCalls: { count: number }): Promise<ToolOutcome> {
     const fail = (error: string) => ({ content: JSON.stringify({ error }), isError: true });
     const parsed = inputSchemas.ask_chat_history.safeParse(input ?? {});
     if (!parsed.success) return fail(`invalid input: ${parsed.error.issues.map((issue) => issue.message).join('; ')}`);
@@ -782,7 +785,7 @@ export class Assistant {
    * Lost access at the final check returns null for silence. No model round
    * ever reads the summary.
    */
-  private async askSummary(input: unknown, turn: Turn): Promise<{ content: string; isError: boolean } | { final: string; record?: false } | null> {
+  private async askSummary(input: unknown, turn: Turn): Promise<ToolOutcome | { final: string; record?: false } | null> {
     const fail = (error: string) => ({ content: JSON.stringify({ error }), isError: true });
     const parsed = inputSchemas.summarize_chat.safeParse(input ?? {});
     if (!parsed.success) return fail(`invalid input: ${parsed.error.issues.map((issue) => issue.message).join('; ')}`);
@@ -967,8 +970,8 @@ function answerText(content: Anthropic.ContentBlock[]): string {
   return texts.map((block) => block.text).join(lastSearch >= 0 ? '' : '\n').trim();
 }
 
-function addSearchUrl(urls: Set<string>, raw: string): void {
-  const normalized = normalizeSearchUrl(raw);
+function addTurnUrl(urls: Set<string>, raw: string): void {
+  const normalized = normalizeTurnUrl(raw);
   if (normalized !== null) urls.add(normalized);
 }
 
