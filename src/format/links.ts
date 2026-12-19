@@ -24,9 +24,10 @@ import { escapeText } from './html';
  * One more kind of link stays clickable: an address the turn vouches for
  * (`LinkPolicy.turnUrls`), compared whole and written with its scheme. A turn
  * vouches for its web search results, the links the asker typed in their own
- * messages (`askerLinkSet`; never forwarded text, quotes, files or
- * transcripts), and the addresses Rais's own tools returned as structured
- * fields (`ToolOutcome.links`), never addresses found in text a tool read.
+ * messages, as Telegram's own entities mark them (`askerLinkSet`; never
+ * forwarded text, quote blocks, files or transcripts), and the addresses
+ * Rais's own tools returned as structured fields (`ToolOutcome.links`), never
+ * addresses found in text a tool read.
  */
 
 /** Our own Telegram chats: t.me links to them stay clickable. */
@@ -90,6 +91,39 @@ export function turnLinkSet(urls: Iterable<string>): Set<string> {
     if (normalized !== null) set.add(normalized);
   }
   return set;
+}
+
+/** A Telegram message entity as the asker link rule reads it: the fields of the Bot API `MessageEntity` it needs. */
+export interface MessageEntityLike {
+  type: string;
+  /** In UTF-16 code units, as Telegram gives it. */
+  offset: number;
+  length: number;
+  url?: string;
+}
+
+const QUOTE_ENTITIES = new Set(['blockquote', 'expandable_blockquote']);
+const WRITTEN_SCHEME = /^https?:\/\//i;
+
+/**
+ * The web addresses the asker linked in one of their own messages, normalized as `turnLinkSet` does: the text of each
+ * `url` entity written with an http(s) scheme, and the address of each `text_link` entity. Telegram's own entities are
+ * the only source, so an address written inside a longer link, or a link cut short, is never vouched for on its own.
+ * An entity that overlaps a quote block is someone else's words and is skipped. `text` and `entities` are one original
+ * message's text or caption, before any mention is cut, never a forward's.
+ */
+export function askerLinkSet(text: string, entities: readonly MessageEntityLike[]): Set<string> {
+  const quotes = entities.filter((entity) => QUOTE_ENTITIES.has(entity.type));
+  const quoted = (entity: MessageEntityLike): boolean => quotes.some((quote) => entity.offset < quote.offset + quote.length && quote.offset < entity.offset + entity.length);
+  const urls: string[] = [];
+  for (const entity of entities) {
+    if (quoted(entity)) continue;
+    if (entity.type === 'url') {
+      const written = text.slice(entity.offset, entity.offset + entity.length);
+      if (WRITTEN_SCHEME.test(written)) urls.push(written);
+    } else if (entity.type === 'text_link' && entity.url !== undefined) urls.push(entity.url);
+  }
+  return turnLinkSet(urls);
 }
 
 const NO_TARGETS: TelegramTargets = { chatIds: [], usernames: [], invites: [] };
@@ -278,24 +312,6 @@ function pieces(text: string): { at: number; text: string }[] {
 function askerHandles(asker: string): Set<string> {
   const [visible] = normalized([asker]);
   return new Set([...visible!.matchAll(/@([A-Za-z0-9_]+)/g)].map((match) => match[1]!.toLowerCase()));
-}
-
-/**
- * The web addresses the asker typed with their scheme, normalized as `turnLinkSet` does. They are found in the visible
- * text exactly as links are found in model text, so an echo of one compares equal and anything longer or different does
- * not. `asker` must hold only the asker's own typed words: never forwarded text, a quote, a file or a transcript.
- */
-export function askerLinkSet(asker: string): Set<string> {
-  const [visible] = normalized([asker]);
-  const text = visible!;
-  const urls: string[] = [];
-  for (const piece of pieces(text)) {
-    if (!linkLike(piece.text)) continue;
-    const [start, stop] = candidateRange(piece.text);
-    const parsed = parsedCandidate(text.slice(piece.at + start, urlEnd(text, piece.at + start, piece.at + stop)));
-    if (parsed !== null && parsed.scheme !== undefined) urls.push(parsed.url.href);
-  }
-  return turnLinkSet(urls);
 }
 
 /** Where a URL starting at `from` ends for Telegram, without the punctuation after it; never before `atLeast`. */

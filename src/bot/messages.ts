@@ -99,6 +99,12 @@ function wordsOf(message: Message): { text: string; entities: readonly MessageEn
   return null;
 }
 
+/** The web addresses a message's sender linked in its text or caption, read from Telegram's entities before any mention is cut. */
+function linksOf(message: Message): Set<string> {
+  const words = wordsOf(message);
+  return words === null ? new Set() : askerLinkSet(words.text, words.entities);
+}
+
 /** Whether a message mentions the bot in its text or caption (an @handle, a text mention or a /command@handle). */
 export function mentionsBot(message: Message, me: UserFromGetMe): boolean {
   const words = wordsOf(message);
@@ -344,7 +350,7 @@ export function messageComposer(options: MessageHandlerOptions): { composer: Com
 
   /** Builds the turn of a launch: where its answer goes, who asked, what it carries. */
   function buildTurn(launch: Launch, tier: Exclude<Tier, { kind: 'none' }>, key: string, execChat: boolean, store: Map<string, Exchange>): Turn {
-    const { ctx, message, text, candidates, voices, forwarded } = launch;
+    const { ctx, message, text, askerLinks, candidates, voices, forwarded } = launch;
     const from = message.from!;
     const isPrivate = message.chat.type === 'private';
     const placement: Placement = {
@@ -366,6 +372,7 @@ export function messageComposer(options: MessageHandlerOptions): { composer: Com
       placement,
       key,
       text,
+      askerLinks,
       isPrivate,
       chat,
       asker,
@@ -412,7 +419,9 @@ export function messageComposer(options: MessageHandlerOptions): { composer: Com
     const { parts } = burst;
     const anchor = parts.find((part) => part.addressed !== null);
     if (anchor === undefined) return false;
-    const text = joinWords(parts.filter((part) => !isForwarded(part.message)).map((part) => part.words));
+    const own = parts.filter((part) => !isForwarded(part.message));
+    const text = joinWords(own.map((part) => part.words));
+    const askerLinks = new Set(own.flatMap((part) => [...linksOf(part.message)]));
     const candidates: Candidate[] = [];
     const voices: VoiceItem[] = [];
     const forwarded: string[] = [];
@@ -460,6 +469,7 @@ export function messageComposer(options: MessageHandlerOptions): { composer: Com
       ctx: anchor.ctx,
       message: anchor.message,
       text,
+      askerLinks,
       candidates,
       voices,
       forwarded,
@@ -500,6 +510,7 @@ function mergeLaunches(launches: readonly Launch[]): Launch {
   return {
     ...last,
     text: joinWords(launches.map((launch) => launch.text)),
+    askerLinks: new Set(launches.flatMap((launch) => [...launch.askerLinks])),
     candidates,
     voices,
     // Only trusted launches (no forward, no forwarded caption) ever join a queued entry.
@@ -579,6 +590,8 @@ interface Launch {
   message: Message;
   /** The sender's own words in arrival order, with a leading /deep when one was typed. */
   text: string;
+  /** The web addresses the sender linked in their own messages of the burst (`askerLinkSet`). */
+  askerLinks: ReadonlySet<string>;
   candidates: Candidate[];
   voices: VoiceItem[];
   /** The forwarded texts and captions, each labelled with where it came from. */
@@ -627,6 +640,8 @@ interface Turn {
   placement: Placement;
   key: string;
   text: string;
+  /** The web addresses the asker linked in their own messages of the turn; the answer may show them clickable. */
+  askerLinks: ReadonlySet<string>;
   isPrivate: boolean;
   chat: { id: number; type: string };
   /** Who asked and in which tier: the key space the answer is stored under. */
@@ -807,8 +822,7 @@ function replySender(turn: Turn, allowed: () => Promise<boolean>, tier: 'exec' |
         links: {
           telegram: withBotUsername(options.linkTargets, ctx.me.username),
           asker: turn.text,
-          // turn.text holds only the sender's own typed words and captions; forwards, quotes and transcripts live elsewhere.
-          turnUrls: new Set([...reply.turnUrls, ...askerLinkSet(turn.text)]),
+          turnUrls: new Set([...reply.turnUrls, ...turn.askerLinks]),
           ...(register ? { register } : {}),
         },
       },
