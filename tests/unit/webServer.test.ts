@@ -24,16 +24,8 @@ function expectSecurityHeaders(headers: Record<string, string>): void {
 }
 
 describe('web server', () => {
-  it('serves the home and privacy pages with the security headers and no scripts', async () => {
+  it('serves the privacy page with the security headers and no scripts', async () => {
     server = await startWebServer({ port: 0, logger, calendar: null });
-    const home = await rawRequest(server.port, 'GET', '/');
-    expect(home.status).toBe(200);
-    expectSecurityHeaders(home.headers);
-    expect(home.body).toContain('Rais is the assistant of the Uzbekistan Students Union');
-    expect(home.body).toContain('href="/privacy"');
-    expect(home.body).toContain('One UzSU Google account creates meetings and sends the invitations.');
-    expect(home.body).toContain('Members connect nothing');
-    expect(home.body).not.toMatch(/free and busy|free\/busy|connect their own/i);
     const privacy = await rawRequest(server.port, 'GET', '/privacy');
     expect(privacy.status).toBe(200);
     expectSecurityHeaders(privacy.headers);
@@ -47,9 +39,7 @@ describe('web server', () => {
     expect(privacy.body).toContain('access setting of the Google Meet calls it creates');
     expect(privacy.body).not.toMatch(/free and busy|each connected member/i);
     expect(privacy.body).toContain('Germany');
-    for (const page of [home.body, privacy.body]) {
-      expect(page).not.toMatch(/<script|src="http|<link /i);
-    }
+    expect(privacy.body).not.toMatch(/<script|src="http|<link /i);
   });
 
   it('answers 404 for an unknown route and 405 with Allow for another method', async () => {

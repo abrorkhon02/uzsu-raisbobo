@@ -308,7 +308,7 @@ async function main(): Promise<void> {
     logger.info({ event: 'access_register_off' }, 'access register off: people.json and Superheroes only');
   }
   if (app.reminders === null) logger.info({ event: 'reminders_off' }, 'reminders off: no config/departments.json');
-  // The web server serves the home and privacy pages and the Google sign-in; it runs only with the calendar on.
+  // The web server serves the home page (built in memory from site/), the privacy notice and the Google sign-in; it runs only with the calendar on.
   let web: WebServer | null = null;
   if (calendarConfig.on && app.calendar !== null) {
     // A port that cannot be bound leaves the calendar's web routes down, never the bot.

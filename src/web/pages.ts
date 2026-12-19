@@ -1,4 +1,5 @@
-// The pages of rais.studentsunion.uz: plain static HTML, no scripts, no external assets.
+// The small pages of rais.studentsunion.uz (privacy notice, sign-in results, errors): plain static HTML, no scripts,
+// no external assets. The home page is built from site/ (see home.ts).
 
 import { escapeText as escapeHtml } from '../format/html';
 
@@ -30,17 +31,6 @@ ${body}
 </body>
 </html>
 `;
-}
-
-export function homePage(): string {
-  return layout(
-    'Rais',
-    `<h1>Rais</h1>
-<p>Rais is the assistant of the Uzbekistan Students Union (UzSU) in Telegram. It answers questions about UzSU and helps the team with its work.</p>
-<h2>Google Calendar</h2>
-<p>One UzSU Google account creates meetings and sends the invitations. Rais creates the events and Google Meet calls in that account's calendar when the team asks for it. Members connect nothing and share no calendar.</p>
-<p>How Rais handles that data is described in the <a href="/privacy">privacy notice</a>.</p>`,
-  );
 }
 
 export function privacyPage(): string {
