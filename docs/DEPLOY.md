@@ -148,7 +148,7 @@ Fields:
 - `mail`: `{ "<LABEL>": [telegramIds] }`, the readers of each mailbox; each must be an exec.
 - `alerts`: `{ chatKey, topicId }`, an exec group by key and an optional topic (greater than 1) that gets a copy of each new application alert.
 - `owner`: the Telegram id that may run `/access` in private chat; must be an exec.
-- `members`: `{ dailyRequests, maxAnswerTokens }`, defaults 100 (1 to 100) and 600 (100 to 600). Members are everyone in a configured group who is not an exec; they get short Haiku answers from `config/knowledge.members.md` and the Notion pages published to the web.
+- `members`: `{ dailyRequests, maxAnswerTokens }`, defaults 200 (1 to 200) and 600 (100 to 600). Members are everyone in a configured group who is not an exec; they get short Haiku answers from `config/knowledge.members.md` and the Notion pages published to the web.
 
 An invalid file stops the start with one message that names every field and rule that failed, never a value. Startup logs `access_register_on` (or `access_register_off` when the file is absent, which keeps the behaviour from before the register: `people.json` plus the Superheroes group, the member tier off).
 
@@ -166,7 +166,7 @@ Upgrade from `people.json` plus `BRIEF_TELEGRAM_ID` plus mailbox readers:
 4. Application alert team leads in `config/application-routes.json` must all be execs in the register.
 5. Optional: write `config/knowledge.members.md`, the fact sheet of the member tier (at most 20,000 characters; the exec sheet `config/knowledge.md` is never shown to members). Without it members are answered from the Notion pages published to the web only.
 6. Set the Anthropic workspace spend limit to USD 120 or lower, the backstop behind the two pools.
-7. Check the limits before the start: `MONTHLY_BUDGET_USD` at most 70, `MEMBER_MONTHLY_BUDGET_USD` at most 50, and in the register `dailyRequests` 1 to 100 and `maxAnswerTokens` 100 to 600. A value above its maximum stops the start.
+7. Check the limits before the start: `MONTHLY_BUDGET_USD` at most 70, `MEMBER_MONTHLY_BUDGET_USD` at most 50, and in the register `dailyRequests` 1 to 200 and `maxAnswerTokens` 100 to 600. A value above its maximum stops the start.
 8. Deploy the release (section 2). Run `npx prisma migrate deploy` before the start: migration `20261215140000_knowledge_page_public` adds `public_url`, a nullable link, to `knowledge_pages`. Members see nothing until the next sync reads it; the next sync (every two Berlin hours) does.
 9. Restart, check the log for `access_register_on`, run `/access` as the owner in private chat and run the smoke check.
 

@@ -49,7 +49,7 @@ the single owner of:
 - `alerts`: `{ chatKey, topicId }`, the exec group (by key) and optional
   topic (greater than 1) that gets a copy of each new application alert.
 - `owner`: the Telegram id that may run `/access`; must be an exec.
-- `members`: `{ dailyRequests, maxAnswerTokens }`, defaults 100 (1 to 100) and
+- `members`: `{ dailyRequests, maxAnswerTokens }`, defaults 200 (1 to 200) and
   600 (100 to 600).
 
 Startup validates the file with zod like the other config files. An invalid
@@ -81,6 +81,9 @@ Every update gets one tier, from live membership:
   members group. The tier exists only while the register is on.
 - **none**: everyone else. Silence: no reply, no typing indicator, no error;
   `/start` from a stranger gets nothing either.
+
+An **officer** is a non-exec in an exec group while the member tier is on; see
+"Officers" below.
 
 Membership is `getChatMember` on each configured group, with status `creator`,
 `administrator`, `member`, or `restricted` with `is_member: true`. The answer
@@ -121,6 +124,47 @@ any exec group), so the scheduled reminders in Superheroes include execs of
 other exec groups; this is the owner's design. The private pings that follow a group post and a new-task
 notice are withheld when the person is not an exec right now or when the
 lookup fails.
+
+### Officers
+
+An officer is a non-exec in a configured exec group while the member tier is
+on (the register has `members`). The officer tier exists only while the
+register is on and the member tier is on; with the member tier off, the same
+person gets no tier.
+
+- Who is an officer: in a configured exec group, any sender who is not in the
+  register's `exec` list (the message proves membership of that group, so no
+  lookup is made); in private chat, a person not in the register's `exec` list
+  who is a member of any configured exec group right now. A failed or refused
+  lookup denies. In a members group the sender is a member, never an officer.
+  The officer tier is checked again before every model call and before each
+  model call's tool dispatch like the other tiers (`officerIn`).
+- Model and limits: an officer runs the member path, on `claude-haiku-5-5` at
+  effort `low` with the member `maxAnswerTokens`, the member daily request
+  cap and the member monthly pool, at most 2 tool rounds and 3 tool calls per
+  round. Web search is not offered to an officer.
+- Tools: the member knowledge, memory, reminder, Google file and meeting tools
+  (not `whats_new`), plus the Linear read tools, the Linear write tools and
+  the status round tools only when the person's register entry carries a
+  Linear id (`linearId`). An officer with no register entry or no Linear id
+  gets the member tools alone and is told to ask leadership to link their
+  Linear account.
+- Linear scope: the person's Linear user must exist and be active, and the
+  teams are the Linear teams that user is a member of (`OfficerScope`), cached
+  per Linear user for 10 minutes. Every Linear read and write is limited to
+  those teams; `me` resolves by the person's Linear email. A failed Linear
+  lookup refuses, never widens. At the press of a card the scope is read
+  fresh.
+- Linear writes: an officer may propose `set_due_date`, `set_state`, `assign`,
+  `update_issue`, `update_issues`, `add_comment` and `create_issue`, each
+  behind a confirmation card, at most 20 confirmed changes per Berlin day
+  (`OFFICER_DAILY_CHANGES`; an `update_issues` card counts its items). The
+  cap is checked at the proposal and again at the press. An assignee must be
+  a member of the issue's team.
+- Not offered to officers: polls, pins, Notion edits, register writes,
+  `save_to_knowledge`, pings (`mention_people`, `poll_non_voters`), mail, the
+  brief, archiving. A call to any tool outside the officer set returns an
+  error result and logs `officer_tool_refused`.
 
 ### Chats
 
@@ -303,10 +347,9 @@ Answers and Sources, option A). Code: `src/format/`.
   first paragraph (three lines at most) as the summary and the rest as details.
   Details are cut at a line boundary with `…` at 3000 characters (exec) or 1200
   (member).
-- Search links: a link in an answer stays clickable when its normalized address (http or https,
-  scheme and host lowercased, path, query and fragment as written) equals an address the
-  web search returned in the same turn (result blocks and text citations). Every other link
-  follows the rule above; cards, reminders and mail summaries trust no search result.
+- Links: every model answer passes the link rule of `src/format/links.ts` before it is sent;
+  see "Links in answers" below. Cards, reminders and mail summaries use the unasked policy of
+  that rule, with no asker and no vouched addresses.
 - Sources: the pages the knowledge tools returned during the answer. Pages opened
   with `get_knowledge_page` win; with none, the top `search_knowledge` hits; at most
   three, deduplicated by url. One line under the summary,
@@ -322,6 +365,58 @@ Answers and Sources, option A). Code: `src/format/`.
   plain text, logging `answer_html_rejected`. The window holds each answer as the
   plain text people saw (the summary, sources line and details quote, without
   markup), so follow-up questions have the whole answer.
+
+### Links in answers
+
+The one owner of the link rule is `src/format/links.ts`. `filterLinks` applies it to
+Telegram HTML; `filterPlainLinks` applies it to plain text sent when Telegram refuses the
+HTML; `unaskedPolicy` is the policy without an asker, for every text that is not an answer
+to a person (cards, reminders, mail summaries, alerts).
+
+- Trusted sites: a link stays clickable on `linear.app`, `meet.google.com`, on `notion.so`,
+  `notion.com`, `notion.site` and their subdomains, and on `studentsunion.uz` and its
+  subdomains. Links to our own Telegram chats stay clickable on `t.me`: the configured
+  group chat ids (`/c/<number>`), configured invite paths (`/+hash`, `/joinchat/hash`) and
+  configured public usernames (the bot's own included), with an optional post number and no
+  query or fragment. `telegram.me` and `telegram.dog` are never trusted.
+- Vouched addresses: a link stays clickable when its normalized address (http or https,
+  scheme and host lowercased, path, query and fragment as written) is one the turn vouches
+  for. A turn vouches for: the web search results it returned (result blocks and text
+  citations); the links the asker typed in their own messages, read from Telegram's own
+  entities (`url` entities written with an http(s) scheme and `text_link` entities, never
+  an entity that overlaps a quote block or a forward's text); and the addresses Rais's own
+  tools returned as structured fields (`ToolOutcome.links`), never addresses found in text
+  a tool read (a document, a mail body, a search excerpt). A t.me address is never vouched
+  for this way; only the Telegram rule above decides it.
+- Every other web link is made inert: an `<a href>` is removed and its text kept, with the
+  address in parentheses when it was a web link; bare links become plain text with the dots
+  and colons inside the address replaced by `[.]` and `[:]` and every `@` by `[@]`.
+- The rule judges the visible text as Telegram reads it: entities decoded, formatting tags
+  ignored, and the invisible format, control and combining characters Telegram drops
+  removed first, so a link split by bold, entities or invisible characters is still found.
+- `@handles` ping only when the asker wrote them in this turn or, in an exec answer, when
+  they name a person a ping-granting tool returned in the turn (`LinkPolicy.register`).
+  Any other `@` gets a zero-width joiner after it, so Telegram neither links nor notifies.
+  A `tg://user?id=` link stays only for an id of the same granted set.
+- A plain email address that Telegram would link is shown in a `<code>` span (kept in one
+  it already sits in); a surrounding formatting tag is closed and reopened around the code
+  span. An email split by a tag or inside a spoiler is made inert instead, and the plain
+  text fallback makes every email inert.
+
+### Live status while answering
+
+While a turn runs, the native typing indicator is sent at the start and again every 4.5
+seconds (`TYPING_EVERY_MS`). When an answer takes longer than 4 seconds (`STATUS_AFTER_MS`),
+one status message is posted in the same chat and topic, with link previews off, and is
+edited in place as the turn progresses (`src/bot/liveStatus.ts`). The steps are the real
+tool names, with playful lines grouped by what the tool does (knowledge, Linear, chat
+memory, mail, people, Notion, or the general rotation); without a running tool the lines
+rotate every 4 seconds for up to 90 seconds, after which the last line stays. Edits are at
+least 2 seconds apart. When the answer is ready the status message is deleted, the turn
+waiting at most 1.5 seconds for that cleanup. Every call is best effort: a failure is logged
+by event name only, and a 429 stops the edits and the rotation. The status text is never
+stored in chat memory and never logged. A follow-up that may end without an answer gets no
+status message.
 
 ## Discussion memory
 
@@ -449,6 +544,43 @@ for at most five seconds.
 per Berlin day under the `memory-purge:<date>` job-run key and checked every
 hour (and at startup), so a restart or a failed run is retried the same day.
 
+## Cross-chat summaries
+
+Every tier (exec, member, linked and unlinked officer) has one tool, `summarize_chat`
+(input `chat`, 1 to 100 characters). It summarises another configured UzSU group chat
+from its stored messages and saved facts. The code is `src/summaries/scope.ts` (the one
+access rule), `src/summaries/chatSummaries.ts` (target, roles, material) and
+`askSummary` in `src/assistant.ts`.
+
+- Naming a chat: the group key from the register, its branch and team words (for example
+  `DE InfoCom`, or `UK IT`), or its stored chat title. Each step matches across all
+  configured groups and then keeps only the groups the asker may summarise; a refused
+  group never appears in an ambiguous list. Several allowed matches answer as ambiguous
+  with their keys. A chat listed in `memory.exclude` is always refused.
+- Who may summarise: the rule reads the Structure roles stored for the asker's register
+  entry and the register's `globalRoles` at request time, plus a live Telegram membership
+  probe. A chairperson role (not `toConfirm`) allows every chat, tagged or not. Otherwise
+  the target must carry both `branch` and `team`, and the asker must hold a current
+  (not `toConfirm`, not `head-of-office`, not `officer`) role that grants it: a Global
+  executive for their team in any branch; a same-branch `branch-leadership` role whose
+  role text names secretary-general or deputy; a same-branch role of the target team; or
+  current membership of the target group. An asker with no role is refused without a
+  lookup. The check runs again with fresh roles and membership right before delivery.
+- Material and model call: the newest 30 stored messages of the target chat and up to 50
+  saved facts of that chat, with emails and phone numbers redacted from the message text,
+  sender names, title and facts. Exec-only rows and facts are included only when the
+  delivery is private to an exec. One helper model call (`claude-haiku-5-5`, effort low,
+  at most 1,500 output tokens) is charged to the asker's hourly limit (one slot) and tier
+  pool; the summary is redacted, cut to 3,800 characters and passed through the plain
+  text link rule.
+- Delivery: in the asker's private chat or in the summarised chat itself, the summary is
+  the final answer of the turn and is not stored in chat memory. In any other group the
+  summary is sent to the asker privately and the group gets one fixed line
+  (`I replied to you privately.`; `Start a private chat with me first, then ask again.`
+  when the asker never started the bot). An ambiguous match asked in a group goes
+  privately. A refusal is one plain line and never names a chat the asker may not read.
+  Lost access at the final check ends the turn silently.
+
 ## Models and cost
 
 - Web search: both tiers are offered Anthropic's `web_search_20250305` server tool with
@@ -475,7 +607,7 @@ hour (and at startup), so a restart or a failed run is retried the same day.
   (default 600, at most 600). At most 2 tool rounds, so up to 3 model calls for
   one counted request. The member fact sheet is `config/knowledge.members.md`; it is read only
   with the access register (the member tier needs it), so without the register
-  an invalid or oversized sheet does not stop the start. A daily cap per Telegram id (`dailyRequests`, default 100, 1 to 100) is taken
+  an invalid or oversized sheet does not stop the start. A daily cap per Telegram id (`dailyRequests`, default 200, 1 to 200) is taken
   before the first call. The daily cap is a fairness limit; the USD 50 monthly pool stays the spend ceiling. The member system prompt (`MEMBER_PROMPT`) tells
   RaisBobo to answer briefly on UzSU (facts only from the fact sheet and
   knowledge pages), life in Germany and the UK, student life and subjects,
@@ -700,6 +832,70 @@ Both tiers get three tools, `set_reminder`, `list_reminders` and `cancel_reminde
 - `cancel_reminder` takes the short id (at least 4 characters) or words of the text. A member cancels only their own; an exec also cancels any reminder of the group they ask in, and never another person's private one. Several matches cancel nothing and ask which.
 - The per-turn context line carries the Berlin time of day and UTC offset (`Today is 2026-11-08, 13:00, UTC+01:00 (Europe/Berlin).`), so the model can resolve "in 2 hours" and "at 18:00". It sits in the user message, never in a cached system block.
 - Delivery: a one-minute tick sends due reminders (see DEPLOY.md, "Chat reminders tick").
+
+## Polls and pins
+
+Execs only (`POLL_TOOLS`; never offered to members or officers). `create_poll`,
+`close_poll`, `pin_message` and `unpin_message` post a confirmation card in the chat and
+topic of the request and act only when the asker presses Do it; `poll_results` is
+read-only. A card follows the same rules as every other card (asker's press only, 10
+minute expiry, fresh exec check before the proposal and at the press).
+
+- `create_poll`: a native Telegram poll in this chat and topic. Question 1 to 300
+  characters, 2 to 12 options of at most 100 characters each. A poll is named (who voted
+  what is recorded) unless the person asks for an anonymous one; one answer each unless
+  several answers are asked for. A named poll lets members add their own options by
+  default (`allow_adding_options`); `allow_adding_options: false` turns it off, and an
+  anonymous poll never allows it. A chat in `memory.exclude` refuses every poll, because a
+  poll keeps its votes. A posted poll cannot be edited by Rais: close it and post a new
+  one.
+- Storage: only polls Rais created are stored (`polls`: Telegram poll id, chat, topic,
+  message, question, options, flags, creator, time and Telegram's latest snapshot of
+  options, counts and closed state; `poll_answers`: one current vote per person and poll
+  with the option persistent ids and the display name at vote time). Votes and counts
+  come from Telegram's `poll_answer` and `poll` updates (`src/bot/polls.ts`): a vote
+  replaces the person's earlier one, a retracted vote deletes the row, and votes of an
+  anonymous poll are not stored (counts only). Options added by members are read from the
+  snapshot with the name Telegram reports as adding them. The daily memory purge deletes
+  polls and their votes created more than 180 days ago.
+- `close_poll`: stops a poll Rais created in this chat that is still open and stores
+  Telegram's final counts; a poll already closed or not in this chat ends the card as
+  closed.
+- `poll_results`: results of a poll Rais created, picked by part of its question or the
+  latest one in the topic. It reads only polls of chats the asker may read under the chat
+  memory rule; in a group only that group's polls, in private chat every chat the asker
+  may read. An anonymous poll shows counts per option and the voter total. A named poll
+  shows votes per option and at most 50 named voters with the option numbers they chose;
+  the voter name is the register name, else the people.json name, else the Telegram name
+  stored with the vote. When the stored names disagree with Telegram's counts the result
+  marks the names as possibly out of date and reports no unattributed count. A poll stored
+  before the snapshot existed places no voter under an option.
+- `pin_message` and `unpin_message`: pin or unpin the message the asker replied to, else
+  Rais's latest poll in this chat. A pin is silent (`disable_notification`). A bot without
+  the pin right ends the card with the rights reason and changes nothing.
+
+## Pinging people
+
+Execs only. Two tools return mention tokens the model copies into its answer:
+`mention_people` (1 to 20 names or Telegram usernames, matched exactly against the
+people register, never by email; at most 20 people per tool call) and `poll_non_voters`
+(the register people who are in a named poll's chat right now and have not voted, at
+most 50 listed, checked against at most 150 register people; only for a named poll in a
+group, so an anonymous or private-chat poll is refused; when membership cannot be
+checked, nobody is listed and the result says so). A person's token is their `@handle`,
+else a `tg://user?id=` Markdown link.
+
+- A mention token pings only when a ping-granting tool returned that person in the same
+  turn; any other `@handle` gets a zero-width joiner and does not notify (see "Links in
+  answers"). At most 50 people may be pinged in one answer in all, of which at most 20
+  through `mention_people`.
+- Both tools are refused in a turn that carries a file, a public Google file, web search
+  results or another person's recording; a file turn also refuses `mention_people` and
+  `poll_non_voters` before any lookup. In a turn where untrusted content returned, the
+  grant set is closed and every grant already made is dropped, so no later call or
+  final text can ping anyone.
+- These are separate from the private pings that follow a reminder, a new-task notice or
+  a group post (see "Honks and pings").
 
 ## Photos and PDFs
 
@@ -1011,6 +1207,47 @@ Rows that existed before migration
 `20261215140000_knowledge_page_public` have no link and stay hidden from members
 until the first sync after it.
 
+### Notion writes
+
+Execs only, offered when at least one Notion workspace token is set (`notion_create_page`,
+`notion_append`, `notion_update_property`). Each posts a confirmation card and writes only
+when the asker presses Do it; the card follows the rules of every other card (asker's
+press only, 10 minute expiry, fresh exec check before the proposal and at the press, the
+payload cleared when the card resolves and swept after 24 hours). The card must fit in
+one Telegram message; a card too long for the limit is refused.
+
+- Targets: only pages already in the knowledge index (a stored page id or a Notion page
+  link, resolved as `get_knowledge_page` resolves it). `notion_create_page` creates a page
+  below an indexed parent page; `notion_append` adds text at the end of an indexed page;
+  `notion_update_property` changes one property of an indexed database row. The indexed
+  page picks the workspace, and the write uses that workspace's token. A missing token for
+  that workspace, an unknown page or unknown property, an unsupported property type or a
+  change that would not alter the value is refused before any card.
+- Text limits: title up to 200 characters, `notion_create_page` and `notion_append` text
+  up to 3,000 characters, property name up to 100 characters, property value up to 2,000
+  characters. Plain text becomes blocks: lines starting `# `, `## ` or `### ` are headings,
+  `- ` or `* ` bullets, `1. ` numbered items, `[ ] ` or `[x] ` to-dos; a blank line ends a
+  paragraph, and consecutive other lines form one paragraph with line breaks kept. Rich
+  text is split into items of at most 2,000 characters, and Notion accepts at most 100
+  blocks per request; a larger page or append is sent in several requests. If a later
+  request fails after an earlier one succeeded, the card ends as partly written with the
+  page link. The property types that can be changed are `title`, `rich_text`, `select`,
+  `status`, `date` (a real `YYYY-MM-DD` date), `checkbox` and `number`; a select or status
+  value must be an existing option of the property. A property change card shows the
+  current and the new value.
+- At the press: the target must still be in the index with the card's workspace, and a
+  property change must find the same type, the option still present and the same current
+  value as the card showed; otherwise nothing is written and the card ends with the reason.
+- Emails: Notion pages are public by link, so no email address may appear in any outbound
+  text (title, body, property name, property value), plain or disguised (spaces as `(at)`
+  or `at`, encoded or entity forms, invisible characters). The check runs at the proposal
+  and again at the press; a refused write logs `notion_write_refused` with the kind and
+  reason and writes nothing.
+- After a write the page is re-read into the stored `knowledge_pages` row and the search
+  index, so later answers see the change; a failed refresh is logged
+  (`notion_refresh_failed`) and never fails the write. Logs carry `notion_write` with the
+  kind, the page id and the outcome (`done`, `partial`, `failed`), never page text.
+
 ## Mail (read-only)
 
 RaisBobo reads UzSU mailboxes that an operator names in `config/mailboxes.json`
@@ -1270,6 +1507,51 @@ also deletes that event at once.
 
 If Google refuses the account at the press (revoked or expired grant), the card says to ask leadership to
 reconnect it with `/calendar`.
+
+## Status rounds
+
+Execs and linked officers (for their own teams only) have two tools, `status_round` and
+`status_round_report`; members never get them. Both work only in a group chat; asked in
+private chat, the tool returns a refusal and sends nothing. The code is
+`src/statusRound.ts`, `src/statusRoundRules.ts` and the `status_round` and
+`status_round_report` handlers in `src/tools/runner.ts`.
+
+- `status_round` takes either `issues` (1 to 20 unique Linear identifiers) or a `filter`
+  (at least one of `team`, `due_within_days` 0 to 60, `states`), not both and not neither.
+  A filter reads open issues unless `states` is given, matches states by the Linear
+  workflow state of the issue's own team, sorts by due date then identifier, and asks
+  about at most 20 issues in one round; the rest are reported as truncated. An officer's
+  filter and every asked issue are limited to the officer's own teams.
+- One plain HTML message per assignee, posted in the forum topic whose name matches the
+  assignee's team (their Structure roles first, the highest level deciding, else the
+  register's team text; teams: leadership, operations, infocom, finance-coop, it,
+  strategy), or in the topic the request came from when no team topic matches. If the
+  mapped topic is gone, the ask goes to the asking topic. The message mentions the person
+  with a `tg://user` link, names each issue with its link, identifier, title and the
+  first sentence of the description cut to 120 characters, and ends with the fixed line
+  `Reply to this message: done, in progress or blocked, and a new date if it moves.` One
+  person's issues are split across messages that each stay under 3,500 characters.
+- Unassigned issues and assignees with no Telegram id in the register are skipped and
+  listed in the tool result; the result also names who was asked where and which message
+  ids were posted, and the model replies with one short line naming who was asked where.
+  `status_round` runs at most once per turn; it is refused in a turn with a file, search
+  results or another person's recording.
+- Stored in `status_asks` (chat, message, topic, person asked, asked issue identifiers,
+  who asked, ask time, answer time) and `forum_topics` (known topic names per chat). Asks
+  older than 30 days are deleted by the daily memory purge.
+- A reply to a status ask message resolves that message's whole round (all asks of the
+  same person with the same ask time); a reply to a later Rais message in the topic
+  resolves the replier's most recent round before that message within 7 days. The reply
+  block carries the asked person, the replier and the current Linear state (state, due
+  date, assignee, link) of the round's issues; a member gets no context block, and an
+  officer sees only issues of their own teams. The block tells the model to put every
+  change the reply implies into one `update_issues` card (`update_issue` when one issue
+  changes) for the replier to press, or no card when nothing changes. Only a reply by the
+  asked person marks the round's unanswered asks answered, and the mark runs when the turn
+  is admitted (after the daily cap and hourly rate checks).
+- `status_round_report` lists the status asks of this chat in the last 7 days, oldest
+  first: who was asked in which topic, whether they answered, and the issues; an officer
+  sees only asks that include an issue of their own teams.
 
 ## Application alerts
 
@@ -1791,7 +2073,11 @@ Link previews are off for every message.
 which counts as label `MAIN`, or `LINEAR_API_KEY_<LABEL>` with LABEL 1 to 20
 characters of `A-Z`, `0-9` and `_`; `LINEAR_API_KEY` and
 `LINEAR_API_KEY_MAIN` cannot both be set), `DATABASE_URL`, `GROUP_CHAT_ID`,
-optional `MONTHLY_BUDGET_USD` (exec pool, default 70), `MEMBER_MONTHLY_BUDGET_USD` (member pool, default 50), `MODEL_DEFAULT`, `MODEL_STRONG`, `LOG_LEVEL`,
+optional `MONTHLY_BUDGET_USD` (exec pool, default 70, at most 70), `MEMBER_MONTHLY_BUDGET_USD` (member pool, default 50, at most 50),
+`WEB_SEARCH_DAILY_PER_USER` (default 50, 0 to 1000, 0 is off),
+`ELEVENLABS_API_KEY` (optional, no spaces, at least 20 characters; unset means
+voice messages are not transcribed), `MODEL_DEFAULT`, `MODEL_STRONG`, `LOG_LEVEL`,
+`DEBUG` (must be unset; the start is refused when it is set),
 `BRIEF_TELEGRAM_ID` (fallback only: without `config/access.json` it is the one
 brief recipient; with the file present, setting it stops the start),
 `BRIEF_HOUR` (default 8), `NOTION_TOKEN_DE` and `NOTION_TOKEN_UK` (each
@@ -1800,16 +2086,22 @@ optional, no spaces, at least 20 characters; the legacy `NOTION_TOKEN` means
 `MAIL_WATCH_HOURS` (at most four Berlin hours, default `7,18`), `GITHUB_TOKEN`
 and `GITHUB_REPOS` (both or neither, at most 20 repositories), `HEALTH_URLS`
 (at most 10 https URLs), `HEALTH_FILES` (at most 10 `<absolute path>@<max age
-in hours>` entries), `DONE_STATE_NAME` (default `In Review`, 1 to 64
-characters) and `REMINDER_HOUR` (default 9). Door: `MEMBER_GROUP_CHAT_ID` (unset turns the door off),
+in hours>` entries), `VERIFY_DATABASE_URL` and `VERIFY_ADMIN_BASE_URL`
+(optional, application alerts), `APPLICATION_BASELINE_LIMIT` (default 1000,
+1 to 100000), `DONE_STATE_NAME` (default `In Review`, 1 to 64
+characters) and `REMINDER_HOUR` (default 9). Stop alert (outside the schema,
+read from the environment): `ALERT_TELEGRAM_ID` (default the register's
+`owner`), `HEARTBEAT_FILE` (default `~/.raisbobo/heartbeat`) and
+`HEALTH_ALERT_STATE_FILE` (default `~/.raisbobo/health-alert-state`). Door: `MEMBER_GROUP_CHAT_ID` (unset turns the door off),
 `LINK_FORM`, `LINK_NOTION`, `LINK_INFOCOM_TEAM`, `LINK_OPERATIONS_TEAM`,
 `LINK_INFOCOM_CONTENT`, `LINK_IT_TEAM` (https URLs, required with the door),
 `REMINDER_HOURS` (48 only, default 48), `WACHTER_USER_ID`, `OBSERVER_USER_IDS`. Calendar (all five
 or the calendar is off): `RAIS_HTTP_PORT` (default 3390, `0` turns it off), `CALENDAR_TOKEN_KEY`
 (32 bytes, standard base64), `GOOGLE_OAUTH_CLIENT_FILE` (default `config/google-oauth.json`),
 `CALENDAR_ADMIN_TELEGRAM_ID`, `CALENDAR_ACCOUNT_EMAIL`. Files in `config/` (all server-only and gitignored, examples committed):
-`people.json`, `access.json` (the register; optional, see Access),
-`knowledge.md`, `knowledge.members.md` (the member fact sheet), `mailboxes.json`,
+`people.json`, `access.json` (the register; optional, see Access; its groups
+may carry `branch` and `team`, and it holds `memory.exclude` and
+`globalRoles`), `knowledge.md`, `knowledge.members.md` (the member fact sheet), `mailboxes.json`,
 `application-routes.json` and `departments.json`. When `config/mailboxes.json` exists, every
 `MAIL_PASSWORD_<LABEL>` variable it names must also be set. Config errors name
 the rule, never the value.
