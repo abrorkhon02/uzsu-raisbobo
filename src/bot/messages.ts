@@ -440,6 +440,7 @@ export function messageComposer(options: MessageHandlerOptions): { composer: Com
     const forwarded: string[] = [];
     let forwardedChars = 0;
     let forwardsDropped = 0;
+    let mediaDropped = false;
     for (const part of parts) {
       const from = isForwarded(part.message) ? forwardLabel(part.message) : undefined;
       const recording = voiceOf(part.message);
@@ -462,7 +463,10 @@ export function messageComposer(options: MessageHandlerOptions): { composer: Com
           }
         }
       }
-      if (candidates.length + voices.length >= BURST_MAX_FILES) continue;
+      if (candidates.length + voices.length >= BURST_MAX_FILES) {
+        if (recording !== null || file !== null) mediaDropped = true;
+        continue;
+      }
       if (recording !== null) voices.push({ candidate: recording, message: part.message, ctx: part.ctx, words: part.words, ...(from === undefined ? {} : { from }) });
       // A file someone else sent that cannot be used is dropped, like a replied-to one; it never refuses the turn.
       else if (file !== null) candidates.push(from === undefined ? file : { ...file, replied: true });
@@ -478,8 +482,9 @@ export function messageComposer(options: MessageHandlerOptions): { composer: Com
       }
     }
     const ids = [...new Set(parts.map((part) => part.message.message_id))].filter((id) => id !== anchor.message.message_id);
-    // Decided from the raw messages, before any attachment is filtered or any recording transcribed.
-    const inviteEligible = parts.every((part) => typedOnly(part.message));
+    // Decided from the raw messages, before any attachment is filtered; an own voice message stays eligible only once heard (`heardOwnWords`).
+    // A recording or file dropped at the cap may hold words the turn never hears, so no invite runs on it.
+    const inviteEligible = !mediaDropped && parts.every((part) => inviteSource(part.message, part.ctx.me.id));
     return startTurn({
       ctx: anchor.ctx,
       message: anchor.message,
@@ -511,19 +516,21 @@ function joinWords(words: readonly string[]): string {
 }
 
 /**
- * Whether a message is only words its sender typed: a text message (so no photo, document, audio, voice or other
- * attachment), not forwarded, not edited, not replying to or quoting any message. Anything else may carry somebody
- * else's words, a caption or a transcript.
+ * Whether a message may carry a Linear invite: a text message its sender typed, or the sender's own voice message
+ * (whose transcript then counts as their words), not forwarded, not edited, quoting nothing, and replying to nothing
+ * but one of the bot's own text messages. Anything else (a photo, document, audio file or video note, another
+ * person's message) may carry somebody else's words, a caption or a file.
  */
-export function typedOnly(message: Message): boolean {
+export function inviteSource(message: Message, botId: number): boolean {
+  const reply = message.reply_to_message;
   return (
-    typeof message.text === 'string' &&
+    (typeof message.text === 'string' || message.voice !== undefined) &&
     !isForwarded(message) &&
     message.edit_date === undefined &&
-    !hasReplyAnchor(message) &&
+    (!hasReplyAnchor(message) || (reply!.from?.id === botId && !isForwarded(reply!) && typeof reply!.text === 'string')) &&
     message.external_reply === undefined &&
     message.quote === undefined &&
-    !(message.entities ?? []).some((entity) => entity.type === 'blockquote' || entity.type === 'expandable_blockquote')
+    ![...(message.entities ?? []), ...(message.caption_entities ?? [])].some((entity) => entity.type === 'blockquote' || entity.type === 'expandable_blockquote')
   );
 }
 
@@ -536,8 +543,11 @@ function hasReplyAnchor(message: Message): boolean {
 /** Joins the launches of follow-ups that piled up behind a running turn into one: their words, files and recordings together, answered under the last message. */
 function mergeLaunches(launches: readonly Launch[]): Launch {
   const last = launches.at(-1)!;
-  const candidates = launches.flatMap((launch) => launch.candidates).slice(0, BURST_MAX_FILES);
-  const voices = launches.flatMap((launch) => launch.voices).slice(0, Math.max(0, BURST_MAX_FILES - candidates.length));
+  const allCandidates = launches.flatMap((launch) => launch.candidates);
+  const allVoices = launches.flatMap((launch) => launch.voices);
+  const candidates = allCandidates.slice(0, BURST_MAX_FILES);
+  const voices = allVoices.slice(0, Math.max(0, BURST_MAX_FILES - candidates.length));
+  const mediaDropped = candidates.length + voices.length < allCandidates.length + allVoices.length;
   const ids = new Set(launches.flatMap((launch) => [launch.message.message_id, ...launch.siblingIds]));
   ids.delete(last.message.message_id);
   return {
@@ -550,7 +560,7 @@ function mergeLaunches(launches: readonly Launch[]): Launch {
     forwarded: [],
     alsoStored: launches.flatMap((launch) => launch.alsoStored),
     siblingIds: [...ids],
-    inviteEligible: launches.every((launch) => launch.inviteEligible),
+    inviteEligible: !mediaDropped && launches.every((launch) => launch.inviteEligible),
   };
 }
 
@@ -634,7 +644,7 @@ interface Launch {
   siblingIds: number[];
   /** The burst began while an earlier turn of the sender in this conversation was still running. */
   followUp: boolean;
-  /** Every message of the launch is plain text the sender typed (`typedOnly`): the one fact a Linear invite may run on. */
+  /** Every message of the launch is plain text or an own voice message (`inviteSource`): the one fact a Linear invite may run on. */
   inviteEligible: boolean;
 }
 
@@ -927,6 +937,7 @@ async function handle(turn: Turn, person: Person): Promise<void> {
   if (files === null) return;
   const heard = await readVoices(turn, { pool: 'exec', userId: person.telegramId }, typed, allowed);
   if (heard === null) return;
+  heardOwnWords(turn, typed, heard);
   if (typed.length === 0 && files.length === 0 && heard === undefined && turn.forwarded.length === 0) return sender(turn, allowed, !deep)(line('emptyMention', options.pick));
   const { question, replyContext } = withVoice(turn, typed, heard);
   await applyStatusReply(turn, () => Promise.resolve({ kind: 'exec' }));
@@ -1147,6 +1158,24 @@ async function readVoices(
     return null;
   }
   return heardAny ? transcripts : undefined;
+}
+
+/**
+ * Adds the transcripts of the asker's own voice messages to the asker's words of the turn (`askerText`). A voice
+ * message that was not heard leaves the turn with no invite: its words are unknown.
+ */
+function heardOwnWords(turn: Turn, typed: string, transcripts: (string | undefined)[] | undefined): void {
+  const spoken: string[] = [];
+  for (const [index, item] of turn.voices.entries()) {
+    if (item.from !== undefined || item.candidate.replied === true || item.message.voice === undefined) continue;
+    const transcript = transcripts?.[index];
+    if (transcript === undefined) {
+      turn.facts.inviteEligible = false;
+      return;
+    }
+    spoken.push(transcript);
+  }
+  if (spoken.length > 0) turn.facts.askerText = [typed, ...spoken].filter((words) => words.length > 0).join('\n');
 }
 
 /** The question when someone asks about another person's recording without typing one. */

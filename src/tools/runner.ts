@@ -149,12 +149,16 @@ export interface TurnFacts {
   statusRoundSent?: boolean;
   /** Set once untrusted text (a public Google file) came back in the turn: later tools run as in a file turn. */
   untrusted?: boolean;
-  /** The text the asker typed in this turn, without the replied-to message, forwards, files or tool results. */
+  /**
+   * The asker's own words in this turn: what they typed and the transcripts of their own voice messages, without the
+   * replied-to message, forwards, files or tool results.
+   */
   askerText?: string;
   /**
-   * Set once, when the turn is built from the raw messages: every message is plain text the asker typed, with no
-   * attachment, forward, reply, quote or edit. Cleared when untrusted text (search results, a public file) enters the
-   * turn. The only fact the invite tool trusts.
+   * Set once, when the turn is built from the raw messages: every message is plain text the asker typed or their own
+   * voice message, with no other attachment, forward, quote or edit, and a reply only to one of the bot's own text
+   * messages. Cleared when an own voice message is not heard, or untrusted text (search results, a public file) enters
+   * the turn. The only fact the invite tool trusts.
    */
   inviteEligible?: boolean;
 }
@@ -683,7 +687,8 @@ export class ToolRunner {
 
   /**
    * Builds the card of a Linear invite. Invites run only in a private chat with an exec, from a turn whose every message
-   * is plain text the asker typed (`inviteEligible`); a group gets INVITE_PRIVATE_ONLY before anything is looked up.
+   * is plain text the asker typed or their own voice message (`inviteEligible`); a group gets INVITE_PRIVATE_ONLY before
+   * anything is looked up.
    * The person is an email or a register entry; an existing Linear user is added to the team and/or project, a new
    * email gets a workspace invite. The address or register name, the team (with its workspace when its key is in more
    * than one), the project and the role must each follow from the asker's own words; anything unclear is asked back.
@@ -2368,7 +2373,7 @@ const AUDIENCE_READS: ReadonlySet<ToolName> = new Set<ToolName>(['list_team_memb
 
 /** The fixed answer of the invite tool in any chat but a private one; nothing is looked up first. */
 export const INVITE_PRIVATE_ONLY = 'Invites work in a private chat with me.';
-export const INVITE_UNTRUSTED_TURN = 'Linear invites are proposed only from a message the person typed themselves: no file, photo, recording, forward, reply, quote, edit or search in the turn. Tell them to send the invite as a plain message of its own. Nothing was proposed.';
+export const INVITE_UNTRUSTED_TURN = 'Linear invites are proposed only from a plain message the person typed or their own voice message: no file, photo, audio file, forward, quote, edit or search in the turn, and no reply to anyone else\'s message. Tell them to send the invite as a plain message or voice message of its own. Nothing was proposed.';
 export const INVITE_NOT_TYPED = 'The person to invite must be written in the asker\'s own message. Tell them to type the address or register name. Nothing was proposed.';
 export const INVITE_GUEST_NOT_TYPED = 'A guest invite needs the word guest in the person\'s own message. Nothing was proposed.';
 export const INVITE_DESTINATION_UNCLEAR = 'The message names a WORKSPACE:KEY destination but no team was proposed. Ask which team the person should join, written as WORKSPACE:KEY. Nothing was proposed.';
