@@ -31,7 +31,7 @@ function client(answers: (Response | Error)[]) {
     if (!next) return Promise.reject(new Error('no answer'));
     return next instanceof Error ? Promise.reject(next) : Promise.resolve(next);
   };
-  const linear = new HttpLinearClient({ apiKey: KEY, logger, fetch: fetchStub, sleep: () => Promise.resolve() });
+  const linear = new HttpLinearClient({ apiKey: KEY, logger, fetch: fetchStub, sleep: () => Promise.resolve(), now: () => new Date('2026-12-01T12:00:00.000Z') });
   return { linear, sent, logs };
 }
 
@@ -309,5 +309,259 @@ describe('HttpLinearClient', () => {
       { id: 'u4', name: 'Bek N.', email: 'bek@uzsu.example' },
     ]);
     expect(sent.map((request) => request.variables)).toEqual([{ after: null }, { after: 'c1' }]);
+  });
+  it('adds a user to a team only when they are not a member, and sends the membership input', async () => {
+    const empty = { data: { team: { members: { nodes: [{ id: 'u1', name: 'A', email: 'a@example.test', active: true }], pageInfo: { hasNextPage: false, endCursor: null } } } } };
+    const { linear, sent } = client([json(empty), json(empty), json({ data: { teamMembershipCreate: { success: true } } })]);
+
+    expect(await linear.addTeamMember('t1', 'u1')).toBe('already');
+    expect(await linear.addTeamMember('t1', 'u2')).toBe('added');
+    expect(sent.map((request) => request.variables)).toEqual([{ id: 't1', after: null }, { id: 't1', after: null }, { input: { teamId: 't1', userId: 'u2' } }]);
+    expect(sent[2]!.query).toContain('teamMembershipCreate');
+  });
+
+  it('adds a project member by sending the whole member list, confirms it by a read-back, and reports an existing member without a mutation', async () => {
+    const page = (nodes: { id: string; name: string }[]) => json({ data: { project: { members: { nodes, pageInfo: { hasNextPage: false, endCursor: null } } } } });
+    const before = [{ id: 'u1', name: 'Dilnoza R.' }, { id: 'u2', name: 'Timur S.' }];
+    const { linear, sent } = client([page(before), json({ data: { projectUpdate: { success: true } } }), page([...before, { id: 'u3', name: 'Laylo Q.' }]), page(before)]);
+
+    expect(await linear.addProjectMember('p1', 'u3')).toEqual({ outcome: 'added', dropped: [] });
+    expect(await linear.addProjectMember('p1', 'u2')).toEqual({ outcome: 'already', dropped: [] });
+    expect(sent[1]!.variables).toEqual({ id: 'p1', input: { memberIds: ['u1', 'u2', 'u3'] } });
+    expect(sent[2]!.variables).toEqual({ id: 'p1', after: null });
+    expect(sent).toHaveLength(4);
+  });
+
+  it('reports a member missing from the read-back as dropped, and fails when the read-back lacks the added user', async () => {
+    const page = (nodes: { id: string; name: string }[]) => json({ data: { project: { members: { nodes, pageInfo: { hasNextPage: false, endCursor: null } } } } });
+    const ok = () => json({ data: { projectUpdate: { success: true } } });
+    const before = [{ id: 'u1', name: 'Dilnoza R.' }, { id: 'u2', name: 'Timur S.' }];
+    const { linear } = client([page(before), ok(), page([{ id: 'u1', name: 'Dilnoza R.' }, { id: 'u3', name: 'Laylo Q.' }]), page(before), ok(), page(before)]);
+
+    expect(await linear.addProjectMember('p1', 'u3')).toEqual({ outcome: 'added', dropped: ['Timur S.'] });
+    const error = await linear.addProjectMember('p1', 'u3').catch((e: unknown) => e as LinearError);
+    expect(error).toBeInstanceOf(LinearError);
+    expect((error as LinearError).code).toBe('REJECTED');
+  });
+
+  it('runs two adds to one project one after another, so the second reads the list the first wrote', async () => {
+    const page = (nodes: { id: string; name: string }[]) => json({ data: { project: { members: { nodes, pageInfo: { hasNextPage: false, endCursor: null } } } } });
+    const ok = () => json({ data: { projectUpdate: { success: true } } });
+    const a = { id: 'u1', name: 'Dilnoza R.' };
+    const b = { id: 'u2', name: 'Timur S.' };
+    const c = { id: 'u3', name: 'Laylo Q.' };
+    const { linear, sent } = client([page([a]), ok(), page([a, b]), page([a, b]), ok(), page([a, b, c])]);
+
+    const results = await Promise.all([linear.addProjectMember('p1', 'u2'), linear.addProjectMember('p1', 'u3')]);
+    expect(results).toEqual([{ outcome: 'added', dropped: [] }, { outcome: 'added', dropped: [] }]);
+    expect(sent.map((request) => request.query.includes('projectUpdate'))).toEqual([false, true, false, false, true, false]);
+    expect(sent[4]!.variables).toEqual({ id: 'p1', input: { memberIds: ['u1', 'u2', 'u3'] } });
+  });
+
+  it('sends a workspace invite with the role and team after checking the address, and maps a permission refusal to FORBIDDEN without its text', async () => {
+    const address = 'new' + '@' + 'example.test';
+    const noUser = json({ data: { users: { nodes: [] } } });
+    const noInvite = json({ data: { organizationInvites: { nodes: [], pageInfo: { hasNextPage: false, endCursor: null } } } });
+    const { linear, sent } = client([
+      noUser,
+      noInvite,
+      json({ data: { organizationInviteCreate: { success: true } } }),
+      json({ data: { users: { nodes: [] } } }),
+      json({ data: { organizationInvites: { nodes: [], pageInfo: { hasNextPage: false, endCursor: null } } } }),
+      json({ errors: [{ message: 'Forbidden: you need admin access to invite users', extensions: { code: 'FORBIDDEN' } }], data: null }),
+    ]);
+
+    expect(await linear.inviteToWorkspace({ email: address, role: 'member', teamId: 't1' })).toBe('invited');
+    expect(sent[2]!.variables).toEqual({ input: { email: address, role: 'user', teamIds: ['t1'] } });
+    const error = await linear.inviteToWorkspace({ email: address, role: 'guest' }).catch((e: unknown) => e as LinearError);
+    expect(error).toBeInstanceOf(LinearError);
+    expect((error as LinearError).code).toBe('FORBIDDEN');
+    expect((error as LinearError).message).not.toContain('admin access');
+    expect(sent[5]!.variables).toEqual({ input: { email: address, role: 'guest' } });
+  });
+
+  it('sends no invite when the address has an open invite on a later page or a user, and ignores expired and accepted invites', async () => {
+    const address = 'Laylo' + '@' + 'example.test';
+    const invite = (email: string, acceptedAt: string | null, expiresAt: string | null) => ({ email, acceptedAt, expiresAt });
+    const { linear, sent } = client([
+      json({ data: { users: { nodes: [] } } }),
+      json({ data: { organizationInvites: { nodes: [invite(address, null, '2026-11-30T00:00:00.000Z'), invite(address, '2026-11-20T00:00:00.000Z', null)], pageInfo: { hasNextPage: true, endCursor: 'c1' } } } }),
+      json({ data: { organizationInvites: { nodes: [invite('laylo' + '@' + 'example.test', null, '2026-12-08T00:00:00.000Z')], pageInfo: { hasNextPage: false, endCursor: null } } } }),
+      json({ data: { users: { nodes: [{ id: 'u9', email: 'laylo' + '@' + 'EXAMPLE.test' }] } } }),
+    ]);
+
+    expect(await linear.inviteToWorkspace({ email: address, role: 'member' })).toBe('pending');
+    expect(sent[2]!.variables).toEqual({ after: 'c1' });
+    expect(await linear.inviteToWorkspace({ email: address, role: 'member' })).toBe('existing');
+    expect(sent.some((request) => request.query.includes('organizationInviteCreate'))).toBe(false);
+    expect(sent).toHaveLength(4);
+  });
+
+  it('reconciles an invite whose answer was lost by the same check, and rethrows when no invite is found', async () => {
+    const address = 'new' + '@' + 'example.test';
+    const noUser = () => json({ data: { users: { nodes: [] } } });
+    const invites = (nodes: unknown[]) => json({ data: { organizationInvites: { nodes, pageInfo: { hasNextPage: false, endCursor: null } } } });
+    const { linear, sent } = client([
+      noUser(),
+      invites([]),
+      json({}, 502),
+      noUser(),
+      invites([{ email: address, acceptedAt: null, expiresAt: null }]),
+      json({ data: { users: { nodes: [] } } }),
+      invites([]),
+      new Error('socket hang up'),
+      noUser(),
+      invites([]),
+    ]);
+
+    expect(await linear.inviteToWorkspace({ email: address, role: 'member' })).toBe('invited');
+    const error = await linear.inviteToWorkspace({ email: address, role: 'member' }).catch((e: unknown) => e as LinearError);
+    expect((error as LinearError).code).toBe('NETWORK');
+    expect(sent.filter((request) => request.query.includes('organizationInviteCreate'))).toHaveLength(2);
+    expect(sent).toHaveLength(10);
+  });
+
+  it('sends one invite mutation when two presses for one address run together, and sees the first invite in the second check', async () => {
+    const address = 'twice' + '@' + 'example.test';
+    const noUser = () => json({ data: { users: { nodes: [] } } });
+    const invites = (nodes: unknown[]) => json({ data: { organizationInvites: { nodes, pageInfo: { hasNextPage: false, endCursor: null } } } });
+    const { linear, sent } = client([
+      noUser(),
+      invites([]),
+      json({ data: { organizationInviteCreate: { success: true } } }),
+      noUser(),
+      invites([{ email: address, acceptedAt: null, expiresAt: null }]),
+    ]);
+
+    const outcomes = await Promise.all([
+      linear.inviteToWorkspace({ email: address, role: 'member' }),
+      linear.inviteToWorkspace({ email: ' ' + address.toUpperCase(), role: 'member' }),
+    ]);
+
+    expect(outcomes).toEqual(['invited', 'pending']);
+    expect(sent.filter((request) => request.query.includes('organizationInviteCreate'))).toHaveLength(1);
+    expect(sent).toHaveLength(5);
+  });
+
+  it('reconciles an invite whose answer arrived unreadable or without a success flag, and keeps an explicit refusal a refusal', async () => {
+    const address = 'odd' + '@' + 'example.test';
+    const noUser = () => json({ data: { users: { nodes: [] } } });
+    const invites = (nodes: unknown[]) => json({ data: { organizationInvites: { nodes, pageInfo: { hasNextPage: false, endCursor: null } } } });
+    const open = [{ email: address, acceptedAt: null, expiresAt: null }];
+    const { linear, sent } = client([
+      noUser(),
+      invites([]),
+      new Response('<html>gateway</html>', { status: 200 }),
+      noUser(),
+      invites(open),
+      noUser(),
+      invites([]),
+      json({ data: { organizationInviteCreate: {} } }),
+      noUser(),
+      invites(open),
+      noUser(),
+      invites([]),
+      json({ data: { organizationInviteCreate: {} } }),
+      noUser(),
+      invites([]),
+      noUser(),
+      invites([]),
+      json({ data: { organizationInviteCreate: { success: false } } }),
+    ]);
+
+    expect(await linear.inviteToWorkspace({ email: address, role: 'member' })).toBe('invited');
+    expect(await linear.inviteToWorkspace({ email: address, role: 'member' })).toBe('invited');
+    const unconfirmed = await linear.inviteToWorkspace({ email: address, role: 'member' }).catch((e: unknown) => e as LinearError);
+    expect((unconfirmed as LinearError).code).toBe('BAD_RESPONSE');
+    const refused = await linear.inviteToWorkspace({ email: address, role: 'member' }).catch((e: unknown) => e as LinearError);
+    expect((refused as LinearError).code).toBe('REJECTED');
+    expect(sent.filter((request) => request.query.includes('organizationInviteCreate'))).toHaveLength(4);
+    expect(sent).toHaveLength(18);
+  });
+
+  it('reads projects with status, lead, teams and percent, filters by status, and reads one with members and milestones', async () => {
+    const node = (id: string, name: string, status: string) => ({
+      id,
+      name,
+      url: `https://linear.app/x/project/${id}`,
+      targetDate: '2026-12-20',
+      progress: 0.456,
+      status: { name: status, type: status === 'Done' ? 'completed' : 'started' },
+      lead: { name: 'Lead' },
+      teams: { pageInfo: { hasNextPage: false }, nodes: [{ id: 't1', key: 'OPS', name: 'Operations' }] },
+    });
+    const { linear, sent } = client([
+      json({ data: { projects: { nodes: [node('p1', 'One', 'In Progress'), node('p2', 'Two', 'Done')], pageInfo: { hasNextPage: false, endCursor: null } } } }),
+      json({ data: { project: { ...node('p1', 'One', 'In Progress'), description: 'Text', members: { nodes: [{ id: 'u1', name: 'A', email: 'a@example.test', active: true }] }, projectMilestones: { nodes: [{ name: 'M1', targetDate: '2026-11-30' }] } } } }),
+    ]);
+
+    const projects = await linear.listProjects({ state: 'started', query: 'o', limit: 50 });
+    expect(projects.map((project) => [project.name, project.status, project.progress, project.leadName, project.teams[0]!.key])).toEqual([['One', 'In Progress', 46, 'Lead', 'OPS']]);
+    expect(sent[0]!.variables).toMatchObject({ filter: { name: { containsIgnoreCase: 'o' } } });
+    const detail = await linear.getProject('p1');
+    expect(detail).toMatchObject({ description: 'Text', milestones: [{ name: 'M1', targetDate: '2026-11-30' }], members: [{ id: 'u1', name: 'A', active: true }] });
+  });
+
+  it('marks a project whose team list has a further page, or no page info, as incomplete', async () => {
+    const node = (id: string, teams: unknown) => ({ id, name: id, url: `https://linear.app/x/project/${id}`, targetDate: null, progress: 0, status: { name: 'Planned', type: 'planned' }, lead: null, teams });
+    const one = [{ id: 't1', key: 'OPS', name: 'Operations' }];
+    const { linear, sent } = client([
+      json({ data: { projects: { nodes: [node('whole', { pageInfo: { hasNextPage: false }, nodes: one }), node('cut', { pageInfo: { hasNextPage: true }, nodes: one }), node('blind', { nodes: one })], pageInfo: { hasNextPage: false, endCursor: null } } } }),
+    ]);
+
+    const projects = await linear.listProjects({ limit: 50 });
+    expect(projects.map((project) => [project.id, project.teamsIncomplete === true])).toEqual([['whole', false], ['cut', true], ['blind', true]]);
+    expect(sent[0]!.query).toContain('teams(first: 50) { pageInfo { hasNextPage }');
+  });
+
+  it('marks a project whose team node was discarded as incomplete even when hasNextPage is false', async () => {
+    const node = (id: string, teams: unknown) => ({ id, name: id, url: `https://linear.app/x/project/${id}`, targetDate: null, progress: 0, status: { name: 'Planned', type: 'planned' }, lead: null, teams });
+    const { linear } = client([
+      json({ data: { projects: { nodes: [node('torn', { pageInfo: { hasNextPage: false }, nodes: [{ id: 't1', key: 'OPS', name: 'Operations' }, { id: 't2', key: 'IT' }] })], pageInfo: { hasNextPage: false, endCursor: null } } } }),
+    ]);
+
+    const [project] = await linear.listProjects({ limit: 50 });
+    expect(project!.teams).toHaveLength(1);
+    expect(project!.teamsIncomplete).toBe(true);
+  });
+
+  it('asks the exec check again before the retry of a rate-limited invite and sends no second mutation', async () => {
+    const address = 'retry' + '@' + 'example.test';
+    const noUser = () => json({ data: { users: { nodes: [] } } });
+    const noInvite = () => json({ data: { organizationInvites: { nodes: [], pageInfo: { hasNextPage: false, endCursor: null } } } });
+    const { linear, sent } = client([noUser(), noInvite(), new Response('', { status: 429, headers: { 'retry-after': '1' } }), json({ data: { organizationInviteCreate: { success: true } } })]);
+    let calls = 0;
+    const error = (await linear.inviteToWorkspace({ email: address, role: 'member', authorize: () => Promise.resolve(++calls === 1) }).catch((e: unknown) => e)) as LinearError;
+
+    expect(error.code).toBe('ACCESS_LAPSED');
+    expect(calls).toBe(2);
+    expect(sent.filter((request) => request.query.includes('organizationInviteCreate'))).toHaveLength(1);
+  });
+
+  it('sends no invite when access lapses while the invite waits behind another one for the same address', async () => {
+    const address = 'queued' + '@' + 'example.test';
+    const noUser = () => json({ data: { users: { nodes: [] } } });
+    const noInvite = () => json({ data: { organizationInvites: { nodes: [], pageInfo: { hasNextPage: false, endCursor: null } } } });
+    const { linear, sent } = client([noUser(), noInvite(), json({ errors: [{ message: 'Forbidden', extensions: { code: 'FORBIDDEN' } }], data: null }), noUser(), noInvite()]);
+    // Access is still there for the first invite and gone by the time the queued one is asked.
+    let exec = true;
+    const authorize = (): Promise<boolean> => Promise.resolve(exec);
+    const first = linear.inviteToWorkspace({ email: address, role: 'member', authorize: () => { exec = false; return Promise.resolve(true); } }).catch((e: unknown) => e as LinearError);
+    const second = linear.inviteToWorkspace({ email: address.toUpperCase(), role: 'member', authorize }).catch((e: unknown) => e as LinearError);
+    expect(((await first) as LinearError).code).toBe('FORBIDDEN');
+    const error = (await second) as LinearError;
+
+    expect(error).toBeInstanceOf(LinearError);
+    expect(error.code).toBe('ACCESS_LAPSED');
+    expect(sent.filter((request) => request.query.includes('organizationInviteCreate'))).toHaveLength(1);
+  });
+
+  it('lists views with their team, owner and link, keeping only the asked team', async () => {
+    const view = (id: string, team: string | null) => ({ id, name: id, description: null, shared: true, slugId: `slug-${id}`, team: team === null ? null : { id: team }, owner: { name: 'Owner' } });
+    const { linear } = client([json({ data: { organization: { urlKey: 'example' }, customViews: { nodes: [view('v1', 't1'), view('v2', 't2'), view('v3', null)], pageInfo: { hasNextPage: false, endCursor: null } } } })]);
+
+    expect(await linear.listViews({ teamId: 't1', limit: 50 })).toEqual([
+      { id: 'v1', name: 'v1', description: null, ownerName: 'Owner', shared: true, teamId: 't1', url: 'https://linear.app/example/view/slug-v1' },
+    ]);
   });
 });

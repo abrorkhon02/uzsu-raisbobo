@@ -280,6 +280,7 @@ export function createApp(options: AppOptions): App {
     memory,
     membership: (userId, chatId) => access.probeMember(userId, chatId),
     officers,
+    groupLinearTeams: (chatId) => register.groups.find((group) => group.chatId === chatId)?.linearTeams ?? null,
     ...(meetings ? { meetings } : {}),
     ...(options.knowledgeIndex ? { knowledge: options.knowledgeIndex } : {}),
     ...(options.notionSources ? { notionSources: options.notionSources } : {}),

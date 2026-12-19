@@ -62,6 +62,8 @@ export interface AccessGroup {
   /** The branch and team the chat covers, for chat summaries; both or neither. */
   branch?: GroupBranch;
   team?: GroupTeam;
+  /** The Linear teams (keys or names) whose members, projects and views this chat may see; absent, those reads answer in a private chat only. */
+  linearTeams?: string[];
 }
 
 /** A global role of the register; its branch is always Global and it is matched by Telegram id only. */
@@ -130,6 +132,7 @@ const groupSchema = z.strictObject({
   kind: z.enum(['exec', 'members'], { error: KIND_RULE }),
   branch: z.enum(STRUCTURE_ROLE_BRANCHES, { error: BRANCH_RULE }).optional(),
   team: z.enum(STRUCTURE_ROLE_TEAMS, { error: TEAM_RULE }).optional(),
+  linearTeams: z.array(z.string().trim().min(1).max(64), { error: 'linearTeams must be a list of Linear team keys or names' }).max(20).optional(),
 });
 
 const globalRoleSchema = z.strictObject({
@@ -260,7 +263,7 @@ export function parseAccessRegister(json: string, options: AccessRegisterOptions
 
   return {
     on: true,
-    groups: data.groups.map((group) => ({ ...group })),
+    groups: data.groups.map((group) => ({ ...group, ...(group.linearTeams === undefined ? {} : { linearTeams: [...group.linearTeams] }) })),
     exec: [...data.exec],
     brief: [...data.brief],
     mail,

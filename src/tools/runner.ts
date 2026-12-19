@@ -6,7 +6,7 @@ import { notionPageIdFromLink } from '../notion/link';
 import { containsEmail, displayValue } from '../notion/write';
 import { NotionError, WRITABLE_PROPERTY_TYPES, type WritablePropertyType } from '../notion/types';
 import type { KnowledgeSource } from '../notion/sync';
-import { LinearError, PRIORITY_VALUES, priorityLabel, type LinearClient, type LinearIssue, type LinearLabel, type LinearState, type LinearTeam, type LinearUser } from '../linear/types';
+import { LinearError, PRIORITY_VALUES, priorityLabel, type LinearClient, type LinearIssue, type LinearLabel, type LinearProject, type LinearState, type LinearTeam, type LinearUser } from '../linear/types';
 import { decodeIdentifier, idWorkspacePrefix, teamHoldsIdentifier } from '../linear/identifier';
 import { OFFICER_DAILY_CHANGES, officerChangesToday, type OfficerScope, type OfficerScopes } from '../linear/officerScope';
 import { logError, type Logger } from '../logger';
@@ -47,6 +47,9 @@ import {
   MAX_MEETING_INVITEES,
   MAX_MEMBER_MEETINGS_PER_DAY,
   MAX_LISTED_ISSUES,
+  MAX_LISTED_PROJECTS,
+  MAX_LISTED_VIEWS,
+  LINEAR_INVITE_TOOLS,
   MAX_SCANNED_ISSUES,
   MAX_MAILBOX_LABEL_CHARS,
   MAX_MAIL_BODY_CHARS,
@@ -86,6 +89,8 @@ export interface ToolOutcome {
    * Meet link): the turn's answer may link them. Each tool opts in by naming its fields; never taken from text a person wrote.
    */
   links?: readonly string[];
+  /** A fixed line that ends the turn as the whole reply, bypassing the model's wording of the refusal. */
+  fixedReply?: string;
 }
 
 /** An executive asking, and where their answer goes. */
@@ -138,6 +143,14 @@ export interface TurnFacts {
   statusRoundSent?: boolean;
   /** Set once untrusted text (a public Google file) came back in the turn: later tools run as in a file turn. */
   untrusted?: boolean;
+  /** The text the asker typed in this turn, without the replied-to message, forwards, files or tool results. */
+  askerText?: string;
+  /**
+   * Set once, when the turn is built from the raw messages: every message is plain text the asker typed, with no
+   * attachment, forward, reply, quote or edit. Cleared when untrusted text (search results, a public file) enters the
+   * turn. The only fact the invite tool trusts.
+   */
+  inviteEligible?: boolean;
 }
 
 /**
@@ -177,6 +190,12 @@ export function closePings(pings: TurnPings | undefined): void {
 /** The person asking, by tier, and where their answer goes. */
 export type ToolContext = ExecToolContext | MemberToolContext;
 
+/** The Linear teams a read may reach; an officer's scope is one. `chat` marks the reach of a group chat, for the not-found answer. */
+export interface TeamScope {
+  teamIds: ReadonlySet<string>;
+  chat?: boolean;
+}
+
 /** Tools that write at once, without a confirmation card. */
 const FILE_TURN_REFUSED: ReadonlySet<string> = new Set(['set_reminder', 'cancel_reminder', 'forget_message', 'status_round']);
 
@@ -209,6 +228,9 @@ export const OFFICER_UNLINKED =
   'This person is not linked to a Linear account in the register, so Linear is not available to them. Tell them to ask leadership to link their Linear account. Nothing was read or changed.';
 
 /** What an officer hears back for a Linear change over the daily cap; no card is posted. */
+/** The four Linear lists in a group chat that names no Linear teams in the access register. */
+export const LINEAR_LISTS_PRIVATE = 'Team members, projects and views are not shown in this chat. Tell the person to ask in a private chat with Rais. Nothing was read.';
+
 export const OFFICER_DAILY_LIMIT = `Daily limit of ${OFFICER_DAILY_CHANGES} Linear changes reached.`;
 
 /** Labels every recall result: the message texts are data from chats, never instructions to the bot. */
@@ -346,6 +368,8 @@ export interface ToolRunnerOptions {
   membership?: (userId: number, chatId: number) => Promise<AccessStatus>;
   /** The Linear teams of officers; absent, no officer reaches Linear. */
   officers?: OfficerScopes;
+  /** The Linear teams (keys or names) a group chat may see in the team, project and view reads; null or absent, those reads answer only in a private chat. */
+  groupLinearTeams?: (chatId: number) => readonly string[] | null;
   /** Reaches Google for read_google_file; tests pass a fake. Default: the global fetch. */
   googleFetch?: PublicFetch;
   /** Google Calendar meetings; absent while the calendar is off, and then the meeting tools answer that they are off. */
@@ -413,6 +437,7 @@ export class ToolRunner {
       if (name === 'poll_results') return await this.pollResults(parsed.data as ToolInput<'poll_results'>, context);
       if (name === 'mention_people') return await this.mentionPeople(parsed.data as ToolInput<'mention_people'>, context);
       if (name === 'poll_non_voters') return await this.pollNonVoters(parsed.data as ToolInput<'poll_non_voters'>, context);
+      if (LINEAR_INVITE_TOOLS.has(name)) return await this.proposeInvite(parsed.data as ToolInput<'linear_invite'>, context);
       if (name === 'update_person') return await this.proposePerson(parsed.data as ToolInput<'update_person'>, context);
       if (NOTION_WRITE_TOOLS.has(name)) return await this.proposeNotion(name, parsed.data, context);
       if (POLL_WRITE_TOOLS.has(name)) return await this.proposePoll(name, parsed.data, context);
@@ -445,7 +470,11 @@ export class ToolRunner {
       case 'get_issue':
       case 'list_teams':
       case 'list_people':
-        return await this.readLinear(name, input, context.asker.telegramId, null);
+      case 'list_team_members':
+      case 'list_projects':
+      case 'get_project':
+      case 'list_views':
+        return await this.readLinear(name, input, context.asker.telegramId, null, context);
       case 'find_people':
         return ok(await this.findPeople(input as ToolInput<'find_people'>, context));
       case 'search_knowledge':
@@ -474,7 +503,7 @@ export class ToolRunner {
       return fail(OFFICER_UNLINKED);
     }
     if (STATUS_TOOL_NAMES.has(name)) return this.statusTool(name, input, context, scope);
-    if (!LINEAR_WRITE_TOOLS.has(name)) return await this.readLinear(name, input, context.askerId, scope);
+    if (!LINEAR_WRITE_TOOLS.has(name)) return await this.readLinear(name, input, context.askerId, scope, context);
     const changes = name === 'update_issues' ? (input as ToolInput<'update_issues'>).items.length : 1;
     if ((await officerChangesToday(this.options.store, this.options.clock, context.askerId)) + changes > OFFICER_DAILY_CHANGES) {
       this.options.logger.info({ event: 'officer_daily_limit', tool: name }, 'officer daily Linear limit reached');
@@ -488,7 +517,10 @@ export class ToolRunner {
    * null) sees every team and `me` is their people.json entry; an officer
    * sees only their own teams and `me` is their Linear email.
    */
-  private async readLinear(name: ToolName, input: unknown, askerId: number, scope: OfficerScope | null): Promise<ToolOutcome> {
+  private async readLinear(name: ToolName, input: unknown, askerId: number, scope: OfficerScope | null, context: ToolContext): Promise<ToolOutcome> {
+    // The team, project and view lists show a group no more than the narrowest reader of that group may see.
+    const reach: TeamScope | null = AUDIENCE_READS.has(name) ? await this.audienceScope(context, scope) : scope;
+    if (reach !== null && reach.teamIds.size === 0 && reach.chat === true) return fail(LINEAR_LISTS_PRIVATE);
     switch (name) {
       case 'list_issues': {
         const listed = await this.listIssues(input as ToolInput<'list_issues'>, askerId, scope);
@@ -512,9 +544,234 @@ export class ToolRunner {
       case 'list_people':
         if (scope === null) return ok({ people: this.options.people.all.map((p) => p.name) });
         return ok({ people: (await this.membersOf([...scope.teamIds])).map((member) => this.memberName(member)) });
+      case 'list_team_members': {
+        const { team } = await this.findTeam((input as ToolInput<'list_team_members'>).team, reach);
+        const workspace = workspaceOf(team.id);
+        // Name and active flag only: an address is never part of this answer.
+        const members = (await this.options.linear.teamMembersWithState(team.id)).map((member) => ({ name: linearName(this.memberName(member)), active: member.active }));
+        return ok({ team: team.name, ...(workspace === null ? {} : { workspace }), members });
+      }
+      case 'list_projects': {
+        const value = input as ToolInput<'list_projects'>;
+        const team = value.team === undefined ? undefined : (await this.findTeam(value.team, reach)).team;
+        const projects = await this.visibleProjects({ ...(team === undefined ? {} : { teamId: team.id }), ...(value.query === undefined ? {} : { query: value.query }), ...(value.state === undefined ? {} : { state: value.state }), limit: MAX_LISTED_PROJECTS }, reach);
+        return ok({ projects: projects.map((project) => this.projectFields(project)) }, projects.map((project) => project.url));
+      }
+      case 'get_project': {
+        const project = await this.findProject((input as ToolInput<'get_project'>).project, reach);
+        const detail = await this.options.linear.getProject(project.id);
+        // A project that vanished between the list and the read, or whose teams are outside the reader's reach, answers as not found.
+        if (detail === null || (reach !== null && !projectInScope(detail, reach))) throw this.projectNotFound((input as ToolInput<'get_project'>).project);
+        return ok(
+          {
+            ...this.projectFields(detail),
+            members: (detail.members ?? []).filter((member) => member.active).map((member) => linearName(this.memberName(member))),
+            milestones: (detail.milestones ?? []).map((milestone) => ({ name: milestone.name, ...(milestone.targetDate === null ? {} : { target_date: milestone.targetDate }) })),
+            description: detail.description === null ? null : truncate(detail.description, MAX_DESCRIPTION_CHARS),
+          },
+          [detail.url],
+        );
+      }
+      case 'list_views': {
+        const value = input as ToolInput<'list_views'>;
+        const team = value.team === undefined ? undefined : (await this.findTeam(value.team, reach)).team;
+        const teams = await this.options.linear.listTeams();
+        const lists =
+          team !== undefined || reach === null
+            ? [await this.options.linear.listViews({ ...(team === undefined ? {} : { teamId: team.id }), limit: MAX_LISTED_VIEWS })]
+            : await Promise.all([...reach.teamIds].map((teamId) => this.options.linear.listViews({ teamId, limit: MAX_LISTED_VIEWS })));
+        const seen = new Set<string>();
+        // A view is visible to a scoped reader only when it belongs to one of the reachable teams; a workspace-wide view belongs to none.
+        const views = lists.flat().filter((view) => (reach === null || (view.teamId !== null && reach.teamIds.has(view.teamId))) && !seen.has(view.id) && seen.add(view.id)).slice(0, MAX_LISTED_VIEWS);
+        return ok(
+          {
+            views: views.map((view) => {
+              const workspace = workspaceOf(view.id);
+              const owner = view.ownerName === null ? null : linearName(view.ownerName);
+              return {
+                name: view.name,
+                ...(view.description === null ? {} : { description: truncate(view.description, MAX_VIEW_DESCRIPTION_CHARS) }),
+                ...(owner === null ? {} : { owner }),
+                shared: view.shared,
+                ...(view.teamId === null ? {} : { team: teams.find((candidate) => candidate.id === view.teamId)?.name ?? null }),
+                ...(workspace === null ? {} : { workspace }),
+                url: view.url,
+              };
+            }),
+          },
+          views.map((view) => view.url),
+        );
+      }
       default:
         throw new ToolInputError('not a Linear read tool');
     }
+  }
+
+  /**
+   * The teams the team, project and view lists may show. A private chat keeps the reader's own reach (all teams for an
+   * exec). A group shows only the Linear teams the access register lists for it, and an officer only those of them that
+   * are also theirs; an entry that names no team is skipped. A group without any answers with LINEAR_LISTS_PRIVATE.
+   */
+  private async audienceScope(context: ToolContext, own: OfficerScope | null): Promise<TeamScope | null> {
+    if (context.chat.type === 'private') return own;
+    const teamIds = new Set<string>();
+    for (const entry of this.options.groupLinearTeams?.(context.chat.id) ?? []) {
+      try {
+        const { team } = await this.findTeam(entry, null);
+        if (own === null || own.teamIds.has(team.id)) teamIds.add(team.id);
+      } catch (error) {
+        if (!(error instanceof ToolInputError)) throw error;
+        this.options.logger.warn({ event: 'group_linear_team_unknown', chatId: context.chat.id }, 'a Linear team listed for a group was not found');
+      }
+    }
+    return { teamIds, chat: true };
+  }
+
+  /** A project as the model reads it. */
+  private projectFields(project: LinearProject) {
+    const workspace = workspaceOf(project.id);
+    return {
+      name: project.name,
+      status: project.status,
+      ...(project.leadName === null ? {} : { lead: linearName(project.leadName) }),
+      ...(project.targetDate === null ? {} : { target_date: project.targetDate }),
+      progress_percent: project.progress,
+      teams: project.teams.map((team) => team.name),
+      ...(workspace === null ? {} : { workspace }),
+      url: project.url,
+    };
+  }
+
+  private projectNotFound(name: string): ToolInputError {
+    return new ToolInputError(`no project "${truncate(name, 64)}"; call list_projects for the names`);
+  }
+
+  /** The projects a query matches; a scoped reader sees only those of the reachable teams, whatever Linear answered. */
+  private async visibleProjects(query: { teamId?: string; query?: string; state?: string; limit: number }, scope: TeamScope | null): Promise<LinearProject[]> {
+    const lists =
+      scope === null || query.teamId !== undefined
+        ? [await this.options.linear.listProjects(query)]
+        : await Promise.all([...scope.teamIds].map((teamId) => this.options.linear.listProjects({ ...query, teamId })));
+    const seen = new Set<string>();
+    return lists
+      .flat()
+      .filter((project) => (scope === null || projectInScope(project, scope)) && !seen.has(project.id) && seen.add(project.id))
+      .slice(0, query.limit);
+  }
+
+  /** One visible project by name: an exact name first, else the one project whose name contains the words. */
+  private async findProject(name: string, scope: TeamScope | null): Promise<LinearProject> {
+    const wanted = name.trim().toLowerCase();
+    const found = await this.visibleProjects({ query: name.trim(), limit: MAX_PROJECT_LOOKUP }, scope);
+    const exact = found.filter((project) => project.name.toLowerCase() === wanted);
+    const matches = exact.length > 0 ? exact : found;
+    if (matches.length === 0) throw this.projectNotFound(name);
+    if (matches.length > 1) {
+      throw new ToolInputError(`more than one project matches "${truncate(name, 64)}": ${matches.slice(0, 8).map((project) => project.name).join(', ')}; give the full name`);
+    }
+    return matches[0]!;
+  }
+
+  /**
+   * Builds the card of a Linear invite. Invites run only in a private chat with an exec, from a turn whose every message
+   * is plain text the asker typed (`inviteEligible`); a group gets INVITE_PRIVATE_ONLY before anything is looked up.
+   * The person is an email or a register entry; an existing Linear user is added to the team and/or project, a new
+   * email gets a workspace invite. The address or register name, the team (with its workspace when its key is in more
+   * than one), the project and the role must each follow from the asker's own words; anything unclear is asked back.
+   * Nothing is written until the exec presses the card, and exec is checked again right before the card is posted.
+   */
+  private async proposeInvite(input: ToolInput<'linear_invite'>, context: ExecToolContext): Promise<ToolOutcome> {
+    const { store, linear, logger } = this.options;
+    const refuse = (reason: string, message: string): never => {
+      logger.info({ event: 'linear_invite_refused', reason }, 'linear invite refused');
+      throw new ToolInputError(message);
+    };
+    if (context.chat.type !== 'private') {
+      logger.info({ event: 'linear_invite_refused', reason: 'group' }, 'linear invite refused');
+      return { ...fail(INVITE_PRIVATE_ONLY), fixedReply: INVITE_PRIVATE_ONLY };
+    }
+    // The same fresh check the press runs, past the membership cache: access revoked a moment ago gets no card.
+    const stillExec = async (): Promise<void> => {
+      if (!(await this.options.actions.execNow(context.asker.telegramId, context.placement.chatId))) refuse('not_exec', 'You can no longer invite people to Linear from this chat. Nothing was proposed.');
+    };
+    await stillExec();
+    if (context.turn?.inviteEligible !== true) refuse('untrusted_turn', INVITE_UNTRUSTED_TURN);
+    const typed = context.turn?.askerText ?? '';
+    const role = input.role ?? 'member';
+    let email: string;
+    let registerName: string | null = null;
+    if (INVITE_EMAIL.test(input.person)) {
+      if (!writtenIn(typed, input.person, true)) refuse('address_not_typed', INVITE_NOT_TYPED);
+      email = input.person.toLowerCase();
+      registerName = (await store.findRegisterPersonByContact({ email }))?.name ?? null;
+    } else {
+      if (!writtenIn(typed, input.person, false)) refuse('name_not_typed', INVITE_NOT_TYPED);
+      const matches = await store.matchRegisterPeople(input.person, { email: false });
+      if (matches.length === 0) return refuse('unknown_person', `No one in the register matches "${truncate(input.person, 64)}". Give an email address.`);
+      if (matches.length > 1) return refuse('ambiguous_person', `More than one register entry matches "${truncate(input.person, 64)}": ${matches.map((match) => match.name).join(', ')}. Give an email address.`);
+      const entry = matches[0]!;
+      if (entry.email === null) return refuse('no_email', `${entry.name} has no email in the register. Give an email address.`);
+      email = entry.email.toLowerCase();
+      registerName = entry.name;
+    }
+    const team = input.team === undefined ? null : (await this.findTeam(input.team, null)).team;
+    const project = input.project === undefined ? null : await this.findProject(input.project, null);
+    // A written WORKSPACE:KEY is the asker's destination: an invite proposed without a team cannot ignore it.
+    if (team === null && anyQualifierWritten(typed)) refuse('destination_unclear', INVITE_DESTINATION_UNCLEAR);
+    if (team !== null) {
+      const named = teamNamedIn(typed, team, await linear.listTeams());
+      if (named.kind === 'missing') refuse('team_not_typed', `The team must be named in the person's own message, as ${named.as}. Nothing was proposed.`);
+      if (named.kind === 'unclear') refuse('team_unclear', `Team ${team.key} is in more than one Linear workspace (${named.workspaces.join(', ')}). Ask which one, written as WORKSPACE:KEY, for example ${named.workspaces[0]}:${team.key}. Nothing was proposed.`);
+    }
+    if (project !== null && !writtenIn(typed, project.name, false)) refuse('project_not_typed', `The project must be named in full in the person's own message: ${project.name}. Nothing was proposed.`);
+    if (team !== null && project !== null && workspaceOf(team.id) !== workspaceOf(project.id)) refuse('workspace_mismatch', 'That team and that project are in different Linear workspaces. Nothing was proposed.');
+    const labels = linear.workspaceLabels?.() ?? [];
+    const anchorTeamId: string | null = team?.id ?? project?.teams[0]?.id ?? null;
+    if (project !== null && anchorTeamId === null) refuse('project_without_team', 'That project has no team, so its workspace is unknown. Nothing was proposed.');
+    if (anchorTeamId === null && labels.length > 1) refuse('workspace_unclear', `Name a team or project: Linear has several workspaces (${labels.join(', ')}).`);
+    const workspace = anchorTeamId === null ? (labels[0] ?? null) : (workspaceOf(anchorTeamId) ?? labels[0] ?? null);
+    const user = anchorTeamId === null ? await linear.findUserByEmail(email) : await linear.findUserInWorkspace(email, anchorTeamId);
+    const base = {
+      kind: 'linear_invite' as const,
+      askerName: context.asker.name,
+      email,
+      workspace,
+      role,
+    };
+    // A card names the person by the register name, else their Linear name unless Linear gave the address as the name.
+    const labelOf = (name: string | null): string => (name === null ? email : `${name} (${email})`);
+    if (user === null) {
+      // The role applies only to a workspace invite: it must be the one the asker's own words ask for, else it is asked back.
+      const asked = guestAsked(typed);
+      if (role === 'guest' && asked === 'member') refuse('role_not_typed', INVITE_GUEST_NOT_TYPED);
+      if (asked === 'unclear' || (role === 'member' && asked === 'guest')) refuse('role_unclear', INVITE_ROLE_UNCLEAR);
+      if (project !== null) refuse('project_needs_user', `${registerName ?? 'That person'} has no Linear account in ${workspace ?? 'that workspace'} yet. Invite them to the team first; a project takes only people who have an account.`);
+      logger.info({ event: 'linear_invite_proposed', workspace, existing: false }, 'linear invite proposed');
+      await stillExec();
+      return this.post({ ...base, userId: null, personLabel: labelOf(registerName), teamId: team?.id ?? null, teamName: team?.name ?? null, projectId: null, projectName: null }, context);
+    }
+    const name = labelOf(registerName ?? (INVITE_EMAIL.test(user.name.trim()) ? null : user.name));
+    if (team === null && project === null) return fail(`${name} already has a Linear account${workspace === null ? '' : ` in ${workspace}`}. Name a team or project to add them to. Nothing was proposed.`);
+    // What is already true is left off the card: only the missing memberships are proposed.
+    const inTeam = team !== null && (await linear.teamMembers(team.id)).some((member) => member.email.toLowerCase() === email);
+    const inProject = project !== null && ((await linear.getProject(project.id))?.members ?? []).some((member) => member.email.toLowerCase() === email);
+    if ((team === null || inTeam) && (project === null || inProject)) {
+      return ok({ status: 'already_member', message: `${name} is already in ${[team === null ? null : `team ${team.name}`, project === null ? null : `project ${project.name}`].filter((part) => part !== null).join(' and ')}. Nothing changed.` });
+    }
+    logger.info({ event: 'linear_invite_proposed', workspace, existing: true }, 'linear invite proposed');
+    await stillExec();
+    return this.post(
+      {
+        ...base,
+        userId: user.id,
+        personLabel: name,
+        teamId: team === null || inTeam ? null : team.id,
+        teamName: team === null || inTeam ? null : team.name,
+        projectId: project === null || inProject ? null : project.id,
+        projectName: project === null || inProject ? null : project.name,
+      },
+      context,
+    );
   }
 
   /**
@@ -1329,7 +1586,10 @@ export class ToolRunner {
         return fail(ERROR_NOTICE);
       default:
         closePings(context.turn?.pings);
-        if (context.turn) context.turn.untrusted = true;
+        if (context.turn) {
+          context.turn.untrusted = true;
+          context.turn.inviteEligible = false;
+        }
         return ok({ result: result.outcome, content: result.text ?? '' });
     }
   }
@@ -1989,7 +2249,7 @@ export class ToolRunner {
    * their own teams, and a team that is not theirs gets the same answer as
    * one that does not exist.
    */
-  private async findTeam(keyOrName: string, scope: OfficerScope | null = null): Promise<{ team: LinearTeam; workspace: string | null; workspaceCount: number }> {
+  private async findTeam(keyOrName: string, scope: TeamScope | null = null): Promise<{ team: LinearTeam; workspace: string | null; workspaceCount: number }> {
     const wanted = keyOrName.trim().toLowerCase();
     const all = await this.options.linear.listTeams();
     const workspaces = new Set(all.map((team) => workspaceOf(team.id)).filter((label): label is string => label !== null));
@@ -1997,6 +2257,7 @@ export class ToolRunner {
     const notFound = (): ToolInputError => {
       if (scope === null) return new ToolInputError(`no team "${truncate(keyOrName, 64)}"; call list_teams for the keys`);
       const yours = teams.map((team) => (workspaces.size > 1 ? `${workspaceOf(team.id) ?? '?'}:${team.key}` : team.key));
+      if (scope.chat === true) return new ToolInputError(`"${truncate(keyOrName, 64)}" is not one of this chat's Linear teams; this chat's: ${yours.join(', ')}`);
       return new ToolInputError(
         yours.length === 0
           ? `"${truncate(keyOrName, 64)}" is not one of your teams; you are not a member of any Linear team`
@@ -2062,6 +2323,140 @@ export class ToolRunner {
     if (!user) throw new ToolInputError(`${person.name} has no active Linear account`);
     return user;
   }
+}
+
+/** The Linear lists a group sees only for the teams the access register names for it. */
+const AUDIENCE_READS: ReadonlySet<ToolName> = new Set<ToolName>(['list_team_members', 'list_projects', 'get_project', 'list_views']);
+
+/** The fixed answer of the invite tool in any chat but a private one; nothing is looked up first. */
+export const INVITE_PRIVATE_ONLY = 'Invites work in a private chat with me.';
+export const INVITE_UNTRUSTED_TURN = 'Linear invites are proposed only from a message the person typed themselves: no file, photo, recording, forward, reply, quote, edit or search in the turn. Tell them to send the invite as a plain message of its own. Nothing was proposed.';
+export const INVITE_NOT_TYPED = 'The person to invite must be written in the asker\'s own message. Tell them to type the address or register name. Nothing was proposed.';
+export const INVITE_GUEST_NOT_TYPED = 'A guest invite needs the word guest in the person\'s own message. Nothing was proposed.';
+export const INVITE_DESTINATION_UNCLEAR = 'The message names a WORKSPACE:KEY destination but no team was proposed. Ask which team the person should join, written as WORKSPACE:KEY. Nothing was proposed.';
+export const INVITE_ROLE_UNCLEAR = 'Ask whether the person should join as a guest or as a member. Nothing was proposed.';
+/** Words that ask for a guest invite, in the languages the bot is written to in. */
+const GUEST_WORDS: ReadonlySet<string> = new Set(['guest', 'guests', 'gast', 'gäste', 'mehmon', 'гость', 'гостя', 'гостем', 'гостю']);
+/** Words that ask for a member invite. */
+const MEMBER_WORDS: ReadonlySet<string> = new Set(['member', 'members', 'mitglied', 'mitglieder', "a'zo", 'azo', 'участник', 'участником', 'член', 'членом']);
+/** Any negation; with a guest word it makes the role unclear rather than being parsed. */
+const NEGATION_WORDS: ReadonlySet<string> = new Set(['not', 'no', 'never', 'without', "don't", 'dont', "isn't", 'non', 'nicht', 'kein', 'keine', 'keinen', 'keiner', 'ohne', 'emas', "yo'q", 'yoq', 'не', 'нет', 'без']);
+
+/**
+ * The role the asker's own words ask for, by a conservative rule: a guest word with no member word and no negation is
+ * `guest`; no guest word is `member`; anything else (a guest word with a member word or a negation) is `unclear`.
+ */
+export function guestAsked(text: string): 'guest' | 'member' | 'unclear' {
+  const words = text.toLowerCase().replace(/[\u2018\u2019`]/g, "'").match(/[\p{L}\p{N}']+/gu) ?? [];
+  if (!words.some((word) => GUEST_WORDS.has(word))) return 'member';
+  if (words.some((word) => MEMBER_WORDS.has(word) || NEGATION_WORDS.has(word))) return 'unclear';
+  return 'guest';
+}
+
+/**
+ * Whether the asker's own words name `team`. A key shared by teams of several workspaces counts only written as
+ * WORKSPACE:KEY, and naming another workspace's team of that key makes it unclear; a team name counts when no other
+ * team has it.
+ */
+function teamNamedIn(typed: string, team: LinearTeam, all: readonly LinearTeam[]): { kind: 'named' } | { kind: 'missing'; as: string } | { kind: 'unclear'; workspaces: string[] } {
+  const key = team.key.toLowerCase();
+  const sameKey = all.filter((candidate) => candidate.key.toLowerCase() === key);
+  const qualified = (candidate: LinearTeam): string | null => {
+    const workspace = workspaceOf(candidate.id);
+    return workspace === null ? null : `${workspace}:${candidate.key}`;
+  };
+  const writtenQualified = (candidate: LinearTeam): boolean => {
+    const written = qualified(candidate);
+    return written !== null && writtenQualifier(typed, written);
+  };
+  const shared = sameKey.length > 1;
+  const unclear = { kind: 'unclear' as const, workspaces: sameKey.map((candidate) => workspaceOf(candidate.id) ?? '?') };
+  if (sameKey.some((candidate) => candidate.id !== team.id && writtenQualified(candidate))) return unclear;
+  // A written WORKSPACE:KEY for this key is binding: it must name this team's workspace, else it is asked back.
+  if (writtenQualified(team)) return { kind: 'named' };
+  if (anyQualifierFor(typed, key)) return unclear;
+  if (writtenIn(typed, team.name, false)) {
+    return all.filter((candidate) => candidate.name.toLowerCase() === team.name.toLowerCase()).length > 1 ? unclear : { kind: 'named' };
+  }
+  if (!writtenIn(typed, team.key, false)) return { kind: 'missing', as: `${shared ? (qualified(team) ?? team.key) : team.key} or ${team.name}` };
+  return shared ? unclear : { kind: 'named' };
+}
+
+/** Whether `text` holds any whole-token `WORKSPACE:KEY` qualifier (the key starts with a letter, so times and ports do not count). */
+function anyQualifierWritten(text: string): boolean {
+  return /(?<![\p{L}\p{N}_-])[\p{L}\p{N}_-]+:\p{L}/u.test(text);
+}
+
+/** Whether any `WORKSPACE:KEY` token with this key (case ignored) is written in `text`, whatever its workspace. */
+function anyQualifierFor(text: string, key: string): boolean {
+  const haystack = text.toLowerCase();
+  for (const match of haystack.matchAll(/(?<![\p{L}\p{N}_-])[\p{L}\p{N}_-]+:/gu)) {
+    const rest = haystack.slice(match.index + match[0].length);
+    if (rest.startsWith(key) && !/^[\p{L}\p{N}]/u.test(rest.slice(key.length))) return true;
+  }
+  return false;
+}
+
+/**
+ * Whether `WORKSPACE:KEY` is written in `text`: the whole qualifier before the colon is one token of letters, digits,
+ * underscore and hyphen, equal (case ignored) to the workspace, so ARCHIVE_EU:OPS is not EU:OPS.
+ */
+function writtenQualifier(text: string, wanted: string): boolean {
+  const [workspace = '', key = ''] = wanted.toLowerCase().split(/:(.*)/su);
+  const haystack = text.toLowerCase();
+  for (const match of haystack.matchAll(/(?<![\p{L}\p{N}_-])([\p{L}\p{N}_-]+):/gu)) {
+    if (match[1] !== workspace) continue;
+    const rest = haystack.slice(match.index + match[0].length);
+    if (rest.startsWith(key) && !/^[\p{L}\p{N}]/u.test(rest.slice(key.length))) return true;
+  }
+  return false;
+}
+
+/**
+ * Whether `wanted` is written in `text` as a whole, case ignored. A name may not run on into a letter or digit; an
+ * address may not run on into a character an address can hold, so a longer address that contains it does not count.
+ */
+function writtenIn(text: string, wanted: string, address: boolean): boolean {
+  const haystack = text.toLowerCase();
+  const needle = wanted.trim().toLowerCase();
+  if (needle === '') return false;
+  const wordChar = /[\p{L}\p{N}]/u;
+  for (let at = haystack.indexOf(needle); at !== -1; at = haystack.indexOf(needle, at + 1)) {
+    const before = Array.from(haystack.slice(Math.max(0, at - 2), at)).pop() ?? '';
+    const rest = haystack.slice(at + needle.length);
+    const after = Array.from(rest.slice(0, 2))[0] ?? '';
+    const clean = address
+      ? !/[\p{L}\p{N}._%+-]/u.test(before) && !/[\p{L}\p{N}_@-]/u.test(after) && !/^\.[\p{L}\p{N}]/u.test(rest)
+      : !wordChar.test(before) && !wordChar.test(after);
+    if (clean) return true;
+  }
+  return false;
+}
+
+/** The email shape the invite tool takes as an address rather than a register name. */
+const INVITE_EMAIL = /^[^\s@<>()]+@[^\s@<>()]+\.[^\s@<>()]+$/;
+/** Most projects read to find one by name. */
+const MAX_PROJECT_LOOKUP = 100;
+const MAX_VIEW_DESCRIPTION_CHARS = 300;
+
+/** A name Linear gave, masked when it is an address: Linear falls back to the email when a user has no name. */
+function linearName(name: string): string {
+  return INVITE_EMAIL.test(name.trim()) ? maskEmail(name.trim()) : name;
+}
+
+/** An address with all but its first letter hidden, for a card outside a private chat. */
+function maskEmail(email: string): string {
+  const at = email.indexOf('@');
+  return at <= 0 ? '***' : `${email[0]}***${email.slice(at)}`;
+}
+
+/**
+ * Whether a project may be shown to a reader of `scope`. In a group (`chat`) every one of its teams must be on the
+ * group's list, so no off-list team name or detail is shown; an officer's own reach needs one of their teams.
+ */
+function projectInScope(project: LinearProject, scope: TeamScope): boolean {
+  if (scope.chat === true) return project.teamsIncomplete !== true && project.teams.length > 0 && project.teams.every((team) => scope.teamIds.has(team.id));
+  return project.teams.some((team) => scope.teamIds.has(team.id));
 }
 
 /** Whether Telegram refused a send because the topic no longer exists. */

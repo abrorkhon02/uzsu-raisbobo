@@ -1,24 +1,31 @@
 import {
   CLOSED_STATE_TYPES,
   type CreatedIssue,
+  type InviteOutcome,
   type IssueQuery,
   type IssueUpdate,
   type LinearClient,
   type LinearIssue,
   type LinearLabel,
+  type LinearMember,
+  type LinearProject,
   type LinearState,
   type LinearTeam,
   type LinearUser,
-  type LinearError,
+  LinearError,
+  type LinearView,
   type NewIssue,
+  type ProjectAddResult,
+  type ProjectQuery,
   type UserTeams,
+  type WorkspaceInvite,
 } from '../../src/linear/types';
 
 // In-memory Linear workspace. Mutations are recorded in `mutations`, so a
 // test can prove that nothing was written.
 
 export interface Mutation {
-  method: 'updateIssue' | 'addComment' | 'createIssue';
+  method: 'updateIssue' | 'addComment' | 'createIssue' | 'addTeamMember' | 'addProjectMember' | 'inviteToWorkspace';
   args: unknown[];
 }
 
@@ -104,6 +111,14 @@ export interface FakeLinearOptions {
   members?: Record<string, string[]>;
   /** Team id to the labels of that team; the key `*` holds the workspace labels every team may use. */
   labels?: Record<string, LinearLabel[]>;
+  projects?: LinearProject[];
+  /** Project id to the ids of its members. */
+  projectMembers?: Record<string, string[]>;
+  views?: LinearView[];
+  /** Ids of users whose account is deactivated: listed by `teamMembersWithState` only. */
+  inactive?: string[];
+  /** Addresses with an open workspace invite: inviting one sends nothing and answers 'pending'. */
+  pendingInvites?: string[];
 }
 
 export class FakeLinear implements LinearClient {
@@ -112,6 +127,8 @@ export class FakeLinear implements LinearClient {
   readonly reads: string[] = [];
   /** The next call of any method rejects with this error. */
   failNext: LinearError | null = null;
+  /** The next call of the named mutation rejects with the error; other calls are unaffected. */
+  failOn: Partial<Record<Mutation['method'], LinearError>> = {};
   /** While set, every mutation waits for this promise before it answers, like a slow Linear. */
   gate: Promise<void> | null = null;
   readonly teams: LinearTeam[];
@@ -122,6 +139,12 @@ export class FakeLinear implements LinearClient {
   readonly members: Record<string, string[]>;
   /** Team id to the labels of that team; the key `*` holds the workspace labels. */
   readonly labels: Record<string, LinearLabel[]>;
+  readonly projects: LinearProject[];
+  /** Project id to the ids of its members; a mutation changes it. */
+  readonly projectMembers: Record<string, string[]>;
+  readonly views: LinearView[];
+  readonly inactive: string[];
+  readonly pendingInvites: string[];
   private nextNumber = 100;
 
   constructor(options: FakeLinearOptions = {}) {
@@ -130,10 +153,20 @@ export class FakeLinear implements LinearClient {
     this.users = options.users ?? [...USERS];
     this.issues = options.issues ?? defaultIssues();
     this.labels = options.labels ?? LABELS;
+    this.projects = options.projects ?? [];
+    this.projectMembers = options.projectMembers ?? {};
+    this.views = options.views ?? [];
+    this.inactive = options.inactive ?? [];
+    this.pendingInvites = options.pendingInvites ?? [];
     this.members = options.members ?? Object.fromEntries(this.teams.map((team) => [team.id, this.users.map((user) => user.id)]));
   }
 
-  private check(): void {
+  private check(method?: Mutation['method']): void {
+    const targeted = method === undefined ? undefined : this.failOn[method];
+    if (method !== undefined && targeted !== undefined) {
+      delete this.failOn[method];
+      throw targeted;
+    }
     const error = this.failNext;
     if (error) {
       this.failNext = null;
@@ -226,6 +259,76 @@ export class FakeLinear implements LinearClient {
     this.check();
     const ids = this.members[teamId] ?? [];
     return Promise.resolve(this.users.filter((u) => ids.includes(u.id)).map((u) => ({ ...u })));
+  }
+
+  teamMembersWithState(teamId: string): Promise<LinearMember[]> {
+    this.reads.push('teamMembersWithState');
+    this.check();
+    const ids = this.members[teamId] ?? [];
+    return Promise.resolve(this.users.filter((u) => ids.includes(u.id)).map((u) => ({ ...u, active: !this.inactive.includes(u.id) })));
+  }
+
+  listProjects(query: ProjectQuery): Promise<LinearProject[]> {
+    this.reads.push('listProjects');
+    this.check();
+    const state = query.state?.toLowerCase();
+    const words = query.query?.toLowerCase();
+    return Promise.resolve(
+      this.projects
+        .filter((p) => (query.teamId ? p.teams.some((t) => t.id === query.teamId) : true))
+        .filter((p) => (words ? p.name.toLowerCase().includes(words) : true))
+        .filter((p) => (state ? `${p.status} ${p.statusType ?? ''}`.toLowerCase().includes(state) : true))
+        .slice(0, query.limit)
+        .map((p) => ({ ...p, description: null })),
+    );
+  }
+
+  getProject(projectId: string): Promise<LinearProject | null> {
+    this.reads.push('getProject');
+    this.check();
+    const project = this.projects.find((p) => p.id === projectId);
+    if (!project) return Promise.resolve(null);
+    const ids = this.projectMembers[projectId] ?? [];
+    return Promise.resolve({ ...project, members: this.users.filter((u) => ids.includes(u.id)).map((u) => ({ ...u, active: !this.inactive.includes(u.id) })) });
+  }
+
+  listViews(query: { teamId?: string; limit: number }): Promise<LinearView[]> {
+    this.reads.push('listViews');
+    this.check();
+    return Promise.resolve(this.views.filter((v) => (query.teamId ? v.teamId === query.teamId : true)).slice(0, query.limit));
+  }
+
+  async addTeamMember(teamId: string, userId: string): Promise<'added' | 'already'> {
+    this.mutations.push({ method: 'addTeamMember', args: [teamId, userId] });
+    this.check();
+    await this.gate;
+    const ids = (this.members[teamId] ??= []);
+    if (ids.includes(userId)) return 'already';
+    ids.push(userId);
+    return 'added';
+  }
+
+  async addProjectMember(projectId: string, userId: string): Promise<ProjectAddResult> {
+    this.mutations.push({ method: 'addProjectMember', args: [projectId, userId] });
+    this.check('addProjectMember');
+    await this.gate;
+    const ids = (this.projectMembers[projectId] ??= []);
+    if (ids.includes(userId)) return { outcome: 'already', dropped: [] };
+    ids.push(userId);
+    return { outcome: 'added', dropped: [] };
+  }
+
+  async inviteToWorkspace(invite: WorkspaceInvite): Promise<InviteOutcome> {
+    const wanted = invite.email.toLowerCase();
+    if (this.users.some((user) => user.email?.toLowerCase() === wanted)) return 'existing';
+    if (this.pendingInvites.some((email) => email.toLowerCase() === wanted)) return 'pending';
+    if (invite.authorize !== undefined && !(await invite.authorize())) throw new LinearError('the asker is no longer an exec', 'ACCESS_LAPSED');
+    const { authorize: _authorize, ...recorded } = invite;
+    this.mutations.push({ method: 'inviteToWorkspace', args: [recorded] });
+    this.check('inviteToWorkspace');
+    await this.gate;
+    this.pendingInvites.push(invite.email);
+    return 'invited';
   }
 
   async updateIssue(issueId: string, update: IssueUpdate): Promise<void> {
