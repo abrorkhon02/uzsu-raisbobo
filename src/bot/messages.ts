@@ -9,7 +9,7 @@ import { berlinDate, type Clock } from '../clock';
 import { assistantHelp, line, pdfTooLongLine, whatsNewPageFor } from '../copy';
 import { FILE_QUESTION, MAX_PDF_PAGES, type AttachedFile } from '../model/files';
 import { deliverAnswer, sendHtmlPart } from '../format/deliver';
-import { withBotUsername, type TelegramTargets } from '../format/links';
+import { askerLinkSet, withBotUsername, type TelegramTargets } from '../format/links';
 import { splitHtml } from '../format/split';
 import { logError, type Logger } from '../logger';
 import type { ChatMemory } from '../memory/chatMemory';
@@ -804,7 +804,13 @@ function replySender(turn: Turn, allowed: () => Promise<boolean>, tier: 'exec' |
           recordAnswer(turn, messageId, shown);
           turn.answered.push(shown);
         },
-        links: { telegram: withBotUsername(options.linkTargets, ctx.me.username), asker: turn.text, searchUrls: reply.searchUrls, ...(register ? { register } : {}) },
+        links: {
+          telegram: withBotUsername(options.linkTargets, ctx.me.username),
+          asker: turn.text,
+          // turn.text holds only the sender's own typed words and captions; forwards, quotes and transcripts live elsewhere.
+          turnUrls: new Set([...reply.turnUrls, ...askerLinkSet(turn.text)]),
+          ...(register ? { register } : {}),
+        },
       },
       reply.text,
       reply.sources,

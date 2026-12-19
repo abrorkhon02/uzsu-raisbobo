@@ -79,6 +79,11 @@ import { ERROR_NOTICE, NOT_PUBLIC_NOTICE, REFUSED_NOTICE, readPublicGoogleFile, 
 export interface ToolOutcome {
   content: string;
   isError: boolean;
+  /**
+   * Addresses in the result that Rais built or the API returned as structured fields (an issue's url, a page's url, a
+   * Meet link): the turn's answer may link them. Each tool opts in by naming its fields; never taken from text a person wrote.
+   */
+  links?: readonly string[];
 }
 
 /** An executive asking, and where their answer goes. */
@@ -305,7 +310,7 @@ class ToolInputError extends Error {
   override readonly name = 'ToolInputError';
 }
 
-const ok = (value: unknown): ToolOutcome => ({ content: JSON.stringify(value), isError: false });
+const ok = (value: unknown, links?: readonly string[]): ToolOutcome => ({ content: JSON.stringify(value), isError: false, ...(links === undefined || links.length === 0 ? {} : { links }) });
 const fail = (message: string): ToolOutcome => ({ content: JSON.stringify({ error: message }), isError: true });
 
 /** The access rule and the read-only client factory of the mail tools. */
@@ -397,7 +402,7 @@ export class ToolRunner {
       // Members (and officers) read only the pages published to the web in Notion; officers also use Linear, in their own teams.
       if (context.tier === 'member') {
         if (context.officer === true && OFFICER_LINEAR_TOOLS.has(name)) return await this.officerLinear(name, parsed.data, context);
-        return ok(await this.readKnowledge(name, parsed.data, 'public'));
+        return await this.readKnowledge(name, parsed.data, 'public');
       }
       if (STATUS_TOOL_NAMES.has(name)) return await this.statusTool(name, parsed.data, context, null);
       if (name === 'poll_results') return await this.pollResults(parsed.data as ToolInput<'poll_results'>, context);
@@ -407,7 +412,7 @@ export class ToolRunner {
       if (NOTION_WRITE_TOOLS.has(name)) return await this.proposeNotion(name, parsed.data, context);
       if (POLL_WRITE_TOOLS.has(name)) return await this.proposePoll(name, parsed.data, context);
       if (WRITE_TOOLS.has(name)) return await this.propose(name, parsed.data, context);
-      return ok(await this.read(name, parsed.data, context));
+      return await this.read(name, parsed.data, context);
     } catch (error) {
       if (error instanceof ToolInputError) return fail(error.message);
       if (error instanceof MailError) {
@@ -429,22 +434,23 @@ export class ToolRunner {
     }
   }
 
-  private async read(name: ToolName, input: unknown, context: ExecToolContext): Promise<unknown> {
+  private async read(name: ToolName, input: unknown, context: ExecToolContext): Promise<ToolOutcome> {
     switch (name) {
       case 'list_issues':
       case 'get_issue':
       case 'list_teams':
       case 'list_people':
-        return this.readLinear(name, input, context.asker.telegramId, null);
+        return await this.readLinear(name, input, context.asker.telegramId, null);
       case 'find_people':
-        return this.findPeople(input as ToolInput<'find_people'>, context);
+        return ok(await this.findPeople(input as ToolInput<'find_people'>, context));
       case 'search_knowledge':
       case 'get_knowledge_page':
         return await this.readKnowledge(name, input, 'all');
+      // Mail bodies and subjects are text people wrote: none of their addresses is vouched for.
       case 'search_mail':
-        return this.searchMail(input as ToolInput<'search_mail'>, context);
+        return ok(await this.searchMail(input as ToolInput<'search_mail'>, context));
       case 'get_mail':
-        return this.getMail(input as ToolInput<'get_mail'>, context);
+        return ok(await this.getMail(input as ToolInput<'get_mail'>, context));
       default:
         throw new ToolInputError('not a read tool');
     }
@@ -463,7 +469,7 @@ export class ToolRunner {
       return fail(OFFICER_UNLINKED);
     }
     if (STATUS_TOOL_NAMES.has(name)) return this.statusTool(name, input, context, scope);
-    if (!LINEAR_WRITE_TOOLS.has(name)) return ok(await this.readLinear(name, input, context.askerId, scope));
+    if (!LINEAR_WRITE_TOOLS.has(name)) return await this.readLinear(name, input, context.askerId, scope);
     const changes = name === 'update_issues' ? (input as ToolInput<'update_issues'>).items.length : 1;
     if ((await officerChangesToday(this.options.store, this.options.clock, context.askerId)) + changes > OFFICER_DAILY_CHANGES) {
       this.options.logger.info({ event: 'officer_daily_limit', tool: name }, 'officer daily Linear limit reached');
@@ -477,29 +483,30 @@ export class ToolRunner {
    * null) sees every team and `me` is their people.json entry; an officer
    * sees only their own teams and `me` is their Linear email.
    */
-  private async readLinear(name: ToolName, input: unknown, askerId: number, scope: OfficerScope | null): Promise<unknown> {
+  private async readLinear(name: ToolName, input: unknown, askerId: number, scope: OfficerScope | null): Promise<ToolOutcome> {
     switch (name) {
-      case 'list_issues':
-        return this.listIssues(input as ToolInput<'list_issues'>, askerId, scope);
+      case 'list_issues': {
+        const listed = await this.listIssues(input as ToolInput<'list_issues'>, askerId, scope);
+        // Each issue's own url, from Linear; never a link inside a title or description.
+        return ok(listed, listed.issues.map((issue) => issue.url));
+      }
       case 'get_issue': {
         const issue = await this.findIssue((input as ToolInput<'get_issue'>).identifier, scope);
-        return {
-          ...this.issueFields(issue),
-          description: issue.description === null ? null : truncate(issue.description, MAX_DESCRIPTION_CHARS),
-        };
+        const fields = this.issueFields(issue);
+        return ok({ ...fields, description: issue.description === null ? null : truncate(issue.description, MAX_DESCRIPTION_CHARS) }, [fields.url]);
       }
       case 'list_teams':
-        return {
+        return ok({
           teams: (await this.options.linear.listTeams())
             .filter((t) => scope === null || scope.teamIds.has(t.id))
             .map((t) => {
               const workspace = workspaceOf(t.id);
               return { key: t.key, name: t.name, ...(workspace === null ? {} : { workspace }) };
             }),
-        };
+        });
       case 'list_people':
-        if (scope === null) return { people: this.options.people.all.map((p) => p.name) };
-        return { people: (await this.membersOf([...scope.teamIds])).map((member) => this.memberName(member)) };
+        if (scope === null) return ok({ people: this.options.people.all.map((p) => p.name) });
+        return ok({ people: (await this.membersOf([...scope.teamIds])).map((member) => this.memberName(member)) });
       default:
         throw new ToolInputError('not a Linear read tool');
     }
@@ -510,13 +517,15 @@ export class ToolRunner {
    * Notion is configured and the saved facts when memory is on. A page
    * outside the scope answers exactly as a page that does not exist.
    */
-  private async readKnowledge(name: ToolName, input: unknown, scope: KnowledgeScope): Promise<unknown> {
+  private async readKnowledge(name: ToolName, input: unknown, scope: KnowledgeScope): Promise<ToolOutcome> {
     switch (name) {
       case 'search_knowledge': {
         const query = (input as ToolInput<'search_knowledge'>).query;
         const results = this.options.knowledge?.search(query, scope) ?? [];
-        if (!this.options.memory) return { results };
-        return { results, saved_facts: await this.savedFacts(query, scope === 'public') };
+        // Each page's own link, from Notion; never a link in an excerpt or a saved fact.
+        const links = results.map((result) => result.url);
+        if (!this.options.memory) return ok({ results }, links);
+        return ok({ results, saved_facts: await this.savedFacts(query, scope === 'public') }, links);
       }
       case 'get_knowledge_page': {
         const asked = (input as ToolInput<'get_knowledge_page'>).id;
@@ -524,17 +533,21 @@ export class ToolRunner {
         const index = this.knowledge();
         const page = index.page(asked, scope) ?? (linked === null ? null : index.page(linked, scope));
         if (page) {
-          return {
-            workspace: page.workspace,
-            title: page.title,
-            url: pageLink(page, scope),
-            text: page.text.slice(0, MAX_KNOWLEDGE_TEXT_CHARS),
-            truncated: page.text.length > MAX_KNOWLEDGE_TEXT_CHARS,
-          };
+          const url = pageLink(page, scope);
+          return ok(
+            {
+              workspace: page.workspace,
+              title: page.title,
+              url,
+              text: page.text.slice(0, MAX_KNOWLEDGE_TEXT_CHARS),
+              truncated: page.text.length > MAX_KNOWLEDGE_TEXT_CHARS,
+            },
+            [url],
+          );
         }
         const live = scope === 'all' && linked !== null ? await this.livePage(linked) : null;
         if (!live) throw new ToolInputError('no knowledge page with that id; call search_knowledge to find pages');
-        return live;
+        return ok(live, [live.url]);
       }
       default:
         throw new ToolInputError('not a knowledge tool');
@@ -546,7 +559,7 @@ export class ToolRunner {
    * workspace whose client can open it. Nothing is stored; the next sync
    * indexes the page. Null when no workspace reads it.
    */
-  private async livePage(id: string): Promise<unknown> {
+  private async livePage(id: string): Promise<{ workspace: string; title: string; url: string; text: string; truncated: boolean } | null> {
     for (const source of this.options.notionSources ?? []) {
       try {
         const summary = await source.notion.getPage(id);
@@ -1086,7 +1099,8 @@ export class ToolRunner {
         ...(disclosed(meeting) ? { meetLink: meeting.meetLink } : {}),
         ...(exec ? { asked_by_you: meeting.creatorTelegramId === askerId } : {}),
       }));
-      return ok({ notice: MEETING_NOTICE, meetings: shown, total: rows.length });
+      // The Meet links Google returned for the meetings shown; never a link from a title or description.
+      return ok({ notice: MEETING_NOTICE, meetings: shown, total: rows.length }, shown.flatMap((meeting) => (typeof meeting.meetLink === 'string' ? [meeting.meetLink] : [])));
     }
     if (name === 'create_meeting') {
       const meeting = input as ToolInput<'create_meeting'>;
