@@ -67,6 +67,11 @@ export const GUIDE_LINES: Record<ToolName, GuideLine> = {
   get_issue: { group: 'linear', ability: 'One issue in full', example: 'What is the status of OPS-12?' },
   list_teams: { group: 'linear', ability: 'The Linear teams', example: 'Which teams do we have?' },
   list_people: { group: 'linear', ability: 'The people I know by name', example: 'Who can I assign tasks to?' },
+  list_team_members: { group: 'linear', ability: 'Team members, projects and saved views', example: 'Who is in the InfoCom team?' },
+  list_projects: { group: 'linear', ability: 'Team members, projects and saved views', example: 'Which projects are running?' },
+  get_project: { group: 'linear', ability: 'Team members, projects and saved views', example: 'Who works on the spring event project?' },
+  list_views: { group: 'linear', ability: 'Team members, projects and saved views', example: 'Which saved views do we have?' },
+  linear_invite: { group: 'changes', ability: 'Add someone to a team or project, or invite them to Linear', example: 'Invite anna@example.com to InfoCom.' },
   status_round: { group: 'linear', ability: 'Ask assignees in their topic for a status on their issues', example: 'Ask everyone about their tasks due this week.' },
   status_round_report: { group: 'linear', ability: 'See who has answered a status round in this chat', example: 'Who has not answered the status round?' },
   set_due_date: { group: 'changes', ability: 'Move or clear a due date', example: 'Move OPS-12 to Friday.' },
@@ -137,6 +142,9 @@ const MEMBER_HISTORY_LINE: GuideLine = {
 };
 const MEMBER_HISTORY_TOOLS: readonly string[] = ['ask_chat_history', 'summarize_chat'];
 
+/** The four Linear people, project and view reads share one guide line, to keep the introduction inside one message. */
+const LINEAR_PEOPLE_TOOLS: readonly string[] = ['list_team_members', 'list_projects', 'get_project', 'list_views'];
+
 /** The guide lines of a tier, one per offered tool; a tool with no line throws. */
 export function guideLines(tier: GuideTier, config: GuideConfig): GuideLine[] {
   const lines: GuideLine[] = [];
@@ -153,6 +161,10 @@ export function guideLines(tier: GuideTier, config: GuideConfig): GuideLine[] {
     if (tier !== 'exec' && name === 'read_google_file') continue;
     if (tier !== 'exec' && MEMBER_HISTORY_TOOLS.includes(name)) {
       if (name === 'ask_chat_history') lines.push(MEMBER_HISTORY_LINE);
+      continue;
+    }
+    if (LINEAR_PEOPLE_TOOLS.includes(name)) {
+      if (name === 'list_team_members') lines.push(GUIDE_LINES.list_team_members);
       continue;
     }
     const entry = (GUIDE_LINES as Record<string, GuideLine | undefined>)[name];

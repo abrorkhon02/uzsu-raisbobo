@@ -6,7 +6,7 @@ import { CANCEL_BUTTON, DO_IT_BUTTON, SAVE_FOR_EXECS_BUTTON, SAVE_FOR_MEMBERS_BU
 import { editHtmlMessage, sendHtmlPart } from '../format/deliver';
 import { filterLinks, filterPlainLinks, turnLinkSet, unaskedPolicy, type LinkPolicy, type TelegramTargets } from '../format/links';
 import { truncate, TELEGRAM_MAX_TEXT } from '../text';
-import type { LinearClient } from '../linear/types';
+import { LinearError, type LinearClient } from '../linear/types';
 import { OFFICER_CHANGE_KINDS, recordUnloggedOfficerSuccess, type OfficerScopes } from '../linear/officerScope';
 import type { KnowledgeIndex } from '../knowledge/index';
 import { logError, type Logger } from '../logger';
@@ -41,6 +41,8 @@ import {
   type CreatedIssue,
   type ExecutionResult,
   type CardNote,
+  type InviteTargetResult,
+  InviteTargetsFailed,
   type IssuesItemResult,
   type PersonNote,
   type NotionNote,
@@ -78,12 +80,32 @@ class MeetingRejection extends Error {
   }
 }
 
+/** A Linear invite card the press ends without a change: the workspace key is not an admin key. */
+/** The asker stopped being an exec after the card was pressed and before Linear was written to. */
+class AccessLapsed extends Error {
+  override readonly name = 'AccessLapsed';
+}
+
+class InviteRejection extends Error {
+  constructor(
+    readonly note: 'no_admin',
+    readonly targets?: InviteTargetResult[],
+  ) {
+    super(`invite card rejected: ${note}`);
+  }
+}
+
 /** Changes and cancels of one meeting run one at a time, so two cards pressed together cannot both pass the revision check. */
 const meetingLock = new KeyedLock();
 
 /** Emails in a card's text, plain or as the link rule made them inert (`a[@]b[.]c`), which never go into the chat memory. */
 const EMAIL_IN_TEXT = /[^\s<>(),;:"\\@]+(?:@|\[@\])[^\s<>(),;:"\\@]+/g;
 const redactEmails = (text: string): string => text.replace(EMAIL_IN_TEXT, '[email]');
+/** What memory keeps of an invite card's later text: addresses redacted, as in the first post. */
+const inviteMemoryText = (payload: ActionPayload, text: string): string => (payload.kind === 'linear_invite' ? redactEmails(text) : text);
+
+/** action_log.linear_identifier is VarChar(32). */
+const MAX_LOGGED_IDENTIFIER_CHARS = 32;
 
 /** Telegram's refusal of a pin or unpin by a bot without the right to. */
 function lacksPinRight(error: unknown): boolean {
@@ -311,7 +333,7 @@ export class ActionService {
           threadId: placement.threadId ?? null,
           messageId,
           chatTitle: question.chatTitle,
-          text: isMeetingAction(payload) ? redactEmails(shown) : shown,
+          text: isMeetingAction(payload) || payload.kind === 'linear_invite' ? redactEmails(shown) : shown,
           replyTo: question.messageId,
           askerId: telegramUserId,
           tier: role === 'exec' ? 'exec' : 'member',
@@ -452,6 +474,7 @@ export class ActionService {
       let outcome: 'done' | 'failed' = 'done';
       let created: CreatedIssue | undefined;
       let note: CardNote | undefined;
+      let targets: InviteTargetResult[] | undefined;
       let identifier = payloadIdentifier(payload);
       if (role === 'officer') {
         if ((await this.currentRun(row.id)) === null) {
@@ -463,29 +486,45 @@ export class ActionService {
           return;
         }
       }
+      let lapsed = false;
       try {
         const result = await this.dispatch(row, payload, role);
         identifier = result.identifier;
         if (result.url !== undefined) created = { url: result.url, identifier: result.identifier ?? '' };
         if (result.note !== undefined) note = result.note;
+        if (result.targets !== undefined) targets = result.targets;
         if (result.partial) {
           note = 'partial';
           created = { url: result.partial.url, identifier: result.partial.id };
         }
       } catch (error) {
         outcome = 'failed';
-        if (error instanceof NotionRejection || error instanceof PollRejection || error instanceof ReminderRejection || error instanceof LinearRejection || error instanceof MeetingRejection) note = error.note;
+        if (error instanceof AccessLapsed) lapsed = true;
+        else if (error instanceof InviteTargetsFailed) {
+          targets = error.targets;
+          logError(logger, error.first, 'action_failed');
+        } else if (error instanceof InviteRejection) {
+          note = error.note;
+          if (error.targets !== undefined) targets = error.targets;
+        } else if (error instanceof NotionRejection || error instanceof PollRejection || error instanceof ReminderRejection || error instanceof LinearRejection || error instanceof MeetingRejection) note = error.note;
         else logError(logger, error, 'action_failed');
+      }
+      // Access ended while the invite waited behind another one: nothing ran, and it ends like any other lapsed press.
+      if (lapsed) {
+        await dropCancelled(this.options, row, identifier);
+        return;
       }
       try {
         await store.finishPending(row.id, outcome, clock());
       } catch (error) {
         logError(logger, error, 'pending_finish_failed');
       } finally {
-        await this.editCard(row, payload, outcome, created, note);
+        await this.editCard(row, payload, outcome, created, note, undefined, targets);
       }
       await this.quietly('payload_clear_failed', () => store.clearPayload(row.id));
-      const logged = await this.log(row.telegramUserId, row, payload, outcome, identifier);
+      const logged = targets === undefined || targets.length === 0
+        ? await this.log(row.telegramUserId, row, payload, outcome, identifier)
+        : await this.logTargets(row, payload, targets);
       if (role === 'officer' && outcome === 'done' && !logged) {
         recordUnloggedOfficerSuccess(this.options.store, clock, row.telegramUserId);
       }
@@ -506,8 +545,30 @@ export class ActionService {
     if (isChatAction(payload)) return this.actInChat(row, payload);
     if (payload.kind === 'chat_reminder') return this.storeReminder(row, payload);
     if (isMeetingAction(payload)) return this.runMeeting(row, payload, role);
+    if (payload.kind === 'linear_invite') return this.runInvite(row, payload, role);
     if (role === 'officer') await checkOfficer(this.options, row, payload);
     return executeAction(this.options.linear, payload);
+  }
+
+  /**
+   * Runs a confirmed Linear invite. Only an exec runs it (the role was read fresh just before). A key without the
+   * rights for it ends the card with the fixed no-admin line; no Linear error text reaches the chat.
+   */
+  private async runInvite(row: PendingAction, payload: Extract<ActionPayload, { kind: 'linear_invite' }>, role: AskerRole): Promise<ExecutionResult> {
+    if (role !== 'exec') throw new Error('a Linear invite is run only for an exec');
+    // Invites are proposed only in a private chat, whose id is positive; a card of any other chat never runs.
+    if (row.chatId <= 0) throw new Error('a Linear invite is run only from a private chat');
+    try {
+      return await executeAction(this.options.linear, payload, async () => (await this.role(row.telegramUserId, row.chatId, row.kind, true)) === 'exec');
+    } catch (error) {
+      const cause = error instanceof InviteTargetsFailed ? error.first : error;
+      if (cause instanceof LinearError && cause.code === 'ACCESS_LAPSED') throw new AccessLapsed();
+      if (cause instanceof LinearError && (cause.code === 'FORBIDDEN' || cause.code === 'UNAUTHORIZED')) {
+        this.options.logger.info({ event: 'linear_invite_refused', reason: 'no_admin', workspace: payload.workspace }, 'linear invite refused by Linear');
+        throw new InviteRejection('no_admin', error instanceof InviteTargetsFailed ? error.targets : undefined);
+      }
+      throw error;
+    }
   }
 
   /**
@@ -1117,11 +1178,12 @@ export class ActionService {
     created?: CreatedIssue,
     note?: CardNote,
     results?: readonly IssuesItemResult[],
+    targets?: readonly InviteTargetResult[],
   ): { html: string; plain: string } {
     const links = this.resultPolicy(payload, created);
     return {
-      html: filterLinks(cardResultText(payload, state, created, today, note, results), links),
-      plain: filterPlainLinks(truncate(cardResultPlain(payload, state, created, today, note, results), TELEGRAM_MAX_TEXT), links),
+      html: filterLinks(cardResultText(payload, state, created, today, note, results, targets), links),
+      plain: filterPlainLinks(truncate(cardResultPlain(payload, state, created, today, note, results, targets), TELEGRAM_MAX_TEXT), links),
     };
   }
 
@@ -1132,6 +1194,7 @@ export class ActionService {
     created?: CreatedIssue,
     note?: CardNote,
     results?: readonly IssuesItemResult[],
+    targets?: readonly InviteTargetResult[],
   ): Promise<void> {
     if (row.cardMessageId === null) return;
     const today = berlinDate(this.options.clock());
@@ -1139,28 +1202,38 @@ export class ActionService {
       try {
         const card = this.shownCard(payload, state, today, created, note);
         const shown = await editHtmlMessage(this.options.api, this.options.logger, row.chatId, row.cardMessageId, card.html, card.plain);
-        await this.options.memory?.recordEdit(row.chatId, row.cardMessageId, shown);
+        await this.options.memory?.recordEdit(row.chatId, row.cardMessageId, inviteMemoryText(payload, shown));
       } catch (error) {
         logError(this.options.logger, error, 'card_edit_failed');
       }
       return;
     }
-    const card = this.shownResult(payload, state, today, created, note, results);
+    const card = this.shownResult(payload, state, today, created, note, results, targets);
     const links = cardResultLinks(payload, state, created, results);
     const replyMarkup = links.length === 0 ? undefined : { reply_markup: resultKeyboard(links) };
     try {
       const shown = await editHtmlMessage(this.options.api, this.options.logger, row.chatId, row.cardMessageId, card.html, card.plain, replyMarkup);
-      await this.options.memory?.recordEdit(row.chatId, row.cardMessageId, shown);
+      await this.options.memory?.recordEdit(row.chatId, row.cardMessageId, inviteMemoryText(payload, shown));
     } catch (error) {
       if (notModified(error)) return;
       logError(this.options.logger, error, 'card_edit_failed');
       try {
         const sentId = await sendHtmlPart(this.options.api, this.options.logger, row.chatId, card.html, replyMarkup ?? {}, card.plain);
-        await this.options.memory?.recordEdit(row.chatId, sentId, card.plain);
+        await this.options.memory?.recordEdit(row.chatId, sentId, inviteMemoryText(payload, card.plain));
       } catch (sendError) {
         logError(this.options.logger, sendError, 'card_result_send_failed');
       }
     }
+  }
+
+  /** One audit row per invite target (`team:<name>` or `project:<name>`, cut to the column), each with its own outcome. */
+  private async logTargets(row: PendingAction, payload: ActionPayload, targets: readonly InviteTargetResult[]): Promise<boolean> {
+    let logged = true;
+    for (const target of targets) {
+      const identifier = `${target.target}:${target.name}`.slice(0, MAX_LOGGED_IDENTIFIER_CHARS);
+      if (!(await this.log(row.telegramUserId, row, payload, target.outcome === 'failed' ? 'failed' : 'done', identifier))) logged = false;
+    }
+    return logged;
   }
 
   private async log(

@@ -305,6 +305,7 @@ export function createApp(options: AppOptions): App {
     membership: (userId, chatId) => access.probeMember(userId, chatId),
     officers,
     ...(codeAgent ? { code: codeAgent } : {}),
+    groupLinearTeams: (chatId) => register.groups.find((group) => group.chatId === chatId)?.linearTeams ?? null,
     ...(meetings ? { meetings } : {}),
     ...(options.knowledgeIndex ? { knowledge: options.knowledgeIndex } : {}),
     ...(options.notionSources ? { notionSources: options.notionSources } : {}),

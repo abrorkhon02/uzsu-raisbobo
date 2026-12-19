@@ -31,6 +31,7 @@ const ROWS: ReadonlyArray<readonly [string, readonly [string | null, string | nu
   ['Voice, photos and PDFs', ['', '', '10 voice messages a day']],
   ['Private reminders', ['', '', '']],
   ['Linear tasks and changes', ['All teams, on a card', 'Own teams, 20 changes a day', null]],
+  ['Linear people, projects and views', ['All teams, invites on a card', 'Own teams, read only', null]],
   ['Status rounds', ['All teams', 'Own teams', null]],
   ['Polls, pins, chat reminders', ['On a card', null, null]],
   ['Notion pages, people register', ['On a card', null, null]],

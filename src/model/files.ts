@@ -10,7 +10,7 @@ export type ImageType = (typeof IMAGE_TYPES)[number];
 export const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 export const MAX_PDF_BYTES = 10 * 1024 * 1024;
 /** Pages of one PDF, by tier. */
-export const MAX_PDF_PAGES = { exec: 20, member: 5 } as const;
+export const MAX_PDF_PAGES = { exec: 30, member: 30 } as const;
 
 /** The question asked when a file arrives without text; the prompt tells the model to answer in the asker's language. */
 export const FILE_QUESTION = 'What is this?';

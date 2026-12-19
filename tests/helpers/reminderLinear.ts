@@ -1,6 +1,7 @@
 import {
   LinearError,
   type CreatedIssue,
+  type InviteOutcome,
   type IssueQuery,
   type IssueUpdate,
   type LinearClient,
@@ -10,6 +11,7 @@ import {
   type LinearTeam,
   type LinearUser,
   type NewIssue,
+  type ProjectAddResult,
   type UserTeams,
 } from '../../src/linear/types';
 
@@ -187,6 +189,35 @@ export class FakeLinear implements LinearClient {
 
   teamMembers(_teamId: string): Promise<LinearUser[]> {
     return Promise.resolve([...this.users]);
+  }
+
+  /** Not used by the reminder features. */
+  teamMembersWithState(): Promise<never[]> {
+    return Promise.resolve([]);
+  }
+
+  listProjects(): Promise<never[]> {
+    return Promise.resolve([]);
+  }
+
+  getProject(): Promise<null> {
+    return Promise.resolve(null);
+  }
+
+  listViews(): Promise<never[]> {
+    return Promise.resolve([]);
+  }
+
+  addTeamMember(): Promise<'added'> {
+    return Promise.resolve('added');
+  }
+
+  addProjectMember(): Promise<ProjectAddResult> {
+    return Promise.resolve({ outcome: 'added', dropped: [] });
+  }
+
+  inviteToWorkspace(): Promise<InviteOutcome> {
+    return Promise.resolve('invited');
   }
 
   updateIssue(issueId: string, update: IssueUpdate): Promise<void> {

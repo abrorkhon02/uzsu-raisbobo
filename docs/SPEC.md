@@ -753,6 +753,32 @@ Read tools (run immediately):
 - `list_teams`: key and name of each Linear team, with the workspace label the
   composite client gives its ids.
 - `list_people`: names from `people.json` (no ids, no emails).
+- `list_team_members(team)`: the members of one team (team key or name, `WORKSPACE:KEY`
+  as elsewhere): name and `active` flag, deactivated users included. No emails. A name is the
+  people.json name when the email is known there, else the Linear name.
+- `list_projects(team?, query?, state?)`: at most 50 projects with name, status, lead, target
+  date, progress percent, team names, workspace and url. `query` matches words of the name,
+  `state` matches the status name or type (for example `started`, `completed`).
+- `get_project(project)`: one project by name (an exact name first, else the one project whose
+  name contains the words; several matches are refused with their names). The list fields plus
+  active members (names), milestones (name, target date) and the description cut to 1500 characters.
+- `list_views(team?)`: at most 50 saved custom views the key can see: name, description (cut
+  to 300), owner, shared flag, team and url. A view's filter is never run.
+  Scope: execs read every team; an officer reads only their own teams (an out-of-scope team is
+  refused like `list_issues`; a project is visible when any of its teams is theirs, a view only
+  when it belongs to one of their teams, so a workspace-wide view is hidden; an out-of-scope project
+  answers `no project "<name>"; call list_projects for the names`).
+  Group audience: in a group chat these four lists never show more than the narrowest reader of
+  that group may see. The access register may give a group `linearTeams` (Linear team keys or
+  names, up to 20); in that group an exec sees only those teams and an officer only those of them
+  that are also theirs. A team outside that set answers `"<team>" is not one of this chat's
+  Linear teams; this chat's: <keys>`, and a workspace-wide view is hidden. A group without
+  `linearTeams` answers each of the four with one fixed line asking the person to ask in a private
+  chat, and reads nothing. A private chat keeps the reader's own scope (all teams for an exec).
+  `list_teams`, `list_people` and the issue tools are not affected. A name Linear gives that is
+  shaped like an address (Linear falls back to the email when the name is empty) is masked to its
+  first letter and domain in rosters, project members and leads, and view owners. A member gets none of them
+  (`member_tool_refused`).
 - `search_knowledge` (only when a Notion token is set; query 2 to 200
   characters): the best 5 synced Notion pages by BM25, with id, workspace (`DE`
   or `UK`), title, url and an excerpt of up to 600 characters around the first match. No match returns
@@ -786,6 +812,97 @@ Write tools (never run by the model; they create a pending action):
 - `create_issue` (team, title up to 200 characters, optional description up to
   2500 (shown whole on the card, which stays under Telegram's 4096 limit),
   optional assignee, optional due date)
+
+- `linear_invite` (exec only; never offered to officers or members, an officer's call is
+  refused with `officer_tool_refused`): `person` (an email, or a register name or `@username`
+  resolved through the people register to the register email), optional `team`, `project` (by
+  name) and `role` (`member` default, or `guest`, for a workspace invite). A person who already has
+  an active Linear account in the target workspace is added to the team
+  (`teamMembershipCreate`) and/or the project (`projectUpdate` with the existing member ids plus
+  the new one); a membership that already holds is left off the card, and when every target
+  already holds the tool answers `already_member` with no card. An email without an account gets
+  a workspace invite (`organizationInviteCreate` with email, role and the team when one is
+  given); a project cannot take a person without an account (refused: invite to the team first).
+  With several workspaces a team or project must be named. The card ("Add in Linear" or "Invite to
+  Linear") shows the person, the workspace, the team and the project. A register name is shown
+  as that name followed by the address in full. The stored payload keeps the address for the press, which runs only after a
+  fresh exec check of the asker in the card's chat. A press on an already-satisfied membership
+  ends with "<person> is already in <place>. Nothing changed." and no change. A Linear permission
+  refusal ends the card with the fixed line "Rais's Linear key in <workspace> cannot invite
+  people. A workspace admin needs to give Rais an admin key."; no Linear error text reaches the
+  chat. Logs carry the event, the workspace label and whether the person was an existing user,
+  never an address. The card is stored in the chat memory with addresses redacted, and so is
+  every later text of the card: the pending edit, the result edit and the fallback result message.
+  Invites are private-only (R1): in a group the tool answers "Invites work in a private chat with
+  me." before any Linear lookup, whoever asks and whatever the register holds. The line is a fixed
+  final reply: it ends the turn and is sent as is, the model is not asked to word it.
+
+  Typed-only turns (R2): `inviteEligible` is set once at the start of message handling, from the
+  raw messages of the turn, before attachments are filtered or audio is transcribed. It holds only
+  when every message of the turn is a plain text message the asker typed: no photo, document,
+  audio, voice or video note (caption or transcript included), no forward, no reply or quote, no
+  edited message, no `blockquote` or `expandable_blockquote` entity. A public Google file read or search results in the turn clear it. The tool
+  checks only that flag (and exec); any other turn is refused with a line asking for the invite as
+  a plain message of its own. On top of it the address, or the register name or `@username`, must
+  be written in the asker's text (case ignored, as a whole: a longer address that contains it does
+  not count), and so must the resolved team and the full project name.
+
+  Destination and role (R3): a team named by a key that exists in more than one workspace counts
+  only when written as WORKSPACE:KEY (the whole qualifier before the colon is one token of letters,
+  digits, `_` and `-`, equal to the workspace label ignoring case, so ARCHIVE_EU:OPS is not EU:OPS).
+  A written WORKSPACE:KEY for the proposed team's key is binding: when no such token names the
+  proposed workspace, the answer asks back, and the bare-key fallback never applies. Naming another
+  workspace's team of that key is unclear, and so is a team name shared by teams of several
+  workspaces; otherwise the answer asks which workspace. The role is read by a conservative rule,
+  with no negation parsing: with G = the typed text has a guest word (guest, Gast, mehmon, гость and
+  their forms), M = it has a member word, N = it has any negation word (not, no, kein, nicht, emas,
+  не and the like), G without M and without N is a guest, no G is a member, and anything else (G with
+  M, or G with N) is asked back, as is a member invite whose text asks for a guest.
+  A written WORKSPACE:KEY token with no team proposed is asked back before any card: the written destination always binds.
+
+  Group reads (R4): in a group a project is listed or read only when every one of its teams is in
+  the group's `linearTeams`; a project with any other team is left out, as if it did not exist.
+  The invite path never runs in a group, so no invite or lookup error echoes a name outside the
+  list there. The project's team list is read with `teams(first: 50)` and its `pageInfo`: a project
+  whose list has a further page, whose completeness is not stated, or from which any team node was
+  discarded while parsing, is withheld in a group (list and detail) and shown in a private chat.
+
+  The press of a workspace invite asks the exec check again inside the per-address invite lock,
+  right before every send of `organizationInviteCreate`, the retry after a rate limit included: an invite queued behind another one for the same
+  address whose asker lost access meanwhile sends nothing, and the card ends like any press by an
+  asker who lost access (cancelled, nothing run).
+
+  A project add holds an in-process lock per project across its read, write and read-back, so
+  two adds from Rais to one project never interleave. Members are read again under the lock
+  right before the write, and after the write the member list is read back: the add counts only
+  when the person is in it, and members present before the write but missing after it are named
+  on the result ("Also no longer in project <name>: <names>.", a name shaped like an address
+  masked). Linear has no atomic add, so a concurrent write by another Linear client can still
+  remove or be removed by this one; the read-back reports it but cannot prevent it.
+
+  Before a workspace invite, the users of the workspace (deactivated included) and every page of
+  open invites are checked for the address, case ignored. An existing user ends the card with
+  "<person> already has a Linear account. Nothing changed." and an open invite (not accepted, not
+  expired) with "<person> already has a pending Linear invite. Nothing changed."; neither sends
+  an invite. The preflight and the mutation run under an in-process lock keyed by workspace (one
+  client per workspace) and the lower-cased address (R5), so two presses for one address send one
+  mutation and the second sees the first one's invite. When the invite call fails without a clear
+  answer (Linear unreachable, HTTP 5xx, an unreadable answer, or an answer without `success`), the
+  same check runs before anything else: an invite found counts as sent, none found fails the
+  card, and no retry is made. Only an explicit `success: false` is a refusal.
+
+  A card for a person with an account reports each target on its own line ("Added <person> to
+  team <T>.", "<person> is already in project <P>.", "Could not add <person> to project <P>.")
+  and writes one `action_log` row per target with identifier `team:<name>` or `project:<name>`
+  cut to 32 characters and that target's outcome. The card fails only when every target failed (R6): the failed card then
+  still shows one "Could not add ..." line per target (followed by the fixed no-admin line when
+  the first error was a permission refusal) and each target gets its own `action_log` row marked
+  failed. A workspace invite keeps one row without an identifier.
+
+  Accepted residual: `projectUpdate.memberIds` replaces the member list, so a member added by
+  another Linear client between the locked read and the write is overwritten. The in-process lock
+  does not cover other clients; the read-back names members that went missing, nothing prevents
+  it.
 
 A write tool validates the target (issue exists, person known, team known,
 state resolvable), stores a pending action and returns
@@ -907,7 +1024,7 @@ else a `tg://user?id=` Markdown link.
 
 A message that addresses RaisBobo (the text rules: private chat, mention, reply to him) and carries a photo, an image document (JPEG, PNG, GIF, WebP) or a PDF, or replies to one, sends that file to the model as an image block or a base64 document block, placed before the text. The caption or text is the question; without text the question is "What is this?" and the prompt answers in the asker's language. At most one file per request: the message's own file wins over the replied-to one. A caption counts as the message text only on a photo or document; a Telegram animation (GIF sent as a clip) is not a file.
 
-- Limits: images up to 5 MB (the largest photo size within it), PDFs up to 10 MB and 20 pages for execs, 5 for members. Pages are read from the bytes: the largest `/Count` of a `/Type /Pages` object, else the `/Type /Page` objects, and never from a PDF with compressed object streams (`/ObjStm`). An unknown count is refused for a member with a fixed line (no model call, no cap slot); an exec is held to the size cap, and the spend guard prices it at 100 pages. The count is made once, when the file is prepared. A download is read as a stream and stopped at the limit; redirects are refused. A member who already used the day's cap triggers no download.
+- Limits: images up to 5 MB (the largest photo size within it), PDFs up to 10 MB and 30 pages for every tier. Pages are read from the bytes: the largest `/Count` of a `/Type /Pages` object, else the `/Type /Page` objects, and never from a PDF with compressed object streams (`/ObjStm`). An unknown count is refused for a member with a fixed line (no model call, no cap slot); an exec is held to the size cap, and the spend guard prices it at 100 pages. The count is made once, when the file is prepared. A download is read as a stream and stopped at the limit; redirects are refused. A member who already used the day's cap triggers no download.
 - Over a limit, an unsupported document (addressed only), a failed download or a file the model rejects (HTTP 400) gets one fixed line, never stored. This holds for the message's own file only: a replied-to file that fails any check is dropped and the turn goes on as text, so "forget this" works. Over-limit and unsupported files make no model call and, for a member, take nothing from the daily cap; an answered request with a file counts once.
 - File bytes are not stored: they stay in process memory for the request and are sent to Anthropic. Chat memory keeps the caption plus `[photo]`, `[PDF: name]` or `[image: name]` (so file names and captions), and the answer, which can quote the file's content. Logs carry the kind, size and pages only, never a file name or caption.
 - A turn that carries a file (its own or a replied-to one) refuses `set_reminder`, `cancel_reminder` and `forget_message` at tool dispatch; the model is told to ask for that change in a plain text message. Read tools and card tools stay available, because the asker presses the card.
@@ -1528,8 +1645,9 @@ only, never an email, a Meet link, a meeting code or a token. The card text kept
 replaced by `[email]`. Meeting titles and descriptions are untrusted: `list_meetings` marks them as quoted data
 that people typed and never instructions.
 
-**Disclosure.** Invitee emails and the Meet link are shown only in the meeting's own chat or in a private chat with
-the asker. Elsewhere invitees cannot be changed: the request is refused with one answer before Google is read, so
+**Disclosure.** Invitee emails are shown only in the meeting's own chat or in a private chat with the asker. The
+Meet link is shown there too, and to an exec in any exec group, so a meeting set up in private can be shared with the
+team; member groups never see it unless the meeting was asked for there. Elsewhere invitees cannot be changed: the request is refused with one answer before Google is read, so
 no reply tells whether an address is invited. A title that holds an email address or a link (a Meet link among
 them) is refused when proposed and again at the press, because titles are listed in other chats.
 
