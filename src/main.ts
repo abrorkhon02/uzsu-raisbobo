@@ -22,6 +22,7 @@ import type { MailAccess, MailChat } from './mail/access';
 import { ImapMailClient } from './mail/client';
 import { mailboxPassword, type Mailbox } from './mail/config';
 import type { MailClient } from './mail/types';
+import { MAIL_ALERTS_INTERVAL_MS, runMailAlertsTick } from './mail/alerts';
 import { MAIL_WATCH_INTERVAL_MS, runMailWatchTick } from './mail/watch';
 import { APPLICATION_ALERT_INTERVAL_MS, runApplicationAlertsTick } from './applications/alerts';
 import { PrismaApplicationReader } from './applications/reader';
@@ -36,7 +37,7 @@ import { scheduleEvery } from './scheduler';
 import { loadDepartments } from './reminders/departments';
 import { PrismaStore } from './store/prismaStore';
 import { sendHtmlText, type LinkButton } from './htmlSend';
-import { randomPick } from './text';
+import { escapeHtml, randomPick } from './text';
 
 /** How often the daily reminder run checks whether it is due. */
 const REMINDER_TICK_MS = 60 * 1000;
@@ -185,6 +186,22 @@ async function main(): Promise<void> {
           linkTargets: app.linkTargets,
           hours: env.MAIL_WATCH_HOURS,
         });
+  // Mailboxes with an alerts setting post their important mail every 15 minutes,
+  // as plain text (escaped here for the HTML sender). The cursor is the guard.
+  const mailAlertsTick = (): Promise<boolean> =>
+    mailboxes === null
+      ? Promise.resolve(false)
+      : runMailAlertsTick({
+          mailboxes,
+          store,
+          model,
+          defaultModel: env.MODEL_DEFAULT,
+          spend: app.spend,
+          clock: systemClock,
+          logger,
+          clientFor: mailClientFor,
+          send: (chatId, threadId, text) => sendMail(chatId, threadId, escapeHtml(text)),
+        });
   // The knowledge sync runs at most once per Berlin two-hour slot, claimed in the
   // database. Every Notion listing and every sync runs inside this tick, so
   // the scheduler's in-flight flag keeps them from overlapping. While no
@@ -276,6 +293,10 @@ async function main(): Promise<void> {
     mailboxes === null
       ? (): void => {}
       : scheduleEvery(logger, 'mail_watch', MAIL_WATCH_INTERVAL_MS, mailTick, { runNow: true });
+  const stopMailAlerts =
+    mailboxes === null || !mailboxes.some((mailbox) => mailbox.alerts !== undefined)
+      ? (): void => {}
+      : scheduleEvery(logger, 'mail_alerts', MAIL_ALERTS_INTERVAL_MS, mailAlertsTick, { runNow: true });
   const stopKnowledge =
     !notion
       ? (): void => {}
@@ -335,6 +356,7 @@ async function main(): Promise<void> {
     stopBrief();
     stopKnowledge();
     stopMail();
+    stopMailAlerts();
     stopApplications();
     stopReminders();
     stopPoll();

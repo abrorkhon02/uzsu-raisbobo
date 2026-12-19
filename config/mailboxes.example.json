@@ -20,6 +20,7 @@
       "user": "hr@example.org",
       "passwordEnv": "MAIL_PASSWORD_HR"
     },
-    "confidential": true
+    "confidential": true,
+    "alerts": { "chatId": -1001234567890, "topicId": 5 }
   }
 ]

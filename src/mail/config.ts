@@ -23,6 +23,8 @@ const READER_RULE = 'every reader must be a person in people.json';
 const DUPLICATE_READER_RULE = 'must not list the same person twice';
 const DUPLICATE_LABEL_RULE = 'is listed twice';
 const GROUP_TOPIC_RULE = 'is not allowed on a confidential mailbox';
+const ALERTS_CHAT_RULE = 'must be a supergroup chat id starting with -100';
+const ALERTS_TOPIC_RULE = 'must be a whole number greater than 1: topic 1 is the General topic';
 const GROUP_TOPIC_ID_RULE = 'must be greater than 1: topic 1 is the General topic';
 const REGISTER_READERS_RULE = 'readers must not be set while config/access.json exists: list them in its mail field';
 const REGISTER_MAILBOX_RULE = 'needs readers in the mail field of config/access.json';
@@ -45,6 +47,15 @@ export interface Mailbox {
   confidential: boolean;
   /** Forum topic (2 or higher) of the Superheroes group that also receives the summary. */
   groupTopicId?: number;
+  /** When set, important mail is posted to this chat as it arrives, instead of the twice-daily digest. */
+  alerts?: MailAlerts;
+}
+
+/** Where a mailbox posts its important mail: a chat and optionally one forum topic of it. */
+export interface MailAlerts {
+  chatId: number;
+  /** Forum topic (2 or higher) of the chat. */
+  topicId?: number;
 }
 
 const imapSchema = z.object({
@@ -67,6 +78,18 @@ const imapSchema = z.object({
   passwordEnv: z.string({ error: `passwordEnv ${MAIL_PASSWORD_ENV_RULE}` }).regex(MAIL_PASSWORD_ENV_PATTERN, MAIL_PASSWORD_ENV_RULE),
 });
 
+const alertsSchema = z.object({
+  chatId: z
+    .number({ error: `chatId ${ALERTS_CHAT_RULE}` })
+    .int(`chatId ${ALERTS_CHAT_RULE}`)
+    .refine((id) => /^-100\d{6,}$/.test(String(id)), `chatId ${ALERTS_CHAT_RULE}`),
+  topicId: z
+    .number({ error: `topicId ${ALERTS_TOPIC_RULE}` })
+    .int(`topicId ${ALERTS_TOPIC_RULE}`)
+    .gt(1, `topicId ${ALERTS_TOPIC_RULE}`)
+    .optional(),
+});
+
 const mailboxSchema = z.object({
   label: z.string({ error: MAILBOX_LABEL_RULE }).regex(MAILBOX_LABEL_PATTERN, MAILBOX_LABEL_RULE),
   address: z.email(ADDRESS_RULE),
@@ -81,6 +104,7 @@ const mailboxSchema = z.object({
     .int('must be a positive whole number')
     .gt(1, GROUP_TOPIC_ID_RULE)
     .optional(),
+  alerts: alertsSchema.optional(),
 });
 
 const mailboxesSchema = z
@@ -161,6 +185,14 @@ export function parseMailboxes(json: string, options: MailboxLoadOptions): Mailb
     readers: [...readersOf.get(mailbox.label)!],
     confidential: mailbox.confidential,
     ...(mailbox.groupTopicId === undefined ? {} : { groupTopicId: mailbox.groupTopicId }),
+    ...(mailbox.alerts === undefined
+      ? {}
+      : {
+          alerts: {
+            chatId: mailbox.alerts.chatId,
+            ...(mailbox.alerts.topicId === undefined ? {} : { topicId: mailbox.alerts.topicId }),
+          },
+        }),
   }));
 }
 
