@@ -128,19 +128,19 @@ describe('photos and PDFs', () => {
     ]);
   });
 
-  it('caps PDF pages at 20 for execs and 5 for members, without a model call over the cap', async () => {
+  it('caps PDF pages at 30 for execs and members alike, without a model call over the cap', async () => {
     const h = await harness();
-    for (const pages of [20, 21, 5, 6]) h.tg.addFile(`pdf${pages}`, pdf(pages));
+    for (const pages of [30, 31]) h.tg.addFile(`pdf${pages}`, pdf(pages));
     const send = (who: typeof TG.amina, pages: number) =>
       h.send(documentMessage(who, privateChat(who), { id: `pdf${pages}`, name: 'x.pdf', mime: 'application/pdf', size: 1000 }, 'read'));
-    h.model.script(text('ok20'), text('ok5'));
-    await send(TG.amina, 20);
-    await send(TG.amina, 21);
-    await send(TG.member, 5);
-    await send(TG.member, 6);
+    h.model.script(text('exec30'), text('member30'));
+    await send(TG.amina, 30);
+    await send(TG.amina, 31);
+    await send(TG.member, 30);
+    await send(TG.member, 31);
     expect(h.model.requests).toHaveLength(2);
-    expect(h.tg.textsTo(TG.amina.id)).toEqual(['ok20', '📄 That PDF has more than 20 pages. I read up to 20.']);
-    expect(h.tg.textsTo(TG.member.id)).toEqual(['ok5', '📄 That PDF has more than 5 pages. I read up to 5.']);
+    expect(h.tg.textsTo(TG.amina.id)).toEqual(['exec30', '📄 That PDF has more than 30 pages. I read up to 30.']);
+    expect(h.tg.textsTo(TG.member.id)).toEqual(['member30', '📄 That PDF has more than 30 pages. I read up to 30.']);
   });
 
   it('counts a member request with a file once against the daily cap, and a refused file not at all', async () => {
@@ -222,11 +222,11 @@ describe('photos and PDFs', () => {
 
   it('uses the /Count of the page tree for the page cap', async () => {
     const h = await harness();
-    const tree = Buffer.from('%PDF-1.4\n1 0 obj\n<< /Type /Pages /Count 30 >>\nendobj\n2 0 obj\n<< /Type /Page >>\nendobj\n%%EOF', 'latin1');
+    const tree = Buffer.from('%PDF-1.4\n1 0 obj\n<< /Type /Pages /Count 40 >>\nendobj\n2 0 obj\n<< /Type /Page >>\nendobj\n%%EOF', 'latin1');
     h.tg.addFile('tree', tree);
     await h.send(documentMessage(TG.amina, privateChat(TG.amina), { id: 'tree', name: 't.pdf', mime: 'application/pdf', size: tree.length }, 'read'));
     expect(h.model.requests).toHaveLength(0);
-    expect(h.tg.lastTextTo(TG.amina.id)).toBe('📄 That PDF has more than 20 pages. I read up to 20.');
+    expect(h.tg.lastTextTo(TG.amina.id)).toBe('📄 That PDF has more than 30 pages. I read up to 30.');
   });
 
   it('downloads nothing for a member who already used the daily cap', async () => {
