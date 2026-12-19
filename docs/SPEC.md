@@ -740,8 +740,11 @@ Read tools (run immediately):
 
 - `list_issues`: filters `assignee` (`me`, a person name from `people.json`, or
   `unassigned`), `team` (team key, team name, or `WORKSPACE:KEY`), `state`
-  (`open` default, or `all`), `due_within_days` (0 to 60). Returns at most 25
-  issues: identifier, title, team, state, assignee name, due date, url.
+  (`open` default, or `all`), `due_within_days` (0 to 60), `query` (2 to 64
+  characters, at most 6 distinct words; every word must appear in the title or
+  the description, in any order). Scans up to 500 matches and returns at most
+  100 issues with `total` and `truncated`: identifier, title, team, state,
+  assignee name, due date, url.
 - `get_issue`: by identifier (`ABC-123`). Same fields plus the description cut
   to 1500 characters.
 - `list_teams`: key and name of each Linear team, with the workspace label the
