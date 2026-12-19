@@ -183,8 +183,11 @@ export interface WorkspaceInvite {
   /** The workspace label, for a composite client when no team is given. */
   workspace?: string;
   /** Asked inside the address lock right before the mutation; false stops it with a LinearError of code ACCESS_LAPSED. */
-  authorize?: () => Promise<boolean>;
+  authorize?: Authorize;
 }
+
+/** Whether the asker may still write to Linear, asked right before a mutation is sent. */
+export type Authorize = () => Promise<boolean>;
 
 /**
  * The outcome of adding a user to a project. `dropped` names members who were
@@ -252,13 +255,17 @@ export interface LinearClient {
   getProject(projectId: string): Promise<LinearProject | null>;
   /** Saved custom views the key can see, of one team or of all, at most `limit`. */
   listViews(query: { teamId?: string; limit: number }): Promise<LinearView[]>;
-  /** Adds an existing user to a team; 'already' and no change when they are a member. */
-  addTeamMember(teamId: string, userId: string): Promise<'added' | 'already'>;
   /**
-   * Adds an existing user to a project's members, keeping the others; 'already' when they are one.
+   * Adds an existing user to a team; 'already' and no change when they are a member. `authorize` is asked right before
+   * every send of the mutation; false stops it with a LinearError of code ACCESS_LAPSED.
+   */
+  addTeamMember(teamId: string, userId: string, authorize?: Authorize): Promise<'added' | 'already'>;
+  /**
+   * Adds an existing user to a project's members, keeping the others; 'already' when they are one. The member list is
+   * read again right before every send of the write, and `authorize` is asked after that read, as for addTeamMember.
    * Succeeds only when a read-back after the write shows the user as a member.
    */
-  addProjectMember(projectId: string, userId: string): Promise<ProjectAddResult>;
+  addProjectMember(projectId: string, userId: string, authorize?: Authorize): Promise<ProjectAddResult>;
   /**
    * Invites an email address to the workspace, into a team when one is given.
    * No invite is sent when the address already has a pending invite or a user.

@@ -344,6 +344,35 @@ describe('HttpLinearClient', () => {
     expect((error as LinearError).code).toBe('REJECTED');
   });
 
+  it('sends no team membership when authorize answers false right before the write', async () => {
+    const empty = { data: { team: { members: { nodes: [{ id: 'u1', name: 'A', email: 'a@example.test', active: true }], pageInfo: { hasNextPage: false, endCursor: null } } } } };
+    const { linear, sent } = client([json(empty), json({ data: { teamMembershipCreate: { success: true } } })]);
+
+    const error = (await linear.addTeamMember('t1', 'u2', () => Promise.resolve(false)).catch((e: unknown) => e)) as LinearError;
+    expect(error.code).toBe('ACCESS_LAPSED');
+    expect(sent.map((request) => request.query.includes('teamMembershipCreate'))).toEqual([false]);
+  });
+
+  it('sends no project write when authorize answers false after the member list is read', async () => {
+    const page = (nodes: { id: string; name: string }[]) => json({ data: { project: { members: { nodes, pageInfo: { hasNextPage: false, endCursor: null } } } } });
+    const { linear, sent } = client([page([{ id: 'u1', name: 'Dilnoza R.' }]), json({ data: { projectUpdate: { success: true } } })]);
+
+    const error = (await linear.addProjectMember('p1', 'u3', () => Promise.resolve(false)).catch((e: unknown) => e)) as LinearError;
+    expect(error.code).toBe('ACCESS_LAPSED');
+    expect(sent.map((request) => request.query.includes('projectUpdate'))).toEqual([false]);
+  });
+
+  it('writes the member list read after a rate-limit wait, so a member removed meanwhile stays removed', async () => {
+    const page = (nodes: { id: string; name: string }[]) => json({ data: { project: { members: { nodes, pageInfo: { hasNextPage: false, endCursor: null } } } } });
+    const a = { id: 'u1', name: 'Dilnoza R.' };
+    const b = { id: 'u2', name: 'Timur S.' };
+    const c = { id: 'u3', name: 'Laylo Q.' };
+    const { linear, sent } = client([page([a, b]), new Response('', { status: 429, headers: { 'retry-after': '1' } }), page([a]), json({ data: { projectUpdate: { success: true } } }), page([a, c])]);
+
+    expect(await linear.addProjectMember('p1', 'u3')).toEqual({ outcome: 'added', dropped: [] });
+    expect(sent[3]!.variables).toEqual({ id: 'p1', input: { memberIds: ['u1', 'u3'] } });
+  });
+
   it('runs two adds to one project one after another, so the second reads the list the first wrote', async () => {
     const page = (nodes: { id: string; name: string }[]) => json({ data: { project: { members: { nodes, pageInfo: { hasNextPage: false, endCursor: null } } } } });
     const ok = () => json({ data: { projectUpdate: { success: true } } });

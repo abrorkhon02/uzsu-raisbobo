@@ -794,7 +794,9 @@ Read tools (run immediately):
   that group may see. The access register may give a group `linearTeams` (Linear team keys or
   names, up to 20); in that group an exec sees only those teams and an officer only those of them
   that are also theirs. A team outside that set answers `"<team>" is not one of this chat's
-  Linear teams; this chat's: <keys>`, and a workspace-wide view is hidden. A group without
+  Linear teams; this chat's: <keys>`, and a workspace-wide view is hidden. A group also sees only
+  shared views: an unshared view (one the key's owner keeps to themselves) never appears in a
+  group, by name, owner or count, even in a listed team. A group without
   `linearTeams` answers each of the four with one fixed line asking the person to ask in a private
   chat, and reads nothing. A private chat keeps the reader's own scope (all teams for an exec).
   `list_teams`, `list_people` and the issue tools are not affected. A name Linear gives that is
@@ -896,11 +898,16 @@ Write tools (never run by the model; they create a pending action):
   The press of a workspace invite asks the exec check again inside the per-address invite lock,
   right before every send of `organizationInviteCreate`, the retry after a rate limit included: an invite queued behind another one for the same
   address whose asker lost access meanwhile sends nothing, and the card ends like any press by an
-  asker who lost access (cancelled, nothing run).
+  asker who lost access (cancelled, nothing run). Team and project adds take the same check right
+  before every send of `teamMembershipCreate` and `projectUpdate` (a project add after its member
+  read), retries included. When access lapses before anything was added, nothing is written and
+  the card ends the same way; when a team add landed first, the project is not tried and the card
+  reports the team line and "Could not add ..." for the project.
 
   A project add holds an in-process lock per project across its read, write and read-back, so
-  two adds from Rais to one project never interleave. Members are read again under the lock
-  right before the write, and after the write the member list is read back: the add counts only
+  two adds from Rais to one project never interleave. The card stores no member list: members are
+  read under the lock right before every send of the write (again before the retry after a rate
+  limit), and the write is that list plus the one person. After the write the member list is read back: the add counts only
   when the person is in it, and members present before the write but missing after it are named
   on the result ("Also no longer in project <name>: <names>.", a name shaped like an address
   masked). Linear has no atomic add, so a concurrent write by another Linear client can still

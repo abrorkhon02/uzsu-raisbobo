@@ -869,6 +869,55 @@ describe('linear_invite recheck of exec access inside the invite lock', () => {
   });
 });
 
+describe('team and project grants check exec access again right before each write', () => {
+  it('writes nothing to a team and ends the card when access lapses after the press check', async () => {
+    const { h, linear } = await setup();
+    await say(h, 'execPrivate', `add ${MALIKA.email} to OPS`, { name: 'linear_invite', input: { person: MALIKA.email, team: 'OPS' } });
+    const card = h.tg.cardsIn(TG.amina.id)[0]!;
+    const write = linear.addTeamMember.bind(linear);
+    linear.addTeamMember = async (teamId, userId, authorize) => {
+      h.revoke(TG.amina);
+      return write(teamId, userId, authorize);
+    };
+    await h.press(TG.amina, card, '✅ Do it');
+
+    expect(linear.mutations).toEqual([]);
+    expect(linear.members['team-ops']).toEqual(['lu-amina', 'lu-olim', 'lu-gone']);
+    expect(await h.actionLog()).toEqual([{ telegramUserId: TG.amina.id, kind: 'linear_invite', linearIdentifier: null, outcome: 'cancelled' }]);
+  });
+
+  it('writes nothing to a project and ends the card when access lapses after the press check', async () => {
+    const { h, linear } = await setup();
+    await say(h, 'execPrivate', `add ${MALIKA.email} to Winter hall`, { name: 'linear_invite', input: { person: MALIKA.email, project: 'Winter hall' } });
+    const card = h.tg.cardsIn(TG.amina.id)[0]!;
+    const write = linear.addProjectMember.bind(linear);
+    linear.addProjectMember = async (projectId, userId, authorize) => {
+      h.revoke(TG.amina);
+      return write(projectId, userId, authorize);
+    };
+    await h.press(TG.amina, card, '✅ Do it');
+
+    expect(linear.mutations).toEqual([]);
+    expect(linear.projectMembers['proj-hall']).toEqual(['lu-amina', 'lu-olim']);
+    expect(await h.actionLog()).toEqual([{ telegramUserId: TG.amina.id, kind: 'linear_invite', linearIdentifier: null, outcome: 'cancelled' }]);
+  });
+});
+
+describe('a group sees only shared Linear views', () => {
+  it('hides an unshared view of a group team in the group and shows it in a private chat', async () => {
+    const { h, linear } = await setup({ linearTeams: ['OPS'] });
+    linear.views.push({ id: 'view-mine', name: 'My drafts', description: 'Personal', ownerName: 'Amina K.', shared: false, teamId: 'team-ops', url: 'https://linear.app/example/view/my-drafts' });
+    await ask(h, 'exec', { name: 'list_views', input: {} }, { name: 'list_views', input: { team: 'OPS' } });
+
+    const names = (request: number, at: number): string[] => (JSON.parse(h.model.toolResults(request)[at]!.content as string) as { views: { name: string }[] }).views.map((view) => view.name);
+    expect(names(1, 0)).toEqual(['Ops board']);
+    expect(names(1, 1)).toEqual(['Ops board']);
+
+    await ask(h, 'execPrivate', { name: 'list_views', input: { team: 'OPS' } });
+    expect(names(3, 0)).toEqual(['Ops board', 'My drafts']);
+  });
+});
+
 describe('no address from Linear reaches group output or memory', () => {
   it('masks a Linear name that is an address in a team roster', async () => {
     const { h, linear } = await setup();

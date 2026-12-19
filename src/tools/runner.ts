@@ -617,8 +617,13 @@ export class ToolRunner {
             ? [await this.options.linear.listViews({ ...(team === undefined ? {} : { teamId: team.id }), limit: MAX_LISTED_VIEWS })]
             : await Promise.all([...reach.teamIds].map((teamId) => this.options.linear.listViews({ teamId, limit: MAX_LISTED_VIEWS })));
         const seen = new Set<string>();
+        const group = context.chat.type !== 'private';
         // A view is visible to a scoped reader only when it belongs to one of the reachable teams; a workspace-wide view belongs to none.
-        const views = lists.flat().filter((view) => (reach === null || (view.teamId !== null && reach.teamIds.has(view.teamId))) && !seen.has(view.id) && seen.add(view.id)).slice(0, MAX_LISTED_VIEWS);
+        // A group sees only shared views: a view the key's owner keeps to themselves never reaches a group, by name or owner.
+        const views = lists
+          .flat()
+          .filter((view) => (reach === null || (view.teamId !== null && reach.teamIds.has(view.teamId))) && (!group || view.shared) && !seen.has(view.id) && seen.add(view.id))
+          .slice(0, MAX_LISTED_VIEWS);
         return ok(
           {
             views: views.map((view) => {

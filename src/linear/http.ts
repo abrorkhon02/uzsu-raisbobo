@@ -5,6 +5,7 @@ import { realSleep, type Sleep } from '../text';
 import {
   CLOSED_STATE_TYPES,
   LinearError,
+  type Authorize,
   type CreatedIssue,
   type InviteOutcome,
   type IssueQuery,
@@ -56,6 +57,19 @@ const projectLock = new KeyedLock();
 
 /** Serialises the preflight and the mutation of workspace invites per address inside this process. */
 const inviteLock = new KeyedLock();
+
+/** The check asked right before every send of a mutation: a false answer stops it with ACCESS_LAPSED, nothing sent. */
+function lapseCheck(authorize: Authorize | undefined): (() => Promise<void>) | undefined {
+  if (authorize === undefined) return undefined;
+  return async () => {
+    if (!(await authorize())) throw new LinearError('the asker is no longer an exec', 'ACCESS_LAPSED');
+  };
+}
+
+/** The user is a project member already when the list is read right before a send; nothing is written. */
+class AlreadyMember extends Error {
+  override readonly name = 'AlreadyMember';
+}
 
 /** Failures where Linear may have applied a mutation before the answer was lost. */
 function ambiguousFailure(error: unknown): boolean {
@@ -445,29 +459,42 @@ export class HttpLinearClient implements LinearClient {
     return views.slice(0, query.limit);
   }
 
-  async addTeamMember(teamId: string, userId: string): Promise<'added' | 'already'> {
+  async addTeamMember(teamId: string, userId: string, authorize?: Authorize): Promise<'added' | 'already'> {
     if ((await this.teamMembersWithState(teamId)).some((member) => member.id === userId)) return 'already';
     const data = await this.request<{ teamMembershipCreate?: { success?: boolean } }>(
       `mutation AddTeamMember($input: TeamMembershipCreateInput!) {
          teamMembershipCreate(input: $input) { success }
        }`,
       { input: { teamId, userId } },
+      lapseCheck(authorize),
     );
     if (data.teamMembershipCreate?.success !== true) throw new LinearError('teamMembershipCreate was not successful', 'REJECTED');
     return 'added';
   }
 
-  async addProjectMember(projectId: string, userId: string): Promise<ProjectAddResult> {
+  async addProjectMember(projectId: string, userId: string, authorize?: Authorize): Promise<ProjectAddResult> {
     return projectLock.run(projectId, async () => {
-      // Every current member is read first: projectUpdate replaces the whole member list, so a partial read would drop people.
-      const before = await this.projectMembers(projectId);
-      if (before.some((member) => member.id === userId)) return { outcome: 'already', dropped: [] };
-      const data = await this.request<{ projectUpdate?: { success?: boolean } }>(
-        `mutation AddProjectMember($id: String!, $input: ProjectUpdateInput!) {
-           projectUpdate(id: $id, input: $input) { success }
-         }`,
-        { id: projectId, input: { memberIds: [...before.map((member) => member.id), userId] } },
-      );
+      // projectUpdate replaces the whole member list and Linear has no add-only input, so every current member is read
+      // right before every send (a retry after a rate limit included) and the write is that list plus the one user.
+      let before: { id: string; name: string }[] = [];
+      const memberList = async (): Promise<Record<string, unknown>> => {
+        before = await this.projectMembers(projectId);
+        if (before.some((member) => member.id === userId)) throw new AlreadyMember();
+        return { id: projectId, input: { memberIds: [...before.map((member) => member.id), userId] } };
+      };
+      let data: { projectUpdate?: { success?: boolean } };
+      try {
+        data = await this.request(
+          `mutation AddProjectMember($id: String!, $input: ProjectUpdateInput!) {
+             projectUpdate(id: $id, input: $input) { success }
+           }`,
+          memberList,
+          lapseCheck(authorize),
+        );
+      } catch (error) {
+        if (error instanceof AlreadyMember) return { outcome: 'already', dropped: [] };
+        throw error;
+      }
       if (data.projectUpdate?.success !== true) throw new LinearError('projectUpdate was not successful', 'REJECTED');
       const after = new Set((await this.projectMembers(projectId)).map((member) => member.id));
       if (!after.has(userId)) throw new LinearError('project member not confirmed', 'REJECTED');
@@ -514,9 +541,7 @@ export class HttpLinearClient implements LinearClient {
     if (invite.teamId !== undefined) input.teamIds = [invite.teamId];
     // The press was authorized before this call waited for the lock: ask again right before every send of the mutation,
     // a retry after a rate limit included.
-    const beforeSend = async (): Promise<void> => {
-      if (invite.authorize !== undefined && !(await invite.authorize())) throw new LinearError('the asker is no longer an exec', 'ACCESS_LAPSED');
-    };
+    const beforeSend = lapseCheck(invite.authorize);
     let data: { organizationInviteCreate?: { success?: boolean } };
     try {
       data = await this.request(
@@ -628,12 +653,14 @@ export class HttpLinearClient implements LinearClient {
   /**
    * One GraphQL call. A rate-limited answer (HTTP 429, or a GraphQL error
    * coded RATELIMITED) is waited out once and repeated; a second refusal is
-   * thrown for the caller to handle.
+   * thrown for the caller to handle. Variables given as a function are built
+   * again for every send; `beforeSend` runs after them, right before the send.
    */
-  private async request<T>(query: string, variables: Record<string, unknown>, beforeSend?: () => Promise<void>): Promise<T> {
+  private async request<T>(query: string, variables: Record<string, unknown> | (() => Promise<Record<string, unknown>>), beforeSend?: () => Promise<void>): Promise<T> {
     for (let attempt = 0; ; attempt += 1) {
+      const sent = typeof variables === 'function' ? await variables() : variables;
       if (beforeSend !== undefined) await beforeSend();
-      const outcome = await this.send(query, variables);
+      const outcome = await this.send(query, sent);
       if (outcome.kind === 'ok') return outcome.data as T;
       if (outcome.kind === 'rate_limited') {
         if (attempt >= 1) throw new LinearError('rate limited by Linear', 'RATE_LIMITED');
