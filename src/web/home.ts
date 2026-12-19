@@ -126,7 +126,7 @@ function inlineScripts(html: string): string[] {
 }
 
 /** The SHA-256 CSP source of every inline script, in document order. */
-export function inlineScriptHashes(html: string): string[] {
+function inlineScriptHashes(html: string): string[] {
   return inlineScripts(html).map((body) => `'sha256-${createHash('sha256').update(body, 'utf8').digest('base64')}'`);
 }
 
@@ -134,7 +134,7 @@ export function inlineScriptHashes(html: string): string[] {
  * The CSP of the home page: its own inline scripts by hash and nothing else,
  * fonts and the favicon from data: URIs, no network, no framing.
  */
-export function homeCsp(scriptHashes: readonly string[]): string {
+function homeCsp(scriptHashes: readonly string[]): string {
   return [
     "default-src 'none'",
     `script-src ${scriptHashes.join(' ')}`,

@@ -165,8 +165,7 @@ export async function startWebServer(options: WebOptions & { port: number }): Pr
   try {
     home = homePage(options.siteDir);
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    options.logger.error({ event: 'home_page_unavailable' }, message);
+    logError(options.logger, error, 'home_page_unavailable');
     home = null;
   }
   const server: Server = createServer(createWebHandler(options, home));
