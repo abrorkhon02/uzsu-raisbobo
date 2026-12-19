@@ -131,13 +131,14 @@ const URL_PASSWORD = /\b([a-z][a-z0-9+.-]*:\/\/[^\s:@/]*:)([^\s@/]+)@/gi;
  * A value assigned to a name holding password, passwd, pwd, secret, token or api_key, the name quoted, escaped-quoted
  * or bare: an escaped-quoted value (`\\"...\\"` in serialized JSON), a double- or single-quoted value with its escapes,
  * a template literal (over several lines too), a bare single token holding a backslash, or a bare value up to the next
- * space, separator or backslash. The backslash token ends at a space, a separator or an escaped record boundary
- * (`\\n`, `\\r`; an escaped backslash `\\\\` is part of the token), so an assignment after the boundary in
- * serialized text is matched, and screened, on its own. The escaped-quoted branch comes first, so only a value that
- * does not open with an escaped quote is bare.
+ * space, separator or backslash. The backslash token ends at a space, a separator, or an escaped record boundary
+ * (a run of `\\n` and `\\r`) only when the text right after the boundary opens a new assignment (an identifier, an
+ * optional quote, then `=` or `:`), so that assignment in serialized text is matched, and screened, on its own. Any
+ * other `\\n` or `\\r`, and an escaped backslash `\\\\`, is part of the token and masked with it. The escaped-quoted
+ * branch comes first, so only a value that does not open with an escaped quote is bare.
  */
 const SECRET_ASSIGNMENT =
-  /\b(\w*(?:password|passwd|pwd|secret|token|api_key|apikey)\w*(?:\\?["'])?\s*[:=]\s*)(?:(\\["'])((?:(?!\2).)*?)\2|"((?:\\.|[^"\\\n])*)"|'((?:\\.|[^'\\\n])*)'|`((?:\\[\s\S]|[^`\\])*)`|((?:[^\s"'`,;)}\]\\]|\\\\|\\(?![nr\\]))*(?:\\\\|\\(?![nr\\]))(?:[^\s"'`,;)}\]\\]|\\\\|\\(?![nr\\]))*)|([^\s"'`,;)}\]\\]+))/gi;
+  /\b(\w*(?:password|passwd|pwd|secret|token|api_key|apikey)\w*(?:\\?["'])?\s*[:=]\s*)(?:(\\["'])((?:(?!\2).)*?)\2|"((?:\\.|[^"\\\n])*)"|'((?:\\.|[^'\\\n])*)'|`((?:\\[\s\S]|[^`\\])*)`|((?:[^\s"'`,;)}\]\\]|\\\\|\\(?!\\|[nr](?:\\[nr])*[A-Za-z_$][\w$]*(?:\\?["'])?\s*[:=]))*(?:\\\\|\\(?!\\|[nr](?:\\[nr])*[A-Za-z_$][\w$]*(?:\\?["'])?\s*[:=]))(?:[^\s"'`,;)}\]\\]|\\\\|\\(?!\\|[nr](?:\\[nr])*[A-Za-z_$][\w$]*(?:\\?["'])?\s*[:=]))*)|([^\s"'`,;)}\]\\]+))/gi;
 /** Values after such a name that are type names or literals in code, not secrets. */
 const NOT_A_SECRET = new Set(['string', 'number', 'boolean', 'null', 'undefined', 'true', 'false', 'any', 'unknown', 'never', 'optional', 'await', 'new', 'this', 'typeof']);
 /** The shortest unquoted value that is masked; shorter ones are type names and keywords in code. */

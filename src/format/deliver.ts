@@ -213,19 +213,27 @@ export async function deliverAnswer(options: DeliverOptions, text: string, sourc
   const quote = detailsHtml.length === 0 ? '' : expandableQuote(`<b>${DETAILS_TITLE}</b>\n${detailsHtml}`);
   const lead = summaryParts.slice(0, -1);
   const tail = summaryParts.at(-1) ?? '';
+  const rest = filteredParts([tail, quote].filter((piece) => piece.length > 0).join('\n\n'), links);
+  const single = lead.length === 0 && rest.length === 1;
+  // No ordinary message opens with the code-reply marker line, so the marker never classifies one as a code reply.
+  // A part left empty without that line is dropped here, before the sources buttons are given to the last part.
+  const parts = [...lead, ...rest]
+    .map((part) => {
+      const html = withoutMarkerHtml(part);
+      return { html, stripped: html !== part };
+    })
+    .filter((entry) => shownText(entry.html).trim().length > 0);
   let first = true;
-  const send = async (part: string, plain?: string, replyMarkup?: InlineKeyboard): Promise<boolean> => {
+  const send = async ({ html, stripped }: { html: string; stripped: boolean }, plain?: string, replyMarkup?: InlineKeyboard): Promise<boolean> => {
     if (!(await allowed())) return false;
-    // No ordinary message opens with the code-reply marker line, so the marker never classifies one as a code reply.
-    const html = withoutMarkerHtml(part);
-    if (shownText(html).trim().length === 0) return true;
     await sendHtmlPart(
       api,
       logger,
       placement.chatId,
       html,
       { ...placementOptions(first ? placement : { ...placement, replyTo: undefined }), ...(replyMarkup === undefined ? {} : { reply_markup: replyMarkup }) },
-      plain === undefined ? undefined : withoutMarkerLine(plain),
+      // A part that lost the marker line falls back to, and is recorded as, the plain text of the HTML sent.
+      plain === undefined || stripped ? undefined : withoutMarkerLine(plain),
       {
         onSent: (id, shown) => {
           options.delivered?.(id);
@@ -238,25 +246,21 @@ export async function deliverAnswer(options: DeliverOptions, text: string, sourc
     first = false;
     return true;
   };
-  for (const part of lead) if (!(await send(part))) return;
-  // The rest of the answer is built as it goes out: the last piece of the summary and the quote, cut at
-  // the limit, with the sources buttons built now (a page that closed meanwhile is left out) on the last part.
-  const current = readable(sources);
-  const rest = filteredParts([tail, quote].filter((piece) => piece.length > 0).join('\n\n'), links);
-  const sourcesKeyboard = sourceKeyboard(current);
-  const single = lead.length === 0 && rest.length === 1;
-  for (const [index, part] of rest.entries()) {
-    const last = index === rest.length - 1;
-    if (!(await send(part, single ? filterPlainLinks(plainOf(summary, details), links) : undefined, last ? sourcesKeyboard : undefined))) return;
+  for (const [index, entry] of parts.entries()) {
+    const last = index === parts.length - 1;
+    // The sources buttons are built for the last part when it goes out: a page that closed meanwhile is left out.
+    const keyboard = last ? sourceKeyboard(readable(sources)) : undefined;
+    if (!(await send(entry, single ? filterPlainLinks(plainOf(summary, details), links) : undefined, keyboard))) return;
   }
 }
 
 /**
  * Sends a reply as written, through the same steps as an ordinary answer's plain text: the link rule on the whole
  * text, the cut to Telegram's limit, and the link rule again on every part (a cut can leave a new link at a part's
- * edge; a part the rule made too long is cut again and checked the same way). Credentials are masked last, on the
- * exact text of every message right before it is sent: the link rule drops invisible characters, which can join a
- * credential they had broken. Access, and the hooks' release, are checked before every send.
+ * edge; a part the rule made too long is cut again and checked the same way). Invisible and format characters are
+ * removed first, so a credential they had broken is whole, and credentials are masked before the link rule (which
+ * can rewrite a URL's user info past the mask's reach) and again on the exact text of every message right before it
+ * is sent. Access, and the hooks' release, are checked before every send.
  */
 async function deliverVerbatim(options: DeliverOptions, text: string): Promise<void> {
   const { api, placement, allowed, links } = options;
@@ -294,12 +298,18 @@ const SETTLE_PASSES = 3;
 /** Cuts of a part the rule made too long before it is sent as it is. */
 const MAX_RECUTS = 3;
 
-/** A verbatim text as the parts it is sent in, each no longer than `room`, each through the link rule and then the mask. */
+/** Format and control characters other than the line feed and tab, line and paragraph separators included. */
+const INVISIBLE = /(?![\n\t])[\p{Cc}\p{Cf}\u2028\u2029]/gu;
+
+/**
+ * A verbatim text as the parts it is sent in, each no longer than `room`: invisible characters removed, then each
+ * part through the mask and then the link rule.
+ */
 function verbatimParts(text: string, links: LinkPolicy, room: number): string[] {
   const settle = (piece: string): string => {
-    let current = maskSecrets(filterPlainLinks(piece, links));
+    let current = filterPlainLinks(maskSecrets(piece), links);
     for (let pass = 1; pass < SETTLE_PASSES; pass += 1) {
-      const next = maskSecrets(filterPlainLinks(current, links));
+      const next = filterPlainLinks(maskSecrets(current), links);
       if (next === current) break;
       current = next;
     }
@@ -310,7 +320,7 @@ function verbatimParts(text: string, links: LinkPolicy, room: number): string[] 
       const checked = settle(piece);
       return checked.length <= room || depth >= MAX_RECUTS ? [checked] : cut(checked, depth + 1);
     });
-  return cut(settle(text), 0);
+  return cut(settle(text.replace(INVISIBLE, '')), 0);
 }
 
 /** The inline keyboard of source links, one button per row; undefined when there are none. */

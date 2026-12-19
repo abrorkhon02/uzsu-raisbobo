@@ -348,7 +348,7 @@ describe('round 4 source guards', () => {
   });
 
   it('I7 masks: masks a bare value with a backslash inside it whole', () => {
-    const value = ['bare-', 'part\\', 'kest-', '4242'].join('');
+    const value = ['bare-', 'part\\', 'rest-', '4242'].join('');
     const tail = ['cdef', 'ghij', '99'].join('');
     expect(maskSecrets(`password=${value} next`)).toBe('password=[masked] next');
     expect(maskSecrets(`token: ab\\${tail}`)).toBe('token: [masked]');
@@ -359,6 +359,12 @@ describe('round 4 source guards', () => {
     expect(maskSecrets(`TOKEN=process.env.API_TOKEN\\nPASSWORD=${value}`)).toBe('TOKEN=process.env.API_TOKEN\\nPASSWORD=[masked]');
     expect(maskSecrets(`{"env":"api_key=config.get(\\r\\nsecret=${value}"}`)).toBe('{"env":"api_key=config.get(\\r\\nsecret=[masked]"}');
     expect(maskSecrets(`password=C:\\\\Users\\\\${value}`)).toBe('password=[masked]');
+  });
+
+  it('Sol 5 masks: masks a short prefix, an escaped newline and the rest as one value when no assignment follows', () => {
+    const tail = ['cdef', 'ghij', '99'].join('');
+    expect(maskSecrets(`password=ab\\n${tail} next`)).toBe('password=[masked] next');
+    expect(maskSecrets(`token: x\\r\\n${tail}`)).toBe('token: [masked]');
   });
 
   it('O3 masks: exempts a code reference only as a complete value', () => {

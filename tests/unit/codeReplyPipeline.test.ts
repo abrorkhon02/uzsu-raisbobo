@@ -90,20 +90,38 @@ describe('code replies through the ordinary pipeline', () => {
     await deliverAnswer(options, `ENV="TOKEN=settings_apiToken(\\nPASSWORD=${value}"`, []);
     expect(sent.map((entry) => entry.text)).toEqual(['Code answer\nENV="TOKEN=settings_apiToken(\\nPASSWORD=[masked]"']);
   });
+
+  it('Sol 5: masks a URL password broken by invisible characters before the link rule rewrites the URL', async () => {
+    const password = ['pa', ZERO_WIDTH_SPACE, 'ss', 'word1234'].join('');
+    const { options, sent } = codeOptions();
+    await deliverAnswer(options, `See https://u:${password}@host.example/x for it.`, []);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.text).toContain('[masked]');
+    expect(sent[0]!.text).not.toContain('password1234');
+    expect(sent[0]!.text).not.toContain('word1234');
+  });
 });
 
 describe('the code-reply marker', () => {
   const ordinary = () => {
     const sent: string[] = [];
+    const markups: unknown[] = [];
+    const recorded: string[] = [];
     const options: DeliverOptions = {
-      api: { sendMessage: (_chat: number, text: string) => Promise.resolve({ message_id: sent.push(text) }) } as never,
+      api: {
+        sendMessage: (_chat: number, text: string, other?: { reply_markup?: unknown }) => {
+          markups.push(other?.reply_markup);
+          return Promise.resolve({ message_id: sent.push(text) });
+        },
+      } as never,
       logger: createLogger('silent'),
       placement: { chatId: 5 },
       allowed: () => Promise.resolve(true),
       tier: 'exec',
       links: POLICY,
+      sent: (_id, text) => recorded.push(text),
     };
-    return { options, sent };
+    return { options, sent, markups, recorded };
   };
 
   it('O4: an ordinary reply whose first line is the marker is sent without that line', async () => {
@@ -118,6 +136,22 @@ describe('the code-reply marker', () => {
     const longer = ordinary();
     await deliverAnswer(longer.options, 'Code answer for the poster: ready.', []);
     expect(longer.sent).toEqual(['Code answer for the poster: ready.']);
+  });
+
+  it('Sol 5: a last part that is only the marker line is dropped and the sources buttons go on the last part sent', async () => {
+    const { options, sent, markups } = ordinary();
+    // Long enough that the marker line is cut into a part of its own.
+    const body = 'word '.repeat(818).trim();
+    await deliverAnswer(options, `${body}\n\nCode answer`, [{ title: 'Handbook', url: 'https://www.notion.so/handbook' }]);
+    expect(sent.map((text) => text === body)).toEqual([true]);
+    expect(markups).toEqual([{ inline_keyboard: [[{ text: 'Handbook', url: 'https://www.notion.so/handbook' }]] }]);
+  });
+
+  it('Sol 5: the plain text recorded for a reply whose first line is a link labelled with the marker drops that line', async () => {
+    const { options, sent, recorded } = ordinary();
+    await deliverAnswer(options, '[Code answer](https://t.me/uzsu_de)\nThe poster is ready.', []);
+    expect(sent).toEqual(['The poster is ready.']);
+    expect(recorded).toEqual(['The poster is ready.']);
   });
 
   it('O4: a bot message is read as a code reply only when the marker is its whole first line', () => {
