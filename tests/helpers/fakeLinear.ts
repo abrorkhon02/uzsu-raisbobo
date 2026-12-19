@@ -173,7 +173,14 @@ export class FakeLinear implements LinearClient {
       .filter((i) => (query.assigneeId ? i.assigneeId === query.assigneeId : true))
       .filter((i) => (query.unassigned ? i.assigneeId === null : true))
       .filter((i) => (query.teamId ? i.team.id === query.teamId : true))
-      .filter((i) => (query.titleContains ? i.title.toLowerCase().includes(query.titleContains.toLowerCase()) : true))
+      .filter((i) =>
+        query.words
+          ? query.words.every((word) => {
+              const wanted = word.toLowerCase();
+              return i.title.toLowerCase().includes(wanted) || (i.description ?? '').toLowerCase().includes(wanted);
+            })
+          : true,
+      )
       .filter((i) => (query.openOnly ? !CLOSED_STATE_TYPES.includes(i.state.type) : true))
       .filter((i) => (query.dueOnOrBefore ? i.dueDate !== null && i.dueDate <= query.dueOnOrBefore : true))
       .slice(0, query.limit)

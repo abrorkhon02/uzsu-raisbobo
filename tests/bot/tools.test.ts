@@ -69,6 +69,33 @@ describe('read tools', () => {
     expect(all).toMatchObject({ total: 130, truncated: true });
   });
 
+  it('list_issues finds issues by every query word in title or description, in any order', async () => {
+    const template = h.linear.issues[0]!;
+    h.linear.issues.push(
+      { ...template, id: 'i-poster', identifier: 'OPS-20', title: 'Design the spring poster', description: null },
+      { ...template, id: 'i-venue', identifier: 'OPS-21', title: 'Confirm the room', description: 'Need the venue booked before Friday.' },
+    );
+    h.model.script(
+      tools(
+        { name: 'list_issues', input: { query: 'poster spring' } },
+        { name: 'list_issues', input: { query: 'venue' } },
+        { name: 'list_issues', input: { query: 'poster autumn' } },
+        { name: 'list_issues', input: { query: '  SPRING   poster  spring ' } },
+        { name: 'list_issues', input: { query: 'room venue' } },
+      ),
+      text('Done.'),
+    );
+
+    await h.send(privateText(TG.amina, 'find those issues'));
+
+    const settled = (n: number, index = 0) => (resultJson(n, index) as { issues: { identifier: string }[] }).issues.map((i) => i.identifier);
+    expect(settled(1, 0)).toEqual(['OPS-20']);
+    expect(settled(1, 1)).toEqual(['OPS-21']);
+    expect(settled(1, 2)).toEqual([]);
+    expect(settled(1, 3)).toEqual(['OPS-20']);
+    expect(settled(1, 4)).toEqual(['OPS-21']);
+  });
+
   it('list_issues rejects a query that is too short or too long and accepts the bounds', async () => {
     h.model.script(
       tool('list_issues', { query: 'a' }),

@@ -25,6 +25,18 @@ export const MAX_DUE_WITHIN_DAYS = 60;
 export const MIN_SEARCH_QUERY_CHARS = 2;
 export const MAX_SEARCH_QUERY_CHARS = 200;
 const MAX_ISSUE_QUERY_CHARS = 64;
+export const MAX_ISSUE_QUERY_WORDS = 6;
+
+/** The distinct words of an issue query, case ignored, in the order given. */
+export function queryWords(query: string): string[] {
+  const seen = new Set<string>();
+  return query.split(/\s+/).filter((word) => {
+    const key = word.toLowerCase();
+    if (word === '' || seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
 export const MAX_KNOWLEDGE_ID_CHARS = 300;
 export const MAX_HISTORY_QUESTION_CHARS = 500;
 export const MAX_MAILBOX_LABEL_CHARS = 20;
@@ -238,6 +250,7 @@ export const inputSchemas = {
       .trim()
       .min(MIN_SEARCH_QUERY_CHARS, `query must be at least ${MIN_SEARCH_QUERY_CHARS} characters`)
       .max(MAX_ISSUE_QUERY_CHARS, `query must be at most ${MAX_ISSUE_QUERY_CHARS} characters`)
+      .refine((query) => queryWords(query).length <= MAX_ISSUE_QUERY_WORDS, `query must have at most ${MAX_ISSUE_QUERY_WORDS} different words`)
       .optional(),
     due_within_days: z
       .number({ error: 'due_within_days must be a number' })
@@ -622,7 +635,7 @@ const CONFIRM_NOTE =
 export const TOOLS: Anthropic.Tool[] = [
   {
     name: 'list_issues',
-    description: `List Linear issues, at most ${MAX_LISTED_ISSUES}. Call this when the person asks about tasks, deadlines or who works on what. Use query to find issues by words in their title. When truncated is true the list is incomplete, so narrow it (query, team, assignee) before saying something does not exist. total is null when there were more than can be counted. Issues leave out fields that are empty: no labels, priority, due_date, assignee or workspace means none.`,
+    description: `List Linear issues, at most ${MAX_LISTED_ISSUES}. Call this when the person asks about tasks, deadlines or who works on what. Use query to find issues by words in their title or description; every word must match, in any order; at most ${MAX_ISSUE_QUERY_WORDS} words. When truncated is true the list is incomplete, so narrow it (query, team, assignee) before saying something does not exist. total is null when there were more than can be counted. Issues leave out fields that are empty: no labels, priority, due_date, assignee or workspace means none.`,
     input_schema: {
       type: 'object',
       properties: {
@@ -638,7 +651,7 @@ export const TOOLS: Anthropic.Tool[] = [
           type: 'string',
           minLength: MIN_SEARCH_QUERY_CHARS,
           maxLength: MAX_ISSUE_QUERY_CHARS,
-          description: 'One word or a contiguous phrase matched inside issue titles, case-insensitive. Several separate words match only when they appear together in that order.',
+          description: 'Words to find in issue titles or descriptions, case-insensitive and in any order. Every word must appear in the title or the description.',
         },
         state: { type: 'string', enum: ['open', 'all'], description: '"open" (default) leaves out done and canceled issues.' },
         due_within_days: {

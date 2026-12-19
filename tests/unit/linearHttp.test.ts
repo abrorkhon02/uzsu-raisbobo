@@ -94,12 +94,36 @@ describe('HttpLinearClient', () => {
     expect(sent[1]!.variables).toEqual({ first: 10, after: null, filter: { assignee: { null: true } } });
   });
 
-  it('filters titles case-insensitively when the query has titleContains', async () => {
+  it('filters issues whose title or description holds every word, case ignored', async () => {
     const { linear, sent } = client([json({ data: { issues: { nodes: [] } } })]);
 
-    await linear.listIssues({ titleContains: 'Weihnachtsmarkt', openOnly: false, limit: 10 });
+    await linear.listIssues({ words: ['spring', 'poster'], openOnly: false, limit: 10 });
 
-    expect(sent[0]!.variables).toMatchObject({ filter: { title: { containsIgnoreCase: 'Weihnachtsmarkt' } } });
+    expect(sent[0]!.variables).toEqual({
+      first: 10,
+      after: null,
+      filter: {
+        and: [
+          { or: [{ title: { containsIgnoreCase: 'spring' } }, { description: { containsIgnoreCase: 'spring' } }] },
+          { or: [{ title: { containsIgnoreCase: 'poster' } }, { description: { containsIgnoreCase: 'poster' } }] },
+        ],
+      },
+    });
+  });
+
+  it('keeps the team filter beside the word filter', async () => {
+    const { linear, sent } = client([json({ data: { issues: { nodes: [] } } })]);
+
+    await linear.listIssues({ words: ['venue'], teamId: 'team-ops', openOnly: false, limit: 10 });
+
+    expect(sent[0]!.variables).toEqual({
+      first: 10,
+      after: null,
+      filter: {
+        team: { id: { eq: 'team-ops' } },
+        and: [{ or: [{ title: { containsIgnoreCase: 'venue' } }, { description: { containsIgnoreCase: 'venue' } }] }],
+      },
+    });
   });
 
   it('pages through the matches with the cursor until there are no more, up to the limit', async () => {

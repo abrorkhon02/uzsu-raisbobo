@@ -122,7 +122,11 @@ export class HttpLinearClient implements LinearClient {
     if (query.assigneeId) filter.assignee = { id: { eq: query.assigneeId } };
     else if (query.unassigned) filter.assignee = { null: true };
     if (query.teamId) filter.team = { id: { eq: query.teamId } };
-    if (query.titleContains) filter.title = { containsIgnoreCase: query.titleContains };
+    if (query.words?.length) {
+      filter.and = query.words.map((word) => ({
+        or: [{ title: { containsIgnoreCase: word } }, { description: { containsIgnoreCase: word } }],
+      }));
+    }
     if (query.stateTypes) filter.state = { type: { in: [...query.stateTypes] } };
     else if (query.openOnly) filter.state = { type: { nin: CLOSED_STATE_TYPES } };
     if (query.dueOnOrBefore) filter.dueDate = { lte: query.dueOnOrBefore };
