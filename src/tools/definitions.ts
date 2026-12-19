@@ -622,7 +622,7 @@ const CONFIRM_NOTE =
 export const TOOLS: Anthropic.Tool[] = [
   {
     name: 'list_issues',
-    description: `List Linear issues, at most ${MAX_LISTED_ISSUES}. Call this when the person asks about tasks, deadlines or who works on what. Use query to find issues by words in their title. When truncated is true the list is incomplete, so narrow it (query, team, assignee) before saying something does not exist. total is null when there were more than can be counted. Issues leave out fields that are empty: no labels, priority, due_date, assignee or workspace means none.`,
+    description: `List Linear issues, at most ${MAX_LISTED_ISSUES}. Call this when the person asks about tasks, deadlines or who works on what. Use query to find issues by words in their title or description; every word must match, in any order. When truncated is true the list is incomplete, so narrow it (query, team, assignee) before saying something does not exist. total is null when there were more than can be counted. Issues leave out fields that are empty: no labels, priority, due_date, assignee or workspace means none.`,
     input_schema: {
       type: 'object',
       properties: {
@@ -638,7 +638,7 @@ export const TOOLS: Anthropic.Tool[] = [
           type: 'string',
           minLength: MIN_SEARCH_QUERY_CHARS,
           maxLength: MAX_ISSUE_QUERY_CHARS,
-          description: 'One word or a contiguous phrase matched inside issue titles, case-insensitive. Several separate words match only when they appear together in that order.',
+          description: 'Words to find in issue titles or descriptions, case-insensitive and in any order. Every word must appear in the title or the description.',
         },
         state: { type: 'string', enum: ['open', 'all'], description: '"open" (default) leaves out done and canceled issues.' },
         due_within_days: {

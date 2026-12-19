@@ -591,7 +591,20 @@ export class ToolRunner {
       }
     }
     if (input.team !== undefined) query.teamId = (await this.findTeam(input.team, scope)).team.id;
-    if (input.query !== undefined) query.titleContains = input.query;
+    if (input.query !== undefined) {
+      const words: string[] = [];
+      const seen = new Set<string>();
+      for (const part of input.query.split(/\s+/)) {
+        if (part === '') continue;
+        const word = part.slice(0, 64);
+        const key = word.toLowerCase();
+        if (seen.has(key)) continue;
+        seen.add(key);
+        words.push(word);
+        if (words.length === 6) break;
+      }
+      if (words.length > 0) query.words = words;
+    }
     if (input.due_within_days !== undefined) {
       query.dueOnOrBefore = addDays(berlinDate(this.options.clock()), input.due_within_days);
     }
