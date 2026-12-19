@@ -76,7 +76,8 @@ export async function runMailWatchTick(options: MailWatchOptions): Promise<boole
     // A failure in this same hour may be retried; after the hour a failed
     // row stays and blocks the slot.
     const retryable = slotHour === hour;
-    for (const mailbox of options.mailboxes) {
+    // A mailbox with alerts is served by the 15-minute alert pipeline instead.
+    for (const mailbox of options.mailboxes.filter((candidate) => candidate.alerts === undefined)) {
       const key = mailJobKey(date, slotHour, mailbox.label);
       try {
         const claimed = (await options.store.claimJobRun(key, now)) || (retryable && (await options.store.retryJobRun(key, now)));

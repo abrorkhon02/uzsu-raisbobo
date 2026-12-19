@@ -116,3 +116,26 @@ describe('the mailbox map', () => {
     expect(() => mailboxPassword(mailbox!, {})).toThrow(/mailbox IT\.imap\.passwordEnv/);
   });
 });
+
+describe('mailbox alerts setting', () => {
+  it('keeps a valid alerts chat and topic, also on a confidential mailbox', () => {
+    const [mailbox] = parse([entry({ confidential: true, groupTopicId: undefined, alerts: { chatId: -1001234567890, topicId: 5 } })]);
+    expect(mailbox!.alerts).toEqual({ chatId: -1001234567890, topicId: 5 });
+  });
+
+  it('allows alerts without a topic', () => {
+    const [mailbox] = parse([entry({ alerts: { chatId: -1001234567890 } })]);
+    expect(mailbox!.alerts).toEqual({ chatId: -1001234567890 });
+  });
+
+  it('rejects an alerts chat id that is not a -100 supergroup id', () => {
+    expect(() => parse([entry({ alerts: { chatId: 12345 } })])).toThrow(/alerts\.chatId: chatId must be a supergroup chat id starting with -100/);
+    expect(() => parse([entry({ alerts: { chatId: -4012345678 } })])).toThrow(/chatId must be a supergroup chat id starting with -100/);
+  });
+
+  it('rejects topic 1 as the alerts topic', () => {
+    expect(() => parse([entry({ alerts: { chatId: -1001234567890, topicId: 1 } })])).toThrow(
+      /alerts\.topicId: topicId must be a whole number greater than 1: topic 1 is the General topic/,
+    );
+  });
+});

@@ -231,12 +231,14 @@ Each entry names:
 - `address`: the mailbox address.
 - `imap`: `host`, `port` (usually 993), `user` (usually the full address) and `passwordEnv`, the name of the `.env` variable holding the password (`MAIL_PASSWORD_<LABEL>`). The connection always uses TLS.
 - `readers`: Telegram ids of the people who may read this mailbox; each must also be in `config/people.json`. Set only without `config/access.json` (the fallback example); with the register the readers come from its `mail` field and this key is refused.
-- `confidential`: `true` keeps the mailbox out of the Superheroes group entirely; default `true`, so a mailbox is private unless the file says otherwise.
+- `confidential`: `true` keeps the mailbox out of the Superheroes digest topic (it does not limit `alerts`); default `true`, so a mailbox is private unless the file says otherwise.
 - `groupTopicId`: optional forum topic (greater than 1; topic 1 is General) of the Superheroes group that also receives the summary of a mailbox marked `"confidential": false`. Not allowed on a confidential mailbox.
 
 Set each password in `.env` under the name its `passwordEnv` gives, for example `MAIL_PASSWORD_IT`. Use the mailbox's own IMAP credentials; the bot opens `INBOX` read-only and has no code path that stores, flags, moves, copies, deletes or appends a message. Restart the bot after editing either file (`pm2 restart uzsu-raisbobo`). A malformed map, a reader missing from `people.json` (or, with the register, not an exec) or an unset password variable stops the start with the mailbox label and the rule, never a value.
 
 With mail configured, the bot reads each mailbox twice a day (`MAIL_WATCH_HOURS`, default 07:00 and 18:00 Berlin), summarises new mail privately to the readers, posts a non-confidential mailbox's summary to its group topic, and adds a MAIL section to the morning brief for the mailboxes the access rule returns for each brief recipient. A mailbox with no eligible reader and no group topic is skipped: envelopes are listed and the cursor moves, but no body is fetched and no model call is made. First run after a new mailbox is added reads the last 24 hours.
+
+- `alerts`: optional `{ "chatId": -100..., "topicId": n }`. A mailbox with `alerts` is read every 15 minutes and posts its important mail (applications in full, other mail as a masked summary, spam dropped) to that chat and topic; it gets no digest. The first run of an alerts mailbox only baselines the cursor and posts nothing. Alerts on a confidential mailbox are allowed and deliberate: `confidential` blocks only the Superheroes digest topic. Each mailbox and 15-minute slot is claimed in the `job_runs` table (`mail-alerts:<LABEL>:<slot>`), one small row per slot, so two overlapping processes never post the same mail.
 
 ### Application alerts
 

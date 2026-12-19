@@ -1420,9 +1420,29 @@ the next slot reads only the last 24 hours.
 
 The summary goes privately to each reader. A non-confidential mailbox with a
 `groupTopicId` also posts it to that Superheroes topic; a confidential mailbox
-never reaches a group. A reader who has never started the bot (403) is counted
+never reaches a Superheroes topic. A reader who has never started the bot (403) is counted
 only. The cursor moves after delivery. Logs carry counts and the mailbox label
 only, never a subject or a piece of mail text.
+
+Mail alerts (`alerts`: `{ chatId, topicId }` on a mailbox, `chatId` a `-100`
+supergroup id, `topicId` optional): a mailbox with `alerts` skips the twice-daily
+digest and is read every 15 minutes instead. New mail is classified by the model
+in chunks of 8: spam and automated notices are dropped, an application is posted
+in full (cut at 4096 characters with a pointer to the mailbox) and any other
+important mail as a summary of at most 500 characters with email addresses and
+phone numbers masked, each as one message in the alerts chat and topic. The
+first run of a mailbox with no cursor only sets the cursor to the newest message
+and posts nothing. Each mailbox and 15-minute slot is claimed as a job row
+(`mail-alerts:<LABEL>:<slot>`) before it is listed, so two processes never post
+the same mail. Posts are paced to one per 3 seconds per chat; a Telegram 429 ends
+the tick with the cursor at the last posted message. An invalid or cut-off model
+reply makes the chunk run again one message per call; a message that fails twice
+alone is counted in one line "N messages could not be sorted, check the mailbox"
+and passed. Messages that cannot be read give a line "N messages could not be
+read, check the mailbox". A spent exec pool posts the fixed budget line once and
+passes the batch. `confidential` blocks only the Superheroes topic: alerts on a
+confidential mailbox are the owner's deliberate choice. Masking is defence in
+depth behind the model instruction, not a guarantee.
 
 ### BRIEF section
 
