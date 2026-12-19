@@ -3,13 +3,14 @@ import type { AccessRegister } from '../../src/accessRegister';
 import type { CodeSource } from '../../src/github/code';
 import { text, tool } from '../helpers/fakeModel';
 import { createHarness, GROUP_ID, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
-import { privateText } from '../helpers/telegram';
+import { BOT_MENTION, groupText, privateText } from '../helpers/telegram';
 
 afterAll(async () => {
   if (usingPrisma()) await testPrisma().$disconnect();
 });
 
 const MEMBERS = -1001000000400;
+const IT_GROUP = -1001000000500;
 const NOW = new Date('2026-12-17T12:00:00.000Z');
 const FILE_MARK = 'FILE_BODY_MARKER_7731';
 const PATH_MARK = 'src/pass/scan_marker.ts';
@@ -19,6 +20,7 @@ const register: AccessRegister = {
   on: true,
   groups: [
     { key: 'superheroes', chatId: GROUP_ID, country: 'DE', kind: 'exec' },
+    { key: 'de-it', chatId: IT_GROUP, country: 'DE', kind: 'exec', branch: 'DE', team: 'it' },
     { key: 'de-members', chatId: MEMBERS, country: 'DE', kind: 'members' },
   ],
   exec: [TG.amina.id, TG.bek.id],
@@ -43,16 +45,19 @@ function fakeSource(): CodeSource & { calls: number } {
   return source;
 }
 
-async function harness(source: CodeSource, team?: string): Promise<Harness> {
+/** `chat`: where the plain member also sits: the IT exec group, the non-IT exec group, or only the members group. */
+async function harness(source: CodeSource, chat: 'it' | 'exec' | 'none' = 'none'): Promise<Harness> {
   const h = await createHarness({
     register,
     now: NOW,
-    code: { source, repos: ['example-org/verifier-app', 'example-owner/uzsu-raisbobo'], techTeams: ['it'] },
+    code: { source, repos: ['example-org/verifier-app', 'example-owner/uzsu-raisbobo'] },
   });
   h.tg.setStatus(GROUP_ID, TG.member.id, 'left');
   h.tg.setStatus(MEMBERS, TG.member.id, 'member');
+  h.tg.setStatus(IT_GROUP, TG.member.id, chat === 'it' ? 'member' : 'left');
+  if (chat === 'exec') h.tg.setStatus(GROUP_ID, TG.member.id, 'member');
   await h.rawStore.insertRegisterPerson({ name: 'Amina', telegramId: TG.amina.id, telegramUsername: 'aminak', source: 'card', now: NOW });
-  await h.rawStore.insertRegisterPerson({ name: 'Plain Member', telegramId: TG.member.id, telegramUsername: 'plain_member', ...(team === undefined ? {} : { team }), source: 'card', now: NOW });
+  await h.rawStore.insertRegisterPerson({ name: 'Plain Member', telegramId: TG.member.id, telegramUsername: 'plain_member', source: 'card', now: NOW });
   return h;
 }
 
@@ -70,6 +75,8 @@ function script(h: Harness, final: string): void {
     text('Done.'),
   );
 }
+
+const PLAINTXT = `The pass is checked at the door and the door opens when it is valid. It is in ${PATH_MARK}.`;
 
 describe('ask_code', () => {
   it('is offered to every tier when code access is configured, and to nobody otherwise', async () => {
@@ -122,8 +129,8 @@ describe('ask_code', () => {
     expect(answerOf(h, 3)).toContain(PATH_MARK);
   });
 
-  it('gives a member of the IT team a technical answer in a private chat', async () => {
-    const h = await harness(fakeSource(), 'IT');
+  it('gives a member of an IT exec group a technical answer in a private chat', async () => {
+    const h = await harness(fakeSource(), 'it');
     script(h, `The scan is in ${PATH_MARK}.`);
 
     await h.send(privateText(TG.member, 'how does the scan work?'));
@@ -132,9 +139,30 @@ describe('ask_code', () => {
     expect(answerOf(h, 3)).toContain(PATH_MARK);
   });
 
-  it('gives a member of another team a plain answer', async () => {
-    const h = await harness(fakeSource(), 'Media');
-    script(h, `The pass is checked at the door and the door opens when it is valid. It is in ${PATH_MARK}.`);
+  it('gives a member of an IT exec group a plain answer in a member group', async () => {
+    const h = await harness(fakeSource(), 'it');
+    script(h, PLAINTXT);
+
+    await h.send(groupText(TG.member, MEMBERS, `${BOT_MENTION} how does the scan work?`));
+
+    expect(subSystem(h)).toContain('outside the IT team');
+    expect(answerOf(h, 3)).not.toContain(PATH_MARK);
+  });
+
+  it('gives leadership a plain answer in a member group', async () => {
+    const h = await harness(fakeSource());
+    h.tg.setStatus(MEMBERS, TG.amina.id, 'member');
+    script(h, PLAINTXT);
+
+    await h.send(groupText(TG.amina, MEMBERS, `${BOT_MENTION} how does the scan work?`));
+
+    expect(subSystem(h)).toContain('outside the IT team');
+    expect(answerOf(h, 3)).not.toContain(PATH_MARK);
+  });
+
+  it('gives an officer of a non-IT exec group a plain answer', async () => {
+    const h = await harness(fakeSource(), 'exec');
+    script(h, PLAINTXT);
 
     await h.send(privateText(TG.member, 'how does the scan work?'));
 

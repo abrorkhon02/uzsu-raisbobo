@@ -211,7 +211,7 @@ export interface HarnessOptions {
   /** Turns the Google Calendar connection on, with a fake Google. */
   calendar?: CalendarOptions;
   /** Turns the code questions on, with a fake GitHub reader. */
-  code?: { source: CodeSource; repos: readonly string[]; techTeams: readonly string[] };
+  code?: { source: CodeSource; repos: readonly string[] };
 }
 
 /** A bot on the offline Telegram stub, the scripted model and the fake Linear. */

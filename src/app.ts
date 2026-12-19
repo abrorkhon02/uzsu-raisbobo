@@ -149,7 +149,7 @@ export interface AppOptions {
   /** The Google Calendar connection; absent when the calendar is off. */
   calendar?: CalendarOptions;
   /** The code questions: the GitHub reader, the configured repositories and the register teams with technical answers; absent when off. */
-  code?: { source: CodeSource; repos: readonly string[]; techTeams: readonly string[] };
+  code?: { source: CodeSource; repos: readonly string[] };
 }
 
 export interface App {
@@ -305,7 +305,7 @@ export function createApp(options: AppOptions): App {
     membership: (userId, chatId) => access.probeMember(userId, chatId),
     officers,
     ...(codeAgent && options.code
-      ? { code: { agent: codeAgent, techTeams: options.code.techTeams, isExecGroup: (chatId: number) => access.group(chatId)?.kind === 'exec' } }
+      ? { code: { agent: codeAgent, isItMember: (userId: number) => access.inTeamGroups(userId, 'it'), isExecGroup: (chatId: number) => access.group(chatId)?.kind === 'exec' } }
       : {}),
     ...(meetings ? { meetings } : {}),
     ...(options.knowledgeIndex ? { knowledge: options.knowledgeIndex } : {}),

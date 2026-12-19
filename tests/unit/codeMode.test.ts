@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { codeMode, PLAIN_FALLBACK, sanitizePlain, type CodeModeInput } from '../../src/code/mode';
 
-const base: CodeModeInput = { exec: false, team: null, techTeams: ['it'], privateChat: false, execGroup: false };
+const base: CodeModeInput = { exec: false, itMember: false, privateChat: false, execGroup: false };
 
 describe('codeMode', () => {
   it('gives leadership a technical answer in a private chat', () => {
@@ -16,23 +16,18 @@ describe('codeMode', () => {
     expect(codeMode({ ...base, exec: true })).toBe('plain');
   });
 
-  it('gives an IT-team member a technical answer in a private chat', () => {
-    expect(codeMode({ ...base, team: 'IT', privateChat: true })).toBe('technical');
+  it('gives an IT-group member a technical answer in a private chat and in an exec group', () => {
+    expect(codeMode({ ...base, itMember: true, privateChat: true })).toBe('technical');
+    expect(codeMode({ ...base, itMember: true, execGroup: true })).toBe('technical');
   });
 
-  it('matches the team ignoring case and surrounding spaces, exactly otherwise', () => {
-    expect(codeMode({ ...base, team: 'it ', privateChat: true })).toBe('technical');
-    expect(codeMode({ ...base, team: 'IT Support', privateChat: true })).toBe('plain');
-    expect(codeMode({ ...base, team: 'Media', privateChat: true })).toBe('plain');
-    expect(codeMode({ ...base, team: null, privateChat: true })).toBe('plain');
+  it('gives an IT-group member a plain answer in a member group', () => {
+    expect(codeMode({ ...base, itMember: true })).toBe('plain');
   });
 
-  it('gives an officer without the IT team a plain answer in an exec group', () => {
-    expect(codeMode({ ...base, team: 'Media', execGroup: true })).toBe('plain');
-  });
-
-  it('gives an IT-team member a plain answer in a member group', () => {
-    expect(codeMode({ ...base, team: 'IT' })).toBe('plain');
+  it('gives an officer outside the IT groups a plain answer everywhere', () => {
+    expect(codeMode({ ...base, privateChat: true })).toBe('plain');
+    expect(codeMode({ ...base, execGroup: true })).toBe('plain');
   });
 });
 

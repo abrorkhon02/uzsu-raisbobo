@@ -356,11 +356,11 @@ export interface ToolRunnerOptions {
   code?: CodeToolOptions;
 }
 
-/** What ask_code needs: the sub-agent, the register teams that get technical answers, and the exec-group check. */
+/** What ask_code needs: the sub-agent, the IT-group membership check, and the exec-group check. */
 export interface CodeToolOptions {
   agent: CodeAgent;
-  /** Lowercase, trimmed register teams. */
-  techTeams: readonly string[];
+  /** Whether the user is a member of an IT exec group right now; a failed lookup says no. */
+  isItMember: (userId: number) => Promise<boolean>;
   /** Whether a chat is a configured exec group. */
   isExecGroup: (chatId: number) => boolean;
 }
@@ -1358,9 +1358,9 @@ export class ToolRunner {
     if (repo === null) return fail(`Unknown repository. Use one of: ${code.agent.repos.shortNames.join(', ')}, rais.`);
     const exec = context.tier === 'exec';
     const userId = exec ? context.asker.telegramId : context.askerId;
-    const team = exec ? null : ((await this.options.store.findRegisterPersonByContact({ telegramId: userId }))?.team ?? null);
     const chatId = context.placement.chatId;
-    const mode = codeMode({ exec, team, techTeams: code.techTeams, privateChat: chatId > 0, execGroup: chatId < 0 && code.isExecGroup(chatId) });
+    const itMember = exec ? false : await code.isItMember(userId);
+    const mode = codeMode({ exec, itMember, privateChat: chatId > 0, execGroup: chatId < 0 && code.isExecGroup(chatId) });
     if (!code.agent.take(userId)) return fail(CODE_LIMIT_NOTICE);
     const outcome = await code.agent.answer({ question: input.question, ...(repo === undefined ? {} : { repo }), mode, userId, pool: exec ? 'exec' : 'member' });
     closePings(context.turn?.pings);

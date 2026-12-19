@@ -6,10 +6,8 @@ export type CodeMode = 'technical' | 'plain';
 export interface CodeModeInput {
   /** The asker is exec tier. */
   exec: boolean;
-  /** The asker's team in the people register, or null. */
-  team: string | null;
-  /** Teams (lowercase, trimmed) that get technical answers. */
-  techTeams: readonly string[];
+  /** The asker is a member of an IT exec group right now. */
+  itMember: boolean;
   /** The chat is a private chat. */
   privateChat: boolean;
   /** The chat is a configured exec group. */
@@ -18,18 +16,17 @@ export interface CodeModeInput {
 
 /**
  * The one decision of the answer's depth, made once before the sub-agent
- * starts. Technical needs leadership or an IT-team member, in a private chat
+ * starts. Technical needs leadership or a member of an IT exec group, in a private chat
  * or an exec group. Everywhere else, and in every member group, plain: the
  * members of the group read the answer.
  */
 export function codeMode(input: CodeModeInput): CodeMode {
-  const team = input.team?.trim().toLowerCase() ?? '';
-  const technical = input.exec || (team !== '' && input.techTeams.includes(team));
+  const technical = input.exec || input.itMember;
   return technical && (input.privateChat || input.execGroup) ? 'technical' : 'plain';
 }
 
 /** The fixed answer when a plain answer cannot be given without technical detail. */
-export const PLAIN_FALLBACK = 'That one needs technical detail. The IT team can answer it.';
+export const PLAIN_FALLBACK = 'That one needs technical detail. The IT team of your branch can answer it, or Global IT if your branch has none.';
 
 /** More than this share of a plain answer removed means it was mostly technical. */
 const MAX_REMOVED_SHARE = 0.3;

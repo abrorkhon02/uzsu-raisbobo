@@ -394,8 +394,6 @@ export interface CodeEnv {
   repos: string[];
   /** One fine-grained token per repo owner, keyed by the lowercase owner login. */
   tokens: Record<string, string>;
-  /** Register teams (lowercase, trimmed) whose members get technical answers. */
-  techTeams: string[];
 }
 
 /** The environment variable that holds the token of a repo owner: CODE_TOKEN_ plus the upper snake case login. */
@@ -433,8 +431,7 @@ function readCode(source: Record<string, string | undefined>): CodeEnv | null {
     else tokens[owner.toLowerCase()] = token;
   }
   if (problems.length > 0) throw new ConfigError(`invalid environment: ${[...new Set(problems)].join('; ')}`);
-  const teams = (csvList(source.CODE_TECH_TEAMS ?? 'IT') as string[]).map((team) => team.trim().toLowerCase()).filter((team) => team.length > 0);
-  return { repos, tokens, techTeams: teams };
+  return { repos, tokens };
 }
 
 export type Env = z.infer<typeof envSchema> & {

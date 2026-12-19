@@ -116,7 +116,7 @@ async function main(): Promise<void> {
     ...(notion ? { knowledgeIndex, notionSources } : {}),
     model,
     linear,
-    ...(env.code === null ? {} : { code: { source: new HttpCodeSource({ tokens: env.code.tokens }), repos: env.code.repos, techTeams: env.code.techTeams } }),
+    ...(env.code === null ? {} : { code: { source: new HttpCodeSource({ tokens: env.code.tokens }), repos: env.code.repos } }),
     defaultModel: env.MODEL_DEFAULT,
     strongModel: env.MODEL_STRONG,
     monthlyBudgetUsd: env.MONTHLY_BUDGET_USD,

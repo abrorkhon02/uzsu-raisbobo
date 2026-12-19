@@ -153,16 +153,10 @@ describe('code config', () => {
     expect(parseEnv(VALID).code).toBeNull();
   });
 
-  it('reads the repos, one token per owner and the default IT team', () => {
+  it('reads the repos, one token per owner', () => {
     const env = parseEnv({ ...VALID, CODE_REPOS: 'example-org/verifier-app, example-org/other, example-owner/botrepo-x', CODE_TOKEN_EXAMPLE_ORG: 'test-token-org-0000000000000', CODE_TOKEN_EXAMPLE_OWNER: 'test-token-owner-00000000000' });
     expect(env.code?.repos).toHaveLength(3);
     expect(env.code?.tokens).toEqual({ 'example-org': 'test-token-org-0000000000000', 'example-owner': 'test-token-owner-00000000000' });
-    expect(env.code?.techTeams).toEqual(['it']);
-  });
-
-  it('reads CODE_TECH_TEAMS', () => {
-    const env = parseEnv({ ...VALID, CODE_REPOS: 'example-org/verifier-app', CODE_TOKEN_EXAMPLE_ORG: 'test-token-org-0000000000000', CODE_TECH_TEAMS: 'IT, Platform ' });
-    expect(env.code?.techTeams).toEqual(['it', 'platform']);
   });
 
   it('fails at startup, naming the variable and never a value, when an owner has no token', () => {
