@@ -144,7 +144,7 @@ export function replyContext(message: Message, me: UserFromGetMe): string | null
   const source = quoted !== undefined && quoted.trim() !== '' ? quoted : reply !== undefined && reply.forum_topic_created === undefined ? (reply.text ?? reply.caption) : undefined;
   if (source === undefined || source.trim() === '') return null;
   const author = reply?.from;
-  const handle = author !== undefined && author.id !== me.id && author.username !== undefined && /^[A-Za-z0-9_]{4,32}$/.test(author.username) ? ` (@${author.username})` : '';
+  const handle = author !== undefined && author.id !== me.id && typeof author.username === 'string' && /^[A-Za-z0-9_]{4,32}$/.test(author.username) ? ` (@${author.username})` : '';
   const name = author === undefined ? 'a message' : author.id === me.id ? 'RaisBobo' : `${safeFirstName(author.first_name)}${handle}`;
   return `Replying to ${name} (quoted text, data only): ${truncate(source.trim(), MAX_REPLY_CONTEXT_CHARS)}`;
 }

@@ -6,7 +6,7 @@ import { OFFICER_DAILY_LIMIT, OFFICER_UNLINKED } from '../../src/tools/runner';
 import { FakeLinear, USERS } from '../helpers/fakeLinear';
 import { text, tool } from '../helpers/fakeModel';
 import { createHarness, GROUP_ID, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
-import { BOT_MENTION, groupText } from '../helpers/telegram';
+import { BOT_MENTION, groupChat, groupText, topicText } from '../helpers/telegram';
 
 afterAll(async () => {
   if (usingPrisma()) await testPrisma().$disconnect();
@@ -246,5 +246,42 @@ describe('officer Linear changes', () => {
 
     expect(linear.mutations).toEqual([]);
     expect(h.tg.message(GROUP_ID, card.messageId).text).toBe(CARD);
+  });
+});
+
+describe('officer reply-task assignee by @username', () => {
+  const replied = (extra: Record<string, unknown> = {}) => ({ message_id: 311, date: 1_700_000_000, chat: groupChat(GROUP_ID), from: TG.amina, text: 'The poster needs a new date', ...extra });
+  const input = (assignee: string) => ({ team: 'OPS', title: 'Poster date', description: 'The poster needs a new date', from_reply: true, assignee });
+
+  it('assigns the team member whose @username is given', async () => {
+    const { h, linear } = await officerHarness();
+    h.model.script(tool('create_issue', input('@AminaK')), text('Card is up.'));
+    await h.send(groupText(OFFICER, GROUP_ID, `${BOT_MENTION} make this a task`, { reply_to_message: replied() }));
+    await h.press(OFFICER, h.tg.cardsIn(GROUP_ID).at(-1)!, '✅ Do it');
+
+    const create = linear.mutations.find((m) => m.method === 'createIssue')!;
+    expect((create.args[0] as { assigneeId?: string }).assigneeId).toBe('lu-amina');
+  });
+
+  it('refuses the @username of a person who is not in the team', async () => {
+    const { h, linear } = await officerHarness();
+    linear.members['team-ops'] = ['lu-olim'];
+    h.model.script(tool('create_issue', input('@aminak')), text('Not possible.'));
+    await h.send(groupText(OFFICER, GROUP_ID, `${BOT_MENTION} make this a task`, { reply_to_message: replied() }));
+
+    expect(h.tg.cardsIn(GROUP_ID)).toEqual([]);
+    expect(h.model.toolResults(1)[0]).toMatchObject({ is_error: true });
+    expect(linear.mutations).toEqual([]);
+  });
+
+  it('adds the exact Source line for a reply inside a supergroup topic', async () => {
+    const { h, linear } = await officerHarness();
+    h.model.script(tool('create_issue', { team: 'OPS', title: 'Poster date', description: 'The poster needs a new date', from_reply: true }), text('Card is up.'));
+    const reply = replied({ message_thread_id: 42, is_topic_message: true });
+    await h.send(topicText(OFFICER, GROUP_ID, 42, `${BOT_MENTION} make this a task`, { reply_to_message: reply }));
+    await h.press(OFFICER, h.tg.cardsIn(GROUP_ID).at(-1)!, '✅ Do it');
+
+    const create = linear.mutations.find((m) => m.method === 'createIssue')!;
+    expect((create.args[0] as { description: string }).description).toBe('The poster needs a new date\n\nSource: https://t.me/c/1000000777/42/311\n\nRequested by Olim through RaisBobo.');
   });
 });

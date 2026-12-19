@@ -170,6 +170,6 @@ describe('stored create_issue payloads', () => {
 
 describe('officer prompt', () => {
   it('has the make-a-task rule using list_people', () => {
-    expect(OFFICER_LINEAR_PROMPT).toContain('find them in list_people by the @username');
+    expect(OFFICER_LINEAR_PROMPT).toContain("pass the author's @username from the \"Replying to\" label as assignee");
   });
 });

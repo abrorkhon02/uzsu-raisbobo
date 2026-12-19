@@ -1703,7 +1703,7 @@ export class ToolRunner {
   /** The assignee of a change: an officer's team member, or a people.json entry in the target workspace. */
   private async assigneeFor(person: string, team: LinearTeam, scope: OfficerScope | null): Promise<{ id: string; name: string }> {
     if (scope !== null) return this.officerMember(person, team, scope);
-    const handle = person.trim().startsWith('@') ? person.trim().slice(1).toLowerCase() : null;
+    const handle = handleOf(person);
     const known = handle === null ? this.person(person) : this.personByUsername(person, handle);
     const user = await this.requireUserInWorkspace(known, team.id);
     return { id: user.id, name: known.name };
@@ -2023,7 +2023,7 @@ export class ToolRunner {
   }
 
   private personByUsername(written: string, handle: string): Person {
-    const person = this.options.people.all.find((p) => p.telegramUsername?.replace(/^@/, '').toLowerCase() === handle);
+    const person = personWithHandle(this.options.people, handle);
     if (!person) throw new ToolInputError(`no person "${truncate(written, 64)}"; call list_people for the names`);
     return person;
   }
@@ -2041,6 +2041,17 @@ function threadNotFound(error: unknown): boolean {
   return record?.error_code === 400 && typeof record.description === 'string' && /thread not found/i.test(record.description);
 }
 
+/** The lower-case username of a written `@handle`, else null. */
+function handleOf(written: string): string | null {
+  const trimmed = written.trim();
+  return trimmed.startsWith('@') ? trimmed.slice(1).toLowerCase() : null;
+}
+
+/** The people.json entry whose Telegram username is this handle. */
+function personWithHandle(people: People, handle: string): Person | undefined {
+  return people.all.find((p) => p.telegramUsername?.replace(/^@/, '').toLowerCase() === handle);
+}
+
 /**
  * The member an officer names: "me" by the officer's Linear email, a
  * people.json name by its email, else one member by Linear name, else by
@@ -2051,7 +2062,9 @@ function pickMember(members: readonly LinearUser[], name: string, scope: Officer
   const wanted = name.trim().toLowerCase();
   const sameEmail = (member: LinearUser, email: string): boolean => member.email.toLowerCase() === email.toLowerCase();
   if (wanted === 'me') return members.find((member) => sameEmail(member, scope.email));
-  const known = people.byPersonName(name);
+  const handle = handleOf(name);
+  const known = handle === null ? people.byPersonName(name) : personWithHandle(people, handle);
+  if (handle !== null) return known === undefined ? undefined : members.find((member) => sameEmail(member, known.linearEmail));
   const byKnown = known === undefined ? undefined : members.find((member) => sameEmail(member, known.linearEmail));
   if (byKnown) return byKnown;
   const byName = members.filter((member) => member.name.toLowerCase() === wanted || people.byEmail(member.email)?.name.toLowerCase() === wanted);
