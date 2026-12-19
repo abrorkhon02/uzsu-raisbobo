@@ -74,19 +74,57 @@ describe('maskSecrets, new patterns (I7)', () => {
     expect(maskSecrets('url = postgres://appuser:pw-fake-1234@db.example.com:5432/app')).toBe('url = postgres://appuser:[masked]@db.example.com:5432/app');
   });
 
-  it('masks assigned values of password, passwd, pwd, secret, token and api_key names', () => {
-    expect(maskSecrets('password = "fake-pass-1"')).toBe('password = "[masked]"');
-    expect(maskSecrets("passwd: 'fake-pass-2'")).toBe("passwd: '[masked]'");
+  it('M1: masks everything after the separator on a line with a credential-like name, to the end of the line', () => {
+    expect(maskSecrets('password = "fake-pass-1"')).toBe('password = [masked]');
+    expect(maskSecrets("passwd: 'fake-pass-2'")).toBe('passwd: [masked]');
     expect(maskSecrets('DB_PWD=fakepass3value')).toBe('DB_PWD=[masked]');
     expect(maskSecrets('client_secret: fakesecretvalue4')).toBe('client_secret: [masked]');
-    expect(maskSecrets('const token = "fake-token-5"')).toBe('const token = "[masked]"');
+    expect(maskSecrets('const token = "fake-token-5"; const port = 1;')).toBe('const token = [masked]');
     expect(maskSecrets('api_key=fakekeyvalue6')).toBe('api_key=[masked]');
+    expect(maskSecrets('apikey: x1')).toBe('apikey: [masked]');
+    expect(maskSecrets('AUTH_HEADER=Basic abc')).toBe('AUTH_HEADER=[masked]');
+    expect(maskSecrets('"credentials": {"user": "a", "pass": "b"}')).toBe('"credentials": [masked]');
+    expect(maskSecrets('private_key: abc')).toBe('private_key: [masked]');
+    expect(maskSecrets('const privateKey = load()')).toBe('const privateKey = [masked]');
+    expect(maskSecrets('ACCESS_KEY=k')).toBe('ACCESS_KEY=[masked]');
   });
 
-  it('leaves type annotations and code references alone', () => {
-    for (const code of ['token: string', 'password: Readonly<Credentials>', 'const secret = process.env.APP_VALUE', 'password: string | null', 'token = getToken(user)']) {
-      expect(maskSecrets(code), code).toBe(code);
+  it('M1: masks type annotations and code references on a credential line, with no exemption', () => {
+    const cases: [string, string][] = [
+      ['token: string', 'token: [masked]'],
+      ['password: Readonly<Credentials>', 'password: [masked]'],
+      ['const secret = process.env.APP_VALUE', 'const secret = [masked]'],
+      ['password: string | null', 'password: [masked]'],
+      ['token = getToken(user)', 'token = [masked]'],
+      ['items: [token]', 'items: [token]'],
+    ];
+    for (const [code, masked] of cases) expect(maskSecrets(code), code).toBe(masked);
+  });
+
+  it('M1: a real line break ends the mask, and a line without a separator after the name stays', () => {
+    const value = ['line', 'value', '7777'].join('');
+    expect(maskSecrets(`password=${value}\nport=5432\r\nhost: db`)).toBe('password=[masked]\nport=5432\r\nhost: db');
+    expect(maskSecrets(`password=${value}\rport=5432`)).toBe('password=[masked]\rport=5432');
+    expect(maskSecrets('if (token) return refresh(token);')).toBe('if (token) return refresh(token);');
+    expect(maskSecrets('password:')).toBe('password:');
+  });
+
+  it('M1: a template literal left open on a credential line masks every following line until it closes', () => {
+    const value = ['tpl', 'line', '8888'].join('');
+    expect(maskSecrets(`const secret = \`first\n  ${value}\n\n  last\`;\nconst port = 1;`)).toBe('const secret = [masked]\n[masked]\n\n[masked]\nconst port = 1;');
+    expect(maskSecrets(`const secret = \`one ${value}\`;\nconst port = 1;`)).toBe('const secret = [masked]\nconst port = 1;');
+  });
+
+  it('M2: masks 200k characters of escaped line breaks in linear time', () => {
+    const escapes = '\\n'.repeat(100_000);
+    expect(escapes.length).toBe(200_000);
+    for (const text of [`token=${escapes}`, escapes, `${escapes}password=x`, `x${escapes.replace(/\\n/g, '\\nTOKEN')}`]) {
+      const started = performance.now();
+      maskSecrets(text);
+      expect(performance.now() - started, text.slice(0, 20)).toBeLessThan(200);
     }
+    expect(maskSecrets(`token=${escapes}`)).toBe('token=[masked]');
+    expect(maskSecrets(`${escapes}password=x`)).toBe(`${escapes}password=[masked]`);
   });
 
   it('masks inside a search fragment as well', async () => {
@@ -341,38 +379,39 @@ describe('round 4 source guards', () => {
     const tplValue = ['tpl-', 'value-', '123'].join('');
     const escValue = ['esc-', 'value-', '456'].join('');
     const tail = ['cd-', 'secret-', '789'].join('');
-    expect(maskSecrets(`const dbPassword = \`${tplValue}\`;`)).toBe('const dbPassword = `[masked]`;');
-    expect(maskSecrets(`const secret = \`line-one\n${tplValue}\`;`)).toBe('const secret = `[masked]`;');
-    expect(maskSecrets(`{\\"apiToken\\":\\"${escValue}\\"}`)).toBe('{\\"apiToken\\":\\"[masked]\\"}');
-    expect(maskSecrets(`password = "ab\\"${tail}"`)).toBe('password = "[masked]"');
+    expect(maskSecrets(`const dbPassword = \`${tplValue}\`;`)).toBe('const dbPassword = [masked]');
+    expect(maskSecrets(`const secret = \`line-one\n${tplValue}\`;`)).toBe('const secret = [masked]\n[masked]');
+    expect(maskSecrets(`{\\"apiToken\\":\\"${escValue}\\"}`)).toBe('{\\"apiToken\\":[masked]');
+    expect(maskSecrets(`password = "ab\\"${tail}"`)).toBe('password = [masked]');
   });
 
   it('I7 masks: masks a bare value with a backslash inside it whole', () => {
     const value = ['bare-', 'part\\', 'rest-', '4242'].join('');
     const tail = ['cdef', 'ghij', '99'].join('');
-    expect(maskSecrets(`password=${value} next`)).toBe('password=[masked] next');
+    expect(maskSecrets(`password=${value} next`)).toBe('password=[masked]');
     expect(maskSecrets(`token: ab\\${tail}`)).toBe('token: [masked]');
   });
 
-  it('O3 masks: ends a bare backslash token at an escaped record boundary and screens the next assignment on its own', () => {
+  it('O3 masks: an escaped record boundary never ends the mask, so a later assignment on the line is inside it', () => {
     const value = ['hunter', '2hunter', '2x'].join('');
-    expect(maskSecrets(`TOKEN=process.env.API_TOKEN\\nPASSWORD=${value}`)).toBe('TOKEN=process.env.API_TOKEN\\nPASSWORD=[masked]');
-    expect(maskSecrets(`{"env":"api_key=config.get(\\r\\nsecret=${value}"}`)).toBe('{"env":"api_key=config.get(\\r\\nsecret=[masked]"}');
+    expect(maskSecrets(`TOKEN=process.env.API_TOKEN\\nPASSWORD=${value}`)).toBe('TOKEN=[masked]');
+    expect(maskSecrets(`{"env":"api_key=config.get(\\r\\nsecret=${value}"}`)).toBe('{"env":"api_key=[masked]');
+    expect(maskSecrets(`{"a":"[x]\\ndb.password=${value}"}`)).toBe('{"a":"[x]\\ndb.password=[masked]');
     expect(maskSecrets(`password=C:\\\\Users\\\\${value}`)).toBe('password=[masked]');
   });
 
-  it('Sol 5 masks: masks a short prefix, an escaped newline and the rest as one value when no assignment follows', () => {
+  it('Sol 5 masks: masks a short prefix, an escaped newline and the rest of the line', () => {
     const tail = ['cdef', 'ghij', '99'].join('');
-    expect(maskSecrets(`password=ab\\n${tail} next`)).toBe('password=[masked] next');
+    expect(maskSecrets(`password=ab\\n${tail} next`)).toBe('password=[masked]');
     expect(maskSecrets(`token: x\\r\\n${tail}`)).toBe('token: [masked]');
   });
 
-  it('O3 masks: exempts a code reference only as a complete value', () => {
+  it('O3 masks: masks a code reference, a type and a call on a credential line like any value', () => {
     const value = ['leak', 'abcd', '1234'].join('');
-    expect(maskSecrets('token=process.env.API_TOKEN')).toBe('token=process.env.API_TOKEN');
-    expect(maskSecrets('token: Readonly<string>')).toBe('token: Readonly<string>');
+    expect(maskSecrets('token=process.env.API_TOKEN')).toBe('token=[masked]');
+    expect(maskSecrets('token: Readonly<string>')).toBe('token: [masked]');
     expect(maskSecrets(`token=process.env.X\\t${value}`)).toBe('token=[masked]');
-    expect(maskSecrets('password = getSecret(name)')).toBe('password = getSecret(name)');
+    expect(maskSecrets('password = getSecret(name)')).toBe('password = [masked]');
   });
 
   it('I7 masks: sends a search hit as its path only when the fragment holds a value without its assignment', async () => {
@@ -387,7 +426,7 @@ describe('round 4 source guards', () => {
     expect((await source.search(VERIFIER, 'scan')).hits).toEqual([
       { path: 'src/config.ts', fragment: '' },
       { path: 'src/list.ts', fragment: '' },
-      { path: 'src/keyed.json', fragment: '  "password": "[masked]"' },
+      { path: 'src/keyed.json', fragment: '  "password": [masked]' },
       { path: 'src/ok.ts', fragment: 'const ok = scan(pass);' },
     ]);
   });

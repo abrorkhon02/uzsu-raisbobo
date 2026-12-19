@@ -268,6 +268,14 @@ function normalized(texts: readonly string[]): string[] {
   return texts.map((text) => normalizeText(text, state).text);
 }
 
+/**
+ * One text as the link rule reads it: `normalized` applied to that text alone. A code reply is masked on this text, so
+ * no character the rule drops can rejoin a credential after the mask.
+ */
+export function normalizeForLinks(text: string): string {
+  return normalizeText(text, { previous: '', onLetter: false }).text;
+}
+
 /** One text normalized as `normalized` does, with the UTF-16 offset in `text` of every unit kept. */
 function normalizeText(text: string, state: { previous: string; onLetter: boolean }): { text: string; offsets: number[] } {
   const chars = [...text];

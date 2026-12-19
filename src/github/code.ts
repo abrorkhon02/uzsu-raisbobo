@@ -123,50 +123,64 @@ const MASK_PATTERNS: readonly RegExp[] = [
   /\b\d{6,12}:[A-Za-z0-9_-]{30,}\b/g,
   /\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/g,
 ];
+/** The shortest bare search-fragment token that is taken for a value without its assignment. */
+const MIN_BARE_SECRET = 8;
 /** A run of 40 or more base64 or hex characters that holds a digit. */
 const LONG_RUN = /[A-Za-z0-9+/]{40,}={0,2}/g;
 /** The password of the user info in a URL: scheme://user:PASSWORD@host. */
 const URL_PASSWORD = /\b([a-z][a-z0-9+.-]*:\/\/[^\s:@/]*:)([^\s@/]+)@/gi;
-/**
- * A value assigned to a name holding password, passwd, pwd, secret, token or api_key, the name quoted, escaped-quoted
- * or bare: an escaped-quoted value (`\\"...\\"` in serialized JSON), a double- or single-quoted value with its escapes,
- * a template literal (over several lines too), a bare single token holding a backslash, or a bare value up to the next
- * space, separator or backslash. The backslash token ends at a space, a separator, or an escaped record boundary
- * (a run of `\\n` and `\\r`) only when the text right after the boundary opens a new assignment (an identifier, an
- * optional quote, then `=` or `:`), so that assignment in serialized text is matched, and screened, on its own. Any
- * other `\\n` or `\\r`, and an escaped backslash `\\\\`, is part of the token and masked with it. The escaped-quoted
- * branch comes first, so only a value that does not open with an escaped quote is bare.
- */
-const SECRET_ASSIGNMENT =
-  /\b(\w*(?:password|passwd|pwd|secret|token|api_key|apikey)\w*(?:\\?["'])?\s*[:=]\s*)(?:(\\["'])((?:(?!\2).)*?)\2|"((?:\\.|[^"\\\n])*)"|'((?:\\.|[^'\\\n])*)'|`((?:\\[\s\S]|[^`\\])*)`|((?:[^\s"'`,;)}\]\\]|\\\\|\\(?!\\|[nr](?:\\[nr])*[A-Za-z_$][\w$]*(?:\\?["'])?\s*[:=]))*(?:\\\\|\\(?!\\|[nr](?:\\[nr])*[A-Za-z_$][\w$]*(?:\\?["'])?\s*[:=]))(?:[^\s"'`,;)}\]\\]|\\\\|\\(?!\\|[nr](?:\\[nr])*[A-Za-z_$][\w$]*(?:\\?["'])?\s*[:=]))*)|([^\s"'`,;)}\]\\]+))/gi;
-/** Values after such a name that are type names or literals in code, not secrets. */
-const NOT_A_SECRET = new Set(['string', 'number', 'boolean', 'null', 'undefined', 'true', 'false', 'any', 'unknown', 'never', 'optional', 'await', 'new', 'this', 'typeof']);
-/** The shortest unquoted value that is masked; shorter ones are type names and keywords in code. */
-const MIN_BARE_SECRET = 8;
-/**
- * A whole bare value that is a pointer to a value in code, not the value: an identifier followed by a member path
- * (`process.env.X`), a type (`Readonly<...>`), or the opening of a call or index (`load(`, `map[key`). Matched against
- * the complete value only, so a value that merely starts like a reference is screened as a secret.
- */
-const CODE_REFERENCE = /^[A-Za-z_$][\w$]*(?=[<(.[])(?:\.[A-Za-z_$][\w$]*)*(?:<[\w$.<>| ]*|\([\w$.]*|\[[\w$.]*)?$/;
+/** A credential-like name anywhere in a line, inside a longer identifier too (`DB_PWD`, `client_secret`, `privateKey`). */
+const CREDENTIAL_KEY = /password|passwd|pwd|secret|token|api_?key|auth|credential|private_?key|access_?key/i;
+/** A line of text without its line break; `\r` alone counts as a break as well. */
+const LINE = /[^\r\n]+/g;
 
-/** The text with every token-like string, URL password and assigned secret value replaced by [masked]. */
+/** Whether `text` holds an odd number of backticks that no backslash escapes. */
+function opensBacktick(text: string): boolean {
+  let open = false;
+  let escaped = false;
+  for (const char of text) {
+    if (escaped) escaped = false;
+    else if (char === '\\') escaped = true;
+    else if (char === '`') open = !open;
+  }
+  return open;
+}
+
+/**
+ * Line-level masking, one pass over each line with no look at the text after it. In a line that holds a credential-like
+ * name, everything after the first `=` or `:` that follows the name is masked to the end of the line, with no
+ * exemption: a type name or code reference on such a line is masked too. An escaped `\n` or `\r` never ends the mask,
+ * as a literal backslash sequence can sit inside a value; a later name on the same line is inside the mask already.
+ * A masked value that leaves a backtick open is a template literal over several lines: each following line is masked
+ * whole until a line closes it.
+ */
+function maskCredentialLines(text: string): string {
+  let template = false;
+  return text.replace(LINE, (line) => {
+    if (template) {
+      if (opensBacktick(line)) template = false;
+      return line.trim().length === 0 ? line : MASK;
+    }
+    const key = CREDENTIAL_KEY.exec(line);
+    if (key === null) return line;
+    const afterKey = key.index + key[0].length;
+    const separator = line.slice(afterKey).search(/[=:]/);
+    if (separator < 0) return line;
+    const valueAt = afterKey + separator + 1;
+    const value = line.slice(valueAt);
+    const valueText = value.trimStart();
+    if (valueText.length === 0) return line;
+    template = opensBacktick(value);
+    return `${line.slice(0, valueAt)}${value.slice(0, value.length - valueText.length)}${MASK}`;
+  });
+}
+
+/** The text with every token-like string, URL password and value on a credential line replaced by [masked]. */
 export function maskSecrets(text: string): string {
   let out = text;
   for (const pattern of MASK_PATTERNS) out = out.replace(pattern, MASK);
   out = out.replace(URL_PASSWORD, (_match, head: string) => `${head}${MASK}@`);
-  out = out.replace(
-    SECRET_ASSIGNMENT,
-    (match, head: string, escapedQuote?: string, escaped?: string, doubleQuoted?: string, singleQuoted?: string, template?: string, backslashed?: string, plainBare?: string) => {
-      if (escapedQuote !== undefined) return escaped === undefined || escaped.length === 0 ? match : `${head}${escapedQuote}${MASK}${escapedQuote}`;
-      if (doubleQuoted !== undefined) return doubleQuoted.length === 0 ? match : `${head}"${MASK}"`;
-      if (singleQuoted !== undefined) return singleQuoted.length === 0 ? match : `${head}'${MASK}'`;
-      if (template !== undefined) return template.length === 0 ? match : `${head}\`${MASK}\``;
-      const bare = backslashed ?? plainBare;
-      if (bare === undefined || bare.length < MIN_BARE_SECRET || bare.startsWith('[') || NOT_A_SECRET.has(bare.toLowerCase().replace(/[?!]$/, '')) || CODE_REFERENCE.test(bare)) return match;
-      return `${head}${MASK}`;
-    },
-  );
+  out = maskCredentialLines(out);
   return out.replace(LONG_RUN, (run) => (/\d/.test(run) && /[A-Za-z]/.test(run) && (!run.includes('/') || (/[A-Z]/.test(run) && /[a-z]/.test(run))) ? MASK : run));
 }
 

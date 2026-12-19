@@ -6,7 +6,7 @@ import { CODE_ANSWER_MARKER, DETAILS_TITLE } from '../copy';
 import { maskSecrets } from '../github/code';
 import { expandableQuote, htmlToPlain, toPlainText, toTelegramHtml } from './html';
 import { realSleep, splitMessage, truncate, visibleLength, TELEGRAM_MAX_TEXT, type Sleep } from '../text';
-import { filterLinks, filterPlainLinks, inertAddresses, type LinkPolicy } from './links';
+import { filterLinks, filterPlainLinks, inertAddresses, normalizeForLinks, type LinkPolicy } from './links';
 import { splitHtml } from './split';
 
 type SendApi = Pick<Api, 'sendMessage'>;
@@ -37,10 +37,15 @@ function shownText(html: string): string {
   return html.replace(/<[^>]*>/g, '').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&amp;/g, '&');
 }
 
-/** HTML of an ordinary message without leading shown lines that are the code-reply marker; every tag is kept. */
-function withoutMarkerHtml(html: string): string {
+/**
+ * HTML of an ordinary message without leading shown lines that are the code-reply marker; every tag is kept.
+ * `stripped` is true only when a marker line was removed; HTML without one comes back unchanged.
+ */
+function withoutMarkerHtml(html: string): { html: string; stripped: boolean } {
   let out = html;
+  let stripped = false;
   while (startsWithCodeMarker(shownText(out))) {
+    stripped = true;
     let dropping = true;
     out = (out.match(/<[^>]*>|[^<]+/g) ?? [])
       .map((token) => {
@@ -52,13 +57,14 @@ function withoutMarkerHtml(html: string): string {
       })
       .join('');
   }
+  if (!stripped) return { html, stripped };
   // A tag pair the dropped line leaves empty goes too.
   let before: string;
   do {
     before = out;
     out = out.replace(/<([a-z-]+)(?:\s[^>]*)?><\/\1>/g, '');
   } while (out !== before);
-  return out;
+  return { html: out, stripped };
 }
 
 /** What a part's sender is told, and may ask. */
@@ -218,10 +224,7 @@ export async function deliverAnswer(options: DeliverOptions, text: string, sourc
   // No ordinary message opens with the code-reply marker line, so the marker never classifies one as a code reply.
   // A part left empty without that line is dropped here, before the sources buttons are given to the last part.
   const parts = [...lead, ...rest]
-    .map((part) => {
-      const html = withoutMarkerHtml(part);
-      return { html, stripped: html !== part };
-    })
+    .map((part) => withoutMarkerHtml(part))
     .filter((entry) => shownText(entry.html).trim().length > 0);
   let first = true;
   const send = async ({ html, stripped }: { html: string; stripped: boolean }, plain?: string, replyMarkup?: InlineKeyboard): Promise<boolean> => {
@@ -257,8 +260,9 @@ export async function deliverAnswer(options: DeliverOptions, text: string, sourc
 /**
  * Sends a reply as written, through the same steps as an ordinary answer's plain text: the link rule on the whole
  * text, the cut to Telegram's limit, and the link rule again on every part (a cut can leave a new link at a part's
- * edge; a part the rule made too long is cut again and checked the same way). Invisible and format characters are
- * removed first, so a credential they had broken is whole, and credentials are masked before the link rule (which
+ * edge; a part the rule made too long is cut again and checked the same way). The text is first normalized exactly as
+ * the link rule reads it, so a credential that invisible characters or combining marks had broken is whole, and
+ * credentials are masked before the link rule (which
  * can rewrite a URL's user info past the mask's reach) and again on the exact text of every message right before it
  * is sent. Access, and the hooks' release, are checked before every send.
  */
@@ -298,12 +302,10 @@ const SETTLE_PASSES = 3;
 /** Cuts of a part the rule made too long before it is sent as it is. */
 const MAX_RECUTS = 3;
 
-/** Format and control characters other than the line feed and tab, line and paragraph separators included. */
-const INVISIBLE = /(?![\n\t])[\p{Cc}\p{Cf}\u2028\u2029]/gu;
-
 /**
- * A verbatim text as the parts it is sent in, each no longer than `room`: invisible characters removed, then each
- * part through the mask and then the link rule.
+ * A verbatim text as the parts it is sent in, each no longer than `room`: normalized as the link rule reads text
+ * (`normalizeForLinks`: format and control characters and stray combining marks removed), then each part through the
+ * mask and then the link rule.
  */
 function verbatimParts(text: string, links: LinkPolicy, room: number): string[] {
   const settle = (piece: string): string => {
@@ -320,7 +322,7 @@ function verbatimParts(text: string, links: LinkPolicy, room: number): string[] 
       const checked = settle(piece);
       return checked.length <= room || depth >= MAX_RECUTS ? [checked] : cut(checked, depth + 1);
     });
-  return cut(settle(text.replace(INVISIBLE, '')), 0);
+  return cut(settle(normalizeForLinks(text)), 0);
 }
 
 /** The inline keyboard of source links, one button per row; undefined when there are none. */

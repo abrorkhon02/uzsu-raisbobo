@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { Message } from 'grammy/types';
 import { replyContext, CODE_ANSWER_PLACEHOLDER } from '../../src/bot/messages';
 import { deliverAnswer, type DeliverOptions } from '../../src/format/deliver';
-import { telegramTargets, type LinkPolicy } from '../../src/format/links';
+import { normalizeForLinks, telegramTargets, type LinkPolicy } from '../../src/format/links';
 import { maskSecrets } from '../../src/github/code';
 import { createLogger } from '../../src/logger';
 import { BOT_INFO, groupChat } from '../helpers/telegram';
@@ -84,11 +84,27 @@ describe('code replies through the ordinary pipeline', () => {
     expect(sent.map((entry) => entry.text)).toEqual(['Code answer\nThe key is [masked] in the file.']);
   });
 
-  it('O3 and Sol 3: masks a credential assignment after a code reference and an escaped record boundary', async () => {
+  it('O3 and Sol 3: masks the rest of a credential line, a code reference and an escaped record boundary included', async () => {
     const value = ['hunter', '2hunter', '2x'].join('');
     const { options, sent } = codeOptions();
-    await deliverAnswer(options, `ENV="TOKEN=settings_apiToken(\\nPASSWORD=${value}"`, []);
-    expect(sent.map((entry) => entry.text)).toEqual(['Code answer\nENV="TOKEN=settings_apiToken(\\nPASSWORD=[masked]"']);
+    await deliverAnswer(options, `ENV="TOKEN=settings_apiToken(\\nPASSWORD=${value}"\nport=5432`, []);
+    expect(sent.map((entry) => entry.text)).toEqual(['Code answer\nENV="TOKEN=[masked]\nport=5432']);
+  });
+
+  it('M3: masks a URL password whose scheme a stray combining mark had broken, before the link rule drops the mark', async () => {
+    const password = ['hunter', '2hunter', '2'].join('');
+    const broken = `See https:/\u0301/bob:${password}@host.example/x for it.`;
+    // Masked as written, the broken URL is not recognised.
+    expect(maskSecrets(broken)).toContain(password);
+    const { options, sent } = codeOptions();
+    await deliverAnswer(options, broken, []);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.text).toContain('[masked]');
+    expect(sent[0]!.text).not.toContain(password);
+  });
+
+  it('M3: the code-reply text is normalized by the link rule\'s own function', () => {
+    expect(normalizeForLinks('a\u0301:/\u0301/x\u200By')).toBe('a\u0301://xy');
   });
 
   it('Sol 5: masks a URL password broken by invisible characters before the link rule rewrites the URL', async () => {
@@ -152,6 +168,15 @@ describe('the code-reply marker', () => {
     await deliverAnswer(options, '[Code answer](https://t.me/uzsu_de)\nThe poster is ready.', []);
     expect(sent).toEqual(['The poster is ready.']);
     expect(recorded).toEqual(['The poster is ready.']);
+  });
+
+  it('M4: an empty fenced block without a marker line leaves the plain fallback and the recorded text as they are', async () => {
+    const withBlock = ordinary();
+    await deliverAnswer(withBlock.options, 'Write to `person@example.com` today.\n\n```\n```', []);
+    const without = ordinary();
+    await deliverAnswer(without.options, 'Write to `person@example.com` today.', []);
+    expect(withBlock.recorded).toEqual(without.recorded);
+    expect(withBlock.recorded[0]).not.toContain('person@example.com');
   });
 
   it('O4: a bot message is read as a code reply only when the marker is its whole first line', () => {
