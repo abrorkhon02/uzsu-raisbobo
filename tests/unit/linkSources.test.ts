@@ -123,3 +123,18 @@ describe('a link inside a quote block of the asker message', () => {
     expect(askerLinkSet(text, entities)).toEqual(new Set());
   });
 });
+
+describe('a vouched address written bare in the answer', () => {
+  const text = 'look at https://a.com/x';
+  const entities = [url(text, 'https://a.com/x')];
+
+  it('stays clickable when only sentence punctuation follows it', () => {
+    expect(answered('See https://a.com/x.', text, entities)).toBe('See https://a.com/x.');
+    expect(answered('See https://a.com/x, then', text, entities)).toBe('See https://a.com/x, then');
+  });
+
+  it('stays inert when a character Telegram would link follows it', () => {
+    expect(answered('See https://a.com/x-', text, entities)).toBe('See https[:]//a[.]com/x-');
+    expect(answered('See https://a.com/x_', text, entities)).toBe('See https[:]//a[.]com/x_');
+  });
+});

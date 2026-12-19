@@ -211,13 +211,15 @@ function parsedCandidate(candidate: string): { url: URL; scheme: string | undefi
 }
 
 /** Whether a URL, written as text or in an href, points to a trusted site or one of our chats. */
-function trustedUrl(candidate: string, policy: LinkPolicy, hrefOnly: boolean): boolean {
+function trustedUrl(candidate: string, policy: LinkPolicy, hrefOnly: boolean, cutTail = ''): boolean {
   const parsed = parsedCandidate(candidate);
   if (parsed === null) return false;
   const { url, scheme, host, port, rest } = parsed;
   if (hrefOnly && scheme === undefined) return false;
-  // Only a candidate written with its scheme: Telegram links bare text as http, which is another address.
-  if (scheme !== undefined && !isTelegramHost(host) && policy.turnUrls?.has(url.href)) return true;
+  // Only a candidate written with its scheme: Telegram links bare text as http, which is another address. A bare
+  // address is vouched only when what was cut after it is sentence punctuation Telegram never links, so the address
+  // Telegram opens is the vouched one and not a longer path such as a trailing hyphen or underscore.
+  if (scheme !== undefined && !isTelegramHost(host) && SENTENCE_TAIL.test(cutTail) && policy.turnUrls?.has(url.href)) return true;
   if (TRUSTED_HOSTS.includes(host)) return true;
   if (TRUSTED_DOMAINS.some((domain) => host === domain || host.endsWith(`.${domain}`))) return true;
   return host === TELEGRAM_HOST && port === undefined && trustedTelegramPath(rest, policy.telegram);
@@ -315,9 +317,18 @@ function askerHandles(asker: string): Set<string> {
 }
 
 /** Where a URL starting at `from` ends for Telegram, without the punctuation after it; never before `atLeast`. */
-function urlEnd(text: string, from: number, atLeast: number): number {
+/** Where a URL starting at `from` runs to before any trailing punctuation is cut. */
+function rawUrlEnd(text: string, from: number): number {
   let end = from;
   while (end < text.length && !URL_END.test(text[end]!)) end += 1;
+  return end;
+}
+
+/** What may follow a vouched bare address and still be cut off: only punctuation that ends a sentence. */
+const SENTENCE_TAIL = /^[.,;:!?]*$/;
+
+function urlEnd(text: string, from: number, atLeast: number): number {
+  let end = rawUrlEnd(text, from);
   while (end > atLeast && !/[\p{L}\p{N}/]/u.test(text[end - 1]!)) end -= 1;
   return end;
 }
@@ -378,9 +389,11 @@ function defangVisible(text: string, policy: LinkPolicy, handles: Set<string>, k
     const address = keepAddress === undefined ? null : plainEmail(text, piece);
     if (address !== null && keepAddress!(piece.at, address)) continue;
     const [start, stop] = candidateRange(piece.text);
-    const candidate = text.slice(piece.at + start, urlEnd(text, piece.at + start, piece.at + stop));
+    const candidateEnd = urlEnd(text, piece.at + start, piece.at + stop);
+    const candidate = text.slice(piece.at + start, candidateEnd);
+    const cutTail = text.slice(candidateEnd, rawUrlEnd(text, piece.at + start));
     // Telegram reads an @ right before a host as a mention, so the rest is plain text, not one trusted link.
-    if (chars[piece.at + start - 1] !== '@' && trustedUrl(candidate, policy, false)) {
+    if (chars[piece.at + start - 1] !== '@' && trustedUrl(candidate, policy, false, cutTail)) {
       defangMentions(piece.at, piece.at + start, end);
       defangMentions(piece.at + stop, end);
       continue;
