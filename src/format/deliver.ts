@@ -2,13 +2,64 @@ import { GrammyError, InlineKeyboard, type Api } from 'grammy';
 import type { Logger } from '../logger';
 import { placementOptions, type Placement } from '../services/actions';
 import { parseAnswer, sourceButtons, type AnswerSource, type AnswerTier } from './answer';
-import { DETAILS_TITLE } from '../copy';
+import { CODE_ANSWER_MARKER, DETAILS_TITLE } from '../copy';
+import { maskSecrets } from '../github/code';
 import { expandableQuote, htmlToPlain, toPlainText, toTelegramHtml } from './html';
-import { splitMessage, truncate, visibleLength, TELEGRAM_MAX_TEXT } from '../text';
+import { realSleep, splitMessage, truncate, visibleLength, TELEGRAM_MAX_TEXT, type Sleep } from '../text';
 import { filterLinks, filterPlainLinks, inertAddresses, type LinkPolicy } from './links';
 import { splitHtml } from './split';
 
 type SendApi = Pick<Api, 'sendMessage'>;
+type PlainSendOptions = NonNullable<Parameters<Api['sendMessage']>[2]>;
+
+/**
+ * Whether a message's text, as Telegram shows it (leading space trimmed), has the code-reply marker as its whole first
+ * line. This is how a bot message is known as a code reply once its id is gone; ordinary replies never pass it, as
+ * `withoutMarkerLine` drops such a line from them.
+ */
+export function startsWithCodeMarker(text: string): boolean {
+  return text.trimStart().split('\n', 1)[0]!.trim() === CODE_ANSWER_MARKER;
+}
+
+/** Plain text of an ordinary message without leading lines that are the code-reply marker. */
+export function withoutMarkerLine(text: string): string {
+  let out = text;
+  while (startsWithCodeMarker(out)) {
+    const start = out.trimStart();
+    const cut = start.indexOf('\n');
+    out = cut < 0 ? '' : start.slice(cut + 1);
+  }
+  return out;
+}
+
+/** The text Telegram shows for a piece of our HTML: tags off, entities decoded. */
+function shownText(html: string): string {
+  return html.replace(/<[^>]*>/g, '').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&amp;/g, '&');
+}
+
+/** HTML of an ordinary message without leading shown lines that are the code-reply marker; every tag is kept. */
+function withoutMarkerHtml(html: string): string {
+  let out = html;
+  while (startsWithCodeMarker(shownText(out))) {
+    let dropping = true;
+    out = (out.match(/<[^>]*>|[^<]+/g) ?? [])
+      .map((token) => {
+        if (!dropping || token.startsWith('<')) return token;
+        const cut = token.indexOf('\n');
+        if (cut < 0) return '';
+        dropping = false;
+        return token.slice(cut + 1);
+      })
+      .join('');
+  }
+  // A tag pair the dropped line leaves empty goes too.
+  let before: string;
+  do {
+    before = out;
+    out = out.replace(/<([a-z-]+)(?:\s[^>]*)?><\/\1>/g, '');
+  } while (out !== before);
+  return out;
+}
 
 /** What a part's sender is told, and may ask. */
 export interface SendHooks {
@@ -51,7 +102,7 @@ export async function sendHtmlPart(
   const fallback = inertAddresses(plain);
   const cut = splitMessage(fallback);
   if (cut.length === 0) cut.push(fallback);
-  const pieces = hooks.plainPiece === undefined ? cut : checkedPieces(cut, hooks.plainPiece, splitMessage, (piece) => piece.length);
+  const pieces = hooks.plainPiece === undefined ? cut : checkedPieces(cut, hooks.plainPiece, splitMessage, (piece) => piece.length).filter((piece) => piece.trim().length > 0);
   const { reply_markup: keyboard, reply_parameters: replyTo, ...rest } = options;
   let lastId = 0;
   for (const [index, piece] of pieces.entries()) {
@@ -106,10 +157,39 @@ export interface DeliverOptions {
   tier: AnswerTier;
   /** For member answers: whether a Notion page may still be read by members; sources it refuses are dropped. */
   memberVisible?: (pageId: string) => boolean;
-  /** Called with the id and the plain text of every message sent, every plain chunk included. */
+  /** Called with the id and the plain text of every message sent, every plain chunk included, unless `record` is false. */
   sent?: (messageId: number, text: string) => void;
+  /** Called with the id of every message sent, whatever `record` says. */
+  delivered?: (messageId: number) => void;
+  /** False keeps the reply out of chat memory and later turns: `sent` is never called. */
+  record?: boolean;
+  /**
+   * True sends the text as written, in plain text with no parse mode: no marker stripping, folding, truncation or
+   * silence sentinel. See `deliverVerbatim`.
+   */
+  verbatim?: boolean;
+  /** For a verbatim reply: what its sender adds to every send. */
+  hooks?: VerbatimHooks;
   /** The link rule of this answer: every part sent, HTML and plain, passes it. */
   links: LinkPolicy;
+}
+
+/** What the sender of a verbatim reply adds to the pipeline; every hook is optional. */
+export interface VerbatimHooks {
+  /** The first line of every message. */
+  heading?: string;
+  /**
+   * Checked right before every send, a repeat after flood control included. False withholds the reply: in place of
+   * the first message `withheld` is sent and nothing after it; after the first, nothing more is sent.
+   */
+  released?: (part: number) => Promise<boolean>;
+  /** Sent in place of the first message of a withheld reply. */
+  withheld?: string;
+  /** Sends one message once, the transport's own retry off; resolves to its id. By default one `sendMessage`. */
+  send?: (text: string, extra: PlainSendOptions) => Promise<number>;
+  /** For an error `send` threw: the milliseconds to wait before the message is checked and sent again, or null to throw it. */
+  retryAfter?: (error: unknown, attempt: number) => number | null;
+  sleep?: Sleep;
 }
 
 /**
@@ -120,6 +200,7 @@ export interface DeliverOptions {
  * left out of it.
  */
 export async function deliverAnswer(options: DeliverOptions, text: string, sources: readonly AnswerSource[]): Promise<void> {
+  if (options.verbatim === true) return deliverVerbatim(options, text);
   const { api, logger, placement, allowed, tier, links } = options;
   const { summary, details } = parseAnswer(text, tier);
   // A member answer shows only pages members can still read.
@@ -133,19 +214,25 @@ export async function deliverAnswer(options: DeliverOptions, text: string, sourc
   const lead = summaryParts.slice(0, -1);
   const tail = summaryParts.at(-1) ?? '';
   let first = true;
-  const send = async (html: string, plain?: string, replyMarkup?: InlineKeyboard): Promise<boolean> => {
+  const send = async (part: string, plain?: string, replyMarkup?: InlineKeyboard): Promise<boolean> => {
     if (!(await allowed())) return false;
+    // No ordinary message opens with the code-reply marker line, so the marker never classifies one as a code reply.
+    const html = withoutMarkerHtml(part);
+    if (shownText(html).trim().length === 0) return true;
     await sendHtmlPart(
       api,
       logger,
       placement.chatId,
       html,
       { ...placementOptions(first ? placement : { ...placement, replyTo: undefined }), ...(replyMarkup === undefined ? {} : { reply_markup: replyMarkup }) },
-      plain,
+      plain === undefined ? undefined : withoutMarkerLine(plain),
       {
-        onSent: (id, shown) => options.sent?.(id, shown),
+        onSent: (id, shown) => {
+          options.delivered?.(id);
+          if (options.record !== false) options.sent?.(id, shown);
+        },
         allowed,
-        plainPiece: (piece) => filterPlainLinks(piece, links),
+        plainPiece: (piece) => withoutMarkerLine(filterPlainLinks(piece, links)),
       },
     );
     first = false;
@@ -162,6 +249,68 @@ export async function deliverAnswer(options: DeliverOptions, text: string, sourc
     const last = index === rest.length - 1;
     if (!(await send(part, single ? filterPlainLinks(plainOf(summary, details), links) : undefined, last ? sourcesKeyboard : undefined))) return;
   }
+}
+
+/**
+ * Sends a reply as written, through the same steps as an ordinary answer's plain text: the link rule on the whole
+ * text, the cut to Telegram's limit, and the link rule again on every part (a cut can leave a new link at a part's
+ * edge; a part the rule made too long is cut again and checked the same way). Credentials are masked last, on the
+ * exact text of every message right before it is sent: the link rule drops invisible characters, which can join a
+ * credential they had broken. Access, and the hooks' release, are checked before every send.
+ */
+async function deliverVerbatim(options: DeliverOptions, text: string): Promise<void> {
+  const { api, placement, allowed, links } = options;
+  const hooks = options.hooks ?? {};
+  const head = hooks.heading === undefined ? '' : `${hooks.heading}\n`;
+  const send = hooks.send ?? (async (body: string, extra: PlainSendOptions) => (await api.sendMessage(placement.chatId, body, extra)).message_id);
+  const parts = verbatimParts(text, links, TELEGRAM_MAX_TEXT - head.length);
+  for (const [index, part] of parts.entries()) {
+    const first = index === 0;
+    const extra: PlainSendOptions = { ...placementOptions(first ? placement : { ...placement, replyTo: undefined }), link_preview_options: { is_disabled: true } };
+    for (let attempt = 0; ; attempt += 1) {
+      if (!(await allowed())) return;
+      const released = hooks.released === undefined || (await hooks.released(index));
+      if (!released && (!first || hooks.withheld === undefined)) return;
+      const outbound = maskSecrets(`${head}${released ? part : hooks.withheld}`);
+      let messageId: number;
+      try {
+        messageId = await send(outbound, extra);
+      } catch (error) {
+        const wait = hooks.retryAfter?.(error, attempt) ?? null;
+        if (wait === null) throw error;
+        await (hooks.sleep ?? realSleep)(wait);
+        continue;
+      }
+      options.delivered?.(messageId);
+      if (options.record !== false) options.sent?.(messageId, outbound);
+      if (!released) return;
+      break;
+    }
+  }
+}
+
+/** Passes of the link rule and the mask over one part before it is taken as settled. */
+const SETTLE_PASSES = 3;
+/** Cuts of a part the rule made too long before it is sent as it is. */
+const MAX_RECUTS = 3;
+
+/** A verbatim text as the parts it is sent in, each no longer than `room`, each through the link rule and then the mask. */
+function verbatimParts(text: string, links: LinkPolicy, room: number): string[] {
+  const settle = (piece: string): string => {
+    let current = maskSecrets(filterPlainLinks(piece, links));
+    for (let pass = 1; pass < SETTLE_PASSES; pass += 1) {
+      const next = maskSecrets(filterPlainLinks(current, links));
+      if (next === current) break;
+      current = next;
+    }
+    return current;
+  };
+  const cut = (whole: string, depth: number): string[] =>
+    splitMessage(whole, room).flatMap((piece) => {
+      const checked = settle(piece);
+      return checked.length <= room || depth >= MAX_RECUTS ? [checked] : cut(checked, depth + 1);
+    });
+  return cut(settle(text), 0);
 }
 
 /** The inline keyboard of source links, one button per row; undefined when there are none. */

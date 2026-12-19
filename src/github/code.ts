@@ -129,21 +129,25 @@ const LONG_RUN = /[A-Za-z0-9+/]{40,}={0,2}/g;
 const URL_PASSWORD = /\b([a-z][a-z0-9+.-]*:\/\/[^\s:@/]*:)([^\s@/]+)@/gi;
 /**
  * A value assigned to a name holding password, passwd, pwd, secret, token or api_key, the name quoted, escaped-quoted
- * or bare: an escaped-quoted value (`\"...\"` in serialized JSON), a double- or single-quoted value with its escapes,
- * a template literal (over several lines too), or a bare value up to the next space or separator, a backslash inside it
- * included (the escaped-quoted branch comes first, so only a value that does not open with an escaped quote is bare).
+ * or bare: an escaped-quoted value (`\\"...\\"` in serialized JSON), a double- or single-quoted value with its escapes,
+ * a template literal (over several lines too), a bare single token holding a backslash, or a bare value up to the next
+ * space, separator or backslash. The backslash token ends at a space, a separator or an escaped record boundary
+ * (`\\n`, `\\r`; an escaped backslash `\\\\` is part of the token), so an assignment after the boundary in
+ * serialized text is matched, and screened, on its own. The escaped-quoted branch comes first, so only a value that
+ * does not open with an escaped quote is bare.
  */
 const SECRET_ASSIGNMENT =
-  /\b(\w*(?:password|passwd|pwd|secret|token|api_key|apikey)\w*(?:\\?["'])?\s*[:=]\s*)(?:(\\["'])((?:(?!\2).)*?)\2|"((?:\\.|[^"\\\n])*)"|'((?:\\.|[^'\\\n])*)'|`((?:\\[\s\S]|[^`\\])*)`|([^\s"'`,;)}\]]+))/gi;
+  /\b(\w*(?:password|passwd|pwd|secret|token|api_key|apikey)\w*(?:\\?["'])?\s*[:=]\s*)(?:(\\["'])((?:(?!\2).)*?)\2|"((?:\\.|[^"\\\n])*)"|'((?:\\.|[^'\\\n])*)'|`((?:\\[\s\S]|[^`\\])*)`|((?:[^\s"'`,;)}\]\\]|\\\\|\\(?![nr\\]))*(?:\\\\|\\(?![nr\\]))(?:[^\s"'`,;)}\]\\]|\\\\|\\(?![nr\\]))*)|([^\s"'`,;)}\]\\]+))/gi;
 /** Values after such a name that are type names or literals in code, not secrets. */
 const NOT_A_SECRET = new Set(['string', 'number', 'boolean', 'null', 'undefined', 'true', 'false', 'any', 'unknown', 'never', 'optional', 'await', 'new', 'this', 'typeof']);
 /** The shortest unquoted value that is masked; shorter ones are type names and keywords in code. */
 const MIN_BARE_SECRET = 8;
 /**
- * An identifier followed by `<`, `(`, `.` or `[`: a type (`Readonly<...>`), a call, a reference (`process.env.X`) or an
- * index in code, a pointer to a value and not the value.
+ * A whole bare value that is a pointer to a value in code, not the value: an identifier followed by a member path
+ * (`process.env.X`), a type (`Readonly<...>`), or the opening of a call or index (`load(`, `map[key`). Matched against
+ * the complete value only, so a value that merely starts like a reference is screened as a secret.
  */
-const CODE_REFERENCE = /^[A-Za-z_$][\w$]*[<(.[]/;
+const CODE_REFERENCE = /^[A-Za-z_$][\w$]*(?=[<(.[])(?:\.[A-Za-z_$][\w$]*)*(?:<[\w$.<>| ]*|\([\w$.]*|\[[\w$.]*)?$/;
 
 /** The text with every token-like string, URL password and assigned secret value replaced by [masked]. */
 export function maskSecrets(text: string): string {
@@ -152,11 +156,12 @@ export function maskSecrets(text: string): string {
   out = out.replace(URL_PASSWORD, (_match, head: string) => `${head}${MASK}@`);
   out = out.replace(
     SECRET_ASSIGNMENT,
-    (match, head: string, escapedQuote?: string, escaped?: string, doubleQuoted?: string, singleQuoted?: string, template?: string, bare?: string) => {
+    (match, head: string, escapedQuote?: string, escaped?: string, doubleQuoted?: string, singleQuoted?: string, template?: string, backslashed?: string, plainBare?: string) => {
       if (escapedQuote !== undefined) return escaped === undefined || escaped.length === 0 ? match : `${head}${escapedQuote}${MASK}${escapedQuote}`;
       if (doubleQuoted !== undefined) return doubleQuoted.length === 0 ? match : `${head}"${MASK}"`;
       if (singleQuoted !== undefined) return singleQuoted.length === 0 ? match : `${head}'${MASK}'`;
       if (template !== undefined) return template.length === 0 ? match : `${head}\`${MASK}\``;
+      const bare = backslashed ?? plainBare;
       if (bare === undefined || bare.length < MIN_BARE_SECRET || bare.startsWith('[') || NOT_A_SECRET.has(bare.toLowerCase().replace(/[?!]$/, '')) || CODE_REFERENCE.test(bare)) return match;
       return `${head}${MASK}`;
     },

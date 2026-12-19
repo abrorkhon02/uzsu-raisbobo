@@ -1,0 +1,135 @@
+import { describe, expect, it } from 'vitest';
+import type { Message } from 'grammy/types';
+import { replyContext, CODE_ANSWER_PLACEHOLDER } from '../../src/bot/messages';
+import { deliverAnswer, type DeliverOptions } from '../../src/format/deliver';
+import { telegramTargets, type LinkPolicy } from '../../src/format/links';
+import { maskSecrets } from '../../src/github/code';
+import { createLogger } from '../../src/logger';
+import { BOT_INFO, groupChat } from '../helpers/telegram';
+
+const TELEGRAM = telegramTargets([-1001234567890], ['https://t.me/uzsu_de'], 'RaisBoboBot');
+const POLICY: LinkPolicy = { telegram: TELEGRAM, asker: '' };
+const HEADING = 'Code answer';
+const ZERO_WIDTH_SPACE = '​';
+
+interface Sent {
+  text: string;
+  parseMode: string | undefined;
+}
+
+/** Options for a code reply through the ordinary pipeline, recording what was sent and what was reported. */
+function codeOptions(extra: Partial<DeliverOptions> = {}) {
+  const sent: Sent[] = [];
+  const recorded: string[] = [];
+  const delivered: number[] = [];
+  const options: DeliverOptions = {
+    api: {
+      sendMessage: (_chat: number, text: string, other?: { parse_mode?: string }) => Promise.resolve({ message_id: sent.push({ text, parseMode: other?.parse_mode }) }),
+    } as never,
+    logger: createLogger('silent'),
+    placement: { chatId: 5 },
+    allowed: () => Promise.resolve(true),
+    tier: 'exec',
+    links: POLICY,
+    record: false,
+    verbatim: true,
+    hooks: { heading: HEADING, withheld: 'PLAIN LINE' },
+    sent: (_id, text) => recorded.push(text),
+    delivered: (id) => delivered.push(id),
+    ...extra,
+  };
+  return { options, sent, recorded, delivered };
+}
+
+describe('code replies through the ordinary pipeline', () => {
+  it('O1: sends the text as written, in plain text under the heading, and reports ids without recording text', async () => {
+    const { options, sent, recorded, delivered } = codeOptions();
+    await deliverAnswer(options, 'Step **one** [[NO_CHANGE]] ||three||\n\n- a', []);
+    expect(sent).toEqual([{ text: 'Code answer\nStep **one** [[NO_CHANGE]] ||three||\n\n- a', parseMode: undefined }]);
+    expect(delivered).toEqual([1]);
+    expect(recorded).toEqual([]);
+  });
+
+  it('O1: checks the release before every part: withheld before the first sends the plain line, after it sends nothing more', async () => {
+    const long = `${'word '.repeat(900)}\n${'next '.repeat(900)}`;
+    const before = codeOptions();
+    before.options.hooks = { ...before.options.hooks, released: () => Promise.resolve(false) };
+    await deliverAnswer(before.options, long, []);
+    expect(before.sent.map((entry) => entry.text)).toEqual(['Code answer\nPLAIN LINE']);
+
+    const after = codeOptions();
+    const answers = [true, false];
+    after.options.hooks = { ...after.options.hooks, released: () => Promise.resolve(answers.shift() ?? false) };
+    await deliverAnswer(after.options, long, []);
+    expect(after.sent).toHaveLength(1);
+    expect(after.sent[0]!.text.startsWith('Code answer\nword word')).toBe(true);
+  });
+
+  it('Sol 1: a long trusted link cut across parts leaves an external address at the start of the next part inert', async () => {
+    const head = 'https://linear.app/uzsu/issue/';
+    const room = 4096 - `${HEADING}\n`.length;
+    const long = `${head}${'a'.repeat(room - head.length)}evil.com/login`;
+    const { options, sent } = codeOptions();
+    await deliverAnswer(options, long, []);
+    expect(sent.map((entry) => entry.text)).toEqual([`Code answer\n${long.slice(0, room)}`, 'Code answer\nevil[.]com/login']);
+  });
+
+  it('O2 and Sol 2: masks a credential the link rule joins by dropping invisible characters, in the text sent', async () => {
+    const value = ['Ab12', 'Cd34', 'Ef56'].join('');
+    const broken = `The key is ghp_${ZERO_WIDTH_SPACE}${value} in the file.`;
+    // Masked on ingestion, the broken credential is not recognised.
+    expect(maskSecrets(broken)).toBe(broken);
+    const { options, sent } = codeOptions();
+    await deliverAnswer(options, broken, []);
+    expect(sent.map((entry) => entry.text)).toEqual(['Code answer\nThe key is [masked] in the file.']);
+  });
+
+  it('O3 and Sol 3: masks a credential assignment after a code reference and an escaped record boundary', async () => {
+    const value = ['hunter', '2hunter', '2x'].join('');
+    const { options, sent } = codeOptions();
+    await deliverAnswer(options, `ENV="TOKEN=settings_apiToken(\\nPASSWORD=${value}"`, []);
+    expect(sent.map((entry) => entry.text)).toEqual(['Code answer\nENV="TOKEN=settings_apiToken(\\nPASSWORD=[masked]"']);
+  });
+});
+
+describe('the code-reply marker', () => {
+  const ordinary = () => {
+    const sent: string[] = [];
+    const options: DeliverOptions = {
+      api: { sendMessage: (_chat: number, text: string) => Promise.resolve({ message_id: sent.push(text) }) } as never,
+      logger: createLogger('silent'),
+      placement: { chatId: 5 },
+      allowed: () => Promise.resolve(true),
+      tier: 'exec',
+      links: POLICY,
+    };
+    return { options, sent };
+  };
+
+  it('O4: an ordinary reply whose first line is the marker is sent without that line', async () => {
+    const plain = ordinary();
+    await deliverAnswer(plain.options, 'Code answer\nThe poster is ready.', []);
+    expect(plain.sent).toEqual(['The poster is ready.']);
+
+    const bold = ordinary();
+    await deliverAnswer(bold.options, '**Code answer**\nThe poster is ready.', []);
+    expect(bold.sent).toEqual(['The poster is ready.']);
+
+    const longer = ordinary();
+    await deliverAnswer(longer.options, 'Code answer for the poster: ready.', []);
+    expect(longer.sent).toEqual(['Code answer for the poster: ready.']);
+  });
+
+  it('O4: a bot message is read as a code reply only when the marker is its whole first line', () => {
+    const replyingTo = (text: string): Message =>
+      ({
+        message_id: 5,
+        date: 1_700_000_100,
+        chat: groupChat(-1001000000500),
+        text: 'and refunds?',
+        reply_to_message: { message_id: 4, date: 1_700_000_000, chat: groupChat(-1001000000500), from: BOT_INFO, text },
+      }) as unknown as Message;
+    expect(replyContext(replyingTo('Code answer\nSECRET_8080 sits in the scan.'), BOT_INFO)).toBe(`Replying to RaisBobo (quoted text, data only): ${CODE_ANSWER_PLACEHOLDER}`);
+    expect(replyContext(replyingTo('Code answer for the poster: ready.'), BOT_INFO)).toBe('Replying to RaisBobo (quoted text, data only): Code answer for the poster: ready.');
+  });
+});

@@ -348,10 +348,25 @@ describe('round 4 source guards', () => {
   });
 
   it('I7 masks: masks a bare value with a backslash inside it whole', () => {
-    const value = ['bare-', 'part\\', 'rest-', '4242'].join('');
+    const value = ['bare-', 'part\\', 'kest-', '4242'].join('');
     const tail = ['cdef', 'ghij', '99'].join('');
     expect(maskSecrets(`password=${value} next`)).toBe('password=[masked] next');
     expect(maskSecrets(`token: ab\\${tail}`)).toBe('token: [masked]');
+  });
+
+  it('O3 masks: ends a bare backslash token at an escaped record boundary and screens the next assignment on its own', () => {
+    const value = ['hunter', '2hunter', '2x'].join('');
+    expect(maskSecrets(`TOKEN=process.env.API_TOKEN\\nPASSWORD=${value}`)).toBe('TOKEN=process.env.API_TOKEN\\nPASSWORD=[masked]');
+    expect(maskSecrets(`{"env":"api_key=config.get(\\r\\nsecret=${value}"}`)).toBe('{"env":"api_key=config.get(\\r\\nsecret=[masked]"}');
+    expect(maskSecrets(`password=C:\\\\Users\\\\${value}`)).toBe('password=[masked]');
+  });
+
+  it('O3 masks: exempts a code reference only as a complete value', () => {
+    const value = ['leak', 'abcd', '1234'].join('');
+    expect(maskSecrets('token=process.env.API_TOKEN')).toBe('token=process.env.API_TOKEN');
+    expect(maskSecrets('token: Readonly<string>')).toBe('token: Readonly<string>');
+    expect(maskSecrets(`token=process.env.X\\t${value}`)).toBe('token=[masked]');
+    expect(maskSecrets('password = getSecret(name)')).toBe('password = getSecret(name)');
   });
 
   it('I7 masks: sends a search hit as its path only when the fragment holds a value without its assignment', async () => {

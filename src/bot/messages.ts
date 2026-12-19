@@ -8,8 +8,8 @@ import type { BriefProvider } from '../brief/types';
 import { berlinDate, type Clock } from '../clock';
 import { assistantHelp, CODE_ANSWER_MARKER, line, pdfTooLongLine, whatsNewPageFor } from '../copy';
 import { FILE_QUESTION, MAX_PDF_PAGES, type AttachedFile } from '../model/files';
-import { deliverAnswer, sendHtmlPart } from '../format/deliver';
-import { askerLinkSet, filterPlainLinks, withBotUsername, type LinkPolicy, type TelegramTargets } from '../format/links';
+import { deliverAnswer, sendHtmlPart, startsWithCodeMarker, withoutMarkerLine } from '../format/deliver';
+import { askerLinkSet, withBotUsername, type TelegramTargets } from '../format/links';
 import { splitHtml } from '../format/split';
 import { logError, type Logger } from '../logger';
 import type { ChatMemory } from '../memory/chatMemory';
@@ -22,7 +22,7 @@ import { resolveStatusReply, type StatusAudience, type StatusReply } from '../st
 import type { MemberRequestOutcome, Store } from '../store/types';
 import type { SpendLedger } from '../model/spend';
 import { MEMBER_VOICE_PER_DAY, type Transcriber } from '../model/transcribe';
-import { splitMessage, TELEGRAM_MAX_TEXT, truncate, type Pick, type Sleep } from '../text';
+import { splitMessage, truncate, type Pick, type Sleep } from '../text';
 import { closePings, newTurnPings, type CodeReply, type TurnFacts } from '../tools/runner';
 import { PLAIN_FALLBACK } from '../code/mode';
 import type { KeyedLock } from '../keyedLock';
@@ -150,7 +150,8 @@ function safeFirstName(name: string): string {
  * to one of the bot's code replies, or a quote of one, carries the fixed
  * CODE_ANSWER_PLACEHOLDER instead of its text: a bot message is one when its
  * id is in `codeReplies` or, with no state needed (after a restart or once the
- * id is forgotten), when its text starts with CODE_ANSWER_MARKER. Null when the
+ * id is forgotten), when CODE_ANSWER_MARKER is the whole first line of its text
+ * (`startsWithCodeMarker`; no ordinary reply opens with that line). Null when the
  * message replies to nothing with text, or only to a topic's opening message.
  * The label marks the text as data.
  */
@@ -160,7 +161,7 @@ export function replyContext(message: Message, me: UserFromGetMe, codeReplies?: 
   const codeAnswer =
     reply !== undefined &&
     reply.from?.id === me.id &&
-    (codeReplies?.has(message.chat.id, reply.message_id) === true || (reply.text ?? reply.caption ?? '').startsWith(CODE_ANSWER_MARKER));
+    (codeReplies?.has(message.chat.id, reply.message_id) === true || startsWithCodeMarker(reply.text ?? reply.caption ?? ''));
   const source = codeAnswer
     ? CODE_ANSWER_PLACEHOLDER
     : quoted !== undefined && quoted.trim() !== ''
@@ -825,7 +826,10 @@ function sender(turn: Turn, allowed: () => Promise<boolean>, record = true): (re
   return async (reply) => {
     if (reply === null) return;
     const parts = splitMessage(reply);
-    for (const [index, part] of parts.entries()) {
+    for (const [index, piece] of parts.entries()) {
+      // No ordinary message opens with the code-reply marker line.
+      const part = withoutMarkerLine(piece);
+      if (part.trim().length === 0) continue;
       if (!(await allowed())) return;
       const sent = await ctx.api.sendMessage(placement.chatId, part, {
         ...placementOptions(index === 0 ? placement : { ...placement, replyTo: undefined }),
@@ -850,51 +854,57 @@ function htmlSender(turn: Turn, allowed: () => Promise<boolean>): (html: string)
 }
 
 /**
- * Sends the code reply of ask_code as plain text with no parse mode: the link and mention rule of plain text is applied
- * first (a link or @handle it refuses is made inert), then it is split to Telegram's limit; no marker stripping,
- * folding, truncation or silence sentinel touches it. Every message sent, the plain line included, starts with
- * CODE_ANSWER_MARKER.
+ * Sends the code reply of ask_code through the ordinary answer pipeline (`deliverAnswer`) with `record` false and
+ * `verbatim` true: plain text with no parse mode, the link rule on every part, credentials masked last on the exact
+ * text sent, and no marker stripping, folding, truncation or silence sentinel. Every message sent, the plain line
+ * included, starts with CODE_ANSWER_MARKER as its own line.
  * It is never stored in chat memory, never added to the turn's answered parts (so no follow-up exchange holds it), and
  * a later reply quoting it gets CODE_ANSWER_PLACEHOLDER (by its kept id, or by the marker once the id is gone). Runs
- * after the live status stopped. A technical answer's release is checked right before every send, a send repeated
- * after flood control included: lapsed before the first part, the fixed plain line is sent instead; later, the rest
- * is not sent.
+ * after the live status stopped. The hooks keep a technical answer's release check right before every send, a send
+ * repeated after flood control included (lapsed before the first part, the fixed plain line is sent instead; later,
+ * the rest is not sent), and Telegram's own retry off so that flood control is waited out here, checked.
  */
-function codeSender(turn: Turn, allowed: () => Promise<boolean>): (reply: CodeReply) => Promise<void> {
+function codeSender(turn: Turn, allowed: () => Promise<boolean>, tier: 'exec' | 'member'): (reply: CodeReply) => Promise<void> {
   const { ctx, placement, options } = turn;
-  const policy: LinkPolicy = { telegram: withBotUsername(options.linkTargets, ctx.me.username), asker: turn.text, turnUrls: new Set(turn.askerLinks) };
-  return async (reply) => {
-    const parts = splitMessage(filterPlainLinks(reply.text, policy), TELEGRAM_MAX_TEXT - CODE_ANSWER_MARKER.length - 1);
-    for (const [index, part] of parts.entries()) {
-      const first = index === 0;
-      // Telegram's own retry is off for these sends: a part refused by flood control is checked again before it is repeated.
-      for (let attempt = 0; ; attempt += 1) {
-        if (!(await allowed())) return;
-        const released = reply.release === undefined || (await reply.release());
-        if (!released) options.logger.info({ event: 'code_answer_withheld', part: index }, 'technical code answer withheld: entitlement gone');
-        if (!released && !first) return;
-        let messageId: number;
-        try {
-          const sent = await ctx.api.sendMessage(
-            placement.chatId,
-            `${CODE_ANSWER_MARKER}\n${released ? part : PLAIN_FALLBACK}`,
-            { ...placementOptions(first ? placement : { ...placement, replyTo: undefined }), link_preview_options: { is_disabled: true } },
-            withoutRetry(new AbortController().signal) as unknown as SendSignal,
-          );
-          messageId = sent.message_id;
-        } catch (error) {
-          const wait = floodWait(error);
-          if (wait === null || attempt >= MAX_RETRY_ATTEMPTS) throw error;
-          await options.sleep(wait * 1000);
-          continue;
-        }
-        turn.codeReplies.add(placement.chatId, messageId);
-        if (!turn.isPrivate) options.answers?.add(placement.chatId, messageId);
-        if (!released) return;
-        break;
-      }
-    }
-  };
+  return (reply) =>
+    deliverAnswer(
+      {
+        api: ctx.api,
+        logger: options.logger,
+        placement,
+        allowed,
+        tier,
+        record: false,
+        verbatim: true,
+        links: { telegram: withBotUsername(options.linkTargets, ctx.me.username), asker: turn.text, turnUrls: new Set(turn.askerLinks) },
+        delivered: (messageId) => {
+          turn.codeReplies.add(placement.chatId, messageId);
+          if (!turn.isPrivate) options.answers?.add(placement.chatId, messageId);
+        },
+        hooks: {
+          heading: CODE_ANSWER_MARKER,
+          withheld: PLAIN_FALLBACK,
+          ...(reply.release === undefined
+            ? {}
+            : {
+                released: async (part: number) => {
+                  const released = await reply.release!();
+                  if (!released) options.logger.info({ event: 'code_answer_withheld', part }, 'technical code answer withheld: entitlement gone');
+                  return released;
+                },
+              }),
+          send: async (text, extra) =>
+            (await ctx.api.sendMessage(placement.chatId, text, extra, withoutRetry(new AbortController().signal) as unknown as SendSignal)).message_id,
+          retryAfter: (error, attempt) => {
+            const wait = floodWait(error);
+            return wait === null || attempt >= MAX_RETRY_ATTEMPTS ? null : wait * 1000;
+          },
+          sleep: options.sleep,
+        },
+      },
+      reply.text,
+      [],
+    );
 }
 
 type SendSignal = Parameters<BotContext['api']['sendMessage']>[3];
@@ -912,7 +922,7 @@ function replySender(turn: Turn, allowed: () => Promise<boolean>, tier: 'exec' |
   return async (reply) => {
     if (reply === null) return;
     if (reply.kind === 'fixed') return sender(turn, allowed, reply.record !== false)(reply.text);
-    if (reply.kind === 'code') return codeSender(turn, allowed)(reply);
+    if (reply.kind === 'code') return codeSender(turn, allowed, tier)(reply);
     const register = tier === 'exec' && turn.facts.pings?.closed !== true ? turn.facts.pings : undefined;
     await deliverAnswer(
       {
