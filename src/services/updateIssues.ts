@@ -321,12 +321,14 @@ async function stillRunning(deps: Pick<UpdateIssuesDeps, 'store' | 'logger'>, id
  * Runs a confirmed linear_batch card step by step, in order. Each step runs
  * as its own single-change payload (create_issue, update_issue or
  * add_comment), after the fresh access check and, for an officer, the
- * officer check. A step that fails does not stop the others; the card shows
- * one line per step and only the succeeded steps get an Open button. Each
- * step's audit row is written right after it is applied or fails. When
- * access is lost before any step runs the card ends silently as cancelled;
- * when access is lost later or an officer's audit row cannot be written, the
- * remaining steps are not run and the card ends as interrupted with the
+ * officer check. A step refused before its write (LinearRejection) does not
+ * stop the others; the card shows one line per step and only the succeeded
+ * steps get an Open button. Each step's audit row is written right after it
+ * is applied or fails. When access is lost before any step runs the card
+ * ends silently as cancelled. When access is lost later, an officer's audit
+ * row cannot be written, or a write fails with an unknown outcome (any other
+ * error: it may have reached Linear), the remaining steps are not run, each
+ * gets an interrupted audit row, and the card ends as interrupted with the
  * results already obtained. Officer cards of one person run one at a time.
  */
 export async function runIssues(
@@ -388,6 +390,7 @@ async function applyStepsInOrder(
     }
     const change = stepPayload(payload.askerName, step);
     let result: IssuesItemResult;
+    let outcomeUnknown = false;
     try {
       if (role === 'officer') await checkOfficer(deps, row, change);
       const executed = await deps.execute(deps.linear, change);
@@ -401,6 +404,7 @@ async function applyStepsInOrder(
       } else {
         logError(logger, error, 'action_failed');
         result = { state: 'failed' };
+        outcomeUnknown = true;
       }
     }
     results.push(result);
@@ -410,14 +414,20 @@ async function applyStepsInOrder(
       stopped = true;
       break;
     }
+    if (outcomeUnknown) {
+      stopped = true;
+      break;
+    }
   }
   if (stopped) {
+    const unrun = payload.steps.slice(results.length);
     while (results.length < payload.steps.length) results.push({ state: 'not_run' });
     try {
       await store.interruptPending(row.id, clock());
     } catch (error) {
       logError(logger, error, 'pending_finish_failed');
     }
+    for (const step of unrun) await logIssue(deps, row, step.action === 'create' ? null : step.identifier, 'interrupted');
     await deps.editCard(row, payload, 'interrupted', undefined, undefined, results);
     try {
       await store.clearPayload(row.id);

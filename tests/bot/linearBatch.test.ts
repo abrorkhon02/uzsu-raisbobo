@@ -1,10 +1,11 @@
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import type { AccessRegister } from '../../src/accessRegister';
 import { LinearError, type LinearIssue, type LinearUser } from '../../src/linear/types';
+import { parseCallbackData } from '../../src/services/actions';
 import { createHarness, GROUP_ID, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
 import { text, tool } from '../helpers/fakeModel';
 import { FakeLinear, USERS } from '../helpers/fakeLinear';
-import { BOT_MENTION, groupText, privateText } from '../helpers/telegram';
+import { BOT_MENTION, groupChat, groupText, privateText } from '../helpers/telegram';
 
 let h: Harness;
 beforeEach(async () => {
@@ -93,7 +94,7 @@ describe('linear_batch for an exec', () => {
 
     const card = h.tg.cardsIn(TG.amina.id)[0]!;
     expect(card.text).toBe(
-      ['3 Linear changes', '', '1. Create in Operations: Print posters', '2. OPS-12: move due date to 22 Nov', '3. Comment on OPS-13: Tea is ordered.'].join('\n'),
+      ['3 Linear changes', '', '1. Create in Operations: Print posters', '2. OPS-12: move due date to 22 Nov', '3. Comment on OPS-13:', 'Tea is ordered.'].join('\n'),
     );
 
     await h.press(TG.amina, card, DO_IT);
@@ -144,17 +145,87 @@ describe('linear_batch for an exec', () => {
     expect(h.tg.message(TG.amina.id, card.messageId).text).toBe('Created OPS-101: Homework for Ana.\nCreated OPS-102: Homework for Bek.\nCreated OPS-103: Homework for Cem.');
   });
 
-  it('runs the other steps when Linear fails one, and shows the failure on the card', async () => {
+  it('stops at a network error on step 2 of 3: step 3 is not run, the card ends interrupted, and every step has an audit row', async () => {
     const steps = NAMES.slice(0, 3).map((name) => ({ action: 'create', team: 'OPS', title: `Homework for ${name}` }));
     h.model.script(tool('linear_batch', { steps }), text('Card is waiting.'));
     await h.send(privateText(TG.amina, 'Homework for three.'));
     const card = h.tg.cardsIn(TG.amina.id)[0]!;
-    h.linear.failNext = new LinearError('nope', 'REJECTED');
+    const create = h.linear.createIssue.bind(h.linear);
+    h.linear.createIssue = async (input) => {
+      if (input.title === 'Homework for Bek') {
+        h.linear.mutations.push({ method: 'createIssue', args: [input] });
+        throw new LinearError('socket hang up', 'NETWORK');
+      }
+      return create(input);
+    };
 
     await h.press(TG.amina, card, DO_IT);
 
-    expect(createdTitles(h)).toEqual(['Homework for Ana', 'Homework for Bek', 'Homework for Cem']);
-    expect(h.tg.message(TG.amina.id, card.messageId).text).toBe('Homework for Ana: ⚠️ Linear did not confirm. Check the issue before retrying.\nCreated OPS-101: Homework for Bek.\nCreated OPS-102: Homework for Cem.');
+    expect(createdTitles(h)).toEqual(['Homework for Ana', 'Homework for Bek']);
+    const shown = h.tg.message(TG.amina.id, card.messageId);
+    expect(shown.text).toBe(
+      'Created OPS-101: Homework for Ana.\nHomework for Bek: ⚠️ Linear did not confirm. Check the issue before retrying.\nNot changed: Homework for Cem',
+    );
+    expect(shown.buttons).toEqual([{ text: 'Open OPS-101', url: 'https://linear.app/example/issue/OPS-101' }]);
+    const id = parseCallbackData(card.buttons[0]!.data!)!.id;
+    expect(await h.store.getPending(id)).toMatchObject({ state: 'interrupted', payload: {} });
+    expect(await h.actionLog()).toEqual([
+      { telegramUserId: TG.amina.id, kind: 'linear_batch', linearIdentifier: 'OPS-101', outcome: 'done' },
+      { telegramUserId: TG.amina.id, kind: 'linear_batch', linearIdentifier: null, outcome: 'failed' },
+      { telegramUserId: TG.amina.id, kind: 'linear_batch', linearIdentifier: null, outcome: 'interrupted' },
+    ]);
+  });
+
+  it('shows each create description and each comment in full on the pending card, and the replied-message line', async () => {
+    addIssue(h, 'OPS-13', 'Order tea', null);
+    const comment = `The tea for the evening is ordered from the shop on the corner, ${'and it arrives on Friday morning '.repeat(3).trim()}. <b>Bring cups</b>.`;
+    h.model.script(
+      tool('linear_batch', {
+        steps: [
+          { action: 'create', team: 'OPS', title: 'Print posters', description: 'A3, colour.\nFifty copies & a proof first.', from_reply: true },
+          { action: 'comment', identifier: 'OPS-13', text: comment },
+        ],
+      }),
+      text('Card is waiting.'),
+    );
+    const reply = { message_id: 311, date: 1_700_000_000, chat: groupChat(GROUP_ID), from: TG.bek, text: 'Posters and tea' };
+    await h.send(groupText(TG.amina, GROUP_ID, `${BOT_MENTION} do these`, { reply_to_message: reply }));
+
+    const card = h.tg.cardsIn(GROUP_ID)[0]!;
+    expect(card.text).toBe(
+      [
+        '2 Linear changes',
+        '',
+        '1. Create in Operations: Print posters, from the replied message',
+        'A3, colour.',
+        'Fifty copies & a proof first.',
+        '2. Comment on OPS-13:',
+        comment,
+      ].join('\n'),
+    );
+    expect(comment.length).toBeGreaterThan(80);
+    expect(JSON.stringify(card)).not.toContain('t.me');
+  });
+
+  it('refuses a batch whose full descriptions do not fit on one card, with no card and no Linear write', async () => {
+    const description = 'd'.repeat(2500);
+    h.model.script(
+      tool('linear_batch', {
+        steps: [
+          { action: 'create', team: 'OPS', title: 'First', description },
+          { action: 'create', team: 'OPS', title: 'Second', description },
+        ],
+      }),
+      text('No card.'),
+    );
+    await h.send(privateText(TG.amina, 'Two long issues.'));
+
+    expect(h.tg.cardsIn(TG.amina.id)).toEqual([]);
+    expect(h.model.toolResults(1)[0]!.is_error).toBe(true);
+    expect(JSON.parse(h.model.toolResults(1)[0]!.content as string)).toEqual({
+      error: 'These changes are too long for one card. Split them into smaller batches and propose each again. Nothing was proposed.',
+    });
+    expect(h.linear.mutations).toEqual([]);
   });
 
   it('puts ten of twelve steps on the card and says two remain', async () => {
@@ -227,5 +298,10 @@ describe('linear_batch for an officer', () => {
 
     expect(linear.mutations.filter((mutation) => mutation.method === 'createIssue').map((mutation) => (mutation.args[0] as { title: string }).title)).toEqual(['First', 'Second']);
     expect(target.tg.message(GROUP_ID, card.messageId).text).toBe('Created OPS-101: First.\nCreated OPS-102: Second.\nNot changed: Third');
+    expect(await target.actionLog()).toEqual([
+      { telegramUserId: officer.id, kind: 'linear_batch', linearIdentifier: 'OPS-101', outcome: 'done' },
+      { telegramUserId: officer.id, kind: 'linear_batch', linearIdentifier: 'OPS-102', outcome: 'done' },
+      { telegramUserId: officer.id, kind: 'linear_batch', linearIdentifier: null, outcome: 'interrupted' },
+    ]);
   });
 });

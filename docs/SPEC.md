@@ -167,12 +167,19 @@ person gets no tier.
   "Not done: step N (...): reason". Steps past 10 are named as "N more steps are not
   on this card; send them in your next message." An invite is never a step; it keeps
   its own `linear_invite` card.
+- The card shows everything each step writes: a create step's description and a
+  comment in full, as on their single cards, and "from the replied message" when a
+  create step links its source. A card too long for Telegram is refused and nothing
+  is proposed.
 - One press of a `linear_batch` card runs every step in order. Access is checked
-  fresh before each step, and an officer's scope is checked per step. A failed step
-  does not stop the others; if access is lost mid-run, the remaining steps are not
-  run and are listed as not changed. The press claim guarantees that no step runs
-  twice, so a second press does nothing. The card ends with one result line per step
-  and an Open button per finished step, and every step writes its own audit row.
+  fresh before each step, and an officer's scope is checked per step. A step refused
+  before its write does not stop the others. A write that fails with an unknown
+  outcome (network, timeout, server error) is shown as not confirmed and stops the
+  run, as does access lost mid-run; the remaining steps are not run, are listed as
+  not changed, and each gets an `interrupted` audit row. The press claim guarantees
+  that no step runs twice, so a second press does nothing. The card ends with one
+  result line per step and an Open button per finished step, and every step writes
+  its own audit row.
 - Not offered to officers: polls, pins, Notion edits, register writes,
   `save_to_knowledge`, pings (`mention_people`, `poll_non_voters`), mail, the
   brief, archiving. A call to any tool outside the officer set returns an

@@ -502,16 +502,18 @@ function stepIssue(ref: { identifier: string; url?: string | undefined }): strin
   return url === null ? identifier : `<a href="${escapeHtml(url)}">${identifier}</a>`;
 }
 
-/** How long a comment excerpt on a step line may be. */
-const MAX_COMMENT_ON_STEP = 80;
-
 /** The comment text the person asked for, without the prefix naming them. */
 function commentText(askerName: string, body: string): string {
   const prefix = `${commentPrefix(askerName)}\n\n`;
   return body.startsWith(prefix) ? body.slice(prefix.length) : body;
 }
 
-/** One step of a linear_batch card on one line, escaped HTML: what it does, to which issue or new title, for whom and by when. */
+/**
+ * One step of a linear_batch card, escaped HTML: what it does, to which issue
+ * or new title, for whom and by when, then everything else it writes. A
+ * create step's description and a comment follow in full in a quote, as on
+ * their single-change cards.
+ */
 function batchStepLine(askerName: string, step: BatchStep, today: string | undefined): string {
   switch (step.action) {
     case 'create': {
@@ -521,16 +523,18 @@ function batchStepLine(askerName: string, step: BatchStep, today: string | undef
         step.dueDate === null ? null : `due ${dayLabel(step.dueDate, today)}`,
         step.priority ? `priority ${priorityLabel(step.priority) ?? String(step.priority)}` : null,
         step.labelNames && step.labelNames.length > 0 ? `${labelWord(step.labelNames)} ${step.labelNames.map((name) => shown(name, MAX_LABEL_NAME_CHARS)).join(', ')}` : null,
+        step.sourceUrl ? 'from the replied message' : null,
       ].filter((fact): fact is string => fact !== null);
       const team = `${step.teamWorkspace ? `${shown(step.teamWorkspace, 32)}: ` : ''}${shown(step.teamName)}`;
-      return escapeHtml(`Create in ${team}: ${facts.join(', ')}`);
+      const line = escapeHtml(`Create in ${team}: ${facts.join(', ')}`);
+      return step.description ? `${line}\n${quote(step.description)}` : line;
     }
     case 'update': {
       const changes = updateChangeLines(step, today).map((line) => line.charAt(0).toLowerCase() + line.slice(1));
       return `${stepIssue(step)}: ${escapeHtml(changes.length === 0 ? 'no change' : changes.join(', '))}`;
     }
     case 'comment':
-      return `Comment on ${stepIssue(step)}: ${escapeHtml(shown(commentText(askerName, step.body), MAX_COMMENT_ON_STEP))}`;
+      return `Comment on ${stepIssue(step)}:\n${quote(commentText(askerName, step.body))}`;
   }
 }
 

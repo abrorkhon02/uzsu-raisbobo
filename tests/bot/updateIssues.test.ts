@@ -143,7 +143,7 @@ describe('linear_batch', () => {
     expect(h.linear.mutations).toEqual([]);
   });
 
-  it('applies the other items when one fails at Linear and shows its failure line, with Open buttons only for the successes', async () => {
+  it('stops the remaining items when one fails at Linear with an unknown outcome, and shows its failure line', async () => {
     addOwnerIssues();
     const update = h.linear.updateIssue.bind(h.linear);
     h.linear.updateIssue = async (issueId, change) => {
@@ -163,21 +163,18 @@ describe('linear_batch', () => {
       { method: 'updateIssue', args: ['issue-UZSP-112', { stateId: 'ops-done' }] },
       { method: 'addComment', args: ['issue-UZSP-112', 'Log: Amina asked to move the status from Todo to Done. Done.'] },
       { method: 'updateIssue', args: ['issue-UZSP-91', { dueDate: '2026-11-22' }] },
-      { method: 'updateIssue', args: ['issue-UZSP-92', { dueDate: '2026-11-22' }] },
-      { method: 'addComment', args: ['issue-UZSP-92', 'Log: Amina asked to update deadline from 2026-11-15 to 2026-11-22. Done.'] },
     ]);
     const shown = h.tg.message(TG.amina.id, card.messageId);
     expect(shown.text).toBe(
-      'UZSP-112 moved to Done.\nUZSP-91: ⚠️ Linear did not confirm. Check the issue before retrying.\nDue date of UZSP-92 moved to 22 Nov.',
+      `UZSP-112 moved to Done.\nUZSP-91: ⚠️ Linear did not confirm. Check the issue before retrying.\n${updateIssuesStatus.notChanged} UZSP-92`,
     );
     expect(shown.buttons).toEqual([
       { text: 'Open UZSP-112', url: 'https://linear.app/example/issue/UZSP-112' },
-      { text: 'Open UZSP-92', url: 'https://linear.app/example/issue/UZSP-92' },
     ]);
     expect(await h.actionLog()).toEqual([
       { telegramUserId: TG.amina.id, kind: 'linear_batch', linearIdentifier: 'UZSP-112', outcome: 'done' },
       { telegramUserId: TG.amina.id, kind: 'linear_batch', linearIdentifier: 'UZSP-91', outcome: 'failed' },
-      { telegramUserId: TG.amina.id, kind: 'linear_batch', linearIdentifier: 'UZSP-92', outcome: 'done' },
+      { telegramUserId: TG.amina.id, kind: 'linear_batch', linearIdentifier: 'UZSP-92', outcome: 'interrupted' },
     ]);
   });
 

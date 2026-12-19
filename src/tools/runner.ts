@@ -2248,7 +2248,11 @@ export class ToolRunner {
     const payload: ActionPayload = { kind: 'linear_batch', askerName, steps };
     const today = berlinDate(this.options.clock());
     const limit = TELEGRAM_MAX_TEXT - CARD_MARGIN;
-    if (visibleLength(cardText(payload, 'pending', undefined, today)) > limit || visibleLength(cardResultText(payload, 'done', undefined, today)) > limit) {
+    if (
+      visibleLength(cardText(payload, 'pending', undefined, today)) > limit ||
+      cardPlain(payload, 'pending', undefined, today).length > limit ||
+      visibleLength(cardResultText(payload, 'done', undefined, today)) > limit
+    ) {
       throw new ToolInputError('These changes are too long for one card. Split them into smaller batches and propose each again. Nothing was proposed.');
     }
     return { payload, notes };
