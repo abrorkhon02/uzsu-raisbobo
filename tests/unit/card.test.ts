@@ -160,7 +160,7 @@ describe('the Open button of a pending card', () => {
       label: 'Open OPS-1',
       url: 'https://linear.app/x/issue/OPS-1',
     });
-    expect(singleIssueLink({ kind: 'update_issues', askerName: 'Amina', items: [{ ...ref, stateId: 's' }] })).toEqual({
+    expect(singleIssueLink({ kind: 'linear_batch', askerName: 'Amina', steps: [{ action: 'update', ...ref, stateId: 's' }] })).toEqual({
       label: 'Open OPS-1',
       url: 'https://linear.app/x/issue/OPS-1',
     });
@@ -169,7 +169,7 @@ describe('the Open button of a pending card', () => {
   it('gives no Open button without a safe link, for several issues, a new issue or another kind', () => {
     expect(singleIssueLink({ kind: 'set_due_date', askerName: 'Amina', ...ref, url: undefined, dueDate: null })).toBeNull();
     expect(singleIssueLink({ kind: 'set_due_date', askerName: 'Amina', ...ref, url: 'javascript:alert(1)', dueDate: null })).toBeNull();
-    expect(singleIssueLink({ kind: 'update_issues', askerName: 'Amina', items: [{ ...ref, stateId: 's' }, { ...ref, issueId: 'i2', identifier: 'OPS-2', stateId: 's' }] })).toBeNull();
+    expect(singleIssueLink({ kind: 'linear_batch', askerName: 'Amina', steps: [{ action: 'update', ...ref, stateId: 's' }, { action: 'update', ...ref, issueId: 'i2', identifier: 'OPS-2', stateId: 's' }] })).toBeNull();
     expect(
       singleIssueLink({ kind: 'create_issue', askerName: 'Amina', teamId: 't', teamName: 'T', title: 'New', description: null, assigneeId: null, assigneeName: null, dueDate: null }),
     ).toBeNull();

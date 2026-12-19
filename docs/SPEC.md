@@ -156,11 +156,23 @@ person gets no tier.
   lookup refuses, never widens. At the press of a card the scope is read
   fresh.
 - Linear writes: an officer may propose `set_due_date`, `set_state`, `assign`,
-  `update_issue`, `update_issues`, `add_comment` and `create_issue`, each
+  `update_issue`, `linear_batch`, `add_comment` and `create_issue`, each
   behind a confirmation card, at most 20 confirmed changes per Berlin day
-  (`OFFICER_DAILY_CHANGES`; an `update_issues` card counts its items). The
+  (`OFFICER_DAILY_CHANGES`; a `linear_batch` card counts its steps). The
   cap is checked at the proposal and again at the press. An assignee must be
   a member of the issue's team.
+- `linear_batch`: one card for up to 10 steps, each a create, an update or a
+  comment (the tool accepts 2 to 30 steps). A step that does not resolve (unknown
+  person, team or issue) is left off the card and named in the reply as
+  "Not done: step N (...): reason". Steps past 10 are named as "N more steps are not
+  on this card; send them in your next message." An invite is never a step; it keeps
+  its own `linear_invite` card.
+- One press of a `linear_batch` card runs every step in order. Access is checked
+  fresh before each step, and an officer's scope is checked per step. A failed step
+  does not stop the others; if access is lost mid-run, the remaining steps are not
+  run and are listed as not changed. The press claim guarantees that no step runs
+  twice, so a second press does nothing. The card ends with one result line per step
+  and an Open button per finished step, and every step writes its own audit row.
 - Not offered to officers: polls, pins, Notion edits, register writes,
   `save_to_knowledge`, pings (`mention_people`, `poll_non_voters`), mail, the
   brief, archiving. A call to any tool outside the officer set returns an
@@ -1710,7 +1722,7 @@ private chat, the tool returns a refusal and sends nothing. The code is
   block carries the asked person, the replier and the current Linear state (state, due
   date, assignee, link) of the round's issues; a member gets no context block, and an
   officer sees only issues of their own teams. The block tells the model to put every
-  change the reply implies into one `update_issues` card (`update_issue` when one issue
+  change the reply implies into one `linear_batch` card (`update_issue` when one issue
   changes) for the replier to press, or no card when nothing changes. Only a reply by the
   asked person marks the round's unanswered asks answered, and the mark runs when the turn
   is admitted (after the daily cap and hourly rate checks).

@@ -451,7 +451,7 @@ export class ActionService {
       await this.runPerson(row, payload);
       return;
     }
-    if (payload.kind === 'update_issues') {
+    if (payload.kind === 'linear_batch') {
       await runIssues(
         {
           store,
@@ -1129,8 +1129,8 @@ export class ActionService {
     // A cleared payload means the run got as far as editing the card with its real outcome.
     const payload = parsePayload(row.payload);
     if (payload && (await this.ownerAllowed(row))) await this.editCard(row, payload, 'interrupted');
-    if (payload?.kind === 'update_issues') {
-      for (const item of payload.items) await this.log(row.telegramUserId, row, payload, 'interrupted', item.identifier);
+    if (payload?.kind === 'linear_batch') {
+      for (const step of payload.steps) await this.log(row.telegramUserId, row, payload, 'interrupted', step.action === 'create' ? null : step.identifier);
     } else {
       await this.log(row.telegramUserId, row, payload, 'interrupted');
     }

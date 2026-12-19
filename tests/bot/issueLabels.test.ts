@@ -33,12 +33,12 @@ describe('update_issue title', () => {
     expect(updates).toEqual([{ method: 'updateIssue', args: ['issue-OPS-12', { title: 'Upload all media to GDrive', stateId: 'ops-progress' }] }]);
   });
 
-  it('accepts an update_issues item with only a title and still rejects an empty one', async () => {
+  it('accepts a linear_batch step with only a title and still rejects an empty one', async () => {
     h.model.script(
-      tool('update_issues', {
-        items: [
-          { identifier: 'OPS-12', title: 'Hall booked' },
-          { identifier: 'OPS-13', state: 'done' },
+      tool('linear_batch', {
+        steps: [
+          { action: 'update', identifier: 'OPS-12', title: 'Hall booked' },
+          { action: 'update', identifier: 'OPS-13', state: 'done' },
         ],
       }),
       text('Done.'),
@@ -46,11 +46,11 @@ describe('update_issue title', () => {
     await h.send(privateText(TG.amina, 'change both'));
     expect(h.tg.cardsIn(TG.amina.id)).toHaveLength(1);
 
-    h.model.script(tool('update_issues', { items: [{ identifier: 'OPS-12', title: 'x' }, { identifier: 'OPS-13' }] }), text('No card.'));
+    h.model.script(tool('linear_batch', { steps: [{ action: 'update', identifier: 'OPS-12', title: 'x' }, { action: 'update', identifier: 'OPS-13' }] }), text('No card.'));
     await h.send(privateText(TG.bek, 'again'));
     const last = h.model.toolResults(h.model.requests.length - 1)[0]!;
     expect(last.is_error).toBe(true);
-    expect(last.content as string).toContain('each item must give at least one of title, state, due_date, person, priority, add_labels or remove_labels');
+    expect(last.content as string).toContain('each update step must give at least one of title, state, due_date, person, priority, add_labels or remove_labels');
   });
 });
 
@@ -248,14 +248,14 @@ describe('limits', () => {
     expect(body.issues).toHaveLength(100);
   });
 
-  it('refuses an update_issues card too long for Telegram and asks to split', async () => {
+  it('refuses a linear_batch card too long for Telegram and asks to split', async () => {
     const template = h.linear.issues[0]!;
-    const items = Array.from({ length: 10 }, (_, n) => {
+    const steps = Array.from({ length: 10 }, (_, n) => {
       const identifier = `OPS-${2000 + n}`;
       h.linear.issues.push({ ...template, id: `issue-${identifier}`, identifier, title: 'y'.repeat(190), url: `https://linear.app/example/issue/${identifier}` });
-      return { identifier, title: 'x'.repeat(199) + n, state: 'in_progress', due_date: '2026-12-31', priority: 'urgent', person: 'bek' };
+      return { action: 'update', identifier, title: 'x'.repeat(199) + n, state: 'in_progress', due_date: '2026-12-31', priority: 'urgent', person: 'bek', add_labels: ['high prio'], remove_labels: ['EVENT'] };
     });
-    h.model.script(tool('update_issues', { items }), text('No card.'));
+    h.model.script(tool('linear_batch', { steps }), text('No card.'));
     await h.send(privateText(TG.amina, 'rename all'));
 
     expect(h.tg.cardsIn(TG.amina.id)).toEqual([]);

@@ -217,7 +217,7 @@ export const inviteStatus = {
   existing: (person: string): string => `${person} already has a Linear account. Nothing changed.`,
 } as const;
 
-/** The result line of an interrupted update_issues card, followed by the issues it named. */
+/** The result line of an interrupted linear_batch card, followed by the issues it named. */
 export const updateIssuesStatus = {
   interrupted: 'Interrupted: some of these changes may already be in Linear, check them:',
   notChanged: 'Not changed:',

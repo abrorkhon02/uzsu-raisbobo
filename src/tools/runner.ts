@@ -36,7 +36,7 @@ import {
 } from '../statusRound';
 import { groupMessageUrl, mentionToken } from '../format/links';
 import { singleLine, TELEGRAM_MAX_TEXT, truncate, visibleLength } from '../text';
-import { cardPlain, cardResultText, cardText, commentBody, factSource, type ActionPayload } from './actions';
+import { cardPlain, cardResultText, cardText, commentBody, factSource, type ActionPayload, type BatchStep } from './actions';
 import {
   inputSchemas,
   CALENDAR_TOOL_NAMES,
@@ -74,6 +74,7 @@ import {
   STATUS_TOOL_NAMES,
   WRITE_TOOLS,
   MAX_LABEL_NAME_CHARS,
+  MAX_BATCH_CARD_STEPS,
   type StateChoice,
   type ToolInput,
   type ToolName,
@@ -138,7 +139,7 @@ export interface TurnFacts {
   /** The turn's pending stores; a card posted in the turn adds its own, so the turn ends only once the card is stored. */
   stored?: Promise<void>[];
   /** Cards this turn posted; a turn with a posted card and an empty final model text sends nothing, not even the fixed no-answer line. */
-  cards?: { posted: number; linearPosted?: boolean };
+  cards?: { posted: number; linearPosted?: boolean; /** Steps of a linear_batch call left off its card, as code-built lines the final reply leads with. */ notes?: string[] };
   /** The people a ping-granting tool returned this turn: only they may be pinged in the answer. */
   pings?: TurnPings;
   /** The status ask reply context of this message, when it replies to a status ask or a later Rais message in its topic. */
@@ -347,6 +348,28 @@ class ToolInputError extends Error {
   override readonly name = 'ToolInputError';
 }
 
+/** An update step of a linear_batch call, which buildIssueUpdate resolves like an update_issue call. */
+type BatchUpdateInput = Extract<ToolInput<'linear_batch'>['steps'][number], { action: 'update' }>;
+
+/** What a linear_batch step was, as its "Not done" line names it. */
+function stepWhat(step: ToolInput<'linear_batch'>['steps'][number]): string {
+  switch (step.action) {
+    case 'create':
+      return `create "${truncate(singleLine(step.title), 80)}"`;
+    case 'update':
+      return step.identifier;
+    case 'comment':
+      return `comment on ${step.identifier}`;
+  }
+}
+
+/** Why a linear_batch step cannot go on its card, or null when the error should fail the whole call. */
+function stepProblem(error: unknown): string | null {
+  if (error instanceof ToolInputError) return error.message;
+  if (error instanceof LinearError) return workspaceProblem(error);
+  return null;
+}
+
 const ok = (value: unknown, links?: readonly string[]): ToolOutcome => ({ content: JSON.stringify(value), isError: false, ...(links === undefined || links.length === 0 ? {} : { links }) });
 const fail = (message: string): ToolOutcome => ({ content: JSON.stringify({ error: message }), isError: true });
 
@@ -517,12 +540,12 @@ export class ToolRunner {
     }
     if (STATUS_TOOL_NAMES.has(name)) return this.statusTool(name, input, context, scope);
     if (!LINEAR_WRITE_TOOLS.has(name)) return await this.readLinear(name, input, context.askerId, scope, context);
-    const changes = name === 'update_issues' ? (input as ToolInput<'update_issues'>).items.length : 1;
+    const changes = name === 'linear_batch' ? Math.min((input as ToolInput<'linear_batch'>).steps.length, MAX_BATCH_CARD_STEPS) : 1;
     if ((await officerChangesToday(this.options.store, this.options.clock, context.askerId)) + changes > OFFICER_DAILY_CHANGES) {
       this.options.logger.info({ event: 'officer_daily_limit', tool: name }, 'officer daily Linear limit reached');
       return fail(OFFICER_DAILY_LIMIT);
     }
-    return this.post(await this.buildPayload(name, input, scope.name, scope, context), context);
+    return this.postProposal(await this.buildProposal(name, input, scope.name, scope, context), context);
   }
 
   /**
@@ -2005,7 +2028,29 @@ export class ToolRunner {
   }
 
   private async propose(name: ToolName, input: unknown, context: ExecToolContext): Promise<ToolOutcome> {
-    return this.post(await this.buildPayload(name, input, context.asker.name, null, context), context);
+    return this.postProposal(await this.buildProposal(name, input, context.asker.name, null, context), context);
+  }
+
+  /** The card of a Linear write with the code-built notes on steps it leaves off; only a linear_batch call has notes. */
+  private async buildProposal(name: ToolName, input: unknown, askerName: string, scope: OfficerScope | null, context: ToolContext): Promise<{ payload: ActionPayload; notes: string[] }> {
+    if (name === 'linear_batch') return this.buildBatch(input as ToolInput<'linear_batch'>, askerName, scope, context);
+    return { payload: await this.buildPayload(name, input, askerName, scope, context), notes: [] };
+  }
+
+  /**
+   * Posts a proposal's card. Its notes go on the turn, where the final reply
+   * leads with them; without a turn the model is told to name them itself.
+   */
+  private async postProposal(proposal: { payload: ActionPayload; notes: string[] }, context: ToolContext): Promise<ToolOutcome> {
+    const { payload, notes } = proposal;
+    const cards = context.turn?.cards;
+    const outcome = await this.post(payload, context);
+    if (notes.length === 0 || outcome.isError) return outcome;
+    if (cards) {
+      cards.notes = [...(cards.notes ?? []), ...notes];
+      return ok({ status: 'awaiting_confirmation', not_on_card: notes, note: 'The reply already starts with these lines; write nothing about them.' });
+    }
+    return ok({ status: 'awaiting_confirmation', not_on_card: notes, note: 'Tell the person these lines as they are.' });
   }
 
   /** Posts the confirmation card of a payload; nothing changes until the asker presses. */
@@ -2044,7 +2089,7 @@ export class ToolRunner {
   /** The resolved payload of one issue update: the issue, its team state and any assignee, all read now. */
   private async buildIssueUpdate(
     askerName: string,
-    input: ToolInput<'update_issue'> | ToolInput<'update_issues'>['items'][number],
+    input: ToolInput<'update_issue'> | BatchUpdateInput,
     scope: OfficerScope | null,
     labelCache: Map<string, Promise<LinearLabel[]>> = new Map(),
   ): Promise<Extract<ActionPayload, { kind: 'update_issue' }>> {
@@ -2127,70 +2172,109 @@ export class ToolRunner {
       }
       case 'update_issue':
         return this.buildIssueUpdate(askerName, input as ToolInput<'update_issue'>, scope);
-      case 'update_issues': {
-        const { items } = input as ToolInput<'update_issues'>;
-        const resolved: Extract<ActionPayload, { kind: 'update_issues' }>['items'] = [];
-        const labelCache = new Map<string, Promise<LinearLabel[]>>();
-        for (const item of items) {
-          try {
-            const { kind: _kind, askerName: _askerName, ...change } = await this.buildIssueUpdate(askerName, item, scope, labelCache);
-            resolved.push(change);
-          } catch (error) {
-            if (error instanceof ToolInputError) {
-              if (error.message.includes(item.identifier)) throw error;
-              throw new ToolInputError(`${item.identifier}: ${error.message}`);
-            }
-            if (error instanceof LinearError) {
-              const specific = workspaceProblem(error);
-              if (specific !== null) throw new ToolInputError(`${item.identifier}: ${specific}`);
-              throw error;
-            }
-            throw error;
-          }
-        }
-        const payload: ActionPayload = { kind: 'update_issues', askerName, items: resolved };
-        const today = berlinDate(this.options.clock());
-        const limit = TELEGRAM_MAX_TEXT - CARD_MARGIN;
-        if (visibleLength(cardText(payload, 'pending', undefined, today)) > limit || visibleLength(cardResultText(payload, 'done', undefined, today)) > limit) {
-          throw new ToolInputError('These changes are too long for one card. Split them into smaller batches and propose each again. Nothing was proposed.');
-        }
-        return payload;
-      }
-      case 'add_comment': {
-        const { identifier, text } = input as ToolInput<'add_comment'>;
-        const issue = await this.findIssue(identifier, scope);
-        return { kind: 'add_comment', askerName, ...this.ref(issue), body: commentBody(askerName, text) };
-      }
-      case 'create_issue': {
-        const value = input as ToolInput<'create_issue'>;
-        const choice = await this.findTeam(value.team, scope);
-        const source = value.from_reply === true && context !== null ? sourceLink(context) : null;
-        let assigneeId: string | null = null;
-        let assigneeName: string | null = null;
-        if (value.assignee !== undefined) {
-          const user = await this.assigneeFor(value.assignee, choice.team, scope);
-          assigneeId = user.id;
-          assigneeName = user.name;
-        }
-        const labels = value.labels === undefined ? [] : resolveLabels(await this.options.linear.listTeamLabels(choice.team.id), value.labels);
-        return {
-          kind: 'create_issue',
-          askerName,
-          teamId: choice.team.id,
-          teamName: choice.team.name,
-          teamWorkspace: choice.workspaceCount > 1 ? choice.workspace : null,
-          title: value.title,
-          description: value.description && value.description.length > 0 ? value.description : null,
-          ...(source === null ? {} : { sourceUrl: source }),
-          assigneeId,
-          assigneeName,
-          dueDate: value.due_date ?? null,
-          ...(value.priority === undefined || value.priority === 'none' ? {} : { priority: PRIORITY_VALUES[value.priority] }),
-          ...(labels.length === 0 ? {} : { labelIds: labels.map((label) => label.id), labelNames: labels.map((label) => label.name) }),
-        };
-      }
+      case 'add_comment':
+        return this.buildComment(askerName, input as ToolInput<'add_comment'>, scope);
+      case 'create_issue':
+        return this.buildCreate(askerName, input as ToolInput<'create_issue'>, scope, context);
       default:
         throw new ToolInputError('not a write tool');
+    }
+  }
+
+  /** The resolved payload of a comment: the issue read now and the comment with its asker prefix. */
+  private async buildComment(askerName: string, input: { identifier: string; text: string }, scope: OfficerScope | null): Promise<Extract<ActionPayload, { kind: 'add_comment' }>> {
+    const issue = await this.findIssue(input.identifier, scope);
+    return { kind: 'add_comment', askerName, ...this.ref(issue), body: commentBody(askerName, input.text) };
+  }
+
+  /** The resolved payload of a new issue: its team, any assignee and labels, all read now. */
+  private async buildCreate(
+    askerName: string,
+    value: ToolInput<'create_issue'>,
+    scope: OfficerScope | null,
+    context: ToolContext | null,
+  ): Promise<Extract<ActionPayload, { kind: 'create_issue' }>> {
+    const choice = await this.findTeam(value.team, scope);
+    const source = value.from_reply === true && context !== null ? sourceLink(context) : null;
+    let assigneeId: string | null = null;
+    let assigneeName: string | null = null;
+    if (value.assignee !== undefined) {
+      const user = await this.assigneeFor(value.assignee, choice.team, scope);
+      assigneeId = user.id;
+      assigneeName = user.name;
+    }
+    const labels = value.labels === undefined ? [] : resolveLabels(await this.options.linear.listTeamLabels(choice.team.id), value.labels);
+    return {
+      kind: 'create_issue',
+      askerName,
+      teamId: choice.team.id,
+      teamName: choice.team.name,
+      teamWorkspace: choice.workspaceCount > 1 ? choice.workspace : null,
+      title: value.title,
+      description: value.description && value.description.length > 0 ? value.description : null,
+      ...(source === null ? {} : { sourceUrl: source }),
+      assigneeId,
+      assigneeName,
+      dueDate: value.due_date ?? null,
+      ...(value.priority === undefined || value.priority === 'none' ? {} : { priority: PRIORITY_VALUES[value.priority] }),
+      ...(labels.length === 0 ? {} : { labelIds: labels.map((label) => label.id), labelNames: labels.map((label) => label.name) }),
+    };
+  }
+
+  /**
+   * The card of a linear_batch call: its first MAX_BATCH_CARD_STEPS steps,
+   * each resolved and checked now with the rules of its single tool. A step
+   * that cannot be resolved is left off the card with a note naming it and
+   * why; steps past the card's limit get one note saying how many wait. When
+   * no step resolves, nothing is proposed and every reason is returned.
+   */
+  private async buildBatch(input: ToolInput<'linear_batch'>, askerName: string, scope: OfficerScope | null, context: ToolContext): Promise<{ payload: ActionPayload; notes: string[] }> {
+    const onCard = input.steps.slice(0, MAX_BATCH_CARD_STEPS);
+    const steps: BatchStep[] = [];
+    const notes: string[] = [];
+    const labelCache = new Map<string, Promise<LinearLabel[]>>();
+    for (const [index, step] of onCard.entries()) {
+      try {
+        steps.push(await this.buildStep(askerName, step, scope, context, labelCache));
+      } catch (error) {
+        const reason = stepProblem(error);
+        if (reason === null) throw error;
+        notes.push(`Not done: step ${index + 1} (${stepWhat(step)}): ${reason}`);
+      }
+    }
+    if (steps.length === 0) throw new ToolInputError(`No step could be resolved, so nothing was proposed. ${notes.join(' ')}`);
+    const left = input.steps.length - onCard.length;
+    if (left > 0) notes.push(`${left} more ${left === 1 ? 'step is' : 'steps are'} not on this card; send them in your next message.`);
+    const payload: ActionPayload = { kind: 'linear_batch', askerName, steps };
+    const today = berlinDate(this.options.clock());
+    const limit = TELEGRAM_MAX_TEXT - CARD_MARGIN;
+    if (visibleLength(cardText(payload, 'pending', undefined, today)) > limit || visibleLength(cardResultText(payload, 'done', undefined, today)) > limit) {
+      throw new ToolInputError('These changes are too long for one card. Split them into smaller batches and propose each again. Nothing was proposed.');
+    }
+    return { payload, notes };
+  }
+
+  /** One linear_batch step resolved by the builder of its single tool. */
+  private async buildStep(
+    askerName: string,
+    step: ToolInput<'linear_batch'>['steps'][number],
+    scope: OfficerScope | null,
+    context: ToolContext,
+    labelCache: Map<string, Promise<LinearLabel[]>>,
+  ): Promise<BatchStep> {
+    switch (step.action) {
+      case 'create': {
+        const { kind: _kind, askerName: _askerName, ...fields } = await this.buildCreate(askerName, step, scope, context);
+        return { action: 'create', ...fields };
+      }
+      case 'update': {
+        const { kind: _kind, askerName: _askerName, ...fields } = await this.buildIssueUpdate(askerName, step, scope, labelCache);
+        return { action: 'update', ...fields };
+      }
+      case 'comment': {
+        const { kind: _kind, askerName: _askerName, ...fields } = await this.buildComment(askerName, step, scope);
+        return { action: 'comment', ...fields };
+      }
     }
   }
 

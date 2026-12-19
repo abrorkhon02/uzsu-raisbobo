@@ -4,7 +4,7 @@ import { REGISTER_FIELDS, type RegisterField } from '../register/fields';
 import { berlinDateTime } from '../clock';
 import { priorityLabel, type IssueUpdate, type LinearClient, type LinearIssue } from '../linear/types';
 import { WRITABLE_PROPERTY_TYPES } from '../notion/types';
-import { MAX_LABEL_NAME_CHARS, MAX_MEETING_DESCRIPTION_CHARS, MAX_MEETING_INVITEES, MAX_MEETING_TITLE_CHARS, MAX_MEETING_MINUTES, MIN_MEETING_MINUTES, MAX_LABELS, MAX_POLL_OPTION_CHARS, MAX_POLL_OPTIONS, MAX_POLL_QUESTION_CHARS, MAX_REMINDER_TEXT_CHARS, MAX_TITLE_CHARS, MAX_UPDATE_ISSUES, MIN_POLL_OPTIONS, MIN_UPDATE_ISSUES, REMINDER_REPEATS } from './definitions';
+import { MAX_LABEL_NAME_CHARS, MAX_MEETING_DESCRIPTION_CHARS, MAX_MEETING_INVITEES, MAX_MEETING_TITLE_CHARS, MAX_MEETING_MINUTES, MIN_MEETING_MINUTES, MAX_LABELS, MAX_POLL_OPTION_CHARS, MAX_POLL_OPTIONS, MAX_POLL_QUESTION_CHARS, MAX_REMINDER_TEXT_CHARS, MAX_BATCH_CARD_STEPS, MAX_TITLE_CHARS, MIN_POLL_OPTIONS, REMINDER_REPEATS } from './definitions';
 import { safeUrl } from '../reminders/html';
 import { htmlToPlain } from '../format/html';
 import { escapeHtml, singleLine, textBlock } from '../text';
@@ -14,8 +14,8 @@ import {
   MAX_TITLE_ON_CARD,
   sentence,
   shown,
-  updateIssuesResultLinks,
-  updateIssuesResultText,
+  batchResultLinks,
+  batchResultText,
   type IssueChangeFields,
 } from '../services/updateIssues';
 
@@ -84,6 +84,32 @@ const chatTarget = {
   replyTo: z.number().int().optional(),
 };
 
+/** The fields of a new issue as a create_issue card and a create step of a linear_batch card hold them. */
+const createIssueFields = {
+  teamId: z.string().min(1),
+  teamName: z.string(),
+  /** The workspace label, shown on the card only when several are configured. */
+  teamWorkspace: z.string().nullable().optional(),
+  title: z.string().min(1),
+  description: z.string().nullable(),
+  /** Link to the Telegram message the issue was made from, built by code; written to the issue description, not shown on the card. */
+  sourceUrl: z.string().optional(),
+  assigneeId: z.string().nullable(),
+  assigneeName: z.string().nullable(),
+  dueDate: z.string().nullable(),
+  /** Linear priority number, 0 to 4; absent or 0 means none. */
+  priority: z.number().int().min(0).max(4).optional(),
+  labelIds: labelIdList.optional(),
+  labelNames: labelNameList.optional(),
+};
+
+/** One step of a linear_batch card: a new issue, a change to an existing issue, or a comment on one. */
+const batchStepSchema = z.discriminatedUnion('action', [
+  z.object({ action: z.literal('create'), ...createIssueFields }).superRefine(checkLabels),
+  z.object({ action: z.literal('update'), ...issueRef, ...issueChangeFields }).superRefine(checkLabels),
+  z.object({ action: z.literal('comment'), ...issueRef, body: z.string().min(1) }),
+]);
+
 export const payloadSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('set_due_date'), askerName: z.string(), ...issueRef, dueDate: z.string().nullable() }),
   z.object({ kind: z.literal('set_state'), askerName: z.string(), ...issueRef, stateId: z.string().min(1), stateName: z.string() }),
@@ -103,30 +129,12 @@ export const payloadSchema = z.discriminatedUnion('kind', [
     })
     .superRefine(checkLabels),
   z.object({
-    kind: z.literal('update_issues'),
+    kind: z.literal('linear_batch'),
     askerName: z.string(),
-    items: z.array(z.object({ ...issueRef, ...issueChangeFields }).superRefine(checkLabels)).min(MIN_UPDATE_ISSUES).max(MAX_UPDATE_ISSUES),
+    steps: z.array(batchStepSchema).min(1).max(MAX_BATCH_CARD_STEPS),
   }),
   z.object({ kind: z.literal('add_comment'), askerName: z.string(), ...issueRef, body: z.string().min(1) }),
-  z.object({
-    kind: z.literal('create_issue'),
-    askerName: z.string(),
-    teamId: z.string().min(1),
-    teamName: z.string(),
-    /** The workspace label, shown on the card only when several are configured. */
-    teamWorkspace: z.string().nullable().optional(),
-    title: z.string().min(1),
-    description: z.string().nullable(),
-    /** Link to the Telegram message the issue was made from, built by code; written to the issue description, not shown on the card. */
-    sourceUrl: z.string().optional(),
-    assigneeId: z.string().nullable(),
-    assigneeName: z.string().nullable(),
-    dueDate: z.string().nullable(),
-    /** Linear priority number, 0 to 4; absent or 0 means none. */
-    priority: z.number().int().min(0).max(4).optional(),
-    labelIds: labelIdList.optional(),
-    labelNames: labelNameList.optional(),
-  }).superRefine(checkLabels),
+  z.object({ kind: z.literal('create_issue'), askerName: z.string(), ...createIssueFields }).superRefine(checkLabels),
   z.object({
     kind: z.literal('linear_invite'),
     askerName: z.string(),
@@ -297,14 +305,38 @@ export const payloadSchema = z.discriminatedUnion('kind', [
 
 export type ActionPayload = z.infer<typeof payloadSchema>;
 
-/** One issue of an update_issues card, as the card and the press show it. */
-export type UpdateIssueItemPayload = Extract<ActionPayload, { kind: 'update_issues' }>['items'][number];
+/** A linear_batch card. */
+export type BatchPayload = Extract<ActionPayload, { kind: 'linear_batch' }>;
 
-/** What happened to one item of an update_issues card when the press ran it. */
+/** One step of a linear_batch card, as the card and the press show it. */
+export type BatchStep = BatchPayload['steps'][number];
+
+/** The single-change payload one batch step runs as at the press: the same checks and the same Linear call as its own card. */
+export function stepPayload(askerName: string, step: BatchStep): Extract<ActionPayload, { kind: 'create_issue' | 'update_issue' | 'add_comment' }> {
+  switch (step.action) {
+    case 'create': {
+      const { action: _action, ...fields } = step;
+      return { kind: 'create_issue', askerName, ...fields };
+    }
+    case 'update': {
+      const { action: _action, ...fields } = step;
+      return { kind: 'update_issue', askerName, ...fields };
+    }
+    case 'comment': {
+      const { action: _action, ...fields } = step;
+      return { kind: 'add_comment', askerName, ...fields };
+    }
+  }
+}
+
+/** What happened to one step of a linear_batch card when the press ran it. */
 export interface IssuesItemResult {
   state: 'done' | 'failed' | 'not_run';
-  /** Why an officer's item was refused at the press, when it was. */
+  /** Why an officer's step was refused at the press, when it was. */
   note?: LinearNote;
+  /** The key and page of the issue a create step made. */
+  identifier?: string;
+  url?: string;
 }
 
 /** A poll or pin: an action done in the chat of its card. */
@@ -330,8 +362,20 @@ export function isMeetingAction(payload: ActionPayload): payload is MeetingActio
   return MEETING_KINDS.includes(payload.kind);
 }
 
+/** A card stored as update_issues before linear_batch replaced it, as the linear_batch card of the same update steps. */
+function upgradeStored(value: unknown): unknown {
+  if (typeof value !== 'object' || value === null) return value;
+  const stored = value as { kind?: unknown; askerName?: unknown; items?: unknown };
+  if (stored.kind !== 'update_issues' || !Array.isArray(stored.items)) return value;
+  return {
+    kind: 'linear_batch',
+    askerName: stored.askerName,
+    steps: stored.items.map((item: unknown) => (typeof item === 'object' && item !== null ? { action: 'update', ...item } : item)),
+  };
+}
+
 export function parsePayload(value: unknown): ActionPayload | null {
-  const result = payloadSchema.safeParse(value);
+  const result = payloadSchema.safeParse(upgradeStored(value));
   return result.success ? result.data : null;
 }
 
@@ -343,7 +387,7 @@ export function payloadIdentifier(payload: ActionPayload): string | null {
     case 'save_fact':
     case 'forget_message':
     case 'update_person':
-    case 'update_issues':
+    case 'linear_batch':
     case 'notion_create_page':
     case 'notion_append':
     case 'notion_update_property':
@@ -451,6 +495,45 @@ function updateChangeLines(change: IssueChangeFields, today?: string): string[] 
   return lines;
 }
 
+/** The identifier of an existing issue on a step line, as a link to its page when the link is safe. */
+function stepIssue(ref: { identifier: string; url?: string | undefined }): string {
+  const identifier = escapeHtml(shown(ref.identifier, 32));
+  const url = ref.url === undefined ? null : safeUrl(ref.url);
+  return url === null ? identifier : `<a href="${escapeHtml(url)}">${identifier}</a>`;
+}
+
+/** How long a comment excerpt on a step line may be. */
+const MAX_COMMENT_ON_STEP = 80;
+
+/** The comment text the person asked for, without the prefix naming them. */
+function commentText(askerName: string, body: string): string {
+  const prefix = `${commentPrefix(askerName)}\n\n`;
+  return body.startsWith(prefix) ? body.slice(prefix.length) : body;
+}
+
+/** One step of a linear_batch card on one line, escaped HTML: what it does, to which issue or new title, for whom and by when. */
+function batchStepLine(askerName: string, step: BatchStep, today: string | undefined): string {
+  switch (step.action) {
+    case 'create': {
+      const facts = [
+        shown(step.title, MAX_TITLE_ON_CARD),
+        step.assigneeName === null ? null : shown(step.assigneeName),
+        step.dueDate === null ? null : `due ${dayLabel(step.dueDate, today)}`,
+        step.priority ? `priority ${priorityLabel(step.priority) ?? String(step.priority)}` : null,
+        step.labelNames && step.labelNames.length > 0 ? `${labelWord(step.labelNames)} ${step.labelNames.map((name) => shown(name, MAX_LABEL_NAME_CHARS)).join(', ')}` : null,
+      ].filter((fact): fact is string => fact !== null);
+      const team = `${step.teamWorkspace ? `${shown(step.teamWorkspace, 32)}: ` : ''}${shown(step.teamName)}`;
+      return escapeHtml(`Create in ${team}: ${facts.join(', ')}`);
+    }
+    case 'update': {
+      const changes = updateChangeLines(step, today).map((line) => line.charAt(0).toLowerCase() + line.slice(1));
+      return `${stepIssue(step)}: ${escapeHtml(changes.length === 0 ? 'no change' : changes.join(', '))}`;
+    }
+    case 'comment':
+      return `Comment on ${stepIssue(step)}: ${escapeHtml(shown(commentText(askerName, step.body), MAX_COMMENT_ON_STEP))}`;
+  }
+}
+
 function cardParts(payload: ActionPayload, today?: string): CardParts {
   switch (payload.kind) {
     case 'set_due_date':
@@ -471,19 +554,15 @@ function cardParts(payload: ActionPayload, today?: string): CardParts {
       };
     case 'update_issue':
       return { header: updateChangeLines(payload, today).join('\n'), issue: issueLine(payload), detail: null, block: null };
-    case 'update_issues': {
-      const blocks = payload.items.map((item) => [issueLine(item), ...updateChangeLines(item, today).map((line) => escapeHtml(line))].join('\n'));
-      return { header: `Update ${payload.items.length} issues`, issue: blocks.join('\n\n'), detail: null, block: null };
-    }
-    case 'add_comment': {
-      const prefix = `${commentPrefix(payload.askerName)}\n\n`;
+    case 'linear_batch':
       return {
-        header: 'Comment',
-        issue: issueLine(payload),
+        header: `${payload.steps.length} Linear ${payload.steps.length === 1 ? 'change' : 'changes'}`,
+        issue: payload.steps.map((step, index) => `${index + 1}. ${batchStepLine(payload.askerName, step, today)}`).join('\n'),
         detail: null,
-        block: quote(payload.body.startsWith(prefix) ? payload.body.slice(prefix.length) : payload.body),
+        block: null,
       };
-    }
+    case 'add_comment':
+      return { header: 'Comment', issue: issueLine(payload), detail: null, block: quote(commentText(payload.askerName, payload.body)) };
     case 'linear_invite': {
       const rows = [
         payload.workspace === null ? null : `Workspace: ${shown(payload.workspace, 32)}`,
@@ -671,8 +750,8 @@ function resultTarget(payload: ActionPayload): string {
     case 'update_issue':
     case 'add_comment':
       return escapeHtml(shown(payload.identifier, 32));
-    case 'update_issues':
-      return escapeHtml(shown(`${payload.items.length} issues`, 32));
+    case 'linear_batch':
+      return escapeHtml(shown(`${payload.steps.length} Linear ${payload.steps.length === 1 ? 'change' : 'changes'}`, 32));
     case 'create_issue':
       return escapeHtml(shown(payload.title, MAX_TITLE_ON_CARD));
     case 'linear_invite':
@@ -713,7 +792,7 @@ export function cardResultText(
   results?: readonly IssuesItemResult[],
   targets?: readonly InviteTargetResult[],
 ): string {
-  if (payload.kind === 'update_issues') return updateIssuesResultText(payload, state, today, note, results);
+  if (payload.kind === 'linear_batch') return batchResultText(payload, state, today, note, results);
   if (state === 'cancelled') return cardStatus.cancelled;
   if (state === 'failed' && payload.kind === 'linear_invite' && targets !== undefined && targets.length > 0) {
     const person = escapeHtml(shown(payload.personLabel, MAX_TITLE_ON_CARD));
@@ -862,9 +941,11 @@ export function singleIssueLink(payload: ActionPayload): { label: string; url: s
     case 'add_comment':
       ref = payload;
       break;
-    case 'update_issues':
-      if (payload.items.length === 1) ref = payload.items[0] ?? null;
+    case 'linear_batch': {
+      const only = payload.steps.length === 1 ? payload.steps[0] : undefined;
+      if (only !== undefined && only.action !== 'create') ref = only;
       break;
+    }
     default:
       break;
   }
@@ -873,8 +954,8 @@ export function singleIssueLink(payload: ActionPayload): { label: string; url: s
 }
 
 /**
- * The URL buttons of a resolved card: one Open button per succeeded issue of an
- * update_issues card, at most five in all; otherwise the single link.
+ * The URL buttons of a resolved card: one Open button per succeeded step of a
+ * linear_batch card, at most five in all; otherwise the single link.
  */
 export function cardResultLinks(
   payload: ActionPayload,
@@ -882,7 +963,7 @@ export function cardResultLinks(
   created?: CreatedIssue,
   results?: readonly IssuesItemResult[],
 ): { label: string; url: string }[] {
-  if (payload.kind === 'update_issues') return updateIssuesResultLinks(payload, state, results);
+  if (payload.kind === 'linear_batch') return batchResultLinks(payload, state, results);
   const link = cardResultLink(payload, state, created);
   return link === null ? [] : [link];
 }
@@ -898,7 +979,7 @@ function cardSections(payload: ActionPayload, state: CardState, created: Created
 /** The status line under a card: each kind has its own wording. */
 function statusLine(payload: ActionPayload, state: CardState, note: CardNote | undefined): string | null {
   switch (payload.kind) {
-    case 'update_issues':
+    case 'linear_batch':
       return state === 'failed' && isLinearNote(note) ? linearStatus.rejected[note] : cardStatus[state];
     case 'linear_invite':
       if (state === 'failed') return note === 'no_admin' ? inviteStatus.noAdmin(payload.workspace) : inviteStatus.failed;
@@ -1203,8 +1284,8 @@ export async function executeAction(linear: LinearClient, payload: ActionPayload
     case 'notion_append':
     case 'notion_update_property':
       throw new Error('a Notion write is run by the action service, never through Linear');
-    case 'update_issues':
-      throw new Error('a multi-issue card is run item by item by the action service, never through Linear');
+    case 'linear_batch':
+      throw new Error('a multi-step card is run step by step by the action service, never through Linear');
     case 'create_poll':
     case 'close_poll':
     case 'pin_message':

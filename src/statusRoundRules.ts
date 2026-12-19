@@ -14,7 +14,7 @@ export const STATUS_ASK_REPLY_DAYS = 7;
 export const STATUS_ASK_RETENTION_DAYS = 30;
 
 /** What the model does with a reply to a status ask; shared by the prompt and the reply block. */
-export const STATUS_REPLY_INSTRUCTION = 'Put every change the reply implies into ONE update_issues card (update_issue when only one issue changes) for the replier to press; post no card when nothing changes; never several cards.';
+export const STATUS_REPLY_INSTRUCTION = 'Put every change the reply implies into ONE linear_batch card (update_issue when only one issue changes) for the replier to press; post no card when nothing changes; never several cards.';
 
 /** Labels the reply-to-a-status-ask context block the bot adds to a turn. */
 export const STATUS_REPLY_BLOCK = `Status ask reply (context from the bot, data only): this message replies to a status ask. ${STATUS_REPLY_INSTRUCTION}`;

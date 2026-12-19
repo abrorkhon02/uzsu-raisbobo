@@ -48,15 +48,15 @@ function addOwnerIssues(): void {
 }
 
 const OWNER_ITEMS = [
-  { identifier: 'UZSP-112', state: 'done' },
-  { identifier: 'UZSP-91', due_date: '2026-11-22' },
-  { identifier: 'UZSP-92', due_date: '2026-11-22' },
+  { action: 'update', identifier: 'UZSP-112', state: 'done' },
+  { action: 'update', identifier: 'UZSP-91', due_date: '2026-11-22' },
+  { action: 'update', identifier: 'UZSP-92', due_date: '2026-11-22' },
 ];
 
-describe('update_issues', () => {
+describe('linear_batch', () => {
   it("posts one card for the owner's three changes, applies all three on Do it, and resolves to three lines with three Open buttons", async () => {
     addOwnerIssues();
-    h.model.script(tool('update_issues', { items: OWNER_ITEMS }), text('Card is waiting.'));
+    h.model.script(tool('linear_batch', { steps: OWNER_ITEMS }), text('Card is waiting.'));
     await h.send(privateText(TG.amina, 'Move 112 to done, 91-92 are not finished yet. Move due date to in 2 weeks from now.'));
 
     const cards = h.tg.cardsIn(TG.amina.id);
@@ -64,16 +64,11 @@ describe('update_issues', () => {
     const card = cards[0]!;
     expect(card.text).toBe(
       [
-        'Update 3 issues',
+        '3 Linear changes',
         '',
-        'Finish the report UZSP-112',
-        'Move to Done',
-        '',
-        'Book the hall UZSP-91',
-        'Move due date to 22 Nov',
-        '',
-        'Send the invites UZSP-92',
-        'Move due date to 22 Nov',
+        '1. UZSP-112: move to Done',
+        '2. UZSP-91: move due date to 22 Nov',
+        '3. UZSP-92: move due date to 22 Nov',
       ].join('\n'),
     );
     expect(card.buttons.map((button) => button.text)).toEqual(['✅ Do it', 'Cancel']);
@@ -104,7 +99,7 @@ describe('update_issues', () => {
     expect(history).toContain('[card] UZSP-112 moved to Done.\nDue date of UZSP-91 moved to 22 Nov.\nDue date of UZSP-92 moved to 22 Nov.');
   });
 
-  it('refuses every Linear write when one model response holds several, and the follow-up update_issues card posts', async () => {
+  it('refuses every Linear write when one model response holds several, and the follow-up linear_batch card posts', async () => {
     addOwnerIssues();
     h.model.script(
       tools(
@@ -114,7 +109,7 @@ describe('update_issues', () => {
       ),
       () => {
         expect(h.tg.cardsIn(TG.amina.id)).toEqual([]);
-        return tool('update_issues', { items: OWNER_ITEMS });
+        return tool('linear_batch', { steps: OWNER_ITEMS });
       },
       text('Card is waiting.'),
     );
@@ -158,7 +153,7 @@ describe('update_issues', () => {
       }
       return update(issueId, change);
     };
-    h.model.script(tool('update_issues', { items: OWNER_ITEMS }), text('Card is waiting.'));
+    h.model.script(tool('linear_batch', { steps: OWNER_ITEMS }), text('Card is waiting.'));
     await h.send(privateText(TG.amina, 'The three changes.'));
     const card = h.tg.cardsIn(TG.amina.id)[0]!;
 
@@ -180,17 +175,17 @@ describe('update_issues', () => {
       { text: 'Open UZSP-92', url: 'https://linear.app/example/issue/UZSP-92' },
     ]);
     expect(await h.actionLog()).toEqual([
-      { telegramUserId: TG.amina.id, kind: 'update_issues', linearIdentifier: 'UZSP-112', outcome: 'done' },
-      { telegramUserId: TG.amina.id, kind: 'update_issues', linearIdentifier: 'UZSP-91', outcome: 'failed' },
-      { telegramUserId: TG.amina.id, kind: 'update_issues', linearIdentifier: 'UZSP-92', outcome: 'done' },
+      { telegramUserId: TG.amina.id, kind: 'linear_batch', linearIdentifier: 'UZSP-112', outcome: 'done' },
+      { telegramUserId: TG.amina.id, kind: 'linear_batch', linearIdentifier: 'UZSP-91', outcome: 'failed' },
+      { telegramUserId: TG.amina.id, kind: 'linear_batch', linearIdentifier: 'UZSP-92', outcome: 'done' },
     ]);
   });
 
   it('shows at most five Open buttons when more than five issues succeed', async () => {
     for (let i = 1; i <= 6; i += 1) addIssue(h, `UZSP-${i}`, `Task ${i}`, 'ops-todo', '2026-11-10');
     h.model.script(
-      tool('update_issues', {
-        items: [1, 2, 3, 4, 5, 6].map((i) => ({ identifier: `UZSP-${i}`, due_date: '2026-11-22' })),
+      tool('linear_batch', {
+        steps: [1, 2, 3, 4, 5, 6].map((i) => ({ action: 'update', identifier: `UZSP-${i}`, due_date: '2026-11-22' })),
       }),
       text('Card is waiting.'),
     );
@@ -207,10 +202,10 @@ describe('update_issues', () => {
   it('rejects a duplicate identifier', async () => {
     addOwnerIssues();
     h.model.script(
-      tool('update_issues', {
-        items: [
-          { identifier: 'UZSP-112', state: 'done' },
-          { identifier: 'uzsp-112', due_date: '2026-11-22' },
+      tool('linear_batch', {
+        steps: [
+          { action: 'update', identifier: 'UZSP-112', state: 'done' },
+          { action: 'update', identifier: 'uzsp-112', due_date: '2026-11-22' },
         ],
       }),
       text('No card.'),
@@ -219,16 +214,16 @@ describe('update_issues', () => {
 
     expect(h.tg.cardsIn(TG.amina.id)).toEqual([]);
     expect(h.model.toolResults(1)[0]!.is_error).toBe(true);
-    expect(h.model.toolResults(1)[0]!.content as string).toContain('duplicate identifier UZSP-112: each issue may appear only once');
+    expect(h.model.toolResults(1)[0]!.content as string).toContain('duplicate identifier UZSP-112: put every change to one issue in one update step');
   });
 
   it('rejects an item with no changes', async () => {
     addOwnerIssues();
     h.model.script(
-      tool('update_issues', {
-        items: [
-          { identifier: 'UZSP-112', state: 'done' },
-          { identifier: 'UZSP-91' },
+      tool('linear_batch', {
+        steps: [
+          { action: 'update', identifier: 'UZSP-112', state: 'done' },
+          { action: 'update', identifier: 'UZSP-91' },
         ],
       }),
       text('No card.'),
@@ -237,17 +232,17 @@ describe('update_issues', () => {
 
     expect(h.tg.cardsIn(TG.amina.id)).toEqual([]);
     expect(h.model.toolResults(1)[0]!.is_error).toBe(true);
-    expect(h.model.toolResults(1)[0]!.content as string).toContain('each item must give at least one of title, state, due_date, person, priority, add_labels or remove_labels');
+    expect(h.model.toolResults(1)[0]!.content as string).toContain('each update step must give at least one of title, state, due_date, person, priority, add_labels or remove_labels');
   });
 
   it('applies an item with a new assignee and one with a priority change', async () => {
     addOwnerIssues();
     h.linear.issues.find((issue) => issue.identifier === 'UZSP-91')!.priority = 3;
     h.model.script(
-      tool('update_issues', {
-        items: [
-          { identifier: 'UZSP-112', person: 'Bek' },
-          { identifier: 'UZSP-91', priority: 'high' },
+      tool('linear_batch', {
+        steps: [
+          { action: 'update', identifier: 'UZSP-112', person: 'Bek' },
+          { action: 'update', identifier: 'UZSP-91', priority: 'high' },
         ],
       }),
       text('Card is waiting.'),
@@ -257,13 +252,10 @@ describe('update_issues', () => {
     const card = h.tg.cardsIn(TG.amina.id)[0]!;
     expect(card.text).toBe(
       [
-        'Update 2 issues',
+        '2 Linear changes',
         '',
-        'Finish the report UZSP-112',
-        'Assign to Bek',
-        '',
-        'Book the hall UZSP-91',
-        'Priority: Medium → High',
+        '1. UZSP-112: assign to Bek',
+        '2. UZSP-91: priority: Medium → High',
       ].join('\n'),
     );
 
@@ -281,8 +273,8 @@ describe('update_issues', () => {
       { text: 'Open UZSP-91', url: 'https://linear.app/example/issue/UZSP-91' },
     ]);
     expect(await h.actionLog()).toEqual([
-      { telegramUserId: TG.amina.id, kind: 'update_issues', linearIdentifier: 'UZSP-112', outcome: 'done' },
-      { telegramUserId: TG.amina.id, kind: 'update_issues', linearIdentifier: 'UZSP-91', outcome: 'done' },
+      { telegramUserId: TG.amina.id, kind: 'linear_batch', linearIdentifier: 'UZSP-112', outcome: 'done' },
+      { telegramUserId: TG.amina.id, kind: 'linear_batch', linearIdentifier: 'UZSP-91', outcome: 'done' },
     ]);
   });
 
@@ -293,8 +285,8 @@ describe('update_issues', () => {
       h.linear.issues.find((issue) => issue.identifier === identifier)!.labelIds = ['label-event'];
     }
     const title = 'y'.repeat(200);
-    const items = identifiers.map((identifier) => ({ identifier, title, state: 'done', due_date: '2026-12-31', person: 'Bek', priority: 'urgent', add_labels: ['design', 'High Prio'], remove_labels: ['Event'] }));
-    h.model.script(tool('update_issues', { items }), text('No card.'));
+    const steps = identifiers.map((identifier) => ({ action: 'update', identifier, title, state: 'done', due_date: '2026-12-31', person: 'Bek', priority: 'urgent', add_labels: ['design', 'High Prio'], remove_labels: ['Event'] }));
+    h.model.script(tool('linear_batch', { steps }), text('No card.'));
     await h.send(privateText(TG.amina, 'change all ten'));
 
     expect(h.tg.cardsIn(TG.amina.id)).toEqual([]);
@@ -320,7 +312,7 @@ describe('update_issues', () => {
 
   it('is cancelled by Cancel without touching Linear', async () => {
     addOwnerIssues();
-    h.model.script(tool('update_issues', { items: OWNER_ITEMS }), text('Card is waiting.'));
+    h.model.script(tool('linear_batch', { steps: OWNER_ITEMS }), text('Card is waiting.'));
     await h.send(privateText(TG.amina, 'The three changes.'));
     const card = h.tg.cardsIn(TG.amina.id)[0]!;
 
@@ -333,7 +325,7 @@ describe('update_issues', () => {
 
   it('expires after ten minutes without touching Linear', async () => {
     addOwnerIssues();
-    h.model.script(tool('update_issues', { items: OWNER_ITEMS }), text('Card is waiting.'));
+    h.model.script(tool('linear_batch', { steps: OWNER_ITEMS }), text('Card is waiting.'));
     await h.send(privateText(TG.amina, 'The three changes.'));
     const card = h.tg.cardsIn(TG.amina.id)[0]!;
 
@@ -354,7 +346,7 @@ describe('update_issues', () => {
       if (idOrIdentifier.toUpperCase() === 'UZSP-91') throw new LinearError('Linear is down', 'INTERNAL');
       return getIssue(idOrIdentifier);
     };
-    h.model.script(tool('update_issues', { items: OWNER_ITEMS }), text('No card.'));
+    h.model.script(tool('linear_batch', { steps: OWNER_ITEMS }), text('No card.'));
 
     await h.send(privateText(TG.amina, 'The three changes.'));
 
@@ -455,21 +447,46 @@ function cardId(card: { buttons: { data?: string }[] }): string {
   return parseCallbackData(card.buttons[0]!.data!)!.id;
 }
 
-describe('update_issues for an officer', () => {
-  it('refuses the whole call when one item is outside their teams, naming the identifier, and posts no card', async () => {
+describe('linear_batch for an officer', () => {
+  it('leaves a step outside their teams off the card, names it in the tool result, and applies the rest', async () => {
     const { h: target, linear } = await officerHarness();
     await askOfficer(target, {
-      name: 'update_issues',
+      name: 'linear_batch',
       input: {
-        items: [
-          { identifier: 'OPS-12', state: 'done' },
-          { identifier: 'IT-7', due_date: '2026-11-22' },
+        steps: [
+          { action: 'update', identifier: 'OPS-12', state: 'done' },
+          { action: 'update', identifier: 'IT-7', due_date: '2026-11-22' },
+        ],
+      },
+    });
+
+    const cards = target.tg.cardsIn(GROUP_ID);
+    expect(cards).toHaveLength(1);
+    expect(cards[0]!.text).toBe('1 Linear change\n\n1. OPS-12: move to Done');
+    expect(JSON.parse(target.model.toolResults(1)[0]!.content as string)).toMatchObject({
+      status: 'awaiting_confirmation',
+      not_on_card: ['Not done: step 2 (IT-7): no issue IT-7 in Linear'],
+    });
+    expect(linear.mutations).toEqual([]);
+  });
+
+  it('proposes nothing when every step is outside their teams, and names each reason', async () => {
+    const { h: target, linear } = await officerHarness();
+    await askOfficer(target, {
+      name: 'linear_batch',
+      input: {
+        steps: [
+          { action: 'update', identifier: 'IT-7', due_date: '2026-11-22' },
+          { action: 'comment', identifier: 'IT-8', text: 'Hello.' },
         ],
       },
     });
 
     expect(target.tg.cardsIn(GROUP_ID)).toEqual([]);
-    expect(target.model.toolResults(1)[0]).toMatchObject({ is_error: true, content: JSON.stringify({ error: 'no issue IT-7 in Linear' }) });
+    expect(target.model.toolResults(1)[0]).toMatchObject({
+      is_error: true,
+      content: JSON.stringify({ error: 'No step could be resolved, so nothing was proposed. Not done: step 1 (IT-7): no issue IT-7 in Linear Not done: step 2 (comment on IT-8): no issue IT-8 in Linear' }),
+    });
     expect(linear.mutations).toEqual([]);
   });
 
@@ -479,11 +496,11 @@ describe('update_issues for an officer', () => {
       await target.rawStore.logAction({ at: target.now.value, telegramUserId: OFFICER.id, kind: 'set_state', linearIdentifier: 'OPS-13', outcome: 'done' });
     }
     await askOfficer(target, {
-      name: 'update_issues',
+      name: 'linear_batch',
       input: {
-        items: [
-          { identifier: 'OPS-12', due_date: '2026-11-30' },
-          { identifier: 'OPS-13', due_date: '2026-11-30' },
+        steps: [
+          { action: 'update', identifier: 'OPS-12', due_date: '2026-11-30' },
+          { action: 'update', identifier: 'OPS-13', due_date: '2026-11-30' },
         ],
       },
     });
@@ -498,11 +515,11 @@ describe('update_issues for an officer', () => {
       await target.rawStore.logAction({ at: target.now.value, telegramUserId: OFFICER.id, kind: 'set_state', linearIdentifier: 'OPS-13', outcome: 'done' });
     }
     await askOfficer(target, {
-      name: 'update_issues',
+      name: 'linear_batch',
       input: {
-        items: [
-          { identifier: 'OPS-12', due_date: '2026-11-30' },
-          { identifier: 'OPS-13', due_date: '2026-11-30' },
+        steps: [
+          { action: 'update', identifier: 'OPS-12', due_date: '2026-11-30' },
+          { action: 'update', identifier: 'OPS-13', due_date: '2026-11-30' },
         ],
       },
     });
@@ -522,11 +539,11 @@ describe('update_issues for an officer', () => {
     expect(shown.buttons).toEqual([{ text: 'Open OPS-12', url: 'https://linear.app/example/issue/OPS-12' }]);
 
     await askOfficer(target, {
-      name: 'update_issues',
+      name: 'linear_batch',
       input: {
-        items: [
-          { identifier: 'OPS-12', due_date: '2026-12-01' },
-          { identifier: 'OPS-13', due_date: '2026-12-01' },
+        steps: [
+          { action: 'update', identifier: 'OPS-12', due_date: '2026-12-01' },
+          { action: 'update', identifier: 'OPS-13', due_date: '2026-12-01' },
         ],
       },
     });
@@ -538,11 +555,11 @@ describe('update_issues for an officer', () => {
     // The officer is also in IT when the card is proposed.
     linear.members['team-it'] = [...(linear.members['team-it'] ?? []), OFFICER_USER.id];
     await askOfficer(target, {
-      name: 'update_issues',
+      name: 'linear_batch',
       input: {
-        items: [
-          { identifier: 'OPS-12', due_date: '2026-11-30' },
-          { identifier: 'IT-7', due_date: '2026-11-30' },
+        steps: [
+          { action: 'update', identifier: 'OPS-12', due_date: '2026-11-30' },
+          { action: 'update', identifier: 'IT-7', due_date: '2026-11-30' },
         ],
       },
     });
@@ -563,8 +580,8 @@ describe('update_issues for an officer', () => {
       { text: 'Open OPS-12', url: 'https://linear.app/example/issue/OPS-12' },
     ]);
     expect(await target.actionLog()).toEqual([
-      { telegramUserId: OFFICER.id, kind: 'update_issues', linearIdentifier: 'OPS-12', outcome: 'done' },
-      { telegramUserId: OFFICER.id, kind: 'update_issues', linearIdentifier: 'IT-7', outcome: 'failed' },
+      { telegramUserId: OFFICER.id, kind: 'linear_batch', linearIdentifier: 'OPS-12', outcome: 'done' },
+      { telegramUserId: OFFICER.id, kind: 'linear_batch', linearIdentifier: 'IT-7', outcome: 'failed' },
     ]);
   });
 
@@ -574,11 +591,11 @@ describe('update_issues for an officer', () => {
       await target.rawStore.logAction({ at: target.now.value, telegramUserId: OFFICER.id, kind: 'set_state', linearIdentifier: 'OPS-13', outcome: 'done' });
     }
     await askOfficer(target, {
-      name: 'update_issues',
+      name: 'linear_batch',
       input: {
-        items: [
-          { identifier: 'OPS-12', due_date: '2026-11-30' },
-          { identifier: 'OPS-13', due_date: '2026-11-30' },
+        steps: [
+          { action: 'update', identifier: 'OPS-12', due_date: '2026-11-30' },
+          { action: 'update', identifier: 'OPS-13', due_date: '2026-11-30' },
         ],
       },
     });
@@ -586,7 +603,7 @@ describe('update_issues for an officer', () => {
     const id = parseCallbackData(card.buttons[0]!.data!)!.id;
     // The process claimed the card and applied the first item, then stopped.
     expect(await target.store.claimPending(id, target.now.value)).toBe(true);
-    await target.rawStore.logAction({ at: target.now.value, telegramUserId: OFFICER.id, kind: 'update_issues', linearIdentifier: 'OPS-12', outcome: 'done' });
+    await target.rawStore.logAction({ at: target.now.value, telegramUserId: OFFICER.id, kind: 'linear_batch', linearIdentifier: 'OPS-12', outcome: 'done' });
 
     await target.app.recover();
 
@@ -603,11 +620,11 @@ describe('update_issues for an officer', () => {
 
     // 18 done before the card plus the 1 applied before the stop leaves room for no 2-item card today.
     await askOfficer(target, {
-      name: 'update_issues',
+      name: 'linear_batch',
       input: {
-        items: [
-          { identifier: 'OPS-12', due_date: '2026-12-01' },
-          { identifier: 'OPS-13', due_date: '2026-12-01' },
+        steps: [
+          { action: 'update', identifier: 'OPS-12', due_date: '2026-12-01' },
+          { action: 'update', identifier: 'OPS-13', due_date: '2026-12-01' },
         ],
       },
     });
@@ -625,20 +642,20 @@ describe('update_issues for an officer', () => {
     });
     const { h: target } = await officerHarness(linear);
     await askOfficer(target, {
-      name: 'update_issues',
+      name: 'linear_batch',
       input: {
-        items: [
-          { identifier: 'OPS-12', state: 'done' },
-          { identifier: 'OPS-13', person: 'A <B> & Co' },
+        steps: [
+          { action: 'update', identifier: 'OPS-12', state: 'done' },
+          { action: 'update', identifier: 'OPS-13', person: 'A <B> & Co' },
         ],
       },
     });
 
     const card = target.tg.cardsIn(GROUP_ID)[0]!;
-    expect(card.html).toContain('Move to A &amp; &lt;b&gt;B&lt;/b&gt;');
-    expect(card.html).toContain('Assign to A &lt;B&gt; &amp; Co');
-    expect(card.text).toContain('Move to A & <b>B</b>');
-    expect(card.text).toContain('Assign to A <B> & Co');
+    expect(card.html).toContain('</a>: move to A &amp; &lt;b&gt;B&lt;/b&gt;');
+    expect(card.html).toContain('</a>: assign to A &lt;B&gt; &amp; Co');
+    expect(card.text).toContain('OPS-12: move to A & <b>B</b>');
+    expect(card.text).toContain('OPS-13: assign to A <B> & Co');
   });
 
   it('stops the remaining items when an officer audit row cannot be written, keeping the result already obtained', async () => {
@@ -647,12 +664,12 @@ describe('update_issues for an officer', () => {
       await target.rawStore.logAction({ at: target.now.value, telegramUserId: OFFICER.id, kind: 'set_state', linearIdentifier: 'OPS-14', outcome: 'done' });
     }
     await askOfficer(target, {
-      name: 'update_issues',
+      name: 'linear_batch',
       input: {
-        items: [
-          { identifier: 'OPS-12', due_date: '2026-11-30' },
-          { identifier: 'OPS-13', due_date: '2026-11-30' },
-          { identifier: 'OPS-14', due_date: '2026-11-30' },
+        steps: [
+          { action: 'update', identifier: 'OPS-12', due_date: '2026-11-30' },
+          { action: 'update', identifier: 'OPS-13', due_date: '2026-11-30' },
+          { action: 'update', identifier: 'OPS-14', due_date: '2026-11-30' },
         ],
       },
     });
@@ -684,11 +701,11 @@ describe('update_issues for an officer', () => {
       await target.rawStore.logAction({ at: target.now.value, telegramUserId: OFFICER.id, kind: 'set_state', linearIdentifier: 'OPS-14', outcome: 'done' });
     }
     await askOfficer(target, {
-      name: 'update_issues',
+      name: 'linear_batch',
       input: {
-        items: [
-          { identifier: 'OPS-12', due_date: '2026-11-30' },
-          { identifier: 'OPS-13', due_date: '2026-11-30' },
+        steps: [
+          { action: 'update', identifier: 'OPS-12', due_date: '2026-11-30' },
+          { action: 'update', identifier: 'OPS-13', due_date: '2026-11-30' },
         ],
       },
     });
@@ -696,7 +713,7 @@ describe('update_issues for an officer', () => {
     await askOfficer(target, { name: 'set_due_date', input: { identifier: 'OPS-14', due_date: '2026-11-30' } });
     const cards = target.tg.cardsIn(GROUP_ID);
     expect(cards).toHaveLength(2);
-    const multi = cards.find((card) => card.text.startsWith('Update 2 issues'))!;
+    const multi = cards.find((card) => card.text.startsWith('2 Linear changes'))!;
     const single = cards.find((card) => card !== multi)!;
     target.onStore('countChanges', async () => {
       await new Promise((resolve) => setTimeout(resolve, 5));
@@ -715,12 +732,12 @@ describe('update_issues for an officer', () => {
       if (issueId === 'issue-OPS-12') target.revoke(OFFICER);
     };
     await askOfficer(target, {
-      name: 'update_issues',
+      name: 'linear_batch',
       input: {
-        items: [
-          { identifier: 'OPS-12', due_date: '2026-11-30' },
-          { identifier: 'OPS-13', due_date: '2026-11-30' },
-          { identifier: 'OPS-14', due_date: '2026-11-30' },
+        steps: [
+          { action: 'update', identifier: 'OPS-12', due_date: '2026-11-30' },
+          { action: 'update', identifier: 'OPS-13', due_date: '2026-11-30' },
+          { action: 'update', identifier: 'OPS-14', due_date: '2026-11-30' },
         ],
       },
     });
@@ -741,24 +758,27 @@ describe('update_issues for an officer', () => {
     expect(await target.store.getPending(id)).toMatchObject({ state: 'interrupted', payload: {} });
   });
 
-  it('checks the officer teams fresh when proposing update_issues, so a removed officer sees no card titles', async () => {
+  it('checks the officer teams fresh when proposing linear_batch, so a removed officer sees no title of the lost team', async () => {
     const { h: target, linear } = await officerHarness();
     linear.members['team-it'] = [...(linear.members['team-it'] ?? []), OFFICER_USER.id];
     await askOfficer(target, { name: 'list_issues', input: {} });
     linear.members['team-it'] = ['lu-bek', 'lu-bot'];
     await askOfficer(target, {
-      name: 'update_issues',
+      name: 'linear_batch',
       input: {
-        items: [
-          { identifier: 'OPS-12', due_date: '2026-11-30' },
-          { identifier: 'IT-7', due_date: '2026-11-30' },
+        steps: [
+          { action: 'update', identifier: 'OPS-12', due_date: '2026-11-30' },
+          { action: 'update', identifier: 'IT-7', due_date: '2026-11-30' },
         ],
       },
     });
 
-    expect(target.tg.cardsIn(GROUP_ID)).toEqual([]);
-    expect(target.model.toolResults(3)[0]).toMatchObject({ is_error: true, content: JSON.stringify({ error: 'no issue IT-7 in Linear' }) });
+    const cards = target.tg.cardsIn(GROUP_ID);
+    expect(cards).toHaveLength(1);
+    expect(cards[0]!.text).toBe('1 Linear change\n\n1. OPS-12: move due date to 30 Nov');
+    expect(JSON.parse(target.model.toolResults(3)[0]!.content as string)).toMatchObject({ not_on_card: ['Not done: step 2 (IT-7): no issue IT-7 in Linear'] });
     expect(JSON.stringify(target.tg.messagesTo(GROUP_ID))).not.toContain('Renew the domain');
+    expect(JSON.stringify(target.model.toolResults(3))).not.toContain('Renew the domain');
   });
 
   it('applies the first of two single cards pressed at once for one officer and refuses the second at 19/20', async () => {
@@ -828,15 +848,15 @@ describe('update_issues for an officer', () => {
     ]);
   });
 
-  it('finishes a queued update_issues card silently as cancelled when access is lost before any item', async () => {
+  it('finishes a queued linear_batch card silently as cancelled when access is lost before any item', async () => {
     const { h: target, linear } = await officerHarness();
     await askOfficer(target, { name: 'set_due_date', input: { identifier: 'OPS-14', due_date: '2026-11-30' } });
     await askOfficer(target, {
-      name: 'update_issues',
+      name: 'linear_batch',
       input: {
-        items: [
-          { identifier: 'OPS-12', due_date: '2026-11-30' },
-          { identifier: 'OPS-13', due_date: '2026-11-30' },
+        steps: [
+          { action: 'update', identifier: 'OPS-12', due_date: '2026-11-30' },
+          { action: 'update', identifier: 'OPS-13', due_date: '2026-11-30' },
         ],
       },
     });
@@ -857,7 +877,7 @@ describe('update_issues for an officer', () => {
     expect(await target.store.getPending(cardId(second))).toMatchObject({ state: 'cancelled', payload: {} });
     expect(await target.actionLog()).toEqual([
       { telegramUserId: OFFICER.id, kind: 'set_due_date', linearIdentifier: 'OPS-14', outcome: 'done' },
-      { telegramUserId: OFFICER.id, kind: 'update_issues', linearIdentifier: null, outcome: 'cancelled' },
+      { telegramUserId: OFFICER.id, kind: 'linear_batch', linearIdentifier: null, outcome: 'cancelled' },
     ]);
   });
 
@@ -885,15 +905,15 @@ describe('update_issues for an officer', () => {
     ]);
   });
 
-  it('drops a queued update_issues card that stopped running before its lock turn, with no Linear write', async () => {
+  it('drops a queued linear_batch card that stopped running before its lock turn, with no Linear write', async () => {
     const { h: target, linear } = await officerHarness();
     await askOfficer(target, { name: 'set_due_date', input: { identifier: 'OPS-14', due_date: '2026-11-30' } });
     await askOfficer(target, {
-      name: 'update_issues',
+      name: 'linear_batch',
       input: {
-        items: [
-          { identifier: 'OPS-12', due_date: '2026-11-30' },
-          { identifier: 'OPS-13', due_date: '2026-11-30' },
+        steps: [
+          { action: 'update', identifier: 'OPS-12', due_date: '2026-11-30' },
+          { action: 'update', identifier: 'OPS-13', due_date: '2026-11-30' },
         ],
       },
     });
@@ -967,17 +987,17 @@ describe('update_issues for an officer', () => {
     expect(target.tg.cardsIn(GROUP_ID)).toHaveLength(2);
   });
 
-  it('counts an update_issues item whose audit row failed toward the cap, refusing the next card', async () => {
+  it('counts an linear_batch item whose audit row failed toward the cap, refusing the next card', async () => {
     const { h: target, linear } = await officerHarness();
     for (let i = 0; i < 18; i += 1) {
       await target.rawStore.logAction({ at: target.now.value, telegramUserId: OFFICER.id, kind: 'set_state', linearIdentifier: 'OPS-14', outcome: 'done' });
     }
     await askOfficer(target, {
-      name: 'update_issues',
+      name: 'linear_batch',
       input: {
-        items: [
-          { identifier: 'OPS-12', due_date: '2026-11-30' },
-          { identifier: 'OPS-13', due_date: '2026-11-30' },
+        steps: [
+          { action: 'update', identifier: 'OPS-12', due_date: '2026-11-30' },
+          { action: 'update', identifier: 'OPS-13', due_date: '2026-11-30' },
         ],
       },
     });
@@ -1001,7 +1021,7 @@ describe('update_issues for an officer', () => {
     expect(target.tg.cardsIn(GROUP_ID)).toHaveLength(1);
   });
 
-  it('gives a guard-refused round no round cost and withholds the restatement after update_issues', async () => {
+  it('gives a guard-refused round no round cost and withholds the restatement after linear_batch', async () => {
     const { h: target, linear } = await officerHarness();
     target.model.script(
       tool('list_issues', {}),
@@ -1009,10 +1029,10 @@ describe('update_issues for an officer', () => {
         { name: 'set_due_date', input: { identifier: 'OPS-12', due_date: '2026-11-30' } },
         { name: 'set_due_date', input: { identifier: 'OPS-13', due_date: '2026-11-30' } },
       ),
-      tool('update_issues', {
-        items: [
-          { identifier: 'OPS-12', due_date: '2026-11-30' },
-          { identifier: 'OPS-13', due_date: '2026-11-30' },
+      tool('linear_batch', {
+        steps: [
+          { action: 'update', identifier: 'OPS-12', due_date: '2026-11-30' },
+          { action: 'update', identifier: 'OPS-13', due_date: '2026-11-30' },
         ],
       }),
       text('Card is ready.'),
@@ -1030,7 +1050,7 @@ describe('update_issues for an officer', () => {
   });
 });
 
-describe('update_issues for a member', () => {
+describe('linear_batch for a member', () => {
   const MEMBERS_GROUP = -1001000000400;
 
   function memberRegister(): AccessRegister {
@@ -1048,14 +1068,14 @@ describe('update_issues for a member', () => {
     };
   }
 
-  it('offers no update_issues tool and refuses a call for it', async () => {
+  it('offers no linear_batch tool and refuses a call for it', async () => {
     const target = await createHarness({ register: memberRegister() });
     target.tg.setStatus(MEMBERS_GROUP, TG.member.id, 'member');
     target.model.script(
-      tool('update_issues', {
-        items: [
-          { identifier: 'OPS-12', state: 'done' },
-          { identifier: 'OPS-13', state: 'done' },
+      tool('linear_batch', {
+        steps: [
+          { action: 'update', identifier: 'OPS-12', state: 'done' },
+          { action: 'update', identifier: 'OPS-13', state: 'done' },
         ],
       }),
       text('No.'),
@@ -1064,8 +1084,8 @@ describe('update_issues for a member', () => {
     await target.send(groupText(TG.member, MEMBERS_GROUP, `${BOT_MENTION} change two issues`));
 
     const offered = ((target.model.requests[0]!.tools ?? []) as { name?: string }[]).map((entry) => entry.name ?? '');
-    expect(offered).not.toContain('update_issues');
-    expect(memberToolList(true).map((t) => t.name)).not.toContain('update_issues');
+    expect(offered).not.toContain('linear_batch');
+    expect(memberToolList(true).map((t) => t.name)).not.toContain('linear_batch');
     expect(target.model.toolResults(1)[0]).toMatchObject({
       is_error: true,
       content: JSON.stringify({ error: MEMBER_TOOL_REFUSAL }),
