@@ -10,7 +10,7 @@ import { FakeLinear, TEAMS, USERS } from '../helpers/fakeLinear';
 import { text, tool, tools } from '../helpers/fakeModel';
 import { createHarness, GROUP_ID, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
 import type { MemoryStore } from '../helpers/memoryStore';
-import { BOT_MENTION, documentMessage, groupText, photoMessage, privateChat, privateText, voiceMessage } from '../helpers/telegram';
+import { BOT_INFO, BOT_MENTION, documentMessage, groupText, photoMessage, privateChat, privateText, voiceMessage } from '../helpers/telegram';
 
 afterAll(async () => {
   if (usingPrisma()) await testPrisma().$disconnect();
@@ -579,8 +579,8 @@ describe('linear_invite takes the recipient only from the asker\'s own words', (
     expect(h.tg.cardsIn(TG.amina.id)).toEqual([]);
   });
 
-  it('refuses an audio file and a voice recording, even when their transcript holds the address', async () => {
-    for (const kind of ['audio', 'voice'] as const) {
+  it('refuses an audio file and a video note, even when their transcript holds the address', async () => {
+    for (const kind of ['audio', 'video_note'] as const) {
       const { h } = await setup({ transcribe: () => Promise.resolve({ text: `invite ${NEW_EMAIL}` }) });
       h.tg.addFile(`${kind}1`, Buffer.from('OggS'));
       h.model.script(tool('linear_invite', { person: NEW_EMAIL }), text('Done.'));
@@ -589,6 +589,51 @@ describe('linear_invite takes the recipient only from the asker\'s own words', (
       expect(errorOf(h, 1)).toBe(INVITE_UNTRUSTED_TURN);
       expect(h.tg.cardsIn(TG.amina.id)).toEqual([]);
     }
+  });
+
+  it('refuses a forwarded voice message whose transcript holds the name', async () => {
+    const { h } = await setup({ transcribe: () => Promise.resolve({ text: 'add Malika Yusupova to OPS' }) });
+    h.tg.addFile('fwd1', Buffer.from('OggS'));
+    const fromBek = { forward_origin: { type: 'user', sender_user: TG.bek, date: 0 } } as const;
+    h.model.script(tool('linear_invite', { person: 'Malika Yusupova', team: 'OPS' }), text('Done.'));
+    await h.send(voiceMessage(TG.amina, privateChat(TG.amina), { id: 'fwd1', duration: 3, size: 4 }, undefined, fromBek));
+
+    expect(errorOf(h, 1)).toBe(INVITE_UNTRUSTED_TURN);
+    expect(h.tg.cardsIn(TG.amina.id)).toEqual([]);
+  });
+
+  it('refuses a turn whose own voice message is not heard, even when an earlier one names the person', async () => {
+    let calls = 0;
+    const { h } = await setup({
+      transcribe: () => {
+        calls += 1;
+        return calls === 1 ? Promise.resolve({ text: 'add Malika Yusupova to OPS' }) : Promise.reject(new Error('stt down'));
+      },
+    });
+    h.tg.addFile('v1', Buffer.from('OggS'));
+    h.tg.addFile('v2', Buffer.from('OggS'));
+    h.model.script(tool('linear_invite', { person: 'Malika Yusupova', team: 'OPS' }), text('Done.'));
+    const at = Math.floor(h.now.value.getTime() / 1000);
+    for (const id of ['v1', 'v2']) {
+      const update = voiceMessage(TG.amina, privateChat(TG.amina), { id, duration: 3, size: 4 });
+      await h.deliver({ ...update, message: { ...update.message!, date: at } });
+    }
+    h.app.flushBursts();
+    await h.app.idle();
+
+    expect(calls).toBe(2);
+    expect(errorOf(h, 1)).toBe(INVITE_UNTRUSTED_TURN);
+    expect(h.tg.cardsIn(TG.amina.id)).toEqual([]);
+  });
+
+  it('refuses a turn that quotes part of one of its own messages', async () => {
+    const { h } = await setup();
+    const mine = { message_id: 901, date: 0, chat: privateChat(TG.amina), from: BOT_INFO, text: `Shall I invite ${NEW_EMAIL}?` };
+    h.model.script(tool('linear_invite', { person: NEW_EMAIL }), text('Done.'));
+    await h.send(privateText(TG.amina, `yes, invite ${NEW_EMAIL}`, { reply_to_message: mine, quote: { text: NEW_EMAIL, position: 15 } }));
+
+    expect(errorOf(h, 1)).toBe(INVITE_UNTRUSTED_TURN);
+    expect(h.tg.cardsIn(TG.amina.id)).toEqual([]);
   });
 
   it('refuses a longer address that merely contains the proposed one, and a guest role nobody asked for', async () => {
@@ -612,6 +657,48 @@ describe('linear_invite takes the recipient only from the asker\'s own words', (
     const { h } = await setup();
     await say(h, 'execPrivate', `invite ${STRANGER} to OPS`, { name: 'linear_invite', input: { person: STRANGER, team: 'OPS' } });
     expect(h.tg.cardsIn(TG.amina.id)[0]!.text).toBe(`Invite to Linear\n\n${STRANGER}\nTeam: Operations\nRole: member`);
+  });
+});
+
+describe('linear_invite takes the asker\'s own voice message and a reply to Rais', () => {
+  /** A text message of Rais's in the private chat, for the asker to reply to. */
+  const fromRais = (said: string) => ({ message_id: 902, date: 0, chat: privateChat(TG.amina), from: BOT_INFO, text: said });
+
+  it('proposes the card from an own voice message that replies to Rais and names the person', async () => {
+    const { h } = await setup({ transcribe: () => Promise.resolve({ text: 'Add Malika Yusupova to OPS please' }) });
+    h.tg.addFile('own1', Buffer.from('OggS'));
+    h.model.script(tool('linear_invite', { person: 'Malika Yusupova', team: 'OPS' }), text('Done.'));
+    await h.send(voiceMessage(TG.amina, privateChat(TG.amina), { id: 'own1', duration: 3, size: 4 }, undefined, { reply_to_message: fromRais('Anything else for Linear?') }));
+
+    expect(h.tg.cardsIn(TG.amina.id).map((card) => card.text)).toEqual([`Add in Linear\n\nMalika Yusupova (${MALIKA.email})\nTeam: Operations`]);
+  });
+
+  it('proposes the card from a typed reply to Rais', async () => {
+    const { h } = await setup();
+    h.model.script(tool('linear_invite', { person: 'Malika Yusupova', team: 'OPS' }), text('Done.'));
+    await h.send(privateText(TG.amina, 'add Malika Yusupova to OPS', { reply_to_message: fromRais('Anything else for Linear?') }));
+
+    expect(h.tg.cardsIn(TG.amina.id).map((card) => card.text)).toEqual([`Add in Linear\n\nMalika Yusupova (${MALIKA.email})\nTeam: Operations`]);
+  });
+
+  it('refuses a name written only in the replied-to Rais message', async () => {
+    const { h, linear } = await setup();
+    h.model.script(tool('linear_invite', { person: 'Malika Yusupova', team: 'OPS' }), text('Done.'));
+    await h.send(privateText(TG.amina, 'yes, add her to OPS', { reply_to_message: fromRais('Should I add Malika Yusupova to Linear?') }));
+
+    expect(errorOf(h, 1)).toBe(INVITE_NOT_TYPED);
+    expect(h.tg.cardsIn(TG.amina.id)).toEqual([]);
+    expect(linear.mutations).toEqual([]);
+  });
+
+  it('refuses a reply to another person\'s message even when the asker names the person', async () => {
+    const { h } = await setup();
+    const fromBek = { message_id: 903, date: 0, chat: privateChat(TG.amina), from: TG.bek, text: 'who is next?' };
+    h.model.script(tool('linear_invite', { person: 'Malika Yusupova', team: 'OPS' }), text('Done.'));
+    await h.send(privateText(TG.amina, 'add Malika Yusupova to OPS', { reply_to_message: fromBek }));
+
+    expect(errorOf(h, 1)).toBe(INVITE_UNTRUSTED_TURN);
+    expect(h.tg.cardsIn(TG.amina.id)).toEqual([]);
   });
 });
 

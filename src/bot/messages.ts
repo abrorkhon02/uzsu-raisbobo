@@ -478,8 +478,8 @@ export function messageComposer(options: MessageHandlerOptions): { composer: Com
       }
     }
     const ids = [...new Set(parts.map((part) => part.message.message_id))].filter((id) => id !== anchor.message.message_id);
-    // Decided from the raw messages, before any attachment is filtered or any recording transcribed.
-    const inviteEligible = parts.every((part) => typedOnly(part.message));
+    // Decided from the raw messages, before any attachment is filtered; an own voice message stays eligible only once heard (`heardOwnWords`).
+    const inviteEligible = parts.every((part) => inviteSource(part.message, part.ctx.me.id));
     return startTurn({
       ctx: anchor.ctx,
       message: anchor.message,
@@ -511,19 +511,21 @@ function joinWords(words: readonly string[]): string {
 }
 
 /**
- * Whether a message is only words its sender typed: a text message (so no photo, document, audio, voice or other
- * attachment), not forwarded, not edited, not replying to or quoting any message. Anything else may carry somebody
- * else's words, a caption or a transcript.
+ * Whether a message may carry a Linear invite: a text message its sender typed, or the sender's own voice message
+ * (whose transcript then counts as their words), not forwarded, not edited, quoting nothing, and replying to nothing
+ * but one of the bot's own text messages. Anything else (a photo, document, audio file or video note, another
+ * person's message) may carry somebody else's words, a caption or a file.
  */
-export function typedOnly(message: Message): boolean {
+export function inviteSource(message: Message, botId: number): boolean {
+  const reply = message.reply_to_message;
   return (
-    typeof message.text === 'string' &&
+    (typeof message.text === 'string' || message.voice !== undefined) &&
     !isForwarded(message) &&
     message.edit_date === undefined &&
-    !hasReplyAnchor(message) &&
+    (!hasReplyAnchor(message) || (reply!.from?.id === botId && !isForwarded(reply!) && typeof reply!.text === 'string')) &&
     message.external_reply === undefined &&
     message.quote === undefined &&
-    !(message.entities ?? []).some((entity) => entity.type === 'blockquote' || entity.type === 'expandable_blockquote')
+    ![...(message.entities ?? []), ...(message.caption_entities ?? [])].some((entity) => entity.type === 'blockquote' || entity.type === 'expandable_blockquote')
   );
 }
 
@@ -634,7 +636,7 @@ interface Launch {
   siblingIds: number[];
   /** The burst began while an earlier turn of the sender in this conversation was still running. */
   followUp: boolean;
-  /** Every message of the launch is plain text the sender typed (`typedOnly`): the one fact a Linear invite may run on. */
+  /** Every message of the launch is plain text or an own voice message (`inviteSource`): the one fact a Linear invite may run on. */
   inviteEligible: boolean;
 }
 
@@ -927,6 +929,7 @@ async function handle(turn: Turn, person: Person): Promise<void> {
   if (files === null) return;
   const heard = await readVoices(turn, { pool: 'exec', userId: person.telegramId }, typed, allowed);
   if (heard === null) return;
+  heardOwnWords(turn, typed, heard);
   if (typed.length === 0 && files.length === 0 && heard === undefined && turn.forwarded.length === 0) return sender(turn, allowed, !deep)(line('emptyMention', options.pick));
   const { question, replyContext } = withVoice(turn, typed, heard);
   await applyStatusReply(turn, () => Promise.resolve({ kind: 'exec' }));
@@ -1147,6 +1150,24 @@ async function readVoices(
     return null;
   }
   return heardAny ? transcripts : undefined;
+}
+
+/**
+ * Adds the transcripts of the asker's own voice messages to the asker's words of the turn (`askerText`). A voice
+ * message that was not heard leaves the turn with no invite: its words are unknown.
+ */
+function heardOwnWords(turn: Turn, typed: string, transcripts: (string | undefined)[] | undefined): void {
+  const spoken: string[] = [];
+  for (const [index, item] of turn.voices.entries()) {
+    if (item.from !== undefined || item.candidate.replied === true || item.message.voice === undefined) continue;
+    const transcript = transcripts?.[index];
+    if (transcript === undefined) {
+      turn.facts.inviteEligible = false;
+      return;
+    }
+    spoken.push(transcript);
+  }
+  if (spoken.length > 0) turn.facts.askerText = [typed, ...spoken].filter((words) => words.length > 0).join('\n');
 }
 
 /** The question when someone asks about another person's recording without typing one. */

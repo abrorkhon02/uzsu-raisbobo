@@ -837,15 +837,18 @@ Write tools (never run by the model; they create a pending action):
   me." before any Linear lookup, whoever asks and whatever the register holds. The line is a fixed
   final reply: it ends the turn and is sent as is, the model is not asked to word it.
 
-  Typed-only turns (R2): `inviteEligible` is set once at the start of message handling, from the
-  raw messages of the turn, before attachments are filtered or audio is transcribed. It holds only
-  when every message of the turn is a plain text message the asker typed: no photo, document,
-  audio, voice or video note (caption or transcript included), no forward, no reply or quote, no
-  edited message, no `blockquote` or `expandable_blockquote` entity. A public Google file read or search results in the turn clear it. The tool
+  Own-words turns (R2): `inviteEligible` is set once at the start of message handling, from the
+  raw messages of the turn, before attachments are filtered. It holds only when every message of
+  the turn is a plain text message the asker typed or the asker's own voice message: no photo,
+  document, audio file or video note (caption included), no forward, no quote or cross-chat reply,
+  no edited message, no `blockquote` or `expandable_blockquote` entity, and a reply only to one of
+  Rais's own text messages. The transcript of an own voice message joins the asker's text; a voice
+  message that is not heard clears the flag, and the replied-to Rais message never counts as the
+  asker's words. A public Google file read or search results in the turn clear it too. The tool
   checks only that flag (and exec); any other turn is refused with a line asking for the invite as
-  a plain message of its own. On top of it the address, or the register name or `@username`, must
-  be written in the asker's text (case ignored, as a whole: a longer address that contains it does
-  not count), and so must the resolved team and the full project name.
+  a plain message or voice message of its own. On top of it the address, or the register name or
+  `@username`, must be written in the asker's text (case ignored, as a whole: a longer address that
+  contains it does not count), and so must the resolved team and the full project name.
 
   Destination and role (R3): a team named by a key that exists in more than one workspace counts
   only when written as WORKSPACE:KEY (the whole qualifier before the colon is one token of letters,
