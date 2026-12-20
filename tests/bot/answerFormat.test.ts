@@ -46,10 +46,10 @@ async function harness(options: Parameters<typeof createHarness>[0] = {}): Promi
 
 const SUMMARY = '**4 people, 2 things open**: catering and the poster.';
 const FILLER = Array.from({ length: 24 }, (_, i) => `- Note ${String(i).padStart(2, '0')}: padding that keeps the details long`).join('\n');
-const FILLER_HTML = FILLER.replace(/^- /gm, '• ');
+const FILLER_HTML = FILLER.replace(/^- (Note \d\d:)/gm, '• <b>$1</b>');
 const DETAILS = `**Team**\n- Odil: lead\n- Jasurbek: logistics & more\n\n**Open**\n- Catering <due> 16 Dec\n\n**Notes**\n${FILLER}`;
 const WITH_DETAILS = `${SUMMARY}\n---details---\n${DETAILS}`;
-const DETAILS_HTML = `<b>Team</b>\n• Odil: lead\n• Jasurbek: logistics &amp; more\n\n<b>Open</b>\n• Catering &lt;due&gt; 16 Dec\n\n<b>Notes</b>\n${FILLER_HTML}`;
+const DETAILS_HTML = `<b>Team</b>\n• <b>Odil:</b> lead\n• <b>Jasurbek:</b> logistics &amp; more\n\n<b>Open</b>\n• Catering &lt;due&gt; 16 Dec\n\n<b>Notes</b>\n${FILLER_HTML}`;
 const SUMMARY_HTML = '<b>4 people, 2 things open</b>: catering and the poster.';
 
 function buttons(message: ShownMessage): string[] {

@@ -84,7 +84,7 @@ describe('toTelegramHtml', () => {
   });
 
   it('turns list items into bullets', () => {
-    expect(toTelegramHtml('- one\n  - two **b**\n• three')).toBe('• one\n• two <b>b</b>\n• three');
+    expect(toTelegramHtml('- one\n  - two **b**\n• three')).toBe('• one\n\u00a0\u00a0\u00a0\u00a0◦ two <b>b</b>\n• three');
   });
 
   it('produces only allowed, balanced tags for hostile input', () => {
@@ -104,7 +104,7 @@ describe('toTelegramHtml', () => {
 
 describe('property: any input gives allowed, balanced html', () => {
   it('holds for random strings built from markers, tags and text', () => {
-    const pieces = ['**', '_', '`', '[', ']', '(', ')', 'https://a.example/x', 'javascript:x', '<b>', '</a>', '<', '>', '&', '&amp;', '"', '\n', '- ', '| ', '|', '---', '# ', ' ', 'word', '📄'];
+    const pieces = ['**', '_', '`', '[', ']', '(', ')', 'https://a.example/x', 'javascript:x', '<b>', '</a>', '<', '>', '&', '&amp;', '"', '\n', '- ', '| ', '|', '---', '# ', ' ', 'word', '📄', ': ', '\t- ', '  - '];
     let seed = 12345;
     const next = (): number => {
       seed = (seed * 1103515245 + 12345) % 2147483648;
