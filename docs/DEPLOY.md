@@ -481,7 +481,7 @@ Events worth knowing:
 | `card_post_failed`, `card_edit_failed` | A confirmation card could not be posted (the action was dropped) or edited. |
 | `pending_finish_failed`, `payload_clear_failed` | After a Linear change the outcome or the payload clearing could not be stored. The card still shows the outcome; a row left running is marked `interrupted` by the sweep after 5 minutes, and rows older than 48 hours are deleted by the sweep (a missed sweep keeps them longer). |
 | `access_lost` | The asker lost access while a question was being answered; the answer stopped with no further model call, typing or reply. |
-| `action_dropped_access_lost` | The asker pressed Do it but lost access before the change ran; no Linear call, the action is `cancelled` and the card is left as it was. |
+| `action_dropped_access_lost` | The asker pressed Do it but no longer held the role the press ran with right before the first Linear write (lost access, a changed role, or a failed membership lookup); nothing was written, the action is `cancelled` and the card is left as it was. |
 | `actions_interrupted` | At startup, actions left running by a stopped process were marked `interrupted`; carries the count. |
 | `press_answer_failed` | A button press could not be answered (for example an old query); the change it started runs anyway, without waiting for the answer. |
 | `action_interrupted_before_dispatch` | The claim was 5 minutes old when its Linear call was about to start; no Linear call, the action is `interrupted`. |
