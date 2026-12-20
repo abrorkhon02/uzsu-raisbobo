@@ -945,7 +945,8 @@ export class PrismaStore extends PrismaReminderStore implements Store {
       const free = async (where: Prisma.RegisterPersonWhereInput): Promise<boolean> => (await tx.registerPerson.count({ where: { ...where, NOT: { id } } })) === 0;
       if (fill.name !== undefined && row.name.length === 0) data.name = fill.name;
       if (fill.telegramId !== undefined && row.telegramId === null && (await free({ telegramId: BigInt(fill.telegramId) }))) data.telegramId = BigInt(fill.telegramId);
-      if (fill.linearId !== undefined && row.linearId === null && (await free({ linearId: fill.linearId }))) data.linearId = fill.linearId;
+      // A Linear link decides an officer's Linear scope, so it never joins a Telegram id attached by username alone.
+      if (fill.linearId !== undefined && row.linearId === null && !row.telegramIdByUsername && (await free({ linearId: fill.linearId }))) data.linearId = fill.linearId;
       if (fill.telegramUsername != null && row.telegramUsername === null) {
         const username = normalizeUsername(fill.telegramUsername);
         if (await free({ telegramUsername: username })) data.telegramUsername = username;

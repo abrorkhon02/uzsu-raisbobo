@@ -822,7 +822,7 @@ export class MemoryStore extends MemoryReminderStore implements Store {
       row.name = fill.name;
       changed = true;
     }
-    if (fill.linearId !== undefined && row.linearId === null && !this.registerClash(id, { linearId: fill.linearId })) {
+    if (fill.linearId !== undefined && row.linearId === null && !this.telegramIdByUsername.has(id) && !this.registerClash(id, { linearId: fill.linearId })) {
       row.linearId = fill.linearId;
       changed = true;
     }
