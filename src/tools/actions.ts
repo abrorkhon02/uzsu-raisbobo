@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { actionLog, actionLogClauses, cardStatus, commentPrefix, createIssueLog, forgetStatus, inviteStatus, linearStatus, meetingDone, meetingStatus, notionStatus, personStatus, pollStatus, reminderStatus, SAVE_QUESTION, saveStatus } from '../copy';
 import { REGISTER_FIELDS, type RegisterField } from '../register/fields';
 import { berlinDateTime } from '../clock';
-import { priorityLabel, type IssueUpdate, type LinearClient, type LinearIssue } from '../linear/types';
+import { LinearError, priorityLabel, type IssueUpdate, type LinearClient, type LinearIssue } from '../linear/types';
 import { WRITABLE_PROPERTY_TYPES } from '../notion/types';
 import { MAX_LABEL_NAME_CHARS, MAX_MEETING_DESCRIPTION_CHARS, MAX_MEETING_INVITEES, MAX_MEETING_TITLE_CHARS, MAX_MEETING_MINUTES, MIN_MEETING_MINUTES, MAX_LABELS, MAX_POLL_OPTION_CHARS, MAX_POLL_OPTIONS, MAX_POLL_QUESTION_CHARS, MAX_REMINDER_TEXT_CHARS, MAX_BATCH_CARD_STEPS, MAX_TITLE_CHARS, MIN_POLL_OPTIONS, REMINDER_REPEATS } from './definitions';
 import { safeUrl } from '../reminders/html';
@@ -1200,6 +1200,7 @@ async function applyChange(linear: LinearClient, payload: ChangePayload, update:
  * An invite: an existing user joins the team and/or project (each a no-op when they are in already), a new email gets
  * a workspace invite unless the address already has an open invite or an account. Each target is tried on its own, so
  * a failed project add still reports a team add that landed; only when every target failed does the card fail.
+ * `authorize` is asked right before every write to Linear, invites and team and project adds alike.
  */
 async function runInvite(linear: LinearClient, payload: Extract<ActionPayload, { kind: 'linear_invite' }>, authorize?: () => Promise<boolean>): Promise<ExecutionResult> {
   if (payload.userId === null) {
@@ -1216,18 +1217,30 @@ async function runInvite(linear: LinearClient, payload: Extract<ActionPayload, {
   const userId = payload.userId;
   const attempts: { target: InviteTargetResult['target']; id: string; name: string; add: (id: string) => Promise<{ outcome: 'added' | 'already'; dropped: string[] }> }[] = [];
   if (payload.teamId !== null) {
-    attempts.push({ target: 'team', id: payload.teamId, name: payload.teamName ?? payload.teamId, add: async (id) => ({ outcome: await linear.addTeamMember(id, userId), dropped: [] }) });
+    attempts.push({ target: 'team', id: payload.teamId, name: payload.teamName ?? payload.teamId, add: async (id) => ({ outcome: await linear.addTeamMember(id, userId, authorize), dropped: [] }) });
   }
   if (payload.projectId !== null) {
-    attempts.push({ target: 'project', id: payload.projectId, name: payload.projectName ?? payload.projectId, add: (id) => linear.addProjectMember(id, userId) });
+    attempts.push({ target: 'project', id: payload.projectId, name: payload.projectName ?? payload.projectId, add: (id) => linear.addProjectMember(id, userId, authorize) });
   }
   const targets: InviteTargetResult[] = [];
   let firstError: unknown = null;
-  for (const attempt of attempts) {
+  // An earlier target was added, or its mutation was sent and may have landed (LinearError.mayHaveWritten).
+  let mayHaveWritten = false;
+  for (const [index, attempt] of attempts.entries()) {
     try {
       const { outcome, dropped } = await attempt.add(attempt.id);
+      if (outcome === 'added') mayHaveWritten = true;
       targets.push({ target: attempt.target, name: attempt.name, outcome, ...(dropped.length > 0 ? { dropped } : {}) });
     } catch (error) {
+      if (error instanceof LinearError && error.code === 'ACCESS_LAPSED') {
+        // Access ended before this write: with nothing written yet the card ends as lapsed; otherwise the card reports
+        // every target and no later one is tried.
+        if (!mayHaveWritten) throw error;
+        targets.push(...attempts.slice(index).map((rest) => ({ target: rest.target, name: rest.name, outcome: 'failed' as const })));
+        break;
+      }
+      // Only a failure the mutation path marked counts: a read before any send never wrote anything.
+      if (error instanceof LinearError && error.mayHaveWritten) mayHaveWritten = true;
       firstError ??= error;
       targets.push({ target: attempt.target, name: attempt.name, outcome: 'failed' });
     }

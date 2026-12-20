@@ -5,6 +5,7 @@ import { realSleep, type Sleep } from '../text';
 import {
   CLOSED_STATE_TYPES,
   LinearError,
+  type Authorize,
   type CreatedIssue,
   type InviteOutcome,
   type IssueQuery,
@@ -57,9 +58,21 @@ const projectLock = new KeyedLock();
 /** Serialises the preflight and the mutation of workspace invites per address inside this process. */
 const inviteLock = new KeyedLock();
 
-/** Failures where Linear may have applied a mutation before the answer was lost. */
-function ambiguousFailure(error: unknown): boolean {
-  return error instanceof LinearError && (error.code === 'NETWORK' || error.code === 'BAD_RESPONSE' || /^HTTP_5\d\d$/.test(error.code));
+/** The grant mutations; each is sent only through `grant`, which owns the exec check and the may-have-written mark. */
+type GrantMutation = 'teamMembershipCreate' | 'projectUpdate' | 'organizationInviteCreate';
+
+/** What a grant sends, or 'already' when the read before the send found the user in place and nothing is written. */
+type GrantVariables = Record<string, unknown> | 'already';
+
+/** A send failure after which Linear may have applied the mutation: the answer was lost, cut or unreadable. */
+function outcomeUnknown(code: string): boolean {
+  return code === 'NETWORK' || code === 'BAD_RESPONSE' || /^HTTP_5\d\d$/.test(code);
+}
+
+/** The same failure, marked as one after which the grant may have been written. */
+function markWritten(error: unknown): unknown {
+  if (!(error instanceof LinearError) || error.mayHaveWritten) return error;
+  return new LinearError(error.message, error.code, { mayHaveWritten: true });
 }
 
 interface GraphQlResponse {
@@ -445,32 +458,46 @@ export class HttpLinearClient implements LinearClient {
     return views.slice(0, query.limit);
   }
 
-  async addTeamMember(teamId: string, userId: string): Promise<'added' | 'already'> {
-    if ((await this.teamMembersWithState(teamId)).some((member) => member.id === userId)) return 'already';
-    const data = await this.request<{ teamMembershipCreate?: { success?: boolean } }>(
+  async addTeamMember(teamId: string, userId: string, authorize?: Authorize): Promise<'added' | 'already'> {
+    const sent = await this.grant(
+      'teamMembershipCreate',
       `mutation AddTeamMember($input: TeamMembershipCreateInput!) {
          teamMembershipCreate(input: $input) { success }
        }`,
-      { input: { teamId, userId } },
+      async () => ((await this.teamMembersWithState(teamId)).some((member) => member.id === userId) ? 'already' : { input: { teamId, userId } }),
+      authorize,
     );
-    if (data.teamMembershipCreate?.success !== true) throw new LinearError('teamMembershipCreate was not successful', 'REJECTED');
-    return 'added';
+    return sent === 'sent' ? 'added' : 'already';
   }
 
-  async addProjectMember(projectId: string, userId: string): Promise<ProjectAddResult> {
+  async addProjectMember(projectId: string, userId: string, authorize?: Authorize): Promise<ProjectAddResult> {
     return projectLock.run(projectId, async () => {
-      // Every current member is read first: projectUpdate replaces the whole member list, so a partial read would drop people.
-      const before = await this.projectMembers(projectId);
-      if (before.some((member) => member.id === userId)) return { outcome: 'already', dropped: [] };
-      const data = await this.request<{ projectUpdate?: { success?: boolean } }>(
+      // projectUpdate replaces the whole member list and Linear has no add-only input, so the list written is read on
+      // every attempt after the first exec check, and the write is that list plus the one user: a member removed in
+      // Linear while the first check runs stays removed. Residual race: a member removed by a Linear admin while the
+      // second check runs (one Telegram call) is written back, because that check sits between the read and the send.
+      let before: { id: string; name: string }[] = [];
+      const sent = await this.grant(
+        'projectUpdate',
         `mutation AddProjectMember($id: String!, $input: ProjectUpdateInput!) {
            projectUpdate(id: $id, input: $input) { success }
          }`,
-        { id: projectId, input: { memberIds: [...before.map((member) => member.id), userId] } },
+        async () => {
+          before = await this.projectMembers(projectId);
+          if (before.some((member) => member.id === userId)) return 'already';
+          return { id: projectId, input: { memberIds: [...before.map((member) => member.id), userId] } };
+        },
+        authorize,
       );
-      if (data.projectUpdate?.success !== true) throw new LinearError('projectUpdate was not successful', 'REJECTED');
-      const after = new Set((await this.projectMembers(projectId)).map((member) => member.id));
-      if (!after.has(userId)) throw new LinearError('project member not confirmed', 'REJECTED');
+      if (sent === 'already') return { outcome: 'already', dropped: [] };
+      // Linear confirmed the write, so any failure from here on is one after the list was replaced.
+      let after: Set<string>;
+      try {
+        after = new Set((await this.projectMembers(projectId)).map((member) => member.id));
+      } catch (error) {
+        throw markWritten(error);
+      }
+      if (!after.has(userId)) throw new LinearError('project member not confirmed', 'NOT_CONFIRMED', { mayHaveWritten: true });
       return { outcome: 'added', dropped: before.filter((member) => !after.has(member.id)).map((member) => member.name) };
     });
   }
@@ -512,31 +539,23 @@ export class HttpLinearClient implements LinearClient {
     if (known !== null) return known;
     const input: Record<string, unknown> = { email: invite.email, role: invite.role === 'guest' ? 'guest' : 'user' };
     if (invite.teamId !== undefined) input.teamIds = [invite.teamId];
-    // The press was authorized before this call waited for the lock: ask again right before every send of the mutation,
-    // a retry after a rate limit included.
-    const beforeSend = async (): Promise<void> => {
-      if (invite.authorize !== undefined && !(await invite.authorize())) throw new LinearError('the asker is no longer an exec', 'ACCESS_LAPSED');
-    };
-    let data: { organizationInviteCreate?: { success?: boolean } };
+    // The press was authorized before this call waited for the lock; `grant` asks again right before every send.
     try {
-      data = await this.request(
+      await this.grant(
+        'organizationInviteCreate',
         `mutation InviteToWorkspace($input: OrganizationInviteCreateInput!) {
            organizationInviteCreate(input: $input) { success }
          }`,
         { input },
-        beforeSend,
+        invite.authorize,
       );
     } catch (error) {
-      if (error instanceof LinearError && error.code === 'ACCESS_LAPSED') throw error;
-      // The answer was lost or unreadable, not refused: the invite may exist. The same check decides before anyone retries.
-      if (ambiguousFailure(error) && (await this.knownAddress(invite.email)) !== null) return 'invited';
+      if (!(error instanceof LinearError) || !error.mayHaveWritten) throw error;
+      // The answer was lost or unreadable, not refused: the invite may exist. The same check decides before anyone
+      // retries; when that check fails too, the first failure stands, still marked as one that may have written.
+      const found = await this.knownAddress(invite.email).catch(() => null);
+      if (found !== null) return 'invited';
       throw error;
-    }
-    // Only an explicit false is a refusal; a missing flag is an unreadable answer and is checked like a lost one.
-    if (data.organizationInviteCreate?.success === false) throw new LinearError('organizationInviteCreate was not successful', 'REJECTED');
-    if (data.organizationInviteCreate?.success !== true) {
-      if ((await this.knownAddress(invite.email)) !== null) return 'invited';
-      throw new LinearError('organizationInviteCreate was not confirmed', 'BAD_RESPONSE');
     }
     return 'invited';
   }
@@ -628,21 +647,66 @@ export class HttpLinearClient implements LinearClient {
   /**
    * One GraphQL call. A rate-limited answer (HTTP 429, or a GraphQL error
    * coded RATELIMITED) is waited out once and repeated; a second refusal is
-   * thrown for the caller to handle.
+   * thrown for the caller to handle. Grant mutations never go through here:
+   * they are sent by `grant`.
    */
-  private async request<T>(query: string, variables: Record<string, unknown>, beforeSend?: () => Promise<void>): Promise<T> {
+  private async request<T>(query: string, variables: Record<string, unknown>): Promise<T> {
     for (let attempt = 0; ; attempt += 1) {
-      if (beforeSend !== undefined) await beforeSend();
       const outcome = await this.send(query, variables);
       if (outcome.kind === 'ok') return outcome.data as T;
       if (outcome.kind === 'rate_limited') {
-        if (attempt >= 1) throw new LinearError('rate limited by Linear', 'RATE_LIMITED');
-        logError(this.logger, new LinearError('rate limited', 'RATE_LIMITED'), 'linear_rate_limited');
-        await this.sleep(outcome.waitSeconds * 1000);
+        await this.waitOutRateLimit(attempt, outcome.waitSeconds);
         continue;
       }
       throw outcome.error;
     }
+  }
+
+  /**
+   * Sends one grant mutation, the only path that sends teamMembershipCreate, projectUpdate or organizationInviteCreate.
+   *
+   * Every attempt, a retry after a rate limit included, runs in this order: the exec check, the read that builds the
+   * variables (when `variables` is a function), the exec check again, then the send. The second check is the only
+   * await between the read and the send, so no mutation goes out unless a check completed after every other await of
+   * that attempt. When the read answers 'already' nothing is sent, but only after the second check: a lapse wins over
+   * a user who is in place already. A false check throws ACCESS_LAPSED with nothing sent.
+   *
+   * Errors thrown after the send carry `mayHaveWritten` when Linear may have applied the mutation (the answer was lost,
+   * cut, an HTTP 5xx, or carried no explicit `success`). An explicit `success: false` or a GraphQL error is a refusal
+   * and is not marked, nor is a second rate limit, a lapse or a failed read.
+   */
+  private async grant(mutation: GrantMutation, query: string, variables: Record<string, unknown> | (() => Promise<GrantVariables>), authorize: Authorize | undefined): Promise<'sent' | 'already'> {
+    const check = async (): Promise<void> => {
+      if (authorize !== undefined && !(await authorize())) throw new LinearError('the asker is no longer an exec', 'ACCESS_LAPSED');
+    };
+    for (let attempt = 0; ; attempt += 1) {
+      await check();
+      let prepared: GrantVariables;
+      if (typeof variables === 'function') {
+        prepared = await variables();
+        await check();
+      } else {
+        prepared = variables;
+      }
+      if (prepared === 'already') return 'already';
+      const outcome = await this.send(query, prepared);
+      if (outcome.kind === 'rate_limited') {
+        await this.waitOutRateLimit(attempt, outcome.waitSeconds);
+        continue;
+      }
+      if (outcome.kind === 'failed') throw outcomeUnknown(outcome.error.code) ? markWritten(outcome.error) : outcome.error;
+      const success = asObject(asObject(outcome.data)?.[mutation])?.success;
+      if (success === true) return 'sent';
+      if (success === false) throw new LinearError(`${mutation} was not successful`, 'REJECTED');
+      throw new LinearError(`${mutation} was not confirmed`, 'BAD_RESPONSE', { mayHaveWritten: true });
+    }
+  }
+
+  /** Waits out the first rate limit of a call; a second one is thrown as RATE_LIMITED. */
+  private async waitOutRateLimit(attempt: number, waitSeconds: number): Promise<void> {
+    if (attempt >= 1) throw new LinearError('rate limited by Linear', 'RATE_LIMITED');
+    logError(this.logger, new LinearError('rate limited', 'RATE_LIMITED'), 'linear_rate_limited');
+    await this.sleep(waitSeconds * 1000);
   }
 
   private async send(
@@ -667,9 +731,12 @@ export class HttpLinearClient implements LinearClient {
     }
     if (response.status === 429) return { kind: 'rate_limited', waitSeconds: retryAfterSeconds(response) };
 
+    // An HTTP 5xx is classified before the body is read: whatever it says, the write may have landed.
+    if (response.status >= 500) return { kind: 'failed', error: new LinearError(`Linear answered HTTP ${response.status}`, `HTTP_${response.status}`) };
+
     let body: GraphQlResponse | null = null;
     try {
-      body = (await response.json()) as GraphQlResponse;
+      body = parseBody(await response.json());
     } catch {
       body = null;
     }
@@ -694,6 +761,24 @@ export class HttpLinearClient implements LinearClient {
     }
     return { kind: 'ok', data: body.data };
   }
+}
+
+/** The response body in the shape the client reads, or null when it has another shape: a malformed answer is BAD_RESPONSE, never a thrown TypeError. */
+function parseBody(value: unknown): GraphQlResponse | null {
+  const body = asObject(value);
+  if (body === null) return null;
+  const errors = body.errors;
+  if (errors !== undefined && (!Array.isArray(errors) || !errors.every(isErrorEntry))) return null;
+  return {
+    data: body.data,
+    errors: (errors as Loose[] | undefined)?.map((entry) => ({ message: entry.message, extensions: asObject(entry.extensions) ?? undefined })),
+  };
+}
+
+/** A GraphQL error as the spec defines it: an object with a string message. */
+function isErrorEntry(value: unknown): boolean {
+  const entry = asObject(value);
+  return entry !== null && !Array.isArray(value) && typeof entry.message === 'string';
 }
 
 function firstMessage(body: GraphQlResponse): string {

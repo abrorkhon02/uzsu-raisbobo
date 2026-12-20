@@ -1,5 +1,6 @@
 import {
   CLOSED_STATE_TYPES,
+  type Authorize,
   type CreatedIssue,
   type InviteOutcome,
   type IssueQuery,
@@ -298,7 +299,9 @@ export class FakeLinear implements LinearClient {
     return Promise.resolve(this.views.filter((v) => (query.teamId ? v.teamId === query.teamId : true)).slice(0, query.limit));
   }
 
-  async addTeamMember(teamId: string, userId: string): Promise<'added' | 'already'> {
+  async addTeamMember(teamId: string, userId: string, authorize?: Authorize): Promise<'added' | 'already'> {
+    // Like the HTTP client, the exec check runs for a member already in as well: a lapse wins over 'already'.
+    if (authorize !== undefined && !(await authorize())) throw new LinearError('the asker is no longer an exec', 'ACCESS_LAPSED');
     this.mutations.push({ method: 'addTeamMember', args: [teamId, userId] });
     this.check();
     await this.gate;
@@ -308,7 +311,9 @@ export class FakeLinear implements LinearClient {
     return 'added';
   }
 
-  async addProjectMember(projectId: string, userId: string): Promise<ProjectAddResult> {
+  async addProjectMember(projectId: string, userId: string, authorize?: Authorize): Promise<ProjectAddResult> {
+    // Like the HTTP client, the exec check runs before the member list is read, so a lapse wins over a member already in.
+    if (authorize !== undefined && !(await authorize())) throw new LinearError('the asker is no longer an exec', 'ACCESS_LAPSED');
     this.mutations.push({ method: 'addProjectMember', args: [projectId, userId] });
     this.check('addProjectMember');
     await this.gate;

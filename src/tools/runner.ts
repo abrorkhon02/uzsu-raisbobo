@@ -100,6 +100,9 @@ export interface ToolOutcome {
   fixedReply?: string;
 }
 
+/** Views read per list when unshared ones are dropped afterwards, so the shared ones still fill MAX_LISTED_VIEWS. */
+const SHARED_ONLY_VIEW_READ = 250;
+
 /** An executive asking, and where their answer goes. */
 export interface ExecToolContext {
   tier: 'exec';
@@ -612,13 +615,21 @@ export class ToolRunner {
         const value = input as ToolInput<'list_views'>;
         const team = value.team === undefined ? undefined : (await this.findTeam(value.team, reach)).team;
         const teams = await this.options.linear.listTeams();
+        // Only an exec in a private chat sees unshared views (ones the key's owner keeps to themselves); a group and an
+        // officer anywhere see shared views only, by name, owner and count. Unshared views are dropped after Linear
+        // answered, so a shared-only list reads a larger page to still fill MAX_LISTED_VIEWS.
+        const sharedOnly = context.tier !== 'exec' || context.chat.type !== 'private';
+        const limit = sharedOnly ? SHARED_ONLY_VIEW_READ : MAX_LISTED_VIEWS;
         const lists =
           team !== undefined || reach === null
-            ? [await this.options.linear.listViews({ ...(team === undefined ? {} : { teamId: team.id }), limit: MAX_LISTED_VIEWS })]
-            : await Promise.all([...reach.teamIds].map((teamId) => this.options.linear.listViews({ teamId, limit: MAX_LISTED_VIEWS })));
+            ? [await this.options.linear.listViews({ ...(team === undefined ? {} : { teamId: team.id }), limit })]
+            : await Promise.all([...reach.teamIds].map((teamId) => this.options.linear.listViews({ teamId, limit })));
         const seen = new Set<string>();
         // A view is visible to a scoped reader only when it belongs to one of the reachable teams; a workspace-wide view belongs to none.
-        const views = lists.flat().filter((view) => (reach === null || (view.teamId !== null && reach.teamIds.has(view.teamId))) && !seen.has(view.id) && seen.add(view.id)).slice(0, MAX_LISTED_VIEWS);
+        const views = lists
+          .flat()
+          .filter((view) => (reach === null || (view.teamId !== null && reach.teamIds.has(view.teamId))) && (!sharedOnly || view.shared) && !seen.has(view.id) && seen.add(view.id))
+          .slice(0, MAX_LISTED_VIEWS);
         return ok(
           {
             views: views.map((view) => {

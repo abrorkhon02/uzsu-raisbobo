@@ -1,4 +1,5 @@
 import {
+  type Authorize,
   LinearError,
   type CreatedIssue,
   type IssueQuery,
@@ -289,18 +290,18 @@ export class WorkspaceLinearClient implements LinearClient {
     return lists.flat().slice(0, query.limit);
   }
 
-  async addTeamMember(teamId: string, userId: string): Promise<'added' | 'already'> {
+  async addTeamMember(teamId: string, userId: string, authorize?: Authorize): Promise<'added' | 'already'> {
     const target = this.decode(teamId);
     const resolved = await this.resolveAssignee(target.workspace, userId);
     if (resolved === null) throw userNotInWorkspace(target.workspace);
-    return target.workspace.client.addTeamMember(target.rawId, resolved);
+    return target.workspace.client.addTeamMember(target.rawId, resolved, authorize);
   }
 
-  async addProjectMember(projectId: string, userId: string): Promise<ProjectAddResult> {
+  async addProjectMember(projectId: string, userId: string, authorize?: Authorize): Promise<ProjectAddResult> {
     const target = this.decode(projectId);
     const resolved = await this.resolveAssignee(target.workspace, userId);
     if (resolved === null) throw userNotInWorkspace(target.workspace);
-    return target.workspace.client.addProjectMember(target.rawId, resolved);
+    return target.workspace.client.addProjectMember(target.rawId, resolved, authorize);
   }
 
   async inviteToWorkspace(invite: WorkspaceInvite): Promise<InviteOutcome> {

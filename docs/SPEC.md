@@ -794,7 +794,12 @@ Read tools (run immediately):
   that group may see. The access register may give a group `linearTeams` (Linear team keys or
   names, up to 20); in that group an exec sees only those teams and an officer only those of them
   that are also theirs. A team outside that set answers `"<team>" is not one of this chat's
-  Linear teams; this chat's: <keys>`, and a workspace-wide view is hidden. A group without
+  Linear teams; this chat's: <keys>`, and a workspace-wide view is hidden. Only an exec in a
+  private chat sees unshared views (ones the key's owner keeps to themselves); a group, and an
+  officer in any chat, sees shared views only, and an unshared view never appears by name, owner
+  or count, even in a listed team. Unshared views are dropped after Linear answers, so such a list
+  reads up to 250 views per team before it keeps the first 50 shared ones; that window is a limit,
+  and a shared view beyond the first 250 views of a team is not listed. A group without
   `linearTeams` answers each of the four with one fixed line asking the person to ask in a private
   chat, and reads nothing. A private chat keeps the reader's own scope (all teams for an exec).
   `list_teams`, `list_people` and the issue tools are not affected. A name Linear gives that is
@@ -898,9 +903,33 @@ Write tools (never run by the model; they create a pending action):
   address whose asker lost access meanwhile sends nothing, and the card ends like any press by an
   asker who lost access (cancelled, nothing run).
 
+  Every grant mutation (`teamMembershipCreate`, `projectUpdate`, `organizationInviteCreate`) is sent
+  through one path. A team or project add runs on every attempt, the retry after a rate limit
+  included: exec check, read of the members, exec check again, send. A workspace invite looks the
+  address up once before its first attempt and runs one exec check right before every send. The second check is the only await between the read
+  and the send, so no mutation goes out unless a check completed after every other await of that
+  attempt. A false answer at either check stops the attempt with ACCESS_LAPSED and nothing sent. A
+  user found in the team or project already is answered 'already' only after the second check: a
+  lapse wins over "already a member". The member list a project add writes is read after the first
+  check, so a member removed in Linear while that check runs stays removed. Residual race: a member
+  removed by a Linear admin while the second check runs (one Telegram call) is written back,
+  because `projectUpdate.memberIds` replaces the list and Linear offers no add-only input.
+
+  A failure after the send carries `mayHaveWritten` when the mutation was sent and its outcome is
+  unknown: Linear unreachable, an HTTP 5xx, an unreadable answer, a reply without an explicit
+  `success`, or a failure after a confirmed write (the read-back failed, or lacked the person: code
+  NOT_CONFIRMED). An explicit `success: false` or a GraphQL error is a refusal and is not marked. A
+  failure of a read before a send (member lookup, team lookup) never counts as possibly written,
+  whatever its code. When access lapses before anything was added or may have been written, nothing
+  is written and the card ends the same way (cancelled, silent). When a team add landed first, or
+  carries `mayHaveWritten`, the project is not tried and the card reports the team line and "Could
+  not add ..." for the project; with both lines failed the card fails like any card whose every
+  target failed.
+
   A project add holds an in-process lock per project across its read, write and read-back, so
-  two adds from Rais to one project never interleave. Members are read again under the lock
-  right before the write, and after the write the member list is read back: the add counts only
+  two adds from Rais to one project never interleave. The card stores no member list: members are
+  read under the lock on every attempt, between the two exec checks (again on the retry after a
+  rate limit), and the write is that list plus the one person. After the write the member list is read back: the add counts only
   when the person is in it, and members present before the write but missing after it are named
   on the result ("Also no longer in project <name>: <names>.", a name shaped like an address
   masked). Linear has no atomic add, so a concurrent write by another Linear client can still

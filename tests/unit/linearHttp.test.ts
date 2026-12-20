@@ -12,7 +12,8 @@ interface Sent {
   authorization: string;
 }
 
-function client(answers: (Response | Error)[]) {
+/** An answer is a response, a network error, or a function that builds the response when the request is sent. */
+function client(answers: (Response | Error | (() => Response))[]) {
   const sent: Sent[] = [];
   const logs: string[] = [];
   const logger = createLogger(
@@ -29,7 +30,8 @@ function client(answers: (Response | Error)[]) {
     sent.push({ ...body, authorization: String((init?.headers as Record<string, string>).Authorization) });
     const next = answers.shift();
     if (!next) return Promise.reject(new Error('no answer'));
-    return next instanceof Error ? Promise.reject(next) : Promise.resolve(next);
+    if (next instanceof Error) return Promise.reject(next);
+    return Promise.resolve(typeof next === 'function' ? next() : next);
   };
   const linear = new HttpLinearClient({ apiKey: KEY, logger, fetch: fetchStub, sleep: () => Promise.resolve(), now: () => new Date('2026-12-01T12:00:00.000Z') });
   return { linear, sent, logs };
@@ -341,7 +343,123 @@ describe('HttpLinearClient', () => {
     expect(await linear.addProjectMember('p1', 'u3')).toEqual({ outcome: 'added', dropped: ['Timur S.'] });
     const error = await linear.addProjectMember('p1', 'u3').catch((e: unknown) => e as LinearError);
     expect(error).toBeInstanceOf(LinearError);
-    expect((error as LinearError).code).toBe('REJECTED');
+    expect((error as LinearError).code).toBe('NOT_CONFIRMED');
+    expect((error as LinearError).mayHaveWritten).toBe(true);
+  });
+
+  it('sends nothing for a team add when authorize answers false', async () => {
+    const empty = { data: { team: { members: { nodes: [{ id: 'u1', name: 'A', email: 'a@example.test', active: true }], pageInfo: { hasNextPage: false, endCursor: null } } } } };
+    const { linear, sent } = client([json(empty), json({ data: { teamMembershipCreate: { success: true } } })]);
+
+    const error = (await linear.addTeamMember('t1', 'u2', () => Promise.resolve(false)).catch((e: unknown) => e)) as LinearError;
+    expect(error.code).toBe('ACCESS_LAPSED');
+    expect(error.mayHaveWritten).toBe(false);
+    expect(sent).toEqual([]);
+  });
+
+  it('marks a team add as possibly written when the reply after the send is malformed or an HTTP 5xx', async () => {
+    const members = () => json({ data: { team: { members: { nodes: [], pageInfo: { hasNextPage: false, endCursor: null } } } } });
+    const { linear } = client([members(), json({ errors: 'boom', data: null }), members(), json({ errors: [null] }), members(), json({ errors: [[]] }), members(), json({ errors: [{}] }), members(), json({ errors: [{ extensions: { code: 'RATELIMITED' } }] }, 503)]);
+
+    for (let i = 0; i < 5; i += 1) {
+      const error = (await linear.addTeamMember('t1', 'u2', () => Promise.resolve(true)).catch((e: unknown) => e)) as LinearError;
+      expect(error).toBeInstanceOf(LinearError);
+      expect(error.mayHaveWritten).toBe(true);
+    }
+  });
+
+  it('sends no project write when access is lost while the member list is read', async () => {
+    const a = { id: 'u1', name: 'Dilnoza R.' };
+    const c = { id: 'u3', name: 'Laylo Q.' };
+    let lost = false;
+    const page = (nodes: { id: string; name: string }[]) => () => {
+      lost = true;
+      return json({ data: { project: { members: { nodes, pageInfo: { hasNextPage: false, endCursor: null } } } } });
+    };
+    const { linear, sent } = client([page([a]), json({ data: { projectUpdate: { success: true } } }), page([a, c])]);
+
+    const error = (await linear.addProjectMember('p1', 'u3', () => Promise.resolve(!lost)).catch((e: unknown) => e)) as LinearError;
+    expect(error.code).toBe('ACCESS_LAPSED');
+    expect(sent.map((request) => request.query.includes('projectUpdate'))).toEqual([false]);
+  });
+
+  it('ends a team add as lapsed when access is lost while the read finds the user in the team already', async () => {
+    let lost = false;
+    const members = () => {
+      lost = true;
+      return json({ data: { team: { members: { nodes: [{ id: 'u2', name: 'B', email: 'b@example.test', active: true }], pageInfo: { hasNextPage: false, endCursor: null } } } } });
+    };
+    const { linear, sent } = client([members]);
+
+    const result = (await linear.addTeamMember('t1', 'u2', () => Promise.resolve(!lost)).catch((e: unknown) => e)) as LinearError;
+    expect(result).toBeInstanceOf(LinearError);
+    expect(result.code).toBe('ACCESS_LAPSED');
+    expect(sent).toHaveLength(1);
+  });
+
+  it('ends a project add as lapsed when access is lost while the read finds the user in the project already', async () => {
+    let lost = false;
+    const members = () => {
+      lost = true;
+      return json({ data: { project: { members: { nodes: [{ id: 'u1', name: 'Dilnoza R.' }, { id: 'u3', name: 'Laylo Q.' }], pageInfo: { hasNextPage: false, endCursor: null } } } } });
+    };
+    const { linear, sent } = client([members]);
+
+    const result = (await linear.addProjectMember('p1', 'u3', () => Promise.resolve(!lost)).catch((e: unknown) => e)) as LinearError;
+    expect(result).toBeInstanceOf(LinearError);
+    expect(result.code).toBe('ACCESS_LAPSED');
+    expect(sent).toHaveLength(1);
+  });
+
+  it('reads no member list and sends no project write when authorize answers false', async () => {
+    const page = (nodes: { id: string; name: string }[]) => json({ data: { project: { members: { nodes, pageInfo: { hasNextPage: false, endCursor: null } } } } });
+    const { linear, sent } = client([page([{ id: 'u1', name: 'Dilnoza R.' }]), json({ data: { projectUpdate: { success: true } } })]);
+
+    const error = (await linear.addProjectMember('p1', 'u3', () => Promise.resolve(false)).catch((e: unknown) => e)) as LinearError;
+    expect(error.code).toBe('ACCESS_LAPSED');
+    expect(sent).toEqual([]);
+  });
+
+  it('ends a project add as lapsed when authorize answers false, even for a user who is a member already', async () => {
+    const page = (nodes: { id: string; name: string }[]) => json({ data: { project: { members: { nodes, pageInfo: { hasNextPage: false, endCursor: null } } } } });
+    const { linear } = client([page([{ id: 'u1', name: 'Dilnoza R.' }, { id: 'u3', name: 'Laylo Q.' }])]);
+
+    const result = await linear.addProjectMember('p1', 'u3', () => Promise.resolve(false)).catch((e: unknown) => e);
+    expect(result).toBeInstanceOf(LinearError);
+    expect((result as LinearError).code).toBe('ACCESS_LAPSED');
+  });
+
+  it('writes the member list read after the exec check, so a member removed while the check runs stays removed', async () => {
+    const a = { id: 'u1', name: 'Dilnoza R.' };
+    const b = { id: 'u2', name: 'Timur S.' };
+    const c = { id: 'u3', name: 'Laylo Q.' };
+    // The project as Linear holds it at the moment each request arrives.
+    let members = [a, b];
+    const page = () => json({ data: { project: { members: { nodes: members, pageInfo: { hasNextPage: false, endCursor: null } } } } });
+    const write = () => {
+      members = [...members, c];
+      return json({ data: { projectUpdate: { success: true } } });
+    };
+    const { linear, sent } = client([page, write, page]);
+    // Someone removes Timur in Linear while the exec check is still running.
+    const authorize = (): Promise<boolean> => {
+      members = [a];
+      return Promise.resolve(true);
+    };
+
+    expect(await linear.addProjectMember('p1', 'u3', authorize)).toEqual({ outcome: 'added', dropped: [] });
+    expect(sent.find((request) => request.query.includes('projectUpdate'))!.variables).toEqual({ id: 'p1', input: { memberIds: ['u1', 'u3'] } });
+  });
+
+  it('writes the member list read after a rate-limit wait, so a member removed meanwhile stays removed', async () => {
+    const page = (nodes: { id: string; name: string }[]) => json({ data: { project: { members: { nodes, pageInfo: { hasNextPage: false, endCursor: null } } } } });
+    const a = { id: 'u1', name: 'Dilnoza R.' };
+    const b = { id: 'u2', name: 'Timur S.' };
+    const c = { id: 'u3', name: 'Laylo Q.' };
+    const { linear, sent } = client([page([a, b]), new Response('', { status: 429, headers: { 'retry-after': '1' } }), page([a]), json({ data: { projectUpdate: { success: true } } }), page([a, c])]);
+
+    expect(await linear.addProjectMember('p1', 'u3')).toEqual({ outcome: 'added', dropped: [] });
+    expect(sent[3]!.variables).toEqual({ id: 'p1', input: { memberIds: ['u1', 'u3'] } });
   });
 
   it('runs two adds to one project one after another, so the second reads the list the first wrote', async () => {

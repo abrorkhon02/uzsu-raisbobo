@@ -514,7 +514,7 @@ export class ActionService {
         } else if (error instanceof NotionRejection || error instanceof PollRejection || error instanceof ReminderRejection || error instanceof LinearRejection || error instanceof MeetingRejection) note = error.note;
         else logError(logger, error, 'action_failed');
       }
-      // Access ended while the invite waited behind another one: nothing ran, and it ends like any other lapsed press.
+      // Access ended right before an invite or a grant was written: nothing was written, and it ends like any other lapsed press.
       if (lapsed) {
         await dropCancelled(this.options, row, identifier);
         return;
