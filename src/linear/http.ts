@@ -593,7 +593,7 @@ export class HttpLinearClient implements LinearClient {
     return null;
   }
 
-  async updateIssue(issueId: string, update: IssueUpdate): Promise<void> {
+  async updateIssue(issueId: string, update: IssueUpdate, authorize?: Authorize): Promise<void> {
     const input: Record<string, unknown> = {};
     if (update.title !== undefined) input.title = update.title;
     if (update.addedLabelIds !== undefined) input.addedLabelIds = update.addedLabelIds;
@@ -602,53 +602,74 @@ export class HttpLinearClient implements LinearClient {
     if (update.stateId !== undefined) input.stateId = update.stateId;
     if (update.assigneeId !== undefined) input.assigneeId = update.assigneeId;
     if (update.priority !== undefined) input.priority = update.priority;
-    const data = await this.request<{ issueUpdate?: { success?: boolean } }>(
+    const data = await this.mutate<{ issueUpdate?: { success?: boolean } }>(
       `mutation UpdateIssue($id: String!, $input: IssueUpdateInput!) {
          issueUpdate(id: $id, input: $input) { success }
        }`,
       { id: issueId, input },
+      authorize,
     );
-    if (data.issueUpdate?.success !== true) throw new LinearError('issueUpdate was not successful', 'REJECTED');
+    settle('issueUpdate', data.issueUpdate?.success);
   }
 
-  async addComment(issueId: string, body: string): Promise<void> {
-    const data = await this.request<{ commentCreate?: { success?: boolean } }>(
+  async addComment(issueId: string, body: string, authorize?: Authorize): Promise<void> {
+    const data = await this.mutate<{ commentCreate?: { success?: boolean } }>(
       `mutation AddComment($issueId: String!, $body: String!) {
          commentCreate(input: { issueId: $issueId, body: $body }) { success }
        }`,
       { issueId, body },
+      authorize,
     );
-    if (data.commentCreate?.success !== true) throw new LinearError('commentCreate was not successful', 'REJECTED');
+    settle('commentCreate', data.commentCreate?.success);
   }
 
-  async createIssue(issue: NewIssue): Promise<CreatedIssue> {
+  async createIssue(issue: NewIssue, authorize?: Authorize): Promise<CreatedIssue> {
     const input: Record<string, unknown> = { teamId: issue.teamId, title: issue.title };
     if (issue.description !== undefined) input.description = issue.description;
     if (issue.labelIds !== undefined) input.labelIds = issue.labelIds;
     if (issue.assigneeId !== undefined) input.assigneeId = issue.assigneeId;
     if (issue.dueDate !== undefined) input.dueDate = issue.dueDate;
     if (issue.priority !== undefined) input.priority = issue.priority;
-    const data = await this.request<{ issueCreate?: { success?: boolean; issue?: unknown } }>(
+    const data = await this.mutate<{ issueCreate?: { success?: boolean; issue?: unknown } }>(
       `mutation CreateIssue($input: IssueCreateInput!) {
          issueCreate(input: $input) { success issue { id identifier url } }
        }`,
       { input },
+      authorize,
     );
+    settle('issueCreate', data.issueCreate?.success);
     const created = asObject(data.issueCreate?.issue);
     const id = str(created?.id);
     const identifier = str(created?.identifier);
     const url = str(created?.url);
-    if (data.issueCreate?.success !== true || !id || !identifier || !url) {
-      throw new LinearError('issueCreate was not successful', 'REJECTED');
-    }
+    // Linear confirmed the create: the issue exists even when its reference came back unreadable.
+    if (!id || !identifier || !url) throw new LinearError('issueCreate answered without the issue', 'BAD_RESPONSE', { mayHaveWritten: true });
     return { id, identifier, url };
+  }
+
+  /**
+   * One issue mutation (issueCreate, issueUpdate, commentCreate). With `authorize`, the exec check is the last await
+   * before every send attempt, the retry after a rate limit included; a false answer throws ACCESS_LAPSED with nothing
+   * sent. A failure after the send whose outcome is unknown carries `mayHaveWritten`.
+   */
+  private async mutate<T>(query: string, variables: Record<string, unknown>, authorize: Authorize | undefined): Promise<T> {
+    for (let attempt = 0; ; attempt += 1) {
+      if (authorize !== undefined && !(await authorize())) throw new LinearError('the asker is no longer an exec', 'ACCESS_LAPSED');
+      const outcome = await this.send(query, variables);
+      if (outcome.kind === 'ok') return outcome.data as T;
+      if (outcome.kind === 'rate_limited') {
+        await this.waitOutRateLimit(attempt, outcome.waitSeconds);
+        continue;
+      }
+      throw outcomeUnknown(outcome.error.code) ? markWritten(outcome.error) : outcome.error;
+    }
   }
 
   /**
    * One GraphQL call. A rate-limited answer (HTTP 429, or a GraphQL error
    * coded RATELIMITED) is waited out once and repeated; a second refusal is
-   * thrown for the caller to handle. Grant mutations never go through here:
-   * they are sent by `grant`.
+   * thrown for the caller to handle. Mutations never go through here: grants
+   * are sent by `grant`, issue mutations by `mutate`.
    */
   private async request<T>(query: string, variables: Record<string, unknown>): Promise<T> {
     for (let attempt = 0; ; attempt += 1) {
@@ -761,6 +782,13 @@ export class HttpLinearClient implements LinearClient {
     }
     return { kind: 'ok', data: body.data };
   }
+}
+
+/** Settles an issue mutation answer: explicit true passes, explicit false is a refusal, anything else may have written. */
+function settle(mutation: string, success: unknown): void {
+  if (success === true) return;
+  if (success === false) throw new LinearError(`${mutation} was not successful`, 'REJECTED');
+  throw new LinearError(`${mutation} was not confirmed`, 'BAD_RESPONSE', { mayHaveWritten: true });
 }
 
 /** The response body in the shape the client reads, or null when it has another shape: a malformed answer is BAD_RESPONSE, never a thrown TypeError. */

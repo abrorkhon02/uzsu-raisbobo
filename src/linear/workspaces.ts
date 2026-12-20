@@ -314,7 +314,7 @@ export class WorkspaceLinearClient implements LinearClient {
     return workspace.client.inviteToWorkspace({ email: invite.email, role: invite.role, ...(invite.authorize === undefined ? {} : { authorize: invite.authorize }) });
   }
 
-  async updateIssue(issueId: string, update: IssueUpdate): Promise<void> {
+  async updateIssue(issueId: string, update: IssueUpdate, authorize?: Authorize): Promise<void> {
     const target = this.decode(issueId);
     const scoped: IssueUpdate = { ...update };
     if (update.stateId !== undefined) scoped.stateId = this.inWorkspace(target.workspace, update.stateId, 'state');
@@ -325,15 +325,15 @@ export class WorkspaceLinearClient implements LinearClient {
     }
     if (update.addedLabelIds !== undefined) scoped.addedLabelIds = update.addedLabelIds.map((id) => this.inWorkspace(target.workspace, id, 'label'));
     if (update.removedLabelIds !== undefined) scoped.removedLabelIds = update.removedLabelIds.map((id) => this.inWorkspace(target.workspace, id, 'label'));
-    await target.workspace.client.updateIssue(target.rawId, scoped);
+    await target.workspace.client.updateIssue(target.rawId, scoped, authorize);
   }
 
-  async addComment(issueId: string, body: string): Promise<void> {
+  async addComment(issueId: string, body: string, authorize?: Authorize): Promise<void> {
     const target = this.decode(issueId);
-    await target.workspace.client.addComment(target.rawId, body);
+    await target.workspace.client.addComment(target.rawId, body, authorize);
   }
 
-  async createIssue(issue: NewIssue): Promise<CreatedIssue> {
+  async createIssue(issue: NewIssue, authorize?: Authorize): Promise<CreatedIssue> {
     const target = this.decode(issue.teamId);
     const scoped: NewIssue = { ...issue, teamId: target.rawId };
     if (issue.assigneeId !== undefined) {
@@ -342,7 +342,7 @@ export class WorkspaceLinearClient implements LinearClient {
       scoped.assigneeId = resolved;
     }
     if (issue.labelIds !== undefined) scoped.labelIds = issue.labelIds.map((id) => this.inWorkspace(target.workspace, id, 'label'));
-    const created = await target.workspace.client.createIssue(scoped);
+    const created = await target.workspace.client.createIssue(scoped, authorize);
     return { ...created, id: prefixId(target.workspace.label, created.id) };
   }
 

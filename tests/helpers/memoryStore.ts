@@ -6,6 +6,7 @@ import { fieldsAllowed, normalizeEmail, normalizeUsername } from '../../src/regi
 import { planRegisterSync, type RegisterSyncPerson } from '../../src/register/sync';
 import { tokenize } from '../../src/knowledge/index';
 import type { MailWatchState } from '../../src/mail/types';
+import type { BatchResult } from '../../src/services/batchPages';
 import { REMINDER_CLAIM_LEASE_MS } from '../../src/store/types';
 import type {
   CalendarAccount,
@@ -157,6 +158,10 @@ export class MemoryStore extends MemoryReminderStore implements Store {
 
   async clearPayload(id: string): Promise<void> {
     await this.transition(id, () => true, { payload: {} });
+  }
+
+  finishWithResult(id: string, outcome: 'done' | 'failed' | 'interrupted', now: Date, result: BatchResult): Promise<boolean> {
+    return this.transition(id, (r) => r.state === 'running', { state: outcome, resolvedAt: now, payload: structuredClone(result) });
   }
 
   cancelPending(id: string, now: Date): Promise<boolean> {

@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { actionLog, actionLogClauses, cardStatus, commentPrefix, createIssueLog, forgetStatus, inviteStatus, linearStatus, meetingDone, meetingStatus, notionStatus, personStatus, pollStatus, reminderStatus, SAVE_QUESTION, saveStatus } from '../copy';
+import { actionLog, actionLogClauses, cardStatus, commentPrefix, createIssueLog, forgetStatus, inviteStatus, linearStatus, meetingDone, meetingStatus, notionStatus, personStatus, pollStatus, reminderStatus, SAVE_QUESTION, saveStatus, updateIssuesStatus } from '../copy';
 import { REGISTER_FIELDS, type RegisterField } from '../register/fields';
 import { berlinDateTime } from '../clock';
 import { LinearError, priorityLabel, type IssueUpdate, type LinearClient, type LinearIssue } from '../linear/types';
@@ -18,6 +18,7 @@ import {
   batchResultText,
   type IssueChangeFields,
 } from '../services/updateIssues';
+import type { BatchPage } from '../services/batchPages';
 
 // A pending action holds the validated input of a write tool together with
 // the Linear ids it resolved to. The card text is built here from that
@@ -331,7 +332,8 @@ export function stepPayload(askerName: string, step: BatchStep): Extract<ActionP
 
 /** What happened to one step of a linear_batch card when the press ran it. */
 export interface IssuesItemResult {
-  state: 'done' | 'failed' | 'not_run';
+  /** `unknown`: the change was sent and Linear's answer was lost, so it may have landed; it is never sent again. */
+  state: 'done' | 'failed' | 'unknown' | 'not_run';
   /** Why an officer's step was refused at the press, when it was. */
   note?: LinearNote;
   /** The key and page of the issue a create step made. */
@@ -538,7 +540,7 @@ function batchStepLine(askerName: string, step: BatchStep, today: string | undef
   }
 }
 
-function cardParts(payload: ActionPayload, today?: string): CardParts {
+function cardParts(payload: ActionPayload, today?: string, page?: BatchPage): CardParts {
   switch (payload.kind) {
     case 'set_due_date':
       return {
@@ -558,13 +560,18 @@ function cardParts(payload: ActionPayload, today?: string): CardParts {
       };
     case 'update_issue':
       return { header: updateChangeLines(payload, today).join('\n'), issue: issueLine(payload), detail: null, block: null };
-    case 'linear_batch':
+    case 'linear_batch': {
+      const from = page?.from ?? 0;
       return {
-        header: `${payload.steps.length} Linear ${payload.steps.length === 1 ? 'change' : 'changes'}`,
-        issue: payload.steps.map((step, index) => `${index + 1}. ${batchStepLine(payload.askerName, step, today)}`).join('\n'),
+        header: `${payload.steps.length} Linear ${payload.steps.length === 1 ? 'change' : 'changes'}${page !== undefined && page.pages > 1 ? updateIssuesStatus.cardPage(page.index + 1, page.pages) : ''}`,
+        issue: payload.steps
+          .slice(from, page?.to)
+          .map((step, index) => `${from + index + 1}. ${batchStepLine(payload.askerName, step, today)}`)
+          .join('\n'),
         detail: null,
         block: null,
       };
+    }
     case 'add_comment':
       return { header: 'Comment', issue: issueLine(payload), detail: null, block: quote(commentText(payload.askerName, payload.body)) };
     case 'linear_invite': {
@@ -710,8 +717,8 @@ export interface CreatedIssue {
  * a link to its page. `today` is the current date in the bot's time zone; a
  * due date in another year shows its year.
  */
-export function cardText(payload: ActionPayload, state: CardState, created?: CreatedIssue, today?: string, note?: CardNote): string {
-  const { header, body, status } = cardSections(payload, state, created, today, note);
+export function cardText(payload: ActionPayload, state: CardState, created?: CreatedIssue, today?: string, note?: CardNote, page?: BatchPage): string {
+  const { header, body, status } = cardSections(payload, state, created, today, note, page);
   return [header, body, ...(status === null ? [] : [status])].join('\n\n');
 }
 
@@ -720,8 +727,8 @@ export function cardText(payload: ActionPayload, state: CardState, created?: Cre
  * before the body, and a quote keeps its `> ` prefix, so the person's own text
  * can never read as the card's status.
  */
-export function cardPlain(payload: ActionPayload, state: CardState, created?: CreatedIssue, today?: string, note?: CardNote): string {
-  const { header, body, status } = cardSections(payload, state, created, today, note);
+export function cardPlain(payload: ActionPayload, state: CardState, created?: CreatedIssue, today?: string, note?: CardNote, page?: BatchPage): string {
+  const { header, body, status } = cardSections(payload, state, created, today, note, page);
   return [header, ...(status === null ? [] : [status]), body].map(htmlToPlain).join('\n\n');
 }
 
@@ -795,8 +802,9 @@ export function cardResultText(
   note?: CardNote,
   results?: readonly IssuesItemResult[],
   targets?: readonly InviteTargetResult[],
+  page?: BatchPage,
 ): string {
-  if (payload.kind === 'linear_batch') return batchResultText(payload, state, today, note, results);
+  if (payload.kind === 'linear_batch') return batchResultText(payload, state, today, note, results, page);
   if (state === 'cancelled') return cardStatus.cancelled;
   if (state === 'failed' && payload.kind === 'linear_invite' && targets !== undefined && targets.length > 0) {
     const person = escapeHtml(shown(payload.personLabel, MAX_TITLE_ON_CARD));
@@ -877,8 +885,9 @@ export function cardResultPlain(
   note?: CardNote,
   results?: readonly IssuesItemResult[],
   targets?: readonly InviteTargetResult[],
+  page?: BatchPage,
 ): string {
-  return htmlToPlain(cardResultText(payload, state, created, today, note, results, targets));
+  return htmlToPlain(cardResultText(payload, state, created, today, note, results, targets, page));
 }
 
 /** A Linear member name as a result line shows it: a name shaped like an address keeps only its first letter and domain. */
@@ -966,14 +975,15 @@ export function cardResultLinks(
   state: CardState,
   created?: CreatedIssue,
   results?: readonly IssuesItemResult[],
+  page?: BatchPage,
 ): { label: string; url: string }[] {
-  if (payload.kind === 'linear_batch') return batchResultLinks(payload, state, results);
+  if (payload.kind === 'linear_batch') return batchResultLinks(payload, state, results, page);
   const link = cardResultLink(payload, state, created);
   return link === null ? [] : [link];
 }
 
-function cardSections(payload: ActionPayload, state: CardState, created: CreatedIssue | undefined, today: string | undefined, note?: CardNote): { header: string; body: string; status: string | null } {
-  const parts = cardParts(payload, today);
+function cardSections(payload: ActionPayload, state: CardState, created: CreatedIssue | undefined, today: string | undefined, note?: CardNote, page?: BatchPage): { header: string; body: string; status: string | null } {
+  const parts = cardParts(payload, today, page);
   const issue = payload.kind === 'create_issue' && created ? issueLine({ identifier: created.identifier, title: payload.title, url: created.url }) : parts.issue;
   const status = statusLine(payload, state, note);
   const body = [issue, ...(parts.detail === null ? [] : [parts.detail]), ...(parts.block === null ? [] : [parts.block])].join('\n');
@@ -1179,20 +1189,20 @@ async function readIssueBefore(linear: LinearClient, issueId: string): Promise<L
 }
 
 /** The bot is the Linear author of every change, so every change leaves a log comment of what was asked and done. */
-async function logChange(linear: LinearClient, payload: ChangePayload, before: LinearIssue | null): Promise<void> {
+async function logChange(linear: LinearClient, payload: ChangePayload, before: LinearIssue | null, authorize?: () => Promise<boolean>): Promise<void> {
   const clauses = changeClauses(payload, before);
   if (clauses.length === 0) return;
   try {
-    await linear.addComment(payload.issueId, actionLog(payload.askerName, clauses));
+    await linear.addComment(payload.issueId, actionLog(payload.askerName, clauses), authorize);
   } catch {
     // The change is already applied, so a failed log must not turn the action into a failure.
   }
 }
 
-async function applyChange(linear: LinearClient, payload: ChangePayload, update: IssueUpdate): Promise<ExecutionResult> {
+async function applyChange(linear: LinearClient, payload: ChangePayload, update: IssueUpdate, authorize?: () => Promise<boolean>): Promise<ExecutionResult> {
   const before = await readIssueBefore(linear, payload.issueId);
-  await linear.updateIssue(payload.issueId, update);
-  await logChange(linear, payload, before);
+  await linear.updateIssue(payload.issueId, update, authorize);
+  await logChange(linear, payload, before, authorize);
   return { identifier: payload.identifier };
 }
 
@@ -1250,15 +1260,18 @@ async function runInvite(linear: LinearClient, payload: Extract<ActionPayload, {
   return { identifier: null, targets };
 }
 
-/** Runs the change in Linear with the ids resolved at validation time. */
+/**
+ * Runs the change in Linear with the ids resolved at validation time. `authorize`, when given, is asked as the last
+ * step before every write to Linear (issue changes, comments and creates, invites), so a lapse sends nothing.
+ */
 export async function executeAction(linear: LinearClient, payload: ActionPayload, authorize?: () => Promise<boolean>): Promise<ExecutionResult> {
   switch (payload.kind) {
     case 'set_due_date':
-      return applyChange(linear, payload, { dueDate: payload.dueDate });
+      return applyChange(linear, payload, { dueDate: payload.dueDate }, authorize);
     case 'set_state':
-      return applyChange(linear, payload, { stateId: payload.stateId });
+      return applyChange(linear, payload, { stateId: payload.stateId }, authorize);
     case 'assign':
-      return applyChange(linear, payload, { assigneeId: payload.assigneeId });
+      return applyChange(linear, payload, { assigneeId: payload.assigneeId }, authorize);
     case 'update_issue':
       return applyChange(linear, payload, {
         ...(payload.newTitle === undefined ? {} : { title: payload.newTitle }),
@@ -1268,9 +1281,9 @@ export async function executeAction(linear: LinearClient, payload: ActionPayload
         ...(payload.dueDate === undefined ? {} : { dueDate: payload.dueDate }),
         ...(payload.assigneeId === undefined ? {} : { assigneeId: payload.assigneeId }),
         ...(payload.priority === undefined ? {} : { priority: payload.priority }),
-      });
+      }, authorize);
     case 'add_comment':
-      await linear.addComment(payload.issueId, payload.body);
+      await linear.addComment(payload.issueId, payload.body, authorize);
       return { identifier: payload.identifier };
     case 'create_issue': {
       const created = await linear.createIssue({
@@ -1281,9 +1294,9 @@ export async function executeAction(linear: LinearClient, payload: ActionPayload
         ...(payload.assigneeId ? { assigneeId: payload.assigneeId } : {}),
         ...(payload.dueDate ? { dueDate: payload.dueDate } : {}),
         ...(payload.priority ? { priority: payload.priority } : {}),
-      });
+      }, authorize);
       try {
-        await linear.addComment(created.id, createIssueLog(payload.askerName));
+        await linear.addComment(created.id, createIssueLog(payload.askerName), authorize);
       } catch {
         // The issue exists already, so a failed log must not turn creation into a failure.
       }

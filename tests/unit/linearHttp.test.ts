@@ -277,6 +277,37 @@ describe('HttpLinearClient', () => {
     await expect(linear.updateIssue('uuid-1', { stateId: 's2' })).rejects.toMatchObject({ code: 'REJECTED' });
   });
 
+  it('asks the exec check again before the retry of a rate-limited issue create and sends no second request', async () => {
+    const created = { data: { issueCreate: { success: true, issue: { id: 'uuid-99', identifier: 'OPS-99', url: 'https://linear.app/x/issue/OPS-99' } } } };
+    const { linear, sent } = client([new Response('', { status: 429, headers: { 'retry-after': '1' } }), json(created)]);
+    let calls = 0;
+
+    const error = (await linear.createIssue({ teamId: 't1', title: 'New' }, () => Promise.resolve(++calls === 1)).catch((e: unknown) => e)) as LinearError;
+
+    expect(error.code).toBe('ACCESS_LAPSED');
+    expect(error.mayHaveWritten).toBe(false);
+    expect(calls).toBe(2);
+    expect(sent).toHaveLength(1);
+  });
+
+  it('marks an issue create answered without a success flag as possibly written', async () => {
+    const { linear } = client([json({ data: { issueCreate: {} } })]);
+
+    const error = (await linear.createIssue({ teamId: 't1', title: 'New' }, () => Promise.resolve(true)).catch((e: unknown) => e)) as LinearError;
+
+    expect(error.code).toBe('BAD_RESPONSE');
+    expect(error.mayHaveWritten).toBe(true);
+  });
+
+  it('marks a confirmed issue create whose issue fields are missing as possibly written', async () => {
+    const { linear } = client([json({ data: { issueCreate: { success: true } } })]);
+
+    const error = (await linear.createIssue({ teamId: 't1', title: 'New' }, () => Promise.resolve(true)).catch((e: unknown) => e)) as LinearError;
+
+    expect(error.code).toBe('BAD_RESPONSE');
+    expect(error.mayHaveWritten).toBe(true);
+  });
+
   it('waits out one rate limit, and never puts the key into an error or a log', async () => {
     const { linear, logs } = client([new Response('', { status: 429, headers: { 'retry-after': '1' } }), json({ data: { teams: { nodes: [] } } })]);
     expect(await linear.listTeams()).toEqual([]);

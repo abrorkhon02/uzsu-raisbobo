@@ -71,10 +71,17 @@ export const MAX_POLL_OPTION_CHARS = 100;
 export const MIN_POLL_OPTIONS = 2;
 export const MAX_POLL_OPTIONS = 12;
 
-/** Steps one linear_batch call may give, and how many of them go on its one card; the rest wait for the next message. */
+/**
+ * Steps one linear_batch call may give, and how many of them go on its one
+ * card; the rest wait for the next message. An exec's card holds up to
+ * MAX_BATCH_CARD_STEPS steps, a member's or officer's MAX_MEMBER_BATCH_CARD_STEPS;
+ * a call may name some more than its card holds, so the reply can say how many
+ * were left off.
+ */
 export const MIN_BATCH_STEPS = 2;
-export const MAX_BATCH_STEPS = 30;
-export const MAX_BATCH_CARD_STEPS = 10;
+export const MAX_BATCH_STEPS = 120;
+export const MAX_BATCH_CARD_STEPS = 100;
+export const MAX_MEMBER_BATCH_CARD_STEPS = 10;
 
 /** Release notes one whats_new call returns: 1 to 10, 3 by default. */
 export const MIN_WHATS_NEW_COUNT = 1;
@@ -826,7 +833,7 @@ export const TOOLS: Anthropic.Tool[] = [
   },
   {
     name: 'linear_batch',
-    description: `Propose several Linear changes as ONE card: each step creates an issue, changes an existing issue (a new title, labels to add or remove, a new state, a new or cleared due date, a new or removed assignee, a new priority) or comments on one. Use it whenever one message asks for two or more Linear changes of any mix, for example one new issue per person: call it once with every step, never one card per change. The card holds the first ${MAX_BATCH_CARD_STEPS} steps; the reply names any step that could not be resolved or did not fit, so write nothing about them. Each update step gives at least one change, and each issue has at most one update step. Invites are never steps. ${CONFIRM_NOTE}`,
+    description: `Propose several Linear changes as ONE card: each step creates an issue, changes an existing issue (a new title, labels to add or remove, a new state, a new or cleared due date, a new or removed assignee, a new priority) or comments on one. Use it whenever one message asks for two or more Linear changes of any mix, for example one new issue per person: call it once with every step, never one card per change. The card holds the first ${MAX_BATCH_CARD_STEPS} steps for an exec and the first ${MAX_MEMBER_BATCH_CARD_STEPS} for anyone else; the reply names any step that could not be resolved or did not fit, so write nothing about them. Each update step gives at least one change, and each issue has at most one update step. Invites are never steps. ${CONFIRM_NOTE}`,
     input_schema: {
       type: 'object',
       properties: {

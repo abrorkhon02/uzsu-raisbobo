@@ -34,9 +34,10 @@ import {
   teamOfPerson,
   topicForTeam,
 } from '../statusRound';
-import { filterLinks, filterPlainLinks, groupMessageUrl, mentionToken } from '../format/links';
-import { singleLine, TELEGRAM_MAX_TEXT, truncate, visibleLength } from '../text';
-import { cardPlain, cardResultText, cardText, commentBody, factSource, type ActionPayload, type BatchStep } from './actions';
+import { groupMessageUrl, mentionToken } from '../format/links';
+import { singleLine, TELEGRAM_MAX_TEXT, truncate } from '../text';
+import { CARD_MARGIN } from '../services/batchPages';
+import { cardPlain, cardText, commentBody, factSource, type ActionPayload, type BatchPayload, type BatchStep } from './actions';
 import {
   inputSchemas,
   CALENDAR_TOOL_NAMES,
@@ -75,6 +76,7 @@ import {
   WRITE_TOOLS,
   MAX_LABEL_NAME_CHARS,
   MAX_BATCH_CARD_STEPS,
+  MAX_MEMBER_BATCH_CARD_STEPS,
   type StateChoice,
   type ToolInput,
   type ToolName,
@@ -414,9 +416,6 @@ export interface ToolRunnerOptions {
   code?: CodeAgent;
 }
 
-/** Room a card keeps below Telegram's limit for the status line, links and result lines it gets once pressed. */
-const CARD_MARGIN = 300;
-
 /**
  * Runs the model's tool calls for the person asking. Every input is
  * validated first; invalid input and failures come back as error results,
@@ -543,7 +542,7 @@ export class ToolRunner {
     }
     if (STATUS_TOOL_NAMES.has(name)) return this.statusTool(name, input, context, scope);
     if (!LINEAR_WRITE_TOOLS.has(name)) return await this.readLinear(name, input, context.askerId, scope, context);
-    const changes = name === 'linear_batch' ? Math.min((input as ToolInput<'linear_batch'>).steps.length, MAX_BATCH_CARD_STEPS) : 1;
+    const changes = name === 'linear_batch' ? Math.min((input as ToolInput<'linear_batch'>).steps.length, MAX_MEMBER_BATCH_CARD_STEPS) : 1;
     if ((await officerChangesToday(this.options.store, this.options.clock, context.askerId)) + changes > OFFICER_DAILY_CHANGES) {
       this.options.logger.info({ event: 'officer_daily_limit', tool: name }, 'officer daily Linear limit reached');
       return fail(OFFICER_DAILY_LIMIT);
@@ -2233,14 +2232,18 @@ export class ToolRunner {
   }
 
   /**
-   * The card of a linear_batch call: its first MAX_BATCH_CARD_STEPS steps,
-   * each resolved and checked now with the rules of its single tool. A step
-   * that cannot be resolved is left off the card with a note naming it and
-   * why; steps past the card's limit get one note saying how many wait. When
-   * no step resolves, nothing is proposed and every reason is returned.
+   * The card of a linear_batch call: its first MAX_BATCH_CARD_STEPS steps for
+   * an exec, its first MAX_MEMBER_BATCH_CARD_STEPS for a member or an officer,
+   * each resolved and checked now with the rules of its single tool. The limit
+   * follows the asker's tier here, never the model's input. A step that cannot
+   * be resolved is left off the card with a note naming it and why; steps past
+   * the card's limit get one note saying how many wait. When no step
+   * resolves, nothing is proposed and every reason is returned. A card longer
+   * than one Telegram message is shown page by page; a single step too long
+   * for a page refuses the call.
    */
   private async buildBatch(input: ToolInput<'linear_batch'>, askerName: string, scope: OfficerScope | null, context: ToolContext): Promise<{ payload: ActionPayload; notes: string[] }> {
-    const onCard = input.steps.slice(0, MAX_BATCH_CARD_STEPS);
+    const onCard = input.steps.slice(0, context.tier === 'exec' ? MAX_BATCH_CARD_STEPS : MAX_MEMBER_BATCH_CARD_STEPS);
     const steps: BatchStep[] = [];
     const notes: string[] = [];
     const labelCache = new Map<string, Promise<LinearLabel[]>>();
@@ -2256,21 +2259,10 @@ export class ToolRunner {
     if (steps.length === 0) throw new ToolInputError(`No step could be resolved, so nothing was proposed. ${notes.join(' ')}`);
     const left = input.steps.length - onCard.length;
     if (left > 0) notes.push(`${left} more ${left === 1 ? 'step is' : 'steps are'} not on this card; send them in your next message.`);
-    const payload: ActionPayload = { kind: 'linear_batch', askerName, steps };
-    const today = berlinDate(this.options.clock());
-    const limit = TELEGRAM_MAX_TEXT - CARD_MARGIN;
-    // Measured both raw and as shown with the delivery link rule: the plain fallback is cut
-    // before the rule runs, and the rule can lengthen untrusted links, so both must fit.
-    const links = this.options.actions.cardLinkPolicy();
-    const pending = cardText(payload, 'pending', undefined, today);
-    const plain = cardPlain(payload, 'pending', undefined, today);
-    const done = cardResultText(payload, 'done', undefined, today);
-    if (
-      Math.max(visibleLength(pending), visibleLength(filterLinks(pending, links))) > limit ||
-      Math.max(plain.length, filterPlainLinks(plain, links).length) > limit ||
-      Math.max(visibleLength(done), visibleLength(filterLinks(done, links))) > limit
-    ) {
-      throw new ToolInputError('These changes are too long for one card. Split them into smaller batches and propose each again. Nothing was proposed.');
+    const payload: BatchPayload = { kind: 'linear_batch', askerName, steps };
+    // Every page must fit as posted, as its result is shown once pressed and as plain text, each raw and with the delivery link rule.
+    if (this.options.actions.batchPageStarts(payload) === null) {
+      throw new ToolInputError('A step is too long to show on a card. Shorten its text and propose the changes again. Nothing was proposed.');
     }
     return { payload, notes };
   }

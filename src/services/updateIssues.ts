@@ -3,13 +3,14 @@ import { MAX_LABEL_NAME_CHARS, MAX_TITLE_CHARS } from '../tools/definitions';
 import { cardStatus, linearStatus, updateIssuesStatus } from '../copy';
 import { KeyedLock } from '../keyedLock';
 import { OFFICER_CHANGE_KINDS, OFFICER_DAILY_CHANGES, officerChangesToday, recordUnloggedOfficerSuccess, type OfficerScopes } from '../linear/officerScope';
-import { priorityLabel, type LinearClient } from '../linear/types';
+import { LinearError, priorityLabel, type LinearClient } from '../linear/types';
 import { logError, type Logger } from '../logger';
 import { formatDayMonth } from '../reminders/dates';
 import { safeUrl } from '../reminders/html';
 import type { ActionOutcome, PendingAction, Store } from '../store/types';
 import { escapeHtml, singleLine, truncate } from '../text';
-import { parsePayload, type ActionPayload, type CardNote, type CardState, type CreatedIssue, type ExecutionResult, type IssuesItemResult, type LinearNote, type BatchPayload, type BatchStep, stepPayload } from '../tools/actions';
+import { parsePayload, type ActionPayload, type CardNote, type CardState, type ExecutionResult, type IssuesItemResult, type LinearNote, type BatchPayload, type BatchStep, stepPayload } from '../tools/actions';
+import type { BatchPage, BatchResult, ShownResult } from './batchPages';
 
 /** An existing issue's title only identifies it on a card, so it may be shortened. */
 export const MAX_TITLE_ON_CARD = 120;
@@ -111,10 +112,32 @@ function stepDoneLine(step: BatchStep, result: IssuesItemResult, today: string |
   }
 }
 
+/** The line of a step that did not succeed: the not-confirmed line of a lost answer, or its failure reason with what it was about. */
+function failedLine(step: BatchStep, result: IssuesItemResult | undefined): string {
+  return result?.state === 'unknown'
+    ? updateIssuesStatus.unknown(stepTarget(step, result))
+    : `${stepTarget(step, result)}: ${result?.note === undefined ? cardStatus.failed : linearStatus.rejected[result.note]}`;
+}
+
+/** The lines of the steps from `from` on that did not succeed, the not-confirmed ones first, each as the result card words it. */
+export function batchUnconfirmedLines(payload: BatchPayload, results: readonly IssuesItemResult[], from: number): { unknown: string[]; failed: string[] } {
+  const lines: { unknown: string[]; failed: string[] } = { unknown: [], failed: [] };
+  for (let index = from; index < payload.steps.length; index += 1) {
+    const result = results[index];
+    if (result?.state === 'unknown') lines.unknown.push(failedLine(payload.steps[index]!, result));
+    else if (result?.state === 'failed') lines.failed.push(failedLine(payload.steps[index]!, result));
+  }
+  return lines;
+}
+
 /**
  * One line per step of a resolved linear_batch card: its done line, or its
  * failure reason with what it was about. A stopped run keeps the lines of the
- * steps already handled and names the unrun ones in the not-changed line.
+ * steps already handled and names the unrun ones in the not-changed line. On a
+ * card of several pages (`page` given) a result with a line for each step
+ * shows the lines of that page under "Page N of M"; a card that ended without
+ * results (expired, interrupted by a restart) is too long to list step by step
+ * and shows one line for all its changes.
  */
 export function batchResultText(
   payload: BatchPayload,
@@ -122,9 +145,8 @@ export function batchResultText(
   today: string | undefined,
   note: CardNote | undefined,
   results: readonly IssuesItemResult[] | undefined,
+  page?: BatchPage,
 ): string {
-  const failedLine = (step: BatchStep, result: IssuesItemResult | undefined): string =>
-    `${stepTarget(step, result)}: ${result?.note === undefined ? cardStatus.failed : linearStatus.rejected[result.note]}`;
   const interruptedLine = (steps: readonly BatchStep[]): string => {
     const targets = steps.map((step) => {
       const target = stepTarget(step);
@@ -133,26 +155,35 @@ export function batchResultText(
     });
     return `${updateIssuesStatus.interrupted} ${targets.join(', ')}`;
   };
+  const paged = page !== undefined && page.pages > 1;
+  const from = paged ? page.from : 0;
+  const to = paged ? page.to : payload.steps.length;
+  const pageLine = paged ? [updateIssuesStatus.page(page.index + 1, page.pages)] : [];
+  const listed = results !== undefined && (state === 'done' || state === 'failed' || state === 'interrupted');
+  if (paged && !listed && state !== 'cancelled') {
+    const total = escapeHtml(`${payload.steps.length} Linear changes`);
+    return state === 'interrupted' ? `${updateIssuesStatus.interrupted} ${total}` : `${total}: ${cardStatus[state] ?? ''}`;
+  }
   if (state === 'interrupted') {
     if (results === undefined) return interruptedLine(payload.steps);
     const lines: string[] = [];
     const remaining: BatchStep[] = [];
-    for (const [index, step] of payload.steps.entries()) {
+    for (let index = from; index < to; index += 1) {
+      const step = payload.steps[index]!;
       const result = results[index];
       if (result?.state === 'done') lines.push(stepDoneLine(step, result, today));
-      else if (result?.state === 'failed') lines.push(failedLine(step, result));
+      else if (result?.state === 'failed' || result?.state === 'unknown') lines.push(failedLine(step, result));
       else remaining.push(step);
     }
     if (remaining.length > 0) lines.push(`${updateIssuesStatus.notChanged} ${remaining.map((step) => stepTarget(step)).join(', ')}`);
-    return lines.join('\n');
+    return [...pageLine, ...lines].join('\n');
   }
   if (results !== undefined && (state === 'done' || state === 'failed')) {
-    return payload.steps
-      .map((step, index) => {
-        const result = results[index];
-        return result?.state === 'done' ? stepDoneLine(step, result, today) : failedLine(step, result?.state === 'failed' ? result : undefined);
-      })
-      .join('\n');
+    const lines = payload.steps.slice(from, to).map((step, offset) => {
+      const result = results[from + offset];
+      return result?.state === 'done' ? stepDoneLine(step, result, today) : failedLine(step, result?.state === 'failed' || result?.state === 'unknown' ? result : undefined);
+    });
+    return [...pageLine, ...lines].join('\n');
   }
   if (state === 'cancelled') return cardStatus.cancelled;
   if (state === 'done') return payload.steps.map((step) => stepDoneLine(step, { state: 'done' }, today)).join('\n');
@@ -160,17 +191,24 @@ export function batchResultText(
   return status === null ? '' : payload.steps.map((step) => `${stepTarget(step)}: ${status}`).join('\n');
 }
 
-/** The Open buttons of a resolved linear_batch card, one per issue a step changed or made, at most MAX_RESULT_LINKS in all. */
-export function batchResultLinks(payload: BatchPayload, state: CardState, results?: readonly IssuesItemResult[]): { label: string; url: string }[] {
+/**
+ * The Open buttons of a resolved linear_batch card, one per issue a step
+ * changed or made, at most MAX_RESULT_LINKS in all; on a card of several pages,
+ * those of the page shown.
+ */
+export function batchResultLinks(payload: BatchPayload, state: CardState, results?: readonly IssuesItemResult[], page?: BatchPage): { label: string; url: string }[] {
   const link = (step: BatchStep, result?: IssuesItemResult): { label: string; url: string }[] => {
     const url = stepUrl(step, result);
     return url === null ? [] : [{ label: `Open ${buttonTarget(step, result)}`, url }];
   };
+  const from = page !== undefined && page.pages > 1 ? page.from : 0;
+  const to = page !== undefined && page.pages > 1 ? page.to : payload.steps.length;
   if (state === 'interrupted' && results === undefined) return payload.steps.flatMap((step) => link(step)).slice(0, MAX_RESULT_LINKS);
   if (results === undefined) return [];
   return payload.steps
-    .flatMap((step, index) => {
-      const result = results[index];
+    .slice(from, to)
+    .flatMap((step, offset) => {
+      const result = results[from + offset];
       return result?.state === 'done' ? link(step, result) : [];
     })
     .slice(0, MAX_RESULT_LINKS);
@@ -234,18 +272,28 @@ export async function checkOfficer(deps: OfficerCheckDeps, row: PendingAction, p
 /** The dependencies of one linear_batch card run. */
 export interface UpdateIssuesDeps extends OfficerCheckDeps {
   dispatched: Set<string>;
-  /** The same fresh authorization the start of a run used, asked again before every step. */
+  /** The same fresh authorization the start of a run used, asked again before every step and every write. */
   authorize: () => Promise<AskerRole | null>;
-  execute: (linear: LinearClient, payload: ActionPayload) => Promise<ExecutionResult>;
+  /** Runs one step's change; `authorize` is asked as the last step before every write to Linear. */
+  execute: (linear: LinearClient, payload: ActionPayload, authorize: () => Promise<boolean>) => Promise<ExecutionResult>;
+  /** The result pages of a card of several pages, rendered before its row is finished; null for a card of one page. */
+  resultPages: (row: PendingAction, payload: BatchPayload, state: 'done' | 'failed' | 'interrupted', results: readonly IssuesItemResult[]) => BatchResult | null;
+  /** Shows the card's outcome: the first of its result pages when it has several (`shown`), otherwise the usual result card. */
   editCard: (
     row: PendingAction,
-    payload: ActionPayload,
-    state: CardState,
-    created?: CreatedIssue,
-    note?: CardNote,
-    results?: readonly IssuesItemResult[],
+    payload: BatchPayload,
+    state: 'done' | 'failed' | 'interrupted',
+    results: readonly IssuesItemResult[],
+    shown: ShownResult | null,
   ) => Promise<void>;
+  /** Shows how many steps have run; given only for a card of several pages. Never rejects. */
+  progress?: (row: PendingAction, payload: BatchPayload, done: number) => Promise<void>;
 }
+
+/** A long card reports progress after every this many steps... */
+export const PROGRESS_EVERY_STEPS = 10;
+/** ...and never more often than this, so the edits stay inside Telegram's edit rate. */
+export const PROGRESS_MIN_GAP_MS = 2000;
 
 /** One officer's cards run one at a time in this process, so two presses never count against the daily cap together. */
 const officerLocks = new KeyedLock();
@@ -304,6 +352,46 @@ export async function logIssue(
   }
 }
 
+/** Drops the card's stored payload, which can hold comment or issue text. */
+async function clearPayload(deps: Pick<UpdateIssuesDeps, 'store' | 'logger'>, row: PendingAction): Promise<void> {
+  try {
+    await deps.store.clearPayload(row.id);
+  } catch (error) {
+    logError(deps.logger, error, 'payload_clear_failed');
+  }
+}
+
+/**
+ * Ends the row as `outcome`. A card of several pages stores its rendered result
+ * pages in the same write that finishes it, so a crash never leaves a finished
+ * row without them; when that write fails the row is finished as usual, and the
+ * pages are shown without buttons. Never rejects.
+ */
+async function finishRow(
+  deps: UpdateIssuesDeps,
+  row: PendingAction,
+  payload: BatchPayload,
+  outcome: 'done' | 'failed' | 'interrupted',
+  results: readonly IssuesItemResult[],
+): Promise<ShownResult | null> {
+  const { store, clock, logger } = deps;
+  const result = deps.resultPages(row, payload, outcome, results);
+  if (result !== null) {
+    try {
+      if (await store.finishWithResult(row.id, outcome, clock(), result)) return { result, kept: true };
+    } catch (error) {
+      logError(logger, error, 'batch_result_keep_failed');
+    }
+  }
+  try {
+    if (outcome === 'interrupted') await store.interruptPending(row.id, clock());
+    else await store.finishPending(row.id, outcome, clock());
+  } catch (error) {
+    logError(logger, error, 'pending_finish_failed');
+  }
+  return result === null ? null : { result, kept: false };
+}
+
 type IssuesOutcome = 'done' | 'failed' | 'interrupted' | 'cancelled' | 'dropped';
 
 /** The stored row while it is still running with a payload; false otherwise or when it cannot be read. */
@@ -324,12 +412,15 @@ async function stillRunning(deps: Pick<UpdateIssuesDeps, 'store' | 'logger'>, id
  * officer check. A step refused before its write (LinearRejection) does not
  * stop the others; the card shows one line per step and only the succeeded
  * steps get an Open button. Each step's audit row is written right after it
- * is applied or fails. When access is lost before any step runs the card
- * ends silently as cancelled. When access is lost later, an officer's audit
+ * is applied or fails. The asker's role must equal the one the run started
+ * with, at the start of every step and as the last step before every write
+ * (`authorize` of the client). When it does not before any step is sent the
+ * card ends silently as cancelled. When it does not later, an officer's audit
  * row cannot be written, or a write fails with an unknown outcome (any other
- * error: it may have reached Linear), the remaining steps are not run, each
- * gets an interrupted audit row, and the card ends as interrupted with the
- * results already obtained. Officer cards of one person run one at a time.
+ * error: it may have reached Linear; one that was sent and unanswered is
+ * recorded as `unknown` and never sent again), the remaining steps are not
+ * run, each gets an interrupted audit row, and the card ends as interrupted
+ * with the results already obtained. Officer cards of one person run one at a time.
  */
 export async function runIssues(
   deps: UpdateIssuesDeps,
@@ -371,16 +462,19 @@ async function applyStepsInOrder(
   payload: BatchPayload,
   role: AskerRole,
 ): Promise<{ outcome: IssuesOutcome; results: IssuesItemResult[] }> {
-  const { store, clock, logger } = deps;
+  const { clock, logger } = deps;
   if (role === 'officer' && !(await stillRunning(deps, row.id))) {
     logger.info({ event: 'action_dropped_not_running', kind: payload.kind }, 'action dropped, no longer running');
     return { outcome: 'dropped', results: [] };
   }
+  // The role the run started with: a run never goes on under another one, so an exec run is never continued as an officer's.
+  const sameRole = async (): Promise<boolean> => (await deps.authorize()) === role;
   const results: IssuesItemResult[] = [];
   let stopped = false;
+  let reportedAt: number | null = null;
   for (let index = 0; index < payload.steps.length; index += 1) {
     const step = payload.steps[index]!;
-    if ((await deps.authorize()) === null) {
+    if (!(await sameRole())) {
       if (index === 0) {
         await dropCancelled(deps, row, null);
         return { outcome: 'cancelled', results };
@@ -393,17 +487,28 @@ async function applyStepsInOrder(
     let outcomeUnknown = false;
     try {
       if (role === 'officer') await checkOfficer(deps, row, change);
-      const executed = await deps.execute(deps.linear, change);
+      // The client asks `sameRole` as the last step before every write, so no read sits between that check and the send.
+      const executed = await deps.execute(deps.linear, change, sameRole);
       result =
         step.action === 'create' && executed.identifier !== null
           ? { state: 'done', identifier: executed.identifier, ...(executed.url === undefined ? {} : { url: executed.url }) }
           : { state: 'done' };
     } catch (error) {
+      if (error instanceof LinearError && error.code === 'ACCESS_LAPSED') {
+        // Nothing of this step was sent: the run ends here, and this step is reported as not run with the rest.
+        if (index === 0) {
+          await dropCancelled(deps, row, null);
+          return { outcome: 'cancelled', results };
+        }
+        stopped = true;
+        break;
+      }
       if (error instanceof LinearRejection) {
         result = { state: 'failed', note: error.note };
       } else {
         logError(logger, error, 'action_failed');
-        result = { state: 'failed' };
+        // A sent write whose answer was lost may have landed: it is reported as unknown and never sent again.
+        result = { state: error instanceof LinearError && error.mayHaveWritten ? 'unknown' : 'failed' };
         outcomeUnknown = true;
       }
     }
@@ -418,36 +523,27 @@ async function applyStepsInOrder(
       stopped = true;
       break;
     }
+    const finished = index + 1;
+    if (deps.progress !== undefined && finished % PROGRESS_EVERY_STEPS === 0 && finished < payload.steps.length) {
+      const at = clock().getTime();
+      if (reportedAt === null || at - reportedAt >= PROGRESS_MIN_GAP_MS) {
+        reportedAt = at;
+        await deps.progress(row, payload, finished);
+      }
+    }
   }
   if (stopped) {
     const unrun = payload.steps.slice(results.length);
     while (results.length < payload.steps.length) results.push({ state: 'not_run' });
-    try {
-      await store.interruptPending(row.id, clock());
-    } catch (error) {
-      logError(logger, error, 'pending_finish_failed');
-    }
+    const shown = await finishRow(deps, row, payload, 'interrupted', results);
     for (const step of unrun) await logIssue(deps, row, step.action === 'create' ? null : step.identifier, 'interrupted');
-    await deps.editCard(row, payload, 'interrupted', undefined, undefined, results);
-    try {
-      await store.clearPayload(row.id);
-    } catch (error) {
-      logError(logger, error, 'payload_clear_failed');
-    }
+    await deps.editCard(row, payload, 'interrupted', results, shown);
+    if (shown?.kept !== true) await clearPayload(deps, row);
     return { outcome: 'interrupted', results };
   }
   const outcome: 'done' | 'failed' = results.every((result) => result.state === 'done') ? 'done' : 'failed';
-  try {
-    await store.finishPending(row.id, outcome, clock());
-  } catch (error) {
-    logError(logger, error, 'pending_finish_failed');
-  } finally {
-    await deps.editCard(row, payload, outcome, undefined, undefined, results);
-  }
-  try {
-    await store.clearPayload(row.id);
-  } catch (error) {
-    logError(logger, error, 'payload_clear_failed');
-  }
+  const shown = await finishRow(deps, row, payload, outcome, results);
+  await deps.editCard(row, payload, outcome, results, shown);
+  if (shown?.kept !== true) await clearPayload(deps, row);
   return { outcome, results };
 }

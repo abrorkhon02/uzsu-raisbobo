@@ -1,4 +1,5 @@
 import type { MailWatchState } from '../mail/types';
+import type { BatchResult } from '../services/batchPages';
 import type { TokenCounts } from '../model/cost';
 import type { ReminderStore } from '../reminders/storeTypes';
 
@@ -629,6 +630,14 @@ export interface Store extends ReminderStore {
   runningClaimedBefore(cutoff: Date): Promise<PendingAction[]>;
   /** Drops the payload of an action, since it can hold comment or issue text. */
   clearPayload(id: string): Promise<void>;
+  /**
+   * running -> done | failed | interrupted in one write that also replaces the
+   * payload with what the card's page buttons show: the finished pages of a long
+   * Linear card (result lines and titles, never the comment or issue text the
+   * payload held). A crash cannot leave a finished row without its pages. The
+   * row's own purge deletes them with it. True when this call changed the row.
+   */
+  finishWithResult(id: string, outcome: 'done' | 'failed' | 'interrupted', now: Date, result: BatchResult): Promise<boolean>;
   /** pending -> cancelled when not expired at `now`, clearing the payload; true when this call changed it. */
   cancelPending(id: string, now: Date): Promise<boolean>;
   /** pending -> expired when expired at `now`, clearing the payload; true when this call changed it. */

@@ -275,7 +275,7 @@ describe('linear_batch', () => {
     ]);
   });
 
-  it('refuses a batch whose pending card fits but whose done card would not', async () => {
+  it('pages a ten-step update card whose lines do not fit one message, and shows every page when it runs', async () => {
     const identifiers = Array.from({ length: 10 }, (_, index) => `UZSP-${200 + index}`);
     for (const identifier of identifiers) {
       addIssue(h, identifier, 't', 'ops-todo', null);
@@ -283,12 +283,22 @@ describe('linear_batch', () => {
     }
     const title = 'y'.repeat(200);
     const steps = identifiers.map((identifier) => ({ action: 'update', identifier, title, state: 'done', due_date: '2026-12-31', person: 'Bek', priority: 'urgent', add_labels: ['design', 'High Prio'], remove_labels: ['Event'] }));
-    h.model.script(tool('linear_batch', { steps }), text('No card.'));
+    h.model.script(tool('linear_batch', { steps }), text('Card is waiting.'));
     await h.send(privateText(TG.amina, 'change all ten'));
 
-    expect(h.tg.cardsIn(TG.amina.id)).toEqual([]);
-    expect(h.model.toolResults(1)[0]!.is_error).toBe(true);
-    expect(h.model.toolResults(1)[0]!.content as string).toContain('Split them into smaller batches');
+    const card = h.tg.cardsIn(TG.amina.id)[0]!;
+    expect(card.text.split('\n')[0]).toBe('10 Linear changes · page 1 of 2');
+    expect(card.buttons.map((button) => button.text)).toEqual(['Next ›', '✅ Do it', 'Cancel']);
+
+    await h.press(TG.amina, card, '✅ Do it');
+
+    const first = h.tg.message(TG.amina.id, card.messageId);
+    expect(first.text.split('\n')[0]).toBe('Page 1 of 2');
+    expect(first.text.length).toBeLessThanOrEqual(4096);
+    await h.press(TG.amina, first, 'Next ›');
+    const second = h.tg.message(TG.amina.id, card.messageId);
+    expect(second.text.split('\n')[0]).toBe('Page 2 of 2');
+    expect(second.text.endsWith('Priority of UZSP-209 set to Urgent.')).toBe(true);
   });
 
   it('shows at most 20 team labels when one is unknown and appends the count left out', async () => {
@@ -743,8 +753,8 @@ describe('linear_batch for an officer', () => {
     await target.press(OFFICER, card, '✅ Do it');
 
     expect(linear.mutations).toEqual([
+      // The log comment after the change is a write too: the officer was revoked by then, so it is not sent.
       { method: 'updateIssue', args: ['issue-OPS-12', { dueDate: '2026-11-30' }] },
-      { method: 'addComment', args: ['issue-OPS-12', 'Log: Olim asked to update deadline from 2026-11-20 to 2026-11-30. Done.'] },
     ]);
     const shown = target.tg.message(GROUP_ID, card.messageId);
     expect(shown.text).toBe(`Due date of OPS-12 moved to 30 Nov.\n${updateIssuesStatus.notChanged} OPS-13, OPS-14`);

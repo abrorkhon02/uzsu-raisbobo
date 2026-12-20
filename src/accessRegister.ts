@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { z } from 'zod';
-import { ConfigError, describeIssues, EXEC_DEFAULT_MAX_TOKENS } from './config';
+import { ConfigError, describeIssues, MEMBER_MAX_TOKENS } from './config';
 import type { People } from './people';
 import { STRUCTURE_ROLE_BRANCHES, STRUCTURE_ROLE_TEAMS } from './structure/roles';
 import { escapeHtml } from './text';
@@ -17,7 +17,7 @@ const MAIL_LABEL_PATTERN = /^[A-Z0-9_]{1,20}$/;
 const MAX_GROUP_CHAT_ID = -10_000;
 
 export const DEFAULT_MEMBER_DAILY_REQUESTS = 200;
-export const DEFAULT_MEMBER_MAX_ANSWER_TOKENS = EXEC_DEFAULT_MAX_TOKENS;
+export const DEFAULT_MEMBER_MAX_ANSWER_TOKENS = MEMBER_MAX_TOKENS;
 
 const KEY_RULE = 'key must be 1 to 32 characters of a-z, 0-9 and -';
 const CHAT_RULE = 'chatId must be a group chat id (-10000 or lower)';

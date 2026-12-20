@@ -9,8 +9,15 @@ const LOG_LEVELS = ['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent'
 
 export const DEFAULT_MODEL = 'claude-haiku-5-5';
 export const STRONG_MODEL = 'claude-sonnet-5-5';
-/** The answer budget of a default exec turn; the member and officer tiers may use up to the same. */
-export const EXEC_DEFAULT_MAX_TOKENS = 4096;
+/** The most a member or officer answer may be set to, and its default. */
+export const MEMBER_MAX_TOKENS = 4096;
+/**
+ * The answer ceiling of an exec turn on either model: room for a linear_batch
+ * call of 100 steps, about 9,000 to 12,000 tokens of tool input. A cap, not
+ * spend: an answer costs what it writes, and only the budget hold taken while
+ * the call runs grows with it.
+ */
+export const EXEC_MAX_TOKENS = 16_384;
 /** The exec pool: exec answers, the morning brief, mail summaries and every other model call. */
 export const DEFAULT_MONTHLY_BUDGET_USD = 70;
 /** The member pool: answers to the member tier only. */

@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { Prisma, type PrismaClient } from '@prisma/client';
 import type { MailWatchState } from '../mail/types';
+import type { BatchResult } from '../services/batchPages';
 import { profileName, profileUsername } from '../membership/profile';
 import { normalizeName } from '../people';
 import { PrismaReminderStore } from '../reminders/prismaReminderStore';
@@ -255,6 +256,14 @@ export class PrismaStore extends PrismaReminderStore implements Store {
 
   async clearPayload(id: string): Promise<void> {
     await this.prisma.pendingAction.updateMany({ where: { id }, data: { payload: CLEARED } });
+  }
+
+  async finishWithResult(id: string, outcome: 'done' | 'failed' | 'interrupted', now: Date, result: BatchResult): Promise<boolean> {
+    const updated = await this.prisma.pendingAction.updateMany({
+      where: { id, state: 'running' },
+      data: { state: outcome, resolvedAt: now, payload: result },
+    });
+    return updated.count === 1;
   }
 
   async cancelPending(id: string, now: Date): Promise<boolean> {

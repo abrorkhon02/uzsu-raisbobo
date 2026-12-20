@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { GrammyError, InlineKeyboard, type Api } from 'grammy';
 import type { Access } from '../access';
 import { berlinDate, type Clock } from '../clock';
-import { CANCEL_BUTTON, DO_IT_BUTTON, SAVE_FOR_EXECS_BUTTON, SAVE_FOR_MEMBERS_BUTTON, toast } from '../copy';
+import { CANCEL_BUTTON, SAVE_FOR_EXECS_BUTTON, SAVE_FOR_MEMBERS_BUTTON, toast } from '../copy';
 import { editHtmlMessage, sendHtmlPart } from '../format/deliver';
 import { filterLinks, filterPlainLinks, turnLinkSet, unaskedPolicy, type LinkPolicy, type TelegramTargets } from '../format/links';
 import { truncate, TELEGRAM_MAX_TEXT } from '../text';
@@ -34,6 +34,7 @@ import {
   payloadIdentifier,
   singleIssueLink,
   type ActionPayload,
+  type BatchPayload,
   type CardState,
   type ChatActionPayload,
   type MeetingActionPayload,
@@ -50,6 +51,7 @@ import {
   type ReminderNote,
 } from '../tools/actions';
 import { MAX_CHAT_REMINDERS, MAX_MEETING_INVITEES, MAX_MEMBER_MEETINGS_PER_DAY } from '../tools/definitions';
+import { BatchPages, callbackData, notModified, pageCallbackData, pendingKeyboard, withinTier, type BatchPage } from './batchPages';
 import { checkOfficer, dropCancelled, LinearRejection, runIssues, withOfficerLock, type AskerRole } from './updateIssues';
 
 /** A Notion card the press refuses before writing: the page or the field is no longer what the card showed. */
@@ -117,11 +119,6 @@ function alreadyClosed(error: unknown): boolean {
   return error instanceof GrammyError && error.error_code === 400 && /poll has already been closed/i.test(error.description);
 }
 
-/** Telegram's refusal of an edit that would leave the message as it already is. */
-function notModified(error: unknown): boolean {
-  return error instanceof GrammyError && error.error_code === 400 && /message is not modified/i.test(error.description);
-}
-
 /** A pending action can be confirmed for this long. */
 export const PENDING_TTL_MS = 10 * 60 * 1000;
 /** Resolved actions, and their payload, are deleted this long after they resolve. */
@@ -147,13 +144,13 @@ export function historyCutoff(now: Date): Date {
 export const MAX_ACTION_AGE_MS = 48 * 60 * 60 * 1000;
 
 const CALLBACK_PATTERN = /^act:(do|dm|no):([0-9a-f-]{36})$/;
+/** The page buttons of a long card: the card's id and the page to show, counted from 1. 'act:pg:' + 36 + ':' + at most 3 digits is 47 bytes, inside Telegram's 64. */
+const PAGE_CALLBACK_PATTERN = /^act:pg:([0-9a-f-]{36}):([1-9]\d{0,2})$/;
 
-/** Do it (on a save card: leadership only), members too (save cards only), or cancel. */
-export type PressChoice = 'do' | 'dm' | 'no';
+/** Do it (on a save card: leadership only), members too (save cards only), cancel, or show another page of a long card. */
+export type PressChoice = 'do' | 'dm' | 'no' | 'pg';
 
-export function callbackData(choice: PressChoice, id: string): string {
-  return `act:${choice}:${id}`;
-}
+export { callbackData, pageCallbackData };
 
 /** The Open buttons of a resolved card, one per row. */
 function resultKeyboard(links: readonly { label: string; url: string }[]): InlineKeyboard {
@@ -165,9 +162,11 @@ function resultKeyboard(links: readonly { label: string; url: string }[]): Inlin
   return keyboard;
 }
 
-export function parseCallbackData(data: string): { choice: PressChoice; id: string } | null {
+export function parseCallbackData(data: string): { choice: PressChoice; id: string; page?: number } | null {
   const match = CALLBACK_PATTERN.exec(data);
-  return match ? { choice: match[1] as PressChoice, id: match[2]! } : null;
+  if (match) return { choice: match[1] as PressChoice, id: match[2]! };
+  const paged = PAGE_CALLBACK_PATTERN.exec(data);
+  return paged ? { choice: 'pg', id: paged[1]!, page: Number(paged[2]) } : null;
 }
 
 /** Where a message goes: the chat, the forum topic and the message it answers. */
@@ -195,6 +194,8 @@ export interface PressInput {
   messageId: number;
   choice: PressChoice;
   id: string;
+  /** The page a page button asks for, counted from 1. */
+  page?: number;
 }
 
 /** The message a card answers, so the stored card belongs to its exchange. */
@@ -248,10 +249,21 @@ export class ActionService {
   /** Actions whose Linear call this process has started and not finished; recovery leaves them alone. */
   private readonly dispatched = new Set<string>();
   private readonly saveFact: FactSink;
+  private readonly pages: BatchPages;
 
   constructor(private readonly options: ActionServiceOptions) {
     this.newId = options.newId ?? randomUUID;
     this.saveFact = options.saveFact ?? storeFactSink(options.store);
+    this.pages = new BatchPages({
+      store: options.store,
+      api: options.api,
+      logger: options.logger,
+      clock: options.clock,
+      memory: options.memory,
+      linkPolicy: () => this.cardLinkPolicy(),
+      shownCard: (payload, today, page) => this.shownCard(payload, 'pending', today, undefined, undefined, page),
+      shownResult: (payload, state, today, created, note, results, page) => this.shownResult(payload, state, today, created, note, results, undefined, page),
+    });
   }
 
   /** Whether the person is an exec in the chat right now, asked of Telegram past the membership cache. */
@@ -310,6 +322,7 @@ export class ActionService {
       expiresAt: new Date(now.getTime() + PENDING_TTL_MS),
     });
     // A save card has no default: it asks who may read the fact, and only one of its two save buttons saves.
+    const starts = payload.kind === 'linear_batch' ? this.pages.startsOf(payload) : null;
     const keyboard =
       payload.kind === 'save_fact'
         ? new InlineKeyboard()
@@ -317,7 +330,7 @@ export class ActionService {
             .text(SAVE_FOR_MEMBERS_BUTTON, callbackData('dm', id))
             .row()
             .text(CANCEL_BUTTON, callbackData('no', id))
-        : new InlineKeyboard().text(DO_IT_BUTTON, callbackData('do', id)).text(CANCEL_BUTTON, callbackData('no', id));
+        : pendingKeyboard(id, 0, starts?.length ?? 1);
     const issueLink = singleIssueLink(payload);
     if (issueLink !== null) keyboard.row().url(issueLink.label, issueLink.url);
     let postedId: number | null = null;
@@ -382,9 +395,11 @@ export class ActionService {
     if (!row || row.chatId !== input.chatId || row.cardMessageId !== input.messageId) return { toast: toast.stale };
     const payload = parsePayload(row.payload);
     if (row.telegramUserId !== input.fromId) {
-      await this.log(input.fromId, row, payload, 'refused');
+      // Turning a page changes nothing, so it leaves no audit row.
+      if (input.choice !== 'pg') await this.log(input.fromId, row, payload, 'refused');
       return { toast: toast.notYours };
     }
+    if (input.choice === 'pg') return this.pages.press(row, payload, input.page, exec);
     if (row.state !== 'pending') return { toast: row.state === 'expired' ? toast.expired : toast.handled };
     if (!payload) return { toast: toast.stale };
     // Only a save card has a members button.
@@ -410,7 +425,8 @@ export class ActionService {
    * Runs a claimed action. The asker is checked once more first, as an exec
    * in the card's chat: one who lost access meanwhile, or whose chat is no
    * longer an exec chat, gets nothing run and nothing shown, and the action
-   * ends as cancelled. Right before the Linear call the row is read again,
+   * ends as cancelled, as does a linear_batch card of more steps than the
+   * asker's tier may run (an exec demoted since it was posted). Right before the Linear call the row is read again,
    * and nothing runs unless it is still running with its payload (recovery
    * may have interrupted it) and its claim is younger than the recovery
    * threshold; an older claim is interrupted here instead. Otherwise the card
@@ -425,6 +441,12 @@ export class ActionService {
     const role = await this.role(row.telegramUserId, row.chatId, row.kind, true);
     if (role === null) {
       await dropCancelled(this.options, row, payloadIdentifier(payload));
+      return;
+    }
+    // A card of more steps than the asker's tier may run (an exec demoted since it was posted) runs nothing.
+    if (!withinTier(payload, role === 'exec')) {
+      await dropCancelled(this.options, row, payloadIdentifier(payload));
+      await this.editCard(row, payload, 'cancelled');
       return;
     }
     // The asker is still an exec here, so the card may say it was cancelled.
@@ -467,7 +489,12 @@ export class ActionService {
           dispatched: this.dispatched,
           authorize: () => this.role(row.telegramUserId, row.chatId, row.kind, true),
           execute: executeAction,
-          editCard: (actionRow, actionPayload, state, created, note, results) => this.editCard(actionRow, actionPayload, state, created, note, results),
+          resultPages: (pagesRow, pagesPayload, state, results) => this.pages.resultPages(pagesRow, pagesPayload, state, results),
+          editCard: (actionRow, actionPayload, state, results, shown) =>
+            shown === null
+              ? this.editCard(actionRow, actionPayload, state, undefined, undefined, results)
+              : this.pages.showFinished(actionRow, actionPayload, results, shown),
+          ...((this.pages.startsOf(payload)?.length ?? 1) > 1 ? { progress: (progressRow: PendingAction, progressPayload: BatchPayload, done: number) => this.pages.showProgress(progressRow, progressPayload, done) } : {}),
         },
         row,
         payload,
@@ -1159,11 +1186,11 @@ export class ActionService {
    * no asker, so only trusted links stay clickable and no @handle pings. Only
    * the display text is filtered; the payload that runs is never changed.
    */
-  private shownCard(payload: ActionPayload, state: CardState, today: string, created?: CreatedIssue, note?: CardNote): { html: string; plain: string; plainPiece: (piece: string) => string } {
+  private shownCard(payload: ActionPayload, state: CardState, today: string, created?: CreatedIssue, note?: CardNote, page: BatchPage | undefined = this.pages.pageAt(payload, 0)): { html: string; plain: string; plainPiece: (piece: string) => string } {
     const links = unaskedPolicy(this.options.linkTargets);
     return {
-      html: filterLinks(cardText(payload, state, created, today, note), links),
-      plain: filterPlainLinks(truncate(cardPlain(payload, state, created, today, note), TELEGRAM_MAX_TEXT), links),
+      html: filterLinks(cardText(payload, state, created, today, note, page), links),
+      plain: filterPlainLinks(truncate(cardPlain(payload, state, created, today, note, page), TELEGRAM_MAX_TEXT), links),
       plainPiece: (piece) => filterPlainLinks(piece, links),
     };
   }
@@ -1184,12 +1211,18 @@ export class ActionService {
     note?: CardNote,
     results?: readonly IssuesItemResult[],
     targets?: readonly InviteTargetResult[],
+    page: BatchPage | undefined = this.pages.pageAt(payload, 0),
   ): { html: string; plain: string } {
     const links = this.resultPolicy(payload, created);
     return {
-      html: filterLinks(cardResultText(payload, state, created, today, note, results, targets), links),
-      plain: filterPlainLinks(truncate(cardResultPlain(payload, state, created, today, note, results, targets), TELEGRAM_MAX_TEXT), links),
+      html: filterLinks(cardResultText(payload, state, created, today, note, results, targets, page), links),
+      plain: filterPlainLinks(truncate(cardResultPlain(payload, state, created, today, note, results, targets, page), TELEGRAM_MAX_TEXT), links),
     };
+  }
+
+  /** The step numbers each page of a linear_batch card starts at; null when a single step does not fit a page. */
+  batchPageStarts(payload: BatchPayload): number[] | null {
+    return this.pages.startsOf(payload);
   }
 
   private async editCard(
