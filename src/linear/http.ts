@@ -768,11 +768,17 @@ function parseBody(value: unknown): GraphQlResponse | null {
   const body = asObject(value);
   if (body === null) return null;
   const errors = body.errors;
-  if (errors !== undefined && (!Array.isArray(errors) || !errors.every((e: unknown) => asObject(e) !== null))) return null;
+  if (errors !== undefined && (!Array.isArray(errors) || !errors.every(isErrorEntry))) return null;
   return {
     data: body.data,
     errors: (errors as Loose[] | undefined)?.map((entry) => ({ message: entry.message, extensions: asObject(entry.extensions) ?? undefined })),
   };
+}
+
+/** A GraphQL error as the spec defines it: an object with a string message. */
+function isErrorEntry(value: unknown): boolean {
+  const entry = asObject(value);
+  return entry !== null && !Array.isArray(value) && typeof entry.message === 'string';
 }
 
 function firstMessage(body: GraphQlResponse): string {
