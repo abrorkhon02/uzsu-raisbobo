@@ -177,6 +177,20 @@ export const PATCH_NOTES: readonly PatchNote[] = [
       'Opinions open with TL;DR and Actual opinion, and folded details are titled Details.',
     ],
   },
+  {
+    id: '2026-12-21-1',
+    version: '0.13',
+    date: '2026-12-21',
+    title: 'Bigger cards, videos and safer Linear changes',
+    items: [
+      'Ask for several Linear changes in one message and they arrive on one card: new issues, updates and comments together.',
+      'Execs can confirm cards of up to 100 steps, shown in pages; members and officers keep up to 10.',
+      'Linear invites also work from your own voice note or a reply to Rais.',
+      'Videos and video files addressed to Rais are transcribed and answered like voice notes.',
+      'Rais checks your access again right before every Linear change, and says plainly when a change may already be in Linear instead of sending it twice.',
+      'Mail alerts keep sorted mail when the daily budget runs out.',
+    ],
+  },
 ];
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'] as const;

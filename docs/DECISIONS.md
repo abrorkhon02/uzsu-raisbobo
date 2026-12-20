@@ -23,6 +23,27 @@ Overrules: none.
 
 ## Linear
 
+### D-019 2026-12-21 Unshared Linear views only for execs in a private chat
+
+Decision: Linear views that are not shared with the whole team are shown only to execs and higher, and only in a private chat. Officers do not see them, in groups or in private.
+Why: Owner answer, 2026-12-21.
+Status: in force since #99.
+Overrules: the earlier rule that hid unshared views in groups only.
+
+### D-020 2026-12-21 Linear admin keys come from a separate Rais admin account
+
+Decision: The Linear API keys with admin rights belong to a separate Rais admin account, invited as Admin in each workspace, not to a person's own account. The owner creates the keys and places them on the server.
+Why: Owner answer, 2026-12-21. Keys survive staff changes and every admin action shows as Rais.
+Status: waiting on the owner to invite the account and place the keys.
+Overrules: none.
+
+### D-021 2026-12-21 Every Linear write is checked right before it is sent
+
+Decision: Every Linear write on behalf of a person (team or project add, issue create, update, comment) asks again whether that person still holds the role right before each send attempt, retries included. A batch never continues under a different role than the one it started with. A write whose answer was lost is reported as possibly done and never sent again.
+Why: Access can change while a card runs; a resend after a lost answer could create a duplicate issue.
+Status: in force since #99 (grants) and #100 (batch cards). Single, non-batch cards keep the check at the press only.
+Overrules: none.
+
 ### D-013 2026-12-20 Batch cards show every step's full content
 
 Decision: Batch cards show every step's full content, with descriptions and comments in full.
@@ -41,7 +62,7 @@ Overrules: continue-on-failure.
 
 Decision: A batch card holds up to 100 steps for execs and higher, and up to 10 steps for members and officers.
 Why: Execs run bulk Linear work in one request; members and officers keep the short card (owner, 2026-12-20).
-Status: in progress, PR pending.
+Status: in force since #100.
 Overrules: none.
 
 ### D-016 2026-12-20 Accepted: a batch card near Telegram's length cap may be refused
@@ -94,7 +115,7 @@ Overrules: the label without the colon.
 
 Decision: A video, or a video sent as a file, that addresses Rais is transcribed and answered like a voice note, with the same caps, spend accounting and trust rules. A video nobody addresses to Rais is never downloaded or transcribed.
 Why: Owner request, 2026-12-21.
-Status: in progress, PR pending.
+Status: in force since #97.
 Overrules: none.
 
 ### D-005 2026-12-18 Recorder keeps audio and transcript only for 30 days
