@@ -272,14 +272,16 @@ export interface LinearClient {
    * No invite is sent when the address already has a pending invite or a user.
    */
   inviteToWorkspace(invite: WorkspaceInvite): Promise<InviteOutcome>;
-  updateIssue(issueId: string, update: IssueUpdate): Promise<void>;
-  addComment(issueId: string, body: string): Promise<void>;
-  createIssue(issue: NewIssue): Promise<CreatedIssue>;
+  /** Issue mutations: with `authorize`, a fresh exec check runs right before every send attempt. */
+  updateIssue(issueId: string, update: IssueUpdate, authorize?: Authorize): Promise<void>;
+  addComment(issueId: string, body: string, authorize?: Authorize): Promise<void>;
+  createIssue(issue: NewIssue, authorize?: Authorize): Promise<CreatedIssue>;
 }
 
 /**
- * A failed Linear call. The message never carries the API key. `mayHaveWritten` is set only where a grant mutation
- * (teamMembershipCreate, projectUpdate, organizationInviteCreate) was sent and its outcome is unknown or it was applied:
+ * A failed Linear call. The message never carries the API key. `mayHaveWritten` is set only where a mutation (a grant:
+ * teamMembershipCreate, projectUpdate, organizationInviteCreate; or an issue mutation: issueCreate, issueUpdate,
+ * commentCreate) was sent and its outcome is unknown or it was applied:
  * Linear unreachable, an HTTP 5xx, an unreadable answer, an answer without an explicit `success`, or a failure after a
  * confirmed write. An explicit `success: false`, a GraphQL error, a lapsed exec check and any read before the send
  * leave it false.

@@ -36,7 +36,8 @@ import {
 } from '../statusRound';
 import { groupMessageUrl, mentionToken } from '../format/links';
 import { singleLine, TELEGRAM_MAX_TEXT, truncate } from '../text';
-import { CARD_MARGIN, cardPlain, cardText, commentBody, factSource, type ActionPayload, type BatchPayload, type BatchStep } from './actions';
+import { CARD_MARGIN } from '../services/batchPages';
+import { cardPlain, cardText, commentBody, factSource, type ActionPayload, type BatchPayload, type BatchStep } from './actions';
 import {
   inputSchemas,
   CALENDAR_TOOL_NAMES,

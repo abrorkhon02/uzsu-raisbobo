@@ -231,6 +231,12 @@ export const updateIssuesStatus = {
   page: (page: number, pages: number): string => `Page ${page} of ${pages}`,
   /** The line of a long card while its steps run. */
   running: (done: number, total: number): string => `Running: ${done} of ${total}`,
+  /** The header of a long card while its steps run (`total` is the number of steps, in HTML). */
+  progressHeader: (total: number): string => `<b>${total} Linear changes</b>`,
+  /** The header suffix of one page of a long card that has not run yet. */
+  cardPage: (page: number, pages: number): string => ` · page ${page} of ${pages}`,
+  /** The line of a step that was sent and whose answer was lost: `target` is its title or issue, already escaped. */
+  unknown: (target: string): string => `${target}: not confirmed, it may already be in Linear. Check before asking again.`,
   /** The button that shows the page before or after the one shown. */
   previous: '‹ Previous',
   next: 'Next ›',

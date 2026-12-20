@@ -753,8 +753,8 @@ describe('linear_batch for an officer', () => {
     await target.press(OFFICER, card, '✅ Do it');
 
     expect(linear.mutations).toEqual([
+      // The log comment after the change is a write too: the officer was revoked by then, so it is not sent.
       { method: 'updateIssue', args: ['issue-OPS-12', { dueDate: '2026-11-30' }] },
-      { method: 'addComment', args: ['issue-OPS-12', 'Log: Olim asked to update deadline from 2026-11-20 to 2026-11-30. Done.'] },
     ]);
     const shown = target.tg.message(GROUP_ID, card.messageId);
     expect(shown.text).toBe(`Due date of OPS-12 moved to 30 Nov.\n${updateIssuesStatus.notChanged} OPS-13, OPS-14`);

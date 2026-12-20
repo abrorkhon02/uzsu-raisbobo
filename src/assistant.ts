@@ -51,7 +51,6 @@ export const MAX_MESSAGE_CHARS = 4000;
 export const ESCALATION_CHARS = 800;
 
 const HOUR_MS = 60 * 60 * 1000;
-const MAX_TOKENS = { default: EXEC_MAX_TOKENS, strong: EXEC_MAX_TOKENS } as const;
 
 /** What goes back to the asker: a fixed line (plain text) or the model's answer with the pages it drew on. */
 /** `record: false` keeps a fixed line out of chat memory. `code: true` marks the answer of `ask_code`, delivered under its output guard. */
@@ -243,8 +242,8 @@ export class Assistant {
 
   chooseModel(text: string, deep: boolean): ModelChoice {
     return deep || text.length > ESCALATION_CHARS
-      ? { model: this.options.strongModel, effort: 'medium', maxTokens: MAX_TOKENS.strong }
-      : { model: this.options.defaultModel, effort: 'low', maxTokens: MAX_TOKENS.default };
+      ? { model: this.options.strongModel, effort: 'medium', maxTokens: EXEC_MAX_TOKENS }
+      : { model: this.options.defaultModel, effort: 'low', maxTokens: EXEC_MAX_TOKENS };
   }
 
   /**

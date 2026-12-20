@@ -182,19 +182,28 @@ person gets no tier.
   Only the person who asked may turn pages, and a page press leaves no audit row. A card that
   fits one message has no page buttons. A step too long for a page of its own refuses
   the call and nothing is proposed.
-- One press of a `linear_batch` card runs every step in order. Access is checked
-  fresh before each step, and an officer's scope is checked per step. A step refused
-  before its write does not stop the others. A write that fails with an unknown
-  outcome (network, timeout, server error) is shown as not confirmed and stops the
-  run, as does access lost mid-run; the remaining steps are not run, are listed as
-  not changed, and each gets an `interrupted` audit row. The press claim guarantees
+- One press of a `linear_batch` card runs every step in order. A card of more steps
+  than the presser's tier allows (an exec demoted since the card was posted) is
+  cancelled at the press with nothing written, and its pages are not shown to them.
+  Access is checked fresh before each step, and again as the last step before every
+  write to Linear (issue change, create, comment, log comment), so a lapse between the
+  check and the send sends nothing; the run keeps the role it started with, and any
+  other role ends it. An officer's scope is checked per step. A step refused
+  before its write does not stop the others. A write that was sent and whose answer
+  was lost (network, timeout, server error, an answer without a success flag) is shown
+  as not confirmed ("<title>: not confirmed, it may already be in Linear") and stops
+  the run, as does access lost mid-run; the remaining steps are not run, are listed as
+  not changed, and each gets an `interrupted` audit row. A create reported as not
+  confirmed is never sent again by Rais, and a later card asking for the same issue is
+  not checked against it: nothing deduplicates two cards, so the person checks Linear
+  first. The press claim guarantees
   that no step runs twice, so a second press does nothing. The card ends with one
   result line per step and an Open button per finished step (at most 5 per page), and
   every step writes its own audit row. A card of several pages shows "Running: N of M"
   after every 10 steps, at most one edit every 2 seconds, and ends on page 1 of its
   results ("Page P of M" on each) with the same page buttons. The row keeps the
-  finished pages (result lines only, never the comment or issue text of the payload)
-  until the 24 hour purge of resolved actions deletes it. A card that ends without
+  finished pages (result lines only, never the comment or issue text of the payload),
+  written in the same update that finishes the row, until the 24 hour purge of resolved actions deletes it. A card that ends without
   results (expired, interrupted by a restart) shows one line for all its changes. A
   run makes about 2 Linear requests per create step, 3 per update step and 1 per
   comment step; the Linear client waits out one rate-limit answer and repeats the

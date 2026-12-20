@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { batchPageAt, batchPageStarts } from '../../src/tools/actions';
+import { batchPageAt, batchPageStarts } from '../../src/services/batchPages';
 import { pageCallbackData, parseCallbackData } from '../../src/services/actions';
 
 const ID = '3f2b8c1e-5d4a-4c9b-8a7e-1b2c3d4e5f60';

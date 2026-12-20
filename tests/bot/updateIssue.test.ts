@@ -71,7 +71,7 @@ describe('update_issue', () => {
   it('keeps the change done when the comment naming the asker cannot be posted', async () => {
     const commentCalls: unknown[][] = [];
     h.linear.addComment = (...args: unknown[]) => {
-      commentCalls.push(args);
+      commentCalls.push(args.slice(0, 2));
       return Promise.reject(new Error('comment refused'));
     };
     const cards = await proposeBoth();

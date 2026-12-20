@@ -336,7 +336,8 @@ export class FakeLinear implements LinearClient {
     return 'invited';
   }
 
-  async updateIssue(issueId: string, update: IssueUpdate): Promise<void> {
+  async updateIssue(issueId: string, update: IssueUpdate, authorize?: Authorize): Promise<void> {
+    if (authorize !== undefined && !(await authorize())) throw new LinearError('the asker is no longer an exec', 'ACCESS_LAPSED');
     this.mutations.push({ method: 'updateIssue', args: [issueId, update] });
     this.check();
     await this.gate;
@@ -349,13 +350,15 @@ export class FakeLinear implements LinearClient {
     }
   }
 
-  async addComment(issueId: string, body: string): Promise<void> {
+  async addComment(issueId: string, body: string, authorize?: Authorize): Promise<void> {
+    if (authorize !== undefined && !(await authorize())) throw new LinearError('the asker is no longer an exec', 'ACCESS_LAPSED');
     this.mutations.push({ method: 'addComment', args: [issueId, body] });
     this.check();
     await this.gate;
   }
 
-  async createIssue(input: NewIssue): Promise<CreatedIssue> {
+  async createIssue(input: NewIssue, authorize?: Authorize): Promise<CreatedIssue> {
+    if (authorize !== undefined && !(await authorize())) throw new LinearError('the asker is no longer an exec', 'ACCESS_LAPSED');
     this.mutations.push({ method: 'createIssue', args: [input] });
     this.check();
     await this.gate;

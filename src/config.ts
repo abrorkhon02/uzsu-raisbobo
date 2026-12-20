@@ -10,7 +10,7 @@ const LOG_LEVELS = ['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent'
 export const DEFAULT_MODEL = 'claude-haiku-5-5';
 export const STRONG_MODEL = 'claude-sonnet-5-5';
 /** The most a member or officer answer may be set to, and its default. */
-export const EXEC_DEFAULT_MAX_TOKENS = 4096;
+export const MEMBER_MAX_TOKENS = 4096;
 /**
  * The answer ceiling of an exec turn on either model: room for a linear_batch
  * call of 100 steps, about 9,000 to 12,000 tokens of tool input. A cap, not
