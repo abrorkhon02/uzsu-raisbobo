@@ -830,6 +830,23 @@ describe('linear_batch for an officer', () => {
     ]);
   });
 
+  it('changes no issue and leaves a single officer card as it was when the officer loses access while the issue is read', async () => {
+    const { h: target, linear } = await officerHarness();
+    await askOfficer(target, { name: 'set_due_date', input: { identifier: 'OPS-12', due_date: '2026-11-30' } });
+    const card = target.tg.cardsIn(GROUP_ID)[0]!;
+    const read = linear.getIssue.bind(linear);
+    linear.getIssue = async (issueId) => {
+      target.revoke(OFFICER);
+      return read(issueId);
+    };
+
+    await target.press(OFFICER, card, '✅ Do it');
+
+    expect(linear.mutations).toEqual([]);
+    expect(target.tg.message(GROUP_ID, card.messageId)).toEqual(card);
+    expect(await target.actionLog()).toEqual([{ telegramUserId: OFFICER.id, kind: 'set_due_date', linearIdentifier: 'OPS-12', outcome: 'cancelled' }]);
+  });
+
   it('drops a queued card silently as cancelled when its officer leaves the group while it waits', async () => {
     const { h: target, linear } = await officerHarness();
     await askOfficer(target, { name: 'set_due_date', input: { identifier: 'OPS-12', due_date: '2026-11-30' } });

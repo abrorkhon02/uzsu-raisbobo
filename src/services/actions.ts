@@ -541,7 +541,7 @@ export class ActionService {
         } else if (error instanceof NotionRejection || error instanceof PollRejection || error instanceof ReminderRejection || error instanceof LinearRejection || error instanceof MeetingRejection) note = error.note;
         else logError(logger, error, 'action_failed');
       }
-      // Access ended right before an invite or a grant was written: nothing was written, and it ends like any other lapsed press.
+      // Access ended right before the card's first Linear write: nothing was written, and it ends like any other lapsed press.
       if (lapsed) {
         await dropCancelled(this.options, row, identifier);
         return;
@@ -579,7 +579,21 @@ export class ActionService {
     if (isMeetingAction(payload)) return this.runMeeting(row, payload, role);
     if (payload.kind === 'linear_invite') return this.runInvite(row, payload, role);
     if (role === 'officer') await checkOfficer(this.options, row, payload);
-    return executeAction(this.options.linear, payload);
+    try {
+      return await executeAction(this.options.linear, payload, () => this.sameRole(row, role));
+    } catch (error) {
+      if (error instanceof LinearError && error.code === 'ACCESS_LAPSED') throw new AccessLapsed();
+      throw error;
+    }
+  }
+
+  /**
+   * Whether the asker still holds the role the run started with, read fresh. Asked by the Linear client as the last
+   * step before every write of a card (issue change, comment, create, log comment, invite, team or project add), every
+   * retry included; any other role, or none, stops the write with ACCESS_LAPSED and nothing sent.
+   */
+  private async sameRole(row: PendingAction, role: AskerRole): Promise<boolean> {
+    return (await this.role(row.telegramUserId, row.chatId, row.kind, true)) === role;
   }
 
   /**
@@ -591,7 +605,7 @@ export class ActionService {
     // Invites are proposed only in a private chat, whose id is positive; a card of any other chat never runs.
     if (row.chatId <= 0) throw new Error('a Linear invite is run only from a private chat');
     try {
-      return await executeAction(this.options.linear, payload, async () => (await this.role(row.telegramUserId, row.chatId, row.kind, true)) === 'exec');
+      return await executeAction(this.options.linear, payload, () => this.sameRole(row, role));
     } catch (error) {
       const cause = error instanceof InviteTargetsFailed ? error.first : error;
       if (cause instanceof LinearError && cause.code === 'ACCESS_LAPSED') throw new AccessLapsed();

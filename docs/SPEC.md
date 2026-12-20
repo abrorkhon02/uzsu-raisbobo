@@ -1003,7 +1003,13 @@ to the new issue), `⚠️ Linear did not confirm. Check the issue before retryi
 `✖️ Cancelled`, `⏳ Expired`, `⚠️ Interrupted, nothing confirmed. Check Linear before
 asking again.` Only the asker's press counts. A pending action runs at most once,
 expires after 10 minutes, and the card is edited to the outcome (done, failed,
-cancelled, expired, interrupted). An action still running at startup, or
+cancelled, expired, interrupted). Every Linear write of a single card (the change,
+the comment, the create and each log comment) asks for the asker's role fresh right
+before each send attempt, the retry after a rate limit included, and the role must
+still be the one the press ran with. A lapse before the card's first write ends it
+silently as cancelled with nothing written (the card keeps its text, one `cancelled`
+audit row, event `action_dropped_access_lost`); a lapse after the change and before
+its log comment leaves the change done and sends no log. An action still running at startup, or
 running for more than 5 minutes, is `interrupted`: its payload is cleared and
 the card reads "Interrupted, nothing confirmed. Check Linear before asking
 again." A comment RaisBobo writes on someone's behalf starts with "RaisBobo,
