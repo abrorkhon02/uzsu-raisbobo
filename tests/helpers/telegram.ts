@@ -642,6 +642,25 @@ export function documentMessage(
   };
 }
 
+/** A GIF as Telegram sends it: an animation next to a `video/mp4` document of the same file. */
+export function animationMessage(from: User, chat: UserMessage['chat'], file: { id: string; size: number }, caption?: string, extra: Extra = {}): Update {
+  const entities = caption === undefined ? [] : entitiesOf(caption);
+  return {
+    update_id: updateId++,
+    message: {
+      message_id: messageId++,
+      date: 0,
+      chat,
+      from,
+      animation: { file_id: file.id, file_unique_id: file.id, width: 320, height: 240, duration: 3, mime_type: 'video/mp4', file_size: file.size },
+      document: { file_id: file.id, file_unique_id: file.id, mime_type: 'video/mp4', file_size: file.size },
+      ...(caption === undefined ? {} : { caption }),
+      ...(entities.length > 0 ? { caption_entities: entities } : {}),
+      ...extra,
+    },
+  };
+}
+
 /** A voice message, or with `kind` an audio message or a round video note; the caption is optional. */
 export function voiceMessage(
   from: User,

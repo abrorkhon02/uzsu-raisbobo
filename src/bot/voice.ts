@@ -7,7 +7,7 @@ import { MAX_VIDEO_BYTES, MAX_VOICE_BYTES, MAX_VOICE_SECONDS, STT_MODEL, SttInde
 import type { SpendLedger } from '../model/spend';
 import type { MemberRequestOutcome, SpendPool } from '../store/types';
 import { truncate, type Pick as PickLine } from '../text';
-import { DownloadTooLarge, isForwarded, isVideoType, type FileFetcher } from './attachments';
+import { DownloadTooLarge, isForwarded, isUploadedVideo, type FileFetcher } from './attachments';
 
 /** The parts of a message that can carry a voice recording. */
 type VoiceBearer = Partial<Pick<Message, 'voice' | 'audio' | 'video_note' | 'video' | 'document' | 'animation'>>;
@@ -20,6 +20,8 @@ export interface VoiceCandidate {
   duration: number | undefined;
   filename: string;
   mimeType: string;
+  /** What it is; picks the over-limit line. */
+  kind: 'voice' | 'audio' | 'note' | 'video';
   /** Largest file accepted, in bytes: 5 MB for voice, audio and round video notes, 20 MB for videos. */
   maxBytes: number;
   /** The recording is in the message this one replies to, not in the message itself. */
@@ -36,23 +38,23 @@ export function voiceOf(message: VoiceBearer): VoiceCandidate | null {
   if (message.animation !== undefined) return null;
   if (message.voice !== undefined) {
     const { file_id, file_size, duration, mime_type } = message.voice;
-    return { fileId: file_id, size: file_size, duration, filename: 'voice.ogg', mimeType: mime_type ?? 'audio/ogg', maxBytes: MAX_VOICE_BYTES };
+    return { fileId: file_id, size: file_size, duration, kind: 'voice', filename: 'voice.ogg', mimeType: mime_type ?? 'audio/ogg', maxBytes: MAX_VOICE_BYTES };
   }
   if (message.audio !== undefined) {
     const { file_id, file_size, duration, mime_type, file_name } = message.audio;
-    return { fileId: file_id, size: file_size, duration, filename: file_name ?? 'audio.mp3', mimeType: mime_type ?? 'audio/mpeg', maxBytes: MAX_VOICE_BYTES };
+    return { fileId: file_id, size: file_size, duration, kind: 'audio', filename: file_name ?? 'audio.mp3', mimeType: mime_type ?? 'audio/mpeg', maxBytes: MAX_VOICE_BYTES };
   }
   if (message.video_note !== undefined) {
     const { file_id, file_size, duration } = message.video_note;
-    return { fileId: file_id, size: file_size, duration, filename: 'video.mp4', mimeType: 'video/mp4', maxBytes: MAX_VOICE_BYTES };
+    return { fileId: file_id, size: file_size, duration, kind: 'note', filename: 'video.mp4', mimeType: 'video/mp4', maxBytes: MAX_VOICE_BYTES };
   }
   if (message.video !== undefined) {
     const { file_id, file_size, duration, mime_type, file_name } = message.video;
-    return { fileId: file_id, size: file_size, duration, filename: file_name ?? 'video.mp4', mimeType: mime_type ?? 'video/mp4', maxBytes: MAX_VIDEO_BYTES };
+    return { kind: 'video', fileId: file_id, size: file_size, duration, filename: file_name ?? 'video.mp4', mimeType: mime_type ?? 'video/mp4', maxBytes: MAX_VIDEO_BYTES };
   }
-  if (message.document !== undefined && isVideoType(message.document.mime_type)) {
+  if (message.document !== undefined && isUploadedVideo(message)) {
     const { file_id, file_size, mime_type, file_name } = message.document;
-    return { fileId: file_id, size: file_size, duration: undefined, filename: file_name ?? 'video.mp4', mimeType: mime_type ?? 'video/mp4', maxBytes: MAX_VIDEO_BYTES };
+    return { kind: 'video', fileId: file_id, size: file_size, duration: undefined, filename: file_name ?? 'video.mp4', mimeType: mime_type ?? 'video/mp4', maxBytes: MAX_VIDEO_BYTES };
   }
   return null;
 }
@@ -124,7 +126,7 @@ export async function hearVoice(
   if (transcribe === undefined) return { line: line('voiceOff', pick) };
   const refused = (reason: 'duration' | 'size' | 'cap', extra: Record<string, number>): Heard => {
     logger.info({ event: 'voice_refused', reason, ...extra }, 'voice refused');
-    return { line: line(reason === 'cap' ? 'voiceCapped' : candidate.maxBytes === MAX_VIDEO_BYTES ? (reason === 'duration' ? 'videoTooLong' : 'videoTooBig') : reason === 'duration' ? 'voiceTooLong' : 'voiceTooBig', pick) };
+    return { line: line(reason === 'cap' ? 'voiceCapped' : candidate.kind === 'video' ? (reason === 'duration' ? 'videoTooLong' : 'videoTooBig') : reason === 'duration' ? 'voiceTooLong' : 'voiceTooBig', pick) };
   };
   const seconds = voiceReservationSeconds(candidate.duration);
   const limit = candidate.maxBytes;

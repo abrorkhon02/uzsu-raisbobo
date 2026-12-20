@@ -28,7 +28,7 @@ import { closePings, newTurnPings, type TurnFacts } from '../tools/runner';
 import type { KeyedLock } from '../keyedLock';
 import { createLiveStatus, type LiveStatusHandle } from './liveStatus';
 import type { GroupAnswers } from './answers';
-import { candidateOf, carriesFile, precheck, prepareFile, requestCandidate, totalBytesRefusal, turnBytesRefusal, VOICE_MARKER, memoryText, forwardLabel, isForwarded, isVideoType, type Candidate, type FileFetcher } from './attachments';
+import { candidateOf, carriesFile, precheck, prepareFile, requestCandidate, totalBytesRefusal, turnBytesRefusal, VOICE_MARKER, memoryText, forwardLabel, isForwarded, isUploadedVideo, type Candidate, type FileFetcher } from './attachments';
 import { carriesVoice, hearVoice, requestVoice, voiceOf, type VoiceCandidate, type VoiceGate } from './voice';
 import { BURST_MAX_FILES, BurstCollector, type Burst, type BurstPart } from './bursts';
 import type { BotContext } from './context';
@@ -592,7 +592,7 @@ function trustedForFollowUp(turn: { ctx: BotContext; forwarded: readonly string[
 
 /** Whether a message carries an uploaded video or video file: untrusted input like an uploaded audio file. */
 function hasUploadedVideo(message: Message | undefined): boolean {
-  return message !== undefined && (message.video !== undefined || isVideoType(message.document?.mime_type));
+  return message !== undefined && isUploadedVideo(message);
 }
 
 /** Whether a recording is untrusted input: another person's, forwarded, or an uploaded audio or video file. */
