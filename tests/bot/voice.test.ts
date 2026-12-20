@@ -427,6 +427,14 @@ describe('voice messages', () => {
     expect(await sttUsage(down)).toEqual([{ pool: 'exec', user: TG.amina.id, cost: sttCostMicroUsd(45) }]);
   });
 
+  it('books the keyterm price of USD 0.25 an hour when the transcriber sends keyterms', async () => {
+    const h = await harness(elevenLabsTranscriber('k'.repeat(20), () => Promise.resolve(new Response(JSON.stringify({ text: 'hello', audio_duration_secs: 3600 }))), undefined, ['UzSU', 'ORZU']));
+    h.tg.addFile('k', OGG);
+    h.model.script(text('Hi.'));
+    await h.send(voiceMessage(TG.amina, privateChat(TG.amina), { id: 'k', duration: 60 }));
+    expect(await sttUsage(h)).toEqual([{ pool: 'exec', user: TG.amina.id, cost: 250_000 }]);
+  });
+
   it('records nothing when Scribe rejects the request with a 4xx', async () => {
     const h = await harness(elevenLabsTranscriber('k'.repeat(20), () => Promise.resolve(new Response('{}', { status: 422 }))));
     h.tg.addFile('x', OGG);

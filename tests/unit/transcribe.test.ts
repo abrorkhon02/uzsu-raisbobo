@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { elevenLabsTranscriber, sttCostMicroUsd, STT_MODEL, SttError, SttIndeterminate, voiceReservationSeconds, type HttpFetch } from '../../src/model/transcribe';
+import { buildKeyterms, elevenLabsTranscriber, sttCostMicroUsd, STT_MODEL, SttError, SttIndeterminate, voiceReservationSeconds, type HttpFetch } from '../../src/model/transcribe';
 
 const audio = { bytes: new Uint8Array([1, 2, 3]), filename: 'voice.ogg', mimeType: 'audio/ogg' };
 
@@ -24,6 +24,20 @@ describe('elevenLabsTranscriber', () => {
     expect(file.name).toBe('voice.ogg');
     expect(file.type).toBe('audio/ogg');
     expect([...new Uint8Array(await file.arrayBuffer())]).toEqual([1, 2, 3]);
+  });
+
+  it('sends model scribe_v3 and one keyterms field per term, in order', async () => {
+    const http = vi.fn<HttpFetch>(() => Promise.resolve(json({ text: 'x' })));
+    await elevenLabsTranscriber('k'.repeat(20), http, undefined, ['RaisBobo', 'UzSU', 'ORZU', 'Oyatullo'])(audio);
+    const form = http.mock.calls[0]![1].body as FormData;
+    expect(form.get('model_id')).toBe('scribe_v3');
+    expect(form.getAll('keyterms')).toEqual(['RaisBobo', 'UzSU', 'ORZU', 'Oyatullo']);
+  });
+
+  it('sends no keyterms field when the list is empty', async () => {
+    const http = vi.fn<HttpFetch>(() => Promise.resolve(json({ text: 'x' })));
+    await elevenLabsTranscriber('k'.repeat(20), http)(audio);
+    expect((http.mock.calls[0]![1].body as FormData).has('keyterms')).toBe(false);
   });
 
   it('makes one attempt only: a server error is indeterminate and is not retried', async () => {
@@ -89,6 +103,35 @@ describe('sttCostMicroUsd', () => {
     expect(sttCostMicroUsd(3600)).toBe(200_000);
     expect(sttCostMicroUsd(1)).toBe(56);
     expect(sttCostMicroUsd(0)).toBe(0);
+  });
+
+  it('prices an hour at USD 0.25 when keyterms are sent', () => {
+    expect(sttCostMicroUsd(3600, true)).toBe(250_000);
+    expect(sttCostMicroUsd(3600, false)).toBe(200_000);
+  });
+});
+
+describe('buildKeyterms', () => {
+  it('lists the product terms first, then full names, then each word of a multi-word name', () => {
+    const terms = buildKeyterms(['Oyatullo Karimov', 'Amina'], ['UzSU', 'ORZU']);
+    expect(terms).toEqual(['UzSU', 'ORZU', 'Oyatullo Karimov', 'Amina', 'Oyatullo', 'Karimov']);
+  });
+
+  it('drops terms over 50 characters, over 5 words and with forbidden characters', () => {
+    const names = ['A'.repeat(51), 'one two three four five six', 'one two three four five', 'Bad<Name', 'Br{ace', 'Sq[uare', 'Back\\slash', 'Fine Name'];
+    expect(buildKeyterms(names, [])).toEqual(['one two three four five', 'Fine Name', 'one', 'two', 'three', 'four', 'five', 'six', 'Fine', 'Name']);
+  });
+
+  it('dedupes case-insensitively and keeps the first spelling', () => {
+    expect(buildKeyterms(['uzsu', 'Ali Karim', 'ali karim'], ['UzSU'])).toEqual(['UzSU', 'Ali Karim', 'Ali', 'Karim']);
+  });
+
+  it('caps the list at 100 terms, product terms first', () => {
+    const names = Array.from({ length: 150 }, (_, index) => `Name${index}`);
+    const terms = buildKeyterms(names, ['UzSU']);
+    expect(terms).toHaveLength(100);
+    expect(terms[0]).toBe('UzSU');
+    expect(terms[99]).toBe('Name98');
   });
 });
 

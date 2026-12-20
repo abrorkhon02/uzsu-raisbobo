@@ -170,7 +170,8 @@ export async function hearVoice(
     if (!taken) return refused('cap', { seconds });
   }
 
-  const maxCost = sttCostMicroUsd(seconds);
+  const withKeyterms = (transcribe.keytermCount ?? 0) > 0;
+  const maxCost = sttCostMicroUsd(seconds, withKeyterms);
   if (!(await spend.flush(who.pool))) return { line: line('voiceFailed', pick) };
   const reservation = await spend.reserve(who.pool, maxCost);
   if (reservation === 'held') return { line: line('budgetHeld', pick) };
@@ -198,9 +199,9 @@ export async function hearVoice(
     return { line: line('voiceFailed', pick) };
   }
   // The audio is billed once it was read, whatever the text turned out to be: by the length the API reports, else by the bound.
-  await book(heard.seconds === undefined ? maxCost : sttCostMicroUsd(heard.seconds));
+  await book(heard.seconds === undefined ? maxCost : sttCostMicroUsd(heard.seconds, withKeyterms));
   reservation.release();
-  logger.info({ event: 'voice_read', seconds: heard.seconds ?? seconds, bytes: bytes.byteLength }, 'voice read');
+  logger.info({ event: 'voice_read', seconds: heard.seconds ?? seconds, bytes: bytes.byteLength, keyterms: transcribe.keytermCount ?? 0 }, 'voice read');
   const transcript = heard.text.trim();
   if (transcript === '') return { line: line('voiceEmpty', pick) };
   return { transcript: truncate(transcript, MAX_MESSAGE_CHARS) };
