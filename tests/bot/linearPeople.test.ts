@@ -906,7 +906,7 @@ describe('team and project grants check exec access again right before each writ
     await say(h, 'execPrivate', `add ${MALIKA.email} to OPS and Winter hall`, { name: 'linear_invite', input: { person: MALIKA.email, team: 'OPS', project: 'Winter hall' } });
     const card = h.tg.cardsIn(TG.amina.id)[0]!;
     // The team add may have landed: Linear's answer was lost.
-    linear.failNext = new LinearError('Linear answered HTTP 502', 'HTTP_502');
+    linear.failNext = new LinearError('Linear answered HTTP 502', 'HTTP_502', { mayHaveWritten: true });
     const write = linear.addProjectMember.bind(linear);
     linear.addProjectMember = async (projectId, userId, authorize) => {
       h.revoke(TG.amina);
@@ -920,6 +920,44 @@ describe('team and project grants check exec access again right before each writ
       { telegramUserId: TG.amina.id, kind: 'linear_invite', linearIdentifier: 'team:Operations', outcome: 'failed' },
       { telegramUserId: TG.amina.id, kind: 'linear_invite', linearIdentifier: 'project:Winter hall', outcome: 'failed' },
     ]);
+  });
+
+  it('keeps reporting both targets when the team add answered without a success flag and access lapses before the project add', async () => {
+    const { h, linear } = await setup();
+    await say(h, 'execPrivate', `add ${MALIKA.email} to OPS and Winter hall`, { name: 'linear_invite', input: { person: MALIKA.email, team: 'OPS', project: 'Winter hall' } });
+    const card = h.tg.cardsIn(TG.amina.id)[0]!;
+    // The team mutation was sent and its reply carried no success flag: it may have landed.
+    linear.failNext = new LinearError('teamMembershipCreate was not confirmed', 'BAD_RESPONSE', { mayHaveWritten: true });
+    const write = linear.addProjectMember.bind(linear);
+    linear.addProjectMember = async (projectId, userId, authorize) => {
+      h.revoke(TG.amina);
+      return write(projectId, userId, authorize);
+    };
+    await h.press(TG.amina, card, '✅ Do it');
+
+    expect(h.tg.message(TG.amina.id, card.messageId).text).toBe(`Could not add Malika Yusupova (${MALIKA.email}) to team Operations.\nCould not add Malika Yusupova (${MALIKA.email}) to project Winter hall.`);
+    expect(await h.actionLog()).toEqual([
+      { telegramUserId: TG.amina.id, kind: 'linear_invite', linearIdentifier: 'team:Operations', outcome: 'failed' },
+      { telegramUserId: TG.amina.id, kind: 'linear_invite', linearIdentifier: 'project:Winter hall', outcome: 'failed' },
+    ]);
+  });
+
+  it('cancels silently when the team member lookup failed before any send and access lapses before the project add', async () => {
+    const { h, linear } = await setup();
+    await say(h, 'execPrivate', `add ${MALIKA.email} to OPS and Winter hall`, { name: 'linear_invite', input: { person: MALIKA.email, team: 'OPS', project: 'Winter hall' } });
+    const card = h.tg.cardsIn(TG.amina.id)[0]!;
+    // The member lookup of the team add failed: nothing was sent to Linear, so nothing may have been written.
+    linear.failNext = new LinearError('Linear is unreachable', 'NETWORK');
+    const write = linear.addProjectMember.bind(linear);
+    linear.addProjectMember = async (projectId, userId, authorize) => {
+      h.revoke(TG.amina);
+      return write(projectId, userId, authorize);
+    };
+    await h.press(TG.amina, card, '✅ Do it');
+
+    expect(linear.projectMembers['proj-hall']).toEqual(['lu-amina', 'lu-olim']);
+    expect(h.logs.join('')).toContain('action_dropped_access_lost');
+    expect(await h.actionLog()).toEqual([{ telegramUserId: TG.amina.id, kind: 'linear_invite', linearIdentifier: null, outcome: 'cancelled' }]);
   });
 });
 

@@ -343,16 +343,61 @@ describe('HttpLinearClient', () => {
     expect(await linear.addProjectMember('p1', 'u3')).toEqual({ outcome: 'added', dropped: ['Timur S.'] });
     const error = await linear.addProjectMember('p1', 'u3').catch((e: unknown) => e as LinearError);
     expect(error).toBeInstanceOf(LinearError);
-    expect((error as LinearError).code).toBe('REJECTED');
+    expect((error as LinearError).code).toBe('NOT_CONFIRMED');
+    expect((error as LinearError).mayHaveWritten).toBe(true);
   });
 
-  it('sends no team membership when authorize answers false right before the write', async () => {
+  it('sends nothing for a team add when authorize answers false', async () => {
     const empty = { data: { team: { members: { nodes: [{ id: 'u1', name: 'A', email: 'a@example.test', active: true }], pageInfo: { hasNextPage: false, endCursor: null } } } } };
     const { linear, sent } = client([json(empty), json({ data: { teamMembershipCreate: { success: true } } })]);
 
     const error = (await linear.addTeamMember('t1', 'u2', () => Promise.resolve(false)).catch((e: unknown) => e)) as LinearError;
     expect(error.code).toBe('ACCESS_LAPSED');
-    expect(sent.map((request) => request.query.includes('teamMembershipCreate'))).toEqual([false]);
+    expect(error.mayHaveWritten).toBe(false);
+    expect(sent).toEqual([]);
+  });
+
+  it('sends no project write when access is lost while the member list is read', async () => {
+    const a = { id: 'u1', name: 'Dilnoza R.' };
+    const c = { id: 'u3', name: 'Laylo Q.' };
+    let lost = false;
+    const page = (nodes: { id: string; name: string }[]) => () => {
+      lost = true;
+      return json({ data: { project: { members: { nodes, pageInfo: { hasNextPage: false, endCursor: null } } } } });
+    };
+    const { linear, sent } = client([page([a]), json({ data: { projectUpdate: { success: true } } }), page([a, c])]);
+
+    const error = (await linear.addProjectMember('p1', 'u3', () => Promise.resolve(!lost)).catch((e: unknown) => e)) as LinearError;
+    expect(error.code).toBe('ACCESS_LAPSED');
+    expect(sent.map((request) => request.query.includes('projectUpdate'))).toEqual([false]);
+  });
+
+  it('ends a team add as lapsed when access is lost while the read finds the user in the team already', async () => {
+    let lost = false;
+    const members = () => {
+      lost = true;
+      return json({ data: { team: { members: { nodes: [{ id: 'u2', name: 'B', email: 'b@example.test', active: true }], pageInfo: { hasNextPage: false, endCursor: null } } } } });
+    };
+    const { linear, sent } = client([members]);
+
+    const result = (await linear.addTeamMember('t1', 'u2', () => Promise.resolve(!lost)).catch((e: unknown) => e)) as LinearError;
+    expect(result).toBeInstanceOf(LinearError);
+    expect(result.code).toBe('ACCESS_LAPSED');
+    expect(sent).toHaveLength(1);
+  });
+
+  it('ends a project add as lapsed when access is lost while the read finds the user in the project already', async () => {
+    let lost = false;
+    const members = () => {
+      lost = true;
+      return json({ data: { project: { members: { nodes: [{ id: 'u1', name: 'Dilnoza R.' }, { id: 'u3', name: 'Laylo Q.' }], pageInfo: { hasNextPage: false, endCursor: null } } } } });
+    };
+    const { linear, sent } = client([members]);
+
+    const result = (await linear.addProjectMember('p1', 'u3', () => Promise.resolve(!lost)).catch((e: unknown) => e)) as LinearError;
+    expect(result).toBeInstanceOf(LinearError);
+    expect(result.code).toBe('ACCESS_LAPSED');
+    expect(sent).toHaveLength(1);
   });
 
   it('reads no member list and sends no project write when authorize answers false', async () => {

@@ -256,14 +256,15 @@ export interface LinearClient {
   /** Saved custom views the key can see, of one team or of all, at most `limit`. */
   listViews(query: { teamId?: string; limit: number }): Promise<LinearView[]>;
   /**
-   * Adds an existing user to a team; 'already' and no change when they are a member. `authorize` is asked right before
-   * every send of the mutation; false stops it with a LinearError of code ACCESS_LAPSED.
+   * Adds an existing user to a team; 'already' and no change when they are a member. Every attempt (a retry after a
+   * rate limit included) asks `authorize`, reads the team's members, asks `authorize` again and only then sends the
+   * mutation or answers 'already'; a false answer stops it with a LinearError of code ACCESS_LAPSED, nothing sent.
    */
   addTeamMember(teamId: string, userId: string, authorize?: Authorize): Promise<'added' | 'already'>;
   /**
-   * Adds an existing user to a project's members, keeping the others; 'already' when they are one. The member list is
-   * read again right before every send of the write, and `authorize` is asked after that read, as for addTeamMember.
-   * Succeeds only when a read-back after the write shows the user as a member.
+   * Adds an existing user to a project's members, keeping the others; 'already' when they are one. Every attempt asks
+   * `authorize`, reads the member list, asks `authorize` again and then sends that list plus the user, as for
+   * addTeamMember. Succeeds only when a read-back after the write shows the user as a member.
    */
   addProjectMember(projectId: string, userId: string, authorize?: Authorize): Promise<ProjectAddResult>;
   /**
@@ -276,13 +277,22 @@ export interface LinearClient {
   createIssue(issue: NewIssue): Promise<CreatedIssue>;
 }
 
-/** A failed Linear call. The message never carries the API key. */
+/**
+ * A failed Linear call. The message never carries the API key. `mayHaveWritten` is set only where a grant mutation
+ * (teamMembershipCreate, projectUpdate, organizationInviteCreate) was sent and its outcome is unknown or it was applied:
+ * Linear unreachable, an HTTP 5xx, an unreadable answer, an answer without an explicit `success`, or a failure after a
+ * confirmed write. An explicit `success: false`, a GraphQL error, a lapsed exec check and any read before the send
+ * leave it false.
+ */
 export class LinearError extends Error {
   override readonly name = 'LinearError';
+  readonly mayHaveWritten: boolean;
   constructor(
     message: string,
     readonly code: string,
+    options: { mayHaveWritten?: boolean } = {},
   ) {
     super(message);
+    this.mayHaveWritten = options.mayHaveWritten === true;
   }
 }
