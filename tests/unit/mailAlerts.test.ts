@@ -41,6 +41,8 @@ interface SetupOptions {
   baselined?: boolean;
   fetchTexts?: (call: number) => MailBodies;
   execBudgetUsd?: number;
+  /** The clock before the first tick, which runs 15 minutes later. */
+  startAt?: Date;
 }
 
 const rateLimit = (): Error => Object.assign(new Error('Too Many Requests'), { error_code: 429 });
@@ -60,7 +62,7 @@ function setup(mails: Record<number, MailText>, setupOptions: SetupOptions = {})
       },
     }),
   );
-  let time = NOW.getTime();
+  let time = (setupOptions.startAt ?? NOW).getTime();
   const clock = (): Date => new Date(time);
   const spend = new SpendLedger({ store, clock, logger, budgetsUsd: { exec: setupOptions.execBudgetUsd ?? 70, member: 50 } });
   let attempts = 0;
@@ -486,7 +488,7 @@ describe('mail alerts', () => {
     expect(sent).toHaveLength(2);
     expect(sent[0]!.text).toContain('Subject: S1');
     expect(sent[1]!.text).toBe('Correspondence · INFO_DE: Summary skipped, the budget is spent.');
-    expect((await store.getMailCursor('INFO_DE'))!.lastUid).toBe(8n);
+    expect(await store.getMailCursor('INFO_DE')).toEqual({ uidValidity: 5n, lastUid: 8n, failedUids: {}, owedAfter: 0n });
 
     // While the pool is still spent, the waiting message is not retried and the line is not repeated.
     await tick();
@@ -505,6 +507,30 @@ describe('mail alerts', () => {
     expect(sent).toHaveLength(3);
     expect(sent[2]!.text).toContain('Subject: S9');
     expect((await store.getMailCursor('INFO_DE'))!.lastUid).toBe(9n);
+  });
+
+  it('spends the mail budget by Berlin month: December spend is spent at 23:30 on 31 December and gone at 00:00 on 1 January', async () => {
+    const { tick, store, model, sent } = setup({ 1: mail({ subject: 'One' }) }, { execBudgetUsd: 1, startAt: new Date('2026-12-31T22:15:00.000Z') });
+    await store.recordUsage({ at: new Date('2026-12-31T20:00:00.000Z'), pool: 'exec', telegramUserId: 7001, model: 'claude-haiku-5-5', costMicroUsd: 1_000_000, inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 });
+
+    // 22:30 UTC is 23:30 in Berlin on 31 December: the month's budget is used up.
+    await tick();
+    expect(model.requests).toEqual([]);
+    expect(sent.map((entry) => entry.text)).toEqual(['Correspondence · INFO_DE: Summary skipped, the budget is spent.']);
+    expect((await store.getMailCursor('INFO_DE'))!.lastUid).toBe(0n);
+
+    // 22:45 UTC is 23:45 in Berlin on 31 December: still the same month, still spent.
+    await tick();
+    expect(model.requests).toEqual([]);
+    expect(sent).toHaveLength(1);
+
+    // 23:00 UTC is 00:00 in Berlin on 1 January: a new month, the mail is classified.
+    model.script(text(verdicts({ id: 1, kind: 'application' })));
+    await tick();
+    expect(model.requests).toHaveLength(1);
+    expect(sent).toHaveLength(2);
+    expect(sent[1]!.text).toContain('Subject: One');
+    expect((await store.getMailCursor('INFO_DE'))!.lastUid).toBe(1n);
   });
 
   it('counts a message given up after repeated failed reads in the could not be read line', async () => {

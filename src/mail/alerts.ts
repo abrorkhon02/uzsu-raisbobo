@@ -448,7 +448,8 @@ async function alertMailbox(options: MailAlertsOptions, mailbox: Mailbox, pacer:
     }
     throw error;
   }
-  await options.store.setMailCursor(mailbox.label, spent ? progressState(stored, listing, plan, processed) : plan.next);
+  // A spent run already saved its settled progress before the budget line.
+  if (!spent) await options.store.setMailCursor(mailbox.label, plan.next);
   if (spent) {
     options.logger.warn(
       { event: 'mail_alerts_budget_spent', label: mailbox.label, covered: plan.covered.length, classified: processed, waiting: plan.covered.length - processed },
