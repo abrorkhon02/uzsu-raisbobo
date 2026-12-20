@@ -463,6 +463,17 @@ describe('voice messages', () => {
     expect(await sttUsage(h)).toEqual([{ pool: 'exec', user: TG.amina.id, cost: 3_334 }]);
   });
 
+  it('books 0.25 an hour and tells the member it could not listen when Scribe answers 503 to a request with keyterms', async () => {
+    const http = vi.fn(() => Promise.resolve(new Response('{}', { status: 503 })));
+    const h = await harness(elevenLabsTranscriber('k'.repeat(20), { http, keyterms: ['UzSU', 'ORZU'] }));
+    h.tg.addFile('kx', OGG);
+    await h.send(voiceMessage(TG.amina, privateChat(TG.amina), { id: 'kx', duration: 60 }));
+    // 60 s at USD 0.25 an hour is 4,167 micro-USD, rounded up.
+    expect(await sttUsage(h)).toEqual([{ pool: 'exec', user: TG.amina.id, cost: 4_167 }]);
+    expect(h.tg.lastTextTo(TG.amina.id)).toBe('⚠️ I could not listen to that voice message. Send it again, or type it.');
+    expect(h.model.requests).toHaveLength(0);
+  });
+
   it('refuses a recording whose keyterm price of USD 0.25 an hour exceeds the budget, though the plain 0.20 would fit', async () => {
     // 300 s costs 20,834 micro-USD with keyterms and 16,667 without; the budget is 18,000.
     const http = vi.fn(() => Promise.resolve(new Response(JSON.stringify({ text: 'hello' }))));
