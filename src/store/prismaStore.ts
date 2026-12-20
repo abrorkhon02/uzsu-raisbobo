@@ -461,6 +461,13 @@ export class PrismaStore extends PrismaReminderStore implements Store {
     return result.count;
   }
 
+  async pruneJobRuns(prefix: string, before: Date): Promise<number> {
+    const result = await this.prisma.jobRun.deleteMany({
+      where: { key: { startsWith: prefix }, claimedAt: { lt: before } },
+    });
+    return result.count;
+  }
+
   async listKnowledgePages(): Promise<KnowledgePage[]> {
     const rows = await this.prisma.knowledgePage.findMany();
     return rows.map((row) => ({

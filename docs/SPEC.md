@@ -1599,9 +1599,18 @@ the same mail. Posts are paced to one per 3 seconds per chat; a Telegram 429 end
 the tick with the cursor at the last posted message. An invalid or cut-off model
 reply makes the chunk run again one message per call; a message that fails twice
 alone is counted in one line "N messages could not be sorted, check the mailbox"
-and passed. Messages that cannot be read give a line "N messages could not be
-read, check the mailbox". A spent exec pool posts the fixed budget line once and
-passes the batch. `confidential` blocks only the Superheroes topic: alerts on a
+and passed. Messages that cannot be read, or were given up on after repeated
+failed body reads, give one line "N messages could not be read, check the
+mailbox". A spent exec pool keeps the verdicts of the chunks already classified:
+that mail is alerted or passed and its cursor recorded, the fixed budget line is
+posted once per mailbox and Berlin month (`mail-alert-budget:<LABEL>:<YYYY-MM>`),
+and only the unclassified rest stays ahead of the cursor until the budget can pay
+for it. The cursor is recorded before the budget line is posted, so a failed post
+loses no settled progress. After the budget line, each tick first tries to reserve the
+cost of the smallest possible alert request; while that fails, the waiting mail is
+neither listed nor reread. The alerts tick
+deletes `mail-alerts:` job rows older than 30 days and budget-notice rows of past
+months. `confidential` blocks only the Superheroes topic: alerts on a
 confidential mailbox are the owner's deliberate choice. Masking is defence in
 depth behind the model instruction, not a guarantee.
 

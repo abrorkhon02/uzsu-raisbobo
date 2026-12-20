@@ -349,6 +349,17 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     return Promise.resolve(count);
   }
 
+  pruneJobRuns(prefix: string, before: Date): Promise<number> {
+    let count = 0;
+    for (const [key, row] of this.jobRuns) {
+      if (key.startsWith(prefix) && row.claimedAt < before) {
+        this.jobRuns.delete(key);
+        count += 1;
+      }
+    }
+    return Promise.resolve(count);
+  }
+
   readonly knowledgePages = new Map<string, KnowledgePage>();
 
   listKnowledgePages(): Promise<KnowledgePage[]> {

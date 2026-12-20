@@ -712,6 +712,12 @@ export interface Store extends ReminderStore {
    * last stop; `failed` and `finished` rows are state and stay. Returns the count.
    */
   releaseInterruptedJobRuns(): Promise<number>;
+  /**
+   * Deletes every job row whose key starts with `prefix` and that was claimed
+   * before `before`; returns the count. Used for job rows whose claim is only
+   * ever read inside their own slot or month.
+   */
+  pruneJobRuns(prefix: string, before: Date): Promise<number>;
   /** Every synced knowledge page, for the search index. */
   listKnowledgePages(): Promise<KnowledgePage[]>;
   /**
