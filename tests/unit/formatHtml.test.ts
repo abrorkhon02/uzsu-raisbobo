@@ -84,7 +84,7 @@ describe('toTelegramHtml', () => {
   });
 
   it('turns list items into bullets', () => {
-    expect(toTelegramHtml('- one\n  - two **b**\n• three')).toBe('• one\n• two <b>b</b>\n• three');
+    expect(toTelegramHtml('- one\n  - two **b**\n• three')).toBe('• one\n\u00a0\u00a0\u00a0\u00a0◦ two <b>b</b>\n• three');
   });
 
   it('produces only allowed, balanced tags for hostile input', () => {

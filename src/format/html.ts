@@ -90,7 +90,30 @@ const HEADING = /^\s{0,3}#{1,6}\s+(.*)$/;
 // with two bars is never a table, so spoilers and tables cannot be confused.
 const TABLE_ROW = /^\s*\|(?!\|).*\|\s*$/;
 const TABLE_RULE = /^[\s|:-]+$/;
-const LIST_ITEM = /^\s*(?:-|•)\s+(.*)$/;
+const LIST_ITEM = /^(\s*)(?:-|•)\s+(.*)$/;
+// A line that is one bold span and nothing else opens a section.
+const BOLD_TITLE = /^\s*\*\*[^*\n]+\*\*:?\s*$/;
+// A short label at the start of a list item: at most 4 words and 40 characters, ending in a colon.
+const ITEM_LABEL = /^([^\s:*_`[\]<>][^:*_`[\]<>\n]{0,38}:)(?=\s|$)/;
+const SUB_ITEM_INDENT = '\u00a0\u00a0\u00a0\u00a0';
+
+/** Whether a list item's indentation puts it one level below its parent. */
+function isSubIndent(indent: string): boolean {
+  return indent.includes('\t') || indent.length >= 2;
+}
+
+function isSectionTitle(line: string): boolean {
+  return HEADING.test(line) || BOLD_TITLE.test(line);
+}
+
+function itemText(text: string): string {
+  const plain = { bold: false, italic: false, link: false, spoiler: false };
+  const label = ITEM_LABEL.exec(text)?.[1];
+  if (label === undefined || label.length > 40 || label.slice(0, -1).trim().split(/\s+/).length > 4 || /:\/\//.test(label)) {
+    return inline(text, plain);
+  }
+  return `<b>${inline(label, { ...plain, bold: true })}</b>${inline(text.slice(label.length), plain)}`;
+}
 
 // A fenced code block opens on a line holding three backticks, optionally
 // followed by a language word, and closes on the next line holding exactly
@@ -141,7 +164,7 @@ function spoilerLine(line: string): string | null {
   return content;
 }
 
-function convertLine(line: string): string | null {
+function convertLine(line: string, afterItem: boolean): string | null {
   const hidden = spoilerLine(line);
   if (hidden !== null) return `<tg-spoiler>${inline(hidden, { bold: false, italic: false, link: false, spoiler: true })}</tg-spoiler>`;
   const heading = HEADING.exec(line);
@@ -160,7 +183,7 @@ function convertLine(line: string): string | null {
     return cells.length === 0 ? null : `• ${inline(cells.join(' · '), { bold: false, italic: false, link: false, spoiler: false })}`;
   }
   const item = LIST_ITEM.exec(line);
-  if (item) return `• ${inline(item[1]!, { bold: false, italic: false, link: false, spoiler: false })}`;
+  if (item) return `${afterItem && isSubIndent(item[1]!) ? `${SUB_ITEM_INDENT}◦` : '•'} ${itemText(item[2]!)}`;
   return inline(line, { bold: false, italic: false, link: false, spoiler: false });
 }
 
@@ -168,6 +191,7 @@ function convertLine(line: string): string | null {
 export function toTelegramHtml(markdown: string): string {
   const lines: string[] = [];
   let fence: string[] | null = null;
+  let afterItem = false;
   for (const line of markdown.replace(/\r\n?/g, '\n').split('\n')) {
     if (fence !== null) {
       if (isClosingFence(line)) {
@@ -182,8 +206,11 @@ export function toTelegramHtml(markdown: string): string {
       fence = [];
       continue;
     }
-    const converted = convertLine(line.trimEnd());
-    if (converted !== null) lines.push(converted);
+    const converted = convertLine(line.trimEnd(), afterItem);
+    if (converted === null) continue;
+    if (converted !== '' && isSectionTitle(line) && lines.length > 0 && lines[lines.length - 1] !== '') lines.push('');
+    lines.push(converted);
+    afterItem = LIST_ITEM.test(line);
   }
   // An unclosed fence closes at the end of the text.
   if (fence !== null) lines.push(preBlock(fence));
@@ -205,6 +232,7 @@ export function expandableQuote(html: string): string {
 export function toPlainText(markdown: string): string {
   const lines: string[] = [];
   let fence = false;
+  let afterItem = false;
   for (const line of markdown.replace(/\r\n?/g, '\n').split('\n')) {
     if (fence) {
       if (isClosingFence(line)) {
@@ -219,14 +247,16 @@ export function toPlainText(markdown: string): string {
       continue;
     }
     if (line.trim() === DETAILS_MARKER) continue;
-    lines.push(
-      (spoilerLine(line) ?? line)
+    const item = LIST_ITEM.exec(line);
+    const sub = afterItem && item !== null && isSubIndent(item[1]!);
+    afterItem = item !== null;
+    const text = (sub ? `${SUB_ITEM_INDENT}◦ ${item[2]!}` : (spoilerLine(line) ?? line))
         .replace(/^\s{0,3}#{1,6}\s+/, '')
         .replace(/\[([^\][\n]+)\]\((https?:\/\/[^\s()<>]+)\)/g, '$1 ($2)')
         .replace(/\*\*([^\n]+?)\*\*/g, '$1')
         .replace(/`([^`\n]+)`/g, '$1')
-        .replace(/(^|[^\p{L}\p{N}])_([^_\n\s](?:[^_\n]*[^_\n\s])?)_(?![\p{L}\p{N}])/gu, '$1$2'),
-    );
+        .replace(/(^|[^\p{L}\p{N}])_([^_\n\s](?:[^_\n]*[^_\n\s])?)_(?![\p{L}\p{N}])/gu, '$1$2');
+    lines.push(text);
   }
   return lines.join('\n').trim();
 }
