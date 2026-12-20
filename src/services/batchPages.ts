@@ -10,6 +10,7 @@ import type { ChatMemory } from '../memory/chatMemory';
 import type { PendingAction, Store } from '../store/types';
 import { TELEGRAM_MAX_TEXT, visibleLength } from '../text';
 import { MAX_MEMBER_BATCH_CARD_STEPS } from '../tools/definitions';
+import { batchUnconfirmedLines } from './updateIssues';
 import {
   parsePayload,
   cardPlain,
@@ -68,6 +69,8 @@ export const batchResultSchema = z.object({
   pages: z
     .array(z.object({ html: z.string(), plain: z.string(), links: z.array(z.object({ label: z.string(), url: z.string() })) }))
     .min(2),
+  /** How many steps the card had; a row written before this was kept has none, and stays pageable by anyone who could press it. */
+  steps: z.number().int().positive().optional(),
 });
 
 export type BatchResult = z.infer<typeof batchResultSchema>;
@@ -115,6 +118,11 @@ export function notModified(error: unknown): boolean {
 /** What one person's tier lets them see and run of a card: only an exec's card may hold more steps than a member's. */
 export function withinTier(payload: ActionPayload, exec: boolean): boolean {
   return exec || payload.kind !== 'linear_batch' || payload.steps.length <= MAX_MEMBER_BATCH_CARD_STEPS;
+}
+
+/** Whether someone of this tier may page the kept results: only an exec pages those of a card above a member's step limit; a row that does not hold its step count stays pageable. */
+function keptWithinTier(kept: BatchResult | null, exec: boolean): boolean {
+  return exec || kept === null || kept.steps === undefined || kept.steps <= MAX_MEMBER_BATCH_CARD_STEPS;
 }
 
 /** What the paging of a card needs from the action service. */
@@ -200,7 +208,37 @@ export class BatchPages {
       const page = batchPageAt(payload.steps.length, starts, index);
       return { ...this.deps.shownResult(payload, state, today, undefined, undefined, results, page), links: cardResultLinks(payload, state, undefined, results, page) };
     });
-    return { kind: 'batch_result', pages };
+    return { kind: 'batch_result', pages, steps: payload.steps.length };
+  }
+
+  /**
+   * Shows the first page of a finished long card. When the pages could not be
+   * kept (`kept` false) there are no page buttons, so every step from the second
+   * page on that did not succeed is listed under the page, the not-confirmed ones
+   * first, as many as stay inside Telegram's limit and a count for the rest.
+   */
+  async showFinished(row: PendingAction, payload: BatchPayload, results: readonly IssuesItemResult[], shown: ShownResult): Promise<void> {
+    const first = shown.result.pages[0];
+    const starts = this.startsOf(payload);
+    if (shown.kept || first === undefined || starts === null || starts.length < 2) {
+      await this.showResultPage(row, shown.result.pages, 0, shown.kept);
+      return;
+    }
+    const lines = batchUnconfirmedLines(payload, results, starts[1] ?? payload.steps.length);
+    const wanted = [...lines.unknown, ...lines.failed];
+    const links = this.deps.linkPolicy();
+    const withLines = (count: number): { html: string; plain: string } => {
+      const listed = wanted.slice(0, count);
+      if (count < wanted.length) listed.push(updateIssuesStatus.moreNotDone(wanted.length - count));
+      if (listed.length === 0) return first;
+      const extra = listed.join('\n');
+      return { html: `${first.html}\n\n${filterLinks(extra, links)}`, plain: `${first.plain}\n\n${filterPlainLinks(htmlToPlain(extra), links)}` };
+    };
+    const fits = (card: { html: string; plain: string }): boolean => visibleLength(card.html) <= TELEGRAM_MAX_TEXT && card.plain.length <= TELEGRAM_MAX_TEXT;
+    let count = wanted.length;
+    while (count > 0 && !fits(withLines(count))) count -= 1;
+    const card = withLines(count);
+    await this.showResultPage(row, [{ ...card, links: first.links }, ...shown.result.pages.slice(1)], 0, false);
   }
 
   /** Shows one page of a resolved long card, with the page buttons when the pages are kept for them. */
@@ -244,7 +282,9 @@ export class BatchPages {
     if (row.state !== 'pending' && row.state !== 'done' && row.state !== 'failed' && row.state !== 'interrupted') {
       return { toast: row.state === 'expired' ? toast.expired : toast.handled };
     }
+    if (row.state === 'pending' && row.expiresAt <= this.deps.clock()) return { toast: toast.expired };
     if (row.state === 'pending' && (payload === null || !withinTier(payload, exec))) return { toast: toast.stale };
+    if (row.state !== 'pending' && !keptWithinTier(parseBatchResult(row.payload), exec)) return { toast: toast.stale };
     return { after: () => this.show(row.id, page - 1, exec) };
   }
 
@@ -254,6 +294,7 @@ export class BatchPages {
     const row = await store.getPending(id);
     if (row === null || row.cardMessageId === null) return;
     if (row.state === 'pending') {
+      if (row.expiresAt <= clock()) return;
       const payload = parsePayload(row.payload);
       const starts = payload?.kind === 'linear_batch' ? this.startsOf(payload) : null;
       if (payload === null || payload.kind !== 'linear_batch' || starts === null || index >= starts.length || !withinTier(payload, exec)) return;
@@ -266,7 +307,7 @@ export class BatchPages {
       return;
     }
     const kept = parseBatchResult(row.payload);
-    if (kept === null || index >= kept.pages.length) return;
+    if (kept === null || index >= kept.pages.length || !keptWithinTier(kept, exec)) return;
     await this.showResultPage(row, kept.pages, index, true);
   }
 

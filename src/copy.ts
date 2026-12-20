@@ -237,6 +237,8 @@ export const updateIssuesStatus = {
   cardPage: (page: number, pages: number): string => ` · page ${page} of ${pages}`,
   /** The line of a step that was sent and whose answer was lost: `target` is its title or issue, already escaped. */
   unknown: (target: string): string => `${target}: not confirmed, it may already be in Linear. Check before asking again.`,
+  /** The line that closes a result shown without its page buttons when `count` more steps did not succeed than fit under it. */
+  moreNotDone: (count: number): string => `${count} more ${count === 1 ? 'step' : 'steps'} did not succeed.`,
   /** The button that shows the page before or after the one shown. */
   previous: '‹ Previous',
   next: 'Next ›',

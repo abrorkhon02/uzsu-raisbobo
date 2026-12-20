@@ -112,6 +112,24 @@ function stepDoneLine(step: BatchStep, result: IssuesItemResult, today: string |
   }
 }
 
+/** The line of a step that did not succeed: the not-confirmed line of a lost answer, or its failure reason with what it was about. */
+function failedLine(step: BatchStep, result: IssuesItemResult | undefined): string {
+  return result?.state === 'unknown'
+    ? updateIssuesStatus.unknown(stepTarget(step, result))
+    : `${stepTarget(step, result)}: ${result?.note === undefined ? cardStatus.failed : linearStatus.rejected[result.note]}`;
+}
+
+/** The lines of the steps from `from` on that did not succeed, the not-confirmed ones first, each as the result card words it. */
+export function batchUnconfirmedLines(payload: BatchPayload, results: readonly IssuesItemResult[], from: number): { unknown: string[]; failed: string[] } {
+  const lines: { unknown: string[]; failed: string[] } = { unknown: [], failed: [] };
+  for (let index = from; index < payload.steps.length; index += 1) {
+    const result = results[index];
+    if (result?.state === 'unknown') lines.unknown.push(failedLine(payload.steps[index]!, result));
+    else if (result?.state === 'failed') lines.failed.push(failedLine(payload.steps[index]!, result));
+  }
+  return lines;
+}
+
 /**
  * One line per step of a resolved linear_batch card: its done line, or its
  * failure reason with what it was about. A stopped run keeps the lines of the
@@ -129,10 +147,6 @@ export function batchResultText(
   results: readonly IssuesItemResult[] | undefined,
   page?: BatchPage,
 ): string {
-  const failedLine = (step: BatchStep, result: IssuesItemResult | undefined): string =>
-    result?.state === 'unknown'
-      ? updateIssuesStatus.unknown(stepTarget(step, result))
-      : `${stepTarget(step, result)}: ${result?.note === undefined ? cardStatus.failed : linearStatus.rejected[result.note]}`;
   const interruptedLine = (steps: readonly BatchStep[]): string => {
     const targets = steps.map((step) => {
       const target = stepTarget(step);

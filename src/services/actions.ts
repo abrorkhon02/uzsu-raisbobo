@@ -493,7 +493,7 @@ export class ActionService {
           editCard: (actionRow, actionPayload, state, results, shown) =>
             shown === null
               ? this.editCard(actionRow, actionPayload, state, undefined, undefined, results)
-              : this.pages.showResultPage(actionRow, shown.result.pages, 0, shown.kept),
+              : this.pages.showFinished(actionRow, actionPayload, results, shown),
           ...((this.pages.startsOf(payload)?.length ?? 1) > 1 ? { progress: (progressRow: PendingAction, progressPayload: BatchPayload, done: number) => this.pages.showProgress(progressRow, progressPayload, done) } : {}),
         },
         row,
