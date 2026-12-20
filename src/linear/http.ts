@@ -731,9 +731,12 @@ export class HttpLinearClient implements LinearClient {
     }
     if (response.status === 429) return { kind: 'rate_limited', waitSeconds: retryAfterSeconds(response) };
 
+    // An HTTP 5xx is classified before the body is read: whatever it says, the write may have landed.
+    if (response.status >= 500) return { kind: 'failed', error: new LinearError(`Linear answered HTTP ${response.status}`, `HTTP_${response.status}`) };
+
     let body: GraphQlResponse | null = null;
     try {
-      body = (await response.json()) as GraphQlResponse;
+      body = parseBody(await response.json());
     } catch {
       body = null;
     }
@@ -758,6 +761,18 @@ export class HttpLinearClient implements LinearClient {
     }
     return { kind: 'ok', data: body.data };
   }
+}
+
+/** The response body in the shape the client reads, or null when it has another shape: a malformed answer is BAD_RESPONSE, never a thrown TypeError. */
+function parseBody(value: unknown): GraphQlResponse | null {
+  const body = asObject(value);
+  if (body === null) return null;
+  const errors = body.errors;
+  if (errors !== undefined && (!Array.isArray(errors) || !errors.every((e: unknown) => asObject(e) !== null))) return null;
+  return {
+    data: body.data,
+    errors: (errors as Loose[] | undefined)?.map((entry) => ({ message: entry.message, extensions: asObject(entry.extensions) ?? undefined })),
+  };
 }
 
 function firstMessage(body: GraphQlResponse): string {

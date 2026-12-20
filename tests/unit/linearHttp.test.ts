@@ -357,6 +357,17 @@ describe('HttpLinearClient', () => {
     expect(sent).toEqual([]);
   });
 
+  it('marks a team add as possibly written when the reply after the send is malformed or an HTTP 5xx', async () => {
+    const members = () => json({ data: { team: { members: { nodes: [], pageInfo: { hasNextPage: false, endCursor: null } } } } });
+    const { linear } = client([members(), json({ errors: 'boom', data: null }), members(), json({ errors: [null] }), members(), json({ errors: [{ extensions: { code: 'RATELIMITED' } }] }, 503)]);
+
+    for (let i = 0; i < 3; i += 1) {
+      const error = (await linear.addTeamMember('t1', 'u2', () => Promise.resolve(true)).catch((e: unknown) => e)) as LinearError;
+      expect(error).toBeInstanceOf(LinearError);
+      expect(error.mayHaveWritten).toBe(true);
+    }
+  });
+
   it('sends no project write when access is lost while the member list is read', async () => {
     const a = { id: 'u1', name: 'Dilnoza R.' };
     const c = { id: 'u3', name: 'Laylo Q.' };

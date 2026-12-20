@@ -904,8 +904,9 @@ Write tools (never run by the model; they create a pending action):
   asker who lost access (cancelled, nothing run).
 
   Every grant mutation (`teamMembershipCreate`, `projectUpdate`, `organizationInviteCreate`) is sent
-  through one path, which runs on every attempt, the retry after a rate limit included: exec check,
-  read of the members, exec check again, send. The second check is the only await between the read
+  through one path. A team or project add runs on every attempt, the retry after a rate limit
+  included: exec check, read of the members, exec check again, send. A workspace invite looks the
+  address up once before its first attempt and runs one exec check right before every send. The second check is the only await between the read
   and the send, so no mutation goes out unless a check completed after every other await of that
   attempt. A false answer at either check stops the attempt with ACCESS_LAPSED and nothing sent. A
   user found in the team or project already is answered 'already' only after the second check: a
