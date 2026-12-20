@@ -23,7 +23,7 @@ Overrules: none.
 
 ### D-023 2026-12-20 Structure roles never match a self-chosen Telegram name
 
-Decision: Structure roles attach to register entries by normalized name only for entries of source `people`, `linear` or `card`. Entries of source `telegram` neither match a role nor make a name ambiguous.
+Decision: Structure roles attach to register entries by normalized name only for entries of source `people`, `linear` or `card`. Entries of source `telegram` neither match a role nor make a name ambiguous. A Telegram username never attaches a Telegram id to an entry that holds a Structure role, and a migration clears any role bound to a telegram-source entry.
 Why: A telegram-source name is the person's own Telegram profile name and follows renames, so anyone in a synced chat could rename themselves to an unmatched role holder and gain that role, a chairperson role included, which allows summarising every chat.
 Status: in force once this PR ships.
 Overrules: the earlier matching against every register entry.

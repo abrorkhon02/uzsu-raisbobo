@@ -1050,6 +1050,7 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     if (action.action === 'attach') {
       const target = this.register.get(action.targetId);
       if (target === undefined) return 0;
+      if (this.structureRoles.some((role) => role.registerPersonId === action.targetId)) return 0;
       target.telegramId = telegramId;
       target.updatedAt = now;
       return 0;

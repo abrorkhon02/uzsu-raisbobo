@@ -1427,6 +1427,8 @@ export class PrismaStore extends PrismaReminderStore implements Store {
       return 0;
     }
     if (action.action === 'attach') {
+      // A Structure role holder is matched by name, so a username alone must not hand its role to whoever took it.
+      if ((await tx.structureRole.count({ where: { registerPersonId: action.targetId } })) > 0) return 0;
       await tx.registerPerson.update({
         where: { id: action.targetId },
         data: {

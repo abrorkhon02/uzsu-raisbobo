@@ -291,6 +291,27 @@ describe('group membership recording', () => {
     });
   });
 
+  it('keeps a username from attaching a Telegram id to a card entry that holds a Structure role', async () => {
+    const h = await createHarness();
+    const card = (await h.rawStore.insertRegisterPerson({
+      name: 'Role Holder',
+      telegramUsername: 'role_handle',
+      source: 'card',
+      now: new Date('2026-11-01T10:00:00.000Z'),
+    }))!;
+    await h.rawStore.replaceStructureRoles(
+      'DE',
+      [{ name: 'Role Holder', branch: 'DE', team: 'leadership', role: 'Chairperson', level: 'chairperson', toConfirm: false }],
+      new Date('2026-11-01T10:00:00.000Z'),
+      new Date('2026-11-01T10:00:00.000Z'),
+    );
+    const claimant = user(9711, 'Someone Else', 'Role_Handle');
+
+    await h.send(groupText(claimant, GROUP_ID, 'hello from the team chat'));
+
+    expect((await h.rawStore.getRegisterPerson(card.id))!.telegramId).toBeNull();
+  });
+
   it('attaches an exact display name match to the card entry holding its username', async () => {
     const h = await createHarness();
     const card = (await h.rawStore.insertRegisterPerson({
