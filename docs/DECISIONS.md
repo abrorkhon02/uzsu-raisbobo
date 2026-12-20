@@ -41,7 +41,7 @@ Overrules: none.
 
 Decision: Every Linear write on behalf of a person (team or project add, issue create, update, comment) asks again whether that person still holds the role right before each send attempt, retries included. A batch never continues under a different role than the one it started with. A write whose answer was lost is reported as possibly done and never sent again.
 Why: Access can change while a card runs; a resend after a lost answer could create a duplicate issue.
-Status: in force since #99 (grants) and #100 (batch cards). Single, non-batch cards keep the check at the press only.
+Status: in force since #99 (grants) and #100 (batch cards). Single cards (create, update, comment, and their log comments) check before each send too since fix/d021-exec-card-recheck.
 Overrules: none.
 
 ### D-013 2026-12-20 Batch cards show every step's full content
