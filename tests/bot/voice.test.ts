@@ -1,10 +1,10 @@
 import { afterAll, describe, expect, it } from 'vitest';
 import type Anthropic from '@anthropic-ai/sdk';
 import type { AccessRegister } from '../../src/accessRegister';
-import { elevenLabsTranscriber, MAX_VOICE_BYTES, MAX_VOICE_SECONDS, MEMBER_VOICE_PER_DAY, STT_MODEL, SttIndeterminate, sttCostMicroUsd, type Audio, type Transcriber } from '../../src/model/transcribe';
+import { elevenLabsTranscriber, MAX_VIDEO_BYTES, MAX_VOICE_BYTES, MAX_VOICE_SECONDS, MEMBER_VOICE_PER_DAY, STT_MODEL, SttIndeterminate, sttCostMicroUsd, type Audio, type Transcriber } from '../../src/model/transcribe';
 import { text } from '../helpers/fakeModel';
 import { createHarness, GROUP_ID, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
-import { groupChat, groupText, privateChat, voiceMessage, BOT_MENTION } from '../helpers/telegram';
+import { animationMessage, documentMessage, groupChat, groupText, privateChat, videoMessage, voiceMessage, BOT_MENTION } from '../helpers/telegram';
 import { MemoryStore } from '../helpers/memoryStore';
 
 afterAll(async () => {
@@ -14,6 +14,7 @@ afterAll(async () => {
 const DE_MEMBERS = -1001000000400;
 const OGG = Buffer.from('OggS-fake-audio-bytes-7731');
 const OGG_B64 = OGG.toString('base64');
+const MP4 = Buffer.from('ftyp-fake-video-bytes-8842');
 const SAID = 'open an issue about the broken ladder in the cellar';
 
 const register: AccessRegister = {
@@ -177,6 +178,156 @@ describe('voice messages', () => {
     expect(h.tg.downloads).toEqual([]);
     expect(stt.heard).toEqual([]);
     expect(h.model.requests).toHaveLength(0);
+  });
+
+  it('uses the transcript of a video message as the question and sends it with its own mime type and file name', async () => {
+    const stt = fakeTranscriber();
+    const h = await harness(stt.transcribe);
+    h.tg.addFile('vid1', MP4);
+    h.model.script(text('Done.'));
+    await h.send(videoMessage(TG.amina, privateChat(TG.amina), { id: 'vid1', duration: 12, size: MP4.length, mime: 'video/webm', name: 'clip.webm' }));
+    expect(question(h)).toBe(SAID);
+    expect(h.tg.downloads).toEqual(['files/vid1']);
+    expect(stt.heard).toHaveLength(1);
+    expect(Buffer.from(stt.heard[0]!.bytes)).toEqual(MP4);
+    expect(stt.heard[0]).toMatchObject({ filename: 'clip.webm', mimeType: 'video/webm' });
+    expect(h.tg.lastTextTo(TG.amina.id)).toBe('Done.');
+  });
+
+  it('transcribes a video sent as a file instead of reading it as a document', async () => {
+    const stt = fakeTranscriber();
+    const h = await harness(stt.transcribe);
+    h.tg.addFile('vdoc', MP4);
+    h.model.script(text('Done.'));
+    await h.send(documentMessage(TG.amina, privateChat(TG.amina), { id: 'vdoc', name: 'holiday.mov', mime: 'video/quicktime', size: MP4.length }));
+    expect(question(h)).toBe(SAID);
+    expect(h.tg.downloads).toEqual(['files/vdoc']);
+    expect(stt.heard).toHaveLength(1);
+    expect(Buffer.from(stt.heard[0]!.bytes)).toEqual(MP4);
+    expect(stt.heard[0]).toMatchObject({ filename: 'holiday.mov', mimeType: 'video/quicktime' });
+    expect(h.tg.lastTextTo(TG.amina.id)).toBe('Done.');
+  });
+
+  it('reserves a video sent as a file at the five-minute length because its duration is unknown', async () => {
+    const h = await harness(fakeTranscriber().transcribe);
+    h.tg.addFile('vdoc2', MP4);
+    h.model.script(text('Ok.'));
+    await h.send(documentMessage(TG.amina, privateChat(TG.amina), { id: 'vdoc2', name: 'clip.mp4', mime: 'video/mp4', size: MP4.length }));
+    expect(await sttUsage(h)).toEqual([{ pool: 'exec', user: TG.amina.id, cost: sttCostMicroUsd(MAX_VOICE_SECONDS) }]);
+  });
+
+  it('ignores a video message in a group that is not addressed to the bot', async () => {
+    const stt = fakeTranscriber();
+    const h = await harness(stt.transcribe);
+    h.tg.addFile('vidg', MP4);
+    await h.send(videoMessage(TG.amina, groupChat(GROUP_ID), { id: 'vidg', duration: 5, size: MP4.length }));
+    expect(h.tg.downloads).toEqual([]);
+    expect(stt.heard).toEqual([]);
+    expect(h.model.requests).toHaveLength(0);
+  });
+
+  it('refuses a video over five minutes with the video length line', async () => {
+    const stt = fakeTranscriber();
+    const h = await harness(stt.transcribe);
+    h.tg.addFile('vlong', MP4);
+    await h.send(videoMessage(TG.amina, privateChat(TG.amina), { id: 'vlong', duration: MAX_VOICE_SECONDS + 1, size: MP4.length }));
+    expect(h.tg.lastTextTo(TG.amina.id)).toBe('🎬 That video is over 5 minutes. Send a shorter one.');
+    expect(h.tg.downloads).toEqual([]);
+  });
+
+  it('refuses a video over the 20 MB cap before any download with the over-limit line', async () => {
+    const stt = fakeTranscriber();
+    const h = await harness(stt.transcribe);
+    h.tg.addFile('vbig', MP4);
+    h.tg.addFile('vbig2', MP4, MAX_VIDEO_BYTES + 1);
+    const tooBig = '🎬 That video is over 20 MB. Send a shorter one.';
+    await h.send(videoMessage(TG.amina, privateChat(TG.amina), { id: 'vbig', duration: 60, size: MAX_VIDEO_BYTES + 1 }));
+    expect(h.tg.lastTextTo(TG.amina.id)).toBe(tooBig);
+    await h.send(videoMessage(TG.amina, privateChat(TG.amina), { id: 'vbig2', duration: 60 }));
+    expect(h.tg.lastTextTo(TG.amina.id)).toBe(tooBig);
+    expect(h.tg.downloads).toEqual([]);
+    expect(stt.heard).toEqual([]);
+    expect(h.model.requests).toHaveLength(0);
+    expect(await usage(h)).toEqual([]);
+  });
+
+  it('accepts a video above the 5 MB voice cap up to the 20 MB video cap', async () => {
+    const stt = fakeTranscriber();
+    const h = await harness(stt.transcribe);
+    const SIX = Buffer.alloc(6 * 1024 * 1024, 1);
+    h.tg.addFile('vsix', SIX);
+    h.model.script(text('Ok.'));
+    await h.send(videoMessage(TG.amina, privateChat(TG.amina), { id: 'vsix', duration: 30, size: SIX.length }));
+    expect(stt.heard).toHaveLength(1);
+    expect(h.tg.lastTextTo(TG.amina.id)).toBe('Ok.');
+  });
+
+  it('transcribes the video a text replies to when asked what he says', async () => {
+    const stt = fakeTranscriber();
+    const h = await harness(stt.transcribe);
+    h.tg.addFile('vrep', MP4);
+    h.model.script(text('He says hi.'));
+    await h.send(
+      groupText(TG.amina, GROUP_ID, `${BOT_MENTION} what does he say`, {
+        reply_to_message: {
+          message_id: 1,
+          date: 0,
+          chat: groupChat(GROUP_ID),
+          from: TG.bek,
+          video: { file_id: 'vrep', file_unique_id: 'vrep', width: 640, height: 360, duration: 9, mime_type: 'video/mp4', file_size: MP4.length },
+        },
+      }),
+    );
+    const blocks = questionBlocks(h);
+    expect(blocks.at(-1)).toBe('what does he say');
+    expect(blocks.join('\n')).toContain(`Replying to a voice message from Bek: ${SAID}`);
+    expect(h.tg.downloads).toEqual(['files/vrep']);
+    expect(stt.heard).toHaveLength(1);
+    expect(stt.heard[0]).toMatchObject({ filename: 'video.mp4', mimeType: 'video/mp4' });
+    expect(h.tg.lastTextTo(GROUP_ID)).toBe('He says hi.');
+  });
+
+  it('keeps the recording marker of a video in chat memory before it is transcribed', async () => {
+    const h = await harness();
+    h.tg.addFile('mark', MP4);
+    await h.send(videoMessage(TG.amina, privateChat(TG.amina), { id: 'mark', duration: 7, size: MP4.length }, 'watch this'));
+    if (usingPrisma()) return;
+    const rows = [...(h.rawStore as MemoryStore).chatMessages.values()];
+    expect(rows.map((r) => r.text)).toContain('watch this\n[voice message]');
+  });
+
+  it('never downloads a GIF and keeps no recording marker for it in chat memory', async () => {
+    const stt = fakeTranscriber();
+    const h = await harness(stt.transcribe);
+    h.tg.addFile('gif1', MP4);
+    await h.send(animationMessage(TG.amina, privateChat(TG.amina), { id: 'gif1', size: MP4.length }, 'look'));
+    expect(h.tg.downloads).toEqual([]);
+    expect(stt.heard).toEqual([]);
+    if (usingPrisma()) return;
+    const rows = [...(h.rawStore as MemoryStore).chatMessages.values()];
+    expect(rows.map((r) => r.text).join('\n')).not.toContain('[voice message]');
+  });
+
+  it('ignores a video file in a group that is not addressed to the bot', async () => {
+    const stt = fakeTranscriber();
+    const h = await harness(stt.transcribe);
+    h.tg.addFile('vdocg', MP4);
+    await h.send(documentMessage(TG.amina, groupChat(GROUP_ID), { id: 'vdocg', name: 'clip.mp4', mime: 'video/mp4', size: MP4.length }));
+    expect(h.tg.downloads).toEqual([]);
+    expect(stt.heard).toEqual([]);
+    expect(h.model.requests).toHaveLength(0);
+  });
+
+  it('refuses an audio file and a round video note over 5 MB with the voice line', async () => {
+    const stt = fakeTranscriber();
+    const h = await harness(stt.transcribe);
+    h.tg.addFile('abig', OGG);
+    h.tg.addFile('nbig', OGG);
+    await h.send(voiceMessage(TG.amina, privateChat(TG.amina), { id: 'abig', duration: 60, size: MAX_VOICE_BYTES + 1 }, undefined, {}, 'audio'));
+    expect(h.tg.lastTextTo(TG.amina.id)).toBe('🎙 That voice message is over 5 MB. Send a smaller one.');
+    await h.send(voiceMessage(TG.amina, privateChat(TG.amina), { id: 'nbig', duration: 60, size: MAX_VOICE_BYTES + 1 }, undefined, {}, 'video_note'));
+    expect(h.tg.lastTextTo(TG.amina.id)).toBe('🎙 That voice message is over 5 MB. Send a smaller one.');
+    expect(h.tg.downloads).toEqual([]);
   });
 
   it('refuses a voice message that is too long or too big before any download', async () => {

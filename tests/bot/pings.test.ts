@@ -2,9 +2,10 @@ import { afterAll, describe, expect, it } from 'vitest';
 import type { AccessRegister } from '../../src/accessRegister';
 import { MEMBER_TOOL_REFUSAL, PING_TURN_REFUSAL } from '../../src/tools/runner';
 import type Anthropic from '@anthropic-ai/sdk';
+import type { Transcriber } from '../../src/model/transcribe';
 import { message, text, tool } from '../helpers/fakeModel';
 import { createHarness, GROUP_ID, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
-import { BOT_MENTION, groupChat, groupText, htmlProblem, poll as pollUpdate, pollAnswer, photoMessage, privateChat, privateText } from '../helpers/telegram';
+import { BOT_MENTION, documentMessage, groupChat, groupText, htmlProblem, poll as pollUpdate, pollAnswer, photoMessage, privateChat, privateText, videoMessage } from '../helpers/telegram';
 
 afterAll(async () => {
   if (usingPrisma()) await testPrisma().$disconnect();
@@ -31,8 +32,8 @@ const register: AccessRegister = {
 const person = (h: Harness, name: string, telegramId: number, telegramUsername?: string) =>
   h.rawStore.insertRegisterPerson({ name, telegramId, ...(telegramUsername === undefined ? {} : { telegramUsername }), source: 'card', now: NOW });
 
-async function harness(): Promise<Harness> {
-  const h = await createHarness({ register });
+async function harness(transcribe?: Transcriber): Promise<Harness> {
+  const h = await createHarness({ register, ...(transcribe ? { transcribe } : {}) });
   h.tg.setStatus(MEMBERS, TG.member.id, 'member');
   // Amina is a known team member and the exec who asks in these tests, as in production.
   await person(h, 'Amina', TG.amina.id, 'aminak');
@@ -334,5 +335,19 @@ describe('ping limits and untrusted audio', () => {
 
     expect(h.model.toolResults(h.model.requests.length - 1)[0]).toMatchObject({ is_error: true, content: JSON.stringify({ error: PING_TURN_REFUSAL }) });
     expect(h.tg.messagesTo(GROUP_ID).at(-1)!.payload.text).toBe(`Ping @${ZWJ}plain_member.`);
+  });
+
+  it('refuses mention_people in a turn that carries an uploaded video or video file', async () => {
+    for (const kind of ['video', 'videoFile'] as const) {
+      const h = await harness(() => Promise.resolve({ text: 'ping Plain Member' }));
+      h.tg.addFile(`${kind}1`, JPEG);
+      await person(h, 'Plain Member', TG.member.id, 'plain_member');
+      h.model.script(tool('mention_people', { names: ['Plain Member'] }), text('Ping @plain_member.'));
+      if (kind === 'video') await h.send(videoMessage(TG.amina, privateChat(TG.amina), { id: `${kind}1`, duration: 3, size: JPEG.length }));
+      else await h.send(documentMessage(TG.amina, privateChat(TG.amina), { id: `${kind}1`, name: 'clip.mp4', mime: 'video/mp4', size: JPEG.length }));
+
+      expect(h.model.toolResults(h.model.requests.length - 1)[0]).toMatchObject({ is_error: true, content: JSON.stringify({ error: PING_TURN_REFUSAL }) });
+      expect(h.tg.messagesTo(TG.amina.id).at(-1)!.payload.text).toBe(`Ping @${ZWJ}plain_member.`);
+    }
   });
 });

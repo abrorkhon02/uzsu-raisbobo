@@ -15,7 +15,22 @@ import { logError, type Logger } from '../logger';
 import { truncate, type Pick as PickLine } from '../text';
 
 /** The parts of a message that can carry a file. */
-type FileBearer = Partial<Pick<Message, 'photo' | 'document' | 'animation'>>;
+type FileBearer = Partial<Pick<Message, 'photo' | 'document' | 'animation' | 'video'>>;
+
+/** Whether a MIME type is a video: a video message or a video sent as a file. */
+function isVideoType(mime: string | undefined): mime is string {
+  return mime !== undefined && mime.toLowerCase().startsWith('video/');
+}
+
+/**
+ * Whether a message carries an uploaded video: a video message or a video
+ * sent as a file, never an animation (Telegram sends a GIF with a video/mp4
+ * document next to the animation). The one owner of this rule.
+ */
+export function isUploadedVideo(message: Partial<Pick<Message, 'video' | 'document' | 'animation'>>): boolean {
+  if (message.animation !== undefined) return false;
+  return message.video !== undefined || isVideoType(message.document?.mime_type);
+}
 
 /** A file a message carries, before it is downloaded. `size` is Telegram's own figure, when it gives one. */
 export type Candidate = (
@@ -44,6 +59,8 @@ export function candidateOf(message: FileBearer): Candidate | null {
   }
   const document = message.document;
   if (document === undefined) return null;
+  // A video sent as a file is a recording, not a file for the model.
+  if (isUploadedVideo(message)) return null;
   if (isImageType(document.mime_type)) return { kind: 'image', fileId: document.file_id, size: document.file_size, mediaType: document.mime_type };
   if (document.mime_type === 'application/pdf') return { kind: 'pdf', fileId: document.file_id, size: document.file_size };
   return { kind: 'unsupported' };
@@ -52,7 +69,7 @@ export function candidateOf(message: FileBearer): Candidate | null {
 /** Whether a message carries a photo or a document, so its caption is the question. */
 export function carriesFile(message: FileBearer): boolean {
   if (message.animation !== undefined) return false;
-  return (message.photo !== undefined && message.photo.length > 0) || message.document !== undefined;
+  return (message.photo !== undefined && message.photo.length > 0) || (message.document !== undefined && !isUploadedVideo(message));
 }
 
 /**
@@ -69,7 +86,7 @@ export function requestCandidate(message: Message): Candidate | null {
 
 /**
  * What chat memory keeps of a message: its text or caption plus a marker for a
- * photo, an image or a PDF, never the file. Undefined when there is nothing to keep.
+ * recording, a photo, an image or a PDF, never the file. Undefined when there is nothing to keep.
  */
 export function memoryText(message: Message): string | undefined {
   if (message.text !== undefined) return message.text;
@@ -102,7 +119,9 @@ export function forwardLabel(message: Message): string {
 export const VOICE_MARKER = '[voice message]';
 
 function markerOf(message: Message): string | undefined {
-  if (message.voice !== undefined || message.audio !== undefined || message.video_note !== undefined) return VOICE_MARKER;
+  if (message.voice !== undefined || message.audio !== undefined || message.video_note !== undefined || isUploadedVideo(message)) {
+    return VOICE_MARKER;
+  }
   if (message.photo !== undefined && message.photo.length > 0) return '[photo]';
   const document = message.document;
   if (document === undefined) return undefined;
