@@ -24,8 +24,8 @@ const FORBIDDEN_KEYTERM_CHARS = /[<>{}[\]\\"]/u;
 export const PRODUCT_KEYTERMS: readonly string[] = ['Rais', 'RaisBobo', 'UzSU', 'ORZU', 'Verify', 'Linear', 'Notion', 'Telegram', 'Superheroes', 'Staging', 'Hetzner'];
 
 /**
- * Cleans a keyterm list for the API: control and invisible format characters
- * are removed, whitespace is trimmed and collapsed, terms the API rejects
+ * Cleans a keyterm list for the API: runs of control characters become a
+ * space and invisible format characters are removed, whitespace is trimmed and collapsed, terms the API rejects
  * (forbidden characters, no letter or digit, over 50 characters, over 5
  * words) are dropped, duplicates are dropped case-insensitively keeping the
  * first spelling, and the list is cut at `MAX_KEYTERMS`.
@@ -34,7 +34,7 @@ export function sanitizeKeyterms(raw: readonly string[]): string[] {
   const seen = new Set<string>();
   const kept: string[] = [];
   for (const item of raw) {
-    const term = item.replace(/[\p{Cc}\p{Cf}]/gu, '').trim().replace(/\s+/gu, ' ');
+    const term = item.replace(/\p{Cc}+/gu, ' ').replace(/\p{Cf}+/gu, '').trim().replace(/\s+/gu, ' ');
     if (term === '' || term.length > MAX_KEYTERM_CHARS || term.split(' ').length > MAX_KEYTERM_WORDS) continue;
     if (FORBIDDEN_KEYTERM_CHARS.test(term) || !/[\p{L}\p{N}]/u.test(term)) continue;
     const key = term.toLowerCase();
@@ -101,10 +101,15 @@ export interface Audio {
   mimeType: string;
 }
 
-/** What the API returned for a recording. `seconds` is the audio length it reports, when it reports one. */
+/**
+ * What the API returned for a recording. `seconds` is the audio length it reports, when it reports one.
+ * `withKeyterms` and `keytermCount` describe the request that was read, so the price follows the call itself; a transcriber that sends no keyterms may omit them.
+ */
 export interface Transcript {
   text: string;
   seconds?: number;
+  withKeyterms?: boolean;
+  keytermCount?: number;
 }
 
 /**
@@ -113,7 +118,7 @@ export interface Transcript {
  * anyway. Never logs the audio or the text.
  */
 export type Transcriber = ((audio: Audio) => Promise<Transcript>) & {
-  /** How many keyterms every request carries; they raise the price, so the cost accounting reads it. */
+  /** The number of keyterms the next request carries; used for the reservation before a call only, never for booking after it. */
   readonly keytermCount?: number;
 };
 
@@ -125,11 +130,16 @@ export type HttpFetch = (url: string, init: RequestInit) => Promise<Response>;
  * upload started, any failure that is not a definite 4xx rejection (a timeout,
  * a connection failure, a 5xx, a 2xx answer that could not be read).
  */
-export class SttIndeterminate extends Error {}
+export class SttIndeterminate extends Error {
+  /** Whether the request that failed carried keyterms. */
+  constructor(message: string, readonly keytermsSent = false) {
+    super(message);
+  }
+}
 
 /** A definite 4xx rejection by the speech-to-text API: nothing was billed. */
 export class SttError extends Error {
-  constructor(readonly status: number) {
+  constructor(readonly status: number, readonly keytermsSent = false) {
     super(`speech-to-text failed with status ${status}`);
   }
 }
@@ -146,10 +156,12 @@ export interface TranscriberOptions {
 
 /**
  * The transcription of a recording by ElevenLabs Scribe. The language is
- * detected by the API. One attempt only, so one reservation never pays for two
- * calls, with one exception: when a request carrying keyterms is rejected with
- * a 400 or 422 (never billed), it is repeated once without them, and when that
- * succeeds no later request sends any (when it fails too, the keyterms stay). `keytermCount` reports what the next request carries.
+ * detected by the API. A request is never retried, so one reservation never
+ * pays for two calls, with one exception: when a request carrying keyterms is
+ * rejected with a 400 or 422 (never billed), it is repeated once without them,
+ * and when that succeeds no later request sends any (when it fails too, the
+ * keyterms stay). Each result and each error says whether the request it
+ * describes carried keyterms. `keytermCount` reports what the next request carries.
  * Errors name the status only, never a body. A 4xx is a `SttError`; every
  * other failure after the request started is `SttIndeterminate`.
  */
@@ -158,6 +170,7 @@ export function elevenLabsTranscriber(apiKey: string, options: TranscriberOption
   const timeoutMs = options.timeoutMs ?? STT_TIMEOUT_MS;
   let keyterms = sanitizeKeyterms(options.keyterms ?? []);
   const send = async (audio: Audio, terms: readonly string[]): Promise<Transcript> => {
+    const sent = terms.length > 0;
     const form = new FormData();
     form.append('model_id', STT_MODEL);
     for (const term of terms) form.append('keyterms', term);
@@ -172,22 +185,22 @@ export function elevenLabsTranscriber(apiKey: string, options: TranscriberOption
         redirect: 'error',
       });
     } catch (error) {
-      if (error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError')) throw new SttIndeterminate('speech-to-text timed out');
-      throw new SttIndeterminate('speech-to-text request failed after the upload started');
+      if (error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError')) throw new SttIndeterminate('speech-to-text timed out', sent);
+      throw new SttIndeterminate('speech-to-text request failed after the upload started', sent);
     }
     if (!response.ok) {
-      if (response.status >= 400 && response.status < 500) throw new SttError(response.status);
-      throw new SttIndeterminate(`speech-to-text failed with status ${response.status}`);
+      if (response.status >= 400 && response.status < 500) throw new SttError(response.status, sent);
+      throw new SttIndeterminate(`speech-to-text failed with status ${response.status}`, sent);
     }
     let body: { text?: unknown; audio_duration_secs?: unknown };
     try {
       body = (await response.json()) as typeof body;
     } catch {
-      throw new SttIndeterminate('speech-to-text answer was not readable');
+      throw new SttIndeterminate('speech-to-text answer was not readable', sent);
     }
-    if (typeof body?.text !== 'string') throw new SttIndeterminate('speech-to-text returned no text');
+    if (typeof body?.text !== 'string') throw new SttIndeterminate('speech-to-text returned no text', sent);
     const seconds = typeof body.audio_duration_secs === 'number' && Number.isFinite(body.audio_duration_secs) && body.audio_duration_secs > 0 ? body.audio_duration_secs : undefined;
-    return { text: body.text.trim(), ...(seconds === undefined ? {} : { seconds }) };
+    return { text: body.text.trim(), withKeyterms: sent, keytermCount: terms.length, ...(seconds === undefined ? {} : { seconds }) };
   };
   const transcribe = async (audio: Audio): Promise<Transcript> => {
     if (keyterms.length === 0) return send(audio, []);
@@ -197,8 +210,11 @@ export function elevenLabsTranscriber(apiKey: string, options: TranscriberOption
       if (!(error instanceof SttError) || (error.status !== 400 && error.status !== 422)) throw error;
       // The 400 may come from the audio itself: the keyterms are dropped only once the request without them succeeds.
       const heard = await send(audio, []);
-      options.logger?.warn({ event: 'stt_keyterms_rejected', status: error.status, keyterms: keyterms.length }, 'speech-to-text rejected the keyterms, sending none from now on');
-      keyterms = [];
+      // A concurrent call may have cleared the list already: only the call that clears a non-empty list logs.
+      if (keyterms.length > 0) {
+        options.logger?.warn({ event: 'stt_keyterms_rejected', status: error.status, keyterms: keyterms.length }, 'speech-to-text rejected the keyterms, sending none from now on');
+        keyterms = [];
+      }
       return heard;
     }
   };

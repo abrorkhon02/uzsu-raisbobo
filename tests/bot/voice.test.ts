@@ -445,6 +445,24 @@ describe('voice messages', () => {
     expect(await sttUsage(h)).toEqual([{ pool: 'exec', user: TG.amina.id, cost: 200_000 }]);
   });
 
+  it('books 0.25 an hour for a call that sent keyterms though the shared list was cleared meanwhile', async () => {
+    const racing = Object.defineProperty(() => Promise.resolve({ text: 'hello', seconds: 3600, withKeyterms: true, keytermCount: 2 }), 'keytermCount', { get: () => 0 }) as Transcriber;
+    const h = await harness(racing);
+    h.tg.addFile('race', OGG);
+    h.model.script(text('Hi.'));
+    await h.send(voiceMessage(TG.amina, privateChat(TG.amina), { id: 'race', duration: 60 }));
+    expect(await sttUsage(h)).toEqual([{ pool: 'exec', user: TG.amina.id, cost: 250_000 }]);
+  });
+
+  it('books 0.20 an hour when the plain retry fails indeterminately, though the keyterms are still listed', async () => {
+    const retried = Object.defineProperty(() => Promise.reject(new SttIndeterminate('speech-to-text timed out', false)), 'keytermCount', { get: () => 2 }) as Transcriber;
+    const h = await harness(retried);
+    h.tg.addFile('plain', OGG);
+    await h.send(voiceMessage(TG.amina, privateChat(TG.amina), { id: 'plain', duration: 60 }));
+    // 60 s at USD 0.20 an hour is 3,334 micro-USD; at 0.25 it would be 4,167.
+    expect(await sttUsage(h)).toEqual([{ pool: 'exec', user: TG.amina.id, cost: 3_334 }]);
+  });
+
   it('refuses a recording whose keyterm price of USD 0.25 an hour exceeds the budget, though the plain 0.20 would fit', async () => {
     // 300 s costs 20,834 micro-USD with keyterms and 16,667 without; the budget is 18,000.
     const http = vi.fn(() => Promise.resolve(new Response(JSON.stringify({ text: 'hello' }))));

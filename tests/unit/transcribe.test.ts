@@ -12,7 +12,7 @@ describe('elevenLabsTranscriber', () => {
   it('posts the recording as multipart with the key header, the model and no language, and returns the trimmed text', async () => {
     const http = vi.fn<HttpFetch>(() => Promise.resolve(json({ text: ' salom dunyo ', language_code: 'uzb' })));
     const heard = await elevenLabsTranscriber('sk_test_key_value_000000', { http })(audio);
-    expect(heard).toEqual({ text: 'salom dunyo' });
+    expect(heard).toEqual({ text: 'salom dunyo', withKeyterms: false, keytermCount: 0 });
     const [url, init] = http.mock.calls[0]!;
     expect(url).toBe('https://api.elevenlabs.io/v1/speech-to-text');
     expect(init.method).toBe('POST');
@@ -51,7 +51,7 @@ describe('elevenLabsTranscriber', () => {
 
   it('reports the audio length when the API gives one', async () => {
     const http = vi.fn<HttpFetch>(() => Promise.resolve(json({ text: 'hi', audio_duration_secs: 12.5 })));
-    expect(await elevenLabsTranscriber('k'.repeat(20), { http: http })(audio)).toEqual({ text: 'hi', seconds: 12.5 });
+    expect(await elevenLabsTranscriber('k'.repeat(20), { http: http })(audio)).toEqual({ text: 'hi', seconds: 12.5, withKeyterms: false, keytermCount: 0 });
   });
 
   it('calls a real signal timeout indeterminate: the request is aborted by its signal and made once', async () => {
@@ -145,8 +145,12 @@ describe('keyterm sanitizing, through buildKeyterms and the transcriber', () => 
     return (http.mock.calls[0]![1].body as FormData).getAll('keyterms') as string[];
   };
 
-  it('drops control and zero-width characters from a term', async () => {
-    expect(await sent(['Ali\u200Bsher', 'Bek\u0007tosh', 'Do\u202Ent'])).toEqual(['Alisher', 'Bektosh', 'Dont']);
+  it('removes zero-width format characters and spaces out a control character in a term', async () => {
+    expect(await sent(['Ali\u200Bsher', 'Bek\u0007tosh', 'Do\u202Ent'])).toEqual(['Alisher', 'Bek tosh', 'Dont']);
+  });
+
+  it('turns a control character between words into a space', async () => {
+    expect(await sent(['Ali\tBek', 'Do\u0007\u0007Mi'])).toEqual(['Ali Bek', 'Do Mi']);
   });
 
   it('drops punctuation-only, whitespace-only and quote-carrying terms', async () => {
@@ -187,7 +191,7 @@ describe('keyterms rejected by the API', () => {
     });
     const transcribe = elevenLabsTranscriber('k'.repeat(20), { http, keyterms: [secretTerm, 'Other'], logger });
     expect(transcribe.keytermCount).toBe(2);
-    expect(await transcribe(audio)).toEqual({ text: 'ok' });
+    expect(await transcribe(audio)).toEqual({ text: 'ok', withKeyterms: false, keytermCount: 0 });
     expect(http).toHaveBeenCalledTimes(2);
     expect((http.mock.calls[0]![1].body as FormData).getAll('keyterms')).toEqual([secretTerm, 'Other']);
     expect((http.mock.calls[1]![1].body as FormData).has('keyterms')).toBe(false);
@@ -216,6 +220,46 @@ describe('keyterms rejected by the API', () => {
     await transcribe(audio).catch(() => undefined);
     expect(http).toHaveBeenCalledTimes(4);
     expect((http.mock.calls[2]![1].body as FormData).getAll('keyterms')).toEqual(['Amina', 'Other']);
+  });
+
+  it('keeps the keyterms and reports none sent when the retry without them fails with a network error', async () => {
+    const warnings: unknown[] = [];
+    const logger = { warn: (o: unknown) => warnings.push(o) } as unknown as Logger;
+    const http = vi.fn<HttpFetch>((_url, init) => ((init.body as FormData).has('keyterms') ? Promise.resolve(json({}, 422)) : Promise.reject(new TypeError('fetch failed'))));
+    const transcribe = elevenLabsTranscriber('k'.repeat(20), { http, keyterms: ['Amina', 'Other'], logger });
+    const error = (await transcribe(audio).catch((e: unknown) => e)) as SttIndeterminate;
+    expect(error).toBeInstanceOf(SttIndeterminate);
+    expect(error.keytermsSent).toBe(false);
+    expect(transcribe.keytermCount).toBe(2);
+    expect(warnings).toEqual([]);
+  });
+
+  it('tells a call that sent keyterms apart from one that fell back, and logs the rejection once, when two calls are in flight', async () => {
+    const warnings: unknown[] = [];
+    const logger = { warn: (o: unknown) => warnings.push(o) } as unknown as Logger;
+    const pending: Array<(r: Response) => void> = [];
+    const http = vi.fn<HttpFetch>((_url, init) => {
+      if (!(init.body as FormData).has('keyterms')) return Promise.resolve(json({ text: 'plain' }));
+      return new Promise<Response>((resolve) => pending.push(resolve));
+    });
+    const transcribe = elevenLabsTranscriber('k'.repeat(20), { http, keyterms: ['Amina', 'Other'], logger });
+    const first = transcribe(audio);
+    const second = transcribe(audio);
+    expect(pending).toHaveLength(2);
+    pending[1]!(json({ text: 'with terms', audio_duration_secs: 5 }));
+    expect(await second).toEqual({ text: 'with terms', seconds: 5, withKeyterms: true, keytermCount: 2 });
+    pending[0]!(json({ detail: 'bad' }, 422));
+    expect(await first).toEqual({ text: 'plain', withKeyterms: false, keytermCount: 0 });
+    expect(warnings).toEqual([{ event: 'stt_keyterms_rejected', status: 422, keyterms: 2 }]);
+  });
+
+  it('logs the rejection once when both concurrent calls fall back', async () => {
+    const warnings: unknown[] = [];
+    const logger = { warn: (o: unknown) => warnings.push(o) } as unknown as Logger;
+    const http = vi.fn<HttpFetch>((_url, init) => Promise.resolve((init.body as FormData).has('keyterms') ? json({}, 422) : json({ text: 'plain' })));
+    const transcribe = elevenLabsTranscriber('k'.repeat(20), { http, keyterms: ['Amina'], logger });
+    await Promise.all([transcribe(audio), transcribe(audio)]);
+    expect(warnings).toEqual([{ event: 'stt_keyterms_rejected', status: 422, keyterms: 1 }]);
   });
 
   it('does not retry a 401 or a 5xx', async () => {

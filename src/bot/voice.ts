@@ -3,7 +3,7 @@ import type { Message } from 'grammy/types';
 import { line } from '../copy';
 import { MAX_MESSAGE_CHARS } from '../assistant';
 import { logError, type Logger } from '../logger';
-import { MAX_VIDEO_BYTES, MAX_VOICE_BYTES, MAX_VOICE_SECONDS, STT_MODEL, SttIndeterminate, sttCostMicroUsd, voiceReservationSeconds, type Transcriber } from '../model/transcribe';
+import { MAX_VIDEO_BYTES, MAX_VOICE_BYTES, MAX_VOICE_SECONDS, STT_MODEL, SttIndeterminate, sttCostMicroUsd, voiceReservationSeconds, type Transcriber, type Transcript } from '../model/transcribe';
 import type { SpendLedger } from '../model/spend';
 import type { MemberRequestOutcome, SpendPool } from '../store/types';
 import { truncate, type Pick as PickLine } from '../text';
@@ -114,8 +114,8 @@ export type Heard = { transcript: string } | { line: string } | { overCap: true 
  * refused is refused before the download. The size cap is hard; the length is
  * Telegram's declared duration, reserved as declared (300 seconds when none). `overCap` means the
  * request slot was refused: the turn goes on to its answer, which sends the
- * cap line (or nothing) without a model call. Logs carry the event, seconds
- * and bytes only, never audio or text.
+ * cap line (or nothing) without a model call. Logs carry the event, seconds,
+ * bytes and the keyterm count only, never audio or text.
  */
 export async function hearVoice(
   candidate: VoiceCandidate,
@@ -188,21 +188,21 @@ export async function hearVoice(
       cacheReadTokens: 0,
       costMicroUsd,
     });
-  let heard: { text: string; seconds?: number };
+  let heard: Transcript;
   try {
     heard = await transcribe({ bytes, filename: candidate.filename, mimeType: candidate.mimeType });
   } catch (error) {
     // The call may have been billed without an answer: book the whole reservation rather than nothing.
-    if (error instanceof SttIndeterminate) await book(sttCostMicroUsd(seconds, (transcribe.keytermCount ?? 0) > 0));
+    if (error instanceof SttIndeterminate) await book(sttCostMicroUsd(seconds, error.keytermsSent));
     reservation.release();
     logError(logger, error, 'voice_transcribe_failed');
     return { line: line('voiceFailed', pick) };
   }
   // The audio is billed once it was read, whatever the text turned out to be: by the length the API reports, else by the bound.
-  // Keyterms may have been dropped during the call (the API rejected them): the price is the one of the request that was read.
-  await book(sttCostMicroUsd(heard.seconds ?? seconds, (transcribe.keytermCount ?? 0) > 0));
+  // The price is the one of the request that was read, as that call reports it.
+  await book(sttCostMicroUsd(heard.seconds ?? seconds, heard.withKeyterms === true));
   reservation.release();
-  logger.info({ event: 'voice_read', seconds: heard.seconds ?? seconds, bytes: bytes.byteLength, keyterms: transcribe.keytermCount ?? 0 }, 'voice read');
+  logger.info({ event: 'voice_read', seconds: heard.seconds ?? seconds, bytes: bytes.byteLength, keyterms: heard.keytermCount ?? 0 }, 'voice read');
   const transcript = heard.text.trim();
   if (transcript === '') return { line: line('voiceEmpty', pick) };
   return { transcript: truncate(transcript, MAX_MESSAGE_CHARS) };
