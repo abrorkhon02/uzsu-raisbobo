@@ -509,7 +509,7 @@ describe('mail alerts', () => {
     expect((await store.getMailCursor('INFO_DE'))!.lastUid).toBe(9n);
   });
 
-  it('spends the mail budget by Berlin month: December spend is spent at 23:30 on 31 December and gone at 00:30 on 1 January', async () => {
+  it('spends the mail budget by Berlin month: December spend is spent at 23:30 on 31 December and gone at 00:00 on 1 January', async () => {
     const { tick, store, model, sent } = setup({ 1: mail({ subject: 'One' }) }, { execBudgetUsd: 1, startAt: new Date('2026-12-31T22:15:00.000Z') });
     await store.recordUsage({ at: new Date('2026-12-31T20:00:00.000Z'), pool: 'exec', telegramUserId: 7001, model: 'claude-haiku-5-5', costMicroUsd: 1_000_000, inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 });
 
@@ -519,11 +519,13 @@ describe('mail alerts', () => {
     expect(sent.map((entry) => entry.text)).toEqual(['Correspondence · INFO_DE: Summary skipped, the budget is spent.']);
     expect((await store.getMailCursor('INFO_DE'))!.lastUid).toBe(0n);
 
-    // 23:30 UTC is 00:30 in Berlin on 1 January: a new month, the mail is classified.
+    // 22:45 UTC is 23:45 in Berlin on 31 December: still the same month, still spent.
+    await tick();
+    expect(model.requests).toEqual([]);
+    expect(sent).toHaveLength(1);
+
+    // 23:00 UTC is 00:00 in Berlin on 1 January: a new month, the mail is classified.
     model.script(text(verdicts({ id: 1, kind: 'application' })));
-    await tick();
-    await tick();
-    await tick();
     await tick();
     expect(model.requests).toHaveLength(1);
     expect(sent).toHaveLength(2);
