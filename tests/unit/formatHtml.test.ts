@@ -104,7 +104,7 @@ describe('toTelegramHtml', () => {
 
 describe('property: any input gives allowed, balanced html', () => {
   it('holds for random strings built from markers, tags and text', () => {
-    const pieces = ['**', '_', '`', '[', ']', '(', ')', 'https://a.example/x', 'javascript:x', '<b>', '</a>', '<', '>', '&', '&amp;', '"', '\n', '- ', '| ', '|', '---', '# ', ' ', 'word', '📄'];
+    const pieces = ['**', '_', '`', '[', ']', '(', ')', 'https://a.example/x', 'javascript:x', '<b>', '</a>', '<', '>', '&', '&amp;', '"', '\n', '- ', '| ', '|', '---', '# ', ' ', 'word', '📄', ': ', '\t- ', '  - '];
     let seed = 12345;
     const next = (): number => {
       seed = (seed * 1103515245 + 12345) % 2147483648;

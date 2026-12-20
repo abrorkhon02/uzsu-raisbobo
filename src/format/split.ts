@@ -35,9 +35,9 @@ export function splitHtml(html: string, limit = TELEGRAM_MAX_TEXT): string[] {
     }
   };
 
-  // Whitespace at the start of a part goes, except inside a pre, which keeps its indentation.
+  // Whitespace at the start of a part goes (ASCII only: a no-break space is an indent we wrote), except inside a pre, which keeps its indentation.
   const skipBreak = (afterCut: boolean): void => {
-    while (start < tokens.length && /^\s$/.test(tokens[start]!)) {
+    while (start < tokens.length && /^[ \t\n\r]$/.test(tokens[start]!)) {
       if (stack.at(-1) === '<pre>') {
         // Inside a pre only newlines that made the cut go (both of a blank-line break); spaces and indentation stay.
         if (afterCut && tokens[start] === '\n') {

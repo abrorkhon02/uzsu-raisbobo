@@ -91,28 +91,52 @@ const HEADING = /^\s{0,3}#{1,6}\s+(.*)$/;
 const TABLE_ROW = /^\s*\|(?!\|).*\|\s*$/;
 const TABLE_RULE = /^[\s|:-]+$/;
 const LIST_ITEM = /^(\s*)(?:-|•)\s+(.*)$/;
-// A line that is one bold span and nothing else opens a section.
-const BOLD_TITLE = /^\s*\*\*[^*\n]+\*\*:?\s*$/;
+// A converted line that is one bold span and nothing else (optionally a colon after it) opens a section.
+const TITLE_HTML = /^<b>(.+)<\/b>:?$/;
 // A short label at the start of a list item: at most 4 words and 40 characters, ending in a colon.
 const ITEM_LABEL = /^([^\s:*_`[\]<>][^:*_`[\]<>\n]{0,38}:)(?=\s|$)/;
 const SUB_ITEM_INDENT = '\u00a0\u00a0\u00a0\u00a0';
+// A label that is a URL scheme ("https:") is a link start, never a label.
+const SCHEME_LABEL = /^(?:https?|ftp|tg|mailto|file|javascript|data):$/i;
 
 /** Whether a list item's indentation puts it one level below its parent. */
 function isSubIndent(indent: string): boolean {
   return indent.includes('\t') || indent.length >= 2;
 }
 
-function isSectionTitle(line: string): boolean {
-  return HEADING.test(line) || BOLD_TITLE.test(line);
+/** A converted line that is exactly one non-empty bold span. */
+function isTitleHtml(converted: string): boolean {
+  const content = TITLE_HTML.exec(converted)?.[1];
+  return content !== undefined && !content.includes('<b>') && !content.includes('</b>') && content.replace(/<[^>]*>/g, '').trim().length > 0;
 }
 
+type LineKind = { kind: 'marker' } | { kind: 'item'; indent: string; body: string } | { kind: 'text' };
+
+/** One decision per line, shared by the HTML and the plain converter: the details marker, a list item (from the trimmed line), or text. */
+function classifyLine(line: string): LineKind {
+  const trimmed = line.trimEnd();
+  if (trimmed.trim() === DETAILS_MARKER) return { kind: 'marker' };
+  const item = LIST_ITEM.exec(trimmed);
+  return item ? { kind: 'item', indent: item[1]!, body: item[2]! } : { kind: 'text' };
+}
+
+/** Whether an item is a sub-item: indented, and directly after an emitted list item. */
+function isSubItem(item: { indent: string }, afterItem: boolean): boolean {
+  return afterItem && isSubIndent(item.indent);
+}
+
+// The label rule accepts clauses such as "If you come:" as labels; that false positive is cheaper than a stricter grammar.
 function itemText(text: string): string {
   const plain = { bold: false, italic: false, link: false, spoiler: false };
   const label = ITEM_LABEL.exec(text)?.[1];
-  if (label === undefined || label.length > 40 || label.slice(0, -1).trim().split(/\s+/).length > 4 || /:\/\//.test(label)) {
-    return inline(text, plain);
-  }
+  if (label === undefined || !isLabel(label)) return inline(text, plain);
   return `<b>${inline(label, { ...plain, bold: true })}</b>${inline(text.slice(label.length), plain)}`;
+}
+
+function isLabel(label: string): boolean {
+  const name = label.slice(0, -1);
+  if (name.trim().split(/\s+/).length > 4 || SCHEME_LABEL.test(label) || /[./@]/.test(name) || /^[-•]/.test(name)) return false;
+  return (name.match(/\(/g)?.length ?? 0) <= (name.match(/\)/g)?.length ?? 0);
 }
 
 // A fenced code block opens on a line holding three backticks, optionally
@@ -182,8 +206,8 @@ function convertLine(line: string, afterItem: boolean): string | null {
       .filter((cell) => cell.length > 0);
     return cells.length === 0 ? null : `• ${inline(cells.join(' · '), { bold: false, italic: false, link: false, spoiler: false })}`;
   }
-  const item = LIST_ITEM.exec(line);
-  if (item) return `${afterItem && isSubIndent(item[1]!) ? `${SUB_ITEM_INDENT}◦` : '•'} ${itemText(item[2]!)}`;
+  const item = classifyLine(line);
+  if (item.kind === 'item') return `${isSubItem(item, afterItem) ? `${SUB_ITEM_INDENT}◦` : '•'} ${itemText(item.body)}`;
   return inline(line, { bold: false, italic: false, link: false, spoiler: false });
 }
 
@@ -197,6 +221,7 @@ export function toTelegramHtml(markdown: string): string {
       if (isClosingFence(line)) {
         lines.push(preBlock(fence));
         fence = null;
+        afterItem = false;
       } else {
         fence.push(line);
       }
@@ -204,13 +229,16 @@ export function toTelegramHtml(markdown: string): string {
     }
     if (isOpeningFence(line)) {
       fence = [];
+      afterItem = false;
       continue;
     }
-    const converted = convertLine(line.trimEnd(), afterItem);
+    const trimmed = line.trimEnd();
+    const converted = convertLine(trimmed, afterItem);
+    const kind = classifyLine(trimmed).kind;
+    afterItem = converted !== null && kind === 'item';
     if (converted === null) continue;
-    if (converted !== '' && isSectionTitle(line) && lines.length > 0 && lines[lines.length - 1] !== '') lines.push('');
+    if (isTitleHtml(converted) && lines.length > 0 && lines[lines.length - 1] !== '') lines.push('');
     lines.push(converted);
-    afterItem = LIST_ITEM.test(line);
   }
   // An unclosed fence closes at the end of the text.
   if (fence !== null) lines.push(preBlock(fence));
@@ -233,10 +261,13 @@ export function toPlainText(markdown: string): string {
   const lines: string[] = [];
   let fence = false;
   let afterItem = false;
+  // The details marker already separates its two sides, so a title right after it needs no blank line of its own.
+  let afterMarker = false;
   for (const line of markdown.replace(/\r\n?/g, '\n').split('\n')) {
     if (fence) {
       if (isClosingFence(line)) {
         fence = false;
+        afterItem = false;
         continue;
       }
       lines.push(line);
@@ -244,18 +275,27 @@ export function toPlainText(markdown: string): string {
     }
     if (isOpeningFence(line)) {
       fence = true;
+      afterItem = false;
       continue;
     }
-    if (line.trim() === DETAILS_MARKER) continue;
-    const item = LIST_ITEM.exec(line);
-    const sub = afterItem && item !== null && isSubIndent(item[1]!);
-    afterItem = item !== null;
-    const text = (sub ? `${SUB_ITEM_INDENT}◦ ${item[2]!}` : (spoilerLine(line) ?? line))
+    const trimmed = line.trimEnd();
+    const classified = classifyLine(trimmed);
+    if (classified.kind === 'marker') {
+      afterItem = false;
+      afterMarker = true;
+      continue;
+    }
+    const sub = classified.kind === 'item' && isSubItem(classified, afterItem);
+    afterItem = classified.kind === 'item';
+    const text = (sub ? `${SUB_ITEM_INDENT}◦ ${classified.body.trim()}` : (spoilerLine(line) ?? line))
         .replace(/^\s{0,3}#{1,6}\s+/, '')
         .replace(/\[([^\][\n]+)\]\((https?:\/\/[^\s()<>]+)\)/g, '$1 ($2)')
         .replace(/\*\*([^\n]+?)\*\*/g, '$1')
         .replace(/`([^`\n]+)`/g, '$1')
         .replace(/(^|[^\p{L}\p{N}])_([^_\n\s](?:[^_\n]*[^_\n\s])?)_(?![\p{L}\p{N}])/gu, '$1$2');
+    const converted = convertLine(trimmed, false);
+    if (!afterMarker && converted !== null && isTitleHtml(converted) && lines.length > 0 && lines[lines.length - 1] !== '') lines.push('');
+    afterMarker = false;
     lines.push(text);
   }
   return lines.join('\n').trim();

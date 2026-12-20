@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
+import { splitHtml } from '../../src/format/split';
 import { toPlainText, toTelegramHtml } from '../../src/format/html';
 
-const SUB = '    ';
+const SUB = '\u00a0'.repeat(4);
 
 describe('long answer structure', () => {
   it('renders an indented item as a ◦ sub-item under its • parent', () => {
@@ -67,5 +68,61 @@ describe('long answer structure', () => {
         '• <b>Purpose:</b> keeps the daily work moving.',
       ].join('\n'),
     );
+  });
+
+  it('keeps the indent of a sub-item when a split cuts right before it', () => {
+    expect(splitHtml(toTelegramHtml('- Team\n  - Alpha'), 11)).toEqual(['• Team', `${SUB}◦ Alpha`]);
+  });
+
+  it('does not turn an indented item after a code block into a sub-item', () => {
+    expect(toTelegramHtml('- One\n```\nchart\n```\n  - Two')).toBe('• One\n<pre>chart</pre>\n• Two');
+  });
+
+  it('does not turn an indented item after an unconvertible line or a blank line into a sub-item', () => {
+    expect(toTelegramHtml('- One\n|---|\n  - Two')).toBe('• One\n• Two');
+    expect(toTelegramHtml('- One\n\n  - Two')).toBe('• One\n\n• Two');
+    expect(toTelegramHtml('- One\n---details---\n  - Two')).toBe('• One\n---details---\n• Two');
+  });
+
+  it('treats a bare dash as text, so its indented neighbour stays top level', () => {
+    expect(toTelegramHtml('- \n  - Child')).toBe('-\n• Child');
+  });
+
+  it('gives no blank line to literal asterisks that are not a bold title', () => {
+    expect(toTelegramHtml('Hello\n** **\nWorld')).toBe('Hello\n** **\nWorld');
+  });
+
+  it('puts the blank line before a bold link title too', () => {
+    expect(toTelegramHtml('Intro\n**[t](https://a.example)**')).toBe('Intro\n\n<b><a href="https://a.example">t</a></b>');
+  });
+
+  it('does not bold a label that is a URL scheme or a host', () => {
+    expect(toTelegramHtml('- https: x')).toBe('• https: x');
+    expect(toTelegramHtml('- www.example.com: x')).toBe('• www.example.com: x');
+    expect(toTelegramHtml('- mail a@b.c: x')).toBe('• mail a@b.c: x');
+  });
+
+  it('does not bold a label with an unbalanced bracket or a dash start', () => {
+    expect(toTelegramHtml('- Deadline (Friday: x')).toBe('• Deadline (Friday: x');
+    expect(toTelegramHtml('- -Note: x')).toBe('• -Note: x');
+    expect(toTelegramHtml('- Deadline (Friday): x')).toBe('• <b>Deadline (Friday):</b> x');
+  });
+
+  it('bolds a Cyrillic label and nests sub-items', () => {
+    expect(toTelegramHtml('- Задача: x\n  - Срок: y')).toBe(`• <b>Задача:</b> x\n${SUB}◦ <b>Срок:</b> y`);
+  });
+
+  it('escapes a bold label', () => {
+    expect(toTelegramHtml('- R&D: stuff')).toBe('• <b>R&amp;D:</b> stuff');
+  });
+
+  it('plain text trims a sub-item and resets after a code block and the details marker', () => {
+    expect(toPlainText('- One\n  -   Two   ')).toBe(`- One\n${SUB}◦ Two`);
+    expect(toPlainText('- One\n```\nchart\n```\n  - Two')).toBe('- One\nchart\n  - Two');
+    expect(toPlainText('- One\n---details---\n  - Two')).toBe('- One\n  - Two');
+  });
+
+  it('plain text puts one blank line before a section title, not at the start or twice', () => {
+    expect(toPlainText('**First**\nText\n**Second**\n\n**Third**\n# Fourth')).toBe('First\nText\n\nSecond\n\nThird\n\nFourth');
   });
 });
