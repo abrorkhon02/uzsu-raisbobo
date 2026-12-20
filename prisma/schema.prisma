@@ -462,6 +462,8 @@ model RegisterPerson {
   telegramId       BigInt?  @unique @map("telegram_id")
   // Lowercased, without the leading @.
   telegramUsername String?  @unique @map("telegram_username") @db.VarChar(33)
+  // The Telegram id was attached because the profile username matched; such an entry never holds a Structure role.
+  telegramIdByUsername Boolean @default(false) @map("telegram_id_by_username")
   // Lowercased. Lives only in this table, never in Notion, a knowledge page or a log.
   email            String?  @unique @db.VarChar(254)
   // The Linear user id the Linear sync matched or inserted; survives an email edit.

@@ -1433,6 +1433,7 @@ export class PrismaStore extends PrismaReminderStore implements Store {
         where: { id: action.targetId },
         data: {
           telegramId: BigInt(telegramId),
+          telegramIdByUsername: true,
           updatedAt: now,
         },
       });
@@ -1497,8 +1498,14 @@ export class PrismaStore extends PrismaReminderStore implements Store {
     extractedAt: Date,
   ): Promise<StructureRole[]> {
     return this.prisma.$transaction(async (tx) => {
-      // A telegram-source name is the person's own profile name and follows renames, so it never matches a role.
-      const people = await tx.registerPerson.findMany({ where: { source: { not: 'telegram' } }, select: { id: true, name: true } });
+      // Same lock as register writes, so a username attach cannot land between this read and the role rows.
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(${REGISTER_LOCK_KEY})`;
+      // A telegram-source name is the person's own profile name and follows renames, and a Telegram id attached by
+      // username alone proves nothing about who holds the entry, so neither matches a role.
+      const people = await tx.registerPerson.findMany({
+        where: { source: { not: 'telegram' }, telegramIdByUsername: false },
+        select: { id: true, name: true },
+      });
       const byName = new Map<string, string[]>();
       for (const person of people) {
         const key = normalizeName(person.name);
