@@ -248,7 +248,7 @@ describe('limits', () => {
     expect(body.issues).toHaveLength(100);
   });
 
-  it('refuses a linear_batch card too long for Telegram and asks to split', async () => {
+  it('shows a linear_batch card too long for one Telegram message page by page, every step once', async () => {
     const template = h.linear.issues[0]!;
     const steps = Array.from({ length: 10 }, (_, n) => {
       const identifier = `OPS-${2000 + n}`;
@@ -258,9 +258,13 @@ describe('limits', () => {
     h.model.script(tool('linear_batch', { steps }), text('No card.'));
     await h.send(privateText(TG.amina, 'rename all'));
 
-    expect(h.tg.cardsIn(TG.amina.id)).toEqual([]);
-    const result = h.model.toolResults(1)[0]!;
-    expect(result.is_error).toBe(true);
-    expect(result.content as string).toContain('Split');
+    const card = h.tg.cardsIn(TG.amina.id)[0]!;
+    expect(card.text.split('\n')[0]).toBe('10 Linear changes · page 1 of 2');
+    expect(card.text.length).toBeLessThanOrEqual(4096);
+    await h.press(TG.amina, card, 'Next ›');
+    const second = h.tg.message(TG.amina.id, card.messageId);
+    expect(second.text.split('\n')[0]).toBe('10 Linear changes · page 2 of 2');
+    expect(second.text.endsWith('priority: Urgent')).toBe(true);
+    expect(second.text).toContain('10. OPS-2009: rename to');
   });
 });

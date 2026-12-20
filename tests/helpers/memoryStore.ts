@@ -159,6 +159,10 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     await this.transition(id, () => true, { payload: {} });
   }
 
+  async keepResult(id: string, result: unknown): Promise<void> {
+    await this.transition(id, (r) => r.state === 'done' || r.state === 'failed' || r.state === 'interrupted', { payload: structuredClone(result) });
+  }
+
   cancelPending(id: string, now: Date): Promise<boolean> {
     return this.transition(id, (r) => r.state === 'pending' && r.expiresAt > now, { state: 'cancelled', resolvedAt: now, payload: {} });
   }

@@ -10,7 +10,8 @@ export interface ModelClient {
 
 /** Retries of a 429, 5xx or connection failure, done by the SDK before the error reaches the bot. */
 const MAX_RETRIES = 2;
-const TIMEOUT_MS = 90_000;
+/** Long enough for an answer of the exec ceiling (16,384 tokens, a 100-step Linear card) to finish at ordinary speed. */
+const TIMEOUT_MS = 180_000;
 
 const SILENT = { error: () => undefined, warn: () => undefined, info: () => undefined, debug: () => undefined };
 

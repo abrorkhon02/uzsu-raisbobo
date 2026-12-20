@@ -163,16 +163,25 @@ person gets no tier.
   (`OFFICER_DAILY_CHANGES`; a `linear_batch` card counts its steps). The
   cap is checked at the proposal and again at the press. An assignee must be
   a member of the issue's team.
-- `linear_batch`: one card for up to 10 steps, each a create, an update or a
-  comment (the tool accepts 2 to 30 steps). A step that does not resolve (unknown
-  person, team or issue) is left off the card and named in the reply as
-  "Not done: step N (...): reason". Steps past 10 are named as "N more steps are not
-  on this card; send them in your next message." An invite is never a step; it keeps
-  its own `linear_invite` card.
+- `linear_batch`: one card, each step a create, an update or a comment (the tool
+  accepts 2 to 120 steps). The card holds up to 100 steps for an exec and up to 10
+  for a member or an officer; the limit follows the asker's tier in the card builder,
+  never the model's input. A step that does not resolve (unknown person, team or
+  issue) is left off the card and named in the reply as "Not done: step N (...):
+  reason". Steps past the tier's limit are named as "N more steps are not on this
+  card; send them in your next message." An invite is never a step; it keeps its own
+  `linear_invite` card.
 - The card shows everything each step writes: a create step's description and a
   comment in full, as on their single cards, and "from the replied message" when a
-  create step links its source. A card too long for Telegram is refused and nothing
-  is proposed.
+  create step links its source. A card longer than one Telegram message stays one
+  message shown page by page: pages are cut by size (the 4096 limit less a 300
+  character margin, measured for the pending card, the plain fallback and the result
+  card, each raw and after the link rule) and never inside a step. The header reads
+  "N Linear changes · page P of M"; Previous and Next buttons (`act:pg:<id>:<page>`)
+  edit the message to that page, ahead of Do it and Cancel, which act on every step.
+  Only the person who asked may turn pages, and a page press leaves no audit row. A card that
+  fits one message has no page buttons. A step too long for a page of its own refuses
+  the call and nothing is proposed.
 - One press of a `linear_batch` card runs every step in order. Access is checked
   fresh before each step, and an officer's scope is checked per step. A step refused
   before its write does not stop the others. A write that fails with an unknown
@@ -180,8 +189,16 @@ person gets no tier.
   run, as does access lost mid-run; the remaining steps are not run, are listed as
   not changed, and each gets an `interrupted` audit row. The press claim guarantees
   that no step runs twice, so a second press does nothing. The card ends with one
-  result line per step and an Open button per finished step, and every step writes
-  its own audit row.
+  result line per step and an Open button per finished step (at most 5 per page), and
+  every step writes its own audit row. A card of several pages shows "Running: N of M"
+  after every 10 steps, at most one edit every 2 seconds, and ends on page 1 of its
+  results ("Page P of M" on each) with the same page buttons. The row keeps the
+  finished pages (result lines only, never the comment or issue text of the payload)
+  until the 24 hour purge of resolved actions deletes it. A card that ends without
+  results (expired, interrupted by a restart) shows one line for all its changes. A
+  run makes about 2 Linear requests per create step, 3 per update step and 1 per
+  comment step; the Linear client waits out one rate-limit answer and repeats the
+  request once, a second refusal ends the run as an unknown outcome.
 - Not offered to officers: polls, pins, Notion edits, register writes,
   `save_to_knowledge`, pings (`mention_people`, `poll_non_voters`), mail, the
   brief, archiving. A call to any tool outside the officer set returns an
@@ -618,6 +635,11 @@ access rule), `src/summaries/chatSummaries.ts` (target, roles, material) and
 - Escalation to `claude-sonnet-5-5` (effort `medium`) when the user's message
   is longer than 800 characters or starts with `/deep`. Both ids come from env
   (`MODEL_DEFAULT`, `MODEL_STRONG`) with these defaults.
+- Exec turns on either model have a `max_tokens` ceiling of 16,384 (`EXEC_MAX_TOKENS`),
+  so a `linear_batch` call of 100 steps (about 9,000 to 12,000 tokens of tool input) can
+  be written. It is a cap: an answer costs what it writes, and only the spend guard's
+  hold taken while the call runs grows with it. The model client waits up to 180 seconds
+  for a reply.
 - Thinking is left at the model default (adaptive). No prefill, no forced
   `tool_choice`, no `temperature`/`top_p`/`top_k`.
 - The system prompt and tool list are byte-stable across requests (no dates,

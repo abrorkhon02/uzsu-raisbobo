@@ -51,6 +51,7 @@ export function callbackComposer(options: CallbackHandlerOptions): Composer<BotC
           messageId: message.message_id,
           choice: parsed.choice,
           id: parsed.id,
+          ...(parsed.page === undefined ? {} : { page: parsed.page }),
         });
       } catch (error) {
         logError(options.logger, error, 'press_failed');

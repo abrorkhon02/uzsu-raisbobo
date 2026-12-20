@@ -227,6 +227,13 @@ export const inviteStatus = {
 export const updateIssuesStatus = {
   interrupted: 'Interrupted: some of these changes may already be in Linear, check them:',
   notChanged: 'Not changed:',
+  /** The first line of one page of a resolved linear_batch card that has several. */
+  page: (page: number, pages: number): string => `Page ${page} of ${pages}`,
+  /** The line of a long card while its steps run. */
+  running: (done: number, total: number): string => `Running: ${done} of ${total}`,
+  /** The button that shows the page before or after the one shown. */
+  previous: '‹ Previous',
+  next: 'Next ›',
 } as const;
 
 /** The status line of a Notion card that has ended with a write, a failure or no outcome. */

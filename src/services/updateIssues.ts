@@ -9,7 +9,7 @@ import { formatDayMonth } from '../reminders/dates';
 import { safeUrl } from '../reminders/html';
 import type { ActionOutcome, PendingAction, Store } from '../store/types';
 import { escapeHtml, singleLine, truncate } from '../text';
-import { parsePayload, type ActionPayload, type CardNote, type CardState, type CreatedIssue, type ExecutionResult, type IssuesItemResult, type LinearNote, type BatchPayload, type BatchStep, stepPayload } from '../tools/actions';
+import { parsePayload, type ActionPayload, type CardNote, type CardState, type CreatedIssue, type ExecutionResult, type IssuesItemResult, type LinearNote, type BatchPage, type BatchPayload, type BatchStep, stepPayload } from '../tools/actions';
 
 /** An existing issue's title only identifies it on a card, so it may be shortened. */
 export const MAX_TITLE_ON_CARD = 120;
@@ -114,7 +114,11 @@ function stepDoneLine(step: BatchStep, result: IssuesItemResult, today: string |
 /**
  * One line per step of a resolved linear_batch card: its done line, or its
  * failure reason with what it was about. A stopped run keeps the lines of the
- * steps already handled and names the unrun ones in the not-changed line.
+ * steps already handled and names the unrun ones in the not-changed line. On a
+ * card of several pages (`page` given) a result with a line for each step
+ * shows the lines of that page under "Page N of M"; a card that ended without
+ * results (expired, interrupted by a restart) is too long to list step by step
+ * and shows one line for all its changes.
  */
 export function batchResultText(
   payload: BatchPayload,
@@ -122,6 +126,7 @@ export function batchResultText(
   today: string | undefined,
   note: CardNote | undefined,
   results: readonly IssuesItemResult[] | undefined,
+  page?: BatchPage,
 ): string {
   const failedLine = (step: BatchStep, result: IssuesItemResult | undefined): string =>
     `${stepTarget(step, result)}: ${result?.note === undefined ? cardStatus.failed : linearStatus.rejected[result.note]}`;
@@ -133,26 +138,35 @@ export function batchResultText(
     });
     return `${updateIssuesStatus.interrupted} ${targets.join(', ')}`;
   };
+  const paged = page !== undefined && page.pages > 1;
+  const from = paged ? page.from : 0;
+  const to = paged ? page.to : payload.steps.length;
+  const pageLine = paged ? [updateIssuesStatus.page(page.index + 1, page.pages)] : [];
+  const listed = results !== undefined && (state === 'done' || state === 'failed' || state === 'interrupted');
+  if (paged && !listed && state !== 'cancelled') {
+    const total = escapeHtml(`${payload.steps.length} Linear changes`);
+    return state === 'interrupted' ? `${updateIssuesStatus.interrupted} ${total}` : `${total}: ${cardStatus[state] ?? ''}`;
+  }
   if (state === 'interrupted') {
     if (results === undefined) return interruptedLine(payload.steps);
     const lines: string[] = [];
     const remaining: BatchStep[] = [];
-    for (const [index, step] of payload.steps.entries()) {
+    for (let index = from; index < to; index += 1) {
+      const step = payload.steps[index]!;
       const result = results[index];
       if (result?.state === 'done') lines.push(stepDoneLine(step, result, today));
       else if (result?.state === 'failed') lines.push(failedLine(step, result));
       else remaining.push(step);
     }
     if (remaining.length > 0) lines.push(`${updateIssuesStatus.notChanged} ${remaining.map((step) => stepTarget(step)).join(', ')}`);
-    return lines.join('\n');
+    return [...pageLine, ...lines].join('\n');
   }
   if (results !== undefined && (state === 'done' || state === 'failed')) {
-    return payload.steps
-      .map((step, index) => {
-        const result = results[index];
-        return result?.state === 'done' ? stepDoneLine(step, result, today) : failedLine(step, result?.state === 'failed' ? result : undefined);
-      })
-      .join('\n');
+    const lines = payload.steps.slice(from, to).map((step, offset) => {
+      const result = results[from + offset];
+      return result?.state === 'done' ? stepDoneLine(step, result, today) : failedLine(step, result?.state === 'failed' ? result : undefined);
+    });
+    return [...pageLine, ...lines].join('\n');
   }
   if (state === 'cancelled') return cardStatus.cancelled;
   if (state === 'done') return payload.steps.map((step) => stepDoneLine(step, { state: 'done' }, today)).join('\n');
@@ -160,17 +174,24 @@ export function batchResultText(
   return status === null ? '' : payload.steps.map((step) => `${stepTarget(step)}: ${status}`).join('\n');
 }
 
-/** The Open buttons of a resolved linear_batch card, one per issue a step changed or made, at most MAX_RESULT_LINKS in all. */
-export function batchResultLinks(payload: BatchPayload, state: CardState, results?: readonly IssuesItemResult[]): { label: string; url: string }[] {
+/**
+ * The Open buttons of a resolved linear_batch card, one per issue a step
+ * changed or made, at most MAX_RESULT_LINKS in all; on a card of several pages,
+ * those of the page shown.
+ */
+export function batchResultLinks(payload: BatchPayload, state: CardState, results?: readonly IssuesItemResult[], page?: BatchPage): { label: string; url: string }[] {
   const link = (step: BatchStep, result?: IssuesItemResult): { label: string; url: string }[] => {
     const url = stepUrl(step, result);
     return url === null ? [] : [{ label: `Open ${buttonTarget(step, result)}`, url }];
   };
+  const from = page !== undefined && page.pages > 1 ? page.from : 0;
+  const to = page !== undefined && page.pages > 1 ? page.to : payload.steps.length;
   if (state === 'interrupted' && results === undefined) return payload.steps.flatMap((step) => link(step)).slice(0, MAX_RESULT_LINKS);
   if (results === undefined) return [];
   return payload.steps
-    .flatMap((step, index) => {
-      const result = results[index];
+    .slice(from, to)
+    .flatMap((step, offset) => {
+      const result = results[from + offset];
       return result?.state === 'done' ? link(step, result) : [];
     })
     .slice(0, MAX_RESULT_LINKS);
@@ -237,6 +258,7 @@ export interface UpdateIssuesDeps extends OfficerCheckDeps {
   /** The same fresh authorization the start of a run used, asked again before every step. */
   authorize: () => Promise<AskerRole | null>;
   execute: (linear: LinearClient, payload: ActionPayload) => Promise<ExecutionResult>;
+  /** Shows the card's outcome; true when the row now keeps the result pages of a long card for its page buttons, so its payload must not be cleared. */
   editCard: (
     row: PendingAction,
     payload: ActionPayload,
@@ -244,8 +266,15 @@ export interface UpdateIssuesDeps extends OfficerCheckDeps {
     created?: CreatedIssue,
     note?: CardNote,
     results?: readonly IssuesItemResult[],
-  ) => Promise<void>;
+  ) => Promise<boolean>;
+  /** Shows how many steps have run; given only for a card of several pages. Never rejects. */
+  progress?: (row: PendingAction, payload: BatchPayload, done: number) => Promise<void>;
 }
+
+/** A long card reports progress after every this many steps... */
+export const PROGRESS_EVERY_STEPS = 10;
+/** ...and never more often than this, so the edits stay inside Telegram's edit rate. */
+export const PROGRESS_MIN_GAP_MS = 2000;
 
 /** One officer's cards run one at a time in this process, so two presses never count against the daily cap together. */
 const officerLocks = new KeyedLock();
@@ -301,6 +330,15 @@ export async function logIssue(
   } catch (error) {
     logError(deps.logger, error, 'action_log_failed');
     return false;
+  }
+}
+
+/** Drops the card's stored payload, which can hold comment or issue text. */
+async function clearPayload(deps: Pick<UpdateIssuesDeps, 'store' | 'logger'>, row: PendingAction): Promise<void> {
+  try {
+    await deps.store.clearPayload(row.id);
+  } catch (error) {
+    logError(deps.logger, error, 'payload_clear_failed');
   }
 }
 
@@ -378,6 +416,7 @@ async function applyStepsInOrder(
   }
   const results: IssuesItemResult[] = [];
   let stopped = false;
+  let reportedAt: number | null = null;
   for (let index = 0; index < payload.steps.length; index += 1) {
     const step = payload.steps[index]!;
     if ((await deps.authorize()) === null) {
@@ -418,6 +457,14 @@ async function applyStepsInOrder(
       stopped = true;
       break;
     }
+    const finished = index + 1;
+    if (deps.progress !== undefined && finished % PROGRESS_EVERY_STEPS === 0 && finished < payload.steps.length) {
+      const at = clock().getTime();
+      if (reportedAt === null || at - reportedAt >= PROGRESS_MIN_GAP_MS) {
+        reportedAt = at;
+        await deps.progress(row, payload, finished);
+      }
+    }
   }
   if (stopped) {
     const unrun = payload.steps.slice(results.length);
@@ -428,26 +475,19 @@ async function applyStepsInOrder(
       logError(logger, error, 'pending_finish_failed');
     }
     for (const step of unrun) await logIssue(deps, row, step.action === 'create' ? null : step.identifier, 'interrupted');
-    await deps.editCard(row, payload, 'interrupted', undefined, undefined, results);
-    try {
-      await store.clearPayload(row.id);
-    } catch (error) {
-      logError(logger, error, 'payload_clear_failed');
-    }
+    const kept = await deps.editCard(row, payload, 'interrupted', undefined, undefined, results);
+    if (!kept) await clearPayload(deps, row);
     return { outcome: 'interrupted', results };
   }
   const outcome: 'done' | 'failed' = results.every((result) => result.state === 'done') ? 'done' : 'failed';
+  let kept = false;
   try {
     await store.finishPending(row.id, outcome, clock());
   } catch (error) {
     logError(logger, error, 'pending_finish_failed');
   } finally {
-    await deps.editCard(row, payload, outcome, undefined, undefined, results);
+    kept = await deps.editCard(row, payload, outcome, undefined, undefined, results);
   }
-  try {
-    await store.clearPayload(row.id);
-  } catch (error) {
-    logError(logger, error, 'payload_clear_failed');
-  }
+  if (!kept) await clearPayload(deps, row);
   return { outcome, results };
 }

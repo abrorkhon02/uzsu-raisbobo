@@ -3,7 +3,7 @@ import type { Access } from './access';
 import type { AccessGroup, AccessRegister, MemberLimits } from './accessRegister';
 import type { LiveStatus } from './bot/liveStatus';
 import { berlinClockLabel, berlinDate, berlinDateTime, type Clock } from './clock';
-import { DEFAULT_MODEL, EXEC_DEFAULT_MAX_TOKENS } from './config';
+import { DEFAULT_MODEL, EXEC_MAX_TOKENS } from './config';
 import { line, memberCappedLine } from './copy';
 import { logError, type Logger } from './logger';
 import { transcript, type ChatMemory, type ContextLine, type WindowKey } from './memory/chatMemory';
@@ -51,7 +51,7 @@ export const MAX_MESSAGE_CHARS = 4000;
 export const ESCALATION_CHARS = 800;
 
 const HOUR_MS = 60 * 60 * 1000;
-const MAX_TOKENS = { default: EXEC_DEFAULT_MAX_TOKENS, strong: 8192 } as const;
+const MAX_TOKENS = { default: EXEC_MAX_TOKENS, strong: EXEC_MAX_TOKENS } as const;
 
 /** What goes back to the asker: a fixed line (plain text) or the model's answer with the pages it drew on. */
 /** `record: false` keeps a fixed line out of chat memory. `code: true` marks the answer of `ask_code`, delivered under its output guard. */

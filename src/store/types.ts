@@ -629,6 +629,13 @@ export interface Store extends ReminderStore {
   runningClaimedBefore(cutoff: Date): Promise<PendingAction[]>;
   /** Drops the payload of an action, since it can hold comment or issue text. */
   clearPayload(id: string): Promise<void>;
+  /**
+   * Replaces the payload of a resolved action with what its page buttons show:
+   * the finished pages of a long Linear card, which hold the result lines and
+   * never the comment or issue text the payload held. The row's own purge
+   * deletes them with it. Nothing changes for an action that is not resolved.
+   */
+  keepResult(id: string, result: unknown): Promise<void>;
   /** pending -> cancelled when not expired at `now`, clearing the payload; true when this call changed it. */
   cancelPending(id: string, now: Date): Promise<boolean>;
   /** pending -> expired when expired at `now`, clearing the payload; true when this call changed it. */

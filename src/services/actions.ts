@@ -2,10 +2,11 @@ import { randomUUID } from 'node:crypto';
 import { GrammyError, InlineKeyboard, type Api } from 'grammy';
 import type { Access } from '../access';
 import { berlinDate, type Clock } from '../clock';
-import { CANCEL_BUTTON, DO_IT_BUTTON, SAVE_FOR_EXECS_BUTTON, SAVE_FOR_MEMBERS_BUTTON, toast } from '../copy';
+import { CANCEL_BUTTON, DO_IT_BUTTON, SAVE_FOR_EXECS_BUTTON, SAVE_FOR_MEMBERS_BUTTON, toast, updateIssuesStatus } from '../copy';
 import { editHtmlMessage, sendHtmlPart } from '../format/deliver';
 import { filterLinks, filterPlainLinks, turnLinkSet, unaskedPolicy, type LinkPolicy, type TelegramTargets } from '../format/links';
-import { truncate, TELEGRAM_MAX_TEXT } from '../text';
+import { htmlToPlain } from '../format/html';
+import { truncate, TELEGRAM_MAX_TEXT, visibleLength } from '../text';
 import { LinearError, type LinearClient } from '../linear/types';
 import { OFFICER_CHANGE_KINDS, recordUnloggedOfficerSuccess, type OfficerScopes } from '../linear/officerScope';
 import type { KnowledgeIndex } from '../knowledge/index';
@@ -20,6 +21,11 @@ import { pollTotalsOf } from './pollSnapshot';
 import { storeFactSink, type FactSink } from '../memory/factSink';
 import { REGISTER_COUNTRIES, type ActionOutcome, type PendingAction, type PendingKind, type RegisterFields, type SavedFactVisibility, type Store } from '../store/types';
 import {
+  batchPageAt,
+  batchPageStarts,
+  CARD_MARGIN,
+  parseBatchResult,
+  WIDEST_DAY,
   cardText,
   cardPlain,
   cardResultText,
@@ -34,6 +40,9 @@ import {
   payloadIdentifier,
   singleIssueLink,
   type ActionPayload,
+  type BatchPage,
+  type BatchPayload,
+  type BatchResult,
   type CardState,
   type ChatActionPayload,
   type MeetingActionPayload,
@@ -147,12 +156,19 @@ export function historyCutoff(now: Date): Date {
 export const MAX_ACTION_AGE_MS = 48 * 60 * 60 * 1000;
 
 const CALLBACK_PATTERN = /^act:(do|dm|no):([0-9a-f-]{36})$/;
+/** The page buttons of a long card: the card's id and the page to show, counted from 1. 'act:pg:' + 36 + ':' + at most 3 digits is 47 bytes, inside Telegram's 64. */
+const PAGE_CALLBACK_PATTERN = /^act:pg:([0-9a-f-]{36}):([1-9]\d{0,2})$/;
 
-/** Do it (on a save card: leadership only), members too (save cards only), or cancel. */
-export type PressChoice = 'do' | 'dm' | 'no';
+/** Do it (on a save card: leadership only), members too (save cards only), cancel, or show another page of a long card. */
+export type PressChoice = 'do' | 'dm' | 'no' | 'pg';
 
-export function callbackData(choice: PressChoice, id: string): string {
+export function callbackData(choice: Exclude<PressChoice, 'pg'>, id: string): string {
   return `act:${choice}:${id}`;
+}
+
+/** The data of a page button: the page to show, counted from 1. */
+export function pageCallbackData(id: string, page: number): string {
+  return `act:pg:${id}:${page}`;
 }
 
 /** The Open buttons of a resolved card, one per row. */
@@ -165,9 +181,19 @@ function resultKeyboard(links: readonly { label: string; url: string }[]): Inlin
   return keyboard;
 }
 
-export function parseCallbackData(data: string): { choice: PressChoice; id: string } | null {
+export function parseCallbackData(data: string): { choice: PressChoice; id: string; page?: number } | null {
   const match = CALLBACK_PATTERN.exec(data);
-  return match ? { choice: match[1] as PressChoice, id: match[2]! } : null;
+  if (match) return { choice: match[1] as PressChoice, id: match[2]! };
+  const paged = PAGE_CALLBACK_PATTERN.exec(data);
+  return paged ? { choice: 'pg', id: paged[1]!, page: Number(paged[2]) } : null;
+}
+
+/** The Previous and Next buttons of the page shown, as one row that ends before the buttons `more` says follow; nothing when the card has one page. */
+function pageRow(keyboard: InlineKeyboard, id: string, index: number, pages: number, more: boolean): InlineKeyboard {
+  if (pages < 2) return keyboard;
+  if (index > 0) keyboard.text(updateIssuesStatus.previous, pageCallbackData(id, index));
+  if (index < pages - 1) keyboard.text(updateIssuesStatus.next, pageCallbackData(id, index + 2));
+  return more ? keyboard.row() : keyboard;
 }
 
 /** Where a message goes: the chat, the forum topic and the message it answers. */
@@ -195,6 +221,8 @@ export interface PressInput {
   messageId: number;
   choice: PressChoice;
   id: string;
+  /** The page a page button asks for, counted from 1. */
+  page?: number;
 }
 
 /** The message a card answers, so the stored card belongs to its exchange. */
@@ -310,6 +338,7 @@ export class ActionService {
       expiresAt: new Date(now.getTime() + PENDING_TTL_MS),
     });
     // A save card has no default: it asks who may read the fact, and only one of its two save buttons saves.
+    const starts = payload.kind === 'linear_batch' ? this.batchPageStarts(payload) : null;
     const keyboard =
       payload.kind === 'save_fact'
         ? new InlineKeyboard()
@@ -317,7 +346,7 @@ export class ActionService {
             .text(SAVE_FOR_MEMBERS_BUTTON, callbackData('dm', id))
             .row()
             .text(CANCEL_BUTTON, callbackData('no', id))
-        : new InlineKeyboard().text(DO_IT_BUTTON, callbackData('do', id)).text(CANCEL_BUTTON, callbackData('no', id));
+        : pageRow(new InlineKeyboard(), id, 0, starts?.length ?? 1, true).text(DO_IT_BUTTON, callbackData('do', id)).text(CANCEL_BUTTON, callbackData('no', id));
     const issueLink = singleIssueLink(payload);
     if (issueLink !== null) keyboard.row().url(issueLink.label, issueLink.url);
     let postedId: number | null = null;
@@ -382,9 +411,11 @@ export class ActionService {
     if (!row || row.chatId !== input.chatId || row.cardMessageId !== input.messageId) return { toast: toast.stale };
     const payload = parsePayload(row.payload);
     if (row.telegramUserId !== input.fromId) {
-      await this.log(input.fromId, row, payload, 'refused');
+      // Turning a page changes nothing, so it leaves no audit row.
+      if (input.choice !== 'pg') await this.log(input.fromId, row, payload, 'refused');
       return { toast: toast.notYours };
     }
+    if (input.choice === 'pg') return this.pagePress(row, input.page);
     if (row.state !== 'pending') return { toast: row.state === 'expired' ? toast.expired : toast.handled };
     if (!payload) return { toast: toast.stale };
     // Only a save card has a members button.
@@ -467,7 +498,8 @@ export class ActionService {
           dispatched: this.dispatched,
           authorize: () => this.role(row.telegramUserId, row.chatId, row.kind, true),
           execute: executeAction,
-          editCard: (actionRow, actionPayload, state, created, note, results) => this.editCard(actionRow, actionPayload, state, created, note, results),
+          editCard: (actionRow, actionPayload, state, created, note, results) => this.editBatchCard(actionRow, actionPayload, state, created, note, results),
+          ...((this.batchPageStarts(payload)?.length ?? 1) > 1 ? { progress: (progressRow: PendingAction, progressPayload: BatchPayload, done: number) => this.showProgress(progressRow, progressPayload, done) } : {}),
         },
         row,
         payload,
@@ -1159,11 +1191,11 @@ export class ActionService {
    * no asker, so only trusted links stay clickable and no @handle pings. Only
    * the display text is filtered; the payload that runs is never changed.
    */
-  private shownCard(payload: ActionPayload, state: CardState, today: string, created?: CreatedIssue, note?: CardNote): { html: string; plain: string; plainPiece: (piece: string) => string } {
+  private shownCard(payload: ActionPayload, state: CardState, today: string, created?: CreatedIssue, note?: CardNote, page: BatchPage | undefined = this.pageAt(payload, 0)): { html: string; plain: string; plainPiece: (piece: string) => string } {
     const links = unaskedPolicy(this.options.linkTargets);
     return {
-      html: filterLinks(cardText(payload, state, created, today, note), links),
-      plain: filterPlainLinks(truncate(cardPlain(payload, state, created, today, note), TELEGRAM_MAX_TEXT), links),
+      html: filterLinks(cardText(payload, state, created, today, note, page), links),
+      plain: filterPlainLinks(truncate(cardPlain(payload, state, created, today, note, page), TELEGRAM_MAX_TEXT), links),
       plainPiece: (piece) => filterPlainLinks(piece, links),
     };
   }
@@ -1184,12 +1216,46 @@ export class ActionService {
     note?: CardNote,
     results?: readonly IssuesItemResult[],
     targets?: readonly InviteTargetResult[],
+    page: BatchPage | undefined = this.pageAt(payload, 0),
   ): { html: string; plain: string } {
     const links = this.resultPolicy(payload, created);
     return {
-      html: filterLinks(cardResultText(payload, state, created, today, note, results, targets), links),
-      plain: filterPlainLinks(truncate(cardResultPlain(payload, state, created, today, note, results, targets), TELEGRAM_MAX_TEXT), links),
+      html: filterLinks(cardResultText(payload, state, created, today, note, results, targets, page), links),
+      plain: filterPlainLinks(truncate(cardResultPlain(payload, state, created, today, note, results, targets, page), TELEGRAM_MAX_TEXT), links),
     };
+  }
+
+  /**
+   * The step numbers each page of a linear_batch card starts at. A page takes
+   * as many whole steps as stay inside the Telegram limit (less CARD_MARGIN) as
+   * the card is posted, as its result is shown once pressed, and in the plain
+   * fallback, each measured raw and after the link rule. Dates are measured
+   * with the longest label and results with the longest issue key, so the same
+   * pages come out whenever they are asked for. Null when a single step does
+   * not fit a page.
+   */
+  batchPageStarts(payload: BatchPayload): number[] | null {
+    const links = this.cardLinkPolicy();
+    const limit = TELEGRAM_MAX_TEXT - CARD_MARGIN;
+    const widest: IssuesItemResult[] = payload.steps.map((step) => (step.action === 'create' ? { state: 'done', identifier: `${'W'.repeat(10)}-99999` } : { state: 'done' }));
+    return batchPageStarts(payload.steps.length, (from, to) => {
+      const page: BatchPage = { index: 0, pages: 2, from, to };
+      const pending = cardText(payload, 'pending', undefined, WIDEST_DAY, undefined, page);
+      const plain = cardPlain(payload, 'pending', undefined, WIDEST_DAY, undefined, page);
+      const done = cardResultText(payload, 'done', undefined, WIDEST_DAY, undefined, widest, undefined, page);
+      return (
+        Math.max(visibleLength(pending), visibleLength(filterLinks(pending, links))) <= limit &&
+        Math.max(plain.length, filterPlainLinks(plain, links).length) <= limit &&
+        Math.max(visibleLength(done), visibleLength(filterLinks(done, links))) <= limit
+      );
+    });
+  }
+
+  /** The page of a card's steps that shows at index `index`; undefined for any other kind of card and for a card of one page. */
+  private pageAt(payload: ActionPayload, index: number): BatchPage | undefined {
+    if (payload.kind !== 'linear_batch') return undefined;
+    const starts = this.batchPageStarts(payload);
+    return starts === null || starts.length < 2 ? undefined : batchPageAt(payload.steps.length, starts, index);
   }
 
   private async editCard(
@@ -1228,6 +1294,119 @@ export class ActionService {
       } catch (sendError) {
         logError(this.options.logger, sendError, 'card_result_send_failed');
       }
+    }
+  }
+
+  /**
+   * The outcome of a linear_batch card. A card of several pages shows its first
+   * page with page buttons, and keeps every page as shown in the row, so the
+   * buttons work after the run; every other card is edited as usual. True when
+   * the pages are kept, so the payload with its comment and issue text is not
+   * kept next to them.
+   */
+  private async editBatchCard(
+    row: PendingAction,
+    payload: ActionPayload,
+    state: CardState,
+    created?: CreatedIssue,
+    note?: CardNote,
+    results?: readonly IssuesItemResult[],
+  ): Promise<boolean> {
+    const starts = payload.kind === 'linear_batch' && results !== undefined && row.cardMessageId !== null ? this.batchPageStarts(payload) : null;
+    if (payload.kind !== 'linear_batch' || results === undefined || starts === null || starts.length < 2) {
+      await this.editCard(row, payload, state, created, note, results);
+      return false;
+    }
+    const { store, logger, clock } = this.options;
+    const today = berlinDate(clock());
+    const pages = starts.map((_, index) => {
+      const page = batchPageAt(payload.steps.length, starts, index);
+      return { ...this.shownResult(payload, state, today, created, note, results, undefined, page), links: cardResultLinks(payload, state, created, results, page) };
+    });
+    let kept = false;
+    try {
+      await store.keepResult(row.id, { kind: 'batch_result', pages } satisfies BatchResult);
+      kept = parseBatchResult((await store.getPending(row.id))?.payload) !== null;
+    } catch (error) {
+      logError(logger, error, 'batch_result_keep_failed');
+    }
+    await this.editResultPage(row, pages, 0, kept);
+    return kept;
+  }
+
+  /** Shows one page of a resolved long card, with the page buttons when the pages are kept for them. */
+  private async editResultPage(row: PendingAction, pages: BatchResult['pages'], index: number, buttons: boolean): Promise<void> {
+    const { api, logger, memory } = this.options;
+    const page = pages[index];
+    if (page === undefined || row.cardMessageId === null) return;
+    const keyboard = new InlineKeyboard();
+    if (buttons) pageRow(keyboard, row.id, index, pages.length, page.links.length > 0);
+    for (const [at, link] of page.links.entries()) {
+      keyboard.url(link.label, link.url);
+      if (at < page.links.length - 1) keyboard.row();
+    }
+    const replyMarkup = { reply_markup: keyboard };
+    try {
+      const shown = await editHtmlMessage(api, logger, row.chatId, row.cardMessageId, page.html, page.plain, replyMarkup);
+      if (index === 0) await memory?.recordEdit(row.chatId, row.cardMessageId, shown);
+    } catch (error) {
+      if (notModified(error)) return;
+      logError(logger, error, 'card_edit_failed');
+      if (index !== 0) return;
+      try {
+        const sentId = await sendHtmlPart(api, logger, row.chatId, page.html, replyMarkup, page.plain);
+        await memory?.recordEdit(row.chatId, sentId, page.plain);
+      } catch (sendError) {
+        logError(logger, sendError, 'card_result_send_failed');
+      }
+    }
+  }
+
+  /**
+   * A press on a page button: the same asker rule as Do it, answered at once;
+   * the card shows the page once any work on the card has finished. Nothing is
+   * written, so an expired, cancelled or running card answers as it does to Do it.
+   */
+  private pagePress(row: PendingAction, page: number | undefined): PressResult {
+    if (page === undefined) return { toast: toast.stale };
+    if (row.state !== 'pending' && row.state !== 'done' && row.state !== 'failed' && row.state !== 'interrupted') {
+      return { toast: row.state === 'expired' ? toast.expired : toast.handled };
+    }
+    return { after: () => this.showPage(row.id, page - 1) };
+  }
+
+  /** Edits a long card to the page at `index`, from the row as it is now: the card while it waits, its kept result pages once it has run. */
+  private async showPage(id: string, index: number): Promise<void> {
+    const { store, api, logger, clock } = this.options;
+    const row = await store.getPending(id);
+    if (row === null || row.cardMessageId === null) return;
+    if (row.state === 'pending') {
+      const payload = parsePayload(row.payload);
+      const starts = payload?.kind === 'linear_batch' ? this.batchPageStarts(payload) : null;
+      if (payload === null || payload.kind !== 'linear_batch' || starts === null || index >= starts.length) return;
+      const card = this.shownCard(payload, 'pending', berlinDate(clock()), undefined, undefined, batchPageAt(payload.steps.length, starts, index));
+      const keyboard = pageRow(new InlineKeyboard(), id, index, starts.length, true).text(DO_IT_BUTTON, callbackData('do', id)).text(CANCEL_BUTTON, callbackData('no', id));
+      try {
+        await editHtmlMessage(api, logger, row.chatId, row.cardMessageId, card.html, card.plain, { reply_markup: keyboard });
+      } catch (error) {
+        if (!notModified(error)) logError(logger, error, 'card_page_failed');
+      }
+      return;
+    }
+    const kept = parseBatchResult(row.payload);
+    if (kept === null || index >= kept.pages.length) return;
+    await this.editResultPage(row, kept.pages, index, true);
+  }
+
+  /** Shows how many steps of a long card have run. The edit carries no buttons, so none can be pressed while it runs. */
+  private async showProgress(row: PendingAction, payload: BatchPayload, done: number): Promise<void> {
+    if (row.cardMessageId === null) return;
+    const total = payload.steps.length;
+    const html = `<b>${total} Linear changes</b>\n\n${updateIssuesStatus.running(done, total)}`;
+    try {
+      await editHtmlMessage(this.options.api, this.options.logger, row.chatId, row.cardMessageId, html, htmlToPlain(html));
+    } catch (error) {
+      if (!notModified(error)) logError(this.options.logger, error, 'card_progress_failed');
     }
   }
 

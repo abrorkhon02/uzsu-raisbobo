@@ -311,6 +311,60 @@ export type BatchPayload = Extract<ActionPayload, { kind: 'linear_batch' }>;
 /** One step of a linear_batch card, as the card and the press show it. */
 export type BatchStep = BatchPayload['steps'][number];
 
+/** Room a card keeps below Telegram's limit for the status line, links and result lines it gets once pressed. */
+export const CARD_MARGIN = 300;
+
+/** A day in no year the card could be posted in, so a page is measured with the longest due-date label a step can get. */
+export const WIDEST_DAY = '0000-01-01';
+
+/** One page of a linear_batch card: the steps from `from` up to `to`, page `index` (counted from 0) of `pages`. */
+export interface BatchPage {
+  index: number;
+  pages: number;
+  from: number;
+  to: number;
+}
+
+/** The page `index` of a card of `stepCount` steps whose pages start at the step numbers `starts`; the index is clamped to the pages there are. */
+export function batchPageAt(stepCount: number, starts: readonly number[], index: number): BatchPage {
+  const at = Math.min(Math.max(index, 0), starts.length - 1);
+  return { index: at, pages: starts.length, from: starts[at] ?? 0, to: starts[at + 1] ?? stepCount };
+}
+
+/**
+ * The step numbers each page of a linear_batch card starts at: every page
+ * takes as many whole steps as `fits` accepts for the range `from` up to
+ * `to`, and a step never splits. Null when a single step does not fit a page.
+ */
+export function batchPageStarts(stepCount: number, fits: (from: number, to: number) => boolean): number[] | null {
+  const starts: number[] = [];
+  let from = 0;
+  while (from < stepCount) {
+    let to = from + 1;
+    if (!fits(from, to)) return null;
+    while (to < stepCount && fits(from, to + 1)) to += 1;
+    starts.push(from);
+    from = to;
+  }
+  return starts;
+}
+
+/** What a resolved multi-page linear_batch card keeps for its page buttons: each page as the chat shows it, and the Open buttons of its steps. */
+export const batchResultSchema = z.object({
+  kind: z.literal('batch_result'),
+  pages: z
+    .array(z.object({ html: z.string(), plain: z.string(), links: z.array(z.object({ label: z.string(), url: z.string() })) }))
+    .min(2),
+});
+
+export type BatchResult = z.infer<typeof batchResultSchema>;
+
+/** The kept pages of a resolved linear_batch card, or null when a row holds anything else. */
+export function parseBatchResult(value: unknown): BatchResult | null {
+  const result = batchResultSchema.safeParse(value);
+  return result.success ? result.data : null;
+}
+
 /** The single-change payload one batch step runs as at the press: the same checks and the same Linear call as its own card. */
 export function stepPayload(askerName: string, step: BatchStep): Extract<ActionPayload, { kind: 'create_issue' | 'update_issue' | 'add_comment' }> {
   switch (step.action) {
@@ -538,7 +592,7 @@ function batchStepLine(askerName: string, step: BatchStep, today: string | undef
   }
 }
 
-function cardParts(payload: ActionPayload, today?: string): CardParts {
+function cardParts(payload: ActionPayload, today?: string, page?: BatchPage): CardParts {
   switch (payload.kind) {
     case 'set_due_date':
       return {
@@ -558,13 +612,18 @@ function cardParts(payload: ActionPayload, today?: string): CardParts {
       };
     case 'update_issue':
       return { header: updateChangeLines(payload, today).join('\n'), issue: issueLine(payload), detail: null, block: null };
-    case 'linear_batch':
+    case 'linear_batch': {
+      const from = page?.from ?? 0;
       return {
-        header: `${payload.steps.length} Linear ${payload.steps.length === 1 ? 'change' : 'changes'}`,
-        issue: payload.steps.map((step, index) => `${index + 1}. ${batchStepLine(payload.askerName, step, today)}`).join('\n'),
+        header: `${payload.steps.length} Linear ${payload.steps.length === 1 ? 'change' : 'changes'}${page !== undefined && page.pages > 1 ? ` · page ${page.index + 1} of ${page.pages}` : ''}`,
+        issue: payload.steps
+          .slice(from, page?.to)
+          .map((step, index) => `${from + index + 1}. ${batchStepLine(payload.askerName, step, today)}`)
+          .join('\n'),
         detail: null,
         block: null,
       };
+    }
     case 'add_comment':
       return { header: 'Comment', issue: issueLine(payload), detail: null, block: quote(commentText(payload.askerName, payload.body)) };
     case 'linear_invite': {
@@ -710,8 +769,8 @@ export interface CreatedIssue {
  * a link to its page. `today` is the current date in the bot's time zone; a
  * due date in another year shows its year.
  */
-export function cardText(payload: ActionPayload, state: CardState, created?: CreatedIssue, today?: string, note?: CardNote): string {
-  const { header, body, status } = cardSections(payload, state, created, today, note);
+export function cardText(payload: ActionPayload, state: CardState, created?: CreatedIssue, today?: string, note?: CardNote, page?: BatchPage): string {
+  const { header, body, status } = cardSections(payload, state, created, today, note, page);
   return [header, body, ...(status === null ? [] : [status])].join('\n\n');
 }
 
@@ -720,8 +779,8 @@ export function cardText(payload: ActionPayload, state: CardState, created?: Cre
  * before the body, and a quote keeps its `> ` prefix, so the person's own text
  * can never read as the card's status.
  */
-export function cardPlain(payload: ActionPayload, state: CardState, created?: CreatedIssue, today?: string, note?: CardNote): string {
-  const { header, body, status } = cardSections(payload, state, created, today, note);
+export function cardPlain(payload: ActionPayload, state: CardState, created?: CreatedIssue, today?: string, note?: CardNote, page?: BatchPage): string {
+  const { header, body, status } = cardSections(payload, state, created, today, note, page);
   return [header, ...(status === null ? [] : [status]), body].map(htmlToPlain).join('\n\n');
 }
 
@@ -795,8 +854,9 @@ export function cardResultText(
   note?: CardNote,
   results?: readonly IssuesItemResult[],
   targets?: readonly InviteTargetResult[],
+  page?: BatchPage,
 ): string {
-  if (payload.kind === 'linear_batch') return batchResultText(payload, state, today, note, results);
+  if (payload.kind === 'linear_batch') return batchResultText(payload, state, today, note, results, page);
   if (state === 'cancelled') return cardStatus.cancelled;
   if (state === 'failed' && payload.kind === 'linear_invite' && targets !== undefined && targets.length > 0) {
     const person = escapeHtml(shown(payload.personLabel, MAX_TITLE_ON_CARD));
@@ -877,8 +937,9 @@ export function cardResultPlain(
   note?: CardNote,
   results?: readonly IssuesItemResult[],
   targets?: readonly InviteTargetResult[],
+  page?: BatchPage,
 ): string {
-  return htmlToPlain(cardResultText(payload, state, created, today, note, results, targets));
+  return htmlToPlain(cardResultText(payload, state, created, today, note, results, targets, page));
 }
 
 /** A Linear member name as a result line shows it: a name shaped like an address keeps only its first letter and domain. */
@@ -966,14 +1027,15 @@ export function cardResultLinks(
   state: CardState,
   created?: CreatedIssue,
   results?: readonly IssuesItemResult[],
+  page?: BatchPage,
 ): { label: string; url: string }[] {
-  if (payload.kind === 'linear_batch') return batchResultLinks(payload, state, results);
+  if (payload.kind === 'linear_batch') return batchResultLinks(payload, state, results, page);
   const link = cardResultLink(payload, state, created);
   return link === null ? [] : [link];
 }
 
-function cardSections(payload: ActionPayload, state: CardState, created: CreatedIssue | undefined, today: string | undefined, note?: CardNote): { header: string; body: string; status: string | null } {
-  const parts = cardParts(payload, today);
+function cardSections(payload: ActionPayload, state: CardState, created: CreatedIssue | undefined, today: string | undefined, note?: CardNote, page?: BatchPage): { header: string; body: string; status: string | null } {
+  const parts = cardParts(payload, today, page);
   const issue = payload.kind === 'create_issue' && created ? issueLine({ identifier: created.identifier, title: payload.title, url: created.url }) : parts.issue;
   const status = statusLine(payload, state, note);
   const body = [issue, ...(parts.detail === null ? [] : [parts.detail]), ...(parts.block === null ? [] : [parts.block])].join('\n');

@@ -257,6 +257,13 @@ export class PrismaStore extends PrismaReminderStore implements Store {
     await this.prisma.pendingAction.updateMany({ where: { id }, data: { payload: CLEARED } });
   }
 
+  async keepResult(id: string, result: unknown): Promise<void> {
+    await this.prisma.pendingAction.updateMany({
+      where: { id, state: { in: ['done', 'failed', 'interrupted'] } },
+      data: { payload: result as Prisma.InputJsonValue },
+    });
+  }
+
   async cancelPending(id: string, now: Date): Promise<boolean> {
     const result = await this.prisma.pendingAction.updateMany({
       where: { id, state: 'pending', expiresAt: { gt: now } },
