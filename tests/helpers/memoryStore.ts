@@ -82,6 +82,8 @@ export class MemoryStore extends MemoryReminderStore implements Store {
   readonly members = new Map<number, MemberRecord>();
   readonly deletions = new Map<number, DueDeletion>();
   readonly register = new Map<string, RegisterPerson>();
+  /** Register ids whose Telegram id was attached by username alone; mirrors telegram_id_by_username. */
+  readonly telegramIdByUsername = new Set<string>();
   readonly polls = new Map<string, Poll>();
   readonly chatReminders = new Map<string, ChatReminder>();
   /** Current votes by "<poll id>:<telegram user id>". */
@@ -820,7 +822,7 @@ export class MemoryStore extends MemoryReminderStore implements Store {
       row.name = fill.name;
       changed = true;
     }
-    if (fill.linearId !== undefined && row.linearId === null && !this.registerClash(id, { linearId: fill.linearId })) {
+    if (fill.linearId !== undefined && row.linearId === null && !this.telegramIdByUsername.has(id) && !this.registerClash(id, { linearId: fill.linearId })) {
       row.linearId = fill.linearId;
       changed = true;
     }
@@ -1050,7 +1052,9 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     if (action.action === 'attach') {
       const target = this.register.get(action.targetId);
       if (target === undefined) return 0;
+      if (this.structureRoles.some((role) => role.registerPersonId === action.targetId)) return 0;
       target.telegramId = telegramId;
+      this.telegramIdByUsername.add(target.id);
       target.updatedAt = now;
       return 0;
     }
@@ -1106,7 +1110,7 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     const written: StructureRole[] = [];
     for (const input of roles) {
       const key = normalizeName(input.name);
-      const matches = [...this.register.values()].filter((person) => normalizeName(person.name) === key);
+      const matches = [...this.register.values()].filter((person) => person.source !== 'telegram' && !this.telegramIdByUsername.has(person.id) && normalizeName(person.name) === key);
       const registerPersonId = matches.length === 1 ? matches[0]!.id : null;
       const row: StructureRole = { ...input, id: randomUUID(), workspace, registerPersonId, extractedAt, pageEditedAt };
       this.structureRoles.push(row);

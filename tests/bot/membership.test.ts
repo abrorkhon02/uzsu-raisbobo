@@ -291,6 +291,67 @@ describe('group membership recording', () => {
     });
   });
 
+  it('keeps a username from attaching a Telegram id to a card entry that holds a Structure role', async () => {
+    const h = await createHarness();
+    const card = (await h.rawStore.insertRegisterPerson({
+      name: 'Role Holder',
+      telegramUsername: 'role_handle',
+      source: 'card',
+      now: new Date('2026-11-01T10:00:00.000Z'),
+    }))!;
+    await h.rawStore.replaceStructureRoles(
+      'DE',
+      [{ name: 'Role Holder', branch: 'DE', team: 'leadership', role: 'Chairperson', level: 'chairperson', toConfirm: false }],
+      new Date('2026-11-01T10:00:00.000Z'),
+      new Date('2026-11-01T10:00:00.000Z'),
+    );
+    const claimant = user(9711, 'Someone Else', 'Role_Handle');
+
+    await h.send(groupText(claimant, GROUP_ID, 'hello from the team chat'));
+
+    expect((await h.rawStore.getRegisterPerson(card.id))!.telegramId).toBeNull();
+  });
+
+  it('gives no Structure role to a card entry whose Telegram id came from a username claim', async () => {
+    const h = await createHarness();
+    const card = (await h.rawStore.insertRegisterPerson({
+      name: 'Later Chair',
+      telegramUsername: 'later_handle',
+      source: 'card',
+      now: new Date('2026-11-01T10:00:00.000Z'),
+    }))!;
+    const claimant = user(9712, 'Someone Else', 'Later_Handle');
+    await h.send(groupText(claimant, GROUP_ID, 'hello from the team chat'));
+    expect((await h.rawStore.getRegisterPerson(card.id))!.telegramId).toBe(claimant.id);
+
+    const roles = await h.rawStore.replaceStructureRoles(
+      'DE',
+      [{ name: 'Later Chair', branch: 'DE', team: 'leadership', role: 'Chairperson', level: 'chairperson', toConfirm: false }],
+      new Date('2026-11-02T10:00:00.000Z'),
+      new Date('2026-11-02T10:00:00.000Z'),
+    );
+
+    expect(roles.map((role) => role.registerPersonId)).toEqual([null]);
+  });
+
+  it('never links Linear to a card entry whose Telegram id came from a username claim', async () => {
+    const h = await createHarness();
+    const card = (await h.rawStore.insertRegisterPerson({
+      name: 'Linked Later',
+      email: 'linked.later@example.org',
+      telegramUsername: 'linked_handle',
+      source: 'card',
+      now: new Date('2026-11-01T10:00:00.000Z'),
+    }))!;
+    const claimant = user(9713, 'Someone Else', 'Linked_Handle');
+    await h.send(groupText(claimant, GROUP_ID, 'hello from the team chat'));
+    expect((await h.rawStore.getRegisterPerson(card.id))!.telegramId).toBe(claimant.id);
+
+    await h.rawStore.fillRegisterPerson(card.id, { linearId: 'lin-linked-later', expectEmail: 'linked.later@example.org' }, new Date('2026-11-02T10:00:00.000Z'));
+
+    expect((await h.rawStore.getRegisterPerson(card.id))!.linearId).toBeNull();
+  });
+
   it('attaches an exact display name match to the card entry holding its username', async () => {
     const h = await createHarness();
     const card = (await h.rawStore.insertRegisterPerson({

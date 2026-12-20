@@ -92,6 +92,7 @@ function setup(mails: Record<number, MailText>, setupOptions: SetupOptions = {})
     clock,
     logger,
     clientFor: () => client,
+    linkTargets: { chatIds: [CHAT], usernames: [], invites: [] },
     send: (chatId, threadId, value) => {
       attempts += 1;
       const failure = setupOptions.sendError?.(attempts) ?? null;
@@ -157,7 +158,7 @@ describe('mail alerts', () => {
       {
         chatId: CHAT,
         threadId: TOPIC,
-        text: `Application · INFO_DE\nFrom: Max Muster &lt;max@example.org&gt;\nSubject: Application: volunteer\nAttachments: cv.pdf\n\n${body}`,
+        text: `Application · INFO_DE\nFrom: Max Muster &lt;<code>max@example.org</code>&gt;\nSubject: Application: volunteer\nAttachments: cv[.]pdf\n\n${body}`,
       },
     ]);
   });
@@ -168,7 +169,7 @@ describe('mail alerts', () => {
 
     await tick();
 
-    expect(sent[0]!.text).toContain('Subject: A &amp; &lt;b&gt;&quot;x&quot;&lt;/b&gt;');
+    expect(sent[0]!.text).toContain('Subject: A &amp; &lt;b&gt;"x"&lt;/b&gt;');
     expect(sent[0]!.text).toContain('&lt;script&gt;1 &amp; 2&lt;/script&gt;');
     expect(sent[0]!.text).not.toMatch(/<(?:b|script)>/);
   });
@@ -202,6 +203,30 @@ describe('mail alerts', () => {
     );
     expect(sent[0]!.text).not.toContain('2345678');
     expect(sent[0]!.text).not.toContain('jane@example.org');
+  });
+
+  it('posts an application whose body links to an unknown host with that link made inert, as the digest does', async () => {
+    const { tick, model, sent } = setup({
+      1: mail({ from: 'Max Muster', subject: 'Application', text: 'My portfolio: https://evil.example.net/login and https://linear.app/uzsu' }),
+    });
+    model.script(text(verdicts({ id: 1, kind: 'application' })));
+
+    await tick();
+
+    expect(sent.map((entry) => entry.text)).toEqual([
+      'Application · INFO_DE\nFrom: Max Muster\nSubject: Application\n\nMy portfolio: https[:]//evil[.]example[.]net/login and https://linear.app/uzsu',
+    ]);
+  });
+
+  it('posts an important-mail summary that carries a link to an unknown host with that link made inert', async () => {
+    const { tick, model, sent } = setup({ 1: mail({ from: 'Jane Roe', subject: 'Invoice', text: 'long text' }) });
+    model.script(text(verdicts({ id: 1, kind: 'important', summary: 'Jane Roe asks staff to confirm the payment at https://pay.example.net/confirm today.' })));
+
+    await tick();
+
+    expect(sent.map((entry) => entry.text)).toEqual([
+      'Correspondence · INFO_DE\nFrom: Jane Roe\nSubject: Invoice\n\nJane Roe asks staff to confirm the payment at https[:]//pay[.]example[.]net/confirm today.',
+    ]);
   });
 
   it('masks local digit runs of 7 or more and leaves short numbers and names', () => {

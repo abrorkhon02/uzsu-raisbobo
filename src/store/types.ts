@@ -894,7 +894,8 @@ export interface Store extends ReminderStore {
   listStructureRoles(workspace?: KnowledgeWorkspace): Promise<StructureRole[]>;
   /**
    * In one transaction replaces the workspace's roles with these and matches each to a RegisterPerson by
-   * normalized name (unique match only). Returns the rows written.
+   * normalized name (unique match only). Entries of source `telegram` carry a self-chosen profile name and are
+   * left out: they neither match a role nor make a name ambiguous. Returns the rows written.
    */
   replaceStructureRoles(
     workspace: KnowledgeWorkspace,

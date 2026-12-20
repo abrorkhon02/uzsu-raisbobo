@@ -945,7 +945,8 @@ export class PrismaStore extends PrismaReminderStore implements Store {
       const free = async (where: Prisma.RegisterPersonWhereInput): Promise<boolean> => (await tx.registerPerson.count({ where: { ...where, NOT: { id } } })) === 0;
       if (fill.name !== undefined && row.name.length === 0) data.name = fill.name;
       if (fill.telegramId !== undefined && row.telegramId === null && (await free({ telegramId: BigInt(fill.telegramId) }))) data.telegramId = BigInt(fill.telegramId);
-      if (fill.linearId !== undefined && row.linearId === null && (await free({ linearId: fill.linearId }))) data.linearId = fill.linearId;
+      // A Linear link decides an officer's Linear scope, so it never joins a Telegram id attached by username alone.
+      if (fill.linearId !== undefined && row.linearId === null && !row.telegramIdByUsername && (await free({ linearId: fill.linearId }))) data.linearId = fill.linearId;
       if (fill.telegramUsername != null && row.telegramUsername === null) {
         const username = normalizeUsername(fill.telegramUsername);
         if (await free({ telegramUsername: username })) data.telegramUsername = username;
@@ -1427,10 +1428,13 @@ export class PrismaStore extends PrismaReminderStore implements Store {
       return 0;
     }
     if (action.action === 'attach') {
+      // A Structure role holder is matched by name, so a username alone must not hand its role to whoever took it.
+      if ((await tx.structureRole.count({ where: { registerPersonId: action.targetId } })) > 0) return 0;
       await tx.registerPerson.update({
         where: { id: action.targetId },
         data: {
           telegramId: BigInt(telegramId),
+          telegramIdByUsername: true,
           updatedAt: now,
         },
       });
@@ -1495,7 +1499,14 @@ export class PrismaStore extends PrismaReminderStore implements Store {
     extractedAt: Date,
   ): Promise<StructureRole[]> {
     return this.prisma.$transaction(async (tx) => {
-      const people = await tx.registerPerson.findMany({ select: { id: true, name: true } });
+      // Same lock as register writes, so a username attach cannot land between this read and the role rows.
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(${REGISTER_LOCK_KEY})`;
+      // A telegram-source name is the person's own profile name and follows renames, and a Telegram id attached by
+      // username alone proves nothing about who holds the entry, so neither matches a role.
+      const people = await tx.registerPerson.findMany({
+        where: { source: { not: 'telegram' }, telegramIdByUsername: false },
+        select: { id: true, name: true },
+      });
       const byName = new Map<string, string[]>();
       for (const person of people) {
         const key = normalizeName(person.name);

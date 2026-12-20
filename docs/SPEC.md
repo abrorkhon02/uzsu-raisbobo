@@ -607,7 +607,10 @@ access rule), `src/summaries/chatSummaries.ts` (target, roles, material) and
   with their keys. A chat listed in `memory.exclude` is always refused.
 - Who may summarise: the rule reads the Structure roles stored for the asker's register
   entry and the register's `globalRoles` at request time, plus a live Telegram membership
-  probe. A chairperson role (not `toConfirm`) allows every chat, tagged or not. Otherwise
+  probe. A Structure role is matched to a register entry by normalized name, only when
+  exactly one entry carries that name; entries of source `telegram` take their name from
+  the person's own Telegram profile and follow its renames, so they never match a role and
+  never make a name ambiguous. A chairperson role (not `toConfirm`) allows every chat, tagged or not. Otherwise
   the target must carry both `branch` and `team`, and the asker must hold a current
   (not `toConfirm`, not `head-of-office`, not `officer`) role that grants it: a Global
   executive for their team in any branch; a same-branch `branch-leadership` role whose
@@ -1657,7 +1660,10 @@ digest and is read every 15 minutes instead. New mail is classified by the model
 in chunks of 8: spam and automated notices are dropped, an application is posted
 in full (cut at 4096 characters with a pointer to the mailbox) and any other
 important mail as a summary of at most 500 characters with email addresses and
-phone numbers masked, each as one message in the alerts chat and topic. The
+phone numbers masked, each as one message in the alerts chat and topic. Every
+alert text is escaped and then passes the link rule with no asker, as the digest
+does: a link in a mail body or a model summary stays clickable only on a trusted
+site or one of our own chats, every other one is made inert. The
 first run of a mailbox with no cursor only sets the cursor to the newest message
 and posts nothing. Each mailbox and 15-minute slot is claimed as a job row
 (`mail-alerts:<LABEL>:<slot>`) before it is listed, so two processes never post

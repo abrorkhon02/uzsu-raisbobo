@@ -21,6 +21,13 @@ Why: Accepting only those two sources ties the invite to the asker without openi
 Status: in force; accepted residual risks are speaker attribution and captions.
 Overrules: none.
 
+### D-023 2026-12-20 Structure roles never match a self-chosen Telegram name
+
+Decision: Structure roles attach to register entries by normalized name only for entries of source `people`, `linear` or `card`. Entries of source `telegram` neither match a role nor make a name ambiguous. An entry whose Telegram id was attached because its username matched (`telegram_id_by_username`) never matches a role either, a username never attaches a Telegram id to an entry that already holds a role, and a migration clears any role bound to a telegram-source entry. Such an entry never gains a Linear link either, checked under the register lock. Entries attached before this flag existed count as trusted.
+Why: A telegram-source name is the person's own Telegram profile name and follows renames, so anyone in a synced chat could rename themselves to an unmatched role holder and gain that role, a chairperson role included, which allows summarising every chat.
+Status: in force once this PR ships.
+Overrules: the earlier matching against every register entry.
+
 ## Linear
 
 ### D-019 2026-12-21 Unshared Linear views only for execs in a private chat
@@ -139,6 +146,13 @@ Overrules: none.
 Decision: Mail alerts are read-only notifications routed per country: UK mailboxes to UK, Germany mailboxes to Germany, and the info mailbox to Global. Code, Canva and spam are filtered out.
 Why: Each country sees only its own mailboxes, and noise from code, Canva and spam is removed.
 Status: in force for the read-only alerts; sending access stays deferred until careful setup and the owner's word.
+Overrules: none.
+
+### D-024 2026-12-20 Mail alerts pass the link rule before they are posted
+
+Decision: Every mail alert text (applications, correspondence summaries and the fixed lines) is escaped and then passes the link rule with no asker, as the mail digest does. A link to a site outside the trusted list is made inert.
+Why: Application alerts post the raw mail body and correspondence alerts post a model summary the mail can steer, so an outsider writing to a watched inbox could otherwise get a clickable link posted to staff under Rais's name.
+Status: in force once this PR ships.
 Overrules: none.
 
 ## Calendar and meetings

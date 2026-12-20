@@ -241,6 +241,33 @@ describe('summaries of other chats: access', () => {
     expect(h.tg.textsTo(DE_OPS).join('\n')).not.toContain('secret infocom plan');
   });
 
+  it('gives no Structure role to a Telegram-named entry that carries the chairperson holder name, so its summary is denied', async () => {
+    const h = await createHarness({ register: register() });
+    await h.rawStore.insertRegisterPerson({ name: 'Nadia Karimova', telegramId: TG.bek.id, source: 'telegram', now: h.now.value });
+    await setRoles(h, 'UK', [{ name: 'Nadia Karimova', branch: 'Global', team: 'leadership', role: 'Global Chairperson', level: 'chairperson', toConfirm: false }]);
+    await seedMessage(h, DE_INFOCOM, 'secret infocom plan');
+    h.model.script(tool('summarize_chat', { chat: 'DE Infocom' }));
+
+    await askGroup(h, TG.bek, DE_OPS, 'what happened in DE Infocom?');
+
+    expect((await h.rawStore.listStructureRoles('UK')).map((row) => row.registerPersonId)).toEqual([null]);
+    expect(summaryRequests(h)).toHaveLength(0);
+    expect(h.tg.textsTo(TG.bek.id)).toEqual([SUMMARY_DENIED]);
+  });
+
+  it('matches the chairperson Structure role to a card entry with the holder name, so its summary is delivered', async () => {
+    const h = await createHarness({ register: register() });
+    const holder = await h.rawStore.insertRegisterPerson({ name: 'Nadia Karimova', telegramId: TG.bek.id, source: 'card', now: h.now.value });
+    await setRoles(h, 'UK', [{ name: 'Nadia Karimova', branch: 'Global', team: 'leadership', role: 'Global Chairperson', level: 'chairperson', toConfirm: false }]);
+    await seedMessage(h, DE_INFOCOM, 'the infocom plan');
+    h.model.script(tool('summarize_chat', { chat: 'DE Infocom' }), text('The plan was agreed.'));
+
+    await askGroup(h, TG.bek, DE_INFOCOM, 'what happened in DE Infocom?');
+
+    expect((await h.rawStore.listStructureRoles('UK')).map((row) => row.registerPersonId)).toEqual([holder!.id]);
+    expect(h.tg.textsTo(DE_INFOCOM).at(-1)).toBe('Summary of de-infocom:\n\nThe plan was agreed.');
+  });
+
   it('denies a plain member with no role', async () => {
     const h = await createHarness({ register: register() });
     await seedMessage(h, DE_INFOCOM, 'secret infocom plan');

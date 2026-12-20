@@ -203,6 +203,7 @@ async function main(): Promise<void> {
           logger,
           clientFor: mailClientFor,
           send: sendMail,
+          linkTargets: app.linkTargets,
         });
   // The knowledge sync runs at most once per Berlin two-hour slot, claimed in the
   // database. Every Notion listing and every sync runs inside this tick, so

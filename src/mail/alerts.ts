@@ -2,6 +2,7 @@ import type Anthropic from '@anthropic-ai/sdk';
 import { z } from 'zod';
 import { errorSummary, logError, type Logger } from '../logger';
 import { berlinDate, berlinMonthStart, type Clock } from '../clock';
+import { filterLinks, type TelegramTargets } from '../format/links';
 import type { ModelClient } from '../model/client';
 import { usageCost } from '../model/cost';
 import { maxRequestCostMicroUsd, type SpendLedger } from '../model/spend';
@@ -230,6 +231,8 @@ export interface MailAlertsOptions {
   clientFor: (mailbox: Mailbox) => MailClient;
   /** Sends Telegram HTML to a chat and optional topic. The alerts escape every text they build, so it is never raw mail text. */
   send: (chatId: number, threadId: number | undefined, html: string) => Promise<void>;
+  /** Our own Telegram chats, for the link rule every alert passes with no asker, as the digest does. */
+  linkTargets: TelegramTargets;
   /** Waits; defaults to a real timer. Tests pass a fake that advances their clock. */
   sleep?: (ms: number) => Promise<void>;
 }
@@ -366,10 +369,12 @@ async function alertMailbox(options: MailAlertsOptions, mailbox: Mailbox, pacer:
     if (body !== undefined && body !== 'failed' && body !== 'unreadable') mails.set(uid, body);
   }
 
-  // The post helper: escapes, paces and tells a Telegram rate limit from a failure.
+  // The post helper: escapes, applies the link rule with no asker (as the digest does), paces and tells a Telegram
+  // rate limit from a failure. Mail bodies and model summaries are untrusted, so no link in them stays clickable
+  // unless it points to a trusted site.
   const post = async (text: string): Promise<void> => {
     await pacer.wait(alerts.chatId);
-    await options.send(alerts.chatId, alerts.topicId, escapeHtml(text));
+    await options.send(alerts.chatId, alerts.topicId, filterLinks(escapeHtml(text), { telegram: options.linkTargets, asker: '' }));
   };
 
   // Classification first: a model or store failure posts nothing and moves nothing.
