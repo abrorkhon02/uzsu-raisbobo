@@ -1106,7 +1106,7 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     const written: StructureRole[] = [];
     for (const input of roles) {
       const key = normalizeName(input.name);
-      const matches = [...this.register.values()].filter((person) => normalizeName(person.name) === key);
+      const matches = [...this.register.values()].filter((person) => person.source !== 'telegram' && normalizeName(person.name) === key);
       const registerPersonId = matches.length === 1 ? matches[0]!.id : null;
       const row: StructureRole = { ...input, id: randomUUID(), workspace, registerPersonId, extractedAt, pageEditedAt };
       this.structureRoles.push(row);

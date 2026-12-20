@@ -1495,7 +1495,8 @@ export class PrismaStore extends PrismaReminderStore implements Store {
     extractedAt: Date,
   ): Promise<StructureRole[]> {
     return this.prisma.$transaction(async (tx) => {
-      const people = await tx.registerPerson.findMany({ select: { id: true, name: true } });
+      // A telegram-source name is the person's own profile name and follows renames, so it never matches a role.
+      const people = await tx.registerPerson.findMany({ where: { source: { not: 'telegram' } }, select: { id: true, name: true } });
       const byName = new Map<string, string[]>();
       for (const person of people) {
         const key = normalizeName(person.name);
