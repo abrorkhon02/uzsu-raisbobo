@@ -237,7 +237,8 @@ export class BatchPages {
     const fits = (card: { html: string; plain: string }): boolean => visibleLength(card.html) <= TELEGRAM_MAX_TEXT && card.plain.length <= TELEGRAM_MAX_TEXT;
     let count = wanted.length;
     while (count > 0 && !fits(withLines(count))) count -= 1;
-    const card = withLines(count);
+    // Even the count line alone may not fit next to a full first page: the page is then shown as it is.
+    const card = fits(withLines(count)) ? withLines(count) : first;
     await this.showResultPage(row, [{ ...card, links: first.links }, ...shown.result.pages.slice(1)], 0, false);
   }
 
