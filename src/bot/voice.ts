@@ -193,13 +193,14 @@ export async function hearVoice(
     heard = await transcribe({ bytes, filename: candidate.filename, mimeType: candidate.mimeType });
   } catch (error) {
     // The call may have been billed without an answer: book the whole reservation rather than nothing.
-    if (error instanceof SttIndeterminate) await book(maxCost);
+    if (error instanceof SttIndeterminate) await book(sttCostMicroUsd(seconds, (transcribe.keytermCount ?? 0) > 0));
     reservation.release();
     logError(logger, error, 'voice_transcribe_failed');
     return { line: line('voiceFailed', pick) };
   }
   // The audio is billed once it was read, whatever the text turned out to be: by the length the API reports, else by the bound.
-  await book(heard.seconds === undefined ? maxCost : sttCostMicroUsd(heard.seconds, withKeyterms));
+  // Keyterms may have been dropped during the call (the API rejected them): the price is the one of the request that was read.
+  await book(sttCostMicroUsd(heard.seconds ?? seconds, (transcribe.keytermCount ?? 0) > 0));
   reservation.release();
   logger.info({ event: 'voice_read', seconds: heard.seconds ?? seconds, bytes: bytes.byteLength, keyterms: transcribe.keytermCount ?? 0 }, 'voice read');
   const transcript = heard.text.trim();

@@ -1,3 +1,5 @@
+import type { Logger } from '../logger';
+
 /** The speech-to-text model of ElevenLabs Scribe. Keyterm prompting needs v2 or v3; v1 ignores it. */
 export const STT_MODEL = 'scribe_v3';
 
@@ -16,28 +18,25 @@ const MAX_KEYTERM_CHARS = 50;
 /** Most words in one keyterm the API accepts. */
 const MAX_KEYTERM_WORDS = 5;
 /** Characters the API rejects in a keyterm. */
-const FORBIDDEN_KEYTERM_CHARS = /[<>{}[\]\\]/u;
+const FORBIDDEN_KEYTERM_CHARS = /[<>{}[\]\\"]/u;
 
 /** Product names and terms Scribe should spell right, ahead of the people's names. */
 export const PRODUCT_KEYTERMS: readonly string[] = ['Rais', 'RaisBobo', 'UzSU', 'ORZU', 'Verify', 'Linear', 'Notion', 'Telegram', 'Superheroes', 'Staging', 'Hetzner'];
 
 /**
- * The keyterm list for a request: the product terms, then each full name, then
- * each distinctive word (3 letters or more) of a multi-word name. Whitespace
- * is collapsed; terms the API rejects (over 50 characters, over 5 words,
- * forbidden characters) are dropped; duplicates are dropped case-insensitively;
- * the list is cut at `MAX_KEYTERMS`.
+ * Cleans a keyterm list for the API: control and invisible format characters
+ * are removed, whitespace is trimmed and collapsed, terms the API rejects
+ * (forbidden characters, no letter or digit, over 50 characters, over 5
+ * words) are dropped, duplicates are dropped case-insensitively keeping the
+ * first spelling, and the list is cut at `MAX_KEYTERMS`.
  */
-export function buildKeyterms(names: readonly string[], product: readonly string[] = PRODUCT_KEYTERMS): string[] {
-  const words = names.flatMap((name) => {
-    const parts = name.trim().split(/\s+/u);
-    return parts.length > 1 ? parts.filter((part) => part.length >= 3) : [];
-  });
+export function sanitizeKeyterms(raw: readonly string[]): string[] {
   const seen = new Set<string>();
   const kept: string[] = [];
-  for (const raw of [...product, ...names, ...words]) {
-    const term = raw.trim().replace(/\s+/gu, ' ');
-    if (term === '' || term.length > MAX_KEYTERM_CHARS || term.split(' ').length > MAX_KEYTERM_WORDS || FORBIDDEN_KEYTERM_CHARS.test(term)) continue;
+  for (const item of raw) {
+    const term = item.replace(/[\p{Cc}\p{Cf}]/gu, '').trim().replace(/\s+/gu, ' ');
+    if (term === '' || term.length > MAX_KEYTERM_CHARS || term.split(' ').length > MAX_KEYTERM_WORDS) continue;
+    if (FORBIDDEN_KEYTERM_CHARS.test(term) || !/[\p{L}\p{N}]/u.test(term)) continue;
     const key = term.toLowerCase();
     if (seen.has(key)) continue;
     seen.add(key);
@@ -45,6 +44,19 @@ export function buildKeyterms(names: readonly string[], product: readonly string
     if (kept.length === MAX_KEYTERMS) break;
   }
   return kept;
+}
+
+/**
+ * The keyterm list for a request: the product terms, then each full name, then
+ * each distinctive word (3 letters or more) of a multi-word name, all passed
+ * through `sanitizeKeyterms`.
+ */
+export function buildKeyterms(names: readonly string[], product: readonly string[] = PRODUCT_KEYTERMS): string[] {
+  const words = names.flatMap((name) => {
+    const parts = name.trim().split(/\s+/u);
+    return parts.length > 1 ? parts.filter((part) => (part.match(/\p{L}/gu) ?? []).length >= 3) : [];
+  });
+  return sanitizeKeyterms([...product, ...names, ...words]);
 }
 
 /** How long one request to the API may take. */
@@ -122,23 +134,33 @@ export class SttError extends Error {
   }
 }
 
+/** Options of `elevenLabsTranscriber`. */
+export interface TranscriberOptions {
+  http?: HttpFetch;
+  timeoutMs?: number;
+  /** Sanitized once at construction; sent as given otherwise, fixed unless the API rejects them. */
+  keyterms?: readonly string[];
+  /** Receives the `stt_keyterms_rejected` warning. */
+  logger?: Logger;
+}
+
 /**
  * The transcription of a recording by ElevenLabs Scribe. The language is
  * detected by the API. One attempt only, so one reservation never pays for two
- * calls. `keyterms` are sent as given (use `buildKeyterms`), fixed for the
- * transcriber's life. Errors name the status only, never a body. A 4xx is a `SttError`;
- * every other failure after the request started is `SttIndeterminate`.
+ * calls, with one exception: when a request carrying keyterms is rejected with
+ * a 400 or 422 (never billed), it is repeated once without them, and when that
+ * succeeds no later request sends any (when it fails too, the keyterms stay). `keytermCount` reports what the next request carries.
+ * Errors name the status only, never a body. A 4xx is a `SttError`; every
+ * other failure after the request started is `SttIndeterminate`.
  */
-export function elevenLabsTranscriber(
-  apiKey: string,
-  http: HttpFetch = (url, init) => fetch(url, init),
-  timeoutMs: number = STT_TIMEOUT_MS,
-  keyterms: readonly string[] = [],
-): Transcriber {
-  const transcribe = async (audio: Audio): Promise<Transcript> => {
+export function elevenLabsTranscriber(apiKey: string, options: TranscriberOptions = {}): Transcriber {
+  const http = options.http ?? ((url, init) => fetch(url, init));
+  const timeoutMs = options.timeoutMs ?? STT_TIMEOUT_MS;
+  let keyterms = sanitizeKeyterms(options.keyterms ?? []);
+  const send = async (audio: Audio, terms: readonly string[]): Promise<Transcript> => {
     const form = new FormData();
     form.append('model_id', STT_MODEL);
-    for (const term of keyterms) form.append('keyterms', term);
+    for (const term of terms) form.append('keyterms', term);
     form.append('file', new Blob([new Uint8Array(audio.bytes)], { type: audio.mimeType }), audio.filename);
     let response: Response;
     try {
@@ -167,5 +189,18 @@ export function elevenLabsTranscriber(
     const seconds = typeof body.audio_duration_secs === 'number' && Number.isFinite(body.audio_duration_secs) && body.audio_duration_secs > 0 ? body.audio_duration_secs : undefined;
     return { text: body.text.trim(), ...(seconds === undefined ? {} : { seconds }) };
   };
-  return Object.assign(transcribe, { keytermCount: keyterms.length });
+  const transcribe = async (audio: Audio): Promise<Transcript> => {
+    if (keyterms.length === 0) return send(audio, []);
+    try {
+      return await send(audio, keyterms);
+    } catch (error) {
+      if (!(error instanceof SttError) || (error.status !== 400 && error.status !== 422)) throw error;
+      // The 400 may come from the audio itself: the keyterms are dropped only once the request without them succeeds.
+      const heard = await send(audio, []);
+      options.logger?.warn({ event: 'stt_keyterms_rejected', status: error.status, keyterms: keyterms.length }, 'speech-to-text rejected the keyterms, sending none from now on');
+      keyterms = [];
+      return heard;
+    }
+  };
+  return Object.defineProperty(transcribe, 'keytermCount', { get: () => keyterms.length, enumerable: true });
 }

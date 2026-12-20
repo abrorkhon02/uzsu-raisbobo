@@ -124,7 +124,7 @@ async function main(): Promise<void> {
     webSearchDailyPerUser: env.WEB_SEARCH_DAILY_PER_USER,
     brief,
     register,
-    ...(env.ELEVENLABS_API_KEY === undefined ? {} : { transcribe: elevenLabsTranscriber(env.ELEVENLABS_API_KEY, undefined, undefined, buildKeyterms(people.all.map((person) => person.name))) }),
+    ...(env.ELEVENLABS_API_KEY === undefined ? {} : { transcribe: elevenLabsTranscriber(env.ELEVENLABS_API_KEY, { keyterms: buildKeyterms(people.all.map((person) => person.name)), logger }) }),
     ...(mailboxes !== null ? { mailboxes, mailClientFor } : {}),
     ...(departments !== null
       ? { reminders: { departments, doneStateName: env.DONE_STATE_NAME, reminderHour: env.REMINDER_HOUR } }

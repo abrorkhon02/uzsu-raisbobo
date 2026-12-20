@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import { buildKeyterms, elevenLabsTranscriber, sttCostMicroUsd, STT_MODEL, SttError, SttIndeterminate, voiceReservationSeconds, type HttpFetch } from '../../src/model/transcribe';
+import type { Logger } from '../../src/logger';
+import { buildKeyterms, MAX_KEYTERMS, PRODUCT_KEYTERMS, elevenLabsTranscriber, sttCostMicroUsd, STT_MODEL, SttError, SttIndeterminate, voiceReservationSeconds, type HttpFetch } from '../../src/model/transcribe';
 
 const audio = { bytes: new Uint8Array([1, 2, 3]), filename: 'voice.ogg', mimeType: 'audio/ogg' };
 
@@ -10,7 +11,7 @@ function json(body: unknown, status = 200): Response {
 describe('elevenLabsTranscriber', () => {
   it('posts the recording as multipart with the key header, the model and no language, and returns the trimmed text', async () => {
     const http = vi.fn<HttpFetch>(() => Promise.resolve(json({ text: ' salom dunyo ', language_code: 'uzb' })));
-    const heard = await elevenLabsTranscriber('sk_test_key_value_000000', http)(audio);
+    const heard = await elevenLabsTranscriber('sk_test_key_value_000000', { http })(audio);
     expect(heard).toEqual({ text: 'salom dunyo' });
     const [url, init] = http.mock.calls[0]!;
     expect(url).toBe('https://api.elevenlabs.io/v1/speech-to-text');
@@ -28,7 +29,7 @@ describe('elevenLabsTranscriber', () => {
 
   it('sends model scribe_v3 and one keyterms field per term, in order', async () => {
     const http = vi.fn<HttpFetch>(() => Promise.resolve(json({ text: 'x' })));
-    await elevenLabsTranscriber('k'.repeat(20), http, undefined, ['RaisBobo', 'UzSU', 'ORZU', 'Oyatullo'])(audio);
+    await elevenLabsTranscriber('k'.repeat(20), { http, keyterms: ['RaisBobo', 'UzSU', 'ORZU', 'Oyatullo'] })(audio);
     const form = http.mock.calls[0]![1].body as FormData;
     expect(form.get('model_id')).toBe('scribe_v3');
     expect(form.getAll('keyterms')).toEqual(['RaisBobo', 'UzSU', 'ORZU', 'Oyatullo']);
@@ -36,13 +37,13 @@ describe('elevenLabsTranscriber', () => {
 
   it('sends no keyterms field when the list is empty', async () => {
     const http = vi.fn<HttpFetch>(() => Promise.resolve(json({ text: 'x' })));
-    await elevenLabsTranscriber('k'.repeat(20), http)(audio);
+    await elevenLabsTranscriber('k'.repeat(20), { http: http })(audio);
     expect((http.mock.calls[0]![1].body as FormData).has('keyterms')).toBe(false);
   });
 
   it('makes one attempt only: a server error is indeterminate and is not retried', async () => {
     const down = vi.fn<HttpFetch>(() => Promise.resolve(json({}, 503)));
-    const error = (await elevenLabsTranscriber('k'.repeat(20), down)(audio).catch((e: unknown) => e)) as Error;
+    const error = (await elevenLabsTranscriber('k'.repeat(20), { http: down })(audio).catch((e: unknown) => e)) as Error;
     expect(error).toBeInstanceOf(SttIndeterminate);
     expect(error.message).toBe('speech-to-text failed with status 503');
     expect(down).toHaveBeenCalledTimes(1);
@@ -50,7 +51,7 @@ describe('elevenLabsTranscriber', () => {
 
   it('reports the audio length when the API gives one', async () => {
     const http = vi.fn<HttpFetch>(() => Promise.resolve(json({ text: 'hi', audio_duration_secs: 12.5 })));
-    expect(await elevenLabsTranscriber('k'.repeat(20), http)(audio)).toEqual({ text: 'hi', seconds: 12.5 });
+    expect(await elevenLabsTranscriber('k'.repeat(20), { http: http })(audio)).toEqual({ text: 'hi', seconds: 12.5 });
   });
 
   it('calls a real signal timeout indeterminate: the request is aborted by its signal and made once', async () => {
@@ -62,7 +63,7 @@ describe('elevenLabsTranscriber', () => {
           signal.addEventListener('abort', () => reject(signal!.reason as Error));
         }),
     );
-    const error = await elevenLabsTranscriber('k'.repeat(20), http, 20)(audio).catch((e: unknown) => e);
+    const error = await elevenLabsTranscriber('k'.repeat(20), { http, timeoutMs: 20 })(audio).catch((e: unknown) => e);
     expect(error).toBeInstanceOf(SttIndeterminate);
     expect(signal?.aborted).toBe(true);
     expect((signal?.reason as Error).name).toBe('TimeoutError');
@@ -71,21 +72,21 @@ describe('elevenLabsTranscriber', () => {
 
   it('calls a 2xx answer that cannot be read indeterminate', async () => {
     const http = vi.fn<HttpFetch>(() => Promise.resolve(new Response('<html>', { status: 200 })));
-    const error = await elevenLabsTranscriber('k'.repeat(20), http)(audio).catch((e: unknown) => e);
+    const error = await elevenLabsTranscriber('k'.repeat(20), { http: http })(audio).catch((e: unknown) => e);
     expect(error).toBeInstanceOf(SttIndeterminate);
     expect(http).toHaveBeenCalledTimes(1);
   });
 
   it('calls a connection failure after the upload started indeterminate', async () => {
     const http = vi.fn<HttpFetch>(() => Promise.reject(new TypeError('fetch failed')));
-    const error = await elevenLabsTranscriber('k'.repeat(20), http)(audio).catch((e: unknown) => e);
+    const error = await elevenLabsTranscriber('k'.repeat(20), { http: http })(audio).catch((e: unknown) => e);
     expect(error).toBeInstanceOf(SttIndeterminate);
     expect(http).toHaveBeenCalledTimes(1);
   });
 
   it('does not retry a client error, and the error carries the status only', async () => {
     const http = vi.fn<HttpFetch>(() => Promise.resolve(json({ detail: 'secret detail' }, 401)));
-    const error = (await elevenLabsTranscriber('k'.repeat(20), http)(audio).catch((e: unknown) => e)) as Error;
+    const error = (await elevenLabsTranscriber('k'.repeat(20), { http: http })(audio).catch((e: unknown) => e)) as Error;
     expect(http).toHaveBeenCalledTimes(1);
     expect(error).toBeInstanceOf(SttError);
     expect(error).not.toBeInstanceOf(SttIndeterminate);
@@ -94,7 +95,7 @@ describe('elevenLabsTranscriber', () => {
 
   it('fails on an answer without text', async () => {
     const http = vi.fn<HttpFetch>(() => Promise.resolve(json({ words: [] })));
-    await expect(elevenLabsTranscriber('k'.repeat(20), http)(audio)).rejects.toThrow('no text');
+    await expect(elevenLabsTranscriber('k'.repeat(20), { http: http })(audio)).rejects.toThrow('no text');
   });
 });
 
@@ -132,6 +133,97 @@ describe('buildKeyterms', () => {
     expect(terms).toHaveLength(100);
     expect(terms[0]).toBe('UzSU');
     expect(terms[99]).toBe('Name98');
+  });
+});
+
+describe('keyterm sanitizing, through buildKeyterms and the transcriber', () => {
+  const sent = async (terms: string[]): Promise<string[]> => {
+    const http = vi.fn<HttpFetch>(() => Promise.resolve(json({ text: 'x' })));
+    const transcribe = elevenLabsTranscriber('k'.repeat(20), { http, keyterms: terms });
+    await transcribe(audio);
+    expect(transcribe.keytermCount).toBe((http.mock.calls[0]![1].body as FormData).getAll('keyterms').length);
+    return (http.mock.calls[0]![1].body as FormData).getAll('keyterms') as string[];
+  };
+
+  it('drops control and zero-width characters from a term', async () => {
+    expect(await sent(['Ali\u200Bsher', 'Bek\u0007tosh', 'Do\u202Ent'])).toEqual(['Alisher', 'Bektosh', 'Dont']);
+  });
+
+  it('drops punctuation-only, whitespace-only and quote-carrying terms', async () => {
+    expect(await sent(['?!', '  ', '\u200B', 'say "hi"', "O'Neil"])).toEqual(["O'Neil"]);
+  });
+
+  it('drops terms with a closing bracket', async () => {
+    expect(await sent(['a]b', 'a>b', 'a}b', 'Good'])).toEqual(['Good']);
+  });
+
+  it('keeps a term of exactly 50 characters and drops one of 51', async () => {
+    expect(await sent(['B'.repeat(50), 'C'.repeat(51)])).toEqual(['B'.repeat(50)]);
+  });
+
+  it('does not split a 2-letter word out of a multi-word name', () => {
+    expect(buildKeyterms(['Li Wei Chen'], [])).toEqual(['Li Wei Chen', 'Wei', 'Chen']);
+  });
+
+  it('lists the default product terms first', () => {
+    expect(buildKeyterms(['Amina'])).toEqual([...PRODUCT_KEYTERMS, 'Amina']);
+  });
+
+  it('cuts the list sent at MAX_KEYTERMS', async () => {
+    const terms = await sent(Array.from({ length: MAX_KEYTERMS + 20 }, (_, i) => `Term${i}`));
+    expect(terms).toHaveLength(MAX_KEYTERMS);
+  });
+});
+
+describe('keyterms rejected by the API', () => {
+  const secretTerm = 'Zxqvwland';
+
+  it('retries once without keyterms after a 422, sends none afterwards and reports a count of 0', async () => {
+    const warnings: unknown[] = [];
+    const logger = { warn: (o: unknown) => warnings.push(o) } as unknown as Logger;
+    const http = vi.fn<HttpFetch>((_url, init) => {
+      const form = init.body as FormData;
+      return Promise.resolve(form.has('keyterms') ? json({ detail: 'bad' }, 422) : json({ text: 'ok' }));
+    });
+    const transcribe = elevenLabsTranscriber('k'.repeat(20), { http, keyterms: [secretTerm, 'Other'], logger });
+    expect(transcribe.keytermCount).toBe(2);
+    expect(await transcribe(audio)).toEqual({ text: 'ok' });
+    expect(http).toHaveBeenCalledTimes(2);
+    expect((http.mock.calls[0]![1].body as FormData).getAll('keyterms')).toEqual([secretTerm, 'Other']);
+    expect((http.mock.calls[1]![1].body as FormData).has('keyterms')).toBe(false);
+    expect(transcribe.keytermCount).toBe(0);
+    await transcribe(audio);
+    expect(http).toHaveBeenCalledTimes(3);
+    expect((http.mock.calls[2]![1].body as FormData).has('keyterms')).toBe(false);
+    expect(warnings).toEqual([{ event: 'stt_keyterms_rejected', status: 422, keyterms: 2 }]);
+    expect(JSON.stringify(warnings)).not.toContain(secretTerm);
+  });
+
+  it('keeps the keyterms when the retry without them is rejected too, as for a corrupt file', async () => {
+    const warnings: unknown[] = [];
+    const logger = { warn: (o: unknown) => warnings.push(o) } as unknown as Logger;
+    let broken = true;
+    const http = vi.fn<HttpFetch>((_url, init) => {
+      const form = init.body as FormData;
+      return Promise.resolve(broken || form.has('keyterms') ? json({ detail: 'bad' }, 400) : json({ text: 'ok' }));
+    });
+    const transcribe = elevenLabsTranscriber('k'.repeat(20), { http, keyterms: ['Amina', 'Other'], logger });
+    await expect(transcribe(audio)).rejects.toBeInstanceOf(SttError);
+    expect(http).toHaveBeenCalledTimes(2);
+    expect(transcribe.keytermCount).toBe(2);
+    expect(warnings).toEqual([]);
+    broken = false;
+    await transcribe(audio).catch(() => undefined);
+    expect(http).toHaveBeenCalledTimes(4);
+    expect((http.mock.calls[2]![1].body as FormData).getAll('keyterms')).toEqual(['Amina', 'Other']);
+  });
+
+  it('does not retry a 401 or a 5xx', async () => {
+    for (const status of [401, 503]) {
+      const http = vi.fn<HttpFetch>(() => Promise.resolve(json({}, status)));
+      await elevenLabsTranscriber('k'.repeat(20), { http, keyterms: ['Amina'] })(audio).catch(() => undefined);
+      expect(http).toHaveBeenCalledTimes(1);
+    }
   });
 });
 

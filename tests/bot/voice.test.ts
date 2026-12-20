@@ -1,4 +1,4 @@
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it, vi } from 'vitest';
 import type Anthropic from '@anthropic-ai/sdk';
 import type { AccessRegister } from '../../src/accessRegister';
 import { elevenLabsTranscriber, MAX_VIDEO_BYTES, MAX_VOICE_BYTES, MAX_VOICE_SECONDS, MEMBER_VOICE_PER_DAY, STT_MODEL, SttIndeterminate, sttCostMicroUsd, type Audio, type Transcriber } from '../../src/model/transcribe';
@@ -415,28 +415,56 @@ describe('voice messages', () => {
   });
 
   it('records the whole reservation when the connection fails after the upload started, and when Scribe answers 5xx', async () => {
-    const reset = await harness(elevenLabsTranscriber('k'.repeat(20), () => Promise.reject(new TypeError('fetch failed'))));
+    const reset = await harness(elevenLabsTranscriber('k'.repeat(20), { http: () => Promise.reject(new TypeError('fetch failed')) }));
     reset.tg.addFile('r', OGG);
     await reset.send(voiceMessage(TG.amina, privateChat(TG.amina), { id: 'r', duration: 60 }));
     expect(reset.tg.lastTextTo(TG.amina.id)).toBe('⚠️ I could not listen to that voice message. Send it again, or type it.');
     expect(await sttUsage(reset)).toEqual([{ pool: 'exec', user: TG.amina.id, cost: sttCostMicroUsd(60) }]);
 
-    const down = await harness(elevenLabsTranscriber('k'.repeat(20), () => Promise.resolve(new Response('{}', { status: 502 }))));
+    const down = await harness(elevenLabsTranscriber('k'.repeat(20), { http: () => Promise.resolve(new Response('{}', { status: 502 })) }));
     down.tg.addFile('d', OGG);
     await down.send(voiceMessage(TG.amina, privateChat(TG.amina), { id: 'd', duration: 45 }));
     expect(await sttUsage(down)).toEqual([{ pool: 'exec', user: TG.amina.id, cost: sttCostMicroUsd(45) }]);
   });
 
   it('books the keyterm price of USD 0.25 an hour when the transcriber sends keyterms', async () => {
-    const h = await harness(elevenLabsTranscriber('k'.repeat(20), () => Promise.resolve(new Response(JSON.stringify({ text: 'hello', audio_duration_secs: 3600 }))), undefined, ['UzSU', 'ORZU']));
+    const h = await harness(elevenLabsTranscriber('k'.repeat(20), { http: () => Promise.resolve(new Response(JSON.stringify({ text: 'hello', audio_duration_secs: 3600 }))), keyterms: ['UzSU', 'ORZU'] }));
     h.tg.addFile('k', OGG);
     h.model.script(text('Hi.'));
     await h.send(voiceMessage(TG.amina, privateChat(TG.amina), { id: 'k', duration: 60 }));
     expect(await sttUsage(h)).toEqual([{ pool: 'exec', user: TG.amina.id, cost: 250_000 }]);
   });
 
+  it('books the plain price of USD 0.20 an hour when the API rejected the keyterms and the retry read the audio', async () => {
+    const http = (_url: string, init: RequestInit): Promise<Response> =>
+      Promise.resolve((init.body as FormData).has('keyterms') ? new Response('{}', { status: 422 }) : new Response(JSON.stringify({ text: 'hello', audio_duration_secs: 3600 })));
+    const h = await harness(elevenLabsTranscriber('k'.repeat(20), { http, keyterms: ['UzSU', 'ORZU'] }));
+    h.tg.addFile('k', OGG);
+    h.model.script(text('Hi.'));
+    await h.send(voiceMessage(TG.amina, privateChat(TG.amina), { id: 'k', duration: 60 }));
+    expect(await sttUsage(h)).toEqual([{ pool: 'exec', user: TG.amina.id, cost: 200_000 }]);
+  });
+
+  it('refuses a recording whose keyterm price of USD 0.25 an hour exceeds the budget, though the plain 0.20 would fit', async () => {
+    // 300 s costs 20,834 micro-USD with keyterms and 16,667 without; the budget is 18,000.
+    const http = vi.fn(() => Promise.resolve(new Response(JSON.stringify({ text: 'hello' }))));
+    const h = await createHarness({ register, transcribe: elevenLabsTranscriber('k'.repeat(20), { http, keyterms: ['UzSU'] }), memberMonthlyBudgetUsd: 0.018 });
+    h.tg.addFile('b', OGG);
+    await h.send(voiceMessage(TG.member, privateChat(TG.member), { id: 'b', duration: 300 }));
+    expect(http).not.toHaveBeenCalled();
+    expect(h.tg.lastTextTo(TG.member.id)).toContain('Rais is');
+  });
+
+  it('accepts the same recording at the plain price when no keyterms are sent', async () => {
+    const http = vi.fn(() => Promise.resolve(new Response(JSON.stringify({ text: 'hello' }))));
+    const h = await createHarness({ register, transcribe: elevenLabsTranscriber('k'.repeat(20), { http }), memberMonthlyBudgetUsd: 0.018 });
+    h.tg.addFile('b', OGG);
+    await h.send(voiceMessage(TG.member, privateChat(TG.member), { id: 'b', duration: 300 }));
+    expect(http).toHaveBeenCalledTimes(1);
+  });
+
   it('records nothing when Scribe rejects the request with a 4xx', async () => {
-    const h = await harness(elevenLabsTranscriber('k'.repeat(20), () => Promise.resolve(new Response('{}', { status: 422 }))));
+    const h = await harness(elevenLabsTranscriber('k'.repeat(20), { http: () => Promise.resolve(new Response('{}', { status: 422 })) }));
     h.tg.addFile('x', OGG);
     await h.send(voiceMessage(TG.amina, privateChat(TG.amina), { id: 'x', duration: 60 }));
     expect(await sttUsage(h)).toEqual([]);
