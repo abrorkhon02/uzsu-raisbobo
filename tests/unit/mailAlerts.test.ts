@@ -406,6 +406,55 @@ describe('mail alerts', () => {
     expect((await store.getMailCursor('INFO_DE'))!.lastUid).toBe(0n);
   });
 
+  it('does not list or read the mailbox on a tick while the budget stays spent', async () => {
+    // 10 micro-USD: above a 1 micro-USD probe, far below the cost of one alert request.
+    const { tick, model, sent, client } = setup({ 1: mail({ subject: 'One' }) }, { execBudgetUsd: 0.00001 });
+
+    await tick();
+    expect(sent).toHaveLength(1);
+    expect(client.listSinceCalls).toHaveLength(1);
+    expect(client.fetchTextsCalls).toHaveLength(1);
+
+    await tick();
+    await tick();
+
+    expect(client.listSinceCalls).toHaveLength(1);
+    expect(client.fetchTextsCalls).toHaveLength(1);
+    expect(client.fetchCalls).toHaveLength(1);
+    expect(model.requests).toEqual([]);
+    expect(sent).toHaveLength(1);
+  });
+
+  it('keeps the cursor at the settled point when the budget notice cannot be posted', async () => {
+    const mails: Record<number, MailText> = {};
+    for (let uid = 1; uid <= 9; uid += 1) mails[uid] = mail({ subject: `S${uid}` });
+    const firstChunk = [1, 2, 3, 4, 5, 6, 7, 8].map((id) => ({
+      id,
+      from: 'Jane Roe <jane@example.org>',
+      subject: `S${id}`,
+      date: NOW.toISOString(),
+      text: 'Hi',
+      attachments: [],
+    }));
+    const budgetUsd = (maxRequestCostMicroUsd(alertRequest('claude-haiku-5-5', firstChunk)) + 100) / 1_000_000;
+    // Send 1 is the alert for S1, send 2 is the budget notice.
+    const { tick, store, model, sent } = setup(mails, {
+      execBudgetUsd: budgetUsd,
+      sendError: (attempt) => (attempt === 2 ? new Error('telegram down') : null),
+    });
+    model.script(
+      text(
+        verdicts({ id: 1, kind: 'application' }, ...[2, 3, 4, 5, 6, 7, 8].map((id) => ({ id, kind: 'drop' }))),
+        { input_tokens: 2000, output_tokens: 1000 },
+      ),
+    );
+
+    await tick();
+
+    expect(sent).toHaveLength(1);
+    expect((await store.getMailCursor('INFO_DE'))!.lastUid).toBe(8n);
+  });
+
   it('keeps the verdicts of chunks classified before the budget ran out and leaves only the unclassified rest waiting', async () => {
     const mails: Record<number, MailText> = {};
     for (let uid = 1; uid <= 9; uid += 1) mails[uid] = mail({ subject: `S${uid}` });
@@ -481,6 +530,8 @@ describe('mail alerts', () => {
     await store.claimJobRun('mail-alerts:INFO_DE:2000', recent);
     await store.claimJobRun('brief:2026-10-08:7001', old);
     await store.claimJobRun('mail-alert-budget:INFO_DE:2026-10', old);
+    await store.claimJobRun('mail-alert-budget:INFO_DE:2026-09', new Date('2026-10-20T08:00:00.000Z'));
+    await store.claimJobRun('mail-alert-budget:INFO_DE:2026-11', new Date('2026-11-03T08:00:00.000Z'));
 
     await tick();
 
@@ -488,6 +539,8 @@ describe('mail alerts', () => {
     expect(store.jobRuns.has('mail-alerts:INFO_DE:2000')).toBe(true);
     expect(store.jobRuns.has('brief:2026-10-08:7001')).toBe(true);
     expect(store.jobRuns.has('mail-alert-budget:INFO_DE:2026-10')).toBe(false);
+    expect(store.jobRuns.has('mail-alert-budget:INFO_DE:2026-09')).toBe(false);
+    expect(store.jobRuns.has('mail-alert-budget:INFO_DE:2026-11')).toBe(true);
   });
 
   it('posts one line for a message that could not be read and moves on without a model call', async () => {

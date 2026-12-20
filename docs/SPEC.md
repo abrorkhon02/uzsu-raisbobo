@@ -1603,7 +1603,10 @@ mailbox". A spent exec pool keeps the verdicts of the chunks already classified:
 that mail is alerted or passed and its cursor recorded, the fixed budget line is
 posted once per mailbox and Berlin month (`mail-alert-budget:<LABEL>:<YYYY-MM>`),
 and only the unclassified rest stays ahead of the cursor until the budget can pay
-for it. While the pool is spent that waiting mail is not reread. The alerts tick
+for it. The cursor is recorded before the budget line is posted, so a failed post
+loses no settled progress. After the budget line, each tick first tries to reserve the
+cost of the smallest possible alert request; while that fails, the waiting mail is
+neither listed nor reread. The alerts tick
 deletes `mail-alerts:` job rows older than 30 days and budget-notice rows of past
 months. `confidential` blocks only the Superheroes topic: alerts on a
 confidential mailbox are the owner's deliberate choice. Masking is defence in

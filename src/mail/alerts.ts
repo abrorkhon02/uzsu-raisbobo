@@ -115,6 +115,9 @@ interface ClassifyItem {
   attachments: string[];
 }
 
+/** An empty message: the cheapest possible alert request, so its cost is the least one call can need. */
+const EMPTY_PROBE_ITEM: ClassifyItem = { id: 0, from: '', subject: '', date: '', text: '', attachments: [] };
+
 /** The one classification request of a batch: no tools, all mail text inside the user-side JSON block. */
 export function alertRequest(model: string, items: readonly ClassifyItem[]): Anthropic.MessageCreateParamsNonStreaming {
   return {
@@ -341,7 +344,7 @@ async function alertMailbox(options: MailAlertsOptions, mailbox: Mailbox, pacer:
   // every tick; a raised budget lets it continue at once.
   const budgetKey = mailAlertBudgetKey(mailbox.label, now);
   if ((await options.store.jobRunStatus(budgetKey)) === 'finished') {
-    const probe = await options.spend.reserve('exec', 1);
+    const probe = await options.spend.reserve('exec', maxRequestCostMicroUsd(alertRequest(options.defaultModel, [EMPTY_PROBE_ITEM])));
     if (probe === 'spent') {
       options.logger.debug({ event: 'mail_alerts_budget_waiting', label: mailbox.label }, 'mail alerts waiting for the monthly budget');
       return;
@@ -419,6 +422,8 @@ async function alertMailbox(options: MailAlertsOptions, mailbox: Mailbox, pacer:
   if (unreadable > 0) notices.push(`${plural(unreadable)} could not be read, check the mailbox`);
   try {
     for (const notice of notices) await post(`Correspondence · ${mailbox.label}: ${notice}`);
+    // Settled progress is saved before the budget line, so a failed budget post cannot lose it.
+    if (spent) await options.store.setMailCursor(mailbox.label, progressState(stored, listing, plan, processed));
     // A spent pool is said once per mailbox and month; classified mail is settled, the rest waits.
     if (spent && (await claimBudgetNotice(options, budgetKey, now))) {
       try {
