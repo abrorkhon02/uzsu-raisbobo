@@ -191,6 +191,15 @@ export const PATCH_NOTES: readonly PatchNote[] = [
       'Mail alerts keep sorted mail when the daily budget runs out.',
     ],
   },
+  {
+    id: '2026-12-21-2',
+    version: '0.14',
+    date: '2026-12-21',
+    title: 'Names heard right',
+    items: [
+      'Rais now spells UzSU, ORZU and member names right when he reads a voice note.',
+    ],
+  },
 ];
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'] as const;

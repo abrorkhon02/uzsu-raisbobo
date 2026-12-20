@@ -111,6 +111,13 @@ Overrules: the label without the colon.
 
 ## Media and voice
 
+### D-022 2026-12-20 Voice notes use Scribe v3 with name hints
+
+Decision: Speech-to-text runs on ElevenLabs Scribe v3 with a list of product terms and member names sent as hints, which raises its price from 0.20 to 0.25 USD per hour of audio. When the API rejects the hints, the note is read again without them and no later note sends any.
+Why: Scribe v1 ignored hints and misspelled names (Rais, UzSU, ORZU, people). The owner approved the cost on 2026-12-20, about 0.04 USD a month at current use.
+Status: in force once the keyterm PR ships.
+Overrules: Scribe v1 without hints.
+
 ### D-018 2026-12-21 Videos and video files are transcribed like voice notes
 
 Decision: A video, or a video sent as a file, that addresses Rais is transcribed and answered like a voice note, with the same caps, spend accounting and trust rules. A video nobody addresses to Rais is never downloaded or transcribed.

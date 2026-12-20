@@ -10,7 +10,7 @@ import { systemClock } from './clock';
 import { loadCalendarConfig } from './calendar/config';
 import { ConfigError, parseEnv } from './config';
 import { startWebServer, type WebServer } from './web/server';
-import { elevenLabsTranscriber } from './model/transcribe';
+import { buildKeyterms, elevenLabsTranscriber } from './model/transcribe';
 import { HttpCodeSource } from './github/code';
 import { HttpGitHubClient } from './github/http';
 import { createHealthChecker } from './health/checks';
@@ -124,7 +124,7 @@ async function main(): Promise<void> {
     webSearchDailyPerUser: env.WEB_SEARCH_DAILY_PER_USER,
     brief,
     register,
-    ...(env.ELEVENLABS_API_KEY === undefined ? {} : { transcribe: elevenLabsTranscriber(env.ELEVENLABS_API_KEY) }),
+    ...(env.ELEVENLABS_API_KEY === undefined ? {} : { transcribe: elevenLabsTranscriber(env.ELEVENLABS_API_KEY, { keyterms: buildKeyterms(people.all.map((person) => person.name)), logger }) }),
     ...(mailboxes !== null ? { mailboxes, mailClientFor } : {}),
     ...(departments !== null
       ? { reminders: { departments, doneStateName: env.DONE_STATE_NAME, reminderHour: env.REMINDER_HOUR } }
