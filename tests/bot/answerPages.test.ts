@@ -164,6 +164,39 @@ describe('a long answer becomes a page', () => {
   });
 });
 
+describe('answers that do not need a page', () => {
+  it('keeps short details in the chat quote, with the pages on and nothing stored', async () => {
+    const h = await harness({ pages: PAGES });
+    const details = '**Team**\n- Odil: lead\n- Jasurbek: logistics\n\nBoth are based in Bonn and answer to the same coordinator, so questions go to one place. ' + 'They meet every Monday to plan the week, share open items and decide who covers the weekend rota. '.repeat(3);
+    h.model.script(text(`${SUMMARY}\n---details---\n${details}`));
+    const stored = vi.spyOn(h.rawStore, 'createAnswerPage');
+
+    await h.send(privateText(TG.amina, QUESTION));
+
+    const html = h.tg.messagesTo(TG.amina.id).map((message) => message.payload.text as string);
+    expect(html).toHaveLength(1);
+    expect(html[0]).toContain('<blockquote expandable><b>Details:</b>\n<b>Team</b>');
+    expect(h.tg.latestShown(TG.amina.id).buttons).toEqual([]);
+    expect(stored).not.toHaveBeenCalled();
+  });
+});
+
+describe('the stored question', () => {
+  it('is cut to 300 characters', async () => {
+    const h = await harness({ pages: PAGES });
+    h.model.script(text(LONG));
+    const question = `${'who is on the Bonn team and what do they do? '.repeat(10)}end`;
+
+    await h.send(privateText(TG.amina, question));
+
+    const id = PAGE_URL.exec(h.tg.latestShown(TG.amina.id).buttons[0]!.webApp!)![1]!;
+    const stored = (await h.rawStore.getAnswerPage(id))!.question;
+    expect(stored.length).toBeLessThanOrEqual(300);
+    expect(stored.startsWith('who is on the Bonn team and what do they do?')).toBe(true);
+    expect(stored).not.toContain('end');
+  });
+});
+
 describe('a long answer that cannot be a page goes out as before', () => {
   async function plain(options: HarnessOptions, ask: (h: Harness) => Promise<void>): Promise<{ htmls: string[]; buttons: string[] }> {
     const h = await harness(options);

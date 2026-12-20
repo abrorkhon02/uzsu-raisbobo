@@ -25,6 +25,7 @@ function followUp(pageId: string, userId: number, createdAt: Date): AnswerFollow
 
 const OLD = 'oldoldoldoldoldoldold_';
 const FRESH = 'freshfreshfreshfresh_-';
+const JUST_IN = 'justjustjustjustjust_-';
 const EDGE = 'edgeedgeedgeedgeedge_-';
 
 function runner(store: Store, clock: () => Date = () => NOW): { run: () => ReturnType<typeof purgeAnswerPages>; logs: string[] } {
@@ -43,6 +44,7 @@ describe('the daily answer page purge', () => {
     const store = await makeStore();
     await store.createAnswerPage(page(OLD, daysAgo(31)));
     await store.createAnswerPage(page(FRESH, daysAgo(29)));
+    await store.createAnswerPage(page(JUST_IN, daysAgo(29.5)));
     await store.createAnswerFollowUp(followUp(OLD, 11, daysAgo(30)));
     await store.createAnswerFollowUp(followUp(FRESH, 11, daysAgo(28)));
 
@@ -54,6 +56,7 @@ describe('the daily answer page purge', () => {
     expect(await store.listAnswerFollowUps(OLD, 11)).toEqual([]);
     expect(await store.getAnswerPage(FRESH)).toMatchObject({ id: FRESH, markdown: 'Summary.\n\nDetails.' });
     expect(await store.getAnswerPageTombstone(FRESH)).toBeNull();
+    expect(await store.getAnswerPage(JUST_IN)).not.toBeNull();
     expect(await store.listAnswerFollowUps(FRESH, 11)).toHaveLength(1);
   });
 

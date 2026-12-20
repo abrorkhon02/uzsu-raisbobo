@@ -35,6 +35,7 @@ import { runStructureRolesTick } from './structure/roles';
 import { seedRegisterFromPeople, syncRegisterFromLinear } from './register/seed';
 import { announcePatchNotes } from './patchNotesAnnounce';
 import { loadRuntimeConfig } from './runtimeConfig';
+import { purgeAnswerPages } from './pages/answerPages';
 import { scheduleEvery } from './scheduler';
 import { loadDepartments } from './reminders/departments';
 import { PrismaStore } from './store/prismaStore';
@@ -135,6 +136,9 @@ async function main(): Promise<void> {
       ? { reminders: { departments, doneStateName: env.DONE_STATE_NAME, reminderHour: env.REMINDER_HOUR } }
       : {}),
     ...(calendarConfig.on ? { calendar: { settings: calendarConfig.settings } } : {}),
+    ...(env.RAIS_PAGES_ORIGIN === undefined
+      ? {}
+      : { pages: { origin: env.RAIS_PAGES_ORIGIN, ...(env.RAIS_WEBAPP_SHORTNAME === undefined ? {} : { shortName: env.RAIS_WEBAPP_SHORTNAME }) } }),
     ...(env.door === null
       ? {}
       : {
@@ -319,6 +323,10 @@ async function main(): Promise<void> {
     app.reminders === null
       ? (): void => {}
       : scheduleEvery(logger, 'reminders', REMINDER_TICK_MS, () => app.reminders!.service.runIfDue(), { runNow: true });
+  const stopPagesPurge =
+    env.RAIS_PAGES_ORIGIN === undefined
+      ? (): void => {}
+      : scheduleEvery(logger, 'answer_pages_purge', 3600000, () => purgeAnswerPages({ store, logger, clock: systemClock }), { runNow: true });
   const stopChatReminders = scheduleEvery(logger, 'chat_reminders', CHAT_REMINDER_TICK_MS, () =>
     runChatReminderTick({ store, api: app.bot.api, logger, clock: systemClock, linkTargets: app.linkTargets }),
     { runNow: true },
@@ -342,14 +350,25 @@ async function main(): Promise<void> {
   if (app.reminders === null) logger.info({ event: 'reminders_off' }, 'reminders off: no config/departments.json');
   // The web server serves the home page (built in memory from site/), the privacy notice and the Google sign-in; it runs only with the calendar on.
   let web: WebServer | null = null;
-  if (calendarConfig.on && app.calendar !== null) {
-    // A port that cannot be bound leaves the calendar's web routes down, never the bot.
-    web = await startWebServer({ port: calendarConfig.settings.port, logger, calendar: app.calendar }).catch((error: unknown) => {
+  const pagesOn = env.RAIS_PAGES_ORIGIN !== undefined;
+  if ((calendarConfig.on && app.calendar !== null) || (pagesOn && env.RAIS_HTTP_PORT !== 0)) {
+    // A port that cannot be bound leaves the web routes down, never the bot.
+    const port = calendarConfig.on ? calendarConfig.settings.port : env.RAIS_HTTP_PORT;
+    web = await startWebServer({
+      port,
+      logger,
+      calendar: calendarConfig.on ? app.calendar : null,
+      ...(pagesOn ? { pages: { store, access: app.access, botToken: env.BOT_TOKEN } } : {}),
+    }).catch((error: unknown) => {
       logError(logger, error, 'http_listen_failed');
       return null;
     });
-    if (web !== null) logger.info({ event: 'calendar_on', port: web.port }, 'calendar on');
-  } else {
+    if (web !== null) {
+      if (calendarConfig.on && app.calendar !== null) logger.info({ event: 'calendar_on', port: web.port }, 'calendar on');
+      if (pagesOn) logger.info({ event: 'answer_pages_on', port: web.port }, 'answer pages on');
+    }
+  }
+  if (!(calendarConfig.on && app.calendar !== null)) {
     logger.info({ event: 'calendar_off', reason: calendarConfig.on ? 'not_wired' : calendarConfig.reason }, 'calendar off');
   }
   if (alertsOff !== null) logger.info({ event: 'application_alerts_off', reason: alertsOff }, 'application alerts off');
@@ -373,6 +392,7 @@ async function main(): Promise<void> {
     stopPoll();
     stopChatReminders();
     stopIdeasDigest();
+    stopPagesPurge();
     void web?.close().catch((error: unknown) => logError(logger, error, 'http_close_failed'));
     // A patch note in flight gets a short bound to record its send before the store closes.
     const announceSettled = Promise.race([announced, new Promise<void>((resolve) => setTimeout(resolve, 5000))]);

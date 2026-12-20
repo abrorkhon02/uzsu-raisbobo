@@ -3,7 +3,12 @@ import type { AddressInfo } from 'node:net';
 import { CALLBACK_PATH, START_PATH } from '../calendar/config';
 import { SCOPE_EVENTS, SCOPE_MEET_SETTINGS } from '../calendar/google';
 import type { CalendarService, CallbackOutcome } from '../calendar/service';
+import type { Access } from '../access';
 import { logError, type Logger } from '../logger';
+import { isPageId, PAGE_DAYS } from '../pages/answerPages';
+import { verifyInitData } from '../pages/initData';
+import { mayOpenPage } from '../pages/pageAccess';
+import type { Store } from '../store/types';
 import { homePage, type HomePage } from './home';
 import { PAGES, privacyPage } from './pages';
 
@@ -28,7 +33,27 @@ const PERMISSION_NAMES: Readonly<Record<string, string>> = {
   [SCOPE_MEET_SETTINGS]: 'Edit and view settings for Google Meet calls Rais creates',
 };
 
-type Route = 'home' | 'privacy' | 'start' | 'callback';
+type Route = 'home' | 'privacy' | 'start' | 'callback' | 'page' | 'pageApi';
+
+/** What the answer page routes need; without it they answer 404. */
+export interface PagesDeps {
+  store: Pick<Store, 'getAnswerPage' | 'getAnswerPageTombstone'>;
+  access: Access;
+  botToken: string;
+  /** The clock for sign-in age and the rate limit; defaults to the system clock. */
+  now?: () => Date;
+}
+
+/** The answer page shell: allows Telegram's script and framing, and nothing else beyond its own origin. */
+export const PAGE_CSP =
+  "default-src 'none'; script-src 'self' 'unsafe-inline' https://telegram.org; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors https://web.telegram.org https://*.telegram.org";
+
+const PAGE_API_MAX_BODY_BYTES = 16 * 1024;
+const RATE_LIMIT_PER_MINUTE = 60;
+const RATE_WINDOW_MS = 60_000;
+const LOOPBACK = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
+const NOT_AVAILABLE_BODY = JSON.stringify({ state: 'not_available' });
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 const ROUTES: Readonly<Record<string, Route>> = {
   '/': 'home',
@@ -43,6 +68,8 @@ export interface WebOptions {
   calendar: CalendarService | null;
   /** Directory holding the site source (index.src.html and fonts); defaults to the repository's site/. */
   siteDir?: string;
+  /** The answer pages; routes /a/<id> and /api/answers/<id> answer 404 without it. */
+  pages?: PagesDeps;
 }
 
 interface Reply {
@@ -85,6 +112,115 @@ function callbackReply(outcome: CallbackOutcome): Reply {
   }
 }
 
+
+const PAGE_SHELL = `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Rais</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script></head>
+<body><pre id="out">Loading</pre>
+<script>
+(function () {
+  var id = location.pathname.split('/').pop();
+  fetch('/api/answers/' + encodeURIComponent(id), {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ initData: window.Telegram && window.Telegram.WebApp ? window.Telegram.WebApp.initData : '' })
+  }).then(function (r) { return r.text(); }).then(function (t) { document.getElementById('out').textContent = t; });
+})();
+</script></body></html>
+`;
+
+/** The key a request is rate limited under: X-Real-IP only when the peer is the local proxy, else the peer address. */
+export function clientKey(request: Pick<IncomingMessage, 'headers' | 'socket'>): string {
+  const peer = request.socket.remoteAddress ?? 'unknown';
+  if (!LOOPBACK.has(peer)) return peer;
+  const real = request.headers['x-real-ip'];
+  return typeof real === 'string' && real.length > 0 && real.length <= 64 ? real : peer;
+}
+
+/** A fixed-window counter per client; entries are dropped once their window has passed. */
+class RateLimiter {
+  private readonly windows = new Map<string, { start: number; count: number }>();
+
+  allow(key: string, nowMs: number): boolean {
+    for (const [name, window] of this.windows) {
+      if (nowMs - window.start >= RATE_WINDOW_MS) this.windows.delete(name);
+    }
+    const window = this.windows.get(key);
+    if (window === undefined) {
+      this.windows.set(key, { start: nowMs, count: 1 });
+      return true;
+    }
+    window.count += 1;
+    return window.count <= RATE_LIMIT_PER_MINUTE;
+  }
+}
+
+class BodyError extends Error {
+  constructor(readonly status: number) {
+    super('body refused');
+  }
+}
+
+async function readJsonBody(request: IncomingMessage): Promise<unknown> {
+  const type = request.headers['content-type'] ?? '';
+  if (type.split(';')[0]?.trim().toLowerCase() !== 'application/json') throw new BodyError(415);
+  const declared = Number(request.headers['content-length'] ?? 0);
+  if (declared > PAGE_API_MAX_BODY_BYTES) throw new BodyError(413);
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of request) {
+    const buffer = typeof chunk === 'string' ? Buffer.from(chunk) : (chunk as Buffer);
+    size += buffer.length;
+    if (size > PAGE_API_MAX_BODY_BYTES) throw new BodyError(413);
+    chunks.push(buffer);
+  }
+  try {
+    return JSON.parse(Buffer.concat(chunks).toString('utf8')) as unknown;
+  } catch {
+    throw new BodyError(400);
+  }
+}
+
+const JSON_TYPE = 'application/json; charset=utf-8';
+
+function jsonReply(status: number, body: unknown): Reply {
+  return { status, body: typeof body === 'string' ? body : JSON.stringify(body), contentType: JSON_TYPE, headers: { 'cache-control': 'no-store' } };
+}
+
+async function pageApiReply(id: string, request: IncomingMessage, pages: PagesDeps, limiter: RateLimiter): Promise<Reply> {
+  const now = pages.now ?? (() => new Date());
+  if (!limiter.allow(clientKey(request), now().getTime())) return jsonReply(429, { state: 'rate_limited' });
+  let body: unknown;
+  try {
+    body = await readJsonBody(request);
+  } catch (error) {
+    if (error instanceof BodyError) return jsonReply(error.status, { state: 'bad_request' });
+    throw error;
+  }
+  const initData = typeof body === 'object' && body !== null ? (body as { initData?: unknown }).initData : undefined;
+  if (typeof initData !== 'string') return jsonReply(400, { state: 'bad_request' });
+  const user = verifyInitData(initData, pages.botToken, now());
+  if (user === null) return jsonReply(403, NOT_AVAILABLE_BODY);
+  const tombstone = await pages.store.getAnswerPageTombstone(id);
+  if (tombstone !== null) return jsonReply(410, { state: 'removed', removedAt: tombstone.deletedAt.toISOString() });
+  const page = await pages.store.getAnswerPage(id);
+  if (page === null) return jsonReply(403, NOT_AVAILABLE_BODY);
+  if (!(await mayOpenPage(pages.access, user.userId, page))) return jsonReply(403, NOT_AVAILABLE_BODY);
+  return jsonReply(200, {
+    question: page.question,
+    createdAt: page.createdAt.toISOString(),
+    removeAt: new Date(page.createdAt.getTime() + PAGE_DAYS * DAY_MS).toISOString(),
+    markdown: page.markdown,
+  });
+}
+
+function matchPage(pathname: string): { route: 'page' | 'pageApi'; id: string } | null {
+  const page = /^\/a\/([^/]+)$/.exec(pathname);
+  if (page !== null) return { route: 'page', id: page[1]! };
+  const api = /^\/api\/answers\/([^/]+)$/.exec(pathname);
+  return api !== null ? { route: 'pageApi', id: api[1]! } : null;
+}
+
 async function routeReply(route: Route, url: URL, request: IncomingMessage, calendar: CalendarService | null, home: HomePage | null): Promise<Reply> {
   if (route === 'home') {
     if (home === null) {
@@ -120,15 +256,35 @@ export function createWebHandler(
   home: HomePage | null,
 ): (request: IncomingMessage, response: ServerResponse) => void {
   const { logger } = options;
+  const limiter = new RateLimiter();
   const handle = async (request: IncomingMessage, response: ServerResponse): Promise<void> => {
     let route: Route | undefined;
+    let pageId: string | undefined;
     let reply: Reply;
     try {
       const url = new URL(request.url ?? '/', 'http://localhost');
-      route = ROUTES[url.pathname];
-      if (route === undefined) reply = { status: 404, body: PAGES.notFound() };
-      else if (request.method !== 'GET') reply = { status: 405, body: PAGES.methodNotAllowed(), headers: { allow: 'GET' } };
-      else reply = await routeReply(route, url, request, options.calendar, home);
+      const pageMatch = matchPage(url.pathname);
+      if (pageMatch !== null) {
+        route = pageMatch.route;
+        pageId = pageMatch.id;
+        if (options.pages === undefined || !isPageId(pageMatch.id)) reply = { status: 404, body: PAGES.notFound() };
+        else if (route === 'page') {
+          reply =
+            request.method === 'GET'
+              ? { status: 200, body: PAGE_SHELL, headers: { 'content-security-policy': PAGE_CSP, 'cache-control': 'no-store' } }
+              : { status: 405, body: PAGES.methodNotAllowed(), headers: { allow: 'GET' } };
+        } else {
+          reply =
+            request.method === 'POST'
+              ? await pageApiReply(pageMatch.id, request, options.pages, limiter)
+              : { ...jsonReply(405, { state: 'method_not_allowed' }), headers: { allow: 'POST', 'cache-control': 'no-store' } };
+        }
+      } else {
+        route = ROUTES[url.pathname];
+        if (route === undefined) reply = { status: 404, body: PAGES.notFound() };
+        else if (request.method !== 'GET') reply = { status: 405, body: PAGES.methodNotAllowed(), headers: { allow: 'GET' } };
+        else reply = await routeReply(route, url, request, options.calendar, home);
+      }
     } catch (error) {
       logError(logger, error, 'http_handler_failed');
       reply = { status: 500, body: PAGES.error() };
@@ -143,7 +299,11 @@ export function createWebHandler(
     for (const [name, value] of Object.entries(reply.headers ?? {})) response.setHeader(name, value);
     response.setHeader('content-type', reply.contentType ?? 'text/html; charset=utf-8');
     response.end(reply.body);
-    logger.info({ event: 'http_request', route: route ?? 'unknown', status: reply.status }, 'http request');
+    if (route === 'page' || route === 'pageApi') {
+      logger.info({ event: 'answer_page_request', id: pageId !== undefined && isPageId(pageId) ? pageId : 'invalid', status: reply.status }, 'answer page request');
+    } else {
+      logger.info({ event: 'http_request', route: route ?? 'unknown', status: reply.status }, 'http request');
+    }
   };
   return (request, response) => {
     handle(request, response).catch((error: unknown) => {
