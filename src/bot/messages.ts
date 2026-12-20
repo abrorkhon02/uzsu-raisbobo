@@ -20,7 +20,7 @@ import type { LinearClient } from '../linear/types';
 import type { OfficerScopes } from '../linear/officerScope';
 import { normalizeThreadId } from '../statusRoundRules';
 import { resolveStatusReply, type StatusAudience, type StatusReply } from '../statusRound';
-import type { MemberRequestOutcome, Store } from '../store/types';
+import type { MemberRequestOutcome, PageTier, Store } from '../store/types';
 import type { SpendLedger } from '../model/spend';
 import { MEMBER_VOICE_PER_DAY, type Transcriber } from '../model/transcribe';
 import { splitMessage, truncate, type Pick } from '../text';
@@ -71,6 +71,8 @@ export interface MessageHandlerOptions {
   transcribe?: Transcriber;
   /** Our own Telegram chats from configuration; the bot's username is added per turn. */
   linkTargets: TelegramTargets;
+  /** Answer pages: the public host and the Mini App short name. Absent or without a host, long answers stay chat messages. */
+  pages?: { origin: string; shortName?: string };
 }
 
 /** The bot's own mentions in a text: whether there is one, and the handles to cut from the text. */
@@ -861,7 +863,7 @@ function htmlSender(turn: Turn, allowed: () => Promise<boolean>): (html: string)
 }
 
 /** Sends a model answer as formatted HTML with its details folded, or a fixed line as plain text; null sends nothing. */
-function replySender(turn: Turn, allowed: () => Promise<boolean>, tier: 'exec' | 'member'): (reply: Reply | null) => Promise<void> {
+function replySender(turn: Turn, allowed: () => Promise<boolean>, tier: 'exec' | 'member', pageTier: PageTier = tier): (reply: Reply | null) => Promise<void> {
   const { ctx, placement, options } = turn;
   return async (reply) => {
     if (reply === null) return;
@@ -877,6 +879,24 @@ function replySender(turn: Turn, allowed: () => Promise<boolean>, tier: 'exec' |
         ...(options.memberVisible ? { memberVisible: options.memberVisible } : {}),
         // A code answer is judged on the text that goes out and is recorded; the one owner of the rule is `withholdAnswer`.
         ...(reply.code === true ? { screen: { refuses: withholdAnswer, withheld: CODE_WITHHELD_NOTICE } } : {}),
+        // A long answer becomes a page, except a code answer, which is screened and never stored.
+        ...(options.pages && reply.code !== true
+          ? {
+              page: {
+                store: options.store,
+                origin: options.pages.origin,
+                shortName: options.pages.shortName,
+                botUsername: ctx.me.username,
+                chatId: placement.chatId,
+                askerId: turn.asker.id,
+                threadId: placement.threadId ?? null,
+                isPrivate: turn.isPrivate,
+                requiredTier: pageTier,
+                question: turn.text,
+                clock: options.clock,
+              },
+            }
+          : {}),
         sent: (messageId, shown) => {
           if (!turn.isPrivate) options.answers?.add(placement.chatId, messageId);
           recordAnswer(turn, messageId, shown);
@@ -1020,7 +1040,7 @@ async function handleMember(turn: Turn, askerId: number, officer: boolean): Prom
   } finally {
     await live.stop();
   }
-  await replySender(turn, allowed, 'member')(settleFollowUp(turn, answer));
+  await replySender(turn, allowed, 'member', officer ? 'officer' : 'member')(settleFollowUp(turn, answer));
   rememberExchange(turn, question, answer);
 }
 

@@ -76,9 +76,10 @@ function insideFence(spans: readonly FenceSpan[], index: number): boolean {
  * does not end anything, and a cut never falls inside one: it moves before the
  * opening fence line when text precedes it, otherwise after the closing fence.
  * Details of at most FOLD_DETAILS_CHARS are not folded: the whole answer is the
- * summary, without the marker line.
+ * summary, without the marker line. `cap` replaces the tier's cap on the
+ * details; Infinity keeps them whole.
  */
-export function parseAnswer(text: string, tier: AnswerTier): AnswerParts {
+export function parseAnswer(text: string, tier: AnswerTier, cap: number = MAX_DETAILS_CHARS[tier]): AnswerParts {
   const lines = text.replace(/\r\n?/g, '\n').trim().split('\n');
   const spans = fenceSpans(lines);
   const marker = lines.findIndex((line, index) => line.trim() === DETAILS_MARKER && !insideFence(spans, index));
@@ -103,7 +104,7 @@ export function parseAnswer(text: string, tier: AnswerTier): AnswerParts {
     rest = [...paragraph.slice(cut), ...(paragraphEnd < 0 ? [] : lines.slice(paragraphEnd))].join('\n').trim();
     if (rest.length <= FOLD_DETAILS_CHARS) return { summary: lines.join('\n'), details: null };
   }
-  return { summary, details: rest.length === 0 ? null : capDetails(rest, MAX_DETAILS_CHARS[tier]) };
+  return { summary, details: rest.length === 0 ? null : capDetails(rest, cap) };
 }
 
 /** A page the answer drew on. */

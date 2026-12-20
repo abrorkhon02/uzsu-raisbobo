@@ -76,6 +76,8 @@ export interface ShownButton {
   text: string;
   data?: string;
   url?: string;
+  /** The address a Mini App button opens. */
+  webApp?: string;
 }
 
 /** A message as the chat shows it now: last text and current inline buttons. */
@@ -92,12 +94,13 @@ export interface ShownMessage {
 }
 
 function inlineButtons(markup: unknown): ShownButton[] {
-  const rows = (markup as { inline_keyboard?: { text: string; callback_data?: string; url?: string }[][] } | undefined)?.inline_keyboard;
+  const rows = (markup as { inline_keyboard?: { text: string; callback_data?: string; url?: string; web_app?: { url: string } }[][] } | undefined)?.inline_keyboard;
   return rows
     ? rows.flat().map((b) => ({
         text: b.text,
         ...(b.callback_data === undefined ? {} : { data: b.callback_data }),
         ...(b.url === undefined ? {} : { url: b.url }),
+        ...(b.web_app === undefined ? {} : { webApp: b.web_app.url }),
       }))
     : [];
 }

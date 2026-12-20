@@ -18,6 +18,8 @@ export const SAVE_FOR_MEMBERS_BUTTON = 'Members too';
 export const SAVE_QUESTION = 'Confidential for leadership, or shareable with members?';
 /** First line inside the collapsed details of an answer. */
 export const DETAILS_TITLE = 'Details:';
+/** The button under a summary whose full answer is on a page. */
+export const OPEN_FULL_ANSWER_BUTTON = 'Open full answer';
 export const OPEN_IN_ADMIN = 'Open in admin';
 
 /** First line of every comment the bot writes in Linear for an add_comment action. */

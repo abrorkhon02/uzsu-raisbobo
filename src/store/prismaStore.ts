@@ -11,6 +11,11 @@ import { isUniqueViolation } from './uniqueViolation';
 import { REMINDER_CLAIM_LEASE_MS } from './types';
 import type {
   ActionLogEntry,
+  AnswerFollowUp,
+  AnswerPage,
+  AnswerPagePurge,
+  AnswerPageTombstone,
+  PageTier,
   CalendarAccount,
   CalendarLinkRequest,
   CalendarMeeting,
@@ -1390,6 +1395,69 @@ export class PrismaStore extends PrismaReminderStore implements Store {
     return this.prisma.$executeRaw`DELETE FROM "calendar_meetings" WHERE "end_at" < ${before} AND "state" IN ('active', 'cancelled')`;
   }
 
+  async createAnswerPage(page: AnswerPage): Promise<void> {
+    await this.prisma.$executeRaw`
+      INSERT INTO "answer_pages" ("id", "chat_id", "asker_id", "thread_id", "required_tier", "question", "markdown", "created_at")
+      VALUES (${page.id}, ${BigInt(page.chatId)}, ${BigInt(page.askerId)}, ${page.threadId}, ${page.requiredTier}, ${page.question}, ${page.markdown}, ${page.createdAt})`;
+  }
+
+  async getAnswerPage(id: string): Promise<AnswerPage | null> {
+    const rows = await this.prisma.$queryRaw<AnswerPageRow[]>`
+      SELECT "id", "chat_id", "asker_id", "thread_id", "required_tier", "question", "markdown", "created_at" FROM "answer_pages" WHERE "id" = ${id}`;
+    const row = rows[0];
+    if (row === undefined) return null;
+    return {
+      id: row.id,
+      chatId: Number(row.chat_id),
+      askerId: Number(row.asker_id),
+      threadId: row.thread_id,
+      requiredTier: row.required_tier,
+      question: row.question,
+      markdown: row.markdown,
+      createdAt: row.created_at,
+    };
+  }
+
+  async getAnswerPageTombstone(id: string): Promise<AnswerPageTombstone | null> {
+    const rows = await this.prisma.$queryRaw<{ id: string; deleted_at: Date }[]>`SELECT "id", "deleted_at" FROM "answer_page_tombstones" WHERE "id" = ${id}`;
+    return rows[0] === undefined ? null : { id: rows[0].id, deletedAt: rows[0].deleted_at };
+  }
+
+  purgeAnswerPages(pagesBefore: Date, tombstonesBefore: Date, now: Date): Promise<AnswerPagePurge> {
+    return this.prisma.$transaction(async (tx) => {
+      // The tombstones of this run are written after the old ones are pruned, so a fresh one can never be pruned by the same run.
+      const tombstones = await tx.$executeRaw`DELETE FROM "answer_page_tombstones" WHERE "deleted_at" < ${tombstonesBefore}`;
+      const gone = await tx.$queryRaw<{ id: string }[]>`DELETE FROM "answer_pages" WHERE "created_at" < ${pagesBefore} RETURNING "id"`;
+      if (gone.length > 0) {
+        await tx.$executeRaw`
+          INSERT INTO "answer_page_tombstones" ("id", "deleted_at") SELECT unnest(${gone.map((row) => row.id)}::varchar[]), ${now}
+          ON CONFLICT ("id") DO UPDATE SET "deleted_at" = EXCLUDED."deleted_at"`;
+      }
+      return { pages: gone.length, tombstones };
+    });
+  }
+
+  async createAnswerFollowUp(followUp: AnswerFollowUp): Promise<void> {
+    await this.prisma.$executeRaw`
+      INSERT INTO "answer_follow_ups" ("id", "page_id", "user_id", "question", "answer", "posted_at", "created_at")
+      VALUES (${followUp.id}::uuid, ${followUp.pageId}, ${BigInt(followUp.userId)}, ${followUp.question}, ${followUp.answer}, ${followUp.postedAt}, ${followUp.createdAt})`;
+  }
+
+  async listAnswerFollowUps(pageId: string, userId: number): Promise<AnswerFollowUp[]> {
+    const rows = await this.prisma.$queryRaw<AnswerFollowUpRow[]>`
+      SELECT "id"::text AS "id", "page_id", "user_id", "question", "answer", "posted_at", "created_at" FROM "answer_follow_ups"
+      WHERE "page_id" = ${pageId} AND "user_id" = ${BigInt(userId)} ORDER BY "created_at", "id"`;
+    return rows.map((row) => ({
+      id: row.id,
+      pageId: row.page_id,
+      userId: Number(row.user_id),
+      question: row.question,
+      answer: row.answer,
+      postedAt: row.posted_at,
+      createdAt: row.created_at,
+    }));
+  }
+
   async recordGroupMembership(event: GroupMembershipEvent): Promise<GroupMembershipResult> {
     const duplicateUsernames = await this.prisma.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(${REGISTER_LOCK_KEY})`;
@@ -1939,6 +2007,27 @@ function toMeeting(row: MeetingRow): CalendarMeeting {
     revision: row.revision,
     cancelledAt: row.cancelled_at,
   };
+}
+
+interface AnswerPageRow {
+  id: string;
+  chat_id: bigint;
+  asker_id: bigint;
+  thread_id: number | null;
+  required_tier: PageTier;
+  question: string;
+  markdown: string;
+  created_at: Date;
+}
+
+interface AnswerFollowUpRow {
+  id: string;
+  page_id: string;
+  user_id: bigint;
+  question: string;
+  answer: string;
+  posted_at: Date | null;
+  created_at: Date;
 }
 
 interface LinkRequestRow {

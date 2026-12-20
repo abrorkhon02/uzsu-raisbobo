@@ -645,6 +645,47 @@ export interface CalendarLinkRequest extends NewCalendarLinkRequest {
   revokedAt: Date | null;
 }
 
+/** The tier an answer was produced under; a page opens only for a reader of at least this tier. */
+export type PageTier = 'exec' | 'officer' | 'member';
+
+/** A long model answer stored as a page; the id is the only public handle. */
+export interface AnswerPage {
+  /** 128 random bits in base64url (22 characters). */
+  id: string;
+  chatId: number;
+  askerId: number;
+  threadId: number | null;
+  requiredTier: PageTier;
+  /** The question, cut short; the page title. */
+  question: string;
+  /** The full model answer, summary and details. */
+  markdown: string;
+  createdAt: Date;
+}
+
+/** What is left of a deleted page: its id and when it went. */
+export interface AnswerPageTombstone {
+  id: string;
+  deletedAt: Date;
+}
+
+/** A follow-up question asked on a page, and its answer. */
+export interface AnswerFollowUp {
+  id: string;
+  pageId: string;
+  userId: number;
+  question: string;
+  answer: string;
+  postedAt: Date | null;
+  createdAt: Date;
+}
+
+/** What one run of the page purge removed. */
+export interface AnswerPagePurge {
+  pages: number;
+  tombstones: number;
+}
+
 export interface Store extends ReminderStore {
   createPending(action: NewPendingAction): Promise<void>;
   setCardMessage(id: string, messageId: number): Promise<void>;
@@ -1060,4 +1101,17 @@ export interface Store extends ReminderStore {
    * are kept whatever their age: they name an event cleanup may still have to delete.
    */
   pruneCalendarMeetings(before: Date): Promise<number>;
+  /** Stores a new answer page; rejects when the id is taken. */
+  createAnswerPage(page: AnswerPage): Promise<void>;
+  getAnswerPage(id: string): Promise<AnswerPage | null>;
+  /** The record of a deleted page, or null when the id was never deleted or its record is gone. */
+  getAnswerPageTombstone(id: string): Promise<AnswerPageTombstone | null>;
+  /**
+   * The daily page purge, in one transaction: deletes the pages created before `pagesBefore` with their follow-ups,
+   * writes one tombstone per deleted page at `now`, and deletes the tombstones older than `tombstonesBefore`.
+   */
+  purgeAnswerPages(pagesBefore: Date, tombstonesBefore: Date, now: Date): Promise<AnswerPagePurge>;
+  createAnswerFollowUp(followUp: AnswerFollowUp): Promise<void>;
+  /** One person's follow-ups on a page, oldest first. */
+  listAnswerFollowUps(pageId: string, userId: number): Promise<AnswerFollowUp[]>;
 }

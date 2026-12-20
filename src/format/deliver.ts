@@ -1,8 +1,10 @@
 import { GrammyError, InlineKeyboard, type Api } from 'grammy';
-import type { Logger } from '../logger';
+import { errorSummary, type Logger } from '../logger';
+import { needsPage, newPageId, pageLink } from '../pages/answerPages';
+import type { PageTier, Store } from '../store/types';
 import { placementOptions, type Placement } from '../services/actions';
 import { parseAnswer, sourceButtons, type AnswerSource, type AnswerTier } from './answer';
-import { DETAILS_TITLE } from '../copy';
+import { DETAILS_TITLE, OPEN_FULL_ANSWER_BUTTON } from '../copy';
 import { escapeText, expandableQuote, htmlToPlain, toPlainText, toTelegramHtml } from './html';
 import { splitMessage, truncate, visibleLength, TELEGRAM_MAX_TEXT } from '../text';
 import { filterLinks, filterPlainLinks, inertAddresses, type LinkPolicy } from './links';
@@ -116,7 +118,28 @@ export interface DeliverOptions {
   links: LinkPolicy;
   /** The output screen of this answer, when it has one; see `deliverAnswer`. */
   screen?: OutputScreen;
+  /** Sends a long answer as its summary and a button to a stored page; see `deliverAnswer`. Never set with a screen. */
+  page?: PageOptions;
 }
+
+/** Where and for whom a long answer is stored as a page. */
+export interface PageOptions {
+  store: Pick<Store, 'createAnswerPage'>;
+  /** The public host of the pages and the Mini App short name; either may be unset, which turns the button off where it is needed. */
+  origin: string | undefined;
+  shortName: string | undefined;
+  botUsername: string | undefined;
+  chatId: number;
+  askerId: number;
+  threadId: number | null;
+  isPrivate: boolean;
+  requiredTier: PageTier;
+  question: string;
+  clock: () => Date;
+}
+
+/** The longest question stored with a page. */
+const PAGE_QUESTION_CHARS = 300;
 
 /** A check on the final text of an answer: `refuses` judges one text, and `withheld` is sent and recorded in place of a refused answer. */
 export interface OutputScreen {
@@ -131,6 +154,11 @@ export interface OutputScreen {
  * sources line is built when it is sent, so a page that closed meanwhile is
  * left out of it.
  *
+ * With a `page` option and no `screen`, an answer that needs a page
+ * (`needsPage`) is stored whole and only its summary is sent, with a button to
+ * the page above the source buttons on the last part. When the page cannot
+ * be linked or stored, the answer goes out as it would without the option.
+ *
  * With a `screen`, every text the answer would send or record is built first,
  * after every transform (formatting, the link rule, the cut, the plain
  * fallback), and judged before anything goes out: when the screen refuses any
@@ -138,7 +166,8 @@ export interface OutputScreen {
  */
 export async function deliverAnswer(options: DeliverOptions, text: string, sources: readonly AnswerSource[]): Promise<void> {
   const { api, logger, placement, allowed, tier, links } = options;
-  const { summary, details } = parseAnswer(text, tier);
+  const paged = options.page !== undefined && options.screen === undefined ? await storePage(options, text, tier) : null;
+  const { summary, details } = paged === null ? parseAnswer(text, tier) : { summary: paged.summary, details: null };
   // A member answer shows only pages members can still read.
   const readable = (list: readonly AnswerSource[]): AnswerSource[] =>
     tier === 'member' && options.memberVisible
@@ -186,23 +215,65 @@ export async function deliverAnswer(options: DeliverOptions, text: string, sourc
   }
   for (const part of lead) if (!(await send(part))) return;
   // The sources buttons are built now (a page that closed meanwhile is left out), on the last part.
-  const sourcesKeyboard = sourceKeyboard(readable(sources));
+  const sourcesKeyboard = sourceKeyboard(readable(sources), paged?.button);
   for (const [index, part] of rest.entries()) {
     const last = index === rest.length - 1;
     if (!(await send(part, singlePlain, last ? sourcesKeyboard : undefined))) return;
   }
 }
 
-/** The inline keyboard of source links, one button per row; undefined when there are none. */
-function sourceKeyboard(sources: readonly AnswerSource[]): InlineKeyboard | undefined {
+/** The inline keyboard of the page button, when there is one, and the source links, one button per row; undefined when there are none. */
+function sourceKeyboard(sources: readonly AnswerSource[], page?: PageButton): InlineKeyboard | undefined {
   const buttons = sourceButtons(sources);
-  if (buttons.length === 0) return undefined;
+  if (buttons.length === 0 && page === undefined) return undefined;
   const keyboard = new InlineKeyboard();
+  if (page !== undefined) {
+    if (page.kind === 'web_app') keyboard.webApp(OPEN_FULL_ANSWER_BUTTON, page.url);
+    else keyboard.url(OPEN_FULL_ANSWER_BUTTON, page.url);
+    if (buttons.length > 0) keyboard.row();
+  }
   for (const [index, button] of buttons.entries()) {
     keyboard.url(button.text, button.url);
     if (index < buttons.length - 1) keyboard.row();
   }
   return keyboard;
+}
+
+type PageButton = NonNullable<ReturnType<typeof pageLink>>;
+
+/**
+ * Stores the whole answer as a page when it needs one. Returns the summary to
+ * send and the button, or null when the answer stays a plain message: it does
+ * not need a page, no link can be made, or the page could not be stored. Logs
+ * the id on failure, never the question or the answer.
+ */
+async function storePage(options: DeliverOptions, text: string, tier: AnswerTier): Promise<{ summary: string; button: PageButton } | null> {
+  const page = options.page!;
+  const full = parseAnswer(text, tier, Infinity);
+  if (full.details === null || !needsPage(full.summary, full.details)) return null;
+  const id = newPageId();
+  const button = pageLink({ origin: page.origin, shortName: page.shortName, botUsername: page.botUsername, id, isPrivate: page.isPrivate });
+  if (button === null) {
+    options.logger.info({ event: 'answer_page_fallback', reason: 'no_link' }, 'answer page not linked, answer sent in the chat');
+    return null;
+  }
+  try {
+    await page.store.createAnswerPage({
+      id,
+      chatId: page.chatId,
+      askerId: page.askerId,
+      threadId: page.threadId,
+      requiredTier: page.requiredTier,
+      question: truncate(page.question, PAGE_QUESTION_CHARS),
+      markdown: `${full.summary}\n\n${full.details}`,
+      createdAt: page.clock(),
+    });
+  } catch (error) {
+    options.logger.warn({ event: 'answer_page_fallback', reason: 'store_failed', err: errorSummary(error) }, 'answer page not stored, answer sent in the chat');
+    return null;
+  }
+  options.logger.info({ event: 'answer_page_created', pageId: id }, 'answer page created');
+  return { summary: full.summary, button };
 }
 
 /**

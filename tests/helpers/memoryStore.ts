@@ -11,6 +11,10 @@ import { REMINDER_CLAIM_LEASE_MS } from '../../src/store/types';
 import type {
   CalendarAccount,
   CalendarLinkRequest,
+  AnswerFollowUp,
+  AnswerPage,
+  AnswerPagePurge,
+  AnswerPageTombstone,
   CalendarMeeting,
   CalendarMeetingChange,
   NewCalendarMeeting,
@@ -106,6 +110,10 @@ export class MemoryStore extends MemoryReminderStore implements Store {
   readonly calendarLinkRequests = new Map<string, CalendarLinkRequest>();
   /** Meetings Rais created, by id. */
   readonly calendarMeetings = new Map<string, CalendarMeeting>();
+  /** Answer pages, their tombstones and their follow-ups, by id. */
+  readonly answerPages = new Map<string, AnswerPage>();
+  readonly answerPageTombstones = new Map<string, AnswerPageTombstone>();
+  readonly answerFollowUps = new Map<string, AnswerFollowUp>();
 
   createPending(action: NewPendingAction): Promise<void> {
     if (this.pending.has(action.id)) return Promise.reject(new Error('duplicate id'));
@@ -1521,6 +1529,55 @@ export class MemoryStore extends MemoryReminderStore implements Store {
       }
     }
     return Promise.resolve(count);
+  }
+
+  createAnswerPage(page: AnswerPage): Promise<void> {
+    if (this.answerPages.has(page.id)) return Promise.reject(new Error('duplicate id'));
+    this.answerPages.set(page.id, structuredClone(page));
+    return Promise.resolve();
+  }
+
+  getAnswerPage(id: string): Promise<AnswerPage | null> {
+    const page = this.answerPages.get(id);
+    return Promise.resolve(page === undefined ? null : structuredClone(page));
+  }
+
+  getAnswerPageTombstone(id: string): Promise<AnswerPageTombstone | null> {
+    const tombstone = this.answerPageTombstones.get(id);
+    return Promise.resolve(tombstone === undefined ? null : structuredClone(tombstone));
+  }
+
+  purgeAnswerPages(pagesBefore: Date, tombstonesBefore: Date, now: Date): Promise<AnswerPagePurge> {
+    let tombstones = 0;
+    for (const [id, row] of this.answerPageTombstones) {
+      if (row.deletedAt < tombstonesBefore) {
+        this.answerPageTombstones.delete(id);
+        tombstones += 1;
+      }
+    }
+    let pages = 0;
+    for (const [id, row] of this.answerPages) {
+      if (row.createdAt >= pagesBefore) continue;
+      this.answerPages.delete(id);
+      this.answerPageTombstones.set(id, { id, deletedAt: now });
+      for (const [followId, followUp] of this.answerFollowUps) if (followUp.pageId === id) this.answerFollowUps.delete(followId);
+      pages += 1;
+    }
+    return Promise.resolve({ pages, tombstones });
+  }
+
+  createAnswerFollowUp(followUp: AnswerFollowUp): Promise<void> {
+    if (!this.answerPages.has(followUp.pageId)) return Promise.reject(new Error('no such page'));
+    if (this.answerFollowUps.has(followUp.id)) return Promise.reject(new Error('duplicate id'));
+    this.answerFollowUps.set(followUp.id, structuredClone(followUp));
+    return Promise.resolve();
+  }
+
+  listAnswerFollowUps(pageId: string, userId: number): Promise<AnswerFollowUp[]> {
+    const rows = [...this.answerFollowUps.values()]
+      .filter((row) => row.pageId === pageId && row.userId === userId)
+      .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime() || (a.id < b.id ? -1 : 1));
+    return Promise.resolve(structuredClone(rows));
   }
 }
 

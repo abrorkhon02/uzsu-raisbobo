@@ -153,6 +153,8 @@ export interface AppOptions {
   code?: { source: CodeSource; repos: readonly string[] };
   /** The owner's Telegram user id: the idea box digest, /ideas and the Take and Skip buttons exist only with it; null or absent turns the inbox off. */
   ideasOwner?: number | null;
+  /** Answer pages: the public host and the Mini App short name; absent when the pages are off. */
+  pages?: { origin: string; shortName?: string };
 }
 
 export interface App {
@@ -490,6 +492,7 @@ export function createApp(options: AppOptions): App {
     ...(options.transcribe ? { transcribe: options.transcribe } : {}),
     linkTargets,
     ...(memberVisible ? { memberVisible } : {}),
+    ...(options.pages ? { pages: options.pages } : {}),
   });
   bot.use(messages.composer);
 

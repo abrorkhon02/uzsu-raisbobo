@@ -434,4 +434,22 @@ describe('Notion workspaces', () => {
     expect(() => parseEnv({ ...VALID, NOTION_TOKEN_UK: bad })).toThrow(/NOTION_TOKEN_UK: must be a Notion token without spaces/);
     expect(() => parseEnv({ ...VALID, NOTION_TOKEN_UK: bad })).not.toThrow(bad);
   });
+
+  it('reads the answer page host as a bare host from a bare host or an https address, and leaves both unset by default', () => {
+    expect(parseEnv({ ...VALID }).RAIS_PAGES_ORIGIN).toBeUndefined();
+    expect(parseEnv({ ...VALID }).RAIS_WEBAPP_SHORTNAME).toBeUndefined();
+    expect(parseEnv({ ...VALID, RAIS_PAGES_ORIGIN: 'rais.example.org' }).RAIS_PAGES_ORIGIN).toBe('rais.example.org');
+    expect(parseEnv({ ...VALID, RAIS_PAGES_ORIGIN: ' https://rais.example.org/ ' }).RAIS_PAGES_ORIGIN).toBe('rais.example.org');
+    expect(parseEnv({ ...VALID, RAIS_PAGES_ORIGIN: '' }).RAIS_PAGES_ORIGIN).toBeUndefined();
+  });
+
+  it('refuses an answer page host with a path, a scheme other than https or spaces, and a bad Mini App short name', () => {
+    for (const bad of ['http://rais.example.org', 'rais.example.org/pages', 'rais', 'rais example.org']) {
+      expect(() => parseEnv({ ...VALID, RAIS_PAGES_ORIGIN: bad }), bad).toThrow(/RAIS_PAGES_ORIGIN/);
+    }
+    expect(parseEnv({ ...VALID, RAIS_WEBAPP_SHORTNAME: 'rais_App1' }).RAIS_WEBAPP_SHORTNAME).toBe('rais_App1');
+    for (const bad of ['ab', 'has-dash', 'x'.repeat(31)]) {
+      expect(() => parseEnv({ ...VALID, RAIS_WEBAPP_SHORTNAME: bad }), bad).toThrow(/RAIS_WEBAPP_SHORTNAME/);
+    }
+  });
 });

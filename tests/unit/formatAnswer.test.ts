@@ -25,6 +25,14 @@ describe('parseAnswer', () => {
     expect(parseAnswer('summary\n---details---\n', 'exec')).toEqual({ summary: 'summary', details: null });
   });
 
+  it('keeps the details whole when the cap is Infinity and cuts them at the tier cap otherwise', () => {
+    const long = 'Detail line.\n'.repeat(400).trim();
+    const text = `Summary.\n---details---\n${long}`;
+    expect(parseAnswer(text, 'exec', Infinity).details).toBe(long);
+    expect(parseAnswer(text, 'exec').details!.length).toBeLessThanOrEqual(3000);
+    expect(parseAnswer(text, 'exec', 100).details!.length).toBeLessThanOrEqual(100);
+  });
+
   it('treats details with an empty summary as the whole answer', () => {
     expect(parseAnswer('---details---\nOnly details.', 'exec')).toEqual({ summary: 'Only details.', details: null });
   });
