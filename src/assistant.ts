@@ -14,7 +14,7 @@ import { usageCost, webSearchRequests } from './model/cost';
 import { fileBlock, type AttachedFile } from './model/files';
 import { SourceCollector, type AnswerSource } from './format/answer';
 import { normalizeTurnUrl } from './format/links';
-import { BRIEF_BLOCK, currentMessageLabel, HISTORY_NOTICE, memberMessageLabel, memberPreamble, preamble, NOT_DONE_PREFIX, RECALL_BLOCK, RECENT_BLOCK } from './model/prompt';
+import { BRIEF_BLOCK, currentMessageLabel, HISTORY_NOTICE, memberMessageLabel, memberPreamble, preamble, NOT_DONE_PREFIX, RECALL_BLOCK, RECENT_BLOCK, ROSTER_BLOCK } from './model/prompt';
 import { maxRequestCostMicroUsd, type SpendLedger } from './model/spend';
 import { containsEmail } from './notion/write';
 import type { AnswerRank, MemberRequestOutcome, SpendPool, Store } from './store/types';
@@ -419,7 +419,7 @@ export class Assistant {
     // A follow-up's tool list is narrowed once, here, so what the model is offered and what dispatch honours are one list.
     const turn = offered.context.turn?.followUpContext === undefined ? offered : { ...offered, tools: offered.tools.filter((tool) => isToolName(tool.name) && FOLLOW_UP_TOOLS.has(tool.name)) };
     const { clock, logger } = this.options;
-    const context = await this.contextBlocks(turn);
+    const [context, rosters] = await Promise.all([this.contextBlocks(turn), this.rosters(turn)]);
     const historyCalls = { count: 0 };
     const messages: Anthropic.MessageParam[] = [
       {
@@ -430,6 +430,7 @@ export class Assistant {
           ...(turn.replyContext === undefined ? [] : [{ type: 'text' as const, text: turn.replyContext }]),
           ...(turn.context.turn?.statusContext === undefined ? [] : [{ type: 'text' as const, text: turn.context.turn.statusContext }]),
           ...(turn.context.turn?.followUpContext === undefined ? [] : [{ type: 'text' as const, text: turn.context.turn.followUpContext }]),
+          ...(rosters.length === 0 ? [] : [{ type: 'text' as const, text: `${ROSTER_BLOCK}\n${rosters.join('\n')}` }]),
           { type: 'text', text: turn.messageLabel },
           ...turn.files.map(fileBlock),
           { type: 'text', text: turn.followUpInstruction === undefined ? turn.text : `${turn.text}\n\n${turn.followUpInstruction}` },
@@ -795,6 +796,16 @@ export class Assistant {
       'context built',
     );
     return blocks;
+  }
+
+  /** The member lists of the groups the question names; none when the lookup fails. */
+  private async rosters(turn: Turn): Promise<string[]> {
+    try {
+      return await this.options.tools.rostersNamedIn(turn.text, turn.context);
+    } catch (error) {
+      logError(this.options.logger, error, 'roster_lookup_failed');
+      return [];
+    }
   }
 
   /**

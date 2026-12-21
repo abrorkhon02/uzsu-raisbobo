@@ -19,7 +19,7 @@ import { INVITEE_REGISTER_SCAN, attendeeLabels, resolveInvitees, type InviteeRes
 import { applyInvitees, findMeeting, mayManage, MeetingError, shortMeetingId, startProblem, titleProblem, type EventSnapshot, type Meetings } from '../calendar/meetings';
 import type { Mailbox } from '../mail/config';
 import type { MailClient } from '../mail/types';
-import { chatRoster, NAMED_CHAT_PROBLEMS, resolveNamedChat, type NamedChatContext } from '../membership/namedChat';
+import { chatRoster, groupsNamedIn, NAMED_CHAT_PROBLEMS, resolveNamedChat, type NamedChatContext } from '../membership/namedChat';
 import { MEMORY_DAYS, MEMORY_MS, type ChatMemory, type RecalledMessage } from '../memory/chatMemory';
 import type { MemoryAsker } from '../memory/memoryAccess';
 import { latestNotes, noteByVersion } from '../patchNotes';
@@ -394,6 +394,9 @@ function stepWhat(step: ToolInput<'linear_batch'>['steps'][number]): string {
       return `comment on ${step.identifier}`;
   }
 }
+
+/** The largest group whose members are given to the model before it answers. */
+const MAX_ROSTER_UPFRONT = 30;
 
 /** Why a linear_batch step cannot go on its card, or null when the error should fail the whole call. */
 function stepProblem(error: unknown): string | null {
@@ -1224,6 +1227,31 @@ export class ToolRunner {
       limit: MAX_PEOPLE_RESULTS,
     });
     return ok({ people: found.map(entry) });
+  }
+
+  /**
+   * The member lists of the groups a message names, looked up before the model answers, so that an earlier answer
+   * saying a list cannot be seen is never repeated. For execs only, never in a page follow-up, and without emails:
+   * find_people gives those when they are asked for. A large group is left to find_people too.
+   */
+  async rostersNamedIn(text: string, context: ToolContext): Promise<string[]> {
+    if (context.tier !== 'exec' || context.turn?.followUpContext !== undefined) return [];
+    const { store } = this.options;
+    const groups = await groupsNamedIn(text, this.namedChatContext(context, context.asker.telegramId), store);
+    if (groups.length === 0) return [];
+    const register = await store.findRegisterPeople({ limit: INVITEE_REGISTER_SCAN });
+    if (register.length >= INVITEE_REGISTER_SCAN) return [];
+    const rosters = await Promise.all(groups.map(async ({ chatId, title }) => ({ title, ...(await chatRoster(chatId, register, store)) })));
+    return rosters
+      .filter(({ known }) => known > 0 && known <= MAX_ROSTER_UPFRONT)
+      .map(({ title, known, people, notInRegister }) =>
+        JSON.stringify({
+          chat: title,
+          members_known: known,
+          people: people.map((person) => ({ name: person.name, mention: mentionToken(person), team: person.team, role: person.role })).sort((a, b) => a.name.localeCompare(b.name)),
+          ...(notInRegister > 0 ? { not_in_register: notInRegister } : {}),
+        }),
+      );
   }
 
   /** Who asks and from where, for naming a chat; another chat counts only while Telegram says the asker is in it. */

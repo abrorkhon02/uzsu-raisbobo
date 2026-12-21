@@ -6,6 +6,7 @@ import { memberToolList } from '../../src/tools/definitions';
 import { MEMBER_TOOL_REFUSAL } from '../../src/tools/runner';
 import { seedRegisterFromPeople, syncRegisterFromLinear } from '../../src/register/seed';
 import { text, tool, tools } from '../helpers/fakeModel';
+import { rostersOf } from '../helpers/context';
 import { createHarness, GROUP_ID, PEOPLE, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
 import { BOT_MENTION, groupText, privateText } from '../helpers/telegram';
 
@@ -175,6 +176,47 @@ describe('find_people', () => {
     await chamber(h);
     const result = await ask(h, 'find_people', { chat: 'Star Chamber', team: 'InfoCom' });
     expect(errorOf(result)).toBe('invalid input: chat lists the members of one Telegram group and takes no other filter');
+  });
+
+  /** The member names of each group list the model was given with the last question. */
+  async function givenFor(h: Harness, question: string): Promise<string[][]> {
+    h.model.script(text('Done.'));
+    await h.send(privateText(TG.amina, question));
+    return rostersOf(h.model.requests.at(-1)!).map((line) => (JSON.parse(line) as { people: { name: string }[] }).people.map((p) => p.name));
+  }
+
+  it('gives the model the members of a group the question names, without a tool call', async () => {
+    const h = await createHarness();
+    await chamber(h);
+    expect(await givenFor(h, "wo's in the star chamber")).toEqual([['Amina', 'Malika Yusupova']]);
+  });
+
+  it('gives the model no email with the members of a named group', async () => {
+    const h = await createHarness();
+    await chamber(h);
+    await givenFor(h, 'who is in the star chamber');
+    expect(rostersOf(h.model.requests.at(-1)!).join()).not.toContain('@example.com');
+  });
+
+  it('takes a one-word title as a group only in a question about who is there', async () => {
+    const h = await createHarness();
+    await chamber(h);
+    await h.rawStore.recordChatMessage({ chatId: CHAMBER, messageId: 2, threadId: null, senderId: TG.amina.id, senderName: 'Amina', chatTitle: 'UzSU Germany', date: new Date(h.now.value.getTime() + 1000), text: 'hello' });
+    expect(await givenFor(h, 'Check the visa rules in Germany')).toEqual([]);
+    expect(await givenFor(h, 'members of Germany?')).toEqual([['Amina', 'Malika Yusupova']]);
+  });
+
+  it('gives no member list for a question that names no group in full', async () => {
+    const h = await createHarness();
+    await chamber(h);
+    expect(await givenFor(h, 'who is the star of the team')).toEqual([]);
+  });
+
+  it('gives no member list of a group Telegram says the asker has left', async () => {
+    const h = await createHarness();
+    await chamber(h);
+    h.tg.setStatus(CHAMBER, TG.amina.id, 'left');
+    expect(await givenFor(h, 'who is in the star chamber')).toEqual([]);
   });
 
   it('returns at most 20 entries', async () => {

@@ -327,6 +327,7 @@ Overrules: none; D-011's exec-only rule stays for Linear invites and is not appl
 
 Decision: Rais is an admin without rights in the UzSU groups so it sees joins, leaves and every message; all groups were backfilled once from the owner's Telegram account (people who wrote recently); a nightly check confirms each known member is still in the group, and a monthly report names the gaps (register people without a group, group members without a register entry). Rais answers who is in a group from the same list (find_people with chat), for a group the asker is in at that moment.
 Why: owner's word, 2026-12-21 ("do the same for other groups just in case", "good", "keeping track of come&gos is nice").
+Rosters upfront: when an exec's message names one of their groups by its title, the member list (names, teams and roles, no emails, groups of up to 30) is looked up before the model answers and given with the question, because the model repeated an earlier "I cannot see it" from the chat history without trying the tool. A one-word title counts only in a question about who is there.
 Status: backfill done on production 2026-12-21; the nightly check and monthly report are not built yet.
 Overrules: none.
 
