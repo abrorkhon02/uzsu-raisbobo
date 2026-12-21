@@ -256,6 +256,13 @@ Why: owner's word, 2026-12-21 ("Proceed"), on the proposed split.
 Status: #108 part in review; follow-up not started.
 Overrules: none.
 
+### D-036 2026-12-21 The answer page uses the chat screen's blue accent
+
+Decision: the answer page drops its green accent and uses the chat screen's blue (#1a64a5 light, #6ab3f3 dark), so the Mini App has one colour scheme with no green.
+Why: owner's word, 2026-12-21, after browser QA found the page still green beside the approved chat screen.
+Status: in force.
+Overrules: the green accent of the earlier answer page design.
+
 ## Site
 
 ### D-002 2026-12-17 Site shows Rais's real Telegram photo and name

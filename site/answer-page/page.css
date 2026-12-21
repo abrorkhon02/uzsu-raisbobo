@@ -5,12 +5,12 @@
   --sans:-apple-system,"SF Pro Text","Segoe UI",Roboto,sans-serif;
   --mono:ui-monospace,"SF Mono",Menlo,monospace;
   --fb-bg:#ffffff;--fb-text:#030925;--fb-card:#f6f7fb;--fb-line:#dcdfea;
-  --accent:#2a6d2f;--on-accent:#ffffff;--warn:#c2410c;
+  --accent:#1a64a5;--on-accent:#ffffff;--warn:#c2410c;
   color-scheme:light;
 }
 :root[data-scheme="dark"]{
   --fb-bg:#17212b;--fb-text:#f5f5f5;--fb-card:#0e1621;--fb-line:#2b3a4a;
-  --accent:#7ccf7c;--on-accent:#0e1621;--warn:#f0a35e;
+  --accent:#6ab3f3;--on-accent:#0e1621;--warn:#f0a35e;
   color-scheme:dark;
 }
 :root{
