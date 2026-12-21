@@ -279,7 +279,8 @@ describe('chat follow-up send', () => {
     [6, '403:exec'],
     [7, '403:exec'],
     [8, '403:exec'],
-    [9, '200:exec'],
+    [9, '403:exec'],
+    [10, '200:exec'],
   ])('answers or refuses a follow-up whose exec asker is lowered to member at access lookup %i: %s', async (at, outcome) => {
     const { h, port } = await start();
     await h.rawStore.createAnswerPage(pageFor(h, PAGE_ID, { requiredTier: 'member' }));

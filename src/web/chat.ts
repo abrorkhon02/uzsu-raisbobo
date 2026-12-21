@@ -152,14 +152,17 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     // over every chat it discloses, are read together and judged once both have settled. A follow-up's page was judged by the
     // turn itself, last, right before its answer was kept: that is the one decision, and nothing kept after it is taken back.
     // A replay is a new read of a delivered answer, so it is judged against the page again here, and refused without a write.
-    const [tier, scoped, pageOpen] = await Promise.all([
-      answer.access.tier(userId, { fresh: true }),
-      result.kind !== 'answered' || result.summary === undefined ? true : deps.delivery.summaryAllowed({ kind: 'summary', originId: userId, ...result.summary }),
-      followUp === undefined || replayed === undefined ? true : followUp.stillOpen(),
-    ]);
-    // A new follow-up was decided by its turn, rank and page together, and is delivered as decided.
-    const decided = followUp !== undefined && replayed === undefined;
-    if (!decided && (!holds(tier.kind, result.rank) || !scoped || !pageOpen)) return { kind: 'refused' };
+    // A new follow-up answered by its turn was decided there, page then rank, and is delivered as decided.
+    const decided = followUp !== undefined && replayed === undefined && result.kind === 'answered';
+    if (!decided) {
+      // A replayed follow-up's page is judged first, so the rank read below is the last read and no lower one follows it.
+      const pageOpen = followUp === undefined || replayed === undefined ? true : await followUp.stillOpen();
+      const [tier, scoped] = await Promise.all([
+        answer.access.tier(userId, { fresh: true }),
+        result.kind !== 'answered' || result.summary === undefined ? true : deps.delivery.summaryAllowed({ kind: 'summary', originId: userId, ...result.summary }),
+      ]);
+      if (!holds(tier.kind, result.rank) || !scoped || !pageOpen) return { kind: 'refused' };
+    }
     // The refusal above is decided first: a turn that failed is a server error only for a caller who still holds its rank.
     if (result.kind === 'failed') throw result.error;
     // Over the daily cap: nothing was stored, so there is no question to show, only the limit.

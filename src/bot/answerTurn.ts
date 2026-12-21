@@ -224,10 +224,14 @@ async function runTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: Path,
   return { kind: 'answered', question, answer: { id: answerId, at: answeredAt, ...shown }, rank, ...summary };
 }
 
-/** Whether a follow-up may still be kept: the asker holds the answer's rank on a fresh read, and the page still opens for them. */
+/**
+ * Whether a follow-up may still be kept: the page still opens for the asker, and then, as the last read of the decision,
+ * the asker holds the answer's rank on a fresh read. The rank is read last so no lower read can follow the one that passes it.
+ */
 async function followUpStillHolds(deps: AnswerTurnDeps, userId: number, rank: AnswerRank, followUp: FollowUpContext): Promise<boolean> {
+  if (!(await followUp.stillOpen())) return false;
   const now = (await deps.access.tier(userId, { fresh: true })).kind;
-  return now !== 'none' && TIER_RANK[now] >= TIER_RANK[rank] && (await followUp.stillOpen());
+  return now !== 'none' && TIER_RANK[now] >= TIER_RANK[rank];
 }
 
 /** Whether the user still holds the tier the turn was answered in, read as the chat reads it before each message. */
