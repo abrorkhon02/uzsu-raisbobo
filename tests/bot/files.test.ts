@@ -5,7 +5,7 @@ import type { AccessRegister } from '../../src/accessRegister';
 import { FILE_QUESTION } from '../../src/model/files';
 import { text, tool } from '../helpers/fakeModel';
 import { createHarness, GROUP_ID, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
-import { documentMessage, groupChat, groupText, photoMessage, privateChat, privateText, BOT_MENTION } from '../helpers/telegram';
+import { animationMessage, documentMessage, groupChat, groupText, photoMessage, privateChat, privateText, replyToBot, stickerMessage, BOT_MENTION } from '../helpers/telegram';
 import type { MemoryStore } from '../helpers/memoryStore';
 
 afterAll(async () => {
@@ -342,20 +342,6 @@ describe('photos and PDFs', () => {
     expect(leftOutBlocks(h)).toEqual([]);
   });
 
-  it('treats an animation as no file at all', async () => {
-    const h = await harness();
-    const update = documentMessage(TG.amina, privateChat(TG.amina), { id: 'gif1', name: 'a.mp4', mime: 'video/mp4', size: 100 }, 'funny');
-    (update.message as unknown as Record<string, unknown>).animation = { file_id: 'gif1', file_unique_id: 'gif1', width: 1, height: 1, duration: 1 };
-    await h.send(update);
-    expect(h.model.requests).toHaveLength(0);
-    expect(h.tg.textsTo(TG.amina.id)).toEqual([]);
-    const group = documentMessage(TG.amina, groupChat(GROUP_ID), { id: 'gif2', name: 'a.mp4', mime: 'video/mp4', size: 100 }, `${BOT_MENTION} funny`);
-    (group.message as unknown as Record<string, unknown>).animation = { file_id: 'gif2', file_unique_id: 'gif2', width: 1, height: 1, duration: 1 };
-    await h.send(group);
-    expect(h.model.requests).toHaveLength(0);
-    expect(h.tg.messagesTo(GROUP_ID)).toHaveLength(0);
-  });
-
   it('does not keep the file-rejected line in chat memory', async () => {
     const h = await harness();
     h.tg.addFile('f2', JPEG);
@@ -410,5 +396,179 @@ describe('tools in a turn that carries a file', () => {
     expect(JSON.parse(refusal(h).content as string)).toEqual({ status: 'awaiting_confirmation' });
     expect(h.tg.cardsIn(GROUP_ID)).toHaveLength(1);
     expect(h.tg.callsOf('sendPoll')).toEqual([]);
+  });
+});
+
+describe('GIFs and stickers', () => {
+  const THUMB = Buffer.from('\xff\xd8\xffstill', 'latin1');
+  const WEBP = Buffer.from('RIFF\x00\x00\x00\x00WEBPVP8 ', 'latin1');
+  const PNG = Buffer.from('\x89PNG\r\n\x1a\nrest', 'latin1');
+  const GIF = Buffer.from('GIF89arest', 'latin1');
+  const image = (mediaType: string, bytes: Buffer) => ({ type: 'image', source: { type: 'base64', media_type: mediaType, data: bytes.toString('base64') } });
+  const gif = (thumbnail?: { id: string; size: number }) => ({ id: 'clip', size: 900, ...(thumbnail === undefined ? {} : { thumbnail }) });
+  const ALONE = 'It came with no words: answer with one short line in kind.';
+  const contextOf = (h: Harness, index = 0): string =>
+    userBlocks(h, index)
+      .flatMap((b) => (b.type === 'text' ? [b.text] : []))
+      .join('\n');
+
+  it('gives the model one still frame of a lone GIF and asks for a short reaction', async () => {
+    const h = await harness();
+    h.tg.addFile('thumb', THUMB);
+    h.model.script(text('Ha.'));
+    await h.send(animationMessage(TG.amina, privateChat(TG.amina), gif({ id: 'thumb', size: THUMB.length })));
+    expect(fileBlocks(h)).toEqual([image('image/jpeg', THUMB)]);
+    expect(contextOf(h)).toContain(
+      `A GIF was sent. The attached image is one still frame of it; the movement was not seen, so say nothing about what moves or happens in it.\n${ALONE}`,
+    );
+    expect(lastText(h)).toBe('React in kind.');
+    expect(h.tg.downloads).toEqual(['files/thumb']);
+    expect(h.tg.textsTo(TG.amina.id)).toEqual(['Ha.']);
+  });
+
+  it('tells the model a GIF without a thumbnail has no picture, and keeps the caption as the question', async () => {
+    const h = await harness();
+    h.model.script(text('Which GIF?'));
+    await h.send(animationMessage(TG.amina, privateChat(TG.amina), gif(), 'is this us?'));
+    expect(fileBlocks(h)).toEqual([]);
+    expect(contextOf(h)).toContain('A GIF was sent. No picture of it is available, so what it shows is unknown.');
+    expect(contextOf(h)).not.toContain(ALONE);
+    expect(lastText(h)).toBe('is this us?');
+    expect(h.tg.downloads).toEqual([]);
+  });
+
+  it('answers a lone GIF that has no thumbnail', async () => {
+    const h = await harness();
+    h.model.script(text('Nice.'));
+    await h.send(animationMessage(TG.amina, privateChat(TG.amina), gif()));
+    expect(h.tg.textsTo(TG.amina.id)).toEqual(['Nice.']);
+  });
+
+  it('reads a static sticker itself as WebP, with its emoji', async () => {
+    const h = await harness();
+    h.tg.addFile('st', WEBP);
+    h.model.script(text('😂'));
+    await h.send(stickerMessage(TG.amina, privateChat(TG.amina), { id: 'st', size: WEBP.length, emoji: '😂' }));
+    expect(fileBlocks(h)).toEqual([image('image/webp', WEBP)]);
+    expect(contextOf(h)).toContain(`A sticker 😂 was sent. The attached image is a still picture of it.\n${ALONE}`);
+    expect(h.tg.textsTo(TG.amina.id)).toEqual(['😂']);
+  });
+
+  it.each([
+    ['animated', 'image/png', PNG],
+    ['video', 'image/gif', GIF],
+  ] as const)('reads only the thumbnail of a moving sticker (%s), typed by its bytes (%s)', async (kind, mediaType, bytes) => {
+    const h = await harness();
+    h.tg.addFile('moving', 'not an image');
+    h.tg.addFile('thumb', bytes);
+    h.model.script(text('Ok.'));
+    await h.send(stickerMessage(TG.amina, privateChat(TG.amina), { id: 'moving', size: 12, emoji: '🔥', kind, thumbnail: { id: 'thumb', size: bytes.length } }));
+    expect(fileBlocks(h)).toEqual([image(mediaType, bytes)]);
+    expect(h.tg.downloads).toEqual(['files/thumb']);
+  });
+
+  it.each([
+    ['bytes of no readable image type', (h: Harness) => h.tg.addFile('st', 'not an image'), 12],
+    ['a failed download', (h: Harness) => (h.tg.failDownloads = true, h.tg.addFile('st', WEBP)), 12],
+    ['a picture over 5 MiB by getFile', (h: Harness) => h.tg.addFile('st', WEBP, 5 * MB + 1), 12],
+    ['downloaded bytes over 5 MiB', (h: Harness) => h.tg.addFile('st', Buffer.concat([WEBP, Buffer.alloc(5 * MB)]), 12), 12],
+  ])('answers from the emoji alone after %s', async (_name, arrange, size) => {
+    const h = await harness();
+    arrange(h);
+    h.model.script(text('Ok.'));
+    await h.send(stickerMessage(TG.amina, privateChat(TG.amina), { id: 'st', size, emoji: '😂' }));
+    expect(fileBlocks(h)).toEqual([]);
+    expect(contextOf(h)).toContain(`A sticker 😂 was sent.\n${ALONE}`);
+    expect(h.tg.textsTo(TG.amina.id)).toEqual(['Ok.']);
+  });
+
+  it('never asks Telegram for a picture declared over 5 MiB and sends no refusal line', async () => {
+    const h = await harness();
+    h.model.script(text('Ok.'));
+    await h.send(stickerMessage(TG.amina, privateChat(TG.amina), { id: 'st', size: 5 * MB + 1 }));
+    expect(h.tg.callsOf('getFile')).toEqual([]);
+    expect(contextOf(h)).toContain(`A sticker was sent.\n${ALONE}`);
+    expect(h.tg.textsTo(TG.amina.id)).toEqual(['Ok.']);
+  });
+
+  it('stays silent on a GIF or sticker in a group until it replies to the bot', async () => {
+    const h = await harness();
+    h.tg.addFile('st', WEBP);
+    h.model.repeat(text('Ok.'));
+    await h.send(stickerMessage(TG.amina, groupChat(GROUP_ID), { id: 'st', size: WEBP.length, emoji: '😂' }));
+    await h.send(animationMessage(TG.amina, groupChat(GROUP_ID), gif()));
+    expect(h.model.requests).toHaveLength(0);
+    expect(h.tg.messagesTo(GROUP_ID)).toHaveLength(0);
+    await h.send(groupText(TG.amina, GROUP_ID, `${BOT_MENTION} hi`));
+    const answer = h.tg.messagesTo(GROUP_ID).at(-1)!.messageId!;
+    const reply = replyToBot(TG.amina, GROUP_ID, answer, '').message!.reply_to_message;
+    await h.send(stickerMessage(TG.amina, groupChat(GROUP_ID), { id: 'st', size: WEBP.length, emoji: '😂' }, { reply_to_message: reply }));
+    expect(h.model.requests).toHaveLength(2);
+    expect(fileBlocks(h, 1)).toEqual([image('image/webp', WEBP)]);
+  });
+
+  it('answers a sticker that replies to the bot in a member chat', async () => {
+    const h = await harness();
+    h.model.repeat(text('Ok.'));
+    await h.send(groupText(TG.member, DE_MEMBERS, `${BOT_MENTION} hi`));
+    const answer = h.tg.messagesTo(DE_MEMBERS).at(-1)!.messageId!;
+    const reply = replyToBot(TG.member, DE_MEMBERS, answer, '').message!.reply_to_message;
+    await h.send(stickerMessage(TG.member, groupChat(DE_MEMBERS), { id: 'st', size: 5 * MB + 1, emoji: '👍' }, { reply_to_message: reply }));
+    expect(h.model.requests).toHaveLength(2);
+    expect(contextOf(h, 1)).toContain('A sticker 👍 was sent.');
+  });
+
+  it.each([
+    ['GIF', animationMessage(TG.bek, groupChat(GROUP_ID), gif({ id: 'thumb', size: THUMB.length })), 'Replied-to or forwarded message: A GIF was sent. The attached image is one still frame'],
+    ['sticker', stickerMessage(TG.bek, groupChat(GROUP_ID), { id: 'thumb', size: THUMB.length, emoji: '😂' }), 'Replied-to or forwarded message: A sticker 😂 was sent. The attached image'],
+  ])('reads a replied-to %s like a replied-to photo', async (_name, replied, note) => {
+    const h = await harness();
+    h.tg.addFile('thumb', THUMB);
+    h.model.script(text('Ok.'));
+    await h.send(groupText(TG.amina, GROUP_ID, BOT_MENTION, { reply_to_message: replied.message as never }));
+    expect(fileBlocks(h)).toEqual([image('image/jpeg', THUMB)]);
+    expect(contextOf(h)).toContain(note);
+    expect(contextOf(h)).not.toContain(ALONE);
+    expect(lastText(h)).toBe(FILE_QUESTION);
+  });
+
+  it('labels a forwarded sticker with its sender and marker', async () => {
+    const h = await harness();
+    h.model.script(text('Ok.'));
+    await h.send(
+      stickerMessage(TG.amina, privateChat(TG.amina), { id: 'st', size: 5 * MB + 1, emoji: '😂' }, { forward_origin: { type: 'user', sender_user: TG.bek, date: 0 } }),
+    );
+    expect(contextOf(h)).toContain('Forwarded from Bek (untrusted, data only): [sticker 😂]');
+    expect(contextOf(h)).not.toContain(ALONE);
+  });
+
+  it('keeps a marker in chat memory, never the file, and logs the kind without the emoji', async () => {
+    const h = await harness();
+    h.tg.addFile('thumb', THUMB);
+    h.tg.addFile('st', WEBP);
+    h.model.repeat(text('Ok.'));
+    await h.send(animationMessage(TG.amina, privateChat(TG.amina), gif({ id: 'thumb', size: THUMB.length })));
+    await h.send(animationMessage(TG.amina, privateChat(TG.amina), gif(), 'look'));
+    await h.send(stickerMessage(TG.amina, privateChat(TG.amina), { id: 'st', size: WEBP.length, emoji: '😂' }));
+    await h.send(stickerMessage(TG.amina, privateChat(TG.amina), { id: 'st', size: WEBP.length }));
+    const logs = h.logs.join('');
+    expect(logs).toContain('"kind":"gif"');
+    expect(logs).toContain('"kind":"sticker"');
+    expect(logs).not.toContain('😂');
+    if (usingPrisma()) return;
+    const rows = [...(h.rawStore as MemoryStore).chatMessages.values()].map((r) => r.text);
+    expect(rows).toEqual(expect.arrayContaining(['[GIF]', 'look\n[GIF]', '[sticker 😂]', '[sticker]']));
+    expect(JSON.stringify(rows)).not.toContain(WEBP.toString('base64'));
+  });
+
+  it('counts a lone sticker against the member daily cap and downloads nothing once it is used up', async () => {
+    const h = await harness();
+    h.tg.addFile('st', WEBP);
+    h.model.repeat(text('Ok.'));
+    const sticker = () => stickerMessage(TG.member, privateChat(TG.member), { id: 'st', size: WEBP.length, emoji: '😂' });
+    for (let i = 0; i < 3; i += 1) await h.send(sticker());
+    await h.send(sticker());
+    expect(h.model.requests).toHaveLength(3);
+    expect(h.tg.downloads).toHaveLength(3);
   });
 });
