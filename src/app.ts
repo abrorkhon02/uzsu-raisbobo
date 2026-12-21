@@ -6,6 +6,7 @@ import { Assistant } from './assistant';
 import type { BriefProvider } from './brief/types';
 import { GroupAnswers } from './bot/answers';
 import { callbackComposer, earlyCallbacksComposer } from './bot/callbacks';
+import { ideasComposer } from './ideas';
 import { calendarComposer } from './calendar/commands';
 import * as calendarCopy from './calendar/copy';
 import type { CalendarSettings } from './calendar/config';
@@ -150,6 +151,8 @@ export interface AppOptions {
   calendar?: CalendarOptions;
   /** The code questions: the GitHub reader and the configured repositories; absent when off. */
   code?: { source: CodeSource; repos: readonly string[] };
+  /** The owner's Telegram user id: the idea box digest, /ideas and the Take and Skip buttons exist only with it. */
+  ownerChat?: number | null;
 }
 
 export interface App {
@@ -458,6 +461,8 @@ export function createApp(options: AppOptions): App {
   if (reminders) bot.use(reminders.composer);
   // /calendar answers the admin's private chat before the question path; installed only while the calendar is on.
   if (calendarOptions && calendar) bot.use(calendarComposer({ adminTelegramId: calendarOptions.settings.adminTelegramId, logger, service: calendar }));
+  // /ideas and the Take and Skip buttons come before the card presses, which would answer an idea button as stale.
+  if (options.ownerChat != null) bot.use(ideasComposer({ store: options.store, logger, clock, ownerId: options.ownerChat }));
   bot.use(callbackComposer({ access, actions, logger, lock, background }));
   bot.use(pollComposer({ store: options.store, logger, clock }));
   const messages = messageComposer({

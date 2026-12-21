@@ -1,0 +1,240 @@
+import { InlineKeyboard, type Api } from 'grammy';
+import type { MiddlewareFn } from 'grammy';
+import { berlinDate, berlinHour, type Clock } from './clock';
+import type { BotContext } from './bot/context';
+import { logError, type Logger } from './logger';
+import type { Idea, Store } from './store/types';
+import { escapeHtml, truncate } from './text';
+
+/** How often the digest job checks whether it is due. */
+export const IDEAS_DIGEST_INTERVAL_MS = 5 * 60 * 1000;
+/** The Berlin hour the digest goes out at or after. */
+export const IDEAS_DIGEST_HOUR = 9;
+/** Decided ideas /ideas lists after the new ones. */
+export const DECIDED_IDEAS_SHOWN = 10;
+
+const MAX_MESSAGE_CHARS = 3800;
+const MAX_SUMMARY_SHOWN = 220;
+const MAX_NEW_SHOWN = 20;
+const UNKNOWN_ASKER = 'a member';
+
+/** The claim key of one Berlin day's digest. */
+export function ideasDigestKey(date: string): string {
+  return `ideas_digest:${date}`;
+}
+
+export const ideaCopy = {
+  digestHeader: (count: number): string => (count === 1 ? 'New idea' : `New ideas (${count})`),
+  ideasHeader: 'New ideas',
+  decidedHeader: 'Decided',
+  none: 'No ideas yet.',
+  take: (n: number): string => `Take ${n}`,
+  skip: (n: number): string => `Skip ${n}`,
+  toastTaken: 'Taken',
+  toastSkipped: 'Skipped',
+  toastGone: 'Already decided',
+  toastNotOwner: 'Not for you',
+  failed: 'Ideas could not be read just now. Try again later.',
+} as const;
+
+const CALLBACK = /^idea:(take|skip):([\w-]{1,40})$/;
+
+/** The callback data of a Take or Skip button. */
+export function ideaCallbackData(action: 'take' | 'skip', id: string): string {
+  return `idea:${action}:${id}`;
+}
+
+type IdeaStore = Pick<Store, 'listIdeas' | 'markIdeasNotified' | 'decideIdea' | 'findRegisterPersonByContact'>;
+
+async function askerName(store: Pick<Store, 'findRegisterPersonByContact'>, askerId: number): Promise<string> {
+  try {
+    const person = await store.findRegisterPersonByContact({ telegramId: askerId });
+    return person === null || person.name.trim() === '' ? UNKNOWN_ASKER : person.name;
+  } catch {
+    return UNKNOWN_ASKER;
+  }
+}
+
+function dayOf(date: Date): string {
+  return berlinDate(date);
+}
+
+async function newBlock(store: IdeaStore, idea: Idea, n: number): Promise<string> {
+  const who = await askerName(store, idea.askerId);
+  return [
+    `<b>${n}. ${escapeHtml(idea.title)}</b>`,
+    escapeHtml(truncate(idea.summary, MAX_SUMMARY_SHOWN)),
+    `${escapeHtml(who)}, ${dayOf(idea.createdAt)}`,
+  ].join('\n');
+}
+
+interface Rendered {
+  text: string;
+  keyboard: InlineKeyboard;
+  /** The ideas that got a block, in order. */
+  shown: Idea[];
+}
+
+/** The message of `ideas` with a Take and a Skip button each, as many as fit one Telegram message. */
+async function renderNew(store: IdeaStore, header: string, ideas: readonly Idea[], rest: readonly string[]): Promise<Rendered> {
+  const keyboard = new InlineKeyboard();
+  const shown: Idea[] = [];
+  const blocks: string[] = [];
+  let size = header.length + rest.reduce((sum, line) => sum + line.length + 2, 0);
+  for (const idea of ideas.slice(0, MAX_NEW_SHOWN)) {
+    const block = await newBlock(store, idea, shown.length + 1);
+    if (shown.length > 0 && size + block.length + 2 > MAX_MESSAGE_CHARS) break;
+    blocks.push(block);
+    shown.push(idea);
+    size += block.length + 2;
+    const n = shown.length;
+    keyboard.text(ideaCopy.take(n), ideaCallbackData('take', idea.id)).text(ideaCopy.skip(n), ideaCallbackData('skip', idea.id)).row();
+  }
+  const text = [...(blocks.length > 0 ? [`<b>${escapeHtml(header)}</b>`, ...blocks] : []), ...rest].join('\n\n');
+  return { text, keyboard, shown };
+}
+
+export interface IdeasDigestOptions {
+  store: IdeaStore & Pick<Store, 'claimJobRun' | 'retryJobRun' | 'finishJobRun' | 'failJobRun'>;
+  api: Pick<Api, 'sendMessage'>;
+  logger: Logger;
+  clock: Clock;
+  /** The owner's private chat. */
+  ownerId: number;
+  /** Berlin hour at or after which the digest is due; default 9. */
+  hour?: number;
+}
+
+/**
+ * One tick of the daily digest: at or after 09:00 Berlin the day's job row is claimed once, and the owner gets one
+ * message of the new ideas no digest included yet, each with Take and Skip. Nothing is sent without such ideas.
+ * Returns true when a message went out. A failure moves the claim to `failed`, which the next tick retries.
+ */
+export async function runIdeasDigestTick(options: IdeasDigestOptions): Promise<boolean> {
+  const { store, api, logger, clock, ownerId } = options;
+  const now = clock();
+  if (berlinHour(now) < (options.hour ?? IDEAS_DIGEST_HOUR)) return false;
+  const key = ideasDigestKey(berlinDate(now));
+  try {
+    if (!(await store.claimJobRun(key, now)) && !(await store.retryJobRun(key, now))) return false;
+  } catch (error) {
+    logError(logger, error, 'ideas_digest_failed');
+    return false;
+  }
+  let sent = false;
+  try {
+    const fresh = await store.listIdeas({ status: 'new', notified: false, limit: MAX_NEW_SHOWN });
+    // The store lists newest first; the digest reads oldest first.
+    const rendered = await renderNew(store, ideaCopy.digestHeader(fresh.length), [...fresh].reverse(), []);
+    if (rendered.shown.length > 0) {
+      await api.sendMessage(ownerId, rendered.text, { parse_mode: 'HTML', link_preview_options: { is_disabled: true }, reply_markup: rendered.keyboard });
+      sent = true;
+      await store.markIdeasNotified(
+        rendered.shown.map((idea) => idea.id),
+        now,
+      );
+      logger.info({ event: 'ideas_digest_sent', count: rendered.shown.length, ids: rendered.shown.map((idea) => idea.id) }, 'ideas digest sent');
+    }
+    await store.finishJobRun(key, now);
+    return sent;
+  } catch (error) {
+    if (sent) {
+      logError(logger, error, 'ideas_digest_finish_failed');
+      return true;
+    }
+    await store.failJobRun(key).catch((failError: unknown) => logError(logger, failError, 'ideas_digest_failed'));
+    logError(logger, error, 'ideas_digest_failed');
+    return false;
+  }
+}
+
+export interface IdeasComposerOptions {
+  store: IdeaStore;
+  logger: Logger;
+  clock: Clock;
+  /** The owner's Telegram user id; the only one who may use /ideas and the Take and Skip buttons. */
+  ownerId: number;
+}
+
+const IDEAS_COMMAND = /^\/ideas(?:@(\w+))?(?=\s|$)/i;
+
+/**
+ * `/ideas` in the owner's private chat, and the Take and Skip buttons of the digest and of `/ideas`. A command from
+ * anyone else, or in a group, passes on as if it did not exist; a button pressed by anyone else changes nothing.
+ */
+export function ideasComposer(options: IdeasComposerOptions): MiddlewareFn<BotContext> {
+  const { store, logger, ownerId } = options;
+  return async (ctx, next) => {
+    const data = ctx.callbackQuery?.data;
+    if (data !== undefined && data.startsWith('idea:')) {
+      await press(ctx, data, options);
+      return;
+    }
+    const message = ctx.message;
+    const text = message?.text;
+    if (message === undefined || text === undefined || !IDEAS_COMMAND.test(text)) return next();
+    const handle = text.match(IDEAS_COMMAND)?.[1];
+    if (handle !== undefined && handle.toLowerCase() !== ctx.me.username.toLowerCase()) return next();
+    const from = message.from;
+    if (from === undefined || from.is_bot || from.id !== ownerId || message.chat.type !== 'private') return next();
+    try {
+      const fresh = await store.listIdeas({ status: 'new', limit: MAX_NEW_SHOWN });
+      const taken = await store.listIdeas({ status: 'taken', limit: DECIDED_IDEAS_SHOWN });
+      const skipped = await store.listIdeas({ status: 'skipped', limit: DECIDED_IDEAS_SHOWN });
+      const decided = [...taken, ...skipped]
+        .sort((a, b) => (b.decidedAt?.getTime() ?? 0) - (a.decidedAt?.getTime() ?? 0))
+        .slice(0, DECIDED_IDEAS_SHOWN);
+      const lines = decided.map((idea) => `${idea.status === 'taken' ? 'Taken' : 'Skipped'}: ${escapeHtml(idea.title)}`);
+      const rest = lines.length === 0 ? [] : [`<b>${ideaCopy.decidedHeader}</b>\n${lines.join('\n')}`];
+      const rendered = await renderNew(store, ideaCopy.ideasHeader, [...fresh].reverse(), rest);
+      if (rendered.text === '') {
+        await ctx.reply(ideaCopy.none);
+        return;
+      }
+      await ctx.reply(truncate(rendered.text, 4000), {
+        parse_mode: 'HTML',
+        link_preview_options: { is_disabled: true },
+        ...(rendered.shown.length > 0 ? { reply_markup: rendered.keyboard } : {}),
+      });
+      logger.info({ event: 'ideas_listed', new: rendered.shown.length, decided: decided.length }, 'ideas listed');
+    } catch (error) {
+      logError(logger, error, 'ideas_command_failed');
+      await ctx.reply(ideaCopy.failed).catch(() => undefined);
+    }
+  };
+}
+
+async function press(ctx: BotContext, data: string, options: IdeasComposerOptions): Promise<void> {
+  const { store, logger, clock, ownerId } = options;
+  const answer = (text?: string): Promise<unknown> =>
+    ctx.answerCallbackQuery(text === undefined ? {} : { text }).catch((error: unknown) => logError(logger, error, 'press_answer_failed'));
+  if (ctx.from?.id !== ownerId) {
+    logger.warn({ event: 'idea_press_refused' }, 'idea press refused');
+    await answer(ideaCopy.toastNotOwner);
+    return;
+  }
+  const match = CALLBACK.exec(data);
+  if (match === null) {
+    await answer(ideaCopy.toastGone);
+    return;
+  }
+  const action = match[1] as 'take' | 'skip';
+  const id = match[2]!;
+  try {
+    const changed = await store.decideIdea(id, action === 'take' ? 'taken' : 'skipped', clock());
+    logger.info({ event: 'idea_decided', id, status: action === 'take' ? 'taken' : 'skipped', changed }, 'idea decided');
+    if (changed) await dropRow(ctx, id, logger);
+    await answer(!changed ? ideaCopy.toastGone : action === 'take' ? ideaCopy.toastTaken : ideaCopy.toastSkipped);
+  } catch (error) {
+    logError(logger, error, 'idea_decide_failed');
+    await answer(ideaCopy.failed);
+  }
+}
+
+/** Removes the decided idea's buttons from the message, leaving the others. */
+async function dropRow(ctx: BotContext, id: string, logger: Logger): Promise<void> {
+  const rows = ctx.callbackQuery?.message !== undefined && 'reply_markup' in ctx.callbackQuery.message ? ctx.callbackQuery.message.reply_markup?.inline_keyboard : undefined;
+  if (rows === undefined) return;
+  const kept = rows.filter((row) => !row.some((button) => 'callback_data' in button && button.callback_data.endsWith(`:${id}`)));
+  await ctx.editMessageReplyMarkup({ reply_markup: { inline_keyboard: kept } }).catch((error: unknown) => logError(logger, error, 'idea_edit_failed'));
+}

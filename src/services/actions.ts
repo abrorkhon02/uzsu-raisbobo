@@ -29,6 +29,7 @@ import {
   isChatAction,
   isMeetingAction,
   isNotionAction,
+  IDEA_KINDS,
   MEETING_KINDS,
   parsePayload,
   payloadIdentifier,
@@ -284,6 +285,7 @@ export class ActionService {
     const { access, officers } = this.options;
     if ((await access.execIn(telegramUserId, chatId, { fresh })) !== null) return 'exec';
     if (MEETING_KINDS.includes(kind)) return (await this.meetingMember(telegramUserId, chatId, fresh)) ? 'member' : null;
+    if (IDEA_KINDS.includes(kind)) return (await this.memberHere(telegramUserId, chatId, fresh)) ? 'member' : null;
     if (officers === undefined || !OFFICER_CHANGE_KINDS.includes(kind)) return null;
     return (await access.officerIn(telegramUserId, chatId, { fresh })) ? 'officer' : null;
   }
@@ -293,8 +295,13 @@ export class ActionService {
    * Rais here (member, or officer in an exec group), and in a group they are in it right now.
    */
   private async meetingMember(telegramUserId: number, chatId: number, fresh: boolean): Promise<boolean> {
-    const { access, meetings } = this.options;
-    if (meetings === undefined) return false;
+    if (this.options.meetings === undefined) return false;
+    return this.memberHere(telegramUserId, chatId, fresh);
+  }
+
+  /** Whether the person holds any tier of Rais here, and in a group is in it right now. */
+  private async memberHere(telegramUserId: number, chatId: number, fresh: boolean): Promise<boolean> {
+    const { access } = this.options;
     const tier = await access.tier(telegramUserId, { fresh, ...(chatId < 0 ? { chatId } : {}) });
     if (tier.kind === 'none') return false;
     return chatId > 0 || (await access.inGroup(telegramUserId, chatId, { fresh }));
@@ -389,9 +396,13 @@ export class ActionService {
     const officer = !exec && officers !== undefined && (await access.officerIn(input.fromId, input.chatId, { fresh: true }));
     // A meeting card may also be pressed by a member: the one who asked, checked below like everyone else.
     const member = !exec && this.options.meetings !== undefined && (await this.meetingMember(input.fromId, input.chatId, true));
-    if (!exec && !officer && !member) return {};
+    // An idea card may be pressed by anyone who holds a tier here; the asker check below keeps it to the one who was offered it.
+    const anyTier = !exec && !officer && !member && (await this.memberHere(input.fromId, input.chatId, true));
+    if (!exec && !officer && !member && !anyTier) return {};
     const row = await store.getPending(input.id);
-    if (!exec && row && !(officer && OFFICER_CHANGE_KINDS.includes(row.kind)) && !(member && MEETING_KINDS.includes(row.kind))) return {};
+    if (!exec && row && !(officer && OFFICER_CHANGE_KINDS.includes(row.kind)) && !(member && MEETING_KINDS.includes(row.kind)) && !((officer || member || anyTier) && IDEA_KINDS.includes(row.kind))) return {};
+    // Someone who holds a tier but is no exec, officer or meeting member learns nothing of a row that is not an idea card.
+    if (anyTier && !(row && IDEA_KINDS.includes(row.kind))) return {};
     if (!row || row.chatId !== input.chatId || row.cardMessageId !== input.messageId) return { toast: toast.stale };
     const payload = parsePayload(row.payload);
     if (row.telegramUserId !== input.fromId) {
@@ -576,6 +587,7 @@ export class ActionService {
     if (isNotionAction(payload)) return this.writeNotion(row, payload);
     if (isChatAction(payload)) return this.actInChat(row, payload);
     if (payload.kind === 'chat_reminder') return this.storeReminder(row, payload);
+    if (payload.kind === 'send_idea') return this.storeIdea(row, payload);
     if (isMeetingAction(payload)) return this.runMeeting(row, payload, role);
     if (payload.kind === 'linear_invite') return this.runInvite(row, payload, role);
     if (role === 'officer') await checkOfficer(this.options, row, payload);
@@ -615,6 +627,21 @@ export class ActionService {
       }
       throw error;
     }
+  }
+
+  /** Stores the idea of a card for the developer, as sent from the chat of the card. */
+  private async storeIdea(row: PendingAction, payload: Extract<ActionPayload, { kind: 'send_idea' }>): Promise<ExecutionResult> {
+    const { store, clock, logger } = this.options;
+    const idea = await store.createIdea({
+      createdAt: clock(),
+      askerId: row.telegramUserId,
+      chatId: row.chatId,
+      tier: payload.tier,
+      title: payload.title,
+      summary: payload.summary,
+    });
+    logger.info({ event: 'idea_stored', id: idea.id, tier: payload.tier }, 'idea stored');
+    return { identifier: null };
   }
 
   /**

@@ -1,10 +1,10 @@
 import { z } from 'zod';
-import { actionLog, actionLogClauses, cardStatus, commentPrefix, createIssueLog, forgetStatus, inviteStatus, linearStatus, meetingDone, meetingStatus, notionStatus, personStatus, pollStatus, reminderStatus, SAVE_QUESTION, saveStatus, updateIssuesStatus } from '../copy';
+import { actionLog, actionLogClauses, cardStatus, commentPrefix, createIssueLog, forgetStatus, ideaStatus, inviteStatus, linearStatus, meetingDone, meetingStatus, notionStatus, personStatus, pollStatus, reminderStatus, SAVE_QUESTION, saveStatus, updateIssuesStatus } from '../copy';
 import { REGISTER_FIELDS, type RegisterField } from '../register/fields';
 import { berlinDateTime } from '../clock';
 import { LinearError, priorityLabel, type IssueUpdate, type LinearClient, type LinearIssue } from '../linear/types';
 import { WRITABLE_PROPERTY_TYPES } from '../notion/types';
-import { MAX_LABEL_NAME_CHARS, MAX_MEETING_DESCRIPTION_CHARS, MAX_MEETING_INVITEES, MAX_MEETING_TITLE_CHARS, MAX_MEETING_MINUTES, MIN_MEETING_MINUTES, MAX_LABELS, MAX_POLL_OPTION_CHARS, MAX_POLL_OPTIONS, MAX_POLL_QUESTION_CHARS, MAX_REMINDER_TEXT_CHARS, MAX_BATCH_CARD_STEPS, MAX_TITLE_CHARS, MIN_POLL_OPTIONS, REMINDER_REPEATS } from './definitions';
+import { MAX_LABEL_NAME_CHARS, MAX_MEETING_DESCRIPTION_CHARS, MAX_MEETING_INVITEES, MAX_MEETING_TITLE_CHARS, MAX_MEETING_MINUTES, MIN_MEETING_MINUTES, MAX_LABELS, MAX_POLL_OPTION_CHARS, MAX_POLL_OPTIONS, MAX_POLL_QUESTION_CHARS, MAX_REMINDER_TEXT_CHARS, MAX_BATCH_CARD_STEPS, MAX_IDEA_SUMMARY_CHARS, MAX_IDEA_TITLE_CHARS, MAX_TITLE_CHARS, MIN_POLL_OPTIONS, REMINDER_REPEATS } from './definitions';
 import { safeUrl } from '../reminders/html';
 import { htmlToPlain } from '../format/html';
 import { escapeHtml, singleLine, textBlock } from '../text';
@@ -254,6 +254,14 @@ export const payloadSchema = z.discriminatedUnion('kind', [
     repeat: z.enum(REMINDER_REPEATS),
   }),
   z.object({
+    kind: z.literal('send_idea'),
+    askerName: z.string(),
+    ...chatTarget,
+    title: z.string().min(1).max(MAX_IDEA_TITLE_CHARS),
+    summary: z.string().min(1).max(MAX_IDEA_SUMMARY_CHARS),
+    tier: z.enum(['exec', 'officer', 'member']),
+  }),
+  z.object({
     kind: z.literal('meeting_create'),
     askerName: z.string(),
     ...chatTarget,
@@ -360,6 +368,9 @@ export type MeetingActionPayload = Extract<ActionPayload, { kind: 'meeting_creat
 
 export const MEETING_KINDS: readonly string[] = ['meeting_create', 'meeting_update', 'meeting_cancel'];
 
+/** The card that sends an idea to the developer; any tier of Rais may press it. */
+export const IDEA_KINDS: readonly string[] = ['send_idea'];
+
 export function isMeetingAction(payload: ActionPayload): payload is MeetingActionPayload {
   return MEETING_KINDS.includes(payload.kind);
 }
@@ -398,6 +409,7 @@ export function payloadIdentifier(payload: ActionPayload): string | null {
     case 'pin_message':
     case 'unpin_message':
     case 'chat_reminder':
+    case 'send_idea':
     case 'meeting_create':
     case 'meeting_update':
     case 'meeting_cancel':
@@ -657,6 +669,13 @@ function cardParts(payload: ActionPayload, today?: string, page?: BatchPage): Ca
         block: null,
       };
     }
+    case 'send_idea':
+      return {
+        header: 'Send this idea to the developer?',
+        issue: escapeHtml(singleLine(payload.title)),
+        detail: null,
+        block: quote(payload.summary),
+      };
     case 'meeting_create':
       return {
         header: 'Schedule a meeting',
@@ -786,6 +805,8 @@ function resultTarget(payload: ActionPayload): string {
       return payload.pollQuestion === null ? 'Message' : escapeHtml(shown(`Poll: ${payload.pollQuestion}`, MAX_TITLE_ON_CARD));
     case 'chat_reminder':
       return escapeHtml(shown(payload.text, MAX_TITLE_ON_CARD));
+    case 'send_idea':
+      return escapeHtml(shown(payload.title, MAX_TITLE_ON_CARD));
     case 'meeting_create':
     case 'meeting_update':
     case 'meeting_cancel':
@@ -864,6 +885,8 @@ export function cardResultText(
       return pollStatus.done[payload.kind];
     case 'chat_reminder':
       return reminderStatus.done;
+    case 'send_idea':
+      return ideaStatus.done;
     case 'meeting_create': {
       const link = created === undefined ? null : safeUrl(created.url);
       const done = meetingDone.create(escapeHtml(singleLine(payload.title)));
@@ -1011,6 +1034,8 @@ function statusLine(payload: ActionPayload, state: CardState, note: CardNote | u
       return pollCardStatus(payload.kind, state, isPollNote(note) ? note : undefined);
     case 'chat_reminder':
       return reminderCardStatus(state, isReminderNote(note) ? note : undefined);
+    case 'send_idea':
+      return ideaCardStatus(state);
     case 'meeting_create':
     case 'meeting_update':
     case 'meeting_cancel':
@@ -1095,6 +1120,14 @@ function reminderCardStatus(state: CardState, note: ReminderNote | undefined): s
   if (state === 'done') return reminderStatus.done;
   if (state === 'failed') return note === undefined ? reminderStatus.failed : reminderStatus.rejected[note];
   if (state === 'interrupted') return reminderStatus.interrupted;
+  return cardStatus[state];
+}
+
+/** An idea card says it was sent, or in plain words that it was not. */
+function ideaCardStatus(state: CardState): string | null {
+  if (state === 'done') return ideaStatus.done;
+  if (state === 'failed') return ideaStatus.failed;
+  if (state === 'interrupted') return ideaStatus.interrupted;
   return cardStatus[state];
 }
 
@@ -1323,6 +1356,8 @@ export async function executeAction(linear: LinearClient, payload: ActionPayload
       throw new Error('a poll or pin is run by the action service, never through Linear');
     case 'chat_reminder':
       throw new Error('a reminder is stored by the action service, never through Linear');
+    case 'send_idea':
+      throw new Error('an idea is stored by the action service, never through Linear');
     case 'meeting_create':
     case 'meeting_update':
     case 'meeting_cancel':

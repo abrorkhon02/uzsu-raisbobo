@@ -304,6 +304,13 @@ export const reminderStatus = {
   },
 } as const;
 
+/** The status line of an idea card that has ended. */
+export const ideaStatus = {
+  done: 'Sent to the developer.',
+  failed: '⚠️ Not sent. Ask again.',
+  interrupted: '⚠️ Interrupted, nothing confirmed. Ask again.',
+} as const;
+
 /** The status line of a meeting card (schedule, change or cancel) that has ended, and the result lines of a done one. */
 export const meetingStatus = {
   failed: '⚠️ Google did not confirm. Check the calendar before asking again.',

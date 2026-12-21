@@ -62,7 +62,7 @@ const GROUP_TITLES: Record<GuideTier, Record<GuideGroup, string>> = {
   },
 };
 
-export const GUIDE_LINES: Record<ToolName, GuideLine> = {
+export const GUIDE_LINES: Record<Exclude<ToolName, 'propose_idea'>, GuideLine> = {
   list_issues: { group: 'linear', ability: 'Tasks and deadlines for you, a person or a team', example: 'What is due this week for me?' },
   get_issue: { group: 'linear', ability: 'One issue in full', example: 'What is the status of OPS-12?' },
   list_teams: { group: 'linear', ability: 'The Linear teams', example: 'Which teams do we have?' },
@@ -149,6 +149,8 @@ const LINEAR_PEOPLE_TOOLS: readonly string[] = ['list_team_members', 'list_proje
 export function guideLines(tier: GuideTier, config: GuideConfig): GuideLine[] {
   const lines: GuideLine[] = [];
   for (const name of offeredToolNames(tier, config)) {
+    // The model calls it unprompted; the introduction does not list it.
+    if (name === 'propose_idea') continue;
     if (name === 'search_knowledge' && !config.notion) {
       lines.push(SAVED_FACTS_LINE);
       continue;
