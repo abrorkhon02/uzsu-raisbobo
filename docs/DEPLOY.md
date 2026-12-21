@@ -18,7 +18,7 @@ sudo adduser --disabled-password --gecos "" raisbobo
 sudo -u raisbobo mkdir -p /home/raisbobo/app/config
 ```
 
-Node 22 and PM2 must be on the user's `PATH`. On the shared host the system Node is older, so Node 22 lives in `~/.local/node` (official tarball, checksum checked), `~/.profile` puts `~/.local/node/bin` first, the `pm2-raisbobo` systemd unit gets the same `PATH` through a drop-in (`/etc/systemd/system/pm2-raisbobo.service.d/node22.conf`), and the stop-alert cron line calls `~/.local/node/bin/node`:
+Node 22 (22.13 or later) and PM2 must be on the user's `PATH`. On the shared host the system Node is older, so Node 22 lives in `~/.local/node` (official tarball, checksum checked), `~/.profile` puts `~/.local/node/bin` first, the `pm2-raisbobo` systemd unit gets the same `PATH` through a drop-in (`/etc/systemd/system/pm2-raisbobo.service.d/node22.conf`), and the stop-alert cron line calls `~/.local/node/bin/node`:
 
 ```sh
 sudo -u raisbobo -i sh -c 'node -v && pm2 -v'
@@ -349,7 +349,7 @@ The answer pages and the Mini App chat post their Telegram sign-in to `/api/answ
 
 ### Mini App registration
 
-The answer pages and the chat open as a Telegram Mini App. In BotFather, send `/newapp`, pick the Rais bot, and give: title `Rais`, a one-line description, a 640x360 photo, no GIF, the web app URL `https://rais.studentsunion.uz/app`, and a short name (for example `app`). Set the same short name as `RAIS_WEBAPP_SHORTNAME` in the server `.env`, with `RAIS_PAGES_ORIGIN=https://rais.studentsunion.uz`, then restart the bot. Without the short name, groups get the summary without the "Open full answer" button; private chats still open pages.
+The answer pages and the chat open as a Telegram Mini App. In BotFather, send `/newapp`, pick the Rais bot, and give: title `Rais`, a one-line description, a 640x360 photo, no GIF, the web app URL `https://rais.studentsunion.uz/app`, and a short name (production uses `rais`). Set the same short name as `RAIS_WEBAPP_SHORTNAME` in the server `.env`, with `RAIS_PAGES_ORIGIN=https://rais.studentsunion.uz`, then restart the bot. Without the short name, a group gets the whole answer in the chat and no page; private chats still open pages.
 
 Access and error logging are off for `/oauth/`, and the plain-HTTP redirect logs nothing and always goes to the site root, dropping the path and query string: the path is never copied into the `Location` header, so an encoded line break cannot inject a header, and OAuth query strings carry the one-time start secret, the authorization code and the state.
 

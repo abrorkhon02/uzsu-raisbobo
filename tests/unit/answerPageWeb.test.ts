@@ -13,6 +13,8 @@ const PRIVATE_ID = 'privprivprivprivpriv_-';
 const OLD_ID = 'oldoldoldoldoldoldold_';
 const MISSING_ID = 'missmissmissmissmiss_-';
 const EXPIRED_ID = 'expiexpiexpiexpiexpi_-';
+const PEER_ID = 'peerpeerpeerpeerpeer_-';
+const PEER_OLD_ID = 'peolpeolpeolpeolpeol_-';
 
 const JSON_HEADERS = { 'content-type': 'application/json' };
 const open = (port: number, id: string, initData: string, headers: Record<string, string> = {}): Promise<Raw> =>
@@ -29,6 +31,8 @@ async function start(pageAccess = access, wrap: (inner: Store) => Store = (inner
   await store.createAnswerPage(page(OPEN_ID));
   await store.createAnswerPage(page(PRIVATE_ID, { chatId: MEMBER, askerId: MEMBER, requiredTier: 'member' }));
   await store.createAnswerPage(page(OLD_ID, { createdAt: new Date(NOW.getTime() - 31 * DAY) }));
+  await store.createAnswerPage(page(PEER_ID, { askerId: OFFICER, requiredTier: 'member' }));
+  await store.createAnswerPage(page(PEER_OLD_ID, { askerId: OFFICER, requiredTier: 'member', createdAt: new Date(NOW.getTime() - 31 * DAY) }));
   await purgeAnswerPages({ store, logger: createLogger('silent'), clock: () => NOW });
   clock = NOW;
   server = await startWebServer({ port: 0, logger, calendar: null, pages: { store: wrap(store), access: pageAccess, botToken: TOKEN, now: () => clock } });
@@ -74,6 +78,16 @@ describe('answer page API', () => {
       expect(res.status).toBe(403);
       expect(res.body).toBe(REFUSED);
       expect(res.headers['cache-control']).toBe('no-store');
+    }
+  });
+
+  it('opens a group page for its asker and refuses another current member of the group who holds the rank', async () => {
+    const port = await start();
+    expect((await open(port, PEER_ID, signed(OFFICER))).status).toBe(200);
+    for (const id of [PEER_ID, PEER_OLD_ID]) {
+      const res = await open(port, id, signed(EXEC));
+      expect(res.status).toBe(403);
+      expect(res.body).toBe(REFUSED);
     }
   });
 
