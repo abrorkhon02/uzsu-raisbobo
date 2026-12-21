@@ -104,7 +104,8 @@ describe('who has to fill in the form', () => {
     await h.send(privateText(who, 'How much is membership?'));
 
     expect(await h.app.details.need(who.id)).toBe(need);
-    expect(h.tg.textsTo(who.id)).toEqual([reply]);
+    const note = "We talk all the time and I still don't have your full details. Awkward. Fix that and I can send you meeting invites too.";
+    expect(h.tg.textsTo(who.id)).toEqual(need === 'missing' ? [reply, note] : [reply]);
     expect(h.model.requests).toHaveLength(reply === 'Answer.' ? 1 : 0);
   });
 

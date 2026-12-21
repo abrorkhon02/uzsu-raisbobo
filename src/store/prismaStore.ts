@@ -1026,6 +1026,22 @@ export class PrismaStore extends PrismaReminderStore implements Store {
     await this.prisma.memberDetails.upsert({ where: { telegramId }, create: { telegramId, ...typed, createdAt: details.now }, update: typed });
   }
 
+  async claimDetailsNote(telegramId: number, now: Date, notAfter: Date): Promise<boolean> {
+    const id = BigInt(telegramId);
+    const claimed = await this.prisma.$executeRaw`
+      UPDATE "register_people" SET "details_note_at" = ${now}
+      WHERE "telegram_id" = ${id} AND "before_details"
+        AND (COALESCE("email", '') = '' OR COALESCE("role", '') = '')
+        AND ("details_note_at" IS NULL OR "details_note_at" <= ${notAfter})
+        AND NOT EXISTS (SELECT 1 FROM "member_details" WHERE "member_details"."telegram_id" = ${id})`;
+    return claimed === 1;
+  }
+
+  async submittedDetails(telegramIds: readonly number[]): Promise<Set<number>> {
+    const rows = await this.prisma.memberDetails.findMany({ where: { telegramId: { in: telegramIds.map((id) => BigInt(id)) } }, select: { telegramId: true } });
+    return new Set(rows.map((row) => Number(row.telegramId)));
+  }
+
   async detailsStanding(telegramId: number): Promise<DetailsStanding> {
     const [submitted, register] = await Promise.all([
       this.prisma.memberDetails.count({ where: { telegramId: BigInt(telegramId) } }),

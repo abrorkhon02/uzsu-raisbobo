@@ -18,7 +18,8 @@
     "start": "node --env-file=.env dist/main.js",
     "smoke": "node --env-file=.env dist/smoke.js",
     "import:members": "npm run -s build && node --env-file=.env dist/cli/importMembers.js",
-    "calendar:probe": "npm run -s build && node --env-file=.env dist/cli/calendarProbe.js"
+    "calendar:probe": "npm run -s build && node --env-file=.env dist/cli/calendarProbe.js",
+    "details:post": "npm run -s build && node --env-file=.env dist/cli/detailsPost.js"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "1.6.0",

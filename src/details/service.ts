@@ -1,10 +1,22 @@
 import { InlineKeyboard } from 'grammy';
+import { TIER_RANK, type Access } from '../access';
 import type { AnswerDelivery, DeliveryPlacement, OriginAudience, PrivateAudience } from '../bot/answerDelivery';
 import type { GroupAnswers } from '../bot/answers';
 import type { Clock } from '../clock';
-import type { Logger } from '../logger';
-import type { Store } from '../store/types';
-import { ADD_DETAILS_BUTTON, REQUIRED_GROUP, REQUIRED_PRIVATE } from './copy';
+import { safeFirstName } from '../bot/messages';
+import { logError, type Logger } from '../logger';
+import type { AnswerRank, Store } from '../store/types';
+import { escapeHtml } from '../text';
+import {
+  ADD_DETAILS_BUTTON,
+  COMPLETE_DETAILS_BUTTON,
+  DETAILS_NOTES,
+  OWN_DETAILS_BUTTON,
+  OWN_DETAILS_TEXT,
+  REQUIRED_GROUP,
+  REQUIRED_PRIVATE,
+  welcomeText,
+} from './copy';
 
 /**
  * What Rais still needs from a person. `required`: a newcomer, whom nothing is answered before the form. `missing`:
@@ -18,8 +30,35 @@ export const HELD_MS = 24 * 60 * 60 * 1000;
 export const MAX_HELD = 500;
 /** The request for the form is not repeated to one person in one chat for this long. */
 export const ASK_AGAIN_MS = 10 * 60 * 1000;
-/** The most person and chat pairs remembered for ASK_AGAIN_MS. */
+/** The most person and chat pairs remembered for ASK_AGAIN_MS, and for ONE_JOIN_MS. */
 const MAX_ASKED = 1000;
+/** One person gets the note about missing details once in this long, over all chats. */
+export const NOTE_AGAIN_MS = 3 * 24 * 60 * 60 * 1000;
+/** Joins of one chat are greeted together once no further one arrived for this long. */
+export const WELCOME_QUIET_MS = 10 * 1000;
+/** A join reported again within this time, as Telegram does in two update types, is the same join. */
+const ONE_JOIN_MS = 10 * 60 * 1000;
+/** The most names one greeting carries, so it stays inside one Telegram message. */
+const MAX_GREETED = 50;
+
+/** Where a message about the form goes. */
+export type DetailsTarget = Pick<DetailsRequest, 'audience' | 'placement'>;
+
+interface Joining {
+  timer: NodeJS.Timeout;
+  /** The first name of each person who joined, by Telegram id, in joining order. */
+  names: Map<number, string>;
+}
+
+/** Whether the form can be opened at all: the public host and the Mini App short name are both set. */
+export function formConfigured(pages: { origin: string; shortName?: string } | undefined): boolean {
+  return Boolean(pages?.origin && pages.shortName);
+}
+
+/** The link that opens the form from a group. */
+export function groupFormUrl(botUsername: string, shortName: string): string {
+  return `https://t.me/${botUsername}/${shortName}?startapp=details`;
+}
 
 /** A request of an admitted person, before anything is spent on it. */
 export interface DetailsRequest {
@@ -31,7 +70,8 @@ export interface DetailsRequest {
 }
 
 export interface DetailsDeps {
-  store: Pick<Store, 'detailsStanding'>;
+  store: Pick<Store, 'detailsStanding' | 'claimDetailsNote'>;
+  access: Pick<Access, 'group' | 'admitTurn'>;
   delivery: Pick<AnswerDelivery, 'deliver'>;
   clock: Clock;
   logger: Logger;
@@ -56,10 +96,14 @@ export class DetailsService {
   private readonly held = new Map<number, Held>();
   /** When the form was last asked for, by "<chat id>:<telegram id>". */
   private readonly asked = new Map<string, number>();
+  /** When a join was last taken for a greeting, by "<chat id>:<telegram id>". */
+  private readonly joined = new Map<string, number>();
+  private readonly joining = new Map<number, Joining>();
+  private notes = 0;
   readonly on: boolean;
 
   constructor(private readonly deps: DetailsDeps) {
-    this.on = Boolean(deps.pages?.origin && deps.pages.shortName);
+    this.on = formConfigured(deps.pages);
     if (!this.on) deps.logger.info({ event: 'details_off' }, 'details form off: no pages origin or Mini App short name');
   }
 
@@ -99,10 +143,63 @@ export class DetailsService {
     return true;
   }
 
+  /**
+   * After a delivered model answer: a person whose details are missing gets one separate note with the button, at most
+   * once in NOTE_AGAIN_MS over all chats. The claim is taken before the send. Never rejects.
+   */
+  async note({ audience, placement }: DetailsTarget): Promise<void> {
+    if (!this.on) return;
+    try {
+      const telegramId = audience.kind === 'private' ? audience.userId : audience.askerId;
+      const keyboard = this.formButton(audience.kind === 'private', COMPLETE_DETAILS_BUTTON);
+      const now = this.now();
+      if (keyboard === null || !(await this.deps.store.claimDetailsNote(telegramId, new Date(now), new Date(now - NOTE_AGAIN_MS)))) return;
+      const html = DETAILS_NOTES[this.notes++ % DETAILS_NOTES.length]!;
+      const state = await this.post({ audience, placement }, html, keyboard);
+      this.deps.logger.info({ event: 'details_note', state }, 'note about missing details');
+    } catch (error) {
+      logError(this.deps.logger, error, 'details_note_failed');
+    }
+  }
+
+  /** Posts the button that opens the person's own details where they asked for it; whether it went out. */
+  async open(target: DetailsTarget): Promise<boolean> {
+    if (!this.on) return false;
+    const keyboard = this.formButton(target.audience.kind === 'private', OWN_DETAILS_BUTTON);
+    return keyboard !== null && (await this.post(target, OWN_DETAILS_TEXT, keyboard)) === 'complete';
+  }
+
+  /** A person joined a group. Only team groups greet, after WELCOME_QUIET_MS without a further join. */
+  join(chatId: number, telegramId: number, firstName: string): void {
+    if (!this.on || this.deps.access.group(chatId)?.kind !== 'exec') return;
+    const key = `${chatId}:${telegramId}`;
+    const now = this.now();
+    const last = this.joined.get(key);
+    if (last !== undefined && now - last < ONE_JOIN_MS) return;
+    setNewest(this.joined, key, now, MAX_ASKED);
+    const waiting = this.joining.get(chatId);
+    clearTimeout(waiting?.timer);
+    const names = waiting?.names ?? new Map<number, string>();
+    names.set(telegramId, firstName);
+    this.joining.set(chatId, { names, timer: setTimeout(() => this.greet(chatId), WELCOME_QUIET_MS) });
+  }
+
+  /** A person left a group: they are not greeted, and a later join is a new one. */
+  leave(chatId: number, telegramId: number): void {
+    this.joined.delete(`${chatId}:${telegramId}`);
+    this.joining.get(chatId)?.names.delete(telegramId);
+  }
+
+  /** Greets whoever still waits at once, as at shutdown. */
+  flushWelcomes(): void {
+    for (const chatId of [...this.joining.keys()]) this.greet(chatId);
+  }
+
   /** Drops the questions held too long and the request times no longer needed; returns how many questions. The app's sweep calls it. */
   evictExpired(): number {
     const now = this.now();
     for (const [key, at] of this.asked) if (now - at >= ASK_AGAIN_MS) this.asked.delete(key);
+    for (const [key, at] of this.joined) if (now - at >= ONE_JOIN_MS) this.joined.delete(key);
     let evicted = 0;
     for (const [telegramId, { at }] of this.held) {
       if (now - at < HELD_MS) continue;
@@ -120,26 +217,58 @@ export class DetailsService {
     const last = this.asked.get(key);
     const now = this.now();
     if (last !== undefined && now - last < ASK_AGAIN_MS) return this.logRequired('quiet');
-    const keyboard = this.formButton(isPrivate);
+    const keyboard = this.formButton(isPrivate, ADD_DETAILS_BUTTON);
     if (keyboard === null) return this.logRequired('unsent');
     // Marked before the send, so two questions at once in one chat ask once.
     setNewest(this.asked, key, now, MAX_ASKED);
-    const result = await this.deps.delivery.deliver({
-      audience,
-      payload: { kind: 'html', html: isPrivate ? REQUIRED_PRIVATE : REQUIRED_GROUP, keyboard: () => keyboard },
-      placement,
-    });
-    if (result.state !== 'complete') this.asked.delete(key);
-    if (!isPrivate) for (const { messageId } of result.acknowledged) this.deps.answers.add(chatId, messageId);
-    this.logRequired(result.state === 'complete' ? 'asked' : 'unsent');
+    const state = await this.post({ audience, placement }, isPrivate ? REQUIRED_PRIVATE : REQUIRED_GROUP, keyboard);
+    if (state !== 'complete') this.asked.delete(key);
+    this.logRequired(state === 'complete' ? 'asked' : 'unsent');
+  }
+
+  /** One message with one button, through the delivery authority; a group message is remembered as the bot's own. */
+  private async post({ audience, placement }: DetailsTarget, html: string, keyboard: InlineKeyboard): Promise<string> {
+    const result = await this.deps.delivery.deliver({ audience, payload: { kind: 'html', html, keyboard: () => keyboard }, placement });
+    if (audience.kind !== 'private') for (const { messageId } of result.acknowledged) this.deps.answers.add(audience.chatId, messageId);
+    return result.state;
+  }
+
+  /** Takes the chat's joiners and greets, in the background, those who still have something to tell. */
+  private greet(chatId: number): void {
+    const waiting = this.joining.get(chatId);
+    if (waiting === undefined) return;
+    clearTimeout(waiting.timer);
+    this.joining.delete(chatId);
+    this.deps.background(() => this.welcome(chatId, waiting.names));
+  }
+
+  private async welcome(chatId: number, joiners: ReadonlyMap<number, string>): Promise<void> {
+    const greeted: { telegramId: number; rank: AnswerRank; name: string }[] = [];
+    for (const [telegramId, firstName] of joiners) {
+      try {
+        const tier = await this.deps.access.admitTurn(telegramId, chatId);
+        if (tier.kind === 'none' || (await this.need(telegramId)) === 'none') continue;
+        greeted.push({ telegramId, rank: tier.kind, name: escapeHtml(safeFirstName(firstName)) });
+      } catch (error) {
+        logError(this.deps.logger, error, 'details_welcome_failed');
+      }
+    }
+    const keyboard = this.formButton(false, ADD_DETAILS_BUTTON);
+    if (greeted.length === 0 || keyboard === null) return;
+    // The delivery checks one person's standing per attempt: the lowest rank among them asks the least of the chat.
+    const lowest = greeted.reduce((a, b) => (TIER_RANK[b.rank] < TIER_RANK[a.rank] ? b : a));
+    const audience: OriginAudience = { kind: 'origin', askerId: lowest.telegramId, chatId, rank: lowest.rank };
+    const html = welcomeText(greeted.slice(0, MAX_GREETED).map(({ name }) => name));
+    const state = await this.post({ audience, placement: {} }, html, keyboard);
+    this.deps.logger.info({ event: 'details_welcome', state, count: greeted.length }, 'newcomers greeted');
   }
 
   /** The button that opens the form: a Mini App button in a private chat, a link that opens the Mini App in a group. */
-  private formButton(isPrivate: boolean): InlineKeyboard | null {
+  private formButton(isPrivate: boolean, label: string): InlineKeyboard | null {
     const { pages } = this.deps;
-    if (isPrivate) return new InlineKeyboard().webApp(ADD_DETAILS_BUTTON, `https://${pages!.origin}/app/details`);
+    if (isPrivate) return new InlineKeyboard().webApp(label, `https://${pages!.origin}/app/details`);
     const username = this.deps.botUsername();
-    return username === undefined ? null : new InlineKeyboard().url(ADD_DETAILS_BUTTON, `https://t.me/${username}/${pages!.shortName}?startapp=details`);
+    return username === undefined ? null : new InlineKeyboard().url(label, groupFormUrl(username, pages!.shortName!));
   }
 
   private logRequired(state: 'asked' | 'quiet' | 'unsent'): void {

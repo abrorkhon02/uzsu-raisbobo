@@ -1029,6 +1029,14 @@ export interface Store extends ReminderStore {
   /** Stores what a person typed about themselves, replacing what they typed before; the first submission's time stays. */
   saveMemberDetails(details: NewMemberDetails): Promise<void>;
   detailsStanding(telegramId: number): Promise<DetailsStanding>;
+  /**
+   * Claims the note about missing details in one step: true, with the register entry's note time set to `now`, only for
+   * an entry from before the form that lacks an email or a role, whose person submitted no form and whose last note is
+   * not after `notAfter`. Of two claims at once one is true.
+   */
+  claimDetailsNote(telegramId: number, now: Date, notAfter: Date): Promise<boolean>;
+  /** Which of these people submitted the details form. */
+  submittedDetails(telegramIds: readonly number[]): Promise<Set<number>>;
   /** Entries whose name equals `name` ignoring case and surrounding spaces (lower(btrim(name))), the register's name rule. */
   findRegisterPeopleByName(name: string): Promise<RegisterPerson[]>;
   /**

@@ -470,6 +470,8 @@ export const inputSchemas = {
   poll_non_voters: z.object({ poll: z.string({ error: 'poll must be a string' }).trim().max(MAX_POLL_QUESTION_CHARS).optional() }),
   pin_message: z.object({}),
   unpin_message: z.object({}),
+  open_my_details: z.object({}),
+  list_missing_details: z.object({ chat: z.string({ error: 'chat must be a string' }).trim().min(1).max(100).optional() }),
   propose_idea: z.object({
     title: lineText('title', MAX_IDEA_TITLE_CHARS),
     summary: lineText('summary', MAX_IDEA_SUMMARY_CHARS),
@@ -637,6 +639,7 @@ export const MEMBER_TOOLS: ReadonlySet<string> = new Set<ToolName>([
   'summarize_chat',
   'forget_message',
   'propose_idea',
+  'open_my_details',
   'set_reminder',
   'list_reminders',
   'cancel_reminder',
@@ -680,9 +683,9 @@ export const FOLLOW_UP_TOOLS: ReadonlySet<ToolName> = new Set<ToolName>(['search
  * configured, otherwise search_knowledge over the saved facts alone, then the
  * member memory tools.
  */
-export function memberToolList(knowledge: boolean, calendar = false, code = false, ideas = false): Anthropic.Tool[] {
+export function memberToolList(knowledge: boolean, calendar = false, code = false, ideas = false, details = false): Anthropic.Tool[] {
   const memory = MEMORY_TOOLS.filter((tool) => MEMBER_TOOLS.has(tool.name));
-  return [...knowledgeTools(knowledge).filter((tool) => MEMBER_TOOLS.has(tool.name)), ...memory, ...REMINDER_TOOLS, ...(ideas ? IDEA_TOOLS : []), ...WHATS_NEW_TOOLS, ...GOOGLE_FILE_TOOLS, ...(calendar ? MEETING_TOOLS : []), ...(code ? CODE_TOOLS : [])];
+  return [...knowledgeTools(knowledge).filter((tool) => MEMBER_TOOLS.has(tool.name)), ...memory, ...REMINDER_TOOLS, ...(ideas ? IDEA_TOOLS : []), ...(details ? OWN_DETAILS_TOOLS : []), ...WHATS_NEW_TOOLS, ...GOOGLE_FILE_TOOLS, ...(calendar ? MEETING_TOOLS : []), ...(code ? CODE_TOOLS : [])];
 }
 
 /**
@@ -692,11 +695,11 @@ export function memberToolList(knowledge: boolean, calendar = false, code = fals
  * linked: the member tools alone. Linked officers can ask people about their
  * issues (status rounds); never a poll, pin, Notion edit, register write or save.
  */
-export function officerToolList(knowledge: boolean, linked = true, calendar = false, code = false, ideas = false): Anthropic.Tool[] {
-  if (!linked) return memberToolList(knowledge, calendar, code, ideas);
+export function officerToolList(knowledge: boolean, linked = true, calendar = false, code = false, ideas = false, details = false): Anthropic.Tool[] {
+  if (!linked) return memberToolList(knowledge, calendar, code, ideas, details);
   const linear = TOOLS.filter((tool) => OFFICER_LINEAR_TOOLS.has(tool.name));
   const memory = MEMORY_TOOLS.filter((tool) => MEMBER_TOOLS.has(tool.name));
-  return [...linear, ...knowledgeTools(knowledge).filter((tool) => MEMBER_TOOLS.has(tool.name)), ...memory, ...REMINDER_TOOLS, ...(ideas ? IDEA_TOOLS : []), ...GOOGLE_FILE_TOOLS, ...(calendar ? MEETING_TOOLS : []), ...(code ? CODE_TOOLS : [])];
+  return [...linear, ...knowledgeTools(knowledge).filter((tool) => MEMBER_TOOLS.has(tool.name)), ...memory, ...REMINDER_TOOLS, ...(ideas ? IDEA_TOOLS : []), ...(details ? OWN_DETAILS_TOOLS : []), ...GOOGLE_FILE_TOOLS, ...(calendar ? MEETING_TOOLS : []), ...(code ? CODE_TOOLS : [])];
 }
 
 const identifierProperty = {
@@ -1301,6 +1304,24 @@ export const IDEA_TOOLS: Anthropic.Tool[] = [
   },
 ];
 
+/** Posts the button to the asker's own details form, every tier; offered only while the form can be opened. */
+export const OWN_DETAILS_TOOLS: Anthropic.Tool[] = [
+  {
+    name: 'open_my_details',
+    description: `Post the button "Your details" to the person asking, where they asked, so they can see and change their own name, email and position in their form. Call it once when they want to see or change any of these about themselves. It changes nothing by itself and returns no details.`,
+    input_schema: { type: 'object', properties: {} },
+  },
+];
+
+/** Who has not filled in the form yet, execs only. */
+export const MISSING_DETAILS_TOOLS: Anthropic.Tool[] = [
+  {
+    name: 'list_missing_details',
+    description: `Names of the current members of a group who have not submitted their details form; names only. chat is "this" or the title of a group the person asking is in; leave it out for every group they are in. Only people Rais has seen join or write count.`,
+    input_schema: { type: 'object', properties: { chat: { type: 'string', maxLength: 100, description: '"this" or a group title.' } } },
+  },
+];
+
 /** Reminders, both tiers. A reminder in the chat needs an exec and a card; a private one (target me) needs neither. */
 export const REMINDER_TOOLS: Anthropic.Tool[] = [
   {
@@ -1453,7 +1474,7 @@ function knowledgeTools(notion: boolean): Anthropic.Tool[] {
  * read in this chat. The same configuration always gets the same list, in the
  * same order, so the tool block stays cacheable.
  */
-export function toolList(knowledge: boolean, mail: readonly string[] = [], calendar = false, code = false, ideas = false): Anthropic.Tool[] {
-  const base = [...TOOLS, ...knowledgeTools(knowledge), ...MEMORY_TOOLS, ...PEOPLE_TOOLS, ...(knowledge ? NOTION_EDIT_TOOLS : []), ...POLL_TOOLS, ...REMINDER_TOOLS, ...(ideas ? IDEA_TOOLS : []), ...WHATS_NEW_TOOLS, ...GOOGLE_FILE_TOOLS, ...(calendar ? MEETING_TOOLS : []), ...(code ? CODE_TOOLS : [])];
+export function toolList(knowledge: boolean, mail: readonly string[] = [], calendar = false, code = false, ideas = false, details = false): Anthropic.Tool[] {
+  const base = [...TOOLS, ...knowledgeTools(knowledge), ...MEMORY_TOOLS, ...PEOPLE_TOOLS, ...(knowledge ? NOTION_EDIT_TOOLS : []), ...POLL_TOOLS, ...REMINDER_TOOLS, ...(ideas ? IDEA_TOOLS : []), ...(details ? [...OWN_DETAILS_TOOLS, ...MISSING_DETAILS_TOOLS] : []), ...WHATS_NEW_TOOLS, ...GOOGLE_FILE_TOOLS, ...(calendar ? MEETING_TOOLS : []), ...(code ? CODE_TOOLS : [])];
   return mail.length === 0 ? base : [...base, ...mailTools(mail)];
 }

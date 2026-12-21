@@ -101,6 +101,8 @@ export class MemoryStore extends MemoryReminderStore implements Store {
   readonly telegramIdByUsername = new Set<string>();
   /** Register ids that existed when the details form went live; mirrors before_details. */
   readonly beforeDetails = new Set<string>();
+  /** When each register entry last got the note about missing details, by entry id. */
+  readonly detailsNoteAt = new Map<string, Date>();
   readonly memberDetails = new Map<number, MemberDetails>();
   readonly polls = new Map<string, Poll>();
   readonly chatReminders = new Map<string, ChatReminder>();
@@ -871,6 +873,19 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     const createdAt = this.memberDetails.get(typed.telegramId)?.createdAt ?? now;
     this.memberDetails.set(typed.telegramId, { ...typed, email: normalizeEmail(typed.email), createdAt, updatedAt: now });
     return Promise.resolve();
+  }
+
+  claimDetailsNote(telegramId: number, now: Date, notAfter: Date): Promise<boolean> {
+    const row = [...this.register.values()].find((person) => person.telegramId === telegramId);
+    if (row === undefined || !this.beforeDetails.has(row.id) || (row.email && row.role) || this.memberDetails.has(telegramId)) return Promise.resolve(false);
+    const last = this.detailsNoteAt.get(row.id);
+    if (last !== undefined && last > notAfter) return Promise.resolve(false);
+    this.detailsNoteAt.set(row.id, now);
+    return Promise.resolve(true);
+  }
+
+  submittedDetails(telegramIds: readonly number[]): Promise<Set<number>> {
+    return Promise.resolve(new Set(telegramIds.filter((id) => this.memberDetails.has(id))));
   }
 
   detailsStanding(telegramId: number): Promise<DetailsStanding> {

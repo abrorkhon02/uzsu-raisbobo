@@ -92,6 +92,56 @@ describe('what the details rule judges by', () => {
 const MIGRATION = '20261222120000_member_details';
 const SCHEMA = 'details_migration';
 
+describe('the claim of the note about missing details', () => {
+  const ID = 21;
+  const THREE_DAYS = 3 * 24 * 60 * 60 * 1000;
+  const at = (ms: number): Date => new Date(FIRST.getTime() + ms);
+  const claim = (ms: number): Promise<boolean> => store.claimDetailsNote(ID, at(ms), at(ms - THREE_DAYS));
+
+  async function row(fields: { email?: string; role?: string }, beforeDetails: boolean): Promise<void> {
+    const person = await store.insertRegisterPerson({ name: 'Aziz', telegramId: ID, source: 'card', now: FIRST, ...fields });
+    await prisma.registerPerson.update({ where: { id: person!.id }, data: { beforeDetails } });
+  }
+
+  it.each<[string, { email?: string; role?: string }, boolean, boolean]>([
+    ['an earlier entry without an email', { role: 'Helper' }, true, true],
+    ['an earlier entry without a role', { email: 'a@example.org' }, true, true],
+    ['an earlier entry with both', { email: 'a@example.org', role: 'Helper' }, true, false],
+    ['an entry added after the form went live', {}, false, false],
+  ])('judges %s', async (_name, fields, before, claimed) => {
+    await row(fields, before);
+
+    expect(await claim(0)).toBe(claimed);
+  });
+
+  it('refuses a person who submitted the form', async () => {
+    await row({}, true);
+    await store.saveMemberDetails({ ...TYPED, telegramId: ID, now: FIRST });
+
+    expect(await claim(0)).toBe(false);
+  });
+
+  it('gives one of two claims at once', async () => {
+    await row({}, true);
+
+    expect((await Promise.all([claim(0), claim(0)])).sort()).toEqual([false, true]);
+  });
+
+  it('gives the next claim three days after the last and not a millisecond before', async () => {
+    await row({}, true);
+    await claim(0);
+
+    expect(await claim(THREE_DAYS - 1)).toBe(false);
+    expect(await claim(THREE_DAYS)).toBe(true);
+  });
+
+  it('says which of some people submitted the form', async () => {
+    await store.saveMemberDetails({ ...TYPED, telegramId: ID, now: FIRST });
+
+    expect(await store.submittedDetails([ID, 22])).toEqual(new Set([ID]));
+  });
+});
+
 describe('the migration on a database that already holds register entries', () => {
   const url = new URL(process.env.TEST_DATABASE_URL!);
   url.searchParams.set('schema', SCHEMA);

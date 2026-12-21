@@ -14,6 +14,7 @@ import type { AccessStatus } from '../access';
 import type { MailAccess, MailChat } from '../mail/access';
 import { MailError } from '../mail/client';
 import { CODE_BUSY_NOTICE, CODE_LIMIT_NOTICE, type CodeAgent } from '../code/agent';
+import type { DetailsService } from '../details/service';
 import { GoogleError } from '../calendar/google';
 import { INVITEE_REGISTER_SCAN, attendeeLabels, resolveInvitees, type InviteeResolution } from '../calendar/invitees';
 import { applyInvitees, findMeeting, mayManage, MeetingError, shortMeetingId, startProblem, titleProblem, type EventSnapshot, type Meetings } from '../calendar/meetings';
@@ -279,6 +280,8 @@ export const MAX_COMPACT_ROWS_CHARS = 20000;
 /** Longest page text one tool result carries. */
 export const MAX_KNOWLEDGE_TEXT_CHARS = 6000;
 
+const DETAILS_OFF = 'The details form is not available just now.';
+const DETAILS_STORE_FAILED = 'The details could not be read just now. Tell the person to try again later.';
 const IDEA_STORE_FAILED = 'Ideas could not be stored just now. Tell the person to try again later.';
 const IDEA_OFF_REFUSAL = 'Ideas are not collected just now. Say nothing about ideas; answer without proposing one.';
 const IDEA_LIMIT_REFUSAL = 'This person has already been offered the most ideas allowed today. Say nothing about ideas; answer without proposing another.';
@@ -448,6 +451,8 @@ export interface ToolRunnerOptions {
   code?: CodeAgent;
   /** Whether the idea inbox has an owner; anything but true makes propose_idea refuse before it counts a proposal. */
   ideasInbox?: boolean;
+  /** The button to the asker's own details form; absent while nobody could open the form, and then both details tools are off. */
+  details?: Pick<DetailsService, 'open'>;
 }
 
 /**
@@ -501,6 +506,7 @@ export class ToolRunner {
     try {
       if (REMINDER_TOOL_NAMES.has(name)) return await this.reminderTool(name, parsed.data, context);
       if (name === 'propose_idea') return await this.ideaTool(parsed.data as ToolInput<'propose_idea'>, context);
+      if (name === 'open_my_details') return await this.openDetails(context);
       if (CALENDAR_TOOL_NAMES.has(name)) return await this.meetingTool(name, parsed.data, context);
       if (name === 'whats_new') return this.whatsNew(parsed.data as ToolInput<'whats_new'>);
       if (name === 'ask_code') return await this.askCode(parsed.data as ToolInput<'ask_code'>, context);
@@ -510,6 +516,7 @@ export class ToolRunner {
         if (context.officer === true && OFFICER_LINEAR_TOOLS.has(name)) return await this.officerLinear(name, parsed.data, context);
         return await this.readKnowledge(name, parsed.data, 'public');
       }
+      if (name === 'list_missing_details') return await this.missingDetails(parsed.data as ToolInput<'list_missing_details'>, context);
       if (STATUS_TOOL_NAMES.has(name)) return await this.statusTool(name, parsed.data, context, null);
       if (name === 'poll_results') return await this.pollResults(parsed.data as ToolInput<'poll_results'>, context);
       if (name === 'mention_people') return await this.mentionPeople(parsed.data as ToolInput<'mention_people'>, context);
@@ -537,6 +544,7 @@ export class ToolRunner {
       if (name === 'poll_results' || name === 'poll_non_voters' || POLL_WRITE_TOOLS.has(name)) return fail(POLL_STORE_FAILED);
       if (REMINDER_TOOL_NAMES.has(name)) return fail(REMINDER_STORE_FAILED);
       if (name === 'propose_idea') return fail(IDEA_STORE_FAILED);
+      if (name === 'open_my_details' || name === 'list_missing_details') return fail(DETAILS_STORE_FAILED);
       if (CALENDAR_TOOL_NAMES.has(name)) return fail(error instanceof MeetingError || error instanceof GoogleError ? MEETING_GOOGLE_FAILED : MEETING_STORE_FAILED);
       return fail('The tool failed, probably because Linear could not be reached. Tell the person to try again later.');
     }
@@ -1501,6 +1509,65 @@ export class ToolRunner {
       delivery: 'private message from Rais',
       ...(chatId < 0 ? { note: 'It comes by private message: the person must have started Rais in private. Say so.' } : {}),
     });
+  }
+
+  /** open_my_details, every tier: the button to the asker's own form, where they asked. */
+  private async openDetails(context: ToolContext): Promise<ToolOutcome> {
+    const { details } = this.options;
+    if (details === undefined) return fail(DETAILS_OFF);
+    const userId = context.tier === 'exec' ? context.asker.telegramId : context.askerId;
+    const rank = context.tier === 'exec' ? 'exec' : context.officer === true ? 'officer' : 'member';
+    const { chatId, threadId, replyTo } = context.placement;
+    const sent = await details.open({
+      audience: context.chat.type === 'private' ? { kind: 'private', userId, rank } : { kind: 'origin', askerId: userId, chatId, rank },
+      placement: { ...(threadId === undefined ? {} : { threadId }), ...(replyTo === undefined ? {} : { replyTo }) },
+    });
+    return sent ? ok({ status: 'The button "Your details" is in their Telegram chat with Rais, or in this group.' }) : fail('The button could not be sent.');
+  }
+
+  /**
+   * list_missing_details, execs only, checked against Telegram now: who in the groups the asker is in has not submitted
+   * the details form. Names only; members without a register entry are only counted.
+   */
+  private async missingDetails(input: ToolInput<'list_missing_details'>, context: ExecToolContext): Promise<ToolOutcome> {
+    const { store, actions } = this.options;
+    if (this.options.details === undefined) return fail(DETAILS_OFF);
+    const askerId = context.asker.telegramId;
+    if (!(await actions.execNow(askerId, context.placement.chatId))) return fail('Only leadership may see this.');
+    const named = this.namedChatContext(context, askerId);
+    const memberships = await store.listGroupMemberships();
+    let chatIds: number[];
+    if (input.chat === undefined) {
+      const stored = memberships.filter((row) => row.telegramId === askerId && row.status === 'member').map((row) => row.chatId);
+      const own = [...new Set([...(named.privateChat ? [] : [named.chatId]), ...stored])];
+      // A stored row can be stale: another group counts only while Telegram says the asker is in it now.
+      const now = await Promise.all(own.map(async (id) => (!named.privateChat && id === named.chatId) || (await named.memberNow?.(id)) === 'allowed'));
+      chatIds = own.filter((_, index) => now[index]);
+    } else {
+      const found = await resolveNamedChat(input.chat, named, store, { partial: true });
+      if (!found.ok) return fail(`"${input.chat}"${NAMED_CHAT_PROBLEMS[found.reason]}`);
+      chatIds = [found.chatId];
+    }
+    const register = await store.findRegisterPeople({ limit: INVITEE_REGISTER_SCAN });
+    if (register.length >= INVITEE_REGISTER_SCAN) return fail('The people register is too large to search.');
+    const names = new Map(register.flatMap((person) => (person.telegramId === null ? [] : [[person.telegramId, person.name] as const])));
+    const titles = await store.chatTitles(chatIds);
+    const groups = await Promise.all(
+      chatIds.map(async (chatId) => {
+        const members = memberships.filter((row) => row.chatId === chatId && row.status === 'member').map((row) => row.telegramId);
+        const submitted = await store.submittedDetails(members);
+        const missing = members.filter((id) => !submitted.has(id));
+        const known = missing.flatMap((id) => names.get(id) ?? []).sort((a, b) => a.localeCompare(b));
+        const unnamed = missing.length - known.length;
+        return {
+          chat: titles.get(chatId) ?? null,
+          missing: known.slice(0, MAX_ROSTER_RESULTS),
+          ...(known.length > MAX_ROSTER_RESULTS ? { not_listed: known.length - MAX_ROSTER_RESULTS } : {}),
+          ...(unnamed > 0 ? { not_in_register: unnamed } : {}),
+        };
+      }),
+    );
+    return ok({ groups });
   }
 
   /** propose_idea, every tier: counts the proposal against the day's cap, then posts the card that sends it on the press. */

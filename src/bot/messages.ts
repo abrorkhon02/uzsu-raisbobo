@@ -137,7 +137,7 @@ export function repliedBotMessage(message: Message, me: UserFromGetMe): Message[
 export const MAX_REPLY_CONTEXT_CHARS = 1000;
 
 /** A first name as a label: control, invisible and bidi characters, @ and brackets removed, spaces collapsed, at most 64 characters. */
-function safeFirstName(name: string): string {
+export function safeFirstName(name: string): string {
   const clean = name
     .replace(/[\p{Cc}\p{Cf}\u2028\u2029@()]/gu, ' ')
     .replace(/\s+/g, ' ')
@@ -939,13 +939,24 @@ function htmlSender(turn: Turn): (html: string) => Promise<void> {
   };
 }
 
-/** Sends a model answer as formatted HTML with its details folded, or a fixed line as plain text; null sends nothing. */
-function replySender(turn: Turn, tier: 'exec' | 'member'): (reply: Reply | null) => Promise<void> {
+/** The note about missing details that may follow a delivered model answer; a /brief or /tasks answer gets none. */
+function noteMissingDetails(turn: Turn, command: string | null): Promise<void> {
+  if (command === 'brief' || command === 'tasks') return Promise.resolve();
+  return turn.options.details.note({ audience: audienceOf(turn), placement: placementOf(turn) });
+}
+
+/**
+ * Sends a model answer as formatted HTML with its details folded, or a fixed line as plain text; null sends nothing.
+ * True only when a model answer went out in full.
+ */
+function replySender(turn: Turn, tier: 'exec' | 'member'): (reply: Reply | null) => Promise<boolean> {
   const { ctx, placement, options } = turn;
   return async (reply) => {
-    if (reply === null) return;
-    if (reply.kind === 'fixed') return sender(turn, reply.record !== false)(reply.text);
-    if (reply.kind === 'summary') return summarySender(turn, reply);
+    if (reply === null) return false;
+    if (reply.kind !== 'model') {
+      await (reply.kind === 'fixed' ? sender(turn, reply.record !== false)(reply.text) : summarySender(turn, reply));
+      return false;
+    }
     const register = tier === 'exec' && turn.facts.pings?.closed !== true ? turn.facts.pings : undefined;
     const links: LinkPolicy = {
       telegram: withBotUsername(options.linkTargets, ctx.me.username),
@@ -997,6 +1008,8 @@ function replySender(turn: Turn, tier: 'exec' | 'member'): (reply: Reply | null)
       turn.answered.push(text);
     }
     rethrow(result);
+    // A withheld code answer is a fixed notice, not the model's answer.
+    return result.state === 'complete' && !(reply.code === true && withholdAnswer(reply.text));
   };
 }
 
@@ -1085,8 +1098,9 @@ async function handle(turn: Turn, person: Person): Promise<void> {
     },
     live: liveStatus(turn),
   });
-  await replySender(turn, 'exec')(settleFollowUp(turn, answer));
+  const delivered = await replySender(turn, 'exec')(settleFollowUp(turn, answer));
   rememberExchange(turn, question, answer);
+  if (delivered) await noteMissingDetails(turn, command);
 }
 
 /**
@@ -1130,8 +1144,9 @@ async function handleMember(turn: Turn, askerId: number, officer: boolean): Prom
     },
     live: liveStatus(turn),
   });
-  await replySender(turn, 'member')(settleFollowUp(turn, answer));
+  const delivered = await replySender(turn, 'member')(settleFollowUp(turn, answer));
   rememberExchange(turn, question, answer);
+  if (delivered) await noteMissingDetails(turn, command);
 }
 
 /**

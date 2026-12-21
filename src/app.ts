@@ -15,7 +15,7 @@ import type { CalendarSettings } from './calendar/config';
 import { GoogleClient, type FetchLike } from './calendar/google';
 import { Meetings } from './calendar/meetings';
 import { CalendarService } from './calendar/service';
-import { DetailsService } from './details/service';
+import { DetailsService, formConfigured } from './details/service';
 import { doorComposer } from './door/bot';
 import { wrongDoor } from './door/copy';
 import { DoorService } from './door/service';
@@ -312,8 +312,10 @@ export function createApp(options: AppOptions): App {
       })
     : null;
   const ideasOn = options.ideasOwner != null;
+  const detailsOn = formConfigured(options.pages);
   const tools = new ToolRunner({
     ideasInbox: ideasOn,
+    ...(detailsOn ? { details: { open: (target) => details.open(target) } } : {}),
     linear: options.linear,
     people: options.people,
     actions,
@@ -352,21 +354,21 @@ export function createApp(options: AppOptions): App {
     ...(options.random ? { random: options.random } : {}),
     logger,
     pick,
-    system: systemBlocks(options.knowledge, notion, mail !== null, webSearchOn, ideasOn),
-    toolDefinitions: toolList(notion, [], meetings !== null, codeAgent !== null, ideasOn),
+    system: systemBlocks(options.knowledge, notion, mail !== null, webSearchOn, ideasOn, detailsOn),
+    toolDefinitions: toolList(notion, [], meetings !== null, codeAgent !== null, ideasOn, detailsOn),
     ...(mail ? { mail: mail.access } : {}),
     defaultModel: options.defaultModel ?? DEFAULT_MODEL,
     strongModel: options.strongModel ?? STRONG_MODEL,
     spend,
     webSearchDailyPerUser,
     members: register.members,
-    memberSystem: memberSystemBlocks(options.memberKnowledge ?? null, notion, webSearchOn, ideasOn),
-    memberTools: memberToolList(notion, meetings !== null, codeAgent !== null, ideasOn),
-    officerSystem: officerSystemBlocks(options.memberKnowledge ?? null, notion, true, ideasOn),
-    officerTools: officerToolList(notion, true, meetings !== null, codeAgent !== null, ideasOn),
+    memberSystem: memberSystemBlocks(options.memberKnowledge ?? null, notion, webSearchOn, ideasOn, detailsOn),
+    memberTools: memberToolList(notion, meetings !== null, codeAgent !== null, ideasOn, detailsOn),
+    officerSystem: officerSystemBlocks(options.memberKnowledge ?? null, notion, true, ideasOn, detailsOn),
+    officerTools: officerToolList(notion, true, meetings !== null, codeAgent !== null, ideasOn, detailsOn),
     ...(meetings ? { calendarConnected: () => meetings.connected() } : {}),
-    officerUnlinkedSystem: officerSystemBlocks(options.memberKnowledge ?? null, notion, false, ideasOn),
-    officerUnlinkedTools: officerToolList(notion, false, meetings !== null, codeAgent !== null, ideasOn),
+    officerUnlinkedSystem: officerSystemBlocks(options.memberKnowledge ?? null, notion, false, ideasOn, detailsOn),
+    officerUnlinkedTools: officerToolList(notion, false, meetings !== null, codeAgent !== null, ideasOn, detailsOn),
     officerLinked: (telegramId) => officers.linked(telegramId),
     labelSources: options.knowledgeIndex?.multiWorkspace === true,
     register,
@@ -401,7 +403,7 @@ export function createApp(options: AppOptions): App {
   };
 
   const answers = new GroupAnswers();
-  const details = new DetailsService({ store: options.store, delivery, clock, logger, background, answers, pages: options.pages, botUsername });
+  const details = new DetailsService({ store: options.store, access, delivery, clock, logger, background, answers, pages: options.pages, botUsername });
 
   const reminders = options.reminders
     ? createReminders({
@@ -447,6 +449,7 @@ export function createApp(options: AppOptions): App {
       ...(doorOptions === undefined ? {} : { doorChatId: doorOptions.memberChatId }),
       clock,
       logger,
+      joins: details,
     }),
   );
   // When the member chat is also a registered members group, addressed text there reaches member Q&A.
@@ -526,6 +529,7 @@ export function createApp(options: AppOptions): App {
     await bot.stop().catch((error: unknown) => logError(logger, error, 'bot_stop_failed'));
     // A burst still waiting for its quiet time is answered now, not lost.
     messages.flushBursts();
+    details.flushWelcomes();
     await idle();
     await sweeping;
     await reminders?.idle();
