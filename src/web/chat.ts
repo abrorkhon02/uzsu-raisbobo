@@ -1,10 +1,11 @@
 import { TIER_RANK, type Tier } from '../access';
-import { answerTurn, type AnswerTurnDeps, type AnswerTurnResult, type SlotClaim } from '../bot/answerTurn';
+import { answerTurn, type AnswerTurnDeps, type AnswerTurnResult, type FollowUpContext, type SlotClaim } from '../bot/answerTurn';
 import { keepAnswer } from '../bot/keepAnswer';
 import type { AnswerDelivery } from '../bot/answerDelivery';
 import { DETAILS_MARKER } from '../format/html';
 import { unaskedPolicy, withBotUsername } from '../format/links';
-import { pageExpired, pageLink } from '../pages/answerPages';
+import { isPageId, pageExpired, pageLink } from '../pages/answerPages';
+import { openAnswerPage } from '../pages/pageAccess';
 import type { AnswerPage, AnswerRank, ChatRowCursor } from '../store/types';
 
 /** What the web chat routes need; without it they answer 404. */
@@ -44,6 +45,8 @@ interface ReplayEntry {
   claim: SlotClaim;
   /** The turn's result, still running or kept for replay; undefined once the turn failed or was refused, and a retry runs again. */
   sent: Promise<AnswerTurnResult> | undefined;
+  /** The answer page the send followed up on; a retry must name the same one, and the page is checked again before its result goes back. */
+  pageId: string | undefined;
 }
 
 /** Whether someone holding `now` may see again an answer given at `rank`. */
@@ -55,7 +58,8 @@ const holds = (now: Tier['kind'], rank: AnswerRank): boolean => TIER_RANK[now] >
  * first is still running. The tier is read fresh before the turn and again right before a result is returned, new or
  * replayed: the result goes back only while the user holds at least the rank it was answered in. A refusal is decided on
  * that fresh read, before any failure of the turn is reported. A send takes at most one daily request slot, whatever
- * its retries.
+ * its retries. A send that names a page it follows up on checks the page's own access rule fresh on every call, replays
+ * included, and hands the page's question and Markdown to the model as context; the stored question stays the typed text.
  */
 export function createChatApi(deps: ChatDeps): ChatApi {
   const { answer } = deps;
@@ -88,9 +92,15 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     }
   };
 
-  const runSend = (key: string, userId: number, text: string, claim: SlotClaim): Promise<AnswerTurnResult> => {
-    const sent = answerTurn(answer, { userId, senderName: '', text, claim });
-    const entry: ReplayEntry = { at: now().getTime(), claim, sent };
+  /** The page a follow-up names, while it exists, has not expired and the user may open it; null otherwise. */
+  const openPage = async (userId: number, pageId: string): Promise<AnswerPage | null> => {
+    const opening = await openAnswerPage(answer.store, answer.access, userId, pageId, now);
+    return opening.kind === 'open' ? opening.page : null;
+  };
+
+  const runSend = (key: string, userId: number, text: string, claim: SlotClaim, pageId: string | undefined, followUp: FollowUpContext | undefined): Promise<AnswerTurnResult> => {
+    const sent = answerTurn(answer, { userId, senderName: '', text, claim, ...(followUp === undefined ? {} : { followUp }) });
+    const entry: ReplayEntry = { at: now().getTime(), claim, sent, pageId };
     // Deleted first so the entry moves to the newest position, which the pruning relies on.
     replays.delete(key);
     replays.set(key, entry);
@@ -105,34 +115,52 @@ export function createChatApi(deps: ChatDeps): ChatApi {
   };
 
   const send = async (userId: number, body: Record<string, unknown>): Promise<ChatOutcome> => {
-    const { text, clientId } = body;
+    const { text, clientId, pageId } = body;
     if (typeof text !== 'string' || typeof clientId !== 'string' || !CLIENT_ID.test(clientId)) return { kind: 'bad_request' };
+    if (pageId !== undefined && (typeof pageId !== 'string' || !isPageId(pageId))) return { kind: 'bad_request' };
     const question = text.trim();
     if (question.length === 0 || question.length > MAX_TEXT_CHARS) return { kind: 'bad_request' };
+    // A follow-up names the answer page it continues: the page's own access rule decides, fresh on every send, replays included.
+    let followUp: FollowUpContext | undefined;
+    if (pageId !== undefined) {
+      const page = await openPage(userId, pageId);
+      if (page === null) return { kind: 'refused' };
+      followUp = { question: page.question, markdown: page.markdown, requiredTier: page.requiredTier, stillOpen: async () => (await openPage(userId, pageId)) !== null, expired: () => pageExpired(page.createdAt, now()) };
+    }
     const key = `${userId}:${clientId}`;
     const at = now().getTime();
     prune(at);
     const earlier = replays.get(key);
     const current = earlier !== undefined && at - earlier.at < REPLAY_MS ? earlier : undefined;
+    // A retry repeats the send it retries: naming another page, or none where one was named, is a different request.
+    if (current !== undefined && current.pageId !== pageId) return { kind: 'bad_request' };
     const replayed = current?.sent;
     // A replay is checked at entry like a new send, before it waits on the turn it repeats.
     if (replayed !== undefined && (await answer.access.tier(userId, { fresh: true })).kind === 'none') return { kind: 'refused' };
     let result: AnswerTurnResult;
     try {
-      result = await (replayed ?? runSend(key, userId, question, current?.claim ?? { counted: false }));
+      result = await (replayed ?? runSend(key, userId, question, current?.claim ?? { counted: false }, pageId, followUp));
     } catch (error) {
       // A caller who lost access gets the refusal, not the server error of the turn that failed on the way.
       if ((await answer.access.tier(userId, { fresh: true })).kind === 'none') return { kind: 'refused' };
       throw error;
     }
     if (result.kind === 'refused') return { kind: 'refused' };
-    // Access lost during the turn or since it ran keeps the result back, new or replayed. The tier and, for a summary, the
-    // scope over every chat it discloses are read together and judged once both have settled.
-    const [tier, scoped] = await Promise.all([
-      answer.access.tier(userId, { fresh: true }),
-      result.kind !== 'answered' || result.summary === undefined ? true : deps.delivery.summaryAllowed({ kind: 'summary', originId: userId, ...result.summary }),
-    ]);
-    if (!holds(tier.kind, result.rank) || !scoped) return { kind: 'refused' };
+    // Access lost during the turn or since it ran keeps the result back, new or replayed. The tier, and for a summary the scope
+    // over every chat it discloses, are read together and judged once both have settled. A new follow-up answered by its turn
+    // was decided there once (page, then rank, closed by the expiry check) and is delivered as decided; nothing kept after
+    // it is taken back. A replay is a new read of a delivered answer, so it is judged against the page again here, and
+    // refused without a write.
+    const decided = followUp !== undefined && replayed === undefined && result.kind === 'answered';
+    if (!decided) {
+      // A replayed follow-up's page is judged first, so the rank read below is the last read and no lower one follows it.
+      const pageOpen = followUp === undefined || replayed === undefined ? true : await followUp.stillOpen();
+      const [tier, scoped] = await Promise.all([
+        answer.access.tier(userId, { fresh: true }),
+        result.kind !== 'answered' || result.summary === undefined ? true : deps.delivery.summaryAllowed({ kind: 'summary', originId: userId, ...result.summary }),
+      ]);
+      if (!holds(tier.kind, result.rank) || !scoped || !pageOpen || followUp?.expired() === true) return { kind: 'refused' };
+    }
     // The refusal above is decided first: a turn that failed is a server error only for a caller who still holds its rank.
     if (result.kind === 'failed') throw result.error;
     // Over the daily cap: nothing was stored, so there is no question to show, only the limit.

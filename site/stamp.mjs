@@ -22,6 +22,7 @@ function stamped(text, versions) {
 }
 
 const MARKDOWN = 'chat/assets/markdown.js';
+const HANDOFF = 'chat/assets/handoff.js';
 const AVATAR = 'chat/assets/rais-avatar.png';
 const CHAT_JS = 'chat/assets/chat.js';
 const CHAT_CSS = 'chat/assets/chat.css';
@@ -30,7 +31,11 @@ const PAGE_CSS = 'answer-page/page.css';
 const SHELL = 'chat/index.html';
 const PAGE_SHELL = 'answer-page/page.html';
 
-const leaves = { 'markdown.js': hash(readFileSync(path.join(root, MARKDOWN))), 'rais-avatar.png': hash(readFileSync(path.join(root, AVATAR))) };
+const leaves = {
+  'markdown.js': hash(readFileSync(path.join(root, MARKDOWN))),
+  'handoff.js': hash(readFileSync(path.join(root, HANDOFF))),
+  'rais-avatar.png': hash(readFileSync(path.join(root, AVATAR))),
+};
 const chatJs = stamped(read(CHAT_JS), leaves);
 const pageJs = stamped(read(PAGE_JS), leaves);
 const shell = stamped(read(SHELL), { 'chat.js': hash(chatJs), 'chat.css': hash(read(CHAT_CSS)), 'rais-avatar.png': leaves['rais-avatar.png'] });

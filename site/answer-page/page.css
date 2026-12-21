@@ -110,6 +110,31 @@ body{margin:0;background:var(--bg);color:var(--text);font:400 17px/27px var(--sa
 
 .rb .gone{display:flex;align-items:center;justify-content:center;gap:var(--s2);margin-top:var(--s6);font:400 13px/18px var(--sans);color:var(--soft)}
 
+/* Follow-up composer: docked at the bottom, the Mini App chat's pill in its own light and dark colours. */
+.rb.has-followup{--bar-h:68px;padding-bottom:calc(var(--s6) + var(--bar-h))}
+.composer{
+  --c-ground:#ffffff;--c-surface:#efeff3;--c-text:#000000;--c-accent:#1a64a5;--c-on-accent:#ffffff;
+  --c-muted:color-mix(in srgb,var(--c-text) 64%,var(--c-ground));
+  --c-edge:color-mix(in srgb,var(--c-text) 45%,var(--c-ground));
+  position:fixed;left:0;right:0;bottom:0;z-index:2;display:grid;grid-template-columns:minmax(0,1fr);gap:8px;
+  padding:8px calc(max(16px, calc((100% - 448px) / 2)) - 4px) calc(8px + env(safe-area-inset-bottom,0px));
+  background:var(--c-ground);color:var(--c-text);font-family:var(--sans)
+}
+:root[data-scheme="dark"] .composer{--c-ground:#0e1621;--c-surface:#17212b;--c-text:#f5f5f5;--c-accent:#6ab3f3;--c-on-accent:#0e1621}
+.composer[hidden]{display:none}
+.composer .sr{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
+.composer .pill{display:flex;align-items:flex-end;gap:2px;min-height:52px;padding:6px;border-radius:26px;background:var(--c-surface);box-shadow:inset 0 0 0 1px var(--c-edge)}
+.composer .pill:focus-within{box-shadow:inset 0 0 0 2px var(--c-accent)}
+.composer.failed .pill,.composer.failed .pill:focus-within{box-shadow:inset 0 0 0 2px #e5484d}
+.composer .pill textarea{flex:1;min-width:0;display:block;resize:none;margin:0;padding:8px 14px;border:0;border-radius:0;background:none;color:var(--c-text);font:400 17px/24px var(--sans);caret-color:var(--c-accent);outline:0;max-height:144px}
+.composer .pill textarea:focus-visible{outline:0}
+.composer .pill textarea::placeholder{color:var(--c-muted);opacity:1}
+.composer .go{position:relative;display:grid;place-items:center;flex:none;width:40px;height:40px;padding:0;border:0;border-radius:50%;background:var(--c-accent);color:var(--c-on-accent);cursor:pointer;-webkit-tap-highlight-color:transparent}
+.composer .go[hidden]{display:none}
+.composer .go::after{content:"";position:absolute;inset:-2px}
+.composer .go:active{transform:scale(.97)}
+.composer .go:focus-visible{outline:2px solid var(--c-accent);outline-offset:2px}
+
 @media (min-width:440px){.rb .card{padding:var(--s5)}}
 
 /* One-job screens: not available, removed, could not load. */

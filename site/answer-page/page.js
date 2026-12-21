@@ -3,6 +3,9 @@
 // createTextNode only: answer text is never handed to an HTML parser, so it cannot become markup.
 
 import { hostOf, mount as mountTree, parseInline, readBlocks, textOf } from './markdown.js?v=3ca625fcdbb6';
+import { FOLLOWUP_KEY, followUpEntry, takeFromChat } from './handoff.js?v=7d4226884775';
+
+export { FOLLOWUP_KEY, FROM_CHAT_KEY, followUpEntry, takeFromChat } from './handoff.js?v=7d4226884775';
 
 const AVATAR_SRC = '/a/assets/rais.png';
 
@@ -122,21 +125,44 @@ const REMOVED = () =>
 const FAILED = () =>
   centered('⚠️', 'Couldn’t load this answer', [{ tag: 'button', attrs: { type: 'button', class: 'btn' }, children: ['Try again'] }]);
 
-function answerTree(answer, locale) {
+/** The tree of the answer screen: the title, the date, the cards and the footer saying how long the answer is kept. */
+export function answerTree(answer, locale, timeZone) {
   const tree = [
     { tag: 'h1', children: [answer.question] },
-    { tag: 'p', attrs: { class: 'by' }, children: [{ tag: 'time', attrs: { datetime: answer.createdAt }, children: [formatDate(answer.createdAt, locale, undefined, false)] }] },
+    { tag: 'p', attrs: { class: 'by' }, children: [{ tag: 'time', attrs: { datetime: answer.createdAt }, children: [formatDate(answer.createdAt, locale, timeZone, false)] }] },
     ...parse(answer.markdown),
   ];
-  const removed = formatDate(answer.removeAt, locale, undefined, true);
-  if (removed !== '') {
+  const keptUntil = formatDate(answer.removeAt, locale, timeZone, true);
+  if (keptUntil !== '') {
     tree.push({
       tag: 'p',
       attrs: { class: 'gone' },
-      children: [CLOCK_ICON(), { tag: 'span', children: ['Removed on ', { tag: 'time', attrs: { datetime: answer.removeAt }, children: [removed] }] }],
+      children: [CLOCK_ICON(), { tag: 'span', children: ['Kept until ', { tag: 'time', attrs: { datetime: answer.removeAt }, children: [keptUntil] }] }],
     });
   }
   return tree;
+}
+
+// Follow-up
+
+/** Goes back to the chat: history when the chat marked that it opened this answer page, otherwise replaces with /app and the launch hash. */
+export function backToChat({ fromChat, hash, back, replace }) {
+  if (fromChat) back();
+  else replace(`/app${hash}`);
+}
+
+/** Stores the follow-up and opens the chat with the launch hash: 'sent', 'empty' when there is nothing to send, or 'refused' when storage refuses it. */
+export function submitFollowUp(storage, pageId, value, hash, replace = (url) => location.replace(url)) {
+  const entry = followUpEntry(pageId, value);
+  if (entry === null) return 'empty';
+  if (storage === undefined) return 'refused';
+  try {
+    storage.setItem(FOLLOWUP_KEY, JSON.stringify(entry));
+  } catch {
+    return 'refused';
+  }
+  replace(`/app${hash}`);
+  return 'sent';
 }
 
 function isAnswer(value) {
@@ -181,14 +207,19 @@ function applyTheme(webApp) {
   }
 }
 
-function startTelegram(webApp) {
+function startTelegram(webApp, onBack) {
   if (webApp === null) {
     document.documentElement.dataset.scheme = globalThis.matchMedia?.('(prefers-color-scheme: dark)').matches === true ? 'dark' : 'light';
     return;
   }
   webApp.ready();
   webApp.expand();
-  webApp.BackButton?.hide();
+  const back = webApp.BackButton;
+  if (back !== undefined && back !== null && typeof back.show === 'function') {
+    back.show();
+    if (typeof back.onClick === 'function') back.onClick(onBack);
+    else webApp.onEvent?.('backButtonClicked', onBack);
+  }
   applyTheme(webApp);
   webApp.onEvent?.('themeChanged', () => applyTheme(webApp));
 }
@@ -197,9 +228,83 @@ function boot() {
   const app = document.getElementById('app');
   if (app === null) return;
   const webApp = globalThis.Telegram?.WebApp ?? null;
-  startTelegram(webApp);
-  const skeleton = Array.from(app.childNodes, (child) => child.cloneNode(true));
+  const composer = document.getElementById('followup');
+  const field = document.getElementById('text');
+  const send = document.getElementById('go');
   const id = location.pathname.split('/').filter(Boolean).pop() ?? '';
+  let storage;
+  try {
+    storage = globalThis.sessionStorage;
+  } catch {
+    storage = undefined;
+  }
+  const fromChat = takeFromChat(storage, id);
+  startTelegram(webApp, () =>
+    backToChat({
+      fromChat,
+      hash: location.hash,
+      back: () => globalThis.history.back(),
+      replace: (url) => location.replace(url),
+    }),
+  );
+  const skeleton = Array.from(app.childNodes, (child) => child.cloneNode(true));
+
+  const autosize = () => {
+    if (field === null) return;
+    field.style.height = 'auto';
+    field.style.height = `${Math.min(field.scrollHeight, 144)}px`;
+  };
+  const syncSend = () => {
+    if (field !== null && send !== null) send.hidden = field.value.trim() === '';
+  };
+  const measure = () => {
+    if (composer === null || composer.hidden) return;
+    app.style.setProperty('--bar-h', `${composer.offsetHeight}px`);
+  };
+  const hideComposer = () => {
+    if (composer !== null) composer.hidden = true;
+    app.classList.remove('has-followup');
+    app.style.removeProperty('--bar-h');
+  };
+  const showComposer = () => {
+    // The follow-up reaches the chat only through session storage: where the WebView refuses it, no composer is offered.
+    if (composer === null || field === null || send === null || storage === undefined) return;
+    composer.hidden = false;
+    app.classList.add('has-followup');
+    syncSend();
+    autosize();
+    measure();
+  };
+  if (composer !== null && field !== null && send !== null) {
+    const status = document.getElementById('followup-status');
+    // A follow-up the WebView refuses to hand over stays in the field, marked as not sent until it changes.
+    const submit = () => {
+      if (submitFollowUp(storage, id, field.value, location.hash, (url) => location.replace(url)) !== 'refused') return;
+      composer.classList.add('failed');
+      field.setAttribute('aria-invalid', 'true');
+      if (status !== null) status.textContent = 'Follow-up wasn’t sent';
+    };
+    composer.addEventListener('submit', (event) => {
+      event.preventDefault();
+      submit();
+    });
+    field.addEventListener('input', () => {
+      composer.classList.remove('failed');
+      field.removeAttribute('aria-invalid');
+      if (status !== null) status.textContent = '';
+      syncSend();
+      autosize();
+      measure();
+    });
+    field.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter' && !event.shiftKey && !event.isComposing && globalThis.matchMedia?.('(hover:hover) and (pointer:fine)').matches === true) {
+        event.preventDefault();
+        submit();
+      }
+    });
+    if (typeof globalThis.ResizeObserver === 'function') new globalThis.ResizeObserver(measure).observe(composer);
+    window.addEventListener('resize', measure);
+  }
 
   const show = (className, tree) => {
     app.className = className;
@@ -209,13 +314,15 @@ function boot() {
     window.scrollTo(0, 0);
   };
   const run = async () => {
+    hideComposer();
     app.className = 'rb sk';
     app.setAttribute('aria-busy', 'true');
     app.setAttribute('aria-label', 'Loading');
     app.replaceChildren(...skeleton.map((child) => child.cloneNode(true)));
     const result = await load(id, webApp?.initData ?? '');
     if (result.state === 'answer') {
-      show('rb', answerTree(result.answer, navigator.language));
+      show('rb', answerTree(result.answer, navigator.language, undefined));
+      showComposer();
     } else if (result.state === 'not_available') {
       show('rb center', NOT_AVAILABLE());
     } else if (result.state === 'removed') {

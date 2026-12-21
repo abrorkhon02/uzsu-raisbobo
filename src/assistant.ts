@@ -21,7 +21,7 @@ import type { AnswerRank, MemberRequestOutcome, SpendPool, Store } from './store
 import { canSummariseGroup, collectSummaryMaterial, loadSummaryRoles, redact, resolveSummaryTarget, SUMMARY_DENIED, SUMMARY_MAX_CHARS, SUMMARY_UNREACHABLE, type ResolvedSummaryTarget, type SummaryMaterial, type TargetResolution } from './summaries/chatSummaries';
 import { summaryPlacement } from './summaries/scope';
 import { truncate, type Pick } from './text';
-import { CALENDAR_TOOL_NAMES, inputSchemas, isToolName, LINEAR_WRITE_TOOLS, mailTools, TOOLS } from './tools/definitions';
+import { CALENDAR_TOOL_NAMES, FOLLOW_UP_TOOLS, inputSchemas, isToolName, LINEAR_WRITE_TOOLS, mailTools, TOOLS } from './tools/definitions';
 import { closePings, type ExecToolContext, type MemberToolContext, type ToolContext, type ToolOutcome, type ToolRunner, type TurnFacts } from './tools/runner';
 
 export const MAX_TOOL_ROUNDS = 6;
@@ -271,11 +271,14 @@ export class Assistant {
     if (question.text.length > MAX_MESSAGE_CHARS) return { kind: 'fixed', text: this.fixed('tooLong') };
     const asker = question.context.asker;
     const userId = asker.telegramId;
+    const followUp = question.context.turn?.followUpContext !== undefined;
     // The tool list is chosen per asker and chat: the mail tools exist only
-    // when the access rule returns a mailbox here, which is never a group.
-    const mailboxes = this.options.mail ? await this.options.mail.mailboxesFor(userId, question.context.chat) : [];
+    // when the access rule returns a mailbox here, which is never a group. A
+    // follow-up narrows to the follow-up reads in converse, so the mailbox and
+    // calendar lookups are skipped for it.
+    const mailboxes = followUp || !this.options.mail ? [] : await this.options.mail.mailboxesFor(userId, question.context.chat);
     const base = this.options.toolDefinitions ?? TOOLS;
-    const tools = await this.withCalendar(mailboxes.length === 0 ? base : [...base, ...mailTools(mailboxes.map((mailbox) => mailbox.label))]);
+    const tools = followUp ? base : await this.withCalendar(mailboxes.length === 0 ? base : [...base, ...mailTools(mailboxes.map((mailbox) => mailbox.label))]);
     const now = this.options.clock();
     return this.converse({
       text: question.text,
@@ -361,10 +364,15 @@ export class Assistant {
       logger.info({ event: 'member_capped' }, 'member daily cap reached');
       return { kind: 'fixed', text: memberCappedLine(members.dailyRequests, this.options.pick) };
     }
-    // An officer gets Linear only when the register links them to a Linear user; a failed lookup offers no Linear.
-    const linked = officer && (await this.officerLinked(userId));
-    const system = officer ? ((linked ? this.options.officerSystem : this.options.officerUnlinkedSystem) ?? memberSystem) : memberSystem;
-    const tools = await this.withCalendar(officer ? ((linked ? this.options.officerTools : this.options.officerUnlinkedTools) ?? []) : (this.options.memberTools ?? []));
+    // An officer gets Linear only when the register links them to a Linear user; a failed lookup offers no Linear. A
+    // follow-up offers no Linear tool, so it takes the member prompt (the variant without Linear) and skips both the
+    // linear link and calendar lookups.
+    const followUp = question.context.turn?.followUpContext !== undefined;
+    const linked = officer && !followUp && (await this.officerLinked(userId));
+    const system = officer && !followUp ? ((linked ? this.options.officerSystem : this.options.officerUnlinkedSystem) ?? memberSystem) : memberSystem;
+    const tools = followUp
+      ? (this.options.memberTools ?? [])
+      : await this.withCalendar(officer ? ((linked ? this.options.officerTools : this.options.officerUnlinkedTools) ?? []) : (this.options.memberTools ?? []));
     const now = this.options.clock();
     const chatAccess = question.context.placement.chatId < 0 ? { chatId: question.context.placement.chatId } : {};
     return this.converse({
@@ -407,7 +415,9 @@ export class Assistant {
   }
 
   /** The model loop shared by both tiers; the turn sets the limits, the prompt, the tools and the access rule. */
-  private async converse(turn: Turn): Promise<Reply | null> {
+  private async converse(offered: Turn): Promise<Reply | null> {
+    // A follow-up's tool list is narrowed once, here, so what the model is offered and what dispatch honours are one list.
+    const turn = offered.context.turn?.followUpContext === undefined ? offered : { ...offered, tools: offered.tools.filter((tool) => isToolName(tool.name) && FOLLOW_UP_TOOLS.has(tool.name)) };
     const { clock, logger } = this.options;
     const context = await this.contextBlocks(turn);
     const historyCalls = { count: 0 };
@@ -419,6 +429,7 @@ export class Assistant {
           ...context.map((block) => ({ type: 'text' as const, text: block })),
           ...(turn.replyContext === undefined ? [] : [{ type: 'text' as const, text: turn.replyContext }]),
           ...(turn.context.turn?.statusContext === undefined ? [] : [{ type: 'text' as const, text: turn.context.turn.statusContext }]),
+          ...(turn.context.turn?.followUpContext === undefined ? [] : [{ type: 'text' as const, text: turn.context.turn.followUpContext }]),
           { type: 'text', text: turn.messageLabel },
           ...turn.files.map(fileBlock),
           { type: 'text', text: turn.followUpInstruction === undefined ? turn.text : `${turn.text}\n\n${turn.followUpInstruction}` },
@@ -601,6 +612,9 @@ export class Assistant {
    * cached prefix. A store that cannot be read offers no search.
    */
   private async offeredTools(turn: Turn, unrecorded: number): Promise<{ tools: Anthropic.ToolUnion[]; held: number }> {
+    // A follow-up carries an answer page's internal text, which must never reach an outbound request: it is offered the
+    // in-app reads only, and no web search.
+    if (turn.context.turn?.followUpContext !== undefined) return { tools: turn.tools, held: 0 };
     if (!turn.webSearch) return { tools: turn.tools, held: 0 };
     const cap = this.options.webSearchDailyPerUser ?? 0;
     if (cap <= 0) return { tools: turn.tools, held: 0 };

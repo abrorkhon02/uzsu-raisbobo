@@ -1,5 +1,20 @@
-import { describe, expect, it } from 'vitest';
-import { formatDate, mount, parse, type MountDocument, type MountElement, type MountNode, type PageNode } from '../../site/answer-page/page.js';
+import { describe, expect, it, vi } from 'vitest';
+import {
+  answerTree,
+  backToChat,
+  takeFromChat,
+  FOLLOWUP_KEY,
+  FROM_CHAT_KEY,
+  followUpEntry,
+  formatDate,
+  mount,
+  parse,
+  submitFollowUp,
+  type MountDocument,
+  type MountElement,
+  type MountNode,
+  type PageNode,
+} from '../../site/answer-page/page.js';
 
 /** The heading of a card as the page builds it, without an emoji. */
 const head = (title: string): PageNode => ({
@@ -228,5 +243,125 @@ describe('mount', () => {
   it('throws on an href that is not https', () => {
     expect(() => mount(fakeDocument(), { tag: 'a', attrs: { href: 'javascript:alert(1)' }, children: ['x'] })).toThrow('mount: href must be https');
     expect(() => mount(fakeDocument(), { tag: 'a', attrs: { href: 'http://example.com' }, children: ['x'] })).toThrow('mount: href must be https');
+  });
+});
+
+describe('answer page footer and follow-up', () => {
+  const PAGE_ID = 'Abcd1234Efgh5678Ijkl_-';
+
+  it('reads Kept until with the keep date under the answer', () => {
+    const tree = answerTree({ question: 'Q', createdAt: '2026-12-21T10:00:00Z', removeAt: '2027-01-20T10:00:00Z', markdown: 'Body' }, 'en-GB', 'UTC');
+
+    const html = tree.map((node) => dump(mount(fakeDocument(), node))).join('');
+
+    expect(html).toContain('<p class="gone"><http://www.w3.org/2000/svg#svg');
+    expect(html).toContain('"Kept until "<time datetime="2027-01-20T10:00:00Z">"20 Jan 2027, 10:00"</time>');
+    expect(html).not.toContain('Removed on');
+  });
+
+  it('takes the mark for this page on arrival and clears it, so a later visit does not inherit it', () => {
+    const items = new Map<string, string>([[FROM_CHAT_KEY, PAGE_ID]]);
+    const storage = { getItem: (key: string) => items.get(key) ?? null, removeItem: (key: string) => void items.delete(key) };
+
+    expect(takeFromChat(storage, PAGE_ID)).toBe(true);
+    expect(items.has(FROM_CHAT_KEY)).toBe(false);
+    expect(takeFromChat(storage, PAGE_ID)).toBe(false);
+  });
+
+  it('takes no mark that names another page, clearing it, and none when storage refuses', () => {
+    const items = new Map<string, string>([[FROM_CHAT_KEY, 'Zyxw9876Vuts5432Rqpo_-']]);
+    const storage = { getItem: (key: string) => items.get(key) ?? null, removeItem: (key: string) => void items.delete(key) };
+    const refusing = {
+      getItem: () => {
+        throw new Error('denied');
+      },
+      removeItem: () => undefined,
+    };
+
+    expect(takeFromChat(storage, PAGE_ID)).toBe(false);
+    expect(items.has(FROM_CHAT_KEY)).toBe(false);
+    expect(takeFromChat(refusing, PAGE_ID)).toBe(false);
+    expect(takeFromChat(undefined, PAGE_ID)).toBe(false);
+  });
+
+  it('goes back through history for a visit the chat opened and replaces with /app and the launch hash otherwise', () => {
+    const calls: string[] = [];
+    const go = (fromChat: boolean) =>
+      backToChat({ fromChat, hash: '#tgWebAppData=x', back: () => void calls.push('back'), replace: (url: string) => void calls.push(`replace:${url}`) });
+
+    go(true);
+    go(false);
+
+    expect(calls).toEqual(['back', 'replace:/app#tgWebAppData=x']);
+  });
+
+  it('trims a follow-up and takes 1 to 4000 characters for a real page id', () => {
+    expect(followUpEntry(PAGE_ID, '  why?  ')).toEqual({ pageId: PAGE_ID, text: 'why?' });
+    expect(followUpEntry(PAGE_ID, 'a')).toEqual({ pageId: PAGE_ID, text: 'a' });
+    expect(followUpEntry(PAGE_ID, 'a'.repeat(4000))).toEqual({ pageId: PAGE_ID, text: 'a'.repeat(4000) });
+    expect(followUpEntry(PAGE_ID, '')).toBeNull();
+    expect(followUpEntry(PAGE_ID, '   ')).toBeNull();
+    expect(followUpEntry(PAGE_ID, 'a'.repeat(4001))).toBeNull();
+    expect(followUpEntry('short', 'why?')).toBeNull();
+    expect(followUpEntry('a'.repeat(23), 'why?')).toBeNull();
+  });
+
+  it('stores the follow-up and opens the chat with the launch hash from the shared submit', () => {
+    const items = new Map<string, string>();
+    const storage = { setItem: (key: string, value: string) => void items.set(key, value) };
+    const assigned: string[] = [];
+
+    const sent = submitFollowUp(storage, PAGE_ID, '  why?  ', '#tgWebAppData=x', (url) => void assigned.push(url));
+
+    expect(sent).toBe('sent');
+    expect(items.get(FOLLOWUP_KEY)).toBe(JSON.stringify({ pageId: PAGE_ID, text: 'why?' }));
+    expect(assigned).toEqual(['/app#tgWebAppData=x']);
+  });
+
+  it('stays on the page without opening the chat when the follow-up is empty', () => {
+    const items = new Map<string, string>();
+    const storage = { setItem: (key: string, value: string) => void items.set(key, value) };
+    const assigned: string[] = [];
+
+    const sent = submitFollowUp(storage, PAGE_ID, '   ', '#tgWebAppData=x', (url) => void assigned.push(url));
+
+    expect(sent).toBe('empty');
+    expect(items.size).toBe(0);
+    expect(assigned).toEqual([]);
+  });
+
+  it('stays on the page and reports the follow-up as refused when storage refuses it', () => {
+    const assigned: string[] = [];
+
+    const sent = submitFollowUp({ setItem: () => { throw new Error('quota'); } }, PAGE_ID, 'why?', '#tgWebAppData=x', (url) => void assigned.push(url));
+
+    expect(sent).toBe('refused');
+    expect(assigned).toEqual([]);
+  });
+
+  it('stays on the page and reports the follow-up as refused when storage is absent', () => {
+    const assigned: string[] = [];
+
+    const sent = submitFollowUp(undefined, PAGE_ID, 'why?', '#tgWebAppData=x', (url) => void assigned.push(url));
+
+    expect(sent).toBe('refused');
+    expect(assigned).toEqual([]);
+  });
+
+  it('replaces the location with the chat and the launch hash by default on submit', () => {
+    const items = new Map<string, string>();
+    const storage = { setItem: (key: string, value: string) => void items.set(key, value) };
+    const replaced: string[] = [];
+    vi.stubGlobal('location', { replace: (url: string) => void replaced.push(url) });
+
+    try {
+      const sent = submitFollowUp(storage, PAGE_ID, '  why?  ', '#tgWebAppData=x');
+
+      expect(sent).toBe('sent');
+      expect(replaced).toEqual(['/app#tgWebAppData=x']);
+      expect(items.get('rais.followup')).toBe(JSON.stringify({ pageId: PAGE_ID, text: 'why?' }));
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

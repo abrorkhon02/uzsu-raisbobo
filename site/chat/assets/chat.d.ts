@@ -27,8 +27,8 @@ export interface ChatState {
   hasMore: boolean;
   olderBusy: boolean;
   olderFailed: boolean;
-  pending: { clientId: string; text: string } | null;
-  failed: { clientId: string; text: string; localId: string } | null;
+  pending: { clientId: string; text: string; pageId?: string } | null;
+  failed: { clientId: string; text: string; localId: string; pageId?: string } | null;
   limit: boolean;
   draft: { text: string } | null;
   selected: number | string | null;
@@ -48,7 +48,7 @@ export interface ChatReply {
 
 export interface ChatApi {
   history(before?: { at: string; id: number | string }): Promise<ChatReply>;
-  send(text: string, clientId: string): Promise<ChatReply>;
+  send(text: string, clientId: string, pageId?: string): Promise<ChatReply>;
   targets(): Promise<ChatReply>;
   post(answerId: number | string, targetChatId: number): Promise<ChatReply>;
 }
@@ -58,7 +58,7 @@ export interface ChatController {
   subscribe(listener: (state: ChatState) => void): () => void;
   load(): Promise<void>;
   loadOlder(): Promise<void>;
-  send(text: string): Promise<void>;
+  send(text: string, pageId?: string): Promise<void>;
   retry(): Promise<void>;
   select(id: number | string): void;
   openSheet(id: number | string): Promise<void>;
@@ -92,6 +92,40 @@ export function view(state: ChatState, ctx: ViewContext): Screen;
 export function formatStamp(iso: string, ctx: ViewContext): string;
 export function titleOf(markdown: string): string;
 export function startTarget(webApp: { initDataUnsafe?: { start_param?: unknown } } | null, hash: string): string | null;
+/** The launch redirect for this Mini App session: the start_param page once, skipped when the same start_param was already started; null when storage is absent or refuses. */
+export function launchTarget(
+  webApp: { initDataUnsafe?: { start_param?: unknown } } | null,
+  hash: string,
+  storage: { getItem(key: string): string | null; setItem(key: string, value: string): void } | undefined,
+): string | null;
+/** Where an answer page leaves the follow-up for the chat, in sessionStorage only. */
+export const FOLLOWUP_KEY: string;
+/** Marks that the chat opened an answer page, so the page's Back button returns through history. */
+export const FROM_CHAT_KEY: string;
+/** Marks which start_param page the launch redirect was taken for in this Mini App session. */
+export const STARTED_KEY: string;
+/** Marks an answer page opened from the chat; false for any other link, a malformed page id, or when storage is absent or refuses. */
+export function markFromChat(storage: { setItem(key: string, value: string): void } | undefined, href: string): boolean;
+/** Hides the chat's Back button now and again on every pageshow, including a bfcache restore. */
+export function hideBackOnPageshow(
+  webApp: { BackButton?: { hide?: () => void } } | null,
+  target: { addEventListener?: (type: string, listener: () => void) => void } | null,
+): void;
+/**
+ * Hands a kept follow-up to a loaded chat: sends it with its page, puts its text into the field at today's limit,
+ * or returns the entry to keep while the chat is not ready.
+ */
+export function deliverFollowUp(
+  chat: Pick<ChatController, 'state' | 'send'>,
+  entry: { pageId: string; text: string } | null,
+  field: { value: string },
+): Promise<{ pageId: string; text: string } | null>;
+/**
+ * Reads and clears the follow-up an answer page stored before sending the reader to the chat. The entry is removed
+ * before it is parsed, so a reload never sends it twice. Null when storage is absent, the entry is missing, malformed
+ * or outside the limits.
+ */
+export function takeFollowUp(storage: { getItem(key: string): string | null; removeItem(key: string): void } | undefined): { pageId: string; text: string } | null;
 export function initials(title: string): string;
 export function submitFrom(chat: Pick<ChatController, 'state' | 'send'>, field: { value: string }): boolean;
 export function icon(name: string, size?: number, width?: string): ViewNode;

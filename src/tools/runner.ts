@@ -65,6 +65,7 @@ import {
   MAX_PEOPLE_RESULTS,
   MEMORY_TOOL_NAMES,
   NOTION_WRITE_TOOLS,
+  FOLLOW_UP_TOOLS,
   LINEAR_WRITE_TOOLS,
   OFFICER_LINEAR_TOOLS,
   OFFICER_TOOLS,
@@ -150,11 +151,13 @@ export interface TurnFacts {
   pings?: TurnPings;
   /** The status ask reply context of this message, when it replies to a status ask or a later Rais message in its topic. */
   statusContext?: string;
+  /** The earlier answer page a follow-up question continues, sent to the model as quoted context only. */
+  followUpContext?: string;
   /** Marks the status ask this message answered; the model loop runs it once, when the turn is admitted (after the quota and rate checks). */
   statusAnswered?: () => Promise<void>;
   /** Set once the turn's status_round started sending; a second call in the turn is refused. */
   statusRoundSent?: boolean;
-  /** Set once untrusted text (a public Google file) came back in the turn: later tools run as in a file turn. */
+  /** Set once untrusted text (a public Google file, or the answer page a follow-up continues) is in the turn: later tools run as in a file turn. */
   untrusted?: boolean;
   /**
    * The asker's own words in this turn: what they typed and the transcripts of their own voice messages, without the
@@ -215,6 +218,10 @@ export interface TeamScope {
 
 /** Tools that write at once, without a confirmation card. */
 const FILE_TURN_REFUSED: ReadonlySet<string> = new Set(['set_reminder', 'cancel_reminder', 'forget_message', 'status_round']);
+
+/** What the model hears back for any tool outside FOLLOW_UP_TOOLS in a follow-up. */
+export const FOLLOW_UP_TURN_REFUSAL =
+  'Not done: a follow-up on an answer page is read-only. Nothing was changed or sent. Tell the person to ask for that in a new message in the chat.';
 
 /** The tools that let the answer ping people; refused in a turn with a file or search results. */
 const PING_TOOLS: ReadonlySet<string> = new Set(['poll_non_voters', 'mention_people']);
@@ -446,6 +453,10 @@ export class ToolRunner {
       }
     }
     if (!isToolName(name)) return fail(`unknown tool ${JSON.stringify(name).slice(0, 80)}`);
+    if (context.turn?.followUpContext !== undefined && !FOLLOW_UP_TOOLS.has(name)) {
+      this.options.logger.warn({ event: 'follow_up_tool_refused', tool: name }, 'tool refused in a follow-up');
+      return fail(FOLLOW_UP_TURN_REFUSAL);
+    }
     // A file is untrusted input: a turn that carries one never writes without a card the asker presses.
     const fileTurn = context.fileTurn === true || context.turn?.untrusted === true;
     if (fileTurn && FILE_TURN_REFUSED.has(name)) {

@@ -664,6 +664,14 @@ export const OFFICER_LINEAR_TOOLS: ReadonlySet<string> = new Set<string>([...LIN
 export const OFFICER_TOOLS: ReadonlySet<string> = new Set<string>([...MEMBER_TOOLS, ...OFFICER_LINEAR_TOOLS]);
 
 /**
+ * The only tools a follow-up on an answer page is offered and may run: reads answered from the bot's own store and
+ * index. The page text is untrusted and its access can end mid-turn, so nothing a follow-up's model writes may leave
+ * the application before the turn's last check: no card, no write, no ping, no helper model call, and no request to an
+ * outside service (Linear, mail, Google, live Notion), whose arguments could carry page text.
+ */
+export const FOLLOW_UP_TOOLS: ReadonlySet<ToolName> = new Set<ToolName>(['search_knowledge', 'search_chat_memory', 'find_people', 'whats_new', 'list_reminders']);
+
+/**
  * The tools offered to a member: the knowledge tools when Notion is
  * configured, otherwise search_knowledge over the saved facts alone, then the
  * member memory tools.

@@ -7,9 +7,9 @@ import { SCOPE_EVENTS, SCOPE_MEET_SETTINGS } from '../calendar/google';
 import type { CalendarService, CallbackOutcome } from '../calendar/service';
 import type { Access } from '../access';
 import { logError, type Logger } from '../logger';
-import { isPageId, PAGE_DAYS, pageExpired } from '../pages/answerPages';
+import { isPageId, PAGE_DAYS } from '../pages/answerPages';
 import { verifyInitData } from '../pages/initData';
-import { mayOpenPage, type PageGate } from '../pages/pageAccess';
+import { mayOpenPage, openAnswerPage, type PageGate } from '../pages/pageAccess';
 import type { Store } from '../store/types';
 import { createChatApi, type ChatAction, type ChatApi, type ChatDeps } from './chat';
 import { homePage, type HomePage } from './home';
@@ -199,18 +199,19 @@ async function pageApiReply(id: string, request: IncomingMessage, pages: PagesDe
   // page's own gate learns that; anyone else gets the common refusal.
   const tombstone = await pages.store.getAnswerPageTombstone(id);
   if (tombstone !== null) return removedReply(pages.access, user.userId, tombstone, tombstone.deletedAt);
-  const page = await pages.store.getAnswerPage(id);
-  if (page === null) {
+  const opening = await openAnswerPage(pages.store, pages.access, user.userId, id, now);
+  if (opening.kind === 'missing') {
     // The purge can land between the two lookups above: the tombstone is read once more before refusing.
     const late = await pages.store.getAnswerPageTombstone(id);
     if (late !== null) return removedReply(pages.access, user.userId, late, late.deletedAt);
     return jsonReply(403, NOT_AVAILABLE_BODY);
   }
+  if (opening.kind === 'refused') return jsonReply(403, NOT_AVAILABLE_BODY);
+  const page = opening.page;
   const removedAt = new Date(page.createdAt.getTime() + PAGE_DAYS * DAY_MS);
-  if (pageExpired(page.createdAt, now())) return removedReply(pages.access, user.userId, page, removedAt);
-  if (!(await mayOpenPage(pages.access, user.userId, page))) return jsonReply(403, NOT_AVAILABLE_BODY);
-  // The gate's lookups can take long enough for the page to pass its age: it is read as removed then.
-  if (pageExpired(page.createdAt, now())) return jsonReply(410, { state: 'removed', removedAt: removedAt.toISOString() });
+  if (opening.kind === 'expired') {
+    return opening.gate === 'passed' ? jsonReply(410, { state: 'removed', removedAt: removedAt.toISOString() }) : removedReply(pages.access, user.userId, page, removedAt);
+  }
   return jsonReply(200, {
     question: page.question,
     createdAt: page.createdAt.toISOString(),
@@ -332,6 +333,7 @@ const PAGE_ASSET_TYPES: Readonly<Record<string, string>> = {
   'page.css': 'text/css; charset=utf-8',
   'page.js': 'text/javascript; charset=utf-8',
   'markdown.js': 'text/javascript; charset=utf-8',
+  'handoff.js': 'text/javascript; charset=utf-8',
   'rais.png': 'image/png',
 };
 

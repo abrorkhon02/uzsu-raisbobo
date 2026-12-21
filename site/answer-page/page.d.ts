@@ -20,6 +20,41 @@ export interface MountElement extends MountNode {
 /** The Markdown as a tree: a lead section, then one card per h1, h2 or bold-only paragraph. */
 export function parse(markdown: string): PageNode[];
 
+/** The tree of the answer screen: the title, the date, the cards and the footer saying how long the answer is kept. */
+export function answerTree(
+  answer: { question: string; createdAt: string; removeAt: string; markdown: string },
+  locale: string | undefined,
+  timeZone?: string,
+): PageNode[];
+
+/** Reads and clears the chat's mark on arrival: true when the chat opened this answer page; false when it did not or storage is absent or refuses. */
+export function takeFromChat(storage: { getItem(key: string): string | null; removeItem(key: string): void } | undefined, pageId: string): boolean;
+
+/** Goes back to the chat: history when the chat marked that it opened this answer page, otherwise replaces with /app and the launch hash. */
+export function backToChat(input: {
+  fromChat: boolean;
+  hash: string;
+  back: () => void;
+  replace: (url: string) => void;
+}): void;
+
+/** Stores the follow-up and replaces the location with the chat and the launch hash: 'sent', 'empty' when there is nothing to send, or 'refused' when storage is absent or refuses it. */
+export function submitFollowUp(
+  storage: { setItem(key: string, value: string): void } | undefined,
+  pageId: string,
+  value: string,
+  hash: string,
+  replace?: (url: string) => void,
+): 'sent' | 'empty' | 'refused';
+
+/** Where the follow-up composer leaves the question for the chat, in sessionStorage only. */
+export const FOLLOWUP_KEY: string;
+/** Where the chat marks the answer page it opened, for the Back button. */
+export const FROM_CHAT_KEY: string;
+
+/** The trimmed follow-up entry for one page, or null when the field is empty, over the limit or the page id is malformed. */
+export function followUpEntry(pageId: string, value: string): { pageId: string; text: string } | null;
+
 /** Builds the DOM for a tree; a tag or attribute outside the allowlist throws. */
 export function mount(doc: MountDocument, node: PageNode): MountNode;
 

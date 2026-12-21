@@ -3,16 +3,14 @@
 // page through the shared Markdown module's mount (createElement and textContent), never through an HTML parser.
 
 import { hostOf, link, mount as mountTree, readBlocks, textOf } from './markdown.js?v=3ca625fcdbb6';
+import { MAX_TEXT_CHARS, PAGE_ID, STARTED_KEY, markFromChat, sessionStore, takeFollowUp } from './handoff.js?v=7d4226884775';
+
+export { FOLLOWUP_KEY, FROM_CHAT_KEY, STARTED_KEY, markFromChat, takeFollowUp } from './handoff.js?v=7d4226884775';
 
 export const AVATAR_SRC = '/app/assets/rais-avatar.png?v=5aefdc30220a';
 const PAGE_SIZE = 50;
 const SUGGESTIONS = ['Remind my team about Friday', 'Who approves leave requests?', 'Draft the weekly report'];
-const PAGE_ID = /^[A-Za-z0-9_-]{8,64}$/;
-/** The id of a stored answer page: 128 random bits as 22 base64url characters. */
-const START_PAGE_ID = /^[A-Za-z0-9_-]{22}$/;
 const GAP_MS = 6 * 60 * 60 * 1000;
-/** The longest question the server takes, as the composer's own limit. */
-const MAX_TEXT_CHARS = 4000;
 
 const LIMIT_NOTE = 'You’ve reached today’s question limit.';
 const POST_LIMIT_NOTE = 'Too many posts. Try again in a few minutes.';
@@ -127,16 +125,23 @@ export function createChat({ api, newId, now }) {
     return set({ olderBusy: false, olderFailed: false, hasMore: body.rows.length >= PAGE_SIZE, rows: [...older, ...state.rows] }, 'top');
   };
 
-  const dispatch = async (clientId, text) => {
-    const { status, body } = await api.send(text, clientId);
-    const localId = `l-${clientId}`;
-    if (status === 403) return set({ phase: 'blocked', pending: null });
+  const dispatch = async (clientId, text, pageId, localId = `l-${clientId}`) => {
+    const { status, body } = await api.send(text, clientId, pageId);
+    if (status === 403) {
+      if (pageId === undefined) return set({ phase: 'blocked', pending: null });
+      // A refused follow-up loses its page context and stays as a failed message the reader can retry as a plain
+      // question; only a history that refuses too locks the whole chat.
+      const check = await api.history();
+      if (check.status === 403) return set({ phase: 'blocked', pending: null });
+      // A fresh client id: the server binds a retry to the page its first send named, and this retry names none.
+      return set({ pending: null, failed: { clientId: newId(), text, localId } }, 'end');
+    }
     // Over today's limit nothing was kept: the bubble goes, the text returns to the field and the chat locks.
     if (status === 200 && body !== null && typeof body === 'object' && body.notice === 'limit' && (body.question === undefined || body.question === null)) {
       return set({ rows: state.rows.filter((row) => row.id !== localId), pending: null, limit: true, draft: { text }, note: { kind: 'info', text: LIMIT_NOTE } }, 'end');
     }
     const ok = status === 200 && body !== null && typeof body === 'object' && body.question !== null && typeof body.question === 'object' && Number.isSafeInteger(body.question.id) && typeof body.question.at === 'string';
-    if (!ok) return set({ pending: null, failed: { clientId, text, localId } }, 'end');
+    if (!ok) return set({ pending: null, failed: { clientId, text, localId, ...(pageId === undefined ? {} : { pageId }) } }, 'end');
     const rows = state.rows.map((row) => (row.id === localId ? { id: body.question.id, role: 'user', at: body.question.at, markdown: text } : row));
     const answered = isRow({ ...body.answer, role: 'rais' });
     if (answered) rows.push(rowFrom({ ...body.answer, role: 'rais' }));
@@ -146,21 +151,22 @@ export function createChat({ api, newId, now }) {
     return set(patch, 'end');
   };
 
-  const send = async (raw) => {
+  const send = async (raw, pageId) => {
     const text = typeof raw === 'string' ? raw.trim() : '';
     if (text === '' || state.phase !== 'ready' || state.pending !== null || state.limit) return;
     const clientId = newId();
     const local = { id: `l-${clientId}`, role: 'user', at: now().toISOString(), markdown: text, local: true };
     const rows = state.rows.filter((row) => state.failed === null || row.id !== state.failed.localId);
-    set({ rows: [...rows, local], pending: { clientId, text }, failed: null, draft: null, selected: null, sheet: null, note: null }, 'end');
-    await dispatch(clientId, text);
+    const followUp = typeof pageId === 'string' ? pageId : undefined;
+    set({ rows: [...rows, local], pending: { clientId, text, ...(followUp === undefined ? {} : { pageId: followUp }) }, failed: null, draft: null, selected: null, sheet: null, note: null }, 'end');
+    await dispatch(clientId, text, followUp);
   };
 
   const retry = async () => {
     const failed = state.failed;
     if (failed === null || state.pending !== null) return;
-    set({ failed: null, pending: { clientId: failed.clientId, text: failed.text } }, 'end');
-    await dispatch(failed.clientId, failed.text);
+    set({ failed: null, pending: { clientId: failed.clientId, text: failed.text, ...(failed.pageId === undefined ? {} : { pageId: failed.pageId }) } }, 'end');
+    await dispatch(failed.clientId, failed.text, failed.pageId, failed.localId);
   };
 
   const select = (id) => {
@@ -521,7 +527,7 @@ function makeApi(initData) {
   };
   return {
     history: (before) => call('/api/chat/history', before === undefined ? {} : { before }),
-    send: (text, clientId) => call('/api/chat/send', { text, clientId }),
+    send: (text, clientId, pageId) => call('/api/chat/send', { text, clientId, ...(pageId === undefined ? {} : { pageId }) }),
     targets: () => call('/api/chat/targets', {}),
     post: (answerId, targetChatId) => call('/api/chat/post', { answerId, targetChatId }),
   };
@@ -533,7 +539,55 @@ function makeApi(initData) {
  */
 export function startTarget(webApp, hash) {
   const param = webApp?.initDataUnsafe?.start_param;
-  return typeof param === 'string' && START_PAGE_ID.test(param) ? `/a/${param}${hash}` : null;
+  return typeof param === 'string' && PAGE_ID.test(param) ? `/a/${param}${hash}` : null;
+}
+
+/**
+ * The launch redirect for this Mini App session: the start_param page once, never again after Back to /app or
+ * after the same start_param was already followed. Null when there is no page, that page was already started,
+ * or storage is absent or refuses (so the reader cannot be sent in a loop).
+ */
+export function launchTarget(webApp, hash, storage) {
+  const target = startTarget(webApp, hash);
+  if (target === null || storage === undefined) return null;
+  const param = webApp.initDataUnsafe.start_param;
+  try {
+    if (storage.getItem(STARTED_KEY) === param) return null;
+    storage.setItem(STARTED_KEY, param);
+  } catch {
+    return null;
+  }
+  return target;
+}
+
+/** Hides the chat's Back button now and again whenever the page returns from the bfcache. */
+export function hideBackOnPageshow(webApp, target) {
+  const hide = () => {
+    try {
+      webApp?.BackButton?.hide?.();
+    } catch {
+      // Older clients lack the call; the page has no Back button to hide then.
+    }
+  };
+  hide();
+  target?.addEventListener?.('pageshow', hide);
+}
+
+/**
+ * Hands a follow-up kept from an answer page to the chat once it has loaded: sends it with its page, puts its text
+ * into the composer field when today's limit is reached, or returns it to keep while the chat is not ready so a
+ * retry after a failed load can deliver it. Returns the entry still waiting, or null when it is delivered.
+ */
+export async function deliverFollowUp(chat, entry, field) {
+  if (entry === null) return null;
+  if (chat.state.phase !== 'ready') return entry;
+  if (chat.state.limit) {
+    restoreDraft(field, { text: entry.text });
+    return null;
+  }
+  if (chat.state.pending !== null) return entry;
+  await chat.send(entry.text, entry.pageId);
+  return null;
 }
 
 function newId() {
@@ -555,8 +609,11 @@ function applyTheme(webApp) {
 }
 
 function boot() {
-  const target = startTarget(globalThis.Telegram?.WebApp ?? null, location.hash);
-  if (target !== null) {
+  const storage = sessionStore();
+  // A follow-up waiting from an answer page runs in the chat even when the launch link also names a page to open.
+  let followUp = takeFollowUp(storage);
+  const target = launchTarget(globalThis.Telegram?.WebApp ?? null, location.hash, storage);
+  if (target !== null && followUp === null) {
     location.replace(target);
     return;
   }
@@ -576,7 +633,7 @@ function boot() {
   if (webApp !== null) {
     webApp.ready();
     webApp.expand();
-    webApp.BackButton?.hide();
+    hideBackOnPageshow(webApp, globalThis);
     webApp.onEvent?.('themeChanged', () => applyTheme(webApp));
   }
   applyTheme(webApp);
@@ -606,6 +663,17 @@ function boot() {
   };
   const syncSend = () => {
     go.hidden = !(text.value.trim() !== '' && canSend(chat.state));
+  };
+
+  const loadChat = async () => {
+    await chat.load();
+    if (followUp === null) return;
+    const waiting = await deliverFollowUp(chat, followUp, text);
+    followUp = waiting;
+    if (waiting === null && chat.state.limit) {
+      autosize();
+      syncSend();
+    }
   };
 
   const nearEnd = () => msgs.scrollHeight - msgs.scrollTop - msgs.clientHeight < 80;
@@ -710,7 +778,7 @@ function boot() {
     else if (action === 'post') void chat.post();
     else if (action === 'retry') void chat.retry();
     else if (action === 'retry-targets') void chat.retryTargets();
-    else if (action === 'reload') void chat.load();
+    else if (action === 'reload') void loadChat();
     else if (action === 'suggest') void chat.send(SUGGESTIONS[Number(id)] ?? '');
   };
   root.addEventListener('click', (event) => {
@@ -720,7 +788,10 @@ function boot() {
     if (anchor instanceof globalThis.HTMLAnchorElement) {
       event.preventDefault();
       const href = anchor.getAttribute('href') ?? '';
-      if (href.startsWith('/a/')) location.assign(href);
+      if (href.startsWith('/a/')) {
+        markFromChat(storage, href);
+        location.assign(href);
+      }
       else if (typeof webApp?.openLink === 'function') webApp.openLink(anchor.href);
       else window.open(anchor.href, '_blank', 'noopener,noreferrer');
       return;
@@ -737,7 +808,7 @@ function boot() {
     }
   });
 
-  void chat.load();
+  void loadChat();
 }
 
 if (typeof document !== 'undefined' && document.getElementById('root') !== null) boot();
