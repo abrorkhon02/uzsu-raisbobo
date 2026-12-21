@@ -139,6 +139,13 @@ Why: Audio and transcript are enough for the record, and retention stays limited
 Status: in force.
 Overrules: none.
 
+### D-042 2026-12-21 PDFs up to 20 MB and voice messages up to 10 MB
+
+Decision: A Telegram PDF may be up to 20 MB and a voice message, audio message or round video note up to 10 MB; all files of one turn together stay at or under 22 MB. The owner's 50 MB PDF limit applies to Mini App uploads later and is pending.
+Why: Owner's word, 2026-12-21 (PDFs up to 50 MB, voice up to 10 MB). Two ceilings hold in the Telegram chat: the Bot API downloads files up to 20 MB, so 20 MB is the most a Telegram PDF can be; files go to the model inline as base64 (about +33%) and the Claude API refuses requests over 32 MB, so one turn's files stay at or under 22 MB.
+Status: in force from the PR that carries this entry; the 50 MB PDF for Mini App uploads is pending a separate change with the Files API.
+Overrules: none.
+
 ## Mail
 
 ### D-003 2026-12-18 Mail alerts are read-only and routed by country

@@ -1,7 +1,7 @@
 import { afterAll, describe, expect, it, vi } from 'vitest';
 import type Anthropic from '@anthropic-ai/sdk';
 import type { AccessRegister } from '../../src/accessRegister';
-import { elevenLabsTranscriber, MAX_VIDEO_BYTES, MAX_VOICE_BYTES, MAX_VOICE_SECONDS, MEMBER_VOICE_PER_DAY, STT_MODEL, SttIndeterminate, sttCostMicroUsd, type Audio, type Transcriber } from '../../src/model/transcribe';
+import { elevenLabsTranscriber, MAX_VIDEO_BYTES, MAX_VOICE_SECONDS, MEMBER_VOICE_PER_DAY, STT_MODEL, SttIndeterminate, sttCostMicroUsd, type Audio, type Transcriber } from '../../src/model/transcribe';
 import { text } from '../helpers/fakeModel';
 import { createHarness, GROUP_ID, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
 import { animationMessage, documentMessage, groupChat, groupText, privateChat, videoMessage, voiceMessage, BOT_MENTION } from '../helpers/telegram';
@@ -251,7 +251,7 @@ describe('voice messages', () => {
     expect(await usage(h)).toEqual([]);
   });
 
-  it('accepts a video above the 5 MB voice cap up to the 20 MB video cap', async () => {
+  it('accepts a 6 MB video within the 20 MB video cap', async () => {
     const stt = fakeTranscriber();
     const h = await harness(stt.transcribe);
     const SIX = Buffer.alloc(6 * 1024 * 1024, 1);
@@ -318,15 +318,15 @@ describe('voice messages', () => {
     expect(h.model.requests).toHaveLength(0);
   });
 
-  it('refuses an audio file and a round video note over 5 MB with the voice line', async () => {
+  it('refuses an audio file and a round video note over 10 MB with the voice line', async () => {
     const stt = fakeTranscriber();
     const h = await harness(stt.transcribe);
     h.tg.addFile('abig', OGG);
     h.tg.addFile('nbig', OGG);
-    await h.send(voiceMessage(TG.amina, privateChat(TG.amina), { id: 'abig', duration: 60, size: MAX_VOICE_BYTES + 1 }, undefined, {}, 'audio'));
-    expect(h.tg.lastTextTo(TG.amina.id)).toBe('🎙 That voice message is over 5 MB. Send a smaller one.');
-    await h.send(voiceMessage(TG.amina, privateChat(TG.amina), { id: 'nbig', duration: 60, size: MAX_VOICE_BYTES + 1 }, undefined, {}, 'video_note'));
-    expect(h.tg.lastTextTo(TG.amina.id)).toBe('🎙 That voice message is over 5 MB. Send a smaller one.');
+    await h.send(voiceMessage(TG.amina, privateChat(TG.amina), { id: 'abig', duration: 60, size: 10 * 1024 * 1024 + 1 }, undefined, {}, 'audio'));
+    expect(h.tg.lastTextTo(TG.amina.id)).toBe('🎙 That voice message is over 10 MB. Send a smaller one.');
+    await h.send(voiceMessage(TG.amina, privateChat(TG.amina), { id: 'nbig', duration: 60, size: 10 * 1024 * 1024 + 1 }, undefined, {}, 'video_note'));
+    expect(h.tg.lastTextTo(TG.amina.id)).toBe('🎙 That voice message is over 10 MB. Send a smaller one.');
     expect(h.tg.downloads).toEqual([]);
   });
 
@@ -335,15 +335,15 @@ describe('voice messages', () => {
     const h = await harness(stt.transcribe);
     h.tg.addFile('long', OGG);
     h.tg.addFile('big', OGG);
-    h.tg.addFile('liar', OGG, MAX_VOICE_BYTES + 1);
+    h.tg.addFile('liar', OGG, 10 * 1024 * 1024 + 1);
     await h.send(voiceMessage(TG.amina, privateChat(TG.amina), { id: 'long', duration: MAX_VOICE_SECONDS + 1, size: OGG.length }));
     expect(h.tg.lastTextTo(TG.amina.id)).toBe('🎙 That voice message is over 5 minutes. Send a shorter one.');
-    await h.send(voiceMessage(TG.amina, privateChat(TG.amina), { id: 'big', duration: 60, size: MAX_VOICE_BYTES + 1 }));
-    expect(h.tg.lastTextTo(TG.amina.id)).toBe('🎙 That voice message is over 5 MB. Send a smaller one.');
+    await h.send(voiceMessage(TG.amina, privateChat(TG.amina), { id: 'big', duration: 60, size: 10 * 1024 * 1024 + 1 }));
+    expect(h.tg.lastTextTo(TG.amina.id)).toBe('🎙 That voice message is over 10 MB. Send a smaller one.');
     expect(h.tg.downloads).toEqual([]);
     // Telegram's own file size is checked at getFile too, still before the download.
     await h.send(voiceMessage(TG.amina, privateChat(TG.amina), { id: 'liar', duration: 60 }));
-    expect(h.tg.lastTextTo(TG.amina.id)).toBe('🎙 That voice message is over 5 MB. Send a smaller one.');
+    expect(h.tg.lastTextTo(TG.amina.id)).toBe('🎙 That voice message is over 10 MB. Send a smaller one.');
     expect(h.tg.downloads).toEqual([]);
     expect(stt.heard).toEqual([]);
     expect(h.model.requests).toHaveLength(0);
@@ -356,6 +356,17 @@ describe('voice messages', () => {
     h.model.script(text('Ok.'));
     await h.send(voiceMessage(TG.amina, privateChat(TG.amina), { id: 'edge', duration: MAX_VOICE_SECONDS }));
     expect(h.model.requests).toHaveLength(1);
+  });
+
+  it('accepts a voice message of exactly 10 MB', async () => {
+    const stt = fakeTranscriber();
+    const h = await harness(stt.transcribe);
+    h.tg.addFile('max', Buffer.alloc(10 * 1024 * 1024, 1));
+    h.model.script(text('Ok.'));
+    await h.send(voiceMessage(TG.amina, privateChat(TG.amina), { id: 'max', duration: 60, size: 10 * 1024 * 1024 }));
+    expect(stt.heard).toHaveLength(1);
+    expect(h.model.requests).toHaveLength(1);
+    expect(h.tg.lastTextTo(TG.amina.id)).toBe('Ok.');
   });
 
   it('passes a normal five-minute voice note of about 1.2 MB', async () => {
@@ -372,12 +383,12 @@ describe('voice messages', () => {
   it('refuses a file over the size cap by Telegram\'s size, by getFile and by the downloaded length', async () => {
     const stt = fakeTranscriber();
     const h = await harness(stt.transcribe);
-    const OVER = Buffer.alloc(MAX_VOICE_BYTES + 1, 1);
-    const tooBig = '🎙 That voice message is over 5 MB. Send a smaller one.';
+    const OVER = Buffer.alloc(10 * 1024 * 1024 + 1, 1);
+    const tooBig = '🎙 That voice message is over 10 MB. Send a smaller one.';
     h.tg.addFile('msg', OGG);
-    h.tg.addFile('info', OGG, MAX_VOICE_BYTES + 1);
+    h.tg.addFile('info', OGG, 10 * 1024 * 1024 + 1);
     h.tg.addFile('body', OVER, OGG.length);
-    await h.send(voiceMessage(TG.amina, privateChat(TG.amina), { id: 'msg', duration: 60, size: MAX_VOICE_BYTES + 1 }));
+    await h.send(voiceMessage(TG.amina, privateChat(TG.amina), { id: 'msg', duration: 60, size: 10 * 1024 * 1024 + 1 }));
     expect(h.tg.lastTextTo(TG.amina.id)).toBe(tooBig);
     await h.send(voiceMessage(TG.amina, privateChat(TG.amina), { id: 'info', duration: 60 }));
     expect(h.tg.lastTextTo(TG.amina.id)).toBe(tooBig);

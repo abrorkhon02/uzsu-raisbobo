@@ -21,6 +21,12 @@ function pdf(pages: number): Buffer {
   return Buffer.from(`%PDF-1.4\n/Type /Pages\n${'/Type /Page\n'.repeat(pages)}%%EOF`, 'latin1');
 }
 
+function pdfOfSize(length: number): Buffer {
+  const bytes = Buffer.alloc(length);
+  Buffer.from('%PDF-1.4\n/Type /Pages\n/Type /Page\n%%EOF', 'latin1').copy(bytes);
+  return bytes;
+}
+
 const register: AccessRegister = {
   on: true,
   groups: [
@@ -118,14 +124,45 @@ describe('photos and PDFs', () => {
     h.tg.addFile('big-pdf', pdf(1));
     await h.send(photoMessage(TG.amina, privateChat(TG.amina), [{ id: 'huge', size: 6 * MB, width: 4000 }], 'look'));
     await h.send(photoMessage(TG.amina, privateChat(TG.amina), [{ id: 'big-img', size: 100, width: 100 }], 'look'));
-    await h.send(documentMessage(TG.amina, privateChat(TG.amina), { id: 'big-pdf', name: 'a.pdf', mime: 'application/pdf', size: 11 * MB }, 'read'));
+    await h.send(documentMessage(TG.amina, privateChat(TG.amina), { id: 'big-pdf', name: 'a.pdf', mime: 'application/pdf', size: 20 * 1024 * 1024 + 1 }, 'read'));
     expect(h.model.requests).toHaveLength(0);
     expect(h.tg.downloads).toEqual([]);
     expect(h.tg.textsTo(TG.amina.id)).toEqual([
       '🖼 That image is over 5 MB. Send a smaller one.',
       '🖼 That image is over 5 MB. Send a smaller one.',
-      '📄 That PDF is over 10 MB. Send a smaller one.',
+      '📄 That PDF is over 20 MB. Send a smaller one.',
     ]);
+  });
+
+  it('accepts a PDF of exactly 20 MB', async () => {
+    const h = await harness();
+    h.tg.addFile('max-pdf', pdfOfSize(20 * 1024 * 1024));
+    h.model.script(text('Read.'));
+    await h.send(documentMessage(TG.amina, privateChat(TG.amina), { id: 'max-pdf', name: 'big.pdf', mime: 'application/pdf', size: 20 * 1024 * 1024 }, 'read'));
+    expect(h.tg.downloads).toEqual(['files/max-pdf']);
+    expect(h.model.requests).toHaveLength(1);
+    expect(fileBlocks(h)).toHaveLength(1);
+    expect(h.tg.lastTextTo(TG.amina.id)).toBe('Read.');
+  });
+
+  it('refuses a PDF whose downloaded bytes are one over 20 MB even when Telegram declares it smaller', async () => {
+    const h = await harness();
+    h.tg.addFile('over-pdf', pdfOfSize(20 * 1024 * 1024 + 1), 1000);
+    await h.send(documentMessage(TG.amina, privateChat(TG.amina), { id: 'over-pdf', name: 'big.pdf', mime: 'application/pdf', size: 1000 }, 'read'));
+    expect(h.model.requests).toHaveLength(0);
+    expect(h.tg.downloads).toEqual(['files/over-pdf']);
+    expect(h.tg.lastTextTo(TG.amina.id)).toBe('📄 That PDF is over 20 MB. Send a smaller one.');
+  });
+
+  it('refuses a PDF whose getFile size is one over 20 MB when Telegram declares none', async () => {
+    const h = await harness();
+    h.tg.addFile('info-pdf', pdf(1), 20 * 1024 * 1024 + 1);
+    const update = documentMessage(TG.amina, privateChat(TG.amina), { id: 'info-pdf', name: 'big.pdf', mime: 'application/pdf', size: 1000 }, 'read');
+    delete (update.message!.document as { file_size?: number }).file_size;
+    await h.send(update);
+    expect(h.tg.downloads).toEqual([]);
+    expect(h.model.requests).toHaveLength(0);
+    expect(h.tg.lastTextTo(TG.amina.id)).toBe('📄 That PDF is over 20 MB. Send a smaller one.');
   });
 
   it('caps PDF pages at 30 for execs and members alike, without a model call over the cap', async () => {

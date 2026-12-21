@@ -313,13 +313,32 @@ describe('albums', () => {
 });
 
 describe('album details', () => {
-  const pdf = (bytes: number): Buffer => Buffer.concat([Buffer.from('%PDF-1.4\n/Type /Pages\n/Type /Page\n%%EOF', 'latin1'), Buffer.alloc(bytes)]);
+  const pdf = (bytes: number): Buffer => {
+    const file = Buffer.alloc(bytes);
+    Buffer.from('%PDF-1.4\n/Type /Pages\n/Type /Page\n%%EOF', 'latin1').copy(file);
+    return file;
+  };
 
-  it('refuses an album of files with no declared size whose downloads together pass one turn, with its own line and no model call', async () => {
+  it('accepts an album of PDFs that adds up to exactly 22 MB', async () => {
     const h = await withFiles(0);
     const chat = privateChat(TG.amina);
-    for (const id of ['d1', 'd2', 'd3']) {
-      h.tg.addFile(id, pdf(7.5 * 1024 * 1024));
+    h.model.script(text('Both read.'));
+    for (const [id, size] of [['d1', 11 * 1024 * 1024], ['d2', 11 * 1024 * 1024]] as const) {
+      h.tg.addFile(id, pdf(size));
+      await h.deliver(dated(h, documentMessage(TG.amina, chat, { id, name: `${id}.pdf`, mime: 'application/pdf', size }, 'read', { media_group_id: 'album-1' })));
+    }
+    await vi.advanceTimersByTimeAsync(1500);
+    await h.app.idle();
+    expect(h.model.requests).toHaveLength(1);
+    expect(blocks(h).filter((b) => b.type === 'document')).toHaveLength(2);
+    expect(h.tg.textsTo(TG.amina.id)).toEqual(['Both read.']);
+  });
+
+  it('refuses an album of files with no declared size whose downloads together total 22 MB + 1, with its own line and no model call', async () => {
+    const h = await withFiles(0);
+    const chat = privateChat(TG.amina);
+    for (const [id, size] of [['d1', 11 * 1024 * 1024], ['d2', 11 * 1024 * 1024 + 1]] as const) {
+      h.tg.addFile(id, pdf(size));
       const update = documentMessage(TG.amina, chat, { id, name: `${id}.pdf`, mime: 'application/pdf', size: 0 }, 'read', { media_group_id: 'album-1' });
       delete (update.message!.document as { file_size?: number }).file_size;
       await h.deliver(dated(h, update));
@@ -327,14 +346,15 @@ describe('album details', () => {
     await vi.advanceTimersByTimeAsync(1500);
     await h.app.idle();
     expect(h.model.requests).toHaveLength(0);
+    expect(h.tg.downloads).toEqual(['files/d1', 'files/d2']);
     expect(h.tg.textsTo(TG.amina.id)).toEqual(['📎 Those files are too big together. Send fewer or smaller ones.']);
   });
 
-  it('refuses an album whose declared sizes add up past one turn with the same line', async () => {
+  it('refuses an album whose declared sizes add up to 22 MB + 1 with the same line', async () => {
     const h = await withFiles(0);
     const chat = privateChat(TG.amina);
-    for (const id of ['d1', 'd2', 'd3']) {
-      await h.deliver(dated(h, documentMessage(TG.amina, chat, { id, name: `${id}.pdf`, mime: 'application/pdf', size: 9 * 1024 * 1024 }, 'read', { media_group_id: 'album-1' })));
+    for (const [id, size] of [['d1', 11 * 1024 * 1024], ['d2', 11 * 1024 * 1024 + 1]] as const) {
+      await h.deliver(dated(h, documentMessage(TG.amina, chat, { id, name: `${id}.pdf`, mime: 'application/pdf', size }, 'read', { media_group_id: 'album-1' })));
     }
     await vi.advanceTimersByTimeAsync(1500);
     await h.app.idle();

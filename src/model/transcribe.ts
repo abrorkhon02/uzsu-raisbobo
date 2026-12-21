@@ -76,7 +76,7 @@ export function voiceReservationSeconds(duration: number | undefined): number {
 }
 
 /** Largest voice file handled, in bytes; a 5-minute voice note is about 1.2 MB. */
-export const MAX_VOICE_BYTES = 5 * 1024 * 1024;
+export const MAX_VOICE_BYTES = 10 * 1024 * 1024;
 
 /** Largest video file handled, in bytes: the Bot API download limit. */
 export const MAX_VIDEO_BYTES = 20 * 1024 * 1024;
