@@ -139,15 +139,6 @@ Why: Audio and transcript are enough for the record, and retention stays limited
 Status: in force.
 Overrules: none.
 
-### D-042 2026-12-21 PDFs up to 20 MiB and voice messages up to 10 MiB
-
-Decision: A Telegram PDF may be up to 20 MiB and a voice message, audio message or round video note up to 10 MiB; all files of one turn together stay at or under 20 MiB. The owner's 50 MiB PDF limit applies to Mini App uploads later and is pending.
-Why: Owner's word, 2026-12-21 (PDFs up to 50 MiB, voice up to 10 MiB). Two ceilings hold in the Telegram chat: the Bot API downloads files up to 20 MiB, so 20 MiB is the most a Telegram PDF can be; files go to the model inline as base64 (about +33%) and the Claude API refuses requests over 32 MB, so one turn's files stay at or under 20 MiB, leaving room for the prompt, history and tool rounds.
-Status: in force from the PR that carries this entry; the 50 MiB PDF for Mini App uploads is pending a separate change with the Files API.
-Overrules: none.
-
-## Mail
-
 ### D-003 2026-12-18 Mail alerts are read-only and routed by country
 
 Decision: Mail alerts are read-only notifications routed per country: UK mailboxes to UK, Germany mailboxes to Germany, and the info mailbox to Global. Code, Canva and spam are filtered out.
@@ -363,6 +354,13 @@ Overrules: none.
 Decision: newcomers fill in a short get-to-know-you form with Rais (full name, email, position; Telegram id and handle are taken automatically, nothing more private). Answers update the existing register entry when the person is already there. Existing members get the same form through a button posted once in each group. Rais itself sends the welcome and the form by default; the separately staged welcome bot is not used for it.
 Why: owner's word, 2026-12-21 ("the welcome msg ... will be a direct questionnaire", "nothing too private", "exactly", "good", "Rais sends the welcome questionnaire; we'll use him as the default").
 Status: not built yet.
+Overrules: none.
+
+### D-048 2026-12-21 PDFs up to 20 MiB and voice messages up to 10 MiB
+
+Decision: A Telegram PDF may be up to 20 MiB and a voice message, audio message or round video note up to 10 MiB; all files of one turn together stay at or under 20 MiB. The owner's 50 MiB PDF limit applies to Mini App uploads later and is pending.
+Why: Owner's word, 2026-12-21 (PDFs up to 50 MiB, voice up to 10 MiB). Two ceilings hold in the Telegram chat: the Bot API downloads files up to 20 MiB, so 20 MiB is the most a Telegram PDF can be; files go to the model inline as base64 (about +33%) and the Claude API refuses requests over 32 MB, so one turn's files stay at or under 20 MiB, leaving room for the prompt, history and tool rounds.
+Status: in force from the PR that carries this entry; the 50 MiB PDF for Mini App uploads is pending a separate change with the Files API.
 Overrules: none.
 
 ### D-049 2026-12-21 The chat gets motion and an independent second design to compare
