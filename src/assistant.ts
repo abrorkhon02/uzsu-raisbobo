@@ -325,13 +325,16 @@ export class Assistant {
   /**
    * Takes one of the member's daily requests; atomic in the store. A store
    * failure is `failed`, which the caller answers with silence, so an outage
-   * never opens the cap.
+   * never opens the cap. With `quiet` a request over the cap is `capped` every time and leaves the Telegram chat's
+   * one-time over-cap notice unused; the web chat shows its limit itself.
    */
-  async claimMemberRequest(userId: number): Promise<MemberRequestOutcome | 'failed'> {
+  async claimMemberRequest(userId: number, options: { quiet?: boolean } = {}): Promise<MemberRequestOutcome | 'failed'> {
     const { members, logger } = this.options;
     if (!members) return 'silent';
     try {
-      return await this.options.store.takeMemberRequest(userId, berlinDate(this.options.clock()), members.dailyRequests);
+      const day = berlinDate(this.options.clock());
+      if (options.quiet === true) return await this.options.store.takeMemberRequestQuiet(userId, day, members.dailyRequests);
+      return await this.options.store.takeMemberRequest(userId, day, members.dailyRequests);
     } catch (error) {
       logError(logger, error, 'member_cap_failed');
       return 'failed';

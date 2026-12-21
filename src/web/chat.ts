@@ -1,5 +1,5 @@
 import { TIER_RANK, type Tier } from '../access';
-import { answerTurn, type AnswerTurnDeps, type AnswerTurnResult } from '../bot/answerTurn';
+import { answerTurn, type AnswerTurnDeps, type AnswerTurnResult, type SlotClaim } from '../bot/answerTurn';
 import { keepAnswer } from '../bot/keepAnswer';
 import type { AnswerDelivery } from '../bot/answerDelivery';
 import { DETAILS_MARKER } from '../format/html';
@@ -40,7 +40,10 @@ const POST_WINDOW_MS = 10 * 60 * 1000;
 
 interface ReplayEntry {
   at: number;
-  sent: Promise<AnswerTurnResult>;
+  /** The day's request slot this send holds; it outlives a failed turn, so a retry of the same send takes no second one. */
+  claim: SlotClaim;
+  /** The turn's result, still running or kept for replay; undefined once the turn failed or was refused, and a retry runs again. */
+  sent: Promise<AnswerTurnResult> | undefined;
 }
 
 /** Whether someone holding `now` may see again an answer given at `rank`. */
@@ -50,7 +53,9 @@ const holds = (now: Tier['kind'], rank: AnswerRank): boolean => TIER_RANK[now] >
  * The web chat calls behind the HTTP routes, for a user already verified from initData. A send runs one web chat turn;
  * the same client id within ten minutes gets the first turn's result without asking the model again, also while the
  * first is still running. The tier is read fresh before the turn and again right before a result is returned, new or
- * replayed: the result goes back only while the user holds at least the rank it was answered in.
+ * replayed: the result goes back only while the user holds at least the rank it was answered in. A refusal is decided on
+ * that fresh read, before any failure of the turn is reported. A send takes at most one daily request slot, whatever
+ * its retries.
  */
 export function createChatApi(deps: ChatDeps): ChatApi {
   const { answer } = deps;
@@ -83,16 +88,19 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     }
   };
 
-  const runSend = (key: string, userId: number, text: string): Promise<AnswerTurnResult> => {
-    const sent = answerTurn(answer, { userId, senderName: '', text });
-    const entry: ReplayEntry = { at: now().getTime(), sent };
+  const runSend = (key: string, userId: number, text: string, claim: SlotClaim): Promise<AnswerTurnResult> => {
+    const sent = answerTurn(answer, { userId, senderName: '', text, claim });
+    const entry: ReplayEntry = { at: now().getTime(), claim, sent };
+    // Deleted first so the entry moves to the newest position, which the pruning relies on.
+    replays.delete(key);
     replays.set(key, entry);
-    const forget = (): void => {
-      if (replays.get(key) === entry) replays.delete(key);
+    // A turn that failed or was refused is not replayed, but the slot it took stays with the key.
+    const release = (): void => {
+      if (replays.get(key) === entry) entry.sent = undefined;
     };
     sent.then((outcome) => {
-      if (outcome.kind === 'refused') forget();
-    }, forget);
+      if (outcome.kind === 'refused' || outcome.kind === 'failed') release();
+    }, release);
     return sent;
   };
 
@@ -105,10 +113,18 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     const at = now().getTime();
     prune(at);
     const earlier = replays.get(key);
-    const replayed = earlier !== undefined && at - earlier.at < REPLAY_MS ? earlier : undefined;
+    const current = earlier !== undefined && at - earlier.at < REPLAY_MS ? earlier : undefined;
+    const replayed = current?.sent;
     // A replay is checked at entry like a new send, before it waits on the turn it repeats.
     if (replayed !== undefined && (await answer.access.tier(userId, { fresh: true })).kind === 'none') return { kind: 'refused' };
-    const result = replayed !== undefined ? await replayed.sent : await runSend(key, userId, question);
+    let result: AnswerTurnResult;
+    try {
+      result = await (replayed ?? runSend(key, userId, question, current?.claim ?? { counted: false }));
+    } catch (error) {
+      // A caller who lost access gets the refusal, not the server error of the turn that failed on the way.
+      if ((await answer.access.tier(userId, { fresh: true })).kind === 'none') return { kind: 'refused' };
+      throw error;
+    }
     if (result.kind === 'refused') return { kind: 'refused' };
     // Access lost during the turn or since it ran keeps the result back, new or replayed. The tier and, for a summary, the
     // scope over every chat it discloses are read together and judged once both have settled.
@@ -116,7 +132,10 @@ export function createChatApi(deps: ChatDeps): ChatApi {
       answer.access.tier(userId, { fresh: true }),
       result.kind !== 'answered' || result.summary === undefined ? true : deps.delivery.summaryAllowed({ kind: 'summary', originId: userId, ...result.summary }),
     ]);
-    if (!holds(tier.kind, result.rank) || !scoped) return { kind: 'refused' };
+    if (tier.kind === 'none' || !scoped) return { kind: 'refused' };
+    // The refusal above is decided first; a slot that could not be claimed is a server error only for a caller who still has access.
+    if (result.kind === 'failed') throw new Error('member request slot could not be claimed');
+    if (!holds(tier.kind, result.rank)) return { kind: 'refused' };
     // Over the daily cap: nothing was stored, so there is no question to show, only the limit.
     if (result.kind === 'limit') return { kind: 'ok', body: { answer: null, notice: 'limit' } };
     const reply = result.answer;

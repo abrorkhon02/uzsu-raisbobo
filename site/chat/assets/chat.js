@@ -11,6 +11,8 @@ const PAGE_ID = /^[A-Za-z0-9_-]{8,64}$/;
 /** The id of a stored answer page: 128 random bits as 22 base64url characters. */
 const START_PAGE_ID = /^[A-Za-z0-9_-]{22}$/;
 const GAP_MS = 6 * 60 * 60 * 1000;
+/** The longest question the server takes, as the composer's own limit. */
+const MAX_TEXT_CHARS = 4000;
 
 const LIMIT_NOTE = 'You’ve reached today’s question limit.';
 const POST_LIMIT_NOTE = 'Too many posts. Try again in a few minutes.';
@@ -87,6 +89,7 @@ export function createChat({ api, newId, now }) {
     sheet: null,
     note: null,
     anchor: 'end',
+    answered: 0,
   };
   const listeners = new Set();
   const set = (patch, anchor = 'keep') => {
@@ -96,16 +99,15 @@ export function createChat({ api, newId, now }) {
   const rowOf = (id) => state.rows.find((row) => String(row.id) === String(id));
 
   /**
-   * Reads the newest rows and today's limit. `quiet` is the refresh of a chat already on screen: the screen is not
-   * replaced by the loading state, a failed read changes nothing, and a result that arrives after the reader started
-   * something else is dropped.
+   * Reads the newest rows and today's limit. Together with loadOlder and the result of the reader's own send, this is
+   * the only thing that replaces rows: nothing refreshes a chat that is on screen, so a reader who wants a new day
+   * reopens the chat or presses the reload button.
    */
-  const fetchHistory = async (quiet) => {
-    if (!quiet) set({ phase: 'loading' });
+  const load = async () => {
+    set({ phase: 'loading' });
     const { status, body } = await api.history();
-    if (quiet && (state.phase !== 'ready' || state.pending !== null || state.failed !== null || state.sheet !== null)) return;
     if (status === 403) return set({ phase: 'blocked' });
-    if (status !== 200 || body === null || !Array.isArray(body.rows)) return quiet ? undefined : set({ phase: 'failed' });
+    if (status !== 200 || body === null || !Array.isArray(body.rows)) return set({ phase: 'failed' });
     const rows = body.rows.filter(isRow).map(rowFrom);
     // The limit is set from every read, so a reload of a chat that was locked unlocks it once the day has a free request again.
     const limit = body.limit === true;
@@ -113,11 +115,6 @@ export function createChat({ api, newId, now }) {
     const selected = rows.some((row) => row.id === state.selected) ? state.selected : null;
     return set({ phase: 'ready', rows, hasMore: body.rows.length >= PAGE_SIZE, limit, note, selected }, 'end');
   };
-
-  const load = () => fetchHistory(false);
-
-  /** Reads the history again for a chat the reader is looking at, when nothing of the reader's is in flight. */
-  const refresh = () => (state.phase === 'ready' && state.pending === null && state.failed === null && state.sheet === null ? fetchHistory(true) : Promise.resolve());
 
   const loadOlder = async () => {
     if (state.phase !== 'ready' || !state.hasMore || state.olderBusy) return;
@@ -141,8 +138,10 @@ export function createChat({ api, newId, now }) {
     const ok = status === 200 && body !== null && typeof body === 'object' && body.question !== null && typeof body.question === 'object' && Number.isSafeInteger(body.question.id) && typeof body.question.at === 'string';
     if (!ok) return set({ pending: null, failed: { clientId, text, localId } }, 'end');
     const rows = state.rows.map((row) => (row.id === localId ? { id: body.question.id, role: 'user', at: body.question.at, markdown: text } : row));
-    if (isRow({ ...body.answer, role: 'rais' })) rows.push(rowFrom({ ...body.answer, role: 'rais' }));
-    const patch = { rows, pending: null };
+    const answered = isRow({ ...body.answer, role: 'rais' });
+    if (answered) rows.push(rowFrom({ ...body.answer, role: 'rais' }));
+    // `answered` counts the sends whose result added a Rais row; the screen announces on each increase.
+    const patch = { rows, pending: null, answered: state.answered + (answered ? 1 : 0) };
     if (body.notice === 'card_in_chat') Object.assign(patch, { note: { kind: 'info', text: CARD_NOTE } });
     return set(patch, 'end');
   };
@@ -221,7 +220,6 @@ export function createChat({ api, newId, now }) {
       return () => listeners.delete(listener);
     },
     load,
-    refresh,
     loadOlder,
     send,
     retry,
@@ -242,23 +240,27 @@ const canSend = (state) => state.phase === 'ready' && !state.limit && state.pend
 
 /**
  * Hands the text of a field to the chat when the chat takes it, and empties the field only then. While an answer is
- * pending, or the limit is reached, nothing happens and the typed text stays. Returns whether the text went out.
+ * pending, or the limit is reached, or the text is longer than the server takes, nothing happens and the typed text
+ * stays. Returns whether the text went out.
  */
 export function submitFrom(chat, field) {
   const value = field.value;
-  if (value.trim() === '' || !canSend(chat.state)) return false;
+  if (value.trim() === '' || value.trim().length > MAX_TEXT_CHARS || !canSend(chat.state)) return false;
   field.value = '';
   void chat.send(value);
   return true;
 }
 
 /**
- * Puts a text the chat gave back into the field of the composer, ahead of anything typed since, so neither is lost.
- * Returns whether there was a draft to put.
+ * Puts a text the chat gave back into the field of the composer, ahead of anything typed since, so neither is lost,
+ * as long as the field then holds no more than the server takes. Otherwise the field stays exactly as typed.
+ * Returns whether the draft was put.
  */
 export function restoreDraft(field, draft) {
   if (draft === null) return false;
-  field.value = field.value.trim() === '' ? draft.text : `${draft.text}\n${field.value}`;
+  const merged = field.value.trim() === '' ? draft.text : `${draft.text}\n${field.value}`;
+  if (merged.length > MAX_TEXT_CHARS) return false;
+  field.value = merged;
   return true;
 }
 
@@ -585,7 +587,7 @@ function boot() {
   let noteTimer = 0;
   let copyTimer = 0;
   let opener = null;
-  let wasPending = false;
+  let announced = 0;
   let restored = null;
 
   const focusKey = () => {
@@ -641,9 +643,8 @@ function boot() {
     text.disabled = screen.composer.locked;
     pill.classList.toggle('dis', state.limit);
     syncSend();
-    const last = state.rows[state.rows.length - 1];
-    if (wasPending && state.pending === null && last !== undefined && last.role === 'rais') announce.textContent = ANSWERED;
-    wasPending = state.pending !== null;
+    if (state.answered > announced) announce.textContent = ANSWERED;
+    announced = state.answered;
 
     if (modal && opener === null) {
       opener = String(state.sheet.answerId);
@@ -734,10 +735,6 @@ function boot() {
       event.preventDefault();
       void act(target);
     }
-  });
-
-  document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible') void chat.refresh();
   });
 
   void chat.load();

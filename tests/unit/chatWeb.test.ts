@@ -439,7 +439,7 @@ describe('chat history', () => {
     it('answers 500 and stores nothing when the daily request slot cannot be claimed', async () => {
       const { h, port } = await start({ register: capped });
       h.model.repeat(text('ok'));
-      h.failStore('takeMemberRequest');
+      h.failStore('takeMemberRequestQuiet');
 
       const res = await ask(port, signed(h, MEMBER.id), 'question one', 'client-0001');
 
@@ -447,6 +447,87 @@ describe('chat history', () => {
       expect(JSON.parse(res.body)).toEqual({ state: 'error' });
       expect((await historyOf(port, h, MEMBER.id)).rows).toEqual([]);
       expect(h.model.requests).toHaveLength(0);
+    });
+
+    it('leaves the one-time over-cap notice of the Telegram chat unused when a web send is refused for the cap', async () => {
+      const { h, port } = await start({ register: capped });
+      h.model.repeat(text('ok'));
+      await ask(port, signed(h, MEMBER.id), 'question one', 'client-0001');
+      await ask(port, signed(h, MEMBER.id), 'question two', 'client-0002');
+
+      const over = await ask(port, signed(h, MEMBER.id), 'question three', 'client-0003');
+      const overAgain = await ask(port, signed(h, MEMBER.id), 'question four', 'client-0004');
+
+      expect(JSON.parse(over.body)).toEqual({ answer: null, notice: 'limit' });
+      expect(JSON.parse(overAgain.body)).toEqual({ answer: null, notice: 'limit' });
+      expect(await h.rawStore.takeMemberRequest(MEMBER.id, '2026-11-08', 2)).toBe('capped');
+      expect(await h.rawStore.takeMemberRequest(MEMBER.id, '2026-11-08', 2)).toBe('silent');
+    });
+
+    it('takes one daily slot for a send that failed after the claim and is retried with the same client id', async () => {
+      const { h, port } = await start({ register: capped });
+      h.model.repeat(text('ok'));
+      h.failStore('allocateChatMessageId');
+
+      const first = await ask(port, signed(h, MEMBER.id), 'question one', 'client-0001');
+      const retry = await ask(port, signed(h, MEMBER.id), 'question one', 'client-0001');
+
+      expect(first.status).toBe(500);
+      expect(retry.status).toBe(200);
+      expect(JSON.parse(retry.body)).toMatchObject({ answer: { markdown: 'ok' } });
+      expect(await h.rawStore.memberRequestsUsed(MEMBER.id, '2026-11-08')).toBe(1);
+    });
+
+    it('takes one daily slot for a send whose retry follows two failures before the answer', async () => {
+      const { h, port } = await start({ register: capped });
+      h.model.repeat(text('ok'));
+      h.failStore('allocateChatMessageId', 2);
+
+      await ask(port, signed(h, MEMBER.id), 'question one', 'client-0001');
+      await ask(port, signed(h, MEMBER.id), 'question one', 'client-0001');
+      const third = await ask(port, signed(h, MEMBER.id), 'question one', 'client-0001');
+
+      expect(third.status).toBe(200);
+      expect(await h.rawStore.memberRequestsUsed(MEMBER.id, '2026-11-08')).toBe(1);
+    });
+
+    it('takes a second slot for a new client id after a failed send', async () => {
+      const { h, port } = await start({ register: capped });
+      h.model.repeat(text('ok'));
+      h.failStore('allocateChatMessageId');
+
+      await ask(port, signed(h, MEMBER.id), 'question one', 'client-0001');
+      await ask(port, signed(h, MEMBER.id), 'question one', 'client-0002');
+
+      expect(await h.rawStore.memberRequestsUsed(MEMBER.id, '2026-11-08')).toBe(2);
+    });
+
+    it('answers the canonical 403, not a 500, when access was lost and the slot could not be claimed', async () => {
+      const { h, port } = await start({ register: capped });
+      h.model.repeat(text('ok'));
+      h.failStore('takeMemberRequestQuiet');
+      h.onStore('takeMemberRequestQuiet', () => {
+        h.tg.setStatus(MEMBERS, MEMBER.id, 'left');
+      });
+
+      const res = await ask(port, signed(h, MEMBER.id), 'question one', 'client-0001');
+
+      expect(res.status).toBe(403);
+      expect(res.body).toBe(REFUSED);
+    });
+
+    it('answers the canonical 403, not a 500, when access was lost and the turn failed after the claim', async () => {
+      const { h, port } = await start({ register: capped });
+      h.model.repeat(text('ok'));
+      h.failStore('allocateChatMessageId');
+      h.onStore('allocateChatMessageId', () => {
+        h.tg.setStatus(MEMBERS, MEMBER.id, 'left');
+      });
+
+      const res = await ask(port, signed(h, MEMBER.id), 'question one', 'client-0001');
+
+      expect(res.status).toBe(403);
+      expect(res.body).toBe(REFUSED);
     });
   });
 

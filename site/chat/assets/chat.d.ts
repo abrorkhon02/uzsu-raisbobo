@@ -37,6 +37,8 @@ export interface ChatState {
   sheet: ChatSheet | null;
   note: { kind: 'ok' | 'info'; text: string } | null;
   anchor: 'end' | 'top' | 'keep';
+  /** How many sends of the reader have so far added a Rais row. */
+  answered: number;
 }
 
 export interface ChatReply {
@@ -55,7 +57,6 @@ export interface ChatController {
   readonly state: ChatState;
   subscribe(listener: (state: ChatState) => void): () => void;
   load(): Promise<void>;
-  refresh(): Promise<void>;
   loadOlder(): Promise<void>;
   send(text: string): Promise<void>;
   retry(): Promise<void>;

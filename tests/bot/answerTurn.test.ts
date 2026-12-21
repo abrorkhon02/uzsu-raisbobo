@@ -1,6 +1,6 @@
 import { afterAll, describe, expect, it, vi } from 'vitest';
 import type { AccessRegister } from '../../src/accessRegister';
-import { answerTurn, type AnswerTurnInput } from '../../src/bot/answerTurn';
+import { answerTurn, type AnswerTurnInput, type SlotClaim } from '../../src/bot/answerTurn';
 import { CODE_WITHHELD_NOTICE } from '../../src/code/agent';
 import type { CodeSource } from '../../src/github/code';
 import { FIRST_ALLOCATED_CHAT_MESSAGE_ID } from '../../src/store/types';
@@ -59,8 +59,8 @@ const QUESTION_ID = FIRST_ALLOCATED_CHAT_MESSAGE_ID;
 const ANSWER_ID = FIRST_ALLOCATED_CHAT_MESSAGE_ID + 1;
 const PAGES = { origin: 'rais.example.org', shortName: 'rais_app' };
 
-function ask(h: Harness, who: (typeof TG)[keyof typeof TG], question: string): ReturnType<typeof answerTurn> {
-  const input: AnswerTurnInput = { userId: who.id, senderName: who.first_name, text: question };
+function ask(h: Harness, who: (typeof TG)[keyof typeof TG], question: string, claim?: SlotClaim): ReturnType<typeof answerTurn> {
+  const input: AnswerTurnInput = { userId: who.id, senderName: who.first_name, text: question, ...(claim === undefined ? {} : { claim }) };
   return answerTurn(h.app.answerDeps, input);
 }
 
@@ -159,8 +159,8 @@ describe('a web chat turn', () => {
     h.model.repeat(text('ok'));
     await ask(h, TG.member, 'question one');
     // One slot is free when this turn starts; another turn takes it just before this one claims it.
-    h.onStore('takeMemberRequest', async () => {
-      h.onStore('takeMemberRequest', null);
+    h.onStore('takeMemberRequestQuiet', async () => {
+      h.onStore('takeMemberRequestQuiet', null);
       await h.rawStore.takeMemberRequest(TG.member.id, '2026-11-08', 2);
     });
 
@@ -171,12 +171,12 @@ describe('a web chat turn', () => {
     expect(h.model.requests).toHaveLength(1);
   });
 
-  it('stores no row and fails the turn when the member request slot cannot be claimed', async () => {
+  it('stores no row and returns a failed turn when the member request slot cannot be claimed', async () => {
     const h = await harness();
     h.model.repeat(text('ok'));
-    h.failStore('takeMemberRequest');
+    h.failStore('takeMemberRequestQuiet');
 
-    await expect(ask(h, TG.member, 'question one')).rejects.toThrow('member request slot could not be claimed');
+    expect(await ask(h, TG.member, 'question one')).toEqual({ kind: 'failed' });
 
     expect(await h.rawStore.getChatMessage(TG.member.id, QUESTION_ID)).toBeNull();
     expect(h.model.requests).toHaveLength(0);
@@ -189,8 +189,46 @@ describe('a web chat turn', () => {
 
     await ask(h, TG.member, 'question one');
 
-    expect(h.storeCalls.filter((call) => call === 'takeMemberRequest')).toHaveLength(1);
+    expect(h.storeCalls.filter((call) => call === 'takeMemberRequestQuiet')).toHaveLength(1);
     expect(await h.rawStore.memberRequestsUsed(TG.member.id, '2026-11-08')).toBe(1);
+  });
+
+  it('leaves the one-time over-cap notice of the Telegram chat unused when a web turn is refused for the cap', async () => {
+    const h = await harness();
+    h.model.repeat(text('ok'));
+    await ask(h, TG.member, 'question one');
+    await ask(h, TG.member, 'question two');
+
+    expect(await ask(h, TG.member, 'question three')).toEqual({ kind: 'limit', rank: 'officer' });
+    expect(await ask(h, TG.member, 'question four')).toEqual({ kind: 'limit', rank: 'officer' });
+
+    expect(await h.rawStore.takeMemberRequest(TG.member.id, '2026-11-08', 2)).toBe('capped');
+    expect(await h.rawStore.takeMemberRequest(TG.member.id, '2026-11-08', 2)).toBe('silent');
+  });
+
+  it('takes one request slot for a send whose first turn failed after the claim and whose retry shares its claim', async () => {
+    const h = await harness();
+    h.model.repeat(text('ok'));
+    const claim: SlotClaim = { counted: false };
+    h.failStore('allocateChatMessageId');
+
+    await expect(ask(h, TG.member, 'question one', claim)).rejects.toThrow();
+    expect(await h.rawStore.memberRequestsUsed(TG.member.id, '2026-11-08')).toBe(1);
+    const retry = await ask(h, TG.member, 'question one', claim);
+
+    expect(retry).toMatchObject({ kind: 'answered', answer: { markdown: 'ok' } });
+    expect(await h.rawStore.memberRequestsUsed(TG.member.id, '2026-11-08')).toBe(1);
+    expect(claim.counted).toBe(true);
+  });
+
+  it('takes a slot for each send that has its own claim', async () => {
+    const h = await harness();
+    h.model.repeat(text('ok'));
+
+    await ask(h, TG.member, 'question one', { counted: false });
+    await ask(h, TG.member, 'question two', { counted: false });
+
+    expect(await h.rawStore.memberRequestsUsed(TG.member.id, '2026-11-08')).toBe(2);
   });
 
   it('never limits an exec, whatever the member counter holds for the same id', async () => {

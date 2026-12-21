@@ -669,6 +669,30 @@ describe('PrismaStore member daily cap', () => {
     expect(outcomes.filter((o) => o === 'capped')).toHaveLength(1);
     expect(outcomes.filter((o) => o === 'silent')).toHaveLength(9);
   });
+
+  it('counts a quiet request up to the cap and reports every one over it as capped', async () => {
+    for (let i = 0; i < 3; i += 1) expect(await store.takeMemberRequestQuiet(8001, DAY, 3)).toBe('counted');
+    expect(await store.memberRequestsUsed(8001, DAY)).toBe(3);
+    expect(await store.takeMemberRequestQuiet(8001, DAY, 3)).toBe('capped');
+    expect(await store.takeMemberRequestQuiet(8001, DAY, 3)).toBe('capped');
+    expect(await store.memberRequestsUsed(8001, DAY)).toBe(3);
+  });
+
+  it('leaves the one-time over-cap notice to the Telegram chat after quiet requests over the cap', async () => {
+    for (let i = 0; i < 3; i += 1) await store.takeMemberRequestQuiet(8001, DAY, 3);
+    await store.takeMemberRequestQuiet(8001, DAY, 3);
+    await store.takeMemberRequestQuiet(8001, DAY, 3);
+
+    expect(await store.takeMemberRequest(8001, DAY, 3)).toBe('capped');
+    expect(await store.takeMemberRequest(8001, DAY, 3)).toBe('silent');
+  });
+
+  it('lets exactly one of two simultaneous quiet requests at the last slot be counted', async () => {
+    for (let i = 0; i < 2; i += 1) await store.takeMemberRequestQuiet(8001, DAY, 3);
+    const outcomes = await Promise.all([store.takeMemberRequestQuiet(8001, DAY, 3), store.takeMemberRequestQuiet(8001, DAY, 3)]);
+    expect(outcomes.filter((o) => o === 'counted')).toHaveLength(1);
+    expect(await store.memberRequestsUsed(8001, DAY)).toBe(3);
+  });
 });
 
 describe('PrismaStore member voice cap', () => {

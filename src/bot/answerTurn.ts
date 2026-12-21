@@ -32,11 +32,21 @@ export type AnswerTurnDeps = Pick<MessageHandlerOptions, 'access' | 'assistant' 
   botUsername?: () => string | undefined;
 };
 
+/**
+ * The day's request slot of one logical send, owned by the caller. A turn that takes the slot marks it counted; a later
+ * turn of the same send, such as a retry after a failure, finds it counted and takes no second slot.
+ */
+export interface SlotClaim {
+  counted: boolean;
+}
+
 export interface AnswerTurnInput {
   userId: number;
   senderName: string;
   text: string;
   live?: LiveStatusHandle;
+  /** The slot this send already holds, or will hold once a member turn takes it; without one every turn takes its own. */
+  claim?: SlotClaim;
 }
 
 export interface AnswerTurnAnswer {
@@ -62,7 +72,9 @@ export type AnswerTurnResult =
       notice?: 'card_in_chat';
     }
   /** The member's daily cap is used up: nothing was stored or asked, and there is no question. */
-  | { kind: 'limit'; rank: AnswerRank };
+  | { kind: 'limit'; rank: AnswerRank }
+  /** The member's request slot could not be claimed: nothing was stored or asked, and the cap was not opened. */
+  | { kind: 'failed' };
 
 type Path = { tier: 'exec'; person: Person } | { tier: 'member'; officer: boolean };
 
@@ -83,14 +95,20 @@ export async function answerTurn(deps: AnswerTurnDeps, input: AnswerTurnInput): 
 async function runTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: Path): Promise<AnswerTurnResult> {
   const { userId, senderName, text } = input;
   const { memory, store, clock } = deps;
-  // A member takes the day's request slot first, as the private chat does, and the model call carries it on. Over the cap, or
-  // with the cap closed to this member, nothing is stored and no id is given out; a store failure is an error, never a free turn.
+  // A member takes the day's request slot first, as the private chat does, and the model call carries it on. A slot the send
+  // already holds is reused, never taken twice. The web chat shows its own limit, so the claim leaves Telegram's one-time
+  // over-cap notice alone. Over the cap, or with the cap closed to this member, nothing is stored and no id is given out; a
+  // store failure is a failed turn, never a free one.
   let slot: MemberRequestOutcome | undefined;
   if (path.tier === 'member') {
-    const claimed = await deps.assistant.claimMemberRequest(userId);
-    if (claimed === 'failed') throw new Error('member request slot could not be claimed');
-    if (claimed !== 'counted') return { kind: 'limit', rank: path.officer ? 'officer' : 'member' };
-    slot = claimed;
+    if (input.claim?.counted === true) slot = 'counted';
+    else {
+      const claimed = await deps.assistant.claimMemberRequest(userId, { quiet: true });
+      if (claimed === 'failed') return { kind: 'failed' };
+      if (claimed !== 'counted') return { kind: 'limit', rank: path.officer ? 'officer' : 'member' };
+      if (input.claim !== undefined) input.claim.counted = true;
+      slot = claimed;
+    }
   }
   const questionId = await store.allocateChatMessageId(userId);
   const askedAt = clock();

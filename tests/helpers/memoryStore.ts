@@ -241,6 +241,18 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     return Promise.resolve(this.usage.filter((u) => u.at >= since && u.pool === pool).reduce((sum, u) => sum + u.costMicroUsd, 0));
   }
 
+  takeMemberRequestQuiet(telegramUserId: number, day: string, limit: number): Promise<'counted' | 'capped'> {
+    const key = `${telegramUserId}:${day}`;
+    const row = this.memberUsage.get(key);
+    if (!row) {
+      this.memberUsage.set(key, { telegramUserId, day, requests: 1, cappedNotice: false, voiceNotes: 0 });
+      return Promise.resolve('counted');
+    }
+    if (row.requests >= limit) return Promise.resolve('capped');
+    row.requests += 1;
+    return Promise.resolve('counted');
+  }
+
   takeMemberRequest(telegramUserId: number, day: string, limit: number): Promise<MemberRequestOutcome> {
     const key = `${telegramUserId}:${day}`;
     const row = this.memberUsage.get(key);

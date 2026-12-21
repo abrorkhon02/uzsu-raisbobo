@@ -770,6 +770,12 @@ export interface Store extends ReminderStore {
    * over-cap line twice.
    */
   takeMemberRequest(telegramUserId: number, day: string, limit: number): Promise<MemberRequestOutcome>;
+  /**
+   * Counts one member request exactly as `takeMemberRequest` does below the limit. At the limit it returns `capped` on
+   * every call and changes nothing, the over-cap notice flag of the day included: the Telegram chat's one-time notice
+   * stays unused. For a caller that shows the limit itself.
+   */
+  takeMemberRequestQuiet(telegramUserId: number, day: string, limit: number): Promise<'counted' | 'capped'>;
   /** Requests counted for this Telegram id on this Berlin date; counts nothing. */
   memberRequestsUsed(telegramUserId: number, day: string): Promise<number>;
   /**

@@ -157,38 +157,26 @@ describe('chat screen: history', () => {
     expect(view(chat.state, CTX).note?.nodes.map(textIn)).toContain('Rais sent the answer to your Telegram chat.');
   });
 
-  it('refreshes a chat that is on screen without showing the loading state, and picks up a limit reached elsewhere', async () => {
-    const { api } = fakeApi({ history: [reply(200, { rows: HISTORY }), reply(200, { rows: HISTORY, limit: true })] });
+  it('offers the history only as load and load older, so no refresh of a chat on screen exists', () => {
+    const { api } = fakeApi({ history: [reply(200, { rows: HISTORY })] });
     const { chat } = chatWith(api);
-    await chat.load();
-    const phases: string[] = [];
-    chat.subscribe((state) => phases.push(state.phase));
 
-    await chat.refresh();
-
-    expect(phases).toEqual(['ready']);
-    expect(view(chat.state, CTX).composer).toEqual({ locked: true, canSend: false });
+    expect(Object.keys(chat).sort()).toEqual(
+      ['clearCopied', 'clearNote', 'closeSheet', 'load', 'loadOlder', 'markCopied', 'openSheet', 'pick', 'post', 'retry', 'retryTargets', 'select', 'send', 'state', 'subscribe'],
+    );
   });
 
-  it('keeps the screen as it is when a refresh cannot read the history', async () => {
-    const { api } = fakeApi({ history: [reply(200, { rows: HISTORY }), reply(500, null)] });
-    const { chat } = chatWith(api);
+  it('keeps the rows the reader’s send produced and reads the history no second time', async () => {
+    const fake = fakeApi({
+      history: [reply(200, { rows: HISTORY })],
+      send: [reply(200, { question: { id: 20, at: '2026-03-10T10:00:01.000Z' }, answer: { id: 21, at: '2026-03-10T10:00:02.000Z', markdown: 'Done.' } })],
+    });
+    const { chat } = chatWith(fake.api);
     await chat.load();
 
-    await chat.refresh();
+    await chat.send('Hello');
 
-    expect(chat.state.phase).toBe('ready');
-    expect(chat.state.rows.map((row) => row.id)).toEqual([1, 2, 3]);
-  });
-
-  it('does not refresh while a question is waiting for its answer', async () => {
-    const fake = fakeApi({ history: [reply(200, { rows: [] })] });
-    const { chat } = chatWith({ ...fake.api, send: () => new Promise<ChatReply>(() => undefined) });
-    await chat.load();
-    void chat.send('Hello');
-
-    await chat.refresh();
-
+    expect(chat.state.rows.map((row) => row.id)).toEqual([1, 2, 3, 20, 21]);
     expect(fake.calls.history).toHaveLength(1);
   });
 
@@ -441,6 +429,33 @@ describe('chat screen: sending', () => {
     expect(chat.state.rows.map((row) => [row.id, row.markdown])).toEqual([[20, 'Hello'], [21, 'Done.']]);
   });
 
+  it('counts a send whose result added a Rais row as answered', async () => {
+    const { chat } = await readyWith([reply(200, { question: { id: 20, at: '2026-03-10T10:00:01.000Z' }, answer: ANSWER })]);
+
+    await chat.send('Hello');
+
+    expect(chat.state.answered).toBe(1);
+  });
+
+  it('counts no answer for a send the limit refused, even when the history ends in a Rais answer', async () => {
+    const { api } = fakeApi({ history: [reply(200, { rows: HISTORY.slice(0, 2) })], send: [reply(200, { answer: null, notice: 'limit' })] });
+    const { chat } = chatWith(api);
+    await chat.load();
+    expect(chat.state.rows[chat.state.rows.length - 1]?.role).toBe('rais');
+
+    await chat.send('Hello');
+
+    expect(chat.state.answered).toBe(0);
+  });
+
+  it('counts no answer for a send whose result carries the question and no Rais row', async () => {
+    const { chat } = await readyWith([reply(200, { question: { id: 20, at: '2026-03-10T10:00:01.000Z' }, answer: null, notice: 'card_in_chat' })]);
+
+    await chat.send('Hello');
+
+    expect(chat.state.answered).toBe(0);
+  });
+
   it('treats a network failure like a failed send', async () => {
     const { chat } = await readyWith([reply(0, null)]);
 
@@ -483,6 +498,25 @@ describe('chat screen: sending', () => {
     expect(typed.value).toBe('Hello\nand one more thing');
   });
 
+  it('puts the refused question back ahead of the typed text when the two together fill the field exactly', async () => {
+    const { chat } = await readyWith([reply(200, { answer: null, notice: 'limit' })]);
+    await chat.send('Hello');
+    const typed = { value: 'a'.repeat(4000 - 'Hello\n'.length) };
+
+    expect(restoreDraft(typed, chat.state.draft)).toBe(true);
+    expect(typed.value).toHaveLength(4000);
+    expect(typed.value.startsWith('Hello\na')).toBe(true);
+  });
+
+  it('leaves the field exactly as typed when the refused question and the typed text would be longer than the server takes', async () => {
+    const { chat } = await readyWith([reply(200, { answer: null, notice: 'limit' })]);
+    await chat.send('Hello');
+    const typed = { value: 'a'.repeat(4000 - 'Hello\n'.length + 1) };
+
+    expect(restoreDraft(typed, chat.state.draft)).toBe(false);
+    expect(typed.value).toBe('a'.repeat(3995));
+  });
+
   it('puts nothing in the field when there is no draft', () => {
     const field = { value: 'typed' };
 
@@ -511,6 +545,38 @@ describe('chat screen: sending', () => {
       expect(sent).toBe(false);
       expect(field.value).toBe('Follow-up typed while thinking');
       expect(sends).toEqual(['First question']);
+    });
+
+    it('keeps a field of more than 4000 characters untouched and sends nothing', async () => {
+      const { chat, sends } = await pendingChat();
+      const field = { value: 'a'.repeat(4001) };
+
+      const sent = submitFrom(chat, field);
+
+      expect(sent).toBe(false);
+      expect(field.value).toBe('a'.repeat(4001));
+      expect(sends).toEqual([]);
+    });
+
+    it('sends a field of exactly 4000 characters and empties it', async () => {
+      const { chat, sends } = await pendingChat();
+      const field = { value: 'a'.repeat(4000) };
+
+      const sent = submitFrom(chat, field);
+
+      expect(sent).toBe(true);
+      expect(field.value).toBe('');
+      expect(sends).toEqual(['a'.repeat(4000)]);
+    });
+
+    it('measures the 4000 characters on the trimmed text', async () => {
+      const { chat, sends } = await pendingChat();
+      const field = { value: `  ${'a'.repeat(4000)}  ` };
+
+      const sent = submitFrom(chat, field);
+
+      expect(sent).toBe(true);
+      expect(sends).toEqual(['a'.repeat(4000)]);
     });
 
     it('empties the field and sends once the answer has arrived', async () => {
