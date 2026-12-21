@@ -1,0 +1,306 @@
+import { describe, expect, it } from 'vitest';
+import { createChat, formatStamp, view, type ChatApi, type ChatReply, type ViewNode } from '../../site/chat/assets/chat.js';
+
+const CTX = { now: '2026-03-10T10:00:00.000Z', locale: 'en-US', timeZone: 'UTC' };
+const PAGE_ID = 'Abcd1234Efgh5678';
+
+/** Every element of a rendered tree, depth first. */
+function elements(node: ViewNode): Array<Exclude<ViewNode, string>> {
+  if (typeof node === 'string') return [];
+  return [node, ...(node.children ?? []).flatMap(elements)];
+}
+
+/** The text a reader sees in a rendered tree. */
+function textIn(node: ViewNode): string {
+  if (typeof node === 'string') return node;
+  return (node.children ?? []).map(textIn).join('');
+}
+
+const allElements = (nodes: ViewNode[]) => nodes.flatMap(elements);
+const withClass = (nodes: ViewNode[], name: string) => allElements(nodes).filter((node) => (node.attrs?.class ?? '').split(' ').includes(name));
+const labels = (nodes: ViewNode[]) =>
+  allElements(nodes)
+    .filter((node) => node.tag === 'button' && node.attrs?.['aria-label'] !== undefined)
+    .map((node) => node.attrs?.['aria-label']);
+
+const reply = (status: number, body: unknown): ChatReply => ({ status, body });
+
+/** An api whose answers are queued per call; every call is recorded. */
+function fakeApi(replies: { history?: ChatReply[]; send?: ChatReply[]; targets?: ChatReply[]; post?: ChatReply[] }) {
+  const queues = { history: [...(replies.history ?? [])], send: [...(replies.send ?? [])], targets: [...(replies.targets ?? [])], post: [...(replies.post ?? [])] };
+  const calls = { history: [] as unknown[], send: [] as Array<{ text: string; clientId: string }>, targets: 0, post: [] as Array<{ answerId: number | string; chatId: number }> };
+  const next = (name: keyof typeof queues): ChatReply => queues[name].shift() ?? reply(500, null);
+  const api: ChatApi = {
+    history: (before) => (calls.history.push(before), Promise.resolve(next('history'))),
+    send: (text, clientId) => (calls.send.push({ text, clientId }), Promise.resolve(next('send'))),
+    targets: () => ((calls.targets += 1), Promise.resolve(next('targets'))),
+    post: (answerId, chatId) => (calls.post.push({ answerId, chatId }), Promise.resolve(next('post'))),
+  };
+  return { api, calls };
+}
+
+function chatWith(api: ChatApi, ids: string[] = ['client-id-0001', 'client-id-0002']) {
+  const queue = [...ids];
+  let issued = 0;
+  const chat = createChat({
+    api,
+    newId: () => ((issued += 1), queue.shift() ?? 'client-id-spare'),
+    now: () => new Date('2026-03-10T10:00:00.000Z'),
+  });
+  return { chat, issued: () => issued };
+}
+
+const HISTORY = [
+  { id: 1, role: 'user', at: '2026-03-10T09:12:00.000Z', markdown: 'Who approves leave?' },
+  { id: 2, role: 'rais', at: '2026-03-10T09:12:30.000Z', markdown: 'Your **line manager** approves it.', pageId: PAGE_ID },
+  { id: 3, role: 'user', at: '2026-03-10T09:13:00.000Z', markdown: 'Thanks' },
+];
+
+describe('chat screen: history', () => {
+  it('shows the stored rows oldest first under one stamp, with Open full answer only on the answer that has a page', async () => {
+    const { api } = fakeApi({ history: [reply(200, { rows: HISTORY })] });
+    const { chat } = chatWith(api);
+
+    await chat.load();
+    const screen = view(chat.state, CTX);
+
+    expect(screen.msgs.className).toBe('msgs');
+    expect(screen.msgs.nodes.map(textIn)).toEqual(['Today 9:12 AM', 'Who approves leave?', 'Your line manager approves it.Open full answer', 'Thanks']);
+    const open = withClass(screen.msgs.nodes, 'open');
+    expect(open.map((node) => [node.tag, node.attrs?.href])).toEqual([['a', `/a/${PAGE_ID}`]]);
+  });
+
+  it('drops a pageId that is not a page id, so no link to another path is built', async () => {
+    const rows = [{ id: 2, role: 'rais', at: '2026-03-10T09:12:30.000Z', markdown: 'Hi', pageId: '../admin' }];
+    const { api } = fakeApi({ history: [reply(200, { rows })] });
+    const { chat } = chatWith(api);
+
+    await chat.load();
+
+    expect(withClass(view(chat.state, CTX).msgs.nodes, 'open')).toEqual([]);
+  });
+
+  it('shows an answer containing an img tag with an onerror handler as plain text', async () => {
+    const rows = [{ id: 2, role: 'rais', at: '2026-03-10T09:12:30.000Z', markdown: 'Try <img src=x onerror=alert(1)> now' }];
+    const { api } = fakeApi({ history: [reply(200, { rows })] });
+    const { chat } = chatWith(api);
+
+    await chat.load();
+    const nodes = view(chat.state, CTX).msgs.nodes;
+
+    expect(allElements(nodes).filter((node) => node.tag === 'img')).toEqual([]);
+    expect(nodes.map(textIn).join('|')).toContain('Try <img src=x onerror=alert(1)> now');
+  });
+
+  it('shows the not available screen when the history is refused', async () => {
+    const { api } = fakeApi({ history: [reply(403, { state: 'not_available' })] });
+    const { chat } = chatWith(api);
+
+    await chat.load();
+    const screen = view(chat.state, CTX);
+
+    expect(screen.msgs.className).toBe('msgs center');
+    expect(screen.msgs.nodes.map(textIn)).toEqual(['\u{1F512}', 'This chat isn’t available to you.']);
+    expect(screen.composer).toEqual({ locked: true, canSend: false });
+  });
+
+  it('asks for older rows with the cursor of the oldest row and puts them above', async () => {
+    const page = Array.from({ length: 50 }, (_, at) => ({ id: 100 + at, role: 'user', at: `2026-03-10T08:${String(10 + at).padStart(2, '0')}:00.000Z`, markdown: `m${100 + at}` }));
+    const older = [{ id: 7, role: 'user', at: '2026-03-09T08:00:00.000Z', markdown: 'older' }];
+    const { api, calls } = fakeApi({ history: [reply(200, { rows: page }), reply(200, { rows: older })] });
+    const { chat } = chatWith(api);
+
+    await chat.load();
+    await chat.loadOlder();
+
+    expect(calls.history).toEqual([undefined, { at: '2026-03-10T08:10:00.000Z', id: 100 }]);
+    expect(chat.state.rows.map((row) => row.id).slice(0, 2)).toEqual([7, 100]);
+    expect(chat.state.hasMore).toBe(false);
+  });
+});
+
+describe('chat screen: toolbar', () => {
+  async function ready() {
+    const { api } = fakeApi({ history: [reply(200, { rows: HISTORY })] });
+    const made = chatWith(api);
+    await made.chat.load();
+    return made.chat;
+  }
+
+  it('offers Copy only on the reader’s own message', async () => {
+    const chat = await ready();
+
+    chat.select(1);
+
+    expect(labels(view(chat.state, CTX).msgs.nodes)).toEqual(['Copy']);
+  });
+
+  it('offers Copy and Post to chat on a Rais answer', async () => {
+    const chat = await ready();
+
+    chat.select(2);
+
+    expect(labels(view(chat.state, CTX).msgs.nodes)).toEqual(['Copy', 'Post to chat']);
+  });
+
+  it('shows no toolbar until a message is selected, and hides it when the same message is selected again', async () => {
+    const chat = await ready();
+
+    expect(labels(view(chat.state, CTX).msgs.nodes)).toEqual([]);
+    chat.select(2);
+    chat.select(2);
+
+    expect(labels(view(chat.state, CTX).msgs.nodes)).toEqual([]);
+  });
+});
+
+describe('chat screen: post to chat sheet', () => {
+  async function opened(targets: ChatReply, extra: { post?: ChatReply[] } = {}) {
+    const fake = fakeApi({ history: [reply(200, { rows: HISTORY })], targets: [targets], ...extra });
+    const made = chatWith(fake.api);
+    await made.chat.load();
+    await made.chat.openSheet(2);
+    return { chat: made.chat, calls: fake.calls };
+  }
+
+  it('says there are no groups and offers no Post button when the reader has no targets', async () => {
+    const { chat } = await opened(reply(200, []));
+
+    const sheet = view(chat.state, CTX).sheet ?? [];
+
+    expect(textIn({ tag: 'div', children: sheet })).toContain('No groups to post to.');
+    expect(allElements(sheet).filter((node) => node.attrs?.['data-action'] === 'post')).toEqual([]);
+  });
+
+  it('lists two groups unselected with Post disabled, then enables Post once one is picked', async () => {
+    const { chat } = await opened(reply(200, [{ chatId: -1001, title: 'Berlin Team' }, { chatId: -1002, title: 'Leads' }]));
+
+    const radios = () => allElements(view(chat.state, CTX).sheet ?? []).filter((node) => node.attrs?.role === 'radio');
+    const postButton = () => allElements(view(chat.state, CTX).sheet ?? []).find((node) => node.attrs?.['data-action'] === 'post');
+    expect(radios().map((node) => [textIn(node), node.attrs?.['aria-checked']])).toEqual([['BTBerlin Team', 'false'], ['LELeads', 'false']]);
+    expect(postButton()?.attrs?.disabled).toBe('');
+
+    chat.pick(-1002);
+
+    expect(radios().map((node) => node.attrs?.['aria-checked'])).toEqual(['false', 'true']);
+    expect(postButton()?.attrs?.disabled).toBeUndefined();
+  });
+
+  it('posts the answer to the picked group, closes the sheet and confirms with the group name', async () => {
+    const { chat, calls } = await opened(reply(200, [{ chatId: -1001, title: 'Berlin Team' }, { chatId: -1002, title: 'Leads' }]), { post: [reply(200, { messageId: 55 })] });
+
+    chat.pick(-1002);
+    await chat.post();
+
+    expect(calls.post).toEqual([{ answerId: 2, chatId: -1002 }]);
+    expect(chat.state.sheet).toBeNull();
+    expect(chat.state.note).toEqual({ kind: 'ok', text: 'Posted to Leads' });
+    chat.select(2);
+    expect(labels(view(chat.state, CTX).msgs.nodes)).toEqual(['Copy', 'Posted']);
+  });
+
+  it('keeps the sheet open with an error line when the post fails', async () => {
+    const { chat } = await opened(reply(200, [{ chatId: -1001, title: 'Berlin Team' }]), { post: [reply(500, null)] });
+
+    expect(chat.state.sheet?.chosen).toBe(-1001);
+    await chat.post();
+    const sheet = view(chat.state, CTX).sheet ?? [];
+
+    expect(textIn({ tag: 'div', children: sheet })).toContain('Couldn’t post. Try again.');
+    expect(chat.state.sheet?.busy).toBe(false);
+  });
+});
+
+describe('chat screen: sending', () => {
+  const ANSWER = { id: 21, at: '2026-03-10T10:00:02.000Z', markdown: 'Done.' };
+
+  async function readyWith(send: ChatReply[]) {
+    const fake = fakeApi({ history: [reply(200, { rows: [] })], send });
+    const made = chatWith(fake.api);
+    await made.chat.load();
+    return { ...made, calls: fake.calls };
+  }
+
+  it('shows the thinking state while the answer is pending and the answer after it arrives', async () => {
+    let finish: (value: ChatReply) => void = () => undefined;
+    const pending = new Promise<ChatReply>((resolve) => (finish = resolve));
+    const { api } = fakeApi({ history: [reply(200, { rows: [] })] });
+    const { chat } = chatWith({ ...api, send: () => pending });
+    await chat.load();
+
+    const sending = chat.send('  Hello  ');
+    const during = view(chat.state, CTX);
+    expect(during.thinking).toBe(true);
+    expect(withClass(during.msgs.nodes, 'think').map((node) => node.attrs?.['aria-label'])).toEqual(['Rais is thinking']);
+    expect(during.msgs.nodes.map(textIn)).toContain('Hello');
+
+    finish(reply(200, { question: { id: 20, at: '2026-03-10T10:00:01.000Z' }, answer: ANSWER }));
+    await sending;
+
+    expect(view(chat.state, CTX).thinking).toBe(false);
+    expect(chat.state.rows.map((row) => [row.id, row.role])).toEqual([[20, 'user'], [21, 'rais']]);
+  });
+
+  it('keeps the failed message and retries it under the same clientId, once', async () => {
+    const { chat, calls, issued } = await readyWith([reply(500, null), reply(200, { question: { id: 20, at: '2026-03-10T10:00:01.000Z' }, answer: ANSWER })]);
+
+    await chat.send('Hello');
+    const failed = view(chat.state, CTX);
+    expect(withClass(failed.msgs.nodes, 'fl').map(textIn)).toEqual(['Hello']);
+    expect(labels(failed.msgs.nodes)).toEqual(['Not sent. Try again']);
+
+    await chat.retry();
+
+    expect(calls.send).toEqual([{ text: 'Hello', clientId: 'client-id-0001' }, { text: 'Hello', clientId: 'client-id-0001' }]);
+    expect(issued()).toBe(1);
+    expect(chat.state.failed).toBeNull();
+    expect(chat.state.rows.map((row) => [row.id, row.markdown])).toEqual([[20, 'Hello'], [21, 'Done.']]);
+  });
+
+  it('treats a network failure like a failed send', async () => {
+    const { chat } = await readyWith([reply(0, null)]);
+
+    await chat.send('Hello');
+
+    expect(chat.state.failed?.text).toBe('Hello');
+    expect(chat.state.pending).toBeNull();
+  });
+
+  it('locks the composer after the daily limit notice', async () => {
+    const { chat } = await readyWith([reply(200, { question: { id: 20, at: '2026-03-10T10:00:01.000Z' }, answer: null, notice: 'limit' })]);
+
+    await chat.send('Hello');
+    const screen = view(chat.state, CTX);
+
+    expect(screen.composer).toEqual({ locked: true, canSend: false });
+    expect(screen.note?.nodes.map(textIn)).toContain('You’ve reached today’s question limit.');
+  });
+
+  it('shows the not available screen when a send is refused', async () => {
+    const { chat } = await readyWith([reply(403, { state: 'not_available' })]);
+
+    await chat.send('Hello');
+
+    expect(view(chat.state, CTX).msgs.nodes.map(textIn)).toEqual(['\u{1F512}', 'This chat isn’t available to you.']);
+  });
+
+  it('does not send blank text', async () => {
+    const { chat, calls } = await readyWith([]);
+
+    await chat.send('   ');
+
+    expect(calls.send).toEqual([]);
+  });
+});
+
+describe('chat screen: stamps', () => {
+  it('names today, yesterday and an older date in the reader’s zone', () => {
+    expect(formatStamp('2026-03-10T09:12:00.000Z', CTX)).toBe('Today 9:12 AM');
+    expect(formatStamp('2026-03-09T17:47:00.000Z', CTX)).toBe('Yesterday 5:47 PM');
+    expect(formatStamp('2026-01-04T08:05:00.000Z', CTX)).toBe('Jan 4, 8:05 AM');
+  });
+
+  it('gives no stamp for an invalid time', () => {
+    expect(formatStamp('not a date', CTX)).toBe('');
+  });
+});

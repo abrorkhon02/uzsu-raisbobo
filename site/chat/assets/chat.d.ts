@@ -1,0 +1,90 @@
+/** A node of a rendered tree: text, or an element with attributes and children. */
+export type ViewNode = string | { tag: string; attrs?: Record<string, string>; children?: ViewNode[] };
+
+export interface ChatRow {
+  id: number | string;
+  role: 'user' | 'rais';
+  at: string;
+  markdown: string;
+  pageId?: string;
+  sources?: Array<{ url: string; title: string }>;
+  local?: boolean;
+}
+
+export interface ChatSheet {
+  answerId: number;
+  subtitle: string;
+  stage: 'loading' | 'ready' | 'empty' | 'failed';
+  targets: Array<{ chatId: number; title: string }>;
+  chosen: number | null;
+  busy: boolean;
+  error: boolean;
+}
+
+export interface ChatState {
+  phase: 'loading' | 'ready' | 'blocked' | 'failed';
+  rows: ChatRow[];
+  hasMore: boolean;
+  olderBusy: boolean;
+  olderFailed: boolean;
+  pending: { clientId: string; text: string } | null;
+  failed: { clientId: string; text: string; localId: string } | null;
+  limit: boolean;
+  selected: number | string | null;
+  copied: number | string | null;
+  posted: Record<string, string>;
+  sheet: ChatSheet | null;
+  note: { kind: 'ok' | 'info'; text: string } | null;
+  anchor: 'end' | 'top' | 'keep';
+}
+
+export interface ChatReply {
+  status: number;
+  body: unknown;
+}
+
+export interface ChatApi {
+  history(before?: { at: string; id: number | string }): Promise<ChatReply>;
+  send(text: string, clientId: string): Promise<ChatReply>;
+  targets(): Promise<ChatReply>;
+  post(answerId: number | string, targetChatId: number): Promise<ChatReply>;
+}
+
+export interface ChatController {
+  readonly state: ChatState;
+  subscribe(listener: (state: ChatState) => void): () => void;
+  load(): Promise<void>;
+  loadOlder(): Promise<void>;
+  send(text: string): Promise<void>;
+  retry(): Promise<void>;
+  select(id: number | string): void;
+  openSheet(id: number | string): Promise<void>;
+  retryTargets(): Promise<void>;
+  pick(chatId: number | string): void;
+  post(): Promise<void>;
+  closeSheet(): void;
+  clearNote(): void;
+  markCopied(id: number | string): void;
+  clearCopied(): void;
+}
+
+export interface ViewContext {
+  now: string;
+  locale: string | undefined;
+  timeZone: string | undefined;
+}
+
+export interface Screen {
+  thinking: boolean;
+  msgs: { className: string; nodes: ViewNode[]; busy: boolean };
+  note: { kind: 'ok' | 'info'; nodes: ViewNode[] } | null;
+  composer: { locked: boolean; canSend: boolean };
+  sheet: ViewNode[] | null;
+}
+
+export const AVATAR_SRC: string;
+export function createChat(deps: { api: ChatApi; newId: () => string; now: () => Date }): ChatController;
+export function view(state: ChatState, ctx: ViewContext): Screen;
+export function formatStamp(iso: string, ctx: ViewContext): string;
+export function titleOf(markdown: string): string;
+export function icon(name: string, size?: number, width?: string): ViewNode;

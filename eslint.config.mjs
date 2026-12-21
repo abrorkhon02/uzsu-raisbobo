@@ -20,7 +20,7 @@ export default tseslint.config(
     },
   },
   {
-    files: ['site/**/*.js'],
+    files: ['site/**/*.js', 'site/**/*.mjs'],
     extends: [tseslint.configs.disableTypeChecked],
     languageOptions: {
       sourceType: 'module',
@@ -35,6 +35,7 @@ export default tseslint.config(
         URL: 'readonly',
         Element: 'readonly',
         globalThis: 'readonly',
+        process: 'readonly',
       },
     },
   },

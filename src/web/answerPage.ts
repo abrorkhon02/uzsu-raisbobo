@@ -23,6 +23,7 @@ export interface AnswerPageFiles {
 const ASSET_TYPES: ReadonlyArray<readonly [string, string]> = [
   ['page.css', 'text/css; charset=utf-8'],
   ['page.js', 'text/javascript; charset=utf-8'],
+  ['markdown.js', 'text/javascript; charset=utf-8'],
   ['rais.svg', 'image/svg+xml'],
 ];
 

@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en" data-scheme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<title>Rais</title>
+<link rel="stylesheet" href="/app/assets/chat.css?v=6ea1879327d2">
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<script type="module" src="/app/assets/chat.js?v=1b663036a9d5"></script>
+</head>
+<body>
+<svg class="sprite" width="0" height="0" aria-hidden="true" focusable="false">
+  <symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></symbol>
+  <symbol id="i-post" viewBox="0 0 24 24"><path d="M12 15V4M8 8l4-4 4 4M5 12v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></symbol>
+  <symbol id="i-alert" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7.5v5M12 16h.01"/></symbol>
+  <symbol id="i-retry" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></symbol>
+  <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+  <symbol id="i-chevron" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></symbol>
+  <symbol id="i-send" viewBox="0 0 24 24"><path d="M12 19V5M5 12l7-7 7 7"/></symbol>
+</svg>
+<div class="ui vp" id="root">
+  <header class="hdr">
+    <div class="who"><span class="avw"><img class="av" src="/app/assets/rais-avatar.svg?v=79b7e30980f2" width="44" height="44" alt=""></span><span class="nm">Rais</span></div>
+  </header>
+  <div class="stage" id="stage"><div class="msgs" id="msgs"></div></div>
+  <form class="composer" id="composer">
+    <p class="note" id="note" role="status" hidden></p>
+    <div class="pill" id="pill">
+      <textarea id="text" rows="1" placeholder="Message" aria-label="Message" maxlength="4000" enterkeyhint="send"></textarea>
+      <button class="go" id="go" type="submit" aria-label="Send" hidden><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-send"/></svg></button>
+    </div>
+  </form>
+  <p class="vh" id="announce" aria-live="polite"></p>
+  <div id="layer"></div>
+</div>
+</body>
+</html>

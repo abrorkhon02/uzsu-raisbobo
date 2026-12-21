@@ -1,0 +1,46 @@
+// Version-stamps the Mini App chat files. A file that imports or links another file carries
+// `?v=<first 12 hex of the target's sha256>`; a target is hashed after its own stamps are written.
+// Run `node site/stamp.mjs` after editing anything under site/chat or site/answer-page.
+// `--check` writes nothing and exits 1 when a stamp is stale.
+
+import { createHash } from 'node:crypto';
+import { readFileSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const root = path.dirname(fileURLToPath(import.meta.url));
+const read = (name) => readFileSync(path.join(root, name), 'utf8');
+const hash = (data) => createHash('sha256').update(data).digest('hex').slice(0, 12);
+
+/** The text with every `<target>?v=<12 hex>` rewritten to the given versions. */
+function stamped(text, versions) {
+  let result = text;
+  for (const [target, version] of Object.entries(versions)) {
+    result = result.replaceAll(new RegExp(`${target.replaceAll('.', '\\.')}\\?v=[0-9a-f]{12}`, 'g'), `${target}?v=${version}`);
+  }
+  return result;
+}
+
+const MARKDOWN = 'chat/assets/markdown.js';
+const AVATAR = 'chat/assets/rais-avatar.svg';
+const CHAT_JS = 'chat/assets/chat.js';
+const CHAT_CSS = 'chat/assets/chat.css';
+const PAGE_JS = 'answer-page/page.js';
+const SHELL = 'chat/index.html';
+
+const leaves = { 'markdown.js': hash(readFileSync(path.join(root, MARKDOWN))), 'rais-avatar.svg': hash(readFileSync(path.join(root, AVATAR))) };
+const chatJs = stamped(read(CHAT_JS), leaves);
+const pageJs = stamped(read(PAGE_JS), leaves);
+const shell = stamped(read(SHELL), { 'chat.js': hash(chatJs), 'chat.css': hash(read(CHAT_CSS)), 'rais-avatar.svg': leaves['rais-avatar.svg'] });
+
+const next = new Map([[CHAT_JS, chatJs], [PAGE_JS, pageJs], [SHELL, shell]]);
+const stale = [...next].filter(([name, text]) => read(name) !== text).map(([name]) => name);
+
+if (process.argv.includes('--check')) {
+  if (stale.length > 0) {
+    process.stderr.write(`Stale version stamps in ${stale.join(', ')}. Run node site/stamp.mjs.\n`);
+    process.exit(1);
+  }
+} else {
+  for (const name of stale) writeFileSync(path.join(root, name), next.get(name));
+}
