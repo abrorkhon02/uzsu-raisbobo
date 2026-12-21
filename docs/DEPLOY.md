@@ -18,7 +18,7 @@ sudo adduser --disabled-password --gecos "" raisbobo
 sudo -u raisbobo mkdir -p /home/raisbobo/app/config
 ```
 
-Node 20 and PM2 must be on the user's `PATH`:
+Node 22 and PM2 must be on the user's `PATH`. On the shared host the system Node is older, so Node 22 lives in `~/.local/node` (official tarball, checksum checked), `~/.profile` puts `~/.local/node/bin` first, the `pm2-raisbobo` systemd unit gets the same `PATH` through a drop-in (`/etc/systemd/system/pm2-raisbobo.service.d/node22.conf`), and the stop-alert cron line calls `~/.local/node/bin/node`:
 
 ```sh
 sudo -u raisbobo -i sh -c 'node -v && pm2 -v'
@@ -341,7 +341,7 @@ server {
     server_name rais.studentsunion.uz;
     access_log off;
     error_log /dev/null crit;
-    return 301 https://rais.studentsunion.uz$uri;
+    return 301 https://rais.studentsunion.uz/;
 }
 ```
 
@@ -351,7 +351,7 @@ The answer pages and the Mini App chat post their Telegram sign-in to `/api/answ
 
 The answer pages and the chat open as a Telegram Mini App. In BotFather, send `/newapp`, pick the Rais bot, and give: title `Rais`, a one-line description, a 640x360 photo, no GIF, the web app URL `https://rais.studentsunion.uz/app`, and a short name (for example `app`). Set the same short name as `RAIS_WEBAPP_SHORTNAME` in the server `.env`, with `RAIS_PAGES_ORIGIN=https://rais.studentsunion.uz`, then restart the bot. Without the short name, groups get the summary without the "Open full answer" button; private chats still open pages.
 
-Access and error logging are off for `/oauth/`, and the plain-HTTP redirect logs nothing and drops the query string, because OAuth query strings carry the one-time start secret, the authorization code and the state.
+Access and error logging are off for `/oauth/`, and the plain-HTTP redirect logs nothing and always goes to the site root, dropping the path and query string: the path is never copied into the `Location` header, so an encoded line break cannot inject a header, and OAuth query strings carry the one-time start secret, the authorization code and the state.
 
 Restart the bot (`pm2 restart uzsu-raisbobo`) and check `https://rais.studentsunion.uz/privacy` in a browser. The admin then sends `/calendar connect` and signs in with the Rais account; `/calendar status` shows the account, the granted access and the connection time, and `/calendar disconnect` revokes the token.
 
@@ -586,7 +586,7 @@ A `FAIL` on the migrations line means `npx prisma migrate deploy` has not run fo
 
 ## 4. Backups
 
-The database holds no mail content. It holds the stored chat messages and saved facts (see the privacy note in the README) and state that cannot be rebuilt from Telegram or Linear: the usage rows feed the monthly budget, the action log is an audit trail, the reminder tables hold the reminder, mute and snooze state, and with the member chat door on, `members` (who got a welcome, who pressed Done, pending reminders) and `scheduled_deletions` (messages the sweep still has to delete). Rows of members who left are purged after 90 days. Restoring an old dump brings back old Done states and deletions, so restore the newest one. A daily `pg_dump --dbname=raisbobo` into a mode-600 file, with the same rotation as the sibling bots, is enough. Losing the usage rows of the current month only resets the budget guard; the Anthropic workspace limit still holds. Losing `mail_cursors` only makes the next mail run read the last 24 hours again, and a slot already sent stays claimed in `job_runs`. Losing `sent_reminders` or `issue_mutes` makes reminders that already went out, and tasks people stopped or finished, come back.
+The database holds no mail content. It holds the stored chat messages and saved facts (see the privacy note in the README) and state that cannot be rebuilt from Telegram or Linear: the usage rows feed the monthly budget, the action log is an audit trail, the reminder tables hold the reminder, mute and snooze state, and with the member chat door on, `members` (who got a welcome, who pressed Done, pending reminders) and `scheduled_deletions` (messages the sweep still has to delete). Rows of members who left are purged after 90 days. Restoring an old dump brings back old Done states and deletions, so restore the newest one. The host's nightly backup covers it: `/etc/cron.d/uzsu-pg-backup` runs `/usr/local/sbin/uzsu-pg-backup.sh` at 02:40 UTC, which dumps `raisbobo` with the sibling databases into `/var/backups/uzsu-postgres/raisbobo/raisbobo-day-<DD>.dump` (custom format, mode 600, one slot per day of the month, each dump checked with `pg_restore --list` before it replaces the slot) and logs to `/var/log/uzsu-pg-backup.log`. The dumps stay on the host; there is no off-site copy yet. Losing the usage rows of the current month only resets the budget guard; the Anthropic workspace limit still holds. Losing `mail_cursors` only makes the next mail run read the last 24 hours again, and a slot already sent stays claimed in `job_runs`. Losing `sent_reminders` or `issue_mutes` makes reminders that already went out, and tasks people stopped or finished, come back.
 
 ## 5. Telegram setup
 

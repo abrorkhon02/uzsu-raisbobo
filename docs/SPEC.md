@@ -603,8 +603,9 @@ it. Without `RAIS_WEBAPP_SHORTNAME` groups get the summary only. The code is
 Telegram messages runs on the page Markdown before it is stored.
 
 **Access.** A page opens only after three checks, all fresh and never cached.
-The Telegram initData signature must be valid. The reader must be a current
-member of the chat the answer came from (in a private chat, only the asker).
+The Telegram initData signature must be valid. The reader must be the person
+who asked, and still a member of the chat the answer came from, so a page from a
+group opens for its asker only, like a private chat page.
 The reader must hold at least the access rank the answer was given under. Every
 refusal is the same 403 `{"state":"not_available"}`.
 

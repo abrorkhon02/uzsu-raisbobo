@@ -263,6 +263,13 @@ Why: owner's word, 2026-12-21, after browser QA found the page still green besid
 Status: in force.
 Overrules: the green accent of the earlier answer page design.
 
+### D-037 2026-12-21 Answer pages from groups open for the asker only
+
+Decision: an answer page opens only for the person who asked, in groups as in private chats. Other members of the group, execs included, are refused with the same 403. The asker must still be in the group and hold the page's rank.
+Why: owner's word, 2026-12-21 ("keep all private"), on the question whether officers in exec groups may read exec answers.
+Status: in force from the PR that carries this entry.
+Overrules: the group rule of PR #108 (any current member of the group holding the rank).
+
 ## Site
 
 ### D-002 2026-12-17 Site shows Rais's real Telegram photo and name
@@ -279,4 +286,18 @@ Overrules: none.
 Decision: Rais has no human reviewers. RaisBobo PRs are merged and deployed under the owner's carte blanche until the first public version is tested, and after that each PR needs the owner's word again.
 Why: Owner's word, 2026-12; the project has no human reviewers, so the review committee is the review of record.
 Status: in force.
+Overrules: none.
+
+### D-038 2026-12-21 Server fixes S-01, S-02, S-03 applied
+
+Decision: the plain-HTTP redirect goes to the site root instead of copying the decoded path (S-01); the host's nightly Postgres backup dumps `raisbobo` (S-02); Rais runs on Node 22 from `~/.local/node`, leaving the shared system Node 20 to the other apps on the host (S-03).
+Why: owner's word, 2026-12-21 ("all"), on scheduling the three server findings of the 2026-12-20 security audit.
+Status: applied on the production server 2026-12-21; DEPLOY.md updated in the same PR as this entry.
+Overrules: none.
+
+### D-039 2026-12-21 A different-family reviewer stands in during DeepSeek peak hours
+
+Decision: when DeepSeek is in its peak hours, the review seat it would fill goes to a reviewer from another model family instead of waiting.
+Why: owner's word, 2026-12-21 ("Use a different family reviewer if the deepseek is on its peak hours").
+Status: in force; recorded in the review-committee skill.
 Overrules: none.
