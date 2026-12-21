@@ -225,7 +225,7 @@ Overrules: none.
 
 Decision: follow-up questions on a page are not part of this release and ship as their own change.
 Why: technical ruling from the PR #108 review; the page and chat release stays small enough to review.
-Status: in force.
+Status: Superseded by D-041.
 Overrules: none.
 
 ### D-032 2026-12-21 One delivery authority decides every answer send
@@ -308,3 +308,10 @@ Decision: a page created by the Mini App's Post to chat action opens for any cur
 Why: owner's word, 2026-12-21 ("if you don't want it posted, don't post it").
 Status: in force from the PR that carries this entry.
 Overrules: D-037, for Post to chat pages only.
+
+### D-041 2026-12-21 Follow-ups from an answer page continue in the main chat
+
+Decision: a follow-up question asked from an answer page continues in the one main chat thread (`/app`), with the page's question and Markdown given to the model as the earlier answer it follows up on. The send carries the page id from sessionStorage, never a URL; the server checks the page's own access rule fresh on every send, replays included, and refuses a missing, expired or unreadable page with the common 403. The follow-up answer's rank is at least the page's required tier, so it hides again whenever the page does. In Telegram the page shows the WebApp back button back to the chat, and the answer footer reads "Kept until <date>".
+Why: owner's word, 2026-12-21, closing the split D-031; everything stays private to the asker (D-033).
+Status: in force from the PR that carries this entry.
+Overrules: D-031.

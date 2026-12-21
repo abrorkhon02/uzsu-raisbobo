@@ -5,9 +5,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex">
 <title>Rais</title>
-<link rel="stylesheet" href="/a/assets/page.css?v=13d23118d3d1">
+<link rel="stylesheet" href="/a/assets/page.css?v=0146ae12a6ab">
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
-<script type="module" src="/a/assets/page.js?v=0f94ea87c52f"></script>
+<script type="module" src="/a/assets/page.js?v=465c5641a9f6"></script>
 </head>
 <body>
 <main class="rb sk" id="app" aria-busy="true" aria-label="Loading">
@@ -22,5 +22,11 @@
   <i class="b r16 c2"></i>
   <i class="b r16 c3"></i>
 </main>
+<form class="composer" id="followup" hidden>
+  <div class="pill">
+    <textarea id="text" rows="1" placeholder="Ask a follow-up" aria-label="Ask a follow-up" maxlength="4000" enterkeyhint="send"></textarea>
+    <button class="go" id="go" type="submit" aria-label="Send" hidden><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button>
+  </div>
+</form>
 </body>
 </html>

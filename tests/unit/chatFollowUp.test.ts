@@ -1,0 +1,297 @@
+import { createHmac } from 'node:crypto';
+import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
+import type { AccessRegister } from '../../src/accessRegister';
+import type { AnswerPage } from '../../src/store/types';
+import { startWebServer, type WebServer } from '../../src/web/server';
+import { send, type Raw } from '../helpers/answerPageWeb';
+import { text } from '../helpers/fakeModel';
+import { createHarness, GROUP_ID, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
+
+afterAll(async () => {
+  if (usingPrisma()) await testPrisma().$disconnect();
+});
+
+const TOKEN = '123456:TEST-token-for-chat-api';
+const MEMBERS = -1001000000400;
+const DAY = 24 * 60 * 60 * 1000;
+const PAGE_ID = 'Abcd1234Efgh5678Ijkl_-';
+
+/** TG.amina is an exec, TG.bek an exec, TG.member an officer (in the exec group), TG.stranger a plain member, TG.dilnoza has no tier. */
+const EXEC = TG.amina;
+const EXEC_TWO = TG.bek;
+const MEMBER = TG.stranger;
+
+const register: AccessRegister = {
+  on: true,
+  groups: [
+    { key: 'superheroes', chatId: GROUP_ID, country: 'DE', kind: 'exec' },
+    { key: 'de-members', chatId: MEMBERS, country: 'DE', kind: 'members' },
+  ],
+  exec: [TG.amina.id, TG.bek.id],
+  brief: [],
+  mail: new Map(),
+  owner: TG.amina.id,
+  members: { dailyRequests: 5, maxAnswerTokens: 400 },
+};
+
+const REFUSED = JSON.stringify({ state: 'not_available' });
+
+let server: WebServer | null = null;
+
+afterEach(async () => {
+  await server?.close();
+  server = null;
+  vi.restoreAllMocks();
+});
+
+async function start(): Promise<{ h: Harness; port: number }> {
+  const h = await createHarness({ register });
+  h.tg.setStatus(MEMBERS, MEMBER.id, 'member');
+  server = await startWebServer({
+    port: 0,
+    logger: h.logger,
+    calendar: null,
+    chat: { answer: { ...h.app.answerDeps, botUsername: () => h.app.bot.botInfo.username }, delivery: h.app.delivery, botToken: TOKEN, now: () => h.now.value },
+  });
+  return { h, port: server.port };
+}
+
+/** initData as Telegram signs it for the Mini App, issued a minute before the harness clock. */
+function signed(h: Harness, userId: number, token = TOKEN): string {
+  const fields: Record<string, string> = {
+    auth_date: String(Math.floor(h.now.value.getTime() / 1000) - 60),
+    user: JSON.stringify({ id: userId, first_name: 'Webuser' }),
+  };
+  const check = Object.keys(fields)
+    .sort()
+    .map((key) => `${key}=${fields[key]}`)
+    .join('\n');
+  const secret = createHmac('sha256', 'WebAppData').update(token).digest();
+  return new URLSearchParams({ ...fields, hash: createHmac('sha256', secret).update(check).digest('hex') }).toString();
+}
+
+const post = (port: number, action: string, body: unknown): Promise<Raw> =>
+  send(port, 'POST', `/api/chat/${action}`, JSON.stringify(body), { 'content-type': 'application/json' });
+
+const followUp = (port: number, initData: string, question: string, pageId: unknown, clientId = 'followup-0001'): Promise<Raw> =>
+  post(port, 'send', { initData, text: question, clientId, pageId });
+
+/** A stored answer page of the harness clock: created two days ago unless a test says otherwise. */
+function pageFor(h: Harness, id: string, overrides: Partial<AnswerPage> = {}): AnswerPage {
+  return {
+    id,
+    chatId: EXEC.id,
+    askerId: EXEC.id,
+    threadId: null,
+    requiredTier: 'exec',
+    posted: false,
+    question: 'Who is on the Bonn team?',
+    markdown: 'Summary.\n\n- Aziza\n- Bek',
+    createdAt: new Date(h.now.value.getTime() - 2 * DAY),
+    ...overrides,
+  };
+}
+
+/** The text blocks of the first user message the model was sent. */
+function promptBlocks(h: Harness, index = 0): string[] {
+  const first = h.model.requests[index]!.messages[0]!;
+  const content = typeof first.content === 'string' ? [{ type: 'text' as const, text: first.content }] : first.content;
+  return content.flatMap((block) => (block.type === 'text' ? [block.text] : []));
+}
+
+/**
+ * Lowers TG.amina from exec to member at the turn's own fresh tier read: the first getChatMember lookup is the page
+ * gate's, the second is the one answerTurn makes after the gate admitted the follow-up.
+ */
+function lowerAtTurnRead(h: Harness): void {
+  let lookups = 0;
+  h.tg.onCall = (method) => {
+    if (method !== 'getChatMember') return;
+    lookups += 1;
+    if (lookups === 2) {
+      h.tg.setStatus(GROUP_ID, EXEC.id, 'left');
+      h.tg.setStatus(MEMBERS, EXEC.id, 'member');
+    }
+  };
+}
+
+describe('chat follow-up send', () => {
+  it('answers a follow-up to the asker’s own private page and hands the page to the model as context', async () => {
+    const { h, port } = await start();
+    await h.rawStore.createAnswerPage(pageFor(h, PAGE_ID));
+    h.model.script(text('Aziza leads the Bonn team.'));
+
+    const res = await followUp(port, signed(h, EXEC.id), 'Who leads it?', PAGE_ID);
+
+    expect(res.status).toBe(200);
+    expect(JSON.parse(res.body)).toMatchObject({ answer: { markdown: 'Aziza leads the Bonn team.' } });
+    const blocks = promptBlocks(h);
+    const context = blocks.find((block) => block.startsWith('The earlier answer this question follows up on'));
+    expect(context).toContain('Who is on the Bonn team?');
+    expect(context).toContain('Summary.\n\n- Aziza\n- Bek');
+    expect(blocks.at(-1)).toBe('Who leads it?');
+  });
+
+  it('refuses a follow-up to another person’s private page with the common 403 and never asks the model', async () => {
+    const { h, port } = await start();
+    await h.rawStore.createAnswerPage(pageFor(h, PAGE_ID, { chatId: EXEC.id, askerId: EXEC.id, requiredTier: 'member' }));
+    h.model.script(text('should not be asked'));
+
+    const res = await followUp(port, signed(h, MEMBER.id), 'what else?', PAGE_ID);
+
+    expect(res.status).toBe(403);
+    expect(res.body).toBe(REFUSED);
+    expect(h.model.requests).toHaveLength(0);
+  });
+
+  it('refuses a follow-up to an unposted group page by another member of the group', async () => {
+    const { h, port } = await start();
+    await h.rawStore.createAnswerPage(pageFor(h, PAGE_ID, { chatId: GROUP_ID, askerId: EXEC_TWO.id, requiredTier: 'exec', posted: false }));
+    h.model.script(text('should not be asked'));
+
+    const res = await followUp(port, signed(h, EXEC.id), 'and then?', PAGE_ID);
+
+    expect(res.status).toBe(403);
+    expect(res.body).toBe(REFUSED);
+    expect(h.model.requests).toHaveLength(0);
+  });
+
+  it('answers a follow-up to a posted group page by an eligible member of the group', async () => {
+    const { h, port } = await start();
+    await h.rawStore.createAnswerPage(pageFor(h, PAGE_ID, { chatId: GROUP_ID, askerId: EXEC_TWO.id, requiredTier: 'exec', posted: true }));
+    h.model.script(text('Two people are on it.'));
+
+    const res = await followUp(port, signed(h, EXEC.id), 'and then?', PAGE_ID);
+
+    expect(res.status).toBe(200);
+    expect(JSON.parse(res.body)).toMatchObject({ answer: { markdown: 'Two people are on it.' } });
+  });
+
+  it('refuses a follow-up to a page one millisecond past 30 days with the common 403', async () => {
+    const { h, port } = await start();
+    await h.rawStore.createAnswerPage(pageFor(h, PAGE_ID, { createdAt: new Date(h.now.value.getTime() - 30 * DAY - 1) }));
+    h.model.script(text('should not be asked'));
+
+    const res = await followUp(port, signed(h, EXEC.id), 'what else?', PAGE_ID);
+
+    expect(res.status).toBe(403);
+    expect(res.body).toBe(REFUSED);
+    expect(h.model.requests).toHaveLength(0);
+  });
+
+  it('answers a follow-up to a page exactly 30 days old', async () => {
+    const { h, port } = await start();
+    await h.rawStore.createAnswerPage(pageFor(h, PAGE_ID, { createdAt: new Date(h.now.value.getTime() - 30 * DAY) }));
+    h.model.script(text('Still here.'));
+
+    const res = await followUp(port, signed(h, EXEC.id), 'what else?', PAGE_ID);
+
+    expect(res.status).toBe(200);
+    expect(JSON.parse(res.body)).toMatchObject({ answer: { markdown: 'Still here.' } });
+  });
+
+  it('refuses a follow-up to an unknown page id with the common 403', async () => {
+    const { h, port } = await start();
+    h.model.script(text('should not be asked'));
+
+    const res = await followUp(port, signed(h, EXEC.id), 'what else?', 'Z'.repeat(22));
+
+    expect(res.status).toBe(403);
+    expect(res.body).toBe(REFUSED);
+    expect(h.model.requests).toHaveLength(0);
+  });
+
+  it('answers 400 for a page id of the wrong type or format', async () => {
+    const { h, port } = await start();
+    const initData = signed(h, EXEC.id);
+    const malformed: unknown[] = [123, null, '', 'short', 'a'.repeat(21), 'a'.repeat(23), ['Abcd1234Efgh5678Ijkl_-'], { id: PAGE_ID }];
+    const answers: Raw[] = [];
+    for (let i = 0; i < malformed.length; i += 1) answers.push(await followUp(port, initData, 'a question', malformed[i], `malformed-000${i}`));
+
+    expect(answers.map((res) => [res.status, res.body])).toEqual(Array.from({ length: malformed.length }, () => [400, JSON.stringify({ state: 'bad_request' })]));
+    expect(h.model.requests).toHaveLength(0);
+  });
+
+  it('refuses a follow-up answer when the asker of an exec-tier page is lowered to member during the turn', async () => {
+    const { h, port } = await start();
+    await h.rawStore.createAnswerPage(pageFor(h, PAGE_ID, { requiredTier: 'exec' }));
+    h.model.repeat(text('Follow-up answer.'));
+    lowerAtTurnRead(h);
+
+    const res = await followUp(port, signed(h, EXEC.id), 'What about Bonn?', PAGE_ID, 'rank-drop-0001');
+
+    expect(res.status).toBe(403);
+    expect(res.body).toBe(REFUSED);
+    expect(h.model.requests).toHaveLength(1);
+  });
+
+  it('keeps the follow-up answer to an exec-tier page out of history once its asker is lowered to member', async () => {
+    const { h, port } = await start();
+    await h.rawStore.createAnswerPage(pageFor(h, PAGE_ID, { requiredTier: 'exec' }));
+    h.model.repeat(text('Follow-up answer.'));
+    lowerAtTurnRead(h);
+
+    await followUp(port, signed(h, EXEC.id), 'What about Bonn?', PAGE_ID, 'rank-hist-0001');
+    const history = await post(port, 'history', { initData: signed(h, EXEC.id) });
+
+    expect(history.status).toBe(200);
+    const rows = (JSON.parse(history.body) as { rows: { role: string; markdown: string }[] }).rows;
+    expect(rows.map(({ role, markdown }) => ({ role, markdown }))).toEqual([{ role: 'user', markdown: 'What about Bonn?' }]);
+  });
+
+  it('stores only the user’s text as the follow-up question, never the page content', async () => {
+    const { h, port } = await start();
+    await h.rawStore.createAnswerPage(pageFor(h, PAGE_ID, { question: 'PAGE QUESTION MARKER', markdown: 'PAGE ANSWER MARKER' }));
+    h.model.script(text('Follow-up answer.'));
+
+    const res = await followUp(port, signed(h, EXEC.id), '  What changed?  ', PAGE_ID);
+
+    expect(res.status).toBe(200);
+    const rows = await h.app.memory.dmHistory(EXEC.id, 'exec');
+    expect(rows.map((row) => ({ bot: row.bot, text: row.text }))).toEqual([
+      { bot: false, text: 'What changed?' },
+      { bot: true, text: 'Follow-up answer.' },
+    ]);
+    expect(JSON.stringify(rows.map((row) => row.text))).not.toContain('PAGE QUESTION MARKER');
+    expect(JSON.stringify(rows.map((row) => row.text))).not.toContain('PAGE ANSWER MARKER');
+    const record = await h.rawStore.getChatMessage(EXEC.id, rows[0]!.messageId);
+    expect(record?.text).toBe('What changed?');
+    expect(JSON.stringify(record)).not.toContain('PAGE QUESTION MARKER');
+    expect(JSON.stringify(record)).not.toContain('PAGE ANSWER MARKER');
+  });
+
+  it('runs the page check fresh on a replay of the same client id', async () => {
+    const { h, port } = await start();
+    // Five minutes short of 30 days at the first send; nine minutes later, still inside the replay window, the page is past 30 days.
+    await h.rawStore.createAnswerPage(pageFor(h, PAGE_ID, { createdAt: new Date(h.now.value.getTime() - 30 * DAY + 5 * 60_000) }));
+    h.model.script(text('First answer.'));
+    const first = await followUp(port, signed(h, EXEC.id), 'What changed?', PAGE_ID, 'replay-page-01');
+    h.now.value = new Date(h.now.value.getTime() + 9 * 60_000);
+
+    const retry = await followUp(port, signed(h, EXEC.id), 'What changed?', PAGE_ID, 'replay-page-01');
+
+    expect(first.status).toBe(200);
+    expect(retry.status).toBe(403);
+    expect(retry.body).toBe(REFUSED);
+    expect(h.model.requests).toHaveLength(1);
+  });
+
+  it('never logs the follow-up question, the page text, initData or its hash', async () => {
+    const { h, port } = await start();
+    await h.rawStore.createAnswerPage(pageFor(h, PAGE_ID, { question: 'PAGEQUERY MARKER', markdown: 'PAGEANSWER MARKER' }));
+    h.model.script(text('Follow-up answer.'));
+    const initData = signed(h, EXEC.id);
+    const hash = new URLSearchParams(initData).get('hash')!;
+
+    const res = await followUp(port, initData, 'zebracorn follow-up', PAGE_ID);
+
+    expect(res.status).toBe(200);
+    const logged = h.logs.join('\n');
+    expect(logged).toContain('"event":"chat_request"');
+    expect(logged).not.toContain('zebracorn');
+    expect(logged).not.toContain('PAGEQUERY');
+    expect(logged).not.toContain('PAGEANSWER');
+    expect(logged).not.toContain(hash);
+    expect(logged).not.toContain('Webuser');
+  });
+});

@@ -1,10 +1,11 @@
 import { TIER_RANK, type Tier } from '../access';
-import { answerTurn, type AnswerTurnDeps, type AnswerTurnResult, type SlotClaim } from '../bot/answerTurn';
+import { answerTurn, type AnswerTurnDeps, type AnswerTurnResult, type FollowUpContext, type SlotClaim } from '../bot/answerTurn';
 import { keepAnswer } from '../bot/keepAnswer';
 import type { AnswerDelivery } from '../bot/answerDelivery';
 import { DETAILS_MARKER } from '../format/html';
 import { unaskedPolicy, withBotUsername } from '../format/links';
-import { pageExpired, pageLink } from '../pages/answerPages';
+import { isPageId, pageExpired, pageLink } from '../pages/answerPages';
+import { mayOpenPage } from '../pages/pageAccess';
 import type { AnswerPage, AnswerRank, ChatRowCursor } from '../store/types';
 
 /** What the web chat routes need; without it they answer 404. */
@@ -55,7 +56,8 @@ const holds = (now: Tier['kind'], rank: AnswerRank): boolean => TIER_RANK[now] >
  * first is still running. The tier is read fresh before the turn and again right before a result is returned, new or
  * replayed: the result goes back only while the user holds at least the rank it was answered in. A refusal is decided on
  * that fresh read, before any failure of the turn is reported. A send takes at most one daily request slot, whatever
- * its retries.
+ * its retries. A send that names a page it follows up on checks the page's own access rule fresh on every call, replays
+ * included, and hands the page's question and Markdown to the model as context; the stored question stays the typed text.
  */
 export function createChatApi(deps: ChatDeps): ChatApi {
   const { answer } = deps;
@@ -88,8 +90,8 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     }
   };
 
-  const runSend = (key: string, userId: number, text: string, claim: SlotClaim): Promise<AnswerTurnResult> => {
-    const sent = answerTurn(answer, { userId, senderName: '', text, claim });
+  const runSend = (key: string, userId: number, text: string, claim: SlotClaim, followUp: FollowUpContext | undefined): Promise<AnswerTurnResult> => {
+    const sent = answerTurn(answer, { userId, senderName: '', text, claim, ...(followUp === undefined ? {} : { followUp }) });
     const entry: ReplayEntry = { at: now().getTime(), claim, sent };
     // Deleted first so the entry moves to the newest position, which the pruning relies on.
     replays.delete(key);
@@ -105,10 +107,18 @@ export function createChatApi(deps: ChatDeps): ChatApi {
   };
 
   const send = async (userId: number, body: Record<string, unknown>): Promise<ChatOutcome> => {
-    const { text, clientId } = body;
+    const { text, clientId, pageId } = body;
     if (typeof text !== 'string' || typeof clientId !== 'string' || !CLIENT_ID.test(clientId)) return { kind: 'bad_request' };
+    if (pageId !== undefined && (typeof pageId !== 'string' || !isPageId(pageId))) return { kind: 'bad_request' };
     const question = text.trim();
     if (question.length === 0 || question.length > MAX_TEXT_CHARS) return { kind: 'bad_request' };
+    // A follow-up names the answer page it continues: the page's own access rule decides, fresh on every send, replays included.
+    let followUp: FollowUpContext | undefined;
+    if (pageId !== undefined) {
+      const page = await answer.store.getAnswerPage(pageId);
+      if (page === null || pageExpired(page.createdAt, now()) || !(await mayOpenPage(answer.access, userId, page))) return { kind: 'refused' };
+      followUp = { question: page.question, markdown: page.markdown, requiredTier: page.requiredTier };
+    }
     const key = `${userId}:${clientId}`;
     const at = now().getTime();
     prune(at);
@@ -119,7 +129,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     if (replayed !== undefined && (await answer.access.tier(userId, { fresh: true })).kind === 'none') return { kind: 'refused' };
     let result: AnswerTurnResult;
     try {
-      result = await (replayed ?? runSend(key, userId, question, current?.claim ?? { counted: false }));
+      result = await (replayed ?? runSend(key, userId, question, current?.claim ?? { counted: false }, followUp));
     } catch (error) {
       // A caller who lost access gets the refusal, not the server error of the turn that failed on the way.
       if ((await answer.access.tier(userId, { fresh: true })).kind === 'none') return { kind: 'refused' };

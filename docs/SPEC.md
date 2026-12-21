@@ -634,7 +634,7 @@ per 10 minutes per person.
 **Logs.** Logs carry ids, status and counts, never answer text, initData or
 tokens.
 
-**Not in this release.** Follow-up questions on a page.
+**Follow-ups.** An answer page in the `answer` state shows a follow-up composer docked at the bottom, matching the Mini App chat's composer, with the placeholder "Ask a follow-up". Submitting 1 to 4000 trimmed characters stores `{ pageId, text }` in `sessionStorage` under `rais.followup` and opens `/app` with the Telegram launch hash; the question never goes into a URL or a log. The chat reads and removes that entry on boot and sends it as an ordinary message with the page id. The server checks the page fresh on every send, replays included: a missing page, a page past 30 days, or a reader who fails the page's access check gets the common 403. When allowed, the model receives the page's question and Markdown as the earlier answer the follow-up continues, and the stored question row stays the user's text only. The follow-up answer's rank is at least the page's required tier. In Telegram the page shows the WebApp back button: it returns to the chat through history when the previous entry is `/app` on the same origin, otherwise it replaces the location with `/app` and the launch hash. The footer under an answer reads "Kept until <date>".
 
 ## Cross-chat summaries
 

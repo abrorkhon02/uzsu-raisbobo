@@ -13,6 +13,8 @@ const START_PAGE_ID = /^[A-Za-z0-9_-]{22}$/;
 const GAP_MS = 6 * 60 * 60 * 1000;
 /** The longest question the server takes, as the composer's own limit. */
 const MAX_TEXT_CHARS = 4000;
+/** Where an answer page leaves the follow-up for the chat, in sessionStorage only. */
+export const FOLLOWUP_KEY = 'rais.followup';
 
 const LIMIT_NOTE = 'You’ve reached today’s question limit.';
 const POST_LIMIT_NOTE = 'Too many posts. Try again in a few minutes.';
@@ -127,8 +129,8 @@ export function createChat({ api, newId, now }) {
     return set({ olderBusy: false, olderFailed: false, hasMore: body.rows.length >= PAGE_SIZE, rows: [...older, ...state.rows] }, 'top');
   };
 
-  const dispatch = async (clientId, text) => {
-    const { status, body } = await api.send(text, clientId);
+  const dispatch = async (clientId, text, pageId) => {
+    const { status, body } = await api.send(text, clientId, pageId);
     const localId = `l-${clientId}`;
     if (status === 403) return set({ phase: 'blocked', pending: null });
     // Over today's limit nothing was kept: the bubble goes, the text returns to the field and the chat locks.
@@ -136,7 +138,7 @@ export function createChat({ api, newId, now }) {
       return set({ rows: state.rows.filter((row) => row.id !== localId), pending: null, limit: true, draft: { text }, note: { kind: 'info', text: LIMIT_NOTE } }, 'end');
     }
     const ok = status === 200 && body !== null && typeof body === 'object' && body.question !== null && typeof body.question === 'object' && Number.isSafeInteger(body.question.id) && typeof body.question.at === 'string';
-    if (!ok) return set({ pending: null, failed: { clientId, text, localId } }, 'end');
+    if (!ok) return set({ pending: null, failed: { clientId, text, localId, ...(pageId === undefined ? {} : { pageId }) } }, 'end');
     const rows = state.rows.map((row) => (row.id === localId ? { id: body.question.id, role: 'user', at: body.question.at, markdown: text } : row));
     const answered = isRow({ ...body.answer, role: 'rais' });
     if (answered) rows.push(rowFrom({ ...body.answer, role: 'rais' }));
@@ -146,21 +148,22 @@ export function createChat({ api, newId, now }) {
     return set(patch, 'end');
   };
 
-  const send = async (raw) => {
+  const send = async (raw, pageId) => {
     const text = typeof raw === 'string' ? raw.trim() : '';
     if (text === '' || state.phase !== 'ready' || state.pending !== null || state.limit) return;
     const clientId = newId();
     const local = { id: `l-${clientId}`, role: 'user', at: now().toISOString(), markdown: text, local: true };
     const rows = state.rows.filter((row) => state.failed === null || row.id !== state.failed.localId);
-    set({ rows: [...rows, local], pending: { clientId, text }, failed: null, draft: null, selected: null, sheet: null, note: null }, 'end');
-    await dispatch(clientId, text);
+    const followUp = typeof pageId === 'string' ? pageId : undefined;
+    set({ rows: [...rows, local], pending: { clientId, text, ...(followUp === undefined ? {} : { pageId: followUp }) }, failed: null, draft: null, selected: null, sheet: null, note: null }, 'end');
+    await dispatch(clientId, text, followUp);
   };
 
   const retry = async () => {
     const failed = state.failed;
     if (failed === null || state.pending !== null) return;
-    set({ failed: null, pending: { clientId: failed.clientId, text: failed.text } }, 'end');
-    await dispatch(failed.clientId, failed.text);
+    set({ failed: null, pending: { clientId: failed.clientId, text: failed.text, ...(failed.pageId === undefined ? {} : { pageId: failed.pageId }) } }, 'end');
+    await dispatch(failed.clientId, failed.text, failed.pageId);
   };
 
   const select = (id) => {
@@ -521,7 +524,7 @@ function makeApi(initData) {
   };
   return {
     history: (before) => call('/api/chat/history', before === undefined ? {} : { before }),
-    send: (text, clientId) => call('/api/chat/send', { text, clientId }),
+    send: (text, clientId, pageId) => call('/api/chat/send', { text, clientId, ...(pageId === undefined ? {} : { pageId }) }),
     targets: () => call('/api/chat/targets', {}),
     post: (answerId, targetChatId) => call('/api/chat/post', { answerId, targetChatId }),
   };
@@ -534,6 +537,33 @@ function makeApi(initData) {
 export function startTarget(webApp, hash) {
   const param = webApp?.initDataUnsafe?.start_param;
   return typeof param === 'string' && START_PAGE_ID.test(param) ? `/a/${param}${hash}` : null;
+}
+
+/**
+ * Reads and clears the follow-up an answer page stored before sending the reader to the chat. The entry is removed
+ * before it is parsed, so a reload never sends it twice. Null when it is missing, malformed or outside the limits.
+ */
+export function takeFollowUp(storage) {
+  let raw;
+  try {
+    raw = storage.getItem(FOLLOWUP_KEY);
+    storage.removeItem(FOLLOWUP_KEY);
+  } catch {
+    return null;
+  }
+  if (typeof raw !== 'string') return null;
+  let value;
+  try {
+    value = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  if (value === null || typeof value !== 'object') return null;
+  const { pageId, text } = value;
+  if (typeof pageId !== 'string' || !START_PAGE_ID.test(pageId) || typeof text !== 'string') return null;
+  const trimmed = text.trim();
+  if (trimmed.length === 0 || trimmed.length > MAX_TEXT_CHARS) return null;
+  return { pageId, text: trimmed };
 }
 
 function newId() {
@@ -556,7 +586,9 @@ function applyTheme(webApp) {
 
 function boot() {
   const target = startTarget(globalThis.Telegram?.WebApp ?? null, location.hash);
-  if (target !== null) {
+  // A follow-up waiting from an answer page runs in the chat even when the launch link also names a page to open.
+  const followUp = takeFollowUp(globalThis.sessionStorage);
+  if (target !== null && followUp === null) {
     location.replace(target);
     return;
   }
@@ -737,7 +769,9 @@ function boot() {
     }
   });
 
-  void chat.load();
+  void chat.load().then(() => {
+    if (followUp !== null && chat.state.phase === 'ready') void chat.send(followUp.text, followUp.pageId);
+  });
 }
 
 if (typeof document !== 'undefined' && document.getElementById('root') !== null) boot();

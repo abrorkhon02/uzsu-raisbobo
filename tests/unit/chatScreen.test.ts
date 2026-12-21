@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { createChat, formatStamp, initials, restoreDraft, startTarget, submitFrom, swapSheet, view, type ChatApi, type ChatReply, type ChatSheet, type ViewNode } from '../../site/chat/assets/chat.js';
+import { createChat, FOLLOWUP_KEY, formatStamp, initials, restoreDraft, startTarget, submitFrom, swapSheet, takeFollowUp, view, type ChatApi, type ChatReply, type ChatSheet, type ViewNode } from '../../site/chat/assets/chat.js';
 
 const CTX = { now: '2026-03-10T10:00:00.000Z', locale: 'en-US', timeZone: 'UTC' };
 const PAGE_ID = 'Abcd1234Efgh5678';
@@ -31,11 +31,11 @@ const reply = (status: number, body: unknown): ChatReply => ({ status, body });
 /** An api whose answers are queued per call; every call is recorded. */
 function fakeApi(replies: { history?: ChatReply[]; send?: ChatReply[]; targets?: ChatReply[]; post?: ChatReply[] }) {
   const queues = { history: [...(replies.history ?? [])], send: [...(replies.send ?? [])], targets: [...(replies.targets ?? [])], post: [...(replies.post ?? [])] };
-  const calls = { history: [] as unknown[], send: [] as Array<{ text: string; clientId: string }>, targets: 0, post: [] as Array<{ answerId: number | string; chatId: number }> };
+  const calls = { history: [] as unknown[], send: [] as Array<{ text: string; clientId: string; pageId?: string }>, targets: 0, post: [] as Array<{ answerId: number | string; chatId: number }> };
   const next = (name: keyof typeof queues): ChatReply => queues[name].shift() ?? reply(500, null);
   const api: ChatApi = {
     history: (before) => (calls.history.push(before), Promise.resolve(next('history'))),
-    send: (text, clientId) => (calls.send.push({ text, clientId }), Promise.resolve(next('send'))),
+    send: (text, clientId, pageId) => (calls.send.push({ text, clientId, ...(pageId === undefined ? {} : { pageId }) }), Promise.resolve(next('send'))),
     targets: () => ((calls.targets += 1), Promise.resolve(next('targets'))),
     post: (answerId, chatId) => (calls.post.push({ answerId, chatId }), Promise.resolve(next('post'))),
   };
@@ -656,5 +656,87 @@ describe('group start link', () => {
 
       expect(replace.mock.calls).toEqual([[`/a/Abcd1234Efgh5678Ijkl_-${HASH}`]]);
     });
+  });
+});
+
+describe('follow-up from an answer page', () => {
+  const FOLLOW_PAGE = 'Abcd1234Efgh5678Ijkl_-';
+
+  function memoryStorage(initial: Record<string, string> = {}) {
+    const items = new Map(Object.entries(initial));
+    return {
+      getItem: (key: string) => items.get(key) ?? null,
+      removeItem: (key: string) => void items.delete(key),
+      items,
+    };
+  }
+
+  it('reads and removes a stored follow-up once', () => {
+    const storage = memoryStorage({ [FOLLOWUP_KEY]: JSON.stringify({ pageId: FOLLOW_PAGE, text: '  Why?  ' }) });
+
+    const first = takeFollowUp(storage);
+    const second = takeFollowUp(storage);
+
+    expect(first).toEqual({ pageId: FOLLOW_PAGE, text: 'Why?' });
+    expect(second).toBeNull();
+    expect(storage.items.has(FOLLOWUP_KEY)).toBe(false);
+  });
+
+  it('drops and removes a stored follow-up whose page id or text is invalid', () => {
+    const bad = [
+      'not json',
+      JSON.stringify({ pageId: 'short', text: 'Why?' }),
+      JSON.stringify({ pageId: FOLLOW_PAGE, text: '' }),
+      JSON.stringify({ pageId: FOLLOW_PAGE, text: '   ' }),
+      JSON.stringify({ pageId: FOLLOW_PAGE, text: 'a'.repeat(4001) }),
+      JSON.stringify({ pageId: 42, text: 'Why?' }),
+    ];
+    for (const raw of bad) {
+      const storage = memoryStorage({ [FOLLOWUP_KEY]: raw });
+      expect(takeFollowUp(storage)).toBeNull();
+      expect(storage.items.has(FOLLOWUP_KEY)).toBe(false);
+    }
+  });
+
+  it('takes a stored follow-up at the 1 and 4000 character boundaries', () => {
+    for (const text of ['a', 'a'.repeat(4000)]) {
+      const storage = memoryStorage({ [FOLLOWUP_KEY]: JSON.stringify({ pageId: FOLLOW_PAGE, text }) });
+      expect(takeFollowUp(storage)).toEqual({ pageId: FOLLOW_PAGE, text });
+    }
+  });
+
+  it('sends a stored follow-up once with its page id and removes it', async () => {
+    const storage = memoryStorage({ [FOLLOWUP_KEY]: JSON.stringify({ pageId: FOLLOW_PAGE, text: 'Why?' }) });
+    const fake = fakeApi({
+      history: [reply(200, { rows: [] })],
+      send: [reply(200, { question: { id: 20, at: '2026-03-10T10:00:01.000Z' }, answer: { id: 21, at: '2026-03-10T10:00:02.000Z', markdown: 'Done.' } })],
+    });
+    const { chat } = chatWith(fake.api);
+    await chat.load();
+    const entry = takeFollowUp(storage);
+    if (entry !== null && chat.state.phase === 'ready') await chat.send(entry.text, entry.pageId);
+
+    expect(fake.calls.send).toEqual([{ text: 'Why?', clientId: 'client-id-0001', pageId: FOLLOW_PAGE }]);
+    expect(storage.items.has(FOLLOWUP_KEY)).toBe(false);
+    expect(chat.state.rows.map((row) => [row.id, row.role, row.markdown])).toEqual([[20, 'user', 'Why?'], [21, 'rais', 'Done.']]);
+  });
+
+  it('sends a follow-up with its page id and keeps the page id on retry', async () => {
+    const fake = fakeApi({
+      history: [reply(200, { rows: [] })],
+      send: [reply(500, null), reply(200, { question: { id: 20, at: '2026-03-10T10:00:01.000Z' }, answer: { id: 21, at: '2026-03-10T10:00:02.000Z', markdown: 'Done.' } })],
+    });
+    const { chat } = chatWith(fake.api);
+    await chat.load();
+
+    await chat.send('Why?', FOLLOW_PAGE);
+    await chat.retry();
+
+    expect(fake.calls.send).toEqual([
+      { text: 'Why?', clientId: 'client-id-0001', pageId: FOLLOW_PAGE },
+      { text: 'Why?', clientId: 'client-id-0001', pageId: FOLLOW_PAGE },
+    ]);
+    expect(chat.state.failed).toBeNull();
+    expect(chat.state.rows.map((row) => [row.id, row.role, row.markdown])).toEqual([[20, 'user', 'Why?'], [21, 'rais', 'Done.']]);
   });
 });

@@ -1,5 +1,19 @@
 import { describe, expect, it } from 'vitest';
-import { formatDate, mount, parse, type MountDocument, type MountElement, type MountNode, type PageNode } from '../../site/answer-page/page.js';
+import {
+  answerTree,
+  backToChat,
+  cameFromChat,
+  FOLLOWUP_KEY,
+  followUpEntry,
+  formatDate,
+  mount,
+  parse,
+  storeFollowUp,
+  type MountDocument,
+  type MountElement,
+  type MountNode,
+  type PageNode,
+} from '../../site/answer-page/page.js';
 
 /** The heading of a card as the page builds it, without an emoji. */
 const head = (title: string): PageNode => ({
@@ -228,5 +242,68 @@ describe('mount', () => {
   it('throws on an href that is not https', () => {
     expect(() => mount(fakeDocument(), { tag: 'a', attrs: { href: 'javascript:alert(1)' }, children: ['x'] })).toThrow('mount: href must be https');
     expect(() => mount(fakeDocument(), { tag: 'a', attrs: { href: 'http://example.com' }, children: ['x'] })).toThrow('mount: href must be https');
+  });
+});
+
+describe('answer page footer and follow-up', () => {
+  const PAGE_ID = 'Abcd1234Efgh5678Ijkl_-';
+
+  it('reads Kept until with the keep date under the answer', () => {
+    const tree = answerTree({ question: 'Q', createdAt: '2026-12-21T10:00:00Z', removeAt: '2027-01-20T10:00:00Z', markdown: 'Body' }, 'en-GB', 'UTC');
+
+    const html = tree.map((node) => dump(mount(fakeDocument(), node))).join('');
+
+    expect(html).toContain('<p class="gone"><http://www.w3.org/2000/svg#svg');
+    expect(html).toContain('"Kept until "<time datetime="2027-01-20T10:00:00Z">"20 Jan 2027, 10:00"</time>');
+    expect(html).not.toContain('Removed on');
+  });
+
+  it('recognises the /app chat of this origin as the entry a back tap returns to through history', () => {
+    expect(cameFromChat('https://rais.example.org/app', 'https://rais.example.org')).toBe(true);
+    expect(cameFromChat('https://rais.example.org/app/', 'https://rais.example.org')).toBe(true);
+    expect(cameFromChat('https://rais.example.org/a/Abcd1234Efgh5678Ijkl_-', 'https://rais.example.org')).toBe(false);
+    expect(cameFromChat('https://other.example.org/app', 'https://rais.example.org')).toBe(false);
+    expect(cameFromChat('', 'https://rais.example.org')).toBe(false);
+    expect(cameFromChat('not a url', 'https://rais.example.org')).toBe(false);
+  });
+
+  it('goes back through history from the chat and replaces with /app and the launch hash otherwise', () => {
+    const calls: string[] = [];
+    const env = (referrer: string) => ({
+      referrer,
+      origin: 'https://rais.example.org',
+      hash: '#tgWebAppData=x',
+      back: () => void calls.push('back'),
+      replace: (url: string) => void calls.push(`replace:${url}`),
+    });
+
+    backToChat(env('https://rais.example.org/app'));
+    backToChat(env('https://rais.example.org/a/Abcd1234Efgh5678Ijkl_-#tgWebAppData=x'));
+
+    expect(calls).toEqual(['back', 'replace:/app#tgWebAppData=x']);
+  });
+
+  it('trims a follow-up and takes 1 to 4000 characters for a real page id', () => {
+    expect(followUpEntry(PAGE_ID, '  why?  ')).toEqual({ pageId: PAGE_ID, text: 'why?' });
+    expect(followUpEntry(PAGE_ID, 'a')).toEqual({ pageId: PAGE_ID, text: 'a' });
+    expect(followUpEntry(PAGE_ID, 'a'.repeat(4000))).toEqual({ pageId: PAGE_ID, text: 'a'.repeat(4000) });
+    expect(followUpEntry(PAGE_ID, '')).toBeNull();
+    expect(followUpEntry(PAGE_ID, '   ')).toBeNull();
+    expect(followUpEntry(PAGE_ID, 'a'.repeat(4001))).toBeNull();
+    expect(followUpEntry('short', 'why?')).toBeNull();
+    expect(followUpEntry('a'.repeat(23), 'why?')).toBeNull();
+  });
+
+  it('stores a follow-up under rais.followup in sessionStorage only, refusing an empty or malformed one', () => {
+    const items = new Map<string, string>();
+    const storage = { setItem: (key: string, value: string) => void items.set(key, value) };
+
+    expect(storeFollowUp(storage, PAGE_ID, '  why?  ')).toBe(true);
+    expect(FOLLOWUP_KEY).toBe('rais.followup');
+    expect(items.get('rais.followup')).toBe(JSON.stringify({ pageId: PAGE_ID, text: 'why?' }));
+    expect(storeFollowUp(storage, PAGE_ID, '   ')).toBe(false);
+    expect(storeFollowUp(storage, 'short', 'why?')).toBe(false);
+    expect(items.size).toBe(1);
+    expect(storeFollowUp({ setItem: () => { throw new Error('quota'); } }, PAGE_ID, 'why?')).toBe(false);
   });
 });

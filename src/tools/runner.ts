@@ -150,6 +150,8 @@ export interface TurnFacts {
   pings?: TurnPings;
   /** The status ask reply context of this message, when it replies to a status ask or a later Rais message in its topic. */
   statusContext?: string;
+  /** The earlier answer page a follow-up question continues, sent to the model as quoted context only. */
+  followUpContext?: string;
   /** Marks the status ask this message answered; the model loop runs it once, when the turn is admitted (after the quota and rate checks). */
   statusAnswered?: () => Promise<void>;
   /** Set once the turn's status_round started sending; a second call in the turn is refused. */

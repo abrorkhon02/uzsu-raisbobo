@@ -5,6 +5,12 @@
 import { hostOf, mount as mountTree, parseInline, readBlocks, textOf } from './markdown.js?v=3ca625fcdbb6';
 
 const AVATAR_SRC = '/a/assets/rais.png';
+/** The stored answer page id: 128 random bits as 22 base64url characters. */
+const PAGE_ID = /^[A-Za-z0-9_-]{22}$/;
+/** Where the follow-up composer leaves the question for the chat, in sessionStorage only. */
+export const FOLLOWUP_KEY = 'rais.followup';
+/** The longest follow-up the server takes. */
+const MAX_TEXT_CHARS = 4000;
 
 /** Builds the DOM for a tree; a tag or attribute outside the allowlist throws. */
 export function mount(doc, node) {
@@ -122,21 +128,61 @@ const REMOVED = () =>
 const FAILED = () =>
   centered('⚠️', 'Couldn’t load this answer', [{ tag: 'button', attrs: { type: 'button', class: 'btn' }, children: ['Try again'] }]);
 
-function answerTree(answer, locale) {
+/** The tree of the answer screen: the title, the date, the cards and the footer saying how long the answer is kept. */
+export function answerTree(answer, locale, timeZone) {
   const tree = [
     { tag: 'h1', children: [answer.question] },
-    { tag: 'p', attrs: { class: 'by' }, children: [{ tag: 'time', attrs: { datetime: answer.createdAt }, children: [formatDate(answer.createdAt, locale, undefined, false)] }] },
+    { tag: 'p', attrs: { class: 'by' }, children: [{ tag: 'time', attrs: { datetime: answer.createdAt }, children: [formatDate(answer.createdAt, locale, timeZone, false)] }] },
     ...parse(answer.markdown),
   ];
-  const removed = formatDate(answer.removeAt, locale, undefined, true);
-  if (removed !== '') {
+  const keptUntil = formatDate(answer.removeAt, locale, timeZone, true);
+  if (keptUntil !== '') {
     tree.push({
       tag: 'p',
       attrs: { class: 'gone' },
-      children: [CLOCK_ICON(), { tag: 'span', children: ['Removed on ', { tag: 'time', attrs: { datetime: answer.removeAt }, children: [removed] }] }],
+      children: [CLOCK_ICON(), { tag: 'span', children: ['Kept until ', { tag: 'time', attrs: { datetime: answer.removeAt }, children: [keptUntil] }] }],
     });
   }
   return tree;
+}
+
+// Follow-up
+
+/** Whether a referrer is the /app chat of this origin, the entry a back tap should return to through history. */
+export function cameFromChat(referrer, origin) {
+  if (typeof referrer !== 'string' || referrer === '' || typeof origin !== 'string') return false;
+  try {
+    const url = new URL(referrer);
+    return url.origin === origin && (url.pathname === '/app' || url.pathname === '/app/');
+  } catch {
+    return false;
+  }
+}
+
+/** Goes back to the chat: history when the previous entry is this origin's /app, otherwise replaces with /app and the launch hash. */
+export function backToChat({ referrer, origin, hash, back, replace }) {
+  if (cameFromChat(referrer, origin)) back();
+  else replace(`/app${hash}`);
+}
+
+/** The trimmed follow-up entry for one page, or null when the field is empty, over the limit or the page id is malformed. */
+export function followUpEntry(pageId, value) {
+  if (typeof pageId !== 'string' || !PAGE_ID.test(pageId) || typeof value !== 'string') return null;
+  const text = value.trim();
+  if (text.length === 0 || text.length > MAX_TEXT_CHARS) return null;
+  return { pageId, text };
+}
+
+/** Stores the follow-up in sessionStorage for the chat, never in a URL; false when there is nothing to store or storage refuses. */
+export function storeFollowUp(storage, pageId, value) {
+  const entry = followUpEntry(pageId, value);
+  if (entry === null) return false;
+  try {
+    storage.setItem(FOLLOWUP_KEY, JSON.stringify(entry));
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function isAnswer(value) {
@@ -181,14 +227,19 @@ function applyTheme(webApp) {
   }
 }
 
-function startTelegram(webApp) {
+function startTelegram(webApp, onBack) {
   if (webApp === null) {
     document.documentElement.dataset.scheme = globalThis.matchMedia?.('(prefers-color-scheme: dark)').matches === true ? 'dark' : 'light';
     return;
   }
   webApp.ready();
   webApp.expand();
-  webApp.BackButton?.hide();
+  const back = webApp.BackButton;
+  if (back !== undefined && back !== null && typeof back.show === 'function') {
+    back.show();
+    if (typeof back.onClick === 'function') back.onClick(onBack);
+    else webApp.onEvent?.('backButtonClicked', onBack);
+  }
   applyTheme(webApp);
   webApp.onEvent?.('themeChanged', () => applyTheme(webApp));
 }
@@ -197,9 +248,66 @@ function boot() {
   const app = document.getElementById('app');
   if (app === null) return;
   const webApp = globalThis.Telegram?.WebApp ?? null;
-  startTelegram(webApp);
-  const skeleton = Array.from(app.childNodes, (child) => child.cloneNode(true));
+  const composer = document.getElementById('followup');
+  const field = document.getElementById('text');
+  const send = document.getElementById('go');
   const id = location.pathname.split('/').filter(Boolean).pop() ?? '';
+  startTelegram(webApp, () =>
+    backToChat({
+      referrer: document.referrer,
+      origin: location.origin,
+      hash: location.hash,
+      back: () => globalThis.history.back(),
+      replace: (url) => location.replace(url),
+    }),
+  );
+  const skeleton = Array.from(app.childNodes, (child) => child.cloneNode(true));
+
+  const autosize = () => {
+    if (field === null) return;
+    field.style.height = 'auto';
+    field.style.height = `${Math.min(field.scrollHeight, 144)}px`;
+  };
+  const syncSend = () => {
+    if (field !== null && send !== null) send.hidden = field.value.trim() === '';
+  };
+  const measure = () => {
+    if (composer === null || composer.hidden) return;
+    app.style.setProperty('--bar-h', `${composer.offsetHeight}px`);
+  };
+  const hideComposer = () => {
+    if (composer !== null) composer.hidden = true;
+    app.classList.remove('has-followup');
+    app.style.removeProperty('--bar-h');
+  };
+  const showComposer = () => {
+    if (composer === null || field === null || send === null) return;
+    composer.hidden = false;
+    app.classList.add('has-followup');
+    syncSend();
+    autosize();
+    measure();
+  };
+  if (composer !== null && field !== null && send !== null) {
+    composer.addEventListener('submit', (event) => {
+      event.preventDefault();
+      if (!storeFollowUp(globalThis.sessionStorage, id, field.value)) return;
+      location.assign(`/app${location.hash}`);
+    });
+    field.addEventListener('input', () => {
+      syncSend();
+      autosize();
+      measure();
+    });
+    field.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter' && !event.shiftKey && !event.isComposing && globalThis.matchMedia?.('(hover:hover) and (pointer:fine)').matches === true) {
+        event.preventDefault();
+        if (storeFollowUp(globalThis.sessionStorage, id, field.value)) location.assign(`/app${location.hash}`);
+      }
+    });
+    if (typeof globalThis.ResizeObserver === 'function') new globalThis.ResizeObserver(measure).observe(composer);
+    window.addEventListener('resize', measure);
+  }
 
   const show = (className, tree) => {
     app.className = className;
@@ -209,13 +317,15 @@ function boot() {
     window.scrollTo(0, 0);
   };
   const run = async () => {
+    hideComposer();
     app.className = 'rb sk';
     app.setAttribute('aria-busy', 'true');
     app.setAttribute('aria-label', 'Loading');
     app.replaceChildren(...skeleton.map((child) => child.cloneNode(true)));
     const result = await load(id, webApp?.initData ?? '');
     if (result.state === 'answer') {
-      show('rb', answerTree(result.answer, navigator.language));
+      show('rb', answerTree(result.answer, navigator.language, undefined));
+      showComposer();
     } else if (result.state === 'not_available') {
       show('rb center', NOT_AVAILABLE());
     } else if (result.state === 'removed') {
