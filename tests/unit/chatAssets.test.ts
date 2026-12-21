@@ -69,8 +69,8 @@ describe('chat shell assets', () => {
       ...assetsNamedBy(readFileSync(path.join(CHAT_ASSETS, 'chat.css'), 'utf8')),
     ]);
 
-    expect([...named].sort()).toEqual(['chat.css', 'chat.js', 'rais-avatar.svg']);
-    for (const [file, type] of [['chat.css', 'text/css; charset=utf-8'], ['chat.js', 'text/javascript; charset=utf-8'], ['rais-avatar.svg', 'image/svg+xml'], ['markdown.js', 'text/javascript; charset=utf-8']] as const) {
+    expect([...named].sort()).toEqual(['chat.css', 'chat.js', 'rais-avatar.png']);
+    for (const [file, type] of [['chat.css', 'text/css; charset=utf-8'], ['chat.js', 'text/javascript; charset=utf-8'], ['rais-avatar.png', 'image/png'], ['markdown.js', 'text/javascript; charset=utf-8']] as const) {
       const res = await send(port, 'GET', `/app/assets/${file}`, null);
       expect([file, res.status, res.headers['content-type'], res.headers['content-security-policy']]).toEqual([file, 200, type, PAGE_CSP]);
       expect(res.body).toBe(readFileSync(path.join(CHAT_ASSETS, file), 'utf8'));

@@ -52,7 +52,7 @@ body{margin:0;background:var(--bg);color:var(--text);font:400 17px/27px var(--sa
 .rb a{color:var(--link);text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:3px}
 .rb a:focus-visible,.rb pre:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .rb :not(pre)>code{padding:1px 5px;border-radius:6px;background:color-mix(in srgb,var(--text) 8%,transparent);font:400 .85em var(--mono)}
-.rb .av{display:block;flex:none;border-radius:50%}
+.rb .av{display:block;flex:none;border-radius:50%;object-fit:cover}
 
 .rb .by{display:flex;flex-wrap:wrap;gap:var(--s2);margin-top:var(--s2);font:400 15px/22px var(--sans);color:var(--soft)}
 .rb .rais{margin-top:var(--s5)}

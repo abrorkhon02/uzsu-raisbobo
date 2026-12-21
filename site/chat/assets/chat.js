@@ -4,7 +4,7 @@
 
 import { hostOf, link, mount as mountTree, readBlocks, textOf } from './markdown.js?v=3ca625fcdbb6';
 
-export const AVATAR_SRC = '/app/assets/rais-avatar.svg?v=79b7e30980f2';
+export const AVATAR_SRC = '/app/assets/rais-avatar.png?v=5aefdc30220a';
 const PAGE_SIZE = 50;
 const SUGGESTIONS = ['Remind my team about Friday', 'Who approves leave requests?', 'Draft the weekly report'];
 const PAGE_ID = /^[A-Za-z0-9_-]{8,64}$/;
