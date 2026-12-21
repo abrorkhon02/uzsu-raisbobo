@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { GrammyError, InlineKeyboard, type Api } from 'grammy';
 import type { Access } from '../access';
 import { berlinDate, type Clock } from '../clock';
-import { CANCEL_BUTTON, SAVE_FOR_EXECS_BUTTON, SAVE_FOR_MEMBERS_BUTTON, toast } from '../copy';
+import { CANCEL_BUTTON, IDEA_LATER_BUTTON, IDEA_SEND_BUTTON, SAVE_FOR_EXECS_BUTTON, SAVE_FOR_MEMBERS_BUTTON, toast } from '../copy';
 import { editHtmlMessage, sendHtmlPart } from '../format/deliver';
 import { filterLinks, filterPlainLinks, turnLinkSet, unaskedPolicy, type LinkPolicy, type TelegramTargets } from '../format/links';
 import { truncate, TELEGRAM_MAX_TEXT } from '../text';
@@ -337,7 +337,9 @@ export class ActionService {
             .text(SAVE_FOR_MEMBERS_BUTTON, callbackData('dm', id))
             .row()
             .text(CANCEL_BUTTON, callbackData('no', id))
-        : pendingKeyboard(id, 0, starts?.length ?? 1);
+        : payload.kind === 'send_idea'
+          ? new InlineKeyboard().text(IDEA_SEND_BUTTON, callbackData('do', id)).text(IDEA_LATER_BUTTON, callbackData('no', id))
+          : pendingKeyboard(id, 0, starts?.length ?? 1);
     const issueLink = singleIssueLink(payload);
     if (issueLink !== null) keyboard.row().url(issueLink.label, issueLink.url);
     let postedId: number | null = null;

@@ -1,0 +1,246 @@
+import { Writable } from 'node:stream';
+import { afterAll, beforeEach, describe, expect, it } from 'vitest';
+import type { AccessRegister } from '../../src/accessRegister';
+import { berlinDate } from '../../src/clock';
+import { runIdeasDigestTick, ideaCopy } from '../../src/ideas';
+import { createLogger } from '../../src/logger';
+import { toast } from '../../src/copy';
+import { createHarness, GROUP_ID, makeStore, START_TIME, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
+import { text, tool } from '../helpers/fakeModel';
+import { callback, privateText, user } from '../helpers/telegram';
+import type { Store } from '../../src/store/types';
+
+afterAll(async () => {
+  if (usingPrisma()) await testPrisma().$disconnect();
+});
+
+const MEMBERS = -1001000000300;
+const OWNER = TG.amina;
+const OTHER_MEMBER = user(8002, 'Other', 'other_member');
+const DO_IT = '📮 Send to the developer';
+const CANCEL = 'Not now';
+
+const REGISTER: AccessRegister = {
+  on: true,
+  groups: [
+    { key: 'superheroes', chatId: GROUP_ID, country: 'DE', kind: 'exec' },
+    { key: 'de-members', chatId: MEMBERS, country: 'DE', kind: 'members' },
+  ],
+  exec: [TG.amina.id, TG.bek.id],
+  brief: [],
+  mail: new Map(),
+  owner: { telegramId: TG.amina.id, name: 'Amina' } as never,
+  members: { dailyRequests: 100, maxAnswerTokens: 400 },
+};
+
+const TITLE = 'Weekly digest of open tasks';
+const SUMMARY = 'Post a short list of every open task on Monday morning.';
+
+let h: Harness;
+beforeEach(async () => {
+  h = await createHarness({ register: REGISTER, ownerChat: OWNER.id });
+  h.tg.setStatus(GROUP_ID, TG.member.id, 'left');
+  h.tg.setStatus(MEMBERS, TG.member.id, 'member');
+  h.tg.setStatus(MEMBERS, OTHER_MEMBER.id, 'member');
+});
+
+type Who = typeof TG.amina;
+
+/** `who` asks in a private chat and the model proposes one idea. Returns the tool result. */
+async function propose(who: Who, title = TITLE, summary = SUMMARY) {
+  h.model.script(tool('propose_idea', { title, summary }), text('Offered.'));
+  await h.send(privateText(who, 'please add a weekly digest'));
+  return h.model.toolResults(h.model.requests.length - 1)[0]!;
+}
+
+async function ideas(status?: 'new' | 'taken' | 'skipped') {
+  return h.rawStore.listIdeas({ ...(status === undefined ? {} : { status }), limit: 50 });
+}
+
+async function seed(store: Store, title: string, minutesAgo: number, askerId = TG.member.id) {
+  return store.createIdea({ createdAt: new Date(START_TIME.getTime() - minutesAgo * 60_000), askerId, chatId: askerId, tier: 'member', title, summary: `${title} summary` });
+}
+
+describe('the idea card', () => {
+  it('stores one idea with status new when the asker presses the send button', async () => {
+    await propose(OWNER);
+    const card = h.tg.cardsIn(OWNER.id).at(-1)!;
+    expect(card.text).toContain('Send this idea to the developer?');
+
+    await h.press(OWNER, card, DO_IT);
+
+    const stored = await ideas();
+    expect(stored).toHaveLength(1);
+    expect(stored[0]).toMatchObject({ title: TITLE, summary: SUMMARY, status: 'new', askerId: OWNER.id, tier: 'exec', notifiedAt: null });
+    expect(h.tg.message(card.chatId, card.messageId).text).toContain('Sent to the developer.');
+  });
+
+  it('stores nothing when the asker declines', async () => {
+    await propose(OWNER);
+    const card = h.tg.cardsIn(OWNER.id).at(-1)!;
+
+    await h.press(OWNER, card, CANCEL);
+
+    expect(await ideas()).toEqual([]);
+    expect(h.tg.message(card.chatId, card.messageId).text).toContain('Cancelled.');
+  });
+
+  it('refuses the fourth proposal of a Berlin day and posts no card for it', async () => {
+    for (let i = 1; i <= 3; i += 1) {
+      const result = await propose(OWNER, `Idea ${i}`);
+      expect(result.is_error).not.toBe(true);
+    }
+    expect(h.tg.cardsIn(OWNER.id)).toHaveLength(3);
+
+    const fourth = await propose(OWNER, 'Idea 4');
+
+    expect(fourth.is_error).toBe(true);
+    expect(fourth.content as string).toContain('already been offered the most ideas allowed today');
+    expect(h.tg.cardsIn(OWNER.id)).toHaveLength(3);
+  });
+
+  it('lets the member who was offered the card press it, and nobody else', async () => {
+    await propose(TG.member);
+    const card = h.tg.cardsIn(TG.member.id).at(-1)!;
+    const data = card.buttons.find((b) => b.text === DO_IT)!.data!;
+
+    h.tg.reset();
+    await h.send(callback(TG.stranger, card.chatId, data, card.messageId));
+    expect(await ideas()).toEqual([]);
+    expect(h.tg.toasts).toEqual([undefined]);
+
+    h.tg.reset();
+    await h.send(callback(OTHER_MEMBER, card.chatId, data, card.messageId));
+    expect(await ideas()).toEqual([]);
+    expect(h.tg.toasts).toEqual([toast.notYours]);
+
+    await h.press(TG.member, card, DO_IT);
+    const stored = await ideas();
+    expect(stored).toHaveLength(1);
+    expect(stored[0]).toMatchObject({ title: TITLE, askerId: TG.member.id, tier: 'member', status: 'new' });
+  });
+});
+
+describe('the digest', () => {
+  class FakeApi {
+    readonly sent: { chatId: number; text: string }[] = [];
+    sendMessage = (chatId: number | string, body: string): Promise<{ message_id: number }> => {
+      this.sent.push({ chatId: Number(chatId), text: body });
+      return Promise.resolve({ message_id: this.sent.length });
+    };
+  }
+
+  it('sends the owner one message with the titles, marks the ideas notified, and sends nothing the second time', async () => {
+    const store = await makeStore();
+    const api = new FakeApi();
+    await seed(store, 'Alpha idea', 30);
+    await seed(store, 'Beta idea', 20);
+    const run = (): Promise<boolean> => runIdeasDigestTick({ store, api: api as never, logger: createLogger('silent'), clock: () => START_TIME, ownerId: OWNER.id });
+
+    expect(await run()).toBe(true);
+
+    expect(api.sent).toHaveLength(1);
+    expect(api.sent[0]!.chatId).toBe(OWNER.id);
+    expect(api.sent[0]!.text).toContain('<b>New ideas (2)</b>');
+    expect(api.sent[0]!.text).toContain('<b>1. Alpha idea</b>');
+    expect(api.sent[0]!.text).toContain('<b>2. Beta idea</b>');
+    const all = await store.listIdeas({ limit: 10 });
+    expect(all.map((i) => i.notifiedAt)).toEqual([START_TIME, START_TIME]);
+
+    expect(await run()).toBe(false);
+    expect(api.sent).toHaveLength(1);
+  });
+});
+
+describe('Take and Skip', () => {
+  /** The owner's digest or /ideas message with two ideas. */
+  async function listed() {
+    await seed(h.rawStore, 'Alpha idea', 30);
+    await seed(h.rawStore, 'Beta idea', 20);
+    await h.send(privateText(OWNER, '/ideas'));
+    return h.tg.cardsIn(OWNER.id).at(-1)!;
+  }
+
+  it('sets the status the owner pressed and drops that idea from the buttons', async () => {
+    const card = await listed();
+    expect(card.buttons.map((b) => b.text)).toEqual(['Take 1', 'Skip 1', 'Take 2', 'Skip 2']);
+
+    await h.press(OWNER, card, 'Take 1');
+    await h.press(OWNER, h.tg.message(card.chatId, card.messageId), 'Skip 2');
+
+    expect((await ideas('taken')).map((i) => i.title)).toEqual(['Alpha idea']);
+    expect((await ideas('skipped')).map((i) => i.title)).toEqual(['Beta idea']);
+    expect(await ideas('new')).toEqual([]);
+    expect(h.tg.toasts).toEqual([ideaCopy.toastTaken, ideaCopy.toastSkipped]);
+    expect(h.tg.message(card.chatId, card.messageId).buttons).toEqual([]);
+  });
+
+  it('changes nothing and answers with a toast when someone else presses', async () => {
+    const card = await listed();
+    const data = card.buttons.find((b) => b.text === 'Take 1')!.data!;
+    h.tg.reset();
+
+    await h.send(callback(TG.bek, card.chatId, data, card.messageId));
+
+    expect(await ideas('new')).toHaveLength(2);
+    expect(await ideas('taken')).toEqual([]);
+    expect(h.tg.toasts).toEqual([ideaCopy.toastNotOwner]);
+  });
+});
+
+describe('/ideas', () => {
+  it('answers the owner in a private chat with the new ideas and the decided ones', async () => {
+    await seed(h.rawStore, 'Alpha idea', 30);
+    const decided = await seed(h.rawStore, 'Old idea', 60);
+    await h.rawStore.decideIdea(decided.id, 'skipped', START_TIME);
+
+    await h.send(privateText(OWNER, '/ideas'));
+
+    const reply = h.tg.cardsIn(OWNER.id).at(-1)!;
+    expect(reply.text).toContain('New ideas');
+    expect(reply.text).toContain('1. Alpha idea');
+    expect(reply.text).toContain('Skipped: Old idea');
+    expect(h.model.requests).toHaveLength(0);
+  });
+
+  it('stays silent for another user: no idea text goes out', async () => {
+    await seed(h.rawStore, 'Alpha idea', 30);
+    h.model.script(text('Hello.'));
+
+    await h.send(privateText(TG.bek, '/ideas'));
+
+    const sent = h.tg.calls.filter((c) => c.method === 'sendMessage').map((c) => String(c.payload.text));
+    expect(sent.join('\n')).not.toContain('Alpha idea');
+    expect(sent.join('\n')).not.toContain('New ideas');
+  });
+});
+
+describe('logging', () => {
+  it('never writes the title or the summary of an idea to a log line', async () => {
+    const secretTitle = 'Zebra-quartz-title';
+    const secretSummary = 'Marmalade-comet-summary';
+    await propose(OWNER, secretTitle, secretSummary);
+    const card = h.tg.cardsIn(OWNER.id).at(-1)!;
+    await h.press(OWNER, card, DO_IT);
+    await h.send(privateText(OWNER, '/ideas'));
+    const list = h.tg.cardsIn(OWNER.id).at(-1)!;
+    await h.press(OWNER, list, 'Take 1');
+    const lines: string[] = [];
+    const sink = new Writable({
+      write(chunk: Buffer | string, _encoding, done) {
+        lines.push(chunk.toString());
+        done();
+      },
+    });
+    await seed(h.rawStore, secretTitle, 5);
+    const api = { sendMessage: () => Promise.resolve({ message_id: 1 }) };
+    await runIdeasDigestTick({ store: h.rawStore, api: api as never, logger: createLogger('trace', sink), clock: () => new Date(START_TIME.getTime() + 24 * 3_600_000), ownerId: OWNER.id });
+
+    const all = [...h.logs, ...lines].join('');
+    expect(all).toContain('idea_stored');
+    expect(all).toContain('ideas_digest_sent');
+    expect(all).not.toContain(secretTitle);
+    expect(all).not.toContain(secretSummary);
+    expect(berlinDate(START_TIME)).toBe('2026-11-08');
+  });
+});

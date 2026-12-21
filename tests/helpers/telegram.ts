@@ -763,7 +763,7 @@ export function inlineQuery(from: User, query: string): Update {
 }
 
 /** A button press on a message the bot sent. */
-export function callback(from: User, chatId: number, data: string, onMessage: number, threadId?: number): Update {
+export function callback(from: User, chatId: number, data: string, onMessage: number, threadId?: number, buttons?: { text: string; data?: string }[]): Update {
   const chat = chatId < 0 ? groupChat(chatId) : { id: chatId, type: 'private', first_name: from.first_name };
   return {
     update_id: updateId++,
@@ -779,6 +779,8 @@ export function callback(from: User, chatId: number, data: string, onMessage: nu
         from: BOT_INFO,
         text: 'card',
         ...(threadId ? { message_thread_id: threadId, is_topic_message: true } : {}),
+        // Telegram sends the pressed message's keyboard along; one button per row is enough for a test.
+        ...(buttons ? { reply_markup: { inline_keyboard: buttons.filter((b) => b.data !== undefined).map((b) => [{ text: b.text, callback_data: b.data }]) } } : {}),
       },
     },
   } as Update;

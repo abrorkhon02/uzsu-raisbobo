@@ -88,7 +88,8 @@ async function renderNew(store: IdeaStore, header: string, ideas: readonly Idea[
     shown.push(idea);
     size += block.length + 2;
     const n = shown.length;
-    keyboard.text(ideaCopy.take(n), ideaCallbackData('take', idea.id)).text(ideaCopy.skip(n), ideaCallbackData('skip', idea.id)).row();
+    if (n > 1) keyboard.row();
+    keyboard.text(ideaCopy.take(n), ideaCallbackData('take', idea.id)).text(ideaCopy.skip(n), ideaCallbackData('skip', idea.id));
   }
   const text = [...(blocks.length > 0 ? [`<b>${escapeHtml(header)}</b>`, ...blocks] : []), ...rest].join('\n\n');
   return { text, keyboard, shown };

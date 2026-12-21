@@ -212,6 +212,8 @@ export interface HarnessOptions {
   calendar?: CalendarOptions;
   /** Turns the code questions on, with a fake GitHub reader. */
   code?: { source: CodeSource; repos: readonly string[] };
+  /** The owner's private chat: turns /ideas and the idea buttons on. */
+  ownerChat?: number;
 }
 
 /** A bot on the offline Telegram stub, the scripted model and the fake Linear. */
@@ -278,6 +280,7 @@ export async function createHarness(options: HarnessOptions = {}): Promise<Harne
     ...(options.register ? { register: options.register } : {}),
     ...(options.calendar ? { calendar: options.calendar } : {}),
     ...(options.code ? { code: options.code } : {}),
+    ...(options.ownerChat === undefined ? {} : { ownerChat: options.ownerChat }),
   });
   // bot.handleUpdate rethrows middleware errors; the polling loop of
   // bot.start() hands them to the installed error handler instead. The
@@ -311,7 +314,7 @@ export async function createHarness(options: HarnessOptions = {}): Promise<Harne
   const press = async (who: (typeof TG)[keyof typeof TG], card: ShownMessage, label: string): Promise<void> => {
     const data = card.buttons.find((b) => b.text === label)?.data;
     if (data === undefined) throw new Error(`the card has no button "${label}"`);
-    await send(callback(who, card.chatId, data, card.messageId));
+    await send(callback(who, card.chatId, data, card.messageId, undefined, card.buttons));
   };
   const actionLog = async (): Promise<Omit<ActionLogEntry, 'at'>[]> => {
     if (store instanceof MemoryStore) return store.actionLog.map(({ at: _at, ...rest }) => rest);

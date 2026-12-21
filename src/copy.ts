@@ -659,3 +659,7 @@ export function whatsNewPageFromCallback(data: string, notes: readonly PatchNote
   const blocks = [...notes].reverse().map(patchNoteBlock);
   return whatsNewPages(blocks, limit)[Number(match[1]) - 1] ?? null;
 }
+
+/** The buttons of a card that offers to send an idea to the developer. */
+export const IDEA_SEND_BUTTON = '📮 Send to the developer';
+export const IDEA_LATER_BUTTON = 'Not now';
