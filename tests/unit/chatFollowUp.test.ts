@@ -104,6 +104,8 @@ function promptBlocks(h: Harness, index = 0): string[] {
  * Lowers TG.amina from exec to member at the turn's own fresh tier read: the first getChatMember lookup is the page
  * gate's, the second is the one answerTurn makes after the gate admitted the follow-up.
  */
+const EXEC_TOOL_COUNT = 39;
+
 function lowerAtTurnRead(h: Harness): void {
   let lookups = 0;
   h.tg.onCall = (method) => {
@@ -260,6 +262,30 @@ describe('chat follow-up send', () => {
     expect(res.status).toBe(200);
     expect(h.model.requests).toHaveLength(1);
     expect((JSON.parse(res.body) as { answer: { markdown: string } }).answer.markdown).toBe('Follow-up answer.');
+  });
+
+  it('answers a lowered asker on the member path through admission and refuses delivery once the lowering comes after it', async () => {
+    const outcomes: string[] = [];
+    for (let at = 1; at <= 8; at += 1) {
+      const { h, port } = await start();
+      await h.rawStore.createAnswerPage(pageFor(h, PAGE_ID, { requiredTier: 'member' }));
+      h.model.repeat(text('Follow-up answer.'));
+      let lookups = 0;
+      h.tg.onCall = (method) => {
+        if (method !== 'getChatMember') return;
+        lookups += 1;
+        if (lookups === at) {
+          h.tg.setStatus(GROUP_ID, EXEC.id, 'left');
+          h.tg.setStatus(MEMBERS, EXEC.id, 'member');
+        }
+      };
+      const res = await followUp(port, signed(h, EXEC.id), 'What about Bonn?', PAGE_ID, `order-${at}-0001`);
+      const execTools = h.model.requests.some((request) => (request.tools ?? []).length === EXEC_TOOL_COUNT);
+      outcomes.push(`${res.status}:${execTools ? 'exec' : 'member'}`);
+    }
+    // Lowered up to the tier read under the lock, the asker is answered on the member path or refused; lowered after
+    // admission, the exec turn runs and the final check refuses to deliver it.
+    expect(outcomes).toEqual(['200:member', '200:member', '200:member', '200:member', '403:member', '403:exec', '403:exec', '403:exec']);
   });
 
   it('stores only the user’s text as the follow-up question, never the page content', async () => {

@@ -124,8 +124,10 @@ export async function answerTurn(deps: AnswerTurnDeps, input: AnswerTurnInput): 
   let rank = answerRank(path, input.followUp);
   try {
     return await deps.lock.run(`${input.userId}:0:${input.userId}`, async () => {
-      // A follow-up is admitted under the lock, so its tier is read there too: the path, quota and rank follow that read.
+      // A follow-up is admitted under the lock: the page must still open for the asker, and only then is the tier read
+      // that the path, quota and rank follow, so no access read comes after it before the slot and the model call.
       if (input.followUp !== undefined) {
+        if (!(await input.followUp.stillOpen())) return { kind: 'refused' } as const;
         const admitted = await deps.access.tier(input.userId, { fresh: true });
         if (admitted.kind === 'none') return { kind: 'refused' } as const;
         path = pathOf(admitted);
@@ -145,9 +147,9 @@ function pathOf(tier: Exclude<Awaited<ReturnType<AnswerTurnDeps['access']['tier'
 async function runTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: Path, rank: AnswerRank): Promise<AnswerTurnResult> {
   const { userId, senderName, text } = input;
   const { memory, store, clock } = deps;
-  // A follow-up is admitted here, under the turn lock and before a slot, a stored row or a model call: the asker holds the
-  // page's tier and the page still opens for them. The answer then belongs to the asker, as the page did at admission.
-  if (input.followUp !== undefined && (TIER_RANK[pathRank(path)] < TIER_RANK[input.followUp.requiredTier] || !(await input.followUp.stillOpen()))) {
+  // A follow-up is admitted before a slot, a stored row or a model call only when the tier read under the lock holds the
+  // page's tier. The answer then belongs to the asker, as the page did at admission.
+  if (input.followUp !== undefined && TIER_RANK[pathRank(path)] < TIER_RANK[input.followUp.requiredTier]) {
     return { kind: 'refused' };
   }
   // A member takes the day's request slot first, as the private chat does, and the model call carries it on. A slot the send

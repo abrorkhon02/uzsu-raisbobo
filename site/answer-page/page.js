@@ -299,7 +299,8 @@ function boot() {
     app.style.removeProperty('--bar-h');
   };
   const showComposer = () => {
-    if (composer === null || field === null || send === null) return;
+    // The follow-up reaches the chat only through session storage: where the WebView refuses it, no composer is offered.
+    if (composer === null || field === null || send === null || storage === undefined) return;
     composer.hidden = false;
     app.classList.add('has-followup');
     syncSend();
