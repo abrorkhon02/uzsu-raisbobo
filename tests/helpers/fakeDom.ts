@@ -1,0 +1,380 @@
+// A small stand-in for the browser DOM, enough to boot a real Mini App module from its shell and drive it.
+
+type Listener = (event: FakeEvent) => void;
+
+export interface FakeEvent {
+  type: string;
+  target: unknown;
+  key?: string;
+  deltaY?: number;
+  shiftKey?: boolean;
+  isComposing?: boolean;
+  preventDefault(): void;
+  stopPropagation(): void;
+}
+
+class Style {
+  private props = new Map<string, string>();
+  height = '';
+  opacity = '';
+  animation = '';
+  animationDelay = '';
+  top = '';
+  left = '';
+  right = '';
+  display = '';
+  transform = '';
+  setProperty(name: string, value: string): void {
+    this.props.set(name, value);
+  }
+  removeProperty(name: string): string {
+    const old = this.props.get(name) ?? '';
+    this.props.delete(name);
+    return old;
+  }
+  getPropertyValue(name: string): string {
+    return this.props.get(name) ?? '';
+  }
+}
+
+export class FakeNode {
+  readonly nodeType: number;
+  parentNode: FakeElement | null = null;
+  childNodes: FakeNode[] = [];
+  constructor(nodeType: number) {
+    this.nodeType = nodeType;
+  }
+  get parentElement(): FakeElement | null {
+    return this.parentNode;
+  }
+  get previousElementSibling(): FakeElement | null {
+    const parent = this.parentNode;
+    if (parent === null) return null;
+    const at = parent.childNodes.indexOf(this);
+    for (let k = at - 1; k >= 0; k -= 1) {
+      const node = parent.childNodes[k];
+      if (node !== undefined && node.nodeType === 1) return node as FakeElement;
+    }
+    return null;
+  }
+  get children(): FakeElement[] {
+    return this.childNodes.filter((node): node is FakeElement => node.nodeType === 1);
+  }
+  appendChild<T extends FakeNode>(child: T): T {
+    if (child.parentNode !== null) child.parentNode.removeChild(child);
+    child.parentNode = this as unknown as FakeElement;
+    this.childNodes.push(child);
+    return child;
+  }
+  insertBefore<T extends FakeNode>(child: T, ref: FakeNode | null): T {
+    if (ref === null) return this.appendChild(child);
+    const at = this.childNodes.indexOf(ref);
+    if (at < 0) return this.appendChild(child);
+    if (child.parentNode !== null) child.parentNode.removeChild(child);
+    child.parentNode = this as unknown as FakeElement;
+    this.childNodes.splice(at, 0, child);
+    return child;
+  }
+  removeChild<T extends FakeNode>(child: T): T {
+    const at = this.childNodes.indexOf(child);
+    if (at >= 0) {
+      this.childNodes.splice(at, 1);
+      child.parentNode = null;
+    }
+    return child;
+  }
+  replaceChildren(...nodes: FakeNode[]): void {
+    for (const child of this.childNodes) child.parentNode = null;
+    this.childNodes = [];
+    for (const node of nodes) this.appendChild(node);
+  }
+}
+
+export class FakeText extends FakeNode {
+  data: string;
+  constructor(data: string) {
+    super(3);
+    this.data = data;
+  }
+  get textContent(): string {
+    return this.data;
+  }
+  set textContent(value: string) {
+    this.data = value;
+  }
+}
+
+class TokenList {
+  constructor(private readonly el: FakeElement) {}
+  private tokens(): string[] {
+    return (this.el.getAttribute('class') ?? '').split(/\s+/).filter(Boolean);
+  }
+  private write(tokens: string[]): void {
+    this.el.setAttribute('class', tokens.join(' '));
+  }
+  contains(token: string): boolean {
+    return this.tokens().includes(token);
+  }
+  add(...tokens: string[]): void {
+    const list = this.tokens();
+    for (const token of tokens) {
+      for (const piece of token.split(/\s+/).filter(Boolean)) if (!list.includes(piece)) list.push(piece);
+    }
+    this.write(list);
+  }
+  remove(...tokens: string[]): void {
+    const drop = new Set(tokens.flatMap((token) => token.split(/\s+/).filter(Boolean)));
+    this.write(this.tokens().filter((token) => !drop.has(token)));
+  }
+  toggle(token: string, force?: boolean): boolean {
+    const has = this.contains(token);
+    const on = force === undefined ? !has : force;
+    if (on !== has) {
+      if (on) this.add(token);
+      else this.remove(token);
+    }
+    return on;
+  }
+}
+
+function matchesCompound(el: FakeElement, sel: string): boolean {
+  if (sel === '') return false;
+  let rest = sel;
+  const tag = /^[a-zA-Z][\w-]*/.exec(rest)?.[0];
+  if (tag !== undefined) {
+    if (el.tagName.toUpperCase() !== tag.toUpperCase()) return false;
+    rest = rest.slice(tag.length);
+  }
+  while (rest.length > 0) {
+    if (rest.startsWith('.')) {
+      const match = /^\.([\w-]+)/.exec(rest);
+      if (match === null || !el.classList.contains(match[1] ?? '')) return false;
+      rest = rest.slice(match[0].length);
+    } else if (rest.startsWith('#')) {
+      const match = /^#([\w-]+)/.exec(rest);
+      if (match === null || el.id !== match[1]) return false;
+      rest = rest.slice(match[0].length);
+    } else if (rest.startsWith('[')) {
+      const match = /^\[([\w-]+)(?:=(?:"([^"]*)"|'([^']*)'|([^\]]*)))?\]/.exec(rest);
+      if (match === null) return false;
+      const name = match[1] ?? '';
+      const expected = match[2] ?? match[3] ?? match[4];
+      if (!el.hasAttribute(name)) return false;
+      if (expected !== undefined && el.getAttribute(name) !== expected) return false;
+      rest = rest.slice(match[0].length);
+    } else return false;
+  }
+  return true;
+}
+
+export class FakeElement extends FakeNode {
+  tagName: string;
+  readonly ownerDocument: FakeDocument;
+  readonly attrs = new Map<string, string>();
+  readonly dataset: Record<string, string> = {};
+  readonly style = new Style();
+  classList: TokenList;
+  readonly listeners = new Map<string, Listener[]>();
+  /** The list's content height follows what is mounted, when a test says how. */
+  measure: (() => number) | null = null;
+  private height = 0;
+  private position = 0;
+  get scrollHeight(): number {
+    return this.measure === null ? this.height : this.measure();
+  }
+  set scrollHeight(value: number) {
+    this.height = value;
+  }
+  /** Clamped to the scrollable range, as a browser does. */
+  get scrollTop(): number {
+    return Math.min(this.position, Math.max(0, this.scrollHeight - this.clientHeight));
+  }
+  set scrollTop(value: number) {
+    this.position = Math.max(0, Math.min(value, Math.max(0, this.scrollHeight - this.clientHeight)));
+  }
+  clientHeight = 0;
+  scrollWidth = 0;
+  offsetWidth = 0;
+  offsetHeight = 0;
+  value = '';
+  disabled = false;
+  /** As in a browser: the attribute when it is there, else 0 for a control and -1 for anything else. */
+  get tabIndex(): number {
+    const value = this.attrs.get('tabindex');
+    if (value !== undefined) return Number(value);
+    return ['BUTTON', 'TEXTAREA', 'A'].includes(this.tagName) ? 0 : -1;
+  }
+  remove(): void {
+    this.parentNode?.removeChild(this);
+  }
+  inert = false;
+  constructor(doc: FakeDocument, tagName: string) {
+    super(1);
+    this.ownerDocument = doc;
+    this.tagName = tagName;
+    this.classList = new TokenList(this);
+  }
+  get id(): string {
+    return this.attrs.get('id') ?? '';
+  }
+  get className(): string {
+    return this.attrs.get('class') ?? '';
+  }
+  set className(value: string) {
+    this.setAttribute('class', value);
+  }
+  get hidden(): boolean {
+    return this.hasAttribute('hidden');
+  }
+  set hidden(value: boolean) {
+    if (value) this.setAttribute('hidden', '');
+    else this.removeAttribute('hidden');
+  }
+  setAttribute(name: string, value: string): void {
+    this.attrs.set(name, String(value));
+    if (name.startsWith('data-')) {
+      const key = name.slice(5).replace(/-([a-z])/g, (_all, letter: string) => letter.toUpperCase());
+      this.dataset[key] = String(value);
+    }
+  }
+  getAttribute(name: string): string | null {
+    return this.attrs.get(name) ?? null;
+  }
+  hasAttribute(name: string): boolean {
+    return this.attrs.has(name);
+  }
+  removeAttribute(name: string): void {
+    this.attrs.delete(name);
+    if (name.startsWith('data-')) {
+      const key = name.slice(5).replace(/-([a-z])/g, (_all, letter: string) => letter.toUpperCase());
+      delete this.dataset[key];
+    }
+  }
+  get textContent(): string {
+    return this.childNodes.map((node) => (node.nodeType === 3 ? (node as FakeText).data : (node as FakeElement).textContent)).join('');
+  }
+  set textContent(value: string) {
+    this.replaceChildren(new FakeText(value));
+  }
+  contains(node: FakeNode | null): boolean {
+    let cur: FakeNode | null = node;
+    while (cur !== null) {
+      if (cur === this) return true;
+      cur = cur.parentNode;
+    }
+    return false;
+  }
+  addEventListener(type: string, listener: Listener): void {
+    const list = this.listeners.get(type) ?? [];
+    list.push(listener);
+    this.listeners.set(type, list);
+  }
+  removeEventListener(type: string, listener: Listener): void {
+    const list = this.listeners.get(type) ?? [];
+    this.listeners.set(
+      type,
+      list.filter((item) => item !== listener),
+    );
+  }
+  focus(_options?: unknown): void {
+    this.ownerDocument.activeElement = this;
+  }
+  scrollTo(options: { top?: number } | number, y?: number): void {
+    this.scrollTop = typeof options === 'number' ? (y ?? 0) : (options.top ?? this.scrollTop);
+  }
+  getBoundingClientRect(): { top: number; left: number; right: number; bottom: number; width: number; height: number } {
+    return { top: 0, left: 0, right: 0, bottom: 0, width: 0, height: 0 };
+  }
+  matches(selector: string): boolean {
+    return selector.split(',').some((part) => matchesCompound(this, part.trim()));
+  }
+  closest(selector: string): FakeElement | null {
+    if (this.matches(selector)) return this;
+    let parent = this.parentElement;
+    while (parent !== null) {
+      if (parent.matches(selector)) return parent;
+      parent = parent.parentElement;
+    }
+    return null;
+  }
+  querySelectorAll(selector: string): FakeElement[] {
+    const out: FakeElement[] = [];
+    const walk = (node: FakeElement): void => {
+      for (const child of node.children) {
+        if (child.matches(selector)) out.push(child);
+        walk(child);
+      }
+    };
+    walk(this);
+    return out;
+  }
+  querySelector(selector: string): FakeElement | null {
+    return this.querySelectorAll(selector)[0] ?? null;
+  }
+}
+
+export class FakeDocument {
+  readonly documentElement = new FakeElement(this, 'HTML');
+  readonly body = new FakeElement(this, 'BODY');
+  private focused: FakeElement = this.body;
+  /** A focused element that leaves the page hands focus back to the body. */
+  get activeElement(): FakeElement {
+    return this.body.contains(this.focused) ? this.focused : this.body;
+  }
+  set activeElement(element: FakeElement) {
+    this.focused = element;
+  }
+  readonly listeners = new Map<string, Listener[]>();
+  readonly byId = new Map<string, FakeElement>();
+  make(tag: string, attrs: Record<string, string> = {}): FakeElement {
+    const element = new FakeElement(this, tag.toUpperCase());
+    for (const [name, value] of Object.entries(attrs)) element.setAttribute(name, value);
+    if (attrs.id !== undefined) this.byId.set(attrs.id, element);
+    return element;
+  }
+  getElementById(id: string): FakeElement | null {
+    return this.byId.get(id) ?? null;
+  }
+  createElement(tag: string): FakeElement {
+    return new FakeElement(this, tag.toUpperCase());
+  }
+  createElementNS(_ns: string, tag: string): FakeElement {
+    return new FakeElement(this, tag);
+  }
+  createTextNode(text: string): FakeText {
+    return new FakeText(text);
+  }
+  addEventListener(type: string, listener: Listener): void {
+    const list = this.listeners.get(type) ?? [];
+    list.push(listener);
+    this.listeners.set(type, list);
+  }
+  removeEventListener(type: string, listener: Listener): void {
+    const list = this.listeners.get(type) ?? [];
+    this.listeners.set(
+      type,
+      list.filter((item) => item !== listener),
+    );
+  }
+  getSelection(): null {
+    return null;
+  }
+}
+
+export function fire(target: FakeElement, type: string, extra: Partial<FakeEvent> = {}): void {
+  const event: FakeEvent = {
+    type,
+    target,
+    preventDefault() {},
+    stopPropagation() {},
+    ...extra,
+  };
+  let cur: FakeNode | null = target;
+  while (cur !== null) {
+    if (cur.nodeType === 1) {
+      for (const listener of (cur as FakeElement).listeners.get(type) ?? []) listener(event);
+    }
+    cur = cur.parentNode;
+  }
+  for (const listener of target.ownerDocument.listeners.get(type) ?? []) listener(event);
+}

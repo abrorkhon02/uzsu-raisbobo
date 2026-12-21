@@ -33,4 +33,4 @@ export interface DetailsController {
 export const RETURN_MS: number;
 /** Why a typed value does not pass, or '' when it does. */
 export function problemOf(key: DetailsField, raw: string): string;
-export function createDetails(deps: { api: DetailsApi }): DetailsController;
+export function createDetails(deps: { api: DetailsApi; draftWaiting?: () => boolean }): DetailsController;

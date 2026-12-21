@@ -4,14 +4,12 @@
 
 import { applyTheme, caller, centered, el, icon } from './common.js?v=9cde3a8e56ab';
 import { hostOf, link, mount as mountTree, readBlocks, textOf } from './markdown.js?v=0efc8466e400';
-import { MAX_MESSAGE_ID, MAX_QUOTE_CHARS, MAX_TEXT_CHARS, MIN_MESSAGE_ID, PAGE_ID, STARTED_KEY, markFromChat, sessionStore, takeFollowUp } from './handoff.js?v=c123b6c6eaf8';
+import { DRAFT_KEY, MAX_MESSAGE_ID, MAX_QUOTE_CHARS, MAX_TEXT_CHARS, MIN_MESSAGE_ID, PAGE_ID, STARTED_KEY, markFromChat, sessionStore, takeFollowUp } from './handoff.js?v=0de5617373a2';
 
-export { FOLLOWUP_KEY, FROM_CHAT_KEY, MAX_QUOTE_CHARS, STARTED_KEY, markFromChat, takeFollowUp } from './handoff.js?v=c123b6c6eaf8';
+export { DRAFT_KEY, FOLLOWUP_KEY, FROM_CHAT_KEY, MAX_QUOTE_CHARS, STARTED_KEY, markFromChat, takeFollowUp } from './handoff.js?v=0de5617373a2';
 export { icon } from './common.js?v=9cde3a8e56ab';
 
 export const AVATAR_SRC = '/app/assets/rais-avatar.png?v=5aefdc30220a';
-/** Where a message the chat could not send before the details form waits for the chat, in sessionStorage only. */
-export const DRAFT_KEY = 'rais.draft';
 /** The details form, a page of its own, and the start parameter that asks for it. */
 const DETAILS_PATH = '/app/details';
 const DETAILS_PARAM = 'details';

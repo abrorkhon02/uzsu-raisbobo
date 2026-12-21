@@ -50,4 +50,6 @@
   .mid.enter{animation:msgFade .12s linear both}
   .frm.load input{animation:none}
   .f input{transition:none}
+  /* Outranks the shared sheet's p.note entry, so the toast fades without rising. */
+  .ft .note{animation:fadeIn .12s linear both}
 }

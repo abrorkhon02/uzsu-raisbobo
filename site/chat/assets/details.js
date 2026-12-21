@@ -3,6 +3,7 @@
 // Typed values go into the bodies of the calls only: never into a URL, storage or the console.
 
 import { applyTheme, caller, centered, el, icon } from './common.js?v=9cde3a8e56ab';
+import { DRAFT_KEY, sessionStore } from './handoff.js?v=0de5617373a2';
 import { mount } from './markdown.js?v=0efc8466e400';
 
 const FIELDS = ['name', 'email', 'position'];
@@ -32,9 +33,10 @@ const isDetails = (body) => body !== null && typeof body === 'object' && FIELDS.
 /**
  * The form's state and its two server calls. `api` has get() and save(values), each resolving to { status, body }
  * (status 0 for a network failure). `refused` counts the submits that marked a field and `saves` the later edits kept,
- * so the screen acts once on each.
+ * so the screen acts once on each. While `draftWaiting` says the chat holds an unsent message, a save ends on the
+ * screen that opens the chat: closing the Mini App would lose the message.
  */
-export function createDetails({ api }) {
+export function createDetails({ api, draftWaiting = () => false }) {
   let state = { phase: 'loading', edit: false, values: null, errors: {}, saving: false, failed: false, refused: 0, saves: 0 };
   /** The values the server refused: each stays marked until it is changed. */
   let rejected = {};
@@ -84,6 +86,7 @@ export function createDetails({ api }) {
       }
     }
     if (status !== 200 || body?.state !== 'saved') return set({ saving: false, failed: true });
+    if (draftWaiting()) return set({ saving: false, phase: 'in' });
     if (state.edit) return set({ saving: false, saves: state.saves + 1 });
     return set({ saving: false, phase: body.waiting === true ? 'answering' : 'in' });
   };
@@ -104,6 +107,15 @@ export function createDetails({ api }) {
 }
 
 // Browser
+
+/** Whether the chat kept a message for after the form; false where storage is absent or refuses. */
+function hasDraft() {
+  try {
+    return Boolean(sessionStore()?.getItem(DRAFT_KEY));
+  } catch {
+    return false;
+  }
+}
 
 function boot() {
   const byId = (id) => document.getElementById(id);
@@ -130,7 +142,7 @@ function boot() {
   applyTheme(webApp);
 
   const call = caller(webApp?.initData ?? '');
-  const details = createDetails({ api: { get: () => call('/api/details/get', {}), save: (values) => call('/api/details/save', values) } });
+  const details = createDetails({ api: { get: () => call('/api/details/get', {}), save: (values) => call('/api/details/save', values) }, draftWaiting: hasDraft });
 
   const build = (node) => mount(document, node);
   const matches = (query) => globalThis.matchMedia?.(query).matches === true;
