@@ -5,7 +5,7 @@ import { createLogger } from '../../src/logger';
 import { purgeAnswerPages } from '../../src/pages/answerPages';
 import type { Store } from '../../src/store/types';
 import { createWebHandler, startWebServer, type WebServer } from '../../src/web/server';
-import { access, accessWith, DAY, EXEC, MEMBER, NOW, OFFICER, page, send, signed, STRANGER, TOKEN, type Raw } from '../helpers/answerPageWeb';
+import { access, accessWith, DAY, EXEC, EXEC_TWO, MEMBER, NOW, OFFICER, page, send, signed, STRANGER, TOKEN, type Raw } from '../helpers/answerPageWeb';
 import { makeStore } from '../helpers/harness';
 
 const OPEN_ID = 'openopenopenopenopen_-';
@@ -177,6 +177,20 @@ describe('answer page API', () => {
     const res = await open(port, POSTED_OLD_ID, signed(EXEC));
     expect(res.status).toBe(410);
     expect(JSON.parse(res.body)).toEqual({ state: 'removed', removedAt: NOW.toISOString() });
+  });
+
+  it('refuses a purged posted page with the common 403 to an exec who is not in the target group', async () => {
+    const port = await start();
+    const res = await open(port, POSTED_OLD_ID, signed(EXEC_TWO));
+    expect(res.status).toBe(403);
+    expect(res.body).toBe(REFUSED);
+  });
+
+  it('refuses a purged posted page with the common 403 to a group member below the page rank', async () => {
+    const port = await start();
+    const res = await open(port, POSTED_OLD_ID, signed(OFFICER));
+    expect(res.status).toBe(403);
+    expect(res.body).toBe(REFUSED);
   });
 
   it('refuses a missing or non-string initData with the common 403', async () => {

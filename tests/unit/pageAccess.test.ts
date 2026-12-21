@@ -9,6 +9,7 @@ import { People } from '../../src/people';
 const EXEC_GROUP = -1001000000001;
 const MEMBERS_GROUP = -1001000000003;
 const OTHER_GROUP = -1001000000009;
+const SECOND_EXEC_GROUP = -1001000000002;
 const EXEC = 7001;
 const EXEC_TWO = 7002;
 const OFFICER = 7005;
@@ -23,6 +24,7 @@ const register = parseAccessRegister(
   JSON.stringify({
     groups: [
       { key: 'superheroes', chatId: EXEC_GROUP, country: 'DE', kind: 'exec' },
+      { key: 'uk-superheroes', chatId: SECOND_EXEC_GROUP, country: 'UK', kind: 'exec' },
       { key: 'de-members', chatId: MEMBERS_GROUP, country: 'DE', kind: 'members' },
     ],
     exec: [EXEC, EXEC_TWO],
@@ -49,6 +51,13 @@ describe('who may open an answer page', () => {
     const page = { chatId: MEMBER, askerId: MEMBER, requiredTier: 'member' as const, posted: false };
     expect(await mayOpenPage(access, MEMBER, page)).toBe(true);
     expect(await mayOpenPage(access, OFFICER, page)).toBe(false);
+  });
+
+  it('opens a posted private-chat page for its asker and keeps it closed to another exec', async () => {
+    const access = accessWith({ [`${EXEC_GROUP}:${EXEC}`]: 'member', [`${EXEC_GROUP}:${EXEC_TWO}`]: 'member' });
+    const page = { chatId: EXEC, askerId: EXEC, requiredTier: 'exec' as const, posted: true };
+    expect(await mayOpenPage(access, EXEC, page)).toBe(true);
+    expect(await mayOpenPage(access, EXEC_TWO, page)).toBe(false);
   });
 
   it('refuses the asker their own private exec page once they are only a member', async () => {
@@ -81,8 +90,8 @@ describe('who may open an answer page', () => {
     expect(await mayOpenPage(access, OFFICER, { chatId: EXEC_GROUP, askerId: EXEC, requiredTier: 'exec', posted: true })).toBe(false);
   });
 
-  it('keeps a posted page closed to an exec who is not in the group', async () => {
-    const access = accessWith({ [`${EXEC_GROUP}:${EXEC}`]: 'member' });
+  it('keeps a posted page closed to an exec of another exec group who is not in the target group', async () => {
+    const access = accessWith({ [`${EXEC_GROUP}:${EXEC}`]: 'member', [`${SECOND_EXEC_GROUP}:${EXEC_TWO}`]: 'member' });
     expect(await mayOpenPage(access, EXEC_TWO, { chatId: EXEC_GROUP, askerId: EXEC, requiredTier: 'exec', posted: true })).toBe(false);
   });
 

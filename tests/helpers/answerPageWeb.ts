@@ -14,19 +14,25 @@ export const DAY = 24 * 60 * 60 * 1000;
 
 export const EXEC_GROUP = -1001000000001;
 export const MEMBERS_GROUP = -1001000000003;
+export const SECOND_EXEC_GROUP = -1001000000002;
 export const EXEC = 7001;
+export const EXEC_TWO = 7002;
 export const OFFICER = 7005;
 export const MEMBER = 7006;
 export const STRANGER = 7099;
 
-const people = new People([{ name: 'Amina', telegramId: EXEC, linearEmail: 'amina@uzsu.example' }]);
+const people = new People([
+  { name: 'Amina', telegramId: EXEC, linearEmail: 'amina@uzsu.example' },
+  { name: 'Bobur', telegramId: EXEC_TWO, linearEmail: 'bobur@uzsu.example' },
+]);
 const register = parseAccessRegister(
   JSON.stringify({
     groups: [
       { key: 'superheroes', chatId: EXEC_GROUP, country: 'DE', kind: 'exec' },
+      { key: 'uk-superheroes', chatId: SECOND_EXEC_GROUP, country: 'UK', kind: 'exec' },
       { key: 'de-members', chatId: MEMBERS_GROUP, country: 'DE', kind: 'members' },
     ],
-    exec: [EXEC],
+    exec: [EXEC, EXEC_TWO],
     owner: EXEC,
     members: { dailyRequests: 10 },
   }),
@@ -37,6 +43,7 @@ const register = parseAccessRegister(
 const STATUSES: Record<string, string> = {
   [`${EXEC_GROUP}:${EXEC}`]: 'member',
   [`${EXEC_GROUP}:${OFFICER}`]: 'administrator',
+  [`${SECOND_EXEC_GROUP}:${EXEC_TWO}`]: 'member',
   [`${MEMBERS_GROUP}:${MEMBER}`]: 'member',
 };
 /** An Access over the STATUSES table; `onLookup` runs at every getChatMember call Telegram is asked. */
