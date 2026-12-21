@@ -268,7 +268,8 @@ describe('chat follow-up send', () => {
   });
 
   // Lowered up to the tier read under the lock, the asker is answered on the member path or refused; lowered after
-  // admission, the exec turn runs and the final check refuses to deliver it.
+  // admission, the exec turn runs and the turn's one decision refuses to keep it; lowered after that decision, the answer
+  // is delivered as decided.
   it.each([
     [1, '200:member'],
     [2, '200:member'],
@@ -278,6 +279,7 @@ describe('chat follow-up send', () => {
     [6, '403:exec'],
     [7, '403:exec'],
     [8, '403:exec'],
+    [9, '200:exec'],
   ])('answers or refuses a follow-up whose exec asker is lowered to member at access lookup %i: %s', async (at, outcome) => {
     const { h, port } = await start();
     await h.rawStore.createAnswerPage(pageFor(h, PAGE_ID, { requiredTier: 'member' }));

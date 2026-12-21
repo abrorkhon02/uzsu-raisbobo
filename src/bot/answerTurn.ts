@@ -201,7 +201,9 @@ async function runTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: Path,
   await Promise.all(stored);
   // Access lost while the model worked ends the answer without a word, as the chat checks before every message, and the question row goes too.
   // A follow-up also ends when its page has closed for the asker, so nothing drawn from the page is kept.
-  if (!(await stillAllowed(deps, userId, path)) || (input.followUp !== undefined && !(await input.followUp.stillOpen()))) {
+  // For a follow-up this is the one delivery decision: the answer's rank is read fresh and the page last, and nothing kept
+  // after it is taken back. Model calls to the answering provider are inside the boundary; nothing else has left the app.
+  if (!(await stillAllowed(deps, userId, path)) || (input.followUp !== undefined && !(await followUpStillHolds(deps, userId, rank, input.followUp)))) {
     await store.deleteChatMessage(userId, questionId);
     return { kind: 'refused' };
   }
@@ -220,6 +222,12 @@ async function runTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: Path,
   // Only a reply that discloses a chat's content or keys carries provenance; the fixed denial lines are ordinary replies.
   const summary = reply.kind === 'summary' && reply.targetIds.length > 0 ? { summary: { askerId: reply.askerId, targetIds: reply.targetIds, rank: reply.rank } } : {};
   return { kind: 'answered', question, answer: { id: answerId, at: answeredAt, ...shown }, rank, ...summary };
+}
+
+/** Whether a follow-up may still be kept: the asker holds the answer's rank on a fresh read, and the page still opens for them. */
+async function followUpStillHolds(deps: AnswerTurnDeps, userId: number, rank: AnswerRank, followUp: FollowUpContext): Promise<boolean> {
+  const now = (await deps.access.tier(userId, { fresh: true })).kind;
+  return now !== 'none' && TIER_RANK[now] >= TIER_RANK[rank] && (await followUp.stillOpen());
 }
 
 /** Whether the user still holds the tier the turn was answered in, read as the chat reads it before each message. */

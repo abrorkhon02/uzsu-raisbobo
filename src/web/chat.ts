@@ -157,7 +157,9 @@ export function createChatApi(deps: ChatDeps): ChatApi {
       result.kind !== 'answered' || result.summary === undefined ? true : deps.delivery.summaryAllowed({ kind: 'summary', originId: userId, ...result.summary }),
       followUp === undefined || replayed === undefined ? true : followUp.stillOpen(),
     ]);
-    if (!holds(tier.kind, result.rank) || !scoped || !pageOpen) return { kind: 'refused' };
+    // A new follow-up was decided by its turn, rank and page together, and is delivered as decided.
+    const decided = followUp !== undefined && replayed === undefined;
+    if (!decided && (!holds(tier.kind, result.rank) || !scoped || !pageOpen)) return { kind: 'refused' };
     // The refusal above is decided first: a turn that failed is a server error only for a caller who still holds its rank.
     if (result.kind === 'failed') throw result.error;
     // Over the daily cap: nothing was stored, so there is no question to show, only the limit.
