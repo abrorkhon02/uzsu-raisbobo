@@ -30,6 +30,7 @@ export interface ChatState {
   pending: { clientId: string; text: string } | null;
   failed: { clientId: string; text: string; localId: string } | null;
   limit: boolean;
+  draft: { text: string } | null;
   selected: number | string | null;
   copied: number | string | null;
   posted: Record<string, string>;
@@ -54,6 +55,7 @@ export interface ChatController {
   readonly state: ChatState;
   subscribe(listener: (state: ChatState) => void): () => void;
   load(): Promise<void>;
+  refresh(): Promise<void>;
   loadOlder(): Promise<void>;
   send(text: string): Promise<void>;
   retry(): Promise<void>;
@@ -92,3 +94,5 @@ export function startTarget(webApp: { initDataUnsafe?: { start_param?: unknown }
 export function initials(title: string): string;
 export function submitFrom(chat: Pick<ChatController, 'state' | 'send'>, field: { value: string }): boolean;
 export function icon(name: string, size?: number, width?: string): ViewNode;
+export function restoreDraft(field: { value: string }, draft: { text: string } | null): boolean;
+export function swapSheet(layer: { querySelector(selector: string): { scrollTop: number } | null; replaceChildren(...nodes: unknown[]): void }, nodes: unknown[]): void;

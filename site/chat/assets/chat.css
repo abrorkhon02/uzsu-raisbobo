@@ -160,7 +160,7 @@ html[data-scheme="dark"] .ui{--bg:#17212b;--ground:#0e1621;--text:#f5f5f5;--surf
 .sh-x::after{content:"";position:absolute;inset:-4px}
 .sh-line{display:flex;align-items:center;gap:var(--s2);min-height:44px;color:var(--muted);font:400 15px/22px var(--sans)}
 .sh-line.err{color:var(--danger);margin-top:var(--s2)}
-.sh-msg{display:flex;align-items:center;justify-content:center;gap:6px;min-height:20px;margin:var(--s2) 0 0;color:var(--danger);font:400 14px/20px var(--sans)}
+.sh-msg{display:flex;align-items:center;justify-content:center;gap:6px;min-height:40px;margin:var(--s2) 0 0;color:var(--danger);font:400 14px/20px var(--sans)}
 .sh-msg svg{flex:none}
 .sh-f{flex:none}
 .sh-line svg{flex:none}

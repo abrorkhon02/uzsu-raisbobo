@@ -406,15 +406,24 @@ describe('chat history', () => {
       expect((await historyOf(port, h, OFFICER.id)).limit).toBe(true);
     });
 
-    it('never reports a limit for an exec', async () => {
+    it('never reports a limit for an exec, even with an exhausted member counter for the same id', async () => {
       const { h, port } = await start({ register: capped });
       h.model.repeat(text('ok'));
-      for (const clientId of ['client-0001', 'client-0002', 'client-0003']) await ask(port, signed(h, EXEC.id), 'a question', clientId);
+      const day = '2026-11-08';
+      await h.rawStore.takeMemberRequest(EXEC.id, day, 2);
+      await h.rawStore.takeMemberRequest(EXEC.id, day, 2);
+      expect(await h.rawStore.memberRequestsUsed(EXEC.id, day)).toBe(2);
 
-      expect((await historyOf(port, h, EXEC.id)).limit).toBeUndefined();
+      const history = await historyOf(port, h, EXEC.id);
+      const sent = await ask(port, signed(h, EXEC.id), 'a question', 'client-0001');
+
+      expect(history.limit).toBeUndefined();
+      expect(sent.status).toBe(200);
+      expect((JSON.parse(sent.body) as { answer: { markdown: string }; notice?: string })).toMatchObject({ answer: { markdown: 'ok' } });
+      expect(JSON.parse(sent.body)).not.toHaveProperty('notice');
     });
 
-    it('answers a question over the cap with the limit notice and keeps it out of the history', async () => {
+    it('answers a question over the cap with the limit and no question, and keeps it out of the history', async () => {
       const { h, port } = await start({ register: capped });
       h.model.repeat(text('ok'));
       await ask(port, signed(h, MEMBER.id), 'question one', 'client-0001');
@@ -422,8 +431,22 @@ describe('chat history', () => {
 
       const third = await ask(port, signed(h, MEMBER.id), 'question three', 'client-0003');
 
-      expect(JSON.parse(third.body)).toEqual({ question: { id: FIRST_ID + 4, at: h.now.value.toISOString() }, answer: null, notice: 'limit' });
+      expect(third.status).toBe(200);
+      expect(JSON.parse(third.body)).toEqual({ answer: null, notice: 'limit' });
       expect((await historyOf(port, h, MEMBER.id)).rows.map((row) => row.markdown)).toEqual(['question one', 'ok', 'question two', 'ok']);
+    });
+
+    it('answers 500 and stores nothing when the daily request slot cannot be claimed', async () => {
+      const { h, port } = await start({ register: capped });
+      h.model.repeat(text('ok'));
+      h.failStore('takeMemberRequest');
+
+      const res = await ask(port, signed(h, MEMBER.id), 'question one', 'client-0001');
+
+      expect(res.status).toBe(500);
+      expect(JSON.parse(res.body)).toEqual({ state: 'error' });
+      expect((await historyOf(port, h, MEMBER.id)).rows).toEqual([]);
+      expect(h.model.requests).toHaveLength(0);
     });
   });
 

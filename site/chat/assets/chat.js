@@ -80,6 +80,7 @@ export function createChat({ api, newId, now }) {
     pending: null,
     failed: null,
     limit: false,
+    draft: null,
     selected: null,
     copied: null,
     posted: {},
@@ -94,16 +95,29 @@ export function createChat({ api, newId, now }) {
   };
   const rowOf = (id) => state.rows.find((row) => String(row.id) === String(id));
 
-  const load = async () => {
-    set({ phase: 'loading' });
+  /**
+   * Reads the newest rows and today's limit. `quiet` is the refresh of a chat already on screen: the screen is not
+   * replaced by the loading state, a failed read changes nothing, and a result that arrives after the reader started
+   * something else is dropped.
+   */
+  const fetchHistory = async (quiet) => {
+    if (!quiet) set({ phase: 'loading' });
     const { status, body } = await api.history();
+    if (quiet && (state.phase !== 'ready' || state.pending !== null || state.failed !== null || state.sheet !== null)) return;
     if (status === 403) return set({ phase: 'blocked' });
-    if (status !== 200 || body === null || !Array.isArray(body.rows)) return set({ phase: 'failed' });
+    if (status !== 200 || body === null || !Array.isArray(body.rows)) return quiet ? undefined : set({ phase: 'failed' });
     const rows = body.rows.filter(isRow).map(rowFrom);
-    // Today's limit already used up: the chat opens locked with the same notice a send over the limit leaves.
-    const limit = body.limit === true ? { limit: true, note: { kind: 'info', text: LIMIT_NOTE } } : {};
-    return set({ phase: 'ready', rows, hasMore: body.rows.length >= PAGE_SIZE, ...limit }, 'end');
+    // The limit is set from every read, so a reload of a chat that was locked unlocks it once the day has a free request again.
+    const limit = body.limit === true;
+    const note = limit ? { kind: 'info', text: LIMIT_NOTE } : state.note !== null && state.note.text === LIMIT_NOTE ? null : state.note;
+    const selected = rows.some((row) => row.id === state.selected) ? state.selected : null;
+    return set({ phase: 'ready', rows, hasMore: body.rows.length >= PAGE_SIZE, limit, note, selected }, 'end');
   };
+
+  const load = () => fetchHistory(false);
+
+  /** Reads the history again for a chat the reader is looking at, when nothing of the reader's is in flight. */
+  const refresh = () => (state.phase === 'ready' && state.pending === null && state.failed === null && state.sheet === null ? fetchHistory(true) : Promise.resolve());
 
   const loadOlder = async () => {
     if (state.phase !== 'ready' || !state.hasMore || state.olderBusy) return;
@@ -120,13 +134,16 @@ export function createChat({ api, newId, now }) {
     const { status, body } = await api.send(text, clientId);
     const localId = `l-${clientId}`;
     if (status === 403) return set({ phase: 'blocked', pending: null });
+    // Over today's limit nothing was kept: the bubble goes, the text returns to the field and the chat locks.
+    if (status === 200 && body !== null && typeof body === 'object' && body.notice === 'limit' && (body.question === undefined || body.question === null)) {
+      return set({ rows: state.rows.filter((row) => row.id !== localId), pending: null, limit: true, draft: { text }, note: { kind: 'info', text: LIMIT_NOTE } }, 'end');
+    }
     const ok = status === 200 && body !== null && typeof body === 'object' && body.question !== null && typeof body.question === 'object' && Number.isSafeInteger(body.question.id) && typeof body.question.at === 'string';
     if (!ok) return set({ pending: null, failed: { clientId, text, localId } }, 'end');
     const rows = state.rows.map((row) => (row.id === localId ? { id: body.question.id, role: 'user', at: body.question.at, markdown: text } : row));
     if (isRow({ ...body.answer, role: 'rais' })) rows.push(rowFrom({ ...body.answer, role: 'rais' }));
     const patch = { rows, pending: null };
-    if (body.notice === 'limit') Object.assign(patch, { limit: true, note: { kind: 'info', text: LIMIT_NOTE } });
-    else if (body.notice === 'card_in_chat') Object.assign(patch, { note: { kind: 'info', text: CARD_NOTE } });
+    if (body.notice === 'card_in_chat') Object.assign(patch, { note: { kind: 'info', text: CARD_NOTE } });
     return set(patch, 'end');
   };
 
@@ -136,7 +153,7 @@ export function createChat({ api, newId, now }) {
     const clientId = newId();
     const local = { id: `l-${clientId}`, role: 'user', at: now().toISOString(), markdown: text, local: true };
     const rows = state.rows.filter((row) => state.failed === null || row.id !== state.failed.localId);
-    set({ rows: [...rows, local], pending: { clientId, text }, failed: null, selected: null, sheet: null, note: null }, 'end');
+    set({ rows: [...rows, local], pending: { clientId, text }, failed: null, draft: null, selected: null, sheet: null, note: null }, 'end');
     await dispatch(clientId, text);
   };
 
@@ -204,6 +221,7 @@ export function createChat({ api, newId, now }) {
       return () => listeners.delete(listener);
     },
     load,
+    refresh,
     loadOlder,
     send,
     retry,
@@ -232,6 +250,27 @@ export function submitFrom(chat, field) {
   field.value = '';
   void chat.send(value);
   return true;
+}
+
+/**
+ * Puts a text the chat gave back into the field of the composer, ahead of anything typed since, so neither is lost.
+ * Returns whether there was a draft to put.
+ */
+export function restoreDraft(field, draft) {
+  if (draft === null) return false;
+  field.value = field.value.trim() === '' ? draft.text : `${draft.text}\n${field.value}`;
+  return true;
+}
+
+/**
+ * Replaces the content of the sheet layer and keeps the scroll position of the group list, so a pick in a scrolled
+ * list does not send it back to the top.
+ */
+export function swapSheet(layer, nodes) {
+  const top = layer.querySelector('.rg')?.scrollTop ?? 0;
+  layer.replaceChildren(...nodes);
+  const list = layer.querySelector('.rg');
+  if (list !== null && top > 0) list.scrollTop = top;
 }
 
 // View
@@ -547,6 +586,7 @@ function boot() {
   let copyTimer = 0;
   let opener = null;
   let wasPending = false;
+  let restored = null;
 
   const focusKey = () => {
     const active = document.activeElement;
@@ -581,7 +621,7 @@ function boot() {
     else msgs.removeAttribute('aria-busy');
     msgs.replaceChildren(...build(screen.msgs.nodes));
 
-    layer.replaceChildren(...(screen.sheet === null ? [] : build(screen.sheet)));
+    swapSheet(layer, screen.sheet === null ? [] : build(screen.sheet));
     const modal = screen.sheet !== null;
     stage.inert = modal;
     composer.inert = modal;
@@ -593,6 +633,11 @@ function boot() {
     else if (state.anchor === 'top') msgs.scrollTop = before.top + (msgs.scrollHeight - before.height);
     else msgs.scrollTop = before.top;
     stuck = nearEnd();
+    if (state.draft !== null && state.draft !== restored) {
+      restored = state.draft;
+      restoreDraft(text, state.draft);
+      autosize();
+    }
     text.disabled = screen.composer.locked;
     pill.classList.toggle('dis', state.limit);
     syncSend();
@@ -689,6 +734,10 @@ function boot() {
       event.preventDefault();
       void act(target);
     }
+  });
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') void chat.refresh();
   });
 
   void chat.load();

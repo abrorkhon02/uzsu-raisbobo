@@ -4,7 +4,7 @@ import { MAX_SOURCES, parseAnswer, type AnswerSource, type AnswerTier } from '..
 import { filterMarkdownLinks, linkAllowed, withBotUsername, type LinkPolicy } from '../format/links';
 import type { Person } from '../people';
 import { safeUrl } from '../reminders/html';
-import type { AnswerRank } from '../store/types';
+import type { AnswerRank, MemberRequestOutcome } from '../store/types';
 import { newTurnPings, type TurnFacts } from '../tools/runner';
 import { keepAnswer, type KeepInput, type KeptAnswer } from './keepAnswer';
 import type { LiveStatusHandle } from './liveStatus';
@@ -58,9 +58,11 @@ export type AnswerTurnResult =
       rank: AnswerRank;
       /** Set when the answer is a chat summary: whom it discloses, for the caller to judge its scope again before showing it. */
       summary?: { askerId: number; targetIds: readonly number[]; rank: AnswerRank };
-      /** `limit`: the member's daily cap is used up. `card_in_chat`: the answer is a card posted in the private chat. */
-      notice?: 'limit' | 'card_in_chat';
-    };
+      /** `card_in_chat`: the answer is a card posted in the private chat. */
+      notice?: 'card_in_chat';
+    }
+  /** The member's daily cap is used up: nothing was stored or asked, and there is no question. */
+  | { kind: 'limit'; rank: AnswerRank };
 
 type Path = { tier: 'exec'; person: Person } | { tier: 'member'; officer: boolean };
 
@@ -81,13 +83,18 @@ export async function answerTurn(deps: AnswerTurnDeps, input: AnswerTurnInput): 
 async function runTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: Path): Promise<AnswerTurnResult> {
   const { userId, senderName, text } = input;
   const { memory, store, clock } = deps;
+  // A member takes the day's request slot first, as the private chat does, and the model call carries it on. Over the cap, or
+  // with the cap closed to this member, nothing is stored and no id is given out; a store failure is an error, never a free turn.
+  let slot: MemberRequestOutcome | undefined;
+  if (path.tier === 'member') {
+    const claimed = await deps.assistant.claimMemberRequest(userId);
+    if (claimed === 'failed') throw new Error('member request slot could not be claimed');
+    if (claimed !== 'counted') return { kind: 'limit', rank: path.officer ? 'officer' : 'member' };
+    slot = claimed;
+  }
   const questionId = await store.allocateChatMessageId(userId);
   const askedAt = clock();
   const question = { id: questionId, at: askedAt };
-  // A member at today's cap gets the limit notice before anything is stored or asked: the question is never kept as a row.
-  if (path.tier === 'member' && (await deps.assistant.memberCapReached(userId))) {
-    return { kind: 'answered', question, answer: null, rank: path.officer ? 'officer' : 'member', notice: 'limit' };
-  }
   await memory.record({ chatId: userId, threadId: null, messageId: questionId, senderId: userId, senderName, chatTitle: null, date: askedAt, text });
 
   const stored: Promise<void>[] = [];
@@ -100,7 +107,7 @@ async function runTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: Path)
       ? await askAssistant(deps, { tier: 'exec', question: { text, deep: false, files: [], context: { tier: 'exec', asker: path.person, placement, chat, turn: facts } }, live })
       : await askAssistant(deps, {
           tier: 'member',
-          question: { text, files: [], context: { tier: 'member', askerId: userId, ...(path.officer ? { officer: true } : {}), placement, chat, turn: facts } },
+          question: { text, files: [], ...(slot === undefined ? {} : { slot }), context: { tier: 'member', askerId: userId, ...(path.officer ? { officer: true } : {}), placement, chat, turn: facts } },
           live,
         });
   // A card the turn posted is stored before the turn ends, as in the chat.

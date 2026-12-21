@@ -135,11 +135,11 @@ describe('a web chat turn', () => {
 
     expect(first).toMatchObject({ kind: 'answered', answer: { markdown: 'ok' } });
     expect(h.tg.textsTo(TG.member.id)).toEqual(['ok']);
-    expect(third).toEqual({ kind: 'answered', question: { id: QUESTION_ID + 2, at: h.now.value }, answer: null, rank: 'officer', notice: 'limit' });
+    expect(third).toEqual({ kind: 'limit', rank: 'officer' });
     expect(h.model.requests).toHaveLength(2);
   });
 
-  it('stores no row for a question asked over the member daily cap', async () => {
+  it('stores no row and gives out no id for a question asked over the member daily cap', async () => {
     const h = await harness();
     h.model.repeat(text('ok'));
     await ask(h, TG.member, 'question one');
@@ -147,9 +147,62 @@ describe('a web chat turn', () => {
 
     const third = await ask(h, TG.member, 'question three');
 
-    expect(third).toEqual({ kind: 'answered', question: { id: QUESTION_ID + 4, at: h.now.value }, answer: null, rank: 'officer', notice: 'limit' });
+    expect(third).toEqual({ kind: 'limit', rank: 'officer' });
     expect(await h.rawStore.getChatMessage(TG.member.id, QUESTION_ID + 4)).toBeNull();
     expect((await h.rawStore.getChatMessage(TG.member.id, QUESTION_ID + 2))?.text).toBe('question two');
+    // The refused turn took no id: the next one still to be given out follows the answer to the second question.
+    expect(await h.rawStore.allocateChatMessageId(TG.member.id)).toBe(QUESTION_ID + 4);
+  });
+
+  it('stores no row when another turn takes the last free slot just before this one claims it', async () => {
+    const h = await harness();
+    h.model.repeat(text('ok'));
+    await ask(h, TG.member, 'question one');
+    // One slot is free when this turn starts; another turn takes it just before this one claims it.
+    h.onStore('takeMemberRequest', async () => {
+      h.onStore('takeMemberRequest', null);
+      await h.rawStore.takeMemberRequest(TG.member.id, '2026-11-08', 2);
+    });
+
+    const result = await ask(h, TG.member, 'question two');
+
+    expect(result).toEqual({ kind: 'limit', rank: 'officer' });
+    expect(await h.rawStore.getChatMessage(TG.member.id, QUESTION_ID + 2)).toBeNull();
+    expect(h.model.requests).toHaveLength(1);
+  });
+
+  it('stores no row and fails the turn when the member request slot cannot be claimed', async () => {
+    const h = await harness();
+    h.model.repeat(text('ok'));
+    h.failStore('takeMemberRequest');
+
+    await expect(ask(h, TG.member, 'question one')).rejects.toThrow('member request slot could not be claimed');
+
+    expect(await h.rawStore.getChatMessage(TG.member.id, QUESTION_ID)).toBeNull();
+    expect(h.model.requests).toHaveLength(0);
+    expect(await h.rawStore.allocateChatMessageId(TG.member.id)).toBe(QUESTION_ID);
+  });
+
+  it('takes the one request slot of a member turn before the question is stored, and the model call does not take a second', async () => {
+    const h = await harness();
+    h.model.repeat(text('ok'));
+
+    await ask(h, TG.member, 'question one');
+
+    expect(h.storeCalls.filter((call) => call === 'takeMemberRequest')).toHaveLength(1);
+    expect(await h.rawStore.memberRequestsUsed(TG.member.id, '2026-11-08')).toBe(1);
+  });
+
+  it('never limits an exec, whatever the member counter holds for the same id', async () => {
+    const h = await harness();
+    h.model.repeat(text('ok'));
+    await h.rawStore.takeMemberRequest(TG.amina.id, '2026-11-08', 2);
+    await h.rawStore.takeMemberRequest(TG.amina.id, '2026-11-08', 2);
+
+    const result = await ask(h, TG.amina, 'question one');
+
+    expect(result).toMatchObject({ kind: 'answered', answer: { markdown: 'ok' } });
+    expect(await h.rawStore.memberRequestsUsed(TG.amina.id, '2026-11-08')).toBe(2);
   });
 
   it('returns the fixed IT line for a code answer that shows a code fence once the link rule has run', async () => {

@@ -114,9 +114,11 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     // scope over every chat it discloses are read together and judged once both have settled.
     const [tier, scoped] = await Promise.all([
       answer.access.tier(userId, { fresh: true }),
-      result.summary === undefined ? true : deps.delivery.summaryAllowed({ kind: 'summary', originId: userId, ...result.summary }),
+      result.kind !== 'answered' || result.summary === undefined ? true : deps.delivery.summaryAllowed({ kind: 'summary', originId: userId, ...result.summary }),
     ]);
     if (!holds(tier.kind, result.rank) || !scoped) return { kind: 'refused' };
+    // Over the daily cap: nothing was stored, so there is no question to show, only the limit.
+    if (result.kind === 'limit') return { kind: 'ok', body: { answer: null, notice: 'limit' } };
     const reply = result.answer;
     return {
       kind: 'ok',

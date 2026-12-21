@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { createChat, formatStamp, initials, startTarget, submitFrom, view, type ChatApi, type ChatReply, type ChatSheet, type ViewNode } from '../../site/chat/assets/chat.js';
+import { createChat, formatStamp, initials, restoreDraft, startTarget, submitFrom, swapSheet, view, type ChatApi, type ChatReply, type ChatSheet, type ViewNode } from '../../site/chat/assets/chat.js';
 
 const CTX = { now: '2026-03-10T10:00:00.000Z', locale: 'en-US', timeZone: 'UTC' };
 const PAGE_ID = 'Abcd1234Efgh5678';
@@ -133,6 +133,65 @@ describe('chat screen: history', () => {
     expect(screen.note).toBeNull();
   });
 
+  it('unlocks the chat and drops the limit note when a reload says the limit is no longer reached', async () => {
+    const { api } = fakeApi({ history: [reply(200, { rows: HISTORY, limit: true }), reply(200, { rows: HISTORY })] });
+    const { chat } = chatWith(api);
+    await chat.load();
+    expect(view(chat.state, CTX).composer).toEqual({ locked: true, canSend: false });
+
+    await chat.load();
+    const screen = view(chat.state, CTX);
+
+    expect(screen.composer).toEqual({ locked: false, canSend: true });
+    expect(screen.note).toBeNull();
+  });
+
+  it('keeps a note that is not the limit note when a reload clears the limit', async () => {
+    const { api } = fakeApi({ history: [reply(200, { rows: HISTORY }), reply(200, { rows: HISTORY })], send: [reply(200, { question: { id: 20, at: '2026-03-10T10:00:01.000Z' }, answer: null, notice: 'card_in_chat' })] });
+    const { chat } = chatWith(api);
+    await chat.load();
+    await chat.send('Hello');
+
+    await chat.load();
+
+    expect(view(chat.state, CTX).note?.nodes.map(textIn)).toContain('Rais sent the answer to your Telegram chat.');
+  });
+
+  it('refreshes a chat that is on screen without showing the loading state, and picks up a limit reached elsewhere', async () => {
+    const { api } = fakeApi({ history: [reply(200, { rows: HISTORY }), reply(200, { rows: HISTORY, limit: true })] });
+    const { chat } = chatWith(api);
+    await chat.load();
+    const phases: string[] = [];
+    chat.subscribe((state) => phases.push(state.phase));
+
+    await chat.refresh();
+
+    expect(phases).toEqual(['ready']);
+    expect(view(chat.state, CTX).composer).toEqual({ locked: true, canSend: false });
+  });
+
+  it('keeps the screen as it is when a refresh cannot read the history', async () => {
+    const { api } = fakeApi({ history: [reply(200, { rows: HISTORY }), reply(500, null)] });
+    const { chat } = chatWith(api);
+    await chat.load();
+
+    await chat.refresh();
+
+    expect(chat.state.phase).toBe('ready');
+    expect(chat.state.rows.map((row) => row.id)).toEqual([1, 2, 3]);
+  });
+
+  it('does not refresh while a question is waiting for its answer', async () => {
+    const fake = fakeApi({ history: [reply(200, { rows: [] })] });
+    const { chat } = chatWith({ ...fake.api, send: () => new Promise<ChatReply>(() => undefined) });
+    await chat.load();
+    void chat.send('Hello');
+
+    await chat.refresh();
+
+    expect(fake.calls.history).toHaveLength(1);
+  });
+
   it('keeps the composer on screen for a chat that loaded', async () => {
     const { api } = fakeApi({ history: [reply(200, { rows: [] })] });
     const { chat } = chatWith(api);
@@ -261,14 +320,18 @@ describe('chat screen: post to chat sheet', () => {
     expect(chat.state.sheet?.busy).toBe(false);
   });
 
-  it('says the answer cannot go there, with no retry wording, when the post is refused with 403', async () => {
-    const { chat } = await opened(reply(200, [{ chatId: -1001, title: 'Berlin Team' }]), { post: [reply(403, { state: 'not_available' })] });
+  it.each([
+    ['the canonical 403 body', { state: 'not_available' }],
+    ['an empty 403 body', null],
+  ])('says the answer cannot go there, with no retry wording, when the post is refused with %s', async (_name, body) => {
+    const { chat } = await opened(reply(200, [{ chatId: -1001, title: 'Berlin Team' }]), { post: [reply(403, body)] });
 
     await chat.post();
-    const text = textIn({ tag: 'div', children: view(chat.state, CTX).sheet ?? [] });
+    const sheet = view(chat.state, CTX).sheet ?? [];
+    const alerts = allElements(sheet).filter((node) => node.attrs?.role === 'alert');
 
-    expect(text).toContain('You can’t post this answer there.');
-    expect(text).not.toContain('Try again');
+    expect(alerts.map(textIn)).toEqual(['You can’t post this answer there.']);
+    expect(textIn({ tag: 'div', children: sheet })).not.toContain('Try again');
     expect(chat.state.sheet?.busy).toBe(false);
   });
 
@@ -280,6 +343,22 @@ describe('chat screen: post to chat sheet', () => {
 
     expect(text).toContain('Couldn’t post. Try again.');
     expect(text).not.toContain('You can’t post this answer there.');
+  });
+
+  it('keeps the group list where it was scrolled when the sheet is drawn again', () => {
+    const list = { scrollTop: 240 };
+    const fresh = { scrollTop: 0 };
+    let current: { scrollTop: number } | null = list;
+    const layer = {
+      querySelector: () => current,
+      replaceChildren: () => {
+        current = fresh;
+      },
+    };
+
+    swapSheet(layer, [{}]);
+
+    expect(fresh.scrollTop).toBe(240);
   });
 
   it('builds each target tile from letters and digits only, never punctuation or quotes', async () => {
@@ -371,14 +450,44 @@ describe('chat screen: sending', () => {
     expect(chat.state.pending).toBeNull();
   });
 
-  it('locks the composer after the daily limit notice', async () => {
-    const { chat } = await readyWith([reply(200, { question: { id: 20, at: '2026-03-10T10:00:01.000Z' }, answer: null, notice: 'limit' })]);
+  it('locks the composer with the limit note when the send answers the limit', async () => {
+    const { chat } = await readyWith([reply(200, { answer: null, notice: 'limit' })]);
 
     await chat.send('Hello');
     const screen = view(chat.state, CTX);
 
     expect(screen.composer).toEqual({ locked: true, canSend: false });
     expect(screen.note?.nodes.map(textIn)).toContain('You’ve reached today’s question limit.');
+  });
+
+  it('removes the bubble of a question the limit refused, so no row remains to select', async () => {
+    const { chat } = await readyWith([reply(200, { answer: null, notice: 'limit' })]);
+
+    await chat.send('Hello');
+
+    expect(chat.state.rows).toEqual([]);
+    expect(chat.state.pending).toBeNull();
+    expect(chat.state.failed).toBeNull();
+  });
+
+  it('gives the refused question back as the draft of the field, ahead of what was typed since', async () => {
+    const { chat } = await readyWith([reply(200, { answer: null, notice: 'limit' })]);
+
+    await chat.send('Hello');
+    const empty = { value: '' };
+    const typed = { value: 'and one more thing' };
+
+    expect(restoreDraft(empty, chat.state.draft)).toBe(true);
+    expect(restoreDraft(typed, chat.state.draft)).toBe(true);
+    expect(empty.value).toBe('Hello');
+    expect(typed.value).toBe('Hello\nand one more thing');
+  });
+
+  it('puts nothing in the field when there is no draft', () => {
+    const field = { value: 'typed' };
+
+    expect(restoreDraft(field, null)).toBe(false);
+    expect(field.value).toBe('typed');
   });
 
   describe('the field of the composer', () => {
