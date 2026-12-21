@@ -29,6 +29,18 @@ const FILLER = new Set(['the', 'of', 'uzsu', 'group', 'chat']);
 
 const telling = (name: string): string[] => nameWords(name).filter((word) => !FILLER.has(word));
 
+/** The titles of the current group and of the groups the asker is stored as a member of, by chat id. */
+async function ownTitles(context: NamedChatContext, store: Pick<Store, 'listGroupMemberships' | 'chatTitles'>): Promise<Map<number, string>> {
+  const own = (await store.listGroupMemberships()).filter((row) => row.telegramId === context.askerTelegramId && row.status === 'member').map((row) => row.chatId);
+  return store.chatTitles([...new Set([...(context.privateChat ? [] : [context.chatId]), ...own])]);
+}
+
+/** A stored row can be stale: another chat counts only while Telegram says the asker is in it now. */
+async function inChatNow(chatId: number, context: NamedChatContext): Promise<'allowed' | 'denied' | 'unknown'> {
+  if (!context.privateChat && chatId === context.chatId) return 'allowed';
+  return context.memberNow === undefined ? 'unknown' : context.memberNow(chatId);
+}
+
 /**
  * The chat a person names: "this", or a title among the chats they are in, compared by its telling words. With
  * `partial`, for a read that shows the title it found, the only title holding all the words asked for also counts.
@@ -43,32 +55,40 @@ export async function resolveNamedChat(
     if (context.privateChat) return { ok: false, reason: 'this-in-private' };
     return { ok: true, chatId: context.chatId, title: (await store.chatTitles([context.chatId])).get(context.chatId) ?? null };
   }
-  const own = (await store.listGroupMemberships()).filter((row) => row.telegramId === context.askerTelegramId && row.status === 'member').map((row) => row.chatId);
-  const titles = await store.chatTitles([...new Set([...(context.privateChat ? [] : [context.chatId]), ...own])]);
   const wanted = telling(chat);
   if (wanted.length === 0) return { ok: false, reason: 'not-in-chat' };
+  const titles = await ownTitles(context, store);
   const chats = [...titles].map(([id, title]) => ({ id, words: telling(title) }));
   const exact = chats.filter(({ words }) => words.join(' ') === wanted.join(' '));
   const found = exact.length > 0 || !options.partial ? exact : chats.filter(({ words }) => wanted.every((word) => words.includes(word)));
   if (found.length !== 1) return { ok: false, reason: found.length === 0 ? 'not-in-chat' : 'several' };
   const chatId = found[0]!.id;
   const named = { ok: true as const, chatId, title: titles.get(chatId) ?? null };
-  if (!context.privateChat && chatId === context.chatId) return named;
-  // A stored row can be stale; another chat is named only while Telegram says the asker is in it now.
-  const status = context.memberNow === undefined ? 'unknown' : await context.memberNow(chatId);
+  const status = await inChatNow(chatId, context);
   if (status === 'allowed') return named;
   return { ok: false, reason: status === 'denied' ? 'not-in-chat' : 'unchecked' };
 }
 
-/** The titles of the asker's groups a message names by all their telling words in a row, longest first. */
-export async function groupsNamedIn(text: string, askerTelegramId: number, store: Pick<Store, 'listGroupMemberships' | 'chatTitles'>): Promise<string[]> {
+/** Asks about membership in English, German, Russian or Uzbek; needed before a one-word title counts as naming a group. */
+const ASKS_WHO = /(?<!\p{L})(who|whos|member|members|wer|mitglied|mitglieder|кто|участники|состав|kim|kimlar|azolari|a['’ʻ‘]zolari)(?!\p{L})/iu;
+
+/**
+ * The asker's groups a message names by all the telling words of their title in a row. A one-word title ("UzSU
+ * Germany") is an ordinary word, so it counts only in a question about who is somewhere. A title inside a longer named one is left out.
+ */
+export async function groupsNamedIn(
+  text: string,
+  context: NamedChatContext,
+  store: Pick<Store, 'listGroupMemberships' | 'chatTitles'>,
+): Promise<{ chatId: number; title: string }[]> {
   const said = ` ${telling(text).join(' ')} `;
-  if (said.trim() === '') return [];
-  const own = (await store.listGroupMemberships()).filter((row) => row.telegramId === askerTelegramId && row.status === 'member').map((row) => row.chatId);
-  const titles = new Set((await store.chatTitles(own)).values());
-  return [...titles]
-    .filter((title) => telling(title).length > 0 && said.includes(` ${telling(title).join(' ')} `))
-    .sort((a, b) => b.length - a.length || a.localeCompare(b));
+  const asksWho = ASKS_WHO.test(text);
+  const named = [...(await ownTitles(context, store))]
+    .map(([chatId, title]) => ({ chatId, title, words: telling(title) }))
+    .filter(({ words }) => words.length > (asksWho ? 0 : 1) && said.includes(` ${words.join(' ')} `));
+  const whole = named.filter(({ words }) => !named.some((other) => other.words.length > words.length && ` ${other.words.join(' ')} `.includes(` ${words.join(' ')} `)));
+  const now = await Promise.all(whole.map(({ chatId }) => inChatNow(chatId, context)));
+  return whole.filter((_, index) => now[index] === 'allowed').map(({ chatId, title }) => ({ chatId, title }));
 }
 
 /** The current members of a chat, as entries of the given register; members without an entry are only counted. */

@@ -66,7 +66,6 @@ import {
   DEFAULT_WHATS_NEW_COUNT,
   MAX_PEOPLE_RESULTS,
   MAX_ROSTER_RESULTS,
-  MAX_ROSTERS_UPFRONT,
   MEMORY_TOOL_NAMES,
   NOTION_WRITE_TOOLS,
   FOLLOW_UP_TOOLS,
@@ -395,6 +394,9 @@ function stepWhat(step: ToolInput<'linear_batch'>['steps'][number]): string {
       return `comment on ${step.identifier}`;
   }
 }
+
+/** The largest group whose members are given to the model before it answers. */
+const MAX_ROSTER_UPFRONT = 30;
 
 /** Why a linear_batch step cannot go on its card, or null when the error should fail the whole call. */
 function stepProblem(error: unknown): string | null {
@@ -1229,13 +1231,27 @@ export class ToolRunner {
 
   /**
    * The member lists of the groups a message names, looked up before the model answers, so that an earlier answer
-   * saying a list cannot be seen is never repeated. For execs only, by the same checks as find_people.
+   * saying a list cannot be seen is never repeated. For execs only, never in a page follow-up, and without emails:
+   * find_people gives those when they are asked for. A large group is left to find_people too.
    */
   async rostersNamedIn(text: string, context: ToolContext): Promise<string[]> {
-    if (context.tier !== 'exec') return [];
-    const titles = (await groupsNamedIn(text, context.asker.telegramId, this.options.store)).slice(0, MAX_ROSTERS_UPFRONT);
-    const found = await Promise.all(titles.map((chat) => this.findPeople({ chat }, context)));
-    return found.flatMap((outcome) => (outcome.isError || typeof outcome.content !== 'string' ? [] : [outcome.content]));
+    if (context.tier !== 'exec' || context.turn?.followUpContext !== undefined) return [];
+    const { store } = this.options;
+    const groups = await groupsNamedIn(text, this.namedChatContext(context, context.asker.telegramId), store);
+    if (groups.length === 0) return [];
+    const register = await store.findRegisterPeople({ limit: INVITEE_REGISTER_SCAN });
+    if (register.length >= INVITEE_REGISTER_SCAN) return [];
+    const rosters = await Promise.all(groups.map(async ({ chatId, title }) => ({ title, ...(await chatRoster(chatId, register, store)) })));
+    return rosters
+      .filter(({ known }) => known > 0 && known <= MAX_ROSTER_UPFRONT)
+      .map(({ title, known, people, notInRegister }) =>
+        JSON.stringify({
+          chat: title,
+          members_known: known,
+          people: people.map((person) => ({ name: person.name, mention: mentionToken(person), team: person.team, role: person.role })).sort((a, b) => a.name.localeCompare(b.name)),
+          ...(notInRegister > 0 ? { not_in_register: notInRegister } : {}),
+        }),
+      );
   }
 
   /** Who asks and from where, for naming a chat; another chat counts only while Telegram says the asker is in it. */

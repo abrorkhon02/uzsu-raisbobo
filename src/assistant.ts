@@ -798,9 +798,8 @@ export class Assistant {
     return blocks;
   }
 
-  /** The member lists of the groups the question names; none in a page follow-up, and none when the lookup fails. */
+  /** The member lists of the groups the question names; none when the lookup fails. */
   private async rosters(turn: Turn): Promise<string[]> {
-    if (turn.context.turn?.followUpContext !== undefined) return [];
     try {
       return await this.options.tools.rostersNamedIn(turn.text, turn.context);
     } catch (error) {
