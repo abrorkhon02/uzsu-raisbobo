@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import type { AccessRegister } from '../../src/accessRegister';
+import { AnswerDelivery } from '../../src/bot/answerDelivery';
 import { OPEN_FULL_ANSWER_BUTTON } from '../../src/copy';
 import { FIRST_ALLOCATED_CHAT_MESSAGE_ID } from '../../src/store/types';
 import { PAGE_CSP, startWebServer, type WebServer } from '../../src/web/server';
@@ -69,6 +70,11 @@ async function start(options: { chat?: boolean; pages?: boolean; siteDir?: strin
     clockReads.onRead?.();
     return h.now.value;
   };
+  // A test that waits out a 429 differently from the harness gets its own delivery on the same transport and clock.
+  const delivery =
+    options.sleep === undefined
+      ? h.app.delivery
+      : new AnswerDelivery({ api: h.app.bot.api, access: h.app.access, store: h.app.answerDeps.store, clock: () => h.now.value, logger: h.logger, sleep: options.sleep });
   server = await startWebServer({
     port: 0,
     logger: h.logger,
@@ -76,7 +82,7 @@ async function start(options: { chat?: boolean; pages?: boolean; siteDir?: strin
     ...(options.siteDir === undefined ? {} : { siteDir: options.siteDir }),
     ...(options.chat === false
       ? {}
-      : { chat: { answer: { ...h.app.answerDeps, botUsername: () => h.app.bot.botInfo.username }, api: h.app.bot.api, botToken: TOKEN, now, ...(options.sleep === undefined ? {} : { sleep: options.sleep }) } }),
+      : { chat: { answer: { ...h.app.answerDeps, botUsername: () => h.app.bot.botInfo.username }, delivery, botToken: TOKEN, now } }),
   });
   return { h, port: server.port, clockReads };
 }
@@ -622,6 +628,58 @@ describe('chat post', () => {
     expect(h.tg.messagesTo(MEMBERS)).toEqual([]);
     expect(created).toHaveLength(1);
     expect(await h.rawStore.getAnswerPage(created[0]!)).toBeNull();
+  });
+
+  it('refuses a page post whose membership lookup right before the send gives no answer, sends nothing and deletes the page', async () => {
+    const { h, port } = await start({ pages: true });
+    const answerId = await answered(h, port, MEMBER.id, LONG, 'post-lookup-001');
+    const store = h.app.answerDeps.store;
+    const original = store.createAnswerPage.bind(store);
+    const created: string[] = [];
+    let armed = false;
+    let lookups = 0;
+    // The decision reads the poster's tier first, then the target membership last: that last lookup gets no answer.
+    h.tg.onCall = (method) => {
+      if (!armed || method !== 'getChatMember') return;
+      lookups += 1;
+      if (lookups === 3) h.tg.failNext('getChatMember', 500, 'Internal Server Error');
+    };
+    vi.spyOn(store, 'createAnswerPage').mockImplementation(async (page) => {
+      created.push(page.id);
+      armed = true;
+      return original(page);
+    });
+
+    const res = await share(h, port, MEMBER.id, answerId, MEMBERS);
+
+    expect(res.status).toBe(403);
+    expect(res.body).toBe(REFUSED);
+    expect(h.tg.messagesTo(MEMBERS)).toEqual([]);
+    expect(created).toHaveLength(1);
+    expect(await h.rawStore.getAnswerPage(created[0]!)).toBeNull();
+  });
+
+  it.each([
+    { name: 'refused by the audience check before the send', retained: false, arrange: (h: Harness) => h.tg.setStatus(MEMBERS, MEMBER.id, 'left') },
+    { name: 'rejected by Telegram', retained: false, arrange: (h: Harness) => h.tg.failNext('sendMessage', 403, 'Forbidden: bot was kicked from the supergroup chat') },
+    { name: 'timed out without an answer from Telegram', retained: true, arrange: (h: Harness) => h.tg.throwNext('sendMessage') },
+    { name: 'acknowledged by Telegram', retained: true, arrange: () => undefined },
+  ])('group page of a post is retained=$retained when its button message is $name', async ({ retained, arrange }) => {
+    const { h, port } = await start({ pages: true });
+    const answerId = await answered(h, port, MEMBER.id, LONG, 'post-fate-00001');
+    const store = h.app.answerDeps.store;
+    const original = store.createAnswerPage.bind(store);
+    const created: string[] = [];
+    vi.spyOn(store, 'createAnswerPage').mockImplementation(async (page) => {
+      created.push(page.id);
+      arrange(h);
+      return original(page);
+    });
+
+    await share(h, port, MEMBER.id, answerId, MEMBERS);
+
+    expect(created).toHaveLength(1);
+    expect((await h.rawStore.getAnswerPage(created[0]!)) !== null).toBe(retained);
   });
 
   it('keeps the group page when the send of the button message fails without an answer from Telegram', async () => {

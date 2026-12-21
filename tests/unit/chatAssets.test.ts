@@ -38,7 +38,7 @@ async function start(): Promise<number> {
     logger: h.logger,
     calendar: null,
     pages: { store: await makeStore(), access, botToken: TOKEN, now: () => NOW },
-    chat: { answer: { ...h.app.answerDeps, botUsername: () => h.app.bot.botInfo.username }, api: h.app.bot.api, botToken: TOKEN, now: () => h.now.value },
+    chat: { answer: { ...h.app.answerDeps, botUsername: () => h.app.bot.botInfo.username }, delivery: h.app.delivery, botToken: TOKEN, now: () => h.now.value },
   });
   return server.port;
 }

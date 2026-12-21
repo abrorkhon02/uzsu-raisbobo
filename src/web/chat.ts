@@ -1,25 +1,21 @@
-import type { Api } from 'grammy';
 import { TIER_RANK, type Tier } from '../access';
 import { answerTurn, type AnswerTurnDeps, type AnswerTurnResult } from '../bot/answerTurn';
 import { keepAnswer } from '../bot/keepAnswer';
-import { MAX_RETRY_ATTEMPTS, MAX_RETRY_DELAY_SECONDS } from '../bot/rateLimitRetry';
-import { deliverAnswer } from '../format/deliver';
+import type { AnswerDelivery } from '../bot/answerDelivery';
 import { DETAILS_MARKER } from '../format/html';
 import { unaskedPolicy, withBotUsername } from '../format/links';
 import { pageExpired, pageLink } from '../pages/answerPages';
 import type { AnswerPage, AnswerRank, ChatRowCursor } from '../store/types';
-import { realSleep, type Sleep } from '../text';
 
 /** What the web chat routes need; without it they answer 404. */
 export interface ChatDeps {
   /** The deps of a web chat turn; `answer.access` is the access every chat route reads. */
   answer: AnswerTurnDeps;
-  api: Pick<Api, 'sendMessage'>;
+  /** The only path a post's answer takes to Telegram. */
+  delivery: Pick<AnswerDelivery, 'deliver'>;
   botToken: string;
   /** The clock for sign-in age, the rate limit and the replay window; defaults to the system clock. */
   now?: () => Date;
-  /** The wait of a post's 429 retry; defaults to a real timer. */
-  sleep?: Sleep;
 }
 
 export type ChatAction = 'send' | 'history' | 'targets' | 'post';
@@ -59,7 +55,6 @@ const holds = (now: Tier['kind'], rank: AnswerRank): boolean => TIER_RANK[now] >
 export function createChatApi(deps: ChatDeps): ChatApi {
   const { answer } = deps;
   const now = deps.now ?? (() => new Date());
-  const sleep = deps.sleep ?? realSleep;
   const replays = new Map<string, ReplayEntry>();
   const posts = new Map<number, number[]>();
 
@@ -193,16 +188,6 @@ export function createChatApi(deps: ChatDeps): ChatApi {
    * every message Telegram is asked to send, the plain-text fallback included. The text keeps no sources, untrusted
    * links are dropped, and the group's memory keeps no copy.
    */
-  /** Deletes a group page whose post did not go out; a failure is logged with the page id only. */
-  const dropPage = async (id: string): Promise<void> => {
-    try {
-      await answer.store.deleteAnswerPage(id);
-      answer.logger.info({ event: 'answer_page_dropped', pageId: id }, 'answer page of an unsent post deleted');
-    } catch {
-      answer.logger.warn({ event: 'answer_page_drop_failed', pageId: id }, 'answer page of an unsent post not deleted');
-    }
-  };
-
   const post = async (userId: number, body: Record<string, unknown>): Promise<ChatOutcome> => {
     const { answerId, targetChatId } = body;
     if (typeof answerId !== 'number' || !Number.isInteger(answerId) || answerId < MIN_MESSAGE_ID || answerId > MAX_MESSAGE_ID) return { kind: 'bad_request' };
@@ -229,23 +214,12 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     }
     /** Whether a poster holding `kind` may post this answer into the target group. */
     const fits = (kind: Tier['kind']): boolean => kind !== 'none' && holds(kind, rank) && target.kind === (rank !== 'member' || kind !== 'member' ? 'exec' : 'members');
-    /**
-     * The one guard of the post, run right before every send attempt, each plain piece and 429 retry included: the tier
-     * and the target membership are read fresh and conclusively first, and only after the last of those lookups are the
-     * group's configuration and the page's age judged, on a clock read taken then. Any no stops the post.
-     */
-    const allowed = async (): Promise<boolean> => {
-      if (!fits((await access.tier(userId, { fresh: true, conclusive: true })).kind)) return false;
-      if (!(await access.inGroup(userId, target.chatId, { fresh: true }))) return false;
-      return access.group(target.chatId) !== undefined && (page === null || !pageExpired(page.createdAt, now()));
-    };
     if (!fits(tier.kind) || !(await access.inGroup(userId, target.chatId, { fresh: true }))) return { kind: 'refused' };
 
     // The page holds the summary, a blank line and the details; a page that does not start with the row's summary is split again.
     const lead = `${row.text}\n\n`;
     const text = page === null ? row.text : page.markdown.startsWith(lead) ? `${row.text}\n${DETAILS_MARKER}\n${page.markdown.slice(lead.length)}` : page.markdown;
 
-    const sent: number[] = [];
     const botUsername = answer.botUsername?.();
     const links = unaskedPolicy(withBotUsername(answer.linkTargets, botUsername));
     const { pages } = answer;
@@ -270,39 +244,26 @@ export function createChatApi(deps: ChatDeps): ChatApi {
         row: null,
       },
     );
-    // The group's page is deleted only when the message carrying its button is known not to have gone out: refused by
-    // the guard, never reached, or refused by Telegram. A send with an unknown outcome keeps it until the 30-day purge.
-    let button: 'sent' | 'unknown' | null = null;
-    let complete = false;
-    try {
-      complete = await deliverAnswer(
-        {
-          api: deps.api,
-          logger: answer.logger,
-          placement: { chatId: target.chatId },
-          allowed,
-          tier: answerTier,
-          links,
-          ...(kept.page?.button === undefined ? {} : { paged: { summary: kept.page.summary, button: kept.page.button } }),
-          sent: (messageId) => {
-            sent.push(messageId);
-          },
-          pageButton: (outcome) => {
-            button = outcome.state;
-          },
-          guarded: { sleep, maxAttempts: MAX_RETRY_ATTEMPTS, maxDelaySeconds: MAX_RETRY_DELAY_SECONDS },
-        },
+    // The delivery deletes the group page only when the message carrying its button is known not to have gone out; a send
+    // with an unknown outcome keeps it until the 30-day purge.
+    const result = await deps.delivery.deliver({
+      audience: { kind: 'post', posterId: userId, targetId: target.chatId, rank, sourceCreatedAt: page?.createdAt ?? null },
+      payload: {
+        kind: 'answer',
+        tier: answerTier,
+        links,
+        ...(kept.page?.button === undefined ? {} : { paged: { summary: kept.page.summary, button: kept.page.button } }),
         text,
-        [],
-      );
-    } finally {
-      if (kept.page !== null && button === null) await dropPage(kept.page.id);
-    }
-    const [first] = sent;
+        sources: [],
+      },
+      placement: {},
+      ...(kept.page === null ? {} : { newGroupPage: kept.page.id }),
+    });
+    const [first] = result.acknowledged;
     if (first === undefined) return { kind: 'refused' };
     // Stopped after some of it went out: the group holds a part of the answer and no page button.
-    if (!complete) return { kind: 'partial', count: sent.length };
-    return { kind: 'ok', count: sent.length, body: { messageId: first } };
+    if (result.state !== 'complete') return { kind: 'partial', count: result.acknowledged.length };
+    return { kind: 'ok', count: result.acknowledged.length, body: { messageId: first.messageId } };
   };
 
   return {

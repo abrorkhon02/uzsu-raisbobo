@@ -361,7 +361,7 @@ async function main(): Promise<void> {
       ...(pagesOn
         ? {
             pages: { store, access: app.access, botToken: env.BOT_TOKEN },
-            chat: { answer: { ...app.answerDeps, botUsername: () => app.bot.botInfo.username }, api: app.bot.api, botToken: env.BOT_TOKEN },
+            chat: { answer: { ...app.answerDeps, botUsername: () => app.bot.botInfo.username }, delivery: app.delivery, botToken: env.BOT_TOKEN },
           }
         : {}),
     }).catch((error: unknown) => {
