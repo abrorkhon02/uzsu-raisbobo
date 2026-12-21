@@ -179,6 +179,10 @@ export interface ChatMessageRecord {
   bot?: boolean;
   /** Set by `getChatMessage` on the bot's own answers: the tier the answer was stored under. Writes ignore it. */
   answerTier?: 'exec' | 'member';
+  /** Set by `getChatMessage` on the bot's own answers: the answer's access rank, null on a row written before ranks. Writes ignore it. */
+  answerRank?: AnswerRank | null;
+  /** Set by `getChatMessage` on the bot's own answers shown on a page: the page id. Writes ignore it. */
+  answerPageId?: string;
 }
 
 /** The exchange one of the bot's own rows belongs to: the question it answered and who asked it. */
@@ -190,6 +194,8 @@ export interface ChatAnswerOf {
   tier: 'exec' | 'member';
   /** A confirmation card, not an answer text. */
   card: boolean;
+  /** The access rank of the answer: who may still read or post it. */
+  rank: AnswerRank;
   /** The answer page the answer was shown on, when it was. */
   pageId?: string;
 }
@@ -207,6 +213,8 @@ export interface ChatContextRow {
   card: boolean;
   /** The answer page one of the bot's rows links to; absent when it links to none. */
   pageId?: string;
+  /** The access rank of one of the bot's answers; null on a row written before ranks, absent on a person's row. */
+  rank?: AnswerRank | null;
 }
 
 /** A place in the newest-first order of a chat's messages: by time, then by message id. */
@@ -228,6 +236,8 @@ export interface ChatContextQuery {
   limit: number;
   /** False leaves out the bot's rows stored under the exec tier, for anyone who is not an exec right now. */
   includeExecRows: boolean;
+  /** False also leaves out the bot's answers of the officer rank, for anyone who is not an officer or an exec right now. Absent means true. */
+  includeOfficerRows?: boolean;
   /** Only the rows after this place in the newest-first order: an earlier time, or the same time and a lower message id. */
   before?: ChatRowCursor;
 }
@@ -246,6 +256,8 @@ export interface ChatMessageQuery {
   limit: number;
   /** False leaves out the bot's rows stored under the exec tier, for anyone who is not an exec right now. */
   includeExecRows: boolean;
+  /** False also leaves out the bot's answers of the officer rank, for anyone who is not an officer or an exec right now. Absent means true. */
+  includeOfficerRows?: boolean;
   /** When given, terms are not required: the rows of these senders qualify, newest first. */
   senderIds?: readonly number[];
 }
@@ -660,8 +672,14 @@ export interface CalendarLinkRequest extends NewCalendarLinkRequest {
   revokedAt: Date | null;
 }
 
+/**
+ * The access rank of a bot answer: `exec` answered on the exec path, `officer` on the member path with officer-only
+ * data, `member` otherwise. A reader or a poster needs at least this rank right now.
+ */
+export type AnswerRank = 'exec' | 'officer' | 'member';
+
 /** The tier an answer was produced under; a page opens only for a reader of at least this tier. */
-export type PageTier = 'exec' | 'officer' | 'member';
+export type PageTier = AnswerRank;
 
 /** A long model answer stored as a page; the id is the only public handle. */
 export interface AnswerPage {
@@ -678,21 +696,13 @@ export interface AnswerPage {
   createdAt: Date;
 }
 
-/** What is left of a deleted page: its id and when it went. */
+/** What is left of a deleted page: its id, its gate (the page's chat, asker and required tier) and when it went. */
 export interface AnswerPageTombstone {
   id: string;
+  chatId: number;
+  askerId: number;
+  requiredTier: PageTier;
   deletedAt: Date;
-}
-
-/** A follow-up question asked on a page, and its answer. */
-export interface AnswerFollowUp {
-  id: string;
-  pageId: string;
-  userId: number;
-  question: string;
-  answer: string;
-  postedAt: Date | null;
-  createdAt: Date;
 }
 
 /** What one run of the page purge removed. */
@@ -1128,11 +1138,8 @@ export interface Store extends ReminderStore {
   /** The record of a deleted page, or null when the id was never deleted or its record is gone. */
   getAnswerPageTombstone(id: string): Promise<AnswerPageTombstone | null>;
   /**
-   * The daily page purge, in one transaction: deletes the pages created before `pagesBefore` with their follow-ups,
-   * writes one tombstone per deleted page at `now`, and deletes the tombstones older than `tombstonesBefore`.
+   * The page purge, in one transaction: deletes the pages created before `pagesBefore`, writes one tombstone per
+   * deleted page at `now` with the page's gate, and deletes the tombstones older than `tombstonesBefore`.
    */
   purgeAnswerPages(pagesBefore: Date, tombstonesBefore: Date, now: Date): Promise<AnswerPagePurge>;
-  createAnswerFollowUp(followUp: AnswerFollowUp): Promise<void>;
-  /** One person's follow-ups on a page, oldest first. */
-  listAnswerFollowUps(pageId: string, userId: number): Promise<AnswerFollowUp[]>;
 }

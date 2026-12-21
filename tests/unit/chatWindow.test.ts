@@ -89,7 +89,7 @@ async function exchange(store: MemoryStore, spec: Exchange = {}): Promise<number
       chatTitle: null,
       date: new Date(asked.getTime() + MINUTE),
       text: line.text,
-      answer: { replyTo: questionId, askerId, tier: spec.tier ?? 'exec', card: line.card ?? false },
+      answer: { replyTo: questionId, askerId, tier: spec.tier ?? 'exec', rank: spec.tier ?? 'exec', card: line.card ?? false },
     });
   }
   return questionId;

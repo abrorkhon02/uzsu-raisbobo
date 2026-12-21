@@ -11,7 +11,6 @@ import { FIRST_ALLOCATED_CHAT_MESSAGE_ID, REMINDER_CLAIM_LEASE_MS } from '../../
 import type {
   CalendarAccount,
   CalendarLinkRequest,
-  AnswerFollowUp,
   AnswerPage,
   AnswerPagePurge,
   AnswerPageTombstone,
@@ -110,10 +109,9 @@ export class MemoryStore extends MemoryReminderStore implements Store {
   readonly calendarLinkRequests = new Map<string, CalendarLinkRequest>();
   /** Meetings Rais created, by id. */
   readonly calendarMeetings = new Map<string, CalendarMeeting>();
-  /** Answer pages, their tombstones and their follow-ups, by id. */
+  /** Answer pages and their tombstones, by id. */
   readonly answerPages = new Map<string, AnswerPage>();
   readonly answerPageTombstones = new Map<string, AnswerPageTombstone>();
-  readonly answerFollowUps = new Map<string, AnswerFollowUp>();
 
   createPending(action: NewPendingAction): Promise<void> {
     if (this.pending.has(action.id)) return Promise.reject(new Error('duplicate id'));
@@ -635,7 +633,8 @@ export class MemoryStore extends MemoryReminderStore implements Store {
   /** Stored chat messages by "<chatId>:<messageId>". */
   readonly chatMessages = new Map<string, ChatMessageRecord>();
   /** The exchange columns of the bot's own rows, by the same key; reads of a row leave them out. */
-  readonly chatAnswers = new Map<string, ChatAnswerOf>();
+  /** The exchange of each of the bot's rows; a test may set `rank` to null to stand for a row written before ranks. */
+  readonly chatAnswers = new Map<string, Omit<ChatAnswerOf, 'rank'> & { rank: ChatAnswerOf['rank'] | null }>();
   readonly savedFacts: SavedFact[] = [];
   /** The action id of each fact a card saved, by fact id; unique like saved_facts.action_id. */
   readonly factActions = new Map<string, string>();
@@ -660,8 +659,15 @@ export class MemoryStore extends MemoryReminderStore implements Store {
   getChatMessage(chatId: number, messageId: number): Promise<ChatMessageRecord | null> {
     const key = `${chatId}:${messageId}`;
     const row = this.chatMessages.get(key);
-    const tier = this.chatAnswers.get(key)?.tier;
-    return Promise.resolve(row ? { ...row, ...(tier === undefined ? {} : { answerTier: tier }) } : null);
+    const answer = this.chatAnswers.get(key);
+    return Promise.resolve(
+      row
+        ? {
+            ...row,
+            ...(answer === undefined ? {} : { answerTier: answer.tier, answerRank: answer.rank, ...(answer.pageId === undefined ? {} : { answerPageId: answer.pageId }) }),
+          }
+        : null,
+    );
   }
 
   deleteChatMessage(chatId: number, messageId: number): Promise<boolean> {
@@ -675,7 +681,8 @@ export class MemoryStore extends MemoryReminderStore implements Store {
       if (message.chatId !== query.chatId || message.threadId !== query.threadId || message.date < query.since) continue;
       if (message.text === '' || message.messageId === query.excludeMessageId) continue;
       const answer = this.chatAnswers.get(key);
-      if (answer && !query.includeExecRows && answer.tier === 'exec') continue;
+      if (answer && !query.includeExecRows && (answer.tier === 'exec' || answer.rank === 'exec')) continue;
+      if (answer && query.includeOfficerRows === false && answer.rank === 'officer') continue;
       if (answer && !this.chatMessages.has(`${query.chatId}:${answer.replyTo}`)) continue;
       const { before } = query;
       if (before && !(message.date < before.date || (message.date.getTime() === before.date.getTime() && message.messageId < before.messageId))) continue;
@@ -688,6 +695,7 @@ export class MemoryStore extends MemoryReminderStore implements Store {
         bot: answer !== undefined,
         card: answer?.card ?? false,
         ...(answer?.pageId === undefined ? {} : { pageId: answer.pageId }),
+        ...(answer === undefined ? {} : { rank: answer.rank }),
       });
     }
     return Promise.resolve(
@@ -710,7 +718,11 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     const chats = new Set(query.chatIds);
     const found = [...this.chatMessages.values()]
       .filter((m) => chats.has(m.chatId) && m.date >= query.since && (query.until === undefined || m.date <= query.until))
-      .filter((m) => query.includeExecRows || this.chatAnswers.get(`${m.chatId}:${m.messageId}`)?.tier !== 'exec')
+      .filter((m) => {
+        const answer = this.chatAnswers.get(`${m.chatId}:${m.messageId}`);
+        if (answer && !query.includeExecRows && (answer.tier === 'exec' || answer.rank === 'exec')) return false;
+        return !(answer && query.includeOfficerRows === false && answer.rank === 'officer');
+      })
       .filter((m) => {
         const answer = this.chatAnswers.get(`${m.chatId}:${m.messageId}`);
         return !answer || this.chatMessages.has(`${m.chatId}:${answer.replyTo}`);
@@ -1573,25 +1585,10 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     for (const [id, row] of this.answerPages) {
       if (row.createdAt >= pagesBefore) continue;
       this.answerPages.delete(id);
-      this.answerPageTombstones.set(id, { id, deletedAt: now });
-      for (const [followId, followUp] of this.answerFollowUps) if (followUp.pageId === id) this.answerFollowUps.delete(followId);
+      this.answerPageTombstones.set(id, { id, chatId: row.chatId, askerId: row.askerId, requiredTier: row.requiredTier, deletedAt: now });
       pages += 1;
     }
     return Promise.resolve({ pages, tombstones });
-  }
-
-  createAnswerFollowUp(followUp: AnswerFollowUp): Promise<void> {
-    if (!this.answerPages.has(followUp.pageId)) return Promise.reject(new Error('no such page'));
-    if (this.answerFollowUps.has(followUp.id)) return Promise.reject(new Error('duplicate id'));
-    this.answerFollowUps.set(followUp.id, structuredClone(followUp));
-    return Promise.resolve();
-  }
-
-  listAnswerFollowUps(pageId: string, userId: number): Promise<AnswerFollowUp[]> {
-    const rows = [...this.answerFollowUps.values()]
-      .filter((row) => row.pageId === pageId && row.userId === userId)
-      .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime() || (a.id < b.id ? -1 : 1));
-    return Promise.resolve(structuredClone(rows));
   }
 }
 

@@ -2,13 +2,11 @@ import type { Question, MemberQuestion, Reply } from '../assistant';
 import { CODE_WITHHELD_NOTICE, withholdAnswer } from '../code/agent';
 import { MAX_SOURCES, parseAnswer, type AnswerSource, type AnswerTier } from '../format/answer';
 import { filterMarkdownLinks, linkAllowed, withBotUsername, type LinkPolicy } from '../format/links';
-import { errorSummary } from '../logger';
-import { needsPage, newPageId } from '../pages/answerPages';
 import type { Person } from '../people';
 import { safeUrl } from '../reminders/html';
-import type { PageTier } from '../store/types';
-import { truncate } from '../text';
+import type { AnswerRank } from '../store/types';
 import { newTurnPings, type TurnFacts } from '../tools/runner';
+import { keepAnswer, type KeepInput, type KeptAnswer } from './keepAnswer';
 import type { LiveStatusHandle } from './liveStatus';
 import type { MessageHandlerOptions } from './messages';
 
@@ -28,9 +26,6 @@ export async function askAssistant(deps: Pick<MessageHandlerOptions, 'assistant'
     await ask.live.stop();
   }
 }
-
-/** The longest question stored with a page, as the chat stores it. */
-const PAGE_QUESTION_CHARS = 300;
 
 export type AnswerTurnDeps = Pick<MessageHandlerOptions, 'access' | 'assistant' | 'lock' | 'logger' | 'store' | 'memory' | 'clock' | 'linkTargets' | 'memberVisible' | 'pages'> & {
   /** The bot's own username, once known: t.me links to it stay clickable, as in the chat. */
@@ -59,6 +54,8 @@ export type AnswerTurnResult =
       kind: 'answered';
       question: { id: number; at: Date };
       answer: AnswerTurnAnswer | null;
+      /** The access rank the turn was answered in: a caller shows the result only to someone who holds it now. */
+      rank: AnswerRank;
       /** `limit`: the member's daily cap is used up. `card_in_chat`: the answer is a card posted in the private chat. */
       notice?: 'limit' | 'card_in_chat';
     };
@@ -109,28 +106,20 @@ async function runTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: Path)
     return { kind: 'refused' };
   }
 
-  if (capped && reply?.kind !== 'model') return { kind: 'answered', question, answer: null, notice: 'limit' };
-  if (reply === null) return { kind: 'answered', question, answer: null, ...(path.tier === 'exec' && facts.cards!.posted > 0 ? { notice: 'card_in_chat' as const } : {}) };
+  const rank: AnswerRank = path.tier === 'exec' ? 'exec' : path.officer ? 'officer' : 'member';
+  if (capped && reply?.kind !== 'model') return { kind: 'answered', question, answer: null, rank, notice: 'limit' };
+  if (reply === null) return { kind: 'answered', question, answer: null, rank, ...(path.tier === 'exec' && facts.cards!.posted > 0 ? { notice: 'card_in_chat' as const } : {}) };
 
   const answerTier: AnswerTier = path.tier;
-  const pageTier: PageTier = path.tier === 'exec' ? 'exec' : path.officer ? 'officer' : 'member';
-  const shown = reply.kind === 'fixed' ? { markdown: reply.text, sources: [] } : await modelAnswer(deps, input, reply, facts, answerTier, pageTier);
+  const keep = { tier: answerTier, rank, row: { chatId: userId, threadId: null, chatTitle: null, replyTo: questionId, askerId: userId } };
+  const { shown, kept } =
+    reply.kind === 'fixed'
+      ? { shown: { markdown: reply.text, sources: [] }, kept: await keepAnswer(deps, { ...keep, page: null }) }
+      : await modelAnswer(deps, input, reply, facts, keep);
   const answerId = await store.allocateChatMessageId(userId);
   const answeredAt = clock();
-  if (reply.kind === 'model' || reply.record !== false) {
-    await memory.recordAnswer({
-      chatId: userId,
-      threadId: null,
-      messageId: answerId,
-      chatTitle: null,
-      text: shown.markdown,
-      replyTo: questionId,
-      askerId: userId,
-      tier: answerTier,
-      ...(shown.pageId === undefined ? {} : { pageId: shown.pageId }),
-    });
-  }
-  return { kind: 'answered', question, answer: { id: answerId, at: answeredAt, ...shown } };
+  if (reply.kind === 'model' || reply.record !== false) await kept.record(answerId, shown.markdown, true);
+  return { kind: 'answered', question, answer: { id: answerId, at: answeredAt, ...shown }, rank };
 }
 
 /** Whether the user still holds the tier the turn was answered in, read as the chat reads it before each message. */
@@ -146,9 +135,9 @@ async function modelAnswer(
   input: AnswerTurnInput,
   reply: Extract<Reply, { kind: 'model' }>,
   facts: TurnFacts,
-  tier: AnswerTier,
-  pageTier: PageTier,
-): Promise<Omit<AnswerTurnAnswer, 'id' | 'at'>> {
+  keep: Omit<KeepInput, 'page'>,
+): Promise<{ shown: Omit<AnswerTurnAnswer, 'id' | 'at'>; kept: KeptAnswer }> {
+  const { tier } = keep;
   const register = tier === 'exec' && facts.pings?.closed !== true ? facts.pings : undefined;
   const policy: LinkPolicy = {
     telegram: withBotUsername(deps.linkTargets, deps.botUsername?.()),
@@ -159,30 +148,20 @@ async function modelAnswer(
   const filtered = filterMarkdownLinks(reply.text, policy);
   // A code answer is judged before and after the link rule, and is never stored as a page, as in the chat.
   if (reply.code === true) {
-    return { markdown: withholdAnswer(reply.text) || withholdAnswer(filtered) ? CODE_WITHHELD_NOTICE : filtered, sources: [] };
+    const markdown = withholdAnswer(reply.text) || withholdAnswer(filtered) ? CODE_WITHHELD_NOTICE : filtered;
+    return { shown: { markdown, sources: [] }, kept: await keepAnswer(deps, { ...keep, page: null }) };
   }
   const sources = shownSources(deps, reply.sources, policy, tier);
+  const kept = await keepAnswer(deps, {
+    ...keep,
+    page:
+      deps.pages === undefined
+        ? null
+        : { markdown: reply.text, links: policy, chatId: input.userId, askerId: input.userId, threadId: null, question: input.text },
+  });
+  if (kept.page !== null) return { shown: { markdown: kept.page.summary, pageId: kept.page.id, sources }, kept };
   const full = parseAnswer(filtered, tier, Infinity);
-  const whole = full.details === null ? full.summary : `${full.summary}\n\n${full.details}`;
-  if (full.details === null || !needsPage(full.summary, full.details) || deps.pages === undefined) return { markdown: whole, sources };
-  const pageId = newPageId();
-  try {
-    await deps.store.createAnswerPage({
-      id: pageId,
-      chatId: input.userId,
-      askerId: input.userId,
-      threadId: null,
-      requiredTier: pageTier,
-      question: truncate(input.text, PAGE_QUESTION_CHARS),
-      markdown: whole,
-      createdAt: deps.clock(),
-    });
-  } catch (error) {
-    deps.logger.warn({ event: 'answer_page_fallback', reason: 'store_failed', err: errorSummary(error) }, 'answer page not stored, answer returned whole');
-    return { markdown: whole, sources };
-  }
-  deps.logger.info({ event: 'answer_page_created', pageId }, 'answer page created');
-  return { markdown: full.summary, pageId, sources };
+  return { shown: { markdown: full.details === null ? full.summary : `${full.summary}\n\n${full.details}`, sources }, kept };
 }
 
 /** The sources a web answer lists: https links the link rule keeps, for a member only pages members may still read, at most MAX_SOURCES. */

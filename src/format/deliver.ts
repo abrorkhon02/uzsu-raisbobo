@@ -1,7 +1,6 @@
 import { GrammyError, InlineKeyboard, type Api } from 'grammy';
-import { errorSummary, type Logger } from '../logger';
-import { needsPage, newPageId, pageLink } from '../pages/answerPages';
-import type { PageTier, Store } from '../store/types';
+import type { Logger } from '../logger';
+import type { pageLink } from '../pages/answerPages';
 import { placementOptions, type Placement } from '../services/actions';
 import { parseAnswer, sourceButtons, type AnswerSource, type AnswerTier } from './answer';
 import { DETAILS_TITLE, OPEN_FULL_ANSWER_BUTTON } from '../copy';
@@ -16,7 +15,7 @@ type SendApi = Pick<Api, 'sendMessage'>;
 export interface SendHooks {
   /** Called with the id of every message that went out and the plain text it shows. */
   onSent?: (messageId: number, text: string) => void;
-  /** Checked before each further plain chunk; false stops the part. */
+  /** Checked before each plain chunk of the fallback, the first included; false stops the part. */
   allowed?: () => Promise<boolean>;
   /** Applied to each plain chunk after the cut, as the link rule: a cut can leave a new link at a chunk's edge. */
   plainPiece?: (piece: string) => string;
@@ -53,7 +52,7 @@ export async function sendHtmlPart(
   const { reply_markup: keyboard, reply_parameters: replyTo, ...rest } = options;
   let lastId = 0;
   for (const [index, piece] of pieces.entries()) {
-    if (index > 0 && hooks.allowed && !(await hooks.allowed())) break;
+    if (hooks.allowed && !(await hooks.allowed())) break;
     const last = index === pieces.length - 1;
     const sent = await api.sendMessage(chatId, piece, {
       ...rest,
@@ -112,34 +111,15 @@ export interface DeliverOptions {
   tier: AnswerTier;
   /** For member answers: whether a Notion page may still be read by members; sources it refuses are dropped. */
   memberVisible?: (pageId: string) => boolean;
-  /** Called with the id and the plain text of every message sent, every plain chunk included. */
-  sent?: (messageId: number, text: string) => void;
+  /** Called with the id and the plain text of every message sent, every plain chunk included; `last` marks the answer's final message. */
+  sent?: (messageId: number, text: string, last: boolean) => void;
   /** The link rule of this answer: every part sent, HTML and plain, passes it. */
   links: LinkPolicy;
   /** The output screen of this answer, when it has one; see `deliverAnswer`. */
   screen?: OutputScreen;
-  /** Sends a long answer as its summary and a button to a stored page; see `deliverAnswer`. Never set with a screen. */
-  page?: PageOptions;
+  /** A long answer already stored as a page (`keepAnswer`): only its summary is sent, with the page button; see `deliverAnswer`. Never set with a screen. */
+  paged?: { summary: string; button: PageButton };
 }
-
-/** Where and for whom a long answer is stored as a page. */
-export interface PageOptions {
-  store: Pick<Store, 'createAnswerPage'>;
-  /** The public host of the pages and the Mini App short name; either may be unset, which turns the button off where it is needed. */
-  origin: string | undefined;
-  shortName: string | undefined;
-  botUsername: string | undefined;
-  chatId: number;
-  askerId: number;
-  threadId: number | null;
-  isPrivate: boolean;
-  requiredTier: PageTier;
-  question: string;
-  clock: () => Date;
-}
-
-/** The longest question stored with a page. */
-const PAGE_QUESTION_CHARS = 300;
 
 /** A check on the final text of an answer: `refuses` judges one text, and `withheld` is sent and recorded in place of a refused answer. */
 export interface OutputScreen {
@@ -154,10 +134,8 @@ export interface OutputScreen {
  * sources line is built when it is sent, so a page that closed meanwhile is
  * left out of it.
  *
- * With a `page` option and no `screen`, an answer that needs a page
- * (`needsPage`) is stored whole and only its summary is sent, with a button to
- * the page above the source buttons on the last part. When the page cannot
- * be linked or stored, the answer goes out as it would without the option.
+ * With a `paged` option and no `screen`, only the stored page's summary is
+ * sent, with a button to the page above the source buttons on the last part.
  *
  * With a `screen`, every text the answer would send or record is built first,
  * after every transform (formatting, the link rule, the cut, the plain
@@ -166,7 +144,7 @@ export interface OutputScreen {
  */
 export async function deliverAnswer(options: DeliverOptions, text: string, sources: readonly AnswerSource[]): Promise<void> {
   const { api, logger, placement, allowed, tier, links } = options;
-  const paged = options.page !== undefined && options.screen === undefined ? await storePage(options, text, tier) : null;
+  const paged = options.screen === undefined ? (options.paged ?? null) : null;
   const { summary, details } = paged === null ? parseAnswer(text, tier) : { summary: paged.summary, details: null };
   // A member answer shows only pages members can still read.
   const readable = (list: readonly AnswerSource[]): AnswerSource[] =>
@@ -179,21 +157,31 @@ export async function deliverAnswer(options: DeliverOptions, text: string, sourc
   const lead = summaryParts.slice(0, -1);
   const tail = summaryParts.at(-1) ?? '';
   let first = true;
-  const send = async (html: string, plain?: string, replyMarkup?: InlineKeyboard): Promise<boolean> => {
+  const send = async (html: string, plain?: string, replyMarkup?: InlineKeyboard, lastPart = false): Promise<boolean> => {
     if (!(await allowed())) return false;
-    await sendHtmlPart(
-      api,
-      logger,
-      placement.chatId,
-      html,
-      { ...placementOptions(first ? placement : { ...placement, replyTo: undefined }), ...(replyMarkup === undefined ? {} : { reply_markup: replyMarkup }) },
-      plain,
-      {
-        onSent: (id, shown) => options.sent?.(id, shown),
-        allowed,
-        plainPiece: (piece) => filterPlainLinks(piece, links),
-      },
-    );
+    // The last message of the last part is reported once it is known to be the last: a refused part can go out in several plain pieces.
+    let held = null as [number, string] | null;
+    try {
+      await sendHtmlPart(
+        api,
+        logger,
+        placement.chatId,
+        html,
+        { ...placementOptions(first ? placement : { ...placement, replyTo: undefined }), ...(replyMarkup === undefined ? {} : { reply_markup: replyMarkup }) },
+        plain,
+        {
+          onSent: (id, shown) => {
+            if (!lastPart) return options.sent?.(id, shown, false);
+            if (held !== null) options.sent?.(held[0], held[1], false);
+            held = [id, shown];
+          },
+          allowed,
+          plainPiece: (piece) => filterPlainLinks(piece, links),
+        },
+      );
+    } finally {
+      if (held !== null) options.sent?.(held[0], held[1], true);
+    }
     first = false;
     return true;
   };
@@ -209,7 +197,7 @@ export async function deliverAnswer(options: DeliverOptions, text: string, sourc
     });
     if (outgoing.some(refuses)) {
       logger.info({ event: 'answer_output_withheld' }, 'answer withheld by its output screen');
-      await send(escapeText(withheld), withheld);
+      await send(escapeText(withheld), withheld, undefined, true);
       return;
     }
   }
@@ -218,7 +206,7 @@ export async function deliverAnswer(options: DeliverOptions, text: string, sourc
   const sourcesKeyboard = sourceKeyboard(readable(sources), paged?.button);
   for (const [index, part] of rest.entries()) {
     const last = index === rest.length - 1;
-    if (!(await send(part, singlePlain, last ? sourcesKeyboard : undefined))) return;
+    if (!(await send(part, singlePlain, last ? sourcesKeyboard : undefined, last))) return;
   }
 }
 
@@ -239,42 +227,8 @@ function sourceKeyboard(sources: readonly AnswerSource[], page?: PageButton): In
   return keyboard;
 }
 
-type PageButton = NonNullable<ReturnType<typeof pageLink>>;
-
-/**
- * Stores the whole answer as a page when it needs one. Returns the summary to
- * send and the button, or null when the answer stays a plain message: it does
- * not need a page, no link can be made, or the page could not be stored. Logs
- * the id on failure, never the question or the answer.
- */
-async function storePage(options: DeliverOptions, text: string, tier: AnswerTier): Promise<{ summary: string; button: PageButton } | null> {
-  const page = options.page!;
-  const full = parseAnswer(text, tier, Infinity);
-  if (full.details === null || !needsPage(full.summary, full.details)) return null;
-  const id = newPageId();
-  const button = pageLink({ origin: page.origin, shortName: page.shortName, botUsername: page.botUsername, id, isPrivate: page.isPrivate });
-  if (button === null) {
-    options.logger.info({ event: 'answer_page_fallback', reason: 'no_link' }, 'answer page not linked, answer sent in the chat');
-    return null;
-  }
-  try {
-    await page.store.createAnswerPage({
-      id,
-      chatId: page.chatId,
-      askerId: page.askerId,
-      threadId: page.threadId,
-      requiredTier: page.requiredTier,
-      question: truncate(page.question, PAGE_QUESTION_CHARS),
-      markdown: `${full.summary}\n\n${full.details}`,
-      createdAt: page.clock(),
-    });
-  } catch (error) {
-    options.logger.warn({ event: 'answer_page_fallback', reason: 'store_failed', err: errorSummary(error) }, 'answer page not stored, answer sent in the chat');
-    return null;
-  }
-  options.logger.info({ event: 'answer_page_created', pageId: id }, 'answer page created');
-  return { summary: full.summary, button };
-}
+/** The button that opens a stored answer page. */
+export type PageButton = NonNullable<ReturnType<typeof pageLink>>;
 
 /**
  * The pieces after a cut, each passed through the link rule again: a cut inside

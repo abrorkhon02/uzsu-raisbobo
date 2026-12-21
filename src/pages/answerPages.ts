@@ -13,6 +13,11 @@ export const PAGE_DAYS = 30;
 export const TOMBSTONE_DAYS = 180;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** Whether a page created at `createdAt` is past PAGE_DAYS at `now`: it counts as removed even before the purge runs. */
+export function pageExpired(createdAt: Date, now: Date): boolean {
+  return now.getTime() - createdAt.getTime() > PAGE_DAYS * DAY_MS;
+}
 const LIST_ITEM = /^\s*(?:[-*+]|\d{1,3}[.)])\s+\S/;
 const TABLE_RULE = /^\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)*\|?\s*$/;
 

@@ -10,7 +10,7 @@ import { assistantHelp, line, pdfTooLongLine, whatsNewPageFor } from '../copy';
 import { FILE_QUESTION, MAX_PDF_PAGES, type AttachedFile } from '../model/files';
 import { CODE_WITHHELD_NOTICE, withholdAnswer } from '../code/agent';
 import { deliverAnswer, sendHtmlPart } from '../format/deliver';
-import { askerLinkSet, withBotUsername, type TelegramTargets } from '../format/links';
+import { askerLinkSet, withBotUsername, type LinkPolicy, type TelegramTargets } from '../format/links';
 import { splitHtml } from '../format/split';
 import { logError, type Logger } from '../logger';
 import type { ChatMemory } from '../memory/chatMemory';
@@ -18,9 +18,10 @@ import type { People, Person } from '../people';
 import { placementOptions, type Placement } from '../services/actions';
 import type { LinearClient } from '../linear/types';
 import type { OfficerScopes } from '../linear/officerScope';
+import { pageLink } from '../pages/answerPages';
 import { normalizeThreadId } from '../statusRoundRules';
 import { resolveStatusReply, type StatusAudience, type StatusReply } from '../statusRound';
-import type { MemberRequestOutcome, PageTier, Store } from '../store/types';
+import type { AnswerRank, MemberRequestOutcome, Store } from '../store/types';
 import type { SpendLedger } from '../model/spend';
 import { MEMBER_VOICE_PER_DAY, type Transcriber } from '../model/transcribe';
 import { splitMessage, truncate, type Pick } from '../text';
@@ -29,6 +30,7 @@ import type { KeyedLock } from '../keyedLock';
 import { createLiveStatus, type LiveStatusHandle } from './liveStatus';
 import type { GroupAnswers } from './answers';
 import { askAssistant, SILENT_STATUS } from './answerTurn';
+import { keepAnswer, type KeepDeps, type KeepRow } from './keepAnswer';
 import { candidateOf, carriesFile, precheck, prepareFile, requestCandidate, totalBytesRefusal, turnBytesRefusal, VOICE_MARKER, memoryText, forwardLabel, isForwarded, isUploadedVideo, type Candidate, type FileFetcher } from './attachments';
 import { carriesVoice, hearVoice, requestVoice, voiceOf, type VoiceCandidate, type VoiceGate } from './voice';
 import { BURST_MAX_FILES, BurstCollector, type Burst, type BurstPart } from './bursts';
@@ -375,7 +377,8 @@ export function messageComposer(options: MessageHandlerOptions): { composer: Com
       ...(isPrivate ? {} : { replyTo: message.message_id }),
     };
     const chat = { id: message.chat.id, type: message.chat.type };
-    const asker = { id: from.id, tier: tier.kind === 'exec' && execChat ? ('exec' as const) : ('member' as const) };
+    const execPath = tier.kind === 'exec' && execChat;
+    const asker = { id: from.id, tier: execPath ? ('exec' as const) : ('member' as const), rank: execPath ? ('exec' as const) : tier.kind === 'officer' ? ('officer' as const) : ('member' as const) };
     // The turn ends only once its own question, every answer and every card it posted are stored.
     const stored = [messageRecorded(ctx), ...launch.alsoStored];
     const facts = { ...turnFacts(message), ...(launch.siblingIds.length > 0 ? { siblingIds: launch.siblingIds } : {}), stored, cards: { posted: 0 }, pings: newTurnPings(), inviteEligible: launch.inviteEligible };
@@ -702,7 +705,7 @@ interface Turn {
   isPrivate: boolean;
   chat: { id: number; type: string };
   /** Who asked and in which tier: the key space the answer is stored under. */
-  asker: { id: number; tier: 'exec' | 'member' };
+  asker: { id: number; tier: 'exec' | 'member'; rank: AnswerRank };
   replyContext: string | null;
   facts: TurnFacts;
   /** The turn's question, answers and cards being stored; the turn ends only when they are done, so the next turn's window holds them. */
@@ -810,27 +813,24 @@ export function turnFacts(message: Message): TurnFacts {
   };
 }
 
+/** What is kept of the turn's answers: pages go to the store, rows to the chat memory. */
+function keepDeps(turn: Turn): KeepDeps {
+  const { options } = turn;
+  return { store: options.store, memory: options.memory, logger: options.logger, clock: options.clock };
+}
+
+/** The exchange the turn's answer rows belong to. */
+function keepRow(turn: Turn): KeepRow {
+  const { placement, asker, facts } = turn;
+  return { chatId: placement.chatId, threadId: placement.threadId ?? null, chatTitle: facts.chatTitle, replyTo: facts.messageId, askerId: asker.id };
+}
+
 /**
- * Stores a sent answer with the exchange it belongs to. The store runs beside
- * the reply, so a slow database never holds the next part; the turn waits for
- * it before it ends. Never throws.
+ * Stores a sent answer's row beside the reply, so a slow database never holds the next part; the turn waits for it
+ * before it ends. Never throws.
  */
-function recordAnswer(turn: Turn, messageId: number, text: string): void {
-  const { options, placement, asker, facts } = turn;
-  turn.stored.push(
-    options.memory
-      .recordAnswer({
-        chatId: placement.chatId,
-        threadId: placement.threadId ?? null,
-        messageId,
-        chatTitle: facts.chatTitle,
-        text,
-        replyTo: facts.messageId,
-        askerId: asker.id,
-        tier: asker.tier,
-      })
-      .catch((error: unknown) => logError(options.logger, error, 'memory_record_failed')),
-  );
+function storeRow(turn: Turn, work: Promise<void>): void {
+  turn.stored.push(work.catch((error: unknown) => logError(turn.options.logger, error, 'memory_record_failed')));
 }
 
 /** Sends a reply in parts, checking access again before every part; null sends nothing. A canned line is sent with `record` false and is not stored. */
@@ -838,6 +838,7 @@ function sender(turn: Turn, allowed: () => Promise<boolean>, record = true): (re
   const { ctx, placement } = turn;
   return async (reply) => {
     if (reply === null) return;
+    const kept = await keepAnswer(keepDeps(turn), { tier: turn.asker.tier, rank: turn.asker.rank, page: null, row: record ? keepRow(turn) : null });
     const parts = splitMessage(reply);
     for (const [index, part] of parts.entries()) {
       if (!(await allowed())) return;
@@ -846,7 +847,7 @@ function sender(turn: Turn, allowed: () => Promise<boolean>, record = true): (re
         link_preview_options: { is_disabled: true },
       });
       if (!turn.isPrivate) turn.options.answers?.add(placement.chatId, sent.message_id);
-      if (record) recordAnswer(turn, sent.message_id, part);
+      storeRow(turn, kept.record(sent.message_id, part, index === parts.length - 1));
     }
   };
 }
@@ -864,12 +865,37 @@ function htmlSender(turn: Turn, allowed: () => Promise<boolean>): (html: string)
 }
 
 /** Sends a model answer as formatted HTML with its details folded, or a fixed line as plain text; null sends nothing. */
-function replySender(turn: Turn, allowed: () => Promise<boolean>, tier: 'exec' | 'member', pageTier: PageTier = tier): (reply: Reply | null) => Promise<void> {
+function replySender(turn: Turn, allowed: () => Promise<boolean>, tier: 'exec' | 'member'): (reply: Reply | null) => Promise<void> {
   const { ctx, placement, options } = turn;
   return async (reply) => {
     if (reply === null) return;
     if (reply.kind === 'fixed') return sender(turn, allowed, reply.record !== false)(reply.text);
     const register = tier === 'exec' && turn.facts.pings?.closed !== true ? turn.facts.pings : undefined;
+    const links: LinkPolicy = {
+      telegram: withBotUsername(options.linkTargets, ctx.me.username),
+      asker: turn.text,
+      turnUrls: new Set([...reply.turnUrls, ...turn.askerLinks]),
+      ...(register ? { register } : {}),
+    };
+    const { pages } = options;
+    // A long answer becomes a page, except a code answer, which is screened and never stored.
+    const kept = await keepAnswer(keepDeps(turn), {
+      tier,
+      rank: turn.asker.rank,
+      page:
+        pages && reply.code !== true
+          ? {
+              markdown: reply.text,
+              links,
+              chatId: placement.chatId,
+              askerId: turn.asker.id,
+              threadId: placement.threadId ?? null,
+              question: turn.text,
+              link: (id) => pageLink({ origin: pages.origin, shortName: pages.shortName, botUsername: ctx.me.username, id, isPrivate: turn.isPrivate }),
+            }
+          : null,
+      row: keepRow(turn),
+    });
     await deliverAnswer(
       {
         api: ctx.api,
@@ -880,35 +906,13 @@ function replySender(turn: Turn, allowed: () => Promise<boolean>, tier: 'exec' |
         ...(options.memberVisible ? { memberVisible: options.memberVisible } : {}),
         // A code answer is judged on the text that goes out and is recorded; the one owner of the rule is `withholdAnswer`.
         ...(reply.code === true ? { screen: { refuses: withholdAnswer, withheld: CODE_WITHHELD_NOTICE } } : {}),
-        // A long answer becomes a page, except a code answer, which is screened and never stored.
-        ...(options.pages && reply.code !== true
-          ? {
-              page: {
-                store: options.store,
-                origin: options.pages.origin,
-                shortName: options.pages.shortName,
-                botUsername: ctx.me.username,
-                chatId: placement.chatId,
-                askerId: turn.asker.id,
-                threadId: placement.threadId ?? null,
-                isPrivate: turn.isPrivate,
-                requiredTier: pageTier,
-                question: turn.text,
-                clock: options.clock,
-              },
-            }
-          : {}),
-        sent: (messageId, shown) => {
+        ...(kept.page?.button === undefined ? {} : { paged: { summary: kept.page.summary, button: kept.page.button } }),
+        sent: (messageId, shown, last) => {
           if (!turn.isPrivate) options.answers?.add(placement.chatId, messageId);
-          recordAnswer(turn, messageId, shown);
+          storeRow(turn, kept.record(messageId, shown, last));
           turn.answered.push(shown);
         },
-        links: {
-          telegram: withBotUsername(options.linkTargets, ctx.me.username),
-          asker: turn.text,
-          turnUrls: new Set([...reply.turnUrls, ...turn.askerLinks]),
-          ...(register ? { register } : {}),
-        },
+        links,
       },
       reply.text,
       reply.sources,
@@ -1032,7 +1036,7 @@ async function handleMember(turn: Turn, askerId: number, officer: boolean): Prom
     },
     live: liveStatus(turn),
   });
-  await replySender(turn, allowed, 'member', officer ? 'officer' : 'member')(settleFollowUp(turn, answer));
+  await replySender(turn, allowed, 'member')(settleFollowUp(turn, answer));
   rememberExchange(turn, question, answer);
 }
 

@@ -108,9 +108,9 @@ describe('searchChatMessages', () => {
 
   it('leaves out the bot rows stored under the exec tier unless asked to include them', async () => {
     const bot = { senderId: null, senderName: 'RaisBobo' };
-    await store.recordChatMessage(msg(5, 'Budget answer for an exec', { ...bot, answer: { replyTo: 3, askerId: 7001, tier: 'exec', card: false } }));
-    await store.recordChatMessage(msg(6, 'Budget answer for a member', { ...bot, answer: { replyTo: 3, askerId: 7001, tier: 'member', card: false } }));
-    await store.recordChatMessage(msg(7, 'Budget answer to a forgotten question', { ...bot, answer: { replyTo: 99, askerId: 7001, tier: 'member', card: false } }));
+    await store.recordChatMessage(msg(5, 'Budget answer for an exec', { ...bot, answer: { replyTo: 3, askerId: 7001, tier: 'exec', rank: 'exec', card: false } }));
+    await store.recordChatMessage(msg(6, 'Budget answer for a member', { ...bot, answer: { replyTo: 3, askerId: 7001, tier: 'member', rank: 'member', card: false } }));
+    await store.recordChatMessage(msg(7, 'Budget answer to a forgotten question', { ...bot, answer: { replyTo: 99, askerId: 7001, tier: 'member', rank: 'member', card: false } }));
 
     expect(ids(await store.searchChatMessages(query({ terms: ['budg'] })))).toEqual([6, 5, 3, 1]);
     expect(ids(await store.searchChatMessages(query({ terms: ['budg'], includeExecRows: false })))).toEqual([6, 3, 1]);
@@ -160,7 +160,7 @@ describe('searchChatMessages', () => {
 
     it('flags bot=true only for the bot\'s own rows, not for a sender-less chat row', async () => {
       await store.recordChatMessage(
-        msg(20, 'bot answer', { senderId: null, senderName: 'RaisBobo', answer: { replyTo: 10, askerId: RUKH, tier: 'member', card: false } }),
+        msg(20, 'bot answer', { senderId: null, senderName: 'RaisBobo', answer: { replyTo: 10, askerId: RUKH, tier: 'member', rank: 'member', card: false } }),
       );
       await store.recordChatMessage(msg(21, 'on behalf of a chat', { senderId: null, senderName: 'RaisBobo' }));
       const rows = await store.searchChatMessages(query({ terms: [] }));
@@ -174,15 +174,15 @@ describe('searchChatMessages', () => {
 
     it('never returns the bot rows, which have no sender', async () => {
       await store.recordChatMessage(
-        msg(14, 'bot answer', { senderId: null, senderName: 'RaisBobo', answer: { replyTo: 10, askerId: RUKH, tier: 'member', card: false } }),
+        msg(14, 'bot answer', { senderId: null, senderName: 'RaisBobo', answer: { replyTo: 10, askerId: RUKH, tier: 'member', rank: 'member', card: false } }),
       );
       expect(ids(await store.searchChatMessages(query({ senderIds: [RUKH] })))).toEqual([11, 10]);
     });
 
     it('keeps the exec-tier and forgotten-question rules for an answer row carrying a sender id', async () => {
-      await store.recordChatMessage(msg(15, 'exec tier row', { senderId: RUKH, answer: { replyTo: 10, askerId: RUKH, tier: 'exec', card: false } }));
-      await store.recordChatMessage(msg(16, 'member tier row', { senderId: RUKH, answer: { replyTo: 10, askerId: RUKH, tier: 'member', card: false } }));
-      await store.recordChatMessage(msg(17, 'forgotten question row', { senderId: RUKH, answer: { replyTo: 99, askerId: RUKH, tier: 'member', card: false } }));
+      await store.recordChatMessage(msg(15, 'exec tier row', { senderId: RUKH, answer: { replyTo: 10, askerId: RUKH, tier: 'exec', rank: 'exec', card: false } }));
+      await store.recordChatMessage(msg(16, 'member tier row', { senderId: RUKH, answer: { replyTo: 10, askerId: RUKH, tier: 'member', rank: 'member', card: false } }));
+      await store.recordChatMessage(msg(17, 'forgotten question row', { senderId: RUKH, answer: { replyTo: 99, askerId: RUKH, tier: 'member', rank: 'member', card: false } }));
       expect(ids(await store.searchChatMessages(query({ senderIds: [RUKH] })))).toEqual([16, 15, 11, 10]);
       expect(ids(await store.searchChatMessages(query({ senderIds: [RUKH], includeExecRows: false })))).toEqual([16, 11, 10]);
     });
@@ -396,7 +396,7 @@ describe('saved facts', () => {
 describe('chatContext', () => {
   const ASKER = 7001;
   const BOT = { senderId: null, senderName: 'RaisBobo' };
-  const answered = (replyTo: number, over: Partial<ChatAnswerOf> = {}): ChatAnswerOf => ({ replyTo, askerId: ASKER, tier: 'exec', card: false, ...over });
+  const answered = (replyTo: number, over: Partial<ChatAnswerOf> = {}): ChatAnswerOf => ({ replyTo, askerId: ASKER, tier: 'exec', rank: 'exec', card: false, ...over });
   const context = (over: Partial<ChatContextQuery> = {}) =>
     store.chatContext({ chatId: CHAT, threadId: null, since: at(-10_000), excludeMessageId: null, limit: 50, includeExecRows: true, ...over });
   const ids = async (over: Partial<ChatContextQuery> = {}) => (await context(over)).map((row) => row.messageId);

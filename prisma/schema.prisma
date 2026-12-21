@@ -6,7 +6,7 @@
 // deleted after the same 180 days as the messages.
 //
 // Long model answers shown on a page live in AnswerPage (deleted after 30 days, leaving an
-// AnswerPageTombstone id for 180 days) with the follow-up questions of AnswerFollowUp.
+// AnswerPageTombstone for 180 days that keeps the page's id and gate, never its content).
 //
 // - PendingAction: a Linear change the model proposed, waiting for the
 //   asker's "Do it" on its confirmation card. The payload holds the
@@ -436,6 +436,9 @@ model ChatMessage {
   askerId    BigInt?                  @map("asker_id")
   tier       String?                  @db.VarChar(8)
   card       Boolean                  @default(false)
+  // Only the bot's own rows: the access rank of the answer (member, officer or exec; CHECK in the migration). Null on
+  // rows written before ranks: history shows them by `tier`, posting treats them as officer.
+  rank       String?                  @map("answer_rank") @db.VarChar(8)
   // Only the bot's answers shown on an answer page: the page id. No foreign key: a page is deleted after 30 days and
   // its id stays here, so a history read can still open the link and learn that the page expired.
   pageId     String?                  @map("page_id") @db.VarChar(22)
@@ -719,32 +722,22 @@ model AnswerPage {
   question     String           @db.VarChar(300)
   markdown     String
   createdAt    DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
-  followUps    AnswerFollowUp[]
 
   @@index([createdAt])
   @@map("answer_pages")
 }
 
-// The id of a deleted page, so a stale link can say the page expired. Deleted after 180 days.
+// The id and the gate of a deleted page, so a stale link can tell a reader who passes the page's gate that it expired.
+// Deleted after 180 days.
 model AnswerPageTombstone {
-  id        String   @id @db.VarChar(22)
-  deletedAt DateTime @map("deleted_at") @db.Timestamptz(3)
+  id           String   @id @db.VarChar(22)
+  chatId       BigInt   @map("chat_id")
+  askerId      BigInt   @map("asker_id")
+  // exec, officer or member (CHECK in the migration), as on the page.
+  requiredTier String   @map("required_tier") @db.VarChar(8)
+  deletedAt    DateTime @map("deleted_at") @db.Timestamptz(3)
 
   @@index([deletedAt])
   @@map("answer_page_tombstones")
 }
 
-// A follow-up question asked on a page and its answer; deleted with the page.
-model AnswerFollowUp {
-  id        String     @id @db.Uuid
-  pageId    String     @map("page_id") @db.VarChar(22)
-  userId    BigInt     @map("user_id")
-  question  String
-  answer    String
-  postedAt  DateTime?  @map("posted_at") @db.Timestamptz(3)
-  createdAt DateTime   @default(now()) @map("created_at") @db.Timestamptz(3)
-  page      AnswerPage @relation(fields: [pageId], references: [id], onDelete: Cascade)
-
-  @@index([pageId, userId])
-  @@map("answer_follow_ups")
-}

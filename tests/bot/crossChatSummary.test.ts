@@ -82,7 +82,7 @@ async function seedExecAnswer(h: Harness, chatId: number, questionText: string, 
     chatTitle: null,
     date: h.now.value,
     text: answerText,
-    answer: { replyTo: questionId, askerId: TG.amina.id, tier: 'exec', card: false },
+    answer: { replyTo: questionId, askerId: TG.amina.id, tier: 'exec', rank: 'exec', card: false },
   });
 }
 

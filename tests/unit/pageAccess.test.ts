@@ -40,10 +40,15 @@ function accessWith(statuses: Record<string, string | Error>): Access {
 
 describe('who may open an answer page', () => {
   it('opens a private-chat page for the asker only', async () => {
-    const access = accessWith({});
+    const access = accessWith({ [`${MEMBERS_GROUP}:${MEMBER}`]: 'member', [`${MEMBERS_GROUP}:${OFFICER}`]: 'member' });
     const page = { chatId: MEMBER, askerId: MEMBER, requiredTier: 'member' as const };
     expect(await mayOpenPage(access, MEMBER, page)).toBe(true);
     expect(await mayOpenPage(access, OFFICER, page)).toBe(false);
+  });
+
+  it('refuses the asker their own private exec page once they are only a member', async () => {
+    const access = accessWith({ [`${EXEC_GROUP}:${EXEC}`]: 'left', [`${MEMBERS_GROUP}:${EXEC}`]: 'member' });
+    expect(await mayOpenPage(access, EXEC, { chatId: EXEC, askerId: EXEC, requiredTier: 'exec' })).toBe(false);
   });
 
   it('opens an exec page in the exec group for an exec who is in it', async () => {

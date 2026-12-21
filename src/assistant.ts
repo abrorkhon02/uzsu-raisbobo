@@ -773,7 +773,7 @@ export class Assistant {
     if (text.trim().split(/\s+/).filter((word) => word.length > 0).length < AUTO_RECALL_MIN_WORDS) return [];
     try {
       const exclude = new Set([key.messageId, ...(key.siblingIds ?? []), ...given.map((line) => line.messageId)].map((id) => `${key.chatId}:${id}`));
-      const found = await this.options.memory.recall({ id: key.askerId, tier: key.tier }, key.chatId, {
+      const found = await this.options.memory.recall({ id: key.askerId, tier: key.tier, ...(key.officer === true ? { officer: true } : {}) }, key.chatId, {
         query: text,
         exclude,
         fill: true,
@@ -1018,6 +1018,7 @@ function windowKey(context: ToolContext): WindowKey {
     threadId: context.placement.threadId ?? null,
     askerId: context.tier === 'exec' ? context.asker.telegramId : context.askerId,
     tier: context.tier,
+    ...(context.tier === 'member' && context.officer === true ? { officer: true } : {}),
     messageId: context.turn?.messageId ?? 0,
     ...(context.turn?.siblingIds !== undefined ? { siblingIds: context.turn.siblingIds } : {}),
     inChat: context.placement.chatId < 0,

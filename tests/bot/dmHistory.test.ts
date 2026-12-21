@@ -57,7 +57,7 @@ function said(chatId: number, messageId: number, senderId: number, date: Date, t
 
 /** One of the bot's answers, as the send hooks store it. */
 function answered(chatId: number, messageId: number, replyTo: number, askerId: number, tier: 'exec' | 'member', date: Date, text: string): ChatMessageRecord {
-  return { chatId, threadId: null, messageId, senderId: null, senderName: 'RaisBobo', chatTitle: null, date, text, answer: { replyTo, askerId, tier, card: false } };
+  return { chatId, threadId: null, messageId, senderId: null, senderName: 'RaisBobo', chatTitle: null, date, text, answer: { replyTo, askerId, tier, rank: tier, card: false } };
 }
 
 const brief = (rows: ChatContextRow[]) => rows.map((row) => ({ messageId: row.messageId, text: row.text, bot: row.bot }));
@@ -77,7 +77,7 @@ describe('the chat id counter', () => {
     const question = await store.allocateChatMessageId(AMINA);
     await memory.record(said(AMINA, question, AMINA, NOW, 'When is the board meeting?'));
     const answer = await store.allocateChatMessageId(AMINA);
-    await memory.recordAnswer({ chatId: AMINA, threadId: null, messageId: answer, chatTitle: null, text: 'Friday at 18:00.', replyTo: question, askerId: AMINA, tier: 'exec' });
+    await memory.recordAnswer({ chatId: AMINA, threadId: null, messageId: answer, chatTitle: null, text: 'Friday at 18:00.', replyTo: question, askerId: AMINA, tier: 'exec', rank: 'exec' });
 
     expect(brief(await memory.dmHistory(AMINA, 'exec'))).toEqual([
       { messageId: -2147483647, text: 'When is the board meeting?', bot: false },
@@ -96,7 +96,7 @@ describe('dmHistory', () => {
     const question = await store.allocateChatMessageId(AMINA);
     await memory.record(said(AMINA, question, AMINA, NOW, 'Web question'));
     const answer = await store.allocateChatMessageId(AMINA);
-    await memory.recordAnswer({ chatId: AMINA, threadId: null, messageId: answer, chatTitle: null, text: 'Web answer', replyTo: question, askerId: AMINA, tier: 'exec' });
+    await memory.recordAnswer({ chatId: AMINA, threadId: null, messageId: answer, chatTitle: null, text: 'Web answer', replyTo: question, askerId: AMINA, tier: 'exec', rank: 'exec' });
 
     expect(brief(await memory.dmHistory(AMINA, 'exec'))).toEqual([
       { messageId: 101, text: 'Telegram question', bot: false },
@@ -145,9 +145,9 @@ describe('dmHistory', () => {
     const question = await store.allocateChatMessageId(AMINA);
     await memory.record(said(AMINA, question, AMINA, NOW, 'Summarise the budget'));
     const paged = await store.allocateChatMessageId(AMINA);
-    await memory.recordAnswer({ chatId: AMINA, threadId: null, messageId: paged, chatTitle: null, text: 'The budget, in short', replyTo: question, askerId: AMINA, tier: 'exec', pageId: 'Xb3kQ9mZ2pLr7vT0aYc1Wd' });
+    await memory.recordAnswer({ chatId: AMINA, threadId: null, messageId: paged, chatTitle: null, text: 'The budget, in short', replyTo: question, askerId: AMINA, tier: 'exec', rank: 'exec', pageId: 'Xb3kQ9mZ2pLr7vT0aYc1Wd' });
     const plain = await store.allocateChatMessageId(AMINA);
-    await memory.recordAnswer({ chatId: AMINA, threadId: null, messageId: plain, chatTitle: null, text: 'Anything else?', replyTo: question, askerId: AMINA, tier: 'exec' });
+    await memory.recordAnswer({ chatId: AMINA, threadId: null, messageId: plain, chatTitle: null, text: 'Anything else?', replyTo: question, askerId: AMINA, tier: 'exec', rank: 'exec' });
 
     const rows = await memory.dmHistory(AMINA, 'exec');
     expect(rows.map((row) => ({ text: row.text, hasPage: 'pageId' in row, pageId: row.pageId }))).toEqual([

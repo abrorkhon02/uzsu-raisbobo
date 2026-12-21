@@ -77,6 +77,7 @@ describe('a web chat turn', () => {
       kind: 'answered',
       question: { id: QUESTION_ID, at: h.now.value },
       answer: { id: ANSWER_ID, at: h.now.value, markdown: 'The hall is booked for **Friday**.', sources: [] },
+      rank: 'exec',
     });
     expect(toolNames(h, 0)).toContain('search_mail');
   });
@@ -91,6 +92,7 @@ describe('a web chat turn', () => {
       kind: 'answered',
       question: { id: QUESTION_ID, at: h.now.value },
       answer: { id: ANSWER_ID, at: h.now.value, markdown: 'Membership costs **20 EUR** a year.', sources: [] },
+      rank: 'officer',
     });
     expect(h.model.requests[0]!.max_tokens).toBe(400);
     expect(toolNames(h, 0)).not.toContain('list_issues');
@@ -133,7 +135,7 @@ describe('a web chat turn', () => {
 
     expect(first).toMatchObject({ kind: 'answered', answer: { markdown: 'ok' } });
     expect(h.tg.textsTo(TG.member.id)).toEqual(['ok']);
-    expect(third).toEqual({ kind: 'answered', question: { id: QUESTION_ID + 2, at: h.now.value }, answer: null, notice: 'limit' });
+    expect(third).toEqual({ kind: 'answered', question: { id: QUESTION_ID + 2, at: h.now.value }, answer: null, rank: 'officer', notice: 'limit' });
     expect(h.model.requests).toHaveLength(2);
   });
 

@@ -39,6 +39,9 @@ export type AccessStatus = 'allowed' | 'denied' | 'unknown';
  */
 export type Tier = { kind: 'exec'; person: Person } | { kind: 'officer' } | { kind: 'member' } | { kind: 'none' };
 
+/** How much a tier may see: an answer, a page or a post of one rank is open only to a tier at least as high. */
+export const TIER_RANK: Readonly<Record<Tier['kind'], number>> = { none: 0, member: 1, officer: 2, exec: 3 };
+
 export interface AccessOptions {
   api: Api;
   people: People;
@@ -156,27 +159,39 @@ export class Access {
    * is a member. A user outside the exec list causes no Telegram call while
    * the member tier is off. An exec whose exec-group lookup did not allow may
    * still be a member through a members group.
+   *
+   * With `conclusive`, an exec-group lookup that failed (`unknown`) gives no
+   * tier instead of falling through to a lower one: for a decision that must
+   * not rest on a guess, such as posting into a group.
    */
-  async tier(userId: number, options: { fresh?: boolean; chatId?: number } = {}): Promise<Tier> {
+  async tier(userId: number, options: { fresh?: boolean; chatId?: number; conclusive?: boolean } = {}): Promise<Tier> {
     const fresh = options.fresh === true;
+    const conclusive = options.conclusive === true;
     const person = this.execPerson(userId);
     const group = options.chatId === undefined ? undefined : this.group(options.chatId);
     if (options.chatId !== undefined && options.chatId < 0 && group === undefined) return { kind: 'none' };
     if (group !== undefined) {
       if (group.kind === 'members') return this.options.register.members === null ? { kind: 'none' } : { kind: 'member' };
       if (person) {
-        const execAllowed = (await this.membershipStatus(this.execGroups, userId, fresh)) === 'allowed';
-        if (execAllowed) return { kind: 'exec', person };
+        const execStatus = await this.membershipStatus(this.execGroups, userId, fresh);
+        if (execStatus === 'allowed') return { kind: 'exec', person };
+        if (conclusive && execStatus === 'unknown') return { kind: 'none' };
         return this.options.register.members === null ? { kind: 'none' } : { kind: 'member' };
       }
       return this.options.register.members === null ? { kind: 'none' } : { kind: 'officer' };
     }
-    if (person && (await this.membershipStatus(this.execGroups, userId, fresh)) === 'allowed') return { kind: 'exec', person };
+    if (person) {
+      const execStatus = await this.membershipStatus(this.execGroups, userId, fresh);
+      if (execStatus === 'allowed') return { kind: 'exec', person };
+      if (conclusive && execStatus === 'unknown') return { kind: 'none' };
+    }
     if (this.options.register.members === null) return { kind: 'none' };
     if (person) {
       return (await this.membershipStatus(this.memberGroups, userId, fresh)) === 'allowed' ? { kind: 'member' } : { kind: 'none' };
     }
-    if ((await this.membershipStatus(this.execGroups, userId, fresh)) === 'allowed') return { kind: 'officer' };
+    const officerStatus = await this.membershipStatus(this.execGroups, userId, fresh);
+    if (officerStatus === 'allowed') return { kind: 'officer' };
+    if (conclusive && officerStatus === 'unknown') return { kind: 'none' };
     return (await this.membershipStatus(this.memberGroups, userId, fresh)) === 'allowed' ? { kind: 'member' } : { kind: 'none' };
   }
 

@@ -205,8 +205,8 @@ describe('a bot answer whose question is forgotten', () => {
     await seed(
       store,
       message(EXEC_GROUP, BEK, 'the venue deposit is due friday', DAY, { messageId: 9101 }),
-      message(EXEC_GROUP, null, 'Bek said the venue deposit is due friday', DAY, { answer: { replyTo: 9101, askerId: BEK, tier: 'exec', card: false } }),
-      message(EXEC_GROUP, null, 'venue deposit phone is 0151 000', DAY, { answer: { replyTo: 9199, askerId: BEK, tier: 'exec', card: false } }),
+      message(EXEC_GROUP, null, 'Bek said the venue deposit is due friday', DAY, { answer: { replyTo: 9101, askerId: BEK, tier: 'exec', rank: 'exec', card: false } }),
+      message(EXEC_GROUP, null, 'venue deposit phone is 0151 000', DAY, { answer: { replyTo: 9199, askerId: BEK, tier: 'exec', rank: 'exec', card: false } }),
     );
 
     const texts = (await memory.recall(exec(AMINA), EXEC_GROUP, { query: 'venue deposit' })).map((r) => r.text).sort();
@@ -528,7 +528,7 @@ describe('the exec groups and the exec tier (one access policy)', () => {
     await seed(
       store,
       message(AMINA, AMINA, 'what was agreed', DAY, { messageId: 9001 }),
-      message(AMINA, null, 'sponsor answer for an exec', DAY, { answer: { replyTo: 9001, askerId: AMINA, tier: 'exec', card: false } }),
+      message(AMINA, null, 'sponsor answer for an exec', DAY, { answer: { replyTo: 9001, askerId: AMINA, tier: 'exec', rank: 'exec', card: false } }),
       message(AMINA, AMINA, 'sponsor question typed by amina'),
     );
 
@@ -583,7 +583,7 @@ describe('recall by person', () => {
       message(EXEC_GROUP, 9_994, 'budget eight', 8 * DAY, { senderName: '' }),
     );
     await store.recordChatMessage(
-      message(EXEC_GROUP, null, 'budget answer', 9 * DAY, { senderName: 'RaisBobo', answer: { replyTo: 1, askerId: AMINA, tier: 'member', card: false } }),
+      message(EXEC_GROUP, null, 'budget answer', 9 * DAY, { senderName: 'RaisBobo', answer: { replyTo: 1, askerId: AMINA, tier: 'member', rank: 'member', card: false } }),
     );
     const question = message(EXEC_GROUP, 9_995, 'budget question', 10 * DAY);
     await seed(store, { ...question, messageId: 1 });

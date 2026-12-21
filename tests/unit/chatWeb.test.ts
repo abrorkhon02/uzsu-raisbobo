@@ -176,6 +176,22 @@ describe('chat send', () => {
     expect(h.model.requests).toHaveLength(1);
   });
 
+  it('keeps the answer back when the asker loses access while the model works', async () => {
+    const { h, port } = await start();
+    h.model.script(text('Membership costs **20 EUR** a year.'));
+    const assistant = h.app.answerDeps.assistant;
+    const original = assistant.answerMember.bind(assistant);
+    vi.spyOn(assistant, 'answerMember').mockImplementation(async (question) => {
+      h.tg.setStatus(MEMBERS, MEMBER.id, 'left');
+      return original(question);
+    });
+
+    const res = await ask(port, signed(h, MEMBER.id), 'how much is membership?', 'lost-access-001');
+
+    expect(res.status).toBe(403);
+    expect(res.body).toBe(REFUSED);
+  });
+
   it('makes a retry that arrives while the first send runs wait for it instead of asking again', async () => {
     const { h, port, clockReads } = await start();
     h.model.script(text('Membership costs **20 EUR** a year.'));
@@ -290,6 +306,20 @@ describe('chat history', () => {
     expect(res.status).toBe(200);
     expect((JSON.parse(res.body) as { rows: { role: string; markdown: string }[] }).rows.map(({ role, markdown }) => ({ role, markdown }))).toEqual([
       { role: 'user', markdown: 'exec question' },
+    ]);
+  });
+
+  it('hides an officer’s answer from history once its asker is only a member', async () => {
+    const { h, port } = await start();
+    h.model.script(text('Officer-only answer.'));
+    await ask(port, signed(h, OFFICER.id), 'officer question');
+    h.tg.setStatus(GROUP_ID, OFFICER.id, 'left');
+
+    const res = await post(port, 'history', { initData: signed(h, OFFICER.id) });
+
+    expect(res.status).toBe(200);
+    expect((JSON.parse(res.body) as { rows: { role: string; markdown: string }[] }).rows.map(({ role, markdown }) => ({ role, markdown }))).toEqual([
+      { role: 'user', markdown: 'officer question' },
     ]);
   });
 
@@ -416,6 +446,60 @@ describe('chat post', () => {
     expect(res.status).toBe(403);
     expect(res.body).toBe(REFUSED);
     expect(h.tg.messagesTo(MEMBERS)).toEqual([]);
+  });
+
+  it('refuses an officer’s answer into a members group once its asker is only a member', async () => {
+    const { h, port } = await start();
+    const answerId = await answered(h, port, OFFICER.id, 'Membership costs 20 EUR a year.', 'post-demoted-01');
+    h.tg.setStatus(GROUP_ID, OFFICER.id, 'left');
+
+    const res = await share(h, port, OFFICER.id, answerId, MEMBERS);
+
+    expect(res.status).toBe(403);
+    expect(res.body).toBe(REFUSED);
+    expect(h.tg.messagesTo(MEMBERS)).toEqual([]);
+  });
+
+  it('refuses a post whose poster leaves the target group between the check and the send', async () => {
+    const { h, port } = await start({ pages: true });
+    const answerId = await answered(h, port, MEMBER.id, LONG, 'post-leaves-001');
+    const store = h.app.answerDeps.store;
+    const original = store.createAnswerPage.bind(store);
+    vi.spyOn(store, 'createAnswerPage').mockImplementation(async (page) => {
+      h.tg.setStatus(MEMBERS, MEMBER.id, 'left');
+      return original(page);
+    });
+
+    const res = await share(h, port, MEMBER.id, answerId, MEMBERS);
+
+    expect(res.status).toBe(403);
+    expect(res.body).toBe(REFUSED);
+    expect(h.tg.messagesTo(MEMBERS)).toEqual([]);
+  });
+
+  it('refuses a page answer whose page is past 30 days before the purge removes it', async () => {
+    const { h, port } = await start({ pages: true });
+    const answerId = await answered(h, port, MEMBER.id, LONG, 'post-expired-01');
+    h.now.value = new Date(h.now.value.getTime() + 31 * 24 * 60 * 60 * 1000);
+
+    const res = await share(h, port, MEMBER.id, answerId, MEMBERS);
+
+    expect(res.status).toBe(403);
+    expect(res.body).toBe(REFUSED);
+    expect(h.tg.messagesTo(MEMBERS)).toEqual([]);
+  });
+
+  it('refuses the eleventh post within ten minutes with the rate-limit body', async () => {
+    const { h, port } = await start();
+    const answerId = await answered(h, port, MEMBER.id, 'Membership costs 20 EUR a year.', 'post-limit-0001');
+
+    const statuses: number[] = [];
+    for (let i = 0; i < 10; i += 1) statuses.push((await share(h, port, MEMBER.id, answerId, MEMBERS)).status);
+    const eleventh = await share(h, port, MEMBER.id, answerId, MEMBERS);
+
+    expect(statuses).toEqual(Array.from({ length: 10 }, () => 200));
+    expect(eleventh.status).toBe(429);
+    expect(eleventh.body).toBe(JSON.stringify({ state: 'rate_limited' }));
   });
 
   it('refuses the id of another user’s answer', async () => {

@@ -1040,7 +1040,11 @@ export class ToolRunner {
   private async memoryTool(name: ToolName, input: unknown, context: ToolContext): Promise<ToolOutcome> {
     const memory = this.options.memory;
     if (!memory) return fail('Chat memory is not available here.');
-    const asker = { id: context.tier === 'exec' ? context.asker.telegramId : context.askerId, tier: context.tier };
+    const asker = {
+      id: context.tier === 'exec' ? context.asker.telegramId : context.askerId,
+      tier: context.tier,
+      ...(context.tier === 'member' && context.officer === true ? { officer: true } : {}),
+    };
     try {
       switch (name) {
         case 'search_chat_memory':
@@ -2088,7 +2092,12 @@ export class ToolRunner {
       context.tier === 'exec' ? context.asker.telegramId : context.askerId,
       context.placement,
       context.turn
-        ? { messageId: context.turn.messageId, chatTitle: context.turn.chatTitle, ...(context.turn.stored ? { stored: context.turn.stored } : {}) }
+        ? {
+            messageId: context.turn.messageId,
+            chatTitle: context.turn.chatTitle,
+            rank: context.tier === 'exec' ? 'exec' : context.officer === true ? 'officer' : 'member',
+            ...(context.turn.stored ? { stored: context.turn.stored } : {}),
+          }
         : undefined,
     );
     if (posted && context.turn?.cards) {

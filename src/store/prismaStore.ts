@@ -11,9 +11,9 @@ import { isUniqueViolation } from './uniqueViolation';
 import { FIRST_ALLOCATED_CHAT_MESSAGE_ID, REMINDER_CLAIM_LEASE_MS } from './types';
 import type {
   ActionLogEntry,
-  AnswerFollowUp,
   AnswerPage,
   AnswerPagePurge,
+  AnswerRank,
   AnswerPageTombstone,
   PageTier,
   CalendarAccount,
@@ -790,11 +790,11 @@ export class PrismaStore extends PrismaReminderStore implements Store {
   async recordChatMessage(message: ChatMessageRecord): Promise<boolean> {
     const written = await this.prisma.$executeRaw`
       INSERT INTO "chat_messages" ("chat_id", "message_id", "thread_id", "sender_id", "sender_name", "chat_title", "sent_at", "text",
-        "reply_to", "asker_id", "tier", "card", "page_id")
+        "reply_to", "asker_id", "tier", "card", "answer_rank", "page_id")
       VALUES (${BigInt(message.chatId)}, ${message.messageId}, ${message.threadId}, ${message.senderId === null ? null : BigInt(message.senderId)},
         ${message.senderName}, ${message.chatTitle}, ${message.date}, ${message.text},
         ${message.answer?.replyTo ?? null}, ${message.answer ? BigInt(message.answer.askerId) : null}, ${message.answer?.tier ?? null},
-        ${message.answer?.card ?? false}, ${message.answer?.pageId ?? null})
+        ${message.answer?.card ?? false}, ${message.answer?.rank ?? null}, ${message.answer?.pageId ?? null})
       ON CONFLICT ("chat_id", "message_id") DO NOTHING`;
     return written > 0;
   }
@@ -806,11 +806,14 @@ export class PrismaStore extends PrismaReminderStore implements Store {
   }
 
   async getChatMessage(chatId: number, messageId: number): Promise<ChatMessageRecord | null> {
-    const rows = await this.prisma.$queryRaw<(ChatMessageRow & { tier: 'exec' | 'member' | null })[]>`
-      SELECT ${CHAT_MESSAGE_COLUMNS}, "tier" FROM "chat_messages" WHERE "chat_id" = ${BigInt(chatId)} AND "message_id" = ${messageId}`;
+    const rows = await this.prisma.$queryRaw<(ChatMessageRow & { tier: 'exec' | 'member' | null; answer_rank: AnswerRank | null; page_id: string | null })[]>`
+      SELECT ${CHAT_MESSAGE_COLUMNS}, "tier", "answer_rank", "page_id" FROM "chat_messages" WHERE "chat_id" = ${BigInt(chatId)} AND "message_id" = ${messageId}`;
     const row = rows[0];
     if (!row) return null;
-    return { ...toChatMessage(row), ...(row.tier === null ? {} : { answerTier: row.tier }) };
+    return {
+      ...toChatMessage(row),
+      ...(row.tier === null ? {} : { answerTier: row.tier, answerRank: row.answer_rank, ...(row.page_id === null ? {} : { answerPageId: row.page_id }) }),
+    };
   }
 
   async deleteChatMessage(chatId: number, messageId: number): Promise<boolean> {
@@ -823,13 +826,14 @@ export class PrismaStore extends PrismaReminderStore implements Store {
     if (query.chatIds.length === 0 || query.limit <= 0 || query.senderIds?.length === 0) return [];
     const chatIds = query.chatIds.map((id) => BigInt(id));
     const until = query.until === undefined ? Prisma.empty : Prisma.sql`AND "sent_at" <= ${query.until}`;
-    const tier = query.includeExecRows ? Prisma.empty : Prisma.sql`AND ("tier" IS DISTINCT FROM 'exec')`;
+    const tier = query.includeExecRows ? Prisma.empty : Prisma.sql`AND ("tier" IS DISTINCT FROM 'exec') AND ("answer_rank" IS DISTINCT FROM 'exec')`;
+    const rank = query.includeOfficerRows === false ? Prisma.sql`AND ("answer_rank" IS DISTINCT FROM 'officer')` : Prisma.empty;
     const senders =
       query.senderIds === undefined ? Prisma.empty : Prisma.sql`AND "text" <> '' AND "sender_id" = ANY(${query.senderIds.map((id) => BigInt(id))}::bigint[])`;
     const text = query.senderIds === undefined ? textCondition(query.terms, query.match) : Prisma.empty;
     const rows = await this.prisma.$queryRaw<(ChatMessageRow & { bot: boolean })[]>`
       SELECT ${CHAT_MESSAGE_COLUMNS}, ("reply_to" IS NOT NULL) AS "bot" FROM "chat_messages"
-      WHERE "chat_id" = ANY(${chatIds}::bigint[]) AND "sent_at" >= ${query.since} ${until} ${tier} ${senders} ${text}
+      WHERE "chat_id" = ANY(${chatIds}::bigint[]) AND "sent_at" >= ${query.since} ${until} ${tier} ${rank} ${senders} ${text}
         AND ("reply_to" IS NULL OR EXISTS (
           SELECT 1 FROM "chat_messages" q WHERE q."chat_id" = "chat_messages"."chat_id" AND q."message_id" = "chat_messages"."reply_to"))
       ORDER BY "sent_at" DESC, "message_id" DESC
@@ -839,19 +843,20 @@ export class PrismaStore extends PrismaReminderStore implements Store {
 
   async chatContext(query: ChatContextQuery): Promise<ChatContextRow[]> {
     if (query.limit <= 0) return [];
-    const execRows = query.includeExecRows ? Prisma.empty : Prisma.sql`AND (m."tier" IS DISTINCT FROM 'exec')`;
+    const execRows = query.includeExecRows ? Prisma.empty : Prisma.sql`AND (m."tier" IS DISTINCT FROM 'exec') AND (m."answer_rank" IS DISTINCT FROM 'exec')`;
+    const officerRows = query.includeOfficerRows === false ? Prisma.sql`AND (m."answer_rank" IS DISTINCT FROM 'officer')` : Prisma.empty;
     const before =
       query.before === undefined
         ? Prisma.empty
         : Prisma.sql`AND (m."sent_at", m."message_id") < (${query.before.date}::timestamptz, ${query.before.messageId}::integer)`;
     const rows = await this.prisma.$queryRaw<ChatContextSqlRow[]>`
-      SELECT m."message_id", m."sent_at", m."sender_id", m."sender_name", m."text", (m."reply_to" IS NOT NULL) AS "bot", m."card", m."page_id"
+      SELECT m."message_id", m."sent_at", m."sender_id", m."sender_name", m."text", (m."reply_to" IS NOT NULL) AS "bot", m."card", m."page_id", m."answer_rank"
       FROM "chat_messages" m
       WHERE m."chat_id" = ${BigInt(query.chatId)} AND m."thread_id" IS NOT DISTINCT FROM ${query.threadId}
         AND m."sent_at" >= ${query.since} AND m."text" <> ''
         AND (${query.excludeMessageId}::integer IS NULL OR m."message_id" <> ${query.excludeMessageId}::integer)
         AND (m."reply_to" IS NULL OR EXISTS (
-          SELECT 1 FROM "chat_messages" q WHERE q."chat_id" = m."chat_id" AND q."message_id" = m."reply_to")) ${execRows} ${before}
+          SELECT 1 FROM "chat_messages" q WHERE q."chat_id" = m."chat_id" AND q."message_id" = m."reply_to")) ${execRows} ${officerRows} ${before}
       ORDER BY m."sent_at" DESC, m."message_id" DESC
       LIMIT ${query.limit}`;
     return rows.map((row) => ({
@@ -863,6 +868,7 @@ export class PrismaStore extends PrismaReminderStore implements Store {
       bot: row.bot,
       card: row.card,
       ...(row.page_id === null ? {} : { pageId: row.page_id }),
+      ...(row.bot ? { rank: row.answer_rank } : {}),
     }));
   }
 
@@ -1436,43 +1442,30 @@ export class PrismaStore extends PrismaReminderStore implements Store {
   }
 
   async getAnswerPageTombstone(id: string): Promise<AnswerPageTombstone | null> {
-    const rows = await this.prisma.$queryRaw<{ id: string; deleted_at: Date }[]>`SELECT "id", "deleted_at" FROM "answer_page_tombstones" WHERE "id" = ${id}`;
-    return rows[0] === undefined ? null : { id: rows[0].id, deletedAt: rows[0].deleted_at };
+    const rows = await this.prisma.$queryRaw<{ id: string; chat_id: bigint; asker_id: bigint; required_tier: PageTier; deleted_at: Date }[]>`
+      SELECT "id", "chat_id", "asker_id", "required_tier", "deleted_at" FROM "answer_page_tombstones" WHERE "id" = ${id}`;
+    const row = rows[0];
+    return row === undefined
+      ? null
+      : { id: row.id, chatId: Number(row.chat_id), askerId: Number(row.asker_id), requiredTier: row.required_tier, deletedAt: row.deleted_at };
   }
 
   purgeAnswerPages(pagesBefore: Date, tombstonesBefore: Date, now: Date): Promise<AnswerPagePurge> {
     return this.prisma.$transaction(async (tx) => {
       // The tombstones of this run are written after the old ones are pruned, so a fresh one can never be pruned by the same run.
       const tombstones = await tx.$executeRaw`DELETE FROM "answer_page_tombstones" WHERE "deleted_at" < ${tombstonesBefore}`;
-      const gone = await tx.$queryRaw<{ id: string }[]>`DELETE FROM "answer_pages" WHERE "created_at" < ${pagesBefore} RETURNING "id"`;
+      const gone = await tx.$queryRaw<{ id: string; chat_id: bigint; asker_id: bigint; required_tier: PageTier }[]>`
+        DELETE FROM "answer_pages" WHERE "created_at" < ${pagesBefore} RETURNING "id", "chat_id", "asker_id", "required_tier"`;
       if (gone.length > 0) {
         await tx.$executeRaw`
-          INSERT INTO "answer_page_tombstones" ("id", "deleted_at") SELECT unnest(${gone.map((row) => row.id)}::varchar[]), ${now}
+          INSERT INTO "answer_page_tombstones" ("id", "chat_id", "asker_id", "required_tier", "deleted_at")
+          SELECT g."id", g."chat_id", g."asker_id", g."required_tier", ${now}::timestamptz
+          FROM unnest(${gone.map((row) => row.id)}::varchar[], ${gone.map((row) => row.chat_id)}::bigint[],
+            ${gone.map((row) => row.asker_id)}::bigint[], ${gone.map((row) => row.required_tier)}::varchar[]) AS g("id", "chat_id", "asker_id", "required_tier")
           ON CONFLICT ("id") DO UPDATE SET "deleted_at" = EXCLUDED."deleted_at"`;
       }
       return { pages: gone.length, tombstones };
     });
-  }
-
-  async createAnswerFollowUp(followUp: AnswerFollowUp): Promise<void> {
-    await this.prisma.$executeRaw`
-      INSERT INTO "answer_follow_ups" ("id", "page_id", "user_id", "question", "answer", "posted_at", "created_at")
-      VALUES (${followUp.id}::uuid, ${followUp.pageId}, ${BigInt(followUp.userId)}, ${followUp.question}, ${followUp.answer}, ${followUp.postedAt}, ${followUp.createdAt})`;
-  }
-
-  async listAnswerFollowUps(pageId: string, userId: number): Promise<AnswerFollowUp[]> {
-    const rows = await this.prisma.$queryRaw<AnswerFollowUpRow[]>`
-      SELECT "id"::text AS "id", "page_id", "user_id", "question", "answer", "posted_at", "created_at" FROM "answer_follow_ups"
-      WHERE "page_id" = ${pageId} AND "user_id" = ${BigInt(userId)} ORDER BY "created_at", "id"`;
-    return rows.map((row) => ({
-      id: row.id,
-      pageId: row.page_id,
-      userId: Number(row.user_id),
-      question: row.question,
-      answer: row.answer,
-      postedAt: row.posted_at,
-      createdAt: row.created_at,
-    }));
   }
 
   async recordGroupMembership(event: GroupMembershipEvent): Promise<GroupMembershipResult> {
@@ -1896,6 +1889,7 @@ interface ChatContextSqlRow {
   bot: boolean;
   card: boolean;
   page_id: string | null;
+  answer_rank: AnswerRank | null;
 }
 
 interface ChatMessageRow {
@@ -2035,16 +2029,6 @@ interface AnswerPageRow {
   required_tier: PageTier;
   question: string;
   markdown: string;
-  created_at: Date;
-}
-
-interface AnswerFollowUpRow {
-  id: string;
-  page_id: string;
-  user_id: bigint;
-  question: string;
-  answer: string;
-  posted_at: Date | null;
   created_at: Date;
 }
 
