@@ -1,18 +1,16 @@
-import { createHmac } from 'node:crypto';
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import type { AccessRegister } from '../../src/accessRegister';
 import type { AnswerPage } from '../../src/store/types';
-import { startWebServer, type WebServer } from '../../src/web/server';
-import { send, type Raw } from '../helpers/answerPageWeb';
+import type { Raw } from '../helpers/answerPageWeb';
 import { FOLLOW_UP_TURN_REFUSAL } from '../../src/tools/runner';
 import { text, tool } from '../helpers/fakeModel';
-import { createHarness, GROUP_ID, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
+import { GROUP_ID, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
+import { post, signed, startChatServer, type Started } from '../helpers/chatWeb';
 
 afterAll(async () => {
   if (usingPrisma()) await testPrisma().$disconnect();
 });
 
-const TOKEN = '123456:TEST-token-for-chat-api';
 const MEMBERS = -1001000000400;
 const UK_MEMBERS = -1001000000401;
 const DAY = 24 * 60 * 60 * 1000;
@@ -39,42 +37,24 @@ const register: AccessRegister = {
 
 const REFUSED = JSON.stringify({ state: 'not_available' });
 
-let server: WebServer | null = null;
+let closeServer: (() => Promise<void>) | null = null;
 
 afterEach(async () => {
-  await server?.close();
-  server = null;
+  await closeServer?.();
+  closeServer = null;
   vi.restoreAllMocks();
 });
 
-async function start(options: { webSearchDailyPerUser?: number } = {}): Promise<{ h: Harness; port: number }> {
-  const h = await createHarness({ register, ...options });
-  h.tg.setStatus(MEMBERS, MEMBER.id, 'member');
-  server = await startWebServer({
-    port: 0,
-    logger: h.logger,
-    calendar: null,
-    chat: { answer: { ...h.app.answerDeps, botUsername: () => h.app.bot.botInfo.username }, delivery: h.app.delivery, botToken: TOKEN, now: () => h.now.value },
+async function start(options: { webSearchDailyPerUser?: number; pages?: boolean; register?: AccessRegister } = {}): Promise<Started> {
+  const started = await startChatServer({
+    register: options.register ?? register,
+    statuses: [{ chatId: MEMBERS, userId: MEMBER.id, status: 'member' }],
+    ...(options.webSearchDailyPerUser === undefined ? {} : { webSearchDailyPerUser: options.webSearchDailyPerUser }),
+    ...(options.pages === undefined ? {} : { pages: options.pages }),
   });
-  return { h, port: server.port };
+  closeServer = started.close;
+  return started;
 }
-
-/** initData as Telegram signs it for the Mini App, issued a minute before the harness clock. */
-function signed(h: Harness, userId: number, token = TOKEN): string {
-  const fields: Record<string, string> = {
-    auth_date: String(Math.floor(h.now.value.getTime() / 1000) - 60),
-    user: JSON.stringify({ id: userId, first_name: 'Webuser' }),
-  };
-  const check = Object.keys(fields)
-    .sort()
-    .map((key) => `${key}=${fields[key]}`)
-    .join('\n');
-  const secret = createHmac('sha256', 'WebAppData').update(token).digest();
-  return new URLSearchParams({ ...fields, hash: createHmac('sha256', secret).update(check).digest('hex') }).toString();
-}
-
-const post = (port: number, action: string, body: unknown): Promise<Raw> =>
-  send(port, 'POST', `/api/chat/${action}`, JSON.stringify(body), { 'content-type': 'application/json' });
 
 const followUp = (port: number, initData: string, question: string, pageId: unknown, clientId = 'followup-0001'): Promise<Raw> =>
   post(port, 'send', { initData, text: question, clientId, pageId });
@@ -102,19 +82,16 @@ function promptBlocks(h: Harness, index = 0): string[] {
   return content.flatMap((block) => (block.type === 'text' ? [block.text] : []));
 }
 
-/**
- * Lowers TG.amina from exec to member at the turn's own fresh tier read: the first getChatMember lookup is the page
- * gate's, the second is the one answerTurn makes after the gate admitted the follow-up.
- */
 /** The reply cap of a member turn; an exec turn has a larger one. */
 const MEMBER_MAX_TOKENS = 400;
 
-function lowerAtTurnRead(h: Harness): void {
+/** Lowers TG.amina from exec to member at answerTurn's first fresh tier read: lookup 1 is the entry page gate, lookup 2 is answerTurn's own read before the turn lock. */
+function lowerAtTurnRead(h: Harness, at = 2): void {
   let lookups = 0;
   h.tg.onCall = (method) => {
     if (method !== 'getChatMember') return;
     lookups += 1;
-    if (lookups === 2) {
+    if (lookups === at) {
       h.tg.setStatus(GROUP_ID, EXEC.id, 'left');
       h.tg.setStatus(MEMBERS, EXEC.id, 'member');
     }
@@ -243,28 +220,6 @@ describe('chat follow-up send', () => {
     expect(history.status).toBe(200);
     const rows = (JSON.parse(history.body) as { rows: { role: string; markdown: string }[] }).rows;
     expect(rows).toEqual([]);
-  });
-
-  it('answers a follow-up on the member path when its exec asker is lowered to member before the turn lock is taken', async () => {
-    const { h, port } = await start();
-    await h.rawStore.createAnswerPage(pageFor(h, PAGE_ID, { requiredTier: 'member' }));
-    h.model.repeat(text('Follow-up answer.'));
-    let lookups = 0;
-    h.tg.onCall = (method) => {
-      if (method !== 'getChatMember') return;
-      lookups += 1;
-      if (lookups === 3) {
-        h.tg.setStatus(GROUP_ID, EXEC.id, 'left');
-        h.tg.setStatus(MEMBERS, EXEC.id, 'member');
-      }
-    };
-
-    const res = await followUp(port, signed(h, EXEC.id), 'What about Bonn?', PAGE_ID, 'lock-tier-0001');
-
-    // The third lookup is the tier read under the lock: the turn runs on the member path, not the exec path read before it.
-    expect(res.status).toBe(200);
-    expect(h.model.requests).toHaveLength(1);
-    expect((JSON.parse(res.body) as { answer: { markdown: string } }).answer.markdown).toBe('Follow-up answer.');
   });
 
   // Lowered up to the tier read under the lock, the asker is answered on the member path or refused; lowered after
@@ -581,5 +536,115 @@ describe('chat follow-up send', () => {
     expect(logged).not.toContain('PAGEANSWER');
     expect(logged).not.toContain(hash);
     expect(logged).not.toContain('Webuser');
+  });
+
+  it('refuses a follow-up on an exec-tier page whose asker holds only member at the admission read, never calls the model and stores nothing', async () => {
+    const { h, port } = await start();
+    await h.rawStore.createAnswerPage(pageFor(h, PAGE_ID, { requiredTier: 'exec' }));
+    h.model.repeat(text('Follow-up answer.'));
+    // Lookup 3 is the page gate under the lock; lookup 4 is the admission tier read right after it.
+    lowerAtTurnRead(h, 4);
+
+    const res = await followUp(port, signed(h, EXEC.id), 'What about Bonn?', PAGE_ID, 'rank-floor-001');
+    const history = await post(port, 'history', { initData: signed(h, EXEC.id) });
+
+    expect(res.status).toBe(403);
+    expect(res.body).toBe(REFUSED);
+    expect(h.model.requests).toHaveLength(0);
+    expect(await h.rawStore.memberRequestsUsed(EXEC.id, '2026-11-08')).toBe(0);
+    expect(history.status).toBe(200);
+    expect((JSON.parse(history.body) as { rows: unknown[] }).rows).toEqual([]);
+  });
+
+  it('hides a follow-up answer from history and refuses a post of it once its asker is demoted below the answer rank', async () => {
+    const { h, port } = await start();
+    await h.rawStore.createAnswerPage(pageFor(h, PAGE_ID, { requiredTier: 'exec' }));
+    h.model.script(text('Follow-up answer.'));
+    const asked = await followUp(port, signed(h, EXEC.id), 'Who leads it?', PAGE_ID, 'rank-drop-answer-01');
+    expect(asked.status).toBe(200);
+    const answerId = (JSON.parse(asked.body) as { answer: { id: number } }).answer.id;
+    h.tg.setStatus(GROUP_ID, EXEC.id, 'left');
+    h.tg.setStatus(MEMBERS, EXEC.id, 'member');
+
+    const history = await post(port, 'history', { initData: signed(h, EXEC.id) });
+    const shared = await post(port, 'post', { initData: signed(h, EXEC.id), answerId, targetChatId: MEMBERS });
+
+    expect(history.status).toBe(200);
+    expect((JSON.parse(history.body) as { rows: { role: string; markdown: string }[] }).rows.map((row) => [row.role, row.markdown])).toEqual([['user', 'Who leads it?']]);
+    expect(shared.status).toBe(403);
+    expect(shared.body).toBe(REFUSED);
+    expect(h.tg.messagesTo(MEMBERS)).toEqual([]);
+  });
+
+  it('answers a member follow-up at the daily cap with the limit notice and stores nothing', async () => {
+    const capped: AccessRegister = { ...register, members: { dailyRequests: 1, maxAnswerTokens: 400 } };
+    const { h, port } = await start({ register: capped });
+    await h.rawStore.createAnswerPage(pageFor(h, PAGE_ID, { chatId: MEMBER.id, askerId: MEMBER.id, requiredTier: 'member' }));
+    h.model.script(text('First answer.'));
+    const first = await post(port, 'send', { initData: signed(h, MEMBER.id), text: 'first question', clientId: 'cap-first-0001' });
+    expect(first.status).toBe(200);
+
+    const follow = await followUp(port, signed(h, MEMBER.id), 'what else?', PAGE_ID, 'cap-follow-0001');
+    const history = await post(port, 'history', { initData: signed(h, MEMBER.id) });
+
+    expect(follow.status).toBe(200);
+    expect(JSON.parse(follow.body)).toEqual({ answer: null, notice: 'limit' });
+    expect(h.model.requests).toHaveLength(1);
+    expect((JSON.parse(history.body) as { rows: { role: string; markdown: string }[] }).rows.map((row) => [row.role, row.markdown])).toEqual([
+      ['user', 'first question'],
+      ['rais', 'First answer.'],
+    ]);
+  });
+
+  it('reuses the daily slot a member follow-up held when a retry follows a 500, taking no second slot', async () => {
+    const capped: AccessRegister = { ...register, members: { dailyRequests: 1, maxAnswerTokens: 400 } };
+    const { h, port } = await start({ register: capped });
+    await h.rawStore.createAnswerPage(pageFor(h, PAGE_ID, { chatId: MEMBER.id, askerId: MEMBER.id, requiredTier: 'member' }));
+    h.model.script(text('Retried answer.'));
+    h.failStore('allocateChatMessageId', 1);
+
+    const first = await followUp(port, signed(h, MEMBER.id), 'what else?', PAGE_ID, 'cap-retry-00001');
+    const retry = await followUp(port, signed(h, MEMBER.id), 'what else?', PAGE_ID, 'cap-retry-00001');
+    const next = await post(port, 'send', { initData: signed(h, MEMBER.id), text: 'another question', clientId: 'cap-next-00001' });
+
+    expect(first.status).toBe(500);
+    expect(JSON.parse(first.body)).toEqual({ state: 'error' });
+    expect(retry.status).toBe(200);
+    expect(JSON.parse(retry.body)).toMatchObject({ answer: { markdown: 'Retried answer.' } });
+    expect(JSON.parse(next.body)).toEqual({ answer: null, notice: 'limit' });
+    expect(h.model.requests).toHaveLength(1);
+    expect(await h.rawStore.memberRequestsUsed(MEMBER.id, '2026-11-08')).toBe(1);
+  });
+
+  it.each([
+    ['member', MEMBER, 'member'],
+    ['officer', TG.member, 'officer'],
+  ] as const)('offers only the follow-up reads on the %s path', async (_name, who, tier) => {
+    const { h, port } = await start();
+    await h.rawStore.createAnswerPage(pageFor(h, PAGE_ID, { chatId: who.id, askerId: who.id, requiredTier: tier }));
+    h.model.script(text('Follow-up answer.'));
+
+    const res = await followUp(port, signed(h, who.id), 'what else?', PAGE_ID);
+
+    expect(res.status).toBe(200);
+    const offered = (h.model.requests[0]!.tools ?? []).map((t) => (t as { name: string }).name).sort();
+    expect(offered).toEqual(['list_reminders', 'search_chat_memory', 'search_knowledge', 'whats_new']);
+  });
+
+  it('stores a long follow-up answer as its own page to the asker', async () => {
+    const { h, port } = await start({ pages: true });
+    await h.rawStore.createAnswerPage(pageFor(h, PAGE_ID, { requiredTier: 'exec' }));
+    const longAnswer = `**Two leads**: Aziza and Bek.\n---details---\n${'- detail line\n'.repeat(150)}`;
+    h.model.script(text(longAnswer));
+
+    const res = await followUp(port, signed(h, EXEC.id), 'What changed?', PAGE_ID);
+
+    expect(res.status).toBe(200);
+    const answer = (JSON.parse(res.body) as { answer: { markdown: string; pageId?: string } }).answer;
+    expect(answer.pageId).toMatch(/^[A-Za-z0-9_-]{22}$/);
+    const stored = await h.rawStore.getAnswerPage(answer.pageId!);
+    expect(stored).toMatchObject({ chatId: EXEC.id, askerId: EXEC.id, threadId: null, requiredTier: 'exec', posted: false, question: 'What changed?' });
+    expect(stored!.markdown).toContain('detail line');
+    expect(stored!.markdown.startsWith(answer.markdown)).toBe(true);
   });
 });

@@ -1,5 +1,6 @@
 import { TIER_RANK, type Access } from '../access';
-import type { PageTier } from '../store/types';
+import type { AnswerPage, PageTier } from '../store/types';
+import { pageExpired } from './answerPages';
 
 /** What a stored answer page needs to decide who may open it. */
 export interface PageGate {
@@ -32,4 +33,32 @@ export async function mayOpenPage(access: Access, userId: number, page: PageGate
   } catch {
     return false;
   }
+}
+
+/** What opening one stored answer page found: missing, past 30 days, not open to this reader, or open. */
+export type PageOpening =
+  | { kind: 'missing' }
+  | { kind: 'expired'; page: AnswerPage; gate: 'unchecked' | 'passed' }
+  | { kind: 'refused' }
+  | { kind: 'open'; page: AnswerPage };
+
+/**
+ * Loads one stored answer page and applies the page-opening rule in the one order both web handlers use: read the
+ * page, close it when past 30 days, run the page's access gate, then close it again when the page passed its age
+ * while the gate's lookups ran. `now` is read at the two expiry checks only.
+ */
+export async function openAnswerPage(
+  store: { getAnswerPage(id: string): Promise<AnswerPage | null> },
+  access: Access,
+  userId: number,
+  id: string,
+  now: () => Date,
+): Promise<PageOpening> {
+  const page = await store.getAnswerPage(id);
+  if (page === null) return { kind: 'missing' };
+  if (pageExpired(page.createdAt, now())) return { kind: 'expired', page, gate: 'unchecked' };
+  if (!(await mayOpenPage(access, userId, page))) return { kind: 'refused' };
+  // The gate's lookups can take long enough for the page to pass its age: it is read as removed then.
+  if (pageExpired(page.createdAt, now())) return { kind: 'expired', page, gate: 'passed' };
+  return { kind: 'open', page };
 }

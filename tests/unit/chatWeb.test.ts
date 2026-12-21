@@ -1,24 +1,22 @@
-import { createHmac } from 'node:crypto';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import type { AccessRegister } from '../../src/accessRegister';
-import { AnswerDelivery } from '../../src/bot/answerDelivery';
 import { OPEN_FULL_ANSWER_BUTTON } from '../../src/copy';
 import { FIRST_ALLOCATED_CHAT_MESSAGE_ID } from '../../src/store/types';
 import { SUMMARY_DENIED, SUMMARY_UNREACHABLE } from '../../src/summaries/chatSummaries';
-import { PAGE_CSP, startWebServer, type WebServer } from '../../src/web/server';
+import { PAGE_CSP } from '../../src/web/server';
 import { send, type Raw } from '../helpers/answerPageWeb';
 import { text, tool } from '../helpers/fakeModel';
-import { createHarness, GROUP_ID, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
+import { GROUP_ID, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
+import { ask, post, signed, startChatServer, type Started } from '../helpers/chatWeb';
 import { privateText } from '../helpers/telegram';
 
 afterAll(async () => {
   if (usingPrisma()) await testPrisma().$disconnect();
 });
 
-const TOKEN = '123456:TEST-token-for-chat-api';
 const MEMBERS = -1001000000400;
 const OTHER_MEMBERS = -1001000000401;
 const register: AccessRegister = {
@@ -44,68 +42,29 @@ const NO_TIER = TG.dilnoza;
 const REFUSED = JSON.stringify({ state: 'not_available' });
 const FIRST_ID = FIRST_ALLOCATED_CHAT_MESSAGE_ID;
 
-let server: WebServer | null = null;
+let closeServer: (() => Promise<void>) | null = null;
 
 afterEach(async () => {
-  await server?.close();
-  server = null;
+  await closeServer?.();
+  closeServer = null;
   vi.restoreAllMocks();
 });
 
-interface Started {
-  h: Harness;
-  port: number;
-  /** Reads of the chat routes' clock, the sign-in check and the replay window included. */
-  clockReads: { count: number; onRead?: () => void };
-}
-
-const PAGES = { origin: 'rais.example.org', shortName: 'rais_app' };
-
 async function start(options: { chat?: boolean; pages?: boolean; siteDir?: string; sleep?: (ms: number) => Promise<void>; register?: AccessRegister } = {}): Promise<Started> {
-  const h = await createHarness({ register: options.register ?? register, ...(options.pages === true ? { pages: PAGES } : {}) });
-  h.tg.setStatus(MEMBERS, MEMBER.id, 'member');
-  h.tg.setStatus(MEMBERS, OFFICER.id, 'member');
-  const clockReads: Started['clockReads'] = { count: 0 };
-  const now = (): Date => {
-    clockReads.count += 1;
-    clockReads.onRead?.();
-    return h.now.value;
-  };
-  // A test that waits out a 429 differently from the harness gets its own delivery on the same transport and clock.
-  const delivery =
-    options.sleep === undefined
-      ? h.app.delivery
-      : new AnswerDelivery({ api: h.app.bot.api, access: h.app.access, store: h.app.answerDeps.store, clock: () => h.now.value, logger: h.logger, sleep: options.sleep });
-  server = await startWebServer({
-    port: 0,
-    logger: h.logger,
-    calendar: null,
+  const started = await startChatServer({
+    register: options.register ?? register,
+    statuses: [
+      { chatId: MEMBERS, userId: MEMBER.id, status: 'member' },
+      { chatId: MEMBERS, userId: OFFICER.id, status: 'member' },
+    ],
+    ...(options.chat === undefined ? {} : { chat: options.chat }),
+    ...(options.pages === undefined ? {} : { pages: options.pages }),
     ...(options.siteDir === undefined ? {} : { siteDir: options.siteDir }),
-    ...(options.chat === false
-      ? {}
-      : { chat: { answer: { ...h.app.answerDeps, botUsername: () => h.app.bot.botInfo.username }, delivery, botToken: TOKEN, now } }),
+    ...(options.sleep === undefined ? {} : { sleep: options.sleep }),
   });
-  return { h, port: server.port, clockReads };
+  closeServer = started.close;
+  return started;
 }
-
-/** initData as Telegram signs it for the Mini App, issued a minute before the harness clock. */
-function signed(h: Harness, userId: number, token = TOKEN): string {
-  const fields: Record<string, string> = {
-    auth_date: String(Math.floor(h.now.value.getTime() / 1000) - 60),
-    user: JSON.stringify({ id: userId, first_name: 'Webuser' }),
-  };
-  const check = Object.keys(fields)
-    .sort()
-    .map((key) => `${key}=${fields[key]}`)
-    .join('\n');
-  const secret = createHmac('sha256', 'WebAppData').update(token).digest();
-  return new URLSearchParams({ ...fields, hash: createHmac('sha256', secret).update(check).digest('hex') }).toString();
-}
-
-const post = (port: number, action: string, body: unknown): Promise<Raw> =>
-  send(port, 'POST', `/api/chat/${action}`, JSON.stringify(body), { 'content-type': 'application/json' });
-
-const ask = (port: number, initData: string, question: string, clientId = 'client-0001'): Promise<Raw> => post(port, 'send', { initData, text: question, clientId });
 
 describe('chat send', () => {
   it('answers a plain member on the member path', async () => {

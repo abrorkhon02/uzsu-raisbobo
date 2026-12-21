@@ -180,8 +180,8 @@ async function runTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: Path,
     cards: { posted: 0 },
     pings: newTurnPings(),
     askerText: text,
-    // The page's text is stored model output that can quote untrusted sources, so the turn writes only through cards.
-    ...(input.followUp === undefined ? {} : { followUpContext: followUpBlock(input.followUp), untrusted: true }),
+    // A follow-up carries the page's question and Markdown as quoted context; the runner allows only the follow-up reads.
+    ...(input.followUp === undefined ? {} : { followUpContext: followUpBlock(input.followUp) }),
   };
   // Page text is untrusted like a public file: no pings may be granted in the turn either.
   if (input.followUp !== undefined) closePings(facts.pings);

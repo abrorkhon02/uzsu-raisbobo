@@ -27,10 +27,10 @@ export function answerTree(
   timeZone?: string,
 ): PageNode[];
 
-/** Goes back to the chat: history when the chat marked that it opened this answer page, otherwise replaces with /app and the launch hash. */
-/** Reads and clears the chat's mark on arrival: true when the chat opened this answer page; false when storage refuses. */
+/** Reads and clears the chat's mark on arrival: true when the chat opened this answer page; false when it did not or storage is absent or refuses. */
 export function takeFromChat(storage: { getItem(key: string): string | null; removeItem(key: string): void } | undefined, pageId: string): boolean;
 
+/** Goes back to the chat: history when the chat marked that it opened this answer page, otherwise replaces with /app and the launch hash. */
 export function backToChat(input: {
   fromChat: boolean;
   hash: string;
@@ -38,13 +38,13 @@ export function backToChat(input: {
   replace: (url: string) => void;
 }): void;
 
-/** Stores the follow-up and opens the chat with the launch hash: 'sent', 'empty' when there is nothing to send, or 'refused' when storage refuses it. */
+/** Stores the follow-up and replaces the location with the chat and the launch hash: 'sent', 'empty' when there is nothing to send, or 'refused' when storage is absent or refuses it. */
 export function submitFollowUp(
-  storage: { setItem(key: string, value: string): void },
+  storage: { setItem(key: string, value: string): void } | undefined,
   pageId: string,
   value: string,
   hash: string,
-  assign?: (url: string) => void,
+  replace?: (url: string) => void,
 ): 'sent' | 'empty' | 'refused';
 
 /** Where the follow-up composer leaves the question for the chat, in sessionStorage only. */
@@ -54,9 +54,6 @@ export const FROM_CHAT_KEY: string;
 
 /** The trimmed follow-up entry for one page, or null when the field is empty, over the limit or the page id is malformed. */
 export function followUpEntry(pageId: string, value: string): { pageId: string; text: string } | null;
-
-/** Stores the follow-up in sessionStorage for the chat, never in a URL; false when there is nothing to store or storage refuses. */
-export function storeFollowUp(storage: { setItem(key: string, value: string): void }, pageId: string, value: string): boolean;
 
 /** Builds the DOM for a tree; a tag or attribute outside the allowlist throws. */
 export function mount(doc: MountDocument, node: PageNode): MountNode;

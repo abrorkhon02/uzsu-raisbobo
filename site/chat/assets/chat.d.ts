@@ -92,20 +92,20 @@ export function view(state: ChatState, ctx: ViewContext): Screen;
 export function formatStamp(iso: string, ctx: ViewContext): string;
 export function titleOf(markdown: string): string;
 export function startTarget(webApp: { initDataUnsafe?: { start_param?: unknown } } | null, hash: string): string | null;
-/** The launch redirect for this Mini App session, at most once per sessionStorage. */
+/** The launch redirect for this Mini App session: the start_param page once, skipped when the same start_param was already started; null when storage is absent or refuses. */
 export function launchTarget(
   webApp: { initDataUnsafe?: { start_param?: unknown } } | null,
   hash: string,
-  storage: { getItem(key: string): string | null; setItem(key: string, value: string): void },
+  storage: { getItem(key: string): string | null; setItem(key: string, value: string): void } | undefined,
 ): string | null;
 /** Where an answer page leaves the follow-up for the chat, in sessionStorage only. */
 export const FOLLOWUP_KEY: string;
 /** Marks that the chat opened an answer page, so the page's Back button returns through history. */
 export const FROM_CHAT_KEY: string;
-/** Marks that the launch redirect from a start_param was already taken in this Mini App session. */
+/** Marks which start_param page the launch redirect was taken for in this Mini App session. */
 export const STARTED_KEY: string;
-/** Marks an answer page opened from the chat; false for any other link or when storage refuses. */
-export function markFromChat(storage: { setItem(key: string, value: string): void }, href: string): boolean;
+/** Marks an answer page opened from the chat; false for any other link, a malformed page id, or when storage is absent or refuses. */
+export function markFromChat(storage: { setItem(key: string, value: string): void } | undefined, href: string): boolean;
 /** Hides the chat's Back button now and again on every pageshow, including a bfcache restore. */
 export function hideBackOnPageshow(
   webApp: { BackButton?: { hide?: () => void } } | null,
@@ -122,9 +122,10 @@ export function deliverFollowUp(
 ): Promise<{ pageId: string; text: string } | null>;
 /**
  * Reads and clears the follow-up an answer page stored before sending the reader to the chat. The entry is removed
- * before it is parsed, so a reload never sends it twice. Null when it is missing, malformed or outside the limits.
+ * before it is parsed, so a reload never sends it twice. Null when storage is absent, the entry is missing, malformed
+ * or outside the limits.
  */
-export function takeFollowUp(storage: { getItem(key: string): string | null; removeItem(key: string): void }): { pageId: string; text: string } | null;
+export function takeFollowUp(storage: { getItem(key: string): string | null; removeItem(key: string): void } | undefined): { pageId: string; text: string } | null;
 export function initials(title: string): string;
 export function submitFrom(chat: Pick<ChatController, 'state' | 'send'>, field: { value: string }): boolean;
 export function icon(name: string, size?: number, width?: string): ViewNode;

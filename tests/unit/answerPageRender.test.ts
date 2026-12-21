@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   answerTree,
   backToChat,
@@ -9,7 +9,6 @@ import {
   formatDate,
   mount,
   parse,
-  storeFollowUp,
   submitFollowUp,
   type MountDocument,
   type MountElement,
@@ -282,6 +281,7 @@ describe('answer page footer and follow-up', () => {
     expect(takeFromChat(storage, PAGE_ID)).toBe(false);
     expect(items.has(FROM_CHAT_KEY)).toBe(false);
     expect(takeFromChat(refusing, PAGE_ID)).toBe(false);
+    expect(takeFromChat(undefined, PAGE_ID)).toBe(false);
   });
 
   it('goes back through history for a visit the chat opened and replaces with /app and the launch hash otherwise', () => {
@@ -304,19 +304,6 @@ describe('answer page footer and follow-up', () => {
     expect(followUpEntry(PAGE_ID, 'a'.repeat(4001))).toBeNull();
     expect(followUpEntry('short', 'why?')).toBeNull();
     expect(followUpEntry('a'.repeat(23), 'why?')).toBeNull();
-  });
-
-  it('stores a follow-up under rais.followup in sessionStorage only, refusing an empty or malformed one', () => {
-    const items = new Map<string, string>();
-    const storage = { setItem: (key: string, value: string) => void items.set(key, value) };
-
-    expect(storeFollowUp(storage, PAGE_ID, '  why?  ')).toBe(true);
-    expect(FOLLOWUP_KEY).toBe('rais.followup');
-    expect(items.get('rais.followup')).toBe(JSON.stringify({ pageId: PAGE_ID, text: 'why?' }));
-    expect(storeFollowUp(storage, PAGE_ID, '   ')).toBe(false);
-    expect(storeFollowUp(storage, 'short', 'why?')).toBe(false);
-    expect(items.size).toBe(1);
-    expect(storeFollowUp({ setItem: () => { throw new Error('quota'); } }, PAGE_ID, 'why?')).toBe(false);
   });
 
   it('stores the follow-up and opens the chat with the launch hash from the shared submit', () => {
@@ -350,5 +337,31 @@ describe('answer page footer and follow-up', () => {
 
     expect(sent).toBe('refused');
     expect(assigned).toEqual([]);
+  });
+
+  it('stays on the page and reports the follow-up as refused when storage is absent', () => {
+    const assigned: string[] = [];
+
+    const sent = submitFollowUp(undefined, PAGE_ID, 'why?', '#tgWebAppData=x', (url) => void assigned.push(url));
+
+    expect(sent).toBe('refused');
+    expect(assigned).toEqual([]);
+  });
+
+  it('replaces the location with the chat and the launch hash by default on submit', () => {
+    const items = new Map<string, string>();
+    const storage = { setItem: (key: string, value: string) => void items.set(key, value) };
+    const replaced: string[] = [];
+    vi.stubGlobal('location', { replace: (url: string) => void replaced.push(url) });
+
+    try {
+      const sent = submitFollowUp(storage, PAGE_ID, '  why?  ', '#tgWebAppData=x');
+
+      expect(sent).toBe('sent');
+      expect(replaced).toEqual(['/app#tgWebAppData=x']);
+      expect(items.get('rais.followup')).toBe(JSON.stringify({ pageId: PAGE_ID, text: 'why?' }));
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

@@ -65,6 +65,7 @@ import {
   MAX_PEOPLE_RESULTS,
   MEMORY_TOOL_NAMES,
   NOTION_WRITE_TOOLS,
+  FOLLOW_UP_TOOLS,
   LINEAR_WRITE_TOOLS,
   OFFICER_LINEAR_TOOLS,
   OFFICER_TOOLS,
@@ -217,14 +218,6 @@ export interface TeamScope {
 
 /** Tools that write at once, without a confirmation card. */
 const FILE_TURN_REFUSED: ReadonlySet<string> = new Set(['set_reminder', 'cancel_reminder', 'forget_message', 'status_round']);
-
-/**
- * The only tools a follow-up on an answer page is offered and may run: reads answered from the bot's own store and
- * index. The page text is untrusted and its access can end mid-turn, so nothing a follow-up's model writes may leave
- * the application before the turn's last check: no card, no write, no ping, no helper model call, and no request to an
- * outside service (Linear, mail, Google, live Notion), whose arguments could carry page text.
- */
-export const FOLLOW_UP_TOOLS: ReadonlySet<string> = new Set(['search_knowledge', 'search_chat_memory', 'find_people', 'whats_new', 'list_reminders']);
 
 /** What the model hears back for any tool outside FOLLOW_UP_TOOLS in a follow-up. */
 export const FOLLOW_UP_TURN_REFUSAL =

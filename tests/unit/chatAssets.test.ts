@@ -70,7 +70,7 @@ describe('chat shell assets', () => {
     ]);
 
     expect([...named].sort()).toEqual(['chat.css', 'chat.js', 'rais-avatar.png']);
-    for (const [file, type] of [['chat.css', 'text/css; charset=utf-8'], ['chat.js', 'text/javascript; charset=utf-8'], ['rais-avatar.png', 'image/png'], ['markdown.js', 'text/javascript; charset=utf-8']] as const) {
+    for (const [file, type] of [['chat.css', 'text/css; charset=utf-8'], ['chat.js', 'text/javascript; charset=utf-8'], ['rais-avatar.png', 'image/png'], ['markdown.js', 'text/javascript; charset=utf-8'], ['handoff.js', 'text/javascript; charset=utf-8']] as const) {
       const res = await send(port, 'GET', `/app/assets/${file}`, null);
       expect([file, res.status, res.headers['content-type'], res.headers['content-security-policy']]).toEqual([file, 200, type, PAGE_CSP]);
       expect(res.body).toBe(readFileSync(path.join(CHAT_ASSETS, file), 'utf8'));
@@ -97,6 +97,21 @@ describe('shared Markdown module', () => {
     expect(chat.status).toBe(200);
     expect(answerPage.body).toBe(chat.body);
     expect(answerPage.body).toBe(readFileSync(path.join(CHAT_ASSETS, 'markdown.js'), 'utf8'));
+  });
+});
+
+describe('shared handoff module', () => {
+  it('is served to the answer page under /a/assets with the same bytes the chat loads', async () => {
+    const port = await start();
+
+    const answerPage = await send(port, 'GET', '/a/assets/handoff.js', null);
+    const chat = await send(port, 'GET', '/app/assets/handoff.js', null);
+
+    expect(answerPage.status).toBe(200);
+    expect(answerPage.headers['content-type']).toBe('text/javascript; charset=utf-8');
+    expect(chat.status).toBe(200);
+    expect(answerPage.body).toBe(chat.body);
+    expect(answerPage.body).toBe(readFileSync(path.join(CHAT_ASSETS, 'handoff.js'), 'utf8'));
   });
 });
 

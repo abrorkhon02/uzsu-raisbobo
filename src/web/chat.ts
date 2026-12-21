@@ -5,7 +5,7 @@ import type { AnswerDelivery } from '../bot/answerDelivery';
 import { DETAILS_MARKER } from '../format/html';
 import { unaskedPolicy, withBotUsername } from '../format/links';
 import { isPageId, pageExpired, pageLink } from '../pages/answerPages';
-import { mayOpenPage } from '../pages/pageAccess';
+import { openAnswerPage } from '../pages/pageAccess';
 import type { AnswerPage, AnswerRank, ChatRowCursor } from '../store/types';
 
 /** What the web chat routes need; without it they answer 404. */
@@ -94,10 +94,8 @@ export function createChatApi(deps: ChatDeps): ChatApi {
 
   /** The page a follow-up names, while it exists, has not expired and the user may open it; null otherwise. */
   const openPage = async (userId: number, pageId: string): Promise<AnswerPage | null> => {
-    const page = await answer.store.getAnswerPage(pageId);
-    if (page === null || pageExpired(page.createdAt, now()) || !(await mayOpenPage(answer.access, userId, page))) return null;
-    // The membership read can take a while: a page that expired meanwhile is closed, as the page endpoint judges it.
-    return pageExpired(page.createdAt, now()) ? null : page;
+    const opening = await openAnswerPage(answer.store, answer.access, userId, pageId, now);
+    return opening.kind === 'open' ? opening.page : null;
   };
 
   const runSend = (key: string, userId: number, text: string, claim: SlotClaim, pageId: string | undefined, followUp: FollowUpContext | undefined): Promise<AnswerTurnResult> => {

@@ -3,16 +3,11 @@
 // createTextNode only: answer text is never handed to an HTML parser, so it cannot become markup.
 
 import { hostOf, mount as mountTree, parseInline, readBlocks, textOf } from './markdown.js?v=3ca625fcdbb6';
+import { FOLLOWUP_KEY, followUpEntry, takeFromChat } from './handoff.js?v=7d4226884775';
+
+export { FOLLOWUP_KEY, FROM_CHAT_KEY, followUpEntry, takeFromChat } from './handoff.js?v=7d4226884775';
 
 const AVATAR_SRC = '/a/assets/rais.png';
-/** The stored answer page id: 128 random bits as 22 base64url characters. */
-const PAGE_ID = /^[A-Za-z0-9_-]{22}$/;
-/** Where the follow-up composer leaves the question for the chat, in sessionStorage only. */
-export const FOLLOWUP_KEY = 'rais.followup';
-/** Where the chat marks the answer page it opened, so Back returns through history instead of replacing /app. */
-export const FROM_CHAT_KEY = 'rais.fromChat';
-/** The longest follow-up the server takes. */
-const MAX_TEXT_CHARS = 4000;
 
 /** Builds the DOM for a tree; a tag or attribute outside the allowlist throws. */
 export function mount(doc, node) {
@@ -150,52 +145,24 @@ export function answerTree(answer, locale, timeZone) {
 
 // Follow-up
 
-/**
- * Goes back to the chat: history when the chat marked that it opened this answer page, otherwise replaces with
- * /app and the launch hash. The mark is cleared either way, so a later arrival without the chat starts clean.
- */
-/** Takes the chat's mark on arrival, so it describes only this visit: true when the chat opened this answer page. */
-export function takeFromChat(storage, pageId) {
-  try {
-    const marked = storage?.getItem(FROM_CHAT_KEY) ?? null;
-    if (marked !== null) storage.removeItem(FROM_CHAT_KEY);
-    return marked === pageId;
-  } catch {
-    return false;
-  }
-}
-
+/** Goes back to the chat: history when the chat marked that it opened this answer page, otherwise replaces with /app and the launch hash. */
 export function backToChat({ fromChat, hash, back, replace }) {
   if (fromChat) back();
   else replace(`/app${hash}`);
 }
 
 /** Stores the follow-up and opens the chat with the launch hash: 'sent', 'empty' when there is nothing to send, or 'refused' when storage refuses it. */
-export function submitFollowUp(storage, pageId, value, hash, assign = (url) => location.assign(url)) {
-  if (followUpEntry(pageId, value) === null) return 'empty';
-  if (!storeFollowUp(storage, pageId, value)) return 'refused';
-  assign(`/app${hash}`);
-  return 'sent';
-}
-
-/** The trimmed follow-up entry for one page, or null when the field is empty, over the limit or the page id is malformed. */
-export function followUpEntry(pageId, value) {
-  if (typeof pageId !== 'string' || !PAGE_ID.test(pageId) || typeof value !== 'string') return null;
-  const text = value.trim();
-  if (text.length === 0 || text.length > MAX_TEXT_CHARS) return null;
-  return { pageId, text };
-}
-
-/** Stores the follow-up in sessionStorage for the chat, never in a URL; false when there is nothing to store or storage refuses. */
-export function storeFollowUp(storage, pageId, value) {
+export function submitFollowUp(storage, pageId, value, hash, replace = (url) => location.replace(url)) {
   const entry = followUpEntry(pageId, value);
-  if (entry === null) return false;
+  if (entry === null) return 'empty';
+  if (storage === undefined) return 'refused';
   try {
     storage.setItem(FOLLOWUP_KEY, JSON.stringify(entry));
-    return true;
   } catch {
-    return false;
+    return 'refused';
   }
+  replace(`/app${hash}`);
+  return 'sent';
 }
 
 function isAnswer(value) {
@@ -312,7 +279,7 @@ function boot() {
     const status = document.getElementById('followup-status');
     // A follow-up the WebView refuses to hand over stays in the field, marked as not sent until it changes.
     const submit = () => {
-      if (submitFollowUp(storage, id, field.value, location.hash, (url) => location.assign(url)) !== 'refused') return;
+      if (submitFollowUp(storage, id, field.value, location.hash, (url) => location.replace(url)) !== 'refused') return;
       composer.classList.add('failed');
       field.setAttribute('aria-invalid', 'true');
       if (status !== null) status.textContent = 'Follow-up wasn’t sent';

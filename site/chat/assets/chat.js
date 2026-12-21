@@ -3,22 +3,14 @@
 // page through the shared Markdown module's mount (createElement and textContent), never through an HTML parser.
 
 import { hostOf, link, mount as mountTree, readBlocks, textOf } from './markdown.js?v=3ca625fcdbb6';
+import { MAX_TEXT_CHARS, PAGE_ID, STARTED_KEY, markFromChat, sessionStore, takeFollowUp } from './handoff.js?v=7d4226884775';
+
+export { FOLLOWUP_KEY, FROM_CHAT_KEY, STARTED_KEY, markFromChat, takeFollowUp } from './handoff.js?v=7d4226884775';
 
 export const AVATAR_SRC = '/app/assets/rais-avatar.png?v=5aefdc30220a';
 const PAGE_SIZE = 50;
 const SUGGESTIONS = ['Remind my team about Friday', 'Who approves leave requests?', 'Draft the weekly report'];
-const PAGE_ID = /^[A-Za-z0-9_-]{8,64}$/;
-/** The id of a stored answer page: 128 random bits as 22 base64url characters. */
-const START_PAGE_ID = /^[A-Za-z0-9_-]{22}$/;
 const GAP_MS = 6 * 60 * 60 * 1000;
-/** The longest question the server takes, as the composer's own limit. */
-const MAX_TEXT_CHARS = 4000;
-/** Where an answer page leaves the follow-up for the chat, in sessionStorage only. */
-export const FOLLOWUP_KEY = 'rais.followup';
-/** Marks that the chat opened an answer page, so the page's Back button returns through history. */
-export const FROM_CHAT_KEY = 'rais.fromChat';
-/** Marks that the launch redirect from a start_param was already taken in this Mini App session. */
-export const STARTED_KEY = 'rais.started';
 
 const LIMIT_NOTE = 'You’ve reached today’s question limit.';
 const POST_LIMIT_NOTE = 'Too many posts. Try again in a few minutes.';
@@ -547,35 +539,25 @@ function makeApi(initData) {
  */
 export function startTarget(webApp, hash) {
   const param = webApp?.initDataUnsafe?.start_param;
-  return typeof param === 'string' && START_PAGE_ID.test(param) ? `/a/${param}${hash}` : null;
+  return typeof param === 'string' && PAGE_ID.test(param) ? `/a/${param}${hash}` : null;
 }
 
 /**
- * The launch redirect for this Mini App session: the start_param page once, never again after Back to /app. Null
- * when there is no page, the redirect was already taken, or storage refuses (so the reader cannot be sent in a loop).
+ * The launch redirect for this Mini App session: the start_param page once, never again after Back to /app or
+ * after the same start_param was already followed. Null when there is no page, that page was already started,
+ * or storage is absent or refuses (so the reader cannot be sent in a loop).
  */
 export function launchTarget(webApp, hash, storage) {
   const target = startTarget(webApp, hash);
-  if (target === null) return null;
+  if (target === null || storage === undefined) return null;
+  const param = webApp.initDataUnsafe.start_param;
   try {
-    if (storage.getItem(STARTED_KEY) !== null) return null;
-    storage.setItem(STARTED_KEY, '1');
+    if (storage.getItem(STARTED_KEY) === param) return null;
+    storage.setItem(STARTED_KEY, param);
   } catch {
     return null;
   }
   return target;
-}
-
-/** Marks an answer page opened from the chat, so its Back button uses history; false for any other link. */
-export function markFromChat(storage, href) {
-  const id = typeof href === 'string' && href.startsWith('/a/') ? href.slice(3) : '';
-  if (!PAGE_ID.test(id)) return false;
-  try {
-    storage.setItem(FROM_CHAT_KEY, id);
-    return true;
-  } catch {
-    return false;
-  }
 }
 
 /** Hides the chat's Back button now and again whenever the page returns from the bfcache. */
@@ -608,33 +590,6 @@ export async function deliverFollowUp(chat, entry, field) {
   return null;
 }
 
-/**
- * Reads and clears the follow-up an answer page stored before sending the reader to the chat. The entry is removed
- * before it is parsed, so a reload never sends it twice. Null when it is missing, malformed or outside the limits.
- */
-export function takeFollowUp(storage) {
-  let raw;
-  try {
-    raw = storage.getItem(FOLLOWUP_KEY);
-    storage.removeItem(FOLLOWUP_KEY);
-  } catch {
-    return null;
-  }
-  if (typeof raw !== 'string') return null;
-  let value;
-  try {
-    value = JSON.parse(raw);
-  } catch {
-    return null;
-  }
-  if (value === null || typeof value !== 'object') return null;
-  const { pageId, text } = value;
-  if (typeof pageId !== 'string' || !START_PAGE_ID.test(pageId) || typeof text !== 'string') return null;
-  const trimmed = text.trim();
-  if (trimmed.length === 0 || trimmed.length > MAX_TEXT_CHARS) return null;
-  return { pageId, text: trimmed };
-}
-
 function newId() {
   const bytes = new Uint8Array(16);
   globalThis.crypto.getRandomValues(bytes);
@@ -650,15 +605,6 @@ function applyTheme(webApp) {
     webApp.setBackgroundColor(dark ? '#0e1621' : '#ffffff');
   } catch {
     // Older clients lack the call or refuse the value; the page colors are already set.
-  }
-}
-
-/** The session storage, or undefined where the WebView refuses it: every caller treats undefined as nothing stored. */
-function sessionStore() {
-  try {
-    return globalThis.sessionStorage;
-  } catch {
-    return undefined;
   }
 }
 

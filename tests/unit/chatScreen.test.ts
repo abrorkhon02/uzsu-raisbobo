@@ -23,7 +23,7 @@ import {
 } from '../../site/chat/assets/chat.js';
 
 const CTX = { now: '2026-03-10T10:00:00.000Z', locale: 'en-US', timeZone: 'UTC' };
-const PAGE_ID = 'Abcd1234Efgh5678';
+const PAGE_ID = 'Abcd1234Efgh5678Ijkl_-';
 
 /** Every element of a rendered tree, depth first. */
 function elements(node: ViewNode): Array<Exclude<ViewNode, string>> {
@@ -688,12 +688,12 @@ describe('group start link', () => {
       await import('../../site/chat/assets/chat.js');
 
       expect(replace.mock.calls).toEqual([[`/a/Abcd1234Efgh5678Ijkl_-${HASH}`]]);
-      expect(storage.items.get(STARTED_KEY)).toBe('1');
+      expect(storage.items.get(STARTED_KEY)).toBe('Abcd1234Efgh5678Ijkl_-');
     });
 
     it('stays on the chat when the launch redirect was already taken in this session', async () => {
       const replace = vi.fn();
-      const storage = memoryStorage({ [STARTED_KEY]: '1' });
+      const storage = memoryStorage({ [STARTED_KEY]: 'Abcd1234Efgh5678Ijkl_-' });
       vi.stubGlobal('document', { getElementById: (id: string) => (id === 'root' ? {} : null) });
       vi.stubGlobal('location', { hash: HASH, replace });
       vi.stubGlobal('sessionStorage', storage);
@@ -705,25 +705,60 @@ describe('group start link', () => {
       expect(replace.mock.calls).toEqual([]);
     });
 
-    it('sends a start_param page once per Mini App session and skips it afterwards', () => {
+    it('sends a start_param page once per Mini App session and skips the same page afterwards', () => {
       const storage = memoryStorage();
       const webApp = { initDataUnsafe: { start_param: 'Abcd1234Efgh5678Ijkl_-' } };
 
       expect(launchTarget(webApp, HASH, storage)).toBe(`/a/Abcd1234Efgh5678Ijkl_-${HASH}`);
       expect(launchTarget(webApp, HASH, storage)).toBeNull();
-      expect(storage.items.get(STARTED_KEY)).toBe('1');
+      expect(storage.items.get(STARTED_KEY)).toBe('Abcd1234Efgh5678Ijkl_-');
+    });
+
+    it('follows a different start_param page in the same Mini App session', () => {
+      const storage = memoryStorage({ [STARTED_KEY]: 'Abcd1234Efgh5678Ijkl_-' });
+      const other = { initDataUnsafe: { start_param: 'Zyxw9876Vuts5432Rqpo_-' } };
+
+      expect(launchTarget(other, HASH, storage)).toBe(`/a/Zyxw9876Vuts5432Rqpo_-${HASH}`);
+      expect(storage.items.get(STARTED_KEY)).toBe('Zyxw9876Vuts5432Rqpo_-');
+    });
+
+    it('treats absent storage as nothing stored', () => {
+      const webApp = { initDataUnsafe: { start_param: 'Abcd1234Efgh5678Ijkl_-' } };
+
+      expect(launchTarget(webApp, HASH, undefined)).toBeNull();
+      expect(takeFollowUp(undefined)).toBeNull();
+      expect(markFromChat(undefined, `/a/${PAGE_ID}`)).toBe(false);
+    });
+
+    it('runs a stored follow-up in the chat instead of redirecting to a start_param page', async () => {
+      const replace = vi.fn();
+      const storage = memoryStorage({
+        [FOLLOWUP_KEY]: JSON.stringify({ pageId: 'Abcd1234Efgh5678Ijkl_-', text: 'Why?' }),
+      });
+      vi.stubGlobal('document', { getElementById: (id: string) => (id === 'root' ? {} : null) });
+      vi.stubGlobal('location', { hash: HASH, replace });
+      vi.stubGlobal('sessionStorage', storage);
+      vi.stubGlobal('Telegram', { WebApp: { initDataUnsafe: { start_param: 'Zyxw9876Vuts5432Rqpo_-' } } });
+      vi.resetModules();
+
+      await import('../../site/chat/assets/chat.js');
+
+      expect(replace.mock.calls).toEqual([]);
+      expect(storage.items.has(FOLLOWUP_KEY)).toBe(false);
     });
   });
 });
 
 describe('answer page opened from the chat', () => {
-  it('marks the page id before the chat opens an answer page and ignores other links', () => {
+  it('marks a real answer page id before the chat opens it and ignores other links or malformed ids', () => {
     const storage = memoryStorage();
 
     expect(markFromChat(storage, `/a/${PAGE_ID}`)).toBe(true);
     expect(storage.items.get(FROM_CHAT_KEY)).toBe(PAGE_ID);
-    expect(markFromChat(storage, `https://rais.example.org/a/${PAGE_ID}`)).toBe(false);
+    expect(markFromChat(storage, 'https://rais.example.org/a/' + PAGE_ID)).toBe(false);
     expect(markFromChat(storage, '/a/../admin')).toBe(false);
+    expect(markFromChat(storage, '/a/Abcd1234Efgh5678')).toBe(false);
+    expect(markFromChat(storage, `/a/${PAGE_ID}x`)).toBe(false);
     expect(storage.items.get(FROM_CHAT_KEY)).toBe(PAGE_ID);
     expect(markFromChat({ setItem: () => { throw new Error('quota'); } }, `/a/${PAGE_ID}`)).toBe(false);
   });
@@ -787,8 +822,7 @@ describe('follow-up from an answer page', () => {
     });
     const { chat } = chatWith(fake.api);
     await chat.load();
-    const entry = takeFollowUp(storage);
-    if (entry !== null && chat.state.phase === 'ready') await chat.send(entry.text, entry.pageId);
+    await deliverFollowUp(chat, takeFollowUp(storage), { value: '' });
 
     expect(fake.calls.send).toEqual([{ text: 'Why?', clientId: 'client-id-0001', pageId: FOLLOW_PAGE }]);
     expect(storage.items.has(FOLLOWUP_KEY)).toBe(false);

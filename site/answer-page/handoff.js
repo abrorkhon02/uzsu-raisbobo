@@ -1,0 +1,1 @@
+../chat/assets/handoff.js
