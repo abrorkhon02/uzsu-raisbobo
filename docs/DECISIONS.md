@@ -403,3 +403,11 @@ Decision: the server register holds an email for every person of the UK, Germany
 Why: owner, 2026-12-21, "We need all those emails in the mapping and the registry", and that invites were built without asking where the addresses come from.
 Status: the one-time fill is done on production, a few people without a known address remain; the form is not built yet.
 Overrules: the order of D-051.
+
+### D-054 2026-12-21 The form comes before Rais
+
+Decision: a person fills in the get-to-know-you form of D-047 before Rais answers them, newcomers and existing members alike. Later changes are made by opening the form again or by asking Rais, who opens it.
+Why: owner, 2026-12-21, "we're going to make them fill out the form first before using the bot. If they want to change something, they can do it, or prompt the agent to open up the form and edit some things".
+Follows from it: the form shows what the register already holds, so most people only confirm and add their position. On the day of the decision 54 of 62 people with a Telegram account had an email in the register and 4 had a team and a role. A question asked before the form is kept and answered after it. A position typed into the form is information only and never grants access, which still comes from group membership.
+Status: not built yet.
+Overrules: none; extends D-047 and D-053.
