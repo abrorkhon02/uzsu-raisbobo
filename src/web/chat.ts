@@ -1,7 +1,10 @@
 import type { Api } from 'grammy';
 import type { Tier } from '../access';
 import { answerTurn, type AnswerTurnDeps, type AnswerTurnResult } from '../bot/answerTurn';
-import type { ChatRowCursor } from '../store/types';
+import { deliverAnswer } from '../format/deliver';
+import { DETAILS_MARKER } from '../format/html';
+import { unaskedPolicy, withBotUsername } from '../format/links';
+import type { AnswerPage, ChatRowCursor } from '../store/types';
 
 /** What the web chat routes need; without it they answer 404. */
 export interface ChatDeps {
@@ -13,7 +16,7 @@ export interface ChatDeps {
   now?: () => Date;
 }
 
-export type ChatAction = 'send' | 'history' | 'targets';
+export type ChatAction = 'send' | 'history' | 'targets' | 'post';
 
 /** The result of one chat call: a body to send, a refusal that answers the one 403 body, or a malformed request. */
 export type ChatOutcome = { kind: 'ok'; body: unknown; count?: number } | { kind: 'refused' } | { kind: 'bad_request' };
@@ -26,6 +29,9 @@ export const MAX_TEXT_CHARS = 4000;
 const CLIENT_ID = /^[A-Za-z0-9_-]{8,64}$/;
 const REPLAY_MS = 10 * 60 * 1000;
 const REPLAY_MAX = 1000;
+/** Message ids are stored as 32-bit integers; the visibility read looks one id past the answer. */
+const MIN_MESSAGE_ID = -2147483648;
+const MAX_MESSAGE_ID = 2147483646;
 
 /** How much a tier may see: an answer given in one tier is shown again only to a tier at least as high. */
 const RANK: Readonly<Record<Tier['kind'], number>> = { none: 0, member: 1, officer: 2, exec: 3 };
@@ -165,10 +171,87 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     };
   };
 
+  /**
+   * Posts one of the user's own visible Rais answers into a listed group the user is in now. Fail closed: an answer that
+   * was stored as an exec answer, comes from an officer or an exec, or whose page needs officer or exec access goes only
+   * to exec groups, and an exec answer only from someone who is an exec now; only a plain member's member answer goes
+   * into a members group. The text keeps no sources, untrusted links are dropped, and the group's memory keeps no copy.
+   */
+  const post = async (userId: number, body: Record<string, unknown>): Promise<ChatOutcome> => {
+    const { answerId, targetChatId } = body;
+    if (typeof answerId !== 'number' || !Number.isInteger(answerId) || answerId < MIN_MESSAGE_ID || answerId > MAX_MESSAGE_ID) return { kind: 'bad_request' };
+    if (typeof targetChatId !== 'number' || !Number.isSafeInteger(targetChatId)) return { kind: 'bad_request' };
+    const { access, store, memory } = answer;
+    const tier = await access.tier(userId, { fresh: true });
+    if (tier.kind === 'none') return { kind: 'refused' };
+    const target = access.register.groups.find((group) => group.chatId === targetChatId);
+    if (target === undefined) return { kind: 'refused' };
+    if (!(await access.inGroup(userId, target.chatId, { fresh: true }))) return { kind: 'refused' };
+
+    const record = await store.getChatMessage(userId, answerId);
+    if (record === null || record.threadId !== null || record.answerTier === undefined) return { kind: 'refused' };
+    const [row] = await memory.dmHistory(userId, tier.kind === 'exec' ? 'exec' : 'member', { date: record.date, messageId: answerId + 1 }, 1);
+    if (row === undefined || row.messageId !== answerId || !row.bot || row.card) return { kind: 'refused' };
+    if (record.answerTier === 'exec' && tier.kind !== 'exec') return { kind: 'refused' };
+
+    let page: AnswerPage | null = null;
+    if (row.pageId !== undefined) {
+      page = await store.getAnswerPage(row.pageId);
+      if (page === null || page.chatId !== userId || page.askerId !== userId) return { kind: 'refused' };
+    }
+    const execOnly = record.answerTier === 'exec' || tier.kind !== 'member' || (page !== null && page.requiredTier !== 'member');
+    if (target.kind !== (execOnly ? 'exec' : 'members')) return { kind: 'refused' };
+
+    let text = row.text;
+    if (page !== null) {
+      // A web answer's row holds the page's summary, and the page holds the summary, a blank line and the details.
+      const lead = `${row.text}\n\n`;
+      if (!page.markdown.startsWith(lead)) return { kind: 'refused' };
+      text = `${row.text}\n${DETAILS_MARKER}\n${page.markdown.slice(lead.length)}`;
+    }
+
+    const sent: number[] = [];
+    const botUsername = answer.botUsername?.();
+    await deliverAnswer(
+      {
+        api: deps.api,
+        logger: answer.logger,
+        placement: { chatId: target.chatId },
+        allowed: async () => access.group(target.chatId) !== undefined && (await access.tier(userId, {})).kind !== 'none',
+        tier: record.answerTier,
+        links: unaskedPolicy(withBotUsername(answer.linkTargets, botUsername)),
+        ...(page !== null && answer.pages !== undefined
+          ? {
+              page: {
+                store,
+                origin: answer.pages.origin,
+                shortName: answer.pages.shortName,
+                botUsername,
+                chatId: target.chatId,
+                askerId: userId,
+                threadId: null,
+                isPrivate: false,
+                requiredTier: page.requiredTier,
+                question: page.question,
+                clock: answer.clock,
+              },
+            }
+          : {}),
+        sent: (messageId) => sent.push(messageId),
+      },
+      text,
+      [],
+    );
+    const [first] = sent;
+    if (first === undefined) return { kind: 'refused' };
+    return { kind: 'ok', count: sent.length, body: { messageId: first } };
+  };
+
   return {
     handle(action, userId, body) {
       if (action === 'send') return send(userId, body);
       if (action === 'history') return history(userId, body);
+      if (action === 'post') return post(userId, body);
       return targets(userId);
     },
   };

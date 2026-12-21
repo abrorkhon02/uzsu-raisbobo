@@ -1,8 +1,12 @@
 import { createHmac } from 'node:crypto';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import type { AccessRegister } from '../../src/accessRegister';
+import { OPEN_FULL_ANSWER_BUTTON } from '../../src/copy';
 import { FIRST_ALLOCATED_CHAT_MESSAGE_ID } from '../../src/store/types';
-import { startWebServer, type WebServer } from '../../src/web/server';
+import { PAGE_CSP, startWebServer, type WebServer } from '../../src/web/server';
 import { send, type Raw } from '../helpers/answerPageWeb';
 import { text } from '../helpers/fakeModel';
 import { createHarness, GROUP_ID, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
@@ -53,8 +57,10 @@ interface Started {
   clockReads: { count: number; onRead?: () => void };
 }
 
-async function start(options: { chat?: boolean } = {}): Promise<Started> {
-  const h = await createHarness({ register });
+const PAGES = { origin: 'rais.example.org', shortName: 'rais_app' };
+
+async function start(options: { chat?: boolean; pages?: boolean; siteDir?: string } = {}): Promise<Started> {
+  const h = await createHarness({ register, ...(options.pages === true ? { pages: PAGES } : {}) });
   h.tg.setStatus(MEMBERS, MEMBER.id, 'member');
   h.tg.setStatus(MEMBERS, OFFICER.id, 'member');
   const clockReads: Started['clockReads'] = { count: 0 };
@@ -67,7 +73,10 @@ async function start(options: { chat?: boolean } = {}): Promise<Started> {
     port: 0,
     logger: h.logger,
     calendar: null,
-    ...(options.chat === false ? {} : { chat: { answer: h.app.answerDeps, api: h.app.bot.api, botToken: TOKEN, now } }),
+    ...(options.siteDir === undefined ? {} : { siteDir: options.siteDir }),
+    ...(options.chat === false
+      ? {}
+      : { chat: { answer: { ...h.app.answerDeps, botUsername: () => h.app.bot.botInfo.username }, api: h.app.bot.api, botToken: TOKEN, now } }),
   });
   return { h, port: server.port, clockReads };
 }
@@ -313,5 +322,213 @@ describe('chat targets', () => {
 
     expect(JSON.parse(officer.body)).toEqual([{ chatId: GROUP_ID, title: 'superheroes' }]);
     expect(JSON.parse(exec.body)).toEqual([{ chatId: GROUP_ID, title: 'superheroes' }]);
+  });
+});
+
+/** Asks through the web chat and returns the id of Rais's answer. */
+async function answered(h: Harness, port: number, userId: number, reply: string, clientId: string): Promise<number> {
+  h.model.script(text(reply));
+  const res = await ask(port, signed(h, userId), 'a question', clientId);
+  expect(res.status).toBe(200);
+  return (JSON.parse(res.body) as { answer: { id: number } }).answer.id;
+}
+
+const share = (h: Harness, port: number, userId: number, answerId: number, targetChatId: number): Promise<Raw> =>
+  post(port, 'post', { initData: signed(h, userId), answerId, targetChatId });
+
+const SUMMARY = '**4 people, 2 things open**: catering and the poster.';
+const SUMMARY_HTML = '<b>4 people, 2 things open</b>: catering and the poster.';
+const NOTES = Array.from({ length: 24 }, (_, i) => `- Note ${String(i).padStart(2, '0')}: padding that keeps the details long`).join('\n');
+const DETAILS = `**Team**\n- Odil: lead\n- Jasurbek: logistics\n\n**Notes**\n${NOTES}`;
+const LONG = `${SUMMARY}\n---details---\n${DETAILS}`;
+const GROUP_URL = /^https:\/\/t\.me\/raisbobo_test_bot\/rais_app\?startapp=([A-Za-z0-9_-]{22})$/;
+
+describe('chat post', () => {
+  it('posts a plain member’s answer into a members group they are in, without keeping it in the group’s memory', async () => {
+    const { h, port } = await start();
+    const answerId = await answered(h, port, MEMBER.id, 'Membership costs **20 EUR** a year.', 'post-allowed-01');
+
+    const res = await share(h, port, MEMBER.id, answerId, MEMBERS);
+
+    expect(res.status).toBe(200);
+    const sent = h.tg.messagesTo(MEMBERS);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.payload.chat_id).toBe(MEMBERS);
+    expect(sent[0]!.payload.text).toBe('Membership costs <b>20 EUR</b> a year.');
+    const { messageId } = JSON.parse(res.body) as { messageId: number };
+    expect(h.tg.latestShown(MEMBERS).messageId).toBe(messageId);
+    expect(await h.rawStore.getChatMessage(MEMBERS, messageId)).toBeNull();
+  });
+
+  it('posts a page answer as its summary with the button to a group page the group can open', async () => {
+    const { h, port } = await start({ pages: true });
+    const answerId = await answered(h, port, MEMBER.id, LONG, 'post-page-0001');
+
+    const res = await share(h, port, MEMBER.id, answerId, MEMBERS);
+
+    expect(res.status).toBe(200);
+    expect(h.tg.messagesTo(MEMBERS).map((message) => message.payload.text)).toEqual([SUMMARY_HTML]);
+    const { buttons } = h.tg.latestShown(MEMBERS);
+    expect(buttons).toHaveLength(1);
+    expect(buttons[0]!.text).toBe(OPEN_FULL_ANSWER_BUTTON);
+    const id = GROUP_URL.exec(buttons[0]!.url ?? '')?.[1];
+    expect(id).toBeDefined();
+    expect(await h.rawStore.getAnswerPage(id!)).toMatchObject({
+      chatId: MEMBERS,
+      askerId: MEMBER.id,
+      threadId: null,
+      requiredTier: 'member',
+      markdown: `${SUMMARY}\n\n${DETAILS}`,
+    });
+  });
+
+  it('refuses a poster who has left the target group', async () => {
+    const { h, port } = await start();
+    h.tg.setStatus(OTHER_MEMBERS, MEMBER.id, 'member');
+    const answerId = await answered(h, port, MEMBER.id, 'Membership costs 20 EUR a year.', 'post-left-0001');
+    h.tg.setStatus(OTHER_MEMBERS, MEMBER.id, 'left');
+
+    const res = await share(h, port, MEMBER.id, answerId, OTHER_MEMBERS);
+
+    expect(res.status).toBe(403);
+    expect(res.body).toBe(REFUSED);
+    expect(h.tg.messagesTo(OTHER_MEMBERS)).toEqual([]);
+  });
+
+  it('refuses an exec answer into a members group', async () => {
+    const { h, port } = await start();
+    h.tg.setStatus(MEMBERS, EXEC.id, 'member');
+    const answerId = await answered(h, port, EXEC.id, 'The hall is booked on Friday.', 'post-exec-0001');
+
+    const res = await share(h, port, EXEC.id, answerId, MEMBERS);
+
+    expect(res.status).toBe(403);
+    expect(res.body).toBe(REFUSED);
+    expect(h.tg.messagesTo(MEMBERS)).toEqual([]);
+  });
+
+  it('refuses an officer’s member answer into a members group', async () => {
+    const { h, port } = await start();
+    const answerId = await answered(h, port, OFFICER.id, 'Membership costs 20 EUR a year.', 'post-officer-01');
+
+    const res = await share(h, port, OFFICER.id, answerId, MEMBERS);
+
+    expect(res.status).toBe(403);
+    expect(res.body).toBe(REFUSED);
+    expect(h.tg.messagesTo(MEMBERS)).toEqual([]);
+  });
+
+  it('refuses the id of another user’s answer', async () => {
+    const { h, port } = await start();
+    await answered(h, port, MEMBER.id, 'Own answer.', 'post-own-00001');
+    await answered(h, port, OFFICER.id, 'Officer first answer.', 'post-other-0001');
+    const otherId = await answered(h, port, OFFICER.id, 'Officer second answer.', 'post-other-0002');
+
+    const res = await share(h, port, MEMBER.id, otherId, MEMBERS);
+
+    expect(res.status).toBe(403);
+    expect(res.body).toBe(REFUSED);
+    expect(h.tg.messagesTo(MEMBERS)).toEqual([]);
+  });
+
+  it('refuses the id of the user’s own question', async () => {
+    const { h, port } = await start();
+    const answerId = await answered(h, port, MEMBER.id, 'Membership costs 20 EUR a year.', 'post-question-1');
+
+    const res = await share(h, port, MEMBER.id, answerId - 1, MEMBERS);
+
+    expect(res.status).toBe(403);
+    expect(res.body).toBe(REFUSED);
+    expect(h.tg.messagesTo(MEMBERS)).toEqual([]);
+  });
+
+  it('refuses a page answer whose page is already purged', async () => {
+    const { h, port } = await start({ pages: true });
+    const answerId = await answered(h, port, MEMBER.id, LONG, 'post-purged-001');
+    await h.rawStore.purgeAnswerPages(new Date(h.now.value.getTime() + 1), new Date(0), h.now.value);
+
+    const res = await share(h, port, MEMBER.id, answerId, MEMBERS);
+
+    expect(res.status).toBe(403);
+    expect(res.body).toBe(REFUSED);
+    expect(h.tg.messagesTo(MEMBERS)).toEqual([]);
+  });
+
+  it('gives a forged sign-in, a user without a tier, an unlisted group and a missing answer the same 403 body', async () => {
+    const { h, port } = await start();
+    const answerId = await answered(h, port, MEMBER.id, 'Membership costs 20 EUR a year.', 'post-same-0001');
+    const forged = post(port, 'post', { initData: signed(h, MEMBER.id, '999:other-token'), answerId, targetChatId: MEMBERS });
+
+    const bodies = await Promise.all([
+      forged,
+      share(h, port, NO_TIER.id, answerId, MEMBERS),
+      share(h, port, MEMBER.id, answerId, -1001000000999),
+      share(h, port, MEMBER.id, answerId + 50, MEMBERS),
+    ]);
+
+    expect(bodies.map((res) => [res.status, res.body])).toEqual(Array.from({ length: 4 }, () => [403, REFUSED]));
+    expect(h.tg.messagesTo(MEMBERS)).toEqual([]);
+  });
+});
+
+describe('chat shell', () => {
+  let site: string | null = null;
+
+  afterEach(() => {
+    if (site !== null) rmSync(site, { recursive: true, force: true });
+    site = null;
+  });
+
+  /** A site directory, with site/chat holding the shell and two assets when `chat` is set. */
+  function siteDir(chat: boolean): string {
+    site = mkdtempSync(path.join(tmpdir(), 'rais-chat-site-'));
+    if (chat) {
+      mkdirSync(path.join(site, 'chat', 'assets'), { recursive: true });
+      writeFileSync(path.join(site, 'chat', 'index.html'), '<!doctype html><title>Rais</title>');
+      writeFileSync(path.join(site, 'chat', 'assets', 'app.3f9a1c.js'), 'console.log(1);');
+      writeFileSync(path.join(site, 'chat', 'assets', 'tool.exe'), 'MZ');
+    }
+    return site;
+  }
+
+  it('answers 404 for the shell when the site has no chat directory', async () => {
+    const { port } = await start({ siteDir: siteDir(false) });
+
+    const res = await send(port, 'GET', '/app', null);
+
+    expect(res.status).toBe(404);
+  });
+
+  it('serves the shell with the page CSP and no-store', async () => {
+    const { port } = await start({ siteDir: siteDir(true) });
+
+    const res = await send(port, 'GET', '/app', null);
+
+    expect(res.status).toBe(200);
+    expect(res.body).toBe('<!doctype html><title>Rais</title>');
+    expect(res.headers['content-security-policy']).toBe(PAGE_CSP);
+    expect(res.headers['cache-control']).toBe('no-store');
+  });
+
+  it('serves an asset with its type and a one-year immutable cache', async () => {
+    const { port } = await start({ siteDir: siteDir(true) });
+
+    const res = await send(port, 'GET', '/app/assets/app.3f9a1c.js', null);
+
+    expect(res.status).toBe(200);
+    expect(res.body).toBe('console.log(1);');
+    expect(res.headers['content-type']).toBe('text/javascript; charset=utf-8');
+    expect(res.headers['cache-control']).toBe('public, max-age=31536000, immutable');
+    expect(res.headers['content-security-policy']).toBe(PAGE_CSP);
+  });
+
+  it('refuses a path out of the assets directory and an extension off the list', async () => {
+    const { port } = await start({ siteDir: siteDir(true) });
+
+    const escaped = await send(port, 'GET', '/app/assets/..%2Findex.html', null);
+    const unlisted = await send(port, 'GET', '/app/assets/tool.exe', null);
+
+    expect([escaped.status, unlisted.status]).toEqual([404, 404]);
+    expect(escaped.body).not.toContain('Rais</title>');
   });
 });

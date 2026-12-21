@@ -1,5 +1,7 @@
+import { readFile } from 'node:fs/promises';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import path from 'node:path';
 import { CALLBACK_PATH, START_PATH } from '../calendar/config';
 import { SCOPE_EVENTS, SCOPE_MEET_SETTINGS } from '../calendar/google';
 import type { CalendarService, CallbackOutcome } from '../calendar/service';
@@ -35,7 +37,7 @@ const PERMISSION_NAMES: Readonly<Record<string, string>> = {
   [SCOPE_MEET_SETTINGS]: 'Edit and view settings for Google Meet calls Rais creates',
 };
 
-type Route = 'home' | 'privacy' | 'start' | 'callback' | 'page' | 'pageApi' | 'pageAsset' | 'chatApi';
+type Route = 'home' | 'privacy' | 'start' | 'callback' | 'page' | 'pageApi' | 'pageAsset' | 'chatApi' | 'chatShell' | 'chatAsset';
 
 /** What the answer page routes need; without it they answer 404. */
 export interface PagesDeps {
@@ -78,7 +80,7 @@ export interface WebOptions {
 
 interface Reply {
   status: number;
-  body: string;
+  body: string | Buffer;
   headers?: Record<string, string>;
   contentType?: string;
 }
@@ -201,7 +203,7 @@ async function pageApiReply(id: string, request: IncomingMessage, pages: PagesDe
   });
 }
 
-const CHAT_ACTIONS: ReadonlySet<string> = new Set<ChatAction>(['send', 'history', 'targets']);
+const CHAT_ACTIONS: ReadonlySet<string> = new Set<ChatAction>(['send', 'history', 'targets', 'post']);
 
 /** The chat action of a /api/chat/<action> URL, or null for any other path. */
 function matchChat(pathname: string): ChatAction | null {
@@ -238,6 +240,62 @@ async function chatApiReply(
   if (outcome.kind === 'refused') return { reply: jsonReply(403, NOT_AVAILABLE_BODY), userId: user.userId };
   if (outcome.kind === 'bad_request') return { reply: jsonReply(400, { state: 'bad_request' }), userId: user.userId };
   return { reply: jsonReply(200, outcome.body), userId: user.userId, ...(outcome.count === undefined ? {} : { count: outcome.count }) };
+}
+
+/** The repository's site/ directory, two levels above src/web or dist/web. */
+const DEFAULT_SITE_DIR = path.resolve(__dirname, '../../site');
+const CHAT_DIR = 'chat';
+/** A chat asset name: one plain file name with one allowed extension, so no path, dot file or traversal can match. */
+const CHAT_ASSET_NAME = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}(?:\.[A-Za-z0-9_-]{1,32})?\.([a-z0-9]{2,5})$/;
+const CHAT_ASSET_TYPES: Readonly<Record<string, string>> = {
+  js: 'text/javascript; charset=utf-8',
+  css: 'text/css; charset=utf-8',
+  svg: 'image/svg+xml',
+  png: 'image/png',
+  webp: 'image/webp',
+  woff2: 'font/woff2',
+};
+
+/** The chat route of a URL: the shell at /app, a file at /app/assets/<name>, or null for any other path. */
+function matchChatShell(pathname: string): { route: 'chatShell' } | { route: 'chatAsset'; name: string } | null {
+  if (pathname === '/app' || pathname === '/app/') return { route: 'chatShell' };
+  const asset = /^\/app\/assets\/([^/]+)$/.exec(pathname);
+  return asset === null ? null : { route: 'chatAsset', name: asset[1]! };
+}
+
+/** A file of the site directory, or null when it does not exist. */
+async function siteFile(file: string): Promise<Buffer | null> {
+  try {
+    return await readFile(file);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT' || (error as NodeJS.ErrnoException).code === 'EISDIR') return null;
+    throw error;
+  }
+}
+
+/**
+ * The Mini App chat, read from site/chat per request: the shell is never cached, the assets are versioned by name and
+ * cached for a year. Only a strict file name with an allowed extension is read; anything else and a missing file are 404.
+ */
+async function chatShellReply(match: NonNullable<ReturnType<typeof matchChatShell>>, method: string | undefined, siteDir: string | undefined): Promise<Reply> {
+  if (method !== 'GET') return { status: 405, body: PAGES.methodNotAllowed(), headers: { allow: 'GET' } };
+  const dir = path.join(siteDir ?? DEFAULT_SITE_DIR, CHAT_DIR);
+  if (match.route === 'chatShell') {
+    const shell = await siteFile(path.join(dir, 'index.html'));
+    if (shell === null) return { status: 404, body: PAGES.notFound() };
+    return { status: 200, body: shell, headers: { 'content-security-policy': PAGE_CSP, 'cache-control': 'no-store' } };
+  }
+  const name = CHAT_ASSET_NAME.exec(match.name);
+  const type = name === null ? undefined : CHAT_ASSET_TYPES[name[1]!];
+  if (type === undefined) return { status: 404, body: PAGES.notFound() };
+  const asset = await siteFile(path.join(dir, 'assets', match.name));
+  if (asset === null) return { status: 404, body: PAGES.notFound() };
+  return {
+    status: 200,
+    body: asset,
+    contentType: type,
+    headers: { 'content-security-policy': PAGE_CSP, 'cache-control': 'public, max-age=31536000, immutable' },
+  };
 }
 
 /** The route of an answer page URL and its id, or for an asset its file name. */
@@ -309,7 +367,11 @@ export function createWebHandler(
       const url = new URL(request.url ?? '/', 'http://localhost');
       const pageMatch = matchPage(url.pathname);
       const chatAction = matchChat(url.pathname);
-      if (chatAction !== null) {
+      const chatShell = matchChatShell(url.pathname);
+      if (chatShell !== null) {
+        route = chatShell.route;
+        reply = options.chat === undefined ? { status: 404, body: PAGES.notFound() } : await chatShellReply(chatShell, request.method, options.siteDir);
+      } else if (chatAction !== null) {
         route = 'chatApi';
         chatCall = { action: chatAction };
         if (options.chat === undefined || chatApi === null) reply = { status: 404, body: PAGES.notFound() };
