@@ -15,7 +15,7 @@ import { contextOf } from '../helpers/context';
 import { text, tool } from '../helpers/fakeModel';
 import { TEST_LINKS } from '../helpers/doorSpec';
 import { createHarness, GROUP_ID, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
-import { BOT_INFO, BOT_MENTION, groupText, privateChat, privateText, replyToBotInTopic, topicText, voiceMessage, groupChat, photoMessage } from '../helpers/telegram';
+import { BOT_INFO, BOT_MENTION, groupText, privateChat, privateText, replyToBotInTopic, topicText, voiceMessage, groupChat, photoMessage, type MemberStatus } from '../helpers/telegram';
 
 afterAll(async () => {
   if (usingPrisma()) await testPrisma().$disconnect();
@@ -417,7 +417,7 @@ describe('a follow-up while the earlier turn runs', () => {
     expect(questionOf(h, 1)).toContain('the one in the cellar, I mean');
   });
 
-  it('gives nothing to a member who left the group while their follow-up waited behind the running turn', async () => {
+  it('gives nothing to a member who left the group while their turn ran, neither the running answer nor the waiting follow-up', async () => {
     const h = await harness();
     let release: () => void = () => undefined;
     const slow = new Promise<void>((resolve) => {
@@ -434,10 +434,9 @@ describe('a follow-up while the earlier turn runs', () => {
     await vi.advanceTimersByTimeAsync(BURST_QUIET_MS);
     h.tg.setStatus(DE_MEMBERS, TG.member.id, 'left');
     release();
-    await vi.waitFor(() => expect(h.tg.textsTo(DE_MEMBERS)).toContain('The ladder is in the cellar.'));
     await h.app.idle();
     expect(h.model.requests).toHaveLength(1);
-    expect(h.tg.textsTo(DE_MEMBERS)).toEqual(['The ladder is in the cellar.']);
+    expect(h.tg.textsTo(DE_MEMBERS)).toEqual([]);
   });
 
   it('never lets another person\'s message be a follow-up of this one', async () => {
@@ -1257,5 +1256,65 @@ describe('a follow-up queued behind a turn that is refused', () => {
     expect(blocksOf(h, 1).join('\n')).not.toContain('Earlier in this conversation');
     expect(questionOf(h, 1)).toContain('the one in the cellar, I mean');
     expect(h.tg.textsTo(TG.amina.id)).toEqual(['The ladder is in the cellar.', 'It is in the cellar.']);
+  });
+});
+
+describe('a queued exec turn in a group and the membership of its origin', () => {
+  const OTHER_EXEC = -1001000000401;
+  const twoExecGroups: AccessRegister = { ...register, groups: [...register.groups, { key: 'uk-exec', chatId: OTHER_EXEC, country: 'UK', kind: 'exec' }] };
+
+  /**
+   * Amina's follow-up waits in the superheroes group behind her running turn. Once the running turn's answer is sent, her
+   * lookups in that group answer `statuses` one per call, while the other exec group keeps her as a member throughout.
+   * Returns the membership lookups made from that point on.
+   */
+  async function queuedAfterScript(h: Harness, statuses: readonly MemberStatus[]): Promise<unknown[]> {
+    h.tg.setStatus(OTHER_EXEC, TG.amina.id, 'member');
+    let release: () => void = () => undefined;
+    const slow = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    h.model.script(async () => {
+      await slow;
+      return text('The ladder is in the cellar.');
+    }, text('QUEUED ANSWER'));
+    await h.deliver(dated(h, groupText(TG.amina, GROUP_ID, `${BOT_MENTION} Where is the ladder?`)));
+    await vi.advanceTimersByTimeAsync(BURST_QUIET_MS);
+    await vi.waitFor(() => expect(h.model.requests).toHaveLength(1));
+    await h.deliver(dated(h, groupText(TG.amina, GROUP_ID, `${BOT_MENTION} and the hammer?`)));
+    await vi.advanceTimersByTimeAsync(BURST_QUIET_MS);
+    let armedAt: number | null = null;
+    h.tg.onCall = (method) => {
+      if (method === 'sendMessage' && armedAt === null) {
+        armedAt = h.tg.calls.length;
+        h.tg.scriptStatus(GROUP_ID, TG.amina.id, statuses);
+      }
+    };
+    release();
+    await h.app.idle();
+    return h.tg.calls.slice(armedAt ?? h.tg.calls.length).filter((call) => call.method === 'getChatMember').map((call) => call.payload);
+  }
+
+  it('admits it by one lookup of its origin and sends nothing once the next check of that origin refuses, though another exec group allows', async () => {
+    const h = await createHarness({ register: twoExecGroups, transcribe });
+
+    const lookups = await queuedAfterScript(h, ['member', 'left']);
+
+    expect(lookups).toEqual([
+      { chat_id: GROUP_ID, user_id: TG.amina.id },
+      { chat_id: GROUP_ID, user_id: TG.amina.id },
+    ]);
+    expect(h.model.requests).toHaveLength(1);
+    expect(h.tg.textsTo(GROUP_ID)).toEqual(['The ladder is in the cellar.']);
+  });
+
+  it('makes no model call when the one origin lookup of its admission denies, though later lookups and another exec group would allow', async () => {
+    const h = await createHarness({ register: twoExecGroups, transcribe });
+
+    const lookups = await queuedAfterScript(h, ['left', 'member', 'member']);
+
+    expect(lookups).toEqual([{ chat_id: GROUP_ID, user_id: TG.amina.id }]);
+    expect(h.model.requests).toHaveLength(1);
+    expect(h.tg.textsTo(GROUP_ID)).toEqual(['The ladder is in the cellar.']);
   });
 });

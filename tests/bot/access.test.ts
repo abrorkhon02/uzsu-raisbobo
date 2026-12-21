@@ -1,4 +1,5 @@
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
+import type { AccessRegister } from '../../src/accessRegister';
 import { lines } from '../../src/copy';
 import { createHarness, GROUP_ID, MINUTE, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
 import { text } from '../helpers/fakeModel';
@@ -157,5 +158,69 @@ describe('the membership cache', () => {
     await h.advance(2 * MINUTE);
 
     expect(h.app.access.cacheSize).toBe(0);
+  });
+});
+
+describe('the admission of a turn in a group', () => {
+  const OTHER_EXEC = -1002000000101;
+  const twoExecGroups: AccessRegister = {
+    on: true,
+    groups: [
+      { key: 'superheroes', chatId: GROUP_ID, country: 'DE', kind: 'exec' },
+      { key: 'uk-exec', chatId: OTHER_EXEC, country: 'UK', kind: 'exec' },
+    ],
+    exec: [TG.amina.id],
+    brief: [],
+    mail: new Map(),
+    members: { dailyRequests: 5, maxAnswerTokens: 400 },
+  };
+  const lookups = (harness: Harness): unknown[] => harness.tg.callsOf('getChatMember').map((call) => call.payload);
+
+  it('admits a registered exec in an exec group as exec by exactly one lookup of that group', async () => {
+    const two = await createHarness({ register: twoExecGroups });
+    two.tg.setStatus(OTHER_EXEC, TG.amina.id, 'member');
+
+    const tier = await two.app.access.admitTurn(TG.amina.id, GROUP_ID);
+
+    expect(tier.kind).toBe('exec');
+    expect(lookups(two)).toEqual([{ chat_id: GROUP_ID, user_id: TG.amina.id }]);
+  });
+
+  it('admits nobody whose origin lookup denies, even when another exec group allows them', async () => {
+    const two = await createHarness({ register: twoExecGroups });
+    two.tg.setStatus(GROUP_ID, TG.amina.id, 'left');
+    two.tg.setStatus(OTHER_EXEC, TG.amina.id, 'member');
+
+    const tier = await two.app.access.admitTurn(TG.amina.id, GROUP_ID);
+
+    expect(tier).toEqual({ kind: 'none' });
+    expect(lookups(two)).toEqual([{ chat_id: GROUP_ID, user_id: TG.amina.id }]);
+  });
+
+  it('admits nobody whose origin lookup fails', async () => {
+    const two = await createHarness({ register: twoExecGroups });
+    two.tg.setStatus(OTHER_EXEC, TG.amina.id, 'member');
+    two.tg.throwNext('getChatMember');
+
+    expect(await two.app.access.admitTurn(TG.amina.id, GROUP_ID)).toEqual({ kind: 'none' });
+  });
+
+  it('asks Telegram past a cached allowed answer, so a person who left since is not admitted', async () => {
+    const two = await createHarness({ register: twoExecGroups });
+    expect((await two.app.access.tier(TG.amina.id)).kind).toBe('exec');
+    two.tg.setStatus(GROUP_ID, TG.amina.id, 'left');
+    two.tg.reset();
+
+    const tier = await two.app.access.admitTurn(TG.amina.id, GROUP_ID);
+
+    expect(tier).toEqual({ kind: 'none' });
+    expect(lookups(two)).toEqual([{ chat_id: GROUP_ID, user_id: TG.amina.id }]);
+  });
+
+  it('admits a person outside the exec list in an exec group as an officer, not an exec', async () => {
+    const two = await createHarness({ register: twoExecGroups });
+    two.tg.setStatus(GROUP_ID, TG.member.id, 'member');
+
+    expect(await two.app.access.admitTurn(TG.member.id, GROUP_ID)).toEqual({ kind: 'officer' });
   });
 });

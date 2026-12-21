@@ -31,6 +31,7 @@ import type { KeyedLock } from '../keyedLock';
 import { createLiveStatus, type LiveStatusHandle } from './liveStatus';
 import type { GroupAnswers } from './answers';
 import { askAssistant, SILENT_STATUS } from './answerTurn';
+import type { AnswerDelivery } from './answerDelivery';
 import { keepAnswer, type KeepDeps, type KeepRow } from './keepAnswer';
 import { candidateOf, carriesFile, precheck, prepareFile, requestCandidate, totalBytesRefusal, turnBytesRefusal, VOICE_MARKER, memoryText, forwardLabel, isForwarded, isUploadedVideo, type Candidate, type FileFetcher } from './attachments';
 import { carriesVoice, hearVoice, requestVoice, voiceOf, type VoiceCandidate, type VoiceGate } from './voice';
@@ -40,6 +41,8 @@ import { messageRecorded } from './recorder';
 
 export interface MessageHandlerOptions {
   access: Access;
+  /** Decides whether a group turn's answer may still go to its chat, by a fresh lookup before every message. */
+  delivery: AnswerDelivery;
   assistant: Assistant;
   lock: KeyedLock;
   logger: Logger;
@@ -322,15 +325,14 @@ export function messageComposer(options: MessageHandlerOptions): { composer: Com
 
   /**
    * The tier of the sender of a message in its chat; null for a message with no sender, a group the bot does not serve, or a
-   * sender with no access. `fresh` asks Telegram again past the cache and, in a group, requires the sender to be a current
-   * member of it by a conclusive lookup, since the message alone no longer proves that once a turn has waited.
+   * sender with no access. The gate before a turn queues; the turn itself is admitted again inside its lock (`runTurn`).
    */
-  async function tierOf(message: Message, fresh = false): Promise<Exclude<Tier, { kind: 'none' }> | null> {
+  async function tierOf(message: Message): Promise<Exclude<Tier, { kind: 'none' }> | null> {
     const from = message.from;
     if (from === undefined) return null;
     const isPrivate = message.chat.type === 'private';
     if (!isPrivate && options.access.group(message.chat.id) === undefined) return null;
-    const tier = await options.access.tier(from.id, { ...(isPrivate ? {} : { chatId: message.chat.id, ...(fresh ? { present: true } : {}) }), ...(fresh ? { fresh: true } : {}) });
+    const tier = await options.access.tier(from.id, isPrivate ? {} : { chatId: message.chat.id });
     return tier.kind === 'none' ? null : tier;
   }
 
@@ -413,13 +415,14 @@ export function messageComposer(options: MessageHandlerOptions): { composer: Com
 
   /**
    * Runs the turn of a launch inside its conversation lock: the exec or the member path of its tier. The tier, and so
-   * the rank, is read fresh here, after any wait for the lock, and the exchange read and the rank comparison use it; a
-   * sender with no access by then gets nothing. A refused ordinary turn still ends the exchange before it, as an answered
+   * the rank, is admitted here once (`Access.admitTurn`), after any wait for the lock, and the exchange read and the rank
+   * comparison use it; a sender with no access by then gets nothing. A refused ordinary turn still ends the exchange before it, as an answered
    * one would, so a follow-up queued behind it never reads an exchange older than the refused question.
    */
   async function runTurn(launch: Launch, key: string): Promise<void> {
     const { message } = launch;
-    const tier = await tierOf(message, true);
+    const admitted = message.from === undefined ? null : await options.access.admitTurn(message.from.id, message.chat.id);
+    const tier = admitted === null || admitted.kind === 'none' ? null : admitted;
     if (tier === null) {
       if (!launch.followUp) exchanges.delete(key);
       return awaitStored([messageRecorded(launch.ctx), ...launch.alsoStored]);
@@ -961,8 +964,11 @@ function liveStatus(turn: Turn): LiveStatusHandle {
 async function handle(turn: Turn, person: Person): Promise<void> {
   const { ctx, options, placement, text, isPrivate, chat } = turn;
   // The person is checked again after waiting for the lock and before every
-  // message, so access lost meanwhile ends the answer silently.
-  const allowed = async (): Promise<boolean> => (await options.access.allowedPerson(person.telegramId)) !== null;
+  // message, so access lost meanwhile ends the answer silently. In a group the
+  // check is the asker's fresh admission in that group, never the cache.
+  const allowed = isPrivate
+    ? async (): Promise<boolean> => (await options.access.allowedPerson(person.telegramId)) !== null
+    : (): Promise<boolean> => options.delivery.permits({ kind: 'origin', askerId: person.telegramId, chatId: chat.id, rank: turn.asker.rank });
   if (!(await allowed())) return;
   const { command, rest } = splitCommand(text);
   const sendHtml = htmlSender(turn, allowed);
@@ -1029,11 +1035,12 @@ async function handle(turn: Turn, person: Person): Promise<void> {
  */
 async function handleMember(turn: Turn, askerId: number, officer: boolean): Promise<void> {
   const { options, placement, text, isPrivate, chat } = turn;
-  const chatAccess = turn.isPrivate ? {} : { chatId: turn.chat.id };
-  const allowed = async (): Promise<boolean> => {
-    const kind = (await options.access.tier(askerId, chatAccess)).kind;
-    return officer ? kind === 'officer' : kind !== 'none';
-  };
+  const allowed = isPrivate
+    ? async (): Promise<boolean> => {
+        const kind = (await options.access.tier(askerId)).kind;
+        return officer ? kind === 'officer' : kind !== 'none';
+      }
+    : (): Promise<boolean> => options.delivery.permits({ kind: 'origin', askerId, chatId: chat.id, rank: turn.asker.rank });
   if (!(await allowed())) return;
   const { command, rest } = splitCommand(text);
 

@@ -163,11 +163,8 @@ export class Access {
    * With `conclusive`, an exec-group lookup that failed (`unknown`) gives no
    * tier instead of falling through to a lower one: for a decision that must
    * not rest on a guess, such as posting into a group.
-   *
-   * With `present` and a group `chatId`, the message is not taken as proof: the sender must be a current member of that
-   * group by a lookup, and a lookup that fails gives no tier. For a turn that may have waited since its message arrived.
    */
-  async tier(userId: number, options: { fresh?: boolean; chatId?: number; conclusive?: boolean; present?: boolean } = {}): Promise<Tier> {
+  async tier(userId: number, options: { fresh?: boolean; chatId?: number; conclusive?: boolean } = {}): Promise<Tier> {
     const fresh = options.fresh === true;
     const conclusive = options.conclusive === true;
     const person = this.execPerson(userId);
@@ -175,7 +172,6 @@ export class Access {
     if (options.chatId !== undefined && options.chatId < 0 && group === undefined) return { kind: 'none' };
     if (group !== undefined) {
       if (!person && this.options.register.members === null) return { kind: 'none' };
-      if (options.present === true && (await this.memberOf(group.chatId, userId, fresh)) !== 'allowed') return { kind: 'none' };
       if (group.kind === 'members') return this.options.register.members === null ? { kind: 'none' } : { kind: 'member' };
       if (person) {
         const execStatus = await this.membershipStatus(this.execGroups, userId, fresh);
@@ -198,6 +194,29 @@ export class Access {
     if (officerStatus === 'allowed') return { kind: 'officer' };
     if (conclusive && officerStatus === 'unknown') return { kind: 'none' };
     return (await this.membershipStatus(this.memberGroups, userId, fresh)) === 'allowed' ? { kind: 'member' } : { kind: 'none' };
+  }
+
+  /** The tier of a user right now: every lookup asked of Telegram past the cache, and a failed exec-group lookup gives no tier. */
+  async freshTier(userId: number): Promise<Tier> {
+    return this.tier(userId, { fresh: true, conclusive: true });
+  }
+
+  /**
+   * The tier a Telegram turn answers under, resolved inside its conversation lock. A private origin (positive id) takes the
+   * asker's `freshTier`. A group origin is decided by ONE fresh lookup of the asker in that group, never the cache and never
+   * another group: denied or failed admits nothing; allowed gives the rank of that group's audience, exec for a registered
+   * exec in an exec group.
+   */
+  async admitTurn(userId: number, originId: number): Promise<Tier> {
+    if (originId > 0) return this.freshTier(userId);
+    const group = this.group(originId);
+    if (group === undefined) return { kind: 'none' };
+    const person = this.execPerson(userId);
+    const membersOn = this.options.register.members !== null;
+    if (!membersOn && (group.kind === 'members' || !person)) return { kind: 'none' };
+    if ((await this.memberOf(group.chatId, userId, true)) !== 'allowed') return { kind: 'none' };
+    if (group.kind === 'members') return { kind: 'member' };
+    return person ? { kind: 'exec', person } : { kind: 'officer' };
   }
 
   /** Whether the user is in this chat right now; `fresh` asks Telegram again past the cache. */

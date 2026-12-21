@@ -1016,8 +1016,10 @@ describe('summaries of other chats: resolution cost', () => {
 
     expect(h.tg.textsTo(UNTAGGED).at(-1)).toBe(SUMMARY_PRIVATELY);
     expect(h.tg.textsTo(TG.member.id)).toEqual([SUMMARY_DENIED]);
-    // The one lookup is the turn's own check that the asker is still in the chat asked from; the summary probes none.
-    expect(h.tg.callsOf('getChatMember').map((call) => call.payload)).toEqual([{ chat_id: UNTAGGED, user_id: TG.member.id }]);
+    // Every lookup is of the asker in the chat asked from: the turn's admission, the check as the turn starts and the check
+    // before the reply there. The summary probes none.
+    const origin = { chat_id: UNTAGGED, user_id: TG.member.id };
+    expect(h.tg.callsOf('getChatMember').map((call) => call.payload)).toEqual([origin, origin, origin]);
     expect(h.storeCalls.filter((call) => call === 'findRegisterPersonByContact')).toHaveLength(1);
     expect(h.storeCalls.filter((call) => call === 'listStructureRoles')).toHaveLength(1);
   });

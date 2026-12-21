@@ -251,6 +251,8 @@ describe('a search later in the turn', () => {
 });
 
 describe('poll_non_voters probing', () => {
+  /** Lookups made after `before` other than of the asker, whose own lookups are the check of the group before each message. */
+  const candidateProbes = (h: Harness, before: number): number => h.tg.callsOf('getChatMember').slice(before).filter((call) => call.payload.user_id !== TG.amina.id).length;
   const crowd = async (h: Harness, count: number, inChat: boolean): Promise<void> => {
     for (let i = 0; i < count; i += 1) {
       const id = 20000 + i;
@@ -270,7 +272,7 @@ describe('poll_non_voters probing', () => {
     });
 
     expect(result).toMatchObject({ checked: true, count: 50, truncated: true });
-    expect(h.tg.callsOf('getChatMember').length - before).toBeLessThanOrEqual(50);
+    expect(candidateProbes(h, before)).toBeLessThanOrEqual(50);
   });
 
   it('checks at most 150 candidates in one call', async () => {
@@ -284,7 +286,7 @@ describe('poll_non_voters probing', () => {
     });
 
     expect(result).toMatchObject({ checked: true, count: 0, truncated: true });
-    expect(h.tg.callsOf('getChatMember').length - before).toBeLessThanOrEqual(150);
+    expect(candidateProbes(h, before)).toBeLessThanOrEqual(150);
   });
 
   it('counts a user-not-found refusal as not in the chat', async () => {

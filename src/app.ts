@@ -1,6 +1,7 @@
 import { Bot, GrammyError, type BotConfig, type Transformer } from 'grammy';
 import type { UserFromGetMe } from 'grammy/types';
 import { Access } from './access';
+import { AnswerDelivery } from './bot/answerDelivery';
 import { fallbackRegister, type AccessRegister } from './accessRegister';
 import { Assistant } from './assistant';
 import type { BriefProvider } from './brief/types';
@@ -475,6 +476,7 @@ export function createApp(options: AppOptions): App {
   bot.use(pollComposer({ store: options.store, logger, clock }));
   const messages = messageComposer({
     access,
+    delivery: new AnswerDelivery({ access }),
     assistant,
     lock,
     logger,
