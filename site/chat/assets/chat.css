@@ -24,9 +24,9 @@ html[data-scheme="dark"] .ui{--bg:#121212;--ground:#000000;--text:#ededed;--surf
 .av{display:block;border-radius:50%;flex:none;object-fit:cover}
 
 .vp{position:relative;height:100%;display:flex;flex-direction:column;overflow:hidden;background:var(--ground);color:var(--text);font-family:var(--sans);container:vp/inline-size}
-.msgs,.composer,.sheet{--pad:16px}
+.msgs,.composer,.sheet,.stage{--pad:16px}
 @container vp (min-width:480px){
-  .msgs,.composer{--pad:calc((100cqw - 448px) / 2)}
+  .msgs,.composer,.stage{--pad:calc((100cqw - 448px) / 2)}
 }
 
 /* Header: the assistant floats at the top centre over the messages */
@@ -36,11 +36,23 @@ html[data-scheme="dark"] .ui{--bg:#121212;--ground:#000000;--text:#ededed;--surf
 .who .av{position:relative;width:44px;height:44px;box-shadow:0 0 0 3px var(--ground)}
 .who .nm{position:relative;display:inline-flex;align-items:center;height:28px;margin-top:-8px;padding:0 14px;border-radius:14px;background:var(--pillbg);box-shadow:0 0 0 3px var(--ground);color:#fff;font:500 15px/20px var(--sans)}
 
-.ib{position:relative;display:grid;place-items:center;flex:none;width:36px;height:36px;padding:0;border:0;border-radius:10px;background:none;color:var(--muted);cursor:pointer}
+.ib{position:relative;display:grid;place-items:center;flex:none;width:36px;height:36px;padding:0;border:0;border-radius:10px;background:none;color:var(--muted);cursor:pointer;transition:transform .12s ease-out}
 .ib::after{content:"";position:absolute;inset:-4px}
 .ib:active{background:var(--box);transform:scale(.97)}
 .ib.posted{color:var(--accent);cursor:default}
 @media (hover:hover) and (pointer:fine){.ib:hover{background:var(--box)}}
+/* Copy icon: copy and check stacked, cross-fading in place on copy and on reset */
+.icw{position:relative;display:grid;place-items:center;width:20px;height:20px}
+.icw svg{grid-area:1/1}
+.icw svg:last-child{opacity:0}
+.icw.on svg:first-child{opacity:0}
+.icw.on svg:last-child{opacity:1}
+.icw.swap svg:first-child{animation:icOut .1s ease-out both}
+.icw.swap svg:last-child{animation:icIn .14s ease-out both}
+.icw.swapback svg:first-child{animation:icIn .14s ease-out both}
+.icw.swapback svg:last-child{animation:icOut .1s ease-out both}
+@keyframes icIn{from{opacity:0}to{opacity:1}}
+@keyframes icOut{from{opacity:1}to{opacity:0}}
 .ui :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 
 /* Messages: one scroller, bottom anchored; older ones slide under the header */
@@ -57,6 +69,8 @@ html[data-scheme="dark"] .ui{--bg:#121212;--ground:#000000;--text:#ededed;--surf
 .msgs>.ai+.acts{margin-top:4px}
 .msgs>.ai:has(>.pick.on)+*,.msgs>.me:has(>.pick.on)+*,.msgs>.mrow:has(>.me>.pick.on)+*{margin-top:42px}
 .ts{align-self:center;max-width:100%;color:var(--muted);font:400 13px/18px var(--sans);text-align:center}
+.ts.enter{animation:tsIn .18s cubic-bezier(.2,.8,.2,1) backwards}
+@keyframes tsIn{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:translateY(0)}}
 
 .me{position:relative;align-self:flex-end;width:fit-content;max-width:80%;padding:14px 20px;border-radius:24px;background:var(--you);color:var(--you-ink)}
 .me p,.ai p{text-wrap:pretty}
@@ -86,15 +100,24 @@ html[data-scheme="dark"] .ui{--bg:#121212;--ground:#000000;--text:#ededed;--surf
 .src{display:flex;flex-wrap:wrap;gap:var(--s1) var(--s3);margin-top:var(--s3);font:400 13px/18px var(--sans)}
 .ai .src a{color:var(--muted);text-decoration-color:color-mix(in srgb,var(--muted) 50%,transparent)}
 
-/* Message enter */
-.me.enter{animation:msgIn .18s cubic-bezier(.2,.8,.2,1) both}
+/* Message enter: a sent bubble rises from the composer; an answer comes up 8px while its words fade in */
+.me.enter{animation:sentIn .2s cubic-bezier(.2,.8,.2,1) both}
 .ai.enter{animation:msgIn .2s cubic-bezier(.2,.8,.2,1) both}
+@keyframes sentIn{from{opacity:0;transform:translateY(12px)}to{opacity:1;transform:translateY(0)}}
 @keyframes msgIn{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:translateY(0)}}
 @keyframes msgFade{from{opacity:0}to{opacity:1}}
+/* Live answer reveal: words stay inline and only fade; blocks fade and lift. The full text is always in the DOM. */
+.ai.rv .w{animation:msgFade .2s ease-out both;animation-delay:var(--rd,0ms)}
+.ai.rv .rb{animation:rvIn .22s cubic-bezier(.2,.8,.2,1) both;animation-delay:var(--rd,0ms)}
+@keyframes rvIn{from{opacity:0;transform:translateY(5px)}to{opacity:1;transform:translateY(0)}}
+/* Reduced motion: one short cross-fade of the whole answer, no per-word motion */
+.ai.rev{animation:msgFade .15s ease-out both}
+.ai a.open{transition:transform .12s ease-out}
+.ai a.open:active{transform:scale(.97)}
 
 /* Actions: the newest answer always carries a row in flow: Copy, Reply, More */
 .acts{position:relative;display:flex;align-items:center;gap:2px;align-self:flex-start}
-.ab{position:relative;display:grid;place-items:center;flex:none;width:44px;height:36px;padding:0;border:0;border-radius:12px;background:none;color:var(--muted);cursor:pointer}
+.ab{position:relative;display:grid;place-items:center;flex:none;width:44px;height:36px;padding:0;border:0;border-radius:12px;background:none;color:var(--muted);cursor:pointer;transition:transform .12s ease-out}
 .ab::after{content:"";position:absolute;inset:-4px 0}
 .ab:active{background:var(--box);transform:scale(.97)}
 .ab[aria-expanded="true"]{background:var(--box);color:var(--text)}
@@ -115,9 +138,9 @@ html[data-scheme="dark"] .ui{--bg:#121212;--ground:#000000;--text:#ededed;--surf
 
 /* More menu: popover growing from the action row */
 .moremenu{position:absolute;left:0;right:auto;bottom:calc(100% + 6px);z-index:3;width:196px;padding:6px;border-radius:18px;background:var(--raise);box-shadow:0 0 0 1px var(--edge),0 10px 24px -8px rgba(0,0,0,.5);transform-origin:24px 100%;animation:popIn .16s cubic-bezier(.2,.8,.2,1) both}
-.moremenu button{display:flex;align-items:center;gap:10px;width:100%;height:44px;padding:0 12px;border:0;border-radius:12px;background:none;color:var(--text);font:500 15px/20px var(--sans);text-align:left;cursor:pointer}
+.moremenu button{display:flex;align-items:center;gap:10px;width:100%;height:44px;padding:0 12px;border:0;border-radius:12px;background:none;color:var(--text);font:500 15px/20px var(--sans);text-align:left;cursor:pointer;transition:transform .12s ease-out}
 .moremenu button svg{flex:none;color:var(--muted)}
-.moremenu button:active{background:var(--box)}
+.moremenu button:active{background:var(--box);transform:scale(.97)}
 .moremenu button:disabled{color:var(--muted);cursor:default}
 .moremenu button.posted svg{color:var(--accent)}
 @media (hover:hover) and (pointer:fine){.moremenu button:hover:not(:disabled){background:var(--box)}}
@@ -139,8 +162,8 @@ html[data-scheme="dark"] .ui{--bg:#121212;--ground:#000000;--text:#ededed;--surf
 
 /* Quote block inside a sent reply bubble: tinted panel, rounded on all sides, no one-sided stripe */
 .me.reply{display:grid;gap:8px;min-width:0}
-.qblock{display:grid;gap:2px;min-width:0;padding:8px 12px;border:0;border-radius:14px;background:rgba(0,0,0,.16);color:#ffffff;font:inherit;text-align:left;cursor:pointer}
-button.qblock:active{filter:brightness(.94)}
+.qblock{display:grid;gap:2px;min-width:0;padding:8px 12px;border:0;border-radius:14px;background:rgba(0,0,0,.16);color:#ffffff;font:inherit;text-align:left;cursor:pointer;transition:transform .12s ease-out}
+button.qblock:active{filter:brightness(.94);transform:scale(.97)}
 div.qblock{cursor:inherit}
 .q-l{font:600 13px/18px var(--sans);color:#ffffff}
 .q-t{font:400 15px/22px var(--sans);color:#ffffff;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
@@ -151,7 +174,7 @@ div.qblock{cursor:inherit}
 .sel{background:color-mix(in srgb,var(--accent) 32%,transparent);color:inherit;border-radius:3px;padding:1px 0}
 .qpop{position:absolute;left:0;top:0;z-index:2;display:inline-flex;align-items:center;padding:0 4px;border-radius:20px;background:var(--accent);color:var(--on-accent);box-shadow:0 6px 16px -6px rgba(0,0,0,.45);transform-origin:80% 100%;animation:popIn .16s cubic-bezier(.2,.8,.2,1) both}
 .qpop.leaving{animation:popOut .1s ease-in both}
-.qp{position:relative;display:inline-flex;align-items:center;gap:6px;height:40px;padding:0 12px 0 8px;border:0;border-radius:16px;background:none;color:inherit;font:600 15px/20px var(--sans);cursor:pointer}
+.qp{position:relative;display:inline-flex;align-items:center;gap:6px;height:40px;padding:0 12px 0 8px;border:0;border-radius:16px;background:none;color:inherit;font:600 15px/20px var(--sans);cursor:pointer;transition:transform .12s ease-out}
 .qp::after{content:"";position:absolute;inset:-2px 0}
 .qp:active{transform:scale(.97)}
 .qp svg{flex:none}
@@ -164,9 +187,19 @@ div.qblock{cursor:inherit}
 /* Scroll to latest: a round arrow to the left of the newest user bubble */
 .mrow{position:relative;align-self:flex-end;display:flex;justify-content:flex-end;width:fit-content;max-width:80%}
 .mrow>.me{max-width:100%}
-.jump{position:absolute;right:calc(100% + 8px);top:50%;display:grid;place-items:center;flex:none;width:44px;height:44px;padding:0;border:0;border-radius:50%;background:var(--raise);color:var(--text);box-shadow:inset 0 0 0 1px var(--edge),0 4px 12px -2px rgba(0,0,0,.35);cursor:pointer;opacity:0;visibility:hidden;transform:translateY(-50%) scale(.95);transition:opacity .12s ease-in,transform .12s ease-in}
+.jump{position:absolute;right:calc(100% + 8px);top:50%;display:grid;place-items:center;flex:none;width:44px;height:44px;padding:0;border:0;border-radius:50%;background:var(--raise);color:var(--text);box-shadow:inset 0 0 0 1px var(--edge),0 4px 12px -2px rgba(0,0,0,.35);cursor:pointer;opacity:0;visibility:hidden;transform:translateY(-50%) scale(.95);transition:opacity .12s ease-out,transform .12s ease-out}
 .msgs.up .jump{opacity:1;visibility:visible;transform:translateY(-50%) scale(1);transition:opacity .16s ease-out,transform .16s ease-out}
 .jump:active{transform:translateY(-50%) scale(.97)}
+/* Jump to latest: floats bottom-right once the reader is more than a screen above the end; the dot marks an off-screen answer */
+.latest{position:absolute;right:var(--pad);bottom:16px;z-index:2;display:grid;place-items:center;width:44px;height:44px;padding:0;border:0;border-radius:50%;background:var(--raise);color:var(--text);box-shadow:inset 0 0 0 1px var(--edge),0 4px 12px -2px rgba(0,0,0,.35);cursor:pointer;opacity:0;visibility:hidden;transform:scale(.95);pointer-events:none;transition:opacity .12s ease-out,transform .12s ease-out,visibility 0s linear .12s}
+.latest.on{opacity:1;visibility:visible;transform:scale(1);pointer-events:auto;transition:opacity .16s ease-out,transform .16s ease-out,visibility 0s}
+/* One arrow at a time, and the button clears the limit note */
+.msgs.far .jump{opacity:0;visibility:hidden}
+.msgs.lim~.latest{bottom:56px}
+.latest:active{transform:scale(.97)}
+.latest .udot{position:absolute;top:6px;right:6px;width:10px;height:10px;border-radius:50%;background:var(--accent);box-shadow:0 0 0 2px var(--raise);opacity:0;transform:scale(.95);transition:opacity .1s ease-out,transform .1s ease-out}
+.latest.unread .udot{opacity:1;transform:scale(1);transition:opacity .16s ease-out,transform .16s ease-out}
+@media (hover:hover) and (pointer:fine){.latest:hover{background:var(--box)}}
 
 /* Loading: muted bubble placeholders hold the thread layout while the history is on its way */
 .skb{display:block;border-radius:24px;background:var(--surface);animation:skPulse 1.4s ease-in-out infinite alternate}
@@ -175,28 +208,31 @@ div.qblock{cursor:inherit}
 .skb.u.s{width:42%}
 @keyframes skPulse{from{opacity:.5}to{opacity:1}}
 
-/* Thinking: avatar bob, accent halo ring, three dots wave */
+/* Thinking: avatar bob, accent halo ring, three dots wave in sequence; the status slot below the bubble is reserved */
 .thinking .avw{animation:bob 1.2s ease-in-out infinite}
 .thinking .av{animation:glow 1.2s ease-out infinite}
-.ai.think{display:flex;align-items:center;gap:var(--s3);padding:10px 20px 10px 10px;border-radius:24px}
+.ai.think{position:relative;display:flex;align-items:center;gap:var(--s3);margin-bottom:8px;padding:10px 20px 10px 10px;border-radius:24px}
+.ai.think .tw{position:absolute;left:50px;top:calc(100% + 4px);white-space:nowrap;color:var(--muted);font:400 13px/18px var(--sans);opacity:0;transform:translateY(-2px);transition:opacity .2s ease-out,transform .2s ease-out;pointer-events:none}
+.thinking.slow .ai.think .tw{opacity:1;transform:translateY(0)}
 .td{display:flex;align-items:center;gap:6px;height:28px}
 .td i{display:block;width:8px;height:8px;border-radius:50%;background:var(--text);opacity:.6;animation:tdot 1.2s ease-in-out infinite}
 .td i:nth-child(2){animation-delay:.15s}
 .td i:nth-child(3){animation-delay:.3s}
 @keyframes bob{0%,100%{transform:translateY(0)}50%{transform:translateY(-3px)}}
 @keyframes glow{0%{box-shadow:0 0 0 3px var(--ground),0 0 0 3px color-mix(in srgb,var(--accent) 65%,transparent)}100%{box-shadow:0 0 0 3px var(--ground),0 0 0 6px color-mix(in srgb,var(--accent) 0%,transparent)}}
-@keyframes tdot{0%,100%{opacity:.45;transform:scale(.8)}40%{opacity:1;transform:scale(1)}}
+@keyframes tdot{0%,60%,100%{opacity:.45;transform:translateY(0) scale(.8)}30%{opacity:1;transform:translateY(-3px) scale(1)}}
 
 /* Composer: one rounded pill pinned to the bottom */
 .composer{position:relative;flex:none;display:grid;grid-template-columns:minmax(0,1fr);gap:var(--s2);padding:var(--s2) calc(var(--pad) - 4px) calc(var(--s2) + var(--safe));background:var(--ground);font-family:var(--sans)}
 .pill{display:flex;align-items:flex-end;gap:2px;min-height:52px;padding:6px;border-radius:26px;background:var(--surface);box-shadow:inset 0 0 0 1px var(--edge)}
 .pill:focus-within{box-shadow:inset 0 0 0 1.5px var(--accent)}
-.pill textarea{flex:1;min-width:0;display:block;resize:none;margin:0;padding:8px 14px;border:0;border-radius:0;background:none;color:var(--text);font:400 17px/24px var(--sans);caret-color:var(--accent);outline:0;max-height:144px;max-height:clamp(64px,35dvh,144px);-webkit-mask-image:linear-gradient(to bottom,transparent 0,#000 6px);mask-image:linear-gradient(to bottom,transparent 0,#000 6px)}
+.pill textarea{flex:1;min-width:0;display:block;resize:none;margin:0;padding:8px 14px;border:0;border-radius:0;background:none;color:var(--text);font:400 17px/24px var(--sans);caret-color:var(--accent);outline:0;max-height:144px;max-height:clamp(64px,35dvh,144px);transition:height .16s ease-out;-webkit-mask-image:linear-gradient(to bottom,transparent 0,#000 6px);mask-image:linear-gradient(to bottom,transparent 0,#000 6px)}
 .ui .pill textarea:focus-visible{outline:0}
 .pill textarea::placeholder{color:var(--muted);opacity:1}
-.go{position:relative;display:grid;place-items:center;flex:none;width:40px;height:40px;padding:0;border:0;border-radius:50%;background:var(--accent);color:var(--on-accent);cursor:pointer}
+.go{position:relative;display:grid;place-items:center;flex:none;width:40px;height:40px;padding:0;border:0;border-radius:50%;background:var(--accent);color:var(--on-accent);cursor:pointer;opacity:0;visibility:hidden;transform:scale(.8);transition:opacity .12s ease-out,transform .12s ease-out,visibility 0s linear .12s}
 .go[hidden],.note[hidden]{display:none}
 .go::after{content:"";position:absolute;inset:-2px}
+.go.on{opacity:1;visibility:visible;transform:scale(1);transition:opacity .16s ease-out,transform .16s ease-out,visibility 0s}
 .go:active{transform:scale(.97)}
 .pill.dis{background:none;box-shadow:inset 0 0 0 1px var(--line)}
 .pill.dis textarea::placeholder{color:color-mix(in srgb,var(--text) 40%,var(--ground))}
@@ -222,7 +258,7 @@ p.note{position:absolute;z-index:6;left:0;right:0;bottom:100%;margin-inline:auto
 .hello h2{max-width:300px;font:600 26px/32px var(--sans);letter-spacing:-.015em;text-wrap:balance}
 .sugs{display:flex;gap:var(--s2);overflow-x:auto;margin-inline:calc(-1 * var(--pad));padding:0 var(--pad);scroll-snap-type:x mandatory;scroll-padding-inline:var(--pad);scrollbar-width:none;overscroll-behavior-x:contain}
 .sugs::-webkit-scrollbar{display:none}
-.sug{flex:none;scroll-snap-align:start;width:172px;min-height:64px;padding:10px 14px;border:0;border-radius:20px;background:var(--surface);color:var(--text);font:500 15px/22px var(--sans);text-align:left;text-wrap:balance;cursor:pointer}
+.sug{flex:none;scroll-snap-align:start;width:172px;min-height:64px;padding:10px 14px;border:0;border-radius:20px;background:var(--surface);color:var(--text);font:500 15px/22px var(--sans);text-align:left;text-wrap:balance;cursor:pointer;transition:transform .12s ease-out}
 .sug:active{transform:scale(.97)}
 
 /* Centred states: not available, failed to load */
@@ -231,7 +267,7 @@ p.note{position:absolute;z-index:6;left:0;right:0;bottom:100%;margin-inline:auto
 .msgs.center>*+*{margin-top:var(--s3)}
 .msgs.center h2{max-width:300px;font:600 20px/26px var(--sans);text-wrap:balance}
 .msgs.center .bigtile{display:grid;place-items:center;width:64px;height:64px;border-radius:50%;background:var(--card);color:var(--muted)}
-.act{position:relative;display:inline-flex;align-items:center;gap:var(--s2);height:36px;padding:0 16px 0 12px;border:0;border-radius:18px;background:var(--soft);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--accent) 55%,var(--ground));color:var(--ink);font:600 15px/20px var(--sans);cursor:pointer}
+.act{position:relative;display:inline-flex;align-items:center;gap:var(--s2);height:36px;padding:0 16px 0 12px;border:0;border-radius:18px;background:var(--soft);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--accent) 55%,var(--ground));color:var(--ink);font:600 15px/20px var(--sans);cursor:pointer;transition:transform .12s ease-out}
 .act::after{content:"";position:absolute;inset:-4px 0}
 .act:active{transform:scale(.97)}
 
@@ -255,8 +291,9 @@ p.note{position:absolute;z-index:6;left:0;right:0;bottom:100%;margin-inline:auto
 .sh-tt h2{font:600 20px/26px var(--sans)}
 .sh-tt h2:focus{outline:none}
 .sh-tt p{font:400 15px/22px var(--sans);color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.sh-x{position:relative;display:grid;place-items:center;flex:none;width:36px;height:36px;padding:0;border:0;border-radius:50%;background:var(--box);color:var(--muted);cursor:pointer}
+.sh-x{position:relative;display:grid;place-items:center;flex:none;width:36px;height:36px;padding:0;border:0;border-radius:50%;background:var(--box);color:var(--muted);cursor:pointer;transition:transform .12s ease-out}
 .sh-x::after{content:"";position:absolute;inset:-4px}
+.sh-x:active{transform:scale(.97)}
 .sh-line{display:flex;align-items:center;gap:var(--s2);min-height:44px;color:var(--muted);font:400 15px/22px var(--sans)}
 .sh-line.err{color:var(--danger);margin-top:var(--s2)}
 .sh-msg{display:flex;align-items:center;justify-content:center;gap:6px;min-height:40px;margin:var(--s2) 0 0;color:var(--danger);font:400 14px/20px var(--sans)}
@@ -264,7 +301,8 @@ p.note{position:absolute;z-index:6;left:0;right:0;bottom:100%;margin-inline:auto
 .sh-f{flex:none}
 .sh-line svg{flex:none}
 .rg{display:grid;grid-template-columns:minmax(0,1fr);align-content:start;gap:var(--s1);padding:4px;margin:-4px;flex:0 1 auto;min-height:0;overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain}
-.gr{display:flex;align-items:center;gap:var(--s3);min-width:0;min-height:60px;padding:10px 12px;border-radius:16px;cursor:pointer}
+.gr{display:flex;align-items:center;gap:var(--s3);min-width:0;min-height:60px;padding:10px 12px;border-radius:16px;cursor:pointer;transition:transform .12s ease-out}
+.gr:not(.sk):active{transform:scale(.97)}
 .gr.on{background:var(--card)}
 .gr.sk{cursor:default;background:var(--card)}
 .gr.sk .tile.g{background:var(--bg);animation:skPulse 1.4s ease-in-out infinite alternate}
@@ -276,7 +314,7 @@ p.note{position:absolute;z-index:6;left:0;right:0;bottom:100%;margin-inline:auto
 .gn{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left;font:500 17px/24px var(--sans)}
 .radio{display:grid;place-items:center;flex:none;width:24px;height:24px;border-radius:50%;box-shadow:inset 0 0 0 1.5px var(--edge);color:var(--on-accent)}
 .gr.on .radio{background:var(--accent);box-shadow:none}
-.primary{position:relative;display:flex;align-items:center;justify-content:center;gap:8px;width:100%;height:48px;margin-top:var(--s2);padding:0 var(--s4);border:0;border-radius:24px;background:var(--accent);color:var(--on-accent);font:600 17px/24px var(--sans);cursor:pointer}
+.primary{position:relative;display:flex;align-items:center;justify-content:center;gap:8px;width:100%;height:48px;margin-top:var(--s2);padding:0 var(--s4);border:0;border-radius:24px;background:var(--accent);color:var(--on-accent);font:600 17px/24px var(--sans);cursor:pointer;transition:transform .12s ease-out}
 .primary:active{transform:scale(.97)}
 .primary:disabled{opacity:.4;cursor:default;transform:none}
 .primary.busy{opacity:1}
@@ -285,6 +323,8 @@ p.note{position:absolute;z-index:6;left:0;right:0;bottom:100%;margin-inline:auto
 
 @media (prefers-reduced-motion:reduce){
   .me.enter,.ai.enter{animation:msgFade .12s linear both}
+  .ts.enter{animation:msgFade .12s linear backwards}
+  .ai.rv .w,.ai.rv .rb{animation:none}
   .pick{transition:none}
   .pick.on{animation:pickFade .12s linear both;transform:none}
   .moremenu,.qpop{animation:popFade .12s linear both}
@@ -293,13 +333,26 @@ p.note{position:absolute;z-index:6;left:0;right:0;bottom:100%;margin-inline:auto
   .hl{animation:none;box-shadow:0 0 0 2px var(--accent)}
   .jump{transition:opacity .12s linear;transform:translateY(-50%)}
   .msgs.up .jump{transform:translateY(-50%);transition:opacity .12s linear}
+  .jump:active{transform:translateY(-50%)}
+  .latest{transition:opacity .12s linear,visibility 0s linear .12s;transform:none}
+  .latest.on{transition:opacity .12s linear,visibility 0s;transform:none}
+  .latest:active{transform:none}
+  .latest .udot,.latest.unread .udot{transition:opacity .12s linear;transform:none}
   .note{animation:fadeIn .12s linear both}
   .note.leaving{animation:fadeIn .12s linear reverse both}
   .spin{animation:none}
   .thinking .avw,.thinking .av,.td i{animation:none}
   .td i{opacity:.6;transform:none}
+  .ai.think .tw{transition:opacity .12s linear;transform:none}
   .skb,.skl,.gr.sk .tile.g,.gr.sk .radio{animation:none}
   .scrim.entering,.scrim.leaving,.sheet.entering,.sheet.leaving{animation:none}
   .sheet.entering,.sheet.leaving{transform:none}
   .scrim.entering,.scrim.leaving{opacity:1}
+  .pill textarea{transition:none}
+  .go{transition:opacity .12s linear,visibility 0s linear .12s;transform:none}
+  .go.on{transition:opacity .12s linear,visibility 0s;transform:none}
+  .go:active{transform:none}
+  .icw.swap svg:first-child,.icw.swapback svg:last-child{animation:icOut .1s linear both}
+  .icw.swap svg:last-child,.icw.swapback svg:first-child{animation:icIn .1s linear both}
+  .ib:active,.ab:active,.qp:active,.sug:active,.act:active,.primary:active,.qblock:active,.sh-x:active,.moremenu button:active,.ai a.open:active,.gr:not(.sk):active{transform:none}
 }

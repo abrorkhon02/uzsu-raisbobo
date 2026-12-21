@@ -19,6 +19,18 @@ const POST_FAILED_NOTE = 'Couldn’t post. Try again.';
 const POST_PARTIAL_NOTE = 'Posted in part.';
 const ANSWERED = 'Rais answered';
 const CARD_NOTE = 'Rais sent the answer to your Telegram chat.';
+/** How long a question may stay pending before the thinking bubble adds its quiet status line. */
+const SLOW_THINKING_MS = 8000;
+const SLOW_THINKING_TEXT = 'Still working on it';
+/** The live answer reveal: all words fade in over at most this long, however long the answer. */
+const REVEAL_CAP_MS = 1200;
+const REVEAL_WORD_MS = 200;
+const REVEAL_BLOCK_MS = 220;
+const REVEAL_STAGGER_MS = 22;
+/** Room kept under the newest revealed word while the list walks down a long answer. */
+const FOLLOW_ROOM_PX = 24;
+/** Keys that scroll a list. */
+const SCROLL_KEYS = new Set(['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' ']);
 
 // Controller
 
@@ -436,13 +448,18 @@ function moreMenu(row, state) {
   );
 }
 
+/** The copy button icon: a copy glyph and a check stacked, so the two cross-fade in place. */
+function copyIcon(copied) {
+  return el('span', { class: copied ? 'icw on' : 'icw' }, icon('copy'), icon('check'));
+}
+
 function answerTools(row, state, cls) {
   const copied = state.copied === row.id;
   const open = state.menu === row.id;
   const action = (label, name, iconName, extra = {}) =>
     el('button', { class: cls, type: 'button', 'aria-label': label, 'data-action': name, 'data-id': String(row.id), ...extra }, icon(iconName));
   return [
-    action('Copy', 'copy', copied ? 'check' : 'copy'),
+    el('button', { class: cls, type: 'button', 'aria-label': 'Copy', 'data-action': 'copy', 'data-id': String(row.id) }, copyIcon(copied)),
     action('Reply', 'reply', 'reply'),
     action('More', 'more', 'dots', { 'aria-expanded': String(open) }),
     ...(open ? [moreMenu(row, state)] : []),
@@ -457,7 +474,7 @@ function toolbar(row, state) {
   return el(
     'div',
     { class: 'pick on', role: 'toolbar', 'aria-label': 'Message actions' },
-    el('button', { class: 'ib', type: 'button', 'aria-label': 'Copy', 'data-action': 'copy', 'data-id': String(row.id) }, icon(copied ? 'check' : 'copy')),
+    el('button', { class: 'ib', type: 'button', 'aria-label': 'Copy', 'data-action': 'copy', 'data-id': String(row.id) }, copyIcon(copied)),
   );
 }
 
@@ -525,7 +542,13 @@ function failedBlock(row, state) {
 }
 
 const THINKING = () =>
-  el('div', { class: 'ai think', role: 'status', 'aria-label': 'Rais is thinking' }, el('img', { class: 'av', src: AVATAR_SRC, width: '28', height: '28', alt: '' }), el('span', { class: 'td', 'aria-hidden': 'true' }, el('i'), el('i'), el('i')));
+  el(
+    'div',
+    { class: 'ai think', role: 'status', 'aria-label': 'Rais is thinking' },
+    el('img', { class: 'av', src: AVATAR_SRC, width: '28', height: '28', alt: '' }),
+    el('span', { class: 'td', 'aria-hidden': 'true' }, el('i'), el('i'), el('i')),
+    el('span', { class: 'tw' }),
+  );
 
 function centered(glyph, title, more = []) {
   return [el('div', { class: 'bigtile', 'aria-hidden': 'true' }, glyph), el('h2', null, title), ...more];
@@ -886,6 +909,16 @@ function boot() {
   let seen = new Set();
   let baseline = true;
   let prevRows = [];
+  let prevCopied = null;
+  let drawn = null;
+  let unread = false;
+  let lastScrollTop = 0;
+  let slowTimer = 0;
+  let reveal = null;
+  let follow = null;
+
+  const [latest] = build([el('button', { class: 'latest', type: 'button', 'aria-label': 'Jump to latest', 'data-action': 'latest' }, icon('down'), el('span', { class: 'udot', 'aria-hidden': 'true' }))]);
+  stage.appendChild(latest);
 
   const focusKey = () => {
     const active = document.activeElement;
@@ -927,12 +960,144 @@ function boot() {
     head.focus({ preventScroll: true });
   };
   const autosize = () => {
-    text.style.height = 'auto';
     const limit = Number.parseFloat(globalThis.getComputedStyle(text).maxHeight);
-    text.style.height = `${Math.min(text.scrollHeight, Number.isFinite(limit) ? limit : 144)}px`;
+    const cap = Number.isFinite(limit) ? limit : 144;
+    const previous = text.offsetHeight;
+    // Measure the content height at 0 px, then put the field back where it was so the new height eases there.
+    text.style.transition = 'none';
+    text.style.height = '0px';
+    const content = text.scrollHeight;
+    text.style.height = `${previous}px`;
+    void text.offsetHeight;
+    text.style.transition = '';
+    text.style.height = `${Math.min(content, cap)}px`;
   };
   const syncSend = () => {
-    go.hidden = !(text.value.trim() !== '' && canSend(chat.state));
+    // The button always holds its place; `on` morphs it in, and without it CSS takes it out of reach.
+    go.removeAttribute('hidden');
+    go.classList.toggle('on', text.value.trim() !== '' && canSend(chat.state));
+  };
+  /** The jump button shows once the newest message is more than a screen below, and takes over from the arrow beside the question. */
+  const syncLatest = () => {
+    const far = follow === null && msgs.scrollHeight - msgs.scrollTop - msgs.clientHeight > msgs.clientHeight;
+    latest.classList.toggle('on', far);
+    latest.classList.toggle('unread', far && unread);
+    msgs.classList.toggle('far', far);
+  };
+  const writeSlowText = () => {
+    const line = msgs.querySelector('.tw');
+    if (line !== null) line.textContent = SLOW_THINKING_TEXT;
+  };
+  /** Counts from the start of a pending question; a re-render writes the line again into its new bubble. */
+  const syncSlow = (thinking) => {
+    if (!thinking) {
+      window.clearTimeout(slowTimer);
+      slowTimer = 0;
+      root.classList.remove('slow');
+    } else if (slowTimer === 0) {
+      slowTimer = window.setTimeout(() => {
+        root.classList.add('slow');
+        writeSlowText();
+      }, SLOW_THINKING_MS);
+    } else if (root.classList.contains('slow')) writeSlowText();
+  };
+
+  // Live answer reveal. The whole answer is in the DOM from the first frame; CSS only fades words and lifts blocks.
+  const isRevealSkip = (node) => {
+    const tag = node.tagName.toLowerCase();
+    return tag === 'img' || tag === 'svg' || tag === 'br' || node.classList.contains('pick');
+  };
+  /** Shown in one piece: code, a table, the sources and any link, so its underline never shows ahead of its words. */
+  const isRevealWhole = (node) => {
+    const tag = node.tagName.toLowerCase();
+    return tag === 'pre' || tag === 'code' || tag === 'a' || node.classList.contains('tbl') || node.classList.contains('src');
+  };
+  /** Inline code and a link in the text only fade: a transform does not apply to them. */
+  const isInlineWhole = (node) => {
+    const tag = node.tagName.toLowerCase();
+    return tag === 'code' || (tag === 'a' && !node.classList.contains('open'));
+  };
+  const isRevealText = (node) => ['p', 'h3', 'li'].includes(node.tagName.toLowerCase());
+  /** Wraps each word of a text node in an inline span, so line breaks and link underlines stay as they were. */
+  const wrapWords = (node, parent, units) => {
+    for (const part of node.data.split(/(\s+)/)) {
+      if (part === '') continue;
+      if (/^\s+$/.test(part)) {
+        parent.insertBefore(document.createTextNode(part), node);
+        continue;
+      }
+      const span = document.createElement('span');
+      span.textContent = part;
+      parent.insertBefore(span, node);
+      units.push({ el: span, lift: false });
+    }
+    parent.removeChild(node);
+  };
+  const collectReveal = (parent, units, blocks) => {
+    for (const child of [...parent.childNodes]) {
+      if (child.nodeType === 3) {
+        if (child.data.trim() !== '') wrapWords(child, parent, units);
+      } else if (child.nodeType !== 1 || isRevealSkip(child)) continue;
+      else if (isRevealWhole(child)) units.push({ el: child, lift: !isInlineWhole(child) });
+      else {
+        if (isRevealText(child)) blocks.push({ el: child, first: units.length });
+        collectReveal(child, units, blocks);
+      }
+    }
+  };
+  const stopFollow = () => {
+    if (follow === null) return;
+    window.cancelAnimationFrame(follow.frame);
+    follow = null;
+  };
+  const finishReveal = () => {
+    stopFollow();
+    if (reveal === null) return;
+    window.clearTimeout(reveal.timer);
+    reveal.bubble.classList.remove('rv');
+    reveal = null;
+  };
+  const startReveal = (bubble) => {
+    finishReveal();
+    const units = [];
+    const blocks = [];
+    collectReveal(bubble, units, blocks);
+    if (units.length === 0) return;
+    const stagger = units.length > 1 ? Math.min(REVEAL_STAGGER_MS, (REVEAL_CAP_MS - REVEAL_BLOCK_MS) / (units.length - 1)) : 0;
+    let lastEnd = 0;
+    const play = (node, cls, delay, duration) => {
+      node.classList.add(cls);
+      node.style.setProperty('--rd', `${delay}ms`);
+      lastEnd = Math.max(lastEnd, delay + duration);
+    };
+    units.forEach((unit, at) => {
+      unit.delay = Math.round(at * stagger);
+      play(unit.el, unit.lift ? 'rb' : 'w', unit.delay, unit.lift ? REVEAL_BLOCK_MS : REVEAL_WORD_MS);
+    });
+    // A paragraph, heading or list item lifts in with its first word.
+    for (const block of blocks) if (block.first < units.length) play(block.el, 'rb', units[block.first].delay, REVEAL_BLOCK_MS);
+    bubble.classList.add('rv');
+    reveal = { bubble, units, timer: 0 };
+    reveal.timer = window.setTimeout(() => {
+      const walking = follow !== null;
+      finishReveal();
+      if (walking) scrollToEnd();
+      else syncEnd();
+    }, Math.min(REVEAL_CAP_MS, lastEnd + 20));
+  };
+  /** Walks the list down with the newest revealed word, from where the answer starts to its end. */
+  const startFollow = (units) => {
+    let began = null;
+    const step = (at) => {
+      began ??= at;
+      let front = units[0];
+      for (const unit of units) if (unit.delay <= at - began) front = unit;
+      const bottom = front.el.getBoundingClientRect().bottom - msgs.getBoundingClientRect().top + msgs.scrollTop;
+      const target = Math.min(msgs.scrollHeight, bottom + FOLLOW_ROOM_PX) - msgs.clientHeight;
+      if (target > msgs.scrollTop) msgs.scrollTop += Math.max(1, (target - msgs.scrollTop) / 4);
+      follow.frame = globalThis.requestAnimationFrame(step);
+    };
+    follow = { frame: globalThis.requestAnimationFrame(step) };
   };
 
   const loadChat = async () => {
@@ -948,6 +1113,22 @@ function boot() {
 
   const nearEnd = () => msgs.scrollHeight - msgs.scrollTop - msgs.clientHeight < 80;
   let stuck = true;
+  /** Brings the arrows, the fade above the composer and the unread mark in line with where the list now stands. */
+  const syncEnd = () => {
+    stuck = nearEnd();
+    if (stuck) unread = false;
+    msgs.classList.toggle('up', !stuck);
+    lastScrollTop = msgs.scrollTop;
+    syncLatest();
+  };
+  /** Hands the list to the reader: the walk, the settle and the reveal end, and the list stays where it is. */
+  const yieldToReader = () => {
+    if (reveal === null && scrollAnim === 0) return;
+    window.cancelAnimationFrame(scrollAnim);
+    scrollAnim = 0;
+    finishReveal();
+    syncEnd();
+  };
 
   /** Hides a timestamp while it sits in the header band, fading it in across the 12 px below the header. */
   const fadeStamps = () => {
@@ -1156,19 +1337,24 @@ function boot() {
     replySlot.replaceChildren(...(screen.reply === null ? [] : build([screen.reply])));
   };
 
+  const settleScroll = () => {
+    stuck = true;
+    unread = false;
+    msgs.classList.remove('up');
+    lastScrollTop = msgs.scrollTop;
+    syncLatest();
+  };
   const scrollToEnd = () => {
     window.cancelAnimationFrame(scrollAnim);
     scrollAnim = 0;
     const end = msgs.scrollHeight - msgs.clientHeight;
     if (end <= msgs.scrollTop) {
-      stuck = true;
-      msgs.classList.remove('up');
+      settleScroll();
       return;
     }
     if (reduced()) {
       msgs.scrollTop = end;
-      stuck = true;
-      msgs.classList.remove('up');
+      settleScroll();
       return;
     }
     const start = msgs.scrollTop;
@@ -1181,8 +1367,7 @@ function boot() {
       if (t < 1) scrollAnim = globalThis.requestAnimationFrame(step);
       else {
         scrollAnim = 0;
-        stuck = true;
-        msgs.classList.remove('up');
+        settleScroll();
       }
     };
     scrollAnim = globalThis.requestAnimationFrame(step);
@@ -1200,17 +1385,47 @@ function boot() {
     msgs.scrollTo({ top: Math.max(0, Math.min(dest, end)), behavior: reduced() ? 'auto' : 'smooth' });
   };
 
+  /** Swaps the copy icons for the confirmation and back, and keeps the timer that takes it away. */
+  const syncCopied = (state) => {
+    const copied = state.copied ?? null;
+    const paint = (id, on) => {
+      for (const button of msgs.querySelectorAll(`[data-action="copy"][data-id="${String(id)}"]`)) {
+        const pair = button.querySelector('.icw');
+        if (pair === null) continue;
+        pair.classList.toggle('on', on);
+        pair.classList.toggle('swap', on);
+        pair.classList.toggle('swapback', !on);
+      }
+    };
+    if (copied !== prevCopied) {
+      if (copied !== null) paint(copied, true);
+      if (prevCopied !== null) paint(prevCopied, false);
+      prevCopied = copied;
+    }
+    window.clearTimeout(copyTimer);
+    if (copied !== null) copyTimer = window.setTimeout(chat.clearCopied, 1500);
+  };
+
   const render = (state) => {
+    // A copy confirmation only swaps icons: drawing the list again would replay the entry of a floating toolbar.
+    const onlyCopied = drawn !== null && Object.keys(state).every((key) => key === 'copied' || key === 'anchor' || state[key] === drawn[key]);
+    drawn = state;
+    if (onlyCopied) {
+      syncCopied(state);
+      return;
+    }
     const screen = view(state, ctx());
     const key = focusKey();
     const hadModalFocus = layer.contains(document.activeElement);
-    const before = { top: msgs.scrollTop, height: msgs.scrollHeight, atEnd: msgs.scrollHeight - msgs.scrollTop - msgs.clientHeight < 80 };
+    // A list that is still walking down an answer counts as being at its end.
+    const before = { top: msgs.scrollTop, height: msgs.scrollHeight, atEnd: follow !== null || nearEnd() };
     root.classList.toggle('thinking', screen.thinking);
     root.classList.toggle('gate', screen.gate);
     composer.hidden = screen.gate;
 
     clearSelPop();
     const animated = new Set();
+    const liveAnswers = new Set();
     if (state.phase === 'loading') {
       baseline = true;
       prevRows = [];
@@ -1237,6 +1452,7 @@ function boot() {
           }
           seen.add(id);
           animated.add(id);
+          if (row.role === 'rais') liveAnswers.add(id);
         });
       }
       prevRows = rows.slice();
@@ -1244,6 +1460,8 @@ function boot() {
       prevRows = [];
     }
 
+    // A re-render shows everything at once: the reveal belongs to the nodes that are about to be replaced.
+    finishReveal();
     msgs.className = screen.msgs.className;
     if (screen.msgs.busy) msgs.setAttribute('aria-busy', 'true');
     else msgs.removeAttribute('aria-busy');
@@ -1252,9 +1470,22 @@ function boot() {
     for (const more of msgs.querySelectorAll('[data-action="more"]')) more.setAttribute('aria-haspopup', 'menu');
     if (animated.size > 0) {
       for (const node of msgs.querySelectorAll('.me[data-id], .ai[data-id]')) {
-        if (animated.has(node.dataset.id ?? '')) node.classList.add('enter');
+        const id = node.dataset.id ?? '';
+        if (!animated.has(id)) continue;
+        if (liveAnswers.has(id)) {
+          if (reduced()) node.classList.add('rev');
+          else {
+            node.classList.add('enter');
+            startReveal(node);
+          }
+        } else node.classList.add('enter');
+        const anchor = node.parentElement !== null && node.parentElement.classList.contains('mrow') ? node.parentElement : node;
+        const previous = anchor.previousElementSibling;
+        if (previous !== null && previous.classList.contains('ts')) previous.classList.add('enter');
       }
     }
+    syncCopied(state);
+    syncSlow(screen.thinking);
 
     if (screen.sheet !== null) mountSheet(screen);
     else if (sheetOpen) closeSheetDom();
@@ -1265,11 +1496,21 @@ function boot() {
     syncNote(state, screen);
     syncReply(state, screen);
 
-    if (state.anchor === 'end' || (state.anchor === 'keep' && before.atEnd)) msgs.scrollTop = msgs.scrollHeight;
+    // A live answer never pulls a reader who scrolled up, and a long one is walked down rather than jumped to.
+    const holdForAnswer = liveAnswers.size > 0 && !before.atEnd;
+    const walk = reveal !== null && before.atEnd && msgs.scrollHeight - msgs.clientHeight > before.top + 1;
+    if (holdForAnswer || walk) msgs.scrollTop = before.top;
+    else if (state.anchor === 'end' || (state.anchor === 'keep' && before.atEnd)) msgs.scrollTop = msgs.scrollHeight;
     else if (state.anchor === 'top') msgs.scrollTop = before.top + (msgs.scrollHeight - before.height);
     else msgs.scrollTop = before.top;
-    stuck = nearEnd();
-    msgs.classList.toggle('up', !stuck);
+    if (holdForAnswer) unread = true;
+    if (walk) {
+      startFollow(reveal.units);
+      stuck = false;
+      msgs.classList.remove('up');
+      lastScrollTop = msgs.scrollTop;
+      syncLatest();
+    } else syncEnd();
     fadeStamps();
 
     if (state.draft !== null && state.draft !== restored) {
@@ -1320,14 +1561,15 @@ function boot() {
       }
     }
 
-    window.clearTimeout(copyTimer);
-    if (state.copied !== null) copyTimer = window.setTimeout(chat.clearCopied, 1500);
     if (state.phase === 'ready' && state.hasMore && !state.olderBusy && !state.olderFailed && msgs.scrollHeight <= msgs.clientHeight) void chat.loadOlder();
   };
   chat.subscribe(render);
 
   const submit = () => {
-    if (submitFrom(chat, text)) autosize();
+    if (!submitFrom(chat, text)) return;
+    autosize();
+    syncSend();
+    text.focus({ preventScroll: true });
   };
   composer.addEventListener('submit', (event) => {
     event.preventDefault();
@@ -1344,15 +1586,27 @@ function boot() {
     }
   });
   msgs.addEventListener('scroll', () => {
-    stuck = nearEnd();
-    msgs.classList.toggle('up', !stuck);
+    const top = msgs.scrollTop;
+    // The reader going up ends the reveal. A clamp after a resize also lowers the position, but lands on the end.
+    if (top < lastScrollTop - 2 && msgs.scrollHeight - top - msgs.clientHeight > 2) finishReveal();
+    lastScrollTop = top;
     fadeStamps();
+    if (follow !== null) return;
+    syncEnd();
     if (selPop !== null && selPop.node.isConnected) placeSelPop(selPop.node, selPop.range, selPop.bubble);
     if (msgs.scrollTop < 160) void chat.loadOlder();
+  });
+  // Reader input that scrolls counts on the event itself, before another frame can move the list.
+  msgs.addEventListener('wheel', yieldToReader, { passive: true });
+  msgs.addEventListener('pointerdown', yieldToReader);
+  document.addEventListener('keydown', (event) => {
+    // With nothing focused the keys still scroll the list; in the composer or the sheet they belong to that field.
+    if (SCROLL_KEYS.has(event.key) && (event.target === document.body || msgs.contains(event.target))) yieldToReader();
   });
   if (typeof globalThis.ResizeObserver === 'function') {
     new globalThis.ResizeObserver(() => {
       if (stuck) msgs.scrollTop = msgs.scrollHeight;
+      syncLatest();
     }).observe(msgs);
   }
 
@@ -1389,6 +1643,11 @@ function boot() {
       else chat.startReply(pop.id, pop.text);
       text.focus();
     } else if (action === 'jump') scrollToEnd();
+    else if (action === 'latest') {
+      // The button goes away at the end of the list, so a focus on it moves to the newest answer first.
+      if (document.activeElement === target) [...msgs.querySelectorAll('.ai[data-id]')].pop()?.focus({ preventScroll: true });
+      scrollToEnd();
+    }
     else if (action === 'post-open') void chat.openSheet(id);
     else if (action === 'close-sheet') chat.closeSheet();
     else if (action === 'pick') chat.pick(id);
@@ -1401,6 +1660,10 @@ function boot() {
   root.addEventListener('click', (event) => {
     const origin = event.target instanceof Element ? event.target : null;
     if (origin === null) return;
+    if (reveal?.bubble.contains(origin)) {
+      finishReveal();
+      syncEnd();
+    }
     const anchor = origin.closest('a[href]');
     if (anchor instanceof globalThis.HTMLAnchorElement) {
       event.preventDefault();
