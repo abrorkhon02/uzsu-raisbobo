@@ -404,12 +404,13 @@ describe('saved facts', () => {
 });
 
 describe('reply columns', () => {
-  it('stores the reply on the question row and keeps the quoted text out of search and context text', async () => {
+  it('returns a stored quote in the chat context only, never from a search or a single message read', async () => {
     await store.recordChatMessage(msg(1, 'plain question', { reply: { messageId: 77, quote: 'zebraquote forbidden' }, quoteRank: 'member' }));
 
-    expect(await store.getChatMessage(CHAT, 1)).toMatchObject({ text: 'plain question', reply: { messageId: 77, quote: 'zebraquote forbidden' }, quoteRank: 'member' });
     expect(await store.searchChatMessages(query({ terms: ['zebraquote'] }))).toEqual([]);
-    expect(ids(await store.searchChatMessages(query({ terms: ['plain'] })))).toEqual([1]);
+    const read = [...(await store.searchChatMessages(query({ terms: ['plain'] }))), await store.getChatMessage(CHAT, 1)];
+    expect(read.map((row) => row?.text)).toEqual(['plain question', 'plain question']);
+    expect(JSON.stringify(read)).not.toContain('zebraquote');
     expect(await store.chatContext({ chatId: CHAT, threadId: null, since: at(-10_000), excludeMessageId: null, limit: 50, includeExecRows: true })).toEqual([
       {
         messageId: 1,

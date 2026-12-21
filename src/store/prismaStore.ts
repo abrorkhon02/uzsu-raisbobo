@@ -1924,12 +1924,10 @@ interface ChatMessageRow {
   sent_at: Date;
   text: string;
   revision: number;
-  quoted_message_id: number | null;
-  quote_text: string | null;
-  quote_rank: AnswerRank | null;
 }
 
-const CHAT_MESSAGE_COLUMNS = Prisma.sql`"chat_id", "message_id", "thread_id", "sender_id", "sender_name", "chat_title", "sent_at", "text", "revision", "quoted_message_id", "quote_text", "quote_rank"`;
+// Quotes are left out: only chatContext, which applies the reader's rank, returns them.
+const CHAT_MESSAGE_COLUMNS = Prisma.sql`"chat_id", "message_id", "thread_id", "sender_id", "sender_name", "chat_title", "sent_at", "text", "revision"`;
 
 /** The reply of a question row from its two columns, mapped in one place for every read. */
 function replyOf(row: { quoted_message_id: number | null; quote_text: string | null }): { reply?: ChatReplyRef } {
@@ -1953,8 +1951,6 @@ function toChatMessage(row: ChatMessageRow): ChatMessageRecord {
     date: row.sent_at,
     text: row.text,
     revision: row.revision,
-    ...replyOf(row),
-    ...(row.quote_rank === null ? {} : { quoteRank: row.quote_rank }),
   };
 }
 

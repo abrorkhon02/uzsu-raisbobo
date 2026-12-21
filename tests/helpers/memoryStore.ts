@@ -77,6 +77,11 @@ import type {
   UsageEntry,
 } from '../../src/store/types';
 
+/** A row as searches and single reads return it: the quote comes back through chatContext only. */
+function withoutQuote({ reply: _reply, quoteRank: _rank, ...row }: ChatMessageRecord): ChatMessageRecord {
+  return row;
+}
+
 /** In-memory Store with the same rules as the database. */
 export class MemoryStore extends MemoryReminderStore implements Store {
   readonly pending = new Map<string, PendingAction>();
@@ -681,7 +686,7 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     return Promise.resolve(
       row
         ? {
-            ...row,
+            ...withoutQuote(row),
             ...(answer === undefined ? {} : { answerTier: answer.tier, answerRank: answer.rank, ...(answer.pageId === undefined ? {} : { answerPageId: answer.pageId }) }),
           }
         : null,
@@ -754,7 +759,7 @@ export class MemoryStore extends MemoryReminderStore implements Store {
       .filter((m) => (query.senderIds === undefined ? textMatches(m.text, query.terms, query.match) : m.senderId !== null && query.senderIds.includes(m.senderId) && m.text !== ''))
       .sort((a, b) => b.date.getTime() - a.date.getTime() || b.messageId - a.messageId)
       .slice(0, Math.max(0, query.limit))
-      .map((m) => ({ ...m, bot: this.chatAnswers.has(`${m.chatId}:${m.messageId}`) }));
+      .map((m) => ({ ...withoutQuote(m), bot: this.chatAnswers.has(`${m.chatId}:${m.messageId}`) }));
     return Promise.resolve(found);
   }
 
