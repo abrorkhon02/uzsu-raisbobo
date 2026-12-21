@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createChat, formatStamp, view, type ChatApi, type ChatReply, type ViewNode } from '../../site/chat/assets/chat.js';
+import { createChat, formatStamp, startTarget, view, type ChatApi, type ChatReply, type ViewNode } from '../../site/chat/assets/chat.js';
 
 const CTX = { now: '2026-03-10T10:00:00.000Z', locale: 'en-US', timeZone: 'UTC' };
 const PAGE_ID = 'Abcd1234Efgh5678';
@@ -312,5 +312,22 @@ describe('chat screen: stamps', () => {
 
   it('gives no stamp for an invalid time', () => {
     expect(formatStamp('not a date', CTX)).toBe('');
+  });
+});
+
+describe('group start link', () => {
+  const HASH = '#tgWebAppData=query_id%3DAAH%26user%3D%257B%2522id%2522%253A7006%257D&tgWebAppVersion=8.0';
+
+  it('sends a start_param in the page id format to its page, keeping the hash', () => {
+    expect(startTarget({ initDataUnsafe: { start_param: 'Abcd1234Efgh5678Ijkl_-' } }, HASH)).toBe(
+      '/a/Abcd1234Efgh5678Ijkl_-#tgWebAppData=query_id%3DAAH%26user%3D%257B%2522id%2522%253A7006%257D&tgWebAppVersion=8.0',
+    );
+  });
+
+  it('stays on the chat for a missing or malformed start_param', () => {
+    const malformed = ['Abcd1234Efgh5678Ijkl_', 'Abcd1234Efgh5678Ijkl_-x', 'Abcd1234Efgh5678Ijk/..', '../../api/chat/post', 42];
+    for (const param of malformed) expect(startTarget({ initDataUnsafe: { start_param: param } }, HASH)).toBeNull();
+    expect(startTarget({ initDataUnsafe: {} }, HASH)).toBeNull();
+    expect(startTarget(null, HASH)).toBeNull();
   });
 });

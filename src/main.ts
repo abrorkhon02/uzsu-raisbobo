@@ -323,10 +323,10 @@ async function main(): Promise<void> {
     app.reminders === null
       ? (): void => {}
       : scheduleEvery(logger, 'reminders', REMINDER_TICK_MS, () => app.reminders!.service.runIfDue(), { runNow: true });
-  const stopPagesPurge =
-    env.RAIS_PAGES_ORIGIN === undefined
-      ? (): void => {}
-      : scheduleEvery(logger, 'answer_pages_purge', 3600000, () => purgeAnswerPages({ store, logger, clock: systemClock }), { runNow: true });
+  // Page retention runs whether or not the pages are served, so switching them off never keeps a page past its 30 days.
+  const stopPagesPurge = scheduleEvery(logger, 'answer_pages_purge', 3600000, () => purgeAnswerPages({ store, logger, clock: systemClock }), {
+    runNow: true,
+  });
   const stopChatReminders = scheduleEvery(logger, 'chat_reminders', CHAT_REMINDER_TICK_MS, () =>
     runChatReminderTick({ store, api: app.bot.api, logger, clock: systemClock, linkTargets: app.linkTargets }),
     { runNow: true },

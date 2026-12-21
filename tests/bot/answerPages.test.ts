@@ -82,6 +82,33 @@ describe('a long answer becomes a page', () => {
     });
   });
 
+  it('keeps only the label of an untrusted link on a page stored from a private chat', async () => {
+    const h = await harness({ pages: PAGES });
+    const links = '**Links**\n- Book with [the form](https://evil.example.com/steal)\n- See [the issue](https://linear.app/uzsu/issue/OPS-1)';
+    h.model.script(text(`${SUMMARY}\n---details---\n${links}\n\n**Notes**\n${NOTES}`));
+
+    await h.send(privateText(TG.amina, QUESTION));
+
+    const id = PAGE_URL.exec(h.tg.latestShown(TG.amina.id).buttons[0]!.webApp!)![1]!;
+    expect((await h.rawStore.getAnswerPage(id))!.markdown).toBe(
+      `${SUMMARY}\n\n**Links**\n- Book with the form\n- See [the issue](https://linear.app/uzsu/issue/OPS-1)\n\n**Notes**\n${NOTES}`,
+    );
+  });
+
+  it('in a private chat records the page id on the row of the answer message', async () => {
+    const h = await harness({ pages: PAGES });
+    h.model.script(text(LONG));
+
+    await h.send(privateText(TG.amina, QUESTION));
+
+    const sent = h.tg.latestShown(TG.amina.id);
+    const id = PAGE_URL.exec(sent.buttons[0]!.webApp!)![1]!;
+    const rows = await h.app.memory.dmHistory(TG.amina.id, 'exec');
+    expect(rows.filter((row) => row.pageId !== undefined).map((row) => ({ messageId: row.messageId, pageId: row.pageId }))).toEqual([
+      { messageId: sent.messageId, pageId: id },
+    ]);
+  });
+
   it('stores details past the chat cut whole, and the chat gets the summary only', async () => {
     const h = await harness({ pages: PAGES });
     h.model.script(text(HUGE));

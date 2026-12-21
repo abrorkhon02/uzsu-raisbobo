@@ -8,6 +8,8 @@ export const AVATAR_SRC = '/app/assets/rais-avatar.svg?v=79b7e30980f2';
 const PAGE_SIZE = 50;
 const SUGGESTIONS = ['Remind my team about Friday', 'Who approves leave requests?', 'Draft the weekly report'];
 const PAGE_ID = /^[A-Za-z0-9_-]{8,64}$/;
+/** The id of a stored answer page: 128 random bits as 22 base64url characters. */
+const START_PAGE_ID = /^[A-Za-z0-9_-]{22}$/;
 const GAP_MS = 6 * 60 * 60 * 1000;
 
 const LIMIT_NOTE = 'You’ve reached today’s question limit.';
@@ -446,6 +448,15 @@ function makeApi(initData) {
   };
 }
 
+/**
+ * Where /app goes when a group's "Open full answer" link opened it: the page named by Telegram's start_param, keeping
+ * the hash that carries the launch data. Null when the start_param is absent or not a page id.
+ */
+export function startTarget(webApp, hash) {
+  const param = webApp?.initDataUnsafe?.start_param;
+  return typeof param === 'string' && START_PAGE_ID.test(param) ? `/a/${param}${hash}` : null;
+}
+
 function newId() {
   const bytes = new Uint8Array(16);
   globalThis.crypto.getRandomValues(bytes);
@@ -465,6 +476,11 @@ function applyTheme(webApp) {
 }
 
 function boot() {
+  const target = startTarget(globalThis.Telegram?.WebApp ?? null, location.hash);
+  if (target !== null) {
+    location.replace(target);
+    return;
+  }
   const root = document.getElementById('root');
   const msgs = document.getElementById('msgs');
   const stage = document.getElementById('stage');

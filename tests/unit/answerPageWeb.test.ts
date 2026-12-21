@@ -12,6 +12,7 @@ const OPEN_ID = 'openopenopenopenopen_-';
 const PRIVATE_ID = 'privprivprivprivpriv_-';
 const OLD_ID = 'oldoldoldoldoldoldold_';
 const MISSING_ID = 'missmissmissmissmiss_-';
+const EXPIRED_ID = 'expiexpiexpiexpiexpi_-';
 
 const JSON_HEADERS = { 'content-type': 'application/json' };
 const open = (port: number, id: string, initData: string, headers: Record<string, string> = {}): Promise<Raw> =>
@@ -76,12 +77,51 @@ describe('answer page API', () => {
     }
   });
 
-  it('answers 410 with the removal date for a purged page, to anyone who signs in', async () => {
+  it('answers 410 with the removal date for a purged page to a reader who passes its gate', async () => {
     const port = await start();
     const res = await open(port, OLD_ID, signed(EXEC));
     expect(res.status).toBe(410);
     expect(JSON.parse(res.body)).toEqual({ state: 'removed', removedAt: '2026-12-21T10:00:00.000Z' });
-    expect((await open(port, OLD_ID, signed(STRANGER, 'x:y'))).status).toBe(403);
+  });
+
+  it('refuses a purged page with the common 403 to a signed-in reader who fails its gate', async () => {
+    const port = await start();
+    for (const userId of [STRANGER, MEMBER, OFFICER]) {
+      const res = await open(port, OLD_ID, signed(userId));
+      expect(res.status).toBe(403);
+      expect(res.body).toBe(REFUSED);
+    }
+  });
+
+  it('treats a page past 30 days as removed before the purge reaches it', async () => {
+    const port = await start();
+    await store.createAnswerPage(page(EXPIRED_ID, { createdAt: new Date(NOW.getTime() - 31 * DAY) }));
+    const res = await open(port, EXPIRED_ID, signed(EXEC));
+    expect(res.status).toBe(410);
+    expect(JSON.parse(res.body)).toEqual({ state: 'removed', removedAt: '2026-12-20T10:00:00.000Z' });
+    expect((await store.getAnswerPage(EXPIRED_ID))?.markdown).toBe('Summary.\n\n- Aziza\n- Bek');
+  });
+
+  it('refuses a page past 30 days with the common 403 to a signed-in reader who fails its gate', async () => {
+    const port = await start();
+    await store.createAnswerPage(page(EXPIRED_ID, { createdAt: new Date(NOW.getTime() - 31 * DAY) }));
+    const res = await open(port, EXPIRED_ID, signed(OFFICER));
+    expect(res.status).toBe(403);
+    expect(res.body).toBe(REFUSED);
+  });
+
+  it('refuses a missing or non-string initData with the common 403', async () => {
+    const port = await start();
+    const path = `/api/answers/${OPEN_ID}`;
+    const refusals = [
+      await send(port, 'POST', path, JSON.stringify({}), JSON_HEADERS),
+      await send(port, 'POST', path, JSON.stringify({ initData: 5 }), JSON_HEADERS),
+      await send(port, 'POST', path, JSON.stringify([signed(EXEC)]), JSON_HEADERS),
+    ];
+    for (const res of refusals) {
+      expect(res.status).toBe(403);
+      expect(res.body).toBe(REFUSED);
+    }
   });
 
   it('answers 404 for an id of the wrong shape on both routes', async () => {
@@ -97,7 +137,6 @@ describe('answer page API', () => {
     expect((await send(port, 'POST', path, '{}', { 'content-type': 'text/plain' })).status).toBe(415);
     expect((await send(port, 'POST', path, '{}')).status).toBe(415);
     expect((await send(port, 'POST', path, '{not json', JSON_HEADERS)).status).toBe(400);
-    expect((await send(port, 'POST', path, JSON.stringify({ initData: 5 }), JSON_HEADERS)).status).toBe(400);
     expect((await send(port, 'POST', path, JSON.stringify({ initData: 'x'.repeat(20_000) }), JSON_HEADERS)).status).toBe(413);
     expect((await send(port, 'GET', path, null)).status).toBe(405);
     expect((await send(port, 'DELETE', path, null)).status).toBe(405);

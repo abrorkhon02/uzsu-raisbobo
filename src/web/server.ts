@@ -7,9 +7,9 @@ import { SCOPE_EVENTS, SCOPE_MEET_SETTINGS } from '../calendar/google';
 import type { CalendarService, CallbackOutcome } from '../calendar/service';
 import type { Access } from '../access';
 import { logError, type Logger } from '../logger';
-import { isPageId, PAGE_DAYS } from '../pages/answerPages';
+import { isPageId, PAGE_DAYS, pageExpired } from '../pages/answerPages';
 import { verifyInitData } from '../pages/initData';
-import { mayOpenPage } from '../pages/pageAccess';
+import { mayOpenPage, type PageGate } from '../pages/pageAccess';
 import type { Store } from '../store/types';
 import { answerPageFiles } from './answerPage';
 import { createChatApi, type ChatAction, type ChatApi, type ChatDeps } from './chat';
@@ -176,6 +176,12 @@ function jsonReply(status: number, body: unknown): Reply {
   return { status, body: typeof body === 'string' ? body : JSON.stringify(body), contentType: JSON_TYPE, headers: { 'cache-control': 'no-store' } };
 }
 
+/** The removal notice for a reader who passes the removed page's gate; the common 403 for anyone else. */
+async function removedReply(access: Access, userId: number, gate: PageGate, removedAt: Date): Promise<Reply> {
+  if (!(await mayOpenPage(access, userId, gate))) return jsonReply(403, NOT_AVAILABLE_BODY);
+  return jsonReply(410, { state: 'removed', removedAt: removedAt.toISOString() });
+}
+
 async function pageApiReply(id: string, request: IncomingMessage, pages: PagesDeps, limiter: RateLimiter): Promise<Reply> {
   const now = pages.now ?? (() => new Date());
   if (!limiter.allow(clientKey(request), now().getTime())) return jsonReply(429, { state: 'rate_limited' });
@@ -187,13 +193,16 @@ async function pageApiReply(id: string, request: IncomingMessage, pages: PagesDe
     throw error;
   }
   const initData = typeof body === 'object' && body !== null ? (body as { initData?: unknown }).initData : undefined;
-  if (typeof initData !== 'string') return jsonReply(400, { state: 'bad_request' });
+  if (typeof initData !== 'string') return jsonReply(403, NOT_AVAILABLE_BODY);
   const user = verifyInitData(initData, pages.botToken, now());
   if (user === null) return jsonReply(403, NOT_AVAILABLE_BODY);
+  // A purged page, or one past PAGE_DAYS that the purge has not reached yet, is removed. Only a reader who passes the
+  // page's own gate learns that; anyone else gets the common refusal.
   const tombstone = await pages.store.getAnswerPageTombstone(id);
-  if (tombstone !== null) return jsonReply(410, { state: 'removed', removedAt: tombstone.deletedAt.toISOString() });
+  if (tombstone !== null) return removedReply(pages.access, user.userId, tombstone, tombstone.deletedAt);
   const page = await pages.store.getAnswerPage(id);
   if (page === null) return jsonReply(403, NOT_AVAILABLE_BODY);
+  if (pageExpired(page.createdAt, now())) return removedReply(pages.access, user.userId, page, new Date(page.createdAt.getTime() + PAGE_DAYS * DAY_MS));
   if (!(await mayOpenPage(pages.access, user.userId, page))) return jsonReply(403, NOT_AVAILABLE_BODY);
   return jsonReply(200, {
     question: page.question,
@@ -231,9 +240,9 @@ async function chatApiReply(
     if (error instanceof BodyError) return { reply: jsonReply(error.status, { state: 'bad_request' }) };
     throw error;
   }
-  if (typeof body !== 'object' || body === null || Array.isArray(body)) return { reply: jsonReply(400, { state: 'bad_request' }) };
+  if (typeof body !== 'object' || body === null || Array.isArray(body)) return { reply: jsonReply(403, NOT_AVAILABLE_BODY) };
   const fields = body as Record<string, unknown>;
-  if (typeof fields.initData !== 'string') return { reply: jsonReply(400, { state: 'bad_request' }) };
+  if (typeof fields.initData !== 'string') return { reply: jsonReply(403, NOT_AVAILABLE_BODY) };
   const user = verifyInitData(fields.initData, chat.botToken, now());
   if (user === null) return { reply: jsonReply(403, NOT_AVAILABLE_BODY) };
   const outcome = await api.handle(action, user.userId, fields);

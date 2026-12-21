@@ -88,4 +88,5 @@ export function createChat(deps: { api: ChatApi; newId: () => string; now: () =>
 export function view(state: ChatState, ctx: ViewContext): Screen;
 export function formatStamp(iso: string, ctx: ViewContext): string;
 export function titleOf(markdown: string): string;
+export function startTarget(webApp: { initDataUnsafe?: { start_param?: unknown } } | null, hash: string): string | null;
 export function icon(name: string, size?: number, width?: string): ViewNode;

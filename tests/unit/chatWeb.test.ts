@@ -147,6 +147,21 @@ describe('chat send', () => {
     expect(h.model.requests).toHaveLength(0);
   });
 
+  it('refuses a missing or non-string initData on every chat action with the common 403', async () => {
+    const { h, port } = await start();
+
+    const refusals: Raw[] = [];
+    for (const action of ['send', 'history', 'targets', 'post']) {
+      refusals.push(await post(port, action, { text: 'how much is membership?', clientId: 'client-0001' }));
+      refusals.push(await post(port, action, { initData: 5, text: 'how much is membership?', clientId: 'client-0001' }));
+      refusals.push(await post(port, action, [signed(h, MEMBER.id)]));
+    }
+
+    expect(refusals.map((res) => res.status)).toEqual(Array.from({ length: 12 }, () => 403));
+    expect(new Set(refusals.map((res) => res.body))).toEqual(new Set([REFUSED]));
+    expect(h.model.requests).toHaveLength(0);
+  });
+
   it('returns the first answer to a retried client id without asking the model again', async () => {
     const { h, port } = await start();
     h.model.script(text('Membership costs **20 EUR** a year.'));
