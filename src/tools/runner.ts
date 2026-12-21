@@ -15,11 +15,11 @@ import type { MailAccess, MailChat } from '../mail/access';
 import { MailError } from '../mail/client';
 import { CODE_BUSY_NOTICE, CODE_LIMIT_NOTICE, type CodeAgent } from '../code/agent';
 import { GoogleError } from '../calendar/google';
-import { attendeeLabels, resolveInvitees, type InviteeResolution } from '../calendar/invitees';
+import { INVITEE_REGISTER_SCAN, attendeeLabels, resolveInvitees, type InviteeResolution } from '../calendar/invitees';
 import { applyInvitees, findMeeting, mayManage, MeetingError, shortMeetingId, startProblem, titleProblem, type EventSnapshot, type Meetings } from '../calendar/meetings';
 import type { Mailbox } from '../mail/config';
 import type { MailClient } from '../mail/types';
-import { NAMED_CHAT_PROBLEMS, resolveNamedChat, type NamedChatContext } from '../membership/namedChat';
+import { chatRoster, NAMED_CHAT_PROBLEMS, resolveNamedChat, type NamedChatContext } from '../membership/namedChat';
 import { MEMORY_DAYS, MEMORY_MS, type ChatMemory, type RecalledMessage } from '../memory/chatMemory';
 import type { MemoryAsker } from '../memory/memoryAccess';
 import { latestNotes, noteByVersion } from '../patchNotes';
@@ -1201,16 +1201,18 @@ export class ToolRunner {
       email: person.email === null ? null : privateChat ? person.email : 'private chat only',
     });
     if (input.chat !== undefined) {
-      const named = await resolveNamedChat(input.chat, this.namedChatContext(context, context.asker.telegramId), store);
+      const named = await resolveNamedChat(input.chat, this.namedChatContext(context, context.asker.telegramId), store, { partial: true });
       if (!named.ok) return fail(`"${input.chat}"${NAMED_CHAT_PROBLEMS[named.reason]}`);
-      const members = (await store.listGroupMemberships(named.chatId)).filter((row) => row.status === 'member');
-      const found = await Promise.all(members.slice(0, MAX_ROSTER_RESULTS).map((row) => store.findRegisterPersonByContact({ telegramId: row.telegramId })));
-      const people = found.filter((person) => person !== null);
+      const register = await store.findRegisterPeople({ limit: INVITEE_REGISTER_SCAN });
+      if (register.length >= INVITEE_REGISTER_SCAN) return fail('The people register is too large to search.');
+      const { known, people, notInRegister } = await chatRoster(named.chatId, register, store);
+      const listed = [...people].sort((a, b) => a.name.localeCompare(b.name)).slice(0, MAX_ROSTER_RESULTS);
       return ok({
-        members_known: members.length,
-        people: people.map(entry),
-        ...(found.length > people.length ? { not_in_register: found.length - people.length } : {}),
-        ...(members.length > found.length ? { not_listed: members.length - found.length } : {}),
+        chat: named.title,
+        members_known: known,
+        people: listed.map(entry),
+        ...(notInRegister > 0 ? { not_in_register: notInRegister } : {}),
+        ...(people.length > listed.length ? { not_listed: people.length - listed.length } : {}),
         note: 'Members Rais has seen join or write. Someone who joined before Rais and never wrote can be missing.',
       });
     }

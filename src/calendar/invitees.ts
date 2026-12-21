@@ -1,5 +1,5 @@
 import type { RegisterCountry, RegisterPerson, Store } from '../store/types';
-import { NAMED_CHAT_PROBLEMS, resolveNamedChat, type NamedChatContext } from '../membership/namedChat';
+import { chatRoster, NAMED_CHAT_PROBLEMS, resolveNamedChat, type NamedChatContext } from '../membership/namedChat';
 import { nameWords } from '../text';
 import { checkEmails } from './meetings';
 
@@ -200,25 +200,18 @@ export async function resolveInvitees(raw: readonly string[], context: InviteeCo
       refuse(`"${asked}"${NAMED_CHAT_PROBLEMS[named.reason]}`);
       return;
     }
-    const { chatId } = named;
     const people = await everyone();
     if (people === null) {
       refuse('The people register is too large to search.');
       return;
     }
-    const byTelegram = new Map(people.flatMap((person) => (person.telegramId === null ? [] : [[person.telegramId, person] as const])));
-    const members = (await store.listGroupMemberships(chatId)).filter((row) => row.status === 'member');
-    if (members.length === 0) {
+    const roster = await chatRoster(named.chatId, people, store);
+    if (roster.known === 0) {
       refuse(`"${asked}" has no stored members.`);
       return;
     }
-    let unknown = 0;
-    for (const row of members) {
-      const person = byTelegram.get(row.telegramId);
-      if (person === undefined) unknown += 1;
-      else invite(`${asked}: ${person.name}`, person);
-    }
-    if (unknown > 0) refuse(`"${asked}": ${unknown} ${unknown === 1 ? 'member is' : 'members are'} not in the people register.`);
+    for (const person of roster.people) invite(`${asked}: ${person.name}`, person);
+    if (roster.notInRegister > 0) refuse(`"${asked}": ${roster.notInRegister} ${roster.notInRegister === 1 ? 'member is' : 'members are'} not in the people register.`);
   }
 }
 

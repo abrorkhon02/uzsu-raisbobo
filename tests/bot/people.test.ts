@@ -144,8 +144,9 @@ describe('find_people', () => {
     const h = await createHarness();
     await chamber(h);
 
-    const result = JSON.parse((await ask(h, 'find_people', { chat: 'Star Chamber' })).content as string) as { members_known: number; not_in_register: number; people: { name: string; role: string | null }[] };
+    const result = JSON.parse((await ask(h, 'find_people', { chat: 'Star Chamber' })).content as string) as { chat: string; members_known: number; not_in_register: number; people: { name: string; role: string | null }[] };
 
+    expect(result.chat).toBe('The Star Chamber');
     expect(result.members_known).toBe(3);
     expect(result.not_in_register).toBe(1);
     expect(result.people.map((p) => p.name).sort()).toEqual(['Amina', 'Malika Yusupova']);
@@ -167,6 +168,13 @@ describe('find_people', () => {
     const result = await ask(h, 'find_people', { chat: 'Star Chamber' });
     expect(result.is_error).toBe(true);
     expect(errorOf(result)).toBe('"Star Chamber" is not a chat this person is in.');
+  });
+
+  it('refuses a group filter together with another filter', async () => {
+    const h = await createHarness();
+    await chamber(h);
+    const result = await ask(h, 'find_people', { chat: 'Star Chamber', team: 'InfoCom' });
+    expect(errorOf(result)).toBe('invalid input: chat lists the members of one Telegram group and takes no other filter');
   });
 
   it('returns at most 20 entries', async () => {
