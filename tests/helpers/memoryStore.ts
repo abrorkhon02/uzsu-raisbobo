@@ -708,6 +708,7 @@ export class MemoryStore extends MemoryReminderStore implements Store {
         card: answer?.card ?? false,
         ...(answer?.pageId === undefined ? {} : { pageId: answer.pageId }),
         ...(answer === undefined ? {} : { rank: answer.rank }),
+        ...(message.replyToMessageId === undefined ? {} : { reply: { messageId: message.replyToMessageId, quote: message.replyQuote ?? null } }),
       });
     }
     return Promise.resolve(

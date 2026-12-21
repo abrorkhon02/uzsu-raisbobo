@@ -17,7 +17,7 @@ const ATTRS = new Set([
   'class', 'href', 'rel', 'src', 'alt', 'width', 'height', 'scope', 'data-l', 'datetime', 'tabindex', 'type',
   'role', 'aria-hidden', 'aria-label', 'viewBox', 'd', 'fill', 'stroke', 'stroke-width', 'stroke-linecap',
   'stroke-linejoin', 'cx', 'cy', 'r', 'points', 'data-action', 'data-id', 'aria-checked', 'aria-pressed',
-  'aria-modal', 'aria-labelledby', 'aria-busy', 'aria-live', 'disabled', 'id',
+  'aria-modal', 'aria-labelledby', 'aria-busy', 'aria-live', 'aria-expanded', 'aria-disabled', 'disabled', 'id',
 ]);
 /** An answer page of this site, opened inside the Mini App. */
 const PAGE_HREF = /^\/a\/[A-Za-z0-9_-]{8,64}$/;

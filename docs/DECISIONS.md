@@ -316,6 +316,26 @@ Why: owner's word, 2026-12-21, closing the split D-031; everything stays private
 Status: in force from the PR that carries this entry.
 Overrules: D-031.
 
+### D-042 2026-12-21 Final chat design ships in three stages
+
+Decision: the owner-approved round-4 chat board is built in three stages. Stage 1 covers the Dot palette in light and dark, the board motion, the action row under the newest answer with Copy, Reply and More, the Reply and Quote flows, a sent quote that scrolls to and highlights its original, and the Post to chat sheet; it adds `reply_to_message_id` and `reply_quote` to `chat_messages` and accepts an optional `reply: { messageId, quote? }` on send, with quotes trimmed and refused above 500 characters (the client cuts them first), passed to the model only as labelled data and never read back by message id. The More menu shows only actions that work in this stage, so Post to chat and Posted stand alone and no reaction button appears until stage 2. Mic and plus stay hidden until stage 3. Follow-up, access, tier and posting logic do not change.
+Why: owner's approved board and stage split, 2026-12-21; the stages keep the change small enough to review and stop dead controls shipping.
+Status: stage 1 implemented on `feat/chat-final`; stages 2 and 3 not started.
+Overrules: none.
+
+### D-043 2026-12-21 Chat palette is the Dot black and grey, with a matching light version
+
+Decision: the web chat drops the Telegram-blue dark tokens (`#0e1621`, `#17212b`) for a Dot-style black and grey dark palette and a matching light palette. The finished chat carries voice, files, reactions both ways, reply and quote, and message actions visible by default. Post to chat sits under More, the asker's bubble is `#50709b`, and the mic records voice messages only.
+Why: owner, 2026-12-21, "I don't like the coloring" and approval of the round-4 board ("The design looks good, by the way. I like it.").
+Status: palette, actions, reply and quote shipped in stage 1 (D-042); reactions, files and voice follow in stages 2 and 3.
+Overrules: the round-3c Telegram-blue chat tokens.
+
+### D-044 2026-12-21 Star Chamber and Supreme People's Council hold the top rank
+
+Decision: The Star Chamber and the Supreme People's Council are the highest rank, above the exec groups; Superheroes and the Executive Circle are on the same level.
+Why: owner, 2026-12-21.
+Status: rank order recorded only; what the top rank unlocks beyond exec is open with the owner, and no access change is built.
+
 ### D-045 2026-12-21 Meeting invitees by name, group or chat, for every meeting creator
 
 Decision: anyone allowed to create a meeting may name invitees by email, name, @username, "me", a branch leadership group ("UK leadership", "DE leadership": every branch-leadership role of that branch plus the Global chair) or the members of a chat the asker is in. Names resolve from the people register and prefer the branch of the chat the request came from, or the asker's own branch in a private chat. One entry that does not resolve refuses the whole list with the reason, so a meeting is never created without the people asked for. Cards show register names; only leadership in a private chat also sees addresses. The Do-it card stays. Google showing invitees to each other is accepted.

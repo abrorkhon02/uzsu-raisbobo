@@ -2,7 +2,7 @@
 // that turns the state into plain node trees, and the browser glue. Answer and history text is only ever put on the
 // page through the shared Markdown module's mount (createElement and textContent), never through an HTML parser.
 
-import { hostOf, link, mount as mountTree, readBlocks, textOf } from './markdown.js?v=3ca625fcdbb6';
+import { hostOf, link, mount as mountTree, readBlocks, textOf } from './markdown.js?v=0efc8466e400';
 import { MAX_TEXT_CHARS, PAGE_ID, STARTED_KEY, markFromChat, sessionStore, takeFollowUp } from './handoff.js?v=7d4226884775';
 
 export { FOLLOWUP_KEY, FROM_CHAT_KEY, STARTED_KEY, markFromChat, takeFollowUp } from './handoff.js?v=7d4226884775';
@@ -11,6 +11,11 @@ export const AVATAR_SRC = '/app/assets/rais-avatar.png?v=5aefdc30220a';
 const PAGE_SIZE = 50;
 const SUGGESTIONS = ['Remind my team about Friday', 'Who approves leave requests?', 'Draft the weekly report'];
 const GAP_MS = 6 * 60 * 60 * 1000;
+/** The longest quote a reply carries, after trimming. */
+export const MAX_QUOTE_CHARS = 500;
+/** Message ids are stored as 32-bit integers; the visibility read looks one id past the answer. */
+const MIN_MESSAGE_ID = -2147483648;
+const MAX_MESSAGE_ID = 2147483646;
 
 const LIMIT_NOTE = 'You’ve reached today’s question limit.';
 const POST_LIMIT_NOTE = 'Too many posts. Try again in a few minutes.';
@@ -40,6 +45,12 @@ function rowFrom(value) {
     const sources = value.sources.filter((source) => source !== null && typeof source === 'object' && typeof source.url === 'string' && isHttps(source.url));
     if (sources.length > 0) row.sources = sources.map((source) => ({ title: typeof source.title === 'string' ? source.title : '', url: source.url }));
   }
+  if (value.role === 'user' && value.reply !== null && typeof value.reply === 'object') {
+    const { messageId, quote } = value.reply;
+    const idOk = typeof messageId === 'number' && Number.isInteger(messageId) && messageId >= MIN_MESSAGE_ID && messageId <= MAX_MESSAGE_ID;
+    if (idOk && quote === undefined) row.reply = { messageId };
+    else if (idOk && typeof quote === 'string' && quote !== '' && quote === quote.trim() && quote.length <= MAX_QUOTE_CHARS) row.reply = { messageId, quote };
+  }
   return row;
 }
 
@@ -66,6 +77,18 @@ export function titleOf(markdown) {
   return text.length > 80 ? `${text.slice(0, 79)}…` : text;
 }
 
+/** The plain text of an answer, collapsed to single spaces, for the reply bar and quote. */
+export function plainTextOf(markdown) {
+  const parts = readBlocks(markdown).map((block) => (block.opener === undefined ? textOf(block.node.children ?? []) : block.opener));
+  return parts.join(' ').replace(/\s+/g, ' ').trim();
+}
+
+/** A quote cut to the limit, trimmed at both ends. */
+export function quoteOf(text) {
+  const clean = typeof text === 'string' ? text.replace(/\s+/g, ' ').trim() : '';
+  return clean.length > MAX_QUOTE_CHARS ? clean.slice(0, MAX_QUOTE_CHARS).trimEnd() : clean;
+}
+
 /**
  * The chat's state and its four server calls. `api` has history(before), send(text, clientId), targets() and
  * post(answerId, chatId), each resolving to { status, body } (status 0 for a network failure).
@@ -88,6 +111,9 @@ export function createChat({ api, newId, now }) {
     note: null,
     anchor: 'end',
     answered: 0,
+    reply: null,
+    menu: null,
+    highlight: null,
   };
   const listeners = new Set();
   const set = (patch, anchor = 'keep') => {
@@ -95,6 +121,12 @@ export function createChat({ api, newId, now }) {
     for (const listener of listeners) listener(state);
   };
   const rowOf = (id) => state.rows.find((row) => String(row.id) === String(id));
+  const newestRais = () => {
+    for (let at = state.rows.length - 1; at >= 0; at -= 1) {
+      if (state.rows[at].role === 'rais') return state.rows[at];
+    }
+    return undefined;
+  };
 
   /**
    * Reads the newest rows and today's limit. Together with loadOlder and the result of the reader's own send, this is
@@ -111,7 +143,8 @@ export function createChat({ api, newId, now }) {
     const limit = body.limit === true;
     const note = limit ? { kind: 'info', text: LIMIT_NOTE } : state.note !== null && state.note.text === LIMIT_NOTE ? null : state.note;
     const selected = rows.some((row) => row.id === state.selected) ? state.selected : null;
-    return set({ phase: 'ready', rows, hasMore: body.rows.length >= PAGE_SIZE, limit, note, selected }, 'end');
+    const menu = state.menu !== null && rows.some((row) => row.id === state.menu) ? state.menu : null;
+    return set({ phase: 'ready', rows, hasMore: body.rows.length >= PAGE_SIZE, limit, note, selected, menu, highlight: null, reply: null }, 'end');
   };
 
   const loadOlder = async () => {
@@ -125,8 +158,8 @@ export function createChat({ api, newId, now }) {
     return set({ olderBusy: false, olderFailed: false, hasMore: body.rows.length >= PAGE_SIZE, rows: [...older, ...state.rows] }, 'top');
   };
 
-  const dispatch = async (clientId, text, pageId, localId = `l-${clientId}`) => {
-    const { status, body } = await api.send(text, clientId, pageId);
+  const dispatch = async (clientId, text, pageId, reply, localId = `l-${clientId}`) => {
+    const { status, body } = await api.send(text, clientId, pageId, reply);
     if (status === 403) {
       if (pageId === undefined) return set({ phase: 'blocked', pending: null });
       // A refused follow-up loses its page context and stays as a failed message the reader can retry as a plain
@@ -134,15 +167,15 @@ export function createChat({ api, newId, now }) {
       const check = await api.history();
       if (check.status === 403) return set({ phase: 'blocked', pending: null });
       // A fresh client id: the server binds a retry to the page its first send named, and this retry names none.
-      return set({ pending: null, failed: { clientId: newId(), text, localId } }, 'end');
+      return set({ pending: null, failed: { clientId: newId(), text, localId, ...(reply === undefined ? {} : { reply }) } }, 'end');
     }
     // Over today's limit nothing was kept: the bubble goes, the text returns to the field and the chat locks.
     if (status === 200 && body !== null && typeof body === 'object' && body.notice === 'limit' && (body.question === undefined || body.question === null)) {
       return set({ rows: state.rows.filter((row) => row.id !== localId), pending: null, limit: true, draft: { text }, note: { kind: 'info', text: LIMIT_NOTE } }, 'end');
     }
     const ok = status === 200 && body !== null && typeof body === 'object' && body.question !== null && typeof body.question === 'object' && Number.isSafeInteger(body.question.id) && typeof body.question.at === 'string';
-    if (!ok) return set({ pending: null, failed: { clientId, text, localId, ...(pageId === undefined ? {} : { pageId }) } }, 'end');
-    const rows = state.rows.map((row) => (row.id === localId ? { id: body.question.id, role: 'user', at: body.question.at, markdown: text } : row));
+    if (!ok) return set({ pending: null, failed: { clientId, text, localId, ...(pageId === undefined ? {} : { pageId }), ...(reply === undefined ? {} : { reply }) } }, 'end');
+    const rows = state.rows.map((row) => (row.id === localId ? { id: body.question.id, role: 'user', at: body.question.at, markdown: text, ...(row.reply === undefined ? {} : { reply: row.reply }) } : row));
     const answered = isRow({ ...body.answer, role: 'rais' });
     if (answered) rows.push(rowFrom({ ...body.answer, role: 'rais' }));
     // `answered` counts the sends whose result added a Rais row; the screen announces on each increase.
@@ -155,25 +188,72 @@ export function createChat({ api, newId, now }) {
     const text = typeof raw === 'string' ? raw.trim() : '';
     if (text === '' || state.phase !== 'ready' || state.pending !== null || state.limit) return;
     const clientId = newId();
-    const local = { id: `l-${clientId}`, role: 'user', at: now().toISOString(), markdown: text, local: true };
+    const draftReply = state.reply === null ? undefined : { messageId: state.reply.messageId, ...(state.reply.quote === '' ? {} : { quote: state.reply.quote }) };
+    const local = { id: `l-${clientId}`, role: 'user', at: now().toISOString(), markdown: text, local: true, ...(draftReply === undefined ? {} : { reply: draftReply }) };
     const rows = state.rows.filter((row) => state.failed === null || row.id !== state.failed.localId);
     const followUp = typeof pageId === 'string' ? pageId : undefined;
-    set({ rows: [...rows, local], pending: { clientId, text, ...(followUp === undefined ? {} : { pageId: followUp }) }, failed: null, draft: null, selected: null, sheet: null, note: null }, 'end');
-    await dispatch(clientId, text, followUp);
+    set({
+      rows: [...rows, local],
+      pending: { clientId, text, ...(followUp === undefined ? {} : { pageId: followUp }), ...(draftReply === undefined ? {} : { reply: draftReply }) },
+      failed: null,
+      draft: null,
+      selected: null,
+      sheet: null,
+      note: null,
+      reply: null,
+      menu: null,
+      highlight: null,
+    }, 'end');
+    await dispatch(clientId, text, followUp, draftReply);
   };
 
   const retry = async () => {
     const failed = state.failed;
     if (failed === null || state.pending !== null) return;
-    set({ failed: null, pending: { clientId: failed.clientId, text: failed.text, ...(failed.pageId === undefined ? {} : { pageId: failed.pageId }) } }, 'end');
-    await dispatch(failed.clientId, failed.text, failed.pageId, failed.localId);
+    const reply = failed.reply;
+    set({ failed: null, pending: { clientId: failed.clientId, text: failed.text, ...(failed.pageId === undefined ? {} : { pageId: failed.pageId }), ...(reply === undefined ? {} : { reply }) }, menu: null }, 'end');
+    await dispatch(failed.clientId, failed.text, failed.pageId, reply, failed.localId);
   };
 
   const select = (id) => {
     const row = rowOf(id);
     if (row === undefined || row.local === true) return;
-    set({ selected: state.selected === row.id ? null : row.id, copied: null });
+    if (row.role === 'rais' && newestRais()?.id === row.id) return;
+    set({ selected: state.selected === row.id ? null : row.id, copied: null, menu: null });
   };
+
+  const startReply = (id, text) => {
+    const row = rowOf(id);
+    if (row === undefined || row.role !== 'rais' || row.local === true || typeof row.id !== 'number') return;
+    const quote = quoteOf(text === undefined ? plainTextOf(row.markdown) : text);
+    set({ reply: { messageId: row.id, quote, label: 'Replying to Rais', icon: 'reply' }, menu: null, selected: null, highlight: null });
+  };
+
+  const startQuote = (id, text) => {
+    const row = rowOf(id);
+    if (row === undefined || row.role !== 'rais' || row.local === true || typeof row.id !== 'number') return;
+    const quote = quoteOf(text);
+    if (quote === '') return;
+    set({ reply: { messageId: row.id, quote, label: 'Quoting', icon: 'quote' }, menu: null, selected: null, highlight: null });
+  };
+
+  const cancelReply = () => state.reply !== null && set({ reply: null });
+
+  const toggleMenu = (id) => {
+    const row = rowOf(id);
+    if (row === undefined || row.role !== 'rais') return;
+    set({ menu: state.menu === row.id ? null : row.id });
+  };
+
+  const closeMenu = () => state.menu !== null && set({ menu: null });
+
+  const jumpTo = (id) => {
+    const row = rowOf(id);
+    if (row === undefined) return;
+    set({ highlight: row.id, menu: null });
+  };
+
+  const clearHighlight = () => state.highlight !== null && set({ highlight: null });
 
   const fetchTargets = async (answerId) => {
     const { status, body } = await api.targets();
@@ -187,7 +267,7 @@ export function createChat({ api, newId, now }) {
   const openSheet = async (id) => {
     const row = rowOf(id);
     if (row === undefined || row.role !== 'rais') return;
-    set({ sheet: { answerId: row.id, subtitle: titleOf(row.markdown), stage: 'loading', targets: [], chosen: null, busy: false, error: false } });
+    set({ sheet: { answerId: row.id, subtitle: titleOf(row.markdown), stage: 'loading', targets: [], chosen: null, busy: false, error: false }, menu: null });
     await fetchTargets(row.id);
   };
 
@@ -230,6 +310,13 @@ export function createChat({ api, newId, now }) {
     send,
     retry,
     select,
+    startReply,
+    startQuote,
+    cancelReply,
+    toggleMenu,
+    closeMenu,
+    jumpTo,
+    clearHighlight,
     openSheet,
     retryTargets,
     pick,
@@ -333,20 +420,55 @@ export function formatStamp(iso, ctx) {
   return clock(sameYear ? { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' } : { year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 }
 
-const button = (label, action, id, iconName, extra = {}) =>
-  el('button', { class: 'ib', type: 'button', 'aria-label': label, 'data-action': action, ...(id === undefined ? {} : { 'data-id': String(id) }), ...extra }, icon(iconName));
+function newestRaisRow(rows) {
+  for (let at = rows.length - 1; at >= 0; at -= 1) {
+    if (rows[at].role === 'rais') return rows[at];
+  }
+  return undefined;
+}
+
+function moreMenu(row, state) {
+  const posted = row.id in state.posted;
+  return el(
+    'div',
+    { class: 'moremenu', role: 'menu', 'aria-label': 'More' },
+    posted
+      ? el('button', { class: 'posted', role: 'menuitem', type: 'button', disabled: '', 'aria-disabled': 'true' }, icon('check', 18), el('span', null, 'Posted'))
+      : el('button', { role: 'menuitem', type: 'button', 'data-action': 'post-open', 'data-id': String(row.id) }, icon('post', 18), el('span', null, 'Post to chat')),
+  );
+}
+
+function answerTools(row, state, cls) {
+  const copied = state.copied === row.id;
+  const open = state.menu === row.id;
+  const action = (label, name, iconName, extra = {}) =>
+    el('button', { class: cls, type: 'button', 'aria-label': label, 'data-action': name, 'data-id': String(row.id), ...extra }, icon(iconName));
+  return [
+    action('Copy', 'copy', copied ? 'check' : 'copy'),
+    action('Reply', 'reply', 'reply'),
+    action('More', 'more', 'dots', { 'aria-expanded': String(open) }),
+    ...(open ? [moreMenu(row, state)] : []),
+  ];
+}
 
 function toolbar(row, state) {
-  const copied = state.copied === row.id;
-  const buttons = [button('Copy', 'copy', row.id, copied ? 'check' : 'copy')];
   if (row.role === 'rais') {
-    buttons.push(
-      row.id in state.posted
-        ? el('button', { class: 'ib posted', type: 'button', 'aria-label': 'Posted' }, icon('check'))
-        : button('Post to chat', 'post-open', row.id, 'post'),
-    );
+    return el('div', { class: state.selected === row.id ? 'pick on' : 'pick auto', role: 'toolbar', 'aria-label': 'Message actions' }, ...answerTools(row, state, 'ib'));
   }
-  return el('div', { class: 'pick', role: 'toolbar', 'aria-label': 'Message actions' }, ...buttons);
+  const copied = state.copied === row.id;
+  return el(
+    'div',
+    { class: 'pick on', role: 'toolbar', 'aria-label': 'Message actions' },
+    el('button', { class: 'ib', type: 'button', 'aria-label': 'Copy', 'data-action': 'copy', 'data-id': String(row.id) }, icon(copied ? 'check' : 'copy')),
+  );
+}
+
+function actsBar(row, state) {
+  return el('div', { class: 'acts', role: 'toolbar', 'aria-label': 'Message actions' }, ...answerTools(row, state, 'ab'));
+}
+
+function jumpButton() {
+  return el('button', { class: 'jump', type: 'button', 'aria-label': 'Scroll to latest', 'data-action': 'jump' }, icon('down'));
 }
 
 function userText(text) {
@@ -358,26 +480,48 @@ function userText(text) {
   return el('p', null, ...children);
 }
 
-function userBubble(row, state) {
-  const selected = state.selected === row.id;
-  return el('div', { class: 'me', 'data-id': String(row.id), 'data-action': 'select', tabindex: '0' }, userText(row.markdown), ...(selected ? [toolbar(row, state)] : []));
+function quoteBlock(reply) {
+  return el(
+    'button',
+    { class: 'qblock', type: 'button', 'data-action': 'quote-jump', 'data-id': String(reply.messageId) },
+    el('span', { class: 'q-l' }, 'Rais'),
+    el('span', { class: 'q-t' }, reply.quote),
+  );
 }
 
-function answerBubble(row, state) {
+function userBubble(row, state) {
+  const selected = state.selected === row.id;
+  const quote = row.reply?.quote;
+  const classes = ['me'];
+  if (quote !== undefined && quote !== '') classes.push('reply');
+  if (state.highlight === row.id) classes.push('hl');
+  const children = [];
+  if (quote !== undefined && quote !== '' && row.reply !== undefined) children.push(quoteBlock(row.reply));
+  children.push(userText(row.markdown));
+  if (selected) children.push(toolbar(row, state));
+  return el('div', { class: classes.join(' '), 'data-id': String(row.id), 'data-action': 'select', tabindex: '0' }, ...children);
+}
+
+function answerBubble(row, state, newest) {
   const blocks = readBlocks(row.markdown).map((block) => (block.opener === undefined ? block.node : el('p', null, el('b', null, block.opener))));
   const wide = blocks.some((node) => node.tag === 'div' && node.attrs?.class === 'tbl');
   const children = blocks.map((node) => (node.tag === 'div' && node.attrs?.class === 'tbl' ? { ...node, attrs: { ...node.attrs, role: 'region', 'aria-label': 'Table, scrolls sideways' } } : node));
   if (row.pageId !== undefined) children.push(el('a', { class: 'open', href: `/a/${row.pageId}` }, 'Open full answer', icon('chevron', 16, '2.25')));
   if (row.sources !== undefined) children.push(el('div', { class: 'src' }, ...row.sources.map((source) => link(source.url, [source.title === '' ? hostOf(source.url) : source.title]))));
-  if (state.selected === row.id) children.push(toolbar(row, state));
-  return el('div', { class: wide ? 'ai wide' : 'ai', 'data-id': String(row.id), 'data-action': 'select', tabindex: '0' }, ...children);
+  if (!newest) children.push(toolbar(row, state));
+  const classes = ['ai'];
+  if (wide) classes.push('wide');
+  if (state.highlight === row.id) classes.push('hl');
+  return el('div', { class: classes.join(' '), 'data-id': String(row.id), 'data-action': 'select', tabindex: '0' }, ...children);
 }
 
 function failedBlock(row) {
+  const quote = row.reply?.quote;
+  const bubble = el('div', { class: quote !== undefined && quote !== '' ? 'me reply' : 'me' }, ...(quote !== undefined && quote !== '' && row.reply !== undefined ? [quoteBlock(row.reply)] : []), userText(row.markdown));
   return el(
     'div',
     { class: 'mw' },
-    el('div', { class: 'fl' }, el('span', { class: 'fi', role: 'img', 'aria-label': 'Not sent. Try again' }, icon('alert')), el('div', { class: 'me' }, userText(row.markdown))),
+    el('div', { class: 'fl' }, el('span', { class: 'fi', role: 'img', 'aria-label': 'Not sent. Try again' }, icon('alert')), bubble),
     el('button', { class: 'ib retry', type: 'button', 'aria-label': 'Not sent. Try again', 'data-action': 'retry' }, icon('retry')),
   );
 }
@@ -391,6 +535,15 @@ function centered(glyph, title, more = []) {
 
 function messageNodes(state, ctx) {
   const nodes = [];
+  const newest = newestRaisRow(state.rows);
+  let lastUser = null;
+  for (let at = state.rows.length - 1; at >= 0; at -= 1) {
+    const row = state.rows[at];
+    if (row.role === 'user' && !(state.failed !== null && state.failed.localId === row.id)) {
+      lastUser = row;
+      break;
+    }
+  }
   let previous = null;
   for (const row of state.rows) {
     if (previous === null || new Date(row.at).getTime() - new Date(previous.at).getTime() >= GAP_MS || dayKey(new Date(row.at), ctx.timeZone) !== dayKey(new Date(previous.at), ctx.timeZone)) {
@@ -398,8 +551,18 @@ function messageNodes(state, ctx) {
       if (stamp !== '') nodes.push(el('p', { class: 'ts' }, stamp));
     }
     previous = row;
-    if (state.failed !== null && state.failed.localId === row.id) nodes.push(failedBlock(row));
-    else nodes.push(row.role === 'user' ? userBubble(row, state) : answerBubble(row, state));
+    if (state.failed !== null && state.failed.localId === row.id) {
+      nodes.push(failedBlock(row));
+      continue;
+    }
+    if (row.role === 'user') {
+      const bubble = userBubble(row, state);
+      nodes.push(lastUser !== null && lastUser.id === row.id ? el('div', { class: 'mrow' }, jumpButton(), bubble) : bubble);
+    } else {
+      const isNewest = newest !== undefined && newest.id === row.id;
+      nodes.push(answerBubble(row, state, isNewest));
+      if (isNewest) nodes.push(actsBar(row, state));
+    }
   }
   if (state.pending !== null) nodes.push(THINKING());
   return nodes;
@@ -451,9 +614,9 @@ function sheetTree(sheet) {
         sheet.error ? el('p', { class: 'sh-msg', role: 'alert' }, icon('alert', 16), postError(sheet.error)) : el('p', { class: 'sh-msg' }),
         el(
           'button',
-          { class: busy ? 'primary busy' : 'primary', type: 'button', 'data-action': 'post', ...(busy || sheet.chosen === null ? { disabled: '' } : {}) },
-          el('span', { class: 'lab' }, 'Post'),
-          ...(busy ? [{ tag: 'svg', attrs: { class: 'spin', width: '20', height: '20', viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': '2.5', 'stroke-linecap': 'round', 'aria-hidden': 'true' }, children: [{ tag: 'path', attrs: { d: 'M12 3a9 9 0 1 1-9 9' } }] }] : []),
+          { class: busy ? 'primary busy' : 'primary', type: 'button', 'data-action': 'post', ...(busy ? { disabled: '', 'aria-busy': 'true' } : sheet.chosen === null ? { disabled: '' } : {}) },
+          ...(busy ? [el('span', { class: 'spin', 'aria-hidden': 'true' })] : []),
+          el('span', null, 'Post'),
         ),
       ),
     );
@@ -470,9 +633,19 @@ function sheetTree(sheet) {
   ];
 }
 
+function replyBar(reply) {
+  return el(
+    'div',
+    { class: 'replybar' },
+    el('span', { class: 'rb-i', 'aria-hidden': 'true' }, icon(reply.icon, 18)),
+    el('span', { class: 'rb-tt' }, el('span', { class: 'rb-l' }, reply.label), el('span', { class: 'rb-t' }, reply.quote)),
+    el('button', { class: 'ib rb-x', type: 'button', 'aria-label': 'Cancel reply', 'data-action': 'cancel-reply' }, icon('close', 18)),
+  );
+}
+
 /**
- * What the screen shows for a state: the message list (class and nodes), the note line, the composer flags, the gate
- * flag (the chat is not available: no composer) and the target sheet. ctx is { now, locale, timeZone }.
+ * What the screen shows for a state: the message list (class and nodes), the note line, the reply bar, the composer
+ * flags, the gate flag (the chat is not available: no composer) and the target sheet. ctx is { now, locale, timeZone }.
  */
 export function view(state, ctx) {
   let className = 'msgs';
@@ -503,6 +676,7 @@ export function view(state, ctx) {
     gate: state.phase === 'blocked',
     msgs: { className, nodes, busy: state.phase === 'loading' },
     note,
+    reply: state.reply === null ? null : replyBar(state.reply),
     composer: { locked: state.limit || state.phase !== 'ready', canSend: canSend(state) },
     sheet: state.sheet === null ? null : sheetTree(state.sheet),
   };
@@ -527,7 +701,7 @@ function makeApi(initData) {
   };
   return {
     history: (before) => call('/api/chat/history', before === undefined ? {} : { before }),
-    send: (text, clientId, pageId) => call('/api/chat/send', { text, clientId, ...(pageId === undefined ? {} : { pageId }) }),
+    send: (text, clientId, pageId, reply) => call('/api/chat/send', { text, clientId, ...(pageId === undefined ? {} : { pageId }), ...(reply === undefined ? {} : { reply }) }),
     targets: () => call('/api/chat/targets', {}),
     post: (answerId, targetChatId) => call('/api/chat/post', { answerId, targetChatId }),
   };
@@ -596,13 +770,50 @@ function newId() {
   return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
 }
 
+/** The easing function of a CSS cubic-bezier curve, for the scroll-to-latest motion. */
+function bezierEase(x1, y1, x2, y2) {
+  const cx = 3 * x1;
+  const bx = 3 * (x2 - x1) - cx;
+  const ax = 1 - cx - bx;
+  const cy = 3 * y1;
+  const by = 3 * (y2 - y1) - cy;
+  const ay = 1 - cy - by;
+  const sampleX = (t) => ((ax * t + bx) * t + cx) * t;
+  const sampleY = (t) => ((ay * t + by) * t + cy) * t;
+  const slopeX = (t) => (3 * ax * t + 2 * bx) * t + cx;
+  return (x) => {
+    if (x <= 0) return 0;
+    if (x >= 1) return 1;
+    let t = x;
+    for (let at = 0; at < 8; at += 1) {
+      const dx = sampleX(t) - x;
+      if (Math.abs(dx) < 1e-4) return sampleY(t);
+      const slope = slopeX(t);
+      if (Math.abs(slope) < 1e-6) break;
+      t -= dx / slope;
+    }
+    if (t < 0 || t > 1) {
+      let lo = 0;
+      let hi = 1;
+      t = x;
+      for (let at = 0; at < 20; at += 1) {
+        const cur = sampleX(t);
+        if (cur < x) lo = t;
+        else hi = t;
+        t = (lo + hi) / 2;
+      }
+    }
+    return sampleY(t);
+  };
+}
+
 function applyTheme(webApp) {
   const dark = typeof webApp?.colorScheme === 'string' ? webApp.colorScheme === 'dark' : globalThis.matchMedia?.('(prefers-color-scheme: dark)').matches === true;
   document.documentElement.dataset.scheme = dark ? 'dark' : 'light';
   if (webApp === null) return;
   try {
-    webApp.setHeaderColor(dark ? '#17212b' : '#ffffff');
-    webApp.setBackgroundColor(dark ? '#0e1621' : '#ffffff');
+    webApp.setHeaderColor(dark ? '#121212' : '#ffffff');
+    webApp.setBackgroundColor(dark ? '#000000' : '#ffffff');
   } catch {
     // Older clients lack the call or refuse the value; the page colors are already set.
   }
@@ -623,11 +834,12 @@ function boot() {
   const composer = document.getElementById('composer');
   const pill = document.getElementById('pill');
   const note = document.getElementById('note');
+  const replySlot = document.getElementById('reply');
   const text = document.getElementById('text');
   const go = document.getElementById('go');
   const layer = document.getElementById('layer');
   const announce = document.getElementById('announce');
-  if (root === null || msgs === null || stage === null || composer === null || pill === null || note === null || text === null || go === null || layer === null || announce === null) return;
+  if (root === null || msgs === null || stage === null || composer === null || pill === null || note === null || replySlot === null || text === null || go === null || layer === null || announce === null) return;
 
   const webApp = globalThis.Telegram?.WebApp ?? null;
   if (webApp !== null) {
@@ -641,11 +853,30 @@ function boot() {
   const chat = createChat({ api: makeApi(webApp?.initData ?? ''), newId, now: () => new Date() });
   const ctx = () => ({ now: new Date().toISOString(), locale: navigator.language, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone });
   const build = (nodes) => nodes.map((node) => mountTree(document, node, [AVATAR_SRC]));
+  const reduced = () => globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true;
+
   let noteTimer = 0;
+  let noteLeaveTimer = 0;
+  let noteLeaving = false;
+  let noteKey = null;
   let copyTimer = 0;
+  let hlTimer = 0;
+  let hlScrolled = null;
   let opener = null;
   let announced = 0;
   let restored = null;
+  let replyKey = null;
+  let sheetOpen = false;
+  let sheetEntering = false;
+  let sheetEnteredAt = 0;
+  let sheetEnterTimer = 0;
+  let sheetLeaving = false;
+  let sheetLeaveTimer = 0;
+  let selPop = null;
+  let scrollAnim = 0;
+  let seen = new Set();
+  let baseline = true;
+  let prevRows = [];
 
   const focusKey = () => {
     const active = document.activeElement;
@@ -679,6 +910,216 @@ function boot() {
   const nearEnd = () => msgs.scrollHeight - msgs.scrollTop - msgs.clientHeight < 80;
   let stuck = true;
 
+  const clearSelPop = () => {
+    if (selPop !== null) {
+      selPop.node.remove();
+      selPop = null;
+    }
+  };
+  const updateSelPop = () => {
+    const selection = document.getSelection();
+    if (selection === null || selection.rangeCount === 0 || selection.isCollapsed) {
+      clearSelPop();
+      return;
+    }
+    const selectedText = selection.toString();
+    if (selectedText.trim() === '') {
+      clearSelPop();
+      return;
+    }
+    const range = selection.getRangeAt(0);
+    const startNode = range.startContainer;
+    const endNode = range.endContainer;
+    const startEl = startNode instanceof Element ? startNode : startNode.parentElement;
+    const endEl = endNode instanceof Element ? endNode : endNode.parentElement;
+    const bubble = startEl?.closest('.ai') ?? null;
+    if (bubble === null || bubble !== endEl?.closest('.ai') || !msgs.contains(bubble) || bubble.classList.contains('think')) {
+      clearSelPop();
+      return;
+    }
+    const id = bubble.dataset.id;
+    if (id === undefined) {
+      clearSelPop();
+      return;
+    }
+    if (selPop !== null && selPop.id === id && selPop.text === selectedText && selPop.node.parentElement === bubble) return;
+    clearSelPop();
+    const node = build([
+      el(
+        'div',
+        { class: 'qpop', role: 'toolbar', 'aria-label': 'Selection actions' },
+        el('button', { class: 'qp', type: 'button', 'data-action': 'quote-sel' }, icon('quote', 16), el('span', null, 'Quote')),
+        el('button', { class: 'qp', type: 'button', 'data-action': 'reply-sel' }, icon('reply', 16), el('span', null, 'Reply')),
+      ),
+    ])[0];
+    if (!(node instanceof globalThis.HTMLElement)) return;
+    node.addEventListener('pointerdown', (event) => event.preventDefault());
+    node.addEventListener('mousedown', (event) => event.preventDefault());
+    bubble.appendChild(node);
+    if (node.getBoundingClientRect().left < 8) {
+      node.style.right = 'auto';
+      node.style.left = '0';
+    }
+    selPop = { node, id, text: selectedText };
+  };
+  document.addEventListener('selectionchange', updateSelPop);
+
+  const stopSheetEnter = () => {
+    sheetEntering = false;
+    window.clearTimeout(sheetEnterTimer);
+    sheetEnterTimer = 0;
+    for (const node of layer.querySelectorAll('.scrim, .sheet')) {
+      node.classList.remove('entering');
+      node.style.animationDelay = '';
+    }
+  };
+  const isSheetNode = (node) => node instanceof globalThis.HTMLElement && (node.classList.contains('scrim') || node.classList.contains('sheet'));
+  const mountSheet = (screen) => {
+    const nodes = build(screen.sheet);
+    const nowMs = globalThis.performance?.now?.() ?? Date.now();
+    if (sheetLeaving) {
+      sheetLeaving = false;
+      window.clearTimeout(sheetLeaveTimer);
+      sheetLeaveTimer = 0;
+      sheetOpen = false;
+    }
+    if (!sheetOpen) {
+      sheetOpen = true;
+      if (reduced()) {
+        sheetEntering = false;
+        swapSheet(layer, nodes);
+        return;
+      }
+      sheetEntering = true;
+      sheetEnteredAt = nowMs;
+      for (const node of nodes) if (isSheetNode(node)) node.classList.add('entering');
+      swapSheet(layer, nodes);
+      window.clearTimeout(sheetEnterTimer);
+      sheetEnterTimer = window.setTimeout(stopSheetEnter, 300);
+      return;
+    }
+    swapSheet(layer, nodes);
+    if (sheetEntering && !reduced()) {
+      const elapsed = nowMs - sheetEnteredAt;
+      if (elapsed < 300) {
+        for (const node of layer.querySelectorAll('.scrim, .sheet')) {
+          node.classList.add('entering');
+          node.style.animationDelay = `-${Math.round(elapsed)}ms`;
+        }
+      } else stopSheetEnter();
+    }
+  };
+  const closeSheetDom = () => {
+    if (!sheetOpen || sheetLeaving) return;
+    if (reduced()) {
+      stopSheetEnter();
+      swapSheet(layer, []);
+      sheetOpen = false;
+      return;
+    }
+    sheetLeaving = true;
+    stopSheetEnter();
+    for (const node of layer.querySelectorAll('.scrim, .sheet')) node.classList.add('leaving');
+    window.clearTimeout(sheetLeaveTimer);
+    sheetLeaveTimer = window.setTimeout(() => {
+      sheetLeaveTimer = 0;
+      if (!sheetLeaving) return;
+      swapSheet(layer, []);
+      sheetOpen = false;
+      sheetLeaving = false;
+    }, 200);
+  };
+
+  const hideNote = () => {
+    note.hidden = true;
+    note.className = 'note';
+    note.replaceChildren();
+    noteKey = null;
+  };
+  const syncNote = (state, screen) => {
+    const key = state.note === null ? null : `${state.note.kind}\u0001${state.note.text}`;
+    if (noteLeaving && key === noteKey) return;
+    if (key === null) {
+      window.clearTimeout(noteTimer);
+      window.clearTimeout(noteLeaveTimer);
+      noteTimer = 0;
+      noteLeaveTimer = 0;
+      noteLeaving = false;
+      if (!note.hidden || note.childNodes.length > 0) hideNote();
+      noteKey = null;
+      return;
+    }
+    if (key === noteKey && !note.hidden) return;
+    window.clearTimeout(noteTimer);
+    window.clearTimeout(noteLeaveTimer);
+    noteTimer = 0;
+    noteLeaveTimer = 0;
+    noteLeaving = false;
+    noteKey = key;
+    note.hidden = false;
+    const kind = screen.note.kind;
+    note.className = `note${kind === 'ok' ? ' ok' : ''}`;
+    note.replaceChildren(...build(screen.note.nodes));
+    note.style.animation = 'none';
+    void note.offsetWidth;
+    note.style.animation = '';
+    if (!state.limit) {
+      noteTimer = window.setTimeout(() => {
+        noteTimer = 0;
+        if (noteKey !== key) return;
+        if (reduced()) {
+          chat.clearNote();
+          return;
+        }
+        noteLeaving = true;
+        note.className = `note${kind === 'ok' ? ' ok' : ''} leaving`;
+        noteLeaveTimer = window.setTimeout(() => {
+          noteLeaveTimer = 0;
+          if (noteLeaving) chat.clearNote();
+        }, 160);
+      }, 2500);
+    }
+  };
+  const syncReply = (state, screen) => {
+    const draft = state.reply;
+    const key = draft === null ? null : `${draft.messageId}\u0001${draft.label}\u0001${draft.quote}`;
+    if (key === replyKey) return;
+    replyKey = key;
+    replySlot.replaceChildren(...(screen.reply === null ? [] : build([screen.reply])));
+  };
+
+  const scrollToEnd = () => {
+    window.cancelAnimationFrame(scrollAnim);
+    scrollAnim = 0;
+    const end = msgs.scrollHeight - msgs.clientHeight;
+    if (end <= msgs.scrollTop) {
+      stuck = true;
+      msgs.classList.remove('up');
+      return;
+    }
+    if (reduced()) {
+      msgs.scrollTop = end;
+      stuck = true;
+      msgs.classList.remove('up');
+      return;
+    }
+    const start = msgs.scrollTop;
+    const delta = end - start;
+    const began = globalThis.performance?.now?.() ?? Date.now();
+    const ease = bezierEase(0.2, 0.8, 0.2, 1);
+    const step = (at) => {
+      const t = Math.min(1, (at - began) / 280);
+      msgs.scrollTop = start + delta * ease(t);
+      if (t < 1) scrollAnim = globalThis.requestAnimationFrame(step);
+      else {
+        scrollAnim = 0;
+        stuck = true;
+        msgs.classList.remove('up');
+      }
+    };
+    scrollAnim = globalThis.requestAnimationFrame(step);
+  };
+
   const render = (state) => {
     const screen = view(state, ctx());
     const key = focusKey();
@@ -686,23 +1127,67 @@ function boot() {
     root.classList.toggle('thinking', screen.thinking);
     root.classList.toggle('gate', screen.gate);
     composer.hidden = screen.gate;
+
+    clearSelPop();
+    const animated = new Set();
+    if (state.phase === 'loading') {
+      baseline = true;
+      prevRows = [];
+      seen = new Set();
+    } else if (state.phase === 'ready') {
+      const rows = state.rows;
+      if (baseline) {
+        for (const row of rows) seen.add(String(row.id));
+        baseline = false;
+      } else {
+        const prevLast = prevRows.length > 0 ? String(prevRows[prevRows.length - 1].id) : null;
+        const lastIndex = prevLast === null ? -1 : rows.findIndex((row) => String(row.id) === prevLast);
+        rows.forEach((row, at) => {
+          const id = String(row.id);
+          if (seen.has(id)) return;
+          if (at <= lastIndex) {
+            seen.add(id);
+            return;
+          }
+          const prev = prevRows[at];
+          if (row.local !== true && prev !== undefined && prev.local === true && prev.role === 'user' && row.role === 'user' && String(prev.id).startsWith('l-')) {
+            seen.add(id);
+            return;
+          }
+          seen.add(id);
+          animated.add(id);
+        });
+      }
+      prevRows = rows.slice();
+    } else {
+      prevRows = [];
+    }
+
     msgs.className = screen.msgs.className;
     if (screen.msgs.busy) msgs.setAttribute('aria-busy', 'true');
     else msgs.removeAttribute('aria-busy');
     msgs.replaceChildren(...build(screen.msgs.nodes));
+    if (animated.size > 0) {
+      for (const node of msgs.querySelectorAll('.me[data-id], .ai[data-id]')) {
+        if (animated.has(node.dataset.id ?? '')) node.classList.add('enter');
+      }
+    }
 
-    swapSheet(layer, screen.sheet === null ? [] : build(screen.sheet));
+    if (screen.sheet !== null) mountSheet(screen);
+    else if (sheetOpen) closeSheetDom();
     const modal = screen.sheet !== null;
     stage.inert = modal;
     composer.inert = modal;
 
-    note.hidden = screen.note === null;
-    note.className = screen.note === null ? 'note' : `note${screen.note.kind === 'ok' ? ' ok' : ''}`;
-    note.replaceChildren(...(screen.note === null ? [] : build(screen.note.nodes)));
+    syncNote(state, screen);
+    syncReply(state, screen);
+
     if (state.anchor === 'end' || (state.anchor === 'keep' && before.atEnd)) msgs.scrollTop = msgs.scrollHeight;
     else if (state.anchor === 'top') msgs.scrollTop = before.top + (msgs.scrollHeight - before.height);
     else msgs.scrollTop = before.top;
     stuck = nearEnd();
+    msgs.classList.toggle('up', !stuck);
+
     if (state.draft !== null && state.draft !== restored) {
       restored = state.draft;
       restoreDraft(text, state.draft);
@@ -725,8 +1210,26 @@ function boot() {
       refocus(key);
     }
 
-    window.clearTimeout(noteTimer);
-    if (state.note !== null && !state.limit) noteTimer = window.setTimeout(chat.clearNote, 4000);
+    if (state.highlight !== null) {
+      if (hlScrolled !== state.highlight) {
+        hlScrolled = state.highlight;
+        const targetEl = [...msgs.querySelectorAll('.me[data-id], .ai[data-id]')].find((node) => node.dataset.id === String(state.highlight));
+        if (targetEl instanceof globalThis.HTMLElement) targetEl.scrollIntoView({ block: 'center', behavior: reduced() ? 'auto' : 'smooth' });
+      }
+      if (hlTimer === 0) {
+        hlTimer = window.setTimeout(() => {
+          hlTimer = 0;
+          chat.clearHighlight();
+        }, 1800);
+      }
+    } else {
+      hlScrolled = null;
+      if (hlTimer !== 0) {
+        window.clearTimeout(hlTimer);
+        hlTimer = 0;
+      }
+    }
+
     window.clearTimeout(copyTimer);
     if (state.copied !== null) copyTimer = window.setTimeout(chat.clearCopied, 1500);
     if (state.phase === 'ready' && state.hasMore && !state.olderBusy && !state.olderFailed && msgs.scrollHeight <= msgs.clientHeight) void chat.loadOlder();
@@ -752,6 +1255,7 @@ function boot() {
   });
   msgs.addEventListener('scroll', () => {
     stuck = nearEnd();
+    msgs.classList.toggle('up', !stuck);
     if (msgs.scrollTop < 160) void chat.loadOlder();
   });
   if (typeof globalThis.ResizeObserver === 'function') {
@@ -772,7 +1276,24 @@ function boot() {
       } catch {
         // The clipboard may be refused inside the webview; the button simply does not confirm.
       }
-    } else if (action === 'post-open') void chat.openSheet(id);
+    } else if (action === 'more') chat.toggleMenu(id);
+    else if (action === 'reply') {
+      chat.startReply(id);
+      text.focus();
+    } else if (action === 'cancel-reply') {
+      chat.cancelReply();
+      text.focus();
+    } else if (action === 'quote-jump') chat.jumpTo(id);
+    else if (action === 'quote-sel' || action === 'reply-sel') {
+      const pop = selPop;
+      if (pop === null) return;
+      clearSelPop();
+      document.getSelection()?.removeAllRanges();
+      if (action === 'quote-sel') chat.startQuote(pop.id, pop.text);
+      else chat.startReply(pop.id, pop.text);
+      text.focus();
+    } else if (action === 'jump') scrollToEnd();
+    else if (action === 'post-open') void chat.openSheet(id);
     else if (action === 'close-sheet') chat.closeSheet();
     else if (action === 'pick') chat.pick(id);
     else if (action === 'post') void chat.post();
@@ -791,16 +1312,37 @@ function boot() {
       if (href.startsWith('/a/')) {
         markFromChat(storage, href);
         location.assign(href);
-      }
-      else if (typeof webApp?.openLink === 'function') webApp.openLink(anchor.href);
+      } else if (typeof webApp?.openLink === 'function') webApp.openLink(anchor.href);
       else window.open(anchor.href, '_blank', 'noopener,noreferrer');
       return;
     }
+    if (origin.closest('.pick, .acts, .moremenu') !== null && origin.closest('button') === null) return;
     const target = origin.closest('[data-action]');
-    if (target instanceof globalThis.HTMLElement && root.contains(target)) void act(target);
+    if (chat.state.menu !== null && (target === null || (target.dataset.action !== 'more' && target.closest('.moremenu') === null))) chat.closeMenu();
+    if (target instanceof globalThis.HTMLElement && root.contains(target)) {
+      if (target.dataset.action === 'select') {
+        const selection = document.getSelection();
+        if (selection !== null && !selection.isCollapsed) return;
+      }
+      void act(target);
+    }
   });
   root.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape' && chat.state.sheet !== null) return chat.closeSheet();
+    if (event.key === 'Escape') {
+      if (chat.state.sheet !== null) {
+        chat.closeSheet();
+        return;
+      }
+      if (chat.state.menu !== null) {
+        chat.closeMenu();
+        return;
+      }
+      if (selPop !== null) {
+        clearSelPop();
+        document.getSelection()?.removeAllRanges();
+        return;
+      }
+    }
     const target = event.target;
     if ((event.key === 'Enter' || event.key === ' ') && target instanceof globalThis.HTMLElement && target.dataset.action !== undefined && target.tagName !== 'BUTTON' && target.tagName !== 'A') {
       event.preventDefault();

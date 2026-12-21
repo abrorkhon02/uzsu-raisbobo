@@ -403,6 +403,28 @@ describe('saved facts', () => {
   });
 });
 
+describe('reply columns', () => {
+  it('stores the reply on the question row and keeps the quoted text out of search and context text', async () => {
+    await store.recordChatMessage(msg(1, 'plain question', { replyToMessageId: 77, replyQuote: 'zebraquote forbidden' }));
+
+    expect(await store.getChatMessage(CHAT, 1)).toMatchObject({ text: 'plain question', replyToMessageId: 77, replyQuote: 'zebraquote forbidden' });
+    expect(await store.searchChatMessages(query({ terms: ['zebraquote'] }))).toEqual([]);
+    expect(ids(await store.searchChatMessages(query({ terms: ['plain'] })))).toEqual([1]);
+    expect(await store.chatContext({ chatId: CHAT, threadId: null, since: at(-10_000), excludeMessageId: null, limit: 50, includeExecRows: true })).toEqual([
+      {
+        messageId: 1,
+        date: at(1),
+        senderId: 5_123_456_789,
+        senderName: 'Amina',
+        text: 'plain question',
+        bot: false,
+        card: false,
+        reply: { messageId: 77, quote: 'zebraquote forbidden' },
+      },
+    ]);
+  });
+});
+
 describe('chatContext', () => {
   const ASKER = 7001;
   const BOT = { senderId: null, senderName: 'RaisBobo' };

@@ -183,6 +183,10 @@ export interface ChatMessageRecord {
   answerRank?: AnswerRank | null;
   /** Set by `getChatMessage` on the bot's own answers shown on a page: the page id. Writes ignore it. */
   answerPageId?: string;
+  /** On a question row sent as a reply in the web chat: the message it replies to. No foreign key. */
+  replyToMessageId?: number;
+  /** The text quoted with that reply; only with replyToMessageId. */
+  replyQuote?: string;
 }
 
 /** The exchange one of the bot's own rows belongs to: the question it answered and who asked it. */
@@ -215,6 +219,8 @@ export interface ChatContextRow {
   pageId?: string;
   /** The access rank of one of the bot's answers; null on a row written before ranks, absent on a person's row. */
   rank?: AnswerRank | null;
+  /** On a person's question row sent as a reply in the web chat: the message it replies to and the stored quote, if any. */
+  reply?: { messageId: number; quote: string | null };
 }
 
 /** A place in the newest-first order of a chat's messages: by time, then by message id. */

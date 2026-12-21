@@ -1,6 +1,11 @@
 /** A node of a rendered tree: text, or an element with attributes and children. */
 export type ViewNode = string | { tag: string; attrs?: Record<string, string>; children?: ViewNode[] };
 
+export interface ChatReplyRef {
+  messageId: number;
+  quote?: string;
+}
+
 export interface ChatRow {
   id: number | string;
   role: 'user' | 'rais';
@@ -8,6 +13,7 @@ export interface ChatRow {
   markdown: string;
   pageId?: string;
   sources?: Array<{ url: string; title: string }>;
+  reply?: ChatReplyRef;
   local?: boolean;
 }
 
@@ -21,14 +27,22 @@ export interface ChatSheet {
   error: boolean | 'limit' | 'refused';
 }
 
+/** The reply bar's draft: the message replied to, the quoted text and its label. */
+export interface ChatReplyDraft {
+  messageId: number | string;
+  quote: string;
+  label: string;
+  icon: 'reply' | 'quote';
+}
+
 export interface ChatState {
   phase: 'loading' | 'ready' | 'blocked' | 'failed';
   rows: ChatRow[];
   hasMore: boolean;
   olderBusy: boolean;
   olderFailed: boolean;
-  pending: { clientId: string; text: string; pageId?: string } | null;
-  failed: { clientId: string; text: string; localId: string; pageId?: string } | null;
+  pending: { clientId: string; text: string; pageId?: string; reply?: ChatReplyRef } | null;
+  failed: { clientId: string; text: string; localId: string; pageId?: string; reply?: ChatReplyRef } | null;
   limit: boolean;
   draft: { text: string } | null;
   selected: number | string | null;
@@ -39,6 +53,9 @@ export interface ChatState {
   anchor: 'end' | 'top' | 'keep';
   /** How many sends of the reader have so far added a Rais row. */
   answered: number;
+  reply: ChatReplyDraft | null;
+  menu: number | string | null;
+  highlight: number | string | null;
 }
 
 export interface ChatReply {
@@ -48,7 +65,7 @@ export interface ChatReply {
 
 export interface ChatApi {
   history(before?: { at: string; id: number | string }): Promise<ChatReply>;
-  send(text: string, clientId: string, pageId?: string): Promise<ChatReply>;
+  send(text: string, clientId: string, pageId?: string, reply?: ChatReplyRef): Promise<ChatReply>;
   targets(): Promise<ChatReply>;
   post(answerId: number | string, targetChatId: number): Promise<ChatReply>;
 }
@@ -61,6 +78,13 @@ export interface ChatController {
   send(text: string, pageId?: string): Promise<void>;
   retry(): Promise<void>;
   select(id: number | string): void;
+  startReply(id: number | string, text?: string): void;
+  startQuote(id: number | string, text: string): void;
+  cancelReply(): void;
+  toggleMenu(id: number | string): void;
+  closeMenu(): void;
+  jumpTo(id: number | string): void;
+  clearHighlight(): void;
   openSheet(id: number | string): Promise<void>;
   retryTargets(): Promise<void>;
   pick(chatId: number | string): void;
@@ -82,15 +106,22 @@ export interface Screen {
   gate: boolean;
   msgs: { className: string; nodes: ViewNode[]; busy: boolean };
   note: { kind: 'ok' | 'info'; nodes: ViewNode[] } | null;
+  reply: ViewNode | null;
   composer: { locked: boolean; canSend: boolean };
   sheet: ViewNode[] | null;
 }
 
 export const AVATAR_SRC: string;
+/** The longest quote a reply carries, after trimming. */
+export const MAX_QUOTE_CHARS: number;
 export function createChat(deps: { api: ChatApi; newId: () => string; now: () => Date }): ChatController;
 export function view(state: ChatState, ctx: ViewContext): Screen;
 export function formatStamp(iso: string, ctx: ViewContext): string;
 export function titleOf(markdown: string): string;
+/** The plain text of an answer, collapsed to single spaces, for the reply bar and quote. */
+export function plainTextOf(markdown: string): string;
+/** A quote cut to the limit, trimmed at both ends. */
+export function quoteOf(text: string): string;
 export function startTarget(webApp: { initDataUnsafe?: { start_param?: unknown } } | null, hash: string): string | null;
 /** The launch redirect for this Mini App session: the start_param page once, skipped when the same start_param was already started; null when storage is absent or refuses. */
 export function launchTarget(

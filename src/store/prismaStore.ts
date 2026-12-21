@@ -798,11 +798,12 @@ export class PrismaStore extends PrismaReminderStore implements Store {
   async recordChatMessage(message: ChatMessageRecord): Promise<boolean> {
     const written = await this.prisma.$executeRaw`
       INSERT INTO "chat_messages" ("chat_id", "message_id", "thread_id", "sender_id", "sender_name", "chat_title", "sent_at", "text",
-        "reply_to", "asker_id", "tier", "card", "answer_rank", "page_id")
+        "reply_to", "asker_id", "tier", "card", "answer_rank", "page_id", "reply_to_message_id", "reply_quote")
       VALUES (${BigInt(message.chatId)}, ${message.messageId}, ${message.threadId}, ${message.senderId === null ? null : BigInt(message.senderId)},
         ${message.senderName}, ${message.chatTitle}, ${message.date}, ${message.text},
         ${message.answer?.replyTo ?? null}, ${message.answer ? BigInt(message.answer.askerId) : null}, ${message.answer?.tier ?? null},
-        ${message.answer?.card ?? false}, ${message.answer?.rank ?? null}, ${message.answer?.pageId ?? null})
+        ${message.answer?.card ?? false}, ${message.answer?.rank ?? null}, ${message.answer?.pageId ?? null},
+        ${message.replyToMessageId ?? null}, ${message.replyQuote ?? null})
       ON CONFLICT ("chat_id", "message_id") DO NOTHING`;
     return written > 0;
   }
@@ -858,7 +859,8 @@ export class PrismaStore extends PrismaReminderStore implements Store {
         ? Prisma.empty
         : Prisma.sql`AND (m."sent_at", m."message_id") < (${query.before.date}::timestamptz, ${query.before.messageId}::integer)`;
     const rows = await this.prisma.$queryRaw<ChatContextSqlRow[]>`
-      SELECT m."message_id", m."sent_at", m."sender_id", m."sender_name", m."text", (m."reply_to" IS NOT NULL) AS "bot", m."card", m."page_id", m."answer_rank"
+      SELECT m."message_id", m."sent_at", m."sender_id", m."sender_name", m."text", (m."reply_to" IS NOT NULL) AS "bot", m."card", m."page_id", m."answer_rank",
+        m."reply_to_message_id", m."reply_quote"
       FROM "chat_messages" m
       WHERE m."chat_id" = ${BigInt(query.chatId)} AND m."thread_id" IS NOT DISTINCT FROM ${query.threadId}
         AND m."sent_at" >= ${query.since} AND m."text" <> ''
@@ -877,6 +879,7 @@ export class PrismaStore extends PrismaReminderStore implements Store {
       card: row.card,
       ...(row.page_id === null ? {} : { pageId: row.page_id }),
       ...(row.bot ? { rank: row.answer_rank } : {}),
+      ...(row.reply_to_message_id === null ? {} : { reply: { messageId: row.reply_to_message_id, quote: row.reply_quote } }),
     }));
   }
 
@@ -1904,6 +1907,8 @@ interface ChatContextSqlRow {
   card: boolean;
   page_id: string | null;
   answer_rank: AnswerRank | null;
+  reply_to_message_id: number | null;
+  reply_quote: string | null;
 }
 
 interface ChatMessageRow {
@@ -1916,9 +1921,11 @@ interface ChatMessageRow {
   sent_at: Date;
   text: string;
   revision: number;
+  reply_to_message_id: number | null;
+  reply_quote: string | null;
 }
 
-const CHAT_MESSAGE_COLUMNS = Prisma.sql`"chat_id", "message_id", "thread_id", "sender_id", "sender_name", "chat_title", "sent_at", "text", "revision"`;
+const CHAT_MESSAGE_COLUMNS = Prisma.sql`"chat_id", "message_id", "thread_id", "sender_id", "sender_name", "chat_title", "sent_at", "text", "revision", "reply_to_message_id", "reply_quote"`;
 
 function toChatMessage(row: ChatMessageRow): ChatMessageRecord {
   return {
@@ -1931,6 +1938,8 @@ function toChatMessage(row: ChatMessageRow): ChatMessageRecord {
     date: row.sent_at,
     text: row.text,
     revision: row.revision,
+    ...(row.reply_to_message_id === null ? {} : { replyToMessageId: row.reply_to_message_id }),
+    ...(row.reply_quote === null ? {} : { replyQuote: row.reply_quote }),
   };
 }
 

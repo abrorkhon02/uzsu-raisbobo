@@ -1,5 +1,5 @@
 import { TIER_RANK, type Tier } from '../access';
-import { answerTurn, type AnswerTurnDeps, type AnswerTurnResult, type FollowUpContext, type SlotClaim } from '../bot/answerTurn';
+import { answerTurn, type AnswerTurnDeps, type AnswerTurnResult, type FollowUpContext, type ReplyContext, type SlotClaim } from '../bot/answerTurn';
 import { keepAnswer } from '../bot/keepAnswer';
 import type { AnswerDelivery } from '../bot/answerDelivery';
 import { DETAILS_MARKER } from '../format/html';
@@ -29,6 +29,8 @@ export interface ChatApi {
 }
 
 export const MAX_TEXT_CHARS = 4000;
+/** The longest quote a web chat reply carries, measured after trimming. */
+export const MAX_QUOTE_CHARS = 500;
 const CLIENT_ID = /^[A-Za-z0-9_-]{8,64}$/;
 const REPLAY_MS = 10 * 60 * 1000;
 const REPLAY_MAX = 1000;
@@ -47,6 +49,26 @@ interface ReplayEntry {
   sent: Promise<AnswerTurnResult> | undefined;
   /** The answer page the send followed up on; a retry must name the same one, and the page is checked again before its result goes back. */
   pageId: string | undefined;
+  /** The reply the send carries; a retry must carry the same one. */
+  reply: ReplyContext | undefined;
+}
+
+/** A validated reply of a web chat send, or null when the field is malformed. */
+function parseReply(value: unknown): ReplyContext | undefined | null {
+  if (value === undefined) return undefined;
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return null;
+  const { messageId, quote } = value as { messageId?: unknown; quote?: unknown };
+  if (typeof messageId !== 'number' || !Number.isInteger(messageId) || messageId < MIN_MESSAGE_ID || messageId > MAX_MESSAGE_ID) return null;
+  if (quote === undefined) return { messageId };
+  if (typeof quote !== 'string') return null;
+  const trimmed = quote.trim();
+  if (trimmed.length === 0 || trimmed.length > MAX_QUOTE_CHARS) return null;
+  return { messageId, quote: trimmed };
+}
+
+/** Whether two sends name the same reply, message id and quote together. */
+function sameReply(one: ReplyContext | undefined, two: ReplyContext | undefined): boolean {
+  return one === two || (one !== undefined && two !== undefined && one.messageId === two.messageId && one.quote === two.quote);
 }
 
 /** Whether someone holding `now` may see again an answer given at `rank`. */
@@ -98,9 +120,17 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     return opening.kind === 'open' ? opening.page : null;
   };
 
-  const runSend = (key: string, userId: number, text: string, claim: SlotClaim, pageId: string | undefined, followUp: FollowUpContext | undefined): Promise<AnswerTurnResult> => {
-    const sent = answerTurn(answer, { userId, senderName: '', text, claim, ...(followUp === undefined ? {} : { followUp }) });
-    const entry: ReplayEntry = { at: now().getTime(), claim, sent, pageId };
+  const runSend = (
+    key: string,
+    userId: number,
+    text: string,
+    claim: SlotClaim,
+    pageId: string | undefined,
+    followUp: FollowUpContext | undefined,
+    reply: ReplyContext | undefined,
+  ): Promise<AnswerTurnResult> => {
+    const sent = answerTurn(answer, { userId, senderName: '', text, claim, ...(followUp === undefined ? {} : { followUp }), ...(reply === undefined ? {} : { reply }) });
+    const entry: ReplayEntry = { at: now().getTime(), claim, sent, pageId, reply };
     // Deleted first so the entry moves to the newest position, which the pruning relies on.
     replays.delete(key);
     replays.set(key, entry);
@@ -118,6 +148,8 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     const { text, clientId, pageId } = body;
     if (typeof text !== 'string' || typeof clientId !== 'string' || !CLIENT_ID.test(clientId)) return { kind: 'bad_request' };
     if (pageId !== undefined && (typeof pageId !== 'string' || !isPageId(pageId))) return { kind: 'bad_request' };
+    const reply = parseReply(body.reply);
+    if (reply === null) return { kind: 'bad_request' };
     const question = text.trim();
     if (question.length === 0 || question.length > MAX_TEXT_CHARS) return { kind: 'bad_request' };
     // A follow-up names the answer page it continues: the page's own access rule decides, fresh on every send, replays included.
@@ -133,13 +165,13 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     const earlier = replays.get(key);
     const current = earlier !== undefined && at - earlier.at < REPLAY_MS ? earlier : undefined;
     // A retry repeats the send it retries: naming another page, or none where one was named, is a different request.
-    if (current !== undefined && current.pageId !== pageId) return { kind: 'bad_request' };
+    if (current !== undefined && (current.pageId !== pageId || !sameReply(current.reply, reply))) return { kind: 'bad_request' };
     const replayed = current?.sent;
     // A replay is checked at entry like a new send, before it waits on the turn it repeats.
     if (replayed !== undefined && (await answer.access.tier(userId, { fresh: true })).kind === 'none') return { kind: 'refused' };
     let result: AnswerTurnResult;
     try {
-      result = await (replayed ?? runSend(key, userId, question, current?.claim ?? { counted: false }, pageId, followUp));
+      result = await (replayed ?? runSend(key, userId, question, current?.claim ?? { counted: false }, pageId, followUp, reply));
     } catch (error) {
       // A caller who lost access gets the refusal, not the server error of the turn that failed on the way.
       if ((await answer.access.tier(userId, { fresh: true })).kind === 'none') return { kind: 'refused' };
@@ -165,20 +197,20 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     if (result.kind === 'failed') throw result.error;
     // Over the daily cap: nothing was stored, so there is no question to show, only the limit.
     if (result.kind === 'limit') return { kind: 'ok', body: { answer: null, notice: 'limit' } };
-    const reply = result.answer;
+    const answerRow = result.answer;
     return {
       kind: 'ok',
       body: {
         question: { id: result.question.id, at: result.question.at.toISOString() },
         answer:
-          reply === null
+          answerRow === null
             ? null
             : {
-                id: reply.id,
-                at: reply.at.toISOString(),
-                markdown: reply.markdown,
-                ...(reply.pageId === undefined ? {} : { pageId: reply.pageId }),
-                ...(reply.sources.length === 0 ? {} : { sources: reply.sources }),
+                id: answerRow.id,
+                at: answerRow.at.toISOString(),
+                markdown: answerRow.markdown,
+                ...(answerRow.pageId === undefined ? {} : { pageId: answerRow.pageId }),
+                ...(answerRow.sources.length === 0 ? {} : { sources: answerRow.sources }),
               },
         ...(result.notice === undefined ? {} : { notice: result.notice }),
       },
@@ -212,6 +244,9 @@ export function createChatApi(deps: ChatDeps): ChatApi {
           at: row.date.toISOString(),
           markdown: row.text,
           ...(row.pageId === undefined ? {} : { pageId: row.pageId }),
+          ...(row.reply === undefined
+            ? {}
+            : { reply: { messageId: row.reply.messageId, ...(row.reply.quote === null ? {} : { quote: row.reply.quote }) } }),
         })),
       },
     };
