@@ -416,6 +416,51 @@ describe('album details', () => {
     expect(h.tg.textsTo(TG.amina.id)).toEqual(['Own read.']);
   });
 
+  it('keeps the forwarded PDF that still fits and drops the later one over the turn total', async () => {
+    const h = await withFiles(0);
+    const chat = privateChat(TG.amina);
+    const own = pdf(1 * 1024 * 1024);
+    const first = pdf(12 * 1024 * 1024);
+    const second = pdf(12 * 1024 * 1024);
+    h.tg.addFile('own', own);
+    h.tg.addFile('f1', first);
+    h.tg.addFile('f2', second);
+    h.model.script(text('Both read.'));
+    await h.deliver(dated(h, documentMessage(TG.amina, chat, { id: 'own', name: 'own.pdf', mime: 'application/pdf', size: own.length }, 'read', { media_group_id: 'album-1' })));
+    for (const [id, file] of [['f1', first], ['f2', second]] as const) {
+      await h.deliver(
+        dated(h, documentMessage(TG.amina, chat, { id, name: `${id}.pdf`, mime: 'application/pdf', size: file.length }, undefined, { media_group_id: 'album-1', forward_origin: { type: 'user', sender_user: TG.bek, date: 0 } })),
+      );
+    }
+    await vi.advanceTimersByTimeAsync(1500);
+    await h.app.idle();
+    expect(h.tg.downloads).toEqual(['files/own', 'files/f1']);
+    expect(blocks(h).filter((b) => b.type === 'document')).toHaveLength(2);
+    expect(h.tg.textsTo(TG.amina.id)).toEqual(['Both read.']);
+  });
+
+  it('answers forwarded PDFs that are too big together with the first one when the asker sent no file of their own', async () => {
+    const h = await withFiles(0);
+    const chat = privateChat(TG.amina);
+    const first = pdf(12 * 1024 * 1024);
+    const second = pdf(12 * 1024 * 1024);
+    h.tg.addFile('f1', first);
+    h.tg.addFile('f2', second);
+    h.model.script(text('First read.'));
+    for (const [id, file] of [['f1', first], ['f2', second]] as const) {
+      await h.deliver(
+        dated(h, documentMessage(TG.amina, chat, { id, name: `${id}.pdf`, mime: 'application/pdf', size: file.length }, undefined, { media_group_id: 'album-1', forward_origin: { type: 'user', sender_user: TG.bek, date: 0 } })),
+      );
+    }
+    await vi.advanceTimersByTimeAsync(1500);
+    await h.app.idle();
+    expect(h.tg.downloads).toEqual(['files/f1']);
+    expect(blocks(h).filter((b) => b.type === 'document')).toEqual([
+      { type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: first.toString('base64') } },
+    ]);
+    expect(h.tg.textsTo(TG.amina.id)).toEqual(['First read.']);
+  });
+
   it('runs the deep model for a /deep caption and a joined text, with the command first and once', async () => {
     const h = await withFiles(2);
     h.model.script(text('Deep.'), text('Plain.'));

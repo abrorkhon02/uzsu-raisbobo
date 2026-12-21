@@ -142,7 +142,7 @@ Overrules: none.
 ### D-042 2026-12-21 PDFs up to 20 MiB and voice messages up to 10 MiB
 
 Decision: A Telegram PDF may be up to 20 MiB and a voice message, audio message or round video note up to 10 MiB; all files of one turn together stay at or under 20 MiB. The owner's 50 MiB PDF limit applies to Mini App uploads later and is pending.
-Why: Owner's word, 2026-12-21 (PDFs up to 50 MiB, voice up to 10 MiB). Two ceilings hold in the Telegram chat: the Bot API downloads files up to 20 MiB, so 20 MiB is the most a Telegram PDF can be; files go to the model inline as base64 (about +33%) and the Claude API refuses requests over 32 MiB, so one turn's files stay at or under 20 MiB, leaving room for the prompt, history and tool rounds.
+Why: Owner's word, 2026-12-21 (PDFs up to 50 MiB, voice up to 10 MiB). Two ceilings hold in the Telegram chat: the Bot API downloads files up to 20 MiB, so 20 MiB is the most a Telegram PDF can be; files go to the model inline as base64 (about +33%) and the Claude API refuses requests over 32 MB, so one turn's files stay at or under 20 MiB, leaving room for the prompt, history and tool rounds.
 Status: in force from the PR that carries this entry; the 50 MiB PDF for Mini App uploads is pending a separate change with the Files API.
 Overrules: none.
 

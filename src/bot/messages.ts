@@ -1137,35 +1137,26 @@ async function readFiles(turn: Turn, tier: 'exec' | 'member'): Promise<AttachedF
       return null;
     }
   }
-  // Over the turn's limit, a replied-to or forwarded file is dropped first; only the asker's own files are refused.
-  const own = usable.filter((candidate) => candidate.replied !== true);
-  const kept = declaredBytes(usable) > MAX_TURN_BYTES ? own : usable;
-  const tooMany = totalBytesRefusal(declaredBytes(kept), deps);
+  // Over the turn's limit, replied-to or forwarded files are dropped first, in arrival order, until the rest fits.
+  const kept = fitTurn(usable, (candidate) => declaredBytes([candidate]));
+  const tooMany = totalBytesRefusal(kept.length === 0 && usable.length > 0 ? MAX_TURN_BYTES + 1 : declaredBytes(kept), deps);
   if (tooMany !== null) {
     await sender(turn, false)(tooMany.line);
     return null;
   }
   const prepared = await Promise.all(kept.map((candidate) => prepareFile(candidate, tier, deps)));
-  const files: AttachedFile[] = [];
-  const ownFiles: AttachedFile[] = [];
-  let bytes = 0;
-  let ownBytes = 0;
+  const loaded: { file: AttachedFile; bytes: number; replied: boolean }[] = [];
   for (const [index, result] of prepared.entries()) {
-    if ('file' in result) {
-      files.push(result.file);
-      bytes += result.bytes;
-      if (kept[index]!.replied !== true) {
-        ownFiles.push(result.file);
-        ownBytes += result.bytes;
-      }
-    } else if (kept[index]!.replied !== true) {
+    if ('file' in result) loaded.push({ file: result.file, bytes: result.bytes, replied: kept[index]!.replied === true });
+    else if (kept[index]!.replied !== true) {
       await sender(turn, false)(result.line);
       return null;
     }
   }
-  // The declared sizes can be missing or wrong: the files that came in must fit one turn too, dropping a replied-to or forwarded one first.
-  const selected = bytes > MAX_TURN_BYTES ? ownFiles : files;
-  const heavy = totalBytesRefusal(bytes > MAX_TURN_BYTES ? ownBytes : bytes, deps);
+  // The declared sizes can be missing or wrong: the files that came in must fit one turn too, by the same rule.
+  const fitted = fitTurn(loaded, (entry) => entry.bytes);
+  const selected = fitted.map((entry) => entry.file);
+  const heavy = totalBytesRefusal(fitted.length === 0 && loaded.length > 0 ? MAX_TURN_BYTES + 1 : fitted.reduce((sum, entry) => sum + entry.bytes, 0), deps);
   if (heavy !== null) {
     await sender(turn, false)(heavy.line);
     return null;
@@ -1177,6 +1168,21 @@ async function readFiles(turn: Turn, tier: 'exec' | 'member'): Promise<AttachedF
     return null;
   }
   return selected;
+}
+
+/**
+ * The files of one turn that fit its byte limit, in arrival order: every file of the asker's own, then replied-to
+ * or forwarded ones while the total stays within the limit. The asker's own files are never dropped here: when they
+ * alone are over the limit the caller refuses the turn, as it does when nothing at all fits.
+ */
+function fitTurn<T extends { replied?: boolean }>(items: readonly T[], size: (item: T) => number): T[] {
+  let total = items.reduce((sum, item) => sum + (item.replied === true ? 0 : size(item)), 0);
+  return items.filter((item) => {
+    if (item.replied !== true) return true;
+    if (total + size(item) > MAX_TURN_BYTES) return false;
+    total += size(item);
+    return true;
+  });
 }
 
 /** The outcome of the request slot a recording's turn claimed before its download, for the answer to carry on. */
