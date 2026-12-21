@@ -133,9 +133,8 @@ export function createChat({ api, newId, now }) {
     return set({ olderBusy: false, olderFailed: false, hasMore: body.rows.length >= PAGE_SIZE, rows: [...older, ...state.rows] }, 'top');
   };
 
-  const dispatch = async (clientId, text, pageId) => {
+  const dispatch = async (clientId, text, pageId, localId = `l-${clientId}`) => {
     const { status, body } = await api.send(text, clientId, pageId);
-    const localId = `l-${clientId}`;
     if (status === 403) {
       if (pageId === undefined) return set({ phase: 'blocked', pending: null });
       // A refused follow-up loses its page context and stays as a failed message the reader can retry as a plain
@@ -175,7 +174,7 @@ export function createChat({ api, newId, now }) {
     const failed = state.failed;
     if (failed === null || state.pending !== null) return;
     set({ failed: null, pending: { clientId: failed.clientId, text: failed.text, ...(failed.pageId === undefined ? {} : { pageId: failed.pageId }) } }, 'end');
-    await dispatch(failed.clientId, failed.text, failed.pageId);
+    await dispatch(failed.clientId, failed.text, failed.pageId, failed.localId);
   };
 
   const select = (id) => {
