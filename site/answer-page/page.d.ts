@@ -28,10 +28,12 @@ export function answerTree(
 ): PageNode[];
 
 /** Goes back to the chat: history when the chat marked that it opened this answer page, otherwise replaces with /app and the launch hash. */
+/** Reads and clears the chat's mark on arrival: true when the chat opened this answer page; false when storage refuses. */
+export function takeFromChat(storage: { getItem(key: string): string | null; removeItem(key: string): void } | undefined, pageId: string): boolean;
+
 export function backToChat(input: {
-  pageId: string;
+  fromChat: boolean;
   hash: string;
-  storage: { getItem(key: string): string | null; removeItem(key: string): void } | undefined;
   back: () => void;
   replace: (url: string) => void;
 }): void;

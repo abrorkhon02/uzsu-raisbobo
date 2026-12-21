@@ -154,15 +154,19 @@ export function answerTree(answer, locale, timeZone) {
  * Goes back to the chat: history when the chat marked that it opened this answer page, otherwise replaces with
  * /app and the launch hash. The mark is cleared either way, so a later arrival without the chat starts clean.
  */
-export function backToChat({ pageId, hash, storage, back, replace }) {
-  let marked = null;
+/** Takes the chat's mark on arrival, so it describes only this visit: true when the chat opened this answer page. */
+export function takeFromChat(storage, pageId) {
   try {
-    marked = storage?.getItem(FROM_CHAT_KEY) ?? null;
+    const marked = storage?.getItem(FROM_CHAT_KEY) ?? null;
     if (marked !== null) storage.removeItem(FROM_CHAT_KEY);
+    return marked === pageId;
   } catch {
-    marked = null;
+    return false;
   }
-  if (marked !== null && marked === pageId) back();
+}
+
+export function backToChat({ fromChat, hash, back, replace }) {
+  if (fromChat) back();
   else replace(`/app${hash}`);
 }
 
@@ -260,11 +264,11 @@ function boot() {
   const field = document.getElementById('text');
   const send = document.getElementById('go');
   const id = location.pathname.split('/').filter(Boolean).pop() ?? '';
+  const fromChat = takeFromChat(globalThis.sessionStorage, id);
   startTelegram(webApp, () =>
     backToChat({
-      pageId: id,
+      fromChat,
       hash: location.hash,
-      storage: globalThis.sessionStorage,
       back: () => globalThis.history.back(),
       replace: (url) => location.replace(url),
     }),

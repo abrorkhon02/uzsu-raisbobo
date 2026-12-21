@@ -45,8 +45,8 @@ afterEach(async () => {
   vi.restoreAllMocks();
 });
 
-async function start(): Promise<{ h: Harness; port: number }> {
-  const h = await createHarness({ register });
+async function start(options: { webSearchDailyPerUser?: number } = {}): Promise<{ h: Harness; port: number }> {
+  const h = await createHarness({ register, ...options });
   h.tg.setStatus(MEMBERS, MEMBER.id, 'member');
   server = await startWebServer({
     port: 0,
@@ -293,7 +293,7 @@ describe('chat follow-up send', () => {
     expect(h.model.requests).toHaveLength(1);
   });
 
-  it('refuses the answer when the page expires while the turn runs', async () => {
+  it('refuses a follow-up whose page expires between the send check and its admission under the turn lock', async () => {
     const { h, port } = await start();
     // One second short of 30 days at the gate; the turn's own tier read moves the clock two seconds on.
     await h.rawStore.createAnswerPage(pageFor(h, PAGE_ID, { createdAt: new Date(h.now.value.getTime() - 30 * DAY + 1000) }));
@@ -308,10 +308,22 @@ describe('chat follow-up send', () => {
     const res = await followUp(port, signed(h, EXEC.id), 'what else?', PAGE_ID);
     const history = await post(port, 'history', { initData: signed(h, EXEC.id) });
 
-    expect(h.model.requests).toHaveLength(1);
+    expect(h.model.requests).toHaveLength(0);
     expect(res.status).toBe(403);
     expect(res.body).toBe(REFUSED);
     expect((JSON.parse(history.body) as { rows: unknown[] }).rows).toEqual([]);
+  });
+
+  it('offers no web search on a follow-up, so the page text cannot reach a search query', async () => {
+    const { h, port } = await start({ webSearchDailyPerUser: 5 });
+    await h.rawStore.createAnswerPage(pageFor(h, PAGE_ID));
+    h.model.repeat(text('Answer.'));
+
+    await post(port, 'send', { initData: signed(h, EXEC.id), text: 'plain question', clientId: 'search-plain-01' });
+    await followUp(port, signed(h, EXEC.id), 'what else?', PAGE_ID, 'search-follow-01');
+
+    const searchTools = h.model.requests.map((request) => (request.tools ?? []).filter((t) => t.type === 'web_search_20250305').length);
+    expect(searchTools).toEqual([1, 0]);
   });
 
   it('runs a follow-up as an untrusted turn: a direct write the page text asks for is refused', async () => {

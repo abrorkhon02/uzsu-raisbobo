@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   answerTree,
   backToChat,
+  takeFromChat,
   FOLLOWUP_KEY,
   FROM_CHAT_KEY,
   followUpEntry,
@@ -259,60 +260,39 @@ describe('answer page footer and follow-up', () => {
     expect(html).not.toContain('Removed on');
   });
 
-  it('goes back through history when the chat marked this answer page and clears the mark', () => {
+  it('takes the mark for this page on arrival and clears it, so a later visit does not inherit it', () => {
     const items = new Map<string, string>([[FROM_CHAT_KEY, PAGE_ID]]);
     const storage = { getItem: (key: string) => items.get(key) ?? null, removeItem: (key: string) => void items.delete(key) };
-    const calls: string[] = [];
 
-    backToChat({
-      pageId: PAGE_ID,
-      hash: '#tgWebAppData=x',
-      storage,
-      back: () => void calls.push('back'),
-      replace: (url: string) => void calls.push(`replace:${url}`),
-    });
-
-    expect(calls).toEqual(['back']);
+    expect(takeFromChat(storage, PAGE_ID)).toBe(true);
     expect(items.has(FROM_CHAT_KEY)).toBe(false);
+    expect(takeFromChat(storage, PAGE_ID)).toBe(false);
   });
 
-  it('replaces with /app and the launch hash when the mark names another page or is absent, clearing a stale mark', () => {
-    const calls: string[] = [];
-    const run = (initial: Record<string, string> | null) => {
-      const items = new Map<string, string>(Object.entries(initial ?? {}));
-      const storage = { getItem: (key: string) => items.get(key) ?? null, removeItem: (key: string) => void items.delete(key) };
-      calls.length = 0;
-      backToChat({
-        pageId: PAGE_ID,
-        hash: '#tgWebAppData=x',
-        storage,
-        back: () => void calls.push('back'),
-        replace: (url: string) => void calls.push(`replace:${url}`),
-      });
-      return [calls.slice(), items.has(FROM_CHAT_KEY)];
+  it('takes no mark that names another page, clearing it, and none when storage refuses', () => {
+    const items = new Map<string, string>([[FROM_CHAT_KEY, 'Zyxw9876Vuts5432Rqpo_-']]);
+    const storage = { getItem: (key: string) => items.get(key) ?? null, removeItem: (key: string) => void items.delete(key) };
+    const refusing = {
+      getItem: () => {
+        throw new Error('denied');
+      },
+      removeItem: () => undefined,
     };
 
-    expect(run({ [FROM_CHAT_KEY]: 'Zyxw9876Vuts5432Rqpo_-' })).toEqual([['replace:/app#tgWebAppData=x'], false]);
-    expect(run(null)).toEqual([['replace:/app#tgWebAppData=x'], false]);
+    expect(takeFromChat(storage, PAGE_ID)).toBe(false);
+    expect(items.has(FROM_CHAT_KEY)).toBe(false);
+    expect(takeFromChat(refusing, PAGE_ID)).toBe(false);
   });
 
-  it('replaces with /app when storage refuses to read the mark', () => {
+  it('goes back through history for a visit the chat opened and replaces with /app and the launch hash otherwise', () => {
     const calls: string[] = [];
+    const go = (fromChat: boolean) =>
+      backToChat({ fromChat, hash: '#tgWebAppData=x', back: () => void calls.push('back'), replace: (url: string) => void calls.push(`replace:${url}`) });
 
-    backToChat({
-      pageId: PAGE_ID,
-      hash: '#tgWebAppData=x',
-      storage: {
-        getItem: () => {
-          throw new Error('denied');
-        },
-        removeItem: () => undefined,
-      },
-      back: () => void calls.push('back'),
-      replace: (url: string) => void calls.push(`replace:${url}`),
-    });
+    go(true);
+    go(false);
 
-    expect(calls).toEqual(['replace:/app#tgWebAppData=x']);
+    expect(calls).toEqual(['back', 'replace:/app#tgWebAppData=x']);
   });
 
   it('trims a follow-up and takes 1 to 4000 characters for a real page id', () => {

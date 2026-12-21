@@ -49,7 +49,7 @@ export interface FollowUpContext {
   markdown: string;
   /** The page's own tier: the follow-up answer's rank is at least this. */
   requiredTier: PageTier;
-  /** Whether the page still exists, has not expired and still opens for the asker, read fresh. */
+  /** Whether the page still exists, has not expired and still opens for the asker, read fresh at admission. */
   stillOpen: () => Promise<boolean>;
 }
 
@@ -121,8 +121,6 @@ export async function answerTurn(deps: AnswerTurnDeps, input: AnswerTurnInput): 
   const tier = await deps.access.tier(input.userId, { fresh: true });
   if (tier.kind === 'none') return { kind: 'refused' };
   const path: Path = tier.kind === 'exec' ? { tier: 'exec', person: tier.person } : { tier: 'member', officer: tier.kind === 'officer' };
-  // A follow-up from someone already below the page's tier is refused before a slot, a stored row or a model call.
-  if (input.followUp !== undefined && TIER_RANK[pathRank(path)] < TIER_RANK[input.followUp.requiredTier]) return { kind: 'refused' };
   const rank = answerRank(path, input.followUp);
   try {
     return await deps.lock.run(`${input.userId}:0:${input.userId}`, () => runTurn(deps, input, path, rank));
@@ -134,6 +132,11 @@ export async function answerTurn(deps: AnswerTurnDeps, input: AnswerTurnInput): 
 async function runTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: Path, rank: AnswerRank): Promise<AnswerTurnResult> {
   const { userId, senderName, text } = input;
   const { memory, store, clock } = deps;
+  // A follow-up is admitted here, under the turn lock and before a slot, a stored row or a model call: the asker holds the
+  // page's tier and the page still opens for them. The answer then belongs to the asker, as the page did at admission.
+  if (input.followUp !== undefined && (TIER_RANK[pathRank(path)] < TIER_RANK[input.followUp.requiredTier] || !(await input.followUp.stillOpen()))) {
+    return { kind: 'refused' };
+  }
   // A member takes the day's request slot first, as the private chat does, and the model call carries it on. A slot the send
   // already holds is reused, never taken twice. The web chat shows its own limit, so the claim leaves Telegram's one-time
   // over-cap notice alone. Over the cap, or with the cap closed to this member, nothing is stored and no id is given out; a
@@ -182,7 +185,7 @@ async function runTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: Path,
   // A card the turn posted is stored before the turn ends, as in the chat.
   await Promise.all(stored);
   // Access lost while the model worked ends the answer without a word, as the chat checks before every message, and the question row goes too.
-  if (!(await stillAllowed(deps, userId, path)) || (input.followUp !== undefined && !(await input.followUp.stillOpen()))) {
+  if (!(await stillAllowed(deps, userId, path))) {
     await store.deleteChatMessage(userId, questionId);
     return { kind: 'refused' };
   }

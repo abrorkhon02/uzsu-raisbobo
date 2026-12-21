@@ -602,7 +602,8 @@ export class Assistant {
    * cached prefix. A store that cannot be read offers no search.
    */
   private async offeredTools(turn: Turn, unrecorded: number): Promise<{ tools: Anthropic.ToolUnion[]; held: number }> {
-    if (!turn.webSearch) return { tools: turn.tools, held: 0 };
+    // A follow-up carries an answer page's internal text, which must never reach an outbound search query.
+    if (!turn.webSearch || turn.context.turn?.followUpContext !== undefined) return { tools: turn.tools, held: 0 };
     const cap = this.options.webSearchDailyPerUser ?? 0;
     if (cap <= 0) return { tools: turn.tools, held: 0 };
     let used: number;

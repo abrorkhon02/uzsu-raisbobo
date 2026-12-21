@@ -96,7 +96,8 @@ export function createChatApi(deps: ChatDeps): ChatApi {
   const openPage = async (userId: number, pageId: string): Promise<AnswerPage | null> => {
     const page = await answer.store.getAnswerPage(pageId);
     if (page === null || pageExpired(page.createdAt, now()) || !(await mayOpenPage(answer.access, userId, page))) return null;
-    return page;
+    // The membership read can take a while: a page that expired meanwhile is closed, as the page endpoint judges it.
+    return pageExpired(page.createdAt, now()) ? null : page;
   };
 
   const runSend = (key: string, userId: number, text: string, claim: SlotClaim, pageId: string | undefined, followUp: FollowUpContext | undefined): Promise<AnswerTurnResult> => {
@@ -154,8 +155,6 @@ export function createChatApi(deps: ChatDeps): ChatApi {
       result.kind !== 'answered' || result.summary === undefined ? true : deps.delivery.summaryAllowed({ kind: 'summary', originId: userId, ...result.summary }),
     ]);
     if (!holds(tier.kind, result.rank) || !scoped) return { kind: 'refused' };
-    // A follow-up's result goes back only while its page is still there and still opens for the user, new or replayed.
-    if (pageId !== undefined && (await openPage(userId, pageId)) === null) return { kind: 'refused' };
     // The refusal above is decided first: a turn that failed is a server error only for a caller who still holds its rank.
     if (result.kind === 'failed') throw result.error;
     // Over the daily cap: nothing was stored, so there is no question to show, only the limit.
