@@ -572,9 +572,10 @@ export class ChatMemory {
       // Polls and their votes follow the same retention as the messages.
       const polls = await store.purgePolls(before);
       const reminders = await store.purgeChatReminders(before);
+      const ideas = await store.purgeIdeas(before);
       const statusAsks = await store.purgeStatusAsks(new Date(now.getTime() - STATUS_ASK_RETENTION_DAYS * 24 * 60 * 60 * 1000));
       await store.finishJobRun(key, now);
-      logger.info({ event: 'memory_purged', count, polls, reminders, statusAsks }, 'chat memory purged');
+      logger.info({ event: 'memory_purged', count, polls, reminders, ideas, statusAsks }, 'chat memory purged');
       return count;
     } catch (error) {
       await store.failJobRun(key).catch((failError: unknown) => logError(logger, failError, 'memory_purge_failed'));

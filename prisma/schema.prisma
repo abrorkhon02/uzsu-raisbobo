@@ -214,6 +214,16 @@ model WebSearchDailyUsage {
   @@map("web_search_daily_usage")
 }
 
+// Ideas per person per Berlin date that Rais offered to send to the developer; the cap is checked against it.
+model IdeaProposalDailyUsage {
+  telegramUserId BigInt @map("telegram_user_id")
+  day            String @db.VarChar(10)
+  proposals      Int
+
+  @@id([telegramUserId, day])
+  @@map("idea_proposal_daily_usage")
+}
+
 enum ReminderKind {
   BEFORE
   DUE
@@ -541,6 +551,23 @@ model ChatReminder {
   @@index([status, dueAt])
   @@index([chatId, status])
   @@map("chat_reminders")
+}
+
+// A feature idea Rais sent to the developer on a person's press. Decided rows are deleted after 180 days.
+model Idea {
+  id         String    @id @db.Uuid
+  createdAt  DateTime  @map("created_at") @db.Timestamptz(3)
+  askerId    BigInt    @map("asker_id")
+  chatId     BigInt    @map("chat_id")
+  tier       String    @db.VarChar(8)
+  title      String    @db.VarChar(80)
+  summary    String    @db.VarChar(600)
+  status     String    @db.VarChar(8)
+  decidedAt  DateTime? @map("decided_at") @db.Timestamptz(3)
+  notifiedAt DateTime? @map("notified_at") @db.Timestamptz(3)
+
+  @@index([status, createdAt])
+  @@map("ideas")
 }
 
 // Who is in which known UzSU group, recorded from joins, leaves, messages and the one-time import.

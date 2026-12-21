@@ -359,6 +359,33 @@ export interface ChatReminder {
 
 export type NewChatReminder = Pick<ChatReminder, 'chatId' | 'threadId' | 'createdBy' | 'createdByTier' | 'text' | 'dueAt' | 'repeat' | 'createdAt'>;
 
+export type IdeaTier = 'exec' | 'officer' | 'member';
+export type IdeaStatus = 'new' | 'taken' | 'skipped';
+
+/** A feature idea Rais sent to the developer when its asker pressed the card. */
+export interface Idea {
+  id: string;
+  createdAt: Date;
+  askerId: number;
+  chatId: number;
+  tier: IdeaTier;
+  title: string;
+  summary: string;
+  status: IdeaStatus;
+  decidedAt: Date | null;
+  /** Null until a digest included the idea. */
+  notifiedAt: Date | null;
+}
+
+export type NewIdea = Pick<Idea, 'createdAt' | 'askerId' | 'chatId' | 'tier' | 'title' | 'summary'>;
+
+export interface IdeaFilter {
+  status?: IdeaStatus;
+  /** True: only ideas a digest included. False: only ideas it has not. */
+  notified?: boolean;
+  limit: number;
+}
+
 /** Filters of the active reminders; both given means both must match. */
 export interface ReminderFilter {
   chatId?: number;
@@ -693,6 +720,20 @@ export interface Store extends ReminderStore {
   pruneMemberUsage(beforeDay: string): Promise<number>;
   /** Deletes the web search counts of every date before `beforeDay`; returns the count. */
   pruneWebSearchUsage(beforeDay: string): Promise<number>;
+  /** Stores a new idea with status `new` and no digest yet. */
+  createIdea(idea: NewIdea): Promise<Idea>;
+  /** Counts one idea proposal for this Telegram id and Berlin date; false, and counts nothing, when `cap` is already reached. Atomic. */
+  takeIdeaProposal(telegramUserId: number, day: string, cap: number): Promise<boolean>;
+  /** Ideas matching the filter, newest first. */
+  listIdeas(filter: IdeaFilter): Promise<Idea[]>;
+  /** Marks these ideas as included in a digest at `at`. */
+  markIdeasNotified(ids: readonly string[], at: Date): Promise<void>;
+  /** Decides a `new` idea; false, and no change, when it is missing or already decided. */
+  decideIdea(id: string, status: 'taken' | 'skipped', at: Date): Promise<boolean>;
+  /** Deletes decided ideas decided before the date, keeping `new` ones; returns the count. */
+  purgeIdeas(before: Date): Promise<number>;
+  /** Deletes the idea proposal counts of every date before `beforeDay`; returns the count. */
+  pruneIdeaProposalUsage(beforeDay: string): Promise<number>;
   /**
    * Absent -> running: inserts the key. False when any row already exists
    * (another tick, a second process, a failed run, or a finished one).

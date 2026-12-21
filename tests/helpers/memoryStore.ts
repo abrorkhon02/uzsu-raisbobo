@@ -45,6 +45,9 @@ import type {
   NewRegisterPerson,
   NewPoll,
   NewChatReminder,
+  Idea,
+  IdeaFilter,
+  NewIdea,
   ChatReminder,
   ReminderFilter,
   NewSavedFact,
@@ -86,6 +89,8 @@ export class MemoryStore extends MemoryReminderStore implements Store {
   readonly telegramIdByUsername = new Set<string>();
   readonly polls = new Map<string, Poll>();
   readonly chatReminders = new Map<string, ChatReminder>();
+  readonly ideas = new Map<string, Idea>();
+  readonly ideaProposals = new Map<string, { day: string; proposals: number }>();
   /** Current votes by "<poll id>:<telegram user id>". */
   readonly pollVotes = new Map<string, PollAnswer>();
   /** Group memberships by "<chat id>:<telegram user id>". */
@@ -1187,6 +1192,68 @@ export class MemoryStore extends MemoryReminderStore implements Store {
       }
     }
     return Promise.resolve(purged);
+  }
+
+  createIdea(idea: NewIdea): Promise<Idea> {
+    const saved: Idea = { id: randomUUID(), ...structuredClone(idea), status: 'new', decidedAt: null, notifiedAt: null };
+    this.ideas.set(saved.id, saved);
+    return Promise.resolve(structuredClone(saved));
+  }
+
+  takeIdeaProposal(telegramUserId: number, day: string, cap: number): Promise<boolean> {
+    const key = `${telegramUserId}:${day}`;
+    const row = this.ideaProposals.get(key) ?? { day, proposals: 0 };
+    if (row.proposals >= cap) return Promise.resolve(false);
+    row.proposals += 1;
+    this.ideaProposals.set(key, row);
+    return Promise.resolve(true);
+  }
+
+  listIdeas(filter: IdeaFilter): Promise<Idea[]> {
+    const found = [...this.ideas.values()]
+      .filter((i) => filter.status === undefined || i.status === filter.status)
+      .filter((i) => filter.notified === undefined || (i.notifiedAt !== null) === filter.notified)
+      .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime() || b.id.localeCompare(a.id))
+      .slice(0, filter.limit);
+    return Promise.resolve(structuredClone(found));
+  }
+
+  markIdeasNotified(ids: readonly string[], at: Date): Promise<void> {
+    for (const id of ids) {
+      const idea = this.ideas.get(id);
+      if (idea) idea.notifiedAt = at;
+    }
+    return Promise.resolve();
+  }
+
+  decideIdea(id: string, status: 'taken' | 'skipped', at: Date): Promise<boolean> {
+    const idea = this.ideas.get(id);
+    if (!idea || idea.status !== 'new') return Promise.resolve(false);
+    idea.status = status;
+    idea.decidedAt = at;
+    return Promise.resolve(true);
+  }
+
+  purgeIdeas(before: Date): Promise<number> {
+    let purged = 0;
+    for (const [id, idea] of this.ideas) {
+      if (idea.status !== 'new' && idea.decidedAt !== null && idea.decidedAt < before) {
+        this.ideas.delete(id);
+        purged += 1;
+      }
+    }
+    return Promise.resolve(purged);
+  }
+
+  pruneIdeaProposalUsage(beforeDay: string): Promise<number> {
+    let pruned = 0;
+    for (const [key, row] of this.ideaProposals) {
+      if (row.day < beforeDay) {
+        this.ideaProposals.delete(key);
+        pruned += 1;
+      }
+    }
+    return Promise.resolve(pruned);
   }
 
   createChatReminder(reminder: NewChatReminder): Promise<ChatReminder> {
