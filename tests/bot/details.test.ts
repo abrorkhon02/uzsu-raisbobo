@@ -1,0 +1,483 @@
+import { afterAll, describe, expect, it } from 'vitest';
+import type { AccessRegister } from '../../src/accessRegister';
+import type { BriefProvider } from '../../src/brief/types';
+import type { Transcriber } from '../../src/model/transcribe';
+import type { DetailsRequest } from '../../src/details/service';
+import { MemoryStore } from '../helpers/memoryStore';
+import { text } from '../helpers/fakeModel';
+import { createHarness, GROUP_ID, submitDetails, testPrisma, TG, usingPrisma, type Harness, type HarnessOptions } from '../helpers/harness';
+import { createHarness as createReminderHarness, GROUP, TG as R_TG } from '../helpers/reminderHarness';
+import { BOT_MENTION, groupText, photoMessage, privateChat, privateText, topicText, voiceMessage, type ApiCall } from '../helpers/telegram';
+import type { Update } from 'grammy/types';
+
+afterAll(async () => {
+  if (usingPrisma()) await testPrisma().$disconnect();
+});
+
+const DE_MEMBERS = -1001000000400;
+const PAGES = { origin: 'rais.example.org', shortName: 'rais_app' };
+const MINUTE = 60 * 1000;
+const HOUR = 60 * MINUTE;
+
+const PRIVATE_ASK = "Add your details and I'll answer that.";
+const GROUP_ASK = "Add your details first and I'll answer.";
+const PRIVATE_BUTTON = [{ text: 'Add your details', webApp: 'https://rais.example.org/app/details' }];
+const GROUP_BUTTON = [{ text: 'Add your details', url: 'https://t.me/raisbobo_test_bot/rais_app?startapp=details' }];
+
+/** TG.amina (owner) and TG.bek are execs; TG.member is a plain member of the members group. */
+const register: AccessRegister = {
+  on: true,
+  groups: [
+    { key: 'superheroes', chatId: GROUP_ID, country: 'DE', kind: 'exec' },
+    { key: 'de-members', chatId: DE_MEMBERS, country: 'DE', kind: 'members' },
+  ],
+  exec: [TG.amina.id, TG.bek.id],
+  brief: [],
+  mail: new Map(),
+  owner: TG.amina.id,
+  members: { dailyRequests: 100, maxAnswerTokens: 400 },
+};
+
+/** A bot with the form on where nobody submitted it. */
+async function newcomers(options: HarnessOptions = {}): Promise<Harness> {
+  const h = await createHarness({ register, pages: PAGES, newcomers: true, ...options });
+  h.tg.setStatus(GROUP_ID, TG.member.id, 'left');
+  h.tg.setStatus(DE_MEMBERS, TG.member.id, 'member');
+  return h;
+}
+
+/** A register entry; `knownBefore` marks it as one that existed when the form went live. */
+async function registerRow(h: Harness, id: number, fields: { email?: string; role?: string }, knownBefore: boolean): Promise<void> {
+  const row = await h.rawStore.insertRegisterPerson({ name: `Person ${id}`, telegramId: id, source: 'card', now: h.now.value, ...fields });
+  if (!knownBefore) return;
+  if (h.rawStore instanceof MemoryStore) h.rawStore.beforeDetails.add(row!.id);
+  else await testPrisma().registerPerson.update({ where: { id: row!.id }, data: { beforeDetails: true } });
+}
+
+/** The member day counters: a request or a voice note of a member's quota shows up here. */
+async function quotaRows(h: Harness): Promise<unknown[]> {
+  if (h.rawStore instanceof MemoryStore) return [...h.rawStore.memberUsage.values()];
+  return testPrisma().memberDailyUsage.findMany();
+}
+
+/** Gives a message the date a delivered message carries, as `h.send` does. */
+function dated(h: Harness, update: Update): Update {
+  return { ...update, message: { ...update.message!, date: Math.floor(h.now.value.getTime() / 1000) } };
+}
+
+/** The last text block of the model's first message in a request: the question itself. */
+function question(h: Harness, index = 0): string {
+  const content = h.model.requests[index]!.messages[0]!.content;
+  if (typeof content === 'string') return content;
+  return content.flatMap((b) => (b.type === 'text' ? [b.text] : [])).at(-1)!;
+}
+
+async function submit(h: Harness, userId: number): Promise<boolean> {
+  await submitDetails(h.rawStore, userId);
+  const resumed = h.app.details.submitted(userId);
+  await h.app.idle();
+  return resumed;
+}
+
+/** Nothing reached the model or a quota, and the chat got only the request for the form. */
+async function expectOnlyAsked(h: Harness, chatId: number, ask: string): Promise<void> {
+  expect(h.model.requests).toHaveLength(0);
+  expect(await quotaRows(h)).toEqual([]);
+  expect(h.tg.textsTo(chatId)).toEqual([ask]);
+}
+
+describe('who has to fill in the form', () => {
+  const who = TG.member;
+  it.each<[string, { email?: string; role?: string } | null, boolean, boolean, string, string]>([
+    ['a newcomer without a register row', null, false, false, 'required', PRIVATE_ASK],
+    ['a person whose register row was added later', { email: 'late@example.org', role: 'Helper' }, false, false, 'required', PRIVATE_ASK],
+    ['an earlier row with email and role', { email: 'early@example.org', role: 'Helper' }, true, false, 'none', 'Answer.'],
+    ['an earlier row without an email', { role: 'Helper' }, true, false, 'missing', 'Answer.'],
+    ['an earlier row without a role', { email: 'early@example.org' }, true, false, 'missing', 'Answer.'],
+    ['a person who submitted the form', null, false, true, 'none', 'Answer.'],
+  ])('judges %s', async (_name, row, knownBefore, submitted, need, reply) => {
+    const h = await newcomers();
+    if (row !== null) await registerRow(h, who.id, row, knownBefore);
+    if (submitted) await submitDetails(h.rawStore, who.id);
+    h.model.script(text('Answer.'));
+
+    await h.send(privateText(who, 'How much is membership?'));
+
+    expect(await h.app.details.need(who.id)).toBe(need);
+    expect(h.tg.textsTo(who.id)).toEqual([reply]);
+    expect(h.model.requests).toHaveLength(reply === 'Answer.' ? 1 : 0);
+  });
+
+  it.each([
+    ['without answer pages', undefined],
+    ['without a Mini App short name', { origin: 'rais.example.org' }],
+  ])('is off %s and says so in the log', async (_name, pages) => {
+    const h = await createHarness({ register, newcomers: true, ...(pages ? { pages } : {}) });
+    h.model.script(text('Answer.'));
+
+    await h.send(privateText(TG.bek, 'How much is membership?'));
+
+    expect(h.tg.textsTo(TG.bek.id)).toEqual(['Answer.']);
+    expect(h.logs.join('')).toContain('"event":"details_off"');
+  });
+
+  it('gives no answer when the store cannot say', async () => {
+    const h = await newcomers();
+    await submitDetails(h.rawStore, TG.member.id);
+    h.failStore('detailsStanding');
+    h.model.script(text('Answer.'));
+
+    await h.send(privateText(TG.member, 'How much is membership?'));
+
+    expect(h.model.requests).toHaveLength(0);
+    expect(await quotaRows(h)).toEqual([]);
+    expect(h.tg.textsTo(TG.member.id)).not.toContain('Answer.');
+  });
+});
+
+describe('every way of asking waits for the form', () => {
+  it('a private text of a member', async () => {
+    const h = await newcomers();
+    await h.send(privateText(TG.member, 'How much is membership?'));
+    await expectOnlyAsked(h, TG.member.id, PRIVATE_ASK);
+  });
+
+  it('a mention in a group', async () => {
+    const h = await newcomers();
+    await h.send(groupText(TG.member, DE_MEMBERS, `${BOT_MENTION} how much is membership?`));
+    await expectOnlyAsked(h, DE_MEMBERS, GROUP_ASK);
+  });
+
+  it('a mention in a forum topic', async () => {
+    const h = await newcomers();
+    await h.send(topicText(TG.amina, GROUP_ID, 55, `${BOT_MENTION} what is open?`));
+    await expectOnlyAsked(h, GROUP_ID, GROUP_ASK);
+    expect(h.tg.messagesIn(GROUP_ID, 55)).toHaveLength(1);
+  });
+
+  it('a voice message, which is neither downloaded nor transcribed', async () => {
+    const heard: unknown[] = [];
+    const transcribe: Transcriber = (audio) => {
+      heard.push(audio);
+      return Promise.resolve({ text: 'said' });
+    };
+    const h = await newcomers({ transcribe });
+    h.tg.addFile('fv', Buffer.from('OggS-fake-audio'));
+    await h.send(voiceMessage(TG.member, privateChat(TG.member), { id: 'fv', duration: 4 }));
+    expect(heard).toEqual([]);
+    expect(h.tg.downloads).toEqual([]);
+    await expectOnlyAsked(h, TG.member.id, PRIVATE_ASK);
+  });
+
+  it('an album of photos, none of which is downloaded', async () => {
+    const h = await newcomers();
+    h.tg.addFile('p1', Buffer.from('jpeg-1'));
+    h.tg.addFile('p2', Buffer.from('jpeg-2'));
+    const chat = privateChat(TG.member);
+    const album = { media_group_id: 'album-1' };
+    await h.deliver(dated(h, photoMessage(TG.member, chat, [{ id: 'p1', size: 6, width: 800 }], 'See this?', album)));
+    await h.deliver(dated(h, photoMessage(TG.member, chat, [{ id: 'p2', size: 6, width: 800 }], undefined, album)));
+    h.app.flushBursts();
+    await h.app.idle();
+    expect(h.tg.downloads).toEqual([]);
+    await expectOnlyAsked(h, TG.member.id, PRIVATE_ASK);
+  });
+
+  it('a burst of two messages', async () => {
+    const h = await newcomers();
+    await h.deliver(dated(h, privateText(TG.member, 'I have a question')));
+    await h.deliver(dated(h, privateText(TG.member, 'how much is membership?')));
+    h.app.flushBursts();
+    await h.app.idle();
+    await expectOnlyAsked(h, TG.member.id, PRIVATE_ASK);
+  });
+
+  it('a follow-up queued while the first question is still being looked at, and then only the follow-up is answered', async () => {
+    const h = await newcomers();
+    let release: () => void = () => undefined;
+    let entered: () => void = () => undefined;
+    const holding = new Promise<void>((resolve) => (release = resolve));
+    const reached = new Promise<void>((resolve) => (entered = resolve));
+    h.onStore('detailsStanding', (call) => {
+      if (call !== 1) return undefined;
+      entered();
+      return holding;
+    });
+    await h.deliver(dated(h, privateText(TG.member, 'Where is the ladder?')));
+    h.app.flushBursts();
+    await reached;
+    await h.deliver(dated(h, privateText(TG.member, 'the red one')));
+    h.app.flushBursts();
+    release();
+    await h.app.idle();
+    await expectOnlyAsked(h, TG.member.id, PRIVATE_ASK);
+
+    h.model.script(text('In the cellar.'));
+    await submit(h, TG.member.id);
+
+    expect(h.model.requests).toHaveLength(1);
+    expect(question(h)).toContain('the red one');
+    expect(question(h)).not.toContain('Where is the ladder?');
+  });
+
+  it('/brief', async () => {
+    const brief: BriefProvider = {
+      build: () =>
+        Promise.resolve({
+          message: { summary: 'The brief of the day.', details: [], linearUrl: null },
+          counts: { overdue: 0, dueToday: 0, stuck: 0, pulls: 0, failingCi: 0, healthDown: 0 },
+        }),
+    };
+    const h = await newcomers({ brief, briefTelegramId: TG.amina.id });
+    await h.send(privateText(TG.amina, '/brief'));
+    await expectOnlyAsked(h, TG.amina.id, PRIVATE_ASK);
+  });
+
+  it('/help of a member, which is a question like any other', async () => {
+    const h = await newcomers();
+    await h.send(privateText(TG.member, '/help'));
+    await expectOnlyAsked(h, TG.member.id, PRIVATE_ASK);
+  });
+
+  it.each([
+    ['in private', R_TG.amina.id, () => privateText(R_TG.amina, '/tasks'), PRIVATE_ASK],
+    ['in the department group', GROUP.chatId, () => groupText(R_TG.amina, GROUP.chatId, '/tasks', { message_thread_id: GROUP.opsTopic, is_topic_message: true }), GROUP_ASK],
+  ])('/tasks %s', async (_name, chatId, update, ask) => {
+    const h = await createReminderHarness({ pages: PAGES });
+    h.tg.reset();
+
+    await h.send(update());
+
+    expect(h.model.requests).toHaveLength(0);
+    expect(h.tg.textsTo(chatId)).toEqual([ask]);
+  });
+});
+
+describe('what needs no form', () => {
+  it.each<[string, () => Update, number, string]>([
+    ['/start of a member', () => privateText(TG.member, '/start'), TG.member.id, "I'm Rais, the elder of UzSU"],
+    ['/start of an exec', () => privateText(TG.amina, '/start'), TG.amina.id, 'Ask me about UzSU or your Linear tasks'],
+    ['/help of an exec in private', () => privateText(TG.amina, '/help'), TG.amina.id, '/tasks: your open tasks'],
+    ['/access of the owner', () => privateText(TG.amina, '/access'), TG.amina.id, 'Access · on'],
+    ['/whatsnew', () => privateText(TG.member, '/whatsnew'), TG.member.id, "What's new"],
+    ['/ideas', () => privateText(TG.amina, '/ideas'), TG.amina.id, 'idea'],
+    ['/dev', () => privateText(TG.amina, '/dev the lamp is out'), TG.amina.id, 'Passed on.'],
+  ])('%s is answered', async (_name, update, chatId, expected) => {
+    const h = await newcomers();
+
+    await h.send(update());
+
+    expect(h.tg.textsTo(chatId)).toHaveLength(1);
+    expect(h.tg.textsTo(chatId)[0]!.toLowerCase()).toContain(expected.toLowerCase());
+    expect(h.model.requests).toHaveLength(0);
+  });
+});
+
+describe('asking for the form', () => {
+  const sentTo = (h: Harness, chatId: number): ApiCall => h.tg.messagesTo(chatId)[0]!;
+
+  it('offers the Mini App button in a private chat', async () => {
+    const h = await newcomers();
+    await h.send(privateText(TG.member, 'How much is membership?'));
+    expect(h.tg.textsTo(TG.member.id)).toEqual([PRIVATE_ASK]);
+    expect(h.tg.message(TG.member.id, sentTo(h, TG.member.id).messageId!).buttons).toEqual(PRIVATE_BUTTON);
+  });
+
+  it('offers a link to the Mini App in a group, as a reply to the question', async () => {
+    const h = await newcomers();
+    const update = groupText(TG.member, DE_MEMBERS, `${BOT_MENTION} hi?`);
+    await h.send(update);
+    expect(h.tg.textsTo(DE_MEMBERS)).toEqual([GROUP_ASK]);
+    expect(h.tg.message(DE_MEMBERS, sentTo(h, DE_MEMBERS).messageId!).buttons).toEqual(GROUP_BUTTON);
+    expect(sentTo(h, DE_MEMBERS).payload.reply_parameters).toMatchObject({ message_id: update.message!.message_id });
+  });
+
+  it('does not ask one person again in one chat until ten minutes have passed', async () => {
+    const h = await newcomers();
+    await h.send(privateText(TG.member, 'one'));
+    h.now.value = new Date(h.now.value.getTime() + 10 * MINUTE - 1);
+    await h.send(privateText(TG.member, 'two'));
+    expect(h.tg.textsTo(TG.member.id)).toEqual([PRIVATE_ASK]);
+
+    h.now.value = new Date(h.now.value.getTime() + 1);
+    await h.send(privateText(TG.member, 'three'));
+
+    expect(h.tg.textsTo(TG.member.id)).toEqual([PRIVATE_ASK, PRIVATE_ASK]);
+  });
+
+  it('asks a second person in the same group too', async () => {
+    const h = await newcomers();
+    await h.send(groupText(TG.amina, GROUP_ID, `${BOT_MENTION} one?`));
+    await h.send(groupText(TG.bek, GROUP_ID, `${BOT_MENTION} two?`));
+    expect(h.tg.textsTo(GROUP_ID)).toEqual([GROUP_ASK, GROUP_ASK]);
+  });
+
+  it('asks again at once after a request that did not go out', async () => {
+    const h = await newcomers();
+    h.tg.failNext('sendMessage', 400, 'Bad Request: chat not found', TG.member.id);
+    await h.send(privateText(TG.member, 'one'));
+    expect(h.tg.textsTo(TG.member.id)).toEqual([]);
+
+    await h.send(privateText(TG.member, 'two'));
+
+    expect(h.tg.textsTo(TG.member.id)).toEqual([PRIVATE_ASK]);
+  });
+});
+
+describe('the held question', () => {
+  it('is answered once when the form is saved', async () => {
+    const h = await newcomers();
+    await h.send(privateText(TG.member, 'How much is membership?'));
+    h.model.script(text('Twenty euros.'), text('Twenty euros again.'));
+
+    expect(await submit(h, TG.member.id)).toBe(true);
+    expect(await submit(h, TG.member.id)).toBe(false);
+
+    expect(h.model.requests).toHaveLength(1);
+    expect(question(h)).toContain('How much is membership?');
+    expect(h.tg.textsTo(TG.member.id)).toEqual([PRIVATE_ASK, 'Twenty euros.']);
+  });
+
+  it('is answered in the chat and topic it was asked in', async () => {
+    const h = await newcomers();
+    const update = topicText(TG.amina, GROUP_ID, 55, `${BOT_MENTION} what is open?`);
+    await h.send(update);
+    h.model.script(text('Nothing.'));
+
+    await submit(h, TG.amina.id);
+
+    const answer = h.tg.messagesTo(GROUP_ID)[1]!;
+    expect(answer.payload.text).toBe('Nothing.');
+    expect(answer.payload.message_thread_id).toBe(55);
+    expect(answer.payload.reply_parameters).toMatchObject({ message_id: update.message!.message_id });
+  });
+
+  it('is only the latest question of a person', async () => {
+    const h = await newcomers();
+    await h.send(privateText(TG.member, 'Where is the ladder?'));
+    await h.send(privateText(TG.member, 'How much is membership?'));
+    h.model.script(text('Twenty euros.'), text('In the cellar.'));
+
+    await submit(h, TG.member.id);
+
+    expect(h.model.requests).toHaveLength(1);
+    expect(question(h)).toContain('How much is membership?');
+  });
+
+  it('gets nothing when the person lost access meanwhile, not even a download or a quota', async () => {
+    const heard: unknown[] = [];
+    const transcribe: Transcriber = (audio) => {
+      heard.push(audio);
+      return Promise.resolve({ text: 'said' });
+    };
+    const h = await newcomers({ transcribe });
+    h.tg.addFile('fv', Buffer.from('OggS-fake-audio'));
+    await h.send(voiceMessage(TG.member, privateChat(TG.member), { id: 'fv', duration: 4 }));
+    h.tg.setStatus(DE_MEMBERS, TG.member.id, 'left');
+    h.now.value = new Date(h.now.value.getTime() + HOUR);
+    h.model.script(text('Answer.'));
+
+    expect(await submit(h, TG.member.id)).toBe(true);
+
+    expect(h.tg.downloads).toEqual([]);
+    expect(heard).toEqual([]);
+    await expectOnlyAsked(h, TG.member.id, PRIVATE_ASK);
+  });
+
+  it.each([
+    ['is still answered a millisecond short of a day later', 24 * HOUR - 1, true, [PRIVATE_ASK, 'Twenty euros.']],
+    ['is gone a day later', 24 * HOUR, false, [PRIVATE_ASK]],
+  ])('%s', async (_name, wait, resumed, texts) => {
+    const h = await newcomers();
+    await h.send(privateText(TG.member, 'How much is membership?'));
+    h.now.value = new Date(h.now.value.getTime() + wait);
+    h.model.script(text('Twenty euros.'));
+
+    expect(await submit(h, TG.member.id)).toBe(resumed);
+
+    expect(h.tg.textsTo(TG.member.id)).toEqual(texts);
+  });
+
+  it('is dropped, oldest first, when the 501st person waits', async () => {
+    const h = await newcomers();
+    const request = (userId: number): DetailsRequest => ({ audience: { kind: 'private', userId, rank: 'member' }, placement: {}, resume: () => Promise.resolve() });
+    for (let userId = 1; userId <= 501; userId++) expect(await h.app.details.admit(request(userId))).toBe(false);
+
+    expect(h.app.details.submitted(1)).toBe(false);
+    expect(h.app.details.submitted(2)).toBe(true);
+    expect(h.app.details.submitted(501)).toBe(true);
+    await h.app.idle();
+  });
+
+  it('goes on at once when the form is saved between the two reads, without asking', async () => {
+    const h = await newcomers();
+    h.onStore('detailsStanding', (call) => (call === 2 ? submitDetails(h.rawStore, TG.member.id) : undefined));
+    h.model.script(text('Twenty euros.'));
+
+    await h.send(privateText(TG.member, 'How much is membership?'));
+
+    expect(h.tg.textsTo(TG.member.id)).toEqual(['Twenty euros.']);
+    expect(await submit(h, TG.member.id)).toBe(false);
+  });
+
+  it('is answered once when the saved form resumes it between the two reads', async () => {
+    const h = await newcomers();
+    h.onStore('detailsStanding', async (call) => {
+      if (call !== 2) return;
+      await submitDetails(h.rawStore, TG.member.id);
+      h.app.details.submitted(TG.member.id);
+    });
+    h.model.script(text('Twenty euros.'), text('Twenty euros again.'));
+
+    await h.send(privateText(TG.member, 'How much is membership?'));
+
+    expect(h.model.requests).toHaveLength(1);
+    expect(h.tg.textsTo(TG.member.id)).toEqual(['Twenty euros.']);
+  });
+
+  const exec: AccessRegister = {
+    on: true,
+    groups: [{ key: 'superheroes', chatId: GROUP.chatId, country: 'DE', kind: 'exec' }],
+    exec: [R_TG.amina.id, R_TG.bek.id],
+    brief: [],
+    mail: new Map(),
+    members: { dailyRequests: 50, maxAnswerTokens: 400 },
+  };
+
+  const privateTasks = (): Update => privateText(R_TG.amina, '/tasks');
+  const groupTasks = (): Update => groupText(R_TG.amina, GROUP.chatId, '/tasks', { message_thread_id: GROUP.opsTopic, is_topic_message: true });
+
+  it.each([
+    ['in private for a person who is still an exec', R_TG.amina.id, privateTasks, false, 2],
+    ['in private for a person who lost the exec status', R_TG.amina.id, privateTasks, true, 1],
+    ['in the department group for a person who is still an exec', GROUP.chatId, groupTasks, false, 2],
+    ['in the department group for a person who lost the exec status', GROUP.chatId, groupTasks, true, 1],
+  ])('resumes /tasks %s with the right messages', async (_name, chatId, update, lost, messages) => {
+    const h = await createReminderHarness({ register: exec, pages: PAGES });
+    h.tg.reset();
+    await h.send(update());
+    // The cached membership is still fresh, so only a new lookup sees the change.
+    if (lost) h.tg.setStatus(GROUP.chatId, R_TG.amina.id, 'left');
+    await submitDetails(h.store, R_TG.amina.id);
+
+    expect(h.full.details.submitted(R_TG.amina.id)).toBe(true);
+    await h.full.idle();
+
+    expect(h.tg.textsTo(chatId)).toHaveLength(messages);
+  });
+
+  it('never puts the question into the logs', async () => {
+    const h = await newcomers();
+    await h.send(privateText(TG.member, 'Where is the purple ladder 4471?'));
+    await h.send(groupText(TG.amina, GROUP_ID, `${BOT_MENTION} where is the green crate 9902?`));
+    h.model.script(text('Cellar.'), text('Attic.'));
+    await submit(h, TG.member.id);
+    await submit(h, TG.amina.id);
+
+    const logged = h.logs.join('');
+    expect(logged).toContain('"event":"details_required"');
+    expect(logged).toContain('"event":"details_resumed"');
+    expect(logged).not.toContain('purple ladder');
+    expect(logged).not.toContain('green crate');
+  });
+});

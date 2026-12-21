@@ -417,5 +417,5 @@ Overrules: none; extends D-047 and D-053.
 Decision: a newcomer Rais knows nothing about fills in the form before he answers. A person already in the register on the day the form goes live is answered as before; when details are missing, Rais adds a short, funny note with a button, at most once in three days for each person. The form design and its four Telegram messages are approved.
 Why: owner, 2026-12-22, "if we don't have information about the user, newcomer, okay, fill in the form ... concerning the users that are already there, how about Rais will be still answering them ... a button or a short note ... in a funny way". The three days are a choice of the build, so that the note stays funny.
 Storage: what a person types about themselves is kept apart from the register. The Linear sync links accounts by the register's email and roles are matched by the register's name, so a typed value there could widen access.
-Status: in progress.
+Status: server gate built, routes, note and welcome in progress.
 Overrules: D-054 for people already in the register.

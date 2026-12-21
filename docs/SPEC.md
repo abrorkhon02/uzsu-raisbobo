@@ -1277,6 +1277,14 @@ Prisma models (message content only in `ChatMessage` and `SavedFact`, see
   message the owner sent for the development session, and read at. An unread row
   is kept; a row read more than 30 days ago is deleted by the sweep. See
   "Development channel".
+- `MemberDetails` (table `member_details`): Telegram id (primary key), full name
+  (up to 64 characters), email (lowercased, up to 254, not unique), position (up
+  to 64), created at and updated at: what a person typed about themselves. See
+  "Details form".
+- `RegisterPerson` (table `register_people`, see "Access") also carries
+  `before_details`, true only for the entries that existed when the details form
+  went live, and `details_note_at`, the time of the last note asking for missing
+  details (not written yet).
 - `MailCursor`: mailbox label (primary key), IMAP `UIDVALIDITY`, the last uid
   passed, `failedUids` (owed uids with their counts of witnessed failures) and
   `owedAfter` (where the owed round-robin resumes), so the next watch run
@@ -1364,6 +1372,58 @@ the database and sets `read_at`; Rais does not answer them.
   stored and its new text is not kept in chat memory either.
 - `/dev` is listed in the command menu of the owner's private chat only.
 - Logs: event name, row id and booleans only. Never the text, file id or names.
+
+## Details form
+
+Rais asks a newcomer for their details before he answers (D-055). The rule is on
+only while both the public host and the Mini App short name
+(`RAIS_WEBAPP_SHORTNAME`) are set, since nobody could open the form otherwise;
+the start logs `details_off` when it is off. The code is `src/details/`. The
+rule is asked after admission and never grants or changes access.
+
+**Who.** For each person the need is one of:
+
+- `required`: no submitted form, and no register entry that existed when the
+  form went live (`register_people.before_details`). Nothing is answered before
+  the form: no model call, no file download, no transcription, no quota used.
+- `missing`: an earlier register entry, no submitted form, and no email or no
+  role. Answered as usual. The note that asks for the rest is not built yet.
+- `none`: a submitted form, or an earlier entry with both email and role.
+
+A store failure gives no answer.
+
+**What waits.** Every question in private, in a group or in a topic, voice and
+video messages, files, albums and bursts, queued follow-ups, a member's
+`/help`, `/brief`, `/tasks` (private and department group) and the send of the
+web chat. Not gated, since they call no model: `/start`, an exec's `/help` in
+private, the owner's `/access`, `/whatsnew`, `/ideas`, `/dev`, the other
+reminder commands and card buttons.
+
+**The request.** One reply with one button, where the question was asked.
+Private: "Add your details and I'll answer that." with a Mini App button to
+`/app/details`. Group: "Add your details first and I'll answer." with a
+`t.me` link that opens the Mini App with `startapp=details`. The button reads
+"Add your details". It is not repeated to one person in one chat for ten
+minutes; a request that did not go out does not count.
+
+**The held question.** One per person, the latest, for 24 hours, at most 500
+people (the oldest is dropped), in memory only and gone after a restart. Saving
+the form resumes it once, with a fresh admission and the usual quotas, in the
+chat and topic it was asked in; without access by then nothing is answered. A
+held `/tasks` asks Telegram again for the exec status. The routes that save the
+form are not built yet.
+
+**Web chat.** A send answers `409` with `{"state":"details"}`, and nothing is
+stored, asked or counted; the same client id works after the form. A caller
+without access, or without the rank of the page a follow-up names, gets the
+usual `403`.
+
+**Separation.** What a person types stays in `member_details`. It never reaches
+`register_people`, the Linear matching, the Structure roles or a tier: it is a
+claim, not a proof. Two people may give the same email and are never merged.
+
+**Logs.** `details_off`, `details_required` (state `asked`, `quiet` or
+`unsent`) and `details_resumed`; never a name, id, email or question text.
 
 ## Morning brief
 
