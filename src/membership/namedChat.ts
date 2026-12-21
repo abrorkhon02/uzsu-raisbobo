@@ -1,3 +1,4 @@
+import { formsOf, shownAccount, type ShownPerson } from '../details/people';
 import type { RegisterPerson, Store } from '../store/types';
 import { nameWords } from '../text';
 
@@ -91,13 +92,19 @@ export async function groupsNamedIn(
   return whole.filter((_, index) => now[index] === 'allowed').map(({ chatId, title }) => ({ chatId, title }));
 }
 
-/** The current members of a chat, as entries of the given register; members without an entry are only counted. */
+/** The current members of a chat, by their details form and their entry in the given register; members with neither are only counted. */
 export async function chatRoster(
   chatId: number,
   register: readonly RegisterPerson[],
-  store: Pick<Store, 'listGroupMemberships'>,
-): Promise<{ known: number; people: RegisterPerson[]; notInRegister: number }> {
+  store: Pick<Store, 'listGroupMemberships' | 'listMemberDetails'>,
+): Promise<{ known: number; people: ShownPerson[]; notInRegister: number }> {
   const members = new Set((await store.listGroupMemberships(chatId)).filter((row) => row.status === 'member').map((row) => row.telegramId));
-  const people = register.filter((person) => person.telegramId !== null && members.has(person.telegramId));
+  const forms = await formsOf(store, [...members]);
+  const entries = register.filter((person) => person.telegramId !== null && members.has(person.telegramId));
+  const withEntry = new Set(entries.map((person) => person.telegramId));
+  const people = [
+    ...entries.map((person) => shownAccount(person, forms.get(person.telegramId!))!),
+    ...[...members].filter((id) => !withEntry.has(id)).flatMap((id) => shownAccount(null, forms.get(id)) ?? []),
+  ];
   return { known: members.size, people, notInRegister: members.size - people.length };
 }

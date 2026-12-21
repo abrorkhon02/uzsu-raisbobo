@@ -124,7 +124,7 @@ describe('resolveInvitees', () => {
     );
     for (let n = 0; n < INVITEE_REGISTER_SCAN; n += 1) {
       const id = `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
-      const filler: RegisterPerson = { id, name: `Filler ${n}`, telegramId: null, telegramUsername: null, email: null, linearId: null, country: null, team: null, role: null, source: 'people', updatedBy: null, createdAt: NOW, updatedAt: NOW };
+      const filler: RegisterPerson = { id, name: `Filler ${n}`, telegramId: null, telegramIdByUsername: false, telegramUsername: null, email: null, linearId: null, country: null, team: null, role: null, source: 'people', updatedBy: null, createdAt: NOW, updatedAt: NOW };
       store.register.set(id, filler);
     }
 

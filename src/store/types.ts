@@ -579,6 +579,8 @@ export interface RegisterPerson extends RegisterFields {
   /** The Linear user id the Linear sync matched or inserted; survives an email edit. */
   linearId: string | null;
   telegramId: number | null;
+  /** The Telegram id was attached because its account held the entry's username: it does not prove who the person is. */
+  telegramIdByUsername: boolean;
   source: RegisterSource;
   updatedBy: number | null;
   createdAt: Date;
@@ -602,6 +604,8 @@ export interface RegisterQuery {
   /** Part of the role, case-insensitive. */
   role?: string;
   country?: RegisterCountry;
+  /** Only the entries of these Telegram ids. */
+  telegramIds?: readonly number[];
   limit: number;
 }
 
@@ -637,6 +641,12 @@ export interface MemberDetails {
   position: string;
   createdAt: Date;
   updatedAt: Date;
+}
+
+/** Which submitted forms to read; every filter given applies, and without one all are read. */
+export interface MemberDetailsQuery {
+  telegramIds?: readonly number[];
+  email?: string;
 }
 
 export type NewMemberDetails = Pick<MemberDetails, 'telegramId' | 'fullName' | 'email' | 'position'> & { now: Date };
@@ -1026,6 +1036,8 @@ export interface Store extends ReminderStore {
    */
   matchRegisterPeople(key: string, options?: { email?: boolean }): Promise<RegisterPerson[]>;
   getMemberDetails(telegramId: number): Promise<MemberDetails | null>;
+  /** Submitted forms, oldest first. */
+  listMemberDetails(query?: MemberDetailsQuery): Promise<MemberDetails[]>;
   /** Stores what a person typed about themselves, replacing what they typed before; the first submission's time stays. */
   saveMemberDetails(details: NewMemberDetails): Promise<void>;
   detailsStanding(telegramId: number): Promise<DetailsStanding>;

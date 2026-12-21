@@ -38,6 +38,7 @@ import type {
   NewDevMessage,
   NewMemberDetails,
   MemberDetails,
+  MemberDetailsQuery,
   DetailsStanding,
   NewIdea,
   ChatMessageQuery,
@@ -122,6 +123,7 @@ function toRegisterPerson(row: RegisterRow): RegisterPerson {
     id: row.id,
     name: row.name,
     telegramId: row.telegramId === null ? null : Number(row.telegramId),
+    telegramIdByUsername: row.telegramIdByUsername,
     telegramUsername: row.telegramUsername,
     email: row.email,
     linearId: row.linearId,
@@ -958,6 +960,7 @@ export class PrismaStore extends PrismaReminderStore implements Store {
         ...(query.team === undefined ? {} : { team: contains(query.team) }),
         ...(query.role === undefined ? {} : { role: contains(query.role) }),
         ...(query.country === undefined ? {} : { country: query.country }),
+        ...(query.telegramIds === undefined ? {} : { telegramId: { in: query.telegramIds.map((id) => BigInt(id)) } }),
       },
       orderBy: [{ name: 'asc' }, { createdAt: 'asc' }],
       take: Math.max(0, query.limit),
@@ -1018,6 +1021,17 @@ export class PrismaStore extends PrismaReminderStore implements Store {
   async getMemberDetails(telegramId: number): Promise<MemberDetails | null> {
     const row = await this.prisma.memberDetails.findUnique({ where: { telegramId: BigInt(telegramId) } });
     return row && { ...row, telegramId: Number(row.telegramId) };
+  }
+
+  async listMemberDetails({ telegramIds, email }: MemberDetailsQuery = {}): Promise<MemberDetails[]> {
+    const rows = await this.prisma.memberDetails.findMany({
+      where: {
+        ...(telegramIds === undefined ? {} : { telegramId: { in: telegramIds.map((id) => BigInt(id)) } }),
+        ...(email === undefined ? {} : { email: normalizeEmail(email) }),
+      },
+      orderBy: [{ createdAt: 'asc' }, { telegramId: 'asc' }],
+    });
+    return rows.map((row) => ({ ...row, telegramId: Number(row.telegramId) }));
   }
 
   async saveMemberDetails(details: NewMemberDetails): Promise<void> {
