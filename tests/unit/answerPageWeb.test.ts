@@ -1,100 +1,17 @@
-import { createHmac } from 'node:crypto';
-import { request as httpRequest, type IncomingMessage, type ServerResponse } from 'node:http';
 import { Readable } from 'node:stream';
-import type { Api } from 'grammy';
+import type { IncomingMessage, ServerResponse } from 'node:http';
 import { afterEach, describe, expect, it } from 'vitest';
-import { Access } from '../../src/access';
-import { parseAccessRegister } from '../../src/accessRegister';
 import { createLogger } from '../../src/logger';
 import { purgeAnswerPages } from '../../src/pages/answerPages';
-import { People } from '../../src/people';
-import type { AnswerPage, Store } from '../../src/store/types';
+import type { Store } from '../../src/store/types';
 import { createWebHandler, startWebServer, type WebServer } from '../../src/web/server';
+import { access, DAY, EXEC, MEMBER, NOW, OFFICER, page, send, signed, STRANGER, TOKEN, type Raw } from '../helpers/answerPageWeb';
 import { makeStore } from '../helpers/harness';
-
-const TOKEN = '123456:TEST-token-for-page-api';
-const NOW = new Date('2026-12-21T10:00:00.000Z');
-const NOW_S = Math.floor(NOW.getTime() / 1000);
-const DAY = 24 * 60 * 60 * 1000;
-
-const EXEC_GROUP = -1001000000001;
-const MEMBERS_GROUP = -1001000000003;
-const EXEC = 7001;
-const OFFICER = 7005;
-const MEMBER = 7006;
-const STRANGER = 7099;
 
 const OPEN_ID = 'openopenopenopenopen_-';
 const PRIVATE_ID = 'privprivprivprivpriv_-';
 const OLD_ID = 'oldoldoldoldoldoldold_';
 const MISSING_ID = 'missmissmissmissmiss_-';
-
-const people = new People([{ name: 'Amina', telegramId: EXEC, linearEmail: 'amina@uzsu.example' }]);
-const register = parseAccessRegister(
-  JSON.stringify({
-    groups: [
-      { key: 'superheroes', chatId: EXEC_GROUP, country: 'DE', kind: 'exec' },
-      { key: 'de-members', chatId: MEMBERS_GROUP, country: 'DE', kind: 'members' },
-    ],
-    exec: [EXEC],
-    owner: EXEC,
-    members: { dailyRequests: 10 },
-  }),
-  { people, groupChatId: EXEC_GROUP },
-);
-
-/** Telegram answers getChatMember from a table keyed "chat:user"; a missing key is "left". */
-const STATUSES: Record<string, string> = {
-  [`${EXEC_GROUP}:${EXEC}`]: 'member',
-  [`${EXEC_GROUP}:${OFFICER}`]: 'administrator',
-  [`${MEMBERS_GROUP}:${MEMBER}`]: 'member',
-};
-const telegram = {
-  getChatMember: (chatId: number, userId: number) => Promise.resolve({ status: STATUSES[`${chatId}:${userId}`] ?? 'left' }),
-} as unknown as Api;
-const access = new Access({ api: telegram, people, register, clock: () => NOW, logger: createLogger('silent') });
-
-function signed(userId: number, token = TOKEN): string {
-  const fields: Record<string, string> = { auth_date: String(NOW_S - 60), user: JSON.stringify({ id: userId, first_name: 'Test' }) };
-  const check = Object.keys(fields)
-    .sort()
-    .map((key) => `${key}=${fields[key]}`)
-    .join('\n');
-  const secret = createHmac('sha256', 'WebAppData').update(token).digest();
-  return new URLSearchParams({ ...fields, hash: createHmac('sha256', secret).update(check).digest('hex') }).toString();
-}
-
-function page(id: string, overrides: Partial<AnswerPage> = {}): AnswerPage {
-  return {
-    id,
-    chatId: EXEC_GROUP,
-    askerId: EXEC,
-    threadId: null,
-    requiredTier: 'exec',
-    question: 'Who is on the Bonn team?',
-    markdown: 'Summary.\n\n- Aziza\n- Bek',
-    createdAt: new Date(NOW.getTime() - 2 * DAY),
-    ...overrides,
-  };
-}
-
-interface Raw {
-  status: number;
-  headers: Record<string, string | string[] | undefined>;
-  body: string;
-}
-
-function send(port: number, method: string, path: string, body: string | null, headers: Record<string, string> = {}): Promise<Raw> {
-  return new Promise((resolve, reject) => {
-    const req = httpRequest({ host: '127.0.0.1', port, method, path, headers: { connection: 'close', ...headers } }, (res) => {
-      const chunks: Buffer[] = [];
-      res.on('data', (chunk: Buffer) => chunks.push(chunk));
-      res.on('end', () => resolve({ status: res.statusCode ?? 0, headers: res.headers, body: Buffer.concat(chunks).toString('utf8') }));
-    });
-    req.on('error', reject);
-    req.end(body);
-  });
-}
 
 const JSON_HEADERS = { 'content-type': 'application/json' };
 const open = (port: number, id: string, initData: string, headers: Record<string, string> = {}): Promise<Raw> =>
@@ -192,12 +109,12 @@ describe('answer page API', () => {
     const shell = await send(port, 'GET', `/a/${OPEN_ID}`, null);
     expect(shell.status).toBe(200);
     expect(shell.headers['content-security-policy']).toBe(
-      "default-src 'none'; script-src 'self' 'unsafe-inline' https://telegram.org; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors https://web.telegram.org https://*.telegram.org",
+      "default-src 'none'; script-src 'self' https://telegram.org; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors https://web.telegram.org https://*.telegram.org",
     );
     expect(shell.headers['cache-control']).toBe('no-store');
     expect(shell.headers['x-frame-options']).toBeUndefined();
     expect(shell.body).toContain('https://telegram.org/js/telegram-web-app.js');
-    expect(shell.body).toContain('/api/answers/');
+    expect(shell.body).toContain('/a/assets/page.js?v=');
     const privacy = await send(port, 'GET', '/privacy', null);
     expect(privacy.headers['content-security-policy']).toBe(
       "default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",

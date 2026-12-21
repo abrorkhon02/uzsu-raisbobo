@@ -9,6 +9,7 @@ import { isPageId, PAGE_DAYS } from '../pages/answerPages';
 import { verifyInitData } from '../pages/initData';
 import { mayOpenPage } from '../pages/pageAccess';
 import type { Store } from '../store/types';
+import { answerPageFiles } from './answerPage';
 import { homePage, type HomePage } from './home';
 import { PAGES, privacyPage } from './pages';
 
@@ -33,7 +34,7 @@ const PERMISSION_NAMES: Readonly<Record<string, string>> = {
   [SCOPE_MEET_SETTINGS]: 'Edit and view settings for Google Meet calls Rais creates',
 };
 
-type Route = 'home' | 'privacy' | 'start' | 'callback' | 'page' | 'pageApi';
+type Route = 'home' | 'privacy' | 'start' | 'callback' | 'page' | 'pageApi' | 'pageAsset';
 
 /** What the answer page routes need; without it they answer 404. */
 export interface PagesDeps {
@@ -46,7 +47,7 @@ export interface PagesDeps {
 
 /** The answer page shell: allows Telegram's script and framing, and nothing else beyond its own origin. */
 export const PAGE_CSP =
-  "default-src 'none'; script-src 'self' 'unsafe-inline' https://telegram.org; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors https://web.telegram.org https://*.telegram.org";
+  "default-src 'none'; script-src 'self' https://telegram.org; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors https://web.telegram.org https://*.telegram.org";
 
 const PAGE_API_MAX_BODY_BYTES = 16 * 1024;
 const RATE_LIMIT_PER_MINUTE = 60;
@@ -111,23 +112,6 @@ function callbackReply(outcome: CallbackOutcome): Reply {
       return { status: 502, body: PAGES.failed() };
   }
 }
-
-
-const PAGE_SHELL = `<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Rais</title>
-<script src="https://telegram.org/js/telegram-web-app.js"></script></head>
-<body><pre id="out">Loading</pre>
-<script>
-(function () {
-  var id = location.pathname.split('/').pop();
-  fetch('/api/answers/' + encodeURIComponent(id), {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ initData: window.Telegram && window.Telegram.WebApp ? window.Telegram.WebApp.initData : '' })
-  }).then(function (r) { return r.text(); }).then(function (t) { document.getElementById('out').textContent = t; });
-})();
-</script></body></html>
-`;
 
 /** The key a request is rate limited under: X-Real-IP only when the peer is the local proxy, else the peer address. */
 export function clientKey(request: Pick<IncomingMessage, 'headers' | 'socket'>): string {
@@ -214,11 +198,27 @@ async function pageApiReply(id: string, request: IncomingMessage, pages: PagesDe
   });
 }
 
-function matchPage(pathname: string): { route: 'page' | 'pageApi'; id: string } | null {
+/** The route of an answer page URL and its id, or for an asset its file name. */
+function matchPage(pathname: string): { route: 'page' | 'pageApi' | 'pageAsset'; id: string } | null {
+  const asset = /^\/a\/assets\/([^/]+)$/.exec(pathname);
+  if (asset !== null) return { route: 'pageAsset', id: asset[1]! };
   const page = /^\/a\/([^/]+)$/.exec(pathname);
   if (page !== null) return { route: 'page', id: page[1]! };
   const api = /^\/api\/answers\/([^/]+)$/.exec(pathname);
   return api !== null ? { route: 'pageApi', id: api[1]! } : null;
+}
+
+/** A file of the answer page: versioned by the shell's ?v=, so it is cached for a year. */
+function pageAssetReply(file: string, method: string | undefined, siteDir: string | undefined): Reply {
+  if (method !== 'GET') return { status: 405, body: PAGES.methodNotAllowed(), headers: { allow: 'GET' } };
+  const asset = answerPageFiles(siteDir).assets.get(file);
+  if (asset === undefined) return { status: 404, body: PAGES.notFound() };
+  return {
+    status: 200,
+    body: asset.body,
+    contentType: asset.type,
+    headers: { 'content-security-policy': PAGE_CSP, 'cache-control': 'public, max-age=31536000, immutable' },
+  };
 }
 
 async function routeReply(route: Route, url: URL, request: IncomingMessage, calendar: CalendarService | null, home: HomePage | null): Promise<Reply> {
@@ -267,11 +267,13 @@ export function createWebHandler(
       if (pageMatch !== null) {
         route = pageMatch.route;
         pageId = pageMatch.id;
-        if (options.pages === undefined || !isPageId(pageMatch.id)) reply = { status: 404, body: PAGES.notFound() };
-        else if (route === 'page') {
+        if (options.pages === undefined || (route !== 'pageAsset' && !isPageId(pageMatch.id))) reply = { status: 404, body: PAGES.notFound() };
+        else if (route === 'pageAsset') {
+          reply = pageAssetReply(pageMatch.id, request.method, options.siteDir);
+        } else if (route === 'page') {
           reply =
             request.method === 'GET'
-              ? { status: 200, body: PAGE_SHELL, headers: { 'content-security-policy': PAGE_CSP, 'cache-control': 'no-store' } }
+              ? { status: 200, body: answerPageFiles(options.siteDir).shell, headers: { 'content-security-policy': PAGE_CSP, 'cache-control': 'no-store' } }
               : { status: 405, body: PAGES.methodNotAllowed(), headers: { allow: 'GET' } };
         } else {
           reply =
