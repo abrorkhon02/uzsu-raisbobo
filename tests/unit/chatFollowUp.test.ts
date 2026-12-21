@@ -516,6 +516,29 @@ describe('chat follow-up send', () => {
     expect((JSON.parse(history.body) as { rows: unknown[] }).rows).toHaveLength(2);
   });
 
+  it('keeps no question when the decision\'s page read fails', async () => {
+    const { h, port } = await start();
+    await h.rawStore.createAnswerPage(pageFor(h, PAGE_ID));
+    h.model.script(text('Answer never kept.'));
+    const store = h.app.answerDeps.store;
+    const read = store.getAnswerPage.bind(store);
+    // Entry and admission find the page; the decision's read fails.
+    let reads = 0;
+    vi.spyOn(store, 'getAnswerPage').mockImplementation(async (id) => {
+      reads += 1;
+      if (reads === 3) throw new Error('store down');
+      return read(id);
+    });
+
+    const res = await followUp(port, signed(h, EXEC.id), 'What about Bonn?', PAGE_ID, 'decision-fails-01');
+
+    expect(res.status).toBe(500);
+    expect(reads).toBe(3);
+    vi.restoreAllMocks();
+    const history = await post(port, 'history', { initData: signed(h, EXEC.id) });
+    expect((JSON.parse(history.body) as { rows: unknown[] }).rows).toEqual([]);
+  });
+
   it.each(['ask_chat_history', 'summarize_chat'])('refuses %s in a follow-up without a helper model call', async (name) => {
     const { h, port } = await start();
     await h.rawStore.createAnswerPage(pageFor(h, PAGE_ID));

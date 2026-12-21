@@ -205,7 +205,16 @@ async function runTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: Path,
   // A follow-up also ends when its page has closed for the asker, so nothing drawn from the page is kept.
   // For a follow-up this is the one delivery decision: the answer's rank is read fresh and the page last, and nothing kept
   // after it is taken back. Model calls to the answering provider are inside the boundary; nothing else has left the app.
-  if (!(await stillAllowed(deps, userId, path)) || (input.followUp !== undefined && !(await followUpStillHolds(deps, userId, rank, input.followUp)))) {
+  // A follow-up is decided from fresh reads only, never a cached one; a decision that fails takes its question row with it.
+  const followUp = input.followUp;
+  let allowed: boolean;
+  try {
+    allowed = followUp === undefined ? await stillAllowed(deps, userId, path) : await followUpStillHolds(deps, userId, rank, followUp);
+  } catch (error) {
+    if (followUp !== undefined) await store.deleteChatMessage(userId, questionId);
+    throw error;
+  }
+  if (!allowed) {
     await store.deleteChatMessage(userId, questionId);
     return { kind: 'refused' };
   }
