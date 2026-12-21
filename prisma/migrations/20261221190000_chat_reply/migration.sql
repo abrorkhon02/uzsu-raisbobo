@@ -4,3 +4,4 @@
 ALTER TABLE "chat_messages" ADD COLUMN     "quoted_message_id" INTEGER;
 ALTER TABLE "chat_messages" ADD COLUMN     "quote_text" TEXT;
 ALTER TABLE "chat_messages" ADD COLUMN     "quote_rank" VARCHAR(8);
+ALTER TABLE "chat_messages" ADD CONSTRAINT "chat_messages_quote_rank_known" CHECK ("quote_rank" IS NULL OR "quote_rank" IN ('exec', 'officer', 'member'));
