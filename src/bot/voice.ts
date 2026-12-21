@@ -22,7 +22,7 @@ export interface VoiceCandidate {
   mimeType: string;
   /** What it is; picks the over-limit line. */
   kind: 'voice' | 'audio' | 'note' | 'video';
-  /** Largest file accepted, in bytes: 10 MB for voice, audio and round video notes, 20 MB for videos. */
+  /** Largest file accepted, in bytes: 10 MiB for voice, audio and round video notes, 20 MiB for videos. */
   maxBytes: number;
   /** The recording is in the message this one replies to, not in the message itself. */
   replied?: true;

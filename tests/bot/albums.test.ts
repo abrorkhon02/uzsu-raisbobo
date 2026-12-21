@@ -319,11 +319,11 @@ describe('album details', () => {
     return file;
   };
 
-  it('accepts an album of PDFs that adds up to exactly 22 MB', async () => {
+  it('accepts an album of PDFs that adds up to exactly 20 MiB', async () => {
     const h = await withFiles(0);
     const chat = privateChat(TG.amina);
     h.model.script(text('Both read.'));
-    for (const [id, size] of [['d1', 11 * 1024 * 1024], ['d2', 11 * 1024 * 1024]] as const) {
+    for (const [id, size] of [['d1', 10 * 1024 * 1024], ['d2', 10 * 1024 * 1024]] as const) {
       h.tg.addFile(id, pdf(size));
       await h.deliver(dated(h, documentMessage(TG.amina, chat, { id, name: `${id}.pdf`, mime: 'application/pdf', size }, 'read', { media_group_id: 'album-1' })));
     }
@@ -334,10 +334,10 @@ describe('album details', () => {
     expect(h.tg.textsTo(TG.amina.id)).toEqual(['Both read.']);
   });
 
-  it('refuses an album of files with no declared size whose downloads together total 22 MB + 1, with its own line and no model call', async () => {
+  it('refuses an album of files with no declared size whose downloads together total 20 MiB + 1, with its own line and no model call', async () => {
     const h = await withFiles(0);
     const chat = privateChat(TG.amina);
-    for (const [id, size] of [['d1', 11 * 1024 * 1024], ['d2', 11 * 1024 * 1024 + 1]] as const) {
+    for (const [id, size] of [['d1', 10 * 1024 * 1024], ['d2', 10 * 1024 * 1024 + 1]] as const) {
       h.tg.addFile(id, pdf(size));
       const update = documentMessage(TG.amina, chat, { id, name: `${id}.pdf`, mime: 'application/pdf', size: 0 }, 'read', { media_group_id: 'album-1' });
       delete (update.message!.document as { file_size?: number }).file_size;
@@ -350,15 +350,70 @@ describe('album details', () => {
     expect(h.tg.textsTo(TG.amina.id)).toEqual(['📎 Those files are too big together. Send fewer or smaller ones.']);
   });
 
-  it('refuses an album whose declared sizes add up to 22 MB + 1 with the same line', async () => {
+  it('refuses an album whose declared sizes add up to 20 MiB + 1 with the same line', async () => {
     const h = await withFiles(0);
     const chat = privateChat(TG.amina);
-    for (const [id, size] of [['d1', 11 * 1024 * 1024], ['d2', 11 * 1024 * 1024 + 1]] as const) {
+    for (const [id, size] of [['d1', 10 * 1024 * 1024], ['d2', 10 * 1024 * 1024 + 1]] as const) {
       await h.deliver(dated(h, documentMessage(TG.amina, chat, { id, name: `${id}.pdf`, mime: 'application/pdf', size }, 'read', { media_group_id: 'album-1' })));
     }
     await vi.advanceTimersByTimeAsync(1500);
     await h.app.idle();
     expect(h.tg.textsTo(TG.amina.id)).toEqual(['📎 Those files are too big together. Send fewer or smaller ones.']);
+  });
+
+  it("drops a forwarded PDF over the turn total from declared sizes and sends only the asker's own PDF", async () => {
+    const h = await withFiles(0);
+    const chat = privateChat(TG.amina);
+    const own = pdf(1 * 1024 * 1024);
+    const forwarded = pdf(19 * 1024 * 1024 + 1);
+    h.tg.addFile('own', own);
+    h.tg.addFile('fwd', forwarded);
+    h.model.script(text('Own read.'));
+    await h.deliver(dated(h, documentMessage(TG.amina, chat, { id: 'own', name: 'own.pdf', mime: 'application/pdf', size: own.length }, 'read', { media_group_id: 'album-1' })));
+    await h.deliver(
+      dated(
+        h,
+        documentMessage(TG.amina, chat, { id: 'fwd', name: 'fwd.pdf', mime: 'application/pdf', size: forwarded.length }, undefined, {
+          media_group_id: 'album-1',
+          forward_origin: { type: 'user', sender_user: TG.bek, date: 0 },
+        }),
+      ),
+    );
+    await vi.advanceTimersByTimeAsync(1500);
+    await h.app.idle();
+    expect(h.model.requests).toHaveLength(1);
+    expect(blocks(h).filter((b) => b.type === 'document')).toEqual([
+      { type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: own.toString('base64') } },
+    ]);
+    expect(h.tg.downloads).toEqual(['files/own']);
+    expect(h.tg.textsTo(TG.amina.id)).toEqual(['Own read.']);
+  });
+
+  it("drops a forwarded PDF over the turn total from downloaded bytes and sends only the asker's own PDF", async () => {
+    const h = await withFiles(0);
+    const chat = privateChat(TG.amina);
+    const own = pdf(1 * 1024 * 1024);
+    const forwarded = pdf(19 * 1024 * 1024 + 1);
+    h.tg.addFile('own', own);
+    h.tg.addFile('fwd', forwarded);
+    h.model.script(text('Own read.'));
+    const ownUpdate = documentMessage(TG.amina, chat, { id: 'own', name: 'own.pdf', mime: 'application/pdf', size: own.length }, 'read', { media_group_id: 'album-1' });
+    delete (ownUpdate.message!.document as { file_size?: number }).file_size;
+    await h.deliver(dated(h, ownUpdate));
+    const forwardedUpdate = documentMessage(TG.amina, chat, { id: 'fwd', name: 'fwd.pdf', mime: 'application/pdf', size: forwarded.length }, undefined, {
+      media_group_id: 'album-1',
+      forward_origin: { type: 'user', sender_user: TG.bek, date: 0 },
+    });
+    delete (forwardedUpdate.message!.document as { file_size?: number }).file_size;
+    await h.deliver(dated(h, forwardedUpdate));
+    await vi.advanceTimersByTimeAsync(1500);
+    await h.app.idle();
+    expect(h.model.requests).toHaveLength(1);
+    expect(blocks(h).filter((b) => b.type === 'document')).toEqual([
+      { type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: own.toString('base64') } },
+    ]);
+    expect(h.tg.downloads).toEqual(['files/own', 'files/fwd']);
+    expect(h.tg.textsTo(TG.amina.id)).toEqual(['Own read.']);
   });
 
   it('runs the deep model for a /deep caption and a joined text, with the command first and once', async () => {

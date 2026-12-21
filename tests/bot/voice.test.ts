@@ -251,13 +251,13 @@ describe('voice messages', () => {
     expect(await usage(h)).toEqual([]);
   });
 
-  it('accepts a 6 MB video within the 20 MB video cap', async () => {
+  it('accepts an 11 MiB video over the 10 MiB voice cap and within the 20 MiB video cap', async () => {
     const stt = fakeTranscriber();
     const h = await harness(stt.transcribe);
-    const SIX = Buffer.alloc(6 * 1024 * 1024, 1);
-    h.tg.addFile('vsix', SIX);
+    const ELEVEN = Buffer.alloc(11 * 1024 * 1024, 1);
+    h.tg.addFile('v11', ELEVEN);
     h.model.script(text('Ok.'));
-    await h.send(videoMessage(TG.amina, privateChat(TG.amina), { id: 'vsix', duration: 30, size: SIX.length }));
+    await h.send(videoMessage(TG.amina, privateChat(TG.amina), { id: 'v11', duration: 30, size: ELEVEN.length }));
     expect(stt.heard).toHaveLength(1);
     expect(h.tg.lastTextTo(TG.amina.id)).toBe('Ok.');
   });

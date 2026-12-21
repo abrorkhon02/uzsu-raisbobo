@@ -220,6 +220,14 @@ describe('photos and PDFs', () => {
     expect(h.tg.lastTextTo(TG.amina.id)).toBe('⚠️ I could not read that file. Try another one.');
   });
 
+  it('answers a file turn with the fixed file-rejected line when the API returns HTTP 413', async () => {
+    const h = await harness();
+    h.tg.addFile('f413', JPEG);
+    h.model.script(new Anthropic.APIError(413, { type: 'error' }, 'request too large', new Headers()));
+    await h.send(photoMessage(TG.amina, privateChat(TG.amina), [{ id: 'f413', size: JPEG.length, width: 100 }], 'look'));
+    expect(h.tg.lastTextTo(TG.amina.id)).toBe('⚠️ I could not read that file. Try another one.');
+  });
+
   it('keeps the caption and a marker in chat memory, never the bytes, and logs no names or captions', async () => {
     const h = await harness();
     const bytes = pdf(2);

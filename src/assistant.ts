@@ -505,8 +505,8 @@ export class Assistant {
           response = await this.options.model.createMessage(request);
         } catch (error) {
           logError(logger, error, 'model_call_failed');
-          // A 400 on a request that carries a file is the model refusing the file itself (corrupt, protected, too many pages).
-          if (turn.files.length > 0 && error instanceof Anthropic.BadRequestError) return { kind: 'fixed', text: this.fixed('fileRejected'), record: false };
+          // A 400 on a request that carries a file is the model refusing the file itself (corrupt, protected, too many pages); a 413 means the request is too large for the API.
+          if (turn.files.length > 0 && error instanceof Anthropic.APIError && (error.status === 400 || error.status === 413)) return { kind: 'fixed', text: this.fixed('fileRejected'), record: false };
           return finish(this.fixed(isBusyError(error) ? 'busy' : 'failed'), false);
         }
         await this.countSearches(turn.userId, response, turnUrls, search);

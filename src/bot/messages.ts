@@ -7,7 +7,7 @@ import { sendBrief } from '../brief/send';
 import type { BriefProvider } from '../brief/types';
 import { berlinDate, type Clock } from '../clock';
 import { assistantHelp, line, pdfTooLongLine, whatsNewPageFor } from '../copy';
-import { FILE_QUESTION, MAX_PDF_PAGES, type AttachedFile } from '../model/files';
+import { FILE_QUESTION, MAX_PDF_PAGES, MAX_TURN_BYTES, type AttachedFile } from '../model/files';
 import { CODE_WITHHELD_NOTICE, withholdAnswer } from '../code/agent';
 import { sendHtmlPart } from '../format/deliver';
 import { askerLinkSet, withBotUsername, type LinkPolicy, type TelegramTargets } from '../format/links';
@@ -33,7 +33,7 @@ import type { GroupAnswers } from './answers';
 import { askAssistant, SILENT_STATUS } from './answerTurn';
 import type { AnswerDelivery, DeliveryPlacement, DeliveryRequest, DeliveryResult, OriginAudience, PrivateAudience } from './answerDelivery';
 import { keepAnswer, type KeepDeps, type KeepRow } from './keepAnswer';
-import { candidateOf, carriesFile, precheck, prepareFile, requestCandidate, totalBytesRefusal, turnBytesRefusal, VOICE_MARKER, memoryText, forwardLabel, isForwarded, isUploadedVideo, type Candidate, type FileFetcher } from './attachments';
+import { candidateOf, carriesFile, declaredBytes, precheck, prepareFile, requestCandidate, totalBytesRefusal, VOICE_MARKER, memoryText, forwardLabel, isForwarded, isUploadedVideo, type Candidate, type FileFetcher } from './attachments';
 import { carriesVoice, hearVoice, requestVoice, voiceOf, type VoiceCandidate, type VoiceGate } from './voice';
 import { BURST_MAX_FILES, BurstCollector, type Burst, type BurstPart } from './bursts';
 import type { BotContext } from './context';
@@ -1120,8 +1120,9 @@ async function handleMember(turn: Turn, askerId: number, officer: boolean): Prom
  * The files of a turn ready for the model; empty when there are none. A file
  * of the message itself that cannot be used gets one fixed line and null here:
  * no model call and, for a member, no count against the daily cap. A
- * replied-to file that cannot be used is dropped and the turn goes on as text,
- * so a request such as "forget this" still works. The line is not stored.
+ * replied-to or forwarded file that cannot be used, including one dropped to
+ * keep the turn under its total size limit, is dropped and the turn goes on
+ * as text, so a request such as "forget this" still works. The line is not stored.
  */
 async function readFiles(turn: Turn, tier: 'exec' | 'member'): Promise<AttachedFile[] | null> {
   const { options, ctx } = turn;
@@ -1136,36 +1137,46 @@ async function readFiles(turn: Turn, tier: 'exec' | 'member'): Promise<AttachedF
       return null;
     }
   }
-  const tooMany = turnBytesRefusal(usable, deps);
+  // Over the turn's limit, a replied-to or forwarded file is dropped first; only the asker's own files are refused.
+  const own = usable.filter((candidate) => candidate.replied !== true);
+  const kept = declaredBytes(usable) > MAX_TURN_BYTES ? own : usable;
+  const tooMany = totalBytesRefusal(declaredBytes(kept), deps);
   if (tooMany !== null) {
     await sender(turn, false)(tooMany.line);
     return null;
   }
-  const prepared = await Promise.all(usable.map((candidate) => prepareFile(candidate, tier, deps)));
+  const prepared = await Promise.all(kept.map((candidate) => prepareFile(candidate, tier, deps)));
   const files: AttachedFile[] = [];
+  const ownFiles: AttachedFile[] = [];
   let bytes = 0;
+  let ownBytes = 0;
   for (const [index, result] of prepared.entries()) {
     if ('file' in result) {
       files.push(result.file);
       bytes += result.bytes;
-    } else if (usable[index]!.replied !== true) {
+      if (kept[index]!.replied !== true) {
+        ownFiles.push(result.file);
+        ownBytes += result.bytes;
+      }
+    } else if (kept[index]!.replied !== true) {
       await sender(turn, false)(result.line);
       return null;
     }
   }
-  // The declared sizes can be missing or wrong: the files that came in must fit one turn too.
-  const heavy = totalBytesRefusal(bytes, deps);
+  // The declared sizes can be missing or wrong: the files that came in must fit one turn too, dropping a replied-to or forwarded one first.
+  const selected = bytes > MAX_TURN_BYTES ? ownFiles : files;
+  const heavy = totalBytesRefusal(bytes > MAX_TURN_BYTES ? ownBytes : bytes, deps);
   if (heavy !== null) {
     await sender(turn, false)(heavy.line);
     return null;
   }
-  const pages = files.reduce((sum, file) => sum + (file.kind === 'pdf' ? file.pages : 0), 0);
+  const pages = selected.reduce((sum, file) => sum + (file.kind === 'pdf' ? file.pages : 0), 0);
   if (pages > MAX_PDF_PAGES[tier]) {
     options.logger.info({ event: 'file_refused', kind: 'pdf', reason: 'pages', pages }, 'file refused');
     await sender(turn, false)(pdfTooLongLine(MAX_PDF_PAGES[tier]));
     return null;
   }
-  return files;
+  return selected;
 }
 
 /** The outcome of the request slot a recording's turn claimed before its download, for the answer to carry on. */

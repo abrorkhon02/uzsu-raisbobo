@@ -8,6 +8,7 @@ import {
   MAX_IMAGE_BYTES,
   MAX_PDF_BYTES,
   MAX_PDF_PAGES,
+  MAX_TURN_BYTES,
   type AttachedFile,
   type ImageType,
 } from '../model/files';
@@ -207,16 +208,9 @@ export function precheck(candidate: Candidate, deps: Pick<PrepareDeps, 'logger' 
   return candidate.size !== undefined && candidate.size > limit ? tooBigLine(candidate.kind, candidate.size, deps) : null;
 }
 
-/**
- * Most bytes the files of one turn may add up to, declared before the downloads and real after them. Files go to the
- * model inline as base64 (about +33%) and the Claude API refuses requests over 32 MB, so 22 MB leaves room for the rest.
- */
-export const MAX_TURN_BYTES = 22 * 1024 * 1024;
-
-/** The refusal line when the declared sizes of one turn's files add up past the turn's limit; null otherwise. */
-export function turnBytesRefusal(candidates: readonly Candidate[], deps: Pick<PrepareDeps, 'logger' | 'pick'>): Refusal | null {
-  const total = candidates.reduce((sum, candidate) => sum + ('size' in candidate ? (candidate.size ?? 0) : 0), 0);
-  return totalBytesRefusal(total, deps);
+/** Bytes the files of a turn declare: Telegram's size when it gives one, zero otherwise. */
+export function declaredBytes(candidates: readonly Candidate[]): number {
+  return candidates.reduce((sum, candidate) => sum + ('size' in candidate ? (candidate.size ?? 0) : 0), 0);
 }
 
 /** The refusal line when the bytes of one turn's files, declared or real, add up past the turn's limit; null otherwise. */
