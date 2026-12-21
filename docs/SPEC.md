@@ -597,7 +597,7 @@ hour (and at startup), so a restart or a failed run is retried the same day.
 **Long answers.** A long answer is sent as its summary plus an "Open full answer"
 button. In a private chat the button opens the Mini App page directly. In a group
 it is a t.me link with `startapp=<page id>`, and the Mini App opens the page from
-it. Without `RAIS_WEBAPP_SHORTNAME` a group gets the whole answer in the chat, with no page. The code is
+it. Without `RAIS_WEBAPP_SHORTNAME` a group gets the standard in-chat reply, details cut at the usual tier limits, and no page. The code is
 `src/bot/keepAnswer.ts`, `src/pages/answerPages.ts`, `site/answer-page/` and
 `startTarget` in `site/chat/assets/chat.js`. The link policy that filters
 Telegram messages runs on the page Markdown before it is stored.

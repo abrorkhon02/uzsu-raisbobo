@@ -349,7 +349,7 @@ The answer pages and the Mini App chat post their Telegram sign-in to `/api/answ
 
 ### Mini App registration
 
-The answer pages and the chat open as a Telegram Mini App. In BotFather, send `/newapp`, pick the Rais bot, and give: title `Rais`, a one-line description, a 640x360 photo, no GIF, the web app URL `https://rais.studentsunion.uz/app`, and a short name (production uses `rais`). Set the same short name as `RAIS_WEBAPP_SHORTNAME` in the server `.env`, with `RAIS_PAGES_ORIGIN=https://rais.studentsunion.uz`, then restart the bot. Without the short name, a group gets the whole answer in the chat and no page; private chats still open pages.
+The answer pages and the chat open as a Telegram Mini App. In BotFather, send `/newapp`, pick the Rais bot, and give: title `Rais`, a one-line description, a 640x360 photo, no GIF, the web app URL `https://rais.studentsunion.uz/app`, and a short name (production uses `rais`). Set the same short name as `RAIS_WEBAPP_SHORTNAME` in the server `.env`, with `RAIS_PAGES_ORIGIN=https://rais.studentsunion.uz`, then restart the bot. Without the short name, a group gets the standard in-chat reply, details cut at the usual tier limits, and no page; private chats still open pages.
 
 Access and error logging are off for `/oauth/`, and the plain-HTTP redirect logs nothing and always goes to the site root, dropping the path and query string: the path is never copied into the `Location` header, so an encoded line break cannot inject a header, and OAuth query strings carry the one-time start secret, the authorization code and the state.
 
