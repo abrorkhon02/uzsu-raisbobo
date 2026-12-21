@@ -461,6 +461,20 @@ describe('album details', () => {
     expect(h.tg.textsTo(TG.amina.id)).toEqual(['First read.']);
   });
 
+  it('says why when the only file is a forwarded PDF over the size limit, instead of answering without it', async () => {
+    const h = await withFiles(0);
+    const chat = privateChat(TG.amina);
+    h.model.script(text('Read.'));
+    await h.deliver(
+      dated(h, documentMessage(TG.amina, chat, { id: 'big', name: 'big.pdf', mime: 'application/pdf', size: 21 * 1024 * 1024 }, 'what is in it', { forward_origin: { type: 'user', sender_user: TG.bek, date: 0 } })),
+    );
+    await vi.advanceTimersByTimeAsync(1500);
+    await h.app.idle();
+    expect(h.model.requests).toHaveLength(0);
+    expect(h.tg.textsTo(TG.amina.id)).toHaveLength(1);
+    expect(h.tg.textsTo(TG.amina.id)[0]).toBe('📄 That PDF is over 20 MB. Send a smaller one.');
+  });
+
   it('drops a forwarded PDF that would push the asker\'s own PDF over the page limit and keeps one that fits', async () => {
     const h = await withFiles(0);
     const chat = privateChat(TG.amina);

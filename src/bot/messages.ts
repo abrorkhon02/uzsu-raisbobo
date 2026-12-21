@@ -1129,13 +1129,19 @@ async function readFiles(turn: Turn, tier: 'exec' | 'member'): Promise<AttachedF
   const deps = { api: ctx.api, fetchFile: options.fetchFile, logger: options.logger, pick: options.pick };
   // Nothing is downloaded until every file of the turn passes the checks that need no download.
   const usable: Candidate[] = [];
+  let firstRefused: string | null = null;
   for (const candidate of turn.candidates) {
     const refused = precheck(candidate, deps);
     if (refused === null) usable.push(candidate);
     else if (candidate.replied !== true) {
       await sender(turn, false)(refused.line);
       return null;
-    }
+    } else firstRefused ??= refused.line;
+  }
+  // When none of the files can be read, the turn says why instead of going on without them.
+  if (usable.length === 0 && firstRefused !== null) {
+    await sender(turn, false)(firstRefused);
+    return null;
   }
   // Over the turn's limit, replied-to or forwarded files are dropped first, in arrival order, until the rest fits.
   const kept = fitTurn(usable, (candidate) => [declaredBytes([candidate])], [MAX_TURN_BYTES]);
