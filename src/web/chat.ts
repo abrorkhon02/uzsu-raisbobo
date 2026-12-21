@@ -156,8 +156,9 @@ export function createChatApi(deps: ChatDeps): ChatApi {
       followUp === undefined ? true : followUp.stillOpen(),
     ]);
     if (!holds(tier.kind, result.rank) || !scoped || !pageOpen) {
-      // A follow-up whose page closed after its answer was kept takes both rows back, so the history never shows what Send withheld.
-      if (!pageOpen && result.kind === 'answered') {
+      // A new follow-up whose page closed after its answer was kept takes both rows back, so the history never shows what Send
+      // withheld. A replay only refuses: its rows were delivered before, and the refusal changes nothing stored.
+      if (!pageOpen && replayed === undefined && result.kind === 'answered') {
         await answer.store.deleteChatMessage(userId, result.question.id);
         if (result.answer !== null) await answer.store.deleteChatMessage(userId, result.answer.id);
       }

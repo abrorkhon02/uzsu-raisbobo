@@ -218,6 +218,20 @@ export interface TeamScope {
 /** Tools that write at once, without a confirmation card. */
 const FILE_TURN_REFUSED: ReadonlySet<string> = new Set(['set_reminder', 'cancel_reminder', 'forget_message', 'status_round']);
 
+/**
+ * The only tools a follow-up on an answer page may run: reads that change nothing and send nothing. The page text is
+ * untrusted and its access can end mid-turn, so a follow-up posts no card, saves nothing and reaches no one but the asker.
+ */
+const FOLLOW_UP_TOOLS: ReadonlySet<string> = new Set([
+  'search_knowledge', 'get_knowledge_page', 'search_chat_memory', 'find_people', 'list_people', 'whats_new', 'read_google_file',
+  'list_issues', 'get_issue', 'list_teams', 'list_team_members', 'list_projects', 'get_project', 'list_views',
+  'list_meetings', 'list_reminders', 'poll_results', 'search_mail', 'get_mail',
+]);
+
+/** What the model hears back for any tool outside FOLLOW_UP_TOOLS in a follow-up. */
+export const FOLLOW_UP_TURN_REFUSAL =
+  'Not done: a follow-up on an answer page is read-only. Nothing was changed or sent. Tell the person to ask for that in a new message in the chat.';
+
 /** The tools that let the answer ping people; refused in a turn with a file or search results. */
 const PING_TOOLS: ReadonlySet<string> = new Set(['poll_non_voters', 'mention_people']);
 
@@ -448,6 +462,10 @@ export class ToolRunner {
       }
     }
     if (!isToolName(name)) return fail(`unknown tool ${JSON.stringify(name).slice(0, 80)}`);
+    if (context.turn?.followUpContext !== undefined && !FOLLOW_UP_TOOLS.has(name)) {
+      this.options.logger.warn({ event: 'follow_up_tool_refused', tool: name }, 'tool refused in a follow-up');
+      return fail(FOLLOW_UP_TURN_REFUSAL);
+    }
     // A file is untrusted input: a turn that carries one never writes without a card the asker presses.
     const fileTurn = context.fileTurn === true || context.turn?.untrusted === true;
     if (fileTurn && FILE_TURN_REFUSED.has(name)) {
