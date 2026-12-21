@@ -746,6 +746,7 @@ describe('chat post', () => {
       askerId: MEMBER.id,
       threadId: null,
       requiredTier: 'member',
+      posted: true,
       markdown: `${SUMMARY}\n\n${DETAILS}`,
     });
   });

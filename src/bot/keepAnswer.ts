@@ -30,6 +30,8 @@ export interface KeepPage {
   chatId: number;
   askerId: number;
   threadId: number | null;
+  /** True only for the page Post to chat makes: it opens for the target group, not only its asker. */
+  posted: boolean;
   question: string;
   /** The button for a page id, or null when none can be made, which stores no page. Absent: the page needs no button (the web chat). */
   link?: (id: string) => PageButton | null;
@@ -106,6 +108,7 @@ async function storePage(deps: KeepDeps, page: KeepPage, tier: AnswerTier, rank:
       askerId: page.askerId,
       threadId: page.threadId,
       requiredTier: rank,
+      posted: page.posted,
       question: truncate(page.question, PAGE_QUESTION_CHARS),
       markdown: `${full.summary}\n\n${full.details}`,
       createdAt: deps.clock(),

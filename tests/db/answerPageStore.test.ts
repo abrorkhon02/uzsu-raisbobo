@@ -23,6 +23,7 @@ function page(id: string, over: Partial<AnswerPage> = {}): AnswerPage {
     askerId: 5_123_456_789,
     threadId: null,
     requiredTier: 'member',
+    posted: false,
     question: 'Where is the ladder?',
     markdown: 'Summary.\n\n- The cellar',
     createdAt: new Date('2026-12-01T10:00:00.000Z'),
@@ -40,5 +41,26 @@ describe('deleteAnswerPage', () => {
     expect(await store.getAnswerPage(GONE_ID)).toBeNull();
     expect(await store.getAnswerPageTombstone(GONE_ID)).toBeNull();
     expect((await store.getAnswerPage(KEPT_ID))?.markdown).toBe('Summary.\n\n- The cellar');
+  });
+});
+
+describe('posted pages', () => {
+  it('keeps posted true when a page is stored and read back', async () => {
+    await store.createAnswerPage(page(GONE_ID, { posted: true }));
+    await store.createAnswerPage(page(KEPT_ID));
+
+    expect((await store.getAnswerPage(GONE_ID))?.posted).toBe(true);
+    expect((await store.getAnswerPage(KEPT_ID))?.posted).toBe(false);
+  });
+
+  it('keeps posted true on the tombstone the purge leaves', async () => {
+    await store.createAnswerPage(page(GONE_ID, { posted: true }));
+    await store.createAnswerPage(page(KEPT_ID));
+    const now = new Date('2026-12-21T10:00:00.000Z');
+
+    await store.purgeAnswerPages(new Date('2026-12-02T00:00:00.000Z'), new Date('2026-01-01T00:00:00.000Z'), now);
+
+    expect((await store.getAnswerPageTombstone(GONE_ID))?.posted).toBe(true);
+    expect((await store.getAnswerPageTombstone(KEPT_ID))?.posted).toBe(false);
   });
 });

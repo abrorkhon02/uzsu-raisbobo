@@ -1428,13 +1428,13 @@ export class PrismaStore extends PrismaReminderStore implements Store {
 
   async createAnswerPage(page: AnswerPage): Promise<void> {
     await this.prisma.$executeRaw`
-      INSERT INTO "answer_pages" ("id", "chat_id", "asker_id", "thread_id", "required_tier", "question", "markdown", "created_at")
-      VALUES (${page.id}, ${BigInt(page.chatId)}, ${BigInt(page.askerId)}, ${page.threadId}, ${page.requiredTier}, ${page.question}, ${page.markdown}, ${page.createdAt})`;
+      INSERT INTO "answer_pages" ("id", "chat_id", "asker_id", "thread_id", "required_tier", "posted", "question", "markdown", "created_at")
+      VALUES (${page.id}, ${BigInt(page.chatId)}, ${BigInt(page.askerId)}, ${page.threadId}, ${page.requiredTier}, ${page.posted}, ${page.question}, ${page.markdown}, ${page.createdAt})`;
   }
 
   async getAnswerPage(id: string): Promise<AnswerPage | null> {
     const rows = await this.prisma.$queryRaw<AnswerPageRow[]>`
-      SELECT "id", "chat_id", "asker_id", "thread_id", "required_tier", "question", "markdown", "created_at" FROM "answer_pages" WHERE "id" = ${id}`;
+      SELECT "id", "chat_id", "asker_id", "thread_id", "required_tier", "posted", "question", "markdown", "created_at" FROM "answer_pages" WHERE "id" = ${id}`;
     const row = rows[0];
     if (row === undefined) return null;
     return {
@@ -1443,6 +1443,7 @@ export class PrismaStore extends PrismaReminderStore implements Store {
       askerId: Number(row.asker_id),
       threadId: row.thread_id,
       requiredTier: row.required_tier,
+      posted: row.posted,
       question: row.question,
       markdown: row.markdown,
       createdAt: row.created_at,
@@ -1454,26 +1455,27 @@ export class PrismaStore extends PrismaReminderStore implements Store {
   }
 
   async getAnswerPageTombstone(id: string): Promise<AnswerPageTombstone | null> {
-    const rows = await this.prisma.$queryRaw<{ id: string; chat_id: bigint; asker_id: bigint; required_tier: PageTier; deleted_at: Date }[]>`
-      SELECT "id", "chat_id", "asker_id", "required_tier", "deleted_at" FROM "answer_page_tombstones" WHERE "id" = ${id}`;
+    const rows = await this.prisma.$queryRaw<{ id: string; chat_id: bigint; asker_id: bigint; required_tier: PageTier; posted: boolean; deleted_at: Date }[]>`
+      SELECT "id", "chat_id", "asker_id", "required_tier", "posted", "deleted_at" FROM "answer_page_tombstones" WHERE "id" = ${id}`;
     const row = rows[0];
     return row === undefined
       ? null
-      : { id: row.id, chatId: Number(row.chat_id), askerId: Number(row.asker_id), requiredTier: row.required_tier, deletedAt: row.deleted_at };
+      : { id: row.id, chatId: Number(row.chat_id), askerId: Number(row.asker_id), requiredTier: row.required_tier, posted: row.posted, deletedAt: row.deleted_at };
   }
 
   purgeAnswerPages(pagesBefore: Date, tombstonesBefore: Date, now: Date): Promise<AnswerPagePurge> {
     return this.prisma.$transaction(async (tx) => {
       // The tombstones of this run are written after the old ones are pruned, so a fresh one can never be pruned by the same run.
       const tombstones = await tx.$executeRaw`DELETE FROM "answer_page_tombstones" WHERE "deleted_at" < ${tombstonesBefore}`;
-      const gone = await tx.$queryRaw<{ id: string; chat_id: bigint; asker_id: bigint; required_tier: PageTier }[]>`
-        DELETE FROM "answer_pages" WHERE "created_at" < ${pagesBefore} RETURNING "id", "chat_id", "asker_id", "required_tier"`;
+      const gone = await tx.$queryRaw<{ id: string; chat_id: bigint; asker_id: bigint; required_tier: PageTier; posted: boolean }[]>`
+        DELETE FROM "answer_pages" WHERE "created_at" < ${pagesBefore} RETURNING "id", "chat_id", "asker_id", "required_tier", "posted"`;
       if (gone.length > 0) {
         await tx.$executeRaw`
-          INSERT INTO "answer_page_tombstones" ("id", "chat_id", "asker_id", "required_tier", "deleted_at")
-          SELECT g."id", g."chat_id", g."asker_id", g."required_tier", ${now}::timestamptz
+          INSERT INTO "answer_page_tombstones" ("id", "chat_id", "asker_id", "required_tier", "posted", "deleted_at")
+          SELECT g."id", g."chat_id", g."asker_id", g."required_tier", g."posted", ${now}::timestamptz
           FROM unnest(${gone.map((row) => row.id)}::varchar[], ${gone.map((row) => row.chat_id)}::bigint[],
-            ${gone.map((row) => row.asker_id)}::bigint[], ${gone.map((row) => row.required_tier)}::varchar[]) AS g("id", "chat_id", "asker_id", "required_tier")
+            ${gone.map((row) => row.asker_id)}::bigint[], ${gone.map((row) => row.required_tier)}::varchar[],
+            ${gone.map((row) => row.posted)}::boolean[]) AS g("id", "chat_id", "asker_id", "required_tier", "posted")
           ON CONFLICT ("id") DO UPDATE SET "deleted_at" = EXCLUDED."deleted_at"`;
       }
       return { pages: gone.length, tombstones };
@@ -2039,6 +2041,7 @@ interface AnswerPageRow {
   asker_id: bigint;
   thread_id: number | null;
   required_tier: PageTier;
+  posted: boolean;
   question: string;
   markdown: string;
   created_at: Date;

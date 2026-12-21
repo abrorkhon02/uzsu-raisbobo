@@ -158,7 +158,7 @@ describe('a long answer becomes a page', () => {
     expect(buttons[0]!.text).toBe(OPEN_FULL_ANSWER_BUTTON);
     const id = GROUP_URL.exec(buttons[0]!.url ?? '')?.[1];
     expect(id).toBeDefined();
-    expect(await h.rawStore.getAnswerPage(id!)).toMatchObject({ chatId: GROUP_ID, askerId: TG.amina.id, requiredTier: 'exec' });
+    expect(await h.rawStore.getAnswerPage(id!)).toMatchObject({ chatId: GROUP_ID, askerId: TG.amina.id, requiredTier: 'exec', posted: false });
   });
 
   it('records the topic the question was asked in', async () => {

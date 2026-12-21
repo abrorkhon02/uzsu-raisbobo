@@ -960,6 +960,7 @@ function replySender(turn: Turn, tier: 'exec' | 'member'): (reply: Reply | null)
               chatId: placement.chatId,
               askerId: turn.asker.id,
               threadId: placement.threadId ?? null,
+              posted: false,
               question: turn.text,
               link: (id) => pageLink({ origin: pages.origin, shortName: pages.shortName, botUsername: ctx.me.username, id, isPrivate: turn.isPrivate }),
             }

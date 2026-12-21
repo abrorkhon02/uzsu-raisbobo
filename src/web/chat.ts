@@ -265,6 +265,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
                 chatId: target.chatId,
                 askerId: userId,
                 threadId: null,
+                posted: true,
                 question: page.question,
                 link: (id) => pageLink({ origin: pages.origin, shortName: pages.shortName, botUsername, id, isPrivate: false }),
               }

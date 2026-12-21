@@ -196,7 +196,7 @@ async function modelAnswer(
     page:
       deps.pages === undefined
         ? null
-        : { markdown: reply.text, links: policy, chatId: input.userId, askerId: input.userId, threadId: null, question: input.text },
+        : { markdown: reply.text, links: policy, chatId: input.userId, askerId: input.userId, threadId: null, posted: false, question: input.text },
   });
   if (kept.page !== null) return { shown: { markdown: kept.page.summary, pageId: kept.page.id, sources }, kept };
   const full = parseAnswer(filtered, tier, Infinity);
