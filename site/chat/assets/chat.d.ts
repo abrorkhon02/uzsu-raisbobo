@@ -56,6 +56,8 @@ export interface ChatState {
   reply: ChatReplyDraft | null;
   menu: number | string | null;
   highlight: number | string | null;
+  /** Set when a send was answered with "the details form comes first": the text that was not sent. */
+  form: { text: string } | null;
 }
 
 export interface ChatReply {
@@ -129,6 +131,8 @@ export function launchTarget(
   hash: string,
   storage: { getItem(key: string): string | null; setItem(key: string, value: string): void } | undefined,
 ): string | null;
+/** Where a message the chat could not send before the details form waits, in sessionStorage only. */
+export const DRAFT_KEY: string;
 /** Where an answer page leaves the follow-up for the chat, in sessionStorage only. */
 export const FOLLOWUP_KEY: string;
 /** Marks that the chat opened an answer page, so the page's Back button returns through history. */

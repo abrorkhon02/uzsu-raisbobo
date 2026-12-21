@@ -20,6 +20,7 @@ import { INVITEE_REGISTER_SCAN, attendeeLabels, resolveInvitees, type InviteeRes
 import { applyInvitees, findMeeting, mayManage, MeetingError, shortMeetingId, startProblem, titleProblem, type EventSnapshot, type Meetings } from '../calendar/meetings';
 import type { Mailbox } from '../mail/config';
 import type { MailClient } from '../mail/types';
+import { formOfEntry, formsOf, shownPerson, type ShownPerson } from '../details/people';
 import { chatRoster, groupsNamedIn, NAMED_CHAT_PROBLEMS, resolveNamedChat, type NamedChatContext } from '../membership/namedChat';
 import { MEMORY_DAYS, MEMORY_MS, type ChatMemory, type RecalledMessage } from '../memory/chatMemory';
 import type { MemoryAsker } from '../memory/memoryAccess';
@@ -27,7 +28,7 @@ import { latestNotes, noteByVersion } from '../patchNotes';
 import type { People, Person } from '../people';
 import type { ActionService, Placement } from '../services/actions';
 import { fieldProblem, normalizeField, normalizeUsername, REGISTER_FIELDS, type RegisterField } from '../register/fields';
-import type { CalendarMeeting, ChatReminder, Poll, PollOptionSnapshot, RegisterPerson, Store } from '../store/types';
+import type { CalendarMeeting, ChatReminder, MemberDetails, Poll, PollOptionSnapshot, RegisterPerson, Store } from '../store/types';
 import { GENERAL_TOPIC_ID, GENERAL_TOPIC_NAME, MAX_STATUS_ROUND_ISSUES, STATUS_ROUND_REPORT_DAYS, normalizeThreadId } from '../statusRoundRules';
 import {
   displayIdentifier,
@@ -332,6 +333,11 @@ const POLL_STORE_FAILED = 'Polls could not be read or stored just now. Tell the 
 function inviteeRefusal(failed: { problems: readonly string[]; addressesOnly: boolean }): string {
   const ask = failed.addressesOnly ? 'Ask the person for the correct address.' : 'Ask the person who they mean, or for their email address; never schedule without the people they asked for.';
   return `${failed.problems.join(' ')} ${ask}`;
+}
+
+/** The register's name where another is shown: mention_people and update_person find a person by the register's only. */
+function registerNameField(person: ShownPerson): { register_name?: string } {
+  return person.registerName === null || person.registerName === person.name ? {} : { register_name: person.registerName };
 }
 
 /** Whether the card needs labels: only when one differs from its email, so a card of addresses alone keeps its old payload. */
@@ -1198,12 +1204,17 @@ export class ToolRunner {
     );
   }
 
-  /** Register entries matching every filter, or the known members of one chat; the email only in a private chat. */
+  /**
+   * Register entries matching every filter, or the known members of one chat, shown as they typed themselves into the
+   * details form first; the email only in a private chat. A search matches the typed or the register name and position,
+   * and lists the register's own matches first, so typed ones never push them over the limit.
+   */
   private async findPeople(input: ToolInput<'find_people'>, context: ExecToolContext): Promise<ToolOutcome> {
     const { store } = this.options;
     const privateChat = context.chat.type === 'private';
-    const entry = (person: RegisterPerson) => ({
+    const entry = (person: ShownPerson) => ({
       name: person.name,
+      ...registerNameField(person),
       mention: mentionToken(person),
       telegram_username: person.telegramUsername === null ? null : `@${person.telegramUsername}`,
       country: person.country,
@@ -1227,14 +1238,25 @@ export class ToolRunner {
         note: 'Members Rais has seen join or write. Someone who joined before Rais and never wrote can be missing.',
       });
     }
-    const found = await store.findRegisterPeople({
-      ...(input.query === undefined ? {} : { text: input.query }),
+    const { query, role } = input;
+    const within = {
       ...(input.team === undefined ? {} : { team: input.team }),
-      ...(input.role === undefined ? {} : { role: input.role }),
       ...(input.country === undefined ? {} : { country: input.country as RegisterPerson['country'] & string }),
-      limit: MAX_PEOPLE_RESULTS,
+    };
+    const found = await store.findRegisterPeople({ ...within, ...(query === undefined ? {} : { text: query }), ...(role === undefined ? {} : { role }), limit: MAX_PEOPLE_RESULTS });
+    const forms = await formsOf(store);
+    const holds = (value: string | null | undefined, part: string): boolean => value?.toLowerCase().includes(part.toLowerCase()) === true;
+    const named = (form: MemberDetails): boolean => query !== undefined && holds(form.fullName, query);
+    const placed = (form: MemberDetails): boolean => role !== undefined && holds(form.position, role);
+    const typedIds = [...forms.values()].filter((form) => named(form) || placed(form)).map((form) => form.telegramId);
+    const listed = new Set(found.map((person) => person.id));
+    const typed = (typedIds.length === 0 ? [] : await store.findRegisterPeople({ ...within, telegramIds: typedIds, limit: typedIds.length })).filter((person) => {
+      const form = formOfEntry(person, forms);
+      if (form === undefined || listed.has(person.id)) return false;
+      const nameFits = query === undefined || named(form) || holds(person.name, query) || holds(person.telegramUsername, normalizeUsername(query));
+      return nameFits && (role === undefined || placed(form) || holds(person.role, role));
     });
-    return ok({ people: found.map(entry) });
+    return ok({ people: [...found, ...typed].slice(0, MAX_PEOPLE_RESULTS).map((person) => entry(shownPerson(person, formOfEntry(person, forms)))) });
   }
 
   /**
@@ -1256,7 +1278,7 @@ export class ToolRunner {
         JSON.stringify({
           chat: title,
           members_known: known,
-          people: people.map((person) => ({ name: person.name, mention: mentionToken(person), team: person.team, role: person.role })).sort((a, b) => a.name.localeCompare(b.name)),
+          people: people.map((person) => ({ name: person.name, ...registerNameField(person), mention: mentionToken(person), team: person.team, role: person.role })).sort((a, b) => a.name.localeCompare(b.name)),
           ...(notInRegister > 0 ? { not_in_register: notInRegister } : {}),
         }),
       );
@@ -1705,13 +1727,13 @@ export class ToolRunner {
       if (problem === 'far') throw new ToolInputError(`That time is more than ${MAX_MEETING_DAYS} days ahead. Ask for an earlier time. Nothing was changed.`);
     }
     const add = await this.meetingInvitees(change.add_invitees ?? [], context, askerId, exec);
-    const remove = await this.meetingInvitees(change.remove_invitees ?? [], context, askerId, exec);
+    const present = new Set(invitees.map((email) => email.toLowerCase()));
+    const remove = await this.meetingInvitees(change.remove_invitees ?? [], context, askerId, exec, present);
     if (!add.ok || !remove.ok) {
       const problems = [...(add.ok ? [] : add.problems), ...(remove.ok ? [] : remove.problems)];
       const addressesOnly = (add.ok || add.addressesOnly) && (remove.ok || remove.addressesOnly);
       throw new ToolInputError(`${inviteeRefusal({ problems, addressesOnly })} Nothing was changed.`);
     }
-    const present = new Set(invitees.map((email) => email.toLowerCase()));
     const label = new Map([...add.emails.map((email, index) => [email, add.labels[index]!] as const), ...remove.emails.map((email, index) => [email, remove.labels[index]!] as const)]);
     const toAdd = add.emails.filter((email) => !present.has(email.toLowerCase()) && !remove.emails.some((other) => other.toLowerCase() === email.toLowerCase()));
     const toRemove = remove.emails.filter((email) => present.has(email.toLowerCase()));
@@ -1754,10 +1776,11 @@ export class ToolRunner {
 
   /**
    * Resolves meeting invitees: email addresses as given, and names, @usernames, "me", leadership groups and chat
-   * members from the people register. A name prefers people of the chat's branch, in a private chat the asker's own.
-   * Only leadership in a private chat sees "Name (email)" on the card; everyone else sees names.
+   * members from the details form and the people register. A name prefers people of the chat's branch, in a private
+   * chat the asker's own. Only leadership in a private chat sees "Name (email)" on the card; everyone else sees names.
+   * For a removal, `removeFrom` holds the lowercased addresses invited now.
    */
-  private meetingInvitees(raw: readonly string[], context: ToolContext, askerId: number, exec: boolean): Promise<InviteeResolution> {
+  private meetingInvitees(raw: readonly string[], context: ToolContext, askerId: number, exec: boolean, removeFrom?: ReadonlySet<string>): Promise<InviteeResolution> {
     if (raw.length === 0) return Promise.resolve({ ok: true, emails: [], labels: [] });
     const privateChat = context.chat.type === 'private';
     const chatId = context.placement.chatId;
@@ -1767,6 +1790,7 @@ export class ToolRunner {
         ...this.namedChatContext(context, askerId),
         chatBranch: privateChat ? null : (this.options.groupCountry?.(chatId) ?? null),
         showEmails: exec && privateChat,
+        ...(removeFrom === undefined ? {} : { removeFrom }),
       },
       this.options.store,
     );
