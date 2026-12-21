@@ -77,6 +77,11 @@ import type {
   UsageEntry,
 } from '../../src/store/types';
 
+/** A row as searches and single reads return it: the quote comes back through chatContext only. */
+function withoutQuote({ reply: _reply, quoteRank: _rank, ...row }: ChatMessageRecord): ChatMessageRecord {
+  return row;
+}
+
 /** In-memory Store with the same rules as the database. */
 export class MemoryStore extends MemoryReminderStore implements Store {
   readonly pending = new Map<string, PendingAction>();
@@ -654,8 +659,14 @@ export class MemoryStore extends MemoryReminderStore implements Store {
   recordChatMessage(message: ChatMessageRecord): Promise<boolean> {
     const key = `${message.chatId}:${message.messageId}`;
     if (this.chatMessages.has(key)) return Promise.resolve(false);
-    const { answer, ...row } = message;
-    this.chatMessages.set(key, { ...row, revision: 0 });
+    const { answer, reply, quoteRank, ...row } = message;
+    // As the table: the rank is kept only with a quote.
+    this.chatMessages.set(key, {
+      ...row,
+      ...(reply === undefined ? {} : { reply: { ...reply } }),
+      ...(reply?.quote === undefined || quoteRank === undefined ? {} : { quoteRank }),
+      revision: 0,
+    });
     if (answer) this.chatAnswers.set(key, { ...answer });
     return Promise.resolve(true);
   }
@@ -675,7 +686,7 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     return Promise.resolve(
       row
         ? {
-            ...row,
+            ...withoutQuote(row),
             ...(answer === undefined ? {} : { answerTier: answer.tier, answerRank: answer.rank, ...(answer.pageId === undefined ? {} : { answerPageId: answer.pageId }) }),
           }
         : null,
@@ -698,6 +709,11 @@ export class MemoryStore extends MemoryReminderStore implements Store {
       if (answer && !this.chatMessages.has(`${query.chatId}:${answer.replyTo}`)) continue;
       const { before } = query;
       if (before && !(message.date < before.date || (message.date.getTime() === before.date.getTime() && message.messageId < before.messageId))) continue;
+      // A stored quote follows the rank rule of the answers; one without a rank is shown to no one.
+      const quoteRank = message.quoteRank;
+      const quoteShown =
+        quoteRank === 'member' || (quoteRank === 'officer' && query.includeOfficerRows !== false) || (quoteRank === 'exec' && query.includeExecRows);
+      const quote = quoteShown ? message.reply?.quote : undefined;
       rows.push({
         messageId: message.messageId,
         date: message.date,
@@ -708,6 +724,7 @@ export class MemoryStore extends MemoryReminderStore implements Store {
         card: answer?.card ?? false,
         ...(answer?.pageId === undefined ? {} : { pageId: answer.pageId }),
         ...(answer === undefined ? {} : { rank: answer.rank }),
+        ...(message.reply === undefined ? {} : { reply: { messageId: message.reply.messageId, ...(quote === undefined ? {} : { quote }) } }),
       });
     }
     return Promise.resolve(
@@ -742,7 +759,7 @@ export class MemoryStore extends MemoryReminderStore implements Store {
       .filter((m) => (query.senderIds === undefined ? textMatches(m.text, query.terms, query.match) : m.senderId !== null && query.senderIds.includes(m.senderId) && m.text !== ''))
       .sort((a, b) => b.date.getTime() - a.date.getTime() || b.messageId - a.messageId)
       .slice(0, Math.max(0, query.limit))
-      .map((m) => ({ ...m, bot: this.chatAnswers.has(`${m.chatId}:${m.messageId}`) }));
+      .map((m) => ({ ...withoutQuote(m), bot: this.chatAnswers.has(`${m.chatId}:${m.messageId}`) }));
     return Promise.resolve(found);
   }
 

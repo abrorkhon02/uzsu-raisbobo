@@ -316,6 +316,26 @@ Why: owner's word, 2026-12-21, closing the split D-031; everything stays private
 Status: in force from the PR that carries this entry.
 Overrules: D-031.
 
+### D-042 2026-12-21 Final chat design ships in three stages
+
+Decision: the owner-approved round-4 chat board is built in three stages. Stage 1 covers the Dot palette in light and dark, the board motion, the action row under the newest answer with Copy, Reply and More, the Reply and Quote flows, a sent quote that scrolls to and highlights its original, and the Post to chat sheet; it adds `quoted_message_id`, `quote_text` and `quote_rank` to `chat_messages` and accepts an optional `reply: { messageId, quote? }` on send, with quotes trimmed and refused above 500 characters (the client cuts them first), passed to the model only as labelled data and never read back by message id. A stored quote is hidden from a reader below the rank the asker held when sending it, as exec and officer answers are. Accepted limit: a person demoted while an old answer is still on screen can quote it once more, the same as pasting it. The More menu shows only actions that work in this stage, so Post to chat and Posted stand alone and no reaction button appears until stage 2. Mic and plus stay hidden until stage 3. Follow-up, access, tier and posting logic do not change.
+Why: owner's approved board and stage split, 2026-12-21; the stages keep the change small enough to review and stop dead controls shipping.
+Status: stage 1 implemented on `feat/chat-final`; stages 2 and 3 not started.
+Overrules: none.
+
+### D-043 2026-12-21 Chat palette is the Dot black and grey, with a matching light version
+
+Decision: the web chat drops the Telegram-blue dark tokens (`#0e1621`, `#17212b`) for a Dot-style black and grey dark palette and a matching light palette. The finished chat carries voice, files, reactions both ways, reply and quote, and message actions visible by default. Post to chat sits under More, the asker's bubble is `#50709b`, and the mic records voice messages only.
+Why: owner, 2026-12-21, "I don't like the coloring" and approval of the round-4 board ("The design looks good, by the way. I like it.").
+Status: palette, actions, reply and quote shipped in stage 1 (D-042); reactions, files and voice follow in stages 2 and 3.
+Overrules: the round-3c Telegram-blue chat tokens.
+
+### D-044 2026-12-21 Star Chamber and Supreme People's Council hold the top rank
+
+Decision: The Star Chamber and the Supreme People's Council are the highest rank, above the exec groups; Superheroes and the Executive Circle are on the same level.
+Why: owner, 2026-12-21.
+Status: rank order recorded only; what the top rank unlocks beyond exec is open with the owner, and no access change is built.
+
 ### D-045 2026-12-21 Meeting invitees by name, group or chat, for every meeting creator
 
 Decision: anyone allowed to create a meeting may name invitees by email, name, @username, "me", a branch leadership group ("UK leadership", "DE leadership": every branch-leadership role of that branch plus the Global chair) or the members of a chat the asker is in. Names resolve from the people register and prefer the branch of the chat the request came from, or the asker's own branch in a private chat. One entry that does not resolve refuses the whole list with the reason, so a meeting is never created without the people asked for. Cards show register names; only leadership in a private chat also sees addresses. The Do-it card stays. Google showing invitees to each other is accepted.
@@ -337,3 +357,24 @@ Decision: newcomers fill in a short get-to-know-you form with Rais (full name, e
 Why: owner's word, 2026-12-21 ("the welcome msg ... will be a direct questionnaire", "nothing too private", "exactly", "good", "Rais sends the welcome questionnaire; we'll use him as the default").
 Status: not built yet.
 Overrules: none.
+
+### D-049 2026-12-21 The chat gets motion and an independent second design to compare
+
+Decision: a motion round follows the final chat design (wave typing dots with a "Still working on it" line, a progressive answer reveal capped at about 1.2 s, bubble rise, jump to latest, composer growth and send morph, copy check). Separately, Sonnet 5.6 high designs its own version of the chat and the stage 2 screens without seeing the approved one; both are shown side by side and the owner picks. The approved design ships first and does not wait; a winning redesign follows as its own PR.
+Why: owner, 2026-12-21, "add animations for typing, revealing text and other QoL changes and UI/UX additions to the mini apps chat"; the redesign comparison is part of the work plan the owner approved the same day.
+Status: motion in progress on `feat/chat-motion`; redesign in progress; nothing shipped.
+Overrules: none.
+
+### D-050 2026-12-21 Rais is a message channel between the owner and the development session
+
+Decision: Rais sends the owner a private message when a piece of work he asked about is live or blocked. In the other direction, a private message starting with `/dev`, from the owner's verified Telegram id only, is stored for the development session instead of being answered. Approvals for deploys, deletions and spending stay in the development chat.
+Why: owner, 2026-12-21, "can we set up Raisbobo as a communication channel between us?" and "yes" to the `/dev` replies after the chat design and the animations.
+Status: partial. Outgoing messages work by a manual server call; `/dev` is not built.
+Overrules: none.
+
+### D-051 2026-12-21 Order of Rais work until 3 January
+
+Decision: first the PRs in review (meeting guests, final chat design, larger files), then chat stage 2 (reactions and files), then making a replied-to message a Linear task. Alongside, a scope only, no build, for a UzSU meeting recorder connected to Rais. The nightly roster check, the status round, polls and reminders are not approved to start in this window.
+Why: owner approval of the plan, 2026-12-21, relayed ("I fully approve all of that").
+Status: meeting guests live; the rest in progress or not started. Making a task from a reply already exists as `create_issue` with `from_reply` and needs a check, not a build.
+Overrules: the start of the nightly check and the gap report in D-046, which wait until after the window.

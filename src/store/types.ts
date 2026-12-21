@@ -183,6 +183,23 @@ export interface ChatMessageRecord {
   answerRank?: AnswerRank | null;
   /** Set by `getChatMessage` on the bot's own answers shown on a page: the page id. Writes ignore it. */
   answerPageId?: string;
+  /** On a question row sent as a reply in the web chat: the message it replies to and the quoted text. */
+  reply?: ChatReplyRef;
+  /**
+   * With a quote only: the asker's access rank when the quote was stored, set by the server and never by the client.
+   * A context read returns the quote only to a reader who may see answers of that rank now.
+   */
+  quoteRank?: AnswerRank;
+}
+
+/**
+ * The reply a web chat question carries: the id of the message replied to (no foreign key, never read to build a
+ * prompt or a history) and the text the asker quoted, trimmed and at most 500 characters. The quote is untrusted user
+ * text, kept apart from the question's `text`.
+ */
+export interface ChatReplyRef {
+  messageId: number;
+  quote?: string;
 }
 
 /** The exchange one of the bot's own rows belongs to: the question it answered and who asked it. */
@@ -215,6 +232,8 @@ export interface ChatContextRow {
   pageId?: string;
   /** The access rank of one of the bot's answers; null on a row written before ranks, absent on a person's row. */
   rank?: AnswerRank | null;
+  /** On a person's question row sent as a reply in the web chat; the quote is left out for a reader below its rank. */
+  reply?: ChatReplyRef;
 }
 
 /** A place in the newest-first order of a chat's messages: by time, then by message id. */
