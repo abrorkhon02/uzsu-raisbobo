@@ -12,7 +12,7 @@ export interface ChatDeps {
   /** The deps of a web chat turn; `answer.access` is the access every chat route reads. */
   answer: AnswerTurnDeps;
   /** The only path a post's answer takes to Telegram. */
-  delivery: Pick<AnswerDelivery, 'deliver'>;
+  delivery: Pick<AnswerDelivery, 'deliver' | 'summaryAllowed'>;
   botToken: string;
   /** The clock for sign-in age, the rate limit and the replay window; defaults to the system clock. */
   now?: () => Date;
@@ -112,6 +112,8 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     if (result.kind === 'refused') return { kind: 'refused' };
     // Access lost during the turn or since it ran keeps the result back, new or replayed.
     if (!holds((await answer.access.tier(userId, { fresh: true })).kind, result.rank)) return { kind: 'refused' };
+    // A summary is shown only while the asker's scope over every chat it discloses still holds, new or replayed.
+    if (result.summary !== undefined && !(await deps.delivery.summaryAllowed({ kind: 'summary', originId: userId, ...result.summary }))) return { kind: 'refused' };
     const reply = result.answer;
     return {
       kind: 'ok',
@@ -259,6 +261,8 @@ export function createChatApi(deps: ChatDeps): ChatApi {
       placement: {},
       ...(kept.page === null ? {} : { newGroupPage: kept.page.id }),
     });
+    // A transport failure is an error of the server, never an authorization outcome: it reaches the HTTP error path.
+    if (result.state === 'failed' || result.state === 'unknown') throw result.error instanceof Error ? result.error : new Error(`group post ${result.state}`);
     const [first] = result.acknowledged;
     if (first === undefined) return { kind: 'refused' };
     // Stopped after some of it went out: the group holds a part of the answer and no page button.

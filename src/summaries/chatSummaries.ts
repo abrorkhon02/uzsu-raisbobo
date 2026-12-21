@@ -178,17 +178,29 @@ export async function canSummariseGroup(
   askerId: number,
   probeMember?: (chatId: number, userId: number) => Promise<boolean>,
 ): Promise<boolean> {
+  const first = groupSummaryDecision(roles, group, undefined);
+  if (first !== 'probe') return first === 'allowed';
+  if (probeMember === undefined) return false;
+  const isMember = await probeMember(group.chatId, askerId).catch(() => false);
+  return groupSummaryDecision(roles, group, isMember) === 'allowed';
+}
+
+/**
+ * The scope rule for one group, synchronous: `probe` when only the asker's membership of the group could still grant it
+ * and that membership is not known (`isMember` undefined). The one place the rule is applied.
+ */
+export function groupSummaryDecision(roles: readonly AskerRole[], group: AccessGroup, isMember: boolean | undefined): 'allowed' | 'denied' | 'probe' {
   const target: SummaryTarget = {
     chatId: group.chatId,
     ...(group.branch === undefined ? {} : { branch: group.branch }),
     ...(group.team === undefined ? {} : { team: group.team }),
   };
   const base = summaryScope({ roles, memberOf: new Set() }, target);
-  if (base.allowed) return true;
-  if (base.reason !== 'out_of_scope' || probeMember === undefined) return false;
-  const isMember = await probeMember(group.chatId, askerId).catch(() => false);
-  if (!isMember) return false;
-  return summaryScope({ roles, memberOf: new Set([group.chatId]) }, target).allowed;
+  if (base.allowed) return 'allowed';
+  if (base.reason !== 'out_of_scope') return 'denied';
+  if (isMember === undefined) return 'probe';
+  if (!isMember) return 'denied';
+  return summaryScope({ roles, memberOf: new Set([group.chatId]) }, target).allowed ? 'allowed' : 'denied';
 }
 
 const PHONE_CANDIDATE = /(?<![\p{L}\p{N}+])(?:\+|00|0)[\d \t().-]{5,}\d(?![\p{L}\p{N}])/gu;

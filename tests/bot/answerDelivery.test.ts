@@ -28,10 +28,10 @@ async function harness(): Promise<Harness> {
   return h;
 }
 
-const toAmina = (payload: TextPayload | HtmlPayload | EditPayload): DeliveryRequest => ({
-  audience: { kind: 'origin', askerId: TG.amina.id, chatId: GROUP_ID, rank: 'exec' },
-  payload,
-});
+const toAmina = (payload: TextPayload | HtmlPayload | EditPayload): DeliveryRequest => {
+  const audience = { kind: 'origin', askerId: TG.amina.id, chatId: GROUP_ID, rank: 'exec' } as const;
+  return payload.kind === 'edit' ? { audience, payload } : { audience, payload };
+};
 
 /** Every attempt of a method Telegram received, refused ones included. */
 const attempts = (h: Harness, method: string): number => h.tg.calls.filter((call) => call.method === method).length;

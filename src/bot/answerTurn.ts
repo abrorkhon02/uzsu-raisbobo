@@ -56,6 +56,8 @@ export type AnswerTurnResult =
       answer: AnswerTurnAnswer | null;
       /** The access rank the turn was answered in: a caller shows the result only to someone who holds it now. */
       rank: AnswerRank;
+      /** Set when the answer is a chat summary: whom it discloses, for the caller to judge its scope again before showing it. */
+      summary?: { askerId: number; targetIds: readonly number[]; rank: AnswerRank };
       /** `limit`: the member's daily cap is used up. `card_in_chat`: the answer is a card posted in the private chat. */
       notice?: 'limit' | 'card_in_chat';
     };
@@ -119,7 +121,8 @@ async function runTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: Path)
   const answerId = await store.allocateChatMessageId(userId);
   const answeredAt = clock();
   if (reply.kind === 'model' || (reply.kind === 'fixed' && reply.record !== false)) await kept.record(answerId, shown.markdown, true);
-  return { kind: 'answered', question, answer: { id: answerId, at: answeredAt, ...shown }, rank };
+  const summary = reply.kind === 'summary' ? { summary: { askerId: reply.askerId, targetIds: reply.targetIds, rank: reply.rank } } : {};
+  return { kind: 'answered', question, answer: { id: answerId, at: answeredAt, ...shown }, rank, ...summary };
 }
 
 /** Whether the user still holds the tier the turn was answered in, read as the chat reads it before each message. */

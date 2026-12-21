@@ -9,7 +9,7 @@ import { OPEN_FULL_ANSWER_BUTTON } from '../../src/copy';
 import { FIRST_ALLOCATED_CHAT_MESSAGE_ID } from '../../src/store/types';
 import { PAGE_CSP, startWebServer, type WebServer } from '../../src/web/server';
 import { send, type Raw } from '../helpers/answerPageWeb';
-import { text } from '../helpers/fakeModel';
+import { text, tool } from '../helpers/fakeModel';
 import { createHarness, GROUP_ID, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
 import { privateText } from '../helpers/telegram';
 
@@ -60,8 +60,8 @@ interface Started {
 
 const PAGES = { origin: 'rais.example.org', shortName: 'rais_app' };
 
-async function start(options: { chat?: boolean; pages?: boolean; siteDir?: string; sleep?: (ms: number) => Promise<void> } = {}): Promise<Started> {
-  const h = await createHarness({ register, ...(options.pages === true ? { pages: PAGES } : {}) });
+async function start(options: { chat?: boolean; pages?: boolean; siteDir?: string; sleep?: (ms: number) => Promise<void>; register?: AccessRegister } = {}): Promise<Started> {
+  const h = await createHarness({ register: options.register ?? register, ...(options.pages === true ? { pages: PAGES } : {}) });
   h.tg.setStatus(MEMBERS, MEMBER.id, 'member');
   h.tg.setStatus(MEMBERS, OFFICER.id, 'member');
   const clockReads: Started['clockReads'] = { count: 0 };
@@ -420,6 +420,64 @@ const DETAILS = `**Team**\n- Odil: lead\n- Jasurbek: logistics\n\n**Notes**\n${N
 const LONG = `${SUMMARY}\n---details---\n${DETAILS}`;
 const GROUP_URL = /^https:\/\/t\.me\/raisbobo_test_bot\/rais_app\?startapp=([A-Za-z0-9_-]{22})$/;
 
+const INFOCOM = -1001000000402;
+const summaryRegister: AccessRegister = { ...register, groups: [...register.groups, { key: 'de-infocom', chatId: INFOCOM, country: 'DE', kind: 'exec', branch: 'DE', team: 'infocom' }] };
+
+/** The exec holds the DE infocom executive role that lets them summarise that chat. */
+async function grantInfocomRole(h: Harness): Promise<void> {
+  await h.rawStore.insertRegisterPerson({ name: 'Amina', telegramId: EXEC.id, source: 'card', now: h.now.value });
+  await h.rawStore.replaceStructureRoles('DE', [{ name: 'Amina', branch: 'DE', team: 'infocom', role: 'Head of InfoCom', level: 'executive', toConfirm: false }], h.now.value, h.now.value);
+}
+
+const revokeInfocomRole = async (h: Harness): Promise<void> => {
+  await h.rawStore.replaceStructureRoles('DE', [], h.now.value, h.now.value);
+};
+
+describe('chat send of a summary', () => {
+  async function summaryStart(): Promise<Started> {
+    const started = await start({ register: summaryRegister });
+    await grantInfocomRole(started.h);
+    await started.h.rawStore.recordChatMessage({ chatId: INFOCOM, threadId: null, messageId: 9001, senderId: TG.bek.id, senderName: 'Bek', chatTitle: null, date: started.h.now.value, text: 'We agreed on the spring poster.' });
+    return started;
+  }
+
+  it('returns the summary while the asker keeps the role that grants the chat', async () => {
+    const { h, port } = await summaryStart();
+    h.model.script(tool('summarize_chat', { chat: 'DE Infocom' }), text('The zebrasummary was agreed.'));
+
+    const res = await ask(port, signed(h, EXEC.id), 'what happened in DE Infocom?', 'summary-ok-001');
+
+    expect(res.status).toBe(200);
+    expect((JSON.parse(res.body) as { answer: { markdown: string } }).answer.markdown).toContain('The zebrasummary was agreed.');
+  });
+
+  it('refuses a summary whose granting role was removed while it was generated, though the asker keeps their tier', async () => {
+    const { h, port } = await summaryStart();
+    h.model.script(tool('summarize_chat', { chat: 'DE Infocom' }), async () => {
+      await revokeInfocomRole(h);
+      return text('The zebrasummary was agreed.');
+    });
+
+    const res = await ask(port, signed(h, EXEC.id), 'what happened in DE Infocom?', 'summary-gone-01');
+
+    expect(res.status).toBe(403);
+    expect(res.body).toBe(REFUSED);
+  });
+
+  it('refuses the replay of a summary once the granting role was removed within the replay window', async () => {
+    const { h, port } = await summaryStart();
+    h.model.script(tool('summarize_chat', { chat: 'DE Infocom' }), text('The zebrasummary was agreed.'));
+    const first = await ask(port, signed(h, EXEC.id), 'what happened in DE Infocom?', 'summary-replay1');
+    await revokeInfocomRole(h);
+
+    const replay = await ask(port, signed(h, EXEC.id), 'what happened in DE Infocom?', 'summary-replay1');
+
+    expect(first.status).toBe(200);
+    expect(replay.status).toBe(403);
+    expect(replay.body).toBe(REFUSED);
+  });
+});
+
 describe('chat post', () => {
   it('posts a plain member’s answer into a members group they are in, without keeping it in the group’s memory', async () => {
     const { h, port } = await start();
@@ -614,11 +672,12 @@ describe('chat post', () => {
       armed = true;
       return original(page);
     });
+    // The target membership lookup is the last of the decision (the poster's tier takes two before it): the page expires there.
+    let lookups = 0;
     h.tg.onCall = (method) => {
-      if (armed && method === 'getChatMember') {
-        armed = false;
-        h.now.value = new Date(h.now.value.getTime() + 2);
-      }
+      if (!armed || method !== 'getChatMember') return;
+      lookups += 1;
+      if (lookups === 3) h.now.value = new Date(h.now.value.getTime() + 2);
     };
 
     const res = await share(h, port, MEMBER.id, answerId, MEMBERS);
@@ -740,6 +799,47 @@ describe('chat post', () => {
     expect(res.status).toBe(200);
     expect(res.body).toBe(JSON.stringify({ state: 'partial' }));
     expect(h.tg.messagesTo(MEMBERS)).toHaveLength(1);
+  });
+
+  it('answers partial and deletes the group page when the poster loses the group after the first piece of a paged post went out', async () => {
+    const { h, port } = await start({ pages: true });
+    const store = h.app.answerDeps.store;
+    const longSummary = Array.from({ length: 90 }, (_, i) => `Sentence ${String(i).padStart(2, '0')} keeps this single paragraph past the Telegram limit of one message.`).join(' ');
+    const answerId = await answered(h, port, MEMBER.id, `${longSummary}\n---details---\n${DETAILS}`, 'post-partial-02');
+    const original = store.createAnswerPage.bind(store);
+    const created: string[] = [];
+    vi.spyOn(store, 'createAnswerPage').mockImplementation(async (page) => {
+      created.push(page.id);
+      return original(page);
+    });
+    const api = h.app.bot.api;
+    const send = api.sendMessage.bind(api);
+    let calls = 0;
+    vi.spyOn(api, 'sendMessage').mockImplementation(async (...args) => {
+      calls += 1;
+      const sent = await send(...args);
+      if (calls === 1) h.tg.setStatus(MEMBERS, MEMBER.id, 'left');
+      return sent;
+    });
+
+    const res = await share(h, port, MEMBER.id, answerId, MEMBERS);
+
+    expect(res.status).toBe(200);
+    expect(res.body).toBe(JSON.stringify({ state: 'partial' }));
+    expect(h.tg.messagesTo(MEMBERS)).toHaveLength(1);
+    expect(created).toHaveLength(1);
+    expect(await h.rawStore.getAnswerPage(created[0]!)).toBeNull();
+  });
+
+  it('answers the server error, not a refusal, when the first send of a post times out without an answer from Telegram', async () => {
+    const { h, port } = await start();
+    const answerId = await answered(h, port, MEMBER.id, 'Membership costs 20 EUR a year.', 'post-timeout-01');
+    h.tg.throwNext('sendMessage');
+
+    const res = await share(h, port, MEMBER.id, answerId, MEMBERS);
+
+    expect(res.status).toBe(500);
+    expect(res.body).toBe(JSON.stringify({ state: 'error' }));
   });
 
   it('refuses the eleventh post within ten minutes with the rate-limit body', async () => {

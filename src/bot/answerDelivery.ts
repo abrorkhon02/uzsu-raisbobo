@@ -8,7 +8,7 @@ import { inertAddresses } from '../format/links';
 import { logError, type Logger } from '../logger';
 import { pageExpired } from '../pages/answerPages';
 import type { AnswerRank, Store } from '../store/types';
-import { canSummariseGroup, loadSummaryRoles } from '../summaries/chatSummaries';
+import { groupSummaryDecision, loadSummaryRoles } from '../summaries/chatSummaries';
 import { splitMessage, TELEGRAM_MAX_TEXT, truncate, type Sleep } from '../text';
 import { MAX_RETRY_ATTEMPTS, MAX_RETRY_DELAY_SECONDS, withoutRetry } from './rateLimitRetry';
 
@@ -46,11 +46,12 @@ export type SummaryPayload = { kind: 'summary'; text: string };
 export type DeliveryRequest =
   | {
       audience: PrivateAudience | OriginAudience | PostAudience;
-      payload: AnswerPayload | TextPayload | HtmlPayload | EditPayload;
+      payload: AnswerPayload | TextPayload | HtmlPayload;
       placement?: DeliveryPlacement;
       /** The id of a group page stored for this delivery; deleted when the message carrying its button is known not to have gone out. */
       newGroupPage?: string;
     }
+  | { audience: PrivateAudience | OriginAudience | PostAudience; payload: EditPayload; placement?: DeliveryPlacement }
   | { audience: SummaryAudience; payload: SummaryPayload; placement?: DeliveryPlacement };
 
 /** What became of the message carrying the page button: `unknown` when its send failed without an answer from Telegram. */
@@ -277,9 +278,13 @@ export class AnswerDelivery {
         const proven = await access.provesRank(audience.userId, audience.rank, lookups);
         return () => proven;
       }
-      case 'origin': {
-        const allowed = await this.standing(audience.askerId, audience.chatId, audience.rank, lookups);
-        return () => allowed;
+      case 'origin':
+        return this.standing(audience.askerId, audience.chatId, audience.rank, lookups);
+      case 'summary': {
+        // The scope evidence first, the asker's standing last: the final await is the fresh lookup of the origin.
+        const scope = await this.summaryEvidence(audience, lookups);
+        const standing = await this.standing(audience.askerId, audience.originId, audience.rank, lookups);
+        return (now) => standing(now) && scope();
       }
       case 'post': {
         const { posterId, targetId, rank, sourceCreatedAt } = audience;
@@ -293,43 +298,54 @@ export class AnswerDelivery {
           return sourceCreatedAt === null || !pageExpired(sourceCreatedAt, now);
         };
       }
-      case 'summary': {
-        const allowed = (await this.standing(audience.askerId, audience.originId, audience.rank, lookups)) && (await this.summaryScope(audience, lookups));
-        return () => allowed;
-      }
     }
+  }
+
+  /** Whether a summary's scope holds now, on fresh evidence; for a caller that holds the asker's standing itself. */
+  async summaryAllowed(audience: SummaryAudience): Promise<boolean> {
+    const decide = await this.summaryEvidence(audience, new Map());
+    return decide();
   }
 
   /**
    * The asker's standing for an answer of `rank` in the chat a turn came from: in their private chat, fresh proof of that
-   * rank; in a group, a fresh admission there at that rank or higher.
+   * rank; in a group, a fresh admission there, judged against `rank` by the returned decision.
    */
-  private async standing(askerId: number, originId: number, rank: AnswerRank, lookups: DecisionLookups): Promise<boolean> {
-    if (originId > 0) return originId === askerId && this.deps.access.provesRank(askerId, rank, lookups);
+  private async standing(askerId: number, originId: number, rank: AnswerRank, lookups: DecisionLookups): Promise<(now: Date) => boolean> {
+    if (originId > 0) {
+      const proven = originId === askerId && (await this.deps.access.provesRank(askerId, rank, lookups));
+      return () => proven;
+    }
     const tier = await this.deps.access.admitTurn(askerId, originId, lookups);
-    return TIER_RANK[tier.kind] >= TIER_RANK[rank];
+    return () => TIER_RANK[tier.kind] >= TIER_RANK[rank];
   }
 
-  /** Whether the asker's roles, loaded now, still let them summarise every target, none of them excluded from memory. */
-  private async summaryScope(audience: SummaryAudience, lookups: DecisionLookups): Promise<boolean> {
+  /**
+   * The evidence of a summary's scope: the asker's roles and, for each target only their membership could grant, a fresh
+   * membership probe. The returned decision reads the register's exclusions and group configuration when it is taken.
+   */
+  private async summaryEvidence(audience: SummaryAudience, lookups: DecisionLookups): Promise<() => boolean> {
     const { access, store, logger } = this.deps;
-    const register = access.register;
-    if (audience.targetIds.length === 0) return false;
+    if (audience.targetIds.length === 0) return () => false;
     let roles: Awaited<ReturnType<typeof loadSummaryRoles>>;
     try {
-      roles = await loadSummaryRoles(store, register, audience.askerId);
+      roles = await loadSummaryRoles(store, access.register, audience.askerId);
     } catch (error) {
       logError(logger, error, 'summary_scope_failed');
-      return false;
+      return () => false;
     }
-    const probe = (chatId: number, userId: number): Promise<boolean> => access.inGroup(userId, chatId, { fresh: true, lookups });
+    const members = new Map<number, boolean>();
     for (const targetId of audience.targetIds) {
-      if ((register.memory?.exclude ?? []).includes(targetId)) return false;
       const group = access.group(targetId);
-      if (group === undefined) return false;
-      if (!(await canSummariseGroup(roles, group, audience.askerId, probe))) return false;
+      if (group === undefined || (access.register.memory?.exclude ?? []).includes(targetId)) continue;
+      if (groupSummaryDecision(roles, group, undefined) === 'probe') members.set(targetId, await access.inGroup(audience.askerId, targetId, { fresh: true, lookups }).catch(() => false));
     }
-    return true;
+    return () =>
+      audience.targetIds.every((targetId) => {
+        if ((access.register.memory?.exclude ?? []).includes(targetId)) return false;
+        const group = access.group(targetId);
+        return group !== undefined && groupSummaryDecision(roles, group, members.get(targetId)) === 'allowed';
+      });
   }
 
   /** Deletes a group page whose button never went out; a failure is logged with the page id only. */

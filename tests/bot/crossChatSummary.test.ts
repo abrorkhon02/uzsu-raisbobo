@@ -925,6 +925,29 @@ describe('summaries of other chats: material and redaction', () => {
     }
   });
 
+  it('sends no cross-group summary and no acknowledgement when the asker leaves the origin group while the delivery loads their roles', async () => {
+    const h = await createHarness({ register: register() });
+    await aminaInfocomExec(h);
+    await seedMessage(h, DE_INFOCOM, 'the infocom plan');
+    h.model.script(tool('summarize_chat', { chat: 'DE Infocom' }), text('SHOULD-NOT-REACH'));
+    h.tg.setStatus(DE_OPS, TG.amina.id, 'member');
+    const load = h.rawStore.listStructureRoles.bind(h.rawStore);
+    let loads = 0;
+    // The asking turn loads the roles once; the delivery's own load is the second, held open while the asker leaves.
+    vi.spyOn(h.rawStore, 'listStructureRoles').mockImplementation(async (...args) => {
+      loads += 1;
+      const roles = await load(...args);
+      if (loads === 2) h.tg.setStatus(DE_OPS, TG.amina.id, 'left');
+      return roles;
+    });
+
+    await h.send(groupText(TG.amina, DE_OPS, `${BOT_MENTION} what happened in DE Infocom?`));
+
+    expect(loads).toBe(2);
+    expect(h.tg.textsTo(TG.amina.id)).toEqual([]);
+    expect(h.tg.textsTo(DE_OPS)).toEqual([]);
+  });
+
   it('sends nothing when access is lost between collect and delivery', async () => {
     const h = await createHarness({ register: register() });
     await aminaInfocomExec(h);
