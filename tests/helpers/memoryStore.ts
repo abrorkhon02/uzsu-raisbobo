@@ -654,8 +654,14 @@ export class MemoryStore extends MemoryReminderStore implements Store {
   recordChatMessage(message: ChatMessageRecord): Promise<boolean> {
     const key = `${message.chatId}:${message.messageId}`;
     if (this.chatMessages.has(key)) return Promise.resolve(false);
-    const { answer, ...row } = message;
-    this.chatMessages.set(key, { ...row, revision: 0 });
+    const { answer, reply, quoteRank, ...row } = message;
+    // As the table: the rank is kept only with a quote.
+    this.chatMessages.set(key, {
+      ...row,
+      ...(reply === undefined ? {} : { reply: { ...reply } }),
+      ...(reply?.quote === undefined || quoteRank === undefined ? {} : { quoteRank }),
+      revision: 0,
+    });
     if (answer) this.chatAnswers.set(key, { ...answer });
     return Promise.resolve(true);
   }
@@ -698,6 +704,11 @@ export class MemoryStore extends MemoryReminderStore implements Store {
       if (answer && !this.chatMessages.has(`${query.chatId}:${answer.replyTo}`)) continue;
       const { before } = query;
       if (before && !(message.date < before.date || (message.date.getTime() === before.date.getTime() && message.messageId < before.messageId))) continue;
+      // A stored quote follows the rank rule of the answers; one without a rank is shown to no one.
+      const quoteRank = message.quoteRank;
+      const quoteShown =
+        quoteRank === 'member' || (quoteRank === 'officer' && query.includeOfficerRows !== false) || (quoteRank === 'exec' && query.includeExecRows);
+      const quote = quoteShown ? message.reply?.quote : undefined;
       rows.push({
         messageId: message.messageId,
         date: message.date,
@@ -708,7 +719,7 @@ export class MemoryStore extends MemoryReminderStore implements Store {
         card: answer?.card ?? false,
         ...(answer?.pageId === undefined ? {} : { pageId: answer.pageId }),
         ...(answer === undefined ? {} : { rank: answer.rank }),
-        ...(message.replyToMessageId === undefined ? {} : { reply: { messageId: message.replyToMessageId, quote: message.replyQuote ?? null } }),
+        ...(message.reply === undefined ? {} : { reply: { messageId: message.reply.messageId, ...(quote === undefined ? {} : { quote }) } }),
       });
     }
     return Promise.resolve(

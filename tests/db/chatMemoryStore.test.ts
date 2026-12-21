@@ -405,9 +405,9 @@ describe('saved facts', () => {
 
 describe('reply columns', () => {
   it('stores the reply on the question row and keeps the quoted text out of search and context text', async () => {
-    await store.recordChatMessage(msg(1, 'plain question', { replyToMessageId: 77, replyQuote: 'zebraquote forbidden' }));
+    await store.recordChatMessage(msg(1, 'plain question', { reply: { messageId: 77, quote: 'zebraquote forbidden' }, quoteRank: 'member' }));
 
-    expect(await store.getChatMessage(CHAT, 1)).toMatchObject({ text: 'plain question', replyToMessageId: 77, replyQuote: 'zebraquote forbidden' });
+    expect(await store.getChatMessage(CHAT, 1)).toMatchObject({ text: 'plain question', reply: { messageId: 77, quote: 'zebraquote forbidden' }, quoteRank: 'member' });
     expect(await store.searchChatMessages(query({ terms: ['zebraquote'] }))).toEqual([]);
     expect(ids(await store.searchChatMessages(query({ terms: ['plain'] })))).toEqual([1]);
     expect(await store.chatContext({ chatId: CHAT, threadId: null, since: at(-10_000), excludeMessageId: null, limit: 50, includeExecRows: true })).toEqual([
@@ -422,6 +422,21 @@ describe('reply columns', () => {
         reply: { messageId: 77, quote: 'zebraquote forbidden' },
       },
     ]);
+  });
+
+  it('returns a stored quote only to a reader who may see answers of its rank, and keeps the reply id for everyone', async () => {
+    await store.recordChatMessage(msg(1, 'exec reply', { reply: { messageId: 71, quote: 'exec quote' }, quoteRank: 'exec' }));
+    await store.recordChatMessage(msg(2, 'officer reply', { reply: { messageId: 72, quote: 'officer quote' }, quoteRank: 'officer' }));
+    await store.recordChatMessage(msg(3, 'member reply', { reply: { messageId: 73, quote: 'member quote' }, quoteRank: 'member' }));
+    await store.recordChatMessage(msg(4, 'unranked reply', { reply: { messageId: 74, quote: 'unranked quote' } }));
+    const replies = async (includeExecRows: boolean, includeOfficerRows: boolean) =>
+      (await store.chatContext({ chatId: CHAT, threadId: null, since: at(-10_000), excludeMessageId: null, limit: 50, includeExecRows, includeOfficerRows })).map(
+        (row) => row.reply,
+      );
+
+    expect(await replies(true, true)).toEqual([{ messageId: 74 }, { messageId: 73, quote: 'member quote' }, { messageId: 72, quote: 'officer quote' }, { messageId: 71, quote: 'exec quote' }]);
+    expect(await replies(false, true)).toEqual([{ messageId: 74 }, { messageId: 73, quote: 'member quote' }, { messageId: 72, quote: 'officer quote' }, { messageId: 71 }]);
+    expect(await replies(false, false)).toEqual([{ messageId: 74 }, { messageId: 73, quote: 'member quote' }, { messageId: 72 }, { messageId: 71 }]);
   });
 });
 

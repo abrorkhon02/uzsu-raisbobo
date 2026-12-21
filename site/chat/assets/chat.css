@@ -51,11 +51,11 @@ html[data-scheme="dark"] .ui{--bg:#121212;--ground:#000000;--text:#ededed;--surf
 .msgs.selend,.msgs.lim{padding-bottom:52px}
 .msgs>*{flex:none}
 .msgs>*+*{margin-top:28px}
-.msgs>.ai+.ai,.msgs>.me+.me{margin-top:var(--s1)}
+.msgs>.ai+.ai,.msgs>.me+.me,.msgs>.me+.mrow{margin-top:var(--s1)}
 .msgs>.ts+*{margin-top:var(--s3)}
 .msgs>*+.ts{margin-top:28px}
 .msgs>.ai+.acts{margin-top:4px}
-.msgs>.ai:has(>.pick.on)+*,.msgs>.me:has(>.pick.on)+*{margin-top:42px}
+.msgs>.ai:has(>.pick.on)+*,.msgs>.me:has(>.pick.on)+*,.msgs>.mrow:has(>.me>.pick.on)+*{margin-top:42px}
 .ts{align-self:center;max-width:100%;color:var(--muted);font:400 13px/18px var(--sans);text-align:center}
 
 .me{position:relative;align-self:flex-end;width:fit-content;max-width:80%;padding:14px 20px;border-radius:24px;background:var(--you);color:var(--you-ink)}
@@ -140,7 +140,8 @@ html[data-scheme="dark"] .ui{--bg:#121212;--ground:#000000;--text:#ededed;--surf
 /* Quote block inside a sent reply bubble: tinted panel, rounded on all sides, no one-sided stripe */
 .me.reply{display:grid;gap:8px;min-width:0}
 .qblock{display:grid;gap:2px;min-width:0;padding:8px 12px;border:0;border-radius:14px;background:rgba(0,0,0,.16);color:#ffffff;font:inherit;text-align:left;cursor:pointer}
-.qblock:active{filter:brightness(.94)}
+button.qblock:active{filter:brightness(.94)}
+div.qblock{cursor:inherit}
 .q-l{font:600 13px/18px var(--sans);color:#ffffff}
 .q-t{font:400 15px/22px var(--sans);color:#ffffff;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
 .me.reply p{font:400 17px/27px var(--sans)}

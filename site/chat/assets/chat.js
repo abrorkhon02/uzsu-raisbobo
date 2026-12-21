@@ -3,19 +3,14 @@
 // page through the shared Markdown module's mount (createElement and textContent), never through an HTML parser.
 
 import { hostOf, link, mount as mountTree, readBlocks, textOf } from './markdown.js?v=0efc8466e400';
-import { MAX_TEXT_CHARS, PAGE_ID, STARTED_KEY, markFromChat, sessionStore, takeFollowUp } from './handoff.js?v=7d4226884775';
+import { MAX_MESSAGE_ID, MAX_QUOTE_CHARS, MAX_TEXT_CHARS, MIN_MESSAGE_ID, PAGE_ID, STARTED_KEY, markFromChat, sessionStore, takeFollowUp } from './handoff.js?v=c123b6c6eaf8';
 
-export { FOLLOWUP_KEY, FROM_CHAT_KEY, STARTED_KEY, markFromChat, takeFollowUp } from './handoff.js?v=7d4226884775';
+export { FOLLOWUP_KEY, FROM_CHAT_KEY, MAX_QUOTE_CHARS, STARTED_KEY, markFromChat, takeFollowUp } from './handoff.js?v=c123b6c6eaf8';
 
 export const AVATAR_SRC = '/app/assets/rais-avatar.png?v=5aefdc30220a';
 const PAGE_SIZE = 50;
 const SUGGESTIONS = ['Remind my team about Friday', 'Who approves leave requests?', 'Draft the weekly report'];
 const GAP_MS = 6 * 60 * 60 * 1000;
-/** The longest quote a reply carries, after trimming. */
-export const MAX_QUOTE_CHARS = 500;
-/** Message ids are stored as 32-bit integers; the visibility read looks one id past the answer. */
-const MIN_MESSAGE_ID = -2147483648;
-const MAX_MESSAGE_ID = 2147483646;
 
 const LIMIT_NOTE = 'You’ve reached today’s question limit.';
 const POST_LIMIT_NOTE = 'Too many posts. Try again in a few minutes.';
@@ -83,10 +78,13 @@ export function plainTextOf(markdown) {
   return parts.join(' ').replace(/\s+/g, ' ').trim();
 }
 
-/** A quote cut to the limit, trimmed at both ends. */
+/** A quote cut to the limit, trimmed at both ends; the cut never splits an emoji or another character of two code units. */
 export function quoteOf(text) {
   const clean = typeof text === 'string' ? text.replace(/\s+/g, ' ').trim() : '';
-  return clean.length > MAX_QUOTE_CHARS ? clean.slice(0, MAX_QUOTE_CHARS).trimEnd() : clean;
+  if (clean.length <= MAX_QUOTE_CHARS) return clean;
+  const last = clean.charCodeAt(MAX_QUOTE_CHARS - 1);
+  const end = last >= 0xd800 && last <= 0xdbff ? MAX_QUOTE_CHARS - 1 : MAX_QUOTE_CHARS;
+  return clean.slice(0, end).trimEnd();
 }
 
 /**
@@ -480,13 +478,13 @@ function userText(text) {
   return el('p', null, ...children);
 }
 
-function quoteBlock(reply) {
-  return el(
-    'button',
-    { class: 'qblock', type: 'button', 'data-action': 'quote-jump', 'data-id': String(reply.messageId) },
-    el('span', { class: 'q-l' }, 'Rais'),
-    el('span', { class: 'q-t' }, reply.quote),
-  );
+/** The quote above a question: a button that jumps to the original while it is loaded, plain text otherwise. */
+function quoteBlock(reply, state) {
+  const loaded = state.rows.some((row) => row.id === reply.messageId);
+  const label = el('span', { class: 'q-l' }, 'Rais');
+  const quote = el('span', { class: 'q-t' }, reply.quote);
+  if (!loaded) return el('div', { class: 'qblock' }, label, quote);
+  return el('button', { class: 'qblock', type: 'button', 'data-action': 'quote-jump', 'data-id': String(reply.messageId) }, label, quote);
 }
 
 function userBubble(row, state) {
@@ -496,7 +494,7 @@ function userBubble(row, state) {
   if (quote !== undefined && quote !== '') classes.push('reply');
   if (state.highlight === row.id) classes.push('hl');
   const children = [];
-  if (quote !== undefined && quote !== '' && row.reply !== undefined) children.push(quoteBlock(row.reply));
+  if (quote !== undefined && quote !== '' && row.reply !== undefined) children.push(quoteBlock(row.reply, state));
   children.push(userText(row.markdown));
   if (selected) children.push(toolbar(row, state));
   return el('div', { class: classes.join(' '), 'data-id': String(row.id), 'data-action': 'select', tabindex: '0' }, ...children);
@@ -515,9 +513,9 @@ function answerBubble(row, state, newest) {
   return el('div', { class: classes.join(' '), 'data-id': String(row.id), 'data-action': 'select', tabindex: '0' }, ...children);
 }
 
-function failedBlock(row) {
+function failedBlock(row, state) {
   const quote = row.reply?.quote;
-  const bubble = el('div', { class: quote !== undefined && quote !== '' ? 'me reply' : 'me' }, ...(quote !== undefined && quote !== '' && row.reply !== undefined ? [quoteBlock(row.reply)] : []), userText(row.markdown));
+  const bubble = el('div', { class: quote !== undefined && quote !== '' ? 'me reply' : 'me' }, ...(quote !== undefined && quote !== '' && row.reply !== undefined ? [quoteBlock(row.reply, state)] : []), userText(row.markdown));
   return el(
     'div',
     { class: 'mw' },
@@ -552,7 +550,7 @@ function messageNodes(state, ctx) {
     }
     previous = row;
     if (state.failed !== null && state.failed.localId === row.id) {
-      nodes.push(failedBlock(row));
+      nodes.push(failedBlock(row, state));
       continue;
     }
     if (row.role === 'user') {
@@ -901,11 +899,27 @@ function boot() {
     }
     return null;
   };
+  /**
+   * Focuses a control of the message list. An older answer's toolbar is shown with a fine pointer only while its bubble
+   * holds focus, so the bubble takes focus first and the control inside it becomes focusable.
+   */
+  const focusControl = (node) => {
+    const bubble = node.closest('.pick.auto')?.parentElement;
+    if (bubble instanceof globalThis.HTMLElement) bubble.focus({ preventScroll: true });
+    node.focus({ preventScroll: true });
+  };
   const refocus = (key) => {
     if (key === null || document.activeElement !== document.body) return;
     const target = focusMatch(msgs, key);
-    if (target !== null) target.focus({ preventScroll: true });
+    if (target !== null) focusControl(target);
   };
+  /** Gives focus back to the More button of an answer, or to the answer when the button is gone. */
+  const focusTrigger = (id) => {
+    const back = msgs.querySelector(`[data-action="more"][data-id="${id}"]`) ?? msgs.querySelector(`[data-id="${id}"]`);
+    if (back instanceof globalThis.HTMLElement) focusControl(back);
+  };
+  /** The More menu's items that take focus, in order. */
+  const menuItems = () => [...msgs.querySelectorAll('.moremenu button')].filter((node) => node instanceof globalThis.HTMLElement && !node.hasAttribute('disabled'));
   const focusSheet = () => {
     const head = layer.querySelector('#sh-t');
     if (head === null) return;
@@ -1234,6 +1248,8 @@ function boot() {
     if (screen.msgs.busy) msgs.setAttribute('aria-busy', 'true');
     else msgs.removeAttribute('aria-busy');
     msgs.replaceChildren(...build(screen.msgs.nodes));
+    // The mount allowlist has no aria-haspopup, so the More buttons get it here, after the tree is built.
+    for (const more of msgs.querySelectorAll('[data-action="more"]')) more.setAttribute('aria-haspopup', 'menu');
     if (animated.size > 0) {
       for (const node of msgs.querySelectorAll('.me[data-id], .ai[data-id]')) {
         if (animated.has(node.dataset.id ?? '')) node.classList.add('enter');
@@ -1279,8 +1295,7 @@ function boot() {
     } else if (opener !== null) {
       const id = opener;
       opener = null;
-      const back = msgs.querySelector(`[data-action="more"][data-id="${id}"]`) ?? msgs.querySelector(`[data-id="${id}"]`);
-      if (back instanceof globalThis.HTMLElement) back.focus({ preventScroll: true });
+      focusTrigger(id);
     } else {
       refocus(key);
     }
@@ -1353,7 +1368,11 @@ function boot() {
       } catch {
         // The clipboard may be refused inside the webview; the button simply does not confirm.
       }
-    } else if (action === 'more') chat.toggleMenu(id);
+    } else if (action === 'more') {
+      chat.toggleMenu(id);
+      // An opened menu takes focus on its first item, as a menu button does; a menu with only a disabled item leaves it on More.
+      if (chat.state.menu !== null) menuItems()[0]?.focus({ preventScroll: true });
+    }
     else if (action === 'reply') {
       chat.startReply(id);
       text.focus();
@@ -1411,7 +1430,11 @@ function boot() {
         return;
       }
       if (chat.state.menu !== null) {
+        const id = String(chat.state.menu);
+        const active = document.activeElement;
+        const inMenu = active instanceof Element && (active.closest('.moremenu') !== null || active.dataset?.action === 'more');
         chat.closeMenu();
+        if (inMenu || document.activeElement === document.body) focusTrigger(id);
         return;
       }
       if (selPop !== null) {
@@ -1421,6 +1444,18 @@ function boot() {
       }
     }
     const target = event.target;
+    // The More menu moves with the arrow keys, Home and End; ArrowDown on an open menu's More button enters it.
+    if (chat.state.menu !== null && ['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key) && target instanceof globalThis.HTMLElement) {
+      const items = menuItems();
+      const at = items.indexOf(target);
+      const onTrigger = target.dataset.action === 'more' && target.dataset.id === String(chat.state.menu);
+      if (items.length > 0 && (at >= 0 || (onTrigger && event.key !== 'ArrowUp'))) {
+        event.preventDefault();
+        const next = event.key === 'Home' || (at < 0 && event.key === 'ArrowDown') ? 0 : event.key === 'End' ? items.length - 1 : (at + (event.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length;
+        items[next].focus({ preventScroll: true });
+        return;
+      }
+    }
     if ((event.key === 'Enter' || event.key === ' ') && target instanceof globalThis.HTMLElement && target.dataset.action !== undefined && target.tagName !== 'BUTTON' && target.tagName !== 'A') {
       event.preventDefault();
       void act(target);

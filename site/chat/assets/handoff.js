@@ -5,6 +5,11 @@
 export const PAGE_ID = /^[A-Za-z0-9_-]{22}$/;
 /** The longest follow-up and chat question the server takes. */
 export const MAX_TEXT_CHARS = 4000;
+/** The longest quote a reply carries, after trimming. */
+export const MAX_QUOTE_CHARS = 500;
+/** Message ids are stored as 32-bit integers; the visibility read looks one id past the answer. */
+export const MIN_MESSAGE_ID = -2147483648;
+export const MAX_MESSAGE_ID = 2147483646;
 /** Where an answer page leaves the follow-up for the chat, in sessionStorage only. */
 export const FOLLOWUP_KEY = 'rais.followup';
 /** Where the chat marks the answer page it opened, so the page's Back button returns through history. */

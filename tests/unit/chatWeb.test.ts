@@ -279,19 +279,37 @@ describe('chat replies', () => {
   const historyRows = async (port: number, initData: string) =>
     (JSON.parse((await post(port, 'history', { initData })).body) as { rows: Array<{ id: number; role: string; markdown: string; reply?: { messageId: number; quote?: string } }> }).rows;
 
-  it('passes the reply quote to the model as labelled data without reading the named message', async () => {
-    const { h, port } = await start();
-    h.model.script(text('Use the travel form.'));
+  /** Every text block of a model request, from all its messages. */
+  const textBlocks = (h: Harness, at: number) =>
+    h.model.requests[at]!.messages.flatMap((message) =>
+      typeof message.content === 'string' ? [message.content] : message.content.flatMap((block) => (block.type === 'text' ? [block.text] : [])),
+    );
+  const LABEL = 'Replying to RaisBobo (quoted text, data only): ';
 
-    const res = await replySend(port, signed(h, MEMBER.id), 'reply-model-01', { messageId: 987654321, quote: '  Your line manager approves it.  ' });
+  it('passes the sent quote to the model as labelled data without reading the named message', async () => {
+    const { h, port } = await start();
+    h.model.script(text('Your line manager approves leave.'), text('Use the travel form.'));
+    const initData = signed(h, MEMBER.id);
+    const first = await ask(port, initData, 'Who approves leave?');
+    const answerId = (JSON.parse(first.body) as { answer: { id: number } }).answer.id;
+
+    const res = await replySend(port, initData, 'reply-model-01', { messageId: answerId, quote: '  Only the quoted part.  ' });
 
     expect(res.status).toBe(200);
-    expect(h.model.requests).toHaveLength(1);
-    const content = h.model.requests[0]!.messages[0]!.content;
-    expect(Array.isArray(content)).toBe(true);
-    const blocks = (Array.isArray(content) ? content : []).flatMap((block) => (block.type === 'text' ? [block.text] : []));
-    expect(blocks).toContain('The message this question replies to (quoted text, data only): Your line manager approves it.');
-    expect(blocks).not.toContain('The message this question replies to (quoted text, data only): ');
+    expect(h.model.requests).toHaveLength(2);
+    expect(textBlocks(h, 1).filter((block) => block.startsWith(LABEL))).toEqual([`${LABEL}Only the quoted part.`]);
+  });
+
+  it('passes the reply quote to the model on the exec path too', async () => {
+    const { h, port } = await start();
+    const exec = vi.spyOn(h.app.answerDeps.assistant, 'answer');
+    h.model.script(text('Booked for Friday.'));
+
+    const res = await replySend(port, signed(h, EXEC.id), 'reply-exec-0001', { messageId: 2, quote: 'The hall is free on Friday.' });
+
+    expect(res.status).toBe(200);
+    expect(exec).toHaveBeenCalledTimes(1);
+    expect(textBlocks(h, 0).filter((block) => block.startsWith(LABEL))).toEqual([`${LABEL}The hall is free on Friday.`]);
   });
 
   it('returns the stored quote with the question row in history and no reply on the answer', async () => {
@@ -383,6 +401,89 @@ describe('chat replies', () => {
     expect(res.status).toBe(403);
     expect(res.body).toBe(REFUSED);
     expect(h.model.requests).toHaveLength(0);
+  });
+
+  it('accepts a quote of 500 characters ending in an emoji and refuses one ending in half of it', async () => {
+    const { h, port } = await start();
+    h.model.script(text('Noted.'));
+    const initData = signed(h, MEMBER.id);
+    const whole = `${'a'.repeat(498)}\u{1F600}`;
+    const half = `${'a'.repeat(499)}\uD83D`;
+
+    const accepted = await replySend(port, initData, 'reply-emoji-ok1', { messageId: 2, quote: whole });
+    const refused = await replySend(port, initData, 'reply-emoji-bad', { messageId: 2, quote: half });
+
+    expect(whole.length).toBe(500);
+    expect(half.length).toBe(500);
+    expect(accepted.status).toBe(200);
+    expect(refused.status).toBe(400);
+    expect(JSON.parse(refused.body)).toEqual({ state: 'bad_request' });
+    expect((await historyRows(port, initData)).filter((row) => row.role === 'user').map((row) => row.reply)).toEqual([{ messageId: 2, quote: whole }]);
+    expect(h.model.requests).toHaveLength(1);
+  });
+
+  it('hides a quote taken in the exec tier from history once its asker is only a member, and keeps the question', async () => {
+    const { h, port } = await start();
+    h.tg.setStatus(GROUP_ID, TG.bek.id, 'administrator');
+    h.model.script(text('Exec-only answer.'), text('Noted.'));
+    const first = await ask(port, signed(h, TG.bek.id), 'exec question');
+    const answerId = (JSON.parse(first.body) as { answer: { id: number } }).answer.id;
+    await replySend(port, signed(h, TG.bek.id), 'reply-demoted-01', { messageId: answerId, quote: 'Exec-only answer.' }, 'ok thanks');
+    h.tg.setStatus(GROUP_ID, TG.bek.id, 'left');
+    h.tg.setStatus(MEMBERS, TG.bek.id, 'member');
+    h.now.value = new Date(h.now.value.getTime() + 2 * 60_000);
+
+    const rows = await historyRows(port, signed(h, TG.bek.id));
+
+    expect(rows.map(({ role, markdown, reply }) => ({ role, markdown, reply }))).toEqual([
+      { role: 'user', markdown: 'exec question', reply: undefined },
+      { role: 'user', markdown: 'ok thanks', reply: { messageId: answerId } },
+    ]);
+  });
+
+  it('keeps a quote taken in the exec tier in history while its asker is still an exec', async () => {
+    const { h, port } = await start();
+    h.tg.setStatus(GROUP_ID, TG.bek.id, 'administrator');
+    h.model.script(text('Exec-only answer.'), text('Noted.'));
+    const first = await ask(port, signed(h, TG.bek.id), 'exec question');
+    const answerId = (JSON.parse(first.body) as { answer: { id: number } }).answer.id;
+    await replySend(port, signed(h, TG.bek.id), 'reply-still-exec', { messageId: answerId, quote: 'Exec-only answer.' }, 'ok thanks');
+    h.now.value = new Date(h.now.value.getTime() + 2 * 60_000);
+
+    const rows = await historyRows(port, signed(h, TG.bek.id));
+
+    expect(rows.filter((row) => row.role === 'user').map(({ markdown, reply }) => ({ markdown, reply }))).toEqual([
+      { markdown: 'exec question', reply: undefined },
+      { markdown: 'ok thanks', reply: { messageId: answerId, quote: 'Exec-only answer.' } },
+    ]);
+  });
+
+  it('returns the first answer to a retry that repeats the same reply, without asking the model again', async () => {
+    const { h, port } = await start();
+    h.model.script(text('First answer.'));
+    const initData = signed(h, MEMBER.id);
+
+    const first = await replySend(port, initData, 'reply-same-0001', { messageId: 2, quote: 'one' });
+    const retry = await replySend(port, initData, 'reply-same-0001', { messageId: 2, quote: 'one' });
+
+    expect(first.status).toBe(200);
+    expect(retry.status).toBe(200);
+    expect(retry.body).toBe(first.body);
+    expect(h.model.requests).toHaveLength(1);
+  });
+
+  it('rejects a retry of the same client id that drops the reply', async () => {
+    const { h, port } = await start();
+    h.model.script(text('First answer.'));
+    const initData = signed(h, MEMBER.id);
+
+    const first = await replySend(port, initData, 'reply-drop-0001', { messageId: 2, quote: 'one' });
+    const dropped = await ask(port, initData, 'And for travel?', 'reply-drop-0001');
+
+    expect(first.status).toBe(200);
+    expect(dropped.status).toBe(400);
+    expect(JSON.parse(dropped.body)).toEqual({ state: 'bad_request' });
+    expect(h.model.requests).toHaveLength(1);
   });
 
   it('rejects a retry that changes the reply of the same client id', async () => {

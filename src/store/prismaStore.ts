@@ -40,6 +40,7 @@ import type {
   ChatContextQuery,
   ChatContextRow,
   ChatMessageRecord,
+  ChatReplyRef,
   DueDeletion,
   GroupMembership,
   GroupMembershipEvent,
@@ -798,12 +799,12 @@ export class PrismaStore extends PrismaReminderStore implements Store {
   async recordChatMessage(message: ChatMessageRecord): Promise<boolean> {
     const written = await this.prisma.$executeRaw`
       INSERT INTO "chat_messages" ("chat_id", "message_id", "thread_id", "sender_id", "sender_name", "chat_title", "sent_at", "text",
-        "reply_to", "asker_id", "tier", "card", "answer_rank", "page_id", "reply_to_message_id", "reply_quote")
+        "reply_to", "asker_id", "tier", "card", "answer_rank", "page_id", "quoted_message_id", "quote_text", "quote_rank")
       VALUES (${BigInt(message.chatId)}, ${message.messageId}, ${message.threadId}, ${message.senderId === null ? null : BigInt(message.senderId)},
         ${message.senderName}, ${message.chatTitle}, ${message.date}, ${message.text},
         ${message.answer?.replyTo ?? null}, ${message.answer ? BigInt(message.answer.askerId) : null}, ${message.answer?.tier ?? null},
         ${message.answer?.card ?? false}, ${message.answer?.rank ?? null}, ${message.answer?.pageId ?? null},
-        ${message.replyToMessageId ?? null}, ${message.replyQuote ?? null})
+        ${message.reply?.messageId ?? null}, ${message.reply?.quote ?? null}, ${message.reply?.quote === undefined ? null : (message.quoteRank ?? null)})
       ON CONFLICT ("chat_id", "message_id") DO NOTHING`;
     return written > 0;
   }
@@ -854,13 +855,15 @@ export class PrismaStore extends PrismaReminderStore implements Store {
     if (query.limit <= 0) return [];
     const execRows = query.includeExecRows ? Prisma.empty : Prisma.sql`AND (m."tier" IS DISTINCT FROM 'exec') AND (m."answer_rank" IS DISTINCT FROM 'exec')`;
     const officerRows = query.includeOfficerRows === false ? Prisma.sql`AND (m."answer_rank" IS DISTINCT FROM 'officer')` : Prisma.empty;
+    // A stored quote follows the same rank rule as the answers: a quote without a rank is shown to no one.
+    const quoteRanks = visibleQuoteRanks(query);
     const before =
       query.before === undefined
         ? Prisma.empty
         : Prisma.sql`AND (m."sent_at", m."message_id") < (${query.before.date}::timestamptz, ${query.before.messageId}::integer)`;
     const rows = await this.prisma.$queryRaw<ChatContextSqlRow[]>`
       SELECT m."message_id", m."sent_at", m."sender_id", m."sender_name", m."text", (m."reply_to" IS NOT NULL) AS "bot", m."card", m."page_id", m."answer_rank",
-        m."reply_to_message_id", m."reply_quote"
+        m."quoted_message_id", CASE WHEN m."quote_rank" = ANY(${quoteRanks}::text[]) THEN m."quote_text" END AS "quote_text"
       FROM "chat_messages" m
       WHERE m."chat_id" = ${BigInt(query.chatId)} AND m."thread_id" IS NOT DISTINCT FROM ${query.threadId}
         AND m."sent_at" >= ${query.since} AND m."text" <> ''
@@ -879,7 +882,7 @@ export class PrismaStore extends PrismaReminderStore implements Store {
       card: row.card,
       ...(row.page_id === null ? {} : { pageId: row.page_id }),
       ...(row.bot ? { rank: row.answer_rank } : {}),
-      ...(row.reply_to_message_id === null ? {} : { reply: { messageId: row.reply_to_message_id, quote: row.reply_quote } }),
+      ...replyOf(row),
     }));
   }
 
@@ -1907,8 +1910,8 @@ interface ChatContextSqlRow {
   card: boolean;
   page_id: string | null;
   answer_rank: AnswerRank | null;
-  reply_to_message_id: number | null;
-  reply_quote: string | null;
+  quoted_message_id: number | null;
+  quote_text: string | null;
 }
 
 interface ChatMessageRow {
@@ -1921,11 +1924,23 @@ interface ChatMessageRow {
   sent_at: Date;
   text: string;
   revision: number;
-  reply_to_message_id: number | null;
-  reply_quote: string | null;
+  quoted_message_id: number | null;
+  quote_text: string | null;
+  quote_rank: AnswerRank | null;
 }
 
-const CHAT_MESSAGE_COLUMNS = Prisma.sql`"chat_id", "message_id", "thread_id", "sender_id", "sender_name", "chat_title", "sent_at", "text", "revision", "reply_to_message_id", "reply_quote"`;
+const CHAT_MESSAGE_COLUMNS = Prisma.sql`"chat_id", "message_id", "thread_id", "sender_id", "sender_name", "chat_title", "sent_at", "text", "revision", "quoted_message_id", "quote_text", "quote_rank"`;
+
+/** The reply of a question row from its two columns, mapped in one place for every read. */
+function replyOf(row: { quoted_message_id: number | null; quote_text: string | null }): { reply?: ChatReplyRef } {
+  if (row.quoted_message_id === null) return {};
+  return { reply: { messageId: row.quoted_message_id, ...(row.quote_text === null ? {} : { quote: row.quote_text }) } };
+}
+
+/** The quote ranks a context read may return: those of the answers the same read may return. */
+function visibleQuoteRanks(query: Pick<ChatContextQuery, 'includeExecRows' | 'includeOfficerRows'>): AnswerRank[] {
+  return ['member', ...(query.includeOfficerRows === false ? [] : (['officer'] as const)), ...(query.includeExecRows ? (['exec'] as const) : [])];
+}
 
 function toChatMessage(row: ChatMessageRow): ChatMessageRecord {
   return {
@@ -1938,8 +1953,8 @@ function toChatMessage(row: ChatMessageRow): ChatMessageRecord {
     date: row.sent_at,
     text: row.text,
     revision: row.revision,
-    ...(row.reply_to_message_id === null ? {} : { replyToMessageId: row.reply_to_message_id }),
-    ...(row.reply_quote === null ? {} : { replyQuote: row.reply_quote }),
+    ...replyOf(row),
+    ...(row.quote_rank === null ? {} : { quoteRank: row.quote_rank }),
   };
 }
 

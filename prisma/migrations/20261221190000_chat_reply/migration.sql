@@ -1,4 +1,6 @@
--- Additive. On a question row sent as a reply from the web chat: the message id it replies to (no foreign key, never
--- read to build the prompt or history) and the quoted text stored with the question. Both stay out of `text`.
-ALTER TABLE "chat_messages" ADD COLUMN     "reply_to_message_id" INTEGER;
-ALTER TABLE "chat_messages" ADD COLUMN     "reply_quote" TEXT;
+-- Additive. On a question row sent as a reply from the web chat: the message id it quotes (no foreign key, never read
+-- to build the prompt or the history), the quoted text, and the asker's access rank when the quote was stored, which
+-- decides who may read the quote back. All three stay out of `text`.
+ALTER TABLE "chat_messages" ADD COLUMN     "quoted_message_id" INTEGER;
+ALTER TABLE "chat_messages" ADD COLUMN     "quote_text" TEXT;
+ALTER TABLE "chat_messages" ADD COLUMN     "quote_rank" VARCHAR(8);

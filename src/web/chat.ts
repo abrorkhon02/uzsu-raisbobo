@@ -1,12 +1,12 @@
 import { TIER_RANK, type Tier } from '../access';
-import { answerTurn, type AnswerTurnDeps, type AnswerTurnResult, type FollowUpContext, type ReplyContext, type SlotClaim } from '../bot/answerTurn';
+import { answerTurn, type AnswerTurnDeps, type AnswerTurnResult, type FollowUpContext, type SlotClaim } from '../bot/answerTurn';
 import { keepAnswer } from '../bot/keepAnswer';
 import type { AnswerDelivery } from '../bot/answerDelivery';
 import { DETAILS_MARKER } from '../format/html';
 import { unaskedPolicy, withBotUsername } from '../format/links';
 import { isPageId, pageExpired, pageLink } from '../pages/answerPages';
 import { openAnswerPage } from '../pages/pageAccess';
-import type { AnswerPage, AnswerRank, ChatRowCursor } from '../store/types';
+import type { AnswerPage, AnswerRank, ChatReplyRef, ChatRowCursor } from '../store/types';
 
 /** What the web chat routes need; without it they answer 404. */
 export interface ChatDeps {
@@ -50,11 +50,14 @@ interface ReplayEntry {
   /** The answer page the send followed up on; a retry must name the same one, and the page is checked again before its result goes back. */
   pageId: string | undefined;
   /** The reply the send carries; a retry must carry the same one. */
-  reply: ReplyContext | undefined;
+  reply: ChatReplyRef | undefined;
 }
 
-/** A validated reply of a web chat send, or null when the field is malformed. */
-function parseReply(value: unknown): ReplyContext | undefined | null {
+/** Whether a text holds no lone surrogate: String.prototype.isWellFormed (Node 20+), outside the ES2023 lib compiled against. */
+const wellFormed = (text: string): boolean => (text as string & { isWellFormed(): boolean }).isWellFormed();
+
+/** A validated reply of a web chat send, or null when the field is malformed (a quote with a lone surrogate included). */
+function parseReply(value: unknown): ChatReplyRef | undefined | null {
   if (value === undefined) return undefined;
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return null;
   const { messageId, quote } = value as { messageId?: unknown; quote?: unknown };
@@ -62,12 +65,12 @@ function parseReply(value: unknown): ReplyContext | undefined | null {
   if (quote === undefined) return { messageId };
   if (typeof quote !== 'string') return null;
   const trimmed = quote.trim();
-  if (trimmed.length === 0 || trimmed.length > MAX_QUOTE_CHARS) return null;
+  if (trimmed.length === 0 || trimmed.length > MAX_QUOTE_CHARS || !wellFormed(trimmed)) return null;
   return { messageId, quote: trimmed };
 }
 
 /** Whether two sends name the same reply, message id and quote together. */
-function sameReply(one: ReplyContext | undefined, two: ReplyContext | undefined): boolean {
+function sameReply(one: ChatReplyRef | undefined, two: ChatReplyRef | undefined): boolean {
   return one === two || (one !== undefined && two !== undefined && one.messageId === two.messageId && one.quote === two.quote);
 }
 
@@ -127,7 +130,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     claim: SlotClaim,
     pageId: string | undefined,
     followUp: FollowUpContext | undefined,
-    reply: ReplyContext | undefined,
+    reply: ChatReplyRef | undefined,
   ): Promise<AnswerTurnResult> => {
     const sent = answerTurn(answer, { userId, senderName: '', text, claim, ...(followUp === undefined ? {} : { followUp }), ...(reply === undefined ? {} : { reply }) });
     const entry: ReplayEntry = { at: now().getTime(), claim, sent, pageId, reply };
@@ -244,9 +247,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
           at: row.date.toISOString(),
           markdown: row.text,
           ...(row.pageId === undefined ? {} : { pageId: row.pageId }),
-          ...(row.reply === undefined
-            ? {}
-            : { reply: { messageId: row.reply.messageId, ...(row.reply.quote === null ? {} : { quote: row.reply.quote }) } }),
+          ...(row.reply === undefined ? {} : { reply: row.reply }),
         })),
       },
     };

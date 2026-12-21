@@ -407,6 +407,31 @@ describe('chat screen: reply and quote', () => {
     expect(plainTextOf('Your **line manager** approves it.\n\nSecond line.')).toBe('Your line manager approves it. Second line.');
   });
 
+  it('never cuts a quote inside an emoji at the 500 character limit', () => {
+    expect(quoteOf(`${'a'.repeat(499)}\u{1F600}b`)).toBe('a'.repeat(499));
+    expect(quoteOf(`${'a'.repeat(498)}\u{1F600}b`)).toBe(`${'a'.repeat(498)}\u{1F600}`);
+  });
+
+  it('shows a quote whose original is not loaded as text, with no jump', async () => {
+    const { chat } = await ready([{ id: 3, role: 'user', at: '2026-03-10T09:13:00.000Z', markdown: 'And for travel?', reply: { messageId: 2, quote: 'Your line manager' } }]);
+
+    const blocks = withClass(view(chat.state, CTX).msgs.nodes, 'qblock');
+
+    expect(blocks.map((node) => [node.tag, node.attrs?.['data-action'], textIn(node)])).toEqual([['div', undefined, 'RaisYour line manager']]);
+  });
+
+  it('drops a history reply whose quote is over 500 characters or untrimmed, or whose id is out of range', async () => {
+    const row = (id: number, reply: unknown) => ({ id, role: 'user', at: '2026-03-10T09:13:00.000Z', markdown: `question ${id}`, reply });
+    const { chat } = await ready([
+      row(1, { messageId: 2, quote: 'a'.repeat(501) }),
+      row(3, { messageId: 2, quote: ' padded ' }),
+      row(5, { messageId: 2147483647, quote: 'kept text' }),
+      row(7, { messageId: 2, quote: 'a'.repeat(500) }),
+    ]);
+
+    expect(chat.state.rows.map((item) => item.reply)).toEqual([undefined, undefined, undefined, { messageId: 2, quote: 'a'.repeat(500) }]);
+  });
+
   it('quotes the selected text from an answer under the Quoting label', async () => {
     const { chat } = await ready();
 
