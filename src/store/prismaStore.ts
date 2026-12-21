@@ -26,6 +26,11 @@ import type {
   ActionFactOutcome,
   ActionFactSave,
   ChatReminder,
+  Idea,
+  IdeaFilter,
+  IdeaStatus,
+  IdeaTier,
+  NewIdea,
   ChatMessageQuery,
   ChatContextQuery,
   ChatContextRow,
@@ -415,6 +420,54 @@ export class PrismaStore extends PrismaReminderStore implements Store {
 
   async pruneMemberUsage(beforeDay: string): Promise<number> {
     return (await this.prisma.memberDailyUsage.deleteMany({ where: { day: { lt: beforeDay } } })).count;
+  }
+
+  async createIdea(idea: NewIdea): Promise<Idea> {
+    const id = randomUUID();
+    const rows = await this.prisma.$queryRaw<IdeaRow[]>`
+      INSERT INTO "ideas" ("id", "created_at", "asker_id", "chat_id", "tier", "title", "summary", "status")
+      VALUES (${id}::uuid, ${idea.createdAt}, ${BigInt(idea.askerId)}, ${BigInt(idea.chatId)}, ${idea.tier}, ${idea.title}, ${idea.summary}, 'new')
+      RETURNING ${IDEA_COLUMNS}`;
+    return toIdea(rows[0]!);
+  }
+
+  async takeIdeaProposal(telegramUserId: number, day: string, cap: number): Promise<boolean> {
+    const counted = await this.prisma.$queryRaw<{ proposals: number }[]>`
+      INSERT INTO "idea_proposal_daily_usage" ("telegram_user_id", "day", "proposals")
+      SELECT ${BigInt(telegramUserId)}, ${day}, 1 WHERE ${cap} > 0
+      ON CONFLICT ("telegram_user_id", "day") DO UPDATE SET "proposals" = "idea_proposal_daily_usage"."proposals" + 1
+      WHERE "idea_proposal_daily_usage"."proposals" < ${cap}
+      RETURNING "proposals"`;
+    return counted.length > 0;
+  }
+
+  async listIdeas(filter: IdeaFilter): Promise<Idea[]> {
+    const status = filter.status === undefined ? Prisma.empty : Prisma.sql`AND "status" = ${filter.status}`;
+    const notified = filter.notified === undefined ? Prisma.empty : filter.notified ? Prisma.sql`AND "notified_at" IS NOT NULL` : Prisma.sql`AND "notified_at" IS NULL`;
+    const ids = filter.ids === undefined ? Prisma.empty : Prisma.sql`AND "id" = ANY(${[...filter.ids]}::uuid[])`;
+    const order = filter.order === 'oldest' ? Prisma.sql`ORDER BY "created_at" ASC, "id" ASC` : Prisma.sql`ORDER BY "created_at" DESC, "id" DESC`;
+    const rows = await this.prisma.$queryRaw<IdeaRow[]>`
+      SELECT ${IDEA_COLUMNS} FROM "ideas" WHERE TRUE ${status} ${notified} ${ids} ${order} LIMIT ${filter.limit}`;
+    return rows.map(toIdea);
+  }
+
+  async markIdeasNotified(ids: readonly string[], at: Date): Promise<void> {
+    if (ids.length === 0) return;
+    await this.prisma.$executeRaw`UPDATE "ideas" SET "notified_at" = ${at} WHERE "id" = ANY(${[...ids]}::uuid[])`;
+  }
+
+  async decideIdea(id: string, status: 'taken' | 'skipped', at: Date): Promise<boolean> {
+    const count = await this.prisma.$executeRaw`
+      UPDATE "ideas" SET "status" = ${status}, "decided_at" = ${at} WHERE "id" = ${id}::uuid AND "status" = 'new'`;
+    return count > 0;
+  }
+
+  purgeIdeas(before: Date): Promise<number> {
+    return this.prisma.$executeRaw`DELETE FROM "ideas" WHERE "status" <> 'new' AND "decided_at" < ${before}`;
+  }
+
+  async pruneIdeaProposalUsage(beforeDay: string): Promise<number> {
+    return this.prisma.$executeRaw`DELETE FROM "idea_proposal_daily_usage" WHERE "day" < ${beforeDay}`;
   }
 
   async claimJobRun(key: string, at: Date): Promise<boolean> {
@@ -1635,6 +1688,36 @@ function toStructureRole(row: StructureRoleRow): StructureRole {
     toConfirm: row.toConfirm,
     extractedAt: row.extractedAt,
     pageEditedAt: row.pageEditedAt,
+  };
+}
+
+interface IdeaRow {
+  id: string;
+  created_at: Date;
+  asker_id: bigint;
+  chat_id: bigint;
+  tier: string;
+  title: string;
+  summary: string;
+  status: string;
+  decided_at: Date | null;
+  notified_at: Date | null;
+}
+
+const IDEA_COLUMNS = Prisma.sql`"id"::text AS "id", "created_at", "asker_id", "chat_id", "tier", "title", "summary", "status", "decided_at", "notified_at"`;
+
+function toIdea(row: IdeaRow): Idea {
+  return {
+    id: row.id,
+    createdAt: row.created_at,
+    askerId: Number(row.asker_id),
+    chatId: Number(row.chat_id),
+    tier: row.tier as IdeaTier,
+    title: row.title,
+    summary: row.summary,
+    status: row.status as IdeaStatus,
+    decidedAt: row.decided_at,
+    notifiedAt: row.notified_at,
   };
 }
 

@@ -303,15 +303,16 @@ describe('save_to_knowledge (invariant 5)', () => {
     const card = h.tg.cardsIn(TG.amina.id).at(-1)!;
     expect(card.text).toContain('Save to the knowledge base');
 
-    // A press asks Telegram past the cache: the press check (1), the run check (2), then the source check starts
-    // with the tier lookup (3). She is demoted right before that one: out of both exec groups, still in the members group.
+    // A press asks Telegram past the cache: the press checks her tier (1) and her role on the card (2), the run checks
+    // again (3), then the source check starts with the tier lookup (4). She is demoted right before that one: out of
+    // both exec groups, still in the members group.
     h.tg.setStatus(DE_MEMBERS, TG.amina.id, 'member');
     let memberChecks = 0;
     let demoted = false;
     h.tg.onCall = (method) => {
       if (method !== 'getChatMember') return;
       memberChecks += 1;
-      if (memberChecks !== 3) return;
+      if (memberChecks !== 4) return;
       h.tg.setStatus(GROUP_ID, TG.amina.id, 'left');
       h.tg.setStatus(BOARD, TG.amina.id, 'left');
       demoted = true;
@@ -471,7 +472,7 @@ describe('the member tier (invariant 7)', () => {
     await h.send(groupText(TG.member, DE_MEMBERS, `${BOT_MENTION} save the ticket date`));
 
     const offered = (h.model.requests[0]!.tools ?? []).map((entry) => (entry as { name: string }).name);
-    expect(offered).toEqual(['search_knowledge', 'search_chat_memory', 'ask_chat_history', 'summarize_chat', 'forget_message', 'set_reminder', 'list_reminders', 'cancel_reminder', 'whats_new', 'read_google_file']);
+    expect(offered).toEqual(['search_knowledge', 'search_chat_memory', 'ask_chat_history', 'summarize_chat', 'forget_message', 'set_reminder', 'list_reminders', 'cancel_reminder', 'propose_idea', 'whats_new', 'read_google_file']);
     expect(results(h)).toEqual([{ content: { error: MEMBER_TOOL_REFUSAL }, isError: true }]);
     expect(h.tg.cardsIn(DE_MEMBERS)).toEqual([]);
     expect(await facts(h)).toEqual([]);
@@ -767,7 +768,7 @@ describe('a saved fact without Notion', () => {
     await h.send(privateText(TG.member, 'what about the gala?'));
 
     const offered = (h.model.requests.at(-1)!.tools ?? []).map((entry) => (entry as { name: string }).name);
-    expect(offered).toEqual(['search_knowledge', 'search_chat_memory', 'ask_chat_history', 'summarize_chat', 'forget_message', 'set_reminder', 'list_reminders', 'cancel_reminder', 'whats_new', 'read_google_file']);
+    expect(offered).toEqual(['search_knowledge', 'search_chat_memory', 'ask_chat_history', 'summarize_chat', 'forget_message', 'set_reminder', 'list_reminders', 'cancel_reminder', 'propose_idea', 'whats_new', 'read_google_file']);
     const content = results(h)[0]!.content as { results: unknown[]; saved_facts: { text: string }[] };
     expect(content.results).toEqual([]);
     expect(content.saved_facts.map((f) => f.text)).toEqual(['Gala tickets cost 20 EUR.']);

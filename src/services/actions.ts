@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { GrammyError, InlineKeyboard, type Api } from 'grammy';
 import type { Access } from '../access';
 import { berlinDate, type Clock } from '../clock';
-import { CANCEL_BUTTON, SAVE_FOR_EXECS_BUTTON, SAVE_FOR_MEMBERS_BUTTON, toast } from '../copy';
+import { CANCEL_BUTTON, IDEA_LATER_BUTTON, IDEA_SEND_BUTTON, SAVE_FOR_EXECS_BUTTON, SAVE_FOR_MEMBERS_BUTTON, toast } from '../copy';
 import { editHtmlMessage, sendHtmlPart } from '../format/deliver';
 import { filterLinks, filterPlainLinks, turnLinkSet, unaskedPolicy, type LinkPolicy, type TelegramTargets } from '../format/links';
 import { truncate, TELEGRAM_MAX_TEXT } from '../text';
@@ -29,6 +29,7 @@ import {
   isChatAction,
   isMeetingAction,
   isNotionAction,
+  IDEA_KINDS,
   MEETING_KINDS,
   parsePayload,
   payloadIdentifier,
@@ -234,6 +235,8 @@ export interface ActionServiceOptions {
   officers?: OfficerScopes;
   /** Google Calendar meetings; absent while the calendar is off, and then no meeting card is proposed or run. */
   meetings?: Meetings;
+  /** Whether the idea inbox is on; with it off, an idea card press stores nothing and answers the stale toast. */
+  ideasInbox?: boolean;
 }
 
 /**
@@ -278,12 +281,15 @@ export class ActionService {
 
   /**
    * How the person may act on a card of this kind in this chat: as an exec,
-   * as an officer when the card is a Linear change, or not at all (null).
+   * as a member on a meeting card (calendar on) or an idea card, as an officer
+   * when the card is a Linear change, or not at all (null). The one rule for
+   * proposing, pressing and running a card.
    */
   private async role(telegramUserId: number, chatId: number, kind: PendingKind, fresh: boolean): Promise<AskerRole | null> {
     const { access, officers } = this.options;
     if ((await access.execIn(telegramUserId, chatId, { fresh })) !== null) return 'exec';
     if (MEETING_KINDS.includes(kind)) return (await this.meetingMember(telegramUserId, chatId, fresh)) ? 'member' : null;
+    if (IDEA_KINDS.includes(kind)) return (await this.memberHere(telegramUserId, chatId, fresh)) ? 'member' : null;
     if (officers === undefined || !OFFICER_CHANGE_KINDS.includes(kind)) return null;
     return (await access.officerIn(telegramUserId, chatId, { fresh })) ? 'officer' : null;
   }
@@ -293,8 +299,21 @@ export class ActionService {
    * Rais here (member, or officer in an exec group), and in a group they are in it right now.
    */
   private async meetingMember(telegramUserId: number, chatId: number, fresh: boolean): Promise<boolean> {
-    const { access, meetings } = this.options;
-    if (meetings === undefined) return false;
+    if (this.options.meetings === undefined) return false;
+    return this.memberHere(telegramUserId, chatId, fresh);
+  }
+
+  /**
+   * How a press on a card whose row is gone is answered: an exec, or an officer or a meeting member as `role` grants them
+   * here, gets the stale toast; a tier that may press only idea cards learns nothing of the row.
+   */
+  private async goneRowRole(telegramUserId: number, chatId: number): Promise<AskerRole | null> {
+    return (await this.role(telegramUserId, chatId, 'set_state', true)) ?? this.role(telegramUserId, chatId, 'meeting_create', true);
+  }
+
+  /** Whether the person holds any tier of Rais here, and in a group is in it right now. */
+  private async memberHere(telegramUserId: number, chatId: number, fresh: boolean): Promise<boolean> {
+    const { access } = this.options;
     const tier = await access.tier(telegramUserId, { fresh, ...(chatId < 0 ? { chatId } : {}) });
     if (tier.kind === 'none') return false;
     return chatId > 0 || (await access.inGroup(telegramUserId, chatId, { fresh }));
@@ -330,7 +349,9 @@ export class ActionService {
             .text(SAVE_FOR_MEMBERS_BUTTON, callbackData('dm', id))
             .row()
             .text(CANCEL_BUTTON, callbackData('no', id))
-        : pendingKeyboard(id, 0, starts?.length ?? 1);
+        : payload.kind === 'send_idea'
+          ? new InlineKeyboard().text(IDEA_SEND_BUTTON, callbackData('do', id)).text(IDEA_LATER_BUTTON, callbackData('no', id))
+          : pendingKeyboard(id, 0, starts?.length ?? 1);
     const issueLink = singleIssueLink(payload);
     if (issueLink !== null) keyboard.row().url(issueLink.label, issueLink.url);
     let postedId: number | null = null;
@@ -382,16 +403,17 @@ export class ActionService {
    * press is answered.
    */
   async press(input: PressInput): Promise<PressResult> {
-    const { store, access, officers } = this.options;
-    // Nobody who is not an exec (or, for a Linear card, an officer) in the card's chat learns anything, and leaves no
-    // trace. Asked of Telegram past the cache, so access revoked a moment ago counts.
-    const exec = (await access.execIn(input.fromId, input.chatId, { fresh: true })) !== null;
-    const officer = !exec && officers !== undefined && (await access.officerIn(input.fromId, input.chatId, { fresh: true }));
-    // A meeting card may also be pressed by a member: the one who asked, checked below like everyone else.
-    const member = !exec && this.options.meetings !== undefined && (await this.meetingMember(input.fromId, input.chatId, true));
-    if (!exec && !officer && !member) return {};
+    const { store, access } = this.options;
+    // Nobody without a tier of Rais in the card's chat learns anything or leaves a trace: the row is not even read.
+    // For a non-exec in a group the tier follows from the chat alone (it must be a configured one) with no Telegram call;
+    // in a private chat Telegram is asked past the cache. The fresh membership checks are inside `role`.
+    const tier = await access.tier(input.fromId, { fresh: true, ...(input.chatId < 0 ? { chatId: input.chatId } : {}) });
+    if (tier.kind === 'none') return {};
     const row = await store.getPending(input.id);
-    if (!exec && row && !(officer && OFFICER_CHANGE_KINDS.includes(row.kind)) && !(member && MEETING_KINDS.includes(row.kind))) return {};
+    // Who may press a card is the rule the run applies: `role` for the card's kind in this chat, asked fresh. Anyone else
+    // gets the same empty answer, so a refused press says nothing about the row.
+    const role = row ? await this.role(input.fromId, input.chatId, row.kind, true) : await this.goneRowRole(input.fromId, input.chatId);
+    if (role === null) return {};
     if (!row || row.chatId !== input.chatId || row.cardMessageId !== input.messageId) return { toast: toast.stale };
     const payload = parsePayload(row.payload);
     if (row.telegramUserId !== input.fromId) {
@@ -399,9 +421,10 @@ export class ActionService {
       if (input.choice !== 'pg') await this.log(input.fromId, row, payload, 'refused');
       return { toast: toast.notYours };
     }
-    if (input.choice === 'pg') return this.pages.press(row, payload, input.page, exec);
+    if (input.choice === 'pg') return this.pages.press(row, payload, input.page, role === 'exec');
     if (row.state !== 'pending') return { toast: row.state === 'expired' ? toast.expired : toast.handled };
     if (!payload) return { toast: toast.stale };
+    if (payload.kind === 'send_idea' && input.choice !== 'no' && this.options.ideasInbox !== true) return { toast: toast.stale };
     // Only a save card has a members button.
     if (input.choice === 'dm' && payload.kind !== 'save_fact') return { toast: toast.stale };
 
@@ -576,6 +599,7 @@ export class ActionService {
     if (isNotionAction(payload)) return this.writeNotion(row, payload);
     if (isChatAction(payload)) return this.actInChat(row, payload);
     if (payload.kind === 'chat_reminder') return this.storeReminder(row, payload);
+    if (payload.kind === 'send_idea') return this.storeIdea(row, payload);
     if (isMeetingAction(payload)) return this.runMeeting(row, payload, role);
     if (payload.kind === 'linear_invite') return this.runInvite(row, payload, role);
     if (role === 'officer') await checkOfficer(this.options, row, payload);
@@ -615,6 +639,21 @@ export class ActionService {
       }
       throw error;
     }
+  }
+
+  /** Stores the idea of a card for the developer, as sent from the chat of the card. */
+  private async storeIdea(row: PendingAction, payload: Extract<ActionPayload, { kind: 'send_idea' }>): Promise<ExecutionResult> {
+    const { store, clock, logger } = this.options;
+    const idea = await store.createIdea({
+      createdAt: clock(),
+      askerId: row.telegramUserId,
+      chatId: row.chatId,
+      tier: payload.tier,
+      title: payload.title,
+      summary: payload.summary,
+    });
+    logger.info({ event: 'idea_stored', id: idea.id, tier: payload.tier }, 'idea stored');
+    return { identifier: null };
   }
 
   /**

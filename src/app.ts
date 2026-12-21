@@ -6,6 +6,7 @@ import { Assistant } from './assistant';
 import type { BriefProvider } from './brief/types';
 import { GroupAnswers } from './bot/answers';
 import { callbackComposer, earlyCallbacksComposer } from './bot/callbacks';
+import { ideasComposer } from './ideas';
 import { calendarComposer } from './calendar/commands';
 import * as calendarCopy from './calendar/copy';
 import type { CalendarSettings } from './calendar/config';
@@ -150,6 +151,8 @@ export interface AppOptions {
   calendar?: CalendarOptions;
   /** The code questions: the GitHub reader and the configured repositories; absent when off. */
   code?: { source: CodeSource; repos: readonly string[] };
+  /** The owner's Telegram user id: the idea box digest, /ideas and the Take and Skip buttons exist only with it; null or absent turns the inbox off. */
+  ideasOwner?: number | null;
 }
 
 export interface App {
@@ -266,6 +269,7 @@ export function createApp(options: AppOptions): App {
     logger,
     memory,
     linkTargets,
+    ideasInbox: options.ideasOwner != null,
     ...(meetings ? { meetings } : {}),
     ...(options.knowledgeIndex ? { knowledge: options.knowledgeIndex } : {}),
     ...(options.notionSources ? { notionSources: options.notionSources } : {}),
@@ -293,7 +297,9 @@ export function createApp(options: AppOptions): App {
         logger,
       })
     : null;
+  const ideasOn = options.ideasOwner != null;
   const tools = new ToolRunner({
+    ideasInbox: ideasOn,
     linear: options.linear,
     people: options.people,
     actions,
@@ -337,21 +343,21 @@ export function createApp(options: AppOptions): App {
     ...(options.random ? { random: options.random } : {}),
     logger,
     pick,
-    system: systemBlocks(options.knowledge, notion, mail !== null, webSearchOn),
-    toolDefinitions: toolList(notion, [], meetings !== null, codeAgent !== null),
+    system: systemBlocks(options.knowledge, notion, mail !== null, webSearchOn, ideasOn),
+    toolDefinitions: toolList(notion, [], meetings !== null, codeAgent !== null, ideasOn),
     ...(mail ? { mail: mail.access } : {}),
     defaultModel: options.defaultModel ?? DEFAULT_MODEL,
     strongModel: options.strongModel ?? STRONG_MODEL,
     spend,
     webSearchDailyPerUser,
     members: register.members,
-    memberSystem: memberSystemBlocks(options.memberKnowledge ?? null, notion, webSearchOn),
-    memberTools: memberToolList(notion, meetings !== null, codeAgent !== null),
-    officerSystem: officerSystemBlocks(options.memberKnowledge ?? null, notion),
-    officerTools: officerToolList(notion, true, meetings !== null, codeAgent !== null),
+    memberSystem: memberSystemBlocks(options.memberKnowledge ?? null, notion, webSearchOn, ideasOn),
+    memberTools: memberToolList(notion, meetings !== null, codeAgent !== null, ideasOn),
+    officerSystem: officerSystemBlocks(options.memberKnowledge ?? null, notion, true, ideasOn),
+    officerTools: officerToolList(notion, true, meetings !== null, codeAgent !== null, ideasOn),
     ...(meetings ? { calendarConnected: () => meetings.connected() } : {}),
-    officerUnlinkedSystem: officerSystemBlocks(options.memberKnowledge ?? null, notion, false),
-    officerUnlinkedTools: officerToolList(notion, false, meetings !== null, codeAgent !== null),
+    officerUnlinkedSystem: officerSystemBlocks(options.memberKnowledge ?? null, notion, false, ideasOn),
+    officerUnlinkedTools: officerToolList(notion, false, meetings !== null, codeAgent !== null, ideasOn),
     officerLinked: (telegramId) => officers.linked(telegramId),
     labelSources: options.knowledgeIndex?.multiWorkspace === true,
     register,
@@ -458,6 +464,8 @@ export function createApp(options: AppOptions): App {
   if (reminders) bot.use(reminders.composer);
   // /calendar answers the admin's private chat before the question path; installed only while the calendar is on.
   if (calendarOptions && calendar) bot.use(calendarComposer({ adminTelegramId: calendarOptions.settings.adminTelegramId, logger, service: calendar }));
+  // /ideas and the Take and Skip buttons come before the card presses, which would answer an idea button as stale.
+  if (options.ideasOwner != null) bot.use(ideasComposer({ store: options.store, logger, clock, ownerId: options.ideasOwner }));
   bot.use(callbackComposer({ access, actions, logger, lock, background }));
   bot.use(pollComposer({ store: options.store, logger, clock }));
   const messages = messageComposer({
@@ -496,6 +504,7 @@ export function createApp(options: AppOptions): App {
         doorService?.sweep(),
         register.members === null ? undefined : options.store.pruneMemberUsage(addDays(berlinDate(clock()), -1)),
         options.store.pruneWebSearchUsage(addDays(berlinDate(clock()), -1)),
+        options.store.pruneIdeaProposalUsage(addDays(berlinDate(clock()), -1)),
         calendar?.sweep(),
         meetings?.sweep(),
       ]);

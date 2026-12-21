@@ -14,6 +14,7 @@ import { buildKeyterms, elevenLabsTranscriber } from './model/transcribe';
 import { HttpCodeSource } from './github/code';
 import { HttpGitHubClient } from './github/http';
 import { createHealthChecker } from './health/checks';
+import { IDEAS_DIGEST_INTERVAL_MS, runIdeasDigestTick } from './ideas';
 import { alertRecipient, HEARTBEAT_INTERVAL_MS, heartbeatPath, writeHeartbeat } from './health/stopAlert';
 import { KnowledgeIndex } from './knowledge/index';
 import { HttpLinearClient } from './linear/http';
@@ -104,7 +105,11 @@ async function main(): Promise<void> {
     pick: randomPick,
     ...(mailboxes !== null ? { mail: { access: mailAccessRef, clientFor: mailClientFor } } : {}),
   });
+  const ownerChat = alertRecipient(process.env, register.owner);
+  // The idea inbox belongs to the access register's owner only; the alert recipient never receives it.
+  const ideasOwner = register.owner ?? null;
   const app = createApp({
+    ideasOwner,
     token: env.BOT_TOKEN,
     store,
     logger,
@@ -264,9 +269,8 @@ async function main(): Promise<void> {
   await app.bot.init();
   // The command menus run in the background: a hung Telegram request must not hold back polling or the timers.
   app.reminders?.syncProfile().catch((error: unknown) => logError(logger, error, 'command_sync_failed'));
-  syncPrivateMenus(app.bot.api, logger, { exec: register.exec, brief: register.brief, reminders: app.reminders !== null, ...(calendarConfig.on ? { calendarAdmin: calendarConfig.settings.adminTelegramId } : {}) }).catch((error: unknown) => logError(logger, error, 'command_sync_failed'));
+  syncPrivateMenus(app.bot.api, logger, { exec: register.exec, brief: register.brief, reminders: app.reminders !== null, ...(ideasOwner === null ? {} : { ideasOwner }), ...(calendarConfig.on ? { calendarAdmin: calendarConfig.settings.adminTelegramId } : {}) }).catch((error: unknown) => logError(logger, error, 'command_sync_failed'));
   // Patch notes go out in the background too; a failed send is logged, retried at the next start, and never holds back polling.
-  const ownerChat = alertRecipient(process.env, register.owner);
   if (ownerChat === null && (process.env.ALERT_TELEGRAM_ID?.trim() ?? '') !== '') {
     logger.warn({ event: 'alert_recipient_invalid' }, 'ALERT_TELEGRAM_ID is not a positive Telegram user id: patch notes are not sent');
   }
@@ -319,6 +323,10 @@ async function main(): Promise<void> {
     runChatReminderTick({ store, api: app.bot.api, logger, clock: systemClock, linkTargets: app.linkTargets }),
     { runNow: true },
   );
+  const stopIdeasDigest =
+    ideasOwner === null
+      ? (): void => {}
+      : scheduleEvery(logger, 'ideas_digest', IDEAS_DIGEST_INTERVAL_MS, () => runIdeasDigestTick({ store, api: app.bot.api, logger, clock: systemClock, ownerId: ideasOwner }), { runNow: true });
   const stopPoll =
     app.reminders === null
       ? (): void => {}
@@ -364,6 +372,7 @@ async function main(): Promise<void> {
     stopReminders();
     stopPoll();
     stopChatReminders();
+    stopIdeasDigest();
     void web?.close().catch((error: unknown) => logError(logger, error, 'http_close_failed'));
     // A patch note in flight gets a short bound to record its send before the store closes.
     const announceSettled = Promise.race([announced, new Promise<void>((resolve) => setTimeout(resolve, 5000))]);

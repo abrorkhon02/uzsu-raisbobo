@@ -1220,6 +1220,14 @@ Prisma models (message content only in `ChatMessage` and `SavedFact`, see
   the discussion memory, 180 days; `SavedFact` (table `saved_facts`): the facts
   execs saved from conversations, kept until deleted. Both are described under
   "Discussion memory".
+- `Idea` (table `ideas`): id, created at, asker Telegram id, chat id, tier
+  (`exec`, `officer` or `member`), title (up to 80 characters), summary (up to
+  600 characters), status (`new`, `taken` or `skipped`), decided at and
+  notified at. A `new` idea is kept until it is decided; a decided idea is
+  deleted 180 days after its decision by the nightly memory purge. See "Idea box".
+- `IdeaProposalDailyUsage` (table `idea_proposal_daily_usage`): Telegram user id
+  and Berlin date (together the primary key) and the number of idea cards
+  proposed that day. It holds no idea text. The sweep keeps today and yesterday.
 - `MailCursor`: mailbox label (primary key), IMAP `UIDVALIDITY`, the last uid
   passed, `failedUids` (owed uids with their counts of witnessed failures) and
   `owedAfter` (where the owed round-robin resumes), so the next watch run
@@ -1234,6 +1242,46 @@ member log events (`member_capped`, `member_tool_refused`, `member_cap_failed`,
 `member_count_failed`) carry no id and no text. Logs carry event names,
 counts and error class/status only: no names, Telegram ids, usernames, chat
 ids, message text or tool payloads, and never the API keys.
+
+## Idea box
+
+The idea box is on only while the access register names an `owner`; that
+owner (an exec, the register owner, never the alert recipient) is the only
+reader. With no owner the tool, its prompt rule and the buttons are absent.
+
+- Tool: `propose_idea` (title, summary). Every tier may be offered it. The
+  model calls it once when a person asks for something Rais cannot do because
+  the capability does not exist; never for a request refused by policy or a
+  question Rais can answer. The asker is the person of the turn, never a model
+  input. At most 3 proposals per person per Berlin day, counted atomically
+  before the card is posted; a fourth is refused with no card.
+- Card: posted in the asker's chat with two buttons, "📮 Send to the
+  developer" and "Not now". Only the asker may press it; anyone else with a
+  tier gets the not-yours toast and an audit row. Every card press is checked
+  the same way: first, that the presser holds a tier of Rais in the card's chat
+  (for a non-exec in a group the chat must be a configured one, with no Telegram
+  call; in a private chat Telegram is asked past the cache; anyone else gets an
+  empty answer and causes no row lookup), then, with fresh membership checks,
+  the role rule of the card's kind, the one the run applies: an exec for every
+  kind, an officer for a Linear change, a member for a meeting card while the
+  calendar is on, any tier in the chat for an idea card. A presser the rule
+  refuses gets an empty answer. Send stores the idea with status `new`; Not now cancels the card. A
+  send pressed after the inbox was turned off stores nothing and answers the
+  stale toast.
+- Digest: one private message to the owner per Berlin day, at or after 09:00
+  Berlin (checked every 5 minutes), with the new ideas no digest included yet,
+  oldest first, up to 20 and as many as fit one message. The header counts the
+  ideas shown. Each idea has a Take and a Skip button. Nothing is sent without
+  new ideas. The message is not sent with protect_content.
+- `/ideas`: the owner's private chat only; anyone else, or a group, gets no
+  answer from it. It lists the open ideas oldest first (up to 20), then the
+  last 10 decided ones.
+- Take and Skip: only the owner, only in his private chat, on a message the bot
+  can read and with no business connection. A decision moves `new` to `taken`
+  or `skipped` once; a second press answers "Already decided". The keyboard
+  keeps only the ideas still `new`.
+- Logs: idea events carry ids, counts, tier and status only. The title and the
+  summary are never logged.
 
 ## Morning brief
 

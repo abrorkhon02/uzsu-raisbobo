@@ -95,6 +95,10 @@ export const MAX_CODE_QUESTION_CHARS = 500;
 export const MAX_GOOGLE_URL_CHARS = 500;
 
 export const MAX_REMINDER_TEXT_CHARS = 500;
+export const MAX_IDEA_TITLE_CHARS = 80;
+export const MAX_IDEA_SUMMARY_CHARS = 600;
+/** Idea cards one person may be offered per Berlin day. */
+export const MAX_IDEA_PROPOSALS_PER_DAY = 3;
 /** A reminder is set at most this many days ahead. */
 export const MAX_REMINDER_DAYS = 365;
 /** Active reminders at most: per chat, per person (private ones), and per member. */
@@ -462,6 +466,10 @@ export const inputSchemas = {
   poll_non_voters: z.object({ poll: z.string({ error: 'poll must be a string' }).trim().max(MAX_POLL_QUESTION_CHARS).optional() }),
   pin_message: z.object({}),
   unpin_message: z.object({}),
+  propose_idea: z.object({
+    title: lineText('title', MAX_IDEA_TITLE_CHARS),
+    summary: lineText('summary', MAX_IDEA_SUMMARY_CHARS),
+  }),
   set_reminder: z.object({
     text: lineText('text', MAX_REMINDER_TEXT_CHARS),
     due: z
@@ -624,6 +632,7 @@ export const MEMBER_TOOLS: ReadonlySet<string> = new Set<ToolName>([
   'ask_chat_history',
   'summarize_chat',
   'forget_message',
+  'propose_idea',
   'set_reminder',
   'list_reminders',
   'cancel_reminder',
@@ -659,9 +668,9 @@ export const OFFICER_TOOLS: ReadonlySet<string> = new Set<string>([...MEMBER_TOO
  * configured, otherwise search_knowledge over the saved facts alone, then the
  * member memory tools.
  */
-export function memberToolList(knowledge: boolean, calendar = false, code = false): Anthropic.Tool[] {
+export function memberToolList(knowledge: boolean, calendar = false, code = false, ideas = false): Anthropic.Tool[] {
   const memory = MEMORY_TOOLS.filter((tool) => MEMBER_TOOLS.has(tool.name));
-  return [...knowledgeTools(knowledge).filter((tool) => MEMBER_TOOLS.has(tool.name)), ...memory, ...REMINDER_TOOLS, ...WHATS_NEW_TOOLS, ...GOOGLE_FILE_TOOLS, ...(calendar ? MEETING_TOOLS : []), ...(code ? CODE_TOOLS : [])];
+  return [...knowledgeTools(knowledge).filter((tool) => MEMBER_TOOLS.has(tool.name)), ...memory, ...REMINDER_TOOLS, ...(ideas ? IDEA_TOOLS : []), ...WHATS_NEW_TOOLS, ...GOOGLE_FILE_TOOLS, ...(calendar ? MEETING_TOOLS : []), ...(code ? CODE_TOOLS : [])];
 }
 
 /**
@@ -671,11 +680,11 @@ export function memberToolList(knowledge: boolean, calendar = false, code = fals
  * linked: the member tools alone. Linked officers can ask people about their
  * issues (status rounds); never a poll, pin, Notion edit, register write or save.
  */
-export function officerToolList(knowledge: boolean, linked = true, calendar = false, code = false): Anthropic.Tool[] {
-  if (!linked) return memberToolList(knowledge, calendar, code);
+export function officerToolList(knowledge: boolean, linked = true, calendar = false, code = false, ideas = false): Anthropic.Tool[] {
+  if (!linked) return memberToolList(knowledge, calendar, code, ideas);
   const linear = TOOLS.filter((tool) => OFFICER_LINEAR_TOOLS.has(tool.name));
   const memory = MEMORY_TOOLS.filter((tool) => MEMBER_TOOLS.has(tool.name));
-  return [...linear, ...knowledgeTools(knowledge).filter((tool) => MEMBER_TOOLS.has(tool.name)), ...memory, ...REMINDER_TOOLS, ...GOOGLE_FILE_TOOLS, ...(calendar ? MEETING_TOOLS : []), ...(code ? CODE_TOOLS : [])];
+  return [...linear, ...knowledgeTools(knowledge).filter((tool) => MEMBER_TOOLS.has(tool.name)), ...memory, ...REMINDER_TOOLS, ...(ideas ? IDEA_TOOLS : []), ...GOOGLE_FILE_TOOLS, ...(calendar ? MEETING_TOOLS : []), ...(code ? CODE_TOOLS : [])];
 }
 
 const identifierProperty = {
@@ -1261,6 +1270,22 @@ export const CODE_TOOLS: Anthropic.Tool[] = [
   },
 ];
 
+/** Proposes a missing feature to the developer, every tier; the person sends it by pressing a card. */
+export const IDEA_TOOLS: Anthropic.Tool[] = [
+  {
+    name: 'propose_idea',
+    description: `Offer the asker to send a feature idea to the developer, as a card they may press. Only when what they asked for does not exist in Rais and is a plausible improvement for UzSU work; never for a request refused by policy (code, secrets, access). Call it once per request. Title at most ${MAX_IDEA_TITLE_CHARS} characters, neutral. Summary at most ${MAX_IDEA_SUMMARY_CHARS} characters, in English, with no personal data beyond what the asker wrote. At most ${MAX_IDEA_PROPOSALS_PER_DAY} per person per day.`,
+    input_schema: {
+      type: 'object',
+      properties: {
+        title: { type: 'string', maxLength: MAX_IDEA_TITLE_CHARS },
+        summary: { type: 'string', maxLength: MAX_IDEA_SUMMARY_CHARS },
+      },
+      required: ['title', 'summary'],
+    },
+  },
+];
+
 /** Reminders, both tiers. A reminder in the chat needs an exec and a card; a private one (target me) needs neither. */
 export const REMINDER_TOOLS: Anthropic.Tool[] = [
   {
@@ -1409,7 +1434,7 @@ function knowledgeTools(notion: boolean): Anthropic.Tool[] {
  * read in this chat. The same configuration always gets the same list, in the
  * same order, so the tool block stays cacheable.
  */
-export function toolList(knowledge: boolean, mail: readonly string[] = [], calendar = false, code = false): Anthropic.Tool[] {
-  const base = [...TOOLS, ...knowledgeTools(knowledge), ...MEMORY_TOOLS, ...PEOPLE_TOOLS, ...(knowledge ? NOTION_EDIT_TOOLS : []), ...POLL_TOOLS, ...REMINDER_TOOLS, ...WHATS_NEW_TOOLS, ...GOOGLE_FILE_TOOLS, ...(calendar ? MEETING_TOOLS : []), ...(code ? CODE_TOOLS : [])];
+export function toolList(knowledge: boolean, mail: readonly string[] = [], calendar = false, code = false, ideas = false): Anthropic.Tool[] {
+  const base = [...TOOLS, ...knowledgeTools(knowledge), ...MEMORY_TOOLS, ...PEOPLE_TOOLS, ...(knowledge ? NOTION_EDIT_TOOLS : []), ...POLL_TOOLS, ...REMINDER_TOOLS, ...(ideas ? IDEA_TOOLS : []), ...WHATS_NEW_TOOLS, ...GOOGLE_FILE_TOOLS, ...(calendar ? MEETING_TOOLS : []), ...(code ? CODE_TOOLS : [])];
   return mail.length === 0 ? base : [...base, ...mailTools(mail)];
 }

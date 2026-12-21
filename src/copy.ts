@@ -304,6 +304,13 @@ export const reminderStatus = {
   },
 } as const;
 
+/** The status line of an idea card that has ended. */
+export const ideaStatus = {
+  done: 'Sent to the developer.',
+  failed: '⚠️ Not sent. Ask again.',
+  interrupted: '⚠️ Interrupted, nothing confirmed. Ask again.',
+} as const;
+
 /** The status line of a meeting card (schedule, change or cancel) that has ended, and the result lines of a done one. */
 export const meetingStatus = {
   failed: '⚠️ Google did not confirm. Check the calendar before asking again.',
@@ -652,3 +659,7 @@ export function whatsNewPageFromCallback(data: string, notes: readonly PatchNote
   const blocks = [...notes].reverse().map(patchNoteBlock);
   return whatsNewPages(blocks, limit)[Number(match[1]) - 1] ?? null;
 }
+
+/** The buttons of a card that offers to send an idea to the developer. */
+export const IDEA_SEND_BUTTON = '📮 Send to the developer';
+export const IDEA_LATER_BUTTON = 'Not now';

@@ -273,4 +273,9 @@ describe('the anthropic check', () => {
     expect(request.tools).toEqual(toolList(false));
     expect(request).not.toHaveProperty('thinking');
   });
+
+  it('offers no propose_idea tool, as the system blocks carry no idea prompt', () => {
+    const request = smokeRequest('claude-haiku-5-5', null);
+    expect(((request.tools ?? []) as { name: string }[]).map((entry) => entry.name)).not.toContain('propose_idea');
+  });
 });

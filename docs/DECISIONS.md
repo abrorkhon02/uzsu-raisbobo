@@ -173,9 +173,32 @@ Why: Answers stay readable for every tier, and secrets never reach the model or 
 Status: in force.
 Overrules: an earlier IT and leadership split.
 
+## Idea box
+
+### D-025 2026-12-21 The idea inbox belongs to the register owner
+
+Decision: the owner of the idea box (digest, `/ideas`, Take and Skip) is the access register's `owner`, never the alert recipient. With no owner the idea box is off.
+Why: Owner's word, 2026-12; ideas are a product backlog for the developer, not an alert stream for the chats.
+Status: in force.
+Overrules: none.
+
+### D-026 2026-12-21 The owner's idea digest is sent without protect_content
+
+Decision: the daily idea digest and the `/ideas` list are sent without protect_content.
+Why: Owner's word, 2026-12; the owner is the only reader, so forwarding and saving stay possible for his own planning.
+Status: in force.
+Overrules: none.
+
+### D-027 2026-12-21 Idea text is never logged
+
+Decision: no log line carries an idea's title or summary; idea events log ids, counts, tier and status only.
+Why: Owner's word, 2026-12; ideas are member-written text, kept only in the `ideas` table.
+Status: in force.
+Overrules: none.
+
 ## Privacy
 
-Related rules sit under their own topics: the recorder keeps audio and transcript only for 30 days (D-005); code questions never read .env, key or credential-like files (D-009); forwarded, quoted and edited invites are refused, with speaker attribution and captions accepted as residual risks (D-011).
+Related rules sit under their own topics: the recorder keeps audio and transcript only for 30 days (D-005); code questions never read .env, key or credential-like files (D-009); forwarded, quoted and edited invites are refused, with speaker attribution and captions accepted as residual risks (D-011); idea text is never logged (D-027).
 
 ## Site
 

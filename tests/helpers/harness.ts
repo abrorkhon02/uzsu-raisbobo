@@ -76,7 +76,7 @@ export function testPrisma(): PrismaClient {
 export async function truncateAll(prisma: PrismaClient): Promise<void> {
   await prisma.$executeRawUnsafe(
     'TRUNCATE TABLE "pending_actions", "action_log", "usage_records", "member_daily_usage", "web_search_daily_usage", "job_runs", "knowledge_pages", "mail_cursors", "application_cursors", "application_alert_deliveries", ' +
-      '"reminder_people", "sent_reminders", "issue_mutes", "seen_issues", "snoozes", "honks", "pings", "department_boards", "members", "scheduled_deletions", "chat_messages", "saved_facts", "register_people", "polls", "poll_answers", "chat_reminders", "group_memberships", "structure_roles", "forum_topics", "status_asks", "calendar_links", "calendar_link_requests", "calendar_meetings"',
+      '"reminder_people", "sent_reminders", "issue_mutes", "seen_issues", "snoozes", "honks", "pings", "department_boards", "members", "scheduled_deletions", "chat_messages", "saved_facts", "register_people", "polls", "poll_answers", "chat_reminders", "group_memberships", "structure_roles", "forum_topics", "status_asks", "calendar_links", "calendar_link_requests", "calendar_meetings", "ideas", "idea_proposal_daily_usage"',
   );
 }
 
@@ -212,6 +212,8 @@ export interface HarnessOptions {
   calendar?: CalendarOptions;
   /** Turns the code questions on, with a fake GitHub reader. */
   code?: { source: CodeSource; repos: readonly string[] };
+  /** The idea inbox owner; defaults to Amina. null turns the inbox off: no propose_idea tool, no /ideas. */
+  ideasOwner?: number | null;
 }
 
 /** A bot on the offline Telegram stub, the scripted model and the fake Linear. */
@@ -278,6 +280,7 @@ export async function createHarness(options: HarnessOptions = {}): Promise<Harne
     ...(options.register ? { register: options.register } : {}),
     ...(options.calendar ? { calendar: options.calendar } : {}),
     ...(options.code ? { code: options.code } : {}),
+    ideasOwner: options.ideasOwner === undefined ? TG.amina.id : options.ideasOwner,
   });
   // bot.handleUpdate rethrows middleware errors; the polling loop of
   // bot.start() hands them to the installed error handler instead. The
@@ -311,7 +314,7 @@ export async function createHarness(options: HarnessOptions = {}): Promise<Harne
   const press = async (who: (typeof TG)[keyof typeof TG], card: ShownMessage, label: string): Promise<void> => {
     const data = card.buttons.find((b) => b.text === label)?.data;
     if (data === undefined) throw new Error(`the card has no button "${label}"`);
-    await send(callback(who, card.chatId, data, card.messageId));
+    await send(callback(who, card.chatId, data, card.messageId, undefined, card.buttons));
   };
   const actionLog = async (): Promise<Omit<ActionLogEntry, 'at'>[]> => {
     if (store instanceof MemoryStore) return store.actionLog.map(({ at: _at, ...rest }) => rest);
