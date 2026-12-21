@@ -7,6 +7,7 @@ import { Assistant } from './assistant';
 import type { BriefProvider } from './brief/types';
 import { GroupAnswers } from './bot/answers';
 import { callbackComposer, earlyCallbacksComposer } from './bot/callbacks';
+import { DEV_MESSAGE_READ_DAYS, devMessagesComposer } from './devMessages';
 import { ideasComposer } from './ideas';
 import { calendarComposer } from './calendar/commands';
 import * as calendarCopy from './calendar/copy';
@@ -153,7 +154,7 @@ export interface AppOptions {
   calendar?: CalendarOptions;
   /** The code questions: the GitHub reader and the configured repositories; absent when off. */
   code?: { source: CodeSource; repos: readonly string[] };
-  /** The owner's Telegram user id: the idea box digest, /ideas and the Take and Skip buttons exist only with it; null or absent turns the inbox off. */
+  /** The owner's Telegram user id: the idea box digest, /ideas, the Take and Skip buttons and /dev exist only with it; null or absent turns them off. */
   ideasOwner?: number | null;
   /** Answer pages: the public host and the Mini App short name; absent when the pages are off. */
   pages?: { origin: string; shortName?: string };
@@ -465,6 +466,8 @@ export function createApp(options: AppOptions): App {
   if (calendarOptions && calendar) bot.use(calendarComposer({ adminTelegramId: calendarOptions.settings.adminTelegramId, logger, service: calendar }));
   // /ideas and the Take and Skip buttons come before the card presses, which would answer an idea button as stale.
   if (options.ideasOwner != null) bot.use(ideasComposer({ store: options.store, logger, clock, ownerId: options.ideasOwner }));
+  // The owner's messages for the development session never reach a question path.
+  if (options.ideasOwner != null) bot.use(devMessagesComposer({ store: options.store, logger, clock, ownerId: options.ideasOwner }));
   bot.use(callbackComposer({ access, actions, logger, lock, background }));
   bot.use(pollComposer({ store: options.store, logger, clock }));
   const messages = messageComposer({
@@ -507,6 +510,7 @@ export function createApp(options: AppOptions): App {
         register.members === null ? undefined : options.store.pruneMemberUsage(addDays(berlinDate(clock()), -1)),
         options.store.pruneWebSearchUsage(addDays(berlinDate(clock()), -1)),
         options.store.pruneIdeaProposalUsage(addDays(berlinDate(clock()), -1)),
+        options.store.pruneDevMessages(new Date(clock().getTime() - DEV_MESSAGE_READ_DAYS * 24 * 60 * 60 * 1000)),
         calendar?.sweep(),
         meetings?.sweep(),
       ]);

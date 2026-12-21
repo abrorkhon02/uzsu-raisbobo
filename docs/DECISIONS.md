@@ -376,7 +376,8 @@ Overrules: none.
 
 Decision: Rais sends the owner a private message when a piece of work he asked about is live or blocked. In the other direction, a private message starting with `/dev`, from the owner's verified Telegram id only, is stored for the development session instead of being answered. Approvals for deploys, deletions and spending stay in the development chat.
 Why: owner, 2026-12-21, "can we set up Raisbobo as a communication channel between us?" and "yes" to the `/dev` replies after the chat design and the animations.
-Status: partial. Outgoing messages work by a manual server call; `/dev` is not built.
+Both directions carry anything he wants to send, ideas and files included (owner, 2026-12-21, "send you stuff and ideas from there directly to you here ... and the other way around too").
+Status: `/dev` and replies to a message starting with `Dev: ` are stored for the development session; live with its release.
 Overrules: none.
 
 ### D-051 2026-12-21 Order of Rais work until 3 January
@@ -384,6 +385,7 @@ Overrules: none.
 Decision: first the PRs in review (meeting guests, final chat design, larger files), then chat stage 2 (reactions and files), then making a replied-to message a Linear task. Alongside, a scope only, no build, for a UzSU meeting recorder connected to Rais. The nightly roster check, the status round, polls and reminders are not approved to start in this window.
 Why: owner approval of the plan, 2026-12-21, relayed ("I fully approve all of that").
 Status: meeting guests live; the rest in progress or not started. Making a task from a reply already exists as `create_issue` with `from_reply` and needs a check, not a build.
+Changed by D-053: the get-to-know-you form comes right after `/dev`, before chat stage 2.
 Overrules: the start of the nightly check and the gap report in D-046, which wait until after the window.
 
 ### D-052 2026-12-21 Rais checks a claim before he makes it, and runs on Sonnet 5.6
@@ -394,3 +396,10 @@ How: the rule stands right before the person's message. In code, an answer writt
 Cost: the price per token is the same as Sonnet 5.5. One extra model call only when an answer is sent back.
 Status: built, live with its release.
 Overrules: Sonnet 5.5 as the strong model.
+
+### D-053 2026-12-21 Every member's email belongs in the register, and the form collects what is missing
+
+Decision: the server register holds an email for every person of the UK, Germany and global teams, because meeting invites depend on it. Emails already known from membership applications, Linear and calendar invites are filled in once by hand. The form of D-047 collects the rest and moves ahead of chat stage 2. It also shows who has not answered yet, lets a person open it again to change an answer, and matches the answer to the existing entry by Telegram account. The owner sees the group message before it is posted.
+Why: owner, 2026-12-21, "We need all those emails in the mapping and the registry", and that invites were built without asking where the addresses come from.
+Status: the one-time fill is done on production, a few people without a known address remain; the form is not built yet.
+Overrules: the order of D-051.

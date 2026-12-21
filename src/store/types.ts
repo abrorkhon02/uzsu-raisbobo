@@ -405,6 +405,19 @@ export interface ChatReminder {
 
 export type NewChatReminder = Pick<ChatReminder, 'chatId' | 'threadId' | 'createdBy' | 'createdByTier' | 'text' | 'dueAt' | 'repeat' | 'createdAt'>;
 
+export type DevFileKind = 'photo' | 'document' | 'voice' | 'audio' | 'video';
+
+/** A message the owner sent for the development session. */
+export interface NewDevMessage {
+  createdAt: Date;
+  telegramMessageId: number;
+  text: string;
+  /** The text or caption of the message it replies to. */
+  replyText: string | null;
+  /** The message's own file, else that of the replied-to message. */
+  file: { id: string; kind: DevFileKind } | null;
+}
+
 export type IdeaTier = 'exec' | 'officer' | 'member';
 export type IdeaStatus = 'new' | 'taken' | 'skipped';
 
@@ -819,6 +832,10 @@ export interface Store extends ReminderStore {
   pruneMemberUsage(beforeDay: string): Promise<number>;
   /** Deletes the web search counts of every date before `beforeDay`; returns the count. */
   pruneWebSearchUsage(beforeDay: string): Promise<number>;
+  /** Stores an unread development message; returns its row id, or null when this Telegram message is already stored. */
+  createDevMessage(message: NewDevMessage): Promise<string | null>;
+  /** Deletes the development messages read before the date, keeping unread ones; returns the count. */
+  pruneDevMessages(before: Date): Promise<number>;
   /** Stores a new idea with status `new` and no digest yet. */
   createIdea(idea: NewIdea): Promise<Idea>;
   /** Counts one idea proposal for this Telegram id and Berlin date; false, and counts nothing, when `cap` is already reached. Atomic. */

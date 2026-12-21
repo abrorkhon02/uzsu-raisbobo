@@ -14,6 +14,13 @@ export interface RecorderOptions {
 /** The store of each received message, by its update, so the turn that answers it can wait for it. */
 const recordings = new WeakMap<BotContext, Promise<void>>();
 
+const unrecorded = new WeakSet<BotContext>();
+
+/** Keeps the message of this update out of chat memory. Private chats only: a group message is stored before any handler runs. */
+export function keepOutOfMemory(ctx: BotContext): void {
+  unrecorded.add(ctx);
+}
+
 /**
  * Settles once the message of this update is stored, or once storing it is
  * over without a row; at once when the recorder did not see it. Never rejects.
@@ -64,6 +71,7 @@ export function recorder(options: RecorderOptions): Middleware<BotContext> {
 
   /** Starts storing the update's message or edit in the background; the returned store never rejects. */
   function store(ctx: BotContext): Promise<void> {
+    if (unrecorded.has(ctx)) return Promise.resolve();
     const message = ctx.message;
     const edited = ctx.editedMessage;
     let recorded: Promise<void> | null = null;

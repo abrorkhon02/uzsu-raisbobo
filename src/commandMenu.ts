@@ -11,6 +11,7 @@ export const memberMenu: Menu = [
 
 const calendarEntry = { command: 'calendar', description: 'Rais Google account' };
 const ideasEntry = { command: 'ideas', description: 'Ideas sent to the developer' };
+const devEntry = { command: 'dev', description: 'Send to the development session' };
 
 /** The menu of every group Rais is in: /whatsnew, the one command for everyone there. */
 export const groupMenu: Menu = [{ command: 'whatsnew', description: 'What is new in Rais' }];
@@ -23,7 +24,7 @@ export function execMenu(withBrief: boolean, withTasks: boolean, withCalendar = 
     ...(withBrief ? [{ command: 'brief', description: 'Morning brief now' }] : []),
     ...(withTasks ? [{ command: 'tasks', description: 'Your open tasks' }] : []),
     ...(withCalendar ? [calendarEntry] : []),
-    ...(withIdeas ? [ideasEntry] : []),
+    ...(withIdeas ? [ideasEntry, devEntry] : []),
     { command: 'whatsnew', description: 'What is new in Rais' },
     { command: 'help', description: 'What I can do' },
   ];

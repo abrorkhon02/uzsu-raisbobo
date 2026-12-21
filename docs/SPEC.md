@@ -1272,6 +1272,11 @@ Prisma models (message content only in `ChatMessage` and `SavedFact`, see
 - `IdeaProposalDailyUsage` (table `idea_proposal_daily_usage`): Telegram user id
   and Berlin date (together the primary key) and the number of idea cards
   proposed that day. It holds no idea text. The sweep keeps today and yesterday.
+- `DevMessage` (table `dev_messages`): id, created at, Telegram message id
+  (unique), text (up to 4096 characters), reply text, file id and file kind of a
+  message the owner sent for the development session, and read at. An unread row
+  is kept; a row read more than 30 days ago is deleted by the sweep. See
+  "Development channel".
 - `MailCursor`: mailbox label (primary key), IMAP `UIDVALIDITY`, the last uid
   passed, `failedUids` (owed uids with their counts of witnessed failures) and
   `owedAfter` (where the owed round-robin resumes), so the next watch run
@@ -1326,6 +1331,34 @@ reader. With no owner the tool, its prompt rule and the buttons are absent.
   keeps only the ideas still `new`.
 - Logs: idea events carry ids, counts, tier and status only. The title and the
   summary are never logged.
+
+## Development channel
+
+On only while the access register names an `owner`, like the idea box. The
+owner's messages are stored for the development session, which reads them from
+the database and sets `read_at`; Rais does not answer them.
+
+- Taken: a message in the owner's private chat whose text or caption starts
+  with `/dev` (also `/dev@<bot username>`), or a reply to a message of Rais that
+  starts with "Dev: ". Everything else, `/dev` from anyone else, in a group,
+  over a business connection or addressed to another bot, passes on as if the
+  command did not exist.
+- Stored: the text without the command, the text or caption of the replied-to
+  message, and the id and kind (`photo`, `document`, `voice`, `audio` or
+  `video`) of the message's own file, else of the replied-to one; the largest
+  size of a photo.
+- Album: the parts that arrive after the `/dev` part with the same media group
+  id are stored as their own rows, with no second answer. The group id is held
+  in memory only, so a part that arrives before the `/dev` part, or after a
+  restart, is handled as an ordinary message.
+- Answer: "Passed on."; "Write it after /dev." for `/dev` with no text, file or
+  reply, which stores nothing; "That could not be passed on. Try again." when
+  the write fails. A Telegram message delivered twice is stored and answered
+  once.
+- These messages make no model call, count against no cap and are not kept in
+  chat memory, neither the message nor the answer. An edit is not applied.
+- `/dev` is listed in the command menu of the owner's private chat only.
+- Logs: event name, row id and booleans only. Never the text, file id or names.
 
 ## Morning brief
 

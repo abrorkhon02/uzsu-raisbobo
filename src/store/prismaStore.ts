@@ -35,6 +35,7 @@ import type {
   IdeaFilter,
   IdeaStatus,
   IdeaTier,
+  NewDevMessage,
   NewIdea,
   ChatMessageQuery,
   ChatContextQuery,
@@ -434,6 +435,19 @@ export class PrismaStore extends PrismaReminderStore implements Store {
 
   async pruneMemberUsage(beforeDay: string): Promise<number> {
     return (await this.prisma.memberDailyUsage.deleteMany({ where: { day: { lt: beforeDay } } })).count;
+  }
+
+  async createDevMessage(message: NewDevMessage): Promise<string | null> {
+    const rows = await this.prisma.$queryRaw<{ id: string }[]>`
+      INSERT INTO "dev_messages" ("id", "created_at", "telegram_message_id", "text", "reply_text", "file_id", "file_kind")
+      VALUES (${randomUUID()}::uuid, ${message.createdAt}, ${BigInt(message.telegramMessageId)}, ${message.text}, ${message.replyText}, ${message.file?.id ?? null}, ${message.file?.kind ?? null})
+      ON CONFLICT ("telegram_message_id") DO NOTHING
+      RETURNING "id"::text AS "id"`;
+    return rows[0]?.id ?? null;
+  }
+
+  pruneDevMessages(before: Date): Promise<number> {
+    return this.prisma.$executeRaw`DELETE FROM "dev_messages" WHERE "read_at" < ${before}`;
   }
 
   async createIdea(idea: NewIdea): Promise<Idea> {
