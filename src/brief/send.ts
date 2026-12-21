@@ -10,8 +10,8 @@ import type { BriefMessage } from './types';
 export interface BriefSendOptions {
   api: Pick<Api, 'sendMessage'>;
   logger: Logger;
-  /** Checked before each message after the first; false stops the brief. */
-  allowed?: () => Promise<boolean>;
+  /** Sends one part in place of the plain API send, with the keyboard of the last part; false stops the brief. Throws when Telegram refuses. */
+  part?: (html: string, keyboard: InlineKeyboard | undefined) => Promise<boolean>;
 }
 
 /**
@@ -36,14 +36,17 @@ export async function sendBrief(options: BriefSendOptions, chatId: number, messa
   let delivered = false;
   for (const [index, part] of parts.entries()) {
     const last = index === parts.length - 1;
-    if (index > 0 && options.allowed && !(await options.allowed())) return;
     try {
-      await sendHtmlPart(options.api, options.logger, chatId, part, last && hasLink ? { reply_markup: keyboard } : {}, undefined, {
-        onSent: () => {
-          delivered = true;
-        },
-        ...(options.allowed ? { allowed: options.allowed } : {}),
-      });
+      if (options.part !== undefined) {
+        if (!(await options.part(part, last && hasLink ? keyboard : undefined))) return;
+        delivered = true;
+      } else {
+        await sendHtmlPart(options.api, options.logger, chatId, part, last && hasLink ? { reply_markup: keyboard } : {}, undefined, {
+          onSent: () => {
+            delivered = true;
+          },
+        });
+      }
     } catch (error) {
       // Once anything is out, throwing would make the next tick send the whole brief again.
       if (!delivered) throw error;

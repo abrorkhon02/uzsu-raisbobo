@@ -6,7 +6,7 @@ import { execMenu, memberMenu, syncPrivateMenus } from '../../src/commandMenu';
 import { assistantHelp, lines, memberCappedLine, toast } from '../../src/copy';
 import { createLogger } from '../../src/logger';
 import { text, tool } from '../helpers/fakeModel';
-import { createHarness, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
+import { createHarness, GROUP_ID, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
 import { htmlProblem, privateText, type ShownMessage } from '../helpers/telegram';
 
 afterAll(async () => {
@@ -213,11 +213,15 @@ describe('a long brief', () => {
     expect(h.logs.some((entry) => entry.includes('brief_part_failed'))).toBe(true);
   });
 
-  it('stops /brief between parts once access is gone', async () => {
-    const h = await createHarness();
-    let calls = 0;
-    await sendBrief({ api: h.app.bot.api, logger: h.logger, allowed: () => Promise.resolve((calls += 1) < 2) }, TG.amina.id, long);
-    expect(h.tg.messagesTo(TG.amina.id)).toHaveLength(2);
+  it('stops /brief after the first part once the asker has left the exec group', async () => {
+    const h = await createHarness({ brief: providerOf(long), briefTelegramId: TG.amina.id });
+    h.tg.onCall = (method) => {
+      if (method === 'sendMessage') h.tg.setStatus(GROUP_ID, TG.amina.id, 'left');
+    };
+
+    await h.send(privateText(TG.amina, '/brief'));
+
+    expect(h.tg.messagesTo(TG.amina.id)).toHaveLength(1);
   });
 });
 

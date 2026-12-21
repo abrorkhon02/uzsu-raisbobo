@@ -1,4 +1,4 @@
-import { Composer } from 'grammy';
+import { Composer, type InlineKeyboard } from 'grammy';
 import type { Message, MessageEntity, UserFromGetMe } from 'grammy/types';
 import { TIER_RANK, type Access, type Tier } from '../access';
 import { accessSummary } from '../accessRegister';
@@ -9,8 +9,7 @@ import { berlinDate, type Clock } from '../clock';
 import { assistantHelp, line, pdfTooLongLine, whatsNewPageFor } from '../copy';
 import { FILE_QUESTION, MAX_PDF_PAGES, type AttachedFile } from '../model/files';
 import { CODE_WITHHELD_NOTICE, withholdAnswer } from '../code/agent';
-import { deliverAnswer, sendHtmlPart } from '../format/deliver';
-import { MAX_RETRY_ATTEMPTS, MAX_RETRY_DELAY_SECONDS } from './rateLimitRetry';
+import { sendHtmlPart } from '../format/deliver';
 import { askerLinkSet, withBotUsername, type LinkPolicy, type TelegramTargets } from '../format/links';
 import { splitHtml } from '../format/split';
 import { logError, type Logger } from '../logger';
@@ -25,13 +24,13 @@ import { resolveStatusReply, type StatusAudience, type StatusReply } from '../st
 import type { AnswerRank, MemberRequestOutcome, Store } from '../store/types';
 import type { SpendLedger } from '../model/spend';
 import { MEMBER_VOICE_PER_DAY, type Transcriber } from '../model/transcribe';
-import { splitMessage, truncate, type Pick, type Sleep } from '../text';
+import { truncate, type Pick, type Sleep } from '../text';
 import { closePings, newTurnPings, type TurnFacts } from '../tools/runner';
 import type { KeyedLock } from '../keyedLock';
 import { createLiveStatus, type LiveStatusHandle } from './liveStatus';
 import type { GroupAnswers } from './answers';
 import { askAssistant, SILENT_STATUS } from './answerTurn';
-import type { AnswerDelivery } from './answerDelivery';
+import type { AnswerDelivery, DeliveryPlacement, DeliveryResult, OriginAudience, PrivateAudience } from './answerDelivery';
 import { keepAnswer, type KeepDeps, type KeepRow } from './keepAnswer';
 import { candidateOf, carriesFile, precheck, prepareFile, requestCandidate, totalBytesRefusal, turnBytesRefusal, VOICE_MARKER, memoryText, forwardLabel, isForwarded, isUploadedVideo, type Candidate, type FileFetcher } from './attachments';
 import { carriesVoice, hearVoice, requestVoice, voiceOf, type VoiceCandidate, type VoiceGate } from './voice';
@@ -862,43 +861,54 @@ function storeRow(turn: Turn, work: Promise<void>): void {
   turn.stored.push(work.catch((error: unknown) => logError(turn.options.logger, error, 'memory_record_failed')));
 }
 
-/** Sends a reply in parts, checking access again before every part; null sends nothing. A canned line is sent with `record` false and is not stored. */
-function sender(turn: Turn, allowed: () => Promise<boolean>, record = true): (reply: string | null) => Promise<void> {
-  const { ctx, placement } = turn;
+/** Who a turn's replies are for: the asker in their private chat, or the group the turn came from, at the rank the turn was admitted under. */
+function audienceOf(turn: Turn): PrivateAudience | OriginAudience {
+  const { asker, chat } = turn;
+  return turn.isPrivate ? { kind: 'private', userId: asker.id, rank: asker.rank } : { kind: 'origin', askerId: asker.id, chatId: chat.id, rank: asker.rank };
+}
+
+function placementOf(turn: Turn): DeliveryPlacement {
+  const { threadId, replyTo } = turn.placement;
+  return { ...(threadId === undefined ? {} : { threadId }), ...(replyTo === undefined ? {} : { replyTo }) };
+}
+
+/** A send Telegram failed is rethrown after what did go out is recorded, as a thrown send always was. */
+function rethrow(result: DeliveryResult): void {
+  if (result.error === undefined) return;
+  throw result.error instanceof Error ? result.error : new Error('telegram send failed');
+}
+
+/** Sends a reply in parts, each through the delivery authority; null sends nothing. A canned line is sent with `record` false and is not stored. */
+function sender(turn: Turn, record = true): (reply: string | null) => Promise<void> {
   return async (reply) => {
     if (reply === null) return;
     const kept = await keepAnswer(keepDeps(turn), { tier: turn.asker.tier, rank: turn.asker.rank, page: null, row: record ? keepRow(turn) : null });
-    const parts = splitMessage(reply);
-    for (const [index, part] of parts.entries()) {
-      if (!(await allowed())) return;
-      const sent = await ctx.api.sendMessage(placement.chatId, part, {
-        ...placementOptions(index === 0 ? placement : { ...placement, replyTo: undefined }),
-        link_preview_options: { is_disabled: true },
-      });
-      if (!turn.isPrivate) turn.options.answers?.add(placement.chatId, sent.message_id);
-      storeRow(turn, kept.record(sent.message_id, part, index === parts.length - 1));
+    const result = await turn.options.delivery.deliver({ audience: audienceOf(turn), payload: { kind: 'text', text: reply }, placement: placementOf(turn) });
+    for (const { messageId, text } of result.acknowledged) {
+      if (!turn.isPrivate) turn.options.answers?.add(turn.placement.chatId, messageId);
+      storeRow(turn, kept.record(messageId, text, false));
     }
+    rethrow(result);
   };
 }
 
-/** Sends one message written in the bot's own HTML (a start line, the access summary), checking access first. */
-function htmlSender(turn: Turn, allowed: () => Promise<boolean>): (html: string) => Promise<void> {
-  const { ctx, placement, options } = turn;
+/** Sends one message written in the bot's own HTML (a start line, the access summary), split to Telegram's limit; the first part refused stops the rest. */
+function htmlSender(turn: Turn): (html: string) => Promise<void> {
   return async (html) => {
-    // Split to Telegram's limit, with access checked again before every part.
-    for (const [index, part] of splitHtml(html).entries()) {
-      if (!(await allowed())) return;
-      await sendHtmlPart(ctx.api, options.logger, placement.chatId, part, placementOptions(index === 0 ? placement : { ...placement, replyTo: undefined }), undefined, { allowed });
+    for (const part of splitHtml(html)) {
+      const result = await turn.options.delivery.deliver({ audience: audienceOf(turn), payload: { kind: 'html', html: part }, placement: placementOf(turn) });
+      rethrow(result);
+      if (result.state !== 'complete') return;
     }
   };
 }
 
 /** Sends a model answer as formatted HTML with its details folded, or a fixed line as plain text; null sends nothing. */
-function replySender(turn: Turn, allowed: () => Promise<boolean>, tier: 'exec' | 'member'): (reply: Reply | null) => Promise<void> {
+function replySender(turn: Turn, tier: 'exec' | 'member'): (reply: Reply | null) => Promise<void> {
   const { ctx, placement, options } = turn;
   return async (reply) => {
     if (reply === null) return;
-    if (reply.kind === 'fixed') return sender(turn, allowed, reply.record !== false)(reply.text);
+    if (reply.kind === 'fixed') return sender(turn, reply.record !== false)(reply.text);
     const register = tier === 'exec' && turn.facts.pings?.closed !== true ? turn.facts.pings : undefined;
     const links: LinkPolicy = {
       telegram: withBotUsername(options.linkTargets, ctx.me.username),
@@ -925,34 +935,44 @@ function replySender(turn: Turn, allowed: () => Promise<boolean>, tier: 'exec' |
           : null,
       row: keepRow(turn),
     });
-    // The page is linked to the row of the message that carried its button, known once Telegram returned that message.
-    let buttonMessage: number | undefined;
-    await deliverAnswer(
-      {
-        api: ctx.api,
-        logger: options.logger,
-        placement,
-        allowed,
+    const result = await options.delivery.deliver({
+      audience: audienceOf(turn),
+      payload: {
+        kind: 'answer',
+        text: reply.text,
+        sources: reply.sources,
         tier,
         ...(options.memberVisible ? { memberVisible: options.memberVisible } : {}),
         // A code answer is judged on the text that goes out and is recorded; the one owner of the rule is `withholdAnswer`.
         ...(reply.code === true ? { screen: { refuses: withholdAnswer, withheld: CODE_WITHHELD_NOTICE } } : {}),
         ...(kept.page?.button === undefined ? {} : { paged: { summary: kept.page.summary, button: kept.page.button } }),
-        sent: (messageId, shown) => {
-          if (!turn.isPrivate) options.answers?.add(placement.chatId, messageId);
-          storeRow(turn, kept.record(messageId, shown, messageId === buttonMessage));
-          turn.answered.push(shown);
-        },
-        pageButton: (outcome) => {
-          if (outcome.state === 'sent') buttonMessage = outcome.messageId;
-        },
-        // Every attempt, each 429 retry included, runs the guard again right before it goes out.
-        guarded: { sleep: options.sleep, maxAttempts: MAX_RETRY_ATTEMPTS, maxDelaySeconds: MAX_RETRY_DELAY_SECONDS },
         links,
       },
-      reply.text,
-      reply.sources,
-    );
+      placement: placementOf(turn),
+      // A group page whose button message is known not to have gone out is deleted by the delivery.
+      ...(!turn.isPrivate && kept.page !== null ? { newGroupPage: kept.page.id } : {}),
+    });
+    // The page is linked to the row of the message that carried its button, known once Telegram returned that message.
+    const buttonMessage = result.button.state === 'sent' ? result.button.messageId : undefined;
+    for (const { messageId, text } of result.acknowledged) {
+      if (!turn.isPrivate) options.answers?.add(placement.chatId, messageId);
+      storeRow(turn, kept.record(messageId, text, messageId === buttonMessage));
+      turn.answered.push(text);
+    }
+    rethrow(result);
+  };
+}
+
+/** The brief's parts go out through the delivery authority; false when it stopped the brief before a part went out. */
+function briefPart(turn: Turn): (html: string, keyboard: InlineKeyboard | undefined) => Promise<boolean> {
+  return async (html, keyboard) => {
+    const result = await turn.options.delivery.deliver({
+      audience: audienceOf(turn),
+      payload: { kind: 'html', html, ...(keyboard === undefined ? {} : { keyboard: () => keyboard }) },
+      placement: placementOf(turn),
+    });
+    rethrow(result);
+    return result.state === 'complete';
   };
 }
 
@@ -963,15 +983,9 @@ function liveStatus(turn: Turn): LiveStatusHandle {
 
 async function handle(turn: Turn, person: Person): Promise<void> {
   const { ctx, options, placement, text, isPrivate, chat } = turn;
-  // The person is checked again after waiting for the lock and before every
-  // message, so access lost meanwhile ends the answer silently. In a group the
-  // check is the asker's fresh admission in that group, never the cache.
-  const allowed = isPrivate
-    ? async (): Promise<boolean> => (await options.access.allowedPerson(person.telegramId)) !== null
-    : (): Promise<boolean> => options.delivery.permits({ kind: 'origin', askerId: person.telegramId, chatId: chat.id, rank: turn.asker.rank });
-  if (!(await allowed())) return;
+  // The turn was admitted once, inside the lock; every message it sends is checked again by the delivery authority.
   const { command, rest } = splitCommand(text);
-  const sendHtml = htmlSender(turn, allowed);
+  const sendHtml = htmlSender(turn);
   if (command === 'start' && isPrivate) return sendHtml(line('start', options.pick));
   if (command === 'help' && isPrivate) return sendHtml(assistantHelp(options.briefRecipients.includes(person.telegramId), options.calendarAdmin === person.telegramId));
   if (command === 'access' && isPrivate && person.telegramId === options.access.register.owner) {
@@ -983,9 +997,7 @@ async function handle(turn: Turn, person: Person): Promise<void> {
     if (isPrivate && options.briefRecipients.includes(person.telegramId) && options.brief) {
       try {
         const result = await options.brief.build(person.telegramId);
-        if (await allowed()) {
-          await sendBrief({ api: ctx.api, logger: options.logger, allowed }, placement.chatId, result.message);
-        }
+        await sendBrief({ api: ctx.api, logger: options.logger, part: briefPart(turn) }, placement.chatId, result.message);
         options.logger.info({ event: 'brief_sent', ...result.counts }, 'morning brief sent');
       } catch (error) {
         logError(options.logger, error, 'brief_failed');
@@ -999,15 +1011,15 @@ async function handle(turn: Turn, person: Person): Promise<void> {
   // The asker's own words of this turn, without quotes or forwards: what an invite's recipient must be named in.
   turn.facts.askerText = typed;
   // An empty /deep asks nothing, so its canned reply is not kept; an empty mention's is.
-  if (nothingAsked(turn, typed)) return sender(turn, allowed, !deep)(line('emptyMention', options.pick));
+  if (nothingAsked(turn, typed)) return sender(turn, !deep)(line('emptyMention', options.pick));
   // Too long is refused before any file or recording is downloaded, transcribed or counted against a quota.
-  if (typed.length > MAX_MESSAGE_CHARS) return sender(turn, allowed)(line('tooLong', options.pick));
-  const files = await readFiles(turn, 'exec', allowed);
+  if (typed.length > MAX_MESSAGE_CHARS) return sender(turn)(line('tooLong', options.pick));
+  const files = await readFiles(turn, 'exec');
   if (files === null) return;
-  const heard = await readVoices(turn, { pool: 'exec', userId: person.telegramId }, typed, allowed);
+  const heard = await readVoices(turn, { pool: 'exec', userId: person.telegramId }, typed);
   if (heard === null) return;
   heardOwnWords(turn, typed, heard);
-  if (typed.length === 0 && files.length === 0 && heard === undefined && turn.forwarded.length === 0) return sender(turn, allowed, !deep)(line('emptyMention', options.pick));
+  if (typed.length === 0 && files.length === 0 && heard === undefined && turn.forwarded.length === 0) return sender(turn, !deep)(line('emptyMention', options.pick));
   const { question, replyContext } = withVoice(turn, typed, heard);
   await applyStatusReply(turn, () => Promise.resolve({ kind: 'exec' }));
   const framed = followUpFrame(turn, question, replyContext);
@@ -1024,7 +1036,7 @@ async function handle(turn: Turn, person: Person): Promise<void> {
     },
     live: liveStatus(turn),
   });
-  await replySender(turn, allowed, 'exec')(settleFollowUp(turn, answer));
+  await replySender(turn, 'exec')(settleFollowUp(turn, answer));
   rememberExchange(turn, question, answer);
 }
 
@@ -1035,31 +1047,24 @@ async function handle(turn: Turn, person: Person): Promise<void> {
  */
 async function handleMember(turn: Turn, askerId: number, officer: boolean): Promise<void> {
   const { options, placement, text, isPrivate, chat } = turn;
-  const allowed = isPrivate
-    ? async (): Promise<boolean> => {
-        const kind = (await options.access.tier(askerId)).kind;
-        return officer ? kind === 'officer' : kind !== 'none';
-      }
-    : (): Promise<boolean> => options.delivery.permits({ kind: 'origin', askerId, chatId: chat.id, rank: turn.asker.rank });
-  if (!(await allowed())) return;
   const { command, rest } = splitCommand(text);
 
-  if (command === 'start' && isPrivate) return htmlSender(turn, allowed)(line('memberStart', options.pick));
+  if (command === 'start' && isPrivate) return htmlSender(turn)(line('memberStart', options.pick));
   const deep = command === 'deep';
   const typed = deep ? rest : text;
-  if (nothingAsked(turn, typed)) return sender(turn, allowed, !deep)(line('emptyMention', options.pick));
+  if (nothingAsked(turn, typed)) return sender(turn, !deep)(line('emptyMention', options.pick));
   // Too long is refused before any file or recording is downloaded, transcribed or counted against the member's daily cap.
-  if (typed.length > MAX_MESSAGE_CHARS) return sender(turn, allowed)(line('tooLong', options.pick));
+  if (typed.length > MAX_MESSAGE_CHARS) return sender(turn)(line('tooLong', options.pick));
   // A member at today's cap gets the cap behaviour without a download: the file or recording is neither fetched nor sent.
   const capped = (turn.candidates.length > 0 || turn.voices.length > 0) && (await options.assistant.memberCapReached(askerId));
-  const files = capped ? [] : await readFiles(turn, 'member', allowed);
+  const files = capped ? [] : await readFiles(turn, 'member');
   if (files === null) return;
   const claim: SlotClaim = {};
-  const heard = capped ? undefined : await readVoices(turn, { pool: 'member', userId: askerId, gate: voiceGate(options, askerId, claim) }, typed, allowed);
+  const heard = capped ? undefined : await readVoices(turn, { pool: 'member', userId: askerId, gate: voiceGate(options, askerId, claim) }, typed);
   if (heard === null) return;
   const slot = claim.outcome;
   const slotRefused = slot !== undefined && slot !== 'counted';
-  if (typed.length === 0 && files.length === 0 && heard === undefined && turn.forwarded.length === 0 && !capped && !slotRefused) return sender(turn, allowed, !deep)(line('emptyMention', options.pick));
+  if (typed.length === 0 && files.length === 0 && heard === undefined && turn.forwarded.length === 0 && !capped && !slotRefused) return sender(turn, !deep)(line('emptyMention', options.pick));
   const { question, replyContext } = withVoice(turn, typed, heard);
   await applyStatusReply(turn, officer ? () => officerAudience(turn, askerId) : () => Promise.resolve({ kind: 'member' }));
   const framed = followUpFrame(turn, question, replyContext);
@@ -1076,7 +1081,7 @@ async function handleMember(turn: Turn, askerId: number, officer: boolean): Prom
     },
     live: liveStatus(turn),
   });
-  await replySender(turn, allowed, 'member')(settleFollowUp(turn, answer));
+  await replySender(turn, 'member')(settleFollowUp(turn, answer));
   rememberExchange(turn, question, answer);
 }
 
@@ -1087,7 +1092,7 @@ async function handleMember(turn: Turn, askerId: number, officer: boolean): Prom
  * replied-to file that cannot be used is dropped and the turn goes on as text,
  * so a request such as "forget this" still works. The line is not stored.
  */
-async function readFiles(turn: Turn, tier: 'exec' | 'member', allowed: () => Promise<boolean>): Promise<AttachedFile[] | null> {
+async function readFiles(turn: Turn, tier: 'exec' | 'member'): Promise<AttachedFile[] | null> {
   const { options, ctx } = turn;
   const deps = { api: ctx.api, fetchFile: options.fetchFile, logger: options.logger, pick: options.pick };
   // Nothing is downloaded until every file of the turn passes the checks that need no download.
@@ -1096,13 +1101,13 @@ async function readFiles(turn: Turn, tier: 'exec' | 'member', allowed: () => Pro
     const refused = precheck(candidate, deps);
     if (refused === null) usable.push(candidate);
     else if (candidate.replied !== true) {
-      await sender(turn, allowed, false)(refused.line);
+      await sender(turn, false)(refused.line);
       return null;
     }
   }
   const tooMany = turnBytesRefusal(usable, deps);
   if (tooMany !== null) {
-    await sender(turn, allowed, false)(tooMany.line);
+    await sender(turn, false)(tooMany.line);
     return null;
   }
   const prepared = await Promise.all(usable.map((candidate) => prepareFile(candidate, tier, deps)));
@@ -1113,20 +1118,20 @@ async function readFiles(turn: Turn, tier: 'exec' | 'member', allowed: () => Pro
       files.push(result.file);
       bytes += result.bytes;
     } else if (usable[index]!.replied !== true) {
-      await sender(turn, allowed, false)(result.line);
+      await sender(turn, false)(result.line);
       return null;
     }
   }
   // The declared sizes can be missing or wrong: the files that came in must fit one turn too.
   const heavy = totalBytesRefusal(bytes, deps);
   if (heavy !== null) {
-    await sender(turn, allowed, false)(heavy.line);
+    await sender(turn, false)(heavy.line);
     return null;
   }
   const pages = files.reduce((sum, file) => sum + (file.kind === 'pdf' ? file.pages : 0), 0);
   if (pages > MAX_PDF_PAGES[tier]) {
     options.logger.info({ event: 'file_refused', kind: 'pdf', reason: 'pages', pages }, 'file refused');
-    await sender(turn, allowed, false)(pdfTooLongLine(MAX_PDF_PAGES[tier]));
+    await sender(turn, false)(pdfTooLongLine(MAX_PDF_PAGES[tier]));
     return null;
   }
   return files;
@@ -1171,7 +1176,6 @@ async function readVoices(
   turn: Turn,
   who: { pool: 'exec' | 'member'; userId: number; gate?: VoiceGate },
   typed: string,
-  allowed: () => Promise<boolean>,
 ): Promise<(string | undefined)[] | null | undefined> {
   const { voices, options, ctx } = turn;
   if (voices.length === 0) return undefined;
@@ -1198,7 +1202,7 @@ async function readVoices(
         transcripts.push(undefined);
         continue;
       }
-      await sender(turn, allowed, false)(heard.line);
+      await sender(turn, false)(heard.line);
       return null;
     }
     if (item.candidate.replied !== true) {
@@ -1218,7 +1222,7 @@ async function readVoices(
   const heardAny = transcripts.some((transcript) => transcript !== undefined);
   // Every recording refused and nothing else in the burst: say why, once.
   if (!heardAny && dropped !== undefined && typed.length === 0 && turn.candidates.length === 0 && turn.forwarded.length === 0) {
-    await sender(turn, allowed, false)(dropped);
+    await sender(turn, false)(dropped);
     return null;
   }
   return heardAny ? transcripts : undefined;

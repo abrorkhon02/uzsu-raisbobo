@@ -37,7 +37,7 @@ export type AnswerPayload = AnswerRender & { kind: 'answer'; text: string; sourc
 /** Plain text, cut at Telegram's limit. */
 export type TextPayload = { kind: 'text'; text: string };
 /** One HTML message; when Telegram refuses the markup, `plain` (or the text the HTML shows) goes out in plain pieces. */
-export type HtmlPayload = { kind: 'html'; html: string; plain?: string };
+export type HtmlPayload = { kind: 'html'; html: string; plain?: string; keyboard?: () => InlineKeyboard | undefined };
 /** A new text for a message already sent. */
 export type EditPayload = { kind: 'edit'; messageId: number; html: string; plain?: string; keyboard?: () => InlineKeyboard | undefined };
 /** A chat summary, plain text. */
@@ -113,14 +113,6 @@ function attemptSignal(): Signal {
  */
 export class AnswerDelivery {
   constructor(private readonly deps: AnswerDeliveryDeps) {}
-
-  /**
-   * Whether the audience may receive an answer of its rank right now: the decision `deliver` takes before every attempt.
-   * A stand-in for the senders not yet moved onto `deliver`.
-   */
-  async permits(audience: Audience): Promise<boolean> {
-    return (await this.authorize(audience, new Map()))(this.deps.clock());
-  }
 
   async deliver(request: DeliveryRequest): Promise<DeliveryResult> {
     const { audience, payload } = request;
@@ -375,7 +367,7 @@ function outgoingOf(payload: AnswerPayload | TextPayload | HtmlPayload | Summary
       return renderAnswer(payload, payload.text, payload.sources);
     case 'html': {
       const plain = payload.plain ?? htmlToPlain(payload.html);
-      return { messages: [{ html: payload.html, plain, pieces: plainPieces(plain), button: false }], withheld: false };
+      return { messages: [{ html: payload.html, plain, pieces: plainPieces(plain), ...(payload.keyboard === undefined ? {} : { keyboard: payload.keyboard }), button: false }], withheld: false };
     }
     case 'text':
     case 'summary': {

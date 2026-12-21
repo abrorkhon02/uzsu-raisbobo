@@ -410,7 +410,8 @@ describe('a follow-up while the earlier turn runs', () => {
     h.tg.setStatus(GROUP_ID, TG.amina.id, 'left');
     h.tg.setStatus(DE_MEMBERS, TG.amina.id, 'member');
     release();
-    await vi.waitFor(() => expect(h.tg.textsTo(TG.amina.id)).toContain('The ladder is in the cellar.'));
+    // The running exec answer is refused: she is a member now. The follow-up is answered at member rank.
+    await vi.waitFor(() => expect(h.tg.textsTo(TG.amina.id)).toEqual(['It is in the cellar.']));
     await h.app.idle();
     expect(h.model.requests).toHaveLength(2);
     expect(blocksOf(h, 1).join('\n')).not.toContain('Earlier in this conversation');
@@ -1304,7 +1305,8 @@ describe('a queued exec turn in a group and the membership of its origin', () =>
       { chat_id: GROUP_ID, user_id: TG.amina.id },
       { chat_id: GROUP_ID, user_id: TG.amina.id },
     ]);
-    expect(h.model.requests).toHaveLength(1);
+    // The turn is admitted by the first lookup and runs; the delivery check before its answer is the one that refuses.
+    expect(h.model.requests).toHaveLength(2);
     expect(h.tg.textsTo(GROUP_ID)).toEqual(['The ladder is in the cellar.']);
   });
 

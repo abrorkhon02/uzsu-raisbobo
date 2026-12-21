@@ -1,12 +1,10 @@
 import { GrammyError, InlineKeyboard, type Api } from 'grammy';
-import { withoutRetry } from '../bot/rateLimitRetry';
 import type { Logger } from '../logger';
 import type { pageLink } from '../pages/answerPages';
-import { placementOptions, type Placement } from '../services/actions';
 import { parseAnswer, sourceButtons, type AnswerSource, type AnswerTier } from './answer';
 import { DETAILS_TITLE, OPEN_FULL_ANSWER_BUTTON } from '../copy';
 import { escapeText, expandableQuote, htmlToPlain, toPlainText, toTelegramHtml } from './html';
-import { splitMessage, truncate, visibleLength, TELEGRAM_MAX_TEXT, type Sleep } from '../text';
+import { splitMessage, truncate, visibleLength, TELEGRAM_MAX_TEXT } from '../text';
 import { filterLinks, filterPlainLinks, inertAddresses, type LinkPolicy } from './links';
 import { splitHtml } from './split';
 
@@ -135,88 +133,6 @@ export interface RenderedAnswer {
   withheld: boolean;
 }
 
-export interface DeliverOptions extends AnswerRender {
-  api: SendApi;
-  logger: Logger;
-  placement: Placement;
-  /** The one guard of this answer, run right before every send attempt: the first, every plain piece and every retry; false stops the answer. */
-  allowed: () => Promise<boolean>;
-  /** Called with the id and the plain text of every message sent, every plain chunk included; `last` marks the answer's final message. */
-  sent?: (messageId: number, text: string, last: boolean) => void;
-  /** Makes every send of this answer guarded; see `GuardedRetry`. */
-  guarded?: GuardedRetry;
-  /**
-   * Told what became of the message carrying the page button of `paged`: `sent` with its id once Telegram returned it,
-   * `unknown` when its send failed without an answer from Telegram, so it may have gone out. Never called when that
-   * message was refused by the guard, never reached, or refused by Telegram: it is then known not to be delivered.
-   */
-  pageButton?: (outcome: PageButtonOutcome) => void;
-}
-
-/** What became of the message carrying a page button; see `DeliverOptions.pageButton`. */
-export type PageButtonOutcome = { state: 'sent'; messageId: number } | { state: 'unknown' };
-
-/**
- * The 429 rule of a guarded send. Every message goes out with a signal the
- * transport never retries; a 429 is waited out here instead, at most
- * `maxAttempts` times and only for a `retry_after` up to `maxDelaySeconds`,
- * and the guard runs again after each wait, right before the retry. A refusal
- * then stops the answer as any other refusal does.
- */
-export interface GuardedRetry {
-  sleep: Sleep;
-  maxAttempts: number;
-  maxDelaySeconds: number;
-}
-
-/** Thrown by a gated sender when the guard refuses a send; it stops the answer quietly. */
-class GuardRefused extends Error {}
-
-/** Seconds Telegram asks to wait for a 429, or null for any other error. */
-function retryAfter(error: unknown): number | null {
-  if (!(error instanceof GrammyError) || error.error_code !== 429) return null;
-  return error.parameters.retry_after ?? null;
-}
-
-type SendOther = Parameters<Api['sendMessage']>[2];
-
-/**
- * `api` with every sendMessage attempt gated by `allowed`: the guard runs right before each attempt, the first and
- * every retry, and the attempt is made as soon as it answers yes, with no await between. A no throws `GuardRefused`.
- * With `retry`, a 429 is waited out here under its rule; without it the transport's own rule applies. `watch` names
- * the one message whose fate is reported to `outcome`.
- */
-function gatedSender(
-  api: SendApi,
-  allowed: () => Promise<boolean>,
-  retry: GuardedRetry | undefined,
-  watch: (other: SendOther) => boolean,
-  outcome: ((state: PageButtonOutcome) => void) | undefined,
-): SendApi {
-  return {
-    sendMessage: async (chatId, text, other) => {
-      const watched = outcome !== undefined && watch(other);
-      for (let attempt = 0; ; attempt += 1) {
-        if (!(await allowed())) throw new GuardRefused();
-        try {
-          const sent =
-            retry === undefined
-              ? await api.sendMessage(chatId, text, other)
-              : await api.sendMessage(chatId, text, other, withoutRetry(new AbortController().signal) as unknown as Parameters<Api['sendMessage']>[3]);
-          if (watched) outcome?.({ state: 'sent', messageId: sent.message_id });
-          return sent;
-        } catch (error) {
-          // Only an answer from Telegram proves the message did not go out; any other failure leaves it unknown.
-          if (watched && !(error instanceof GrammyError)) outcome?.({ state: 'unknown' });
-          const wait = retry === undefined ? null : retryAfter(error);
-          if (retry === undefined || wait === null || wait > retry.maxDelaySeconds || attempt >= retry.maxAttempts) throw error;
-          await retry.sleep(wait * 1000);
-        }
-      }
-    },
-  };
-}
-
 /** A check on the final text of an answer: `refuses` judges one text, and `withheld` is sent and recorded in place of a refused answer. */
 export interface OutputScreen {
   refuses: (text: string) => boolean;
@@ -281,59 +197,6 @@ export function renderAnswer(render: AnswerRender, text: string, sources: readon
     ),
   ];
   return { messages, withheld: false };
-}
-
-/**
- * Sends a model answer as `renderAnswer` renders it, each message through
- * `sendHtmlPart` behind the answer's guard. A stand-in for the answer paths
- * not yet moved onto `AnswerDelivery`.
- *
- * Resolves true when every message of the answer went out, false when the guard stopped it, possibly after some went out.
- */
-export async function deliverAnswer(options: DeliverOptions, text: string, sources: readonly AnswerSource[]): Promise<boolean> {
-  const { logger, placement, allowed, links } = options;
-  // The keyboard of the message that carries the page button, once it is built; that message is watched for `pageButton`.
-  let pageKeyboard: InlineKeyboard | undefined;
-  const api = gatedSender(options.api, allowed, options.guarded, (other) => pageKeyboard !== undefined && other?.reply_markup === pageKeyboard, options.pageButton);
-  const rendered = renderAnswer(options, text, sources);
-  if (rendered.withheld) logger.info({ event: 'answer_output_withheld' }, 'answer withheld by its output screen');
-  let first = true;
-  // Every attempt of `api` runs the guard first, so a send needs no check of its own.
-  const send = async (message: RenderedMessage, lastPart: boolean): Promise<boolean> => {
-    const replyMarkup = message.keyboard?.();
-    if (message.button) pageKeyboard = replyMarkup;
-    // The last message of the last part is reported once it is known to be the last: a refused part can go out in several plain pieces.
-    let held = null as [number, string] | null;
-    try {
-      await sendHtmlPart(
-        api,
-        logger,
-        placement.chatId,
-        message.html,
-        { ...placementOptions(first ? placement : { ...placement, replyTo: undefined }), ...(replyMarkup === undefined ? {} : { reply_markup: replyMarkup }) },
-        message.plain,
-        {
-          onSent: (id, shown) => {
-            if (!lastPart) return options.sent?.(id, shown, false);
-            if (held !== null) options.sent?.(held[0], held[1], false);
-            held = [id, shown];
-          },
-          plainPiece: (piece) => filterPlainLinks(piece, links),
-        },
-      );
-    } catch (error) {
-      if (error instanceof GuardRefused) return false;
-      throw error;
-    } finally {
-      if (held !== null) options.sent?.(held[0], held[1], true);
-    }
-    first = false;
-    return true;
-  };
-  for (const [index, message] of rendered.messages.entries()) {
-    if (!(await send(message, index === rendered.messages.length - 1))) return false;
-  }
-  return true;
 }
 
 /** The inline keyboard of the page button, when there is one, and the source links, one button per row; undefined when there are none. */
