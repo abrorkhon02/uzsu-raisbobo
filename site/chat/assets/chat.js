@@ -511,6 +511,9 @@ function boot() {
     go.hidden = !(text.value.trim() !== '' && chat.state.phase === 'ready' && !chat.state.limit && chat.state.pending === null);
   };
 
+  const nearEnd = () => msgs.scrollHeight - msgs.scrollTop - msgs.clientHeight < 80;
+  let stuck = true;
+
   const render = (state) => {
     const screen = view(state, ctx());
     const key = focusKey();
@@ -520,9 +523,6 @@ function boot() {
     if (screen.msgs.busy) msgs.setAttribute('aria-busy', 'true');
     else msgs.removeAttribute('aria-busy');
     msgs.replaceChildren(...build(screen.msgs.nodes));
-    if (state.anchor === 'end' || (state.anchor === 'keep' && before.atEnd)) msgs.scrollTop = msgs.scrollHeight;
-    else if (state.anchor === 'top') msgs.scrollTop = before.top + (msgs.scrollHeight - before.height);
-    else msgs.scrollTop = before.top;
 
     layer.replaceChildren(...(screen.sheet === null ? [] : build(screen.sheet)));
     const modal = screen.sheet !== null;
@@ -532,6 +532,10 @@ function boot() {
     note.hidden = screen.note === null;
     note.className = screen.note === null ? 'note' : `note${screen.note.kind === 'ok' ? ' ok' : ''}`;
     note.replaceChildren(...(screen.note === null ? [] : build(screen.note.nodes)));
+    if (state.anchor === 'end' || (state.anchor === 'keep' && before.atEnd)) msgs.scrollTop = msgs.scrollHeight;
+    else if (state.anchor === 'top') msgs.scrollTop = before.top + (msgs.scrollHeight - before.height);
+    else msgs.scrollTop = before.top;
+    stuck = nearEnd();
     text.disabled = screen.composer.locked;
     pill.classList.toggle('dis', state.limit);
     syncSend();
@@ -580,8 +584,14 @@ function boot() {
     }
   });
   msgs.addEventListener('scroll', () => {
+    stuck = nearEnd();
     if (msgs.scrollTop < 160) void chat.loadOlder();
   });
+  if (typeof globalThis.ResizeObserver === 'function') {
+    new globalThis.ResizeObserver(() => {
+      if (stuck) msgs.scrollTop = msgs.scrollHeight;
+    }).observe(msgs);
+  }
 
   const act = async (target) => {
     const { action, id } = target.dataset;

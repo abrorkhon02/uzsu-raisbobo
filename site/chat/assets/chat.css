@@ -24,8 +24,11 @@ html[data-scheme="dark"] .ui{--bg:#17212b;--ground:#0e1621;--text:#f5f5f5;--surf
 .av{display:block;border-radius:50%;flex:none}
 
 .vp{position:relative;height:100%;display:flex;flex-direction:column;overflow:hidden;background:var(--ground);color:var(--text);font-family:var(--sans);container:vp/inline-size}
-@container vp (min-width:440px){.msgs,.composer,.sheet{--pad:24px}}
 .msgs,.composer,.sheet{--pad:16px}
+@container vp (min-width:480px){
+  .msgs,.composer{--pad:calc((100cqw - 448px) / 2)}
+  .sheet{left:calc((100cqw - 480px) / 2);right:calc((100cqw - 480px) / 2)}
+}
 
 /* Header: the assistant floats at the top centre over the messages */
 .hdr{position:absolute;left:0;right:0;top:0;z-index:3;height:var(--hh);display:grid;grid-template-columns:44px 1fr 44px;align-items:start;padding:6px var(--s2) 0;pointer-events:none}
@@ -89,7 +92,7 @@ html[data-scheme="dark"] .ui{--bg:#17212b;--ground:#0e1621;--text:#f5f5f5;--surf
 
 /* Thinking */
 .thinking .avw{animation:bob 1.2s ease-in-out infinite}
-.thinking .who .av{animation:glow 1.2s ease-out infinite}
+.thinking .av{animation:glow 1.2s ease-out infinite}
 .ai.think{display:flex;align-items:center;gap:var(--s3);padding:10px 20px 10px 10px;border-radius:24px}
 .td{display:flex;align-items:center;gap:6px;height:28px}
 .td i{display:block;width:8px;height:8px;border-radius:50%;background:var(--text);opacity:.6;animation:tdot 1.2s ease-in-out infinite}
@@ -171,5 +174,5 @@ html[data-scheme="dark"] .ui{--bg:#17212b;--ground:#0e1621;--text:#f5f5f5;--surf
 .spin{position:absolute;left:50%;top:50%;margin:-10px 0 0 -10px;animation:spin .9s linear infinite}
 @keyframes spin{to{transform:rotate(360deg)}}
 
-@media (prefers-reduced-motion:reduce){.thinking .avw,.thinking .who .av,.td i,.spin{animation:none}.td i{opacity:.6;transform:none}}
+@media (prefers-reduced-motion:reduce){.thinking .avw,.thinking .av,.td i,.spin{animation:none}.td i{opacity:.6;transform:none}}
 .msgs.center .bigtile{display:grid;place-items:center;width:64px;height:64px;border-radius:50%;background:var(--card);font:400 28px/1 var(--sans)}
