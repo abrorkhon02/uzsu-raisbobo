@@ -53,7 +53,7 @@ describe('idea listing', () => {
   it('filters by status and notified and lists the newest first', async () => {
     const a = await store.createIdea(idea('Alpha', new Date(T0.getTime() - 2 * DAY)));
     const b = await store.createIdea(idea('Bravo', new Date(T0.getTime() - DAY)));
-    const c = await store.createIdea(idea('Charlie', T0));
+    await store.createIdea(idea('Charlie', T0));
     await store.decideIdea(a.id, 'skipped', T0);
     await store.markIdeasNotified([b.id], T0);
 
@@ -63,7 +63,8 @@ describe('idea listing', () => {
     expect(await titles({ status: 'new', notified: false, limit: 10 })).toEqual(['Charlie']);
     expect(await titles({ notified: true, limit: 10 })).toEqual(['Bravo']);
     expect(await titles({ limit: 2 })).toEqual(['Charlie', 'Bravo']);
-    expect(c.notifiedAt).toBeNull();
+    const notified = (await store.listIdeas({ limit: 10 })).map((i) => [i.title, i.notifiedAt]);
+    expect(notified).toEqual([['Charlie', null], ['Bravo', T0], ['Alpha', null]]);
   });
 });
 
@@ -85,13 +86,13 @@ describe('idea purge', () => {
   it('deletes decided ideas older than the date and keeps new ones', async () => {
     const old = await store.createIdea(idea('Old decided', new Date(T0.getTime() - 300 * DAY)));
     const fresh = await store.createIdea(idea('Fresh decided', new Date(T0.getTime() - 300 * DAY)));
-    const unseen = await store.createIdea(idea('Old new', new Date(T0.getTime() - 300 * DAY)));
+    await store.createIdea(idea('Old new', new Date(T0.getTime() - 300 * DAY)));
     await store.decideIdea(old.id, 'taken', new Date(T0.getTime() - 200 * DAY));
     await store.decideIdea(fresh.id, 'skipped', new Date(T0.getTime() - 10 * DAY));
 
     expect(await store.purgeIdeas(new Date(T0.getTime() - 180 * DAY))).toBe(1);
     const left = (await store.listIdeas({ limit: 10 })).map((i) => i.title).sort();
     expect(left).toEqual(['Fresh decided', 'Old new']);
-    expect(unseen.status).toBe('new');
+    expect((await store.listIdeas({ status: 'new', limit: 10 })).map((i) => i.title)).toEqual(['Old new']);
   });
 });

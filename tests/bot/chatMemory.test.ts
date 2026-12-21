@@ -303,15 +303,16 @@ describe('save_to_knowledge (invariant 5)', () => {
     const card = h.tg.cardsIn(TG.amina.id).at(-1)!;
     expect(card.text).toContain('Save to the knowledge base');
 
-    // A press asks Telegram past the cache: the press check (1), the run check (2), then the source check starts
-    // with the tier lookup (3). She is demoted right before that one: out of both exec groups, still in the members group.
+    // A press asks Telegram past the cache: the press checks her tier (1) and her role on the card (2), the run checks
+    // again (3), then the source check starts with the tier lookup (4). She is demoted right before that one: out of
+    // both exec groups, still in the members group.
     h.tg.setStatus(DE_MEMBERS, TG.amina.id, 'member');
     let memberChecks = 0;
     let demoted = false;
     h.tg.onCall = (method) => {
       if (method !== 'getChatMember') return;
       memberChecks += 1;
-      if (memberChecks !== 3) return;
+      if (memberChecks !== 4) return;
       h.tg.setStatus(GROUP_ID, TG.amina.id, 'left');
       h.tg.setStatus(BOARD, TG.amina.id, 'left');
       demoted = true;

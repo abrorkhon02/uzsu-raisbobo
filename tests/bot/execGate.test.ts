@@ -198,9 +198,8 @@ describe('a card whose chat is not an exec chat (invariant 1)', () => {
       { text: undefined, alert: false },
       { text: undefined, alert: false },
     ]);
-    // A member may press an idea card, so the row is read to learn its kind; the press still shows and changes nothing.
-    expect(h.storeCalls).not.toContain('claimPending');
-    expect(h.storeCalls).not.toContain('cancelPending');
+    // She holds a tier here, so the row is read to learn its kind; that read is all the press does.
+    expect(h.storeCalls).toEqual(['getPending']);
   });
 
   it('still gets the stale toast for a press in her private chat, where she is an exec', async () => {

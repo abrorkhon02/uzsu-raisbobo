@@ -200,6 +200,15 @@ export const PATCH_NOTES: readonly PatchNote[] = [
       'Rais now spells UzSU, ORZU and member names right when he reads a voice note.',
     ],
   },
+  {
+    id: '2026-12-21-3',
+    version: '0.15',
+    date: '2026-12-21',
+    title: 'Ideas for the developer',
+    items: [
+      'Rais now offers to send an idea to the developer when you ask for something he cannot do yet, and sends it only when you press the button.',
+    ],
+  },
 ];
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'] as const;

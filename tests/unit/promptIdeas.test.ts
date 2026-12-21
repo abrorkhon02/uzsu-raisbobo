@@ -16,3 +16,11 @@ describe('the idea prompt follows the inbox flag in every prompt builder', () =>
     expect(textOf(build(false))).not.toContain(IDEA_PROMPT);
   });
 });
+
+describe('a caller that does not pass the inbox flag', () => {
+  it('gets no idea prompt from any builder', () => {
+    for (const blocks of [systemBlocks(null), memberSystemBlocks(null), officerSystemBlocks(null), officerSystemBlocks(null, false, false)]) {
+      expect(textOf(blocks)).not.toContain(IDEA_PROMPT);
+    }
+  });
+});

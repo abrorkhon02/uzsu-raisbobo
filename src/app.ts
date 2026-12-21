@@ -151,8 +151,7 @@ export interface AppOptions {
   calendar?: CalendarOptions;
   /** The code questions: the GitHub reader and the configured repositories; absent when off. */
   code?: { source: CodeSource; repos: readonly string[] };
-  /** The owner's Telegram user id: the idea box digest, /ideas and the Take and Skip buttons exist only with it. */
-  /** The owner of the idea inbox; null or absent turns the inbox off. */
+  /** The owner's Telegram user id: the idea box digest, /ideas and the Take and Skip buttons exist only with it; null or absent turns the inbox off. */
   ideasOwner?: number | null;
 }
 

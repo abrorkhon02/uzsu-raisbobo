@@ -1,7 +1,6 @@
 import { Writable } from 'node:stream';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import type { AccessRegister } from '../../src/accessRegister';
-import { berlinDate } from '../../src/clock';
 import { runIdeasDigestTick, ideaCopy } from '../../src/ideas';
 import { createLogger } from '../../src/logger';
 import { toast } from '../../src/copy';
@@ -20,6 +19,8 @@ afterAll(async () => {
 const MEMBERS = -1001000000300;
 const OWNER = TG.amina;
 const OTHER_MEMBER = user(8002, 'Other', 'other_member');
+const OFFICER = user(8003, 'Officer', 'officer_one');
+const OTHER_OFFICER = user(8004, 'Second', 'officer_two');
 const DO_IT = '📮 Send to the developer';
 const CANCEL = 'Not now';
 
@@ -122,6 +123,24 @@ describe('the idea card', () => {
     expect(stored).toHaveLength(1);
     expect(stored[0]).toMatchObject({ title: TITLE, askerId: TG.member.id, tier: 'member', status: 'new' });
   });
+
+  it('lets an officer press their own idea card, and another officer not', async () => {
+    h.tg.setStatus(GROUP_ID, OFFICER.id, 'member');
+    h.tg.setStatus(GROUP_ID, OTHER_OFFICER.id, 'member');
+    await propose(OFFICER);
+    const card = h.tg.cardsIn(OFFICER.id).at(-1)!;
+    const data = card.buttons.find((b) => b.text === DO_IT)!.data!;
+
+    h.tg.reset();
+    await h.send(callback(OTHER_OFFICER, card.chatId, data, card.messageId));
+    expect(await ideas()).toEqual([]);
+    expect(h.tg.toasts).toEqual([toast.notYours]);
+
+    await h.press(OFFICER, card, DO_IT);
+    const stored = await ideas();
+    expect(stored).toHaveLength(1);
+    expect(stored[0]).toMatchObject({ title: TITLE, askerId: OFFICER.id, tier: 'officer', status: 'new' });
+  });
 });
 
 describe('the digest', () => {
@@ -152,6 +171,34 @@ describe('the digest', () => {
 
     expect(await run()).toBe(false);
     expect(api.sent).toHaveLength(1);
+  });
+
+  it('sends nothing before 09:00 Berlin and leaves the day for the 09:00 tick', async () => {
+    const store = await makeStore();
+    const api = new FakeApi();
+    await seed(store, 'Alpha idea', 30);
+    // 2026-11-08 is in CET (UTC+1): 07:59 UTC is 08:59 in Berlin.
+    const run = (at: string): Promise<boolean> => runIdeasDigestTick({ store, api: api as never, logger: createLogger('silent'), clock: () => new Date(at), ownerId: OWNER.id });
+
+    expect(await run('2026-11-08T07:59:00.000Z')).toBe(false);
+    expect(api.sent).toEqual([]);
+    expect((await store.listIdeas({ limit: 10 })).map((i) => i.notifiedAt)).toEqual([null]);
+
+    expect(await run('2026-11-08T08:00:00.000Z')).toBe(true);
+    expect(api.sent).toHaveLength(1);
+  });
+
+  it('counts in its header only the ideas that fit the message', async () => {
+    const store = await makeStore();
+    const api = new FakeApi();
+    for (let i = 0; i < 20; i += 1) await seed(store, `${String(i).padStart(2, '0')} ${'t'.repeat(70)}`, 100 - i, TG.member.id, 's'.repeat(400));
+
+    expect(await runIdeasDigestTick({ store, api: api as never, logger: createLogger('silent'), clock: () => START_TIME, ownerId: OWNER.id })).toBe(true);
+
+    const body = api.sent[0]!.text;
+    const blocks = [...body.matchAll(/<b>\d+\. /g)].length;
+    expect(blocks).toBe(11);
+    expect(body.startsWith('<b>New ideas (11)</b>')).toBe(true);
   });
 });
 
@@ -206,6 +253,16 @@ describe('/ideas', () => {
     expect(h.model.requests).toHaveLength(0);
   });
 
+  it('lists the 20 oldest of 25 new ideas, oldest first, like the digest', async () => {
+    for (let i = 1; i <= 25; i += 1) await seed(h.rawStore, `Idea ${String(i).padStart(2, '0')}`, 200 - i);
+
+    await h.send(privateText(OWNER, '/ideas'));
+
+    const reply = h.tg.cardsIn(OWNER.id).at(-1)!;
+    const titles = [...reply.text.matchAll(/\d+\. (Idea \d+)/g)].map((m) => m[1]!);
+    expect(titles).toEqual(Array.from({ length: 20 }, (_, i) => `Idea ${String(i + 1).padStart(2, '0')}`));
+  });
+
   it('stays silent for another user: no idea text goes out', async () => {
     await seed(h.rawStore, 'Alpha idea', 30);
     h.model.script(text('Hello.'));
@@ -236,7 +293,13 @@ describe('logging', () => {
       },
     });
     await seed(h.rawStore, secretTitle, 5);
-    const api = { sendMessage: () => Promise.resolve({ message_id: 1 }) };
+    const digests: string[] = [];
+    const api = {
+      sendMessage: (_chatId: number, body: string) => {
+        digests.push(body);
+        return Promise.resolve({ message_id: 1 });
+      },
+    };
     await runIdeasDigestTick({ store: h.rawStore, api: api as never, logger: createLogger('trace', sink), clock: () => new Date(START_TIME.getTime() + 24 * 3_600_000), ownerId: OWNER.id });
 
     const all = [...h.logs, ...lines].join('');
@@ -244,7 +307,8 @@ describe('logging', () => {
     expect(all).toContain('ideas_digest_sent');
     expect(all).not.toContain(secretTitle);
     expect(all).not.toContain(secretSummary);
-    expect(berlinDate(START_TIME)).toBe('2026-11-08');
+    // The title went through the logged digest path: it is in the message, never in a log line.
+    expect(digests.join('')).toContain(`<b>1. ${secretTitle}</b>`);
   });
 });
 
@@ -287,6 +351,19 @@ describe('the inbox switched off', () => {
     expect(JSON.stringify(h.model.requests[0]!.system)).not.toContain(IDEA_PROMPT);
     expect(JSON.stringify(result)).toContain('Ideas are not collected just now');
     expect(h.tg.cardsIn(TG.member.id)).toEqual([]);
+  });
+
+  it('answers the stale toast and stores nothing for a card posted while the inbox was on and pressed after it went off', async () => {
+    await propose(OWNER);
+    const card = h.tg.cardsIn(OWNER.id).at(-1)!;
+    const data = card.buttons.find((b) => b.text === DO_IT)!.data!;
+    const off = await createHarness({ register: REGISTER, ideasOwner: null, store: h.rawStore });
+
+    await off.send(callback(OWNER, card.chatId, data, card.messageId));
+
+    expect(off.tg.toasts).toEqual([toast.stale]);
+    expect(await ideas()).toEqual([]);
+    expect((await h.rawStore.getPending(data.split(':')[2]!))?.state).toBe('pending');
   });
 
   it('offers propose_idea and its prompt while the inbox has an owner', async () => {

@@ -281,7 +281,9 @@ export class ActionService {
 
   /**
    * How the person may act on a card of this kind in this chat: as an exec,
-   * as an officer when the card is a Linear change, or not at all (null).
+   * as a member on a meeting card (calendar on) or an idea card, as an officer
+   * when the card is a Linear change, or not at all (null). The one rule for
+   * proposing, pressing and running a card.
    */
   private async role(telegramUserId: number, chatId: number, kind: PendingKind, fresh: boolean): Promise<AskerRole | null> {
     const { access, officers } = this.options;
@@ -299,6 +301,14 @@ export class ActionService {
   private async meetingMember(telegramUserId: number, chatId: number, fresh: boolean): Promise<boolean> {
     if (this.options.meetings === undefined) return false;
     return this.memberHere(telegramUserId, chatId, fresh);
+  }
+
+  /**
+   * How a press on a card whose row is gone is answered: an exec, or an officer or a meeting member as `role` grants them
+   * here, gets the stale toast; a tier that may press only idea cards learns nothing of the row.
+   */
+  private async goneRowRole(telegramUserId: number, chatId: number): Promise<AskerRole | null> {
+    return (await this.role(telegramUserId, chatId, 'set_state', true)) ?? this.role(telegramUserId, chatId, 'meeting_create', true);
   }
 
   /** Whether the person holds any tier of Rais here, and in a group is in it right now. */
@@ -393,20 +403,16 @@ export class ActionService {
    * press is answered.
    */
   async press(input: PressInput): Promise<PressResult> {
-    const { store, access, officers } = this.options;
-    // Nobody who is not an exec (or, for a Linear card, an officer) in the card's chat learns anything, and leaves no
-    // trace. Asked of Telegram past the cache, so access revoked a moment ago counts.
-    const exec = (await access.execIn(input.fromId, input.chatId, { fresh: true })) !== null;
-    const officer = !exec && officers !== undefined && (await access.officerIn(input.fromId, input.chatId, { fresh: true }));
-    // A meeting card may also be pressed by a member: the one who asked, checked below like everyone else.
-    const member = !exec && this.options.meetings !== undefined && (await this.meetingMember(input.fromId, input.chatId, true));
-    // An idea card may be pressed by anyone who holds a tier here; the asker check below keeps it to the one who was offered it.
-    const anyTier = !exec && !officer && !member && (await this.memberHere(input.fromId, input.chatId, true));
-    if (!exec && !officer && !member && !anyTier) return {};
+    const { store, access } = this.options;
+    // Nobody without a tier of Rais in the card's chat learns anything or leaves a trace: the row is not even read.
+    // Asked of Telegram past the cache, so access revoked a moment ago counts.
+    const tier = await access.tier(input.fromId, { fresh: true, ...(input.chatId < 0 ? { chatId: input.chatId } : {}) });
+    if (tier.kind === 'none') return {};
     const row = await store.getPending(input.id);
-    if (!exec && row && !(officer && OFFICER_CHANGE_KINDS.includes(row.kind)) && !(member && MEETING_KINDS.includes(row.kind)) && !((officer || member || anyTier) && IDEA_KINDS.includes(row.kind))) return {};
-    // Someone who holds a tier but is no exec, officer or meeting member learns nothing of a row that is not an idea card.
-    if (anyTier && !(row && IDEA_KINDS.includes(row.kind))) return {};
+    // Who may press a card is the rule the run applies: `role` for the card's kind in this chat, asked fresh. Anyone else
+    // gets the same empty answer, so a refused press says nothing about the row.
+    const role = row ? await this.role(input.fromId, input.chatId, row.kind, true) : await this.goneRowRole(input.fromId, input.chatId);
+    if (role === null) return {};
     if (!row || row.chatId !== input.chatId || row.cardMessageId !== input.messageId) return { toast: toast.stale };
     const payload = parsePayload(row.payload);
     if (row.telegramUserId !== input.fromId) {
@@ -414,7 +420,7 @@ export class ActionService {
       if (input.choice !== 'pg') await this.log(input.fromId, row, payload, 'refused');
       return { toast: toast.notYours };
     }
-    if (input.choice === 'pg') return this.pages.press(row, payload, input.page, exec);
+    if (input.choice === 'pg') return this.pages.press(row, payload, input.page, role === 'exec');
     if (row.state !== 'pending') return { toast: row.state === 'expired' ? toast.expired : toast.handled };
     if (!payload) return { toast: toast.stale };
     if (payload.kind === 'send_idea' && input.choice !== 'no' && this.options.ideasInbox !== true) return { toast: toast.stale };

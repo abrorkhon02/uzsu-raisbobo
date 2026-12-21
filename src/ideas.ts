@@ -47,25 +47,23 @@ export function ideaCallbackData(action: 'take' | 'skip', id: string): string {
 
 type IdeaStore = Pick<Store, 'listIdeas' | 'markIdeasNotified' | 'decideIdea' | 'findRegisterPersonByContact'>;
 
-async function askerName(store: Pick<Store, 'findRegisterPersonByContact'>, askerId: number): Promise<string> {
+/** The asker's register name; a failed lookup is logged and shows the generic name. */
+async function askerName(store: Pick<Store, 'findRegisterPersonByContact'>, logger: Logger, askerId: number): Promise<string> {
   try {
     const person = await store.findRegisterPersonByContact({ telegramId: askerId });
     return person === null || person.name.trim() === '' ? UNKNOWN_ASKER : person.name;
-  } catch {
+  } catch (error) {
+    logError(logger, error, 'idea_asker_lookup_failed');
     return UNKNOWN_ASKER;
   }
 }
 
-function dayOf(date: Date): string {
-  return berlinDate(date);
-}
-
-async function newBlock(store: IdeaStore, idea: Idea, n: number): Promise<string> {
-  const who = await askerName(store, idea.askerId);
+async function newBlock(store: IdeaStore, logger: Logger, idea: Idea, n: number): Promise<string> {
+  const who = await askerName(store, logger, idea.askerId);
   return [
     `<b>${n}. ${escapeHtml(idea.title)}</b>`,
     escapeHtml(truncate(idea.summary, MAX_SUMMARY_SHOWN)),
-    `${escapeHtml(who)}, ${dayOf(idea.createdAt)}`,
+    `${escapeHtml(who)}, ${berlinDate(idea.createdAt)}`,
   ].join('\n');
 }
 
@@ -78,15 +76,17 @@ interface Rendered {
 
 /**
  * The message of `ideas` with a Take and a Skip button each, then the `decided` lines, as many whole rows as fit one
- * Telegram message by their visible length. Nothing is cut inside a row.
+ * Telegram message by their visible length. Nothing is cut inside a row. The header is given the number of ideas
+ * shown; its length for every idea offered is what the rows are measured against.
  */
-async function renderNew(store: IdeaStore, header: string, ideas: readonly Idea[], decided: readonly string[]): Promise<Rendered> {
+async function renderNew(store: IdeaStore, logger: Logger, header: (shown: number) => string, ideas: readonly Idea[], decided: readonly string[]): Promise<Rendered> {
   const keyboard = new InlineKeyboard();
   const shown: Idea[] = [];
   const blocks: string[] = [];
-  let size = visibleLength(header);
-  for (const idea of ideas.slice(0, MAX_NEW_SHOWN)) {
-    const block = await newBlock(store, idea, shown.length + 1);
+  const offered = ideas.slice(0, MAX_NEW_SHOWN);
+  let size = visibleLength(header(offered.length));
+  for (const idea of offered) {
+    const block = await newBlock(store, logger, idea, shown.length + 1);
     const blockSize = visibleLength(block) + 2;
     if (shown.length > 0 && size + blockSize > MAX_MESSAGE_CHARS) break;
     blocks.push(block);
@@ -97,7 +97,7 @@ async function renderNew(store: IdeaStore, header: string, ideas: readonly Idea[
     keyboard.text(ideaCopy.take(n), ideaCallbackData('take', idea.id)).text(ideaCopy.skip(n), ideaCallbackData('skip', idea.id));
   }
   if (shown.length === 0) size = 0;
-  const parts = blocks.length > 0 ? [`<b>${escapeHtml(header)}</b>`, ...blocks] : [];
+  const parts = blocks.length > 0 ? [`<b>${escapeHtml(header(shown.length))}</b>`, ...blocks] : [];
   const rows: string[] = [];
   let restSize = visibleLength(ideaCopy.decidedHeader) + 2;
   for (const line of decided) {
@@ -140,7 +140,7 @@ export async function runIdeasDigestTick(options: IdeasDigestOptions): Promise<b
   try {
     // Oldest first, selected before the limit: a backlog is worked off in the order it came in.
     const fresh = await store.listIdeas({ status: 'new', notified: false, limit: MAX_NEW_SHOWN, order: 'oldest' });
-    const rendered = await renderNew(store, ideaCopy.digestHeader(fresh.length), fresh, []);
+    const rendered = await renderNew(store, logger, ideaCopy.digestHeader, fresh, []);
     if (rendered.shown.length > 0) {
       await api.sendMessage(ownerId, rendered.text, { parse_mode: 'HTML', link_preview_options: { is_disabled: true }, reply_markup: rendered.keyboard });
       sent = true;
@@ -193,14 +193,15 @@ export function ideasComposer(options: IdeasComposerOptions): MiddlewareFn<BotCo
     const from = message.from;
     if (from === undefined || from.is_bot || from.id !== ownerId || message.chat.type !== 'private') return next();
     try {
-      const fresh = await store.listIdeas({ status: 'new', limit: MAX_NEW_SHOWN });
+      // Oldest first, as in the digest: with a backlog the oldest ideas stay reachable.
+      const fresh = await store.listIdeas({ status: 'new', limit: MAX_NEW_SHOWN, order: 'oldest' });
       const taken = await store.listIdeas({ status: 'taken', limit: DECIDED_IDEAS_SHOWN });
       const skipped = await store.listIdeas({ status: 'skipped', limit: DECIDED_IDEAS_SHOWN });
       const decided = [...taken, ...skipped]
         .sort((a, b) => (b.decidedAt?.getTime() ?? 0) - (a.decidedAt?.getTime() ?? 0))
         .slice(0, DECIDED_IDEAS_SHOWN);
       const lines = decided.map((idea) => `${idea.status === 'taken' ? 'Taken' : 'Skipped'}: ${escapeHtml(idea.title)}`);
-      const rendered = await renderNew(store, ideaCopy.ideasHeader, [...fresh].reverse(), lines);
+      const rendered = await renderNew(store, logger, () => ideaCopy.ideasHeader, fresh, lines);
       if (rendered.text === '') {
         await ctx.reply(ideaCopy.none);
         return;

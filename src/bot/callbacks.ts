@@ -16,26 +16,29 @@ export interface CallbackHandlerOptions {
 }
 
 /**
- * Presses on confirmation cards. A presser who is not an exec in the card's
- * chat (a private chat or an exec group) gets an empty answer and nothing else: no lookup, no
- * toast, no audit row; a member of Rais reaches the press only for a card button, and the press answers them only on a meeting card. Only the asker's press counts; other allowed people
- * get a short toast. The Linear change and the card edit start at once,
- * outside the update loop and one at a time per action, without waiting for
- * the press to be answered: a stalled answer must not hold a claimed action
- * until recovery takes it for stranded.
+ * Presses on confirmation cards. A presser who holds no tier of Rais in the
+ * card's chat gets an empty answer and nothing else: no lookup, no toast, no
+ * audit row. Anyone with a tier reaches the press only for a card button;
+ * there the card's row is read, and a presser whom `ActionService` does not
+ * let act on a card of that kind in this chat gets the same empty answer.
+ * Only the asker's press counts; other allowed people get a short toast. The
+ * Linear change and the card edit start at once, outside the update loop and
+ * one at a time per action, without waiting for the press to be answered: a
+ * stalled answer must not hold a claimed action until recovery takes it for
+ * stranded.
  */
 export function callbackComposer(options: CallbackHandlerOptions): Composer<BotContext> {
   const composer = new Composer<BotContext>();
   composer.on('callback_query', async (ctx, next) => {
     // A press on a message the bot can no longer read has no chat; it is stale whoever presses.
     const chatId = ctx.callbackQuery.message?.chat.id;
-    // An officer passes too: ActionService lets them press only their own Linear cards.
+    // An officer passes too: ActionService decides which cards they may press.
     const allowed =
       chatId === undefined
         ? await options.access.allowedPerson(ctx.from.id)
         : (await options.access.execIn(ctx.from.id, chatId)) || (await options.access.officerIn(ctx.from.id, chatId));
     if (allowed) return next();
-    // A member passes only on a card button: ActionService lets them press only their own meeting cards, and says nothing else.
+    // Anyone else with a tier passes only on a card button: ActionService lets them press only the kinds their role allows, and says nothing else.
     if (chatId !== undefined && parseCallbackData(ctx.callbackQuery.data ?? '') !== null && (await options.access.tier(ctx.from.id, chatId < 0 ? { chatId } : {})).kind !== 'none') return next();
     await ctx.answerCallbackQuery().catch((error: unknown) => logError(options.logger, error, 'press_answer_failed'));
   });

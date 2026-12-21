@@ -61,15 +61,11 @@ export async function syncPrivateMenus(
       else logError(logger, error, 'command_menu_failed');
     }
   }
-  // The calendar admin and the ideas owner, when not execs, get the member menu plus their own command.
-  const extra: { id: number; entries: Menu }[] = [];
+  // A calendar admin who is not an exec gets the member menu plus /calendar.
   const admin = people.calendarAdmin;
-  const owner = people.ideasOwner;
-  if (admin !== undefined && !people.exec.includes(admin)) extra.push({ id: admin, entries: [calendarEntry, ...(owner === admin ? [ideasEntry] : [])] });
-  if (owner !== undefined && owner !== admin && !people.exec.includes(owner)) extra.push({ id: owner, entries: [ideasEntry] });
-  for (const { id, entries } of extra) {
+  if (admin !== undefined && !people.exec.includes(admin)) {
     try {
-      if (await syncMenu(api, { type: 'chat', chat_id: id }, [...memberMenu, ...entries])) written = true;
+      if (await syncMenu(api, { type: 'chat', chat_id: admin }, [...memberMenu, calendarEntry])) written = true;
     } catch (error) {
       if (chatNotFound(error)) logger.info({ event: 'command_menu_skipped', reason: 'no_private_chat' }, 'command menu skipped');
       else logError(logger, error, 'command_menu_failed');
