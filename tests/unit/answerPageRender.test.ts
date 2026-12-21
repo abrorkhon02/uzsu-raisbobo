@@ -2,13 +2,14 @@ import { describe, expect, it } from 'vitest';
 import {
   answerTree,
   backToChat,
-  cameFromChat,
   FOLLOWUP_KEY,
+  FROM_CHAT_KEY,
   followUpEntry,
   formatDate,
   mount,
   parse,
   storeFollowUp,
+  submitFollowUp,
   type MountDocument,
   type MountElement,
   type MountNode,
@@ -258,29 +259,60 @@ describe('answer page footer and follow-up', () => {
     expect(html).not.toContain('Removed on');
   });
 
-  it('recognises the /app chat of this origin as the entry a back tap returns to through history', () => {
-    expect(cameFromChat('https://rais.example.org/app', 'https://rais.example.org')).toBe(true);
-    expect(cameFromChat('https://rais.example.org/app/', 'https://rais.example.org')).toBe(true);
-    expect(cameFromChat('https://rais.example.org/a/Abcd1234Efgh5678Ijkl_-', 'https://rais.example.org')).toBe(false);
-    expect(cameFromChat('https://other.example.org/app', 'https://rais.example.org')).toBe(false);
-    expect(cameFromChat('', 'https://rais.example.org')).toBe(false);
-    expect(cameFromChat('not a url', 'https://rais.example.org')).toBe(false);
-  });
-
-  it('goes back through history from the chat and replaces with /app and the launch hash otherwise', () => {
+  it('goes back through history when the chat marked this answer page and clears the mark', () => {
+    const items = new Map<string, string>([[FROM_CHAT_KEY, PAGE_ID]]);
+    const storage = { getItem: (key: string) => items.get(key) ?? null, removeItem: (key: string) => void items.delete(key) };
     const calls: string[] = [];
-    const env = (referrer: string) => ({
-      referrer,
-      origin: 'https://rais.example.org',
+
+    backToChat({
+      pageId: PAGE_ID,
       hash: '#tgWebAppData=x',
+      storage,
       back: () => void calls.push('back'),
       replace: (url: string) => void calls.push(`replace:${url}`),
     });
 
-    backToChat(env('https://rais.example.org/app'));
-    backToChat(env('https://rais.example.org/a/Abcd1234Efgh5678Ijkl_-#tgWebAppData=x'));
+    expect(calls).toEqual(['back']);
+    expect(items.has(FROM_CHAT_KEY)).toBe(false);
+  });
 
-    expect(calls).toEqual(['back', 'replace:/app#tgWebAppData=x']);
+  it('replaces with /app and the launch hash when the mark names another page or is absent, clearing a stale mark', () => {
+    const calls: string[] = [];
+    const run = (initial: Record<string, string> | null) => {
+      const items = new Map<string, string>(Object.entries(initial ?? {}));
+      const storage = { getItem: (key: string) => items.get(key) ?? null, removeItem: (key: string) => void items.delete(key) };
+      calls.length = 0;
+      backToChat({
+        pageId: PAGE_ID,
+        hash: '#tgWebAppData=x',
+        storage,
+        back: () => void calls.push('back'),
+        replace: (url: string) => void calls.push(`replace:${url}`),
+      });
+      return [calls.slice(), items.has(FROM_CHAT_KEY)];
+    };
+
+    expect(run({ [FROM_CHAT_KEY]: 'Zyxw9876Vuts5432Rqpo_-' })).toEqual([['replace:/app#tgWebAppData=x'], false]);
+    expect(run(null)).toEqual([['replace:/app#tgWebAppData=x'], false]);
+  });
+
+  it('replaces with /app when storage refuses to read the mark', () => {
+    const calls: string[] = [];
+
+    backToChat({
+      pageId: PAGE_ID,
+      hash: '#tgWebAppData=x',
+      storage: {
+        getItem: () => {
+          throw new Error('denied');
+        },
+        removeItem: () => undefined,
+      },
+      back: () => void calls.push('back'),
+      replace: (url: string) => void calls.push(`replace:${url}`),
+    });
+
+    expect(calls).toEqual(['replace:/app#tgWebAppData=x']);
   });
 
   it('trims a follow-up and takes 1 to 4000 characters for a real page id', () => {
@@ -305,5 +337,29 @@ describe('answer page footer and follow-up', () => {
     expect(storeFollowUp(storage, 'short', 'why?')).toBe(false);
     expect(items.size).toBe(1);
     expect(storeFollowUp({ setItem: () => { throw new Error('quota'); } }, PAGE_ID, 'why?')).toBe(false);
+  });
+
+  it('stores the follow-up and opens the chat with the launch hash from the shared submit', () => {
+    const items = new Map<string, string>();
+    const storage = { setItem: (key: string, value: string) => void items.set(key, value) };
+    const assigned: string[] = [];
+
+    const sent = submitFollowUp(storage, PAGE_ID, '  why?  ', '#tgWebAppData=x', (url) => void assigned.push(url));
+
+    expect(sent).toBe(true);
+    expect(items.get(FOLLOWUP_KEY)).toBe(JSON.stringify({ pageId: PAGE_ID, text: 'why?' }));
+    expect(assigned).toEqual(['/app#tgWebAppData=x']);
+  });
+
+  it('stays on the page without opening the chat when the follow-up is empty', () => {
+    const items = new Map<string, string>();
+    const storage = { setItem: (key: string, value: string) => void items.set(key, value) };
+    const assigned: string[] = [];
+
+    const sent = submitFollowUp(storage, PAGE_ID, '   ', '#tgWebAppData=x', (url) => void assigned.push(url));
+
+    expect(sent).toBe(false);
+    expect(items.size).toBe(0);
+    expect(assigned).toEqual([]);
   });
 });

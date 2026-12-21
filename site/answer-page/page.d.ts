@@ -27,14 +27,28 @@ export function answerTree(
   timeZone?: string,
 ): PageNode[];
 
-/** Whether a referrer is the /app chat of this origin, the entry a back tap should return to through history. */
-export function cameFromChat(referrer: string, origin: string): boolean;
+/** Goes back to the chat: history when the chat marked that it opened this answer page, otherwise replaces with /app and the launch hash. */
+export function backToChat(input: {
+  pageId: string;
+  hash: string;
+  storage: { getItem(key: string): string | null; removeItem(key: string): void } | undefined;
+  back: () => void;
+  replace: (url: string) => void;
+}): void;
 
-/** Goes back to the chat: history when the previous entry is this origin's /app, otherwise replaces with /app and the launch hash. */
-export function backToChat(input: { referrer: string; origin: string; hash: string; back: () => void; replace: (url: string) => void }): void;
+/** Stores the follow-up and opens the chat with the launch hash; false when nothing was stored. */
+export function submitFollowUp(
+  storage: { setItem(key: string, value: string): void },
+  pageId: string,
+  value: string,
+  hash: string,
+  assign?: (url: string) => void,
+): boolean;
 
 /** Where the follow-up composer leaves the question for the chat, in sessionStorage only. */
 export const FOLLOWUP_KEY: string;
+/** Where the chat marks the answer page it opened, for the Back button. */
+export const FROM_CHAT_KEY: string;
 
 /** The trimmed follow-up entry for one page, or null when the field is empty, over the limit or the page id is malformed. */
 export function followUpEntry(pageId: string, value: string): { pageId: string; text: string } | null;

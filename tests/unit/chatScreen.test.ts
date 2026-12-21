@@ -1,5 +1,26 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { createChat, FOLLOWUP_KEY, formatStamp, initials, restoreDraft, startTarget, submitFrom, swapSheet, takeFollowUp, view, type ChatApi, type ChatReply, type ChatSheet, type ViewNode } from '../../site/chat/assets/chat.js';
+import {
+  createChat,
+  deliverFollowUp,
+  FOLLOWUP_KEY,
+  FROM_CHAT_KEY,
+  formatStamp,
+  hideBackOnPageshow,
+  initials,
+  launchTarget,
+  markFromChat,
+  restoreDraft,
+  STARTED_KEY,
+  startTarget,
+  submitFrom,
+  swapSheet,
+  takeFollowUp,
+  view,
+  type ChatApi,
+  type ChatReply,
+  type ChatSheet,
+  type ViewNode,
+} from '../../site/chat/assets/chat.js';
 
 const CTX = { now: '2026-03-10T10:00:00.000Z', locale: 'en-US', timeZone: 'UTC' };
 const PAGE_ID = 'Abcd1234Efgh5678';
@@ -40,6 +61,16 @@ function fakeApi(replies: { history?: ChatReply[]; send?: ChatReply[]; targets?:
     post: (answerId, chatId) => (calls.post.push({ answerId, chatId }), Promise.resolve(next('post'))),
   };
   return { api, calls };
+}
+
+function memoryStorage(initial: Record<string, string> = {}) {
+  const items = new Map(Object.entries(initial));
+  return {
+    getItem: (key: string) => items.get(key) ?? null,
+    setItem: (key: string, value: string) => void items.set(key, value),
+    removeItem: (key: string) => void items.delete(key),
+    items,
+  };
 }
 
 function chatWith(api: ChatApi, ids: string[] = ['client-id-0001', 'client-id-0002']) {
@@ -647,29 +678,72 @@ describe('group start link', () => {
 
     it('replaces the location with the answer page for a start_param, keeping the launch hash', async () => {
       const replace = vi.fn();
+      const storage = memoryStorage();
       vi.stubGlobal('document', { getElementById: () => ({}) });
       vi.stubGlobal('location', { hash: HASH, replace });
+      vi.stubGlobal('sessionStorage', storage);
       vi.stubGlobal('Telegram', { WebApp: { initDataUnsafe: { start_param: 'Abcd1234Efgh5678Ijkl_-' } } });
       vi.resetModules();
 
       await import('../../site/chat/assets/chat.js');
 
       expect(replace.mock.calls).toEqual([[`/a/Abcd1234Efgh5678Ijkl_-${HASH}`]]);
+      expect(storage.items.get(STARTED_KEY)).toBe('1');
     });
+
+    it('stays on the chat when the launch redirect was already taken in this session', async () => {
+      const replace = vi.fn();
+      const storage = memoryStorage({ [STARTED_KEY]: '1' });
+      vi.stubGlobal('document', { getElementById: (id: string) => (id === 'root' ? {} : null) });
+      vi.stubGlobal('location', { hash: HASH, replace });
+      vi.stubGlobal('sessionStorage', storage);
+      vi.stubGlobal('Telegram', { WebApp: { initDataUnsafe: { start_param: 'Abcd1234Efgh5678Ijkl_-' } } });
+      vi.resetModules();
+
+      await import('../../site/chat/assets/chat.js');
+
+      expect(replace.mock.calls).toEqual([]);
+    });
+
+    it('sends a start_param page once per Mini App session and skips it afterwards', () => {
+      const storage = memoryStorage();
+      const webApp = { initDataUnsafe: { start_param: 'Abcd1234Efgh5678Ijkl_-' } };
+
+      expect(launchTarget(webApp, HASH, storage)).toBe(`/a/Abcd1234Efgh5678Ijkl_-${HASH}`);
+      expect(launchTarget(webApp, HASH, storage)).toBeNull();
+      expect(storage.items.get(STARTED_KEY)).toBe('1');
+    });
+  });
+});
+
+describe('answer page opened from the chat', () => {
+  it('marks the page id before the chat opens an answer page and ignores other links', () => {
+    const storage = memoryStorage();
+
+    expect(markFromChat(storage, `/a/${PAGE_ID}`)).toBe(true);
+    expect(storage.items.get(FROM_CHAT_KEY)).toBe(PAGE_ID);
+    expect(markFromChat(storage, `https://rais.example.org/a/${PAGE_ID}`)).toBe(false);
+    expect(markFromChat(storage, '/a/../admin')).toBe(false);
+    expect(storage.items.get(FROM_CHAT_KEY)).toBe(PAGE_ID);
+    expect(markFromChat({ setItem: () => { throw new Error('quota'); } }, `/a/${PAGE_ID}`)).toBe(false);
+  });
+
+  it('hides the Back button again when the page returns from the bfcache', () => {
+    const listeners: Record<string, () => void> = {};
+    const target = { addEventListener: (type: string, listener: () => void) => void (listeners[type] = listener) };
+    let hidden = 0;
+    const webApp = { BackButton: { hide: () => void (hidden += 1) } };
+
+    hideBackOnPageshow(webApp, target);
+    expect(hidden).toBe(1);
+    listeners.pageshow?.();
+
+    expect(hidden).toBe(2);
   });
 });
 
 describe('follow-up from an answer page', () => {
   const FOLLOW_PAGE = 'Abcd1234Efgh5678Ijkl_-';
-
-  function memoryStorage(initial: Record<string, string> = {}) {
-    const items = new Map(Object.entries(initial));
-    return {
-      getItem: (key: string) => items.get(key) ?? null,
-      removeItem: (key: string) => void items.delete(key),
-      items,
-    };
-  }
 
   it('reads and removes a stored follow-up once', () => {
     const storage = memoryStorage({ [FOLLOWUP_KEY]: JSON.stringify({ pageId: FOLLOW_PAGE, text: '  Why?  ' }) });
@@ -738,5 +812,94 @@ describe('follow-up from an answer page', () => {
     ]);
     expect(chat.state.failed).toBeNull();
     expect(chat.state.rows.map((row) => [row.id, row.role, row.markdown])).toEqual([[20, 'user', 'Why?'], [21, 'rais', 'Done.']]);
+  });
+
+  it('keeps the chat usable and shows a refused follow-up as failed with no page context when history still answers', async () => {
+    const fake = fakeApi({
+      history: [reply(200, { rows: [] }), reply(200, { rows: [] })],
+      send: [reply(403, { state: 'not_available' })],
+    });
+    const { chat } = chatWith(fake.api);
+    await chat.load();
+
+    await chat.send('Why?', FOLLOW_PAGE);
+    const screen = view(chat.state, CTX);
+
+    expect(chat.state.phase).toBe('ready');
+    expect(screen.gate).toBe(false);
+    expect(screen.composer).toEqual({ locked: false, canSend: true });
+    expect(withClass(screen.msgs.nodes, 'fl').map(textIn)).toEqual(['Why?']);
+    expect(labels(screen.msgs.nodes)).toEqual(['Not sent. Try again']);
+    expect(chat.state.failed).toEqual({ clientId: 'client-id-0002', text: 'Why?', localId: 'l-client-id-0001' });
+    expect(fake.calls.history).toHaveLength(2);
+  });
+
+  it('retries a refused follow-up as a plain question without its page', async () => {
+    const fake = fakeApi({
+      history: [reply(200, { rows: [] }), reply(200, { rows: [] })],
+      send: [reply(403, { state: 'not_available' }), reply(200, { question: { id: 20, at: '2026-03-10T10:00:01.000Z' }, answer: { id: 21, at: '2026-03-10T10:00:02.000Z', markdown: 'Done.' } })],
+    });
+    const { chat } = chatWith(fake.api);
+    await chat.load();
+
+    await chat.send('Why?', FOLLOW_PAGE);
+    await chat.retry();
+
+    expect(fake.calls.send).toEqual([
+      { text: 'Why?', clientId: 'client-id-0001', pageId: FOLLOW_PAGE },
+      { text: 'Why?', clientId: 'client-id-0002' },
+    ]);
+    expect(chat.state.rows.map((row) => [row.id, row.role, row.markdown])).toEqual([[20, 'user', 'Why?'], [21, 'rais', 'Done.']]);
+  });
+
+  it('goes blocked when a refused follow-up is followed by a refused history', async () => {
+    const fake = fakeApi({
+      history: [reply(200, { rows: [] }), reply(403, { state: 'not_available' })],
+      send: [reply(403, { state: 'not_available' })],
+    });
+    const { chat } = chatWith(fake.api);
+    await chat.load();
+
+    await chat.send('Why?', FOLLOW_PAGE);
+    const screen = view(chat.state, CTX);
+
+    expect(screen.gate).toBe(true);
+    expect(screen.composer).toEqual({ locked: true, canSend: false });
+    expect(screen.msgs.nodes.map(textIn)).toEqual(['', 'This chat isn’t available to you.']);
+  });
+
+  it('keeps a follow-up through a failed load and sends it once the load is retried', async () => {
+    const entry = { pageId: FOLLOW_PAGE, text: 'Why?' };
+    const field = { value: '' };
+    const fake = fakeApi({
+      history: [reply(500, null), reply(200, { rows: [] })],
+      send: [reply(200, { question: { id: 20, at: '2026-03-10T10:00:01.000Z' }, answer: { id: 21, at: '2026-03-10T10:00:02.000Z', markdown: 'Done.' } })],
+    });
+    const { chat } = chatWith(fake.api);
+    await chat.load();
+    expect(chat.state.phase).toBe('failed');
+
+    const kept = await deliverFollowUp(chat, entry, field);
+    expect(kept).toEqual(entry);
+    expect(fake.calls.send).toEqual([]);
+
+    await chat.load();
+    expect(await deliverFollowUp(chat, kept, field)).toBeNull();
+    expect(fake.calls.send).toEqual([{ text: 'Why?', clientId: 'client-id-0001', pageId: FOLLOW_PAGE }]);
+    expect(chat.state.rows.map((row) => [row.id, row.role, row.markdown])).toEqual([[20, 'user', 'Why?'], [21, 'rais', 'Done.']]);
+  });
+
+  it('puts a follow-up into the composer field instead of sending it when the chat is at today’s limit', async () => {
+    const entry = { pageId: FOLLOW_PAGE, text: 'Why?' };
+    const field = { value: '' };
+    const fake = fakeApi({ history: [reply(200, { rows: [], limit: true })] });
+    const { chat } = chatWith(fake.api);
+    await chat.load();
+
+    expect(await deliverFollowUp(chat, entry, field)).toBeNull();
+
+    expect(field.value).toBe('Why?');
+    expect(fake.calls.send).toEqual([]);
+    expect(view(chat.state, CTX).composer).toEqual({ locked: true, canSend: false });
   });
 });

@@ -9,6 +9,8 @@ const AVATAR_SRC = '/a/assets/rais.png';
 const PAGE_ID = /^[A-Za-z0-9_-]{22}$/;
 /** Where the follow-up composer leaves the question for the chat, in sessionStorage only. */
 export const FOLLOWUP_KEY = 'rais.followup';
+/** Where the chat marks the answer page it opened, so Back returns through history instead of replacing /app. */
+export const FROM_CHAT_KEY = 'rais.fromChat';
 /** The longest follow-up the server takes. */
 const MAX_TEXT_CHARS = 4000;
 
@@ -148,21 +150,27 @@ export function answerTree(answer, locale, timeZone) {
 
 // Follow-up
 
-/** Whether a referrer is the /app chat of this origin, the entry a back tap should return to through history. */
-export function cameFromChat(referrer, origin) {
-  if (typeof referrer !== 'string' || referrer === '' || typeof origin !== 'string') return false;
+/**
+ * Goes back to the chat: history when the chat marked that it opened this answer page, otherwise replaces with
+ * /app and the launch hash. The mark is cleared either way, so a later arrival without the chat starts clean.
+ */
+export function backToChat({ pageId, hash, storage, back, replace }) {
+  let marked = null;
   try {
-    const url = new URL(referrer);
-    return url.origin === origin && (url.pathname === '/app' || url.pathname === '/app/');
+    marked = storage?.getItem(FROM_CHAT_KEY) ?? null;
+    if (marked !== null) storage.removeItem(FROM_CHAT_KEY);
   } catch {
-    return false;
+    marked = null;
   }
+  if (marked !== null && marked === pageId) back();
+  else replace(`/app${hash}`);
 }
 
-/** Goes back to the chat: history when the previous entry is this origin's /app, otherwise replaces with /app and the launch hash. */
-export function backToChat({ referrer, origin, hash, back, replace }) {
-  if (cameFromChat(referrer, origin)) back();
-  else replace(`/app${hash}`);
+/** Stores the follow-up and opens the chat with the launch hash; false when nothing was stored. */
+export function submitFollowUp(storage, pageId, value, hash, assign = (url) => location.assign(url)) {
+  if (!storeFollowUp(storage, pageId, value)) return false;
+  assign(`/app${hash}`);
+  return true;
 }
 
 /** The trimmed follow-up entry for one page, or null when the field is empty, over the limit or the page id is malformed. */
@@ -254,9 +262,9 @@ function boot() {
   const id = location.pathname.split('/').filter(Boolean).pop() ?? '';
   startTelegram(webApp, () =>
     backToChat({
-      referrer: document.referrer,
-      origin: location.origin,
+      pageId: id,
       hash: location.hash,
+      storage: globalThis.sessionStorage,
       back: () => globalThis.history.back(),
       replace: (url) => location.replace(url),
     }),
@@ -289,10 +297,10 @@ function boot() {
     measure();
   };
   if (composer !== null && field !== null && send !== null) {
+    const submit = () => submitFollowUp(globalThis.sessionStorage, id, field.value, location.hash, (url) => location.assign(url));
     composer.addEventListener('submit', (event) => {
       event.preventDefault();
-      if (!storeFollowUp(globalThis.sessionStorage, id, field.value)) return;
-      location.assign(`/app${location.hash}`);
+      submit();
     });
     field.addEventListener('input', () => {
       syncSend();
@@ -302,7 +310,7 @@ function boot() {
     field.addEventListener('keydown', (event) => {
       if (event.key === 'Enter' && !event.shiftKey && !event.isComposing && globalThis.matchMedia?.('(hover:hover) and (pointer:fine)').matches === true) {
         event.preventDefault();
-        if (storeFollowUp(globalThis.sessionStorage, id, field.value)) location.assign(`/app${location.hash}`);
+        submit();
       }
     });
     if (typeof globalThis.ResizeObserver === 'function') new globalThis.ResizeObserver(measure).observe(composer);
