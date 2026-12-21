@@ -1,6 +1,6 @@
 import { Composer } from 'grammy';
 import type { Message, MessageEntity, UserFromGetMe } from 'grammy/types';
-import type { Access, Tier } from '../access';
+import { TIER_RANK, type Access, type Tier } from '../access';
 import { accessSummary } from '../accessRegister';
 import { MAX_MESSAGE_CHARS, type Assistant, type Reply } from '../assistant';
 import { sendBrief } from '../brief/send';
@@ -415,6 +415,8 @@ export function messageComposer(options: MessageHandlerOptions): { composer: Com
     turn.prior = turn.followUp ? turn.exchanges.get(turn.key) : undefined;
     // A follow-up behind a turn that was not trusted is an ordinary turn.
     if (!trustedForFollowUp(turn)) turn.prior = undefined;
+    // An answer given under a higher rank is never shown to a follow-up at a lower one.
+    if (turn.prior !== undefined && TIER_RANK[turn.prior.rank] > TIER_RANK[turn.asker.rank]) turn.prior = undefined;
     if (!turn.followUp) turn.exchanges.delete(turn.key);
     if (tier.kind === 'exec' && execChat) {
       const person = tier.person;
@@ -680,6 +682,8 @@ interface Exchange {
   at: number;
   /** Everything the model saw in the turn was typed by the asker or written by the bot. */
   trusted: boolean;
+  /** The rank the answer was given under; a follow-up at a lower rank never sees it. */
+  rank: AnswerRank;
 }
 
 /** The follow-ups of one conversation that wait for the running turn. */
@@ -1286,7 +1290,7 @@ function rememberExchange(turn: Turn, question: string, answer: Reply | null): v
   turn.exchanges.delete(turn.key);
   const kept = truncate(turn.answered.join('\n'), EXCHANGE_ANSWER_CHARS);
   const screened = answer.code === true && withholdAnswer(kept) ? CODE_WITHHELD_NOTICE : kept;
-  turn.exchanges.set(turn.key, { question: truncate(question, EXCHANGE_QUESTION_CHARS), answer: screened, at: now, trusted: trustedForFollowUp(turn) });
+  turn.exchanges.set(turn.key, { question: truncate(question, EXCHANGE_QUESTION_CHARS), answer: screened, at: now, trusted: trustedForFollowUp(turn), rank: turn.asker.rank });
 }
 
 /** Drops the exchanges kept too long, then the oldest while the map is at its cap, so a new entry always fits. */

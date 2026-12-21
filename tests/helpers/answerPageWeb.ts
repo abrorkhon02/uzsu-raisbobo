@@ -39,10 +39,17 @@ const STATUSES: Record<string, string> = {
   [`${EXEC_GROUP}:${OFFICER}`]: 'administrator',
   [`${MEMBERS_GROUP}:${MEMBER}`]: 'member',
 };
-const telegram = {
-  getChatMember: (chatId: number, userId: number) => Promise.resolve({ status: STATUSES[`${chatId}:${userId}`] ?? 'left' }),
-} as unknown as Api;
-export const access = new Access({ api: telegram, people, register, clock: () => NOW, logger: createLogger('silent') });
+/** An Access over the STATUSES table; `onLookup` runs at every getChatMember call Telegram is asked. */
+export function accessWith(onLookup?: () => void): Access {
+  const telegram = {
+    getChatMember: (chatId: number, userId: number) => {
+      onLookup?.();
+      return Promise.resolve({ status: STATUSES[`${chatId}:${userId}`] ?? 'left' });
+    },
+  } as unknown as Api;
+  return new Access({ api: telegram, people, register, clock: () => NOW, logger: createLogger('silent') });
+}
+export const access = accessWith();
 
 export function signed(userId: number, token = TOKEN): string {
   const fields: Record<string, string> = { auth_date: String(NOW_S - 60), user: JSON.stringify({ id: userId, first_name: 'Test' }) };

@@ -891,7 +891,9 @@ export class Assistant {
       const current = turn.context.turn;
       const excludeMessageIds =
         currentChatId === target.chatId && current !== undefined ? [current.messageId, ...(current.siblingIds ?? [])] : [];
-      material = await collectSummaryMaterial(store, target, includeExec, clock(), excludeMessageIds);
+      // Officer-rank answers only for a requester of that rank: an exec, or a member on the officer path.
+      const include = { exec: includeExec, officer: isExec || (turn.context.tier === 'member' && turn.context.officer === true) };
+      material = await collectSummaryMaterial(store, target, include, clock(), excludeMessageIds);
     } catch (error) {
       logError(logger, error, 'summary_material_failed');
       return outcome(failedText, elsewhere);

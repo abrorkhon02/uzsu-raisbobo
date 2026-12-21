@@ -5,7 +5,7 @@ import { createLogger } from '../../src/logger';
 import { purgeAnswerPages } from '../../src/pages/answerPages';
 import type { Store } from '../../src/store/types';
 import { createWebHandler, startWebServer, type WebServer } from '../../src/web/server';
-import { access, DAY, EXEC, MEMBER, NOW, OFFICER, page, send, signed, STRANGER, TOKEN, type Raw } from '../helpers/answerPageWeb';
+import { access, accessWith, DAY, EXEC, MEMBER, NOW, OFFICER, page, send, signed, STRANGER, TOKEN, type Raw } from '../helpers/answerPageWeb';
 import { makeStore } from '../helpers/harness';
 
 const OPEN_ID = 'openopenopenopenopen_-';
@@ -24,14 +24,14 @@ let clock = NOW;
 const logs: string[] = [];
 const logger = createLogger('info', { write: (line: string) => logs.push(line) });
 
-async function start(): Promise<number> {
+async function start(pageAccess = access): Promise<number> {
   store = await makeStore();
   await store.createAnswerPage(page(OPEN_ID));
   await store.createAnswerPage(page(PRIVATE_ID, { chatId: MEMBER, askerId: MEMBER, requiredTier: 'member' }));
   await store.createAnswerPage(page(OLD_ID, { createdAt: new Date(NOW.getTime() - 31 * DAY) }));
   await purgeAnswerPages({ store, logger: createLogger('silent'), clock: () => NOW });
   clock = NOW;
-  server = await startWebServer({ port: 0, logger, calendar: null, pages: { store, access, botToken: TOKEN, now: () => clock } });
+  server = await startWebServer({ port: 0, logger, calendar: null, pages: { store, access: pageAccess, botToken: TOKEN, now: () => clock } });
   return server.port;
 }
 
@@ -100,6 +100,16 @@ describe('answer page API', () => {
     expect(res.status).toBe(410);
     expect(JSON.parse(res.body)).toEqual({ state: 'removed', removedAt: '2026-12-20T10:00:00.000Z' });
     expect((await store.getAnswerPage(EXPIRED_ID))?.markdown).toBe('Summary.\n\n- Aziza\n- Bek');
+  });
+
+  it('treats a page that passes 30 days while its gate is checked as removed', async () => {
+    const port = await start(accessWith(() => (clock = new Date(NOW.getTime() + DAY))));
+    await store.createAnswerPage(page(EXPIRED_ID, { createdAt: new Date(NOW.getTime() - 30 * DAY + 1) }));
+
+    const res = await open(port, EXPIRED_ID, signed(EXEC));
+
+    expect(res.status).toBe(410);
+    expect(JSON.parse(res.body)).toEqual({ state: 'removed', removedAt: '2026-12-21T10:00:00.001Z' });
   });
 
   it('refuses a page past 30 days with the common 403 to a signed-in reader who fails its gate', async () => {

@@ -2,11 +2,13 @@ import type { Api } from 'grammy';
 import { TIER_RANK, type Tier } from '../access';
 import { answerTurn, type AnswerTurnDeps, type AnswerTurnResult } from '../bot/answerTurn';
 import { keepAnswer } from '../bot/keepAnswer';
+import { MAX_RETRY_ATTEMPTS, MAX_RETRY_DELAY_SECONDS } from '../bot/rateLimitRetry';
 import { deliverAnswer } from '../format/deliver';
 import { DETAILS_MARKER } from '../format/html';
 import { unaskedPolicy, withBotUsername } from '../format/links';
 import { pageExpired, pageLink } from '../pages/answerPages';
 import type { AnswerPage, AnswerRank, ChatRowCursor } from '../store/types';
+import { realSleep, type Sleep } from '../text';
 
 /** What the web chat routes need; without it they answer 404. */
 export interface ChatDeps {
@@ -16,6 +18,8 @@ export interface ChatDeps {
   botToken: string;
   /** The clock for sign-in age, the rate limit and the replay window; defaults to the system clock. */
   now?: () => Date;
+  /** The wait of a post's 429 retry; defaults to a real timer. */
+  sleep?: Sleep;
 }
 
 export type ChatAction = 'send' | 'history' | 'targets' | 'post';
@@ -55,6 +59,7 @@ const holds = (now: Tier['kind'], rank: AnswerRank): boolean => TIER_RANK[now] >
 export function createChatApi(deps: ChatDeps): ChatApi {
   const { answer } = deps;
   const now = deps.now ?? (() => new Date());
+  const sleep = deps.sleep ?? realSleep;
   const replays = new Map<string, ReplayEntry>();
   const posts = new Map<number, number[]>();
 
@@ -185,6 +190,16 @@ export function createChatApi(deps: ChatDeps): ChatApi {
    * every message Telegram is asked to send, the plain-text fallback included. The text keeps no sources, untrusted
    * links are dropped, and the group's memory keeps no copy.
    */
+  /** Deletes a group page whose post did not go out; a failure is logged with the page id only. */
+  const dropPage = async (id: string): Promise<void> => {
+    try {
+      await answer.store.deleteAnswerPage(id);
+      answer.logger.info({ event: 'answer_page_dropped', pageId: id }, 'answer page of an unsent post deleted');
+    } catch {
+      answer.logger.warn({ event: 'answer_page_drop_failed', pageId: id }, 'answer page of an unsent post not deleted');
+    }
+  };
+
   const post = async (userId: number, body: Record<string, unknown>): Promise<ChatOutcome> => {
     const { answerId, targetChatId } = body;
     if (typeof answerId !== 'number' || !Number.isInteger(answerId) || answerId < MIN_MESSAGE_ID || answerId > MAX_MESSAGE_ID) return { kind: 'bad_request' };
@@ -211,8 +226,9 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     }
     /** Whether a poster holding `kind` may post this answer into the target group. */
     const fits = (kind: Tier['kind']): boolean => kind !== 'none' && holds(kind, rank) && target.kind === (rank !== 'member' || kind !== 'member' ? 'exec' : 'members');
-    /** Read fresh and conclusively before every send attempt: an unknown lookup or a change since the last read stops the post. */
+    /** Read fresh and conclusively before every send attempt, each 429 retry included: an unknown lookup, a change since the last read or an expired page stops the post. */
     const allowed = async (): Promise<boolean> =>
+      (page === null || !pageExpired(page.createdAt, now())) &&
       access.group(target.chatId) !== undefined &&
       fits((await access.tier(userId, { fresh: true, conclusive: true })).kind) &&
       (await access.inGroup(userId, target.chatId, { fresh: true }));
@@ -247,20 +263,30 @@ export function createChatApi(deps: ChatDeps): ChatApi {
         row: null,
       },
     );
-    await deliverAnswer(
-      {
-        api: deps.api,
-        logger: answer.logger,
-        placement: { chatId: target.chatId },
-        allowed,
-        tier: answerTier,
-        links,
-        ...(kept.page?.button === undefined ? {} : { paged: { summary: kept.page.summary, button: kept.page.button } }),
-        sent: (messageId) => sent.push(messageId),
-      },
-      text,
-      [],
-    );
+    // The group's page is deleted unless the message carrying its button went out.
+    let delivered = false;
+    try {
+      await deliverAnswer(
+        {
+          api: deps.api,
+          logger: answer.logger,
+          placement: { chatId: target.chatId },
+          allowed,
+          tier: answerTier,
+          links,
+          ...(kept.page?.button === undefined ? {} : { paged: { summary: kept.page.summary, button: kept.page.button } }),
+          sent: (messageId, _text, last) => {
+            sent.push(messageId);
+            if (last) delivered = true;
+          },
+          guarded: { sleep, maxAttempts: MAX_RETRY_ATTEMPTS, maxDelaySeconds: MAX_RETRY_DELAY_SECONDS },
+        },
+        text,
+        [],
+      );
+    } finally {
+      if (kept.page !== null && !delivered) await dropPage(kept.page.id);
+    }
     const [first] = sent;
     if (first === undefined) return { kind: 'refused' };
     return { kind: 'ok', count: sent.length, body: { messageId: first } };

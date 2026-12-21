@@ -213,13 +213,14 @@ export interface SummaryMaterial {
 /**
  * The material of one summary: the last 30 stored messages of the chat and
  * the saved facts of that chat. Exec-only rows and facts are included only
- * when the caller determined the delivery may carry them, with emails and
+ * when the caller determined the delivery may carry them, and the bot's
+ * officer-rank answers only for a requester of at least officer rank, with emails and
  * phone numbers redacted from message text, sender names, the title and facts.
  */
 export async function collectSummaryMaterial(
   store: Store,
   target: ResolvedSummaryTarget,
-  includeExec: boolean,
+  include: { exec: boolean; officer: boolean },
   now: Date,
   excludeMessageIds: readonly number[] = [],
 ): Promise<SummaryMaterial> {
@@ -232,12 +233,13 @@ export async function collectSummaryMaterial(
       match: 'all',
       since,
       limit: SUMMARY_MESSAGE_LIMIT + excluded.size,
-      includeExecRows: includeExec,
+      includeExecRows: include.exec,
+      includeOfficerRows: include.officer,
     }),
     store.searchSavedFacts({
       terms: [],
       match: 'all',
-      membersOnly: !includeExec,
+      membersOnly: !include.exec,
       limit: SUMMARY_FACT_LIMIT,
       sourceChatId: target.chatId,
     }),

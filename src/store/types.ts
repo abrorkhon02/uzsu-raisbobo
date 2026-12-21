@@ -1135,6 +1135,8 @@ export interface Store extends ReminderStore {
   /** Stores a new answer page; rejects when the id is taken. */
   createAnswerPage(page: AnswerPage): Promise<void>;
   getAnswerPage(id: string): Promise<AnswerPage | null>;
+  /** Deletes a page no one was given a link to (a post that did not go out); leaves no tombstone. */
+  deleteAnswerPage(id: string): Promise<void>;
   /** The record of a deleted page, or null when the id was never deleted or its record is gone. */
   getAnswerPageTombstone(id: string): Promise<AnswerPageTombstone | null>;
   /**

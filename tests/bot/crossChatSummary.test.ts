@@ -809,6 +809,38 @@ describe('summaries of other chats: material and redaction', () => {
     expect(h.tg.textsTo(DE_INFOCOM).join('\n')).not.toContain('DELIVERED-WITH-EXEC');
   });
 
+  it('keeps officer-rank answers out of the material of a plain member’s summary', async () => {
+    const membersTarget = register({
+      groups: [
+        { key: 'superheroes', chatId: GROUP_ID, country: 'DE', kind: 'exec', branch: 'DE', team: 'leadership' },
+        { key: 'de-infocom', chatId: DE_INFOCOM, country: 'DE', kind: 'members', branch: 'DE', team: 'infocom' },
+      ],
+    });
+    const h = await createHarness({ register: membersTarget });
+    await addPerson(h, 'Stranger', TG.stranger.id, 'some_stranger');
+    await setRoles(h, 'DE', [{ name: 'Stranger', branch: 'DE', team: 'infocom', role: 'Officer', level: 'officer', toConfirm: false }]);
+    h.tg.setStatus(DE_INFOCOM, TG.stranger.id, 'member');
+    const questionId = await seedMessage(h, DE_INFOCOM, 'members visible message');
+    await h.rawStore.recordChatMessage({
+      chatId: DE_INFOCOM,
+      threadId: null,
+      messageId: questionId + 10_000,
+      senderId: null,
+      senderName: 'RaisBobo',
+      chatTitle: null,
+      date: h.now.value,
+      text: 'OFFICER-ONLY-ROW',
+      answer: { replyTo: questionId, askerId: TG.member.id, tier: 'member', rank: 'officer', card: false },
+    });
+    h.model.script(tool('summarize_chat', { chat: 'DE Infocom' }), text('The members discussed the plan.'));
+
+    await h.send(privateText(TG.stranger, 'what happened in DE Infocom?'));
+
+    const input = summaryInput(h);
+    expect(input).toContain('members visible message');
+    expect(input).not.toContain('OFFICER-ONLY-ROW');
+  });
+
   it('keeps exec-only rows and facts out of an exec group delivery', async () => {
     const h = await createHarness({ register: register() });
     await aminaInfocomExec(h);

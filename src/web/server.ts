@@ -202,12 +202,15 @@ async function pageApiReply(id: string, request: IncomingMessage, pages: PagesDe
   if (tombstone !== null) return removedReply(pages.access, user.userId, tombstone, tombstone.deletedAt);
   const page = await pages.store.getAnswerPage(id);
   if (page === null) return jsonReply(403, NOT_AVAILABLE_BODY);
-  if (pageExpired(page.createdAt, now())) return removedReply(pages.access, user.userId, page, new Date(page.createdAt.getTime() + PAGE_DAYS * DAY_MS));
+  const removedAt = new Date(page.createdAt.getTime() + PAGE_DAYS * DAY_MS);
+  if (pageExpired(page.createdAt, now())) return removedReply(pages.access, user.userId, page, removedAt);
   if (!(await mayOpenPage(pages.access, user.userId, page))) return jsonReply(403, NOT_AVAILABLE_BODY);
+  // The gate's lookups can take long enough for the page to pass its age: it is read as removed then.
+  if (pageExpired(page.createdAt, now())) return jsonReply(410, { state: 'removed', removedAt: removedAt.toISOString() });
   return jsonReply(200, {
     question: page.question,
     createdAt: page.createdAt.toISOString(),
-    removeAt: new Date(page.createdAt.getTime() + PAGE_DAYS * DAY_MS).toISOString(),
+    removeAt: removedAt.toISOString(),
     markdown: page.markdown,
   });
 }

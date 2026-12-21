@@ -1441,6 +1441,10 @@ export class PrismaStore extends PrismaReminderStore implements Store {
     };
   }
 
+  async deleteAnswerPage(id: string): Promise<void> {
+    await this.prisma.$executeRaw`DELETE FROM "answer_pages" WHERE "id" = ${id}`;
+  }
+
   async getAnswerPageTombstone(id: string): Promise<AnswerPageTombstone | null> {
     const rows = await this.prisma.$queryRaw<{ id: string; chat_id: bigint; asker_id: bigint; required_tier: PageTier; deleted_at: Date }[]>`
       SELECT "id", "chat_id", "asker_id", "required_tier", "deleted_at" FROM "answer_page_tombstones" WHERE "id" = ${id}`;

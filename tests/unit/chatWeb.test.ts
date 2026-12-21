@@ -59,7 +59,7 @@ interface Started {
 
 const PAGES = { origin: 'rais.example.org', shortName: 'rais_app' };
 
-async function start(options: { chat?: boolean; pages?: boolean; siteDir?: string } = {}): Promise<Started> {
+async function start(options: { chat?: boolean; pages?: boolean; siteDir?: string; sleep?: (ms: number) => Promise<void> } = {}): Promise<Started> {
   const h = await createHarness({ register, ...(options.pages === true ? { pages: PAGES } : {}) });
   h.tg.setStatus(MEMBERS, MEMBER.id, 'member');
   h.tg.setStatus(MEMBERS, OFFICER.id, 'member');
@@ -76,7 +76,7 @@ async function start(options: { chat?: boolean; pages?: boolean; siteDir?: strin
     ...(options.siteDir === undefined ? {} : { siteDir: options.siteDir }),
     ...(options.chat === false
       ? {}
-      : { chat: { answer: { ...h.app.answerDeps, botUsername: () => h.app.bot.botInfo.username }, api: h.app.bot.api, botToken: TOKEN, now } }),
+      : { chat: { answer: { ...h.app.answerDeps, botUsername: () => h.app.bot.botInfo.username }, api: h.app.bot.api, botToken: TOKEN, now, ...(options.sleep === undefined ? {} : { sleep: options.sleep }) } }),
   });
   return { h, port: server.port, clockReads };
 }
@@ -502,6 +502,70 @@ describe('chat post', () => {
     expect(res.status).toBe(403);
     expect(res.body).toBe(REFUSED);
     expect(h.tg.messagesTo(MEMBERS)).toEqual([]);
+  });
+
+  it('waits out a 429 on a post and sends it once the poster still holds access', async () => {
+    const waits: number[] = [];
+    const { h, port } = await start({ sleep: (ms) => (waits.push(ms), Promise.resolve()) });
+    const answerId = await answered(h, port, MEMBER.id, 'Membership costs 20 EUR a year.', 'post-429-ok-001');
+    h.tg.rateLimitNext('sendMessage', 5);
+
+    const res = await share(h, port, MEMBER.id, answerId, MEMBERS);
+
+    expect(res.status).toBe(200);
+    expect(waits).toEqual([5000]);
+    expect(h.tg.messagesTo(MEMBERS).map((message) => message.payload.text)).toEqual(['Membership costs 20 EUR a year.']);
+  });
+
+  it('sends nothing after a 429 wait during which the poster left the target group', async () => {
+    const leave = { run: (): void => undefined };
+    const { h, port } = await start({ sleep: () => (leave.run(), Promise.resolve()) });
+    leave.run = () => h.tg.setStatus(MEMBERS, MEMBER.id, 'left');
+    const answerId = await answered(h, port, MEMBER.id, 'Membership costs 20 EUR a year.', 'post-429-left-1');
+    h.tg.rateLimitNext('sendMessage', 5);
+
+    const res = await share(h, port, MEMBER.id, answerId, MEMBERS);
+
+    expect(res.status).toBe(403);
+    expect(res.body).toBe(REFUSED);
+    expect(h.tg.messagesTo(MEMBERS)).toEqual([]);
+  });
+
+  it('refuses a page answer whose page passes 30 days between the check and the send', async () => {
+    const { h, port } = await start({ pages: true });
+    const answerId = await answered(h, port, MEMBER.id, LONG, 'post-ages-00001');
+    h.now.value = new Date(h.now.value.getTime() + 30 * 24 * 60 * 60 * 1000 - 1);
+    const store = h.app.answerDeps.store;
+    const original = store.createAnswerPage.bind(store);
+    vi.spyOn(store, 'createAnswerPage').mockImplementation(async (page) => {
+      h.now.value = new Date(h.now.value.getTime() + 2);
+      return original(page);
+    });
+
+    const res = await share(h, port, MEMBER.id, answerId, MEMBERS);
+
+    expect(res.status).toBe(403);
+    expect(res.body).toBe(REFUSED);
+    expect(h.tg.messagesTo(MEMBERS)).toEqual([]);
+  });
+
+  it('deletes the group page of a post refused after the page was stored', async () => {
+    const { h, port } = await start({ pages: true });
+    const answerId = await answered(h, port, MEMBER.id, LONG, 'post-dropped-01');
+    const store = h.app.answerDeps.store;
+    const original = store.createAnswerPage.bind(store);
+    const created: string[] = [];
+    vi.spyOn(store, 'createAnswerPage').mockImplementation(async (page) => {
+      created.push(page.id);
+      h.tg.setStatus(MEMBERS, MEMBER.id, 'left');
+      return original(page);
+    });
+
+    const res = await share(h, port, MEMBER.id, answerId, MEMBERS);
+
+    expect(res.status).toBe(403);
+    expect(created).toHaveLength(1);
+    expect(await h.rawStore.getAnswerPage(created[0]!)).toBeNull();
   });
 
   it('refuses the eleventh post within ten minutes with the rate-limit body', async () => {

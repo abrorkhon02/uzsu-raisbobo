@@ -1568,6 +1568,11 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     return Promise.resolve(page === undefined ? null : structuredClone(page));
   }
 
+  deleteAnswerPage(id: string): Promise<void> {
+    this.answerPages.delete(id);
+    return Promise.resolve();
+  }
+
   getAnswerPageTombstone(id: string): Promise<AnswerPageTombstone | null> {
     const tombstone = this.answerPageTombstones.get(id);
     return Promise.resolve(tombstone === undefined ? null : structuredClone(tombstone));

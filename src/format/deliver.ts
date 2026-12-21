@@ -1,11 +1,12 @@
 import { GrammyError, InlineKeyboard, type Api } from 'grammy';
+import { withoutRetry } from '../bot/rateLimitRetry';
 import type { Logger } from '../logger';
 import type { pageLink } from '../pages/answerPages';
 import { placementOptions, type Placement } from '../services/actions';
 import { parseAnswer, sourceButtons, type AnswerSource, type AnswerTier } from './answer';
 import { DETAILS_TITLE, OPEN_FULL_ANSWER_BUTTON } from '../copy';
 import { escapeText, expandableQuote, htmlToPlain, toPlainText, toTelegramHtml } from './html';
-import { splitMessage, truncate, visibleLength, TELEGRAM_MAX_TEXT } from '../text';
+import { splitMessage, truncate, visibleLength, TELEGRAM_MAX_TEXT, type Sleep } from '../text';
 import { filterLinks, filterPlainLinks, inertAddresses, type LinkPolicy } from './links';
 import { splitHtml } from './split';
 
@@ -119,6 +120,49 @@ export interface DeliverOptions {
   screen?: OutputScreen;
   /** A long answer already stored as a page (`keepAnswer`): only its summary is sent, with the page button; see `deliverAnswer`. Never set with a screen. */
   paged?: { summary: string; button: PageButton };
+  /** Makes every send of this answer guarded; see `GuardedRetry`. */
+  guarded?: GuardedRetry;
+}
+
+/**
+ * The 429 rule of a guarded send. Every message goes out with a signal the
+ * transport never retries; a 429 is waited out here instead, at most
+ * `maxAttempts` times and only for a `retry_after` up to `maxDelaySeconds`,
+ * and `allowed` runs again after each wait, before the retry. A refusal then
+ * stops the answer as any other refusal does.
+ */
+export interface GuardedRetry {
+  sleep: Sleep;
+  maxAttempts: number;
+  maxDelaySeconds: number;
+}
+
+/** Thrown by a guarded sender when the guard refuses after a 429 wait; it stops the answer quietly. */
+class GuardRefused extends Error {}
+
+/** Seconds Telegram asks to wait for a 429, or null for any other error. */
+function retryAfter(error: unknown): number | null {
+  if (!(error instanceof GrammyError) || error.error_code !== 429) return null;
+  return error.parameters.retry_after ?? null;
+}
+
+/** `api` with every sendMessage made under the rule of `retry`, checking `allowed` after each wait. */
+function guardedSender(api: SendApi, allowed: () => Promise<boolean>, retry: GuardedRetry): SendApi {
+  return {
+    sendMessage: async (chatId, text, other) => {
+      for (let attempt = 0; ; attempt += 1) {
+        try {
+          const signal = withoutRetry(new AbortController().signal) as unknown as Parameters<Api['sendMessage']>[3];
+          return await api.sendMessage(chatId, text, other, signal);
+        } catch (error) {
+          const wait = retryAfter(error);
+          if (wait === null || wait > retry.maxDelaySeconds || attempt >= retry.maxAttempts) throw error;
+          await retry.sleep(wait * 1000);
+          if (!(await allowed())) throw new GuardRefused();
+        }
+      }
+    },
+  };
 }
 
 /** A check on the final text of an answer: `refuses` judges one text, and `withheld` is sent and recorded in place of a refused answer. */
@@ -143,7 +187,8 @@ export interface OutputScreen {
  * of them, only its `withheld` line is sent and recorded.
  */
 export async function deliverAnswer(options: DeliverOptions, text: string, sources: readonly AnswerSource[]): Promise<void> {
-  const { api, logger, placement, allowed, tier, links } = options;
+  const { logger, placement, allowed, tier, links } = options;
+  const api = options.guarded === undefined ? options.api : guardedSender(options.api, allowed, options.guarded);
   const paged = options.screen === undefined ? (options.paged ?? null) : null;
   const { summary, details } = paged === null ? parseAnswer(text, tier) : { summary: paged.summary, details: null };
   // A member answer shows only pages members can still read.
@@ -179,6 +224,9 @@ export async function deliverAnswer(options: DeliverOptions, text: string, sourc
           plainPiece: (piece) => filterPlainLinks(piece, links),
         },
       );
+    } catch (error) {
+      if (error instanceof GuardRefused) return false;
+      throw error;
     } finally {
       if (held !== null) options.sent?.(held[0], held[1], true);
     }
