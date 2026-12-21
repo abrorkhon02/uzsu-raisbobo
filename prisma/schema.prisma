@@ -721,6 +721,8 @@ model AnswerPage {
   requiredTier String           @map("required_tier") @db.VarChar(8)
   question     String           @db.VarChar(300)
   markdown     String
+  // Set only by Post to chat: the page opens for the target group, not only its asker.
+  posted       Boolean          @default(false)
   createdAt    DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
 
   @@index([createdAt])
@@ -735,6 +737,8 @@ model AnswerPageTombstone {
   askerId      BigInt   @map("asker_id")
   // exec, officer or member (CHECK in the migration), as on the page.
   requiredTier String   @map("required_tier") @db.VarChar(8)
+  // As on the page.
+  posted       Boolean  @default(false)
   deletedAt    DateTime @map("deleted_at") @db.Timestamptz(3)
 
   @@index([deletedAt])

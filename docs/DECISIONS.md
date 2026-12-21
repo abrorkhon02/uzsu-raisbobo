@@ -301,3 +301,10 @@ Decision: when DeepSeek is in its peak hours, the review seat it would fill goes
 Why: owner's word, 2026-12-21 ("Use a different family reviewer if the deepseek is on its peak hours").
 Status: in force; recorded in the review-committee skill.
 Overrules: none.
+
+### D-040 2026-12-21 A posted answer page opens for its group
+
+Decision: a page created by the Mini App's Post to chat action opens for any current member of the group it was posted to who holds at least the page's rank. Every other page, including a page Rais made by answering in a group, stays for its asker only.
+Why: owner's word, 2026-12-21 ("if you don't want it posted, don't post it").
+Status: in force from the PR that carries this entry.
+Overrules: D-037, for Post to chat pages only.

@@ -68,6 +68,7 @@ export function page(id: string, overrides: Partial<AnswerPage> = {}): AnswerPag
     askerId: EXEC,
     threadId: null,
     requiredTier: 'exec',
+    posted: false,
     question: 'Who is on the Bonn team?',
     markdown: 'Summary.\n\n- Aziza\n- Bek',
     createdAt: new Date(NOW.getTime() - 2 * DAY),

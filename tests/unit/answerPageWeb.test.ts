@@ -13,6 +13,8 @@ const PRIVATE_ID = 'privprivprivprivpriv_-';
 const OLD_ID = 'oldoldoldoldoldoldold_';
 const MISSING_ID = 'missmissmissmissmiss_-';
 const EXPIRED_ID = 'expiexpiexpiexpiexpi_-';
+const POSTED_ID = 'postpostpostpostpost_-';
+const POSTED_OLD_ID = 'postoldpostoldpostold_';
 const PEER_ID = 'peerpeerpeerpeerpeer_-';
 const PEER_OLD_ID = 'peolpeolpeolpeolpeol_-';
 
@@ -33,6 +35,7 @@ async function start(pageAccess = access, wrap: (inner: Store) => Store = (inner
   await store.createAnswerPage(page(OLD_ID, { createdAt: new Date(NOW.getTime() - 31 * DAY) }));
   await store.createAnswerPage(page(PEER_ID, { askerId: OFFICER, requiredTier: 'member' }));
   await store.createAnswerPage(page(PEER_OLD_ID, { askerId: OFFICER, requiredTier: 'member', createdAt: new Date(NOW.getTime() - 31 * DAY) }));
+  await store.createAnswerPage(page(POSTED_OLD_ID, { askerId: OFFICER, posted: true, createdAt: new Date(NOW.getTime() - 31 * DAY) }));
   await purgeAnswerPages({ store, logger: createLogger('silent'), clock: () => NOW });
   clock = NOW;
   server = await startWebServer({ port: 0, logger, calendar: null, pages: { store: wrap(store), access: pageAccess, botToken: TOKEN, now: () => clock } });
@@ -151,6 +154,29 @@ describe('answer page API', () => {
     const res = await open(port, EXPIRED_ID, signed(OFFICER));
     expect(res.status).toBe(403);
     expect(res.body).toBe(REFUSED);
+  });
+
+  it('opens a posted group page for a same-group peer with the rank', async () => {
+    const port = await start();
+    await store.createAnswerPage(page(POSTED_ID, { askerId: OFFICER, posted: true }));
+    const res = await open(port, POSTED_ID, signed(EXEC));
+    expect(res.status).toBe(200);
+    expect((JSON.parse(res.body) as { markdown: string }).markdown).toBe('Summary.\n\n- Aziza\n- Bek');
+  });
+
+  it('refuses a posted group page with the common 403 to a same-group peer below the rank', async () => {
+    const port = await start();
+    await store.createAnswerPage(page(POSTED_ID, { posted: true }));
+    const res = await open(port, POSTED_ID, signed(OFFICER));
+    expect(res.status).toBe(403);
+    expect(res.body).toBe(REFUSED);
+  });
+
+  it('answers 410 for a purged posted page to a peer with the rank', async () => {
+    const port = await start();
+    const res = await open(port, POSTED_OLD_ID, signed(EXEC));
+    expect(res.status).toBe(410);
+    expect(JSON.parse(res.body)).toEqual({ state: 'removed', removedAt: NOW.toISOString() });
   });
 
   it('refuses a missing or non-string initData with the common 403', async () => {

@@ -689,6 +689,8 @@ export interface AnswerPage {
   askerId: number;
   threadId: number | null;
   requiredTier: PageTier;
+  /** Set only by Post to chat: the page opens for the target group, not only its asker. */
+  posted: boolean;
   /** The question, cut short; the page title. */
   question: string;
   /** The full model answer, summary and details. */
@@ -702,6 +704,8 @@ export interface AnswerPageTombstone {
   chatId: number;
   askerId: number;
   requiredTier: PageTier;
+  /** Set only by Post to chat: the page opens for the target group, not only its asker. */
+  posted: boolean;
   deletedAt: Date;
 }
 

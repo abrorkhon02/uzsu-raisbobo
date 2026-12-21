@@ -1602,7 +1602,7 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     for (const [id, row] of this.answerPages) {
       if (row.createdAt >= pagesBefore) continue;
       this.answerPages.delete(id);
-      this.answerPageTombstones.set(id, { id, chatId: row.chatId, askerId: row.askerId, requiredTier: row.requiredTier, deletedAt: now });
+      this.answerPageTombstones.set(id, { id, chatId: row.chatId, askerId: row.askerId, requiredTier: row.requiredTier, posted: row.posted, deletedAt: now });
       pages += 1;
     }
     return Promise.resolve({ pages, tombstones });

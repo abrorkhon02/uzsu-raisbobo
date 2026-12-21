@@ -605,7 +605,7 @@ Telegram messages runs on the page Markdown before it is stored.
 **Access.** A page opens only after three checks, all fresh and never cached.
 The Telegram initData signature must be valid. The reader must be the person
 who asked, and still a member of the chat the answer came from, so a page from a
-group opens for its asker only, like a private chat page.
+group opens for its asker only, like a private chat page, except a page made by the Mini App's Post to chat, which opens for any current member of the target group holding at least its rank.
 The reader must hold at least the access rank the answer was given under. Every
 refusal is the same 403 `{"state":"not_available"}`.
 

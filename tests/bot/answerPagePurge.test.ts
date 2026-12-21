@@ -15,7 +15,7 @@ const DAY = 24 * 60 * 60 * 1000;
 const daysAgo = (days: number): Date => new Date(NOW.getTime() - days * DAY);
 
 function page(id: string, createdAt: Date): AnswerPage {
-  return { id, chatId: -1001000000001, askerId: 11, threadId: null, requiredTier: 'exec', question: 'Who is on the Bonn team?', markdown: 'Summary.\n\nDetails.', createdAt };
+  return { id, chatId: -1001000000001, askerId: 11, threadId: null, requiredTier: 'exec', posted: false, question: 'Who is on the Bonn team?', markdown: 'Summary.\n\nDetails.', createdAt };
 }
 
 const OLD = 'oldoldoldoldoldoldold_';
@@ -45,7 +45,7 @@ describe('the hourly answer page purge', () => {
 
     expect(result).toEqual({ pages: 1, tombstones: 0 });
     expect(await store.getAnswerPage(OLD)).toBeNull();
-    expect(await store.getAnswerPageTombstone(OLD)).toEqual({ id: OLD, chatId: -1001000000001, askerId: 11, requiredTier: 'exec', deletedAt: NOW });
+    expect(await store.getAnswerPageTombstone(OLD)).toEqual({ id: OLD, chatId: -1001000000001, askerId: 11, requiredTier: 'exec', posted: false, deletedAt: NOW });
     expect(await store.getAnswerPage(FRESH)).toMatchObject({ id: FRESH, markdown: 'Summary.\n\nDetails.' });
     expect(await store.getAnswerPageTombstone(FRESH)).toBeNull();
     expect(await store.getAnswerPage(JUST_IN)).not.toBeNull();
@@ -64,7 +64,7 @@ describe('the hourly answer page purge', () => {
 
     expect(result).toEqual({ pages: 0, tombstones: 1 });
     expect(await store.getAnswerPageTombstone(OLD)).toBeNull();
-    expect(await store.getAnswerPageTombstone(EDGE)).toEqual({ id: EDGE, chatId: -1001000000001, askerId: 11, requiredTier: 'exec', deletedAt: daysAgo(179) });
+    expect(await store.getAnswerPageTombstone(EDGE)).toEqual({ id: EDGE, chatId: -1001000000001, askerId: 11, requiredTier: 'exec', posted: false, deletedAt: daysAgo(179) });
   });
 
   it('runs once per Berlin hour, and logs counts and the key date only', async () => {

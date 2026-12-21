@@ -46,58 +46,73 @@ function accessWith(statuses: Record<string, string | Error>): Access {
 describe('who may open an answer page', () => {
   it('opens a private-chat page for the asker only', async () => {
     const access = accessWith({ [`${MEMBERS_GROUP}:${MEMBER}`]: 'member', [`${MEMBERS_GROUP}:${OFFICER}`]: 'member' });
-    const page = { chatId: MEMBER, askerId: MEMBER, requiredTier: 'member' as const };
+    const page = { chatId: MEMBER, askerId: MEMBER, requiredTier: 'member' as const, posted: false };
     expect(await mayOpenPage(access, MEMBER, page)).toBe(true);
     expect(await mayOpenPage(access, OFFICER, page)).toBe(false);
   });
 
   it('refuses the asker their own private exec page once they are only a member', async () => {
     const access = accessWith({ [`${EXEC_GROUP}:${EXEC}`]: 'left', [`${MEMBERS_GROUP}:${EXEC}`]: 'member' });
-    expect(await mayOpenPage(access, EXEC, { chatId: EXEC, askerId: EXEC, requiredTier: 'exec' })).toBe(false);
+    expect(await mayOpenPage(access, EXEC, { chatId: EXEC, askerId: EXEC, requiredTier: 'exec', posted: false })).toBe(false);
   });
 
   it('opens an exec page in the exec group for an exec who is in it', async () => {
     const access = accessWith({ [`${EXEC_GROUP}:${EXEC}`]: 'member' });
-    expect(await mayOpenPage(access, EXEC, { chatId: EXEC_GROUP, askerId: EXEC, requiredTier: 'exec' })).toBe(true);
+    expect(await mayOpenPage(access, EXEC, { chatId: EXEC_GROUP, askerId: EXEC, requiredTier: 'exec', posted: false })).toBe(true);
   });
 
   it('keeps an exec page closed to an officer in the same group', async () => {
     const access = accessWith({ [`${EXEC_GROUP}:${OFFICER}`]: 'member' });
-    expect(await mayOpenPage(access, OFFICER, { chatId: EXEC_GROUP, askerId: EXEC, requiredTier: 'exec' })).toBe(false);
+    expect(await mayOpenPage(access, OFFICER, { chatId: EXEC_GROUP, askerId: EXEC, requiredTier: 'exec', posted: false })).toBe(false);
   });
 
   it('keeps a group page closed to another exec in the same group', async () => {
     const access = accessWith({ [`${EXEC_GROUP}:${EXEC}`]: 'member', [`${EXEC_GROUP}:${EXEC_TWO}`]: 'member' });
-    expect(await mayOpenPage(access, EXEC_TWO, { chatId: EXEC_GROUP, askerId: EXEC, requiredTier: 'exec' })).toBe(false);
+    expect(await mayOpenPage(access, EXEC_TWO, { chatId: EXEC_GROUP, askerId: EXEC, requiredTier: 'exec', posted: false })).toBe(false);
+  });
+
+  it('opens a posted exec page for another exec in the group', async () => {
+    const access = accessWith({ [`${EXEC_GROUP}:${EXEC}`]: 'member', [`${EXEC_GROUP}:${EXEC_TWO}`]: 'member' });
+    expect(await mayOpenPage(access, EXEC_TWO, { chatId: EXEC_GROUP, askerId: EXEC, requiredTier: 'exec', posted: true })).toBe(true);
+  });
+
+  it('keeps a posted exec page closed to an officer in the group', async () => {
+    const access = accessWith({ [`${EXEC_GROUP}:${OFFICER}`]: 'administrator' });
+    expect(await mayOpenPage(access, OFFICER, { chatId: EXEC_GROUP, askerId: EXEC, requiredTier: 'exec', posted: true })).toBe(false);
+  });
+
+  it('keeps a posted page closed to an exec who is not in the group', async () => {
+    const access = accessWith({ [`${EXEC_GROUP}:${EXEC}`]: 'member' });
+    expect(await mayOpenPage(access, EXEC_TWO, { chatId: EXEC_GROUP, askerId: EXEC, requiredTier: 'exec', posted: true })).toBe(false);
   });
 
   it('keeps a member page closed to another member of the same members group', async () => {
     const access = accessWith({ [`${MEMBERS_GROUP}:${MEMBER}`]: 'member', [`${MEMBERS_GROUP}:${MEMBER_TWO}`]: 'member' });
-    expect(await mayOpenPage(access, MEMBER_TWO, { chatId: MEMBERS_GROUP, askerId: MEMBER, requiredTier: 'member' })).toBe(false);
+    expect(await mayOpenPage(access, MEMBER_TWO, { chatId: MEMBERS_GROUP, askerId: MEMBER, requiredTier: 'member', posted: false })).toBe(false);
   });
 
   it('opens an officer page for that officer', async () => {
     const access = accessWith({ [`${EXEC_GROUP}:${OFFICER}`]: 'administrator' });
-    expect(await mayOpenPage(access, OFFICER, { chatId: EXEC_GROUP, askerId: OFFICER, requiredTier: 'officer' })).toBe(true);
+    expect(await mayOpenPage(access, OFFICER, { chatId: EXEC_GROUP, askerId: OFFICER, requiredTier: 'officer', posted: false })).toBe(true);
   });
 
   it('opens a member page in a members group for a member of it', async () => {
     const access = accessWith({ [`${MEMBERS_GROUP}:${MEMBER}`]: 'member' });
-    expect(await mayOpenPage(access, MEMBER, { chatId: MEMBERS_GROUP, askerId: MEMBER, requiredTier: 'member' })).toBe(true);
+    expect(await mayOpenPage(access, MEMBER, { chatId: MEMBERS_GROUP, askerId: MEMBER, requiredTier: 'member', posted: false })).toBe(true);
   });
 
   it('refuses someone who has left the group', async () => {
     const access = accessWith({ [`${MEMBERS_GROUP}:${MEMBER}`]: 'left' });
-    expect(await mayOpenPage(access, MEMBER, { chatId: MEMBERS_GROUP, askerId: MEMBER, requiredTier: 'member' })).toBe(false);
+    expect(await mayOpenPage(access, MEMBER, { chatId: MEMBERS_GROUP, askerId: MEMBER, requiredTier: 'member', posted: false })).toBe(false);
   });
 
   it('refuses a group the register does not list, even for a member of it', async () => {
     const access = accessWith({ [`${OTHER_GROUP}:${MEMBER}`]: 'member' });
-    expect(await mayOpenPage(access, MEMBER, { chatId: OTHER_GROUP, askerId: MEMBER, requiredTier: 'member' })).toBe(false);
+    expect(await mayOpenPage(access, MEMBER, { chatId: OTHER_GROUP, askerId: MEMBER, requiredTier: 'member', posted: false })).toBe(false);
   });
 
   it('refuses when Telegram cannot answer', async () => {
     const access = accessWith({ [`${EXEC_GROUP}:${EXEC}`]: new Error('network down') });
-    expect(await mayOpenPage(access, EXEC, { chatId: EXEC_GROUP, askerId: EXEC, requiredTier: 'exec' })).toBe(false);
+    expect(await mayOpenPage(access, EXEC, { chatId: EXEC_GROUP, askerId: EXEC, requiredTier: 'exec', posted: false })).toBe(false);
   });
 });
