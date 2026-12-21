@@ -28,7 +28,7 @@ export async function askAssistant(deps: Pick<MessageHandlerOptions, 'assistant'
   }
 }
 
-export type AnswerTurnDeps = Pick<MessageHandlerOptions, 'access' | 'assistant' | 'lock' | 'logger' | 'store' | 'memory' | 'clock' | 'linkTargets' | 'memberVisible' | 'pages'> & {
+export type AnswerTurnDeps = Pick<MessageHandlerOptions, 'access' | 'details' | 'assistant' | 'lock' | 'logger' | 'store' | 'memory' | 'clock' | 'linkTargets' | 'memberVisible' | 'pages'> & {
   /** The bot's own username, once known: t.me links to it stay clickable, as in the chat. */
   botUsername?: () => string | undefined;
 };
@@ -90,6 +90,8 @@ export type AnswerTurnResult =
       /** `card_in_chat`: the answer is a card posted in the private chat. */
       notice?: 'card_in_chat';
     }
+  /** The details form comes first: nothing was stored, asked or counted. */
+  | { kind: 'details'; rank: AnswerRank }
   /** The member's daily cap is used up: nothing was stored or asked, and there is no question. */
   | { kind: 'limit'; rank: AnswerRank }
   /**
@@ -117,7 +119,8 @@ function replyBlock(quote: string): string {
 
 /**
  * One question asked in the web chat, answered as the private chat answers it: the tier is read fresh, a user without
- * one is refused before anything is stored or asked, and the turn runs under the same lock key as the user's private
+ * one is refused before anything is stored or asked, one who has to fill in the details form first gets that result
+ * instead, and the turn runs under the same lock key as the user's private
  * chat, so the two never interleave. The question and the answer are stored as rows of the private chat with
  * allocated ids, the answer tied to the question. A model answer passes the code screen and the link rule before it
  * is returned or stored; a long one is stored whole as a page and returned as its summary. A follow-up to an answer
@@ -142,6 +145,7 @@ export async function answerTurn(deps: AnswerTurnDeps, input: AnswerTurnInput): 
         if (TIER_RANK[pathRank(path)] < TIER_RANK[input.followUp.requiredTier]) return { kind: 'refused' } as const;
         rank = pathRank(path);
       }
+      if ((await deps.details.need(input.userId)) === 'required') return { kind: 'details', rank };
       return runTurn(deps, input, path, rank);
     });
   } catch (error) {

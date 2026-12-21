@@ -21,8 +21,8 @@ export interface ChatDeps {
 
 export type ChatAction = 'send' | 'history' | 'targets' | 'post';
 
-/** The result of one chat call: a body to send, a refusal that answers the one 403 body, a request over a limit, or a malformed request. */
-export type ChatOutcome = { kind: 'ok'; body: unknown; count?: number } | { kind: 'partial'; count: number } | { kind: 'refused' } | { kind: 'limited' } | { kind: 'bad_request' };
+/** The result of one chat call: a body to send, a refusal that answers the one 403 body, the details form that comes first, a request over a limit, or a malformed request. */
+export type ChatOutcome = { kind: 'ok'; body: unknown; count?: number } | { kind: 'partial'; count: number } | { kind: 'refused' } | { kind: 'details' } | { kind: 'limited' } | { kind: 'bad_request' };
 
 export interface ChatApi {
   handle(action: ChatAction, userId: number, body: Record<string, unknown>): Promise<ChatOutcome>;
@@ -45,7 +45,7 @@ interface ReplayEntry {
   at: number;
   /** The day's request slot this send holds; it outlives a failed turn, so a retry of the same send takes no second one. */
   claim: SlotClaim;
-  /** The turn's result, still running or kept for replay; undefined once the turn failed or was refused, and a retry runs again. */
+  /** The turn's result, still running or kept for replay; undefined once the turn failed, was refused or needs the details form, and a retry runs again. */
   sent: Promise<AnswerTurnResult> | undefined;
   /** The answer page the send followed up on; a retry must name the same one, and the page is checked again before its result goes back. */
   pageId: string | undefined;
@@ -137,12 +137,12 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     // Deleted first so the entry moves to the newest position, which the pruning relies on.
     replays.delete(key);
     replays.set(key, entry);
-    // A turn that failed or was refused is not replayed, but the slot it took stays with the key.
+    // A turn that failed, was refused or waits for the details form is not replayed, but the slot it took stays with the key.
     const release = (): void => {
       if (replays.get(key) === entry) entry.sent = undefined;
     };
     sent.then((outcome) => {
-      if (outcome.kind === 'refused' || outcome.kind === 'failed') release();
+      if (outcome.kind === 'refused' || outcome.kind === 'details' || outcome.kind === 'failed') release();
     }, release);
     return sent;
   };
@@ -198,6 +198,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     }
     // The refusal above is decided first: a turn that failed is a server error only for a caller who still holds its rank.
     if (result.kind === 'failed') throw result.error;
+    if (result.kind === 'details') return { kind: 'details' };
     // Over the daily cap: nothing was stored, so there is no question to show, only the limit.
     if (result.kind === 'limit') return { kind: 'ok', body: { answer: null, notice: 'limit' } };
     const answerRow = result.answer;

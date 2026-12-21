@@ -1,6 +1,7 @@
 import { Composer, type InlineKeyboard } from 'grammy';
 import type { BotContext } from '../bot/context';
 import type { Clock } from '../clock';
+import type { DetailsService } from '../details/service';
 import type { LinearClient } from '../linear/types';
 import type { Logger } from '../logger';
 import type { People } from '../people';
@@ -21,6 +22,8 @@ export interface PrivateOptions {
   reminderHour: number;
   /** Where the pause and resume posts go. */
   departments: DepartmentsConfig;
+  /** /tasks waits for the details form; the other commands do not. */
+  details: DetailsService;
   /** With the access register: only an exec right now uses these commands; anyone else goes on to the question path. */
   execGate?: ExecGate;
 }
@@ -37,7 +40,7 @@ const PRIVATE_COMMANDS = ['pause', 'resume', 'help', 'tasks'];
  * member tier, anyone else silence.
  */
 export function privateComposer(options: PrivateOptions): Composer<BotContext> {
-  const { store, people, doneStateName, reminderHour } = options;
+  const { store, people, doneStateName, reminderHour, details, execGate } = options;
   const composer = new Composer<BotContext>();
   const priv = composer.chatType('private');
 
@@ -71,17 +74,23 @@ export function privateComposer(options: PrivateOptions): Composer<BotContext> {
     await say(ctx, copy.help(reminderHour, doneStateName));
   });
 
-  priv.command('tasks', async (ctx) => {
+  priv.command('tasks', async function answerTasks(ctx): Promise<void> {
     const member = await identify(ctx, store, people);
     if (!member) {
       await say(ctx, copy.notForYou);
       return;
     }
+    const userId = ctx.from.id;
+    // A held /tasks may run hours later, so the exec rule is asked again past the cache.
+    const resume = async (): Promise<void> => {
+      if (execGate && (await execGate(userId, ctx.chat.id, { fresh: true })) !== 'allowed') return;
+      await answerTasks(ctx);
+    };
+    if (!(await details.admit({ audience: { kind: 'private', userId, rank: 'exec' }, placement: {}, resume }))) return;
     const reply = await commandsFor.tasks(member);
     await say(ctx, reply.text, reply.keyboard);
   });
 
-  const execGate = options.execGate;
   if (!execGate) return composer;
   const gated = new Composer<BotContext>();
   gated

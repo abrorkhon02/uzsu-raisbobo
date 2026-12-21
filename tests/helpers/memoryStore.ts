@@ -51,6 +51,9 @@ import type {
   Idea,
   IdeaFilter,
   NewDevMessage,
+  NewMemberDetails,
+  MemberDetails,
+  DetailsStanding,
   NewIdea,
   ChatReminder,
   ReminderFilter,
@@ -96,6 +99,9 @@ export class MemoryStore extends MemoryReminderStore implements Store {
   readonly register = new Map<string, RegisterPerson>();
   /** Register ids whose Telegram id was attached by username alone; mirrors telegram_id_by_username. */
   readonly telegramIdByUsername = new Set<string>();
+  /** Register ids that existed when the details form went live; mirrors before_details. */
+  readonly beforeDetails = new Set<string>();
+  readonly memberDetails = new Map<number, MemberDetails>();
   readonly polls = new Map<string, Poll>();
   readonly chatReminders = new Map<string, ChatReminder>();
   readonly devMessages = new Map<string, NewDevMessage & { id: string; readAt: Date | null }>();
@@ -855,6 +861,24 @@ export class MemoryStore extends MemoryReminderStore implements Store {
           (fields.telegramUsername != null && p.telegramUsername === normalizeUsername(fields.telegramUsername)) ||
           (fields.email != null && p.email === normalizeEmail(fields.email))),
     );
+  }
+
+  getMemberDetails(telegramId: number): Promise<MemberDetails | null> {
+    return Promise.resolve(structuredClone(this.memberDetails.get(telegramId) ?? null));
+  }
+
+  saveMemberDetails({ now, ...typed }: NewMemberDetails): Promise<void> {
+    const createdAt = this.memberDetails.get(typed.telegramId)?.createdAt ?? now;
+    this.memberDetails.set(typed.telegramId, { ...typed, email: normalizeEmail(typed.email), createdAt, updatedAt: now });
+    return Promise.resolve();
+  }
+
+  detailsStanding(telegramId: number): Promise<DetailsStanding> {
+    const row = [...this.register.values()].find((entry) => entry.telegramId === telegramId);
+    return Promise.resolve({
+      submitted: this.memberDetails.has(telegramId),
+      register: row === undefined ? null : { beforeDetails: this.beforeDetails.has(row.id), email: row.email, role: row.role },
+    });
   }
 
   insertRegisterPerson(person: NewRegisterPerson): Promise<RegisterPerson | null> {

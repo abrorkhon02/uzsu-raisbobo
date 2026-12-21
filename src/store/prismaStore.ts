@@ -36,6 +36,9 @@ import type {
   IdeaStatus,
   IdeaTier,
   NewDevMessage,
+  NewMemberDetails,
+  MemberDetails,
+  DetailsStanding,
   NewIdea,
   ChatMessageQuery,
   ChatContextQuery,
@@ -1010,6 +1013,25 @@ export class PrismaStore extends PrismaReminderStore implements Store {
     if (rows.length === 0) return [];
     const full = await this.prisma.registerPerson.findMany({ where: { id: { in: rows.map((row) => row.id) } } });
     return full.map(toRegisterPerson);
+  }
+
+  async getMemberDetails(telegramId: number): Promise<MemberDetails | null> {
+    const row = await this.prisma.memberDetails.findUnique({ where: { telegramId: BigInt(telegramId) } });
+    return row && { ...row, telegramId: Number(row.telegramId) };
+  }
+
+  async saveMemberDetails(details: NewMemberDetails): Promise<void> {
+    const telegramId = BigInt(details.telegramId);
+    const typed = { fullName: details.fullName, email: normalizeEmail(details.email), position: details.position, updatedAt: details.now };
+    await this.prisma.memberDetails.upsert({ where: { telegramId }, create: { telegramId, ...typed, createdAt: details.now }, update: typed });
+  }
+
+  async detailsStanding(telegramId: number): Promise<DetailsStanding> {
+    const [submitted, register] = await Promise.all([
+      this.prisma.memberDetails.count({ where: { telegramId: BigInt(telegramId) } }),
+      this.prisma.registerPerson.findUnique({ where: { telegramId: BigInt(telegramId) }, select: { beforeDetails: true, email: true, role: true } }),
+    ]);
+    return { submitted: submitted > 0, register };
   }
 
   async insertRegisterPerson(person: NewRegisterPerson): Promise<RegisterPerson | null> {

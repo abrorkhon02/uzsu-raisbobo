@@ -76,7 +76,7 @@ export function testPrisma(): PrismaClient {
 export async function truncateAll(prisma: PrismaClient): Promise<void> {
   await prisma.$executeRawUnsafe(
     'TRUNCATE TABLE "pending_actions", "action_log", "usage_records", "member_daily_usage", "web_search_daily_usage", "job_runs", "knowledge_pages", "mail_cursors", "application_cursors", "application_alert_deliveries", ' +
-      '"reminder_people", "sent_reminders", "issue_mutes", "seen_issues", "snoozes", "honks", "pings", "department_boards", "members", "scheduled_deletions", "chat_messages", "saved_facts", "register_people", "polls", "poll_answers", "chat_reminders", "group_memberships", "structure_roles", "forum_topics", "status_asks", "calendar_links", "calendar_link_requests", "calendar_meetings", "ideas", "idea_proposal_daily_usage", "dev_messages", "answer_pages", "answer_page_tombstones", "chat_id_counters"',
+      '"reminder_people", "sent_reminders", "issue_mutes", "seen_issues", "snoozes", "honks", "pings", "department_boards", "members", "scheduled_deletions", "chat_messages", "saved_facts", "register_people", "member_details", "polls", "poll_answers", "chat_reminders", "group_memberships", "structure_roles", "forum_topics", "status_asks", "calendar_links", "calendar_link_requests", "calendar_meetings", "ideas", "idea_proposal_daily_usage", "dev_messages", "answer_pages", "answer_page_tombstones", "chat_id_counters"',
   );
 }
 
@@ -131,6 +131,11 @@ export async function makeStore(): Promise<Store> {
   const prisma = testPrisma();
   await truncateAll(prisma);
   return new PrismaStore(prisma);
+}
+
+/** Stores the submitted details form of an invented person. */
+export function submitDetails(store: Store, telegramId: number): Promise<void> {
+  return store.saveMemberDetails({ telegramId, fullName: `Person ${telegramId}`, email: `person${telegramId}@example.org`, position: 'Helper', now: START_TIME });
 }
 
 export interface Harness {
@@ -218,6 +223,8 @@ export interface HarnessOptions {
   ideasOwner?: number | null;
   /** Turns the answer pages on: the public host and the Mini App short name. */
   pages?: { origin: string; shortName?: string };
+  /** Leaves everyone without a submitted details form; by default every TG account submitted one, so the form never gates a test about something else. */
+  newcomers?: boolean;
 }
 
 /** A bot on the offline Telegram stub, the scripted model and the fake Linear. */
@@ -231,6 +238,9 @@ export async function createHarness(options: HarnessOptions = {}): Promise<Harne
   });
   const logger = createLogger('trace', sink);
   const rawStore = options.store ?? (await makeStore());
+  if (options.pages?.shortName !== undefined && options.newcomers !== true) {
+    for (const who of Object.values(TG)) await submitDetails(rawStore, who.id);
+  }
   const failable = failableStore(rawStore);
   const store = failable.store;
   const now = options.clock ?? { value: options.now ?? START_TIME };

@@ -14,6 +14,7 @@ import { askerLinkSet, withBotUsername, type LinkPolicy, type TelegramTargets } 
 import { splitHtml } from '../format/split';
 import { logError, type Logger } from '../logger';
 import type { ChatMemory } from '../memory/chatMemory';
+import type { DetailsService } from '../details/service';
 import type { People, Person } from '../people';
 import { placementOptions, type Placement } from '../services/actions';
 import type { LinearClient } from '../linear/types';
@@ -43,6 +44,8 @@ export interface MessageHandlerOptions {
   access: Access;
   /** Decides whether a group turn's answer may still go to its chat, by a fresh lookup before every message. */
   delivery: AnswerDelivery;
+  /** Decides whether the person fills in the details form before an answer, and holds the question meanwhile. */
+  details: DetailsService;
   assistant: Assistant;
   lock: KeyedLock;
   logger: Logger;
@@ -438,13 +441,16 @@ export function messageComposer(options: MessageHandlerOptions): { composer: Com
     // An answer given under a higher rank is never shown to a follow-up at a lower one.
     if (turn.prior !== undefined && TIER_RANK[turn.prior.rank] > TIER_RANK[turn.asker.rank]) turn.prior = undefined;
     if (!turn.followUp) turn.exchanges.delete(turn.key);
-    if (tier.kind === 'exec' && execChat) {
-      const person = tier.person;
-      return withStoredAnswers(turn, () => handle(turn, person));
-    }
-    const askerId = turn.asker.id;
-    const officer = tier.kind === 'officer';
-    return withStoredAnswers(turn, () => handleMember(turn, askerId, officer));
+    const person = tier.kind === 'exec' && execChat ? tier.person : null;
+    return withStoredAnswers(turn, async () => {
+      const fixed = fixedCommand(turn, person);
+      if (fixed !== null) return htmlSender(turn)(await fixed());
+      // The details form comes before any download, transcription, quota or model call. A held question runs again as an ordinary turn, admitted afresh.
+      const resume = (): Promise<void> => options.lock.run(key, () => runTurn({ ...launch, followUp: false }, key));
+      if (!(await options.details.admit({ audience: audienceOf(turn), placement: placementOf(turn), resume }))) return;
+      if (person !== null) return handle(turn, person);
+      return handleMember(turn, turn.asker.id, tier.kind === 'officer');
+    });
   }
 
   /**
@@ -1012,16 +1018,27 @@ function liveStatus(turn: Turn): LiveStatusHandle {
   return createLiveStatus({ api: turn.ctx.api, logger: turn.options.logger, placement: turn.placement, pick: turn.options.pick });
 }
 
+/**
+ * The text of a private command that calls no model: /start, an exec's /help and the owner's /access; null for
+ * everything else. `person` is the exec of an exec turn, null in the member tier.
+ */
+function fixedCommand(turn: Turn, person: Person | null): (() => string | Promise<string>) | null {
+  const { options } = turn;
+  if (!turn.isPrivate) return null;
+  const { command } = splitCommand(turn.text);
+  if (command === 'start') return () => line(person === null ? 'memberStart' : 'start', options.pick);
+  if (person === null) return null;
+  if (command === 'help') return () => assistantHelp(options.briefRecipients.includes(person.telegramId), options.calendarAdmin === person.telegramId);
+  if (command === 'access' && person.telegramId === options.access.register.owner) {
+    return async () => accessSummary(options.access.register, options.people, await membersToday(options));
+  }
+  return null;
+}
+
 async function handle(turn: Turn, person: Person): Promise<void> {
   const { ctx, options, placement, text, isPrivate, chat } = turn;
   // The turn was admitted once, inside the lock; every message it sends is checked again by the delivery authority.
   const { command, rest } = splitCommand(text);
-  const sendHtml = htmlSender(turn);
-  if (command === 'start' && isPrivate) return sendHtml(line('start', options.pick));
-  if (command === 'help' && isPrivate) return sendHtml(assistantHelp(options.briefRecipients.includes(person.telegramId), options.calendarAdmin === person.telegramId));
-  if (command === 'access' && isPrivate && person.telegramId === options.access.register.owner) {
-    return sendHtml(accessSummary(options.access.register, options.people, await membersToday(options)));
-  }
   if (command === 'brief') {
     // With the brief off there is no recipient, so /brief says nothing at all.
     if (options.briefRecipients.length === 0) return;
@@ -1073,15 +1090,14 @@ async function handle(turn: Turn, person: Person): Promise<void> {
 }
 
 /**
- * The member tier: /start and an empty mention get a fixed line without a
+ * The member tier: an empty mention gets a fixed line without a
  * model call or a count; /deep changes nothing; every other command is an
  * ordinary question. The tier is checked again before every message.
  */
 async function handleMember(turn: Turn, askerId: number, officer: boolean): Promise<void> {
-  const { options, placement, text, isPrivate, chat } = turn;
+  const { options, placement, text, chat } = turn;
   const { command, rest } = splitCommand(text);
 
-  if (command === 'start' && isPrivate) return htmlSender(turn)(line('memberStart', options.pick));
   const deep = command === 'deep';
   const typed = deep ? rest : text;
   if (nothingAsked(turn, typed)) return sender(turn, !deep)(line('emptyMention', options.pick));

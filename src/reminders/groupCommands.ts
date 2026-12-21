@@ -1,5 +1,6 @@
 import { Composer, type InlineKeyboard } from 'grammy';
 import type { BotContext } from '../bot/context';
+import type { DetailsService } from '../details/service';
 import { logError, type Logger } from '../logger';
 import type { BoardService } from './boards';
 import * as copy from './copy';
@@ -18,6 +19,8 @@ export interface GroupCommandOptions {
   boards: BoardService;
   members: MemberCommands;
   logger: Logger;
+  /** /tasks waits for the details form; the other commands do not. */
+  details: DetailsService;
   /** With the access register: only an exec right now may use the commands. */
   execGate?: ExecGate;
 }
@@ -34,7 +37,7 @@ export interface GroupCommandOptions {
  * the sender's department, not necessarily the topic of the command.
  */
 export function groupCommands(options: GroupCommandOptions): Composer<BotContext> {
-  const { config, boards, members, logger, execGate } = options;
+  const { config, boards, members, logger, details, execGate } = options;
   const composer = new Composer<BotContext>();
   const group = composer.chatType(['group', 'supergroup']).filter((ctx) => ctx.chat?.id === config.chatId);
 
@@ -95,7 +98,16 @@ export function groupCommands(options: GroupCommandOptions): Composer<BotContext
     answerPauseCommand(ctx, await members.pause(ctx, member, typeof ctx.match === 'string' ? ctx.match : '')),
   );
   command('resume', async (ctx, member) => answerPauseCommand(ctx, await members.resume(ctx, member)));
-  command('tasks', async (ctx, member) => {
+  command('tasks', async function answerTasks(ctx, member): Promise<void> {
+    const askerId = ctx.from!.id;
+    const threadId = ctx.message?.message_thread_id;
+    // A held /tasks may run hours later, so the exec rule is asked again past the cache.
+    const resume = async (): Promise<void> => {
+      if (execGate && (await execGate(askerId, config.chatId, { fresh: true })) !== 'allowed') return;
+      await answerTasks(ctx, member);
+    };
+    const request = { audience: { kind: 'origin', askerId, chatId: config.chatId, rank: 'exec' }, placement: threadId === undefined ? {} : { threadId }, resume } as const;
+    if (!(await details.admit(request))) return;
     const reply = await members.tasks(member);
     await answer(ctx, reply.text, LIST_LIFETIME_MS, reply.keyboard);
   });

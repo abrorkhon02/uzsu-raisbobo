@@ -628,6 +628,27 @@ export type RegisterFill = Partial<RegisterFields> & { telegramId?: number; line
  */
 export type RegisterChangeOutcome = 'done' | 'not_running' | 'conflict' | 'missing' | 'stale';
 
+/** What a person typed into the details form about themselves: a claim, kept apart from the register. */
+export interface MemberDetails {
+  telegramId: number;
+  fullName: string;
+  /** Stored lowercased. */
+  email: string;
+  position: string;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+export type NewMemberDetails = Pick<MemberDetails, 'telegramId' | 'fullName' | 'email' | 'position'> & { now: Date };
+
+/** What the details rule judges a person by. */
+export interface DetailsStanding {
+  /** Whether the person submitted the details form. */
+  submitted: boolean;
+  /** The register entry of this Telegram id; `beforeDetails` when it existed as the form went live. Null when there is none. */
+  register: { beforeDetails: boolean; email: string | null; role: string | null } | null;
+}
+
 /** The one connected Google account of Rais (CALENDAR_ACCOUNT_EMAIL). The refresh token is stored only encrypted. */
 export interface CalendarAccount {
   /** The admin who connected it; the encrypted token is bound to this id. */
@@ -1004,6 +1025,10 @@ export interface Store extends ReminderStore {
    * is ignored. A group lookup passes `email: false` so an address never selects an entry there.
    */
   matchRegisterPeople(key: string, options?: { email?: boolean }): Promise<RegisterPerson[]>;
+  getMemberDetails(telegramId: number): Promise<MemberDetails | null>;
+  /** Stores what a person typed about themselves, replacing what they typed before; the first submission's time stays. */
+  saveMemberDetails(details: NewMemberDetails): Promise<void>;
+  detailsStanding(telegramId: number): Promise<DetailsStanding>;
   /** Entries whose name equals `name` ignoring case and surrounding spaces (lower(btrim(name))), the register's name rule. */
   findRegisterPeopleByName(name: string): Promise<RegisterPerson[]>;
   /**

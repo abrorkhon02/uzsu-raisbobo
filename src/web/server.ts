@@ -255,6 +255,7 @@ async function chatApiReply(
   if (user === null) return { reply: jsonReply(403, NOT_AVAILABLE_BODY) };
   const outcome = await api.handle(action, user.userId, fields);
   if (outcome.kind === 'refused') return { reply: jsonReply(403, NOT_AVAILABLE_BODY), userId: user.userId };
+  if (outcome.kind === 'details') return { reply: jsonReply(409, { state: 'details' }), userId: user.userId };
   if (outcome.kind === 'limited') return { reply: jsonReply(429, { state: 'rate_limited', notice: 'limit' }), userId: user.userId };
   if (outcome.kind === 'bad_request') return { reply: jsonReply(400, { state: 'bad_request' }), userId: user.userId };
   if (outcome.kind === 'partial') return { reply: jsonReply(200, { state: 'partial' }), userId: user.userId, count: outcome.count };

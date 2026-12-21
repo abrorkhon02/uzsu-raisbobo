@@ -3,6 +3,7 @@ import { Composer } from 'grammy';
 import type { BotContext } from '../bot/context';
 import type { Clock } from '../clock';
 import type { LinearClient } from '../linear/types';
+import type { DetailsService } from '../details/service';
 import { logError, type Logger } from '../logger';
 import type { People } from '../people';
 import type { Store } from '../store/types';
@@ -33,6 +34,8 @@ export interface RemindersDeps extends RemindersOptions {
   logger: Logger;
   clock: Clock;
   api: Api;
+  /** Decides whether a person fills in the details form before /tasks answers. */
+  details: DetailsService;
   /**
    * The exec rule of the access register; present only with config/access.json.
    * It then gates the commands, the buttons, the private pings and the rosters
@@ -66,7 +69,7 @@ export interface Reminders {
 }
 
 export function createReminders(deps: RemindersDeps): Reminders {
-  const { store, linear, people, logger, clock, api, departments, doneStateName, reminderHour, execGate } = deps;
+  const { store, linear, people, logger, clock, api, departments, doneStateName, reminderHour, details, execGate } = deps;
   const shared = { store, linear, people, logger, doneStateName };
   const gate = execGate ? { execGate } : {};
 
@@ -75,8 +78,8 @@ export function createReminders(deps: RemindersDeps): Reminders {
 
   const composer = new Composer<BotContext>();
   composer.use(actionsComposer({ ...shared, clock, departments, ...gate }));
-  composer.use(groupCommands({ config: departments, boards, members, logger, ...gate }));
-  composer.use(privateComposer({ ...shared, clock, reminderHour, departments, ...gate }));
+  composer.use(groupCommands({ config: departments, boards, members, logger, details, ...gate }));
+  composer.use(privateComposer({ ...shared, clock, reminderHour, departments, details, ...gate }));
 
   const honks = new HonkService({ store, linear, api, logger, clock, doneStateName });
   const service = new ReminderService({ ...shared, honks, api, clock, reminderHour, departments, ...gate });

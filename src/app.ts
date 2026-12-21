@@ -15,6 +15,7 @@ import type { CalendarSettings } from './calendar/config';
 import { GoogleClient, type FetchLike } from './calendar/google';
 import { Meetings } from './calendar/meetings';
 import { CalendarService } from './calendar/service';
+import { DetailsService } from './details/service';
 import { doorComposer } from './door/bot';
 import { wrongDoor } from './door/copy';
 import { DoorService } from './door/service';
@@ -193,6 +194,8 @@ export interface App {
   calendar: CalendarService | null;
   /** Google OAuth and the Calendar API; null when the calendar is off. */
   google: GoogleClient | null;
+  /** The details form's rule and the questions it holds. */
+  details: DetailsService;
   /** What a web chat turn needs: the private chat's own assistant and lock, so a web turn and a private chat turn of one user never interleave. */
   answerDeps: AnswerTurnDeps;
 }
@@ -332,16 +335,10 @@ export function createApp(options: AppOptions): App {
   const notion = options.notion === true;
   const webSearchDailyPerUser = options.webSearchDailyPerUser ?? DEFAULT_WEB_SEARCH_DAILY_PER_USER;
   const webSearchOn = webSearchDailyPerUser > 0;
+  /** The bot's own username; undefined until the bot has started. */
+  const botUsername = (): string | undefined => (bot.isInited() ? bot.botInfo.username : undefined);
   const filterSummaryText = (text: string): string => {
-    let botUsername = options.botInfo?.username;
-    if (botUsername === undefined) {
-      try {
-        botUsername = bot.botInfo.username;
-      } catch {
-        botUsername = undefined;
-      }
-    }
-    const links = unaskedPolicy(withBotUsername(linkTargets, botUsername));
+    const links = unaskedPolicy(withBotUsername(linkTargets, botUsername()));
     return truncate(filterPlainLinks(text, links), TELEGRAM_MAX_TEXT);
   };
   const assistant = new Assistant({
@@ -403,6 +400,9 @@ export function createApp(options: AppOptions): App {
     while (running.size > 0) await Promise.all([...running]);
   };
 
+  const answers = new GroupAnswers();
+  const details = new DetailsService({ store: options.store, delivery, clock, logger, background, answers, pages: options.pages, botUsername });
+
   const reminders = options.reminders
     ? createReminders({
         store: options.store,
@@ -414,8 +414,9 @@ export function createApp(options: AppOptions): App {
         departments: options.reminders.departments,
         doneStateName: options.reminders.doneStateName,
         reminderHour: options.reminders.reminderHour,
+        details,
         // Without config/access.json the reminders keep their people.json rules.
-        ...(register.on ? { execGate: (userId: number, chatId: number) => access.execStatusIn(userId, chatId) } : {}),
+        ...(register.on ? { execGate: (userId: number, chatId: number, options?: { fresh?: boolean }) => access.execStatusIn(userId, chatId, options) } : {}),
       })
     : null;
 
@@ -435,7 +436,6 @@ export function createApp(options: AppOptions): App {
         ...(doorOptions.observerUserIds === undefined ? {} : { observerUserIds: doorOptions.observerUserIds }),
       })
     : null;
-  const answers = new GroupAnswers();
   bot.use(groupGuard(logger, register.groups.map((group) => group.chatId), doorOptions ? { memberChatId: doorOptions.memberChatId, wrongDoor } : undefined));
   // Learns forum topic names from every group message of the allowed chats, before the handlers.
   bot.use(topicRecorder({ store: options.store, clock, logger, background }));
@@ -473,6 +473,7 @@ export function createApp(options: AppOptions): App {
   const messages = messageComposer({
     access,
     delivery,
+    details,
     assistant,
     lock,
     logger,
@@ -502,6 +503,7 @@ export function createApp(options: AppOptions): App {
   const sweep = (): Promise<void> => {
     const result = sweeping.then(async () => {
       access.evictExpired();
+      details.evictExpired();
       // The action, door and member-usage sweeps are independent: one failing does not skip the others.
       // Member usage keeps today and yesterday; older days are deleted.
       const outcomes = await Promise.allSettled([
@@ -535,7 +537,7 @@ export function createApp(options: AppOptions): App {
   };
 
   return {
-    bot, actions, recover, sweep, idle, flushBursts: messages.flushBursts, shutdown, mailAccess: mail?.access ?? null, spend, access, delivery, memory, reminders, door: doorService, linkTargets, calendar, google,
-    answerDeps: { access, assistant, lock, logger, store: options.store, memory, clock, linkTargets, ...(memberVisible ? { memberVisible } : {}), ...(options.pages ? { pages: options.pages } : {}) },
+    bot, actions, recover, sweep, idle, flushBursts: messages.flushBursts, shutdown, mailAccess: mail?.access ?? null, spend, access, delivery, memory, reminders, door: doorService, linkTargets, calendar, google, details,
+    answerDeps: { access, details, assistant, lock, logger, store: options.store, memory, clock, linkTargets, ...(memberVisible ? { memberVisible } : {}), ...(options.pages ? { pages: options.pages } : {}) },
   };
 }
