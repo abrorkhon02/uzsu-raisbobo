@@ -139,6 +139,8 @@ Why: Audio and transcript are enough for the record, and retention stays limited
 Status: in force.
 Overrules: none.
 
+## Mail
+
 ### D-003 2026-12-18 Mail alerts are read-only and routed by country
 
 Decision: Mail alerts are read-only notifications routed per country: UK mailboxes to UK, Germany mailboxes to Germany, and the info mailbox to Global. Code, Canva and spam are filtered out.
