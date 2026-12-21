@@ -220,6 +220,16 @@ export const PATCH_NOTES: readonly PatchNote[] = [
       'Rais now posts an answer from the app into a group you choose.',
     ],
   },
+  {
+    id: '2026-12-21-5',
+    version: '0.17',
+    date: '2026-12-21',
+    title: 'Bigger files',
+    items: [
+      'Rais now reads PDFs up to 20 MB.',
+      'Rais now listens to voice messages up to 10 MB.',
+    ],
+  },
 ];
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'] as const;

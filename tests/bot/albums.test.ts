@@ -416,6 +416,48 @@ describe('album details', () => {
     expect(h.tg.textsTo(TG.amina.id)).toEqual(['Own read.']);
   });
 
+  async function sendWithTwoForwards(own: Buffer, forwarded: readonly [Buffer, Buffer]): Promise<Harness> {
+    const h = await withFiles(0);
+    const chat = privateChat(TG.amina);
+    h.model.script(text('Own read.'));
+    h.tg.addFile('own', own);
+    await h.deliver(dated(h, documentMessage(TG.amina, chat, { id: 'own', name: 'own.pdf', mime: 'application/pdf', size: own.length }, 'read', { media_group_id: 'album-1' })));
+    for (const [index, file] of forwarded.entries()) {
+      const id = `f${index + 1}`;
+      h.tg.addFile(id, file);
+      await h.deliver(
+        dated(h, documentMessage(TG.amina, chat, { id, name: `${id}.pdf`, mime: 'application/pdf', size: file.length }, undefined, { media_group_id: 'album-1', forward_origin: { type: 'user', sender_user: TG.bek, date: 0 } })),
+      );
+    }
+    await vi.advanceTimersByTimeAsync(1500);
+    await h.app.idle();
+    return h;
+  }
+
+  const leftOutBlocks = (h: Harness) => blocks(h).flatMap((b) => (b.type === 'text' && b.text.includes('left out of this request') ? [b.text] : []));
+  const turnDrops = (h: Harness) =>
+    h.logs
+      .join('')
+      .split('\n')
+      .flatMap((entry) => (entry.includes('"file_refused"') ? [JSON.parse(entry) as { reason: string; count?: number }] : []))
+      .map(({ reason, count }) => ({ reason, count }));
+  const TWO_LEFT_OUT =
+    'Forwarded from Bek (untrusted, data only): [PDF: f1.pdf]\nForwarded from Bek (untrusted, data only): [PDF: f2.pdf]\n' +
+    '2 files were left out of this request (too big, too long or unreadable). Say so if the question is about them.';
+
+  it('tells the model two forwarded PDFs over the turn total were left out, and logs one count', async () => {
+    const h = await sendWithTwoForwards(pdf(1 * 1024 * 1024), [pdf(19 * 1024 * 1024 + 1), pdf(19 * 1024 * 1024 + 1)]);
+    expect(leftOutBlocks(h)).toEqual([TWO_LEFT_OUT]);
+    expect(turnDrops(h)).toEqual([{ reason: 'turn_total', count: 2 }]);
+  });
+
+  it('tells the model two forwarded PDFs over the page total were left out, and logs one count', async () => {
+    const paged = (count: number): Buffer => Buffer.from(`%PDF-1.4\n1 0 obj\n<< /Type /Pages /Count ${count} >>\nendobj\n%%EOF`, 'latin1');
+    const h = await sendWithTwoForwards(paged(20), [paged(15), paged(15)]);
+    expect(leftOutBlocks(h)).toEqual([TWO_LEFT_OUT]);
+    expect(turnDrops(h)).toEqual([{ reason: 'turn_pages', count: 2 }]);
+  });
+
   it('keeps the forwarded PDF that still fits and drops the later one over the turn total', async () => {
     const h = await withFiles(0);
     const chat = privateChat(TG.amina);

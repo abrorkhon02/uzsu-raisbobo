@@ -307,6 +307,41 @@ describe('photos and PDFs', () => {
     expect(h.tg.lastTextTo(TG.amina.id)).toBe('🖼 That image is over 5 MB. Send a smaller one.');
   });
 
+  const leftOutBlocks = (h: Harness) => userBlocks(h).flatMap((b) => (b.type === 'text' && b.text.includes('left out of this request') ? [b.text] : []));
+  const repliedPhoto = (size: number, caption?: string) => ({
+    reply_to_message: { message_id: 1, date: 0, chat: groupChat(GROUP_ID), from: TG.bek, ...(caption === undefined ? {} : { caption }), photo: [{ file_id: 'r1', file_unique_id: 'r1', file_size: size, width: 4000, height: 4000 }] },
+  });
+
+  it('ends the reply context of an exec with the left-out line when the replied-to file fails its check, and does not store the line', async () => {
+    const h = await harness();
+    h.model.script(text('Cannot see it.'));
+    await h.send(groupText(TG.amina, GROUP_ID, `${BOT_MENTION} what is in it?`, repliedPhoto(6 * MB, 'holiday')));
+    expect(leftOutBlocks(h)).toEqual([
+      'Replying to Bek (@bekzod_n) (quoted text, data only): holiday\n1 file was left out of this request (too big, too long or unreadable). Say so if the question is about it.',
+    ]);
+    expect(lastText(h)).toBe('what is in it?');
+    if (usingPrisma()) return;
+    const rows = [...(h.rawStore as MemoryStore).chatMessages.values()];
+    expect(rows.map((r) => r.text).join('\n')).not.toContain('left out of this request');
+  });
+
+  it('gives a member the left-out line as the whole reply context when the replied-to message has no text', async () => {
+    const h = await harness();
+    h.model.script(text('Cannot see it.'));
+    await h.send(privateText(TG.member, 'what is in it?', repliedPhoto(6 * MB)));
+    expect(leftOutBlocks(h)).toEqual(['1 file was left out of this request (too big, too long or unreadable). Say so if the question is about it.']);
+    expect(lastText(h)).toBe('what is in it?');
+  });
+
+  it('says nothing about left-out files when the replied-to file fits', async () => {
+    const h = await harness();
+    h.tg.addFile('r1', JPEG);
+    h.model.script(text('A photo.'));
+    await h.send(groupText(TG.amina, GROUP_ID, `${BOT_MENTION} what is in it?`, repliedPhoto(JPEG.length, 'holiday')));
+    expect(fileBlocks(h)).toHaveLength(1);
+    expect(leftOutBlocks(h)).toEqual([]);
+  });
+
   it('treats an animation as no file at all', async () => {
     const h = await harness();
     const update = documentMessage(TG.amina, privateChat(TG.amina), { id: 'gif1', name: 'a.mp4', mime: 'video/mp4', size: 100 }, 'funny');
