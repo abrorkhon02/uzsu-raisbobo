@@ -583,8 +583,22 @@ const postError = (error) => (error === 'limit' ? POST_LIMIT_NOTE : error === 'r
 
 function sheetTree(sheet) {
   const body = [];
+  const busy = sheet.busy;
+  // The footer stays put: the list is the one scroller, the error has its own slot and the rows never move when it appears.
+  const footer = el(
+    'div',
+    { class: 'sh-f' },
+    sheet.error ? el('p', { class: 'sh-msg', role: 'alert' }, icon('alert', 16), postError(sheet.error)) : el('p', { class: 'sh-msg' }),
+    el(
+      'button',
+      { class: busy ? 'primary busy' : 'primary', type: 'button', 'data-action': 'post', ...(busy ? { disabled: '', 'aria-busy': 'true' } : sheet.chosen === null ? { disabled: '' } : {}) },
+      ...(busy ? [el('span', { class: 'spin', 'aria-hidden': 'true' })] : []),
+      el('span', null, 'Post'),
+    ),
+  );
   if (sheet.stage === 'loading') {
-    body.push(el('div', { class: 'rg', 'aria-busy': 'true' }, el('div', { class: 'gr sk' }, el('span', { class: 'tile g' })), el('div', { class: 'gr sk' }, el('span', { class: 'tile g' }))));
+    const skeleton = () => el('div', { class: 'gr sk', 'aria-hidden': 'true' }, el('span', { class: 'tile g' }), el('span', { class: 'skl' }), el('span', { class: 'radio' }));
+    body.push(el('div', { class: 'rg', 'aria-busy': 'true' }, skeleton(), skeleton()), footer);
   } else if (sheet.stage === 'empty') {
     body.push(el('p', { class: 'sh-line' }, 'No groups to post to.'));
   } else if (sheet.stage === 'failed') {
@@ -604,21 +618,7 @@ function sheetTree(sheet) {
           ),
         ),
       ),
-    );
-    const busy = sheet.busy;
-    // The footer stays put: the list is the one scroller, the error has its own slot and the rows never move when it appears.
-    body.push(
-      el(
-        'div',
-        { class: 'sh-f' },
-        sheet.error ? el('p', { class: 'sh-msg', role: 'alert' }, icon('alert', 16), postError(sheet.error)) : el('p', { class: 'sh-msg' }),
-        el(
-          'button',
-          { class: busy ? 'primary busy' : 'primary', type: 'button', 'data-action': 'post', ...(busy ? { disabled: '', 'aria-busy': 'true' } : sheet.chosen === null ? { disabled: '' } : {}) },
-          ...(busy ? [el('span', { class: 'spin', 'aria-hidden': 'true' })] : []),
-          el('span', null, 'Post'),
-        ),
-      ),
+      footer,
     );
   }
   return [
@@ -656,6 +656,14 @@ export function view(state, ctx) {
   } else if (state.phase === 'failed') {
     className = 'msgs center';
     nodes = centered(icon('alert', 28), 'Couldn’t load the chat', [el('button', { class: 'act', type: 'button', 'data-action': 'reload' }, icon('retry', 18), 'Try again')]);
+  } else if (state.phase === 'loading') {
+    className = 'msgs load';
+    nodes = [
+      el('div', { class: 'skb u', 'aria-hidden': 'true' }),
+      el('div', { class: 'skb a', 'aria-hidden': 'true' }),
+      el('div', { class: 'skb u s', 'aria-hidden': 'true' }),
+      el('span', { class: 'vh', role: 'status' }, 'Loading chat'),
+    ];
   } else if (state.phase === 'ready' && state.rows.length === 0 && state.pending === null) {
     className = 'msgs empty';
     nodes = [
@@ -854,6 +862,9 @@ function boot() {
   const ctx = () => ({ now: new Date().toISOString(), locale: navigator.language, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone });
   const build = (nodes) => nodes.map((node) => mountTree(document, node, [AVATAR_SRC]));
   const reduced = () => globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true;
+  /** The header height and the line where the top mask reaches full opacity. */
+  const HEADER = 72;
+  const CLEAR = HEADER + 12;
 
   let noteTimer = 0;
   let noteLeaveTimer = 0;
@@ -882,15 +893,29 @@ function boot() {
     const active = document.activeElement;
     return active instanceof globalThis.HTMLElement && active.dataset.action !== undefined ? { action: active.dataset.action, id: active.dataset.id } : null;
   };
+  const focusMatch = (root, key) => {
+    if (key === null) return null;
+    const selector = `[data-action="${key.action}"]${key.id === undefined ? '' : `[data-id="${key.id}"]`}`;
+    for (const node of root.querySelectorAll(selector)) {
+      if (node instanceof globalThis.HTMLElement && node.tabIndex >= 0 && !node.hasAttribute('disabled')) return node;
+    }
+    return null;
+  };
   const refocus = (key) => {
     if (key === null || document.activeElement !== document.body) return;
-    const selector = `[data-action="${key.action}"]${key.id === undefined ? '' : `[data-id="${key.id}"]`}`;
-    const target = layer.querySelector(selector) ?? msgs.querySelector(selector);
-    if (target instanceof globalThis.HTMLElement) target.focus({ preventScroll: true });
+    const target = focusMatch(msgs, key);
+    if (target !== null) target.focus({ preventScroll: true });
+  };
+  const focusSheet = () => {
+    const head = layer.querySelector('#sh-t');
+    if (head === null) return;
+    if (!head.hasAttribute('tabindex')) head.setAttribute('tabindex', '-1');
+    head.focus({ preventScroll: true });
   };
   const autosize = () => {
     text.style.height = 'auto';
-    text.style.height = `${Math.min(text.scrollHeight, 144)}px`;
+    const limit = Number.parseFloat(globalThis.getComputedStyle(text).maxHeight);
+    text.style.height = `${Math.min(text.scrollHeight, Number.isFinite(limit) ? limit : 144)}px`;
   };
   const syncSend = () => {
     go.hidden = !(text.value.trim() !== '' && canSend(chat.state));
@@ -909,6 +934,38 @@ function boot() {
 
   const nearEnd = () => msgs.scrollHeight - msgs.scrollTop - msgs.clientHeight < 80;
   let stuck = true;
+
+  /** Hides a timestamp while it sits in the header band, fading it in across the 12 px below the header. */
+  const fadeStamps = () => {
+    const box = msgs.getBoundingClientRect();
+    for (const node of msgs.querySelectorAll('.ts')) {
+      const top = node.getBoundingClientRect().top - box.top;
+      const fade = Math.max(0, Math.min(1, (top - HEADER) / (CLEAR - HEADER)));
+      node.style.opacity = fade < 1 ? String(fade) : '';
+    }
+  };
+
+  /** Places the selection popover above the selected range, or below it, clamped inside the viewport below the header. */
+  const placeSelPop = (node, range, bubble) => {
+    const width = node.offsetWidth;
+    const height = node.offsetHeight;
+    const rect = range.getBoundingClientRect();
+    const vw = document.documentElement.clientWidth;
+    const vh = globalThis.innerHeight;
+    const edge = 8;
+    const topMin = HEADER + edge;
+    const left = Math.max(edge, Math.min(rect.right - width, vw - width - edge));
+    let top = rect.top - height - edge;
+    if (top < topMin) {
+      const below = rect.bottom + edge;
+      top = below <= vh - edge - height ? below : top;
+    }
+    top = Math.max(topMin, Math.min(top, vh - edge - height));
+    const base = bubble.getBoundingClientRect();
+    node.style.right = 'auto';
+    node.style.left = `${left - base.left}px`;
+    node.style.top = `${top - base.top}px`;
+  };
 
   const clearSelPop = () => {
     if (selPop !== null) {
@@ -956,11 +1013,8 @@ function boot() {
     node.addEventListener('pointerdown', (event) => event.preventDefault());
     node.addEventListener('mousedown', (event) => event.preventDefault());
     bubble.appendChild(node);
-    if (node.getBoundingClientRect().left < 8) {
-      node.style.right = 'auto';
-      node.style.left = '0';
-    }
-    selPop = { node, id, text: selectedText };
+    placeSelPop(node, range, bubble);
+    selPop = { node, id, text: selectedText, range: range.cloneRange(), bubble };
   };
   document.addEventListener('selectionchange', updateSelPop);
 
@@ -1120,9 +1174,22 @@ function boot() {
     scrollAnim = globalThis.requestAnimationFrame(step);
   };
 
+  /** Scrolls a message into the clear area below the header: tall ones align to the top, short ones centre there. */
+  const jumpToRow = (target) => {
+    const box = msgs.getBoundingClientRect();
+    const rect = target.getBoundingClientRect();
+    const top = rect.top - box.top + msgs.scrollTop;
+    const foot = 16;
+    const free = msgs.clientHeight - CLEAR - foot;
+    const dest = rect.height > free ? top - CLEAR : top - CLEAR - (free - rect.height) / 2;
+    const end = Math.max(0, msgs.scrollHeight - msgs.clientHeight);
+    msgs.scrollTo({ top: Math.max(0, Math.min(dest, end)), behavior: reduced() ? 'auto' : 'smooth' });
+  };
+
   const render = (state) => {
     const screen = view(state, ctx());
     const key = focusKey();
+    const hadModalFocus = layer.contains(document.activeElement);
     const before = { top: msgs.scrollTop, height: msgs.scrollHeight, atEnd: msgs.scrollHeight - msgs.scrollTop - msgs.clientHeight < 80 };
     root.classList.toggle('thinking', screen.thinking);
     root.classList.toggle('gate', screen.gate);
@@ -1187,6 +1254,7 @@ function boot() {
     else msgs.scrollTop = before.top;
     stuck = nearEnd();
     msgs.classList.toggle('up', !stuck);
+    fadeStamps();
 
     if (state.draft !== null && state.draft !== restored) {
       restored = state.draft;
@@ -1199,12 +1267,19 @@ function boot() {
     if (state.answered > announced) announce.textContent = ANSWERED;
     announced = state.answered;
 
-    if (modal && opener === null) {
-      opener = String(state.sheet.answerId);
-      layer.querySelector('.sh-x')?.focus({ preventScroll: true });
-    } else if (!modal && opener !== null) {
-      const back = msgs.querySelector(`[data-id="${opener}"]`);
+    if (modal) {
+      if (opener === null) {
+        opener = String(state.sheet.answerId);
+        focusSheet();
+      } else {
+        const restore = hadModalFocus ? focusMatch(layer, key) : null;
+        if (restore !== null) restore.focus({ preventScroll: true });
+        else if (!layer.contains(document.activeElement)) focusSheet();
+      }
+    } else if (opener !== null) {
+      const id = opener;
       opener = null;
+      const back = msgs.querySelector(`[data-action="more"][data-id="${id}"]`) ?? msgs.querySelector(`[data-id="${id}"]`);
       if (back instanceof globalThis.HTMLElement) back.focus({ preventScroll: true });
     } else {
       refocus(key);
@@ -1214,7 +1289,7 @@ function boot() {
       if (hlScrolled !== state.highlight) {
         hlScrolled = state.highlight;
         const targetEl = [...msgs.querySelectorAll('.me[data-id], .ai[data-id]')].find((node) => node.dataset.id === String(state.highlight));
-        if (targetEl instanceof globalThis.HTMLElement) targetEl.scrollIntoView({ block: 'center', behavior: reduced() ? 'auto' : 'smooth' });
+        if (targetEl instanceof globalThis.HTMLElement) jumpToRow(targetEl);
       }
       if (hlTimer === 0) {
         hlTimer = window.setTimeout(() => {
@@ -1256,6 +1331,8 @@ function boot() {
   msgs.addEventListener('scroll', () => {
     stuck = nearEnd();
     msgs.classList.toggle('up', !stuck);
+    fadeStamps();
+    if (selPop !== null && selPop.node.isConnected) placeSelPop(selPop.node, selPop.range, selPop.bubble);
     if (msgs.scrollTop < 160) void chat.loadOlder();
   });
   if (typeof globalThis.ResizeObserver === 'function') {
@@ -1327,7 +1404,7 @@ function boot() {
       void act(target);
     }
   });
-  root.addEventListener('keydown', (event) => {
+  document.addEventListener('keydown', (event) => {
     if (event.key === 'Escape') {
       if (chat.state.sheet !== null) {
         chat.closeSheet();
