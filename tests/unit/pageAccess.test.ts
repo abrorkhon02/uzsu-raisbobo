@@ -10,17 +10,22 @@ const EXEC_GROUP = -1001000000001;
 const MEMBERS_GROUP = -1001000000003;
 const OTHER_GROUP = -1001000000009;
 const EXEC = 7001;
+const EXEC_TWO = 7002;
 const OFFICER = 7005;
 const MEMBER = 7006;
+const MEMBER_TWO = 7007;
 
-const people = new People([{ name: 'Amina', telegramId: EXEC, linearEmail: 'amina@uzsu.example' }]);
+const people = new People([
+  { name: 'Amina', telegramId: EXEC, linearEmail: 'amina@uzsu.example' },
+  { name: 'Bobur', telegramId: EXEC_TWO, linearEmail: 'bobur@uzsu.example' },
+]);
 const register = parseAccessRegister(
   JSON.stringify({
     groups: [
       { key: 'superheroes', chatId: EXEC_GROUP, country: 'DE', kind: 'exec' },
       { key: 'de-members', chatId: MEMBERS_GROUP, country: 'DE', kind: 'members' },
     ],
-    exec: [EXEC],
+    exec: [EXEC, EXEC_TWO],
     owner: EXEC,
     members: { dailyRequests: 10 },
   }),
@@ -59,6 +64,16 @@ describe('who may open an answer page', () => {
   it('keeps an exec page closed to an officer in the same group', async () => {
     const access = accessWith({ [`${EXEC_GROUP}:${OFFICER}`]: 'member' });
     expect(await mayOpenPage(access, OFFICER, { chatId: EXEC_GROUP, askerId: EXEC, requiredTier: 'exec' })).toBe(false);
+  });
+
+  it('keeps a group page closed to another exec in the same group', async () => {
+    const access = accessWith({ [`${EXEC_GROUP}:${EXEC}`]: 'member', [`${EXEC_GROUP}:${EXEC_TWO}`]: 'member' });
+    expect(await mayOpenPage(access, EXEC_TWO, { chatId: EXEC_GROUP, askerId: EXEC, requiredTier: 'exec' })).toBe(false);
+  });
+
+  it('keeps a member page closed to another member of the same members group', async () => {
+    const access = accessWith({ [`${MEMBERS_GROUP}:${MEMBER}`]: 'member', [`${MEMBERS_GROUP}:${MEMBER_TWO}`]: 'member' });
+    expect(await mayOpenPage(access, MEMBER_TWO, { chatId: MEMBERS_GROUP, askerId: MEMBER, requiredTier: 'member' })).toBe(false);
   });
 
   it('opens an officer page for that officer', async () => {

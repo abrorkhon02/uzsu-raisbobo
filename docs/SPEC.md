@@ -21,7 +21,7 @@ are out of scope here.
 ## Stack
 
 Same shape as the sibling bots (`uzsu-task-reminder-bot`, `uzsu-welcome-bot`):
-Node >= 20.19, TypeScript (strict), grammY, Prisma with Postgres, pino, zod,
+Node 22.13 or later (22.x or 24+), TypeScript (strict), grammY, Prisma with Postgres, pino, zod,
 vitest, ESLint, PM2 in production. Claude through the official
 `@anthropic-ai/sdk` (Messages API, manual tool loop). No other runtime
 dependencies without a stated reason.
@@ -597,14 +597,15 @@ hour (and at startup), so a restart or a failed run is retried the same day.
 **Long answers.** A long answer is sent as its summary plus an "Open full answer"
 button. In a private chat the button opens the Mini App page directly. In a group
 it is a t.me link with `startapp=<page id>`, and the Mini App opens the page from
-it. Without `RAIS_WEBAPP_SHORTNAME` groups get the summary only. The code is
+it. Without `RAIS_WEBAPP_SHORTNAME` a group gets the standard in-chat reply, details cut at the usual tier limits, and no page. The code is
 `src/bot/keepAnswer.ts`, `src/pages/answerPages.ts`, `site/answer-page/` and
 `startTarget` in `site/chat/assets/chat.js`. The link policy that filters
 Telegram messages runs on the page Markdown before it is stored.
 
 **Access.** A page opens only after three checks, all fresh and never cached.
-The Telegram initData signature must be valid. The reader must be a current
-member of the chat the answer came from (in a private chat, only the asker).
+The Telegram initData signature must be valid. The reader must be the person
+who asked, and still a member of the chat the answer came from, so a page from a
+group opens for its asker only, like a private chat page.
 The reader must hold at least the access rank the answer was given under. Every
 refusal is the same 403 `{"state":"not_available"}`.
 
