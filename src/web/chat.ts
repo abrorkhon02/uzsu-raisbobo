@@ -132,10 +132,9 @@ export function createChatApi(deps: ChatDeps): ChatApi {
       answer.access.tier(userId, { fresh: true }),
       result.kind !== 'answered' || result.summary === undefined ? true : deps.delivery.summaryAllowed({ kind: 'summary', originId: userId, ...result.summary }),
     ]);
-    if (tier.kind === 'none' || !scoped) return { kind: 'refused' };
-    // The refusal above is decided first; a slot that could not be claimed is a server error only for a caller who still has access.
-    if (result.kind === 'failed') throw new Error('member request slot could not be claimed');
-    if (!holds(tier.kind, result.rank)) return { kind: 'refused' };
+    if (!holds(tier.kind, result.rank) || !scoped) return { kind: 'refused' };
+    // The refusal above is decided first: a turn that failed is a server error only for a caller who still holds its rank.
+    if (result.kind === 'failed') throw result.error;
     // Over the daily cap: nothing was stored, so there is no question to show, only the limit.
     if (result.kind === 'limit') return { kind: 'ok', body: { answer: null, notice: 'limit' } };
     const reply = result.answer;

@@ -73,8 +73,11 @@ export type AnswerTurnResult =
     }
   /** The member's daily cap is used up: nothing was stored or asked, and there is no question. */
   | { kind: 'limit'; rank: AnswerRank }
-  /** The member's request slot could not be claimed: nothing was stored or asked, and the cap was not opened. */
-  | { kind: 'failed' };
+  /**
+   * The turn could not finish: the request slot could not be claimed (nothing stored or asked, the cap not opened) or a
+   * step failed on the way. `rank` is the rank the turn was admitted in, so a caller refuses whoever no longer holds it.
+   */
+  | { kind: 'failed'; rank: AnswerRank; error: unknown };
 
 type Path = { tier: 'exec'; person: Person } | { tier: 'member'; officer: boolean };
 
@@ -89,7 +92,12 @@ export async function answerTurn(deps: AnswerTurnDeps, input: AnswerTurnInput): 
   const tier = await deps.access.tier(input.userId, { fresh: true });
   if (tier.kind === 'none') return { kind: 'refused' };
   const path: Path = tier.kind === 'exec' ? { tier: 'exec', person: tier.person } : { tier: 'member', officer: tier.kind === 'officer' };
-  return deps.lock.run(`${input.userId}:0:${input.userId}`, () => runTurn(deps, input, path));
+  const rank: AnswerRank = path.tier === 'exec' ? 'exec' : path.officer ? 'officer' : 'member';
+  try {
+    return await deps.lock.run(`${input.userId}:0:${input.userId}`, () => runTurn(deps, input, path));
+  } catch (error) {
+    return { kind: 'failed', rank, error };
+  }
 }
 
 async function runTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: Path): Promise<AnswerTurnResult> {
@@ -104,7 +112,7 @@ async function runTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: Path)
     if (input.claim?.counted === true) slot = 'counted';
     else {
       const claimed = await deps.assistant.claimMemberRequest(userId, { quiet: true });
-      if (claimed === 'failed') return { kind: 'failed' };
+      if (claimed === 'failed') return { kind: 'failed', rank: path.officer ? 'officer' : 'member', error: new Error('member request slot could not be claimed') };
       if (claimed !== 'counted') return { kind: 'limit', rank: path.officer ? 'officer' : 'member' };
       if (input.claim !== undefined) input.claim.counted = true;
       slot = claimed;

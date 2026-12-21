@@ -516,6 +516,20 @@ describe('chat history', () => {
       expect(res.body).toBe(REFUSED);
     });
 
+    it('answers the canonical 403, not a 500, when an officer drops to member while the slot could not be claimed', async () => {
+      const { h, port } = await start({ register: capped });
+      h.model.repeat(text('ok'));
+      h.failStore('takeMemberRequestQuiet');
+      h.onStore('takeMemberRequestQuiet', () => {
+        h.tg.setStatus(GROUP_ID, OFFICER.id, 'left');
+      });
+
+      const res = await ask(port, signed(h, OFFICER.id), 'officer question', 'client-0001');
+
+      expect(res.status).toBe(403);
+      expect(res.body).toBe(REFUSED);
+    });
+
     it('answers the canonical 403, not a 500, when access was lost and the turn failed after the claim', async () => {
       const { h, port } = await start({ register: capped });
       h.model.repeat(text('ok'));

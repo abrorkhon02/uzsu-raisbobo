@@ -176,7 +176,7 @@ describe('a web chat turn', () => {
     h.model.repeat(text('ok'));
     h.failStore('takeMemberRequestQuiet');
 
-    expect(await ask(h, TG.member, 'question one')).toEqual({ kind: 'failed' });
+    expect(await ask(h, TG.member, 'question one')).toMatchObject({ kind: 'failed' });
 
     expect(await h.rawStore.getChatMessage(TG.member.id, QUESTION_ID)).toBeNull();
     expect(h.model.requests).toHaveLength(0);
@@ -212,7 +212,7 @@ describe('a web chat turn', () => {
     const claim: SlotClaim = { counted: false };
     h.failStore('allocateChatMessageId');
 
-    await expect(ask(h, TG.member, 'question one', claim)).rejects.toThrow();
+    expect(await ask(h, TG.member, 'question one', claim)).toMatchObject({ kind: 'failed', rank: 'officer' });
     expect(await h.rawStore.memberRequestsUsed(TG.member.id, '2026-11-08')).toBe(1);
     const retry = await ask(h, TG.member, 'question one', claim);
 
