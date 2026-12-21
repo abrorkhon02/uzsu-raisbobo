@@ -9,6 +9,7 @@ import { text, tool } from '../helpers/fakeModel';
 import { ACCOUNT_EMAIL, ADMIN_ID, FakeGoogle, FULL_SCOPE, testSettings } from '../helpers/fakeGoogle';
 import { createHarness, GROUP_ID, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
 import { BOT_MENTION, groupText, privateText, user } from '../helpers/telegram';
+import type { RegisterCountry } from '../../src/store/types';
 import type { MemoryStore } from '../helpers/memoryStore';
 
 afterAll(async () => {
@@ -16,12 +17,14 @@ afterAll(async () => {
 });
 
 const DE_MEMBERS = -1001000000400;
+const UK_LEADERS = -1001000000500;
 const OTHER = user(8002, 'Other', 'other_member');
 const REGISTER: AccessRegister = {
   on: true,
   groups: [
     { key: 'superheroes', chatId: GROUP_ID, country: 'DE', kind: 'exec' },
     { key: 'de-members', chatId: DE_MEMBERS, country: 'DE', kind: 'members' },
+    { key: 'uk-leaders', chatId: UK_LEADERS, country: 'UK', kind: 'exec' },
   ],
   exec: [TG.amina.id, TG.bek.id],
   brief: [],
@@ -57,6 +60,8 @@ async function rig(connected = true, door = false): Promise<Rig> {
   h.tg.setStatus(DE_MEMBERS, TG.member.id, 'member');
   h.tg.setStatus(DE_MEMBERS, OTHER.id, 'member');
   h.tg.setStatus(GROUP_ID, TG.member.id, 'left');
+  h.tg.setStatus(UK_LEADERS, TG.amina.id, 'member');
+  h.tg.setStatus(UK_LEADERS, TG.bek.id, 'member');
   if (connected) {
     await h.rawStore.saveCalendarAccount({
       telegramUserId: ADMIN_ID,
@@ -100,7 +105,7 @@ const callsTo = (google: FakeGoogle, method: string, prefix: string) => google.c
 /** Creates a meeting through the card flow and returns its stored row. */
 async function schedule(r: Rig, who: Who, over: Record<string, unknown> = {}) {
   const result = await ask(r.h, who, 'create_meeting', { title: 'Planning', start: START, invitees: ['anna@example.com'], ...over });
-  expect(parsed(result)).toEqual({ status: 'awaiting_confirmation' });
+  expect(parsed(result).status).toBe('awaiting_confirmation');
   const before = new Set((await upcoming(r.h)).map((row) => row.id));
   await r.h.press(who, lastCard(r.h, who), DO_IT);
   const rows = (await upcoming(r.h)).filter((row) => !before.has(row.id));
@@ -215,7 +220,7 @@ describe('create_meeting', () => {
     const far = await ask(h, TG.member, 'create_meeting', { title: 'Far', start: '2027-05-10T12:00:00+02:00' });
 
     expect(tooMany.is_error).toBe(true);
-    expect(parsed(tooMany).error).toBe('invalid input: invitees may hold at most 20 emails');
+    expect(parsed(tooMany).error).toBe('invalid input: invitees may hold at most 20 entries');
     expect(parsed(noDot).error).toBe('Invitee 1 is not a valid email address. Ask the person for the correct address. Nothing was scheduled.');
     expect(parsed(twoAt).error).toContain('Invitee 1 is not a valid email address.');
     expect(parsed(past).error).toContain('in the past');
@@ -985,7 +990,7 @@ describe('invariant 5: nothing about invitees or links leaves the meeting\'s own
       expect(parsed(result).error).toContain('A meeting title cannot hold an email address or a link');
     }
     expect(r.h.tg.cardsIn(TG.member.id)).toEqual([]);
-    expect(parsed(await ask(r.h, TG.member, 'create_meeting', { title: 'Q3 plan v1.2, e.g. budget', start: START }))).toEqual({ status: 'awaiting_confirmation' });
+    expect(parsed(await ask(r.h, TG.member, 'create_meeting', { title: 'Q3 plan v1.2, e.g. budget', start: START }))).toEqual({ status: 'awaiting_confirmation', note: 'No one is invited.' });
     await rewritePendingCard(r.h, (payload) => ({ ...payload, title: 'Join https://meet.google.com/abc-defg-hij' }));
     await r.h.press(TG.member, lastCard(r.h, TG.member), DO_IT);
     expect(lastText(r.h, TG.member)).toContain('⚠️ Not done: a meeting title cannot hold an email address or a link.');
@@ -1001,5 +1006,182 @@ describe('invariant 5: nothing about invitees or links leaves the meeting\'s own
     expect(lastText(r.h, TG.member)).toBe('Planning: ⚠️ Not done: a meeting title cannot hold an email address or a link.');
     expect(r.google.calls).toEqual([]);
     expect((await stored(r.h, row.id))!.title).toBe('Planning');
+  });
+});
+
+describe('invitees by name', () => {
+  /** A register entry with the given fields; every name and address here is invented. */
+  async function person(h: Harness, name: string, fields: { email?: string; country?: RegisterCountry; telegramId?: number; telegramUsername?: string } = {}) {
+    const saved = await h.rawStore.insertRegisterPerson({ name, source: 'people', now: h.now.value, ...fields });
+    expect(saved).not.toBeNull();
+    return saved!;
+  }
+  /** The register of the acceptance case: a full-name match, a first-name entry, a lookalike without email, and the asker. */
+  async function seedPeople(h: Harness): Promise<void> {
+    await person(h, 'Lola', { email: 'lola@example.org', country: 'UK' });
+    await person(h, 'Lola Karimova', { country: 'UK' });
+    await person(h, 'Timur', { email: 'timur@example.org', country: 'UK' });
+    await person(h, 'Zarina', { email: 'zarina@example.org', country: 'UK', telegramUsername: 'zarina_s' });
+    await person(h, 'Amina', { email: 'amina@example.org', country: 'DE', telegramId: TG.amina.id });
+  }
+  /** The attendee emails Google holds for the only meeting created. */
+  async function attendeesOfOnlyMeeting(r: Rig): Promise<string[]> {
+    const rows = await upcoming(r.h);
+    expect(rows).toHaveLength(1);
+    return (r.google.events.get(rows[0]!.eventId)!.attendees as { email: string }[]).map((attendee) => attendee.email);
+  }
+
+  it('invites by full name, @username and "me" from a group, showing names on the card and inviting the register emails', async () => {
+    const r = await rig();
+    await seedPeople(r.h);
+    const result = await askInGroup(r.h, TG.amina, GROUP_ID, 'create_meeting', { title: 'Leads', start: START, invitees: ['Lola Nazarova', 'Timur Aliev', '@zarina_s', 'me'] });
+
+    expect(parsed(result)).toEqual({ status: 'awaiting_confirmation' });
+    const card = r.h.tg.cardsIn(GROUP_ID).at(-1)!;
+    expect(card.text).toBe('Schedule a meeting\n\nLeads\n2026-11-09 10:00 Berlin time · 60 minutes\nInvitees: Lola, Timur, Zarina, Amina');
+    await r.h.press(TG.amina, card, DO_IT);
+    expect(await attendeesOfOnlyMeeting(r)).toEqual(['lola@example.org', 'timur@example.org', 'zarina@example.org', 'amina@example.org']);
+  });
+
+  it('shows "Name (email)" to leadership in a private chat', async () => {
+    const r = await rig();
+    await seedPeople(r.h);
+    await ask(r.h, TG.amina, 'create_meeting', { title: 'Leads', start: START, invitees: ['Timur Aliev'] });
+
+    expect(lastCard(r.h, TG.amina).text).toBe('Schedule a meeting\n\nLeads\n2026-11-09 10:00 Berlin time · 60 minutes\nInvitees: Timur (timur@example.org)');
+  });
+
+  it('refuses an ambiguous first name, listing the candidate names and no email, and proposes nothing', async () => {
+    const r = await rig();
+    await seedPeople(r.h);
+    const result = await askInGroup(r.h, TG.amina, GROUP_ID, 'create_meeting', { title: 'Leads', start: START, invitees: ['Lola'] });
+
+    expect(parsed(result).error).toBe(
+      '"Lola" matches several people: Lola, Lola Karimova. Ask the person who they mean, or for their email address; never schedule without the people they asked for. Nothing was scheduled.',
+    );
+    expect(r.h.tg.cardsIn(GROUP_ID)).toEqual([]);
+  });
+
+  it('prefers the person of the chat branch when a name matches people of several branches', async () => {
+    const r = await rig();
+    await person(r.h, 'Dilya', { email: 'dilya.uk@example.org', country: 'UK' });
+    await person(r.h, 'Dilya Rahimova', { email: 'dilya.other@example.org' });
+    const result = await askInGroup(r.h, TG.amina, UK_LEADERS, 'create_meeting', { title: 'Leads', start: START, invitees: ['Dilya'] });
+
+    expect(parsed(result)).toEqual({ status: 'awaiting_confirmation' });
+    await r.h.press(TG.amina, r.h.tg.cardsIn(UK_LEADERS).at(-1)!, DO_IT);
+    expect(await attendeesOfOnlyMeeting(r)).toEqual(['dilya.uk@example.org']);
+  });
+
+  it('finds the same name ambiguous in the private chat of a DE asker', async () => {
+    const r = await rig();
+    await person(r.h, 'Amina', { email: 'amina@example.org', country: 'DE', telegramId: TG.amina.id });
+    await person(r.h, 'Dilya', { email: 'dilya.uk@example.org', country: 'UK' });
+    await person(r.h, 'Dilya Rahimova', { email: 'dilya.other@example.org' });
+    const result = await ask(r.h, TG.amina, 'create_meeting', { title: 'Leads', start: START, invitees: ['Dilya'] });
+
+    expect(parsed(result).error).toContain('"Dilya" matches several people: Dilya, Dilya Rahimova.');
+    expect(r.h.tg.cardsIn(TG.amina.id)).toEqual([]);
+  });
+
+  it('refuses the whole list when one name is unknown, proposing nothing', async () => {
+    const r = await rig();
+    await seedPeople(r.h);
+    const result = await askInGroup(r.h, TG.amina, GROUP_ID, 'create_meeting', { title: 'Leads', start: START, invitees: ['Timur', 'Nobody Known'] });
+
+    expect(parsed(result).error).toBe('"Nobody Known" is not in the people register. Ask the person who they mean, or for their email address; never schedule without the people they asked for. Nothing was scheduled.');
+    expect(r.h.tg.cardsIn(GROUP_ID)).toEqual([]);
+  });
+
+  it('refuses a person the register holds no email for, proposing nothing', async () => {
+    const r = await rig();
+    await seedPeople(r.h);
+    const result = await askInGroup(r.h, TG.amina, GROUP_ID, 'create_meeting', { title: 'Leads', start: START, invitees: ['Timur', 'Lola Karimova'] });
+
+    expect(parsed(result).error).toContain('"Lola Karimova" has no email in the register.');
+    expect(r.h.tg.cardsIn(GROUP_ID)).toEqual([]);
+  });
+
+  it('adds and removes invitees by name on update_meeting, showing names on the card', async () => {
+    const r = await rig();
+    await seedPeople(r.h);
+    await person(r.h, 'Anvar Example', { email: 'anna@example.com' });
+    const row = await schedule(r, TG.member);
+    await ask(r.h, TG.member, 'update_meeting', { meeting: row.id.slice(0, 8), add_invitees: ['Timur'], remove_invitees: ['Anvar Example'] });
+
+    expect(lastCard(r.h, TG.member).text).toBe('Change a meeting\n\nPlanning\nAdd: Timur\nRemove: Anvar Example');
+    await r.h.press(TG.member, lastCard(r.h, TG.member), DO_IT);
+    expect(r.google.events.get(row.eventId)!.attendees).toEqual([{ email: 'timur@example.org' }]);
+  });
+
+  it('says plainly on the card and in the result that no one is invited when the list is empty', async () => {
+    const r = await rig();
+    const result = await ask(r.h, TG.member, 'create_meeting', { title: 'Solo', start: START });
+
+    expect(parsed(result)).toEqual({ status: 'awaiting_confirmation', note: 'No one is invited.' });
+    expect(lastCard(r.h, TG.member).text).toBe('Schedule a meeting\n\nSolo\n2026-11-09 10:00 Berlin time · 60 minutes\nNo one is invited.');
+  });
+
+  it('invites a branch leadership group from the stored structure, any team at branch-leadership level, unlinked roles matched by name', async () => {
+    const r = await rig();
+    await seedPeople(r.h);
+    await r.h.rawStore.replaceStructureRoles(
+      'UK',
+      [
+        { name: 'Lola Nazarova', branch: 'UK', team: 'leadership', role: 'Deputy', level: 'branch-leadership', toConfirm: false },
+        { name: 'Timur Aliev', branch: 'UK', team: 'strategy', role: 'Head', level: 'branch-leadership', toConfirm: false },
+        { name: 'Zarina', branch: 'Global', team: 'leadership', role: 'Chair', level: 'chairperson', toConfirm: false },
+        { name: 'Amina', branch: 'UK', team: 'it', role: 'Officer', level: 'officer', toConfirm: false },
+      ],
+      r.h.now.value,
+      r.h.now.value,
+    );
+    const result = await askInGroup(r.h, TG.amina, UK_LEADERS, 'create_meeting', { title: 'Leads', start: START, invitees: ['group:UK leadership'] });
+
+    expect(parsed(result)).toEqual({ status: 'awaiting_confirmation' });
+    expect(r.h.tg.cardsIn(UK_LEADERS).at(-1)!.text).toContain('Invitees: Lola, Timur, Zarina');
+    await r.h.press(TG.amina, r.h.tg.cardsIn(UK_LEADERS).at(-1)!, DO_IT);
+    expect((await attendeesOfOnlyMeeting(r)).sort()).toEqual(['lola@example.org', 'timur@example.org', 'zarina@example.org']);
+  });
+
+  it('invites the current members of this chat from the stored membership rows, not those who left', async () => {
+    const r = await rig();
+    await person(r.h, 'Amina', { email: 'amina@example.org', country: 'DE', telegramId: TG.amina.id });
+    await person(r.h, 'Bek', { email: 'bek@example.org', country: 'DE', telegramId: TG.bek.id });
+    await person(r.h, 'Gone Person', { email: 'gone@example.org', telegramId: 6001 });
+    const at = r.h.now.value;
+    for (const [telegramId, status] of [[TG.amina.id, 'member'], [TG.bek.id, 'member'], [6001, 'left']] as const) {
+      await r.h.rawStore.recordGroupMembership({ chatId: UK_LEADERS, telegramId, status, source: 'import', at, allowNewPerson: false });
+    }
+    const result = await askInGroup(r.h, TG.amina, UK_LEADERS, 'create_meeting', { title: 'All', start: START, invitees: ['chat:this'] });
+
+    expect(parsed(result)).toEqual({ status: 'awaiting_confirmation' });
+    await r.h.press(TG.amina, r.h.tg.cardsIn(UK_LEADERS).at(-1)!, DO_IT);
+    expect((await attendeesOfOnlyMeeting(r)).sort()).toEqual(['amina@example.org', 'bek@example.org']);
+  });
+
+  it('refuses the members of a chat the asker is not a member of', async () => {
+    const r = await rig();
+    await person(r.h, 'Amina', { email: 'amina@example.org', country: 'DE', telegramId: TG.amina.id });
+    await person(r.h, 'Bek', { email: 'bek@example.org', country: 'DE', telegramId: TG.bek.id });
+    await r.h.rawStore.recordGroupMembership({ chatId: UK_LEADERS, telegramId: TG.bek.id, status: 'member', source: 'import', at: r.h.now.value, allowNewPerson: false });
+    await r.h.send(groupText(TG.bek, UK_LEADERS, 'hello'));
+    const asked = { title: 'All', start: START, invitees: ['chat:Superheroes'] };
+
+    const refused = await ask(r.h, TG.amina, 'create_meeting', asked);
+    expect(parsed(refused).error).toContain('"chat:Superheroes" is not a chat this person is in.');
+    await r.h.rawStore.recordGroupMembership({ chatId: UK_LEADERS, telegramId: TG.amina.id, status: 'member', source: 'import', at: r.h.now.value, allowNewPerson: false });
+    expect(parsed(await ask(r.h, TG.amina, 'create_meeting', asked))).toEqual({ status: 'awaiting_confirmation' });
+  });
+
+  it('writes no invitee name or email into any log line', async () => {
+    const r = await rig();
+    await seedPeople(r.h);
+    await askInGroup(r.h, TG.amina, GROUP_ID, 'create_meeting', { title: 'Leads', start: START, invitees: ['Lola'] });
+    await askInGroup(r.h, TG.amina, GROUP_ID, 'create_meeting', { title: 'Leads', start: START, invitees: ['Lola Nazarova', 'Timur'] });
+    await r.h.press(TG.amina, r.h.tg.cardsIn(GROUP_ID).at(-1)!, DO_IT);
+
+    const logs = r.h.logs.join('\n');
+    for (const secret of ['Lola', 'Karimova', 'Nazarova', 'Timur', 'example.org']) expect(logs).not.toContain(secret);
   });
 });

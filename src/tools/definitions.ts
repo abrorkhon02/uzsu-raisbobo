@@ -210,8 +210,8 @@ function meetingMinutes() {
 
 function meetingEmails(field: string) {
   return z
-    .array(z.string({ error: `${field} must be email addresses` }).trim().min(1, `${field} must not hold an empty entry`).max(320, `${field} entries must be at most 320 characters`), { error: `${field} must be a list` })
-    .max(MAX_MEETING_INVITEES, `${field} may hold at most ${MAX_MEETING_INVITEES} emails`);
+    .array(z.string({ error: `${field} must be entries` }).trim().min(1, `${field} must not hold an empty entry`).max(320, `${field} entries must be at most 320 characters`), { error: `${field} must be a list` })
+    .max(MAX_MEETING_INVITEES, `${field} may hold at most ${MAX_MEETING_INVITEES} entries`);
 }
 
 /** A meeting named by its short id from list_meetings, or by part of its title. */
@@ -1326,6 +1326,10 @@ export const REMINDER_TOOLS: Anthropic.Tool[] = [
   },
 ];
 
+/** How a meeting invitee may be given, shared by create_meeting and update_meeting. */
+const INVITEE_ENTRY =
+  'Each entry is an email address, a full name from the people register, a Telegram @username, "me" for the person asking, "group:UK leadership" or "group:DE leadership" for that branch\'s leadership and the chairperson, "chat:this" for the members of this group chat, or "chat:<chat title>" for a chat the person is in. Rais finds the emails in the register; a name that matches several people, nobody, or someone without an email refuses the whole list and names the problem, so ask the person.';
+
 /**
  * Meetings in Google Calendar, every tier, offered only while the calendar is on. Rais is the organizer of each one and
  * every meeting gets a Meet link with open access. A write posts a confirmation card; nothing changes in Google until the
@@ -1334,7 +1338,7 @@ export const REMINDER_TOOLS: Anthropic.Tool[] = [
 export const MEETING_TOOLS: Anthropic.Tool[] = [
   {
     name: 'create_meeting',
-    description: `Schedule a meeting in the Rais Google Calendar with a Google Meet link that anyone with the link can join. Invitees get Google's own invitation email. Convert the time the person gives to ISO 8601 with the Berlin UTC offset (+01:00 in winter, +02:00 in summer) from today's date in the context line; a time without a day means the next one. Not in the past and at most ${MAX_MEETING_DAYS} days ahead. Duration ${MIN_MEETING_MINUTES} to ${MAX_MEETING_MINUTES} minutes, ${DEFAULT_MEETING_MINUTES} by default. Up to ${MAX_MEETING_INVITEES} invitee emails, only addresses the person gave. A member may create ${MAX_MEMBER_MEETINGS_PER_DAY} meetings a day; leadership has no daily limit. Posts a confirmation card (nothing is scheduled until the person who asked presses "Do it").`,
+    description: `Schedule a meeting in the Rais Google Calendar with a Google Meet link that anyone with the link can join. Invitees get Google's own invitation email. Convert the time the person gives to ISO 8601 with the Berlin UTC offset (+01:00 in winter, +02:00 in summer) from today's date in the context line; a time without a day means the next one. Not in the past and at most ${MAX_MEETING_DAYS} days ahead. Duration ${MIN_MEETING_MINUTES} to ${MAX_MEETING_MINUTES} minutes, ${DEFAULT_MEETING_MINUTES} by default. Up to ${MAX_MEETING_INVITEES} invitees, only people the person asked for. When the person asks to invite people, never create the meeting with an empty list: pass the names (find_people or the structure roles give full names), or ask. The card shows the names of people found in the register, not their emails. A member may create ${MAX_MEMBER_MEETINGS_PER_DAY} meetings a day; leadership has no daily limit. Posts a confirmation card (nothing is scheduled until the person who asked presses "Do it").`,
     input_schema: {
       type: 'object',
       properties: {
@@ -1342,7 +1346,7 @@ export const MEETING_TOOLS: Anthropic.Tool[] = [
         start: { type: 'string', description: 'ISO 8601 date and time with a UTC offset, for example 2026-12-18T18:00:00+01:00.' },
         duration_minutes: { type: 'integer', minimum: MIN_MEETING_MINUTES, maximum: MAX_MEETING_MINUTES },
         description: { type: 'string', maxLength: MAX_MEETING_DESCRIPTION_CHARS },
-        invitees: { type: 'array', maxItems: MAX_MEETING_INVITEES, items: { type: 'string' }, description: 'Email addresses to invite.' },
+        invitees: { type: 'array', maxItems: MAX_MEETING_INVITEES, items: { type: 'string' }, description: `People to invite. ${INVITEE_ENTRY}` },
       },
       required: ['title', 'start'],
     },
@@ -1362,8 +1366,8 @@ export const MEETING_TOOLS: Anthropic.Tool[] = [
         start: { type: 'string', description: 'The new start, ISO 8601 with a UTC offset.' },
         duration_minutes: { type: 'integer', minimum: MIN_MEETING_MINUTES, maximum: MAX_MEETING_MINUTES },
         title: { type: 'string', maxLength: MAX_MEETING_TITLE_CHARS },
-        add_invitees: { type: 'array', maxItems: MAX_MEETING_INVITEES, items: { type: 'string' } },
-        remove_invitees: { type: 'array', maxItems: MAX_MEETING_INVITEES, items: { type: 'string' } },
+        add_invitees: { type: 'array', maxItems: MAX_MEETING_INVITEES, items: { type: 'string' }, description: `People to invite. ${INVITEE_ENTRY}` },
+        remove_invitees: { type: 'array', maxItems: MAX_MEETING_INVITEES, items: { type: 'string' }, description: 'People to take off the meeting, given the same way as add_invitees.' },
       },
       required: ['meeting'],
     },

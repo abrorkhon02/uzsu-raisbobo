@@ -269,6 +269,8 @@ export const payloadSchema = z.discriminatedUnion('kind', [
     startAt: z.string().min(1),
     durationMin: meetingMinutes,
     invitees: z.array(z.string().min(1)).max(MAX_MEETING_INVITEES),
+    /** What the card shows for each invitee, in the same order: a register name, or "Name (email)" for leadership in a private chat. Absent on cards of addresses alone, and on cards posted before names; the press reads only the emails. */
+    inviteeLabels: z.array(z.string().min(1)).max(MAX_MEETING_INVITEES).optional(),
   }),
   z.object({
     kind: z.literal('meeting_update'),
@@ -289,6 +291,9 @@ export const payloadSchema = z.discriminatedUnion('kind', [
     newDurationMin: meetingMinutes.optional(),
     addInvitees: z.array(z.string().min(1)).max(MAX_MEETING_INVITEES),
     removeInvitees: z.array(z.string().min(1)).max(MAX_MEETING_INVITEES),
+    /** What the card shows for each email to add or remove, as `inviteeLabels` of a new meeting. */
+    addLabels: z.array(z.string().min(1)).max(MAX_MEETING_INVITEES).optional(),
+    removeLabels: z.array(z.string().min(1)).max(MAX_MEETING_INVITEES).optional(),
   }),
   z.object({
     kind: z.literal('meeting_cancel'),
@@ -465,6 +470,11 @@ function meetingWhen(startAt: string, durationMin: number): string {
 /** Invitee emails in full, or a plain none. */
 function emailList(emails: readonly string[]): string {
   return emails.length === 0 ? 'none' : emails.join(', ');
+}
+
+/** The invitees as the card shows them: the labels when there is one per email, else the emails. */
+function inviteeList(emails: readonly string[], labels: readonly string[] | undefined): string {
+  return emailList(labels !== undefined && labels.length === emails.length ? labels : emails);
 }
 
 /** How many people are invited, for a card that must not show their emails. */
@@ -678,7 +688,9 @@ function cardParts(payload: ActionPayload, today?: string, page?: BatchPage): Ca
       return {
         header: 'Schedule a meeting',
         issue: escapeHtml(singleLine(payload.title)),
-        detail: escapeHtml([meetingWhen(payload.startAt, payload.durationMin), `Invitees: ${emailList(payload.invitees)}`].join('\n')),
+        detail: escapeHtml(
+          [meetingWhen(payload.startAt, payload.durationMin), payload.invitees.length === 0 ? 'No one is invited.' : `Invitees: ${inviteeList(payload.invitees, payload.inviteeLabels)}`].join('\n'),
+        ),
         block: payload.description === null || payload.description === '' ? null : quote(payload.description),
       };
     case 'meeting_update': {
@@ -686,8 +698,8 @@ function cardParts(payload: ActionPayload, today?: string, page?: BatchPage): Ca
       if (payload.newTitle !== undefined) rows.push(`Title: ${singleLine(payload.title)} → ${singleLine(payload.newTitle)}`);
       if (payload.newStartAt !== undefined) rows.push(`Start: ${meetingStart(payload.startAt)} → ${meetingStart(payload.newStartAt)} Berlin time`);
       if (payload.newDurationMin !== undefined) rows.push(`Duration: ${payload.durationMin} → ${payload.newDurationMin} minutes`);
-      if (payload.addInvitees.length > 0) rows.push(`Add: ${emailList(payload.addInvitees)}`);
-      if (payload.removeInvitees.length > 0) rows.push(`Remove: ${emailList(payload.removeInvitees)}`);
+      if (payload.addInvitees.length > 0) rows.push(`Add: ${inviteeList(payload.addInvitees, payload.addLabels)}`);
+      if (payload.removeInvitees.length > 0) rows.push(`Remove: ${inviteeList(payload.removeInvitees, payload.removeLabels)}`);
       return { header: 'Change a meeting', issue: escapeHtml(singleLine(payload.title)), detail: escapeHtml(rows.join('\n')), block: null };
     }
     case 'meeting_cancel':
