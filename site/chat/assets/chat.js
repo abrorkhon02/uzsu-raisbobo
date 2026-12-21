@@ -13,6 +13,7 @@ const START_PAGE_ID = /^[A-Za-z0-9_-]{22}$/;
 const GAP_MS = 6 * 60 * 60 * 1000;
 
 const LIMIT_NOTE = 'You’ve reached today’s question limit.';
+const POST_LIMIT_NOTE = 'Too many posts. Try again in a few minutes.';
 const ANSWERED = 'Rais answered';
 const CARD_NOTE = 'Rais sent the answer to your Telegram chat.';
 
@@ -180,8 +181,9 @@ export function createChat({ api, newId, now }) {
     if (sheet === null || sheet.stage !== 'ready' || sheet.busy || sheet.chosen === null) return;
     const target = sheet.targets.find((item) => item.chatId === sheet.chosen);
     set({ sheet: { ...sheet, busy: true, error: false } });
-    const { status } = await api.post(sheet.answerId, sheet.chosen);
+    const { status, body } = await api.post(sheet.answerId, sheet.chosen);
     if (state.sheet === null || state.sheet.answerId !== sheet.answerId) return;
+    if (status === 429 && body !== null && typeof body === 'object' && body.notice === 'limit') return set({ sheet: { ...state.sheet, busy: false, error: 'limit' } });
     if (status !== 200) return set({ sheet: { ...state.sheet, busy: false, error: true } });
     set({ sheet: null, posted: { ...state.posted, [sheet.answerId]: target.title }, note: { kind: 'ok', text: `Posted to ${target.title}` } });
   };
@@ -364,7 +366,7 @@ function sheetTree(sheet) {
         ),
       ),
     );
-    if (sheet.error) body.push(el('p', { class: 'sh-line err', role: 'alert' }, icon('alert', 16), 'Couldn’t post. Try again.'));
+    if (sheet.error) body.push(el('p', { class: 'sh-line err', role: 'alert' }, icon('alert', 16), sheet.error === 'limit' ? POST_LIMIT_NOTE : 'Couldn’t post. Try again.'));
     const busy = sheet.busy;
     body.push(
       el(

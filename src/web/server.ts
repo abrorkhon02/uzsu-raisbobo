@@ -11,7 +11,6 @@ import { isPageId, PAGE_DAYS, pageExpired } from '../pages/answerPages';
 import { verifyInitData } from '../pages/initData';
 import { mayOpenPage, type PageGate } from '../pages/pageAccess';
 import type { Store } from '../store/types';
-import { answerPageFiles } from './answerPage';
 import { createChatApi, type ChatAction, type ChatApi, type ChatDeps } from './chat';
 import { homePage, type HomePage } from './home';
 import { PAGES, privacyPage } from './pages';
@@ -250,7 +249,7 @@ async function chatApiReply(
   if (user === null) return { reply: jsonReply(403, NOT_AVAILABLE_BODY) };
   const outcome = await api.handle(action, user.userId, fields);
   if (outcome.kind === 'refused') return { reply: jsonReply(403, NOT_AVAILABLE_BODY), userId: user.userId };
-  if (outcome.kind === 'limited') return { reply: jsonReply(429, { state: 'rate_limited' }), userId: user.userId };
+  if (outcome.kind === 'limited') return { reply: jsonReply(429, { state: 'rate_limited', notice: 'limit' }), userId: user.userId };
   if (outcome.kind === 'bad_request') return { reply: jsonReply(400, { state: 'bad_request' }), userId: user.userId };
   return { reply: jsonReply(200, outcome.body), userId: user.userId, ...(outcome.count === undefined ? {} : { count: outcome.count }) };
 }
@@ -321,15 +320,33 @@ function matchPage(pathname: string): { route: 'page' | 'pageApi' | 'pageAsset';
   return api !== null ? { route: 'pageApi', id: api[1]! } : null;
 }
 
+const PAGE_DIR = 'answer-page';
+/** The files of the answer page that are served, with their types. Every other file of the directory stays private. */
+const PAGE_ASSET_TYPES: Readonly<Record<string, string>> = {
+  'page.css': 'text/css; charset=utf-8',
+  'page.js': 'text/javascript; charset=utf-8',
+  'markdown.js': 'text/javascript; charset=utf-8',
+  'rais.svg': 'image/svg+xml',
+};
+
+/** The answer page shell, stamped by site/stamp.mjs and read per request; null when the file is missing. */
+async function pageShell(siteDir: string | undefined): Promise<Reply> {
+  const shell = await siteFile(path.join(siteDir ?? DEFAULT_SITE_DIR, PAGE_DIR, 'page.html'));
+  if (shell === null) return { status: 404, body: PAGES.notFound() };
+  return { status: 200, body: shell, headers: { 'content-security-policy': PAGE_CSP, 'cache-control': 'no-store' } };
+}
+
 /** A file of the answer page: versioned by the shell's ?v=, so it is cached for a year. */
-function pageAssetReply(file: string, method: string | undefined, siteDir: string | undefined): Reply {
+async function pageAssetReply(file: string, method: string | undefined, siteDir: string | undefined): Promise<Reply> {
   if (method !== 'GET') return { status: 405, body: PAGES.methodNotAllowed(), headers: { allow: 'GET' } };
-  const asset = answerPageFiles(siteDir).assets.get(file);
-  if (asset === undefined) return { status: 404, body: PAGES.notFound() };
+  const type = Object.hasOwn(PAGE_ASSET_TYPES, file) ? PAGE_ASSET_TYPES[file] : undefined;
+  if (type === undefined) return { status: 404, body: PAGES.notFound() };
+  const asset = await siteFile(path.join(siteDir ?? DEFAULT_SITE_DIR, PAGE_DIR, file));
+  if (asset === null) return { status: 404, body: PAGES.notFound() };
   return {
     status: 200,
-    body: asset.body,
-    contentType: asset.type,
+    body: asset,
+    contentType: type,
     headers: { 'content-security-policy': PAGE_CSP, 'cache-control': 'public, max-age=31536000, immutable' },
   };
 }
@@ -399,11 +416,11 @@ export function createWebHandler(
         pageId = pageMatch.id;
         if (options.pages === undefined || (route !== 'pageAsset' && !isPageId(pageMatch.id))) reply = { status: 404, body: PAGES.notFound() };
         else if (route === 'pageAsset') {
-          reply = pageAssetReply(pageMatch.id, request.method, options.siteDir);
+          reply = await pageAssetReply(pageMatch.id, request.method, options.siteDir);
         } else if (route === 'page') {
           reply =
             request.method === 'GET'
-              ? { status: 200, body: answerPageFiles(options.siteDir).shell, headers: { 'content-security-policy': PAGE_CSP, 'cache-control': 'no-store' } }
+              ? await pageShell(options.siteDir)
               : { status: 405, body: PAGES.methodNotAllowed(), headers: { allow: 'GET' } };
         } else {
           reply =

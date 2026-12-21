@@ -34,7 +34,7 @@ function runner(store: Store, clock: () => Date = () => NOW): { run: () => Retur
   return { run: () => purgeAnswerPages({ store, logger: createLogger('trace', sink), clock }), logs };
 }
 
-describe('the daily answer page purge', () => {
+describe('the hourly answer page purge', () => {
   it('deletes pages older than 30 days, leaves a tombstone each, and keeps younger pages', async () => {
     const store = await makeStore();
     await store.createAnswerPage(page(OLD, daysAgo(31)));
@@ -67,7 +67,7 @@ describe('the daily answer page purge', () => {
     expect(await store.getAnswerPageTombstone(EDGE)).toEqual({ id: EDGE, chatId: -1001000000001, askerId: 11, requiredTier: 'exec', deletedAt: daysAgo(179) });
   });
 
-  it('runs once per Berlin day, and logs counts and the key date only', async () => {
+  it('runs once per Berlin hour, and logs counts and the key date only', async () => {
     const store = await makeStore();
     await store.createAnswerPage(page(OLD, daysAgo(31)));
     const { run, logs } = runner(store);
@@ -82,7 +82,24 @@ describe('the daily answer page purge', () => {
     expect(berlinDate(NOW)).toBe('2026-12-21');
   });
 
-  it('retries a failed run on the next tick of the same day', async () => {
+  it('purges a page that expired after the first tick when a later tick of the same day starts a new hour', async () => {
+    const store = await makeStore();
+    await store.createAnswerPage(page(OLD, daysAgo(31)));
+    let now = NOW;
+    const { run } = runner(store, () => now);
+
+    expect(await run()).toEqual({ pages: 1, tombstones: 0 });
+    await store.createAnswerPage(page(EDGE, daysAgo(31)));
+    now = new Date(NOW.getTime() + 20 * 60 * 1000);
+    expect(await run()).toBeNull();
+    expect(await store.getAnswerPage(EDGE)).not.toBeNull();
+    now = new Date(NOW.getTime() + 60 * 60 * 1000);
+    expect(berlinDate(now)).toBe('2026-12-21');
+    expect(await run()).toEqual({ pages: 1, tombstones: 0 });
+    expect(await store.getAnswerPage(EDGE)).toBeNull();
+  });
+
+  it('retries a failed run on the next tick of the same hour', async () => {
     const store = await makeStore();
     await store.createAnswerPage(page(OLD, daysAgo(31)));
     const original = store.purgeAnswerPages.bind(store);

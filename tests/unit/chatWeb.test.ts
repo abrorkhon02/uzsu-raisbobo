@@ -466,6 +466,7 @@ describe('chat post', () => {
   it('refuses an officer’s answer into a members group once its asker is only a member', async () => {
     const { h, port } = await start();
     const answerId = await answered(h, port, OFFICER.id, 'Membership costs 20 EUR a year.', 'post-demoted-01');
+    expect((await h.rawStore.getChatMessage(OFFICER.id, answerId))?.answerRank).toBe('officer');
     h.tg.setStatus(GROUP_ID, OFFICER.id, 'left');
 
     const res = await share(h, port, OFFICER.id, answerId, MEMBERS);
@@ -578,7 +579,7 @@ describe('chat post', () => {
 
     expect(statuses).toEqual(Array.from({ length: 10 }, () => 200));
     expect(eleventh.status).toBe(429);
-    expect(eleventh.body).toBe(JSON.stringify({ state: 'rate_limited' }));
+    expect(eleventh.body).toBe(JSON.stringify({ state: 'rate_limited', notice: 'limit' }));
   });
 
   it('refuses the id of another user’s answer', async () => {

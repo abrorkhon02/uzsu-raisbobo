@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { berlinDate, type Clock } from '../clock';
+import { berlinDate, berlinHour, type Clock } from '../clock';
 import { logError, type Logger } from '../logger';
 import type { AnswerPagePurge, Store } from '../store/types';
 
@@ -79,16 +79,16 @@ export interface PagePurgeOptions {
 }
 
 /**
- * The daily page purge: deletes pages older than PAGE_DAYS (leaving a
+ * The hourly page purge: deletes pages older than PAGE_DAYS (leaving a
  * tombstone each) and tombstones older than TOMBSTONE_DAYS, once per Berlin
- * day under the JobRun key `answer-pages:<date>`. A failed run is retried by a
- * later tick of the same day. Returns the counts, or null when this tick did
+ * hour under the JobRun key `answer-pages:<date>T<hour>`. A failed run is
+ * retried by a later tick of the same hour. Returns the counts, or null when this tick did
  * not run it. Never throws; logs counts only.
  */
 export async function purgeAnswerPages(options: PagePurgeOptions): Promise<AnswerPagePurge | null> {
   const { store, logger } = options;
   const now = options.clock();
-  const key = `answer-pages:${berlinDate(now)}`;
+  const key = `answer-pages:${berlinDate(now)}T${String(berlinHour(now)).padStart(2, '0')}`;
   try {
     if (!(await store.claimJobRun(key, now)) && !(await store.retryJobRun(key, now))) return null;
   } catch (error) {

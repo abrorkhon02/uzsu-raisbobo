@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -38,6 +39,13 @@ describe('answer page shell and assets', () => {
     expect(shell.body).toMatch(/<link rel="stylesheet" href="\/a\/assets\/page\.css\?v=[0-9a-f]{12}">/);
     expect(shell.body).toMatch(/src="\/a\/assets\/page\.js\?v=[0-9a-f]{12}"/);
     expect(shell.body).not.toContain('{{');
+  });
+
+  it('stamps the shell with the hash of the files it links, as site/stamp.mjs writes it', async () => {
+    const shell = await send(await start(), 'GET', SHELL_PATH, null);
+    const stamp = (file: string): string => createHash('sha256').update(readFileSync(path.join(SITE, file))).digest('hex').slice(0, 12);
+    expect(shell.body).toContain(`/a/assets/page.css?v=${stamp('page.css')}`);
+    expect(shell.body).toContain(`/a/assets/page.js?v=${stamp('page.js')}`);
   });
 
   it('keeps unsafe-inline out of the script sources of the page policy', async () => {

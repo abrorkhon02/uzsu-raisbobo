@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createChat, formatStamp, startTarget, view, type ChatApi, type ChatReply, type ViewNode } from '../../site/chat/assets/chat.js';
 
 const CTX = { now: '2026-03-10T10:00:00.000Z', locale: 'en-US', timeZone: 'UTC' };
@@ -219,6 +219,17 @@ describe('chat screen: post to chat sheet', () => {
     expect(textIn({ tag: 'div', children: sheet })).toContain('Couldn’t post. Try again.');
     expect(chat.state.sheet?.busy).toBe(false);
   });
+
+  it('shows the limit text in the sheet when the post is refused by the rate limit', async () => {
+    const { chat } = await opened(reply(200, [{ chatId: -1001, title: 'Berlin Team' }]), { post: [reply(429, { state: 'rate_limited', notice: 'limit' })] });
+
+    await chat.post();
+    const sheet = view(chat.state, CTX).sheet ?? [];
+
+    expect(textIn({ tag: 'div', children: sheet })).toContain('Too many posts. Try again in a few minutes.');
+    expect(textIn({ tag: 'div', children: sheet })).not.toContain('Couldn’t post');
+    expect(chat.state.sheet?.busy).toBe(false);
+  });
 });
 
 describe('chat screen: sending', () => {
@@ -329,5 +340,24 @@ describe('group start link', () => {
     for (const param of malformed) expect(startTarget({ initDataUnsafe: { start_param: param } }, HASH)).toBeNull();
     expect(startTarget({ initDataUnsafe: {} }, HASH)).toBeNull();
     expect(startTarget(null, HASH)).toBeNull();
+  });
+
+  describe('when the page loads', () => {
+    afterEach(() => {
+      vi.unstubAllGlobals();
+      vi.resetModules();
+    });
+
+    it('replaces the location with the answer page for a start_param, keeping the launch hash', async () => {
+      const replace = vi.fn();
+      vi.stubGlobal('document', { getElementById: () => ({}) });
+      vi.stubGlobal('location', { hash: HASH, replace });
+      vi.stubGlobal('Telegram', { WebApp: { initDataUnsafe: { start_param: 'Abcd1234Efgh5678Ijkl_-' } } });
+      vi.resetModules();
+
+      await import('../../site/chat/assets/chat.js');
+
+      expect(replace.mock.calls).toEqual([[`/a/Abcd1234Efgh5678Ijkl_-${HASH}`]]);
+    });
   });
 });

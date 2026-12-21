@@ -26,14 +26,18 @@ const AVATAR = 'chat/assets/rais-avatar.svg';
 const CHAT_JS = 'chat/assets/chat.js';
 const CHAT_CSS = 'chat/assets/chat.css';
 const PAGE_JS = 'answer-page/page.js';
+const PAGE_CSS = 'answer-page/page.css';
 const SHELL = 'chat/index.html';
+const PAGE_SHELL = 'answer-page/page.html';
 
 const leaves = { 'markdown.js': hash(readFileSync(path.join(root, MARKDOWN))), 'rais-avatar.svg': hash(readFileSync(path.join(root, AVATAR))) };
 const chatJs = stamped(read(CHAT_JS), leaves);
 const pageJs = stamped(read(PAGE_JS), leaves);
 const shell = stamped(read(SHELL), { 'chat.js': hash(chatJs), 'chat.css': hash(read(CHAT_CSS)), 'rais-avatar.svg': leaves['rais-avatar.svg'] });
 
-const next = new Map([[CHAT_JS, chatJs], [PAGE_JS, pageJs], [SHELL, shell]]);
+const pageShell = stamped(read(PAGE_SHELL), { 'page.js': hash(pageJs), 'page.css': hash(read(PAGE_CSS)) });
+
+const next = new Map([[CHAT_JS, chatJs], [PAGE_JS, pageJs], [SHELL, shell], [PAGE_SHELL, pageShell]]);
 const stale = [...next].filter(([name, text]) => read(name) !== text).map(([name]) => name);
 
 if (process.argv.includes('--check')) {
