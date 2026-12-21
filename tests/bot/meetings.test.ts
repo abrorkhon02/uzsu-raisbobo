@@ -4,6 +4,7 @@ import { encryptForUser } from '../../src/calendar/crypto';
 import { CALENDAR_API_BASE, MEET_API_BASE } from '../../src/calendar/google';
 import { Meetings } from '../../src/calendar/meetings';
 import { berlinDate, berlinDayStart } from '../../src/clock';
+import { payloadSchema } from '../../src/tools/actions';
 import { memberToolList, officerToolList, toolList } from '../../src/tools/definitions';
 import { text, tool } from '../helpers/fakeModel';
 import { ACCOUNT_EMAIL, ADMIN_ID, FakeGoogle, FULL_SCOPE, testSettings } from '../helpers/fakeGoogle';
@@ -1172,6 +1173,89 @@ describe('invitees by name', () => {
     expect(parsed(refused).error).toContain('"chat:Superheroes" is not a chat this person is in.');
     await r.h.rawStore.recordGroupMembership({ chatId: UK_LEADERS, telegramId: TG.amina.id, status: 'member', source: 'import', at: r.h.now.value, allowNewPerson: false });
     expect(parsed(await ask(r.h, TG.amina, 'create_meeting', asked))).toEqual({ status: 'awaiting_confirmation' });
+  });
+
+  it('shows register names on a cancel card in a group and in a member\'s private chat, and the address of anyone not in the register', async () => {
+    const r = await rig();
+    await seedPeople(r.h);
+    await askInGroup(r.h, TG.amina, GROUP_ID, 'create_meeting', { title: 'Leads', start: START, invitees: ['Timur', 'outside@example.com'] });
+    await r.h.press(TG.amina, r.h.tg.cardsIn(GROUP_ID).at(-1)!, DO_IT);
+    await askInGroup(r.h, TG.amina, GROUP_ID, 'cancel_meeting', { meeting: 'Leads' });
+    expect(r.h.tg.cardsIn(GROUP_ID).at(-1)!.text).toBe('Cancel a meeting\n\nLeads\n2026-11-09 10:00 Berlin time · 60 minutes\nInvitees: Timur, outside@example.com');
+
+    const row = await schedule(r, TG.member, { title: 'Planning', invitees: ['Lola Nazarova'] });
+    await ask(r.h, TG.member, 'cancel_meeting', { meeting: 'Planning' });
+    expect(lastCard(r.h, TG.member).text).toBe('Cancel a meeting\n\nPlanning\n2026-11-09 10:00 Berlin time · 60 minutes\nInvitees: Lola');
+    await r.h.press(TG.member, lastCard(r.h, TG.member), DO_IT);
+    expect(r.google.deletedEvents).toEqual([row.eventId]);
+  });
+
+  it('shows "Name (email)" on a cancel card to leadership in a private chat', async () => {
+    const r = await rig();
+    await seedPeople(r.h);
+    await schedule(r, TG.amina, { title: 'Leads', invitees: ['Timur', 'outside@example.com'] });
+    await ask(r.h, TG.amina, 'cancel_meeting', { meeting: 'Leads' });
+
+    expect(lastCard(r.h, TG.amina).text).toBe('Cancel a meeting\n\nLeads\n2026-11-09 10:00 Berlin time · 60 minutes\nInvitees: Timur (timur@example.org), outside@example.com');
+  });
+
+  it('invites the Global chair stored under the other branch\'s structure with that branch\'s leadership group', async () => {
+    const r = await rig();
+    await person(r.h, 'Rustam Example', { email: 'rustam@example.org', country: 'DE' });
+    await person(r.h, 'Nodira Example', { email: 'nodira@example.org', country: 'UK' });
+    await r.h.rawStore.replaceStructureRoles('DE', [{ name: 'Rustam Example', branch: 'DE', team: 'leadership', role: 'Head', level: 'branch-leadership', toConfirm: false }], r.h.now.value, r.h.now.value);
+    await r.h.rawStore.replaceStructureRoles('UK', [{ name: 'Nodira Example', branch: 'Global', team: 'leadership', role: 'Chair', level: 'chairperson', toConfirm: false }], r.h.now.value, r.h.now.value);
+    const result = await askInGroup(r.h, TG.amina, GROUP_ID, 'create_meeting', { title: 'Leads', start: START, invitees: ['group:DE leadership'] });
+
+    expect(parsed(result)).toEqual({ status: 'awaiting_confirmation' });
+    await r.h.press(TG.amina, r.h.tg.cardsIn(GROUP_ID).at(-1)!, DO_IT);
+    expect((await attendeesOfOnlyMeeting(r)).sort()).toEqual(['nodira@example.org', 'rustam@example.org']);
+  });
+
+  it('refuses a change whose expanded remove list holds more than 20 invitees, posting no card', async () => {
+    const r = await rig();
+    const emails = Array.from({ length: 21 }, (_, n) => `guest${n}@example.org`);
+    for (const [n, email] of emails.entries()) {
+      await person(r.h, `Guest Number${n}`, { email, telegramId: 7000 + n });
+      await r.h.rawStore.recordGroupMembership({ chatId: UK_LEADERS, telegramId: 7000 + n, status: 'member', source: 'import', at: r.h.now.value, allowNewPerson: false });
+    }
+    await askInGroup(r.h, TG.amina, UK_LEADERS, 'create_meeting', { title: 'Big', start: START, invitees: emails.slice(0, 20) });
+    await r.h.press(TG.amina, r.h.tg.cardsIn(UK_LEADERS).at(-1)!, DO_IT);
+    const [row] = await upcoming(r.h);
+    r.google.touch(row!.eventId, { attendees: emails.map((email) => ({ email })) });
+    const cards = r.h.tg.cardsIn(UK_LEADERS).length;
+
+    const result = await askInGroup(r.h, TG.amina, UK_LEADERS, 'update_meeting', { meeting: 'Big', remove_invitees: ['chat:this'] });
+
+    expect(parsed(result).error).toBe('One change can remove at most 20 invitees. Ask for fewer to remove. Nothing was changed.');
+    expect(r.h.tg.cardsIn(UK_LEADERS)).toHaveLength(cards);
+  });
+
+  it('accepts a meeting card only when each label list is as long as its email list', () => {
+    const base = { askerName: 'A member', meetingId: 'm-1', title: 'Planning', startAt: START_INSTANT, durationMin: 60, revision: 0, etag: '"etag-1"' };
+    const two = ['anna@example.org', 'ben@example.org'];
+    const accepted = (payload: Record<string, unknown>): boolean => payloadSchema.safeParse(payload).success;
+
+    expect(accepted({ kind: 'meeting_update', ...base, addInvitees: two, removeInvitees: [], addLabels: ['Anna', 'Ben'] })).toBe(true);
+    expect(accepted({ kind: 'meeting_update', ...base, addInvitees: two, removeInvitees: [], addLabels: ['Anna'] })).toBe(false);
+    expect(accepted({ kind: 'meeting_update', ...base, addInvitees: [], removeInvitees: two, removeLabels: ['Anna', 'Ben', 'Cem'] })).toBe(false);
+    expect(accepted({ kind: 'meeting_cancel', ...base, invitees: two, inviteeLabels: ['Anna'] })).toBe(false);
+    expect(accepted({ kind: 'meeting_create', askerName: 'A member', title: 'Planning', description: null, startAt: START_INSTANT, durationMin: 60, invitees: two, inviteeLabels: ['Anna'] })).toBe(false);
+  });
+
+  it('refuses the members of another chat when Telegram says the asker left it, even with a stored member row', async () => {
+    const r = await rig();
+    await person(r.h, 'Bek', { email: 'bek@example.org', country: 'DE', telegramId: TG.bek.id });
+    for (const telegramId of [TG.bek.id, TG.amina.id]) {
+      await r.h.rawStore.recordGroupMembership({ chatId: UK_LEADERS, telegramId, status: 'member', source: 'import', at: r.h.now.value, allowNewPerson: false });
+    }
+    await r.h.send(groupText(TG.bek, UK_LEADERS, 'hello'));
+    r.h.tg.setStatus(UK_LEADERS, TG.amina.id, 'left');
+
+    const result = await ask(r.h, TG.amina, 'create_meeting', { title: 'All', start: START, invitees: ['chat:Superheroes'] });
+
+    expect(parsed(result).error).toContain('"chat:Superheroes" is not a chat this person is in.');
+    expect(r.h.tg.cardsIn(TG.amina.id)).toEqual([]);
   });
 
   it('writes no invitee name or email into any log line', async () => {

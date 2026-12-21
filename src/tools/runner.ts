@@ -15,7 +15,7 @@ import type { MailAccess, MailChat } from '../mail/access';
 import { MailError } from '../mail/client';
 import { CODE_BUSY_NOTICE, CODE_LIMIT_NOTICE, type CodeAgent } from '../code/agent';
 import { GoogleError } from '../calendar/google';
-import { resolveInvitees, type InviteeResolution } from '../calendar/invitees';
+import { attendeeLabels, resolveInvitees, type InviteeResolution } from '../calendar/invitees';
 import { applyInvitees, findMeeting, mayManage, MeetingError, shortMeetingId, startProblem, titleProblem, type EventSnapshot, type Meetings } from '../calendar/meetings';
 import type { Mailbox } from '../mail/config';
 import type { MailClient } from '../mail/types';
@@ -1551,6 +1551,8 @@ export class ToolRunner {
     const { attendees, complete, etag } = snapshot;
     const invitees = attendees.map((attendee) => attendee.email);
     if (name === 'cancel_meeting') {
+      const named = disclosed(target) && complete;
+      const inviteeLabels = named ? await attendeeLabels(invitees, exec && context.chat.type === 'private', store) : [];
       return this.postMeeting(
         {
           kind: 'meeting_cancel',
@@ -1563,6 +1565,7 @@ export class ToolRunner {
           revision: target.revision,
           etag,
           invitees,
+          ...(named && labelsNeeded(invitees, inviteeLabels) ? { inviteeLabels } : {}),
           ...(disclosed(target) ? {} : { hideInvitees: true as const }),
           ...(complete ? {} : { partialInvitees: true as const }),
         },
@@ -1590,6 +1593,9 @@ export class ToolRunner {
     const toRemove = remove.emails.filter((email) => present.has(email.toLowerCase()));
     const addLabels = toAdd.map((email) => label.get(email)!);
     const removeLabels = toRemove.map((email) => label.get(email)!);
+    if (toRemove.length > MAX_MEETING_INVITEES) {
+      throw new ToolInputError(`One change can remove at most ${MAX_MEETING_INVITEES} invitees. Ask for fewer to remove. Nothing was changed.`);
+    }
     if (applyInvitees(attendees, toAdd, toRemove).length > MAX_MEETING_INVITEES) {
       throw new ToolInputError(`A meeting can have at most ${MAX_MEETING_INVITEES} invitees. Nothing was changed.`);
     }
@@ -1631,9 +1637,17 @@ export class ToolRunner {
     if (raw.length === 0) return Promise.resolve({ ok: true, emails: [], labels: [] });
     const privateChat = context.chat.type === 'private';
     const chatId = context.placement.chatId;
+    const { membership } = this.options;
     return resolveInvitees(
       raw,
-      { askerTelegramId: askerId, chatId, privateChat, chatBranch: privateChat ? null : (this.options.groupCountry?.(chatId) ?? null), showEmails: exec && privateChat },
+      {
+        askerTelegramId: askerId,
+        chatId,
+        privateChat,
+        chatBranch: privateChat ? null : (this.options.groupCountry?.(chatId) ?? null),
+        showEmails: exec && privateChat,
+        ...(membership === undefined ? {} : { memberNow: (other: number) => membership(askerId, other) }),
+      },
       this.options.store,
     );
   }

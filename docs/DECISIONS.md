@@ -332,7 +332,7 @@ Overrules: none.
 
 ### D-047 2026-12-21 New members introduce themselves to Rais
 
-Decision: newcomers fill in a short get-to-know-you form with Rais (full name, email, position; Telegram id and handle are taken automatically, nothing more private). Answers update the existing register entry when the person is already there. Existing members get the same form through a button posted once in each group.
-Why: owner's word, 2026-12-21 ("the welcome msg ... will be a direct questionnaire", "nothing too private", "exactly", "good").
+Decision: newcomers fill in a short get-to-know-you form with Rais (full name, email, position; Telegram id and handle are taken automatically, nothing more private). Answers update the existing register entry when the person is already there. Existing members get the same form through a button posted once in each group. Rais itself sends the welcome and the form by default; the separately staged welcome bot is not used for it.
+Why: owner's word, 2026-12-21 ("the welcome msg ... will be a direct questionnaire", "nothing too private", "exactly", "good", "Rais sends the welcome questionnaire; we'll use him as the default").
 Status: not built yet.
 Overrules: none.

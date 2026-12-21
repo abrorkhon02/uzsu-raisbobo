@@ -69,6 +69,21 @@ function checkLabels(
   if (!pairedLabels(value.labelIds, value.labelNames)) context.addIssue({ code: 'custom', message: 'label ids and names must come together with equal lengths' });
 }
 
+/** A meeting card's invitee labels, when present, hold one label per email. */
+function checkInviteeLabels(
+  value: { invitees?: string[]; inviteeLabels?: string[] | undefined; addInvitees?: string[]; addLabels?: string[] | undefined; removeInvitees?: string[]; removeLabels?: string[] | undefined },
+  context: z.RefinementCtx,
+): void {
+  const pairs: [string, string[] | undefined, string[] | undefined][] = [
+    ['invitee', value.invitees, value.inviteeLabels],
+    ['added invitee', value.addInvitees, value.addLabels],
+    ['removed invitee', value.removeInvitees, value.removeLabels],
+  ];
+  for (const [what, emails, labels] of pairs) {
+    if (labels !== undefined && labels.length !== (emails?.length ?? 0)) context.addIssue({ code: 'custom', message: `${what} labels must match the ${what} emails in length` });
+  }
+}
+
 /** The indexed Notion page a write is about (the parent, for a new page), with the workspace whose token writes. */
 const notionTarget = {
   workspace: z.enum(['DE', 'UK']),
@@ -271,7 +286,7 @@ export const payloadSchema = z.discriminatedUnion('kind', [
     invitees: z.array(z.string().min(1)).max(MAX_MEETING_INVITEES),
     /** What the card shows for each invitee, in the same order: a register name, or "Name (email)" for leadership in a private chat. Absent on cards of addresses alone, and on cards posted before names; the press reads only the emails. */
     inviteeLabels: z.array(z.string().min(1)).max(MAX_MEETING_INVITEES).optional(),
-  }),
+  }).superRefine(checkInviteeLabels),
   z.object({
     kind: z.literal('meeting_update'),
     askerName: z.string(),
@@ -294,7 +309,7 @@ export const payloadSchema = z.discriminatedUnion('kind', [
     /** What the card shows for each email to add or remove, as `inviteeLabels` of a new meeting. */
     addLabels: z.array(z.string().min(1)).max(MAX_MEETING_INVITEES).optional(),
     removeLabels: z.array(z.string().min(1)).max(MAX_MEETING_INVITEES).optional(),
-  }),
+  }).superRefine(checkInviteeLabels),
   z.object({
     kind: z.literal('meeting_cancel'),
     askerName: z.string(),
@@ -306,13 +321,15 @@ export const payloadSchema = z.discriminatedUnion('kind', [
     revision: z.number().int().min(0),
     /** The Google version of the event the card shows; the press sends it as If-Match. A card without one is refused. */
     etag: z.string().min(1).optional(),
-    /** The invitees Google held when the card was posted, as the card shows them. */
+    /** The invitees Google held when the card was posted. */
     invitees: z.array(z.string()).max(MAX_MEETING_INVITEES * 2),
+    /** What the card shows for each invitee, in the same order, as `inviteeLabels` of a new meeting. Absent on cards posted before names. */
+    inviteeLabels: z.array(z.string()).max(MAX_MEETING_INVITEES * 2).optional(),
     /** Set when the card is posted outside the meeting's own chat and the asker's private chat: it shows a count only. */
     hideInvitees: z.literal(true).optional(),
     /** Set when Google did not return the whole guest list: the card then names no one and says everyone invited is told. */
     partialInvitees: z.literal(true).optional(),
-  }),
+  }).superRefine(checkInviteeLabels),
 ]);
 
 export type ActionPayload = z.infer<typeof payloadSchema>;
@@ -707,7 +724,7 @@ function cardParts(payload: ActionPayload, today?: string, page?: BatchPage): Ca
         header: 'Cancel a meeting',
         issue: escapeHtml(singleLine(payload.title)),
         detail: escapeHtml(
-          [meetingWhen(payload.startAt, payload.durationMin), payload.partialInvitees === true ? 'Everyone invited is told.' : `Invitees: ${payload.hideInvitees === true ? inviteeTally(payload.invitees.length) : emailList(payload.invitees)}`].join('\n'),
+          [meetingWhen(payload.startAt, payload.durationMin), payload.partialInvitees === true ? 'Everyone invited is told.' : `Invitees: ${payload.hideInvitees === true ? inviteeTally(payload.invitees.length) : inviteeList(payload.invitees, payload.inviteeLabels)}`].join('\n'),
         ),
         block: null,
       };

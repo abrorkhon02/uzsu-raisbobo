@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { matchByName, namesMatch, parseInvitee } from '../../src/calendar/invitees';
-import type { RegisterCountry } from '../../src/store/types';
+import { matchByName, namesMatch, parseInvitee, resolveInvitees, INVITEE_REGISTER_SCAN, type InviteeContext } from '../../src/calendar/invitees';
+import type { RegisterCountry, RegisterPerson } from '../../src/store/types';
+import { MemoryStore } from '../helpers/memoryStore';
 
 const entry = (name: string, country: RegisterCountry | null = null) => ({ name, country });
 const names = (people: readonly { name: string }[]): string[] => people.map((person) => person.name);
@@ -26,6 +27,12 @@ describe('namesMatch', () => {
   it('matches whole words only, not a prefix', () => {
     expect(namesMatch('Sam', 'Samira')).toBe(false);
   });
+
+  it('treats a name with any apostrophe variant and without one as the same word', () => {
+    expect(namesMatch("O'tkir", 'Oʻtkir')).toBe(true);
+    expect(namesMatch('Otkir', 'O’tkir')).toBe(true);
+    expect(namesMatch('Oʼtkir Valiyev', 'O`tkir')).toBe(true);
+  });
 });
 
 describe('matchByName', () => {
@@ -48,6 +55,11 @@ describe('matchByName', () => {
     expect(names(matchByName('Marjona', people, 'UK'))).toEqual(['Marjona']);
   });
 
+  it('drops a part-name match of the chat branch when entries hold the whole given name', () => {
+    const people = [entry('Samira', 'UK'), entry('Samira Kadyrova', 'DE'), entry('Samira Kadyrova Alieva', 'DE')];
+    expect(names(matchByName('Samira Kadyrova', people, 'UK'))).toEqual(['Samira Kadyrova', 'Samira Kadyrova Alieva']);
+  });
+
   it('keeps every match when none is of the branch', () => {
     const people = [entry('Marjona', 'UK'), entry('Marjona Ergasheva', null)];
     expect(names(matchByName('Marjona', people, 'DE'))).toEqual(['Marjona', 'Marjona Ergasheva']);
@@ -67,5 +79,57 @@ describe('parseInvitee', () => {
   it('refuses an unknown group and an entry with no letters', () => {
     expect(parseInvitee('group:Finance')).toEqual({ ok: false, problem: '"group:Finance" is not a known group. Groups are "group:UK leadership" and "group:DE leadership".' });
     expect(parseInvitee('--')).toEqual({ ok: false, problem: '"--" is not a name, an email address or a @username.' });
+  });
+});
+
+describe('resolveInvitees', () => {
+  const NOW = new Date('2026-12-01T10:00:00.000Z');
+  const ASKER = 5_100_000_001;
+  const privateAsk: InviteeContext = { askerTelegramId: ASKER, chatId: ASKER, privateChat: true, chatBranch: null, showEmails: false };
+
+  it('looks up the branch of an asker who is not in the register once for several names', async () => {
+    const store = new MemoryStore();
+    await store.insertRegisterPerson({ name: 'Timur', email: 'timur@example.org', source: 'people', now: NOW });
+    await store.insertRegisterPerson({ name: 'Lola', email: 'lola@example.org', source: 'people', now: NOW });
+    const branchLookups: number[] = [];
+    const counted = Object.assign(Object.create(store) as MemoryStore, {
+      findRegisterPersonByContact: (contact: { telegramId?: number }) => {
+        if (contact.telegramId !== undefined) branchLookups.push(contact.telegramId);
+        return store.findRegisterPersonByContact(contact);
+      },
+    });
+
+    const resolved = await resolveInvitees(['Timur', 'Lola'], privateAsk, counted);
+
+    expect(resolved).toEqual({ ok: true, emails: ['timur@example.org', 'lola@example.org'], labels: ['Timur', 'Lola'] });
+    expect(branchLookups).toEqual([ASKER]);
+  });
+
+  it('refuses the members of this chat when no member rows are stored for it', async () => {
+    const store = new MemoryStore();
+    const group: InviteeContext = { ...privateAsk, privateChat: false, chatId: -1001000000500, chatBranch: 'UK' };
+
+    const resolved = await resolveInvitees(['chat:this'], group, store);
+
+    expect(resolved).toEqual({ ok: false, problems: ['"chat:this" has no stored members.'], addressesOnly: false });
+  });
+
+  it('refuses a leadership group once, not once per role, when the register is too large to search', async () => {
+    const store = new MemoryStore();
+    await store.replaceStructureRoles(
+      'UK',
+      ['Lola Nazarova', 'Timur Aliev', 'Zarina Usmonova'].map((name) => ({ name, branch: 'UK' as const, team: 'leadership', role: 'Deputy', level: 'branch-leadership' as const, toConfirm: false })),
+      NOW,
+      NOW,
+    );
+    for (let n = 0; n < INVITEE_REGISTER_SCAN; n += 1) {
+      const id = `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+      const filler: RegisterPerson = { id, name: `Filler ${n}`, telegramId: null, telegramUsername: null, email: null, linearId: null, country: null, team: null, role: null, source: 'people', updatedBy: null, createdAt: NOW, updatedAt: NOW };
+      store.register.set(id, filler);
+    }
+
+    const resolved = await resolveInvitees(['group:UK leadership'], { ...privateAsk, privateChat: false, chatId: -1001000000500, chatBranch: 'UK' }, store);
+
+    expect(resolved).toEqual({ ok: false, problems: ['The people register is too large to search by name.'], addressesOnly: false });
   });
 });

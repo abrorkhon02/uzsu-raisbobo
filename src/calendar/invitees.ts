@@ -41,11 +41,15 @@ export function parseInvitee(raw: string): InviteeParse {
   return { ok: true, entry: { kind: 'name', name: text } };
 }
 
-/** The words of a name: diacritics removed, lowercased, split on anything that is not a letter or digit. */
+/** Apostrophe variants, removed from a name so O'tkir, Oʻtkir and Otkir are one word. */
+const APOSTROPHES = /['\u2018\u2019\u02BB\u02BC`]/gu;
+
+/** The words of a name: diacritics and apostrophes removed, lowercased, split on anything that is not a letter or digit. */
 export function nameWords(name: string): string[] {
   return name
     .normalize('NFKD')
     .replace(/\p{M}/gu, '')
+    .replace(APOSTROPHES, '')
     .toLowerCase()
     .split(/[^\p{L}\p{N}]+/u)
     .filter((word) => word !== '');
@@ -63,27 +67,24 @@ export function namesMatch(given: string, registered: string): boolean {
   return within(registeredWords, givenWords) || within(givenWords, registeredWords);
 }
 
-/** Whether two names hold the same words, in any order. */
-function sameWords(a: string, b: string): boolean {
-  const left = new Set(nameWords(a));
-  const right = new Set(nameWords(b));
-  return left.size === right.size && [...left].every((word) => right.has(word));
+/** Whether every word of the given name is in the registered name. */
+function holdsAll(given: string, registered: string): boolean {
+  const words = new Set(nameWords(registered));
+  return nameWords(given).every((word) => words.has(word));
 }
 
 /**
- * The register entries a name leaves after the branch preference: every entry the name matches, narrowed to those of
- * `branch` when at least one of them is. An entry with exactly the given words wins when every other match is a part of
- * the given name: "Samira Kadyrova" names that entry even when "Samira" exists, while "Samira" stays ambiguous between
- * the two. One result is the person; none or several are for the asker to settle.
+ * The register entries a name leaves after the branch preference. When any match holds every word of the given name,
+ * matches holding only part of it drop out, whatever their branch: "Samira Kadyrova" names that entry even when "Samira"
+ * exists, and stays ambiguous when "Samira Kadyrova Alieva" exists too, while "Samira" stays ambiguous between all of
+ * them. What is left is narrowed to `branch` when at least one entry is of it. One result is the person; none or
+ * several are for the asker to settle.
  */
 export function matchByName<T extends { name: string; country: RegisterCountry | null }>(given: string, people: readonly T[], branch: RegisterCountry | null): T[] {
-  const matches = people.filter((person) => namesMatch(given, person.name));
-  if (matches.length < 2) return matches;
-  // An entry with exactly the given words wins over entries that hold only part of them; never over a longer name.
-  const givenSize = new Set(nameWords(given)).size;
-  const exact = matches.filter((person) => sameWords(given, person.name));
-  if (exact.length === 1 && matches.every((person) => person === exact[0] || new Set(nameWords(person.name)).size < givenSize)) return exact;
-  if (branch === null) return matches;
+  const named = people.filter((person) => namesMatch(given, person.name));
+  const whole = named.filter((person) => holdsAll(given, person.name));
+  const matches = whole.length > 0 ? whole : named;
+  if (matches.length < 2 || branch === null) return matches;
   const preferred = matches.filter((person) => person.country === branch);
   return preferred.length > 0 ? preferred : matches;
 }
@@ -98,6 +99,11 @@ export interface InviteeContext {
   chatBranch: 'DE' | 'UK' | null;
   /** Whether a resolved person shows as "Name (email)"; otherwise by name only. */
   showEmails: boolean;
+  /**
+   * Whether the asker is in another chat right now, by a fresh Telegram check; `unknown` is a failed lookup. Absent,
+   * no chat but the current one can be named.
+   */
+  memberNow?: (chatId: number) => Promise<'allowed' | 'denied' | 'unknown'>;
 }
 
 export type InviteeStore = Pick<Store, 'findRegisterPeople' | 'findRegisterPersonByContact' | 'listStructureRoles' | 'listGroupMemberships' | 'chatTitles'>;
@@ -131,9 +137,10 @@ export async function resolveInvitees(raw: readonly string[], context: InviteeCo
     register ??= await store.findRegisterPeople({ limit: INVITEE_REGISTER_SCAN });
     return register.length >= INVITEE_REGISTER_SCAN ? null : register;
   };
+  // undefined until looked up; null is a looked-up answer and stays cached.
   let branch: RegisterCountry | null | undefined;
   const preferred = async (): Promise<RegisterCountry | null> => {
-    branch ??= context.privateChat ? ((await store.findRegisterPersonByContact({ telegramId: context.askerTelegramId }))?.country ?? null) : context.chatBranch;
+    if (branch === undefined) branch = context.privateChat ? ((await store.findRegisterPersonByContact({ telegramId: context.askerTelegramId }))?.country ?? null) : context.chatBranch;
     return branch;
   };
   /** Adds a person found for `asked`, or refuses when the register holds no email for them. */
@@ -144,11 +151,12 @@ export async function resolveInvitees(raw: readonly string[], context: InviteeCo
     }
     add(person.email, context.showEmails ? `${person.name} (${person.email})` : person.name);
   };
+  const tooLarge = 'The people register is too large to search by name.';
   /** The person a name leaves, or a refusal naming the candidates. */
   const byName = async (asked: string, name: string, roleBranch?: RegisterCountry): Promise<RegisterPerson | null> => {
     const people = await everyone();
     if (people === null) {
-      refuse('The people register is too large to search by name.');
+      refuse(tooLarge);
       return null;
     }
     const matches = matchByName(name, people.filter(nameable), roleBranch ?? (await preferred()));
@@ -181,7 +189,8 @@ export async function resolveInvitees(raw: readonly string[], context: InviteeCo
       if (person !== null) invite(entry.name, person);
     } else if (entry.kind === 'group') {
       const group = `group:${entry.branch} leadership`;
-      const roles = (await store.listStructureRoles(entry.branch)).filter(
+      // Every workspace: the Global chair may be stored under either branch's structure page.
+      const roles = (await store.listStructureRoles()).filter(
         (role) => (role.branch === entry.branch && role.level === 'branch-leadership') || (role.branch === 'Global' && role.level === 'chairperson'),
       );
       if (roles.length === 0) {
@@ -189,8 +198,12 @@ export async function resolveInvitees(raw: readonly string[], context: InviteeCo
         continue;
       }
       const people = await everyone();
+      if (people === null) {
+        refuse(tooLarge);
+        continue;
+      }
       for (const role of roles) {
-        const linked = role.registerPersonId === null ? undefined : people?.find((person) => person.id === role.registerPersonId);
+        const linked = role.registerPersonId === null ? undefined : people.find((person) => person.id === role.registerPersonId);
         const person = linked ?? (await byName(`${group}: ${role.name}`, role.name, role.branch));
         if (person !== null) invite(`${group}: ${role.name}`, person);
       }
@@ -221,6 +234,14 @@ export async function resolveInvitees(raw: readonly string[], context: InviteeCo
         return;
       }
       chatId = found[0]!;
+      // A stored row can be stale; another chat is named only while Telegram says the asker is in it now.
+      if (context.privateChat || chatId !== context.chatId) {
+        const status = context.memberNow === undefined ? 'unknown' : await context.memberNow(chatId);
+        if (status !== 'allowed') {
+          refuse(status === 'denied' ? `"${asked}" is not a chat this person is in.` : `"${asked}": whether this person is in that chat could not be checked just now.`);
+          return;
+        }
+      }
     }
     const people = await everyone();
     if (people === null) {
@@ -228,9 +249,13 @@ export async function resolveInvitees(raw: readonly string[], context: InviteeCo
       return;
     }
     const byTelegram = new Map(people.flatMap((person) => (person.telegramId === null ? [] : [[person.telegramId, person] as const])));
+    const members = (await store.listGroupMemberships(chatId)).filter((row) => row.status === 'member');
+    if (members.length === 0) {
+      refuse(`"${asked}" has no stored members.`);
+      return;
+    }
     let unknown = 0;
-    for (const row of await store.listGroupMemberships(chatId)) {
-      if (row.status !== 'member') continue;
+    for (const row of members) {
       const person = byTelegram.get(row.telegramId);
       if (person === undefined) unknown += 1;
       else invite(`${asked}: ${person.name}`, person);
@@ -242,4 +267,17 @@ export async function resolveInvitees(raw: readonly string[], context: InviteeCo
 /** Self-named Telegram profiles without an email are left out of name matching: they cannot be invited, and their names must not make a real name ambiguous. */
 function nameable(person: RegisterPerson): boolean {
   return !(person.source === 'telegram' && person.email === null);
+}
+
+/**
+ * What a card shows for each attendee of an existing meeting, in order: the register name of an address the register
+ * holds ("Name (email)" when `showEmails`), else the address itself.
+ */
+export async function attendeeLabels(emails: readonly string[], showEmails: boolean, store: Pick<Store, 'findRegisterPersonByContact'>): Promise<string[]> {
+  const labels: string[] = [];
+  for (const email of emails) {
+    const person = await store.findRegisterPersonByContact({ email });
+    labels.push(person === null || person.name.trim() === '' ? email : showEmails ? `${person.name} (${email})` : person.name);
+  }
+  return labels;
 }
