@@ -15,7 +15,8 @@ import type { MailAccess, MailChat } from '../mail/access';
 import { MailError } from '../mail/client';
 import { CODE_BUSY_NOTICE, CODE_LIMIT_NOTICE, type CodeAgent } from '../code/agent';
 import { GoogleError } from '../calendar/google';
-import { applyInvitees, checkEmails, findMeeting, mayManage, MeetingError, shortMeetingId, startProblem, titleProblem, type EventSnapshot, type Meetings } from '../calendar/meetings';
+import { attendeeLabels, resolveInvitees, type InviteeResolution } from '../calendar/invitees';
+import { applyInvitees, findMeeting, mayManage, MeetingError, shortMeetingId, startProblem, titleProblem, type EventSnapshot, type Meetings } from '../calendar/meetings';
 import type { Mailbox } from '../mail/config';
 import type { MailClient } from '../mail/types';
 import { MEMORY_DAYS, MEMORY_MS, type ChatMemory, type RecalledMessage } from '../memory/chatMemory';
@@ -290,6 +291,8 @@ const MEETING_GOOGLE_FAILED = 'Google Calendar could not be reached just now. Te
 const TITLE_REFUSED = 'A meeting title cannot hold an email address or a link: titles are listed in other chats. Put invitees in the invitee list, leave addresses and links out of the title and ask again.';
 const INVITEES_ELSEWHERE = 'Invitees of this meeting can be changed only in the chat where it was asked for, or in a private chat with Rais. Ask the person to do it there. Nothing was changed.';
 const EVENT_UNREADABLE = 'Google did not answer clearly about that meeting. Try again in a moment. Nothing was changed.';
+/** Said on the card and in the result of a meeting created with nobody invited. */
+const NO_ONE_INVITED = 'No one is invited.';
 const MEETINGS_OFF = 'Meetings are not available: Google Calendar is not connected. Tell the person that leadership can connect it with /calendar. Nothing was done.';
 /** Reminders one list shows. */
 const MAX_LISTED_REMINDERS = 30;
@@ -320,6 +323,17 @@ const REGISTER_SCAN = 1000;
 const POLL_STORE_FAILED = 'Polls could not be read or stored just now. Tell the person to try again later.';
 
 /** The polls newest first, those of the asker's own chat and topic ahead of the rest. */
+/** The refusal for invitees that cannot all be resolved: every problem, then what to ask the person. */
+function inviteeRefusal(failed: { problems: readonly string[]; addressesOnly: boolean }): string {
+  const ask = failed.addressesOnly ? 'Ask the person for the correct address.' : 'Ask the person who they mean, or for their email address; never schedule without the people they asked for.';
+  return `${failed.problems.join(' ')} ${ask}`;
+}
+
+/** Whether the card needs labels: only when one differs from its email, so a card of addresses alone keeps its old payload. */
+function labelsNeeded(emails: readonly string[], labels: readonly string[]): boolean {
+  return labels.some((label, index) => label !== emails[index]);
+}
+
 function inTopicFirst(polls: readonly Poll[], here: { chatId: number; threadId: number | undefined }): Poll[] {
   const sameTopic = (poll: Poll): boolean => poll.chatId === here.chatId && poll.threadId === (here.threadId ?? null);
   return [...polls.filter(sameTopic), ...polls.filter((poll) => !sameTopic(poll))];
@@ -419,6 +433,8 @@ export interface ToolRunnerOptions {
   officers?: OfficerScopes;
   /** The Linear teams (keys or names) a group chat may see in the team, project and view reads; null or absent, those reads answer only in a private chat. */
   groupLinearTeams?: (chatId: number) => readonly string[] | null;
+  /** The branch of a group chat in the access register; null or absent, a name is matched without a branch preference there. */
+  groupCountry?: (chatId: number) => 'DE' | 'UK' | null;
   /** Reaches Google for read_google_file; tests pass a fake. Default: the global fetch. */
   googleFetch?: PublicFetch;
   /** Google Calendar meetings; absent while the calendar is off, and then the meeting tools answer that they are off. */
@@ -1482,8 +1498,8 @@ export class ToolRunner {
       const problem = startProblem(startAt, now);
       if (problem === 'past') throw new ToolInputError('That time is in the past. Ask the person for a later time. Nothing was scheduled.');
       if (problem === 'far') throw new ToolInputError(`That time is more than ${MAX_MEETING_DAYS} days ahead. Ask for an earlier time. Nothing was scheduled.`);
-      const checked = checkEmails(meeting.invitees ?? []);
-      if (!checked.ok) throw new ToolInputError(`${checked.problem} Ask the person for the correct address. Nothing was scheduled.`);
+      const checked = await this.meetingInvitees(meeting.invitees ?? [], context, askerId, exec);
+      if (!checked.ok) throw new ToolInputError(`${inviteeRefusal(checked)} Nothing was scheduled.`);
       if (checked.emails.length > MAX_MEETING_INVITEES) throw new ToolInputError(`A meeting can have at most ${MAX_MEETING_INVITEES} invitees. Nothing was scheduled.`);
       if (!exec && (await meetings.createdToday(askerId, now)) >= MAX_MEMBER_MEETINGS_PER_DAY) {
         throw new ToolInputError(`This person has already scheduled ${MAX_MEMBER_MEETINGS_PER_DAY} meetings today, the most a member can. Tell them to try again tomorrow. Nothing was scheduled.`);
@@ -1498,6 +1514,7 @@ export class ToolRunner {
           startAt: startAt.toISOString(),
           durationMin: meeting.duration_minutes ?? DEFAULT_MEETING_MINUTES,
           invitees: checked.emails,
+          ...(labelsNeeded(checked.emails, checked.labels) ? { inviteeLabels: checked.labels } : {}),
         },
         context,
       );
@@ -1534,6 +1551,8 @@ export class ToolRunner {
     const { attendees, complete, etag } = snapshot;
     const invitees = attendees.map((attendee) => attendee.email);
     if (name === 'cancel_meeting') {
+      const named = disclosed(target) && complete;
+      const inviteeLabels = named ? await attendeeLabels(invitees, exec && context.chat.type === 'private', store) : [];
       return this.postMeeting(
         {
           kind: 'meeting_cancel',
@@ -1546,6 +1565,7 @@ export class ToolRunner {
           revision: target.revision,
           etag,
           invitees,
+          ...(named && labelsNeeded(invitees, inviteeLabels) ? { inviteeLabels } : {}),
           ...(disclosed(target) ? {} : { hideInvitees: true as const }),
           ...(complete ? {} : { partialInvitees: true as const }),
         },
@@ -1560,12 +1580,22 @@ export class ToolRunner {
       if (problem === 'past') throw new ToolInputError('That time is in the past. Ask the person for a later time. Nothing was changed.');
       if (problem === 'far') throw new ToolInputError(`That time is more than ${MAX_MEETING_DAYS} days ahead. Ask for an earlier time. Nothing was changed.`);
     }
-    const add = checkEmails(change.add_invitees ?? []);
-    const remove = checkEmails(change.remove_invitees ?? []);
-    if (!add.ok || !remove.ok) throw new ToolInputError(`${add.ok ? (remove as { problem: string }).problem : add.problem} Ask the person for the correct address. Nothing was changed.`);
+    const add = await this.meetingInvitees(change.add_invitees ?? [], context, askerId, exec);
+    const remove = await this.meetingInvitees(change.remove_invitees ?? [], context, askerId, exec);
+    if (!add.ok || !remove.ok) {
+      const problems = [...(add.ok ? [] : add.problems), ...(remove.ok ? [] : remove.problems)];
+      const addressesOnly = (add.ok || add.addressesOnly) && (remove.ok || remove.addressesOnly);
+      throw new ToolInputError(`${inviteeRefusal({ problems, addressesOnly })} Nothing was changed.`);
+    }
     const present = new Set(invitees.map((email) => email.toLowerCase()));
+    const label = new Map([...add.emails.map((email, index) => [email, add.labels[index]!] as const), ...remove.emails.map((email, index) => [email, remove.labels[index]!] as const)]);
     const toAdd = add.emails.filter((email) => !present.has(email.toLowerCase()) && !remove.emails.some((other) => other.toLowerCase() === email.toLowerCase()));
     const toRemove = remove.emails.filter((email) => present.has(email.toLowerCase()));
+    const addLabels = toAdd.map((email) => label.get(email)!);
+    const removeLabels = toRemove.map((email) => label.get(email)!);
+    if (toRemove.length > MAX_MEETING_INVITEES) {
+      throw new ToolInputError(`One change can remove at most ${MAX_MEETING_INVITEES} invitees. Ask for fewer to remove. Nothing was changed.`);
+    }
     if (applyInvitees(attendees, toAdd, toRemove).length > MAX_MEETING_INVITEES) {
       throw new ToolInputError(`A meeting can have at most ${MAX_MEETING_INVITEES} invitees. Nothing was changed.`);
     }
@@ -1591,8 +1621,34 @@ export class ToolRunner {
         ...(newDuration === undefined ? {} : { newDurationMin: newDuration }),
         addInvitees: toAdd,
         removeInvitees: toRemove,
+        ...(labelsNeeded(toAdd, addLabels) ? { addLabels } : {}),
+        ...(labelsNeeded(toRemove, removeLabels) ? { removeLabels } : {}),
       },
       context,
+    );
+  }
+
+  /**
+   * Resolves meeting invitees: email addresses as given, and names, @usernames, "me", leadership groups and chat
+   * members from the people register. A name prefers people of the chat's branch, in a private chat the asker's own.
+   * Only leadership in a private chat sees "Name (email)" on the card; everyone else sees names.
+   */
+  private meetingInvitees(raw: readonly string[], context: ToolContext, askerId: number, exec: boolean): Promise<InviteeResolution> {
+    if (raw.length === 0) return Promise.resolve({ ok: true, emails: [], labels: [] });
+    const privateChat = context.chat.type === 'private';
+    const chatId = context.placement.chatId;
+    const { membership } = this.options;
+    return resolveInvitees(
+      raw,
+      {
+        askerTelegramId: askerId,
+        chatId,
+        privateChat,
+        chatBranch: privateChat ? null : (this.options.groupCountry?.(chatId) ?? null),
+        showEmails: exec && privateChat,
+        ...(membership === undefined ? {} : { memberNow: (other: number) => membership(askerId, other) }),
+      },
+      this.options.store,
     );
   }
 
@@ -1602,7 +1658,9 @@ export class ToolRunner {
     if (cardText(payload, 'pending').length > limit || cardPlain(payload, 'pending').length > limit) {
       throw new ToolInputError('That meeting is too long to show on a card, and a card must show the complete meeting. Shorten the title or description and ask again. Nothing was proposed.');
     }
-    return this.post(payload, context);
+    const posted = await this.post(payload, context);
+    if (posted.isError || payload.kind !== 'meeting_create' || payload.invitees.length > 0) return posted;
+    return ok({ status: 'awaiting_confirmation', note: NO_ONE_INVITED });
   }
 
   /**

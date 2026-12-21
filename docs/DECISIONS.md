@@ -315,3 +315,24 @@ Decision: a follow-up question asked from an answer page continues in the one ma
 Why: owner's word, 2026-12-21, closing the split D-031; everything stays private to the asker (D-033).
 Status: in force from the PR that carries this entry.
 Overrules: D-031.
+
+### D-045 2026-12-21 Meeting invitees by name, group or chat, for every meeting creator
+
+Decision: anyone allowed to create a meeting may name invitees by email, name, @username, "me", a branch leadership group ("UK leadership", "DE leadership": every branch-leadership role of that branch plus the Global chair) or the members of a chat the asker is in. Names resolve from the people register and prefer the branch of the chat the request came from, or the asker's own branch in a private chat. One entry that does not resolve refuses the whole list with the reason, so a meeting is never created without the people asked for. Cards show register names; only leadership in a private chat also sees addresses. The Do-it card stays. Google showing invitees to each other is accepted.
+Why: owner's word, 2026-12-21 ("Marjona when sending msg from UK Groups is obviously Marjona (UK)", "Star Chamber members, it's 4 ppl", "There's no need for this kind of protection send mail etc").
+Status: in force from the PR that carries this entry.
+Overrules: none; D-011's exec-only rule stays for Linear invites and is not applied to meetings.
+
+### D-046 2026-12-21 Group rosters are kept current
+
+Decision: Rais is an admin without rights in the UzSU groups so it sees joins, leaves and every message; all groups were backfilled once from the owner's Telegram account (people who wrote recently); a nightly check confirms each known member is still in the group, and a monthly report names the gaps (register people without a group, group members without a register entry).
+Why: owner's word, 2026-12-21 ("do the same for other groups just in case", "good", "keeping track of come&gos is nice").
+Status: backfill done on production 2026-12-21; the nightly check and monthly report are not built yet.
+Overrules: none.
+
+### D-047 2026-12-21 New members introduce themselves to Rais
+
+Decision: newcomers fill in a short get-to-know-you form with Rais (full name, email, position; Telegram id and handle are taken automatically, nothing more private). Answers update the existing register entry when the person is already there. Existing members get the same form through a button posted once in each group. Rais itself sends the welcome and the form by default; the separately staged welcome bot is not used for it.
+Why: owner's word, 2026-12-21 ("the welcome msg ... will be a direct questionnaire", "nothing too private", "exactly", "good", "Rais sends the welcome questionnaire; we'll use him as the default").
+Status: not built yet.
+Overrules: none.

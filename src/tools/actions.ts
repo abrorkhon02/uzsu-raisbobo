@@ -69,6 +69,21 @@ function checkLabels(
   if (!pairedLabels(value.labelIds, value.labelNames)) context.addIssue({ code: 'custom', message: 'label ids and names must come together with equal lengths' });
 }
 
+/** A meeting card's invitee labels, when present, hold one label per email. */
+function checkInviteeLabels(
+  value: { invitees?: string[]; inviteeLabels?: string[] | undefined; addInvitees?: string[]; addLabels?: string[] | undefined; removeInvitees?: string[]; removeLabels?: string[] | undefined },
+  context: z.RefinementCtx,
+): void {
+  const pairs: [string, string[] | undefined, string[] | undefined][] = [
+    ['invitee', value.invitees, value.inviteeLabels],
+    ['added invitee', value.addInvitees, value.addLabels],
+    ['removed invitee', value.removeInvitees, value.removeLabels],
+  ];
+  for (const [what, emails, labels] of pairs) {
+    if (labels !== undefined && labels.length !== (emails?.length ?? 0)) context.addIssue({ code: 'custom', message: `${what} labels must match the ${what} emails in length` });
+  }
+}
+
 /** The indexed Notion page a write is about (the parent, for a new page), with the workspace whose token writes. */
 const notionTarget = {
   workspace: z.enum(['DE', 'UK']),
@@ -269,7 +284,9 @@ export const payloadSchema = z.discriminatedUnion('kind', [
     startAt: z.string().min(1),
     durationMin: meetingMinutes,
     invitees: z.array(z.string().min(1)).max(MAX_MEETING_INVITEES),
-  }),
+    /** What the card shows for each invitee, in the same order: a register name, or "Name (email)" for leadership in a private chat. Absent on cards of addresses alone, and on cards posted before names; the press reads only the emails. */
+    inviteeLabels: z.array(z.string().min(1)).max(MAX_MEETING_INVITEES).optional(),
+  }).superRefine(checkInviteeLabels),
   z.object({
     kind: z.literal('meeting_update'),
     askerName: z.string(),
@@ -289,7 +306,10 @@ export const payloadSchema = z.discriminatedUnion('kind', [
     newDurationMin: meetingMinutes.optional(),
     addInvitees: z.array(z.string().min(1)).max(MAX_MEETING_INVITEES),
     removeInvitees: z.array(z.string().min(1)).max(MAX_MEETING_INVITEES),
-  }),
+    /** What the card shows for each email to add or remove, as `inviteeLabels` of a new meeting. */
+    addLabels: z.array(z.string().min(1)).max(MAX_MEETING_INVITEES).optional(),
+    removeLabels: z.array(z.string().min(1)).max(MAX_MEETING_INVITEES).optional(),
+  }).superRefine(checkInviteeLabels),
   z.object({
     kind: z.literal('meeting_cancel'),
     askerName: z.string(),
@@ -301,13 +321,15 @@ export const payloadSchema = z.discriminatedUnion('kind', [
     revision: z.number().int().min(0),
     /** The Google version of the event the card shows; the press sends it as If-Match. A card without one is refused. */
     etag: z.string().min(1).optional(),
-    /** The invitees Google held when the card was posted, as the card shows them. */
+    /** The invitees Google held when the card was posted. */
     invitees: z.array(z.string()).max(MAX_MEETING_INVITEES * 2),
+    /** What the card shows for each invitee, in the same order, as `inviteeLabels` of a new meeting. Absent on cards posted before names. */
+    inviteeLabels: z.array(z.string()).max(MAX_MEETING_INVITEES * 2).optional(),
     /** Set when the card is posted outside the meeting's own chat and the asker's private chat: it shows a count only. */
     hideInvitees: z.literal(true).optional(),
     /** Set when Google did not return the whole guest list: the card then names no one and says everyone invited is told. */
     partialInvitees: z.literal(true).optional(),
-  }),
+  }).superRefine(checkInviteeLabels),
 ]);
 
 export type ActionPayload = z.infer<typeof payloadSchema>;
@@ -465,6 +487,11 @@ function meetingWhen(startAt: string, durationMin: number): string {
 /** Invitee emails in full, or a plain none. */
 function emailList(emails: readonly string[]): string {
   return emails.length === 0 ? 'none' : emails.join(', ');
+}
+
+/** The invitees as the card shows them: the labels when there is one per email, else the emails. */
+function inviteeList(emails: readonly string[], labels: readonly string[] | undefined): string {
+  return emailList(labels !== undefined && labels.length === emails.length ? labels : emails);
 }
 
 /** How many people are invited, for a card that must not show their emails. */
@@ -678,7 +705,9 @@ function cardParts(payload: ActionPayload, today?: string, page?: BatchPage): Ca
       return {
         header: 'Schedule a meeting',
         issue: escapeHtml(singleLine(payload.title)),
-        detail: escapeHtml([meetingWhen(payload.startAt, payload.durationMin), `Invitees: ${emailList(payload.invitees)}`].join('\n')),
+        detail: escapeHtml(
+          [meetingWhen(payload.startAt, payload.durationMin), payload.invitees.length === 0 ? 'No one is invited.' : `Invitees: ${inviteeList(payload.invitees, payload.inviteeLabels)}`].join('\n'),
+        ),
         block: payload.description === null || payload.description === '' ? null : quote(payload.description),
       };
     case 'meeting_update': {
@@ -686,8 +715,8 @@ function cardParts(payload: ActionPayload, today?: string, page?: BatchPage): Ca
       if (payload.newTitle !== undefined) rows.push(`Title: ${singleLine(payload.title)} → ${singleLine(payload.newTitle)}`);
       if (payload.newStartAt !== undefined) rows.push(`Start: ${meetingStart(payload.startAt)} → ${meetingStart(payload.newStartAt)} Berlin time`);
       if (payload.newDurationMin !== undefined) rows.push(`Duration: ${payload.durationMin} → ${payload.newDurationMin} minutes`);
-      if (payload.addInvitees.length > 0) rows.push(`Add: ${emailList(payload.addInvitees)}`);
-      if (payload.removeInvitees.length > 0) rows.push(`Remove: ${emailList(payload.removeInvitees)}`);
+      if (payload.addInvitees.length > 0) rows.push(`Add: ${inviteeList(payload.addInvitees, payload.addLabels)}`);
+      if (payload.removeInvitees.length > 0) rows.push(`Remove: ${inviteeList(payload.removeInvitees, payload.removeLabels)}`);
       return { header: 'Change a meeting', issue: escapeHtml(singleLine(payload.title)), detail: escapeHtml(rows.join('\n')), block: null };
     }
     case 'meeting_cancel':
@@ -695,7 +724,7 @@ function cardParts(payload: ActionPayload, today?: string, page?: BatchPage): Ca
         header: 'Cancel a meeting',
         issue: escapeHtml(singleLine(payload.title)),
         detail: escapeHtml(
-          [meetingWhen(payload.startAt, payload.durationMin), payload.partialInvitees === true ? 'Everyone invited is told.' : `Invitees: ${payload.hideInvitees === true ? inviteeTally(payload.invitees.length) : emailList(payload.invitees)}`].join('\n'),
+          [meetingWhen(payload.startAt, payload.durationMin), payload.partialInvitees === true ? 'Everyone invited is told.' : `Invitees: ${payload.hideInvitees === true ? inviteeTally(payload.invitees.length) : inviteeList(payload.invitees, payload.inviteeLabels)}`].join('\n'),
         ),
         block: null,
       };

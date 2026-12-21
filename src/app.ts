@@ -322,6 +322,7 @@ export function createApp(options: AppOptions): App {
     officers,
     ...(codeAgent ? { code: codeAgent } : {}),
     groupLinearTeams: (chatId) => register.groups.find((group) => group.chatId === chatId)?.linearTeams ?? null,
+    groupCountry: (chatId) => register.groups.find((group) => group.chatId === chatId)?.country ?? null,
     ...(meetings ? { meetings } : {}),
     ...(options.knowledgeIndex ? { knowledge: options.knowledgeIndex } : {}),
     ...(options.notionSources ? { notionSources: options.notionSources } : {}),
