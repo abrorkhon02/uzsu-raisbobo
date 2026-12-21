@@ -688,7 +688,7 @@ access rule), `src/summaries/chatSummaries.ts` (target, roles, material) and
   pool. The `server_tool_use` and `web_search_tool_result` blocks are sent back unchanged when a turn continues. Queries and results are never logged, only the count.
 
 - Default model `claude-haiku-5-5`, `output_config.effort: "low"`.
-- Escalation to `claude-sonnet-5-5` (effort `medium`) when the user's message
+- Escalation to `claude-sonnet-5-6` (effort `medium`) when the user's message
   is longer than 800 characters or starts with `/deep`. Both ids come from env
   (`MODEL_DEFAULT`, `MODEL_STRONG`) with these defaults.
 - Exec turns on either model have a `max_tokens` ceiling of 16,384 (`EXEC_MAX_TOKENS`),

@@ -17,7 +17,7 @@ describe('parseEnv', () => {
       MONTHLY_BUDGET_USD: 70,
       MEMBER_MONTHLY_BUDGET_USD: 50,
       MODEL_DEFAULT: 'claude-haiku-5-5',
-      MODEL_STRONG: 'claude-sonnet-5-5',
+      MODEL_STRONG: 'claude-sonnet-5-6',
       LOG_LEVEL: 'info',
     });
   });
@@ -63,7 +63,7 @@ describe('parseEnv', () => {
         expect(error).toBeInstanceOf(ConfigError);
         message = (error as Error).message;
       }
-      expect(message).toBe(`invalid environment: ${variable}: must be a model id from the price table (claude-haiku-5-5, claude-sonnet-5-5)`);
+      expect(message).toBe(`invalid environment: ${variable}: must be a model id from the price table (claude-haiku-5-5, claude-sonnet-5-5, claude-sonnet-5-6)`);
       expect(message).not.toContain('claude-opus-unpriced-9');
     }
   });

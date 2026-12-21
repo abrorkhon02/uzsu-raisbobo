@@ -96,7 +96,7 @@ Set in `.env`:
 - `MEMBER_MONTHLY_BUDGET_USD`: the member pool in USD a month (member answers only), optional, default `50`.
 - `WEB_SEARCH_DAILY_PER_USER`: web searches one Telegram user may make per Berlin day, optional, default `50`, at most `1000`; `0` turns web search off. Each search costs USD 0.01 and counts against the pool of the asker. Migration `20261218110000_web_search_daily_usage` adds the counter table.
 - `ELEVENLABS_API_KEY`: optional, the ElevenLabs key for voice messages (Scribe speech to text, about USD 0.20 per hour of audio plus USD 0.05 per hour for the name keyterms, counted against the pool of the sender). Unset: RaisBobo replies that he cannot listen to voice messages yet and downloads nothing.
-- `MODEL_DEFAULT`, `MODEL_STRONG`: optional, defaults `claude-haiku-5-5` and `claude-sonnet-5-5`. Only ids of the price table in `src/model/cost.ts` are accepted; another id stops the start, because its cost could not be counted.
+- `MODEL_DEFAULT`, `MODEL_STRONG`: optional, defaults `claude-haiku-5-5` and `claude-sonnet-5-6`. Only ids of the price table in `src/model/cost.ts` are accepted; another id stops the start, because its cost could not be counted.
 - `LOG_LEVEL`: `info`.
 - `BRIEF_TELEGRAM_ID`: fallback only, for a server without `config/access.json`: the Telegram user id that receives the morning brief and may ask for it with `/brief`. Optional; unset turns the brief off. With `config/access.json` present the start is refused while this is set: remove it and list the recipients in the register's `brief` field (section "Access register").
 - `BRIEF_HOUR`: optional, the Berlin hour (0 to 23) at or after which the brief goes out; default `8`.

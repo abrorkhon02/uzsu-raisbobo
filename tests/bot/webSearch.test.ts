@@ -87,6 +87,22 @@ describe('web search offer and daily cap', () => {
     expect(searchTool(h.model.requests[2]!)).toBeUndefined();
   });
 
+  it('keeps the tools of a turn the same when the day runs out during it', async () => {
+    const h = await harness();
+    h.model.script(tool('list_teams', {}), text('done'));
+    const create = h.model.createMessage.bind(h.model);
+    h.model.createMessage = async (request) => {
+      const response = await create(request);
+      await h.rawStore.addWebSearches(TG.amina.id, DAY, 50);
+      return response;
+    };
+
+    await h.send(privateText(TG.amina, 'which teams are there'));
+
+    expect(h.model.requests).toHaveLength(2);
+    expect(searchTool(h.model.requests[1]!)).toEqual({ type: 'web_search_20250305', name: 'web_search', max_uses: 5 });
+  });
+
   it('offers no search tool when the cap is 0', async () => {
     const h = await harness(0);
     h.model.script(text('hello'));

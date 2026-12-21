@@ -33,12 +33,13 @@ function price(inputUsdPerMillion: number, outputUsdPerMillion: number, cacheRea
 }
 
 /** The model ids the bot may use: exactly the ids of the price table. */
-export const PRICED_MODELS = ['claude-haiku-5-5', 'claude-sonnet-5-5'] as const;
+export const PRICED_MODELS = ['claude-haiku-5-5', 'claude-sonnet-5-5', 'claude-sonnet-5-6'] as const;
 export type PricedModel = (typeof PRICED_MODELS)[number];
 
 export const PRICES: Readonly<Record<PricedModel, Price>> = {
   'claude-haiku-5-5': price(0.1, 0.5),
   'claude-sonnet-5-5': price(2.0, 10.0, 0.05),
+  'claude-sonnet-5-6': price(2.0, 10.0, 0.05),
 };
 
 function isPricedModel(model: string): model is PricedModel {

@@ -49,6 +49,7 @@ describe('cost', () => {
 
   it('has the rates of the price table in nano-USD per token', () => {
     expect(PRICES['claude-haiku-5-5']).toEqual({ input: 100, output: 500, cacheRead: 10, cacheWrite5m: 125, cacheWrite1h: 200 });
+    expect(PRICES['claude-sonnet-5-6']).toEqual({ input: 2000, output: 10_000, cacheRead: 100, cacheWrite5m: 2500, cacheWrite1h: 4000 });
     expect(PRICES['claude-sonnet-5-5']).toEqual({ input: 2000, output: 10_000, cacheRead: 100, cacheWrite5m: 2500, cacheWrite1h: 4000 });
   });
 
