@@ -601,6 +601,33 @@ export function filterPlainLinks(text: string, policy: LinkPolicy): string {
   return decodeEntities(applyLinkRule(escapeText(text), policy, false));
 }
 
+/** Whether one web address, written with its scheme as a link target, stays clickable under the policy: the decision the rule makes for an `<a href>`. */
+export function linkAllowed(url: string, policy: LinkPolicy): boolean {
+  return trustedUrl(url.trim(), policy, true);
+}
+
+/** A markdown link `[label](target "title")`: the label holds no brackets, the target no space or parenthesis. */
+const MARKDOWN_LINK = /\[([^[\]\n]*)\]\(\s*<?([^\s()<>]*)>?(?:\s+"[^"\n]*")?\s*\)/g;
+
+/** Rounds of unwrapping: a link refused around another refused one comes out after the inner one is gone. */
+const MARKDOWN_UNWRAP_ROUNDS = 8;
+
+/**
+ * The link rule for model markdown shown outside Telegram. A markdown link whose target the rule refuses
+ * (`linkAllowed`) keeps only its label; then the whole text passes the plain rule (`filterPlainLinks`), so an address
+ * the unwrapping did not reach, written bare, in a label or in a link the pattern does not read, is made inert all the
+ * same, and an @handle the asker did not write cannot ping.
+ */
+export function filterMarkdownLinks(markdown: string, policy: LinkPolicy): string {
+  let text = markdown;
+  for (let round = 0; round < MARKDOWN_UNWRAP_ROUNDS; round += 1) {
+    const next = text.replace(MARKDOWN_LINK, (whole: string, label: string, target: string) => (linkAllowed(target, policy) ? whole : label));
+    if (next === text) break;
+    text = next;
+  }
+  return filterPlainLinks(text, policy);
+}
+
 /**
  * Plain text made from HTML the link rule already filtered, with every email
  * address made inert as the plain rule makes it, whatever the policy: the HTML

@@ -28,6 +28,7 @@ import { closePings, newTurnPings, type TurnFacts } from '../tools/runner';
 import type { KeyedLock } from '../keyedLock';
 import { createLiveStatus, type LiveStatusHandle } from './liveStatus';
 import type { GroupAnswers } from './answers';
+import { askAssistant, SILENT_STATUS } from './answerTurn';
 import { candidateOf, carriesFile, precheck, prepareFile, requestCandidate, totalBytesRefusal, turnBytesRefusal, VOICE_MARKER, memoryText, forwardLabel, isForwarded, isUploadedVideo, type Candidate, type FileFetcher } from './attachments';
 import { carriesVoice, hearVoice, requestVoice, voiceOf, type VoiceCandidate, type VoiceGate } from './voice';
 import { BURST_MAX_FILES, BurstCollector, type Burst, type BurstPart } from './bursts';
@@ -915,9 +916,6 @@ function replySender(turn: Turn, allowed: () => Promise<boolean>, tier: 'exec' |
   };
 }
 
-/** A live status that shows nothing, for a follow-up that may end without a word. */
-const SILENT_STATUS: LiveStatusHandle = { begin: () => undefined, step: () => undefined, stop: () => Promise.resolve() };
-
 function liveStatus(turn: Turn): LiveStatusHandle {
   if (silenceAllowed(turn)) return SILENT_STATUS;
   return createLiveStatus({ api: turn.ctx.api, logger: turn.options.logger, placement: turn.placement, pick: turn.options.pick });
@@ -971,21 +969,18 @@ async function handle(turn: Turn, person: Person): Promise<void> {
   await applyStatusReply(turn, () => Promise.resolve({ kind: 'exec' }));
   const framed = followUpFrame(turn, question, replyContext);
 
-  const live = liveStatus(turn);
-  let answer: Reply | null;
-  try {
-    answer = await options.assistant.answer({
+  const answer = await askAssistant(options, {
+    tier: 'exec',
+    question: {
       text: framed.text,
       ...(framed.instruction === undefined ? {} : { followUpInstruction: framed.instruction }),
       deep,
       ...(framed.replyContext === null ? {} : { replyContext: framed.replyContext }),
       files,
       context: { tier: 'exec', asker: person, placement, chat, turn: turn.facts },
-      live,
-    });
-  } finally {
-    await live.stop();
-  }
+    },
+    live: liveStatus(turn),
+  });
   await replySender(turn, allowed, 'exec')(settleFollowUp(turn, answer));
   rememberExchange(turn, question, answer);
 }
@@ -1025,21 +1020,18 @@ async function handleMember(turn: Turn, askerId: number, officer: boolean): Prom
   await applyStatusReply(turn, officer ? () => officerAudience(turn, askerId) : () => Promise.resolve({ kind: 'member' }));
   const framed = followUpFrame(turn, question, replyContext);
 
-  const live = liveStatus(turn);
-  let answer: Reply | null;
-  try {
-    answer = await options.assistant.answerMember({
+  const answer = await askAssistant(options, {
+    tier: 'member',
+    question: {
       text: framed.text,
       ...(framed.instruction === undefined ? {} : { followUpInstruction: framed.instruction }),
       ...(framed.replyContext === null ? {} : { replyContext: framed.replyContext }),
       files,
       ...(slot === undefined ? {} : { slot }),
       context: { tier: 'member', askerId, ...(officer ? { officer: true } : {}), placement, chat, turn: turn.facts },
-      live,
-    });
-  } finally {
-    await live.stop();
-  }
+    },
+    live: liveStatus(turn),
+  });
   await replySender(turn, allowed, 'member', officer ? 'officer' : 'member')(settleFollowUp(turn, answer));
   rememberExchange(turn, question, answer);
 }
