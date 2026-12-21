@@ -10,7 +10,7 @@ const EXEC_ABILITIES = [
   '- How UzSU works, from the fact sheet: _"How does UzSU work?"_',
   '- Send a photo or PDF and ask about it: _"What does this say?"_',
   '- Rais\'s updates: _"What\'s new?"_',
-  '- Look up people by name, team, role or country: _"Who is in the InfoCom team?"_',
+  '- Look up people by name, team, role or country, or who is in a Telegram group: _"Who is in the InfoCom team?"_',
   '- Ping people on the register, only when you ask: _"Ping Madina about the poster."_',
   '- Add a person or change an entry, on a card you confirm: _"Add Malika to InfoCom as Head of InfoCom."_',
   '- Tasks and deadlines for you, a person or a team: _"What is due this week for me?"_',
@@ -149,7 +149,7 @@ describe('the RaisBobo guide', () => {
 describe('the introduction details', () => {
   it('lists the exec abilities with bullets, leaves mail out and keeps the heading once', () => {
     const html = introDetails('exec', { notion: true });
-    expect(html.startsWith('<b>🏛 UzSU</b>\n• How UzSU works, from the fact sheet: <i>"How does UzSU work?"</i>\n• Send a photo or PDF and ask about it: <i>"What does this say?"</i>\n• Rais\'s updates: <i>"What\'s new?"</i>\n\n<b>👥 People</b>\n• Look up people by name, team, role or country: <i>"Who is in the InfoCom team?"</i>\n')).toBe(true);
+    expect(html.startsWith('<b>🏛 UzSU</b>\n• How UzSU works, from the fact sheet: <i>"How does UzSU work?"</i>\n• Send a photo or PDF and ask about it: <i>"What does this say?"</i>\n• Rais\'s updates: <i>"What\'s new?"</i>\n\n<b>👥 People</b>\n• Look up people by name, team, role or country, or who is in a Telegram group: <i>"Who is in the InfoCom team?"</i>\n')).toBe(true);
     expect(html).toContain('<b>📋 Linear</b>\n');
     expect(html).toContain('<b>📚 Knowledge</b>\n• Search the UzSU Notion pages: <i>"Who handles sponsorship in UK?"</i>');
     expect(html).not.toContain('mailboxes');

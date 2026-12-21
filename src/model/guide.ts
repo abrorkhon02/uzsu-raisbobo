@@ -110,7 +110,7 @@ export const GUIDE_LINES: Record<Exclude<ToolName, 'propose_idea'>, GuideLine> =
   list_meetings: { group: 'meetings', ability: 'List the upcoming meetings you asked for', example: 'Which meetings do I have?' },
   update_meeting: { group: 'meetings', ability: 'Move a meeting or change its invitees', example: 'Move the planning meeting to 19:00.' },
   cancel_meeting: { group: 'meetings', ability: 'Cancel a meeting', example: 'Cancel the planning meeting.' },
-  find_people: { group: 'people', ability: 'Look up people by name, team, role or country', example: 'Who is in the InfoCom team?' },
+  find_people: { group: 'people', ability: 'Look up people by name, team, role or country, or who is in a Telegram group', example: 'Who is in the InfoCom team?' },
   update_person: { group: 'people', ability: 'Add a person or change an entry, on a card you confirm', example: 'Add Malika to InfoCom as Head of InfoCom.' },
 };
 

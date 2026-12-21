@@ -15,10 +15,11 @@ import type { MailAccess, MailChat } from '../mail/access';
 import { MailError } from '../mail/client';
 import { CODE_BUSY_NOTICE, CODE_LIMIT_NOTICE, type CodeAgent } from '../code/agent';
 import { GoogleError } from '../calendar/google';
-import { attendeeLabels, resolveInvitees, type InviteeResolution } from '../calendar/invitees';
+import { INVITEE_REGISTER_SCAN, attendeeLabels, resolveInvitees, type InviteeResolution } from '../calendar/invitees';
 import { applyInvitees, findMeeting, mayManage, MeetingError, shortMeetingId, startProblem, titleProblem, type EventSnapshot, type Meetings } from '../calendar/meetings';
 import type { Mailbox } from '../mail/config';
 import type { MailClient } from '../mail/types';
+import { chatRoster, NAMED_CHAT_PROBLEMS, resolveNamedChat, type NamedChatContext } from '../membership/namedChat';
 import { MEMORY_DAYS, MEMORY_MS, type ChatMemory, type RecalledMessage } from '../memory/chatMemory';
 import type { MemoryAsker } from '../memory/memoryAccess';
 import { latestNotes, noteByVersion } from '../patchNotes';
@@ -64,6 +65,7 @@ import {
   MEMBER_TOOLS,
   DEFAULT_WHATS_NEW_COUNT,
   MAX_PEOPLE_RESULTS,
+  MAX_ROSTER_RESULTS,
   MEMORY_TOOL_NAMES,
   NOTION_WRITE_TOOLS,
   FOLLOW_UP_TOOLS,
@@ -549,7 +551,7 @@ export class ToolRunner {
       case 'list_views':
         return await this.readLinear(name, input, context.asker.telegramId, null, context);
       case 'find_people':
-        return ok(await this.findPeople(input as ToolInput<'find_people'>, context));
+        return await this.findPeople(input as ToolInput<'find_people'>, context);
       case 'search_knowledge':
       case 'get_knowledge_page':
         return await this.readKnowledge(name, input, 'all');
@@ -1185,26 +1187,53 @@ export class ToolRunner {
     );
   }
 
-  /** Register entries matching every filter; the email only in a private chat. */
-  private async findPeople(input: ToolInput<'find_people'>, context: ExecToolContext): Promise<unknown> {
-    const found = await this.options.store.findRegisterPeople({
+  /** Register entries matching every filter, or the known members of one chat; the email only in a private chat. */
+  private async findPeople(input: ToolInput<'find_people'>, context: ExecToolContext): Promise<ToolOutcome> {
+    const { store } = this.options;
+    const privateChat = context.chat.type === 'private';
+    const entry = (person: RegisterPerson) => ({
+      name: person.name,
+      mention: mentionToken(person),
+      telegram_username: person.telegramUsername === null ? null : `@${person.telegramUsername}`,
+      country: person.country,
+      team: person.team,
+      role: person.role,
+      email: person.email === null ? null : privateChat ? person.email : 'private chat only',
+    });
+    if (input.chat !== undefined) {
+      const named = await resolveNamedChat(input.chat, this.namedChatContext(context, context.asker.telegramId), store, { partial: true });
+      if (!named.ok) return fail(`"${input.chat}"${NAMED_CHAT_PROBLEMS[named.reason]}`);
+      const register = await store.findRegisterPeople({ limit: INVITEE_REGISTER_SCAN });
+      if (register.length >= INVITEE_REGISTER_SCAN) return fail('The people register is too large to search.');
+      const { known, people, notInRegister } = await chatRoster(named.chatId, register, store);
+      const listed = [...people].sort((a, b) => a.name.localeCompare(b.name)).slice(0, MAX_ROSTER_RESULTS);
+      return ok({
+        chat: named.title,
+        members_known: known,
+        people: listed.map(entry),
+        ...(notInRegister > 0 ? { not_in_register: notInRegister } : {}),
+        ...(people.length > listed.length ? { not_listed: people.length - listed.length } : {}),
+        note: 'Members Rais has seen join or write. Someone who joined before Rais and never wrote can be missing.',
+      });
+    }
+    const found = await store.findRegisterPeople({
       ...(input.query === undefined ? {} : { text: input.query }),
       ...(input.team === undefined ? {} : { team: input.team }),
       ...(input.role === undefined ? {} : { role: input.role }),
       ...(input.country === undefined ? {} : { country: input.country as RegisterPerson['country'] & string }),
       limit: MAX_PEOPLE_RESULTS,
     });
-    const privateChat = context.chat.type === 'private';
+    return ok({ people: found.map(entry) });
+  }
+
+  /** Who asks and from where, for naming a chat; another chat counts only while Telegram says the asker is in it. */
+  private namedChatContext(context: ToolContext, askerId: number): NamedChatContext {
+    const { membership } = this.options;
     return {
-      people: found.map((person) => ({
-        name: person.name,
-        mention: mentionToken(person),
-        telegram_username: person.telegramUsername === null ? null : `@${person.telegramUsername}`,
-        country: person.country,
-        team: person.team,
-        role: person.role,
-        email: person.email === null ? null : privateChat ? person.email : 'private chat only',
-      })),
+      askerTelegramId: askerId,
+      chatId: context.placement.chatId,
+      privateChat: context.chat.type === 'private',
+      ...(membership === undefined ? {} : { memberNow: (other: number) => membership(askerId, other) }),
     };
   }
 
@@ -1637,16 +1666,12 @@ export class ToolRunner {
     if (raw.length === 0) return Promise.resolve({ ok: true, emails: [], labels: [] });
     const privateChat = context.chat.type === 'private';
     const chatId = context.placement.chatId;
-    const { membership } = this.options;
     return resolveInvitees(
       raw,
       {
-        askerTelegramId: askerId,
-        chatId,
-        privateChat,
+        ...this.namedChatContext(context, askerId),
         chatBranch: privateChat ? null : (this.options.groupCountry?.(chatId) ?? null),
         showEmails: exec && privateChat,
-        ...(membership === undefined ? {} : { memberNow: (other: number) => membership(askerId, other) }),
       },
       this.options.store,
     );

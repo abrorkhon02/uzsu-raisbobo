@@ -325,7 +325,7 @@ Overrules: none; D-011's exec-only rule stays for Linear invites and is not appl
 
 ### D-046 2026-12-21 Group rosters are kept current
 
-Decision: Rais is an admin without rights in the UzSU groups so it sees joins, leaves and every message; all groups were backfilled once from the owner's Telegram account (people who wrote recently); a nightly check confirms each known member is still in the group, and a monthly report names the gaps (register people without a group, group members without a register entry).
+Decision: Rais is an admin without rights in the UzSU groups so it sees joins, leaves and every message; all groups were backfilled once from the owner's Telegram account (people who wrote recently); a nightly check confirms each known member is still in the group, and a monthly report names the gaps (register people without a group, group members without a register entry). Rais answers who is in a group from the same list (find_people with chat), for a group the asker is in at that moment.
 Why: owner's word, 2026-12-21 ("do the same for other groups just in case", "good", "keeping track of come&gos is nice").
 Status: backfill done on production 2026-12-21; the nightly check and monthly report are not built yet.
 Overrules: none.

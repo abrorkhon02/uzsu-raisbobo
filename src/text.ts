@@ -78,3 +78,17 @@ export function textBlock(text: string): string {
     .replace(CONTROL_OR_FORMAT_BUT_NEWLINE, '')
     .trim();
 }
+
+/** Apostrophe variants, removed from a name so O'tkir, Oʻtkir and Otkir are one word. */
+const APOSTROPHES = /['\u2018\u2019\u02BB\u02BC`]/gu;
+
+/** The words of a name: diacritics and apostrophes removed, lowercased, split on anything that is not a letter or digit. */
+export function nameWords(name: string): string[] {
+  return name
+    .normalize('NFKD')
+    .replace(/\p{M}/gu, '')
+    .replace(APOSTROPHES, '')
+    .toLowerCase()
+    .split(/[^\p{L}\p{N}]+/u)
+    .filter((word) => word !== '');
+}
