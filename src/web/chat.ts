@@ -159,6 +159,9 @@ export function createChatApi(deps: ChatDeps): ChatApi {
       // A new follow-up whose page closed after its answer was kept takes both rows back, so the history never shows what Send
       // withheld. A replay only refuses: its rows were delivered before, and the refusal changes nothing stored.
       if (!pageOpen && replayed === undefined && result.kind === 'answered') {
+        // A retry must not replay the rows taken back: it runs a new turn, on the slot this one already took.
+        const entry = replays.get(key);
+        if (entry !== undefined) entry.sent = undefined;
         await answer.store.deleteChatMessage(userId, result.question.id);
         if (result.answer !== null) await answer.store.deleteChatMessage(userId, result.answer.id);
       }

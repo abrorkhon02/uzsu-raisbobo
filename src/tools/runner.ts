@@ -219,14 +219,12 @@ export interface TeamScope {
 const FILE_TURN_REFUSED: ReadonlySet<string> = new Set(['set_reminder', 'cancel_reminder', 'forget_message', 'status_round']);
 
 /**
- * The only tools a follow-up on an answer page may run: reads that change nothing and send nothing. The page text is
- * untrusted and its access can end mid-turn, so a follow-up posts no card, saves nothing and reaches no one but the asker.
+ * The only tools a follow-up on an answer page is offered and may run: reads answered from the bot's own store and
+ * index. The page text is untrusted and its access can end mid-turn, so nothing a follow-up's model writes may leave
+ * the application before the turn's last check: no card, no write, no ping, no helper model call, and no request to an
+ * outside service (Linear, mail, Google, live Notion), whose arguments could carry page text.
  */
-const FOLLOW_UP_TOOLS: ReadonlySet<string> = new Set([
-  'search_knowledge', 'get_knowledge_page', 'search_chat_memory', 'find_people', 'list_people', 'whats_new', 'read_google_file',
-  'list_issues', 'get_issue', 'list_teams', 'list_team_members', 'list_projects', 'get_project', 'list_views',
-  'list_meetings', 'list_reminders', 'poll_results', 'search_mail', 'get_mail',
-]);
+export const FOLLOW_UP_TOOLS: ReadonlySet<string> = new Set(['search_knowledge', 'search_chat_memory', 'find_people', 'whats_new', 'list_reminders']);
 
 /** What the model hears back for any tool outside FOLLOW_UP_TOOLS in a follow-up. */
 export const FOLLOW_UP_TURN_REFUSAL =

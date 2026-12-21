@@ -106,7 +106,8 @@ function promptBlocks(h: Harness, index = 0): string[] {
  * Lowers TG.amina from exec to member at the turn's own fresh tier read: the first getChatMember lookup is the page
  * gate's, the second is the one answerTurn makes after the gate admitted the follow-up.
  */
-const EXEC_TOOL_COUNT = 39;
+/** The reply cap of a member turn; an exec turn has a larger one. */
+const MEMBER_MAX_TOKENS = 400;
 
 function lowerAtTurnRead(h: Harness): void {
   let lookups = 0;
@@ -291,8 +292,9 @@ describe('chat follow-up send', () => {
       }
     };
     const res = await followUp(port, signed(h, EXEC.id), 'What about Bonn?', PAGE_ID, `order-${at}-0001`);
-    const execTools = h.model.requests.some((request) => (request.tools ?? []).length === EXEC_TOOL_COUNT);
-    expect(`${res.status}:${execTools ? 'exec' : 'member'}`).toBe(outcome);
+    // Both paths offer a follow-up the same in-app reads; the member path is the one capped at the member reply length.
+    const execPath = h.model.requests.some((request) => request.max_tokens !== MEMBER_MAX_TOKENS);
+    expect(`${res.status}:${execPath ? 'exec' : 'member'}`).toBe(outcome);
   });
 
   it('withholds a follow-up answer when its member asker leaves the group of the posted page after admission but stays a member elsewhere', async () => {
@@ -341,8 +343,7 @@ describe('chat follow-up send', () => {
     const res = await sent;
     expect(res.status).toBe(200);
     expect(h.model.requests).toHaveLength(1);
-    expect((h.model.requests[0]!.tools ?? []).length).not.toBe(EXEC_TOOL_COUNT);
-    expect(h.model.requests[0]!.max_tokens).toBe(400);
+    expect(h.model.requests[0]!.max_tokens).toBe(MEMBER_MAX_TOKENS);
   });
 
   it('stores only the user’s text as the follow-up question, never the page content', async () => {
@@ -462,10 +463,45 @@ describe('chat follow-up send', () => {
     expect((JSON.parse(history.body) as { rows: unknown[] }).rows).toHaveLength(2);
   });
 
+  it('offers a follow-up only the reads answered inside the bot', async () => {
+    const { h, port } = await start({ webSearchDailyPerUser: 5 });
+    await h.rawStore.createAnswerPage(pageFor(h, PAGE_ID));
+    h.model.script(text('Follow-up answer.'));
+
+    await followUp(port, signed(h, EXEC.id), 'what else?', PAGE_ID);
+
+    const offered = (h.model.requests[0]!.tools ?? []).map((t) => (t as { name: string }).name).sort();
+    expect(offered).toEqual(['find_people', 'list_reminders', 'search_chat_memory', 'search_knowledge', 'whats_new']);
+  });
+
+  it('runs a new turn for a retry of a follow-up whose rows were taken back at delivery', async () => {
+    const { h, port } = await start();
+    await h.rawStore.createAnswerPage(pageFor(h, PAGE_ID));
+    h.model.repeat(text('Follow-up answer.'));
+    const store = h.app.answerDeps.store;
+    const read = store.getAnswerPage.bind(store);
+    let reads = 0;
+    // Entry, admission and the check after the model find the page; delivery finds it gone, then it is back.
+    vi.spyOn(store, 'getAnswerPage').mockImplementation(async (id) => ((reads += 1) === 4 ? null : read(id)));
+
+    const first = await followUp(port, signed(h, EXEC.id), 'What about Bonn?', PAGE_ID, 'retry-taken-01');
+    expect(first.status).toBe(403);
+    const retry = await followUp(port, signed(h, EXEC.id), 'What about Bonn?', PAGE_ID, 'retry-taken-01');
+
+    expect(retry.status).toBe(200);
+    expect(h.model.requests).toHaveLength(2);
+    vi.restoreAllMocks();
+    const history = await post(port, 'history', { initData: signed(h, EXEC.id) });
+    const ids = (JSON.parse(history.body) as { rows: { id: number }[] }).rows.map((row) => row.id);
+    const body = JSON.parse(retry.body) as { question: { id: number } };
+    expect(ids).toContain(body.question.id);
+    expect(ids).toHaveLength(2);
+  });
+
   it('posts no confirmation card in a follow-up', async () => {
     const { h, port } = await start();
     await h.rawStore.createAnswerPage(pageFor(h, PAGE_ID));
-    h.model.script(tool('create_issue', { team: 'HR', title: 'Buy tea' }), text('Done.'));
+    h.model.script(tool('create_issue', { team: 'OPS', title: 'Buy tea' }), text('Done.'));
 
     const res = await followUp(port, signed(h, EXEC.id), 'make an issue for this', PAGE_ID);
 

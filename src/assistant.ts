@@ -22,7 +22,7 @@ import { canSummariseGroup, collectSummaryMaterial, loadSummaryRoles, redact, re
 import { summaryPlacement } from './summaries/scope';
 import { truncate, type Pick } from './text';
 import { CALENDAR_TOOL_NAMES, inputSchemas, isToolName, LINEAR_WRITE_TOOLS, mailTools, TOOLS } from './tools/definitions';
-import { closePings, type ExecToolContext, type MemberToolContext, type ToolContext, type ToolOutcome, type ToolRunner, type TurnFacts } from './tools/runner';
+import { closePings, FOLLOW_UP_TOOLS, type ExecToolContext, type MemberToolContext, type ToolContext, type ToolOutcome, type ToolRunner, type TurnFacts } from './tools/runner';
 
 export const MAX_TOOL_ROUNDS = 6;
 /** Searches one model call may make; lowered to what the asker has left today. */
@@ -602,8 +602,10 @@ export class Assistant {
    * cached prefix. A store that cannot be read offers no search.
    */
   private async offeredTools(turn: Turn, unrecorded: number): Promise<{ tools: Anthropic.ToolUnion[]; held: number }> {
-    // A follow-up carries an answer page's internal text, which must never reach an outbound search query.
-    if (!turn.webSearch || turn.context.turn?.followUpContext !== undefined) return { tools: turn.tools, held: 0 };
+    // A follow-up carries an answer page's internal text, which must never reach an outbound request: it is offered the
+    // in-app reads only, and no web search.
+    if (turn.context.turn?.followUpContext !== undefined) return { tools: turn.tools.filter((tool) => FOLLOW_UP_TOOLS.has(tool.name)), held: 0 };
+    if (!turn.webSearch) return { tools: turn.tools, held: 0 };
     const cap = this.options.webSearchDailyPerUser ?? 0;
     if (cap <= 0) return { tools: turn.tools, held: 0 };
     let used: number;
