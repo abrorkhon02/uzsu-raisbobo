@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { GrammyError } from 'grammy';
 import { deliverAnswer } from '../../src/format/deliver';
 import { toTelegramHtml } from '../../src/format/html';
-import { filterLinks, filterPlainLinks, inertAddresses, telegramTargets, type LinkPolicy } from '../../src/format/links';
+import { filterLinks, filterMarkdownLinks, filterPlainLinks, inertAddresses, telegramTargets, type LinkPolicy } from '../../src/format/links';
 import { createLogger } from '../../src/logger';
 
 const TELEGRAM = telegramTargets([-1001234567890], ['https://t.me/+InviteHash', 'https://t.me/uzsu_de', 'https://forms.gle/abc'], 'RaisBoboBot');
@@ -325,5 +325,28 @@ describe('inertAddresses', () => {
   it('keeps the joiner after a refused @handle', () => {
     expect(inertAddresses(`ping @${ZWJ}mallory and a@b.com`)).toBe(`ping @${ZWJ}mallory and a[@]b[.]com`);
     expect(inertAddresses(`a@${ZWJ}b.com`)).toBe(`a[@]${ZWJ}b[.]com`);
+  });
+});
+
+describe('filterMarkdownLinks', () => {
+  it('keeps only the label of a markdown link whose target is refused', () => {
+    expect(filterMarkdownLinks('See [the form](https://evil.com/steal "Form") now.', policy())).toBe('See the form now.');
+  });
+
+  it('keeps a markdown link whose target is trusted', () => {
+    expect(filterMarkdownLinks('Open [OPS-1](https://linear.app/uzsu/issue/OPS-1) today.', policy())).toBe('Open [OPS-1](https://linear.app/uzsu/issue/OPS-1) today.');
+  });
+
+  it('makes a bare refused address inert, and one left in a label too', () => {
+    expect(filterMarkdownLinks('Go to https://evil.com/x or [https://evil.org](https://evil.org).', policy())).toBe('Go to https[:]//evil[.]com/x or https[:]//evil[.]org.');
+  });
+
+  it('unwraps a refused link nested in another, inside a refused or a trusted one', () => {
+    expect(filterMarkdownLinks('[[inner](https://evil.com/a)](https://evil.org/b)', policy())).toBe('inner');
+    expect(filterMarkdownLinks('[[x](https://evil.com/a)](https://linear.app/y)', policy())).toBe('[x](https://linear.app/y)');
+  });
+
+  it('gives an @handle the asker did not write the joiner, and leaves the one they wrote', () => {
+    expect(filterMarkdownLinks('Ask @eve or @aminak.', policy('can @aminak help?'))).toBe(`Ask @${ZWJ}eve or @aminak.`);
   });
 });

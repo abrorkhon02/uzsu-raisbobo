@@ -103,8 +103,11 @@ async function runTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: Path)
         });
   // A card the turn posted is stored before the turn ends, as in the chat.
   await Promise.all(stored);
-  // Access lost while the model worked ends the answer without a word, as the chat checks before every message.
-  if (!(await stillAllowed(deps, userId, path))) return { kind: 'refused' };
+  // Access lost while the model worked ends the answer without a word, as the chat checks before every message, and the question row goes too.
+  if (!(await stillAllowed(deps, userId, path))) {
+    await store.deleteChatMessage(userId, questionId);
+    return { kind: 'refused' };
+  }
 
   if (capped && reply?.kind !== 'model') return { kind: 'answered', question, answer: null, notice: 'limit' };
   if (reply === null) return { kind: 'answered', question, answer: null, ...(path.tier === 'exec' && facts.cards!.posted > 0 ? { notice: 'card_in_chat' as const } : {}) };

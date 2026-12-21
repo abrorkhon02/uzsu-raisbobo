@@ -25,6 +25,7 @@ import { groupGuard } from './bot/groupGuard';
 import { introComposer } from './bot/intro';
 import { telegramFetcher, type FileFetcher } from './bot/attachments';
 import { messageComposer } from './bot/messages';
+import type { AnswerTurnDeps } from './bot/answerTurn';
 import { filterPlainLinks, telegramTargets, unaskedPolicy, withBotUsername, type TelegramTargets } from './format/links';
 import { pollComposer } from './bot/polls';
 import { recorder } from './bot/recorder';
@@ -188,6 +189,8 @@ export interface App {
   calendar: CalendarService | null;
   /** Google OAuth and the Calendar API; null when the calendar is off. */
   google: GoogleClient | null;
+  /** What a web chat turn needs: the private chat's own assistant and lock, so a web turn and a private chat turn of one user never interleave. */
+  answerDeps: AnswerTurnDeps;
 }
 
 export function createApp(options: AppOptions): App {
@@ -531,5 +534,8 @@ export function createApp(options: AppOptions): App {
     if (interrupted > 0) logger.info({ event: 'actions_interrupted', count: interrupted }, 'stranded actions interrupted');
   };
 
-  return { bot, actions, recover, sweep, idle, flushBursts: messages.flushBursts, shutdown, mailAccess: mail?.access ?? null, spend, access, memory, reminders, door: doorService, linkTargets, calendar, google };
+  return {
+    bot, actions, recover, sweep, idle, flushBursts: messages.flushBursts, shutdown, mailAccess: mail?.access ?? null, spend, access, memory, reminders, door: doorService, linkTargets, calendar, google,
+    answerDeps: { access, assistant, lock, logger, store: options.store, memory, clock, linkTargets, ...(memberVisible ? { memberVisible } : {}), ...(options.pages ? { pages: options.pages } : {}) },
+  };
 }

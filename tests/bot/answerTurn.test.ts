@@ -1,6 +1,11 @@
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it, vi } from 'vitest';
 import type { AccessRegister } from '../../src/accessRegister';
-import { text } from '../helpers/fakeModel';
+import { answerTurn, type AnswerTurnInput } from '../../src/bot/answerTurn';
+import { CODE_WITHHELD_NOTICE } from '../../src/code/agent';
+import type { CodeSource } from '../../src/github/code';
+import { FIRST_ALLOCATED_CHAT_MESSAGE_ID } from '../../src/store/types';
+import { aMailbox, FakeMailClient } from '../helpers/fakeMail';
+import { text, tool } from '../helpers/fakeModel';
 import { createHarness, GROUP_ID, testPrisma, TG, usingPrisma, type Harness, type HarnessOptions } from '../helpers/harness';
 import { privateText } from '../helpers/telegram';
 
@@ -47,5 +52,189 @@ describe('the private chat keeps its answers', () => {
 
     expect(h.tg.textsTo(TG.member.id)).toEqual(['Membership costs 20 EUR a year.']);
     expect(h.model.requests).toHaveLength(1);
+  });
+});
+
+const QUESTION_ID = FIRST_ALLOCATED_CHAT_MESSAGE_ID;
+const ANSWER_ID = FIRST_ALLOCATED_CHAT_MESSAGE_ID + 1;
+const PAGES = { origin: 'rais.example.org', shortName: 'rais_app' };
+
+function ask(h: Harness, who: (typeof TG)[keyof typeof TG], question: string): ReturnType<typeof answerTurn> {
+  const input: AnswerTurnInput = { userId: who.id, senderName: who.first_name, text: question };
+  return answerTurn(h.app.answerDeps, input);
+}
+
+const toolNames = (h: Harness, index: number): string[] => ((h.model.requests[index]!.tools ?? []) as { name: string }[]).map((entry) => entry.name);
+
+describe('a web chat turn', () => {
+  it('answers an exec on the exec path, in their own private chat, where the mail tools are offered', async () => {
+    const h = await harness({ mailboxes: [aMailbox({ label: 'IT', readers: [TG.amina.id] })], mailClientFor: () => new FakeMailClient() });
+    h.model.script(text('The hall is booked for **Friday**.'));
+
+    const result = await ask(h, TG.amina, 'when is the hall booked?');
+
+    expect(result).toEqual({
+      kind: 'answered',
+      question: { id: QUESTION_ID, at: h.now.value },
+      answer: { id: ANSWER_ID, at: h.now.value, markdown: 'The hall is booked for **Friday**.', sources: [] },
+    });
+    expect(toolNames(h, 0)).toContain('search_mail');
+  });
+
+  it('answers a member on the member path, with the member answer budget and no Linear tools', async () => {
+    const h = await harness();
+    h.model.script(text('Membership costs **20 EUR** a year.'));
+
+    const result = await ask(h, TG.member, 'how much is membership?');
+
+    expect(result).toEqual({
+      kind: 'answered',
+      question: { id: QUESTION_ID, at: h.now.value },
+      answer: { id: ANSWER_ID, at: h.now.value, markdown: 'Membership costs **20 EUR** a year.', sources: [] },
+    });
+    expect(h.model.requests[0]!.max_tokens).toBe(400);
+    expect(toolNames(h, 0)).not.toContain('list_issues');
+  });
+
+  it('refuses a user with no tier before anything is stored or asked', async () => {
+    const h = await harness();
+    h.model.script(text('should not be asked'));
+
+    const result = await ask(h, TG.stranger, 'hello?');
+
+    expect(result).toEqual({ kind: 'refused' });
+    expect(h.model.requests).toHaveLength(0);
+    expect(await h.rawStore.getChatMessage(TG.stranger.id, QUESTION_ID)).toBeNull();
+    // No message id was given out for the refused turn: the first one is still free.
+    expect(await h.rawStore.allocateChatMessageId(TG.stranger.id)).toBe(QUESTION_ID);
+  });
+
+  it('refuses and drops the stored question when access is lost while the model works', async () => {
+    const h = await harness();
+    h.model.script(() => {
+      h.revoke(TG.amina);
+      return text('never shown');
+    });
+
+    const result = await ask(h, TG.amina, 'what is on the agenda?');
+
+    expect(result).toEqual({ kind: 'refused' });
+    expect(await h.rawStore.getChatMessage(TG.amina.id, QUESTION_ID)).toBeNull();
+    expect(await h.rawStore.getChatMessage(TG.amina.id, ANSWER_ID)).toBeNull();
+  });
+
+  it('counts a web turn toward the member daily cap and gives the limit notice once it is used up', async () => {
+    const h = await harness();
+    h.model.repeat(text('ok'));
+
+    const first = await ask(h, TG.member, 'question one');
+    await h.send(privateText(TG.member, 'question two'));
+    const third = await ask(h, TG.member, 'question three');
+
+    expect(first).toMatchObject({ kind: 'answered', answer: { markdown: 'ok' } });
+    expect(h.tg.textsTo(TG.member.id)).toEqual(['ok']);
+    expect(third).toEqual({ kind: 'answered', question: { id: QUESTION_ID + 2, at: h.now.value }, answer: null, notice: 'limit' });
+    expect(h.model.requests).toHaveLength(2);
+  });
+
+  it('returns the fixed IT line for a code answer that shows a code fence once the link rule has run', async () => {
+    const source: CodeSource = {
+      tree: () => Promise.resolve({ paths: ['src/pass/scan.ts'], truncated: false }),
+      read: () => Promise.resolve({ text: 'export function scan() {}', fromLine: 1, toLine: 1, totalLines: 1, truncated: false }),
+      search: () => Promise.resolve({ hits: [], fallback: false }),
+      recent: () => Promise.resolve([]),
+    };
+    const h = await harness({ code: { source, repos: ['example-org/verifier-app'] } });
+    h.model.script(
+      tool('ask_code', { question: 'How does the scan work?' }),
+      tool('code_read', { repo: 'verifier-app', path: 'src/pass/scan.ts' }),
+      // The code agent passes this text; once the refused link keeps only its label, three backticks make a fence.
+      text('Run it like ``[`](https://evil.example.com/a) this.'),
+    );
+
+    const result = await ask(h, TG.amina, 'how does the scan work?');
+
+    expect(result).toMatchObject({ kind: 'answered', answer: { markdown: CODE_WITHHELD_NOTICE } });
+  });
+
+  it('keeps only the label of a link the link rule refuses, in the answer and in its row', async () => {
+    const h = await harness();
+    h.model.script(text('Book it with [the form](https://evil.example.com/steal) or see [the issue](https://linear.app/uzsu/issue/OPS-1).'));
+
+    const result = await ask(h, TG.amina, 'how do I book the hall?');
+
+    const shown = 'Book it with the form or see [the issue](https://linear.app/uzsu/issue/OPS-1).';
+    expect(result).toMatchObject({ kind: 'answered', answer: { markdown: shown } });
+    expect((await h.rawStore.getChatMessage(TG.amina.id, ANSWER_ID))?.text).toBe(shown);
+  });
+
+  it('stores a long answer as a page and returns its summary and page id, which the answer row carries', async () => {
+    const h = await harness({ pages: PAGES });
+    const summary = '**4 people, 2 things open**: catering and the poster.';
+    const notes = Array.from({ length: 24 }, (_, i) => `- Note ${String(i).padStart(2, '0')}: padding that keeps the details long`).join('\n');
+    const details = `**Team**\n- Odil: lead\n- Jasurbek: logistics\n\n**Notes**\n${notes}`;
+    h.model.script(text(`${summary}\n---details---\n${details}`));
+
+    const result = await ask(h, TG.amina, 'who is on the Bonn team?');
+
+    if (result.kind !== 'answered' || result.answer === null) throw new Error('expected an answer');
+    const { pageId } = result.answer;
+    expect(pageId).toMatch(/^[A-Za-z0-9_-]{22}$/);
+    expect(result.answer.markdown).toBe(summary);
+    expect(await h.rawStore.getAnswerPage(pageId!)).toMatchObject({
+      chatId: TG.amina.id,
+      askerId: TG.amina.id,
+      requiredTier: 'exec',
+      question: 'who is on the Bonn team?',
+      markdown: `${summary}\n\n${details}`,
+    });
+    const rows = await h.app.memory.dmHistory(TG.amina.id, 'exec');
+    expect(rows.find((row) => row.messageId === ANSWER_ID)?.pageId).toBe(pageId);
+  });
+
+  it('stores the question and the answer under negative ids, the answer tied to the question', async () => {
+    const h = await harness();
+    h.model.script(text('The hall is booked for Friday.'));
+
+    await ask(h, TG.amina, 'when is the hall booked?');
+
+    const rows = await h.app.memory.dmHistory(TG.amina.id, 'exec');
+    expect(rows.map(({ messageId, senderId, senderName, text: body, bot }) => ({ messageId, senderId, senderName, text: body, bot }))).toEqual([
+      { messageId: QUESTION_ID, senderId: TG.amina.id, senderName: 'Amina', text: 'when is the hall booked?', bot: false },
+      { messageId: ANSWER_ID, senderId: null, senderName: 'RaisBobo', text: 'The hall is booked for Friday.', bot: true },
+    ]);
+    // An answer row is shown only while the question it answers is stored: removing the question hides it.
+    await h.rawStore.deleteChatMessage(TG.amina.id, QUESTION_ID);
+    expect(await h.app.memory.dmHistory(TG.amina.id, 'exec')).toEqual([]);
+  });
+
+  it('waits for a private chat turn of the same user to finish before it starts', async () => {
+    const h = await harness();
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    h.model.script(async () => {
+      await held;
+      return text('Answer in the chat.');
+    }, text('Answer on the web.'));
+
+    await h.deliver(privateText(TG.amina, 'asked in the chat'));
+    h.app.flushBursts();
+    await vi.waitFor(() => expect(h.model.requests).toHaveLength(1));
+    const web = ask(h, TG.amina, 'asked on the web');
+    // Everything the web turn does runs on promises of the in-memory store and the stubs: one macrotask lets all of it
+    // run that is not waiting for the lock.
+    await new Promise<void>((resolve) => setImmediate(resolve));
+
+    expect(h.model.requests).toHaveLength(1);
+    expect(await h.rawStore.getChatMessage(TG.amina.id, QUESTION_ID)).toBeNull();
+
+    release();
+    const result = await web;
+    await h.app.idle();
+    expect(h.tg.textsTo(TG.amina.id)).toEqual(['Answer in the chat.']);
+    expect(result).toMatchObject({ kind: 'answered', question: { id: QUESTION_ID }, answer: { markdown: 'Answer on the web.' } });
+    expect(h.model.requests).toHaveLength(2);
   });
 });
