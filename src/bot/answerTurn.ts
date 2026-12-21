@@ -120,13 +120,26 @@ function followUpBlock(followUp: FollowUpContext): string {
 export async function answerTurn(deps: AnswerTurnDeps, input: AnswerTurnInput): Promise<AnswerTurnResult> {
   const tier = await deps.access.tier(input.userId, { fresh: true });
   if (tier.kind === 'none') return { kind: 'refused' };
-  const path: Path = tier.kind === 'exec' ? { tier: 'exec', person: tier.person } : { tier: 'member', officer: tier.kind === 'officer' };
-  const rank = answerRank(path, input.followUp);
+  let path = pathOf(tier);
+  let rank = answerRank(path, input.followUp);
   try {
-    return await deps.lock.run(`${input.userId}:0:${input.userId}`, () => runTurn(deps, input, path, rank));
+    return await deps.lock.run(`${input.userId}:0:${input.userId}`, async () => {
+      // A follow-up is admitted under the lock, so its tier is read there too: the path, quota and rank follow that read.
+      if (input.followUp !== undefined) {
+        const admitted = await deps.access.tier(input.userId, { fresh: true });
+        if (admitted.kind === 'none') return { kind: 'refused' } as const;
+        path = pathOf(admitted);
+        rank = answerRank(path, input.followUp);
+      }
+      return runTurn(deps, input, path, rank);
+    });
   } catch (error) {
     return { kind: 'failed', rank, error };
   }
+}
+
+function pathOf(tier: Exclude<Awaited<ReturnType<AnswerTurnDeps['access']['tier']>>, { kind: 'none' }>): Path {
+  return tier.kind === 'exec' ? { tier: 'exec', person: tier.person } : { tier: 'member', officer: tier.kind === 'officer' };
 }
 
 async function runTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: Path, rank: AnswerRank): Promise<AnswerTurnResult> {

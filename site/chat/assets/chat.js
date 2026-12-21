@@ -653,8 +653,17 @@ function applyTheme(webApp) {
   }
 }
 
+/** The session storage, or undefined where the WebView refuses it: every caller treats undefined as nothing stored. */
+function sessionStore() {
+  try {
+    return globalThis.sessionStorage;
+  } catch {
+    return undefined;
+  }
+}
+
 function boot() {
-  const storage = globalThis.sessionStorage;
+  const storage = sessionStore();
   // A follow-up waiting from an answer page runs in the chat even when the launch link also names a page to open.
   let followUp = takeFollowUp(storage);
   const target = launchTarget(globalThis.Telegram?.WebApp ?? null, location.hash, storage);
@@ -834,7 +843,7 @@ function boot() {
       event.preventDefault();
       const href = anchor.getAttribute('href') ?? '';
       if (href.startsWith('/a/')) {
-        markFromChat(globalThis.sessionStorage, href);
+        markFromChat(storage, href);
         location.assign(href);
       }
       else if (typeof webApp?.openLink === 'function') webApp.openLink(anchor.href);

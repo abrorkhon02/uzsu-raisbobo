@@ -240,6 +240,28 @@ describe('chat follow-up send', () => {
     expect(rows).toEqual([]);
   });
 
+  it('answers a follow-up on the member path when its exec asker is lowered to member before the turn lock is taken', async () => {
+    const { h, port } = await start();
+    await h.rawStore.createAnswerPage(pageFor(h, PAGE_ID, { requiredTier: 'member' }));
+    h.model.repeat(text('Follow-up answer.'));
+    let lookups = 0;
+    h.tg.onCall = (method) => {
+      if (method !== 'getChatMember') return;
+      lookups += 1;
+      if (lookups === 3) {
+        h.tg.setStatus(GROUP_ID, EXEC.id, 'left');
+        h.tg.setStatus(MEMBERS, EXEC.id, 'member');
+      }
+    };
+
+    const res = await followUp(port, signed(h, EXEC.id), 'What about Bonn?', PAGE_ID, 'lock-tier-0001');
+
+    // The third lookup is the tier read under the lock: the turn runs on the member path, not the exec path read before it.
+    expect(res.status).toBe(200);
+    expect(h.model.requests).toHaveLength(1);
+    expect((JSON.parse(res.body) as { answer: { markdown: string } }).answer.markdown).toBe('Follow-up answer.');
+  });
+
   it('stores only the user’s text as the follow-up question, never the page content', async () => {
     const { h, port } = await start();
     await h.rawStore.createAnswerPage(pageFor(h, PAGE_ID, { question: 'PAGE QUESTION MARKER', markdown: 'PAGE ANSWER MARKER' }));

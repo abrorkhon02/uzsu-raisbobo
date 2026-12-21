@@ -264,7 +264,13 @@ function boot() {
   const field = document.getElementById('text');
   const send = document.getElementById('go');
   const id = location.pathname.split('/').filter(Boolean).pop() ?? '';
-  const fromChat = takeFromChat(globalThis.sessionStorage, id);
+  let storage;
+  try {
+    storage = globalThis.sessionStorage;
+  } catch {
+    storage = undefined;
+  }
+  const fromChat = takeFromChat(storage, id);
   startTelegram(webApp, () =>
     backToChat({
       fromChat,
@@ -301,7 +307,7 @@ function boot() {
     measure();
   };
   if (composer !== null && field !== null && send !== null) {
-    const submit = () => submitFollowUp(globalThis.sessionStorage, id, field.value, location.hash, (url) => location.assign(url));
+    const submit = () => submitFollowUp(storage, id, field.value, location.hash, (url) => location.assign(url));
     composer.addEventListener('submit', (event) => {
       event.preventDefault();
       submit();
