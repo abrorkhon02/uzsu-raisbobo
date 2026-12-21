@@ -201,7 +201,15 @@ class FakeElement extends FakeNode {
   offsetHeight = 0;
   value = '';
   disabled = false;
-  tabIndex = -1;
+  /** As in a browser: the attribute when it is there, else 0 for a control and -1 for anything else. */
+  get tabIndex(): number {
+    const value = this.attrs.get('tabindex');
+    if (value !== undefined) return Number(value);
+    return ['BUTTON', 'TEXTAREA', 'A'].includes(this.tagName) ? 0 : -1;
+  }
+  remove(): void {
+    this.parentNode?.removeChild(this);
+  }
   inert = false;
   constructor(doc: FakeDocument, tagName: string) {
     super(1);
@@ -311,7 +319,14 @@ class FakeElement extends FakeNode {
 class FakeDocument {
   readonly documentElement = new FakeElement(this, 'HTML');
   readonly body = new FakeElement(this, 'BODY');
-  activeElement: FakeElement = this.body;
+  private focused: FakeElement = this.body;
+  /** A focused element that leaves the page hands focus back to the body. */
+  get activeElement(): FakeElement {
+    return this.body.contains(this.focused) ? this.focused : this.body;
+  }
+  set activeElement(element: FakeElement) {
+    this.focused = element;
+  }
   readonly listeners = new Map<string, Listener[]>();
   readonly byId = new Map<string, FakeElement>();
   make(tag: string, attrs: Record<string, string> = {}): FakeElement {
@@ -997,5 +1012,200 @@ describe('chat motion: composer, separators and copy', () => {
     await vi.advanceTimersByTimeAsync(1);
     expect(pair().classList.contains('on')).toBe(false);
     expect(pair().classList.contains('swapback')).toBe(true);
+  });
+});
+
+const find = (env: Mounted, selector: string): FakeElement => {
+  const node = env.msgs.querySelector(selector);
+  if (node === null) throw new Error(`nothing matches ${selector}`);
+  return node;
+};
+
+async function openMenu(env: Mounted, id: number): Promise<FakeElement> {
+  const button = (): FakeElement => find(env, `[data-action="more"][data-id="${id}"]`);
+  button().focus();
+  fire(button(), 'click');
+  await env.flush();
+  // The list is drawn again when the menu opens, so this is the button that is on the page now.
+  return button();
+}
+
+const menuOpen = (env: Mounted): boolean => env.msgs.querySelector('.moremenu') !== null;
+
+/** A Tab key press: the key event first, then the browser moves focus, then whatever was queued runs. */
+async function pressTab(env: Mounted, to: FakeElement, shiftKey = false): Promise<void> {
+  fire(env.doc.activeElement, 'keydown', { key: 'Tab', shiftKey });
+  to.focus();
+  await vi.advanceTimersByTimeAsync(0);
+}
+
+const TWO_TURNS = [...HISTORY, { ...HISTORY[0], id: 3 }, { ...HISTORY[1], id: 4 }];
+
+describe('chat keyboard: leaving the More menu', () => {
+  it('closes the menu when Tab moves on and leaves focus where it was heading', async () => {
+    const env = await mountWith(TWO_TURNS);
+    const more = await openMenu(env, 2);
+    const next = find(env, '.me[data-id="3"]');
+
+    await pressTab(env, next);
+
+    expect([menuOpen(env), more.getAttribute('aria-expanded'), env.doc.activeElement === next]).toEqual([false, 'false', true]);
+  });
+
+  it('closes the menu when Shift+Tab moves back past the More button', async () => {
+    const env = await mountWith(HISTORY);
+    const more = await openMenu(env, 2);
+    const reply = find(env, '[data-action="reply"][data-id="2"]');
+    more.focus();
+
+    await pressTab(env, reply, true);
+
+    expect([menuOpen(env), more.getAttribute('aria-expanded'), env.doc.activeElement === reply]).toEqual([false, 'false', true]);
+  });
+
+  it('keeps the menu open while Tab moves between the More button and its items', async () => {
+    const env = await mountWith(HISTORY);
+    const more = await openMenu(env, 2);
+
+    await pressTab(env, more, true);
+    expect([menuOpen(env), more.getAttribute('aria-expanded')]).toEqual([true, 'true']);
+
+    await pressTab(env, find(env, '.moremenu').querySelector('button') as FakeElement);
+    expect([menuOpen(env), more.getAttribute('aria-expanded')]).toEqual([true, 'true']);
+  });
+});
+
+describe('chat clicks while the More menu is open', () => {
+  it('copies the answer and closes the menu on Copy', async () => {
+    const env = await mountWith(HISTORY);
+    await openMenu(env, 2);
+
+    fire(find(env, '[data-action="copy"][data-id="2"]'), 'click');
+    await env.flush();
+
+    expect([menuOpen(env), find(env, '[data-action="copy"][data-id="2"]').querySelector('.icw')?.classList.contains('on')]).toEqual([false, true]);
+  });
+
+  it('opens the reply bar and closes the menu on Reply', async () => {
+    const env = await mountWith(HISTORY);
+    await openMenu(env, 2);
+
+    fire(find(env, '[data-action="reply"][data-id="2"]'), 'click');
+
+    expect([menuOpen(env), env.composer.querySelector('.rb-t')?.textContent]).toEqual([false, 'Your line manager approves it.']);
+  });
+
+  it('highlights the original and closes the menu on a quote', async () => {
+    const env = await mountWith([...HISTORY, { ...HISTORY[0], id: 3, reply: { messageId: 2, quote: 'line manager' } }, { ...HISTORY[1], id: 4 }]);
+    await openMenu(env, 4);
+
+    fire(find(env, '[data-action="quote-jump"]'), 'click');
+
+    expect([menuOpen(env), answerOf(env, 2).classList.contains('hl')]).toEqual([false, true]);
+  });
+
+  it('sends the failed question again and closes the menu on Retry', async () => {
+    const env = await mountWith(HISTORY, { send: [{ status: 500, body: null }, held().reply] });
+    submitComposer(env, 'Tell me more');
+    await env.flush();
+    await openMenu(env, 2);
+
+    fire(find(env, '[data-action="retry"]'), 'click');
+    await env.flush();
+
+    expect([menuOpen(env), env.requests.filter((request) => request.path === '/api/chat/send').map((request) => request.body.text)]).toEqual([false, ['Tell me more', 'Tell me more']]);
+  });
+
+  it('goes to the newest message and closes the menu on the arrow beside the question', async () => {
+    const env = await mountWith(HISTORY);
+    await openMenu(env, 2);
+    scrollListTo(env, 100);
+
+    fire(find(env, '[data-action="jump"]'), 'click');
+    await vi.advanceTimersByTimeAsync(400);
+
+    expect([menuOpen(env), env.msgs.scrollTop]).toEqual([false, 1200]);
+  });
+
+  it('only closes the menu on a tap on a message bubble', async () => {
+    const env = await mountWith(TWO_TURNS);
+    await openMenu(env, 4);
+
+    fire(answerOf(env, 2), 'click');
+
+    expect([menuOpen(env), env.msgs.querySelector('.pick.on')]).toEqual([false, null]);
+  });
+
+  it('only closes the menu on a tap on empty space', async () => {
+    const env = await mountWith(HISTORY);
+    const more = await openMenu(env, 2);
+
+    fire(env.msgs, 'click');
+
+    expect([menuOpen(env), more.getAttribute('aria-expanded'), env.composer.querySelector('.replybar')]).toEqual([false, 'false', null]);
+  });
+});
+
+describe('chat keyboard: the newest answer', () => {
+  it('is no Tab stop and leaves Space to the list, unlike an older answer', async () => {
+    const env = await mountWith(TWO_TURNS);
+    let prevented = false;
+
+    fire(answerOf(env, 4), 'keydown', { key: ' ', preventDefault: () => (prevented = true) });
+
+    expect([answerOf(env, 2).tabIndex, answerOf(env, 4).tabIndex, answerOf(env, 4).getAttribute('data-action'), prevented]).toEqual([0, -1, null, false]);
+  });
+
+  it('keeps its focus when the list is drawn again', async () => {
+    const pending = held();
+    const env = await mountWith(HISTORY, { send: [pending.reply] });
+    submitComposer(env, 'Tell me more');
+    await env.flush();
+    answerOf(env, 2).focus();
+
+    pending.answer(answerBody(SENTENCE));
+    await env.flush();
+
+    expect([env.doc.activeElement.className, env.doc.activeElement.dataset.id]).toEqual(['ai', '2']);
+  });
+});
+
+describe('chat quote jumps', () => {
+  const QUOTED = [
+    ...HISTORY,
+    { ...HISTORY[0], id: 3, reply: { messageId: 2, quote: 'line manager' } },
+    { ...HISTORY[0], id: 5, reply: { messageId: 2, quote: 'approves it' } },
+  ];
+  const quoteIn = (env: Mounted, id: number): FakeElement => find(env, `.me[data-id="${id}"]`).querySelector('.qblock') as FakeElement;
+
+  it('keeps focus on the quote that was used when several point to one message', async () => {
+    const env = await mountWith(QUOTED);
+    quoteIn(env, 5).focus();
+
+    fire(quoteIn(env, 5), 'click');
+
+    expect(env.doc.activeElement === quoteIn(env, 5)).toBe(true);
+  });
+
+  it('gives a second jump within the highlight time its full 1.8 seconds', async () => {
+    const env = await mountWith(QUOTED);
+    fire(quoteIn(env, 3), 'click');
+    await vi.advanceTimersByTimeAsync(1000);
+    fire(quoteIn(env, 5), 'click');
+
+    await vi.advanceTimersByTimeAsync(1799);
+    expect(answerOf(env, 2).classList.contains('hl')).toBe(true);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(answerOf(env, 2).classList.contains('hl')).toBe(false);
+  });
+});
+
+describe('chat at the daily limit', () => {
+  it('opens no reply bar from Reply', async () => {
+    const env = await mountChat({ history: { status: 200, body: { rows: HISTORY, limit: true } } });
+
+    fire(find(env, '[data-action="reply"][data-id="2"]'), 'click');
+
+    expect(env.composer.querySelector('.replybar')).toBe(null);
   });
 });

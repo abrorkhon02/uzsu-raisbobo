@@ -234,14 +234,14 @@ export function createChat({ api, newId, now }) {
 
   const startReply = (id, text) => {
     const row = rowOf(id);
-    if (row === undefined || row.role !== 'rais' || row.local === true || typeof row.id !== 'number') return;
+    if (state.limit || row === undefined || row.role !== 'rais' || row.local === true || typeof row.id !== 'number') return;
     const quote = quoteOf(text === undefined ? plainTextOf(row.markdown) : text);
     set({ reply: { messageId: row.id, quote, label: 'Replying to Rais', icon: 'reply' }, menu: null, selected: null, highlight: null });
   };
 
   const startQuote = (id, text) => {
     const row = rowOf(id);
-    if (row === undefined || row.role !== 'rais' || row.local === true || typeof row.id !== 'number') return;
+    if (state.limit || row === undefined || row.role !== 'rais' || row.local === true || typeof row.id !== 'number') return;
     const quote = quoteOf(text);
     if (quote === '') return;
     set({ reply: { messageId: row.id, quote, label: 'Quoting', icon: 'quote' }, menu: null, selected: null, highlight: null });
@@ -527,7 +527,7 @@ function answerBubble(row, state, newest) {
   const classes = ['ai'];
   if (wide) classes.push('wide');
   if (state.highlight === row.id) classes.push('hl');
-  return el('div', { class: classes.join(' '), 'data-id': String(row.id), 'data-action': 'select', tabindex: '0' }, ...children);
+  return el('div', { class: classes.join(' '), 'data-id': String(row.id), ...(newest ? {} : { 'data-action': 'select', tabindex: '0' }) }, ...children);
 }
 
 function failedBlock(row, state) {
@@ -920,17 +920,22 @@ function boot() {
   const [latest] = build([el('button', { class: 'latest', type: 'button', 'aria-label': 'Jump to latest', 'data-action': 'latest' }, icon('down'), el('span', { class: 'udot', 'aria-hidden': 'true' }))]);
   stage.appendChild(latest);
 
+  const controlSelector = (key) => `[data-action="${key.action}"]${key.id === undefined ? '' : `[data-id="${key.id}"]`}`;
   const focusKey = () => {
     const active = document.activeElement;
-    return active instanceof globalThis.HTMLElement && active.dataset.action !== undefined ? { action: active.dataset.action, id: active.dataset.id } : null;
+    if (!(active instanceof globalThis.HTMLElement)) return null;
+    const { action, id } = active.dataset;
+    if (action === undefined) return msgs.contains(active) && active.classList.contains('ai') ? { bubble: id } : null;
+    // Several quotes can point to one message, so the key also says which of the matching controls had focus.
+    const scope = msgs.contains(active) ? msgs : layer;
+    return { action, id, at: [...scope.querySelectorAll(controlSelector({ action, id }))].indexOf(active) };
   };
   const focusMatch = (root, key) => {
     if (key === null) return null;
-    const selector = `[data-action="${key.action}"]${key.id === undefined ? '' : `[data-id="${key.id}"]`}`;
-    for (const node of root.querySelectorAll(selector)) {
-      if (node instanceof globalThis.HTMLElement && node.tabIndex >= 0 && !node.hasAttribute('disabled')) return node;
-    }
-    return null;
+    if (key.bubble !== undefined) return root.querySelector(`.ai[data-id="${key.bubble}"]`);
+    const nodes = [...root.querySelectorAll(controlSelector(key))];
+    const usable = (node) => node instanceof globalThis.HTMLElement && node.tabIndex >= 0 && !node.hasAttribute('disabled');
+    return usable(nodes[key.at]) ? nodes[key.at] : (nodes.find(usable) ?? null);
   };
   /**
    * Focuses a control of the message list. An older answer's toolbar is shown with a fine pointer only while its bubble
@@ -1409,7 +1414,14 @@ function boot() {
   const render = (state) => {
     // A copy confirmation only swaps icons: drawing the list again would replay the entry of a floating toolbar.
     const onlyCopied = drawn !== null && Object.keys(state).every((key) => key === 'copied' || key === 'anchor' || state[key] === drawn[key]);
+    // Closing the More menu only takes the menu away: a redraw would drop the control that focus or a tap is heading to.
+    const closedMenu = drawn !== null && drawn.menu !== null && state.menu === null && Object.keys(state).every((key) => key === 'menu' || key === 'anchor' || state[key] === drawn[key]) ? drawn.menu : null;
     drawn = state;
+    if (closedMenu !== null) {
+      msgs.querySelector('.moremenu')?.remove();
+      msgs.querySelector(`[data-action="more"][data-id="${String(closedMenu)}"]`)?.setAttribute('aria-expanded', 'false');
+      return;
+    }
     if (onlyCopied) {
       syncCopied(state);
       return;
@@ -1468,6 +1480,8 @@ function boot() {
     msgs.replaceChildren(...build(screen.msgs.nodes));
     // The mount allowlist has no aria-haspopup, so the More buttons get it here, after the tree is built.
     for (const more of msgs.querySelectorAll('[data-action="more"]')) more.setAttribute('aria-haspopup', 'menu');
+    // The newest answer cannot be selected, so it is no Tab stop; the jump to latest still focuses it. The mount allows only tabindex 0.
+    for (const node of msgs.querySelectorAll('.ai[data-id]')) if (node.dataset.action === undefined) node.setAttribute('tabindex', '-1');
     if (animated.size > 0) {
       for (const node of msgs.querySelectorAll('.me[data-id], .ai[data-id]')) {
         const id = node.dataset.id ?? '';
@@ -1610,6 +1624,14 @@ function boot() {
     }).observe(msgs);
   }
 
+  /** Closes the More menu once focus is neither in it nor on its More button. */
+  const closeMenuLeftBehind = () => {
+    if (chat.state.menu === null) return;
+    const active = document.activeElement;
+    const onTrigger = active?.dataset?.action === 'more' && active.dataset.id === String(chat.state.menu);
+    if (!onTrigger && !(active instanceof Element && active.closest('.moremenu') !== null)) chat.closeMenu();
+  };
+
   const act = async (target) => {
     const { action, id } = target.dataset;
     if (action === 'select') chat.select(id);
@@ -1633,7 +1655,11 @@ function boot() {
     } else if (action === 'cancel-reply') {
       chat.cancelReply();
       text.focus();
-    } else if (action === 'quote-jump') chat.jumpTo(id);
+    } else if (action === 'quote-jump') {
+      // A second jump to the same message changes nothing by itself, so the highlight starts over.
+      chat.clearHighlight();
+      chat.jumpTo(id);
+    }
     else if (action === 'quote-sel' || action === 'reply-sel') {
       const pop = selPop;
       if (pop === null) return;
@@ -1677,7 +1703,11 @@ function boot() {
     }
     if (origin.closest('.pick, .acts, .moremenu') !== null && origin.closest('button') === null) return;
     const target = origin.closest('[data-action]');
-    if (chat.state.menu !== null && (target === null || (target.dataset.action !== 'more' && target.closest('.moremenu') === null))) chat.closeMenu();
+    if (chat.state.menu !== null && (target === null || (target.dataset.action !== 'more' && target.closest('.moremenu') === null))) {
+      chat.closeMenu();
+      // A tap on a bubble only closes the menu; a tap on a control also runs it.
+      if (target?.dataset.action === 'select') return;
+    }
     if (target instanceof globalThis.HTMLElement && root.contains(target)) {
       if (target.dataset.action === 'select') {
         const selection = document.getSelection();
@@ -1706,6 +1736,8 @@ function boot() {
         return;
       }
     }
+    // Tab moves focus after this event, so where it went is read once it has landed.
+    if (event.key === 'Tab' && chat.state.menu !== null) window.setTimeout(closeMenuLeftBehind, 0);
     const target = event.target;
     // The More menu moves with the arrow keys, Home and End; ArrowDown on an open menu's More button enters it.
     if (chat.state.menu !== null && ['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key) && target instanceof globalThis.HTMLElement) {
