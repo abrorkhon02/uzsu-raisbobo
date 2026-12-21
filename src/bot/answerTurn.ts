@@ -172,7 +172,9 @@ async function runTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: Path,
   const questionId = await store.allocateChatMessageId(userId);
   const askedAt = clock();
   const question = { id: questionId, at: askedAt };
-  await memory.record({ chatId: userId, threadId: null, messageId: questionId, senderId: userId, senderName, chatTitle: null, date: askedAt, text });
+  // A follow-up's question is written only after its decision passes, so a refused or failed follow-up leaves nothing behind.
+  const recordQuestion = () => memory.record({ chatId: userId, threadId: null, messageId: questionId, senderId: userId, senderName, chatTitle: null, date: askedAt, text });
+  if (input.followUp === undefined) await recordQuestion();
 
   const stored: Promise<void>[] = [];
   const facts: TurnFacts = {
@@ -205,16 +207,12 @@ async function runTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: Path,
   // A follow-up also ends when its page has closed for the asker, so nothing drawn from the page is kept.
   // For a follow-up this is the one delivery decision: the answer's rank is read fresh and the page last, and nothing kept
   // after it is taken back. Model calls to the answering provider are inside the boundary; nothing else has left the app.
-  // A follow-up is decided from fresh reads only, never a cached one; a decision that fails takes its question row with it.
+  // A follow-up is decided from fresh reads only, never a cached one, and has stored nothing before this point.
   const followUp = input.followUp;
-  let allowed: boolean;
-  try {
-    allowed = followUp === undefined ? await stillAllowed(deps, userId, path) : await followUpStillHolds(deps, userId, rank, followUp);
-  } catch (error) {
-    if (followUp !== undefined) await store.deleteChatMessage(userId, questionId);
-    throw error;
-  }
-  if (!allowed) {
+  if (followUp !== undefined) {
+    if (!(await followUpStillHolds(deps, userId, rank, followUp))) return { kind: 'refused' };
+    await recordQuestion();
+  } else if (!(await stillAllowed(deps, userId, path))) {
     await store.deleteChatMessage(userId, questionId);
     return { kind: 'refused' };
   }

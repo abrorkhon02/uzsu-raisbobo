@@ -275,12 +275,11 @@ describe('chat follow-up send', () => {
     [2, '200:member'],
     [3, '200:member'],
     [4, '200:member'],
-    [5, '403:member'],
+    [5, '403:exec'],
     [6, '403:exec'],
     [7, '403:exec'],
     [8, '403:exec'],
-    [9, '403:exec'],
-    [10, '200:exec'],
+    [9, '200:exec'],
   ])('answers or refuses a follow-up whose exec asker is lowered to member at access lookup %i: %s', async (at, outcome) => {
     const { h, port } = await start();
     await h.rawStore.createAnswerPage(pageFor(h, PAGE_ID, { requiredTier: 'member' }));
@@ -430,7 +429,7 @@ describe('chat follow-up send', () => {
     h.tg.onCall = (method) => {
       if (method !== 'getChatMember') return;
       lookups += 1;
-      if (lookups === 9) h.now.value = new Date(h.now.value.getTime() + 2000);
+      if (lookups === 8) h.now.value = new Date(h.now.value.getTime() + 2000);
     };
     h.model.script(text('Answer kept past the page.'));
 
@@ -516,7 +515,7 @@ describe('chat follow-up send', () => {
     expect((JSON.parse(history.body) as { rows: unknown[] }).rows).toHaveLength(2);
   });
 
-  it('keeps no question when the decision\'s page read fails', async () => {
+  it('keeps no question when the decision\'s page read fails, even with a store that cannot delete', async () => {
     const { h, port } = await start();
     await h.rawStore.createAnswerPage(pageFor(h, PAGE_ID));
     h.model.script(text('Answer never kept.'));
@@ -529,6 +528,8 @@ describe('chat follow-up send', () => {
       if (reads === 3) throw new Error('store down');
       return read(id);
     });
+    // A store that cannot delete either has nothing to delete: the question is written only after the decision.
+    vi.spyOn(store, 'deleteChatMessage').mockRejectedValue(new Error('store down'));
 
     const res = await followUp(port, signed(h, EXEC.id), 'What about Bonn?', PAGE_ID, 'decision-fails-01');
 
