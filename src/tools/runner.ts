@@ -156,7 +156,7 @@ export interface TurnFacts {
   statusAnswered?: () => Promise<void>;
   /** Set once the turn's status_round started sending; a second call in the turn is refused. */
   statusRoundSent?: boolean;
-  /** Set once untrusted text (a public Google file) came back in the turn: later tools run as in a file turn. */
+  /** Set once untrusted text (a public Google file, or the answer page a follow-up continues) is in the turn: later tools run as in a file turn. */
   untrusted?: boolean;
   /**
    * The asker's own words in this turn: what they typed and the transcripts of their own voice messages, without the

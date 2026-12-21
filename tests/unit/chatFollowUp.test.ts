@@ -213,7 +213,7 @@ describe('chat follow-up send', () => {
     expect(h.model.requests).toHaveLength(0);
   });
 
-  it('refuses a follow-up answer when the asker of an exec-tier page is lowered to member during the turn', async () => {
+  it('refuses a follow-up before asking the model when the asker of an exec-tier page is lowered to member after the page check', async () => {
     const { h, port } = await start();
     await h.rawStore.createAnswerPage(pageFor(h, PAGE_ID, { requiredTier: 'exec' }));
     h.model.repeat(text('Follow-up answer.'));
@@ -223,10 +223,10 @@ describe('chat follow-up send', () => {
 
     expect(res.status).toBe(403);
     expect(res.body).toBe(REFUSED);
-    expect(h.model.requests).toHaveLength(1);
+    expect(h.model.requests).toHaveLength(0);
   });
 
-  it('keeps the follow-up answer to an exec-tier page out of history once its asker is lowered to member', async () => {
+  it('stores nothing for a follow-up to an exec-tier page once its asker is lowered to member', async () => {
     const { h, port } = await start();
     await h.rawStore.createAnswerPage(pageFor(h, PAGE_ID, { requiredTier: 'exec' }));
     h.model.repeat(text('Follow-up answer.'));
@@ -237,7 +237,7 @@ describe('chat follow-up send', () => {
 
     expect(history.status).toBe(200);
     const rows = (JSON.parse(history.body) as { rows: { role: string; markdown: string }[] }).rows;
-    expect(rows.map(({ role, markdown }) => ({ role, markdown }))).toEqual([{ role: 'user', markdown: 'What about Bonn?' }]);
+    expect(rows).toEqual([]);
   });
 
   it('stores only the user’s text as the follow-up question, never the page content', async () => {
@@ -306,10 +306,12 @@ describe('chat follow-up send', () => {
     h.model.script(text('Answer the page no longer covers.'));
 
     const res = await followUp(port, signed(h, EXEC.id), 'what else?', PAGE_ID);
+    const history = await post(port, 'history', { initData: signed(h, EXEC.id) });
 
     expect(h.model.requests).toHaveLength(1);
     expect(res.status).toBe(403);
     expect(res.body).toBe(REFUSED);
+    expect((JSON.parse(history.body) as { rows: unknown[] }).rows).toEqual([]);
   });
 
   it('runs a follow-up as an untrusted turn: a direct write the page text asks for is refused', async () => {

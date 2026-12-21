@@ -6,7 +6,7 @@ import { filterMarkdownLinks, linkAllowed, withBotUsername, type LinkPolicy } fr
 import type { Person } from '../people';
 import { safeUrl } from '../reminders/html';
 import type { AnswerRank, MemberRequestOutcome, PageTier } from '../store/types';
-import { newTurnPings, type TurnFacts } from '../tools/runner';
+import { closePings, newTurnPings, type TurnFacts } from '../tools/runner';
 import { keepAnswer, type KeepInput, type KeptAnswer } from './keepAnswer';
 import type { LiveStatusHandle } from './liveStatus';
 import type { MessageHandlerOptions } from './messages';
@@ -49,6 +49,8 @@ export interface FollowUpContext {
   markdown: string;
   /** The page's own tier: the follow-up answer's rank is at least this. */
   requiredTier: PageTier;
+  /** Whether the page still exists, has not expired and still opens for the asker, read fresh. */
+  stillOpen: () => Promise<boolean>;
 }
 
 export interface AnswerTurnInput {
@@ -119,6 +121,8 @@ export async function answerTurn(deps: AnswerTurnDeps, input: AnswerTurnInput): 
   const tier = await deps.access.tier(input.userId, { fresh: true });
   if (tier.kind === 'none') return { kind: 'refused' };
   const path: Path = tier.kind === 'exec' ? { tier: 'exec', person: tier.person } : { tier: 'member', officer: tier.kind === 'officer' };
+  // A follow-up from someone already below the page's tier is refused before a slot, a stored row or a model call.
+  if (input.followUp !== undefined && TIER_RANK[pathRank(path)] < TIER_RANK[input.followUp.requiredTier]) return { kind: 'refused' };
   const rank = answerRank(path, input.followUp);
   try {
     return await deps.lock.run(`${input.userId}:0:${input.userId}`, () => runTurn(deps, input, path, rank));
@@ -162,6 +166,8 @@ async function runTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: Path,
     // The page's text is stored model output that can quote untrusted sources, so the turn writes only through cards.
     ...(input.followUp === undefined ? {} : { followUpContext: followUpBlock(input.followUp), untrusted: true }),
   };
+  // Page text is untrusted like a public file: no pings may be granted in the turn either.
+  if (input.followUp !== undefined) closePings(facts.pings);
   const placement = { chatId: userId };
   const chat = { id: userId, type: 'private' as const };
   const live = input.live ?? SILENT_STATUS;
@@ -176,7 +182,7 @@ async function runTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: Path,
   // A card the turn posted is stored before the turn ends, as in the chat.
   await Promise.all(stored);
   // Access lost while the model worked ends the answer without a word, as the chat checks before every message, and the question row goes too.
-  if (!(await stillAllowed(deps, userId, path))) {
+  if (!(await stillAllowed(deps, userId, path)) || (input.followUp !== undefined && !(await input.followUp.stillOpen()))) {
     await store.deleteChatMessage(userId, questionId);
     return { kind: 'refused' };
   }

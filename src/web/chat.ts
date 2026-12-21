@@ -126,7 +126,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     if (pageId !== undefined) {
       const page = await openPage(userId, pageId);
       if (page === null) return { kind: 'refused' };
-      followUp = { question: page.question, markdown: page.markdown, requiredTier: page.requiredTier };
+      followUp = { question: page.question, markdown: page.markdown, requiredTier: page.requiredTier, stillOpen: async () => (await openPage(userId, pageId)) !== null };
     }
     const key = `${userId}:${clientId}`;
     const at = now().getTime();
