@@ -386,8 +386,8 @@ function sheetTree(sheet) {
 }
 
 /**
- * What the screen shows for a state: the message list (class and nodes), the note line, the composer flags and the
- * target sheet. ctx is { now, locale, timeZone }.
+ * What the screen shows for a state: the message list (class and nodes), the note line, the composer flags, the gate
+ * flag (the chat is not available: no composer) and the target sheet. ctx is { now, locale, timeZone }.
  */
 export function view(state, ctx) {
   let className = 'msgs';
@@ -413,6 +413,7 @@ export function view(state, ctx) {
     state.note === null ? null : { kind: state.note.kind, nodes: [icon(state.note.kind === 'ok' ? 'check' : 'alert', 16), el('span', null, state.note.text)] };
   return {
     thinking: state.pending !== null,
+    gate: state.phase === 'blocked',
     msgs: { className, nodes, busy: state.phase === 'loading' },
     note,
     composer: { locked: state.limit || state.phase !== 'ready', canSend: state.phase === 'ready' && !state.limit && state.pending === null },
@@ -519,6 +520,8 @@ function boot() {
     const key = focusKey();
     const before = { top: msgs.scrollTop, height: msgs.scrollHeight, atEnd: msgs.scrollHeight - msgs.scrollTop - msgs.clientHeight < 80 };
     root.classList.toggle('thinking', screen.thinking);
+    root.classList.toggle('gate', screen.gate);
+    composer.hidden = screen.gate;
     msgs.className = screen.msgs.className;
     if (screen.msgs.busy) msgs.setAttribute('aria-busy', 'true');
     else msgs.removeAttribute('aria-busy');

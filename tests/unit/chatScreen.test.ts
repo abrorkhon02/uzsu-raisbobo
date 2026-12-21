@@ -102,6 +102,16 @@ describe('chat screen: history', () => {
     expect(screen.msgs.className).toBe('msgs center');
     expect(screen.msgs.nodes.map(textIn)).toEqual(['\u{1F512}', 'This chat isn’t available to you.']);
     expect(screen.composer).toEqual({ locked: true, canSend: false });
+    expect(screen.gate).toBe(true);
+  });
+
+  it('keeps the composer on screen for a chat that loaded', async () => {
+    const { api } = fakeApi({ history: [reply(200, { rows: [] })] });
+    const { chat } = chatWith(api);
+
+    await chat.load();
+
+    expect(view(chat.state, CTX).gate).toBe(false);
   });
 
   it('asks for older rows with the cursor of the oldest row and puts them above', async () => {

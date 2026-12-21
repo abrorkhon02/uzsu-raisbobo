@@ -76,6 +76,7 @@ export interface ViewContext {
 
 export interface Screen {
   thinking: boolean;
+  gate: boolean;
   msgs: { className: string; nodes: ViewNode[]; busy: boolean };
   note: { kind: 'ok' | 'info'; nodes: ViewNode[] } | null;
   composer: { locked: boolean; canSend: boolean };
