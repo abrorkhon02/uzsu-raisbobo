@@ -68,7 +68,7 @@ export async function sendHtmlPart(
 }
 
 /** The plain messages sent for a part Telegram refused as HTML; the plain text can be longer than the HTML (links become "title (url)"), so it may need several. */
-function plainPieces(plain: string, rule?: (piece: string) => string): string[] {
+export function plainPieces(plain: string, rule?: (piece: string) => string): string[] {
   const fallback = inertAddresses(plain);
   const cut = splitMessage(fallback);
   if (cut.length === 0) cut.push(fallback);
@@ -103,23 +103,46 @@ export async function editHtmlMessage(
   }
 }
 
-export interface DeliverOptions {
+/** How a model answer is rendered into messages; see `renderAnswer`. */
+export interface AnswerRender {
+  tier: AnswerTier;
+  /** For member answers: whether a Notion page may still be read by members; sources it refuses are dropped. */
+  memberVisible?: (pageId: string) => boolean;
+  /** The link rule of this answer: every part sent, HTML and plain, passes it. */
+  links: LinkPolicy;
+  /** The output screen of this answer, when it has one; see `renderAnswer`. */
+  screen?: OutputScreen;
+  /** A long answer already stored as a page (`keepAnswer`): only its summary is sent, with the page button; see `renderAnswer`. Never set with a screen. */
+  paged?: { summary: string; button: PageButton };
+}
+
+/** One message of a rendered answer. */
+export interface RenderedMessage {
+  html: string;
+  /** The plain text the HTML shows, recorded when the HTML goes out. */
+  plain: string;
+  /** What goes out instead when Telegram refuses the HTML, each piece within Telegram's limit and through the link rule. */
+  pieces: readonly string[];
+  /** The keyboard of the message, built anew for each attempt, so a source that closed meanwhile is left out. */
+  keyboard?: () => InlineKeyboard | undefined;
+  /** Whether the keyboard carries the page button. */
+  button: boolean;
+}
+
+export interface RenderedAnswer {
+  messages: readonly RenderedMessage[];
+  /** The output screen refused the answer: the only message is its withheld line. */
+  withheld: boolean;
+}
+
+export interface DeliverOptions extends AnswerRender {
   api: SendApi;
   logger: Logger;
   placement: Placement;
   /** The one guard of this answer, run right before every send attempt: the first, every plain piece and every retry; false stops the answer. */
   allowed: () => Promise<boolean>;
-  tier: AnswerTier;
-  /** For member answers: whether a Notion page may still be read by members; sources it refuses are dropped. */
-  memberVisible?: (pageId: string) => boolean;
   /** Called with the id and the plain text of every message sent, every plain chunk included; `last` marks the answer's final message. */
   sent?: (messageId: number, text: string, last: boolean) => void;
-  /** The link rule of this answer: every part sent, HTML and plain, passes it. */
-  links: LinkPolicy;
-  /** The output screen of this answer, when it has one; see `deliverAnswer`. */
-  screen?: OutputScreen;
-  /** A long answer already stored as a page (`keepAnswer`): only its summary is sent, with the page button; see `deliverAnswer`. Never set with a screen. */
-  paged?: { summary: string; button: PageButton };
   /** Makes every send of this answer guarded; see `GuardedRetry`. */
   guarded?: GuardedRetry;
   /**
@@ -201,42 +224,84 @@ export interface OutputScreen {
 }
 
 /**
- * Sends a model answer: the summary, the quiet line of sources and, when the
- * answer has details, the details in an expandable quote. A message past
- * Telegram's limit is split, the quote closed and reopened at each cut. The
- * sources line is built when it is sent, so a page that closed meanwhile is
- * left out of it.
+ * Renders a model answer into its messages: the summary, the quiet line of
+ * sources and, when the answer has details, the details in an expandable
+ * quote. A message past Telegram's limit is split, the quote closed and
+ * reopened at each cut. The sources keyboard rides on the last message and is
+ * built when that message is prepared, so a page that closed meanwhile is left
+ * out of it.
  *
  * With a `paged` option and no `screen`, only the stored page's summary is
- * sent, with a button to the page above the source buttons on the last part.
+ * rendered, with a button to the page above the source buttons on the last message.
  *
  * With a `screen`, every text the answer would send or record is built first,
  * after every transform (formatting, the link rule, the cut, the plain
- * fallback), and judged before anything goes out: when the screen refuses any
- * of them, only its `withheld` line is sent and recorded.
- *
- * Resolves true when every message of the answer went out, false when the guard stopped it, possibly after some went out.
+ * fallback), and judged: when the screen refuses any of them, the only message
+ * is its `withheld` line.
  */
-export async function deliverAnswer(options: DeliverOptions, text: string, sources: readonly AnswerSource[]): Promise<boolean> {
-  const { logger, placement, allowed, tier, links } = options;
-  // The keyboard of the message that carries the page button, once it is built; that message is watched for `pageButton`.
-  let pageKeyboard: InlineKeyboard | undefined;
-  const api = gatedSender(options.api, allowed, options.guarded, (other) => pageKeyboard !== undefined && other?.reply_markup === pageKeyboard, options.pageButton);
-  const paged = options.screen === undefined ? (options.paged ?? null) : null;
+export function renderAnswer(render: AnswerRender, text: string, sources: readonly AnswerSource[]): RenderedAnswer {
+  const { tier, links } = render;
+  const paged = render.screen === undefined ? (render.paged ?? null) : null;
   const { summary, details } = paged === null ? parseAnswer(text, tier) : { summary: paged.summary, details: null };
-  // A member answer shows only pages members can still read.
-  const readable = (list: readonly AnswerSource[]): AnswerSource[] =>
-    tier === 'member' && options.memberVisible
-      ? list.filter((source) => source.pageId === undefined || options.memberVisible!(source.pageId))
-      : [...list];
+  const pieceRule = (piece: string): string => filterPlainLinks(piece, links);
+  const message = (html: string, plain: string, keyboard?: () => InlineKeyboard | undefined, button = false): RenderedMessage => ({
+    html,
+    plain,
+    pieces: plainPieces(plain, pieceRule),
+    ...(keyboard === undefined ? {} : { keyboard }),
+    button,
+  });
   const summaryParts = filteredParts(toTelegramHtml(summary), links);
   const detailsHtml = details === null ? '' : toTelegramHtml(details);
   const quote = detailsHtml.length === 0 ? '' : expandableQuote(`<b>${DETAILS_TITLE}</b>\n${detailsHtml}`);
   const lead = summaryParts.slice(0, -1);
   const tail = summaryParts.at(-1) ?? '';
+  // The last piece of the summary and the quote, cut at the limit.
+  const rest = filteredParts([tail, quote].filter((piece) => piece.length > 0).join('\n\n'), links);
+  const single = lead.length === 0 && rest.length === 1;
+  const singlePlain = single ? filterPlainLinks(plainOf(summary, details), links) : undefined;
+  if (render.screen !== undefined) {
+    const { refuses, withheld } = render.screen;
+    const outgoing = [...lead, ...rest].flatMap((html) => {
+      const plain = singlePlain ?? htmlToPlain(html);
+      return [html, plain, ...plainPieces(plain, pieceRule)];
+    });
+    if (outgoing.some(refuses)) return { messages: [message(escapeText(withheld), withheld)], withheld: true };
+  }
+  // A member answer shows only pages members can still read.
+  const readable = (list: readonly AnswerSource[]): AnswerSource[] =>
+    tier === 'member' && render.memberVisible
+      ? list.filter((source) => source.pageId === undefined || render.memberVisible!(source.pageId))
+      : [...list];
+  const keyboard = (): InlineKeyboard | undefined => sourceKeyboard(readable(sources), paged?.button);
+  const messages = [
+    ...lead.map((html) => message(html, htmlToPlain(html))),
+    ...rest.map((html, index) =>
+      index === rest.length - 1 ? message(html, singlePlain ?? htmlToPlain(html), keyboard, paged !== null) : message(html, htmlToPlain(html)),
+    ),
+  ];
+  return { messages, withheld: false };
+}
+
+/**
+ * Sends a model answer as `renderAnswer` renders it, each message through
+ * `sendHtmlPart` behind the answer's guard. A stand-in for the answer paths
+ * not yet moved onto `AnswerDelivery`.
+ *
+ * Resolves true when every message of the answer went out, false when the guard stopped it, possibly after some went out.
+ */
+export async function deliverAnswer(options: DeliverOptions, text: string, sources: readonly AnswerSource[]): Promise<boolean> {
+  const { logger, placement, allowed, links } = options;
+  // The keyboard of the message that carries the page button, once it is built; that message is watched for `pageButton`.
+  let pageKeyboard: InlineKeyboard | undefined;
+  const api = gatedSender(options.api, allowed, options.guarded, (other) => pageKeyboard !== undefined && other?.reply_markup === pageKeyboard, options.pageButton);
+  const rendered = renderAnswer(options, text, sources);
+  if (rendered.withheld) logger.info({ event: 'answer_output_withheld' }, 'answer withheld by its output screen');
   let first = true;
   // Every attempt of `api` runs the guard first, so a send needs no check of its own.
-  const send = async (html: string, plain?: string, replyMarkup?: InlineKeyboard, lastPart = false): Promise<boolean> => {
+  const send = async (message: RenderedMessage, lastPart: boolean): Promise<boolean> => {
+    const replyMarkup = message.keyboard?.();
+    if (message.button) pageKeyboard = replyMarkup;
     // The last message of the last part is reported once it is known to be the last: a refused part can go out in several plain pieces.
     let held = null as [number, string] | null;
     try {
@@ -244,9 +309,9 @@ export async function deliverAnswer(options: DeliverOptions, text: string, sourc
         api,
         logger,
         placement.chatId,
-        html,
+        message.html,
         { ...placementOptions(first ? placement : { ...placement, replyTo: undefined }), ...(replyMarkup === undefined ? {} : { reply_markup: replyMarkup }) },
-        plain,
+        message.plain,
         {
           onSent: (id, shown) => {
             if (!lastPart) return options.sent?.(id, shown, false);
@@ -265,28 +330,8 @@ export async function deliverAnswer(options: DeliverOptions, text: string, sourc
     first = false;
     return true;
   };
-  // The last piece of the summary and the quote, cut at the limit.
-  const rest = filteredParts([tail, quote].filter((piece) => piece.length > 0).join('\n\n'), links);
-  const single = lead.length === 0 && rest.length === 1;
-  const singlePlain = single ? filterPlainLinks(plainOf(summary, details), links) : undefined;
-  if (options.screen !== undefined) {
-    const { refuses, withheld } = options.screen;
-    const outgoing = [...lead, ...rest].flatMap((html) => {
-      const plain = singlePlain ?? htmlToPlain(html);
-      return [html, plain, ...plainPieces(plain, (piece) => filterPlainLinks(piece, links))];
-    });
-    if (outgoing.some(refuses)) {
-      logger.info({ event: 'answer_output_withheld' }, 'answer withheld by its output screen');
-      return send(escapeText(withheld), withheld, undefined, true);
-    }
-  }
-  for (const part of lead) if (!(await send(part))) return false;
-  // The sources buttons are built now (a page that closed meanwhile is left out), on the last part.
-  const sourcesKeyboard = sourceKeyboard(readable(sources), paged?.button);
-  if (paged !== null) pageKeyboard = sourcesKeyboard;
-  for (const [index, part] of rest.entries()) {
-    const last = index === rest.length - 1;
-    if (!(await send(part, singlePlain, last ? sourcesKeyboard : undefined, last))) return false;
+  for (const [index, message] of rendered.messages.entries()) {
+    if (!(await send(message, index === rendered.messages.length - 1))) return false;
   }
   return true;
 }

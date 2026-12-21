@@ -1,26 +1,386 @@
-import { TIER_RANK, type Access } from '../access';
-import type { AnswerRank } from '../store/types';
+import { GrammyError, type Api, type InlineKeyboard } from 'grammy';
+import { TIER_RANK, type Access, type DecisionLookups } from '../access';
+import type { Clock } from '../clock';
+import type { AnswerSource } from '../format/answer';
+import { plainPieces, rejectedHtml, renderAnswer, type AnswerRender } from '../format/deliver';
+import { htmlToPlain } from '../format/html';
+import { inertAddresses } from '../format/links';
+import { logError, type Logger } from '../logger';
+import { pageExpired } from '../pages/answerPages';
+import type { AnswerRank, Store } from '../store/types';
+import { canSummariseGroup, loadSummaryRoles } from '../summaries/chatSummaries';
+import { splitMessage, TELEGRAM_MAX_TEXT, truncate, type Sleep } from '../text';
+import { MAX_RETRY_ATTEMPTS, MAX_RETRY_DELAY_SECONDS, withoutRetry } from './rateLimitRetry';
 
+/** One person in their private chat with the bot, answered at `rank`. */
+export type PrivateAudience = { kind: 'private'; userId: number; rank: AnswerRank };
 /**
- * Who an answer is for. `origin`: the chat a Telegram turn came from, answered at the rank the turn was admitted under; the
- * asker must still be admitted there at that rank or higher.
+ * The chat a Telegram turn came from, answered at the rank the turn was admitted under; the asker must still be admitted
+ * there at that rank or higher.
  */
-export type Audience = { kind: 'origin'; askerId: number; chatId: number; rank: AnswerRank };
+export type OriginAudience = { kind: 'origin'; askerId: number; chatId: number; rank: AnswerRank };
+/** A group a poster sends one of their own answers into; `sourceCreatedAt` is the age of the answer's page, if it has one. */
+export type PostAudience = { kind: 'post'; posterId: number; targetId: number; rank: AnswerRank; sourceCreatedAt: Date | null };
+/** A summary of `targetIds` asked in `originId`; it goes to the origin when private or about the origin alone, else to the asker privately. */
+export type SummaryAudience = { kind: 'summary'; askerId: number; originId: number; targetIds: readonly number[]; rank: AnswerRank };
 
-export interface AnswerDeliveryDeps {
-  access: Access;
+/** Who an answer is for. The destination chat follows from it alone. */
+export type Audience = PrivateAudience | OriginAudience | PostAudience | SummaryAudience;
+
+/** Topic and reply of the first message; never the chat, which the audience decides. */
+export interface DeliveryPlacement {
+  threadId?: number;
+  replyTo?: number;
 }
 
-/** The authority over who may receive answer content. */
+export type AnswerPayload = AnswerRender & { kind: 'answer'; text: string; sources: readonly AnswerSource[] };
+/** Plain text, cut at Telegram's limit. */
+export type TextPayload = { kind: 'text'; text: string };
+/** One HTML message; when Telegram refuses the markup, `plain` (or the text the HTML shows) goes out in plain pieces. */
+export type HtmlPayload = { kind: 'html'; html: string; plain?: string };
+/** A new text for a message already sent. */
+export type EditPayload = { kind: 'edit'; messageId: number; html: string; plain?: string; keyboard?: () => InlineKeyboard | undefined };
+/** A chat summary, plain text. */
+export type SummaryPayload = { kind: 'summary'; text: string };
+
+export type DeliveryRequest =
+  | {
+      audience: PrivateAudience | OriginAudience | PostAudience;
+      payload: AnswerPayload | TextPayload | HtmlPayload | EditPayload;
+      placement?: DeliveryPlacement;
+      /** The id of a group page stored for this delivery; deleted when the message carrying its button is known not to have gone out. */
+      newGroupPage?: string;
+    }
+  | { audience: SummaryAudience; payload: SummaryPayload; placement?: DeliveryPlacement };
+
+/** What became of the message carrying the page button: `unknown` when its send failed without an answer from Telegram. */
+export type ButtonOutcome = { state: 'undelivered' } | { state: 'sent'; messageId: number } | { state: 'unknown' };
+
+export interface DeliveryResult {
+  /**
+   * `refused`: stopped by the audience check before anything went out; `partial`: stopped by it after some messages went
+   * out; `failed`: Telegram refused a message; `unknown`: a send failed without an answer, so it may have gone out.
+   */
+  state: 'complete' | 'refused' | 'partial' | 'failed' | 'unknown';
+  /** Every message Telegram confirmed, in order, with the plain text it shows. */
+  acknowledged: readonly { messageId: number; text: string }[];
+  button: ButtonOutcome;
+  error?: unknown;
+}
+
+export interface AnswerDeliveryDeps {
+  api: Pick<Api, 'sendMessage' | 'editMessageText'>;
+  access: Access;
+  store: Store;
+  clock: Clock;
+  logger: Logger;
+  sleep: Sleep;
+}
+
+/** One message to send: its HTML when it has any, the plain pieces sent instead, and the keyboard of its last piece. */
+interface Outgoing {
+  html: string | null;
+  plain: string;
+  pieces: readonly string[];
+  keyboard?: () => InlineKeyboard | undefined;
+  button: boolean;
+}
+
+/** The outcome of one gated send, its 429 waits included. */
+type Gated<T> = { kind: 'sent'; value: T } | { kind: 'refused' } | { kind: 'rejected'; error: GrammyError } | { kind: 'unknown'; error: unknown };
+
+/** The abort signal type grammY's methods take. */
+type Signal = NonNullable<Parameters<Api['sendMessage']>[3]>;
+
+/** A send prepared in full: calling it hands the request to Telegram at once. */
+type Dispatch<T> = (signal: Signal) => Promise<T>;
+
+/** Seconds Telegram asks to wait for a 429, or null for any other error. */
+function retryAfter(error: GrammyError): number | null {
+  return error.error_code === 429 ? (error.parameters.retry_after ?? null) : null;
+}
+
+/** The signal of one attempt: the transport never retries it, so every retry passes the audience check again here. */
+function attemptSignal(): Signal {
+  return withoutRetry(new AbortController().signal) as unknown as Signal;
+}
+
+/**
+ * The only path that delivers answer content. Every Telegram attempt (the first, every plain piece of a refused HTML
+ * message, every retry after a 429) is prepared in full, then the audience is authorized on fresh lookups made for that
+ * attempt alone, the decision is taken after the last of them on a clock read taken then, and the attempt goes out at
+ * once, with nothing awaited in between.
+ */
 export class AnswerDelivery {
   constructor(private readonly deps: AnswerDeliveryDeps) {}
 
   /**
-   * Whether the audience may receive an answer of its rank right now, decided by fresh lookups only. A temporary guard for
-   * the existing senders until delivery owns the send itself.
+   * Whether the audience may receive an answer of its rank right now: the decision `deliver` takes before every attempt.
+   * A stand-in for the senders not yet moved onto `deliver`.
    */
   async permits(audience: Audience): Promise<boolean> {
-    const tier = await this.deps.access.admitTurn(audience.askerId, audience.chatId);
-    return TIER_RANK[tier.kind] >= TIER_RANK[audience.rank];
+    return (await this.authorize(audience, new Map()))(this.deps.clock());
+  }
+
+  async deliver(request: DeliveryRequest): Promise<DeliveryResult> {
+    const { audience, payload } = request;
+    const chatId = destinationOf(audience);
+    const placement = request.placement ?? {};
+    const acknowledged: { messageId: number; text: string }[] = [];
+    let button: ButtonOutcome = { state: 'undelivered' };
+    let result: Omit<DeliveryResult, 'acknowledged' | 'button'>;
+    try {
+      if (payload.kind === 'edit') {
+        result = await this.edit(audience, chatId, payload, acknowledged);
+      } else {
+        const messages = outgoingOf(payload);
+        if (messages.withheld) this.deps.logger.info({ event: 'answer_output_withheld' }, 'answer withheld by its output screen');
+        result = await this.send(audience, chatId, placement, messages.messages, acknowledged, (outcome) => {
+          button = outcome;
+        });
+      }
+    } finally {
+      const page = 'newGroupPage' in request ? request.newGroupPage : undefined;
+      if (page !== undefined && chatId < 0 && button.state === 'undelivered') await this.dropPage(page);
+    }
+    if (result.state === 'refused' && acknowledged.length > 0) result = { state: 'partial' };
+    if (result.state !== 'complete') {
+      this.deps.logger.info(
+        { event: 'answer_delivery_stopped', audience: audience.kind, state: result.state, acknowledged: acknowledged.length },
+        'answer delivery stopped',
+      );
+    }
+    return { ...result, acknowledged, button };
+  }
+
+  private async send(
+    audience: Audience,
+    chatId: number,
+    placement: DeliveryPlacement,
+    messages: readonly Outgoing[],
+    acknowledged: { messageId: number; text: string }[],
+    onButton: (outcome: ButtonOutcome) => void,
+  ): Promise<Omit<DeliveryResult, 'acknowledged' | 'button'>> {
+    const { api, logger } = this.deps;
+    const thread = placement.threadId === undefined ? {} : { message_thread_id: placement.threadId };
+    const reply = (first: boolean) =>
+      first && placement.replyTo !== undefined ? { reply_parameters: { message_id: placement.replyTo, allow_sending_without_reply: true } } : {};
+    const markup = (keyboard: InlineKeyboard | undefined) => (keyboard === undefined ? {} : { reply_markup: keyboard });
+    for (const [index, message] of messages.entries()) {
+      const firstMessage = index === 0;
+      if (message.html !== null) {
+        const html = message.html;
+        const outcome = await this.gated(audience, () => {
+          const other = { ...thread, ...reply(firstMessage), ...markup(message.keyboard?.()), parse_mode: 'HTML' as const, link_preview_options: { is_disabled: true } };
+          return (signal) => api.sendMessage(chatId, html, other, signal);
+        });
+        if (outcome.kind === 'sent') {
+          acknowledged.push({ messageId: outcome.value.message_id, text: message.plain });
+          if (message.button) onButton({ state: 'sent', messageId: outcome.value.message_id });
+          continue;
+        }
+        if (outcome.kind === 'refused') return { state: 'refused' };
+        if (outcome.kind === 'unknown') {
+          if (message.button) onButton({ state: 'unknown' });
+          return { state: 'unknown', error: outcome.error };
+        }
+        if (!rejectedHtml(outcome.error)) return { state: 'failed', error: outcome.error };
+        logger.warn({ event: 'answer_html_rejected' }, 'telegram rejected the answer markup, sent as plain text');
+      }
+      for (const [pieceIndex, piece] of message.pieces.entries()) {
+        const lastPiece = pieceIndex === message.pieces.length - 1;
+        const outcome = await this.gated(audience, () => {
+          const other = {
+            ...thread,
+            ...reply(firstMessage && pieceIndex === 0),
+            ...markup(lastPiece ? message.keyboard?.() : undefined),
+            link_preview_options: { is_disabled: true },
+          };
+          return (signal) => api.sendMessage(chatId, piece, other, signal);
+        });
+        const carriesButton = message.button && lastPiece;
+        if (outcome.kind === 'sent') {
+          acknowledged.push({ messageId: outcome.value.message_id, text: piece });
+          if (carriesButton) onButton({ state: 'sent', messageId: outcome.value.message_id });
+          continue;
+        }
+        if (outcome.kind === 'refused') return { state: 'refused' };
+        if (outcome.kind === 'unknown') {
+          if (carriesButton) onButton({ state: 'unknown' });
+          return { state: 'unknown', error: outcome.error };
+        }
+        return { state: 'failed', error: outcome.error };
+      }
+    }
+    return { state: 'complete' };
+  }
+
+  /** An edit in HTML; when Telegram refuses the markup, the plain text (addresses made inert, cut at the limit) as a second, separately gated edit. */
+  private async edit(
+    audience: Audience,
+    chatId: number,
+    payload: EditPayload,
+    acknowledged: { messageId: number; text: string }[],
+  ): Promise<Omit<DeliveryResult, 'acknowledged' | 'button'>> {
+    const { api, logger } = this.deps;
+    const plain = payload.plain ?? htmlToPlain(payload.html);
+    const attempts: { text: string; html: boolean }[] = [
+      { text: payload.html, html: true },
+      { text: truncate(inertAddresses(plain), TELEGRAM_MAX_TEXT), html: false },
+    ];
+    for (const attempt of attempts) {
+      const outcome = await this.gated(audience, () => {
+        const keyboard = payload.keyboard?.();
+        const other = {
+          ...(attempt.html ? { parse_mode: 'HTML' as const } : {}),
+          link_preview_options: { is_disabled: true },
+          ...(keyboard === undefined ? {} : { reply_markup: keyboard }),
+        };
+        return (signal) => api.editMessageText(chatId, payload.messageId, attempt.text, other, signal);
+      });
+      if (outcome.kind === 'sent') {
+        acknowledged.push({ messageId: payload.messageId, text: attempt.html ? plain : attempt.text });
+        return { state: 'complete' };
+      }
+      if (outcome.kind === 'refused') return { state: 'refused' };
+      if (outcome.kind === 'unknown') return { state: 'unknown', error: outcome.error };
+      if (!attempt.html || !rejectedHtml(outcome.error)) return { state: 'failed', error: outcome.error };
+      logger.warn({ event: 'answer_html_rejected' }, 'telegram rejected the answer markup, sent as plain text');
+    }
+    return { state: 'complete' };
+  }
+
+  /**
+   * One message through the gate. Each attempt is prepared in full first; then the audience is authorized on fresh
+   * lookups, the decision is taken on a clock read after them, and the prepared send goes out with no await between. A
+   * 429 is waited out here, at most `MAX_RETRY_ATTEMPTS` times and for at most `MAX_RETRY_DELAY_SECONDS`, and the next
+   * attempt is authorized from scratch. A failure without an answer from Telegram is never retried: it may have gone out.
+   */
+  private async gated<T>(audience: Audience, prepare: () => Dispatch<T>): Promise<Gated<T>> {
+    for (let waits = 0; ; waits += 1) {
+      const dispatch = prepare();
+      const signal = attemptSignal();
+      const decide = await this.authorize(audience, new Map());
+      if (!decide(this.deps.clock())) return { kind: 'refused' };
+      try {
+        return { kind: 'sent', value: await dispatch(signal) };
+      } catch (error) {
+        if (!(error instanceof GrammyError)) return { kind: 'unknown', error };
+        const wait = retryAfter(error);
+        if (wait === null || wait > MAX_RETRY_DELAY_SECONDS || waits >= MAX_RETRY_ATTEMPTS) return { kind: 'rejected', error };
+        await this.deps.sleep(wait * 1000);
+      }
+    }
+  }
+
+  /**
+   * Gathers the evidence of one decision, every lookup fresh and made at most once (`lookups`), and returns the decision
+   * itself: synchronous, judged on the clock read it is given.
+   */
+  private async authorize(audience: Audience, lookups: DecisionLookups): Promise<(now: Date) => boolean> {
+    const { access } = this.deps;
+    const holds = (kind: keyof typeof TIER_RANK): boolean => TIER_RANK[kind] >= TIER_RANK[audience.rank];
+    switch (audience.kind) {
+      case 'private': {
+        const proven = await access.provesRank(audience.userId, audience.rank, lookups);
+        return () => proven;
+      }
+      case 'origin': {
+        const allowed = await this.standing(audience.askerId, audience.chatId, audience.rank, lookups);
+        return () => allowed;
+      }
+      case 'post': {
+        const { posterId, targetId, rank, sourceCreatedAt } = audience;
+        const tier = await access.tier(posterId, { fresh: true, conclusive: true, lookups });
+        const inTarget = await access.inGroup(posterId, targetId, { fresh: true, lookups });
+        return (now) => {
+          const target = access.group(targetId);
+          if (target === undefined || !inTarget || tier.kind === 'none' || !holds(tier.kind)) return false;
+          // Only a plain member's member answer goes into a members group; everything else only into exec groups.
+          if (target.kind !== (rank !== 'member' || tier.kind !== 'member' ? 'exec' : 'members')) return false;
+          return sourceCreatedAt === null || !pageExpired(sourceCreatedAt, now);
+        };
+      }
+      case 'summary': {
+        const allowed = (await this.standing(audience.askerId, audience.originId, audience.rank, lookups)) && (await this.summaryScope(audience, lookups));
+        return () => allowed;
+      }
+    }
+  }
+
+  /**
+   * The asker's standing for an answer of `rank` in the chat a turn came from: in their private chat, fresh proof of that
+   * rank; in a group, a fresh admission there at that rank or higher.
+   */
+  private async standing(askerId: number, originId: number, rank: AnswerRank, lookups: DecisionLookups): Promise<boolean> {
+    if (originId > 0) return originId === askerId && this.deps.access.provesRank(askerId, rank, lookups);
+    const tier = await this.deps.access.admitTurn(askerId, originId, lookups);
+    return TIER_RANK[tier.kind] >= TIER_RANK[rank];
+  }
+
+  /** Whether the asker's roles, loaded now, still let them summarise every target, none of them excluded from memory. */
+  private async summaryScope(audience: SummaryAudience, lookups: DecisionLookups): Promise<boolean> {
+    const { access, store, logger } = this.deps;
+    const register = access.register;
+    if (audience.targetIds.length === 0) return false;
+    let roles: Awaited<ReturnType<typeof loadSummaryRoles>>;
+    try {
+      roles = await loadSummaryRoles(store, register, audience.askerId);
+    } catch (error) {
+      logError(logger, error, 'summary_scope_failed');
+      return false;
+    }
+    const probe = (chatId: number, userId: number): Promise<boolean> => access.inGroup(userId, chatId, { fresh: true, lookups });
+    for (const targetId of audience.targetIds) {
+      if ((register.memory?.exclude ?? []).includes(targetId)) return false;
+      const group = access.group(targetId);
+      if (group === undefined) return false;
+      if (!(await canSummariseGroup(roles, group, audience.askerId, probe))) return false;
+    }
+    return true;
+  }
+
+  /** Deletes a group page whose button never went out; a failure is logged with the page id only. */
+  private async dropPage(id: string): Promise<void> {
+    try {
+      await this.deps.store.deleteAnswerPage(id);
+      this.deps.logger.info({ event: 'answer_page_dropped', pageId: id }, 'answer page of an undelivered answer deleted');
+    } catch {
+      this.deps.logger.warn({ event: 'answer_page_drop_failed', pageId: id }, 'answer page of an undelivered answer not deleted');
+    }
+  }
+}
+
+/** The chat an audience is answered in. */
+function destinationOf(audience: Audience): number {
+  switch (audience.kind) {
+    case 'private':
+      return audience.userId;
+    case 'origin':
+      return audience.chatId;
+    case 'post':
+      return audience.targetId;
+    case 'summary': {
+      const [only, ...others] = audience.targetIds;
+      const here = audience.originId > 0 || (only === audience.originId && others.length === 0);
+      return here ? audience.originId : audience.askerId;
+    }
+  }
+}
+
+/** The messages of a payload; `withheld` when an answer's output screen refused it and only its withheld line goes out. */
+function outgoingOf(payload: AnswerPayload | TextPayload | HtmlPayload | SummaryPayload): { messages: readonly Outgoing[]; withheld: boolean } {
+  switch (payload.kind) {
+    case 'answer':
+      return renderAnswer(payload, payload.text, payload.sources);
+    case 'html': {
+      const plain = payload.plain ?? htmlToPlain(payload.html);
+      return { messages: [{ html: payload.html, plain, pieces: plainPieces(plain), button: false }], withheld: false };
+    }
+    case 'text':
+    case 'summary': {
+      const pieces = splitMessage(payload.text);
+      return { messages: [{ html: null, plain: payload.text, pieces: pieces.length === 0 ? [payload.text] : pieces, button: false }], withheld: false };
+    }
   }
 }

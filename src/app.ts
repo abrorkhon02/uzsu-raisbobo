@@ -178,6 +178,8 @@ export interface App {
   spend: SpendLedger;
   /** The access rule: the register's tiers plus live group membership. */
   access: Access;
+  /** The only path that delivers answer content. */
+  delivery: AnswerDelivery;
   /** The stored chat messages; main.ts schedules the daily purge on it. */
   memory: ChatMemory;
   /** The reminder features; null when they are off. */
@@ -221,6 +223,8 @@ export function createApp(options: AppOptions): App {
       mailboxes: options.mailboxes ?? null,
     });
   const access = new Access({ api: bot.api, people: options.people, register, clock, logger });
+  // The one authority over who receives answer content; every answer path is handed this instance.
+  const delivery = new AnswerDelivery({ api: bot.api, access, store: options.store, clock, logger, sleep: options.sleep ?? realSleep });
   const memory = new ChatMemory({
     store: options.store,
     access,
@@ -476,7 +480,7 @@ export function createApp(options: AppOptions): App {
   bot.use(pollComposer({ store: options.store, logger, clock }));
   const messages = messageComposer({
     access,
-    delivery: new AnswerDelivery({ access }),
+    delivery,
     assistant,
     lock,
     logger,
@@ -538,7 +542,7 @@ export function createApp(options: AppOptions): App {
   };
 
   return {
-    bot, actions, recover, sweep, idle, flushBursts: messages.flushBursts, shutdown, mailAccess: mail?.access ?? null, spend, access, memory, reminders, door: doorService, linkTargets, calendar, google,
+    bot, actions, recover, sweep, idle, flushBursts: messages.flushBursts, shutdown, mailAccess: mail?.access ?? null, spend, access, delivery, memory, reminders, door: doorService, linkTargets, calendar, google,
     answerDeps: { access, assistant, lock, logger, store: options.store, memory, clock, linkTargets, ...(memberVisible ? { memberVisible } : {}), ...(options.pages ? { pages: options.pages } : {}) },
   };
 }
