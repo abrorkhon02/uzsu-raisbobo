@@ -1,5 +1,5 @@
 import type { MiddlewareFn } from 'grammy';
-import type { Message } from 'grammy/types';
+import type { Message, UserFromGetMe } from 'grammy/types';
 import type { BotContext } from './bot/context';
 import { keepOutOfMemory } from './bot/recorder';
 import type { Clock } from './clock';
@@ -13,6 +13,7 @@ export const devCopy = {
   stored: 'Passed on.',
   empty: 'Write it after /dev.',
   failed: 'That could not be passed on. Try again.',
+  unsupported: 'That kind of message cannot be passed on.',
 } as const;
 
 const DEV_COMMAND = /^\/dev(?:@(\w+))?(?=\s|$)/i;
@@ -26,8 +27,20 @@ function fileOf(message: Message): NewDevMessage['file'] {
   if (message.voice !== undefined) return { id: message.voice.file_id, kind: 'voice' };
   if (message.audio !== undefined) return { id: message.audio.file_id, kind: 'audio' };
   if (message.video !== undefined) return { id: message.video.file_id, kind: 'video' };
+  if (message.video_note !== undefined) return { id: message.video_note.file_id, kind: 'video' };
   if (message.document !== undefined) return { id: message.document.file_id, kind: 'document' };
   return null;
+}
+
+/** How an owner's message is meant for the session, if it is; null when it is not, a `/dev` for another bot included. */
+function forSession(message: Message, me: UserFromGetMe) {
+  const written = message.text ?? message.caption ?? '';
+  const command = DEV_COMMAND.exec(written);
+  if (command?.[1] !== undefined && command[1].toLowerCase() !== me.username.toLowerCase()) return null;
+  const replied = message.reply_to_message;
+  const repliedText = replied?.text ?? replied?.caption;
+  const answersSession = replied?.from?.id === me.id && repliedText?.startsWith(SESSION_PREFIX) === true;
+  return { written, command, replied, repliedText, answersSession };
 }
 
 export interface DevMessagesComposerOptions {
@@ -40,35 +53,45 @@ export interface DevMessagesComposerOptions {
 
 /**
  * `/dev`, and a reply to a "Dev: " message of the bot, in the owner's private chat: the message is stored for the
- * development session and goes no further, neither to the model nor to chat memory. Anything else, and `/dev` from
- * anyone else or in a group, passes on as if the command did not exist.
+ * development session and goes no further, neither to the model nor to chat memory. An edit that reads the same way
+ * goes no further either and changes nothing stored. Anything else, and `/dev` from anyone else or in a group, passes
+ * on as if the command did not exist.
  */
 export function devMessagesComposer(options: DevMessagesComposerOptions): MiddlewareFn<BotContext> {
   const { store, logger, clock, ownerId } = options;
   // Only the captioned part of an album carries the command; the parts after it are known by the group id.
   let albumId: string | undefined;
   return async (ctx, next) => {
-    const message = ctx.message;
+    const message = ctx.message ?? ctx.editedMessage;
     if (message === undefined || message.chat.type !== 'private' || message.from?.id !== ownerId || message.from.is_bot) return next();
-    const written = message.text ?? message.caption ?? '';
-    const command = DEV_COMMAND.exec(written);
-    if (command?.[1] !== undefined && command[1].toLowerCase() !== ctx.me.username.toLowerCase()) return next();
-    const replied = message.reply_to_message;
-    const answersSession = replied?.from?.id === ctx.me.id && replied.text?.startsWith(SESSION_PREFIX) === true;
+    const meant = forSession(message, ctx.me);
+    if (meant === null) return next();
+    const { written, command, replied, repliedText, answersSession } = meant;
+    if (ctx.message === undefined) {
+      if (command === null && !answersSession) return next();
+      keepOutOfMemory(ctx);
+      return;
+    }
     const laterAlbumPart = message.media_group_id !== undefined && message.media_group_id === albumId;
     if (command === null && !answersSession && !laterAlbumPart) return next();
     if (message.media_group_id !== undefined) albumId = message.media_group_id;
     keepOutOfMemory(ctx);
 
     const text = written.slice(command?.[0].length ?? 0).trim();
-    const file = fileOf(message) ?? (replied === undefined ? null : fileOf(replied));
+    const ownFile = fileOf(message);
+    // A sticker and the like: the replied-to file must not stand in for what was sent.
+    if (command === null && text === '' && ownFile === null) {
+      await ctx.reply(devCopy.unsupported);
+      return;
+    }
+    const file = ownFile ?? (replied === undefined ? null : fileOf(replied));
     if (text === '' && file === null && replied === undefined) {
       await ctx.reply(devCopy.empty);
       return;
     }
     let id: string | null;
     try {
-      id = await store.createDevMessage({ createdAt: clock(), telegramMessageId: message.message_id, text, replyText: replied?.text ?? replied?.caption ?? null, file });
+      id = await store.createDevMessage({ createdAt: clock(), telegramMessageId: message.message_id, text, replyText: repliedText ?? null, file });
     } catch (error) {
       logError(logger, error, 'dev_message_failed');
       await ctx.reply(devCopy.failed);

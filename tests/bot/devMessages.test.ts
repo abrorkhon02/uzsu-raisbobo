@@ -5,7 +5,7 @@ import { devRows, markRead } from '../helpers/devMessages';
 import { text } from '../helpers/fakeModel';
 import { createHarness, GROUP_ID, START_TIME, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
 import type { MemoryStore } from '../helpers/memoryStore';
-import { BOT_INFO, businessMessage, groupChat, groupText, photoMessage, privateChat, privateText, voiceMessage } from '../helpers/telegram';
+import { BOT_INFO, businessMessage, edited, groupChat, groupText, photoMessage, privateChat, privateText, voiceMessage } from '../helpers/telegram';
 
 afterAll(async () => {
   if (usingPrisma()) await testPrisma().$disconnect();
@@ -21,7 +21,7 @@ const REGISTER: AccessRegister = {
   exec: [TG.amina.id, TG.bek.id],
   brief: [],
   mail: new Map(),
-  owner: { telegramId: TG.amina.id, name: 'Amina' } as never,
+  owner: TG.amina.id,
   members: { dailyRequests: 100, maxAnswerTokens: 400 },
 };
 
@@ -82,6 +82,53 @@ describe('a message for the development session', () => {
     await h.send(update);
 
     expect(await devRows(h.rawStore)).toEqual([{ messageId: idOf(update), text: 'look at this', replyText: 'an ordinary answer', fileId: 'doc1', fileKind: 'document' }]);
+  });
+
+  it('takes a reply to a captioned "Dev: " message without the command', async () => {
+    const mockup = repliedTo({ caption: 'Dev: here is the mockup', photo: [{ file_id: 'mock', file_unique_id: 'mock', width: 90, height: 90 }] });
+    const update = privateText(OWNER, 'looks good', mockup);
+
+    await h.send(update);
+
+    expect(await devRows(h.rawStore)).toEqual([{ messageId: idOf(update), text: 'looks good', replyText: 'Dev: here is the mockup', fileId: 'mock', fileKind: 'photo' }]);
+    expect(h.tg.textsTo(OWNER.id)).toEqual(['Passed on.']);
+  });
+
+  it('takes a reply that starts with another command', async () => {
+    const update = privateText(OWNER, '/ideas shows closed ones', repliedTo({ text: 'Dev: what is wrong?' }));
+
+    await h.send(update);
+
+    expect(await devRows(h.rawStore)).toEqual([{ messageId: idOf(update), text: '/ideas shows closed ones', replyText: 'Dev: what is wrong?', fileId: null, fileKind: null }]);
+    expect(h.tg.textsTo(OWNER.id)).toEqual(['Passed on.']);
+  });
+
+  it('stores a round video note as a video', async () => {
+    const update = voiceMessage(OWNER, CHAT, { id: 'round', duration: 3 }, undefined, repliedTo({ text: 'Dev: show me' }), 'video_note');
+
+    await h.send(update);
+
+    expect(await devRows(h.rawStore)).toEqual([{ messageId: idOf(update), text: '', replyText: 'Dev: show me', fileId: 'round', fileKind: 'video' }]);
+  });
+
+  it('refuses a sticker sent as a reply to a "Dev: " message', async () => {
+    const sticker = { file_id: 'st', file_unique_id: 'st', type: 'regular', width: 512, height: 512, is_animated: false, is_video: false };
+    const update = privateText(OWNER, '', { ...repliedTo({ caption: 'Dev: the draft', document: { file_id: 'draft', file_unique_id: 'draft' } }), text: undefined, sticker });
+
+    await h.send(update);
+
+    expect(await devRows(h.rawStore)).toEqual([]);
+    expect(h.tg.textsTo(OWNER.id)).toEqual(['That kind of message cannot be passed on.']);
+    expect(h.model.requests).toHaveLength(0);
+  });
+
+  it('stores a bare /dev sent as a reply, for the sake of the replied-to message', async () => {
+    const update = privateText(OWNER, '/dev', repliedTo({ text: 'an ordinary answer' }));
+
+    await h.send(update);
+
+    expect(await devRows(h.rawStore)).toEqual([{ messageId: idOf(update), text: '', replyText: 'an ordinary answer', fileId: null, fileKind: null }]);
+    expect(h.tg.textsTo(OWNER.id)).toEqual(['Passed on.']);
   });
 
   it('takes the file of the message itself over the replied-to one', async () => {
@@ -162,6 +209,32 @@ describe('a message for the development session', () => {
     expect((await memoryTexts()).sort()).toEqual(['Hello.', 'an ordinary question']);
   });
 
+  it('keeps an edit that now starts with /dev out of chat memory and leaves the stored rows alone', async () => {
+    h.model.script(text('Hello.'));
+    const ordinary = privateText(OWNER, 'an ordinary question');
+    await h.send(ordinary);
+    const stored = privateText(OWNER, '/dev first wording');
+    await h.send(stored);
+
+    await h.send(edited({ ...ordinary, message: { ...ordinary.message!, text: '/dev secret' } }));
+    await h.send(edited({ ...stored, message: { ...stored.message!, text: '/dev second wording' } }));
+
+    expect((await memoryTexts()).sort()).toEqual(['Hello.', 'an ordinary question']);
+    expect((await devRows(h.rawStore)).map((row) => row.text)).toEqual(['first wording']);
+    expect(h.tg.textsTo(OWNER.id)).toEqual(['Hello.', 'Passed on.']);
+  });
+
+  it('keeps an edit of a reply to a "Dev: " message out of chat memory', async () => {
+    h.model.script(text('Hello.'));
+    const ordinary = privateText(OWNER, 'an ordinary question');
+    await h.send(ordinary);
+
+    await h.send(edited({ ...ordinary, message: { ...ordinary.message!, ...repliedTo({ text: 'Dev: live' }), text: 'secret' } as never }));
+
+    expect((await memoryTexts()).sort()).toEqual(['Hello.', 'an ordinary question']);
+    expect(await devRows(h.rawStore)).toEqual([]);
+  });
+
   it('logs neither the text nor the file id', async () => {
     await h.send(photoMessage(OWNER, CHAT, [{ id: 'secret-file-id', size: 100, width: 90 }], '/dev secret words'));
 
@@ -209,10 +282,29 @@ describe('a message that is not for the development session', () => {
 
   it("ignores the owner's /dev in a group", async () => {
     await h.send(groupText(OWNER, GROUP_ID, '/dev in the group'));
-    await h.send(groupText(OWNER, GROUP_ID, 'reply', { reply_to_message: { message_id: 901, date: 1, chat: groupChat(GROUP_ID), from: BOT_INFO, text: 'Dev: x' } }));
 
     expect(await devRows(h.rawStore)).toEqual([]);
-    expect(h.tg.textsTo(GROUP_ID)).not.toContain('Passed on.');
+    expect(h.tg.textsTo(GROUP_ID)).toEqual([]);
+  });
+
+  it('passes a group reply to a "Dev: " message on to the question path', async () => {
+    await expectAnswered(groupText(OWNER, GROUP_ID, 'reply', { reply_to_message: { message_id: 901, date: 1, chat: groupChat(GROUP_ID), from: BOT_INFO, text: 'Dev: x' } }));
+  });
+
+  it('passes an edit of an ordinary message on to chat memory', async () => {
+    h.model.script(text('Hello.'));
+    const ordinary = privateText(OWNER, 'an ordinary question');
+    await h.send(ordinary);
+
+    await h.send(edited({ ...ordinary, message: { ...ordinary.message!, text: 'a better question' } }));
+
+    expect((await memoryTexts()).sort()).toEqual(['Hello.', 'a better question']);
+  });
+
+  it('passes /dev on to the question path while the register names no owner of the channel', async () => {
+    h = await createHarness({ register: REGISTER, ideasOwner: null });
+
+    await expectAnswered(privateText(OWNER, '/dev hello'));
   });
 
   it('ignores a /dev sent over a business connection', async () => {

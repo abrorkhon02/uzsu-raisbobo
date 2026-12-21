@@ -453,6 +453,8 @@ export function createApp(options: AppOptions): App {
   const memberQuestions = doorOptions !== undefined && register.on && register.groups.find((group) => group.chatId === doorOptions.memberChatId)?.kind === 'members';
   // Before every handler that answers or swallows an update: the door drops edits in the member chat, so storing comes first.
   bot.use(recorder({ memory, background }));
+  // Ahead of every command composer: an answer to the development session may itself start with another command.
+  if (options.ideasOwner != null) bot.use(devMessagesComposer({ store: options.store, logger, clock, ownerId: options.ideasOwner }));
   bot.use(introComposer({ access, logger, guide: { notion }, answers, memberQuestions, ...(doorOptions ? { memberChatId: doorOptions.memberChatId } : {}) }));
   // /whatsnew paging works for anyone in the chat, and buttons of answers sent before details became a quote are stale for everyone, ahead of the door and the exec gate.
   bot.use(earlyCallbacksComposer(logger));
@@ -466,8 +468,6 @@ export function createApp(options: AppOptions): App {
   if (calendarOptions && calendar) bot.use(calendarComposer({ adminTelegramId: calendarOptions.settings.adminTelegramId, logger, service: calendar }));
   // /ideas and the Take and Skip buttons come before the card presses, which would answer an idea button as stale.
   if (options.ideasOwner != null) bot.use(ideasComposer({ store: options.store, logger, clock, ownerId: options.ideasOwner }));
-  // The owner's messages for the development session never reach a question path.
-  if (options.ideasOwner != null) bot.use(devMessagesComposer({ store: options.store, logger, clock, ownerId: options.ideasOwner }));
   bot.use(callbackComposer({ access, actions, logger, lock, background }));
   bot.use(pollComposer({ store: options.store, logger, clock }));
   const messages = messageComposer({

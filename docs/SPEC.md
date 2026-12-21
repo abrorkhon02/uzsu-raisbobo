@@ -1228,7 +1228,7 @@ A voice message (and, on the same path, an audio message, a round video note, a 
 ## Data and logs
 
 Prisma models (message content only in `ChatMessage` and `SavedFact`, see
-"Discussion memory"):
+"Discussion memory", and `DevMessage`, see "Development channel"):
 
 - `PendingAction`: id, telegram user id, chat id, card message id, kind,
   validated payload JSON, created at, expires at, claimed at, state.
@@ -1340,23 +1340,28 @@ the database and sets `read_at`; Rais does not answer them.
 
 - Taken: a message in the owner's private chat whose text or caption starts
   with `/dev` (also `/dev@<bot username>`), or a reply to a message of Rais that
-  starts with "Dev: ". Everything else, `/dev` from anyone else, in a group,
+  starts with "Dev: " in its text or caption, also when the reply itself starts
+  with another command. Everything else, `/dev` from anyone else, in a group,
   over a business connection or addressed to another bot, passes on as if the
   command did not exist.
 - Stored: the text without the command, the text or caption of the replied-to
   message, and the id and kind (`photo`, `document`, `voice`, `audio` or
   `video`) of the message's own file, else of the replied-to one; the largest
-  size of a photo.
+  size of a photo. A round video note is a `video`.
 - Album: the parts that arrive after the `/dev` part with the same media group
   id are stored as their own rows, with no second answer. The group id is held
   in memory only, so a part that arrives before the `/dev` part, or after a
   restart, is handled as an ordinary message.
 - Answer: "Passed on."; "Write it after /dev." for `/dev` with no text, file or
-  reply, which stores nothing; "That could not be passed on. Try again." when
+  reply, which stores nothing; "That kind of message cannot be passed on." for
+  a reply to a "Dev: " message with no command, text or file of its own, such as
+  a sticker, which stores nothing; "That could not be passed on. Try again." when
   the write fails. A Telegram message delivered twice is stored and answered
   once.
 - These messages make no model call, count against no cap and are not kept in
-  chat memory, neither the message nor the answer. An edit is not applied.
+  chat memory, neither the message nor the answer. An edit is not applied: an
+  edit that starts with `/dev` or replies to a "Dev: " message changes nothing
+  stored and its new text is not kept in chat memory either.
 - `/dev` is listed in the command menu of the owner's private chat only.
 - Logs: event name, row id and booleans only. Never the text, file id or names.
 
