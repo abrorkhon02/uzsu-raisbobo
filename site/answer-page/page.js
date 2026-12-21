@@ -170,11 +170,12 @@ export function backToChat({ fromChat, hash, back, replace }) {
   else replace(`/app${hash}`);
 }
 
-/** Stores the follow-up and opens the chat with the launch hash; false when nothing was stored. */
+/** Stores the follow-up and opens the chat with the launch hash: 'sent', 'empty' when there is nothing to send, or 'refused' when storage refuses it. */
 export function submitFollowUp(storage, pageId, value, hash, assign = (url) => location.assign(url)) {
-  if (!storeFollowUp(storage, pageId, value)) return false;
+  if (followUpEntry(pageId, value) === null) return 'empty';
+  if (!storeFollowUp(storage, pageId, value)) return 'refused';
   assign(`/app${hash}`);
-  return true;
+  return 'sent';
 }
 
 /** The trimmed follow-up entry for one page, or null when the field is empty, over the limit or the page id is malformed. */
@@ -308,12 +309,19 @@ function boot() {
     measure();
   };
   if (composer !== null && field !== null && send !== null) {
-    const submit = () => submitFollowUp(storage, id, field.value, location.hash, (url) => location.assign(url));
+    // A follow-up the WebView refuses to hand over stays in the field, marked as not sent until it changes.
+    const submit = () => {
+      if (submitFollowUp(storage, id, field.value, location.hash, (url) => location.assign(url)) !== 'refused') return;
+      composer.classList.add('failed');
+      field.setAttribute('aria-invalid', 'true');
+    };
     composer.addEventListener('submit', (event) => {
       event.preventDefault();
       submit();
     });
     field.addEventListener('input', () => {
+      composer.classList.remove('failed');
+      field.removeAttribute('aria-invalid');
       syncSend();
       autosize();
       measure();

@@ -38,14 +38,14 @@ export function backToChat(input: {
   replace: (url: string) => void;
 }): void;
 
-/** Stores the follow-up and opens the chat with the launch hash; false when nothing was stored. */
+/** Stores the follow-up and opens the chat with the launch hash: 'sent', 'empty' when there is nothing to send, or 'refused' when storage refuses it. */
 export function submitFollowUp(
   storage: { setItem(key: string, value: string): void },
   pageId: string,
   value: string,
   hash: string,
   assign?: (url: string) => void,
-): boolean;
+): 'sent' | 'empty' | 'refused';
 
 /** Where the follow-up composer leaves the question for the chat, in sessionStorage only. */
 export const FOLLOWUP_KEY: string;

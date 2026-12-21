@@ -14,6 +14,7 @@ afterAll(async () => {
 
 const TOKEN = '123456:TEST-token-for-chat-api';
 const MEMBERS = -1001000000400;
+const UK_MEMBERS = -1001000000401;
 const DAY = 24 * 60 * 60 * 1000;
 const PAGE_ID = 'Abcd1234Efgh5678Ijkl_-';
 
@@ -27,6 +28,7 @@ const register: AccessRegister = {
   groups: [
     { key: 'superheroes', chatId: GROUP_ID, country: 'DE', kind: 'exec' },
     { key: 'de-members', chatId: MEMBERS, country: 'DE', kind: 'members' },
+    { key: 'uk-members', chatId: UK_MEMBERS, country: 'UK', kind: 'members' },
   ],
   exec: [TG.amina.id, TG.bek.id],
   brief: [],
@@ -264,28 +266,77 @@ describe('chat follow-up send', () => {
     expect((JSON.parse(res.body) as { answer: { markdown: string } }).answer.markdown).toBe('Follow-up answer.');
   });
 
-  it('answers a lowered asker on the member path through admission and refuses delivery once the lowering comes after it', async () => {
-    const outcomes: string[] = [];
-    for (let at = 1; at <= 8; at += 1) {
-      const { h, port } = await start();
-      await h.rawStore.createAnswerPage(pageFor(h, PAGE_ID, { requiredTier: 'member' }));
-      h.model.repeat(text('Follow-up answer.'));
-      let lookups = 0;
-      h.tg.onCall = (method) => {
-        if (method !== 'getChatMember') return;
-        lookups += 1;
-        if (lookups === at) {
-          h.tg.setStatus(GROUP_ID, EXEC.id, 'left');
-          h.tg.setStatus(MEMBERS, EXEC.id, 'member');
-        }
-      };
-      const res = await followUp(port, signed(h, EXEC.id), 'What about Bonn?', PAGE_ID, `order-${at}-0001`);
-      const execTools = h.model.requests.some((request) => (request.tools ?? []).length === EXEC_TOOL_COUNT);
-      outcomes.push(`${res.status}:${execTools ? 'exec' : 'member'}`);
-    }
-    // Lowered up to the tier read under the lock, the asker is answered on the member path or refused; lowered after
-    // admission, the exec turn runs and the final check refuses to deliver it.
-    expect(outcomes).toEqual(['200:member', '200:member', '200:member', '200:member', '403:member', '403:exec', '403:exec', '403:exec']);
+  // Lowered up to the tier read under the lock, the asker is answered on the member path or refused; lowered after
+  // admission, the exec turn runs and the final check refuses to deliver it.
+  it.each([
+    [1, '200:member'],
+    [2, '200:member'],
+    [3, '200:member'],
+    [4, '200:member'],
+    [5, '403:member'],
+    [6, '403:exec'],
+    [7, '403:exec'],
+    [8, '403:exec'],
+  ])('answers or refuses a follow-up whose exec asker is lowered to member at access lookup %i: %s', async (at, outcome) => {
+    const { h, port } = await start();
+    await h.rawStore.createAnswerPage(pageFor(h, PAGE_ID, { requiredTier: 'member' }));
+    h.model.repeat(text('Follow-up answer.'));
+    let lookups = 0;
+    h.tg.onCall = (method) => {
+      if (method !== 'getChatMember') return;
+      lookups += 1;
+      if (lookups === at) {
+        h.tg.setStatus(GROUP_ID, EXEC.id, 'left');
+        h.tg.setStatus(MEMBERS, EXEC.id, 'member');
+      }
+    };
+    const res = await followUp(port, signed(h, EXEC.id), 'What about Bonn?', PAGE_ID, `order-${at}-0001`);
+    const execTools = h.model.requests.some((request) => (request.tools ?? []).length === EXEC_TOOL_COUNT);
+    expect(`${res.status}:${execTools ? 'exec' : 'member'}`).toBe(outcome);
+  });
+
+  it('withholds a follow-up answer when its member asker leaves the group of the posted page after admission but stays a member elsewhere', async () => {
+    const { h, port } = await start();
+    await h.rawStore.createAnswerPage(pageFor(h, PAGE_ID, { chatId: MEMBERS, askerId: EXEC_TWO.id, requiredTier: 'member', posted: true }));
+    h.tg.setStatus(UK_MEMBERS, MEMBER.id, 'member');
+    h.model.repeat(() => {
+      h.tg.setStatus(MEMBERS, MEMBER.id, 'left');
+      return text('Follow-up answer.');
+    });
+    const res = await followUp(port, signed(h, MEMBER.id), 'What about Bonn?', PAGE_ID);
+    expect(h.model.requests).toHaveLength(1);
+    expect(res.status).toBe(403);
+    expect(res.body).toBe(REFUSED);
+  });
+
+  it('answers a follow-up queued behind the turn lock on the member path when its exec asker is lowered while it waits', async () => {
+    const { h, port } = await start();
+    await h.rawStore.createAnswerPage(pageFor(h, PAGE_ID, { requiredTier: 'member' }));
+    h.model.repeat(text('Follow-up answer.'));
+    const lock = h.app.answerDeps.lock;
+    const run = lock.run.bind(lock);
+    let queued!: () => void;
+    const waiting = new Promise<void>((resolve) => (queued = resolve));
+    let calls = 0;
+    vi.spyOn(lock, 'run').mockImplementation((key, task) => {
+      calls += 1;
+      if (calls === 2) queued();
+      return run(key, task);
+    });
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    const holder = lock.run(`${EXEC.id}:0:${EXEC.id}`, () => held);
+    const sent = followUp(port, signed(h, EXEC.id), 'What about Bonn?', PAGE_ID);
+    await waiting;
+    h.tg.setStatus(GROUP_ID, EXEC.id, 'left');
+    h.tg.setStatus(MEMBERS, EXEC.id, 'member');
+    release();
+    await holder;
+    const res = await sent;
+    expect(res.status).toBe(200);
+    expect(h.model.requests).toHaveLength(1);
+    expect((h.model.requests[0]!.tools ?? []).length).not.toBe(EXEC_TOOL_COUNT);
+    expect(h.model.requests[0]!.max_tokens).toBe(400);
   });
 
   it('stores only the user’s text as the follow-up question, never the page content', async () => {

@@ -326,7 +326,7 @@ describe('answer page footer and follow-up', () => {
 
     const sent = submitFollowUp(storage, PAGE_ID, '  why?  ', '#tgWebAppData=x', (url) => void assigned.push(url));
 
-    expect(sent).toBe(true);
+    expect(sent).toBe('sent');
     expect(items.get(FOLLOWUP_KEY)).toBe(JSON.stringify({ pageId: PAGE_ID, text: 'why?' }));
     expect(assigned).toEqual(['/app#tgWebAppData=x']);
   });
@@ -338,8 +338,17 @@ describe('answer page footer and follow-up', () => {
 
     const sent = submitFollowUp(storage, PAGE_ID, '   ', '#tgWebAppData=x', (url) => void assigned.push(url));
 
-    expect(sent).toBe(false);
+    expect(sent).toBe('empty');
     expect(items.size).toBe(0);
+    expect(assigned).toEqual([]);
+  });
+
+  it('stays on the page and reports the follow-up as refused when storage refuses it', () => {
+    const assigned: string[] = [];
+
+    const sent = submitFollowUp({ setItem: () => { throw new Error('quota'); } }, PAGE_ID, 'why?', '#tgWebAppData=x', (url) => void assigned.push(url));
+
+    expect(sent).toBe('refused');
     expect(assigned).toEqual([]);
   });
 });
