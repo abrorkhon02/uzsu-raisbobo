@@ -51,6 +51,8 @@ export interface FollowUpContext {
   requiredTier: PageTier;
   /** Whether the page still exists, has not expired and still opens for the asker, read fresh at admission. */
   stillOpen: () => Promise<boolean>;
+  /** Whether the page has expired by now: a clock read with no I/O, so it can close a decision after its last fresh read. */
+  expired: () => boolean;
 }
 
 export interface AnswerTurnInput {
@@ -231,7 +233,7 @@ async function runTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: Path,
 async function followUpStillHolds(deps: AnswerTurnDeps, userId: number, rank: AnswerRank, followUp: FollowUpContext): Promise<boolean> {
   if (!(await followUp.stillOpen())) return false;
   const now = (await deps.access.tier(userId, { fresh: true })).kind;
-  return now !== 'none' && TIER_RANK[now] >= TIER_RANK[rank];
+  return now !== 'none' && TIER_RANK[now] >= TIER_RANK[rank] && !followUp.expired();
 }
 
 /** Whether the user still holds the tier the turn was answered in, read as the chat reads it before each message. */

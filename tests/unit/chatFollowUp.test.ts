@@ -423,6 +423,26 @@ describe('chat follow-up send', () => {
     expect((JSON.parse(history.body) as { rows: unknown[] }).rows).toEqual([]);
   });
 
+  it('refuses and keeps nothing when the page expires during the decision\'s last rank read', async () => {
+    const { h, port } = await start();
+    await h.rawStore.createAnswerPage(pageFor(h, PAGE_ID, { createdAt: new Date(h.now.value.getTime() - 30 * DAY + 1000) }));
+    let lookups = 0;
+    h.tg.onCall = (method) => {
+      if (method !== 'getChatMember') return;
+      lookups += 1;
+      if (lookups === 9) h.now.value = new Date(h.now.value.getTime() + 2000);
+    };
+    h.model.script(text('Answer kept past the page.'));
+
+    const res = await followUp(port, signed(h, EXEC.id), 'what else?', PAGE_ID);
+    const history = await post(port, 'history', { initData: signed(h, EXEC.id) });
+
+    expect(h.model.requests).toHaveLength(1);
+    expect(res.status).toBe(403);
+    expect(res.body).toBe(REFUSED);
+    expect((JSON.parse(history.body) as { rows: unknown[] }).rows).toEqual([]);
+  });
+
   it('offers no web search on a follow-up, so the page text cannot reach a search query', async () => {
     const { h, port } = await start({ webSearchDailyPerUser: 5 });
     await h.rawStore.createAnswerPage(pageFor(h, PAGE_ID));

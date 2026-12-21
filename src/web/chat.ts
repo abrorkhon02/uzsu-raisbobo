@@ -127,7 +127,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     if (pageId !== undefined) {
       const page = await openPage(userId, pageId);
       if (page === null) return { kind: 'refused' };
-      followUp = { question: page.question, markdown: page.markdown, requiredTier: page.requiredTier, stillOpen: async () => (await openPage(userId, pageId)) !== null };
+      followUp = { question: page.question, markdown: page.markdown, requiredTier: page.requiredTier, stillOpen: async () => (await openPage(userId, pageId)) !== null, expired: () => pageExpired(page.createdAt, now()) };
     }
     const key = `${userId}:${clientId}`;
     const at = now().getTime();
@@ -161,7 +161,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
         answer.access.tier(userId, { fresh: true }),
         result.kind !== 'answered' || result.summary === undefined ? true : deps.delivery.summaryAllowed({ kind: 'summary', originId: userId, ...result.summary }),
       ]);
-      if (!holds(tier.kind, result.rank) || !scoped || !pageOpen) return { kind: 'refused' };
+      if (!holds(tier.kind, result.rank) || !scoped || !pageOpen || followUp?.expired() === true) return { kind: 'refused' };
     }
     // The refusal above is decided first: a turn that failed is a server error only for a caller who still holds its rank.
     if (result.kind === 'failed') throw result.error;
