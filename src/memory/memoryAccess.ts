@@ -1,4 +1,4 @@
-import type { Access } from '../access';
+import type { Access, Tier } from '../access';
 
 // The access policy of discussion memory: which chats one asker may read
 // from, whether exec-tier rows are among them, and which chats may be stored
@@ -9,6 +9,8 @@ import type { Access } from '../access';
 export interface MemoryAsker {
   id: number;
   tier: 'exec' | 'member';
+  /** A member-tier request on the officer path: the bot's officer answers are readable while the asker is an officer or an exec. */
+  officer?: boolean;
 }
 
 /** `fresh` asks Telegram again past the membership cache. */
@@ -24,6 +26,8 @@ export interface ReadScope {
   chats: number[];
   /** Whether the bot's answers stored under the exec tier may be read. */
   execRows: boolean;
+  /** Whether the bot's answers of the officer rank may be read: on the exec path, or on the officer path while the asker is an officer or an exec. */
+  officerRows: boolean;
 }
 
 export interface MemoryAccessOptions {
@@ -72,7 +76,13 @@ export class MemoryAccess {
   async scope(asker: MemoryAsker, askedIn: number, opts: AccessCheck): Promise<ReadScope> {
     const { access } = this.options;
     const options = { fresh: opts.fresh };
-    const none: ReadScope = { chats: [], execRows: false };
+    const none: ReadScope = { chats: [], execRows: false, officerRows: false };
+    const officerRows = async (execRows: boolean, live?: Tier['kind']): Promise<boolean> => {
+      if (execRows) return true;
+      if (asker.officer !== true) return false;
+      const kind = live ?? (await access.tier(asker.id, options)).kind;
+      return kind === 'officer' || kind === 'exec';
+    };
     if (askedIn < 0) {
       if (this.excluded(askedIn) || !this.knownGroups().includes(askedIn)) return none;
       const liveExec = asker.tier === 'exec' && (await access.tier(asker.id, options)).kind === 'exec';
@@ -80,7 +90,7 @@ export class MemoryAccess {
       if (opts.inChat === true && access.group(askedIn)?.kind === 'members') {
         if ((await access.tier(asker.id, { ...options, chatId: askedIn })).kind === 'none') return none;
       } else if (!(await access.inGroup(asker.id, askedIn, options))) return none;
-      return { chats: [askedIn], execRows: liveExec };
+      return { chats: [askedIn], execRows: liveExec, officerRows: await officerRows(liveExec) };
     }
     if (askedIn !== asker.id) return none;
     const live = (await access.tier(asker.id, options)).kind;
@@ -91,6 +101,7 @@ export class MemoryAccess {
     return {
       chats: [...(this.excluded(asker.id) ? [] : [asker.id]), ...groups.filter((_, index) => member[index])],
       execRows,
+      officerRows: await officerRows(execRows, live),
     };
   }
 

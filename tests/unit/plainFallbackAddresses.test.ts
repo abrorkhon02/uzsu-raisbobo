@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { GrammyError } from 'grammy';
-import { deliverAnswer, editHtmlMessage, sendHtmlPart } from '../../src/format/deliver';
+import { editHtmlMessage, sendHtmlPart } from '../../src/format/deliver';
+import { sendAnswer } from '../helpers/sendAnswer';
 import { createLogger } from '../../src/logger';
 import { summaryMessage } from '../../src/mail/summarise';
 
@@ -13,7 +14,8 @@ function refusingApi(): { calls: { text: string; html: boolean }[]; api: never }
   const calls: { text: string; html: boolean }[] = [];
   const answer = (method: string) => (_chat: number, ...rest: unknown[]) => {
     const text = rest.find((value) => typeof value === 'string') as string;
-    const html = (rest.at(-1) as { parse_mode?: string }).parse_mode === 'HTML';
+    const options = rest.find((value) => typeof value === 'object' && value !== null && 'link_preview_options' in value) as { parse_mode?: string };
+    const html = options.parse_mode === 'HTML';
     calls.push({ text, html });
     return html ? Promise.reject(refused(method)) : Promise.resolve(method === 'sendMessage' ? { message_id: calls.length } : true);
   };
@@ -49,11 +51,7 @@ describe('the plain fallback of a refused HTML message', () => {
 
   it('makes every address inert in a refused model answer', async () => {
     const { calls, api } = refusingApi();
-    await deliverAnswer(
-      { api, logger: createLogger('silent'), placement: { chatId: 5 }, allowed: () => Promise.resolve(true), tier: 'exec', links: { telegram: NO_TARGETS, asker: '' } },
-      'Write to **a@b.com** or `c@d.org`.',
-      [],
-    );
+    await sendAnswer(api, { tier: 'exec', links: { telegram: NO_TARGETS, asker: '' } }, 'Write to **a@b.com** or `c@d.org`.');
     expect(calls.map((call) => call.text)).toEqual(['Write to <code>a@b.com</code> or <code>c@d.org</code>.', 'Write to a[@]b[.]com or c[@]d[.]org.']);
   });
 });

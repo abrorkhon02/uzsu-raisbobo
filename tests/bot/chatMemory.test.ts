@@ -296,7 +296,7 @@ describe('save_to_knowledge (invariant 5)', () => {
       chatTitle: null,
       date: NOV_5,
       text: 'Gala sponsor contract, exec eyes only',
-      answer: { replyTo: 800, askerId: TG.amina.id, tier: 'exec', card: false },
+      answer: { replyTo: 800, askerId: TG.amina.id, tier: 'exec', rank: 'exec', card: false },
     });
     h.model.script(tool('save_to_knowledge', { text: 'The gala sponsor contract.', ref: `${TG.amina.id}:801` }), text('Card posted.'));
     await h.send(privateText(TG.amina, 'save the sponsor contract'));
@@ -494,7 +494,7 @@ async function seedMemberExchange(h: Harness): Promise<void> {
     chatTitle: 'Superheroes',
     date: NOV_5,
     text: 'the sealed gala code is 4711',
-    answer: { replyTo: 504, askerId: TG.member.id, tier: 'member', card: false },
+    answer: { replyTo: 504, askerId: TG.member.id, tier: 'member', rank: 'member', card: false },
   });
 }
 
@@ -523,7 +523,7 @@ describe('a member who is in an exec group (invariants 1 and 7)', () => {
       chatTitle: 'Superheroes',
       date: NOV_5,
       text: 'the open gala code is 1234',
-      answer: { replyTo: 506, askerId: TG.amina.id, tier: 'exec', card: false },
+      answer: { replyTo: 506, askerId: TG.amina.id, tier: 'exec', rank: 'exec', card: false },
     });
     h.model.repeat(text('Okay.'));
 
@@ -572,7 +572,7 @@ describe('the exec tier of stored answers (invariant 7)', () => {
       chatTitle: null,
       date: NOV_5,
       text: 'Gala sponsor contract, exec eyes only',
-      answer: { replyTo: 800, askerId: TG.amina.id, tier: 'exec', card: false },
+      answer: { replyTo: 800, askerId: TG.amina.id, tier: 'exec', rank: 'exec', card: false },
     });
   }
 

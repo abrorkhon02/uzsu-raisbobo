@@ -1,9 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { GrammyError } from 'grammy';
-import { deliverAnswer } from '../../src/format/deliver';
+import { sendAnswer } from '../helpers/sendAnswer';
 import { toTelegramHtml } from '../../src/format/html';
-import { filterLinks, filterPlainLinks, inertAddresses, telegramTargets, type LinkPolicy } from '../../src/format/links';
-import { createLogger } from '../../src/logger';
+import { filterLinks, filterMarkdownLinks, filterPlainLinks, inertAddresses, telegramTargets, type LinkPolicy } from '../../src/format/links';
 
 const TELEGRAM = telegramTargets([-1001234567890], ['https://t.me/+InviteHash', 'https://t.me/uzsu_de', 'https://forms.gle/abc'], 'RaisBoboBot');
 const ZWJ = '‍';
@@ -279,19 +278,13 @@ describe('an answer cut into several messages', () => {
   // One bare Linear link longer than a message: the hard cut leaves "evil.com/login" starting the second message.
   const head = 'https://linear.app/uzsu/issue/';
   const long = `${head}${'a'.repeat(4096 - head.length)}evil.com/login`;
-  const options = (api: { sendMessage: (chat: number, text: string, other: { parse_mode?: string }) => Promise<{ message_id: number }> }) => ({
-    api: api as never,
-    logger: createLogger('silent'),
-    placement: { chatId: 5 },
-    allowed: () => Promise.resolve(true),
-    tier: 'exec' as const,
-    links: policy(),
-  });
+  type Api = { sendMessage: (chat: number, text: string, other: { parse_mode?: string }) => Promise<{ message_id: number }> };
+  const deliverAnswer = (api: Api, text: string): Promise<unknown> => sendAnswer(api as never, { tier: 'exec', links: policy() }, text);
 
   it('checks each message again after the cut', async () => {
     const sent: string[] = [];
     // Text after the link fills the second message, so a third follows and the second is not the last.
-    await deliverAnswer(options({ sendMessage: (_chat, text) => Promise.resolve({ message_id: sent.push(text) }) }), `${long} ${'word '.repeat(1000)}`, []);
+    await deliverAnswer({ sendMessage: (_chat, text) => Promise.resolve({ message_id: sent.push(text) }) }, `${long} ${'word '.repeat(1000)}`);
     expect(sent).toHaveLength(3);
     expect(sent[0]).toBe(long.slice(0, 4096));
     expect(sent[1]!.startsWith('evil[.]com/login word word')).toBe(true);
@@ -305,7 +298,7 @@ describe('an answer cut into several messages', () => {
       other.parse_mode === 'HTML'
         ? Promise.reject(new GrammyError('x', { ok: false, error_code: 400, description: "Bad Request: can't parse entities" }, 'sendMessage', {}))
         : Promise.resolve({ message_id: sent.push(text) });
-    await deliverAnswer(options({ sendMessage: refusing }), `[x](${url})`, []);
+    await deliverAnswer({ sendMessage: refusing }, `[x](${url})`);
     expect(sent).toHaveLength(2);
     expect(sent[0]).toBe(`x (${url}`.slice(0, 4096));
     expect(sent[1]).toBe('evil[.]com/login)');
@@ -325,5 +318,28 @@ describe('inertAddresses', () => {
   it('keeps the joiner after a refused @handle', () => {
     expect(inertAddresses(`ping @${ZWJ}mallory and a@b.com`)).toBe(`ping @${ZWJ}mallory and a[@]b[.]com`);
     expect(inertAddresses(`a@${ZWJ}b.com`)).toBe(`a[@]${ZWJ}b[.]com`);
+  });
+});
+
+describe('filterMarkdownLinks', () => {
+  it('keeps only the label of a markdown link whose target is refused', () => {
+    expect(filterMarkdownLinks('See [the form](https://evil.com/steal "Form") now.', policy())).toBe('See the form now.');
+  });
+
+  it('keeps a markdown link whose target is trusted', () => {
+    expect(filterMarkdownLinks('Open [OPS-1](https://linear.app/uzsu/issue/OPS-1) today.', policy())).toBe('Open [OPS-1](https://linear.app/uzsu/issue/OPS-1) today.');
+  });
+
+  it('makes a bare refused address inert, and one left in a label too', () => {
+    expect(filterMarkdownLinks('Go to https://evil.com/x or [https://evil.org](https://evil.org).', policy())).toBe('Go to https[:]//evil[.]com/x or https[:]//evil[.]org.');
+  });
+
+  it('unwraps a refused link nested in another, inside a refused or a trusted one', () => {
+    expect(filterMarkdownLinks('[[inner](https://evil.com/a)](https://evil.org/b)', policy())).toBe('inner');
+    expect(filterMarkdownLinks('[[x](https://evil.com/a)](https://linear.app/y)', policy())).toBe('[x](https://linear.app/y)');
+  });
+
+  it('gives an @handle the asker did not write the joiner, and leaves the one they wrote', () => {
+    expect(filterMarkdownLinks('Ask @eve or @aminak.', policy('can @aminak help?'))).toBe(`Ask @${ZWJ}eve or @aminak.`);
   });
 });

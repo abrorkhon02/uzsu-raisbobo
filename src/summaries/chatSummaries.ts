@@ -34,7 +34,7 @@ export interface ResolvedSummaryTarget extends SummaryTarget {
 
 export type TargetResolution =
   | { kind: 'found'; target: ResolvedSummaryTarget }
-  | { kind: 'ambiguous'; keys: string[] }
+  | { kind: 'ambiguous'; keys: string[]; chatIds: number[] }
   | { kind: 'none' };
 
 /** Lowercase letters and digits only, separated by single spaces. */
@@ -115,12 +115,12 @@ export async function resolveSummaryTarget(
   const lower = trimmed.toLowerCase();
   const keyMatches = await allowed(register.groups.filter((group) => group.key === lower));
   if (keyMatches.length === 1) return { kind: 'found', target: targetOf(keyMatches[0]!) };
-  if (keyMatches.length > 1) return { kind: 'ambiguous', keys: keyMatches.map((group) => group.key) };
+  if (keyMatches.length > 1) return { kind: 'ambiguous', keys: keyMatches.map((group) => group.key), chatIds: keyMatches.map((group) => group.chatId) };
 
   const parsed = parseBranchTeam(trimmed);
   if (parsed !== null) {
     const matches = await allowed(register.groups.filter((group) => group.branch === parsed.branch && group.team === parsed.team));
-    if (matches.length > 1) return { kind: 'ambiguous', keys: matches.map((group) => group.key) };
+    if (matches.length > 1) return { kind: 'ambiguous', keys: matches.map((group) => group.key), chatIds: matches.map((group) => group.chatId) };
     if (matches.length === 1) return { kind: 'found', target: targetOf(matches[0]!) };
   }
 
@@ -131,7 +131,7 @@ export async function resolveSummaryTarget(
     if (title === undefined || !titleMatches(title, trimmed)) continue;
     if (await canSummarise(group)) titleMatchesFound.push({ group, title });
   }
-  if (titleMatchesFound.length > 1) return { kind: 'ambiguous', keys: titleMatchesFound.map((entry) => entry.group.key) };
+  if (titleMatchesFound.length > 1) return { kind: 'ambiguous', keys: titleMatchesFound.map((entry) => entry.group.key), chatIds: titleMatchesFound.map((entry) => entry.group.chatId) };
   if (titleMatchesFound.length === 1) {
     const found = titleMatchesFound[0]!;
     return { kind: 'found', target: targetOf(found.group, found.title) };
@@ -178,17 +178,29 @@ export async function canSummariseGroup(
   askerId: number,
   probeMember?: (chatId: number, userId: number) => Promise<boolean>,
 ): Promise<boolean> {
+  const first = groupSummaryDecision(roles, group, undefined);
+  if (first !== 'probe') return first === 'allowed';
+  if (probeMember === undefined) return false;
+  const isMember = await probeMember(group.chatId, askerId).catch(() => false);
+  return groupSummaryDecision(roles, group, isMember) === 'allowed';
+}
+
+/**
+ * The scope rule for one group, synchronous: `probe` when only the asker's membership of the group could still grant it
+ * and that membership is not known (`isMember` undefined). The one place the rule is applied.
+ */
+export function groupSummaryDecision(roles: readonly AskerRole[], group: AccessGroup, isMember: boolean | undefined): 'allowed' | 'denied' | 'probe' {
   const target: SummaryTarget = {
     chatId: group.chatId,
     ...(group.branch === undefined ? {} : { branch: group.branch }),
     ...(group.team === undefined ? {} : { team: group.team }),
   };
   const base = summaryScope({ roles, memberOf: new Set() }, target);
-  if (base.allowed) return true;
-  if (base.reason !== 'out_of_scope' || probeMember === undefined) return false;
-  const isMember = await probeMember(group.chatId, askerId).catch(() => false);
-  if (!isMember) return false;
-  return summaryScope({ roles, memberOf: new Set([group.chatId]) }, target).allowed;
+  if (base.allowed) return 'allowed';
+  if (base.reason !== 'out_of_scope') return 'denied';
+  if (isMember === undefined) return 'probe';
+  if (!isMember) return 'denied';
+  return summaryScope({ roles, memberOf: new Set([group.chatId]) }, target).allowed ? 'allowed' : 'denied';
 }
 
 const PHONE_CANDIDATE = /(?<![\p{L}\p{N}+])(?:\+|00|0)[\d \t().-]{5,}\d(?![\p{L}\p{N}])/gu;
@@ -213,13 +225,14 @@ export interface SummaryMaterial {
 /**
  * The material of one summary: the last 30 stored messages of the chat and
  * the saved facts of that chat. Exec-only rows and facts are included only
- * when the caller determined the delivery may carry them, with emails and
+ * when the caller determined the delivery may carry them, and the bot's
+ * officer-rank answers only for a requester of at least officer rank, with emails and
  * phone numbers redacted from message text, sender names, the title and facts.
  */
 export async function collectSummaryMaterial(
   store: Store,
   target: ResolvedSummaryTarget,
-  includeExec: boolean,
+  include: { exec: boolean; officer: boolean },
   now: Date,
   excludeMessageIds: readonly number[] = [],
 ): Promise<SummaryMaterial> {
@@ -232,12 +245,13 @@ export async function collectSummaryMaterial(
       match: 'all',
       since,
       limit: SUMMARY_MESSAGE_LIMIT + excluded.size,
-      includeExecRows: includeExec,
+      includeExecRows: include.exec,
+      includeOfficerRows: include.officer,
     }),
     store.searchSavedFacts({
       terms: [],
       match: 'all',
-      membersOnly: !includeExec,
+      membersOnly: !include.exec,
       limit: SUMMARY_FACT_LIMIT,
       sourceChatId: target.chatId,
     }),

@@ -18,7 +18,7 @@ import { containsEmail, propertyBody, textToBlocks } from '../notion/write';
 import { MEMORY_MS, type ChatMemory } from '../memory/chatMemory';
 import { pollTotalsOf } from './pollSnapshot';
 import { storeFactSink, type FactSink } from '../memory/factSink';
-import { REGISTER_COUNTRIES, type ActionOutcome, type PendingAction, type PendingKind, type RegisterFields, type SavedFactVisibility, type Store } from '../store/types';
+import { REGISTER_COUNTRIES, type ActionOutcome, type AnswerRank, type PendingAction, type PendingKind, type RegisterFields, type SavedFactVisibility, type Store } from '../store/types';
 import {
   cardText,
   cardPlain,
@@ -203,6 +203,8 @@ export interface PressInput {
 export interface CardQuestion {
   messageId: number;
   chatTitle: string | null;
+  /** The access rank of the turn's answers: exec on the exec path, officer on the officer path, else member. */
+  rank: AnswerRank;
   /** The turn's pending stores; the card's own store joins them, so the turn ends only once the card is stored. */
   stored?: Promise<void>[];
 }
@@ -376,6 +378,7 @@ export class ActionService {
           replyTo: question.messageId,
           askerId: telegramUserId,
           tier: role === 'exec' ? 'exec' : 'member',
+          rank: role === 'exec' ? 'exec' : question.rank,
           card: true,
         });
         question.stored?.push(recorded);

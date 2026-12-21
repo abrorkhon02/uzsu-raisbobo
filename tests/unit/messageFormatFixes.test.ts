@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { GrammyError } from 'grammy';
 import { capDetails } from '../../src/format/answer';
-import { deliverAnswer, editHtmlMessage, sendHtmlPart } from '../../src/format/deliver';
+import { editHtmlMessage, sendHtmlPart } from '../../src/format/deliver';
+import { sendAnswer } from '../helpers/sendAnswer';
 import { htmlToPlain, toTelegramHtml } from '../../src/format/html';
 import { splitMessage } from '../../src/text';
 import { createLogger } from '../../src/logger';
@@ -28,14 +29,10 @@ describe('text that renders to nothing', () => {
     expect(toTelegramHtml('   ')).toBe('');
   });
 
-  it('is sent by deliverAnswer instead of nothing', async () => {
+  it('is sent as an answer instead of nothing', async () => {
     const sent: string[] = [];
     const api = { sendMessage: (_chat: number, text: string) => Promise.resolve({ message_id: sent.push(text) }) };
-    await deliverAnswer(
-      { api: api as never, logger: createLogger('silent'), placement: { chatId: 5 }, allowed: () => Promise.resolve(true), tier: 'exec', links: { telegram: { chatIds: [], usernames: [], invites: [] }, asker: '' } },
-      '|---|---|',
-      [],
-    );
+    await sendAnswer(api as never, { tier: 'exec', links: { telegram: { chatIds: [], usernames: [], invites: [] }, asker: '' } }, '|---|---|');
     expect(sent).toEqual(['|---|---|']);
   });
 
@@ -156,9 +153,25 @@ describe('plain fallback chunks', () => {
     expect(splitMessage(htmlToPlain(long)).length).toBe(3);
 
     let checks = 0;
-    const lastId = await sendHtmlPart(api as never, logger, 5, long, {}, undefined, { onSent: (id) => heard.push(id), allowed: () => Promise.resolve((checks += 1) < 2) });
+    const lastId = await sendHtmlPart(api as never, logger, 5, long, {}, undefined, { onSent: (id) => heard.push(id), allowed: () => Promise.resolve((checks += 1) < 3) });
     expect(heard).toEqual([101, 102]);
     expect(lastId).toBe(102);
     expect(sent).toEqual(splitMessage(htmlToPlain(long)).slice(0, 2));
+  });
+
+  it('sends no plain fallback when access is gone by the time the markup is refused', async () => {
+    const sent: string[] = [];
+    const api = {
+      sendMessage: (_chat: number, text: string, other: { parse_mode?: string }) => {
+        if (other.parse_mode === 'HTML') return Promise.reject(rejected());
+        sent.push(text);
+        return Promise.resolve({ message_id: 100 + sent.length });
+      },
+    };
+
+    const lastId = await sendHtmlPart(api as never, createLogger('silent'), 5, long, {}, undefined, { allowed: () => Promise.resolve(false) });
+
+    expect(lastId).toBe(0);
+    expect(sent).toEqual([]);
   });
 });

@@ -1,6 +1,7 @@
-import { Bot, GrammyError, type BotConfig, type Transformer } from 'grammy';
+import { Bot, type BotConfig, type Transformer } from 'grammy';
 import type { UserFromGetMe } from 'grammy/types';
 import { Access } from './access';
+import { AnswerDelivery } from './bot/answerDelivery';
 import { fallbackRegister, type AccessRegister } from './accessRegister';
 import { Assistant } from './assistant';
 import type { BriefProvider } from './brief/types';
@@ -25,6 +26,7 @@ import { groupGuard } from './bot/groupGuard';
 import { introComposer } from './bot/intro';
 import { telegramFetcher, type FileFetcher } from './bot/attachments';
 import { messageComposer } from './bot/messages';
+import type { AnswerTurnDeps } from './bot/answerTurn';
 import { filterPlainLinks, telegramTargets, unaskedPolicy, withBotUsername, type TelegramTargets } from './format/links';
 import { pollComposer } from './bot/polls';
 import { recorder } from './bot/recorder';
@@ -153,6 +155,8 @@ export interface AppOptions {
   code?: { source: CodeSource; repos: readonly string[] };
   /** The owner's Telegram user id: the idea box digest, /ideas and the Take and Skip buttons exist only with it; null or absent turns the inbox off. */
   ideasOwner?: number | null;
+  /** Answer pages: the public host and the Mini App short name; absent when the pages are off. */
+  pages?: { origin: string; shortName?: string };
 }
 
 export interface App {
@@ -174,6 +178,8 @@ export interface App {
   spend: SpendLedger;
   /** The access rule: the register's tiers plus live group membership. */
   access: Access;
+  /** The only path that delivers answer content. */
+  delivery: AnswerDelivery;
   /** The stored chat messages; main.ts schedules the daily purge on it. */
   memory: ChatMemory;
   /** The reminder features; null when they are off. */
@@ -186,6 +192,8 @@ export interface App {
   calendar: CalendarService | null;
   /** Google OAuth and the Calendar API; null when the calendar is off. */
   google: GoogleClient | null;
+  /** What a web chat turn needs: the private chat's own assistant and lock, so a web turn and a private chat turn of one user never interleave. */
+  answerDeps: AnswerTurnDeps;
 }
 
 export function createApp(options: AppOptions): App {
@@ -215,6 +223,8 @@ export function createApp(options: AppOptions): App {
       mailboxes: options.mailboxes ?? null,
     });
   const access = new Access({ api: bot.api, people: options.people, register, clock, logger });
+  // The one authority over who receives answer content; every answer path is handed this instance.
+  const delivery = new AnswerDelivery({ api: bot.api, access, store: options.store, clock, logger, sleep: options.sleep ?? realSleep });
   const memory = new ChatMemory({
     store: options.store,
     access,
@@ -375,18 +385,6 @@ export function createApp(options: AppOptions): App {
         return false;
       }
     },
-    sendPrivate: async (userId, text) => {
-      try {
-        await bot.api.sendMessage(userId, text, { link_preview_options: { is_disabled: true } });
-        return 'sent';
-      } catch (error) {
-        logError(logger, error, 'summary_send_failed');
-        const record = error as { error_code?: unknown; status?: unknown; code?: unknown } | null;
-        const forbidden =
-          error instanceof GrammyError ? error.error_code === 403 : record?.error_code === 403 || record?.status === 403 || record?.code === 403;
-        return forbidden ? 'blocked' : 'failed';
-      }
-    },
     filterSummary: filterSummaryText,
   });
 
@@ -470,6 +468,7 @@ export function createApp(options: AppOptions): App {
   bot.use(pollComposer({ store: options.store, logger, clock }));
   const messages = messageComposer({
     access,
+    delivery,
     assistant,
     lock,
     logger,
@@ -483,6 +482,7 @@ export function createApp(options: AppOptions): App {
     linear: options.linear,
     officers,
     clock,
+    sleep: options.sleep ?? realSleep,
     answers,
     memory,
     fetchFile: options.fetchFile ?? telegramFetcher(options.token),
@@ -490,6 +490,7 @@ export function createApp(options: AppOptions): App {
     ...(options.transcribe ? { transcribe: options.transcribe } : {}),
     linkTargets,
     ...(memberVisible ? { memberVisible } : {}),
+    ...(options.pages ? { pages: options.pages } : {}),
   });
   bot.use(messages.composer);
 
@@ -528,5 +529,8 @@ export function createApp(options: AppOptions): App {
     if (interrupted > 0) logger.info({ event: 'actions_interrupted', count: interrupted }, 'stranded actions interrupted');
   };
 
-  return { bot, actions, recover, sweep, idle, flushBursts: messages.flushBursts, shutdown, mailAccess: mail?.access ?? null, spend, access, memory, reminders, door: doorService, linkTargets, calendar, google };
+  return {
+    bot, actions, recover, sweep, idle, flushBursts: messages.flushBursts, shutdown, mailAccess: mail?.access ?? null, spend, access, delivery, memory, reminders, door: doorService, linkTargets, calendar, google,
+    answerDeps: { access, assistant, lock, logger, store: options.store, memory, clock, linkTargets, ...(memberVisible ? { memberVisible } : {}), ...(options.pages ? { pages: options.pages } : {}) },
+  };
 }

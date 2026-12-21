@@ -1,0 +1,376 @@
+// Markdown for the Telegram Mini App pages, shared by the answer page and the chat. Stored Markdown is parsed
+// into a plain node tree and mounted with createElement, createElementNS, setAttribute and createTextNode only:
+// answer text is never handed to an HTML parser, so it cannot become markup.
+
+const SVG_NS = 'http://www.w3.org/2000/svg';
+const MAX_LIST_DEPTH = 6;
+const MAX_INLINE_DEPTH = 4;
+const SCAN_WINDOW = 2000;
+const ESCAPABLE = '\\`*_[]()#+-.!|{}>~';
+
+const HTML_TAGS = new Set([
+  'main', 'section', 'div', 'span', 'p', 'h1', 'h2', 'h3', 'b', 'strong', 'em', 'code', 'pre', 'a', 'br',
+  'ul', 'ol', 'li', 'table', 'thead', 'tbody', 'tr', 'th', 'td', 'time', 'img', 'button', 'i', 'header',
+]);
+const SVG_TAGS = new Set(['svg', 'path', 'circle', 'polyline', 'use']);
+const ATTRS = new Set([
+  'class', 'href', 'rel', 'src', 'alt', 'width', 'height', 'scope', 'data-l', 'datetime', 'tabindex', 'type',
+  'role', 'aria-hidden', 'aria-label', 'viewBox', 'd', 'fill', 'stroke', 'stroke-width', 'stroke-linecap',
+  'stroke-linejoin', 'cx', 'cy', 'r', 'points', 'data-action', 'data-id', 'aria-checked', 'aria-pressed',
+  'aria-modal', 'aria-labelledby', 'aria-busy', 'aria-live', 'disabled', 'id',
+]);
+/** An answer page of this site, opened inside the Mini App. */
+const PAGE_HREF = /^\/a\/[A-Za-z0-9_-]{8,64}$/;
+/** A symbol of the icon sprite in the page shell. */
+const ICON_HREF = /^#i-[a-z-]{1,24}$/;
+const TOKEN = /^[A-Za-z0-9_-]{1,64}$/;
+
+function safeHref(raw) {
+  if (/[\s\p{Cc}]/u.test(raw)) return null;
+  let url;
+  try {
+    url = new URL(raw);
+  } catch {
+    return null;
+  }
+  if (url.protocol !== 'https:' || url.username !== '' || url.password !== '' || url.hostname === '') return null;
+  return raw;
+}
+
+export function hostOf(href) {
+  try {
+    return new URL(href).hostname;
+  } catch {
+    return '';
+  }
+}
+
+export function link(href, children) {
+  return { tag: 'a', attrs: { href, rel: 'noopener noreferrer' }, children };
+}
+
+export function textOf(nodes) {
+  return nodes.map((node) => (typeof node === 'string' ? node : textOf(node.children ?? []))).join('');
+}
+
+// Inline Markdown
+
+/** The index of the closing marker for an emphasis run, or -1. */
+function findClosing(src, from, marker, wordBoundary) {
+  const window = src.slice(from, from + SCAN_WINDOW);
+  let at = window.indexOf(marker);
+  while (at !== -1) {
+    const before = window[at - 1];
+    const after = window[at + marker.length];
+    const touchesSame = after === marker[0];
+    const boundaryOk = !wordBoundary || after === undefined || !/[\p{L}\p{N}_]/u.test(after);
+    if (at > 0 && !/\s/.test(before) && boundaryOk && (marker.length === 2 || (!touchesSame && before !== marker))) {
+      let end = at;
+      if (marker.length === 2) while (window[end + 2] === marker[0]) end += 1;
+      return from + end;
+    }
+    at = window.indexOf(marker, at + 1);
+  }
+  return -1;
+}
+
+/** `[text](url)` at src[start], or null when it is not a complete link. */
+function readLink(src, start) {
+  let depth = 1;
+  let close = -1;
+  for (let k = start + 1; k < src.length && k < start + SCAN_WINDOW; k += 1) {
+    if (src[k] === '\n') return null;
+    if (src[k] === '[') depth += 1;
+    else if (src[k] === ']') {
+      depth -= 1;
+      if (depth === 0) {
+        close = k;
+        break;
+      }
+    }
+  }
+  if (close === -1 || src[close + 1] !== '(') return null;
+  let parens = 1;
+  for (let k = close + 2; k < src.length && k < close + SCAN_WINDOW; k += 1) {
+    const c = src[k];
+    if (/\s/.test(c)) return null;
+    if (c === '(') parens += 1;
+    else if (c === ')') {
+      parens -= 1;
+      if (parens === 0) return { text: src.slice(start + 1, close), url: src.slice(close + 2, k), end: k + 1 };
+    }
+  }
+  return null;
+}
+
+/** The bare https URL at src[start] with trailing punctuation left out, or null. */
+function readBareUrl(src, start) {
+  const match = /^https:\/\/[^\s<>"]+/.exec(src.slice(start, start + SCAN_WINDOW));
+  if (match === null) return null;
+  let url = match[0];
+  const count = (char) => url.split(char).length - 1;
+  while (/[.,;:!?'*_\]]$/.test(url) || (url.endsWith(')') && count('(') < count(')'))) url = url.slice(0, -1);
+  return url.length > 'https://'.length && safeHref(url) !== null ? url : null;
+}
+
+export function parseInline(src, links = true, depth = 0) {
+  const out = [];
+  let buf = '';
+  const flush = () => {
+    if (buf !== '') out.push(buf);
+    buf = '';
+  };
+  const nest = depth < MAX_INLINE_DEPTH;
+  let i = 0;
+  while (i < src.length) {
+    const ch = src[i];
+    if (ch === '\n') {
+      flush();
+      out.push({ tag: 'br' });
+      i += 1;
+      continue;
+    }
+    if (ch === '\\' && i + 1 < src.length && ESCAPABLE.includes(src[i + 1])) {
+      buf += src[i + 1];
+      i += 2;
+      continue;
+    }
+    if (ch === '`') {
+      const end = src.slice(i + 1, i + SCAN_WINDOW).indexOf('`');
+      if (end > 0 && !src.slice(i + 1, i + 1 + end).includes('\n')) {
+        flush();
+        out.push({ tag: 'code', children: [src.slice(i + 1, i + 1 + end)] });
+        i += end + 2;
+        continue;
+      }
+    }
+    if (ch === '[' && links && nest) {
+      const found = readLink(src, i);
+      if (found !== null) {
+        const href = safeHref(found.url);
+        if (href === null) {
+          buf += src.slice(i, found.end);
+        } else {
+          flush();
+          out.push(link(href, found.text === '' ? [href] : parseInline(found.text, false, depth + 1)));
+        }
+        i = found.end;
+        continue;
+      }
+    }
+    if ((ch === '*' || ch === '_') && nest) {
+      const marker = src.startsWith(ch + ch, i) ? ch + ch : ch;
+      const opensWord = ch === '*' || i === 0 || !/[\p{L}\p{N}_]/u.test(src[i - 1]);
+      const next = src[i + marker.length];
+      if (opensWord && next !== undefined && !/\s/.test(next) && next !== ch) {
+        const close = findClosing(src, i + marker.length, marker, ch === '_');
+        if (close !== -1) {
+          flush();
+          const children = parseInline(src.slice(i + marker.length, close), links, depth + 1);
+          out.push({ tag: marker.length === 2 ? 'strong' : 'em', children });
+          i = close + marker.length;
+          continue;
+        }
+      }
+    }
+    if (ch === 'h' && links && src.startsWith('https://', i) && (i === 0 || !/[\p{L}\p{N}]/u.test(src[i - 1]))) {
+      const url = readBareUrl(src, i);
+      if (url !== null) {
+        flush();
+        out.push(link(url, [url]));
+        i += url.length;
+        continue;
+      }
+    }
+    buf += ch;
+    i += 1;
+  }
+  flush();
+  return out;
+}
+
+// Blocks
+
+const FENCE_OPEN = /^\s*```/;
+const FENCE_CLOSE = /^\s*```\s*$/;
+const HEADING = /^(#{1,6})\s+(.+?)\s*$/;
+const ITEM = /^(\s*)([-*+]|\d{1,9}[.)])\s+(.*)$/;
+const RULE = /^\s*([-*_])(?:\s*\1){2,}\s*$/;
+const TABLE_RULE = /^\s*\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?\s*$/;
+const BOLD_ONLY = /^\*\*([^*\n]+?)\*\*\s*:?$/;
+
+const isBlank = (line) => line.trim() === '';
+const isItem = (line) => ITEM.test(line) && !RULE.test(line);
+const startsTable = (line, next) => line.includes('|') && next !== undefined && next.includes('|') && TABLE_RULE.test(next);
+const startsBlock = (line, next) => FENCE_OPEN.test(line) || HEADING.test(line) || isItem(line) || RULE.test(line) || startsTable(line, next);
+
+function splitRow(line) {
+  let row = line.trim();
+  if (row.startsWith('|')) row = row.slice(1);
+  if (row.endsWith('|') && !row.endsWith('\\|')) row = row.slice(0, -1);
+  const cells = [];
+  let cell = '';
+  for (let k = 0; k < row.length; k += 1) {
+    if (row[k] === '\\' && row[k + 1] === '|') {
+      cell += '|';
+      k += 1;
+    } else if (row[k] === '|') {
+      cells.push(cell.trim());
+      cell = '';
+    } else cell += row[k];
+  }
+  cells.push(cell.trim());
+  return cells;
+}
+
+function tableNode(header, rows) {
+  const width = header.length;
+  const head = { tag: 'tr', children: header.map((cell) => ({ tag: 'th', attrs: { scope: 'col' }, children: parseInline(cell) })) };
+  const body = rows.map((row) => ({
+    tag: 'tr',
+    children: Array.from({ length: width }, (_unused, at) => {
+      const children = parseInline(row[at] ?? '');
+      return at === 0
+        ? { tag: 'th', attrs: { scope: 'row' }, children }
+        : { tag: 'td', attrs: { 'data-l': textOf(parseInline(header[at])) }, children };
+    }),
+  }));
+  return {
+    tag: 'div',
+    attrs: { class: 'tbl', tabindex: '0' },
+    children: [{ tag: 'table', children: [{ tag: 'thead', children: [head] }, { tag: 'tbody', children: body }] }],
+  };
+}
+
+/** A list node starting at entries[start]; items deeper than the first nest, to MAX_LIST_DEPTH levels. */
+function buildList(entries, start, depth) {
+  const first = entries[start];
+  const items = [];
+  let at = start;
+  while (at < entries.length) {
+    const entry = entries[at];
+    if (entry.indent < first.indent) break;
+    if (entry.indent === first.indent) {
+      if (entry.ordered !== first.ordered) break;
+      items.push({ tag: 'li', children: parseInline(entry.text) });
+      at += 1;
+    } else if (depth >= MAX_LIST_DEPTH) {
+      items.push({ tag: 'li', children: parseInline(entry.text) });
+      at += 1;
+    } else {
+      const nested = buildList(entries, at, depth + 1);
+      items[items.length - 1].children.push(nested.node);
+      at = nested.next;
+    }
+  }
+  return { node: { tag: first.ordered ? 'ol' : 'ul', children: items }, next: at };
+}
+
+/** Flat entries and blocks in document order: openers (h1, h2, bold-only paragraph) and ready nodes. */
+export function readBlocks(markdown) {
+  const lines = markdown.replace(/\r\n?/g, '\n').replace(/\t/g, '    ').split('\n');
+  const blocks = [];
+  let i = 0;
+  while (i < lines.length) {
+    const line = lines[i];
+    if (isBlank(line)) {
+      i += 1;
+    } else if (FENCE_OPEN.test(line)) {
+      const code = [];
+      i += 1;
+      while (i < lines.length && !FENCE_CLOSE.test(lines[i])) {
+        code.push(lines[i]);
+        i += 1;
+      }
+      i += 1;
+      blocks.push({ node: { tag: 'pre', attrs: { tabindex: '0' }, children: [{ tag: 'code', children: [code.join('\n')] }] } });
+    } else if (RULE.test(line)) {
+      i += 1;
+    } else if (HEADING.test(line)) {
+      const [, hashes, raw] = HEADING.exec(line);
+      const text = raw.replace(/\s+#+$/, '');
+      if (hashes.length <= 2) blocks.push({ opener: text });
+      else blocks.push({ node: { tag: 'h3', children: parseInline(text) } });
+      i += 1;
+    } else if (startsTable(line, lines[i + 1])) {
+      const header = splitRow(line);
+      const rows = [];
+      i += 2;
+      while (i < lines.length && !isBlank(lines[i]) && lines[i].includes('|')) {
+        rows.push(splitRow(lines[i]));
+        i += 1;
+      }
+      blocks.push({ node: tableNode(header, rows) });
+    } else if (isItem(line)) {
+      const entries = [];
+      while (i < lines.length) {
+        const current = lines[i];
+        if (isItem(current)) {
+          const [, indent, marker, text] = ITEM.exec(current);
+          entries.push({ indent: indent.length, ordered: /\d/.test(marker), text: text.trim() });
+          i += 1;
+        } else if (isBlank(current)) {
+          let ahead = i + 1;
+          while (ahead < lines.length && isBlank(lines[ahead])) ahead += 1;
+          if (ahead < lines.length && isItem(lines[ahead])) i = ahead;
+          else break;
+        } else if (/^\s+\S/.test(current) && !FENCE_OPEN.test(current)) {
+          entries[entries.length - 1].text += ` ${current.trim()}`;
+          i += 1;
+        } else break;
+      }
+      let at = 0;
+      while (at < entries.length) {
+        const built = buildList(entries, at, 1);
+        blocks.push({ node: built.node });
+        at = built.next;
+      }
+    } else {
+      const text = [];
+      while (i < lines.length && !isBlank(lines[i]) && (text.length === 0 || !startsBlock(lines[i], lines[i + 1]))) {
+        text.push(lines[i].trim());
+        i += 1;
+      }
+      const joined = text.join('\n');
+      const bold = text.length === 1 ? BOLD_ONLY.exec(joined) : null;
+      if (bold !== null) blocks.push({ opener: bold[1].replace(/\s*:$/, '') });
+      else blocks.push({ node: { tag: 'p', children: parseInline(joined) } });
+    }
+  }
+  return blocks;
+}
+
+// Mount
+
+function checkAttribute(tag, name, value, srcs) {
+  if (name.startsWith('on') || name === 'style' || !ATTRS.has(name)) throw new Error(`mount: attribute not allowed: ${name}`);
+  if (typeof value !== 'string') throw new Error(`mount: attribute value must be text: ${name}`);
+  if (name === 'href') {
+    const sprite = tag === 'use' && ICON_HREF.test(value);
+    const page = tag === 'a' && PAGE_HREF.test(value);
+    if (!sprite && !page && safeHref(value) === null) throw new Error('mount: href must be https');
+  }
+  if (name === 'src' && !srcs.includes(value)) throw new Error('mount: src not allowed');
+  if (name === 'tabindex' && value !== '0') throw new Error('mount: tabindex must be 0');
+  if (name === 'type' && value !== 'button') throw new Error('mount: type must be button');
+  if (name === 'data-id' && !TOKEN.test(value)) throw new Error('mount: data-id must be a plain token');
+  if (name === 'id' && !TOKEN.test(value)) throw new Error('mount: id must be a plain token');
+  if (name === 'data-action' && !TOKEN.test(value)) throw new Error('mount: data-action must be a plain token');
+}
+
+/**
+ * Builds the DOM for a tree with the document's own create calls; a tag or attribute outside the allowlist throws.
+ * An img may load only one of `srcs`.
+ */
+export function mount(doc, node, srcs = []) {
+  if (typeof node === 'string') return doc.createTextNode(node);
+  const isSvg = SVG_TAGS.has(node.tag);
+  if (!isSvg && !HTML_TAGS.has(node.tag)) throw new Error(`mount: tag not allowed: ${node.tag}`);
+  const element = isSvg ? doc.createElementNS(SVG_NS, node.tag) : doc.createElement(node.tag);
+  for (const [name, value] of Object.entries(node.attrs ?? {})) {
+    checkAttribute(node.tag, name, value, srcs);
+    element.setAttribute(name, value);
+  }
+  for (const child of node.children ?? []) element.appendChild(mount(doc, child, srcs));
+  return element;
+}

@@ -92,13 +92,14 @@ describe('readable chats are unchanged by people sync', () => {
     expect(await memory.scope(asExec(AMINA), AMINA, { fresh: true })).toEqual({
       chats: [AMINA, EXEC_GROUP, MEMBERS_GROUP, DOOR_CHAT],
       execRows: true,
+      officerRows: true,
     });
   });
 
   it('keeps the member scope in a private chat and in a group', async () => {
     const { memory } = await botAfterPeopleSync();
     expect(await memory.readableChats(asMember(CARA), CARA, { fresh: true })).toEqual([CARA, MEMBERS_GROUP, DOOR_CHAT]);
-    expect(await memory.scope(asMember(CARA), CARA, { fresh: true })).toEqual({ chats: [CARA, MEMBERS_GROUP, DOOR_CHAT], execRows: false });
+    expect(await memory.scope(asMember(CARA), CARA, { fresh: true })).toEqual({ chats: [CARA, MEMBERS_GROUP, DOOR_CHAT], execRows: false, officerRows: false });
     expect(await memory.readableChats(asMember(CARA), MEMBERS_GROUP, { fresh: true })).toEqual([MEMBERS_GROUP]);
     expect(await memory.readableChats(asExec(AMINA), EXEC_GROUP, { fresh: true })).toEqual([EXEC_GROUP]);
     expect(await memory.readableChats(asExec(AMINA), MEMBERS_GROUP, { fresh: true })).toEqual([MEMBERS_GROUP]);

@@ -1,14 +1,14 @@
-import type { Access } from '../access';
+import { TIER_RANK, type Access, type Tier } from '../access';
 import type { GroupKind } from '../accessRegister';
 import { berlinDate, berlinDateTime, type Clock } from '../clock';
 import { tokenize } from '../knowledge/index';
 import { logError, type Logger } from '../logger';
 import { normalizeName, type People } from '../people';
-import type { ChatContextRow, ChatMessageRecord, SavedFact, Store } from '../store/types';
+import type { AnswerRank, ChatContextRow, ChatMessageRecord, ChatRowCursor, SavedFact, Store } from '../store/types';
 import { STATUS_ASK_RETENTION_DAYS } from '../statusRoundRules';
 import { truncate } from '../text';
 import { MEMORY_DAYS, MEMORY_MS, OLDER_MESSAGES, RECENT_MAX_CHARS, RECENT_MESSAGES, WINDOW_DAYS, WINDOW_MAX_CHARS, WINDOW_MS } from './constants';
-import { MemoryAccess, type AccessCheck, type MemoryAsker } from './memoryAccess';
+import { MemoryAccess, type AccessCheck, type MemoryAsker, type ReadScope } from './memoryAccess';
 
 export { MEMORY_DAYS, MEMORY_MS, OLDER_MESSAGES, RECENT_MAX_CHARS, RECENT_MESSAGES, WINDOW_DAYS, WINDOW_MAX_CHARS, WINDOW_MS };
 
@@ -95,6 +95,8 @@ export interface WindowKey {
   threadId: number | null;
   askerId: number;
   tier: 'exec' | 'member';
+  /** A member-tier turn on the officer path: the bot's officer answers are in the window while the asker is an officer or an exec. */
+  officer?: boolean;
   /** The message being answered right now; it is left out. */
   messageId: number;
   /** The other messages of the same turn, as for an album; they are left out too. */
@@ -179,8 +181,15 @@ export interface AnswerRow {
   replyTo: number;
   askerId: number;
   tier: 'exec' | 'member';
+  /** The access rank of the answer: who may still read or post it. */
+  rank: AnswerRank;
   card?: boolean;
+  /** The answer page the answer was shown on, when it was. */
+  pageId?: string;
 }
+
+/** How many rows one page of private chat history holds unless the caller asks for fewer or more. */
+export const DM_HISTORY_PAGE = 50;
 
 export type ForgetResult = 'forgotten' | 'not_found';
 
@@ -308,7 +317,14 @@ export class ChatMemory {
         chatTitle: row.chatTitle,
         date: this.options.clock(),
         text: row.text,
-        answer: { replyTo: row.replyTo, askerId: row.askerId, tier: row.tier, card: row.card ?? false },
+        answer: {
+          replyTo: row.replyTo,
+          askerId: row.askerId,
+          tier: row.tier,
+          rank: row.rank,
+          card: row.card ?? false,
+          ...(row.pageId === undefined ? {} : { pageId: row.pageId }),
+        },
       });
     });
   }
@@ -359,7 +375,7 @@ export class ChatMemory {
     if (transcript(lines).length <= DEEP_MAX_CHARS) return lines.reverse();
     let found: RecalledMessage[] = [];
     try {
-      found = await this.recall({ id: key.askerId, tier: key.tier }, key.chatId, { query: question, ...(key.inChat === true ? { inChat: true } : {}) });
+      found = await this.recall(askerOf(key), key.chatId, { query: question, ...(key.inChat === true ? { inChat: true } : {}) });
     } catch (error) {
       logError(this.options.logger, error, 'memory_window_failed');
     }
@@ -382,11 +398,38 @@ export class ChatMemory {
     return [...picked.values()].sort((a, b) => a.date.getTime() - b.date.getTime() || a.messageId - b.messageId);
   }
 
+  /**
+   * One page of the user's private chat with the bot, oldest first: every stored row of that chat outside a thread,
+   * whether it came through Telegram or the web chat, kept for MEMORY_DAYS. The page holds the newest `limit` rows
+   * after `before` in the newest-first order (the oldest row of the previous page), or the newest rows without it.
+   * The rows are scoped by the user's own tier as the access cache holds it now (a route that must be current reads
+   * the tier fresh first, which refreshes the cache), never by the tier the caller passes: `upTo` can only narrow it.
+   * The bot's exec rows come back only to an exec, its officer answers only to an officer or an exec, and rows written
+   * before ranks by the tier they were stored under. No tier or an excluded chat gives nothing. A failed read throws.
+   */
+  async dmHistory(userId: number, upTo: Exclude<Tier['kind'], 'none'>, before?: ChatRowCursor, limit = DM_HISTORY_PAGE): Promise<ChatContextRow[]> {
+    const { store, clock, access } = this.options;
+    if (this.policy.excluded(userId)) return [];
+    const rank = Math.min(TIER_RANK[upTo], TIER_RANK[(await access.tier(userId, {})).kind]);
+    if (rank === TIER_RANK.none) return [];
+    const rows = await store.chatContext({
+      chatId: userId,
+      threadId: null,
+      since: new Date(clock().getTime() - MEMORY_MS),
+      excludeMessageId: null,
+      limit,
+      includeExecRows: rank >= TIER_RANK.exec,
+      includeOfficerRows: rank >= TIER_RANK.officer,
+      ...(before === undefined ? {} : { before }),
+    });
+    return rows.reverse();
+  }
+
   /** The rows of the key's chat and thread over the last `spanMs`, newest first, or null when the asker may not read them or the read failed. */
   private async rows(key: WindowKey, spanMs: number, limit: number): Promise<ChatContextRow[] | null> {
     const { store, clock, logger } = this.options;
     try {
-      const { chats, execRows } = await this.policy.scope({ id: key.askerId, tier: key.tier }, key.chatId, {
+      const { chats, execRows, officerRows } = await this.policy.scope(askerOf(key), key.chatId, {
         fresh: false,
         ...(key.inChat === true ? { inChat: true } : {}),
       });
@@ -399,6 +442,7 @@ export class ChatMemory {
         excludeMessageId: key.messageId,
         limit: limit + siblings.size,
         includeExecRows: execRows,
+        includeOfficerRows: officerRows,
       });
       return siblings.size === 0 ? found : found.filter((row) => !siblings.has(row.messageId)).slice(0, limit);
     } catch (error) {
@@ -434,7 +478,7 @@ export class ChatMemory {
     const terms = [...new Set(tokenize(query.query))].slice(0, MAX_TERMS);
     const named = this.namedPeople(query.query);
     if (terms.length === 0 && named.length === 0) return [];
-    const { chats, execRows } = await this.policy.scope(asker, askedIn, { fresh: false, ...(query.inChat === true ? { inChat: true } : {}) });
+    const { chats, execRows, officerRows } = await this.policy.scope(asker, askedIn, { fresh: false, ...(query.inChat === true ? { inChat: true } : {}) });
     if (chats.length === 0) return [];
     const floor = new Date(this.options.clock().getTime() - MEMORY_MS);
     const since = query.from !== undefined && query.from > floor ? query.from : floor;
@@ -446,6 +490,7 @@ export class ChatMemory {
       // Excluded rows can take slots of the limit, so each query reads that many more and the result is still full.
       limit: RECALL_LIMIT + (query.exclude?.size ?? 0),
       includeExecRows: execRows,
+      includeOfficerRows: officerRows,
       ...(query.to === undefined ? {} : { until: query.to }),
     };
     const kept = (found: ChatMessageRecord[]): ChatMessageRecord[] =>
@@ -485,10 +530,10 @@ export class ChatMemory {
    * than MEMORY_DAYS. Null otherwise, and for a message that is not stored.
    */
   async readable(asker: MemoryAsker, askedIn: number, chatId: number, messageId: number, opts: AccessCheck = { fresh: false }): Promise<ChatMessageRecord | null> {
-    const { chats, execRows } = await this.policy.scope(asker, askedIn, opts);
-    if (!chats.includes(chatId)) return null;
+    const scope = await this.policy.scope(asker, askedIn, opts);
+    if (!scope.chats.includes(chatId)) return null;
     const row = await this.options.store.getChatMessage(chatId, messageId);
-    if (!row || (row.answerTier === 'exec' && !execRows)) return null;
+    if (!row || !rankReadable(row, scope)) return null;
     if (row.date < new Date(this.options.clock().getTime() - MEMORY_MS)) return null;
     return row;
   }
@@ -521,10 +566,10 @@ export class ChatMemory {
     const { store, access } = this.options;
     if (askedIn < 0 ? chatId !== askedIn : askedIn !== asker.id) return null;
     if (asker.tier === 'member' && (this.policy.isExecGroup(askedIn) || this.policy.isExecGroup(chatId))) return null;
-    const { chats, execRows } = await this.policy.scope(asker, askedIn, opts);
-    if (!chats.includes(chatId)) return null;
+    const scope = await this.policy.scope(asker, askedIn, opts);
+    if (!scope.chats.includes(chatId)) return null;
     const message = await store.getChatMessage(chatId, messageId);
-    if (!message || (message.answerTier === 'exec' && !execRows)) return null;
+    if (!message || !rankReadable(message, scope)) return null;
     const own = message.senderId !== null && message.senderId === asker.id;
     if (asker.tier === 'member' && !own) return null;
     const options = { fresh: opts.fresh };
@@ -583,4 +628,15 @@ export class ChatMemory {
       return null;
     }
   }
+}
+
+/** The asker a window key reads as. */
+function askerOf(key: WindowKey): MemoryAsker {
+  return { id: key.askerId, tier: key.tier, ...(key.officer === true ? { officer: true } : {}) };
+}
+
+/** Whether a stored row passes the rank filter of a read scope: exec rows need exec rows allowed, officer answers officer rows. */
+function rankReadable(row: ChatMessageRecord, scope: ReadScope): boolean {
+  if ((row.answerTier === 'exec' || row.answerRank === 'exec') && !scope.execRows) return false;
+  return !(row.answerRank === 'officer' && !scope.officerRows);
 }

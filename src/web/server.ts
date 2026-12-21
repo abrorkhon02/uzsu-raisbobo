@@ -1,9 +1,17 @@
+import { readFile } from 'node:fs/promises';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import path from 'node:path';
 import { CALLBACK_PATH, START_PATH } from '../calendar/config';
 import { SCOPE_EVENTS, SCOPE_MEET_SETTINGS } from '../calendar/google';
 import type { CalendarService, CallbackOutcome } from '../calendar/service';
+import type { Access } from '../access';
 import { logError, type Logger } from '../logger';
+import { isPageId, PAGE_DAYS, pageExpired } from '../pages/answerPages';
+import { verifyInitData } from '../pages/initData';
+import { mayOpenPage, type PageGate } from '../pages/pageAccess';
+import type { Store } from '../store/types';
+import { createChatApi, type ChatAction, type ChatApi, type ChatDeps } from './chat';
 import { homePage, type HomePage } from './home';
 import { PAGES, privacyPage } from './pages';
 
@@ -28,7 +36,27 @@ const PERMISSION_NAMES: Readonly<Record<string, string>> = {
   [SCOPE_MEET_SETTINGS]: 'Edit and view settings for Google Meet calls Rais creates',
 };
 
-type Route = 'home' | 'privacy' | 'start' | 'callback';
+type Route = 'home' | 'privacy' | 'start' | 'callback' | 'page' | 'pageApi' | 'pageAsset' | 'chatApi' | 'chatShell' | 'chatAsset';
+
+/** What the answer page routes need; without it they answer 404. */
+export interface PagesDeps {
+  store: Pick<Store, 'getAnswerPage' | 'getAnswerPageTombstone'>;
+  access: Access;
+  botToken: string;
+  /** The clock for sign-in age and the rate limit; defaults to the system clock. */
+  now?: () => Date;
+}
+
+/** The answer page shell: allows Telegram's script and framing, and nothing else beyond its own origin. */
+export const PAGE_CSP =
+  "default-src 'none'; script-src 'self' https://telegram.org; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors https://web.telegram.org https://*.telegram.org";
+
+const PAGE_API_MAX_BODY_BYTES = 16 * 1024;
+const RATE_LIMIT_PER_MINUTE = 60;
+const RATE_WINDOW_MS = 60_000;
+const LOOPBACK = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
+const NOT_AVAILABLE_BODY = JSON.stringify({ state: 'not_available' });
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 const ROUTES: Readonly<Record<string, Route>> = {
   '/': 'home',
@@ -43,11 +71,15 @@ export interface WebOptions {
   calendar: CalendarService | null;
   /** Directory holding the site source (index.src.html and fonts); defaults to the repository's site/. */
   siteDir?: string;
+  /** The answer pages; routes /a/<id> and /api/answers/<id> answer 404 without it. */
+  pages?: PagesDeps;
+  /** The web chat; routes /api/chat/* answer 404 without it. */
+  chat?: ChatDeps;
 }
 
 interface Reply {
   status: number;
-  body: string;
+  body: string | Buffer;
   headers?: Record<string, string>;
   contentType?: string;
 }
@@ -85,6 +117,246 @@ function callbackReply(outcome: CallbackOutcome): Reply {
   }
 }
 
+/** The key a request is rate limited under: X-Real-IP only when the peer is the local proxy, else the peer address. */
+export function clientKey(request: Pick<IncomingMessage, 'headers' | 'socket'>): string {
+  const peer = request.socket.remoteAddress ?? 'unknown';
+  if (!LOOPBACK.has(peer)) return peer;
+  const real = request.headers['x-real-ip'];
+  return typeof real === 'string' && real.length > 0 && real.length <= 64 ? real : peer;
+}
+
+/** A fixed-window counter per client; entries are dropped once their window has passed. */
+class RateLimiter {
+  private readonly windows = new Map<string, { start: number; count: number }>();
+
+  allow(key: string, nowMs: number): boolean {
+    for (const [name, window] of this.windows) {
+      if (nowMs - window.start >= RATE_WINDOW_MS) this.windows.delete(name);
+    }
+    const window = this.windows.get(key);
+    if (window === undefined) {
+      this.windows.set(key, { start: nowMs, count: 1 });
+      return true;
+    }
+    window.count += 1;
+    return window.count <= RATE_LIMIT_PER_MINUTE;
+  }
+}
+
+class BodyError extends Error {
+  constructor(readonly status: number) {
+    super('body refused');
+  }
+}
+
+async function readJsonBody(request: IncomingMessage): Promise<unknown> {
+  const type = request.headers['content-type'] ?? '';
+  if (type.split(';')[0]?.trim().toLowerCase() !== 'application/json') throw new BodyError(415);
+  const declared = Number(request.headers['content-length'] ?? 0);
+  if (declared > PAGE_API_MAX_BODY_BYTES) throw new BodyError(413);
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of request) {
+    const buffer = typeof chunk === 'string' ? Buffer.from(chunk) : (chunk as Buffer);
+    size += buffer.length;
+    if (size > PAGE_API_MAX_BODY_BYTES) throw new BodyError(413);
+    chunks.push(buffer);
+  }
+  try {
+    return JSON.parse(Buffer.concat(chunks).toString('utf8')) as unknown;
+  } catch {
+    throw new BodyError(400);
+  }
+}
+
+const JSON_TYPE = 'application/json; charset=utf-8';
+
+function jsonReply(status: number, body: unknown): Reply {
+  return { status, body: typeof body === 'string' ? body : JSON.stringify(body), contentType: JSON_TYPE, headers: { 'cache-control': 'no-store' } };
+}
+
+/** The removal notice for a reader who passes the removed page's gate; the common 403 for anyone else. */
+async function removedReply(access: Access, userId: number, gate: PageGate, removedAt: Date): Promise<Reply> {
+  if (!(await mayOpenPage(access, userId, gate))) return jsonReply(403, NOT_AVAILABLE_BODY);
+  return jsonReply(410, { state: 'removed', removedAt: removedAt.toISOString() });
+}
+
+async function pageApiReply(id: string, request: IncomingMessage, pages: PagesDeps, limiter: RateLimiter): Promise<Reply> {
+  const now = pages.now ?? (() => new Date());
+  if (!limiter.allow(clientKey(request), now().getTime())) return jsonReply(429, { state: 'rate_limited' });
+  let body: unknown;
+  try {
+    body = await readJsonBody(request);
+  } catch (error) {
+    if (error instanceof BodyError) return jsonReply(error.status, { state: 'bad_request' });
+    throw error;
+  }
+  const initData = typeof body === 'object' && body !== null ? (body as { initData?: unknown }).initData : undefined;
+  if (typeof initData !== 'string') return jsonReply(403, NOT_AVAILABLE_BODY);
+  const user = verifyInitData(initData, pages.botToken, now());
+  if (user === null) return jsonReply(403, NOT_AVAILABLE_BODY);
+  // A purged page, or one past PAGE_DAYS that the purge has not reached yet, is removed. Only a reader who passes the
+  // page's own gate learns that; anyone else gets the common refusal.
+  const tombstone = await pages.store.getAnswerPageTombstone(id);
+  if (tombstone !== null) return removedReply(pages.access, user.userId, tombstone, tombstone.deletedAt);
+  const page = await pages.store.getAnswerPage(id);
+  if (page === null) {
+    // The purge can land between the two lookups above: the tombstone is read once more before refusing.
+    const late = await pages.store.getAnswerPageTombstone(id);
+    if (late !== null) return removedReply(pages.access, user.userId, late, late.deletedAt);
+    return jsonReply(403, NOT_AVAILABLE_BODY);
+  }
+  const removedAt = new Date(page.createdAt.getTime() + PAGE_DAYS * DAY_MS);
+  if (pageExpired(page.createdAt, now())) return removedReply(pages.access, user.userId, page, removedAt);
+  if (!(await mayOpenPage(pages.access, user.userId, page))) return jsonReply(403, NOT_AVAILABLE_BODY);
+  // The gate's lookups can take long enough for the page to pass its age: it is read as removed then.
+  if (pageExpired(page.createdAt, now())) return jsonReply(410, { state: 'removed', removedAt: removedAt.toISOString() });
+  return jsonReply(200, {
+    question: page.question,
+    createdAt: page.createdAt.toISOString(),
+    removeAt: removedAt.toISOString(),
+    markdown: page.markdown,
+  });
+}
+
+const CHAT_ACTIONS: ReadonlySet<string> = new Set<ChatAction>(['send', 'history', 'targets', 'post']);
+
+/** The chat action of a /api/chat/<action> URL, or null for any other path. */
+function matchChat(pathname: string): ChatAction | null {
+  const match = /^\/api\/chat\/([a-z]+)$/.exec(pathname);
+  return match !== null && CHAT_ACTIONS.has(match[1]!) ? (match[1] as ChatAction) : null;
+}
+
+/**
+ * One web chat call: the per-client limit, the JSON body, the user from verified initData only, then the call. Every
+ * refusal, a bad initData included, answers the one 403 body.
+ */
+async function chatApiReply(
+  action: ChatAction,
+  request: IncomingMessage,
+  chat: ChatDeps,
+  api: ChatApi,
+  limiter: RateLimiter,
+): Promise<{ reply: Reply; userId?: number; count?: number }> {
+  const now = chat.now ?? (() => new Date());
+  if (!limiter.allow(clientKey(request), now().getTime())) return { reply: jsonReply(429, { state: 'rate_limited' }) };
+  let body: unknown;
+  try {
+    body = await readJsonBody(request);
+  } catch (error) {
+    if (error instanceof BodyError) return { reply: jsonReply(error.status, { state: 'bad_request' }) };
+    throw error;
+  }
+  if (typeof body !== 'object' || body === null || Array.isArray(body)) return { reply: jsonReply(403, NOT_AVAILABLE_BODY) };
+  const fields = body as Record<string, unknown>;
+  if (typeof fields.initData !== 'string') return { reply: jsonReply(403, NOT_AVAILABLE_BODY) };
+  const user = verifyInitData(fields.initData, chat.botToken, now());
+  if (user === null) return { reply: jsonReply(403, NOT_AVAILABLE_BODY) };
+  const outcome = await api.handle(action, user.userId, fields);
+  if (outcome.kind === 'refused') return { reply: jsonReply(403, NOT_AVAILABLE_BODY), userId: user.userId };
+  if (outcome.kind === 'limited') return { reply: jsonReply(429, { state: 'rate_limited', notice: 'limit' }), userId: user.userId };
+  if (outcome.kind === 'bad_request') return { reply: jsonReply(400, { state: 'bad_request' }), userId: user.userId };
+  if (outcome.kind === 'partial') return { reply: jsonReply(200, { state: 'partial' }), userId: user.userId, count: outcome.count };
+  return { reply: jsonReply(200, outcome.body), userId: user.userId, ...(outcome.count === undefined ? {} : { count: outcome.count }) };
+}
+
+/** The repository's site/ directory, two levels above src/web or dist/web. */
+const DEFAULT_SITE_DIR = path.resolve(__dirname, '../../site');
+const CHAT_DIR = 'chat';
+/** A chat asset name: one plain file name with one allowed extension, so no path, dot file or traversal can match. */
+const CHAT_ASSET_NAME = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}(?:\.[A-Za-z0-9_-]{1,32})?\.([a-z0-9]{2,5})$/;
+const CHAT_ASSET_TYPES: Readonly<Record<string, string>> = {
+  js: 'text/javascript; charset=utf-8',
+  css: 'text/css; charset=utf-8',
+  svg: 'image/svg+xml',
+  png: 'image/png',
+  webp: 'image/webp',
+  woff2: 'font/woff2',
+};
+
+/** The chat route of a URL: the shell at /app, a file at /app/assets/<name>, or null for any other path. */
+function matchChatShell(pathname: string): { route: 'chatShell' } | { route: 'chatAsset'; name: string } | null {
+  if (pathname === '/app' || pathname === '/app/') return { route: 'chatShell' };
+  const asset = /^\/app\/assets\/([^/]+)$/.exec(pathname);
+  return asset === null ? null : { route: 'chatAsset', name: asset[1]! };
+}
+
+/** A file of the site directory, or null when it does not exist. */
+async function siteFile(file: string): Promise<Buffer | null> {
+  try {
+    return await readFile(file);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT' || (error as NodeJS.ErrnoException).code === 'EISDIR') return null;
+    throw error;
+  }
+}
+
+/**
+ * The Mini App chat, read from site/chat per request: the shell is never cached, the assets are versioned by name and
+ * cached for a year. Only a strict file name with an allowed extension is read; anything else and a missing file are 404.
+ */
+async function chatShellReply(match: NonNullable<ReturnType<typeof matchChatShell>>, method: string | undefined, siteDir: string | undefined): Promise<Reply> {
+  if (method !== 'GET') return { status: 405, body: PAGES.methodNotAllowed(), headers: { allow: 'GET' } };
+  const dir = path.join(siteDir ?? DEFAULT_SITE_DIR, CHAT_DIR);
+  if (match.route === 'chatShell') {
+    const shell = await siteFile(path.join(dir, 'index.html'));
+    if (shell === null) return { status: 404, body: PAGES.notFound() };
+    return { status: 200, body: shell, headers: { 'content-security-policy': PAGE_CSP, 'cache-control': 'no-store' } };
+  }
+  const name = CHAT_ASSET_NAME.exec(match.name);
+  const type = name === null ? undefined : CHAT_ASSET_TYPES[name[1]!];
+  if (type === undefined) return { status: 404, body: PAGES.notFound() };
+  const asset = await siteFile(path.join(dir, 'assets', match.name));
+  if (asset === null) return { status: 404, body: PAGES.notFound() };
+  return {
+    status: 200,
+    body: asset,
+    contentType: type,
+    headers: { 'content-security-policy': PAGE_CSP, 'cache-control': 'public, max-age=31536000, immutable' },
+  };
+}
+
+/** The route of an answer page URL and its id, or for an asset its file name. */
+function matchPage(pathname: string): { route: 'page' | 'pageApi' | 'pageAsset'; id: string } | null {
+  const asset = /^\/a\/assets\/([^/]+)$/.exec(pathname);
+  if (asset !== null) return { route: 'pageAsset', id: asset[1]! };
+  const page = /^\/a\/([^/]+)$/.exec(pathname);
+  if (page !== null) return { route: 'page', id: page[1]! };
+  const api = /^\/api\/answers\/([^/]+)$/.exec(pathname);
+  return api !== null ? { route: 'pageApi', id: api[1]! } : null;
+}
+
+const PAGE_DIR = 'answer-page';
+/** The files of the answer page that are served, with their types. Every other file of the directory stays private. */
+const PAGE_ASSET_TYPES: Readonly<Record<string, string>> = {
+  'page.css': 'text/css; charset=utf-8',
+  'page.js': 'text/javascript; charset=utf-8',
+  'markdown.js': 'text/javascript; charset=utf-8',
+  'rais.svg': 'image/svg+xml',
+};
+
+/** The answer page shell, stamped by site/stamp.mjs and read per request; null when the file is missing. */
+async function pageShell(siteDir: string | undefined): Promise<Reply> {
+  const shell = await siteFile(path.join(siteDir ?? DEFAULT_SITE_DIR, PAGE_DIR, 'page.html'));
+  if (shell === null) return { status: 404, body: PAGES.notFound() };
+  return { status: 200, body: shell, headers: { 'content-security-policy': PAGE_CSP, 'cache-control': 'no-store' } };
+}
+
+/** A file of the answer page: versioned by the shell's ?v=, so it is cached for a year. */
+async function pageAssetReply(file: string, method: string | undefined, siteDir: string | undefined): Promise<Reply> {
+  if (method !== 'GET') return { status: 405, body: PAGES.methodNotAllowed(), headers: { allow: 'GET' } };
+  const type = Object.hasOwn(PAGE_ASSET_TYPES, file) ? PAGE_ASSET_TYPES[file] : undefined;
+  if (type === undefined) return { status: 404, body: PAGES.notFound() };
+  const asset = await siteFile(path.join(siteDir ?? DEFAULT_SITE_DIR, PAGE_DIR, file));
+  if (asset === null) return { status: 404, body: PAGES.notFound() };
+  return {
+    status: 200,
+    body: asset,
+    contentType: type,
+    headers: { 'content-security-policy': PAGE_CSP, 'cache-control': 'public, max-age=31536000, immutable' },
+  };
+}
+
 async function routeReply(route: Route, url: URL, request: IncomingMessage, calendar: CalendarService | null, home: HomePage | null): Promise<Reply> {
   if (route === 'home') {
     if (home === null) {
@@ -120,18 +392,57 @@ export function createWebHandler(
   home: HomePage | null,
 ): (request: IncomingMessage, response: ServerResponse) => void {
   const { logger } = options;
+  const limiter = new RateLimiter();
+  const chatApi = options.chat === undefined ? null : createChatApi(options.chat);
   const handle = async (request: IncomingMessage, response: ServerResponse): Promise<void> => {
     let route: Route | undefined;
+    let pageId: string | undefined;
+    let chatCall: { action: ChatAction; userId?: number; count?: number } | undefined;
     let reply: Reply;
     try {
       const url = new URL(request.url ?? '/', 'http://localhost');
-      route = ROUTES[url.pathname];
-      if (route === undefined) reply = { status: 404, body: PAGES.notFound() };
-      else if (request.method !== 'GET') reply = { status: 405, body: PAGES.methodNotAllowed(), headers: { allow: 'GET' } };
-      else reply = await routeReply(route, url, request, options.calendar, home);
+      const pageMatch = matchPage(url.pathname);
+      const chatAction = matchChat(url.pathname);
+      const chatShell = matchChatShell(url.pathname);
+      if (chatShell !== null) {
+        route = chatShell.route;
+        reply = options.chat === undefined ? { status: 404, body: PAGES.notFound() } : await chatShellReply(chatShell, request.method, options.siteDir);
+      } else if (chatAction !== null) {
+        route = 'chatApi';
+        chatCall = { action: chatAction };
+        if (options.chat === undefined || chatApi === null) reply = { status: 404, body: PAGES.notFound() };
+        else if (request.method !== 'POST') reply = { ...jsonReply(405, { state: 'method_not_allowed' }), headers: { allow: 'POST', 'cache-control': 'no-store' } };
+        else {
+          const result = await chatApiReply(chatAction, request, options.chat, chatApi, limiter);
+          reply = result.reply;
+          chatCall = { action: chatAction, ...(result.userId === undefined ? {} : { userId: result.userId }), ...(result.count === undefined ? {} : { count: result.count }) };
+        }
+      } else if (pageMatch !== null) {
+        route = pageMatch.route;
+        pageId = pageMatch.id;
+        if (options.pages === undefined || (route !== 'pageAsset' && !isPageId(pageMatch.id))) reply = { status: 404, body: PAGES.notFound() };
+        else if (route === 'pageAsset') {
+          reply = await pageAssetReply(pageMatch.id, request.method, options.siteDir);
+        } else if (route === 'page') {
+          reply =
+            request.method === 'GET'
+              ? await pageShell(options.siteDir)
+              : { status: 405, body: PAGES.methodNotAllowed(), headers: { allow: 'GET' } };
+        } else {
+          reply =
+            request.method === 'POST'
+              ? await pageApiReply(pageMatch.id, request, options.pages, limiter)
+              : { ...jsonReply(405, { state: 'method_not_allowed' }), headers: { allow: 'POST', 'cache-control': 'no-store' } };
+        }
+      } else {
+        route = ROUTES[url.pathname];
+        if (route === undefined) reply = { status: 404, body: PAGES.notFound() };
+        else if (request.method !== 'GET') reply = { status: 405, body: PAGES.methodNotAllowed(), headers: { allow: 'GET' } };
+        else reply = await routeReply(route, url, request, options.calendar, home);
+      }
     } catch (error) {
       logError(logger, error, 'http_handler_failed');
-      reply = { status: 500, body: PAGES.error() };
+      reply = route === 'chatApi' ? jsonReply(500, { state: 'error' }) : { status: 500, body: PAGES.error() };
     }
     if (response.headersSent) {
       response.end();
@@ -143,7 +454,13 @@ export function createWebHandler(
     for (const [name, value] of Object.entries(reply.headers ?? {})) response.setHeader(name, value);
     response.setHeader('content-type', reply.contentType ?? 'text/html; charset=utf-8');
     response.end(reply.body);
-    logger.info({ event: 'http_request', route: route ?? 'unknown', status: reply.status }, 'http request');
+    if (route === 'chatApi' && chatCall !== undefined) {
+      logger.info({ event: 'chat_request', ...chatCall, status: reply.status }, 'chat request');
+    } else if (route === 'page' || route === 'pageApi') {
+      logger.info({ event: 'answer_page_request', id: pageId !== undefined && isPageId(pageId) ? pageId : 'invalid', status: reply.status }, 'answer page request');
+    } else {
+      logger.info({ event: 'http_request', route: route ?? 'unknown', status: reply.status }, 'http request');
+    }
   };
   return (request, response) => {
     handle(request, response).catch((error: unknown) => {

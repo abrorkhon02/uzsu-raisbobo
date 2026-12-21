@@ -7,10 +7,13 @@ import { planRegisterSync, type RegisterSyncPerson } from '../../src/register/sy
 import { tokenize } from '../../src/knowledge/index';
 import type { MailWatchState } from '../../src/mail/types';
 import type { BatchResult } from '../../src/services/batchPages';
-import { REMINDER_CLAIM_LEASE_MS } from '../../src/store/types';
+import { FIRST_ALLOCATED_CHAT_MESSAGE_ID, REMINDER_CLAIM_LEASE_MS } from '../../src/store/types';
 import type {
   CalendarAccount,
   CalendarLinkRequest,
+  AnswerPage,
+  AnswerPagePurge,
+  AnswerPageTombstone,
   CalendarMeeting,
   CalendarMeetingChange,
   NewCalendarMeeting,
@@ -106,6 +109,9 @@ export class MemoryStore extends MemoryReminderStore implements Store {
   readonly calendarLinkRequests = new Map<string, CalendarLinkRequest>();
   /** Meetings Rais created, by id. */
   readonly calendarMeetings = new Map<string, CalendarMeeting>();
+  /** Answer pages and their tombstones, by id. */
+  readonly answerPages = new Map<string, AnswerPage>();
+  readonly answerPageTombstones = new Map<string, AnswerPageTombstone>();
 
   createPending(action: NewPendingAction): Promise<void> {
     if (this.pending.has(action.id)) return Promise.reject(new Error('duplicate id'));
@@ -233,6 +239,18 @@ export class MemoryStore extends MemoryReminderStore implements Store {
 
   costSince(since: Date, pool: SpendPool): Promise<number> {
     return Promise.resolve(this.usage.filter((u) => u.at >= since && u.pool === pool).reduce((sum, u) => sum + u.costMicroUsd, 0));
+  }
+
+  takeMemberRequestQuiet(telegramUserId: number, day: string, limit: number): Promise<'counted' | 'capped'> {
+    const key = `${telegramUserId}:${day}`;
+    const row = this.memberUsage.get(key);
+    if (!row) {
+      this.memberUsage.set(key, { telegramUserId, day, requests: 1, cappedNotice: false, voiceNotes: 0 });
+      return Promise.resolve('counted');
+    }
+    if (row.requests >= limit) return Promise.resolve('capped');
+    row.requests += 1;
+    return Promise.resolve('counted');
   }
 
   takeMemberRequest(telegramUserId: number, day: string, limit: number): Promise<MemberRequestOutcome> {
@@ -627,7 +645,8 @@ export class MemoryStore extends MemoryReminderStore implements Store {
   /** Stored chat messages by "<chatId>:<messageId>". */
   readonly chatMessages = new Map<string, ChatMessageRecord>();
   /** The exchange columns of the bot's own rows, by the same key; reads of a row leave them out. */
-  readonly chatAnswers = new Map<string, ChatAnswerOf>();
+  /** The exchange of each of the bot's rows; a test may set `rank` to null to stand for a row written before ranks. */
+  readonly chatAnswers = new Map<string, Omit<ChatAnswerOf, 'rank'> & { rank: ChatAnswerOf['rank'] | null }>();
   readonly savedFacts: SavedFact[] = [];
   /** The action id of each fact a card saved, by fact id; unique like saved_facts.action_id. */
   readonly factActions = new Map<string, string>();
@@ -652,8 +671,15 @@ export class MemoryStore extends MemoryReminderStore implements Store {
   getChatMessage(chatId: number, messageId: number): Promise<ChatMessageRecord | null> {
     const key = `${chatId}:${messageId}`;
     const row = this.chatMessages.get(key);
-    const tier = this.chatAnswers.get(key)?.tier;
-    return Promise.resolve(row ? { ...row, ...(tier === undefined ? {} : { answerTier: tier }) } : null);
+    const answer = this.chatAnswers.get(key);
+    return Promise.resolve(
+      row
+        ? {
+            ...row,
+            ...(answer === undefined ? {} : { answerTier: answer.tier, answerRank: answer.rank, ...(answer.pageId === undefined ? {} : { answerPageId: answer.pageId }) }),
+          }
+        : null,
+    );
   }
 
   deleteChatMessage(chatId: number, messageId: number): Promise<boolean> {
@@ -667,8 +693,11 @@ export class MemoryStore extends MemoryReminderStore implements Store {
       if (message.chatId !== query.chatId || message.threadId !== query.threadId || message.date < query.since) continue;
       if (message.text === '' || message.messageId === query.excludeMessageId) continue;
       const answer = this.chatAnswers.get(key);
-      if (answer && !query.includeExecRows && answer.tier === 'exec') continue;
+      if (answer && !query.includeExecRows && (answer.tier === 'exec' || answer.rank === 'exec')) continue;
+      if (answer && query.includeOfficerRows === false && answer.rank === 'officer') continue;
       if (answer && !this.chatMessages.has(`${query.chatId}:${answer.replyTo}`)) continue;
+      const { before } = query;
+      if (before && !(message.date < before.date || (message.date.getTime() === before.date.getTime() && message.messageId < before.messageId))) continue;
       rows.push({
         messageId: message.messageId,
         date: message.date,
@@ -677,6 +706,8 @@ export class MemoryStore extends MemoryReminderStore implements Store {
         text: message.text,
         bot: answer !== undefined,
         card: answer?.card ?? false,
+        ...(answer?.pageId === undefined ? {} : { pageId: answer.pageId }),
+        ...(answer === undefined ? {} : { rank: answer.rank }),
       });
     }
     return Promise.resolve(
@@ -684,11 +715,26 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     );
   }
 
+  /** The last allocated message id of each chat, like chat_id_counters. */
+  readonly chatIdCounters = new Map<number, number>();
+
+  allocateChatMessageId(chatId: number): Promise<number> {
+    const last = this.chatIdCounters.get(chatId);
+    const next = last === undefined ? FIRST_ALLOCATED_CHAT_MESSAGE_ID : last + 1;
+    if (next >= 0) return Promise.reject(new Error('chat_id_counters_last_id_negative'));
+    this.chatIdCounters.set(chatId, next);
+    return Promise.resolve(next);
+  }
+
   searchChatMessages(query: ChatMessageQuery): Promise<ChatMessageRecord[]> {
     const chats = new Set(query.chatIds);
     const found = [...this.chatMessages.values()]
       .filter((m) => chats.has(m.chatId) && m.date >= query.since && (query.until === undefined || m.date <= query.until))
-      .filter((m) => query.includeExecRows || this.chatAnswers.get(`${m.chatId}:${m.messageId}`)?.tier !== 'exec')
+      .filter((m) => {
+        const answer = this.chatAnswers.get(`${m.chatId}:${m.messageId}`);
+        if (answer && !query.includeExecRows && (answer.tier === 'exec' || answer.rank === 'exec')) return false;
+        return !(answer && query.includeOfficerRows === false && answer.rank === 'officer');
+      })
       .filter((m) => {
         const answer = this.chatAnswers.get(`${m.chatId}:${m.messageId}`);
         return !answer || this.chatMessages.has(`${m.chatId}:${answer.replyTo}`);
@@ -1521,6 +1567,45 @@ export class MemoryStore extends MemoryReminderStore implements Store {
       }
     }
     return Promise.resolve(count);
+  }
+
+  createAnswerPage(page: AnswerPage): Promise<void> {
+    if (this.answerPages.has(page.id)) return Promise.reject(new Error('duplicate id'));
+    this.answerPages.set(page.id, structuredClone(page));
+    return Promise.resolve();
+  }
+
+  getAnswerPage(id: string): Promise<AnswerPage | null> {
+    const page = this.answerPages.get(id);
+    return Promise.resolve(page === undefined ? null : structuredClone(page));
+  }
+
+  deleteAnswerPage(id: string): Promise<void> {
+    this.answerPages.delete(id);
+    return Promise.resolve();
+  }
+
+  getAnswerPageTombstone(id: string): Promise<AnswerPageTombstone | null> {
+    const tombstone = this.answerPageTombstones.get(id);
+    return Promise.resolve(tombstone === undefined ? null : structuredClone(tombstone));
+  }
+
+  purgeAnswerPages(pagesBefore: Date, tombstonesBefore: Date, now: Date): Promise<AnswerPagePurge> {
+    let tombstones = 0;
+    for (const [id, row] of this.answerPageTombstones) {
+      if (row.deletedAt < tombstonesBefore) {
+        this.answerPageTombstones.delete(id);
+        tombstones += 1;
+      }
+    }
+    let pages = 0;
+    for (const [id, row] of this.answerPages) {
+      if (row.createdAt >= pagesBefore) continue;
+      this.answerPages.delete(id);
+      this.answerPageTombstones.set(id, { id, chatId: row.chatId, askerId: row.askerId, requiredTier: row.requiredTier, deletedAt: now });
+      pages += 1;
+    }
+    return Promise.resolve({ pages, tombstones });
   }
 }
 

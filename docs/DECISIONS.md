@@ -200,6 +200,69 @@ Overrules: none.
 
 Related rules sit under their own topics: the recorder keeps audio and transcript only for 30 days (D-005); code questions never read .env, key or credential-like files (D-009); forwarded, quoted and edited invites are refused, with speaker attribution and captions accepted as residual risks (D-011); idea text is never logged (D-027).
 
+### D-028 2026-12-21 One answer path stores pages and history
+
+Decision: Telegram private chats, groups, the web chat and Post all store pages and history through one function, so the link policy and ranks apply everywhere.
+Why: technical ruling from the PR #108 review; a second path would skip the link filter or the rank.
+Status: in force.
+Overrules: none.
+
+### D-029 2026-12-21 Access is checked fresh at every read and send
+
+Decision: pages, history, send and post check Telegram membership without the cache. An unknown exec-group lookup denies on the posting path and lowers a reader to member elsewhere.
+Why: technical ruling from the PR #108 review; a cached membership could outlive a person's removal from a chat.
+Status: in force.
+Overrules: none.
+
+### D-030 2026-12-21 Answer rows carry their rank and history keeps the summary only
+
+Decision: every answer row carries its rank, and rows from before ranks post as officer (exec groups only). History rows keep the summary only, so the 30-day deletion removes the details.
+Why: technical ruling from the PR #108 review; a rank on the row keeps a lower reader and a lower group from seeing a higher answer, and the summary-only history makes the deletion complete.
+Status: in force.
+Overrules: none.
+
+### D-031 2026-12-21 Page follow-ups are split out of this release
+
+Decision: follow-up questions on a page are not part of this release and ship as their own change.
+Why: technical ruling from the PR #108 review; the page and chat release stays small enough to review.
+Status: in force.
+Overrules: none.
+
+### D-032 2026-12-21 One delivery authority decides every answer send
+
+Decision: every answer send, in Telegram and in the web chat, goes through one delivery authority that checks access fresh for each attempt. All the reads of one attempt start inside it and run together, the decision is taken once they have all settled, and the send follows with no wait in between. A failed or unknown read refuses, except that a confirmed grant is never cancelled by an unknown read elsewhere and an unknown exec lookup only lowers a private asker to member. A summary is shown only while the asker's scope over every chat it names still holds, on new and replayed web results too.
+Why: technical ruling from the PR #108 security review (Sol rounds 5 to 9). Reads to Telegram can never be simultaneous, so a revocation that lands while a sibling read of the same attempt is in flight is the accepted window.
+Status: in force for ordinary replies, Post, summaries and the web chat. Scheduled briefs, cards, batch pages, status rounds and mail move onto it in the follow-up PR (D-035).
+Overrules: D-029 where they differ.
+
+### D-033 2026-12-21 Private chats and replies stay private
+
+Decision: Mini App chats and their follow-ups are private to the asker. Posting to a group is an explicit "Post to chat" action. Public threads may come later.
+Why: owner's word, 2026-12-21.
+Status: in force.
+Overrules: none.
+
+### D-034 2026-12-21 Chat screen colours
+
+Decision: the chat screen uses the approved board colours in light and dark, with no green, and the user bubble in #50709b.
+Why: owner's word, 2026-12-21 ("Colors are right").
+Status: in force.
+Overrules: none.
+
+### D-035 2026-12-21 Delivery authority lands in two PRs
+
+Decision: PR #108 carries the delivery authority for ordinary replies, Post, summaries and the web chat. Scheduled briefs, cards, batch pages, status rounds and mail move onto it in a follow-up PR, which also removes the old send hook and adds a lint and architecture test that forbids raw answer sends.
+Why: owner's word, 2026-12-21 ("Proceed"), on the proposed split.
+Status: #108 part in review; follow-up not started.
+Overrules: none.
+
+### D-036 2026-12-21 The answer page uses the chat screen's blue accent
+
+Decision: the answer page drops its green accent and uses the chat screen's blue (#1a64a5 light, #6ab3f3 dark), so the Mini App has one colour scheme with no green.
+Why: owner's word, 2026-12-21, after browser QA found the page still green beside the approved chat screen.
+Status: in force.
+Overrules: the green accent of the earlier answer page design.
+
 ## Site
 
 ### D-002 2026-12-17 Site shows Rais's real Telegram photo and name

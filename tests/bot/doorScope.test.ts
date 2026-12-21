@@ -191,11 +191,11 @@ describe('with the door on and the member chat a registered members group', () =
   it('answers a stranger in the member chat as a member', async () => {
     const h = await createDoor({ register });
     h.model.script(text('Hello from the member chat.'));
+    h.tg.setStatus(MEMBER_GROUP_ID, TG.stranger.id, 'member');
 
     await h.send(groupText(TG.stranger, MEMBER_GROUP_ID, `${BOT_MENTION} hello`));
 
     expect(h.tg.textsTo(MEMBER_GROUP_ID)).toEqual(['Hello from the member chat.']);
     expect(h.model.requests).toHaveLength(1);
-    expect(h.tg.callsOf('getChatMember')).toEqual([]);
   });
 });

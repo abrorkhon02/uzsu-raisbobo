@@ -1,0 +1,88 @@
+import type { Api } from 'grammy';
+import { describe, expect, it } from 'vitest';
+import { Access } from '../../src/access';
+import { parseAccessRegister } from '../../src/accessRegister';
+import { createLogger } from '../../src/logger';
+import { mayOpenPage } from '../../src/pages/pageAccess';
+import { People } from '../../src/people';
+
+const EXEC_GROUP = -1001000000001;
+const MEMBERS_GROUP = -1001000000003;
+const OTHER_GROUP = -1001000000009;
+const EXEC = 7001;
+const OFFICER = 7005;
+const MEMBER = 7006;
+
+const people = new People([{ name: 'Amina', telegramId: EXEC, linearEmail: 'amina@uzsu.example' }]);
+const register = parseAccessRegister(
+  JSON.stringify({
+    groups: [
+      { key: 'superheroes', chatId: EXEC_GROUP, country: 'DE', kind: 'exec' },
+      { key: 'de-members', chatId: MEMBERS_GROUP, country: 'DE', kind: 'members' },
+    ],
+    exec: [EXEC],
+    owner: EXEC,
+    members: { dailyRequests: 10 },
+  }),
+  { people, groupChatId: EXEC_GROUP },
+);
+
+/** Telegram answers getChatMember from a table keyed "chat:user"; a missing key is "left". */
+function accessWith(statuses: Record<string, string | Error>): Access {
+  const api = {
+    getChatMember: (chatId: number, userId: number) => {
+      const answer = statuses[`${chatId}:${userId}`] ?? 'left';
+      return answer instanceof Error ? Promise.reject(answer) : Promise.resolve({ status: answer });
+    },
+  } as unknown as Api;
+  return new Access({ api, people, register, clock: () => new Date(Date.UTC(2026, 11, 21)), logger: createLogger('silent') });
+}
+
+describe('who may open an answer page', () => {
+  it('opens a private-chat page for the asker only', async () => {
+    const access = accessWith({ [`${MEMBERS_GROUP}:${MEMBER}`]: 'member', [`${MEMBERS_GROUP}:${OFFICER}`]: 'member' });
+    const page = { chatId: MEMBER, askerId: MEMBER, requiredTier: 'member' as const };
+    expect(await mayOpenPage(access, MEMBER, page)).toBe(true);
+    expect(await mayOpenPage(access, OFFICER, page)).toBe(false);
+  });
+
+  it('refuses the asker their own private exec page once they are only a member', async () => {
+    const access = accessWith({ [`${EXEC_GROUP}:${EXEC}`]: 'left', [`${MEMBERS_GROUP}:${EXEC}`]: 'member' });
+    expect(await mayOpenPage(access, EXEC, { chatId: EXEC, askerId: EXEC, requiredTier: 'exec' })).toBe(false);
+  });
+
+  it('opens an exec page in the exec group for an exec who is in it', async () => {
+    const access = accessWith({ [`${EXEC_GROUP}:${EXEC}`]: 'member' });
+    expect(await mayOpenPage(access, EXEC, { chatId: EXEC_GROUP, askerId: EXEC, requiredTier: 'exec' })).toBe(true);
+  });
+
+  it('keeps an exec page closed to an officer in the same group', async () => {
+    const access = accessWith({ [`${EXEC_GROUP}:${OFFICER}`]: 'member' });
+    expect(await mayOpenPage(access, OFFICER, { chatId: EXEC_GROUP, askerId: EXEC, requiredTier: 'exec' })).toBe(false);
+  });
+
+  it('opens an officer page for that officer', async () => {
+    const access = accessWith({ [`${EXEC_GROUP}:${OFFICER}`]: 'administrator' });
+    expect(await mayOpenPage(access, OFFICER, { chatId: EXEC_GROUP, askerId: OFFICER, requiredTier: 'officer' })).toBe(true);
+  });
+
+  it('opens a member page in a members group for a member of it', async () => {
+    const access = accessWith({ [`${MEMBERS_GROUP}:${MEMBER}`]: 'member' });
+    expect(await mayOpenPage(access, MEMBER, { chatId: MEMBERS_GROUP, askerId: MEMBER, requiredTier: 'member' })).toBe(true);
+  });
+
+  it('refuses someone who has left the group', async () => {
+    const access = accessWith({ [`${MEMBERS_GROUP}:${MEMBER}`]: 'left' });
+    expect(await mayOpenPage(access, MEMBER, { chatId: MEMBERS_GROUP, askerId: MEMBER, requiredTier: 'member' })).toBe(false);
+  });
+
+  it('refuses a group the register does not list, even for a member of it', async () => {
+    const access = accessWith({ [`${OTHER_GROUP}:${MEMBER}`]: 'member' });
+    expect(await mayOpenPage(access, MEMBER, { chatId: OTHER_GROUP, askerId: MEMBER, requiredTier: 'member' })).toBe(false);
+  });
+
+  it('refuses when Telegram cannot answer', async () => {
+    const access = accessWith({ [`${EXEC_GROUP}:${EXEC}`]: new Error('network down') });
+    expect(await mayOpenPage(access, EXEC, { chatId: EXEC_GROUP, askerId: EXEC, requiredTier: 'exec' })).toBe(false);
+  });
+});

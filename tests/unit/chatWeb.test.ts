@@ -1,0 +1,1269 @@
+import { createHmac } from 'node:crypto';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
+import type { AccessRegister } from '../../src/accessRegister';
+import { AnswerDelivery } from '../../src/bot/answerDelivery';
+import { OPEN_FULL_ANSWER_BUTTON } from '../../src/copy';
+import { FIRST_ALLOCATED_CHAT_MESSAGE_ID } from '../../src/store/types';
+import { SUMMARY_DENIED, SUMMARY_UNREACHABLE } from '../../src/summaries/chatSummaries';
+import { PAGE_CSP, startWebServer, type WebServer } from '../../src/web/server';
+import { send, type Raw } from '../helpers/answerPageWeb';
+import { text, tool } from '../helpers/fakeModel';
+import { createHarness, GROUP_ID, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
+import { privateText } from '../helpers/telegram';
+
+afterAll(async () => {
+  if (usingPrisma()) await testPrisma().$disconnect();
+});
+
+const TOKEN = '123456:TEST-token-for-chat-api';
+const MEMBERS = -1001000000400;
+const OTHER_MEMBERS = -1001000000401;
+const register: AccessRegister = {
+  on: true,
+  groups: [
+    { key: 'superheroes', chatId: GROUP_ID, country: 'DE', kind: 'exec' },
+    { key: 'de-members', chatId: MEMBERS, country: 'DE', kind: 'members' },
+    { key: 'uk-members', chatId: OTHER_MEMBERS, country: 'DE', kind: 'members' },
+  ],
+  exec: [TG.amina.id, TG.bek.id],
+  brief: [],
+  mail: new Map(),
+  owner: TG.amina.id,
+  members: { dailyRequests: 5, maxAnswerTokens: 400 },
+};
+
+/** TG.amina is an exec, TG.member an officer (in the exec group), TG.stranger a plain member, TG.dilnoza has no tier. */
+const EXEC = TG.amina;
+const OFFICER = TG.member;
+const MEMBER = TG.stranger;
+const NO_TIER = TG.dilnoza;
+
+const REFUSED = JSON.stringify({ state: 'not_available' });
+const FIRST_ID = FIRST_ALLOCATED_CHAT_MESSAGE_ID;
+
+let server: WebServer | null = null;
+
+afterEach(async () => {
+  await server?.close();
+  server = null;
+  vi.restoreAllMocks();
+});
+
+interface Started {
+  h: Harness;
+  port: number;
+  /** Reads of the chat routes' clock, the sign-in check and the replay window included. */
+  clockReads: { count: number; onRead?: () => void };
+}
+
+const PAGES = { origin: 'rais.example.org', shortName: 'rais_app' };
+
+async function start(options: { chat?: boolean; pages?: boolean; siteDir?: string; sleep?: (ms: number) => Promise<void>; register?: AccessRegister } = {}): Promise<Started> {
+  const h = await createHarness({ register: options.register ?? register, ...(options.pages === true ? { pages: PAGES } : {}) });
+  h.tg.setStatus(MEMBERS, MEMBER.id, 'member');
+  h.tg.setStatus(MEMBERS, OFFICER.id, 'member');
+  const clockReads: Started['clockReads'] = { count: 0 };
+  const now = (): Date => {
+    clockReads.count += 1;
+    clockReads.onRead?.();
+    return h.now.value;
+  };
+  // A test that waits out a 429 differently from the harness gets its own delivery on the same transport and clock.
+  const delivery =
+    options.sleep === undefined
+      ? h.app.delivery
+      : new AnswerDelivery({ api: h.app.bot.api, access: h.app.access, store: h.app.answerDeps.store, clock: () => h.now.value, logger: h.logger, sleep: options.sleep });
+  server = await startWebServer({
+    port: 0,
+    logger: h.logger,
+    calendar: null,
+    ...(options.siteDir === undefined ? {} : { siteDir: options.siteDir }),
+    ...(options.chat === false
+      ? {}
+      : { chat: { answer: { ...h.app.answerDeps, botUsername: () => h.app.bot.botInfo.username }, delivery, botToken: TOKEN, now } }),
+  });
+  return { h, port: server.port, clockReads };
+}
+
+/** initData as Telegram signs it for the Mini App, issued a minute before the harness clock. */
+function signed(h: Harness, userId: number, token = TOKEN): string {
+  const fields: Record<string, string> = {
+    auth_date: String(Math.floor(h.now.value.getTime() / 1000) - 60),
+    user: JSON.stringify({ id: userId, first_name: 'Webuser' }),
+  };
+  const check = Object.keys(fields)
+    .sort()
+    .map((key) => `${key}=${fields[key]}`)
+    .join('\n');
+  const secret = createHmac('sha256', 'WebAppData').update(token).digest();
+  return new URLSearchParams({ ...fields, hash: createHmac('sha256', secret).update(check).digest('hex') }).toString();
+}
+
+const post = (port: number, action: string, body: unknown): Promise<Raw> =>
+  send(port, 'POST', `/api/chat/${action}`, JSON.stringify(body), { 'content-type': 'application/json' });
+
+const ask = (port: number, initData: string, question: string, clientId = 'client-0001'): Promise<Raw> => post(port, 'send', { initData, text: question, clientId });
+
+describe('chat send', () => {
+  it('answers a plain member on the member path', async () => {
+    const { h, port } = await start();
+    const exec = vi.spyOn(h.app.answerDeps.assistant, 'answer');
+    const member = vi.spyOn(h.app.answerDeps.assistant, 'answerMember');
+    h.model.script(text('Membership costs **20 EUR** a year.'));
+
+    const res = await ask(port, signed(h, MEMBER.id), '  how much is membership?  ');
+
+    expect(res.status).toBe(200);
+    expect(res.headers['cache-control']).toBe('no-store');
+    const at = h.now.value.toISOString();
+    expect(JSON.parse(res.body)).toEqual({
+      question: { id: FIRST_ID, at },
+      answer: { id: FIRST_ID + 1, at, markdown: 'Membership costs **20 EUR** a year.' },
+    });
+    expect(member).toHaveBeenCalledTimes(1);
+    expect(exec).not.toHaveBeenCalled();
+  });
+
+  it('answers an exec on the exec path', async () => {
+    const { h, port } = await start();
+    const exec = vi.spyOn(h.app.answerDeps.assistant, 'answer');
+    const member = vi.spyOn(h.app.answerDeps.assistant, 'answerMember');
+    h.model.script(text('The hall is booked for **Friday**.'));
+
+    const res = await ask(port, signed(h, EXEC.id), 'when is the hall booked?');
+
+    expect(res.status).toBe(200);
+    expect((JSON.parse(res.body) as { answer: { markdown: string } }).answer.markdown).toBe('The hall is booked for **Friday**.');
+    expect(exec).toHaveBeenCalledTimes(1);
+    expect(member).not.toHaveBeenCalled();
+  });
+
+  it('refuses a bad initData and a user without a tier with the same 403 body', async () => {
+    const { h, port } = await start();
+
+    const forged = await ask(port, signed(h, MEMBER.id, '999:other-token'), 'how much is membership?');
+    const noTier = await ask(port, signed(h, NO_TIER.id), 'how much is membership?');
+
+    expect(forged.status).toBe(403);
+    expect(noTier.status).toBe(403);
+    expect(forged.body).toBe(REFUSED);
+    expect(noTier.body).toBe(REFUSED);
+    expect(h.model.requests).toHaveLength(0);
+  });
+
+  it('refuses a missing or non-string initData on every chat action with the common 403', async () => {
+    const { h, port } = await start();
+
+    const refusals: Raw[] = [];
+    for (const action of ['send', 'history', 'targets', 'post']) {
+      refusals.push(await post(port, action, { text: 'how much is membership?', clientId: 'client-0001' }));
+      refusals.push(await post(port, action, { initData: 5, text: 'how much is membership?', clientId: 'client-0001' }));
+      refusals.push(await post(port, action, [signed(h, MEMBER.id)]));
+    }
+
+    expect(refusals.map((res) => res.status)).toEqual(Array.from({ length: 12 }, () => 403));
+    expect(new Set(refusals.map((res) => res.body))).toEqual(new Set([REFUSED]));
+    expect(h.model.requests).toHaveLength(0);
+  });
+
+  it('returns the first answer to a retried client id without asking the model again', async () => {
+    const { h, port } = await start();
+    h.model.script(text('Membership costs **20 EUR** a year.'));
+
+    const first = await ask(port, signed(h, MEMBER.id), 'how much is membership?', 'retry-abcdefgh');
+    const retry = await ask(port, signed(h, MEMBER.id), 'how much is membership?', 'retry-abcdefgh');
+
+    expect(first.status).toBe(200);
+    expect(retry.status).toBe(200);
+    expect(retry.body).toBe(first.body);
+    expect(h.model.requests).toHaveLength(1);
+  });
+
+  it('refuses the replay of an exec answer once its asker is only a member', async () => {
+    const { h, port } = await start();
+    h.tg.setStatus(GROUP_ID, TG.bek.id, 'administrator');
+    h.model.script(text('Exec-only answer.'));
+    const first = await ask(port, signed(h, TG.bek.id), 'exec question', 'demoted-0001');
+    h.tg.setStatus(GROUP_ID, TG.bek.id, 'left');
+    h.tg.setStatus(MEMBERS, TG.bek.id, 'member');
+
+    const retry = await ask(port, signed(h, TG.bek.id), 'exec question', 'demoted-0001');
+
+    expect(first.status).toBe(200);
+    expect(retry.status).toBe(403);
+    expect(retry.body).toBe(REFUSED);
+    expect(h.model.requests).toHaveLength(1);
+  });
+
+  it('keeps the answer back when the asker loses access while the model works', async () => {
+    const { h, port } = await start();
+    h.model.script(text('Membership costs **20 EUR** a year.'));
+    const assistant = h.app.answerDeps.assistant;
+    const original = assistant.answerMember.bind(assistant);
+    vi.spyOn(assistant, 'answerMember').mockImplementation(async (question) => {
+      h.tg.setStatus(MEMBERS, MEMBER.id, 'left');
+      return original(question);
+    });
+
+    const res = await ask(port, signed(h, MEMBER.id), 'how much is membership?', 'lost-access-001');
+
+    expect(res.status).toBe(403);
+    expect(res.body).toBe(REFUSED);
+  });
+
+  it('refuses a replay from a user whose access was revoked, while the first turn is still running', async () => {
+    const { h, port } = await start();
+    h.model.script(text('Membership costs **20 EUR** a year.'));
+    const assistant = h.app.answerDeps.assistant;
+    const original = assistant.answerMember.bind(assistant);
+    let entered!: () => void;
+    const modelEntered = new Promise<void>((resolve) => (entered = resolve));
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    vi.spyOn(assistant, 'answerMember').mockImplementation(async (question) => {
+      entered();
+      await gate;
+      return original(question);
+    });
+
+    const first = ask(port, signed(h, MEMBER.id), 'how much is membership?', 'revoked-0001');
+    await modelEntered;
+    h.tg.setStatus(MEMBERS, MEMBER.id, 'left');
+    const retry = await ask(port, signed(h, MEMBER.id), 'how much is membership?', 'revoked-0001');
+
+    expect(retry.status).toBe(403);
+    expect(retry.body).toBe(REFUSED);
+    release();
+    await first;
+  });
+
+  it('makes a retry that arrives while the first send runs wait for it instead of asking again', async () => {
+    const { h, port, clockReads } = await start();
+    h.model.script(text('Membership costs **20 EUR** a year.'));
+    const assistant = h.app.answerDeps.assistant;
+    const original = assistant.answerMember.bind(assistant);
+    let entered!: () => void;
+    const modelEntered = new Promise<void>((resolve) => (entered = resolve));
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    vi.spyOn(assistant, 'answerMember').mockImplementation(async (question) => {
+      entered();
+      await gate;
+      return original(question);
+    });
+
+    const first = ask(port, signed(h, MEMBER.id), 'how much is membership?', 'inflight-0001');
+    await modelEntered;
+    // The retry reads the clock for the rate limit, the sign-in age and the replay window; after the third read it looks the client id up synchronously.
+    const readsBefore = clockReads.count;
+    const retryLookedUp = new Promise<void>((resolve) => {
+      clockReads.onRead = () => {
+        if (clockReads.count - readsBefore >= 3) queueMicrotask(resolve);
+      };
+    });
+    const retry = ask(port, signed(h, MEMBER.id), 'how much is membership?', 'inflight-0001');
+    await retryLookedUp;
+    release();
+    const [one, two] = await Promise.all([first, retry]);
+
+    expect(one.status).toBe(200);
+    expect(two.body).toBe(one.body);
+    expect(h.model.requests).toHaveLength(1);
+  });
+
+  it('refuses empty text, text over 4000 characters and a malformed client id with 400', async () => {
+    const { h, port } = await start();
+    const initData = signed(h, MEMBER.id);
+
+    const bad = [
+      await ask(port, initData, '   '),
+      await ask(port, initData, 'x'.repeat(4001)),
+      await ask(port, initData, 'a question', 'short'),
+      await ask(port, initData, 'a question', 'has space in it'),
+    ];
+
+    expect(bad.map((res) => res.status)).toEqual([400, 400, 400, 400]);
+    expect(h.model.requests).toHaveLength(0);
+  });
+
+  it('answers 404 when the chat is not configured', async () => {
+    const { h, port } = await start({ chat: false });
+
+    const res = await ask(port, signed(h, MEMBER.id), 'how much is membership?');
+
+    expect(res.status).toBe(404);
+  });
+
+  it('never logs the question text or the initData', async () => {
+    const { h, port } = await start();
+    h.model.script(text('Membership costs **20 EUR** a year.'));
+    const initData = signed(h, MEMBER.id);
+    const hash = new URLSearchParams(initData).get('hash')!;
+
+    const res = await ask(port, initData, 'what is the zebracorn quota?');
+
+    expect(res.status).toBe(200);
+    const logged = h.logs.join('\n');
+    expect(logged).toContain('"event":"chat_request"');
+    expect(logged).not.toContain('zebracorn');
+    expect(logged).not.toContain(hash);
+    expect(logged).not.toContain('Webuser');
+  });
+});
+
+describe('chat history', () => {
+  it('returns the Telegram and the web turns of the user in time order, and no one else’s rows', async () => {
+    const { h, port } = await start();
+    h.model.script(text('Officer answer.'));
+    await h.send(privateText(OFFICER, 'officer question', { date: Math.floor(h.now.value.getTime() / 1000) }));
+    h.model.script(text('First answer.'));
+    await h.send(privateText(MEMBER, 'first question', { date: Math.floor(h.now.value.getTime() / 1000) }));
+    const telegramAt = h.now.value.toISOString();
+    h.now.value = new Date(h.now.value.getTime() + 60_000);
+    h.model.script(text('Second answer.'));
+    await ask(port, signed(h, MEMBER.id), 'second question');
+    const webAt = h.now.value.toISOString();
+
+    const res = await post(port, 'history', { initData: signed(h, MEMBER.id) });
+
+    expect(res.status).toBe(200);
+    const rows = (JSON.parse(res.body) as { rows: { id: number; role: string; at: string; markdown: string }[] }).rows;
+    expect(rows.map(({ role, at, markdown }) => ({ role, at, markdown }))).toEqual([
+      { role: 'user', at: telegramAt, markdown: 'first question' },
+      { role: 'rais', at: telegramAt, markdown: 'First answer.' },
+      { role: 'user', at: webAt, markdown: 'second question' },
+      { role: 'rais', at: webAt, markdown: 'Second answer.' },
+    ]);
+    expect(rows.slice(2).map((row) => row.id)).toEqual([FIRST_ID, FIRST_ID + 1]);
+  });
+
+  it('keeps an answer given in the exec tier from a user who is now a member', async () => {
+    const { h, port } = await start();
+    h.tg.setStatus(GROUP_ID, TG.bek.id, 'administrator');
+    h.model.script(text('Exec-only answer.'));
+    await ask(port, signed(h, TG.bek.id), 'exec question');
+    h.tg.setStatus(GROUP_ID, TG.bek.id, 'left');
+    h.tg.setStatus(MEMBERS, TG.bek.id, 'member');
+    h.now.value = new Date(h.now.value.getTime() + 2 * 60_000);
+
+    const res = await post(port, 'history', { initData: signed(h, TG.bek.id) });
+
+    expect(res.status).toBe(200);
+    expect((JSON.parse(res.body) as { rows: { role: string; markdown: string }[] }).rows.map(({ role, markdown }) => ({ role, markdown }))).toEqual([
+      { role: 'user', markdown: 'exec question' },
+    ]);
+  });
+
+  it('hides an officer’s answer from history once its asker is only a member', async () => {
+    const { h, port } = await start();
+    h.model.script(text('Officer-only answer.'));
+    await ask(port, signed(h, OFFICER.id), 'officer question');
+    h.tg.setStatus(GROUP_ID, OFFICER.id, 'left');
+
+    const res = await post(port, 'history', { initData: signed(h, OFFICER.id) });
+
+    expect(res.status).toBe(200);
+    expect((JSON.parse(res.body) as { rows: { role: string; markdown: string }[] }).rows.map(({ role, markdown }) => ({ role, markdown }))).toEqual([
+      { role: 'user', markdown: 'officer question' },
+    ]);
+  });
+
+  describe('the daily question limit', () => {
+    const capped: AccessRegister = { ...register, members: { dailyRequests: 2, maxAnswerTokens: 400 } };
+    const historyOf = async (port: number, h: Harness, who: number) => JSON.parse((await post(port, 'history', { initData: signed(h, who) })).body) as { limit?: boolean; rows: { role: string; markdown: string }[] };
+
+    it('leaves the limit out one question under the daily cap', async () => {
+      const { h, port } = await start({ register: capped });
+      h.model.repeat(text('ok'));
+      await ask(port, signed(h, MEMBER.id), 'question one', 'client-0001');
+
+      const history = await historyOf(port, h, MEMBER.id);
+
+      expect(history.limit).toBeUndefined();
+      expect(history.rows.map((row) => row.markdown)).toEqual(['question one', 'ok']);
+    });
+
+    it('reports the limit once the daily cap is used up', async () => {
+      const { h, port } = await start({ register: capped });
+      h.model.repeat(text('ok'));
+      await ask(port, signed(h, MEMBER.id), 'question one', 'client-0001');
+      await ask(port, signed(h, MEMBER.id), 'question two', 'client-0002');
+
+      const history = await historyOf(port, h, MEMBER.id);
+
+      expect(history.limit).toBe(true);
+    });
+
+    it('reports the limit to an officer as well', async () => {
+      const { h, port } = await start({ register: capped });
+      h.model.repeat(text('ok'));
+      await ask(port, signed(h, OFFICER.id), 'question one', 'client-0001');
+      await ask(port, signed(h, OFFICER.id), 'question two', 'client-0002');
+
+      expect((await historyOf(port, h, OFFICER.id)).limit).toBe(true);
+    });
+
+    it('never reports a limit for an exec, even with an exhausted member counter for the same id', async () => {
+      const { h, port } = await start({ register: capped });
+      h.model.repeat(text('ok'));
+      const day = '2026-11-08';
+      await h.rawStore.takeMemberRequest(EXEC.id, day, 2);
+      await h.rawStore.takeMemberRequest(EXEC.id, day, 2);
+      expect(await h.rawStore.memberRequestsUsed(EXEC.id, day)).toBe(2);
+
+      const history = await historyOf(port, h, EXEC.id);
+      const sent = await ask(port, signed(h, EXEC.id), 'a question', 'client-0001');
+
+      expect(history.limit).toBeUndefined();
+      expect(sent.status).toBe(200);
+      expect((JSON.parse(sent.body) as { answer: { markdown: string }; notice?: string })).toMatchObject({ answer: { markdown: 'ok' } });
+      expect(JSON.parse(sent.body)).not.toHaveProperty('notice');
+    });
+
+    it('answers a question over the cap with the limit and no question, and keeps it out of the history', async () => {
+      const { h, port } = await start({ register: capped });
+      h.model.repeat(text('ok'));
+      await ask(port, signed(h, MEMBER.id), 'question one', 'client-0001');
+      await ask(port, signed(h, MEMBER.id), 'question two', 'client-0002');
+
+      const third = await ask(port, signed(h, MEMBER.id), 'question three', 'client-0003');
+
+      expect(third.status).toBe(200);
+      expect(JSON.parse(third.body)).toEqual({ answer: null, notice: 'limit' });
+      expect((await historyOf(port, h, MEMBER.id)).rows.map((row) => row.markdown)).toEqual(['question one', 'ok', 'question two', 'ok']);
+    });
+
+    it('answers 500 and stores nothing when the daily request slot cannot be claimed', async () => {
+      const { h, port } = await start({ register: capped });
+      h.model.repeat(text('ok'));
+      h.failStore('takeMemberRequestQuiet');
+
+      const res = await ask(port, signed(h, MEMBER.id), 'question one', 'client-0001');
+
+      expect(res.status).toBe(500);
+      expect(JSON.parse(res.body)).toEqual({ state: 'error' });
+      expect((await historyOf(port, h, MEMBER.id)).rows).toEqual([]);
+      expect(h.model.requests).toHaveLength(0);
+    });
+
+    it('leaves the one-time over-cap notice of the Telegram chat unused when a web send is refused for the cap', async () => {
+      const { h, port } = await start({ register: capped });
+      h.model.repeat(text('ok'));
+      await ask(port, signed(h, MEMBER.id), 'question one', 'client-0001');
+      await ask(port, signed(h, MEMBER.id), 'question two', 'client-0002');
+
+      const over = await ask(port, signed(h, MEMBER.id), 'question three', 'client-0003');
+      const overAgain = await ask(port, signed(h, MEMBER.id), 'question four', 'client-0004');
+
+      expect(JSON.parse(over.body)).toEqual({ answer: null, notice: 'limit' });
+      expect(JSON.parse(overAgain.body)).toEqual({ answer: null, notice: 'limit' });
+      expect(await h.rawStore.takeMemberRequest(MEMBER.id, '2026-11-08', 2)).toBe('capped');
+      expect(await h.rawStore.takeMemberRequest(MEMBER.id, '2026-11-08', 2)).toBe('silent');
+    });
+
+    it('takes one daily slot for a send that failed after the claim and is retried with the same client id', async () => {
+      const { h, port } = await start({ register: capped });
+      h.model.repeat(text('ok'));
+      h.failStore('allocateChatMessageId');
+
+      const first = await ask(port, signed(h, MEMBER.id), 'question one', 'client-0001');
+      const retry = await ask(port, signed(h, MEMBER.id), 'question one', 'client-0001');
+
+      expect(first.status).toBe(500);
+      expect(retry.status).toBe(200);
+      expect(JSON.parse(retry.body)).toMatchObject({ answer: { markdown: 'ok' } });
+      expect(await h.rawStore.memberRequestsUsed(MEMBER.id, '2026-11-08')).toBe(1);
+    });
+
+    it('takes one daily slot for a send whose retry follows two failures before the answer', async () => {
+      const { h, port } = await start({ register: capped });
+      h.model.repeat(text('ok'));
+      h.failStore('allocateChatMessageId', 2);
+
+      await ask(port, signed(h, MEMBER.id), 'question one', 'client-0001');
+      await ask(port, signed(h, MEMBER.id), 'question one', 'client-0001');
+      const third = await ask(port, signed(h, MEMBER.id), 'question one', 'client-0001');
+
+      expect(third.status).toBe(200);
+      expect(await h.rawStore.memberRequestsUsed(MEMBER.id, '2026-11-08')).toBe(1);
+    });
+
+    it('takes a second slot for a new client id after a failed send', async () => {
+      const { h, port } = await start({ register: capped });
+      h.model.repeat(text('ok'));
+      h.failStore('allocateChatMessageId');
+
+      await ask(port, signed(h, MEMBER.id), 'question one', 'client-0001');
+      await ask(port, signed(h, MEMBER.id), 'question one', 'client-0002');
+
+      expect(await h.rawStore.memberRequestsUsed(MEMBER.id, '2026-11-08')).toBe(2);
+    });
+
+    it('answers the canonical 403, not a 500, when access was lost and the slot could not be claimed', async () => {
+      const { h, port } = await start({ register: capped });
+      h.model.repeat(text('ok'));
+      h.failStore('takeMemberRequestQuiet');
+      h.onStore('takeMemberRequestQuiet', () => {
+        h.tg.setStatus(MEMBERS, MEMBER.id, 'left');
+      });
+
+      const res = await ask(port, signed(h, MEMBER.id), 'question one', 'client-0001');
+
+      expect(res.status).toBe(403);
+      expect(res.body).toBe(REFUSED);
+    });
+
+    it('answers the canonical 403, not a 500, when an officer drops to member while the slot could not be claimed', async () => {
+      const { h, port } = await start({ register: capped });
+      h.model.repeat(text('ok'));
+      h.failStore('takeMemberRequestQuiet');
+      h.onStore('takeMemberRequestQuiet', () => {
+        h.tg.setStatus(GROUP_ID, OFFICER.id, 'left');
+      });
+
+      const res = await ask(port, signed(h, OFFICER.id), 'officer question', 'client-0001');
+
+      expect(res.status).toBe(403);
+      expect(res.body).toBe(REFUSED);
+    });
+
+    it('answers the canonical 403, not a 500, when access was lost and the turn failed after the claim', async () => {
+      const { h, port } = await start({ register: capped });
+      h.model.repeat(text('ok'));
+      h.failStore('allocateChatMessageId');
+      h.onStore('allocateChatMessageId', () => {
+        h.tg.setStatus(MEMBERS, MEMBER.id, 'left');
+      });
+
+      const res = await ask(port, signed(h, MEMBER.id), 'question one', 'client-0001');
+
+      expect(res.status).toBe(403);
+      expect(res.body).toBe(REFUSED);
+    });
+  });
+
+  it('refuses a user without a tier with the same 403 body', async () => {
+    const { h, port } = await start();
+
+    const res = await post(port, 'history', { initData: signed(h, NO_TIER.id) });
+
+    expect(res.status).toBe(403);
+    expect(res.body).toBe(REFUSED);
+  });
+});
+
+describe('chat targets', () => {
+  it('lists only the members groups a plain member is in', async () => {
+    const { h, port } = await start();
+
+    const res = await post(port, 'targets', { initData: signed(h, MEMBER.id) });
+
+    expect(res.status).toBe(200);
+    expect(JSON.parse(res.body)).toEqual([{ chatId: MEMBERS, title: 'de-members' }]);
+  });
+
+  it('lists only exec groups to an officer and an exec, even when they are in a members group', async () => {
+    const { h, port } = await start();
+    h.tg.setStatus(MEMBERS, EXEC.id, 'member');
+
+    const officer = await post(port, 'targets', { initData: signed(h, OFFICER.id) });
+    const exec = await post(port, 'targets', { initData: signed(h, EXEC.id) });
+
+    expect(JSON.parse(officer.body)).toEqual([{ chatId: GROUP_ID, title: 'superheroes' }]);
+    expect(JSON.parse(exec.body)).toEqual([{ chatId: GROUP_ID, title: 'superheroes' }]);
+  });
+});
+
+/** Asks through the web chat and returns the id of Rais's answer. */
+async function answered(h: Harness, port: number, userId: number, reply: string, clientId: string): Promise<number> {
+  h.model.script(text(reply));
+  const res = await ask(port, signed(h, userId), 'a question', clientId);
+  expect(res.status).toBe(200);
+  return (JSON.parse(res.body) as { answer: { id: number } }).answer.id;
+}
+
+const share = (h: Harness, port: number, userId: number, answerId: number, targetChatId: number): Promise<Raw> =>
+  post(port, 'post', { initData: signed(h, userId), answerId, targetChatId });
+
+const SUMMARY = '**4 people, 2 things open**: catering and the poster.';
+const SUMMARY_HTML = '<b>4 people, 2 things open</b>: catering and the poster.';
+const NOTES = Array.from({ length: 24 }, (_, i) => `- Note ${String(i).padStart(2, '0')}: padding that keeps the details long`).join('\n');
+const DETAILS = `**Team**\n- Odil: lead\n- Jasurbek: logistics\n\n**Notes**\n${NOTES}`;
+const LONG = `${SUMMARY}\n---details---\n${DETAILS}`;
+const GROUP_URL = /^https:\/\/t\.me\/raisbobo_test_bot\/rais_app\?startapp=([A-Za-z0-9_-]{22})$/;
+
+const INFOCOM = -1001000000402;
+const summaryRegister: AccessRegister = { ...register, groups: [...register.groups, { key: 'de-infocom', chatId: INFOCOM, country: 'DE', kind: 'exec', branch: 'DE', team: 'infocom' }] };
+
+/** The exec holds the DE infocom executive role that lets them summarise that chat. */
+async function grantInfocomRole(h: Harness): Promise<void> {
+  await h.rawStore.insertRegisterPerson({ name: 'Amina', telegramId: EXEC.id, source: 'card', now: h.now.value });
+  await h.rawStore.replaceStructureRoles('DE', [{ name: 'Amina', branch: 'DE', team: 'infocom', role: 'Head of InfoCom', level: 'executive', toConfirm: false }], h.now.value, h.now.value);
+}
+
+const revokeInfocomRole = async (h: Harness): Promise<void> => {
+  await h.rawStore.replaceStructureRoles('DE', [], h.now.value, h.now.value);
+};
+
+describe('chat send of a summary', () => {
+  async function summaryStart(): Promise<Started> {
+    const started = await start({ register: summaryRegister });
+    await grantInfocomRole(started.h);
+    await started.h.rawStore.recordChatMessage({ chatId: INFOCOM, threadId: null, messageId: 9001, senderId: TG.bek.id, senderName: 'Bek', chatTitle: null, date: started.h.now.value, text: 'We agreed on the spring poster.' });
+    return started;
+  }
+
+  it('returns the summary while the asker keeps the role that grants the chat', async () => {
+    const { h, port } = await summaryStart();
+    h.model.script(tool('summarize_chat', { chat: 'DE Infocom' }), text('The zebrasummary was agreed.'));
+
+    const res = await ask(port, signed(h, EXEC.id), 'what happened in DE Infocom?', 'summary-ok-001');
+
+    expect(res.status).toBe(200);
+    expect((JSON.parse(res.body) as { answer: { markdown: string } }).answer.markdown).toContain('The zebrasummary was agreed.');
+  });
+
+  it('answers an out-of-scope summary request with the denial text, not a refusal, while the asker keeps chat access', async () => {
+    const { h, port } = await summaryStart();
+    await revokeInfocomRole(h);
+    h.model.script(tool('summarize_chat', { chat: 'DE Infocom' }));
+
+    const res = await ask(port, signed(h, EXEC.id), 'what happened in DE Infocom?', 'summary-deny-01');
+
+    expect(res.status).toBe(200);
+    const answer = (JSON.parse(res.body) as { answer: { markdown: string } }).answer.markdown;
+    expect(answer).toBe(SUMMARY_DENIED);
+  });
+
+  it('reads the tier and the summary scope of a replayed summary together before deciding', async () => {
+    const { h, port } = await summaryStart();
+    h.model.script(tool('summarize_chat', { chat: 'DE Infocom' }), text('The zebrasummary was agreed.'));
+    const first = await ask(port, signed(h, EXEC.id), 'what happened in DE Infocom?', 'summary-conc-01');
+    const store = h.app.answerDeps.store;
+    const original = store.listStructureRoles.bind(store);
+    let rolesStarted = false;
+    vi.spyOn(store, 'listStructureRoles').mockImplementation(() => {
+      rolesStarted = true;
+      return original();
+    });
+    const rolesStartedAtRelease: boolean[] = [];
+    h.tg.onCall = (method) => {
+      if (method !== 'getChatMember') return undefined;
+      return new Promise<void>((release) => {
+        const done = (): void => {
+          rolesStartedAtRelease.push(rolesStarted);
+          release();
+        };
+        if (rolesStarted) done();
+        else setImmediate(done);
+      });
+    };
+
+    const replay = await ask(port, signed(h, EXEC.id), 'what happened in DE Infocom?', 'summary-conc-01');
+
+    expect(first.status).toBe(200);
+    expect(replay.status).toBe(200);
+    expect(rolesStartedAtRelease.at(-1)).toBe(true);
+  });
+
+  it('refuses a summary whose granting role was removed while it was generated, though the asker keeps their tier', async () => {
+    const { h, port } = await summaryStart();
+    h.model.script(tool('summarize_chat', { chat: 'DE Infocom' }), async () => {
+      await revokeInfocomRole(h);
+      return text('The zebrasummary was agreed.');
+    });
+
+    const res = await ask(port, signed(h, EXEC.id), 'what happened in DE Infocom?', 'summary-gone-01');
+
+    expect(res.status).toBe(403);
+    expect(res.body).toBe(REFUSED);
+  });
+
+  it('refuses a summary whose scope was revoked while the chat was probed, instead of telling the asker the chat is unreachable', async () => {
+    const { h, port } = await summaryStart();
+    h.tg.failNext('getChat', 400, 'Bad Request: chat not found', INFOCOM);
+    h.tg.onCall = async (method) => {
+      if (method === 'getChat') await revokeInfocomRole(h);
+    };
+    h.model.script(tool('summarize_chat', { chat: 'DE Infocom' }), text('It cannot be reached.'));
+
+    const res = await ask(port, signed(h, EXEC.id), 'what happened in DE Infocom?', 'summary-unreach1');
+
+    expect(res.status).toBe(403);
+    expect(res.body).toBe(REFUSED);
+    expect(res.body).not.toContain(SUMMARY_UNREACHABLE);
+  });
+
+  it('refuses the replay of a summary once the granting role was removed within the replay window', async () => {
+    const { h, port } = await summaryStart();
+    h.model.script(tool('summarize_chat', { chat: 'DE Infocom' }), text('The zebrasummary was agreed.'));
+    const first = await ask(port, signed(h, EXEC.id), 'what happened in DE Infocom?', 'summary-replay1');
+    await revokeInfocomRole(h);
+
+    const replay = await ask(port, signed(h, EXEC.id), 'what happened in DE Infocom?', 'summary-replay1');
+
+    expect(first.status).toBe(200);
+    expect(replay.status).toBe(403);
+    expect(replay.body).toBe(REFUSED);
+  });
+});
+
+describe('chat post', () => {
+  it('posts a plain member’s answer into a members group they are in, without keeping it in the group’s memory', async () => {
+    const { h, port } = await start();
+    const answerId = await answered(h, port, MEMBER.id, 'Membership costs **20 EUR** a year.', 'post-allowed-01');
+
+    const res = await share(h, port, MEMBER.id, answerId, MEMBERS);
+
+    expect(res.status).toBe(200);
+    const sent = h.tg.messagesTo(MEMBERS);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.payload.chat_id).toBe(MEMBERS);
+    expect(sent[0]!.payload.text).toBe('Membership costs <b>20 EUR</b> a year.');
+    const { messageId } = JSON.parse(res.body) as { messageId: number };
+    expect(h.tg.latestShown(MEMBERS).messageId).toBe(messageId);
+    expect(await h.rawStore.getChatMessage(MEMBERS, messageId)).toBeNull();
+  });
+
+  it('posts a page answer as its summary with the button to a group page the group can open', async () => {
+    const { h, port } = await start({ pages: true });
+    const answerId = await answered(h, port, MEMBER.id, LONG, 'post-page-0001');
+
+    const res = await share(h, port, MEMBER.id, answerId, MEMBERS);
+
+    expect(res.status).toBe(200);
+    expect(h.tg.messagesTo(MEMBERS).map((message) => message.payload.text)).toEqual([SUMMARY_HTML]);
+    const { buttons } = h.tg.latestShown(MEMBERS);
+    expect(buttons).toHaveLength(1);
+    expect(buttons[0]!.text).toBe(OPEN_FULL_ANSWER_BUTTON);
+    const id = GROUP_URL.exec(buttons[0]!.url ?? '')?.[1];
+    expect(id).toBeDefined();
+    expect(await h.rawStore.getAnswerPage(id!)).toMatchObject({
+      chatId: MEMBERS,
+      askerId: MEMBER.id,
+      threadId: null,
+      requiredTier: 'member',
+      markdown: `${SUMMARY}\n\n${DETAILS}`,
+    });
+  });
+
+  it('refuses a poster who has left the target group', async () => {
+    const { h, port } = await start();
+    h.tg.setStatus(OTHER_MEMBERS, MEMBER.id, 'member');
+    const answerId = await answered(h, port, MEMBER.id, 'Membership costs 20 EUR a year.', 'post-left-0001');
+    h.tg.setStatus(OTHER_MEMBERS, MEMBER.id, 'left');
+
+    const res = await share(h, port, MEMBER.id, answerId, OTHER_MEMBERS);
+
+    expect(res.status).toBe(403);
+    expect(res.body).toBe(REFUSED);
+    expect(h.tg.messagesTo(OTHER_MEMBERS)).toEqual([]);
+  });
+
+  it('refuses an exec answer into a members group', async () => {
+    const { h, port } = await start();
+    h.tg.setStatus(MEMBERS, EXEC.id, 'member');
+    const answerId = await answered(h, port, EXEC.id, 'The hall is booked on Friday.', 'post-exec-0001');
+
+    const res = await share(h, port, EXEC.id, answerId, MEMBERS);
+
+    expect(res.status).toBe(403);
+    expect(res.body).toBe(REFUSED);
+    expect(h.tg.messagesTo(MEMBERS)).toEqual([]);
+  });
+
+  it('refuses an officer’s member answer into a members group', async () => {
+    const { h, port } = await start();
+    const answerId = await answered(h, port, OFFICER.id, 'Membership costs 20 EUR a year.', 'post-officer-01');
+
+    const res = await share(h, port, OFFICER.id, answerId, MEMBERS);
+
+    expect(res.status).toBe(403);
+    expect(res.body).toBe(REFUSED);
+    expect(h.tg.messagesTo(MEMBERS)).toEqual([]);
+  });
+
+  it('refuses an officer’s answer into a members group once its asker is only a member', async () => {
+    const { h, port } = await start();
+    const answerId = await answered(h, port, OFFICER.id, 'Membership costs 20 EUR a year.', 'post-demoted-01');
+    expect((await h.rawStore.getChatMessage(OFFICER.id, answerId))?.answerRank).toBe('officer');
+    h.tg.setStatus(GROUP_ID, OFFICER.id, 'left');
+
+    const res = await share(h, port, OFFICER.id, answerId, MEMBERS);
+
+    expect(res.status).toBe(403);
+    expect(res.body).toBe(REFUSED);
+    expect(h.tg.messagesTo(MEMBERS)).toEqual([]);
+  });
+
+  it('refuses a post whose poster leaves the target group between the check and the send', async () => {
+    const { h, port } = await start({ pages: true });
+    const answerId = await answered(h, port, MEMBER.id, LONG, 'post-leaves-001');
+    const store = h.app.answerDeps.store;
+    const original = store.createAnswerPage.bind(store);
+    vi.spyOn(store, 'createAnswerPage').mockImplementation(async (page) => {
+      h.tg.setStatus(MEMBERS, MEMBER.id, 'left');
+      return original(page);
+    });
+
+    const res = await share(h, port, MEMBER.id, answerId, MEMBERS);
+
+    expect(res.status).toBe(403);
+    expect(res.body).toBe(REFUSED);
+    expect(h.tg.messagesTo(MEMBERS)).toEqual([]);
+  });
+
+  it('refuses a page answer whose page is past 30 days before the purge removes it', async () => {
+    const { h, port } = await start({ pages: true });
+    const answerId = await answered(h, port, MEMBER.id, LONG, 'post-expired-01');
+    h.now.value = new Date(h.now.value.getTime() + 31 * 24 * 60 * 60 * 1000);
+
+    const res = await share(h, port, MEMBER.id, answerId, MEMBERS);
+
+    expect(res.status).toBe(403);
+    expect(res.body).toBe(REFUSED);
+    expect(h.tg.messagesTo(MEMBERS)).toEqual([]);
+  });
+
+  it('waits out a 429 on a post and sends it once the poster still holds access', async () => {
+    const waits: number[] = [];
+    const { h, port } = await start({ sleep: (ms) => (waits.push(ms), Promise.resolve()) });
+    const answerId = await answered(h, port, MEMBER.id, 'Membership costs 20 EUR a year.', 'post-429-ok-001');
+    h.tg.rateLimitNext('sendMessage', 5);
+
+    const res = await share(h, port, MEMBER.id, answerId, MEMBERS);
+
+    expect(res.status).toBe(200);
+    expect(waits).toEqual([5000]);
+    expect(h.tg.messagesTo(MEMBERS).map((message) => message.payload.text)).toEqual(['Membership costs 20 EUR a year.']);
+  });
+
+  it('sends nothing after a 429 wait during which the poster left the target group', async () => {
+    const leave = { run: (): void => undefined };
+    const { h, port } = await start({ sleep: () => (leave.run(), Promise.resolve()) });
+    leave.run = () => h.tg.setStatus(MEMBERS, MEMBER.id, 'left');
+    const answerId = await answered(h, port, MEMBER.id, 'Membership costs 20 EUR a year.', 'post-429-left-1');
+    h.tg.rateLimitNext('sendMessage', 5);
+
+    const res = await share(h, port, MEMBER.id, answerId, MEMBERS);
+
+    expect(res.status).toBe(403);
+    expect(res.body).toBe(REFUSED);
+    expect(h.tg.messagesTo(MEMBERS)).toEqual([]);
+  });
+
+  it('refuses a page answer whose page passes 30 days between the check and the send', async () => {
+    const { h, port } = await start({ pages: true });
+    const answerId = await answered(h, port, MEMBER.id, LONG, 'post-ages-00001');
+    h.now.value = new Date(h.now.value.getTime() + 30 * 24 * 60 * 60 * 1000 - 1);
+    const store = h.app.answerDeps.store;
+    const original = store.createAnswerPage.bind(store);
+    vi.spyOn(store, 'createAnswerPage').mockImplementation(async (page) => {
+      h.now.value = new Date(h.now.value.getTime() + 2);
+      return original(page);
+    });
+
+    const res = await share(h, port, MEMBER.id, answerId, MEMBERS);
+
+    expect(res.status).toBe(403);
+    expect(res.body).toBe(REFUSED);
+    expect(h.tg.messagesTo(MEMBERS)).toEqual([]);
+  });
+
+  it('deletes the group page of a post refused after the page was stored', async () => {
+    const { h, port } = await start({ pages: true });
+    const answerId = await answered(h, port, MEMBER.id, LONG, 'post-dropped-01');
+    const store = h.app.answerDeps.store;
+    const original = store.createAnswerPage.bind(store);
+    const created: string[] = [];
+    vi.spyOn(store, 'createAnswerPage').mockImplementation(async (page) => {
+      created.push(page.id);
+      h.tg.setStatus(MEMBERS, MEMBER.id, 'left');
+      return original(page);
+    });
+
+    const res = await share(h, port, MEMBER.id, answerId, MEMBERS);
+
+    expect(res.status).toBe(403);
+    expect(created).toHaveLength(1);
+    expect(await h.rawStore.getAnswerPage(created[0]!)).toBeNull();
+  });
+
+  it('refuses a page post whose page passes 30 days during the guard lookups, sends nothing and deletes the page', async () => {
+    const { h, port } = await start({ pages: true });
+    const answerId = await answered(h, port, MEMBER.id, LONG, 'post-guard-0001');
+    h.now.value = new Date(h.now.value.getTime() + 30 * 24 * 60 * 60 * 1000 - 1);
+    const store = h.app.answerDeps.store;
+    const original = store.createAnswerPage.bind(store);
+    const created: string[] = [];
+    let armed = false;
+    vi.spyOn(store, 'createAnswerPage').mockImplementation(async (page) => {
+      created.push(page.id);
+      armed = true;
+      return original(page);
+    });
+    // The target membership lookup is the last of the decision (the poster's tier takes two before it): the page expires there.
+    let lookups = 0;
+    h.tg.onCall = (method) => {
+      if (!armed || method !== 'getChatMember') return;
+      lookups += 1;
+      if (lookups === 3) h.now.value = new Date(h.now.value.getTime() + 2);
+    };
+
+    const res = await share(h, port, MEMBER.id, answerId, MEMBERS);
+
+    expect(res.status).toBe(403);
+    expect(res.body).toBe(REFUSED);
+    expect(h.tg.messagesTo(MEMBERS)).toEqual([]);
+    expect(created).toHaveLength(1);
+    expect(await h.rawStore.getAnswerPage(created[0]!)).toBeNull();
+  });
+
+  it('refuses a page post whose membership lookup right before the send gives no answer, sends nothing and deletes the page', async () => {
+    const { h, port } = await start({ pages: true });
+    const answerId = await answered(h, port, MEMBER.id, LONG, 'post-lookup-001');
+    const store = h.app.answerDeps.store;
+    const original = store.createAnswerPage.bind(store);
+    const created: string[] = [];
+    let armed = false;
+    let lookups = 0;
+    // The decision reads the poster's tier first, then the target membership last: that last lookup gets no answer.
+    h.tg.onCall = (method) => {
+      if (!armed || method !== 'getChatMember') return;
+      lookups += 1;
+      if (lookups === 3) h.tg.failNext('getChatMember', 500, 'Internal Server Error');
+    };
+    vi.spyOn(store, 'createAnswerPage').mockImplementation(async (page) => {
+      created.push(page.id);
+      armed = true;
+      return original(page);
+    });
+
+    const res = await share(h, port, MEMBER.id, answerId, MEMBERS);
+
+    expect(res.status).toBe(403);
+    expect(res.body).toBe(REFUSED);
+    expect(h.tg.messagesTo(MEMBERS)).toEqual([]);
+    expect(created).toHaveLength(1);
+    expect(await h.rawStore.getAnswerPage(created[0]!)).toBeNull();
+  });
+
+  it.each([
+    { name: 'refused by the audience check before the send', retained: false, arrange: (h: Harness) => h.tg.setStatus(MEMBERS, MEMBER.id, 'left') },
+    { name: 'rejected by Telegram', retained: false, arrange: (h: Harness) => h.tg.failNext('sendMessage', 403, 'Forbidden: bot was kicked from the supergroup chat') },
+    { name: 'timed out without an answer from Telegram', retained: true, arrange: (h: Harness) => h.tg.throwNext('sendMessage') },
+    { name: 'acknowledged by Telegram', retained: true, arrange: () => undefined },
+  ])('group page of a post is retained=$retained when its button message is $name', async ({ retained, arrange }) => {
+    const { h, port } = await start({ pages: true });
+    const answerId = await answered(h, port, MEMBER.id, LONG, 'post-fate-00001');
+    const store = h.app.answerDeps.store;
+    const original = store.createAnswerPage.bind(store);
+    const created: string[] = [];
+    vi.spyOn(store, 'createAnswerPage').mockImplementation(async (page) => {
+      created.push(page.id);
+      arrange(h);
+      return original(page);
+    });
+
+    await share(h, port, MEMBER.id, answerId, MEMBERS);
+
+    expect(created).toHaveLength(1);
+    expect((await h.rawStore.getAnswerPage(created[0]!)) !== null).toBe(retained);
+  });
+
+  it('keeps the group page when the send of the button message fails without an answer from Telegram', async () => {
+    const { h, port } = await start({ pages: true });
+    const answerId = await answered(h, port, MEMBER.id, LONG, 'post-unknown-01');
+    const store = h.app.answerDeps.store;
+    const original = store.createAnswerPage.bind(store);
+    const created: string[] = [];
+    vi.spyOn(store, 'createAnswerPage').mockImplementation(async (page) => {
+      created.push(page.id);
+      return original(page);
+    });
+    h.tg.throwNext('sendMessage');
+
+    await share(h, port, MEMBER.id, answerId, MEMBERS);
+
+    expect(created).toHaveLength(1);
+    expect((await h.rawStore.getAnswerPage(created[0]!))?.chatId).toBe(MEMBERS);
+  });
+
+  it('deletes the group page when Telegram refuses the button message', async () => {
+    const { h, port } = await start({ pages: true });
+    const answerId = await answered(h, port, MEMBER.id, LONG, 'post-refused-01');
+    const store = h.app.answerDeps.store;
+    const original = store.createAnswerPage.bind(store);
+    const created: string[] = [];
+    vi.spyOn(store, 'createAnswerPage').mockImplementation(async (page) => {
+      created.push(page.id);
+      return original(page);
+    });
+    h.tg.failNext('sendMessage', 403, 'Forbidden: bot was kicked from the supergroup chat');
+
+    await share(h, port, MEMBER.id, answerId, MEMBERS);
+
+    expect(created).toHaveLength(1);
+    expect(h.tg.messagesTo(MEMBERS)).toEqual([]);
+    expect(await h.rawStore.getAnswerPage(created[0]!)).toBeNull();
+  });
+
+  it('answers partial when the poster loses the group after the first message of a post went out', async () => {
+    const { h, port } = await start({ pages: true });
+    const store = h.app.answerDeps.store;
+    vi.spyOn(store, 'createAnswerPage').mockRejectedValue(new Error('page store unavailable'));
+    const oneParagraph = Array.from({ length: 90 }, (_, i) => `Sentence ${String(i).padStart(2, '0')} keeps this single paragraph past the Telegram limit of one message.`).join(' ');
+    const answerId = await answered(h, port, MEMBER.id, oneParagraph, 'post-partial-01');
+    const api = h.app.bot.api;
+    const original = api.sendMessage.bind(api);
+    let calls = 0;
+    vi.spyOn(api, 'sendMessage').mockImplementation(async (...args) => {
+      calls += 1;
+      const sent = await original(...args);
+      if (calls === 1) h.tg.setStatus(MEMBERS, MEMBER.id, 'left');
+      return sent;
+    });
+
+    const res = await share(h, port, MEMBER.id, answerId, MEMBERS);
+
+    expect(res.status).toBe(200);
+    expect(res.body).toBe(JSON.stringify({ state: 'partial' }));
+    expect(h.tg.messagesTo(MEMBERS)).toHaveLength(1);
+  });
+
+  it('answers partial and deletes the group page when the poster loses the group after the first piece of a paged post went out', async () => {
+    const { h, port } = await start({ pages: true });
+    const store = h.app.answerDeps.store;
+    const longSummary = Array.from({ length: 90 }, (_, i) => `Sentence ${String(i).padStart(2, '0')} keeps this single paragraph past the Telegram limit of one message.`).join(' ');
+    const answerId = await answered(h, port, MEMBER.id, `${longSummary}\n---details---\n${DETAILS}`, 'post-partial-02');
+    const original = store.createAnswerPage.bind(store);
+    const created: string[] = [];
+    vi.spyOn(store, 'createAnswerPage').mockImplementation(async (page) => {
+      created.push(page.id);
+      return original(page);
+    });
+    const api = h.app.bot.api;
+    const send = api.sendMessage.bind(api);
+    let calls = 0;
+    vi.spyOn(api, 'sendMessage').mockImplementation(async (...args) => {
+      calls += 1;
+      const sent = await send(...args);
+      if (calls === 1) h.tg.setStatus(MEMBERS, MEMBER.id, 'left');
+      return sent;
+    });
+
+    const res = await share(h, port, MEMBER.id, answerId, MEMBERS);
+
+    expect(res.status).toBe(200);
+    expect(res.body).toBe(JSON.stringify({ state: 'partial' }));
+    expect(h.tg.messagesTo(MEMBERS)).toHaveLength(1);
+    expect(created).toHaveLength(1);
+    expect(await h.rawStore.getAnswerPage(created[0]!)).toBeNull();
+  });
+
+  it('answers partial and deletes the group page when the poster loses the group after the first plain piece of a refused HTML post went out', async () => {
+    const { h, port } = await start({ pages: true });
+    const store = h.app.answerDeps.store;
+    const longSummary = Array.from({ length: 90 }, (_, i) => `Sentence ${String(i).padStart(2, '0')} keeps this single paragraph past the Telegram limit of one message.`).join(' ');
+    const answerId = await answered(h, port, MEMBER.id, `${longSummary}\n---details---\n${DETAILS}`, 'post-partial-03');
+    const original = store.createAnswerPage.bind(store);
+    const created: string[] = [];
+    vi.spyOn(store, 'createAnswerPage').mockImplementation(async (page) => {
+      created.push(page.id);
+      return original(page);
+    });
+    h.tg.failNext('sendMessage', 400, "Bad Request: can't parse entities: test", MEMBERS);
+    const api = h.app.bot.api;
+    const send = api.sendMessage.bind(api);
+    let calls = 0;
+    vi.spyOn(api, 'sendMessage').mockImplementation(async (...args) => {
+      calls += 1;
+      const sent = await send(...args);
+      if (calls === 2) h.tg.setStatus(MEMBERS, MEMBER.id, 'left');
+      return sent;
+    });
+
+    const res = await share(h, port, MEMBER.id, answerId, MEMBERS);
+
+    expect(res.status).toBe(200);
+    expect(res.body).toBe(JSON.stringify({ state: 'partial' }));
+    expect(h.tg.messagesTo(MEMBERS)).toHaveLength(1);
+    expect(created).toHaveLength(1);
+    expect(await h.rawStore.getAnswerPage(created[0]!)).toBeNull();
+  });
+
+  it('answers partial and sends no button when the poster loses the group after the first plain piece of the one button part whose plain fallback splits', async () => {
+    const { h, port } = await start({ pages: true });
+    const store = h.app.answerDeps.store;
+    // One short HTML part: the links are trusted and the labels short, but the plain fallback spells out every address and runs past the limit.
+    const links = Array.from({ length: 20 }, (_, i) => `[ticket ${String(i).padStart(2, '0')}](https://linear.app/team/issue/${'x'.repeat(280)}-${String(i).padStart(2, '0')})`).join(' ');
+    const answerId = await answered(h, port, MEMBER.id, `${links}\n---details---\n${DETAILS}`, 'post-partial-04');
+    const original = store.createAnswerPage.bind(store);
+    const created: string[] = [];
+    vi.spyOn(store, 'createAnswerPage').mockImplementation(async (page) => {
+      created.push(page.id);
+      return original(page);
+    });
+    h.tg.failNext('sendMessage', 400, "Bad Request: can't parse entities: test", MEMBERS);
+    const api = h.app.bot.api;
+    const send = api.sendMessage.bind(api);
+    const sent: Array<{ text: string; buttons: boolean }> = [];
+    vi.spyOn(api, 'sendMessage').mockImplementation(async (...args) => {
+      const result = await send(...args);
+      sent.push({ text: String(args[1]), buttons: (args[2] as { reply_markup?: unknown } | undefined)?.reply_markup !== undefined });
+      if (sent.length === 1) h.tg.setStatus(MEMBERS, MEMBER.id, 'left');
+      return result;
+    });
+
+    const res = await share(h, port, MEMBER.id, answerId, MEMBERS);
+
+    expect(res.status).toBe(200);
+    expect(res.body).toBe(JSON.stringify({ state: 'partial' }));
+    expect(h.tg.messagesTo(MEMBERS)).toHaveLength(1);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.buttons).toBe(false);
+    expect(created).toHaveLength(1);
+    expect(await h.rawStore.getAnswerPage(created[0]!)).toBeNull();
+  });
+
+  it('answers the server error, not a refusal, when the first send of a post times out without an answer from Telegram', async () => {
+    const { h, port } = await start();
+    const answerId = await answered(h, port, MEMBER.id, 'Membership costs 20 EUR a year.', 'post-timeout-01');
+    h.tg.throwNext('sendMessage');
+
+    const res = await share(h, port, MEMBER.id, answerId, MEMBERS);
+
+    expect(res.status).toBe(500);
+    expect(res.body).toBe(JSON.stringify({ state: 'error' }));
+  });
+
+  it('refuses the eleventh post within ten minutes with the rate-limit body', async () => {
+    const { h, port } = await start();
+    const answerId = await answered(h, port, MEMBER.id, 'Membership costs 20 EUR a year.', 'post-limit-0001');
+
+    const statuses: number[] = [];
+    for (let i = 0; i < 10; i += 1) statuses.push((await share(h, port, MEMBER.id, answerId, MEMBERS)).status);
+    const eleventh = await share(h, port, MEMBER.id, answerId, MEMBERS);
+
+    expect(statuses).toEqual(Array.from({ length: 10 }, () => 200));
+    expect(eleventh.status).toBe(429);
+    expect(eleventh.body).toBe(JSON.stringify({ state: 'rate_limited', notice: 'limit' }));
+  });
+
+  it('refuses the id of another user’s answer', async () => {
+    const { h, port } = await start();
+    await answered(h, port, MEMBER.id, 'Own answer.', 'post-own-00001');
+    await answered(h, port, OFFICER.id, 'Officer first answer.', 'post-other-0001');
+    const otherId = await answered(h, port, OFFICER.id, 'Officer second answer.', 'post-other-0002');
+
+    const res = await share(h, port, MEMBER.id, otherId, MEMBERS);
+
+    expect(res.status).toBe(403);
+    expect(res.body).toBe(REFUSED);
+    expect(h.tg.messagesTo(MEMBERS)).toEqual([]);
+  });
+
+  it('refuses the id of the user’s own question', async () => {
+    const { h, port } = await start();
+    const answerId = await answered(h, port, MEMBER.id, 'Membership costs 20 EUR a year.', 'post-question-1');
+
+    const res = await share(h, port, MEMBER.id, answerId - 1, MEMBERS);
+
+    expect(res.status).toBe(403);
+    expect(res.body).toBe(REFUSED);
+    expect(h.tg.messagesTo(MEMBERS)).toEqual([]);
+  });
+
+  it('refuses a page answer whose page is already purged', async () => {
+    const { h, port } = await start({ pages: true });
+    const answerId = await answered(h, port, MEMBER.id, LONG, 'post-purged-001');
+    await h.rawStore.purgeAnswerPages(new Date(h.now.value.getTime() + 1), new Date(0), h.now.value);
+
+    const res = await share(h, port, MEMBER.id, answerId, MEMBERS);
+
+    expect(res.status).toBe(403);
+    expect(res.body).toBe(REFUSED);
+    expect(h.tg.messagesTo(MEMBERS)).toEqual([]);
+  });
+
+  it('gives a forged sign-in, a user without a tier, an unlisted group and a missing answer the same 403 body', async () => {
+    const { h, port } = await start();
+    const answerId = await answered(h, port, MEMBER.id, 'Membership costs 20 EUR a year.', 'post-same-0001');
+    const forged = post(port, 'post', { initData: signed(h, MEMBER.id, '999:other-token'), answerId, targetChatId: MEMBERS });
+
+    const bodies = await Promise.all([
+      forged,
+      share(h, port, NO_TIER.id, answerId, MEMBERS),
+      share(h, port, MEMBER.id, answerId, -1001000000999),
+      share(h, port, MEMBER.id, answerId + 50, MEMBERS),
+    ]);
+
+    expect(bodies.map((res) => [res.status, res.body])).toEqual(Array.from({ length: 4 }, () => [403, REFUSED]));
+    expect(h.tg.messagesTo(MEMBERS)).toEqual([]);
+  });
+});
+
+describe('chat shell', () => {
+  let site: string | null = null;
+
+  afterEach(() => {
+    if (site !== null) rmSync(site, { recursive: true, force: true });
+    site = null;
+  });
+
+  /** A site directory, with site/chat holding the shell and two assets when `chat` is set. */
+  function siteDir(chat: boolean): string {
+    site = mkdtempSync(path.join(tmpdir(), 'rais-chat-site-'));
+    if (chat) {
+      mkdirSync(path.join(site, 'chat', 'assets'), { recursive: true });
+      writeFileSync(path.join(site, 'chat', 'index.html'), '<!doctype html><title>Rais</title>');
+      writeFileSync(path.join(site, 'chat', 'assets', 'app.3f9a1c.js'), 'console.log(1);');
+      writeFileSync(path.join(site, 'chat', 'assets', 'tool.exe'), 'MZ');
+    }
+    return site;
+  }
+
+  it('answers 404 for the shell when the site has no chat directory', async () => {
+    const { port } = await start({ siteDir: siteDir(false) });
+
+    const res = await send(port, 'GET', '/app', null);
+
+    expect(res.status).toBe(404);
+  });
+
+  it('serves the shell with the page CSP and no-store', async () => {
+    const { port } = await start({ siteDir: siteDir(true) });
+
+    const res = await send(port, 'GET', '/app', null);
+
+    expect(res.status).toBe(200);
+    expect(res.body).toBe('<!doctype html><title>Rais</title>');
+    expect(res.headers['content-security-policy']).toBe(PAGE_CSP);
+    expect(res.headers['cache-control']).toBe('no-store');
+  });
+
+  it('serves an asset with its type and a one-year immutable cache', async () => {
+    const { port } = await start({ siteDir: siteDir(true) });
+
+    const res = await send(port, 'GET', '/app/assets/app.3f9a1c.js', null);
+
+    expect(res.status).toBe(200);
+    expect(res.body).toBe('console.log(1);');
+    expect(res.headers['content-type']).toBe('text/javascript; charset=utf-8');
+    expect(res.headers['cache-control']).toBe('public, max-age=31536000, immutable');
+    expect(res.headers['content-security-policy']).toBe(PAGE_CSP);
+  });
+
+  it('refuses a path out of the assets directory and an extension off the list', async () => {
+    const { port } = await start({ siteDir: siteDir(true) });
+
+    const escaped = await send(port, 'GET', '/app/assets/..%2Findex.html', null);
+    const unlisted = await send(port, 'GET', '/app/assets/tool.exe', null);
+
+    expect([escaped.status, unlisted.status]).toEqual([404, 404]);
+    expect(escaped.body).not.toContain('Rais</title>');
+  });
+});

@@ -76,7 +76,7 @@ export function testPrisma(): PrismaClient {
 export async function truncateAll(prisma: PrismaClient): Promise<void> {
   await prisma.$executeRawUnsafe(
     'TRUNCATE TABLE "pending_actions", "action_log", "usage_records", "member_daily_usage", "web_search_daily_usage", "job_runs", "knowledge_pages", "mail_cursors", "application_cursors", "application_alert_deliveries", ' +
-      '"reminder_people", "sent_reminders", "issue_mutes", "seen_issues", "snoozes", "honks", "pings", "department_boards", "members", "scheduled_deletions", "chat_messages", "saved_facts", "register_people", "polls", "poll_answers", "chat_reminders", "group_memberships", "structure_roles", "forum_topics", "status_asks", "calendar_links", "calendar_link_requests", "calendar_meetings", "ideas", "idea_proposal_daily_usage"',
+      '"reminder_people", "sent_reminders", "issue_mutes", "seen_issues", "snoozes", "honks", "pings", "department_boards", "members", "scheduled_deletions", "chat_messages", "saved_facts", "register_people", "polls", "poll_answers", "chat_reminders", "group_memberships", "structure_roles", "forum_topics", "status_asks", "calendar_links", "calendar_link_requests", "calendar_meetings", "ideas", "idea_proposal_daily_usage", "answer_pages", "answer_page_tombstones", "chat_id_counters"',
   );
 }
 
@@ -159,6 +159,8 @@ export interface Harness {
   storeCalls: string[];
   /** Every 429 wait the app asked for, in ms (tests never actually wait). */
   sleeps: number[];
+  /** Runs `hook` during every 429 wait, before the wait ends; null removes it. */
+  duringSleep(hook: (() => void | Promise<void>) | null): void;
   /** The person loses access: out of the group, and the membership cache has run out. */
   revoke(who: (typeof TG)[keyof typeof TG]): void;
   /** Moves the clock forward and runs one sweep, as the minute timer does. */
@@ -214,6 +216,8 @@ export interface HarnessOptions {
   code?: { source: CodeSource; repos: readonly string[] };
   /** The idea inbox owner; defaults to Amina. null turns the inbox off: no propose_idea tool, no /ideas. */
   ideasOwner?: number | null;
+  /** Turns the answer pages on: the public host and the Mini App short name. */
+  pages?: { origin: string; shortName?: string };
 }
 
 /** A bot on the offline Telegram stub, the scripted model and the fake Linear. */
@@ -240,6 +244,7 @@ export async function createHarness(options: HarnessOptions = {}): Promise<Harne
   tg.allowHtml = true;
   if (options.door) tg.setStatus(options.door.memberChatId, TG.admin.id, 'administrator');
   const sleeps: number[] = [];
+  let sleepHook: (() => void | Promise<void>) | null = null;
   const model = new ScriptedModel();
   const linear = new FakeLinear();
   const linearClient = options.linearClient ?? linear;
@@ -264,9 +269,9 @@ export async function createHarness(options: HarnessOptions = {}): Promise<Harne
     clock: () => now.value,
     random: options.random ?? (() => 0),
     botInfo: BOT_INFO,
-    sleep: (ms) => {
+    sleep: async (ms) => {
       sleeps.push(ms);
-      return Promise.resolve();
+      await sleepHook?.();
     },
     transport: tg.transformer,
     fetchFile: tg.fetchFile,
@@ -281,6 +286,7 @@ export async function createHarness(options: HarnessOptions = {}): Promise<Harne
     ...(options.calendar ? { calendar: options.calendar } : {}),
     ...(options.code ? { code: options.code } : {}),
     ideasOwner: options.ideasOwner === undefined ? TG.amina.id : options.ideasOwner,
+    ...(options.pages ? { pages: options.pages } : {}),
   });
   // bot.handleUpdate rethrows middleware errors; the polling loop of
   // bot.start() hands them to the installed error handler instead. The
@@ -346,6 +352,9 @@ export async function createHarness(options: HarnessOptions = {}): Promise<Harne
     rawStore,
     storeCalls: failable.calls,
     sleeps,
+    duringSleep: (hook) => {
+      sleepHook = hook;
+    },
     revoke,
     advance,
     press,

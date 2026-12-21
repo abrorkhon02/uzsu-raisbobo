@@ -2,7 +2,7 @@ import type Anthropic from '@anthropic-ai/sdk';
 import { GrammyError } from 'grammy';
 import { describe, expect, it } from 'vitest';
 import { CODE_REQUESTS_SPENT, CODE_WITHHELD_NOTICE, CodeAgent, MAX_CODE_CALLS_PER_DAY, MAX_GITHUB_CALLS_PER_ASK, MAX_RUNNING_ASKS, withholdAnswer, type CodeAsk } from '../../src/code/agent';
-import { deliverAnswer } from '../../src/format/deliver';
+import { sendAnswer } from '../helpers/sendAnswer';
 import { CodeRepos, HttpCodeSource, SKIPPED_FILE, type CodeRepo } from '../../src/github/code';
 import { createLogger } from '../../src/logger';
 import { text, tools, type Step } from '../helpers/fakeModel';
@@ -195,20 +195,16 @@ describe('output guard at delivery (I1)', () => {
         return Promise.resolve({ message_id: telegram.push(body) });
       },
     };
-    await deliverAnswer(
+    const result = await sendAnswer(
+      api as never,
       {
-        api: api as never,
-        logger: createLogger('silent'),
-        placement: { chatId: 5 },
-        allowed: () => Promise.resolve(true),
         tier: 'exec',
         links: { telegram: { chatIds: [], usernames: [], invites: [] }, asker: '' },
         screen: { refuses, withheld: CODE_WITHHELD_NOTICE },
-        sent: (_id, shown) => recorded.push(shown),
       },
       answer,
-      [],
     );
+    recorded.push(...result.acknowledged.map((message) => message.text));
     return { telegram, recorded };
   }
 

@@ -66,6 +66,8 @@ const HEALTH_URL_LIST_RULE = 'must list at most 10 https:// URLs';
 const HEALTH_FILE_RULE = 'must be an absolute path, then @, then the max age in whole hours';
 const HEALTH_FILE_LIST_RULE = 'must list at most 10 entries';
 const HTTP_PORT_RULE = 'must be a whole number from 0 to 65535 (0 turns the calendar off)';
+const PAGES_ORIGIN_RULE = 'must be a host name such as rais.example.org, with or without https://';
+const PAGES_HOST = /^(?=.{1,253}$)[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+(:\d{1,5})?$/;
 const CALENDAR_KEY_RULE = 'must be exactly 32 bytes in standard base64, as printed by openssl rand -base64 32';
 const OAUTH_FILE_RULE = 'must be a file path without spaces';
 const CALENDAR_EMAIL_RULE = 'must be one email address, at most 320 characters';
@@ -339,6 +341,14 @@ export const envSchema = z.object({
     .refine((port) => port <= 65535, HTTP_PORT_RULE)
     .optional()
     .default(DEFAULT_HTTP_PORT),
+  /** The public host of the answer pages (a bare host or an https:// address, stored as the host); unset turns the pages off. */
+  RAIS_PAGES_ORIGIN: z
+    .string()
+    .transform((value) => value.trim().replace(/^https:\/\//i, '').replace(/\/+$/, ''))
+    .refine((value) => PAGES_HOST.test(value), PAGES_ORIGIN_RULE)
+    .optional(),
+  /** The short name of the Telegram Mini App that opens a page from a group link; unset turns the group links off. */
+  RAIS_WEBAPP_SHORTNAME: z.string().regex(/^[A-Za-z0-9_]{3,30}$/, 'must be 3 to 30 letters, digits or underscores').optional(),
   /** Key that encrypts the stored Google refresh tokens; unset turns the calendar off. Never log or print it. */
   CALENDAR_TOKEN_KEY: z
     .string()

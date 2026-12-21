@@ -1,0 +1,107 @@
+import { execFileSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import { afterAll, afterEach, describe, expect, it } from 'vitest';
+import type { AccessRegister } from '../../src/accessRegister';
+import { PAGE_CSP, startWebServer, type WebServer } from '../../src/web/server';
+import { access, NOW, send } from '../helpers/answerPageWeb';
+import { createHarness, GROUP_ID, makeStore, testPrisma, TG, usingPrisma } from '../helpers/harness';
+
+afterAll(async () => {
+  if (usingPrisma()) await testPrisma().$disconnect();
+});
+
+const SITE = path.resolve(__dirname, '../../site');
+const CHAT_ASSETS = path.join(SITE, 'chat', 'assets');
+const TOKEN = '123456:TEST-token-for-chat-assets';
+const register: AccessRegister = {
+  on: true,
+  groups: [{ key: 'superheroes', chatId: GROUP_ID, country: 'DE', kind: 'exec' }],
+  exec: [TG.amina.id],
+  brief: [],
+  mail: new Map(),
+  owner: TG.amina.id,
+  members: { dailyRequests: 5, maxAnswerTokens: 400 },
+};
+
+let server: WebServer | null = null;
+
+afterEach(async () => {
+  await server?.close();
+  server = null;
+});
+
+async function start(): Promise<number> {
+  const h = await createHarness({ register });
+  server = await startWebServer({
+    port: 0,
+    logger: h.logger,
+    calendar: null,
+    pages: { store: await makeStore(), access, botToken: TOKEN, now: () => NOW },
+    chat: { answer: { ...h.app.answerDeps, botUsername: () => h.app.bot.botInfo.username }, delivery: h.app.delivery, botToken: TOKEN, now: () => h.now.value },
+  });
+  return server.port;
+}
+
+/** The /app/assets files a source file names, query strings dropped. */
+function assetsNamedBy(source: string): string[] {
+  return [...source.matchAll(/\/app\/assets\/([A-Za-z0-9._-]+?)(?:\?v=[0-9a-f]{12})?["'`)\s]/g)].map((match) => match[1]!);
+}
+
+describe('chat shell assets', () => {
+  it('serves the shell under the page policy with every script a file and no inline script', async () => {
+    const res = await send(await start(), 'GET', '/app', null);
+
+    expect(res.status).toBe(200);
+    expect(res.headers['content-security-policy']).toBe(PAGE_CSP);
+    expect(res.headers['cache-control']).toBe('no-store');
+    expect(res.body.match(/<script\b[^>]*>/g)).toEqual(['<script src="https://telegram.org/js/telegram-web-app.js">', expect.stringMatching(/^<script type="module" src="\/app\/assets\/chat\.js\?v=[0-9a-f]{12}">$/)]);
+    expect(res.body).not.toMatch(/<script(?![^>]*\ssrc=)[^>]*>/);
+    expect(res.body).not.toMatch(/\son[a-z]+=/);
+  });
+
+  it('serves every file the shell, the script and the stylesheet name, each with its type and the page policy', async () => {
+    const port = await start();
+    const shell = await send(port, 'GET', '/app', null);
+    const named = new Set([
+      ...assetsNamedBy(shell.body),
+      ...assetsNamedBy(readFileSync(path.join(CHAT_ASSETS, 'chat.js'), 'utf8')),
+      ...assetsNamedBy(readFileSync(path.join(CHAT_ASSETS, 'chat.css'), 'utf8')),
+    ]);
+
+    expect([...named].sort()).toEqual(['chat.css', 'chat.js', 'rais-avatar.svg']);
+    for (const [file, type] of [['chat.css', 'text/css; charset=utf-8'], ['chat.js', 'text/javascript; charset=utf-8'], ['rais-avatar.svg', 'image/svg+xml'], ['markdown.js', 'text/javascript; charset=utf-8']] as const) {
+      const res = await send(port, 'GET', `/app/assets/${file}`, null);
+      expect([file, res.status, res.headers['content-type'], res.headers['content-security-policy']]).toEqual([file, 200, type, PAGE_CSP]);
+      expect(res.body).toBe(readFileSync(path.join(CHAT_ASSETS, file), 'utf8'));
+    }
+  });
+
+  it('loads no remote font, image or style: the stylesheet names no external address', () => {
+    const css = readFileSync(path.join(CHAT_ASSETS, 'chat.css'), 'utf8');
+
+    expect(css.match(/(?:url\(|@import)[^;}]*/g) ?? []).toEqual([]);
+    expect(css).not.toMatch(/https?:\/\//);
+  });
+});
+
+describe('shared Markdown module', () => {
+  it('is served to the answer page under /a/assets with the same bytes the chat loads', async () => {
+    const port = await start();
+
+    const answerPage = await send(port, 'GET', '/a/assets/markdown.js', null);
+    const chat = await send(port, 'GET', '/app/assets/markdown.js', null);
+
+    expect(answerPage.status).toBe(200);
+    expect(answerPage.headers['content-type']).toBe('text/javascript; charset=utf-8');
+    expect(chat.status).toBe(200);
+    expect(answerPage.body).toBe(chat.body);
+    expect(answerPage.body).toBe(readFileSync(path.join(CHAT_ASSETS, 'markdown.js'), 'utf8'));
+  });
+});
+
+describe('version stamps', () => {
+  it('are current: node site/stamp.mjs --check exits 0', () => {
+    expect(() => execFileSync(process.execPath, [path.join(SITE, 'stamp.mjs'), '--check'], { stdio: 'pipe' })).not.toThrow();
+  });
+});

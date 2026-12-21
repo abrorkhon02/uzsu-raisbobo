@@ -82,7 +82,7 @@ async function seedExecAnswer(h: Harness, chatId: number, questionText: string, 
     chatTitle: null,
     date: h.now.value,
     text: answerText,
-    answer: { replyTo: questionId, askerId: TG.amina.id, tier: 'exec', card: false },
+    answer: { replyTo: questionId, askerId: TG.amina.id, tier: 'exec', rank: 'exec', card: false },
   });
 }
 
@@ -119,7 +119,9 @@ async function aminaInfocomExec(h: Harness): Promise<void> {
   await setRoles(h, 'DE', [{ name: 'Amina', branch: 'DE', team: 'infocom', role: 'Head of InfoCom', level: 'executive', toConfirm: false }]);
 }
 
+/** Asks in a group; the asker writes there, so Telegram counts them a member of it unless the test set their status. */
 async function askGroup(h: Harness, user: typeof TG.amina, chatId: number, message: string): Promise<void> {
+  if (!h.tg.hasStatus(chatId, user.id)) h.tg.setStatus(chatId, user.id, 'member');
   await h.send(groupText(user, chatId, `${BOT_MENTION} ${message}`));
 }
 
@@ -216,12 +218,13 @@ describe('summaries of other chats: access', () => {
     expect(summaryRequests(h)).toHaveLength(1);
     expect(h.tg.textsTo(DE_INFOCOM).at(-1)).toBe('Summary of de-infocom:\n\nThe restricted member plan.');
 
+    // Restricted without is_member, the officer can no longer write there, so the next ask comes from another group.
     h.tg.setStatus(DE_INFOCOM, TG.member.id, 'restricted-out');
     h.model.script(tool('summarize_chat', { chat: 'DE Infocom' }));
-    await askGroup(h, TG.member, DE_INFOCOM, 'what happened in DE Infocom now?');
+    await askGroup(h, TG.member, DE_OPS, 'what happened in DE Infocom now?');
 
     expect(summaryRequests(h)).toHaveLength(1);
-    expect(h.tg.textsTo(DE_INFOCOM).at(-1)).toBe(SUMMARY_DENIED);
+    expect(h.tg.textsTo(TG.member.id)).toEqual([SUMMARY_DENIED]);
   });
 
   it('denies a stored group membership when the live Telegram check says no', async () => {
@@ -809,6 +812,38 @@ describe('summaries of other chats: material and redaction', () => {
     expect(h.tg.textsTo(DE_INFOCOM).join('\n')).not.toContain('DELIVERED-WITH-EXEC');
   });
 
+  it('keeps officer-rank answers out of the material of a plain member’s summary', async () => {
+    const membersTarget = register({
+      groups: [
+        { key: 'superheroes', chatId: GROUP_ID, country: 'DE', kind: 'exec', branch: 'DE', team: 'leadership' },
+        { key: 'de-infocom', chatId: DE_INFOCOM, country: 'DE', kind: 'members', branch: 'DE', team: 'infocom' },
+      ],
+    });
+    const h = await createHarness({ register: membersTarget });
+    await addPerson(h, 'Stranger', TG.stranger.id, 'some_stranger');
+    await setRoles(h, 'DE', [{ name: 'Stranger', branch: 'DE', team: 'infocom', role: 'Officer', level: 'officer', toConfirm: false }]);
+    h.tg.setStatus(DE_INFOCOM, TG.stranger.id, 'member');
+    const questionId = await seedMessage(h, DE_INFOCOM, 'members visible message');
+    await h.rawStore.recordChatMessage({
+      chatId: DE_INFOCOM,
+      threadId: null,
+      messageId: questionId + 10_000,
+      senderId: null,
+      senderName: 'RaisBobo',
+      chatTitle: null,
+      date: h.now.value,
+      text: 'OFFICER-ONLY-ROW',
+      answer: { replyTo: questionId, askerId: TG.member.id, tier: 'member', rank: 'officer', card: false },
+    });
+    h.model.script(tool('summarize_chat', { chat: 'DE Infocom' }), text('The members discussed the plan.'));
+
+    await h.send(privateText(TG.stranger, 'what happened in DE Infocom?'));
+
+    const input = summaryInput(h);
+    expect(input).toContain('members visible message');
+    expect(input).not.toContain('OFFICER-ONLY-ROW');
+  });
+
   it('keeps exec-only rows and facts out of an exec group delivery', async () => {
     const h = await createHarness({ register: register() });
     await aminaInfocomExec(h);
@@ -871,7 +906,7 @@ describe('summaries of other chats: material and redaction', () => {
     expect(officer.tg.textsTo(DE_INFOCOM).at(-1)).toContain('Member summary.');
   });
 
-  it('denies when the role is removed between collect and delivery', async () => {
+  it('sends nothing when the role is removed between collect and delivery', async () => {
     const h = await createHarness({ register: register() });
     await aminaInfocomExec(h);
     await seedMessage(h, DE_INFOCOM, 'the infocom plan');
@@ -883,11 +918,34 @@ describe('summaries of other chats: material and redaction', () => {
     await askGroup(h, TG.amina, DE_OPS, 'what happened in DE Infocom?');
 
     expect(summaryRequests(h)).toHaveLength(1);
-    expect(h.tg.textsTo(DE_OPS).at(-1)).toBe(SUMMARY_PRIVATELY);
-    expect(h.tg.textsTo(TG.amina.id)).toEqual([SUMMARY_DENIED]);
+    expect(h.tg.textsTo(DE_OPS)).toEqual([]);
+    expect(h.tg.textsTo(TG.amina.id)).toEqual([]);
     for (const chatId of [GROUP_ID, DE_INFOCOM, UK_INFOCOM, DE_OPS, UNTAGGED, TG.amina.id]) {
       expect(h.tg.textsTo(chatId).join('\n')).not.toContain('SHOULD-NOT-REACH');
     }
+  });
+
+  it('sends no cross-group summary and no acknowledgement when the asker leaves the origin group while the asking turn loads their roles, before the delivery reads anything', async () => {
+    const h = await createHarness({ register: register() });
+    await aminaInfocomExec(h);
+    await seedMessage(h, DE_INFOCOM, 'the infocom plan');
+    h.model.script(tool('summarize_chat', { chat: 'DE Infocom' }), text('SHOULD-NOT-REACH'));
+    h.tg.setStatus(DE_OPS, TG.amina.id, 'member');
+    const load = h.rawStore.listStructureRoles.bind(h.rawStore);
+    let loads = 0;
+    // The asking turn loads the roles once, held open while the asker leaves; the delivery's own reads (the second load) start afterwards.
+    vi.spyOn(h.rawStore, 'listStructureRoles').mockImplementation(async (...args) => {
+      loads += 1;
+      const roles = await load(...args);
+      if (loads === 1) h.tg.setStatus(DE_OPS, TG.amina.id, 'left');
+      return roles;
+    });
+
+    await h.send(groupText(TG.amina, DE_OPS, `${BOT_MENTION} what happened in DE Infocom?`));
+
+    expect(loads).toBe(2);
+    expect(h.tg.textsTo(TG.amina.id)).toEqual([]);
+    expect(h.tg.textsTo(DE_OPS)).toEqual([]);
   });
 
   it('sends nothing when access is lost between collect and delivery', async () => {
@@ -896,6 +954,7 @@ describe('summaries of other chats: material and redaction', () => {
     await seedMessage(h, DE_INFOCOM, 'the infocom plan');
     h.model.script(tool('summarize_chat', { chat: 'DE Infocom' }), () => {
       h.revoke(TG.amina);
+      h.tg.setStatus(DE_OPS, TG.amina.id, 'left');
       return text('SHOULD-NOT-REACH');
     });
 
@@ -950,6 +1009,7 @@ describe('summaries of other chats: the asking turn is left out of the material'
     h.tg.addFile('a2', Buffer.from('fake-jpeg-2'));
     h.tg.addFile('a3', Buffer.from('fake-jpeg-3'));
     h.model.script(tool('summarize_chat', { chat: 'DE Infocom' }), text('The plan.'));
+    h.tg.setStatus(DE_INFOCOM, TG.amina.id, 'member');
     const chat = groupChat(DE_INFOCOM);
     const sizes = (id: string) => [{ id, size: 11, width: 800 }];
     await h.deliver(dated(h, photoMessage(TG.amina, chat, sizes('a1'), 'ALBUM-SIBLING-ONE', { media_group_id: 'album-ask' })));
@@ -979,7 +1039,11 @@ describe('summaries of other chats: resolution cost', () => {
 
     expect(h.tg.textsTo(UNTAGGED).at(-1)).toBe(SUMMARY_PRIVATELY);
     expect(h.tg.textsTo(TG.member.id)).toEqual([SUMMARY_DENIED]);
-    expect(h.tg.callsOf('getChatMember')).toEqual([]);
+    // The lookups are of the asker alone: the turn's admission, the proof of their rank before the private denial, and the
+    // check before the reply in the group. The summary probes none.
+    const origin = { chat_id: UNTAGGED, user_id: TG.member.id };
+    const members = { chat_id: GROUP_ID, user_id: TG.member.id };
+    expect(h.tg.callsOf('getChatMember').map((call) => call.payload)).toEqual([origin, members, origin]);
     expect(h.storeCalls.filter((call) => call === 'findRegisterPersonByContact')).toHaveLength(1);
     expect(h.storeCalls.filter((call) => call === 'listStructureRoles')).toHaveLength(1);
   });
@@ -1002,5 +1066,118 @@ describe('summaries of other chats: resolution cost', () => {
       target: { key: 'untagged', chatId: UNTAGGED },
     });
     expect(probes).toEqual([]);
+  });
+});
+
+describe('I1.4 a summary waited out after a 429 is judged again before it goes out', () => {
+  const WAIT = 5;
+
+  async function inPlace(): Promise<Harness> {
+    const h = await createHarness({ register: register() });
+    await aminaInfocomExec(h);
+    await seedMessage(h, DE_INFOCOM, 'the infocom plan');
+    h.model.script(tool('summarize_chat', { chat: 'DE Infocom' }), text('The zebrasummary was agreed.'));
+    h.tg.setStatus(DE_INFOCOM, TG.amina.id, 'member');
+    h.tg.rateLimitNext('sendMessage', WAIT);
+    return h;
+  }
+
+  async function crossGroup(): Promise<Harness> {
+    const h = await createHarness({ register: register() });
+    await aminaInfocomExec(h);
+    await seedMessage(h, DE_INFOCOM, 'the infocom plan');
+    h.model.script(tool('summarize_chat', { chat: 'DE Infocom' }), text('The zebrasummary was agreed.'));
+    h.tg.rateLimitNext('sendMessage', WAIT);
+    return h;
+  }
+
+  async function ambiguous(): Promise<Harness> {
+    const h = await createHarness({ register: register() });
+    await aminaInfocomExec(h);
+    h.tg.setStatus(UK_INFOCOM, TG.amina.id, 'member');
+    await seedMessage(h, DE_INFOCOM, 'de plan', { chatTitle: 'Weekly Sync' });
+    await seedMessage(h, UK_INFOCOM, 'uk plan', { chatTitle: 'Weekly Sync' });
+    h.model.script(tool('summarize_chat', { chat: 'Weekly Sync' }));
+    h.tg.rateLimitNext('sendMessage', WAIT);
+    return h;
+  }
+
+  const summaryRows = (h: Harness) =>
+    h.rawStore.searchChatMessages({ chatIds: [DE_INFOCOM, DE_OPS, TG.amina.id], terms: ['zebrasummary'], match: 'all', since: new Date(0), limit: 10, includeExecRows: true });
+
+  const everyText = (h: Harness): string =>
+    [GROUP_ID, DE_INFOCOM, UK_INFOCOM, DE_OPS, UNTAGGED, TG.amina.id].map((chatId) => h.tg.textsTo(chatId).join('\n')).join('\n');
+
+  it('posts no in-place summary when the asker left the chat during the wait', async () => {
+    const h = await inPlace();
+    h.duringSleep(() => h.tg.setStatus(DE_INFOCOM, TG.amina.id, 'left'));
+
+    await h.send(groupText(TG.amina, DE_INFOCOM, `${BOT_MENTION} what happened in DE Infocom?`));
+
+    expect(h.sleeps).toEqual([WAIT * 1000]);
+    expect(everyText(h)).not.toContain('zebrasummary');
+    expect(await summaryRows(h)).toEqual([]);
+  });
+
+  it('posts the in-place summary after the wait when access continues', async () => {
+    const h = await inPlace();
+
+    await h.send(groupText(TG.amina, DE_INFOCOM, `${BOT_MENTION} what happened in DE Infocom?`));
+
+    expect(h.sleeps).toEqual([WAIT * 1000]);
+    expect(h.tg.textsTo(DE_INFOCOM)).toEqual(['Summary of de-infocom:\n\nThe zebrasummary was agreed.']);
+    expect(await summaryRows(h)).toEqual([]);
+  });
+
+  it('sends no cross-group summary and no pointer to it when the granting role was removed during the wait', async () => {
+    const h = await crossGroup();
+    h.duringSleep(() => setRoles(h, 'DE', []));
+    h.tg.setStatus(DE_OPS, TG.amina.id, 'member');
+
+    await h.send(groupText(TG.amina, DE_OPS, `${BOT_MENTION} what happened in DE Infocom?`));
+
+    expect(h.sleeps).toEqual([WAIT * 1000]);
+    expect(h.tg.textsTo(DE_OPS)).toEqual([]);
+    expect(h.tg.textsTo(TG.amina.id)).toEqual([]);
+    expect(everyText(h)).not.toContain('zebrasummary');
+    expect(await summaryRows(h)).toEqual([]);
+  });
+
+  it('sends the cross-group summary privately after the wait and then points to it in the group', async () => {
+    const h = await crossGroup();
+    h.tg.setStatus(DE_OPS, TG.amina.id, 'member');
+
+    await h.send(groupText(TG.amina, DE_OPS, `${BOT_MENTION} what happened in DE Infocom?`));
+
+    expect(h.sleeps).toEqual([WAIT * 1000]);
+    expect(h.tg.textsTo(TG.amina.id)).toEqual(['Summary of de-infocom:\n\nThe zebrasummary was agreed.']);
+    expect(h.tg.textsTo(DE_OPS)).toEqual([SUMMARY_PRIVATELY]);
+    expect(await summaryRows(h)).toEqual([]);
+  });
+
+  it('discloses no ambiguous key and no pointer when the granting role was removed during the wait', async () => {
+    const h = await ambiguous();
+    h.duringSleep(() => setRoles(h, 'DE', []));
+
+    await askGroup(h, TG.amina, DE_INFOCOM, 'what happened in Weekly Sync?');
+
+    expect(h.sleeps).toEqual([WAIT * 1000]);
+    expect(h.tg.textsTo(TG.amina.id)).toEqual([]);
+    expect(h.tg.textsTo(DE_INFOCOM)).toEqual([]);
+    expect(everyText(h)).not.toContain('de-infocom');
+    expect(everyText(h)).not.toContain('uk-infocom');
+  });
+
+  it('sends the ambiguous keys privately after the wait and then points to them in the group', async () => {
+    const h = await ambiguous();
+
+    await askGroup(h, TG.amina, DE_INFOCOM, 'what happened in Weekly Sync?');
+
+    expect(h.sleeps).toEqual([WAIT * 1000]);
+    const privateMessages = h.tg.textsTo(TG.amina.id);
+    expect(privateMessages).toHaveLength(1);
+    expect(privateMessages[0]).toContain('de-infocom');
+    expect(privateMessages[0]).toContain('uk-infocom');
+    expect(h.tg.textsTo(DE_INFOCOM)).toEqual([SUMMARY_PRIVATELY]);
   });
 });

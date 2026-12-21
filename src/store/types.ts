@@ -179,6 +179,10 @@ export interface ChatMessageRecord {
   bot?: boolean;
   /** Set by `getChatMessage` on the bot's own answers: the tier the answer was stored under. Writes ignore it. */
   answerTier?: 'exec' | 'member';
+  /** Set by `getChatMessage` on the bot's own answers: the answer's access rank, null on a row written before ranks. Writes ignore it. */
+  answerRank?: AnswerRank | null;
+  /** Set by `getChatMessage` on the bot's own answers shown on a page: the page id. Writes ignore it. */
+  answerPageId?: string;
 }
 
 /** The exchange one of the bot's own rows belongs to: the question it answered and who asked it. */
@@ -190,6 +194,10 @@ export interface ChatAnswerOf {
   tier: 'exec' | 'member';
   /** A confirmation card, not an answer text. */
   card: boolean;
+  /** The access rank of the answer: who may still read or post it. */
+  rank: AnswerRank;
+  /** The answer page the answer was shown on, when it was. */
+  pageId?: string;
 }
 
 /** One stored message of a chat context read: a person's message or one of the bot's rows. */
@@ -203,7 +211,20 @@ export interface ChatContextRow {
   bot: boolean;
   /** A confirmation card among the bot's rows. */
   card: boolean;
+  /** The answer page one of the bot's rows links to; absent when it links to none. */
+  pageId?: string;
+  /** The access rank of one of the bot's answers; null on a row written before ranks, absent on a person's row. */
+  rank?: AnswerRank | null;
 }
+
+/** A place in the newest-first order of a chat's messages: by time, then by message id. */
+export interface ChatRowCursor {
+  date: Date;
+  messageId: number;
+}
+
+/** The first id the chat id counter gives out; each later one is one higher, and every id stays below zero. */
+export const FIRST_ALLOCATED_CHAT_MESSAGE_ID = -2147483647;
 
 /** The messages of one chat and thread since a date, from every sender, newest first, up to `limit` rows. */
 export interface ChatContextQuery {
@@ -215,6 +236,10 @@ export interface ChatContextQuery {
   limit: number;
   /** False leaves out the bot's rows stored under the exec tier, for anyone who is not an exec right now. */
   includeExecRows: boolean;
+  /** False also leaves out the bot's answers of the officer rank, for anyone who is not an officer or an exec right now. Absent means true. */
+  includeOfficerRows?: boolean;
+  /** Only the rows after this place in the newest-first order: an earlier time, or the same time and a lower message id. */
+  before?: ChatRowCursor;
 }
 
 /** How several search terms combine: every term, or any of them. */
@@ -231,6 +256,8 @@ export interface ChatMessageQuery {
   limit: number;
   /** False leaves out the bot's rows stored under the exec tier, for anyone who is not an exec right now. */
   includeExecRows: boolean;
+  /** False also leaves out the bot's answers of the officer rank, for anyone who is not an officer or an exec right now. Absent means true. */
+  includeOfficerRows?: boolean;
   /** When given, terms are not required: the rows of these senders qualify, newest first. */
   senderIds?: readonly number[];
 }
@@ -645,6 +672,45 @@ export interface CalendarLinkRequest extends NewCalendarLinkRequest {
   revokedAt: Date | null;
 }
 
+/**
+ * The access rank of a bot answer: `exec` answered on the exec path, `officer` on the member path with officer-only
+ * data, `member` otherwise. A reader or a poster needs at least this rank right now.
+ */
+export type AnswerRank = 'exec' | 'officer' | 'member';
+
+/** The tier an answer was produced under; a page opens only for a reader of at least this tier. */
+export type PageTier = AnswerRank;
+
+/** A long model answer stored as a page; the id is the only public handle. */
+export interface AnswerPage {
+  /** 128 random bits in base64url (22 characters). */
+  id: string;
+  chatId: number;
+  askerId: number;
+  threadId: number | null;
+  requiredTier: PageTier;
+  /** The question, cut short; the page title. */
+  question: string;
+  /** The full model answer, summary and details. */
+  markdown: string;
+  createdAt: Date;
+}
+
+/** What is left of a deleted page: its id, its gate (the page's chat, asker and required tier) and when it went. */
+export interface AnswerPageTombstone {
+  id: string;
+  chatId: number;
+  askerId: number;
+  requiredTier: PageTier;
+  deletedAt: Date;
+}
+
+/** What one run of the page purge removed. */
+export interface AnswerPagePurge {
+  pages: number;
+  tombstones: number;
+}
+
 export interface Store extends ReminderStore {
   createPending(action: NewPendingAction): Promise<void>;
   setCardMessage(id: string, messageId: number): Promise<void>;
@@ -704,6 +770,12 @@ export interface Store extends ReminderStore {
    * over-cap line twice.
    */
   takeMemberRequest(telegramUserId: number, day: string, limit: number): Promise<MemberRequestOutcome>;
+  /**
+   * Counts one member request exactly as `takeMemberRequest` does below the limit. At the limit it returns `capped` on
+   * every call and changes nothing, the over-cap notice flag of the day included: the Telegram chat's one-time notice
+   * stays unused. For a caller that shows the limit itself.
+   */
+  takeMemberRequestQuiet(telegramUserId: number, day: string, limit: number): Promise<'counted' | 'capped'>;
   /** Requests counted for this Telegram id on this Berlin date; counts nothing. */
   memberRequestsUsed(telegramUserId: number, day: string): Promise<number>;
   /**
@@ -866,6 +938,12 @@ export interface Store extends ReminderStore {
   chatContext(query: ChatContextQuery): Promise<ChatContextRow[]>;
   /** Deletes every message dated before `before`; returns the count. */
   purgeChatMessages(before: Date): Promise<number>;
+  /**
+   * The next message id of the chat for a message that does not come through Telegram, in one atomic step: the first
+   * is FIRST_ALLOCATED_CHAT_MESSAGE_ID, each later one is one higher, and concurrent calls never get the same id.
+   * Rejects once the next id would reach zero.
+   */
+  allocateChatMessageId(chatId: number): Promise<number>;
   saveFact(fact: NewSavedFact): Promise<SavedFact>;
   /**
    * In one transaction: the card's action running -> done, then the fact,
@@ -1060,4 +1138,16 @@ export interface Store extends ReminderStore {
    * are kept whatever their age: they name an event cleanup may still have to delete.
    */
   pruneCalendarMeetings(before: Date): Promise<number>;
+  /** Stores a new answer page; rejects when the id is taken. */
+  createAnswerPage(page: AnswerPage): Promise<void>;
+  getAnswerPage(id: string): Promise<AnswerPage | null>;
+  /** Deletes a page no one was given a link to (a post that did not go out); leaves no tombstone. */
+  deleteAnswerPage(id: string): Promise<void>;
+  /** The record of a deleted page, or null when the id was never deleted or its record is gone. */
+  getAnswerPageTombstone(id: string): Promise<AnswerPageTombstone | null>;
+  /**
+   * The page purge, in one transaction: deletes the pages created before `pagesBefore`, writes one tombstone per
+   * deleted page at `now` with the page's gate, and deletes the tombstones older than `tombstonesBefore`.
+   */
+  purgeAnswerPages(pagesBefore: Date, tombstonesBefore: Date, now: Date): Promise<AnswerPagePurge>;
 }

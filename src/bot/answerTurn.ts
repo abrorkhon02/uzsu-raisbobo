@@ -1,0 +1,213 @@
+import type { Question, MemberQuestion, Reply } from '../assistant';
+import { CODE_WITHHELD_NOTICE, withholdAnswer } from '../code/agent';
+import { MAX_SOURCES, parseAnswer, type AnswerSource, type AnswerTier } from '../format/answer';
+import { filterMarkdownLinks, linkAllowed, withBotUsername, type LinkPolicy } from '../format/links';
+import type { Person } from '../people';
+import { safeUrl } from '../reminders/html';
+import type { AnswerRank, MemberRequestOutcome } from '../store/types';
+import { newTurnPings, type TurnFacts } from '../tools/runner';
+import { keepAnswer, type KeepInput, type KeptAnswer } from './keepAnswer';
+import type { LiveStatusHandle } from './liveStatus';
+import type { MessageHandlerOptions } from './messages';
+
+/** A live status that shows nothing, for a follow-up that may end without a word and for a turn outside Telegram. */
+export const SILENT_STATUS: LiveStatusHandle = { begin: () => undefined, step: () => undefined, stop: () => Promise.resolve() };
+
+/** One question for the model, in the tier it is answered in, with the live status the call reports to. */
+export type AssistantAsk =
+  | { tier: 'exec'; question: Omit<Question, 'live'>; live: LiveStatusHandle }
+  | { tier: 'member'; question: Omit<MemberQuestion, 'live'>; live: LiveStatusHandle };
+
+/** The one place a turn calls the model: the exec or the member answer, with the live status stopped however the call ends. */
+export async function askAssistant(deps: Pick<MessageHandlerOptions, 'assistant'>, ask: AssistantAsk): Promise<Reply | null> {
+  try {
+    return ask.tier === 'exec' ? await deps.assistant.answer({ ...ask.question, live: ask.live }) : await deps.assistant.answerMember({ ...ask.question, live: ask.live });
+  } finally {
+    await ask.live.stop();
+  }
+}
+
+export type AnswerTurnDeps = Pick<MessageHandlerOptions, 'access' | 'assistant' | 'lock' | 'logger' | 'store' | 'memory' | 'clock' | 'linkTargets' | 'memberVisible' | 'pages'> & {
+  /** The bot's own username, once known: t.me links to it stay clickable, as in the chat. */
+  botUsername?: () => string | undefined;
+};
+
+/**
+ * The day's request slot of one logical send, owned by the caller. A turn that takes the slot marks it counted; a later
+ * turn of the same send, such as a retry after a failure, finds it counted and takes no second slot.
+ */
+export interface SlotClaim {
+  counted: boolean;
+}
+
+export interface AnswerTurnInput {
+  userId: number;
+  senderName: string;
+  text: string;
+  live?: LiveStatusHandle;
+  /** The slot this send already holds, or will hold once a member turn takes it; without one every turn takes its own. */
+  claim?: SlotClaim;
+}
+
+export interface AnswerTurnAnswer {
+  id: number;
+  at: Date;
+  markdown: string;
+  /** The page holding the whole answer, when the answer is long enough for one; `markdown` is then its summary. */
+  pageId?: string;
+  sources: { title: string; url: string }[];
+}
+
+export type AnswerTurnResult =
+  | { kind: 'refused' }
+  | {
+      kind: 'answered';
+      question: { id: number; at: Date };
+      answer: AnswerTurnAnswer | null;
+      /** The access rank the turn was answered in: a caller shows the result only to someone who holds it now. */
+      rank: AnswerRank;
+      /** Set when the answer is a chat summary: whom it discloses, for the caller to judge its scope again before showing it. */
+      summary?: { askerId: number; targetIds: readonly number[]; rank: AnswerRank };
+      /** `card_in_chat`: the answer is a card posted in the private chat. */
+      notice?: 'card_in_chat';
+    }
+  /** The member's daily cap is used up: nothing was stored or asked, and there is no question. */
+  | { kind: 'limit'; rank: AnswerRank }
+  /**
+   * The turn could not finish: the request slot could not be claimed (nothing stored or asked, the cap not opened) or a
+   * step failed on the way. `rank` is the rank the turn was admitted in, so a caller refuses whoever no longer holds it.
+   */
+  | { kind: 'failed'; rank: AnswerRank; error: unknown };
+
+type Path = { tier: 'exec'; person: Person } | { tier: 'member'; officer: boolean };
+
+/**
+ * One question asked in the web chat, answered as the private chat answers it: the tier is read fresh, a user without
+ * one is refused before anything is stored or asked, and the turn runs under the same lock key as the user's private
+ * chat, so the two never interleave. The question and the answer are stored as rows of the private chat with
+ * allocated ids, the answer tied to the question. A model answer passes the code screen and the link rule before it
+ * is returned or stored; a long one is stored whole as a page and returned as its summary.
+ */
+export async function answerTurn(deps: AnswerTurnDeps, input: AnswerTurnInput): Promise<AnswerTurnResult> {
+  const tier = await deps.access.tier(input.userId, { fresh: true });
+  if (tier.kind === 'none') return { kind: 'refused' };
+  const path: Path = tier.kind === 'exec' ? { tier: 'exec', person: tier.person } : { tier: 'member', officer: tier.kind === 'officer' };
+  const rank: AnswerRank = path.tier === 'exec' ? 'exec' : path.officer ? 'officer' : 'member';
+  try {
+    return await deps.lock.run(`${input.userId}:0:${input.userId}`, () => runTurn(deps, input, path));
+  } catch (error) {
+    return { kind: 'failed', rank, error };
+  }
+}
+
+async function runTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: Path): Promise<AnswerTurnResult> {
+  const { userId, senderName, text } = input;
+  const { memory, store, clock } = deps;
+  // A member takes the day's request slot first, as the private chat does, and the model call carries it on. A slot the send
+  // already holds is reused, never taken twice. The web chat shows its own limit, so the claim leaves Telegram's one-time
+  // over-cap notice alone. Over the cap, or with the cap closed to this member, nothing is stored and no id is given out; a
+  // store failure is a failed turn, never a free one.
+  let slot: MemberRequestOutcome | undefined;
+  if (path.tier === 'member') {
+    if (input.claim?.counted === true) slot = 'counted';
+    else {
+      const claimed = await deps.assistant.claimMemberRequest(userId, { quiet: true });
+      if (claimed === 'failed') return { kind: 'failed', rank: path.officer ? 'officer' : 'member', error: new Error('member request slot could not be claimed') };
+      if (claimed !== 'counted') return { kind: 'limit', rank: path.officer ? 'officer' : 'member' };
+      if (input.claim !== undefined) input.claim.counted = true;
+      slot = claimed;
+    }
+  }
+  const questionId = await store.allocateChatMessageId(userId);
+  const askedAt = clock();
+  const question = { id: questionId, at: askedAt };
+  await memory.record({ chatId: userId, threadId: null, messageId: questionId, senderId: userId, senderName, chatTitle: null, date: askedAt, text });
+
+  const stored: Promise<void>[] = [];
+  const facts: TurnFacts = { messageId: questionId, date: askedAt, chatTitle: null, stored, cards: { posted: 0 }, pings: newTurnPings(), askerText: text };
+  const placement = { chatId: userId };
+  const chat = { id: userId, type: 'private' as const };
+  const live = input.live ?? SILENT_STATUS;
+  const reply =
+    path.tier === 'exec'
+      ? await askAssistant(deps, { tier: 'exec', question: { text, deep: false, files: [], context: { tier: 'exec', asker: path.person, placement, chat, turn: facts } }, live })
+      : await askAssistant(deps, {
+          tier: 'member',
+          question: { text, files: [], ...(slot === undefined ? {} : { slot }), context: { tier: 'member', askerId: userId, ...(path.officer ? { officer: true } : {}), placement, chat, turn: facts } },
+          live,
+        });
+  // A card the turn posted is stored before the turn ends, as in the chat.
+  await Promise.all(stored);
+  // Access lost while the model worked ends the answer without a word, as the chat checks before every message, and the question row goes too.
+  if (!(await stillAllowed(deps, userId, path))) {
+    await store.deleteChatMessage(userId, questionId);
+    return { kind: 'refused' };
+  }
+
+  const rank: AnswerRank = path.tier === 'exec' ? 'exec' : path.officer ? 'officer' : 'member';
+  if (reply === null) return { kind: 'answered', question, answer: null, rank, ...(path.tier === 'exec' && facts.cards!.posted > 0 ? { notice: 'card_in_chat' as const } : {}) };
+
+  const answerTier: AnswerTier = path.tier;
+  const keep = { tier: answerTier, rank, row: { chatId: userId, threadId: null, chatTitle: null, replyTo: questionId, askerId: userId } };
+  const { shown, kept } =
+    reply.kind !== 'model'
+      ? { shown: { markdown: reply.text, sources: [] }, kept: await keepAnswer(deps, { ...keep, page: null }) }
+      : await modelAnswer(deps, input, reply, facts, keep);
+  const answerId = await store.allocateChatMessageId(userId);
+  const answeredAt = clock();
+  if (reply.kind === 'model' || (reply.kind === 'fixed' && reply.record !== false)) await kept.record(answerId, shown.markdown, true);
+  // Only a reply that discloses a chat's content or keys carries provenance; the fixed denial lines are ordinary replies.
+  const summary = reply.kind === 'summary' && reply.targetIds.length > 0 ? { summary: { askerId: reply.askerId, targetIds: reply.targetIds, rank: reply.rank } } : {};
+  return { kind: 'answered', question, answer: { id: answerId, at: answeredAt, ...shown }, rank, ...summary };
+}
+
+/** Whether the user still holds the tier the turn was answered in, read as the chat reads it before each message. */
+async function stillAllowed(deps: AnswerTurnDeps, userId: number, path: Path): Promise<boolean> {
+  if (path.tier === 'exec') return (await deps.access.allowedPerson(path.person.telegramId)) !== null;
+  const kind = (await deps.access.tier(userId, {})).kind;
+  return path.officer ? kind === 'officer' : kind !== 'none';
+}
+
+/** A model answer as the web chat shows it: screened, with the link rule applied, and paged when it is long. */
+async function modelAnswer(
+  deps: AnswerTurnDeps,
+  input: AnswerTurnInput,
+  reply: Extract<Reply, { kind: 'model' }>,
+  facts: TurnFacts,
+  keep: Omit<KeepInput, 'page'>,
+): Promise<{ shown: Omit<AnswerTurnAnswer, 'id' | 'at'>; kept: KeptAnswer }> {
+  const { tier } = keep;
+  const register = tier === 'exec' && facts.pings?.closed !== true ? facts.pings : undefined;
+  const policy: LinkPolicy = {
+    telegram: withBotUsername(deps.linkTargets, deps.botUsername?.()),
+    asker: input.text,
+    turnUrls: reply.turnUrls,
+    ...(register ? { register } : {}),
+  };
+  const filtered = filterMarkdownLinks(reply.text, policy);
+  // A code answer is judged before and after the link rule, and is never stored as a page, as in the chat.
+  if (reply.code === true) {
+    const markdown = withholdAnswer(reply.text) || withholdAnswer(filtered) ? CODE_WITHHELD_NOTICE : filtered;
+    return { shown: { markdown, sources: [] }, kept: await keepAnswer(deps, { ...keep, page: null }) };
+  }
+  const sources = shownSources(deps, reply.sources, policy, tier);
+  const kept = await keepAnswer(deps, {
+    ...keep,
+    page:
+      deps.pages === undefined
+        ? null
+        : { markdown: reply.text, links: policy, chatId: input.userId, askerId: input.userId, threadId: null, question: input.text },
+  });
+  if (kept.page !== null) return { shown: { markdown: kept.page.summary, pageId: kept.page.id, sources }, kept };
+  const full = parseAnswer(filtered, tier, Infinity);
+  return { shown: { markdown: full.details === null ? full.summary : `${full.summary}\n\n${full.details}`, sources }, kept };
+}
+
+/** The sources a web answer lists: https links the link rule keeps, for a member only pages members may still read, at most MAX_SOURCES. */
+function shownSources(deps: AnswerTurnDeps, sources: readonly AnswerSource[], policy: LinkPolicy, tier: AnswerTier): { title: string; url: string }[] {
+  return sources
+    .filter((source) => tier !== 'member' || deps.memberVisible === undefined || source.pageId === undefined || deps.memberVisible(source.pageId))
+    .filter((source) => safeUrl(source.url) !== null && linkAllowed(source.url, policy))
+    .slice(0, MAX_SOURCES)
+    .map((source) => ({ title: source.title, url: source.url }));
+}

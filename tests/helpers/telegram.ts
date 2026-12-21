@@ -76,6 +76,8 @@ export interface ShownButton {
   text: string;
   data?: string;
   url?: string;
+  /** The address a Mini App button opens. */
+  webApp?: string;
 }
 
 /** A message as the chat shows it now: last text and current inline buttons. */
@@ -92,12 +94,13 @@ export interface ShownMessage {
 }
 
 function inlineButtons(markup: unknown): ShownButton[] {
-  const rows = (markup as { inline_keyboard?: { text: string; callback_data?: string; url?: string }[][] } | undefined)?.inline_keyboard;
+  const rows = (markup as { inline_keyboard?: { text: string; callback_data?: string; url?: string; web_app?: { url: string } }[][] } | undefined)?.inline_keyboard;
   return rows
     ? rows.flat().map((b) => ({
         text: b.text,
         ...(b.callback_data === undefined ? {} : { data: b.callback_data }),
         ...(b.url === undefined ? {} : { url: b.url }),
+        ...(b.web_app === undefined ? {} : { webApp: b.web_app.url }),
       }))
     : [];
 }
@@ -142,6 +145,8 @@ export class TelegramStub {
   clock: (() => Date) | null = null;
   /** Membership statuses by "<chatId>:<userId>", as getChatMember answers them. */
   private readonly statuses = new Map<string, MemberStatus>();
+  /** Answers for the next getChatMember calls by "<chatId>:<userId>", one per call, before `statuses` applies. */
+  private readonly scripted = new Map<string, MemberStatus[]>();
   private readonly failures: { method: string; code: number; description: string; chatId?: number; retryAfter?: number }[] = [];
   private readonly throws: string[] = [];
   /** Command menus by scope (the type, or chat:<id> for a chat), as setMyCommands wrote them. */
@@ -218,6 +223,16 @@ export class TelegramStub {
   /** What getChatMember answers for this person; people never set are 'left'. */
   setStatus(chatId: number, userId: number, status: MemberStatus): void {
     this.statuses.set(`${chatId}:${userId}`, status);
+  }
+
+  /** The next getChatMember calls for this person in this chat answer these statuses, one per call; then `setStatus` applies again. */
+  scriptStatus(chatId: number, userId: number, statuses: readonly MemberStatus[]): void {
+    this.scripted.set(`${chatId}:${userId}`, [...statuses]);
+  }
+
+  /** Whether a status was ever set for this person in this chat. */
+  hasStatus(chatId: number, userId: number): boolean {
+    return this.statuses.has(`${chatId}:${userId}`);
   }
 
   /**
@@ -385,7 +400,8 @@ export class TelegramStub {
         };
       }
       case 'getChatMember': {
-        const status = this.statuses.get(`${chatId}:${payload.user_id as number}`) ?? 'left';
+        const key = `${chatId}:${payload.user_id as number}`;
+        const status = this.scripted.get(key)?.shift() ?? this.statuses.get(key) ?? 'left';
         const user = { id: payload.user_id, is_bot: false, first_name: 'Someone' };
         if (status === 'restricted-in' || status === 'restricted-out') {
           return { status: 'restricted', is_member: status === 'restricted-in', user, until_date: 0 };

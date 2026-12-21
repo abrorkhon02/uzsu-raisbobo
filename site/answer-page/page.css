@@ -1,0 +1,139 @@
+*,*::before,*::after{box-sizing:border-box}
+
+/* Tokens: Telegram's theme variables lead, the Rais light palette (and Telegram's night theme in dark) is the fallback. */
+:root{
+  --sans:-apple-system,"SF Pro Text","Segoe UI",Roboto,sans-serif;
+  --mono:ui-monospace,"SF Mono",Menlo,monospace;
+  --fb-bg:#ffffff;--fb-text:#030925;--fb-card:#f6f7fb;--fb-line:#dcdfea;
+  --accent:#1a64a5;--on-accent:#ffffff;--warn:#c2410c;
+  color-scheme:light;
+}
+:root[data-scheme="dark"]{
+  --fb-bg:#17212b;--fb-text:#f5f5f5;--fb-card:#0e1621;--fb-line:#2b3a4a;
+  --accent:#6ab3f3;--on-accent:#0e1621;--warn:#f0a35e;
+  color-scheme:dark;
+}
+:root{
+  --bg:var(--tg-theme-bg-color,var(--fb-bg));
+  --text:var(--tg-theme-text-color,var(--fb-text));
+  --card:var(--tg-theme-secondary-bg-color,var(--fb-card));
+  --sunken:var(--card);
+  --line:var(--tg-theme-section-separator-color,var(--fb-line));
+  --muted:color-mix(in srgb,var(--text) 70%,var(--card));
+  --soft:color-mix(in srgb,var(--text) 70%,var(--bg));
+  --link:var(--accent);
+  --skel:color-mix(in srgb,var(--text) 9%,var(--bg));
+}
+
+html{-webkit-text-size-adjust:100%;background:var(--bg)}
+body{margin:0;background:var(--bg);color:var(--text);font:400 17px/27px var(--sans);-webkit-font-smoothing:antialiased}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+
+.rb{--s1:4px;--s2:8px;--s3:12px;--s4:16px;--s5:24px;--s6:32px;--pad:16px;--bar-h:0px;
+  padding:var(--s5) var(--pad) calc(var(--s6) + var(--bar-h) + env(safe-area-inset-bottom,0px));
+  font:400 17px/27px var(--sans);color:var(--text);background:var(--bg);overflow-wrap:anywhere}
+@media (min-width:440px){.rb{--pad:24px}}
+.rb h1,.rb h2,.rb h3,.rb p,.rb ul,.rb ol,.rb figure{margin:0}
+.rb h1{font:600 24px/30px var(--sans);letter-spacing:-.015em;text-wrap:balance}
+.rb h2{margin:0;font:600 20px/26px var(--sans);text-wrap:balance}
+.rb h3{font:600 14px/20px var(--sans);color:var(--muted)}
+.rb p{text-wrap:pretty}
+.rb strong{font-weight:600}
+.rb ul,.rb ol{list-style:none;padding:0}
+.rb li{position:relative;padding-left:20px}
+.rb li+li{margin-top:var(--s2)}
+.rb li::before{content:"";position:absolute;left:4px;top:11px;width:6px;height:6px;border-radius:50%;background:var(--accent)}
+.rb ul ul,.rb ol ul,.rb ul ol,.rb ol ol{margin-top:var(--s2)}
+.rb ul ul>li::before,.rb ol ul>li::before{background:none;box-shadow:inset 0 0 0 1.5px var(--accent)}
+.rb ol{counter-reset:n}
+.rb ol>li{counter-increment:n;padding-left:28px}
+.rb ol>li::before{content:counter(n) ".";left:0;top:0;width:auto;height:auto;border-radius:0;background:none;box-shadow:none;color:var(--accent);font-weight:600;font-variant-numeric:tabular-nums}
+.rb time{font-variant-numeric:tabular-nums}
+.rb a{color:var(--link);text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:3px}
+.rb a:focus-visible,.rb pre:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.rb :not(pre)>code{padding:1px 5px;border-radius:6px;background:color-mix(in srgb,var(--text) 8%,transparent);font:400 .85em var(--mono)}
+.rb .av{display:block;flex:none;border-radius:50%}
+
+.rb .by{display:flex;flex-wrap:wrap;gap:var(--s2);margin-top:var(--s2);font:400 15px/22px var(--sans);color:var(--soft)}
+.rb .rais{margin-top:var(--s5)}
+.rb .who{display:flex;align-items:center;gap:var(--s2);margin-bottom:var(--s3)}
+.rb .who b{font:600 15px/22px var(--sans)}
+.rb .lead{font-size:18px;line-height:28px}
+.rb .lead+.lead{margin-top:var(--s2)}
+.rb .rais>:not(.who)+:not(.lead){margin-top:var(--s3)}
+
+.rb .card{margin-top:var(--s4);padding:var(--s4);border-radius:16px;background:var(--card);box-shadow:0 0 0 1px color-mix(in srgb,var(--line) 55%,transparent)}
+.rb .rais+.card{margin-top:var(--s4)}
+.rb .card.hi,.rb .card.tip{background:color-mix(in srgb,var(--accent) 13%,var(--card))}
+.rb .card.warn{background:color-mix(in srgb,var(--warn) 16%,var(--card))}
+.rb .card.tint .ch{margin-bottom:var(--s2)}
+.rb .ch{display:flex;align-items:center;gap:var(--s3);margin-bottom:var(--s4)}
+.rb .ch-t{min-width:0}
+.rb .em{display:grid;place-items:center;flex:none;width:40px;height:40px;border-radius:12px;background:var(--bg);font:400 22px/1 var(--sans)}
+.rb .card>*+*{margin-top:var(--s3)}
+.rb .card>.ch+*{margin-top:0}
+.rb .card>p+p{margin-top:var(--s2)}
+.rb .card>h3{margin-top:var(--s5);margin-bottom:calc(var(--s1) - var(--s3))}
+.rb .card>.ch+h3{margin-top:0}
+.rb .card>h3+*{margin-top:var(--s1)}
+
+.rb .tbl{min-width:0;overflow-x:auto}
+.rb table{width:100%;border-collapse:separate;border-spacing:0;border:1px solid var(--line);border-radius:12px;overflow:hidden;background:var(--bg);font:400 15px/22px var(--sans);overflow-wrap:normal;word-break:normal}
+.rb th,.rb td{padding:var(--s3) 10px;text-align:left;vertical-align:top}
+.rb thead th{padding-block:var(--s2);font:600 13px/18px var(--sans);color:color-mix(in srgb,var(--text) 78%,var(--bg));background:color-mix(in srgb,var(--accent) 12%,var(--bg))}
+.rb tbody th{font-weight:600;white-space:nowrap}
+.rb tbody tr+tr>*{border-top:1px solid var(--line)}
+@media (max-width:350px){
+  .rb table,.rb tbody,.rb tr,.rb tbody th,.rb td{display:block}
+  .rb thead{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+  .rb tbody tr+tr{border-top:1px solid var(--line)}
+  .rb tbody tr+tr>*{border-top:0}
+  .rb tbody th{padding-bottom:0}
+  .rb td{display:flex;justify-content:space-between;gap:var(--s3);padding-block:var(--s1)}
+  .rb td:last-child{padding-bottom:var(--s3)}
+  .rb td::before{content:attr(data-l);color:var(--soft)}
+}
+
+.rb pre{margin:0;padding:var(--s4);overflow-x:auto;border-radius:12px;background:var(--bg);box-shadow:inset 0 0 0 1px var(--line);font:400 14px/22px var(--mono);font-variant-ligatures:none;tab-size:2}
+.rb pre code{font:inherit}
+
+.rb .files{display:grid;gap:var(--s3)}
+.rb .file{display:flex;align-items:center;gap:var(--s3);min-width:0;padding:var(--s3);border-radius:12px;background:var(--bg)}
+.rb .file-t{display:grid;min-width:0}
+.rb .file-n{overflow:hidden;font:500 15px/22px var(--sans);text-overflow:ellipsis;white-space:nowrap}
+.rb .file-m{font:400 13px/18px var(--sans);color:var(--muted)}
+.rb a.file-n{color:var(--text);text-decoration:none}
+.rb .tbl:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.btn{display:inline-flex;align-items:center;justify-content:center;height:44px;padding:0 24px;border:0;border-radius:999px;background:var(--accent);color:var(--on-accent);font:600 15px/22px var(--sans);cursor:pointer;-webkit-tap-highlight-color:transparent}
+.btn:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+.rb .tile{display:grid;place-items:center;flex:none;width:40px;height:40px;border-radius:12px;background:var(--card);color:var(--accent)}
+
+.rb .gone{display:flex;align-items:center;justify-content:center;gap:var(--s2);margin-top:var(--s6);font:400 13px/18px var(--sans);color:var(--soft)}
+
+@media (min-width:440px){.rb .card{padding:var(--s5)}}
+
+/* One-job screens: not available, removed, could not load. */
+.rb.center{min-height:100vh;min-height:100dvh;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding-bottom:calc(var(--s6) + 34px + 48px)}
+.rb .bigtile{display:grid;place-items:center;width:64px;height:64px;margin-bottom:var(--s4);border-radius:50%;background:var(--card);font:400 28px/1 var(--sans)}
+.rb .c-title{max-width:300px;font:600 20px/26px var(--sans);text-wrap:balance}
+.rb .c-body{max-width:300px;margin-top:var(--s2);font:400 15px/22px var(--sans);color:var(--soft);text-wrap:balance}
+
+/* Loading skeleton. */
+.rb.sk{min-height:100vh;min-height:100dvh}
+.rb.sk .b{display:block;background:var(--skel);border-radius:6px;animation:pulse 1.4s ease-in-out infinite alternate}
+.rb.sk .row{display:flex;align-items:center;gap:var(--s2);margin-top:var(--s5)}
+.rb.sk .dot{width:28px;height:28px;border-radius:50%}
+.rb.sk .who{width:56px;height:16px;margin:0}
+.rb.sk .r12{border-radius:12px}
+.rb.sk .r16{border-radius:16px;background:var(--card)}
+.rb.sk .t1{height:24px;width:82%}
+.rb.sk .t2{height:24px;width:54%;margin-top:6px}
+.rb.sk .by{height:16px;width:46%;margin-top:var(--s4)}
+.rb.sk .file{height:64px;margin-top:var(--s4)}
+.rb.sk .l1{height:16px;margin-top:var(--s4)}
+.rb.sk .l2{height:16px;width:72%;margin-top:10px}
+.rb.sk .c1{height:112px;margin-top:var(--s5)}
+.rb.sk .c2{height:224px;margin-top:var(--s4)}
+.rb.sk .c3{height:176px;margin-top:var(--s4)}
+@keyframes pulse{from{opacity:.55}to{opacity:1}}
+@media (prefers-reduced-motion:reduce){.rb.sk .b{animation:none}}

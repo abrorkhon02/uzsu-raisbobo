@@ -592,6 +592,49 @@ for at most five seconds.
 per Berlin day under the `memory-purge:<date>` job-run key and checked every
 hour (and at startup), so a restart or a failed run is retried the same day.
 
+## Answer pages and the Mini App chat
+
+**Long answers.** A long answer is sent as its summary plus an "Open full answer"
+button. In a private chat the button opens the Mini App page directly. In a group
+it is a t.me link with `startapp=<page id>`, and the Mini App opens the page from
+it. Without `RAIS_WEBAPP_SHORTNAME` groups get the summary only. The code is
+`src/bot/keepAnswer.ts`, `src/pages/answerPages.ts`, `site/answer-page/` and
+`startTarget` in `site/chat/assets/chat.js`. The link policy that filters
+Telegram messages runs on the page Markdown before it is stored.
+
+**Access.** A page opens only after three checks, all fresh and never cached.
+The Telegram initData signature must be valid. The reader must be a current
+member of the chat the answer came from (in a private chat, only the asker).
+The reader must hold at least the access rank the answer was given under. Every
+refusal is the same 403 `{"state":"not_available"}`.
+
+**Ranks.** Every bot answer row stores its rank: member, officer (answered on
+the officer path) or exec. Rows from before ranks count as officer for posting.
+
+**Deletion.** Pages and their content are deleted 30 days after creation. An
+hourly purge does it, and a page older than 30 days is refused even before the
+purge runs. A reader who would pass the page's checks then sees "The content has
+been redacted after 30 days for security reasons. If you need this again, ask
+Rais for an update." Anyone else gets the common 403. Tombstones are kept 180
+days. Chat history rows keep only the summary and the page id, never the
+details.
+
+**Mini App chat.** The Mini App chat (`/app`) shares the private chat history
+with Telegram. History and the model's context show only rows at or below the
+reader's current rank. Send checks access fresh at the start and again before
+returning an answer.
+
+**Post to chat.** The poster picks a group they are in now. Only a plain
+member's member-rank answer may go to a members group. Officer or exec answers,
+and pages that need officer access, go only to exec groups. Tier, membership and
+group are rechecked before every Telegram send attempt. The limit is 10 posts
+per 10 minutes per person.
+
+**Logs.** Logs carry ids, status and counts, never answer text, initData or
+tokens.
+
+**Not in this release.** Follow-up questions on a page.
+
 ## Cross-chat summaries
 
 Every tier (exec, member, linked and unlinked officer) has one tool, `summarize_chat`

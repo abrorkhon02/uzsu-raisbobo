@@ -339,19 +339,30 @@ describe('in-chat access and officers', () => {
   const toolNames = (h: Harness, index: number): string[] =>
     ((h.model.requests[index]!.tools ?? []) as { name?: string }[]).map((entry) => entry.name ?? '');
 
-  it('answers a non-exec writing in a members-kind group as a member without any membership lookup, even when getChatMember fails', async () => {
+  it('answers a non-exec writing in a members-kind group as a member', async () => {
     const h = await createHarness({ register: register() });
-    h.tg.setStatus(DE_MEMBERS, TG.member.id, 'left');
+    h.tg.setStatus(DE_MEMBERS, TG.member.id, 'member');
     h.model.script(text('Group member answer.'));
 
     await h.send(groupText(TG.member, DE_MEMBERS, `${BOT_MENTION} hello`));
 
     expect(h.tg.textsTo(DE_MEMBERS)).toEqual(['Group member answer.']);
     expect(h.model.requests).toHaveLength(1);
-    expect(h.tg.callsOf('getChatMember')).toEqual([]);
     expect(toolNames(h, 0)).toEqual(['search_knowledge', 'search_chat_memory', 'ask_chat_history', 'summarize_chat', 'forget_message', 'set_reminder', 'list_reminders', 'cancel_reminder', 'propose_idea', 'whats_new', 'read_google_file']);
     expect(h.model.requests[0]!.max_tokens).toBe(400);
     expect(await h.store.memberRequestsUsed(TG.member.id, '2026-11-08')).toBe(1);
+  });
+
+  it('answers nothing to a sender in a members-kind group when the membership lookup fails', async () => {
+    const h = await createHarness({ register: register() });
+    h.tg.failNext('getChatMember', 400, 'Bad Request: user not found');
+    h.model.script(text('should not be sent'));
+
+    await h.send(groupText(TG.member, DE_MEMBERS, `${BOT_MENTION} hello`));
+
+    expect(h.tg.calls.filter((call) => call.method === 'getChatMember' && call.failed === true)).toHaveLength(1);
+    expect(h.model.requests).toHaveLength(0);
+    expect(h.tg.textsTo(DE_MEMBERS)).toEqual([]);
   });
 
   it('refuses the same sender in a private chat when the membership lookup fails', async () => {
@@ -367,6 +378,7 @@ describe('in-chat access and officers', () => {
 
   it('makes a non-exec writing in an exec-kind group an officer: without a Linear link no Linear tools, a forbidden tool refused, no web search', async () => {
     const h = await memberHarness({}, { webSearchDailyPerUser: 5 });
+    h.tg.setStatus(GROUP_ID, TG.member.id, 'member');
     h.model.script(tools({ name: 'list_teams', input: {} }, { name: 'create_poll', input: { question: 'Tea?', options: ['Yes', 'No'] } }), text('No Linear.'));
 
     await h.send(groupText(TG.member, GROUP_ID, `${BOT_MENTION} what teams are there?`));
@@ -387,6 +399,7 @@ describe('in-chat access and officers', () => {
   it('offers a plain member in a members-kind group no Linear tools', async () => {
     const h = await createHarness({ register: register() });
     h.model.script(text('Member answer.'));
+    h.tg.setStatus(DE_MEMBERS, TG.member.id, 'member');
 
     await h.send(groupText(TG.member, DE_MEMBERS, `${BOT_MENTION} hello`));
 
