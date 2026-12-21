@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, it } from 'vitest';
-import { RECENT_BLOCK } from '../../src/model/prompt';
+import { CHECK_RULE, RECENT_BLOCK } from '../../src/model/prompt';
 import { text } from '../helpers/fakeModel';
 import { createHarness, GROUP_ID, MINUTE, testPrisma, TG, usingPrisma } from '../helpers/harness';
 import { BOT_MENTION, groupText } from '../helpers/telegram';
@@ -34,7 +34,7 @@ describe('the current message of a group turn', () => {
       },
       {
         type: 'text',
-        text: 'The next block is the current message, written by Amina, the person asking: it is the request, and "me" and "I" in it mean Amina. The chat messages above it are earlier ones, possibly written by other people.',
+        text: `${CHECK_RULE}\n\n` + 'The next block is the current message, written by Amina, the person asking: it is the request, and "me" and "I" in it mean Amina. The chat messages above it are earlier ones, possibly written by other people.',
       },
       { type: 'text', text: 'save the last 2 suggestions, assignee is me' },
     ]);

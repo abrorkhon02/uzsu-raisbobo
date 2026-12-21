@@ -87,7 +87,7 @@ describe('a long answer becomes a page', () => {
     const links = '**Links**\n- Book with [the form](https://evil.example.com/steal)\n- See [the issue](https://linear.app/uzsu/issue/OPS-1)';
     h.model.script(text(`${SUMMARY}\n---details---\n${links}\n\n**Notes**\n${NOTES}`));
 
-    await h.send(privateText(TG.amina, QUESTION));
+    await h.send(privateText(TG.amina, `${QUESTION} And OPS-1?`));
 
     const id = PAGE_URL.exec(h.tg.latestShown(TG.amina.id).buttons[0]!.webApp!)![1]!;
     expect((await h.rawStore.getAnswerPage(id))!.markdown).toBe(

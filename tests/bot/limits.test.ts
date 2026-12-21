@@ -264,7 +264,7 @@ describe('model choice', () => {
 
     await h.send(privateText(TG.amina, 'q'.repeat(801)));
 
-    expect(h.model.requests[0]!.model).toBe('claude-sonnet-5-5');
+    expect(h.model.requests[0]!.model).toBe('claude-sonnet-5-6');
     expect(h.model.requests[0]!.output_config).toEqual({ effort: 'medium' });
   });
 
@@ -274,7 +274,7 @@ describe('model choice', () => {
     await h.send(privateText(TG.amina, '/deep how should we plan next semester?'));
 
     const request = h.model.requests[0]!;
-    expect(request.model).toBe('claude-sonnet-5-5');
+    expect(request.model).toBe('claude-sonnet-5-6');
     expect(request.output_config).toEqual({ effort: 'medium' });
     expect((request.messages[0]!.content as { text: string }[]).at(-1)!.text).toBe('how should we plan next semester?');
   });

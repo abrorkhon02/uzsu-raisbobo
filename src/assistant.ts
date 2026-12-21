@@ -15,6 +15,7 @@ import { fileBlock, type AttachedFile } from './model/files';
 import { SourceCollector, type AnswerSource } from './format/answer';
 import { normalizeTurnUrl } from './format/links';
 import { BRIEF_BLOCK, currentMessageLabel, HISTORY_NOTICE, memberMessageLabel, memberPreamble, preamble, NOT_DONE_PREFIX, RECALL_BLOCK, RECENT_BLOCK, ROSTER_BLOCK } from './model/prompt';
+import { CHECK_FIRST, claimsUnchecked } from './model/unchecked';
 import { maxRequestCostMicroUsd, type SpendLedger } from './model/spend';
 import { containsEmail } from './notion/write';
 import type { AnswerRank, MemberRequestOutcome, SpendPool, Store } from './store/types';
@@ -442,7 +443,7 @@ export class Assistant {
     // The addresses the turn vouches for, normalized: its web search results and the structured links its tools returned.
     const turnUrls = new Set<string>();
     // Searches of this turn the store did not take; they still count against the cap in the turn's later rounds.
-    const search = { unrecorded: 0 };
+    const search: { unrecorded: number; offered?: boolean } = { unrecorded: 0 };
     // Set once a web search result has appeared: its text is untrusted input, like a file.
     let searchedInTurn = false;
     const finish = (reply: string, fromModel: boolean, record?: false): Reply =>
@@ -462,7 +463,7 @@ export class Assistant {
       }
       // Usage of this pool that could not be stored blocks further calls until it is written.
       if (!(await this.spend.flush(turn.pool))) return finish(this.fixed('failed'), false);
-      const { tools, held } = await this.offeredTools(turn, search.unrecorded);
+      const { tools, held } = await this.offeredTools(turn, search);
       const releaseSearches = (): void => this.releaseSearches(turn.userId, held);
       const request: Anthropic.MessageCreateParamsNonStreaming = {
         model: turn.choice.model,
@@ -596,6 +597,13 @@ export class Assistant {
         return null;
       }
       if (text.length === 0) return finish(cardNotes.length > 0 ? withNotes('') : this.fixed('noAnswer'), cardNotes.length > 0);
+      // The first response is already the answer, so no tool ran: it is sent back once when it states what only a lookup shows.
+      const noLookup = messages.length === 1 && !searchedInTurn && turn.files.length === 0 && turn.context.turn?.followUpContext === undefined;
+      if (noLookup && claimsUnchecked(text, turn.text, rosters.length > 0)) {
+        logger.info({ event: 'answer_sent_back' }, 'answer claimed something that was not looked up');
+        messages.push({ role: 'assistant', content: response.content }, { role: 'user', content: CHECK_FIRST });
+        continue;
+      }
       logger.info({ event: 'answered', tier: turn.context.tier, model: turn.choice.model, rounds }, 'answered');
       return finish(withNotes(text), true);
     }
@@ -608,15 +616,20 @@ export class Assistant {
    * first part of the cached prompt prefix) stays byte-identical from call to
    * call. `searchesInFlight` still holds only what is left, so the offer
    * stops once concurrent calls and uncounted searches (`unrecorded`, a store
-   * failure) use the day up. A turn may therefore pass the daily cap by at
-   * most WEB_SEARCH_MAX_USES - 1 searches: the accepted price of a stable
-   * cached prefix. A store that cannot be read offers no search.
+   * failure) use the day up. The first call of a turn decides for the whole
+   * turn: Sonnet 5.6 refuses a conversation whose tools changed after it
+   * started thinking. A turn may therefore pass the daily cap by at most
+   * WEB_SEARCH_MAX_USES searches per remaining model call. A store that cannot
+   * be read at the first call offers no search.
    */
-  private async offeredTools(turn: Turn, unrecorded: number): Promise<{ tools: Anthropic.ToolUnion[]; held: number }> {
+  private async offeredTools(turn: Turn, search: { unrecorded: number; offered?: boolean }): Promise<{ tools: Anthropic.ToolUnion[]; held: number }> {
     // A follow-up carries an answer page's internal text, which must never reach an outbound request: it is offered the
     // in-app reads only, and no web search.
     if (turn.context.turn?.followUpContext !== undefined) return { tools: turn.tools, held: 0 };
     if (!turn.webSearch) return { tools: turn.tools, held: 0 };
+    if (search.offered === false) return { tools: turn.tools, held: 0 };
+    const fixed = search.offered === true;
+    search.offered = fixed;
     const cap = this.options.webSearchDailyPerUser ?? 0;
     if (cap <= 0) return { tools: turn.tools, held: 0 };
     let used: number;
@@ -624,13 +637,15 @@ export class Assistant {
       used = await this.options.store.webSearchesUsed(turn.userId, berlinDate(this.options.clock()));
     } catch (error) {
       logError(this.options.logger, error, 'web_search_cap_failed');
-      return { tools: turn.tools, held: 0 };
+      if (!fixed) return { tools: turn.tools, held: 0 };
+      used = cap;
     }
     // Read and held in one step: no await between them, so concurrent turns of one asker never share the same remainder.
-    const left = cap - used - unrecorded - (this.searchesInFlight.get(turn.userId) ?? 0);
-    if (left <= 0) return { tools: turn.tools, held: 0 };
-    const held = Math.min(WEB_SEARCH_MAX_USES, left);
-    this.searchesInFlight.set(turn.userId, (this.searchesInFlight.get(turn.userId) ?? 0) + held);
+    const left = cap - used - search.unrecorded - (this.searchesInFlight.get(turn.userId) ?? 0);
+    if (left <= 0 && !fixed) return { tools: turn.tools, held: 0 };
+    const held = Math.max(0, Math.min(WEB_SEARCH_MAX_USES, left));
+    search.offered = true;
+    if (held > 0) this.searchesInFlight.set(turn.userId, (this.searchesInFlight.get(turn.userId) ?? 0) + held);
     return { tools: [...turn.tools, { type: 'web_search_20250305', name: 'web_search', max_uses: WEB_SEARCH_MAX_USES }], held };
   }
 

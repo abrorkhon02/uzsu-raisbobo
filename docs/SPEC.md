@@ -682,13 +682,13 @@ access rule), `src/summaries/chatSummaries.ts` (target, roles, material) and
   `max_uses` of 5, lowered to the searches the asker has left, while
   `WEB_SEARCH_DAILY_PER_USER` (default 50, 0 to 1000, 0 is off) is not used up for the Berlin
   day. The count per Telegram id and day (`web_search_daily_usage`) is taken from
-  `usage.server_tool_use.web_search_requests` after every model call, so a turn may
-  pass the cap by at most one call's `max_uses`. Searches cost USD 10 per 1,000 and are
+  `usage.server_tool_use.web_search_requests` after every model call, and the first call of a turn decides whether
+  search is offered for the whole turn, so a turn may pass the cap by at most `max_uses` per model call. Searches cost USD 10 per 1,000 and are
   added to the call's cost, to the spend guard's reservation (`max_uses` x USD 0.01) and to the asker's
   pool. The `server_tool_use` and `web_search_tool_result` blocks are sent back unchanged when a turn continues. Queries and results are never logged, only the count.
 
 - Default model `claude-haiku-5-5`, `output_config.effort: "low"`.
-- Escalation to `claude-sonnet-5-5` (effort `medium`) when the user's message
+- Escalation to `claude-sonnet-5-6` (effort `medium`) when the user's message
   is longer than 800 characters or starts with `/deep`. Both ids come from env
   (`MODEL_DEFAULT`, `MODEL_STRONG`) with these defaults.
 - Exec turns on either model have a `max_tokens` ceiling of 16,384 (`EXEC_MAX_TOKENS`),

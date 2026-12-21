@@ -116,6 +116,20 @@ describe('ask_code', () => {
     expect(h.tg.lastTextTo(TG.member.id)).toBe(ANSWER);
   });
 
+  it('keeps the same tools on the last round and only forbids their use there', async () => {
+    const h = await harness(fakeSource());
+    const read = () => tool('code_read', { repo: 'verifier-app', path: PATH_MARK });
+    h.model.script(tool('ask_code', { question: 'How does the scan work?' }), read(), read(), read(), read(), read(), read(), text(ANSWER));
+
+    await h.send(privateText(TG.member, 'how does the scan work?'));
+
+    expect(h.model.requests).toHaveLength(8);
+    expect(h.model.requests[7]!.tools).toEqual(h.model.requests[1]!.tools);
+    expect(h.model.requests[6]!.tool_choice).toBeUndefined();
+    expect(h.model.requests[7]!.tool_choice).toEqual({ type: 'none' });
+    expect(h.tg.lastTextTo(TG.member.id)).toBe(ANSWER);
+  });
+
   it('P1: gives leadership in a private chat, IT and a member group the same prompt and the same answer', async () => {
     const places: [string, (h: Harness) => Promise<void>, number][] = [
       ['leadership, private', (h) => h.send(privateText(TG.amina, 'how does the scan work?')), PRIVATE_AMINA],

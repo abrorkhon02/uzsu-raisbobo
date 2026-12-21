@@ -267,7 +267,7 @@ describe('a web chat turn', () => {
     const h = await harness();
     h.model.script(text('Book it with [the form](https://evil.example.com/steal) or see [the issue](https://linear.app/uzsu/issue/OPS-1).'));
 
-    const result = await ask(h, TG.amina, 'how do I book the hall?');
+    const result = await ask(h, TG.amina, 'how do I book the hall for OPS-1?');
 
     const shown = 'Book it with the form or see [the issue](https://linear.app/uzsu/issue/OPS-1).';
     expect(result).toMatchObject({ kind: 'answered', answer: { markdown: shown } });

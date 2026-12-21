@@ -198,6 +198,16 @@ describe('find_people', () => {
     expect(rostersOf(h.model.requests.at(-1)!).join()).not.toContain('@example.com');
   });
 
+  it('lets the answer say the group was looked up, but not who is invited', async () => {
+    const h = await createHarness();
+    await chamber(h);
+    h.model.script(text('I just checked: Amina and Malika.'), text('Malika is invited.'), text('Done.'));
+    await h.send(privateText(TG.amina, 'who is in the star chamber'));
+    expect(h.model.requests).toHaveLength(1);
+    await h.send(privateText(TG.amina, 'did you add the star chamber to the meeting'));
+    expect(h.model.requests).toHaveLength(3);
+  });
+
   it('takes a one-word title as a group only in a question about who is there', async () => {
     const h = await createHarness();
     await chamber(h);

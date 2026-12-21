@@ -362,7 +362,7 @@ Overrules: none.
 
 Decision: a motion round follows the final chat design (wave typing dots with a "Still working on it" line, a progressive answer reveal capped at about 1.2 s, bubble rise, jump to latest, composer growth and send morph, copy check). Separately, Sonnet 5.6 high designs its own version of the chat and the stage 2 screens without seeing the approved one; both are shown side by side and the owner picks. The approved design ships first and does not wait; a winning redesign follows as its own PR.
 Why: owner, 2026-12-21, "add animations for typing, revealing text and other QoL changes and UI/UX additions to the mini apps chat"; the redesign comparison is part of the work plan the owner approved the same day.
-Status: motion in progress on `feat/chat-motion`; redesign in progress; nothing shipped.
+Status: motion in progress on `feat/chat-motion`. The second design was shown next to the approved one and the owner kept the approved one (2026-12-21, "A is great"); the second is not built.
 Overrules: none.
 
 ### D-050 2026-12-21 Rais is a message channel between the owner and the development session
@@ -378,3 +378,12 @@ Decision: first the PRs in review (meeting guests, final chat design, larger fil
 Why: owner approval of the plan, 2026-12-21, relayed ("I fully approve all of that").
 Status: meeting guests live; the rest in progress or not started. Making a task from a reply already exists as `create_issue` with `from_reply` and needs a check, not a build.
 Overrules: the start of the nightly check and the gap report in D-046, which wait until after the window.
+
+### D-052 2026-12-21 Rais checks a claim before he makes it, and runs on Sonnet 5.6
+
+Decision: Rais states the current state of a meeting, task, list or group only when it was looked up in the same turn, and says he checked only when he did. The strong model moves from Sonnet 5.5 to Sonnet 5.6.
+Why: owner, 2026-12-21, "he needs to check claims before saying them; update the model to Sonnet 5.6 since new models are out". Rais had said a meeting had no invitees from an old answer in the chat history, and explained the difference with a cause nobody had shown him.
+How: the rule stands right before the person's message. In code, an answer written without any lookup that names a task key or meeting id the person did not write, speaks of invited people or overdue work, or says it checked (English, German, Russian, Uzbek), goes back to the model once and the person never sees it. The web search tool stays offered for a whole turn once offered, because Sonnet 5.6 refuses a conversation whose tools changed. A turn can therefore pass the daily search cap by up to 5 searches per model call (USD 0.05 each call, rare). The code reader keeps its tools on its last round for the same reason.
+Cost: the price per token is the same as Sonnet 5.5. One extra model call only when an answer is sent back.
+Status: built, live with its release.
+Overrules: Sonnet 5.5 as the strong model.

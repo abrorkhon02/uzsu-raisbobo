@@ -8,7 +8,7 @@ import { PRICED_MODELS } from './model/cost';
 const LOG_LEVELS = ['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent'] as const;
 
 export const DEFAULT_MODEL = 'claude-haiku-5-5';
-export const STRONG_MODEL = 'claude-sonnet-5-5';
+export const STRONG_MODEL = 'claude-sonnet-5-6';
 /** The most a member or officer answer may be set to, and its default. */
 export const MEMBER_MAX_TOKENS = 4096;
 /**
