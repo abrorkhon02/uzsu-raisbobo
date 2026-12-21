@@ -110,10 +110,13 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     if (replayed !== undefined && (await answer.access.tier(userId, { fresh: true })).kind === 'none') return { kind: 'refused' };
     const result = replayed !== undefined ? await replayed.sent : await runSend(key, userId, question);
     if (result.kind === 'refused') return { kind: 'refused' };
-    // Access lost during the turn or since it ran keeps the result back, new or replayed.
-    if (!holds((await answer.access.tier(userId, { fresh: true })).kind, result.rank)) return { kind: 'refused' };
-    // A summary is shown only while the asker's scope over every chat it discloses still holds, new or replayed.
-    if (result.summary !== undefined && !(await deps.delivery.summaryAllowed({ kind: 'summary', originId: userId, ...result.summary }))) return { kind: 'refused' };
+    // Access lost during the turn or since it ran keeps the result back, new or replayed. The tier and, for a summary, the
+    // scope over every chat it discloses are read together and judged once both have settled.
+    const [tier, scoped] = await Promise.all([
+      answer.access.tier(userId, { fresh: true }),
+      result.summary === undefined ? true : deps.delivery.summaryAllowed({ kind: 'summary', originId: userId, ...result.summary }),
+    ]);
+    if (!holds(tier.kind, result.rank) || !scoped) return { kind: 'refused' };
     const reply = result.answer;
     return {
       kind: 'ok',
@@ -254,12 +257,11 @@ export function createChatApi(deps: ChatDeps): ChatApi {
         kind: 'answer',
         tier: answerTier,
         links,
-        ...(kept.page?.button === undefined ? {} : { paged: { summary: kept.page.summary, button: kept.page.button } }),
+        ...(kept.page?.button === undefined ? {} : { paged: { summary: kept.page.summary, button: kept.page.button, newGroupPage: kept.page.id } }),
         text,
         sources: [],
       },
       placement: {},
-      ...(kept.page === null ? {} : { newGroupPage: kept.page.id }),
     });
     // A transport failure is an error of the server, never an authorization outcome: it reaches the HTTP error path.
     if (result.state === 'failed' || result.state === 'unknown') throw result.error instanceof Error ? result.error : new Error(`group post ${result.state}`);

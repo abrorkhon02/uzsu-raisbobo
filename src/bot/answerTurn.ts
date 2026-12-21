@@ -121,7 +121,8 @@ async function runTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: Path)
   const answerId = await store.allocateChatMessageId(userId);
   const answeredAt = clock();
   if (reply.kind === 'model' || (reply.kind === 'fixed' && reply.record !== false)) await kept.record(answerId, shown.markdown, true);
-  const summary = reply.kind === 'summary' ? { summary: { askerId: reply.askerId, targetIds: reply.targetIds, rank: reply.rank } } : {};
+  // Only a reply that discloses a chat's content or keys carries provenance; the fixed denial lines are ordinary replies.
+  const summary = reply.kind === 'summary' && reply.targetIds.length > 0 ? { summary: { askerId: reply.askerId, targetIds: reply.targetIds, rank: reply.rank } } : {};
   return { kind: 'answered', question, answer: { id: answerId, at: answeredAt, ...shown }, rank, ...summary };
 }
 

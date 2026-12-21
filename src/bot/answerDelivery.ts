@@ -48,8 +48,6 @@ export type DeliveryRequest =
       audience: PrivateAudience | OriginAudience | PostAudience;
       payload: AnswerPayload | TextPayload | HtmlPayload;
       placement?: DeliveryPlacement;
-      /** The id of a group page stored for this delivery; deleted when the message carrying its button is known not to have gone out. */
-      newGroupPage?: string;
     }
   | { audience: PrivateAudience | OriginAudience | PostAudience; payload: EditPayload; placement?: DeliveryPlacement }
   | { audience: SummaryAudience; payload: SummaryPayload; placement?: DeliveryPlacement };
@@ -133,7 +131,7 @@ export class AnswerDelivery {
         });
       }
     } finally {
-      const page = 'newGroupPage' in request ? request.newGroupPage : undefined;
+      const page = payload.kind === 'answer' ? payload.paged?.newGroupPage : undefined;
       if (page !== undefined && chatId < 0 && button.state === 'undelivered') await this.dropPage(page);
     }
     if (result.state === 'refused' && acknowledged.length > 0) result = { state: 'partial' };
@@ -253,7 +251,13 @@ export class AnswerDelivery {
     for (let waits = 0; ; waits += 1) {
       const dispatch = prepare();
       const signal = attemptSignal();
-      const decide = await this.authorize(audience, new Map());
+      let decide: (now: Date) => boolean;
+      try {
+        decide = await this.authorize(audience, new Map());
+      } catch (error) {
+        logError(this.deps.logger, error, 'answer_authorize_failed');
+        return { kind: 'refused' };
+      }
       if (!decide(this.deps.clock())) return { kind: 'refused' };
       try {
         return { kind: 'sent', value: await dispatch(signal) };
@@ -281,15 +285,19 @@ export class AnswerDelivery {
       case 'origin':
         return this.standing(audience.askerId, audience.chatId, audience.rank, lookups);
       case 'summary': {
-        // The scope evidence first, the asker's standing last: the final await is the fresh lookup of the origin.
-        const scope = await this.summaryEvidence(audience, lookups);
-        const standing = await this.standing(audience.askerId, audience.originId, audience.rank, lookups);
+        // Scope and standing are read concurrently; the decision is taken once both have settled.
+        const [scope, standing] = await Promise.all([
+          this.summaryEvidence(audience, lookups),
+          this.standing(audience.askerId, audience.originId, audience.rank, lookups),
+        ]);
         return (now) => standing(now) && scope();
       }
       case 'post': {
         const { posterId, targetId, rank, sourceCreatedAt } = audience;
-        const tier = await access.tier(posterId, { fresh: true, conclusive: true, lookups });
-        const inTarget = await access.inGroup(posterId, targetId, { fresh: true, lookups });
+        const [tier, inTarget] = await Promise.all([
+          access.tier(posterId, { fresh: true, conclusive: true, lookups }),
+          access.inGroup(posterId, targetId, { fresh: true, lookups }),
+        ]);
         return (now) => {
           const target = access.group(targetId);
           if (target === undefined || !inTarget || tier.kind === 'none' || !holds(tier.kind)) return false;
@@ -335,11 +343,13 @@ export class AnswerDelivery {
       return () => false;
     }
     const members = new Map<number, boolean>();
-    for (const targetId of audience.targetIds) {
-      const group = access.group(targetId);
-      if (group === undefined || (access.register.memory?.exclude ?? []).includes(targetId)) continue;
-      if (groupSummaryDecision(roles, group, undefined) === 'probe') members.set(targetId, await access.inGroup(audience.askerId, targetId, { fresh: true, lookups }).catch(() => false));
-    }
+    await Promise.all(
+      audience.targetIds.map(async (targetId) => {
+        const group = access.group(targetId);
+        if (group === undefined || (access.register.memory?.exclude ?? []).includes(targetId)) return;
+        if (groupSummaryDecision(roles, group, undefined) === 'probe') members.set(targetId, await access.inGroup(audience.askerId, targetId, { fresh: true, lookups }).catch(() => false));
+      }),
+    );
     return () =>
       audience.targetIds.every((targetId) => {
         if ((access.register.memory?.exclude ?? []).includes(targetId)) return false;

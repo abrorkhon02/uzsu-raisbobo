@@ -111,7 +111,8 @@ export interface AnswerRender {
   /** The output screen of this answer, when it has one; see `renderAnswer`. */
   screen?: OutputScreen;
   /** A long answer already stored as a page (`keepAnswer`): only its summary is sent, with the page button; see `renderAnswer`. Never set with a screen. */
-  paged?: { summary: string; button: PageButton };
+  /** `newGroupPage` is the id of a group page stored for this answer, deleted by the delivery when its button never went out. */
+  paged?: { summary: string; button: PageButton; newGroupPage?: string };
 }
 
 /** One message of a rendered answer. */

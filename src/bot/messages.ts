@@ -976,12 +976,11 @@ function replySender(turn: Turn, tier: 'exec' | 'member'): (reply: Reply | null)
         ...(options.memberVisible ? { memberVisible: options.memberVisible } : {}),
         // A code answer is judged on the text that goes out and is recorded; the one owner of the rule is `withholdAnswer`.
         ...(reply.code === true ? { screen: { refuses: withholdAnswer, withheld: CODE_WITHHELD_NOTICE } } : {}),
-        ...(kept.page?.button === undefined ? {} : { paged: { summary: kept.page.summary, button: kept.page.button } }),
+        // A group page whose button message is known not to have gone out is deleted by the delivery.
+        ...(kept.page?.button === undefined ? {} : { paged: { summary: kept.page.summary, button: kept.page.button, ...(turn.isPrivate ? {} : { newGroupPage: kept.page.id }) } }),
         links,
       },
       placement: placementOf(turn),
-      // A group page whose button message is known not to have gone out is deleted by the delivery.
-      ...(!turn.isPrivate && kept.page !== null ? { newGroupPage: kept.page.id } : {}),
     });
     // The page is linked to the row of the message that carried its button, known once Telegram returned that message.
     const buttonMessage = result.button.state === 'sent' ? result.button.messageId : undefined;

@@ -7,6 +7,7 @@ import type { AccessRegister } from '../../src/accessRegister';
 import { AnswerDelivery } from '../../src/bot/answerDelivery';
 import { OPEN_FULL_ANSWER_BUTTON } from '../../src/copy';
 import { FIRST_ALLOCATED_CHAT_MESSAGE_ID } from '../../src/store/types';
+import { SUMMARY_DENIED } from '../../src/summaries/chatSummaries';
 import { PAGE_CSP, startWebServer, type WebServer } from '../../src/web/server';
 import { send, type Raw } from '../helpers/answerPageWeb';
 import { text, tool } from '../helpers/fakeModel';
@@ -451,6 +452,49 @@ describe('chat send of a summary', () => {
     expect((JSON.parse(res.body) as { answer: { markdown: string } }).answer.markdown).toContain('The zebrasummary was agreed.');
   });
 
+  it('answers an out-of-scope summary request with the denial text, not a refusal, while the asker keeps chat access', async () => {
+    const { h, port } = await summaryStart();
+    await revokeInfocomRole(h);
+    h.model.script(tool('summarize_chat', { chat: 'DE Infocom' }));
+
+    const res = await ask(port, signed(h, EXEC.id), 'what happened in DE Infocom?', 'summary-deny-01');
+
+    expect(res.status).toBe(200);
+    const answer = (JSON.parse(res.body) as { answer: { markdown: string } }).answer.markdown;
+    expect(answer).toBe(SUMMARY_DENIED);
+  });
+
+  it('reads the tier and the summary scope of a replayed summary together before deciding', async () => {
+    const { h, port } = await summaryStart();
+    h.model.script(tool('summarize_chat', { chat: 'DE Infocom' }), text('The zebrasummary was agreed.'));
+    const first = await ask(port, signed(h, EXEC.id), 'what happened in DE Infocom?', 'summary-conc-01');
+    const store = h.app.answerDeps.store;
+    const original = store.listStructureRoles.bind(store);
+    let rolesStarted = false;
+    vi.spyOn(store, 'listStructureRoles').mockImplementation(() => {
+      rolesStarted = true;
+      return original();
+    });
+    const rolesStartedAtRelease: boolean[] = [];
+    h.tg.onCall = (method) => {
+      if (method !== 'getChatMember') return undefined;
+      return new Promise<void>((release) => {
+        const done = (): void => {
+          rolesStartedAtRelease.push(rolesStarted);
+          release();
+        };
+        if (rolesStarted) done();
+        else setImmediate(done);
+      });
+    };
+
+    const replay = await ask(port, signed(h, EXEC.id), 'what happened in DE Infocom?', 'summary-conc-01');
+
+    expect(first.status).toBe(200);
+    expect(replay.status).toBe(200);
+    expect(rolesStartedAtRelease.at(-1)).toBe(true);
+  });
+
   it('refuses a summary whose granting role was removed while it was generated, though the asker keeps their tier', async () => {
     const { h, port } = await summaryStart();
     h.model.script(tool('summarize_chat', { chat: 'DE Infocom' }), async () => {
@@ -819,6 +863,37 @@ describe('chat post', () => {
       calls += 1;
       const sent = await send(...args);
       if (calls === 1) h.tg.setStatus(MEMBERS, MEMBER.id, 'left');
+      return sent;
+    });
+
+    const res = await share(h, port, MEMBER.id, answerId, MEMBERS);
+
+    expect(res.status).toBe(200);
+    expect(res.body).toBe(JSON.stringify({ state: 'partial' }));
+    expect(h.tg.messagesTo(MEMBERS)).toHaveLength(1);
+    expect(created).toHaveLength(1);
+    expect(await h.rawStore.getAnswerPage(created[0]!)).toBeNull();
+  });
+
+  it('answers partial and deletes the group page when the poster loses the group after the first plain piece of a refused HTML post went out', async () => {
+    const { h, port } = await start({ pages: true });
+    const store = h.app.answerDeps.store;
+    const longSummary = Array.from({ length: 90 }, (_, i) => `Sentence ${String(i).padStart(2, '0')} keeps this single paragraph past the Telegram limit of one message.`).join(' ');
+    const answerId = await answered(h, port, MEMBER.id, `${longSummary}\n---details---\n${DETAILS}`, 'post-partial-03');
+    const original = store.createAnswerPage.bind(store);
+    const created: string[] = [];
+    vi.spyOn(store, 'createAnswerPage').mockImplementation(async (page) => {
+      created.push(page.id);
+      return original(page);
+    });
+    h.tg.failNext('sendMessage', 400, "Bad Request: can't parse entities: test", MEMBERS);
+    const api = h.app.bot.api;
+    const send = api.sendMessage.bind(api);
+    let calls = 0;
+    vi.spyOn(api, 'sendMessage').mockImplementation(async (...args) => {
+      calls += 1;
+      const sent = await send(...args);
+      if (calls === 2) h.tg.setStatus(MEMBERS, MEMBER.id, 'left');
       return sent;
     });
 

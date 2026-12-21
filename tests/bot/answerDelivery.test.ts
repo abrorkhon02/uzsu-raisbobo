@@ -10,6 +10,8 @@ afterAll(async () => {
 });
 
 const MEMBERS_ID = -1002000000300;
+const EXEC_TWO = -1002000000301;
+const INFOCOM = -1002000000302;
 const register: AccessRegister = {
   on: true,
   groups: [
@@ -22,8 +24,11 @@ const register: AccessRegister = {
   members: { dailyRequests: 5, maxAnswerTokens: 400 },
 };
 
-async function harness(): Promise<Harness> {
-  const h = await createHarness({ register });
+const twoExecGroups: AccessRegister = { ...register, groups: [...register.groups, { key: 'second-exec', chatId: EXEC_TWO, country: 'DE', kind: 'exec' }] };
+
+async function harness(withSecondExec = false): Promise<Harness> {
+  const h = await createHarness({ register: withSecondExec ? twoExecGroups : register });
+  if (withSecondExec) h.tg.setStatus(EXEC_TWO, TG.amina.id, 'member');
   h.tg.setStatus(MEMBERS_ID, TG.stranger.id, 'member');
   return h;
 }
@@ -142,5 +147,49 @@ describe('I1.3 every attempt passes the gate', () => {
     expect(attempts(h, 'sendMessage')).toBe(4);
     expect(h.sleeps).toEqual([1000, 1000, 1000]);
     expect(result.state).toBe('failed');
+  });
+});
+
+describe('R28 the evidence of one attempt is read together and decided after all of it', () => {
+  it('starts the poster tier lookup and the target membership lookup before either has answered', async () => {
+    const h = await harness(true);
+    const seenAtRelease: number[] = [];
+    let started = 0;
+    h.tg.onCall = (method) => {
+      if (method !== 'getChatMember') return undefined;
+      started += 1;
+      return new Promise<void>((release) =>
+        setImmediate(() => {
+          seenAtRelease.push(started);
+          release();
+        }),
+      );
+    };
+
+    const result = await h.app.delivery.deliver({
+      audience: { kind: 'post', posterId: TG.amina.id, targetId: EXEC_TWO, rank: 'exec', sourceCreatedAt: null },
+      payload: { kind: 'text', text: 'Answer.' },
+    });
+
+    expect(result.state).toBe('complete');
+    expect(seenAtRelease[0]).toBe(2);
+  });
+
+  it('sends no summary when the lookup of the asker standing in the origin fails, though their role grants the scope', async () => {
+    const h = await createHarness({ register: { ...register, groups: [...register.groups, { key: 'de-infocom', chatId: INFOCOM, country: 'DE', kind: 'exec', branch: 'DE', team: 'infocom' }] } });
+    await h.rawStore.insertRegisterPerson({ name: 'Amina', telegramId: TG.amina.id, source: 'card', now: h.now.value });
+    await h.rawStore.replaceStructureRoles('DE', [{ name: 'Amina', branch: 'DE', team: 'infocom', role: 'Head of InfoCom', level: 'executive', toConfirm: false }], h.now.value, h.now.value);
+    const summary: DeliveryRequest = {
+      audience: { kind: 'summary', askerId: TG.amina.id, originId: GROUP_ID, targetIds: [INFOCOM], rank: 'exec' },
+      payload: { kind: 'summary', text: 'Summary.' },
+    };
+    expect((await h.app.delivery.deliver(summary)).state).toBe('complete');
+    h.tg.reset();
+    h.tg.failNext('getChatMember', 500, 'Internal Server Error', GROUP_ID);
+
+    const result = await h.app.delivery.deliver(summary);
+
+    expect(result).toEqual({ state: 'refused', acknowledged: [], button: { state: 'undelivered' } });
+    expect(attempts(h, 'sendMessage')).toBe(0);
   });
 });

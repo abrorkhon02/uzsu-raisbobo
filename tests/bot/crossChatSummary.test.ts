@@ -925,7 +925,7 @@ describe('summaries of other chats: material and redaction', () => {
     }
   });
 
-  it('sends no cross-group summary and no acknowledgement when the asker leaves the origin group while the delivery loads their roles', async () => {
+  it('sends no cross-group summary and no acknowledgement when the asker leaves the origin group while the asking turn loads their roles, before the delivery reads anything', async () => {
     const h = await createHarness({ register: register() });
     await aminaInfocomExec(h);
     await seedMessage(h, DE_INFOCOM, 'the infocom plan');
@@ -933,11 +933,11 @@ describe('summaries of other chats: material and redaction', () => {
     h.tg.setStatus(DE_OPS, TG.amina.id, 'member');
     const load = h.rawStore.listStructureRoles.bind(h.rawStore);
     let loads = 0;
-    // The asking turn loads the roles once; the delivery's own load is the second, held open while the asker leaves.
+    // The asking turn loads the roles once, held open while the asker leaves; the delivery's own reads (the second load) start afterwards.
     vi.spyOn(h.rawStore, 'listStructureRoles').mockImplementation(async (...args) => {
       loads += 1;
       const roles = await load(...args);
-      if (loads === 2) h.tg.setStatus(DE_OPS, TG.amina.id, 'left');
+      if (loads === 1) h.tg.setStatus(DE_OPS, TG.amina.id, 'left');
       return roles;
     });
 
