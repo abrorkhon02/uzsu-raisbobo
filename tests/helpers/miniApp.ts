@@ -1,0 +1,166 @@
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import { vi } from 'vitest';
+import { FakeDocument, FakeElement, fire } from './fakeDom';
+
+// Opens a Mini App page the way the WebView does: the real shell from site/chat is parsed into the fake DOM, the
+// page's own module boots on it, and Telegram, fetch, storage and the viewport are stubbed around it.
+
+const CHAT = path.resolve(__dirname, '../../site/chat');
+const VOID = new Set(['meta', 'link', 'input', 'img', 'br']);
+
+export interface Reply {
+  status: number;
+  body: unknown;
+}
+
+export interface Request {
+  path: string;
+  body: unknown;
+}
+
+export interface OpenOptions {
+  /** The replies of each API path in order; the last one repeats, and a path without any answers 500. */
+  replies?: Record<string, Reply[]>;
+  /** sessionStorage, shared between the pages of one Mini App session. */
+  storage?: Map<string, string>;
+  startParam?: string;
+  /** A mouse rather than a finger. */
+  finePointer?: boolean;
+  /** The height Telegram reports. */
+  telegramHeight?: number;
+  /** The visual viewport: its height and pinch zoom scale. */
+  viewport?: { height: number; scale?: number };
+  /** The height of the page's layout, which the keyboard does not shrink. */
+  layoutHeight?: number;
+}
+
+export type Shell = 'details.html' | 'index.html';
+
+/** The shell's body as elements of `doc`. Attributes that are properties on a control are set on it as well. */
+function parse(doc: FakeDocument, shell: Shell): void {
+  const source = readFileSync(path.join(CHAT, shell), 'utf8').replace(/<!--[\s\S]*?-->/g, '');
+  const body = /<body>([\s\S]*)<\/body>/.exec(source)?.[1] ?? '';
+  const open: FakeElement[] = [doc.body];
+  for (const [token, closing, tag, rest, text] of body.matchAll(/<(\/?)([a-zA-Z][\w-]*)((?:\s+[\w-]+(?:="[^"]*")?)*)\s*\/?>|([^<]+)/g)) {
+    const parent = open[open.length - 1]!;
+    if (text !== undefined) {
+      if (text.trim() !== '') parent.appendChild(doc.createTextNode(text));
+    } else if (closing === '/') {
+      if (parent.tagName === tag!.toUpperCase()) open.pop();
+    } else {
+      const attrs = Object.fromEntries([...rest!.matchAll(/([\w-]+)(?:="([^"]*)")?/g)].map((match) => [match[1]!, match[2] ?? '']));
+      const element = doc.make(tag!, attrs);
+      if ('disabled' in attrs) element.disabled = true;
+      if ('readonly' in attrs) Object.assign(element, { readOnly: true });
+      parent.appendChild(element);
+      if (!VOID.has(tag!) && !token.endsWith('/>')) open.push(element);
+    }
+  }
+}
+
+export async function flush(): Promise<void> {
+  for (let i = 0; i < 30; i += 1) await Promise.resolve();
+}
+
+export async function openPage(shell: Shell, options: OpenOptions = {}) {
+  const doc = new FakeDocument();
+  parse(doc, shell);
+  const storage = options.storage ?? new Map<string, string>();
+  const requests: Request[] = [];
+  const navigations: string[] = [];
+  const queues = new Map(Object.entries(options.replies ?? {}).map(([url, replies]) => [url, [...replies]]));
+  let closes = 0;
+  const events = new Map<string, Array<() => void>>();
+  const webApp = {
+    initData: 'query_id=TEST',
+    initDataUnsafe: options.startParam === undefined ? {} : { start_param: options.startParam },
+    colorScheme: 'light',
+    viewportHeight: options.telegramHeight,
+    ready() {},
+    expand() {},
+    setHeaderColor() {},
+    setBackgroundColor() {},
+    BackButton: { hide() {} },
+    close() {
+      closes += 1;
+    },
+    onEvent(name: string, listener: () => void) {
+      events.set(name, [...(events.get(name) ?? []), listener]);
+    },
+  };
+  const viewport = options.viewport === undefined ? undefined : { height: options.viewport.height, scale: options.viewport.scale ?? 1, offsetTop: 0, addEventListener() {} };
+  Object.assign(doc.documentElement, { clientHeight: options.layoutHeight ?? 752 });
+
+  vi.stubGlobal('document', doc);
+  vi.stubGlobal('window', globalThis);
+  vi.stubGlobal('location', { hash: '#tgWebAppData=TEST', assign: (url: string) => navigations.push(url), replace: (url: string) => navigations.push(url) });
+  vi.stubGlobal('Telegram', { WebApp: webApp });
+  vi.stubGlobal('visualViewport', viewport);
+  vi.stubGlobal('sessionStorage', {
+    getItem: (key: string) => storage.get(key) ?? null,
+    setItem: (key: string, value: string) => storage.set(key, value),
+    removeItem: (key: string) => storage.delete(key),
+  });
+  vi.stubGlobal('Element', FakeElement);
+  vi.stubGlobal('HTMLElement', FakeElement);
+  vi.stubGlobal('HTMLAnchorElement', FakeElement);
+  vi.stubGlobal('matchMedia', (query: string) => ({ matches: query.includes('pointer:fine') && options.finePointer === true, addEventListener() {}, removeEventListener() {} }));
+  vi.stubGlobal('getComputedStyle', () => ({ maxHeight: '144px', scrollPaddingTop: '0px' }));
+  vi.stubGlobal('performance', { now: () => Date.now() });
+  vi.stubGlobal('requestAnimationFrame', (run: (at: number) => void) => setTimeout(() => run(Date.now()), 16));
+  vi.stubGlobal('cancelAnimationFrame', (frame: ReturnType<typeof setTimeout>) => clearTimeout(frame));
+  vi.stubGlobal('navigator', { language: 'en-US' });
+  vi.stubGlobal('fetch', (url: string, init: { body: string }) => {
+    requests.push({ path: url, body: JSON.parse(init.body) as unknown });
+    const queue = queues.get(url) ?? [];
+    const reply = (queue.length > 1 ? queue.shift() : queue[0]) ?? { status: 500, body: null };
+    return Promise.resolve({ status: reply.status, json: () => Promise.resolve(reply.body) });
+  });
+
+  vi.resetModules();
+  if (shell === 'details.html') await import('../../site/chat/assets/details.js');
+  else await import('../../site/chat/assets/chat.js');
+  await flush();
+
+  const byId = (id: string): FakeElement => {
+    const element = doc.getElementById(id);
+    if (element === null) throw new Error(`no #${id}`);
+    return element;
+  };
+  const find = (selector: string, within: FakeElement = doc.body): FakeElement => {
+    const element = within.querySelector(selector);
+    if (element === null) throw new Error(`no ${selector}`);
+    return element;
+  };
+  return {
+    doc,
+    byId,
+    find,
+    requests,
+    navigations,
+    storage,
+    closes: () => closes,
+    /** Types into a field: the focus goes there and the value changes. */
+    async type(element: FakeElement, value: string): Promise<void> {
+      element.focus();
+      fire(element, 'focusin');
+      element.value = value;
+      fire(element, 'input');
+      await flush();
+    },
+    leave(element: FakeElement): void {
+      fire(element, 'focusout');
+    },
+    /** A tap on a control: a disabled one does nothing, and a submit button sends its form. */
+    async click(element: FakeElement): Promise<void> {
+      if (element.disabled) return;
+      fire(element, 'click');
+      const form = element.closest('form');
+      if (element.getAttribute('type') === 'submit' && form !== null) fire(form, 'submit');
+      await flush();
+    },
+  };
+}
+
+export type Page = Awaited<ReturnType<typeof openPage>>;
